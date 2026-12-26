@@ -1,0 +1,69 @@
+/// A new output can hide a header in a later include directory or
+/// change __has_include without replacing any existing file. Ask the
+/// selected Clang driver about that lookup before the final input check.
+namespace oath
+
+// Expose the proposed path only to dependency probes. Use its physical
+// name and every spelling of its parent in the compiler's directory
+// snapshot. Clang records the private file's name if it wins a lookup.
+priv fn Project.header_overlay(pr: Project, dirs: Vec<str>) -> str
+    needs { std.os.Libc, std.sys.Fs } fails { Problem }
+{
+    let bad = Problem { why: "cannot stage native header checks" }
+    let marker = "${pr.work}/output-probe.h"
+    let overlay = "${pr.work}/output-vfs.json"
+    std.sys.Fs.write_atomic(marker,"/* proposed output */\n") ?? fail bad
+    let d = pr.destination
+    let names = Set.new<str>()
+    let _ = names.insert(d.path.clone())
+    for dir in dirs {
+        if (try std.os.physical_path(dir)) is .Ok(path) && path == d.parent {
+            let _ = names.insert(std.path.join(dir,d.leaf))
+        }
+    }
+    let rows: Vec<str> = []
+    for name in names.items_view() {
+        rows.push("{\"type\":\"file\",\"name\":${std.json.encode(name)},\"external-contents\":${std.json.encode(marker)}}")
+    }
+    let json = "{\"version\":0,\"use-external-names\":true,\"roots\":[${std.text.join(rows,",")}]}"
+    std.sys.Fs.write_atomic(overlay,json) ?? fail bad
+    overlay
+}
+
+// Use the actual per-source arguments (including per-package -I and -D),
+// target and scrubbed environment. Compare whole depfiles so no C syntax,
+// filename escaping or include precedence has to be reconstructed here.
+fn NativeInputs.check_headers(native: NativeInputs, pr: Project, compiled: Vec<str>)
+    needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
+{
+    if native.spec.c_sources.len() == 0 || pr.destination.existing is .Some { return }
+    let proof = native.compilations(pr,compiled)?
+    let plan = pr.native_plan(native.spec)
+    let overlay = pr.header_overlay(proof.watched_dirs)?
+    let commands: Vec<std.sys.Command> = []
+    let env = blood.emit.native_cc_env()
+    let ms = blood.drive_core.env_text("BLOOD_NATIVE_PROBE_TIMEOUT_MS").trim().parse_u64() ?? 0
+    let timeout = if ms > 0 && ms <= plan.probe_timeout_ns/1_000_000 { ms*1_000_000 } else { plan.probe_timeout_ns }
+    for i in 0..proof.jobs.len() {
+        let job = proof.jobs[i]
+        for variant in ["before","after"] {
+            let args: Vec<str> = [plan.cc_path.clone(),"-E","-MD","-MF","${pr.work}/$i-$variant.d",plan.target_flag.clone()]
+            args.append_move(job.flags.clone())
+            for dir in plan.include_dirs { if dir != "" { args.push("-I$dir") } }
+            if variant == "after" { args.append_move(["-ivfsoverlay",overlay.clone()]) }
+            args.append_move(["-o","/dev/null","--",job.src.clone()])
+            let cmd = std.sys.argv_command(args)
+            cmd.env = .Some(env.clone())
+            std.sys.timeout(mut cmd,timeout)
+            commands.push(move cmd)
+        }
+    }
+    let results = run_clang(commands)?
+    for i in 0..proof.jobs.len() {
+        let bad = Problem { why: "output ${pr.out} conflicts with native header lookup for ${proof.jobs[i].src}" }
+        if !(results[2*i].status is .Code { code: 0 }) || !(results[2*i+1].status is .Code { code: 0 }) { fail bad }
+        let before = std.sys.Fs.read_regular_bounded("${pr.work}/$i-before.d",64*1024*1024) ?? fail bad
+        let after = std.sys.Fs.read_regular_bounded("${pr.work}/$i-after.d",64*1024*1024) ?? fail bad
+        if before.len() == 0 || !std.bytes.eq(before.view_of(),after.view_of()) { fail bad }
+    }
+}

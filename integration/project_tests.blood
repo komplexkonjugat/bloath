@@ -316,6 +316,47 @@ test "build cannot replace or shadow an archive in the native library closure" p
 }
 
 @timeout(secs: 120)
+test "build cannot change native header lookup by publishing a new file" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-header")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = "${temp.path()}/package"
+    std.sys.Fs.make_dir_all("$dir/first")?
+    std.sys.Fs.make_dir_all("$dir/second")?
+    std.sys.Fs.symlink("$dir/first","${temp.path()}/alias")?
+    std.sys.Fs.write_atomic("$dir/package.blood","Package {
+        name: \"shop\"
+        entry: \"shop.main\"
+        ffi: Ffi { symbols: [\"adjust\"], common: Link {
+            c_sources: [\"adjust.c\"], include_dirs: [\"first\", \"second\"]
+        } }
+    }")?
+    std.sys.Fs.write_atomic("$dir/main.blood","namespace shop
+        extern service Discount { fn apply(n: u32) -> u32 = \"adjust\"; }
+        fn main() -> u8 { provide { Discount } { Discount.apply(6).to_u8() } }")?
+    std.sys.Fs.write_atomic("$dir/second/amount.h","#define AMOUNT 1\n")?
+    std.sys.Fs.write_atomic("$dir/adjust.c","#include <stdint.h>
+        #include <amount.h>
+        #if __has_include(\"sale\")
+        #define EXTRA 2
+        #else
+        #define EXTRA 0
+        #endif
+        uint32_t adjust(uint32_t n) { return n - AMOUNT - EXTRA; }")?
+    let _ = invoke(exe,dir,["build","-o","first/shop"],0)?
+    for path in ["../alias/amount.h","first/sale"] {
+        let out = invoke(exe,dir,["build","-o",path.clone()],2)?
+        assert out.stderr.contains("header lookup") && !std.sys.Fs.exists("$dir/$path")?
+    }
+    let before = std.sys.Fs.stat("$dir/second/amount.h")?
+    let _ = invoke(exe,dir,["build","-o","second/amount.h"],2)?
+    assert std.sys.Fs.stat("$dir/second/amount.h")? == before
+    let _ = invoke("$dir/first/shop",dir,[],5)?
+}
+
+@timeout(secs: 120)
 test "build rechecks project and proof inputs after compilation before replacing the output" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {

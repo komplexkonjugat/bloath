@@ -28,16 +28,20 @@ priv fn Project.link_inputs(pr: Project, spec: blood.emit.NativeLinkSpec)
     proof.input_digest
 }
 
+fn Project.native_plan(pr: Project, spec: blood.emit.NativeLinkSpec) -> blood.emit.NativePlan needs { std.os.Libc } {
+    let effective = blood.emit.link_spec_for_identity(spec,pr.kind,pr.target.triple(),pr.cc)
+    let driver = blood.drive_core.cc_resolve_for_target(pr.cc_path,pr.target)
+    let flag = blood.drive_core.link_effective_target_flag(pr.target)
+    blood.emit.NativePlan.for_spec(effective,pr.work,driver,pr.cc,flag,pr.purpose)
+}
+
 fn Project.native_inputs(pr: Project, move spec: blood.emit.NativeLinkSpec)
     -> NativeInputs needs { std.os.Libc } fails { Problem }
 {
     let link = pr.link_inputs(spec)?
     let objects: Vec<str> = []
     if spec.c_sources.len() != 0 {
-        let effective = blood.emit.link_spec_for_identity(spec,pr.kind,pr.target.triple(),pr.cc)
-        let driver = blood.drive_core.cc_resolve_for_target(pr.cc_path,pr.target)
-        let flag = blood.drive_core.link_effective_target_flag(pr.target)
-        let plan = blood.emit.NativePlan.for_spec(effective,pr.work,driver,pr.cc,flag,pr.purpose)
+        let plan = pr.native_plan(spec)
         let disk = blood.drive_core.system_disk()
         let (jobs,_) = blood.emit.native_jobs_with_stats(plan,mut disk,true)
             ?? fail Problem { why: "cannot identify package C sources and headers" }
@@ -85,23 +89,32 @@ priv fn Project.check_tools(pr: Project, dest: Option<std.sys.FileId>, spec: blo
     }
 }
 
+fn NativeInputs.compilations(native: NativeInputs, pr: Project, compiled: Vec<str>)
+    -> blood.emit.NativeBuildProof needs { std.os.Libc } fails { Problem }
+{
+    let bad = Problem { why: "native inputs changed during build" }
+    let disk = blood.drive_core.system_disk()
+    let proof = blood.emit.prove_native_inputs(native.spec,pr.purpose,pr.kind,pr.target.triple(),
+                                               pr.work,pr.cc_path,pr.cc,mut disk) ?? fail bad
+    if compiled != native.objects || proof.jobs.len() != compiled.len() { fail bad }
+    for i in 0..compiled.len() {
+        if proof.jobs[i].obj != compiled[i] { fail bad }
+    }
+    proof
+}
+
 priv fn NativeInputs.confirm(native: NativeInputs, pr: Project, compiled: Vec<str>, dest: Option<std.sys.FileId>)
     needs { std.os.Libc, std.sys.Env, std.sys.Fs } fails { Problem }
 {
-    let bad = Problem { why: "native inputs changed during build" }
-    if pr.link_inputs(native.spec)? != native.link || compiled != native.objects { fail bad }
+    if pr.link_inputs(native.spec)? != native.link || compiled != native.objects {
+        fail Problem { why: "native inputs changed during build" }
+    }
     pr.check_tools(dest,native.spec)?
     pr.check_libraries(dest,native.spec.inputs)?
     for path in native.spec.inputs.native_objs { disjoint(dest,path)? }
     if native.spec.c_sources.len() == 0 { return }
-    let disk = blood.drive_core.system_disk()
-    let proof = blood.emit.prove_native_inputs(native.spec,pr.purpose,pr.kind,pr.target.triple(),
-                                               pr.work,pr.cc_path,pr.cc,mut disk) ?? fail bad
-    if proof.jobs.len() != compiled.len() { fail bad }
-    for i in 0..compiled.len() {
-        if proof.jobs[i].obj != compiled[i] { fail bad }
-        disjoint(dest,proof.jobs[i].src)?
-    }
+    let proof = native.compilations(pr,compiled)?
+    for job in proof.jobs { disjoint(dest,job.src)? }
     for (path,_) in proof.file_digests { disjoint(dest,path)? }
 }
 
@@ -213,7 +226,7 @@ priv fn Objects.confirm(objects: Objects) needs { std.sys.Fs } fails { Problem }
 }
 
 fn Project.publish(pr: Project, objects: Objects, native: NativeInputs, symbols: Option<Vec<str>>, inputs: BuildInputs)
-    needs { std.os.Libc, std.sys.Env, std.sys.Fs } fails { Problem }
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem }
 {
     let d = pr.destination
     let _ = d.confirm(pr.out)?
@@ -244,6 +257,7 @@ fn Project.publish(pr: Project, objects: Objects, native: NativeInputs, symbols:
     let image = output ?? fail bad
     if receipt.bin_path != tmp || receipt.objects != objects.files.len()+compiled.len()+native.spec.inputs.native_objs.len() ||
        image.companions.len() != 0 || image.primary.path != tmp { fail bad }
+    native.check_headers(pr,compiled)?
     let lock = blood.drive_core.link_acquire_publish_lock(d.path) ?? fail Problem { why: "cannot lock ${d.path}" }
     defer std.os.close_quiet(move lock)
     let id = d.confirm(pr.out)?

@@ -140,6 +140,19 @@ struct Objects {
     sources: Vec<(str,u64,str)> = []
 }
 
+fn run_clang(commands: Vec<std.sys.Command>) -> Vec<std.sys.Output>
+    needs { std.os.Libc, std.sys.Process } fails { Problem }
+{
+    let width = blood.emit.emit_width()
+    let pool = blood.drive_core.jobserver_open(3)
+    defer blood.drive_core.jobserver_close(pool)
+    let lease = blood.drive_core.jobserver_acquire(pool,width)
+    defer blood.drive_core.jobserver_release(mut lease)
+    let result = std.sys.run_batch(commands,lease.width(width)) ?? fail Problem { why: "cannot run Clang" }
+    if result.len() != commands.len() { fail Problem { why: "incomplete Clang results" } }
+    result
+}
+
 priv fn compile_objects(dir: str, units: Vec<str>, cc_path: str, cc: blood.emit.CcIdentity,
                         purpose: blood.drive_core.EmitPurpose = .Release)
     -> Objects needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
@@ -176,13 +189,7 @@ priv fn compile_objects(dir: str, units: Vec<str>, cc_path: str, cc: blood.emit.
         commands.push(move cmd)
         objects.files.push(move obj)
     }
-    let width = blood.emit.emit_width()
-    let pool = blood.drive_core.jobserver_open(3)
-    defer blood.drive_core.jobserver_close(pool)
-    let lease = blood.drive_core.jobserver_acquire(pool,width)
-    defer blood.drive_core.jobserver_release(mut lease)
-    let result = std.sys.run_batch(commands,lease.width(width)) ?? fail bad
-    if result.len() != objects.files.len() { fail bad }
+    let result = run_clang(commands)?
     for i in 0..result.len() {
         if !(result[i].status is .Code { code: 0 }) { fail Problem { why: "Clang failed on shard $i: ${result[i].stderr}" } }
         let obj = std.sys.Fs.read_regular_bounded(objects.files[i],64*1024*1024) ?? fail bad
