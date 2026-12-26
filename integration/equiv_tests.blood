@@ -7,11 +7,11 @@ test "equiv cold and cached CLI relink both files even when their qualified name
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
     copy_double(dir)?
-    let iterative = std.sys.Fs.read_text("examples/frozen/repeated.blood")?.replace("repeated","double")
+    let iterative = std.sys.Fs.read_text("examples/oaths/repeated.blood")?.replace("repeated","double")
     let straight = std.sys.Fs.read_text("$dir/double.blood")?
     std.sys.Fs.write_atomic("$dir/loop.blood",iterative)?
-    std.sys.Fs.write_atomic("$dir/induction.proof",std.sys.Fs.read_text("examples/frozen/induction.proof")?)?
-    std.sys.Fs.write_atomic("$dir/loop.proof",std.sys.Fs.read_text("examples/frozen/repeated.proof")?.replace("3","5"))?
+    std.sys.Fs.write_atomic("$dir/induction.proof",std.sys.Fs.read_text("examples/oaths/induction.proof")?)?
+    std.sys.Fs.write_atomic("$dir/loop.proof",std.sys.Fs.read_text("examples/oaths/repeated.proof")?.replace("3","5"))?
     let head: Vec<str> = ["equiv","loop.blood","demo.double","double.blood","demo.double","--dump","--costs"]
     let prove = head.clone()
     prove.append_move(["--left-proof","loop.proof","--right-proof","double.proof","--out","pair.ogp","--cache","cache"])

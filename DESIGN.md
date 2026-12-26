@@ -6,8 +6,8 @@
 |---|---|---|
 | `proof check`, `proof certify`, `proof replay` | Mathematical definitions and statements, from source or an exported specification on replay | `oath.core` checks every declaration in an ordered module or, with `--dag`, a graph of modules. Universally quantified inputs have no machine-size bound. |
 | `prove`, `replay` | A Blood package, selected function and ordinary contracts | The consumer reconstructs an ordered module from source clauses and linked BIR. `oath.core` checks every declaration. Blood's evaluator must also agree on a concrete normal return. |
-| `prove`, `replay` with `--frozen` | A Blood function, [Oath manifest and definitions](docs/FROZEN.md), and an independently approved Oath hash | Check the whole graph against the reconstructed specification and linked obligations. Scalar entries return the specified value on the approved domain. [Immutable entries](docs/SLICES.md) have a result bound and a condition for exactness. Both require a concrete admission. |
-| `equiv` | Two Blood functions, their Oath manifests and a single approved Oath hash | The consumer checks both implementations, both admissions and a [pointwise equality theorem](docs/FROZEN.md#check-a-substitution) in one graph. |
+| `prove`, `replay` with `--frozen` | A Blood function, [Oath manifest and definitions](docs/OATHS.md), and an independently approved Oath hash | Check the whole graph against the reconstructed specification and linked obligations. Scalar entries return the specified value on the approved domain. [Immutable entries](docs/SLICES.md) have a result bound and a condition for exactness. Both require a concrete admission. |
+| `equiv` | Two Blood functions, their Oath manifests and a single approved Oath hash | The consumer checks both implementations, both admissions and a [pointwise equality theorem](docs/OATHS.md#check-a-substitution) in one graph. |
 
 The [Lean project](lean/README.md) proves the soundness of the calculus and a separate checking algorithm, and connects checked statements to execution in its BIR machines. Compiled Lean independently checks the distributed programs against consumer-selected specifications. [Optional kernel reductions](lean/README.md#real-proofs-by-lean-kernel-reduction) also close the proofs for eight scalar programs and two comparisons. Source lowering and compiled native code remain outside those proofs.
 
@@ -69,7 +69,7 @@ An agent or automated prover can submit a certificate for the obligations. A det
 
 Each linked result [identifies](oath/link.blood) the selected program, contract or Oath and referenced definitions, compiler image and library, verification model and assumptions. `--version --json` exposes the five scalar prefix digests, the immutable library segment digest and the checker. OCS contains the statements and transparent definitions; OCP carries the opaque proofs. OGS and OGP group these records into graphs. A concrete violation uses a separate negative-only OCV file.
 
-Those inputs key a content-addressed evidence cache. An unrelated edit can leave reusable evidence intact. A changed callee, imported predicate or arithmetic model invalidates dependent results. [Fresh, cached and explicitly replayed proofs](oath/main.blood) all pass through the same checks for their mode. The verifier compares the [whole contract OCS](oath/replay.blood) or [pinned prefix and root](oath/frozen_replay.blood) and checks every proof from scratch. No checked prefix or positive Boolean verdict can be supplied by a producer.
+Those inputs key a content-addressed evidence cache. An unrelated edit can leave reusable evidence intact. A changed callee, imported predicate or arithmetic model invalidates dependent results. [Fresh, cached and explicitly replayed proofs](oath/main.blood) all pass through the same checks for their mode. The verifier compares the [whole contract OCS](oath/replay.blood) or [pinned prefix and root](oath/oath_replay.blood) and checks every proof from scratch. No checked prefix or positive Boolean verdict can be supplied by a producer.
 
 ## Dependent core
 
@@ -149,10 +149,10 @@ witness. [The test](proof/import_tests.blood) checks both replacements
 and rejects both attempted numeral reductions. Opacity alone gives no
 computational irrelevance or justification for erasure.
 
-For a [pinned promise](docs/FROZEN.md#what-identifies-the-result) the consumer
+For a [pinned promise](docs/OATHS.md#what-identifies-the-result) the consumer
 therefore approves a separate **Oath hash**. It covers the interface,
 interpretation, model, observation requirements and the transitive closure
-of the domain and result definitions. The [closure check](oath/claim.blood)
+of the domain and result definitions. The [closure check](oath/oath_hash.blood)
 visits types and bodies and requires transparent definitions all the way
 to the fixed primitives. Proofs may use checked opaque theorems.
 
@@ -261,7 +261,7 @@ For the [bounded scan](docs/BRIDGE.md#one-bounded-loop), the consumer checks a f
 
 For direct recursion, [the library](math/recursion.proof) asks for a finite
 call depth for each input. A proof can establish that bound by showing that
-a natural number decreases on every recursive call. In [bisect](examples/frozen/bisect.blood),
+a natural number decreases on every recursive call. In [bisect](examples/oaths/bisect.blood),
 both halves are smaller than the original argument. The two calls can use
 the same smaller depth, and the proof must justify adding the two results.
 This proves termination in the model without imposing a fixed recursion
@@ -311,7 +311,7 @@ its address. The same description therefore covers overlapping read-only
 inputs. A subscript must be in range even if its value is discarded.
 `IndexMax` creates a further obligation on the index.
 
-The [consumer](oath/view_claim.blood) approves four transparent definitions:
+The [consumer](oath/view_oath.blood) approves four transparent definitions:
 domain, result bound, exactness condition and reference function. For
 represented inputs in the domain, execution must terminate normally with
 a result at most the bound. If the condition holds, that result must also
@@ -435,8 +435,8 @@ The same calculus supports both a fixed-width midpoint and proofs about families
 - [x] Combine independently numbered libraries using [checked imports](kernel/RULES.md#checked-imports) with shared dependencies and scoped global references.
 - [x] Prove soundness of the calculus and positive checking algorithm in Lean and independently check every packaged pair.
 - [x] Derive [execution theorems](lean/README.md#scalar-bir-adequacy) from eight serialized BIR programs and their checked proofs.
-- [x] Check [a scalar loop and a straight-line replacement](docs/FROZEN.md#check-a-substitution) against the same Oath and replay the equality proof.
-- [x] Prove [two recursive implementations](docs/FROZEN.md#prove-a-recursive-function) equivalent, including sibling calls and tuple projection.
+- [x] Check [a scalar loop and a straight-line replacement](docs/OATHS.md#check-a-substitution) against the same Oath and replay the equality proof.
+- [x] Prove [two recursive implementations](docs/OATHS.md#prove-a-recursive-function) equivalent, including sibling calls and tuple projection.
 - [x] Reuse an independently checked midpoint in [lower and upper binary searches](docs/SLICES.md), replace it under both loops and verify a [two-slice comparison](examples/first_diff.blood).
 - [x] Verify [trial division and a byte sieve](docs/PRIMES.md) against inclusive prime counting on separate domains. Refute a wrong stride at 6.
 - [x] Prove [trial division and a packed sieve](docs/PRIMES.md#check-the-full-domain-substitution) interchangeable through 10,000,000. Refute a wrong write mask at 9.

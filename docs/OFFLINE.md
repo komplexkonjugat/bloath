@@ -35,19 +35,19 @@ bin/blood-oath replay examples/remaining.blood demo.remaining proofs/remaining.o
 bin/blood-oath replay examples/countdown.blood demo.countdown proofs/countdown.ocp --dump
 bin/blood-oath replay examples/recede.blood demo.recede proofs/recede.ocp --dump
 approved=ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3
-bin/blood-oath replay examples/frozen/double.blood demo.double proofs/double.ogp \
-  --frozen examples/frozen/double.oath --expect-claim "$approved" --dump
-bin/blood-oath replay examples/frozen/repeated.blood demo.repeated proofs/repeated.ogp \
-  --frozen examples/frozen/repeated.oath --expect-claim "$approved" --dump
-bin/blood-oath equiv examples/frozen/repeated.blood demo.repeated examples/frozen/double.blood demo.double \
-  --frozen examples/frozen/repeated.oath --right-frozen examples/frozen/double.oath \
+bin/blood-oath replay examples/oaths/double.blood demo.double proofs/double.ogp \
+  --frozen examples/oaths/double.oath --expect-claim "$approved" --dump
+bin/blood-oath replay examples/oaths/repeated.blood demo.repeated proofs/repeated.ogp \
+  --frozen examples/oaths/repeated.oath --expect-claim "$approved" --dump
+bin/blood-oath equiv examples/oaths/repeated.blood demo.repeated examples/oaths/double.blood demo.double \
+  --frozen examples/oaths/repeated.oath --right-frozen examples/oaths/double.oath \
   --expect-claim "$approved" --replay proofs/equiv.ogp --dump
 for name in bisect split; do
-  bin/blood-oath replay "examples/frozen/$name.blood" "demo.$name" "proofs/$name.ogp" \
-    --frozen "examples/frozen/$name.oath" --expect-claim "$approved" --dump
+  bin/blood-oath replay "examples/oaths/$name.blood" "demo.$name" "proofs/$name.ogp" \
+    --frozen "examples/oaths/$name.oath" --expect-claim "$approved" --dump
 done
-bin/blood-oath equiv examples/frozen/bisect.blood demo.bisect examples/frozen/split.blood demo.split \
-  --frozen examples/frozen/bisect.oath --right-frozen examples/frozen/split.oath \
+bin/blood-oath equiv examples/oaths/bisect.blood demo.bisect examples/oaths/split.blood demo.split \
+  --frozen examples/oaths/bisect.oath --right-frozen examples/oaths/split.oath \
   --expect-claim "$approved" --replay proofs/bisect-split.ogp --dump
 bin/blood-oath proof check math/foundations.proof
 bin/blood-oath proof replay math/index.proof proofs/index.ocp
@@ -76,14 +76,14 @@ Use `--json` without `--dump` to reproduce the reports in `midpoint.json`,
 `recede.json`, `double.json`, `repeated.json`, `equiv.json`,
 `bisect.json`, `split.json` and `bisect-split.json`.
 
-The pinned Oath uses `examples/frozen/spec.proof`: for each natural
+The pinned Oath uses `examples/oaths/spec.proof`: for each natural
 `x ≤ 1000000`, `double`, `repeated`, `bisect` and `split` must return
 `2*x` normally using nonnegative `i64` values. Admission is checked
 at 3 for `repeated` and at 5 for the other three. Behavior outside
 the domain is unconstrained. `equiv --replay` relinks both functions,
 checks both admissions and checks the equality proof in a single graph.
 Only the combined pair is needed for this command.
-`bin/blood-oath claim examples/frozen/double.oath --json` computes a
+`bin/blood-oath claim examples/oaths/double.oath --json` computes a
 candidate Oath hash.
 
 ## Count primes
@@ -248,23 +248,23 @@ bin/blood-oath prove examples/countdown.blood demo.countdown \
 bin/blood-oath prove examples/recede.blood demo.recede \
   --proof examples/recede.proof --budget 0 --out recede.ocp --emit-bir
 approved=ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3
-bin/blood-oath prove examples/frozen/double.blood demo.double \
-  --frozen examples/frozen/double.oath --expect-claim "$approved" \
-  --proof examples/frozen/double.proof --budget 0 --out double.ogp --emit-bir
-bin/blood-oath prove examples/frozen/repeated.blood demo.repeated \
-  --frozen examples/frozen/repeated.oath --expect-claim "$approved" \
-  --proof examples/frozen/repeated.proof --budget 0 --out repeated.ogp --emit-bir
-bin/blood-oath equiv examples/frozen/repeated.blood demo.repeated examples/frozen/double.blood demo.double \
-  --frozen examples/frozen/repeated.oath --right-frozen examples/frozen/double.oath \
+bin/blood-oath prove examples/oaths/double.blood demo.double \
+  --frozen examples/oaths/double.oath --expect-claim "$approved" \
+  --proof examples/oaths/double.proof --budget 0 --out double.ogp --emit-bir
+bin/blood-oath prove examples/oaths/repeated.blood demo.repeated \
+  --frozen examples/oaths/repeated.oath --expect-claim "$approved" \
+  --proof examples/oaths/repeated.proof --budget 0 --out repeated.ogp --emit-bir
+bin/blood-oath equiv examples/oaths/repeated.blood demo.repeated examples/oaths/double.blood demo.double \
+  --frozen examples/oaths/repeated.oath --right-frozen examples/oaths/double.oath \
   --expect-claim "$approved" --left-proof repeated.ogp --right-proof double.ogp \
   --budget 0 --out equiv.ogp
 for name in bisect split; do
-  bin/blood-oath prove "examples/frozen/$name.blood" "demo.$name" \
-    --frozen "examples/frozen/$name.oath" --expect-claim "$approved" \
-    --proof "examples/frozen/$name.proof" --budget 0 --out "$name.ogp" --emit-bir
+  bin/blood-oath prove "examples/oaths/$name.blood" "demo.$name" \
+    --frozen "examples/oaths/$name.oath" --expect-claim "$approved" \
+    --proof "examples/oaths/$name.proof" --budget 0 --out "$name.ogp" --emit-bir
 done
-bin/blood-oath equiv examples/frozen/bisect.blood demo.bisect examples/frozen/split.blood demo.split \
-  --frozen examples/frozen/bisect.oath --right-frozen examples/frozen/split.oath \
+bin/blood-oath equiv examples/oaths/bisect.blood demo.bisect examples/oaths/split.blood demo.split \
+  --frozen examples/oaths/bisect.oath --right-frozen examples/oaths/split.oath \
   --expect-claim "$approved" --left-proof bisect.ogp --right-proof split.ogp \
   --budget 0 --out bisect-split.ogp
 for f in midpoint_u32.ocs midpoint_u32.ocp midpoint_u32.bir \

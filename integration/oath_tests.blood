@@ -6,7 +6,7 @@ const APPROVED_DOUBLE: str = "ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b
 
 fn copy_double(dir: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     for file in ["double.blood","double.oath","double.proof","spec.proof","bounds.proof","five.proof"] {
-        std.sys.Fs.write_atomic("$dir/$file",std.sys.Fs.read_text("examples/frozen/$file")?)?
+        std.sys.Fs.write_atomic("$dir/$file",std.sys.Fs.read_text("examples/oaths/$file")?)?
     }
 }
 
@@ -221,7 +221,7 @@ test "a separately approved frozen claim governs source, explicit and zero-budge
     // Rebuild every certificate and internal digest against 0..999999.
     // A real proof of that proposition cannot authorize the change.
     for file in ["double.proof","bounds.proof","spec.proof"] {
-        let original = std.sys.Fs.read_text("examples/frozen/$file")?
+        let original = std.sys.Fs.read_text("examples/oaths/$file")?
         std.sys.Fs.write_atomic("$dir/$file",original.replace("1000000","999999").replace("2000000","1999998"))?
     }
     let narrow = report(exe,dir,["claim","double.oath"],0)?.get("claim")?.as_str() ?? ""
@@ -241,7 +241,7 @@ test "a separately approved frozen claim governs source, explicit and zero-budge
     }
     // Restore only the consumer's specification. Wrong graphs now fail
     // against the independently reconstructed prefix and theorem suffix.
-    std.sys.Fs.write_atomic("$dir/spec.proof",std.sys.Fs.read_text("examples/frozen/spec.proof")?)?
+    std.sys.Fs.write_atomic("$dir/spec.proof",std.sys.Fs.read_text("examples/oaths/spec.proof")?)?
     for request in [replay.clone(),hit.clone()] {
         let refused = linked(exe,dir,request.clone(),2)?
         assert (refused.get("reason")?.as_str() ?? "").contains("reconstructed goals")

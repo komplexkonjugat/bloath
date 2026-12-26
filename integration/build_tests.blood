@@ -147,7 +147,7 @@ test "distribution proof and replay require the bundled standard library" provid
     let accepted = std.sys.Fs.read_text("$root/double.json")?
     assert std.json.Value.parse(accepted)?.get("claim")?.as_str() == .Some(DOUBLE_CLAIM)
     for file in ["bounds","double","induction","repeated","divide","bisection","parts","bisect","split"] {
-        std.sys.Fs.remove("$root/examples/frozen/$file.proof")?
+        std.sys.Fs.remove("$root/examples/oaths/$file.proof")?
     }
     // Replay reconstructs the base from the pinned prefix inside each
     // distributed pair. No access to the producer's library is needed.

@@ -1,4 +1,4 @@
-import Oath.BIR.Frozen
+import Oath.BIR.Oath
 
 /- A consumer selects two ordered implementations and one mathematical
    specification. The only proof input is the combined checked graph:

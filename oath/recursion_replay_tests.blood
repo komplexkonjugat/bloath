@@ -1,7 +1,7 @@
 namespace oath
 
 priv fn recursive_candidate(name: str) -> Candidate {
-    let path = "examples/frozen/$name"
+    let path = "examples/oaths/$name"
     Candidate { file: "$path.blood", target: "demo.$name", manifest: "$path.oath", proof: "$path.proof" }
 }
 

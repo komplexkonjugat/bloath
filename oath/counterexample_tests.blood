@@ -5,7 +5,7 @@ const DOMAIN_FIVE: str = "import spec\ntheorem domain -> Holds(D(5)) { num_le(5,
 fn point_options() -> Options {
     let opt = double_options()
     opt.counter = .Some("5:10")
-    opt.attachment = .Some("examples/frozen/five.proof")
+    opt.attachment = .Some("examples/oaths/five.proof")
     opt
 }
 

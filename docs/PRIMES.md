@@ -49,7 +49,7 @@ with `build/bin` on `PATH`. First review the definitions and the
 [trial](../examples/primes/trial.oath), [packed](../examples/primes/packed.oath),
 [mask](../examples/primes/mask.oath), [sieve](../examples/primes/sieve.oath)
 and [stride](../examples/primes/stride.oath) Oath manifests. `claim` prints
-a candidate Oath hash. In use, [pin the reviewed value](FROZEN.md#review-the-oath)
+a candidate Oath hash. In use, [pin the reviewed value](OATHS.md#review-the-oath)
 independently of the submission.
 
 ```sh

@@ -61,7 +61,7 @@ upper=ccdd741c5fe3bc8eb9502088804d674dee189f2bcc99dec465a17ef1e39d7577
 ```
 
 Review the candidate Oath hashes before keeping them in your own policy.
-The [Oath hash](../oath/view_claim.blood) binds the model, representation,
+The [Oath hash](../oath/view_oath.blood) binds the model, representation,
 observation rules, library pin, input and result types, and the transparent
 dependencies of all four definitions. The target and callee belong to
 the implementation. The certificate binds the admission witness separately.

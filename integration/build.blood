@@ -264,19 +264,19 @@ fn contract_report(root: str, name: str, replay: bool) -> str needs { std.sys.Fs
 
 // Keep this consumer pin independent of the manifest and proof producer.
 fn frozen_report(root: str, name: str, replay: bool) -> str needs { std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
-    let src = "examples/frozen/$name.blood"
+    let src = "examples/oaths/$name.blood"
     let path = "proofs/$name.ogp"
     let args: Vec<str> = if replay { ["replay",src,"demo.$name",path] } else {
-        ["prove",src,"demo.$name","--proof","examples/frozen/$name.proof","--budget","0","--out",path,"--emit-bir"]
+        ["prove",src,"demo.$name","--proof","examples/oaths/$name.proof","--budget","0","--out",path,"--emit-bir"]
     }
-    args.append_move(["--frozen","examples/frozen/$name.oath","--expect-claim",DOUBLE_CLAIM,"--json"])
+    args.append_move(["--frozen","examples/oaths/$name.oath","--expect-claim",DOUBLE_CLAIM,"--json"])
     checked(bundled_command(root,move args)?)?
 }
 
 fn equiv_report(root: str, replay: bool, name: str = "equiv") -> str needs { std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
     let (dir,a,b,pin) = match name {
-        "equiv" => ("examples/frozen","repeated","double",DOUBLE_CLAIM)
-        "bisect-split" => ("examples/frozen","bisect","split",DOUBLE_CLAIM)
+        "equiv" => ("examples/oaths","repeated","double",DOUBLE_CLAIM)
+        "bisect-split" => ("examples/oaths","bisect","split",DOUBLE_CLAIM)
         "trial-packed" => ("examples/primes","trial","packed",PRIME_FULL)
         _ => fail Error { message: "unknown comparison $name" }
     }
@@ -459,15 +459,15 @@ fn copy_prime_sources(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
 /// from the extracted archive to catch missing files and location dependence.
 fn bundle(stage: str, version: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
     let root = "$stage/blood-oath"
-    std.sys.Fs.make_dir_all("$root/examples/frozen")?
+    std.sys.Fs.make_dir_all("$root/examples/oaths")?
     copy_slice_sources(root)?
     copy_prime_sources("$root/examples/primes")?
     for file in ["midpoint_tests.blood", "first.blood", "remaining.blood", "countdown.blood",
-                 "recede.blood", "frozen/repeated.blood", "frozen/repeated.oath", "frozen/repeated.proof", "frozen/induction.proof",
-                 "frozen/bisect.blood", "frozen/bisect.oath", "frozen/bisect.proof", "frozen/bisection.proof",
-                 "frozen/split.blood", "frozen/split.oath", "frozen/split.proof", "frozen/parts.proof", "frozen/divide.proof",
-                 "frozen/double.blood", "frozen/double.oath", "frozen/spec.proof",
-                 "frozen/bounds.proof", "frozen/double.proof", "frozen/five.proof"] {
+                 "recede.blood", "oaths/repeated.blood", "oaths/repeated.oath", "oaths/repeated.proof", "oaths/induction.proof",
+                 "oaths/bisect.blood", "oaths/bisect.oath", "oaths/bisect.proof", "oaths/bisection.proof",
+                 "oaths/split.blood", "oaths/split.oath", "oaths/split.proof", "oaths/parts.proof", "oaths/divide.proof",
+                 "oaths/double.blood", "oaths/double.oath", "oaths/spec.proof",
+                 "oaths/bounds.proof", "oaths/double.proof", "oaths/five.proof"] {
         std.sys.Fs.write("$root/examples/$file", std.sys.Fs.read("examples/$file")?)?
     }
     package_math(root)?

@@ -1,6 +1,6 @@
 import CallContract
 import PairReplay
-import Checks.Claims
+import Checks.Oaths
 import LinkReplay
 
 /- Bind all four certificates to literal linked envelopes. The combined

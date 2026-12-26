@@ -2,10 +2,10 @@ namespace oath
 
 fn comparison_options() -> EquivOptions {
     EquivOptions {
-        left: Candidate { file: "examples/frozen/repeated.blood", target: "demo.repeated",
-                          manifest: REPEATED_PATH, proof: "examples/frozen/repeated.proof" },
-        right: Candidate { file: "examples/frozen/double.blood", target: "demo.double",
-                           manifest: DOUBLE_PATH, proof: "examples/frozen/double.proof" },
+        left: Candidate { file: "examples/oaths/repeated.blood", target: "demo.repeated",
+                          manifest: REPEATED_PATH, proof: "examples/oaths/repeated.proof" },
+        right: Candidate { file: "examples/oaths/double.blood", target: "demo.double",
+                           manifest: DOUBLE_PATH, proof: "examples/oaths/double.proof" },
         expected: DOUBLE_CLAIM, dump: true
     }
 }
@@ -167,11 +167,11 @@ test "equiv separates private files by content and rejects conflicting witnesses
     let first = compared(p,q,opt)?
     for (name,file) in [("a","repeated"),("b","double")] {
         std.sys.Fs.make_dir_all("$dir/$name")?
-        let root = std.sys.Fs.read_text("examples/frozen/$file.proof")?
+        let root = std.sys.Fs.read_text("examples/oaths/$file.proof")?
         let anchor = if name == "a" { "import induction" } else { "import bounds" }
         std.sys.Fs.write_atomic("$dir/$name/goal.proof",root.replace(anchor,"$anchor\nimport extra"))?
         for dep in ["bounds","induction"] {
-            std.sys.Fs.write_atomic("$dir/$name/$dep.proof",std.sys.Fs.read_text("examples/frozen/$dep.proof")?)?
+            std.sys.Fs.write_atomic("$dir/$name/$dep.proof",std.sys.Fs.read_text("examples/oaths/$dep.proof")?)?
         }
     }
     opt.left.proof = "$dir/a/goal.proof"
@@ -198,11 +198,11 @@ test "equiv requires evaluator confirmation of both witnesses even for a valid c
     // independent 100,000 steps. Keep the helper symbolic at elaboration.
     let manifest = std.sys.Fs.read_text(REPEATED_PATH)?.replace("[3]","[10000]")
     let lemma = "theorem admitted_at(n: Nat, h: Holds(D(n))) -> Live(D(n),fn(k) => guard(I64NatBool(n),visits(State,step(n),k,pair(0,0)))) {\n    loop_live(D(n),Answer(n),fn(k) => guard(I64NatBool(n),visits(State,step(n),k,pair(0,0))),finish(n),h)\n}\n"
-    let body = std.sys.Fs.read_text("examples/frozen/induction.proof")?
+    let body = std.sys.Fs.read_text("examples/oaths/induction.proof")?
     let text = std.sys.Fs.read_text(opt.left.proof)?.replace("3","10000")
     let header = std.text.split_once(text,"    loop_live(") ?? { assert false; return }
     for file in ["spec","bounds"] {
-        std.sys.Fs.write_atomic("$dir/$file.proof",std.sys.Fs.read_text("examples/frozen/$file.proof")?)?
+        std.sys.Fs.write_atomic("$dir/$file.proof",std.sys.Fs.read_text("examples/oaths/$file.proof")?)?
     }
     opt.left.manifest = "$dir/test.oath"
     opt.left.proof = "$dir/goal.proof"

@@ -11,7 +11,7 @@
 > [!WARNING]
 > **Experimental, unaudited pre-alpha software.** Version `0.5.0` targets [Blood 0.0.23](https://github.com/anomalyco/blood/tree/v0.0.23). Proofs cover programs in Blood's intermediate representation. Translation from source and generation of native or WebAssembly code remain [outside the proof](docs/PROGRESS.md#still-trusted).
 
-Blood Oath checks that a [Blood](https://github.com/anomalyco/blood) function terminates, avoids traps and returns the promised result **on every permitted input**. Write a **contract** on the function, or pin the promise outside the code as an [Oath](docs/FROZEN.md). With an Oath, whoever rewrites the code can replace every proof without weakening the promise.
+Blood Oath checks that a [Blood](https://github.com/anomalyco/blood) function terminates, avoids traps and returns the promised result **on every permitted input**. Write a **contract** on the function, or pin the promise outside the code as an [Oath](docs/OATHS.md). With an Oath, whoever rewrites the code can replace every proof without weakening the promise.
 
 The dependent-type Proof Kernel checks each certificate from scratch. Running Blood Oath requires no solver or Lean installation.
 
@@ -117,7 +117,7 @@ The [same proof argument](docs/BRIDGE.md#both-linked-midpoints) covers both widt
 
 Where should `1` go in `[1,1]`? [Change `<` to `<=`](examples/binary_search.blood#L5-L23) and the insertion position moves from `0` to `2`. Both loops are safe. Only the first meets the [lower-bound specification](examples/slices/search.proof).
 
-Use the midpoint certificate you just made. The [Oath manifest](examples/slices/lower.oath) selects the definition to check. Pin the [Oath hash](docs/FROZEN.md#review-the-oath) independently after reviewing it. The CLI calls these inputs `--frozen` and `--expect-claim`.
+Use the midpoint certificate you just made. The [Oath manifest](examples/slices/lower.oath) selects the definition to check. Pin the [Oath hash](docs/OATHS.md#review-the-oath) independently after reviewing it. The CLI calls these inputs `--frozen` and `--expect-claim`.
 
 ```sh
 s=examples/slices
@@ -143,10 +143,10 @@ blood-oath prove examples example.binary_search --frozen "$s/lower.oath" \
 
 ### Check an algorithm substitution
 
-Can a single addition replace a loop that runs a million times? [Review the Oath](examples/frozen/spec.proof): for every `x` from 0 through 1,000,000 the answer must be `2*x`. `claim` prints a candidate Oath hash. Pass the independently approved value to `equiv`:
+Can a single addition replace a loop that runs a million times? [Review the Oath](examples/oaths/spec.proof): for every `x` from 0 through 1,000,000 the answer must be `2*x`. `claim` prints a candidate Oath hash. Pass the independently approved value to `equiv`:
 
 ```sh
-f=examples/frozen
+f=examples/oaths
 blood-oath claim "$f/repeated.oath" --json
 approved=ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3
 blood-oath equiv "$f/repeated.blood" demo.repeated "$f/double.blood" demo.double \
@@ -157,7 +157,7 @@ blood-oath equiv "$f/repeated.blood" demo.repeated "$f/double.blood" demo.double
   --replay build/equiv.ogp
 ```
 
-Both `equiv` commands return `PROVED`. Replay relinks both functions, checks the combined certificate and runs both admission witnesses. The loop and the addition return the same answer across all **1,000,001 inputs**. A [faulty `x + 1` variant](docs/FROZEN.md#refute-a-wrong-result) gives `REFUTED` at `5`: **expected 10, observed 6**.
+Both `equiv` commands return `PROVED`. Replay relinks both functions, checks the combined certificate and runs both admission witnesses. The loop and the addition return the same answer across all **1,000,001 inputs**. A [faulty `x + 1` variant](docs/OATHS.md#refute-a-wrong-result) gives `REFUTED` at `5`: **expected 10, observed 6**.
 
 ### Count primes with a mutable array
 
@@ -205,8 +205,8 @@ blood-oath equiv "$p/trial.blood" demo.trial "$p/packed.blood" demo.packed \
 | **[Attach your own proof](docs/PROOFS.md#short-attachments)** | [`count_lt`](docs/SLICES.md#count-matches-in-arbitrary-order) counts matches in any order. Run `--dump-obligations`, supply terms with `--proof FILE.proof` and [inspect a mismatch](docs/PROOFS.md#read-a-failed-conversion) with `--json`. |
 | **[Loops](docs/BRIDGE.md#scalar-loops)** | [`countdown`](examples/countdown.blood) terminates at zero for every positive byte. [`first`](examples/first.blood) scans a local Boolean array. The prime counters use nested loops. |
 | **[Fixed-width words](docs/BRIDGE.md#fixed-width-words)** | Narrow an integer, combine unsigned words with AND or OR, or shift left or right. Shifting a byte by eight places [traps](lean/Checks/words/count.blood). |
-| **[Direct recursion & pair returns](docs/BRIDGE.md#direct-recursion)** | [`recede`](examples/recede.blood) proves a recursive contract; [`bisect`](examples/frozen/bisect.blood) ↔ [`split`](examples/frozen/split.blood) proves a 2-way recursive function agrees with a tuple-returning helper across `0..1,000,000`. |
-| **[Pinned Oaths](docs/FROZEN.md)** | Keep the Oath hash fixed while changing implementations, proofs or private lemmas. |
+| **[Direct recursion & pair returns](docs/BRIDGE.md#direct-recursion)** | [`recede`](examples/recede.blood) proves a recursive contract; [`bisect`](examples/oaths/bisect.blood) ↔ [`split`](examples/oaths/split.blood) proves a 2-way recursive function agrees with a tuple-returning helper across `0..1,000,000`. |
+| **[Pinned Oaths](docs/OATHS.md)** | Keep the Oath hash fixed while changing implementations, proofs or private lemmas. |
 | **[Modular imports](docs/PROOFS.md#modular-imports)** | Share checked dependencies across files. The [combined library](math/combined.proof) uses 27 modules. |
 
 <a id="types-that-depend-on-values"></a>
@@ -233,8 +233,8 @@ blood-oath proof bench math/combined.proof --dag
 | [Byte midpoint](docs/goals/midpoint.txt) | 15,218 B | 1.64 ms | 561 ms | 8.18 ms |
 | [`u32` midpoint](docs/goals/midpoint_u32.txt) | 15,362 B | 1.73 ms | 551 ms | 7.74 ms |
 | [Boolean scan](docs/goals/first.txt) | 17,731 B | 1.74 ms | 545 ms | 8.48 ms |
-| [Loop ↔ addition](examples/frozen/repeated.blood) | 36,943 B | 3.10 ms | 885 ms | 17.98 ms |
-| [Recursive substitution](examples/frozen/bisect.blood) | 40,845 B | 3.89 ms | 898 ms | 22.72 ms |
+| [Loop ↔ addition](examples/oaths/repeated.blood) | 36,943 B | 3.10 ms | 885 ms | 17.98 ms |
+| [Recursive substitution](examples/oaths/bisect.blood) | 40,845 B | 3.89 ms | 898 ms | 22.72 ms |
 | [Trial division](examples/primes/trial.blood) | 57,647 B | 6.05 ms | 557 ms | 40.15 ms |
 | [Byte sieve](examples/primes/sieve.blood) | 68,492 B | 6.60 ms | 575 ms | 44.15 ms |
 | [Packed sieve](examples/primes/packed.blood) | 96,958 B | 11.42 ms | 552 ms | 78.06 ms |

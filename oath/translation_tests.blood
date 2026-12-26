@@ -175,11 +175,11 @@ test "a translator omitting an arithmetic guard can still produce a valid raw gr
     assert t.observe(high,true)? is .Normal(0)
     let bad = frozen_roots(a,t,key)?
     assert good.spec != bad.spec
-    let text = std.sys.Fs.read_text("examples/frozen/double.proof")?
+    let text = std.sys.Fs.read_text("examples/oaths/double.proof")?
     let proof = text.replace("guard(I64NatBool(x+x),returned(x+x))","returned(x+x)")
         .replace("guard(I64NatBool(5+5),returned(5+5))","returned(5+5)")
         .replace("sum_ok(x,h),","")
-    std.sys.Fs.write_atomic("$dir/bounds.proof",std.sys.Fs.read_text("examples/frozen/bounds.proof")?)?
+    std.sys.Fs.write_atomic("$dir/bounds.proof",std.sys.Fs.read_text("examples/oaths/bounds.proof")?)?
     std.sys.Fs.write_atomic("$dir/missing.proof",proof)?
     let meter = Meter {}
     let artifact = Artifact { frames: meter.attachment_graph(a,bad,"$dir/missing.proof")? }

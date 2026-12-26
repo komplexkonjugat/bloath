@@ -1,11 +1,11 @@
 namespace oath
 
 const DOUBLE_CLAIM: str = "ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3"
-const DOUBLE_PATH: str = "examples/frozen/double.oath"
+const DOUBLE_PATH: str = "examples/oaths/double.oath"
 
 fn double_options() -> Options {
-    Options { file: "examples/frozen/double.blood", target: "demo.double", frozen: .Some(DOUBLE_PATH),
-              expected: .Some(DOUBLE_CLAIM), attachment: .Some("examples/frozen/double.proof"), budget: 0 }
+    Options { file: "examples/oaths/double.blood", target: "demo.double", frozen: .Some(DOUBLE_PATH),
+              expected: .Some(DOUBLE_CLAIM), attachment: .Some("examples/oaths/double.proof"), budget: 0 }
 }
 
 fn frozen_report(p: Program, opt: Options) -> Report needs { std.sys.Fs } fails { Problem } {
@@ -25,8 +25,8 @@ test "portable roles check the reconstructed statements, independent of auxiliar
     let first = frozen_report(p,opt)?
     assert first.code() == 0 && !first.cached && first.claim == DOUBLE_CLAIM
     assert first.graph is .Some(GraphStatistics { modules: 4, declarations: 210, nodes: 14785, fuel: 301762, peak_nodes: 4686 })
-    let text = std.sys.Fs.read_text("examples/frozen/double.proof")?
-    std.sys.Fs.write_atomic("$dir/bounds.proof",std.sys.Fs.read_text("examples/frozen/bounds.proof")?)?
+    let text = std.sys.Fs.read_text("examples/oaths/double.proof")?
+    std.sys.Fs.write_atomic("$dir/bounds.proof",std.sys.Fs.read_text("examples/oaths/bounds.proof")?)?
     std.sys.Fs.write_atomic("$dir/extra.proof","import spec\ndef guard -> Nat { 0 }\ntheorem entry -> Nat { 1 }")?
     let root = text.replace("import bounds","import extra\nimport bounds").replace("guard(","machine.guard(")
     std.sys.Fs.write_atomic("$dir/other.proof",root)?
@@ -142,13 +142,13 @@ test "a witness is evidence only and cannot be changed under an old live theorem
     m.witness = [1000000]
     std.sys.Fs.write_atomic(path,std.json.encode(m))?
     for file in ["spec","bounds"] {
-        std.sys.Fs.write_atomic("$dir/$file.proof",std.sys.Fs.read_text("examples/frozen/$file.proof")?)?
+        std.sys.Fs.write_atomic("$dir/$file.proof",std.sys.Fs.read_text("examples/oaths/$file.proof")?)?
     }
     opt.attachment = .None
     opt.frozen = .Some(path.clone())
     let .Err(error) = try frozen_report(p,opt) else { assert false; return }
     assert error.why.contains("reconstructed goals")
-    let proof = std.sys.Fs.read_text("examples/frozen/double.proof")?.replace("5","1000000")
+    let proof = std.sys.Fs.read_text("examples/oaths/double.proof")?.replace("5","1000000")
     std.sys.Fs.write_atomic("$dir/large.proof",proof)?
     opt.attachment = .Some("$dir/large.proof")
     let second = frozen_report(p,opt)?
@@ -160,7 +160,7 @@ test "a witness is evidence only and cannot be changed under an old live theorem
     m.witness = [1000001]
     std.sys.Fs.write_atomic(path,std.json.encode(m))?
     opt.attachment = .Some("$dir/large.proof")
-    let bad = std.sys.Fs.read_text("examples/frozen/double.proof")?.replace("5","1000001")
+    let bad = std.sys.Fs.read_text("examples/oaths/double.proof")?.replace("5","1000001")
     std.sys.Fs.write_atomic("$dir/large.proof",bad)?
     let .Err(failure) = try frozen_report(p,opt) else { assert false; return }
     assert failure.why.contains("false comparison")
@@ -180,7 +180,7 @@ test "a renamed implementation can reuse source roles but cannot reuse a bound c
     let p = compile(source.replace("double","twice"),m.target)?
     assert (try frozen_report(p,opt)) is .Err
     std.sys.Fs.write_atomic("$dir/test.oath",std.json.encode(m))?
-    std.sys.Fs.write_atomic("$dir/spec.proof",std.sys.Fs.read_text("examples/frozen/spec.proof")?)?
+    std.sys.Fs.write_atomic("$dir/spec.proof",std.sys.Fs.read_text("examples/oaths/spec.proof")?)?
     opt.frozen = .Some("$dir/test.oath")
     opt.output = .None
     let renamed = frozen_report(p,opt)?

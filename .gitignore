@@ -11,7 +11,7 @@
 /blood-oath
 /build/
 *.oath
-!/examples/frozen/*.oath
+!/examples/oaths/*.oath
 !/examples/primes/*.oath
 !/examples/slices/*.oath
 !/lean/Checks/views/*.oath

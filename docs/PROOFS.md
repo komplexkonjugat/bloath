@@ -13,7 +13,7 @@ Each command checks a complete ordered collection of definitions and theorems.
 Proofs concern the pure functions defined in these files. To connect a
 proof to a Blood function, use the [linked verifier](BRIDGE.md). It uses
 the same calculus. You can [attach derivations](#attaching-a-proof-to-a-blood-function)
-for an inline contract or supply an [Oath](FROZEN.md), a specification
+for an inline contract or supply an [Oath](OATHS.md), a specification
 pinned outside the function, and a proof graph.
 For an example shared by two algorithms, see the [prime library](../math/primes.proof)
 and its use in [trial division and a sieve](PRIMES.md).
@@ -209,7 +209,7 @@ matching `.ogp`. Both routes check the entire graph from
 scratch. The default `.ocs`/`.ocp` mode and `--dag` are explicit choices;
 there is no retry in another mode. Ordinary contract attachments use the
 exact ordered suffix described below. Oath attachments can import
-[private modules](FROZEN.md#writing-an-attachment).
+[private modules](OATHS.md#writing-an-attachment).
 
 In the JSON report, `subject` is the digest of the complete `.ogs`,
 `graph.root` is the root module ID, and theorem names start with the
@@ -289,7 +289,7 @@ This keeps the quotient and remainder symbolic throughout checking.
 ## Attaching a proof to a Blood function
 
 This section covers ordinary contracts. For a proof against a separately
-approved function and domain, see [Oath attachments](FROZEN.md#writing-an-attachment).
+approved function and domain, see [Oath attachments](OATHS.md#writing-an-attachment).
 For a caller with read-only inputs, see [reuse a scalar proof](SLICES.md#reuse-a-scalar-proof)
 and [compare two slices](SLICES.md#compare-two-slices). Both use the same
 proof language and kernel.
@@ -354,7 +354,7 @@ an explicit signature.
 |---|---|---|
 | Contract or Oath proof | `entry`, `live` | Keep `theorem progress` for the Boolean scan or `theorem all_widths` for the published mean when printed. |
 | Slice caller | `entry`, `live` | Keep explicit `theorem swap` for the left caller of a [substitution](SLICES.md#substitute-a-helper). |
-| Wrong result under an Oath | `domain`, `expected` | Prove the requested input and answer. See the [point example](FROZEN.md#refute-a-wrong-result). |
+| Wrong result under an Oath | `domain`, `expected` | Prove the requested input and answer. See the [point example](OATHS.md#refute-a-wrong-result). |
 | Trap under an Oath | `domain` | The evaluator must confirm the trap. |
 
 Use the shorthand only in the attachment itself. For a graph this means
@@ -430,12 +430,12 @@ for an admission proof at some finite number of visits. In `countdown`,
 the state is one natural, the invariant is `Unit` and the decreasing
 measure is the state itself. A bound of 2 visits suffices at input 1:
 one subtraction, then an exit test. The step must also satisfy the
-linked `ensures` branch on exit. The separate [loop under an Oath](FROZEN.md#prove-a-loop)
+linked `ensures` branch on exit. The separate [loop under an Oath](OATHS.md#prove-a-loop)
 uses a two-cell state and an imported proof of progress.
 
 For [direct recursion](BRIDGE.md#direct-recursion), see
 [recede](../examples/recede.proof) for a contract attachment and
-[two implementations under one Oath](FROZEN.md#prove-a-recursive-function) for
+[two implementations under one Oath](OATHS.md#prove-a-recursive-function) for
 modular proofs. Two optional libraries support divide-and-conquer proofs:
 [parity](../math/parity.proof) proves strict decrease for `n/2` when
 `n > 0` and reconstructs the even and odd indices using `n%2`.
