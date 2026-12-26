@@ -60,6 +60,9 @@ fn NativeInputs.check_headers(native: NativeInputs, pr: Project, compiled: Vec<s
     }
     let results = run_clang(commands)?
     for i in 0..proof.jobs.len() {
+        if results[2*i].timed_out || results[2*i+1].timed_out {
+            fail Problem { why: "native header lookup timed out for ${proof.jobs[i].src}" }
+        }
         let bad = Problem { why: "output ${pr.out} conflicts with native header lookup for ${proof.jobs[i].src}" }
         if !(results[2*i].status is .Code { code: 0 }) || !(results[2*i+1].status is .Code { code: 0 }) { fail bad }
         let before = std.sys.Fs.read_regular_bounded("${pr.work}/$i-before.d",64*1024*1024) ?? fail bad
