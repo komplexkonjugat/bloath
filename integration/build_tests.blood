@@ -95,6 +95,9 @@ test "distribution proof and replay require the bundled standard library" provid
             let _ = run("tar", ["-xzf","build/$name","-C","$stage/unpacked"])?
             require_same_package("$root/bin",bin)?
             require_same_package("$root/proofs","$OUTPUT/proofs")?
+            let guide = std.sys.Fs.read_text("$root/README.md")?
+            assert guide.contains("archive=blood-oath-$expected-blood-$RELEASE-x86_64-unknown-linux-gnu.tar.gz\n")
+            assert guide.contains("Blood Oath `$expected`")
             assert fresh == std.sys.Fs.read_text("$root/midpoint.json")?
             let replay = bundled_command(root, ["replay","examples","example.midpoint","proofs/midpoint.ocp","--json"])?
             assert replay.env == .Some(["PATH=/nonexistent"])
