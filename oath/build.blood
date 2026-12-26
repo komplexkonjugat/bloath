@@ -1,0 +1,387 @@
+/// Build one ordinary package entry or ordered library export set. All
+/// compiler queries and intermediate objects belong to this invocation.
+namespace oath
+
+const BUILD_USAGE: str = "Usage: blood-oath build [ENTRY] [-o OUT] [--dev | --release] [--explain]\n  [--emit exe|cdylib|staticlib] [--target TRIPLE] [--opt 0|1|2|3|s|z] [--lto off|thin|full]\nOmit ENTRY to use package.blood. Use . --cdylib -o OUT for all library exports.\nReachable @oath functions must verify. Refuted: exit 1. Unknown or build failure: exit 2.\n"
+
+struct Project {
+    root: str
+    work: str
+    entry: str
+    selection: BuildSelection
+    roots: blood.drive.Qv2Roots
+    local_std: bool
+    out: str
+    destination: Destination
+    manifest: blood.Hash
+    target: blood.drive_core.Target
+    kind: blood.drive_core.LinkKind
+    purpose: blood.drive_core.EmitPurpose
+    rt_prefix: str
+    cc_path: str
+    cc: blood.emit.CcIdentity
+    explain: bool
+}
+
+struct BuildRefuted { report: str }
+
+// Keep the bootstrap store command (and non-build verbs with an operand
+// named "build") on Blood's dispatcher. Never retry a failed project build
+// there: doing so could publish an image after a verification refusal.
+fn project_command(args: Vec<str>) -> Option<u8>
+    needs { std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Process }
+{
+    // Keep a switch in the same position while Blood checks option
+    // arity. Removing it could turn `-o --explain foo` into `-o foo`.
+    let argv = args.clone()
+    let count = 0u64
+    for arg in mut argv {
+        if arg == "--" { break }
+        if arg == "--explain" { count += 1; arg = "--no-color" }
+    }
+    let verb = blood.drive.scan_verb(argv)
+    let inv = try { blood.drive.parse_args(argv,"",.Compact)? } catch {
+        e => {
+            if e is .VerbHelpRequested { verb: "build" } || (verb == "build" && e is .HelpRequested) {
+                std.sys.Stdio.write_out(BUILD_USAGE) ?? return .Some(2)
+                return .Some(0)
+            }
+            if verb != "build" || e is .HelpAllRequested | .VersionRequested { return .None }
+            std.sys.Stdio.write_err_bytes("UNKNOWN  ${blood.drive.cli_error_message(e)}\n") ?? ()
+            return .Some(2)
+        }
+    }
+    if !(inv.cmd is .Build) {
+        if inv.cmd is .BuildStdStore && count != 0 {
+            std.sys.Stdio.write_err_bytes("UNKNOWN  --explain requires a project build\n") ?? ()
+            return .Some(2)
+        }
+        return .None
+    }
+    try {
+        if count > 1 { fail Problem { why: "duplicate --explain" } }
+        let dir = blood.drive_core.scratch_work_dir("oath-build") ?? fail Problem { why: "cannot stage build" }
+        defer { std.os.remove_all(dir) ?? () }
+        inv.db = "$dir/db"
+        let tool = Compiler.open(dir)?
+        let project = resolve_project(mut inv,dir,tool.lib.dir,count == 1)?
+        let text = project.build(inv,mut tool)?
+        // The atomic rename has committed. Even a closed output stream
+        // cannot turn publication into a reported failure.
+        std.sys.Stdio.write_out(text) ?? ()
+        .Some(0)
+    } catch {
+        BuildRefuted { report } => { std.sys.Stdio.write_err_bytes(report) ?? (); .Some(1) }
+        Problem { why } => { std.sys.Stdio.write_err_bytes("UNKNOWN  $why\n") ?? (); .Some(2) }
+    }
+}
+
+// A directory operand can name a package outside the workspace member
+// list. Its entry field still participates in selecting the build, even
+// though pkg_manifest_hash does not cover that package.
+@derive(Eq)
+struct BuildSelection {
+    argument: str
+    selector: str
+    file: bool
+    manifest: Option<(str,blood.Hash)>
+}
+
+priv fn project_entry(mut disk: blood.drive_core.Disk, root: str, cwd: str, argument: str, kind: blood.drive_core.LinkKind)
+    -> BuildSelection needs { std.os.Libc, std.sys.Fs } fails { Problem }
+{
+    let library = blood.drive_core.link_is_library(kind)
+    let entry = argument.trim()
+    let from: Option<str> = .None
+    if entry == "" {
+        let .Package { dir } = blood.drive_core.pkg_enclosing_package(mut disk,cwd) else {
+            fail Problem { why: "pass an entry or run build inside a package" }
+        }
+        from = .Some(dir)
+    } else if !library && (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(entry))) is .Ok(st) && st.kind is .Dir {
+        let dir = std.os.physical_path(entry) ?? fail Problem { why: "cannot resolve directory $entry" }
+        if dir != root && !dir.starts_with("$root/") { fail Problem { why: "$entry is outside $root" } }
+        from = .Some(dir)
+    }
+    let manifest: Option<(str,blood.Hash)> = .None
+    if from is .Some(dir) {
+        let path = "$dir/package.blood"
+        let text = blood.drive_core.pkg_file_text(mut disk,path) ?? fail Problem { why: "cannot read $path" }
+        let pkg = blood.drive_core.pkg_decode(text) ?? fail Problem { why: "cannot parse $path" }
+        entry = pkg.entry.trim()
+        if entry == "" { fail Problem { why: "$path has no entry; pass an entry or add an entry field" } }
+        manifest = .Some((path,blood.ingest.source_digest(text)))
+    }
+    let file = !library && entry.ends_with(".blood") &&
+        (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str("$root/$entry"))) is .Ok(st) && st.kind is .File
+    let selector = if library || entry.ends_with(".blood") { entry } else { symbol_path(entry) }
+    BuildSelection { argument: argument.clone(), selector, file, manifest }
+}
+
+fn Project.confirm_selection(pr: Project, mut disk: blood.drive_core.Disk)
+    needs { std.os.Libc, std.sys.Fs } fails { Problem }
+{
+    let sel = pr.selection
+    let label = if sel.manifest is .Some((path,_)) { path } else { sel.argument }
+    let bad = Problem { why: "entry selection changed during build: $label" }
+    let cwd = std.os.physical_path(".") ?? fail bad
+    if (blood.drive_core.pkg_root_above(mut disk,cwd) ?? fail bad) != pr.root ||
+       (project_entry(mut disk,pr.root,cwd,sel.argument,pr.kind) ?? fail bad) != sel { fail bad }
+}
+
+priv fn symbol_path(entry: str) -> str {
+    if !entry.contains("r#") || entry.contains("/") || entry.contains("\\") { return entry.clone() }
+    let parts = entry.split(".")
+    for part in mut parts {
+        if part.starts_with("r#") && blood.codec.nominal_ident_ok(part[2..part.len]) {
+            part = part[2..part.len].clone()
+        }
+    }
+    std.text.join(parts,".")
+}
+
+// A dotted selector can be a namespace. Propose a package-qualified
+// function from the ordinary sources, then check the complete selection
+// (including non-functions) against the compiler's captured declarations.
+priv fn executable_entry(pkg: blood.drive_core.PkgProgram, root: str, selector: str, file: bool) -> blood_core.DefName
+    needs { std.sys.Fs } fails { Problem }
+{
+    let bad = Problem { why: "expected exactly one build entry: $selector" }
+    let entry: Option<blood_core.DefName> = .None
+    let scratch = blood.parse_scratch_new()
+    for f in pkg.files {
+        if file && selector != f.path { continue }
+        let text = std.sys.Fs.read_text(project_path(root,pkg.package_cache,f.path)?) ?? fail bad
+        let tree = try { blood.resolve.parse_for_unit_with_scratch(f.path,f.batch,text,mut scratch)? }
+            catch { blood.Rejected { diags } => fail Problem { why: rejected(f.path,text,diags) } }
+        for item in tree.items {
+            if !(item.kind is .Fn) { continue }
+            let key = blood.declared_key(item,if item.ns == "" { tree.ns } else { item.ns },item.name)
+            if !file && selector != key.leaf && selector != key.full && selector != key.bind_ns { continue }
+            if entry is .Some { fail bad }
+            let owner = blood.ingest.pkg_id_of_path(pkg.pkgs,f.path)
+            let name = pkg.names.get_cloned(owner) ?? fail bad
+            entry = .Some(blood_core.DefName { pkg: name, ns: move key.bind_ns, label: move key.leaf })
+        }
+        blood.parse_scratch_recycle(mut scratch,move tree)
+    }
+    entry ?? fail bad
+}
+
+priv fn Project.check_entry(pr: Project, mut read: blood.drive.Qv2Read) needs { std.sys.Fs } fails { Problem } {
+    let selector = pr.selection.selector
+    let bad = Problem { why: "expected exactly one build entry: $selector" }
+    let .Member(id) = read.roots[0].product.subject else { fail bad }
+    let binding = read.cs.binding(id) ?? fail bad
+    let found = false
+    for d in read.decls {
+        if d.is_test || !read.observed.contains(d.path) { continue }
+        let full = blood.declared_join(d.name.ns,d.name.label)
+        if pr.selection.file {
+            if d.path != selector { continue }
+        } else if selector != d.name.label && selector != d.name.ns && selector != full { continue }
+        if found || full != pr.entry || read.roots[0].name != full { fail bad }
+        if binding != d.name { fail bad }
+        found = true
+    }
+    if !found { fail bad }
+}
+
+@derive(Copy)
+enum EntrySpelling { Symbol, File, Member }
+
+fn project_output(entry: str, kind: blood.drive_core.LinkKind, target: blood.drive_core.Target,
+                  spelling: EntrySpelling = .Symbol) -> str fails { Problem } {
+    let bad = Problem { why: "cannot derive output from $entry; pass -o OUT" }
+    if entry == ".blood" || entry.contains("/") || entry.contains("\\") || blood.drive_core.path_is_drive_prefix(entry) { fail bad }
+    if spelling is .File {
+        if !entry.ends_with(".blood") || entry.len <= 6 { fail bad }
+        let name = entry[0..entry.len-6].trim()
+        if name == "" || name.contains(".") || blood.drive_core.win_reserved_device(name) is .Some { fail bad }
+        return "$name${target.profile().exe_ext()}"
+    }
+    let name = if spelling is .Member { entry.clone() } else { symbol_path(entry) }
+    let parts = name.split(".")
+    if name.ends_with(".main") && name.len > 5 { let _ = parts.pop() ?? fail bad }
+    let stem = loop {
+        let s = (parts.pop() ?? fail bad).trim()
+        if s != "" { break s }
+    }
+    if blood.drive_core.win_reserved_device(stem) is .Some { fail bad }
+    let profile = target.profile()
+    if kind is .StaticLib { return "lib$stem.a" }
+    if blood.drive_core.link_is_shared(kind) {
+        let prefix = if target.is_wasm() { "" } else { "lib" }
+        return "$prefix$stem${profile.dylib_ext()}"
+    }
+    "$stem${profile.exe_ext()}"
+}
+
+priv fn resolve_project(mut inv: blood.drive.CliInvocation, work: str, store: str, explain: bool)
+    -> Project needs { std.os.Libc, std.sys.Env, std.sys.Fs } fails { Problem }
+{
+    let .Build { entry, out, target, dev, symbols, strip_blame, no_fallback, kind, state_type, emit_header,
+                 emit_ir, rt_prefix, sanitizer, lto, pgo, opt } = inv.cmd.clone() else { fail Problem { why: "expected build" } }
+    if inv.db_explicit || inv.slot is .Some || inv.branch_explicit || inv.frozen || !(inv.profile is .Off) ||
+       inv.format is .Json { fail Problem { why: "this build requires a fresh checkout and text diagnostics" } }
+    if emit_header is .Some || state_type is .Some || emit_ir || symbols || strip_blame || no_fallback ||
+       !(sanitizer is .None) || !(blood.drive_core.pgo_mode_or_env(pgo) is .Off) ||
+       !(kind is .Executable | .CDylib | .StaticLib) {
+        fail Problem { why: "unsupported build options; see blood-oath build --help" }
+    }
+    let pt = blood.drive_core.Target.parse_or_host(blood.drive.resolve_cli_target(target))
+        ?? fail Problem { why: "unknown target $target" }
+    if blood.drive.qv2_link_refusal(kind,pt.triple(),emit_header) is .Some(why) { fail Problem { why } }
+    if !pt.is_elf() && !pt.is_wasm() { fail Problem { why: "expected an ELF or WebAssembly target" } }
+    let disk = blood.drive_core.system_disk()
+    let cwd = std.os.physical_path(".") ?? fail Problem { why: "cannot resolve working directory" }
+    let root = blood.drive_core.pkg_root_above(mut disk,cwd) ?? fail Problem { why: "no Blood package or workspace at $cwd" }
+    let manifest = blood.drive_core.pkg_manifest_hash(mut disk,root) ?? fail Problem { why: "cannot identify package manifests in $root" }
+    Capture { root: root.clone() }.check_toolchain()?
+    let pkg = discover_sources(mut disk,root)?
+    let local_std = pkg.pkgs.any(|p| p.trust is .Std)
+    let selection = project_entry(mut disk,root,cwd,entry,kind)?
+    let selector = selection.selector
+    let library = blood.drive_core.link_is_library(kind)
+    let (name,roots) = if library {
+        (selector.clone(),blood.drive.Qv2Roots.Cdylib { target: selector.clone() })
+    } else {
+        let def = executable_entry(pkg,root,selector,selection.file)?
+        (blood.declared_join(def.ns,def.label),blood.drive.Qv2Roots.Defs([def]))
+    }
+    let spelling: EntrySpelling = if selection.file { .File } else if library && pkg.member_dirs.contains(selector) { .Member } else { .Symbol }
+    let dest = if out.trim() == "" { project_output(selector,kind,pt,spelling)? } else { out.clone() }
+    let destination = build_destination(dest,store,pkg.package_cache)?
+    let purpose: blood.drive_core.EmitPurpose = if dev { .Dev } else { .Release }
+    let knobs = blood.drive_core.BuildKnobs { opt, lto, pgo: pgo.clone() }
+    let driver = blood.drive_core.cc_program_for_link(pt,kind,.None) ?? fail Problem { why: "missing compiler driver" }
+    let cc_path = std.sys.which(driver,.BinaryOnly) ?? fail Problem { why: "cannot find $driver" }
+    if !std.path.is_abs(cc_path) { cc_path = std.path.join(cwd,cc_path) }
+    // Both profiles compile the just-rendered text through the same
+    // Clang driver, bypassing in-process backends and all object caches.
+    blood.drive_core.host_set_knob(if dev { "DEV_CC" } else { "RELEASE_CC" },"clang")
+    let cc = try {
+        blood.emit.cc_validate_build_knobs(pt.triple(),purpose,knobs)?
+        blood.emit.cc_identity_from_digest(blood.emit.emit_cc_digest_with_knobs(cc_path,pt.triple(),purpose,kind,knobs)?)
+    } catch { e => fail emission_problem(e) }
+    if !(cc.backend is .Clang) || !blood.drive_core.link_cc_is_clang(cc_path) || cc.target != pt.triple() {
+        fail Problem { why: "expected a Clang driver for ${pt.triple()}" }
+    }
+    inv.cmd = .Build { entry: name.clone(), out: dest.clone(), target: pt.triple(), dev, kind,
+                       rt_prefix: rt_prefix.clone(), lto, pgo, opt }
+    Project { root, work: work.clone(), entry: name, selection, roots, local_std, out: dest, destination, manifest, target: pt, kind, purpose,
+              rt_prefix, cc_path, cc, explain }
+}
+
+priv fn Project.checkout(pr: Project, inv: blood.drive.CliInvocation, mut tool: Compiler)
+    -> blood.drive.Qv2Read needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
+{
+    let prof = blood.drive_core.RunProfile.off()
+    let lib = if pr.local_std { blood.drive.QueryStd {} } else { tool.lib.clone() }
+    let query = blood.drive.qv2_b2b_prepare_at(inv,pr.root,mut lib,tool.id,inv.cmd,pr.roots,.None,[],mut prof)
+        ?? fail Problem { why: "cannot read the build checkout" }
+    let read = match query { .Ok(v) => v, .Err(e) => fail Problem { why: e.text } }
+    errdefer read.cs.close()
+    if !read.cs.is_clean() { fail Problem { why: blood.drive.qv2_b2b_verdict(mut read,.Compact,"build").text } }
+    if read.roots.len() != 1 || read.root != pr.root || read.target != pr.target.triple() ||
+       !(read.program.purpose is .Ordinary) { fail Problem { why: "unexpected build selection" } }
+    if pr.local_std { check_local_std(mut tool.lib,read)? }
+    if pr.kind is .Executable { pr.check_entry(mut read)? }
+    read
+}
+
+priv fn Project.symbols(pr: Project, mut read: blood.drive.Qv2Read, link: blood.query.LinkInputs)
+    -> Option<Vec<str>> needs { std.sys.Fs } fails { Problem }
+{
+    let bad = Problem { why: "inconsistent build target or exports" }
+    let raw = read.request.parameters.get_cloned(blood.query.close_target_key()) ?? fail bad
+    let target = blood_core.unpacked<blood.query.CloseTarget>(raw) ?? fail bad
+    if target.triple != pr.target.triple() || link.request.target != target.triple ||
+       link.request.exports != [blood.query.as_lineage(id) for id in target.exports] { fail bad }
+    if !blood.drive_core.link_is_library(pr.kind) {
+        if target.exports.len() != 0 { fail bad }
+        return .None
+    }
+    if target.exports.len() == 0 { fail bad }
+    .Some(blood.drive.qv2_export_symbols(mut read.cs,target.exports) ?? fail bad)
+}
+
+// The public cold scan performs release move specialization. Supply
+// Blood's canonical type names before it renders glue, discarding the
+// optional dependency index built without those labels. For a fallible
+// main the entry shim already refers to unlabeled glue, so keep that
+// spelling consistently throughout the image.
+priv fn glue_labels(mut read: blood.drive.Qv2Read, prog: blood.query.ClosedBundle, mut inp: blood.emit.DirectEmitInput)
+    needs { std.sys.Fs } fails { Problem }
+{
+    if prog.nominal_order.len() == 0 { return }
+    if prog.entry is .Main { entry_unit, .. } {
+        let id = prog.units[entry_unit].id
+        for item in inp.table.callees {
+            if item.id == id && item.failure is .Some { return }
+        }
+    }
+    let names = blood.drive.prof_nominal_defs_from_session(mut read.cs,prog)
+    let labels = blood.drive.prof_nominal_by_key(names,prog) ?? fail Problem { why: "cannot name build layouts" }
+    for id in prog.nominal_order {
+        if labels.get_cloned(id) is .Some(label) && label != "" { inp.table.nominal_labels.push((id,label)) }
+    }
+    if inp.table.nominal_labels.len() != 0 { inp.dep_index = .None }
+}
+
+priv fn Project.build(pr: Project, inv: blood.drive.CliInvocation, mut tool: Compiler)
+    -> str needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem, BuildRefuted }
+{
+    let read = pr.checkout(inv,mut tool)?
+    defer read.cs.close()
+    let anchor = read.roots[0].product
+    let link = read.cs.selected_link(anchor) ?? fail Problem { why: "missing selected build closure" }
+    let symbols = pr.symbols(mut read,link)?
+    let disk = blood.drive_core.system_disk()
+    let reached = blood.drive.qv2_reached_packages(link,read.program.pkgs,read.program.names)
+    let spec = blood.drive.qv2_wasm_filter_native(mut disk,pr.root,reached,read.roots[0].native,read.target)
+    let native = pr.native_inputs(move spec)?
+    tool.lib.files = .None
+    let inputs = BuildInputs { observed: read.observed.clone(), cache: read.program.package_cache.clone(),
+                               store: tool.lib.clone() }
+    inputs.confirm(pr)?
+    let closed = read.cs.closed_with_link(anchor,link) ?? fail Problem { why: "cannot close ${pr.entry}" }
+    let prog = blood.drive.qv2_target_program(move closed,pr.kind)
+    let emitter = tool.id.emitter.clone()
+    let (plan,inp,stats) = try {
+        blood.emit.emit_build_direct_input_scanned(prog.clone(),pr.purpose,pr.cc_path,pr.cc,"",emitter,
+                                                  blood.emit.emit_width(),.None,false)?
+    } catch { e => fail emission_problem(e) }
+    if stats.hits != 0 || stats.misses == 0 || prog.target != read.target || plan.target != prog.target ||
+       inp.table.target != prog.target || inp.host_cache is .Some || inp.backing_objs is .Some ||
+       inp.objs_dir != "" || inp.table.unchecked_bounds ||
+       blood.emit.obj_receipt_purpose_tag(inp.purpose) != blood.emit.obj_receipt_purpose_tag(pr.purpose) ||
+       inp.cc_path != pr.cc_path || blood.codec.pack(inp.cc) != blood.codec.pack(pr.cc) {
+        fail Problem { why: "expected a fresh build plan for ${pr.target.triple()}" }
+    }
+    glue_labels(mut read,prog,mut inp)?
+    let checked = pr.check_units(tool,mut read,link,prog,plan,mut inp,mut inputs)?
+    let cold = try { blood.emit.emit_direct_cold_shards(plan,mut inp,false)? }
+        catch { e => fail emission_problem(e) }
+    let units = place_definitions(plan,move cold,mut checked.edits)?
+    let objects = compile_objects(pr.work,units,pr.cc_path,pr.cc,pr.purpose)?
+    if pr.purpose is .Release && pr.kind is .Executable {
+        let cfg = blood.emit.EmitConfig { purpose: pr.purpose, emitter, cc: pr.cc.clone(), cc_path: pr.cc_path.clone() }
+        let stage = try { blood.emit.stage_ids_object(prog,cfg,pr.work)? } catch { e => fail emission_problem(e) }
+        if stage is .Some((path,_)) {
+            if checked.edits.len() != 0 { fail Problem { why: "cannot publish edited compiler stage identities" } }
+            let raw = std.sys.Fs.read_regular_bounded(path,64*1024*1024) ?? fail Problem { why: "missing compiler stage record" }
+            objects.files.push(path)
+            objects.digests.push(sha(raw.view_of()))
+        }
+    }
+    let copies = 0u64
+    for edit in checked.edits { copies += edit.copies }
+    let result = checked.details
+    if pr.explain {
+        result.push("${checked.checked} verified, ${checked.edits.len()} optimized, $copies attached copies updated\n")
+    }
+    result.push("built ${pr.out} (${pr.target.triple()})\n")
+    pr.publish(objects,native,symbols,inputs)?
+    result
+}

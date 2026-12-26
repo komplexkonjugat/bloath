@@ -1,0 +1,102 @@
+/// Blood's native input proof binds library bytes and negative probes,
+/// but exposes only their aggregate digest. Check separately that the
+/// final rename cannot change that search, including transitive ELF
+/// dependencies and a new file that would shadow an existing library.
+namespace oath
+
+priv struct Libraries {
+    names: Vec<str> = []
+    seen: Set<str> = Set.new()
+}
+
+priv fn Libraries.include(mut libs: Libraries, move name: str) fails { Problem } {
+    if name == "" || name.contains("/") || name.contains("\\") || name.starts_with(":") {
+        fail Problem { why: "expected a library name without a path" }
+    }
+    if libs.seen.insert(name.clone()) { libs.names.push(move name) }
+}
+
+// The compiler has already checked the ELF records. Read the names
+// using the same pinned binary format readers, including every member
+// of a regular archive. Never interpret a linker script as an object.
+priv fn Libraries.object(mut libs: Libraries, bytes: [u8]) fails { Problem } {
+    let bad = Problem { why: "cannot inspect ELF library dependencies" }
+    let file = binfmt.parse_elf64(bytes) ?? fail bad
+    for sh in file.shdrs {
+        if sh.sh_type != binfmt.SHT_LLVM_DEPENDENT_LIBRARIES { continue }
+        let names = binfmt.span(bytes,sh.sh_offset,sh.sh_size) ?? fail bad
+        let start = 0u64
+        for i in 0..names.len {
+            if names[i] != 0 { continue }
+            if i > start { libs.include(std.bytes.to_str(names[start..i]) ?? fail bad)? }
+            start = i+1
+        }
+        if start != names.len { fail bad }
+    }
+}
+
+priv fn Libraries.dependencies(mut libs: Libraries, path: str) needs { std.sys.Fs } fails { Problem } {
+    let bad = Problem { why: "cannot inspect native library $path" }
+    let raw = std.sys.Fs.read_regular_bounded(path,512*1024*1024) ?? fail bad
+    let bytes = raw.view_of()
+    if !std.bytes.starts_with(bytes,b"!<arch>\n") { libs.object(bytes)?; return }
+    let archive = binfmt.parse_ar(bytes) ?? fail bad
+    for member in archive.members {
+        if member.is_symbol_table || member.is_string_table { continue }
+        libs.object(binfmt.span(bytes,member.data_offset,member.size) ?? fail bad)?
+    }
+}
+
+priv fn Project.library_dirs(pr: Project, link: blood.drive_core.LinkInputs) -> Vec<str> needs { std.sys.Env } {
+    let dirs = link.lib_dirs.clone()
+    for flag in link.ld_flags {
+        if flag.starts_with("-L") { dirs.push(flag[2..flag.len].clone()) }
+    }
+    if std.sys.Env.var("LIBRARY_PATH") is .Some(env) {
+        for dir in env.split(":") { dirs.push(if dir == "" { "." } else { dir.clone() }) }
+    }
+    if pr.target.is_elf() {
+        let abi = if pr.target.arch() is .Aarch64 { "aarch64-linux-gnu" } else { "x86_64-linux-gnu" }
+        dirs.append_move(["/usr/local/lib","/usr/lib/$abi","/usr/lib64","/usr/lib","/lib/$abi","/lib64","/lib"])
+    }
+    dirs
+}
+
+priv fn Destination.library(d: Destination, dirs: Vec<str>, name: str) -> Option<str>
+    needs { std.os.Libc } fails { Problem }
+{
+    for dir in dirs {
+        let here = (try std.os.physical_path(dir)) is .Ok(path) && path == d.parent
+        for leaf in ["lib$name.so","lib$name.a"] {
+            let path = "$dir/$leaf"
+            if here && d.leaf == leaf { fail Problem { why: "output would change library lookup at $path" } }
+            let st = std.sys.zero_stat()
+            let code = std.os.lstat_code(path,mut st)
+            if code == std.os.ENOENT || code == std.os.ENOTDIR { continue }
+            let bad = Problem { why: "cannot inspect library $path" }
+            if code != 0 { fail bad }
+            return .Some(std.os.physical_path(path) ?? fail bad)
+        }
+    }
+    .None
+}
+
+fn Project.check_libraries(pr: Project, dest: Option<std.sys.FileId>, link: blood.drive_core.LinkInputs)
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs } fails { Problem }
+{
+    if link.libs.len() == 0 { return }
+    let dirs = pr.library_dirs(link)
+    let libs = Libraries {}
+    for lib in link.libs { libs.include(blood.drive_core.link_optional_lib_name(lib) ?? lib.clone())? }
+    let i = 0u64
+    while i < libs.names.len() {
+        let path = pr.destination.library(dirs,libs.names[i])?
+        i += 1
+        // Only an unresolved optional name can be absent after the
+        // native proof. All earlier candidate paths were checked above.
+        if path is .Some(file) {
+            disjoint(dest,file)?
+            if pr.target.is_elf() { libs.dependencies(file)? }
+        }
+    }
+}
