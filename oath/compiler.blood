@@ -65,7 +65,7 @@ fn bridge_path(exe: Option<str>) -> str fails { Problem } {
 fn Compiler.open(db: str) -> Compiler needs { std.os.Libc, std.sys.Env } fails { Problem }
 {
     let exe = blood.drive_core.self_image_path()
-    let id = blood.emit.resolve_image_identity_cached() ?? fail Problem { why: "cannot identify checker executable" }
+    let id = blood.emit.resolve_image_identity_cached(.ReadWrite) ?? fail Problem { why: "cannot identify checker executable" }
     let disk = blood.drive_core.system_disk()
     let env = std.sys.Env.var("BLOOD_STD_STORE")
     let found = try { blood.drive.resolve_std_store_with(mut disk, db, env, exe)? }

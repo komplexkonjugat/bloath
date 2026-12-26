@@ -123,13 +123,9 @@ fn match_unit(release: OptWire, u: compiler.UnitInput, refs: Vec<blood.link.DefR
     let map = release_map(m,u,refs)?
     let f = m.functions[0].function
     let bad = Problem { why: "release frame differs from the direct unit" }
-    if u.target != release.wire.target || blood.codec.pack(u.rt_mode) != blood.codec.pack(runtime) || u.unchecked_bounds ||
-       counted_or_extended(u) || f.wired.len() != 0 || f.needs.len() != 0 || f.call_caps.len() != 0 { fail bad }
-    let normalized = compiler.remap_unit_function(map,f)
-    for row in f.call_muts {
-        let callee = map.defs.get_cloned(row.callee.to_u64()) ?? fail bad
-        normalized.call_muts.push(compiler.BirCallMut { callee, args: row.args.clone() })
-    }
+    if u.target != release.wire.target || blood.codec.pack(u.rt_mode) != blood.codec.pack(runtime) ||
+       u.unchecked_bounds || counted_or_extended(u) { fail bad }
+    let normalized = relocated_frame(map,f)?
     if blood.codec.pack(normalized) != blood.codec.pack(u.function) { fail bad }
 }
 

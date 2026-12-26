@@ -60,6 +60,11 @@ fn project_command(args: Vec<str>) -> Option<u8>
     }
     try {
         if count > 1 { fail Problem { why: "duplicate --explain" } }
+        // Refuse store overrides before opening the image identity cache.
+        if inv.db_explicit || inv.slot is .Some || inv.branch_explicit || inv.frozen || inv.read_only_store ||
+           !(inv.profile is .Off) || inv.format is .Json {
+            fail Problem { why: "this build requires a fresh checkout and text diagnostics" }
+        }
         let dir = blood.drive_core.scratch_work_dir("oath-build") ?? fail Problem { why: "cannot stage build" }
         defer { std.os.remove_all(dir) ?? () }
         inv.db = "$dir/db"
@@ -222,8 +227,6 @@ priv fn resolve_project(mut inv: blood.drive.CliInvocation, work: str, store: st
 {
     let .Build { entry, out, target, dev, symbols, strip_blame, no_fallback, kind, state_type, emit_header,
                  emit_ir, rt_prefix, sanitizer, lto, pgo, opt } = inv.cmd.clone() else { fail Problem { why: "expected build" } }
-    if inv.db_explicit || inv.slot is .Some || inv.branch_explicit || inv.frozen || !(inv.profile is .Off) ||
-       inv.format is .Json { fail Problem { why: "this build requires a fresh checkout and text diagnostics" } }
     if emit_header is .Some || state_type is .Some || emit_ir || symbols || strip_blame || no_fallback ||
        !(sanitizer is .None) || !(blood.drive_core.pgo_mode_or_env(pgo) is .Off) ||
        !(kind is .Executable | .CDylib | .StaticLib) {
