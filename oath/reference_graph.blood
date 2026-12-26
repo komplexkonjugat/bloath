@@ -1,0 +1,143 @@
+/// A reference graph has a pinned execution library followed by arbitrary
+/// checked lemmas and one consumer statement. There is no specification
+/// declaration. The two existential visit counts are independent.
+namespace oath
+
+struct DirectLibrary {
+    parts: Vec<oath.core.Segment>
+    recursion: bool = false
+    views: bool = false
+}
+
+@derive(Copy)
+enum ExecutionLibrary { Loops, Recursion, Views }
+
+fn direct_library(base: str, supplied: Vec<oath.core.Segment>, kind: ExecutionLibrary)
+    -> DirectLibrary needs { std.sys.Fs } fails { Problem }
+{
+    let recursion = kind is .Recursion
+    let views = kind is .Views
+    let n = if recursion || views { 3u64 } else { 2u64 }
+    let parts: Vec<oath.core.Segment> = []
+    let bad = Problem { why: "missing or altered reference execution library" }
+    if supplied.len() != 0 {
+        if supplied.len() <= n { fail bad }
+        for i in 0..n { parts.push(supplied[i].clone()) }
+    } else if views { parts = view_library(base)? }
+    else {
+        parts.push(machine_library(base)?)
+        parts.push(loop_library(base)?)
+        if recursion { parts.push(recursion_library(base,1)?) }
+    }
+    if views {
+        require_views(parts)?
+    } else {
+        require_pin(parts[0].spec,MACHINE_SIZE,MACHINE_SHA256)?
+        require_loops(parts[0],parts[1])?
+        if recursion {
+            if parts[2].deps != [1u64] { fail bad }
+            let combined = parts[0].spec.clone()
+            combined.entries.append_move(parts[1].spec.entries.clone())
+            combined.entries.append_move(parts[2].spec.entries.clone())
+            require_pin(combined,RECURSION_SIZE,RECURSION_SHA256)?
+        }
+    }
+    DirectLibrary { parts, recursion, views }
+}
+
+fn DirectLibrary.tree(l: DirectLibrary) -> Tree {
+    let g = Tree {}
+    for i in 0..l.parts.len() {
+        for d in l.parts[i].spec.entries {
+            g.register(if l.views && i == 2 { "views.${d.name}" } else { d.name })
+        }
+    }
+    g
+}
+
+fn DirectLibrary.name(l: DirectLibrary) -> str {
+    if l.recursion { "recursion" } else if l.views { "views" } else { "loops" }
+}
+
+fn DirectLibrary.sources(l: DirectLibrary) -> oath.math.Sources {
+    let s = oath.math.Sources {}
+    for i in 0..l.parts.len() {
+        let name = if i == 0 { "machine" } else if i == 1 { "loops" } else { l.name() }
+        s.fixed.insert(name.clone(),i)
+        s.imports.push(oath.proof.Imports { name, deps: l.parts[i].deps.clone() })
+        s.texts.push("")
+        s.edges -= l.parts[i].deps.len()
+    }
+    s
+}
+
+fn DirectLibrary.check(l: DirectLibrary, g: Vec<oath.core.Segment>, roots: Roots) fails { Problem } {
+    if g.len() == 0 { fail Problem { why: "empty reference graph" } }
+    l.check_at(g,roots,g.len()-1)?
+}
+
+fn DirectLibrary.check_at(l: DirectLibrary, g: Vec<oath.core.Segment>, roots: Roots, index: u64) fails { Problem } {
+    let n = l.parts.len()
+    let bad = Problem { why: "expected the reconstructed reference runs and ordered imports" }
+    if index < n || index >= g.len() { fail bad }
+    let last = g[index]
+    if last.spec != roots.spec || last.deps.get_cloned(0) != .Some(n-1) { fail bad }
+    for i in 0..n {
+        if g[i].deps != l.parts[i].deps || g[i].spec != l.parts[i].spec { fail bad }
+    }
+}
+
+fn DirectLibrary.compile(l: DirectLibrary, s: oath.math.Sources, roots: Roots, mut meter: Meter, template: bool)
+    -> Vec<oath.core.Segment> fails { Problem }
+{
+    let rec: Option<oath.core.Segment> = if l.recursion { .Some(l.parts[2].clone()) } else { .None }
+    let views: Option<oath.core.Segment> = if l.views { .Some(l.parts[2].clone()) } else { .None }
+    let goals = if template { oath.core.Module {} } else { roots.goals() }
+    let g = meter.compile_graph(s,l.parts[0],template,.Some(l.parts[1].clone()),rec,views,goals)?
+    seal_roles(roots,mut g[g.len()-1])?
+    l.check(g,roots)?
+    g
+}
+
+fn DirectLibrary.attach(l: DirectLibrary, file: str, roots: Roots, mut meter: Meter)
+    -> Artifact needs { std.sys.Fs } fails { Problem }
+{
+    let s = l.sources()
+    if (try s.attach(file,l.name())) is .Err(d) { fail source_problem(d) }
+    artifact_of(l.compile(s,roots,mut meter,false)?)?
+}
+
+fn DirectLibrary.template(l: DirectLibrary, p: Program, roots: Roots) -> str fails { Problem } {
+    let text = direct_text(l,p,roots)?
+    let header = "import ${l.name()}\n"
+    let s = l.sources()
+    if header.len+text.len > s.remaining { fail Problem { why: "reference template exceeds import budget" } }
+    s.imports.push(oath.proof.Imports { name: "goal", deps: [l.parts.len()-1] })
+    s.texts.push(text.clone())
+    let meter = Meter {}
+    let _ = l.compile(s,roots,mut meter,true)?
+    "$header$text"
+}
+
+fn direct_key(hash: str, ref_id: str, impl_id: str) -> [u8;32] {
+    std.crypto.sha256(blood.codec.pack(("oath.reference.pair.v1",hash.clone(),(ref_id.clone(),impl_id.clone()))).view_of())
+}
+
+fn Reference.roots(c: Reference, l: DirectLibrary, a: Trace, b: Trace, key: [u8;32]) -> Roots fails { Problem } {
+    let g = l.tree()
+    let nat = g.prim(.Nat)
+    let x = g.var(0)
+    let lo = g.num(c.domain.lo)
+    let hi = g.num(c.domain.hi)
+    let low = g.call("le",[lo,x])
+    let high = g.call("le",[x,hi])
+    let d = g.call("both",[low,high])
+    let h = g.call("Holds",[d])
+    let first = family(mut g,a,[x])?
+    let second = family(mut g,b,[x])?
+    let equal = g.call("EqualRuns",[first.run,second.run])
+    let entry = g.bind_all([nat,h],equal,true)
+    let roots = Roots {}
+    roots.add(g,"entry",std.enc.base32_str(key,.StandardNoPad),entry)?
+    roots
+}

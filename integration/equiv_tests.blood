@@ -22,11 +22,14 @@ test "equiv cold and cached CLI relink both files even when their qualified name
     let missing = replay.clone()
     missing.append_move(["--frozen","double.oath"])
     let denied = report(exe,dir,move missing,2)?
-    assert (denied.get("reason")?.as_str() ?? "").contains("--expect-claim")
+    assert (denied.get("reason")?.as_str() ?? "").contains("--expect-oath")
     let fresh = linked(exe,dir,prove.clone(),0)?
     let checked = checked_costs(fresh,["left specification","right specification","left attachment","right attachment"])?
     assert fresh.get("verdict")?.as_str() == .Some("PROVED") && fresh.get("mode")?.as_str() == .Some("equiv")
     assert fresh.get("claim")?.as_str() == .Some(APPROVED_DOUBLE)
+    let canonical = report(exe,dir,["equiv","loop.blood","demo.double","double.blood","demo.double",
+        "--oath","double.oath","--right-oath","double.oath","--expect-oath",APPROVED_DOUBLE,"--replay","pair.ogp"],0)?
+    assert canonical.get("oath_hash")? == fresh.get("claim")? && canonical.get("evidence_id")? == fresh.get("evidence_id")?
     assert fresh.get("left")?.get("implementation")? != fresh.get("right")?.get("implementation")?
     assert fresh.get("left")?.get("bir")? != fresh.get("right")?.get("bir")?
     assert fresh.get("graph")?.get("fuel")?.as_u64() == .Some(382775u64)
@@ -72,8 +75,8 @@ test "equiv cold and cached CLI relink both files even when their qualified name
     let spec = std.sys.Fs.read_text("$dir/spec.proof")?
     let manifest = std.sys.Fs.read_text("$dir/double.oath")?
     for (body,policy,reason) in [
-        (spec.replace("1000000","999999"),manifest.clone(),"differs from --expect-claim"),
-        (spec.replace("2*x","x"),manifest.clone(),"differs from --expect-claim"),
+        (spec.replace("1000000","999999"),manifest.clone(),"differs from --expect-oath"),
+        (spec.replace("2*x","x"),manifest.clone(),"differs from --expect-oath"),
         (spec.replace("def S","theorem S"),manifest.clone(),"opaque dependency"),
         (spec.replace("Nat { 2*x }","Bool { True }"),manifest.clone(),"wrong type"),
         ("$spec\ndef extra -> Nat { 0 }\n",manifest.clone(),"shared specification graph"),

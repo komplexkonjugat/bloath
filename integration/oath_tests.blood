@@ -74,7 +74,7 @@ test "OCV2 CLI binds a checked expectation or domain-only trap and repeats the e
     std.sys.Fs.write_atomic("$dir/spec.proof",std.sys.Fs.read_text("$dir/spec.proof")?.replace("1000000","999999"))?
     for request in [replay.clone(),hit.clone()] {
         let err = linked(exe,dir,request.clone(),2)?
-        assert (err.get("reason")?.as_str() ?? "").contains("differs from --expect-claim")
+        assert (err.get("reason")?.as_str() ?? "").contains("differs from --expect-oath")
     }
     copy_double(dir)?
     let _ = linked(exe,dir,replay.clone(),2)?
@@ -113,12 +113,16 @@ test "a separately approved frozen claim governs source, explicit and zero-budge
     let _ = invoke("blood",dir,["check","."],0)?
     let claim = report(exe,dir,["claim","double.oath"],0)?
     assert claim.get("claim")?.as_str() == .Some(APPROVED_DOUBLE)
+    assert claim.get("oath_hash")? == claim.get("claim")?
+    assert report(exe,dir,["oath","double.oath"],0)? == claim
     let inspected = report(exe,dir,["claim","double.oath","--costs"],0)?
     assert inspected.get("claim")? == claim.get("claim")?
     assert inspected.get("costs")?.get("elaboration")?.at(0)?.get("phase")?.as_str() == .Some("specification")
     // A manifest has no required suffix. Reject a colliding companion
     // before replacing either of the two graph files.
     let manifest = std.sys.Fs.read_text("$dir/double.oath")?
+    std.sys.Fs.write_atomic("$dir/current.oath",manifest.replace("\"frozen\"","\"oath\""))?
+    assert report(exe,dir,["oath","current.oath"],0)? == claim
     std.sys.Fs.write_atomic("$dir/clash.bir",manifest)?
     let clash = report(exe,dir,["prove","double.blood","demo.double","--proof","double.proof",
         "--frozen","clash.bir","--expect-claim",APPROVED_DOUBLE,"--out","clash.ogp","--emit-bir"],2)?
@@ -137,6 +141,11 @@ test "a separately approved frozen claim governs source, explicit and zero-budge
     let hit: Vec<str> = ["prove","double.blood","demo.double","--cache","cache","--budget","0"]
     let fresh = linked(exe,dir,prove.clone(),0)?
     assert fresh.get("verdict")?.as_str() == .Some("PROVED") && fresh.get("cached")?.as_bool() == .Some(false)
+    let modern = report(exe,dir,["replay","double.blood","demo.double","accepted.ogp",
+                                 "--oath","current.oath","--expect-oath",APPROVED_DOUBLE],0)?
+    for key in ["verdict","subject","claim","oath_hash","evidence_id","graph"] {
+        assert modern.get(key)? == fresh.get(key)?
+    }
     assert fresh.get("graph")?.get("fuel")?.as_u64() == .Some(301762u64)
     for field in ["claim","implementation","subject","witness"] { assert fresh.get(field)? == goals.get(field)? }
     let key = fresh.get("subject")?.as_str() ?? ""
@@ -188,7 +197,7 @@ test "a separately approved frozen claim governs source, explicit and zero-budge
         assert bad.get("cached")?.as_bool() == .Some(false) && bad.get("verdict")?.as_str() == .Some("UNKNOWN")
     }
     let unauthorized = report(exe,dir,["replay","double.blood","demo.double","accepted.ogp","--frozen","double.oath"],2)?
-    assert (unauthorized.get("reason")?.as_str() ?? "").contains("--expect-claim")
+    assert (unauthorized.get("reason")?.as_str() ?? "").contains("--expect-oath")
     let _ = report(exe,dir,replay.clone(),2)?
     let _ = report(exe,dir,["prove","double.blood","demo.double","--cache","cache"],2)?
 
@@ -237,7 +246,7 @@ test "a separately approved frozen claim governs source, explicit and zero-budge
     for request in [prove.clone(),replay.clone(),hit.clone()] {
         let refused = linked(exe,dir,request.clone(),2)?
         assert refused.get("verdict")?.as_str() == .Some("UNKNOWN") && refused.get("cached")?.as_bool() == .Some(false)
-        assert (refused.get("reason")?.as_str() ?? "").contains("differs from --expect-claim")
+        assert (refused.get("reason")?.as_str() ?? "").contains("differs from --expect-oath")
     }
     // Restore only the consumer's specification. Wrong graphs now fail
     // against the independently reconstructed prefix and theorem suffix.

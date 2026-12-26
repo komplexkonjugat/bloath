@@ -53,6 +53,12 @@ struct Report {
     contracts: Vec<Contract> = []
     mode: str = "contract"
     claim: str = ""
+    @std.Json(omit_empty: true)
+    oath_hash: str = ""
+    @std.Json(omit_empty: true)
+    reference: Option<Compared> = .None
+    @std.Json(omit_empty: true)
+    interval: Option<Interval> = .None
     implementation: str = ""
     subject: str = ""
     witness: Vec<u64> = []
@@ -91,7 +97,8 @@ fn Report.accept(mut r: Report, move result: Verdict) {
         }
         .Refuted(v) => {
             r.verdict = "REFUTED"
-            r.evidence_format = if r.mode == "slices" { VIEW_COUNTER } else if r.mode == "frozen" { COUNTEREXAMPLE } else { VIOLATION }
+            r.evidence_format = if r.mode == "slices" { VIEW_COUNTER }
+                else if r.mode == "frozen" || r.mode == "reference" { COUNTEREXAMPLE } else { VIOLATION }
             r.counterexample = .Some(move v)
         }
     }
@@ -120,7 +127,8 @@ fn Report.render(r: Report) -> str {
     }
     if r.bir != "" { out = "$out  BIR v${r.bir_version}     ${r.bir}\n" }
     if r.std_store != "" { out = "$out  std-store   ${r.std_store}\n" }
-    if r.claim != "" { out = "$out  claim       ${r.claim}\n" }
+    if r.claim != "" { out = "$out  Oath hash   ${r.claim}\n" }
+    if r.reference is .Some(a) { out = "$out  reference   ${a.file}:${a.target}\n" }
     if r.implementation != "" { out = "$out  impl        ${r.implementation}\n" }
     if r.subject != "" { out = "$out  subject     ${r.subject}\n" }
     if r.evidence_id != "" { out = "$out  evidence id ${r.evidence_id}\n" }
@@ -130,7 +138,11 @@ fn Report.render(r: Report) -> str {
         for clause in contract.clauses { out = "$out              $clause\n" }
     }
     if r.proof is .Some(p) {
-        if r.structured is .Some(w) {
+        if r.mode == "reference" && r.interval is .Some(d) {
+            out = "$out  proof       both return normally and agree on ${d.lo}..${d.hi}; admission at ${std.json.encode(r.witness)}\n"
+        } else if r.mode == "total" && r.structured is .Some(w) {
+            out = "$out  proof       normal termination on every represented input; admission at ${std.json.encode(w.values)}\n"
+        } else if r.structured is .Some(w) {
             out = "$out  proof       termination, safety and result bound; conditional exactness; admission at ${std.json.encode(w.values)}\n"
         } else if r.mode == "frozen" {
             out = "$out  proof       normal and correct on the approved domain; admission at ${std.json.encode(r.witness)}\n"

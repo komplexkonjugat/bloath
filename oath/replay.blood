@@ -98,7 +98,7 @@ fn confirm_trap(p: Program, t: Trace, input: Vec<u64>, frozen: bool) -> (Violati
     if frozen && !(kind is .IntegerOverflow | .DivisionByZero | .ShiftOutOfBounds | .AssertionFailed |
                    .RequiresViolation | .EnsuresViolation) &&
        !(t.owned && kind is .BoundsCheck) {
-        fail Problem { why: "unsupported frozen trap", site: .Some(at) }
+        fail Problem { why: "unsupported trap for this Oath", site: .Some(at) }
     }
     let expected = at
     let requires_at: Option<Location> = .None

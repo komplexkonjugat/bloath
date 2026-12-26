@@ -1,0 +1,8 @@
+namespace probe
+
+@oath
+pub fn original(x: i64) -> i64
+    requires 0 <= x && x <= 1_000
+{
+    x
+}

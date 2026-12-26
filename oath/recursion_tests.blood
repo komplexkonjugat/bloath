@@ -88,7 +88,7 @@ test "recursive signed arithmetic distinguishes negative results from genuine ov
             // Stock Blood rejects literal % 0 before lowering. Mutate the
             // decoded constant to exercise the verifier's own rejection.
             for v in mut u.values { if v.expr is .Literal(2) { v.expr = .Literal(0) } }
-            assert (try require_interface(d,r,u)) is .Err(Problem { why: "literal zero divisor in frozen remainder" })
+            assert (try require_interface(d,r,u)) is .Err(Problem { why: "literal zero divisor in remainder" })
         }
     }
 }

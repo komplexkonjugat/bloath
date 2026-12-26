@@ -1,0 +1,129 @@
+/// A bare @oath on a read-only view asks for normal termination on every
+/// represented argument list. There is no sortedness assumption, length
+/// cutoff or externally defined domain. An empty slice and zero words give
+/// a concrete admission witness. A fixed array has its declared length.
+namespace oath
+
+struct TotalView {
+    types: Vec<ViewType>
+    witness: Vec<ViewArg>
+    key: str
+    leaf: Option<LeafGoals> = .None
+}
+
+fn total_view(p: Program, t: Trace, l: DirectLibrary, key: str) -> TotalView fails { Problem } {
+    if !p.views || p.leaves.len() > 1 || p.sources.len() != p.leaves.len()+1 ||
+        p.target == "example.first" || p.target == "example.midpoint" || p.target == "example.midpoint_u32" {
+        fail Problem { why: "expected a read-only entry with at most one scalar leaf" }
+    }
+    let types: Vec<ViewType> = []
+    let witness: Vec<ViewArg> = []
+    let remaining = compiler.MAX_SEQUENCE_ITEMS
+    for param in p.module.functions[0].function.params {
+        let ty = parameter(p.module,param.ty)?
+        let arg = ViewArg { ty }
+        if ty is .Array(n) {
+            if n.to_u64() > remaining { fail Problem { why: "admission witness exceeds the sequence limit" } }
+            remaining -= n.to_u64()
+            arg.items = Vec.filled(n.to_u64(),0u32)
+        }
+        types.push(ty)
+        witness.push(move arg)
+    }
+    t.validate_args(witness)?
+    let leaf: Option<LeafGoals> = .None
+    if p.leaves.len() == 1 { leaf = .Some(leaf_goals(p.leaf(p.leaves[0].id)?,l.parts[0])?) }
+    TotalView { types, witness, key: key.clone(), leaf }
+}
+
+fn TotalView.roots(a: TotalView, l: DirectLibrary, t: Trace, code: Option<u32> = .None) -> Roots fails { Problem } {
+    let g = l.tree()
+    let params: Vec<u32> = []
+    let f: Option<u32> = .None
+    if code is .Some(i) { f = .Some(g.node(.Global(i))) }
+    else if a.leaf is .Some { f = .Some(g.abstract_leaf(mut params)) }
+    let xs = g.parameters_for(a.types,mut params)
+    let legal = g.legal(a.types,xs)
+    let any = g.call("AnyValue",[])
+    let run = view_run(mut g,t,xs,params.len(),f)?
+    let total = g.call("Terminates",[legal,any,run])
+    let role = g.bind_all(params,total,true)
+    let roots = Roots {}
+    roots.add(g,"entry",if code is .None && a.leaf is .Some { "parameterized" } else { a.key.clone() },role)?
+    roots
+}
+
+// Keep the helper's checked contract, its code and the caller application
+// in the same graph. The public theorem quantifies only over the inputs.
+fn TotalView.close(a: TotalView, l: DirectLibrary, t: Trace, graph: Vec<oath.core.Segment>, i: u64)
+    -> oath.core.Segment fails { Problem }
+{
+    let code = local_leaf(graph,i,i+1)?
+    let closed = a.roots(l,t,.Some(code))?
+    let slot = code-graph[i+1].spec.entries.len().to_u32()
+    let g = Tree {}
+    let args: Vec<u32> = [g.node(.Global(code)),g.node(.Global(code-2))]
+    let proof = g.apply_slot(slot,args)
+    oath.core.Segment { deps: [2,i,i+1], spec: move closed.spec, proofs: [g.close(proof)?] }
+}
+
+fn TotalView.check(a: TotalView, l: DirectLibrary, t: Trace, graph: Vec<oath.core.Segment>) fails { Problem } {
+    let roots = a.roots(l,t)?
+    let bad = Problem { why: "expected the checked scalar leaf and the all-input caller" }
+    if a.leaf is .Some(leaf) {
+        if graph.len() < 6 { fail bad }
+        let i = graph.len()-3
+        l.check_at(graph,roots,i)?
+        if graph[i+1].deps != [0u64] || graph[i+1].spec != leaf.spec { fail bad }
+        let last = graph[i+2]
+        if last.deps != [2u64,i,i+1] || last.spec != a.close(l,t,graph,i)?.spec { fail bad }
+    } else { l.check(graph,roots)? }
+}
+
+fn run_total(p: Program, opt: Options, mut r: Report) -> Option<Verdict> needs { std.sys.Fs } fails { Problem } {
+    r.mode = "total"
+    r.evidence_format = LINKED_GRAPH
+    r.implementation = implementation(p)
+    let key = std.crypto.sha256(blood.codec.pack(("oath.views.total.v1",r.implementation.clone())).view_of())
+    r.subject = std.enc.hex_str(key)
+    let src = frozen_input(opt,r.subject)?
+    let e = Artifact { frames: oath.proof.GraphFrames {} }
+    let graph: Vec<oath.core.Segment> = []
+    if src is .Some(file) { e = read_artifact(file)?; graph = e.decode()? }
+    let t = trace(p)?
+    let l = direct_library(p.base,graph,.Views)?
+    let a = total_view(p,t,l,std.enc.base32_str(key,.StandardNoPad))?
+    r.structured = .Some(view_witness(a.witness))
+    if opt.dump_callee {
+        let leaf = a.leaf ?? fail Problem { why: "missing linked scalar definition" }
+        r.goals = contract_template(p.leaf(p.leaves[0].id)?,leaf.body,leaf.portable())?
+        return .None
+    }
+    let roots = a.roots(l,t)?
+    if opt.obligations || opt.dump { r.goals = l.template(p,roots)? }
+    if opt.obligations { return .None }
+    let meter = Meter { enabled: opt.costs }
+    if src is .None {
+        let path = opt.attachment.clone()
+        if path is .None { path = sibling(opt.file,p)? }
+        let file = path ?? fail Problem { why: "a read-only view needs an attached proof; use --dump-obligations" }
+        e = l.attach(file,roots,mut meter)?
+        graph = e.decode()?
+        if a.leaf is .Some(leaf) {
+            let i = graph.len()-1
+            let q = p.leaf(p.leaves[0].id)?
+            graph.push(leaf.segment(q,l.parts[0],opt.budget,opt.callee_proof,mut meter)?)
+            let last = a.close(l,t,graph,i)?
+            graph.push(move last)
+            e = artifact_of(graph)?
+            graph = e.decode()?
+        } else if opt.callee_proof is .Some { fail Problem { why: "missing scalar definition" } }
+    }
+    a.check(l,t,graph)?
+    let cost = checked_graph(graph)?
+    if a.leaf is .Some(leaf) { confirm_return(p.leaf(p.leaves[0].id)?,leaf.body,[0,1])? }
+    if !(observe_library(p,t,a.witness)? is .Normal) { fail Problem { why: "invalid view admission witness" } }
+    record_graph(e,graph,cost,opt,src,mut r,mut meter)?
+    r.costs = cost_report(move meter)
+    .Some(graph_verdict(cost))
+}
