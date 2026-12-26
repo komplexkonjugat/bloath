@@ -14,10 +14,10 @@ mkdirSync(dir, {mode: 0o700});
 const run = (exe, args, opts) => execFileSync(exe, args, {encoding: "utf8", ...opts});
 const bytes = file => readFileSync(file);
 const digest = file => createHash("sha256").update(bytes(file)).digest("hex");
-const pin = "766f2be96a43eb0313fe8c141f6ccb9c8bf1b535c2ceed0ea60cb00f960f0a17";
+const pin = "b0b5db63e2bebbeeb3b480382934a978a3cc8b3446a3a56f02faf113b1ac1e36";
 const cli = resolve("build/bin/blood-oath");
 const examples = "release-examples";
-assert.equal(run(cli, ["pin", "prime_reference.blood"], {cwd: examples}), pin + "\n");
+assert.equal(run(cli, ["pin", "prime_count_reference.blood"], {cwd: examples}), pin + "\n");
 const native = `${dir}/native`;
 run(process.env.BLOOD_CC || "clang", ["-std=c11", "-O3", "-Wall", "-Wextra", "-Werror",
     "release-examples/native.c", "-ldl", "-o", native]);
@@ -31,14 +31,14 @@ function build(symbol, site, ext) {
     // including the line numbers used for caller blame and trap sites.
     const copy = `${dir}/stock-${ext}-${site}`;
     mkdirSync(copy);
-    const file = search ? "export.blood" : "packed.blood";
+    const file = search ? "export.blood" : "prime_count_efficient.blood";
     const text = bytes(`${examples}/${pkg}/${file}`).toString("utf8");
     assert.equal(text.match(/^@oath$/gm)?.length, 1);
     writeFileSync(`${copy}/package.blood`, bytes(`${examples}/${pkg}/package.blood`));
     writeFileSync(`${copy}/${file}`, text.replace(/^@oath$/m, "     "));
     run("blood", ["build", ".", "--emit", "cdylib", "--opt", "3", "--target", target, "-o", stock],
         {cwd: copy});
-    const src = search ? [] : ["--oath", "prime_reference.blood", "--expect-oath", pin];
+    const src = search ? [] : ["--oath", "prime_count_reference.blood", "--expect-oath", pin];
     const dest = `${dir}/${ext}-${site}`;
     const json = run(cli, ["prove", pkg, ...src, "--opt-site", site, "--opt-out", dest,
         ...(ext === "so" ? [] : ["--target", target]), "--json"], {cwd: examples});
@@ -116,10 +116,10 @@ function wasm(file, search, cases) {
     if (!search) for (const n of denied) {
         const x = new WebAssembly.Instance(mod).exports;
         x.__wasm_call_ctors();
-        assert.throws(() => x.prime_count(n), WebAssembly.RuntimeError);
+        assert.throws(() => x.prime_count_efficient(n), WebAssembly.RuntimeError);
         const record = new DataView(x.memory.buffer, x.__blood_last_trap_ptr(), 24);
         assert.deepEqual(Array.from({length: 6}, (_, i) => record.getUint32(i * 4, true)),
-                         [5, 0, 577451019, 0, 0, 0]);
+                         [5, 0, 542027868, 0, 0, 0]);
     }
     const e = new WebAssembly.Instance(mod).exports;
     e.__wasm_call_ctors();
@@ -129,7 +129,7 @@ function wasm(file, search, cases) {
     const at = n => new Uint32Array(e.memory.buffer, p, n);
     for (const [k, expected, xs] of cases) {
         if (search) at(xs.length).set(xs);
-        const result = search ? e.binary_search(p, xs.length, k) >>> 0 : Number(e.prime_count(k));
+        const result = search ? e.binary_search(p, xs.length, k) >>> 0 : Number(e.prime_count_efficient(k));
         assert.equal(result, expected, `${file}: n/key ${k}, length ${xs.length}`);
         assert.equal(trap(), 0);
         if (search) assert(at(xs.length).every((x, i) => x === xs[i]));
@@ -145,7 +145,7 @@ function wasm(file, search, cases) {
                 for (let i = 0; i < queries; i++)
                     sum += e.binary_search(p, length, Math.imul(i, 2654435761) >>> 16);
             } else {
-                for (let i = 0; i < sieves; i++) sum += Number(e.prime_count(10000000));
+                for (let i = 0; i < sieves; i++) sum += Number(e.prime_count_efficient(10000000));
             }
             const ns = Number(process.hrtime.bigint() - start);
             assert.equal(sum, search ? expected : sieves * 664579);
@@ -167,7 +167,7 @@ function measure(symbol, site, cases) {
         const blame = out.stderr.trim().split("\n");
         assert.equal(blame.length, 2);
         assert.equal(blame[0], blame[1]);
-        assert.match(blame[0], /^blood blame: caller example:example\.prime_count#\w+ \(expr -1\)$/);
+        assert.match(blame[0], /^blood blame: caller example:example\.prime_count_efficient#\w+ \(expr -1\)$/);
     }
     const input = cases.map(([k, expected, xs]) => `${k} ${expected} ${xs.length} ${xs.join(" ")}\n`).join("");
     const rows = run(native, [symbol, ...names, mode], {input}).trim().split("\n");
@@ -192,4 +192,4 @@ function measure(symbol, site, cases) {
 
 measure("binary_search", "0.3.6", [...searches()]);
 const cases = primes();
-for (const site of ["0.8.13", "0.15.17"]) measure("prime_count", site, cases);
+for (const site of ["0.8.13", "0.15.17"]) measure("prime_count_efficient", site, cases);

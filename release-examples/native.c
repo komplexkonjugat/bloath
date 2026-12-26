@@ -33,7 +33,7 @@ static struct api load(const char *file, int search) {
     f.leave = symbol(h, "blood_thread_leave");
     f.trap = symbol(h, "blood_last_trap_code");
     if (search) f.search = symbol(h, "binary_search");
-    else f.prime = symbol(h, "prime_count");
+    else f.prime = symbol(h, "prime_count_efficient");
     if (enter() != 0 || f.trap() != 0) exit(1);
     return f;
 }
@@ -65,7 +65,7 @@ static uint64_t batch(struct api f) {
 int main(int argc, char **argv) {
     if (argc != 5) return 2;
     int search = strcmp(argv[1], "binary_search") == 0;
-    if (!search && strcmp(argv[1], "prime_count")) return 2;
+    if (!search && strcmp(argv[1], "prime_count_efficient")) return 2;
     int denied = !strcmp(argv[4], "--denied");
     if (denied && search) return 2;
     struct api funcs[2] = {load(argv[2], search), load(argv[3], search)};

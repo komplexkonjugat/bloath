@@ -132,8 +132,9 @@ test "distribution proof and replay require the bundled standard library" provid
     }
     let envelopes: Vec<str> = ["remaining","double","midpoint_u32","countdown","repeated","recede","bisect","split",
                                "total","export-search"]
-    for file in ["search/package.blood","search/export.blood","prime/package.blood","prime/packed.blood",
-                 "guarded/package.blood","guarded/packed.blood","prime_reference.blood"] {
+    for file in ["search/package.blood","search/export.blood","prime/package.blood","prime/prime_count_efficient.blood",
+                 "guarded/package.blood","guarded/packed.blood","prime_count_reference.blood",
+                 "prime_count_reference.proof","prime/prime_count_efficient.proof"] {
         let path = "release-examples/$file"
         assert std.sys.Fs.read("$root/$path")? == std.sys.Fs.read(path)?
     }
@@ -209,7 +210,7 @@ test "distribution proof and replay require the bundled standard library" provid
         std.sys.Fs.remove("$root/examples/primes/$file")?
     }
     for (file,_) in release_imports() { std.sys.Fs.remove("$root/release-examples/$file.proof")? }
-    for file in ["prime_reference","prime/prime_count","prime/bounded"] {
+    for file in ["prime_count_reference","prime/prime_count_efficient","prime/bounded"] {
         std.sys.Fs.remove("$root/release-examples/$file.proof")?
     }
     for name in DIRECT_CASES {

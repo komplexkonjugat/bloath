@@ -244,10 +244,11 @@ priv fn emitted(dir: str, o: std.json.Value, target: str, ext: str, offset: u64,
     let r = o.get("release")?
     assert r.get("target")?.as_str() == .Some(target.clone()) && r.get("abi")?.as_str() == .Some("Library")
     let search = verification == 811 || verification == 825
-    let bounded = verification == 1605 || verification == 2104
-    let outer = verification == 1713 || verification == 1605
+    let bounded = verification == 1616 || verification == 2115
+    let outer = verification == 1713 || verification == 1616
     assert search || bounded || outer || verification == 2212
-    assert r.get("symbol")?.as_str() == .Some(if search { "binary_search" } else { "prime_count" })
+    let symbol = if search { "binary_search" } else if bounded { "prime_count_efficient" } else { "prime_count" }
+    assert r.get("symbol")?.as_str() == .Some(symbol.clone())
     assert r.get("optimization")?.as_str() == .Some("3")
     assert r.get("stock_original")?.as_str() == .Some("accepted")
     assert r.get("stock_candidate")?.as_str() == .Some("refused selected proof annotation")
@@ -268,13 +269,13 @@ priv fn emitted(dir: str, o: std.json.Value, target: str, ext: str, offset: u64,
     // Checks.Optimization reconstructs these two envelopes independently
     // from the verification link and checks them in the standalone process.
     let (before,after) = if bounded && target == WEB_TARGET {
-        ("3f958d044271daca67a383e0641e2cdd8667c4daf9799b6f4b60ff269ea92f97",
-         if outer { "b775549b90b8b73da8e1caf0671fa37cca7a3e590659351df0536df5f1395e36" }
-         else { "e7d6ad48601da63323ad0f8c63975410855fd07fd9527fa02ae0d9761e0b2206" })
+        ("31534859a7d2d5ee567f1496ada2c50ccf3cf2cea54dd3c4a57bc37b492a35e9",
+         if outer { "47d8c0db939ce673f076e26ff9bc159164ef6f630d9135f898bea9bd222123f4" }
+         else { "d7905fb4287b3806ddd8fd321bcda09fbfb09a1b7e9cbb5754016afe4064597f" })
     } else if bounded {
-        ("f613963bfd2cb506fbfaafaf0c7d9a66091d3c7530e4e993af71c1ac5236cf42",
-         if outer { "4da0db8c8ead48198d21eee3006ae69a0e4ea6fe138bf6417583fef2a685de29" }
-         else { "10cb9fa6f50b6283b4bde58bf06d4ce3a1674c05c93b1f7f94a951ed947e2598" })
+        ("d73eb2a9ab7980a4c5ba32a2b3db8c65bc7614f74e6aea03465ae0519effd674",
+         if outer { "1e3fb13386f3c702acd5ae586f701fe1da40a657fc2eeafbcbd524b171036ece" }
+         else { "85ce01ab6a469e6cf57004be5641bf1474fff8d3852e1b8b576c07d11d7dfce5" })
     } else if !search && target == WEB_TARGET {
         ("fd10854b680e3c22551004347199fae213dda8a1e714092d9c825e4117b4bdd3",
          if outer { "56d477f8665db972369026ef27054b91e0776f1417c1d9ddc00bb9954b4c59f2" }
@@ -304,7 +305,7 @@ priv fn emitted(dir: str, o: std.json.Value, target: str, ext: str, offset: u64,
             assert ir.contains("br i1 %oob_0, label %idx_trap_0") == (name == "baseline")
             assert ir.contains("call void @__blood_trap_bounds") == (name == "baseline")
         } else {
-            assert ir.contains("define ccc i64 @prime_count(i32 %p0)")
+            assert ir.contains("define ccc i64 @$symbol(i32 %p0)")
             let cmp = if bounded { "ule" } else { "ugt" }
             assert ir.contains("icmp $cmp i32 %r_1, 10000000")
             assert ir.contains("call void @__blood_trap_requires_violation") == bounded
@@ -321,7 +322,7 @@ priv fn emitted(dir: str, o: std.json.Value, target: str, ext: str, offset: u64,
                 assert ir.contains(", i32 $init) #1")
                 assert ir.contains(", i32 $a) #1") == (name == "baseline" || !outer)
                 assert ir.contains(", i32 $b) #1") == (name == "baseline" || outer)
-                if bounded { assert ir.contains("call void @__blood_trap_requires_violation_id(i32 577451019, i32 0)") }
+                if bounded { assert ir.contains("call void @__blood_trap_requires_violation_id(i32 542027868, i32 0)") }
             } else {
                 assert std.text.count(ir,"call void @__blood_trap_bounds(") == loads
                 assert std.text.count(ir,"call void @__blood_trap_bounds_check(") == 1
@@ -516,7 +517,7 @@ test "O2 rechecks both guarded sieve sites on fresh links and preserves the veri
 }
 
 priv fn compare_prime() -> Vec<str> {
-    ["prove","prime","--oath","prime_reference.blood","--expect-oath",bootstrap.REFERENCE_OATH]
+    ["prove","prime","--oath","prime_count_reference.blood","--expect-oath",bootstrap.REFERENCE_OATH]
 }
 
 @timeout(secs: 240)
@@ -528,19 +529,21 @@ test "a marked export selects its own proof, symbol and host or requested target
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
     bootstrap.copy_release_examples(dir)?
-    let pin = invoke(exe,dir,["pin","prime_reference.blood"],0)?
+    let pin = invoke(exe,dir,["pin","prime_count_reference.blood"],0)?
     assert pin.stdout == "${bootstrap.REFERENCE_OATH}\n" && pin.stderr == ""
     let explain = compare_prime()
     explain.push("--explain-opt")
     let text = invoke(exe,dir,move explain,0)?.stdout
-    assert text.starts_with("PROVED  example.prime_count\n")
+    assert text.starts_with("PROVED  example.prime_count_efficient\n")
     assert text.contains("both return normally and agree on 0..10000000; admission at [0]")
+    assert text.contains("same normal result, equal to direct.prime_count_reference")
     assert text.contains("0.8.13  LoadPlace.Checked -> LoadPlace.Proved: index < length (a[p.to_u64() / 16])")
+    assert text.contains("0.11.2  IntAddChecked -> IntAddNoWrap: sum fits (count += 1)")
     assert text.contains("0.15.17  LoadPlace.Checked -> LoadPlace.Proved: index < length (a[m.to_u64() / 16])")
     let cmd = compare_prime()
-    cmd.append_move(["--opt-site","0.15.17","--opt-out","dist-native"])
+    cmd.append_move(["--opt-site","0.8.13","--opt-out","dist-native"])
     let emit = invoke(exe,dir,cmd.clone(),0)?.stdout
-    assert emit.contains("O2          emitted $NATIVE_TARGET prime_count")
+    assert emit.contains("O2          emitted $NATIVE_TARGET prime_count_efficient")
     let original = std.sys.Fs.read("$dir/dist-native/optimized.so")?
     let clash = decision(report(exe,dir,move cmd,0)?,"PROVED","validated")?
     assert clash.get("stage")?.as_str() == .Some("publish")
@@ -554,7 +557,7 @@ test "a marked export selects its own proof, symbol and host or requested target
     let graph = compare_prime()
     graph.append_move(["--cache","cache","--budget","0","--costs"])
     let cold = report(exe,dir,graph.clone(),0)?
-    assert cold.get("target")?.as_str() == .Some("example.prime_count") && cold.get("witness")?.at(0)?.as_u64() == .Some(0)
+    assert cold.get("target")?.as_str() == .Some("example.prime_count_efficient") && cold.get("witness")?.at(0)?.as_u64() == .Some(0)
     let costs = checked_costs(cold,["attachment"])?
     assert costs.get("work")?.get("fuel")?.as_u64() == .Some(2528336)
     assert costs.get("work")?.get("nodes")?.as_u64() == .Some(43359)
@@ -562,15 +565,18 @@ test "a marked export selects its own proof, symbol and host or requested target
         let w = costs.get("modules")?.at(i)?.get("work")?
         assert w.get("fuel")?.as_u64() == .Some(fuel) && w.get("nodes")?.as_u64() == .Some(nodes)
     }
-    std.sys.Fs.remove("$dir/prime/prime_count.proof")?
-    for (site,pos) in [("0.8.13",1605u64),("0.15.17",2104u64)] {
-        let args = graph.clone()
-        args.append_move(["--opt-site",site.clone(),"--opt-out","web-$site","--target",WEB_TARGET])
-        let warm = report(exe,dir,move args,0)?
-        assert warm.get("cached")?.as_bool() == .Some(true) && checked_costs(warm,[])? == costs
-        let o = decision(warm,"PROVED","validated",true)?
-        assert o.get("scope")?.get("coverage")?.as_str() == .Some("matching entry requires")
-        let _ = emitted("$dir/web-$site",o,WEB_TARGET,"wasm",pos-4,pos)?
+    std.sys.Fs.remove("$dir/prime/prime_count_efficient.proof")?
+    for (site,pos) in [("0.8.13",1616u64),("0.15.17",2115u64)] {
+        for (target,ext,offset) in [(NATIVE_TARGET,"so",pos),(WEB_TARGET,"wasm",pos-4)] {
+            let args = graph.clone()
+            let out = "$ext-$site"
+            args.append_move(["--opt-site",site.clone(),"--opt-out",out.clone(),"--target",target.clone()])
+            let warm = report(exe,dir,move args,0)?
+            assert warm.get("cached")?.as_bool() == .Some(true) && checked_costs(warm,[])? == costs
+            let o = decision(warm,"PROVED","validated",true)?
+            assert o.get("scope")?.get("coverage")?.as_str() == .Some("matching entry requires")
+            let _ = emitted("$dir/$out",o,target,ext,offset,pos)?
+        }
     }
     let key = cold.get("subject")?.as_str() ?? ""
     let base = "$dir/cache/$key"
@@ -596,12 +602,13 @@ test "omitted functions require a unique marker and only the selected entry can 
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
     bootstrap.copy_release_examples(dir)?
-    for (pkg,src,entry,site) in [("prime","packed","prime_count","0.15.17"),("search","export","binary_search","0.3.6")] {
+    for (pkg,src,entry,site) in [("prime","prime_count_efficient","prime_count_efficient","0.8.13"),
+                                 ("search","export","binary_search","0.3.6")] {
         let file = "$dir/$pkg/$src.blood"
         let text = std.sys.Fs.read_text(file)?
         let base: Vec<str> = if pkg == "prime" { compare_prime() } else { ["prove","search"] }
         let named: Vec<str> = ["prove",pkg.clone(),"example.$entry","--opt-site",site.clone()]
-        if pkg == "prime" { named.append_move(["--oath","prime_reference.blood","--expect-oath",bootstrap.REFERENCE_OATH]) }
+        if pkg == "prime" { named.append_move(["--oath","prime_count_reference.blood","--expect-oath",bootstrap.REFERENCE_OATH]) }
         for variant in [text.replace("@oath",""),"$text\n@oath pub fn another(x: u32) -> u32 { x }\n"] {
             std.sys.Fs.write_atomic(file,variant)?
             let args = base.clone()
@@ -628,10 +635,10 @@ test "omitted functions require a unique marker and only the selected entry can 
         assert refusal.get("stage")?.as_str() == .Some("correspondence") && !std.sys.Fs.exists("$dir/wrong")?
     }
     // The exported symbol need not be the short function name.
-    for name in ["packed","package"] {
+    for name in ["prime_count_efficient","package"] {
         let file = "$dir/prime/$name.blood"
         let text = std.sys.Fs.read_text(file)?
-        std.sys.Fs.write_atomic(file,text.replace("\"prime_count\"","\"sieve\""))?
+        std.sys.Fs.write_atomic(file,text.replace("\"prime_count_efficient\"","\"sieve\""))?
     }
     let custom = compare_prime()
     custom.append_move(["--target",WEB_TARGET,"--opt-out","custom","--opt-site","0.15.17"])
@@ -648,7 +655,7 @@ test "the entry requires covers denied inputs and the direct reference supplies 
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
     bootstrap.copy_release_examples(dir)?
-    let path = "$dir/prime/packed.blood"
+    let path = "$dir/prime/prime_count_efficient.blood"
     let text = std.sys.Fs.read_text(path)?
     let dump = compare_prime()
     dump.push("--dump-obligations")
@@ -656,16 +663,18 @@ test "the entry requires covers denied inputs and the direct reference supplies 
     assert goals.starts_with("import loops\n\ntheorem entry(") && goals.contains("loops.EqualRuns(")
     assert std.text.count(goals,"machine.branch(machine.le(n,10000000)") == 2
     // The same proof suffices inside the original interval. Removing the
-    // guard also moves the load. Select its actual new position.
+    // guard also moves the loads. Select their actual new positions.
     std.sys.Fs.write_atomic(path,text.replace(" requires n <= 10_000_000",""))?
-    let cmd = compare_prime()
-    cmd.append_move(["--opt-site","0.14.17","--opt-out","no-guard"])
-    let result = report(exe,dir,move cmd,0)?
-    let o = decision(result,"PROVED","validated")?
-    assert o.get("stage")?.as_str() == .Some("coverage")
-    assert o.get("reason")?.as_str() == .Some("the proof does not cover the unrestricted export; no validated guard and fallback")
-    assert o.get("release")?.get("stock_original")?.as_str() == .Some("accepted")
-    assert !std.sys.Fs.exists("$dir/no-guard")?
+    for site in ["0.7.13","0.14.17"] {
+        let cmd = compare_prime()
+        cmd.append_move(["--opt-site",site.clone(),"--opt-out","no-guard"])
+        let result = report(exe,dir,move cmd,0)?
+        let o = decision(result,"PROVED","validated")?
+        assert o.get("stage")?.as_str() == .Some("coverage")
+        assert o.get("reason")?.as_str() == .Some("the proof does not cover the unrestricted export; no validated guard and fallback")
+        assert o.get("release")?.get("stock_original")?.as_str() == .Some("accepted")
+        assert !std.sys.Fs.exists("$dir/no-guard")?
+    }
     let bug = text.replace("((m.to_u64() / 2) % 8)","(m.to_u64() % 8)")
     assert bug != text
     std.sys.Fs.write_atomic(path,bug)?
@@ -676,9 +685,9 @@ test "the entry requires covers denied inputs and the direct reference supplies 
     let c = wrong.get("counterexample")?
     assert c.get("expected")?.as_u64() == .Some(4) && c.get("observed")?.as_u64() == .Some(5)
     assert wrong.get("graph")?.get("fuel")?.as_u64() == .Some(1045880)
-    std.sys.Fs.remove("$dir/prime_reference.proof")?
+    std.sys.Fs.remove("$dir/prime_count_reference.proof")?
     assert report(exe,dir,move counter,2)?.get("verdict")?.as_str() == .Some("UNKNOWN")
-    let replay: Vec<str> = ["replay","prime","example.prime_count","mask.ocv","--oath","prime_reference.blood",
+    let replay: Vec<str> = ["replay","prime","example.prime_count_efficient","mask.ocv","--oath","prime_count_reference.blood",
                             "--expect-oath",bootstrap.REFERENCE_OATH,"--opt-site","0.15.17","--opt-out","wrong"]
     let r = report(exe,dir,move replay,1)?
     assert r.get("counterexample")? == c && !std.sys.Fs.exists("$dir/wrong")?

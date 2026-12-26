@@ -73,8 +73,8 @@ function wasm(file, symbol, remaining) {
             assert.equal(count(s, /i32\.le_u\s+br_if/g), remaining.length);
         } else {
             assert.match(s, /i32\.const 10000000\s+i32\.gt_u\s+br_if/);
-            assert.match(s, /i32\.const 577451019\s+i32\.const 0\s+call 9\s+unreachable/);
-            assert.match(s, /i32\.const 577451019\s+i32\.const 48\s+call 7\s+unreachable/);
+            assert.match(s, /i32\.const 542027868\s+i32\.const 0\s+call 9\s+unreachable/);
+            assert.match(s, /i32\.const 542027868\s+i32\.const 48\s+call 7\s+unreachable/);
             assert.match(s, /i32\.ge_u\s+br_if/);
             assert.equal(count(s, /i64\.const 10000000\s+i64\.ge_u\s+br_if/g), remaining.length);
         }
@@ -103,7 +103,7 @@ function image(path, edit, before, after, a, b) {
 
 for (const [site, origin] of [["0.3.6", 19], ["0.8.13", 29], ["0.15.17", 70]]) {
     const search = origin === 19;
-    const symbol = search ? "binary_search" : "prime_count";
+    const symbol = search ? "binary_search" : "prime_count_efficient";
     for (const [ext, target] of [["so", host], ["wasm", web]]) {
         const path = `${dir}/${ext}-${site}`;
         const {verdict, optimization: o} = JSON.parse(readFileSync(`${path}.json`));

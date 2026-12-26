@@ -250,6 +250,29 @@ test "direct trial pins the entire domain, proves the packed loop and computes t
     }
 }
 
+test "the prime reference pin binds the selected entry even when the body is unchanged" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-prime-entry")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    bootstrap.copy_release_examples(dir)?
+    let file = "prime_count_reference.blood"
+    let pin = report(exe,dir,["pin",file.clone()],0)?
+    assert pin.get("oath_hash")?.as_str() == .Some(bootstrap.REFERENCE_OATH)
+    let source = std.sys.Fs.read_text("$dir/$file")?
+    std.sys.Fs.write_atomic("$dir/$file",source.replace("fn prime_count_reference(","fn renamed("))?
+    let changed = report(exe,dir,["pin",file.clone()],0)?
+    assert changed.get("domain")? == pin.get("domain")? && changed.get("value")? == pin.get("value")?
+    assert changed.get("bir")? != pin.get("bir")? && changed.get("oath_hash")? != pin.get("oath_hash")?
+    let stale = report(exe,dir,["prove","prime","--oath",file,"--expect-oath",bootstrap.REFERENCE_OATH,
+                                "--opt-site","0.8.13","--opt-out","refused"],2)?
+    assert stale.get("verdict")?.as_str() == .Some("UNKNOWN")
+    assert (stale.get("reason")?.as_str() ?? "").contains("differs from --expect-oath")
+    assert !std.sys.Fs.exists("$dir/refused")?
+}
+
 @timeout(secs: 180)
 test "stock prime solvers return both endpoints and expose the stride and mask errors" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
     let temp = std.r#test.TempDir.with_prefix("oath-native-primes")?
