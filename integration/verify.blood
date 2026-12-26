@@ -36,6 +36,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process } {
     let steps: Vec<Vec<str>> = [
         ["--version"],
         ["run","integration/build.blood","--","--dist"],
+        ["run","integration/k0.blood"],
         ["lint","kernel","proof","proofcli","prover","oath","integration","--all-errors","--json"],
         ["test","kernel","proof","prover","--engine","vm","--timeout","120","--all-errors","--json"],
         ["test","kernel","proof","proofcli","prover","oath","integration","--engine","native","--timeout","240","--all-errors","--json"],

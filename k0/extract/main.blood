@@ -1,0 +1,166 @@
+/// Select each root using the stock compiler's public read-only query and
+/// strict linker. The stock proof CLI has a different close from the isolated
+/// checker. Its graph path decodes and checks in two separate calls.
+namespace extract
+
+struct Stop { why: str }
+struct Context {
+    work: str
+    id: blood.emit.BinaryIdentity
+    lib: blood.drive.QueryStd
+}
+struct Selection {
+    program: blood.query.ClosedBundle
+    names: Vec<str>
+    root: u64
+}
+const COMMON: [str; 11] = [
+    "oath.core.check_module","oath.core.check_graph","oath.core.decode_module",
+    "oath.core.decode_proofs","oath.core.replay_module","oath.core.Module.encode",
+    "oath.core.Module.digest","oath.core.Module.certificate","oath.proof.decode_graph",
+    "oath.proof.encode_graph","oath.proof.Candidate.replay_cost"
+]
+
+fn sha(b: [u8]) -> str { std.enc.hex_str(std.crypto.sha256(b)) }
+fn hex<T: bind.Pack>(x: T) -> str { std.enc.hex_str(blood.codec.pack(x).view_of()) }
+fn save(c: Context, path: str, data: [u8]) needs { std.sys.Fs } fails { Stop } {
+    std.sys.Fs.write_atomic("${c.work}/out/$path",data) ?? fail Stop { why: "writing $path" }
+}
+
+fn select(mut c: Context, name: str, wasm: bool) -> Selection
+    needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Stop }
+{
+    let args: Vec<str> = ["build",name.clone(),"--opt","3"]
+    if wasm { args.append_move(["--target","wasm32-unknown-unknown"]) }
+    let workspace = if name == "oath.math.main" { "driver" } else { "isolated" }
+    let db = "${c.work}/db-$workspace"
+    let inv = blood.drive.parse_args(args,db,.Compact) ?? fail Stop { why: "build arguments" }
+    let prof = blood.drive_core.RunProfile.off()
+    let roots = blood.drive.Qv2Roots.Entry { name: name.clone(), verb: "build" }
+    let prepared = blood.drive.qv2_b2b_prepare_at(inv,"${c.work}/$workspace",mut c.lib,c.id,inv.cmd,roots,.None,[],mut prof) ?? fail Stop { why: "prepare $name" }
+    let read = match prepared { .Ok(r) => r, .Err(e) => fail Stop { why: e.text } }
+    defer read.cs.close()
+    if !read.cs.is_clean() { fail Stop { why: blood.drive.qv2_b2b_verdict(mut read,.Compact,"build").text } }
+    if read.roots.len()!=1 || read.roots[0].name!=name { fail Stop { why: "expected one $name" } }
+    let product = read.roots[0].product
+    let input = read.cs.selected_link(product) ?? fail Stop { why: "select $name" }
+    let p = read.cs.closed(product) ?? fail Stop { why: "close $name" }
+    let .Main { entry_unit,.. } = p.entry else { fail Stop { why: "missing entry $name" } }
+    let labels = Map.new<blood.link.UnitId,str>()
+    for row in input.units {
+        let label = blood.ingest.vis_label(blood.declared_join(row.name.ns,row.name.label))
+        labels.insert(row.id,"${row.name.pkg}:$label")
+    }
+    let names = [labels.get_cloned(u.id) ?? u.unit.id.hex() for u in p.units]
+    if !names[entry_unit].ends_with(":$name") { fail Stop { why: "wrong entry $name" } }
+    Selection { program: move p, names, root: entry_unit }
+}
+
+fn subroot(s: Selection, name: str) -> u64 fails { Stop } {
+    let indices = [i for i in 0..s.names.len() if s.names[i].ends_with(":$name")]
+    if indices.len()!=1 { fail Stop { why: "expected one $name in proof CLI" } }
+    indices[0]
+}
+
+/// Ordered BFS over resolved function references. Each missing runtime
+/// binding found by the strict linker adds its own entire closure.
+fn closure(p: blood.query.ClosedBundle, root: u64, helpers: Vec<str>) -> Vec<u64> {
+    let order: Vec<u64> = [root]
+    let seen = Set.new<u64>()
+    let _ = seen.insert(root)
+    for r in p.runtime {
+        if helpers.contains(r.name) && seen.insert(r.unit_index) { order.push(r.unit_index) }
+    }
+    let i = 0u64
+    while i < order.len() {
+        for r in p.units[order[i]].unit.refs {
+            if r is .Some(h) && p.unit_by_hash.get_cloned(h) is .Some(j) && seen.insert(j) { order.push(j) }
+        }
+        i += 1
+    }
+    order
+}
+
+fn link(p: blood.query.ClosedBundle, root: u64, full: bool) -> (blood.link.LinkedBir,Vec<u64>) fails { Stop } {
+    let entry = p.units[root].unit.id
+    let direct = closure(p,root,[])
+    let helpers: Vec<str> = if full { [r.name.clone() for r in p.runtime] } else { [] }
+    for _i in 0..p.runtime.len()+1 {
+        let order = closure(p,root,helpers)
+        if full && order.len()!=p.units.len() { fail Stop { why: "incomplete CLI closure" } }
+        let units = [p.units[j].unit.clone() for j in order]
+        units.sort_by(|x: blood.link.LinkUnit, y: blood.link.LinkUnit| -> Ordering {
+            if blood.hash_before(x.id,y.id) { .Less } else if x.id.eq(y.id) { .Equal } else { .Greater }
+        })
+        let refs = Set.new<blood.Hash>()
+        for u in units { for r in u.refs { if r is .Some(h) { let _ = refs.insert(h) } } }
+        let bindings = [blood.link.RtBinding { name: r.name.clone(), id: p.units[r.unit_index].content }
+                        for r in p.runtime if helpers.contains(r.name)]
+        if helpers.len()!=bindings.len() { fail Stop { why: "unresolved runtime names" } }
+        let consts = [c.baked.clone() for c in p.consts if full || refs.contains(c.baked.def)]
+        let linked = try {
+            blood.link.link_bir_named(units,p.sigs,consts,[],bindings,p.target,.Library,.Some(entry),.AllowWithProof,.Refuse)?
+        } catch {
+            blood.link.RtMissing { names,.. } => {
+                for n in names { if !helpers.contains(n) { helpers.push(n.clone()) } }
+                continue
+            }
+            _ => fail Stop { why: "stock link refused" }
+        }
+        if linked.gaps.len()!=0 || linked.wire.module.entry!=0 || !linked.row_hashes[0].eq(entry) ||
+           linked.wire.module.functions.len()!=order.len() || linked.wire.module.consts.len()!=consts.len() ||
+           linked.wire.module.runtime.len()!=bindings.len() { fail Stop { why: "incomplete stock link" } }
+        return (move linked,move direct)
+    }
+    fail Stop { why: "runtime closure did not stabilize" }
+}
+
+fn extract(mut c: Context, wasm: bool, mut manifest: str)
+    needs { std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop }
+{
+    let arch = if wasm { "wasm" } else { "native" }
+    let driver = select(mut c,"oath.math.main",wasm)?
+    let full = inspect(c,"$arch.close",driver,driver.root,true,mut manifest)?
+    let main = inspect(c,"$arch.driver",driver,driver.root,false,mut manifest)?
+    included(main,full)?
+    paths(driver,main)?
+    for name in COMMON {
+        let single = select(mut c,name,wasm)?
+        let isolated = inspect(c,"$arch.$name",single,single.root,false,mut manifest)?
+        let cli = inspect(c,"$arch.driver.$name",driver,subroot(driver,name)?,false,mut manifest)?
+        reconcile(isolated,cli,main)?
+    }
+    for name in ["oath.core.check","audit.module_bytes","oath.proof.replay_graph"] {
+        let s = select(mut c,name,wasm)?
+        let _ = inspect(c,"$arch.$name",s,s.root,false,mut manifest)?
+    }
+    std.sys.Stdio.write_out("K0 $arch: 14 isolated entries, stock driver, full close and 11 reconciled subroots\n") ?? ()
+}
+
+fn generate(args: Vec<str>) needs { std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Stop } {
+    if args.len()!=2 { fail Stop { why: "expected workspace and sealed stock store" } }
+    let disk = blood.drive_core.system_disk()
+    let lib = try {
+        let m = blood.drive.k2_std_manifest(mut disk,args[1])? ?? fail Stop { why: "manifest" }
+        blood.drive.query_std(mut disk,args[1],m.image)?
+    } catch { _ => fail Stop { why: "cannot mount stock store" } }
+    let id = blood.emit.resolve_image_identity_cached() ?? fail Stop { why: "extractor identity" }
+    let c = Context { work: args[0].clone(), id, lib }
+    let manifest = std.sys.Fs.read_text("${c.work}/out/header") ?? fail Stop { why: "header" }
+    manifest.push("image ${c.lib.image.hex()} key ${hex(c.lib.key)}\n")
+    manifest.push("BIR ${compiler.WIRE_VERSION} --opt 3 Library AllowWithProof Refuse checked_bounds\n")
+    manifest.push("frames OCS1/OCP1 OGS1/OGP1 external SHA256; assumptions: compiler, runtime, allocation, C calls, host I/O\n")
+    limits(c,mut manifest)?
+    manifest.push("# name target functions direct bindings constants C-calls wire-sha256 table-sha256 root-unit-id\n")
+    extract(mut c,false,mut manifest)?
+    extract(mut c,true,mut manifest)?
+    fixtures(c,mut manifest)?
+    save(c,"manifest",manifest)?
+}
+
+pub fn main() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Process } {
+    try { generate(std.os.args())? } catch {
+        Stop { why } => { std.sys.Stdio.write_err_bytes("K0: $why\n") ?? (); return 1 }
+    }
+    0
+}

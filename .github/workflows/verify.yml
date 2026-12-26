@@ -42,6 +42,13 @@ jobs:
           echo "BLOOD_CACHE_DIR=$RUNNER_TEMP/blood-cache" >> "$GITHUB_ENV"
       - name: Build, replay, lint, test both engines and benchmark
         run: blood run integration/verify.blood
+      - name: Save stock links, resolved dependencies and image receipt
+        if: ${{ !cancelled() && hashFiles('build/k0/manifest') != '' }}
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: stock-checker-manifest
+          path: build/k0/
+          if-no-files-found: error
       - name: Verify the archive and all three proof manifests
         run: |
           cd build
