@@ -163,7 +163,7 @@ private def edits (dir : System.FilePath) : IO Unit := do
   let callee : Opt.Request := ⟨a.target,.report,1,1,⟨4,11⟩,.binary 15 .i64 .add 10 14 (some 12)⟩
   require "checked callee is not an entry site" ((callee.select a).isNone)
 
--- Construct a new header and a longer frame for these two fixtures. The
+-- Construct a new header and an exported frame for these fixtures. The
 -- production reader must rediscover the offsets, including the helper
 -- relocation, ABI plan and a platform with a different byte length.
 private def library (src : List Nat) (region : Wire.Region) (symbol platform : String)
@@ -173,8 +173,9 @@ private def library (src : List Nat) (region : Wire.Region) (symbol platform : S
   let frame := (src.drop region.first).take (region.exportStart - region.first) ++
     [1] ++ text symbol ++ (src.drop region.exportStop).take (region.stop - region.exportStop)
   let header := src.take 5 ++ text platform ++ [2,0,0,0,0,0,2] ++ text symbol ++ text platform
+  let start := 62 + ((region.exported.map fun s => s.length+1).getD 0)
   let tail := src.drop region.stop
-  header ++ (src.drop 62).take (region.first-64) ++ enc frame.length ++ frame ++
+  header ++ (src.drop start).take (region.first-start-2) ++ enc frame.length ++ frame ++
     (if scalar then tail.dropLast ++ [1,0,0,0,0] else tail)
 
 private def bindings (dir : System.FilePath) : IO Unit := do
@@ -201,6 +202,163 @@ private def bindings (dir : System.FilePath) : IO Unit := do
                   {l with candidate := after.set (after.length-8) 65}] do
         require "wrong export, platform, helper name, framing or ABI" (!Validate.bound wrong p src)
 
+-- Reconstruct each release link independently. Check the same digests as
+-- the stock driver tests and try a stale edit and an incorrect target.
+private def releasePair (r : Runner) (args : Array String) (p : Validate.Proposal) (a : List Nat)
+    (f : Wire.Region) (symbol target old new : String) : IO Unit := do
+  let write := fun (name : String) (data : List Nat) => do
+    let b := ByteArray.mk (data.map Nat.toUInt8).toArray
+    let file := (r.dir / name).toString
+    IO.FS.writeBinFile file b
+    pure (file,Pin.hex (sha256 b))
+  let (file,_) ← write "checked.bir" p.bytes
+  let emit := fun b => library b f symbol target (p.request.profile == .report)
+  let before := emit a
+  let after := emit p.bytes
+  let (src,h) ← write "release.bir" before
+  let (dst,k) ← write "optimized.bir" after
+  let l : Validate.Link := ⟨target,symbol,before,after⟩
+  require s!"independent {symbol} {target} release images"
+    (p.coversExport && h == old && k == new && Validate.bound l p a)
+  if symbol == "prime_count" then
+    for (offset,value) in [(1191,129),(1265,1)] do
+      let u := emit (a.set offset value)
+      let v := emit (p.bytes.set offset value)
+      require "a changed limit or fallback is a different program" ((Opt.Release.scalar u).isSome &&
+        (Opt.Release.scalar v).isSome && !Validate.bound {l with original := u, candidate := v} p a &&
+        !Validate.bound {l with candidate := v} p a)
+  if let some (cmd,_) := r.executables then
+    let run := fun (arch b : String) => IO.Process.output {
+      cmd,inheritEnv := false,env := #[("PATH",some "/nonexistent")],
+      args := args ++ #[file,"--release",arch,symbol,src,b]}
+    let ok ← run target dst
+    let stale ← run target src
+    let wrong ← run (if target == wasm then host else wasm) dst
+    require s!"standalone {symbol} {target}: {ok.stderr}" (ok.exitCode == 0 &&
+      ok.stdout.contains s!"Library correspondence {target} {symbol} {h} {k}" &&
+      ok.stdout.contains "(all represented inputs)" &&
+      [stale,wrong].all fun out => out.exitCode == 1 && out.stderr.contains "release link correspondence")
+
+-- The same linked bytes carry two different theorems. Only the total
+-- graph covers unrestricted calls.
+private def unrestricted (r : Runner) (dir : System.FilePath) : IO Unit := do
+  let g ← graph dir "total"
+  let a ← read dir "total"
+  let entry := "example:example.binary_search"
+  let leaf := "example:example.midpoint_u32"
+  let check := fun s b => Validate.total host entry (some leaf) s a (some (⟨3,6⟩,b))
+  let .ok (some p) := check g none | throw (IO.userError "all-input search proof")
+  let some parsed := Slice.annotated a | throw (IO.userError "all-input search BIR")
+  let f :: _ := parsed.frames | throw (IO.userError "missing search frame")
+  require "all-input search: distinct authorization"
+    (a == (← read dir "lower") && p.bytes == (a.set 811 1).set 821 1 &&
+      !(check (← graph dir "lower") none).isOk && !(check g (some a)).isOk &&
+      !(check g (some (a.set 811 1))).isOk &&
+      !(Validate.total host entry none g a none).isOk &&
+      !(Validate.total host entry (some leaf) g (← read dir "upper") none).isOk)
+  let path := (dir / "total").toString
+  let args := #["--total",path ++ ".ogs",path ++ ".ogp",path ++ ".bir","--entry",entry,
+    "--platform",host,"--leaf",leaf,"--opt","0.3.6"]
+  for (target,old,new) in [
+      (host,"2271f6d696736562d0f757c1f115a1f0bf18bb4bc2f276baab8e3491b65e8dfb",
+            "7d332645d3b89dc37ab0e8c32a5f979b82e459d90dd3772aaadc5f323c7b579c"),
+      (wasm,"c06562b3df2b6f9241bc4c906523ee03548ee47a36b3149745dc29d17e97e945",
+            "b183169068d1f9d3f189787dcbaff18db68fa2a88450089643ed9021f65a8501")] do
+    releasePair r args p a f "binary_search" target old new
+    if let some (cmd,_) := r.executables then
+      let limited := (dir / "lower").toString
+      let file := fun (name : String) => (r.dir / name).toString
+      let out ← IO.Process.output {
+        cmd, inheritEnv := false, env := #[("PATH",some "/nonexistent")],
+        args := #["--bir",limited ++ ".ogs",limited ++ ".ogp",limited ++ ".bir",
+          "../examples/slices/lower.oath","--expect-oath",lower,"--entry",entry,"--platform",host,
+          "--spec-module","3","--leaf",leaf,"--opt","0.3.6",file "checked.bir",
+          "--release",target,"binary_search",file "release.bir",file "optimized.bir"]}
+      require "a lower-bound proof cannot replace the all-length proof"
+        (out.exitCode == 1 && out.stderr.contains "uncovered export")
+
+private def guarded (r : Runner) (dir : System.FilePath) : IO Unit := do
+  let hash := "3cb57ebec8b4a4d8f8f800ff2647ba52032eff3909030ef7aa6261356228a3c9"
+  let ref := "oath_input:direct.guarded"
+  let entry := "example:example.prime_count"
+  let q : Reference.Request := ⟨bytes ref,bytes entry,.u32,.i64,⟨0,2^32-1⟩,9⟩
+  let g ← graph dir "guarded-packed"
+  let a ← read dir "guarded-packed"
+  let b ← read dir "guarded-trial"
+  let self ← graph dir "guarded-trial"
+  let some parsed := annotated a | throw (IO.userError "guarded BIR")
+  let f :: _ := parsed.frames | throw (IO.userError "missing prime frame")
+  require "all u32 inputs, including the guarded return"
+    (b == (← read dir "guarded-packed.ref") && b == (← read dir "guarded-trial.ref") &&
+     q.coversExport && q.validate b a g && q.baseline.validate b b self &&
+     (Validate.direct hash host ref ref q.interval 9 self b b (some (⟨9,2⟩,none))).isOk &&
+     !q.validate b a self && !q.validate b (a.set 1191 129) g && !q.validate b (a.set 1265 1) g)
+  for d in [⟨0,10000000⟩,⟨1,2^32-1⟩,⟨0,2^32-2⟩] do
+    let other := {q with interval := d}
+    require "uncovered unsigned export" (!other.coversExport && !other.validate b a g)
+  let path := (dir / "guarded-packed").toString
+  for (j,atByte,native,web) in [
+      (Opt.Site.mk 11 13,1713,"1023a76b211caf2142484399dc0e3072ed6c30671184a8cfc257762d0f8e52cc",
+       "56d477f8665db972369026ef27054b91e0776f1417c1d9ddc00bb9954b4c59f2"),
+      (⟨18,17⟩,2212,"0a70bff425fad31c0217f4e0d3845e023f45bf46038e2f561aec1f3363a6247a",
+       "cef1a2c2ffef903f0988a4ecf89efcc7655a7d190af374d6bbef3673af8457b3")] do
+    let .ok (some p) := Validate.direct hash host ref entry q.interval 9 g b a (some (j,none))
+      | throw (IO.userError "guarded comparison")
+    require "one guarded load" (p.bytes == (a.set atByte 1).set (atByte+10) 1)
+    let some z := decode p.bytes | throw (IO.userError "guarded edit")
+    for x in [0,1,2,9,16,31,49,10000001,2^32-1] do
+      let run := fun image => runSteps image .frozen 0 10000 (start image (inputs x 0))
+      let some (.normal v) := run parsed.image | throw (IO.userError "guarded result")
+      require "guard and fallback" (run z == some (.normal v) && (x ≤ 10000000 || v == 0))
+    let args := #["--direct",path ++ ".ogs",path ++ ".ogp",path ++ ".ref.bir",path ++ ".bir",
+      "--expect-oath",hash,"--reference-entry",ref,"--entry",entry,"--platform",host,
+      "--domain","0:4294967295","--witness","9","--opt",s!"0.{j.block}.{j.pc}"]
+    releasePair r args p a f "prime_count" host
+      "3b77807b3bc43a230eacc18d52ab6a5f9ec66f020eb2094e44751cb8f0a486df" native
+    releasePair r args p a f "prime_count" wasm
+      "fd10854b680e3c22551004347199fae213dda8a1e714092d9c825e4117b4bdd3" web
+
+-- The original traps at zero, outside 1..9. An exact release link and
+-- a valid in-domain rewrite still cannot justify an unconditional export.
+private def limited (r : Runner) : IO Unit := do
+  let some (cmd,blood) := r.executables | return
+  let ref := "oath_input:direct.limited"
+  let entry := "example:example.apply"
+  let hash := "e3e8bb4cfdb1e5eb0d2e0d03afb6465d27ec6abca139b6397f0de15d0da0f3ca"
+  let path := (r.dir / "limited").toString
+  let out ← IO.Process.output {cmd := blood, args := #["prove","Checks/direct/remainder","example.apply",
+    "--reference","Checks/direct/limited.blood","--expect-oath",hash,"--witness","7","--proof",
+    "Checks/direct/remainder.proof","--out",path ++ ".ogp","--emit-bir","--budget","0"]}
+  require s!"limited remainder: {out.stdout} {out.stderr}" (out.exitCode == 0)
+  let g ← graph r.dir "limited"
+  let a ← read r.dir "limited"
+  let b ← read r.dir "limited.ref"
+  let .ok (some p) := Validate.direct hash host ref entry ⟨1,9⟩ 7 g b a (some (⟨2,3⟩,none))
+    | throw (IO.userError "limited comparison")
+  let some parsed := annotated a | throw (IO.userError "limited BIR")
+  let f :: _ := parsed.frames | throw (IO.userError "limited frame")
+  let some z := decode p.bytes | throw (IO.userError "limited edit")
+  let run := fun image x => runSteps image .frozen 0 64 (start image (inputs x 0))
+  require "uncovered zero reaches the inferred remainder" (!p.coversExport && p.bytes == a.set 409 31 &&
+    run parsed.image 0 == some (.trap .divisionByZero (some 6)) && run z 0 == some (.proofGap (some 6)) &&
+    (List.range 9).all fun i => run z (i+1) == some (.normal (7 % (i+1))))
+  let emit := fun u => library u f "remainder" wasm true
+  let l : Validate.Link := ⟨wasm,"remainder",emit a,emit p.bytes⟩
+  require "both restricted links correspond" (Validate.bound l p a)
+  let write := fun (name : String) (data : List Nat) => do
+    let file := path ++ name
+    IO.FS.writeBinFile file (ByteArray.mk (data.map Nat.toUInt8).toArray)
+    pure file
+  let args := #["--direct",path ++ ".ogs",path ++ ".ogp",path ++ ".ref.bir",path ++ ".bir",
+    "--expect-oath",hash,"--reference-entry",ref,"--entry",entry,"--platform",host,
+    "--domain","1:9","--witness","7","--opt","0.2.3",← write ".candidate" p.bytes]
+  let check := fun (tail : Array String) => IO.Process.output {
+    cmd,inheritEnv := false,env := #[("PATH",some "/nonexistent")],args := args ++ tail}
+  let ok ← check #[]
+  let denied ← check #["--release",wasm,"remainder",← write ".before" l.original,← write ".after" l.candidate]
+  require "limited proof may authorize O1 only" (ok.exitCode == 0 && ok.stdout.contains "O1 0.2.3" &&
+    denied.exitCode == 1 && denied.stderr.contains "uncovered export")
+
 private def positive (r : Runner) (dir : System.FilePath) (name manifest : String)
     (selection : Validate.Selection) (sites : List (Nat × Nat)) : IO Unit := do
   let g ← graph dir name
@@ -222,7 +380,7 @@ private def positive (r : Runner) (dir : System.FilePath) (name manifest : Strin
   for (block,pc) in sites do
     let .ok (some p) := Validate.inspect selection text g a (some (⟨block,pc⟩,none))
       | throw (IO.userError s!"{name}: failed 0.{block}.{pc}")
-    require s!"{name}: real nonidentity" (p.bytes != a && p.bytes.length == a.length)
+    require s!"{name}: real nonidentity" (!p.coversExport && p.bytes != a && p.bytes.length == a.length)
     let b := ByteArray.mk (p.bytes.map Nat.toUInt8).toArray
     let candidate := (r.dir / "candidate.bir").toString
     IO.FS.writeBinFile candidate b
@@ -265,6 +423,9 @@ def tests (r : Runner) (dir : System.FilePath) : IO Unit := do
   roles dir
   edits dir
   bindings dir
+  unrestricted r dir
+  guarded r dir
+  limited r
   for (name,pin,sites) in [("double",double,[(0,2)]),("repeated",double,[(3,7)]),
       ("bisect",double,[(0,5)]),("split",double,[]),("trial",full,[(5,2),(9,2)]),
       ("sieve",small,[(10,3)]),("packed",full,[(7,13),(14,17)])] do

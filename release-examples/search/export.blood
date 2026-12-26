@@ -1,0 +1,22 @@
+namespace example
+
+// Same linked entry and helper as the verification package. The release
+// adds just the export and its public visibility.
+@export("binary_search")
+pub fn binary_search(xs: [u32], key: u32) -> u32 {
+    let lo = 0u32
+    let hi = xs.len.to_u32()
+    while lo < hi {
+        let mid = midpoint_u32(lo,hi)
+        if xs[mid.to_u64()] < key { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+fn midpoint_u32(lo: u32, hi: u32) -> u32
+    requires lo < hi
+    ensures { result => lo <= result && result < hi }
+    ensures { result => result.to_u64() == (lo.to_u64() + hi.to_u64()) / 2 }
+{
+    lo + (hi - lo) / 2
+}
