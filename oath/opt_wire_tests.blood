@@ -1,0 +1,174 @@
+namespace oath
+
+test "optimization options require a named proof and exactly one canonical entry coordinate" {
+    let head: Vec<str> = ["prove","p","demo.f","--explain-opt"]
+    assert options(head) is .Some
+    for bad in ["","3.6","1.3.6","0.3.6.1","0.-1.6","0.3.06","0.3.18446744073709551616"] {
+        assert opt_site(bad) is .None
+    }
+    let invalid: Vec<Vec<str>> = [["--candidate","q.bir"],["--opt-out","dir"],["--explain-opt"],
+                   ["--out","optimized.wasm"],["--out","baseline.so"],["--out","original.bir"],
+                   ["--opt-site","0.3.6","--candidate","q.ll"],["--release","pkg","--opt-site","0.3.6"],
+                   ["--opt-site","0.3.6","--opt-site","0.6.2"],["--opt-site","0.3.6","--symbol","f"],
+                   ["--opt-site","0.3.6","--opt-out","dir","--target","host","--release","pkg"]]
+    for suffix in invalid {
+        let args = head.clone()
+        args.append_move(suffix.clone())
+        assert options(args) is .None
+    }
+    assert options(["prove","p","--explain-opt"]) is .None
+    assert options(["prove","p","demo.f","--opt-site","0.3.6"]) is .None
+    assert options(["prove","p","demo.f","--explain-opt","--dump-obligations"]) is .None
+    assert options(["replay","p","demo.f","a.ogp","--explain-opt","--opt-site","0.3.6","--candidate","q.bir",
+                    "--opt-out","dir","--release","pkg","--target","host","--symbol","f","--json"]) is .Some
+}
+
+test "O2 requires one whole definition and leaves surrounding LLVM rows intact" {
+    let old = "define i32 @f() {\n  ret i32 1\n}\n"
+    let next = old.replace("1","2")
+    let row = "declare i32 @g()\n"
+    let a = splice([row.clone(),"$row$old$row"],old,next)?
+    assert a.index == 1 && a.replacement == "$row$next$row" && a.units[1] == "$row$old$row"
+    let invalid: Vec<Vec<str>> = [[row.clone()],["x$old"],["$old$old"],[old.clone(),old.clone()],["$old$next"]]
+    for shards in invalid {
+        assert (try splice(shards.clone(),old,next)) is .Err
+    }
+    assert (try splice([old.clone()],old,old)) is .Err
+}
+
+fn test_edit(p: Program, label: str) -> (OptEdit,Vec<u8>) fails { Problem } {
+    let src = p.module.bytes.view_of()
+    let w = opt_wire(src,p.platform,p.views)?
+    let e = w.edit(src,p.views,opt_site(label) ?? fail Problem { why: "test site" })?
+    let dst = literal_edit(src,e.spans)?
+    validate_edit(src,dst.view_of(),p.platform,p.views,false,e)?
+    (e,dst)
+}
+
+fn test_candidate(p: Program, dst: Vec<u8>) -> Program fails { std.Malformed } {
+    let q = p.clone()
+    q.module = compiler.decode_version(dst.view_of(),compiler.WIRE_VERSION)?.module
+    q.bir = blood.digest("oath.bir.v1",dst.view_of())
+    q.key = subject_key(q.target,q.image,q.library,q.sources,q.bir)
+    q
+}
+
+test "O1 rejects wrong coordinates operands framing CFG and hidden second edits" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let p = compile(std.sys.Fs.read_text("lean/Checks/owned/cells.blood")?,"demo.cells")?
+    let src = p.module.bytes.view_of()
+    let (edit,b) = test_edit(p,"0.1.7")?
+    assert edit.operation.slot == .Some(1u32) && edit.operation.registers == [6u32,7u32]
+    assert edit.operation.origin == .Some(4u32) && edit.spans == [octet("bounds",473,0,1)]
+    for i in 0..11 {
+        let e = edit.clone()
+        if i == 0 { e.site.definition = 1 }
+        if i == 1 { e.site.frame = 1 }
+        if i == 2 { e.site.block = 0 }
+        if i == 3 { e.site.instruction = 6 }
+        if i == 4 { e.operation.registers[1] = 8 }
+        if i == 5 { e.operation.origin = .Some(5) }
+        if i == 6 { e.target = "wasm32-unknown-unknown" }
+        if i == 7 { e.profile = "Library" }
+        if i == 8 { e.spans[0].start = 474 }
+        if i == 9 { e.spans.push(edit.spans[0].clone()) }
+        if i == 10 { e.operation.width = 32 }
+        assert (try validate_edit(src,b.view_of(),p.platform,false,false,e)) is .Err
+    }
+    for i in 0..9 {
+        let other = b.clone()
+        if i == 0 { other[473] = 0 }
+        if i == 1 { other[377] = 2; other[378] = 1 }
+        if i == 2 { other[438] = 31 }
+        if i == 3 { other[380] = 145 }
+        if i == 4 { other[6] = 121; other[38] = 121 }
+        if i == 5 { other.push(0) }
+        if i == 6 { let _ = other.pop()? }
+        if i == 7 { other[30] = 2 }
+        if i == 8 { other[4] = 32 }
+        assert (try validate_edit(src,other.view_of(),p.platform,false,false,edit)) is .Err
+    }
+    let q = test_candidate(p,b)?
+    assert (try test_edit(q,"0.1.7")) is .Err
+    let t = trace(q)?
+    assert normal_value(q,t,[3],"valid read",true)? == 1
+    assert confirm_trap(p,trace(p)?,[4],true)?.0.trap == "bounds_check"
+    assert t.observe([4],true)? is .Fault { kind: .None, site: Site { origin: .Some(4) } }
+    assert place_gap(q,t,4)
+}
+
+priv fn place_gap(q: Program, t: Trace, n: u64) -> bool {
+    try { let _ = execute(q,t,[n])?; false } catch {
+        blood.eval.Gap { what } => what == "unsound proved place bounds"
+        blood.eval.Trap { .. } => false
+    }
+}
+
+test "O1 pairs ownership with the operation and preserves saved caller blame" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let dir = blood.drive_core.scratch_work_dir("oath-blame")?
+    defer { std.os.remove_all(dir) ?? () }
+    let tool = test_compiler(dir)?
+    let a = capture_path("examples",dir)?
+    let p = tool.checkout(a,"$dir/db","example.binary_search_adjacent",true)?
+    let (e,b) = test_edit(p,"0.3.6")?
+    assert e.spans == [octet("ownership",810,0,1),octet("bounds",820,0,1)]
+    let src = p.module.bytes.view_of()
+    for s in e.spans {
+        let other = b.clone()
+        other[s.start] = 0
+        assert (try validate_edit(src,other.view_of(),p.platform,true,false,e)) is .Err
+    }
+    let q = test_candidate(p,b)?
+    let args: Vec<ViewArg> = [slice_arg([1,1]),ViewArg { ty: .U32, word: 1 }]
+    for image in [p.clone(),q.clone()] {
+        let result = observe_library(image,trace(image)?,args)?
+        assert result is .Fault { kind: .Some(.RequiresViolation), caller: .Some(Site { function: 0, origin: .Some(13) }) }
+    }
+}
+
+test "O1 checks later visits of a nested store even after earlier success" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let p = compile(std.sys.Fs.read_text("lean/Checks/owned/nest.blood")?,"demo.nest")?
+    let (e,b) = test_edit(p,"0.7.3")?
+    assert e.spans == [octet("bounds",883,0,1)] && e.operation.origin == .Some(20u32)
+    let q = test_candidate(p,b)?
+    for image in [p.clone(),q.clone()] {
+        let t = trace(image)?
+        for n in [1u64,2u64] { assert normal_value(image,t,[n],"visited stores",true)? == 1 }
+    }
+    let (trap,site) = confirm_trap(p,trace(p)?,[3],true)?
+    assert trap.trap == "bounds_check" && site.origin == .Some(20u32)
+    let t = trace(q)?
+    assert t.observe([3],true)? is .Fault { kind: .None, site: Site { origin: .Some(20) } }
+    assert place_gap(q,t,3)
+}
+
+test "O1 derives v31 fields for wide slots register ids and origins" {
+    let place = compiler.BirPlace { root: 128, projections: [.Index { index: 129, elem_ty: 0, bounds: .Checked }] }
+    let ty: Vec<compiler.BirTypeNode> = [.Scalar { scalar: .U8 }]
+    let load = compiler.BirInst { ownership: .Some(.Copy { dst: 128, access: .Root { at: place.clone() } }),
+        origin: .Some(16385), op: .LoadPlace { dst: 128, place: place.clone() }, body_start: 0, body_len: 0 }
+    let store = compiler.BirInst { origin: load.origin, op: .StorePlace { place, src: 128 }, body_start: 0, body_len: 0 }
+    assert opt_fields(load,1000)? == [octet("ownership",1012,0,1),octet("bounds",1027,0,1)]
+    assert opt_fields(store,1000)? == [octet("bounds",1013,0,1)]
+    for old in [load.clone(),store.clone()] {
+        let row = opt_operation(old,ty,false) ?? fail Problem { why: "test access" }
+        assert row.reason == "" && row.origin == .Some(16385u32)
+        let bytes = blood.codec.pack(old)
+        let actual = literal_edit(bytes.view_of(),opt_fields(old,0)?)?
+        let next = old.clone()
+        promote(mut next)?
+        assert actual == blood.codec.pack(next)
+        assert opt_operation(next,ty,false) is .Some(OptOp { reason: "already inferred" })
+    }
+    let bad = load.clone()
+    bad.ownership = .None
+    assert (try promote(mut bad)) is .Err
+    let ext = store.clone()
+    ext.ownership = load.ownership.clone()
+    assert (try promote(mut ext)) is .Err
+}

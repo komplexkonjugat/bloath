@@ -130,7 +130,7 @@ def main (args : List String) : IO Unit := do
           "Reference.Interval.truth","Reference.Request.sound","Reference.Request.checkGraph_adequate",
           "Reference.Request.refuse","Reference.Request.mismatch","Reference.Request.fault",
           "Reference.Request.diverges","Reference.Request.checkGraph_refutes",
-          "Reference.Request.optimized","Slice.Total.specialize",
+          "Reference.Request.optimized","Reference.Request.covers","Reference.Request.bound","Slice.Total.specialize",
           "Slice.Total.checkGraph_adequate","Slice.Total.optimized","Slice.Total.bound","Slice.Total.refuse"].all
             (fun n => names.contains s!"Oath.BIR.{n}") do
     throw (IO.userError "incomplete readout, translation validation or release correspondence proofs")
@@ -139,7 +139,7 @@ def main (args : List String) : IO Unit := do
           "mul_refused","back_refused","rise_refused","field_refused","read_refused","call_refused",
           "point_mismatch","rem_refused","store_refused","load_refused","index_refused",
            "stale_refused","nest_refused","support_refused","edit_refused","projection_refused","cell_gap",
-           "visits_run","late_run","late_gap","export_uncovered","release_refused",
+            "visits_run","late_run","late_gap","export_uncovered","scalar_uncovered","release_refused",
            "word_refusal","width_refused","mask_refused","arithmetic_refused","checked_refused",
            "inferred_refused","andOr_refused","neighbor_refused","proved_refused",
            "direct_refused","partial_refused","infinite_refused","interval_refused","total_refused",

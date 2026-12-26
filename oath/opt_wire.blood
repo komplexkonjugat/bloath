@@ -1,0 +1,353 @@
+/// Single-site translation validation on BIR v31. The producer names a
+/// coordinate. The consumer recovers the instruction and its wire fields
+/// from its own original, then checks the literal and decoded edits.
+namespace oath
+
+@derive(Copy, Eq, bind.Pack, std.Json)
+struct OptSite {
+    definition: u32
+    frame: u64
+    block: u64
+    instruction: u64
+}
+
+fn OptSite.label(s: OptSite) -> str { "${s.definition}.${s.block}.${s.instruction}" }
+
+fn opt_site(text: str) -> Option<OptSite> {
+    if text.len > 43 { return .None }
+    let xs = std.text.split(text,".")
+    if xs.len() != 3 || xs[0] != "0" { return .None }
+    let s = OptSite { definition: 0, frame: 0, block: xs[1].parse_u64() ?? return .None,
+                      instruction: xs[2].parse_u64() ?? return .None }
+    if s.label() != text { return .None }
+    .Some(s)
+}
+
+@derive(Eq, bind.Pack, std.Json)
+struct OptSpan { role: str, start: u64, end: u64, before: u8, after: u8 }
+
+@derive(Eq, bind.Pack, std.Json)
+struct OptOp {
+    before: str
+    after: str = ""
+    operand_type: str
+    width: u64
+    type_id: u32
+    dst: Option<u32> = .None
+    slot: Option<u32> = .None
+    registers: Vec<u32>
+    origin: Option<u32>
+    obligation: str = ""
+    reason: str = ""
+}
+
+@derive(Eq, bind.Pack, std.Json)
+struct OptEdit {
+    target: str
+    profile: str
+    site: OptSite
+    operation: OptOp
+    frame_start: u64
+    frame_end: u64
+    spans: Vec<OptSpan>
+}
+
+// Keep inferred and unsupported operations in the inventory. In particular
+// a literal divisor is normally already NonZero on this compiler.
+priv fn binary_rule(op: compiler.BirBinOp) -> Option<(str,str,str)> {
+    .Some(match op {
+        .IntAddChecked => ("IntAddChecked","IntAddNoWrap","sum fits")
+        .IntSubChecked => ("IntSubChecked","IntSubNoWrap","rhs <= lhs and difference fits")
+        .IntMulChecked => ("IntMulChecked","IntMulNoWrap","product fits")
+        .IntRemChecked => ("IntRemChecked","IntRemNonZero","divisor is nonzero")
+        .IntDivChecked => ("IntDivChecked","","division disabled")
+        .ShlChecked => ("ShlChecked","","shift disabled")
+        .ShrChecked => ("ShrChecked","","shift disabled")
+        .IntAddWrap => ("IntAddWrap","","wrapping arithmetic")
+        .IntSubWrap => ("IntSubWrap","","wrapping arithmetic")
+        .IntMulWrap => ("IntMulWrap","","wrapping arithmetic")
+        .IntAddNoWrap => ("IntAddNoWrap","","already inferred")
+        .IntSubNoWrap => ("IntSubNoWrap","","already inferred")
+        .IntMulNoWrap => ("IntMulNoWrap","","already inferred")
+        .IntDivNonZero => ("IntDivNonZero","","already inferred")
+        .IntRemNonZero => ("IntRemNonZero","","already inferred")
+        .ShlInRange => ("ShlInRange","","already inferred")
+        .ShrInRange => ("ShrInRange","","already inferred")
+        _ => return .None
+    })
+}
+
+fn opt_operation(inst: compiler.BirInst, types: Vec<compiler.BirTypeNode>, views: bool) -> Option<OptOp> {
+    let origin = inst.origin
+    if inst.op is .Binary { dst, operand_ty, op, lhs, rhs } {
+        let (before,after,rule) = binary_rule(op) ?? return .None
+        let .Some(.Scalar { scalar }) = types.get_cloned(operand_ty.to_u64()) else { return .None }
+        let supported = if views { scalar is .U32 && op is .IntAddChecked } else { scalar is .I64 }
+        let reason = if after == "" { rule.clone() } else if !supported { "unsupported profile or width" }
+            else if inst.ownership is .Some { "unsupported arithmetic ownership" } else { "" }
+        return .Some(OptOp { before, after, operand_type: compiler.scalar_spelling(scalar),
+            width: compiler.bit_width(scalar), type_id: operand_ty, dst: .Some(dst), registers: [lhs,rhs],
+            origin, obligation: if reason == "" { rule } else { "" }, reason })
+    }
+    let (load,reg,place) = match inst.op {
+        .LoadPlace { dst, place } => (true,dst,place.clone())
+        .StorePlace { src, place } => (false,src,place.clone())
+        _ => return .None
+    }
+    if place.projections.len() != 1 { return .None }
+    let .Index { index, elem_ty, bounds } = place.projections[0] else { return .None }
+    let .Some(.Scalar { scalar }) = types.get_cloned(elem_ty.to_u64()) else { return .None }
+    let kind = if load { "LoadPlace" } else { "StorePlace" }
+    let mode = match bounds { .Checked => "Checked", .Proved => "Proved", .IndexMax { max } => "IndexMax($max)" }
+    let shape = if load {
+        inst.ownership is .Some(.Copy { dst, access: .Root { at } }) && dst == reg && at == place
+    } else { inst.ownership is .None }
+    let reason = if !(bounds is .Checked) { if bounds is .Proved { "already inferred" } else { "IndexMax" } }
+        else if !shape { "unsupported ownership or unequal projections" }
+        else if views && (!load || !(scalar is .U32)) || !views && !(scalar is .U8) { "unsupported indexed access" }
+        else { "" }
+    .Some(OptOp { before: "$kind.$mode", after: if reason == "" { "$kind.Proved" } else { "" },
+        operand_type: compiler.scalar_spelling(scalar), width: compiler.bit_width(scalar), type_id: elem_ty,
+        dst: if load { .Some(reg) } else { .None }, slot: .Some(place.root),
+        registers: if load { [index] } else { [index,reg] }, origin, obligation: "index < length", reason })
+}
+
+/// Independent typed edit. Neither a producer-supplied offset nor the
+/// tag numbers used in the literal reconstruction below enter this path.
+priv fn promote(mut inst: compiler.BirInst) fails { Problem } {
+    let bad = Problem { why: "unsupported BIR replacement" }
+    let old = inst.op.clone()
+    if old is .Binary { dst, operand_ty, op, lhs, rhs } {
+        let replacement: compiler.BirBinOp = match op {
+            .IntAddChecked => compiler.BirBinOp.IntAddNoWrap
+            .IntSubChecked => .IntSubNoWrap
+            .IntMulChecked => .IntMulNoWrap
+            .IntRemChecked => .IntRemNonZero
+            _ => fail bad
+        }
+        if inst.ownership is .Some { fail bad }
+        inst.op = .Binary { dst, operand_ty, op: replacement, lhs, rhs }
+        return
+    }
+    let at = match old {
+        .LoadPlace { place, .. } | .StorePlace { place, .. } => place.clone()
+        _ => fail bad
+    }
+    if at.projections.len() != 1 { fail bad }
+    let .Index { index, elem_ty, bounds: .Checked } = at.projections[0] else { fail bad }
+    at.projections[0] = .Index { index, elem_ty, bounds: .Proved }
+    match old {
+        .LoadPlace { dst, place } => {
+            let .Some(.Copy { dst: d, access: .Root { at: src } }) = inst.ownership else { fail bad }
+            if d != dst || src != place { fail bad }
+            inst.ownership = .Some(.Copy { dst, access: .Root { at: at.clone() } })
+            inst.op = .LoadPlace { dst, place: at }
+        }
+        .StorePlace { src, .. } if inst.ownership is .None => inst.op = .StorePlace { place: at, src }
+        _ => fail bad
+    }
+}
+
+// Offsets are measured in the canonical v31 encoding. Serialize the typed
+// prefix, including all earlier blocks and instructions. Check the prefix
+// and the complete selected instruction against the actual frame.
+priv fn inst_start(bytes: [u8], f: compiler.BirFunction, s: OptSite) -> u64 fails { Problem } {
+    let bad = Problem { why: "wrong instruction or noncanonical frame prefix" }
+    if s.block >= f.blocks.len() { fail bad }
+    let b = f.blocks[s.block]
+    if b.id.to_u64() != s.block || s.instruction >= b.insts.len() { fail bad }
+    let prefix: Vec<u8> = [compiler.FRAME_PACK_TAG]
+    bind.Pack.pack(f.counted,mut prefix.items)
+    bind.Pack.pack(f.def,mut prefix.items)
+    bind.Pack.pack(f.always_inline,mut prefix.items)
+    bind.Pack.pack(f.inline_hint,mut prefix.items)
+    bind.Pack.pack(f.cold,mut prefix.items)
+    bind.Pack.pack(f.inline_never,mut prefix.items)
+    bind.Pack.pack(f.budget,mut prefix.items)
+    bind.Pack.pack(f.overflow,mut prefix.items)
+    bind.Pack.pack(f.params,mut prefix.items)
+    bind.Pack.pack(f.return_type,mut prefix.items)
+    bind.Pack.pack(f.slots,mut prefix.items)
+    bind.Pack.pack(f.reg_types,mut prefix.items)
+    bind.Pack.pack(f.blocks.len(),mut prefix.items)
+    for i in 0..s.block { bind.Pack.pack(f.blocks[i],mut prefix.items) }
+    bind.Pack.pack(b.id,mut prefix.items)
+    bind.Pack.pack(b.label,mut prefix.items)
+    bind.Pack.pack(b.insts.len(),mut prefix.items)
+    for i in 0..s.instruction { bind.Pack.pack(b.insts[i],mut prefix.items) }
+    let start = prefix.len()
+    bind.Pack.pack(b.insts[s.instruction],mut prefix.items)
+    if prefix.len() > bytes.len || !std.bytes.eq(prefix.view_of(),bytes[0..prefix.len()]) { fail bad }
+    start
+}
+
+priv fn octet(role: str, at: u64, before: u8, after: u8) -> OptSpan {
+    OptSpan { role: role.clone(), start: at, end: at+1, before, after }
+}
+
+fn opt_fields(inst: compiler.BirInst, start: u64) -> Vec<OptSpan> fails { Problem } {
+    let bad = Problem { why: "unsupported wire field" }
+    let owned = start + blood.codec.pack(inst.ownership).len()
+    let operands = owned + blood.codec.pack(inst.origin).len() + 1
+    match inst.op {
+        .Binary { dst, operand_ty, op, .. } => {
+            let tag = match op {
+                .IntAddChecked => 0u8
+                .IntSubChecked => 1
+                .IntMulChecked => 2
+                .IntRemChecked => 4
+                _ => fail bad
+            }
+            let at = operands + blood.codec.pack(dst).len() + blood.codec.pack(operand_ty).len()
+            [octet("arithmetic",at,tag,tag+27)]
+        }
+        // The last field of a single checked Index is the bounds tag.
+        // Copy.Root ends in that place; LoadPlace starts with its dst.
+        .LoadPlace { dst, place } => {
+            let stop = operands + blood.codec.pack(dst).len() + blood.codec.pack(place).len()
+            [octet("ownership",owned-1,0,1),octet("bounds",stop-1,0,1)]
+        }
+        .StorePlace { place, .. } => [octet("bounds",operands+blood.codec.pack(place).len()-1,0,1)]
+        _ => fail bad
+    }
+}
+
+fn opt_frame(f: compiler.BirFunction, effects: Option<compiler.BirFrames>) -> Vec<u8> {
+    let raw: Vec<u8> = [compiler.FRAME_PACK_TAG]
+    bind.Pack.pack(f,mut raw.items)
+    bind.Pack.pack(effects,mut raw.items)
+    raw
+}
+
+struct OptWire {
+    wire: compiler.BirWire
+    effects: Vec<Option<compiler.BirFrames>>
+    start: u64
+    stop: u64
+}
+
+// Re-encode *every* decoded function with its ownership/effect frame.
+// The only non-wire fields are the input byte buffer and the empty map
+// for external stubs. Never reuse the input's packed function bytes here.
+fn OptWire.encode(w: OptWire) -> Vec<u8> fails { Problem } {
+    let fs = w.wire.module.functions
+    let bad = Problem { why: "cannot reconstruct complete BIR image" }
+    if w.effects.len() != fs.len() || w.wire.module.callee_effects.len() != 0 { fail bad }
+    let frames = [opt_frame(fs[i].function,w.effects[i]) for i in 0..fs.len()]
+    compiler.write_envelope(w.wire.clone(),move frames,compiler.WIRE_VERSION) ?? fail bad
+}
+
+fn opt_wire(bytes: [u8], target: str, library: bool) -> OptWire fails { Problem } {
+    let bad = Problem { why: "invalid v31 envelope, target, ABI or frame map" }
+    if compiler.WIRE_VERSION != 31 || bytes.len > 65536 { fail bad }
+    let d = compiler.read_envelope_with_frames(bytes,compiler.WIRE_VERSION) ?? fail bad
+    let m = d.wire.module
+    let n = d.frames.len()
+    let abi = if library { compiler.EntryAbi.Library } else { compiler.EntryAbi.Report }
+    if d.wire.target != target || d.wire.entry_abi != abi || d.wire.unchecked_bounds ||
+       d.wire.arena_capacity_bytes != 0 || m.entry != 0 || m.uses_arena || m.uses_process ||
+       n == 0 || n > 32 || n != m.functions.len() || n != m.names.len() || n != m.refs.len() ||
+       m.functions[0].def != 0 || m.runtime.len() != 0 || m.services.len() != 0 ||
+       m.types.len() > 8 || m.structs.len() != 0 || m.enums.len() != 0 || m.consts.len() != 0 ||
+       m.struct_order.len() != 0 || m.enum_order.len() != 0 || m.const_order.len() != 0 || m.baked.len() != 0 ||
+       (d.wire.library is .Some) != library { fail bad }
+    if d.wire.library is .Some(plan) && (plan.prefix != "" || plan.fns.len() != 0 ||
+                                       plan.enums.len() != 0 || plan.handles.len() != 0) { fail bad }
+    let effects: Vec<Option<compiler.BirFrames>> = []
+    let seen = Set.new<u32>()
+    let refs = Set.new<compiler.BirRef>()
+    let names = Set.new<str>()
+    let strings: Vec<str> = []
+    for i in 0..n {
+        let row = m.functions[i]
+        let f = row.function
+        if row.def != f.def || f.def.to_u64() >= n || !seen.insert(f.def) ||
+           (!library && f.def.to_u64() != i) || m.names[i].def != f.def || !names.insert(m.names[i].name.clone()) ||
+           !(m.refs[i] is .Callee) || !refs.insert(m.refs[i]) { fail bad }
+        if f.export_name is .Some(symbol) {
+            if i != 0 || !blood.export_name_ok(symbol) { fail bad }
+            strings.push(symbol.clone())
+        }
+        let at = 0u64
+        let raw = d.frames[i]
+        let pf = compiler.unpack_function_checked(raw.view_of(),mut at,m.refs,m.types,true) ?? fail bad
+        if at != raw.len() || pf.frames is .None || blood.codec.pack(pf.function) != blood.codec.pack(f) { fail bad }
+        effects.push(move pf.frames)
+    }
+    if !strings.contains(target) { strings.push(target.clone()) }
+    if m.strings != strings { fail bad }
+    // Measure the exact suffix following physical frame zero. In
+    // particular, account for the lengths of any relocated leaf frames.
+    let tail: Vec<u8> = []
+    for j in 1..n { bind.Pack.pack(d.frames[j],mut tail.items) }
+    bind.Pack.pack(m.services,mut tail.items)
+    bind.Pack.pack(m.names,mut tail.items)
+    bind.Pack.pack(m.runtime,mut tail.items)
+    bind.Pack.pack(d.wire.library,mut tail.items)
+    if tail.len()+d.frames[0].len() > bytes.len { fail bad }
+    let stop = bytes.len-tail.len()
+    let start = stop-d.frames[0].len()
+    if !std.bytes.eq(bytes[start..stop],d.frames[0].view_of()) || !std.bytes.eq(bytes[stop..bytes.len],tail.view_of()) { fail bad }
+    let w = OptWire { wire: move d.wire, effects, start, stop }
+    if !std.bytes.eq(w.encode()?.view_of(),bytes) { fail bad }
+    w
+}
+
+fn frame_edit(raw: [u8], f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>,
+              views: bool, s: OptSite, base: u64) -> (OptOp,Vec<OptSpan>) fails { Problem } {
+    let bad = Problem { why: "expected one supported, checked instruction in the selected entry" }
+    if s.definition != 0 || s.frame != 0 { fail bad }
+    let start = inst_start(raw,f,s)?
+    let inst = f.blocks[s.block].insts[s.instruction]
+    let op = opt_operation(inst,types,views) ?? fail bad
+    if op.reason != "" || op.after == "" || inst.body_start != 0 || inst.body_len != 0 { fail bad }
+    let spans = opt_fields(inst,base+start)?
+    let last = base+start
+    let end = last+blood.codec.pack(inst).len()
+    if spans.len() == 0 { fail bad }
+    for span in spans {
+        if span.start < last || span.end != span.start+1 || span.end > end ||
+           span.end > base+raw.len || raw[span.start-base] != span.before || span.after == span.before { fail bad }
+        last = span.end
+    }
+    (op,spans)
+}
+
+fn OptWire.edit(w: OptWire, src: [u8], views: bool, s: OptSite) -> OptEdit fails { Problem } {
+    let m = w.wire.module
+    if w.start >= w.stop || w.stop > src.len { fail Problem { why: "incomplete entry frame" } }
+    let (operation,spans) = frame_edit(src[w.start..w.stop],m.functions[0].function,m.types,views,s,w.start)?
+    OptEdit { target: w.wire.target.clone(), profile: if views { "Library" } else { "Report" },
+              site: s, operation, frame_start: w.start, frame_end: w.stop, spans }
+}
+
+fn literal_edit(src: [u8], spans: Vec<OptSpan>) -> Vec<u8> fails { Problem } {
+    let out = [x for x in src]
+    let last = 0u64
+    for span in spans {
+        if span.start >= src.len || span.start < last || span.end != span.start+1 ||
+           src[span.start] != span.before || span.before == span.after {
+            fail Problem { why: "invalid, repeated or overlapping BIR field" }
+        }
+        out[span.start] = span.after
+        last = span.end
+    }
+    if last == 0 { fail Problem { why: "empty edit" } }
+    out
+}
+
+/// Both wire equality and equality of complete, canonical decoded images
+/// are mandatory. The caller supplies the approved profile and platform;
+/// a release Library may correspond to a scalar Report.
+priv fn validate_edit(src: [u8], dst: [u8], target: str, views: bool, release: bool, edit: OptEdit)
+    fails { Problem }
+{
+    let a = opt_wire(src,target,views || release)?
+    let s = edit.site
+    if a.edit(src,views,s)? != edit || !std.bytes.eq(literal_edit(src,edit.spans)?.view_of(),dst) {
+        fail Problem { why: "candidate differs from the exact selected wire edit" }
+    }
+    let b = opt_wire(dst,target,views || release)?
+    promote(mut a.wire.module.functions[0].function.blocks[s.block].insts[s.instruction])?
+    if a.encode()? != b.encode()? { fail Problem { why: "candidate differs from the decoded program edit" } }
+}

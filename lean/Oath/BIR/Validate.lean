@@ -134,13 +134,14 @@ structure Proposal where
   request : Opt.Request
   fields : List Wire.Span
   bytes : List Nat
+  coversExport : Bool
 
 def proposal (a : Wire.Annotated α) (profile : Opt.Profile) (target : List Nat)
     (src : List Nat) (site : Opt.Site) : Option Proposal := do
   let f ← a.frames.head?
   let op ← (← f.blocks[site.block]?)[site.pc]?
   let r : Opt.Request := ⟨target,profile,0,0,site,← Opt.suggest op.op⟩
-  return ⟨r,op.fields,← r.apply a src⟩
+  return ⟨r,op.fields,← r.apply a src,false⟩
 
 structure Link where
   platform : String
@@ -155,7 +156,7 @@ def bound (l : Link) (p : Proposal) (src : List Nat) :=
   | .library => Opt.Release.pair Slice.annotated Opt.Release.view t p.request src p.bytes l.original l.candidate
 
 def inspectEdit (target src : List Nat) (a : Wire.Annotated α) (profile : Opt.Profile) (valid : Bool)
-    (opt : Option (Opt.Site × Option (List Nat))) : Except String (Option Proposal) := do
+    (opt : Option (Opt.Site × Option (List Nat))) (coversExport := false) : Except String (Option Proposal) := do
   unless valid && a.target == target do throw "BIR, platform or original roots"
   let some (site,bytes) := opt | return none
   let some t := proposal a profile target src site | throw "unsupported edit"
@@ -163,7 +164,7 @@ def inspectEdit (target src : List Nat) (a : Wire.Annotated α) (profile : Opt.P
   unless (match profile with
     | .report => Opt.validate t.request src dst
     | .library => Opt.validateView t.request src dst) do throw "candidate BIR"
-  return some t
+  return some {t with coversExport}
 
 def inspect (p : Selection) (manifest : String) (g : Graph) (src : List Nat)
     (opt : Option (Opt.Site × Option (List Nat))) : Except String (Option Proposal) := do
@@ -194,6 +195,7 @@ def direct (hash platform refName name : String) (d : Reference.Interval) (w : N
   let c : Reference.Request := ⟨octets refName,octets name,t,a.image.result,d,w⟩
   unless a.target == octets platform && referenceHash c ref == hash do throw "reference Oath hash or platform"
   inspectEdit (octets platform) src b .report (c.validate ref src g) opt
+    (c.coversExport && b.frames.length == 1)
 
 private def zeroArg : Ty → Option Slice.Arg
   | .u32 => some (.u32 0)
@@ -213,7 +215,7 @@ def total (platform name : String) (leaf : Option String) (g : Graph) (src : Lis
     throw "oversized fixed array admission"
   let some xs := ts.mapM zeroArg | throw "expected read-only arguments"
   let req := Slice.Request.mk (octets name) (leaf.map octets) xs
-  inspectEdit (octets platform) src a .library (Slice.Total.validate req src g) opt
+  inspectEdit (octets platform) src a .library (Slice.Total.validate req src g) opt true
 
 private def read (path : String) : IO (List Nat) := do
   return (← Oath.Frame.readFile path 65536).data.toList.map UInt8.toNat
@@ -245,7 +247,11 @@ private def files (ogs ogp bir entry platform detail : String) (tail : List Stri
     let g ← Oath.Frame.decodeGraph s p
     let proposal ← verify g src opt
     if let some l := link then
-      unless proposal.any (bound l · src) do throw "release link correspondence"
+      -- Equal Library links alone do not extend a restricted theorem.
+      let some t := proposal | throw "missing edit"
+      unless t.coversExport do throw "uncovered export"
+      unless ["x86_64-unknown-linux-gnu","wasm32-unknown-unknown"].contains l.platform &&
+          bound l t src do throw "release link correspondence"
     pure proposal
   match result with
   | .error msg =>
@@ -257,7 +263,7 @@ private def files (ogs ogp bir entry platform detail : String) (tail : List Stri
       let site := t.request.site
       IO.println s!"O1 0.{site.block}.{site.pc} bytes {t.fields.map (·.first)} candidate SHA-256 {digest t.bytes}"
     if let some l := link then
-      IO.println s!"Library correspondence {l.platform} {l.symbol} {digest l.original} {digest l.candidate}"
+      IO.println s!"Library correspondence {l.platform} {l.symbol} {digest l.original} {digest l.candidate} (all represented inputs)"
     return 0
 
 private def withLeaf (tail : List String) :=

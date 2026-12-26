@@ -264,6 +264,15 @@ theorem export_uncovered :
     ¬ Opt.Release.Covers (fun x => x < 2^63) (fun x => decide (x ≤ 10000000)) :=
   Opt.Release.uncovered (x := 10000001) (by decide) (by decide)
 
+theorem scalar_uncovered :
+    let c : Reference.Request := ⟨[],[],.u32,.i64,⟨0,2^32-1⟩,9⟩
+    c.coversExport = true ∧
+    ({c with interval := ⟨1,2^32-1⟩} : Reference.Request).coversExport = false ∧
+    ({c with interval := ⟨0,10000000⟩} : Reference.Request).coversExport = false ∧
+    ({c with interval := ⟨0,2^32-2⟩} : Reference.Request).coversExport = false ∧
+    ({c with input := .i64} : Reference.Request).coversExport = false ∧
+    ({c with result := .u64} : Reference.Request).coversExport = false := by decide +kernel
+
 -- Give the small read fixture a single export "r" in both string and
 -- function tables. The longer frame shifts the candidate's two fields.
 -- No different guard, fallback, dispatch or ABI has this correspondence.
@@ -435,6 +444,7 @@ end Refusal
 #print axioms Refusal.late_run
 #print axioms Refusal.late_gap
 #print axioms Refusal.export_uncovered
+#print axioms Refusal.scalar_uncovered
 #print axioms Refusal.release_refused
 #print axioms Refusal.word_refusal
 #print axioms Refusal.width_refused
@@ -462,7 +472,7 @@ run_cmd
               ``Refusal.load_refused, ``Refusal.index_refused, ``Refusal.stale_refused,
               ``Refusal.support_refused, ``Refusal.edit_refused, ``Refusal.projection_refused, ``Refusal.cell_gap,
               ``Refusal.visits_run, ``Refusal.late_run, ``Refusal.late_gap, ``Refusal.export_uncovered,
-              ``Refusal.release_refused, ``Refusal.nest_refused, ``Refusal.word_refusal, ``Refusal.width_refused,
+              ``Refusal.scalar_uncovered, ``Refusal.release_refused, ``Refusal.nest_refused, ``Refusal.word_refusal, ``Refusal.width_refused,
               ``Refusal.mask_refused, ``Refusal.arithmetic_refused, ``Refusal.checked_refused,
               ``Refusal.inferred_refused, ``Refusal.andOr_refused, ``Refusal.neighbor_refused,
               ``Refusal.proved_refused, ``Refusal.direct_refused, ``Refusal.partial_refused,

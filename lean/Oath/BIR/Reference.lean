@@ -1,6 +1,6 @@
 import Oath.BIR.ReferenceDomain
 import Oath.BIR.Counter
-import Oath.BIR.Rewrite
+import Oath.BIR.Release
 
 /- A Direct Blood-Reference Oath has no mathematical specification slot.
    The last theorem compares the two actual computations. Private imports
@@ -195,6 +195,46 @@ theorem optimized (ok : checkGraph fuel g = true) (accept : c.validate a b g = t
   obtain ⟨n,ref,original⟩ := (result.point x inside).2
   obtain ⟨after,allVisits⟩ := change.preserve original.1
   exact ⟨n,ref,completes after,allVisits⟩
+
+-- A scalar export must cover the entire ABI. An internal early return
+-- belongs to the two checked runs and is preserved by the same edit.
+def coversExport := decide (c.input = .u32 ∧ c.result = .i64 ∧ c.interval = ⟨0,2^32-1⟩)
+
+theorem covers (full : c.coversExport = true) :
+    Opt.Release.Covers (fun x => x < 2^32) c.interval.inside := by
+  obtain ⟨_,_,eq⟩ := of_decide_eq_true full
+  intro x lt
+  simp [eq,Interval.inside,Nat.le_sub_one_of_lt lt]
+
+open Opt.Release in
+theorem bound (ok : checkGraph fuel g = true) (accept : c.validate ref src g = true)
+    (full : c.coversExport = true) (edit : Opt.validate r src dst = true)
+    (link : pair annotated scalar t r src dst before after = true) :
+    ∃ p a b, decode ref = some p ∧ scalar before = some a ∧ scalar after = some b ∧
+      a.target = t.platform ∧ b.target = t.platform ∧
+      {r with target := t.platform}.apply a before = some after ∧ a.image ≠ b.image ∧
+      c.Adequate p a.image ∧ ∀ x, x < 2^32 →
+        ∃ n, Completes p .frozen (inputs x 0) (.normal n) ∧
+          Completes a.image .frozen (inputs x 0) (.normal n) ∧
+          Completes b.image .frozen (inputs x 0) (.normal n) ∧
+          Opt.Preservation (step a.image .frozen 0) (step b.image .frozen 0)
+            (start a.image (inputs x 0)) n
+            (fun s => r.site.Active s → r.edit.Defined (fun _ => []) s) := by
+  obtain ⟨p,q,z,hp,old,new,ne,adequate,result⟩ := c.optimized ok accept edit
+  simp only [pair,Bool.and_eq_true] at link
+  obtain ⟨⟨⟨_,first⟩,second⟩,wire⟩ := link
+  obtain ⟨a,x,u,h⟩ := scalar_link first old
+  obtain ⟨b,y,v,k⟩ := scalar_link second new
+  rw [x] at wire
+  refine ⟨p,a,b,hp,x,y,u,v,of_decide_eq_true wire,?_,h.symm ▸ adequate,?_⟩
+  · rwa [h,k]
+  rw [h,k]
+  intro i word
+  have inside := c.covers full i word
+  obtain ⟨n,hr,hz,visits⟩ := result i inside
+  obtain ⟨m,hm,hq⟩ := (adequate.point i inside).2
+  cases Outcome.normal.inj (hr.2.2 _ hm.1)
+  exact ⟨_,hr,hq,hz,visits⟩
 
 end Request
 end Oath.BIR.Reference

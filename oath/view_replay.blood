@@ -96,6 +96,13 @@ fn run_views(p: Program, path: str, opt: Options, mut report: Report) -> Option<
         side.check(graph,last)?
         cost = checked_graph(graph)?
         side.confirm(p)?
+        if opt.optimization.explain {
+            let m = side.approved.request.manifest
+            report.optimization = .Some(Optimization { scope: .Some(OptScope {
+                domain: "represented inputs satisfying ${m.domain}",
+                result: "same normal result, bounded by ${m.limit}; equal to ${m.function} when ${m.condition}",
+                spec_module: .Some(side.approved.prefix.len()-1) }) })
+        }
         if opt.dump {
             let swap = side.leaf is .Some && graph[graph[last].deps[1]].spec.entries.len() == 3
             let goals = side.approved.roles(side.trace,key,.None,swap)?

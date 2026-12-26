@@ -44,18 +44,18 @@ test "direct reference replay binds both closures, recomputes counterexamples an
         let opt = Options { file: "$dir/id.blood", reference: .Some(path.clone()), target: "id",
                             witness: .Some(7), expected: .Some(digest.oath_hash.clone()), cache: .Some("$dir/cache"), costs: true }
         let r = Report { file: opt.file.clone(), target: opt.target.clone() }
-        assert run_reference(p,q,opt,mut r)? is .Some(.Proved)
+        assert run_reference(p,q,opt,mut r)? is .Some((.Proved,.Absent))
         assert r.graph is .Some && r.costs is .Some && r.witness == [7u64] && !r.cached
         let good = r.evidence.clone()
         std.sys.Fs.write_atomic("$dir/id.proof","import loops\nattach entry := ?\n")?
         opt.budget = 0
-        assert run_reference(p,q,opt,mut r)? is .Some(.Proved) && r.cached
+        assert run_reference(p,q,opt,mut r)? is .Some((.Proved,.Absent)) && r.cached
         opt.attachment = .Some("$dir/id.proof")
         assert (try run_reference(p,q,opt,mut r)) is .Err
         opt.attachment = .None
         opt.cache = .None
         opt.evidence = .Some(good.clone())
-        assert run_reference(p,q,opt,mut r)? is .Some(.Proved) && !r.cached
+        assert run_reference(p,q,opt,mut r)? is .Some((.Proved,.Absent)) && !r.cached
         let other = compile(ID_SOURCE.replace("1_000","999"),"original")?
         let wrong = compile(ID_SOURCE.replace("{ x }","{ 0 }"),"original")?
         let abi = compile("fn id(n: i64) -> u64 { n.to_u64() }","id")?
@@ -74,7 +74,7 @@ test "direct reference replay binds both closures, recomputes counterexamples an
         opt.evidence = .None
         opt.counter = .Some("9")
         opt.output = .Some("$dir/counter.ocv")
-        let .Some(.Refuted(v)) = run_reference(p,bad,opt,mut r)? else { assert false; return }
+        let .Some((.Refuted(v),.Absent)) = run_reference(p,bad,opt,mut r)? else { assert false; return }
         assert v.expected == .Some(9) && v.observed == .Some(10)
         opt.counter = .Some("9:3")
         assert (try run_reference(p,bad,opt,mut r)) is .Err
@@ -83,7 +83,7 @@ test "direct reference replay binds both closures, recomputes counterexamples an
         opt.counter = .None
         opt.evidence = .Some("$dir/counter.ocv")
         opt.output = .None
-        assert run_reference(p,bad,opt,mut r)? is .Some(.Refuted)
+        assert run_reference(p,bad,opt,mut r)? is .Some((.Refuted,.Absent))
         assert (try run_reference(p,q,opt,mut r)) is .Err
         let trap = compile(ID_SOURCE.replace("{ x }","{ 1 % x }"),"original")?
         assert (try pin(trap,.None)) is .Err

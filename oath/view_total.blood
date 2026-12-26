@@ -80,11 +80,25 @@ fn TotalView.check(a: TotalView, l: DirectLibrary, t: Trace, graph: Vec<oath.cor
     } else { l.check(graph,roots)? }
 }
 
-fn run_total(p: Program, opt: Options, mut r: Report) -> Option<Verdict> needs { std.sys.Fs } fails { Problem } {
+fn total_key(p: Program) -> [u8;32] {
+    std.crypto.sha256(blood.codec.pack(("oath.views.total.v1",implementation(p))).view_of())
+}
+
+fn TotalView.verify(a: TotalView, p: Program, l: DirectLibrary, t: Trace, graph: Vec<oath.core.Segment>)
+    -> oath.core.GraphUsage fails { Problem }
+{
+    a.check(l,t,graph)?
+    let cost = checked_graph(graph)?
+    if a.leaf is .Some(leaf) { confirm_return(p.leaf(p.leaves[0].id)?,leaf.body,[0,1])? }
+    if !(observe_library(p,t,a.witness)? is .Normal) { fail Problem { why: "invalid view admission witness" } }
+    cost
+}
+
+fn run_total(p: Program, opt: Options, mut r: Report) -> Option<(Verdict,Vec<oath.core.Segment>)> needs { std.sys.Fs } fails { Problem } {
     r.mode = "total"
     r.evidence_format = LINKED_GRAPH
     r.implementation = implementation(p)
-    let key = std.crypto.sha256(blood.codec.pack(("oath.views.total.v1",r.implementation.clone())).view_of())
+    let key = total_key(p)
     r.subject = std.enc.hex_str(key)
     let src = frozen_input(opt,r.subject)?
     let e = Artifact { frames: oath.proof.GraphFrames {} }
@@ -119,11 +133,13 @@ fn run_total(p: Program, opt: Options, mut r: Report) -> Option<Verdict> needs {
             graph = e.decode()?
         } else if opt.callee_proof is .Some { fail Problem { why: "missing scalar definition" } }
     }
-    a.check(l,t,graph)?
-    let cost = checked_graph(graph)?
-    if a.leaf is .Some(leaf) { confirm_return(p.leaf(p.leaves[0].id)?,leaf.body,[0,1])? }
-    if !(observe_library(p,t,a.witness)? is .Normal) { fail Problem { why: "invalid view admission witness" } }
+    let cost = a.verify(p,l,t,graph)?
     record_graph(e,graph,cost,opt,src,mut r,mut meter)?
     r.costs = cost_report(move meter)
-    .Some(graph_verdict(cost))
+    if opt.optimization.explain {
+        r.optimization = .Some(Optimization { scope: .Some(OptScope {
+            domain: "all represented arguments of the linked types", result: "same normal result",
+            coverage: "all represented inputs" }) })
+    }
+    .Some((graph_verdict(cost),move graph))
 }

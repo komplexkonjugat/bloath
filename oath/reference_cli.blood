@@ -111,7 +111,7 @@ fn verify_reference(opt: Options) -> Report needs { std.os.Libc, std.sys.Env, st
         let p = tool.reference(path,opt.reference_fn,"$dir/reference")?
         let q = tool.checkout(capture_path(opt.file,"$dir/candidate")?,"$dir/db",opt.target)?
         report.identify(q)
-        if run_reference(p,q,opt,mut report)? is .Some(verdict) { finish(q,opt,move verdict,mut report)? }
+        if run_reference(p,q,opt,mut report)? is .Some((verdict,all)) { finish(q,opt,move verdict,mut report,all)? }
     } catch {
         Problem { why, diagnostic } => { report.reason = why; report.diagnostic = move diagnostic }
     }

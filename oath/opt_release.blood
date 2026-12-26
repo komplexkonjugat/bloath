@@ -1,0 +1,316 @@
+/// O2 uses a separately closed, single-export Library. A Report envelope
+/// is never an emitter input. Reconstruct the direct unit and both linked
+/// images from the same cold close; compare them again after the edit.
+namespace oath
+
+priv fn release_sources(input: Capture) -> str needs { std.sys.Fs } fails { Problem } {
+    let bad = Problem { why: "expected one self-contained release package" }
+    if input.refusal != "" || input.held.len() == 0 { fail bad }
+    let manifest = std.sys.Fs.read_text("${input.root}/package.blood") ?? fail bad
+    let paths = compiler.sorted_text(input.held.keys_view())
+    let sources: Vec<(str,blood_core.ContentDigest)> = []
+    for path in paths { sources.push((path.clone(),input.held.get_cloned(path) ?? fail bad)) }
+    sha(blood.codec.pack((manifest,sources)).view_of())
+}
+
+priv fn Compiler.release(mut tool: Compiler, p: Program, input: Capture, db: str, opt: OptOptions,
+                         mut locations: Map<blood.link.UnitId,compiler.UnitSource>)
+    -> (blood.query.ClosedBundle,u64) needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
+{
+    let bad = Problem { why: "expected the selected single-export Library without native inputs" }
+    let k = tool.lib.key
+    if !tool.id.image.eq(p.image) || !(blood.Hash { a: k.a, b: k.b, c: k.c, d: k.d }).eq(p.library) {
+        fail Problem { why: "compiler or standard library changed" }
+    }
+    if opt.platform != "x86_64-unknown-linux-gnu" && opt.platform != "wasm32-unknown-unknown" {
+        fail Problem { why: "unsupported release target" }
+    }
+    if !blood.export_name_ok(opt.symbol) { fail bad }
+    input.check_toolchain()?
+    let cmd: Vec<str> = ["build",".","--emit","cdylib","--opt","3","--target",opt.platform.clone()]
+    let inv = blood.drive.parse_args(cmd,db,.Compact) ?? fail bad
+    let prof = blood.drive_core.RunProfile.off()
+    let roots = blood.drive.Qv2Roots.Cdylib { target: "." }
+    let attempt = blood.drive.qv2_b2b_prepare_at(inv,input.root,mut tool.lib,tool.id,inv.cmd,roots,.None,[],mut prof) ?? fail bad
+    let read = match attempt { .Ok(v) => v, .Err(e) => fail Problem { why: e.text } }
+    defer read.cs.close()
+    if !input.matches(read.observed) { fail Problem { why: "release sources changed during compilation" } }
+    if !read.cs.is_clean() { fail Problem { why: blood.drive.qv2_b2b_verdict(mut read,.Compact,"blood-oath").text } }
+    if read.roots.len() != 1 || blood.codec.pack(read.roots[0].native) != blood.codec.pack(blood.emit.NativeLinkSpec {}) {
+        fail bad
+    }
+    let root = read.roots[0].product
+    let link = read.cs.selected_link(root) ?? fail bad
+    // The portable IR export omits source locations. A native release
+    // retains them, including those of the runtime and standard library.
+    for row in link.units {
+        if blood.drive.query_unit_source(read.sites,row.name,.Traps) is .Some(loc) {
+            locations.insert(row.id,loc.clone())
+        }
+    }
+    let closed = read.cs.closed_with_link(root,link) ?? fail bad
+    let prog = blood.drive.qv2_target_program(move closed,.CDylib)
+    let .Main { entry_unit: i, name, .. } = prog.entry else { fail bad }
+    if name != p.target || prog.target != opt.platform || prog.native_roots.len() != 0 ||
+       i >= prog.units.len() || prog.unit_by_id.get_cloned(prog.units[i].id) != .Some(i) { fail bad }
+    (move prog,i)
+}
+
+priv fn release_wire(prog: blood.query.ClosedBundle, i: u64, views: bool) -> Vec<u8> fails { Problem } {
+    let units = reachable(prog,i)
+    let entry = prog.units[i].unit.id
+    if views {
+        units.sort_by(|x: blood.link.LinkUnit, y: blood.link.LinkUnit| -> Ordering {
+            if blood.hash_before(x.id,y.id) { .Less } else if x.id.eq(y.id) { .Equal } else { .Greater }
+        })
+    }
+    let bad = Problem { why: "strict release link refused" }
+    let linked = blood.link.link_bir_named(units,prog.sigs,[],[],[],prog.target,.Library,.Some(entry),
+                                          .AllowWithProof,.Refuse) ?? fail bad
+    if linked.gaps.len() != 0 || linked.row_hashes.len() != units.len() || !linked.row_hashes[0].eq(entry) { fail bad }
+    compiler.write_envelope(move linked.wire,move linked.frames,compiler.WIRE_VERSION) ?? fail bad
+}
+
+// Only the target, export and empty ABI plan may differ. Canonical encoding
+// compares complete frames, including helper bodies, effects and origins.
+fn corresponds(p: Program, src: [u8], release: OptWire, symbol: str) fails { Problem } {
+    let a = opt_wire(src,p.platform,p.views)?
+    let b = release.clone()
+    let exported = a.wire.module.functions[0].function.export_name
+    let bad = Problem { why: "release platform, export, ABI or linked program differs" }
+    if b.wire.module.functions[0].function.export_name != .Some(symbol.clone()) ||
+       exported is .Some(name) && (p.views || name != symbol) { fail bad }
+    b.wire.target = a.wire.target.clone()
+    b.wire.entry_abi = a.wire.entry_abi
+    b.wire.library = a.wire.library.clone()
+    b.wire.module.strings = a.wire.module.strings.clone()
+    b.wire.module.functions[0].function.export_name = exported.clone()
+    if !std.bytes.eq(src,b.encode()?.view_of()) { fail bad }
+}
+
+// The linked table and the direct unit intern types in different orders.
+// Translate nested element ids first. A missing or ambiguous row refuses.
+priv fn release_map(m: compiler.BirModule, u: compiler.UnitInput, refs: Vec<blood.link.DefRef>)
+    -> compiler.BirIdMap fails { Problem }
+{
+    let bad = Problem { why: "ambiguous release type or symbol relocation" }
+    if m.refs.len() != refs.len() || u.types.len() != m.types.len() { fail bad }
+    let map = compiler.BirIdMap { regs: [], slots: [], types: [], defs: [] }
+    for ty in m.types {
+        let value: compiler.BirTypeNode = match ty {
+            .Scalar | .Bool | .Unit => ty.clone()
+            .Slice { elem } => .Slice { elem: map.types.get_cloned(elem.to_u64()) ?? fail bad }
+            .Array { elem, len } => .Array { elem: map.types.get_cloned(elem.to_u64()) ?? fail bad, len }
+            _ => fail bad
+        }
+        let id = for j in 0..u.types.len() { if value == u.types[j] { break j.to_u32() } } else { fail bad }
+        if map.types.contains(id) { fail bad }
+        map.types.push(id)
+    }
+    for r in m.refs {
+        let .Callee { sym } = r else { fail bad }
+        let v = blood.link.DefRef.Unit { id: .Symbol { sym } }
+        let id = for j in 0..refs.len() { if refs[j] == v { break j.to_u32() } } else { fail bad }
+        if map.defs.contains(id) { fail bad }
+        map.defs.push(id)
+    }
+    map
+}
+
+fn match_unit(release: OptWire, u: compiler.UnitInput, refs: Vec<blood.link.DefRef>) fails { Problem } {
+    let m = release.wire.module
+    let map = release_map(m,u,refs)?
+    let f = m.functions[0].function
+    let bad = Problem { why: "release frame differs from the direct unit" }
+    if u.target != release.wire.target || !(u.rt_mode is .Library) || u.unchecked_bounds ||
+       counted_or_extended(u) || f.wired.len() != 0 || f.needs.len() != 0 || f.call_caps.len() != 0 { fail bad }
+    let normalized = compiler.remap_unit_function(map,f)
+    for row in f.call_muts {
+        let callee = map.defs.get_cloned(row.callee.to_u64()) ?? fail bad
+        normalized.call_muts.push(compiler.BirCallMut { callee, args: row.args.clone() })
+    }
+    if blood.codec.pack(normalized) != blood.codec.pack(u.function) { fail bad }
+}
+
+priv fn counted_or_extended(u: compiler.UnitInput) -> bool {
+    !(u.steps is .Off) || u.structs.len() != 0 || u.enums.len() != 0 || u.consts.len() != 0 ||
+        u.services.len() != 0 || u.leaves.len() != 0 || u.quotes.len() != 0 || !(u.sanitizer is .None)
+}
+
+// Build the entry alone. The stock whole-shard export below verifies the
+// remaining functions and attached leaves. An unavailable dependency here
+// or any difference in the rendered definition stops the transaction.
+priv fn direct_input(u: blood.emit.DirectFnUnit, tbl: blood.emit.EmitFrozenTable)
+    -> blood.link.DirectUnitInputDefs fails { Problem }
+{
+    let bad = Problem { why: "unsupported release unit environment" }
+    let f = blood.link.decode_unit_parts(u.content,u.unit,u.unit_refs,u.unit.body) ?? fail bad
+    if u.counted || tbl.unchecked_bounds || !(tbl.rt_mode is .Library) { fail bad }
+    let target = compiler.target_from_triple(tbl.target) ?? fail bad
+    let rt = compiler.runtime_decls_for_target(tbl.rt_mode,target)
+    let (rt_index,rt_type_deps) = blood.link.direct_env_build_rt_index(rt)
+    let env = blood.link.DirectEmitEnv { rt_index,rt_type_deps }
+    for (id,name) in tbl.labels { env.label_by_id.insert(id,name.clone()) }
+    for e in tbl.callees { env.callee_by_id.insert(e.id,e.abi.clone()) }
+    let opts = blood.link.UnitDirectOptions { target: tbl.target.clone(), located: false, unchecked_bounds: false,
+        recoverable_handles: tbl.recoverable_handles, apple_objc: tbl.apple_objc, simd_isa: tbl.simd_isa,
+        rt_mode: tbl.rt_mode, target_attrs: tbl.target_attrs.clone() }
+    let d = try { blood.link.direct_unit_input_with_env(u.id,f,u.refs,u.unit.types,.Off,opts,rt,env)? }
+        catch { compiler.BodyGap { reason } => fail Problem { why: reason }, _ => fail bad }
+    d.input.source = u.source.clone()
+    d.input.uses_arena_cone = u.uses_arena_cone
+    d.input.uses_frame_cone = u.uses_frame_cone
+    d.input.elide_heap_deadline = u.elide_heap_deadline
+    d
+}
+
+fn emission_problem(e: blood.emit.EmitFault) -> Problem {
+    Problem { why: blood.diag.render_fault(blood.emit.emit_fault_to_fault(e,"blood-oath"),.Compact) }
+}
+
+priv struct PreparedUnit {
+    original: compiler.UnitInput
+    refs: Vec<blood.link.DefRef>
+    portable: blood.emit.CcIdentity
+    plan: blood.emit.ShardPlan
+    input: blood.emit.DirectEmitInput
+}
+
+priv fn prepare_unit(prog: blood.query.ClosedBundle, i: u64, emitter: compiler.UnitEmitterId,
+                     locations: Map<blood.link.UnitId,compiler.UnitSource>, mut r: OptRelease)
+    -> PreparedUnit needs { std.os.Libc } fails { Problem }
+{
+    let cc_path = blood.drive_core.cc_program()
+    let portable = try {
+        blood.emit.cc_identity_from_digest(blood.emit.emit_cc_digest_portable(cc_path,prog.target,.Release)?)
+    } catch { e => fail emission_problem(e) }
+    let cc = release_cc(cc_path,prog.target,portable)?
+    let (plan,inp,stats) = try {
+        blood.emit.emit_build_direct_input_scanned(prog.clone(),.Release,cc_path,cc,"",emitter,
+                                                  blood.emit.emit_width(),.None,false)?
+    } catch { e => fail emission_problem(e) }
+    let bad = Problem { why: "expected a fresh direct emission plan for the selected release unit" }
+    r.scan_hits = stats.hits
+    if stats.hits != 0 || stats.misses == 0 || plan.target != prog.target || inp.table.target != prog.target ||
+       inp.host_cache is .Some || inp.backing_objs is .Some || inp.objs_dir != "" || !(inp.purpose is .Release) { fail bad }
+    r.plan_sha256 = sha(blood.codec.pack(plan).view_of())
+    r.emitter_sha256 = sha(blood.codec.pack(emitter).view_of())
+    inp.fn_units.for_each_mut(|_node: blood.query.CloseNode, mut u: blood.emit.DirectFnUnit| -> () {
+        u.source = locations.lookup(u.source_base ?? u.id)
+    })
+    let root = prog.units[i]
+    let u = for v in inp.fn_units.values_view() { if v.id == root.id { break v } } else { fail bad }
+    if u.source is .None || !u.content.eq(root.content) || !u.content_digest.eq(root.content_digest) ||
+       blood.codec.pack(u.unit) != blood.codec.pack(root.unit.unit) || u.unit_refs != root.unit.refs { fail bad }
+    let d = direct_input(u,inp.table)?
+    let original = try { blood.prove.verify_direct_unit(move d.input)?.into_input() }
+        catch { blood.prove.BirFault { block, inst } => {
+            r.stock_original = "refused"
+            fail Problem { why: "stock verification refused the original at $block.$inst" }
+        } }
+    r.stock_original = "accepted"
+    PreparedUnit { original, refs: move d.folded, portable, plan: move plan, input: move inp }
+}
+
+priv fn recheck_total(p: Program, all: ReleaseProof) needs { std.sys.Fs } fails { Problem } {
+    let bad = Problem { why: "the proof does not cover the unrestricted export; no validated guard and fallback" }
+    match all {
+        .Absent => fail bad
+        .Views(graph) => {
+            if !p.views || graph.len() == 0 { fail bad }
+            let t = trace(p)?
+            let l = direct_library(p.base,graph,.Views)?
+            let a = total_view(p,t,l,std.enc.base32_str(total_key(p),.StandardNoPad))?
+            let _ = a.verify(p,l,t,graph)?
+        }
+        .Direct { reference: ref, hash, witness, graph } => {
+            // A guard and its fallback must already be in the proved BIR.
+            // Cover the full external u32, including both sides of any test.
+            if p.views || p.module.functions.len() != 1 || ref.image != p.image || ref.library != p.library ||
+               ref.platform != p.platform || graph.len() == 0 { fail bad }
+            let a = trace(ref)?
+            let b = trace(p)?
+            let c = reference(ref,a)?
+            c.check_candidate(p,b)?
+            if !c.covers_export() || c.hash(ref) != hash || !c.domain.contains(witness) { fail bad }
+            let rec = a.recursion is .Some || b.recursion is .Some
+            let l = direct_library(ref.base,graph,if rec { .Recursion } else { .Loops })?
+            let key = direct_key(hash,implementation(ref),implementation(p))
+            l.check(graph,c.roots(l,a,b,key)?)?
+            let _ = checked_graph(graph)?
+            if normal_value(ref,a,[witness],"reference admission witness",true)? !=
+               normal_value(p,b,[witness],"implementation admission witness",true)? { fail bad }
+        }
+    }
+}
+
+// Stock proof inference has no import for the new justifying theorem.
+// Accept its refusal only at the newly justified site, after the complete
+// unedited input has passed. Never mint a VerifiedUnit for an edited body.
+priv fn stock_candidate(u: compiler.UnitInput, e: OptEdit) -> str fails { Problem } {
+    let bad = Problem { why: "unexpected stock verification result for the candidate" }
+    compiler.verify_unit_input(u) ?? fail bad
+    let .Err(f) = try blood.prove.verify_direct_unit(u.clone()) else { fail bad }
+    let .Proof { site } = f.kind else { fail bad }
+    let expected: blood.prove.ProofSite = match e.operation.before {
+        "LoadPlace.Checked" | "StorePlace.Checked" => .IndexBounds
+        "IntAddChecked" => .AddNoWrap
+        "IntSubChecked" => .SubNoWrap
+        "IntMulChecked" => .MulNoWrap
+        "IntRemChecked" => .DivByZero
+        _ => fail bad
+    }
+    if f.leaf is .Some || site != expected || f.block.to_u64() != e.site.block ||
+       f.inst.to_u64() != e.site.instruction || f.origin != e.operation.origin { fail bad }
+    "refused selected proof annotation"
+}
+
+fn optimize_release(p: Program, opt: OptOptions, t: Transaction, all: ReleaseProof, transaction: str,
+                    mut r: OptRelease, mut files: Vec<OptFile>, mut stage: str)
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem }
+{
+    stage = "release"
+    let dir = blood.drive_core.scratch_work_dir("oath-release") ?? fail Problem { why: "cannot stage release" }
+    defer { std.os.remove_all(dir) ?? () }
+    let tool = Compiler.open(dir)?
+    let input = capture_path(opt.release,dir)?
+    r.sources_sha256 = release_sources(input)?
+    let locations = Map.new<blood.link.UnitId,compiler.UnitSource>()
+    let (prog,i) = tool.release(p,input,"$dir/db",opt,mut locations)?
+    let emitter = tool.id.emitter
+    stage = "stock"
+    let d = prepare_unit(prog,i,emitter,locations,mut r)?
+    stage = "correspondence"
+    let before = release_wire(prog,i,p.views)?
+    r.original_sha256 = sha(before.view_of())
+    let a = opt_wire(before.view_of(),opt.platform,true)?
+    corresponds(p,p.module.bytes.view_of(),a,opt.symbol)?
+    match_unit(a,d.original,d.refs)?
+    stage = "coverage"
+    recheck_total(p,all)?
+    r.rechecked = true
+    stage = "validation"
+    validate_edit(p.module.bytes.view_of(),t.candidate.view_of(),p.platform,p.views,false,t.edit)?
+    let s = t.edit.site
+    let edit = a.edit(before.view_of(),p.views,s)?
+    if edit.operation != t.edit.operation { fail Problem { why: "different release operation" } }
+    let after = literal_edit(before.view_of(),edit.spans)?
+    validate_edit(before.view_of(),after.view_of(),opt.platform,p.views,true,edit)?
+    r.candidate_sha256 = sha(after.view_of())
+    r.edit = .Some(edit.clone())
+    let b = opt_wire(after.view_of(),opt.platform,true)?
+    corresponds(p,t.candidate.view_of(),b,opt.symbol)?
+    let candidate = d.original.clone()
+    promote(mut candidate.function.blocks[s.block].insts[s.instruction])?
+    match_unit(b,candidate,d.refs)?
+    r.correspondence = true
+    r.stock_candidate = stock_candidate(candidate,edit)?
+    files.push(OptFile { name: "release.bir", bytes: move before })
+    files.push(OptFile { name: "optimized.bir", bytes: move after })
+    stage = "emission"
+    emit_release(dir,prog,emitter,move d,candidate,mut r,mut files,mut stage)?
+    if release_sources(capture_path(opt.release,"$dir/confirm")?)? != r.sources_sha256 {
+        fail Problem { why: "release sources changed during emission" }
+    }
+    r.binding = sha(blood.codec.pack(("oath.release.v1",transaction.clone(),std.json.encode(r))).view_of())
+}

@@ -286,6 +286,8 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Reference.Request.diverges
 #print axioms Oath.BIR.Reference.Request.checkGraph_refutes
 #print axioms Oath.BIR.Reference.Request.optimized
+#print axioms Oath.BIR.Reference.Request.covers
+#print axioms Oath.BIR.Reference.Request.bound
 #print axioms Oath.BIR.Slice.Total.specialize
 #print axioms Oath.BIR.Slice.Total.checkGraph_adequate
 #print axioms Oath.BIR.Slice.Total.optimized
