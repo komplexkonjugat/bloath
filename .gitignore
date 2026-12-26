@@ -14,6 +14,7 @@
 !/examples/oaths/*.oath
 !/examples/primes/*.oath
 !/examples/slices/*.oath
+!/release-examples/border/frame.oath
 !/lean/Checks/views/*.oath
 !/lean/Checks/owned/*.oath
 !/lean/Checks/words/*.oath
