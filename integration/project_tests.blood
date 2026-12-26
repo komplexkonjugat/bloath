@@ -331,12 +331,12 @@ test "build rechecks project and proof inputs after compilation before replacing
     std.sys.Fs.write_atomic(output,"prior image")?
     let before = std.sys.Fs.stat(output)?
     let driver = "$dir/clang"
-    // On the first real compilation, append a comment to an input
-    // already used by the verifier. Other compiler jobs leave it alone.
+    // Use exclusive creation so exactly one parallel compiler job
+    // appends a comment to an input already used by the verifier.
     std.sys.Fs.write_atomic(driver,"#!/bin/sh
         set -eu
         \"$$OATH_TEST_CC\" \"$$@\"
-        if [ \"$$1\" = -c ] && mkdir \"$$OATH_TEST_CHANGED\" 2>/dev/null; then
+        if [ \"$$1\" = -c ] && (set -C; : > \"$$OATH_TEST_CHANGED\") 2>/dev/null; then
             echo '// changed' >> \"$$OATH_TEST_INPUT\"
         fi
     ")?
@@ -347,16 +347,16 @@ test "build rechecks project and proof inputs after compilation before replacing
     std.sys.Fs.write_atomic("$dir/nested/package.blood","Package { name: \"nested\", entry: \"shelf.main\" }\n")?
     for name in ["split.blood","replace.proof","nested/package.blood"] {
         let input = "$dir/$name"
-        let bytes = std.sys.Fs.read(input)?
+        let text = std.sys.Fs.read_text(input)?
         let changed = "$dir/changed-${name.replace("/","-")}.flag"
         let args: Vec<str> = ["build","--explain","-o","app"]
         if name.starts_with("nested/") { args.push("nested") }
         let out = with_driver(exe,dir,move args,["OATH_TEST_CHANGED=$changed","OATH_TEST_INPUT=$input"])?
-        assert std.sys.Fs.exists(changed)? && std.sys.Fs.read(input)? != bytes
+        assert std.sys.Fs.exists(changed)? && std.sys.Fs.read_text(input)? == "$text// changed\n"
         assert out.status is .Code { code: 2 } && out.stderr.contains("changed during build")
         if !out.stderr.contains(name) { let _ = dbg(out); assert false }
         assert !out.stdout.contains("built ")
         assert std.sys.Fs.stat(output)? == before && std.sys.Fs.read_text(output)? == "prior image"
-        std.sys.Fs.write_atomic(input,bytes.view_of())?
+        std.sys.Fs.write_atomic(input,text)?
     }
 }
