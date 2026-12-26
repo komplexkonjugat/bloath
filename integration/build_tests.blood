@@ -112,7 +112,7 @@ test "distribution proof and replay require the bundled standard library" provid
     assert version.get("compiler_image")? == mid.get("compiler_image")?
     assert mid.get("compiler_image")?.len() == 64 && mid.get("std_store")?.len() == 64
     let names: Vec<str> = ["midpoint_u32","first","remaining","countdown","recede","double","repeated","equiv",
-                           "bisect","split","bisect-split","trial-packed","total"]
+                           "bisect","split","bisect-split","trial-packed","total","export-search"]
     for c in slice_cases() { names.push(c.name.clone()) }
     for name in PRIME_CASES { names.push(name.clone()) }
     for name in DIRECT_CASES { names.push(name.clone()) }
@@ -126,31 +126,38 @@ test "distribution proof and replay require the bundled standard library" provid
     assert std.sys.Fs.read_text("$root/proofs/SHA256SUMS")?.contains("  proofs/index.ocp\n")
     let linked = std.sys.Fs.read_text("$root/proofs/LINKED.sha256")?
     for name in ["double","repeated","equiv","bisect","split","bisect-split","trial","sieve","packed","trial-packed",
-                 "direct-trial","direct-packed","total","guarded-trial","guarded-packed"] {
+                 "direct-trial","direct-packed","total","guarded-trial","guarded-packed","prime-reference",
+                 "prime-count","export-search"] {
         for ext in ["ogs","ogp"] { assert linked.contains("  proofs/$name.$ext\n") }
     }
-    let envelopes: Vec<str> = ["remaining","double","midpoint_u32","countdown","repeated","recede","bisect","split","total"]
-    for file in ["search/package.blood","search/export.blood","prime/package.blood","prime/packed.blood"] {
+    let envelopes: Vec<str> = ["remaining","double","midpoint_u32","countdown","repeated","recede","bisect","split",
+                               "total","export-search"]
+    for file in ["search/package.blood","search/export.blood","prime/package.blood","prime/packed.blood",
+                 "guarded/package.blood","guarded/packed.blood","prime_reference.blood"] {
         let path = "release-examples/$file"
         assert std.sys.Fs.read("$root/$path")? == std.sys.Fs.read(path)?
     }
     assert std.sys.Fs.read("$root/proofs/total.bir")? == std.sys.Fs.read("$root/proofs/lower.bir")?
+    assert std.sys.Fs.read("$root/proofs/total.bir")? != std.sys.Fs.read("$root/proofs/export-search.bir")?
     for name in PRIME_CASES { envelopes.push(name.clone()) }
     for name in DIRECT_CASES {
         envelopes.push(name.clone())
         assert linked.contains("  proofs/$name.ref.bir\n")
         let bytes = std.sys.Fs.read("$root/proofs/$name.ref.bir")?
         let guarded = name.starts_with("guarded-")
-        let ref = if guarded { "guarded-trial" } else { "direct-trial" }
+        let bounded = name.starts_with("prime-")
+        let ref = if guarded { "guarded-trial" } else if bounded { "prime-reference" } else { "direct-trial" }
         assert bytes == std.sys.Fs.read("$root/proofs/$ref.bir")?
         let digest = std.enc.hex_str(std.hash.blake3_derive_key("oath.bir.v1",bytes.view_of()))
         let json = std.json.Value.parse(std.sys.Fs.read_text("$root/$name.json")?)?
         assert json.get("reference")?.get("bir")?.as_str() == .Some(digest)
-        assert json.get("oath_hash")?.as_str() == .Some(if guarded { GUARDED_OATH } else { TRIAL_OATH })
-        if guarded {
+        let pin = if guarded { GUARDED_OATH } else if bounded { REFERENCE_OATH } else { TRIAL_OATH }
+        assert json.get("oath_hash")?.as_str() == .Some(pin)
+        if guarded || bounded {
             let opt = json.get("optimization")?
             assert opt.get("o1")?.as_str() == .Some("validated") && opt.get("applied")?.as_bool() == .Some(false)
-            assert opt.get("scope")?.get("coverage")?.as_str() == .Some("all represented inputs")
+            let scope = if bounded { "matching entry requires" } else { "all represented inputs" }
+            assert opt.get("scope")?.get("coverage")?.as_str() == .Some(scope)
         }
     }
     assert linked.contains("  proofs/direct-mask.ocv\n")
@@ -201,6 +208,10 @@ test "distribution proof and replay require the bundled standard library" provid
     for file in ["spec.proof","million.proof","trial.oath","packed.oath","mask.oath","sieve.oath","stride.oath"] {
         std.sys.Fs.remove("$root/examples/primes/$file")?
     }
+    for (file,_) in release_imports() { std.sys.Fs.remove("$root/release-examples/$file.proof")? }
+    for file in ["prime_reference","prime/prime_count","prime/bounded"] {
+        std.sys.Fs.remove("$root/release-examples/$file.proof")?
+    }
     for name in DIRECT_CASES {
         assert direct_report(root,name,true)? == std.sys.Fs.read_text("$root/$name.json")?
     }
@@ -220,7 +231,8 @@ test "distribution proof and replay require the bundled standard library" provid
     }
     for ext in ["ogs","ogp"] { std.sys.Fs.remove("$root/bin/bridge-views.$ext")? }
     for ext in ["ocs","ocp"] { std.sys.Fs.remove("$root/proofs/midpoint_u32.$ext")? }
-    assert total_report(root,true)? == std.sys.Fs.read_text("$root/total.json")?
+    assert total_report(root,.Plain,true)? == std.sys.Fs.read_text("$root/total.json")?
+    assert total_report(root,.Exported,true)? == std.sys.Fs.read_text("$root/export-search.json")?
     // Drop the individual DAGs before replaying the substitutions. Each
     // swap must carry everything it needs to check both closed callers.
     for c in slice_cases() {

@@ -66,17 +66,20 @@ int main(int argc, char **argv) {
     if (argc != 5) return 2;
     int search = strcmp(argv[1], "binary_search") == 0;
     if (!search && strcmp(argv[1], "prime_count")) return 2;
+    int denied = !strcmp(argv[4], "--denied");
+    if (denied && search) return 2;
     struct api funcs[2] = {load(argv[2], search), load(argv[3], search)};
     uint32_t key, expected, n, cases = 0;
     while (scanf("%" SCNu32 " %" SCNu32 " %" SCNu32, &key, &expected, &n) == 3) {
         if (n > length || (!search && n)) return 2;
+        if (!search && (key > 10000000) != denied) return 2;
         for (uint32_t j = 0; j < n; j++)
             if (scanf("%" SCNu32, &saved[j]) != 1) return 2;
         memcpy(words, saved, n * sizeof(*words));
         for (int i = 0; i < 2; i++) {
             struct api f = funcs[i];
             int64_t result = search ? (int64_t)f.search(words, n, key) : f.prime(key);
-            if (f.trap() || result != expected || memcmp(words, saved, n * sizeof(*words))) {
+            if (f.trap() != (denied ? 5 : 0) || result != expected || memcmp(words, saved, n * sizeof(*words))) {
                 fprintf(stderr, "case %u in %s: got %" PRId64 ", expected %u, trap %d\n",
                         cases, argv[i+2], result, expected, f.trap());
                 return 1;

@@ -1,7 +1,8 @@
 namespace example
 
-// Same linked entry and helper as the verification package. The release
-// adds just the export and its public visibility.
+// The sibling proof establishes safety for every slice, even if unsorted.
+// The sorted lower-bound Oath in examples/slices is a separate theorem.
+@oath
 @export("binary_search")
 pub fn binary_search(xs: [u32], key: u32) -> u32 {
     let lo = 0u32

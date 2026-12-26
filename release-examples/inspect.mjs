@@ -25,8 +25,10 @@ function llvm(file, flags, symbol, remaining) {
         assert.equal(count(body, /icmp (?:samesign )?ugt i64 %arg_0_len, %/g), remaining.length);
         assert.match(body, /load i32,/);
     } else {
-        assert.match(body, /icmp ult i32 %\w+, -9999999/);
-        for (const [origin, slot] of [[33, 3], [74, 4]]) {
+        assert.match(body, /icmp ult i32 %arg_0, 10000001/);
+        assert.equal(count(body, /call void @__blood_trap_requires_violation/g), 1);
+        assert.equal(count(body, /call void @__blood_trap_integer_overflow/g), 1);
+        for (const [origin, slot] of [[29, 3], [70, 4]]) {
             const cmp = new RegExp(`icmp (?:samesign )?ugt i64 %slot_${slot}\\.[^,]+, 9999999`);
             assert.equal(cmp.test(body), remaining.includes(origin));
         }
@@ -42,9 +44,9 @@ function native(file, symbol, remaining) {
         assert.match(text, /cmp\s+%edx,%edi\n\s+\w+:\s+jne/);
         assert.equal(count(text, /cmp\s+%rsi,%r14\n\s+\w+:\s+jbe/g), remaining.length);
     } else {
-        assert.match(text, /cmp\s+\$0xff676981,%eax/);
+        assert.match(text, /cmp\s+\$0x989680,%r14d\n\s+\w+:\s+ja\s/);
         assert.equal(count(text, /mov\s+\$0x98968,%edx\n\s+\w+:\s+call/g), remaining.length);
-        for (const [origin, reg] of [[33, "rdi"], [74, "r10"]]) {
+        for (const [origin, reg] of [[29, "rdi"], [70, "r10"]]) {
             const cmp = new RegExp(`cmp\\s+\\$0x989680,%${reg}\\n\\s+\\w+:\\s+jae`);
             assert.equal(cmp.test(text), remaining.includes(origin));
         }
@@ -70,10 +72,13 @@ function wasm(file, symbol, remaining) {
             assert.match(s, /i64\.ne\s+br_if/);
             assert.equal(count(s, /i32\.le_u\s+br_if/g), remaining.length);
         } else {
+            assert.match(s, /i32\.const 10000000\s+i32\.gt_u\s+br_if/);
+            assert.match(s, /i32\.const 577451019\s+i32\.const 0\s+call 9\s+unreachable/);
+            assert.match(s, /i32\.const 577451019\s+i32\.const 48\s+call 7\s+unreachable/);
             assert.match(s, /i32\.ge_u\s+br_if/);
             assert.equal(count(s, /i64\.const 10000000\s+i64\.ge_u\s+br_if/g), remaining.length);
         }
-        for (const origin of [19, 33, 74]) {
+        for (const origin of [19, 29, 70]) {
             const trap = new RegExp(`i32\\.const ${origin}\\s+call \\d+\\s+unreachable`);
             assert.equal(trap.test(s), remaining.includes(origin));
         }
@@ -96,7 +101,7 @@ function image(path, edit, before, after, a, b) {
     assert(expected.equals(readFileSync(candidate)));
 }
 
-for (const [site, origin] of [["0.3.6", 19], ["0.11.13", 33], ["0.18.17", 74]]) {
+for (const [site, origin] of [["0.3.6", 19], ["0.8.13", 29], ["0.15.17", 70]]) {
     const search = origin === 19;
     const symbol = search ? "binary_search" : "prime_count";
     for (const [ext, target] of [["so", host], ["wasm", web]]) {
@@ -130,7 +135,7 @@ for (const [site, origin] of [["0.3.6", 19], ["0.11.13", 33], ["0.18.17", 74]]) 
             const binary = `${path}/${label}.${ext}`;
             assert.equal(sha(ir), r[label].shard_sha256);
             assert.equal(sha(binary), r[label].sha256);
-            const remaining = (search ? [19] : [33, 74]).filter(i => label === "baseline" || i !== origin);
+            const remaining = (search ? [19] : [29, 70]).filter(i => label === "baseline" || i !== origin);
             llvm(ir, flags, symbol, remaining);
             return (ext === "so" ? native : wasm)(binary, symbol, remaining);
         });

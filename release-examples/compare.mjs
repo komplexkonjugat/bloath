@@ -1,7 +1,7 @@
 // Execute the actual cdylibs from three independent single-site transactions.
 // Run from the repository root after building the distribution. No npm packages.
 import assert from "node:assert/strict";
-import {execFileSync} from "node:child_process";
+import {execFileSync, spawnSync} from "node:child_process";
 import {createHash} from "node:crypto";
 import {mkdirSync, readFileSync, writeFileSync} from "node:fs";
 import {resolve} from "node:path";
@@ -14,30 +14,42 @@ mkdirSync(dir, {mode: 0o700});
 const run = (exe, args, opts) => execFileSync(exe, args, {encoding: "utf8", ...opts});
 const bytes = file => readFileSync(file);
 const digest = file => createHash("sha256").update(bytes(file)).digest("hex");
-const pin = "3cb57ebec8b4a4d8f8f800ff2647ba52032eff3909030ef7aa6261356228a3c9";
+const pin = "766f2be96a43eb0313fe8c141f6ccb9c8bf1b535c2ceed0ea60cb00f960f0a17";
+const cli = resolve("build/bin/blood-oath");
+const examples = "release-examples";
+assert.equal(run(cli, ["pin", "prime_reference.blood"], {cwd: examples}), pin + "\n");
 const native = `${dir}/native`;
 run(process.env.BLOOD_CC || "clang", ["-std=c11", "-O3", "-Wall", "-Wextra", "-Werror",
     "release-examples/native.c", "-ldl", "-o", native]);
 
 function build(symbol, site, ext) {
     const search = symbol === "binary_search";
-    const pkg = search ? "release-examples/search" : "release-examples/prime";
+    const pkg = search ? "search" : "prime";
     const target = ext === "so" ? "x86_64-unknown-linux-gnu" : "wasm32-unknown-unknown";
     const stock = `${dir}/${symbol}-${site}.${ext}`;
+    // Stock Blood has no @oath marker. Preserve every source location,
+    // including the line numbers used for caller blame and trap sites.
+    const copy = `${dir}/stock-${ext}-${site}`;
+    mkdirSync(copy);
+    const file = search ? "export.blood" : "packed.blood";
+    const text = bytes(`${examples}/${pkg}/${file}`).toString("utf8");
+    assert.equal(text.match(/^@oath$/gm)?.length, 1);
+    writeFileSync(`${copy}/package.blood`, bytes(`${examples}/${pkg}/package.blood`));
+    writeFileSync(`${copy}/${file}`, text.replace(/^@oath$/m, "     "));
     run("blood", ["build", ".", "--emit", "cdylib", "--opt", "3", "--target", target, "-o", stock],
-        {cwd: pkg});
-    const src = search ? ["examples", "example.binary_search", "build/bin/proofs/total.ogp"] :
-        [pkg, "example.prime_count", "build/bin/proofs/guarded-packed.ogp",
-         "--reference", "examples/primes/guarded.blood", "--expect-oath", pin, "--witness", "9"];
+        {cwd: copy});
+    const src = search ? [] : ["--oath", "prime_reference.blood", "--expect-oath", pin];
     const dest = `${dir}/${ext}-${site}`;
-    const json = run("build/bin/blood-oath", ["replay", ...src, "--explain-opt", "--opt-site", site,
-        "--release", pkg, "--target", target, "--symbol", symbol, "--opt-out", dest, "--json"]);
+    const json = run(cli, ["prove", pkg, ...src, "--opt-site", site, "--opt-out", dest,
+        ...(ext === "so" ? [] : ["--target", target]), "--json"], {cwd: examples});
     writeFileSync(`${dest}.json`, json);
     const {verdict, optimization: o} = JSON.parse(json);
     assert(verdict === "PROVED" && o.o1 === "validated" && o.applied && o.stage === "complete", json);
     const r = o.release;
     assert(r.rechecked && r.correspondence && r.symbol === symbol && r.target === target);
+    if (!search) assert.equal(o.scope.coverage, "matching entry requires");
     assert.equal(r.stock_original, "accepted");
+    assert.equal(r.stock_candidate, "refused selected proof annotation");
     const optimized = `${dest}/optimized.${ext}`;
     assert(bytes(stock).equals(bytes(`${dest}/baseline.${ext}`)));
     assert.equal(digest(stock), r.baseline.sha256);
@@ -47,6 +59,7 @@ function build(symbol, site, ext) {
 }
 
 const max = 0xffffffff, length = 65536, queries = 262144, sieves = 3;
+const limit = 10000000, denied = [limit + 1, 0x80000000, max];
 function* searches() {
     // Exhaust short ordered and unordered arrays, including duplicates.
     function* probe(xs, key) {
@@ -79,18 +92,17 @@ function* searches() {
 
 function primes() {
     // Independent full-byte sieve, including even numbers.
-    const limit = 10000000;
     const composite = new Uint8Array(limit + 1);
     for (let i = 2; i * i <= limit; i++) if (!composite[i])
         for (let j = i * i; j <= limit; j += i) composite[j] = 1;
     const ns = Array.from({length: 256}, (_, n) => n);
     for (const p of [17, 31, 127, 257, 997, 3161]) ns.push(p*p-1, p*p, p*p+1);
-    ns.push(1000000, limit-1, limit, limit+1, max, 9, limit, 0);
+    ns.push(1000000, limit-1, limit, 9, limit, 0);
     const counts = new Map();
     let count = 0, i = 2;
     for (const n of ns.slice().sort((a, b) => a - b)) {
-        if (n <= limit) while (i <= n) count += 1 - composite[i++];
-        counts.set(n, n > limit ? 0 : count);
+        while (i <= n) count += 1 - composite[i++];
+        counts.set(n, count);
     }
     assert.equal(counts.get(limit), 664579);
     return ns.map(n => [n, counts.get(n), []]);
@@ -99,6 +111,16 @@ function primes() {
 function wasm(file, search, cases) {
     const mod = new WebAssembly.Module(bytes(file));
     assert.equal(WebAssembly.Module.imports(mod).length, 0);
+    // An unreachable instruction can leave the WASM stack pointer lowered.
+    // Inspect the caller's trap record, then discard that instance.
+    if (!search) for (const n of denied) {
+        const x = new WebAssembly.Instance(mod).exports;
+        x.__wasm_call_ctors();
+        assert.throws(() => x.prime_count(n), WebAssembly.RuntimeError);
+        const record = new DataView(x.memory.buffer, x.__blood_last_trap_ptr(), 24);
+        assert.deepEqual(Array.from({length: 6}, (_, i) => record.getUint32(i * 4, true)),
+                         [5, 0, 577451019, 0, 0, 0]);
+    }
     const e = new WebAssembly.Instance(mod).exports;
     e.__wasm_call_ctors();
     const p = search ? e.blood_alloc(length * 4, 16) >>> 0 : 0;
@@ -138,6 +160,15 @@ function measure(symbol, site, cases) {
     const search = symbol === "binary_search";
     const names = build(symbol, site, "so");
     const web = build(symbol, site, "wasm");
+    if (!search) for (const n of denied) {
+        const out = spawnSync(native, [symbol, ...names, "--denied"], {input: `${n} 0 0\n`, encoding: "utf8"});
+        assert.equal(out.status, 0, out.stderr);
+        assert.equal(out.stdout, "1\n");
+        const blame = out.stderr.trim().split("\n");
+        assert.equal(blame.length, 2);
+        assert.equal(blame[0], blame[1]);
+        assert.match(blame[0], /^blood blame: caller example:example\.prime_count#\w+ \(expr -1\)$/);
+    }
     const input = cases.map(([k, expected, xs]) => `${k} ${expected} ${xs.length} ${xs.join(" ")}\n`).join("");
     const rows = run(native, [symbol, ...names, mode], {input}).trim().split("\n");
     assert.equal(Number(rows.shift()), cases.length);
@@ -153,7 +184,7 @@ function measure(symbol, site, cases) {
         }
     }
     pair.forEach(w => w.close());
-    const result = {symbol, site, cases: cases.length, batch: search ? queries : sieves,
+    const result = {symbol, site, cases: cases.length, denied: search ? [] : denied, batch: search ? queries : sieves,
                     native_ns: so, wasm_ns: samples};
     writeFileSync(`${dir}/${site}.json`, JSON.stringify(result) + "\n");
     console.log(JSON.stringify(result));
@@ -161,4 +192,4 @@ function measure(symbol, site, cases) {
 
 measure("binary_search", "0.3.6", [...searches()]);
 const cases = primes();
-for (const site of ["0.11.13", "0.18.17"]) measure("prime_count", site, cases);
+for (const site of ["0.8.13", "0.15.17"]) measure("prime_count", site, cases);

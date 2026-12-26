@@ -257,8 +257,11 @@ test "stock prime solvers return both endpoints and expose the stride and mask e
     let dir = temp.path()
     bootstrap.copy_prime_sources(dir)?
     // Stock Blood consumes the same body and contract without the marker.
-    let reference = std.sys.Fs.read_text("$dir/reference.blood")?
-    std.sys.Fs.write_atomic("$dir/reference.blood",reference.replace("@oath\n",""))?
+    for file in ["reference.blood","guarded.blood"] {
+        let source = std.sys.Fs.read_text("$dir/$file")?
+        assert std.text.count(source,"@oath\n") == 1
+        std.sys.Fs.write_atomic("$dir/$file",source.replace("@oath\n",""))?
+    }
     std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"demo\", toolchain: \"0.0.23\" }")?
     std.sys.Fs.write_atomic("$dir/run.blood","namespace demo
 pub fn main() -> u8 {
