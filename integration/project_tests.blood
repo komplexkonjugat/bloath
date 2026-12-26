@@ -23,8 +23,8 @@ priv fn project_helpers(dir: str) needs { std.sys.Fs } fails { std.sys.IoError, 
 priv fn checked_helpers(out: str) {
     assert out.contains("PROVED  shelf.rank") && out.contains("PROVED  shelf.count_less")
     assert out.contains("rank.blood:") && out.contains("count_less.blood:")
-    assert std.text.count(out,"removed ") == 2
-    assert out.contains("2 verified, 2 optimized")
+    assert std.text.count(out,"removed ") == 2 && std.text.count(out," from BIR at ") == 2
+    assert out.contains("2 verified, 2 optimized in LLVM IR")
 }
 
 priv fn with_driver(exe: str, dir: str, move args: Vec<str>, move extra: Vec<str>) -> std.sys.Output

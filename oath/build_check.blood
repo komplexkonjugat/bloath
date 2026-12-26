@@ -115,7 +115,7 @@ priv fn CheckedBuild.authorize(mut checked: CheckedBuild, pr: Project, p: Progra
         let edit = project_substitution(p,prog,id,plan,inp,all,check.site)?
         checked.edits.push(move edit)
         if pr.explain {
-            checked.details.push("  removed ${check.operation.before} at ${check.at.render(pr.root)}\n")
+            checked.details.push("  removed ${check.operation.before} from BIR at ${check.at.render(pr.root)}\n")
         }
         break
     }

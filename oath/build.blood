@@ -2,7 +2,7 @@
 /// compiler queries and intermediate objects belong to this invocation.
 namespace oath
 
-const BUILD_USAGE: str = "Usage: blood-oath build [ENTRY] [-o OUT] [--dev | --release] [--explain]\n  [--emit exe|cdylib|staticlib] [--target TRIPLE] [--opt 0|1|2|3|s|z] [--lto off|thin|full]\nOmit ENTRY to use package.blood. Use . --cdylib -o OUT for all library exports.\nReachable @oath functions must verify. Refuted: exit 1. Unknown or build failure: exit 2.\n"
+const BUILD_USAGE: str = "Usage: blood-oath build [ENTRY] [-o OUT] [--dev | --release] [--explain]\n  [--emit exe|cdylib|staticlib] [--target TRIPLE] [--opt 0|1|2|3|s|z] [--lto off|thin|full]\nOmit ENTRY to use package.blood. Use . --cdylib -o OUT for all library exports.\nReachable @oath functions must verify. Refuted: exit 1. Unknown or build failure: exit 2.\n--explain lists verified functions and edits to compiler IR. The final binary may be unchanged.\n"
 
 struct Project {
     root: str
@@ -379,7 +379,7 @@ priv fn Project.build(pr: Project, inv: blood.drive.CliInvocation, mut tool: Com
     for edit in checked.edits { copies += edit.copies }
     let result = checked.details
     if pr.explain {
-        result.push("${checked.checked} verified, ${checked.edits.len()} optimized, $copies attached copies updated\n")
+        result.push("${checked.checked} verified, ${checked.edits.len()} optimized in LLVM IR, $copies attached copies updated\n")
     }
     result.push("built ${pr.out} (${pr.target.triple()})\n")
     pr.publish(objects,native,symbols,inputs)?
