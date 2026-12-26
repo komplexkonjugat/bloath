@@ -1,7 +1,7 @@
 namespace direct
 
 @oath
-pub fn prime_reference(n: u32) -> i64 requires n <= 10_000_000 {
+pub fn prime_count_reference(n: u32) -> i64 requires n <= 10_000_000 {
     let count = 0i64
     let t = 2i64
     while t <= n.to_i64() {

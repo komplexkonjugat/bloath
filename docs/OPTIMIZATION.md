@@ -1,7 +1,7 @@
 # Inline `@oath` and proof-directed optimization in Blood Oath 0.6.0
 
 Start with trial division, replace it with a bit-packed sieve, then
-remove a bounds check from the inner loop. The promise stays the same:
+remove a bounds check from the outer loop. The promise stays the same:
 for every `n` from 0 through 10,000,000, both functions must finish
 normally and return the same count.
 
@@ -27,13 +27,13 @@ in step 3. Use a fresh copy for each failure case.
 
 ## 1. Write the slow reference
 
-Create [`prime_reference.blood`](../release-examples/prime_reference.blood):
+Create [`prime_count_reference.blood`](../release-examples/prime_count_reference.blood):
 
 ```blood
 namespace direct
 
 @oath
-pub fn prime_reference(n: u32) -> i64 requires n <= 10_000_000 {
+pub fn prime_count_reference(n: u32) -> i64 requires n <= 10_000_000 {
     let count = 0i64
     let t = 2i64
     while t <= n.to_i64() {
@@ -62,7 +62,7 @@ that the compiled entry enforces them.
 After reviewing the program and the interval, run:
 
 ```sh
-HASH=$(blood-oath pin prime_reference.blood)
+HASH=$(blood-oath pin prime_count_reference.blood)
 ```
 
 `pin` compiles the reference to Blood's intermediate representation
@@ -72,7 +72,7 @@ covers the model, argument and result types, inclusive interval and exact
 linked reference BIR. For the file above:
 
 ```text
-766f2be96a43eb0313fe8c141f6ccb9c8bf1b535c2ceed0ea60cb00f960f0a17
+b0b5db63e2bebbeeb3b480382934a978a3cc8b3446a3a56f02faf113b1ac1e36
 ```
 
 Store that reviewed value outside the implementation. In CI, load `HASH`
@@ -89,18 +89,18 @@ declare the package and the symbol callers will use:
 Package {
     name: "example"
     toolchain: "0.0.23"
-    ffi: Ffi { symbols: ["prime_count"] }
+    ffi: Ffi { symbols: ["prime_count_efficient"] }
 }
 ```
 
-Write [`prime/packed.blood`](../release-examples/prime/packed.blood):
+Write [`prime/prime_count_efficient.blood`](../release-examples/prime/prime_count_efficient.blood):
 
 ```blood
 namespace example
 
 @oath
-@export("prime_count")
-pub fn prime_count(n: u32) -> i64 requires n <= 10_000_000 {
+@export("prime_count_efficient")
+pub fn prime_count_efficient(n: u32) -> i64 requires n <= 10_000_000 {
     if n < 2 { return 0 }
     let a = [0u8; 625000]
     let count = 1i64
@@ -134,7 +134,7 @@ caller passes a larger `u32`.
 ## 4. Generate the proof obligations
 
 ```sh
-blood-oath prove prime --oath prime_reference.blood --expect-oath "$HASH" \
+blood-oath prove prime --oath prime_count_reference.blood --expect-oath "$HASH" \
   --dump-obligations
 ```
 
@@ -147,16 +147,16 @@ every permitted input. Each computation can take its own number of loop
 iterations. The goal includes the entry checks, intermediate arithmetic,
 array initialization, reads, writes and shift counts.
 
-`prime` and `prime_reference.blood` each have one marked function.
+`prime` and `prime_count_reference.blood` each have one marked function.
 Direct comparisons and optimization requests require one unambiguous
-candidate. To select explicitly, put `example.prime_count` after `prime`
-and use `--reference-fn direct.prime_reference` for the reference.
+candidate. To select explicitly, put `example.prime_count_efficient` after
+`prime` and use `--reference-fn direct.prime_count_reference` for the reference.
 Plain `blood-oath prove PATH` checks every marked function as a batch.
 
 ## 5. Write the sibling proofs
 
 Use the printed goal to write
-[`prime/prime_count.proof`](../release-examples/prime/prime_count.proof).
+[`prime/prime_count_efficient.proof`](../release-examples/prime/prime_count_efficient.proof).
 The [short attachment](PROOFS.md#short-attachments) takes its type
 directly from that goal:
 
@@ -201,11 +201,12 @@ proof files and 69 lines by the same count. See [proof costs](BENCHMARKS.md#prim
 Run this command as you develop the proof:
 
 ```sh
-blood-oath prove prime --oath prime_reference.blood --expect-oath "$HASH"
+blood-oath prove prime --oath prime_count_reference.blood --expect-oath "$HASH"
 ```
 
-Discovery tries `prime/example.prime_count.proof`, `prime/prime_count.proof`
-and `prime/packed.proof` in that order. `--proof FILE.proof` selects a
+Discovery first tries `prime/example.prime_count_efficient.proof`, then
+`prime/prime_count_efficient.proof`. Here the function and source file
+share the same base name. `--proof FILE.proof` selects a
 specific attachment and bypasses cache reads. The elaborator turns the
 source into proof terms. The [Proof Kernel](../kernel/core/) checks the
 entire graph from the fixed signature, including imported lemmas.
@@ -213,7 +214,7 @@ entire graph from the fixed signature, including imported lemmas.
 ## 6. Check the proof and inspect the sites
 
 ```sh
-blood-oath prove prime --oath prime_reference.blood --expect-oath "$HASH" \
+blood-oath prove prime --oath prime_count_reference.blood --expect-oath "$HASH" \
   --explain-opt
 ```
 
@@ -223,10 +224,10 @@ to confirm normal, equal returns on the admission witness, `n = 0`.
 Here are the relevant lines:
 
 ```text
-PROVED  example.prime_count
+PROVED  example.prime_count_efficient
   proof       both return normally and agree on 0..10000000; admission at [0]
   O1          available checks (select one with --opt-site)
-  scope       u32 0..10000000 inclusive; same normal result, equal to direct.prime_reference
+  scope       u32 0..10000000 inclusive; same normal result, equal to direct.prime_count_reference
   outside     same entry requires violation
   0.8.13  LoadPlace.Checked -> LoadPlace.Proved: index < length (a[p.to_u64() / 16])
   0.11.2  IntAddChecked -> IntAddNoWrap: sum fits (count += 1)
@@ -249,17 +250,17 @@ program; inspect them again after editing the source.
 Install Clang and LLD for Linux x86-64, plus `wasm-ld` for WebAssembly.
 The [measurements](BENCHMARKS.md#proof-directed-optimization) use LLVM 21.
 Choose a new directory for each build. These commands remove the
-inner-loop bounds check and link at `-O3`:
+outer-loop bounds check and link at `-O3`:
 
 ```sh
-blood-oath prove prime --oath prime_reference.blood --expect-oath "$HASH" \
-  --opt-site 0.15.17 --opt-out dist-native
+blood-oath prove prime --oath prime_count_reference.blood --expect-oath "$HASH" \
+  --opt-site 0.8.13 --opt-out dist-native
 
-blood-oath prove prime --oath prime_reference.blood --expect-oath "$HASH" \
-  --opt-site 0.15.17 --target wasm32-unknown-unknown --opt-out dist-wasm
+blood-oath prove prime --oath prime_count_reference.blood --expect-oath "$HASH" \
+  --opt-site 0.8.13 --target wasm32-unknown-unknown --opt-out dist-wasm
 ```
 
-The selected `@export` supplies `prime_count`. The package defaults
+The selected `@export` supplies `prime_count_efficient`. The package defaults
 to `prime` and the target to `x86_64-unknown-linux-gnu`. You can give
 `--release PATH`, `--symbol EXPORT` and `--target TRIPLE` explicitly.
 For an unexported entry, `--opt-out` writes just the first pair unless
@@ -297,10 +298,10 @@ stock IR export and the source-located release shards. It replaces that
 definition, compiles fresh objects and links both libraries. The
 compiler patch stays [unchanged](../integration/blood-0.0.23.patch).
 
-**Measure before choosing a site.** Both targets lost the inner check,
-but the native sieve ran slower in both [local runs](BENCHMARKS.md#runtime-of-the-exported-functions).
-Choosing the outer read at `0.8.13` instead reduced median runtime on
-both targets. Each choice uses the same proof and a separate build.
+**Measure before choosing a site.** The [local runs](BENCHMARKS.md#runtime-of-the-exported-functions)
+compare the outer read at `0.8.13` and the inner read at `0.15.17`.
+Both checks disappeared in their respective builds. Each choice uses
+the same proof. Their effects on runtime differ.
 
 ### Require an optimized build in CI
 
@@ -310,8 +311,8 @@ on stdout with `--json`. Run the following as a separate CI step with
 
 ```sh
 set -eu
-blood-oath prove prime --oath prime_reference.blood --expect-oath "$HASH" \
-  --opt-site 0.15.17 --opt-out dist-ci --json > build.json
+blood-oath prove prime --oath prime_count_reference.blood --expect-oath "$HASH" \
+  --opt-site 0.8.13 --opt-out dist-ci --json > build.json
 
 jq -e --arg pin "$HASH" '
   .verdict == "PROVED" and .oath_hash == $pin and
@@ -319,7 +320,7 @@ jq -e --arg pin "$HASH" '
   .optimization.stage == "complete" and .optimization.applied == true and
   .optimization.output == "dist-ci" and
   .optimization.release.target == "x86_64-unknown-linux-gnu" and
-  .optimization.release.symbol == "prime_count" and
+  .optimization.release.symbol == "prime_count_efficient" and
   .optimization.release.optimized.file == "optimized.so"
 ' build.json
 digest=$(jq -er '.optimization.release.optimized.sha256' build.json)
@@ -392,7 +393,7 @@ Start each experiment with the original files and the **same reviewed
 
 ### Faulty bitmask
 
-In `prime/packed.blood`, drop `/ 2` from the **write** mask only:
+In `prime/prime_count_efficient.blood`, drop `/ 2` from the **write** mask only:
 
 ```blood
 a[m.to_u64() / 16] = a[m.to_u64() / 16] | (1u8 << (m.to_u64() % 8).to_u8())
@@ -404,8 +405,8 @@ and counts 9 as prime. Running the previous agreement proof now gives
 `UNKNOWN` (exit 2). To check a concrete disagreement, supply the
 reference's proof of termination on the whole interval.
 
-The example includes [`prime_reference.proof`](../release-examples/prime_reference.proof)
-beside `prime_reference.blood`. Its imports use the bundled `loops` and
+The example includes [`prime_count_reference.proof`](../release-examples/prime_count_reference.proof)
+beside `prime_count_reference.blood`. Its imports use the bundled `loops` and
 five regular files **in the same directory as the reference**:
 [`bounds.proof`](../release-examples/bounds.proof),
 [`candidates.proof`](../release-examples/candidates.proof),
@@ -414,7 +415,7 @@ five regular files **in the same directory as the reference**:
 [`primes.proof`](../release-examples/primes.proof).
 
 ```sh
-blood-oath prove prime --oath prime_reference.blood --expect-oath "$HASH" \
+blood-oath prove prime --oath prime_count_reference.blood --expect-oath "$HASH" \
   --counterexample 9 --out mask.ocv
 ```
 
@@ -422,19 +423,19 @@ blood-oath prove prime --oath prime_reference.blood --expect-oath "$HASH" \
 programs at 9. The command writes `mask.ocv` and exits 1. Selected lines:
 
 ```text
-REFUTED  example.prime_count
+REFUTED  example.prime_count_efficient
   input       n = 9
   expected    4 (checked)
   observed    5
-  at          prime/packed.blood in example.prime_count
+  at          prime/prime_count_efficient.blood in example.prime_count_efficient
 ```
 
 The counterexample carries the reference proof. Replay reproduces the
 same result against the edited source:
 
 ```sh
-blood-oath replay prime example.prime_count mask.ocv \
-  --oath prime_reference.blood --expect-oath "$HASH"
+blood-oath replay prime example.prime_count_efficient mask.ocv \
+  --oath prime_count_reference.blood --expect-oath "$HASH"
 ```
 
 ### Faulty proof or assumptions
@@ -460,7 +461,7 @@ and stops the build:
 
 ### Edited reference
 
-Change the initial count in `prime_reference.blood` to `1i64`, or
+Change the initial count in `prime_count_reference.blood` to `1i64`, or
 change its upper bound to `9_999_999`. With the approved `$HASH`,
 `prove` returns `UNKNOWN` and reports
 `reference differs from --expect-oath or pin missing`. A change to
@@ -471,21 +472,21 @@ Replay separately checks the source identities.
 ### Dropped entry contract
 
 Restore the reference and proof. Remove `requires n <= 10_000_000`
-only from `prime_count`. The proof still covers the pinned interval.
+only from `prime_count_efficient`. The proof still covers the pinned interval.
 The export now admits larger inputs too. Inspect the new coordinates
-and select the inner read, now `0.14.17`:
+and select the outer read, now `0.7.13`. The inner read moves to `0.14.17`.
 
 ```sh
-blood-oath prove prime --oath prime_reference.blood --expect-oath "$HASH" \
+blood-oath prove prime --oath prime_count_reference.blood --expect-oath "$HASH" \
   --explain-opt
-blood-oath prove prime --oath prime_reference.blood --expect-oath "$HASH" \
-  --opt-site 0.14.17 --opt-out dist-bad
+blood-oath prove prime --oath prime_count_reference.blood --expect-oath "$HASH" \
+  --opt-site 0.7.13 --opt-out dist-bad
 ```
 
 ```text
-PROVED  example.prime_count
+PROVED  example.prime_count_efficient
   O1          validated
-  O2          refused x86_64-unknown-linux-gnu prime_count
+  O2          refused x86_64-unknown-linux-gnu prime_count_efficient
   coverage  the proof does not cover the unrestricted export; no validated guard and fallback
 ```
 

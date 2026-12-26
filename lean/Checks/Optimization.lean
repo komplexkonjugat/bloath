@@ -334,9 +334,9 @@ private def guarded (r : Runner) (dir : System.FilePath) : IO Unit := do
 -- A restricted direct comparison covers all callers here because the
 -- candidate itself denies every other word before either edited load.
 private def requiresEntry (r : Runner) (dir : System.FilePath) : IO Unit := do
-  let hash := "766f2be96a43eb0313fe8c141f6ccb9c8bf1b535c2ceed0ea60cb00f960f0a17"
-  let ref := "oath_input:direct.prime_reference"
-  let entry := "example:example.prime_count"
+  let hash := "b0b5db63e2bebbeeb3b480382934a978a3cc8b3446a3a56f02faf113b1ac1e36"
+  let ref := "oath_input:direct.prime_count_reference"
+  let entry := "example:example.prime_count_efficient"
   let q : Reference.Request := ⟨bytes ref,bytes entry,.u32,.i64,⟨0,10000000⟩,0⟩
   let g ← graph dir "prime-count"
   let a ← read dir "prime-count"
@@ -352,19 +352,19 @@ private def requiresEntry (r : Runner) (dir : System.FilePath) : IO Unit := do
   for site in [Opt.Site.mk 6 2,⟨12,3⟩] do
     require "reference multiplication" (Validate.direct hash host ref ref q.interval 0 self b b
       (some (site,none))).isOk
-  for (i,v) in [(1140,129),(2455,5)] do
+  for (i,v) in [(1151,129),(2466,5)] do
     let some wrong := decode (a.set i v) | throw (IO.userError "invalid entry mutation")
     require "wrong interval or wrong trap" (!q.coversExport wrong)
   let path := (dir / "prime-count").toString
   for (j,atByte,native,web) in [
-      (Opt.Site.mk 8 13,1605,"4da0db8c8ead48198d21eee3006ae69a0e4ea6fe138bf6417583fef2a685de29",
-       "b775549b90b8b73da8e1caf0671fa37cca7a3e590659351df0536df5f1395e36"),
-      (⟨15,17⟩,2104,"10cb9fa6f50b6283b4bde58bf06d4ce3a1674c05c93b1f7f94a951ed947e2598",
-       "e7d6ad48601da63323ad0f8c63975410855fd07fd9527fa02ae0d9761e0b2206")] do
+      (Opt.Site.mk 8 13,1616,"1e3fb13386f3c702acd5ae586f701fe1da40a657fc2eeafbcbd524b171036ece",
+       "47d8c0db939ce673f076e26ff9bc159164ef6f630d9135f898bea9bd222123f4"),
+      (⟨15,17⟩,2115,"85ce01ab6a469e6cf57004be5641bf1474fff8d3852e1b8b576c07d11d7dfce5",
+       "d7905fb4287b3806ddd8fd321bcda09fbfb09a1b7e9cbb5754016afe4064597f")] do
     let .ok (some p) := Validate.direct hash host ref entry q.interval 0 g b a (some (j,none))
       | throw (IO.userError "prime comparison")
     require "one load, exact caller origin" (p.bytes == (a.set atByte 1).set (atByte+10) 1 &&
-      !Opt.validate p.request a (p.bytes.set 2457 1))
+      !Opt.validate p.request a (p.bytes.set 2468 1))
     let some z := decode p.bytes | throw (IO.userError "prime edit")
     for x in [0,1,2,9,16,31,49,10000001,2^31,2^32-1] do
       let run := fun image => runSteps image .frozen 0 10000 (start image (inputs x 0))
@@ -375,11 +375,11 @@ private def requiresEntry (r : Runner) (dir : System.FilePath) : IO Unit := do
     let args := #["--direct",path ++ ".ogs",path ++ ".ogp",path ++ ".ref.bir",path ++ ".bir",
       "--expect-oath",hash,"--reference-entry",ref,"--entry",entry,"--platform",host,
       "--domain","0:10000000","--witness","0","--opt",s!"0.{j.block}.{j.pc}"]
-    let mutations := [(1140,129),(2455,5),(2457,1)]
-    releasePair r args p a f "prime_count" host
-      "f613963bfd2cb506fbfaafaf0c7d9a66091d3c7530e4e993af71c1ac5236cf42" native mutations
-    releasePair r args p a f "prime_count" wasm
-      "3f958d044271daca67a383e0641e2cdd8667c4daf9799b6f4b60ff269ea92f97" web mutations
+    let mutations := [(1151,129),(2466,5),(2468,1)]
+    releasePair r args p a f "prime_count_efficient" host
+      "d73eb2a9ab7980a4c5ba32a2b3db8c65bc7614f74e6aea03465ae0519effd674" native mutations
+    releasePair r args p a f "prime_count_efficient" wasm
+      "31534859a7d2d5ee567f1496ada2c50ccf3cf2cea54dd3c4a57bc37b492a35e9" web mutations
 
 -- The original traps at zero, outside 1..9. An exact release link and
 -- a valid in-domain rewrite still cannot justify an unconditional export.

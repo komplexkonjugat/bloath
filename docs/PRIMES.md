@@ -7,9 +7,10 @@ keeps every access in bounds but counts 9 as a prime. Here is how to
 check the substitution and reproduce the mistake.
 
 For an exported `u32` function, start with the [step-by-step optimization
-walkthrough](OPTIMIZATION.md). It uses Blood's `requires` clause to keep
-the input range, proves both algorithms agree and removes a bounds check
-from the marking loop. This page explains the shared counting and bit
+walkthrough](OPTIMIZATION.md). It pins [`prime_count_reference`](../release-examples/prime_count_reference.blood),
+proves [`prime_count_efficient`](../release-examples/prime/prime_count_efficient.blood)
+agrees throughout the `requires` interval and removes a bounds check
+from the outer loop. This page explains the shared counting and bit
 proofs using the `i64` examples in [`examples/primes`](../examples/primes/).
 
 ## Pin trial division

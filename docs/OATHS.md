@@ -16,9 +16,10 @@ There are two ways to specify the answer:
   You can then change **both** Blood implementations independently.
 
 For a complete example, [pin trial division, prove a bit-packed sieve
-and remove an inner-loop bounds check](OPTIMIZATION.md). The walkthrough
-uses the `@oath` and `@export` markers together and builds both a Linux
-shared library and a WebAssembly module.
+and remove an outer-loop bounds check](OPTIMIZATION.md). The walkthrough
+pins [`prime_count_reference`](../release-examples/prime_count_reference.blood)
+and builds [`prime_count_efficient`](../release-examples/prime/prime_count_efficient.blood)
+as a Linux shared library and a WebAssembly module.
 
 This guide covers scalar inputs. A scalar entry may keep local mutable
 bytes: see [prime counting](PRIMES.md) for a byte sieve and a packed sieve.

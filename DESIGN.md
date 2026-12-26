@@ -407,6 +407,10 @@ The rewritten run follows the same steps through the same states, including
 return through saved callers. The [release relation](lean/Oath/BIR/Release.lean)
 matches both decoded images and reconstructs the edit at the target's
 own byte offsets. It keeps entry coverage as a separate premise.
+For example, [`prime_count_reference`](release-examples/prime_count_reference.blood)
+specifies the result through 10,000,000. The original and edited
+[`prime_count_efficient`](release-examples/prime/prime_count_efficient.blood)
+must both reject every larger `u32` at entry with the same caller blame.
 The [emitter](oath/opt_emit.blood) uses Blood's stock LLVM interfaces;
 the [executable comparison](release-examples/compare.mjs) tests that path.
 

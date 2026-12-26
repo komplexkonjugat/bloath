@@ -127,7 +127,7 @@ done
 
 ## Inspect a proposed optimization
 
-The exported version uses `u32`. Review `release-examples/prime_reference.blood`
+The exported version uses `u32`. Review `release-examples/prime_count_reference.blood`
 and its `requires n <= 10_000_000` contract. Check the pin, then Replay
 the reference proof, the optimized algorithm's proof and the proof for
 binary search on every represented slice and key. `--opt-site` checks
@@ -136,19 +136,19 @@ match the bundled copy, with `optimization.o1` set to `validated` and
 `optimization.applied` set to `false`.
 
 ```sh
-ref=release-examples/prime_reference.blood
-pin=766f2be96a43eb0313fe8c141f6ccb9c8bf1b535c2ceed0ea60cb00f960f0a17
+ref=release-examples/prime_count_reference.blood
+pin=b0b5db63e2bebbeeb3b480382934a978a3cc8b3446a3a56f02faf113b1ac1e36
 test "$(bin/blood-oath pin "$ref")" = "$pin" || exit 1
-bin/blood-oath replay "$ref" direct.prime_reference proofs/prime-reference.ogp \
+bin/blood-oath replay "$ref" direct.prime_count_reference proofs/prime-reference.ogp \
   --oath "$ref" --expect-oath "$pin" --opt-site 0.6.2 --json > prime-reference.check
-bin/blood-oath replay release-examples/prime example.prime_count proofs/prime-count.ogp \
-  --oath "$ref" --expect-oath "$pin" --opt-site 0.15.17 --json > prime-count.check
+bin/blood-oath replay release-examples/prime example.prime_count_efficient proofs/prime-count.ogp \
+  --oath "$ref" --expect-oath "$pin" --opt-site 0.8.13 --json > prime-count.check
 bin/blood-oath replay release-examples/search example.binary_search proofs/export-search.ogp \
   --opt-site 0.3.6 --json > export-search.check
 for name in prime-reference prime-count export-search; do cmp "$name.check" "$name.json" || exit 1; done
 ```
 
-For `prime_count`, both functions return normally and agree on the
+For `prime_count_efficient`, both functions return normally and agree on the
 permitted interval. On larger `u32` inputs, the original and edited
 exports take the same entry `requires` trap. To inspect the available
 sites directly from the source and its sibling proofs:
