@@ -47,19 +47,19 @@ After building the distribution and `oath-replay`, run from `lean/`:
 p=../build/bin/proofs
 check=.lake/build/bin/oath-replay
 host=x86_64-unknown-linux-gnu
-hash=766f2be96a43eb0313fe8c141f6ccb9c8bf1b535c2ceed0ea60cb00f960f0a17
+hash=b0b5db63e2bebbeeb3b480382934a978a3cc8b3446a3a56f02faf113b1ac1e36
 "$check" --direct "$p/prime-count.ogs" "$p/prime-count.ogp" \
   "$p/prime-count.ref.bir" "$p/prime-count.bir" --expect-oath "$hash" \
-  --reference-entry oath_input:direct.prime_reference \
-  --entry example:example.prime_count --platform "$host" \
-  --domain 0:10000000 --witness 0 --opt 0.15.17
+  --reference-entry oath_input:direct.prime_count_reference \
+  --entry example:example.prime_count_efficient --platform "$host" \
+  --domain 0:10000000 --witness 0 --opt 0.8.13
 ```
 
 `--direct` reconstructs the [reference Oath hash](../docs/OATHS.md#direct-blood-reference-oaths)
 from the model, ABI, interval and reference BIR. It checks the ordered
 comparison, including the two different loop bodies. `--opt` asks the
-checker to derive the edited bytes. It prints the offsets `2104` and
-`2114` for the two fields of this single load and the candidate SHA-256.
+checker to derive the edited bytes. It prints the offsets `1616` and
+`1626` for the two fields of this single load and the candidate SHA-256.
 Omit `--opt` to check just the original comparison.
 
 To supply the actual candidate and release links, first run the
@@ -71,14 +71,14 @@ d=../release-examples/dist-native
 cmp "$p/prime-count.bir" "$d/original.bir"
 "$check" --direct "$p/prime-count.ogs" "$p/prime-count.ogp" \
   "$p/prime-count.ref.bir" "$d/original.bir" --expect-oath "$hash" \
-  --reference-entry oath_input:direct.prime_reference \
-  --entry example:example.prime_count --platform "$host" \
-  --domain 0:10000000 --witness 0 --opt 0.15.17 "$d/candidate.bir" \
-  --release "$host" prime_count "$d/release.bir" "$d/optimized.bir"
+  --reference-entry oath_input:direct.prime_count_reference \
+  --entry example:example.prime_count_efficient --platform "$host" \
+  --domain 0:10000000 --witness 0 --opt 0.8.13 "$d/candidate.bir" \
+  --release "$host" prime_count_efficient "$d/release.bir" "$d/optimized.bir"
 ```
 
 For WebAssembly, set `d=../release-examples/dist-wasm` and use
-`--release wasm32-unknown-unknown prime_count` with that directory's
+`--release wasm32-unknown-unknown prime_count_efficient` with that directory's
 two release links. Keep `--platform "$host"` for the original proof.
 `Library correspondence ... (all represented inputs)` means the
 release BIR pair matches the verified pair and the proof covers all

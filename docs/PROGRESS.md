@@ -3,9 +3,9 @@
 The [worked example](OPTIMIZATION.md) starts with trial division in Blood.
 After reviewing and pinning it, we replaced it with a packed sieve. The
 proof covers all 10,000,001 permitted inputs. It also justifies removing
-a bounds check from the marking loop. Both native and WebAssembly builds
-lost the check. The native version **ran slower**. Removing a different
-check made the sieve faster on both targets in both [local runs](BENCHMARKS.md#runtime-of-the-exported-functions).
+the bounds check on the outer loop's read. That change reduced median
+runtime on Linux and WebAssembly in both [local runs](BENCHMARKS.md#runtime-of-the-exported-functions).
+Removing the inner loop's check instead made the native sieve **slower**.
 
 Blood Oath targets [Blood 0.0.23](https://github.com/anomalyco/blood/tree/v0.0.23),
 revision `f3fc22cb0beab5bef698feaf274a7d472deb61af`. The compiled Blood
@@ -53,7 +53,7 @@ independently of either implementation.
 
 | Program | Guarantee or confirmed violation |
 |---|---|
-| [`prime_count`](../release-examples/prime/packed.blood) | Both programs terminate normally and return the same `i64` for every `u32` from 0 through 10,000,000. The [reference](../release-examples/prime_reference.blood) tests divisors through the square root. Both the original and the edited export reject every larger word at entry. |
+| [`prime_count_efficient`](../release-examples/prime/prime_count_efficient.blood) | Both programs terminate normally and return the same `i64` for every `u32` from 0 through 10,000,000. [`prime_count_reference`](../release-examples/prime_count_reference.blood) tests divisors through the square root. Both the original and the edited export reject every larger word at entry. |
 | [`trial` and `packed`](PRIMES.md#pin-trial-division) | The signed examples agree on the same interval. [Separate mathematical proofs](PRIMES.md#check-the-full-domain-substitution) establish the inclusive prime count and the ordered substitution. |
 | [Wrong mask](OPTIMIZATION.md#faulty-bitmask) | `REFUTED` at 9. The write marks the already counted 3 and misses 9. Expected **4**, observed **5**. Every access in this run stays in bounds. |
 | [Byte sieve](PRIMES.md#the-wrong-stride) | Counts primes through 1,000,000 under a separate, restricted Oath. The wrong stride skips 6: expected **3**, observed **4**. |
@@ -209,7 +209,7 @@ and declaration, and the identities of the archives and executables.
 
 | Check | Result |
 |---|---|
-| [Blood workflow](../integration/verify.blood) | Zero lint findings. **111/111 VM** and **342/342 native** tests passed, with no cached, skipped, refused or omitted tests. All 56 proof benchmark and 56 replay samples passed the work and size checks. |
+| [Blood workflow](../integration/verify.blood) | Requires zero lint findings, **111 VM** and **343 native** tests, with no cached, skipped, refused or omitted tests. All 56 proof benchmark and 56 replay samples must pass the work and size checks. |
 | [Stock compiler inventory](../integration/k0.blood) | Fresh native and WebAssembly links matched the [checked-in inventory](../k0/manifest). The build records machine-local executable and store digests separately. |
 | [Standalone Check](../lean/Verify.lean) | The independent Lean reference checker accepted 24 modules and 35 graphs, refused each at zero fuel and rejected requests above the limits. The Blood and Lean CLIs agreed on **1,975 pairs**, including mutations with recomputed checksums. |
 | [Independent BIR checks](BRIDGE.md#independent-scalar-validation) | 38 files, 27 distinct envelopes. These include seven reference/candidate pairs and seven refuted cases. The [offline run](OFFLINE.md#independent-checks) without Blood checked 1,940 pairs and the same packaged inputs. |
@@ -227,11 +227,11 @@ each unchanged release link offered as the candidate.
 
 - **Search, `0.3.6`.** Both targets passed 40,400 cases, including empty,
   unordered and duplicate-filled slices. Each call preserved the input.
-- **Prime count, `0.8.13` and `0.15.17`.** For each edit and target,
+- **`prime_count_efficient`, `0.8.13` and `0.15.17`.** For each edit and target,
   280 calls matched an independent byte sieve, including 664,579 at
   10,000,000. Calls with 10,000,001, 2³¹ and 2³²−1 preserved the entry
   failure. Native runs reported trap code 5 and identical caller blame.
-  Fresh WebAssembly instances recorded `[5, 0, 577451019, 0, 0, 0]`.
+  Fresh WebAssembly instances recorded `[5, 0, 542027868, 0, 0, 0]`.
 - **Two-sided entry checks.** A separate local experiment used
   `requires 1 <= n && n <= 9` on both functions for each unsigned width.
   The checked remainder in `7 % (n.to_i64() + 1 - n.to_i64())` qualified
@@ -325,7 +325,7 @@ without overlap:
 |---|---|---:|---:|
 | [SHA256SUMS](../integration/proofs.sha256) | 18 mathematical module pairs | 36 | 761,728 |
 | [GRAPHS.sha256](../integration/graphs.sha256) | 10 mathematical graph pairs | 20 | 688,345 |
-| `LINKED.sha256` | 6 contract pairs, 25 graph pairs, 3 OCV2 and 4 OCV3 counterexamples, 38 BIR files | 107 | 3,542,106 |
+| `LINKED.sha256` | 6 contract pairs, 25 graph pairs, 3 OCV2 and 4 OCV3 counterexamples, 38 BIR files | 107 | 3,542,158 |
 
 ### Build history and Replay
 
@@ -357,9 +357,11 @@ are unchanged: 32,768 table nodes and 2,000,000 ticks per module,
 
 ## Roadmap
 
-**0.7.0: CLI and developer experience.** Separate the actions into
-composable verbs with clean defaults and versioned JSON schemas. A
-refused optimization or build request will exit non-zero.
+**0.7.0: CLI, whole-function optimization and developer experience.**
+Automatically remove proven-redundant checks across ordinary Blood
+builds. Separate the actions into composable verbs with clean defaults
+and versioned JSON schemas. A refused optimization or build request
+will exit non-zero.
 
 **Toward 1.0:**
 
