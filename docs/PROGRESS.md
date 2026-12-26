@@ -213,7 +213,6 @@ and declaration, and the identities of the archives and executables.
 | Check | Result |
 |---|---|
 | [Blood workflow](../integration/verify.blood) | Requires zero lint findings, **111 VM** and **343 native** tests, with no cached, skipped, refused or omitted tests. All 56 proof benchmark and 56 replay samples must pass the work and size checks. |
-| [Stock compiler inventory](../integration/k0.blood) | Fresh native and WebAssembly links matched the [checked-in inventory](../k0/manifest). The build records machine-local executable and store digests separately. |
 | [Standalone Check](../lean/Verify.lean) | The independent Lean reference checker accepted 24 modules and 35 graphs, refused each at zero fuel and rejected requests above the limits. The Blood and Lean CLIs agreed on **1,975 pairs**, including mutations with recomputed checksums. |
 | [Independent BIR checks](BRIDGE.md#independent-scalar-validation) | 38 files, 27 distinct envelopes. These include seven reference/candidate pairs and seven refuted cases. The [offline run](OFFLINE.md#independent-checks) without Blood checked 1,940 pairs and the same packaged inputs. |
 | [Lean audit](../lean/Audit.lean) | 9,026 declarations. Nine small checker reductions share an allowance of 4,608 ticks. The [refusal suite](../lean/Refusal.lean) uses 505 of 512 steps and 7,720 of 8,192 literal bytes. |

@@ -1,7 +1,0 @@
-namespace audit
-
-/// Expose exactly the serialized module path as one entry. Graph replay
-/// already has an entry taking a pair of byte views.
-pub fn module_bytes(ocs: [u8], ocp: [u8]) -> oath.core.Usage fails { oath.core.BadFrame, oath.core.Rejection } {
-    oath.core.replay_module(oath.core.decode_module(ocs)?,ocp)?
-}
