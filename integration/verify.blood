@@ -14,7 +14,7 @@ fn summary(action: str, json: str) -> Option<str> {
     let requested = r.get("requested_engine") ?? return .None
     let engine = requested.as_str() ?? return .None
     if engine != action { return .None }
-    let minimum = if engine == "vm" { 111u64 } else if engine == "native" { 318u64 } else { return .None }
+    let minimum = if engine == "vm" { 111u64 } else if engine == "native" { 319u64 } else { return .None }
     let field = r.get("executed") ?? return .None
     let n = field.as_u64() ?? return .None
     if n < minimum { return .None }
@@ -36,6 +36,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process } {
     let steps: Vec<Vec<str>> = [
         ["--version"],
         ["run","integration/build.blood","--","--dist"],
+        ["run","integration/k0.blood"],
         ["lint","kernel","proof","proofcli","prover","oath","integration","--all-errors","--json"],
         ["test","kernel","proof","prover","--engine","vm","--timeout","120","--all-errors","--json"],
         ["test","kernel","proof","proofcli","prover","oath","integration","--engine","native","--timeout","240","--all-errors","--json"],

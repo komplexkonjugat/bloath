@@ -39,8 +39,11 @@ jobs:
       - name: Generate the release pairs with Blood 0.0.23
         env:
           BLOOD_NO_VERDICT_CACHE: "1"
-          OATH_ARCHIVE: blood-oath-0.5.0-blood-0.0.23-x86_64-unknown-linux-gnu.tar.gz
         run: |
+          VERSION=$(sed -nE 's/^pub const VERSION: str = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' oath/version.blood)
+          [[ $(grep -cE '^[[:space:]]*pub const VERSION' oath/version.blood) == 1 ]]
+          [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          OATH_ARCHIVE="blood-oath-$VERSION-blood-0.0.23-x86_64-unknown-linux-gnu.tar.gz"
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends clang-21 lld-21 libclang-rt-21-dev
           curl --proto '=https' -fsSL --retry 3 --max-time 600 -o "$RUNNER_TEMP/blood.tar.gz" \

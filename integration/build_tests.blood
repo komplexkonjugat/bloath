@@ -1,5 +1,21 @@
 namespace bootstrap
 
+test "one canonical release version must agree with the package" {
+    let declaration = "pub const VERSION: str = \"2.10.3\""
+    let metadata = "Package {\n    version: \"2.10.3\"\n}\n"
+    assert version_from("namespace oath\n$declaration\n",metadata) == .Some("2.10.3")
+    for bad in ["","$declaration\n$declaration","$declaration // other"," $declaration",
+                "pub const VERSION: str = \"","pub const VERSION: str = \"\""] {
+        assert version_from(bad,metadata) is .None
+    }
+    for malformed in ["2.10","02.10.3","2.10.3.4","2..3","2.x.3","2.10.3-rc"] {
+        assert version_from(declaration.replace("2.10.3",malformed),metadata.replace("2.10.3",malformed)) is .None
+    }
+    for stale in ["","$metadata$metadata",metadata.replace("2.10.3","2.10.2")] {
+        assert version_from(declaration,stale) is .None
+    }
+}
+
 test "a reused Blood package must still match its pinned sources" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
     let temp = std.r#test.TempDir.with_prefix("oath-bootstrap")?
     defer std.r#test.TempDir.close_quiet(move temp)
@@ -72,7 +88,9 @@ test "distribution proof and replay require the bundled standard library" provid
             let prove = bundled_command(producer, ["prove","examples","example.midpoint","--out","proofs/midpoint.ocp","--json"])?
             assert prove.env == .Some(["PATH=/nonexistent"])
             let fresh = checked(prove)?
-            let name = archive_name(fresh,"midpoint")?
+            let expected = release_version()?
+            let name = archive_name(fresh,"midpoint",expected)?
+            assert (try archive_name(fresh,"midpoint","$expected.1")) is .Err(_)
             std.sys.Fs.make_dir_all("$stage/unpacked")?
             let _ = run("tar", ["-xzf","build/$name","-C","$stage/unpacked"])?
             require_same_package("$root/bin",bin)?
@@ -83,7 +101,7 @@ test "distribution proof and replay require the bundled standard library" provid
             assert checked(replay)? == fresh
         } else {
             // A plain build has no distribution to unpack.
-            let _ = bundle(stage)?
+            let _ = bundle(stage,release_version()?)?
         }
     }
 

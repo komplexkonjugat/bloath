@@ -1,0 +1,7 @@
+Package {
+    name: "extract"
+    entry: "extract.main"
+    caps: [.Env, .Fs, .Stdio, .Net, .Process]
+    ffi: .Some { value: Ffi { symbols: [] } }
+    deps: [Dep { name: "blood", caps: [.Net] }, Dep { name: "blood_core" }]
+}

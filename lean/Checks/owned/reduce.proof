@@ -1,0 +1,7 @@
+import spec
+
+attach entry := fn(n,h) =>
+    let fit: Holds(I64NatBool(1)) = i64_bound(1,num_bound(1,63));
+    rw(same_eq(n,1,h),fit,pair(refl,refl))
+
+attach live := pair(same_refl(1),fst(goal.entry(1,same_refl(1))))

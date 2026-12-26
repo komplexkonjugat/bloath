@@ -27,12 +27,13 @@ def viewType (prior : List Ty) : Read Ty := do
 def program (name : List Nat) (b : Body) : Program :=
   ⟨name,b.fn.params,b.fn.result,b.fn.blocks,b.plans,[],none⟩
 
-def envelope : Read Image := do
+def libraryEnvelope (release : Bool) : Read (Annotated Image) := do
+  let size := (← get).length
   [66,73,82,1,31].forM expect
   let target ← text
   expect 2 -- Library
   zeros 5 -- capacity, unchecked_bounds, selected entry 0, arena, process
-  guard ((← vec 1 text) = [target])
+  let strings ← vec 2 text
   let count ← uint 32
   guard (count > 0)
   let symbols ← many count do
@@ -48,12 +49,10 @@ def envelope : Read Image := do
   guard (ids.length = count ∧ ids.Nodup ∧ ids.head? = some 0)
   guard ((← uint) = count)
   let bodies ← ids.mapM fun i => do
-    let len ← uint 65536
-    let bytes ← get
-    let some (f,[]) := (functionBody types i (i == 0)).run (bytes.take len) | failure
-    guard f.exported.isNone
-    set (bytes.drop len)
+    let f ← frame size types i (i == 0)
+    guard (f.exported.isSome = (release && i == 0))
     return f
+  guard (strings = (bodies.filterMap (·.exported) ++ [target]).eraseDups)
   expect 0 -- services
   guard ((← uint) = count)
   let names ← ids.mapM fun i => do
@@ -74,11 +73,15 @@ def envelope : Read Image := do
     let leaf := program name b
     guard (!leaf.wide && !leaf.wordOps)
     return (id,leaf)
-  return ⟨main,leaves⟩
+  return ⟨⟨main,leaves⟩,target,symbols,types,bodies.map Body.region,names⟩
 
-def decode (bytes : List Nat) : Option Image := do
-  guard (bytes.length ≤ 65536)
-  let (p,[]) ← envelope.run bytes | none
-  return p
+def envelope := libraryEnvelope false
+
+def annotated := exactRead envelope
+
+def decode := exactRead (Annotated.image <$> envelope)
+
+theorem erase_decode (bs : List Nat) :
+    (annotated bs).map Annotated.image = decode bs := erase_exact _ _
 
 end Oath.BIR.Slice

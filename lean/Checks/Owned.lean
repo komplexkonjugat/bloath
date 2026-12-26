@@ -1,5 +1,6 @@
 import Checks.Loops
 import Checks.Counter
+import Oath.BIR.Validate
 
 /- The native tests generate six accepted raw proofs for incorrect
    translations of two linked programs. Here we reconstruct each edit
@@ -82,6 +83,10 @@ private def linked (r : Runner) (cellsBIR nestBIR : List Nat) : IO Unit := do
   raw r "nested" g true
   let bytes := (← Frame.readFile (r.dir / "nest.bir") 65536).data.toList.map UInt8.toNat
   let c := pointClaim "nest" 1 1
+  let choice : Validate.Selection := ⟨pin,"x86_64-unknown-linux-gnu","oath_input:demo.nest",none,1⟩
+  let manifest ← IO.FS.readFile "Checks/owned/nest.oath"
+  require "nested: the checked store is covered at 1"
+    (Validate.inspect choice manifest g bytes (some (⟨7,3⟩,some (bytes.set 883 1)))).isOk
   require "nested: BIR, execution and live run" (bytes == nestBIR && c.validate bytes g &&
     !c.validate cellsBIR g && !(pointClaim "nest" 1 0).validate bytes g &&
     !({c with witness := 0} : Frozen).validate bytes g)

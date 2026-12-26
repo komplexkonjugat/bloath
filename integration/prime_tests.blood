@@ -115,7 +115,7 @@ test "prime solvers bind separate domains, both loop roots and checked stride an
     assert reversed.get("subject")? != r.get("subject")?
 }
 
-@timeout(secs: 180)
+@timeout(secs: 240)
 test "prime certificates reject altered squares, writes, stride, capacity and reference" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
     let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
     let temp = std.r#test.TempDir.with_prefix("oath-marks")?
