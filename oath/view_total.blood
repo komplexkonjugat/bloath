@@ -13,7 +13,7 @@ struct TotalView {
 
 fn total_view(p: Program, t: Trace, l: DirectLibrary, key: str) -> TotalView fails { Problem } {
     if !p.views || p.leaves.len() > 1 || p.sources.len() != p.leaves.len()+1 ||
-        p.target == "example.first" || p.target == "example.midpoint" || p.target == "example.midpoint_u32" {
+        !(p.contract_policy() is .Source) {
         fail Problem { why: "expected a read-only entry with at most one scalar leaf" }
     }
     let types: Vec<ViewType> = []

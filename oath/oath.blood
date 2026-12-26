@@ -128,7 +128,7 @@ fn Meter.specification(mut meter: Meter, path: str, machine: oath.core.Segment) 
 
 fn require_interface(m: Manifest, p: Program, t: Trace) fails { Problem } {
     if p.target != m.target { fail Problem { why: "selected entry does not match manifest target" } }
-    if p.target == "example.midpoint" || p.target == "example.midpoint_u32" || p.target == "example.first" {
+    if !(p.contract_policy() is .Source) {
         fail Problem { why: "published targets require their independent contract policy" }
     }
     let bad = Problem { why: "Oath word interface does not match the linked BIR" }

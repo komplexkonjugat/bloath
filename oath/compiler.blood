@@ -27,6 +27,9 @@ pub struct Program {
     sources: Vec<Source>
     base: str = "build/bin/bridge"
     views: bool = false
+    // Project checks always use the source contract, even when a local
+    // declaration happens to share a name with a published example.
+    project: bool = false
     // Report envelopes re-linked from the actual selected Library units.
     leaves: Vec<ScalarLeaf> = []
 }
@@ -115,7 +118,11 @@ fn Compiler.prepare(mut tool: Compiler, input: Capture, db: str, targets: Vec<Ta
 }
 
 @derive(Copy)
-struct LinkOptions { single_file: bool, views: bool = false }
+struct LinkOptions {
+    single_file: bool
+    views: bool = false
+    unit: Option<blood.link.UnitId> = .None
+}
 
 fn Compiler.link(tool: Compiler, mut batch: Checkout, target: str, opts: LinkOptions) -> Program
     needs { std.sys.Fs } fails { Problem }

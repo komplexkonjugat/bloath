@@ -1,5 +1,5 @@
 /// The emitter consumes the two UnitInputs, never producer-supplied IR.
-/// Only one stock-rendered function may change in a cold Library export.
+/// A library comparison and a project build use the same typed renderer.
 namespace oath
 
 priv struct Definition {
@@ -9,7 +9,7 @@ priv struct Definition {
     weights: Vec<str>
 }
 
-priv fn render_definition(unit: compiler.UnitInput) -> Definition fails { Problem } {
+priv fn render_definition(unit: compiler.UnitInput, linkage: compiler.IrLinkage = .Hidden) -> Definition fails { Problem } {
     let bad = Problem { why: "expected a single placed definition with only branch weights" }
     let name = compiler.unit_sym_text(unit.self_sym.fn_sym)
     let cfg = compiler.ShardConfig { target: unit.target.clone() }
@@ -21,9 +21,18 @@ priv fn render_definition(unit: compiler.UnitInput) -> Definition fails { Proble
     let found = false
     let support: Vec<(str,str)> = []
     let weights: Vec<str> = []
-    for row in result.rows {
+    for row in mut result.rows {
         if row.key == name && row.def is .Fn { def: f } {
-            if found || !(row.kind is .Define) || f.sym != name || f.dbg != "" { fail bad }
+            if found || !(row.kind is .Define) || f.sym != name || f.dbg != "" || !(f.linkage is .Hidden) { fail bad }
+            // A shard may internalize its own definition and attach a
+            // separately verified copy of a callee in another shard.
+            if linkage is .Internal { compiler.shard_internal_row(mut row,name) }
+            if linkage is .AvailableExternally {
+                let prev = std.mem.replace<compiler.RowDef>(mut row.def,compiler.RowDef.Text)
+                let .Fn { def: own } = move prev else { fail bad }
+                own.linkage = .AvailableExternally
+                row.def = .Fn { def: own }
+            }
             compiler.shard_add_row(mut shard,row) ?? fail bad
             found = true
         } else if row.key.starts_with("!") {
@@ -125,27 +134,40 @@ priv fn release_cc(path: str, target: str, portable: blood.emit.CcIdentity) -> b
     cc
 }
 
-priv struct Objects { files: Vec<str>, digests: Vec<str> }
+struct Objects {
+    files: Vec<str>
+    digests: Vec<str>
+    sources: Vec<(str,u64,str)> = []
+}
 
-priv fn compile_objects(dir: str, shards: Shards, cc_path: str, cc: blood.emit.CcIdentity)
+priv fn compile_objects(dir: str, units: Vec<str>, cc_path: str, cc: blood.emit.CcIdentity,
+                        purpose: blood.drive_core.EmitPurpose = .Release)
     -> Objects needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
 {
     let bad = Problem { why: "cannot compile fresh LLVM objects" }
     let commands: Vec<std.sys.Command> = []
     let objects = Objects { files: [], digests: [] }
-    let n = shards.units.len()
-    for i in 0..n+1 {
+    let seen = Set.new<str>()
+    if !(cc.backend is .Clang) { fail bad }
+    let level = blood.emit.emit_backing_spec_from_cc(cc,purpose,false).opt_level
+    // Blood 0.0.23's size tiers key the original shard with the version
+    // of emit_ir_with_size_attr. This changes ordering in ThinLTO.
+    let identity = cc.clone()
+    if blood.emit.libllvm_level_is_size(level) { identity.version.push(" s5") }
+    for i in 0..units.len() {
         // A module without a source_filename inherits the input name in
         // ThinLTO bitcode. Never put a random scratch path in that identity.
-        let src = "$i.ll"
-        let ir = if i == n { shards.replacement } else { shards.units[i] }
+        let digest = ir_digest(units[i])
+        let src = "$digest.ll"
+        let ir = blood.emit.emit_ir_with_size_attr(units[i],level)
         // ThinLTO uses object names when ordering thread-local storage.
-        // Recreate Blood's O3 names in this empty, private directory. No
+        // Recreate Blood's names in this empty, private directory. No
         // lookup, receipt or write goes to the compiler's object cache.
-        let key = compiler.derive_key("blood.unit.obj.v4",cc,ir_digest(ir))
+        let key = compiler.derive_key("blood.unit.obj.v4",identity,digest)
         let obj = blood.emit.blob_path(dir,.Obj,blood.Hash.of_def(key))
-        if objects.files.contains(obj) { fail bad }
+        if !seen.insert(obj.clone()) { fail bad }
         std.sys.Fs.write_atomic("$dir/$src",ir) ?? fail bad
+        objects.sources.push(("$dir/$src",ir.len,sha(ir)))
         let cmd = std.sys.command(cc_path)
         std.sys.in_dir(mut cmd,dir)
         cmd.args = ["-c"]
@@ -245,7 +267,8 @@ fn emit_release(dir: str, prog: blood.query.ClosedBundle, emitter: compiler.Unit
     stage = "compile"
     r.cc = cc.version.clone()
     r.flags = cc.flags.clone()
-    let objects = compile_objects(dir,shards,cc_path,cc)?
+    shards.units.push(shards.replacement.clone())
+    let objects = compile_objects(dir,shards.units,cc_path,cc)?
     let extra = objects.files.pop() ?? fail Problem { why: "missing replacement object" }
     let digest = objects.digests.pop() ?? fail Problem { why: "missing object digest" }
     stage = "link"
