@@ -76,6 +76,8 @@ struct Report {
     unknown_at: Option<Location> = .None
     proof: Option<Statistics> = .None
     counterexample: Option<Violation> = .None
+    @std.Json(omit_empty: true)
+    optimization: Option<Optimization> = .None
 }
 
 fn Report.identify(mut r: Report, p: Program) {
@@ -174,6 +176,7 @@ fn Report.render(r: Report) -> str {
     if r.cached { out = "$out  cache       replayed\n" }
     if r.evidence != "" { out = "$out  evidence    ${r.evidence}\n" }
     if r.costs is .Some(c) { out = "$out${c.render()}" }
+    if r.optimization is .Some(o) { out.push(o.render()) }
     if r.goals != "" { out = "$out\n${r.goals}" }
     out
 }

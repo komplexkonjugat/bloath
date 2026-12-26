@@ -1,0 +1,12 @@
+import loops
+import candidates
+
+attach entry := fn(n,h) =>
+    let hi = both_right(le(0,n),le(n,10000000),h);
+    let fit: Holds(le(n,capacity(32))) =
+        le_trans(n,10000000,capacity(32),hi,bound_fits(32,10000000,num_bound(10000000,32)));
+    let body = fn(k: Nat) => visits(Counts,candidates(n,k),k,pair(0,2));
+    let ok = trial_total(n,hi);
+    rw(fit,hi,rewrite(input_ok(n,hi),fn(c: Bool) =>
+        EqualRuns(fn(k) => guard(c,body(k)),fn(k) => guard(c,body(k))),
+        substitute(prime_count(n),trial_run(n),trial_run(n),ok,ok)))

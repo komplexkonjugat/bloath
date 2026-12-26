@@ -17,6 +17,8 @@ jobs:
     timeout-minutes: 90
     env:
       BLOOD_NO_VERDICT_CACHE: "1"
+      BLOOD_CC: /usr/lib/llvm-21/bin/clang
+      BLOOD_WASM_LD: /usr/lib/llvm-21/bin/wasm-ld
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -42,6 +44,8 @@ jobs:
           echo "BLOOD_CACHE_DIR=$RUNNER_TEMP/blood-cache" >> "$GITHUB_ENV"
       - name: Build, replay, lint, test both engines and benchmark
         run: blood run integration/verify.blood
+      - name: Compare stock and optimized native and WebAssembly exports
+        run: node release-examples/compare.mjs build/comparison
       - name: Save stock links, resolved dependencies and image receipt
         if: ${{ !cancelled() && hashFiles('build/k0/manifest') != '' }}
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0

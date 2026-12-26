@@ -4,9 +4,21 @@ Suppose you want twice the input for every integer from 0 through
 1,000,000. A candidate function can return `x + 1` without trapping on
 any of those inputs. An overflow check alone would miss the error.
 An **Oath** is a promise kept outside the implementation. The consumer
-chooses the mathematical function and its domain independently of the
-Blood source and the proof author. Pin the Oath hash once and require it
-on every rewrite.
+chooses the reference and its domain independently of the candidate and
+the proof author. Pin the Oath hash once and require it on every rewrite.
+
+There are two ways to specify the answer:
+
+- [Use a Blood function](#direct-blood-reference-oaths) whose behavior
+  you want to keep. Its signature and `requires` clauses fix the interface
+  and domain.
+- [Use a mathematical definition](#review-the-oath) and an Oath manifest.
+  You can then change **both** Blood implementations independently.
+
+For a complete example, [pin trial division, prove a bit-packed sieve
+and remove an inner-loop bounds check](OPTIMIZATION.md). The walkthrough
+uses the `@oath` and `@export` markers together and builds both a Linux
+shared library and a WebAssembly module.
 
 This guide covers scalar inputs. A scalar entry may keep local mutable
 bytes: see [prime counting](PRIMES.md) for a byte sieve and a packed sieve.
@@ -15,6 +27,87 @@ arguments see [Verifying read-only slices](SLICES.md). Its version 2
 Oath manifest keeps a safety domain and a result bound separate from the
 condition for exactness. For example, an unsorted input still has to
 terminate and stay in bounds.
+
+## Direct Blood-Reference Oaths
+
+The [tile example](../release-examples/border/) counts squares in a border
+one tile wide around an `n` by `n` square. A simple reference counts four
+sides, assigning one corner to each. The candidate subtracts the two areas.
+`n = 5` gives `24` in both programs. The proof also covers every other
+`n` from 0 through 1,000,000, including the empty center.
+
+```blood
+@oath
+pub fn edges(n: i64) -> i64 requires 0 <= n && n <= 1_000_000 {
+    4 * (n + 1)
+}
+```
+
+Run from the [source build](../README.md#get-started) with `build/bin`
+on `PATH`. Inspect [the reference](../release-examples/border/edges.blood)
+and the input bounds before accepting the printed `oath_hash`. `pin`
+reconstructs the interface and interval, checks the linked branches and
+executes the reference on the admission witness. `prove` establishes
+termination on the whole interval.
+
+```sh
+d=release-examples/border
+blood-oath pin "$d/edges.blood" --witness 5 --json
+approved=bbfef583a7c369fb1bee10293eff218d1c54a84520d088ee3b7eaea3d3ec9236
+blood-oath prove "$d/edges.blood" --budget 0
+blood-oath prove "$d/frame.blood" tiles.frame --oath "$d/edges.blood" \
+  --expect-oath "$approved" --witness 5 --dump-obligations
+blood-oath prove "$d/frame.blood" tiles.frame --oath "$d/edges.blood" \
+  --expect-oath "$approved" --witness 5 --budget 0 --out build/border.ogp --emit-bir
+blood-oath replay "$d/frame.blood" tiles.frame build/border.ogp \
+  --oath "$d/edges.blood" --expect-oath "$approved" --witness 5
+```
+
+The first `prove` discovers `@oath` and checks [the reference proof](../release-examples/border/edges.proof).
+The template from `--dump-obligations` shows what a candidate must prove.
+The [candidate attachment](../release-examples/border/tiles.frame.proof)
+uses [area bounds and cancellation](../release-examples/border/areas.proof).
+In particular, the final answer fitting `i64` would say too little:
+both intermediate squares must fit too.
+
+`PROVED` requires **both** runs to finish normally with equal results
+throughout the original domain. They may take different numbers of steps.
+The checker reconstructs both runs and checks the entire proof graph,
+even on a cache hit. Blood's evaluator also runs both at the admission
+witness. With `--emit-bir`, `border.ref.bir` and `border.bir` contain
+the linked reference and candidate. See the [independent Lean checks](../lean/README.md#checking-a-program-and-an-edit)
+for how to check these files without Blood.
+
+### Selecting the reference
+
+- `pin PATH [FUNCTION]` takes a file, package or workspace. Use
+  `--oath FILE.blood` to select a reference file or `--reference PATH`
+  for a package or workspace. `--reference-fn FUNCTION` selects a
+  particular reference. Each omitted name in a direct `prove` comparison
+  requires exactly one `@oath` function on that side. An explicit name
+  also selects an ordinary unmarked Blood function. For `replay`, always
+  give the candidate name and the certificate or counterexample.
+- `equiv LEFT FUNCTION RIGHT FUNCTION --expect-oath HASH` selects
+  the left function as the reference. Use `--replay FILE.ogp` to check
+  the same comparison again. See the [prime example](PRIMES.md#pin-trial-division).
+- The reference and candidate must have the same single word parameter
+  and word result in the [supported scalar subset](SUPPORT.md). The
+  [interval reader](../oath/reference_domain.blood) accepts inclusive
+  literal bounds, lower first, such as `0 <= n && n <= 1000`. An `i64`
+  input needs an explicit nonnegative lower bound. An unsigned input
+  can omit it. Missing upper bounds use the type maximum. Admission
+  defaults to the lower endpoint. Use `--witness N` for another input.
+- The Oath hash covers the model, input and result types, endpoints
+  and exact linked reference BIR. Equivalent rewrites can change it.
+  Replay separately binds the sources of **both** programs and their dependencies,
+  their order, compiler image and library. A new pin needs a fresh review.
+
+To challenge the candidate, pass `--counterexample N`. The checker first
+requires a proof that the reference returns normally on **every** permitted
+input, then evaluates both programs at `N`. A wrong answer or confirmed
+candidate trap gives `REFUTED`. An invalid pin, empty interval, partial
+reference, unsupported operation, incomplete proof or exhausted evaluator
+gives `UNKNOWN`. Testing a reference on a few inputs cannot authorize it.
 
 ## Review the Oath
 
@@ -35,7 +128,7 @@ inputs to review:
 ```json
 {
   "version": 1,
-  "mode": "frozen",
+  "mode": "oath",
   "model": "oath-bir-v4",
   "target": "demo.double",
   "inputs": ["i64"],
@@ -56,24 +149,24 @@ interface accepts one or more `u8`, `u16`, `u32`, `u64` or nonnegative
 types. The admission witness supplies one representable natural per input.
 
 ```sh
-blood-oath claim examples/oaths/double.oath --json
+blood-oath oath examples/oaths/double.oath --json
 ```
 
 This checks the definitions and prints a **candidate Oath hash**.
 Approve it only after reviewing the definitions, domain, interface and
 interpretation. Keep the approved Oath hash in a policy the producer cannot
-edit. Automatically using the output of `claim` on each submission would
+edit. Automatically using the output of `oath` on each submission would
 also approve changes such as `x ≤ 999999`.
 
 ## Prove and Replay
 
-Use `--frozen` for the Oath manifest and `--expect-claim` for the reviewed
+Use `--oath` for the Oath manifest and `--expect-oath` for the reviewed
 Oath hash. The following commands use Bash.
 
 ```bash
 src=examples/oaths/double.blood
 approved=ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3
-policy=(--frozen examples/oaths/double.oath --expect-claim "$approved")
+policy=(--oath examples/oaths/double.oath --expect-oath "$approved")
 blood-oath prove "$src" demo.double "${policy[@]}" --dump-obligations
 blood-oath prove "$src" demo.double "${policy[@]}" \
   --proof examples/oaths/double.proof --budget 0 \
@@ -162,7 +255,7 @@ w=lean/Checks/words
 mkdir -p build/flag
 cp math/words.proof "$w/flag.proof" "$w/flag_rule.proof" build/flag/
 pin=cc44a48152cce702d7da3ddc7319bb6f4afea9ae60ab93fce8f6ae363eac6719
-opts=(--frozen "$w/flag.oath" --expect-claim "$pin")
+opts=(--oath "$w/flag.oath" --expect-oath "$pin")
 blood-oath prove "$w/flag.blood" demo.flag "${opts[@]}" --dump-obligations
 blood-oath prove "$w/flag.blood" demo.flag "${opts[@]}" \
   --proof build/flag/flag.proof --budget 0 --out build/flag.ogp
@@ -194,7 +287,7 @@ selects `demo.repeated` and admission witness 3. It uses exactly the same
 f=examples/oaths
 approved=ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3
 loop=("$f/repeated.blood" demo.repeated)
-loop_policy=(--frozen "$f/repeated.oath" --expect-claim "$approved")
+loop_policy=(--oath "$f/repeated.oath" --expect-oath "$approved")
 blood-oath prove "${loop[@]}" "${loop_policy[@]}" --dump-obligations
 blood-oath prove "${loop[@]}" "${loop_policy[@]}" --proof "$f/repeated.proof" \
   --budget 0 --out build/repeated.ogp --emit-bir
@@ -246,14 +339,14 @@ f=examples/oaths
 approved=ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3
 for name in bisect split; do
   target=("$f/$name.blood" "demo.$name")
-  recursive_policy=(--frozen "$f/$name.oath" --expect-claim "$approved")
+  recursive_policy=(--oath "$f/$name.oath" --expect-oath "$approved")
   blood-oath prove "${target[@]}" "${recursive_policy[@]}" --dump-obligations
   blood-oath prove "${target[@]}" "${recursive_policy[@]}" --proof "$f/$name.proof" \
     --budget 0 --out "build/$name.ogp" --emit-bir
   blood-oath replay "${target[@]}" "build/$name.ogp" "${recursive_policy[@]}"
 done
 compare=(equiv "$f/bisect.blood" demo.bisect "$f/split.blood" demo.split
-         --frozen "$f/bisect.oath" --right-frozen "$f/split.oath" --expect-claim "$approved")
+         --oath "$f/bisect.oath" --right-oath "$f/split.oath" --expect-oath "$approved")
 blood-oath "${compare[@]}" --left-proof build/bisect.ogp --right-proof build/split.ogp \
   --budget 0 --out build/bisect-split.ogp
 blood-oath "${compare[@]}" --replay build/bisect-split.ogp
@@ -279,13 +372,13 @@ whole domain.
 `equiv` proves agreement on the entire approved domain. Here the left
 side counts up in a loop; the right side adds `x+x` in one block.
 The two functions may live in independent projects, even with identical
-qualified names. Omit `--right-frozen` to use the same Oath manifest for both.
+qualified names. Omit `--right-oath` to use the same Oath manifest for both.
 
 ```bash
 f=examples/oaths
 approved=ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3
 compare=(equiv "$f/repeated.blood" demo.repeated "$f/double.blood" demo.double
-         --frozen "$f/repeated.oath" --right-frozen "$f/double.oath" --expect-claim "$approved")
+         --oath "$f/repeated.oath" --right-oath "$f/double.oath" --expect-oath "$approved")
 blood-oath "${compare[@]}" --left-proof "$f/repeated.proof" --right-proof "$f/double.proof" \
   --budget 0 --out build/equiv.ogp --cache build/cache --dump
 blood-oath "${compare[@]}" --replay build/equiv.ogp
@@ -304,7 +397,7 @@ cmp build/equiv.ogs build/composed.ogs
 cmp build/equiv.ogp build/composed.ogp
 ```
 
-Both Oath manifests must match `--expect-claim` and select the same
+Both Oath manifests must match `--expect-oath` and select the same
 ordered specification modules, dependencies and declaration tables.
 Two different specification layouts can describe the same Oath; this
 command requires a common prefix. It accepts different private proof
@@ -410,13 +503,14 @@ of the 100,000-step limit all give `UNKNOWN` (exit 2).
 
 ## What identifies the result
 
-The [consumer](../oath/oath_hash.blood) separates these identities in `--json`:
+For an Oath manifest the [consumer](../oath/oath_hash.blood) separates
+these identities in `--json`:
 
 | Field | What it covers |
 |---|---|
-| `claim` | Oath hash: mode, model, ordered input and result types, numeric interpretation, required observations and transparent dependency closures of `D` and `S`. |
+| `oath_hash` | Oath hash: mode, model, ordered input and result types, numeric interpretation, required observations and transparent dependency closures of `D` and `S`. |
 | `implementation` | Selected target, reachable definitions and their text, platform, compiler image, store, BIR version and envelope digest, linking configuration and evaluator limit. |
-| `subject` | The binding of `claim` and `implementation`, computed before elaborating a proof. |
+| `subject` | The binding of `oath_hash` and `implementation`, computed before elaborating a proof. |
 | `evidence_id` | Both identities, kind of evidence, concrete input, digests of the full `.ogs` and `.ogp`, and the `.ocv` digest for a refutation. |
 
 Each reachable definition is identified by its checked type and body,
@@ -443,9 +537,13 @@ same. Supply a fresh attachment to replace the stale cache entry.
 A different proof of the same obligations can change `evidence_id`.
 Different private lemmas can also change the `.ogs` digest.
 
-For example, upgrading from Blood Oath 0.4.2 to 0.5.0 preserves the approved
-doubling and prime-counting Oath hashes. The word operations use the existing
-arithmetic definitions, so the pinned library prefix and `oath-bir-v4`
-stay the same. Regenerate linked certificates and counterexamples with
-the new compiler image. An unchanged BIR digest alone cannot authorize
-an old certificate.
+### Compatibility
+
+Blood Oath 0.6.0 keeps the existing mathematical Oath hashes and
+`oath-bir-v4`. `oath`, `--oath`, `--right-oath` and `--expect-oath`
+are the current spellings. `claim`, `--frozen`, `--right-frozen` and
+`--expect-claim` remain available for existing scripts. The JSON
+`claim` field duplicates `oath_hash`. Version 1 accepts `"mode":"oath"`
+and the earlier `"mode":"frozen"` used in the distributed examples.
+Regenerate linked certificates and counterexamples with the new compiler
+image. An unchanged BIR digest alone cannot authorize an old certificate.

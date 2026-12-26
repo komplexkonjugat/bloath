@@ -1,0 +1,9 @@
+import loops
+import areas
+
+attach entry := fn(n,h) =>
+    let hi = both_right(le(0,n),le(n,1000000),h);
+    let a = smaller(n,hi);
+    let b = side(n,hi);
+    rw(fits(n,a),hi,fits(n+1,edge(n,hi)),fits(n+2,b),area_fits(n+2,b),area_fits(n,a),
+       contains(n),difference(n),border_fits(n,hi),pair(0,pair(0,pair(refl,pair(refl,refl)))))

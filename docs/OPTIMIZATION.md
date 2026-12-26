@@ -1,0 +1,497 @@
+# Inline `@oath` and proof-directed optimization in Blood Oath 0.6.0
+
+Start with trial division, replace it with a bit-packed sieve, then
+remove a bounds check from the inner loop. The promise stays the same:
+for every `n` from 0 through 10,000,000, both functions must finish
+normally and return the same count.
+
+| Who | Work |
+|---|---|
+| Human reviewer | Write and review the simple Blood reference. Pin its [Oath hash](OATHS.md#direct-blood-reference-oaths) and keep the approved value in CI or release policy. |
+| Coding agent or human | Write the optimized Blood package and its `.proof` files. Run the verifier while developing the proofs. |
+| `blood-oath` | Reconstruct the obligations, check the proof terms in the Blood Proof Kernel, list eligible checks, validate one edit and build the requested library. |
+
+The [built-in prover](SUPPORT.md#discover-functions-with-oath) handles
+specific patterns directly from `@oath`, including the straight-line
+[`midpoint_u32`](../examples/midpoint.blood) contract and the
+[first-true scan](../examples/first.blood) over eight Booleans.
+Loops with input-dependent bounds and rewrites like this sieve use
+proofs written by a person or coding agent in
+[Blood Oath's proof language](PROOFS.md). All proof sources are untrusted.
+
+Put `blood-oath` on `PATH` using the [build or archive](../README.md#get-started).
+Run the commands below from [`release-examples/`](../release-examples/).
+The distribution includes the finished files. To follow along by writing
+them, start in an empty directory and create `prime/` for the package
+in step 3. Use a fresh copy for each failure case.
+
+## 1. Write the slow reference
+
+Create [`prime_reference.blood`](../release-examples/prime_reference.blood):
+
+```blood
+namespace direct
+
+@oath
+pub fn prime_reference(n: u32) -> i64 requires n <= 10_000_000 {
+    let count = 0i64
+    let t = 2i64
+    while t <= n.to_i64() {
+        let d = 2i64
+        while d * d <= t && t % d != 0 { d += 1 }
+        if d * d > t { count += 1 }
+        t += 1
+    }
+    count
+}
+```
+
+For each `t` starting at 2, try divisors through its square root. If
+`d * d > t`, the search exhausted the possible small divisors and `t`
+is prime. The order of the tests includes perfect squares.
+
+`@oath` marks the verification target. Blood Oath discovers the marker
+and supplies the function to Blood's front end. `requires` is Blood's
+native entry contract. The unsigned argument supplies the lower bound,
+and `n <= 10_000_000` supplies the upper bound. Blood checks the
+precondition at runtime. Blood Oath reads the written bounds and checks
+that the compiled entry enforces them.
+
+## 2. Review and pin the Oath
+
+After reviewing the program and the interval, run:
+
+```sh
+HASH=$(blood-oath pin prime_reference.blood)
+```
+
+`pin` compiles the reference to Blood's intermediate representation
+(BIR), runs it on an **admission witness** (here `0 → 0`) and prints
+the SHA-256 Oath hash. This [identity](../oath/reference_domain.blood)
+covers the model, argument and result types, inclusive interval and exact
+linked reference BIR. For the file above:
+
+```text
+766f2be96a43eb0313fe8c141f6ccb9c8bf1b535c2ceed0ea60cb00f960f0a17
+```
+
+Store that reviewed value outside the implementation. In CI, load `HASH`
+from the protected setting on each run. Recomputing the approved value
+from each submission would let the submission change the promise.
+`prove` below establishes termination and agreement on the entire domain.
+
+## 3. Write the optimized Blood package
+
+In [`prime/package.blood`](../release-examples/prime/package.blood),
+declare the package and the symbol callers will use:
+
+```blood
+Package {
+    name: "example"
+    toolchain: "0.0.23"
+    ffi: Ffi { symbols: ["prime_count"] }
+}
+```
+
+Write [`prime/packed.blood`](../release-examples/prime/packed.blood):
+
+```blood
+namespace example
+
+@oath
+@export("prime_count")
+pub fn prime_count(n: u32) -> i64 requires n <= 10_000_000 {
+    if n < 2 { return 0 }
+    let a = [0u8; 625000]
+    let count = 1i64
+    let p = 3i64
+    while p <= n.to_i64() {
+        if (a[p.to_u64() / 16] & (1u8 << ((p.to_u64() / 2) % 8).to_u8())) == 0 {
+            count += 1
+            let m = p * p
+            while m <= n.to_i64() {
+                a[m.to_u64() / 16] = a[m.to_u64() / 16] | (1u8 << ((m.to_u64() / 2) % 8).to_u8())
+                m += 2 * p
+            }
+        }
+        p += 2
+    }
+    count
+}
+```
+
+Count 2 separately, then store one bit per odd number. Each byte covers
+sixteen consecutive integers. For odd `t`, byte `t / 16` and bit
+`(t / 2) % 8` [identify exactly one number](PRIMES.md#what-each-bit-means).
+The last possible odd input, 9,999,999, uses byte 624,999 and bit 7.
+When the outer loop finds an unmarked `p`, the inner loop crosses out
+`p * p`, `p * p + 2 * p` and the remaining odd multiples through `n`.
+
+The `@export` name matches the package's FFI declaration. Keeping the
+same `requires` on the exported entry also fixes what happens when a
+caller passes a larger `u32`.
+
+## 4. Generate the proof obligations
+
+```sh
+blood-oath prove prime --oath prime_reference.blood --expect-oath "$HASH" \
+  --dump-obligations
+```
+
+Blood Oath links both functions, translates their control flow into
+dependent type theory and prints an `import loops` template of the form
+`theorem entry(...) -> ... { ? }`. The `?` marks the term to supply.
+The [generated goal](../oath/reference_graph.blood) requires **both**
+computations to terminate normally and return equal `i64` values on
+every permitted input. Each computation can take its own number of loop
+iterations. The goal includes the entry checks, intermediate arithmetic,
+array initialization, reads, writes and shift counts.
+
+`prime` and `prime_reference.blood` each have one marked function.
+Direct comparisons and optimization requests require one unambiguous
+candidate. To select explicitly, put `example.prime_count` after `prime`
+and use `--reference-fn direct.prime_reference` for the reference.
+Plain `blood-oath prove PATH` checks every marked function as a batch.
+
+## 5. Write the sibling proofs
+
+Use the printed goal to write
+[`prime/prime_count.proof`](../release-examples/prime/prime_count.proof).
+The [short attachment](PROOFS.md#short-attachments) takes its type
+directly from that goal:
+
+```text
+import loops
+import bounded
+
+attach entry := fn(n,h) =>
+    let hi = both_right(le(0,n),le(n,10000000),h);
+    let fit: Holds(le(n,capacity(32))) =
+        le_trans(n,10000000,capacity(32),hi,bound_fits(32,10000000,num_bound(10000000,32)));
+    rw(fit,hi,same_refl(625000),bounded_agreement(n,hi))
+```
+
+`h` carries the two interval bounds. `hi` extracts the upper bound;
+`fit` proves that the input fits `u32`. The last line handles the entry
+tests and the initializer length, then uses `bounded_agreement` for the
+two loop bodies.
+
+`loops` comes from the [bundled proof library](../math/loops.proof)
+and imports the [machine definitions](../math/machine.proof). The
+remaining imports are regular sibling files. The person or agent writing
+the proof can reuse the checked library sources and provide the
+algorithm-specific arguments. To reproduce the example, use the following
+files from [`prime/`](../release-examples/prime/) beside the attachment:
+
+| Files in `prime/` | What they establish |
+|---|---|
+| [`primes.proof`](../release-examples/prime/primes.proof), [`words.proof`](../release-examples/prime/words.proof) | Reusable definitions and lemmas about factors and individual bits. The build compares these copies with `math/`. |
+| [`bounds.proof`](../release-examples/prime/bounds.proof), [`counting.proof`](../release-examples/prime/counting.proof) | Loop bounds and the count through the previous candidate. |
+| [`divisors.proof`](../release-examples/prime/divisors.proof), [`candidates.proof`](../release-examples/prime/candidates.proof) | Trial division terminates and counts precisely the primes. |
+| [`odds.proof`](../release-examples/prime/odds.proof), [`odd_count.proof`](../release-examples/prime/odd_count.proof), [`coordinates.proof`](../release-examples/prime/coordinates.proof) | Odd indices, increments and the byte and bit bounds. |
+| [`marks.proof`](../release-examples/prime/marks.proof), [`crossing.proof`](../release-examples/prime/crossing.proof), [`packed_bits.proof`](../release-examples/prime/packed_bits.proof), [`packed_rows.proof`](../release-examples/prime/packed_rows.proof) | Which composites have been marked and why a write preserves every other bit. |
+| [`strike.proof`](../release-examples/prime/strike.proof), [`odd_loop.proof`](../release-examples/prime/odd_loop.proof) | Safe reads and writes at every visit, progress and the final count. |
+| [`agreement.proof`](../release-examples/prime/agreement.proof), [`bounded.proof`](../release-examples/prime/bounded.proof) | Connect the bit operations to the compiled loops and show both return the same count. |
+
+The attachment and its siblings total 18 `.proof` files and 1,317
+lines, counting reused sources, comments and blank lines. The smaller
+[tile border example](OATHS.md#direct-blood-reference-oaths) has five
+proof files and 69 lines by the same count. See [proof costs](BENCHMARKS.md#prime-counting).
+
+Run this command as you develop the proof:
+
+```sh
+blood-oath prove prime --oath prime_reference.blood --expect-oath "$HASH"
+```
+
+Discovery tries `prime/example.prime_count.proof`, `prime/prime_count.proof`
+and `prime/packed.proof` in that order. `--proof FILE.proof` selects a
+specific attachment and bypasses cache reads. The elaborator turns the
+source into proof terms. The [Proof Kernel](../kernel/core/) checks the
+entire graph from the fixed signature, including imported lemmas.
+
+## 6. Check the proof and inspect the sites
+
+```sh
+blood-oath prove prime --oath prime_reference.blood --expect-oath "$HASH" \
+  --explain-opt
+```
+
+Blood Oath rebuilds the reference and compares its Oath hash with `$HASH`.
+It checks the proof against both linked programs and uses `blood.eval`
+to confirm normal, equal returns on the admission witness, `n = 0`.
+Here are the relevant lines:
+
+```text
+PROVED  example.prime_count
+  proof       both return normally and agree on 0..10000000; admission at [0]
+  O1          available checks (select one with --opt-site)
+  scope       u32 0..10000000 inclusive; same normal result, equal to direct.prime_reference
+  outside     same entry requires violation
+  0.8.13  LoadPlace.Checked -> LoadPlace.Proved: index < length (a[p.to_u64() / 16])
+  0.11.2  IntAddChecked -> IntAddNoWrap: sum fits (count += 1)
+  0.15.17  LoadPlace.Checked -> LoadPlace.Proved: index < length (a[m.to_u64() / 16])
+  inferred    14 by Blood (see --json for all sites)
+```
+
+The coordinates are zero-based `definition.block.instruction`.
+`0.8.13` reads the outer candidate, `0.11.2` increments the count and
+`0.15.17` reads the byte in the inner loop before setting a bit. The
+load stays reachable. Its out-of-bounds failure is ruled out on every
+visit, including later iterations. The store has its own proof.
+
+`--explain-opt` lists proposals. `--opt-site` selects **one** and
+includes the inventory. Coordinates belong to the current linked
+program; inspect them again after editing the source.
+
+## 7. Emit the library
+
+Install Clang and LLD for Linux x86-64, plus `wasm-ld` for WebAssembly.
+The [measurements](BENCHMARKS.md#proof-directed-optimization) use LLVM 21.
+Choose a new directory for each build. These commands remove the
+inner-loop bounds check and link at `-O3`:
+
+```sh
+blood-oath prove prime --oath prime_reference.blood --expect-oath "$HASH" \
+  --opt-site 0.15.17 --opt-out dist-native
+
+blood-oath prove prime --oath prime_reference.blood --expect-oath "$HASH" \
+  --opt-site 0.15.17 --target wasm32-unknown-unknown --opt-out dist-wasm
+```
+
+The selected `@export` supplies `prime_count`. The package defaults
+to `prime` and the target to `x86_64-unknown-linux-gnu`. You can give
+`--release PATH`, `--symbol EXPORT` and `--target TRIPLE` explicitly.
+For an unexported entry, `--opt-out` writes just the first pair unless
+you supply a separate export package with `--release`.
+
+| Files | Contents |
+|---|---|
+| `original.bir`, `candidate.bir` | Verification inputs before and after the single edit (O1). |
+| `release.bir`, `optimized.bir` | Matching target-specific library links for the build (O2). |
+| `baseline.ll`, `optimized.ll` | LLVM IR for the shard containing the selected function, before Clang optimization. |
+| `baseline.so`, `optimized.so` or `baseline.wasm`, `optimized.wasm` | Linked libraries with the original and edited code. |
+
+**O1 checks one edit.** Starting with a proved program, the
+[validator](../oath/opt_wire.blood) reconstructs the literal edit and
+compares the complete decoded program too. For this load, the ownership
+record and the bounds field encode the same access. Both must change
+together. `--candidate FILE.bir` asks the validator to check supplied
+bytes against the same reconstruction. Omitting `--opt-out` stops after
+the check.
+
+**O2 checks the export and builds it.** The
+[release path](../oath/opt_release.blood) first asks Blood's stock
+`verify_direct_unit` to verify the **unedited** unit, including its
+structure, ownership and existing proof annotations. It checks the
+unit against the linked program, reconstructs the reference, coverage
+and proof, reruns `oath.core` and admission, and validates the edit
+again at the target's offsets. Blood's stock verifier checks annotations
+using its own inference rules. It must accept the original and refuse
+the candidate at precisely the new annotation. Blood Oath checks the
+kind, block, instruction and origin of that refusal.
+
+The [emitter](../oath/opt_emit.blood) uses Blood's `emit_fn_unit_in_shard`
+to render both definitions. It requires a unique exact match in the
+stock IR export and the source-located release shards. It replaces that
+definition, compiles fresh objects and links both libraries. The
+compiler patch stays [unchanged](../integration/blood-0.0.23.patch).
+
+**Measure before choosing a site.** Both targets lost the inner check,
+but the native sieve ran slower in both [local runs](BENCHMARKS.md#runtime-of-the-exported-functions).
+Choosing the outer read at `0.8.13` instead reduced median runtime on
+both targets. Each choice uses the same proof and a separate build.
+
+### Require an optimized build in CI
+
+The exit code describes the proof. Save the report from **this build**
+on stdout with `--json`. Run the following as a separate CI step with
+`jq`, GNU `sha256sum`, a new output path and a protected `HASH`:
+
+```sh
+set -eu
+blood-oath prove prime --oath prime_reference.blood --expect-oath "$HASH" \
+  --opt-site 0.15.17 --opt-out dist-ci --json > build.json
+
+jq -e --arg pin "$HASH" '
+  .verdict == "PROVED" and .oath_hash == $pin and
+  .optimization.version == 1 and .optimization.o1 == "validated" and
+  .optimization.stage == "complete" and .optimization.applied == true and
+  .optimization.output == "dist-ci" and
+  .optimization.release.target == "x86_64-unknown-linux-gnu" and
+  .optimization.release.symbol == "prime_count" and
+  .optimization.release.optimized.file == "optimized.so"
+' build.json
+digest=$(jq -er '.optimization.release.optimized.sha256' build.json)
+printf '%s  dist-ci/optimized.so\n' "$digest" | sha256sum -c -
+```
+
+`optimization.version` identifies the [version 1 report](../oath/opt_report.blood).
+`checks` includes inferred, unsupported, selected and retained operations.
+`edit` records the site, type, registers, origin and changed spans.
+`transaction` binds the proof subject and evidence identity to the edit
+and both BIR digests. `release` adds the target, symbol, stock decisions,
+coverage recheck, correspondence, flags, source and plan identities,
+and hashes of the units, shards, object lists and binaries.
+`stage` and `reason` locate a refusal.
+
+`applied` becomes true when publication succeeds and the linked binaries
+differ. Identical binaries give `applied: false`. The report records
+`backend_check_survives: "unknown"`; `instruction_delta` and
+`runtime_delta_ns` remain `null`. Inspect the actual optimized IR,
+disassembly and WebAssembly text to confirm the branch disappeared.
+Measure runtime separately. The [comparison harness](BENCHMARKS.md#proof-directed-optimization)
+does both on matched stock and edited libraries.
+
+### Binary search
+
+The [search package](../release-examples/search/) exports `binary_search`.
+From `release-examples/`, using a fresh output directory:
+
+```sh
+blood-oath prove search --opt-site 0.3.6 --opt-out dist-search
+```
+
+The [sibling proof](../release-examples/search/binary_search.proof)
+covers the read of `xs[mid]` for every represented slice and key.
+Even for lengths above `u32.MAX`, the narrowed upper endpoint stays
+within `xs.len`. The edit preserves the returned value on unordered
+inputs too. The [insertion-position Oath](SLICES.md#separate-safety-from-sortedness)
+gives a stronger result on its smaller domain.
+
+### Which edits qualify?
+
+- In the scalar profile, O1 supports checked `i64` addition, subtraction,
+  multiplication and remainder, and indexed loads and stores on owned
+  byte arrays. In the read-only profile it supports indexed `u32` loads
+  and checked `u32` addition. The current edit set is limited to the
+  entry function. Each additional site needs a separate transaction.
+- O1 needs a checked graph establishing normal termination throughout
+  the selected domain. Examples include direct comparisons, the
+  [scalar and slice Oath layouts](../lean/README.md#checking-a-program-and-an-edit)
+  and all-input read-only proofs. The inventory records why it retains
+  other operations, including checked division and shifts.
+- O2 also requires a matching, self-contained package with one export.
+  For a direct scalar comparison the candidate has one linked function
+  and a `u8`, `u16`, `u32` or `u64` input. The reference covers every
+  word or the candidate enforces the same entry interval. The latter
+  case preserves the same `RequiresViolation` and origin on every
+  excluded word, before either execution reaches the edit. Read-only
+  exports use the all-input proof shown above.
+
+See the [independent Lean checks](../lean/README.md#checking-a-program-and-an-edit)
+for the graph, original and edited BIR and the corresponding library
+links. The [trust boundary](PROGRESS.md#still-trusted) includes source
+lowering, the Blood implementation, the evaluator and LLVM/WebAssembly
+code generation.
+
+## 8. When something goes wrong
+
+Start each experiment with the original files and the **same reviewed
+`HASH`**. Run the commands individually so you can inspect their exit codes.
+
+### Faulty bitmask
+
+In `prime/packed.blood`, drop `/ 2` from the **write** mask only:
+
+```blood
+a[m.to_u64() / 16] = a[m.to_u64() / 16] | (1u8 << (m.to_u64() % 8).to_u8())
+```
+
+Inputs 0 through 8 still give the right answer. At 9, the write marks
+bit 1 (the already counted 3). The read checks bit 4, finds it clear
+and counts 9 as prime. Running the previous agreement proof now gives
+`UNKNOWN` (exit 2). To check a concrete disagreement, supply the
+reference's proof of termination on the whole interval.
+
+The example includes [`prime_reference.proof`](../release-examples/prime_reference.proof)
+beside `prime_reference.blood`. Its imports use the bundled `loops` and
+five regular files **in the same directory as the reference**:
+[`bounds.proof`](../release-examples/bounds.proof),
+[`candidates.proof`](../release-examples/candidates.proof),
+[`counting.proof`](../release-examples/counting.proof),
+[`divisors.proof`](../release-examples/divisors.proof) and
+[`primes.proof`](../release-examples/primes.proof).
+
+```sh
+blood-oath prove prime --oath prime_reference.blood --expect-oath "$HASH" \
+  --counterexample 9 --out mask.ocv
+```
+
+`oath.core` checks the reference proof. `blood.eval` executes both
+programs at 9. The command writes `mask.ocv` and exits 1. Selected lines:
+
+```text
+REFUTED  example.prime_count
+  input       n = 9
+  expected    4 (checked)
+  observed    5
+  at          prime/packed.blood in example.prime_count
+```
+
+The counterexample carries the reference proof. Replay reproduces the
+same result against the edited source:
+
+```sh
+blood-oath replay prime example.prime_count mask.ocv \
+  --oath prime_reference.blood --expect-oath "$HASH"
+```
+
+### Faulty proof or assumptions
+
+Restore the correct sieve. Each of these changes gives `UNKNOWN` (exit 2)
+and stops the build:
+
+- **Invalid step.** Replacing `bounded_agreement(n,hi)` with `refl`
+  leaves two different loop bodies to justify.
+- **Narrower domain.** Replace `le(n,10000000)` with `le(n,10)` in
+  `both_right`. The checker reports `E_GOAL_MISMATCH`. `h` still covers
+  the original interval. Any extra premise in a helper must be proved
+  at its use.
+- **Hole.** `attach entry := ?` prints the missing goal. A complete
+  term is required for every theorem, including imported lemmas.
+- **Vacuous proof.** In the reference, `requires 10 <= n && n <= 5`
+  gives `empty reference domain`. Every Oath requires a concrete
+  admission witness. For agreement, both functions must run normally
+  and return the same value there.
+- **Damaged certificate.** Source Replay and cache hits reconstruct
+  the obligations and check the graph afresh, even with proof search
+  disabled by `--budget 0` on `prove`.
+
+### Edited reference
+
+Change the initial count in `prime_reference.blood` to `1i64`, or
+change its upper bound to `9_999_999`. With the approved `$HASH`,
+`prove` returns `UNKNOWN` and reports
+`reference differs from --expect-oath or pin missing`. A change to
+the model, interface, interval or linked BIR changes the pin. Comments
+and formatting that preserve the linked BIR preserve the Oath hash.
+Replay separately checks the source identities.
+
+### Dropped entry contract
+
+Restore the reference and proof. Remove `requires n <= 10_000_000`
+only from `prime_count`. The proof still covers the pinned interval.
+The export now admits larger inputs too. Inspect the new coordinates
+and select the inner read, now `0.14.17`:
+
+```sh
+blood-oath prove prime --oath prime_reference.blood --expect-oath "$HASH" \
+  --explain-opt
+blood-oath prove prime --oath prime_reference.blood --expect-oath "$HASH" \
+  --opt-site 0.14.17 --opt-out dist-bad
+```
+
+```text
+PROVED  example.prime_count
+  O1          validated
+  O2          refused x86_64-unknown-linux-gnu prime_count
+  coverage  the proof does not cover the unrestricted export; no validated guard and fallback
+```
+
+The proof verdict stays `PROVED` and the command exits **0**. The report
+has `optimization.stage == "coverage"` and `optimization.applied == false`.
+The original executable stays intact. A wrong site, a second instruction
+change or an existing output directory also stops publication. For a
+required build, use the [CI check](#require-an-optimized-build-in-ci)
+above to require both `stage == "complete"` and `applied == true`.

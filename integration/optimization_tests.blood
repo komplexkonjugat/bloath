@@ -1,0 +1,686 @@
+/// End-to-end controls on the installed checker. All paths handed to the
+/// optimizer are outside the build tree. No cached code or producer IR is
+/// an input to the release compiler.
+namespace integration
+
+priv const NATIVE_TARGET: str = "x86_64-unknown-linux-gnu"
+priv const WEB_TARGET: str = "wasm32-unknown-unknown"
+
+priv fn search_package(dir: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    bootstrap.copy_slice_sources(dir)?
+    std.sys.Fs.make_dir_all("$dir/release")?
+    for file in ["package.blood","export.blood"] {
+        let text = std.sys.Fs.read_text("release-examples/search/$file")?
+        std.sys.Fs.write_atomic("$dir/release/$file",text.replace("@oath\n","     \n"))?
+    }
+    for name in ["total","lower"] {
+        for ext in ["ogs","ogp"] {
+            std.sys.Fs.write("$dir/$name.$ext",std.sys.Fs.read("build/bin/proofs/$name.$ext")?)?
+        }
+    }
+}
+
+priv fn search_replay(site: str, limited: bool = false) -> Vec<str> {
+    let args: Vec<str> = ["replay","examples","example.binary_search",if limited { "lower.ogp" } else { "total.ogp" },
+                          "--explain-opt","--opt-site",site.clone()]
+    if limited { args.append_move(["--oath","examples/slices/lower.oath","--expect-oath",bootstrap.LOWER]) }
+    args
+}
+
+priv fn executable(target: str, out: str, symbol: str = "binary_search") -> Vec<str> {
+    ["--release","release","--target",target.clone(),"--symbol",symbol.clone(),"--opt-out",out.clone()]
+}
+
+priv fn decision(r: std.json.Value, proof: str, state: str, applied: bool = false) -> std.json.Value fails { std.NotFound } {
+    let o = r.get("optimization")?
+    assert r.get("verdict")?.as_str() == .Some(proof.clone()) && o.get("original_verdict")? == r.get("verdict")?
+    assert o.get("version")?.as_u64() == .Some(1u64) && o.get("o1")?.as_str() == .Some(state.clone())
+    assert o.get("applied")?.as_bool() == .Some(applied)
+    if state == "validated" {
+        assert o.get("transaction")?.len() == 64 && o.get("original_sha256")? != o.get("candidate_sha256")?
+        assert o.get("edit")?.get("site")?.get("definition")?.as_u64() == .Some(0u64)
+        assert o.get("edit")?.get("operation")?.get("obligation")?.len() != 0
+    } else { assert o.get("transaction")?.len() == 0 && o.get("edit")?.is_null() }
+    let checks = o.get("checks")?
+    let selected = 0u64
+    for i in 0..checks.len() {
+        let c = checks.at(i)?
+        assert c.get("profile_count")?.is_null() && c.get("backend_check_survives")?.as_str() == .Some("unknown")
+        let picked = c.get("selected")?.as_bool() == .Some(true)
+        if picked && state == "validated" {
+            selected += 1
+            assert c.get("proposed")?.as_bool() == .Some(true)
+            assert c.get("site")? == o.get("edit")?.get("site")?
+            assert c.get("operation")? == o.get("edit")?.get("operation")?
+        }
+        if !picked { assert c.get("reason")?.len() != 0 }
+        if (c.get("operation")?.get("before")?.as_str() ?? "").ends_with("Checked") {
+            assert c.get("retained")?.as_bool() == .Some(!picked || !applied)
+        }
+    }
+    if state == "validated" { assert selected == 1 }
+    o
+}
+
+@timeout(secs: 180)
+test "O1 validates each supplied candidate again on cold and zero-budget warm proofs" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-opt-cache")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    search_package(dir)?
+    let args: Vec<str> = ["prove","examples","example.binary_search","--cache","cache","--explain-opt"]
+    let create = args.clone()
+    create.append_move(["--proof","examples/slices/total.proof","--out","new.ogp"])
+    let inv = report(exe,dir,move create,0)?
+    let scan = decision(inv,"PROVED","unassessed")?
+    assert inv.get("cached")?.as_bool() == .Some(false) && scan.get("stage")?.as_str() == .Some("inventory")
+    assert scan.get("checks")?.at(0)?.get("at")?.get("expression")?.as_str() == .Some("xs[mid.to_u64()]")
+    let key = inv.get("subject")?.as_str() ?? ""
+    let base = "$dir/cache/$key"
+    let cold = search_replay("0.3.6")
+    cold.append_move(["--opt-out","proposal"])
+    let o = decision(report(exe,dir,move cold,0)?,"PROVED","validated")?
+    assert o.get("release")?.is_null() && o.get("scope")?.get("coverage")?.as_str() == .Some("all represented inputs")
+    let src = std.sys.Fs.read("$dir/proposal/original.bir")?
+    let b = std.sys.Fs.read("$dir/proposal/candidate.bir")?
+    assert src == std.sys.Fs.read("build/bin/proofs/total.bir")?
+    let expected = src.clone()
+    expected[811] = 1
+    expected[821] = 1
+    assert std.bytes.eq(expected.view_of(),b.view_of())
+    args.append_move(["--budget","0","--opt-site","0.3.6","--candidate","input.bir"])
+    std.sys.Fs.write("$dir/input.bir",b)?
+    let warm = report(exe,dir,args.clone(),0)?
+    let again = decision(warm,"PROVED","validated")?
+    assert warm.get("cached")?.as_bool() == .Some(true) && again.get("transaction")? == o.get("transaction")?
+    for k in ["subject","graph","evidence_id","structured","proof"] { assert inv.get(k)? == warm.get(k)? }
+    let alias = args.clone()
+    alias.append_move(["--emit-bir","--out","./input.ogp"])
+    let _ = decision(report(exe,dir,move alias,2)?,"UNKNOWN","unassessed")?
+    assert std.sys.Fs.read("$dir/input.bir")? == b && !std.sys.Fs.exists("$dir/input.ogp")?
+    let bad = args.clone()
+    bad.append_move(["--opt-out","unpublished"])
+    for i in 0..7 {
+        let other = expected.clone()
+        if i == 0 { other[811] = 0 }
+        if i == 1 { other[821] = 0 }
+        if i == 2 { other[946] = 27 }
+        if i == 3 { other[6] = 121; other[38] = 121 }
+        if i == 4 { other.push(0) }
+        if i == 5 { let _ = other.pop()? }
+        if i == 6 { other[30] = 1 }
+        std.sys.Fs.write_atomic("$dir/input.bir",other.view_of())?
+        let r = report(exe,dir,bad.clone(),0)?
+        assert r.get("cached")?.as_bool() == .Some(true) && r.get("graph")? == warm.get("graph")?
+        assert decision(r,"PROVED","refused")?.get("reason")?.len() != 0
+        assert !std.sys.Fs.exists("$dir/unpublished")?
+    }
+    std.sys.Fs.write("$dir/input.bir",b)?
+    let at = search_replay("0.6.2")
+    at.append_move(["--candidate","input.bir"])
+    let _ = decision(report(exe,dir,move at,0)?,"PROVED","refused")?
+    let _ = decision(report(exe,dir,search_replay("0.999.99"),0)?,"PROVED","refused")?
+    // Re-encode well-framed failures with valid checksums. Replacing the
+    // scalar leaf, a loop argument or the final application must all fail.
+    let graph = oath.proof.decode_graph(std.sys.Fs.read("$base.ogs")?.view_of(),std.sys.Fs.read("$base.ogp")?.view_of())?
+    for part in [4u64,6u64,7u64] {
+        let wrong = graph.clone()
+        wrong[part].proofs[0] = oath.core.Terms { nodes: [.Const(.Zero)] }
+        let frames = oath.proof.encode_graph(wrong)?
+        std.sys.Fs.write_atomic("$base.ogp",frames.evidence.view_of())?
+        let r = report(exe,dir,bad.clone(),2)?
+        let _ = decision(r,"UNKNOWN","unassessed")?
+        assert !std.sys.Fs.exists("$dir/unpublished")?
+    }
+    std.sys.Fs.write("$base.ogp",std.sys.Fs.read("$dir/new.ogp")?)?
+    let source = "$dir/examples/binary_search.blood"
+    let text = std.sys.Fs.read_text(source)?
+    std.sys.Fs.write_atomic(source,text.replace("< key","<= key"))?
+    let _ = decision(report(exe,dir,search_replay("0.3.6"),2)?,"UNKNOWN","unassessed")?
+    let miss = report(exe,dir,move bad,2)?
+    assert miss.get("subject")? != inv.get("subject")? && !std.sys.Fs.exists("$dir/unpublished")?
+    assert std.sys.Fs.read("$dir/proposal/candidate.bir")? == b
+}
+
+@timeout(secs: 180)
+test "O1 keeps the two packed sites distinct and a refutation cannot authorize an edit" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-opt-primes")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    bootstrap.copy_prime_sources(dir)?
+    let proofs = std.sys.Fs.resolve("build/bin/proofs")?
+    let direct: Vec<str> = ["--reference","reference.blood","--expect-oath",bootstrap.TRIAL_OATH,"--witness","6"]
+    let pin: Vec<str> = ["--oath","packed.oath","--expect-oath",bootstrap.PRIME_FULL]
+    let keys = Set.new<str>()
+    for name in ["packed","direct-packed"] {
+        for site in ["0.7.13","0.14.17"] {
+            let args: Vec<str> = ["replay","packed.blood","demo.packed","$proofs/$name.ogp","--explain-opt",
+                                  "--opt-site",site.clone(),"--opt-out","$name-$site"]
+            args.append_move(if name == "packed" { pin.clone() } else { direct.clone() })
+            let o = decision(report(exe,dir,move args,0)?,"PROVED","validated")?
+            assert keys.insert(o.get("transaction")?.as_str() ?? "")
+            let b = std.sys.Fs.read("$dir/$name-$site/candidate.bir")?
+            let expected = std.sys.Fs.read("$proofs/packed.bir")?
+            let pos = if site == "0.7.13" { 1468u64 } else { 1954u64 }
+            expected[pos] = 1
+            expected[pos+10] = 1
+            assert std.bytes.eq(b.view_of(),expected.view_of())
+        }
+    }
+    let both = std.sys.Fs.read("$dir/packed-0.7.13/candidate.bir")?
+    both[1954] = 1
+    both[1964] = 1
+    std.sys.Fs.write_atomic("$dir/both.bir",both.view_of())?
+    for site in ["0.14.17","0.7.13","0.14.19","0.14.16"] {
+        let args: Vec<str> = ["replay","packed.blood","demo.packed","$proofs/packed.ogp","--explain-opt","--opt-site",site.clone()]
+        if site == "0.14.17" || site == "0.7.13" { args.append_move(["--candidate","both.bir"]) }
+        args.append_move(pin.clone())
+        let _ = decision(report(exe,dir,move args,0)?,"PROVED","refused")?
+    }
+    let mask: Vec<str> = ["replay","mask.blood","demo.mask","$proofs/direct-mask.ocv","--explain-opt",
+                          "--opt-site","0.7.13","--opt-out","not-allowed"]
+    mask.append_move(direct.clone())
+    let r = report(exe,dir,move mask,1)?
+    let _ = decision(r,"REFUTED","unassessed")?
+    assert r.get("counterexample")?.get("observed")?.as_u64() == .Some(5u64) && !std.sys.Fs.exists("$dir/not-allowed")?
+}
+
+@timeout(secs: 180)
+test "O2 refuses uncovered exports, changed guards, helpers, bodies, ABI and target" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-opt-scope")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    search_package(dir)?
+    let file = "$dir/release/export.blood"
+    let input = std.sys.Fs.read_text(file)?
+    let pkg = "$dir/release/package.blood"
+    let settings = std.sys.Fs.read_text(pkg)?
+    for (name,stage) in [("limited","coverage"),("symbol","correspondence"),("arch","release"),
+                         ("guard","correspondence"),("body","correspondence"),("helper","correspondence"),
+                         ("abi","correspondence"),("two","release")] {
+        let next = match name {
+            "body" => input.replace("< key","<= key")
+            "guard" => input.replace("let lo =","if key == 2 { return 1 }\n    let lo =")
+            "helper" => input.replace("lo + (hi - lo) / 2","lo + (hi - lo) / 3")
+            "abi" => input.replace("key: u32","key: u64").replace("] < key","].to_u64() < key")
+            "two" => {
+                std.sys.Fs.write_atomic(pkg,settings.replace("[\"binary_search\"]","[\"binary_search\",\"other\"]"))?
+                "$input\n@export(\"other\")\npub fn other() -> u32 { 0 }\n"
+            }
+            _ => input
+        }
+        std.sys.Fs.write_atomic(file,next)?
+        let target = if name == "arch" { "wrong-target" } else { WEB_TARGET }
+        let args = search_replay("0.3.6",name == "limited")
+        args.append_move(executable(target,"unpublished",if name == "symbol" { "other" } else { "binary_search" }))
+        let o = decision(report(exe,dir,move args,0)?,"PROVED","validated")?
+        assert o.get("stage")?.as_str() == .Some(stage.clone()) && o.get("reason")?.len() > 0
+        let r = o.get("release")?
+        if stage != "release" { assert r.get("stock_original")?.as_str() == .Some("accepted") }
+        if name == "limited" {
+            assert (o.get("reason")?.as_str() ?? "").contains("unrestricted export")
+            assert o.get("scope")?.get("spec_module")?.as_u64() == .Some(3u64)
+        }
+        assert r.get("stock_candidate")?.as_str() == .Some("unassessed")
+        assert r.get("rechecked")?.as_bool() == .Some(false) && r.get("binary_changed")?.is_null()
+        assert r.get("baseline")?.is_null() && r.get("optimized")?.is_null() && r.get("binding")?.len() == 0
+        assert !std.sys.Fs.exists("$dir/unpublished")? && std.sys.Fs.read_text(file)? == next
+    }
+}
+
+priv fn emitted(dir: str, o: std.json.Value, target: str, ext: str, offset: u64, verification: u64 = 811) -> std.json.Value
+    needs { std.sys.Fs } fails { std.NotFound, std.sys.IoError, std.Malformed }
+{
+    assert o.get("stage")?.as_str() == .Some("complete")
+    let r = o.get("release")?
+    assert r.get("target")?.as_str() == .Some(target.clone()) && r.get("abi")?.as_str() == .Some("Library")
+    let search = verification == 811 || verification == 825
+    let bounded = verification == 1605 || verification == 2104
+    let outer = verification == 1713 || verification == 1605
+    assert search || bounded || outer || verification == 2212
+    assert r.get("symbol")?.as_str() == .Some(if search { "binary_search" } else { "prime_count" })
+    assert r.get("optimization")?.as_str() == .Some("3")
+    assert r.get("stock_original")?.as_str() == .Some("accepted")
+    assert r.get("stock_candidate")?.as_str() == .Some("refused selected proof annotation")
+    for key in ["rechecked","correspondence","binary_changed"] { assert r.get(key)?.as_bool() == .Some(true) }
+    for key in ["scan_hits","object_hits"] { assert r.get(key)?.as_u64() == .Some(0u64) }
+    for key in ["cc","binding","plan_sha256","sources_sha256","manifest_sha256","emitter_sha256",
+                "exported_shard_sha256","replacement_shard_sha256"] { assert r.get(key)?.len() == 64 }
+    assert r.get("backend_check_survives")?.as_str() == .Some("unknown") && r.get("runtime_delta_ns")?.is_null()
+    assert r.get("instruction_delta")?.is_null() && r.get("edit")?.get("operation")? == o.get("edit")?.get("operation")?
+    for i in 0..2 {
+        assert o.get("edit")?.get("spans")?.at(i)?.get("start")?.as_u64() == .Some(verification+10*i)
+        assert r.get("edit")?.get("spans")?.at(i)?.get("start")?.as_u64() == .Some(offset+10*i)
+    }
+    assert o.get("original_sha256")?.as_str() == .Some(manifest.file("$dir/original.bir")?)
+    assert o.get("candidate_sha256")?.as_str() == .Some(manifest.file("$dir/candidate.bir")?)
+    assert r.get("original_sha256")?.as_str() == .Some(manifest.file("$dir/release.bir")?)
+    assert r.get("candidate_sha256")?.as_str() == .Some(manifest.file("$dir/optimized.bir")?)
+    // Checks.Optimization reconstructs these two envelopes independently
+    // from the verification link and checks them in the standalone process.
+    let (before,after) = if bounded && target == WEB_TARGET {
+        ("3f958d044271daca67a383e0641e2cdd8667c4daf9799b6f4b60ff269ea92f97",
+         if outer { "b775549b90b8b73da8e1caf0671fa37cca7a3e590659351df0536df5f1395e36" }
+         else { "e7d6ad48601da63323ad0f8c63975410855fd07fd9527fa02ae0d9761e0b2206" })
+    } else if bounded {
+        ("f613963bfd2cb506fbfaafaf0c7d9a66091d3c7530e4e993af71c1ac5236cf42",
+         if outer { "4da0db8c8ead48198d21eee3006ae69a0e4ea6fe138bf6417583fef2a685de29" }
+         else { "10cb9fa6f50b6283b4bde58bf06d4ce3a1674c05c93b1f7f94a951ed947e2598" })
+    } else if !search && target == WEB_TARGET {
+        ("fd10854b680e3c22551004347199fae213dda8a1e714092d9c825e4117b4bdd3",
+         if outer { "56d477f8665db972369026ef27054b91e0776f1417c1d9ddc00bb9954b4c59f2" }
+         else { "cef1a2c2ffef903f0988a4ecf89efcc7655a7d190af374d6bbef3673af8457b3" })
+    } else if !search {
+        ("3b77807b3bc43a230eacc18d52ab6a5f9ec66f020eb2094e44751cb8f0a486df",
+         if outer { "1023a76b211caf2142484399dc0e3072ed6c30671184a8cfc257762d0f8e52cc" }
+         else { "0a70bff425fad31c0217f4e0d3845e023f45bf46038e2f561aec1f3363a6247a" })
+    } else if target == WEB_TARGET {
+        ("c06562b3df2b6f9241bc4c906523ee03548ee47a36b3149745dc29d17e97e945",
+         "b183169068d1f9d3f189787dcbaff18db68fa2a88450089643ed9021f65a8501")
+    } else {
+        ("2271f6d696736562d0f757c1f115a1f0bf18bb4bc2f276baab8e3491b65e8dfb",
+         "7d332645d3b89dc37ab0e8c32a5f979b82e459d90dd3772aaadc5f323c7b579c")
+    }
+    assert r.get("original_sha256")?.as_str() == .Some(before) && r.get("candidate_sha256")?.as_str() == .Some(after)
+    for name in ["baseline","optimized"] {
+        let b = r.get(name)?
+        assert b.get("file")?.as_str() == .Some("$name.$ext")
+        assert b.get("sha256")?.as_str() == .Some(manifest.file("$dir/$name.$ext")?)
+        assert b.get("bytes")?.as_u64() == .Some(std.sys.Fs.read("$dir/$name.$ext")?.len())
+        assert b.get("shard_sha256")?.as_str() == .Some(manifest.file("$dir/$name.ll")?)
+        let ir = std.sys.Fs.read_text("$dir/$name.ll")?
+        if search {
+            let address = if target == WEB_TARGET { "getelementptr i32" } else { "getelementptr inbounds i32" }
+            assert ir.contains("define ccc i32 @binary_search(") && ir.contains("$address, ptr %arg_0_ptr")
+            assert ir.contains("br i1 %oob_0, label %idx_trap_0") == (name == "baseline")
+            assert ir.contains("call void @__blood_trap_bounds") == (name == "baseline")
+        } else {
+            assert ir.contains("define ccc i64 @prime_count(i32 %p0)")
+            let cmp = if bounded { "ule" } else { "ugt" }
+            assert ir.contains("icmp $cmp i32 %r_1, 10000000")
+            assert ir.contains("call void @__blood_trap_requires_violation") == bounded
+            assert ir.contains("!prof !2") && ir.contains("!2 = !{!\"branch_weights\", i32 10000, i32 1}")
+            let (left,right) = if bounded { ("22","54") } else { ("24","56") }
+            assert ir.contains("icmp uge i64 %r_$left, 625000") == (name == "baseline" || !outer)
+            assert ir.contains("icmp uge i64 %r_$right, 625000") == (name == "baseline" || outer)
+            // The array initializer has a distinct size check.
+            let loads = if name == "baseline" { 2u64 } else { 1u64 }
+            assert std.text.count(ir,"label %idx_trap_") == loads
+            assert std.text.count(ir,"call void @__blood_trap_bounds") == loads+1
+            if target == WEB_TARGET {
+                let (init,a,b) = if bounded { ("12","29","70") } else { ("16","33","74") }
+                assert ir.contains(", i32 $init) #1")
+                assert ir.contains(", i32 $a) #1") == (name == "baseline" || !outer)
+                assert ir.contains(", i32 $b) #1") == (name == "baseline" || outer)
+                if bounded { assert ir.contains("call void @__blood_trap_requires_violation_id(i32 577451019, i32 0)") }
+            } else {
+                assert std.text.count(ir,"call void @__blood_trap_bounds(") == loads
+                assert std.text.count(ir,"call void @__blood_trap_bounds_check(") == 1
+            }
+        }
+    }
+    let a = r.get("baseline")?
+    let b = r.get("optimized")?
+    for key in ["sha256","unit_sha256","shard_sha256","objects_sha256"] { assert a.get(key)? != b.get(key)? }
+    let delta = (b.get("bytes")?.as_i64() ?? 0) - (a.get("bytes")?.as_i64() ?? 0)
+    assert r.get("size_delta_bytes")?.as_i64() == .Some(delta)
+    r
+}
+
+@timeout(secs: 240)
+test "O2 matches stock O3 cdylibs and binds the fresh target, graph, shards and executable" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-opt-release")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    search_package(dir)?
+    let hit: Vec<str> = ["prove","examples","example.binary_search","--cache","cache","--explain-opt","--opt-site","0.3.6"]
+    let cold = hit.clone()
+    cold.append_move(["--proof","examples/slices/total.proof"])
+    let checked = decision(report(exe,dir,move cold,0)?,"PROVED","validated")?
+    hit.append_move(["--budget","0"])
+    let bindings = Set.new<str>()
+    for (target,ext,offset) in [(NATIVE_TARGET,"so",825u64),(WEB_TARGET,"wasm",821u64)] {
+        // Build with the unmodified stock driver first. Existing compiler
+        // receipts must neither authorize nor change the fresh transaction.
+        let _ = invoke("blood","$dir/release",["build",".","--emit","cdylib","--opt","3","--target",target.clone(),
+                                                "-o","$dir/stock.$ext"],0)?
+        let args = search_replay("0.3.6")
+        args.append_move(executable(target,ext))
+        let o = decision(report(exe,dir,args.clone(),0)?,"PROVED","validated",true)?
+        assert o.get("transaction")? == checked.get("transaction")?
+        let r = emitted("$dir/$ext",o,target,ext,offset)?
+        assert bindings.insert(r.get("binding")?.as_str() ?? "")
+        let stock = std.sys.Fs.read("$dir/stock.$ext")?
+        assert stock == std.sys.Fs.read("$dir/$ext/baseline.$ext")?
+        let binary = std.sys.Fs.read("$dir/$ext/optimized.$ext")?
+        assert stock != binary
+        let repeat = hit.clone()
+        repeat.append_move(["--candidate","$ext/candidate.bir"])
+        repeat.append_move(executable(target,"repeat-$ext"))
+        let warm = report(exe,dir,move repeat,0)?
+        assert warm.get("cached")?.as_bool() == .Some(true)
+        let again = decision(warm,"PROVED","validated",true)?
+        assert again.get("release")? == r && again.get("transaction")? == o.get("transaction")?
+        assert std.sys.Fs.read("$dir/repeat-$ext/optimized.$ext")? == binary
+        let clash = decision(report(exe,dir,move args,0)?,"PROVED","validated")?
+        assert clash.get("stage")?.as_str() == .Some("publish") && clash.get("output")?.len() == 0
+        assert std.sys.Fs.read("$dir/$ext/optimized.$ext")? == binary && std.sys.Fs.read("$dir/$ext/baseline.$ext")? == stock
+    }
+    // At this second site LLVM already removed the addition guard. A
+    // validated change to BIR alone cannot earn an executable improvement.
+    let add = search_replay("0.6.2")
+    add.append_move(executable(WEB_TARGET,"addition"))
+    let o = decision(report(exe,dir,move add,0)?,"PROVED","validated")?
+    assert o.get("stage")?.as_str() == .Some("complete") && o.get("reason")?.len() > 0
+    assert o.get("release")?.get("binary_changed")?.as_bool() == .Some(false)
+    assert std.sys.Fs.read("$dir/addition/optimized.wasm")? == std.sys.Fs.read("$dir/stock.wasm")?
+}
+
+@timeout(secs: 120)
+test "O2 refuses an unsigned export with only the upper guard proved" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-limited")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let fixed = "lean/Checks/direct"
+    std.sys.Fs.make_dir_all("$dir/release")?
+    for file in ["package.blood","export.blood"] {
+        std.sys.Fs.write("$dir/release/$file",std.sys.Fs.read("$fixed/remainder/$file")?)?
+    }
+    for file in ["limited.blood","remainder.proof"] {
+        std.sys.Fs.write("$dir/$file",std.sys.Fs.read("$fixed/$file")?)?
+    }
+    let args: Vec<str> = ["prove","release","example.apply","--reference","limited.blood","--witness","7","--expect-oath",
+                          "e3e8bb4cfdb1e5eb0d2e0d03afb6465d27ec6abca139b6397f0de15d0da0f3ca",
+                          "--cache","cache","--budget","0","--explain-opt","--opt-site","0.2.3"]
+    args.append_move(executable(WEB_TARGET,"refused","remainder"))
+    for cached in [false,true] {
+        let cmd = args.clone()
+        if !cached { cmd.append_move(["--proof","remainder.proof"]) }
+        let result = report(exe,dir,move cmd,0)?
+        assert result.get("cached")?.as_bool() == .Some(cached)
+        let o = decision(result,"PROVED","validated")?
+        assert o.get("scope")?.get("domain")?.as_str() == .Some("u32 1..9 inclusive")
+        assert o.get("edit")?.get("operation")?.get("after")?.as_str() == .Some("IntRemNonZero")
+        assert o.get("stage")?.as_str() == .Some("coverage")
+        let r = o.get("release")?
+        assert r.get("stock_original")?.as_str() == .Some("accepted")
+        assert r.get("stock_candidate")?.as_str() == .Some("unassessed")
+        assert r.get("binding")?.len() == 0 && !std.sys.Fs.exists("$dir/refused")?
+    }
+}
+
+@timeout(secs: 240)
+test "O2 rechecks both guarded sieve sites on fresh links and preserves the verified fallback" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-guarded")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    bootstrap.copy_prime_sources(dir)?
+    for sub in ["src","release"] {
+        std.sys.Fs.make_dir_all("$dir/$sub")?
+        for file in ["package.blood","packed.blood"] {
+            std.sys.Fs.write("$dir/$sub/$file",std.sys.Fs.read("release-examples/guarded/$file")?)?
+        }
+    }
+    let base: Vec<str> = ["--reference","guarded.blood","--expect-oath",bootstrap.GUARDED_OATH,"--witness","9"]
+    let cmd: Vec<str> = ["prove","src","example.prime_count"]
+    cmd.append_move(base.clone())
+    let dump = cmd.clone()
+    dump.push("--dump-obligations")
+    let goals = report(exe,dir,move dump,0)?.get("goals")?.as_str() ?? ""
+    assert goals.contains("loops.EqualRuns(") && std.text.count(goals,"machine.lt(10000000,n)") == 2
+    cmd.append_move(["--budget","0","--cache","cache","--explain-opt"])
+    let cold = cmd.clone()
+    cold.append_move(["--proof","guarded_packed.proof","--out","sieve.ogp","--opt-site","0.18.17","--costs"])
+    let first = report(exe,dir,move cold,0)?
+    let costs = checked_costs(first,["attachment"])?
+    let checked = decision(first,"PROVED","validated")?
+    assert first.get("cached")?.as_bool() == .Some(false)
+    assert checked.get("scope")?.get("coverage")?.as_str() == .Some("all represented inputs")
+    assert costs.get("work")?.get("fuel")?.as_u64() == .Some(2486418)
+    assert costs.get("work")?.get("nodes")?.as_u64() == .Some(44158)
+    for (i,fuel,nodes) in [(18u64,49556u64,780u64),(19,84123,512),(20,531375,1336)] {
+        let w = costs.get("modules")?.at(i)?.get("work")?
+        assert w.get("fuel")?.as_u64() == .Some(fuel) && w.get("nodes")?.as_u64() == .Some(nodes)
+    }
+    std.sys.Fs.remove("$dir/guarded_packed.proof")?
+    let bindings = Set.new<str>()
+    for (target,ext) in [(NATIVE_TARGET,"so"),(WEB_TARGET,"wasm")] {
+        let _ = invoke("blood","$dir/release",["build",".","--emit","cdylib","--opt","3","--target",target.clone(),
+                                                "-o","$dir/stock.$ext"],0)?
+        let stock = std.sys.Fs.read("$dir/stock.$ext")?
+        for (site,pos) in [("0.11.13",1713u64),("0.18.17",2212u64)] {
+            let cached = site == "0.18.17"
+            let args = if cached { cmd.clone() } else {
+                let replay: Vec<str> = ["replay","src","example.prime_count","sieve.ogp","--explain-opt"]
+                replay.append_move(base.clone())
+                replay
+            }
+            args.append_move(["--opt-site",site.clone(),"--costs"])
+            let out = "$ext-$site"
+            args.append_move(executable(target,out,"prime_count"))
+            let result = report(exe,dir,move args,0)?
+            let o = decision(result,"PROVED","validated",true)?
+            assert result.get("cached")?.as_bool() == .Some(cached) && checked_costs(result,[])? == costs
+            assert (o.get("transaction")? == checked.get("transaction")?) == cached
+            let offset = if target == WEB_TARGET { pos-4 } else { pos }
+            let receipt = emitted("$dir/$out",o,target,ext,offset,pos)?
+            assert bindings.insert(receipt.get("binding")?.as_str() ?? "")
+            assert std.sys.Fs.read("$dir/$out/baseline.$ext")? == stock
+            assert std.sys.Fs.read("$dir/$out/optimized.$ext")? != stock
+        }
+    }
+    let original = std.sys.Fs.read("$dir/wasm-0.18.17/optimized.wasm")?
+    let file = "$dir/release/packed.blood"
+    let text = std.sys.Fs.read_text(file)?
+    cmd.append_move(["--opt-site","0.18.17"])
+    cmd.append_move(executable(WEB_TARGET,"refused","prime_count"))
+    for edit in [text.replace("10_000_000","10_000_001"),text.replace("000 { return 0","000 { return 1")] {
+        assert text != edit
+        std.sys.Fs.write_atomic(file,edit)?
+        let hit = report(exe,dir,cmd.clone(),0)?
+        assert hit.get("cached")?.as_bool() == .Some(true)
+        let o = decision(hit,"PROVED","validated")?
+        assert o.get("stage")?.as_str() == .Some("correspondence") && o.get("transaction")? == checked.get("transaction")?
+        assert o.get("release")?.get("binding")?.len() == 0 && !std.sys.Fs.exists("$dir/refused")?
+    }
+    std.sys.Fs.write_atomic(file,text)?
+    let key = first.get("subject")?.as_str() ?? ""
+    let graph = oath.proof.decode_graph(std.sys.Fs.read("$dir/sieve.ogs")?.view_of(),std.sys.Fs.read("$dir/sieve.ogp")?.view_of())?
+    for part in [18u64,19u64,20u64] {
+        let other = graph.clone()
+        other[part].proofs[0] = oath.core.Terms { nodes: [.Const(.Zero)] }
+        let frames = oath.proof.encode_graph(other)?
+        std.sys.Fs.write_atomic("$dir/cache/$key.ogp",frames.evidence.view_of())?
+        let _ = decision(report(exe,dir,cmd.clone(),2)?,"UNKNOWN","unassessed")?
+        assert !std.sys.Fs.exists("$dir/refused")?
+    }
+    assert std.sys.Fs.read("$dir/wasm-0.18.17/optimized.wasm")? == original
+}
+
+priv fn compare_prime() -> Vec<str> {
+    ["prove","prime","--oath","prime_reference.blood","--expect-oath",bootstrap.REFERENCE_OATH]
+}
+
+@timeout(secs: 240)
+test "a marked export selects its own proof, symbol and host or requested target" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-exports")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    bootstrap.copy_release_examples(dir)?
+    let pin = invoke(exe,dir,["pin","prime_reference.blood"],0)?
+    assert pin.stdout == "${bootstrap.REFERENCE_OATH}\n" && pin.stderr == ""
+    let explain = compare_prime()
+    explain.push("--explain-opt")
+    let text = invoke(exe,dir,move explain,0)?.stdout
+    assert text.starts_with("PROVED  example.prime_count\n")
+    assert text.contains("both return normally and agree on 0..10000000; admission at [0]")
+    assert text.contains("0.8.13  LoadPlace.Checked -> LoadPlace.Proved: index < length (a[p.to_u64() / 16])")
+    assert text.contains("0.15.17  LoadPlace.Checked -> LoadPlace.Proved: index < length (a[m.to_u64() / 16])")
+    let cmd = compare_prime()
+    cmd.append_move(["--opt-site","0.15.17","--opt-out","dist-native"])
+    let emit = invoke(exe,dir,cmd.clone(),0)?.stdout
+    assert emit.contains("O2          emitted $NATIVE_TARGET prime_count")
+    let original = std.sys.Fs.read("$dir/dist-native/optimized.so")?
+    let clash = decision(report(exe,dir,move cmd,0)?,"PROVED","validated")?
+    assert clash.get("stage")?.as_str() == .Some("publish")
+    assert std.sys.Fs.read("$dir/dist-native/optimized.so")? == original
+    let search = invoke(exe,dir,["prove","search","--opt-site","0.3.6","--opt-out","native-search"],0)?.stdout
+    assert search.contains("O2          emitted $NATIVE_TARGET binary_search")
+    assert std.sys.Fs.read("$dir/native-search/original.bir")? == std.sys.Fs.read("build/bin/proofs/export-search.bir")?
+    let view = decision(report(exe,dir,["prove","search","--opt-site","0.3.6","--opt-out","web-search",
+                                       "--target",WEB_TARGET],0)?,"PROVED","validated",true)?
+    let _ = emitted("$dir/web-search",view,WEB_TARGET,"wasm",821,825)?
+    let graph = compare_prime()
+    graph.append_move(["--cache","cache","--budget","0","--costs"])
+    let cold = report(exe,dir,graph.clone(),0)?
+    assert cold.get("target")?.as_str() == .Some("example.prime_count") && cold.get("witness")?.at(0)?.as_u64() == .Some(0)
+    let costs = checked_costs(cold,["attachment"])?
+    assert costs.get("work")?.get("fuel")?.as_u64() == .Some(2528336)
+    assert costs.get("work")?.get("nodes")?.as_u64() == .Some(43359)
+    for (i,fuel,nodes) in [(18u64,81963u64,370u64),(19,625009,1459)] {
+        let w = costs.get("modules")?.at(i)?.get("work")?
+        assert w.get("fuel")?.as_u64() == .Some(fuel) && w.get("nodes")?.as_u64() == .Some(nodes)
+    }
+    std.sys.Fs.remove("$dir/prime/prime_count.proof")?
+    for (site,pos) in [("0.8.13",1605u64),("0.15.17",2104u64)] {
+        let args = graph.clone()
+        args.append_move(["--opt-site",site.clone(),"--opt-out","web-$site","--target",WEB_TARGET])
+        let warm = report(exe,dir,move args,0)?
+        assert warm.get("cached")?.as_bool() == .Some(true) && checked_costs(warm,[])? == costs
+        let o = decision(warm,"PROVED","validated",true)?
+        assert o.get("scope")?.get("coverage")?.as_str() == .Some("matching entry requires")
+        let _ = emitted("$dir/web-$site",o,WEB_TARGET,"wasm",pos-4,pos)?
+    }
+    let key = cold.get("subject")?.as_str() ?? ""
+    let base = "$dir/cache/$key"
+    let parts = oath.proof.decode_graph(std.sys.Fs.read("$base.ogs")?.view_of(),std.sys.Fs.read("$base.ogp")?.view_of())?
+    graph.append_move(["--opt-site","0.15.17","--opt-out","rejected"])
+    for idx in [18u64,19u64] {
+        let damaged = parts.clone()
+        damaged[idx].proofs[0] = oath.core.Terms { nodes: [.Const(.Zero)] }
+        let frames = oath.proof.encode_graph(damaged)?
+        std.sys.Fs.write_atomic("$base.ogp",frames.evidence.view_of())?
+        let _ = decision(report(exe,dir,graph.clone(),2)?,"UNKNOWN","unassessed")?
+        assert !std.sys.Fs.exists("$dir/rejected")?
+    }
+    assert std.sys.Fs.read("$dir/dist-native/optimized.so")? == original
+}
+
+@timeout(secs: 180)
+test "omitted functions require a unique marker and only the selected entry can request emission" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-select")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    bootstrap.copy_release_examples(dir)?
+    for (pkg,src,entry,site) in [("prime","packed","prime_count","0.15.17"),("search","export","binary_search","0.3.6")] {
+        let file = "$dir/$pkg/$src.blood"
+        let text = std.sys.Fs.read_text(file)?
+        let base: Vec<str> = if pkg == "prime" { compare_prime() } else { ["prove","search"] }
+        let named: Vec<str> = ["prove",pkg.clone(),"example.$entry","--opt-site",site.clone()]
+        if pkg == "prime" { named.append_move(["--oath","prime_reference.blood","--expect-oath",bootstrap.REFERENCE_OATH]) }
+        for variant in [text.replace("@oath",""),"$text\n@oath pub fn another(x: u32) -> u32 { x }\n"] {
+            std.sys.Fs.write_atomic(file,variant)?
+            let args = base.clone()
+            args.append_move(["--opt-site",site.clone(),"--opt-out","refused"])
+            let bad = report(exe,dir,move args,2)?
+            assert (bad.get("reason")?.as_str() ?? "").contains("@oath")
+            let _ = decision(bad,"UNKNOWN","unassessed")?
+            assert !std.sys.Fs.exists("$dir/refused")?
+            let _ = decision(report(exe,dir,named.clone(),0)?,"PROVED","validated")?
+            if pkg == "prime" { assert report(exe,dir,base.clone(),2)?.get("verdict")?.as_str() == .Some("UNKNOWN") }
+        }
+        let private_body = text.replace("@export(\"$entry\")","")
+        assert private_body != text
+        std.sys.Fs.write_atomic(file,"$private_body\n@export(\"$entry\")\npub fn sibling() -> u32 { 0 }\n")?
+        let args = base.clone()
+        args.append_move(["--opt-site",site.clone(),"--opt-out","only-$pkg","--target",WEB_TARGET])
+        let edit = decision(report(exe,dir,move args,0)?,"PROVED","validated")?
+        assert edit.get("stage")?.as_str() == .Some("complete") && edit.get("release")?.is_null()
+        assert std.sys.Fs.exists("$dir/only-$pkg/candidate.bir")? && !std.sys.Fs.exists("$dir/only-$pkg/optimized.wasm")?
+        std.sys.Fs.write_atomic(file,text)?
+        let wrong = base.clone()
+        wrong.append_move(["--opt-site",site.clone(),"--opt-out","wrong","--symbol","sibling"])
+        let refusal = decision(report(exe,dir,move wrong,0)?,"PROVED","validated")?
+        assert refusal.get("stage")?.as_str() == .Some("correspondence") && !std.sys.Fs.exists("$dir/wrong")?
+    }
+    // The exported symbol need not be the short function name.
+    for name in ["packed","package"] {
+        let file = "$dir/prime/$name.blood"
+        let text = std.sys.Fs.read_text(file)?
+        std.sys.Fs.write_atomic(file,text.replace("\"prime_count\"","\"sieve\""))?
+    }
+    let custom = compare_prime()
+    custom.append_move(["--target",WEB_TARGET,"--opt-out","custom","--opt-site","0.15.17"])
+    let o = decision(report(exe,dir,move custom,0)?,"PROVED","validated",true)?
+    assert o.get("release")?.get("symbol")?.as_str() == .Some("sieve")
+}
+
+@timeout(secs: 180)
+test "the entry requires covers denied inputs and the direct reference supplies the counterexample" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-coverage")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    bootstrap.copy_release_examples(dir)?
+    let path = "$dir/prime/packed.blood"
+    let text = std.sys.Fs.read_text(path)?
+    let dump = compare_prime()
+    dump.push("--dump-obligations")
+    let goals = invoke(exe,dir,move dump,0)?.stdout
+    assert goals.starts_with("import loops\n\ntheorem entry(") && goals.contains("loops.EqualRuns(")
+    assert std.text.count(goals,"machine.branch(machine.le(n,10000000)") == 2
+    // The same proof suffices inside the original interval. Removing the
+    // guard also moves the load. Select its actual new position.
+    std.sys.Fs.write_atomic(path,text.replace(" requires n <= 10_000_000",""))?
+    let cmd = compare_prime()
+    cmd.append_move(["--opt-site","0.14.17","--opt-out","no-guard"])
+    let result = report(exe,dir,move cmd,0)?
+    let o = decision(result,"PROVED","validated")?
+    assert o.get("stage")?.as_str() == .Some("coverage")
+    assert o.get("reason")?.as_str() == .Some("the proof does not cover the unrestricted export; no validated guard and fallback")
+    assert o.get("release")?.get("stock_original")?.as_str() == .Some("accepted")
+    assert !std.sys.Fs.exists("$dir/no-guard")?
+    let bug = text.replace("((m.to_u64() / 2) % 8)","(m.to_u64() % 8)")
+    assert bug != text
+    std.sys.Fs.write_atomic(path,bug)?
+    assert report(exe,dir,compare_prime(),2)?.get("verdict")?.as_str() == .Some("UNKNOWN")
+    let counter = compare_prime()
+    counter.append_move(["--counterexample","9","--out","mask.ocv","--budget","0"])
+    let wrong = report(exe,dir,counter.clone(),1)?
+    let c = wrong.get("counterexample")?
+    assert c.get("expected")?.as_u64() == .Some(4) && c.get("observed")?.as_u64() == .Some(5)
+    assert wrong.get("graph")?.get("fuel")?.as_u64() == .Some(1045880)
+    std.sys.Fs.remove("$dir/prime_reference.proof")?
+    assert report(exe,dir,move counter,2)?.get("verdict")?.as_str() == .Some("UNKNOWN")
+    let replay: Vec<str> = ["replay","prime","example.prime_count","mask.ocv","--oath","prime_reference.blood",
+                            "--expect-oath",bootstrap.REFERENCE_OATH,"--opt-site","0.15.17","--opt-out","wrong"]
+    let r = report(exe,dir,move replay,1)?
+    assert r.get("counterexample")? == c && !std.sys.Fs.exists("$dir/wrong")?
+    let _ = decision(r,"REFUTED","unassessed")?
+}

@@ -15,7 +15,7 @@ See the complete checked goals for [u8](goals/midpoint.txt),
 [u32](goals/midpoint_u32.txt), [adjacent inputs](goals/singleton.txt)
 and the [first-true scan](goals/first.txt).
 To print the goals for your own build, run from the repository root after
-`blood run integration/build.blood -- --dist` or [full verification](../README.md#reproduce-full-verification):
+`blood run integration/build.blood -- --dist` or [full verification](PROGRESS.md#reproduction):
 
 ```sh
 build/bin/blood-oath replay examples example.midpoint build/bin/proofs/midpoint.ocp --dump
@@ -130,7 +130,7 @@ checker](../lean/README.md) check the certificate against the chosen
 statement file without access to the source. Use `replay PATH FUNCTION
 CERT.ocp` to establish the source binding as well.
 The same distinction holds between `proof replay ... --dag` and
-[`replay ... --frozen ... --expect-claim ...`](OATHS.md#prove-and-replay).
+[`replay ... --oath ... --expect-oath ...`](OATHS.md#prove-and-replay).
 
 ## Independent scalar validation
 
@@ -153,8 +153,12 @@ program too. Contract refutations and refusals write no new envelope. Use
 fresh paths: an earlier file can still exist after an unsuccessful command.
 Source Replay always reconstructs the program itself.
 
-The distribution includes thirteen scalar `Report` envelopes and nine
+The distribution includes 27 scalar `Report` envelopes and eleven
 [immutable `Library` envelopes](#immutable-library-entries) in `proofs/LINKED.sha256`.
+Each of the seven [Blood reference reports](OFFLINE.md#use-blood-as-the-reference)
+has a `.ref.bir` and a `.bir`, even when the bytes coincide. The all-input
+search and the insertion-position proof also use identical BIR under
+different obligations. The 38 files contain 27 distinct envelopes.
 The [Lean verification run](../lean/README.md#reproduce-the-full-comparison)
 checks each against its packaged proof and separately selected
 [contract or Oath](../lean/Checks/Oaths.lean):
@@ -200,12 +204,42 @@ compiled Lean execution. `--full-artifacts` additionally discharges them
 by kernel reduction for the first eight scalar programs and two scalar comparisons.
 See [what the independent checks cover](../lean/README.md#what-the-independent-checks-cover).
 
+### Reference intervals and substitutions
+
+The [reference reader](../oath/reference_domain.blood) requires the
+written `requires` bounds to match entry comparisons and their denial
+branches. A single decimal bound or a lower and upper bound in order
+determine an inclusive interval. In the independent
+[Lean model](../lean/Oath/BIR/ReferenceDomain.lean), excluded
+arguments reach the reference's precondition failure. For arguments
+inside the interval, the [comparison](../lean/Oath/BIR/Reference.lean)
+requires normal execution on **both** sides. In particular a candidate
+cannot use a stronger precondition to skip a hard input.
+
+The consumer checks one `EqualRuns` obligation for the entire interval.
+The proof supplies a finite execution for each side, with a common return
+value. For a counterexample the checker instead requires the reference to
+agree with itself, then uses that reference at the proposed input.
+An expected value asserted by the candidate cannot replace this proof.
+The [direct tests](../lean/Checks/Direct.lean) change both program
+bindings, the interval, the witness, and the recorded observations.
+
+For [proof-directed optimization](OPTIMIZATION.md), the consumer first
+checks the original program. It separately reconstructs a one-instruction
+edit, including its exact bytes. An export must cover every represented
+argument. For an unsigned scalar entry the proof can cover the full word
+range, or the candidate can enforce the reference interval at entry.
+In the latter case the [entry proof](../lean/Oath/BIR/ReferenceEntry.lean)
+follows each excluded input to the same `RequiresViolation` origin before
+either version can reach the edited instruction. Inside the interval,
+normal termination rules out failure at **every** visit to that instruction.
+
 ### Translator faults
 
 The [scalar](../oath/translation_tests.blood), [owned](../oath/owned_fault_tests.blood),
 [word](../oath/word_fault_tests.blood) and [immutable](../oath/view_fault_tests.blood)
 controls deliberately change the translation and regenerate certificates.
-Each control has to pass four tests: both standalone checkers accept the
+Each of these 22 controls has to pass four tests: both standalone checkers accept the
 mathematics, the statements match the intended *faulty* computation,
 independent validation against the actual BIR fails, and a concrete
 execution disagrees with the faulty prediction. Source Replay refuses
@@ -283,6 +317,14 @@ specified program. Compiled Lean compares literal bytes on every run;
 [WordReplay](../lean/WordReplay.lean) also proves those decoder equations
 by kernel reduction with `--full-artifacts`.
 
+Five more [refusal theorems](../lean/Refusal.lean) cover reference
+comparisons and all-input proofs. At 3, doubling and squaring disagree.
+At `2^32`, the square overflows. A jump to itself never returns.
+An altered entry test or denial branch fails the interval check.
+An unconditional read on an empty slice rules out a proof of normal
+termination on every represented input. The [optimization controls](../lean/README.md#fault-controls)
+also exercise changes that introduce a proof gap only on a later visit.
+
 ## Immutable Library entries
 
 The [slice Oath manifest](SLICES.md#separate-safety-from-sortedness) selects
@@ -359,9 +401,10 @@ open on unsorted inputs.
 
 The [worked examples](SLICES.md) cover four search implementations, two
 comparisons, `first_diff` and four refutations. Compiled Lean independently
-[decodes and validates](../lean/README.md#immutable-views-and-calls) all
-nine envelopes and checks both comparisons using the two corresponding
-envelopes in order.
+[decodes and validates](../lean/README.md#immutable-views-and-calls) those
+nine files and checks both comparisons using the two corresponding
+envelopes in order. `total.bir` and `export-search.bir` add proofs of
+normal termination for [every represented slice and key](SLICES.md#prove-safety-for-every-represented-length).
 
 ## Control flow and arithmetic
 

@@ -73,7 +73,7 @@ fn check_views(p: Program) fails { Problem } {
         if function_index(m,row.def)?.to_u64() != k || f.blocks.len() == 0 || f.blocks.len() > 64 ||
            f.slots.len() > 64 || f.reg_types.len() > 256 || f.params.len() == 0 || f.params.len() > f.slots.len() ||
            f.needs.len() != 0 || f.fails is .Some || f.wired.len() != 0 || f.uses_arena || f.budget is .Some ||
-           f.call_caps.len() != 0 || f.export_name is .Some || f.overflow is .Some || f.always_inline ||
+           f.call_caps.len() != 0 || (k != 0 && f.export_name is .Some) || f.overflow is .Some || f.always_inline ||
            f.inline_hint || f.inline_never || f.cold || f.target_mask != 255 || f.signal_safe ||
            f.target_features != 0 || parameter(m,f.return_type)?.sequence() ||
            f.reg_types.any(|ty| ty.to_u64() >= m.types.len()) { fail bad }

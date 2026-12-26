@@ -6,14 +6,16 @@
 |---|---|---|
 | `proof check`, `proof certify`, `proof replay` | Mathematical definitions and statements, from source or an exported specification on replay | `oath.core` checks every declaration in an ordered module or, with `--dag`, a graph of modules. Universally quantified inputs have no machine-size bound. |
 | `prove`, `replay` | A Blood package, selected function and ordinary contracts | The consumer reconstructs an ordered module from source clauses and linked BIR. `oath.core` checks every declaration. Blood's evaluator must also agree on a concrete normal return. |
-| `prove`, `replay` with `--frozen` | A Blood function, [Oath manifest and definitions](docs/OATHS.md), and an independently approved Oath hash | Check the whole graph against the reconstructed specification and linked obligations. Scalar entries return the specified value on the approved domain. [Immutable entries](docs/SLICES.md) have a result bound and a condition for exactness. Both require a concrete admission. |
-| `equiv` | Two Blood functions, their Oath manifests and a single approved Oath hash | The consumer checks both implementations, both admissions and a [pointwise equality theorem](docs/OATHS.md#check-a-substitution) in one graph. |
+| `prove`, `replay` with `--oath FILE.oath` | A Blood function, [Oath manifest and definitions](docs/OATHS.md), and an independently approved Oath hash | Check the whole graph against the reconstructed specification and linked obligations. Scalar entries return the specified value on the approved domain. [Immutable entries](docs/SLICES.md) have a result bound and a condition for exactness. Both require a concrete admission. |
+| `equiv` with Oath manifests | Two Blood functions, their Oath manifests and a single approved Oath hash | The consumer checks both implementations, both admissions and a [pointwise equality theorem](docs/OATHS.md#check-a-substitution) in one graph. |
+| `prove`, `replay` with `--oath FILE.blood`, or `equiv` with a Blood reference | Two selected unary functions and a pinned [Direct Blood-Reference Oath](docs/OATHS.md#direct-blood-reference-oaths) | Recover the reference interval and both runs. Check normal termination and agreement on the entire interval, and run both functions at admission. |
+| `--explain-opt` or `--opt-site` on a single-target `prove` or `replay` | Original proof, optional single edit and optional release package | [Proof-directed optimization](docs/OPTIMIZATION.md) checks an edit on the proved domain. Export requires a separate match to the release unit and coverage of all represented calls. |
 
 The [Lean project](lean/README.md) proves the soundness of the calculus and a separate checking algorithm, and connects checked statements to execution in its BIR machines. Compiled Lean independently checks the distributed programs against consumer-selected specifications. [Optional kernel reductions](lean/README.md#real-proofs-by-lean-kernel-reduction) also close the proofs for eight scalar programs and two comparisons. Source lowering and compiled native code remain outside those proofs.
 
 ## Extending Blood
 
-**Every valid Blood program should remain valid unchanged.** Blood Oath 0.5.0 embeds [Blood 0.0.23](https://github.com/anomalyco/blood/tree/v0.0.23) with a [49-line patch](integration/blood-0.0.23.patch). The patch exposes the ordinary driver and recognizes a bare `@oath` on functions. Naming a function explicitly lets a project use the same source with stock Blood. Dependent types currently live in separate `.proof` files.
+**Every valid Blood program should remain valid unchanged.** Blood Oath 0.6.0 embeds [Blood 0.0.23](https://github.com/anomalyco/blood/tree/v0.0.23) with a [49-line patch](integration/blood-0.0.23.patch). The patch exposes the ordinary driver and recognizes a bare `@oath` on functions. Naming a function explicitly lets a project use unmarked source with stock Blood. Dependent types currently live in separate `.proof` files.
 
 The [compatibility tests](integration/cli_tests.blood) exercise ordinary packages with both compilers, including Blood's unmodified core tests and dot calls whose visibility changes with the [package dependencies](https://github.com/anomalyco/blood/blob/v0.0.23/docs/guide/packages.md). Verification respects the target's toolchain pin and the compiler's namespace rules for external packages.
 
@@ -47,7 +49,7 @@ callee interfaces and mutable arguments remain open.
 
 An agent should be able to write a contract, implement the function, and prove that it meets the contract. Blood's compiler should expose each proof obligation in a machine-readable form, including the goal, the assumptions in scope, and the source expression or contract clause that generated it.
 
-For example, `lo + hi` in [the first midpoint implementation](README.md#a-midpoint-for-binary-search) generates a goal: show that the mathematical sum is at most `255`, given two `u8` values with `lo < hi`. A refutation should point to the addition and give concrete inputs the agent can replay. If proof search times out, the compiler should return the open goal and report the timeout.
+For example, `lo + hi` in [the naive midpoint](examples/midpoint.blood#L12-L17) generates a goal: show that the mathematical sum is at most `255`, given two `u8` values with `lo < hi`. A refutation should point to the addition and give concrete inputs the agent can replay. If proof search times out, the compiler should return the open goal and report the timeout.
 
 ### Proofs and specifications
 
@@ -61,7 +63,7 @@ The checker establishes the written contract or the independently pinned Oath. W
 
 For a named function, `--dump-obligations` prints the complete theorem signatures. [Attached `.proof` files](docs/PROOFS.md#attaching-a-proof-to-a-blood-function) and automatic tactics can supply derivations for those slots. The consumer owns the definitions, domain, result predicate and admission witness. [Exact counts](docs/BRIDGE.md#admission-and-counts) are optional.
 
-When an agent revises a function, the verification report should separate changes to the contract and its dependencies from edits to the implementation and proof. Where possible, show which previously permitted inputs the new contract excludes. For example, [narrowing the midpoint precondition](README.md#which-inputs-does-the-proof-cover) excludes 32,385 pairs, including `(200, 250)`. A valid proof now covers only the remaining 255 pairs.
+When an agent revises a function, the verification report should separate changes to the contract and its dependencies from edits to the implementation and proof. Where possible, show which previously permitted inputs the new contract excludes. For example, [narrowing the midpoint precondition](docs/BRIDGE.md#both-linked-midpoints) excludes 32,385 pairs, including `(200, 250)`. A valid proof now covers only the remaining 255 pairs.
 
 ### Reproducible evidence
 
@@ -160,7 +162,7 @@ The implementation digest binds the selected entry and its reachable
 code to the compiler, store and execution configuration. The root labels
 bind both identities. Changing a proof, a private lemma set or a positive
 admission witness can change the certificate without changing either
-the Oath hash or the implementation digest. An independently supplied `--expect-claim` prevents
+the Oath hash or the implementation digest. An independently supplied `--expect-oath` prevents
 a producer from gaining approval by regenerating a valid certificate for
 a smaller domain. Standalone Check establishes only the selected
 mathematics.
@@ -233,7 +235,7 @@ Extract the contract and Blood intermediate representation (BIR) from the same c
 3. No permitted execution can trap, even while evaluating the contract itself.
 4. Every normal return satisfies every postcondition.
 
-The model also requires exact agreement between claimed admission and normal return, and between its complement and entry exclusion. A separate theorem supplies a concrete admitted input. The [narrower midpoint contract](README.md#which-inputs-does-the-proof-cover) passes that check because it admits 255 pairs. For the two published midpoints an independent policy requires **every** `lo < hi` pair and the exact floor average. For a scan it requires the first true position, with the length as sentinel.
+The model also requires exact agreement between claimed admission and normal return, and between its complement and entry exclusion. A separate theorem supplies a concrete admitted input. The [narrower midpoint contract](docs/BRIDGE.md#both-linked-midpoints) passes that check because it admits 255 pairs. For the two published midpoints an independent policy requires **every** `lo < hi` pair and the exact floor average. For a scan it requires the first true position, with the length as sentinel.
 
 For a [scalar loop](docs/BRIDGE.md#scalar-loops), the consumer derives the
 header, state and step from the linked control flow. The obligation asks
@@ -399,6 +401,15 @@ Proof search may be arbitrarily complex. **Proof checking should remain small, d
 
 ### From source to machine code
 
+For [one checked instruction](lean/Oath/BIR/Rewrite.lean), a normally
+terminating original run establishes the guard at every reachable visit.
+The rewritten run follows the same steps through the same states, including
+return through saved callers. The [release relation](lean/Oath/BIR/Release.lean)
+matches both decoded images and reconstructs the edit at the target's
+own byte offsets. It keeps entry coverage as a separate premise.
+The [emitter](oath/opt_emit.blood) uses Blood's stock LLVM interfaces;
+the [executable comparison](release-examples/compare.mjs) tests that path.
+
 Native code generation, linking, and the runtime remain outside the first proof. Extending the guarantee requires two separate results:
 
 - **BIR to executable.** Show that each execution of the emitted bytes corresponds to a behavior allowed by the BIR model. The proof must cover proof erasure, optimization, code generation, and linking. It must identify the target processor and operating system, the runtime behavior it models, and any remaining assumptions.
@@ -443,7 +454,7 @@ The same calculus supports both a fixed-width midpoint and proofs about families
 
 ### Midpoint verification
 
-The [README example](README.md#a-midpoint-for-binary-search) has **32,640** pairs of `u8` inputs satisfying `lo < hi`. Exhaustive enumeration gives an independent check on the verdicts. Each cell counts failing inputs; overflow counts as a failure under either contract.
+The [midpoint example](examples/midpoint.blood) has **32,640** pairs of `u8` inputs satisfying `lo < hi`. Exhaustive enumeration gives an independent check on the verdicts. Each cell counts failing inputs; overflow counts as a failure under either contract.
 
 | Implementation | Range only | Range and exact midpoint |
 | --- | ---: | ---: |

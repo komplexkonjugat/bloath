@@ -1,0 +1,38 @@
+import machine
+
+theorem cancel(a: Nat, b: Nat, c: Nat, h: a+b == a+c) -> b == c {
+    let bc: Le(a+b,a+c) = rw(h,le_refl(a+c));
+    let cb: Le(a+c,a+b) = rw(h,le_refl(a+c));
+    le_antisym(b,c,add_cancel(a,b,c,bc),add_cancel(a,c,b,cb))
+}
+theorem contains(n: Nat) -> Le(n*n,(n+2)*(n+2)) {
+    mul_mono(n,n,n+2,n+2,le_add(n,2),le_add(n,2))
+}
+theorem difference(n: Nat) -> sub((n+2)*(n+2),n*n) == 4*(n+1) {
+    let area: (n+2)*(n+2) == n*n+4*(n+1) = by_poly;
+    cancel(n*n,sub((n+2)*(n+2),n*n),4*(n+1),trans(restore(n*n,(n+2)*(n+2),contains(n)),area))
+}
+
+// Bound both squares before subtracting. A small final value alone would
+// leave either multiplication free to overflow.
+theorem side(n: Nat, h: Le(n,1000000)) -> Le(n+2,1000002) {
+    rewrite(num_add(1000000,2),Le(n+2),plus_mono(n,2,1000000,2,h,refl))
+}
+theorem fits(n: Nat, h: Le(n,1000002)) -> Holds(I64NatBool(n)) {
+    i64_below(n,1000002,h,i64_bound(1000002,num_bound(1000002,63)))
+}
+theorem area_fits(n: Nat, h: Le(n,1000002)) -> Holds(I64NatBool(n*n)) {
+    let cap: I64Nat(1000002*1000002) =
+        rw(num_mul(1000002,1000002),i64_bound(1000004000004,num_bound(1000004000004,63)));
+    i64_below(n*n,1000002*1000002,mul_mono(n,n,1000002,1000002,h,h),cap)
+}
+theorem smaller(n: Nat, h: Le(n,1000000)) -> Le(n,1000002) {
+    le_trans(n,n+2,1000002,le_add(n,2),side(n,h))
+}
+theorem edge(n: Nat, h: Le(n,1000000)) -> Le(n+1,1000002) {
+    le_trans(n+1,n+2,1000002,add_mono(n,1,2,refl),side(n,h))
+}
+theorem border_fits(n: Nat, h: Le(n,1000000)) -> Holds(I64NatBool(4*(n+1))) {
+    let cap: I64Nat(4*1000002) = rw(num_mul(4,1000002),i64_bound(4000008,num_bound(4000008,63)));
+    i64_below(4*(n+1),4*1000002,times_mono(4,n+1,1000002,edge(n,h)),cap)
+}

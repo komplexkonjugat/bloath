@@ -30,7 +30,7 @@ private def side (dir : System.FilePath) (upper alt : Bool) (name : String) : IO
   let w := request upper alt
   require s!"{name}: independent search validation" (c.validate w bytes g &&
     l.image.main.loop == some ⟨0,1,8,[0,1],[(2,.num),(3,.num)]⟩ &&
-    g.map (·.spec.length) == [202,17,175,6,8,7,16,3,4,2] &&
+    g.map (·.spec.length) == [202,17,175,6,6,9,16,3,4,2] &&
     (g.map Graph.nodes).sum == (if alt then 42275 else 42451))
   unless alt do reused dir g
   require s!"{name}: wrong caller or witness" (!c.validate (request upper (!alt)) bytes g &&

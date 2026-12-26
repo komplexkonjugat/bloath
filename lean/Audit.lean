@@ -277,6 +277,7 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Reference.Front.sound
 #print axioms Oath.BIR.Reference.Front.outside
 #print axioms Oath.BIR.Reference.excluded
+#print axioms Oath.BIR.Reference.entry_denial
 #print axioms Oath.BIR.Reference.Interval.truth
 #print axioms Oath.BIR.Reference.Request.sound
 #print axioms Oath.BIR.Reference.Request.checkGraph_adequate
@@ -286,6 +287,8 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Reference.Request.diverges
 #print axioms Oath.BIR.Reference.Request.checkGraph_refutes
 #print axioms Oath.BIR.Reference.Request.optimized
+#print axioms Oath.BIR.Reference.Request.covers
+#print axioms Oath.BIR.Reference.Request.bound
 #print axioms Oath.BIR.Slice.Total.specialize
 #print axioms Oath.BIR.Slice.Total.checkGraph_adequate
 #print axioms Oath.BIR.Slice.Total.optimized

@@ -184,6 +184,16 @@ fn run_frozen(p: Program, path: str, opt: Options, mut report: Report) -> Option
         .Refuted(move v)
     } else {
         confirm_return(p,t,a.manifest.witness,true)?
+        let m = a.manifest
+        // The independent scalar readout selects the two declarations
+        // immediately after machine. Other layouts keep their verdict.
+        if opt.optimization.explain && m.inputs == ["i64"] && m.result == "i64" && m.witness[0] <= 64 &&
+           a.prefix.len() == 2 && a.prefix[1].deps == [0u64] && a.prefix[1].spec.entries.len() == 2 &&
+           a.prefix[1].spec.entries[0].name == m.domain && a.prefix[1].spec.entries[1].name == m.function {
+            report.optimization = .Some(Optimization { scope: .Some(OptScope {
+                domain: "represented inputs satisfying ${m.domain}", result: "same normal result, equal to ${m.function}",
+                spec_module: .Some(a.prefix.len()-1) }) })
+        }
         let usage = oath.core.Usage { fuel: cost.fuel, peak_nodes: cost.peak_nodes }
         .Proved { admitted: "unavailable", excluded: "unavailable", total: "unavailable",
                   nodes: cost.nodes, usage, ocs: 0, ocp: 0 }

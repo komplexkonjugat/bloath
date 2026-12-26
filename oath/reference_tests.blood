@@ -44,18 +44,18 @@ test "direct reference replay binds both closures, recomputes counterexamples an
         let opt = Options { file: "$dir/id.blood", reference: .Some(path.clone()), target: "id",
                             witness: .Some(7), expected: .Some(digest.oath_hash.clone()), cache: .Some("$dir/cache"), costs: true }
         let r = Report { file: opt.file.clone(), target: opt.target.clone() }
-        assert run_reference(p,q,opt,mut r)? is .Some(.Proved)
+        assert run_reference(p,q,opt,mut r)? is .Some((.Proved,.Absent))
         assert r.graph is .Some && r.costs is .Some && r.witness == [7u64] && !r.cached
         let good = r.evidence.clone()
         std.sys.Fs.write_atomic("$dir/id.proof","import loops\nattach entry := ?\n")?
         opt.budget = 0
-        assert run_reference(p,q,opt,mut r)? is .Some(.Proved) && r.cached
+        assert run_reference(p,q,opt,mut r)? is .Some((.Proved,.Absent)) && r.cached
         opt.attachment = .Some("$dir/id.proof")
         assert (try run_reference(p,q,opt,mut r)) is .Err
         opt.attachment = .None
         opt.cache = .None
         opt.evidence = .Some(good.clone())
-        assert run_reference(p,q,opt,mut r)? is .Some(.Proved) && !r.cached
+        assert run_reference(p,q,opt,mut r)? is .Some((.Proved,.Absent)) && !r.cached
         let other = compile(ID_SOURCE.replace("1_000","999"),"original")?
         let wrong = compile(ID_SOURCE.replace("{ x }","{ 0 }"),"original")?
         let abi = compile("fn id(n: i64) -> u64 { n.to_u64() }","id")?
@@ -74,7 +74,7 @@ test "direct reference replay binds both closures, recomputes counterexamples an
         opt.evidence = .None
         opt.counter = .Some("9")
         opt.output = .Some("$dir/counter.ocv")
-        let .Some(.Refuted(v)) = run_reference(p,bad,opt,mut r)? else { assert false; return }
+        let .Some((.Refuted(v),.Absent)) = run_reference(p,bad,opt,mut r)? else { assert false; return }
         assert v.expected == .Some(9) && v.observed == .Some(10)
         opt.counter = .Some("9:3")
         assert (try run_reference(p,bad,opt,mut r)) is .Err
@@ -83,7 +83,7 @@ test "direct reference replay binds both closures, recomputes counterexamples an
         opt.counter = .None
         opt.evidence = .Some("$dir/counter.ocv")
         opt.output = .None
-        assert run_reference(p,bad,opt,mut r)? is .Some(.Refuted)
+        assert run_reference(p,bad,opt,mut r)? is .Some((.Refuted,.Absent))
         assert (try run_reference(p,q,opt,mut r)) is .Err
         let trap = compile(ID_SOURCE.replace("{ x }","{ 1 % x }"),"original")?
         assert (try pin(trap,.None)) is .Err
@@ -119,6 +119,38 @@ test "a marked view proves normal termination for every represented slice with n
     assert again[0].verdict == "PROVED" && again[0].cached && again[0].evidence_id == reports[0].evidence_id
     opt.attachment = .Some("$dir/missing.proof")
     assert verify_batch(mut tool,input,"$dir/three",opt,input.marked)[0].verdict == "UNKNOWN"
+}
+
+test "direct export coverage uses unsigned ABI width and the linked candidate entry" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    try {
+        for width in [8u64,16,32,64] {
+            let ty = "u$width"
+            let plain = compile("fn id(n: $ty) -> $ty { n }","id")?
+            let t = trace(plain)?
+            let all = reference(plain,t)?
+            assert all.input == all.result && all.domain.lo == 0 && all.domain.hi == maximum(width)
+            assert all.covers_export(plain,t)
+            let upper = compile("fn id(n: $ty) -> $ty requires n <= 9 { n }","id")?
+            let u = trace(upper)?
+            let partial = reference(upper,u)?
+            assert partial.covers_export(upper,u) && !partial.covers_export(plain,t)
+            let bounded = compile("fn id(n: $ty) -> $ty requires 1 <= n && n <= 9 { n }","id")?
+            let v = trace(bounded)?
+            let interval = reference(bounded,v)?
+            assert interval.covers_export(bounded,v) && !interval.covers_export(upper,u)
+            assert !partial.covers_export(bounded,v) && !partial.covers_export(upper,t)
+            let .Branch { condition, .. } = v.events[1] else { assert false; return }
+            v.events[1] = .Branch { condition, other: 0 }
+            assert !interval.covers_export(bounded,v)
+        }
+        let signed = compile(ID_SOURCE,"original")?
+        let t = trace(signed)?
+        assert !reference(signed,t)?.covers_export(signed,t)
+    } catch {
+        Problem { why } => { std.sys.Stdio.write_err_bytes("$why\n")?; assert false }
+    }
 }
 
 test "direct reference recovers the written interval and the actual denial edges before proving equality" provide {

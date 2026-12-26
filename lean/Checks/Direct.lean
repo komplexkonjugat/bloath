@@ -141,6 +141,11 @@ private def primes (r : Runner) (dir : System.FilePath) : IO Unit := do
       "--expect-oath",hash,"--reference-entry",trial,"--entry",target,"--platform",host,
       "--domain","0:10000000","--witness","6"]
     standalone lean args 0
+    if target == packed then
+      for site in ["0.7.13","0.14.17"] do
+        let opt := args ++ #["--opt",site]
+        standalone lean opt 0
+        standalone lean (opt.push (path ++ ".bir")) 1
     standalone lean ((args.set! 4 (dir / "direct-mask.bir").toString).set! 10 mask) 1
   IO.println "Checked the direct trial and packed runs on 0..10000000 and the mask mismatch at 9"
 

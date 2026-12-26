@@ -71,7 +71,7 @@ An exhausted elaboration budget reports `limit` instead. Check `budget.cause`
 and the remaining fuel, arena space and, when exporting tables, node allowance.
 For long terms the printer uses `…`. Source failures in linked attachments
 also include `diagnostic` in JSON; the linked verdict is `UNKNOWN` (exit 2).
-If a specification fails to elaborate, `claim --json` returns `reason`
+If a specification fails to elaborate, `oath --json` returns `reason`
 and `diagnostic` without a candidate digest (exit 2).
 
 ## Reading the language
@@ -288,7 +288,11 @@ This keeps the quotient and remainder symbolic throughout checking.
 
 ## Attaching a proof to a Blood function
 
-This section covers ordinary contracts. For a proof against a separately
+For a marked function you can put a `.proof` next to the `.blood` file.
+See [discovery and precedence](SUPPORT.md#discover-functions-with-oath).
+To compare two functions directly, write a single `attach entry`
+for both runs as in the [tile example](OATHS.md#direct-blood-reference-oaths).
+For a proof against a separately
 approved function and domain, see [Oath attachments](OATHS.md#writing-an-attachment).
 For a caller with read-only inputs, see [reuse a scalar proof](SLICES.md#reuse-a-scalar-proof)
 and [compare two slices](SLICES.md#compare-two-slices). Both use the same
@@ -352,10 +356,12 @@ an explicit signature.
 
 | Request | Short roles in order | Other obligations |
 |---|---|---|
-| Contract or Oath proof | `entry`, `live` | Keep `theorem progress` for the Boolean scan or `theorem all_widths` for the published mean when printed. |
-| Slice caller | `entry`, `live` | Keep explicit `theorem swap` for the left caller of a [substitution](SLICES.md#substitute-a-helper). |
-| Wrong result under an Oath | `domain`, `expected` | Prove the requested input and answer. See the [point example](OATHS.md#refute-a-wrong-result). |
-| Trap under an Oath | `domain` | The evaluator must confirm the trap. |
+| Contract or scalar Oath manifest | `entry`, `live` | Keep `theorem progress` for the Boolean scan or `theorem all_widths` for the published mean when printed. |
+| Slice Oath manifest | `entry`, `live` | Keep explicit `theorem swap` for the left caller of a [substitution](SLICES.md#substitute-a-helper). |
+| Direct Blood-Reference Oath | `entry` | Prove both runs terminate normally and agree on the reference interval. For a [counterexample](OPTIMIZATION.md#faulty-bitmask), prove the reference agrees with itself throughout that interval. |
+| [All-input read-only proof](SLICES.md#prove-safety-for-every-represented-length) | `entry` | Prove normal termination on every represented call, including calls to the selected helper. |
+| Wrong result under an Oath manifest | `domain`, `expected` | Prove the requested input and answer. See the [point example](OATHS.md#refute-a-wrong-result). |
+| Trap under an Oath manifest | `domain` | The evaluator must confirm the trap. |
 
 Use the shorthand only in the attachment itself. For a graph this means
 the final `goal` module. Its imports and earlier roles are in scope;
@@ -408,11 +414,13 @@ root to copy the names from your build and check all four proofs:
 )
 ```
 
-`--proof` takes one UTF-8 `.proof` file for one named `prove` target. It
-bypasses cache reads and automatic proof and counterexample search. A missing,
-unfinished or mismatched proof gives `UNKNOWN`. The verifier checks the
-attachment against the linked program before caching the certificate.
-`--proof` with `replay`, a marked batch or
+`--proof` takes one UTF-8 `.proof` file for one selected `prove` target.
+You can name the target or let Blood Oath discover a single `@oath`
+function. The flag bypasses cache reads and automatic proof and
+counterexample search. A missing, unfinished or mismatched proof gives
+`UNKNOWN`. The verifier checks the attachment against the linked program
+before caching the certificate. Multiple marked targets with one explicit
+attachment give `UNKNOWN`. Combining `--proof` with `replay` or
 `--dump-obligations` is a usage error (exit 2).
 
 The [attachment elaborator](../proof/module.blood) starts with the
@@ -509,14 +517,14 @@ blood-oath proof check math/addition.proof --costs
 blood-oath proof bench math/combined.proof --dag --costs --json > build/costs.json
 ```
 
-Use `--costs` with `proof` commands, `claim`, `prove`, `replay` or `equiv`.
+Use `--costs` with `proof` commands, `oath`, `prove`, `replay` or `equiv`.
 `--dump-obligations` only prints a template, so it cannot be combined with
 `--costs`. With `--json`, the optional `costs` object has two parts:
 
 - `checking` describes **one successful check of the final module or
   graph**. `modules[i].declarations[j]` uses zero-based indices in the
   checked tables. Each declaration includes its name and `statement_nodes`,
-  `definition_nodes` and `proof_nodes`. For a successful `claim` the graph
+  `definition_nodes` and `proof_nodes`. For a successful `oath` the graph
   is the specification. An OCV1 violation has no proof tables to profile.
 - `elaboration` is an array of passes. `source` includes bodies;
   `statements` skips theorem bodies in `.proof` sources. Standalone Check against

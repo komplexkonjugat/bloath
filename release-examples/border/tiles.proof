@@ -1,0 +1,4 @@
+import machine
+
+def allowed(n: Nat) -> Bool { le(n,1000000) }
+def perimeter(n: Nat) -> Nat { 4*(n+1) }

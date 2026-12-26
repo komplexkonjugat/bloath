@@ -54,7 +54,15 @@ priv fn direct_counter(p: Program, a: Trace, q: Program, b: Trace, x: u64, opt: 
     (move h,move v)
 }
 
-fn run_reference(p: Program, q: Program, opt: Options, mut r: Report) -> Option<Verdict>
+fn Reference.covers_export(c: Reference, q: Program, t: Trace) -> bool {
+    if c.input.signed || !(c.input.width is 8 | 16 | 32 | 64) { return false }
+    if c.domain.lo == 0 && c.domain.hi == maximum(c.input.width) { return true }
+    // Re-read the candidate's written clauses AND their linked denial
+    // edges. Neither a witness nor the reference's own checks suffice.
+    (try reference(q,t)) is .Ok(other) && other == c
+}
+
+fn run_reference(p: Program, q: Program, opt: Options, mut r: Report) -> Option<(Verdict,ReleaseProof)>
     needs { std.sys.Fs } fails { Problem }
 {
     let a = trace(p)?
@@ -132,6 +140,14 @@ fn run_reference(p: Program, q: Program, opt: Options, mut r: Report) -> Option<
         if normal_value(q,b,[x],"implementation admission witness",true)? != original {
             fail Problem { why: "reference and implementation disagree at admission" }
         }
+        if opt.optimization.explain {
+            r.optimization = .Some(Optimization { scope: .Some(OptScope {
+                domain: "${c.input.label()} ${c.domain.lo}..${c.domain.hi} inclusive",
+                coverage: if !c.covers_export(q,b) { "unrestricted-entry-uncovered" }
+                    else if c.domain.lo == 0 && c.domain.hi == maximum(c.input.width) { "all represented inputs" }
+                    else { "matching entry requires" },
+                result: "same normal result, equal to ${p.target}" }) })
+        }
         graph_verdict(cost)
     }
     if opt.emit_bir {
@@ -139,7 +155,7 @@ fn run_reference(p: Program, q: Program, opt: Options, mut r: Report) -> Option<
         let ref = "${path[0..path.len-4]}.ref.bir"
         for out in [path,ref.clone()] {
             validate_output(reference_file,out)?
-            validate_output(opt.file,out)?
+            validate_bir_output(opt,out)?
         }
         let bytes = p.module.bytes.view_of()
         if blood.digest("oath.bir.v1",bytes) != p.bir { fail Problem { why: "reference BIR digest mismatch" } }
@@ -147,5 +163,8 @@ fn run_reference(p: Program, q: Program, opt: Options, mut r: Report) -> Option<
     }
     record_graph(artifact,graph,cost,opt,src,mut r,mut meter)?
     r.costs = cost_report(move meter)
-    .Some(move verdict)
+    let all: ReleaseProof = if opt.optimization.output != "" && counter is .None {
+        .Direct { reference: p.clone(), hash: move hash, witness: x, graph: move graph }
+    } else { .Absent }
+    .Some((move verdict,move all))
 }

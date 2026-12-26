@@ -50,7 +50,9 @@ def libraryEnvelope (release : Bool) : Read (Annotated Image) := do
   guard ((← uint) = count)
   let bodies ← ids.mapM fun i => do
     let f ← frame size types i (i == 0)
-    guard (f.exported.isSome = (release && i == 0))
+    -- The verification entry may itself be exported. A release must
+    -- export it. `frame` forbids exports on all other definitions.
+    guard (!release || i != 0 || f.exported.isSome)
     return f
   guard (strings = (bodies.filterMap (·.exported) ++ [target]).eraseDups)
   expect 0 -- services
