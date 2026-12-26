@@ -1,5 +1,5 @@
 /// The emitter consumes the two UnitInputs, never producer-supplied IR.
-/// Only one stock-rendered function may change in a cold Library export.
+/// A library comparison and a project build use the same typed renderer.
 namespace oath
 
 priv struct Definition {
@@ -9,27 +9,37 @@ priv struct Definition {
     weights: Vec<str>
 }
 
-priv fn render_definition(unit: compiler.UnitInput) -> Definition fails { Problem } {
+priv fn render_definition(unit: compiler.UnitInput, linkage: compiler.IrLinkage = .Hidden, base: u64 = 0)
+    -> Definition fails { Problem }
+{
     let bad = Problem { why: "expected a single placed definition with only branch weights" }
-    let name = compiler.unit_sym_text(unit.self_sym.fn_sym)
+    let leaf = linkage is .AvailableExternally
+    let name = if leaf {
+        if unit.leaves.len() != 1 { fail bad }
+        unit.leaves[0].sym.clone()
+    } else { compiler.unit_sym_text(unit.self_sym.fn_sym) }
     let cfg = compiler.ShardConfig { target: unit.target.clone() }
     let glue = Set.new<str>()
-    let result = try { compiler.emit_fn_unit_in_shard(unit.clone(),0,mut glue)? }
+    let result = try { compiler.emit_fn_unit_in_shard(unit.clone(),base,mut glue)? }
         catch { compiler.BodyGap { reason } => fail Problem { why: reason }, _ => fail bad }
     let shard = compiler.ShardAssembly {}
     let header = compiler.shard_finish(shard,cfg) ?? fail bad
     let found = false
     let support: Vec<(str,str)> = []
     let weights: Vec<str> = []
-    for row in result.rows {
+    for row in mut result.rows {
         if row.key == name && row.def is .Fn { def: f } {
-            if found || !(row.kind is .Define) || f.sym != name || f.dbg != "" { fail bad }
+            if found || !(row.kind is .Define) || f.sym != name || f.dbg != "" ||
+               !(if leaf { f.linkage is .AvailableExternally } else { f.linkage is .Hidden }) { fail bad }
+            if linkage is .Internal { compiler.shard_internal_row(mut row,name) }
             compiler.shard_add_row(mut shard,row) ?? fail bad
             found = true
         } else if row.key.starts_with("!") {
-            // Stock reserves !0 and !1 for cold branches. Accept local
-            // weights only at their original base and with no renumbering.
-            if !(row.kind is .Named) || !(row.def is .Text) || row.key != "!${weights.len()}" ||
+            // Stock reserves !0 and !1 for cold branches. Each unit's
+            // local metadata follows the preceding units in its shard.
+            let i = weights.len()
+            let id = if i < 2 { i } else { base+i }
+            if !(row.kind is .Named) || !(row.def is .Text) || row.key != "!$id" ||
                !row.text.starts_with("${row.key} = !{!\"branch_weights\", ") || !row.text.ends_with("}\n") {
                 fail bad
             }
@@ -44,6 +54,16 @@ priv fn render_definition(unit: compiler.UnitInput) -> Definition fails { Proble
     if !found || !s.starts_with(header) || s.len <= header.len || weights.len() != result.metadata_count+2 { fail bad }
     let declaration = compiler.shard_fn_decl(shard,name) ?? fail bad
     Definition { text: s[header.len..s.len].clone(), declaration, support, weights }
+}
+
+// A metadata reference must resolve to one complete row in this shard.
+// A comment containing the row or two different bodies for the same
+// node cannot establish that correspondence.
+priv fn placed_weight(ir: str, row: str) -> bool {
+    let end = std.text.find(row," = ") ?? return false
+    let key = row[0..end+3]
+    let at = std.text.find(ir,key) ?? return false
+    (at == 0 || ir.byte(at-1) == '\n') && ir[at..ir.len].starts_with(row) && std.text.count(ir,key) == 1
 }
 
 priv struct Shards { units: Vec<str>, index: u64, replacement: str }
@@ -125,27 +145,53 @@ priv fn release_cc(path: str, target: str, portable: blood.emit.CcIdentity) -> b
     cc
 }
 
-priv struct Objects { files: Vec<str>, digests: Vec<str> }
+struct Objects {
+    files: Vec<str>
+    digests: Vec<str>
+    sources: Vec<(str,u64,str)> = []
+}
 
-priv fn compile_objects(dir: str, shards: Shards, cc_path: str, cc: blood.emit.CcIdentity)
+fn run_clang(commands: Vec<std.sys.Command>) -> Vec<std.sys.Output>
+    needs { std.os.Libc, std.sys.Process } fails { Problem }
+{
+    let width = blood.emit.emit_width()
+    let pool = blood.drive_core.jobserver_open(3)
+    defer blood.drive_core.jobserver_close(pool)
+    let lease = blood.drive_core.jobserver_acquire(pool,width)
+    defer blood.drive_core.jobserver_release(mut lease)
+    let result = std.sys.run_batch(commands,lease.width(width)) ?? fail Problem { why: "cannot run Clang" }
+    if result.len() != commands.len() { fail Problem { why: "incomplete Clang results" } }
+    result
+}
+
+priv fn compile_objects(dir: str, units: Vec<str>, cc_path: str, cc: blood.emit.CcIdentity,
+                        purpose: blood.drive_core.EmitPurpose = .Release)
     -> Objects needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
 {
     let bad = Problem { why: "cannot compile fresh LLVM objects" }
     let commands: Vec<std.sys.Command> = []
     let objects = Objects { files: [], digests: [] }
-    let n = shards.units.len()
-    for i in 0..n+1 {
+    let seen = Set.new<str>()
+    if !(cc.backend is .Clang) { fail bad }
+    let level = blood.emit.emit_backing_spec_from_cc(cc,purpose,false).opt_level
+    // Blood 0.0.23's size tiers key the original shard with the version
+    // of emit_ir_with_size_attr. This changes ordering in ThinLTO.
+    let identity = cc.clone()
+    if blood.emit.libllvm_level_is_size(level) { identity.version.push(" s5") }
+    for i in 0..units.len() {
         // A module without a source_filename inherits the input name in
         // ThinLTO bitcode. Never put a random scratch path in that identity.
-        let src = "$i.ll"
-        let ir = if i == n { shards.replacement } else { shards.units[i] }
+        let digest = ir_digest(units[i])
+        let src = "$digest.ll"
+        let ir = blood.emit.emit_ir_with_size_attr(units[i],level)
         // ThinLTO uses object names when ordering thread-local storage.
-        // Recreate Blood's O3 names in this empty, private directory. No
+        // Recreate Blood's names in this empty, private directory. No
         // lookup, receipt or write goes to the compiler's object cache.
-        let key = compiler.derive_key("blood.unit.obj.v4",cc,ir_digest(ir))
+        let key = compiler.derive_key("blood.unit.obj.v4",identity,digest)
         let obj = blood.emit.blob_path(dir,.Obj,blood.Hash.of_def(key))
-        if objects.files.contains(obj) { fail bad }
+        if !seen.insert(obj.clone()) { fail bad }
         std.sys.Fs.write_atomic("$dir/$src",ir) ?? fail bad
+        objects.sources.push(("$dir/$src",ir.len,sha(ir)))
         let cmd = std.sys.command(cc_path)
         std.sys.in_dir(mut cmd,dir)
         cmd.args = ["-c"]
@@ -154,13 +200,7 @@ priv fn compile_objects(dir: str, shards: Shards, cc_path: str, cc: blood.emit.C
         commands.push(move cmd)
         objects.files.push(move obj)
     }
-    let width = blood.emit.emit_width()
-    let pool = blood.drive_core.jobserver_open(3)
-    defer blood.drive_core.jobserver_close(pool)
-    let lease = blood.drive_core.jobserver_acquire(pool,width)
-    defer blood.drive_core.jobserver_release(mut lease)
-    let result = std.sys.run_batch(commands,lease.width(width)) ?? fail bad
-    if result.len() != objects.files.len() { fail bad }
+    let result = run_clang(commands)?
     for i in 0..result.len() {
         if !(result[i].status is .Code { code: 0 }) { fail Problem { why: "Clang failed on shard $i: ${result[i].stderr}" } }
         let obj = std.sys.Fs.read_regular_bounded(objects.files[i],64*1024*1024) ?? fail bad
@@ -203,7 +243,7 @@ priv fn replace_definition(move units: Vec<str>, original: compiler.UnitInput, c
         fail Problem { why: "replacement changed the LLVM declaration or needs additional support rows" }
     }
     let pair = splice(move units,old.text,next.text)?
-    if old.weights != next.weights || old.weights.any(|row| std.text.count(pair.units[pair.index],row) != 1) {
+    if old.weights != next.weights || old.weights.any(|row| !placed_weight(pair.units[pair.index],row)) {
         fail Problem { why: "missing or changed LLVM branch weights" }
     }
     pair
@@ -245,7 +285,8 @@ fn emit_release(dir: str, prog: blood.query.ClosedBundle, emitter: compiler.Unit
     stage = "compile"
     r.cc = cc.version.clone()
     r.flags = cc.flags.clone()
-    let objects = compile_objects(dir,shards,cc_path,cc)?
+    shards.units.push(shards.replacement.clone())
+    let objects = compile_objects(dir,shards.units,cc_path,cc)?
     let extra = objects.files.pop() ?? fail Problem { why: "missing replacement object" }
     let digest = objects.digests.pop() ?? fail Problem { why: "missing object digest" }
     stage = "link"

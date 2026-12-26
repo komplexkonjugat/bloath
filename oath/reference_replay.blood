@@ -163,7 +163,7 @@ fn run_reference(p: Program, q: Program, opt: Options, mut r: Report) -> Option<
     }
     record_graph(artifact,graph,cost,opt,src,mut r,mut meter)?
     r.costs = cost_report(move meter)
-    let all: ReleaseProof = if opt.optimization.output != "" && counter is .None {
+    let all: ReleaseProof = if (opt.optimization.output != "" || (q.project && c.covers_export(q,b))) && counter is .None {
         .Direct { reference: p.clone(), hash: move hash, witness: x, graph: move graph }
     } else { .Absent }
     .Some((move verdict,move all))

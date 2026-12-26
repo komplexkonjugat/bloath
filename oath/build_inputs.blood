@@ -1,0 +1,157 @@
+/// Revalidate the checkout and all proof inputs under the output lock.
+/// The compiler's ordinary load excludes test batches. External packages
+/// have virtual paths in the checkout and live in the resolved package cache.
+namespace oath
+
+struct BuildInputs {
+    cache: Option<str>
+    observed: Map<str,blood_core.ContentDigest>
+    store: blood.drive.QueryStd
+    siblings: Vec<(Vec<str>,Option<str>)> = []
+    proofs: Map<str,str> = Map.new()
+    originals: Map<str,str> = Map.new()
+}
+
+// A compiler workspace already contains the standard library. The
+// read-only driver cannot also mount it. Require every standard-library
+// input in this checkout to match the installed, image-bound source rows.
+fn check_local_std(mut lib: blood.drive.QueryStd, read: blood.drive.Qv2Read)
+    needs { std.os.Libc } fails { Problem }
+{
+    let bad = Problem { why: "the checkout's standard library differs from the sealed store" }
+    let disk = blood.drive_core.system_disk()
+    lib.load(mut disk,.None) ?? fail bad
+    let files = lib.files ?? fail bad
+    let expected = Map.new<str,str>()
+    for row in files {
+        let record = row.checkout ?? fail bad
+        if record.path != row.path || read.observed.get_cloned(row.path) != .Some(blood.query.as_digest(record.digest)) {
+            fail Problem { why: "standard-library source differs from the sealed store: ${row.path}" }
+        }
+        expected.insert(row.path.clone(),record.batch.clone())
+    }
+    let ids = Set.new<blood.PackageId>()
+    for p in read.program.pkgs {
+        if p.trust is .Std { let _ = ids.insert(p.id) }
+    }
+    for f in read.program.files {
+        if !ids.contains(blood.ingest.pkg_id_of_path(read.program.pkgs,f.path)) { continue }
+        if expected.remove(f.path) != .Some(f.batch.clone()) { fail Problem { why: "unexpected standard-library source: ${f.path}" } }
+    }
+    if expected.len() != 0 { fail bad }
+}
+
+fn BuildInputs.check_store(inputs: BuildInputs, dest: Option<std.sys.FileId>)
+    needs { std.os.Libc, std.sys.Fs } fails { Problem }
+{
+    let bad = Problem { why: "sealed standard library changed during build" }
+    let initial = inputs.store
+    let root = std.os.physical_path(initial.dir) ?? fail bad
+    let disk = blood.drive_core.system_disk()
+    // QueryStd.key is only the row key. Require the complete original
+    // manifest identity and rehash all three tables under that seal.
+    let key = blood.drive.k2_std_key(initial.image,initial.packages,initial.paths,initial.paths.len(),
+        initial.rows,initial.rows_digest,initial.pack_digest,initial.catalog,initial.sources,initial.key)
+    let m = (blood.drive.k2_std_manifest(mut disk,initial.dir) ?? fail bad) ?? fail bad
+    if !blood.drive.k2_manifest_ok(m,initial.image) || m.key != key || m.dev_runtime != initial.dev_runtime { fail bad }
+    disjoint(dest,"$root/${blood.drive.K2_MANIFEST_NAME}")?
+    let bundle = blood.drive.std_bundle(initial.dir,initial.key)
+    for (name,domain,digest) in [("std.pack","b2.drive.k2-std-pack.v1",initial.pack_digest),
+                                 ("std.names",blood.drive.STD_NAMES_DOMAIN,initial.catalog),
+                                 ("std.sources",blood.drive.STD_SOURCES_DOMAIN,initial.sources)] {
+        let path = "$bundle/$name"
+        disjoint(dest,path)?
+        let raw = std.sys.Fs.read_regular_bounded(path,64*1024*1024) ?? fail bad
+        if blood_core.digest(domain,raw.view_of()) != digest { fail bad }
+    }
+}
+
+fn project_path(root: str, cache: Option<str>, path: str) -> str fails { Problem } {
+    if blood.drive_core.pkg_external_split(path) is .Some(external) {
+        let bad = Problem { why: "cannot locate package input $path" }
+        return blood.drive_core.pkg_external_cache_path(cache ?? fail bad,external) ?? fail bad
+    }
+    std.path.join(root,path)
+}
+
+priv fn proof_bytes(path: str) -> std.bytes.Bytes needs { std.sys.Fs } fails { Problem } {
+    std.sys.Fs.read_regular_bounded(path,oath.proof.MAX_BYTES)
+        ?? fail Problem { why: "cannot read proof input $path" }
+}
+
+// Pin the choice as well as the bytes. A new, higher priority sibling
+// invalidates the build even when the previous attachment still exists.
+fn BuildInputs.attachment(mut inputs: BuildInputs, pr: Project, p: Program)
+    -> Option<str> needs { std.sys.Fs } fails { Problem }
+{
+    let source = p.sources[0]
+    let path = std.path.join(pr.root,source.file)
+    let candidates = sibling_paths(path,source)
+    let selected = first_sibling(candidates)?
+    inputs.siblings.push((move candidates,selected.clone()))
+    let file = selected ?? return .None
+    // Imports are siblings. Discover them with the proof reader, then
+    // give elaboration a private copy of exactly the bytes we hashed,
+    // including the import headers. A changed import cannot cause the
+    // checker to open an unrecorded file in the user's checkout.
+    let dir = "${pr.work}/proof-${inputs.siblings.len()}"
+    let bad = Problem { why: "cannot capture proof inputs for $file" }
+    let parent = std.path.parent_in(std.path.host_flavor(),file) ?? fail bad
+    std.sys.Fs.create_dir_mode(dir,448) ?? fail bad
+    let paths: Vec<str> = [file.clone()]
+    if p.views || signed_entry(p) {
+        let kind: ExecutionLibrary = if p.views { .Views }
+            else if trace(p)?.recursion is .Some { .Recursion } else { .Loops }
+        let l = direct_library(p.base,[],kind)?
+        let s = l.sources()
+        if (try s.attach(file,l.name())) is .Err(d) { fail source_problem(d) }
+        paths = [name.clone() for name in s.files.keys_view()]
+    }
+    let remaining = oath.proof.MAX_BYTES
+    for name in paths {
+        let leaf = std.path.file_name_in(std.path.host_flavor(),name) ?? fail bad
+        if !leaf.ends_with(".proof") || name != "$parent/$leaf" { fail bad }
+        let bytes = proof_bytes(name)?
+        if bytes.len() > remaining { fail bad }
+        remaining -= bytes.len()
+        inputs.pin(name,sha(bytes.view_of()))?
+        inputs.originals.insert("$dir/$leaf",name.clone())
+        std.sys.Fs.write_atomic("$dir/$leaf",bytes.view_of()) ?? fail bad
+    }
+    let leaf = std.path.file_name_in(std.path.host_flavor(),file) ?? fail bad
+    .Some("$dir/$leaf")
+}
+
+priv fn BuildInputs.pin(mut inputs: BuildInputs, path: str, move value: str) fails { Problem } {
+    if inputs.proofs.get_view(path) is .Some(prev) && prev != value {
+        fail Problem { why: "proof changed during build: $path" }
+    }
+    inputs.proofs.insert(path.clone(),value)
+}
+
+fn BuildInputs.confirm(inputs: BuildInputs, pr: Project, dest: Option<std.sys.FileId> = .None)
+    needs { std.os.Libc, std.sys.Fs } fails { Problem }
+{
+    let disk = blood.drive_core.system_disk()
+    let bad = Problem { why: "project inputs changed during build" }
+    pr.confirm_selection(mut disk)?
+    let now = blood.drive_core.pkg_discover_for(mut disk,pr.root,.Ordinary) ?? fail bad
+    if now.package_cache != inputs.cache || now.unnameable.len() != 0 || now.files.len() != inputs.observed.len() { fail bad }
+    check_build_parent(pr.destination.parent,inputs.store.dir,inputs.cache)?
+    for file in now.files {
+        let path = project_path(pr.root,now.package_cache,file.path)?
+        disjoint(dest,path)?
+        let text = std.sys.Fs.read_text(path) ?? fail bad
+        let digest = blood.query.as_digest(blood.ingest.source_digest(text))
+        if inputs.observed.get_cloned(file.path) != .Some(digest) { fail Problem { why: "source changed during build: $path" } }
+    }
+    for (candidates,selected) in inputs.siblings {
+        if first_sibling(candidates)? != selected { fail Problem { why: "sibling proof selection changed during build" } }
+    }
+    for path in inputs.proofs.keys_view() {
+        disjoint(dest,path)?
+        let bytes = proof_bytes(path)?
+        if inputs.proofs.get_cloned(path) != .Some(sha(bytes.view_of())) { fail Problem { why: "proof changed during build: $path" } }
+    }
+    if (blood.drive_core.pkg_manifest_hash(mut disk,pr.root) ?? fail bad) != pr.manifest { fail bad }
+}

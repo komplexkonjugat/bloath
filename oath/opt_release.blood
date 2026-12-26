@@ -117,12 +117,13 @@ priv fn release_map(m: compiler.BirModule, u: compiler.UnitInput, refs: Vec<bloo
     map
 }
 
-fn match_unit(release: OptWire, u: compiler.UnitInput, refs: Vec<blood.link.DefRef>) fails { Problem } {
+fn match_unit(release: OptWire, u: compiler.UnitInput, refs: Vec<blood.link.DefRef>,
+              runtime: compiler.RtMode = .Library) fails { Problem } {
     let m = release.wire.module
     let map = release_map(m,u,refs)?
     let f = m.functions[0].function
     let bad = Problem { why: "release frame differs from the direct unit" }
-    if u.target != release.wire.target || !(u.rt_mode is .Library) || u.unchecked_bounds ||
+    if u.target != release.wire.target || blood.codec.pack(u.rt_mode) != blood.codec.pack(runtime) || u.unchecked_bounds ||
        counted_or_extended(u) || f.wired.len() != 0 || f.needs.len() != 0 || f.call_caps.len() != 0 { fail bad }
     let normalized = compiler.remap_unit_function(map,f)
     for row in f.call_muts {
@@ -140,12 +141,12 @@ priv fn counted_or_extended(u: compiler.UnitInput) -> bool {
 // Build the entry alone. The stock whole-shard export below verifies the
 // remaining functions and attached leaves. An unavailable dependency here
 // or any difference in the rendered definition stops the transaction.
-priv fn direct_input(u: blood.emit.DirectFnUnit, tbl: blood.emit.EmitFrozenTable)
+priv fn direct_input(u: blood.emit.DirectFnUnit, tbl: blood.emit.EmitFrozenTable, runtime: compiler.RtMode = .Library)
     -> blood.link.DirectUnitInputDefs fails { Problem }
 {
     let bad = Problem { why: "unsupported release unit environment" }
     let f = blood.link.decode_unit_parts(u.content,u.unit,u.unit_refs,u.unit.body) ?? fail bad
-    if u.counted || tbl.unchecked_bounds || !(tbl.rt_mode is .Library) { fail bad }
+    if u.counted || tbl.unchecked_bounds || blood.codec.pack(tbl.rt_mode) != blood.codec.pack(runtime) { fail bad }
     let target = compiler.target_from_triple(tbl.target) ?? fail bad
     let rt = compiler.runtime_decls_for_target(tbl.rt_mode,target)
     let (rt_index,rt_type_deps) = blood.link.direct_env_build_rt_index(rt)
@@ -247,7 +248,7 @@ priv fn recheck_total(p: Program, all: ReleaseProof) needs { std.sys.Fs } fails 
 // Stock proof inference has no import for the new justifying theorem.
 // Accept its refusal only at the newly justified site, after the complete
 // unedited input has passed. Never mint a VerifiedUnit for an edited body.
-priv fn stock_candidate(u: compiler.UnitInput, e: OptEdit) -> str fails { Problem } {
+priv fn stock_candidate(u: compiler.UnitInput, e: OptEdit, leaf: Option<u32> = .None) -> str fails { Problem } {
     let bad = Problem { why: "unexpected stock verification result for the candidate" }
     compiler.verify_unit_input(u) ?? fail bad
     let .Err(f) = try blood.prove.verify_direct_unit(u.clone()) else { fail bad }
@@ -260,7 +261,7 @@ priv fn stock_candidate(u: compiler.UnitInput, e: OptEdit) -> str fails { Proble
         "IntRemChecked" => .DivByZero
         _ => fail bad
     }
-    if f.leaf is .Some || site != expected || f.block.to_u64() != e.site.block ||
+    if f.leaf != leaf || site != expected || f.block.to_u64() != e.site.block ||
        f.inst.to_u64() != e.site.instruction || f.origin != e.operation.origin { fail bad }
     "refused selected proof annotation"
 }

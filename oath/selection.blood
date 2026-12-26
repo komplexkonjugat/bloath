@@ -29,19 +29,12 @@ fn Capture.include(mut capture: Capture, path: str, source: str, display: str = 
     }
     for item in tree.items {
         let name = blood.surface_binding(tree,item)
-        let .Fn { params, .. } = item.kind else {
+        let .Fn { .. } = item.kind else {
             let _ = capture.other.insert(name.clone())
             continue
         }
         let _ = capture.functions.insert(name.clone())
-        // Select a linker profile only. The consumer checks the actual
-        // parameter types, ownership and calling convention after linking.
-        for param in params {
-            let ty = tree.types[param.ty.index()].kind
-            if ty is .Slice || (ty is .Array { elem, .. } && tree.types[elem.index()].kind is .Path { name: "u32" }) {
-                let _ = capture.sequences.insert(name.clone())
-            }
-        }
+        if sequence_parameters(tree,item) { let _ = capture.sequences.insert(name.clone()) }
         // A standalone @export needs the same symbol declaration as a
         // checked-in package. Never grant a wildcard or enable foreign calls.
         if capture.single_file {
@@ -67,12 +60,29 @@ fn Capture.include(mut capture: Capture, path: str, source: str, display: str = 
     }
 }
 
+// Select a linker profile only. The consumer checks the actual
+// parameter types, ownership and calling convention after linking.
+fn sequence_parameters(tree: blood.Surface, item: blood.SurfaceItem) -> bool {
+    let .Fn { params, .. } = item.kind else { return false }
+    for param in params {
+        let ty = tree.types[param.ty.index()].kind
+        if ty is .Slice || (ty is .Array { elem, .. } && tree.types[elem.index()].kind is .Path { name: "u32" }) {
+            return true
+        }
+    }
+    false
+}
+
 // Prefer the qualified name where two namespaces share a directory,
 // then the short name, then the source stem. All paths refer to the
 // caller's checkout, never to a compiler scratch package.
 fn sibling(file: str, p: Program) -> Option<str> needs { std.sys.Fs } fails { Problem } {
     let s = p.sources[0]
     let path = if s.file == "" { file.clone() } else { "$file/${s.file}" }
+    first_sibling(sibling_paths(path,s))?
+}
+
+fn sibling_paths(path: str, s: Source) -> Vec<str> {
     let dir = std.path.parent_in(std.path.host_flavor(),path) ?? "."
     let candidates: Vec<str> = []
     let name = s.definition.label
@@ -82,6 +92,10 @@ fn sibling(file: str, p: Program) -> Option<str> needs { std.sys.Fs } fails { Pr
         }
     }
     if path.ends_with(".blood") { candidates.push("${path[0..path.len-6]}.proof") }
+    candidates
+}
+
+fn first_sibling(candidates: Vec<str>) -> Option<str> needs { std.sys.Fs } fails { Problem } {
     for candidate in candidates {
         let exists = std.sys.Fs.exists(candidate) ?? fail Problem { why: "cannot inspect sibling $candidate" }
         if exists { return .Some(candidate.clone()) }
@@ -120,12 +134,12 @@ priv fn read_source(path: str) -> str needs { std.sys.Fs } fails { Problem } {
 
 /// Ordinary commands can dispatch to another installed Blood. A proof
 /// command must have the verifier built for the target project's compiler.
-fn Capture.check_toolchain(input: Capture) needs { std.os.Libc, std.sys.Fs } fails { Problem } {
+fn Capture.check_toolchain(input: Capture) needs { std.os.Libc } fails { Problem } {
     if input.single_file { return }
-    let workspace = "${input.root}/workspace.blood"
-    let has_workspace = std.sys.Fs.exists(workspace) ?? fail Problem { why: "cannot inspect $workspace" }
-    let path = if has_workspace { workspace } else { "${input.root}/package.blood" }
     let disk = blood.drive_core.system_disk()
+    let workspace = "${input.root}/workspace.blood"
+    let has_workspace = blood.drive_core.pkg_has_workspace_manifest(mut disk,workspace)
+    let path = if has_workspace { workspace } else { "${input.root}/package.blood" }
     let pin = try {
         let text = blood.drive_core.pkg_file_text(mut disk, path)?
         blood.drive_core.pkg_toolchain_extract_pin(text)?
@@ -135,19 +149,24 @@ fn Capture.check_toolchain(input: Capture) needs { std.os.Libc, std.sys.Fs } fai
     }
 }
 
+fn discover_sources(mut disk: blood.drive_core.Disk, root: str)
+    -> blood.drive_core.PkgProgram needs { std.os.Libc } fails { Problem }
+{
+    try { blood.drive_core.pkg_discover_for(mut disk,root,.Ordinary)? } catch {
+        blood.drive_core.WorkspaceFault.Malformed { path, at } => fail Problem { why: "$path: $at" }
+        blood.drive_core.WorkspaceFault.Missing { path } => fail Problem { why: "missing workspace file: $path" }
+        blood.drive_core.WorkspaceFault.Unreadable { path } => fail Problem { why: "cannot read workspace file: $path" }
+        e => fail Problem { why: blood.drive_core.pkg_manifest_refusal_text(e) }
+    }
+}
+
 fn capture_path(path: str, dir: str) -> Capture needs { std.os.Libc, std.sys.Fs } fails { Problem } {
     let root = std.sys.Fs.resolve(path) ?? fail Problem { why: "cannot resolve $path" }
     let info = std.sys.Fs.stat(root) ?? fail Problem { why: "cannot read $path" }
     if info.kind is .File { return standalone(read_source(root)?, dir, path)? }
     if !(info.kind is .Dir) { fail Problem { why: "expected a file or directory at $path" } }
     let disk = blood.drive_core.system_disk()
-    let program = try { blood.drive_core.pkg_discover(mut disk, root)? }
-        catch {
-            blood.drive_core.WorkspaceFault.Malformed { path: file, at } => fail Problem { why: "$file: $at" }
-            blood.drive_core.WorkspaceFault.Missing { path: file } => fail Problem { why: "missing workspace file: $file" }
-            blood.drive_core.WorkspaceFault.Unreadable { path: file } => fail Problem { why: "cannot read workspace file: $file" }
-            _ => fail Problem { why: "cannot discover a Blood package or workspace at $path" }
-        }
+    let program = discover_sources(mut disk,root)?
     let input = Capture { root }
     for file in program.files {
         // A broken file blocks verification of this snapshot. Continue

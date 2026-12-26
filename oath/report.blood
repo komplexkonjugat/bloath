@@ -110,8 +110,8 @@ fn Report.code(r: Report) -> u8 {
     if r.proof is .Some { 0 } else if r.counterexample is .Some { 1 } else { 2 }
 }
 
-priv fn Location.render(at: Location, file: str) -> str {
-    let path = if at.file == "" { file.clone() } else { "$file/${at.file}" }
+fn Location.render(at: Location, file: str) -> str {
+    let path = std.path.join(file,at.file)
     let where_at = if at.line == 0 { path } else { "$path:${at.line}:${at.column}" }
     if at.expression == "" { "$where_at in ${at.function}" }
     else { "$where_at in ${at.function}: ${at.expression}" }

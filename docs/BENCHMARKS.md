@@ -1,4 +1,7 @@
-# Blood Oath 0.6.0 measurements
+# Blood Oath 0.7.0 measurements
+
+The measurements and build identities below are the 0.6.0 baseline.
+They cover the single-export examples. They do not measure project builds.
 
 The [worked example](OPTIMIZATION.md) proves that a packed sieve agrees
 with trial division for every input from 0 through 10,000,000. The

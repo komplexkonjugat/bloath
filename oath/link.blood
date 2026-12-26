@@ -139,7 +139,13 @@ priv fn reachable(prog: blood.query.ClosedBundle, entry: u64) -> Vec<blood.link.
 
 fn link_program(prog: blood.query.ClosedBundle, link: blood.query.LinkInputs, sites: blood.drive.ImportSites,
                 target: str, image: blood.Hash, library: blood.Hash, opts: LinkOptions) -> Program fails { Problem } {
-    let .Main { entry_unit, .. } = prog.entry else { fail Problem { why: "expected a single function entry" } }
+    let entry_unit = match opts.unit {
+        .Some(id) => prog.unit_by_id.get_cloned(id) ?? fail Problem { why: "missing selected build unit" }
+        .None => if prog.entry is .Main { entry_unit: i } { i } else { fail Problem { why: "expected a single function entry" } }
+    }
+    if entry_unit >= prog.units.len() || (opts.unit is .Some(id) && prog.units[entry_unit].id != id) {
+        fail Problem { why: "inconsistent entry in the selected closure" }
+    }
     let views = opts.views
     let units = reachable(prog, entry_unit)
     let entry = prog.units[entry_unit].unit.id
@@ -186,5 +192,6 @@ fn link_program(prog: blood.query.ClosedBundle, link: blood.query.LinkInputs, si
     }
     let bir = blood.digest("oath.bir.v1", bytes.view_of())
     let key = subject_key(target,image,library,sources,bir)
-    Program { target: target.clone(), platform: wire.target, image, library, bir, key, module: wire.module, sources, views, leaves }
+    Program { target: target.clone(), platform: wire.target, image, library, bir, key, module: wire.module,
+              sources, views, leaves, project: opts.unit is .Some }
 }
