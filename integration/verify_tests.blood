@@ -1,8 +1,12 @@
 namespace verify
 
 test "verification requires clean lint and actual uncached tests" {
-    assert summary("lint","{\"count\":0}") is .Some
-    assert summary("lint","{\"count\":1}") is .None
+    let clean = "{\"count\":0,\"errors\":0,\"warnings\":0,\"advice\":0,\"findings\":[]}"
+    assert summary("lint",clean) is .Some
+    assert summary("lint","{\"count\":0}") is .None
+    assert summary("lint",clean.replace("[]","[{}]")) is .None
+    assert summary("lint",clean.replace("[]","{}")) is .None
+    assert summary("lint",clean.replace("\"count\":0","\"count\":1")) is .None
     let row = "{\"requested_engine\":\"vm\",\"picked\":111,\"executed\":111,\"passed\":111,\"failed\":0,\"cached\":0,\"skipped\":0,\"refused\":0,\"omitted\":0}"
     assert summary("vm",row) is .Some
     assert summary("vm",row.replace("111","110")) is .None
@@ -10,6 +14,10 @@ test "verification requires clean lint and actual uncached tests" {
     assert summary("native",row.replace("vm","native")) is .None
     assert summary("native",row.replace("vm","native").replace("111","355")) is .None
     assert summary("native",row.replace("vm","native").replace("111","356")) is .Some
+    let focused = row.replace("vm","native").replace("111","25")
+    assert summary("native",focused,true) is .Some
+    assert summary("native",focused.replace("25","24"),true) is .None
+    assert summary("native",focused) is .None
     for key in ["failed","cached","skipped","refused","omitted"] {
         assert summary("vm",row.replace("\"$key\":0","\"$key\":1")) is .None
     }

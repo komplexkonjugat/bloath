@@ -4,7 +4,7 @@ namespace oath
 /// Load the seed compiler's library for these fixtures only.
 fn test_compiler(db: str) -> Compiler needs { std.os.Libc, std.sys.Env, std.sys.Fs } fails { Problem } {
     let exe = std.sys.which("blood", .BinaryOnly)
-    let id = blood.emit.resolve_image_identity_cached() ?? fail Problem { why: "cannot identify test executable" }
+    let id = blood.emit.resolve_image_identity_cached(.ReadWrite) ?? fail Problem { why: "cannot identify test executable" }
     let disk = blood.drive_core.system_disk()
     let env = std.sys.Env.var("BLOOD_STD_STORE")
     let found = blood.drive.resolve_std_store_with(mut disk, db, env, exe) ?? fail Problem { why: "cannot open BLOOD_STD_STORE" }
@@ -257,7 +257,7 @@ test "read the target project's toolchain pin before compiling or reusing a proo
         assert before.len() == 1 && before[0].code() == 0 && !before[0].cached
         // Even a previous compiler with the same BIR version cannot authorize a cache hit.
         opt.budget = 0
-        for pin in ["0.0.20","0.0.21","0.0.22"] {
+        for pin in ["0.0.20","0.0.21","0.0.22","0.0.23"] {
             std.sys.Fs.write_atomic(path, "$prefix, toolchain: \"$pin\" }")?
             let after = verify_batch(mut tool, input, "$root/db2", opt, input.marked)
             assert after.len() == 1 && after[0].code() == 2 && !after[0].cached

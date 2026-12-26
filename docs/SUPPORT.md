@@ -1,7 +1,7 @@
 # Which Blood programs can I verify?
 
 Start with the row closest to your function. Each row describes a combination
-exercised by the linked verifier on Blood 0.0.23 (BIR v31, `oath-bir-v4`).
+exercised by the linked verifier on Blood 0.0.24 (BIR v31, `oath-bir-v4`).
 Combining features from different rows may produce a different control-flow
 graph. Write a contract directly on the function, or use an [Oath](OATHS.md)
 to pin the specification outside the implementation.
@@ -24,7 +24,7 @@ function name selects exactly one marked candidate and returns one
 report. An absent or ambiguous selection gives `UNKNOWN`. `replay`
 takes an explicit name.
 
-Blood Oath's [embedded compiler](../integration/blood-0.0.23.patch)
+Blood Oath's [embedded compiler](../integration/blood-0.0.24.patch)
 recognizes `@oath`. For a package you also build with stock Blood, leave
 the function unmarked and give its qualified name after the path.
 

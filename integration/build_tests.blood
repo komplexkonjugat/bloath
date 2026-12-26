@@ -1,6 +1,9 @@
 namespace bootstrap
 
 test "one canonical release version must agree with the package" {
+    assert pinned_compiler("blood $RELEASE\n")
+    assert pinned_compiler("blood $RELEASE (store vintage #e480e909)\n")
+    assert !pinned_compiler("blood ${RELEASE}0\n") && !pinned_compiler("blood $RELEASE-rc1")
     let declaration = "pub const VERSION: str = \"2.10.3\""
     let metadata = "Package {\n    version: \"2.10.3\"\n}\n"
     assert version_from("namespace oath\n$declaration\n",metadata) == .Some("2.10.3")

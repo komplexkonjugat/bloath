@@ -79,7 +79,7 @@ fn reference(p: Program, t: Trace) -> Reference fails { Problem } {
     let (input,result) = reference_abi(p,t)?
     let source = p.sources[0]
     let tree = try { blood.parse(source.text)? } catch { _ => fail Problem { why: "cannot read reference clauses" } }
-    if tree.items.len() != 1 || clause_sites(tree,0) != .Some(source.checks) {
+    if tree.items.len() != 1 || !(clause_sites(tree,0) is .Some(sites) && sites == source.checks) {
         fail Problem { why: "reference clause locations changed" }
     }
     let param = source.params[0]

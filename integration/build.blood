@@ -1,11 +1,11 @@
-/// Run from the repository root with Blood 0.0.23. Only the initial source
+/// Run from the repository root with Blood 0.0.24. Only the initial source
 /// download needs a network connection. The executable and optional
 /// distribution archive go in build/.
 namespace bootstrap
 
-const RELEASE: str = "0.0.23"
+const RELEASE: str = "0.0.24"
 const SOURCE: str = "https://codeload.github.com/anomalyco/blood/tar.gz/refs/tags/v$RELEASE"
-const SHA256: str = "0c2fd699b09525d0cae2f31167295baea5dd85db3b13fd4337db675c0cb7272c"
+const SHA256: str = "d0b45f925c7cfda0a01e962b4dc43f0cb86ddc4f083b1c7a436238d7e17ceeab"
 const PATCH: str = "integration/blood-$RELEASE.patch"
 const ARCHIVE: str = "build/blood-$RELEASE.tar.gz"
 const OUTPUT: str = "build/bin"
@@ -186,7 +186,7 @@ fn archive_name(json: str, target: str, expected: str) -> str fails { Error } {
         if report.get("verdict")?.as_str() != .Some("PROVED") ||
            report.get("target")?.as_str() != .Some("example.$target") ||
            report.get("blood_version")?.as_str() != .Some(RELEASE) ||
-           report.get("blood_revision")?.as_str() != .Some("f3fc22cb0beab5bef698feaf274a7d472deb61af") ||
+           report.get("blood_revision")?.as_str() != .Some("41b020de0f8213cccfbd1d538d937ca0eb4b9c1a") ||
            report.get("bir_version")?.as_u64() != .Some(31u64) ||
            report.get("checker")?.as_str() != .Some("oath.core") ||
            report.get("proof")?.get("admitted")?.as_str() != .Some(admitted) ||
@@ -697,12 +697,19 @@ fn bundle(stage: str, version: str) -> str needs { std.sys.Fs, std.sys.Process }
     name
 }
 
+// Stage 1 may omit the parenthesized store vintage. Match the entire
+// version token in either form, including when a later pin shares a prefix.
+fn pinned_compiler(output: str) -> bool {
+    let line = output.trim()
+    line == "blood $RELEASE" || line.starts_with("blood $RELEASE ")
+}
+
 fn build(profile: str, dist: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Error, std.sys.IoError } {
     if !std.sys.Fs.exists(PATCH)? || !std.sys.Fs.exists("workspace.blood")? {
         fail Error { message: "run this script from the Blood Oath repository root" }
     }
     let version = release_version()?
-    if !run("blood", ["--version"])?.starts_with("blood $RELEASE ") {
+    if !pinned_compiler(run("blood", ["--version"])?) {
         fail Error { message: "put Blood $RELEASE on PATH first" }
     }
     std.sys.Fs.make_dir_all("build")?

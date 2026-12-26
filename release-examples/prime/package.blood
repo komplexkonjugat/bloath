@@ -1,5 +1,5 @@
 Package {
     name: "example"
-    toolchain: "0.0.23"
+    toolchain: "0.0.24"
     ffi: Ffi { symbols: ["prime_count_efficient"] }
 }

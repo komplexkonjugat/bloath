@@ -40,7 +40,7 @@ fn policy(p: Program, t: Trace) -> Policy fails { Problem } {
     } else if contract is .Source {
         let source = p.sources[0]
         let tree = try { blood.parse(source.text)? } catch { _ => fail Problem { why: "cannot parse entry contract" } }
-        if tree.items.len() != 1 || clause_sites(tree,0) != .Some(source.checks) {
+        if tree.items.len() != 1 || !(clause_sites(tree,0) is .Some(sites) && sites == source.checks) {
             fail Problem { why: "inconsistent entry clauses" }
         }
         if tree.items[0].contracts.len() != 0 { pol.clauses = .Some(move tree) }
