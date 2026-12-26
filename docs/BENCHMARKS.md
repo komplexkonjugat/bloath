@@ -846,14 +846,13 @@ release with its own trusted checksum.
 |---|---|
 | Blood Linux x86-64 binary archive | `22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a` |
 | Blood v0.0.23 source archive | `0c2fd699b09525d0cae2f31167295baea5dd85db3b13fd4337db675c0cb7272c` |
-| [Compiler patch](../integration/blood-0.0.23.patch) | `53ea441d690f0473badf3c5b022f26ff2e762bc2811a276eef8f319efb8840fa` |
+| [Compiler patch](https://github.com/komplexkonjugat/blood-oath/blob/v0.6.0/integration/blood-0.0.23.patch) | `53ea441d690f0473badf3c5b022f26ff2e762bc2811a276eef8f319efb8840fa` |
 | [Archive README](OFFLINE.md) | `e2c16f5f4a4a7acacc0c9b099f0cf8f231766161b1927ee35ef01715cf38612b` |
 | Blood Oath archive (133,941,831 bytes) | `dd937d9edd91c67f66c53a74353da6992b754097cf021108e82f3d544e759f45` |
 | `bin/blood-oath` (48,371,168 bytes) | `6e2b48b1d9eae74343c517342a2e728373c5780a575aced19fee0effddb1ee29` |
 | `proofs/SHA256SUMS` | `02a3b4a6c210d0b7f0dd3d8bdf9ec5cf9e746a426454dad38a6fa33758a146e3` |
 | `proofs/GRAPHS.sha256` | `fc7a08ebfba11e5ddb7a1c1cc2072afcf0da6eb9d22dfbacc65f503622aa1faf` |
 | `proofs/LINKED.sha256` | `3ca42880b183742cebdc7bfb8b208659a408f50e4d2c44c71f568e73592bce91` |
-| `build/k0/manifest` (separate CI output) | `4caf2a9178c224a8202599279c246bcfdcf2a009db2bc177bcc588bd1932a585` |
 
 Blood reports the following identities separately. The `compiler` field
 describes the compiler stages. Linked subjects bind the actual image and

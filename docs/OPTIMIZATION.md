@@ -88,7 +88,7 @@ declare the package and the symbol callers will use:
 ```blood
 Package {
     name: "example"
-    toolchain: "0.0.23"
+    toolchain: "0.0.24"
     ffi: Ffi { symbols: ["prime_count_efficient"] }
 }
 ```
@@ -296,7 +296,7 @@ The [emitter](../oath/opt_emit.blood) uses Blood's `emit_fn_unit_in_shard`
 to render both definitions. It requires a unique exact match in the
 stock IR export and the source-located release shards. It replaces that
 definition, compiles fresh objects and links both libraries. The
-compiler patch stays [unchanged](../integration/blood-0.0.23.patch).
+compiler patch stays [unchanged](../integration/blood-0.0.24.patch).
 
 **Measure before choosing a site.** The [local runs](BENCHMARKS.md#runtime-of-the-exported-functions)
 compare the outer read at `0.8.13` and the inner read at `0.15.17`.

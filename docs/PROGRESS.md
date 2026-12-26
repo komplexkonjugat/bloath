@@ -10,9 +10,9 @@ the bounds check on the outer loop's read. That change reduced median
 runtime on Linux and WebAssembly in both [local runs](BENCHMARKS.md#runtime-of-the-exported-functions).
 Removing the inner loop's check instead made the native sieve **slower**.
 
-Blood Oath targets [Blood 0.0.23](https://github.com/anomalyco/blood/tree/v0.0.23),
-revision `f3fc22cb0beab5bef698feaf274a7d472deb61af`. The compiled Blood
-intermediate representation is [BIR v31](https://github.com/anomalyco/blood/blob/v0.0.23/compiler/bir/bir.blood#L1-L4).
+Blood Oath targets [Blood 0.0.24](https://github.com/anomalyco/blood/tree/v0.0.24),
+revision `41b020de0f8213cccfbd1d538d937ca0eb4b9c1a`. The compiled Blood
+intermediate representation is [BIR v31](https://github.com/anomalyco/blood/blob/v0.0.24/compiler/bir/bir.blood#L1-L4).
 The verification model remains `oath-bir-v4`.
 
 **On upgrade, regenerate linked certificates, counterexamples and evidence
@@ -275,7 +275,7 @@ each unchanged release link offered as the candidate.
 
 Start from a clean checkout with the [native prerequisites](../README.md#get-started),
 Clang, LLD and `wasm-ld` on `PATH`. For an offline build put the pinned
-source archive at `build/blood-0.0.23.tar.gz`. The [bootstrap](../integration/build.blood)
+source archive at `build/blood-0.0.24.tar.gz`. The [bootstrap](../integration/build.blood)
 checks its SHA-256. Use a new private Blood workspace cache outside the
 checkout, with an absolute path and no `.` or `..` segments.
 
@@ -286,6 +286,11 @@ export BLOOD_CACHE_DIR="$(mktemp -d /var/tmp/blood-cache.XXXXXXXX)"
 blood run integration/verify.blood
 ```
 
+For development, run `blood run integration/build.blood` once and keep
+the same `BLOOD_CACHE_DIR`. Then `blood run integration/verify.blood -- --fast`
+runs lint and focused unit tests. Use the full command above for distribution
+builds, archive Replay, both test engines and benchmarks.
+
 Verify the archive as in the [Blood workflow](../.github/workflows/verify.yml):
 
 ```sh
@@ -293,7 +298,7 @@ Verify the archive as in the [Blood workflow](../.github/workflows/verify.yml):
   set -eu
   version=$(sed -nE 's/^pub const VERSION: str = "([0-9.]+)"$/\1/p' oath/version.blood)
   cd build
-  archive="blood-oath-$version-blood-0.0.23-x86_64-unknown-linux-gnu.tar.gz"
+  archive="blood-oath-$version-blood-0.0.24-x86_64-unknown-linux-gnu.tar.gz"
   sha256sum -c "$archive.sha256"
   tar -xzf "$archive" blood-oath/proofs
   cd blood-oath
@@ -352,7 +357,7 @@ selected with `--cache`.
   On 0.6.0 the [legacy flags](OATHS.md#compatibility) reproduced the
   same 29 JSON reports as the current spellings.
 
-The [compiler patch](../integration/blood-0.0.23.patch) remains 49 lines.
+The [compiler patch](../integration/blood-0.0.24.patch) remains 49 lines.
 The Proof Kernel and [checking limits](../kernel/RULES.md#checked-imports)
 are unchanged: 32,768 table nodes and 2,000,000 ticks per module,
 16,000,000 ticks per graph.
