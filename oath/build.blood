@@ -363,23 +363,24 @@ priv fn Project.build(pr: Project, inv: blood.drive.CliInvocation, mut tool: Com
     let checked = pr.check_units(tool,mut read,link,prog,plan,mut inp,mut inputs)?
     let cold = try { blood.emit.emit_direct_cold_shards(plan,mut inp,false)? }
         catch { e => fail emission_problem(e) }
-    let units = place_definitions(plan,move cold,mut checked.edits)?
+    let edits = render_edits(checked.edits,cold)?
+    let units = place_definitions(plan,move cold,mut edits)?
     let objects = compile_objects(pr.work,units,pr.cc_path,pr.cc,pr.purpose)?
     if pr.purpose is .Release && pr.kind is .Executable {
         let cfg = blood.emit.EmitConfig { purpose: pr.purpose, emitter, cc: pr.cc.clone(), cc_path: pr.cc_path.clone() }
         let stage = try { blood.emit.stage_ids_object(prog,cfg,pr.work)? } catch { e => fail emission_problem(e) }
         if stage is .Some((path,_)) {
-            if checked.edits.len() != 0 { fail Problem { why: "cannot publish edited compiler stage identities" } }
+            if edits.len() != 0 { fail Problem { why: "cannot publish edited compiler stage identities" } }
             let raw = std.sys.Fs.read_regular_bounded(path,64*1024*1024) ?? fail Problem { why: "missing compiler stage record" }
             objects.files.push(path)
             objects.digests.push(sha(raw.view_of()))
         }
     }
     let copies = 0u64
-    for edit in checked.edits { copies += edit.copies }
+    for edit in edits { copies += edit.copies }
     let result = checked.details
     if pr.explain {
-        result.push("${checked.checked} verified, ${checked.edits.len()} optimized in LLVM IR, $copies attached copies updated\n")
+        result.push("${checked.checked} verified, ${edits.len()} optimized in LLVM IR, $copies attached copies updated\n")
     }
     result.push("built ${pr.out} (${pr.target.triple()})\n")
     pr.publish(objects,native,symbols,inputs)?

@@ -248,7 +248,7 @@ priv fn recheck_total(p: Program, all: ReleaseProof) needs { std.sys.Fs } fails 
 // Stock proof inference has no import for the new justifying theorem.
 // Accept its refusal only at the newly justified site, after the complete
 // unedited input has passed. Never mint a VerifiedUnit for an edited body.
-priv fn stock_candidate(u: compiler.UnitInput, e: OptEdit) -> str fails { Problem } {
+priv fn stock_candidate(u: compiler.UnitInput, e: OptEdit, leaf: Option<u32> = .None) -> str fails { Problem } {
     let bad = Problem { why: "unexpected stock verification result for the candidate" }
     compiler.verify_unit_input(u) ?? fail bad
     let .Err(f) = try blood.prove.verify_direct_unit(u.clone()) else { fail bad }
@@ -261,7 +261,7 @@ priv fn stock_candidate(u: compiler.UnitInput, e: OptEdit) -> str fails { Proble
         "IntRemChecked" => .DivByZero
         _ => fail bad
     }
-    if f.leaf is .Some || site != expected || f.block.to_u64() != e.site.block ||
+    if f.leaf != leaf || site != expected || f.block.to_u64() != e.site.block ||
        f.inst.to_u64() != e.site.instruction || f.origin != e.operation.origin { fail bad }
     "refused selected proof annotation"
 }

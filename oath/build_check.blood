@@ -4,7 +4,7 @@
 namespace oath
 
 struct CheckedBuild {
-    edits: Vec<Substitution> = []
+    edits: Vec<UnitEdit> = []
     checked: u64 = 0
     details: str = ""
 }
@@ -45,7 +45,7 @@ priv fn check_contract(p: Program, opt: Options, mut report: Report) -> ReleaseP
 
 priv fn project_substitution(p: Program, prog: blood.query.ClosedBundle, id: blood.link.UnitId,
                              plan: blood.emit.ShardPlan, inp: blood.emit.DirectEmitInput,
-                             proof: ReleaseProof, site: OptSite) -> Substitution
+                             proof: ReleaseProof, site: OptSite) -> UnitEdit
     needs { std.sys.Fs } fails { Problem }
 {
     let bad = Problem { why: "the proposed edit does not match the selected build unit" }
@@ -81,7 +81,7 @@ priv fn project_substitution(p: Program, prog: blood.query.ClosedBundle, id: blo
     let after = opt_wire(tx.candidate.view_of(),prog.target,p.views)?
     match_unit(after,next,d.folded,prog.rt_mode)?
     let _ = stock_candidate(next,tx.edit)?
-    substitution(owner,stock,next)?
+    UnitEdit { owner, original: move stock, replacement: move next, edit: move tx.edit }
 }
 
 priv fn CheckedBuild.authorize(mut checked: CheckedBuild, pr: Project, p: Program, prog: blood.query.ClosedBundle,

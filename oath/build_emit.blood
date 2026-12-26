@@ -3,6 +3,15 @@
 /// The emitter still checks every unedited unit, including attached leaves.
 namespace oath
 
+// The cold emitter consumes the direct inputs. Retain the checked pair
+// until the owning shard has assigned its local metadata numbers.
+struct UnitEdit {
+    owner: u64
+    original: compiler.UnitInput
+    replacement: compiler.UnitInput
+    edit: OptEdit
+}
+
 struct Placement {
     original: str
     replacement: str
@@ -18,23 +27,106 @@ struct Substitution {
     copies: u64 = 0
 }
 
-fn substitution(owner: u64, old: compiler.UnitInput, next: compiler.UnitInput) -> Substitution fails { Problem } {
+// Ask Blood to emit the actual leaf form, with its inline weights and
+// leaf-specific attributes. Keep the selected body, symbol, source and
+// indices intact. A separately named copy of the original serves only
+// as the enclosing unit for this rendering. Stock must verify both; the
+// enclosing definition never enters the build.
+priv fn leaf_input(unit: compiler.UnitInput) -> compiler.UnitInput fails { Problem } {
+    let bad = Problem { why: "cannot render a checked LLVM leaf" }
+    let f = unit.function
+    if !compiler.leaf_body_eligible(f) || counted_or_extended(unit) || f.fails is .Some { fail bad }
+    let host = unit.clone()
+    let fresh = f.def.to_u64()+1
+    for callee in unit.callees { compiler.bump_max_def(mut fresh,callee.def) }
+    if fresh > std.u32.MAX_U64 { fail bad }
+    host.function.def = fresh.to_u32()
+    let key = compiler.symbol_hash(compiler.public_symbol(unit.self_sym.unit_name))
+    host.self_sym = compiler.symbol_fn_syms(key,.Infallible) ?? fail bad
+    let params = [compiler.BirFnParam { ty: p.ty, convention: p.convention } for p in f.params]
+    host.callees.push(compiler.UnitCallee { def: f.def, syms: unit.self_sym.clone(), params,
+        return_type: f.return_type, fails: .None, caller_site: compiler.checks_requires(f) })
+    host.leaves.push(compiler.UnitLeaf { sym: compiler.unit_sym_text(unit.self_sym.fn_sym), function: f.clone(),
+        source: unit.source.clone(), decl_attrs: unit.decl_attrs.clone() })
+    let verified = blood.prove.verify_direct_unit(move host) ?? fail bad
+    verified.into_input()
+}
+
+// Use the first unit-local profile reference in the compiler's rendering
+// at base zero to propose a base. The number alone authorizes nothing:
+// re-emit both definitions at that base and require an exact match of
+// every byte of the original and every metadata row in the stock shard.
+priv fn profile_base(text: str, weights: u64, ir: str) -> u64 fails { Problem } {
+    if weights <= 2 { return 0 }
+    let end = std.text.find_byte_in(text,0,text.len,'\n')
+    if end == text.len { return 0 }
+    let start = std.text.find(ir,text[0..end+1]) ?? return 0
+    let prefix = ", !prof !"
+    let bad = Problem { why: "cannot identify the LLVM branch metadata for ${text[0..end]}" }
+    let at = end+1
+    while at < text.len {
+        let ref = std.text.find_sub_in(text,at,text.len,prefix) ?? break
+        let pos = ref+prefix.len
+        at = std.text.find_byte_in(text,pos,text.len,'\n')+1
+        let local = text[pos..at-1].parse_u64() ?? continue
+        if local < 2 { continue }
+        if local >= weights || !ir[start..ir.len].starts_with(text[0..pos]) { fail bad }
+        let stop = std.text.find_byte_in(ir,start+pos,ir.len,'\n')
+        let id = ir[start+pos..stop].parse_u64() ?? fail bad
+        if id < local || id > ir.len { fail bad }
+        return id-local
+    }
+    fail bad
+}
+
+priv fn substitution(pair: UnitEdit, ir: str) -> Substitution fails { Problem } {
+    let old = pair.original
+    let next = pair.replacement
     let sym = compiler.unit_sym_text(old.self_sym.fn_sym)
     let bad = Problem { why: "replacement changed the definition header, metadata or support for $sym" }
     if sym == "" || sym != compiler.unit_sym_text(next.self_sym.fn_sym) { fail bad }
-    let edit = Substitution { symbol: sym, owner }
-    for linkage in [compiler.IrLinkage.Hidden,.Internal,.AvailableExternally] {
+    let edit = Substitution { symbol: sym, owner: pair.owner }
+    for linkage in [compiler.IrLinkage.Hidden,.Internal] {
         let a = render_definition(old,linkage)?
-        let b = render_definition(next,linkage)?
-        if a.text == b.text || !a.text.starts_with("define ") || !a.text.ends_with("}\n") ||
-           !b.text.ends_with("}\n") || a.declaration != b.declaration || a.weights != b.weights ||
-           b.support.any(|row| !a.support.contains(row)) { fail bad }
-        let end = std.text.find_byte_in(a.text,0,a.text.len,'\n')
-        if !b.text.starts_with(a.text[0..end+1]) { fail bad }
-        edit.forms.push(Placement { original: move a.text, replacement: move b.text, weights: move a.weights,
-                                    copy: linkage is .AvailableExternally })
+        let base = profile_base(a.text,a.weights.len(),ir)?
+        if base != 0 { a = render_definition(old,linkage,base)? }
+        let b = render_definition(next,linkage,base)?
+        edit.add_form(move a,move b,linkage)?
+    }
+    if compiler.leaf_body_eligible(old.function) {
+        let host = leaf_input(old)?
+        let a = render_definition(host,.AvailableExternally)?
+        host.leaves[0].function = next.function.clone()
+        let _ = stock_candidate(host,pair.edit,.Some(0))?
+        let b = render_definition(host,.AvailableExternally)?
+        edit.add_form(move a,move b,.AvailableExternally)?
     }
     edit
+}
+
+fn Substitution.add_form(mut edit: Substitution, move a: Definition, move b: Definition, linkage: compiler.IrLinkage)
+    fails { Problem }
+{
+    let bad = Problem { why: "replacement changed the definition header, metadata or support for ${edit.symbol}" }
+    if a.text == b.text || !a.text.starts_with("define ") || !a.text.ends_with("}\n") ||
+       !b.text.ends_with("}\n") || a.declaration != b.declaration || a.weights != b.weights ||
+       b.support.any(|row| !a.support.contains(row)) { fail bad }
+    let end = std.text.find_byte_in(a.text,0,a.text.len,'\n')
+    if !b.text.starts_with(a.text[0..end+1]) { fail bad }
+    // The local weights in the leaf rendering belong to its enclosing
+    // unit. Only the two shared cold branches use numbered nodes here.
+    let copy = linkage is .AvailableExternally
+    if copy { a.weights.truncate(2) }
+    edit.forms.push(Placement { original: move a.text, replacement: move b.text, weights: move a.weights, copy })
+}
+
+fn render_edits(checked: Vec<UnitEdit>, cold: blood.emit.EmitPlan) -> Vec<Substitution> fails { Problem } {
+    let edits: Vec<Substitution> = []
+    for pair in checked {
+        if pair.owner >= cold.units.len() { fail Problem { why: "missing function shard" } }
+        edits.push(substitution(pair,cold.units[pair.owner].ir)?)
+    }
+    edits
 }
 
 // Inspect only definition headers at line boundaries in stock output.
@@ -61,7 +153,7 @@ fn place_shard(ir: str, index: u64, by_symbol: Map<str,u64>, mut edits: Vec<Subs
         let hit = for form in forms {
             if ir[start..ir.len].starts_with(form.original) { break form }
         } else { fail bad }
-        if hit.weights.any(|row| std.text.count(ir,row) != 1) { fail bad }
+        if hit.weights.any(|row| !placed_weight(ir,row)) { fail bad }
         if hit.copy {
             if index == edits[k].owner { fail bad }
             edits[k].copies += 1

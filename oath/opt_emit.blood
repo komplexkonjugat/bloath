@@ -9,12 +9,18 @@ priv struct Definition {
     weights: Vec<str>
 }
 
-priv fn render_definition(unit: compiler.UnitInput, linkage: compiler.IrLinkage = .Hidden) -> Definition fails { Problem } {
+priv fn render_definition(unit: compiler.UnitInput, linkage: compiler.IrLinkage = .Hidden, base: u64 = 0)
+    -> Definition fails { Problem }
+{
     let bad = Problem { why: "expected a single placed definition with only branch weights" }
-    let name = compiler.unit_sym_text(unit.self_sym.fn_sym)
+    let leaf = linkage is .AvailableExternally
+    let name = if leaf {
+        if unit.leaves.len() != 1 { fail bad }
+        unit.leaves[0].sym.clone()
+    } else { compiler.unit_sym_text(unit.self_sym.fn_sym) }
     let cfg = compiler.ShardConfig { target: unit.target.clone() }
     let glue = Set.new<str>()
-    let result = try { compiler.emit_fn_unit_in_shard(unit.clone(),0,mut glue)? }
+    let result = try { compiler.emit_fn_unit_in_shard(unit.clone(),base,mut glue)? }
         catch { compiler.BodyGap { reason } => fail Problem { why: reason }, _ => fail bad }
     let shard = compiler.ShardAssembly {}
     let header = compiler.shard_finish(shard,cfg) ?? fail bad
@@ -23,22 +29,17 @@ priv fn render_definition(unit: compiler.UnitInput, linkage: compiler.IrLinkage 
     let weights: Vec<str> = []
     for row in mut result.rows {
         if row.key == name && row.def is .Fn { def: f } {
-            if found || !(row.kind is .Define) || f.sym != name || f.dbg != "" || !(f.linkage is .Hidden) { fail bad }
-            // A shard may internalize its own definition and attach a
-            // separately verified copy of a callee in another shard.
+            if found || !(row.kind is .Define) || f.sym != name || f.dbg != "" ||
+               !(if leaf { f.linkage is .AvailableExternally } else { f.linkage is .Hidden }) { fail bad }
             if linkage is .Internal { compiler.shard_internal_row(mut row,name) }
-            if linkage is .AvailableExternally {
-                let prev = std.mem.replace<compiler.RowDef>(mut row.def,compiler.RowDef.Text)
-                let .Fn { def: own } = move prev else { fail bad }
-                own.linkage = .AvailableExternally
-                row.def = .Fn { def: own }
-            }
             compiler.shard_add_row(mut shard,row) ?? fail bad
             found = true
         } else if row.key.starts_with("!") {
-            // Stock reserves !0 and !1 for cold branches. Accept local
-            // weights only at their original base and with no renumbering.
-            if !(row.kind is .Named) || !(row.def is .Text) || row.key != "!${weights.len()}" ||
+            // Stock reserves !0 and !1 for cold branches. Each unit's
+            // local metadata follows the preceding units in its shard.
+            let i = weights.len()
+            let id = if i < 2 { i } else { base+i }
+            if !(row.kind is .Named) || !(row.def is .Text) || row.key != "!$id" ||
                !row.text.starts_with("${row.key} = !{!\"branch_weights\", ") || !row.text.ends_with("}\n") {
                 fail bad
             }
@@ -53,6 +54,16 @@ priv fn render_definition(unit: compiler.UnitInput, linkage: compiler.IrLinkage 
     if !found || !s.starts_with(header) || s.len <= header.len || weights.len() != result.metadata_count+2 { fail bad }
     let declaration = compiler.shard_fn_decl(shard,name) ?? fail bad
     Definition { text: s[header.len..s.len].clone(), declaration, support, weights }
+}
+
+// A metadata reference must resolve to one complete row in this shard.
+// A comment containing the row or two different bodies for the same
+// node cannot establish that correspondence.
+priv fn placed_weight(ir: str, row: str) -> bool {
+    let end = std.text.find(row," = ") ?? return false
+    let key = row[0..end+3]
+    let at = std.text.find(ir,key) ?? return false
+    (at == 0 || ir.byte(at-1) == '\n') && ir[at..ir.len].starts_with(row) && std.text.count(ir,key) == 1
 }
 
 priv struct Shards { units: Vec<str>, index: u64, replacement: str }
@@ -232,7 +243,7 @@ priv fn replace_definition(move units: Vec<str>, original: compiler.UnitInput, c
         fail Problem { why: "replacement changed the LLVM declaration or needs additional support rows" }
     }
     let pair = splice(move units,old.text,next.text)?
-    if old.weights != next.weights || old.weights.any(|row| std.text.count(pair.units[pair.index],row) != 1) {
+    if old.weights != next.weights || old.weights.any(|row| !placed_weight(pair.units[pair.index],row)) {
         fail Problem { why: "missing or changed LLVM branch weights" }
     }
     pair
