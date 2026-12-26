@@ -1,4 +1,4 @@
-import Oath.BIR.ReferenceDomain
+import Oath.BIR.ReferenceEntry
 import Oath.BIR.Counter
 import Oath.BIR.Release
 
@@ -196,31 +196,43 @@ theorem optimized (ok : checkGraph fuel g = true) (accept : c.validate a b g = t
   obtain ⟨after,allVisits⟩ := change.preserve original.1
   exact ⟨n,ref,completes after,allVisits⟩
 
--- A scalar export must cover the entire ABI. An internal early return
--- belongs to the two checked runs and is preserved by the same edit.
-def coversExport := decide (c.input = .u32 ∧ c.result = .i64 ∧ c.interval = ⟨0,2^32-1⟩)
+-- The original comparison already binds both ABI types. For a restricted
+-- interval, independently recognize the *implementation's* entry denial.
+-- Signed words have additional representations outside this machine.
+def coversExport (q : Program) :=
+  decide (c.input.width ≥ 8 ∧ c.input ≠ .i64) &&
+    (decide (c.interval = ⟨0,2^c.input.width-1⟩) || domain q c.interval c.input)
 
-theorem covers (full : c.coversExport = true) :
-    Opt.Release.Covers (fun x => x < 2^32) c.interval.inside := by
-  obtain ⟨_,_,eq⟩ := of_decide_eq_true full
-  intro x lt
-  simp [eq,Interval.inside,Nat.le_sub_one_of_lt lt]
+theorem covers (full : c.coversExport q = true) (change : Opt.Change q z j e)
+    (word : x < 2^c.input.width) (out : c.interval.inside x = false) :
+    SameDenial q z j x := by
+  obtain ⟨ty,h⟩ := Bool.and_eq_true_iff.mp full
+  rcases Bool.or_eq_true_iff.mp h with all | selected
+  · simp [of_decide_eq_true all,Interval.inside,Nat.le_sub_one_of_lt word] at out
+  · exact entry_denial selected (by simpa [Ty.bits,(of_decide_eq_true ty).2] using word) out change
+
+def ExportResult (r : Opt.Request) (p q z : Program) (x : Nat) :=
+  if c.interval.inside x then
+    ∃ n, Completes p .frozen (inputs x 0) (.normal n) ∧
+      Completes q .frozen (inputs x 0) (.normal n) ∧
+      Completes z .frozen (inputs x 0) (.normal n) ∧
+      Opt.Preservation (step q .frozen 0) (step z .frozen 0)
+        (start q (inputs x 0)) n (fun s => r.site.Active s → r.edit.Defined (fun _ => []) s)
+  else SameDenial q z r.site x
 
 open Opt.Release in
 theorem bound (ok : checkGraph fuel g = true) (accept : c.validate ref src g = true)
-    (full : c.coversExport = true) (edit : Opt.validate r src dst = true)
+    (full : (decode src).any c.coversExport = true) (edit : Opt.validate r src dst = true)
     (link : pair annotated scalar t r src dst before after = true) :
     ∃ p a b, decode ref = some p ∧ scalar before = some a ∧ scalar after = some b ∧
       a.target = t.platform ∧ b.target = t.platform ∧
       {r with target := t.platform}.apply a before = some after ∧ a.image ≠ b.image ∧
-      c.Adequate p a.image ∧ ∀ x, x < 2^32 →
-        ∃ n, Completes p .frozen (inputs x 0) (.normal n) ∧
-          Completes a.image .frozen (inputs x 0) (.normal n) ∧
-          Completes b.image .frozen (inputs x 0) (.normal n) ∧
-          Opt.Preservation (step a.image .frozen 0) (step b.image .frozen 0)
-            (start a.image (inputs x 0)) n
-            (fun s => r.site.Active s → r.edit.Defined (fun _ => []) s) := by
+      c.Adequate p a.image ∧ ∀ x, x < 2^c.input.width → c.ExportResult r p a.image b.image x := by
   obtain ⟨p,q,z,hp,old,new,ne,adequate,result⟩ := c.optimized ok accept edit
+  obtain ⟨_,_,_,_,verify,edited,change⟩ := Opt.validated edit
+  cases Option.some.inj (verify.symm.trans old)
+  cases Option.some.inj (edited.symm.trans new)
+  simp only [old,Option.any_some] at full
   simp only [pair,Bool.and_eq_true] at link
   obtain ⟨⟨⟨_,first⟩,second⟩,wire⟩ := link
   obtain ⟨a,x,u,h⟩ := scalar_link first old
@@ -230,7 +242,10 @@ theorem bound (ok : checkGraph fuel g = true) (accept : c.validate ref src g = t
   · rwa [h,k]
   rw [h,k]
   intro i word
-  have inside := c.covers full i word
+  unfold ExportResult
+  split
+  case isFalse out => exact c.covers full change word (Bool.eq_false_iff.mpr out)
+  rename_i inside
   obtain ⟨n,hr,hz,visits⟩ := result i inside
   obtain ⟨m,hm,hq⟩ := (adequate.point i inside).2
   cases Outcome.normal.inj (hr.2.2 _ hm.1)

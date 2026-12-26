@@ -109,7 +109,15 @@ fn verify_reference(opt: Options) -> Report needs { std.os.Libc, std.sys.Env, st
         let tool = Compiler.open(dir)?
         let path = opt.reference ?? fail Problem { why: "missing reference" }
         let p = tool.reference(path,opt.reference_fn,"$dir/reference")?
-        let q = tool.checkout(capture_path(opt.file,"$dir/candidate")?,"$dir/db",opt.target)?
+        let input = capture_path(opt.file,"$dir/candidate")?
+        if opt.marked {
+            if input.marked.len() != 1 { fail Problem { why: "select one @oath candidate or name its function" } }
+            report.target = input.marked[0].name.clone()
+        }
+        let q = tool.checkout(input,"$dir/db",report.target)?
+        if opt.marked && q.sources[0].file != input.marked[0].file {
+            fail Problem { why: "candidate differs from selected @oath definition" }
+        }
         report.identify(q)
         if run_reference(p,q,opt,mut report)? is .Some((verdict,all)) { finish(q,opt,move verdict,mut report,all)? }
     } catch {

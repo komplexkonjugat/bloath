@@ -277,6 +277,7 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Reference.Front.sound
 #print axioms Oath.BIR.Reference.Front.outside
 #print axioms Oath.BIR.Reference.excluded
+#print axioms Oath.BIR.Reference.entry_denial
 #print axioms Oath.BIR.Reference.Interval.truth
 #print axioms Oath.BIR.Reference.Request.sound
 #print axioms Oath.BIR.Reference.Request.checkGraph_adequate

@@ -31,11 +31,22 @@ fn OptOptions.option(mut o: OptOptions, flag: str, value: str) -> bool {
     true
 }
 
-fn OptOptions.valid(o: OptOptions, named: bool) -> bool {
-    if !o.explain && o.site is .Some || o.explain && !named { return false }
+fn OptOptions.valid(o: OptOptions) -> bool {
     if o.site is .None && (o.output != "" || o.candidate != "") { return false }
-    if o.release == "" { return o.platform == "" && o.symbol == "" }
-    o.output != "" && o.platform != "" && o.symbol != ""
+    o.output != "" || (o.release == "" && o.platform == "" && o.symbol == "")
+}
+
+// Resolve defaults only after selecting the actual linked definition.
+// A sibling's export or an FFI declaration cannot make this entry public.
+fn OptOptions.defaults(o: OptOptions, p: Program, path: str) -> OptOptions {
+    let result = o.clone()
+    if result.output == "" { return result }
+    let symbol = p.module.functions[0].function.export_name
+    if symbol is .None && result.release == "" { return result }
+    if result.release == "" { result.release = path.clone() }
+    if result.symbol == "" { result.symbol = symbol.clone() ?? "" }
+    if result.platform == "" { result.platform = p.platform.clone() }
+    result
 }
 
 @derive(std.Json)
@@ -123,14 +134,26 @@ struct Optimization {
 }
 
 fn Optimization.render(o: Optimization) -> str {
-    let text = "  O1          ${o.o1}\n"
-    if o.scope is .Some(s) { text.push("  scope       ${s.domain}; ${s.result}\n") }
+    let status = if o.stage == "inventory" { "available checks (select one with --opt-site)" } else { o.o1.clone() }
+    let text = "  O1          $status\n"
+    if o.scope is .Some(s) {
+        text.push("  scope       ${s.domain}; ${s.result}\n")
+        if s.coverage == "matching entry requires" { text.push("  outside     same entry requires violation\n") }
+    }
+    let inferred = 0u64
     for row in o.checks {
         let op = row.operation
+        if row.reason == "already inferred" && !row.selected { inferred += 1; continue }
+        if row.proposed && !row.selected {
+            let expr = if row.at.expression == "" { "" } else { " (${row.at.expression})" }
+            text.push("  ${row.site.label()}  ${op.before} -> ${op.after}: ${op.obligation}$expr\n")
+            continue
+        }
         let note = if row.reason != "" { row.reason.clone() } else { op.obligation.clone() }
-        let status = if row.retained { "retained" } else if o.applied && row.selected { "applied" } else { op.before.clone() }
-        text.push("  ${row.site.label()}  ${op.before} ($status): $note\n")
+        let action = if row.retained { "retained" } else if o.applied && row.selected { "applied" } else { "skipped" }
+        text.push("  ${row.site.label()}  ${op.before} ($action): $note\n")
     }
+    if inferred != 0 { text.push("  inferred    $inferred by Blood (see --json for all sites)\n") }
     if o.release is .Some(r) {
         let action = if o.applied { "emitted" } else if o.output != "" { "unchanged" } else { "refused" }
         text.push("  O2          $action ${r.target} ${r.symbol}\n")

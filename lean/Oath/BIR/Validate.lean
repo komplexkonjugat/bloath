@@ -195,7 +195,7 @@ def direct (hash platform refName name : String) (d : Reference.Interval) (w : N
   let c : Reference.Request := ⟨octets refName,octets name,t,a.image.result,d,w⟩
   unless a.target == octets platform && referenceHash c ref == hash do throw "reference Oath hash or platform"
   inspectEdit (octets platform) src b .report (c.validate ref src g) opt
-    (c.coversExport && b.frames.length == 1)
+    (c.coversExport b.image && b.frames.length == 1)
 
 private def zeroArg : Ty → Option Slice.Arg
   | .u32 => some (.u32 0)

@@ -25,7 +25,7 @@ priv fn Compiler.release(mut tool: Compiler, p: Program, input: Capture, db: str
     if opt.platform != "x86_64-unknown-linux-gnu" && opt.platform != "wasm32-unknown-unknown" {
         fail Problem { why: "unsupported release target" }
     }
-    if !blood.export_name_ok(opt.symbol) { fail bad }
+    if opt.symbol != "" && !blood.export_name_ok(opt.symbol) { fail bad }
     input.check_toolchain()?
     let cmd: Vec<str> = ["build",".","--emit","cdylib","--opt","3","--target",opt.platform.clone()]
     let inv = blood.drive.parse_args(cmd,db,.Compact) ?? fail bad
@@ -79,7 +79,7 @@ fn corresponds(p: Program, src: [u8], release: OptWire, symbol: str) fails { Pro
     let exported = a.wire.module.functions[0].function.export_name
     let bad = Problem { why: "release platform, export, ABI or linked program differs" }
     if b.wire.module.functions[0].function.export_name != .Some(symbol.clone()) ||
-       exported is .Some(name) && (p.views || name != symbol) { fail bad }
+       exported is .Some(name) && name != symbol { fail bad }
     b.wire.target = a.wire.target.clone()
     b.wire.entry_abi = a.wire.entry_abi
     b.wire.library = a.wire.library.clone()
@@ -224,15 +224,15 @@ priv fn recheck_total(p: Program, all: ReleaseProof) needs { std.sys.Fs } fails 
             let _ = a.verify(p,l,t,graph)?
         }
         .Direct { reference: ref, hash, witness, graph } => {
-            // A guard and its fallback must already be in the proved BIR.
-            // Cover the full external u32, including both sides of any test.
+            // Reconstruct the ABI and coverage on the unedited entry after
+            // stock verification, including any required denial branches.
             if p.views || p.module.functions.len() != 1 || ref.image != p.image || ref.library != p.library ||
                ref.platform != p.platform || graph.len() == 0 { fail bad }
             let a = trace(ref)?
             let b = trace(p)?
             let c = reference(ref,a)?
             c.check_candidate(p,b)?
-            if !c.covers_export() || c.hash(ref) != hash || !c.domain.contains(witness) { fail bad }
+            if !c.covers_export(p,b) || c.hash(ref) != hash || !c.domain.contains(witness) { fail bad }
             let rec = a.recursion is .Some || b.recursion is .Some
             let l = direct_library(ref.base,graph,if rec { .Recursion } else { .Loops })?
             let key = direct_key(hash,implementation(ref),implementation(p))
@@ -284,7 +284,10 @@ fn optimize_release(p: Program, opt: OptOptions, t: Transaction, all: ReleasePro
     let before = release_wire(prog,i,p.views)?
     r.original_sha256 = sha(before.view_of())
     let a = opt_wire(before.view_of(),opt.platform,true)?
-    corresponds(p,p.module.bytes.view_of(),a,opt.symbol)?
+    if r.symbol == "" {
+        r.symbol = a.wire.module.functions[0].function.export_name.clone() ?? fail Problem { why: "missing release export" }
+    }
+    corresponds(p,p.module.bytes.view_of(),a,r.symbol)?
     match_unit(a,d.original,d.refs)?
     stage = "coverage"
     recheck_total(p,all)?
@@ -299,7 +302,7 @@ fn optimize_release(p: Program, opt: OptOptions, t: Transaction, all: ReleasePro
     r.candidate_sha256 = sha(after.view_of())
     r.edit = .Some(edit.clone())
     let b = opt_wire(after.view_of(),opt.platform,true)?
-    corresponds(p,t.candidate.view_of(),b,opt.symbol)?
+    corresponds(p,t.candidate.view_of(),b,r.symbol)?
     let candidate = d.original.clone()
     promote(mut candidate.function.blocks[s.block].insts[s.instruction])?
     match_unit(b,candidate,d.refs)?

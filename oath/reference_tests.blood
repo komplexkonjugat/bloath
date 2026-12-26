@@ -121,6 +121,38 @@ test "a marked view proves normal termination for every represented slice with n
     assert verify_batch(mut tool,input,"$dir/three",opt,input.marked)[0].verdict == "UNKNOWN"
 }
 
+test "direct export coverage uses unsigned ABI width and the linked candidate entry" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    try {
+        for width in [8u64,16,32,64] {
+            let ty = "u$width"
+            let plain = compile("fn id(n: $ty) -> $ty { n }","id")?
+            let t = trace(plain)?
+            let all = reference(plain,t)?
+            assert all.input == all.result && all.domain.lo == 0 && all.domain.hi == maximum(width)
+            assert all.covers_export(plain,t)
+            let upper = compile("fn id(n: $ty) -> $ty requires n <= 9 { n }","id")?
+            let u = trace(upper)?
+            let partial = reference(upper,u)?
+            assert partial.covers_export(upper,u) && !partial.covers_export(plain,t)
+            let bounded = compile("fn id(n: $ty) -> $ty requires 1 <= n && n <= 9 { n }","id")?
+            let v = trace(bounded)?
+            let interval = reference(bounded,v)?
+            assert interval.covers_export(bounded,v) && !interval.covers_export(upper,u)
+            assert !partial.covers_export(bounded,v) && !partial.covers_export(upper,t)
+            let .Branch { condition, .. } = v.events[1] else { assert false; return }
+            v.events[1] = .Branch { condition, other: 0 }
+            assert !interval.covers_export(bounded,v)
+        }
+        let signed = compile(ID_SOURCE,"original")?
+        let t = trace(signed)?
+        assert !reference(signed,t)?.covers_export(signed,t)
+    } catch {
+        Problem { why } => { std.sys.Stdio.write_err_bytes("$why\n")?; assert false }
+    }
+}
+
 test "direct reference recovers the written interval and the actual denial edges before proving equality" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
 } {

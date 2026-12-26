@@ -54,9 +54,12 @@ priv fn direct_counter(p: Program, a: Trace, q: Program, b: Trace, x: u64, opt: 
     (move h,move v)
 }
 
-fn Reference.covers_export(c: Reference) -> bool {
-    c.input == Word { width: 32, signed: false } && c.result == Word { width: 64, signed: true } &&
-        c.domain.lo == 0 && c.domain.hi == maximum(32)
+fn Reference.covers_export(c: Reference, q: Program, t: Trace) -> bool {
+    if c.input.signed || !(c.input.width is 8 | 16 | 32 | 64) { return false }
+    if c.domain.lo == 0 && c.domain.hi == maximum(c.input.width) { return true }
+    // Re-read the candidate's written clauses AND their linked denial
+    // edges. Neither a witness nor the reference's own checks suffice.
+    (try reference(q,t)) is .Ok(other) && other == c
 }
 
 fn run_reference(p: Program, q: Program, opt: Options, mut r: Report) -> Option<(Verdict,ReleaseProof)>
@@ -140,7 +143,9 @@ fn run_reference(p: Program, q: Program, opt: Options, mut r: Report) -> Option<
         if opt.optimization.explain {
             r.optimization = .Some(Optimization { scope: .Some(OptScope {
                 domain: "${c.input.label()} ${c.domain.lo}..${c.domain.hi} inclusive",
-                coverage: if c.covers_export() { "all represented inputs" } else { "unrestricted-entry-uncovered" },
+                coverage: if !c.covers_export(q,b) { "unrestricted-entry-uncovered" }
+                    else if c.domain.lo == 0 && c.domain.hi == maximum(c.input.width) { "all represented inputs" }
+                    else { "matching entry requires" },
                 result: "same normal result, equal to ${p.target}" }) })
         }
         graph_verdict(cost)
@@ -158,7 +163,7 @@ fn run_reference(p: Program, q: Program, opt: Options, mut r: Report) -> Option<
     }
     record_graph(artifact,graph,cost,opt,src,mut r,mut meter)?
     r.costs = cost_report(move meter)
-    let all: ReleaseProof = if opt.optimization.release != "" && counter is .None && c.covers_export() {
+    let all: ReleaseProof = if opt.optimization.output != "" && counter is .None {
         .Direct { reference: p.clone(), hash: move hash, witness: x, graph: move graph }
     } else { .Absent }
     .Some((move verdict,move all))

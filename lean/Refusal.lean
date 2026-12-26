@@ -264,14 +264,43 @@ theorem export_uncovered :
     ¬ Opt.Release.Covers (fun x => x < 2^63) (fun x => decide (x ≤ 10000000)) :=
   Opt.Release.uncovered (x := 10000001) (by decide) (by decide)
 
+-- Recognize the actual entry branch. A return, wrong trap, or even a
+-- successful checked arithmetic instruction on the way to denial fails.
+private def checkedEntry (t : Ty) (hi : Nat) (deny : List Instr) : Program :=
+  ⟨[],[t],t,[[.copy (.reg 0) (.slot 0) false,.const 1 t hi,
+     .binary 2 t .le false 0 1 none,.branch 2 1 2],[.ret 0],deny],[],[],none⟩
+
+private def widthCoverage (t : Ty) :=
+  let c : Reference.Request := ⟨[],[],t,t,⟨0,9⟩,7⟩
+  let denied := [Instr.trap .requiresClause (some 6)]
+  let q := checkedEntry t 9 denied
+  let noneAtEntry := {q with blocks := [[.copy (.reg 0) (.slot 0) false,.ret 0]]}
+  c.coversExport q && !c.coversExport noneAtEntry &&
+    ({c with interval := ⟨0,2^t.width-1⟩} : Reference.Request).coversExport noneAtEntry &&
+    !({c with interval := ⟨1,2^t.width-1⟩} : Reference.Request).coversExport noneAtEntry &&
+    !({c with interval := ⟨0,2^t.width-2⟩} : Reference.Request).coversExport noneAtEntry &&
+    !c.coversExport (checkedEntry t 10 denied) &&
+    !c.coversExport (checkedEntry t 9 [.ret 0]) &&
+    !c.coversExport (checkedEntry t 9 [.trap .ensuresClause (some 6)]) &&
+    !c.coversExport (checkedEntry t 9 (.binary 3 t .rem false 0 1 (some 5) :: denied))
+
 theorem scalar_uncovered :
-    let c : Reference.Request := ⟨[],[],.u32,.i64,⟨0,2^32-1⟩,9⟩
-    c.coversExport = true ∧
-    ({c with interval := ⟨1,2^32-1⟩} : Reference.Request).coversExport = false ∧
-    ({c with interval := ⟨0,10000000⟩} : Reference.Request).coversExport = false ∧
-    ({c with interval := ⟨0,2^32-2⟩} : Reference.Request).coversExport = false ∧
-    ({c with input := .i64} : Reference.Request).coversExport = false ∧
-    ({c with result := .u64} : Reference.Request).coversExport = false := by decide +kernel
+    let c : Reference.Request := ⟨[],[],.i64,.u64,⟨0,2^64-1⟩,9⟩
+    [.u8,.u16,.u32,.u64].all widthCoverage = true ∧
+    c.coversExport (checkedEntry .i64 9 [.ret 0]) = false ∧
+    ({c with input := .u64} : Reference.Request).coversExport (checkedEntry .u64 9 [.ret 0]) = true :=
+  by decide +kernel
+
+theorem entry_traps :
+    let q := checkedEntry .u32 9 [.trap .requiresClause (some 6)]
+    let p := {q with blocks := q.blocks.set 1 [.binary 3 .u32 .rem false 0 1 (some 4),.ret 3]}
+    let j := Opt.Site.mk 1 0
+    let e := Opt.Edit.binary 3 .u32 .rem 0 1 (some 4)
+    ∀ x, 9 < x → x < 2^32 → Reference.SameDenial p (j.put p (e.instr true)) j x := by
+  intro q p j e x outside word
+  apply Reference.entry_denial (d := ⟨0,9⟩) (ty := .u32) (e := e) _ word _ ⟨rfl,rfl⟩
+  · decide +kernel
+  · simp [Reference.Interval.inside,Nat.not_le.mpr outside]
 
 -- Give the small read fixture a single export "r" in both string and
 -- function tables. The longer frame shifts the candidate's two fields.
@@ -445,6 +474,7 @@ end Refusal
 #print axioms Refusal.late_gap
 #print axioms Refusal.export_uncovered
 #print axioms Refusal.scalar_uncovered
+#print axioms Refusal.entry_traps
 #print axioms Refusal.release_refused
 #print axioms Refusal.word_refusal
 #print axioms Refusal.width_refused
@@ -472,7 +502,8 @@ run_cmd
               ``Refusal.load_refused, ``Refusal.index_refused, ``Refusal.stale_refused,
               ``Refusal.support_refused, ``Refusal.edit_refused, ``Refusal.projection_refused, ``Refusal.cell_gap,
               ``Refusal.visits_run, ``Refusal.late_run, ``Refusal.late_gap, ``Refusal.export_uncovered,
-              ``Refusal.scalar_uncovered, ``Refusal.release_refused, ``Refusal.nest_refused, ``Refusal.word_refusal, ``Refusal.width_refused,
+              ``Refusal.scalar_uncovered, ``Refusal.entry_traps, ``Refusal.release_refused, ``Refusal.nest_refused,
+              ``Refusal.word_refusal, ``Refusal.width_refused,
               ``Refusal.mask_refused, ``Refusal.arithmetic_refused, ``Refusal.checked_refused,
               ``Refusal.inferred_refused, ``Refusal.andOr_refused, ``Refusal.neighbor_refused,
               ``Refusal.proved_refused, ``Refusal.direct_refused, ``Refusal.partial_refused,
