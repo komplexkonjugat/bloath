@@ -26,7 +26,7 @@ theorem candidate_progress(n: Nat, cap: Small(n)) ->
 def trial_run(n: Nat, k: Nat) -> Run {
     guard(I64NatBool(n),visits(Counts,candidates(n,k),k,pair(0,2)))
 }
-theorem trial_total(n: Nat) -> Terminates(D(n),Answer(n),trial_run(n)) {
+theorem trial_total(n: Nat) -> Terminates(le(n,10000000),Answer(n),trial_run(n)) {
     fn(h) =>
     let k = Succ(Succ(n));
     let s: Counts = pair(0,2);

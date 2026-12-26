@@ -26,6 +26,8 @@ const LIBRARY: [str; 35] = [
 const LINKED: [str; 3] = ["midpoint", "midpoint_u32", "first"]
 const GRAPHS: [str; 10] = ["unsigned", "mergesort", "index", "examples", "combined", "compute", "transfer", "views", "primes", "words"]
 const PRIME_CASES: [str; 5] = ["trial","sieve","stride","packed","mask"]
+const DIRECT_CASES: [str; 3] = ["direct-trial","direct-packed","direct-mask"]
+const TRIAL_OATH: str = "8c27ec38068cbce37c96eea91a39b1b130e30d1c37027bbba1acf65e6beb084e"
 const PRIME_FULL: str = "50f2ff71d46ba4babba4d3de760abe4215d2a88dea2b18613197bac6ebc23430"
 const PRIME_MILLION: str = "78745bfe9442c28e1417a9d7f6e57cd5b08ee91e1b125de6bc498030ec08343b"
 const DOUBLE_CLAIM: str = "ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3"
@@ -224,12 +226,17 @@ priv fn linked_sums(root: str) -> str needs { std.sys.Fs } fails { std.sys.IoErr
     let contract = proof_sums(root,LINKED)?
     let attached = proof_sums(root,["remaining","countdown","recede"])?
     let frozen = proof_sums(root,["double","repeated","equiv","bisect","split","bisect-split",
-                                   "trial","sieve","packed","trial-packed"],true)?
+                                   "trial","sieve","packed","trial-packed","direct-trial","direct-packed"],true)?
     let sums = "$contract$attached$frozen"
     let paths: Vec<str> = ["$name.bir" for name in ["remaining","double","midpoint_u32","countdown","repeated","recede","bisect","split"]]
     for name in PRIME_CASES { paths.push("$name.bir") }
     paths.push("stride.ocv")
     paths.push("mask.ocv")
+    for name in DIRECT_CASES {
+        paths.push("$name.bir")
+        paths.push("$name.ref.bir")
+    }
+    paths.push("direct-mask.ocv")
     for c in slice_cases() {
         if c.recipe is .Refute { paths.push("${c.name}.ocv") }
         else { sums = "$sums${proof_sums(root,[c.name.clone()],true)?}" }
@@ -269,7 +276,7 @@ fn frozen_report(root: str, name: str, replay: bool) -> str needs { std.sys.Fs, 
     let args: Vec<str> = if replay { ["replay",src,"demo.$name",path] } else {
         ["prove",src,"demo.$name","--proof","examples/oaths/$name.proof","--budget","0","--out",path,"--emit-bir"]
     }
-    args.append_move(["--frozen","examples/oaths/$name.oath","--expect-claim",DOUBLE_CLAIM,"--json"])
+    args.append_move(["--oath","examples/oaths/$name.oath","--expect-oath",DOUBLE_CLAIM,"--json"])
     checked(bundled_command(root,move args)?)?
 }
 
@@ -281,8 +288,8 @@ fn equiv_report(root: str, replay: bool, name: str = "equiv") -> str needs { std
         _ => fail Error { message: "unknown comparison $name" }
     }
     let args: Vec<str> = ["equiv","$dir/$a.blood","demo.$a","$dir/$b.blood","demo.$b",
-                          "--frozen","$dir/$a.oath","--right-frozen","$dir/$b.oath",
-                          "--expect-claim",pin.clone(),"--json"]
+                          "--oath","$dir/$a.oath","--right-oath","$dir/$b.oath",
+                          "--expect-oath",pin.clone(),"--json"]
     if replay { args.append_move(["--replay","proofs/$name.ogp"]) } else {
         args.append_move(["--left-proof","proofs/$a.ogp","--right-proof","proofs/$b.ogp",
                           "--out","proofs/$name.ogp","--budget","0"])
@@ -296,7 +303,7 @@ fn slice_args(c: SliceCase, replay: bool) -> Vec<str> {
     let args: Vec<str> = []
     if c.recipe is .Swap(left) {
         args.append_move(["equiv","examples",target.clone(),"examples","${target}_alt",
-                          "--frozen","examples/slices/$left.oath","--right-frozen","examples/slices/${left}_alt.oath"])
+                          "--oath","examples/slices/$left.oath","--right-oath","examples/slices/${left}_alt.oath"])
         if replay { args.append_move(["--replay","proofs/$name.ogp"]) } else {
             args.append_move(["--left-proof","proofs/$left.ogp","--right-proof","proofs/${left}_alt.ogp",
                               "--out","proofs/$name.ogp","--budget","0"])
@@ -314,9 +321,9 @@ fn slice_args(c: SliceCase, replay: bool) -> Vec<str> {
                 args.append_move(["--proof","examples/slices/$name.proof","--counterexample",point.clone()])
             }
         }
-        args.append_move(["--frozen","examples/slices/$name.oath"])
+        args.append_move(["--oath","examples/slices/$name.oath"])
     }
-    args.append_move(["--expect-claim",c.claim.clone(),"--json"])
+    args.append_move(["--expect-oath",c.claim.clone(),"--json"])
     args
 }
 
@@ -328,7 +335,8 @@ priv fn graph_report(cmd: std.sys.Command, name: str, claim: str, format: str) -
     let ok = try {
         let r = std.json.Value.parse(out.stdout)?
         out.status == std.sys.Exit.Code { code } && r.get("verdict")?.as_str() == .Some(verdict) &&
-            r.get("claim")?.as_str() == .Some(claim.clone()) && r.get("evidence_format")?.as_str() == .Some(format.clone()) &&
+            r.get("oath_hash")?.as_str() == .Some(claim.clone()) && r.get("claim")? == r.get("oath_hash")? &&
+            r.get("evidence_format")?.as_str() == .Some(format.clone()) &&
             r.get("checker")?.as_str() == .Some("oath.core") && r.get("axioms")?.len() == 0
     } catch { _ => fail Error { message: "malformed $name report: ${out.stderr}${out.stdout}" } }
     if !ok { fail Error { message: "unexpected $name report: ${out.stderr}${out.stdout}" } }
@@ -355,8 +363,29 @@ fn prime_report(root: str, name: str, replay: bool) -> str needs { std.sys.Fs, s
         ["prove","$dir/$name.blood","demo.$name","--proof","$dir/$attachment.proof","--budget","0","--out",file,"--emit-bir"]
     }
     if bad && !replay { args.append_move(["--counterexample",point]) }
-    args.append_move(["--frozen","$dir/$name.oath","--expect-claim",claim.clone(),"--json"])
+    args.append_move(["--oath","$dir/$name.oath","--expect-oath",claim.clone(),"--json"])
     graph_report(bundled_command(root,move args)?,name,claim,if bad { "OCV2" } else { "OGS1/OGP1" })?
+}
+
+// Each pair carries both runs. The counterexample carries the reference
+// totality proof, and its expected answer is obtained from the reference.
+fn direct_report(root: str, name: str, replay: bool) -> str needs { std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
+    let dir = "examples/primes"
+    let (src,target) = match name {
+        "direct-trial" => ("reference","direct.trial")
+        "direct-packed" => ("packed","demo.packed")
+        "direct-mask" => ("mask","demo.mask")
+        _ => fail Error { message: "unknown direct comparison $name" }
+    }
+    let bad = name == "direct-mask"
+    let file = if bad { "proofs/$name.ocv" } else { "proofs/$name.ogp" }
+    let args: Vec<str> = ["equiv","$dir/reference.blood","direct.trial","$dir/$src.blood",target,
+                          "--expect-oath",TRIAL_OATH,"--witness","6","--json"]
+    if replay { args.append_move(["--replay",file]) } else {
+        args.append_move(["--out",file,"--budget","0","--emit-bir"])
+        if bad { args.append_move(["--counterexample","9"]) }
+    }
+    graph_report(bundled_command(root,move args)?,name,TRIAL_OATH,if bad { "OCV2" } else { "OGS1/OGP1" })?
 }
 
 priv fn package_math(root: str) needs { std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
@@ -450,7 +479,8 @@ fn copy_prime_sources(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
                  "marks.proof","crossing.proof","row.proof","scan.proof","outer.proof",
                  "packed.blood","packed.oath","mask.blood","mask.oath","small.proof","nine.proof",
                  "words.proof","odds.proof","coordinates.proof","packed_bits.proof","packed_rows.proof",
-                 "odd_count.proof","strike.proof","odd_loop.proof","packed.proof"] {
+                 "odd_count.proof","strike.proof","odd_loop.proof","packed.proof",
+                 "reference.blood","direct.trial.proof","demo.packed.proof","agreement.proof"] {
         std.sys.Fs.write("$dir/$file",std.sys.Fs.read("examples/primes/$file")?)?
     }
 }
@@ -504,6 +534,9 @@ fn bundle(stage: str, version: str) -> str needs { std.sys.Fs, std.sys.Process }
     for name in PRIME_CASES {
         std.sys.Fs.write_atomic("$root/$name.json",prime_report(root,name,false)?)?
     }
+    for name in DIRECT_CASES {
+        std.sys.Fs.write_atomic("$root/$name.json",direct_report(root,name,false)?)?
+    }
     std.sys.Fs.write_atomic("$root/trial-packed.json",equiv_report(root,false,"trial-packed")?)?
     // Linked subjects bind this exact compiler image and library. Keep their
     // checksums separate from the machine-independent mathematical pairs.
@@ -527,13 +560,14 @@ fn bundle(stage: str, version: str) -> str needs { std.sys.Fs, std.sys.Process }
         }
     }
     for t in ["double","repeated","equiv","remaining","countdown","recede","bisect","split","bisect-split",
-              "trial","sieve","stride","packed","mask","trial-packed"] {
+              "trial","sieve","stride","packed","mask","trial-packed","direct-trial","direct-packed","direct-mask"] {
         let report = std.sys.Fs.read_regular_bounded("$root/$t.json",65536)?
         let archived = std.sys.Fs.read_regular_bounded("$unpacked/$t.json",65536)?
         let again = match t {
             "double" | "repeated" | "bisect" | "split" => frozen_report(unpacked,t,true)?
             "equiv" | "bisect-split" | "trial-packed" => equiv_report(unpacked,true,t)?
             "trial" | "sieve" | "stride" | "packed" | "mask" => prime_report(unpacked,t,true)?
+            "direct-trial" | "direct-packed" | "direct-mask" => direct_report(unpacked,t,true)?
             _ => contract_report(unpacked,t,true)?
         }
         if !std.bytes.eq(archived.view_of(),report.view_of()) || !std.bytes.eq(report.view_of(),again) {
