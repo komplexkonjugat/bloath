@@ -329,6 +329,23 @@ fn view_labels(g: Tree) -> oath.core.Module {
     m
 }
 
+fn direct_text(l: DirectLibrary, p: Program, roots: Roots) -> str fails { Problem } {
+    let g = l.tree()
+    let m = if l.views { view_labels(g) } else { graph_labels(g,true) }
+    let text = ""
+    for i in 0..roots.roles.len() {
+        let out = Display { linked_graph: true }
+        if l.views && p.leaves.len() != 0 { out.bind(g,"f"); out.bind(g,"hf") }
+        for param in p.sources[0].params { out.bind(g,param) }
+        if !l.views { out.bind(g,"h") }
+        out.loop_names(g)
+        let ty = roots.spec.entries[i].statement
+        let body = out.show(m,ty,(ty.nodes.len()-1).to_u32(),0,"  ")?
+        text = "$text\ntheorem ${roots.roles[i]} ->\n  $body {\n    ?\n}\n"
+    }
+    text
+}
+
 fn view_equation_text(labels: oath.core.Module, d: oath.core.Declaration) -> str fails { Problem } {
     let out = Display { linked_graph: true }
     let goal = out.show(labels,d.statement,(d.statement.nodes.len()-1).to_u32(),0,"  ")?

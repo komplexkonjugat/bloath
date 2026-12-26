@@ -22,13 +22,13 @@ After [building](../README.md#get-started), run the examples below from
 the repository root with `build/bin` on `PATH`. The example has three
 inputs to review:
 
-- The [Blood function](../examples/frozen/double.blood) is ordinary
+- The [Blood function](../examples/oaths/double.blood) is ordinary
   `demo.double(x: i64) -> i64`. No marker or runtime contract is required.
-- The [specification](../examples/frozen/spec.proof) imports the pinned
+- The [specification](../examples/oaths/spec.proof) imports the pinned
   [machine library](../math/machine.proof). `D(x) = le(x,1000000)` and
   `S(x) = 2*x` are transparent definitions over mathematical naturals.
   The signed interpretation represents exactly `0..2^63-1`.
-- The [Oath manifest](../examples/frozen/double.oath) selects the functions,
+- The [Oath manifest](../examples/oaths/double.oath) selects the functions,
   word types and an admission witness: one permitted input on which the
   verifier must establish a normal return.
 
@@ -56,7 +56,7 @@ interface accepts one or more `u8`, `u16`, `u32`, `u64` or nonnegative
 types. The admission witness supplies one representable natural per input.
 
 ```sh
-blood-oath claim examples/frozen/double.oath --json
+blood-oath claim examples/oaths/double.oath --json
 ```
 
 This checks the definitions and prints a **candidate Oath hash**.
@@ -71,12 +71,12 @@ Use `--frozen` for the Oath manifest and `--expect-claim` for the reviewed
 Oath hash. The following commands use Bash.
 
 ```bash
-src=examples/frozen/double.blood
+src=examples/oaths/double.blood
 approved=ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3
-policy=(--frozen examples/frozen/double.oath --expect-claim "$approved")
+policy=(--frozen examples/oaths/double.oath --expect-claim "$approved")
 blood-oath prove "$src" demo.double "${policy[@]}" --dump-obligations
 blood-oath prove "$src" demo.double "${policy[@]}" \
-  --proof examples/frozen/double.proof --budget 0 \
+  --proof examples/oaths/double.proof --budget 0 \
   --out build/double.ogp --emit-bir --cache build/cache --json
 blood-oath replay "$src" demo.double build/double.ogp "${policy[@]}" --dump
 blood-oath prove "$src" demo.double "${policy[@]}" --cache build/cache --budget 0
@@ -115,9 +115,9 @@ also import `loops` immediately after `spec`. For
 [recursion](#prove-a-recursive-function), import `spec`, `loops` and
 `recursion` in that order. The attachment can then
 import ordinary sibling modules. The example uses
-[bounds.proof](../examples/frozen/bounds.proof) for the intermediate
+[bounds.proof](../examples/oaths/bounds.proof) for the intermediate
 bounds and the equality `x+x == 2*x`. In the
-[attachment](../examples/frozen/double.proof), `goal.entry(5,h)` reuses
+[attachment](../examples/oaths/double.proof), `goal.entry(5,h)` reuses
 the universal result to discharge the normal-return part of `live`.
 Using a lemma such as `within(x,h)` keeps conversion symbolic even at a
 large admission point.
@@ -185,13 +185,13 @@ the strict decrease needed by the [loop proof](#prove-a-loop).
 
 ## Prove a loop
 
-The [second implementation](../examples/frozen/repeated.blood) starts
-at zero and adds two `x` times. The [Oath manifest](../examples/frozen/repeated.oath)
+The [second implementation](../examples/oaths/repeated.blood) starts
+at zero and adds two `x` times. The [Oath manifest](../examples/oaths/repeated.oath)
 selects `demo.repeated` and admission witness 3. It uses exactly the same
 `D` and `S` as `demo.double`, so the approved Oath hash stays the same.
 
 ```bash
-f=examples/frozen
+f=examples/oaths
 approved=ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3
 loop=("$f/repeated.blood" demo.repeated)
 loop_policy=(--frozen "$f/repeated.oath" --expect-claim "$approved")
@@ -203,8 +203,8 @@ blood-oath replay "${loop[@]}" build/repeated.ogp "${loop_policy[@]}" --dump
 
 The printed template starts with `import spec` and `import loops`.
 These direct imports fix the slots of the specification and the pinned
-loop definitions. Additional modules can follow. See the [attachment](../examples/frozen/repeated.proof)
-and [private lemmas](../examples/frozen/induction.proof).
+loop definitions. Additional modules can follow. See the [attachment](../examples/oaths/repeated.proof)
+and [private lemmas](../examples/oaths/induction.proof).
 
 The consumer [recovers the state and step](BRIDGE.md#scalar-loops) from
 the linked blocks. Write `run(x,k)` for the guarded execution with `k`
@@ -233,16 +233,16 @@ counts during the outer loop and uses a separate bit for each odd number.
 
 ## Prove a recursive function
 
-The [bisect](../examples/frozen/bisect.blood) implementation divides
+The [bisect](../examples/oaths/bisect.blood) implementation divides
 `n` into `m = n/2` and `n-m`. For `n ≥ 2`, both parts are smaller than
 `n`. Its helper adds the two recursive results and the entry doubles
-the sum. The [split](../examples/frozen/split.blood) implementation
+the sum. The [split](../examples/oaths/split.blood) implementation
 recursively computes `(m,2*m)`, uses the second component and `n%2`
 to recover `n`, and calls another helper to double it. The entry
 selects the second field. Both use the same Oath and admission witness `5`.
 
 ```bash
-f=examples/frozen
+f=examples/oaths
 approved=ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3
 for name in bisect split; do
   target=("$f/$name.blood" "demo.$name")
@@ -263,8 +263,8 @@ In the [reconstructed obligations](BRIDGE.md#direct-recursion), `k`
 bounds recursive call depth. Prove a relation between the argument
 and each successful result, using `rec_total` from the pinned
 [recursion library](../math/recursion.proof). See the
-[scalar proof](../examples/frozen/bisection.proof) for two uses of
-the induction hypothesis and the [pair proof](../examples/frozen/parts.proof)
+[scalar proof](../examples/oaths/bisection.proof) for two uses of
+the induction hypothesis and the [pair proof](../examples/oaths/parts.proof)
 for an ordered result. Both derivations choose `n` as the measure.
 Neither the measure nor intermediate lemmas appear in the Oath manifest.
 
@@ -282,7 +282,7 @@ The two functions may live in independent projects, even with identical
 qualified names. Omit `--right-frozen` to use the same Oath manifest for both.
 
 ```bash
-f=examples/frozen
+f=examples/oaths
 approved=ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3
 compare=(equiv "$f/repeated.blood" demo.repeated "$f/double.blood" demo.double
          --frozen "$f/repeated.oath" --right-frozen "$f/double.oath" --expect-claim "$approved")
@@ -367,14 +367,14 @@ sed 's/x + x/x + 1/' "$src" > build/wrong.blood
 blood-oath prove build/wrong.blood demo.double "${policy[@]}" \
   --counterexample 5:10 --dump-obligations
 blood-oath prove build/wrong.blood demo.double "${policy[@]}" \
-  --counterexample 5:10 --proof examples/frozen/five.proof --out build/wrong.ocv
+  --counterexample 5:10 --proof examples/oaths/five.proof --out build/wrong.ocv
 blood-oath replay build/wrong.blood demo.double build/wrong.ocv "${policy[@]}"
 ```
 
 The last two commands return **exit 1**, `REFUTED`: the checked expectation
 is 10 and the observed value is 6. The CLI syntax is
 `--counterexample INPUT[,INPUT...]:EXPECTED`, using decimal naturals.
-The [pointwise attachment](../examples/frozen/five.proof) contains:
+The [pointwise attachment](../examples/oaths/five.proof) contains:
 
 ```text
 import spec
@@ -410,7 +410,7 @@ of the 100,000-step limit all give `UNKNOWN` (exit 2).
 
 ## What identifies the result
 
-The [consumer](../oath/claim.blood) separates these identities in `--json`:
+The [consumer](../oath/oath_hash.blood) separates these identities in `--json`:
 
 | Field | What it covers |
 |---|---|
@@ -428,7 +428,7 @@ paths, target names, admission witnesses and producer-private proofs are
 absent from the Oath hash. This is a syntactic identity; two extensionally
 equal definitions can have different digests.
 
-The [replay path](../oath/frozen_replay.blood) always reconstructs the
+The [replay path](../oath/oath_replay.blood) always reconstructs the
 approved prefix and the exact theorem suffix from consumer inputs.
 Between them it permits checked private modules. The root must import
 `spec` first, preserving the prefix's slot numbers. `entry_` and `live_`

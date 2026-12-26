@@ -15,7 +15,7 @@ fn view_comparison(p: Program, q: Program, opt: EquivOptions, graph: Vec<oath.co
     let a = meter.approve_views(opt.left.manifest,view_manifest(opt.left.manifest)?,library)?
     meter.side = "right "
     let b = meter.approve_views(opt.right.manifest,view_manifest(opt.right.manifest)?,library)?
-    if opt.expected != a.claim || opt.expected != b.claim { fail Problem { why: "structured specification differs from --expect-claim" } }
+    if opt.expected != a.claim || opt.expected != b.claim { fail Problem { why: "Oath hash differs from --expect-oath" } }
     if a.prefix.len() != b.prefix.len() { fail bad }
     for i in 0..a.prefix.len() {
         if a.prefix[i].deps != b.prefix[i].deps || a.prefix[i].spec != b.prefix[i].spec { fail bad }

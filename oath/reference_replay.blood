@@ -1,0 +1,151 @@
+/// A checked equality compares the two complete runs. A counterexample
+/// first checks the reference against itself on *every* in-domain input;
+/// neither a divergent reference nor a partial one can authorize a value.
+namespace oath
+
+fn graph_verdict(cost: oath.core.GraphUsage) -> Verdict {
+    let usage = oath.core.Usage { fuel: cost.fuel, peak_nodes: cost.peak_nodes }
+    .Proved { admitted: "unavailable", excluded: "unavailable", total: "unavailable",
+              nodes: cost.nodes, usage, ocs: 0, ocp: 0 }
+}
+
+fn record_graph(e: Artifact, graph: Vec<oath.core.Segment>, cost: oath.core.GraphUsage,
+                opt: Options, src: Option<str>, mut r: Report, mut meter: Meter)
+    needs { std.sys.Fs } fails { Problem }
+{
+    meter.graph(graph,cost)?
+    let stats = e.statistics(graph.len(),cost)
+    let fields = (stats.ogs_sha256.clone(),stats.ogp_sha256.clone(),sha(e.ocv.view_of()))
+    let admitted = (r.witness.clone(),std.json.encode(r.structured))
+    let id = ("oath.application.v1",r.subject.clone(),(move fields,move admitted))
+    r.evidence_id = sha(blood.codec.pack(id).view_of())
+    r.graph = .Some(move stats)
+    let file = opt.reference.clone() ?? opt.file.clone()
+    let dest = src.clone() ?? ""
+    if src is .None && opt.cache is .Some(dir) {
+        std.sys.Fs.make_dir_all(dir) ?? fail Problem { why: "cannot create the evidence cache at $dir" }
+        let suffix = if e.ocv.len() == 0 { "ogp" } else { "ocv" }
+        dest = "$dir/${r.subject}.$suffix"
+        e.store(opt.file,file,dest)?
+    }
+    if opt.output is .Some(output) {
+        e.store(opt.file,file,output)?
+        dest = output.clone()
+    }
+    r.evidence = move dest
+    r.cached = src is .Some && opt.evidence is .None
+}
+
+priv fn counter_input(text: str) -> u64 fails { Problem } {
+    if (try std.text.split_once(text,":")) is .Ok(pair) { return coordinate(pair.before)? }
+    coordinate(text)?
+}
+
+priv fn direct_counter(p: Program, a: Trace, q: Program, b: Trace, x: u64, opt: Options,
+                       r: Report) -> (CounterHeader,Violation) fails { Problem } {
+    let value = normal_value(p,a,[x],"reference counterexample",true)?
+    let expected: Option<u64> = if b.observe([x],true)? is .Fault { .None } else { .Some(value) }
+    let at = Point { input: [x], expected }
+    if opt.counter is .Some(text) && text.contains(":") && point(text)? != at {
+        fail Problem { why: "proposed observation differs from the evaluated reference or implementation" }
+    }
+    let (h,v) = confirm_counter(q,b,at,r.claim,r.subject)?
+    v.expected = .Some(value)
+    (move h,move v)
+}
+
+fn run_reference(p: Program, q: Program, opt: Options, mut r: Report) -> Option<Verdict>
+    needs { std.sys.Fs } fails { Problem }
+{
+    let a = trace(p)?
+    let c = reference(p,a)?
+    let hash = c.hash(p)
+    let reference_file = opt.reference.clone() ?? opt.file.clone()
+    let ref_id = implementation(p)
+    r.mode = "reference"
+    r.evidence_format = LINKED_GRAPH
+    r.claim = hash.clone()
+    r.oath_hash = hash.clone()
+    r.interval = .Some(c.domain)
+    r.implementation = implementation(q)
+    let key = direct_key(hash,ref_id,r.implementation)
+    r.subject = std.enc.hex_str(key)
+    if opt.reference is .Some {
+        if opt.expected != .Some(hash.clone()) { fail Problem { why: "reference differs from --expect-oath or pin missing" } }
+    } else if ref_id != r.implementation || opt.expected is .Some || opt.counter is .Some {
+        fail Problem { why: "an external reference requires a pinned Oath hash" }
+    }
+    if p.image != q.image || p.library != q.library || p.platform != q.platform {
+        fail Problem { why: "reference and implementation use different compiler inputs" }
+    }
+    let b = trace(q)?
+    c.check_candidate(q,b)?
+    let x = c.witness(opt.witness)?
+    r.witness = [x]
+    r.reference = .Some(Compared { file: reference_file.clone(), target: p.target.clone(), implementation: ref_id.clone(),
+                                    bir: p.bir.hex(), witness: [x] })
+    let src = frozen_input(opt,r.subject)?
+    let artifact = Artifact { frames: oath.proof.GraphFrames {} }
+    let graph: Vec<oath.core.Segment> = []
+    let supplied: Option<CounterHeader> = .None
+    let counter: Option<u64> = .None
+    if opt.counter is .Some(text) { counter = .Some(counter_input(text)?) }
+    if src is .Some(file) {
+        if file.ends_with(".ocv") {
+            let (h,e) = read_counter(file)?
+            if h.input.len() != 1 || (counter is .Some(n) && n != h.input[0].value) {
+                fail Problem { why: "different direct counterexample point" }
+            }
+            counter = .Some(h.input[0].value)
+            supplied = .Some(move h)
+            artifact = move e
+        } else { artifact = read_artifact(file)? }
+        graph = artifact.decode()?
+    }
+    if counter is .Some(n) && !c.domain.contains(n) { fail Problem { why: "counterexample outside reference domain" } }
+    let recursive = a.recursion is .Some || (counter is .None && b.recursion is .Some)
+    let l = direct_library(p.base,graph,if recursive { .Recursion } else { .Loops })?
+    let roots = if counter is .Some { c.roots(l,a,a,direct_key(hash,ref_id,ref_id))? } else { c.roots(l,a,b,key)? }
+    if opt.obligations || opt.dump { r.goals = l.template(p,roots)? }
+    if opt.obligations { return .None }
+    let meter = Meter { enabled: opt.costs }
+    if src is .None {
+        let path = opt.attachment.clone()
+        if path is .None {
+            path = if counter is .Some { sibling(reference_file,p)? } else { sibling(opt.file,q)? }
+        }
+        let file = path ?? fail Problem { why: "no direct proof; use a sibling .proof, --proof or checked cache entry" }
+        artifact = l.attach(file,roots,mut meter)?
+        graph = artifact.decode()?
+    }
+    l.check(graph,roots)?
+    let cost = checked_graph(graph)?
+    let original = normal_value(p,a,[x],"reference admission witness",true)?
+    let verdict: Verdict = if counter is .Some(n) {
+        let (h,v) = direct_counter(p,a,q,b,n,opt,r)?
+        if supplied is .Some(record) {
+            if record != h { fail Problem { why: "direct counterexample differs from replay" } }
+        }
+        artifact.ocv = counter_bytes(h,artifact)?
+        .Refuted(move v)
+    } else {
+        if normal_value(q,b,[x],"implementation admission witness",true)? != original {
+            fail Problem { why: "reference and implementation disagree at admission" }
+        }
+        graph_verdict(cost)
+    }
+    if opt.emit_bir {
+        let path = bir_path(opt)?
+        let ref = "${path[0..path.len-4]}.ref.bir"
+        for out in [path,ref.clone()] {
+            validate_output(reference_file,out)?
+            validate_output(opt.file,out)?
+        }
+        let bytes = p.module.bytes.view_of()
+        if blood.digest("oath.bir.v1",bytes) != p.bir { fail Problem { why: "reference BIR digest mismatch" } }
+        std.sys.Fs.write_atomic(ref,bytes) ?? fail Problem { why: "cannot write reference BIR at $ref" }
+    }
+    record_graph(artifact,graph,cost,opt,src,mut r,mut meter)?
+    r.costs = cost_report(move meter)
+    .Some(move verdict)
+}

@@ -91,13 +91,13 @@ Even a cache hit with `--budget 0` requires a fresh check.
 | Route | What the consumer checks |
 |---|---|
 | Contract `prove` or `replay` | [Link the selected function](../oath/link.blood), translate its ordered clauses and execution, verify the library prefix, compare the **entire** reconstructed OCS and [check the module](../oath/replay.blood). Confirm a normal return on an admitted input. |
-| `--frozen` | Require an independently approved [Oath hash](FROZEN.md#what-identifies-the-result). Reconstruct the specification, entry and admission, check every module including private lemmas, and confirm the admission witness in Blood's evaluator. |
+| `--frozen` | Require an independently approved [Oath hash](OATHS.md#what-identifies-the-result). Reconstruct the specification, entry and admission, check every module including private lemmas, and confirm the admission witness in Blood's evaluator. |
 | [Immutable `--frozen`](BRIDGE.md#immutable-library-entries) | Check the representation, safety domain, result bound, exactness condition and reference. The admission witness must meet both predicates. For a direct call, [relink the actual scalar definition](BRIDGE.md#from-a-scalar-proof-to-a-caller-proof) and check the relocated proof with the caller. |
 | `equiv` | Bind one Oath to the ordered pair of implementations. [Check both roots and the equality theorem](../oath/equiv.blood) in a single graph, then confirm both admissions. A [slice comparison](../oath/view_equiv.blood) requires the same caller context and equality even where the Oath leaves the exact result open. |
 | `proof replay` | Check an [ordered module](../kernel/core/module.blood) or [graph](../kernel/core/graph.blood) against mathematical source or the chosen statement file. Standalone Check establishes a mathematical judgment; the program binding requires source Replay. |
 
 A [contract counterexample](BRIDGE.md#failure-and-trust) (`OCV1`) stores a
-subject-bound input. A [scalar Oath counterexample](FROZEN.md#refute-a-wrong-result)
+subject-bound input. A [scalar Oath counterexample](OATHS.md#refute-a-wrong-result)
 (`OCV2`) also proves domain membership and, for a wrong return, the expected
 answer. [OCV3](../kernel/RULES.md#structured-counterexamples) preserves
 typed arguments, including the lengths and order of multiple views.
@@ -237,7 +237,7 @@ for source and artifact identities, timings and resource limits.
   prime proofs and eight word proofs with `Zero` and repaired the checksums.
   Both checkers rejected every replacement at the affected declaration.
 - **Attachment checking.** [Contract](../integration/attachment_tests.blood),
-  [scalar Oath](../integration/frozen_tests.blood) and [slice](../integration/slice_tests.blood)
+  [scalar Oath](../integration/oath_tests.blood) and [slice](../integration/slice_tests.blood)
   proofs produced identical files with explicit and short forms.
   In a separate check, we used shorthand for three contract proofs, four
   scalar Oath proofs, five slice proofs and four slice refutations.
@@ -297,7 +297,7 @@ for source and artifact identities, timings and resource limits.
 - **Mutations.** Tests change [linked clauses and instructions](../oath/bridge_tests.blood),
   [loop state](../oath/loop_replay_tests.blood), [array ownership and bounds](../oath/bytes_tests.blood),
   [recursive results](../oath/recursion_replay_tests.blood),
-  [approved definitions](../oath/claim_tests.blood), [ordered comparisons](../integration/equiv_tests.blood)
+  [approved definitions](../oath/oath_hash_tests.blood), [ordered comparisons](../integration/equiv_tests.blood)
   and [imported proofs](../lean/Checks/Graph.lean). Fresh checksums alone
   cannot make a changed obligation match. The [scan tests](../oath/scan_tests.blood)
   also exercise invalid inferred bounds and disallowed writes. The
@@ -428,7 +428,7 @@ under the local cache keys with `--budget 0`. Restoring the local files
 restored all 26 hits, including the five refutations. Each verifier also
 rejected the other's `naive` counterexample and standard library.
 
-We repeated the exchange with two [scalar Oath counterexamples](FROZEN.md#refute-a-wrong-result)
+We repeated the exchange with two [scalar Oath counterexamples](OATHS.md#refute-a-wrong-result)
 at input 5: a return of 6 instead of 10, and a failed `requires x < 5`.
 Both Blood Oath versions and Lean accepted the enclosed mathematical graphs.
 Each linked verifier refused the other build's records on explicit and

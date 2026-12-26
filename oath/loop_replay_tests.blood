@@ -1,10 +1,10 @@
 namespace oath
 
-const REPEATED_PATH: str = "examples/frozen/repeated.oath"
+const REPEATED_PATH: str = "examples/oaths/repeated.oath"
 
 fn repeated_options() -> Options {
-    Options { file: "examples/frozen/repeated.blood", target: "demo.repeated", frozen: .Some(REPEATED_PATH),
-              expected: .Some(DOUBLE_CLAIM), attachment: .Some("examples/frozen/repeated.proof"), budget: 0 }
+    Options { file: "examples/oaths/repeated.blood", target: "demo.repeated", frozen: .Some(REPEATED_PATH),
+              expected: .Some(DOUBLE_CLAIM), attachment: .Some("examples/oaths/repeated.proof"), budget: 0 }
 }
 
 fn changed_increment(p: Program) -> Program fails { std.Malformed } {

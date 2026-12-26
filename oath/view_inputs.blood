@@ -121,9 +121,9 @@ struct ViewRequest {
 }
 
 fn parse_views(text: str) -> ViewRequest fails { Problem } {
-    let m = std.json.decode<ViewManifest>(text) ?? fail Problem { why: "invalid or non-strict slice manifest" }
+    let m = std.json.decode<ViewManifest>(text) ?? fail Problem { why: "invalid or non-strict slice Oath manifest" }
     if m.version != 2 || m.mode != "slices" || m.model != MODEL {
-        fail Problem { why: "expected a version 2 slices manifest for $MODEL" }
+        fail Problem { why: "expected a version 2 slice Oath manifest for $MODEL" }
     }
     if m.target == "" || m.inputs.len() == 0 || m.inputs.len() > 64 || !oath.proof.binder_name(m.domain) ||
        !oath.proof.binder_name(m.function) || !oath.proof.binder_name(m.limit) || !oath.proof.binder_name(m.condition) ||
@@ -139,15 +139,15 @@ fn parse_views(text: str) -> ViewRequest fails { Problem } {
 }
 
 fn view_manifest(path: str) -> ViewRequest needs { std.sys.Fs } fails { Problem } {
-    let bytes = std.sys.Fs.read_regular_bounded(path,16384) ?? fail Problem { why: "cannot read slice manifest at $path" }
-    parse_views(std.bytes.to_str(bytes.view_of()) ?? fail Problem { why: "expected UTF-8 manifest" })?
+    let bytes = std.sys.Fs.read_regular_bounded(path,16384) ?? fail Problem { why: "cannot read slice Oath manifest at $path" }
+    parse_views(std.bytes.to_str(bytes.view_of()) ?? fail Problem { why: "expected UTF-8 Oath manifest" })?
 }
 
 // This only chooses an ABI. The selected verifier parses the complete
 // manifest strictly and checks the independent expected Claim again.
 fn uses_views(path: str) -> bool needs { std.sys.Fs } fails { Problem } {
-    let bytes = std.sys.Fs.read_regular_bounded(path,16384) ?? fail Problem { why: "cannot read frozen manifest at $path" }
-    let obj = std.json.Value.parse_bytes(bytes.view_of()) ?? fail Problem { why: "invalid frozen manifest JSON" }
+    let bytes = std.sys.Fs.read_regular_bounded(path,16384) ?? fail Problem { why: "cannot read Oath manifest at $path" }
+    let obj = std.json.Value.parse_bytes(bytes.view_of()) ?? fail Problem { why: "invalid Oath manifest JSON" }
     let mode = obj.get("mode") ?? return false
     mode.as_str() == .Some("slices")
 }

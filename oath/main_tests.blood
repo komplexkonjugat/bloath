@@ -57,7 +57,7 @@ test "proof commands distinguish marked targets and named replay" {
     assert options(["replay", ".", "f", "in.oath", "--budget", "10"]) is .None
     assert options(["prove",".","f","--dump-obligations"]) is .Some(Options { obligations: true })
     assert options(["prove",".","f","--proof","p.proof","--budget","0","--cache","c"]) is .Some(Options { attachment: .Some("p.proof") })
-    assert options(["prove",".","--proof","p.proof"]) is .None
+    assert options(["prove",".","--proof","p.proof"]) is .Some(Options { marked: true, attachment: .Some("p.proof") })
     assert options(["prove",".","--dump-obligations"]) is .None
     assert options(["prove",".","f","--proof","p.proof","--dump-obligations"]) is .None
     assert options(["prove",".","f","--dump-obligations","--proof","p.proof"]) is .None

@@ -19,7 +19,7 @@ fn run_views(p: Program, path: str, opt: Options, mut report: Report) -> Option<
     report.mode = "slices"
     report.evidence_format = LINKED_GRAPH
     report.implementation = implementation(p)
-    let expected = opt.expected ?? fail Problem { why: "frozen verification requires --expect-claim" }
+    let expected = opt.expected ?? fail Problem { why: "verification with an Oath manifest requires --expect-oath" }
     let key = binding(expected,report.implementation)
     report.subject = key.clone()
     let request = view_manifest(path)?
@@ -47,7 +47,8 @@ fn run_views(p: Program, path: str, opt: Options, mut report: Report) -> Option<
     let meter = Meter { enabled: opt.costs }
     let a = meter.approve_views(path,move request,library)?
     report.claim = a.claim.clone()
-    if expected != a.claim { fail Problem { why: "structured specification differs from --expect-claim" } }
+    report.oath_hash = a.claim.clone()
+    if expected != a.claim { fail Problem { why: "Oath hash differs from --expect-oath" } }
     let t = trace(p)?
     let cost = oath.core.GraphUsage { declarations: 0, nodes: 0, fuel: 0, conversion_fuel: 0, peak_nodes: 0 }
     let inputs = a.request.witness.clone()

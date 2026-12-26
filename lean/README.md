@@ -300,7 +300,7 @@ proves that 1,881,624 of 2,000,000 ticks remain. The full graph also
 passes the admissibility check. Replacing the first shared addition
 proof by `Zero` preserves admissibility and fails `checkGraph`.
 
-The [`double` graph under a pinned Oath](../docs/FROZEN.md) checks four modules:
+The [`double` graph under a pinned Oath](../docs/OATHS.md) checks four modules:
 the flattened machine library (202 declarations), the two specification
 definitions, four private lemmas and the two bound root theorems. The
 first 125 declarations and their proofs agree with `bridge` after
@@ -332,7 +332,7 @@ and [CallSemantics](CallSemantics.lean) read eight complete `.bir` files
 in `OATH_PROOFS` as literal lists of
 octets. The kernel reduces the independent decoder and validator on those
 bytes and the checked statement tables. The consumer supplies the
-[specifications](Checks/Claims.lean), including the exact domain,
+[specifications](Checks/Oaths.lean), including the exact domain,
 postcondition, interface and admission input. No instructions, successor
 lists or guard sites come from the certificate.
 
@@ -391,12 +391,12 @@ four parts:
    `remainder` at slots 76–79, and
    uses `Nat.div_mod_unique` to identify the quotient and remainder.
    The unsigned division-by-two encoding keeps its `half` proof. The
-   [contract and Oath lemmas](Oath/BIR/Claims.lean) recover `Correct`, `Total`,
+   [contract and Oath lemmas](Oath/BIR/Oaths.lean) recover `Correct`, `Total`,
    `Admitted`, `Mean` and `OnDomain` from their checked inhabitants.
 4. [Contract.checkModule_adequate](Oath/BIR/Contract.lean) combines standalone
    acceptance and validation to give a normal return satisfying the
    postcondition inside the domain, exact denial outside it and concrete
-   admission. [Frozen.checkGraph_adequate](Oath/BIR/Frozen.lean) also
+   admission. [Frozen.checkGraph_adequate](Oath/BIR/Oath.lean) also
    takes a proof of the meanings of the chosen transparent domain and
    result definitions (`double_interprets` for this graph). It requires
    representability and normal return throughout the domain and at the
@@ -716,7 +716,7 @@ and to the machine. The concrete examples in [ScalarReplay](ScalarReplay.lean)
 discharge both premises by kernel reduction.
 
 For a verified substitution, keep the example-specific files in the
-consumer project. The current [graph layout](Oath/BIR/Frozen.lean)
+consumer project. The current [graph layout](Oath/BIR/Oath.lean)
 requires the 202-declaration `machine` module, a `spec` module with
 exactly the domain and function definitions, then the 17-declaration
 `loops` module. If either side recurses, the 21-declaration `recursion`
@@ -724,7 +724,7 @@ module follows. Each implementation root contains only `entry` and `live`;
 put private lemmas in imports.
 
 1. Use [`--emit-bir`](../docs/BRIDGE.md#independent-scalar-validation)
-   for each implementation. Create the [ordered comparison](../docs/FROZEN.md#check-a-substitution)
+   for each implementation. Create the [ordered comparison](../docs/OATHS.md#check-a-substitution)
    as `equiv.ogs` and `equiv.ogp`. Point `OATH_PROOFS` at the directory
    containing these files and the two envelopes.
 2. With the built `Oath` library on `LEAN_PATH`, compile `Replay`,
@@ -929,7 +929,7 @@ for examples where the checkers exhaust fuel at different sizes.
 
 The ten mathematical graphs and 17 linked graphs run through both
 compiled checkers. These are deterministic counts from `blood-oath proof
-bench math/NAME.proof --dag --json`, the [linked reports](../docs/FROZEN.md#check-a-substitution)
+bench math/NAME.proof --dag --json`, the [linked reports](../docs/OATHS.md#check-a-substitution)
 for the implementations and comparisons, and [graphCorpus](Checks/Graph.lean). Conversion is included
 in Blood fuel.
 

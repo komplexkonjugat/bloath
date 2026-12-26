@@ -68,11 +68,11 @@ pub fn linked_sources(path: str, views: bool = false) -> Sources needs { std.sys
     s
 }
 
-pub fn Sources.attach(mut s: Sources, path: str) needs { std.sys.Fs } fails { oath.proof.Diagnostic } {
-    let spec = s.fixed.get_cloned("spec") ?? fail failure(path,"missing specification")
+pub fn Sources.attach(mut s: Sources, path: str, first: str = "spec") needs { std.sys.Fs } fails { oath.proof.Diagnostic } {
+    let required = s.fixed.get_cloned(first) ?? fail failure(path,"missing consumer import $first")
     let goal = s.visit(path,true,1,"goal")?
-    if goal <= spec || s.imports[goal].name != "goal" || s.imports[goal].deps.get_cloned(0) != .Some(spec) {
-        fail failure(path,"the proof attachment must import spec first")
+    if goal <= required || s.imports[goal].name != "goal" || s.imports[goal].deps.get_cloned(0) != .Some(required) {
+        fail failure(path,"the proof attachment must import $first first")
     }
 }
 

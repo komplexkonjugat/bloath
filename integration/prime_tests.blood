@@ -16,10 +16,10 @@ test "prime solvers bind separate domains, both loop roots and checked stride an
     assert std.sys.Fs.read("$dir/primes.proof")? == std.sys.Fs.read("math/primes.proof")?
     assert std.sys.Fs.read("$dir/words.proof")? == std.sys.Fs.read("math/words.proof")?
     for (name,pin,modules,nodes,fuel,peak) in [
-        ("trial",FULL_COUNT,9u64,25332u64,1013737u64,9042u64),
-        ("sieve",BYTE_COUNT,12,30161,1089941,10803),
+        ("trial",FULL_COUNT,9u64,25350u64,913695u64,8976u64),
+        ("sieve",BYTE_COUNT,12,30124,1089628,10792),
         ("stride",BYTE_COUNT,3,13969,397929,24626),
-        ("packed",FULL_COUNT,17,40983,2230945,16591),
+        ("packed",FULL_COUNT,17,40979,2235877,16608),
         ("mask",FULL_COUNT,5,18338,497422,7989)
     ] {
         let bad = name == "stride" || name == "mask"
@@ -81,7 +81,7 @@ test "prime solvers bind separate domains, both loop roots and checked stride an
             let wrong = report(exe,dir,["equiv","$side.blood","demo.$side","sieve.blood","demo.sieve",
                 "--frozen","$side.oath","--right-frozen","sieve.oath","--expect-claim",pin.clone(),
                 "--left-proof","$side.ogp","--right-proof","sieve.ogp","--budget","0"],2)?
-            assert (wrong.get("reason")?.as_str() ?? "").contains("differs from --expect-claim")
+            assert (wrong.get("reason")?.as_str() ?? "").contains("differs from --expect-oath")
         }
     }
     let head: Vec<str> = ["equiv","trial.blood","demo.trial","packed.blood","demo.packed",
@@ -92,8 +92,8 @@ test "prime solvers bind separate domains, both loop roots and checked stride an
     let phases: Vec<str> = ["left specification","right specification"]
     let costs = checked_costs(r,phases)?
     let g = r.get("graph")?
-    assert g.get("modules")?.as_u64() == .Some(21) && g.get("nodes")?.as_u64() == .Some(45201)
-    assert g.get("fuel")?.as_u64() == .Some(2673657) && g.get("peak_nodes")?.as_u64() == .Some(17721)
+    assert g.get("modules")?.as_u64() == .Some(21) && g.get("nodes")?.as_u64() == .Some(45252)
+    assert g.get("fuel")?.as_u64() == .Some(2583224) && g.get("peak_nodes")?.as_u64() == .Some(17766)
     assert r.get("claim")?.as_str() == .Some(FULL_COUNT) && r.get("cached")?.as_bool() == .Some(false)
     assert (r.get("goals")?.as_str() ?? "").contains("loops.EqualRuns(")
     for side in ["trial","packed"] {
@@ -175,9 +175,78 @@ test "prime certificates reject altered squares, writes, stride, capacity and re
         std.sys.Fs.write_atomic(spec,text.replace("Succ(total),total","total,Succ(total)"))?
         for cmd in [hit,replay] {
             let wrong = report(exe,dir,cmd.clone(),2)?
-            assert (wrong.get("reason")?.as_str() ?? "").contains("differs from --expect-claim")
+            assert (wrong.get("reason")?.as_str() ?? "").contains("differs from --expect-oath")
         }
         std.sys.Fs.write_atomic(spec,text)?
+    }
+}
+
+@timeout(secs: 180)
+test "direct trial pins the entire domain, proves the packed loop and computes the mask counterexample" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-direct-primes")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    bootstrap.copy_prime_sources(dir)?
+    for file in ["spec.proof","million.proof","trial.proof","packed.proof","six.proof","nine.proof",
+                 "trial.oath","sieve.oath","stride.oath","packed.oath","mask.oath"] {
+        std.sys.Fs.remove("$dir/$file")?
+    }
+    let pin = report(exe,dir,["pin","reference.blood","--witness","6"],0)?
+    let hash = pin.get("oath_hash")?.as_str() ?? ""
+    assert hash == "8c27ec38068cbce37c96eea91a39b1b130e30d1c37027bbba1acf65e6beb084e"
+    assert pin.get("domain")?.get("lo")?.as_u64() == .Some(0) && pin.get("domain")?.get("hi")?.as_u64() == .Some(10000000)
+    assert pin.get("value")?.as_u64() == .Some(3)
+    let marked = report(exe,dir,["prove","reference.blood","--budget","0"],0)?.at(0)?
+    assert marked.get("oath_hash")? == pin.get("oath_hash")? && marked.get("verdict")?.as_str() == .Some("PROVED")
+    for (name,code,ext,nodes,fuel,peak) in [
+        ("packed",0u8,"ogp",42841u64,2482550u64,16993u64),("mask",1,"ocv",25272,1131444,9008)
+    ] {
+        let args: Vec<str> = ["equiv","reference.blood","direct.trial","$name.blood","demo.$name",
+                              "--expect-oath",hash.clone(),"--witness","6","--costs"]
+        let prove = args.clone()
+        prove.append_move(["--cache","cache","--budget","0","--emit-bir","--out","$name.$ext"])
+        if code == 1 { prove.append_move(["--counterexample","9"]) }
+        let r = report(exe,dir,move prove,code)?
+        assert r.get("oath_hash")? == pin.get("oath_hash")? && r.get("reference")?.get("bir")? == pin.get("bir")?
+        let g = r.get("graph")?
+        assert g.get("nodes")?.as_u64() == .Some(nodes) && g.get("fuel")?.as_u64() == .Some(fuel)
+        assert g.get("peak_nodes")?.as_u64() == .Some(peak)
+        let costs = checked_costs(r,["attachment"])?
+        if code == 0 {
+            assert r.get("verdict")?.as_str() == .Some("PROVED")
+            let raw = report(exe,dir,["proof","replay","packed.ogs","packed.ogp","--dag","--costs"],0)?
+            assert raw.get("costs")?.get("checking")? == costs
+            std.sys.Fs.remove("$dir/demo.packed.proof")?
+        } else {
+            assert r.get("verdict")?.as_str() == .Some("REFUTED") && g == marked.get("graph")?
+            let c = r.get("counterexample")?
+            assert c.get("input")?.at(0)?.get("value")?.as_u64() == .Some(9)
+            assert c.get("expected")?.as_u64() == .Some(4) && c.get("observed")?.as_u64() == .Some(5)
+            std.sys.Fs.remove("$dir/direct.trial.proof")?
+        }
+        let replay = args.clone()
+        replay.append_move(["--replay","$name.$ext"])
+        let hit = args.clone()
+        hit.append_move(["--cache","cache","--budget","0"])
+        for (request,cached) in [(replay,false),(hit,true)] {
+            let again = report(exe,dir,request.clone(),code)?
+            assert again.get("cached")?.as_bool() == .Some(cached) && checked_costs(again,[])? == costs
+            for key in ["verdict","subject","oath_hash","reference","graph","counterexample","evidence_id"] {
+                assert again.get(key)? == r.get(key)?
+            }
+        }
+    }
+    let ref = std.sys.Fs.read_text("$dir/reference.blood")?
+    for (from,to) in [("d * d <= t","d * d < t"),("10_000_000","1_000_000")] {
+        std.sys.Fs.write_atomic("$dir/reference.blood",ref.replace(from,to))?
+        for (n,ext) in [("packed","ogp"),("mask","ocv")] {
+            let bad = report(exe,dir,["replay","$n.blood","demo.$n","$n.$ext","--reference","reference.blood",
+                                       "--expect-oath",hash.clone()],2)?
+            assert (bad.get("reason")?.as_str() ?? "").contains("--expect-oath")
+        }
     }
 }
 
@@ -187,15 +256,19 @@ test "stock prime solvers return both endpoints and expose the stride and mask e
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
     bootstrap.copy_prime_sources(dir)?
+    // Stock Blood consumes the same body and contract without the marker.
+    let reference = std.sys.Fs.read_text("$dir/reference.blood")?
+    std.sys.Fs.write_atomic("$dir/reference.blood",reference.replace("@oath\n",""))?
     std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"demo\", toolchain: \"0.0.23\" }")?
     std.sys.Fs.write_atomic("$dir/run.blood","namespace demo
 pub fn main() -> u8 {
     for (n,expected) in [(0i64,0i64),(1,0),(2,1),(3,2),(4,2),(6,3),(9,4),(15,6),(16,6),(17,7),(25,9),
                          (31,11),(32,11),(33,11),(49,15),(100,25),(1000000,78498)] {
-        if trial(n) != expected || sieve(n) != expected || packed(n) != expected { return 1 }
+        if trial(n) != expected || direct.trial(n) != expected || sieve(n) != expected || packed(n) != expected { return 1 }
     }
     if trial(10000000) != 664579 || stride(6) != 4 || sieve(6) != 3 { return 2 }
     if packed(9999999) != 664579 || packed(10000000) != 664579 || mask(9) != 5 || packed(9) != 4 { return 3 }
+    if direct.trial(10000000) != 664579 { return 4 }
     0
 }")?
     let _ = invoke("blood",dir,["build","--release","demo.main","-o","run"],0)?

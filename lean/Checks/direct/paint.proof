@@ -1,0 +1,7 @@
+import loops
+
+attach entry := fn(n,h) =>
+    let hi = both_right(le(0,n),le(n,1),h);
+    let ok: Holds(I64NatBool(n)) = i64_below(n,1,hi,i64_bound(1,num_bound(1,63)));
+    let index: Holds(lt(n,2)) = hi;
+    rw(ok,hi,index,pair(0,pair(0,pair(refl,pair(refl,refl)))))

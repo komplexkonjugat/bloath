@@ -268,7 +268,7 @@ def tests (r : Runner) (dir : System.FilePath) : IO Unit := do
   for (name,pin,sites) in [("double",double,[(0,2)]),("repeated",double,[(3,7)]),
       ("bisect",double,[(0,5)]),("split",double,[]),("trial",full,[(5,2),(9,2)]),
       ("sieve",small,[(10,3)]),("packed",full,[(7,13),(14,17)])] do
-    let folder := if pin == double then "frozen" else "primes"
+    let folder := if pin == double then "oaths" else "primes"
     positive r dir name s!"../examples/{folder}/{name}.oath"
       ⟨pin,host,s!"oath_input:demo.{name}",none,1⟩ sites
   for (name,target,pin) in [("lower","binary_search",lower),("upper","upper_bound",upper)] do

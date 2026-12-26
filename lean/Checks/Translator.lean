@@ -1,5 +1,5 @@
 import Oath.GraphFrame
-import Checks.Claims
+import Checks.Oaths
 
 /- The native fault-injection test regenerates these two local frames
    with the sum guard removed from both roots. Reuse the real imports and

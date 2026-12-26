@@ -8,13 +8,13 @@ test "loop and recursive attachments, envelopes and both replay paths work in a 
     let dir = temp.path()
     std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"consumer\" }\n")?
     for file in ["spec.proof","bounds.proof","induction.proof","repeated.oath","divide.proof","parts.proof","split.oath"] {
-        std.sys.Fs.write_atomic("$dir/$file",std.sys.Fs.read_text("examples/frozen/$file")?)?
+        std.sys.Fs.write_atomic("$dir/$file",std.sys.Fs.read_text("examples/oaths/$file")?)?
     }
     // A colliding filename cannot supply the visit semantics.
     std.sys.Fs.write_atomic("$dir/loops.proof","not the library")?
     std.sys.Fs.write_atomic("$dir/recursion.proof","not the library")?
-    for (name,stem,ext) in [("countdown","examples/countdown","ocp"),("repeated","examples/frozen/repeated","ogp"),
-                            ("recede","examples/recede","ocp"),("split","examples/frozen/split","ogp")] {
+    for (name,stem,ext) in [("countdown","examples/countdown","ocp"),("repeated","examples/oaths/repeated","ogp"),
+                            ("recede","examples/recede","ocp"),("split","examples/oaths/split","ogp")] {
         let file = "$name.blood"
         let target = "demo.$name"
         let path = "$name.$ext"

@@ -7,6 +7,8 @@ import Oath.BIR.Equiv
 import Oath.BIR.SliceEquiv
 import Oath.BIR.SliceCounter
 import Oath.BIR.Release
+import Oath.BIR.Reference
+import Oath.BIR.ViewTotal
 
 namespace Oath
 

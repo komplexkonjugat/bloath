@@ -1,0 +1,119 @@
+/// The consumer selects and compiles the reference. A pin is a candidate
+/// identity with a concrete admission check. Only prove and replay can give
+/// a universal verdict.
+namespace oath
+
+struct PinOptions {
+    file: str
+    target: Option<str> = .None
+    witness: Option<u64> = .None
+    json: bool = false
+}
+
+fn pin_options(args: Vec<str>) -> Option<PinOptions> {
+    if args.len() < 2 || args[0] != "pin" || args[1] == "" || args[1].starts_with("--") { return .None }
+    let opt = PinOptions { file: args[1].clone() }
+    let i = 2u64
+    if i < args.len() && !args[i].starts_with("--") {
+        if args[i] == "" { return .None }
+        opt.target = .Some(args[i].clone())
+        i += 1
+    }
+    while i < args.len() {
+        if args[i] == "--json" && !opt.json { opt.json = true }
+        else if args[i] == "--witness" && opt.witness is .None && i+1 < args.len() {
+            i += 1
+            opt.witness = .Some(coordinate(args[i]) ?? return .None)
+        } else { return .None }
+        i += 1
+    }
+    .Some(move opt)
+}
+
+fn signed_entry(p: Program) -> bool {
+    let f = p.module.functions[0].function
+    f.params.len() == 1 && (is_signed(p.module,f.return_type) || is_signed(p.module,f.params[0].ty))
+}
+
+fn Compiler.reference(mut tool: Compiler, path: str, target: Option<str>, dir: str)
+    -> Program needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
+{
+    let input = capture_path(path,dir)?
+    if target is .Some(name) { return tool.checkout(input,"$dir/db",name)? }
+    if input.marked.len() != 1 { fail Problem { why: "select one @oath reference or name its function" } }
+    let t = input.marked[0]
+    let p = tool.checkout(input,"$dir/db",t.name)?
+    if p.sources[0].file != t.file { fail Problem { why: "reference differs from selected @oath definition" } }
+    p
+}
+
+@derive(std.Json)
+struct ReferencePin {
+    model: str = MODEL
+    mode: str = "reference"
+    target: str
+    platform: str
+    inputs: Vec<str>
+    result: str
+    domain: Interval
+    witness: Vec<u64>
+    value: u64
+    bir: str
+    oath_hash: str
+    claim: str
+}
+
+fn pin(p: Program, witness: Option<u64>) -> ReferencePin fails { Problem } {
+    let t = trace(p)?
+    let c = reference(p,t)?
+    let x = c.witness(witness)?
+    let value = normal_value(p,t,[x],"reference admission witness",true)?
+    if !c.result.contains(value) { fail Problem { why: "unrepresented reference answer" } }
+    let hash = c.hash(p)
+    ReferencePin { target: p.target.clone(), platform: p.platform.clone(), inputs: [c.input.label()],
+                   result: c.result.label(), domain: c.domain, witness: [x], value, bir: p.bir.hex(),
+                   oath_hash: hash.clone(), claim: hash }
+}
+
+fn pin_command(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Process } {
+    if args.len() == 2 && (args[1] == "--help" || args[1] == "-h") {
+        std.sys.Stdio.write_out(USAGE) ?? return 2
+        return 0
+    }
+    let opt = pin_options(args) ?? { std.sys.Stdio.write_err_bytes(USAGE) ?? (); return 2 }
+    let result = try {
+        let dir = blood.drive_core.scratch_work_dir("oath-pin") ?? fail Problem { why: "cannot create scratch directory" }
+        defer { std.os.remove_all(dir) ?? () }
+        let tool = Compiler.open(dir)?
+        let p = tool.reference(opt.file,opt.target,"$dir/reference")?
+        pin(p,opt.witness)?
+    } catch {
+        Problem { why } => {
+            if opt.json {
+                let r = Report { file: opt.file.clone(), target: opt.target.clone() ?? "", mode: "reference", reason: why }
+                std.sys.Stdio.write_out("${std.json.encode(r)}\n") ?? ()
+            } else { std.sys.Stdio.write_err_bytes("UNKNOWN  $why\n") ?? () }
+            return 2
+        }
+    }
+    let text = if opt.json { std.json.encode(result) } else { result.oath_hash }
+    std.sys.Stdio.write_out("$text\n") ?? return 2
+    0
+}
+
+fn verify_reference(opt: Options) -> Report needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let report = Report { file: opt.file.clone(), target: opt.target.clone(), mode: "reference" }
+    try {
+        let dir = blood.drive_core.scratch_work_dir("oath-reference") ?? fail Problem { why: "cannot create scratch directory" }
+        defer { std.os.remove_all(dir) ?? () }
+        let tool = Compiler.open(dir)?
+        let path = opt.reference ?? fail Problem { why: "missing reference" }
+        let p = tool.reference(path,opt.reference_fn,"$dir/reference")?
+        let q = tool.checkout(capture_path(opt.file,"$dir/candidate")?,"$dir/db",opt.target)?
+        report.identify(q)
+        if run_reference(p,q,opt,mut report)? is .Some(verdict) { finish(q,opt,move verdict,mut report)? }
+    } catch {
+        Problem { why, diagnostic } => { report.reason = why; report.diagnostic = move diagnostic }
+    }
+    report
+}

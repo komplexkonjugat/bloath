@@ -1,0 +1,122 @@
+namespace integration
+
+@timeout(secs: 120)
+test "marked batches discover loop, recursion, bitwise, owned and read-only proofs alongside automatic contracts" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-marked")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"mixed\" }\n")?
+    for name in ["countdown","recede"] {
+        let src = std.sys.Fs.read_text("examples/$name.blood")?
+        std.sys.Fs.write_atomic("$dir/$name.blood",src.replace("pub fn","@oath\npub fn"))?
+        // Reuse the shipped derivations without their image-specific labels.
+        let text = std.sys.Fs.read_text("examples/$name.proof")?
+        let parts = std.text.split_once(text,"theorem live_KEY")?
+        let entry = std.text.split_once(parts.before," {\n")?.after
+        let live = std.text.split_once(parts.after," {\n")?.after
+        let proof = "attach entry := fn(x,fits_x) =>\n${entry.split("\n}")[0]}\nattach live :=\n${live.split("\n}")[0]}\n"
+        std.sys.Fs.write_atomic("$dir/$name.proof",proof)?
+    }
+    for name in ["extent","paint"] {
+        for ext in ["blood","proof"] {
+            std.sys.Fs.write_atomic("$dir/$name.$ext",std.sys.Fs.read("lean/Checks/direct/$name.$ext")?)?
+        }
+    }
+    let word = "namespace probe\n@oath pub fn word(n: u8) -> u8 { n }\n"
+    std.sys.Fs.write_atomic("$dir/word.blood",word)?
+    std.sys.Fs.write_atomic("$dir/bits.blood",word.replace("word(","flag(").replace("{ n }","{ n & 1u8 }"))?
+    let flags = "attach entry := fn(n,_) => pair(pair(refl,refl),fn(_) => refl)\nattach live := pair(refl,refl)\n"
+    std.sys.Fs.write_atomic("$dir/bits.proof",flags)?
+    let batch = report(exe,dir,["prove",".","--cache","cache"],0)?
+    let again = report(exe,dir,["prove",".","--budget","0","--cache","cache"],0)?
+    assert batch.len() == 6 && again.len() == 6
+    for i in 0..6 {
+        let r = batch.at(i)?
+        let hit = again.at(i)?
+        assert r.get("verdict")?.as_str() == .Some("PROVED") && r.get("cached")?.as_bool() == .Some(false)
+        assert hit.get("cached")?.as_bool() == .Some(true)
+        for key in ["verdict","target","mode","subject","graph","proof","evidence_id"] {
+            assert r.get(key)? == hit.get(key)?
+        }
+    }
+    let _ = report(exe,dir,["prove",".","--proof","bits.proof"],2)?
+    let _ = report(exe,dir,["pin","."],2)?
+    let _ = report(exe,dir,["prove",".","demo.recede","--budget","0"],0)?
+    std.sys.Fs.write_atomic("$dir/flag.proof","attach entry := ?")?
+    let _ = report(exe,dir,["prove","bits.blood","--budget","0"],2)?
+    let _ = report(exe,dir,["prove","bits.blood","--budget","0","--proof","bits.proof"],0)?
+    let _ = report(exe,dir,["prove",".","probe.flag","--proof","flag.proof","--cache","cache"],2)?
+    std.sys.Fs.write_atomic("$dir/probe.flag.proof",flags)?
+    let _ = report(exe,dir,["prove","bits.blood","--budget","0"],0)?
+}
+
+@timeout(secs: 120)
+test "pin and source Replay bind both selected Blood definitions, the interval and a checked reference counterexample" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-pair")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    for f in ["original.blood","copy.blood","copy.proof","off_by_one.blood"] {
+        std.sys.Fs.write_atomic("$dir/$f",std.sys.Fs.read("lean/Checks/direct/$f")?)?
+    }
+    std.sys.Fs.write_atomic("$dir/original.proof",std.sys.Fs.read("$dir/copy.proof")?)?
+    let pin = report(exe,dir,["pin","original.blood","--witness","6"],0)?
+    let hash = pin.get("oath_hash")?.as_str() ?? ""
+    assert hash == "59bb32e2fb6aa0a66638ca42ce5cbf89ab2c106a649ecd4e7b74bce170e08477"
+    assert pin.get("domain")?.get("hi")?.as_u64() == .Some(1000) && pin.get("value")?.as_u64() == .Some(6)
+    assert report(exe,dir,["pin","original.blood","probe.original"],0)?.get("oath_hash")? == pin.get("oath_hash")?
+    let _ = report(exe,dir,["pin","original.blood","--witness","1001"],2)?
+    for (name,ext,status) in [("copy","ogp",0u8),("off_by_one","ocv",1)] {
+        let args: Vec<str> = ["equiv","original.blood","probe.original","$name.blood","probe.copy","--expect-oath",hash.clone(),
+                              "--witness","6","--cache","cache","--budget","0","--out","$name.$ext","--costs","--emit-bir"]
+        if status == 1 { args.append_move(["--counterexample","9"]) }
+        let r = report(exe,dir,move args,status)?
+        let costs = checked_costs(r,["attachment"])?
+        assert r.get("mode")?.as_str() == .Some("reference") && r.get("oath_hash")?.as_str() == .Some(hash.clone())
+        assert r.get("reference")?.get("bir")? == pin.get("bir")?
+        assert std.sys.Fs.exists("$dir/$name.bir")? && std.sys.Fs.exists("$dir/$name.ref.bir")?
+        if status == 1 {
+            let c = r.get("counterexample")?
+            assert c.get("expected")?.as_u64() == .Some(9) && c.get("observed")?.as_u64() == .Some(10)
+        }
+        let hit: Vec<str> = ["prove","$name.blood","probe.copy","--oath","original.blood","--cache","cache","--budget","0"]
+        let replay: Vec<str> = ["replay","$name.blood","probe.copy","$name.$ext","--reference","original.blood"]
+        for (request,cached) in [(hit,true),(replay,false)] {
+            let cmd = request.clone()
+            cmd.append_move(["--expect-oath",hash.clone(),"--witness","6","--costs"])
+            let again = report(exe,dir,cmd.clone(),status)?
+            assert checked_costs(again,[])? == costs && again.get("cached")?.as_bool() == .Some(cached)
+            for key in ["verdict","subject","reference","implementation","graph","evidence_id","counterexample"] {
+                assert again.get(key)? == r.get(key)?
+            }
+            let original = std.sys.Fs.read_text("$dir/original.blood")?
+            for (from,to) in [("1_000","999"),("    x\n","    0\n"),("i64","u64")] {
+                assert original.contains(from)
+                std.sys.Fs.write_atomic("$dir/original.blood",original.replace(from,to))?
+                assert report(exe,dir,cmd.clone(),2)?.get("verdict")?.as_str() == .Some("UNKNOWN")
+            }
+            std.sys.Fs.write_atomic("$dir/original.blood",original)?
+        }
+    }
+    let _ = report(exe,dir,["prove","copy.blood","probe.copy","--reference","original.blood"],2)?
+    let _ = report(exe,dir,["equiv","original.blood","probe.original","copy.blood","probe.copy",
+                           "--expect-claim",hash.clone(),"--replay","copy.ogp"],0)?
+    for src in ["1 % x","while x > 0 { }; x"] {
+        let text = std.sys.Fs.read_text("$dir/original.blood")?
+        std.sys.Fs.write_atomic("$dir/partial.blood",text.replace("    x\n","    $src\n"))?
+        let witness = if src == "1 % x" { "1" } else { "0" }
+        let candidate = report(exe,dir,["pin","partial.blood","--witness",witness.clone()],0)?
+        let key = candidate.get("oath_hash")?.as_str() ?? ""
+        for point in ["","9"] {
+            let req: Vec<str> = ["prove","off_by_one.blood","probe.copy","--reference","partial.blood","--expect-oath",key.clone(),
+                                 "--witness",witness.clone(),"--proof","copy.proof","--budget","0"]
+            if point != "" { req.append_move(["--counterexample",point.clone()]) }
+            assert report(exe,dir,move req,2)?.get("verdict")?.as_str() == .Some("UNKNOWN")
+        }
+    }
+}

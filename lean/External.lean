@@ -53,7 +53,7 @@ private def check (modules names : Array String) : IO Unit := IO.FS.withTempDir 
 
 def main (args : List String) : IO Unit := do
   let names ← roots "Audit.lean"
-  unless names.size >= 276 &&
+  unless names.size >= 293 &&
       ["Oath.action_replace","Oath.action_up","Oath.Red.betaMany","Oath.Ty.appMany",
        "Oath.checkModule_sound","Oath.consistency","Oath.module_consistency",
        "Oath.extension_consistency","Oath.checkModule_prefixes","Oath.Red.opaqueSlot",
@@ -125,7 +125,13 @@ def main (args : List String) : IO Unit := do
           "Opt.checkedView","Opt.Release.same","Opt.Release.scalar_link","Opt.Release.view_link",
           "Opt.Release.exact_candidate","Opt.Release.bound_scalar","Opt.Release.bound_view",
           "Opt.Release.direct","Opt.Release.direct_view","Opt.Release.uncovered",
-          "Opt.Release.gap_excludes","Opt.Release.view_gap_excludes"].all
+          "Opt.Release.gap_excludes","Opt.Release.view_gap_excludes",
+          "Reference.Front.sound","Reference.Front.outside","Reference.excluded",
+          "Reference.Interval.truth","Reference.Request.sound","Reference.Request.checkGraph_adequate",
+          "Reference.Request.refuse","Reference.Request.mismatch","Reference.Request.fault",
+          "Reference.Request.diverges","Reference.Request.checkGraph_refutes",
+          "Reference.Request.optimized","Slice.Total.specialize",
+          "Slice.Total.checkGraph_adequate","Slice.Total.optimized","Slice.Total.bound","Slice.Total.refuse"].all
             (fun n => names.contains s!"Oath.BIR.{n}") do
     throw (IO.userError "incomplete readout, translation validation or release correspondence proofs")
   let refusals ← roots "Refusal.lean"
@@ -136,7 +142,8 @@ def main (args : List String) : IO Unit := do
            "visits_run","late_run","late_gap","export_uncovered","release_refused",
            "word_refusal","width_refused","mask_refused","arithmetic_refused","checked_refused",
            "inferred_refused","andOr_refused","neighbor_refused","proved_refused",
-          "budget"].all (fun n => refusals.contains s!"Refusal.{n}") do
+           "direct_refused","partial_refused","infinite_refused","interval_refused","total_refused",
+           "budget"].all (fun n => refusals.contains s!"Refusal.{n}") do
     throw (IO.userError "incomplete universal refusal or kernel smoke suite")
   let base := #["Oath","Oath.Examples","Refusal","Checks.PrimeSpec"]
   let names := names ++ refusals

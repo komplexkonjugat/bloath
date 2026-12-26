@@ -1,6 +1,6 @@
 namespace oath
 
-const EQUIV_USAGE: str = "  blood-oath equiv LEFT FUNCTION RIGHT FUNCTION --frozen FILE.oath [--right-frozen FILE.oath] --expect-claim DIGEST\n    [--left-proof FILE --right-proof FILE] [--out FILE.ogp] [--cache DIR] [--budget N] [--dump] [--costs] [--json]\n    or --replay FILE.ogp [--dump] [--costs] [--json]\nEach side accepts a .proof attachment or a linked .ogp pair. Omit both proofs for cache replay.\n"
+const EQUIV_USAGE: str = "  blood-oath equiv REFERENCE FUNCTION RIGHT FUNCTION --expect-oath HASH [--witness N] [--proof FILE.proof] [--counterexample N]\n  blood-oath equiv LEFT FUNCTION RIGHT FUNCTION --oath FILE.oath [--right-oath FILE.oath] --expect-oath HASH\n    [--left-proof FILE --right-proof FILE] [--out FILE.ogp] [--cache DIR] [--budget N] [--dump] [--costs] [--json]\n    or --replay FILE.ogp [--dump] [--costs] [--json]\nDirect equality uses one attachment for both runs. With a manifest each side accepts a .proof attachment or a linked .ogp pair.\n"
 
 struct Candidate { file: str, target: str, manifest: str = "", proof: str = "" }
 struct EquivOptions {
@@ -26,7 +26,12 @@ fn equiv_options(args: Vec<str>) -> Option<EquivOptions> {
     let seen = Set.new<str>()
     let i = 5u64
     while i < args.len() {
-        let flag = args[i]
+        let flag = match args[i] {
+            "--frozen" => "--oath"
+            "--right-frozen" => "--right-oath"
+            "--expect-claim" => "--expect-oath"
+            _ => args[i].clone()
+        }
         if !seen.insert(flag.clone()) { return .None }
         i += 1
         if flag == "--json" { opt.json = true; continue }
@@ -36,9 +41,9 @@ fn equiv_options(args: Vec<str>) -> Option<EquivOptions> {
         if value == "" || value.starts_with("--") { return .None }
         i += 1
         match flag {
-            "--frozen" => opt.left.manifest = move value
-            "--right-frozen" => opt.right.manifest = move value
-            "--expect-claim" => opt.expected = move value
+            "--oath" => opt.left.manifest = move value
+            "--right-oath" => opt.right.manifest = move value
+            "--expect-oath" => opt.expected = move value
             "--left-proof" | "--right-proof" => {
                 if !value.ends_with(".proof") && !value.ends_with(".ogp") { return .None }
                 if flag == "--left-proof" { opt.left.proof = move value } else { opt.right.proof = move value }
@@ -95,6 +100,7 @@ struct EquivReport {
     evidence_format: str = LINKED_GRAPH
     axioms: Vec<str> = []
     claim: str = ""
+    oath_hash: str = ""
     left: Compared
     right: Compared
     subject: str = ""
@@ -120,7 +126,7 @@ fn equiv_report(opt: EquivOptions) -> EquivReport {
 priv fn EquivReport.render(r: EquivReport) -> str {
     let out = "${r.verdict}  ${r.left.file}:${r.left.target} == ${r.right.file}:${r.right.target}\n"
     if r.reason != "" { return "$out  reason      ${r.reason}\n" }
-    out = "$out  claim       ${r.claim}\n  left        ${r.left.implementation}\n  right       ${r.right.implementation}\n"
+    out = "$out  Oath hash   ${r.claim}\n  left        ${r.left.implementation}\n  right       ${r.right.implementation}\n"
     out = "$out  subject     ${r.subject}\n  evidence id ${r.evidence_id}\n"
     out = "$out  proof       both return normally with equal values throughout the approved domain\n"
     if r.left.structured is .Some(a) && r.right.structured is .Some(b) {
@@ -156,7 +162,7 @@ priv fn Artifact.store_equiv(e: Artifact, opt: EquivOptions, dest: str) needs { 
 /// All producers (including two previously linked graph pairs) converge
 /// with cold and cached replay before the comparison and core check.
 fn run_equiv(p: Program, q: Program, opt: EquivOptions, mut r: EquivReport) needs { std.sys.Fs } fails { Problem } {
-    if opt.expected == "" { fail Problem { why: "equiv requires --expect-claim" } }
+    if opt.expected == "" { fail Problem { why: "equiv requires --expect-oath" } }
     r.compiler_image = p.image.hex()
     r.std_store = p.library.hex()
     r.platform = p.platform.clone()
@@ -228,7 +234,31 @@ fn run_equiv(p: Program, q: Program, opt: EquivOptions, mut r: EquivReport) need
     r.graph = .Some(move g)
     r.evidence = move dest
     r.cached = src != "" && opt.replay == ""
+    r.oath_hash = r.claim.clone()
     r.verdict = "PROVED"
+}
+
+// Direct equality is exactly named verification of the right-hand side
+// against the independently selected left-hand Blood source.
+fn direct_options(args: Vec<str>) -> Option<Options> {
+    if args.len() < 5 || args[0] != "equiv" { return .None }
+    for i in 1..5 { if args[i] == "" || args[i].starts_with("--") { return .None } }
+    let tail: Vec<str> = ["--reference",args[1].clone(),"--reference-fn",args[2].clone()]
+    let i = 5u64
+    let evidence: Option<str> = .None
+    while i < args.len() {
+        if args[i] == "--replay" {
+            if evidence is .Some || i+1 == args.len() { return .None }
+            i += 1
+            if !args[i].ends_with(".ogp") && !args[i].ends_with(".ocv") { return .None }
+            evidence = .Some(args[i].clone())
+        } else { tail.push(args[i].clone()) }
+        i += 1
+    }
+    let cmd: Vec<str> = [if evidence is .Some { "replay" } else { "prove" },args[3].clone(),args[4].clone()]
+    if evidence is .Some(file) { cmd.push(file.clone()) }
+    cmd.append_move(move tail)
+    options(cmd)
 }
 
 fn equiv_command(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
@@ -236,6 +266,7 @@ fn equiv_command(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Env, std.sys
         std.sys.Stdio.write_out(EQUIV_USAGE) ?? return 2
         return 0
     }
+    if direct_options(args) is .Some(direct) { return verification_command(direct) }
     let opt = equiv_options(args) ?? {
         std.sys.Stdio.write_err_bytes(EQUIV_USAGE) ?? ()
         return 2

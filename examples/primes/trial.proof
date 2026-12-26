@@ -3,4 +3,4 @@ import loops
 import candidates
 
 attach entry := trial_total
-attach live := loop_live(D(6),Answer(6),trial_run(6),goal.entry(6),num_le(6,10000000))
+attach live := loop_live(D(6),Answer(6),trial_run(6),trial_total(6),num_le(6,10000000))

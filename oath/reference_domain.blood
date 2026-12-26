@@ -1,0 +1,128 @@
+/// Direct Blood-Reference Oaths. A consumer supplies the reference source.
+/// Recover its word interface, read the whole requires clause and reconcile
+/// every interval endpoint with the corresponding linked branch and denial.
+namespace oath
+
+@derive(Copy, Eq, std.Json)
+struct Interval { lo: u64, hi: u64 }
+
+fn Interval.contains(d: Interval, x: u64) -> bool { d.lo <= x && x <= d.hi }
+
+fn Word.label(w: Word) -> str { if w.signed { "i64" } else { "u${w.width}" } }
+
+@derive(Copy, Eq)
+struct Reference {
+    input: Word
+    result: Word
+    domain: Interval
+}
+
+fn reference_abi(p: Program, t: Trace) -> (Word,Word) fails { Problem } {
+    if p.views || t.inputs != 1 || t.scan is .Some || t.values[0].width < 8 || t.result_width < 8 ||
+        p.target == "example.first" || p.target == "example.midpoint" || p.target == "example.midpoint_u32" {
+        fail Problem { why: "expected a unary word function for the Blood reference" }
+    }
+    require_total_operations(t)?
+    (Word { width: t.values[0].width, signed: t.values[0].signed },
+     Word { width: t.result_width, signed: t.result_signed })
+}
+
+priv fn bound_value(tree: blood.Surface, id: blood.SurfaceExprId, w: Word) -> Option<u64> {
+    let .Lit { spelling } = tree.exprs[id.index()].kind else { return .None }
+    let s = spelling.replace("_","")
+    let suffix = w.label()
+    let text = if s.ends_with(suffix) { s[0..s.len-suffix.len].clone() } else { s }
+    if text.len == 0 || text.len > 20 { return .None }
+    for i in 0..text.len { if !std.text.is_ascii_digit(text.byte(i)) { return .None } }
+    let n = text.parse_u64() ?? return .None
+    if !w.contains(n) { return .None }
+    .Some(n)
+}
+
+// Accept either orientation of an inclusive comparison. No unrecognized
+// clause, computed bound or predicate on a different argument is dropped.
+priv fn endpoint(tree: blood.Surface, id: blood.SurfaceExprId, w: Word, param: str) -> (bool,u64) fails { Problem } {
+    let bad = Problem { why: "expected an inclusive word bound on $param" }
+    let .Binary { op, lhs, rhs } = tree.exprs[id.index()].kind else { fail bad }
+    if !(op is .Le | .Ge) { fail bad }
+    if tree.exprs[lhs.index()].kind is .Path { name } && name == param {
+        return (op is .Ge,bound_value(tree,rhs,w) ?? fail bad)
+    }
+    if tree.exprs[rhs.index()].kind is .Path { name } && name == param {
+        return (op is .Le,bound_value(tree,lhs,w) ?? fail bad)
+    }
+    fail bad
+}
+
+priv fn Trace.entry_denial(t: Trace, other: u64) -> bool {
+    let edge = other
+    if t.events.get_cloned(edge) is .Some(.Branch { condition, other: dest }) {
+        if !(t.values[condition].expr is .Literal(0)) { return false }
+        edge = dest
+    }
+    t.events.get_cloned(edge) is .Some(.Trap { kind: .RequiresViolation, site: Site { function: 0 }, caller: .None })
+}
+
+priv fn Trace.check_endpoint(t: Trace, offset: u64, lower: bool, n: u64) fails { Problem } {
+    let bad = Problem { why: "linked reference does not enforce the written requires interval" }
+    let .Some(.Branch { condition, other }) = t.events.get_cloned(offset) else { fail bad }
+    if !t.entry_denial(other) { fail bad }
+    let .Binary { op, x, y } = t.values[condition].expr else { fail bad }
+    if !(op is .Le | .Ge) { fail bad }
+    let left = lower == (op is .Le)
+    let value = if left { x } else { y }
+    let param = if left { y } else { x }
+    if param != 0 || !(t.values[value].expr is .Literal(k) && k == n) { fail bad }
+}
+
+fn reference(p: Program, t: Trace) -> Reference fails { Problem } {
+    let (input,result) = reference_abi(p,t)?
+    let source = p.sources[0]
+    let tree = try { blood.parse(source.text)? } catch { _ => fail Problem { why: "cannot read reference clauses" } }
+    if tree.items.len() != 1 || clause_sites(tree,0) != .Some(source.checks) {
+        fail Problem { why: "reference clause locations changed" }
+    }
+    let param = source.params[0]
+    let tests: Vec<blood.SurfaceExprId> = []
+    for clause in tree.items[0].contracts {
+        if clause.promise { continue }
+        let id = clause.cond
+        while tree.exprs[id.index()].kind is .Block { stmts, tail: .Some(next) } && stmts.len() == 0 { id = next }
+        if tree.exprs[id.index()].kind is .Binary { op: .And, lhs, rhs } {
+            tests.push(lhs)
+            tests.push(rhs)
+        } else { tests.push(id) }
+    }
+    let bad = Problem { why: "expected requires L <= $param && $param <= H with a nonnegative lower bound" }
+    if tests.len() > 2 || (input.signed && tests.len() == 0) { fail bad }
+    let d = Interval { lo: 0, hi: t.values[0].maximum_value() }
+    for i in 0..tests.len() {
+        let (lower,n) = endpoint(tree,tests[i],input,param)?
+        if (lower && i != 0) || (!lower && i == 0 && (tests.len() != 1 || input.signed)) { fail bad }
+        t.check_endpoint(i,lower,n)?
+        if lower { d.lo = n } else { d.hi = n }
+    }
+    if d.lo > d.hi { fail Problem { why: "empty reference domain" } }
+    Reference { input, result, domain: d }
+}
+
+// Length-free, unambiguous ASCII fields precede the complete BIR envelope.
+// The witness, user paths, compiler image and proof choices are not part
+// of the Oath. Replay separately binds the two source closures and image.
+fn Reference.hash(c: Reference, p: Program) -> str {
+    let h = std.crypto.Sha256.new()
+    h.update("oath.reference.v1\n$MODEL\n${c.input.label()}->${c.result.label()}\n${c.domain.lo}:${c.domain.hi}\n")
+    h.update(p.module.bytes.view_of())
+    std.enc.hex_str(h.finish())
+}
+
+fn Reference.witness(c: Reference, value: Option<u64>) -> u64 fails { Problem } {
+    let x = value ?? c.domain.lo
+    if !c.domain.contains(x) { fail Problem { why: "admission witness outside the reference domain" } }
+    x
+}
+
+fn Reference.check_candidate(c: Reference, p: Program, t: Trace) fails { Problem } {
+    let (input,result) = reference_abi(p,t)?
+    if input != c.input || result != c.result { fail Problem { why: "Blood reference and implementation ABIs differ" } }
+}

@@ -3,13 +3,13 @@
 Start with the row closest to your function. Each row describes a combination
 exercised by the linked verifier on Blood 0.0.23 (BIR v31, `oath-bir-v4`).
 Combining features from different rows may produce a different control-flow
-graph. Write a contract directly on the function, or use an [Oath](FROZEN.md)
+graph. Write a contract directly on the function, or use an [Oath](OATHS.md)
 to pin the specification outside the implementation.
 
 | How to state the promise | Inputs and result | Where to start |
 |---|---|---|
 | Inline `requires` / `ensures` | Scalar `Report` entry, at most 64 input bits in total | [Contract attachments](PROOFS.md#attaching-a-proof-to-a-blood-function) |
-| Scalar Oath | Integer words, including nonnegative `i64`; same `Report` limit | [Domain, reference and admission](FROZEN.md#review-the-oath) |
+| Scalar Oath | Integer words, including nonnegative `i64`; same `Report` limit | [Domain, reference and admission](OATHS.md#review-the-oath) |
 | Slice Oath | `Library` entry with at least one borrowed view; `[u32]`, `[u32; N]`, `u32` and `u64` parameters; word result | [Bounds, exactness and admission](SLICES.md#separate-safety-from-sortedness) |
 
 ## Combinations with checked proofs
@@ -30,10 +30,10 @@ reconstructs the obligations and checks the terms from the fixed signature.
 | Contract | One `while`, byte state, exit postcondition and exclusion of zero | Attached: [`countdown`](../examples/countdown.blood), [proof](../examples/countdown.proof) |
 | Contract | Eight Boolean inputs, immutable local array, bounded first-true scan | Automatic: [`first`](../examples/first.blood), [scan tests](../oath/scan_tests.blood). This is a dedicated scan pattern. |
 | Contract | Direct recursion on one byte, with a precondition on each activation | Attached: [`recede`](../examples/recede.blood), [proof](../examples/recede.proof) |
-| Scalar Oath | Nonnegative `i64`, one addition or one `while` with two live scalar cells | Attached: [`double`](../examples/frozen/double.proof), [`repeated`](../examples/frozen/repeated.proof); [compare them](FROZEN.md#check-a-substitution) |
-| Scalar Oath | Two sibling recursive calls, first result live across the second, scalar return | Attached: [`bisect`](../examples/frozen/bisect.blood), [proof](../examples/frozen/bisect.proof) |
-| Scalar Oath | One recursive helper returning `(i64, i64)`, projection, `/ 2`, `% 2`, direct scalar helper, scalar entry result | Attached: [`split`](../examples/frozen/split.blood), [proof](../examples/frozen/split.proof); [comparison with `bisect`](../oath/recursion_replay_tests.blood) |
-| Scalar Oath | Set bit 1 and read bit 0 on every nonnegative `i64` | Attached: [`flag`](../lean/Checks/words/flag.blood), [proof and commands](FROZEN.md#prove-a-bit-test) |
+| Scalar Oath | Nonnegative `i64`, one addition or one `while` with two live scalar cells | Attached: [`double`](../examples/oaths/double.proof), [`repeated`](../examples/oaths/repeated.proof); [compare them](OATHS.md#check-a-substitution) |
+| Scalar Oath | Two sibling recursive calls, first result live across the second, scalar return | Attached: [`bisect`](../examples/oaths/bisect.blood), [proof](../examples/oaths/bisect.proof) |
+| Scalar Oath | One recursive helper returning `(i64, i64)`, projection, `/ 2`, `% 2`, direct scalar helper, scalar entry result | Attached: [`split`](../examples/oaths/split.blood), [proof](../examples/oaths/split.proof); [comparison with `bisect`](../oath/recursion_replay_tests.blood) |
+| Scalar Oath | Set bit 1 and read bit 0 on every nonnegative `i64` | Attached: [`flag`](../lean/Checks/words/flag.blood), [proof and commands](OATHS.md#prove-a-bit-test) |
 | Scalar Oath | Unsigned shift and mask loop, truncation, branch and bitwise OR | Attached: [`turn`](../lean/Checks/words/turn.blood), [proof for the singleton domain `{1}`](../lean/Checks/words/turn.proof) |
 | Scalar Oath | Nested `while`, short-circuit test and `%` with a changing positive divisor | Attached: [trial division](../examples/primes/trial.blood), [proof](../examples/primes/trial.proof), `0..10,000,000` |
 | Scalar Oath | Local `[u8; 2]`, nested writes and a read after both loops | Attached: [`nest`](../lean/Checks/owned/nest.blood), [proof](../lean/Checks/owned/nest.proof), [cold and cached Replay](../oath/owned_fault_tests.blood) |

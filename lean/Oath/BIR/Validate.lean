@@ -1,5 +1,7 @@
 import Oath.BIR.Pin
 import Oath.BIR.Release
+import Oath.BIR.Reference
+import Oath.BIR.ViewTotal
 import Oath.GraphFrame
 import Lean.Data.Json
 
@@ -101,7 +103,7 @@ def select (p : Selection) (j : Json) (g : Graph) : Except String Bound := do
     pure selected
   let m := Graph.statements g
   match ← j.getObjValAs? Nat "version", ← field "mode" with
-  | 1,"frozen" =>
+  | 1,"oath" | 1,"frozen" =>
     unless fields == 10 && params == ["i64"] && result == "i64" && p.leaf.isNone do
       throw "expected a unary i64 Oath manifest"
     let [x] := witness | throw "expected a single admission witness"
@@ -152,26 +154,66 @@ def bound (l : Link) (p : Proposal) (src : List Nat) :=
   | .report => Opt.Release.pair annotated Opt.Release.scalar t p.request src p.bytes l.original l.candidate
   | .library => Opt.Release.pair Slice.annotated Opt.Release.view t p.request src p.bytes l.original l.candidate
 
+def inspectEdit (target src : List Nat) (a : Wire.Annotated α) (profile : Opt.Profile) (valid : Bool)
+    (opt : Option (Opt.Site × Option (List Nat))) : Except String (Option Proposal) := do
+  unless valid && a.target == target do throw "BIR, platform or original roots"
+  let some (site,bytes) := opt | return none
+  let some t := proposal a profile target src site | throw "unsupported edit"
+  let dst := bytes.getD t.bytes
+  unless (match profile with
+    | .report => Opt.validate t.request src dst
+    | .library => Opt.validateView t.request src dst) do throw "candidate BIR"
+  return some t
+
 def inspect (p : Selection) (manifest : String) (g : Graph) (src : List Nat)
     (opt : Option (Opt.Site × Option (List Nat))) : Except String (Option Proposal) := do
   unless checkGraph Graph.maxFuel g do throw "graph check"
   let target := octets p.platform
-  let check := fun {α : Type} (a : Wire.Annotated α) (profile : Opt.Profile) (valid : Bool) => do
-    unless valid && a.target == target do throw "BIR, platform or original roots"
-    let some (site,bytes) := opt | return none
-    let some t := proposal a profile target src site | throw "unsupported edit"
-    let dst := bytes.getD t.bytes
-    unless (match profile with
-      | .report => Opt.validate t.request src dst
-      | .library => Opt.validateView t.request src dst) do throw "candidate BIR"
-    return some t
   match ← select p (← manifestJson manifest) g with
   | .report c selected =>
     let some a := annotated src | throw "Report decode"
-    check a .report (Public.scalarReady g selected && c.validate src g)
+    inspectEdit target src a .report (Public.scalarReady g selected && c.validate src g) opt
   | .library c req selected =>
     let some a := Slice.annotated src | throw "Library decode"
-    check a .library (Public.viewReady g selected c && c.validate req src g)
+    inspectEdit target src a .library (Public.viewReady g selected c && c.validate req src g) opt
+
+private def wordName (t : Ty) := if t = .i64 then "i64" else s!"u{t.width}"
+
+def referenceHash (c : Reference.Request) (bytes : List Nat) :=
+  let abi := s!"{wordName c.input}->{wordName c.result}"
+  let tag := s!"oath.reference.v1\noath-bir-v4\n{abi}\n{c.interval.lo}:{c.interval.hi}\n"
+  Pin.hex (sha256 (tag.toUTF8 ++ ByteArray.mk (bytes.map Nat.toUInt8).toArray))
+
+def direct (hash platform refName name : String) (d : Reference.Interval) (w : Nat)
+    (g : Graph) (ref src : List Nat) (opt : Option (Opt.Site × Option (List Nat))) :
+    Except String (Option Proposal) := do
+  unless checkGraph Graph.maxFuel g do throw "graph check"
+  let some a := annotated ref | throw "reference decode"
+  let some b := annotated src | throw "implementation decode"
+  let [t] := a.image.params | throw "expected a unary reference"
+  let c : Reference.Request := ⟨octets refName,octets name,t,a.image.result,d,w⟩
+  unless a.target == octets platform && referenceHash c ref == hash do throw "reference Oath hash or platform"
+  inspectEdit (octets platform) src b .report (c.validate ref src g) opt
+
+private def zeroArg : Ty → Option Slice.Arg
+  | .u32 => some (.u32 0)
+  | .u64 => some (.u64 0)
+  | .view size => do
+    let n := size.getD 0
+    guard (n ≤ 1048576)
+    some (.view size (List.replicate n 0))
+  | _ => none
+
+def total (platform name : String) (leaf : Option String) (g : Graph) (src : List Nat)
+    (opt : Option (Opt.Site × Option (List Nat))) : Except String (Option Proposal) := do
+  unless checkGraph Graph.maxFuel g do throw "graph check"
+  let some a := Slice.annotated src | throw "Library decode"
+  let ts := a.image.main.params
+  unless (ts.map (fun t => match t with | .view (some n) => n | _ => 0)).sum ≤ 1048576 do
+    throw "oversized fixed array admission"
+  let some xs := ts.mapM zeroArg | throw "expected read-only arguments"
+  let req := Slice.Request.mk (octets name) (leaf.map octets) xs
+  inspectEdit (octets platform) src a .library (Slice.Total.validate req src g) opt
 
 private def read (path : String) : IO (List Nat) := do
   return (← Oath.Frame.readFile path 65536).data.toList.map UInt8.toNat
@@ -179,13 +221,9 @@ private def read (path : String) : IO (List Nat) := do
 private def digest (bytes : List Nat) :=
   Pin.hex (sha256 (ByteArray.mk (bytes.map Nat.toUInt8).toArray))
 
-def run (args : List String) : IO UInt32 := do
-  let ogs :: ogp :: bir :: manifest :: "--expect-claim" :: hash :: "--entry" :: entry ::
-      "--platform" :: platform :: "--spec-module" :: segment :: tail := args | return 2
-  let some i := segment.toNat? | return 2
-  let (leaf,tail) := match tail with
-    | "--leaf" :: name :: rest => (some name,rest)
-    | _ => (none,tail)
+private def files (ogs ogp bir entry platform detail : String) (tail : List String)
+    (verify : Graph → List Nat → Option (Opt.Site × Option (List Nat)) → Except String (Option Proposal)) :
+    IO UInt32 := do
   let mut opt := none
   let mut link := none
   if !tail.isEmpty then
@@ -203,11 +241,9 @@ def run (args : List String) : IO UInt32 := do
     opt := some (Opt.Site.mk block pc,← candidate.mapM read)
   let (s,p) ← Oath.Frame.graphFiles ogs ogp
   let src ← read bir
-  let some text := String.fromUTF8? (← Oath.Frame.readFile manifest 16384)
-    | throw (IO.userError "expected UTF-8 manifest")
   let result := do
     let g ← Oath.Frame.decodeGraph s p
-    let proposal ← inspect ⟨hash,platform,entry,leaf,i⟩ text g src opt
+    let proposal ← verify g src opt
     if let some l := link then
       unless proposal.any (bound l · src) do throw "release link correspondence"
     pure proposal
@@ -216,12 +252,45 @@ def run (args : List String) : IO UInt32 := do
     IO.eprintln s!"REJECTED (BIR): {msg}"
     return 1
   | .ok edit =>
-    IO.println s!"CHECKED BIR {entry} {platform} Oath hash {hash} original SHA-256 {digest src}"
+    IO.println s!"CHECKED BIR {entry} {platform} {detail} original SHA-256 {digest src}"
     if let some t := edit then
       let site := t.request.site
       IO.println s!"O1 0.{site.block}.{site.pc} bytes {t.fields.map (·.first)} candidate SHA-256 {digest t.bytes}"
     if let some l := link then
       IO.println s!"Library correspondence {l.platform} {l.symbol} {digest l.original} {digest l.candidate}"
     return 0
+
+private def withLeaf (tail : List String) :=
+  match tail with
+  | "--leaf" :: name :: rest => (some name,rest)
+  | _ => (none,tail)
+
+def run (args : List String) : IO UInt32 := do
+  let ogs :: ogp :: bir :: manifest :: expect :: hash :: "--entry" :: entry ::
+      "--platform" :: platform :: "--spec-module" :: segment :: tail := args | return 2
+  unless expect == "--expect-oath" || expect == "--expect-claim" do return 2
+  let some i := segment.toNat? | return 2
+  let (leaf,tail) := withLeaf tail
+  let some text := String.fromUTF8? (← Oath.Frame.readFile manifest 16384)
+    | throw (IO.userError "expected UTF-8 manifest")
+  files ogs ogp bir entry platform s!"Oath hash {hash}" tail (inspect ⟨hash,platform,entry,leaf,i⟩ text)
+
+def runDirect (args : List String) : IO UInt32 := do
+  let ogs :: ogp :: ref :: bir :: expect :: hash :: "--reference-entry" :: left :: "--entry" :: entry ::
+      "--platform" :: platform :: "--domain" :: bounds :: "--witness" :: w :: tail := args | return 2
+  unless expect == "--expect-oath" || expect == "--expect-claim" do return 2
+  let [lo,hi] := bounds.splitOn ":" | return 2
+  let some a := lo.toNat? | return 2
+  let some b := hi.toNat? | return 2
+  let some x := w.toNat? | return 2
+  unless a ≤ x && x ≤ b && b < 2^64 do return 2
+  let original ← read ref
+  files ogs ogp bir entry platform s!"reference {left} Oath hash {hash}" tail
+    (fun g => direct hash platform left entry ⟨a,b⟩ x g original)
+
+def runTotal (args : List String) : IO UInt32 := do
+  let ogs :: ogp :: bir :: "--entry" :: entry :: "--platform" :: platform :: tail := args | return 2
+  let (leaf,tail) := withLeaf tail
+  files ogs ogp bir entry platform "all represented inputs" tail (total platform entry leaf)
 
 end Oath.BIR.Validate
