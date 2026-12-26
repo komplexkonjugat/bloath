@@ -63,14 +63,14 @@ def packed_run(n: Nat, k: Nat) -> Run {
     guard(I64NatBool(n),branch(lt(n,2),returned(0),
         branch(True,visits(Candidates,odd_step_run(n,k),k,pair(blank,pair(1,3))),fault)))
 }
-theorem packed_total(n: Nat) -> Terminates(D(n),Answer(n),packed_run(n)) {
+theorem packed_total(n: Nat) -> Terminates(le(n,10000000),Answer(n),packed_run(n)) {
     fn(h) =>
     let k = Succ(Succ(n));
     let start: Candidates = pair(blank,pair(1,3));
     let step = odd_step_run(n,k);
     let loop = visits(Candidates,step,k,start);
     let ok = visit_branch(Answer(n),lt(n,2),returned(0),loop,
-        fn(early) => pair(refl,trans(count_start(n,early),reference(n))),
+        fn(early) => pair(refl,count_start(n,early)),
         fn(enter) =>
             let init: ready_odd(n,start) = pair(refl,pair(pair(1,refl),
                 pair(advance_count(n,2,1,refl,not_lt(n,2,enter),refl),empty_packed(n))));

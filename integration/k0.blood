@@ -1,0 +1,131 @@
+/// Run after integration/build.blood. Use a fresh, unpatched compiler source
+/// tree and two independent workspaces. Nothing in build/k0 is a cache.
+namespace manifest
+
+const ARCHIVE: str = "build/blood-0.0.23.tar.gz"
+const SOURCE: str = "0c2fd699b09525d0cae2f31167295baea5dd85db3b13fd4337db675c0cb7272c"
+const OUTPUT: str = "build/k0"
+struct Stop { why: str }
+
+fn digest(b: [u8]) -> str { std.enc.hex_str(std.crypto.sha256(b)) }
+fn file(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    digest(std.sys.Fs.read_regular_bounded(path,256*1024*1024)?.view_of())
+}
+
+fn inventory(root: str, dest: str = "") -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let rows: Vec<str> = []
+    for entry in std.fs_ops.walk_dir(root)? {
+        let rel = entry.path[root.len+1..]
+        if entry.is_dir {
+            if dest != "" { std.sys.Fs.make_dir_all("$dest/$rel")? }
+            continue
+        }
+        if dest != "" && !rel.ends_with(".blood") { continue }
+        let bytes = std.sys.Fs.read_regular_bounded(entry.path,128*1024*1024)?
+        if dest != "" { std.sys.Fs.write_atomic("$dest/$rel",bytes.view_of())? }
+        rows.push("${digest(bytes.view_of())}  $rel\n")
+    }
+    rows.sort_by(|x: str, y: str| -> Ordering { x.cmp(y) })
+    std.text.join(rows,"")
+}
+
+fn run(dir: str, program: str, move args: Vec<str>, env: Vec<str>) needs { std.sys.Process } fails { Stop, std.sys.IoError } {
+    let cmd = std.sys.command(program)
+    std.sys.in_dir(mut cmd,dir)
+    cmd.args = move args
+    cmd.env = .Some(env.clone())
+    cmd.stdout = .Inherit
+    cmd.stderr = .Inherit
+    let out = std.sys.Process.run_status(cmd)?
+    if !(out.status is .Code { code: 0 }) { fail Stop { why: "$program failed in $dir" } }
+}
+
+fn prepare(work: str, exe: str, store: str, env: Vec<str>)
+    needs { std.sys.Process, std.sys.Fs } fails { Stop, std.sys.IoError }
+{
+    let archive = std.sys.Fs.read_regular_bounded(ARCHIVE,64*1024*1024)?
+    if digest(archive.view_of()) != SOURCE { fail Stop { why: "unexpected stock compiler sources" } }
+    std.sys.Fs.write_atomic("$work/blood.tar.gz",archive.view_of())?
+    let tool = "$work/tool"
+    let out = "$work/out"
+    std.sys.Fs.make_dir_all("$tool/extract")?
+    std.sys.Fs.make_dir_all(out)?
+    let packages = ["std","compiler","pkg/core","pkg/binfmt","pkg/diff","pkg/verify"]
+    let tar: Vec<str> = ["-xzf","$work/blood.tar.gz","--strip-components=1"]
+    for p in packages { tar.push("blood-0.0.23/$p") }
+    run(tool,"tar",move tar,env)?
+    let roots = [p.clone() for p in packages]
+    roots.push("extract")
+    std.sys.Fs.write_atomic("$tool/workspace.blood","Workspace { toolchain: \"0.0.23\", members: ${std.json.encode(roots)} }\n")?
+    let header = "K0 1\nstock 0.0.23 f3fc22cb0beab5bef698feaf274a7d472deb61af\nsource $SOURCE\nbinary ${file(exe)?}\n"
+    let recipe = inventory("k0/extract","$tool/extract")?
+    let files = inventory(store)?
+    std.sys.Fs.write_atomic("$out/store.sha256",files)?
+    std.sys.Fs.write_atomic("$out/extractor.sha256",recipe)?
+    header.push("store ${digest(files)}\nbootstrap ${file("integration/k0.blood")?}\nextractor ${digest(recipe)}\n")
+    for (name,member) in [("isolated","audit"),("driver","proofcli")] {
+        let tree = "$work/$name"
+        let sums = ""
+        for package in ["kernel","proof",member.clone()] {
+            let root = "$tree/$package"
+            std.sys.Fs.make_dir_all(root)?
+            let src = if package == "audit" { "k0/audit" } else { package.clone() }
+            sums.push("$package\n${inventory(src,root)?}")
+        }
+        let ws = "Workspace { toolchain: \"0.0.23\", members: [\"kernel\", \"proof\", \"$member\"] }\n"
+        std.sys.Fs.write_atomic("$tree/workspace.blood",ws)?
+        sums.push("${digest(ws)}  workspace.blood\n")
+        std.sys.Fs.write_atomic("$out/$name.sha256",sums)?
+        header.push("$name ${digest(sums)}\n")
+    }
+    std.sys.Fs.write_atomic("$out/header",header)?
+    run(tool,exe,["lint","extract","--all-errors"],env)?
+    // The extractor calls part of Blood's API. A release compiler image
+    // requires every stage root. The selected subjects still use --opt 3.
+    run(tool,exe,["build","extract.main","--dev","-o","$work/extractor","--all-errors"],env)?
+    run("$work/driver",exe,["build","oath.math.main","--opt","3","-o","$work/proofcli","--all-errors"],env)?
+    run(".", "$work/extractor",[work.clone(),store.clone()],env)?
+    // Machine-local products can vary with the native toolchain. Bind the
+    // images exercised on this run separately from the reviewed stock links.
+    let images = "manifest ${file("$out/manifest")?}\nextractor ${file("$work/extractor")?}\nproofcli ${file("$work/proofcli")?}\n"
+    images.push("blood-oath ${file("build/bin/blood-oath")?}\npatch ${file("integration/blood-0.0.23.patch")?}\n")
+    images.push("std-store-oath ${digest(inventory("build/bin/std-store-oath")?)}\n")
+    std.sys.Fs.write_atomic("$out/images",images)?
+}
+
+fn check() needs { std.sys.Env, std.sys.Process, std.sys.Fs } fails { Stop, std.sys.IoError } {
+    let path = std.sys.which("blood",.BinaryOnly) ?? fail Stop { why: "missing stock blood on PATH" }
+    let exe = std.sys.Fs.resolve(path)?
+    let dir = std.path.parent_in(std.path.host_flavor(),exe) ?? fail Stop { why: "missing Blood directory" }
+    let stage = "build/.k0-${std.sys.Process.pid()}"
+    std.sys.Fs.create_dir_mode(stage,448)?
+    defer { std.sys.Fs.remove_tree(stage) ?? () }
+    // Do not keep a workspace database for an ephemeral source path.
+    let cache = "${std.sys.temp_dir()}/oath-k0-${std.sys.Process.pid()}"
+    std.sys.Fs.create_dir_mode(cache,448)?
+    defer { std.sys.Fs.remove_tree(cache) ?? () }
+    let env = ["$k=$v" for (k,v) in std.sys.Env.vars()
+        if k!="BLOOD_CACHE_DIR" && k!="BLOOD_DB" && k!="BLOOD_STD_STORE" && k!="BLOOD_OBJ_CACHE"]
+    env.push("BLOOD_CACHE_DIR=${std.sys.Fs.resolve(cache)?}")
+    prepare(std.sys.Fs.resolve(stage)?,exe,"$dir/std-store",env)?
+    if std.sys.Fs.exists(OUTPUT)? {
+        if !std.sys.Fs.exists("$OUTPUT/manifest")? { fail Stop { why: "unmanaged $OUTPUT" } }
+        std.sys.Fs.exchange("$stage/out",OUTPUT)?
+    } else { std.sys.Fs.rename("$stage/out",OUTPUT)? }
+    if std.sys.Fs.read("$OUTPUT/manifest")? != std.sys.Fs.read("k0/manifest")? {
+        fail Stop { why: "stock BIR drift: review diff -u k0/manifest $OUTPUT/manifest and the corresponding tables" }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Stdio } {
+    let why = try {
+        check()?
+        std.sys.Stdio.write_out("Stock checker, serialized replay and proof CLI manifest matched.\n")?
+        return 0
+    } catch {
+        Stop { why } => why
+        std.sys.IoError { path,kind } => "$path: ${kind.message()}"
+    }
+    std.sys.Stdio.write_err_bytes("K0: $why\n") ?? ()
+    1
+}

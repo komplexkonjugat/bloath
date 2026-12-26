@@ -1,12 +1,10 @@
-import spec
 import loops
 import primes
 import bounds
 
-// Unfold the mathematical library once against the consumer's two folds.
-// No implementation, witness or loop bound enters this equality.
-theorem reference(n: Nat) -> prime_count(n) == pi(n) { refl }
-def Answer(n: Nat, r: Nat) -> Type { r == pi(n) }
+// A common invariant for the two algorithms. Only the attachments to
+// an Oath manifest need to compare it with an external definition.
+def Answer(n: Nat, r: Nat) -> Type { r == prime_count(n) }
 
 // Before considering t, c counts exactly 2..t-1. The exit clause also
 // handles the initial state at n=0, where t is already two past n.
@@ -16,7 +14,7 @@ def Tally(n: Nat, t: Nat, c: Nat) -> Type {
 theorem initial(n: Nat) -> Tally(n,2,0) { pair(refl,pair(refl,count_start(n))) }
 theorem finish(n: Nat, t: Nat, c: Nat, h: Tally(n,t,c), stop: Fails(le(t,n)))
     -> Returns(Answer(n),returned(c)) {
-    pair(refl,trans(snd(snd(h))(not_le(t,n,stop)),reference(n)))
+    pair(refl,snd(snd(h))(not_le(t,n,stop)))
 }
 theorem advance_count(n: Nat, t: Nat, x: Nat, lo: Le(2,t), go: Le(t,n), next: x == prime_count(t))
     -> Tally(n,t+1,x) {

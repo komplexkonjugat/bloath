@@ -1,4 +1,4 @@
-import Oath.BIR.Claims
+import Oath.BIR.Oaths
 import Oath.BIR.Decode
 import Oath.BIR.Simulation
 

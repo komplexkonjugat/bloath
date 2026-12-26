@@ -270,6 +270,22 @@ fn dump_equation(e: Equation, p: Program) -> str fails { Problem } {
     "${d.name}:\n  $body\n"
 }
 
+// Print the outer binders as theorem parameters. This keeps both runs of
+// a comparison within the expression nesting limit used for one body.
+priv fn Display.hole(mut out: Display, m: oath.core.Module, ty: oath.core.Terms, role: str) -> str fails { Problem } {
+    let root = (ty.nodes.len()-1).to_u32()
+    let args: Vec<str> = []
+    while ty.nodes[root.to_u64()] is .Pi { domain, body } {
+        let depth = args.len()
+        let t = out.show(m,ty,domain,depth,"  ")?
+        args.push("${out.name(depth)}: $t")
+        root = body
+    }
+    let params = if args.len() == 0 { "" } else { "(${std.text.join(args,", ")})" }
+    let claim = out.show(m,ty,root,args.len(),"  ")?
+    "\ntheorem $role$params ->\n  $claim {\n    ?\n}\n"
+}
+
 /// Stable roles, with all imported references qualified. Re-elaborate the
 /// printed signatures in a goal-only module after the same spec prefix.
 /// The holes are skipped here and rejected on an actual proof submission.
@@ -296,18 +312,7 @@ fn frozen_template(p: Program, a: Approved, roots: Roots) -> str fails { Problem
         out.names.truncate(0)
         if roots.roles[i] == "entry" { for param in p.sources[0].params { out.bind(g,param) } }
         if a.loops is .Some { out.loop_names(g) } else { out.bind(g,"r") }
-        let ty = roots.spec.entries[i].statement
-        let root = (ty.nodes.len()-1).to_u32()
-        let args: Vec<str> = []
-        while ty.nodes[root.to_u64()] is .Pi { domain, body } {
-            let depth = args.len()
-            let t = out.show(m,ty,domain,depth,"  ")?
-            args.push("${out.name(depth)}: $t")
-            root = body
-        }
-        let params = if args.len() == 0 { "" } else { "(${std.text.join(args,", ")})" }
-        let claim = out.show(m,ty,root,args.len(),"  ")?
-        text = "$text\ntheorem ${roots.roles[i]}$params ->\n  $claim {\n    ?\n}\n"
+        text.push(out.hole(m,roots.spec.entries[i].statement,roots.roles[i])?)
     }
     let sources = a.sources.clone()
     if header.len+text.len > sources.remaining || sources.edges < deps.len() { fail Problem { why: "proof template exceeds import budget" } }
@@ -327,6 +332,21 @@ fn view_labels(g: Tree) -> oath.core.Module {
         m.entries[i].name = "loops.${g.names[i]}"
     }
     m
+}
+
+fn direct_text(l: DirectLibrary, p: Program, roots: Roots) -> str fails { Problem } {
+    let g = l.tree()
+    let m = if l.views { view_labels(g) } else { graph_labels(g,true) }
+    let text = ""
+    for i in 0..roots.roles.len() {
+        let out = Display { linked_graph: true }
+        if l.views && p.leaves.len() != 0 { out.bind(g,"f"); out.bind(g,"hf") }
+        for param in p.sources[0].params { out.bind(g,param) }
+        if !l.views { out.bind(g,"h") }
+        out.loop_names(g)
+        text.push(out.hole(m,roots.spec.entries[i].statement,roots.roles[i])?)
+    }
+    text
 }
 
 fn view_equation_text(labels: oath.core.Module, d: oath.core.Declaration) -> str fails { Problem } {
@@ -352,19 +372,7 @@ fn view_template(p: Program, t: Trace, a: ViewSpec, roots: Roots) -> str fails {
         if role == "entry" || role == "swap" { for param in p.sources[0].params { out.bind(g,param) } }
         if role == "swap" { out.bind(g,"ok"); out.bind(g,"left"); out.bind(g,"right") }
         out.loop_names(g)
-        let ty = roots.spec.entries[i].statement
-        let root = (ty.nodes.len()-1).to_u32()
-        let args: Vec<str> = []
-        while ty.nodes[root.to_u64()] is .Pi { domain, body } {
-            let depth = args.len()
-            let name = out.name(depth)
-            let arg = out.show(m,ty,domain,depth,"  ")?
-            args.push("$name: $arg")
-            root = body
-        }
-        let params = if args.len() == 0 { "" } else { "(${std.text.join(args,", ")})" }
-        let statement = out.show(m,ty,root,args.len(),"  ")?
-        text = "$text\ntheorem $role$params ->\n  $statement {\n    ?\n}\n"
+        text.push(out.hole(m,roots.spec.entries[i].statement,role)?)
     }
     let sources = a.sources.clone()
     if header.len+text.len > sources.remaining || sources.edges == 0 { fail Problem { why: "proof template exceeds import budget" } }

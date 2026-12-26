@@ -1,5 +1,22 @@
 import views
 
+// Both callers can shrink a nonempty half-open interval at an arbitrary
+// interior gap. Neither calculation uses a sortedness or length premise.
+theorem shrink_left(a: Nat, j: Nat, b: Nat, aj: Le(a,j), jb: Lt(j,b)) ->
+    Lt(sub(j,a),sub(b,a)) {
+    let ab = le_trans(a,j,b,aj,weaken(j,b,jb));
+    add_cancel(a,Succ(sub(j,a)),sub(b,a),
+        rw(add_succ(a,sub(j,a)),restore(a,j,aj),restore(a,b,ab),jb))
+}
+theorem shrink_right(a: Nat, j: Nat, b: Nat, aj: Lt(a,j), jb: Le(j,b)) ->
+    Lt(sub(b,j),sub(b,a)) {
+    let ab = le_trans(a,j,b,weaken(a,j,aj),jb);
+    let k = sub(b,j);
+    let bound = plus_mono(Succ(a),k,j,k,aj,le_refl(k));
+    let fit = rewrite(restore(j,b,jb),Le(Succ(a)+k),bound);
+    add_cancel(a,Succ(k),sub(b,a),rw(add_succ(a,k),restore(a,b,ab),fit))
+}
+
 // Two ordered word arguments and a normal return are checked at the
 // call. When the input guard fails the continuation cannot be observed.
 def represented_pair(a: Nat, b: Nat) -> Bool {

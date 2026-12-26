@@ -1,0 +1,6 @@
+namespace direct
+
+@oath
+pub fn limited(n: u32) -> i64 requires 1 <= n && n <= 9 {
+    7 % n.to_i64()
+}

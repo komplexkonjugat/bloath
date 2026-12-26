@@ -1,4 +1,4 @@
-import Oath.BIR.Frozen
+import Oath.BIR.Oath
 
 /- A consumer selects two ordered implementations and one mathematical
    specification. The only proof input is the combined checked graph:
@@ -68,7 +68,7 @@ private theorem instance_goal (L : Library D) (h : Has D f (equality u v))
 
 -- Use both witnesses of EqualRuns. Determinism identifies the common
 -- machine result with the result proved by the consumer's first entry.
-theorem sound (spec : c.left.Interprets dom value)
+theorem sound (spec : c.left.ReadsAt (interpretation E) dom value)
     (h : Derives [] m ps E) (l : Signed (interpretation E))
     (pins : Loop.Pins (interpretation E) 204)
     (calls : (u.recursive || v.recursive) = true → Calls.Pins (interpretation E) 221)
@@ -85,7 +85,7 @@ theorem sound (spec : c.left.Interprets dom value)
   refine ⟨first,second,?_⟩
   intro x hx
   have domain : Truth (interpretation E) (glob 202 ⋆ numeral x) (dom x) :=
-    (d.conv.fn _).trans (spec l x).1
+    (d.conv.fn _).trans (spec x).1
   rw [hx] at domain
   obtain ⟨_,goal⟩ := instance_goal l.base (checked_root h root) domain
   have args := arguments_denote (interpretation E) x 0
@@ -115,7 +115,7 @@ theorem checkGraph_adequate (spec : c.left.Interprets dom value) (ok : checkGrap
     simp only [e,Option.any_some,Bool.and_eq_true,decide_eq_true_eq] at good
     obtain ⟨⟨⟨⟨⟨⟨⟨_,lib⟩,s⟩,loops⟩,calls⟩,first⟩,second⟩,root⟩ := good
     have l := signed_of_checked h (library_of_checked h lib) s
-    exact ⟨p,q,da,db,c.sound spec h l (Loop.pins_of_checked h loops)
+    exact ⟨p,q,da,db,c.sound (spec l) h l (Loop.pins_of_checked h loops)
       (fun r => Calls.pins_of_checked h (calls r)) ra rb first second root⟩
 
 end Equiv

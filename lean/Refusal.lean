@@ -2,6 +2,9 @@ import Lean.Elab.Command
 import Lean.Util.CollectAxioms
 import Checks.Views
 import Checks.WordCases
+import Oath.BIR.Release
+import Oath.BIR.Reference
+import Oath.BIR.ViewTotal
 
 /- Each refusal is universal in the candidate proof. The small closed
    reductions fix the counterexample in the decoded BIR machine. The
@@ -50,9 +53,13 @@ theorem refuse_entry (diff : Frozen.entry real ≠ Frozen.entry bad)
     exact diff (Option.some.inj (a.symm.trans b))
 
 def arithmeticLimit := 3
-def stepLimit := 40
-def callLimit := 32
+def returnLimit := arithmeticLimit+1
+def branchLimit := 5
+def readLimit := 2
+def stepLimit := 19
+def callLimit := 31
 def cellLimit := 21
+def cellSteps := 13
 def nestLimit := 60
 
 def sample (bytes : List Nat) (m : Mode) (x y : Nat) (steps := stepLimit) :=
@@ -75,7 +82,7 @@ theorem branch_refused :
     ∀ fuel m ps, checkModule fuel m ps = true →
       midpointContract.validate branchBIR m = false := by
   have seen := observation (bytes := branchBIR) (m := .contract) (x := 0) (y := 1)
-    (z := .denied) (steps := stepLimit) (by decide +kernel)
+    (z := .denied) (steps := branchLimit) (by decide +kernel)
   obtain ⟨p,h,fin⟩ := seen
   exact ⟨⟨p,h,fin⟩,fun _ _ _ => midpointContract.refuse_denied h fin.1⟩
 
@@ -144,7 +151,7 @@ theorem rem_refused : Disagrees (pointClaim "cells" 0 1) cellsBIR 0 (.trap .divi
   point_mismatch cellLimit (by decide) (by decide +kernel)
 
 theorem store_refused : Disagrees (pointClaim "cells" 4 0) cellsBIR 4 (.trap .bounds (some 4)) :=
-  point_mismatch cellLimit (by decide) (by decide +kernel)
+  point_mismatch cellSteps (by decide) (by decide +kernel)
 
 theorem load_refused : Disagrees (pointClaim "cells" 2 0) cellsBIR 2 (.trap .bounds (some 13)) :=
   point_mismatch cellLimit (by decide) (by decide +kernel)
@@ -157,6 +164,165 @@ theorem stale_refused : Disagrees (pointClaim "cells" 3 0) cellsBIR 3 (.normal 1
 
 theorem nest_refused : Disagrees (pointClaim "nest" 1 0) nestBIR 1 (.normal 1) :=
   point_mismatch nestLimit (by decide) (by decide +kernel)
+
+-- A well-typed Boolean theorem can have either witness. Merely exporting
+-- a transparent alias does not make the observation determined. Check even
+-- dead globals in the type and body, as well as a proposed incomplete mask.
+def flag : Declaration := ⟨"flag",[.con .bool],none⟩
+def aliasDecl : Declaration := ⟨"seen",[.con .bool],some [.glob 0]⟩
+def transparent : Oath.Module := [{flag with definition := some [.con .yes]},aliasDecl]
+
+theorem support_refused :
+    let roles : Public.Roles := [(1,B)]
+    Public.ready transparent roles = true ∧
+    Public.ready [flag,aliasDecl] roles = false ∧
+    Public.ready [flag,{aliasDecl with statement := [.glob 0,.con .bool],definition := some [.con .yes]}]
+      roles = false ∧
+    Public.ready [flag,{aliasDecl with definition := some [.glob 0,.con .yes]}] roles = false ∧
+    Public.accepts transparent #[false,true] roles = false ∧
+    Public.ready transparent [(1,N)] = false ∧
+    Public.ready transparent [(2,B)] = false := by decide +kernel
+
+-- A well-formed edit alone is insufficient. Neither the original trap
+-- nor the resulting gap is authorized by a proof for a smaller domain.
+def host := "x86_64-unknown-linux-gnu".toList.map Char.toNat
+def cellEdit : Opt.Request := ⟨host,.report,0,0,⟨1,7⟩,.store 1 6 7 (some 4)⟩
+def nestEdit : Opt.Request := ⟨host,.report,0,0,⟨7,3⟩,.store 1 12 13 (some 20)⟩
+def readEdit : Opt.Request := ⟨host,.library,0,0,⟨0,1⟩,.view 1 0 0 (some 1)⟩
+def readDst := (readBIR.set 240 1).set 250 1
+def lateSteps := 55
+
+theorem edit_refused :
+    let b := cellsBIR.set 473 1
+    Opt.validate cellEdit cellsBIR b = true ∧
+    Opt.validate cellEdit cellsBIR cellsBIR = false ∧
+    Opt.validate {cellEdit with definition := 1} cellsBIR b = false ∧
+    Opt.validate {cellEdit with site := ⟨1,6⟩} cellsBIR b = false ∧
+    Opt.validate {cellEdit with edit := .store 1 6 8 (some 4)} cellsBIR b = false ∧
+    Opt.validate {cellEdit with edit := .store 1 6 7 (some 5)} cellsBIR b = false ∧
+    Opt.validate {cellEdit with target := []} cellsBIR b = false ∧
+    Opt.validate {cellEdit with profile := .library} cellsBIR b = false ∧
+    Opt.validate cellEdit cellsBIR ((b.set 377 2).set 378 1) = false ∧
+    Opt.validate cellEdit cellsBIR (b.set 438 31) = false ∧
+    Opt.validate cellEdit cellsBIR (b.set 380 145) = false ∧
+    Opt.validate cellEdit cellsBIR (b ++ [0]) = false := by decide +kernel
+
+theorem projection_refused :
+    Opt.validateView readEdit readBIR readDst = true ∧
+    Opt.validateView readEdit readBIR (readBIR.set 240 1) = false ∧
+    Opt.validateView readEdit readBIR (readBIR.set 250 1) = false ∧
+    Opt.validateView readEdit readBIR (readDst.set 242 2) = false ∧
+    Opt.validateView readEdit readBIR readDst.dropLast = false ∧
+    Opt.validateView {readEdit with frame := 1} readBIR readDst = false := by decide +kernel
+
+theorem cell_gap :
+    Disagrees (pointClaim "cells" 4 0) cellsBIR 4 (.trap .bounds (some 4)) ∧
+    Disagrees (pointClaim "cells" 4 0) (cellsBIR.set 473 1) 4 (.proofGap (some 4)) :=
+  ⟨store_refused,point_mismatch cellSteps (by decide) (by decide +kernel)⟩
+
+-- Count completed stores at the very same PC. The two successful
+-- iterations cannot justify the third one. Charge each trace just once.
+def visits (p : Program) : Nat → State → Nat → Option (Nat × Outcome)
+  | 0,_,_ => none
+  | k+1,s,n =>
+    match step p .frozen 0 s with
+    | .stop o => some (n,o)
+    | .more t => visits p k t
+        (if s.id == 0 && s.frame.block == 7 && s.frame.pc == 3 then n+1 else n)
+
+theorem visits_run (h : visits p k s n = some (count,o)) :
+    runSteps p .frozen 0 k s = some o := by
+  induction k generalizing n s with
+  | zero => contradiction
+  | succ k ih =>
+    rw [visits] at h
+    rw [runSteps]
+    split at h
+    · cases h; rw [‹step _ _ _ _ = _›]
+    · rw [‹step _ _ _ _ = _›]; exact ih h
+
+def late (b : List Nat) := (decode b).bind fun p => visits p lateSteps (start p (inputs 3 0)) 0
+
+theorem late_run (h : late b = some (2,o)) :
+    sample b .frozen 3 0 lateSteps = some o := by
+  obtain ⟨p,dec,moves⟩ := Option.bind_eq_some_iff.mp h
+  exact Option.bind_eq_some_iff.mpr ⟨p,dec,visits_run moves⟩
+
+theorem late_gap :
+    let dst := nestBIR.set 883 1
+    Opt.validate nestEdit nestBIR dst = true ∧
+    late nestBIR = some (2,.trap .bounds (some 20)) ∧
+    late dst = some (2,.proofGap (some 20)) ∧
+    Disagrees (pointClaim "nest" 3 1) nestBIR 3 (.trap .bounds (some 20)) ∧
+    Disagrees (pointClaim "nest" 3 1) dst 3 (.proofGap (some 20)) := by
+  have a : late nestBIR = some (2,.trap .bounds (some 20)) := by decide +kernel
+  have b : late (nestBIR.set 883 1) = some (2,.proofGap (some 20)) := by decide +kernel
+  exact ⟨by decide +kernel,a,b,point_mismatch lateSteps (by decide) (late_run a),
+    point_mismatch lateSteps (by decide) (late_run b)⟩
+
+theorem export_uncovered :
+    ¬ Opt.Release.Covers (fun x => x < 2^63) (fun x => decide (x ≤ 10000000)) :=
+  Opt.Release.uncovered (x := 10000001) (by decide) (by decide)
+
+-- Recognize the actual entry branch. A return, wrong trap, or even a
+-- successful checked arithmetic instruction on the way to denial fails.
+private def checkedEntry (t : Ty) (hi : Nat) (deny : List Instr) : Program :=
+  ⟨[],[t],t,[[.copy (.reg 0) (.slot 0) false,.const 1 t hi,
+     .binary 2 t .le false 0 1 none,.branch 2 1 2],[.ret 0],deny],[],[],none⟩
+
+private def widthCoverage (t : Ty) :=
+  let c : Reference.Request := ⟨[],[],t,t,⟨0,9⟩,7⟩
+  let denied := [Instr.trap .requiresClause (some 6)]
+  let q := checkedEntry t 9 denied
+  let noneAtEntry := {q with blocks := [[.copy (.reg 0) (.slot 0) false,.ret 0]]}
+  c.coversExport q && !c.coversExport noneAtEntry &&
+    ({c with interval := ⟨0,2^t.width-1⟩} : Reference.Request).coversExport noneAtEntry &&
+    !({c with interval := ⟨1,2^t.width-1⟩} : Reference.Request).coversExport noneAtEntry &&
+    !({c with interval := ⟨0,2^t.width-2⟩} : Reference.Request).coversExport noneAtEntry &&
+    !c.coversExport (checkedEntry t 10 denied) &&
+    !c.coversExport (checkedEntry t 9 [.ret 0]) &&
+    !c.coversExport (checkedEntry t 9 [.trap .ensuresClause (some 6)]) &&
+    !c.coversExport (checkedEntry t 9 (.binary 3 t .rem false 0 1 (some 5) :: denied))
+
+theorem scalar_uncovered :
+    let c : Reference.Request := ⟨[],[],.i64,.u64,⟨0,2^64-1⟩,9⟩
+    [.u8,.u16,.u32,.u64].all widthCoverage = true ∧
+    c.coversExport (checkedEntry .i64 9 [.ret 0]) = false ∧
+    ({c with input := .u64} : Reference.Request).coversExport (checkedEntry .u64 9 [.ret 0]) = true :=
+  by decide +kernel
+
+theorem entry_traps :
+    let q := checkedEntry .u32 9 [.trap .requiresClause (some 6)]
+    let p := {q with blocks := q.blocks.set 1 [.binary 3 .u32 .rem false 0 1 (some 4),.ret 3]}
+    let j := Opt.Site.mk 1 0
+    let e := Opt.Edit.binary 3 .u32 .rem 0 1 (some 4)
+    ∀ x, 9 < x → x < 2^32 → Reference.SameDenial p (j.put p (e.instr true)) j x := by
+  intro q p j e x outside word
+  apply Reference.entry_denial (d := ⟨0,9⟩) (ty := .u32) (e := e) _ word _ ⟨rfl,rfl⟩
+  · decide +kernel
+  · simp [Reference.Interval.inside,Nat.not_le.mpr outside]
+
+-- Give the small read fixture a single export "r" in both string and
+-- function tables. The longer frame shifts the candidate's two fields.
+-- No different guard, fallback, dispatch or ABI has this correspondence.
+def exportRead (b : List Nat) :=
+  let header := (b.take 36 ++ [2,1,114] ++ (b.drop 37).take 83)
+  header ++ [206,1] ++ (b.drop 122).take 169 ++ [1,1,114] ++ b.drop 292
+
+def releaseRead := Opt.Release.pair Slice.annotated Opt.Release.view
+  ⟨host,host,[114]⟩ readEdit readBIR readDst
+
+theorem release_refused :
+    let before := exportRead readBIR
+    let after := exportRead readDst
+    releaseRead before after = true ∧
+    releaseRead (before.set 30 1) after = false ∧
+    releaseRead (before.set 295 115) after = false ∧
+    releaseRead before (after.set 360 1) = false ∧
+    ∀ other, other ≠ after → releaseRead before other = false := by
+  have ok : releaseRead (exportRead readBIR) (exportRead readDst) = true := by decide +kernel
+  exact ⟨ok,by decide +kernel,by decide +kernel,by decide +kernel,
+    fun _ h => Opt.Release.exact_candidate ok h⟩
 
 -- Factor at the decoder boundary. The kernel checks the actual typed
 -- instructions, both symbolic answers and the refusal for *any* encoding.
@@ -196,17 +362,55 @@ theorem andOr_refused : WordRefusal andOr := by apply word_refusal <;> decide +k
 theorem neighbor_refused : WordRefusal neighbor := by apply word_refusal <;> decide +kernel
 theorem proved_refused : WordRefusal proved := by apply word_refusal <;> decide +kernel
 
+-- Neither copying the left execution into the right nor treating two
+-- traps as equal can establish ordered equality. Use the same decoded
+-- arithmetic envelopes as the original guard controls.
+theorem direct_refused {c : Reference.Request} (inside : c.interval.inside 3 = true)
+    (ok : checkGraph fuel g = true) : c.validate doubleBIR squareBIR g = false := by
+  obtain ⟨_,da,l⟩ := observation (bytes := doubleBIR) (m := .frozen) (x := 3) (y := 0)
+    (z := .normal 6) (steps := returnLimit) (by decide +kernel)
+  obtain ⟨_,db,r⟩ := observation (bytes := squareBIR) (m := .frozen) (x := 3) (y := 0)
+    (z := .normal 9) (steps := returnLimit) (by decide +kernel)
+  exact c.refuse da db inside (Reference.Request.mismatch l.1 r.1 (by decide)) ok
+
+theorem partial_refused {c : Reference.Request} (inside : c.interval.inside (2^32) = true)
+    (ok : checkGraph fuel g = true) : c.validate squareBIR squareBIR g = false := by
+  obtain ⟨_,d,r⟩ := mul_refused.1
+  exact c.refuse d d inside (Reference.Request.fault r.1 (by intro; nofun)) ok
+
+def spin : Program := ⟨[],[.i64],.i64,[[.jump 0]],[],[],none⟩
+
+theorem infinite_refused {c : Reference.Request} (inside : c.interval.inside 0 = true)
+    (d : decode bytes = some spin) (ok : checkGraph fuel g = true) :
+    c.validate bytes bytes g = false := by
+  have loop : Diverges (step spin .frozen 0) (start spin (inputs 0 0)) :=
+    ⟨fun _ => start spin (inputs 0 0),rfl,fun _ => rfl⟩
+  exact c.refuse d d inside (Reference.Request.diverges loop) ok
+
+open Reference in
+theorem interval_refused :
+    let low := Test.le (.lit 2) (.input 0)
+    let high := Test.le (.input 0) (.lit 7)
+    let check := Front.accepts ⟨2,7⟩ .i64
+    let yes := Front.branch high .other .denied
+    check (.branch low yes .denied) = true ∧
+    check (.branch low yes .other) = false ∧
+    check (.branch low (.branch high .other .other) .denied) = false ∧
+    check (.branch low (.branch (.le (.input 0) (.lit 6)) .other .denied) .denied) = false ∧
+    check (.branch low (.branch high .other (.branch (.lit true) .other .denied)) .denied) = false ∧
+    check (.branch low .other .denied) = false := by decide +kernel
+
 open Oath.BIR.Slice Checks.Views
 
-def viewSample (bytes : List Nat) (xs : Inputs) :=
-  (Slice.decode bytes).bind fun p => Slice.observe p (views xs) stepLimit (start p.main (scalars xs))
+def viewSample (bytes : List Nat) (xs : Inputs) (steps : Nat) :=
+  (Slice.decode bytes).bind fun p => Slice.observe p (views xs) steps (start p.main (scalars xs))
 
 def Rejected (bytes : List Nat) (xs : Inputs) (o : Outcome) :=
   (∃ p, Slice.decode bytes = some p ∧ Slice.Completes p (views xs) (scalars xs) o) ∧
     ∀ r fuel g, checkGraph fuel g = true → claim.validate r bytes g = false
 
 theorem mismatchView (ty : xs.map Arg.ty = claim.params) (inDomain : meaning.safe xs = true)
-    (wrong : o ≠ Outcome.normal 1) (e : viewSample bytes xs = some o) :
+    (wrong : o ≠ Outcome.normal 1) (steps : Nat) (e : viewSample bytes xs steps = some o) :
     Rejected bytes xs o := by
   obtain ⟨p,h,run⟩ := Option.bind_eq_some_iff.mp e
   have fin := Slice.completes (Slice.observe_sound run)
@@ -217,15 +421,26 @@ theorem mismatchView (ty : xs.map Arg.ty = claim.params) (inDomain : meaning.saf
   exact wrong
 
 theorem read_refused : Rejected readBIR (marked []) (.trap .bounds (some 1)) :=
-  mismatchView rfl (by decide) (by decide) (by decide +kernel)
+  mismatchView rfl (by decide) (by decide) readLimit (by decide +kernel)
+
+theorem total_refused (ok : checkGraph fuel g = true) :
+    Total.validate req readBIR g = false := by
+  obtain ⟨p,h,fin⟩ := read_refused.1
+  have eligible : ∀ q, Slice.decode readBIR = some q → Total.eligible q (marked []) := by
+    have actual : (Slice.decode readBIR).any (fun q => decide (Total.eligible q (marked []))) = true := by
+      decide +kernel
+    intro q d
+    simpa [d] using actual
+  exact Total.refuse h (eligible p h) fin.1 (by intro; nofun) ok
 
 theorem call_refused : Rejected callBIR (marked [0]) (.normal 0) :=
-  mismatchView rfl (by decide) (by decide) (by decide +kernel)
+  mismatchView rfl (by decide) (by decide) stepLimit (by decide +kernel)
 
 theorem budget :
     let runs := [doubleBIR,branchBIR,squareBIR,repeatedBIR,riseBIR,fieldBIR,readBIR,callBIR]
     runs.length = 8 ∧ WordCases.all.length = 8 ∧
-    2 * arithmeticLimit + 3 * stepLimit + 3 * callLimit + 5 * cellLimit + nestLimit +
+    2 * arithmeticLimit + 2 * returnLimit + 1 + branchLimit + readLimit + stepLimit + 3 * callLimit +
+      4 * cellLimit + nestLimit + 2 * cellSteps + 2 * lateSteps +
       (WordCases.all.map Case.steps).sum ≤ 512 ∧
       ((cellsBIR :: nestBIR :: runs).map List.length).sum ≤ 8192 := by decide +kernel
 
@@ -250,6 +465,17 @@ end Refusal
 #print axioms Refusal.index_refused
 #print axioms Refusal.stale_refused
 #print axioms Refusal.nest_refused
+#print axioms Refusal.support_refused
+#print axioms Refusal.edit_refused
+#print axioms Refusal.projection_refused
+#print axioms Refusal.cell_gap
+#print axioms Refusal.visits_run
+#print axioms Refusal.late_run
+#print axioms Refusal.late_gap
+#print axioms Refusal.export_uncovered
+#print axioms Refusal.scalar_uncovered
+#print axioms Refusal.entry_traps
+#print axioms Refusal.release_refused
 #print axioms Refusal.word_refusal
 #print axioms Refusal.width_refused
 #print axioms Refusal.mask_refused
@@ -259,6 +485,11 @@ end Refusal
 #print axioms Refusal.andOr_refused
 #print axioms Refusal.neighbor_refused
 #print axioms Refusal.proved_refused
+#print axioms Refusal.direct_refused
+#print axioms Refusal.partial_refused
+#print axioms Refusal.infinite_refused
+#print axioms Refusal.interval_refused
+#print axioms Refusal.total_refused
 #print axioms Refusal.budget
 
 open Lean in
@@ -269,10 +500,15 @@ run_cmd
               ``Refusal.field_refused, ``Refusal.read_refused, ``Refusal.call_refused,
               ``Refusal.point_mismatch, ``Refusal.rem_refused, ``Refusal.store_refused,
               ``Refusal.load_refused, ``Refusal.index_refused, ``Refusal.stale_refused,
-              ``Refusal.nest_refused, ``Refusal.word_refusal, ``Refusal.width_refused,
+              ``Refusal.support_refused, ``Refusal.edit_refused, ``Refusal.projection_refused, ``Refusal.cell_gap,
+              ``Refusal.visits_run, ``Refusal.late_run, ``Refusal.late_gap, ``Refusal.export_uncovered,
+              ``Refusal.scalar_uncovered, ``Refusal.entry_traps, ``Refusal.release_refused, ``Refusal.nest_refused,
+              ``Refusal.word_refusal, ``Refusal.width_refused,
               ``Refusal.mask_refused, ``Refusal.arithmetic_refused, ``Refusal.checked_refused,
               ``Refusal.inferred_refused, ``Refusal.andOr_refused, ``Refusal.neighbor_refused,
-              ``Refusal.proved_refused, ``Refusal.budget] do
+              ``Refusal.proved_refused, ``Refusal.direct_refused, ``Refusal.partial_refused,
+              ``Refusal.infinite_refused, ``Refusal.interval_refused, ``Refusal.total_refused,
+              ``Refusal.budget] do
     for ax in ← collectAxioms thm do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
         throwError "{thm} depends on forbidden axiom {ax}"

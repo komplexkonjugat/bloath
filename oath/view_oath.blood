@@ -110,6 +110,7 @@ priv struct ViewClaimReport {
     model: str = MODEL
     mode: str = "slices"
     claim: str
+    oath_hash: str
     inputs: Vec<str>
     result: str
     domain: str
@@ -125,7 +126,7 @@ fn view_claim_text(path: str, base: str, json: bool, move meter: Meter) -> str n
     let detail = cost_report(move meter)
     if !json { return claim_text(a.claim,detail) }
     let m = a.request.manifest
-    std.json.encode(ViewClaimReport { claim: a.claim.clone(), inputs: m.inputs.clone(), result: m.result.clone(),
+    std.json.encode(ViewClaimReport { claim: a.claim.clone(), oath_hash: a.claim.clone(), inputs: m.inputs.clone(), result: m.result.clone(),
         domain: m.domain.clone(), limit: m.limit.clone(), condition: m.condition.clone(), function: m.function.clone(),
         costs: move detail })
 }

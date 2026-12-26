@@ -1,0 +1,261 @@
+/// The emitter consumes the two UnitInputs, never producer-supplied IR.
+/// Only one stock-rendered function may change in a cold Library export.
+namespace oath
+
+priv struct Definition {
+    text: str
+    declaration: str
+    support: Vec<(str,str)>
+    weights: Vec<str>
+}
+
+priv fn render_definition(unit: compiler.UnitInput) -> Definition fails { Problem } {
+    let bad = Problem { why: "expected a single placed definition with only branch weights" }
+    let name = compiler.unit_sym_text(unit.self_sym.fn_sym)
+    let cfg = compiler.ShardConfig { target: unit.target.clone() }
+    let glue = Set.new<str>()
+    let result = try { compiler.emit_fn_unit_in_shard(unit.clone(),0,mut glue)? }
+        catch { compiler.BodyGap { reason } => fail Problem { why: reason }, _ => fail bad }
+    let shard = compiler.ShardAssembly {}
+    let header = compiler.shard_finish(shard,cfg) ?? fail bad
+    let found = false
+    let support: Vec<(str,str)> = []
+    let weights: Vec<str> = []
+    for row in result.rows {
+        if row.key == name && row.def is .Fn { def: f } {
+            if found || !(row.kind is .Define) || f.sym != name || f.dbg != "" { fail bad }
+            compiler.shard_add_row(mut shard,row) ?? fail bad
+            found = true
+        } else if row.key.starts_with("!") {
+            // Stock reserves !0 and !1 for cold branches. Accept local
+            // weights only at their original base and with no renumbering.
+            if !(row.kind is .Named) || !(row.def is .Text) || row.key != "!${weights.len()}" ||
+               !row.text.starts_with("${row.key} = !{!\"branch_weights\", ") || !row.text.ends_with("}\n") {
+                fail bad
+            }
+            weights.push(row.text.clone())
+        } else {
+            let text = ""
+            compiler.push_emit_row(mut text,row)
+            support.push((row.key.clone(),move text))
+        }
+    }
+    let s = compiler.shard_finish(shard,cfg) ?? fail bad
+    if !found || !s.starts_with(header) || s.len <= header.len || weights.len() != result.metadata_count+2 { fail bad }
+    let declaration = compiler.shard_fn_decl(shard,name) ?? fail bad
+    Definition { text: s[header.len..s.len].clone(), declaration, support, weights }
+}
+
+priv struct Shards { units: Vec<str>, index: u64, replacement: str }
+
+fn splice(move units: Vec<str>, old: str, next: str) -> Shards fails { Problem } {
+    let bad = Problem { why: "original LLVM definition must match exactly once" }
+    if old == "" || next == "" || old == next { fail bad }
+    let index = units.len()
+    for i in 0..units.len() {
+        let hits = std.text.count(units[i],old)
+        if hits == 0 { continue }
+        if hits != 1 || index != units.len() { fail bad }
+        index = i
+    }
+    if index == units.len() { fail bad }
+    let before = units[index]
+    let start = std.text.find(before,old) ?? fail bad
+    if start != 0 && before.byte(start-1) != '\n' { fail bad }
+    let replacement = before.replace(old,next)
+    if std.text.count(replacement,next) != 1 || replacement.replace(next,old) != before { fail bad }
+    Shards { units: move units, index, replacement }
+}
+
+priv fn ir_text(mut disk: blood.drive_core.Disk, path: str) -> str fails { Problem } {
+    let bad = Problem { why: "missing LLVM export at $path" }
+    let raw = blood.drive_core.disk_read(mut disk,path) ?? fail bad
+    std.bytes.to_str(raw.view_of()) ?? fail bad
+}
+
+priv fn ir_digest(ir: str) -> str {
+    let key = std.hash.blake3_derive_key("b2.unit.bytes.v2",ir)
+    compiler.hash_hex(blood.Hash.def(blood.hash_from_bytes(key)),64)
+}
+
+// Keep the full stock export in memory. Use the typed compiler flags for
+// the build; the text manifest supplies no command line or output path.
+priv fn baseline(prog: blood.query.ClosedBundle, emitter: compiler.UnitEmitterId, d: PreparedUnit, mut r: OptRelease)
+    -> Vec<str> needs { std.os.Libc } fails { Problem }
+{
+    let bad = Problem { why: "unexpected LLVM export manifest, target, flags or shard digest" }
+    let disk = blood.drive_core.mem_files()
+    let .Main { name, .. } = prog.entry else { fail bad }
+    let out = try { blood.emit.emit_ir_export(mut disk,prog.clone(),emitter,name,prog.target,"ir",blood.emit.NativeLinkSpec {})? }
+        catch { e => fail emission_problem(e) }
+    let manifest = ir_text(mut disk,"ir/MANIFEST.txt")?
+    r.manifest_sha256 = sha(manifest)
+    let cc = d.portable
+    let flags = std.text.join(cc.flags," ")
+    let head = "schema: b2.seed.ir.v1\nentry: $name\ntarget: ${prog.target}\ncc: ${cc.version}\ncc-path: ${d.input.cc_path}\ncflags: $flags\n"
+    if out.native_sources != 0 || out.shards == 0 || !manifest.starts_with(head) { fail bad }
+    let tail = manifest[head.len..manifest.len].clone()
+    let lines = std.text.split(tail,"\n")
+    if lines.len() != out.shards+1 || lines[out.shards] != "" { fail bad }
+    let seen = Set.new<str>()
+    let units: Vec<str> = []
+    for i in 0..out.shards {
+        let parts = std.text.split(lines[i]," ")
+        if parts.len() != 3 { fail bad }
+        let file = parts[0]
+        if file.len < 9 || !file.ends_with(".ll") || file.byte(4) != '-' ||
+           (file[0..4].parse_u64() ?? fail bad) != i || !seen.insert(file.clone()) { fail bad }
+        let ir = ir_text(mut disk,"ir/$file")?
+        if parts[1] != "${ir.len}" || parts[2] != ir_digest(ir) { fail bad }
+        units.push(move ir)
+    }
+    units
+}
+
+priv fn release_cc(path: str, target: str, portable: blood.emit.CcIdentity) -> blood.emit.CcIdentity needs { std.os.Libc } fails { Problem } {
+    let knobs = blood.drive_core.BuildKnobs { opt: .Some(.O3), lto: .Some(.Thin), pgo: .Some(.Off) }
+    let info = try { blood.emit.emit_cc_digest_with_knobs(path,target,.Release,.CDylib,knobs)? }
+        catch { e => fail emission_problem(e) }
+    let cc = blood.emit.cc_identity_from_digest(info)
+    if !blood.drive_core.link_cc_is_clang(path) || !(cc.backend is .Clang) || cc.target != target ||
+       !cc.flags.contains("-O3") || !cc.flags.contains("-flto=thin") ||
+       blood.codec.pack(blood.emit.emit_target_cpu_attrs(cc)) != blood.codec.pack(blood.emit.emit_target_cpu_attrs(portable)) {
+        fail Problem { why: "expected Clang, matching target attributes and Release -O3 ThinLTO" }
+    }
+    cc
+}
+
+priv struct Objects { files: Vec<str>, digests: Vec<str> }
+
+priv fn compile_objects(dir: str, shards: Shards, cc_path: str, cc: blood.emit.CcIdentity)
+    -> Objects needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
+{
+    let bad = Problem { why: "cannot compile fresh LLVM objects" }
+    let commands: Vec<std.sys.Command> = []
+    let objects = Objects { files: [], digests: [] }
+    let n = shards.units.len()
+    for i in 0..n+1 {
+        // A module without a source_filename inherits the input name in
+        // ThinLTO bitcode. Never put a random scratch path in that identity.
+        let src = "$i.ll"
+        let ir = if i == n { shards.replacement } else { shards.units[i] }
+        // ThinLTO uses object names when ordering thread-local storage.
+        // Recreate Blood's O3 names in this empty, private directory. No
+        // lookup, receipt or write goes to the compiler's object cache.
+        let key = compiler.derive_key("blood.unit.obj.v4",cc,ir_digest(ir))
+        let obj = blood.emit.blob_path(dir,.Obj,blood.Hash.of_def(key))
+        if objects.files.contains(obj) { fail bad }
+        std.sys.Fs.write_atomic("$dir/$src",ir) ?? fail bad
+        let cmd = std.sys.command(cc_path)
+        std.sys.in_dir(mut cmd,dir)
+        cmd.args = ["-c"]
+        cmd.args.append_move(cc.flags.clone())
+        cmd.args.append_move(["-o",obj.clone(),"--",src])
+        commands.push(move cmd)
+        objects.files.push(move obj)
+    }
+    let width = blood.emit.emit_width()
+    let pool = blood.drive_core.jobserver_open(3)
+    defer blood.drive_core.jobserver_close(pool)
+    let lease = blood.drive_core.jobserver_acquire(pool,width)
+    defer blood.drive_core.jobserver_release(mut lease)
+    let result = std.sys.run_batch(commands,lease.width(width)) ?? fail bad
+    if result.len() != objects.files.len() { fail bad }
+    for i in 0..result.len() {
+        if !(result[i].status is .Code { code: 0 }) { fail Problem { why: "Clang failed on shard $i: ${result[i].stderr}" } }
+        let obj = std.sys.Fs.read_regular_bounded(objects.files[i],64*1024*1024) ?? fail bad
+        if obj.len() == 0 { fail bad }
+        objects.digests.push(sha(obj.view_of()))
+    }
+    objects
+}
+
+priv fn link_release(dir: str, label: str, unit: compiler.UnitInput, ir: str, objects: Objects, symbol: str,
+                     cc_path: str, cc: blood.emit.CcIdentity, mut files: Vec<OptFile>)
+    -> OptBinary needs { std.os.Libc, std.sys.Fs } fails { Problem }
+{
+    let bad = Problem { why: "release link failed for $label" }
+    let target = blood.drive_core.Target.parse(cc.target) ?? fail bad
+    let ext = if target.is_wasm() { "wasm" } else { "so" }
+    let file = "$label.$ext"
+    let out = "$dir/$file"
+    let plan = blood.drive_core.LinkPlan { objects: objects.files.clone(), out_path: out.clone(), target,
+        purpose: .Release, kind: .CDylib, export_symbols: .Some([symbol.clone()]) }
+    let disk = blood.drive_core.system_disk()
+    let (receipt,extra) = blood.emit.link_package(plan,blood.emit.NativeLinkSpec {},"",cc_path,cc,mut disk) ?? fail bad
+    if extra != 0 || receipt.bin_path != out || receipt.objects != objects.files.len() { fail bad }
+    let image = std.sys.Fs.read_regular_bounded(out,64*1024*1024) ?? fail bad
+    if image.len() == 0 { fail bad }
+    let b = OptBinary { file: file.clone(), bytes: image.len(), sha256: sha(image.view_of()),
+        unit_sha256: sha(blood.codec.pack(unit).view_of()), shard_sha256: sha(ir),
+        objects_sha256: sha(blood.codec.pack(objects.digests).view_of()) }
+    files.push(OptFile { name: "$label.ll", bytes: std.bytes.of_str(ir) })
+    files.push(OptFile { name: file, bytes: image.into_vec() })
+    b
+}
+
+priv fn replace_definition(move units: Vec<str>, original: compiler.UnitInput, candidate: compiler.UnitInput)
+    -> Shards fails { Problem }
+{
+    let old = render_definition(original)?
+    let next = render_definition(candidate)?
+    if old.declaration != next.declaration || next.support.any(|row| !old.support.contains(row)) {
+        fail Problem { why: "replacement changed the LLVM declaration or needs additional support rows" }
+    }
+    let pair = splice(move units,old.text,next.text)?
+    if old.weights != next.weights || old.weights.any(|row| std.text.count(pair.units[pair.index],row) != 1) {
+        fail Problem { why: "missing or changed LLVM branch weights" }
+    }
+    pair
+}
+
+fn emit_release(dir: str, prog: blood.query.ClosedBundle, emitter: compiler.UnitEmitterId, move d: PreparedUnit,
+                candidate: compiler.UnitInput, mut r: OptRelease, mut files: Vec<OptFile>, mut stage: str)
+    needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
+{
+    let units = baseline(prog,emitter,d,mut r)?
+    let unlocated = d.original.clone()
+    let replacement = candidate.clone()
+    unlocated.source = .None
+    replacement.source = .None
+    let exported = replace_definition(move units,unlocated,replacement)?
+    r.exported_shard_sha256 = sha(exported.units[exported.index])
+    r.replacement_shard_sha256 = sha(exported.replacement)
+    // Reproduce the release driver's shard order, move specializations
+    // and located traps, without a receipt bank. Require a second exact
+    // placement of the very same edit in that stock rendering.
+    let cc = d.input.cc.clone()
+    let cc_path = d.input.cc_path.clone()
+    let cold = try { blood.emit.emit_direct_cold_shards(d.plan,mut d.input,false)? }
+        catch { e => fail emission_problem(e) }
+    let ordered: Vec<str> = []
+    let seen = Set.new<str>()
+    for unit in move cold.units {
+        // Stock links each identical empty glue bucket only once.
+        if unit.name.starts_with("glue_shard_") && !seen.insert(unit.ir.clone()) { continue }
+        ordered.push(move unit.ir)
+    }
+    let shards = replace_definition(move ordered,d.original,candidate)?
+    if prog.target == "wasm32-unknown-unknown" {
+        if shards.units[shards.index] != exported.units[exported.index] || shards.replacement != exported.replacement {
+            fail Problem { why: "WASM release definition shard differs from the portable export" }
+        }
+        shards.replacement = move exported.replacement
+    }
+    stage = "compile"
+    r.cc = cc.version.clone()
+    r.flags = cc.flags.clone()
+    let objects = compile_objects(dir,shards,cc_path,cc)?
+    let extra = objects.files.pop() ?? fail Problem { why: "missing replacement object" }
+    let digest = objects.digests.pop() ?? fail Problem { why: "missing object digest" }
+    stage = "link"
+    let i = shards.index
+    let a = link_release(dir,"baseline",d.original,shards.units[i],objects,r.symbol,cc_path,cc,mut files)?
+    objects.files[i] = extra
+    objects.digests[i] = digest
+    let b = link_release(dir,"optimized",candidate,shards.replacement,objects,r.symbol,cc_path,cc,mut files)?
+    r.binary_changed = .Some(a.sha256 != b.sha256)
+    r.size_delta_bytes = .Some(b.bytes.to_i64()-a.bytes.to_i64())
+    r.baseline = .Some(move a)
+    r.optimized = .Some(move b)
+}

@@ -49,7 +49,7 @@ fn Trace.compact(t: Trace) -> bool {
 fn Trace.contract_mode(t: Trace) fails { Problem } {
     if t.views { fail Problem { why: "immutable sequences require a structured specification" } }
     if t.result_signed || t.values.any(|v| v.signed) {
-        fail Problem { why: "nonnegative i64 verification requires a frozen specification" }
+        fail Problem { why: "nonnegative i64 verification needs a bounded @oath entry, a Blood reference or an Oath manifest" }
     }
     if t.scan is .Some && t.compact() { fail Problem { why: "compact arithmetic in scans is unsupported" } }
 }

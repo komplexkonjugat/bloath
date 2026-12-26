@@ -1,0 +1,159 @@
+import Checks.Loops
+import Checks.Counter
+import Oath.BIR.Validate
+
+/- Exercise actual compiler output, including a candidate with the same
+   module and entry name but different behavior. The standalone process
+   gets only graphs, BIR and the consumer's selection. -/
+namespace Checks.Direct
+open Oath Oath.BIR
+
+private def host := "x86_64-unknown-linux-gnu"
+private def pin := "59bb32e2fb6aa0a66638ca42ce5cbf89ab2c106a649ecd4e7b74bce170e08477"
+private def original := "oath_input:probe.original"
+private def copy := "oath_input:probe.copy"
+private def extent := "oath_input:probe.extent"
+private def octets (s : String) := s.toList.map Char.toNat
+
+private def bytes (r : Runner) (name : String) : IO (List Nat) := do
+  return (← Frame.readFile (r.dir / s!"{name}.bir") 65536).data.toList.map UInt8.toNat
+
+private def standalone (cmd : String) (args : Array String) (code : UInt32) : IO Unit := do
+  let out ← IO.Process.output {cmd,args,inheritEnv := false,env := #[("PATH",some "/nonexistent")]}
+  require s!"standalone {args}: {out.stdout} {out.stderr}" (out.exitCode == code &&
+    (if code == 0 then out.stdout.startsWith "CHECKED BIR" else out.stderr.startsWith "REJECTED (BIR)"))
+
+private def produce (cmd : String) (args : Array String) (code : UInt32 := 0) : IO String := do
+  let out ← IO.Process.output {cmd,args}
+  require s!"Blood {args}: {out.stdout} {out.stderr}" (out.exitCode == code)
+  return out.stdout.trimAscii.toString
+
+private def damage (r : Runner) (name : String) (g : Graph) : IO Graph := do
+  raw r name g true
+  let i := g.length-1
+  let bad := g.set i {g[i]! with proofs := [[.con .zero]]}
+  raw r s!"{name}: invalid final proof" bad false
+  return bad
+
+private def equality (r : Runner) (lean blood : String) : IO Unit := do
+  let file := "Checks/direct/original.blood"
+  let path := (r.dir / "copy").toString
+  let wrong := (r.dir / "wrong").toString
+  let hash ← produce blood #["pin",file,"--witness","6"]
+  require "reference pin" (hash == pin)
+  let args := #["--expect-oath",pin,"--witness","6","--budget","0","--emit-bir","--out"]
+  let _ ← produce blood (#["equiv",file,"probe.original","Checks/direct/copy.blood","probe.copy"] ++
+    args.push (path ++ ".ogp"))
+  let _ ← produce blood (#["prove","Checks/direct/off_by_one.blood","probe.copy","--reference",file,
+    "--proof","Checks/direct/copy.proof","--counterexample","9"] ++ args.push (wrong ++ ".ocv")) 1
+  let a ← bytes r "copy.ref"
+  let b ← bytes r "copy"
+  let u ← bytes r "wrong"
+  let g ← graph r.dir "copy"
+  let bad ← damage r "reference" g
+  let q : Reference.Request := ⟨octets original,octets copy,.i64,.i64,⟨0,1000⟩,6⟩
+  require "reference identity, application and admission" (Validate.referenceHash q a == pin &&
+    q.validate a b g && !q.validate b a g && !q.validate a u g && !q.validate a b g.dropLast &&
+    !(Validate.direct pin host original copy q.interval 6 bad a b none).isOk)
+  for req in [{q with interval := ⟨0,999⟩},{q with interval := ⟨1,1000⟩},{q with input := .u64},
+              {q with result := .u64},{q with witness := 1001},{q with reference := q.implementation},
+              {q with implementation := q.reference}] do
+    require "changed reference selection" (!req.validate a b g)
+  let args := #["--direct",path ++ ".ogs",path ++ ".ogp",path ++ ".ref.bir",path ++ ".bir",
+    "--expect-oath",pin,"--reference-entry",original,"--entry",copy,"--platform",host,
+    "--domain","0:1000","--witness","6"]
+  standalone lean args 0
+  for (i,s) in [(3,path ++ ".bir"),(4,wrong ++ ".bir"),(6,pin ++ "0"),(8,copy),(10,original),
+                (12,"wasm32-unknown-unknown"),(14,"0:999")] do
+    standalone lean (args.set! i s) 1
+  let recd ← Frame.readFile (wrong ++ ".ocv") Frame.maxGraphBytes
+  let mismatch := Failure.mismatch 9 10
+  let some proof := Counter.scalar recd pin 9 mismatch | throw (IO.userError "direct OCV2")
+  let _ ← damage r "reference self-equality for OCV2" proof
+  require "both observations, point, graph and reference" (a == (← bytes r "wrong.ref") &&
+    (Counter.scalar recd pin 8 mismatch).isNone && (Counter.scalar recd pin 9 (.mismatch 9 11)).isNone &&
+    q.validateCounter 9 9 mismatch a u proof 128 && !q.validateCounter 9 9 mismatch a u proof 0 &&
+    !q.validateCounter 8 9 mismatch a u proof 128 && !q.validateCounter 9 8 mismatch a u proof 128 &&
+    !q.validateCounter 9 9 mismatch a b proof 128 && !q.validateCounter 9 9 mismatch a u g 128 &&
+    !q.validateCounter 9 9 (.mismatch 9 11) a u proof 128)
+
+private def marked (r : Runner) (lean blood : String) : IO Unit := do
+  for name in ["extent","paint"] do
+    let path := (r.dir / name).toString
+    let file := s!"Checks/direct/{name}.blood"
+    let _ ← produce blood #["prove",file,s!"probe.{name}","--budget","0","--emit-bir","--out",path ++ ".ogp"]
+    let g ← graph r.dir name
+    let bad ← damage r name g
+    let a ← bytes r name
+    if name == "extent" then
+      let args := #["--total",path ++ ".ogs",path ++ ".ogp",path ++ ".bir","--entry",extent,"--platform",host]
+      standalone lean args 0
+      standalone lean (args.push "--leaf" |>.push copy) 1
+      let check := fun p n g => (Validate.total p n none g a none).isOk
+      require "bare slice, entry, platform and proof" (check host extent g &&
+        !check host copy g && !check "wasm32-unknown-unknown" extent g && !check host extent bad)
+    else
+      let hash ← produce blood #["pin",file]
+      let target := "oath_input:probe.paint"
+      let q : Reference.Request := ⟨octets target,octets target,.i64,.i64,⟨0,1⟩,0⟩
+      require "owned byte update and bitwise reads" (Validate.referenceHash q a == hash &&
+        (Validate.direct hash host target target q.interval 1 g a a none).isOk &&
+        !(Validate.direct hash host target target q.interval 1 bad a a none).isOk)
+
+-- No claim interpretation for either algorithm. The request names just
+-- the two entries, the ABI, the domain, and a concrete admission witness.
+private def primes (r : Runner) (dir : System.FilePath) : IO Unit := do
+  let hash := "8c27ec38068cbce37c96eea91a39b1b130e30d1c37027bbba1acf65e6beb084e"
+  let trial := "oath_input:direct.trial"
+  let packed := "oath_input:demo.packed"
+  let mask := "oath_input:demo.mask"
+  let q : Reference.Request := ⟨octets trial,octets packed,.i64,.i64,⟨0,10000000⟩,6⟩
+  let read := bytes {r with dir}
+  let a ← read "direct-trial"
+  let b ← read "direct-packed"
+  let u ← read "direct-mask"
+  let self ← graph dir "direct-trial"
+  let pair ← graph dir "direct-packed"
+  require "same reference and original implementation bytes"
+    (a == (← read "direct-trial.ref") && a == (← read "direct-packed.ref") &&
+     a == (← read "direct-mask.ref") && b == (← read "packed") && u == (← read "mask"))
+  require "direct prime reference, packed loop and entire interval"
+    (Validate.referenceHash q a == hash && q.baseline.validate a a self && q.validate a b pair &&
+     checkGraph Graph.maxFuel self && checkGraph Graph.maxFuel pair &&
+     !q.validate a b self && !q.baseline.validate a a pair &&
+     !({q with interval := ⟨0,1000000⟩} : Reference.Request).validate a b pair &&
+     !({q with witness := 10000001} : Reference.Request).validate a b pair)
+  let bad := {q with implementation := octets mask}
+  let ocv ← Frame.readFile (dir / "direct-mask.ocv") Frame.maxGraphBytes
+  let failure := Failure.mismatch 4 5
+  let some g := Counter.scalar ocv hash 9 failure | throw (IO.userError "direct prime OCV2")
+  require "direct prime OCV2 checks the reference theorem and re-evaluates both sides"
+    (encodeGraph g == encodeGraph self && checkGraph Graph.maxFuel g &&
+     !bad.validate a u pair && bad.validateCounter 9 4 failure a u g 512 &&
+     !q.validateCounter 9 4 failure a b g 512 && !bad.validateCounter 9 4 failure a u pair 512 &&
+     !bad.validateCounter 9 3 (.mismatch 3 5) a u g 512 &&
+     !bad.validateCounter 9 4 (.mismatch 4 6) a u g 512 && !bad.validateCounter 8 4 failure a u g 512 &&
+     (Counter.scalar ocv hash 9 (.mismatch 4 6)).isNone && (Counter.scalar ocv pin 9 failure).isNone)
+  let some (lean,_) := r.executables | return
+  for (name,target) in [("direct-trial",trial),("direct-packed",packed)] do
+    let path := (dir / name).toString
+    let args := #["--direct",path ++ ".ogs",path ++ ".ogp",path ++ ".ref.bir",path ++ ".bir",
+      "--expect-oath",hash,"--reference-entry",trial,"--entry",target,"--platform",host,
+      "--domain","0:10000000","--witness","6"]
+    standalone lean args 0
+    if target == packed then
+      for site in ["0.7.13","0.14.17"] do
+        let opt := args ++ #["--opt",site]
+        standalone lean opt 0
+        standalone lean (opt.push (path ++ ".bir")) 1
+    standalone lean ((args.set! 4 (dir / "direct-mask.bir").toString).set! 10 mask) 1
+  IO.println "Checked the direct trial and packed runs on 0..10000000 and the mask mismatch at 9"
+
+def tests (r : Runner) (dir : System.FilePath) : IO Unit := do
+  primes r dir
+  let some (lean,blood) := r.executables | return
+  equality r lean blood
+  marked r lean blood
+  IO.println "Checked Direct Blood-Reference Oaths, OCV2 disagreement, owned bytes and all-input slices"
+
+end Checks.Direct

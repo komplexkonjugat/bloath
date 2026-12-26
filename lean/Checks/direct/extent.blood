@@ -1,0 +1,4 @@
+namespace probe
+
+@oath
+pub fn extent(xs: [u32]) -> u64 { xs.len }

@@ -1,4 +1,4 @@
-import Checks.Claims
+import Checks.Oaths
 import Checks.Graph
 import Checks.Translator
 

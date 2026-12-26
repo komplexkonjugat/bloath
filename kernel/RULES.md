@@ -38,10 +38,10 @@ do neither. [Correct](../math/bridge.proof) also constrains the actual
 returned value on admitted inputs. A separate `Admitted` theorem and
 agreement with Blood's evaluator on that admission witness guard against vacuity.
 
-For a [scalar Oath](../docs/FROZEN.md), the consumer separately
+For a [scalar Oath](../docs/OATHS.md), the consumer separately
 approves the typed domain and result function. It rejects every opaque
 dependency of these definitions, including dependencies in their types.
-The [Oath entry](../oath/frozen.blood) quantifies over naturals with
+The [Oath entry](../oath/oath.blood) quantifies over naturals with
 input representation checks inside the run. `OnDomain(d,P,t)` requires
 normal return and `P(value(t))` wherever `d` holds. Here `P(r)` is
 `r == S(x)`. There is no obligation outside the domain. `Admitted` and
@@ -52,7 +52,7 @@ prefix by the digest of its complete OCS. It reconstructs the specification
 modules from consumer sources and requires the root to import the
 specification first. This fixes the global addresses used by the root
 statements. Private modules may follow the specification in the root's
-import order. [Linked replay](../oath/frozen_replay.blood) compares every
+import order. [Linked replay](../oath/oath_replay.blood) compares every
 prefix module's dependencies and declaration tables, plus the exact
 reconstructed root statements and labels. It checks all proofs, including
 those in the prefix and private modules, with `check_graph` from scratch.
@@ -99,7 +99,7 @@ and dependent pairs. The measure and decrease proof stay private.
 Contract replay pins 240 declarations. A recursive Oath root imports
 `spec`, `loops`, then the 21 additional declarations in `recursion`.
 
-An [equivalence graph](../docs/FROZEN.md#check-a-substitution) has an
+An [equivalence graph](../docs/OATHS.md#check-a-substitution) has an
 additional root. Linked replay reconstructs both pairs of `entry` and
 `live` declarations, the ordered imports and the equality statement
 before checking the graph. The equality quantifies over the approved
@@ -492,7 +492,7 @@ restricts conversion.** A theorem of type `Nat` can have witness `0` or
 `1`. A transparent function returning that theorem can reduce to the
 opaque slot; neither numeral is exposed. The graph digest identifies all
 the chosen syntax, including auxiliary declarations. The consumer uses
-a [separate Oath hash](../docs/FROZEN.md#what-identifies-the-result)
+a [separate Oath hash](../docs/OATHS.md#what-identifies-the-result)
 to authorize the domain and function independently of those auxiliaries.
 
 #### Graph limits

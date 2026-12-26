@@ -63,10 +63,17 @@ fn validate_library(w: compiler.BirWire, entry: blood.Hash, units: Vec<blood.lin
     if w.entry_abi != .Library || w.unchecked_bounds || w.arena_capacity_bytes != 0 ||
        plan.fns.len() != 0 || plan.prefix != "" || plan.handles.len() != 0 || plan.enums.len() != 0 ||
        m.uses_arena || m.uses_process || m.structs.len() != 0 || m.enums.len() != 0 || m.consts.len() != 0 ||
-       m.baked.len() != 0 || m.runtime.len() != 0 || m.services.len() != 0 || m.strings != [w.target.clone()] ||
+       m.baked.len() != 0 || m.runtime.len() != 0 || m.services.len() != 0 ||
        m.bytes.len() > 65536 || m.types.len() > 8 || n == 0 || n > 32 || n != units.len() ||
        m.refs.len() != n || m.names.len() != n || ids.len() != n || m.entry != 0 ||
        m.functions[0].def != m.entry || !ids[0].eq(entry) { fail bad }
+    let strings: Vec<str> = []
+    if m.functions[0].function.export_name is .Some(symbol) {
+        if !blood.export_name_ok(symbol) { fail bad }
+        if symbol != w.target { strings.push(symbol.clone()) }
+    }
+    strings.push(w.target.clone())
+    if m.strings != strings { fail bad }
     let frames = compiler.read_envelope_with_frames(m.bytes.view_of(),compiler.WIRE_VERSION) ?? fail bad
     if frames.frames.len() != n { fail bad }
     let seen = Set.new<compiler.BirRef>()

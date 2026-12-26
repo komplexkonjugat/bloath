@@ -1,0 +1,274 @@
+/// V1 has one optional transaction on the original entry. An inventory,
+/// a validated BIR edit and a published executable are distinct results.
+namespace oath
+
+struct OptOptions {
+    explain: bool = false
+    site: Option<OptSite> = .None
+    candidate: str = ""
+    output: str = ""
+    release: str = ""
+    platform: str = ""
+    symbol: str = ""
+}
+
+// Keep the checked inputs themselves until after stock verification.
+// Neither the JSON scope nor a cached verdict can authorize an export.
+enum ReleaseProof {
+    Absent
+    Views(Vec<oath.core.Segment>)
+    Direct { reference: Program, hash: str, witness: u64, graph: Vec<oath.core.Segment> }
+}
+
+fn OptOptions.option(mut o: OptOptions, flag: str, value: str) -> bool {
+    if flag == "--opt-site" && o.site is .None { o.site = .Some(opt_site(value) ?? return false) }
+    else if flag == "--candidate" && o.candidate == "" && value.ends_with(".bir") { o.candidate = value.clone() }
+    else if flag == "--opt-out" && o.output == "" { o.output = value.clone() }
+    else if flag == "--release" && o.release == "" { o.release = value.clone() }
+    else if flag == "--target" && o.platform == "" { o.platform = value.clone() }
+    else if flag == "--symbol" && o.symbol == "" { o.symbol = value.clone() }
+    else { return false }
+    true
+}
+
+fn OptOptions.valid(o: OptOptions) -> bool {
+    if o.site is .None && (o.output != "" || o.candidate != "") { return false }
+    o.output != "" || (o.release == "" && o.platform == "" && o.symbol == "")
+}
+
+// Resolve defaults only after selecting the actual linked definition.
+// A sibling's export or an FFI declaration cannot make this entry public.
+fn OptOptions.defaults(o: OptOptions, p: Program, path: str) -> OptOptions {
+    let result = o.clone()
+    if result.output == "" { return result }
+    let symbol = p.module.functions[0].function.export_name
+    if symbol is .None && result.release == "" { return result }
+    if result.release == "" { result.release = path.clone() }
+    if result.symbol == "" { result.symbol = symbol.clone() ?? "" }
+    if result.platform == "" { result.platform = p.platform.clone() }
+    result
+}
+
+@derive(std.Json)
+struct OptScope {
+    domain: str
+    result: str
+    coverage: str = "unrestricted-entry-uncovered"
+    spec_module: Option<u64> = .None
+}
+
+@derive(std.Json)
+struct OptCheck {
+    site: OptSite
+    at: Location
+    operation: OptOp
+    proposed: bool
+    selected: bool
+    retained: bool
+    reason: str
+    backend_check_survives: str = "unknown"
+    profile_count: Option<u64> = .None
+}
+
+@derive(std.Json)
+struct OptBinary {
+    file: str
+    bytes: u64
+    sha256: str
+    unit_sha256: str
+    shard_sha256: str
+    objects_sha256: str
+}
+
+@derive(std.Json)
+struct OptRelease {
+    target: str
+    symbol: str
+    abi: str = "Library"
+    optimization: str = "3"
+    stock_original: str = "unassessed"
+    stock_candidate: str = "unassessed"
+    original_sha256: str = ""
+    candidate_sha256: str = ""
+    edit: Option<OptEdit> = .None
+    correspondence: bool = false
+    rechecked: bool = false
+    scan_hits: u64 = 0
+    object_hits: u64 = 0
+    emitter_sha256: str = ""
+    plan_sha256: str = ""
+    sources_sha256: str = ""
+    manifest_sha256: str = ""
+    exported_shard_sha256: str = ""
+    replacement_shard_sha256: str = ""
+    cc: str = ""
+    flags: Vec<str> = []
+    baseline: Option<OptBinary> = .None
+    optimized: Option<OptBinary> = .None
+    binary_changed: Option<bool> = .None
+    size_delta_bytes: Option<i64> = .None
+    instruction_delta: Option<i64> = .None
+    runtime_delta_ns: Option<i64> = .None
+    backend_check_survives: str = "unknown"
+    binding: str = ""
+}
+
+@derive(std.Json)
+struct Optimization {
+    version: u64 = 1
+    original_verdict: str = "UNKNOWN"
+    entry: str = ""
+    profile: str = ""
+    original_sha256: str = ""
+    candidate_sha256: str = ""
+    scope: Option<OptScope> = .None
+    checks: Vec<OptCheck> = []
+    edit: Option<OptEdit> = .None
+    o1: str = "unassessed"
+    transaction: str = ""
+    stage: str = "proof"
+    reason: str = ""
+    release: Option<OptRelease> = .None
+    applied: bool = false
+    output: str = ""
+}
+
+fn Optimization.render(o: Optimization) -> str {
+    let status = if o.stage == "inventory" { "available checks (select one with --opt-site)" } else { o.o1.clone() }
+    let text = "  O1          $status\n"
+    if o.scope is .Some(s) {
+        text.push("  scope       ${s.domain}; ${s.result}\n")
+        if s.coverage == "matching entry requires" { text.push("  outside     same entry requires violation\n") }
+    }
+    let inferred = 0u64
+    for row in o.checks {
+        let op = row.operation
+        if row.reason == "already inferred" && !row.selected { inferred += 1; continue }
+        if row.proposed && !row.selected {
+            let expr = if row.at.expression == "" { "" } else { " (${row.at.expression})" }
+            text.push("  ${row.site.label()}  ${op.before} -> ${op.after}: ${op.obligation}$expr\n")
+            continue
+        }
+        let note = if row.reason != "" { row.reason.clone() } else { op.obligation.clone() }
+        let action = if row.retained { "retained" } else if o.applied && row.selected { "applied" } else { "skipped" }
+        text.push("  ${row.site.label()}  ${op.before} ($action): $note\n")
+    }
+    if inferred != 0 { text.push("  inferred    $inferred by Blood (see --json for all sites)\n") }
+    if o.release is .Some(r) {
+        let action = if o.applied { "emitted" } else if o.output != "" { "unchanged" } else { "refused" }
+        text.push("  O2          $action ${r.target} ${r.symbol}\n")
+    }
+    if o.reason != "" { text.push("  ${o.stage}  ${o.reason}\n") }
+    if o.output != "" { text.push("  output      ${o.output}\n") }
+    text
+}
+
+fn Optimization.inventory(mut o: Optimization, p: Program, selected: Option<OptSite>) {
+    o.original_sha256 = sha(p.module.bytes.view_of())
+    o.entry = p.module.names[0].name.clone()
+    o.profile = if p.views { "Library" } else { "Report" }
+    for i in 0..p.module.functions.len() {
+        let f = p.module.functions[i].function
+        for b in 0..f.blocks.len() {
+            for j in 0..f.blocks[b].insts.len() {
+                let inst = f.blocks[b].insts[j]
+                let op = opt_operation(inst,p.module.types,p.views) ?? continue
+                let site = OptSite { definition: f.def, frame: i, block: b, instruction: j }
+                let at = locate(p,Site { function: i.to_u32(), origin: op.origin })
+                let why = if op.reason != "" { op.reason.clone() }
+                    else if i != 0 { "callee edits disabled" }
+                    else if o.scope is .None { "no supported totality theorem" } else { "" }
+                let choose = selected == .Some(site)
+                let reason = if why != "" || choose { why.clone() } else { "requires a separate transaction" }
+                o.checks.push(OptCheck { site, at, proposed: why == "", selected: choose, reason,
+                                         retained: op.before.ends_with("Checked"), operation: move op })
+            }
+        }
+    }
+}
+
+struct Transaction { edit: OptEdit, candidate: Vec<u8> }
+
+fn opt_transaction(p: Program, opt: OptOptions, site: OptSite) -> Transaction needs { std.sys.Fs } fails { Problem } {
+    let src = p.module.bytes.view_of()
+    if blood.digest("oath.bir.v1",src) != p.bir { fail Problem { why: "original BIR identity changed" } }
+    let w = opt_wire(src,p.platform,p.views)?
+    let edit = w.edit(src,p.views,site)?
+    let candidate = if opt.candidate == "" { literal_edit(src,edit.spans)? }
+        else {
+            let file = std.sys.Fs.read_regular_bounded(opt.candidate,65536) ?? fail Problem { why: "cannot read candidate BIR" }
+            [byte for byte in file.view_of()]
+        }
+    validate_edit(src,candidate.view_of(),p.platform,p.views,false,edit)?
+    Transaction { edit, candidate }
+}
+
+// Publish only to a new directory. No existing source, evidence, output
+// or executable is a destination, including on an unsuccessful repeat.
+struct OptFile { name: str, bytes: Vec<u8> }
+
+fn publish_opt(output: str, files: Vec<OptFile>) needs { std.os.Libc, std.sys.Fs } fails { Problem } {
+    let dest = std.sys.Fs.resolve(output) ?? fail Problem { why: "invalid optimization output path" }
+    std.sys.Fs.create_dir_mode(dest,448) ?? fail Problem { why: "optimization output must be a new directory" }
+    errdefer { std.os.remove_all(dest) ?? () }
+    for f in files {
+        let path = "$dest/${f.name}"
+        let bad = Problem { why: "cannot publish ${f.name}" }
+        std.sys.Fs.write_atomic(path,f.bytes.view_of()) ?? fail bad
+        let b = std.sys.Fs.read_regular_bounded(path,f.bytes.len()) ?? fail bad
+        if !std.bytes.eq(b.view_of(),f.bytes.view_of()) { fail bad }
+    }
+}
+
+fn optimize(p: Program, opt: OptOptions, r: Report, all: ReleaseProof) -> Optimization
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process }
+{
+    let o = r.optimization.clone() ?? Optimization {}
+    o.original_verdict = r.verdict.clone()
+    if opt.release != "" { o.release = .Some(OptRelease { target: opt.platform.clone(), symbol: opt.symbol.clone() }) }
+    o.inventory(p,opt.site)
+    if r.proof is .None || r.graph is .None || o.scope is .None {
+        o.reason = "requires a checked graph proving normal termination on the selected domain"
+        return o
+    }
+    o.stage = "inventory"
+    let site = opt.site ?? return o
+    o.stage = "O1"
+    let t = try { opt_transaction(p,opt,site)? } catch {
+        Problem { why } => { o.o1 = "refused"; o.reason = why; return o }
+    }
+    o.edit = .Some(t.edit.clone())
+    o.candidate_sha256 = sha(t.candidate.view_of())
+    let proof = (r.subject.clone(),r.evidence_id.clone())
+    let digests = (o.original_sha256.clone(),o.candidate_sha256.clone())
+    let key = ("oath.optimization.v1",move proof,(t.edit.clone(),move digests))
+    o.transaction = sha(blood.codec.pack(key).view_of())
+    o.o1 = "validated"
+    if opt.output == "" { return o }
+    try {
+        let files: Vec<OptFile> = [OptFile { name: "original.bir", bytes: [b for b in p.module.bytes.view_of()] },
+                     OptFile { name: "candidate.bir", bytes: t.candidate.clone() }]
+        if o.release is .Some(release) {
+            let target = release.clone()
+            try {
+                optimize_release(p,opt,t,all,o.transaction,mut target,mut files,mut o.stage)?
+            } catch {
+                Problem { why } => { o.release = .Some(move target); o.reason = why; return o }
+            }
+            o.release = .Some(move target)
+        }
+        o.stage = "publish"
+        publish_opt(opt.output,files)?
+        o.output = opt.output.clone()
+        if o.release is .Some(release) {
+            if release.binary_changed == .Some(true) {
+                o.applied = true
+                for row in mut o.checks { if row.selected { row.retained = false } }
+            } else {
+                o.reason = "the two linked binaries are byte-identical; no executable change"
+            }
+        }
+        o.stage = "complete"
+    } catch { Problem { why } => o.reason = why }
+    o
+}

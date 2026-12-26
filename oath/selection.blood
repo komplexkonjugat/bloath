@@ -8,6 +8,7 @@ struct Capture {
     single_file: bool = false
     marked: Vec<Target> = []
     functions: Set<str> = Set.new()
+    sequences: Set<str> = Set.new()
     other: Set<str> = Set.new()
     refusal: str = ""
     held: Map<str, blood_core.ContentDigest> = Map.new()
@@ -28,11 +29,19 @@ fn Capture.include(mut capture: Capture, path: str, source: str, display: str = 
     }
     for item in tree.items {
         let name = blood.surface_binding(tree,item)
-        if !(item.kind is .Fn) {
+        let .Fn { params, .. } = item.kind else {
             let _ = capture.other.insert(name.clone())
             continue
         }
         let _ = capture.functions.insert(name.clone())
+        // Select a linker profile only. The consumer checks the actual
+        // parameter types, ownership and calling convention after linking.
+        for param in params {
+            let ty = tree.types[param.ty.index()].kind
+            if ty is .Slice || (ty is .Array { elem, .. } && tree.types[elem.index()].kind is .Path { name: "u32" }) {
+                let _ = capture.sequences.insert(name.clone())
+            }
+        }
         // A standalone @export needs the same symbol declaration as a
         // checked-in package. Never grant a wildcard or enable foreign calls.
         if capture.single_file {
@@ -56,6 +65,28 @@ fn Capture.include(mut capture: Capture, path: str, source: str, display: str = 
             capture.marked.push(Target { name, file })
         }
     }
+}
+
+// Prefer the qualified name where two namespaces share a directory,
+// then the short name, then the source stem. All paths refer to the
+// caller's checkout, never to a compiler scratch package.
+fn sibling(file: str, p: Program) -> Option<str> needs { std.sys.Fs } fails { Problem } {
+    let s = p.sources[0]
+    let path = if s.file == "" { file.clone() } else { "$file/${s.file}" }
+    let dir = std.path.parent_in(std.path.host_flavor(),path) ?? "."
+    let candidates: Vec<str> = []
+    let name = s.definition.label
+    for stem in [s.name.clone(),name.clone()] {
+        if stem.len <= 240 && stem.split(".").all(|part| oath.proof.binder_name(part)) {
+            candidates.push(if dir == "" { "$stem.proof" } else { "$dir/$stem.proof" })
+        }
+    }
+    if path.ends_with(".blood") { candidates.push("${path[0..path.len-6]}.proof") }
+    for candidate in candidates {
+        let exists = std.sys.Fs.exists(candidate) ?? fail Problem { why: "cannot inspect sibling $candidate" }
+        if exists { return .Some(candidate.clone()) }
+    }
+    .None
 }
 
 /// Do not select targets from one revision and prove another.

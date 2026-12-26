@@ -4,7 +4,7 @@ For Linux x86-64, verify the release archive against a checksum you trust
 before extracting it:
 
 ```sh
-archive=blood-oath-0.5.0-blood-0.0.23-x86_64-unknown-linux-gnu.tar.gz
+archive=blood-oath-0.6.0-blood-0.0.23-x86_64-unknown-linux-gnu.tar.gz
 sha256sum -c "$archive.sha256"
 tar -xzf "$archive"
 cd blood-oath
@@ -12,17 +12,19 @@ cd blood-oath
 
 Run the following checks from that directory. Keep the executable with
 `bin/std-store-oath` and unset `BLOOD_STD_STORE` so it uses the bundled
-library. No network access, separate Blood installation or Lean installation
-is required. `--version --json` should report Blood Oath `0.5.0`, Blood
+library. The archive contains everything needed for offline Check and
+Replay. `--version --json` should report Blood Oath `0.6.0`, Blood
 `0.0.23` (revision `f3fc22cb0beab5bef698feaf274a7d472deb61af`) and BIR
 version `31`. Regenerate linked certificates and caches when changing compiler images.
 
 Replay checks a certificate against the Blood source or reproduces a
 counterexample. Standalone Check (`proof replay` with a pair of binary
 files) checks the supplied mathematics. For programs with an external
-promise, the Oath, review the definition and Oath manifest first.
-Keep the approved Oath hash independently of the program and proof.
-The CLI spells these options `--frozen` and `--expect-claim`.
+promise, the Oath, review the Blood reference or the definitions and
+Oath manifest first. Keep the approved Oath hash independently of the
+program and proof. Supply it with `--expect-oath` on every Replay.
+Run the shell examples in order. The examples create files in the
+extracted directory and leave the bundled copies in `proofs/` intact.
 
 ```sh
 unset BLOOD_STD_STORE
@@ -35,20 +37,20 @@ bin/blood-oath replay examples/remaining.blood demo.remaining proofs/remaining.o
 bin/blood-oath replay examples/countdown.blood demo.countdown proofs/countdown.ocp --dump
 bin/blood-oath replay examples/recede.blood demo.recede proofs/recede.ocp --dump
 approved=ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3
-bin/blood-oath replay examples/frozen/double.blood demo.double proofs/double.ogp \
-  --frozen examples/frozen/double.oath --expect-claim "$approved" --dump
-bin/blood-oath replay examples/frozen/repeated.blood demo.repeated proofs/repeated.ogp \
-  --frozen examples/frozen/repeated.oath --expect-claim "$approved" --dump
-bin/blood-oath equiv examples/frozen/repeated.blood demo.repeated examples/frozen/double.blood demo.double \
-  --frozen examples/frozen/repeated.oath --right-frozen examples/frozen/double.oath \
-  --expect-claim "$approved" --replay proofs/equiv.ogp --dump
+bin/blood-oath replay examples/oaths/double.blood demo.double proofs/double.ogp \
+  --oath examples/oaths/double.oath --expect-oath "$approved" --dump
+bin/blood-oath replay examples/oaths/repeated.blood demo.repeated proofs/repeated.ogp \
+  --oath examples/oaths/repeated.oath --expect-oath "$approved" --dump
+bin/blood-oath equiv examples/oaths/repeated.blood demo.repeated examples/oaths/double.blood demo.double \
+  --oath examples/oaths/repeated.oath --right-oath examples/oaths/double.oath \
+  --expect-oath "$approved" --replay proofs/equiv.ogp --dump
 for name in bisect split; do
-  bin/blood-oath replay "examples/frozen/$name.blood" "demo.$name" "proofs/$name.ogp" \
-    --frozen "examples/frozen/$name.oath" --expect-claim "$approved" --dump
+  bin/blood-oath replay "examples/oaths/$name.blood" "demo.$name" "proofs/$name.ogp" \
+    --oath "examples/oaths/$name.oath" --expect-oath "$approved" --dump
 done
-bin/blood-oath equiv examples/frozen/bisect.blood demo.bisect examples/frozen/split.blood demo.split \
-  --frozen examples/frozen/bisect.oath --right-frozen examples/frozen/split.oath \
-  --expect-claim "$approved" --replay proofs/bisect-split.ogp --dump
+bin/blood-oath equiv examples/oaths/bisect.blood demo.bisect examples/oaths/split.blood demo.split \
+  --oath examples/oaths/bisect.oath --right-oath examples/oaths/split.oath \
+  --expect-oath "$approved" --replay proofs/bisect-split.ogp --dump
 bin/blood-oath proof check math/foundations.proof
 bin/blood-oath proof replay math/index.proof proofs/index.ocp
 bin/blood-oath proof replay proofs/index.ocs proofs/index.ocp --json
@@ -76,15 +78,107 @@ Use `--json` without `--dump` to reproduce the reports in `midpoint.json`,
 `recede.json`, `double.json`, `repeated.json`, `equiv.json`,
 `bisect.json`, `split.json` and `bisect-split.json`.
 
-The pinned Oath uses `examples/frozen/spec.proof`: for each natural
+The pinned Oath uses `examples/oaths/spec.proof`: for each natural
 `x ≤ 1000000`, `double`, `repeated`, `bisect` and `split` must return
 `2*x` normally using nonnegative `i64` values. Admission is checked
 at 3 for `repeated` and at 5 for the other three. Behavior outside
 the domain is unconstrained. `equiv --replay` relinks both functions,
 checks both admissions and checks the equality proof in a single graph.
 Only the combined pair is needed for this command.
-`bin/blood-oath claim examples/frozen/double.oath --json` computes a
+`bin/blood-oath oath examples/oaths/double.oath --json` computes a
 candidate Oath hash.
+
+## Use Blood as the reference
+
+Read `examples/primes/reference.blood`. Its `@oath` function tries
+divisors up to the square root, with `requires` limiting `n` to
+0..10,000,000. `pin` computes a candidate Oath hash and runs the
+admission witness. The first Replay establishes that trial division
+returns normally throughout that interval. The second proves the packed
+sieve returns the same answer on every input in it. The last reproduces
+`REFUTED` at 9: expected 4, observed 5. Its counterexample carries a
+proof that the reference works on the whole interval.
+
+```sh
+p=examples/primes
+trial=8c27ec38068cbce37c96eea91a39b1b130e30d1c37027bbba1acf65e6beb084e
+bin/blood-oath pin "$p/reference.blood" --witness 6
+bin/blood-oath equiv "$p/reference.blood" direct.trial "$p/reference.blood" direct.trial \
+  --expect-oath "$trial" --witness 6 --replay proofs/direct-trial.ogp
+bin/blood-oath equiv "$p/reference.blood" direct.trial "$p/packed.blood" demo.packed \
+  --expect-oath "$trial" --witness 6 --replay proofs/direct-packed.ogp
+bin/blood-oath equiv "$p/reference.blood" direct.trial "$p/mask.blood" demo.mask \
+  --expect-oath "$trial" --witness 6 --replay proofs/direct-mask.ocv && exit 1
+test "$?" -eq 1 || exit 1
+```
+
+For the same comparison with a named candidate, `--oath` selects the
+Blood source. The sibling `demo.packed.proof` supplies the proof.
+`--emit-bir` saves both linked programs in Blood's intermediate
+representation (BIR).
+
+```sh
+bin/blood-oath prove "$p/packed.blood" demo.packed --oath "$p/reference.blood" \
+  --expect-oath "$trial" --witness 6 --budget 0 --out direct-packed.ogp --emit-bir
+for f in direct-packed.ogs direct-packed.ogp direct-packed.bir direct-packed.ref.bir; do
+  cmp "$f" "proofs/$f" || exit 1
+done
+```
+
+## Inspect a proposed optimization
+
+The exported version uses `u32`. Review `release-examples/prime_count_reference.blood`
+and its `requires n <= 10_000_000` contract. Check the pin, then Replay
+the reference proof, the optimized algorithm's proof and the proof for
+binary search on every represented slice and key. `--opt-site` checks
+one proposed edit to the compiled program (O1). Each JSON report should
+match the bundled copy, with `optimization.o1` set to `validated` and
+`optimization.applied` set to `false`.
+
+```sh
+ref=release-examples/prime_count_reference.blood
+pin=b0b5db63e2bebbeeb3b480382934a978a3cc8b3446a3a56f02faf113b1ac1e36
+test "$(bin/blood-oath pin "$ref")" = "$pin" || exit 1
+bin/blood-oath replay "$ref" direct.prime_count_reference proofs/prime-reference.ogp \
+  --oath "$ref" --expect-oath "$pin" --opt-site 0.6.2 --json > prime-reference.check
+bin/blood-oath replay release-examples/prime example.prime_count_efficient proofs/prime-count.ogp \
+  --oath "$ref" --expect-oath "$pin" --opt-site 0.8.13 --json > prime-count.check
+bin/blood-oath replay release-examples/search example.binary_search proofs/export-search.ogp \
+  --opt-site 0.3.6 --json > export-search.check
+for name in prime-reference prime-count export-search; do cmp "$name.check" "$name.json" || exit 1; done
+```
+
+For `prime_count_efficient`, both functions return normally and agree on the
+permitted interval. On larger `u32` inputs, the original and edited
+exports take the same entry `requires` trap. To inspect the available
+sites directly from the source and its sibling proofs:
+
+```sh
+bin/blood-oath prove release-examples/prime --oath "$ref" --expect-oath "$pin" --explain-opt
+```
+
+To request an executable (O2), select one site and add `--opt-out NEW_DIR`.
+The selected `@export` supplies the symbol. This step requires Clang and
+LLD for Linux x86-64, plus `wasm-ld` for `--target wasm32-unknown-unknown`.
+The proof verdict controls the exit code. For a required build, also
+check `optimization.stage == "complete"`, `optimization.applied == true`
+and the expected target, symbol and output digest in `--json`.
+
+Additional bundled checks cover the search function in `examples` and
+two functions that return zero above 10,000,000 on a full `u32` domain:
+
+```sh
+guarded=3cb57ebec8b4a4d8f8f800ff2647ba52032eff3909030ef7aa6261356228a3c9
+bin/blood-oath replay examples example.binary_search proofs/total.ogp \
+  --opt-site 0.3.6 --json > total.check
+bin/blood-oath replay "$p/guarded.blood" direct.guarded proofs/guarded-trial.ogp \
+  --oath "$p/guarded.blood" --expect-oath "$guarded" --witness 9 \
+  --opt-site 0.9.2 --json > guarded-trial.check
+bin/blood-oath replay release-examples/guarded example.prime_count proofs/guarded-packed.ogp \
+  --oath "$p/guarded.blood" --expect-oath "$guarded" --witness 9 \
+  --opt-site 0.18.17 --json > guarded-packed.check
+for name in total guarded-trial guarded-packed; do cmp "$name.check" "$name.json" || exit 1; done
+```
 
 ## Count primes
 
@@ -100,19 +194,19 @@ p=examples/primes
 full=50f2ff71d46ba4babba4d3de760abe4215d2a88dea2b18613197bac6ebc23430
 million=78745bfe9442c28e1417a9d7f6e57cd5b08ee91e1b125de6bc498030ec08343b
 bin/blood-oath replay "$p/trial.blood" demo.trial proofs/trial.ogp \
-  --frozen "$p/trial.oath" --expect-claim "$full"
+  --oath "$p/trial.oath" --expect-oath "$full"
 bin/blood-oath replay "$p/packed.blood" demo.packed proofs/packed.ogp \
-  --frozen "$p/packed.oath" --expect-claim "$full"
+  --oath "$p/packed.oath" --expect-oath "$full"
 bin/blood-oath equiv "$p/trial.blood" demo.trial "$p/packed.blood" demo.packed \
-  --frozen "$p/trial.oath" --right-frozen "$p/packed.oath" \
-  --expect-claim "$full" --replay proofs/trial-packed.ogp
+  --oath "$p/trial.oath" --right-oath "$p/packed.oath" \
+  --expect-oath "$full" --replay proofs/trial-packed.ogp
 bin/blood-oath replay "$p/sieve.blood" demo.sieve proofs/sieve.ogp \
-  --frozen "$p/sieve.oath" --expect-claim "$million"
+  --oath "$p/sieve.oath" --expect-oath "$million"
 bin/blood-oath replay "$p/mask.blood" demo.mask proofs/mask.ocv \
-  --frozen "$p/mask.oath" --expect-claim "$full" && exit 1
+  --oath "$p/mask.oath" --expect-oath "$full" && exit 1
 test "$?" -eq 1 || exit 1
 bin/blood-oath replay "$p/stride.blood" demo.stride proofs/stride.ocv \
-  --frozen "$p/stride.oath" --expect-claim "$million" && exit 1
+  --oath "$p/stride.oath" --expect-oath "$million" && exit 1
 test "$?" -eq 1 || exit 1
 ```
 
@@ -125,8 +219,8 @@ and the expected answer; Blood's evaluator reproduces the wrong result.
 Rebuild the packed sieve certificate and compare it with the archived files:
 
 ```sh
-bin/blood-oath prove "$p/packed.blood" demo.packed --frozen "$p/packed.oath" \
-  --expect-claim "$full" --proof "$p/packed.proof" --budget 0 \
+bin/blood-oath prove "$p/packed.blood" demo.packed --oath "$p/packed.oath" \
+  --expect-oath "$full" --proof "$p/packed.proof" --budget 0 \
   --out packed.ogp --emit-bir
 for f in packed.ogs packed.ogp packed.bir; do cmp "$f" "proofs/$f" || exit 1; done
 ```
@@ -152,15 +246,15 @@ for side in lower upper; do
   for suffix in '' _alt; do
     name=$side$suffix
     bin/blood-oath replay examples "example.$target$suffix" "proofs/$name.ogp" \
-      --frozen "$s/$name.oath" --expect-claim "$pin" --json > "$name.check" || exit 1
+      --oath "$s/$name.oath" --expect-oath "$pin" --json > "$name.check" || exit 1
     cmp "$name.check" "$name.json" || exit 1
   done
   bin/blood-oath equiv examples "example.$target" examples "example.${target}_alt" \
-    --frozen "$s/$side.oath" --right-frozen "$s/${side}_alt.oath" \
-    --expect-claim "$pin" --replay "proofs/${side}_swap.ogp" || exit 1
+    --oath "$s/$side.oath" --right-oath "$s/${side}_alt.oath" \
+    --expect-oath "$pin" --replay "proofs/${side}_swap.ogp" || exit 1
 done
 bin/blood-oath replay examples example.first_diff proofs/first_diff.ogp \
-  --frozen "$s/first_diff.oath" --expect-claim "$diff"
+  --oath "$s/first_diff.oath" --expect-oath "$diff"
 ```
 
 `first_diff` returns the first unequal index, or the shorter length
@@ -170,7 +264,7 @@ The following four replays should each print `REFUTED` and exit **1**:
 ```sh
 refute() {
   bin/blood-oath replay examples "example.$1" "proofs/$2.ocv" \
-    --frozen "$s/$2.oath" --expect-claim "$3" && return 1
+    --oath "$s/$2.oath" --expect-oath "$3" && return 1
   test "$?" -eq 1
 }
 refute upper_bound tie "$lower" || exit 1
@@ -186,8 +280,8 @@ returns `2` on `[1,3]` and `[1,2]`, whose first difference is at `1`.
 To regenerate a search proof, supply the existing scalar certificate:
 
 ```sh
-bin/blood-oath prove examples example.binary_search --frozen "$s/lower.oath" \
-  --expect-claim "$lower" --proof "$s/lower.proof" --callee-proof proofs/midpoint_u32.ocp \
+bin/blood-oath prove examples example.binary_search --oath "$s/lower.oath" \
+  --expect-oath "$lower" --proof "$s/lower.proof" --callee-proof proofs/midpoint_u32.ocp \
   --budget 0 --out lower.ogp --emit-bir
 for f in lower.ogs lower.ogp lower.bir; do cmp "$f" "proofs/$f" || exit 1; done
 ```
@@ -203,8 +297,8 @@ It adds `costs.checking` and `costs.elaboration` to JSON reports.
 ```sh
 s=examples/slices
 diff=a5df3ecd1c829b67dc0471a4427461602297671c116db162a6e53caca0abc10a
-bin/blood-oath prove examples example.first_diff --frozen "$s/first_diff.oath" \
-  --expect-claim "$diff" --proof "$s/first_diff_short.proof" --budget 0 \
+bin/blood-oath prove examples example.first_diff --oath "$s/first_diff.oath" \
+  --expect-oath "$diff" --proof "$s/first_diff_short.proof" --budget 0 \
   --out first_diff.ogp --costs --json > first_diff.costs.json
 for f in first_diff.ogs first_diff.ogp; do cmp "$f" "proofs/$f" || exit 1; done
 ```
@@ -215,11 +309,11 @@ through length `2³²−1`. Generate its pair locally:
 
 ```sh
 count=cc04f940b0e87f9d2578962b0c13e5157ead280836235a5e8912e34d66d271d8
-bin/blood-oath prove "$s/count_lt.blood" audit.count_lt --frozen "$s/count_lt.oath" \
-  --expect-claim "$count" --proof "$s/count_lt_short.proof" --budget 0 \
+bin/blood-oath prove "$s/count_lt.blood" audit.count_lt --oath "$s/count_lt.oath" \
+  --expect-oath "$count" --proof "$s/count_lt_short.proof" --budget 0 \
   --out count_lt.ogp --costs --json > count_lt.costs.json
 bin/blood-oath replay "$s/count_lt.blood" audit.count_lt count_lt.ogp \
-  --frozen "$s/count_lt.oath" --expect-claim "$count"
+  --oath "$s/count_lt.oath" --expect-oath "$count"
 ```
 
 The `<=` variant returns 3 instead of 1. Its `attach domain` and
@@ -227,11 +321,13 @@ The `<=` variant returns 3 instead of 1. Its `attach domain` and
 below print `REFUTED` and exit 1.
 
 ```sh
-bin/blood-oath prove "$s/count_lt.blood" audit.count_lt_bug --frozen "$s/count_lt_bug.oath" \
-  --expect-claim "$count" --proof "$s/count_lt_bug.proof" --budget 0 \
-  --counterexample '[[2,1,2],2]:1' --out count_lt_bug.ocv
+bin/blood-oath prove "$s/count_lt.blood" audit.count_lt_bug --oath "$s/count_lt_bug.oath" \
+  --expect-oath "$count" --proof "$s/count_lt_bug.proof" --budget 0 \
+  --counterexample '[[2,1,2],2]:1' --out count_lt_bug.ocv && exit 1
+test "$?" -eq 1 || exit 1
 bin/blood-oath replay "$s/count_lt.blood" audit.count_lt_bug count_lt_bug.ocv \
-  --frozen "$s/count_lt_bug.oath" --expect-claim "$count"
+  --oath "$s/count_lt_bug.oath" --expect-oath "$count" && exit 1
+test "$?" -eq 1 || exit 1
 ```
 
 ## Regenerate the scalar examples
@@ -248,24 +344,24 @@ bin/blood-oath prove examples/countdown.blood demo.countdown \
 bin/blood-oath prove examples/recede.blood demo.recede \
   --proof examples/recede.proof --budget 0 --out recede.ocp --emit-bir
 approved=ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3
-bin/blood-oath prove examples/frozen/double.blood demo.double \
-  --frozen examples/frozen/double.oath --expect-claim "$approved" \
-  --proof examples/frozen/double.proof --budget 0 --out double.ogp --emit-bir
-bin/blood-oath prove examples/frozen/repeated.blood demo.repeated \
-  --frozen examples/frozen/repeated.oath --expect-claim "$approved" \
-  --proof examples/frozen/repeated.proof --budget 0 --out repeated.ogp --emit-bir
-bin/blood-oath equiv examples/frozen/repeated.blood demo.repeated examples/frozen/double.blood demo.double \
-  --frozen examples/frozen/repeated.oath --right-frozen examples/frozen/double.oath \
-  --expect-claim "$approved" --left-proof repeated.ogp --right-proof double.ogp \
+bin/blood-oath prove examples/oaths/double.blood demo.double \
+  --oath examples/oaths/double.oath --expect-oath "$approved" \
+  --proof examples/oaths/double.proof --budget 0 --out double.ogp --emit-bir
+bin/blood-oath prove examples/oaths/repeated.blood demo.repeated \
+  --oath examples/oaths/repeated.oath --expect-oath "$approved" \
+  --proof examples/oaths/repeated.proof --budget 0 --out repeated.ogp --emit-bir
+bin/blood-oath equiv examples/oaths/repeated.blood demo.repeated examples/oaths/double.blood demo.double \
+  --oath examples/oaths/repeated.oath --right-oath examples/oaths/double.oath \
+  --expect-oath "$approved" --left-proof repeated.ogp --right-proof double.ogp \
   --budget 0 --out equiv.ogp
 for name in bisect split; do
-  bin/blood-oath prove "examples/frozen/$name.blood" "demo.$name" \
-    --frozen "examples/frozen/$name.oath" --expect-claim "$approved" \
-    --proof "examples/frozen/$name.proof" --budget 0 --out "$name.ogp" --emit-bir
+  bin/blood-oath prove "examples/oaths/$name.blood" "demo.$name" \
+    --oath "examples/oaths/$name.oath" --expect-oath "$approved" \
+    --proof "examples/oaths/$name.proof" --budget 0 --out "$name.ogp" --emit-bir
 done
-bin/blood-oath equiv examples/frozen/bisect.blood demo.bisect examples/frozen/split.blood demo.split \
-  --frozen examples/frozen/bisect.oath --right-frozen examples/frozen/split.oath \
-  --expect-claim "$approved" --left-proof bisect.ogp --right-proof split.ogp \
+bin/blood-oath equiv examples/oaths/bisect.blood demo.bisect examples/oaths/split.blood demo.split \
+  --oath examples/oaths/bisect.oath --right-oath examples/oaths/split.oath \
+  --expect-oath "$approved" --left-proof bisect.ogp --right-proof split.ogp \
   --budget 0 --out bisect-split.ogp
 for f in midpoint_u32.ocs midpoint_u32.ocp midpoint_u32.bir \
          remaining.ocs remaining.ocp remaining.bir countdown.ocs countdown.ocp countdown.bir \
@@ -278,11 +374,12 @@ done
 
 ## Independent checks
 
-`--emit-bir` writes the exact linked v31 envelope hashed for the JSON
-`bir` field beside an `.ocp`, `.ogp` or pinned Oath's `.ocv`. Blood
-relinks the source on Replay. The separate Lean project checks the 22
+`--emit-bir` writes the exact linked v31 envelope beside an `.ocp`, `.ogp`
+or pinned Oath's `.ocv`. Direct comparisons also save `.ref.bir`. Blood
+relinks the source on Replay. The separate Lean project checks the 38
 exported BIR files against independently selected specifications, including
-five ordered comparisons, both prime errors and four slice refutations. Use the matching
+the ordered comparisons, both kinds of prime Oath, the all-input search
+and all seven counterexamples. Use the matching
 source checkout and its pinned Lean toolchain. From `lean/`:
 
 ```sh
@@ -325,7 +422,7 @@ certificate (`.ocp`) pairs, including the arithmetic and iteration libraries.
 The three `counter_*` modules prove that specific defective implementations
 fail their specifications. `math/rejected/append_length.proof` should
 fail checking with exit 1. `proofs/LINKED.sha256` covers six contract
-pairs, 17 linked graphs, six `.ocv` files and 22 `.bir` files. The linked certificates
+pairs, 25 linked graphs, seven `.ocv` files and 38 `.bir` files. The linked certificates
 bind this compiler image, store, sources and linked intermediate code.
 
 `proofs/GRAPHS.sha256` covers ten mathematical graph pairs (`.ogs`, `.ogp`):

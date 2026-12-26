@@ -26,7 +26,7 @@ fn word(name: str) -> Word fails { Problem } {
         "u16" => 16
         "u32" => 32
         "u64" | "i64" => 64
-        _ => fail Problem { why: "unsupported frozen word type `$name`" }
+        _ => fail Problem { why: "unsupported Oath word type `$name`" }
     }
     Word { width, signed: name == "i64" }
 }
@@ -34,20 +34,20 @@ fn word(name: str) -> Word fails { Problem } {
 fn Word.contains(w: Word, n: u64) -> bool { n <= maximum(if w.signed { 63u64 } else { w.width }) }
 
 fn Manifest.arguments(m: Manifest, xs: Vec<u64>) fails { Problem } {
-    if m.inputs.len() != xs.len() { fail Problem { why: "wrong frozen input arity" } }
+    if m.inputs.len() != xs.len() { fail Problem { why: "wrong number of Oath inputs" } }
     let bits = 0u64
     for i in 0..xs.len() {
         let w = word(m.inputs[i])?
         bits += w.width
-        if bits > 64 { fail Problem { why: "more than 64 frozen input bits" } }
+        if bits > 64 { fail Problem { why: "more than 64 Oath input bits" } }
         if !w.contains(xs[i]) { fail Problem { why: "input $i outside the represented ${m.inputs[i]} range" } }
     }
 }
 
 fn parse_manifest(text: str) -> Manifest fails { Problem } {
-    let m = std.json.decode<Manifest>(text) ?? fail Problem { why: "invalid or non-strict frozen JSON manifest" }
-    if m.version != 1 || m.mode != "frozen" || m.model != MODEL {
-        fail Problem { why: "expected a version 1 frozen manifest for $MODEL" }
+    let m = std.json.decode<Manifest>(text) ?? fail Problem { why: "invalid or non-strict Oath manifest JSON" }
+    if m.version != 1 || (m.mode != "oath" && m.mode != "frozen") || m.model != MODEL {
+        fail Problem { why: "expected a version 1 Oath manifest for $MODEL" }
     }
     if m.target == "" || m.inputs.len() == 0 || !oath.proof.binder_name(m.domain) ||
        !oath.proof.binder_name(m.function) || !m.spec.ends_with(".proof") ||
@@ -60,8 +60,8 @@ fn parse_manifest(text: str) -> Manifest fails { Problem } {
 }
 
 fn manifest(path: str) -> Manifest needs { std.sys.Fs } fails { Problem } {
-    let bytes = std.sys.Fs.read_regular_bounded(path,16384) ?? fail Problem { why: "cannot read frozen manifest at $path" }
-    let text = std.bytes.to_str(bytes.view_of()) ?? fail Problem { why: "expected UTF-8 manifest" }
+    let bytes = std.sys.Fs.read_regular_bounded(path,16384) ?? fail Problem { why: "cannot read Oath manifest at $path" }
+    let text = std.bytes.to_str(bytes.view_of()) ?? fail Problem { why: "expected UTF-8 Oath manifest" }
     parse_manifest(text)?
 }
 
@@ -206,6 +206,7 @@ priv struct ClaimReport {
     model: str = MODEL
     mode: str = "frozen"
     claim: str
+    oath_hash: str
     inputs: Vec<str>
     result: str
     domain: str
@@ -226,13 +227,13 @@ fn claim_text(digest: str, costs: Option<oath.proof.Costs>) -> str {
 }
 
 // This command computes a candidate digest. Only an independently supplied
-// --expect-claim can authorize a verification; there is no implicit trust
+// --expect-oath can authorize a verification; there is no implicit trust
 // file or approval field in the manifest.
 fn claim_command(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Fs, std.sys.Stdio } {
     let json = args.contains("--json")
     let costs = args.contains("--costs")
     if args.len() != 2+(if json { 1u64 } else { 0u64 })+(if costs { 1u64 } else { 0u64 }) || args[1].starts_with("--") {
-        std.sys.Stdio.write_err_bytes("usage: blood-oath claim FILE.oath [--costs] [--json]\n") ?? ()
+        std.sys.Stdio.write_err_bytes("usage: blood-oath oath FILE.oath [--costs] [--json]\n") ?? ()
         return 2
     }
     let text = try {
@@ -245,7 +246,7 @@ fn claim_command(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Fs, std.sys.
         }
         let a = meter.specification(args[1],machine_library(base)?)?
         let m = a.manifest
-        let report = ClaimReport { claim: a.claim.clone(), inputs: m.inputs.clone(), result: m.result.clone(),
+        let report = ClaimReport { claim: a.claim.clone(), oath_hash: a.claim.clone(), inputs: m.inputs.clone(), result: m.result.clone(),
                                    domain: m.domain.clone(), function: m.function.clone(), costs: cost_report(move meter) }
         if json { std.json.encode(report) } else { claim_text(a.claim,report.costs) }
     } catch {
@@ -253,7 +254,7 @@ fn claim_command(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Fs, std.sys.
             if json {
                 let error = ClaimFailure { reason: why, diagnostic }
                 std.sys.Stdio.write_out("${std.json.encode(error)}\n") ?? ()
-            } else { std.sys.Stdio.write_err_bytes("claim: $why\n") ?? () }
+            } else { std.sys.Stdio.write_err_bytes("oath: $why\n") ?? () }
             return 2
         }
     }

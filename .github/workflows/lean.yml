@@ -39,8 +39,11 @@ jobs:
       - name: Generate the release pairs with Blood 0.0.23
         env:
           BLOOD_NO_VERDICT_CACHE: "1"
-          OATH_ARCHIVE: blood-oath-0.5.0-blood-0.0.23-x86_64-unknown-linux-gnu.tar.gz
         run: |
+          VERSION=$(sed -nE 's/^pub const VERSION: str = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' oath/version.blood)
+          [[ $(grep -cE '^[[:space:]]*pub const VERSION' oath/version.blood) == 1 ]]
+          [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          OATH_ARCHIVE="blood-oath-$VERSION-blood-0.0.23-x86_64-unknown-linux-gnu.tar.gz"
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends clang-21 lld-21 libclang-rt-21-dev
           curl --proto '=https' -fsSL --retry 3 --max-time 600 -o "$RUNNER_TEMP/blood.tar.gz" \
@@ -69,3 +72,27 @@ jobs:
             options+=(--full-artifacts)
           fi
           lean --run Verify.lean --external "${options[@]}" ../build/blood-oath/proofs ../build/bin/blood-oath
+      - name: Check the tile border against a definition and a Blood reference
+        run: |
+          src=release-examples/border
+          app=build/bin/blood-oath
+          entry=oath_input:tiles.frame
+          platform=x86_64-unknown-linux-gnu
+          math=fa6050a48aa86791354f0aede82d360c835f16c840887bfa0ad8eb3406968c61
+          ref=bbfef583a7c369fb1bee10293eff218d1c54a84520d088ee3b7eaea3d3ec9236
+          "$app" prove "$src/edges.blood" --budget 0
+          "$app" prove "$src/frame.blood" tiles.frame --oath "$src/frame.oath" --expect-oath "$math" \
+            --proof "$src/frame.proof" --budget 0 --out build/frame.ogp --emit-bir \
+            --explain-opt --opt-site 0.0.10 --opt-out build/edit
+          "$app" prove "$src/frame.blood" tiles.frame --reference "$src/edges.blood" --expect-oath "$ref" \
+            --witness 5 --budget 0 --out build/border.ogp --emit-bir \
+            --explain-opt --opt-site 0.0.10 --opt-out build/direct-edit
+          cmp build/edit/candidate.bir build/direct-edit/candidate.bir
+          env -i PATH=/nonexistent lean/.lake/build/bin/oath-replay \
+            --bir build/frame.ogs build/frame.ogp build/frame.bir "$src/frame.oath" \
+            --expect-oath "$math" --entry "$entry" --platform "$platform" --spec-module 1 \
+            --opt 0.0.10 build/edit/candidate.bir
+          env -i PATH=/nonexistent lean/.lake/build/bin/oath-replay \
+            --direct build/border.ogs build/border.ogp build/border.ref.bir build/border.bir \
+            --expect-oath "$ref" --reference-entry oath_input:tiles.edges --entry "$entry" \
+            --platform "$platform" --domain 0:1000000 --witness 5 --opt 0.0.10 build/direct-edit/candidate.bir

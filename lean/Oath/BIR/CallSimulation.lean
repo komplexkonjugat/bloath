@@ -48,11 +48,11 @@ private theorem map_write (g : α → β) (f : Frame α) (d : Loc) (v : α) (kil
   funext i
   split <;> first | rfl | (split <;> rfl)
 
-private theorem write (s : Stack Atom) (d : Loc) (v : Atom) (kill : Option Loc) :
+theorem write (s : Stack Atom) (d : Loc) (v : Atom) (kill : Option Loc) :
     realize x tail (s.write d v kill) = (realize x tail s).write d (eval x v) kill := by
   simp only [realize,Stack.write,map_write]
 
-private theorem enter (s : Stack Atom) (d j : Nat) (v : Atom) :
+theorem enter (s : Stack Atom) (d j : Nat) (v : Atom) :
     realize x tail (s.enter d j v) = (realize x tail s).enter d j (eval x v) := by
   have eq : mapFrame (eval x) (argument v) = argument (eval x v) := by
     simp only [mapFrame,argument]
@@ -63,7 +63,7 @@ private theorem enter (s : Stack Atom) (d j : Nat) (v : Atom) :
     | slot i => cases i <;> rfl
   simp only [realize,Stack.enter,List.map_cons,List.cons_append,mapSaved,eq]
 
-private theorem resume (f : Saved Atom) (rest : List (Saved Atom)) (v : Atom) :
+theorem resume (f : Saved Atom) (rest : List (Saved Atom)) (v : Atom) :
     realize x tail (f.resume rest v) =
       (mapSaved (eval x) f).resume (rest.map (mapSaved (eval x)) ++ tail) (eval x v) := by
   simp only [realize,Saved.resume,mapSaved,map_write]
@@ -74,7 +74,7 @@ private theorem bind (s : Stack Atom) (d : Nat) (pair : Bool) (a b : Nat) :
   rw [bindResult,write,lift_stack]
   cases pair <;> rfl
 
-private theorem read (h : s.get i = some v) :
+theorem read (h : s.get i = some v) :
     (mapFrame (eval x) s).get i = some (eval x v) := by simp only [mapFrame,h,Option.map_some]
 
 -- A fault (including recursion exhaustion) has no successful
@@ -259,7 +259,7 @@ theorem walk_sound (h : walk p mode r fuel leaves s = some path)
         refine .more ?_ (ih h exit)
         simp only [step,pc,get e,eval,enter]
 
-private theorem initial_eq (p : Program) (x : Nat → Nat) :
+theorem initial_eq (p : Program) (x : Nat → Nat) :
     realize x [] (.top (initial p fun i => .num (.input i))) = start p x := by
   simp only [realize,Stack.top,start,mapFrame,initial,List.map_nil,List.nil_append]
   congr 2

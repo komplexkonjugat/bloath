@@ -6,7 +6,7 @@ Checking only that weaker promise would miss the bug. Blood Oath
 checks the actual contract branches **and** an independent specification
 of the returned value and input domain for each published midpoint.
 For other scalar functions, the consumer can also choose an external
-[Oath that pins the domain and result function](FROZEN.md). Both modes reconstruct
+[Oath that pins the domain and result function](OATHS.md). Both modes reconstruct
 the same linked instructions and arithmetic guards. For [read-only
 slices](SLICES.md), the caller must justify the precondition of that
 same midpoint at every visit, including the last one before the loop exits.
@@ -15,7 +15,7 @@ See the complete checked goals for [u8](goals/midpoint.txt),
 [u32](goals/midpoint_u32.txt), [adjacent inputs](goals/singleton.txt)
 and the [first-true scan](goals/first.txt).
 To print the goals for your own build, run from the repository root after
-`blood run integration/build.blood -- --dist` or [full verification](../README.md#reproduce-full-verification):
+`blood run integration/build.blood -- --dist` or [full verification](PROGRESS.md#reproduction):
 
 ```sh
 build/bin/blood-oath replay examples example.midpoint build/bin/proofs/midpoint.ocp --dump
@@ -58,7 +58,7 @@ with the published dumps for both midpoints and `first`. The
    empty axiom list, selected target, linked definition identities and text,
    and digest of the linked envelope. The goal includes the instructions'
    actual operands, branch conditions, failure edges and returned value.
-   For an Oath, [bind the approved Oath hash to the implementation](FROZEN.md#what-identifies-the-result).
+   For an Oath, [bind the approved Oath hash to the implementation](OATHS.md#what-identifies-the-result).
 3. **Compare and check.** For a contract, recover the required number of declarations
    from the supplied OCS, re-encode that prefix and [verify its pin](../oath/evidence.blood).
    Append only the reconstructed suffix. [Compare the entire OCS](../oath/replay.blood#L126-L154)
@@ -66,10 +66,10 @@ with the published dumps for both midpoints and `first`. The
    [`check_module`](../kernel/core/module.blood) with empty globals. It
    checks all types, transparent definitions and opaque theorem proofs
    in order. Even a further *true* declaration changes the expected OCS.
-   For an Oath, [check the graph](../oath/frozen_replay.blood)
+   For an Oath, [check the graph](../oath/oath_replay.blood)
    with the pinned machine prefix, consumer-selected specification and
    reconstructed root. Private proof modules may appear between the
-   specification and the root. For [substitution](FROZEN.md#check-a-substitution)
+   specification and the root. For [substitution](OATHS.md#check-a-substitution)
    also reconstruct the second root and the ordered equality theorem.
    Every module passes `check_graph` together.
 4. **Check a concrete return.** Replay the exact admission witness in
@@ -110,7 +110,7 @@ division lemmas, polynomial identities and correctness on a pinned domain. The
 [prefix selection](../oath/evidence.blood) uses it for Oath graphs and
 for unsigned scalar contracts that need multiplication, left shift or compact numerals,
 including an admission witness just above 64. A scalar loop contract uses
-the entire `loops` prefix. A loop under an Oath or [substitution](FROZEN.md#check-a-substitution)
+the entire `loops` prefix. A loop under an Oath or [substitution](OATHS.md#check-a-substitution)
 shares `machine` and imports the 17 additional declarations as a separate
 module. A recursive contract uses the full `recursion` prefix. Recursive
 Oath graphs add the last 21 declarations as a module importing
@@ -130,7 +130,7 @@ checker](../lean/README.md) check the certificate against the chosen
 statement file without access to the source. Use `replay PATH FUNCTION
 CERT.ocp` to establish the source binding as well.
 The same distinction holds between `proof replay ... --dag` and
-[`replay ... --frozen ... --expect-claim ...`](FROZEN.md#prove-and-replay).
+[`replay ... --oath ... --expect-oath ...`](OATHS.md#prove-and-replay).
 
 ## Independent scalar validation
 
@@ -145,7 +145,7 @@ The [CLI](../oath/main.blood) writes `build/midpoint_u32.bir` beside the
 statement and certificate. The bytes are the complete envelope retained by
 the [linker](../oath/link.blood). The CLI checks their `oath.bir.v1` digest
 against the report's `bir` field before writing. This also works for
-[Oath proofs](FROZEN.md#prove-and-replay) with `--out NAME.ogp` and for
+[Oath proofs](OATHS.md#prove-and-replay) with `--out NAME.ogp` and for
 proved cache hits. For [scalar](PRIMES.md#the-wrong-mask) and
 [slice](SLICES.md#refute-a-slice-implementation) counterexamples, use
 `--counterexample` with `--out NAME.ocv --emit-bir` to export the failing
@@ -153,11 +153,15 @@ program too. Contract refutations and refusals write no new envelope. Use
 fresh paths: an earlier file can still exist after an unsuccessful command.
 Source Replay always reconstructs the program itself.
 
-The distribution includes thirteen scalar `Report` envelopes and nine
+The distribution includes 27 scalar `Report` envelopes and eleven
 [immutable `Library` envelopes](#immutable-library-entries) in `proofs/LINKED.sha256`.
+Each of the seven [Blood reference reports](OFFLINE.md#use-blood-as-the-reference)
+has a `.ref.bir` and a `.bir`, even when the bytes coincide. The all-input
+search and the insertion-position proof also use identical BIR under
+different obligations. The 38 files contain 27 distinct envelopes.
 The [Lean verification run](../lean/README.md#reproduce-the-full-comparison)
 checks each against its packaged proof and separately selected
-[contract or Oath](../lean/Checks/Claims.lean):
+[contract or Oath](../lean/Checks/Oaths.lean):
 
 | Envelope | Blocks | Result in the Lean machine | Admission witness or counterexample |
 |---|---:|---|---|
@@ -200,12 +204,42 @@ compiled Lean execution. `--full-artifacts` additionally discharges them
 by kernel reduction for the first eight scalar programs and two scalar comparisons.
 See [what the independent checks cover](../lean/README.md#what-the-independent-checks-cover).
 
+### Reference intervals and substitutions
+
+The [reference reader](../oath/reference_domain.blood) requires the
+written `requires` bounds to match entry comparisons and their denial
+branches. A single decimal bound or a lower and upper bound in order
+determine an inclusive interval. In the independent
+[Lean model](../lean/Oath/BIR/ReferenceDomain.lean), excluded
+arguments reach the reference's precondition failure. For arguments
+inside the interval, the [comparison](../lean/Oath/BIR/Reference.lean)
+requires normal execution on **both** sides. In particular a candidate
+cannot use a stronger precondition to skip a hard input.
+
+The consumer checks one `EqualRuns` obligation for the entire interval.
+The proof supplies a finite execution for each side, with a common return
+value. For a counterexample the checker instead requires the reference to
+agree with itself, then uses that reference at the proposed input.
+An expected value asserted by the candidate cannot replace this proof.
+The [direct tests](../lean/Checks/Direct.lean) change both program
+bindings, the interval, the witness, and the recorded observations.
+
+For [proof-directed optimization](OPTIMIZATION.md), the consumer first
+checks the original program. It separately reconstructs a one-instruction
+edit, including its exact bytes. An export must cover every represented
+argument. For an unsigned scalar entry the proof can cover the full word
+range, or the candidate can enforce the reference interval at entry.
+In the latter case the [entry proof](../lean/Oath/BIR/ReferenceEntry.lean)
+follows each excluded input to the same `RequiresViolation` origin before
+either version can reach the edited instruction. Inside the interval,
+normal termination rules out failure at **every** visit to that instruction.
+
 ### Translator faults
 
 The [scalar](../oath/translation_tests.blood), [owned](../oath/owned_fault_tests.blood),
 [word](../oath/word_fault_tests.blood) and [immutable](../oath/view_fault_tests.blood)
 controls deliberately change the translation and regenerate certificates.
-Each control has to pass four tests: both standalone checkers accept the
+Each of these 22 controls has to pass four tests: both standalone checkers accept the
 mathematics, the statements match the intended *faulty* computation,
 independent validation against the actual BIR fails, and a concrete
 execution disagrees with the faulty prediction. Source Replay refuses
@@ -283,6 +317,14 @@ specified program. Compiled Lean compares literal bytes on every run;
 [WordReplay](../lean/WordReplay.lean) also proves those decoder equations
 by kernel reduction with `--full-artifacts`.
 
+Five more [refusal theorems](../lean/Refusal.lean) cover reference
+comparisons and all-input proofs. At 3, doubling and squaring disagree.
+At `2^32`, the square overflows. A jump to itself never returns.
+An altered entry test or denial branch fails the interval check.
+An unconditional read on an empty slice rules out a proof of normal
+termination on every represented input. The [optimization controls](../lean/README.md#fault-controls)
+also exercise changes that introduce a proof gap only on a later visit.
+
 ## Immutable Library entries
 
 The [slice Oath manifest](SLICES.md#separate-safety-from-sortedness) selects
@@ -359,9 +401,10 @@ open on unsorted inputs.
 
 The [worked examples](SLICES.md) cover four search implementations, two
 comparisons, `first_diff` and four refutations. Compiled Lean independently
-[decodes and validates](../lean/README.md#immutable-views-and-calls) all
-nine envelopes and checks both comparisons using the two corresponding
-envelopes in order.
+[decodes and validates](../lean/README.md#immutable-views-and-calls) those
+nine files and checks both comparisons using the two corresponding
+envelopes in order. `total.bir` and `export-search.bir` add proofs of
+normal termination for [every represented slice and key](SLICES.md#prove-safety-for-every-represented-length).
 
 ## Control flow and arithmetic
 
@@ -464,7 +507,7 @@ The [proof library](../math/words.proof) gives names to these definitions.
 on the integer quotients by two with one fewer bit left. The verifier
 builds the same expressions directly from the existing arithmetic prefix.
 A proof author cannot change a bit operation by redefining a library name.
-See [how to prove a bit test](FROZEN.md#prove-a-bit-test) for a worked
+See [how to prove a bit test](OATHS.md#prove-a-bit-test) for a worked
 example using `band_fold` and `bor_fold`.
 [Lean](../lean/Oath/BIR/Words.lean) relates these expressions to the
 machine's unsigned operations and proves that a single-bit update leaves
@@ -491,7 +534,7 @@ Admitted(d,t)   = (d = True) ∧ (normal(t) = True)
 `Admitted` theorem on a specific assignment prevents an empty domain.
 For runs without a visit parameter, ordinary contract verification
 requires `Correct`. The
-[Oath entry](../oath/frozen.blood) requires `OnDomain` for **all**
+[Oath entry](../oath/oath.blood) requires `OnDomain` for **all**
 natural arguments, with `P(r)` the equality `r == S(x)`. Its run starts
 by guarding the representability of every input and includes all linked
 contract checks. If `D(x)` holds, even entry exclusion violates this
@@ -621,7 +664,7 @@ emits decimal strings so even the full `u32 × u32` count is lossless.
 ## Scalar loops
 
 The [countdown](../examples/countdown.blood) subtracts one until a byte
-reaches zero. The [repeated addition](../examples/frozen/repeated.blood)
+reaches zero. The [repeated addition](../examples/oaths/repeated.blood)
 example increments one `i64` and adds two to another. The verifier derives
 both loops from the actual control flow. A proof author supplies neither
 slot names nor a bound for unrolling the machine.
@@ -694,7 +737,7 @@ of all inner iterations. The translator shares a step for entries with
 the same header and chain of enclosing continuations, with a limit of
 128 such steps. The [prime proofs](PRIMES.md) use `k = n+2`.
 
-The [private induction proof](../examples/frozen/induction.proof) uses
+The [private induction proof](../examples/oaths/induction.proof) uses
 `i ≤ x ∧ total = i+i` and measure `x−i`. `loop_total` packages one plus
 the initial measure as a visit bound. Its `Progress` premise lets the proof
 resume only after establishing the invariant and strict decrease; every
@@ -760,7 +803,7 @@ or a mixture with a loop is refused.
 
 The consumer walks the entry and the recursive body separately. Each
 call to the recursive function binds its result for the rest of that
-path. For example, in [bisect](../examples/frozen/bisect.blood) both
+path. For example, in [bisect](../examples/oaths/bisect.blood) both
 `count(n/2)` and `count(n-n/2)` must succeed before the addition. The
 second continuation still sees the first result. The
 [quoted body](../oath/recursion_terms.blood) takes the formal argument
@@ -850,7 +893,7 @@ steps. A failed callee precondition records caller blame and the failed
 clause separately. A gap, budget refusal, unsupported input or rejected
 proof alone gives `UNKNOWN`.
 
-For a [refutation under an Oath](FROZEN.md#refute-a-wrong-result), `OCV2`
+For a [refutation under an Oath](OATHS.md#refute-a-wrong-result), `OCV2`
 adds a checked proof that the point is in the domain. A disagreement
 also requires a proof of the expected result and a distinct, evaluator-
 confirmed normal return. A trap must agree in kind, function and origin,

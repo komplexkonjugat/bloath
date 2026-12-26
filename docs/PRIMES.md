@@ -6,6 +6,59 @@ on all **10,000,001 inputs**. A [one-line change](../examples/primes/mask.blood)
 keeps every access in bounds but counts 9 as a prime. Here is how to
 check the substitution and reproduce the mistake.
 
+For an exported `u32` function, start with the [step-by-step optimization
+walkthrough](OPTIMIZATION.md). It pins [`prime_count_reference`](../release-examples/prime_count_reference.blood),
+proves [`prime_count_efficient`](../release-examples/prime/prime_count_efficient.blood)
+agrees throughout the `requires` interval and removes a bounds check
+from the outer loop. This page explains the shared counting and bit
+proofs using the `i64` examples in [`examples/primes`](../examples/primes/).
+
+## Pin trial division
+
+Start with [the annotated Blood reference](../examples/primes/reference.blood).
+It counts `t` when no `d` from 2 through `√t` divides `t`. Its
+`requires` clause fixes the interval. Use this route when the question
+is whether an implementation preserves that function. The next section
+starts instead from the mathematical definition of a prime.
+
+Run from the [source build](../README.md#get-started) with `build/bin`
+on `PATH`. Review the reference and the hash printed by `pin`. Keep
+the approved value separate from the implementation under review.
+
+```sh
+p=examples/primes
+blood-oath pin "$p/reference.blood" --witness 6 --json
+trial=8c27ec38068cbce37c96eea91a39b1b130e30d1c37027bbba1acf65e6beb084e
+blood-oath prove "$p/reference.blood" --budget 0
+blood-oath equiv "$p/reference.blood" direct.trial "$p/packed.blood" demo.packed \
+  --expect-oath "$trial" --witness 6 --budget 0 --out build/direct-packed.ogp --emit-bir
+blood-oath replay "$p/packed.blood" demo.packed build/direct-packed.ogp \
+  --oath "$p/reference.blood" --expect-oath "$trial" --witness 6
+```
+
+`pin` checks the admission witness, `6 → 3`. The marked proof checks
+[normal termination](../examples/primes/direct.trial.proof) throughout
+the domain. `equiv` and Replay give `PROVED` for **both** normal returns
+and their equality on every input. The [packed attachment](../examples/primes/demo.packed.proof)
+imports a [proof of agreement](../examples/primes/agreement.proof).
+The trial program itself supplies the answer for this
+[Direct Blood-Reference Oath](OATHS.md#direct-blood-reference-oaths).
+
+Try a concrete input against the wrong mask. Both commands give
+`REFUTED` (exit 1): **n = 9: expected 4, observed 5**.
+
+```sh
+blood-oath equiv "$p/reference.blood" direct.trial "$p/mask.blood" demo.mask \
+  --expect-oath "$trial" --witness 6 --counterexample 9 --out build/direct-mask.ocv
+blood-oath replay "$p/mask.blood" demo.mask build/direct-mask.ocv \
+  --oath "$p/reference.blood" --expect-oath "$trial" --witness 6
+```
+
+Blood derives the expected value from the reference. The `.ocv` includes
+the reference proof so Replay can check the whole domain before running
+both functions at 9. See [the same mistake in the exported sieve](OPTIMIZATION.md#faulty-bitmask)
+for the changed line and the diagnostic.
+
 ## What counts as prime?
 
 For each `t`, try every ordered pair of factors from 2 through `t`,
@@ -48,32 +101,32 @@ Run these commands from the [source build](../README.md#get-started)
 with `build/bin` on `PATH`. First review the definitions and the
 [trial](../examples/primes/trial.oath), [packed](../examples/primes/packed.oath),
 [mask](../examples/primes/mask.oath), [sieve](../examples/primes/sieve.oath)
-and [stride](../examples/primes/stride.oath) Oath manifests. `claim` prints
-a candidate Oath hash. In use, [pin the reviewed value](FROZEN.md#review-the-oath)
+and [stride](../examples/primes/stride.oath) Oath manifests. `oath` prints
+a candidate Oath hash. In use, [pin the reviewed value](OATHS.md#review-the-oath)
 independently of the submission.
 
 ```sh
 p=examples/primes
 full=50f2ff71d46ba4babba4d3de760abe4215d2a88dea2b18613197bac6ebc23430
 million=78745bfe9442c28e1417a9d7f6e57cd5b08ee91e1b125de6bc498030ec08343b
-blood-oath claim "$p/trial.oath" --json
-blood-oath claim "$p/packed.oath" --json
-blood-oath claim "$p/sieve.oath" --json
-blood-oath prove "$p/trial.blood" demo.trial --frozen "$p/trial.oath" \
-  --expect-claim "$full" --proof "$p/trial.proof" --budget 0 \
+blood-oath oath "$p/trial.oath" --json
+blood-oath oath "$p/packed.oath" --json
+blood-oath oath "$p/sieve.oath" --json
+blood-oath prove "$p/trial.blood" demo.trial --oath "$p/trial.oath" \
+  --expect-oath "$full" --proof "$p/trial.proof" --budget 0 \
   --out build/trial.ogp --emit-bir
-blood-oath prove "$p/packed.blood" demo.packed --frozen "$p/packed.oath" \
-  --expect-claim "$full" --proof "$p/packed.proof" --budget 0 \
+blood-oath prove "$p/packed.blood" demo.packed --oath "$p/packed.oath" \
+  --expect-oath "$full" --proof "$p/packed.proof" --budget 0 \
   --out build/packed.ogp --emit-bir
-blood-oath prove "$p/sieve.blood" demo.sieve --frozen "$p/sieve.oath" \
-  --expect-claim "$million" --proof "$p/sieve.proof" --budget 0 \
+blood-oath prove "$p/sieve.blood" demo.sieve --oath "$p/sieve.oath" \
+  --expect-oath "$million" --proof "$p/sieve.proof" --budget 0 \
   --out build/sieve.ogp --emit-bir
 blood-oath replay "$p/trial.blood" demo.trial build/trial.ogp \
-  --frozen "$p/trial.oath" --expect-claim "$full"
+  --oath "$p/trial.oath" --expect-oath "$full"
 blood-oath replay "$p/packed.blood" demo.packed build/packed.ogp \
-  --frozen "$p/packed.oath" --expect-claim "$full"
+  --oath "$p/packed.oath" --expect-oath "$full"
 blood-oath replay "$p/sieve.blood" demo.sieve build/sieve.ogp \
-  --frozen "$p/sieve.oath" --expect-claim "$million"
+  --oath "$p/sieve.oath" --expect-oath "$million"
 ```
 
 Each positive proof has an `entry` for the whole domain and a `live`
@@ -86,8 +139,8 @@ The verifier derives the guarded loops from the linked program. To see
 the obligations before writing a proof:
 
 ```sh
-blood-oath prove "$p/sieve.blood" demo.sieve --frozen "$p/sieve.oath" \
-  --expect-claim "$million" --dump-obligations
+blood-oath prove "$p/sieve.blood" demo.sieve --oath "$p/sieve.oath" \
+  --expect-oath "$million" --dump-obligations
 ```
 
 The [attachment](../examples/primes/sieve.proof) imports `spec`, `loops`
@@ -108,11 +161,11 @@ Use the two individual certificates above to make one ordered certificate:
 
 ```sh
 blood-oath equiv "$p/trial.blood" demo.trial "$p/packed.blood" demo.packed \
-  --frozen "$p/trial.oath" --right-frozen "$p/packed.oath" --expect-claim "$full" \
+  --oath "$p/trial.oath" --right-oath "$p/packed.oath" --expect-oath "$full" \
   --left-proof build/trial.ogp --right-proof build/packed.ogp \
   --budget 0 --out build/trial-packed.ogp
 blood-oath equiv "$p/trial.blood" demo.trial "$p/packed.blood" demo.packed \
-  --frozen "$p/trial.oath" --right-frozen "$p/packed.oath" --expect-claim "$full" \
+  --oath "$p/trial.oath" --right-oath "$p/packed.oath" --expect-oath "$full" \
   --replay build/trial-packed.ogp
 ```
 
@@ -165,11 +218,11 @@ that 9 is permitted and that the answer is 4. Blood's evaluator must
 reproduce 5. Both commands return `REFUTED` (exit 1).
 
 ```sh
-blood-oath prove "$p/mask.blood" demo.mask --frozen "$p/mask.oath" \
-  --expect-claim "$full" --counterexample 9:4 --proof "$p/nine.proof" \
+blood-oath prove "$p/mask.blood" demo.mask --oath "$p/mask.oath" \
+  --expect-oath "$full" --counterexample 9:4 --proof "$p/nine.proof" \
   --budget 0 --out build/mask.ocv --emit-bir
 blood-oath replay "$p/mask.blood" demo.mask build/mask.ocv \
-  --frozen "$p/mask.oath" --expect-claim "$full"
+  --oath "$p/mask.oath" --expect-oath "$full"
 ```
 
 ## Why trial division can stop
@@ -239,11 +292,11 @@ the domain and reduces `pi(6)` to 3. Blood's evaluator must independently
 return 4. Both commands below return `REFUTED` (exit 1).
 
 ```sh
-blood-oath prove "$p/stride.blood" demo.stride --frozen "$p/stride.oath" \
-  --expect-claim "$million" --counterexample 6:3 --proof "$p/six.proof" \
+blood-oath prove "$p/stride.blood" demo.stride --oath "$p/stride.oath" \
+  --expect-oath "$million" --counterexample 6:3 --proof "$p/six.proof" \
   --budget 0 --out build/stride.ocv --emit-bir
 blood-oath replay "$p/stride.blood" demo.stride build/stride.ocv \
-  --frozen "$p/stride.oath" --expect-claim "$million"
+  --oath "$p/stride.oath" --expect-oath "$million"
 ```
 
 Changing the proposed answer to 2 fails the `expected` proof. Submitting

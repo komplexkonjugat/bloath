@@ -1,4 +1,4 @@
-import Oath.BIR.Claims
+import Oath.BIR.Oaths
 
 /- The frozen example additionally uses the nonnegative signed profile,
    transparent binary digits and ordinary natural-number multiplication.

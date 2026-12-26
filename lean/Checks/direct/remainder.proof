@@ -1,0 +1,8 @@
+import loops
+
+attach entry := fn(n,h) =>
+    let lo = both_left(le(1,n),le(n,9),h);
+    let hi = both_right(le(1,n),le(n,9),h);
+    let fit: Holds(le(n,capacity(32))) = le_trans(n,9,capacity(32),hi,bound_fits(32,9,num_bound(9,32)));
+    let nz: Holds(lt(0,n)) = lo;
+    rw(fit,lo,hi,nz,pair(0,pair(0,pair(refl,pair(refl,refl)))))

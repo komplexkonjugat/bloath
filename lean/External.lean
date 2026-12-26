@@ -53,7 +53,7 @@ private def check (modules names : Array String) : IO Unit := IO.FS.withTempDir 
 
 def main (args : List String) : IO Unit := do
   let names ← roots "Audit.lean"
-  unless names.size >= 221 &&
+  unless names.size >= 293 &&
       ["Oath.action_replace","Oath.action_up","Oath.Red.betaMany","Oath.Ty.appMany",
        "Oath.checkModule_sound","Oath.consistency","Oath.module_consistency",
        "Oath.extension_consistency","Oath.checkModule_prefixes","Oath.Red.opaqueSlot",
@@ -112,14 +112,38 @@ def main (args : List String) : IO Unit := do
           "Checks.Primes.count_denotes","Checks.Primes.interprets","Checks.Primes.adequate",
            "Checks.Primes.substitution","Checks.Primes.refuted","Checks.Primes.mask_refuted"].all names.contains do
     throw (IO.userError "incomplete formal theorem selection")
+  unless ["Public.covered","Public.table_uses","Public.has_role","Public.checked_equations",
+          "Public.statement","Public.Realizes.transport","Public.Scalar.unique","Public.scalar_read",
+          "Public.scalar","Public.scalarPair","Public.View.unique","Public.view_read","Public.enrich_pinned",
+          "Public.synthesize","Public.view","Public.viewPair","Wire.erase_operation","Wire.erase_exact",
+          "erase_decode","Slice.erase_decode","Opt.Change.fetch","Opt.Change.nonidentity",
+          "Opt.arithmetic_defined","Opt.index_defined","Opt.view_defined","Opt.replacement",
+          "Opt.Change.step_eq","Opt.Change.blame","Opt.Change.resume","Opt.Change.denial",
+          "Opt.Change.slice_step","Opt.transfer","Opt.Change.preserve","Opt.Change.preserve_view",
+          "Opt.Request.coordinates","Opt.Request.literal","Opt.validated","Opt.validatedView",
+          "Opt.changed","Opt.changedView","Opt.scalar_result","Opt.view_result","Opt.checked",
+          "Opt.checkedView","Opt.Release.same","Opt.Release.scalar_link","Opt.Release.view_link",
+          "Opt.Release.exact_candidate","Opt.Release.bound_scalar","Opt.Release.bound_view",
+          "Opt.Release.direct","Opt.Release.direct_view","Opt.Release.uncovered",
+          "Opt.Release.gap_excludes","Opt.Release.view_gap_excludes",
+          "Reference.Front.sound","Reference.Front.outside","Reference.excluded","Reference.entry_denial",
+          "Reference.Interval.truth","Reference.Request.sound","Reference.Request.checkGraph_adequate",
+          "Reference.Request.refuse","Reference.Request.mismatch","Reference.Request.fault",
+          "Reference.Request.diverges","Reference.Request.checkGraph_refutes",
+          "Reference.Request.optimized","Reference.Request.covers","Reference.Request.bound","Slice.Total.specialize",
+          "Slice.Total.checkGraph_adequate","Slice.Total.optimized","Slice.Total.bound","Slice.Total.refuse"].all
+            (fun n => names.contains s!"Oath.BIR.{n}") do
+    throw (IO.userError "incomplete readout, translation validation or release correspondence proofs")
   let refusals ← roots "Refusal.lean"
   unless ["refuse_entry","observation","mismatch","mismatchView","guard_refused","branch_refused",
           "mul_refused","back_refused","rise_refused","field_refused","read_refused","call_refused",
           "point_mismatch","rem_refused","store_refused","load_refused","index_refused",
-           "stale_refused","nest_refused",
+           "stale_refused","nest_refused","support_refused","edit_refused","projection_refused","cell_gap",
+            "visits_run","late_run","late_gap","export_uncovered","scalar_uncovered","entry_traps","release_refused",
            "word_refusal","width_refused","mask_refused","arithmetic_refused","checked_refused",
            "inferred_refused","andOr_refused","neighbor_refused","proved_refused",
-          "budget"].all (fun n => refusals.contains s!"Refusal.{n}") do
+           "direct_refused","partial_refused","infinite_refused","interval_refused","total_refused",
+           "budget"].all (fun n => refusals.contains s!"Refusal.{n}") do
     throw (IO.userError "incomplete universal refusal or kernel smoke suite")
   let base := #["Oath","Oath.Examples","Refusal","Checks.PrimeSpec"]
   let names := names ++ refusals

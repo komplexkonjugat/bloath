@@ -1,5 +1,21 @@
 namespace bootstrap
 
+test "one canonical release version must agree with the package" {
+    let declaration = "pub const VERSION: str = \"2.10.3\""
+    let metadata = "Package {\n    version: \"2.10.3\"\n}\n"
+    assert version_from("namespace oath\n$declaration\n",metadata) == .Some("2.10.3")
+    for bad in ["","$declaration\n$declaration","$declaration // other"," $declaration",
+                "pub const VERSION: str = \"","pub const VERSION: str = \"\""] {
+        assert version_from(bad,metadata) is .None
+    }
+    for malformed in ["2.10","02.10.3","2.10.3.4","2..3","2.x.3","2.10.3-rc"] {
+        assert version_from(declaration.replace("2.10.3",malformed),metadata.replace("2.10.3",malformed)) is .None
+    }
+    for stale in ["","$metadata$metadata",metadata.replace("2.10.3","2.10.2")] {
+        assert version_from(declaration,stale) is .None
+    }
+}
+
 test "a reused Blood package must still match its pinned sources" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
     let temp = std.r#test.TempDir.with_prefix("oath-bootstrap")?
     defer std.r#test.TempDir.close_quiet(move temp)
@@ -72,7 +88,9 @@ test "distribution proof and replay require the bundled standard library" provid
             let prove = bundled_command(producer, ["prove","examples","example.midpoint","--out","proofs/midpoint.ocp","--json"])?
             assert prove.env == .Some(["PATH=/nonexistent"])
             let fresh = checked(prove)?
-            let name = archive_name(fresh,"midpoint")?
+            let expected = release_version()?
+            let name = archive_name(fresh,"midpoint",expected)?
+            assert (try archive_name(fresh,"midpoint","$expected.1")) is .Err(_)
             std.sys.Fs.make_dir_all("$stage/unpacked")?
             let _ = run("tar", ["-xzf","build/$name","-C","$stage/unpacked"])?
             require_same_package("$root/bin",bin)?
@@ -83,7 +101,7 @@ test "distribution proof and replay require the bundled standard library" provid
             assert checked(replay)? == fresh
         } else {
             // A plain build has no distribution to unpack.
-            let _ = bundle(stage)?
+            let _ = bundle(stage,release_version()?)?
         }
     }
 
@@ -94,9 +112,10 @@ test "distribution proof and replay require the bundled standard library" provid
     assert version.get("compiler_image")? == mid.get("compiler_image")?
     assert mid.get("compiler_image")?.len() == 64 && mid.get("std_store")?.len() == 64
     let names: Vec<str> = ["midpoint_u32","first","remaining","countdown","recede","double","repeated","equiv",
-                           "bisect","split","bisect-split","trial-packed"]
+                           "bisect","split","bisect-split","trial-packed","total","export-search"]
     for c in slice_cases() { names.push(c.name.clone()) }
     for name in PRIME_CASES { names.push(name.clone()) }
+    for name in DIRECT_CASES { names.push(name.clone()) }
     for name in names {
         let other = std.json.Value.parse(std.sys.Fs.read_text("$root/$name.json")?)?
         for field in ["oath_version","blood_version","blood_revision","bir_version","platform","compiler_image","std_store"] {
@@ -106,11 +125,43 @@ test "distribution proof and replay require the bundled standard library" provid
     assert std.sys.Fs.read_text("$root/math/index.proof")? == std.sys.Fs.read_text("math/index.proof")?
     assert std.sys.Fs.read_text("$root/proofs/SHA256SUMS")?.contains("  proofs/index.ocp\n")
     let linked = std.sys.Fs.read_text("$root/proofs/LINKED.sha256")?
-    for name in ["double","repeated","equiv","bisect","split","bisect-split","trial","sieve","packed","trial-packed"] {
+    for name in ["double","repeated","equiv","bisect","split","bisect-split","trial","sieve","packed","trial-packed",
+                 "direct-trial","direct-packed","total","guarded-trial","guarded-packed","prime-reference",
+                 "prime-count","export-search"] {
         for ext in ["ogs","ogp"] { assert linked.contains("  proofs/$name.$ext\n") }
     }
-    let envelopes: Vec<str> = ["remaining","double","midpoint_u32","countdown","repeated","recede","bisect","split"]
+    let envelopes: Vec<str> = ["remaining","double","midpoint_u32","countdown","repeated","recede","bisect","split",
+                               "total","export-search"]
+    for file in ["search/package.blood","search/export.blood","prime/package.blood","prime/prime_count_efficient.blood",
+                 "guarded/package.blood","guarded/packed.blood","prime_count_reference.blood",
+                 "prime_count_reference.proof","prime/prime_count_efficient.proof"] {
+        let path = "release-examples/$file"
+        assert std.sys.Fs.read("$root/$path")? == std.sys.Fs.read(path)?
+    }
+    assert std.sys.Fs.read("$root/proofs/total.bir")? == std.sys.Fs.read("$root/proofs/lower.bir")?
+    assert std.sys.Fs.read("$root/proofs/total.bir")? != std.sys.Fs.read("$root/proofs/export-search.bir")?
     for name in PRIME_CASES { envelopes.push(name.clone()) }
+    for name in DIRECT_CASES {
+        envelopes.push(name.clone())
+        assert linked.contains("  proofs/$name.ref.bir\n")
+        let bytes = std.sys.Fs.read("$root/proofs/$name.ref.bir")?
+        let guarded = name.starts_with("guarded-")
+        let bounded = name.starts_with("prime-")
+        let ref = if guarded { "guarded-trial" } else if bounded { "prime-reference" } else { "direct-trial" }
+        assert bytes == std.sys.Fs.read("$root/proofs/$ref.bir")?
+        let digest = std.enc.hex_str(std.hash.blake3_derive_key("oath.bir.v1",bytes.view_of()))
+        let json = std.json.Value.parse(std.sys.Fs.read_text("$root/$name.json")?)?
+        assert json.get("reference")?.get("bir")?.as_str() == .Some(digest)
+        let pin = if guarded { GUARDED_OATH } else if bounded { REFERENCE_OATH } else { TRIAL_OATH }
+        assert json.get("oath_hash")?.as_str() == .Some(pin)
+        if guarded || bounded {
+            let opt = json.get("optimization")?
+            assert opt.get("o1")?.as_str() == .Some("validated") && opt.get("applied")?.as_bool() == .Some(false)
+            let scope = if bounded { "matching entry requires" } else { "all represented inputs" }
+            assert opt.get("scope")?.get("coverage")?.as_str() == .Some(scope)
+        }
+    }
+    assert linked.contains("  proofs/direct-mask.ocv\n")
     assert linked.contains("  proofs/stride.ocv\n") && linked.contains("  proofs/mask.ocv\n")
     assert std.sys.Fs.read("$root/examples/primes/primes.proof")? == std.sys.Fs.read("$root/math/primes.proof")?
     assert std.sys.Fs.read("$root/examples/primes/words.proof")? == std.sys.Fs.read("$root/math/words.proof")?
@@ -129,7 +180,7 @@ test "distribution proof and replay require the bundled standard library" provid
     let accepted = std.sys.Fs.read_text("$root/double.json")?
     assert std.json.Value.parse(accepted)?.get("claim")?.as_str() == .Some(DOUBLE_CLAIM)
     for file in ["bounds","double","induction","repeated","divide","bisection","parts","bisect","split"] {
-        std.sys.Fs.remove("$root/examples/frozen/$file.proof")?
+        std.sys.Fs.remove("$root/examples/oaths/$file.proof")?
     }
     // Replay reconstructs the base from the pinned prefix inside each
     // distributed pair. No access to the producer's library is needed.
@@ -138,7 +189,8 @@ test "distribution proof and replay require the bundled standard library" provid
     }
     for file in ["primes","bounds","counting","divisors","candidates","marks","crossing","row","scan","outer",
                  "trial","sieve","six","words","odds","coordinates","packed_bits","packed_rows","odd_count",
-                 "strike","odd_loop","packed","small","nine"] {
+                 "strike","odd_loop","packed","small","nine","agreement","direct.trial","demo.packed",
+                 "guard","direct.guarded","guarded_runs","guarded_packed"] {
         std.sys.Fs.remove("$root/examples/primes/$file.proof")?
     }
     for name in PRIME_CASES {
@@ -154,6 +206,16 @@ test "distribution proof and replay require the bundled standard library" provid
     for name in ["equiv","bisect-split","trial-packed"] {
         assert equiv_report(root,true,name)? == std.sys.Fs.read_text("$root/$name.json")?
     }
+    for file in ["spec.proof","million.proof","trial.oath","packed.oath","mask.oath","sieve.oath","stride.oath"] {
+        std.sys.Fs.remove("$root/examples/primes/$file")?
+    }
+    for (file,_) in release_imports() { std.sys.Fs.remove("$root/release-examples/$file.proof")? }
+    for file in ["prime_count_reference","prime/prime_count_efficient","prime/bounded"] {
+        std.sys.Fs.remove("$root/release-examples/$file.proof")?
+    }
+    for name in DIRECT_CASES {
+        assert direct_report(root,name,true)? == std.sys.Fs.read_text("$root/$name.json")?
+    }
     for entry in ["remaining","countdown","recede"] {
         std.sys.Fs.remove("$root/examples/$entry.proof")?
         assert contract_report(root,entry,true)? == std.sys.Fs.read_text("$root/$entry.json")?
@@ -164,12 +226,14 @@ test "distribution proof and replay require the bundled standard library" provid
         assert checked(replay)? == std.sys.Fs.read_text("$root/$t.json")?
     }
     for name in ["ranges","replace","interval","midpoint_alt","lower","upper","tie","bounds","adjacent",
-                 "suffix","first_diff","first_diff_bug","lower_short","first_diff_short",
+                 "suffix","first_diff","first_diff_bug","lower_short","first_diff_short","safety","total",
                  "count_inv","count_lt","count_lt_short","count_lt_bug"] {
         std.sys.Fs.remove("$root/examples/slices/$name.proof")?
     }
     for ext in ["ogs","ogp"] { std.sys.Fs.remove("$root/bin/bridge-views.$ext")? }
     for ext in ["ocs","ocp"] { std.sys.Fs.remove("$root/proofs/midpoint_u32.$ext")? }
+    assert total_report(root,.Plain,true)? == std.sys.Fs.read_text("$root/total.json")?
+    assert total_report(root,.Exported,true)? == std.sys.Fs.read_text("$root/export-search.json")?
     // Drop the individual DAGs before replaying the substitutions. Each
     // swap must carry everything it needs to check both closed callers.
     for c in slice_cases() {

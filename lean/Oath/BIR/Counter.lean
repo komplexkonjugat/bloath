@@ -1,4 +1,4 @@
-import Oath.BIR.Frozen
+import Oath.BIR.Oath
 
 /- Reproduce a scalar OCV2 observation on the decoded Report program.
    The proof graph establishes domain membership and, for a mismatch,

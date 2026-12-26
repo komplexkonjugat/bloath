@@ -19,13 +19,14 @@ test "the verifier cannot call diagram search and the kernel exposes only oath.c
     assert files > 0
 }
 
-test "all packages share one SemVer release and the workspace pins its compiler" provide { std.sys.SystemFs } {
+test "the CLI package matches VERSION and workspace members have valid versions" provide { std.sys.SystemFs } {
     let workspace = blood.drive_core.pkg_workspace_decode(std.sys.Fs.read_text("workspace.blood")?)?
     assert workspace.toolchain == blood.BLOOD_VERSION
     assert blood.drive_core.lock_version_satisfies_floor(VERSION, VERSION)
     for package in ["oath", "kernel", "proof", "proofcli", "prover", "examples", "integration"] {
         let manifest = blood.drive_core.pkg_decode(std.sys.Fs.read_text("$package/package.blood")?)?
-        assert manifest.version == VERSION
+        assert blood.drive_core.lock_version_satisfies_floor(manifest.version,manifest.version)
+        if package == "oath" { assert manifest.version == VERSION }
         if package == "examples" { assert manifest.toolchain == workspace.toolchain }
     }
 }
@@ -56,7 +57,7 @@ test "proof commands distinguish marked targets and named replay" {
     assert options(["replay", ".", "f", "in.oath", "--budget", "10"]) is .None
     assert options(["prove",".","f","--dump-obligations"]) is .Some(Options { obligations: true })
     assert options(["prove",".","f","--proof","p.proof","--budget","0","--cache","c"]) is .Some(Options { attachment: .Some("p.proof") })
-    assert options(["prove",".","--proof","p.proof"]) is .None
+    assert options(["prove",".","--proof","p.proof"]) is .Some(Options { marked: true, attachment: .Some("p.proof") })
     assert options(["prove",".","--dump-obligations"]) is .None
     assert options(["prove",".","f","--proof","p.proof","--dump-obligations"]) is .None
     assert options(["prove",".","f","--dump-obligations","--proof","p.proof"]) is .None

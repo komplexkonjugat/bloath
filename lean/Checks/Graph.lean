@@ -220,7 +220,37 @@ private def fuelLimits : IO Unit := do
   require "Lean 16000001 aggregate" (Graph.admissible over && !checkGraph Graph.maxFuel over)
   require "Lean oversized graph fuel" (!checkGraph 16000001 [leaf "n"])
 
+-- Reconstruct the stock manifest's byte fixtures with the independent
+-- writers. A well-framed false claim must reach the checker on both paths.
+private def stockFrames (r : Runner) : IO Unit := do
+  let pins := (← IO.FS.readFile "../k0/manifest").splitOn "\n" |>.filter (·.startsWith "fixture ")
+  let hex := fun b => String.ofList ((sha256 b).data.toList.flatMap fun x =>
+    let digits := "0123456789abcdef".toList
+    [digits[x.toNat / 16]!,digits[x.toNat % 16]!])
+  let mut rows := []
+  for dag in [false,true] do
+    let ext := if dag then "og" else "oc"
+    for kind in ["zero","checker","utf8","short","trailing","digest"] do
+      let tag := if kind == "zero" then 0 else if kind == "checker" then 1 else 2
+      let seg := {leaf "a" with proofs := [[.con (if tag == 1 then .yes else .zero)]]}
+      let edit := fun (_ : Nat) (s p : ByteArray) =>
+        if kind == "utf8" then
+          let s := s.set! 6 255
+          (s,frame s (p.extract 36 (p.size - 32)))
+        else (s,p)
+      let (s,p) := if dag then encodeGraph [seg] edit
+        else let (s,p) := encode seg.spec seg.proofs; edit 0 s p
+      let s := if kind == "trailing" then s.push 0 else s
+      let p := if kind == "short" then p.extract 0 (p.size-1)
+        else if kind == "digest" then corrupt p (p.size-1) else p
+      let name := s!"{kind}.{ext}"
+      rows := s!"fixture {name} {tag} {hex s} {hex p}" :: rows
+      if dag then pair r name (s,p) (tag == 0) (tag == 2)
+      else r.check name (tag == 0) (s,p) (tag == 2)
+  require "stock checker fixture bytes and exit classes" (pins == rows.reverse)
+
 def graphTests (r : Runner) : IO Unit := do
+  stockFrames r
   graphFrames r
   scopes r
   opacity r
@@ -243,12 +273,15 @@ def graphCorpus (r : Runner) (dir : System.FilePath) : IO Unit := do
   for (name,count,cost) in [("unsigned",6,118376),("mergesort",8,219544),("index",22,895940),
       ("examples",23,905541),("combined",27,1003600),("compute",14,1079494),
       ("transfer",16,320650),("views",25,923175),("primes",15,475342),("words",15,407692),
-      ("trial",9,1130608),("sieve",12,1223090),("packed",17,2499609),("trial-packed",21,2968067),
+      ("trial",9,1026501),("sieve",12,1222766),("packed",17,2504497),("trial-packed",21,2873547),
+      ("direct-trial",8,1250664),("direct-packed",19,2761830),
+      ("guarded-trial",9,1160175),("guarded-packed",21,2765716),
+      ("prime-reference",8,1171372),("prime-count",20,2819775),("export-search",8,1073612),
       ("double",4,333995),("repeated",6,402754),("equiv",8,417621),
       ("bisect",8,444367),("split",8,458461),("bisect-split",11,539899),
       ("lower",10,1431431),("lower_alt",10,1425064),("lower_swap",13,1480384),
       ("upper",10,1424159),("upper_alt",10,1417792),("upper_swap",13,1473112),
-      ("first_diff",6,1117087)] do
+      ("first_diff",6,1117087),("total",8,1073612)] do
     let s := dir / s!"{name}.ogs"
     let p := dir / s!"{name}.ogp"
     let bytes ← Frame.graphFiles s p
@@ -257,21 +290,35 @@ def graphCorpus (r : Runner) (dir : System.FilePath) : IO Unit := do
     let ns := (g.map Graph.nodes).sum
     require s!"{name}: module count" (g.length == count)
     if name == "combined" then require name (ns == 33502 && (g.map (·.spec.length)).sum == 365)
-    if ["words","primes","trial","sieve","packed","trial-packed"].contains name then
+    if ["words","primes","trial","sieve","packed","trial-packed","direct-trial","direct-packed",
+        "guarded-trial","guarded-packed","prime-reference","prime-count"].contains name then
       let (nodes,decls,edits) := match name with
         | "words" => (17272,235,[(14,0,"narrow_small"),(14,3,"one_hot"),(14,4,"shr_one"),
             (14,11,"zip_bit"),(14,14,"set_bit"),(14,20,"test_bit"),(14,21,"band_fold"),(14,22,"bor_fold")])
         | "primes" => (17610,235,[(14,4,"sorted_factors"),(14,14,"exact_factor"),
             (14,17,"skip_composite"),(14,19,"adjacent_multiples"),(14,20,"prime_step")])
-        | "trial" => (25332,304,[(6,2,"found"),(6,5,"trial_progress"),(7,1,"trial_total"),
+        | "trial" => (25350,303,[(6,2,"found"),(6,5,"trial_progress"),(7,1,"trial_total"),
             (8,0,"entry_"),(8,1,"live_")])
-        | "packed" => (40983,416,[(6,14,"set_bit"),(7,6,"distinct_parity"),(8,3,"advance_odd"),
+        | "direct-trial" => (25272,300,[(5,2,"found"),(5,5,"trial_progress"),(6,1,"trial_total"),
+            (7,0,"entry_")])
+        | "direct-packed" => (42841,441,[(6,1,"trial_total"),(7,21,"band_fold"),(7,22,"bor_fold"),
+            (12,2,"paint_here"),(14,11,"write_bit"),(15,3,"strike_progress"),
+            (16,2,"packed_total"),(17,0,"agreement"),(18,0,"entry_")])
+        | "guarded-trial" => (25962,302,[(6,1,"trial_total"),(7,0,"dispatch"),(8,0,"entry_")])
+        | "guarded-packed" => (44158,447,[(5,21,"band_fold"),(5,22,"bor_fold"),
+            (12,11,"write_bit"),(13,3,"strike_progress"),(14,2,"packed_total"),(17,1,"trial_total"),
+            (18,0,"dispatch"),(19,0,"guarded_agreement"),(20,0,"entry_")])
+        | "prime-reference" => (25463,300,[(5,5,"trial_progress"),(6,1,"trial_total"),(7,0,"entry_")])
+        | "prime-count" => (43359,444,[(5,21,"band_fold"),(5,22,"bor_fold"),
+            (12,11,"write_bit"),(13,3,"strike_progress"),(14,2,"packed_total"),(17,1,"trial_total"),
+            (18,0,"bounded_agreement"),(19,0,"entry_")])
+        | "packed" => (40979,415,[(6,14,"set_bit"),(7,6,"distinct_parity"),(8,3,"advance_odd"),
             (9,3,"location"),(9,4,"same_location"),(9,5,"addr_ok"),(11,0,"clear_test"),
             (11,2,"paint_here"),(11,3,"paint_other"),(13,11,"write_bit"),(14,2,"writing"),
             (14,3,"strike_progress"),(15,1,"odd_progress"),(15,2,"packed_total"),(16,0,"entry_"),(16,1,"live_")])
-        | "trial-packed" => (45201,443,[(8,0,"entry_"),(8,1,"live_"),(19,0,"entry_"),
+        | "trial-packed" => (45252,442,[(8,0,"entry_"),(8,1,"live_"),(19,0,"entry_"),
             (19,1,"live_"),(20,0,"equiv_")])
-        | _ => (30161,342,[(6,3,"put_here"),(6,4,"put_other"),(6,9,"skip_row"),(7,1,"in_bounds"),
+        | _ => (30124,341,[(6,3,"put_here"),(6,4,"put_other"),(6,9,"skip_row"),(7,1,"in_bounds"),
             (7,4,"scan_total"),(8,7,"write_byte"),(9,4,"mark_total"),(10,2,"sieve_total"),
             (11,0,"entry_"),(11,1,"live_")])
       require name (ns == nodes && (g.map (·.spec.length)).sum == decls)
@@ -283,6 +330,12 @@ def graphCorpus (r : Runner) (dir : System.FilePath) : IO Unit := do
       for (idx,role) in [(0,"narrow_exact"),(1,"words_all"),(2,"read_at"),(3,"read_fits"),(4,"midpoint_call")] do
         let bad := g.set 24 {g[24]! with proofs := g[24]!.proofs.set idx [Node.con .zero]}
         pair r s!"damaged views {role}" (encodeGraph bad) false false s!"24.{role}"
+    if name == "total" || name == "export-search" then
+      require name (ns == 38188 && g.map (·.spec.length) == [202,17,175,9,9,1,4,1])
+      for (part,idx,role) in [(3,0,"shrink_left"),(3,1,"shrink_right"),(4,0,"initial"),
+          (4,1,"advance"),(4,2,"progress"),(5,0,"entry_"),(6,0,"all_widths"),(7,0,"entry_")] do
+        let bad := g.set part {g[part]! with proofs := g[part]!.proofs.set idx [.con .zero]}
+        pair r s!"damaged all-input search {role}" (encodeGraph bad) false false s!"{part}.{role}"
     if name == "compute" then
       require name (ns == 18574 && (g.map (·.spec.length)).sum == 169)
       let bad := g.set 13 {g[13]! with proofs := g[13]!.proofs.set 1 [Node.con .zero]}

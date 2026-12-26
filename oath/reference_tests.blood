@@ -1,0 +1,194 @@
+namespace oath
+
+const ID_SOURCE: str = "@oath\npub fn original(x: i64) -> i64 requires 0 <= x && x <= 1_000 { x }\n"
+const ID_PROOF: str = "import loops\nattach entry := fn(x,h) =>\n    let hi = both_right(le(0,x),le(x,1000),h);\n    let ok: Holds(I64NatBool(x)) = i64_below(x,1000,hi,i64_bound(1000,num_bound(1000,63)));\n    rw(ok,hi,pair(0,pair(0,pair(refl,pair(refl,refl)))))\n"
+
+test "direct reference options keep a unique source and a unique pin" {
+    let ref = pin_options(["pin","src","demo.f","--witness","42","--json"])
+    assert ref is .Some(PinOptions { target: .Some("demo.f"), witness: .Some(42), json: true })
+    let invalid: Vec<Vec<str>> = [["pin","src","left","right"],["pin","src","--json","--json"],
+                                  ["pin","src","--witness","1","--witness","2"],["pin","src","--witness","-1"]]
+    for args in invalid {
+        assert pin_options(args) is .None
+    }
+    let args: Vec<str> = ["equiv","ref","f","new.blood","g","--expect-oath","hash","--budget","0"]
+    let .Some(d) = direct_options(args) else { assert false; return }
+    assert d.reference == .Some("ref") && d.reference_fn == .Some("f") && d.target == "g" && d.budget == 0
+    for flag in ["--reference","--reference-fn","--expect-claim","--frozen","--oath"] {
+        let bad = args.clone()
+        bad.append_move([flag.clone(),"other"])
+        assert direct_options(bad) is .None
+    }
+    assert options(["prove","g.blood","g","--oath","ref.blood","--expect-oath","hash"]) is
+        .Some(Options { reference: .Some("ref.blood") })
+    assert options(["prove","src","g","--oath","a.oath","--frozen","b.oath"]) is .None
+    assert equiv_options(["equiv","a","a.f","b","b.f","--oath","a.oath","--right-oath","b.oath","--expect-oath","hash"]) is .Some
+}
+
+test "direct reference replay binds both closures, recomputes counterexamples and rechecks cached proofs" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-direct-replay")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let path = "$dir/ref.blood"
+    std.sys.Fs.write_atomic(path,ID_SOURCE)?
+    std.sys.Fs.write_atomic("$dir/ref.proof",ID_PROOF)?
+    std.sys.Fs.write_atomic("$dir/id.proof",ID_PROOF)?
+    try {
+        let tool = test_compiler(dir)?
+        let p = tool.reference(path,.None,"$dir/reference")?
+        let q = compile("fn id(n: i64) -> i64 { n }","id")?
+        let digest = pin(p,.Some(7))?
+        assert digest.value == 7 && pin(p,.Some(1))?.oath_hash == digest.oath_hash
+        let opt = Options { file: "$dir/id.blood", reference: .Some(path.clone()), target: "id",
+                            witness: .Some(7), expected: .Some(digest.oath_hash.clone()), cache: .Some("$dir/cache"), costs: true }
+        let r = Report { file: opt.file.clone(), target: opt.target.clone() }
+        assert run_reference(p,q,opt,mut r)? is .Some((.Proved,.Absent))
+        assert r.graph is .Some && r.costs is .Some && r.witness == [7u64] && !r.cached
+        let good = r.evidence.clone()
+        std.sys.Fs.write_atomic("$dir/id.proof","import loops\nattach entry := ?\n")?
+        opt.budget = 0
+        assert run_reference(p,q,opt,mut r)? is .Some((.Proved,.Absent)) && r.cached
+        opt.attachment = .Some("$dir/id.proof")
+        assert (try run_reference(p,q,opt,mut r)) is .Err
+        opt.attachment = .None
+        opt.cache = .None
+        opt.evidence = .Some(good.clone())
+        assert run_reference(p,q,opt,mut r)? is .Some((.Proved,.Absent)) && !r.cached
+        let other = compile(ID_SOURCE.replace("1_000","999"),"original")?
+        let wrong = compile(ID_SOURCE.replace("{ x }","{ 0 }"),"original")?
+        let abi = compile("fn id(n: i64) -> u64 { n.to_u64() }","id")?
+        let bad = compile("fn id(n: i64) -> i64 { n + 1 }","id")?
+        assert (try run_reference(other,q,opt,mut r)) is .Err
+        assert (try run_reference(wrong,q,opt,mut r)) is .Err
+        assert (try run_reference(p,abi,opt,mut r)) is .Err
+        assert (try run_reference(p,bad,opt,mut r)) is .Err
+        opt.witness = .Some(1001)
+        assert (try run_reference(p,q,opt,mut r)) is .Err
+        opt.witness = .None
+        let graph = read_artifact(good)?.decode()?
+        graph[graph.len()-1].proofs[0] = oath.core.Terms { nodes: [.Const(.Zero)] }
+        artifact_of(graph)?.store(opt.file,path,good)?
+        assert (try run_reference(p,q,opt,mut r)) is .Err
+        opt.evidence = .None
+        opt.counter = .Some("9")
+        opt.output = .Some("$dir/counter.ocv")
+        let .Some((.Refuted(v),.Absent)) = run_reference(p,bad,opt,mut r)? else { assert false; return }
+        assert v.expected == .Some(9) && v.observed == .Some(10)
+        opt.counter = .Some("9:3")
+        assert (try run_reference(p,bad,opt,mut r)) is .Err
+        opt.counter = .Some("1001")
+        assert (try run_reference(p,bad,opt,mut r)) is .Err
+        opt.counter = .None
+        opt.evidence = .Some("$dir/counter.ocv")
+        opt.output = .None
+        assert run_reference(p,bad,opt,mut r)? is .Some((.Refuted,.Absent))
+        assert (try run_reference(p,q,opt,mut r)) is .Err
+        let trap = compile(ID_SOURCE.replace("{ x }","{ 1 % x }"),"original")?
+        assert (try pin(trap,.None)) is .Err
+        opt.expected = .Some(pin(trap,.Some(1))?.oath_hash)
+        opt.witness = .Some(1)
+        opt.evidence = .None
+        opt.counter = .Some("9")
+        assert (try run_reference(trap,bad,opt,mut r)) is .Err
+    } catch {
+        Problem { why } => { std.sys.Stdio.write_err_bytes("$why\n")?; assert false }
+        _ => ?
+    }
+}
+
+test "a marked view proves normal termination for every represented slice with no manifest" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-direct-slice")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let src = "@oath fn extent(xs: [u32]) -> u64 { xs.len }"
+    let path = "$dir/measure.blood"
+    std.sys.Fs.write_atomic(path,src)?
+    std.sys.Fs.write_atomic("$dir/measure.proof","import views\nattach entry := fn(xs,ok) => pair(0,pair(refl,refl))\n")?
+    let opt = Options { file: path.clone(), marked: true, dump: true, cache: .Some("$dir/cache") }
+    let tool = test_compiler(dir)?
+    let input = capture_path(path,"$dir/first")?
+    let reports = verify_batch(mut tool,input,"$dir/one",opt,input.marked)
+    if reports[0].reason != "" { std.sys.Stdio.write_err_bytes(reports[0].reason)? }
+    assert reports[0].proof is .Some && reports[0].mode == "total" && reports[0].goals.contains("AnyValue")
+    opt.budget = 0
+    let again = verify_batch(mut tool,input,"$dir/two",opt,input.marked)
+    assert again[0].verdict == "PROVED" && again[0].cached && again[0].evidence_id == reports[0].evidence_id
+    opt.attachment = .Some("$dir/missing.proof")
+    assert verify_batch(mut tool,input,"$dir/three",opt,input.marked)[0].verdict == "UNKNOWN"
+}
+
+test "direct export coverage uses unsigned ABI width and the linked candidate entry" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    try {
+        for width in [8u64,16,32,64] {
+            let ty = "u$width"
+            let plain = compile("fn id(n: $ty) -> $ty { n }","id")?
+            let t = trace(plain)?
+            let all = reference(plain,t)?
+            assert all.input == all.result && all.domain.lo == 0 && all.domain.hi == maximum(width)
+            assert all.covers_export(plain,t)
+            let upper = compile("fn id(n: $ty) -> $ty requires n <= 9 { n }","id")?
+            let u = trace(upper)?
+            let partial = reference(upper,u)?
+            assert partial.covers_export(upper,u) && !partial.covers_export(plain,t)
+            let bounded = compile("fn id(n: $ty) -> $ty requires 1 <= n && n <= 9 { n }","id")?
+            let v = trace(bounded)?
+            let interval = reference(bounded,v)?
+            assert interval.covers_export(bounded,v) && !interval.covers_export(upper,u)
+            assert !partial.covers_export(bounded,v) && !partial.covers_export(upper,t)
+            let .Branch { condition, .. } = v.events[1] else { assert false; return }
+            v.events[1] = .Branch { condition, other: 0 }
+            assert !interval.covers_export(bounded,v)
+        }
+        let signed = compile(ID_SOURCE,"original")?
+        let t = trace(signed)?
+        assert !reference(signed,t)?.covers_export(signed,t)
+    } catch {
+        Problem { why } => { std.sys.Stdio.write_err_bytes("$why\n")?; assert false }
+    }
+}
+
+test "direct reference recovers the written interval and the actual denial edges before proving equality" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-direct")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let file = "${temp.path()}/identity.proof"
+    std.sys.Fs.write_atomic(file,ID_PROOF)?
+    try {
+        let p = compile(ID_SOURCE,"original")?
+        let q = compile("fn id(n: i64) -> i64 { n }","id")?
+        let a = trace(p)?
+        let b = trace(q)?
+        let c = reference(p,a)?
+        assert c.domain.lo == 0 && c.domain.hi == 1000 && c.witness(.Some(30))? == 30
+        assert (try c.witness(.Some(1001))) is .Err
+        assert (try reference(q,b)) is .Err
+        c.check_candidate(q,b)?
+        let digest = c.hash(p)
+        let key = direct_key(digest,implementation(p),implementation(q))
+        let l = direct_library(p.base,[],.Loops)?
+        let roots = c.roots(l,a,b,key)?
+        let text = l.template(p,roots)?
+        assert text.starts_with("import loops\n") && text.contains("loops.EqualRuns(") && !text.contains("spec.")
+        let meter = Meter {}
+        let artifact = l.attach(file,roots,mut meter)?
+        let graph = artifact.decode()?
+        l.check(graph,roots)?
+        let _ = checked_graph(graph)?
+        assert (try l.check(graph,c.roots(l,b,a,key)?)) is .Err
+        let other = compile(ID_SOURCE.replace("1_000","999"),"original")?
+        assert reference(other,trace(other)?)?.hash(other) != digest
+        assert (try reference(other,a)) is .Err
+        let .Branch { condition, .. } = a.events[1] else { assert false; return }
+        a.events[1] = .Branch { condition, other: 0 }
+        assert (try reference(p,a)) is .Err
+    } catch {
+        Problem { why } => { std.sys.Stdio.write_err_bytes("$why\n")?; assert false }
+    }
+}

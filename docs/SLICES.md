@@ -54,14 +54,14 @@ over every represented input in the domain.
 
 ```bash
 s=examples/slices
-blood-oath claim "$s/lower.oath" --json
-blood-oath claim "$s/upper.oath" --json
+blood-oath oath "$s/lower.oath" --json
+blood-oath oath "$s/upper.oath" --json
 lower=5d5303db771ba803f3838d6caf732a8b542292f74e4b81808c5a531a2ca32d8a
 upper=ccdd741c5fe3bc8eb9502088804d674dee189f2bcc99dec465a17ef1e39d7577
 ```
 
 Review the candidate Oath hashes before keeping them in your own policy.
-The [Oath hash](../oath/view_claim.blood) binds the model, representation,
+The [Oath hash](../oath/view_oath.blood) binds the model, representation,
 observation rules, library pin, input and result types, and the transparent
 dependencies of all four definitions. The target and callee belong to
 the implementation. The certificate binds the admission witness separately.
@@ -73,15 +73,15 @@ inspect the scalar obligations separately:
 
 ```bash
 blood-oath prove examples example.midpoint_u32 --out build/midpoint_u32.ocp
-search=(prove examples example.binary_search --frozen "$s/lower.oath" --expect-claim "$lower")
+search=(prove examples example.binary_search --oath "$s/lower.oath" --expect-oath "$lower")
 blood-oath "${search[@]}" --dump-obligations
 blood-oath "${search[@]}" --dump-obligations --dump-callee
 blood-oath "${search[@]}" --proof "$s/lower.proof" --callee-proof build/midpoint_u32.ocp \
   --budget 0 --emit-bir --out build/lower.ogp --cache build/cache
 blood-oath replay examples example.binary_search build/lower.ogp \
-  --frozen "$s/lower.oath" --expect-claim "$lower"
+  --oath "$s/lower.oath" --expect-oath "$lower"
 blood-oath "${search[@]}" --cache build/cache --budget 0 --json
-blood-oath prove examples example.upper_bound --frozen "$s/upper.oath" --expect-claim "$upper" \
+blood-oath prove examples example.upper_bound --oath "$s/upper.oath" --expect-oath "$upper" \
   --proof "$s/upper.proof" --callee-proof build/midpoint_u32.ocp \
   --budget 0 --emit-bir --out build/upper.ogp
 ```
@@ -104,6 +104,31 @@ so the read is valid and `mid + 1` fits. On sorted input the
 position between `lo` and `hi`, inclusive. When they meet, that is the
 only remaining answer.
 
+## Prove safety for every represented length
+
+The insertion-position Oath limits `xs.len` to `2³²−1`. A native caller
+can pass a longer slice. For the [unrestricted export](OPTIMIZATION.md#binary-search)
+we need a separate proof. The search starts with `hi = xs.len.to_u32()`.
+Even when that conversion drops high bits, `hi ≤ xs.len`. The
+[safety proof](../examples/slices/safety.proof) uses this inequality and
+the same decreasing interval as the insertion-position proof.
+
+```sh
+blood-oath prove examples example.binary_search --proof "$s/total.proof" \
+  --callee-proof build/midpoint_u32.ocp --budget 0 --out build/total.ogp
+blood-oath replay examples example.binary_search build/total.ogp \
+  --opt-site 0.3.6 --json
+```
+
+This proves normal termination and safe reads for all represented inputs.
+The edit preserves the original result, including on unsorted inputs.
+The insertion-position guarantee retains the length and sortedness
+conditions of the original Oath. The [exported version](../release-examples/search/export.blood)
+uses a [sibling attachment](../release-examples/search/binary_search.proof)
+for all lengths. From `release-examples/`, run
+`blood-oath prove search --opt-site 0.3.6 --opt-out dist-native` with
+a fresh output path.
+
 ## Substitute a helper
 
 The [alternative midpoint](../examples/binary_search.blood#L27-L29)
@@ -112,11 +137,11 @@ uses commutativity to establish the same widened average. Reuse the
 caller attachment unchanged:
 
 ```bash
-blood-oath prove examples example.binary_search_alt --frozen "$s/lower_alt.oath" \
-  --expect-claim "$lower" --proof "$s/lower.proof" --callee-proof "$s/midpoint_alt.proof" \
+blood-oath prove examples example.binary_search_alt --oath "$s/lower_alt.oath" \
+  --expect-oath "$lower" --proof "$s/lower.proof" --callee-proof "$s/midpoint_alt.proof" \
   --budget 0 --emit-bir --out build/lower_alt.ogp
 swap=(equiv examples example.binary_search examples example.binary_search_alt
-      --frozen "$s/lower.oath" --right-frozen "$s/lower_alt.oath" --expect-claim "$lower")
+      --oath "$s/lower.oath" --right-oath "$s/lower_alt.oath" --expect-oath "$lower")
 blood-oath "${swap[@]}" --left-proof build/lower.ogp --right-proof build/lower_alt.ogp \
   --budget 0 --out build/lower_swap.ogp --cache build/cache
 blood-oath "${swap[@]}" --replay build/lower_swap.ogp
@@ -151,11 +176,11 @@ the remaining prefix length. Both subscript guards are checked separately.
 
 ```bash
 diff=a5df3ecd1c829b67dc0471a4427461602297671c116db162a6e53caca0abc10a
-blood-oath prove examples example.first_diff --frozen "$s/first_diff.oath" \
-  --expect-claim "$diff" --proof "$s/first_diff.proof" --budget 0 \
+blood-oath prove examples example.first_diff --oath "$s/first_diff.oath" \
+  --expect-oath "$diff" --proof "$s/first_diff.proof" --budget 0 \
   --emit-bir --out build/first_diff.ogp
 blood-oath replay examples example.first_diff build/first_diff.ogp \
-  --frozen "$s/first_diff.oath" --expect-claim "$diff"
+  --oath "$s/first_diff.oath" --expect-oath "$diff"
 ```
 
 ## Count matches in arbitrary order
@@ -171,11 +196,11 @@ The length of the unexamined suffix decreases on both paths.
 ```bash
 s=examples/slices
 count=cc04f940b0e87f9d2578962b0c13e5157ead280836235a5e8912e34d66d271d8
-blood-oath prove "$s/count_lt.blood" audit.count_lt --frozen "$s/count_lt.oath" \
-  --expect-claim "$count" --proof "$s/count_lt_short.proof" --budget 0 \
+blood-oath prove "$s/count_lt.blood" audit.count_lt --oath "$s/count_lt.oath" \
+  --expect-oath "$count" --proof "$s/count_lt_short.proof" --budget 0 \
   --out build/count_lt.ogp --costs --json > build/count_lt.json
 blood-oath replay "$s/count_lt.blood" audit.count_lt build/count_lt.ogp \
-  --frozen "$s/count_lt.oath" --expect-claim "$count"
+  --oath "$s/count_lt.oath" --expect-oath "$count"
 ```
 
 Compare the [13-line attachment](../examples/slices/count_lt_short.proof)
@@ -187,8 +212,8 @@ The [Blood source](../examples/slices/count_lt.blood) also contains a
 `1`, while the loop returns `3`.
 
 ```bash
-blood-oath prove "$s/count_lt.blood" audit.count_lt_bug --frozen "$s/count_lt_bug.oath" \
-  --expect-claim "$count" --proof "$s/count_lt_bug.proof" --budget 0 \
+blood-oath prove "$s/count_lt.blood" audit.count_lt_bug --oath "$s/count_lt_bug.oath" \
+  --expect-oath "$count" --proof "$s/count_lt_bug.proof" --budget 0 \
   --counterexample '[[2,1,2],2]:1' --out build/count_lt_bug.ocv
 ```
 
@@ -199,11 +224,11 @@ The point syntax is a JSON argument list followed by `:EXPECTED` or
 commands each print `REFUTED` and exit **1**:
 
 ```bash
-blood-oath prove examples example.first_diff_bug --frozen "$s/first_diff_bug.oath" \
-  --expect-claim "$diff" --counterexample '[[1,3],[1,2]]:1' \
+blood-oath prove examples example.first_diff_bug --oath "$s/first_diff_bug.oath" \
+  --expect-oath "$diff" --counterexample '[[1,3],[1,2]]:1' \
   --proof "$s/first_diff_bug.proof" --emit-bir --out build/first_diff_bug.ocv
 blood-oath replay examples example.first_diff_bug build/first_diff_bug.ocv \
-  --frozen "$s/first_diff_bug.oath" --expect-claim "$diff" --json
+  --oath "$s/first_diff_bug.oath" --expect-oath "$diff" --json
 ```
 
 The bug tests `<` in place of `!=` and returns `2` after missing `3 > 2`.
@@ -220,7 +245,7 @@ preserves the argument types, boundaries and order. In JSON, inspect
 | [bounds](../examples/slices/bounds.oath) · [proof](../examples/slices/bounds.proof) | `example.missing_bounds` | `[[],0]:trap` | `xs[0]` on an empty slice |
 | [adjacent](../examples/slices/adjacent.oath) · [proof](../examples/slices/adjacent.proof) | `example.binary_search_adjacent` | `[[1,1],1]:trap` | First call `(0,2)` violates `hi - lo == 1` |
 
-All three use `--expect-claim "$lower"`. A failed attempt at a positive
+All three use `--expect-oath "$lower"`. A failed attempt at a positive
 proof is `UNKNOWN` until an actual violation is confirmed. See the
 [BIR bridge](BRIDGE.md#immutable-library-entries) for the supported
 operations and the [Lean checks](../lean/README.md#immutable-views-and-calls)
@@ -239,7 +264,7 @@ reads `b[i]`. On the other branch the result is the low 32 bits of `i`.
    with `import views`. Review all four selections and pin the Oath hash.
    Here `Safe` is both the domain and the exactness condition, and
    `Ref` is both the upper bound and the exact result.
-2. Run `prove` with the function name, `--frozen`, `--expect-claim` and
+2. Run `prove` with the function name, `--oath`, `--expect-oath` and
    `--dump-obligations`. Save the output as a separate `.proof` file.
    Keep `import spec` first. Put private lemmas in additional imports.
 3. Fill in `entry` and `live` or supply their [complete terms](PROOFS.md#short-attachments).
@@ -256,9 +281,9 @@ To compare the generated obligations with the finished `pick` proof:
 ```bash
 v=lean/Checks/views
 pick=e8c53d031c0e4204ba4bd6ec0b132dfb77488b869627c71691e12b68de374173
-args=(prove "$v/mixed.blood" probe.pick --frozen "$v/mixed.oath" --expect-claim "$pick")
+args=(prove "$v/mixed.blood" probe.pick --oath "$v/mixed.oath" --expect-oath "$pick")
 blood-oath "${args[@]}" --dump-obligations
 blood-oath "${args[@]}" --proof "$v/mixed.proof" --budget 0 --out build/pick.ogp
 blood-oath replay "$v/mixed.blood" probe.pick build/pick.ogp \
-  --frozen "$v/mixed.oath" --expect-claim "$pick"
+  --oath "$v/mixed.oath" --expect-oath "$pick"
 ```

@@ -82,7 +82,7 @@ fn comparison(p: Program, q: Program, opt: EquivOptions, graph: Vec<oath.core.Se
     meter.side = "right "
     let b = meter.specification(opt.right.manifest,machine)?
     if a.claim != opt.expected || b.claim != opt.expected {
-        fail Problem { why: "frozen specification differs from --expect-claim" }
+        fail Problem { why: "Oath hash differs from --expect-oath" }
     }
     // Semantic claim identities can survive an unrelated edit to a spec
     // module. Composition also needs one common ordered declaration prefix.

@@ -1,4 +1,4 @@
-import Oath.GraphFrame
+import Oath.BIR.Validate
 
 open Oath
 
@@ -33,6 +33,15 @@ private def replayGraph (ogs ogp : String) (fuel : Nat) : IO UInt32 := do
 def main (args : List String) : IO UInt32 := do
   try
     match args with
+    | "--bir" :: rest =>
+      let result ← BIR.Validate.run rest
+      if result != 2 then return result
+    | "--direct" :: rest =>
+      let result ← BIR.Validate.runDirect rest
+      if result != 2 then return result
+    | "--total" :: rest =>
+      let result ← BIR.Validate.runTotal rest
+      if result != 2 then return result
     | ["--dag",ogs,ogp] => return ← replayGraph ogs ogp Graph.maxFuel
     | ["--dag",ogs,ogp,"--fuel",n] =>
       if let some fuel := n.toNat? then
@@ -44,6 +53,10 @@ def main (args : List String) : IO UInt32 := do
     | _ => pure ()
     IO.eprintln "Usage: oath-replay FILE.ocs FILE.ocp [--fuel N] (0 ≤ N ≤ 2000000)"
     IO.eprintln "       oath-replay --dag FILE.ogs FILE.ogp [--fuel N] (0 ≤ N ≤ 16000000)"
+    IO.eprintln "       oath-replay --bir FILE.ogs FILE.ogp FILE.bir FILE.oath --expect-oath HASH --entry PKG:NAME --platform TARGET --spec-module N [--leaf PKG:NAME]"
+    IO.eprintln "       oath-replay --direct FILE.ogs FILE.ogp REF.bir FILE.bir --expect-oath HASH --reference-entry PKG:NAME --entry PKG:NAME --platform TARGET --domain L:H --witness N"
+    IO.eprintln "       oath-replay --total FILE.ogs FILE.ogp FILE.bir --entry PKG:NAME --platform TARGET [--leaf PKG:NAME]"
+    IO.eprintln "       BIR options: [--opt 0.BLOCK.PC [CANDIDATE.bir] [--release TARGET SYMBOL BEFORE.bir AFTER.bir]]"
     return 2
   catch e =>
     IO.eprintln s!"REJECTED (file): {e}"

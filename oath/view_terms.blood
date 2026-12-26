@@ -36,13 +36,18 @@ priv fn Tree.represented(mut g: Tree, ty: ViewType, x: u32) -> u32 {
     legal
 }
 
-fn ViewRequest.safe(r: ViewRequest, mut g: Tree, xs: Vec<u32>) -> u32 {
+fn Tree.legal(mut g: Tree, types: Vec<ViewType>, xs: Vec<u32>) -> u32 {
     let legal = g.prim(.True)
-    for k in 0..r.types.len() {
-        let i = r.types.len()-1-k
-        let fits = g.represented(r.types[i],xs[i])
+    for k in 0..types.len() {
+        let i = types.len()-1-k
+        let fits = g.represented(types[i],xs[i])
         legal = g.call("both",[fits,legal])
     }
+    legal
+}
+
+fn ViewRequest.safe(r: ViewRequest, mut g: Tree, xs: Vec<u32>) -> u32 {
+    let legal = g.legal(r.types,xs)
     let domain = g.call("spec.${r.manifest.domain}",xs)
     g.call("both",[legal,domain])
 }
