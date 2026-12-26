@@ -54,7 +54,7 @@ pub fn prime_reference(n: u32) -> i64 requires n <= 10_000_000 {
 }
 ```
 
-`@oath` lets Blood Oath find the function without a name on the command line. Its `u32` argument and `requires` clause give the range from 0 through 10,000,000. Review the reference, then pin it:
+`@oath` marks the function for automatic discovery. Its `u32` argument and `requires` clause give the range from 0 through 10,000,000. Review the reference, then pin it:
 
 ```sh
 HASH=$(blood-oath pin prime_reference.blood)
@@ -147,19 +147,19 @@ PROVED  example.prime_count
   0.15.17  LoadPlace.Checked -> LoadPlace.Proved: index < length (a[m.to_u64() / 16])
 ```
 
-Choose the inner read, `0.15.17`. The load still runs. The proof rules out an out-of-bounds index on **every** visit. With Clang and LLD installed, plus `wasm-ld` for WebAssembly, build into fresh directories:
+Choose the outer-loop read, `0.8.13`. The load still runs, while the proof rules out an out-of-bounds index on **every** visit. With Clang and LLD installed, plus `wasm-ld` for WebAssembly, build into fresh directories:
 
 ```sh
 blood-oath prove prime --oath prime_reference.blood --expect-oath "$HASH" \
-  --opt-site 0.15.17 --opt-out dist-native
+  --opt-site 0.8.13 --opt-out dist-native
 
 blood-oath prove prime --oath prime_reference.blood --expect-oath "$HASH" \
-  --opt-site 0.15.17 --target wasm32-unknown-unknown --opt-out dist-wasm
+  --opt-site 0.8.13 --target wasm32-unknown-unknown --opt-out dist-wasm
 ```
 
-Blood Oath validates one change to the compiled program (O1). For the export (O2), it runs Blood's stock checks on the original, rechecks the proof and confirms that larger inputs still fail at entry. Each directory contains both versions of the compiled Blood IR, LLVM IR and linked library.
+Blood Oath validates the single check removal in the compiled Blood IR, runs Blood's stock checks on the original export, rechecks the proof and confirms that larger inputs still fail at entry. Each directory contains both versions of the compiled Blood IR, LLVM IR and linked library.
 
-Compare `baseline.so` with `optimized.so`, or `baseline.wasm` with `optimized.wasm`. In our [local runs](docs/BENCHMARKS.md#proof-directed-optimization), removing the inner check slowed the native sieve. Removing the outer check at `0.8.13` sped up the sieve on both targets.
+Compare `baseline.so` with `optimized.so`, or `baseline.wasm` with `optimized.wasm`. In our [local runs](docs/BENCHMARKS.md#proof-directed-optimization), removing the outer check at `0.8.13` sped up the sieve on both Linux and WebAssembly. Always measure: removing the inner check at `0.15.17` eliminated the bounds check too, yet slowed the native sieve.
 
 ### When something goes wrong
 
@@ -188,11 +188,11 @@ REFUTED  example.prime_count
 
 **Edited reference.** Change the starting count to `1i64` and the Oath hash changes. With the reviewed `$HASH`, Blood Oath reports `UNKNOWN`.
 
-**Missing entry check.** Restore the reference and proof. Drop `requires n <= 10_000_000` from `prime_count` alone. The inner read moves to `0.14.17`:
+**Missing entry check.** Restore the reference and proof. Drop `requires n <= 10_000_000` from `prime_count` alone. The outer read moves to `0.7.13`:
 
 ```sh
 blood-oath prove prime --oath prime_reference.blood --expect-oath "$HASH" \
-  --opt-site 0.14.17 --opt-out dist-bad
+  --opt-site 0.7.13 --opt-out dist-bad
 ```
 
 ```text
