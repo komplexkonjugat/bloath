@@ -17,9 +17,12 @@ structure Frozen where
 namespace Frozen
 variable (c : Frozen)
 
-def Interprets (dom : Nat → Bool) (value : Nat → Nat) :=
-  ∀ {D : Defs}, Signed D → ∀ n,
+def ReadsAt (D : Defs) (dom : Nat → Bool) (value : Nat → Nat) :=
+  ∀ n,
     Truth D (c.domain ⋆ numeral n) (dom n) ∧ Denotes D (c.function ⋆ numeral n) (value n)
+
+def Interprets (dom : Nat → Bool) (value : Nat → Nat) :=
+  ∀ {D : Defs}, Signed D → c.ReadsAt D dom value
 
 def shape (p : Program) := p.name = c.name ∧ p.params = [.i64] ∧ p.result = .i64
 
@@ -89,14 +92,14 @@ theorem normal {t : Computation} (recovers : Computation.Matches p .frozen t)
   rw [eq] at h
   contradiction
 
-theorem sound {t : Computation} (l : Signed D) (spec : c.Interprets dom value)
+theorem sound {t : Computation} (l : Signed D) (spec : c.ReadsAt D dom value)
     (pins : Computation.Pins D 204 t)
     (d : Red D (glob 202) c.domain) (s : Red D (glob 203) c.function)
     (shape : c.shape p) (recovers : Computation.Matches p .frozen t)
     (general : Has D f (entry t)) (witness : Has D g (c.live t)) :
     c.Adequate dom value p := by
   have domain (a : Nat) : Truth D (glob 202 ⋆ numeral a) (dom a) :=
-    (d.conv.fn _).trans (spec l a).1
+    (d.conv.fn _).trans (spec a).1
   have u := Computation.well_formed recovers representation
   have checked := pins.check representation
   have point (a : Nat) (h : dom a = true) : Returns p value a := by
@@ -107,14 +110,14 @@ theorem sound {t : Computation} (l : Signed D) (spec : c.Interprets dom value)
     have eq : Has D _ (ident N (numeral r) (glob 203 ⋆ inst (shift 1 (numeral a)) (numeral r))) :=
       res.cast (.root .beta)
     rw [inst_shift] at eq
-    have result : r = value a := path_number eq (.refl _) ((s.conv.fn _).trans (spec l a).2)
+    have result : r = value a := path_number eq (.refl _) ((s.conv.fn _).trans (spec a).2)
     rw [Returns,← result]
     exact normal recovers yes
   have liveProof := Computation.admitted l.base checked l.supported
     (arguments_denote D c.witness 0) u witness (domain c.witness)
   exact ⟨shape,point,liveProof.1,point c.witness liveProof.1⟩
 
-theorem rootsAt_sound {t : Computation} (spec : c.Interprets dom value)
+theorem rootsAt_sound {t : Computation} (spec : c.ReadsAt (interpretation E) dom value)
     (h : Derives [] m ps E) (l : Signed (interpretation E))
     (pins : Computation.Pins (interpretation E) 204 t)
     (r : Computation.Matches p .frozen t) (ok : c.rootsAt g m i p t = true) :
@@ -131,7 +134,7 @@ theorem checkGraph_adequate (spec : c.Interprets dom value) (ok : checkGraph fue
   simp only [Bool.and_eq_true] at good
   obtain ⟨⟨⟨⟨_,lib⟩,signed⟩,pins⟩,roots⟩ := good
   have l := signed_of_checked h (library_of_checked h lib) signed
-  exact ⟨p,a,(c.rootsAt_sound spec h l (Computation.pins_of_checked h pins) r roots).2⟩
+  exact ⟨p,a,(c.rootsAt_sound (spec l) h l (Computation.pins_of_checked h pins) r roots).2⟩
 
 /-- A disagreeing execution on the approved domain rules out *every*
     checked graph for this specification and envelope. -/

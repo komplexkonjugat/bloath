@@ -1,0 +1,227 @@
+import Oath.BIR.Pin
+import Oath.BIR.Release
+import Oath.GraphFrame
+import Lean.Data.Json
+
+/- Standalone file interface. The consumer supplies the original BIR,
+   Oath manifest, public module occurrence and Oath hash. No source path
+   lookup or producer executable is involved. The JSON reader and digest
+   comparisons are outside the calculus. -/
+namespace Oath.BIR.Validate
+open Lean (Json)
+
+private def octets (s : String) := s.toUTF8.data.toList.map UInt8.toNat
+
+-- Only unsigned integer tokens occur outside the strings of a manifest.
+-- In particular, do not normalize an exponent to a witness, or spend time
+-- computing its (possibly very large) power in the general JSON parser.
+def manifestJson (text : String) : Except String Json := do
+  let mut quoted := false
+  let mut escaped := false
+  let mut depth := 0
+  let mut digits := 0
+  for c in text.toList do
+    if escaped then escaped := false
+    else if quoted && c == '\\' then escaped := true
+    else if c == '"' then quoted := !quoted
+    else if !quoted then
+      if c == '[' || c == '{' then depth := depth + 1
+      if c == ']' || c == '}' then depth := depth - 1
+      digits := if c.isDigit then digits + 1 else 0
+      if depth > 3 || digits > 20 || (!c.isDigit && !" \r\n\t{}[],:".contains c) then
+        throw "expected a manifest with unsigned integer fields"
+  Json.parse text
+
+private def binder (s : String) : Bool :=
+  let reserved := ["_","def","theorem","infix","Type","forall","fn","induction","import",
+    "cases","let","rw","refl","cong","symm","trans","rewrite","pair","fst","snd",
+    "Nat","Zero","Succ","NatElim","Vector","Nil","Cons","VecElim","Id","Refl","IdElim",
+    "Sigma","Pair","First","Second","Bool","True","False","BoolElim","BoolElim1",
+    "List","Empty","Link","ListElim","ListElim1"]
+  let start := fun (c : Char) => c == '_' || c.isAlpha
+  s.utf8ByteSize ≤ 64 && s.toList.head?.any start &&
+    s.toList.all (fun c => start c || c.isDigit) && !reserved.contains s
+
+private def qualified (full name : String) : Bool :=
+  match full.splitOn ":" with
+  | [pkg,n] => !pkg.isEmpty && !n.isEmpty && n == name
+  | _ => false
+
+private def viewTy (s : String) : Except String Ty := do
+  match s with
+  | "u32" => return .u32
+  | "u64" => return .u64
+  | "[u32]" => return .view none
+  | _ =>
+    let some n := ((s.drop 5).dropEnd 1).toString.trimAscii.toString.toNat?
+      | throw "unsupported view type"
+    unless s.startsWith "[u32;" && s.endsWith "]" && n < 2^32 &&
+        ((s.drop 5).dropEnd 1).toString.trimAscii.toString == toString n do
+      throw "invalid array length"
+    return .view (some n)
+
+private def argument (t : Ty) (v : Json) : Except String Slice.Arg := do
+  let x ← match t with
+    | .u32 => pure (Slice.Arg.u32 (← v.getNat?))
+    | .u64 => pure (.u64 (← v.getNat?))
+    | .view n => pure (.view n (← (← v.getArr?).toList.mapM Json.getNat?))
+    | _ => throw "invalid argument type"
+  unless x.valid do throw "invalid admission witness"
+  return x
+
+structure Selection where
+  hash : String
+  platform : String
+  entry : String
+  leaf : Option String
+  segment : Nat
+
+inductive Bound where
+  | report (c : Frozen) (roles : List Public.Occurrence)
+  | library (c : Slice.Spec) (req : Slice.Request) (roles : List Public.Occurrence)
+
+def select (p : Selection) (j : Json) (g : Graph) : Except String Bound := do
+  let field := j.getObjValAs? String
+  let name ← field "target"
+  let spec ← field "spec"
+  let dom ← field "domain"
+  let val ← field "function"
+  let params ← j.getObjValAs? (List String) "inputs"
+  let result ← field "result"
+  let witness ← j.getObjValAs? (List Json) "witness"
+  let fields := (← j.getObj?).size
+  unless (← field "model") == "oath-bir-v4" && qualified p.entry name &&
+      spec.endsWith ".proof" && binder (spec.dropEnd 6).toString &&
+      !params.isEmpty && params.length == witness.length do throw "invalid Oath manifest or entry"
+  let roles := fun (names : List String) => do
+    unless names.all binder && g.getLast?.bind (fun s => s.deps.head?) == some p.segment do
+      throw "wrong public module or role"
+    let some selected := names.mapM (Pin.occurrence g p.segment)
+      | throw "absent or ambiguous role"
+    pure selected
+  let m := Graph.statements g
+  match ← j.getObjValAs? Nat "version", ← field "mode" with
+  | 1,"frozen" =>
+    unless fields == 10 && params == ["i64"] && result == "i64" && p.leaf.isNone do
+      throw "expected a unary i64 Oath manifest"
+    let [x] := witness | throw "expected a single admission witness"
+    let w ← x.getNat?
+    let selected ← roles [dom,val]
+    unless w ≤ 64 && Public.scalarReady g selected && Pin.scalarHash m == some p.hash do
+      throw "scalar roles, admission witness or Oath hash"
+    let some d := definitionAt m 202 | throw "missing domain"
+    let some f := definitionAt m 203 | throw "missing function"
+    return .report ⟨octets p.entry,d,f,w⟩ selected
+  | 2,"slices" =>
+    let leaf ← field "callee"
+    let ts ← params.mapM viewTy
+    let ret ← viewTy result
+    unless fields == 13 && ts.length ≤ 64 && ts.any Ty.isView && !ret.isView &&
+        (match p.leaf with | none => leaf.isEmpty | some k => qualified k leaf) do
+      throw "wrong slice interface or callee"
+    let xs ← (ts.zip witness).mapM fun (t,v) => argument t v
+    let selected ← roles [dom,← field "limit",← field "condition",val]
+    let some c := Pin.selectView g selected ts ret | throw "invalid view roles or support"
+    unless Pin.viewHash m c == some p.hash do throw "slice Oath hash"
+    return .library c ⟨octets p.entry,p.leaf.map octets,xs⟩ selected
+  | _,_ => throw "unsupported Oath manifest version or mode"
+
+-- A target and an explicit logical coordinate are required even when
+-- the candidate is provided. Derive the operation and spans afresh.
+structure Proposal where
+  request : Opt.Request
+  fields : List Wire.Span
+  bytes : List Nat
+
+def proposal (a : Wire.Annotated α) (profile : Opt.Profile) (target : List Nat)
+    (src : List Nat) (site : Opt.Site) : Option Proposal := do
+  let f ← a.frames.head?
+  let op ← (← f.blocks[site.block]?)[site.pc]?
+  let r : Opt.Request := ⟨target,profile,0,0,site,← Opt.suggest op.op⟩
+  return ⟨r,op.fields,← r.apply a src⟩
+
+structure Link where
+  platform : String
+  symbol : String
+  original : List Nat
+  candidate : List Nat
+
+def bound (l : Link) (p : Proposal) (src : List Nat) :=
+  let t := Opt.Release.Target.mk p.request.target (octets l.platform) (octets l.symbol)
+  match p.request.profile with
+  | .report => Opt.Release.pair annotated Opt.Release.scalar t p.request src p.bytes l.original l.candidate
+  | .library => Opt.Release.pair Slice.annotated Opt.Release.view t p.request src p.bytes l.original l.candidate
+
+def inspect (p : Selection) (manifest : String) (g : Graph) (src : List Nat)
+    (opt : Option (Opt.Site × Option (List Nat))) : Except String (Option Proposal) := do
+  unless checkGraph Graph.maxFuel g do throw "graph check"
+  let target := octets p.platform
+  let check := fun {α : Type} (a : Wire.Annotated α) (profile : Opt.Profile) (valid : Bool) => do
+    unless valid && a.target == target do throw "BIR, platform or original roots"
+    let some (site,bytes) := opt | return none
+    let some t := proposal a profile target src site | throw "unsupported edit"
+    let dst := bytes.getD t.bytes
+    unless (match profile with
+      | .report => Opt.validate t.request src dst
+      | .library => Opt.validateView t.request src dst) do throw "candidate BIR"
+    return some t
+  match ← select p (← manifestJson manifest) g with
+  | .report c selected =>
+    let some a := annotated src | throw "Report decode"
+    check a .report (Public.scalarReady g selected && c.validate src g)
+  | .library c req selected =>
+    let some a := Slice.annotated src | throw "Library decode"
+    check a .library (Public.viewReady g selected c && c.validate req src g)
+
+private def read (path : String) : IO (List Nat) := do
+  return (← Oath.Frame.readFile path 65536).data.toList.map UInt8.toNat
+
+private def digest (bytes : List Nat) :=
+  Pin.hex (sha256 (ByteArray.mk (bytes.map Nat.toUInt8).toArray))
+
+def run (args : List String) : IO UInt32 := do
+  let ogs :: ogp :: bir :: manifest :: "--expect-claim" :: hash :: "--entry" :: entry ::
+      "--platform" :: platform :: "--spec-module" :: segment :: tail := args | return 2
+  let some i := segment.toNat? | return 2
+  let (leaf,tail) := match tail with
+    | "--leaf" :: name :: rest => (some name,rest)
+    | _ => (none,tail)
+  let mut opt := none
+  let mut link := none
+  if !tail.isEmpty then
+    let "--opt" :: coord :: files := tail | return 2
+    let ["0",b,j] := coord.splitOn "." | return 2
+    let some block := b.toNat? | return 2
+    let some pc := j.toNat? | return 2
+    if coord != s!"0.{block}.{pc}" then return 2
+    let (candidate,rest) := match files with
+      | [] | "--release" :: _ => (none,files)
+      | name :: more => (some name,more)
+    if !rest.isEmpty then
+      let ["--release",arch,symbol,before,after] := rest | return 2
+      link := some (Link.mk arch symbol (← read before) (← read after))
+    opt := some (Opt.Site.mk block pc,← candidate.mapM read)
+  let (s,p) ← Oath.Frame.graphFiles ogs ogp
+  let src ← read bir
+  let some text := String.fromUTF8? (← Oath.Frame.readFile manifest 16384)
+    | throw (IO.userError "expected UTF-8 manifest")
+  let result := do
+    let g ← Oath.Frame.decodeGraph s p
+    let proposal ← inspect ⟨hash,platform,entry,leaf,i⟩ text g src opt
+    if let some l := link then
+      unless proposal.any (bound l · src) do throw "release link correspondence"
+    pure proposal
+  match result with
+  | .error msg =>
+    IO.eprintln s!"REJECTED (BIR): {msg}"
+    return 1
+  | .ok edit =>
+    IO.println s!"CHECKED BIR {entry} {platform} Oath hash {hash} original SHA-256 {digest src}"
+    if let some t := edit then
+      let site := t.request.site
+      IO.println s!"O1 0.{site.block}.{site.pc} bytes {t.fields.map (·.first)} candidate SHA-256 {digest t.bytes}"
+    if let some l := link then
+      IO.println s!"Library correspondence {l.platform} {l.symbol} {digest l.original} {digest l.candidate}"
+    return 0
+
+end Oath.BIR.Validate

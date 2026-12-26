@@ -126,6 +126,52 @@ structure Layout where
   result : Ty
   count : Nat
   library : Bool
+  frameEnd : Nat
+
+-- Offsets are absolute, half open and zero based. Frame parsing works on
+-- a bounded slice; its suffix ends at frameEnd, not at the envelope end.
+def position (stop : Nat) : Read Nat := do return stop - (← get).length
+
+inductive Role where
+  | ownership | bounds | arithmetic
+  deriving DecidableEq, Repr
+
+structure Span where
+  first : Nat
+  stop : Nat
+  role : Role
+  deriving DecidableEq, Repr
+
+def fieldAt (l : Layout) (role : Role) (read : Read α) : Read (α × Span) := do
+  let first ← position l.frameEnd
+  let a ← read
+  return (a,⟨first,← position l.frameEnd,role⟩)
+
+structure Located where
+  first : Nat
+  stop : Nat
+  op : Instr
+  fields : List Span
+  deriving DecidableEq, Repr
+
+structure Region where
+  id : Nat
+  first : Nat
+  stop : Nat
+  blocks : List (List Located)
+  exported : Option (List Nat)
+  exportStart : Nat
+  exportStop : Nat
+  deriving DecidableEq, Repr
+
+structure Annotated (α : Type) where
+  image : α
+  target : List Nat
+  symbols : List (List Nat)
+  types : List Ty
+  frames : List Region
+  names : List (List Nat)
+  deriving DecidableEq, Repr
 
 def literal : Read (Ty × Nat) := do
   match ← byte with
@@ -175,41 +221,46 @@ inductive Projection where
   | index (reg : Nat) (bounds : Bounds)
   deriving DecidableEq
 
-def projection (l : Layout) : Read (Option Projection) := do
+def bounds : Read Bounds := do
   match ← byte with
-  | 0 => return none
+  | 0 => return .checked
+  | 1 => return .proved
+  | 2 => return .indexMax (← uint 0xffffffffffffffff)
+  | _ => failure
+
+def projection (l : Layout) (role : Role) : Read (Option Projection × List Span) := do
+  match ← byte with
+  | 0 => return (none,[])
   | 1 =>
     let tag ← byte
     if tag = 2 then
       let r ← uint
       guard (l.regs[r]? = some .u64 ∧ (← index l.types) = (if l.library then .u32 else .u8))
-      let b ← match ← byte with
-        | 0 => pure Bounds.checked
-        | 1 => pure Bounds.proved
-        | 2 => do pure (Bounds.indexMax (← uint 0xffffffffffffffff))
-        | _ => failure
-      return some (.index r b)
+      let (b,span) ← fieldAt l role bounds
+      return (some (.index r b),[span])
     guard (!l.library ∧ tag = 1) -- Field
     let j ← uint 1
     guard ((← index l.types) = .i64)
-    return some (.field (j == 1))
+    return (some (.field (j == 1)),[])
   | _ => failure
 
-def transfer (l : Layout) : Read (Nat × Loc × Bool × Option Projection) := do
+def transfer (l : Layout) : Read ((Nat × Loc × Bool × Option Projection) × List Span) := do
   let tag ← byte
   let d ← uint
   match tag with
   | 1 | 2 =>
     expect 0 -- Root
     let s ← uint
-    return (d,.slot s,tag == 1,← projection l)
+    let (part,fields) ← projection l .ownership
+    return ((d,.slot s,tag == 1,part),fields)
   | 3 =>
     expect 0 -- CopyReg with Inspect on a plain register
-    return (d,.reg (← uint),false,none)
+    return ((d,.reg (← uint),false,none),[])
   | _ => failure
 
-def operation (l : Layout) : Read Instr := do
-  let own ← opt (transfer l)
+private def instruction (l : Layout) : Read (Instr × List Span) := do
+  let moved ← opt (transfer l)
+  let own := moved.map Prod.fst
   let site ← opt uint
   let code ← byte
   if code = 3 then
@@ -218,35 +269,36 @@ def operation (l : Layout) : Read Instr := do
     guard (own = some (d,.reg s,false,none))
     guard (l.regs[d]?.isSome ∧ l.regs[d]? = l.regs[s]?)
     guard (!(l.regs[d]?.any Ty.isView) && !(l.regs[d]?.any Ty.isBytes))
-    return .copy (.reg d) (.reg s) false
+    return (.copy (.reg d) (.reg s) false,[])
   if code = 34 ∨ code = 37 then
     let d ← uint
     let s ← uint
-    let part ← if code = 34 then projection l else pure none
+    let (part,fields) ← if code = 34 then projection l .bounds else pure (none,[])
     guard (own = some (d,.slot s,code == 37,part))
     if let some (.index r b) := part then
+      let spans := (moved.map Prod.snd).getD [] ++ fields
       if !l.library then
         guard (l.slots[s]?.any Ty.isBytes ∧ l.regs[d]? = some .u8)
-        return .memory (.load d s r b site)
+        return (.memory (.load d s r b site),spans)
       guard (l.slots[s]?.any Ty.isView ∧ l.regs[d]? = some .u32)
-      return .access (.index d s r b site)
+      return (.access (.index d s r b site),spans)
     if let some (.field high) := part then
       guard (l.slots[s]? = some .pair ∧ l.regs[d]? = some .i64)
-      return .project d s high
+      return (.project d s high,[])
     guard (!(l.slots[s]?.any Ty.isView) && !(l.slots[s]?.any Ty.isBytes))
     guard (l.regs[d]?.isSome ∧ l.regs[d]? = l.slots[s]?)
-    return .copy (.reg d) (.slot s) (code == 37)
+    return (.copy (.reg d) (.slot s) (code == 37),[])
   guard own.isNone
   match code with
   | 0 =>
     let d ← uint
     let (t,v) ← literal
     guard (l.regs[d]? = some t)
-    return .const d t v
+    return (.const d t v,[])
   | 5 =>
     let d ← uint
     let t ← index l.types
-    let (op,inf) ← binary
+    let ((op,inf),span) ← fieldAt l .arithmetic binary
     let x ← uint
     let y ← uint
     guard (t.width ≥ 8)
@@ -254,7 +306,7 @@ def operation (l : Layout) : Read Instr := do
       guard (!l.library ∧ t ≠ .i64)
     let dest := match op with | .eq | .ne | .lt | .le | .gt | .ge => Ty.bool | _ => t
     guard (l.regs[d]? = some dest ∧ l.regs[x]? = some t ∧ l.regs[y]? = some t)
-    return .binary d t op inf x y site
+    return (.binary d t op inf x y site,[span])
   | 6 =>
     let d ← uint
     let a ← index l.types
@@ -265,15 +317,15 @@ def operation (l : Layout) : Read Instr := do
     if kind == 2 then
       if l.library then
         guard (a = .u64 ∧ b = .u32)
-        return .access (.trunc d x)
+        return (.access (.trunc d x),[])
       guard (b.width ≥ 8 ∧ b.width < a.width ∧ b ≠ .i64)
-      return .trunc d x a b
+      return (.trunc d x a b,[])
     if kind == 9 && a == .u64 && b == .i64 then
       guard (!l.library)
-      return .toSigned d x site
+      return (.toSigned d x site,[])
     guard ((kind = 1 ∧ 8 ≤ a.width ∧ a.width < b.width) ∨
       (kind = 9 ∧ a = .i64 ∧ b = .u64))
-    return .extend d x a b
+    return (.extend d x a b,[])
   | 25 =>
     let d ← uint
     guard ((← index l.types) = .pair ∧ l.regs[d]? = some .pair)
@@ -281,32 +333,32 @@ def operation (l : Layout) : Read Instr := do
     let a ← uint
     let b ← uint
     guard (l.regs[a]? = some .i64 ∧ l.regs[b]? = some .i64)
-    return .tuple d a b
+    return (.tuple d a b,[])
   | 26 =>
     let d ← uint
     guard ((← index l.types) = .u8)
     let n ← uint 1048576
     let src ← uint
     guard (l.regs[src]? = some .u8 ∧ l.regs[d]? = some (.bytes n))
-    return .memory (.fill d n src)
+    return (.memory (.fill d n src),[])
   | 35 =>
     let s ← uint
-    let part ← projection l
+    let (part,fields) ← projection l .bounds
     let x ← uint
     if let some (.index r b) := part then
       guard (l.slots[s]?.any Ty.isBytes ∧ l.regs[x]? = some .u8)
-      return .memory (.store s r x b site)
+      return (.memory (.store s r x b site),fields)
     guard part.isNone
     guard (l.slots[s]?.isSome ∧ l.slots[s]? = l.regs[x]?)
     guard (!(l.slots[s]?.any Ty.isView))
-    return .copy (.slot s) (.reg x) false
+    return (.copy (.slot s) (.reg x) false,[])
   | 64 =>
     guard l.library
     let d ← uint
     let s ← uint
     expect 0
     guard (l.regs[d]? = some .u64 ∧ l.slots[s]? = some (.view none))
-    return .access (.length d s)
+    return (.access (.length d s),[])
   | 69 =>
     let d ← idBelow l.regs.length
     let callee ← uint
@@ -321,13 +373,27 @@ def operation (l : Layout) : Read Instr := do
       let a ← arg
       let b ← arg
       guard (l.regs[d]? = some .u32)
-      return .access (.call d callee a b site)
+      return (.access (.call d callee a b site),[])
     expect 1 -- one ByValue, Read argument
     expect 0
     let x ← idBelow l.regs.length
     expect 0
-    return .call d callee x site
+    return (.call d callee x site,[])
   | _ => failure
+
+def located (l : Layout) : Read Located := do
+  let first ← position l.frameEnd
+  let (op,fields) ← instruction l
+  return ⟨first,← position l.frameEnd,op,fields⟩
+
+def operation (l : Layout) : Read Instr := Prod.fst <$> instruction l
+
+theorem erase_operation (l : Layout) (bs : List Nat) :
+    ((located l).run bs).map (fun (x,rest) => (x.op,rest)) = (operation l).run bs := by
+  change ((instruction l bs).bind (fun ((op,fields),rest) =>
+    some (Located.mk (l.frameEnd-bs.length) (l.frameEnd-rest.length) op fields,rest))).map
+      (fun (x,rest) => (x.op,rest)) = (instruction l bs).bind (fun ((op,_),rest) => some (op,rest))
+  cases instruction l bs <;> rfl
 
 def terminator (l : Layout) : Read Instr := do
   match ← byte with
@@ -387,18 +453,19 @@ def checkJoins (blocks : List (List Instr)) (os : List Ownership) (ns np : Nat) 
     if before == known then return known == os.map (some ·.initialized)
   return false
 
-def block (l : Layout) (i : Nat) (o : Ownership) : Read (List Instr) := do
+def block (l : Layout) (i : Nat) (o : Ownership) : Read (List Instr × List Located) := do
   guard ((← uint) = i)
   let _ ← text
   guard ((← uint) = o.changes.length)
-  let ops ← o.changes.mapM fun _ => do
-    let ins ← operation l
+  let entries ← o.changes.mapM fun _ => do
+    let ins ← located l
     zeros 2 -- body_start, body_len
     return ins
+  let ops := entries.map Located.op
   guard (slotChanges o.initialized (ops.zip o.changes))
   let endOp ← terminator l
   let _ ← opt uint -- diagnostic origin, never a hint about the CFG
-  return ops ++ [endOp]
+  return (ops ++ [endOp],entries)
 
 def effects (ops : List Instr) : Read Unit := do
   guard ((← uint) + 1 = ops.length)
@@ -478,13 +545,14 @@ structure Body where
   regs : List Ty
   plans : List Plan
   exported : Option (List Nat)
+  region : Region
 
 def targets (blocks : List (List Instr)) :=
   (blocks.flatten.filterMap fun
     | .call _ j .. | .access (.call _ j ..) => some j
     | _ => none).eraseDups
 
-def functionBody (types : List Ty) (id : Nat) (library := false) : Read Body := do
+def functionBody (types : List Ty) (id first stop : Nat) (library := false) : Read Body := do
   expect 178
   expect 1
   let nr ← uint 256
@@ -526,9 +594,10 @@ def functionBody (types : List Ty) (id : Nat) (library := false) : Read Body := 
     slots := slots ++ [t]
   guard ((← uint) = nr)
   let regs ← many nr (index types)
-  let layout : Layout := ⟨types,regs,slots,result,os.length,library⟩
+  let layout : Layout := ⟨types,regs,slots,result,os.length,library,stop⟩
   guard ((← uint) = os.length)
-  let blocks ← os.zipIdx.mapM fun (o,i) => block layout i o
+  let parsed ← os.zipIdx.mapM fun (o,i) => block layout i o
+  let blocks := parsed.map Prod.fst
   zeros 5 -- arena, fails, wired, needs, caps
   -- There must be exactly one empty mut row per direct callee.
   let rows ← vec 32 do
@@ -539,7 +608,9 @@ def functionBody (types : List Ty) (id : Nat) (library := false) : Read Body := 
   -- Check directly so multi-callee bodies also reduce in the kernel.
   let js := targets blocks
   guard (rows.length = js.length ∧ rows.Pairwise (· < ·) ∧ rows.all js.contains)
+  let exportStart ← position stop
   let exported ← opt text
+  let exportStop ← position stop
   guard (id = 0 ∨ exported.isNone)
   expect 255
   zeros 2
@@ -571,7 +642,17 @@ def functionBody (types : List Ty) (id : Nat) (library := false) : Read Body := 
   let some back := walk blocks os 256 [⟨0,[],(List.range np).map Loc.slot⟩] [] [] | failure
   guard (!library || back.length ≤ 1)
   let some plans := CFG.plans blocks slots np back | failure
-  return ⟨⟨args.map Prod.snd,result,blocks⟩,regs,plans,exported⟩
+  let region := Region.mk id first stop (parsed.map Prod.snd) exported exportStart exportStop
+  return ⟨⟨args.map Prod.snd,result,blocks⟩,regs,plans,exported,region⟩
+
+def frame (size : Nat) (types : List Ty) (id : Nat) (library := false) : Read Body := do
+  let len ← uint 65536
+  let bytes ← get
+  guard (len ≤ bytes.length)
+  let first := size - bytes.length
+  let some (f,[]) := (functionBody types id first (first+len) library).run (bytes.take len) | failure
+  set (bytes.drop len)
+  return f
 
 -- Resolve calls only after reading all signatures. Remove the single
 -- allowed self edge; all remaining edges must form a reachable DAG.
@@ -600,10 +681,13 @@ def link (bodies : List Body) (name : List Nat) : Option Program := do
   guard (reached.length = bodies.length)
   return ⟨name,head.fn.params,head.fn.result,head.fn.blocks,head.plans,bodies.tail.map (·.fn),recursive⟩
 
-def envelope : Read Program := do
+-- The strict executable link uses a Library header, a single exported
+-- entry and an empty ABI plan. Ordinary verification still requires Report.
+def scalarEnvelope (release : Bool) : Read (Annotated Program) := do
+  let size := (← get).length
   [66,73,82,1,31].forM expect
   let target ← text
-  expect 1 -- Report
+  expect (if release then 2 else 1)
   zeros 5 -- capacity, bounds, entry, arena, process
   let strings ← vec 2 text -- optional export name, then the platform
   let count ← uint 32
@@ -621,12 +705,7 @@ def envelope : Read Program := do
   let ids := List.range count
   guard ((← vec 32 uint) = ids)
   guard ((← uint) = count)
-  let bodies ← ids.mapM fun i => do
-    let len ← uint 65536
-    let bytes ← get
-    let some (f,[]) := (functionBody types i).run (bytes.take len) | failure
-    set (bytes.drop len)
-    return f
+  let bodies ← ids.mapM fun i => frame size types i
   guard (strings = (bodies.filterMap (·.exported) ++ [target]).eraseDups)
   expect 0 -- services
   guard ((← uint) = count)
@@ -634,18 +713,42 @@ def envelope : Read Program := do
     guard ((← uint) = i)
     text
   guard names.Nodup
-  zeros 2 -- runtime, library
+  expect 0 -- runtime
+  if release then
+    guard (bodies.head?.any (·.exported.isSome))
+    expect 1
+    zeros 4
+  else expect 0
   let some p := link bodies (names.head?.getD []) | failure
   -- Report literals above 64 require binary quotation. Inspect the
   -- entire linked program, including any inlined helpers.
   guard (p.result == .i64 || p.owned || p.wordOps || !p.wide)
+  return ⟨p,target,symbols,types,bodies.map Body.region,names⟩
+
+def envelope := scalarEnvelope false
+
+def exactRead (reader : Read α) (bytes : List Nat) : Option α := do
+  guard (bytes.length ≤ 65536)
+  let (p,[]) ← reader.run bytes | none
   return p
+
+theorem erase_exact (reader : Read (Annotated α)) (bs : List Nat) :
+    (exactRead reader bs).map Annotated.image = exactRead (Annotated.image <$> reader) bs := by
+  unfold exactRead
+  by_cases h : bs.length ≤ 65536
+  · simp only [h,guard,ite_true,pure,bind,Option.bind_some,StateT.run,Functor.map,StateT.map]
+    cases reader bs with
+    | none => rfl
+    | some p => obtain ⟨_,rest⟩ := p; cases rest <;> rfl
+  · simp only [guard,ite_eq_right h]; rfl
 
 end Wire
 
-def decode (bytes : List Nat) : Option Program := do
-  guard (bytes.length ≤ 65536)
-  let (p,[]) ← Wire.envelope.run bytes | none
-  return p
+def annotated := Wire.exactRead Wire.envelope
+
+def decode := Wire.exactRead (Wire.Annotated.image <$> Wire.envelope)
+
+theorem erase_decode (bs : List Nat) :
+    (annotated bs).map Wire.Annotated.image = decode bs := Wire.erase_exact _ _
 
 end Oath.BIR

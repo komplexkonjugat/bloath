@@ -6,6 +6,7 @@ import Oath.BIR.Contract
 import Oath.BIR.Equiv
 import Oath.BIR.SliceEquiv
 import Oath.BIR.SliceCounter
+import Oath.BIR.Release
 
 namespace Oath
 
