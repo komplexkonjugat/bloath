@@ -2,10 +2,7 @@ name: Independent core certification
 
 on:
   pull_request:
-    paths-ignore: ['README.md']
-  push:
-    branches: [main, unified-core-lean]
-    paths-ignore: ['README.md']
+    branches: [main]
   workflow_dispatch:
     inputs:
       full_artifacts:
