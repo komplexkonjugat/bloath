@@ -1,4 +1,7 @@
-# Blood Oath 0.6.0: verification report
+# Blood Oath 0.7.0: verification report
+
+The results, archive identities and comparison with 0.5.0 below describe
+the 0.6.0 baseline. Regenerate linked certificates and caches for 0.7.0.
 
 The [worked example](OPTIMIZATION.md) starts with trial division in Blood.
 After reviewing and pinning it, we replaced it with a packed sieve. The

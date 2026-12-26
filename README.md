@@ -11,7 +11,7 @@
 </div>
 
 > [!WARNING]
-> **Experimental, unaudited pre-alpha software.** Blood Oath `0.6.0` targets [Blood 0.0.23](https://github.com/anomalyco/blood/tree/v0.0.23). Proofs cover compiled Blood IR. Source lowering and LLVM/WebAssembly code generation remain [outside the proof](docs/PROGRESS.md#still-trusted).
+> **Experimental, unaudited pre-alpha software.** Blood Oath `0.7.0` targets [Blood 0.0.23](https://github.com/anomalyco/blood/tree/v0.0.23). Proofs cover compiled Blood IR. Source lowering and LLVM/WebAssembly code generation remain [outside the proof](docs/PROGRESS.md#still-trusted).
 
 Blood Oath is a formal verifier for [Blood](https://github.com/anomalyco/blood). Tests check examples. Blood Oath checks that a function finishes safely and returns the promised result **on every permitted input**.
 
@@ -156,7 +156,7 @@ PROVED  example.prime_count_efficient
 
 ### Build with a proven-redundant bounds check removed
 
-In `0.6.0`, optimization targets one verified check at a time by its site ID (automatic whole-function optimization and a simpler CLI are planned for `0.7.0`). Pass `--opt-site 0.8.13` to strip the outer-loop bounds check on `a[p.to_u64() / 16]` and emit both a baseline and an optimized library (requires Clang and LLD, plus `wasm-ld` for WebAssembly):
+Pass `--opt-site 0.8.13` to strip the outer-loop bounds check on `a[p.to_u64() / 16]` and emit both a baseline and an optimized library (requires Clang and LLD, plus `wasm-ld` for WebAssembly):
 
 ```sh
 blood-oath prove prime --oath prime_count_reference.blood --expect-oath "$HASH" \
