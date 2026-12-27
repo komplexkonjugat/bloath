@@ -274,7 +274,7 @@ private def withLeaf (tail : List String) :=
 def run (args : List String) : IO UInt32 := do
   let ogs :: ogp :: bir :: manifest :: expect :: hash :: "--entry" :: entry ::
       "--platform" :: platform :: "--spec-module" :: segment :: tail := args | return 2
-  unless expect == "--expect-oath" || expect == "--expect-claim" do return 2
+  unless expect == "--expect-oath" do return 2
   let some i := segment.toNat? | return 2
   let (leaf,tail) := withLeaf tail
   let some text := String.fromUTF8? (← Oath.Frame.readFile manifest 16384)
@@ -284,7 +284,7 @@ def run (args : List String) : IO UInt32 := do
 def runDirect (args : List String) : IO UInt32 := do
   let ogs :: ogp :: ref :: bir :: expect :: hash :: "--reference-entry" :: left :: "--entry" :: entry ::
       "--platform" :: platform :: "--domain" :: bounds :: "--witness" :: w :: tail := args | return 2
-  unless expect == "--expect-oath" || expect == "--expect-claim" do return 2
+  unless expect == "--expect-oath" do return 2
   let [lo,hi] := bounds.splitOn ":" | return 2
   let some a := lo.toNat? | return 2
   let some b := hi.toNat? | return 2

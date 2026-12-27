@@ -76,7 +76,7 @@ private def linked (r : Runner) (cellsBIR nestBIR : List Nat) : IO Unit := do
   let some (_,blood) := r.executables | return
   let pin := "9dbd8df31c3c8fa9be3ad86f102c88fb0f3c0d31e90eebd1f4b32bc30a6ee107"
   let out ← IO.Process.output {cmd := blood, args := #["prove","Checks/owned/nest.blood","demo.nest",
-    "--frozen","Checks/owned/nest.oath","--expect-claim",pin,"--proof","Checks/owned/nest.proof",
+    "--oath","Checks/owned/nest.oath","--expect-oath",pin,"--proof","Checks/owned/nest.proof",
     "--budget","0","--emit-bir","--out",(r.dir / "nest.ogp").toString]}
   require s!"nested: {out.stdout} {out.stderr}" (out.exitCode == 0)
   let g ← graph r.dir "nest"
@@ -95,7 +95,7 @@ private def linked (r : Runner) (cellsBIR nestBIR : List Nat) : IO Unit := do
   for (name,x,text,observed) in [("value",3,"3:6",Failure.mismatch 6 1),
                                  ("trap",2,"2:trap",.trap .bounds (some 13))] do
     let out ← IO.Process.output {cmd := blood, args := #["prove","Checks/owned/cells.blood","demo.cells",
-      "--frozen","Checks/owned/cells.oath","--expect-claim",pin,"--counterexample",text,
+      "--oath","Checks/owned/cells.oath","--expect-oath",pin,"--counterexample",text,
       "--proof",s!"Checks/owned/{name}.proof","--budget","0","--emit-bir","--out",
       (r.dir / s!"{name}.ocv").toString]}
     require s!"{name}: {out.stdout} {out.stderr}" (out.exitCode == 1 && out.stdout.startsWith "REFUTED")

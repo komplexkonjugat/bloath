@@ -86,7 +86,7 @@ private def flags (r : Runner) (blood : String) : IO Unit := do
   IO.FS.writeFile (r.dir / "words.proof") (← IO.FS.readFile "../math/words.proof")
   let pin := "cc44a48152cce702d7da3ddc7319bb6f4afea9ae60ab93fce8f6ae363eac6719"
   let out ← IO.Process.output {cmd := blood, args := #["prove","Checks/words/flag.blood","demo.flag",
-    "--frozen","Checks/words/flag.oath","--expect-claim",pin,"--proof",(r.dir / "flag.proof").toString,
+    "--oath","Checks/words/flag.oath","--expect-oath",pin,"--proof",(r.dir / "flag.proof").toString,
     "--budget","0","--emit-bir","--out",(r.dir / "flag.ogp").toString]}
   require s!"flag: {out.stdout} {out.stderr}" (out.exitCode == 0)
   let g ← graph r.dir "flag"
@@ -108,7 +108,7 @@ private def linked (r : Runner) : IO Unit := do
   flags r blood
   let pin := "9dbd8df31c3c8fa9be3ad86f102c88fb0f3c0d31e90eebd1f4b32bc30a6ee107"
   let out ← IO.Process.output {cmd := blood, args := #["prove","Checks/words/turn.blood","demo.turn",
-    "--frozen","Checks/words/turn.oath","--expect-claim",pin,"--proof","Checks/words/turn.proof",
+    "--oath","Checks/words/turn.oath","--expect-oath",pin,"--proof","Checks/words/turn.proof",
     "--budget","0","--emit-bir","--out",(r.dir / "turn.ogp").toString]}
   require s!"turn: {out.stdout} {out.stderr}" (out.exitCode == 0)
   let g ← graph r.dir "turn"
@@ -126,7 +126,7 @@ private def linked (r : Runner) : IO Unit := do
   let pin := "ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3"
   let spec := {doubleClaim with name := checked.claim.name, witness := 3}
   let out ← IO.Process.output {cmd := blood, args := #["prove","Checks/words/count.blood","demo.count",
-    "--frozen","Checks/words/count.oath","--expect-claim",pin,"--proof","Checks/words/trap.proof",
+    "--oath","Checks/words/count.oath","--expect-oath",pin,"--proof","Checks/words/trap.proof",
     "--counterexample","8:trap","--budget","0","--emit-bir","--out",(r.dir / "shift.ocv").toString]}
   require s!"shift: {out.stdout} {out.stderr}" (out.exitCode == 1 && out.stdout.startsWith "REFUTED")
   let obs := Failure.trap .shiftOutOfBounds (some 1)
