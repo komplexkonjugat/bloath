@@ -1,5 +1,5 @@
 import Oath.BIR.Generic.Packets
-import Oath.BIR.Decode
+import Oath.BIR.Wire
 
 /- One flat fetch space for the linked definitions. Slot and register
    addresses remain distinct. The same instruction can run at different

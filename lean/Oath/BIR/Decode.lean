@@ -1,4 +1,5 @@
 import Oath.BIR.CFG
+import Oath.BIR.Wire
 
 /- Independent reader for a deliberately narrow BIR v31 profile. One
    Report entry, closed pure direct calls, integer words and i64 pairs.
@@ -16,53 +17,6 @@ def Ty.isBytes : Ty → Bool
   | _ => false
 
 namespace Wire
-
-abbrev Read := StateT (List Nat) Option
-
-def byte : Read Nat
-  | b :: bs => if b < 256 then some (b,bs) else none
-  | [] => none
-
-def expect (v : Nat) : Read Unit := do guard ((← byte) = v)
-
--- bind.Pack: u8 is raw, u32/u64 are minimal unsigned LEB128.
-def packed : Nat → Read Nat
-  | 0 => failure
-  | k+1 => do
-    let b ← byte
-    if b < 128 then return b
-    let n ← packed k
-    guard (n ≠ 0)
-    return b - 128 + 128*n
-
-def uint (limit : Nat := 0xffffffff) : Read Nat := do
-  let n ← packed 10
-  guard (n ≤ limit)
-  return n
-
-def idBelow (n : Nat) : Read Nat := do
-  let i ← uint
-  guard (i < n)
-  return i
-
-def opt (r : Read α) : Read (Option α) := do
-  match ← byte with
-  | 0 => return none
-  | 1 => return some (← r)
-  | _ => failure
-
-def many (n : Nat) (r : Read α) : Read (List α) :=
-  (List.range n).mapM fun _ => r
-
-def vec (limit : Nat) (r : Read α) : Read (List α) := do many (← uint limit) r
-
-def zeros (n : Nat) : Read Unit := do
-  let _ ← many n (expect 0)
-
-def text : Read (List Nat) := do
-  let cs ← vec 128 byte
-  guard (!cs.isEmpty && cs.all (fun c => 32 ≤ c && c < 127))
-  return cs
 
 def scalar : Read Ty := do
   match ← byte with
@@ -87,10 +41,6 @@ def node (prior : List Ty) : Read Ty := do
     guard (prior[← uint]? = some .u8)
     return .bytes (← uint 1048576)
   | _ => failure
-
-def index (xs : List α) : Read α := do
-  let some x := xs[← uint]? | failure
-  return x
 
 -- No borrowed registers, RC flags, dead uses, or unused definitions.
 -- Expand only a bounded canonical RLE and check the slot facts at *every*
@@ -128,24 +78,8 @@ structure Layout where
   library : Bool
   frameEnd : Nat
 
--- Offsets are absolute, half open and zero based. Frame parsing works on
--- a bounded slice; its suffix ends at frameEnd, not at the envelope end.
-def position (stop : Nat) : Read Nat := do return stop - (← get).length
-
-inductive Role where
-  | ownership | bounds | arithmetic
-  deriving DecidableEq, Repr
-
-structure Span where
-  first : Nat
-  stop : Nat
-  role : Role
-  deriving DecidableEq, Repr
-
-def fieldAt (l : Layout) (role : Role) (read : Read α) : Read (α × Span) := do
-  let first ← position l.frameEnd
-  let a ← read
-  return (a,⟨first,← position l.frameEnd,role⟩)
+def fieldAt (l : Layout) (role : Role) (read : Read α) : Read (α × Span) :=
+  spanned l.frameEnd role read
 
 structure Located where
   first : Nat
@@ -220,13 +154,6 @@ inductive Projection where
   | field (high : Bool)
   | index (reg : Nat) (bounds : Bounds)
   deriving DecidableEq
-
-def bounds : Read Bounds := do
-  match ← byte with
-  | 0 => return .checked
-  | 1 => return .proved
-  | 2 => return .indexMax (← uint 0xffffffffffffffff)
-  | _ => failure
 
 def projection (l : Layout) (role : Role) : Read (Option Projection × List Span) := do
   match ← byte with
@@ -645,14 +572,8 @@ def functionBody (types : List Ty) (id first stop : Nat) (library := false) : Re
   let region := Region.mk id first stop (parsed.map Prod.snd) exported exportStart exportStop
   return ⟨⟨args.map Prod.snd,result,blocks⟩,regs,plans,exported,region⟩
 
-def frame (size : Nat) (types : List Ty) (id : Nat) (library := false) : Read Body := do
-  let len ← uint 65536
-  let bytes ← get
-  guard (len ≤ bytes.length)
-  let first := size - bytes.length
-  let some (f,[]) := (functionBody types id first (first+len) library).run (bytes.take len) | failure
-  set (bytes.drop len)
-  return f
+def frame (size : Nat) (types : List Ty) (id : Nat) (library := false) : Read Body :=
+  framed size 65536 fun first stop => functionBody types id first stop library
 
 -- Resolve calls only after reading all signatures. Remove the single
 -- allowed self edge; all remaining edges must form a reachable DAG.
@@ -727,14 +648,9 @@ def scalarEnvelope (release : Bool) : Read (Annotated Program) := do
 
 def envelope := scalarEnvelope false
 
-def exactRead (reader : Read α) (bytes : List Nat) : Option α := do
-  guard (bytes.length ≤ 65536)
-  let (p,[]) ← reader.run bytes | none
-  return p
-
 theorem erase_exact (reader : Read (Annotated α)) (bs : List Nat) :
     (exactRead reader bs).map Annotated.image = exactRead (Annotated.image <$> reader) bs := by
-  unfold exactRead
+  unfold exactRead readExact
   by_cases h : bs.length ≤ 65536
   · simp only [h,guard,ite_true,pure,bind,Option.bind_some,StateT.run,Functor.map,StateT.map]
     cases reader bs with
