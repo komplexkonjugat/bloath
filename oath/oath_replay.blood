@@ -1,4 +1,4 @@
-/// Linked graph replay. The consumer controls the approved claim, the
+/// Linked graph replay. The consumer controls the approved oath, the
 /// entire specification prefix and the exact theorem suffix. Only checked
 /// modules can appear between them.
 namespace oath
@@ -92,7 +92,7 @@ fn Artifact.store(e: Artifact, source: str, manifest: str, path: str) needs { st
     } catch { std.sys.IoError { path: dest, .. } => fail Problem { why: "cannot write evidence at $dest" } }
 }
 
-priv fn frozen_input(opt: Options, key: str) -> Option<str> needs { std.sys.Fs } fails { Problem } {
+fn graph_input(opt: Options, key: str) -> Option<str> needs { std.sys.Fs } fails { Problem } {
     if opt.evidence is .Some || opt.attachment is .Some { return opt.evidence.clone() }
     let dir = opt.cache ?? return .None
     for ext in ["ogp","ocv"] {
@@ -104,20 +104,42 @@ priv fn frozen_input(opt: Options, key: str) -> Option<str> needs { std.sys.Fs }
     .None
 }
 
-/// Take no proof-search path in frozen mode. Cache hits, explicit replay
-/// and freshly elaborated attachments converge before checking. The cache
-/// lookup uses the requested digest; the specification must still match it.
-fn run_frozen(p: Program, path: str, opt: Options, mut report: Report) -> Option<Verdict>
+// Only checked graphs reach publication. The requested subject selects a
+// cache location, never a verdict or an admission witness.
+fn Artifact.publish(e: Artifact, opt: Options, src: Option<str>, mut r: Report)
     needs { std.sys.Fs } fails { Problem }
 {
-    if p.views { return run_views(p,path,opt,mut report)? }
-    report.mode = "frozen"
+    let file = opt.reference.clone() ?? opt.frozen.clone() ?? opt.file.clone()
+    let dest = src.clone() ?? ""
+    if src is .None && opt.cache is .Some(dir) {
+        std.sys.Fs.make_dir_all(dir) ?? fail Problem { why: "cannot create the evidence cache at $dir" }
+        let suffix = if e.ocv.len() == 0 { "ogp" } else { "ocv" }
+        dest = "$dir/${r.subject}.$suffix"
+        e.store(opt.file,file,dest)?
+    }
+    if opt.output is .Some(output) {
+        e.store(opt.file,file,output)?
+        dest = output.clone()
+    }
+    r.evidence = move dest
+    r.cached = src is .Some && opt.evidence is .None
+}
+
+/// Take no proof-search path for a manifest. Cache hits, explicit replay
+/// and freshly elaborated attachments converge before checking. The cache
+/// lookup uses the requested digest; the specification must still match it.
+fn run_manifest(p: Program, opt: Options, mut report: Report) -> Option<Verdict>
+    needs { std.sys.Fs } fails { Problem }
+{
+    let path = opt.frozen ?? fail Problem { why: "missing oath manifest" }
+    report.mode = if p.views { "slices" } else { "frozen" }
     report.evidence_format = LINKED_GRAPH
     report.implementation = implementation(p)
-    let expected = opt.expected ?? fail Problem { why: "verification with an Oath manifest requires --expect-oath" }
+    let expected = opt.expected ?? fail Problem { why: "verification with an oath manifest requires --expect-oath" }
     let key = binding(expected,report.implementation)
     report.subject = key.clone()
-    let src = frozen_input(opt,key)?
+    let src = graph_input(opt,key)?
+    if p.views { return run_views(p,path,expected,opt,src,mut report)? }
     let artifact = Artifact { frames: oath.proof.GraphFrames {} }
     let graph: Vec<oath.core.Segment> = []
     let request: Option<Point> = .None
@@ -141,7 +163,7 @@ fn run_frozen(p: Program, path: str, opt: Options, mut report: Report) -> Option
     let meter = Meter { enabled: opt.costs }
     let a = meter.specification(path,machine)?
     report.oath_hash = a.claim.clone()
-    if expected != a.claim { fail Problem { why: "Oath hash differs from --expect-oath" } }
+    require_oath(expected,a.claim)?
     let t = trace(p)?
     require_interface(a.manifest,p,t)?
     if t.fueled() && request is .None {
@@ -169,7 +191,7 @@ fn run_frozen(p: Program, path: str, opt: Options, mut report: Report) -> Option
         return .None
     }
     if src is .None {
-        let file = opt.attachment ?? fail Problem { why: "supply --proof or a checked cache entry for this Oath" }
+        let file = opt.attachment ?? fail Problem { why: "supply --proof or a checked cache entry for this oath" }
         artifact = Artifact { frames: meter.attachment_graph(a,roots,file)? }
         graph = artifact.decode()?
     }
@@ -194,26 +216,12 @@ fn run_frozen(p: Program, path: str, opt: Options, mut report: Report) -> Option
                 domain: "represented inputs satisfying ${m.domain}", result: "same normal result, equal to ${m.function}",
                 spec_module: .Some(a.prefix.len()-1) }) })
         }
-        let usage = oath.core.Usage { fuel: cost.fuel, peak_nodes: cost.peak_nodes }
-        .Proved { admitted: "unavailable", excluded: "unavailable", total: "unavailable",
-                  nodes: cost.nodes, usage, ocs: 0, ocp: 0 }
+        graph_verdict(cost)
     }
     if opt.dump { report.goals = frozen_template(p,a,roots)? }
     meter.graph(graph,cost)?
     report.costs = cost_report(move meter)
-    let dest = src.clone() ?? ""
-    if src is .None && opt.cache is .Some(dir) {
-        std.sys.Fs.make_dir_all(dir) ?? fail Problem { why: "cannot create the evidence cache at $dir" }
-        let ext = if request is .Some { "ocv" } else { "ogp" }
-        dest = "$dir/$key.$ext"
-        artifact.store(opt.file,path,dest)?
-    }
-    if opt.output is .Some(output) {
-        artifact.store(opt.file,path,output)?
-        dest = output.clone()
-    }
-    report.evidence = move dest
-    report.cached = src is .Some && opt.evidence is .None
+    artifact.publish(opt,src,mut report)?
     artifact.describe(mut report,graph.len(),cost)
     .Some(move verdict)
 }

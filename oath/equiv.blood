@@ -3,21 +3,30 @@
 /// roots in order. All three theorem statements are reconstructed here.
 namespace oath
 
-fn equiv_key(claim: str, left: str, right: str) -> [u8;32] {
-    let subject = ("oath.equiv.v1",claim.clone(),(left.clone(),right.clone()))
-    std.crypto.sha256(blood.codec.pack(subject).view_of())
+// Equal hashes can survive an unrelated edit to a specification module.
+// Composition also needs one common ordered declaration prefix.
+fn require_common_spec(expected: str, left: str, right: str, a: Vec<oath.core.Segment>, b: Vec<oath.core.Segment>)
+    fails { Problem }
+{
+    require_oath(expected,left)?
+    require_oath(expected,right)?
+    let bad = Problem { why: "equiv requires a shared specification graph" }
+    if a.len() != b.len() { fail bad }
+    for i in 0..a.len() {
+        if a[i].deps != b[i].deps || a[i].spec != b[i].spec { fail bad }
+    }
 }
 
 struct Side { approved: Approved, trace: Trace, roots: Roots }
 
-priv fn side(p: Program, move t: Trace, move a: Approved, extra: oath.core.Segment,
+priv fn side(p: Program, impl_id: str, move t: Trace, move a: Approved, extra: oath.core.Segment,
              recursion: Option<oath.core.Segment>) -> Side fails { Problem } {
     require_interface(a.manifest,p,t)?
     if t.fueled() { a.add_loops(extra.clone())? }
     if t.recursion is .Some {
         a.add_recursion(recursion.clone() ?? fail Problem { why: "missing recursion library" })?
     }
-    let roots = frozen_roots(a,t,binding(a.claim,implementation(p)))?
+    let roots = frozen_roots(a,t,binding(a.claim,impl_id))?
     Side { approved: move a, trace: move t, roots }
 }
 
@@ -73,7 +82,7 @@ struct Comparison {
     equality: Equation
 }
 
-fn comparison(p: Program, q: Program, opt: EquivOptions, graph: Vec<oath.core.Segment>, mut meter: Meter) -> Comparison
+fn comparison(p: Program, q: Program, pair: PairSubject, opt: EquivOptions, graph: Vec<oath.core.Segment>, mut meter: Meter) -> Comparison
     needs { std.sys.Fs } fails { Problem }
 {
     let machine = if graph.len() == 0 { machine_library(p.base)? } else { graph[0].clone() }
@@ -81,32 +90,22 @@ fn comparison(p: Program, q: Program, opt: EquivOptions, graph: Vec<oath.core.Se
     let a = meter.specification(opt.left.manifest,machine)?
     meter.side = "right "
     let b = meter.specification(opt.right.manifest,machine)?
-    if a.claim != opt.expected || b.claim != opt.expected {
-        fail Problem { why: "Oath hash differs from --expect-oath" }
-    }
-    // Semantic claim identities can survive an unrelated edit to a spec
-    // module. Composition also needs one common ordered declaration prefix.
+    require_common_spec(opt.expected,a.claim,b.claim,a.prefix,b.prefix)?
     let n = a.prefix.len()
-    let bad = Problem { why: "equiv requires a shared specification graph" }
-    if n != b.prefix.len() { fail bad }
-    for i in 0..n {
-        if a.prefix[i].deps != b.prefix[i].deps || a.prefix[i].spec != b.prefix[i].spec { fail bad }
-    }
     let extra = if graph.len() == 0 { loop_library(p.base)? } else {
         graph.get_cloned(n) ?? fail Problem { why: "missing loop library in equivalence graph" }
     }
     // EqualRuns and substitute are pinned even for two scalar programs.
     require_loops(machine,extra)?
-    let key = equiv_key(a.claim,implementation(p),implementation(q))
     let u = trace(p)?
     let v = trace(q)?
     let recursion = if u.recursion is .Some || v.recursion is .Some {
         if graph.len() == 0 { Option.Some(recursion_library(p.base,n)?) }
         else { graph.get_cloned(n+1) }
     } else { Option<oath.core.Segment>.None }
-    let left = side(p,move u,move a,extra,recursion)?
-    let right = side(q,move v,move b,extra,recursion)?
-    let equality = equation(left,right,extra,key)?
+    let left = side(p,pair.left,move u,move a,extra,recursion)?
+    let right = side(q,pair.right,move v,move b,extra,recursion)?
+    let equality = equation(left,right,extra,pair.key)?
     Comparison { left, right, extra, recursion, equality }
 }
 

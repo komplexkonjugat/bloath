@@ -11,9 +11,9 @@ struct ViewSide {
     leaf: Option<LeafGoals> = .None
 }
 
-fn view_side(p: Program, move a: ViewSpec, move t: Trace) -> ViewSide fails { Problem } {
+fn view_side(p: Program, impl_id: str, move a: ViewSpec, move t: Trace) -> ViewSide fails { Problem } {
     a.interface(p,t)?
-    let key = binding(a.claim,implementation(p))
+    let key = binding(a.claim,impl_id)
     let leaf: Option<LeafGoals> = .None
     if p.leaves.len() != 0 { leaf = .Some(leaf_goals(p.leaf(p.leaves[0].id)?,a.prefix[0])?) }
     ViewSide { approved: move a, trace: move t, key, leaf }
@@ -131,9 +131,13 @@ fn ViewSide.check(s: ViewSide, graph: Vec<oath.core.Segment>, root: u64, swap: b
     a.check_roles(graph,caller,a.roles(s.trace,s.key,.None,has_swap)?)?
 }
 
-fn ViewSide.confirm(s: ViewSide, p: Program) fails { Problem } {
-    if s.leaf is .Some(l) { confirm_return(p.leaf(p.leaves[0].id)?,l.body,[0,1])? }
-    if !(observe_library(p,s.trace,s.approved.request.witness)? is .Normal) {
+fn confirm_view(p: Program, t: Trace, witness: Vec<ViewArg>, leaf: Option<LeafGoals>) fails { Problem } {
+    if leaf is .Some(l) { confirm_return(p.leaf(p.leaves[0].id)?,l.body,[0,1])? }
+    if !(observe_library(p,t,witness)? is .Normal) {
         fail Problem { why: "the structured admission witness did not return normally" }
     }
+}
+
+fn ViewSide.confirm(s: ViewSide, p: Program) fails { Problem } {
+    confirm_view(p,s.trace,s.approved.request.witness,s.leaf)?
 }

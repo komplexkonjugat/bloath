@@ -10,7 +10,7 @@ priv fn manifest_check(path: str, project: Option<str>, requested: Options) -> V
     let stem = path[0..path.len-5]
     let file = project.clone() ?? "$stem.blood"
     let proof = requested.attachment.clone() ?? "$stem.proof"
-    let opt = Options { file, target: name, frozen: .Some(path.clone()), attachment: .Some(proof), check_manifest: true,
+    let opt = Options { file, target: name, frozen: .Some(path.clone()), attachment: .Some(proof),
                         expected: .Some(requested.expected.clone() ?? review.oath_hash), json: requested.json, costs: requested.costs }
     verify(opt)
 }

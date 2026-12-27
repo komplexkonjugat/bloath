@@ -145,7 +145,7 @@ test "equiv replay refuses rebound code, wrong statements and damaged proofs wit
     // including the full ordered digest in the equality label.
     let other = changed_increment(p)?
     let key = binding(first.oath_hash,implementation(other))
-    let pair = equiv_key(first.oath_hash,implementation(other),implementation(q))
+    let pair = pair_subject(.Equiv,first.oath_hash,other,q)?.key
     let bad = original.clone()
     bad[5].spec.entries[0].name = "entry_${key[0..32]}"
     bad[5].spec.entries[1].name = "live_${key[32..64]}"
@@ -215,10 +215,11 @@ test "equiv requires evaluator confirmation of both witnesses even for a valid c
     rev.right = opt.left.clone()
     for (a,b,req) in [(p.clone(),q.clone(),opt),(q,p,rev)] {
         let meter = Meter {}
-        let c = comparison(a,b,req,[],mut meter)?
+        let pair = pair_subject(.Equiv,req.expected,a,b)?
+        let c = comparison(a,b,pair,req,[],mut meter)?
         let e = c.compose(req.left.proof,req.right.proof,mut meter)?
         let _ = c.check(e.decode()?)?
-        let id = std.enc.hex_str(equiv_key(req.expected,implementation(a),implementation(b)))
+        let id = std.enc.hex_str(pair.key)
         e.store(req.left.file,req.left.manifest,"$dir/$id.ogp")?
         let hit = req.clone()
         hit.left.proof = ""

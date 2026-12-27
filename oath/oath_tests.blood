@@ -11,8 +11,7 @@ fn double_options() -> Options {
 fn frozen_report(p: Program, opt: Options) -> Report needs { std.sys.Fs } fails { Problem } {
     let report = Report { file: opt.file.clone(), target: p.target.clone() }
     report.identify(p)
-    let path = opt.frozen ?? fail Problem { why: "missing test manifest" }
-    if run_frozen(p,path,opt,mut report)? is .Some(v) { report.accept(move v) }
+    if run_manifest(p,opt,mut report)? is .Some(v) { report.accept(move v) }
     report
 }
 

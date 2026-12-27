@@ -37,16 +37,24 @@ test "direct reference replay binds both closures, recomputes counterexamples an
     std.sys.Fs.write_atomic("$dir/id.proof",ID_PROOF)?
     try {
         let tool = test_compiler(dir)?
-        let p = tool.reference(path,.None,"$dir/reference")?
+        let (p,_,_) = tool.selected_source(path,.None,"$dir/reference")?
         let q = compile("fn id(n: i64) -> i64 { n }","id")?
-        let digest = pin(p,.Some(7))?
-        assert digest.value == 7 && pin(p,.Some(1))?.oath_hash == digest.oath_hash
+        let digest = admit_reference(p,.Some(7))?.signature
+        assert digest.value == 7 && admit_reference(p,.Some(1))?.signature.oath_hash == digest.oath_hash
         let opt = Options { file: "$dir/id.blood", reference: .Some(path.clone()), target: "id",
                             witness: .Some(7), expected: .Some(digest.oath_hash.clone()), cache: .Some("$dir/cache"), costs: true }
         let r = Report { file: opt.file.clone(), target: opt.target.clone() }
         assert run_reference(p,q,opt,mut r)? is .Some((.Proved,.Absent))
         assert r.graph is .Some && r.costs is .Some && r.witness == [7u64] && !r.cached
         let good = r.evidence.clone()
+        // A matching graph cannot vouch for a subject copied from another
+        // link, even when the candidate bytes themselves have not changed.
+        let stale = q.clone()
+        stale.key = p.key
+        assert (try run_reference(p,stale,opt,mut r)) is .Err(Problem { why: "linked program differs from its subject" })
+        let changed = p.clone()
+        changed.bir = q.bir
+        assert (try admit_reference(changed,.Some(7))) is .Err
         std.sys.Fs.write_atomic("$dir/id.proof","import loops\nattach entry := ?\n")?
         opt.budget = 0
         assert run_reference(p,q,opt,mut r)? is .Some((.Proved,.Absent)) && r.cached
@@ -86,8 +94,8 @@ test "direct reference replay binds both closures, recomputes counterexamples an
         assert run_reference(p,bad,opt,mut r)? is .Some((.Refuted,.Absent))
         assert (try run_reference(p,q,opt,mut r)) is .Err
         let trap = compile(ID_SOURCE.replace("{ x }","{ 1 % x }"),"original")?
-        assert (try pin(trap,.None)) is .Err
-        opt.expected = .Some(pin(trap,.Some(1))?.oath_hash)
+        assert (try admit_reference(trap,.None)) is .Err
+        opt.expected = .Some(admit_reference(trap,.Some(1))?.signature.oath_hash)
         opt.witness = .Some(1)
         opt.evidence = .None
         opt.counter = .Some("9")
@@ -172,7 +180,7 @@ test "direct reference recovers the written interval and the actual denial edges
         assert (try reference(q,b)) is .Err
         c.check_candidate(q,b)?
         let digest = c.hash(p)
-        let key = direct_key(digest,implementation(p),implementation(q))
+        let key = pair_subject(.Reference,digest,p,q)?.key
         let l = direct_library(p.base,[],.Loops)?
         let roots = c.roots(l,a,b,key)?
         let text = l.template(p,roots)?

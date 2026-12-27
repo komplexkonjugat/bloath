@@ -1,0 +1,102 @@
+/// Identities are derived from the selected link. Keep the existing domain
+/// tags and field order for contract certificates and linked proof graphs.
+namespace oath
+
+priv fn definitions(sources: Vec<Source>) -> Vec<(blood_core.DefName,str)> {
+    [(s.definition.clone(),s.text.clone()) for s in sources]
+}
+
+@derive(bind.Pack)
+priv struct Subject {
+    oath_version: str = VERSION
+    blood_version: str = blood.BLOOD_VERSION
+    blood_revision: str = BLOOD_REVISION
+    image: blood.Hash
+    model: str = MODEL
+    checker: str = CHECKER
+    base: str = BASE_SHA256
+    iteration: str = SCAN_SHA256
+    machine: str = MACHINE_SHA256
+    loops: str = LOOPS_SHA256
+    recursion: str = RECURSION_SHA256
+    library: blood.Hash
+    axioms: Vec<str> = []
+    target: str
+    definitions: Vec<(blood_core.DefName, str)>
+    bir: blood.Hash
+}
+
+fn subject_key(target: str, image: blood.Hash, library: blood.Hash, sources: Vec<Source>, bir: blood.Hash) -> blood.Hash {
+    let subject = Subject { target: target.clone(), image, library, definitions: definitions(sources), bir }
+    blood.digest("oath.subject.v2",blood.codec.pack(subject).view_of())
+}
+
+fn Program.check_identity(p: Program) fails { Problem } {
+    if p.sources.len() == 0 || p.sources[0].name != p.target ||
+       blood.digest("oath.bir.v1",p.module.bytes.view_of()) != p.bir ||
+       subject_key(p.target,p.image,p.library,p.sources,p.bir) != p.key {
+        fail Problem { why: "linked program differs from its subject" }
+    }
+}
+
+@derive(bind.Pack)
+priv struct ImplementationKey {
+    tag: str = "oath.implementation.v1"
+    model: str = MODEL
+    target: str
+    platform: str
+    image: blood.Hash
+    store: blood.Hash
+    definitions: Vec<(blood_core.DefName,str)>
+    bir_version: u8 = compiler.WIRE_VERSION
+    bir: blood.Hash
+    execution: str = "Report/AllowWithProof/Refuse"
+    steps: u64 = REPLAY_STEPS
+}
+
+fn implementation(p: Program) -> str {
+    let key = ImplementationKey {
+        target: p.target.clone(), platform: p.platform.clone(), image: p.image, store: p.library,
+        definitions: definitions(p.sources), bir: p.bir
+    }
+    if p.views {
+        key.tag = "oath.implementation.slices.v2"
+        key.execution = "Library/AllowWithProof/Refuse"
+        let leaves = [(leaf.id,blood.digest("oath.bir.v1",leaf.module.bytes.view_of())) for leaf in p.leaves]
+        return sha(blood.codec.pack((move key,move leaves)).view_of())
+    }
+    sha(blood.codec.pack(key).view_of())
+}
+
+fn binding(hash: str, impl: str) -> str {
+    sha(blood.codec.pack(("oath.binding.v1",hash.clone(),impl.clone())).view_of())
+}
+
+fn total_key(impl: str) -> [u8;32] {
+    std.crypto.sha256(blood.codec.pack(("oath.views.total.v1",impl.clone())).view_of())
+}
+
+@derive(Copy)
+enum ComparisonKind { Reference, Equiv }
+
+struct PairSubject { left: str, right: str, key: [u8;32] }
+
+fn pair_key(kind: ComparisonKind, hash: str, left: str, right: str) -> [u8;32] {
+    let tag = match kind { .Reference => "oath.reference.pair.v1", .Equiv => "oath.equiv.v1" }
+    std.crypto.sha256(blood.codec.pack((tag,hash.clone(),(left.clone(),right.clone()))).view_of())
+}
+
+// The cache address and the theorem label must name the same ordered pair.
+fn pair_subject(kind: ComparisonKind, hash: str, p: Program, q: Program) -> PairSubject fails { Problem } {
+    if p.image != q.image || p.library != q.library || p.platform != q.platform {
+        fail Problem { why: "reference and implementation use different compiler inputs" }
+    }
+    let left = implementation(p)
+    let right = implementation(q)
+    let key = pair_key(kind,hash,left,right)
+    PairSubject { left, right, key }
+}
+
+fn require_oath(expected: str, actual: str) fails { Problem } {
+    if expected != actual { fail Problem { why: "oath hash differs from --expect-oath" } }
+}

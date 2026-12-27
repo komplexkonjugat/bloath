@@ -103,39 +103,3 @@ fn DirectLibrary.simple(l: DirectLibrary, c: Reference, a: Trace, b: Trace, root
         why: "automatic equality proof incomplete; use goals and a sibling .proof" }
     artifact_of(graph)?
 }
-
-fn run_locked(entry: LockedOath, baseline: Baseline, q: Program, options: Options, mut r: Report)
-    -> Option<(Verdict,ReleaseProof)> needs { std.sys.Fs } fails { Problem }
-{
-    let opt = options.clone()
-    let sig = entry.signature
-    if q.target != entry.function || opt.frozen is .Some || opt.safety || opt.callee_proof is .Some ||
-       opt.dump_callee || opt.expected is .Some(hash) && hash != sig.oath_hash {
-        fail Problem { why: "selected obligation conflicts with oath.lock or --expect-oath" }
-    }
-    opt.expected = .Some(sig.oath_hash.clone())
-    opt.witness = .Some(sig.witness[0])
-    opt.reference = .Some(baseline.path.clone())
-    opt.pinned = true
-    opt.baseline_proof = baseline.attachment.clone()
-    run_reference(baseline.program,q,opt,mut r)?
-}
-
-fn verify_locked(mut tool: Compiler, mut batch: Checkout, input: Capture, opt: Options, t: Target,
-                 entry: LockedOath, dir: str) -> Report
-    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process }
-{
-    let r = Report { file: opt.file.clone(), target: t.name.clone(), mode: "reference" }
-    try {
-        let baseline = entry.reopen(mut tool,dir)?
-        let q = tool.link(mut batch,t.name,LinkOptions { single_file: input.single_file })?
-        if !t.matches(q.sources[0]) { fail Problem { why: "different pinned definition" } }
-        r.identify(q)
-        if run_locked(entry,baseline,q,opt,mut r)? is .Some((verdict,all)) {
-            finish(q,opt,move verdict,mut r,all)?
-        }
-    } catch {
-        Problem { why, diagnostic } => { r.reason = why; r.diagnostic = move diagnostic }
-    }
-    r
-}

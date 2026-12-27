@@ -26,7 +26,7 @@ fn word(name: str) -> Word fails { Problem } {
         "u16" => 16
         "u32" => 32
         "u64" | "i64" => 64
-        _ => fail Problem { why: "unsupported Oath word type `$name`" }
+        _ => fail Problem { why: "unsupported oath word type `$name`" }
     }
     Word { width, signed: name == "i64" }
 }
@@ -34,20 +34,20 @@ fn word(name: str) -> Word fails { Problem } {
 fn Word.contains(w: Word, n: u64) -> bool { n <= maximum(if w.signed { 63u64 } else { w.width }) }
 
 fn Manifest.arguments(m: Manifest, xs: Vec<u64>) fails { Problem } {
-    if m.inputs.len() != xs.len() { fail Problem { why: "wrong number of Oath inputs" } }
+    if m.inputs.len() != xs.len() { fail Problem { why: "wrong number of oath inputs" } }
     let bits = 0u64
     for i in 0..xs.len() {
         let w = word(m.inputs[i])?
         bits += w.width
-        if bits > 64 { fail Problem { why: "more than 64 Oath input bits" } }
+        if bits > 64 { fail Problem { why: "more than 64 oath input bits" } }
         if !w.contains(xs[i]) { fail Problem { why: "input $i outside the represented ${m.inputs[i]} range" } }
     }
 }
 
 fn parse_manifest(text: str) -> Manifest fails { Problem } {
-    let m = std.json.decode<Manifest>(text) ?? fail Problem { why: "invalid or non-strict Oath manifest JSON" }
+    let m = std.json.decode<Manifest>(text) ?? fail Problem { why: "invalid or non-strict oath manifest JSON" }
     if m.version != 1 || (m.mode != "oath" && m.mode != "frozen") || m.model != MODEL {
-        fail Problem { why: "expected a version 1 Oath manifest for $MODEL" }
+        fail Problem { why: "expected a version 1 oath manifest for $MODEL" }
     }
     if m.target == "" || m.inputs.len() == 0 || !oath.proof.binder_name(m.domain) ||
        !oath.proof.binder_name(m.function) || !m.spec.ends_with(".proof") ||
@@ -60,8 +60,8 @@ fn parse_manifest(text: str) -> Manifest fails { Problem } {
 }
 
 fn manifest(path: str) -> Manifest needs { std.sys.Fs } fails { Problem } {
-    let bytes = std.sys.Fs.read_regular_bounded(path,16384) ?? fail Problem { why: "cannot read Oath manifest at $path" }
-    let text = std.bytes.to_str(bytes.view_of()) ?? fail Problem { why: "expected UTF-8 Oath manifest" }
+    let bytes = std.sys.Fs.read_regular_bounded(path,16384) ?? fail Problem { why: "cannot read oath manifest at $path" }
+    let text = std.bytes.to_str(bytes.view_of()) ?? fail Problem { why: "expected UTF-8 oath manifest" }
     parse_manifest(text)?
 }
 
@@ -166,39 +166,6 @@ fn Meter.checked_claim(mut meter: Meter, m: Manifest, graph: Vec<oath.core.Segme
     let key = ClaimKey { inputs: m.inputs.clone(), result: m.result.clone(),
                         domain: std.enc.hex_str(domain), function: std.enc.hex_str(function) }
     sha(blood.codec.pack(key).view_of())
-}
-
-@derive(bind.Pack)
-priv struct ImplementationKey {
-    tag: str = "oath.implementation.v1"
-    model: str = MODEL
-    target: str
-    platform: str
-    image: blood.Hash
-    store: blood.Hash
-    definitions: Vec<(blood_core.DefName,str)>
-    bir_version: u8 = compiler.WIRE_VERSION
-    bir: blood.Hash
-    execution: str = "Report/AllowWithProof/Refuse"
-    steps: u64 = REPLAY_STEPS
-}
-
-fn implementation(p: Program) -> str {
-    let key = ImplementationKey {
-        target: p.target.clone(), platform: p.platform.clone(), image: p.image, store: p.library,
-        definitions: [(s.definition.clone(),s.text.clone()) for s in p.sources], bir: p.bir
-    }
-    if p.views {
-        key.tag = "oath.implementation.slices.v2"
-        key.execution = "Library/AllowWithProof/Refuse"
-        let leaves = [(leaf.id,blood.digest("oath.bir.v1",leaf.module.bytes.view_of())) for leaf in p.leaves]
-        return sha(blood.codec.pack((move key,move leaves)).view_of())
-    }
-    sha(blood.codec.pack(key).view_of())
-}
-
-fn binding(claim: str, impl: str) -> str {
-    sha(blood.codec.pack(("oath.binding.v1",claim.clone(),impl.clone())).view_of())
 }
 
 @derive(std.Json)

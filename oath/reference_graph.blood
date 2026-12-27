@@ -119,10 +119,6 @@ fn DirectLibrary.template(l: DirectLibrary, p: Program, roots: Roots) -> str fai
     "$header$text"
 }
 
-fn direct_key(hash: str, ref_id: str, impl_id: str) -> [u8;32] {
-    std.crypto.sha256(blood.codec.pack(("oath.reference.pair.v1",hash.clone(),(ref_id.clone(),impl_id.clone()))).view_of())
-}
-
 fn Reference.roots(c: Reference, l: DirectLibrary, a: Trace, b: Trace, key: [u8;32]) -> Roots fails { Problem } {
     let g = l.tree()
     let nat = g.prim(.Nat)
