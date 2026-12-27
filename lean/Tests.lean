@@ -10,6 +10,7 @@ import Checks.Immutable
 import Checks.SearchTests
 import Checks.DifferenceTests
 import Checks.Optimization
+import Checks.Multisite
 import Checks.Direct
 import Oath.Examples
 
@@ -223,6 +224,7 @@ def main (args : List String) : IO Unit := IO.FS.withTempDir fun dir => do
   conversion r
   framing r
   graphTests r
+  Multisite.tests
   if let some path := args.head? then
     corpus r path
     graphCorpus r path

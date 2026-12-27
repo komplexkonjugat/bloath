@@ -1,6 +1,7 @@
 import Oath
 import Oath.Examples
 import Checks.PrimeSpec
+import Checks.Multisite
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
 
@@ -294,6 +295,46 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Slice.Total.optimized
 #print axioms Oath.BIR.Slice.Total.bound
 #print axioms Oath.BIR.Slice.Total.refuse
+#print axioms Oath.BIR.Generic.V31.inventory
+#print axioms Oath.BIR.Generic.Loans.bracket
+#print axioms Oath.BIR.Generic.Memory.restore
+#print axioms Oath.BIR.Generic.Memory.unwind_frame
+#print axioms Oath.BIR.Generic.Memory.frame
+#print axioms Oath.BIR.Generic.request_step
+#print axioms Oath.BIR.Generic.opaque_step
+#print axioms Oath.BIR.Generic.replacement
+#print axioms Oath.BIR.Generic.fetch_rewrite
+#print axioms Oath.BIR.Generic.promote_idem
+#print axioms Oath.BIR.Generic.blame_rewrite
+#print axioms Oath.BIR.Generic.compose
+#print axioms Oath.BIR.Generic.same_set
+#print axioms Oath.BIR.Generic.commute
+#print axioms Oath.BIR.Generic.at_visit
+#print axioms Oath.BIR.Generic.step_iff
+#print axioms Oath.BIR.Generic.reachable_iff
+#print axioms Oath.BIR.Generic.Infinite.visit
+#print axioms Oath.BIR.Generic.infinite_iff
+#print axioms Oath.BIR.Generic.simultaneous
+#print axioms Oath.BIR.Generic.no_new_gap
+#print axioms Oath.BIR.Generic.Batch.recovered
+#print axioms Oath.BIR.Generic.Batch.scanned
+#print axioms Oath.BIR.Generic.Batch.validated
+#print axioms Oath.BIR.Generic.Batch.Exact.changed
+#print axioms Oath.BIR.Generic.Batch.scan_permute
+#print axioms Oath.BIR.Generic.Batch.permute
+#print axioms Oath.BIR.Generic.Batch.Exact.safe
+#print axioms Oath.BIR.Generic.Batch.sound
+#print axioms Checks.Multisite.tick_step
+#print axioms Checks.Multisite.walk_reachable
+#print axioms Checks.Multisite.passes_iff
+#print axioms Checks.Multisite.visit
+#print axioms Checks.Multisite.refused
+#print axioms Checks.Multisite.exit_reached
+#print axioms Checks.Multisite.unsafe_among_safe
+#print axioms Checks.Multisite.proof_gap
+#print axioms Checks.Multisite.opaque_reply
+#print axioms Checks.Multisite.opaque_index
+#print axioms Checks.Multisite.late_visit
 #print axioms Checks.Primes.pairs_iff
 #print axioms Checks.Primes.recurrence
 #print axioms Checks.Primes.count_denotes
@@ -310,16 +351,20 @@ run_cmd
   -- generated and private names need not begin with the Oath namespace.
   let env ← getEnv
   let mut count : Nat := 0
-  for (name,_) in env.constants do
+  for (name,decl) in env.constants do
     let some idx := env.getModuleIdxFor? name | continue
     let origin := env.header.moduleNames[idx.toNat]!
-    unless (`Oath).isPrefixOf origin || origin == `Checks.PrimeSpec do continue
+    let constructive := (`Oath.BIR.Generic).isPrefixOf origin ||
+      (origin == `Checks.Multisite && decl.isTheorem)
+    unless (`Oath).isPrefixOf origin || origin == `Checks.PrimeSpec || constructive do continue
     for ax in ← collectAxioms name do
+      if constructive && ax == ``Classical.choice then
+        throwError "{name} uses choice in the generic BIR proof"
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
         throwError "{name} depends on forbidden axiom {ax}"
     count := count + 1
   if count == 0 then throwError "expected imported Oath declarations"
-  logInfo m!"Audited {count} declarations in the imported Oath modules and Checks.PrimeSpec"
+  logInfo m!"Audited {count} declarations in Oath, Checks.PrimeSpec and the multisite proofs"
 
 /- Charge the literal fuel of every closed checker equation in the
    kernel smoke module, including negative cases. A new success or refusal

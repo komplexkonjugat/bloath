@@ -15,7 +15,7 @@ private def roots (file : System.FilePath) : IO (Array String) := do
     throw (IO.userError s!"empty or duplicate theorem selection in {file}")
   return names.toArray
 
-private def check (modules names : Array String) : IO Unit := IO.FS.withTempDir fun dir => do
+private def check (modules names : Array String) (constructive := false) : IO Unit := IO.FS.withTempDir fun dir => do
   let bin := (← IO.appPath).parent.getD "."
   let path := dir / "proofs.ndjson"
   let config := dir / "nanoda.json"
@@ -37,11 +37,13 @@ private def check (modules names : Array String) : IO Unit := IO.FS.withTempDir 
   let invoke := fun allowed => do
     IO.FS.writeFile config (settings allowed).compress
     IO.Process.output {cmd := (bin / "nanoda_bin").toString, args := #[config.toString]}
-  -- The closure does use choice. A reduced allowlist must reject it.
-  let negative ← invoke ["propext","Quot.sound"]
-  unless negative.exitCode != 0 && negative.stderr.contains "unpermitted axiom \"Classical.choice\"" do
-    throw (IO.userError s!"unexpected result of nanoda axiom control: {negative.stderr}")
-  let result ← invoke ["propext","Classical.choice","Quot.sound"]
+  -- The existing aggregate uses choice. Require the smaller allowlist
+  -- to accept the generic BIR closure and to reject the aggregate.
+  let restricted ← invoke ["propext","Quot.sound"]
+  let result ← if constructive then pure restricted else do
+    unless restricted.exitCode != 0 && restricted.stderr.contains "unpermitted axiom \"Classical.choice\"" do
+      throw (IO.userError s!"unexpected result of nanoda axiom control: {restricted.stderr}")
+    invoke ["propext","Classical.choice","Quot.sound"]
   unless result.exitCode == 0 && result.stdout.contains "declarations with no errors" do
     throw (IO.userError s!"nanoda rejected export ({result.exitCode}): {result.stderr}")
   for name in names do
@@ -145,8 +147,19 @@ def main (args : List String) : IO Unit := do
            "direct_refused","partial_refused","infinite_refused","interval_refused","total_refused",
            "budget"].all (fun n => refusals.contains s!"Refusal.{n}") do
     throw (IO.userError "incomplete universal refusal or kernel smoke suite")
-  let base := #["Oath","Oath.Examples","Refusal","Checks.PrimeSpec"]
+  let base := #["Oath","Oath.Examples","Refusal","Checks.PrimeSpec","Checks.Multisite"]
   let names := names ++ refusals
+  let generic := names.filter fun n => n.startsWith "Oath.BIR.Generic." ||
+    n.startsWith "Checks.Multisite." || n.startsWith "Refusal.batch_"
+  unless ["V31.inventory","Loans.bracket","Memory.frame","opaque_step","blame_rewrite",
+          "compose","commute","at_visit","reachable_iff","infinite_iff","simultaneous",
+          "no_new_gap","Batch.validated","Batch.Exact.changed","Batch.permute","Batch.sound"].all
+            (fun n => generic.contains s!"Oath.BIR.Generic.{n}") &&
+      ["unsafe_among_safe","opaque_index","proof_gap","late_visit"].all
+            (fun n => generic.contains s!"Checks.Multisite.{n}") &&
+      ["valid","hidden","wrong_site","spans"].all (fun n => generic.contains s!"Refusal.batch_{n}") do
+    throw (IO.userError "incomplete generic BIR or simultaneous elimination proofs")
+  check base generic true
   match args with
   | [] => check base names
   | ["--full-artifacts"] =>
