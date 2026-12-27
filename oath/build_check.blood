@@ -229,7 +229,7 @@ priv fn has_guards(f: compiler.BirFunction) -> bool {
     false
 }
 
-priv fn CheckedBuild.automatic(mut checked: CheckedBuild, pr: Project, row: BuildFunction, sites: blood.drive.ImportSites,
+priv fn CheckedBuild.automatic(mut checked: CheckedBuild, pr: Project, row: BuildFunction, required: bool, sites: blood.drive.ImportSites,
                                prog: blood.query.ClosedBundle, plan: blood.emit.ShardPlan, inp: blood.emit.DirectEmitInput)
     -> bool needs { std.sys.Fs } fails { Problem }
 {
@@ -244,11 +244,13 @@ priv fn CheckedBuild.automatic(mut checked: CheckedBuild, pr: Project, row: Buil
     let source = describe(sites,row.def,false,body)?
     if source.file != row.file { fail Problem { why: "safety entry source changed" } }
     let suggestion = suggest_safety(original.view_of(),0)?
-    let inferred = false
-    if pr.explain || row.marked && suggestion is .None {
-        let review = review_safety(original.view_of(),image,source,suggestion)?
-        inferred = review.inferred.len() != 0 && review.remaining.len() == 0 && review.unmodeled.len() == 0
-        if !pr.explain { return inferred }
+    if suggestion is .None && !required && !pr.explain { return false }
+    let review = review_safety(original.view_of(),image,source,suggestion)?
+    let complete = review.complete() && !row.clauses
+    if required && !complete {
+        fail Problem { why: "incomplete @oath safety proof\n${review.render(pr.root)}" }
+    }
+    if pr.explain {
         for g in review.remaining {
             checked.details.push("  kept ${g.operation} check at ${g.at.render(pr.root)}: ${g.obligation}\n")
         }
@@ -261,18 +263,25 @@ priv fn CheckedBuild.automatic(mut checked: CheckedBuild, pr: Project, row: Buil
         for site in review.inferred {
             checked.details.push("  ${source.name} ${site.label()} proved index < length (already inferred by Blood)\n")
         }
+        for site in review.stock_only {
+            checked.details.push("  ${source.name} ${site.label()} index < length inferred by Blood, unverified by Blood Oath\n")
+        }
     }
-    let .Some(batch) = move suggestion else { return row.marked && inferred }
+    let .Some(batch) = move suggestion else { return required && complete }
     let pair = project_substitution(prog,row.id,plan,inp,.Safety { original: move original, proof: move batch })?
     if pr.explain {
-        checked.details.push("PROVED  ${source.name} (${pair.edits.len()} safety obligations)\n")
+        if complete {
+            checked.details.push("PROVED  ${source.name} (${pair.edits.len()} safety obligations)\n")
+        } else {
+            checked.details.push("SAFETY  ${source.name} (${pair.edits.len()} checks proved, ${review.remaining.len()} kept)\n")
+        }
         for r in pair.edits {
             let at = source.location(r.origin)
             checked.details.push("  removed ${r.spans[r.spans.len()-1].role} check from BIR at ${at.render(pr.root)}\n")
         }
     }
     checked.edits.push(move pair)
-    true
+    complete
 }
 
 fn Project.check_units(pr: Project, mut tool: Compiler, mut read: blood.drive.Qv2Read, link: blood.query.LinkInputs,
@@ -347,15 +356,16 @@ fn Project.check_units(pr: Project, mut tool: Compiler, mut read: blood.drive.Qv
                 .Err(e) => if required { fail e }
                 }
             }
-            let proved = try { checked.automatic(pr,row,read.sites,prog,plan,inp)? } catch {
+            let required = row.marked && !verified
+            let complete = try { checked.automatic(pr,row,required,read.sites,prog,plan,inp)? } catch {
                 Problem { why } => {
-                    if !verified && row.marked { fail Problem { why } }
+                    if required { fail Problem { why } }
                     if pr.explain { checked.details.push("  kept $name checks: $why\n") }
                     false
                 }
             }
-            if proved && !verified { checked.checked += 1 }
-            if !verified && row.marked && !proved { fail Problem { why: "no supported safety proof or contract" } }
+            if complete && !verified { checked.checked += 1 }
+            if required && !complete { fail Problem { why: "no supported safety proof or contract" } }
         } catch {
             Problem { why } => fail Problem { why: "$name ($path): $why" }
             _ => ?

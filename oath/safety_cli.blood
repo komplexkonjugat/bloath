@@ -14,6 +14,8 @@ struct SafetyGoal {
 struct SafetyReview {
     checked: Vec<SafetyGoal> = []
     inferred: Vec<OptSite> = []
+    @std.Json(omit_empty: true)
+    stock_only: Vec<OptSite> = []
     remaining: Vec<SafetyGoal> = []
     unmodeled: Vec<str> = []
     guards: Vec<GuardedBlock> = []
@@ -23,9 +25,17 @@ struct SafetyReview {
     fuel: u64 = 0
 }
 
+// A batch can justify individual edits while leaving the function open.
+// Inspection and project builds must agree on when local safety is complete.
+fn SafetyReview.complete(s: SafetyReview) -> bool {
+    s.checked.len()+s.inferred.len() != 0 && s.remaining.len() == 0 &&
+        s.unmodeled.len() == 0 && s.conditional.len() == 0 && s.stock_only.len() == 0
+}
+
 fn SafetyReview.render(s: SafetyReview, file: str) -> str {
-    let text = "  safety      ${s.checked.len()+s.inferred.len()} proved, ${s.remaining.len()} remaining (read-only)\n"
+    let text = "  safety      ${s.checked.len()+s.inferred.len()} proved, ${s.remaining.len()+s.stock_only.len()} remaining (read-only)\n"
     for site in s.inferred { text.push("  proved      ${site.label()} index < length (already inferred by Blood)\n") }
+    for site in s.stock_only { text.push("  goal        ${site.label()} index < length (inferred by Blood, unverified by Blood Oath)\n") }
     for row in s.checked {
         text.push("  proved      ${row.site.label()} ${row.operation}: ${row.obligation} at ${row.at.render(file)}\n")
     }
@@ -97,6 +107,9 @@ fn review_safety(src: [u8], image: SafetyImage, source: Source, proof: Option<Sa
                 let name = compiler.bir_op_name(inst.op)
                 if !s.unmodeled.contains(name) { s.unmodeled.push(name) }
             }
+            if a.rule is .Load && !a.checked && m.types[f.slots[a.x].ty.to_u64()] is .Slice && !s.inferred.contains(site) {
+                s.stock_only.push(site)
+            }
             let row = safety_goal(inst,source,site) ?? continue
             if proof is .Some(p) && p.support.len() == 0 && p.plan.sites.contains((site.block,j)) {
                 s.checked.push(move row)
@@ -151,8 +164,7 @@ priv fn inspect_safety(tool: Compiler, mut batch: Checkout, input: Capture, opt:
     if s.conditional.len() != 0 {
         r.verdict = "CONDITIONAL"
         r.reason = "the listed bounds remain obligations; other checks are unchanged"
-    } else if s.checked.len()+s.inferred.len() != 0 && s.remaining.len() == 0 && s.unmodeled.len() == 0 &&
-               source.clauses.len() == 0 {
+    } else if s.complete() && source.clauses.len() == 0 {
         // This path is also reachable when the ordinary entry cannot
         // link. A local bound cannot stand in for a sibling attachment.
         let file = if input.single_file { opt.file.clone() } else { "${input.root}/${source.file}" }

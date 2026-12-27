@@ -184,7 +184,7 @@ test "check rebuilds an Oath manifest and checks the sibling proof without emitt
 }
 
 @timeout(secs: 180)
-test "a mixed executable drops three local checks and traps at the index returned by an opaque call" provide {
+test "partial local edits preserve the opaque index trap and cannot discharge @oath" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
     let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
@@ -229,8 +229,8 @@ test "a mixed executable drops three local checks and traps at the index returne
     let file = "$dir/app.blood"
     let counts: Vec<(u64,u64)> = []
     let plain = src.replace("@oath","     ")
-    for (driver,out) in [("blood","stock"),(exe.clone(),"marked"),(exe.clone(),"ordinary")] {
-        std.sys.Fs.write_atomic(file,if out == "marked" { src } else { plain })?
+    std.sys.Fs.write_atomic(file,plain)?
+    for (driver,out) in [("blood","stock"),(exe.clone(),"ordinary")] {
         let capture = "$dir/$out-ir"
         std.sys.Fs.make_dir_all(capture)?
         let args: Vec<str> = ["build","--release","-o",out.clone()]
@@ -238,7 +238,8 @@ test "a mixed executable drops three local checks and traps at the index returne
         let built = with_driver(driver,dir,move args,["OATH_TEST_IR=$capture"])?
         if !(built.status is .Code { code: 0 }) { let _ = dbg(built); assert false }
         if driver == exe {
-            assert built.stdout.contains("mix.run (3 safety obligations)") && built.stdout.contains("a[y]")
+            assert built.stdout.contains("SAFETY  mix.run (3 checks proved, 1 kept)") && built.stdout.contains("a[y]")
+            assert built.stdout.contains("0 verified, 1 optimized in LLVM IR") && !built.stdout.contains("PROVED  mix.run")
             assert built.stdout.contains("mix.first unmodeled:") && built.stdout.contains("StrSlice")
         }
         let bounds = 0u64
@@ -259,12 +260,32 @@ test "a mixed executable drops three local checks and traps at the index returne
         let bad = invoke("$dir/$out",dir,["64"],101)?
         assert bad.stderr.contains("bounds_check") && bad.stderr.contains("index 64 out of bounds")
     }
-    assert counts == [(4u64,1u64),(2,0),(2,0)]
+    assert counts == [(4u64,1u64),(2,0)]
     let review = report(exe,dir,["goals",".","mix.run"],2)?.get("safety")?
     assert review.get("checked")?.len() == 3 && review.get("remaining")?.len() == 1
     assert review.get("remaining")?.at(0)?.get("at")?.get("expression")?.as_str() == .Some("a[y]")
     let private = invoke(exe,dir,["prove","app.blood","first"],2)?
     assert private.stdout.contains("StrLen") && private.stdout.contains("StrSlice") && private.stdout.contains("s.len() + size(s)")
+
+    std.sys.Fs.write_atomic(file,src)?
+    for verb in ["prove","check"] {
+        let out = invoke(exe,dir,[verb.clone()],2)?
+        assert out.stdout.contains("UNKNOWN  mix.run") && out.stdout.contains("a[y]") && out.stdout.contains("Call")
+    }
+    let before = std.sys.Fs.read("$dir/ordinary")?
+    for explain in [true,false] {
+        let args: Vec<str> = if explain { ["build","--explain","-o","marked"] } else { ["build","-o","ordinary"] }
+        let refused = invoke(exe,dir,move args,2)?
+        assert refused.stderr.contains("UNKNOWN  mix.run") && refused.stderr.contains("a[y]") && refused.stderr.contains("Call")
+        assert !refused.stdout.contains("PROVED") && !refused.stdout.contains("built ")
+    }
+    assert !std.sys.Fs.exists("$dir/marked")? && std.sys.Fs.read("$dir/ordinary")? == before
+
+    // Even when every remaining guard is proved, the call stays unmodeled.
+    std.sys.Fs.write_atomic(file,src.replace("a[y].to_u64()","y"))?
+    let opaque = invoke(exe,dir,["build","--explain","-o","marked"],2)?
+    assert opaque.stderr.contains("3 proved, 0 remaining") && opaque.stderr.contains("Call")
+    assert !std.sys.Fs.exists("$dir/marked")?
 }
 
 @timeout(secs: 120)
@@ -295,6 +316,11 @@ test "slice and conditional safety goals distinguish a strict edge, an assumptio
     std.sys.Fs.write_atomic("$dir/scan.blood",src.replace("i < xs.len","i <= xs.len"))?
     let weak = invoke(exe,dir,["goals",".","scan.last","--safety"],2)?
     assert weak.stdout.contains("xs[i]") && !weak.stdout.contains("already inferred")
+    let adjacent = src.replace("i < xs.len","i + 1 < xs.len").replace("n = xs[i]","n = xs[i] ^ xs[i + 1]")
+    std.sys.Fs.write_atomic("$dir/scan.blood",adjacent)?
+    let inferred = invoke(exe,dir,["goals",".","scan.last","--safety"],2)?
+    assert inferred.stdout.contains("0 proved, 2 remaining")
+    assert std.text.count(inferred.stdout,"inferred by Blood, unverified by Blood Oath") == 2
     let bounds: Vec<str> = ["--assume","0:0:100","--assume","1:0:155"]
     for verb in ["goals","prove"] {
         let args: Vec<str> = [verb.clone(),".","scan.plus"]
