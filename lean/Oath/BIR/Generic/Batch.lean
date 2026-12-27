@@ -231,6 +231,7 @@ theorem Body.Verified.guard_step {b : Body} {mode : Bounds} (v : b.Verified know
 -- never through a loan from the caller. No guard bound is assumed here.
 def interior (s : State) (m : Memory) : Action → Prop
   | .ret _ => False
+  | .direct _ _ _ bindings _ => ∃ args, bindArgs s bindings = some args
   | .guard (.store slot _ _ t) _ => ∃ n a, t.storage = .owned n ∧
       s.frame.get (.slot slot) = some (.owned t.width n a)
   | .guard (.bufSet slot _ _ width shared) _ => shared = false ∧
@@ -385,10 +386,10 @@ theorem Body.Verified.prefix_frame {b : Body} (v : b.Verified known n typed) (in
 
 -- Every typed return after such a prefix is covered by one summary
 -- step. No equation about the result or termination is needed.
-theorem verified_return {b : Body} {s child : State} {u : World}
-    (verified : b.Verified known n typed) (input : typed args)
-    (call : i.action = .direct dst width b.id n bytes)
-    (hit : fetch p (point s) = some (resolveCall ((b.id,n)::known) i))
+theorem verified_return {b : Body} {s child : State} {u : World} {bindings : List Binding}
+    (verified : b.Verified known bindings.length typed) (input : typed args)
+    (call : i.action = .direct dst width b.id bindings bytes)
+    (hit : fetch p (point s) = some (resolveCall ((b.id,bindings.length)::known) i))
     (run : b.Prefix known args (⟨s.id,s.frame,dst⟩::s.saved) w child u)
     (endAt : fetch (b.resolved known) (point child) = some ret)
     (last : ret.action = .ret r) (result : child.frame.get (.reg r) = some v)
@@ -399,8 +400,8 @@ theorem verified_return {b : Body} {s child : State} {u : World}
       Step (dispatch p) (.run s,w) (.run next,w) ∧
       ∀ x, x ≠ .reg dst → next.frame.get x = s.frame.get x := by
   intro suspended next
-  have op : (resolveCall ((b.id,n)::known) i).action = .pureOpaque dst width := by
-    have same : ((b.id,n)::known).lookup b.id = some n := by
+  have op : (resolveCall ((b.id,bindings.length)::known) i).action = .pureOpaque dst width := by
+    have same : ((b.id,bindings.length)::known).lookup b.id = some bindings.length := by
       rw [List.lookup,show (b.id == b.id) = true from Nat.beq_refl b.id]
     simp only [resolveCall,call,same,ite_true]
   obtain ⟨step,_,same⟩ := call_frame hit op w v fits

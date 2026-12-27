@@ -665,14 +665,14 @@ theorem stale_string :
   exact ⟨rfl,rfl,rfl,rfl,fun ok => Bool.false_ne_true ((passes_iff (w := context)).mpr ok)⟩
 
 def callRow := [0,0,69,1,5,1,0,3,0,0,0]
-def direct (g : Nat) := Action.direct 1 64 g 1 (callRow.take 9)
+def direct (g : Nat) := Action.direct 1 64 g [⟨.reg 3,[],0,.leaf (.word 64)⟩] (callRow.take 9)
 def helper (g : Nat) (a : Action) : V31.Body :=
   ⟨g,some 1,[(⟨g,0,0⟩,{action := a}), (⟨g,0,1⟩,{action := .ret 1})],none⟩
 def leaf := helper 5 (.literal 1 0)
 def nested := helper 4 (direct 5)
 
 theorem call_decode :
-    row callRow = some (direct 5,[]) ∧ openRow (callRow.set 8 1) ∧
+    row callRow = some (.effect (callRow.take 9),[]) ∧ openRow (callRow.set 8 1) ∧
     openRow (callRow.set 8 2) ∧ openRow (callRow.set 2 72) ∧
     (V31.resolveCall [(5,1)] {action := direct 5}).action = .pureOpaque 1 64 ∧
     (V31.resolveCall [(5,2)] {action := direct 5}).action = direct 5 ∧

@@ -1,10 +1,8 @@
 import Checks.Scalars
 import Oath.BIR.Generic.Arrays
 
-/- Run the linked code, including the two-word leaf reached by the slice
-   fixtures and the unary callees in split and bisect. The only reply to an open
-   request is an invocation with the operands of that exact call row.
-   Each callee produces its own result via the ordinary return packet. -/
+/- Run the linked code, including recursive callees. This observer can
+   follow deterministic packets only. It never answers open requests. -/
 namespace Checks.Arrays
 open Oath.BIR.Generic
 set_option backward.match.sparseCases false
@@ -13,52 +11,19 @@ def start (id : Nat) (args : List Datum) : Config :=
   let slots : Values := fun | .slot i => V31.nth args i | _ => none
   (.run ⟨id,⟨0,0,slots⟩,[]⟩,Scalars.contract)
 
-def invoke (link : V31.Module) (s : State) (w : World) (bytes : List Nat) : Option Reply := do
-  let caller ← link.frames.find? (·.fn.id == s.id)
-  let block ← V31.nth caller.fn.blocks s.frame.block
-  let row ← V31.nth block.rows s.frame.pc
-  if let .Call d id [.value x 0] := row.op then
-    let callee ← link.frames.find? (·.fn.id == id)
-    let [u] := callee.fn.params | none
-    guard (u.convention == 0 && V31.nth link.types u.ty == some (.number ⟨64,true⟩) &&
-      V31.nth caller.fn.regs x == some u.ty && V31.nth caller.fn.regs d == some callee.fn.result)
-    let width := if u.ty = callee.fn.result then 64 else 0
-    guard (width = 64 ∨ V31.nth link.types callee.fn.result = some (.tuple [u.ty,u.ty]))
-    guard (row.instruction.action = .direct d width id 1 bytes)
-    let a ← operand s 64 x
-    let args : Values := fun loc => if loc = .slot u.slot then some (.word a) else none
-    return ⟨.invoke id d s.frame.get args,w.memory.heap,[],[]⟩
-  let .Call d id [.value x 0,.value y 0] := row.op | none
-  guard (row.instruction.action = .direct d 32 id 2 bytes)
-  let leaf ← link.frames.find? (·.fn.id == id)
-  let [u,v] := leaf.fn.params | none
-  let wordType := fun ty => V31.nth link.types ty == some (.number ⟨32,false⟩)
-  guard (u.slot != v.slot && u.convention == 0 && v.convention == 0 &&
-    wordType u.ty && wordType v.ty && wordType leaf.fn.result &&
-    V31.nth caller.fn.regs x == some u.ty && V31.nth caller.fn.regs y == some v.ty &&
-    V31.nth caller.fn.regs d == some leaf.fn.result)
-  let a ← operand s 32 x
-  let b ← operand s 32 y
-  let args : Values := fun
-    | .slot j => if j = u.slot then some (.word a) else if j = v.slot then some (.word b) else none
-    | _ => none
-  return ⟨.invoke id d s.frame.get args,w.memory.heap,[],[]⟩
+def answer {s : State} : (op : Packets.Op (.run s)) → Option (Packets.Answer op)
+  | .tick .. | .interrupt _ => some ()
+  | .request .. | .assign .. => none
 
-def answer (link : V31.Module) (s : State) (w : World) :
-    (op : Packets.Op (.run s)) → Option (Packets.Answer op)
-  | .tick .. => some ()
-  | .request bytes => invoke link s w bytes
-  | .assign .. | .interrupt _ => none
-
-def drive (link : V31.Module) (p : Code) : Nat → Config → Option Config
+def drive (p : Code) : Nat → Config → Option Config
   | 0,c => some c
   | _+1,(.stop s e,w) => some (.stop s e,w)
   | n+1,(.run s,w) => do
     let op := dispatch p (.run s,w)
-    let r ← answer link s w op
-    drive link p n (Packets.machine.next (i := (.run s,w)) op r)
+    let r ← answer op
+    drive p n (Packets.machine.next (i := (.run s,w)) op r)
 
-theorem drive_reached (path : Reachable p entry c) (h : drive link p n c = some j) :
+theorem drive_reached (path : Reachable p entry c) (h : drive p n c = some j) :
     Reachable p entry j := by
   induction n generalizing c with
   | zero => cases h; exact path
@@ -73,7 +38,7 @@ theorem drive_reached (path : Reachable p entry c) (h : drive link p n c = some 
 
 def run (link : V31.Module) (args : List Datum) (n : Nat) : Option Scalars.Answer := do
   let image := link.image
-  let last ← drive link image.code n (start image.entry args)
+  let last ← drive image.code n (start image.entry args)
   Scalars.run image.code last 0
 
 def linked (bytes : List Nat) (args : List Datum) (n : Nat) :=
@@ -97,7 +62,7 @@ theorem linked_reached (h : linked bytes args n = some result) : Executes bytes 
 
 def unsupported (bytes : List Nat) (args : List Datum) : Bool :=
   (V31.decodeModule bytes).any fun link =>
-    drive link link.image.code 32 (start link.entry args) matches some (.stop _ .unsupported,_)
+    drive link.image.code 32 (start link.entry args) matches some (.stop _ .unsupported,_)
 
 -- A real, discarded LoadPlace. A maximum adds a byte to both copies
 -- of Index and two bytes to the length of the containing BirFrame.

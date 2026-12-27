@@ -168,6 +168,22 @@ def Initializer.eval (c : Initializer) : Option Datum := do
     return (i,← row.eval acc) :: acc) []
   values.lookup c.root
 
+-- The linker checks the nominal types and conventions. These are the
+-- remaining run-time checks on the actual values, including values that
+-- came from an arbitrary external reply.
+inductive Input where
+  | leaf (type : Leaf)
+  | fields (form : Form) (types : List Leaf)
+  | slice (width : Nat) (extent : Option Nat)
+  deriving DecidableEq
+
+structure Binding where
+  src : Loc
+  path : FieldPath
+  slot : Nat
+  type : Input
+  deriving DecidableEq
+
 inductive Action where
   | guard (check : Check) (mode : Bounds)
   | borrow (dst slot idx : Nat) (type : BorrowType)
@@ -195,7 +211,7 @@ inductive Action where
   | strConst (dst : Nat) (bytes : List Nat)
   | strLen (dst src : Nat)
   | strEq (dst x y : Nat)
-  | direct (dst width callee arity : Nat) (bytes : List Nat)
+  | direct (dst width callee : Nat) (args : List Binding) (bytes : List Nat)
   | jump (target : Nat)
   | branch (cond yes no : Nat)
   | switch (discr : Nat) (cases : List (Nat × Nat)) (fallback : Nat)
@@ -470,6 +486,28 @@ def BorrowType.accepts : BorrowType → Datum → Bool
   | .text _,.text bytes => validText bytes
   | _,_ => false
 
+def Input.accepts : Input → Datum → Bool
+  | .leaf t,v => t.accepts v
+  | .fields f ts,v => (f.unpack v).any fun vs =>
+    ts.length == vs.length && (ts.zip vs).all fun (ty,x) => ty.accepts x
+  | .slice w extent,.slice width xs =>
+    w == width && extent.all (· == xs.length) && xs.length < 2^64 && xs.all (· < 2^w)
+  | .slice ..,_ => false
+
+-- Every argument reads the *same* caller. No register or temporary is
+-- inherited. Reject duplicate destinations even for hand-written Code.
+def bindArgs (s : State) : List Binding → Option Values
+  | [] => some (fun _ => none)
+  | a::rest => do
+    let v ← projectField s a.src a.path
+    guard (a.type.accepts v)
+    let more ← bindArgs s rest
+    guard (more (.slot a.slot)).isNone
+    return fun x => if x = .slot a.slot then some v else more x
+
+def enter (s : State) (dst callee : Nat) (args : Values) : State :=
+  ⟨callee,⟨0,0,args⟩,⟨s.id,s.frame,dst⟩::s.saved⟩
+
 def execute (p : Code) (mode : Mode) (s : State) (m : Memory) (i : Instruction) :
     Packets.Op (.run s) :=
   let go := fun t => Packets.Op.tick (s := s) (.run t) m
@@ -579,7 +617,11 @@ def execute (p : Code) (mode : Mode) (s : State) (m : Memory) (i : Instruction) 
     | none, _ => finish s m .unsupported
   | .trap k => finish s m (terminalExit p mode s k i.origin)
   | .interrupt => .interrupt i.origin
-  | .direct _ _ _ _ bytes | .effect bytes => .request bytes
+  | .direct d _ g bindings bytes =>
+    match bindArgs s bindings with
+    | some args => .tick (.run (enter s d g args)) m.enter
+    | none => .request bytes
+  | .effect bytes => .request bytes
 
 theorem strLen_frame (live : text s src = some xs) (different : src ≠ d) :
     execute p mode s m {action := .strLen d src} = .tick (.run (write s d xs.length)) m ∧
