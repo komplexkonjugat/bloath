@@ -1,4 +1,4 @@
-import Std
+import Oath.BIR.Generic.Bits
 
 /- The pure integer, pair and local array fragment of Blood 0.0.25's BIR v31. No Oath syntax or symbolic
    expressions enter the transition function. Registers and slots inhabit
@@ -234,8 +234,8 @@ def arithmetic (ty : Ty) (op : Bin) (inferred : Bool) (site : Origin)
   | .mul => if a * b < 2 ^ ty.bits then k (a*b) else fail .overflow
   | .div => if b = 0 then fail .divisionByZero else k (a/b)
   | .rem => if b = 0 then fail .divisionByZero else k (a%b)
-  | .bitAnd => k ((a &&& b) % 2^ty.width)
-  | .bitOr => k ((a ||| b) % 2^ty.width)
+  | .bitAnd => k (Generic.bits (· && ·) ty.width a b)
+  | .bitOr => k (Generic.bits (· || ·) ty.width a b)
   | .shl => if b < ty.width then k ((a <<< b) % 2^ty.width) else fail .shiftOutOfBounds
   | .shr => if b < ty.width then k (a >>> b) else fail .shiftOutOfBounds
   | .lt => k (decide (a < b)).toNat

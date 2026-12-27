@@ -3,6 +3,7 @@ import Lean.Util.CollectAxioms
 import Checks.Views
 import Checks.WordCases
 import Checks.Multisite
+import Checks.Scalars
 import Oath.BIR.Release
 import Oath.BIR.Reference
 import Oath.BIR.ViewTotal
@@ -31,6 +32,29 @@ def readBIR : List Nat := fixture% "views/read"
 def callBIR : List Nat := fixture% "views/call"
 def cellsBIR : List Nat := fixture% "owned/cells"
 def nestBIR : List Nat := fixture% "owned/nest"
+
+-- Check the linked bytes through the generic machine, including the
+-- high-word midpoint and both outcomes of its entry requirement.
+def midpointBIR : List Nat := fixture% "midpoint_u32"
+def parityBIR : List Nat := fixture% "words/parity"
+def clipBIR : List Nat := fixture% "words/clip"
+def rightBIR : List Nat := fixture% "words/right"
+
+theorem generic_midpoint :
+    Scalars.Executes midpointBIR [4294967290,4294967295] .contract (.word 4294967292) ∧
+    Scalars.Executes midpointBIR [3,3] .contract .denied ∧
+    Scalars.Executes midpointBIR [3,3] .frozen (.trap 4 (some 0)) := by
+  exact ⟨Scalars.linked_reached (n := 44) (by decide +kernel),
+    Scalars.linked_reached (n := 5) (by decide +kernel),
+    Scalars.linked_reached (n := 5) (by decide +kernel)⟩
+
+theorem generic_words :
+    Scalars.Executes parityBIR [260] .contract (.word 1) ∧
+    Scalars.Executes clipBIR [257] .contract (.word 256) ∧
+    Scalars.Executes rightBIR [8] .contract (.trap 2 (some 2)) := by
+  exact ⟨Scalars.linked_reached (n := 12) (by decide +kernel),
+    Scalars.linked_reached (n := 7) (by decide +kernel),
+    Scalars.linked_reached (n := 4) (by decide +kernel)⟩
 
 -- The overflowing sum lies outside the consumer domain. Its observed
 -- trap alone cannot refute that claim. Instead, show that the missing
@@ -503,6 +527,8 @@ end Refusal
 #print axioms Refusal.batch_hidden
 #print axioms Refusal.batch_wrong_site
 #print axioms Refusal.batch_spans
+#print axioms Refusal.generic_midpoint
+#print axioms Refusal.generic_words
 #print axioms Refusal.cell_gap
 #print axioms Refusal.visits_run
 #print axioms Refusal.late_run
@@ -530,7 +556,7 @@ end Refusal
 open Lean in
 run_cmd
   for thm in [``Refusal.batch_envelopes, ``Refusal.batch_valid, ``Refusal.batch_hidden, ``Refusal.batch_wrong_site,
-              ``Refusal.batch_spans] do
+              ``Refusal.batch_spans, ``Refusal.generic_midpoint, ``Refusal.generic_words] do
     for ax in ← collectAxioms thm do
       unless [``propext, ``Quot.sound].contains ax do
         throwError "{thm} depends on forbidden axiom {ax}"

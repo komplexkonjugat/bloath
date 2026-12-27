@@ -66,7 +66,16 @@ theorem calculate_sound (h : calculate t a b op = some (v,c))
     if (c.map (Test.atState x w)).getD true then m = k (v.atState x w)
     else ∃ o, m = .stop o ∧ o ≠ .stuck ∧ o.observe = .fault := by
   cases op with
-  | eq | ne | lt | le | gt | ge | bitAnd | bitOr => cases h; rfl
+  | eq | ne | lt | le | gt | ge => cases h; rfl
+  | bitAnd | bitOr =>
+    cases h
+    simp only [ite_true,arithmetic,Cell.atState,Expr.atState,Bool.false_eq_true,ite_false]
+    apply congrArg (fun n => k (.word n))
+    apply Nat.eq_of_testBit_eq
+    intro i
+    simp only [Nat.testBit_mod_two_pow,Nat.testBit_and,Nat.testBit_or]
+    simp only [Nat.testBit_eq_decide_div_mod_eq]
+    exact Generic.bits_digit _ _ _ _ _
   | shl | shr =>
     cases h
     simp only [Option.map_some,Option.getD_some,Test.atState,arithmetic,Cell.atState,

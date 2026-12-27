@@ -11,6 +11,7 @@ import Checks.SearchTests
 import Checks.DifferenceTests
 import Checks.Optimization
 import Checks.Multisite
+import Checks.Scalars
 import Checks.Envelopes
 import Checks.Direct
 import Oath.Examples
@@ -227,6 +228,7 @@ def main (args : List String) : IO Unit := IO.FS.withTempDir fun dir => do
   graphTests r
   Envelopes.tests
   Multisite.tests
+  Scalars.tests
   if let some path := args.head? then
     corpus r path
     graphCorpus r path

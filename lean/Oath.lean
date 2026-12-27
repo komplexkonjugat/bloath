@@ -10,6 +10,7 @@ import Oath.BIR.Release
 import Oath.BIR.Reference
 import Oath.BIR.ViewTotal
 import Oath.BIR.Generic.Enum
+import Oath.BIR.Generic.Legacy
 
 namespace Oath
 

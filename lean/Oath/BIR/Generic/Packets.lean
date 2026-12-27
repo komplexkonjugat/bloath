@@ -38,7 +38,8 @@ def point (s : State) : Site := ⟨s.id,s.frame.block,s.frame.pc⟩
 
 inductive Exit where
   | returned (v : Datum)
-  | trap (kind : Nat) (origin : Origin)
+  | denied
+  | trap (kind : Nat) (origin : Origin) (caller : Option Nat := none)
   | interrupt (origin : Origin)
   | proofGap (origin : Origin)
   | unsupported
@@ -78,6 +79,7 @@ inductive Event where
 structure World where
   memory : Memory
   history : List Event := []
+  mode : Mode := .frozen
 
 def Transfer.next (s : State) : Transfer → Control
   | .resume get => .run {s with frame := ⟨s.frame.block,s.frame.pc+1,get⟩}
@@ -132,10 +134,10 @@ def update : {i : Control} → (p : Op i) → Answer p → World → World
   | _, .tick _ m, _, w => {w with memory := m}
   | _, .assign .., _, w => w
   | .run s, .request bytes, r, w =>
-    ⟨r.update w.memory,.interaction (point s) bytes r.events::w.history⟩
+    {w with memory := r.update w.memory, history := .interaction (point s) bytes r.events::w.history}
   | .run s, .interrupt o, _, w =>
     ⟨if s.saved.isEmpty then w.memory.unwind else w.memory.leave,
-      .interrupted (point s) o::w.history⟩
+      .interrupted (point s) o::w.history,w.mode⟩
   | _, .done, r, _ => nomatch r
 
 def core : Signature Control := ⟨Op,Answer,next⟩
@@ -171,7 +173,7 @@ theorem request_step {dispatch : (i : Config) → Packets.machine.Op i}
     {s : State} {w : World} (h : dispatch (.run s,w) = Packets.Op.request payload)
     (r : Reply) :
     Step dispatch (.run s,w)
-      (r.transfer.next s,⟨r.update w.memory,.interaction (point s) payload r.events::w.history⟩) := by
+      (r.transfer.next s,⟨r.update w.memory,.interaction (point s) payload r.events::w.history,w.mode⟩) := by
   unfold Step
   rw [h]
   exact ⟨r,rfl⟩

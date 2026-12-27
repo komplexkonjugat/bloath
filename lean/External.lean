@@ -147,10 +147,29 @@ def main (args : List String) : IO Unit := do
            "direct_refused","partial_refused","infinite_refused","interval_refused","total_refused",
            "budget"].all (fun n => refusals.contains s!"Refusal.{n}") do
     throw (IO.userError "incomplete universal refusal or kernel smoke suite")
-  let base := #["Oath","Oath.Examples","Refusal","Checks.PrimeSpec","Checks.Multisite"]
+  let base := #["Oath","Oath.Examples","Refusal","Checks.PrimeSpec","Checks.Multisite","Checks.Scalars"]
   let names := names ++ refusals
   let generic := names.filter fun n => n.startsWith "Oath.BIR.Generic." ||
-    n.startsWith "Checks.Multisite." || n.startsWith "Refusal.batch_"
+    n.startsWith "Checks.Multisite." || n.startsWith "Checks.Scalars." ||
+    n.startsWith "Refusal.batch_" || n.startsWith "Refusal.generic_"
+  unless ["bits_range","digit_succ","bits_digit","Integer.positive","Integer.encode_range",
+          "Integer.encode_nat","Integer.encode_value","Integer.halves","Integer.fits_iff",
+          "Integer.value_fits","Integer.encode_small","Integer.encode_negative","Integer.value_encode",
+          "Integer.representable","Integer.extend_signed","Integer.extend_unsigned","Integer.truncate",
+          "Integer.bitcast","calculate_range","plain_range","checked_exact","arithmetic_exact",
+          "Integer.value_mod","wrapping_arithmetic","divrem_zero","divrem_min","divrem_exact",
+          "shift_excess","shift_exact","shift_wrap","logical_right","arithmetic_right",
+          "bitwise","complement_sum","complement","Integer.order","comparisons",
+          "tick_iff","write_frame","operand_iff","unary_steps","binary_step","unary_invalid",
+          "binary_invalid","arithmetic_iff","arithmetic_success","arithmetic_failure","index_max",
+          "entry_denied","caller_blame","own_blame","execute_rewrite","V31.arithmetic_tags",
+          "V31.binary_tags","V31.negation_tags","V31.cast_tags","Legacy.profile","Legacy.fits",
+          "Legacy.checked_nat","Legacy.binary","Legacy.cast","Legacy.denial"].all
+            (fun n => generic.contains s!"Oath.BIR.Generic.{n}") &&
+      ["reached","linked_reached","overflow","words","invalid","caller","wrong_blame"].all
+            (fun n => generic.contains s!"Checks.Scalars.{n}") &&
+      ["midpoint","words"].all (fun n => generic.contains s!"Refusal.generic_{n}") do
+    throw (IO.userError "incomplete constructive scalar execution or linked controls")
   unless ["V31.inventory","V31.decode_linked","Loans.bracket","Memory.frame","opaque_step","blame_rewrite",
           "V31.floatCast_range","V31.floatCast_checked","V31.floatCast_frame",
           "V31.FloatOp.sound","V31.floatBits_adequate","V31.Lanes.adequate","V31.floatRead_sound",

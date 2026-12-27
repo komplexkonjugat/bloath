@@ -50,6 +50,11 @@ theorem blame_rewrite (p : Code) (sites : List Site) (s : State) (kind : Nat) (o
         · rfl
   · rfl
 
+theorem execute_rewrite (p : Code) (sites : List Site) (mode : Mode) (s : State)
+    (m : Memory) (i : Instruction) :
+    execute (rewrite p sites) mode s m i = execute p mode s m i := by
+  cases h : i.action <;> simp only [execute,h,terminalExit,blame_rewrite]
+
 theorem compose (p : Code) (a b : List Site) :
     rewrite (rewrite p a) b = rewrite p (a ++ b) := by
   unfold rewrite
@@ -93,7 +98,7 @@ theorem at_visit (safe : Safe p sites entry) (visit : Reachable p entry i) :
     cases hit : fetch p (point s) with
     | none => rfl
     | some ins =>
-      simp only [Option.map_some,select]
+      simp only [Option.map_some,select,execute_rewrite]
       by_cases mem : point s ∈ sites
       · rw [ite_eq_left mem]
         unfold promote

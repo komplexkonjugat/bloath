@@ -63,6 +63,7 @@ inductive Action where
   | pureStore (slot : Nat)
   | drop (slot : Nat)
   | complement (dst width src : Nat)
+  | negWrap (dst : Nat) (type : Integer) (src : Nat)
   | empty (dst : Nat)
   | copy (dst src : Loc) (take : Bool)
   | cast (dst : Nat) (fromTy toTy : Integer) (src : Nat)
@@ -104,10 +105,26 @@ def blame (p : Code) (s : State) (kind : Nat) (o : Origin) : Nat × Origin :=
     | [] => (s.id,o)
   else (s.id,o)
 
+-- Only a failed requirement at the entry terminator denies admission.
+-- Keep the physical stopping state even when the caller owns the trap.
+def terminalExit (p : Code) (mode : Mode) (s : State) (kind : Nat) (o : Origin) : Exit :=
+  if kind = 4 then
+    if s.saved.isEmpty then
+      if mode = .contract then .denied else .trap kind o
+    else
+      let site := blame p s kind o
+      .trap kind site.2 (some site.1)
+  else .trap kind o
+
 def word (s : State) (r : Nat) : Option Nat := do
   match ← s.frame.get (.reg r) with
   | .word n => return n
   | .variant .. | .array .. | .loan _ | .other _ => none
+
+def operand (s : State) (width r : Nat) : Option Nat := do
+  let a ← word s r
+  guard (a < 2^width)
+  return a
 
 def write (s : State) (d v : Nat) := s.write (.reg d) (.word v)
 
@@ -125,16 +142,13 @@ def calculate (t : Integer) (op : Arithmetic) (a b : Nat) : Except Nat Nat :=
   | .neg => checked (-x)
   | .div | .rem =>
     if b = 0 then .error 1
-    else if t.signed && a == t.modulus/2 && b == t.modulus-1 then .error 0
+    else if t.signed = true ∧ a = t.modulus/2 ∧ b = t.modulus-1 then .error 0
     else .ok (t.encode (if op = .div then x.tdiv y else x.tmod y))
   | .shl => if b < t.bits then .ok ((a <<< b) % t.modulus) else .error 2
   | .shr => if b < t.bits then .ok (t.encode (x / (2^b))) else .error 2
 
-def bits (f : Bool → Bool → Bool) : Nat → Nat → Nat → Nat
-  | 0,_,_ => 0
-  | n+1,a,b => (f (a%2 == 1) (b%2 == 1)).toNat + 2 * bits f n (a/2) (b/2)
-
-def plain (t : Integer) (tag a b : Nat) : Option Nat :=
+def plain (t : Integer) (tag a b : Nat) : Option Nat := do
+  guard (a < t.modulus ∧ b < t.modulus)
   let x := t.value a
   let y := t.value b
   match tag with
@@ -283,7 +297,8 @@ def activeField (s : State) (decl slot tag field : Nat) : Bool :=
   | some (.variant id k fields) => decide (id = decl ∧ k = tag ∧ field < fields.length)
   | _ => false
 
-def execute (s : State) (m : Memory) (i : Instruction) : Packets.Op (.run s) :=
+def execute (p : Code) (mode : Mode) (s : State) (m : Memory) (i : Instruction) :
+    Packets.Op (.run s) :=
   let go := fun t => Packets.Op.tick (s := s) (.run t) m
   match i.action with
   | .guard c b => checked s m i.origin c b
@@ -305,8 +320,12 @@ def execute (s : State) (m : Memory) (i : Instruction) : Packets.Op (.run s) :=
   | .pureStore slot => .assign (.slot slot) 0
   | .drop slot => go (s.write (.slot slot) (.other []))
   | .complement d width x =>
-    match word s x with
+    match operand s width x with
     | some a => go (write s d (2^width - 1 - a))
+    | none => .request []
+  | .negWrap d t x =>
+    match operand s t.bits x with
+    | some a => go (write s d (t.encode (-t.value a)))
     | none => .request []
   | .empty d => go (s.write (.reg d) (.array 0 (fun _ => 0)))
   | .copy d x take =>
@@ -314,7 +333,7 @@ def execute (s : State) (m : Memory) (i : Instruction) : Packets.Op (.run s) :=
     | some v => go (s.write d v (if take then some x else none))
     | none => .request []
   | .cast d src dst x =>
-    match word s x with
+    match operand s src.bits x with
     | some a => go (write s d (dst.encode (src.value a)))
     | none => .request []
   | .binary d t tag x y =>
@@ -347,13 +366,13 @@ def execute (s : State) (m : Memory) (i : Instruction) : Packets.Op (.run s) :=
     | some v, [] => finish s m (.returned v)
     | some v, caller::rest => .tick (.run (caller.resume rest v)) m.leave
     | none, _ => finish s m .unsupported
-  | .trap k => finish s m (.trap k i.origin)
+  | .trap k => finish s m (terminalExit p mode s k i.origin)
   | .interrupt => .interrupt i.origin
   | .direct _ _ _ _ bytes | .effect bytes => .request bytes
 
 theorem strLen_frame {s : State} (live : s.frame.get (.reg src) = some (.array n a))
     (different : src ≠ d) :
-    execute s m {action := .strLen d src} = .tick (.run (write s d n)) m ∧
+    execute p mode s m {action := .strLen d src} = .tick (.run (write s d n)) m ∧
     (write s d n).frame.get (.reg src) = some (.array n a) := by
   simp [execute,live,write,Stack.write,Frame.write,different]
 
@@ -361,14 +380,14 @@ def dispatch (p : Code) : (i : Config) → Packets.machine.Op i
   | (.stop ..,_) => Packets.Op.done
   | (.run s,w) =>
     match fetch p (point s) with
-    | some i => execute s w.memory i
+    | some i => execute p w.mode s w.memory i
     | none => finish s w.memory .unsupported
 
 theorem borrow_frame (hit : fetch p (point s) = some inst) (op : inst.action = .borrow d slot ix)
     (w : World) (live : s.frame.get (.slot slot) = some (.array n a)) (index : word s ix = some i) :
     (Precondition (.bufGet d slot ix) s w.memory ↔ i < n) ∧
     (i < n → ∀ j, Step (dispatch p) (.run s,w) j ↔ ∃ v, (.run (s.write (.reg d) v),w) = j) ∧
-    (n ≤ i → execute s w.memory inst = finish s w.memory (.proofGap inst.origin)) ∧
+    (n ≤ i → execute p w.mode s w.memory inst = finish s w.memory (.proofGap inst.origin)) ∧
     ∀ v, (s.write (.reg d) v).saved = s.saved ∧
       ∀ y, y ≠ .reg d → (s.write (.reg d) v).frame.get y = s.frame.get y := by
   refine ⟨bufGet_iff live index,?_,?_,fun v => ⟨rfl,fun y ne => (assign_frame s _ y v ne).1⟩⟩
@@ -426,7 +445,7 @@ theorem call_frame (hit : fetch p (point s) = some i) (op : i.action = .pureOpaq
 theorem opaque_step (hit : fetch p (point s) = some i) (effect : i.action = .effect bytes)
     (w : World) (r : Reply) :
     Step (dispatch p) (.run s,w)
-      (r.transfer.next s,⟨r.update w.memory,.interaction (point s) bytes r.events::w.history⟩) := by
+      (r.transfer.next s,⟨r.update w.memory,.interaction (point s) bytes r.events::w.history,w.mode⟩) := by
   apply request_step
   simp only [dispatch,hit,execute,effect]
   rfl

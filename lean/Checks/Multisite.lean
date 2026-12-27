@@ -30,7 +30,7 @@ def wrongRole := [remainder,store,{load with fields := [⟨540,541,.bounds⟩,�
 def wrongEnd := [remainder,store,{load with fields := [⟨540,542,.ownership⟩,⟨550,551,.bounds⟩]}]
 
 def input (x : Nat) : Config :=
-  (.run ⟨0,⟨0,0,fun | .slot 0 => some (.word x) | _ => none⟩,[]⟩,⟨.empty,[]⟩)
+  (.run ⟨0,⟨0,0,fun | .slot 0 => some (.word x) | _ => none⟩,[]⟩,{memory := .empty})
 
 def tick (p : Code) : Config → Option Config
   | (.stop ..,_) => none
@@ -97,7 +97,7 @@ theorem refused (bad : Visited p entry r false) (mem : r ∈ rs) : ¬ Authorized
 def isGap (p : Code) (entry : Config) (n : Nat) : Option (Bool × Oath.BIR.Origin) := do
   let (.stop _ e,_) ← walk p entry n | none
   match e with
-  | .trap 3 o => return (false,o)
+  | .trap 3 o none => return (false,o)
   | .proofGap o => return (true,o)
   | _ => none
 
@@ -108,12 +108,13 @@ theorem exit_reached (h : isGap p entry n = some (gap,o)) :
   | run => contradiction
   | stop s reason =>
     cases reason with
-    | trap k orig =>
+    | trap k orig caller =>
       have key : k = 3 := by
         by_cases hit : k = 3
         · exact hit
         · simp [hit] at e
       subst k
+      cases caller <;> try contradiction
       cases e
       exact ⟨s,w,walk_reachable run⟩
     | proofGap orig =>
@@ -123,7 +124,7 @@ theorem exit_reached (h : isGap p entry n = some (gap,o)) :
 
 def loopStore : Request := ⟨⟨0,7,3⟩,0,.store 1 12 13,some 20,[⟨883,884,.bounds⟩]⟩
 
-def context : World := ⟨.empty,[]⟩
+def context : World := {memory := .empty}
 
 -- Two successful integer guards compute an out-of-bounds index. The
 -- competing runs have the same prefixes up to and including that visit.
@@ -194,7 +195,7 @@ theorem opaque_reply (n : Nat) :
     Visited mixed mixedEntry indexRequest (decide (n < 2)) := by
   have seen : Reachable mixed mixedEntry
       ((reply n).transfer.next before,
-        ⟨(reply n).update context.memory,[.interaction (point before) (volatileRow.take 6) [n]]⟩) :=
+        ⟨(reply n).update context.memory,[.interaction (point before) (volatileRow.take 6) [n]],context.mode⟩) :=
     .step .start (request_step (payload := volatileRow.take 6) (s := before) (w := context)
       rfl (reply n))
   refine ⟨_,_,⟨seen,rfl⟩,?_⟩
@@ -211,8 +212,8 @@ theorem opaque_index :
 
 def interaction (n : Nat) := Event.interaction (point before) (volatileRow.take 6) [n]
 def after (n : Nat) : State := ⟨0,⟨0,1,mixedValues (some n)⟩,[]⟩
-def first : World := ⟨.empty,[interaction 1]⟩
-def later : World := ⟨.empty,[interaction 2,interaction 1]⟩
+def first : World := {memory := .empty,history := [interaction 1]}
+def later : World := {memory := .empty,history := [interaction 2,interaction 1]}
 def mixedSteps := 4
 
 theorem late_visit :
@@ -279,10 +280,10 @@ theorem borrow_decode :
     row borrowRow rowsLayout = some (.borrow 2 0 1,[]) ∧
     V31.supported [] {action := .borrow 2 0 1} = false ∧
     promote {action := .borrow 2 0 1} = {action := .borrow 2 0 1} ∧
-    execute guardState context.memory {action := .borrow 2 0 1} = .assign (.reg 2) 0 ∧
-    execute guardState context.memory {action := .borrow 2 0 3} = .request [] ∧
+    execute [] context.mode guardState context.memory {action := .borrow 2 0 1} = .assign (.reg 2) 0 ∧
+    execute [] context.mode guardState context.memory {action := .borrow 2 0 3} = .request [] ∧
     (let s := guardState.write (.slot 0) (.array 1 (fun _ => 0))
-     execute s context.memory {action := .borrow 2 0 1,origin := some 9} =
+     execute [] context.mode s context.memory {action := .borrow 2 0 1,origin := some 9} =
        finish s context.memory (.proofGap (some 9))) := by
   exact ⟨by decide +kernel,by decide +kernel,rfl,rfl,rfl,rfl,rfl⟩
 
@@ -558,8 +559,8 @@ theorem enum_refusal :
 
 theorem inactive_payload :
     let s : State := ⟨0,⟨1,0,fun _ => some (.variant 11 1 [7])⟩,[]⟩
-    execute s context.memory {action := armRead 0} = .request ((armBytes 0).take 20) ∧
-    execute s context.memory {action := armRead 1} = .assign (.reg 2) 8 := ⟨rfl,rfl⟩
+    execute [] context.mode s context.memory {action := armRead 0} = .request ((armBytes 0).take 20) ∧
+    execute [] context.mode s context.memory {action := armRead 1} = .assign (.reg 2) 8 := ⟨rfl,rfl⟩
 
 theorem data_frames :
     V31.plainTypes [.number ⟨8,false⟩,.record 2,.tuple [0,1],.buffer 2,.enumeration 4,
@@ -635,7 +636,7 @@ def textState : State :=
 theorem stale_string :
     let s := write textState 3 2
     let t := s.write (.reg 9) (.array 0 (fun _ => 0))
-    execute textState context.memory {action := .strLen 3 9} = .tick (.run s) context.memory ∧
+    execute [] context.mode textState context.memory {action := .strLen 3 9} = .tick (.run s) context.memory ∧
       (Check.strByte 2 9 1).eval s context.memory = some (.ok (write s 2 169,context.memory)) ∧
       word t 3 = some 2 ∧ (Check.strByte 2 9 1).eval t context.memory = some (.error 3) ∧
       ¬ Precondition (.strByte 2 9 1) t context.memory := by

@@ -64,6 +64,7 @@ def unaryOp (l : Layout) (d ty op x : Nat) (span : Span) : Decoded := Id.run do
   if op = 2 ∧ (nth l.types ty).any (fun k => k matches .float _) then return pureResult l d
   let some (.number t) := nth l.types ty | return none
   if op = 4 then return plainOp (.complement d t.bits x)
+  if t.signed ∧ op = 1 then return plainOp (.negWrap d t x)
   if t.signed ∧ (op = 0 ∨ op = 9) then
     let b := if op = 0 then Bounds.checked else .proved
     return some (.guard (.arithmetic d t .neg x x) b,[span])
@@ -336,7 +337,7 @@ theorem borrowedRead_adequate (ok : borrowedRead l d slot t u i j = some (op,fie
     l.reg i.reg = some (.number ⟨64,false⟩) ∧ l.borrowPayload i.elem ∧ fields = [] ∧
     (Precondition (.bufGet d slot i.reg) s w.memory ↔ k < n) ∧
     (k < n → ∀ result, Step (dispatch p) (.run s,w) (.run (s.write (.reg d) result),w)) ∧
-    (n ≤ k → execute s w.memory inst = finish s w.memory (.proofGap inst.origin)) := by
+    (n ≤ k → execute p w.mode s w.memory inst = finish s w.memory (.proofGap inst.origin)) := by
   unfold borrowedRead at ok
   split at ok
   · next id root =>
