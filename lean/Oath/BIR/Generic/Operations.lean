@@ -204,7 +204,7 @@ def operands (l : Layout) (own : Option Ownership) : Op → Read Decoded
   | .LaneGet => external (ids 4 *> mode)
   | .ContractBegin | .ContractEnd => external (pure ())
   | .UnwindBegin | .UnwindEnd | .MonotonicNs | .WallNs | .TargetLinux | .SiteHere
-  | .DropSlot | .ArenaSave | .ArenaRestore | .ArenaEmptySlice | .RtFree | .AtomicFence
+  | .ArenaSave | .ArenaRestore | .ArenaEmptySlice | .RtFree | .AtomicFence
   | .CurrentTid | .TargetOs | .RtFreeGuarded | .InterruptTake => external (ids 1)
   | .TraceFail => external flag
   | .PerfCounter => external (ids 1 *> skip (tag 5))
@@ -237,6 +237,13 @@ def operands (l : Layout) (own : Option Ownership) : Op → Read Decoded
   | .ReadRecTag => external (ids 2 *> place)
   | .LoadPlace => loadOp l own
   | .StorePlace => storeOp l own
+  | .DropSlot => do
+    let s ← uint
+    if !l.drops.contains s || (l.slot s).isNone then return none
+    match own with
+    | none => return plainOp (.drop s)
+    | some (.drop t) => return if s = t then plainOp (.drop s) else none
+    | _ => return none
   | .TakeSlot => do
     let d ← uint
     let s ← uint
@@ -246,9 +253,24 @@ def operands (l : Layout) (own : Option Ownership) : Op → Read Decoded
   | .CheckBounds | .StrPush | .BufPush | .BufTruncate | .BufDropFrom =>
     external (place *> ids 1)
   | .StrConst => dataOp l string
-  | .StrLen => dataOp l (ids 1)
+  | .StrLen => do
+    let d ← uint
+    let src ← uint
+    if l.reg d ≠ some (.number ⟨64,false⟩) then return none
+    if l.reg src = some .text then return plainOp (.strLen d src)
+    return pureResult l d
   | .StrSlice => external (ids 4 *> mode)
-  | .StrByte | .BufIntoStr => external (ids 3 *> mode)
+  | .StrByte => do
+    let d ← uint
+    let src ← uint
+    let ix ← uint
+    let first ← position l.stop
+    let b ← bounds
+    let stop ← position l.stop
+    if l.reg d ≠ some (.number ⟨8,false⟩) ∨ l.reg src ≠ some .text ∨
+        l.reg ix ≠ some (.number ⟨64,false⟩) ∨ (b matches .indexMax _) then return none
+    return some (.guard (.strByte d src ix) b,[⟨first,stop,.bounds⟩])
+  | .BufIntoStr => external (ids 3 *> mode)
   | .LoadLe => external (ids 1 *> flag *> ids 2 *> mode)
   | .StoreLe => external (place *> skip (tag 3) *> ids 2 *> mode)
   | .SliceSub => external (ids 5 *> mode)
@@ -279,7 +301,14 @@ def operands (l : Layout) (own : Option Ownership) : Op → Read Decoded
     let p ← placeAt l.stop .bounds
     if p.path.isEmpty then return plainOp (.length d p.slot)
     return none
-  | .Call | .MakeStackFn | .CallFn => external (ids 2 *> arguments)
+  | .Call => do
+    let d ← uint
+    let id ← uint
+    let args ← vector (readArgument l)
+    let some (.pureOpaque _ w,_) := pureResult l d | return none
+    if !args.all (fun arg => arg) then return none
+    return plainOp (.direct d w id args.length [])
+  | .MakeStackFn | .CallFn => external (ids 2 *> arguments)
   | .CCall => external (ids 1 *> maybe *> cSignature *> arguments)
   | .RtMemcpy | .RtMemmove => external (ids 5)
   | .AtomicLoad => external (ids 1 *> target *> skip (tag 4) *> ids 1)
@@ -315,9 +344,12 @@ def instruction (l : Layout) : Read Instruction := do
   skip u64
   skip u64
   let recognized := match code with
-    | .Copy | .TakeSlot | .LoadPlace | .StorePlace => decoded
+    | .Copy | .TakeSlot | .LoadPlace | .StorePlace | .DropSlot => decoded
     | _ => if own.isNone then decoded else none
   let (action,fields) := recognized.getD (.effect (bytes.take (stop-first)),[])
+  let action := match action with
+    | .direct d w id n _ => Action.direct d w id n (bytes.take (stop-first))
+    | other => other
   return ⟨action,origin,l.frame,first,stop,fields⟩
 
 def endBlock (l : Layout) (blocks : Nat) : Read Instruction := do

@@ -144,6 +144,7 @@ structure Layout where
   stop : Nat
   consts : List Constant := []
   compact : List Nat := []
+  drops : List Nat := []
 
 def Layout.reg (l : Layout) (d : Nat) := (nth l.regs d).bind (nth l.types)
 
@@ -229,6 +230,7 @@ inductive Ownership where
   | store (p : Place) (src : Nat)
   | copy (dst : Nat) (p : Place)
   | take (dst : Nat) (p : Place)
+  | drop (slot : Nat)
   | reg (dst src : Nat)
   | other
 
@@ -258,7 +260,12 @@ def ownershipAt (stop : Nat) : Read Ownership := do
     let x ← uint
     if let some q := p then
       if k ≠ 0 then return .store q x
-  | 9 => skip (access stop); maybe; maybe
+  | 9 =>
+    let p ← access stop
+    maybe
+    let reuse ← opt uint
+    if let some ⟨s,[]⟩ := p then
+      if reuse.isNone then return .drop s
   | 10 => valueUse
   | 11 => numbers
   | 12 => ids 1; skip (access stop); ids 1
@@ -277,6 +284,14 @@ def target : Read Unit := do
 def arguments : Read Unit := skip (vector do
   if (← tag 2) = 0 then ids 1 else place
   skip (tag 3))
+
+def readArgument (l : Layout) : Read Bool := do
+  let valid ← if (← tag 2) = 0 then do
+      pure (l.reg (← uint)).isSome
+    else do
+      let p ← placeAt l.stop .bounds
+      pure ((l.slot p.slot).isSome && (p.path.isEmpty || p.fields))
+  return valid && (← tag 3) == 0
 
 def cParam : Read Unit := do
   match ← tag 16 with
