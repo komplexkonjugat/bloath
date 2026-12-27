@@ -71,7 +71,7 @@ def allowed (d : EnumSwitch) (b pc : Nat) : Action → Bool
     decide (pc = 0 ∧ decl = d.decl ∧ slot = d.temp ∧ d.cases.lookup k = some b) &&
       (nth d.arities k).any (fun n => decide (field < n))
   | .jump t => decide (t ≠ 0 ∧ t ≠ d.fallback) && d.cases.all (fun c => c.2 != t)
-  | .ret .. | .literal .. | .copy .. | .drop .. | .cast .. | .binary .. | .complement ..
+  | .ret .. | .literal .. | .copy .. | .drop .. | .cast .. | .binary .. | .complement .. | .negWrap ..
   | .empty .. | .fill .. | .length .. | .strLen .. | .pureOpaque .. | .pureStore .. | .enumTag .. => true
   | _ => false
 
@@ -166,7 +166,7 @@ theorem Checked.keeps {d : EnumSwitch} {s : State} {w : World} (v : d.Checked p)
     obtain ⟨_,_,eq⟩ := live
     rw [eq]
     exact .tick a.write rfl
-  case copy | complement | cast | fill | length | binary =>
+  case copy | complement | negWrap | cast | fill | length | binary =>
     obtain ⟨_,eq⟩ := live
     rw [eq]
     exact .tick a.write rfl

@@ -220,7 +220,7 @@ theorem verified_layer (mem : (g,n) ∈ closeCalls bodies (fuel+1)) (typed : Val
 theorem Body.Verified.guard_step {b : Body} {mode : Bounds} (v : b.Verified known n typed) (input : typed args)
     (row : (k,i) ∈ b.code) (guard : i.action = .guard c mode)
     (visit : ReachableAt (b.resolved known) (invocation b.id args saved w) k s u) :
-    ∃ t m, execute s u.memory (resolveCall known i) = .tick (.run t) m := by
+    ∃ t m, execute (b.resolved known) u.mode s u.memory (resolveCall known i) = .tick (.run t) m := by
   obtain ⟨⟨t,m⟩,ok⟩ := v.checks args input saved w k i row c mode guard s u visit
   have localOp := List.all_eq_true.mp (Bool.and_eq_true_iff.mp v.closed).2 (k,i) row
   refine ⟨t,m,?_⟩
@@ -233,7 +233,9 @@ def interior (s : State) (m : Memory) : Action → Prop
   | .ret _ => False
   | .guard (.store slot ..) _ => ∃ n a, s.frame.get (.slot slot) = some (.array n a)
   | .copy _ x _ => ∃ v, s.frame.get x = some v
-  | .complement _ _ x | .cast _ _ _ x | .fill _ _ x | .switch x .. => ∃ v, word s x = some v
+  | .complement _ w x => ∃ v, operand s w x = some v
+  | .cast _ t _ x | .negWrap _ t x => ∃ v, operand s t.bits x = some v
+  | .fill _ _ x | .switch x .. => ∃ v, word s x = some v
   | .binary _ t tag x y => ∃ v, (do plain t tag (← word s x) (← word s y)) = some v
   | .length _ slot => ∃ a, view s m slot = some a
   | .strLen _ x => ∃ n a, s.frame.get (.reg x) = some (.array n a)
@@ -274,7 +276,7 @@ theorem guard_frame {c : Check} {mode : Bounds} (ok : c.eval s m = some (.ok (t,
 theorem Body.Verified.frame_step {b : Body} {u : World} (v : b.Verified known n typed) (input : typed args)
     (row : (k,i) ∈ b.code) (operands : interior s u.memory i.action)
     (visit : ReachableAt (b.resolved known) (invocation b.id args saved w) k s u) :
-    Framed s u.memory (execute s u.memory (resolveCall known i)) := by
+    Framed s u.memory (execute (b.resolved known) u.mode s u.memory (resolveCall known i)) := by
   have localOp : supported known i = true :=
     List.all_eq_true.mp (Bool.and_eq_true_iff.mp v.closed).2 (k,i) row
   cases op : i.action with
@@ -296,7 +298,7 @@ theorem Body.Verified.frame_step {b : Body} {u : World} (v : b.Verified known n 
     obtain ⟨_,_,h⟩ := operands
     simp only [resolveCall,op,execute,h]
     exact .tick ⟨rfl,rfl,rfl⟩
-  | copy | complement | cast | fill | switch | length | binary =>
+  | copy | complement | negWrap | cast | fill | switch | length | binary =>
     rw [op] at operands
     obtain ⟨_,h⟩ := operands
     simp only [resolveCall,op,execute,h]
