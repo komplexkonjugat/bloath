@@ -47,7 +47,6 @@ fn run_views(p: Program, path: str, opt: Options, mut report: Report) -> Option<
     let library = if src is .Some { graph } else { view_library(p.base)? }
     let meter = Meter { enabled: opt.costs }
     let a = meter.approve_views(path,move request,library)?
-    report.claim = a.claim.clone()
     report.oath_hash = a.claim.clone()
     if expected != a.claim { fail Problem { why: "Oath hash differs from --expect-oath" } }
     let t = trace(p)?

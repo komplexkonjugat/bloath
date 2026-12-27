@@ -26,7 +26,7 @@ test "prime solvers bind separate domains, both loop roots and checked stride an
         let (point,answer) = if name == "mask" { (9u64,4u64) } else { (6u64,3u64) }
         let code = if bad { 1u8 } else { 0u8 }
         let path = if bad { "$name.ocv" } else { "$name.ogp" }
-        let policy: Vec<str> = ["--frozen","$name.oath","--expect-claim",pin.clone(),"--costs","--dump"]
+        let policy: Vec<str> = ["--oath","$name.oath","--expect-oath",pin.clone(),"--costs","--dump"]
         let cmd: Vec<str> = ["prove","$name.blood","demo.$name","--cache","cache","--budget","0"]
         cmd.append_move(policy.clone())
         let fresh = cmd.clone()
@@ -34,7 +34,7 @@ test "prime solvers bind separate domains, both loop roots and checked stride an
         fresh.append_move(["--proof",proof.clone(),"--out",path.clone(),"--emit-bir"])
         if bad { fresh.append_move(["--counterexample","$point:$answer"]) }
         let r = report(exe,dir,move fresh,code)?
-        assert r.get("claim")?.as_str() == .Some(pin.clone()) && r.get("witness")?.at(0)?.as_u64() == .Some(point)
+        assert r.get("oath_hash")?.as_str() == .Some(pin.clone()) && r.get("witness")?.at(0)?.as_u64() == .Some(point)
         assert r.get("cached")?.as_bool() == .Some(false) && r.get("axioms")?.len() == 0
         let bytes = std.sys.Fs.read("$dir/$name.bir")?
         let id = std.enc.hex_str(std.hash.blake3_derive_key("oath.bir.v1",bytes.view_of()))
@@ -71,7 +71,7 @@ test "prime solvers bind separate domains, both loop roots and checked stride an
         for (request,cached) in [(replay,false),(cmd,true)] {
             let again = report(exe,dir,request.clone(),code)?
             assert again.get("cached")?.as_bool() == .Some(cached) && checked_costs(again,["specification"])? == costs
-            for key in ["verdict","claim","implementation","bir","subject","graph","goals","counterexample","evidence_id"] {
+            for key in ["verdict","oath_hash","implementation","bir","subject","graph","goals","counterexample","evidence_id"] {
                 assert again.get(key)? == r.get(key)?
             }
         }
@@ -79,13 +79,13 @@ test "prime solvers bind separate domains, both loop roots and checked stride an
     for pin in [FULL_COUNT,BYTE_COUNT] {
         for side in ["trial","packed"] {
             let wrong = report(exe,dir,["equiv","$side.blood","demo.$side","sieve.blood","demo.sieve",
-                "--frozen","$side.oath","--right-frozen","sieve.oath","--expect-claim",pin.clone(),
+                "--oath","$side.oath","--right-oath","sieve.oath","--expect-oath",pin.clone(),
                 "--left-proof","$side.ogp","--right-proof","sieve.ogp","--budget","0"],2)?
             assert (wrong.get("reason")?.as_str() ?? "").contains("differs from --expect-oath")
         }
     }
     let head: Vec<str> = ["equiv","trial.blood","demo.trial","packed.blood","demo.packed",
-        "--frozen","trial.oath","--right-frozen","packed.oath","--expect-claim",FULL_COUNT,"--costs","--dump"]
+        "--oath","trial.oath","--right-oath","packed.oath","--expect-oath",FULL_COUNT,"--costs","--dump"]
     let fresh = head.clone()
     fresh.append_move(["--left-proof","trial.ogp","--right-proof","packed.ogp","--out","pair.ogp","--cache","cache","--budget","0"])
     let r = report(exe,dir,move fresh,0)?
@@ -94,7 +94,7 @@ test "prime solvers bind separate domains, both loop roots and checked stride an
     let g = r.get("graph")?
     assert g.get("modules")?.as_u64() == .Some(21) && g.get("nodes")?.as_u64() == .Some(45252)
     assert g.get("fuel")?.as_u64() == .Some(2583224) && g.get("peak_nodes")?.as_u64() == .Some(17766)
-    assert r.get("claim")?.as_str() == .Some(FULL_COUNT) && r.get("cached")?.as_bool() == .Some(false)
+    assert r.get("oath_hash")?.as_str() == .Some(FULL_COUNT) && r.get("cached")?.as_bool() == .Some(false)
     assert (r.get("goals")?.as_str() ?? "").contains("loops.EqualRuns(")
     for side in ["trial","packed"] {
         for ext in ["ogs","ogp"] { std.sys.Fs.remove("$dir/$side.$ext")? }
@@ -106,12 +106,12 @@ test "prime solvers bind separate domains, both loop roots and checked stride an
     for (request,cached) in [(replay,false),(hit,true)] {
         let result = report(exe,dir,request.clone(),0)?
         assert checked_costs(result,phases)? == costs && result.get("cached")?.as_bool() == .Some(cached)
-        for field in ["subject","claim","left","right","graph","goals","evidence_id"] {
+        for field in ["subject","oath_hash","left","right","graph","goals","evidence_id"] {
             assert result.get(field)? == r.get(field)?
         }
     }
     let reversed = report(exe,dir,["equiv","packed.blood","demo.packed","trial.blood","demo.trial",
-        "--frozen","packed.oath","--right-frozen","trial.oath","--expect-claim",FULL_COUNT,"--replay","pair.ogp"],2)?
+        "--oath","packed.oath","--right-oath","trial.oath","--expect-oath",FULL_COUNT,"--replay","pair.ogp"],2)?
     assert reversed.get("subject")? != r.get("subject")?
 }
 
@@ -122,22 +122,22 @@ test "prime certificates reject altered squares, writes, stride, capacity and re
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
     bootstrap.copy_prime_sources(dir)?
-    let honest = report(exe,dir,["prove","sieve.blood","demo.sieve","--frozen","sieve.oath","--expect-claim",BYTE_COUNT,
+    let honest = report(exe,dir,["prove","sieve.blood","demo.sieve","--oath","sieve.oath","--expect-oath",BYTE_COUNT,
         "--proof","six.proof","--counterexample","6:3","--budget","0"],2)?
     assert (honest.get("reason")?.as_str() ?? "").contains("agrees with the implementation")
-    let false_point = report(exe,dir,["prove","stride.blood","demo.stride","--frozen","stride.oath","--expect-claim",BYTE_COUNT,
+    let false_point = report(exe,dir,["prove","stride.blood","demo.stride","--oath","stride.oath","--expect-oath",BYTE_COUNT,
         "--proof","six.proof","--counterexample","6:2","--budget","0"],2)?
     assert false_point.get("diagnostic")?.get("declaration")?.as_str() == .Some("expected")
-    let correct = report(exe,dir,["prove","packed.blood","demo.packed","--frozen","packed.oath","--expect-claim",FULL_COUNT,
+    let correct = report(exe,dir,["prove","packed.blood","demo.packed","--oath","packed.oath","--expect-oath",FULL_COUNT,
         "--proof","nine.proof","--counterexample","9:4","--budget","0"],2)?
     assert (correct.get("reason")?.as_str() ?? "").contains("agrees with the implementation")
-    let bad_answer = report(exe,dir,["prove","mask.blood","demo.mask","--frozen","mask.oath","--expect-claim",FULL_COUNT,
+    let bad_answer = report(exe,dir,["prove","mask.blood","demo.mask","--oath","mask.oath","--expect-oath",FULL_COUNT,
         "--proof","nine.proof","--counterexample","9:3","--budget","0"],2)?
     assert bad_answer.get("diagnostic")?.get("declaration")?.as_str() == .Some("expected")
     for (name,pin) in [("trial",FULL_COUNT),("sieve",BYTE_COUNT),("packed",FULL_COUNT)] {
         let src = "$dir/$name.blood"
         let original = std.sys.Fs.read_text(src)?
-        let policy: Vec<str> = ["--frozen","$name.oath","--expect-claim",pin.clone()]
+        let policy: Vec<str> = ["--oath","$name.oath","--expect-oath",pin.clone()]
         let replay: Vec<str> = ["replay","$name.blood","demo.$name","$name.ogp"]
         replay.append_move(policy.clone())
         let hit: Vec<str> = ["prove","$name.blood","demo.$name","--cache","cache","--budget","0"]

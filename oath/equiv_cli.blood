@@ -26,12 +26,7 @@ fn equiv_options(args: Vec<str>) -> Option<EquivOptions> {
     let seen = Set.new<str>()
     let i = 5u64
     while i < args.len() {
-        let flag = match args[i] {
-            "--frozen" => "--oath"
-            "--right-frozen" => "--right-oath"
-            "--expect-claim" => "--expect-oath"
-            _ => args[i].clone()
-        }
+        let flag = args[i]
         if !seen.insert(flag.clone()) { return .None }
         i += 1
         if flag == "--json" { opt.json = true; continue }
@@ -99,7 +94,6 @@ struct EquivReport {
     bir_version: u8 = compiler.WIRE_VERSION
     evidence_format: str = LINKED_GRAPH
     axioms: Vec<str> = []
-    claim: str = ""
     oath_hash: str = ""
     left: Compared
     right: Compared
@@ -126,7 +120,7 @@ fn equiv_report(opt: EquivOptions) -> EquivReport {
 priv fn EquivReport.render(r: EquivReport) -> str {
     let out = "${r.verdict}  ${r.left.file}:${r.left.target} == ${r.right.file}:${r.right.target}\n"
     if r.reason != "" { return "$out  reason      ${r.reason}\n" }
-    out = "$out  Oath hash   ${r.claim}\n  left        ${r.left.implementation}\n  right       ${r.right.implementation}\n"
+    out = "$out  Oath hash   ${r.oath_hash}\n  left        ${r.left.implementation}\n  right       ${r.right.implementation}\n"
     out = "$out  subject     ${r.subject}\n  evidence id ${r.evidence_id}\n"
     out = "$out  proof       both return normally with equal values throughout the approved domain\n"
     if r.left.structured is .Some(a) && r.right.structured is .Some(b) {
@@ -186,7 +180,7 @@ fn run_equiv(p: Program, q: Program, opt: EquivOptions, mut r: EquivReport) need
     let meter = Meter { enabled: opt.costs }
     let cost = if p.views || q.views {
         let c = view_comparison(p,q,opt,graph,mut meter)?
-        r.claim = c.left.approved.claim.clone()
+        r.oath_hash = c.left.approved.claim.clone()
         r.left.structured = .Some(view_witness(c.left.approved.request.witness))
         r.right.structured = .Some(view_witness(c.right.approved.request.witness))
         if src == "" {
@@ -199,7 +193,7 @@ fn run_equiv(p: Program, q: Program, opt: EquivOptions, mut r: EquivReport) need
         checked
     } else {
         let c = comparison(p,q,opt,graph,mut meter)?
-        r.claim = c.left.approved.claim.clone()
+        r.oath_hash = c.left.approved.claim.clone()
         r.left.witness = c.left.approved.manifest.witness.clone()
         r.right.witness = c.right.approved.manifest.witness.clone()
         if src == "" {
@@ -234,7 +228,6 @@ fn run_equiv(p: Program, q: Program, opt: EquivOptions, mut r: EquivReport) need
     r.graph = .Some(move g)
     r.evidence = move dest
     r.cached = src != "" && opt.replay == ""
-    r.oath_hash = r.claim.clone()
     r.verdict = "PROVED"
 }
 

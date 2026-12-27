@@ -22,13 +22,13 @@ test "paired slice attachments reduce authoring and elaboration work with identi
     bootstrap.copy_slice_sources(dir)?
     let s = "examples/slices"
     let _ = invoke(exe,dir,["prove","examples","example.midpoint_u32","--out","mid.ocp"],0)?
-    for (name,target,claim,fuel,nodes) in [
+    for (name,target,hash,fuel,nodes) in [
         ("lower","example.binary_search",bootstrap.LOWER,1221641u64,41519u64),
         ("first_diff","example.first_diff",bootstrap.FIRST_DIFF,1045589,37096),
         ("count_lt","audit.count_lt",COUNT_LT,1108274,36782)
     ] {
         let file = if name == "count_lt" { "$s/count_lt.blood" } else { "examples" }
-        let flags: Vec<str> = ["--frozen","$s/$name.oath","--expect-claim",claim.clone(),"--costs"]
+        let flags: Vec<str> = ["--oath","$s/$name.oath","--expect-oath",hash.clone(),"--costs"]
         let args: Vec<str> = ["prove",file.clone(),target.clone(),"--budget","0","--cache","cache"]
         args.append_move(flags.clone())
         let explicit = std.sys.Fs.read_text("$dir/$s/$name.proof")?
@@ -67,7 +67,7 @@ test "paired slice attachments reduce authoring and elaboration work with identi
         assert replay.get("cached")?.as_bool() == .Some(false) && cache.get("cached")?.as_bool() == .Some(true)
         for r in [replay,cache] {
             assert checked_costs(r,["specification"])? == checked
-            for k in ["subject","claim","evidence_id","graph"] { assert r.get(k)? == b.get(k)? && b.get(k)? == a.get(k)? }
+            for k in ["subject","oath_hash","evidence_id","graph"] { assert r.get(k)? == b.get(k)? && b.get(k)? == a.get(k)? }
         }
     }
 }
@@ -81,7 +81,7 @@ test "count_lt needs strict comparison and a checked point even on a cache hit" 
     bootstrap.copy_slice_sources(dir)?
     let s = "examples/slices"
     let file = "$s/count_lt.blood"
-    let flags: Vec<str> = ["--frozen","$s/count_lt_bug.oath","--expect-claim",COUNT_LT,"--costs"]
+    let flags: Vec<str> = ["--oath","$s/count_lt_bug.oath","--expect-oath",COUNT_LT,"--costs"]
     let hit: Vec<str> = ["prove",file.clone(),"audit.count_lt_bug","--budget","0","--cache","cache"]
     hit.append_move(flags.clone())
     let make = hit.clone()

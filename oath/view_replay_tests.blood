@@ -167,7 +167,7 @@ test "immutable substitution rechecks two closed callers and the ordered equalit
     let opt = EquivOptions { left: a, right: b, expected: VIEW_CLAIM, cache: dir.clone(), dump: true }
     let report = equiv_report(opt)
     run_equiv(original,extra,opt,mut report)?
-    assert report.verdict == "PROVED" && !report.cached && report.claim == VIEW_CLAIM
+    assert report.verdict == "PROVED" && !report.cached && report.oath_hash == VIEW_CLAIM
     assert report.left.bir != report.right.bir && report.left.structured is .Some
     assert std.json.encode(report.left.structured) == std.json.encode(report.right.structured)
     assert report.goals.contains("EqualRuns") && report.goals.contains("left.leafCode") && report.goals.contains("right.leafCode")
@@ -225,7 +225,7 @@ test "immutable substitution rechecks two closed callers and the ordered equalit
 }
 
 test "slice CLI options keep the scalar and caller proof routes distinct" {
-    let args: Vec<str> = ["prove","p.blood","p.f","--frozen","s.oath","--expect-claim",VIEW_CLAIM]
+    let args: Vec<str> = ["prove","p.blood","p.f","--oath","s.oath","--expect-oath",VIEW_CLAIM]
     let dump = args.clone()
     dump.append_move(["--dump-obligations","--dump-callee"])
     assert options(dump) is .Some(Options { dump_callee: true, obligations: true })
@@ -248,5 +248,5 @@ test "slice CLI options keep the scalar and caller proof routes distinct" {
         s.append_move(rest.clone())
         assert options(s) is .None
     }
-    assert options(["replay","p","p.f","x.ogp","--frozen","s.oath","--callee-proof","x.ocp"]) is .None
+    assert options(["replay","p","p.f","x.ogp","--oath","s.oath","--callee-proof","x.ocp"]) is .None
 }

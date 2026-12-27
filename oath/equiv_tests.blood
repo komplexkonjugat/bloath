@@ -17,16 +17,16 @@ fn compared(p: Program, q: Program, opt: EquivOptions) -> EquivReport needs { st
 }
 
 test "equiv selects two independent checkouts and exactly one evidence route" {
-    let head: Vec<str> = ["equiv","a","a.f","b","b.g","--frozen","a.oath","--expect-claim",DOUBLE_CLAIM]
+    let head: Vec<str> = ["equiv","a","a.f","b","b.g","--oath","a.oath","--expect-oath",DOUBLE_CLAIM]
     let args = head.clone()
-    args.append_move(["--left-proof","f.proof","--right-proof","g.ogp","--right-frozen","b.oath","--budget","0"])
+    args.append_move(["--left-proof","f.proof","--right-proof","g.ogp","--right-oath","b.oath","--budget","0"])
     let .Some(s) = equiv_options(args) else { assert false; return }
     assert s.left.manifest == "a.oath" && s.right.manifest == "b.oath"
     assert s.left.proof == "f.proof" && s.right.proof == "g.ogp" && s.expected == DOUBLE_CLAIM
     let bad: Vec<Vec<str>> = [
         ["--left-proof","a.proof"],["--right-proof","b.ogp"],["--replay","a.ogp","--out","b.ogp"],
         ["--replay","a.ogp","--cache","c"],["--replay","a.ogp","--left-proof","f.proof","--right-proof","g.proof"],
-        ["--replay","a.ocv"],["--budget","200001"],["--expect-claim","other"],["--frozen","b.oath"],
+        ["--replay","a.ocv"],["--budget","200001"],["--expect-oath","other"],["--oath","b.oath"],
         ["--out","a.ocs"],["--proof","x.proof"],["--dump","--dump"],["--json","--json"],["--loop","i"]
     ]
     for flags in bad {
@@ -46,7 +46,7 @@ test "equiv shares the spec, lifts either scalar and uses independent admission 
     opt.output = "$dir/pair.ogp"
     let r = compared(p,q,opt)?
     assert r.verdict == "PROVED" && !r.cached && r.left.witness == [3u64] && r.right.witness == [5u64]
-    assert r.subject != binding(r.claim,r.left.implementation) && r.subject != binding(r.claim,r.right.implementation)
+    assert r.subject != binding(r.oath_hash,r.left.implementation) && r.subject != binding(r.oath_hash,r.right.implementation)
     assert r.goals.contains("machine.Holds(spec.D(x))") && r.goals.contains("loops.EqualRuns(")
     assert r.goals.contains("loops.visits(") && r.goals.contains("machine.returned(machine.add(x,x))")
     let graph = read_artifact(r.evidence)?.decode()?
@@ -144,8 +144,8 @@ test "equiv replay refuses rebound code, wrong statements and damaged proofs wit
     // Relabel the old, still well-typed graph for a different loop,
     // including the full ordered digest in the equality label.
     let other = changed_increment(p)?
-    let key = binding(first.claim,implementation(other))
-    let pair = equiv_key(first.claim,implementation(other),implementation(q))
+    let key = binding(first.oath_hash,implementation(other))
+    let pair = equiv_key(first.oath_hash,implementation(other),implementation(q))
     let bad = original.clone()
     bad[5].spec.entries[0].name = "entry_${key[0..32]}"
     bad[5].spec.entries[1].name = "live_${key[32..64]}"

@@ -6,20 +6,12 @@ namespace oath
 priv fn manifest_check(path: str, project: Option<str>, requested: Options) -> Vec<Report>
     needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem }
 {
-    let base = bridge_path(blood.drive_core.self_image_path())?
-    let meter = Meter { claim_only: true }
-    let (name,hash) = if uses_views(path)? {
-        let a = meter.approve_views(path,view_manifest(path)?,view_library(base)?)?
-        (a.request.manifest.target,a.claim)
-    } else {
-        let a = meter.specification(path,machine_library(base)?)?
-        (a.manifest.target,a.claim)
-    }
+    let (name,review) = inspect_manifest(path)?
     let stem = path[0..path.len-5]
     let file = project.clone() ?? "$stem.blood"
     let proof = requested.attachment.clone() ?? "$stem.proof"
     let opt = Options { file, target: name, frozen: .Some(path.clone()), attachment: .Some(proof), check_manifest: true,
-                        expected: .Some(requested.expected.clone() ?? hash), json: requested.json, costs: requested.costs }
+                        expected: .Some(requested.expected.clone() ?? review.oath_hash), json: requested.json, costs: requested.costs }
     verify(opt)
 }
 

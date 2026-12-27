@@ -14,14 +14,14 @@ test "direct reference options keep a unique source and a unique pin" {
     let args: Vec<str> = ["equiv","ref","f","new.blood","g","--expect-oath","hash","--budget","0"]
     let .Some(d) = direct_options(args) else { assert false; return }
     assert d.reference == .Some("ref") && d.reference_fn == .Some("f") && d.target == "g" && d.budget == 0
-    for flag in ["--reference","--reference-fn","--expect-claim","--frozen","--oath"] {
+    for flag in ["--reference","--reference-fn","--expect-oath","--oath"] {
         let bad = args.clone()
         bad.append_move([flag.clone(),"other"])
         assert direct_options(bad) is .None
     }
     assert options(["prove","g.blood","g","--oath","ref.blood","--expect-oath","hash"]) is
         .Some(Options { reference: .Some("ref.blood") })
-    assert options(["prove","src","g","--oath","a.oath","--frozen","b.oath"]) is .None
+    assert options(["prove","src","g","--oath","a.oath","--oath","b.oath"]) is .None
     assert equiv_options(["equiv","a","a.f","b","b.f","--oath","a.oath","--right-oath","b.oath","--expect-oath","hash"]) is .Some
 }
 

@@ -49,7 +49,7 @@ priv fn direct_counter(p: Program, a: Trace, q: Program, b: Trace, x: u64, opt: 
     if opt.counter is .Some(text) && text.contains(":") && point(text)? != at {
         fail Problem { why: "proposed observation differs from the evaluated reference or implementation" }
     }
-    let (h,v) = confirm_counter(q,b,at,r.claim,r.subject)?
+    let (h,v) = confirm_counter(q,b,at,r.oath_hash,r.subject)?
     v.expected = .Some(value)
     (move h,move v)
 }
@@ -72,7 +72,6 @@ fn run_reference(p: Program, q: Program, opt: Options, mut r: Report) -> Option<
     let ref_id = implementation(p)
     r.mode = "reference"
     r.evidence_format = LINKED_GRAPH
-    r.claim = hash.clone()
     r.oath_hash = hash.clone()
     r.interval = .Some(c.domain)
     r.implementation = implementation(q)

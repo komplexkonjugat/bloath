@@ -52,7 +52,7 @@ fn Artifact.statistics(e: Artifact, count: u64, cost: oath.core.GraphUsage) -> G
 
 priv fn Artifact.describe(e: Artifact, mut report: Report, count: u64, cost: oath.core.GraphUsage) {
     let stats = e.statistics(count,cost)
-    let key = EvidenceKey { claim: report.claim.clone(), implementation: report.implementation.clone(),
+    let key = EvidenceKey { claim: report.oath_hash.clone(), implementation: report.implementation.clone(),
                             kind: "entry", witness: report.witness.clone(),
                             ogs: stats.ogs_sha256.clone(), ogp: stats.ogp_sha256.clone() }
     if e.ocv.len() == 0 { report.evidence_id = sha(blood.codec.pack(key).view_of()) }
@@ -140,7 +140,6 @@ fn run_frozen(p: Program, path: str, opt: Options, mut report: Report) -> Option
     if opt.refute && request is .None { fail Problem { why: "supply a checked point with --counterexample" } }
     let meter = Meter { enabled: opt.costs }
     let a = meter.specification(path,machine)?
-    report.claim = a.claim.clone()
     report.oath_hash = a.claim.clone()
     if expected != a.claim { fail Problem { why: "Oath hash differs from --expect-oath" } }
     let t = trace(p)?

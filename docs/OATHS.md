@@ -553,13 +553,12 @@ same. Supply a fresh attachment to replace the stale cache entry.
 A different proof of the same obligations can change `evidence_id`.
 Different private lemmas can also change the `.ogs` digest.
 
-### Compatibility
+### Manifest and certificate formats
 
-Blood Oath 0.7.2 keeps the existing mathematical oath hashes and
-`oath-bir-v4`. `oath`, `--oath`, `--right-oath` and `--expect-oath`
-are the current spellings. `claim`, `--frozen`, `--right-frozen` and
-`--expect-claim` remain available for existing scripts. The JSON
-`claim` field duplicates `oath_hash`. Version 1 accepts `"mode":"oath"`
-and the earlier `"mode":"frozen"` used in the distributed examples.
-Regenerate linked certificates and counterexamples with the new compiler
-image. An unchanged BIR digest alone cannot authorize an old certificate.
+Use `blood-oath oath FILE.oath --json` to inspect `oath_hash`. Select the
+manifest with `--oath` and supply the reviewed hash with `--expect-oath`.
+For `equiv`, use `--right-oath` when the right side has its own manifest.
+Version 1 accepts `"mode":"oath"` and the `"mode":"frozen"` found in the
+distributed examples. Both compute the same mathematical oath hash.
+Regenerate linked certificates and counterexamples when the compiler
+image changes. An unchanged BIR digest alone cannot authorize an old certificate.

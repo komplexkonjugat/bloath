@@ -20,16 +20,16 @@ test "equiv cold and cached CLI relink both files even when their qualified name
     let hit = head.clone()
     hit.append_move(["--cache","cache","--budget","0"])
     let missing = replay.clone()
-    missing.append_move(["--frozen","double.oath"])
+    missing.append_move(["--oath","double.oath"])
     let denied = report(exe,dir,move missing,2)?
     assert (denied.get("reason")?.as_str() ?? "").contains("--expect-oath")
     let fresh = linked(exe,dir,prove.clone(),0)?
     let checked = checked_costs(fresh,["left specification","right specification","left attachment","right attachment"])?
     assert fresh.get("verdict")?.as_str() == .Some("PROVED") && fresh.get("mode")?.as_str() == .Some("equiv")
-    assert fresh.get("claim")?.as_str() == .Some(APPROVED_DOUBLE)
-    let canonical = report(exe,dir,["equiv","loop.blood","demo.double","double.blood","demo.double",
+    assert fresh.get("oath_hash")?.as_str() == .Some(APPROVED_DOUBLE)
+    let both = report(exe,dir,["equiv","loop.blood","demo.double","double.blood","demo.double",
         "--oath","double.oath","--right-oath","double.oath","--expect-oath",APPROVED_DOUBLE,"--replay","pair.ogp"],0)?
-    assert canonical.get("oath_hash")? == fresh.get("claim")? && canonical.get("evidence_id")? == fresh.get("evidence_id")?
+    assert both.get("oath_hash")? == fresh.get("oath_hash")? && both.get("evidence_id")? == fresh.get("evidence_id")?
     assert fresh.get("left")?.get("implementation")? != fresh.get("right")?.get("implementation")?
     assert fresh.get("left")?.get("bir")? != fresh.get("right")?.get("bir")?
     assert fresh.get("graph")?.get("fuel")?.as_u64() == .Some(382775u64)
@@ -45,7 +45,7 @@ test "equiv cold and cached CLI relink both files even when their qualified name
         let result = linked(exe,dir,request.clone(),0)?
         assert checked_costs(result,["left specification","right specification"])? == checked
         assert result.get("cached")?.as_bool() == .Some(cached)
-        for field in ["subject","claim","left","right","graph","goals","evidence_id"] {
+        for field in ["subject","oath_hash","left","right","graph","goals","evidence_id"] {
             assert fresh.get(field)? == result.get(field)?
         }
     }
@@ -70,7 +70,7 @@ test "equiv cold and cached CLI relink both files even when their qualified name
         std.sys.Fs.write_atomic("$dir/$file.blood",source)?
     }
     // Both sides must independently select a transparent function with
-    // the approved Claim and provide the live theorem for their witness.
+    // the approved oath hash and provide the live theorem for their witness.
     std.sys.Fs.make_dir_all("$dir/right")?
     let spec = std.sys.Fs.read_text("$dir/spec.proof")?
     let manifest = std.sys.Fs.read_text("$dir/double.oath")?
@@ -86,7 +86,7 @@ test "equiv cold and cached CLI relink both files even when their qualified name
         std.sys.Fs.write_atomic("$dir/right/other.oath",policy)?
         for request in [replay.clone(),hit.clone()] {
             let args = request.clone()
-            args.append_move(["--right-frozen","right/other.oath"])
+            args.append_move(["--right-oath","right/other.oath"])
             let err = linked(exe,dir,move args,2)?
             assert (err.get("reason")?.as_str() ?? "").contains(reason)
         }

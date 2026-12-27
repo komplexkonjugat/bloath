@@ -342,7 +342,7 @@ priv fn graph_report(cmd: std.sys.Command, name: str, claim: str, format: str) -
     let ok = try {
         let r = std.json.Value.parse(out.stdout)?
         out.status == std.sys.Exit.Code { code } && r.get("verdict")?.as_str() == .Some(verdict) &&
-            r.get("oath_hash")?.as_str() == .Some(claim.clone()) && r.get("claim")? == r.get("oath_hash")? &&
+            r.get("oath_hash")?.as_str() == .Some(claim.clone()) &&
             r.get("evidence_format")?.as_str() == .Some(format.clone()) &&
             r.get("checker")?.as_str() == .Some("oath.core") && r.get("axioms")?.len() == 0
     } catch { _ => fail Error { message: "malformed $name report: ${out.stderr}${out.stdout}" } }

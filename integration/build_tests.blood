@@ -184,7 +184,7 @@ test "distribution proof and replay require the bundled standard library" provid
         assert json.get("bir")?.as_str() == .Some(digest)
     }
     let accepted = std.sys.Fs.read_text("$root/double.json")?
-    assert std.json.Value.parse(accepted)?.get("claim")?.as_str() == .Some(DOUBLE_CLAIM)
+    assert std.json.Value.parse(accepted)?.get("oath_hash")?.as_str() == .Some(DOUBLE_CLAIM)
     for file in ["bounds","double","induction","repeated","divide","bisection","parts","bisect","split"] {
         std.sys.Fs.remove("$root/examples/oaths/$file.proof")?
     }

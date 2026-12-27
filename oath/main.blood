@@ -16,7 +16,6 @@ prove and build automatically use pinned entries. check also accepts oath.lock o
 --expect-oath HASH can additionally constrain the selected pin.
 For an external Blood reference use --oath REF.blood or --reference PATH, with --expect-oath HASH [--reference-fn FUNCTION] [--witness N].
 For an oath manifest use --oath FILE.oath --expect-oath HASH. Independently approve the oath hash before use.
-Legacy aliases: claim, --frozen, --right-frozen, --expect-claim.
 For a counterexample add --counterexample N against a Blood reference, INPUT[,INPUT...]:EXPECTED or :trap with an oath manifest.
 Slice oath manifests use a JSON argument list, e.g. --counterexample '[[1,1],1]:0'.
 Use --dump-obligations for a proof template, --dump-callee for the selected scalar contract.
@@ -117,8 +116,8 @@ fn options(args: Vec<str>) -> Option<Options> {
            opt.reference is .None { opt.reference = .Some(value.clone()) }
         else if flag == "--reference-fn" && opt.reference_fn is .None { opt.reference_fn = .Some(value.clone()) }
         else if flag == "--witness" && opt.witness is .None { opt.witness = .Some(coordinate(value) ?? return .None) }
-        else if (flag == "--oath" || flag == "--frozen") && opt.frozen is .None { opt.frozen = .Some(value.clone()) }
-        else if (flag == "--expect-oath" || flag == "--expect-claim") && opt.expected is .None { opt.expected = .Some(value.clone()) }
+        else if flag == "--oath" && opt.frozen is .None { opt.frozen = .Some(value.clone()) }
+        else if flag == "--expect-oath" && opt.expected is .None { opt.expected = .Some(value.clone()) }
         else if opt.optimization.option(flag,value) { continue }
         else if opt.refute && flag == "--replay" && opt.evidence is .None && value.ends_with(".ocv") {
             opt.evidence = .Some(value.clone())
@@ -556,7 +555,7 @@ fn verify_capture(request: Options, input: Capture, targets: Vec<Target>, lock: 
 pub fn main() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Process } {
     let args = std.os.args()
     if args.len() > 0 && args[0] == "proof" { return oath.math.command(args) }
-    if args.len() > 0 && (args[0] == "oath" || args[0] == "claim") { return claim_command(args) }
+    if args.len() > 0 && args[0] == "oath" { return oath_command(args) }
     if args.len() > 0 && args[0] == "pin" { return pin_command(args) }
     if args.len() > 0 && (args[0] == "check" ||
        args[0].starts_with("-") && args.contains("check") && blood.drive.scan_verb(args) == "check") {
@@ -574,7 +573,8 @@ pub fn main() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Fs,
     // Keep Blood's normal command parsing, workers, diagnostics and runtime.
     if args.len() == 0 || !(args[0] is "prove" | "replay" | "goals" | "refute") {
         if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
-            std.sys.Stdio.write_out("$BUILD_USAGE\n$USAGE$OPT_USAGE\n$EQUIV_USAGE\n${oath.math.HELP}\n") ?? return 2
+            std.sys.Stdio.write_out("$BUILD_USAGE\n$USAGE$OPT_USAGE\n$EQUIV_USAGE\n${oath.math.HELP}\nFor other Blood commands, see blood --help.\n") ?? return 2
+            return 0
         }
         return blood.drive.cli_entry(args)
     }
