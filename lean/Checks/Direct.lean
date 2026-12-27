@@ -39,7 +39,7 @@ private def equality (r : Runner) (lean blood : String) : IO Unit := do
   let file := "Checks/direct/original.blood"
   let path := (r.dir / "copy").toString
   let wrong := (r.dir / "wrong").toString
-  let hash ← produce blood #["pin",file,"--witness","6"]
+  let hash ← produce blood #["pin",file,"--hash-only","--witness","6"]
   require "reference pin" (hash == pin)
   let args := #["--expect-oath",pin,"--witness","6","--budget","0","--emit-bir","--out"]
   let _ ← produce blood (#["equiv",file,"probe.original","Checks/direct/copy.blood","probe.copy"] ++
@@ -93,7 +93,7 @@ private def marked (r : Runner) (lean blood : String) : IO Unit := do
       require "bare slice, entry, platform and proof" (check host extent g &&
         !check host copy g && !check "wasm32-unknown-unknown" extent g && !check host extent bad)
     else
-      let hash ← produce blood #["pin",file]
+      let hash ← produce blood #["pin",file,"--hash-only"]
       let target := "oath_input:probe.paint"
       let q : Reference.Request := ⟨octets target,octets target,.i64,.i64,⟨0,1⟩,0⟩
       require "owned byte update and bitwise reads" (Validate.referenceHash q a == hash &&

@@ -1,0 +1,231 @@
+/// Lower a v31 frame to the operations for which we can reconstruct
+/// interval verification conditions. Unknown payloads remain in the
+/// original image and issue an open request. Slots precede registers.
+namespace oath
+
+priv fn positive_limit(a: oath.prover.Action) -> u64 {
+    maximum(if a.signed { a.width-1 } else { a.width })
+}
+
+priv fn int_type(types: Vec<compiler.BirTypeNode>, t: u32) -> Option<compiler.BirScalar> {
+    let .Some(.Scalar { scalar }) = types.get_cloned(t.to_u64()) else { return .None }
+    if compiler.is_float(scalar) { return .None }
+    .Some(scalar)
+}
+
+priv fn cell_width(types: Vec<compiler.BirTypeNode>, t: u32) -> Option<u64> {
+    if types.get_cloned(t.to_u64()) is .Some(.Bool) { return .Some(1) }
+    .Some(compiler.bit_width(int_type(types,t) ?? return .None))
+}
+
+priv fn access_action(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, p: compiler.BirPlace,
+                      v: u32, load: bool) -> oath.prover.Action {
+    let opaque = oath.prover.Action {}
+    let s = p.root.to_u64()
+    let t = f.slots.get_cloned(s) ?? return opaque
+    let r = f.slots.len()+v.to_u64()
+    if p.projections.len() == 0 {
+        return oath.prover.Action { rule: .Copy, dst: if load { r } else { s }, x: if load { s } else { r } }
+    }
+    if p.projections.len() != 1 { return opaque }
+    let .Index { index, elem_ty, bounds } = p.projections[0] else { return opaque }
+    let element = match types.get_cloned(t.ty.to_u64()) {
+        .Some(.Array { elem, .. }) | .Some(.Slice { elem }) => elem
+        _ => return opaque
+    }
+    if element != elem_ty || f.reg_types.get_cloned(v.to_u64()) != .Some(element) { return opaque }
+    let it = f.reg_types.get_cloned(index.to_u64()) ?? return opaque
+    if int_type(types,it) != .Some(compiler.BirScalar.U64) { return opaque }
+    let width = cell_width(types,element) ?? return opaque
+    oath.prover.Action { rule: if load { .Load } else { .Store }, dst: if load { r } else { s },
+        x: s, y: f.slots.len()+index.to_u64(), value: r, width, checked: bounds is .Checked }
+}
+
+priv fn binary_action(op: compiler.BirBinOp) -> (oath.prover.Rule,bool) {
+    match op {
+        .IntAddChecked | .IntAddNoWrap | .IntAddWrap => (.Add,op is .IntAddChecked)
+        .IntSubChecked | .IntSubNoWrap | .IntSubWrap => (.Sub,op is .IntSubChecked)
+        .IntMulChecked | .IntMulNoWrap | .IntMulWrap => (.Mul,op is .IntMulChecked)
+        .IntDivChecked | .IntDivNonZero => (.Div,op is .IntDivChecked)
+        .IntRemChecked | .IntRemNonZero => (.Rem,op is .IntRemChecked)
+        .ShlChecked | .ShlInRange => (.Shl,op is .ShlChecked)
+        .ShrChecked | .ShrInRange => (.Shr,op is .ShrChecked)
+        .Lt | .Le | .Gt | .Ge | .Eq | .Ne => (.Compare,false)
+        .BitAnd => (.Mask,false)
+        .BitOr | .BitXor => (.Bits,false)
+        _ => (.Opaque,false)
+    }
+}
+
+fn safety_action(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst: compiler.BirInst)
+    -> oath.prover.Action
+{
+    let n = f.slots.len()
+    let opaque = oath.prover.Action {}
+    match inst.op {
+        .LoadPlace { dst, place } => {
+            let .Some(.Copy { dst: d, access: .Root { at } }) = inst.ownership else { return opaque }
+            if d != dst || at != place { return opaque }
+            access_action(f,types,place,dst,true)
+        }
+        .TakeSlot { dst, slot } => {
+            let .Some(.Take { dst: d, access: .Root { at } }) = inst.ownership else { return opaque }
+            if d != dst || at.root != slot || at.projections.len() != 0 { return opaque }
+            oath.prover.Action { rule: .Take, dst: n+dst.to_u64(), x: slot.to_u64() }
+        }
+        .Copy { dst, src } => {
+            let .Some(.CopyReg { dst: d, src: .Inspect { reg } }) = inst.ownership else { return opaque }
+            if d != dst || reg != src { return opaque }
+            oath.prover.Action { rule: .Copy, dst: n+dst.to_u64(), x: n+src.to_u64() }
+        }
+        _ if inst.ownership is .Some => opaque
+        .StorePlace { place, src } => access_action(f,types,place,src,false)
+        .Const { dst, value } => {
+            let t = f.reg_types.get_cloned(dst.to_u64()) ?? return opaque
+            let bits = match value {
+                .Unit => 0u64
+                .Bool { value: b } if types.get_cloned(t.to_u64()) is .Some(.Bool) => if b { 1 } else { 0 }
+                .Scalar { scalar, bits } if int_type(types,t) == .Some(scalar) &&
+                    bits <= maximum(compiler.bit_width(scalar)) => bits
+                _ => return opaque
+            }
+            oath.prover.Action { rule: .Literal, dst: n+dst.to_u64(), value: bits }
+        }
+        .MakeArrayRepeat { dst, elem_ty, len, elem } => {
+            let t = f.reg_types.get_cloned(dst.to_u64()) ?? return opaque
+            if types.get_cloned(t.to_u64()) != .Some(compiler.BirTypeNode.Array { elem: elem_ty, len }) ||
+               f.reg_types.get_cloned(elem.to_u64()) != .Some(elem_ty) || cell_width(types,elem_ty) is .None { return opaque }
+            oath.prover.Action { rule: .Fill, dst: n+dst.to_u64(), x: n+elem.to_u64(), value: len.to_u64(),
+                                 width: cell_width(types,elem_ty) ?? return opaque }
+        }
+        .SliceLen { dst, place } if place.projections.len() == 0 => {
+            let slot = f.slots.get_cloned(place.root.to_u64()) ?? return opaque
+            let result = f.reg_types.get_cloned(dst.to_u64()) ?? return opaque
+            if !(types.get_cloned(slot.ty.to_u64()) is .Some(.Slice)) ||
+                int_type(types,result) != .Some(compiler.BirScalar.U64) { return opaque }
+            oath.prover.Action { rule: .Length, dst: n+dst.to_u64(), x: place.root.to_u64() }
+        }
+        .Cast { dst, src, src_ty, dst_ty, kind } => {
+            let a = int_type(types,src_ty) ?? return opaque
+            let b = int_type(types,dst_ty) ?? return opaque
+            let u = compiler.bit_width(a)
+            let v = compiler.bit_width(b)
+            if f.reg_types.get_cloned(src.to_u64()) != .Some(src_ty) ||
+               f.reg_types.get_cloned(dst.to_u64()) != .Some(dst_ty) ||
+               !match kind {
+                   .IntExtendSigned => u < v && compiler.is_signed_int(a)
+                   .IntExtendUnsigned => u < v && !compiler.is_signed_int(a)
+                   .IntTrunc => u > v
+                   .Bitcast => u == v
+                   _ => false
+               } { return opaque }
+            let keep = if kind is .IntExtendSigned { maximum(u-1) } else { maximum(u) }
+            oath.prover.Action { rule: .Cast, dst: n+dst.to_u64(), x: n+src.to_u64(), width: v, source_max: keep }
+        }
+        .Unary { dst, ty, op: .IntNegChecked | .IntNegNoWrap, src } => {
+            let t = int_type(types,ty) ?? return opaque
+            if !compiler.is_signed_int(t) || f.reg_types.get_cloned(src.to_u64()) != .Some(ty) ||
+               f.reg_types.get_cloned(dst.to_u64()) != .Some(ty) { return opaque }
+            oath.prover.Action { rule: .Neg, dst: n+dst.to_u64(), x: n+src.to_u64(), y: n+src.to_u64(),
+                width: compiler.bit_width(t), signed: true, checked: inst.op is .Unary { op: .IntNegChecked, .. } }
+        }
+        .Binary { dst, operand_ty, op, lhs, rhs } => {
+            let t = int_type(types,operand_ty) ?? return opaque
+            let (rule,checked) = binary_action(op)
+            let result = f.reg_types.get_cloned(dst.to_u64()) ?? return opaque
+            if f.reg_types.get_cloned(lhs.to_u64()) != .Some(operand_ty) ||
+               f.reg_types.get_cloned(rhs.to_u64()) != .Some(operand_ty) { return opaque }
+            if rule is .Compare {
+                if !(types.get_cloned(result.to_u64()) is .Some(.Bool)) { return opaque }
+            } else if result != operand_ty { return opaque }
+            oath.prover.Action { rule, checked, dst: n+dst.to_u64(), x: n+lhs.to_u64(), y: n+rhs.to_u64(),
+                width: compiler.bit_width(t), signed: compiler.is_signed_int(t) }
+        }
+        _ => opaque
+    }
+}
+
+// A comparison may refine a slot only when its operand is a current
+// copy. In particular a write or an open request breaks that equality.
+priv fn comparison_location(ops: Vec<oath.prover.Action>, slots: u64, reg: u64) -> u64 {
+    for i in 1..ops.len() {
+        let a = ops[ops.len()-1-i]
+        if a.rule is .Opaque | .Take || a.dst < slots { break }
+        if a.dst == reg {
+            if a.rule is .Copy && a.x < slots { return a.x }
+            break
+        }
+    }
+    reg
+}
+
+priv fn exits(b: compiler.BirBlock, ops: Vec<oath.prover.Action>, slots: u64) -> Vec<oath.prover.Arc> {
+    match b.term {
+        .Return | .Trap | .Interrupt => []
+        .Jump { target } => [oath.prover.Arc { target: target.to_u64() }]
+        .Switch { cases, default_bb, .. } => {
+            let edges = [oath.prover.Arc { target: c.block.to_u64() } for c in cases]
+            edges.push(oath.prover.Arc { target: default_bb.to_u64() })
+            edges
+        }
+        .Branch { cond, then_bb, else_bb, .. } => {
+            let yes = oath.prover.Arc { target: then_bb.to_u64() }
+            let no = oath.prover.Arc { target: else_bb.to_u64() }
+            if ops.len() == 0 { return [yes,no] }
+            let last = ops[ops.len()-1]
+            if !(last.rule is .Compare) || last.dst != slots+cond.to_u64() { return [yes,no] }
+            let .Binary { op, .. } = b.insts[ops.len()-1].op else { return [yes,no] }
+            let l = comparison_location(ops,slots,last.x)
+            let r = comparison_location(ops,slots,last.y)
+            let swap = op is .Gt | .Ge
+            yes.x = if swap { r } else { l }
+            yes.y = if swap { l } else { r }
+            no.x = yes.y
+            no.y = yes.x
+            yes.positive = positive_limit(last)
+            no.positive = positive_limit(last)
+            yes.relation = match op { .Le | .Ge => .Le, .Ne => .Ne, .Eq => .Eq, _ => .Lt }
+            no.relation = match yes.relation { .Le => .Lt, .Lt => .Le, .Ne => .Eq, _ => .Ne }
+            [yes,no]
+        }
+    }
+}
+
+fn safety_flow(m: compiler.BirModule, frame: u64) -> oath.prover.Flow fails { Problem } {
+    let bad = Problem { why: "invalid or oversized safety frame" }
+    if frame >= m.functions.len() { fail bad }
+    let f = m.functions[frame].function
+    let size = f.reg_types.len()+f.slots.len()
+    if size == 0 || f.blocks.len() == 0 || size > 1048576/f.blocks.len() { fail bad }
+    let values = Vec.filled(size,oath.prover.Bounds {})
+    let blocks: Vec<oath.prover.Region> = []
+    let open = false
+    for b in f.blocks {
+        if b.id.to_u64() != blocks.len() { fail bad }
+        let ops = [safety_action(f,m.types,i) for i in b.insts]
+        if ops.any(|a| a.rule is .Opaque) { open = true }
+        for a in ops {
+            if a.x >= size || a.y >= size || a.dst >= size || a.rule is .Store && a.value >= size { fail bad }
+        }
+        let edges = exits(b,ops,f.slots.len())
+        for e in edges { if e.target >= f.blocks.len() || e.x >= size || e.y >= size { fail bad } }
+        blocks.push(oath.prover.Region { ops, edges })
+    }
+    // Opaque callbacks can enter any definition. The external ABI is
+    // usable only on a closed entry. In mixed code start with no facts;
+    // local assignments can re-establish facts after arbitrary replies.
+    if !open && f.def == m.entry {
+        let seen = Set.new<u32>()
+        for p in f.params {
+            if p.slot.to_u64() >= f.slots.len() || p.ty.to_u64() >= m.types.len() ||
+               !seen.insert(p.slot) || f.slots[p.slot.to_u64()].ty != p.ty { fail bad }
+            if cell_width(m.types,p.ty) is .Some(w) { values[p.slot.to_u64()] = oath.prover.word(0,maximum(w)) }
+            if m.types[p.ty.to_u64()] is .Array { len, .. } {
+                values[p.slot.to_u64()] = oath.prover.Bounds { shape: .Array, lo: len.to_u64(), hi: len.to_u64() }
+            } else if m.types[p.ty.to_u64()] is .Slice {
+                values[p.slot.to_u64()] = oath.prover.Bounds { shape: .Array, lo: 0, hi: std.u64.MAX }
+            }
+        }
+    }
+    oath.prover.Flow { initial: oath.prover.Intervals { values }, blocks }
+}

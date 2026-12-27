@@ -1,0 +1,256 @@
+/// A clause is an inclusive range of input bit patterns on the selected
+/// frame. The signoff is reconstructed from the consumer's BIR, including
+/// the slot, parameter type and subject. Open signoffs have no edit path.
+namespace oath
+
+@derive(Copy, Eq, bind.Pack, std.Json)
+struct InputBound { parameter: u64, lo: u64, hi: u64 }
+
+@derive(Eq, bind.Pack, std.Json)
+struct Signoff {
+    subject: str
+    definition: u32
+    frame: u64
+    parameter: u64
+    slot: u32
+    scalar: str
+    lo: u64
+    hi: u64
+}
+
+// A derivation has one conjunction of obligations. Never mix conclusions
+// obtained in different worlds, even when each has an admissible input.
+struct Strata {
+    support: Vec<Signoff> = []
+    witness: Vec<u64> = []
+}
+
+// All assumptions must admit the same input. A contradiction cannot turn
+// an unreachable region into a proof. Normalize repeated bounds before
+// looking for a proof and keep only proper restrictions.
+priv fn strata(src: [u8], image: SafetyImage, frame: u64, bounds: Vec<InputBound>) -> Strata
+    fails { Problem }
+{
+    let bad = Problem { why: "inconsistent or unsupported caller obligations" }
+    if frame >= image.frames.len() { fail bad }
+    let m = image.wire.module
+    let f = m.functions[frame].function
+    let world = Strata {}
+    let subject = sha(src)
+    for r in bounds {
+        if r.parameter >= f.params.len() || r.lo > r.hi { fail bad }
+        let t = int_type(m.types,f.params[r.parameter].ty) ?? fail bad
+        if r.hi > maximum(compiler.bit_width(t)) { fail bad }
+    }
+    for i in 0..f.params.len() {
+        let p = f.params[i]
+        let lo = 0u64
+        let hi = std.u64.MAX
+        let used = false
+        for r in bounds {
+            if r.parameter != i { continue }
+            used = true
+            lo = std.num.max(lo,r.lo)
+            hi = std.num.min(hi,r.hi)
+        }
+        if !used { continue }
+        let scalar = int_type(m.types,p.ty) ?? fail bad
+        let cap = maximum(compiler.bit_width(scalar))
+        if lo > hi || hi > cap { fail bad }
+        if lo == 0 && hi == cap { continue }
+        world.support.push(Signoff { subject: subject.clone(), frame, definition: f.def, parameter: i, slot: p.slot,
+                                     scalar: compiler.scalar_spelling(scalar), lo, hi })
+        world.witness.push(lo)
+    }
+    world
+}
+
+@derive(bind.Pack)
+struct SafetyProof {
+    frame: u64
+    support: Vec<Signoff>
+    plan: oath.prover.Plan
+    requests: Vec<SafetyRequest>
+    certificate: Vec<u8>
+}
+
+@derive(bind.Pack)
+priv struct SafetyKey {
+    version: str = "oath.safety.v1"
+    original: str
+    frame: u64
+    support: Vec<Signoff>
+    plan: oath.prover.Plan
+    requests: Vec<SafetyRequest>
+}
+
+priv fn safety_definition(name: str, equations: oath.proof.Columns) -> oath.core.Declaration fails { Problem } {
+    let g = oath.proof.SharedBook.new()
+    let root = equations.expression(mut g)
+    let body = g.close(root) ?? fail Problem { why: "safety equation exceeds the term budget" }
+    oath.core.Declaration { name: name.clone(), statement: oath.core.Terms { nodes: [.Const(.Bool)] },
+                            definition: .Some(move body) }
+}
+
+// One closed theorem for the flow, then one for each selected guard
+// conjoined with that common invariant. No producer-chosen statement,
+// declaration, primitive, budget or checked prefix enters replay.
+priv fn safety_statement(name: str, index: u32) -> oath.core.Declaration fails { Problem } {
+    let g = oath.proof.SharedBook.new()
+    let yes = g.node(.Const(.True))
+    let no = g.node(.Const(.False))
+    let b = g.node(.Const(.Bool))
+    let flow = g.node(.Global(0))
+    let guard = g.node(.Global(index))
+    let check = if index == 0 { flow } else { g.choose(flow,guard,no) }
+    let ty = g.apply(.Id,[b,yes,check])
+    let statement = g.close(ty) ?? fail Problem { why: "oversized safety statement" }
+    oath.core.Declaration { name: name.clone(), statement }
+}
+
+priv fn input_flow(image: SafetyImage, frame: u64, support: Vec<Signoff>) -> oath.prover.Flow fails { Problem } {
+    let flow = safety_flow(image.wire.module,frame)?
+    for r in support {
+        let i = r.slot.to_u64()
+        if !(flow.initial.values[i].shape is .Word) { fail Problem { why: "no stable scalar input for signoff" } }
+        flow.initial.values[i] = oath.prover.word(r.lo,r.hi)
+    }
+    flow
+}
+
+priv fn selected_requests(image: SafetyImage, frame: u64, plan: oath.prover.Plan) -> Vec<SafetyRequest>
+    fails { Problem }
+{
+    let definition = image.wire.module.functions[frame].def
+    let out: Vec<SafetyRequest> = []
+    for (block,instruction) in plan.sites {
+        out.push(image.request(OptSite { definition, frame, block, instruction })?)
+    }
+    out
+}
+
+fn safety_spec(src: [u8], image: SafetyImage, proof: SafetyProof) -> oath.core.Module fails { Problem } {
+    let bad = Problem { why: "safety proof does not match the selected frame or assumptions" }
+    let frame = proof.frame
+    let bounds = [InputBound { parameter: r.parameter, lo: r.lo, hi: r.hi } for r in proof.support]
+    let world = strata(src,image,frame,bounds)?
+    if world.support != proof.support || proof.plan.sites.len() == 0 ||
+       proof.plan.sites.len() > (oath.core.MAX_DECLARATIONS-2)/2 ||
+       selected_requests(image,frame,proof.plan)? != proof.requests { fail bad }
+    let flow = input_flow(image,frame,proof.support)?
+    let c = conditions(flow,proof.plan)?
+    for i in 0..world.support.len() {
+        let r = world.support[i]
+        c.flow.le(r.lo,world.witness[i])
+        c.flow.le(world.witness[i],r.hi)
+    }
+    let key = SafetyKey { original: sha(src), frame, support: proof.support.clone(),
+                          plan: proof.plan.clone(), requests: proof.requests.clone() }
+    safety_module(sha(blood.codec.pack(key).view_of()),c,[r.site for r in proof.requests])?
+}
+
+priv fn safety_module(id: str, c: Conditions, sites: Vec<OptSite>) -> oath.core.Module fails { Problem } {
+    let m = oath.core.Module {}
+    m.entries.push(safety_definition("flow_${id[0..32]}",c.flow)?)
+    m.entries.push(safety_statement("closed_${id[32..64]}",0)?)
+    for i in 0..c.guards.len() {
+        let s = sites[i]
+        m.entries.push(safety_definition("guard_$i",c.guards[i])?)
+        m.entries.push(safety_statement("site_${s.definition}_${s.block}_${s.instruction}",(2+2*i).to_u32())?)
+    }
+    m
+}
+
+// Blood often infers the simple loop bound before linking. Independently
+// re-establish those slice obligations when inspecting the original. These
+// sites have no wire edit and cannot be passed to authorize_safety.
+fn inferred_indices(src: [u8], image: SafetyImage) -> Option<SafetyVerdict> fails { Problem } {
+    let m = image.wire.module
+    let f = m.functions[0].function
+    let flow = safety_flow(m,0)?
+    let found = false
+    for i in 0..flow.blocks.len() {
+        for j in 0..flow.blocks[i].ops.len() {
+            let a = flow.blocks[i].ops[j]
+            let index = !a.checked && a.rule is .Load && m.types[f.slots[a.x].ty.to_u64()] is .Slice
+            flow.blocks[i].ops[j].checked = index
+            if index { found = true }
+        }
+    }
+    if !found { return .None }
+    let plan = oath.prover.propose(flow) ?? return .None
+    if plan.sites.len() == 0 { return .None }
+    verify_original(image,0)?
+    let sites = [OptSite { definition: f.def, frame: 0, block: i, instruction: j } for (i,j) in plan.sites]
+    let key = ("oath.inferred.slice.v1",sha(src),plan.clone())
+    let spec = safety_module(sha(blood.codec.pack(key).view_of()),conditions(flow,plan)?,sites)?
+    let proof = safety_certificate(spec,sites.len())?
+    let (usage,nodes) = check_safety_module(spec,proof.view_of())?
+    .Some(SafetyVerdict { verdict: "PROVED", remaining: [], sites, usage, nodes })
+}
+
+// Only this function uses search. Its output remains untrusted even
+// when consumed in the same process, and even on a future cache hit.
+fn suggest_safety(src: [u8], frame: u64, bounds: Vec<InputBound> = []) -> Option<SafetyProof> fails { Problem } {
+    let image = safety_image(src)?
+    let world = strata(src,image,frame,bounds)?
+    let flow = input_flow(image,frame,world.support)?
+    let plan = oath.prover.propose(flow) ?? return .None
+    if plan.sites.len() == 0 { return .None }
+    let requests = selected_requests(image,frame,plan)?
+    let p = SafetyProof { frame, support: move world.support, plan, requests, certificate: [] }
+    let spec = safety_spec(src,image,p)?
+    p.certificate = safety_certificate(spec,p.requests.len())?
+    .Some(move p)
+}
+
+priv fn safety_certificate(spec: oath.core.Module, sites: u64) -> Vec<u8> fails { Problem } {
+    let proofs = oath.prover.safety_proofs(sites) ?? fail Problem { why: "proof plan limit" }
+    spec.certificate(proofs) ?? fail Problem { why: "safety certificate limit" }
+}
+
+struct SafetyVerdict {
+    verdict: str
+    remaining: Vec<Signoff>
+    sites: Vec<OptSite>
+    usage: oath.core.Usage
+    nodes: u64
+}
+
+priv fn verify_original(image: SafetyImage, frame: u64) fails { Problem } {
+    let bad = Problem { why: "invalid original safety frame" }
+    if frame >= image.frames.len() { fail bad }
+    let m = image.wire.module
+    let verified = blood.prove.VerifiedModule.new(m) ?? fail bad
+    verified.set_has_entry(!(image.wire.entry_abi is .Library))
+    verified.check_unit(m.functions[frame].function) ?? fail bad
+}
+
+priv fn check_safety_module(spec: oath.core.Module, certificate: [u8]) -> (oath.core.Usage,u64) fails { Problem } {
+    let proofs = proof_tables(spec,certificate)?
+    let usage = try { oath.core.check_module(spec,proofs)? } catch {
+        oath.core.Rejection { slot, reason } => fail Problem { why: "core rejected safety declaration $slot: ${refusal(reason)}" }
+    }
+    let nodes = spec.size() ?? fail Problem { why: "invalid safety module" }
+    for body in proofs { nodes += body.nodes.len() }
+    (usage,nodes)
+}
+
+fn replay_safety(src: [u8], frame: u64, p: SafetyProof, approved: Vec<InputBound> = []) -> SafetyVerdict fails { Problem } {
+    let image = safety_image(src)?
+    if frame != p.frame || strata(src,image,frame,approved)?.support != p.support {
+        fail Problem { why: "wrong frame or unapproved caller obligations" }
+    }
+    verify_original(image,frame)?
+    let spec = safety_spec(src,image,p)?
+    let (usage,nodes) = check_safety_module(spec,p.certificate.view_of())?
+    SafetyVerdict { verdict: if p.support.len() == 0 { "PROVED" } else { "CONDITIONAL" },
+                    remaining: p.support.clone(), sites: [r.site for r in p.requests], usage, nodes }
+}
+
+fn authorize_safety(src: [u8], dst: [u8], frame: u64, p: SafetyProof) -> SafetyVerdict fails { Problem } {
+    let report = replay_safety(src,frame,p)?
+    if report.remaining.len() != 0 { fail Problem { why: "undischarged caller obligations" } }
+    validate_batch(src,dst,p.requests)?
+    report
+}

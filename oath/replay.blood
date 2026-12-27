@@ -22,9 +22,12 @@ enum Verdict {
 }
 
 fn locate(p: Program, site: Site) -> Location {
-    let src = p.sources[site.function.to_u64()]
+    p.sources[site.function.to_u64()].location(site.origin)
+}
+
+fn Source.location(src: Source, origin: Option<u32>) -> Location {
     let at = Location { function: src.name.clone(), file: src.file.clone() }
-    let id = (site.origin ?? return at).to_u64()
+    let id = (origin ?? return at).to_u64()
     if src.locations.get_cloned(id) is .Some(loc) {
         at.line = loc.line
         at.column = loc.col

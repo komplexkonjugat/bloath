@@ -1,38 +1,41 @@
-# Which Blood programs can I verify?
+# Which Blood programs can I verify with Blood Oath 0.7.0?
 
 Start with the row closest to your function. Each row describes a combination
-exercised by the linked verifier on Blood 0.0.23 (BIR v31, `oath-bir-v4`).
+exercised by the linked verifier on Blood 0.0.24 (BIR v31, `oath-bir-v4`).
 Combining features from different rows may produce a different control-flow
-graph. Write a contract directly on the function, or use an [Oath](OATHS.md)
+graph. Write a contract directly on the function, or use an [oath](OATHS.md)
 to pin the specification outside the implementation.
 
 | How to state the promise | Inputs and result | Where to start |
 |---|---|---|
 | Inline `requires` / `ensures` | Scalar `Report` entry, at most 64 input bits in total | [Contract attachments](PROOFS.md#attaching-a-proof-to-a-blood-function) |
-| Direct Blood-Reference Oath | One word input, inclusive interval, word result, matching candidate interface | [Pin a Blood function](OATHS.md#direct-blood-reference-oaths) |
-| Scalar Oath | Integer words, including nonnegative `i64`; same `Report` limit | [Domain, reference and admission](OATHS.md#review-the-oath) |
-| Slice Oath | `Library` entry with at least one borrowed view; `[u32]`, `[u32; N]`, `u32` and `u64` parameters; word result | [Bounds, exactness and admission](SLICES.md#separate-safety-from-sortedness) |
+| Direct Blood reference oath | One word input, inclusive interval, word result, matching candidate interface | [Pin a Blood function](OATHS.md#direct-blood-reference-oaths) |
+| Scalar oath | Integer words, including nonnegative `i64`; same `Report` limit | [Domain, reference and admission](OATHS.md#review-the-oath) |
+| Slice oath | `Library` entry with at least one borrowed view; `[u32]`, `[u32; N]`, `u32` and `u64` parameters; word result | [Bounds, exactness and admission](SLICES.md#separate-safety-from-sortedness) |
 | Safety of a read-only function | Same view types, every represented argument, any normal result | [Search with unrestricted lengths](SLICES.md#prove-safety-for-every-represented-length) |
+| Local safety | Individual arithmetic and index checks in the linked program, including mixed code with I/O, calls, structures and enums | [Inspect local checks](#inspect-local-checks) |
 
 ## Discover functions with `@oath`
 
-`blood-oath prove PATH` selects all functions marked `@oath` in a file,
-package or workspace. With no path it starts in the current directory.
+`blood-oath prove PATH` selects pinned functions and functions marked
+`@oath` in a file, package or workspace. With no path it starts in the
+current directory. A file without either selection also supports
+read-only inspection of its functions. Specify `FUNCTION` for one entry.
 In this batch mode, `--json` returns an array, even for one function.
 With `--oath REF.blood`, `--explain-opt` or `--opt-site`, omitting the
 function name selects exactly one marked candidate and returns one
 report. An absent or ambiguous selection gives `UNKNOWN`. `replay`
 takes an explicit name.
 
-Blood Oath's [embedded compiler](../integration/blood-0.0.23.patch)
+Blood Oath's [embedded compiler](../integration/blood-0.0.24.patch)
 recognizes `@oath`. For a package you also build with stock Blood, leave
 the function unmarked and give its qualified name after the path.
 
 The marker requests verification of the **current** code and contracts.
-To keep a promise fixed through rewrites, supply a separately reviewed
-[Oath hash](OATHS.md) and its reference or Oath manifest. The
-[prime example](OPTIMIZATION.md) shows the whole process from `pin`
-to a native or WebAssembly export.
+To keep a promise fixed through rewrites, run `blood-oath pin PATH FUNCTION`
+on the reviewed version. Protect the resulting [`oath.lock`](OATHS.md#direct-blood-reference-oaths).
+The [prime example](OPTIMIZATION.md) shows how to rename the implementation,
+prove agreement and build a native or WebAssembly export.
 
 ```sh
 blood-oath prove examples/midpoint.blood --json
@@ -45,8 +48,10 @@ Unsigned scalar entries use the contract checker. Simple ones can use
 automatic proof search. A marked unary entry with an `i64` input or
 result uses the direct comparison with itself, which requires a normal
 return throughout its interval. A read-only view without an external
-Oath needs a proof of normal termination on all represented inputs.
-These last two modes require a proof attachment or a checked certificate.
+oath needs a proof of normal termination on all represented inputs.
+For these totality proofs, provide a proof attachment or a checked
+certificate. The local safety checker can independently establish
+individual bounds without proving termination.
 
 For `probe.flag` in `bits.blood`, [discovery](../oath/selection.blood)
 looks beside the defining source for `probe.flag.proof`, `flag.proof`,
@@ -60,6 +65,83 @@ The [mixed package test](../integration/reference_tests.blood) exercises
 automatic proofs, loops, direct recursion, bitwise operations, local byte
 arrays and read-only slices in one batch. Support depends on the linked
 instructions and control flow, even for marked functions.
+
+## What each command checks
+
+| Command | Result |
+|---|---|
+| `pin [PATH] [FUNCTION]` | Record or update one reference in `oath.lock`. Check its interface, interval and admission witness. `--hash-only` leaves the lock alone. |
+| `goals [PATH] [FUNCTION]` | Print a proof template or the local checks, open operations and remaining conditions. `--dump-obligations` on a named `prove` remains available. |
+| `prove [PATH] [FUNCTION]` | Rebuild the obligations and check the proof. A successful local safety report has `mode: "safety"` and covers just the reported checks. |
+| `build [ENTRY] --explain` | Verify each pin and reachable `@oath` entry, follow calls recursively, report edits and retained checks, then publish the program. Run it from the project. |
+| `check [PATH]` | Check `oath.lock`, marked functions and matching oath manifests without emitting a program. A selected `.oath` uses its sibling `.blood` and `.proof`. Ordinary projects without obligations use Blood's checker. |
+| `refute [PATH] [FUNCTION]` | Search for and confirm a violation. Write `FUNCTION.ocv` using the qualified name, or select `--out FILE.ocv`. `--replay FILE.ocv` rechecks a supplied point. |
+| `replay PATH FUNCTION FILE` | Reconstruct the consumer's obligations from source and check the supplied Evidence, either a Certificate or a Counterexample. |
+
+`PROVED` exits 0. An evaluator-confirmed `REFUTED` exits 1.
+`UNKNOWN`, `CONDITIONAL` and invalid verification requests exit 2.
+`goals` exits 0 when it prints a template.
+
+`build` requires a complete proof for each reachable `@oath` function
+and each function pinned in `oath.lock`. A missing pin target stops the
+build. Only these entries and the helpers they call, directly or indirectly,
+qualify for proof-directed optimization. Blood Oath leaves all other
+functions to stock Blood, with no safety analysis, `--explain` lines or
+changes to BIR or LLVM IR. With no entries, `--explain` reports
+`0 verified, 0 optimized in LLVM IR`.
+
+If a function has both a pin and an oath manifest, `check` requires
+both proofs. The [tile example](../release-examples/border/) uses
+`tiles.frame.proof` for agreement with the pinned Blood reference
+and `frame.proof` for the mathematical oath in `frame.oath`.
+
+## Inspect local checks
+
+`goals` and `prove` can use the actual program link when a signature
+cannot serve as a standalone scalar entry. The checker selects the
+function by its definition and file, including private helpers reachable
+from the package entry. Use `--safety` to request just this analysis.
+These commands inspect the source in place:
+
+```sh
+blood-oath goals kernel/core/check.blood oath.core.Kernel.load
+blood-oath prove kernel/core/check.blood oath.core.Kernel.synth --json
+```
+
+Both exit 2. `load` reports `CONDITIONAL`: six arithmetic checks across
+three blocks need bounds on every visit. `synth` reports `UNKNOWN` with
+eight remaining checks, including a `BufGet` on `k.context`. This is
+read-only inspection. The guarded blocks stay checked.
+
+In a loop such as `while i < xs.len { n = xs[i]; i += 1 }`, the
+[checker](../oath/safety_conditions.blood) relates the length register
+to the slice and transports the strict inequality along the true edge.
+It checks the entry, every transfer and every incoming edge, including
+backedges. Blood already infers this simple bound. An independent proof
+is reported as `inferred` and counts as zero additional edits.
+`stock_only` lists slice loads whose bounds Blood inferred but Blood Oath
+could not independently prove. These remain open in the safety report.
+Changing `<` to `<=` permits `i == xs.len` and leaves the access open.
+
+For `fn plus(x: u8, y: u8) -> u8 { x + y }`, try
+`blood-oath goals . plus --assume 0:0:100 --assume 1:0:155 --json`.
+Parameters are zero-based and bounds are inclusive. `safety.support`
+records the input restrictions; `safety.conditional` names dependent
+sites. Repeated bounds must share an admission witness. Contradictory
+or unapproved restrictions are refused. `build` accepts no `--assume`.
+
+The [installed tests](../integration/workflow_tests.blood) exercise an
+unmarked helper two calls below a marked entry. The builder removes one
+independently proved check and keeps another. `build --explain` labels
+the partial edit `SAFETY` and excludes the helper from the verified count.
+An unsupported helper can retain all its checks. The entry still needs
+its own proof.
+
+You can explicitly inspect an unrelated function by name. For example,
+`goals . mix.run` proves three checks in a loop but leaves an index from
+an opaque call open. Marking `mix.run` requires a complete proof. Automatic
+safety must cover every check and leave no unmodeled operations. Here
+`build` reports `UNKNOWN`, exits 2 and preserves any previous binary.
 
 ## Combinations with checked proofs
 
@@ -79,28 +161,28 @@ reconstructs the obligations and checks the terms from the fixed signature.
 | Contract | One `while`, byte state, exit postcondition and exclusion of zero | Attached: [`countdown`](../examples/countdown.blood), [proof](../examples/countdown.proof) |
 | Contract | Eight Boolean inputs, immutable local array, bounded first-true scan | Automatic: [`first`](../examples/first.blood), [scan tests](../oath/scan_tests.blood). This is a dedicated scan pattern. |
 | Contract | Direct recursion on one byte, with a precondition on each activation | Attached: [`recede`](../examples/recede.blood), [proof](../examples/recede.proof) |
-| Scalar Oath | Nonnegative `i64`, one addition or one `while` with two live scalar cells | Attached: [`double`](../examples/oaths/double.proof), [`repeated`](../examples/oaths/repeated.proof); [compare them](OATHS.md#check-a-substitution) |
-| Scalar Oath | Two sibling recursive calls, first result live across the second, scalar return | Attached: [`bisect`](../examples/oaths/bisect.blood), [proof](../examples/oaths/bisect.proof) |
-| Scalar Oath | One recursive helper returning `(i64, i64)`, projection, `/ 2`, `% 2`, direct scalar helper, scalar entry result | Attached: [`split`](../examples/oaths/split.blood), [proof](../examples/oaths/split.proof); [comparison with `bisect`](../oath/recursion_replay_tests.blood) |
-| Scalar Oath | Set bit 1 and read bit 0 on every nonnegative `i64` | Attached: [`flag`](../lean/Checks/words/flag.blood), [proof and commands](OATHS.md#prove-a-bit-test) |
-| Scalar Oath | Unsigned shift and mask loop, truncation, branch and bitwise OR | Attached: [`turn`](../lean/Checks/words/turn.blood), [proof for the singleton domain `{1}`](../lean/Checks/words/turn.proof) |
-| Scalar Oath | Nested `while`, short-circuit test and `%` with a changing positive divisor | Attached: [trial division](../examples/primes/trial.blood), [proof](../examples/primes/trial.proof), `0..10,000,000` |
-| Scalar Oath | Local `[u8; 2]`, nested writes and a read after both loops | Attached: [`nest`](../lean/Checks/owned/nest.blood), [proof](../lean/Checks/owned/nest.proof), [cold and cached Replay](../oath/owned_fault_tests.blood) |
-| Scalar Oath | Local `[u8; 1000001]`, nested marking loop, skipped rows, then a separate counting loop | Attached: [byte sieve](../examples/primes/sieve.blood), [proof](../examples/primes/sieve.proof), `0..1,000,000` |
-| Scalar Oath | Local `[u8; 625000]`, nested loops, `u8` masks, read, modify and write one bit | Attached: [packed sieve](../examples/primes/packed.blood), [proof](../examples/primes/packed.proof), `0..10,000,000` |
+| Scalar oath | Nonnegative `i64`, one addition or one `while` with two live scalar cells | Attached: [`double`](../examples/oaths/double.proof), [`repeated`](../examples/oaths/repeated.proof); [compare them](OATHS.md#check-a-substitution) |
+| Scalar oath | Two sibling recursive calls, first result live across the second, scalar return | Attached: [`bisect`](../examples/oaths/bisect.blood), [proof](../examples/oaths/bisect.proof) |
+| Scalar oath | One recursive helper returning `(i64, i64)`, projection, `/ 2`, `% 2`, direct scalar helper, scalar entry result | Attached: [`split`](../examples/oaths/split.blood), [proof](../examples/oaths/split.proof); [comparison with `bisect`](../oath/recursion_replay_tests.blood) |
+| Scalar oath | Set bit 1 and read bit 0 on every nonnegative `i64` | Attached: [`flag`](../lean/Checks/words/flag.blood), [proof and commands](OATHS.md#prove-a-bit-test) |
+| Scalar oath | Unsigned shift and mask loop, truncation, branch and bitwise OR | Attached: [`turn`](../lean/Checks/words/turn.blood), [proof for the singleton domain `{1}`](../lean/Checks/words/turn.proof) |
+| Scalar oath | Nested `while`, short-circuit test and `%` with a changing positive divisor | Attached: [trial division](../examples/primes/trial.blood), [proof](../examples/primes/trial.proof), `0..10,000,000` |
+| Scalar oath | Local `[u8; 2]`, nested writes and a read after both loops | Attached: [`nest`](../lean/Checks/owned/nest.blood), [proof](../lean/Checks/owned/nest.proof), [cold and cached Replay](../oath/owned_fault_tests.blood) |
+| Scalar oath | Local `[u8; 1000001]`, nested marking loop, skipped rows, then a separate counting loop | Attached: [byte sieve](../examples/primes/sieve.blood), [proof](../examples/primes/sieve.proof), `0..1,000,000` |
+| Scalar oath | Local `[u8; 625000]`, nested loops, `u8` masks, read, modify and write one bit | Attached: [packed sieve](../examples/primes/packed.blood), [proof](../examples/primes/packed.proof), `0..10,000,000` |
 | Slices | `[u32; 2]`, `[u32]`, `u64` index and `u32` fallback; guarded reads and truncation | Attached: [`pick`](../lean/Checks/views/mixed.blood), [proof](../lean/Checks/views/mixed.proof) |
 | Slices | Two slices, one loop, separate read guards and an early return | Attached: [`first_diff`](../examples/first_diff.blood), [proof](../examples/slices/first_diff_short.proof) |
 | Slices | One slice, one key, one loop with two counters and a conditional increment | Attached: [`count_lt`](../examples/slices/count_lt.blood), [proof](../examples/slices/count_lt_short.proof) |
 | Slices | One slice, key, one interval loop and a direct `u32` midpoint call | Reuse: [`binary_search` and `upper_bound`](../examples/binary_search.blood), [caller and scalar proof](SLICES.md#reuse-a-scalar-proof), [helper substitution](SLICES.md#substitute-a-helper) |
 
-For **verified substitution**, both sides need the same pinned Oath. Scalar
+For **verified substitution**, both sides need the same pinned oath. Scalar
 examples compare a loop to a straight-line function and two different
 recursive strategies. The slice examples compare the same caller with
 different verified midpoint helpers. They require a separate equality
 proof even on unsorted inputs, where the insertion position is unspecified.
 The [full-domain comparison](PRIMES.md#check-the-full-domain-substitution)
 checks trial division against the packed sieve. The byte sieve has a
-smaller domain and a different Oath hash.
+smaller domain and a different oath hash.
 
 [Owned byte arrays](BRIDGE.md#owned-byte-arrays) stay inside one `Report`
 frame. Initialize with `[value; N]` (`value: u8`, `N ≤ 1,048,576`), index
@@ -116,7 +198,7 @@ index, including accesses the compiler marked `Proved`. The separate
 | Signed literal below zero or signed wrapping arithmetic | Translation refused | [Signed profile](../oath/signed_tests.blood) |
 | Convert a `u64` with bit 63 set to `i64` | The value leaves the nonnegative profile. The conversion cannot establish a runtime trap. | [Sign-bit guard](../oath/signed_tests.blood#L78-L82) |
 | Side entry, duplicate latch for a header, stale temporary or missing live slot | Translation refused | [Loop cuts](../oath/loop_tests.blood) |
-| Variable divisor for `/` under a scalar Oath, or literal zero divisor for `%` | Translation refused. For variable `%`, zero traps under `Checked` and leaves a gap under `NonZero`. | [Remainder](../oath/loop_tests.blood), [scalar interface](../oath/recursion_tests.blood) |
+| Variable divisor for `/` under a scalar oath, or literal zero divisor for `%` | Translation refused. For variable `%`, zero traps under `Checked` and leaves a gap under `NonZero`. | [Remainder](../oath/loop_tests.blood), [scalar interface](../oath/recursion_tests.blood) |
 | Signed or wrapping shift, bitwise XOR, malformed width change | Translation refused | [Word boundaries](../oath/word_tests.blood) |
 | Shift a byte by eight places | Checked shift: `REFUTED` at 8. An invalid inferred count leaves a proof gap. | [Count](../lean/Checks/words/count.blood), [Replay](../oath/word_fault_tests.blood) |
 | Wrong narrowing width, shift, mask or neighboring bit; omitted store bound | Standalone Check accepts the altered mathematics; Replay rejects the binding | [Eight controls](../oath/word_fault_tests.blood), [Lean refusals](../lean/Refusal.lean) |
@@ -140,9 +222,9 @@ in written contracts. Translation alone leaves the proof to the author.
 
 ## Try your own function
 
-1. Select the function by name and run `blood-oath prove PATH FUNCTION
-   --dump-obligations`. For an Oath, also pass `--oath FILE.oath` or
-   `--oath REF.blood` and `--expect-oath DIGEST`. A printed template means translation succeeded.
+1. Select the function by name and run `blood-oath goals PATH FUNCTION`.
+   A pinned Blood reference is discovered automatically. For a mathematical
+   oath, review the oath manifest and use `blood-oath check FILE.oath`.
 2. Provide the required [roles](PROOFS.md#short-attachments) and run `prove`
    with `--proof FILE.proof --budget 0 --costs`. A slice caller may also
    need `--callee-proof`. Keep the `.ocs`/`.ocp` or `.ogs`/`.ogp` pair together.

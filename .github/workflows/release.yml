@@ -12,7 +12,7 @@ defaults:
     shell: bash
 
 env:
-  BLOOD_VERSION: "0.0.23"
+  BLOOD_VERSION: "0.0.24"
 
 jobs:
   build:
@@ -52,7 +52,7 @@ jobs:
           cd "$RUNNER_TEMP" || exit 1
           curl --proto '=https' -fsSL --retry 3 --max-time 600 -o blood.tar.gz \
             "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/blood-$BLOOD_VERSION-linux-x86_64.tar.gz"
-          echo '22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a  blood.tar.gz' | sha256sum -c -
+          echo 'e17a873659d8efbc8b772a50fdfda5d4caa34918f03d69b7bbc519028aceda94  blood.tar.gz' | sha256sum -c -
           mkdir blood-toolchain
           tar -xzf blood.tar.gz -C blood-toolchain
           echo "$RUNNER_TEMP/blood-toolchain" >> "$GITHUB_PATH"

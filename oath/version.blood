@@ -2,8 +2,8 @@
 /// own versions; a release label alone never identifies an executable.
 namespace oath
 
-pub const VERSION: str = "0.6.0"
-pub const BLOOD_REVISION: str = "f3fc22cb0beab5bef698feaf274a7d472deb61af"
+pub const VERSION: str = "0.7.0"
+pub const BLOOD_REVISION: str = "41b020de0f8213cccfbd1d538d937ca0eb4b9c1a"
 pub const MODEL: str = "oath-bir-v4"
 pub const CHECKER: str = oath.math.CHECKER
 
@@ -40,7 +40,7 @@ fn version_request(args: Vec<str>) -> bool {
 }
 
 fn version(json: bool) -> str needs { std.os.Libc } {
-    let image = (try blood.emit.resolve_image_identity_cached()).ok()
+    let image = (try blood.emit.resolve_image_identity_cached(.ReadWrite)).ok()
     let hash = if image is .Some(id) { id.image.hex() } else { "" }
     if !json {
         let suffix = if hash == "" { "" } else { ", image #${hash[0..8]}" }
@@ -48,7 +48,7 @@ fn version(json: bool) -> str needs { std.os.Libc } {
     }
     // Blood's compiler identity can be derived from its individual stages.
     // Oath also binds evidence to the entire image, including the checker.
-    let id = (try blood.emit.resolve_binary_identity_cached()).ok()
+    let id = (try blood.emit.resolve_binary_identity_cached(.ReadWrite)).ok()
     let info = Version {
         compiler: if id is .Some(binary) { binary.image.hex() } else { "" }
         store_vintage: blood.drive_core.store_vintage().hex()

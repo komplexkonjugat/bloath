@@ -12,22 +12,35 @@ struct Policy {
     witness: Vec<u64>
 }
 
+// Named example policies belong to the standalone proof commands.
+// Project builds always check the selected declaration's own clauses.
+@derive(Copy)
+enum ContractPolicy { Source, First, Midpoint(u64) }
+
+fn Program.contract_policy(p: Program) -> ContractPolicy {
+    if p.project { return .Source }
+    match p.target {
+        "example.first" => .First
+        "example.midpoint" => .Midpoint(8)
+        "example.midpoint_u32" => .Midpoint(32)
+        _ => .Source
+    }
+}
+
 fn policy(p: Program, t: Trace) -> Policy fails { Problem } {
-    let first = p.target == "example.first"
-    if first && (t.scan is .None || t.inputs != 8) {
+    let contract = p.contract_policy()
+    if contract is .First && (t.scan is .None || t.inputs != 8) {
         fail Problem { why: "expected the published eight-flag scan" }
     }
-    let mean = p.target == "example.midpoint" || p.target == "example.midpoint_u32"
-    let pol = Policy { mean, witness: Vec.filled(t.inputs,0u64) }
-    if mean {
-        let w = if p.target == "example.midpoint" { 8u64 } else { 32u64 }
+    let pol = Policy { mean: contract is .Midpoint, witness: Vec.filled(t.inputs,0u64) }
+    if contract is .Midpoint(w) {
         if t.inputs != 2 || t.values[0].width != w || t.values[1].width != w || t.result_width != w {
             fail Problem { why: "expected the published midpoint signature" }
         }
-    } else if !first {
+    } else if contract is .Source {
         let source = p.sources[0]
         let tree = try { blood.parse(source.text)? } catch { _ => fail Problem { why: "cannot parse entry contract" } }
-        if tree.items.len() != 1 || clause_sites(tree,0) != .Some(source.checks) {
+        if tree.items.len() != 1 || !(clause_sites(tree,0) is .Some(sites) && sites == source.checks) {
             fail Problem { why: "inconsistent entry clauses" }
         }
         if tree.items[0].contracts.len() != 0 { pol.clauses = .Some(move tree) }

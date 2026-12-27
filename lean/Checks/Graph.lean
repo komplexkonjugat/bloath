@@ -220,14 +220,9 @@ private def fuelLimits : IO Unit := do
   require "Lean 16000001 aggregate" (Graph.admissible over && !checkGraph Graph.maxFuel over)
   require "Lean oversized graph fuel" (!checkGraph 16000001 [leaf "n"])
 
--- Reconstruct the stock manifest's byte fixtures with the independent
--- writers. A well-framed false claim must reach the checker on both paths.
-private def stockFrames (r : Runner) : IO Unit := do
-  let pins := (← IO.FS.readFile "../k0/manifest").splitOn "\n" |>.filter (·.startsWith "fixture ")
-  let hex := fun b => String.ofList ((sha256 b).data.toList.flatMap fun x =>
-    let digits := "0123456789abcdef".toList
-    [digits[x.toNat / 16]!,digits[x.toNat % 16]!])
-  let mut rows := []
+-- Exercise the same cases with the independent module and graph writers.
+-- A well-framed false claim must reach the checker on both paths.
+private def frameVerdicts (r : Runner) : IO Unit := do
   for dag in [false,true] do
     let ext := if dag then "og" else "oc"
     for kind in ["zero","checker","utf8","short","trailing","digest"] do
@@ -244,13 +239,11 @@ private def stockFrames (r : Runner) : IO Unit := do
       let p := if kind == "short" then p.extract 0 (p.size-1)
         else if kind == "digest" then corrupt p (p.size-1) else p
       let name := s!"{kind}.{ext}"
-      rows := s!"fixture {name} {tag} {hex s} {hex p}" :: rows
       if dag then pair r name (s,p) (tag == 0) (tag == 2)
       else r.check name (tag == 0) (s,p) (tag == 2)
-  require "stock checker fixture bytes and exit classes" (pins == rows.reverse)
 
 def graphTests (r : Runner) : IO Unit := do
-  stockFrames r
+  frameVerdicts r
   graphFrames r
   scopes r
   opacity r

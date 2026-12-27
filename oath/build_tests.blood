@@ -1,0 +1,160 @@
+namespace oath
+
+test "project output follows the selected entry and target" {
+    let elf = blood.drive_core.Target.parse("x86_64-unknown-linux-gnu")?
+    let wasm = blood.drive_core.Target.parse("wasm32-unknown-unknown")?
+    assert project_output("team.clock.main",.Executable,elf)? == "clock"
+    assert project_output("main",.Executable,elf)? == "main"
+    assert project_output("team.r#match",.Executable,elf)? == "match"
+    assert project_output("r#clock.blood",.Executable,elf,.File)? == "r#clock"
+    assert project_output("r#clock",.CDylib,elf,.Member)? == "libr#clock.so"
+    assert project_output("team.clock",.CDylib,elf)? == "libclock.so"
+    assert project_output("team.clock",.StaticLib,elf)? == "libclock.a"
+    assert project_output("team.clock",.CDylib,wasm)? == "clock.wasm"
+    for path in ["",".","..",".blood","x/y","x\\y","C:x","CON"] {
+        assert (try project_output(path,.Executable,elf)) is .Err
+    }
+    assert (try project_output("one.two.blood",.Executable,elf,.File)) is .Err
+}
+
+test "project staging stays outside both input stores even through a missing or aliased parent" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-stores")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let store = "$dir/std"
+    let cache = "$dir/pkgs"
+    for root in [store.clone(),cache.clone()] {
+        std.sys.Fs.make_dir_all("$root/tree")?
+        std.sys.Fs.symlink("$root/tree","$root-alias")?
+        std.sys.Fs.write_atomic("$root/receipt","original")?
+    }
+    for root in [store.clone(),cache.clone()] {
+        for path in ["$root/receipt","$root/tree/image","$root/tree/new/out/app","$root-alias/new/out/app"] {
+            let .Err(e) = (try build_destination(path,store,.Some(cache.clone()))) else { assert false; return }
+            assert e.why.contains("output inside input store")
+        }
+        assert !std.sys.Fs.exists("$root/tree/new")?
+        assert std.sys.Fs.read_text("$root/receipt")? == "original"
+        let out = build_destination("$root-out/new/app",store,.Some(cache.clone()))?
+        assert out.existing is .None && out.parent == std.os.physical_path("$root-out/new")?
+    }
+}
+
+// Use tiny synthetic rows to exercise placement independently of the
+// compiler's current partition widths and inlining choices.
+priv fn placement_fixture(name: str, owner: u64) -> Substitution {
+    let edit = Substitution { symbol: "@$name", owner }
+    for linkage in ["hidden","internal","available_externally"] {
+        let header = "define $linkage void @$name() {\n"
+        edit.forms.push(Placement { original: "${header}  call void @check()\n  ret void\n}\n",
+                                    replacement: "${header}  ret void\n}\n", weights: ["!2 = !{i32 9}\n"],
+                                    copy: linkage == "available_externally" })
+    }
+    edit
+}
+
+priv fn placement_plan() -> blood.emit.ShardPlan {
+    let plan = blood.emit.ShardPlan { target: "x86_64-unknown-linux-gnu", roots: .Tests { tests: [] }, nodes: [], shards: [] }
+    for i in 0..3 {
+        plan.shards.push(blood.emit.ShardSpec { kind: .FnShard { bucket: blood.emit.ShardBucket.body(i.to_u8()) },
+                                               spec_digest: blood.zero_hash(), members: [] })
+    }
+    plan
+}
+
+priv fn placement_image(rows: Vec<str>) -> blood.emit.EmitPlan {
+    let cold = blood.emit.EmitPlan { target: "x86_64-unknown-linux-gnu", units: [], hits: 0, renders: rows.len() }
+    for ir in rows {
+        cold.units.push(blood.emit.EmittedUnit { name: "test", ir: ir.clone(), bytes_hex: ir_digest(ir),
+                                                key: blood.Hash.def(blood.zero_hash()), shared: [] })
+    }
+    cold
+}
+
+test "project placement changes every attached copy and only the complete selected definitions" {
+    let a = placement_fixture("cut",1)
+    let b = placement_fixture("cut_more",0)
+    let prefix = "; define hidden void @cut() {\n@v = constant i32 1\n"
+    let middle = "define hidden void @cut_other() {\n  call void @cut()\n  ret void\n}\n"
+    let suffix = "!2 = !{i32 9}\n"
+    let cold = placement_image(["$prefix${a.forms[2].original}$middle${b.forms[0].original}$suffix",
+                                "${a.forms[1].original}$suffix","${a.forms[2].original}$suffix"])
+    let edits: Vec<Substitution> = [a.clone(),b.clone()]
+    let out = place_definitions(placement_plan(),move cold,mut edits)?
+    assert out == ["$prefix${a.forms[2].replacement}$middle${b.forms[0].replacement}$suffix",
+                   "${a.forms[1].replacement}$suffix","${a.forms[2].replacement}$suffix"]
+    assert edits[0].placed && edits[1].placed && edits[0].copies == 2 && edits[1].copies == 0
+}
+
+test "project placement refuses missing stale duplicate or mismatched code and metadata" {
+    let a = placement_fixture("cut",0)
+    let def = a.forms[0].original
+    let leaf = a.forms[2].original
+    let meta = "!2 = !{i32 9}\n"
+    for i in 0..19 {
+        let plan = placement_plan()
+        let edits: Vec<Substitution> = [a.clone()]
+        let rows: Vec<str> = ["$def$meta","$leaf$meta",""]
+        if i == 0 { rows[0] = "" }
+        if i == 1 { rows[0] = "$def$def$meta" }
+        if i == 2 { rows[0] = "$leaf$meta" }
+        if i == 3 { rows[1] = "$def$meta" }
+        if i == 4 { rows[1] = "$leaf$leaf$meta" }
+        if i == 5 { rows[0] = rows[0].replace("hidden","weak") }
+        if i == 6 { rows[1] = rows[1].replace("@check","@different") }
+        if i == 7 { rows[1] = leaf.clone() }
+        if i == 8 { rows[1].push(meta) }
+        if i == 9 { edits[0].owner = 2 }
+        if i == 10 { edits.push(a.clone()) }
+        if i == 11 { plan.shards[1].kind = .RtShard }
+        if i == 16 { rows[0] = "$def; $meta" }
+        if i == 17 { rows[0].push("!2 = !{i32 8}\n") }
+        if i == 18 { rows[1] = "$leaf!2 = !{i32 8}\n" }
+        let cold = placement_image(rows)
+        if i == 12 { cold.units[1].bytes_hex = cold.units[0].bytes_hex.clone() }
+        if i == 13 { cold.hits = 1 }
+        if i == 14 { cold.target = "wasm32-unknown-unknown" }
+        if i == 15 { let _ = cold.units.pop()? }
+        assert (try place_definitions(plan,move cold,mut edits)) is .Err
+    }
+}
+
+test "project branch metadata uses the shard base and preserves all other references" {
+    let header = "define hidden void @cut() {\n"
+    let cold = "  br i1 %a, label %b, label %c, !prof !0\n"
+    let guard = "  br i1 %b, label %d, label %e, !prof !2\n"
+    let local = "$header$cold$guard  call void @check()\n  ret void\n}\n"
+    let owner = local.replace("!prof !2","!prof !123")
+    let other = "define internal void @other() {\n$guard}\n"
+    assert profile_base(local,3,"$other$owner")? == 121
+    assert profile_base(local,3,"$other$local")? == 0
+    for bad in ["!1","!999999","!42949672960000000000","!missing","!{i32 2}"] {
+        assert (try profile_base(local,3,owner.replace("!123",bad))) is .Err
+    }
+    assert (try profile_base(local,3,owner.replace("%a","%x"))) is .Err
+    let weight = "!123 = !{!\"branch_weights\", i32 99, i32 1}\n"
+    let before = Definition { text: owner.clone(), declaration: "declare void @cut()", support: [], weights: [weight.clone()] }
+    let after = before.clone()
+    after.text = owner.replace("  call void @check()\n","")
+    let edit = Substitution { symbol: "@cut", owner: 0 }
+    for i in 0..4 {
+        let changed = after.clone()
+        if i == 0 { changed.weights[0] = weight.replace("99","98") }
+        if i == 1 { changed.text = changed.text.replace("hidden","internal") }
+        if i == 2 { changed.declaration.push(" nounwind") }
+        if i == 3 { changed.support.push(("@new","declare void @new()\n")) }
+        assert (try edit.add_form(before.clone(),move changed,.Hidden)) is .Err
+    }
+    assert edit.forms.len() == 0
+    edit.add_form(before.clone(),after.clone(),.Hidden)?
+    let selected = Map.new<str,u64>()
+    selected.insert("@cut",0)
+    for row in [owner.replace("!123","!124"),owner.replace("!prof !0","!prof !1")] {
+        let edits: Vec<Substitution> = [edit.clone()]
+        assert (try place_shard("$row$weight",0,selected,mut edits)) is .Err
+    }
+    let edits: Vec<Substitution> = [edit.clone()]
+    assert place_shard("$other$owner$weight",0,selected,mut edits)? == "$other${after.text}$weight"
+}

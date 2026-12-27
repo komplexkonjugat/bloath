@@ -19,7 +19,7 @@ struct Reference {
 
 fn reference_abi(p: Program, t: Trace) -> (Word,Word) fails { Problem } {
     if p.views || t.inputs != 1 || t.scan is .Some || t.values[0].width < 8 || t.result_width < 8 ||
-        p.target == "example.first" || p.target == "example.midpoint" || p.target == "example.midpoint_u32" {
+        !(p.contract_policy() is .Source) {
         fail Problem { why: "expected a unary word function for the Blood reference" }
     }
     require_total_operations(t)?
@@ -79,7 +79,7 @@ fn reference(p: Program, t: Trace) -> Reference fails { Problem } {
     let (input,result) = reference_abi(p,t)?
     let source = p.sources[0]
     let tree = try { blood.parse(source.text)? } catch { _ => fail Problem { why: "cannot read reference clauses" } }
-    if tree.items.len() != 1 || clause_sites(tree,0) != .Some(source.checks) {
+    if tree.items.len() != 1 || !(clause_sites(tree,0) is .Some(sites) && sites == source.checks) {
         fail Problem { why: "reference clause locations changed" }
     }
     let param = source.params[0]

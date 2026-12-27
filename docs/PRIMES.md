@@ -9,8 +9,8 @@ check the substitution and reproduce the mistake.
 For an exported `u32` function, start with the [step-by-step optimization
 walkthrough](OPTIMIZATION.md). It pins [`prime_count_reference`](../release-examples/prime_count_reference.blood),
 proves [`prime_count_efficient`](../release-examples/prime/prime_count_efficient.blood)
-agrees throughout the `requires` interval and removes a bounds check
-from the outer loop. This page explains the shared counting and bit
+agrees throughout the `requires` interval and removes the checks on both
+reads and the count increment. This page explains the shared counting and bit
 proofs using the `i64` examples in [`examples/primes`](../examples/primes/).
 
 ## Pin trial division
@@ -22,36 +22,34 @@ is whether an implementation preserves that function. The next section
 starts instead from the mathematical definition of a prime.
 
 Run from the [source build](../README.md#get-started) with `build/bin`
-on `PATH`. Review the reference and the hash printed by `pin`. Keep
-the approved value separate from the implementation under review.
+on `PATH`. Review the reference and keep its lock under separate review.
+Use a temporary copy so the later mathematical examples use their own
+Oath manifests.
 
 ```sh
-p=examples/primes
-blood-oath pin "$p/reference.blood" --witness 6 --json
-trial=8c27ec38068cbce37c96eea91a39b1b130e30d1c37027bbba1acf65e6beb084e
+p=$(mktemp -d)
+cp examples/primes/*.blood examples/primes/*.proof "$p/"
 blood-oath prove "$p/reference.blood" --budget 0
-blood-oath equiv "$p/reference.blood" direct.trial "$p/packed.blood" demo.packed \
-  --expect-oath "$trial" --witness 6 --budget 0 --out build/direct-packed.ogp --emit-bir
-blood-oath replay "$p/packed.blood" demo.packed build/direct-packed.ogp \
-  --oath "$p/reference.blood" --expect-oath "$trial" --witness 6
+blood-oath pin "$p/reference.blood" --as demo.packed --witness 6
+blood-oath prove "$p/packed.blood" demo.packed --budget 0 --out build/direct-packed.ogp --emit-bir
+blood-oath replay "$p/packed.blood" demo.packed build/direct-packed.ogp
 ```
 
 `pin` checks the admission witness, `6 → 3`. The marked proof checks
 [normal termination](../examples/primes/direct.trial.proof) throughout
-the domain. `equiv` and Replay give `PROVED` for **both** normal returns
+the domain. `prove` and Replay give `PROVED` for **both** normal returns
 and their equality on every input. The [packed attachment](../examples/primes/demo.packed.proof)
 imports a [proof of agreement](../examples/primes/agreement.proof).
 The trial program itself supplies the answer for this
 [Direct Blood-Reference Oath](OATHS.md#direct-blood-reference-oaths).
 
-Try a concrete input against the wrong mask. Both commands give
+Pin the same reference for the wrong mask. The last two commands give
 `REFUTED` (exit 1): **n = 9: expected 4, observed 5**.
 
 ```sh
-blood-oath equiv "$p/reference.blood" direct.trial "$p/mask.blood" demo.mask \
-  --expect-oath "$trial" --witness 6 --counterexample 9 --out build/direct-mask.ocv
-blood-oath replay "$p/mask.blood" demo.mask build/direct-mask.ocv \
-  --oath "$p/reference.blood" --expect-oath "$trial" --witness 6
+blood-oath pin "$p/reference.blood" --as demo.mask --witness 6
+blood-oath refute "$p/mask.blood" demo.mask --out build/direct-mask.ocv
+blood-oath replay "$p/mask.blood" demo.mask build/direct-mask.ocv
 ```
 
 Blood derives the expected value from the reference. The `.ocv` includes
@@ -90,7 +88,7 @@ Oath manifest selects 6 as the admission witness.
 
 The [restricted Oath](../examples/primes/million.proof) changes
 only `D`. Index `n` needs a byte, so the byte sieve allocates 1,000,001
-cells. Blood 0.0.23's evaluator allows at most 1,048,576 elements in a
+cells. Blood 0.0.24's evaluator allows at most 1,048,576 elements in a
 fixed array repeat. One byte per integer through 10,000,000 would exceed
 that limit. `equiv` requires the same Oath hash, including the domain.
 The byte sieve cannot substitute for either full-domain solver.

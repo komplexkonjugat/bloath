@@ -1,0 +1,137 @@
+/// Ground verification conditions on binary naturals. A column is the
+/// literal (a,b,carry-in,sum,carry-out) of a full adder. A proposed carry
+/// is a witness, never an answer: core checks both its sum and majority
+/// equations. Equal closed equations can share one conjunct.
+namespace oath.proof
+
+@derive(Copy, Eq, Hash)
+struct Column { x: bool, y: bool, carry: bool, digit: bool, next: bool }
+
+pub struct Columns { priv rows: Vec<Column> = [] }
+
+pub fn Columns.new() -> Columns { Columns {} }
+
+pub fn Columns.include_all(mut v: Columns, other: Columns) {
+    for row in other.rows { if !v.rows.contains(row) { v.rows.push(row) } }
+}
+
+priv fn low(x: u64) -> bool { x & 1 == 1 }
+
+// Exact a + b + carry = c. The final carry is REQUIRED to be zero.
+// In particular no equality modulo the word width proves absence of
+// overflow. Trimming an all-zero suffix still checks the carry into it.
+priv fn Columns.plus(mut v: Columns, a: u64, b: u64, carry: bool, c: u64) {
+    let x = a
+    let y = b
+    let z = c
+    let k = carry
+    for i in 0..64 {
+        let next = i < 63 && (x & 1) + (y & 1) + (if k { 1u64 } else { 0 }) >= 2
+        let row = Column { x: low(x), y: low(y), carry: k, digit: low(z), next }
+        if !v.rows.contains(row) { v.rows.push(row) }
+        x >>= 1
+        y >>= 1
+        z >>= 1
+        k = next
+        if x == 0 && y == 0 && z == 0 && !k { break }
+    }
+}
+
+pub fn Columns.add(mut v: Columns, a: u64, b: u64, c: u64) { v.plus(a,b,false,c) }
+
+// The difference supplies an existential witness. A wrong difference,
+// including a wrapped subtraction, leaves an uninhabited equation.
+pub fn Columns.le(mut v: Columns, a: u64, b: u64) { v.plus(a,b.wrapping_sub(a),false,b) }
+pub fn Columns.lt(mut v: Columns, a: u64, b: u64) { v.plus(a,b.wrapping_sub(a).wrapping_sub(1),true,b) }
+
+// Binary Horner evaluation. Check every partial product, including
+// leading overflow, against the independently supplied final endpoint.
+pub fn Columns.mul(mut v: Columns, a: u64, b: u64, c: u64) {
+    let acc = 0u64
+    for i in 0..64 {
+        let digit = (b >> (63-i)) & 1
+        if acc == 0 && digit == 0 { continue }
+        let twice = acc.wrapping_add(acc)
+        v.add(acc,acc,twice)
+        acc = twice.wrapping_add(if digit == 1 { a } else { 0 })
+        if digit == 1 { v.add(twice,a,acc) }
+    }
+    v.add(acc,0,c)
+}
+
+/// Intern literal syntax, including applications under binders. Only the
+/// reachable table crosses the module boundary; conversion is never cached.
+pub struct SharedBook {
+    priv graph: oath.core.Terms = oath.core.Terms {}
+    priv ids: Map<oath.core.Node,u32> = Map.new()
+}
+
+pub fn SharedBook.new() -> SharedBook { SharedBook {} }
+
+pub fn SharedBook.node(mut g: SharedBook, n: oath.core.Node) -> u32 {
+    if g.ids.get_cloned(n) is .Some(i) { return i }
+    let i = g.graph.add(n)
+    g.ids.insert(n,i)
+    i
+}
+
+pub fn SharedBook.apply(mut g: SharedBook, p: oath.core.Primitive, args: Vec<u32>) -> u32 {
+    let f = g.node(.Const(p))
+    for argument in args { f = g.node(.App { callee: f, argument }) }
+    f
+}
+
+pub fn SharedBook.close(g: SharedBook, root: u32) -> oath.core.Terms fails { oath.core.Refusal } {
+    compact(g.graph,root)?
+}
+
+priv fn SharedBook.bit(mut g: SharedBook, b: bool) -> u32 {
+    g.node(if b { oath.core.Node.Const(.True) } else { .Const(.False) })
+}
+
+pub fn SharedBook.choose(mut g: SharedBook, condition: u32, yes: u32, no: u32) -> u32 {
+    let b = g.node(.Const(.Bool))
+    let family = g.node(.Lam { domain: b, body: b })
+    g.apply(.BoolElim,[family,yes,no,condition])
+}
+
+priv fn SharedBook.negate(mut g: SharedBook, b: u32) -> u32 {
+    let yes = g.bit(true)
+    let no = g.bit(false)
+    g.choose(b,no,yes)
+}
+
+priv fn SharedBook.xor(mut g: SharedBook, x: u32, y: u32) -> u32 {
+    let n = g.negate(y)
+    g.choose(x,n,y)
+}
+
+priv fn SharedBook.equal_bit(mut g: SharedBook, x: u32, b: bool) -> u32 {
+    if b { x } else { g.negate(x) }
+}
+
+priv fn SharedBook.conjunction(mut g: SharedBook, xs: [u32]) -> u32 {
+    if xs.len == 0 { return g.bit(true) }
+    if xs.len == 1 { return xs[0] }
+    let left = g.conjunction(xs[0..xs.len/2])
+    let right = g.conjunction(xs[xs.len/2..xs.len])
+    let no = g.bit(false)
+    g.choose(left,right,no)
+}
+
+pub fn Columns.expression(v: Columns, mut g: SharedBook) -> u32 {
+    let clauses: Vec<u32> = []
+    for row in v.rows {
+        let x = g.bit(row.x)
+        let y = g.bit(row.y)
+        let k = g.bit(row.carry)
+        let xy = g.xor(x,y)
+        let sum = g.xor(xy,k)
+        // Distinct input bits propagate the incoming carry; equal bits
+        // generate or kill it independently of the incoming carry.
+        let carry = g.choose(xy,k,x)
+        clauses.push(g.equal_bit(sum,row.digit))
+        clauses.push(g.equal_bit(carry,row.next))
+    }
+    g.conjunction(clauses.view_of())
+}

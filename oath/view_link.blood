@@ -15,10 +15,38 @@ fn function_index(m: compiler.BirModule, id: u32) -> u32 fails { Problem } {
     found ?? fail Problem { why: "direct call has no linked body" }
 }
 
-// Compare the executable frames after relocation. The linker can number
-// types differently in the single-definition Report and in the Library.
-// Drop only labels, source byte offsets and the separately validated
-// linkage metadata. Keep instruction origins, ownership and control flow.
+// Blood 0.0.24 keeps whole-unit relocation private. For the checked
+// infallible fragment, use its public operand maps on the decoded body
+// and relocate the signature and call metadata with the same tables.
+// Slot and register ids are local. Only names and byte offsets disappear.
+fn relocated_frame(map: compiler.BirIdMap, f: compiler.BirFunction) -> compiler.BirFunction fails { Problem } {
+    let bad = Problem { why: "unsupported linked frame relocation" }
+    if f.fails is .Some || f.wired.len() != 0 || f.needs.len() != 0 || f.call_caps.len() != 0 ||
+       map.regs.len() != 0 || map.slots.len() != 0 { fail bad }
+    let out = f.clone()
+    if map.defs.len() != 0 {
+        out.def = map.defs.get_cloned(f.def.to_u64()) ?? fail bad
+        for row in mut out.call_muts { row.callee = map.defs.get_cloned(row.callee.to_u64()) ?? fail bad }
+    }
+    out.return_type = map.types.get_cloned(f.return_type.to_u64()) ?? fail bad
+    for p in mut out.params { p.name = ""; p.ty = map.types.get_cloned(p.ty.to_u64()) ?? fail bad }
+    for s in mut out.slots { s.name = ""; s.ty = map.types.get_cloned(s.ty.to_u64()) ?? fail bad }
+    compiler.map_ids_in_place(map.types,mut out.reg_types)
+    for block in mut out.blocks {
+        block.label = ""
+        for inst in mut block.insts {
+            inst.body_start = 0
+            inst.body_len = 0
+            compiler.BirIds.map_ids_mut(mut inst.ownership,map)
+            compiler.BirIds.map_ids_mut(mut inst.op,map)
+        }
+        compiler.BirIds.map_ids_mut(mut block.term,map)
+    }
+    out
+}
+
+// The linker can number types differently in the single-definition
+// Report and in the Library. Compare the relocated executable frames.
 fn view_frame(m: compiler.BirModule, i: u64, types: Vec<compiler.BirTypeNode>, defs: Vec<u32>)
     -> Vec<u8> fails { Problem }
 {
@@ -31,7 +59,7 @@ fn view_frame(m: compiler.BirModule, i: u64, types: Vec<compiler.BirTypeNode>, d
             else { std.u32.MAX }
         map.types.push(j)
     }
-    blood.codec.pack(compiler.remap_unit_function(map,m.functions[i].function))
+    blood.codec.pack(relocated_frame(map,m.functions[i].function)?)
 }
 
 priv fn plain_effects(f: compiler.BirFunction, fx: compiler.BirFrames) -> bool {
@@ -129,5 +157,5 @@ fn Program.leaf(p: Program, id: u32) -> Program fails { Problem } {
     let bir = blood.digest("oath.bir.v1",leaf.module.bytes.view_of())
     let key = subject_key(target,p.image,p.library,sources,bir)
     Program { target, platform: p.platform.clone(), image: p.image, library: p.library, bir, key,
-              module: leaf.module.clone(), sources, base: p.base.clone() }
+              module: leaf.module.clone(), sources, base: p.base.clone(), project: p.project }
 }

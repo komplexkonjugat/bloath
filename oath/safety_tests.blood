@@ -1,0 +1,383 @@
+namespace oath
+
+// Use the original kernel sources and Blood's selected, verified link.
+// The small entry only makes the library reachable. Recover the definitions
+// in check.blood by their source provenance, independently of symbol names.
+priv fn kernel_frames(root: str) -> (Vec<u8>,Vec<u32>)
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem }
+{
+    let c = test_compiler(root)?
+    let batch = c.prepare(capture_path(root,root)?,"$root/db",[Target { name: "sample.main", file: "" }])?
+    defer batch.read.cs.close()
+    let bad = Problem { why: "incomplete kernel link" }
+    let product = batch.entry("sample.main") ?? fail bad
+    let link = batch.read.cs.selected_link(product) ?? fail bad
+    let p = batch.read.cs.closed_with_link(product,link) ?? fail bad
+    let .Main { entry_unit, .. } = p.entry else { fail bad }
+    let entry = p.units[entry_unit].unit.id
+    let units = [u.unit.clone() for u in p.units]
+    let consts = [k.baked.clone() for k in p.consts]
+    let rt = [blood.link.RtBinding { name: r.name.clone(), id: p.units[r.unit_index].content } for r in p.runtime]
+    let linked = blood.link.link_bir_named(units,p.sigs,consts,[],rt,p.target,.Program,.Some(entry),
+                                          .AllowWithProof,.Refuse) ?? fail bad
+    let selected: Vec<u32> = []
+    for row in link.units {
+        let ctx = batch.read.sites.context(row.name) ?? continue
+        if !ctx.path.ends_with("/check.blood") { continue }
+        let i = p.unit_by_id.get_cloned(row.id) ?? continue
+        for f in linked.wire.module.functions {
+            if linked.row_hashes[f.def.to_u64()].eq(p.units[i].unit.id) { selected.push(f.def) }
+        }
+    }
+    let bytes = compiler.write_envelope(move linked.wire,move linked.frames,compiler.WIRE_VERSION) ?? fail bad
+    (move bytes,move selected)
+}
+
+test "automatic safety visits the actual linked check kernel" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-safety")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.make_dir_all("$dir/kernel/core")?
+    std.sys.Fs.make_dir_all("$dir/sample")?
+    std.sys.Fs.write_atomic("$dir/workspace.blood","Workspace { members: [\"kernel\", \"sample\"] }")?
+    std.sys.Fs.write_atomic("$dir/kernel/package.blood",std.sys.Fs.read_text("kernel/package.blood")?)?
+    for file in std.sys.Fs.list("kernel/core")? {
+        if file.name.ends_with(".blood") && !file.name.ends_with("_tests.blood") {
+            std.sys.Fs.write("$dir/kernel/core/${file.name}",std.sys.Fs.read("kernel/core/${file.name}")?)?
+        }
+    }
+    std.sys.Fs.write_atomic("$dir/sample/package.blood",
+        "Package { name: \"sample\", deps: [Dep { name: \"oath_kernel\" }] }")?
+    std.sys.Fs.write_atomic("$dir/sample/main.blood","namespace sample
+        pub fn main() -> u8 {
+            let t = oath.core.Terms {}
+            let nat = t.add(.Const(.Nat))
+            let _ = t.add(.Pi { domain: nat, body: nat })
+            let p = oath.core.Terms {}
+            let domain = p.add(.Const(.Nat))
+            let callee = p.add(.Const(.Succ))
+            let argument = p.add(.Var(0))
+            let body = p.add(.App { callee, argument })
+            let _ = p.add(.Lam { domain, body })
+            oath.core.check(t,p) ?? return 1
+            0
+        }")?
+    let (src,ids) = try { kernel_frames(dir)? } catch {
+        Problem { why } => { std.sys.Stdio.write_err_bytes("$why\n")?; assert false; return }
+    }
+    let image = safety_image(src.view_of())?
+    let m = image.wire.module
+    assert ids.len() > 0
+    // Load both a Pi and a lambda containing an application. This exercises
+    // all three relocation arms in the original, unmodified kernel.
+    let heap = blood.eval.heap_new()
+    let how = blood.eval.EvalRun { budget: blood.eval.Budget { max_steps: 2000000 } }
+    let ran = blood.eval.eval_run(m,m.entry,[],mut heap,move how)?
+    assert ran.value is .Bits(0)
+    let survived = 0u64
+    let guarded = 0u64
+    for i in 0..m.functions.len() {
+        let row = m.functions[i]
+        if !ids.contains(row.def) { continue }
+        let flow = safety_flow(m,i)?
+        for b in flow.blocks {
+            for a in b.ops { if a.checked { survived += 1 } }
+        }
+        // Caller-local facts cannot license changing shared definitions.
+        let .Some(plan) = oath.prover.propose(flow) else { assert false; return }
+        assert plan.sites.len() == 0
+        let proof = try { suggest_versions(src.view_of(),image,i)? } catch {
+            Problem { why } => { std.sys.Stdio.write_err_bytes("$why\n")?; assert false; return }
+        }
+        let .Some(p) = proof else { continue }
+        let v = try { check_versions(src.view_of(),i,p)? } catch {
+            Problem { why } => { std.sys.Stdio.write_err_bytes("$why\n")?; assert false; return }
+        }
+        assert v.nodes <= oath.core.MAX_MODULE_NODES && v.usage.fuel <= oath.core.MODULE_FUEL
+        let candidate = safety_image(batch_bytes(src.view_of(),p.key.requests)?.view_of())?
+        for block in v.blocks {
+            assert block.slots.len() > 0 && block.cap == std.u32.MAX_U64/2
+            let count = 0u64
+            for site in v.sites {
+                if site.block != block.entry.block { continue }
+                assert site.definition == row.def && site.frame == i
+                let old = row.function.blocks[site.block].insts[site.instruction]
+                assert site.instruction >= block.entry.instruction && site.instruction < block.stop
+                let fast = candidate.wire.module.functions[i].function.blocks[site.block].insts[site.instruction]
+                assert old.origin is .Some && old.origin == fast.origin
+                assert old.op is .Binary { op: .IntAddChecked, .. }
+                assert fast.op is .Binary { op: .IntAddNoWrap, .. }
+                count += 1
+            }
+            assert count >= 2
+            guarded += count
+        }
+        let altered = p.clone()
+        altered.key.parts[0].window.cap = std.u32.MAX_U64
+        assert (try check_versions(src.view_of(),i,altered)) is .Err
+        std.sys.Stdio.write_out("check.blood: ${v.sites.len()} guarded sites in ${v.blocks.len()} blocks, ${v.nodes} nodes, ${v.usage.fuel} fuel\n")?
+    }
+    assert survived >= 15 && guarded >= 6
+}
+
+priv fn mixed_loop() -> Program needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
+    compile("namespace ordinary
+        @inline(never) fn read(x: u64) -> u64 { x }
+        fn run(x: u64) -> u64 {
+            let y = read(x)
+            let a = [0u8; 64]
+            let i = 0i64
+            while i < 16 {
+                let j = (i << 1).to_u64() + 1
+                a[j] = 9u8
+                a[j + 1] = a[j + 2]
+                i += 1
+            }
+            a[y].to_u64()
+        }","ordinary.run")?
+}
+
+priv fn mixed_result(m: compiler.BirModule, x: u64) -> (str,u64) fails { blood.eval.Gap } {
+    let heap = blood.eval.heap_new()
+    let how = blood.eval.EvalRun { budget: blood.eval.Budget { max_steps: 2048 } }
+    try {
+        let out = blood.eval.eval_run(m,m.entry,[.Bits(x)],mut heap,move how)?
+        ("returned",blood.eval.eval_bits(out.value)?)
+    } catch {
+        blood.eval.Trap { kind: .BoundsCheck, site, .. } => ("bounds", (site ?? std.u32.MAX).to_u64())
+        blood.eval.Trap { .. } => fail blood.eval.Gap { what: "unexpected mixed loop trap" }
+        _ => ?
+    }
+}
+
+test "automatic mixed code analysis keeps the opaque index checked" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let p = mixed_loop()?
+    let src = p.module.bytes.view_of()
+    let .Some(h) = suggest_safety(src,0)? else { assert false; return }
+    let dst = batch_bytes(src,h.requests)?
+    let verdict = authorize_safety(src,dst.view_of(),0,h)?
+    assert verdict.verdict == "PROVED" && verdict.remaining.len() == 0
+    assert verdict.nodes <= oath.core.MAX_MODULE_NODES && verdict.usage.fuel <= oath.core.MODULE_FUEL
+    let kinds: Vec<str> = []
+    let f = p.module.functions[0].function
+    for r in h.requests {
+        let op = f.blocks[r.site.block].insts[r.site.instruction].op
+        kinds.push(compiler.bir_op_name(op))
+    }
+    assert kinds == ["Binary","StorePlace","LoadPlace"]
+    assert h.requests[2].spans.len() == 2 && h.requests[2].spans[0].role == "ownership"
+    let candidate = compiler.decode_version(dst.view_of(),31)?.module
+    for x in [1u64,32,63,64] {
+        let result = mixed_result(p.module,x)?
+        assert result == mixed_result(candidate,x)?
+        if x == 64 { assert result.0 == "bounds" }
+        else { assert result == ("returned",if x == 1 { 9u64 } else { 0u64 }) }
+    }
+    std.sys.Stdio.write_out("mixed: ${verdict.sites.len()} sites, ${verdict.nodes} nodes, ${verdict.usage.fuel} fuel\n")?
+}
+
+test "a slice loop derives the index bound from this length on the strict edge only" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let src = "fn sum(xs: [u64]) -> u64 {
+        let i = 0u64
+        let total = 0u64
+        while i < xs.len {
+            total += xs[i]
+            i += 1
+        }
+        total
+    }"
+    for (header,strict) in [("while i < xs.len",true),("while i <= xs.len",false)] {
+        let p = compile_view(src.replace("while i < xs.len",header),"sum")?
+        let bytes = p.module.bytes.view_of()
+        let flow = safety_flow(p.module,0)?
+        let .Some(plan) = oath.prover.propose(flow) else { assert false; return }
+        let loads = 0u64
+        for i in 0..flow.blocks.len() {
+            for j in 0..flow.blocks[i].ops.len() {
+                let a = flow.blocks[i].ops[j]
+                if !(a.rule is .Load) { continue }
+                loads += 1
+                assert plan.sites.contains((i,j)) == (strict && a.checked)
+                assert plan.heads[i].differences.any(|d| d.upper == a.x && d.gap > 0) == strict
+            }
+        }
+        assert loads == 1
+        if strict && plan.sites.len() == 0 {
+            let image = safety_image(bytes)?
+            let .Some(v) = inferred_indices(bytes,image)? else { assert false; return }
+            assert v.sites.len() == 1 && v.usage.fuel > 0
+        } else if strict {
+            let .Some(h) = suggest_safety(bytes,0)? else { assert false; return }
+            let dst = batch_bytes(bytes,h.requests)?
+            let v = authorize_safety(bytes,dst.view_of(),0,h)?
+            assert v.verdict == "PROVED" && v.sites.len() > 0
+        } else { assert inferred_indices(bytes,safety_image(bytes)?)? is .None }
+    }
+}
+
+test "simultaneous authorization rejects one unsafe site, a second byte and a re-framed bad proof" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let p = mixed_loop()?
+    let src = p.module.bytes.view_of()
+    let image = safety_image(src)?
+    let .Some(h) = suggest_safety(src,0)? else { assert false; return }
+    let dst = batch_bytes(src,h.requests)?
+    let f = p.module.functions[0].function
+    let extra = h.clone()
+    for b in f.blocks {
+        for i in 0..b.insts.len() {
+            let a = safety_action(f,p.module.types,b.insts[i])
+            if a.rule is .Load && a.checked && !h.plan.sites.contains((b.id.to_u64(),i)) {
+                extra.plan.sites.push((b.id.to_u64(),i))
+                extra.requests.push(image.request(OptSite { frame: 0, definition: f.def, block: b.id.to_u64(), instruction: i })?)
+            }
+        }
+    }
+    assert extra.requests.len() == h.requests.len()+1
+    let unsafe_bytes = batch_bytes(src,extra.requests)?
+    validate_batch(src,unsafe_bytes.view_of(),extra.requests)?
+    assert (try safety_spec(src,image,extra)) is .Err
+    assert (try authorize_safety(src,unsafe_bytes.view_of(),0,extra)) is .Err
+    let hidden = safety_image(dst.view_of())?
+    let name = hidden.wire.module.names[0].name
+    hidden.wire.module.names[0].name = "Z${name[1..name.len]}"
+    let altered = compiler.write_envelope(move hidden.wire,move hidden.frames,31)?
+    assert altered.len() == dst.len() && altered != dst
+    assert (try authorize_safety(src,altered.view_of(),0,h)) is .Err
+    let bad = h.clone()
+    let spec = safety_spec(src,image,h)?
+    let terms = proof_tables(spec,h.certificate.view_of())?
+    terms[terms.len()-1] = oath.core.Terms { nodes: [.Const(.Zero)] }
+    bad.certificate = spec.certificate(terms)?
+    let .Err(error) = try authorize_safety(src,dst.view_of(),0,bad) else { assert false; return }
+    assert error.why.contains("core rejected safety declaration")
+}
+
+test "opaque results in a loop cannot preserve old index or array facts" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let p = compile("@inline(never) fn read(i: u64) -> u64 { i + 1 }
+        fn run() -> u8 {
+            let a = [0u8; 8]
+            let i = 0u64
+            while i < 8 {
+                let j = read(i)
+                a[j] = 9u8
+                i += 1
+            }
+            a[0]
+        }","run")?
+    let flow = safety_flow(p.module,0)?
+    assert flow.blocks.any(|b| b.ops.any(|a| a.rule is .Store && a.checked))
+    assert suggest_safety(p.module.bytes.view_of(),0)? is .None
+}
+
+test "conditional guards require a common witness and explicit approval, and cannot authorize edits" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let p = compile("fn f(a: u8, b: u8) -> u8 { a + b }","f")?
+    let src = p.module.bytes.view_of()
+    assert suggest_safety(src,0)? is .None
+    let grants: Vec<InputBound> = [InputBound { parameter: 0, lo: 0, hi: 100 },InputBound { parameter: 1, lo: 1, hi: 155 },
+                  InputBound { parameter: 0, lo: 4, hi: 120 }]
+    let .Some(h) = suggest_safety(src,0,grants)? else { assert false; return }
+    let v = replay_safety(src,0,h,grants)?
+    assert v.verdict == "CONDITIONAL" && v.remaining.len() == 2
+    assert v.remaining[0].lo == 4 && v.remaining[0].hi == 100 && v.remaining[0].scalar == "u8"
+    assert v.remaining[0].subject == sha(src) && v.remaining[1].lo == 1 && v.remaining[1].hi == 155
+    assert (try replay_safety(src,0,h)) is .Err
+    assert (try authorize_safety(src,batch_bytes(src,h.requests)?.view_of(),0,h)) is .Err
+    let stripped = h.clone()
+    stripped.support = []
+    assert (try replay_safety(src,0,stripped)) is .Err
+    grants.push(InputBound { parameter: 0, lo: 0, hi: 3 })
+    assert (try suggest_safety(src,0,grants)) is .Err
+}
+
+test "kernel rejects a forged overflow bound even with a newly constructed certificate" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let p = compile("fn f(a: u64) -> u64 { a + 1 }","f")?
+    let src = p.module.bytes.view_of()
+    let image = safety_image(src)?
+    let flow = safety_flow(p.module,0)?
+    let .Some(plan) = oath.prover.propose(flow) else { assert false; return }
+    assert plan.sites.len() == 0
+    for i in 0..flow.blocks.len() {
+        for j in 0..flow.blocks[i].ops.len() {
+            if flow.blocks[i].ops[j].checked { plan.sites.push((i,j)) }
+        }
+    }
+    assert plan.sites.len() == 1
+    let requests = selected_requests(image,0,plan)?
+    let fake = SafetyProof { frame: 0, support: [], plan, requests, certificate: [] }
+    let spec = safety_spec(src,image,fake)?
+    fake.certificate = spec.certificate(oath.prover.safety_proofs(1)?)?
+    let .Err(reason) = try replay_safety(src,0,fake) else { assert false; return }
+    assert reason.why.contains("core rejected safety declaration 3")
+}
+
+test "safety arithmetic covers division remainder shifts products differences and signed minima" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let bounds: Vec<InputBound> = [InputBound { parameter: 0, lo: 8, hi: 32 },InputBound { parameter: 1, lo: 1, hi: 7 }]
+    for op in ["*","-","/","%","<<",">>"] {
+        let p = compile("fn f(x: u8, y: u8) -> u8 { x $op y }","f")?
+        let src = p.module.bytes.view_of()
+        let .Some(h) = suggest_safety(src,0,bounds)? else { assert false; return }
+        let v = replay_safety(src,0,h,bounds)?
+        assert v.verdict == "CONDITIONAL" && v.sites.len() == 1
+        let dst = batch_bytes(src,h.requests)?
+        validate_batch(src,dst.view_of(),h.requests)?
+    }
+    for op in ["/","%"] {
+        let p = compile("fn f(x: i8, y: i8) -> i8 { x $op y }","f")?
+        let src = p.module.bytes.view_of()
+        assert suggest_safety(src,0,[InputBound { parameter: 1, lo: 1, hi: 255 }])? is .None
+        let safe: Vec<InputBound> = [InputBound { parameter: 1, lo: 1, hi: 254 }]
+        let .Some(h) = suggest_safety(src,0,safe)? else { assert false; return }
+        assert replay_safety(src,0,h,safe)?.verdict == "CONDITIONAL"
+    }
+    let p = compile("fn f(x: i8) -> i8 { -x }","f")?
+    let src = p.module.bytes.view_of()
+    assert suggest_safety(src,0)? is .None
+    let avoid: Vec<InputBound> = [InputBound { parameter: 0, lo: 129, hi: 255 }]
+    let .Some(h) = suggest_safety(src,0,avoid)? else { assert false; return }
+    assert replay_safety(src,0,h,avoid)?.verdict == "CONDITIONAL"
+    let dst = batch_bytes(src,h.requests)?
+    validate_batch(src,dst.view_of(),h.requests)?
+}
+
+test "strict branch differences survive an affine update and must follow from every incoming edge" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let p = compile("fn f(x: u32, y: u32) -> u32 { if x < y { y - (x + 1) } else { 0 } }","f")?
+    let flow = safety_flow(p.module,0)?
+    let .Some(plan) = oath.prover.propose(flow) else { assert false; return }
+    let used = false
+    for i in 0..flow.blocks.len() {
+        for j in 0..flow.blocks[i].ops.len() {
+            let a = flow.blocks[i].ops[j]
+            if !(a.rule is .Sub) { continue }
+            assert plan.heads[i].differences.any(|d| d.gap == 1)
+            assert plan.results[i][j].hi == std.u32.MAX_U64-1
+            // Stock may already have promoted the subtraction. Verify the
+            // inductive conditions without claiming any such edit.
+            used = true
+        }
+    }
+    assert used
+    let c = conditions(flow,plan)?
+    let m = oath.core.Module { entries: [safety_definition("flow",c.flow)?,safety_statement("closed",0)?] }
+    let bodies = oath.prover.safety_proofs(1)?
+    let _ = oath.core.check_module(m,[bodies[0].clone()])?
+    plan.heads[0].differences.push(oath.prover.Difference { lower: 0, upper: 1, gap: 1 })
+    assert (try conditions(flow,plan)) is .Err
+}

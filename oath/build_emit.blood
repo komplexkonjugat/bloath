@@ -1,0 +1,231 @@
+/// Render replacements through the pinned compiler. The original, its
+/// owning shard and all available_externally copies must agree exactly.
+/// The emitter still checks every unedited unit, including attached leaves.
+namespace oath
+
+// The cold emitter consumes the direct inputs. Retain the checked pair
+// until the owning shard has assigned its local metadata numbers.
+struct UnitEdit {
+    owner: u64
+    original: compiler.UnitInput
+    replacement: compiler.UnitInput
+    edits: Vec<SafetyRequest>
+}
+
+// The stock prover stops at its first missing proof. Check the exact
+// coordinate, origin and guard kind against the freshly authorized batch.
+// The source unit, including its attached form, must already have passed.
+priv fn stock_annotations(u: compiler.UnitInput, requests: Vec<SafetyRequest>, leaf: Option<u32> = .None) fails { Problem } {
+    let bad = Problem { why: "unexpected stock verification result for the batch" }
+    compiler.verify_unit_input(u) ?? fail bad
+    let .Err(f) = try blood.prove.verify_direct_unit(u.clone()) else { fail bad }
+    let .Proof { site } = f.kind else { fail bad }
+    for r in requests {
+        if f.leaf != leaf || f.block.to_u64() != r.site.block || f.inst.to_u64() != r.site.instruction ||
+           f.origin != r.origin { continue }
+        let field = r.spans[0]
+        let expected: blood.prove.ProofSite = if field.role != "arithmetic" { .IndexBounds } else {
+            match field.after {
+                27 => .AddNoWrap
+                9 | 28 => .SubNoWrap
+                29 => .MulNoWrap
+                30 | 31 => .DivByZero
+                32 | 33 => .ShiftRange
+                _ => fail bad
+            }
+        }
+        if expected == site { return }
+    }
+    fail bad
+}
+
+struct Placement {
+    original: str
+    replacement: str
+    weights: Vec<str>
+    copy: bool
+}
+
+struct Substitution {
+    symbol: str
+    owner: u64
+    forms: Vec<Placement> = []
+    placed: bool = false
+    copies: u64 = 0
+}
+
+// Ask Blood to emit the actual leaf form, with its inline weights and
+// leaf-specific attributes. Keep the selected body, symbol, source and
+// indices intact. A separately named copy of the original serves only
+// as the enclosing unit for this rendering. Stock must verify both; the
+// enclosing definition never enters the build.
+priv fn leaf_input(unit: compiler.UnitInput) -> compiler.UnitInput fails { Problem } {
+    let bad = Problem { why: "cannot render a checked LLVM leaf" }
+    let f = unit.function
+    if !compiler.leaf_body_eligible(f) || unit.leaves.len() != 0 || f.fails is .Some { fail bad }
+    let host = unit.clone()
+    let fresh = f.def.to_u64()+1
+    for callee in unit.callees { compiler.bump_max_def(mut fresh,callee.def) }
+    if fresh > std.u32.MAX_U64 { fail bad }
+    host.function.def = fresh.to_u32()
+    let key = compiler.symbol_hash(compiler.public_symbol(unit.self_sym.unit_name))
+    host.self_sym = compiler.symbol_fn_syms(key,.Infallible) ?? fail bad
+    let params = [compiler.BirFnParam { ty: p.ty, convention: p.convention } for p in f.params]
+    host.callees.push(compiler.UnitCallee { def: f.def, syms: unit.self_sym.clone(), params,
+        return_type: f.return_type, fails: .None, caller_site: compiler.checks_requires(f) })
+    host.leaves.push(compiler.UnitLeaf { sym: compiler.unit_sym_text(unit.self_sym.fn_sym), function: f.clone(),
+        source: unit.source.clone(), decl_attrs: unit.decl_attrs.clone() })
+    let verified = blood.prove.verify_direct_unit(move host) ?? fail bad
+    verified.into_input()
+}
+
+// Use the first unit-local profile reference in the compiler's rendering
+// at base zero to propose a base. The number alone authorizes nothing:
+// re-emit both definitions at that base and require an exact match of
+// every byte of the original and every metadata row in the stock shard.
+priv fn profile_base(text: str, weights: u64, ir: str) -> u64 fails { Problem } {
+    if weights <= 2 { return 0 }
+    let end = std.text.find_byte_in(text,0,text.len,'\n')
+    if end == text.len { return 0 }
+    let start = std.text.find(ir,text[0..end+1]) ?? return 0
+    let prefix = ", !prof !"
+    let bad = Problem { why: "cannot identify the LLVM branch metadata for ${text[0..end]}" }
+    let at = end+1
+    while at < text.len {
+        let ref = std.text.find_sub_in(text,at,text.len,prefix) ?? break
+        let pos = ref+prefix.len
+        at = std.text.find_byte_in(text,pos,text.len,'\n')+1
+        let local = text[pos..at-1].parse_u64() ?? continue
+        if local < 2 { continue }
+        if local >= weights || !ir[start..ir.len].starts_with(text[0..pos]) { fail bad }
+        let stop = std.text.find_byte_in(ir,start+pos,ir.len,'\n')
+        let id = ir[start+pos..stop].parse_u64() ?? fail bad
+        if id < local || id > ir.len { fail bad }
+        return id-local
+    }
+    fail bad
+}
+
+priv fn substitution(pair: UnitEdit, ir: str) -> Substitution fails { Problem } {
+    let old = pair.original
+    let next = pair.replacement
+    let sym = compiler.unit_sym_text(old.self_sym.fn_sym)
+    let bad = Problem { why: "replacement changed the definition header, metadata or support for $sym" }
+    if sym == "" || sym != compiler.unit_sym_text(next.self_sym.fn_sym) { fail bad }
+    let edit = Substitution { symbol: sym, owner: pair.owner }
+    for linkage in [compiler.IrLinkage.Hidden,.Internal] {
+        let a = render_definition(old,linkage)?
+        let base = profile_base(a.text,a.weights.len(),ir)?
+        if base != 0 { a = render_definition(old,linkage,base)? }
+        let b = render_definition(next,linkage,base)?
+        edit.add_form(move a,move b,linkage)?
+    }
+    if compiler.leaf_body_eligible(old.function) {
+        let host = leaf_input(old)?
+        let a = render_definition(host,.AvailableExternally)?
+        host.leaves[0].function = next.function.clone()
+        stock_annotations(host,pair.edits,.Some(0))?
+        let b = render_definition(host,.AvailableExternally)?
+        edit.add_form(move a,move b,.AvailableExternally)?
+    }
+    edit
+}
+
+fn Substitution.add_form(mut edit: Substitution, move a: Definition, move b: Definition, linkage: compiler.IrLinkage)
+    fails { Problem }
+{
+    let bad = Problem { why: "replacement changed the definition header, metadata or support for ${edit.symbol}" }
+    if a.text == b.text || !a.text.starts_with("define ") || !a.text.ends_with("}\n") ||
+       !b.text.ends_with("}\n") || a.declaration != b.declaration || a.weights != b.weights ||
+       b.support.any(|row| !a.support.contains(row)) { fail bad }
+    let end = std.text.find_byte_in(a.text,0,a.text.len,'\n')
+    if !b.text.starts_with(a.text[0..end+1]) { fail bad }
+    // The local weights in the leaf rendering belong to its enclosing
+    // unit. Only the two shared cold branches use numbered nodes here.
+    let copy = linkage is .AvailableExternally
+    if copy { a.weights.truncate(2) }
+    edit.forms.push(Placement { original: move a.text, replacement: move b.text, weights: move a.weights, copy })
+}
+
+fn render_edits(checked: Vec<UnitEdit>, cold: blood.emit.EmitPlan) -> Vec<Substitution> fails { Problem } {
+    let edits: Vec<Substitution> = []
+    for pair in checked {
+        if pair.owner >= cold.units.len() { fail Problem { why: "missing function shard" } }
+        edits.push(substitution(pair,cold.units[pair.owner].ir)?)
+    }
+    edits
+}
+
+// Inspect only definition headers at line boundaries in stock output.
+// The header selects a typed row to compare, never a body to rewrite by
+// pattern. Copy all intervening bytes without reparsing or reformatting.
+fn place_shard(ir: str, index: u64, by_symbol: Map<str,u64>, mut edits: Vec<Substitution>) -> str fails { Problem } {
+    if edits.len() == 0 { return ir.clone() }
+    let seen = Set.new<u64>()
+    let out = ""
+    let at = 0u64
+    let saved = 0u64
+    while at < ir.len {
+        let start = std.text.find_sub_in(ir,at,ir.len,"define ") ?? break
+        let eol = std.text.find_byte_in(ir,start,ir.len,'\n')
+        at = eol+1
+        if start != 0 && ir.byte(start-1) != '\n' { continue }
+        let sym = std.text.find_byte_in(ir,start,eol,'@')
+        let end = std.text.find_byte_in(ir,sym,eol,'(')
+        if sym == eol || end == eol { continue }
+        let k = by_symbol.get_cloned_str(ir[sym..end]) ?? continue
+        let bad = Problem { why: "ambiguous or unmatched LLVM placement of ${edits[k].symbol} in shard $index" }
+        if !seen.insert(k) { fail bad }
+        let forms = edits[k].forms
+        let hit = for form in forms {
+            if ir[start..ir.len].starts_with(form.original) { break form }
+        } else { fail bad }
+        if hit.weights.any(|row| !placed_weight(ir,row)) { fail bad }
+        if hit.copy {
+            if index == edits[k].owner { fail bad }
+            edits[k].copies += 1
+        } else {
+            if index != edits[k].owner || edits[k].placed { fail bad }
+            edits[k].placed = true
+        }
+        out.push(ir[saved..start])
+        out.push(hit.replacement)
+        at = start+hit.original.len
+        saved = at
+    }
+    if saved == 0 { return ir.clone() }
+    out.push(ir[saved..ir.len])
+    out
+}
+
+fn place_definitions(plan: blood.emit.ShardPlan, move cold: blood.emit.EmitPlan, mut edits: Vec<Substitution>)
+    -> Vec<str> fails { Problem }
+{
+    let bad = Problem { why: "incomplete or inconsistent cold emission" }
+    if cold.target != plan.target || cold.hits != 0 || cold.units.len() != plan.shards.len() { fail bad }
+    let by_symbol = Map.new<str,u64>()
+    for i in 0..edits.len() {
+        let edit = edits[i]
+        if edit.placed || edit.copies != 0 || edit.owner >= plan.shards.len() ||
+           !(plan.shards[edit.owner].kind is .FnShard) || by_symbol.contains(edit.symbol) { fail bad }
+        by_symbol.insert(edit.symbol.clone(),i)
+    }
+    let glue = Set.new<str>()
+    let units: Vec<str> = []
+    let i = 0u64
+    for unit in move cold.units {
+        let index = i
+        i += 1
+        let kind = plan.shards[index].kind
+        if unit.bytes_hex != ir_digest(unit.ir) { fail bad }
+        if kind is .GlueShard && !glue.insert(unit.ir.clone()) { continue }
+        if edits.len() == 0 { units.push(move unit.ir); continue }
+        let placed = place_shard(unit.ir,index,by_symbol,mut edits)?
+        if !(kind is .FnShard) && placed != unit.ir { fail bad }
+        units.push(move placed)
+    }
+    for edit in edits {
+        if !edit.placed { fail Problem { why: "missing LLVM definition for ${edit.symbol}" } }
+    }
+    units
+}

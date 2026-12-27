@@ -1,0 +1,249 @@
+import Oath.BIR.Generic.Machine
+
+/- Blood 0.0.24, bind.Pack v31. Opaque operations still have to be
+   parsed: guessing their lengths would let a payload masquerade as an
+   editable instruction. All field positions use the enclosing frame end. -/
+namespace Oath.BIR.Generic.V31
+open Wire
+
+set_option backward.match.sparseCases false
+
+-- The standard optimized list index uses a sparse matcher internally.
+def nth : List α → Nat → Option α
+  | [],_ => none
+  | a::_,0 => some a
+  | _::xs,n+1 => nth xs n
+
+inductive Op where
+  | Const | LoadConstDef | QuoteDef | Copy | Unary | Binary | Cast | MathUnary
+  | BlackBox | LaneBinary | LaneSplat | LaneGet | ContractBegin | ContractEnd
+  | UnwindBegin | UnwindEnd | TraceFail | MonotonicNs | WallNs | PerfCounter
+  | TestCheck | TargetLinux | SiteHere | HostIo | MakeStruct | MakeTuple
+  | MakeArrayRepeat | ExtractField | MakeEnum | ExtractEnumTag | ExtractEnumField
+  | ConstructRec | TakeRec | ReadRecTag | LoadPlace | StorePlace | DropSlot
+  | TakeSlot | CheckBounds | StrConst | StrLen | StrSlice | StrEq | StrByte
+  | StrConcat | StrPush | StrFromChar | StrFromUtf8Unchecked | LoadLe | StoreLe
+  | SliceSub | BufNew | BufFilled | BufLen | BufGet | BufSet | BufPush | BufPop
+  | BufTruncate | BufDropFrom | BufCopyBytes | BufGrowU8 | BufSlice | BufStrView
+  | SliceLen | ArenaSave | ArenaRestore | ArenaAllocSlice | ArenaEmptySlice
+  | Call | MakeFn | MakeStackFn | CallFn | CCall | RtLoadU8 | RtLoadU64
+  | RtStoreU8 | RtStoreU64 | RtMemcpy | RtMemmove | RtMemcmp | RtAlloc | RtFree
+  | RtAtomicLoadU64 | RtAtomicStoreU64 | RtAtomicAddI64 | RtStateGet | RtStateSet
+  | RtTrap | RtStrParts | RtStrFromParts | AtomicLoad | AtomicStore | AtomicRmw
+  | AtomicCmpXchg | AtomicFence | AtomicAddr | CellLoad | CellStore | Park
+  | SwapPlaces | LendPlace | BufIntoStr | VolatileZero | RtSliceFromParts
+  | LaneOp | CryptoSha256Blocks | RtJobParts | RtBufFromParts | TypeSize
+  | RtCellAddr | CurrentTid | TargetOs | RtSlicePtr | Crc32Ieee | CryptoAesCtrXor
+  | CryptoGhashBlocks | CryptoSha512Blocks | RtFreeGuarded | CryptoSha1Blocks
+  | RtBindBorrow | CarryArith | InterruptTake | CpuHas | BufPushWithinCap
+  | VolatileLoad | VolatileStore
+
+def table : List Op :=
+  [.Const,.LoadConstDef,.QuoteDef,.Copy,.Unary,.Binary,.Cast,.MathUnary,
+   .BlackBox,.LaneBinary,.LaneSplat,.LaneGet,.ContractBegin,.ContractEnd,
+   .UnwindBegin,.UnwindEnd,.TraceFail,.MonotonicNs,.WallNs,.PerfCounter,
+   .TestCheck,.TargetLinux,.SiteHere,.HostIo,.MakeStruct,.MakeTuple,
+   .MakeArrayRepeat,.ExtractField,.MakeEnum,.ExtractEnumTag,.ExtractEnumField,
+   .ConstructRec,.TakeRec,.ReadRecTag,.LoadPlace,.StorePlace,.DropSlot,
+   .TakeSlot,.CheckBounds,.StrConst,.StrLen,.StrSlice,.StrEq,.StrByte,
+   .StrConcat,.StrPush,.StrFromChar,.StrFromUtf8Unchecked,.LoadLe,.StoreLe,
+   .SliceSub,.BufNew,.BufFilled,.BufLen,.BufGet,.BufSet,.BufPush,.BufPop,
+   .BufTruncate,.BufDropFrom,.BufCopyBytes,.BufGrowU8,.BufSlice,.BufStrView,
+   .SliceLen,.ArenaSave,.ArenaRestore,.ArenaAllocSlice,.ArenaEmptySlice,
+   .Call,.MakeFn,.MakeStackFn,.CallFn,.CCall,.RtLoadU8,.RtLoadU64,
+   .RtStoreU8,.RtStoreU64,.RtMemcpy,.RtMemmove,.RtMemcmp,.RtAlloc,.RtFree,
+   .RtAtomicLoadU64,.RtAtomicStoreU64,.RtAtomicAddI64,.RtStateGet,.RtStateSet,
+   .RtTrap,.RtStrParts,.RtStrFromParts,.AtomicLoad,.AtomicStore,.AtomicRmw,
+   .AtomicCmpXchg,.AtomicFence,.AtomicAddr,.CellLoad,.CellStore,.Park,
+   .SwapPlaces,.LendPlace,.BufIntoStr,.VolatileZero,.RtSliceFromParts,
+   .LaneOp,.CryptoSha256Blocks,.RtJobParts,.RtBufFromParts,.TypeSize,
+   .RtCellAddr,.CurrentTid,.TargetOs,.RtSlicePtr,.Crc32Ieee,.CryptoAesCtrXor,
+   .CryptoGhashBlocks,.CryptoSha512Blocks,.RtFreeGuarded,.CryptoSha1Blocks,
+   .RtBindBorrow,.CarryArith,.InterruptTake,.CpuHas,.BufPushWithinCap,
+   .VolatileLoad,.VolatileStore]
+
+theorem inventory : table.map Op.ctorIdx = List.range 127 := by decide +kernel
+
+def u64 := uint 0xffffffffffffffff
+
+def tag (count : Nat) : Read Nat := do
+  let k ← byte
+  guard (k < count)
+  return k
+
+def count : Read Nat := do uint (← get).length
+def vector (r : Read α) : Read (List α) := do many (← count) r
+def skip (r : Read α) : Read Unit := discard r
+def ids (n : Nat) := skip (many n uint)
+def flag := skip (tag 2)
+def string := skip (vector byte)
+def numbers := skip (vector uint)
+def maybe := skip (opt uint)
+def mode := skip bounds
+
+inductive Kind where
+  | number (t : Integer)
+  | boolean
+  | array (elem size : Nat)
+  | slice (elem : Nat)
+  | other
+  deriving DecidableEq
+
+def scalarKind : Read Kind := do
+  let k ← tag 11
+  if k ≥ 8 then return .other
+  return .number ⟨8 * 2^(k%4),k ≥ 4⟩
+
+def typeNode : Read Kind := do
+  let k ← tag 16
+  match k with
+  | 1 => return .boolean
+  | 2 => return ← scalarKind
+  | 3 | 4 | 9 | 13 | 14 => ids 1
+  | 5 => numbers
+  | 6 => return .array (← uint) (← uint)
+  | 7 => return .slice (← uint)
+  | 10 | 11 =>
+    skip (vector (ids 1 *> skip (tag 3)))
+    ids 1
+    if k = 11 then flag
+  | 12 => skip (tag 11); ids 1
+  | 15 => skip (tag 4); ids 1
+  | _ => pure ()
+  return .other
+
+structure Layout where
+  types : List Kind
+  slots : List Nat
+  regs : List Nat
+  frame : Nat
+  stop : Nat
+
+def Layout.indexed (l : Layout) (slot elem idx v : Nat) : Bool :=
+  let root := (nth l.slots slot).bind (nth l.types)
+  let indexType := (nth l.regs idx).bind (nth l.types)
+  let valid := match root with
+    | some (.array t _) | some (.slice t) => t == elem
+    | _ => false
+  valid && nth l.regs v == some elem && indexType == some (.number ⟨64,false⟩) &&
+    ((nth l.types elem).any fun t => t matches .number _ | .boolean)
+
+structure Index where
+  reg : Nat
+  elem : Nat
+  mode : Bounds
+  span : Span
+
+def projectionAt (stop : Nat) (role : Role) : Read (Option Index) := do
+  match ← tag 5 with
+  | 0 => ids 1; skip u64; ids 1
+  | 1 | 4 => skip u64; ids 1
+  | 2 =>
+    let r ← uint
+    let t ← uint
+    let start ← position stop
+    let b ← bounds
+    return some ⟨r,t,b,⟨start,← position stop,role⟩⟩
+  | _ => ids 1; flag
+  return none
+
+structure Place where
+  slot : Nat
+  path : List (Option Index)
+
+def placeAt (stop : Nat) (role : Role) : Read Place := do
+  return ⟨← uint,← vector (projectionAt stop role)⟩
+
+def place := skip (placeAt 0 .bounds)
+
+def access (stop : Nat) : Read (Option Place) := do
+  let kind ← tag 2
+  let p ← placeAt stop .ownership
+  if kind = 0 then return some p
+  ids 1
+  skip (vector (projectionAt stop .ownership))
+  return none
+
+def valueUse := skip (tag 3) *> ids 1
+
+inductive Ownership where
+  | copy (dst : Nat) (p : Place)
+  | take (dst : Nat) (p : Place)
+  | reg (dst src : Nat)
+  | other
+
+def ownershipAt (stop : Nat) : Read Ownership := do
+  let kind ← tag 14
+  match kind with
+  | 0 => ids 1; skip (access stop); ids 1
+  | 1 | 2 =>
+    let d ← uint
+    if let some p ← access stop then
+      return if kind = 1 then .take d p else .copy d p
+  | 3 =>
+    let d ← uint
+    let u ← tag 3
+    let x ← uint
+    if u = 0 then return .reg d x
+  | 4 => ids 1; skip (access stop); flag; maybe
+  | 5 => ids 2; maybe
+  | 6 => ids 1
+  | 7 | 8 => skip (access stop); valueUse
+  | 9 => skip (access stop); maybe; maybe
+  | 10 => valueUse
+  | 11 => numbers
+  | 12 => ids 1; skip (access stop); ids 1
+  | _ => ids 1; skip (access stop); valueUse
+  return .other
+
+def buffer : Read Unit := do
+  if (← tag 2) = 0 then place else ids 1 *> skip (vector u64)
+
+def target : Read Unit := do
+  if (← tag 2) = 0 then place else ids 1
+
+def arguments : Read Unit := skip (vector do
+  if (← tag 2) = 0 then ids 1 else place
+  skip (tag 3))
+
+def cParam : Read Unit := do
+  match ← tag 16 with
+  | 0 | 1 => skip (tag 11)
+  | 2 => skip (tag 11); flag
+  | 3 | 4 | 11 => flag
+  | 7 => ids 1
+  | 8 | 15 => flag; flag
+  | 10 => skip byte
+  | 12 => skip byte; skip (tag 3)
+  | 13 | 14 => skip (tag 4); flag
+  | _ => pure ()
+
+def cRet : Read Unit := do
+  match ← tag 7 with
+  | 1 | 2 => skip (tag 11)
+  | 3 => flag
+  | 5 => ids 1
+  | 6 => skip (tag 4); flag
+  | _ => pure ()
+
+def cSignature : Read Unit := do
+  string
+  skip (tag 7)
+  skip (vector cParam)
+  cRet
+  flag
+  skip (opt byte)
+  skip (vector (skip (vector cParam) *> cRet *> maybe *> skip u64 *> skip (opt byte)))
+  skip byte
+  skip (vector byte)
+
+inductive LayoutQuery where
+  | size | align | fieldOffset (field : Nat)
+
+def layoutQuery : Read LayoutQuery := do
+  match ← tag 3 with
+  | 0 => return .size
+  | 1 => return .align
+  | _ => return .fieldOffset (← uint)
+
+end Oath.BIR.Generic.V31

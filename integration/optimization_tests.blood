@@ -237,6 +237,11 @@ test "O2 refuses uncovered exports, changed guards, helpers, bodies, ABI and tar
     }
 }
 
+priv fn file_sha256(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = std.sys.Fs.read(path)?
+    std.enc.hex_str(std.crypto.sha256(bytes.view_of()))
+}
+
 priv fn emitted(dir: str, o: std.json.Value, target: str, ext: str, offset: u64, verification: u64 = 811) -> std.json.Value
     needs { std.sys.Fs } fails { std.NotFound, std.sys.IoError, std.Malformed }
 {
@@ -262,10 +267,10 @@ priv fn emitted(dir: str, o: std.json.Value, target: str, ext: str, offset: u64,
         assert o.get("edit")?.get("spans")?.at(i)?.get("start")?.as_u64() == .Some(verification+10*i)
         assert r.get("edit")?.get("spans")?.at(i)?.get("start")?.as_u64() == .Some(offset+10*i)
     }
-    assert o.get("original_sha256")?.as_str() == .Some(manifest.file("$dir/original.bir")?)
-    assert o.get("candidate_sha256")?.as_str() == .Some(manifest.file("$dir/candidate.bir")?)
-    assert r.get("original_sha256")?.as_str() == .Some(manifest.file("$dir/release.bir")?)
-    assert r.get("candidate_sha256")?.as_str() == .Some(manifest.file("$dir/optimized.bir")?)
+    assert o.get("original_sha256")?.as_str() == .Some(file_sha256("$dir/original.bir")?)
+    assert o.get("candidate_sha256")?.as_str() == .Some(file_sha256("$dir/candidate.bir")?)
+    assert r.get("original_sha256")?.as_str() == .Some(file_sha256("$dir/release.bir")?)
+    assert r.get("candidate_sha256")?.as_str() == .Some(file_sha256("$dir/optimized.bir")?)
     // Checks.Optimization reconstructs these two envelopes independently
     // from the verification link and checks them in the standalone process.
     let (before,after) = if bounded && target == WEB_TARGET {
@@ -295,9 +300,9 @@ priv fn emitted(dir: str, o: std.json.Value, target: str, ext: str, offset: u64,
     for name in ["baseline","optimized"] {
         let b = r.get(name)?
         assert b.get("file")?.as_str() == .Some("$name.$ext")
-        assert b.get("sha256")?.as_str() == .Some(manifest.file("$dir/$name.$ext")?)
+        assert b.get("sha256")?.as_str() == .Some(file_sha256("$dir/$name.$ext")?)
         assert b.get("bytes")?.as_u64() == .Some(std.sys.Fs.read("$dir/$name.$ext")?.len())
-        assert b.get("shard_sha256")?.as_str() == .Some(manifest.file("$dir/$name.ll")?)
+        assert b.get("shard_sha256")?.as_str() == .Some(file_sha256("$dir/$name.ll")?)
         let ir = std.sys.Fs.read_text("$dir/$name.ll")?
         if search {
             let address = if target == WEB_TARGET { "getelementptr i32" } else { "getelementptr inbounds i32" }

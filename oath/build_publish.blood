@@ -1,0 +1,273 @@
+/// The package linker can publish several files and fail after the first
+/// one. Give it a private destination and accept one complete image only.
+/// The caller's output changes at the very last rename.
+namespace oath
+
+struct NativeInputs {
+    spec: blood.emit.NativeLinkSpec
+    objects: Vec<str> = []
+    link: blood.Hash
+}
+
+// A cold build has no compiled C objects yet. Bind the independent
+// linker inputs (including the driver and linker, even for pure Blood)
+// now and again at publication. Bind each compilation to its content-
+// addressed job (source, headers, flags and compiler).
+priv fn Project.link_inputs(pr: Project, spec: blood.emit.NativeLinkSpec)
+    -> blood.Hash needs { std.os.Libc } fails { Problem }
+{
+    let disk = blood.drive_core.system_disk()
+    let link = blood.emit.NativeLinkSpec { inputs: spec.inputs.clone() }
+    let .Some(proof) = blood.emit.prove_native_inputs(link,pr.purpose,pr.kind,pr.target.triple(),pr.work,pr.cc_path,pr.cc,mut disk) else {
+        let why = "cannot establish toolchain and native linker inputs for ${pr.target.triple()}"
+        if link.inputs.libs.len() != 0 {
+            why.push("; check libraries ${std.text.join(link.inputs.libs,", ")} (linker scripts and thin archives are unsupported)")
+        }
+        fail Problem { why }
+    }
+    proof.input_digest
+}
+
+fn Project.native_plan(pr: Project, spec: blood.emit.NativeLinkSpec) -> blood.emit.NativePlan needs { std.os.Libc } {
+    let effective = blood.emit.link_spec_for_identity(spec,pr.kind,pr.target.triple(),pr.cc)
+    let driver = blood.drive_core.cc_resolve_for_target(pr.cc_path,pr.target)
+    let flag = blood.drive_core.link_effective_target_flag(pr.target)
+    blood.emit.NativePlan.for_spec(effective,pr.work,driver,pr.cc,flag,pr.purpose)
+}
+
+fn Project.native_inputs(pr: Project, move spec: blood.emit.NativeLinkSpec)
+    -> NativeInputs needs { std.os.Libc } fails { Problem }
+{
+    let link = pr.link_inputs(spec)?
+    let objects: Vec<str> = []
+    if spec.c_sources.len() != 0 {
+        let plan = pr.native_plan(spec)
+        let disk = blood.drive_core.system_disk()
+        let (jobs,_) = blood.emit.native_jobs_with_stats(plan,mut disk,true)
+            ?? fail Problem { why: "cannot identify package C sources and headers" }
+        for job in jobs {
+            if job.force || job.uncertain { fail Problem { why: "cannot establish native inputs for ${job.src}" } }
+            objects.push(job.obj.clone())
+        }
+    }
+    NativeInputs { spec, objects, link }
+}
+
+priv fn disjoint(dest: Option<std.sys.FileId>, path: str) needs { std.sys.Fs } fails { Problem } {
+    if dest is .None { return }
+    let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) ?? fail Problem { why: "cannot inspect build input $path" }
+    if st.file_id() == dest { fail Problem { why: "output would replace input $path" } }
+}
+
+// A content digest detects drift but cannot tell us whether the final
+// rename would itself destroy one of the tools or link inputs. Resolve
+// the same programs as the compiler's native input proof.
+priv fn Project.check_tools(pr: Project, dest: Option<std.sys.FileId>, spec: blood.emit.NativeLinkSpec)
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs } fails { Problem }
+{
+    if dest is .None { return }
+    let bad = Problem { why: "cannot identify package linker" }
+    let cc = blood.drive_core.cc_resolve_for_target(pr.cc_path,pr.target)
+    disjoint(dest,pr.cc_path)?
+    disjoint(dest,cc)?
+    if pr.target.is_wasm() {
+        let driver = blood.drive_core.link_wasm_ld_program()
+        disjoint(dest,std.sys.which(driver,.BinaryOnly) ?? fail bad)?
+    } else if pr.kind is .StaticLib {
+        disjoint(dest,blood.drive_core.elf_staticlib_ar_program(cc) ?? fail bad)?
+        if blood.drive_core.elf_staticlib_objcopy_program(pr.target,cc) is .Some(oc) {
+            disjoint(dest,oc.path)?
+            if blood.drive_core.elf_staticlib_ld_program(pr.target,cc,oc.is_gnu) is .Some(ld) { disjoint(dest,ld.path)? }
+        }
+        if blood.drive_core.elf_staticlib_lld_program(pr.target,cc) is .Some(ld) { disjoint(dest,ld)? }
+    } else {
+        let ld = blood.drive_core.resolve_elf_lld(blood.drive_core.ElfLldRequest {
+            target: pr.target, cc_path: cc, raw_cc: .Some(pr.cc_path.clone()),
+            ld_flags: spec.inputs.ld_flags.clone(), target_triple: .Some(pr.target.triple()) })
+        disjoint(dest,ld.program ?? fail bad)?
+        if blood.drive_core.direct_ld_enabled() && blood.drive_core.elf_mold_path() is .Some(path) { disjoint(dest,path)? }
+    }
+}
+
+fn NativeInputs.compilations(native: NativeInputs, pr: Project, compiled: Vec<str>)
+    -> blood.emit.NativeBuildProof needs { std.os.Libc } fails { Problem }
+{
+    let bad = Problem { why: "native inputs changed during build" }
+    let disk = blood.drive_core.system_disk()
+    let proof = blood.emit.prove_native_inputs(native.spec,pr.purpose,pr.kind,pr.target.triple(),
+                                               pr.work,pr.cc_path,pr.cc,mut disk) ?? fail bad
+    if compiled != native.objects || proof.jobs.len() != compiled.len() { fail bad }
+    for i in 0..compiled.len() {
+        if proof.jobs[i].obj != compiled[i] { fail bad }
+    }
+    proof
+}
+
+priv fn NativeInputs.confirm(native: NativeInputs, pr: Project, compiled: Vec<str>, dest: Option<std.sys.FileId>)
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs } fails { Problem }
+{
+    if pr.link_inputs(native.spec)? != native.link || compiled != native.objects {
+        fail Problem { why: "native inputs changed during build" }
+    }
+    pr.check_tools(dest,native.spec)?
+    pr.check_libraries(dest,native.spec.inputs)?
+    for path in native.spec.inputs.native_objs { disjoint(dest,path)? }
+    if native.spec.c_sources.len() == 0 { return }
+    let proof = native.compilations(pr,compiled)?
+    for job in proof.jobs { disjoint(dest,job.src)? }
+    for (path,_) in proof.file_digests { disjoint(dest,path)? }
+}
+
+struct Destination {
+    parent: str
+    directory: std.sys.FileId
+    leaf: str
+    path: str
+    existing: Option<std.sys.Stat>
+}
+
+// A dependency's provenance receipts live next to its content-addressed
+// tree. Rechecking that tree before the rename would still allow the
+// rename itself to destroy its receipt. Keep all staging outside both
+// stores, even when the requested parent doesn't exist yet.
+fn check_build_parent(dir: str, store: str, cache: Option<str>) needs { std.os.Libc } fails { Problem } {
+    let roots: Vec<str> = [store.clone()]
+    if cache is .Some(path) { roots.push(path.clone()) }
+    for path in roots {
+        let root = std.os.physical_path(path) ?? fail Problem { why: "cannot resolve input store $path" }
+        if dir == root || dir.starts_with("$root/") { fail Problem { why: "output inside input store $root" } }
+    }
+}
+
+priv fn output_parent(path: str) -> str {
+    let parent = std.path.parent_in(std.path.host_flavor(),path) ?? "."
+    if parent == "" { "." } else { parent }
+}
+
+fn build_destination(out: str, store: str, cache: Option<str>) -> Destination needs { std.os.Libc, std.sys.Fs } fails { Problem } {
+    let bad = Problem { why: "invalid build output $out" }
+    let leaf = std.path.file_name_in(std.path.host_flavor(),out) ?? fail bad
+    let lower = std.text.lower(leaf)
+    if leaf == "" || leaf == "." || leaf == ".." || out.ends_with("/") || out.contains("\\") ||
+       lower == "package.lock" || lower == "oath.lock" || lower.ends_with(".state-abi.json") { fail bad }
+    for suffix in [".blood",".proof",".oath",".ocs",".ocp",".ogs",".ogp",".ocv",".bir"] {
+        if lower.ends_with(suffix) { fail bad }
+    }
+    let parent = output_parent(out)
+    let probe = parent.clone()
+    let dir = loop {
+        match try std.os.physical_path(probe) {
+            .Ok(dir) => break dir
+            .Err(std.os.Errno { code }) => {
+                if code != std.os.ENOENT || probe == "." { fail bad }
+                let _ = std.path.file_name_in(std.path.host_flavor(),probe) ?? fail bad
+                probe = output_parent(probe)
+            }
+        }
+    }
+    check_build_parent(dir,store,cache)?
+    if probe != parent {
+        std.sys.Fs.make_dir_all(parent) ?? fail bad
+        dir = std.os.physical_path(parent) ?? fail bad
+        check_build_parent(dir,store,cache)?
+    }
+    let st = std.sys.Fs.lstat(dir) ?? fail bad
+    if !(st.kind is .Dir) { fail bad }
+    let path = std.path.join(dir,leaf)
+    let existing = destination_stat(path)?
+    Destination { parent: dir, directory: st.file_id() ?? fail bad, leaf, path, existing }
+}
+
+priv fn destination_stat(dest: str) -> Option<std.sys.Stat> needs { std.os.Libc, std.sys.Fs } fails { Problem } {
+    let bad = Problem { why: "expected a single regular output at $dest" }
+    let st = std.sys.zero_stat()
+    if std.os.lstat_code("$dest.state-abi.json",mut st) != std.os.ENOENT {
+        fail Problem { why: "unexpected ABI companion for $dest" }
+    }
+    let code = std.os.lstat_code(dest,mut st)
+    if code == std.os.ENOENT { return .None }
+    if code != 0 { fail bad }
+    let file = std.sys.stat_meta(st)
+    if !(file.kind is .File) || file.nlink != 1 { fail bad }
+    let id = file.file_id() ?? fail bad
+    if blood.drive_core.self_image_path() is .Some(exe) { disjoint(.Some(id),exe)? }
+    .Some(file)
+}
+
+// Two builders can compile concurrently. Only the first may replace
+// the file both saw. Reject a changed parent, mode, inode or timestamp
+// as well as late ABI companions, including through a different spelling.
+priv fn Destination.confirm(d: Destination, out: str) -> Option<std.sys.FileId>
+    needs { std.os.Libc, std.sys.Fs } fails { Problem }
+{
+    let bad = Problem { why: "output changed during build: $out" }
+    let parent = output_parent(out)
+    if (std.os.physical_path(parent) ?? fail bad) != d.parent { fail bad }
+    let st = std.sys.Fs.lstat(d.parent) ?? fail bad
+    if !(st.kind is .Dir) || st.file_id() != .Some(d.directory) || destination_stat(d.path)? != d.existing {
+        fail bad
+    }
+    if d.existing is .Some(file) { return file.file_id() }
+    .None
+}
+
+priv fn Objects.confirm(objects: Objects) needs { std.sys.Fs } fails { Problem } {
+    let bad = Problem { why: "compiled object changed before publication" }
+    if objects.files.len() == 0 || objects.files.len() != objects.digests.len() { fail bad }
+    for i in 0..objects.files.len() {
+        let raw = std.sys.Fs.read_regular_bounded(objects.files[i],64*1024*1024) ?? fail bad
+        if sha(raw.view_of()) != objects.digests[i] { fail bad }
+    }
+    for (path,len,digest) in objects.sources {
+        let changed = Problem { why: "LLVM input changed during build" }
+        let ir = std.sys.Fs.read_regular_bounded(path,len) ?? fail changed
+        if ir.len() != len || sha(ir.view_of()) != digest { fail changed }
+    }
+}
+
+fn Project.publish(pr: Project, objects: Objects, native: NativeInputs, symbols: Option<Vec<str>>, inputs: BuildInputs)
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem }
+{
+    let d = pr.destination
+    let _ = d.confirm(pr.out)?
+    let bad = Problem { why: "incomplete link or unexpected output companions" }
+    let parent = std.os.DirFd.open_dir_nofollow(d.parent) ?? fail bad
+    defer std.os.DirFd.close_quiet(move parent)
+    if std.sys.stat_meta(parent.fstatat(".",0) ?? fail bad).file_id() != .Some(d.directory) { fail bad }
+    let stage = blood.drive_core.link_open_stage_dir(d.parent,.Proof) ?? fail Problem { why: "cannot stage ${pr.out}" }
+    let tmp = stage.payload_path(d.leaf)
+    defer {
+        blood.drive_core.link_unlink_publish_lock(tmp)
+        blood.drive_core.LinkStageDir.cleanup(move stage)
+    }
+    let dir = std.path.parent_in(std.path.host_flavor(),tmp) ?? fail bad
+    let payload = std.os.DirFd.open_dir_nofollow(dir) ?? fail bad
+    defer std.os.DirFd.close_quiet(move payload)
+    let plan = blood.drive_core.LinkPlan { objects: objects.files.clone(), out_path: tmp.clone(),
+        target: pr.target, purpose: pr.purpose, keep_syms: pr.purpose is .Dev, kind: pr.kind,
+        export_symbols: symbols.clone(), rt_prefix: pr.rt_prefix.clone() }
+    let disk = blood.drive_core.system_disk()
+    let (receipt,_,output,compiled) = try {
+        blood.emit.link_package_with_proof(plan,native.spec,.None,pr.work,pr.cc_path,pr.cc,mut disk)?
+    } catch {
+        blood.drive_core.LinkFault.Cc { at, stderr } => fail Problem { why: "link failed at $at: $stderr" }
+        blood.emit.NativeFault.Cc { at, stderr } => fail Problem { why: "native compilation failed at $at: $stderr" }
+        _ => fail Problem { why: "package link failed for ${pr.out}" }
+    }
+    let image = output ?? fail bad
+    if receipt.bin_path != tmp || receipt.objects != objects.files.len()+compiled.len()+native.spec.inputs.native_objs.len() ||
+       image.companions.len() != 0 || image.primary.path != tmp { fail bad }
+    native.check_headers(pr,compiled)?
+    let lock = blood.drive_core.link_acquire_publish_lock(d.path) ?? fail Problem { why: "cannot lock ${d.path}" }
+    defer std.os.close_quiet(move lock)
+    let id = d.confirm(pr.out)?
+    native.confirm(pr,compiled,id)?
+    objects.confirm()?
+    inputs.check_store(id)?
+    inputs.confirm(pr,id)?
+    let file = std.sys.Fs.lstat(tmp) ?? fail bad
+    if !(file.kind is .File) || file.nlink != 1 || file.len == 0 || !blood.emit.verify_output_artifact(tmp,image,mut disk) ||
+       std.sys.stat_meta(payload.fstatat(d.leaf,std.os.AT_SYMLINK_NOFOLLOW) ?? fail bad) != file ||
+       d.confirm(pr.out)? != id { fail bad }
+    payload.rename_at_bytes(d.leaf,parent,d.leaf) ?? fail Problem { why: "cannot publish ${d.path}" }
+}

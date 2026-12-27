@@ -5,7 +5,7 @@ Suppose you want twice the input for every integer from 0 through
 any of those inputs. An overflow check alone would miss the error.
 An **Oath** is a promise kept outside the implementation. The consumer
 chooses the reference and its domain independently of the candidate and
-the proof author. Pin the Oath hash once and require it on every rewrite.
+the proof author. Keep the reviewed Oath pinned through every rewrite.
 
 There are two ways to specify the answer:
 
@@ -16,7 +16,7 @@ There are two ways to specify the answer:
   You can then change **both** Blood implementations independently.
 
 For a complete example, [pin trial division, prove a bit-packed sieve
-and remove an outer-loop bounds check](OPTIMIZATION.md). The walkthrough
+and remove the redundant checks](OPTIMIZATION.md). The walkthrough
 pins [`prime_count_reference`](../release-examples/prime_count_reference.blood)
 and builds [`prime_count_efficient`](../release-examples/prime/prime_count_efficient.blood)
 as a Linux shared library and a WebAssembly module.
@@ -46,26 +46,23 @@ pub fn edges(n: i64) -> i64 requires 0 <= n && n <= 1_000_000 {
 
 Run from the [source build](../README.md#get-started) with `build/bin`
 on `PATH`. Inspect [the reference](../release-examples/border/edges.blood)
-and the input bounds before accepting the printed `oath_hash`. `pin`
+and the input bounds before accepting the lock. `pin`
 reconstructs the interface and interval, checks the linked branches and
 executes the reference on the admission witness. `prove` establishes
 termination on the whole interval.
 
 ```sh
-d=release-examples/border
-blood-oath pin "$d/edges.blood" --witness 5 --json
-approved=bbfef583a7c369fb1bee10293eff218d1c54a84520d088ee3b7eaea3d3ec9236
+d=$(mktemp -d)
+cp release-examples/border/*.blood release-examples/border/*.proof "$d/"
 blood-oath prove "$d/edges.blood" --budget 0
-blood-oath prove "$d/frame.blood" tiles.frame --oath "$d/edges.blood" \
-  --expect-oath "$approved" --witness 5 --dump-obligations
-blood-oath prove "$d/frame.blood" tiles.frame --oath "$d/edges.blood" \
-  --expect-oath "$approved" --witness 5 --budget 0 --out build/border.ogp --emit-bir
-blood-oath replay "$d/frame.blood" tiles.frame build/border.ogp \
-  --oath "$d/edges.blood" --expect-oath "$approved" --witness 5
+blood-oath pin "$d/edges.blood" --as tiles.frame --witness 5
+blood-oath goals "$d/frame.blood" tiles.frame
+blood-oath prove "$d/frame.blood" tiles.frame --budget 0 --out build/border.ogp --emit-bir
+blood-oath replay "$d/frame.blood" tiles.frame build/border.ogp
 ```
 
 The first `prove` discovers `@oath` and checks [the reference proof](../release-examples/border/edges.proof).
-The template from `--dump-obligations` shows what a candidate must prove.
+The template from `goals` shows what a candidate must prove.
 The [candidate attachment](../release-examples/border/tiles.frame.proof)
 uses [area bounds and cancellation](../release-examples/border/areas.proof).
 In particular, the final answer fitting `i64` would say too little:
@@ -81,11 +78,28 @@ for how to check these files without Blood.
 
 ### Selecting the reference
 
-- `pin PATH [FUNCTION]` takes a file, package or workspace. Use
+`pin` writes a versioned `oath.lock` at the project root or beside a
+standalone file. The default target is the reference name. `--as FUNCTION`
+chooses the replacement name and `--project DIR` chooses its project.
+If the function keeps its name, run `blood-oath pin . FUNCTION` once,
+then edit the source and run `blood-oath prove`. Use `pin` again only
+when deliberately changing the approved baseline.
+
+The [lock reader](../oath/lock.blood) checks the canonical encoding and
+checksum, restores the baseline privately, recompiles it and compares the
+interface, domain, witness, linked program and Oath hash. Each entry
+includes the reference source and any sibling proof and its imports.
+References must be self-contained. The file is limited to 128 entries
+and 8 MiB. Keep a reviewed copy or require independent approval for every
+change. A checksum cannot authenticate a replacement lock.
+
+For read-only inspection or existing automation:
+
+- `pin PATH [FUNCTION] --hash-only` prints the Oath hash without writing a lock. Use
   `--oath FILE.blood` to select a reference file or `--reference PATH`
   for a package or workspace. `--reference-fn FUNCTION` selects a
-  particular reference. Each omitted name in a direct `prove` comparison
-  requires exactly one `@oath` function on that side. An explicit name
+  particular reference. An unnamed reference selects the sole `@oath`
+  function, or the only function in an unmarked input. An explicit name
   also selects an ordinary unmarked Blood function. For `replay`, always
   give the candidate name and the certificate or counterexample.
 - `equiv LEFT FUNCTION RIGHT FUNCTION --expect-oath HASH` selects
@@ -540,7 +554,7 @@ Different private lemmas can also change the `.ogs` digest.
 
 ### Compatibility
 
-Blood Oath 0.6.0 keeps the existing mathematical Oath hashes and
+Blood Oath 0.7.0 keeps the existing mathematical Oath hashes and
 `oath-bir-v4`. `oath`, `--oath`, `--right-oath` and `--expect-oath`
 are the current spellings. `claim`, `--frozen`, `--right-frozen` and
 `--expect-claim` remain available for existing scripts. The JSON
