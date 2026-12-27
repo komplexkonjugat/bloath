@@ -5,6 +5,7 @@ import Checks.WordCases
 import Checks.Multisite
 import Checks.Scalars
 import Checks.Arrays
+import Checks.Storage
 import Oath.BIR.Release
 import Oath.BIR.Reference
 import Oath.BIR.ViewTotal
@@ -84,6 +85,24 @@ theorem generic_view_refusal :
     Arrays.unsupported readBIR [.slice 8 [2]] = true := by
   exact ⟨Arrays.linked_reached (n := 2) (by decide +kernel),
     Arrays.linked_reached (n := 2) (by decide +kernel),by decide +kernel,by decide +kernel⟩
+
+def transferBIR : List Nat := fixture% "transfer"
+def changeBIR : List Nat := fixture% "change"
+def loanBIR : List Nat := fixture% "loan"
+def borrowBIR : List Nat := fixture% "borrow"
+def trackBIR : List Nat := fixture% "track"
+
+theorem generic_vec :
+    Storage.transfer transferBIR = true ∧ Storage.change changeBIR = true := by
+  exact ⟨by decide +kernel,by decide +kernel⟩
+
+theorem generic_storage_refusal : Storage.invalidTransfer transferBIR = true := by decide +kernel
+
+theorem generic_loans : Storage.loan loanBIR = true := by decide +kernel
+
+theorem generic_borrow :
+    Storage.borrow borrowBIR = true ∧ Storage.track trackBIR = true := by
+  exact ⟨by decide +kernel,by decide +kernel⟩
 
 -- The overflowing sum lies outside the consumer domain. Its observed
 -- trap alone cannot refute that claim. Instead, show that the missing
@@ -561,6 +580,10 @@ end Refusal
 #print axioms Refusal.generic_arrays
 #print axioms Refusal.generic_views
 #print axioms Refusal.generic_view_refusal
+#print axioms Refusal.generic_vec
+#print axioms Refusal.generic_storage_refusal
+#print axioms Refusal.generic_loans
+#print axioms Refusal.generic_borrow
 #print axioms Refusal.cell_gap
 #print axioms Refusal.visits_run
 #print axioms Refusal.late_run
@@ -589,7 +612,9 @@ open Lean in
 run_cmd
   for thm in [``Refusal.batch_envelopes, ``Refusal.batch_valid, ``Refusal.batch_hidden, ``Refusal.batch_wrong_site,
               ``Refusal.batch_spans, ``Refusal.generic_midpoint, ``Refusal.generic_words,
-              ``Refusal.generic_arrays, ``Refusal.generic_views, ``Refusal.generic_view_refusal] do
+              ``Refusal.generic_arrays, ``Refusal.generic_views, ``Refusal.generic_view_refusal,
+              ``Refusal.generic_vec, ``Refusal.generic_storage_refusal, ``Refusal.generic_loans,
+              ``Refusal.generic_borrow] do
     for ax in ← collectAxioms thm do
       unless [``propext, ``Quot.sound].contains ax do
         throwError "{thm} depends on forbidden axiom {ax}"
