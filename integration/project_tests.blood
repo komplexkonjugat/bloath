@@ -244,6 +244,121 @@ test "guard-free refusals name the blocking operation or parameter" provide {
     }
 }
 
+@timeout(secs: 120)
+test "a baked maximum refutes an unbounded shift and proves both guards under requires" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-baked")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"bits\", entry: \"bits.main\" }")?
+    let file = "$dir/bits.blood"
+    let src = "namespace bits
+        @oath pub fn maximum(w: u64) -> u64 { if w == 64 { std.u64.MAX } else { (1u64 << w) - 1 } }
+        pub fn main() -> u8 { if maximum(64) == std.u64.MAX { maximum(5).to_u8() } else { 0 } }"
+    std.sys.Fs.write_atomic(file,src)?
+    for verb in ["refute","prove"] {
+        let r = report(exe,dir,[verb.clone(),".","bits.maximum"],1)?
+        assert r.get("verdict")?.as_str() == .Some("REFUTED")
+        let bad = r.get("counterexample")?
+        assert bad.get("trap")?.as_str() == .Some("shift_out_of_bounds")
+        assert (bad.get("input")?.at(0)?.get("value")?.as_u64() ?? 0) > 64
+    }
+    std.sys.Fs.write_atomic(file,src.replace("u64 { if w","u64 requires w <= 64 { if w"))?
+    for verb in ["prove","check"] {
+        let r = report(exe,dir,[verb.clone(),".","bits.maximum"],0)?
+        assert r.get("verdict")?.as_str() == .Some("PROVED")
+    }
+    capture_driver(dir)?
+    let capture = "$dir/ir"
+    std.sys.Fs.make_dir_all(capture)?
+    let built = with_driver(exe,dir,["build","--explain"],["OATH_TEST_IR=$capture"])?
+    if !(built.status is .Code { code: 0 }) { let _ = dbg(built); assert false }
+    assert built.stdout.contains("proved ShlInRange") && built.stdout.contains("proved IntSubNoWrap")
+    assert built.stdout.contains("1 verified, 0 optimized in LLVM IR")
+    let requires_trap = false
+    for file in std.sys.Fs.list(capture)? {
+        let ir = std.sys.Fs.read_text("$capture/${file.name}")?
+        if !ir.contains("bits.maximum") { continue }
+        if ir.contains("call void @__blood_trap_requires_violation") { requires_trap = true }
+        assert !ir.contains("call void @__blood_trap_shift_out_of_bounds")
+        assert !ir.contains("call void @__blood_trap_integer_overflow")
+    }
+    assert requires_trap
+    let _ = invoke("$dir/bits",dir,[],31)?
+}
+
+@timeout(secs: 120)
+test "Vec indexing distinguishes inferred checks from executable read and write edits" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-vec")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"bits\", entry: \"bits.main\" }")?
+    let src = "namespace bits
+        @oath pub fn at(v: Vec<u8>, i: u64) -> u8 { if i < v.len() { v[i] } else { 0 } }
+        @oath pub fn get(v: Vec<u8>) -> u8 {
+            if v.len() < 64 { return 0 }
+            let i = 0i64
+            let x = 0u8
+            while i < 16 { let j = (i << 1).to_u64() + 1; x = x ^ v[j + 2]; i += 1 }
+            x
+        }
+        @oath pub fn set(mut v: Vec<u8>) {
+            if v.len() < 64 { return }
+            let i = 0i64
+            while i < 16 { let j = (i << 1).to_u64() + 1; v[j] = 37; i += 1 }
+        }
+        pub fn main() -> u8 {
+            let v: Vec<u8> = []
+            while v.len() < 64 { v.push(0) }
+            set(mut v)
+            get(v) ^ at(v,64)
+        }"
+    let file = "$dir/bits.blood"
+    std.sys.Fs.write_atomic(file,src)?
+    let r = report(exe,dir,["prove",".","bits.at"],0)?
+    assert r.get("verdict")?.as_str() == .Some("PROVED")
+    assert r.get("safety")?.get("inferred")?.len() == 1
+    capture_driver(dir)?
+    let capture = "$dir/ir"
+    std.sys.Fs.make_dir_all(capture)?
+    let built = with_driver(exe,dir,["build","--explain"],["OATH_TEST_IR=$capture"])?
+    if !(built.status is .Code { code: 0 }) { let _ = dbg(built); assert false }
+    assert built.stdout.contains("3 verified, 2 optimized in LLVM IR")
+    assert built.stdout.contains("proved index < length (already inferred by Blood)")
+    assert std.text.count(built.stdout,"removed bounds check from BIR") == 2
+    let read = false
+    let write = false
+    for file in std.sys.Fs.list(capture)? {
+        let ir = std.sys.Fs.read_text("$capture/${file.name}")?
+        let selected = false
+        for line in std.text.lines(ir) {
+            if line.starts_with("define ") {
+                selected = line.contains("bits.get") || line.contains("bits.set")
+                if line.contains("bits.get") { read = true }
+                if line.contains("bits.set") { write = true }
+            }
+            if selected { assert !line.contains("call void @__blood_trap_bounds") }
+            if line == "}" { selected = false }
+        }
+    }
+    assert read && write
+    let _ = invoke("$dir/bits",dir,[],37)?
+    for bad in ["v[v.len()]","if i < v.len() { v.truncate(0); v[i] } else { 0 }"] {
+        std.sys.Fs.write_atomic(file,"namespace bits
+            @oath pub fn bad(mut v: Vec<u8>, i: u64) -> u8 { $bad }
+            pub fn main() -> u8 { let v: Vec<u8> = [2,3]; bad(mut v,1) }")?
+        assert report(exe,dir,["prove",".","bits.bad"],2)?.get("verdict")?.as_str() == .Some("UNKNOWN")
+        let refused = invoke(exe,dir,["build","--explain"],2)?
+        assert refused.stderr.contains("UNKNOWN") && refused.stderr.contains("BufGet")
+    }
+    let _ = invoke("$dir/bits",dir,[],37)?
+}
+
 priv struct TrapCalls {
     bounds: u64 = 0
     overflow: u64 = 0

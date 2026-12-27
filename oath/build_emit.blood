@@ -106,6 +106,15 @@ priv fn profile_base(text: str, weights: u64, ir: str) -> u64 fails { Problem } 
     fail bad
 }
 
+priv fn Substitution.owner_form(mut edit: Substitution, old: compiler.UnitInput, next: compiler.UnitInput,
+                               linkage: compiler.IrLinkage, ir: str) fails { Problem } {
+    let a = render_definition(old,linkage)?
+    let base = profile_base(a.text,a.weights.len(),ir)?
+    if base != 0 { a = render_definition(old,linkage,base)? }
+    let b = render_definition(next,linkage,base)?
+    edit.add_form(move a,move b,linkage)?
+}
+
 priv fn substitution(pair: UnitEdit, ir: str) -> Substitution fails { Problem } {
     let old = pair.original
     let next = pair.replacement
@@ -114,11 +123,27 @@ priv fn substitution(pair: UnitEdit, ir: str) -> Substitution fails { Problem } 
     if sym == "" || sym != compiler.unit_sym_text(next.self_sym.fn_sym) { fail bad }
     let edit = Substitution { symbol: sym, owner: pair.owner }
     for linkage in [compiler.IrLinkage.Hidden,.Internal] {
-        let a = render_definition(old,linkage)?
-        let base = profile_base(a.text,a.weights.len(),ir)?
-        if base != 0 { a = render_definition(old,linkage,base)? }
-        let b = render_definition(next,linkage,base)?
-        edit.add_form(move a,move b,linkage)?
+        edit.owner_form(old,next,linkage,ir)?
+    }
+    // Blood's shard pass can mark a private Vec leaf alwaysinline (one
+    // or two calls) and omit the static-buffer copy path for a proven
+    // inout root. Render both sides with identical settings. Try the
+    // ordinary form first and require an exact stock body in every case.
+    if old.function.export_name is .None && old.types.any(|t| t is .Buf) &&
+       !edit.forms.any(|form| ir.contains(form.original)) {
+        let a = old.clone()
+        let b = next.clone()
+        let params = compiler.buf_inout_params(old.function)
+        for (calls,mask) in [(1u64,0u64),(0u64,params),(1u64,params)] {
+            if mask == 0 && calls == 0 { break }
+            if mask != 0 && (mask & (mask-1)) != 0 { break }
+            a.internal_call_sites = calls
+            b.internal_call_sites = calls
+            a.never_static_params = mask
+            b.never_static_params = mask
+            edit.owner_form(a,b,.Internal,ir)?
+            if params == 0 || ir.contains(edit.forms[edit.forms.len()-1].original) { break }
+        }
     }
     if compiler.leaf_body_eligible(old.function) {
         let host = leaf_input(old)?
