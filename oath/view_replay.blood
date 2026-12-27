@@ -43,6 +43,7 @@ fn run_views(p: Program, path: str, opt: Options, mut report: Report) -> Option<
         } else { artifact = read_artifact(file)? }
         graph = artifact.decode()?
     }
+    if opt.refute && counter is .None { fail Problem { why: "supply a checked point with --counterexample" } }
     let library = if src is .Some { graph } else { view_library(p.base)? }
     let meter = Meter { enabled: opt.costs }
     let a = meter.approve_views(path,move request,library)?

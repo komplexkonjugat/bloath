@@ -61,7 +61,7 @@ fn Trace.observe(t: Trace, input: Vec<u64>, frozen: bool = false) -> Outcome fai
 
 // A visit bound applies to this input alone. Keep malformed observations
 // distinct from inconclusive trials so search can continue after the latter.
-priv fn Trace.bounded(t: Trace, input: Vec<u64>, mut work: u64, frozen: bool = false) -> Option<Outcome> fails { Problem } {
+fn Trace.bounded(t: Trace, input: Vec<u64>, mut work: u64, frozen: bool = false) -> Option<Outcome> fails { Problem } {
     if input.len() != t.inputs { fail Problem { why: "wrong witness arity" } }
     for i in 0..t.inputs {
         if input[i] > t.values[i].maximum_value() { fail Problem { why: "witness out of range" } }

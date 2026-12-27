@@ -8,12 +8,20 @@ struct PinOptions {
     target: Option<str> = .None
     witness: Option<u64> = .None
     json: bool = false
+    alias: Option<str> = .None
+    project: Option<str> = .None
+    hash_only: bool = false
 }
 
 fn pin_options(args: Vec<str>) -> Option<PinOptions> {
-    if args.len() < 2 || args[0] != "pin" || args[1] == "" || args[1].starts_with("--") { return .None }
-    let opt = PinOptions { file: args[1].clone() }
-    let i = 2u64
+    if args.len() == 0 || args[0] != "pin" { return .None }
+    let opt = PinOptions { file: "." }
+    let i = 1u64
+    if i < args.len() && !args[i].starts_with("--") {
+        if args[i] == "" { return .None }
+        opt.file = args[i].clone()
+        i += 1
+    }
     if i < args.len() && !args[i].starts_with("--") {
         if args[i] == "" { return .None }
         opt.target = .Some(args[i].clone())
@@ -21,12 +29,23 @@ fn pin_options(args: Vec<str>) -> Option<PinOptions> {
     }
     while i < args.len() {
         if args[i] == "--json" && !opt.json { opt.json = true }
+        else if args[i] == "--hash-only" && !opt.hash_only { opt.hash_only = true }
+        else if args[i] == "--as" && opt.alias is .None && i+1 < args.len() {
+            i += 1
+            if !args[i].split(".").all(|s| oath.proof.binder_name(s)) { return .None }
+            opt.alias = .Some(args[i].clone())
+        } else if args[i] == "--project" && opt.project is .None && i+1 < args.len() {
+            i += 1
+            if args[i] == "" || args[i].starts_with("--") { return .None }
+            opt.project = .Some(args[i].clone())
+        }
         else if args[i] == "--witness" && opt.witness is .None && i+1 < args.len() {
             i += 1
             opt.witness = .Some(coordinate(args[i]) ?? return .None)
         } else { return .None }
         i += 1
     }
+    if opt.hash_only && (opt.alias is .Some || opt.project is .Some) { return .None }
     .Some(move opt)
 }
 
@@ -39,9 +58,10 @@ fn Compiler.reference(mut tool: Compiler, path: str, target: Option<str>, dir: s
     -> Program needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
 {
     let input = capture_path(path,dir)?
-    if target is .Some(name) { return tool.checkout(input,"$dir/db",name)? }
-    if input.marked.len() != 1 { fail Problem { why: "select one @oath reference or name its function" } }
-    let t = input.marked[0]
+    if target is .Some(name) { return tool.checkout(input,"$dir/db",input.function_name(name))? }
+    let choices = if input.marked.len() == 0 { input.declared } else { input.marked }
+    if choices.len() != 1 { fail Problem { why: "select one @oath reference or name its function" } }
+    let t = choices[0]
     let p = tool.checkout(input,"$dir/db",t.name)?
     if p.sources[0].file != t.file { fail Problem { why: "reference differs from selected @oath definition" } }
     p
@@ -86,7 +106,9 @@ fn pin_command(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Env, std.sys.S
         defer { std.os.remove_all(dir) ?? () }
         let tool = Compiler.open(dir)?
         let p = tool.reference(opt.file,opt.target,"$dir/reference")?
-        pin(p,opt.witness)?
+        let sig = pin(p,opt.witness)?
+        if !opt.hash_only { save_pin(mut tool,opt,p,sig,dir)? }
+        sig
     } catch {
         Problem { why } => {
             if opt.json {
@@ -101,7 +123,8 @@ fn pin_command(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Env, std.sys.S
     0
 }
 
-fn verify_reference(opt: Options) -> Report needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } {
+fn verify_reference(request: Options, lock: OathLock) -> Report needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let opt = request.clone()
     let report = Report { file: opt.file.clone(), target: opt.target.clone(), mode: "reference" }
     try {
         let dir = blood.drive_core.scratch_work_dir("oath-reference") ?? fail Problem { why: "cannot create scratch directory" }
@@ -113,12 +136,21 @@ fn verify_reference(opt: Options) -> Report needs { std.os.Libc, std.sys.Env, st
         if opt.marked {
             if input.marked.len() != 1 { fail Problem { why: "select one @oath candidate or name its function" } }
             report.target = input.marked[0].name.clone()
+        } else { report.target = input.function_name(opt.target) }
+        if lock.find(report.target) is .Some(entry) {
+            // An explicit reference can constrain a pin, never replace it.
+            let _ = entry.reopen(mut tool,"$dir/locked")?
+            if opt.expected is .Some(hash) && hash != entry.signature.oath_hash {
+                fail Problem { why: "explicit Oath hash differs from oath.lock" }
+            }
+            opt.expected = .Some(entry.signature.oath_hash.clone())
         }
         let q = tool.checkout(input,"$dir/db",report.target)?
         if opt.marked && q.sources[0].file != input.marked[0].file {
             fail Problem { why: "candidate differs from selected @oath definition" }
         }
         report.identify(q)
+        opt.counter_output(report.target)?
         if run_reference(p,q,opt,mut report)? is .Some((verdict,all)) { finish(q,opt,move verdict,mut report,all)? }
     } catch {
         Problem { why, diagnostic } => { report.reason = why; report.diagnostic = move diagnostic }

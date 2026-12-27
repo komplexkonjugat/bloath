@@ -7,12 +7,24 @@ struct Capture {
     root: str
     single_file: bool = false
     marked: Vec<Target> = []
+    declared: Vec<Target> = []
+    private_names: Set<str> = Set.new()
     functions: Set<str> = Set.new()
     sequences: Set<str> = Set.new()
     other: Set<str> = Set.new()
     refusal: str = ""
     held: Map<str, blood_core.ContentDigest> = Map.new()
     exports: Vec<str> = []
+}
+
+// Normalize a short spelling before selecting an obligation. An ambiguous
+// name must never pick a different definition from the one in oath.lock.
+fn Capture.function_name(input: Capture, name: str) -> str {
+    if !name.contains(".") && !input.functions.contains(name) {
+        let hits = [t.name.clone() for t in input.declared if t.name.ends_with(".$name")]
+        if hits.len() == 1 { return hits[0].clone() }
+    }
+    name.clone()
 }
 
 priv fn rejected(path: str, source: str, diags: Vec<blood.Diag>) -> str {
@@ -34,6 +46,8 @@ fn Capture.include(mut capture: Capture, path: str, source: str, display: str = 
             continue
         }
         let _ = capture.functions.insert(name.clone())
+        if item.private_item { let _ = capture.private_names.insert(name.clone()) }
+        capture.declared.push(Target { name: name.clone(), file: if capture.single_file { "" } else { path.clone() } })
         if sequence_parameters(tree,item) { let _ = capture.sequences.insert(name.clone()) }
         // A standalone @export needs the same symbol declaration as a
         // checked-in package. Never grant a wildcard or enable foreign calls.
@@ -83,10 +97,13 @@ fn sibling(file: str, p: Program) -> Option<str> needs { std.sys.Fs } fails { Pr
 }
 
 fn sibling_paths(path: str, s: Source) -> Vec<str> {
+    sibling_names(path,s.name,s.definition.label)
+}
+
+fn sibling_names(path: str, full: str, name: str) -> Vec<str> {
     let dir = std.path.parent_in(std.path.host_flavor(),path) ?? "."
     let candidates: Vec<str> = []
-    let name = s.definition.label
-    for stem in [s.name.clone(),name.clone()] {
+    for stem in [full.clone(),name.clone()] {
         if stem.len <= 240 && stem.split(".").all(|part| oath.proof.binder_name(part)) {
             candidates.push(if dir == "" { "$stem.proof" } else { "$dir/$stem.proof" })
         }
@@ -172,7 +189,8 @@ fn capture_path(path: str, dir: str) -> Capture needs { std.os.Libc, std.sys.Fs 
         // A broken file blocks verification of this snapshot. Continue
         // discovery so callers see the names in every readable sibling.
         try {
-            input.include(file.path, read_source("${input.root}/${file.path}")?)?
+            let source = project_path(input.root,program.package_cache,file.path)?
+            input.include(file.path,read_source(source)?)?
         } catch {
             Problem { why } => if input.refusal == "" { input.refusal = why }
         }

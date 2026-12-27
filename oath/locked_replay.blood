@@ -1,0 +1,141 @@
+/// Every route through a pin, including a cache hit and a project build,
+/// ends at the ordinary two-run checker and its admission witness.
+namespace oath
+
+// A difference here is only a proposed point. run_reference still needs
+// a proof of totality of the reference and both concrete evaluations.
+priv fn differing_input(a: Trace, b: Trace, d: Interval, witness: u64, budget: u64) -> Option<u64> {
+    let work = OBSERVATION_WORK
+    let points: Vec<u64> = [witness,d.lo]
+    for i in 1..64 {
+        if i > d.hi-d.lo { break }
+        points.push(d.lo+i)
+    }
+    points.push(d.hi)
+    points.push(d.lo+(d.hi-d.lo)/2)
+    for i in 0..points.len() {
+        if i >= budget || work <= a.values.len()+b.values.len()+a.events.len()+b.events.len() { break }
+        let x = points[i]
+        let .Some(.Normal(expected)) = a.bounded([x],mut work,true) ?? continue else { continue }
+        let actual = b.bounded([x],mut work,true) ?? continue
+        if actual is .Some(.Normal(got)) && got != expected || actual is .Some(.Fault { kind: .Some, .. }) {
+            return .Some(x)
+        }
+    }
+    .None
+}
+
+// Untrusted proof search for a word expression over the input and
+// literals. All arithmetic proposed here is proved again by num_add,
+// num_mul and num_bound in the ordinary attachment language.
+priv struct SimpleProof {
+    text: str
+    guards: Vec<str>
+    tests: Vec<str> = []
+}
+
+priv fn simple_atom(t: Trace, i: u64, hi: u64) -> Option<(str,u64,str)> {
+    if i == 0 { return .Some(("x",hi,"hi")) }
+    if t.values[i].expr is .Literal(n) { return .Some(("$n",n,"refl")) }
+    .None
+}
+
+priv fn SimpleProof.result(mut proof: SimpleProof, t: Trace, hi: u64) -> Option<str> {
+    for event in t.events {
+        let .Return(i) = event else { continue }
+        if simple_atom(t,i,hi) is .Some((text,_,_)) { return .Some(text.clone()) }
+        let value = t.values[i]
+        let .Binary { op, x, y } = value.expr else { return .None }
+        let (a,m,ha) = simple_atom(t,x,hi) ?? return .None
+        let (b,n,hb) = simple_atom(t,y,hi) ?? return .None
+        let w = if value.signed { value.width-1 } else { value.width }
+        let cap = maximum(w)
+        if m > cap || n > cap { return .None }
+        let (symbol,bound,calc,mono) = match op {
+            .IntAddChecked | .IntAddNoWrap if m <= cap-n => ("+",m+n,"num_add","plus_mono")
+            .IntMulChecked | .IntMulNoWrap if m == 0 || n <= cap/m => ("*",m*n,"num_mul","mul_mono")
+            _ => return .None
+        }
+        let expr = "$a$symbol$b"
+        let condition = if value.signed { "I64NatBool($expr)" } else { "le($expr,capacity($w))" }
+        // The totality goal also guards arithmetic already inferred by Blood.
+        if !proof.tests.contains(condition) {
+            let j = proof.tests.len()
+            proof.text.push("let small$j: Le($expr,$bound) = rewrite($calc($m,$n),Le($expr),$mono($a,$b,$m,$n,$ha,$hb));\n")
+            proof.text.push("let fit$j: Holds($condition) = le_trans($expr,$bound,capacity($w),small$j,bound_fits($w,$bound,num_bound($bound,$w)));\n")
+            proof.guards.push("fit$j")
+            proof.tests.push(move condition)
+        }
+        return .Some(move expr)
+    }
+    .None
+}
+
+fn DirectLibrary.simple(l: DirectLibrary, c: Reference, a: Trace, b: Trace, roots: Roots, mut meter: Meter)
+    -> Artifact fails { Problem }
+{
+    let s = l.sources()
+    let lo = c.domain.lo
+    let hi = c.domain.hi
+    let w = if c.input.signed { 63u64 } else { c.input.width }
+    let rep = if c.input.signed { "I64NatBool(x)" } else { "le(x,capacity($w))" }
+    let text = "attach entry := fn(x,h) =>
+        let hi = both_right(le($lo,x),le(x,$hi),h);
+        let ok: Holds($rep) = le_trans(x,$hi,capacity($w),hi,bound_fits($w,$hi,num_bound($hi,$w)));\n"
+    let proof = SimpleProof { text, guards: ["ok"] }
+    if lo > 0 {
+        proof.text.push("let low = both_left(le($lo,x),le(x,$hi),h);\n")
+        proof.guards.push("low")
+    }
+    if hi < maximum(w) { proof.guards.push("hi") }
+    let left = proof.result(a,hi)
+    let right = proof.result(b,hi)
+    let same = "refl"
+    if left is .Some(x) && right is .Some(y) && x != y {
+        proof.text.push("let answer: $x == $y = by_poly;\n")
+        same = "answer"
+    }
+    let guards = std.text.join(proof.guards,",")
+    proof.text.push("rw($guards,pair(0,pair(0,pair(refl,pair(refl,$same)))))\n")
+    s.imports.push(oath.proof.Imports { name: "goal", deps: [l.parts.len()-1] })
+    s.texts.push(move proof.text)
+    let graph = l.compile(s,roots,mut meter,false) ?? fail Problem {
+        why: "automatic equality proof incomplete; use goals and a sibling .proof" }
+    artifact_of(graph)?
+}
+
+fn run_locked(entry: LockedOath, baseline: Baseline, q: Program, options: Options, mut r: Report)
+    -> Option<(Verdict,ReleaseProof)> needs { std.sys.Fs } fails { Problem }
+{
+    let opt = options.clone()
+    let sig = entry.signature
+    if q.target != entry.function || opt.frozen is .Some || opt.safety || opt.callee_proof is .Some ||
+       opt.dump_callee || opt.expected is .Some(hash) && hash != sig.oath_hash {
+        fail Problem { why: "selected obligation conflicts with oath.lock or --expect-oath" }
+    }
+    opt.expected = .Some(sig.oath_hash.clone())
+    opt.witness = .Some(sig.witness[0])
+    opt.reference = .Some(baseline.path.clone())
+    opt.pinned = true
+    opt.baseline_proof = baseline.attachment.clone()
+    run_reference(baseline.program,q,opt,mut r)?
+}
+
+fn verify_locked(mut tool: Compiler, mut batch: Checkout, input: Capture, opt: Options, t: Target,
+                 entry: LockedOath, dir: str) -> Report
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process }
+{
+    let r = Report { file: opt.file.clone(), target: t.name.clone(), mode: "reference" }
+    try {
+        let baseline = entry.reopen(mut tool,dir)?
+        let q = tool.link(mut batch,t.name,LinkOptions { single_file: input.single_file })?
+        if t.file != "" && q.sources[0].file != t.file { fail Problem { why: "different pinned definition" } }
+        r.identify(q)
+        if run_locked(entry,baseline,q,opt,mut r)? is .Some((verdict,all)) {
+            finish(q,opt,move verdict,mut r,all)?
+        }
+    } catch {
+        Problem { why, diagnostic } => { r.reason = why; r.diagnostic = move diagnostic }
+    }
+    r
+}
