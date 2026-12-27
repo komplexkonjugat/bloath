@@ -103,11 +103,12 @@ test "a multi-package diagnostic uses the selected unit and a proof still needs 
     let file = "$dir/app/main.blood"
     let header = "namespace app\n@oath pub fn main() -> u8"
     // Both endpoints are in the byte range, but one splits a character.
-    std.sys.Fs.write_atomic(file,"$header { \"é\"[0..1].len().to_u8() }")?
+    std.sys.Fs.write_atomic(file,"$header { (names.title().len() ^ \"é\"[0..1].len()).to_u8() }")?
     let r = report(exe,dir,["prove","."],2)?.at(0)?
     assert r.get("verdict")?.as_str() == .Some("UNKNOWN") && r.get("target")?.as_str() == .Some("app.main")
     assert r.get("bir")?.as_str() == .Some("") && r.get("subject")?.as_str() == .Some("")
-    assert std.json.encode(r.get("safety")?.get("unmodeled")?).contains("StrSlice")
+    let unmodeled = std.json.encode(r.get("safety")?.get("unmodeled")?)
+    assert unmodeled.contains("\"Call\"") && unmodeled.contains("\"StrSlice\"")
     std.sys.Fs.write_atomic(file,"$header { names.title().len().to_u8() }")?
     let fresh = report(exe,dir,["prove","."],0)?.at(0)?
     assert fresh.get("verdict")?.as_str() == .Some("PROVED") && (fresh.get("bir")?.as_str() ?? "") != ""

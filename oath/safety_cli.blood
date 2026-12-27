@@ -303,8 +303,8 @@ priv fn open_unit_report(tool: Compiler, input: Capture, opt: Options, target: T
     }
     let s = SafetyReview {}
     s.inventory(f,types,source,.None)
-    if s.unmodeled.contains("Call") || s.unmodeled.contains("DropSlot") { return .None }
-    if s.unmodeled.len() == 0 || s.stock_only.len() != 0 { return .None }
+    if s.unmodeled.all(|op| op == "Call" || op == "DropSlot" || op == "LoadConstDef") { return .None }
+    if s.stock_only.len() != 0 { return .None }
     if s.remaining.len() != 0 {
         let flow = frame_flow(f,types,f.def,false) ?? return .None
         let plan = propose_ranges(flow) ?? return .None
