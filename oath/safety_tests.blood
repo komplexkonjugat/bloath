@@ -54,6 +54,51 @@ test "only independently checked direct callees preserve caller facts" provide {
     assert inferred_indices(unknown.view_of(),opaque)? is .None
 }
 
+test "integer to float casts validate both registers and supply no numeric fact" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let bytes = local_image("fn f(x: u64, y: i64) -> (f32, f64) { (x.to_f32(), y.to_f64()) }")?
+    let image = safety_image(bytes.view_of())?
+    assert guard_free_flow(bytes.view_of(),image,[])? is .Ok
+    let m = image.wire.module
+    let f = m.functions[0].function
+    let seen = 0u64
+    for inst in f.blocks[0].insts {
+        let .Cast { dst, src, src_ty, dst_ty, kind } = inst.op else { continue }
+        seen += 1
+        let a = safety_action(f,m.types,inst)
+        assert a.rule is .PureOpaque && a.dst == f.slots.len()+dst.to_u64() && a.value == 0 && !a.checked
+        let wrong = if kind is .IntToFloatSigned { compiler.BirCastKind.IntToFloatUnsigned }
+                    else { compiler.BirCastKind.IntToFloatSigned }
+        let bad = inst.clone()
+        bad.op = .Cast { dst, src, src_ty, dst_ty, kind: wrong }
+        assert safety_action(f,m.types,bad).rule is .Opaque
+        bad.op = .Cast { dst, src: dst, src_ty, dst_ty, kind }
+        assert safety_action(f,m.types,bad).rule is .Opaque
+        bad.op = .Cast { dst: src, src, src_ty, dst_ty, kind }
+        assert safety_action(f,m.types,bad).rule is .Opaque
+        bad.op = inst.op.clone()
+        bad.ownership = .Some(.CopyReg { dst, src: .Inspect(src) })
+        assert safety_action(f,m.types,bad).rule is .Opaque
+        let types = m.types.clone()
+        types[dst_ty.to_u64()] = .Scalar { scalar: .F16 }
+        assert safety_action(f,types,inst).rule is .Opaque
+    }
+    assert seen == 2
+    // Rounding can move an index up to the length. The reverse conversion
+    // stays open and the earlier comparison cannot justify this byte read.
+    for (index,safe) in [("i",true),("x.to_u64()",false)] {
+        let guarded = local_image("fn f(s: str, i: u64) -> (f32, u8) {
+            if i < s.len() { let x = i.to_f32(); (x, s.byte($index)) } else { (0.0f32, 0) }
+        }")?
+        let src = guarded.view_of()
+        let linked = safety_image(src)?
+        let proof = propose_safety(src,linked,0)?
+        assert (proof is .Some || inferred_indices(src,linked)? is .Some) == safe
+        if proof is .Some(p) { let _ = replay_safety(src,0,p)? }
+    }
+}
+
 test "string byte reads use this live length and retain UTF-8 and mutation barriers" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {

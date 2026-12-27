@@ -228,6 +228,43 @@ test "a guard-free enum match checks every arm without removing any code" provid
 }
 
 @timeout(secs: 120)
+test "integer conversions preserve rounding and leave checked input arithmetic open" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-cast")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"scale\", entry: \"scale.main\" }")?
+    let file = "$dir/scale.blood"
+    let src = "namespace scale
+        @oath fn convert(x: u64, y: i64) -> (f32, f64) { (x.to_f32(), y.to_f64()) }
+        pub fn main() -> u8 {
+            let (a,b) = convert(16777217, -77)
+            if a == 16777216.0f32 && b == -77.0f64 { 0 } else { 1 }
+        }"
+    std.sys.Fs.write_atomic(file,src)?
+    for verb in ["prove","check","goals"] {
+        let r = report(exe,dir,[verb.clone(),".","convert"],0)?
+        let s = r.get("safety")?
+        assert r.get("verdict")?.as_str() == .Some("PROVED") && s.get("guard_free")?.as_bool() == .Some(true)
+        assert s.get("unmodeled")?.len() == 0 && (s.get("fuel")?.as_u64() ?? 0) > 0
+    }
+    let built = invoke(exe,dir,["build","--explain","-o","scale"],0)?
+    assert built.stdout.contains("PROVED  scale.convert (guard-free)") && built.stdout.contains("1 verified, 0 optimized in LLVM IR")
+    let _ = invoke("$dir/scale",dir,[],0)?
+    let original = std.sys.Fs.read("$dir/scale")?
+    std.sys.Fs.write_atomic(file,src.replace("x.to_f32()","(x + 1).to_f32()"))?
+    let bad = report(exe,dir,["prove",".","convert"],2)?
+    assert bad.get("verdict")?.as_str() == .Some("UNKNOWN")
+    let s = bad.get("safety")?
+    assert s.get("remaining")?.at(0)?.get("operation")?.as_str() == .Some("IntAddChecked")
+    assert s.get("unmodeled")?.len() == 0
+    let refused = invoke(exe,dir,["build","-o","scale"],2)?
+    assert refused.stderr.contains("UNKNOWN  scale.convert") && std.sys.Fs.read("$dir/scale")? == original
+}
+
+@timeout(secs: 120)
 test "wrapping shifts and both complements admit guard-free proofs without executable edits" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {

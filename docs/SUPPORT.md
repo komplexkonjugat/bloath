@@ -206,10 +206,14 @@ site still counts against its caller.
 Local safety preserves unrelated facts across aggregate construction,
 field reads, string literals, lengths and equality. A field write drops
 facts about its whole slot. Baked data that can require a recursive copy
-and writes that may narrow a compact C handle stay open. Floating-point
-literals, negation, addition, subtraction, multiplication and comparisons
-supply no numeric facts. Floating-point division, remainder and conversions
-stay open.
+and writes that may narrow a compact C handle stay open.
+
+Converting a signed or unsigned integer to `f32` or `f64` preserves
+unrelated bounds. The result can round: `16777217u64.to_f32()` can lose
+the low bit. The checker derives no numeric facts from the conversion,
+floating-point literals, negation, addition, subtraction, multiplication
+or comparisons. Floating-point division, remainder and other conversions
+involving floating-point values stay open.
 
 In a loop such as `while i < xs.len { n = xs[i]; i += 1 }`, the
 [checker](../oath/safety_conditions.blood) relates the length register
