@@ -112,9 +112,12 @@ fn read_lock(root: str) -> OathLock needs { std.os.Libc, std.sys.Fs } fails { Pr
     lock
 }
 
-fn OathLock.find(lock: OathLock, name: str) -> Option<LockedOath> {
-    for e in lock.entries { if e.function == name { return .Some(e.clone()) } }
-    .None
+// Carry an index into this invocation's validated lock through selection
+// and compiler retries. Baseline snapshots can be several MiB each.
+fn OathLock.positions(lock: OathLock) -> Map<str,u64> {
+    let pins = Map.new<str,u64>()
+    for i in 0..lock.entries.len() { pins.insert(lock.entries[i].function.clone(),i) }
+    pins
 }
 
 // Only pin can change the baseline. Serialize concurrent updates and

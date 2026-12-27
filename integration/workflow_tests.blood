@@ -415,6 +415,7 @@ test "a pinned project checks a rewrite, replays both outcomes and preserves the
     std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"work\", entry: \"work.main\" }")?
     std.sys.Fs.write_atomic(file,src)?
     let pin = report(exe,dir,["pin",".","work.twice"],0)?
+    assert report(exe,dir,["pin",".","--hash-only"],0)? == pin
     let lock = std.sys.Fs.read_text("$dir/oath.lock")?
     let entry = std.json.Value.parse(lock)?.get("entries")?.at(0)?
     assert entry.get("function")?.as_str() == .Some("work.twice")
@@ -577,6 +578,7 @@ test "a member uses the workspace dependencies and resolves a unique Type.method
     let goals = report(exe,"$dir/client",["goals",".","checked"],0)?
     assert goals.get("subject")? == r.get("subject")? && (goals.get("goals")?.as_str() ?? "") != ""
     let pin = report(exe,dir,["pin",".","app.Meter.twice"],0)?
+    assert report(exe,dir,["pin","client","Meter.twice","--hash-only"],0)? == pin
     let short = report(exe,dir,["prove","client","Meter.twice"],0)?
     assert short.get("target")?.as_str() == .Some("app.Meter.twice") && short.get("oath_hash")? == pin.get("oath_hash")?
     assert invoke(exe,dir,["goals","client","Meter.twice"],0)?.stdout.contains("EqualRuns")
@@ -615,7 +617,11 @@ test "a member batch links sibling helpers but leaves sibling markers and pins t
     std.sys.Fs.write_atomic("$dir/review.blood","namespace review\nfn id(x: u8) -> u8 { x }")?
     let pin = report(exe,dir,["pin","review.blood","--as","pkgb.pinned_b","--project","pkg_b"],0)?
     std.sys.Fs.write_atomic("$dir/pkg_b/unrelated.oath","invalid")?
+    let local = report(exe,dir,["pin","pkg_a","--hash-only"],0)?
+    assert local.get("target")?.as_str() == .Some("pkga.clean_a")
+    let _ = invoke(exe,dir,["pin","pkg_a","pkgb.pinned_b","--hash-only"],2)?
     for verb in ["prove","check"] {
+        let _ = invoke(exe,dir,[verb.clone(),"pkg_a","pkgb.pinned_b"],2)?
         let batch = report(exe,dir,[verb.clone(),"pkg_a"],0)?
         assert batch.len() == 1 && batch.at(0)?.get("target")?.as_str() == .Some("pkga.clean_a")
         assert batch.at(0)?.get("verdict")?.as_str() == .Some("PROVED")
@@ -734,6 +740,33 @@ test "build follows @oath calls, leaves siblings untouched and refuses incomplet
     let plain = scoped.replace("@oath","     ")
     for (driver,out) in [("blood","stock"),(exe.clone(),"ordinary"),(exe.clone(),"scoped")] {
         std.sys.Fs.write_atomic(file,if out == "scoped" { scoped } else { plain })?
+        if out == "ordinary" {
+            let empty = invoke(exe,dir,["prove","app.blood"],2)?
+            assert empty.stdout.contains("no @oath functions found") && !empty.stdout.contains("mix.")
+        } else if out == "scoped" {
+            // Discovery must never open the unrelated sibling's attachment.
+            std.sys.Fs.write_atomic("$dir/mix.run.proof","invalid proof")?
+            for verb in ["prove","check","goals"] {
+                let rows = report(exe,dir,[verb.clone(),"."],0)?
+                assert rows.len() == 2
+                assert rows.at(0)?.get("target")?.as_str() == .Some("mix.fill")
+                assert rows.at(0)?.get("mode")?.as_str() == .Some("safety")
+                assert rows.at(0)?.get("safety")?.get("checked")?.len() == 3
+                assert rows.at(1)?.get("target")?.as_str() == .Some("mix.root")
+                if verb != "goals" {
+                    for i in 0..2 { assert rows.at(i)?.get("verdict")?.as_str() == .Some("PROVED") }
+                    let calls = rows.at(1)?.get("contracts")?
+                    assert calls.len() == 3 && calls.at(2)?.get("function")?.as_str() == .Some("mix.leaf")
+                }
+            }
+            // A complete local safety proof cannot replace an attachment.
+            std.sys.Fs.write_atomic("$dir/mix.fill.proof","invalid proof")?
+            let refused = report(exe,dir,["check",".","mix.fill"],2)?
+            assert refused.get("verdict")?.as_str() == .Some("UNKNOWN")
+            std.sys.Fs.remove("$dir/mix.fill.proof")?
+            assert std.sys.Fs.read_text(file)? == scoped && !std.sys.Fs.exists("$dir/mix")?
+            assert !std.sys.Fs.exists("$dir/scoped")? && !std.sys.Fs.exists("$dir/oath.lock")?
+        }
         let capture = "$dir/$out-ir"
         std.sys.Fs.make_dir_all(capture)?
         let args: Vec<str> = ["build","--release","-o",out.clone()]
@@ -775,6 +808,12 @@ test "build follows @oath calls, leaves siblings untouched and refuses incomplet
         let bad = invoke("$dir/$out",dir,["64"],101)?
         assert bad.stderr.contains("bounds_check") && bad.stderr.contains("index 64 out of bounds")
     }
+    // A previous success cannot authorize the same root after a leaf changes.
+    let saved = std.sys.Fs.read("$dir/scoped")?
+    std.sys.Fs.write_atomic(file,scoped.replace("} else { y }","} else { y + 1 }"))?
+    let stale = invoke(exe,dir,["build","--explain","-o","scoped"],1)?
+    assert stale.stderr.contains("REFUTED  mix.root") && std.sys.Fs.read("$dir/scoped")? == saved
+    std.sys.Fs.remove("$dir/mix.run.proof")?
     // Explicit, read-only inspection can still select an unrelated function.
     std.sys.Fs.write_atomic(file,plain)?
     let review = report(exe,dir,["goals",".","mix.run"],2)?.get("safety")?

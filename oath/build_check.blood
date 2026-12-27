@@ -14,7 +14,6 @@ priv struct BuildFunction {
     def: blood_core.DefName
     file: str
     views: bool
-    marked: bool
     clauses: bool
 }
 
@@ -46,7 +45,7 @@ fn check_package_markers(mut read: blood.drive.Qv2Read) needs { std.sys.Fs } fai
     }
 }
 
-priv fn build_function(ctx: blood.diag.StoreSpanContext, id: blood.link.UnitId, def: blood_core.DefName)
+priv fn Capture.linked_function(mut input: Capture, ctx: blood.diag.StoreSpanContext, id: blood.link.UnitId, def: blood_core.DefName)
     -> Option<BuildFunction> fails { Problem } {
     let bad = Problem { why: "cannot identify @oath declaration in ${ctx.path}" }
     let tree = blood.parse(ctx.item_text) ?? fail bad
@@ -56,8 +55,9 @@ priv fn build_function(ctx: blood.diag.StoreSpanContext, id: blood.link.UnitId, 
     let .Fn { .. } = item.kind else { return .None }
     let marked = blood.resolve.oath_marked(item) ?? fail bad
     if marked && generic_function(item) { fail generic_marker_problem(blood.surface_binding(tree,item)) }
+    input.declared.push(Target { name: function_label(def), file: ctx.path.clone(), marked, unit: .Some(id) })
     .Some(BuildFunction { id, def: def.clone(), file: ctx.path.clone(), views: sequence_parameters(tree,item),
-                          marked, clauses: item.contracts.len() != 0 })
+                          clauses: item.contracts.len() != 0 })
 }
 
 priv fn check_contract(p: Program, opt: Options, mut report: Report) -> ReleaseProof
@@ -315,7 +315,8 @@ fn Project.check_units(pr: Project, mut tool: Compiler, mut read: blood.drive.Qv
                         mut inputs: BuildInputs) -> CheckedBuild needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem, BuildRefuted }
 {
     let locations = Map.new<blood.link.UnitId,compiler.UnitSource>()
-    let selected: Vec<BuildFunction> = []
+    let input = Capture { root: read.root.clone() }
+    let functions: Vec<BuildFunction> = []
     for row in link.units {
         if blood.drive.query_unit_source(read.sites,row.name,.Traps) is .Some(loc) {
             locations.insert(row.id,loc.clone())
@@ -333,45 +334,29 @@ fn Project.check_units(pr: Project, mut tool: Compiler, mut read: blood.drive.Qv
             fail bad
         }
         if !inputs.observed.contains(ctx.path) { fail Problem { why: "unobserved source ${ctx.path}" } }
-        if build_function(ctx,row.id,row.name)? is .Some(f) { selected.push(move f) }
+        if input.linked_function(ctx,row.id,row.name)? is .Some(f) { functions.push(move f) }
     }
     inp.fn_units.for_each_mut(|_node: blood.query.CloseNode, mut u: blood.emit.DirectFnUnit| -> () {
         u.source = locations.lookup(u.source_base ?? u.id)
     })
-    // The executable also contains callers, siblings and runtime roots.
-    // Follow only outgoing references from a marked or pinned entry.
-    // LinkUnit.id is a content hash; selection uses the build's UnitId.
-    let treated = Set.new<blood.link.UnitId>()
-    for row in selected {
-        if treated.contains(row.id) { continue }
-        let name = blood.ingest.vis_label(blood.declared_join(row.def.ns,row.def.label))
-        if !row.marked && inputs.lock.find(name) is .None { continue }
-        let bad = Problem { why: "inconsistent build closure for $name" }
-        let i = prog.unit_by_id.get_cloned(row.id) ?? fail bad
-        if i >= prog.units.len() || prog.units[i].id != row.id { fail bad }
-        for unit in reachable(prog,i) {
-            let j = prog.unit_by_hash.get_cloned(unit.id) ?? fail bad
-            let _ = treated.insert(prog.units[j].id)
-        }
-        if !treated.contains(row.id) { fail bad }
-    }
+    let scope = input.build_scope(inputs.lock,prog)?
     let k = tool.lib.key
     let library = blood.Hash { a: k.a,b: k.b,c: k.c,d: k.d }
     let checked = CheckedBuild {}
-    let consumed = Set.new<str>()
-    for row in selected {
-        if !treated.contains(row.id) { continue }
-        let name = blood.ingest.vis_label(blood.declared_join(row.def.ns,row.def.label))
+    for row in functions {
+        if !scope.members.contains(row.id) { continue }
+        let root = scope.roots.get_view(row.id)
+        let name = function_label(row.def)
         let path = project_path("",inputs.cache,row.file)?
         try {
             let verified = false
             let pinned: Option<(LockedOath,Baseline)> = .None
-            if inputs.lock.find(name) is .Some(entry) {
-                if !consumed.insert(name.clone()) { fail Problem { why: "ambiguous oath.lock target" } }
-                let baseline = entry.reopen(mut tool,"${pr.work}/locked-${consumed.len()}")?
+            if root is .Some(Target { pin: .Some(i), .. }) {
+                let entry = inputs.lock.entries[i]
+                let baseline = entry.reopen(mut tool,"${pr.work}/locked-$i")?
                 pinned = .Some((entry.clone(),move baseline))
             }
-            if row.marked || pinned is .Some {
+            if root is .Some(target) {
                 let opts = LinkOptions { single_file: false, views: row.views, unit: .Some(row.id) }
                 let result = try link_program(prog,link,read.sites,name,tool.id.image,library,opts)
                 let choices = sibling_names(std.path.join(pr.root,path),name,row.def.label)
@@ -380,7 +365,7 @@ fn Project.check_units(pr: Project, mut tool: Compiler, mut read: blood.drive.Qv
                 let required = row.clauses || attachment is .Some || pinned is .Some
                 match move result {
                 .Ok(p) => {
-                    if p.sources[0].definition != row.def || p.sources[0].file != row.file {
+                    if p.sources[0].definition != row.def || !target.matches(p.sources[0]) {
                         fail Problem { why: "the linked entry differs from the marked declaration" }
                     }
                     // Even an implicit scalar promise (no traps) must
@@ -388,8 +373,8 @@ fn Project.check_units(pr: Project, mut tool: Compiler, mut read: blood.drive.Qv
                     // substituting an unrelated local safety result.
                     if required || !p.views && (try trace(p)) is .Ok(t) && (try t.contract_mode()) is .Ok {
                         let host: Option<Program> = .None
-                        if pinned is .Some((entry,_)) && p.platform != entry.signature.platform {
-                            host = .Some(host_candidate(pr,mut tool,inputs,p,consumed.len())?)
+                        if target.pin is .Some(i) && p.platform != inputs.lock.entries[i].signature.platform {
+                            host = .Some(host_candidate(pr,mut tool,inputs,p,i)?)
                         }
                         for source in mut p.sources { source.file = project_path("",inputs.cache,source.file)? }
                         p.base = tool.base.clone()
@@ -400,7 +385,7 @@ fn Project.check_units(pr: Project, mut tool: Compiler, mut read: blood.drive.Qv
                 .Err(e) => if required { fail e }
                 }
             }
-            let required = (row.marked || pinned is .Some) && !verified
+            let required = root is .Some && !verified
             let complete = try { checked.automatic(pr,row,required,read.sites,prog,plan,inp)? } catch {
                 Problem { why } => {
                     if required { fail Problem { why } }
@@ -413,11 +398,6 @@ fn Project.check_units(pr: Project, mut tool: Compiler, mut read: blood.drive.Qv
         } catch {
             Problem { why } => fail Problem { why: "$name ($path): $why" }
             _ => ?
-        }
-    }
-    for entry in inputs.lock.entries {
-        if !consumed.contains(entry.function) {
-            fail Problem { why: "oath.lock target outside the selected build: ${entry.function}" }
         }
     }
     checked

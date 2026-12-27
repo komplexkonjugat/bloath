@@ -318,10 +318,7 @@ fn inspect_open_unit(mut tool: Compiler, input: Capture, db: str, opt: Options, 
     defer batch.read.cs.close()
     let root = batch.entry(roots[0].name) ?? return .None
     let link = batch.read.cs.selected_link(root) ?? return .None
-    let hits = [i for i in 0..link.units.len() if
-        blood.ingest.vis_label(blood.declared_join(link.units[i].name.ns,link.units[i].name.label)) == target.name]
-    if hits.len() != 1 { return .None }
-    let row = link.units[hits[0]]
+    let row = link.units[target.unique_unit(link) ?? return .None]
     let unit = checked_unit(mut batch.read.cs,row.key.instance()) ?? return .None
     if unit.id != row.memo { return .None }
     open_unit_report(tool,input,opt,target,batch.read.sites,row.name,unit,batch.read.target)
@@ -389,7 +386,7 @@ priv fn open_unit_report(tool: Compiler, input: Capture, opt: Options, target: T
     if !f.reg_types.any(|ty| types.get_cloned(ty.to_u64()) is .Some(.Struct | .Enum | .Str)) ||
        f.params.any(|p| p.convention is .Inout) { return .None }
     let source = describe(sites,name,false,f) ?? return .None
-    if source.name != target.name || target.file != "" && target.file != source.file ||
+    if !target.matches(source) ||
        blood.drive_core.pkg_external_split(source.file) is .Some ||
        source.clauses.len() != 0 || (first_sibling(sibling_paths("${input.root}/${source.file}",source)) ?? return .None) is .Some {
         return .None
@@ -421,14 +418,9 @@ priv fn inspect_safety(tool: Compiler, mut batch: Checkout, input: Capture, opt:
     let .Main { entry_unit, .. } = prog.entry else { fail bad }
     let i = entry_unit
     if anchor != "" {
-        let found = false
-        for row in link.units {
-            if blood.ingest.vis_label(blood.declared_join(row.name.ns,row.name.label)) != target.name { continue }
-            if found { fail bad }
-            i = prog.unit_by_id.get_cloned(row.id) ?? fail bad
-            found = true
-        }
-        if !found { fail bad }
+        let row = link.units[target.unique_unit(link) ?? fail bad]
+        i = prog.unit_by_id.get_cloned(row.id) ?? fail bad
+        if i >= prog.units.len() || prog.units[i].id != row.id { fail bad }
     }
     let def = for row in link.units {
         if row.id == prog.units[i].id { break row.name.clone() }
@@ -437,7 +429,7 @@ priv fn inspect_safety(tool: Compiler, mut batch: Checkout, input: Capture, opt:
     let src = bytes.view_of()
     let image = safety_image(src)?
     let source = describe(batch.read.sites,def,input.single_file,image.wire.module.functions[0].function)?
-    if source.name != target.name || target.file != "" && target.file != source.file { fail bad }
+    if !target.matches(source) { fail bad }
     let proof = propose_safety(src,image,0,opt.bounds)?
     let s = review_safety(src,image,source,proof,opt.bounds)?
     let k = tool.lib.key

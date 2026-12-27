@@ -129,7 +129,7 @@ fn verify_locked(mut tool: Compiler, mut batch: Checkout, input: Capture, opt: O
     try {
         let baseline = entry.reopen(mut tool,dir)?
         let q = tool.link(mut batch,t.name,LinkOptions { single_file: input.single_file })?
-        if t.file != "" && q.sources[0].file != t.file { fail Problem { why: "different pinned definition" } }
+        if !t.matches(q.sources[0]) { fail Problem { why: "different pinned definition" } }
         r.identify(q)
         if run_locked(entry,baseline,q,opt,mut r)? is .Some((verdict,all)) {
             finish(q,opt,move verdict,mut r,all)?
