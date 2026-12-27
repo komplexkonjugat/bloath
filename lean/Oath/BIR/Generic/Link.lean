@@ -40,13 +40,16 @@ def Layout.actual (l : Layout) (ty : Nat) : Argument → Option (Loc × FieldPat
     | _ => none
     return (.slot p.slot,path)
 
+def parameterKind : Input → Nat
+  | .leaf (.word _) => 2 -- ParamValue
+  | .leaf .text | .fields .. | .slice .. => 4 -- ParamBorrow
+
 def Layout.binding (l : Layout) (slots : List Slot) (a : Argument) (p : Parameter) :
     Option Binding := do
   guard (a.readOnly l && p.convention == 0)
   let slot ← nth slots p.slot
   let input ← l.input p.ty
-  let kind := if input matches .leaf (.word _) then 2 else 4
-  guard (slot.id = p.slot ∧ slot.ty = p.ty ∧ slot.kind = kind)
+  guard (slot.id = p.slot ∧ slot.ty = p.ty ∧ slot.kind = parameterKind input)
   let (src,path) ← l.actual p.ty a
   return ⟨src,path,p.slot,input⟩
 
