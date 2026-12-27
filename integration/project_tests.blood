@@ -304,6 +304,56 @@ test "integer conversions preserve rounding and leave checked input arithmetic o
 }
 
 @timeout(secs: 120)
+test "floating bitcasts and SIMD helpers require fresh guard-free proofs" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-floats")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"lanes\", entry: \"lanes.main\" }")?
+    let file = "$dir/lanes.blood"
+    let src = "namespace lanes
+        @oath fn combine(x: f64, y: f64) -> f64 {
+            if x.is_nan() || y.is_nan() { return std.f64.NAN }
+            std.f64.from_bits(x.to_bits() & y.to_bits())
+        }
+        @inline(never) fn roots(x: f32) -> simd<f32, 8> { std.simd.f32x8.splat(x.sqrt()) }
+        @oath fn total(x: f32) -> f32 {
+            let a = roots(x)
+            let b = a * a
+            std.simd.f32x8.select(b > a, b, a).reduce_add()
+        }
+        pub fn main() -> u8 {
+            let neg = std.f64.from_bits(0x8000000000000000)
+            if combine(neg,0.0).to_bits() == 0 && combine(neg,neg).to_bits() == neg.to_bits() &&
+                combine(0.0,std.f64.NAN).is_nan() && total(4.0) == 32.0f32 && total(-1.0).is_nan() { 0 } else { 1 }
+        }"
+    std.sys.Fs.write_atomic(file,src)?
+    for (verb,name) in [("prove","combine"),("goals","total"),("check","total")] {
+        let r = report(exe,dir,[verb.clone(),".",name.clone()],0)?
+        let s = r.get("safety")?
+        assert r.get("verdict")?.as_str() == .Some("PROVED") && s.get("guard_free")?.as_bool() == .Some(true)
+        assert s.get("unmodeled")?.len() == 0 && (s.get("fuel")?.as_u64() ?? 0) > 0
+    }
+    let built = invoke(exe,dir,["build","--explain","-o","run"],0)?
+    assert built.stdout.contains("PROVED  lanes.combine (guard-free)") && built.stdout.contains("PROVED  lanes.total (guard-free)")
+    assert built.stdout.contains("2 verified, 0 optimized in LLVM IR")
+    let _ = invoke("$dir/run",dir,[],0)?
+    let original = std.sys.Fs.read("$dir/run")?
+    std.sys.Fs.write_atomic(file,src.replace("x.to_bits() & y.to_bits()","x.to_bits() + y.to_bits()"))?
+    let add = report(exe,dir,["prove",".","combine","--safety"],2)?
+    assert add.get("verdict")?.as_str() == .Some("UNKNOWN")
+    assert add.get("safety")?.get("remaining")?.at(0)?.get("operation")?.as_str() == .Some("IntAddChecked")
+    std.sys.Fs.write_atomic(file,src.replace("std.simd.f32x8.splat","assert x >= 0.0; std.simd.f32x8.splat"))?
+    let bad = report(exe,dir,["prove",".","total","--safety"],2)?
+    assert bad.get("verdict")?.as_str() == .Some("UNKNOWN")
+    assert bad.get("safety")?.get("open_sites")?.at(0)?.get("at")?.get("expression")?.as_str() == .Some("roots(x)")
+    let refused = invoke(exe,dir,["build","-o","run"],2)?
+    assert refused.stderr.contains("UNKNOWN  lanes.total") && std.sys.Fs.read("$dir/run")? == original
+}
+
+@timeout(secs: 120)
 test "floating slice reads check bounds independently of widening and division" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
