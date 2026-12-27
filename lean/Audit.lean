@@ -296,6 +296,7 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Slice.Total.bound
 #print axioms Oath.BIR.Slice.Total.refuse
 #print axioms Oath.BIR.Generic.V31.inventory
+#print axioms Oath.BIR.Generic.V31.decode_linked
 #print axioms Oath.BIR.Generic.V31.floatCast_range
 #print axioms Oath.BIR.Generic.V31.floatCast_checked
 #print axioms Oath.BIR.Generic.V31.floatCast_frame
@@ -427,7 +428,7 @@ run_cmd
   for (name,decl) in env.constants do
     let some idx := env.getModuleIdxFor? name | continue
     let origin := env.header.moduleNames[idx.toNat]!
-    let constructive := (`Oath.BIR.Generic).isPrefixOf origin ||
+    let constructive := origin == `Oath.BIR.Wire || (`Oath.BIR.Generic).isPrefixOf origin ||
       (origin == `Checks.Multisite && decl.isTheorem)
     unless (`Oath).isPrefixOf origin || origin == `Checks.PrimeSpec || constructive do continue
     for ax in ← collectAxioms name do

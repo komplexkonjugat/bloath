@@ -59,8 +59,14 @@ def text : Read (List Nat) := do
   guard (!cs.isEmpty && cs.all (fun c => 32 ≤ c && c < 127))
   return cs
 
+-- Structural indexing also keeps the shared reader constructive.
+def itemAt : List α → Nat → Option α
+  | [],_ => none
+  | a::_,0 => some a
+  | _::xs,n+1 => itemAt xs n
+
 def index (xs : List α) : Read α := do
-  let some x := xs[← uint]? | failure
+  let some x := itemAt xs (← uint) | failure
   return x
 
 def bounds : Read Bounds := do
