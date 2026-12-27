@@ -174,11 +174,12 @@ def main (args : List String) : IO Unit := do
   unless ["fill_step","fill_invalid","owned_view","slice_view","owned_mismatch","slice_mismatch",
           "slice_lookup","length_step","checked_index","load_iff","load_step","store_step",
           "store_frame","read_after_write","access_invalid","immutable_store","shape_invalid",
-          "index_invalid","source_invalid","element_invalid","V31.immutable_refused","V31.fill_decode",
+          "index_invalid","source_invalid","element_invalid","V31.immutable_refused","V31.borrowed_write",
+          "V31.slice_binding","V31.inout_open","V31.Layout.indexed_not_inout","V31.fill_decode",
           "V31.length_decode","V31.load_decode","V31.store_decode","Legacy.index_step",
           "Legacy.fill","Legacy.load","Legacy.store","Legacy.slice_load","Legacy.slice_length",
           "Legacy.slice_index"].all (fun n => generic.contains s!"Oath.BIR.Generic.{n}") &&
-      ["drive_reached","linked_reached","rows","malformed","refusals"].all
+      ["drive_reached","linked_reached","rows","slot_writes","malformed","refusals"].all
         (fun n => generic.contains s!"Checks.Arrays.{n}") &&
       ["arrays","views","view_refusal"].all (fun n => generic.contains s!"Refusal.generic_{n}") do
     throw (IO.userError "incomplete array, immutable view or memory correspondence proofs")

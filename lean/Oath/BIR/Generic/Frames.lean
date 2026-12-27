@@ -252,9 +252,8 @@ def function (tables : Tables) (frame stop : Nat) : Read Function := do
   let drops := slots.filterMap fun s =>
     if s.kind < 2 && (s.ownership.kind == 0 || s.ownership.kind == 2) &&
       (nth tables.droppable s.ty).getD false then some s.id else none
-  let borrowed := slots.filterMap fun s => if s.kind = 4 then some s.id else none
   let l := Layout.mk tables.types (slots.map Slot.ty) regs frame stop
-    tables.consts tables.compact drops tables.enums tables.records borrowed
+    tables.consts tables.compact drops tables.enums tables.records (slots.map Slot.kind)
   let nb ← count
   guard (nb > 0 ∧ nb = states.blocks.length)
   let blocks ← states.blocks.zipIdx.mapM fun (state,j) => do

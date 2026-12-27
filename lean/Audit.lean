@@ -381,6 +381,10 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Generic.source_invalid
 #print axioms Oath.BIR.Generic.element_invalid
 #print axioms Oath.BIR.Generic.V31.immutable_refused
+#print axioms Oath.BIR.Generic.V31.borrowed_write
+#print axioms Oath.BIR.Generic.V31.slice_binding
+#print axioms Oath.BIR.Generic.V31.inout_open
+#print axioms Oath.BIR.Generic.V31.Layout.indexed_not_inout
 #print axioms Oath.BIR.Generic.V31.fill_decode
 #print axioms Oath.BIR.Generic.V31.length_decode
 #print axioms Oath.BIR.Generic.V31.load_decode
@@ -515,6 +519,7 @@ import Lean.Util.CollectAxioms
 #print axioms Checks.Arrays.drive_reached
 #print axioms Checks.Arrays.linked_reached
 #print axioms Checks.Arrays.rows
+#print axioms Checks.Arrays.slot_writes
 #print axioms Checks.Arrays.malformed
 #print axioms Checks.Arrays.refusals
 #print axioms Checks.Primes.pairs_iff

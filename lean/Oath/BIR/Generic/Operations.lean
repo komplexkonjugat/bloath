@@ -356,6 +356,7 @@ theorem borrowedRead_adequate (ok : borrowedRead l d slot t u i j = some (op,fie
   · contradiction
 
 def loadOp (l : Layout) (own : Option Ownership) (d : Nat) (p : Place) : Decoded := Id.run do
+  if l.inoutSequence p.slot then return none
   let some (.copy dst (.root q)) := own | do
     let some (.read dst (.root q) _) := own | return none
     if dst ≠ d ∨ p.slot ≠ q.slot then return none
@@ -383,7 +384,7 @@ def loadOp (l : Layout) (own : Option Ownership) (d : Nat) (p : Place) : Decoded
   | _,_ => return if p.path = q.path then fieldOp l p d true else none
 
 def storeOp (l : Layout) (own : Option Ownership) (p : Place) (v : Nat) : Decoded := Id.run do
-  if l.immutable p.slot then return none
+  if l.immutableWrite p || l.inoutSequence p.slot then return none
   if own.isSome then
     match own with
     | some (.fill (.root q) src) | some (.replace (.root q) src) =>
@@ -482,7 +483,7 @@ def project (l : Layout) (own : Option Ownership) : Operation → Decoded
     | _ => none
   | .TakeSlot d s => do
     let some (.take a (.root ⟨b,[]⟩)) := own | none
-    guard (d = a ∧ s = b)
+    guard (d = a ∧ s = b ∧ !l.inoutSequence s)
     plainOp (.copy (.reg d) (.slot s) true)
   | .StrLen d src => do
     guard (l.reg d = some (.number ⟨64,false⟩))
@@ -523,7 +524,7 @@ def instruction (l : Layout) (ids : Locals) : Read Row := do
   let op ← operands ids l.stop code
   -- An immutable write is invalid even as an open interaction. Do not
   -- let the opaque fallback supply an arbitrary replacement for it.
-  if let .StorePlace p _ := op then guard (!l.immutable p.slot)
+  if let .StorePlace p _ := op then guard (!l.immutableWrite p)
   let stop ← position l.stop
   let decoded := project l own op
   let recognized := match code with

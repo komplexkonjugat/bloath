@@ -106,10 +106,13 @@ def staticArgs (i : Nat) : List Datum := [.slice 32 [8,5],.word i,.slice 32 [9,5
 
 def arrayLayout : V31.Layout :=
   {types := [.number ⟨8,false⟩,.number ⟨64,false⟩,.array 0 2],
-    regs := [1,0,2],slots := [2],frame := 0,stop := 0}
+    regs := [1,0,2],slots := [2],slotKinds := [0],frame := 0,stop := 0}
 
 def sliceLayout := {arrayLayout with types := arrayLayout.types.set 2 (.slice 0)}
 def storeRow := [0,0,35,0,1,2,0,0,0,1,0,0]
+def bindRow := [0,0,35,0,0,2,0,0]
+def loadWhole := [1,2,2,0,0,0,0,34,2,0,0,0,0]
+def takeWhole := [1,1,2,0,0,0,0,37,2,0,0,0]
 def fillRow := [0,0,26,2,0,2,1,0,0]
 def lenRow := [0,0,64,0,0,0,0,0]
 
@@ -117,14 +120,31 @@ open Multisite in
 theorem rows :
     row fillRow arrayLayout = some (.fill 2 2 1 8,[]) ∧
     row storeRow arrayLayout = some (.guard (.store 0 0 1 bytes2) .checked,[⟨8,9,.bounds⟩]) ∧
-    row indexRow {arrayLayout with borrowed := [0]} =
+    row indexRow {arrayLayout with slotKinds := [4]} =
       some (.guard (.load 1 0 0 ⟨8,.slice (some 2)⟩) .checked,[⟨9,10,.ownership⟩,⟨18,19,.bounds⟩]) ∧
     row lenRow sliceLayout = some (.length 0 0 (some ⟨8,.slice none⟩),[]) ∧
     row lenRow arrayLayout = some (.length 0 0 (some bytes2),[]) := by decide +kernel
 
+-- Both copies and element stores go through the wire reader. A refused
+-- write has no row, whereas a deferred one retains its exact payload.
+open Multisite in
+def slotWrites : Bool :=
+  ([0,1,2,3].all fun k =>
+    let l := {sliceLayout with slotKinds := [k]}
+    decide (row bindRow l = some (.copy (.slot 0) (.reg 2) false,[]) ∧ row storeRow l = none)) &&
+  ([arrayLayout,sliceLayout].all fun l =>
+    let borrowed := {l with slotKinds := [4]}
+    let shared := {l with slotKinds := [5]}
+    decide (row bindRow borrowed = none ∧ row storeRow borrowed = none ∧
+      row bindRow shared = some (.effect (bindRow.take 6),[]) ∧
+      row storeRow shared = some (.effect (storeRow.take 10),[])) &&
+    [loadWhole,takeWhole,indexRow,lenRow].all (fun bytes => openRow bytes shared))
+
+theorem slot_writes : slotWrites = true := by decide +kernel
+
 open Multisite in
 theorem malformed :
-    row storeRow sliceLayout = none ∧ row storeRow {arrayLayout with borrowed := [0]} = none ∧
+    row storeRow sliceLayout = none ∧ row storeRow {arrayLayout with slotKinds := [4]} = none ∧
     openRow (fillRow.set 5 3) arrayLayout ∧ openRow (fillRow.set 6 0) arrayLayout ∧
     openRow (storeRow.set 9 0) arrayLayout ∧ openRow (lenRow.set 3 1) sliceLayout ∧
     openRow indexRow {sliceLayout with regs := [1,1,2]} ∧
@@ -171,6 +191,10 @@ theorem refusals :
     stale .proved = some (.gap (some 7)) ∧ stale (.indexMax 1) = some (.gap (some 7)) ∧
     stale (.indexMax 2) = some (.trap 3 (some 7)) := by decide +kernel
 
+def openStore (bytes : List Nat) (site : Site) : Bool :=
+  (V31.decode bytes).any fun image => (fetch image.code site).any fun i =>
+    i.fields.isEmpty && decide (i.action = .effect (bytes.extract i.first i.stop))
+
 def tests : IO Unit := do
   let cells ← faultBytes "owned/cells"
   let nest ← faultBytes "owned/nest"
@@ -190,6 +214,11 @@ def tests : IO Unit := do
     (decide (linked paint [.word 0] 22 = some (.word 3) ∧ linked paint [.word 1] 22 = some (.word 2) ∧
       linked paint [.word 2] 17 = some (.trap 3 (some 4))))
   let read ← faultBytes "views/read"
+  -- Change the array slot kind in cells and the parameter convention
+  -- and slot kind in read. Both indexed writes must survive frame decoding.
+  require "slice rebinding, borrowed writes and open inout sequences"
+    (slotWrites && openStore (cells.set 305 5) ⟨0,1,7⟩ &&
+      openStore (writeView ((read.set 181 1).set 193 5)) ⟨0,0,2⟩)
   let words := [Datum.slice 32 [2,3,4]]
   require "immutable read: discarded load, maximum before bounds and immutable store"
     (decide (linked read [] 6 = none ∧ linked read [.slice 32 []] 2 = some (.trap 3 (some 1)) ∧

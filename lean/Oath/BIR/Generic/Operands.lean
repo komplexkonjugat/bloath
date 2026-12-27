@@ -159,23 +159,25 @@ structure Layout where
   drops : List Nat := []
   enums : EnumLayouts := []
   records : RecordLayouts := []
-  borrowed : List Nat := []
+  slotKinds : List Nat := []
 
 def Layout.reg (l : Layout) (d : Nat) := (nth l.regs d).bind (nth l.types)
 
 def Layout.slot (l : Layout) (s : Nat) := (nth l.slots s).bind (nth l.types)
 
--- ParamBorrow (4) includes fixed array parameters. The array type
--- alone says how many elements there are, not who may update them.
+-- ParamInout (5) may alias caller storage. Even a whole-slot transfer
+-- needs the caller's loan semantics, so keep these accesses open.
+def Layout.inoutSequence (l : Layout) (slot : Nat) : Bool :=
+  decide (nth l.slotKinds slot = some 5) && (l.slot slot matches some (.array ..) | some (.slice _))
+
+-- ParamBorrow (4) includes fixed arrays with a read-only extent.
 def Layout.sequence (l : Layout) (slot : Nat) : Option (Nat × Storage) :=
+  if l.inoutSequence slot then none else
   match l.slot slot with
   | some (.array t n) =>
-    some (t,if l.borrowed.contains slot then .slice (some n) else .owned n)
+    some (t,if nth l.slotKinds slot = some 4 then .slice (some n) else .owned n)
   | some (.slice t) => some (t,.slice none)
   | _ => none
-
-def Layout.immutable (l : Layout) (slot : Nat) : Bool :=
-  l.sequence slot matches some (_,.slice _)
 
 def Layout.elementWidth (l : Layout) (elem : Nat) (floats := false) : Option Nat :=
   match nth l.types elem with
@@ -230,6 +232,12 @@ def projectionAt (ids : Locals) (stop : Nat) (role : Role) : Read Projection := 
 structure Place where
   slot : Nat
   path : List Projection
+
+-- A slice binding can be initialized or rebound without changing its
+-- elements. A borrowed parameter also protects the binding itself.
+def Layout.immutableWrite (l : Layout) (p : Place) : Bool :=
+  (l.sequence p.slot matches some (_,.slice _)) &&
+    (decide (nth l.slotKinds p.slot = some 4) || !p.path.isEmpty)
 
 def Place.fields (p : Place) : Bool :=
   !p.path.isEmpty && p.path.all (fun q => q matches .field ..)
