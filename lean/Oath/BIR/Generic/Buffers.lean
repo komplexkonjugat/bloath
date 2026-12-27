@@ -1,0 +1,317 @@
+import Oath.BIR.Generic.Arrays
+
+/- A buffer is owned by a frame location or reached through an exclusive
+   ticket. Reads always use its live extent, including after a move, a
+   wrapper-field replacement, or a release. -/
+namespace Oath.BIR.Generic
+set_option backward.match.sparseCases false
+
+def localBuffer (s : State) (m : Memory) (slot : Nat) (ty : BufferType) (n : Nat)
+    (a : Nat → Datum) : BufferView :=
+  ⟨n,a,fun i v => (s.write (.slot slot) (.buffer ty n (putWord a i v)),m)⟩
+
+theorem bufNew_frame (p : Code) (mode : Mode) (s : State) (m : Memory) (d : Nat) (ty : BufferType) :
+    let b := Datum.buffer ty 0 (fun _ => .other [])
+    let t := s.write (.reg d) b
+    execute p mode s m {action := .empty d ty} = .tick (.run t) m ∧
+      t.frame.get (.reg d) = some b ∧ t.saved = s.saved ∧
+      ∀ x, x ≠ .reg d → t.frame.get x = s.frame.get x := by
+  intro b t
+  exact ⟨rfl,by simp [t,Stack.write,Frame.write],rfl,fun x ne => (assign_frame s _ x b ne).1⟩
+
+theorem buffer_live {s : State} (live : s.frame.get (.slot slot) = some (.buffer ty n a))
+    (size : n < 2^64) (m : Memory) :
+    bufferView s m slot ty false = some (localBuffer s m slot ty n a) := by
+  simp [bufferView,live,guard,size,localBuffer]
+
+theorem buffer_mismatch {s : State} (live : s.frame.get (.slot slot) = some (.buffer ty n a))
+    (bad : wanted ≠ ty ∨ 2^64 ≤ n ∨ shared = true) (m : Memory) :
+    bufferView s m slot wanted shared = none := by
+  rcases bad with bad | bad | rfl
+  · simp [bufferView,live,guard,bad]
+  · simp [bufferView,live,guard,Nat.not_lt.mpr bad]
+  · simp [bufferView,live,guard]
+
+theorem bufLen_step (live : bufferView s m slot ty shared = some a)
+    (p : Code) (mode : Mode) (d : Nat) :
+    execute p mode s m {action := .bufLen d slot ty shared} = .tick (.run (write s d a.size)) m ∧
+      word (write s d a.size) d = some a.size ∧
+      (write s d a.size).frame.get (.slot slot) = s.frame.get (.slot slot) :=
+  ⟨by simp only [execute,live],(write_frame ..).1,(assign_frame s (.reg d) (.slot slot) _ (by nofun)).1⟩
+
+theorem bufField_frame (live : bufferView s m slot ty shared = some a)
+    (p : Code) (mode : Mode) (d : Nat) :
+    let ref := Datum.bufferRef slot ty
+    let t := s.write (.reg d) ref
+    execute p mode s m {action := .bufField d slot ty shared} = .tick (.run t) m ∧
+      t.frame.get (.reg d) = some ref ∧ t.saved = s.saved ∧
+      (∀ x, x ≠ .reg d → t.frame.get x = s.frame.get x) ∧
+      ∀ (u : State) q, u.frame.get (.slot q) = some ref → ∀ memory,
+        (∀ kind loan, bufferView u memory q kind loan = none) ∧
+        (∀ shape, view u memory q shape = none) := by
+  intro ref t
+  refine ⟨by simp only [execute,live]; rfl,by simp [t,Stack.write,Frame.write],rfl,
+    fun x ne => (assign_frame s _ x _ ne).1,?_⟩
+  intro u q stored memory
+  simp [bufferView,view,stored,ref]
+  rfl
+
+theorem bufGet_iff (live : bufferView s m slot (.word w) shared = some a)
+    (index : operand s 64 ix = some i) :
+    Precondition (.bufGet d slot ix w shared) s m ↔
+      i < a.size ∧ ∃ x, a.read i = .word x ∧ x < 2^w := by
+  by_cases h : i < a.size
+  · cases e : a.read i <;> simp [Precondition,Check.eval,live,index,h,e,guard,Option.bind_eq_some_iff]
+  · simp [Precondition,Check.eval,live,index,h]
+
+theorem bufSet_iff (live : bufferView s m slot (.word w) shared = some a)
+    (index : operand s 64 ix = some i) (value : operand s w src = some v) :
+    Precondition (.bufSet slot ix src w shared) s m ↔ i < a.size := by
+  by_cases h : i < a.size <;> simp [Precondition,Check.eval,live,index,value,h]
+
+theorem bufGet_step (live : bufferView s m slot (.word w) shared = some a)
+    (index : operand s 64 ix = some i) (hit : i < a.size)
+    (cell : a.read i = .word v) (fits : v < 2^w) (d : Nat) (o : Origin) :
+    checked s m o (.bufGet d slot ix w shared) .checked = .tick (.run (write s d v)) m := by
+  simp [checked,checked.resolve,Check.eval,live,index,hit,cell,guard,fits]
+
+theorem bufSet_frame {s : State} (live : s.frame.get (.slot slot) = some (.buffer (.word w) n a))
+    (size : n < 2^64) (index : operand s 64 ix = some i) (value : operand s w src = some v)
+    (hit : i < n) (m : Memory) (o : Origin) :
+    let next := putWord a i v
+    let t := s.write (.slot slot) (.buffer (.word w) n next)
+    checked s m o (.bufSet slot ix src w) .checked = .tick (.run t) m ∧
+      bufferView t m slot (.word w) false = some (localBuffer t m slot (.word w) n next) ∧
+      t.id = s.id ∧ t.saved = s.saved ∧ t.frame.pc = s.frame.pc+1 ∧
+      (∀ x, x ≠ .slot slot → t.frame.get x = s.frame.get x) ∧
+      (∀ other ty len b, other ≠ slot → s.frame.get (.slot other) = some (.buffer ty len b) →
+        t.frame.get (.slot other) = some (.buffer ty len b)) := by
+  intro next t
+  have frame : ∀ x, x ≠ .slot slot → t.frame.get x = s.frame.get x :=
+    fun x ne => (assign_frame s _ x _ ne).1
+  refine ⟨?_,buffer_live (by simp [t,Stack.write,Frame.write]) size m,rfl,rfl,rfl,frame,?_⟩
+  · simp [checked,checked.resolve,Check.eval,buffer_live live size m,localBuffer,index,value,hit,t,next]
+  · intro other ty len b ne read
+    exact (frame _ (fun h => ne (Loc.slot.inj h))).trans read
+
+theorem bufRead_after_write {s : State}
+    (live : s.frame.get (.slot slot) = some (.buffer (.word w) n a))
+    (size : n < 2^64) (index : operand s 64 ix = some i) (value : operand s w src = some v)
+    (hit : i < n) (read : operand s 64 r = some j) (inside : j < n)
+    (m : Memory) (o : Origin) (d : Nat) :
+    let t := s.write (.slot slot) (.buffer (.word w) n (putWord a i v))
+    let get := checked t m o (.bufGet d slot r w) .checked
+    checked s m o (.bufSet slot ix src w) .checked = .tick (.run t) m ∧
+      (j = i → get = .tick (.run (write t d v)) m) ∧
+      (j ≠ i → ∀ u, a j = .word u → u < 2^w → get = .tick (.run (write t d u)) m) := by
+  intro t get
+  obtain ⟨step,now,_,_,_,frame,_⟩ := bufSet_frame live size index value hit m o
+  have idx : operand t 64 r = some j := by
+    have same : t.frame.get (.reg r) = s.frame.get (.reg r) := frame _ (by nofun)
+    simp only [operand,word,same] at read ⊢
+    exact read
+  refine ⟨step,fun same => bufGet_step now idx inside ?_ (operand_iff.mp value).2 d o,
+    fun ne u old fits => bufGet_step now idx inside ?_ fits d o⟩
+  · exact ite_eq_left same
+  · exact (ite_eq_right ne).trans old
+
+theorem buffer_bounds (live : bufferView s m slot (.word w) shared = some a)
+    (index : operand s 64 ix = some i) (bad : a.size ≤ i) (value : operand s w src = some v)
+    (d : Nat) (o : Origin) :
+    let get := Check.bufGet d slot ix w shared
+    let set := Check.bufSet slot ix src w shared
+    checked s m o get .checked = finish s m (.trap 3 o) ∧
+      checked s m o set .checked = finish s m (.trap 3 o) ∧
+      checked s m o get .proved = finish s m (.proofGap o) ∧
+      checked s m o set .proved = finish s m (.proofGap o) := by
+  simp [checked,checked.resolve,Check.eval,live,index,value,Nat.not_lt.mpr bad]
+
+theorem buffer_max (s : State) (m : Memory) (o : Origin) (n : Nat) (h : c.bufferOp = true) :
+    checked s m o c (.indexMax n) = finish s m .unsupported := by
+  simp only [checked,h,ite_true]
+
+theorem buffer_invalid (kind : c.bufferOp = true) (bad : c.eval s m = none) :
+    ¬Precondition c s m ∧ ∀ o b, checked s m o c b = finish s m .unsupported := by
+  refine ⟨by simp [Precondition,bad],?_⟩
+  intro o b
+  cases b with
+  | indexMax n => exact buffer_max s m o n kind
+  | checked | proved => cases c <;> first | contradiction | simp only [checked,checked.resolve,bad]
+
+theorem buffer_index_invalid (read : word s r = some i) (bad : 2^64 ≤ i) (m : Memory)
+    (width slot d src : Nat) (shared : Bool) :
+    (Check.bufGet d slot r width shared).eval s m = none ∧
+    (Check.bufSet slot r src width shared).eval s m = none := by
+  have ix : operand s 64 r = none := by simp [operand,read,guard]; exact bad
+  simp [Check.eval,ix]
+
+theorem buffer_value_invalid (live : bufferView s m slot (.word w) shared = some a)
+    (index : operand s 64 ix = some i) (hit : i < a.size) (bad : 2^w ≤ v) (d src : Nat) :
+    (a.read i = .word v → (Check.bufGet d slot ix w shared).eval s m = none) ∧
+    (word s src = some v → (Check.bufSet slot ix src w shared).eval s m = none) := by
+  constructor
+  · intro cell
+    simp [Check.eval,live,index,hit,cell,guard,Nat.not_lt.mpr bad]
+  · intro source
+    have invalid : operand s w src = none := by simp [operand,source,guard]; exact bad
+    simp [Check.eval,live,index,invalid]
+
+theorem take_frame (hit : fetch p (point s) = some i)
+    (op : i.action = .copy (.reg d) (.slot slot) true)
+    (live : s.frame.get (.slot slot) = some v) (w : World) :
+    let t := s.write (.reg d) v (some (.slot slot))
+    (∀ j, Step (dispatch p) (.run s,w) j ↔ j = (.run t,w)) ∧
+      t.frame.get (.reg d) = some v ∧ t.frame.get (.slot slot) = none ∧
+      t.saved = s.saved ∧ t.frame.pc = s.frame.pc+1 ∧
+      ∀ x, x ≠ .reg d → x ≠ .slot slot → t.frame.get x = s.frame.get x := by
+  intro t
+  refine ⟨fun _ => tick_iff hit w ?_,?_,?_,rfl,rfl,?_⟩
+  · simp only [execute,op,live]; rfl
+  · simp [t,Stack.write,Frame.write]
+  · simp [t,Stack.write,Frame.write]
+  · intro x nd ns
+    simp [t,Stack.write,Frame.write,nd,ns]
+
+theorem vacant_slot {s : State} (gone : s.frame.get (.slot slot) = none)
+    (p : Code) (mode : Mode) (m : Memory) (d : Nat) :
+    (∀ shape, view s m slot shape = none) ∧
+    (∀ ty shared, bufferView s m slot ty shared = none) ∧
+    (∀ take, execute p mode s m {action := .copy (.reg d) (.slot slot) take} =
+      finish s m .unsupported) := by
+  simp [view,bufferView,execute,gone]
+
+-- A field write is an assignment to exactly one wrapper. No reply can
+-- change a sibling, and the reply may give this buffer any new extent.
+theorem pureStore_frame (hit : fetch p (point s) = some i) (op : i.action = .pureStore slot)
+    (w : World) (j : Config) :
+    (Step (dispatch p) (.run s,w) j ↔ ∃ v, (.run (s.write (.slot slot) v),w) = j) ∧
+      ∀ v, (s.write (.slot slot) v).saved = s.saved ∧
+        ∀ x, x ≠ .slot slot → (s.write (.slot slot) v).frame.get x = s.frame.get x := by
+  have h : dispatch p (.run s,w) = Packets.Op.assign (.slot slot) 0 := by
+    simp only [dispatch,hit,execute,op]; rfl
+  exact ⟨assign_iff h,fun v => ⟨rfl,fun x ne => (assign_frame s _ x v ne).1⟩⟩
+
+theorem replace_length (hit : fetch p (point s) = some inst) (op : inst.action = .pureStore slot)
+    (cached : word s len = some old) (index : operand s 64 r = some i)
+    (before : i < old) (after : n ≤ i) (w : World) (width d : Nat) (a : Nat → Datum) :
+    let t := s.write (.slot slot) (.buffer (.word width) n a)
+    Step (dispatch p) (.run s,w) (.run t,w) ∧ word t len = some old ∧ n < old ∧
+      execute p w.mode t w.memory {action := .bufLen d slot (.word width)} =
+        .tick (.run (write t d n)) w.memory ∧
+      ¬Precondition (.bufGet d slot r width) t w.memory := by
+  intro t
+  have size := Nat.lt_of_le_of_lt after (operand_iff.mp index).2
+  have live : t.frame.get (.slot slot) = some (.buffer (.word width) n a) := by
+    simp [t,Stack.write,Frame.write]
+  have now := buffer_live live size w.memory
+  have idx : operand t 64 r = some i := by
+    simpa [t,operand,word,Stack.write,Frame.write] using index
+  refine ⟨pure_slot hit op w _,?_,Nat.lt_of_le_of_lt after before,(bufLen_step now p w.mode d).1,?_⟩
+  · simpa [t,word,Stack.write,Frame.write] using cached
+  · intro ok
+    exact Nat.not_lt_of_ge after ((bufGet_iff now idx).mp ok).1
+
+namespace V31
+variable {l : Layout} {p : Place}
+
+-- A first field is a root buffer only for a declared, single-field
+-- wrapper. In particular two sibling projections cannot share a root.
+theorem Layout.bufferElem_exact (ok : l.bufferElem p = some elem) :
+    (p.path = [] ∧ l.slot p.slot = some (.buffer elem)) ∨
+      ∃ id ty, p.path = [.field 0 ty] ∧ l.slot p.slot = some (.record id) ∧
+        l.records.lookup id = some [ty] ∧ nth l.types ty = some (.buffer elem) := by
+  obtain ⟨slot,path⟩ := p
+  delta bufferElem at ok
+  obtain ⟨root,live,found⟩ := Option.bind_eq_some_iff.mp ok
+  clear ok
+  cases path with
+  | nil =>
+    cases root <;> cases found
+    exact .inl ⟨rfl,live⟩
+  | cons q rest =>
+    cases q <;> try contradiction
+    case field i ty =>
+      cases i <;> try contradiction
+      cases rest <;> try contradiction
+      cases root <;> try contradiction
+      case record id =>
+        change (do
+          guard (l.records.lookup id = some [ty])
+          let some (.buffer e) := nth l.types ty | none
+          pure e) = some elem at found
+        obtain ⟨_,test,result⟩ := Option.bind_eq_some_iff.mp found
+        have decl : l.records.lookup id = some [ty] := by
+          unfold guard at test
+          split at test <;> first | assumption | contradiction
+        cases kind : nth l.types ty with
+        | none => rw [kind] at result; contradiction
+        | some k =>
+          rw [kind] at result
+          cases k <;> cases result
+          exact .inr ⟨id,ty,rfl,live,decl,kind⟩
+
+theorem bufNew_decode (dst : l.reg d = some (.buffer elem)) (ty : l.bufferType elem = some t) :
+    project l none (.BufNew d elem) = plainOp (.empty d t) := by
+  delta project
+  simp [dst,ty,guard]
+
+theorem bufLen_decode (root : l.bufferElem p = some elem) (ty : l.bufferType elem = some t)
+    (dst : l.reg d = some (.number ⟨64,false⟩)) :
+    project l none (.BufLen d (.place p)) = plainOp (.bufLen d p.slot t (l.inoutBuffer p.slot)) := by
+  delta project
+  simp [root,ty,dst,guard]
+
+theorem buffer_decode (root : l.bufferElem p = some elem) (width : l.elementWidth elem = some w)
+    (reg : nth l.regs v = some elem) (idx : l.reg ix = some (.number ⟨64,false⟩))
+    (mode : b = Bounds.checked ∨ b = .proved) (span : Wire.Span) :
+    project l none (.BufGet v (.place p) ix (b,span) false) =
+      some (.guard (.bufGet v p.slot ix w (l.inoutBuffer p.slot)) b,[span]) ∧
+    (nth l.slotKinds p.slot ≠ some 4 → project l none (.BufSet p ix v (b,span) false) =
+      some (.guard (.bufSet p.slot ix v w (l.inoutBuffer p.slot)) b,[span])) := by
+  constructor
+  · change bufferAccess l p ix v true false b span = _
+    delta bufferAccess
+    rcases mode with rfl | rfl <;> simp [root,width,reg,idx]
+  · intro mutable
+    change bufferAccess l p ix v false false b span = _
+    delta bufferAccess
+    rcases mode with rfl | rfl <;> simp [root,width,reg,idx,mutable]
+
+theorem buffer_max_refused (l : Layout) (p : Place) (v ix n : Nat) (span : Wire.Span) (take : Bool) :
+    project l none (.BufGet v (.place p) ix (.indexMax n,span) take) = none ∧
+    project l none (.BufSet p ix v (.indexMax n,span) take) = none := by
+  change bufferAccess l p ix v true take (.indexMax n) span = none ∧
+    bufferAccess l p ix v false take (.indexMax n) span = none
+  delta bufferAccess
+  cases h : l.bufferElem p <;> simp
+
+theorem wrapper_store {id : Nat} (root : l.slot slot = some (.record id)) (decl : l.records.lookup id = some [ty])
+    (field : nth l.types ty = some (.buffer elem)) (reg : nth l.regs v = some ty)
+    (regular : l.compactStore ⟨slot,[.field 0 ty]⟩ = false) (rw : nth l.slotKinds slot ≠ some 4)
+    (owned : nth l.slotKinds slot ≠ some 5) :
+    project l none (.StorePlace ⟨slot,[.field 0 ty]⟩ v) = plainOp (.pureStore slot) := by
+  have permitted : l.immutableWrite ⟨slot,[.field 0 ty]⟩ = false := by
+    delta Layout.immutableWrite Layout.sequence
+    dsimp only
+    rw [root]; rfl
+  have wrapper : l.bufferRoot slot = true := by
+    delta Layout.bufferRoot
+    simp only [root,decl,field]
+  have valid : l.bufferElem ⟨slot,[.field 0 ty]⟩ = some elem := by
+    delta Layout.bufferElem
+    rw [show l.slot (Place.mk slot [.field 0 ty]).slot = some (.record id) from root]
+    change (do
+      guard (l.records.lookup id = some [ty])
+      let some (.buffer e) := nth l.types ty | none
+      pure e) = some elem
+    rw [field,guard,ite_eq_left decl]
+    rfl
+  change storeOp l none ⟨slot,[.field 0 ty]⟩ v = _
+  delta storeOp
+  rw [permitted]
+  change fieldOp l ⟨slot,[.field 0 ty]⟩ v false = _
+  delta fieldOp
+  simp [show Place.fields ⟨slot,[.field 0 ty]⟩ = true from rfl,root,wrapper,reg,valid,regular,rw,owned,guard]
+
+end V31
+end Oath.BIR.Generic

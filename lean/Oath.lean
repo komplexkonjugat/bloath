@@ -12,6 +12,7 @@ import Oath.BIR.ViewTotal
 import Oath.BIR.Generic.Enum
 import Oath.BIR.Generic.Legacy
 import Oath.BIR.Generic.LegacyMemory
+import Oath.BIR.Generic.Loans
 
 namespace Oath
 
