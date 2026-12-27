@@ -12,6 +12,7 @@ import Checks.DifferenceTests
 import Checks.Optimization
 import Checks.Multisite
 import Checks.Scalars
+import Checks.Arrays
 import Checks.Envelopes
 import Checks.Direct
 import Oath.Examples
@@ -229,7 +230,9 @@ def main (args : List String) : IO Unit := IO.FS.withTempDir fun dir => do
   Envelopes.tests
   Multisite.tests
   Scalars.tests
+  Arrays.tests
   if let some path := args.head? then
+    Arrays.distribution path
     corpus r path
     graphCorpus r path
     scalarTests r path

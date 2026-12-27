@@ -3,6 +3,7 @@ import Oath.Examples
 import Checks.PrimeSpec
 import Checks.Multisite
 import Checks.Scalars
+import Checks.Arrays
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
 
@@ -511,6 +512,11 @@ import Lean.Util.CollectAxioms
 #print axioms Checks.Scalars.invalid
 #print axioms Checks.Scalars.caller
 #print axioms Checks.Scalars.wrong_blame
+#print axioms Checks.Arrays.drive_reached
+#print axioms Checks.Arrays.linked_reached
+#print axioms Checks.Arrays.rows
+#print axioms Checks.Arrays.malformed
+#print axioms Checks.Arrays.refusals
 #print axioms Checks.Primes.pairs_iff
 #print axioms Checks.Primes.recurrence
 #print axioms Checks.Primes.count_denotes
@@ -565,7 +571,7 @@ run_cmd
     let some idx := env.getModuleIdxFor? name | continue
     let origin := env.header.moduleNames[idx.toNat]!
     let constructive := origin == `Oath.BIR.Wire || (`Oath.BIR.Generic).isPrefixOf origin ||
-      ((origin == `Checks.Multisite || origin == `Checks.Scalars) && decl.isTheorem)
+      ([`Checks.Multisite,`Checks.Scalars,`Checks.Arrays].contains origin && decl.isTheorem)
     unless (`Oath).isPrefixOf origin || origin == `Checks.PrimeSpec || constructive do continue
     for ax in ← collectAxioms name do
       if constructive && ax == ``Classical.choice then
@@ -574,7 +580,7 @@ run_cmd
         throwError "{name} depends on forbidden axiom {ax}"
     count := count + 1
   if count == 0 then throwError "expected imported Oath declarations"
-  logInfo m!"Audited {count} declarations in Oath, Checks.PrimeSpec and the multisite and scalar proofs"
+  logInfo m!"Audited {count} declarations in Oath, Checks.PrimeSpec and the multisite, scalar and array proofs"
 
 /- Charge the literal fuel of every closed checker equation in the
    kernel smoke module, including negative cases. A new success or refusal

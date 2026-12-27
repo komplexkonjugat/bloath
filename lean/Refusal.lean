@@ -4,6 +4,7 @@ import Checks.Views
 import Checks.WordCases
 import Checks.Multisite
 import Checks.Scalars
+import Checks.Arrays
 import Oath.BIR.Release
 import Oath.BIR.Reference
 import Oath.BIR.ViewTotal
@@ -55,6 +56,34 @@ theorem generic_words :
   exact ⟨Scalars.linked_reached (n := 12) (by decide +kernel),
     Scalars.linked_reached (n := 7) (by decide +kernel),
     Scalars.linked_reached (n := 4) (by decide +kernel)⟩
+
+theorem generic_arrays :
+    Arrays.Executes cellsBIR [.word 1] (.word 0) ∧
+    Arrays.Executes cellsBIR [.word 3] (.word 1) ∧
+    Arrays.Executes nestBIR [.word 3] (.trap 3 (some 20)) ∧
+    Arrays.Executes (nestBIR.set 883 1) [.word 3] (.gap (some 20)) := by
+  exact ⟨Arrays.linked_reached (n := 21) (by decide +kernel),
+    Arrays.linked_reached (n := 21) (by decide +kernel),
+    Arrays.linked_reached (n := 55) (by decide +kernel),
+    Arrays.linked_reached (n := 55) (by decide +kernel)⟩
+
+theorem generic_views :
+    Arrays.Executes readBIR [.slice 32 []] (.trap 3 (some 1)) ∧
+    Arrays.Executes (Arrays.bounded readBIR 2) [.slice 32 [2,3,4]] (.word 1) ∧
+    Arrays.Executes callBIR [.slice 32 []] (.word 1) ∧
+    Arrays.Executes callBIR [.slice 32 [2,3,4]] (.word 0) := by
+  exact ⟨Arrays.linked_reached (n := 2) (by decide +kernel),
+    Arrays.linked_reached (n := 6) (by decide +kernel),
+    Arrays.linked_reached (n := 9) (by decide +kernel),
+    Arrays.linked_reached (n := 31) (by decide +kernel)⟩
+
+theorem generic_view_refusal :
+    Arrays.Executes (Arrays.bounded readBIR 1) [.slice 32 [2,3,4]] (.gap (some 1)) ∧
+    Arrays.Executes (Arrays.proved readBIR) [.slice 32 [2,3]] (.gap (some 1)) ∧
+    (Generic.V31.decode (Arrays.writeView readBIR)).isNone = true ∧
+    Arrays.unsupported readBIR [.slice 8 [2]] = true := by
+  exact ⟨Arrays.linked_reached (n := 2) (by decide +kernel),
+    Arrays.linked_reached (n := 2) (by decide +kernel),by decide +kernel,by decide +kernel⟩
 
 -- The overflowing sum lies outside the consumer domain. Its observed
 -- trap alone cannot refute that claim. Instead, show that the missing
@@ -529,6 +558,9 @@ end Refusal
 #print axioms Refusal.batch_spans
 #print axioms Refusal.generic_midpoint
 #print axioms Refusal.generic_words
+#print axioms Refusal.generic_arrays
+#print axioms Refusal.generic_views
+#print axioms Refusal.generic_view_refusal
 #print axioms Refusal.cell_gap
 #print axioms Refusal.visits_run
 #print axioms Refusal.late_run
@@ -556,7 +588,8 @@ end Refusal
 open Lean in
 run_cmd
   for thm in [``Refusal.batch_envelopes, ``Refusal.batch_valid, ``Refusal.batch_hidden, ``Refusal.batch_wrong_site,
-              ``Refusal.batch_spans, ``Refusal.generic_midpoint, ``Refusal.generic_words] do
+              ``Refusal.batch_spans, ``Refusal.generic_midpoint, ``Refusal.generic_words,
+              ``Refusal.generic_arrays, ``Refusal.generic_views, ``Refusal.generic_view_refusal] do
     for ax in ← collectAxioms thm do
       unless [``propext, ``Quot.sound].contains ax do
         throwError "{thm} depends on forbidden axiom {ax}"
