@@ -23,6 +23,16 @@ struct SafetyData {
     compact: Vec<u32> = []
     drops: Vec<u32> = []
     calls: Vec<u32> = []
+    records: Map<u32,Vec<u32>> = Map.new()
+}
+
+priv fn needs_record_layouts(f: compiler.BirFunction) -> bool {
+    f.blocks.any(|b| b.insts.any(|i| match i.op {
+        .BufLen { source: .Place { place }, .. } => place.projections.len() > 1
+        .LoadPlace { place, .. } => i.ownership is .Some(.Read) && place.projections.len() == 2 &&
+            place.projections[1] is .Index { bounds: .Proved, .. }
+        _ => false
+    }))
 }
 
 // A 32-bit C record can narrow a transparent handle or an array of
@@ -37,7 +47,12 @@ fn safety_data(m: compiler.BirModule, f: compiler.BirFunction, calls: Vec<u32> =
                local_drop_type(m,abi,s.ty) { data.drops.push(s.id) }
         }
     }
+    let nested = needs_record_layouts(f)
     for s in m.structs {
+        if nested && s.repr is .Default && !s.linear && !s.interior_mut &&
+           !compiler.is_std_box_struct(s.fields,s.field_ranges,m.types) {
+            data.records.insert(s.def,[field.ty for field in s.fields])
+        }
         if s.repr is .Union || s.repr is .C && s.fields.any(|field|
             m.types.get_cloned(field.ty.to_u64()) is .Some(.Struct | .Array)) {
             data.compact.push(s.def)
@@ -149,7 +164,12 @@ priv fn access_action(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>,
     if element != elem_ty || f.reg_types.get_cloned(v.to_u64()) != .Some(element) { return opaque }
     let it = f.reg_types.get_cloned(index.to_u64()) ?? return opaque
     if int_type(types,it) != .Some(compiler.BirScalar.U64) { return opaque }
-    let width = cell_width(types,element) ?? return opaque
+    // A copy from a floating-point slice transports the element's bits.
+    // Only the index is ordered. Do not admit float stores or IndexMax.
+    let width = if load && !(bounds is .IndexMax) && types[t.ty.to_u64()] is .Slice &&
+        types.get_cloned(element.to_u64()) is .Some(.Scalar { scalar }) && scalar is .F32 | .F64 {
+        compiler.bit_width(scalar)
+    } else { cell_width(types,element) ?? return opaque }
     oath.prover.Action { rule: if load { .Load } else { .Store }, dst: if load { r } else { s },
         x: s, y: f.slots.len()+index.to_u64(), value: r, width, checked: bounds is .Checked }
 }
@@ -167,6 +187,22 @@ priv fn buffer_element(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>
     }
     let .Some(.Buf { elem }) = types.get_cloned(ty.to_u64()) else { return .None }
     .Some(elem)
+}
+
+// A record may hold several vectors. Check each declared field type, but
+// never give the root slot a length that belongs to one of its fields.
+priv fn nested_buffer(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, place: compiler.BirPlace,
+                      data: SafetyData) -> bool {
+    if place.projections.len() < 2 { return false }
+    let ty = (f.slots.get_cloned(place.root.to_u64()) ?? return false).ty
+    for q in place.projections {
+        let .Field { field_idx, field_ty } = q else { return false }
+        let .Some(.Struct { def }) = types.get_cloned(ty.to_u64()) else { return false }
+        let fields = data.records.get_view(def) ?? return false
+        if fields.get_cloned(field_idx) != .Some(field_ty) { return false }
+        ty = field_ty
+    }
+    types.get_cloned(ty.to_u64()) is .Some(.Buf { elem }) && elem.to_u64() < types.len()
 }
 
 priv fn buffer_access(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, place: compiler.BirPlace,
@@ -198,6 +234,52 @@ priv fn binary_action(op: compiler.BirBinOp) -> (oath.prover.Rule,bool) {
         .BitOr | .BitXor | .ShlWrap | .ShrWrap => (.Bits,false)
         _ => (.Opaque,false)
     }
+}
+
+priv fn reg_type(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, r: u32) -> Option<compiler.BirTypeNode> {
+    let t = f.reg_types.get_cloned(r.to_u64()) ?? return .None
+    types.get_cloned(t.to_u64())
+}
+
+priv fn float_lanes(types: Vec<compiler.BirTypeNode>, ty: u32) -> Option<(compiler.BirScalar,u32)> {
+    let .Some(.Simd { lane, width }) = types.get_cloned(ty.to_u64()) else { return .None }
+    if !(lane is .F32 | .F64) || width == 0 || width > 64 { return .None }
+    .Some((lane,width))
+}
+
+priv fn lane_mask(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, r: u32, width: u32) -> bool {
+    let .Some(.Array { elem, len }) = reg_type(f,types,r) else { return false }
+    len == width && types.get_cloned(elem.to_u64()) is .Some(.Bool)
+}
+
+// Only register operations on floating lanes. Comparisons produce a
+// boolean array of exactly the same length. No lane or mask facts escape.
+priv fn lane_result(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst: compiler.BirInst,
+                    ty: u32, dst: u32) -> oath.prover.Action {
+    let opaque = oath.prover.Action {}
+    let (lane,width) = float_lanes(types,ty) ?? return opaque
+    let same = f.reg_types.get_cloned(dst.to_u64()) == .Some(ty)
+    let valid = match inst.op {
+        .LaneSplat { src, .. } => same && reg_type(f,types,src) == .Some(.Scalar { scalar: lane })
+        .LaneBinary { op, lhs, rhs, .. } => {
+            if f.reg_types.get_cloned(lhs.to_u64()) != .Some(ty) ||
+               f.reg_types.get_cloned(rhs.to_u64()) != .Some(ty) { return opaque }
+            match op {
+                .FloatAdd | .FloatSub | .FloatMul | .FloatDiv => same
+                .Eq | .Ne | .Lt | .Le | .Gt | .Ge => lane_mask(f,types,dst,width)
+                _ => false
+            }
+        }
+        .LaneOp { kind: .Select, args, place: .None, bounds: .Proved, .. } =>
+            same && args.len() == 3 && lane_mask(f,types,args[0],width) &&
+            f.reg_types.get_cloned(args[1].to_u64()) == .Some(ty) &&
+            f.reg_types.get_cloned(args[2].to_u64()) == .Some(ty)
+        .LaneOp { kind: .ReduceAdd, args, place: .None, bounds: .Proved, .. } =>
+            args.len() == 1 && f.reg_types.get_cloned(args[0].to_u64()) == .Some(ty) &&
+            reg_type(f,types,dst) == .Some(.Scalar { scalar: lane })
+        _ => false
+    }
+    if valid { pure_result(f,types,dst) } else { opaque }
 }
 
 fn safety_action(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst: compiler.BirInst,
@@ -308,28 +390,51 @@ fn safety_action(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst
         }
         .BufLen { dst, source: .Place { place } } => {
             let result = f.reg_types.get_cloned(dst.to_u64()) ?? return opaque
-            if buffer_element(f,types,place) is .None ||
-               int_type(types,result) != .Some(compiler.BirScalar.U64) { return opaque }
+            if int_type(types,result) != .Some(compiler.BirScalar.U64) { return opaque }
+            if nested_buffer(f,types,place,data) { return pure_result(f,types,dst) }
+            if buffer_element(f,types,place) is .None { return opaque }
             oath.prover.Action { rule: .Length, dst: n+dst.to_u64(), x: place.root.to_u64() }
         }
         .BufGet { dst, source: .Place { place }, index, bounds, take: false } =>
             buffer_access(f,types,place,index,dst,bounds,true)
         .BufSet { place, index, elem, bounds, taken: false } =>
             buffer_access(f,types,place,index,elem,bounds,false)
+        .LaneSplat { dst, ty, .. } | .LaneBinary { dst, ty, .. } | .LaneOp { dst: .Some(dst), ty, .. } =>
+            lane_result(f,types,inst,ty,dst)
+        .MathUnary { dst, scalar, src, op: .Sqrt | .Abs | .Floor | .Ceil | .Trunc } => {
+            if !(scalar is .F32 | .F64) || reg_type(f,types,src) != .Some(.Scalar { scalar }) ||
+               reg_type(f,types,dst) != .Some(.Scalar { scalar }) { return opaque }
+            pure_result(f,types,dst)
+        }
         .Cast { dst, src, src_ty, dst_ty, kind } => {
+            if f.reg_types.get_cloned(src.to_u64()) != .Some(src_ty) ||
+               f.reg_types.get_cloned(dst.to_u64()) != .Some(dst_ty) { return opaque }
+            // to_bits and from_bits transport every encoding, including
+            // signed zero and NaNs. Never carry an interval across them.
+            if kind is .Bitcast {
+                let .Some(.Scalar { scalar: a }) = types.get_cloned(src_ty.to_u64()) else { return opaque }
+                let .Some(.Scalar { scalar: b }) = types.get_cloned(dst_ty.to_u64()) else { return opaque }
+                match (a,b) {
+                    (.F32,.U32) | (.U32,.F32) | (.F64,.U64) | (.U64,.F64) => return pure_result(f,types,dst)
+                    _ => {}
+                }
+            }
+            if kind is .FloatExtend && types.get_cloned(src_ty.to_u64()) is .Some(.Scalar { scalar: .F32 }) &&
+               types.get_cloned(dst_ty.to_u64()) is .Some(.Scalar { scalar: .F64 }) {
+                return pure_result(f,types,dst)
+            }
             let a = int_type(types,src_ty) ?? return opaque
+            if kind is .IntToFloatSigned | .IntToFloatUnsigned {
+                // Every v31 integer fits in the finite range of both formats.
+                // Rounding is unconstrained, so retain no fact about the result.
+                let .Some(.Scalar { scalar }) = types.get_cloned(dst_ty.to_u64()) else { return opaque }
+                if !(scalar is .F32 | .F64) || !compiler.bir_cast_ok(kind,a,scalar) { return opaque }
+                return pure_result(f,types,dst)
+            }
             let b = int_type(types,dst_ty) ?? return opaque
             let u = compiler.bit_width(a)
             let v = compiler.bit_width(b)
-            if f.reg_types.get_cloned(src.to_u64()) != .Some(src_ty) ||
-               f.reg_types.get_cloned(dst.to_u64()) != .Some(dst_ty) ||
-               !match kind {
-                   .IntExtendSigned => u < v && compiler.is_signed_int(a)
-                   .IntExtendUnsigned => u < v && !compiler.is_signed_int(a)
-                   .IntTrunc => u > v
-                   .Bitcast => u == v
-                   _ => false
-               } { return opaque }
+            if !compiler.bir_cast_ok(kind,a,b) { return opaque }
             let keep = if kind is .IntExtendSigned { maximum(u-1) } else { maximum(u) }
             oath.prover.Action { rule: .Cast, dst: n+dst.to_u64(), x: n+src.to_u64(), width: v, source_max: keep }
         }
@@ -361,8 +466,10 @@ fn safety_action(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst
             if rule is .Compare {
                 if !(types.get_cloned(result.to_u64()) is .Some(.Bool)) { return opaque }
             } else if result != operand_ty { return opaque }
+            // IEEE division by zero can return infinity or NaN. No
+            // relation between the result and either operand is retained.
             if types.get_cloned(operand_ty.to_u64()) is .Some(.Scalar { scalar }) && compiler.is_float(scalar) &&
-               (rule is .Compare || op is .FloatAdd | .FloatSub | .FloatMul) {
+               (rule is .Compare || op is .FloatAdd | .FloatSub | .FloatMul || op is .FloatDiv && scalar is .F32 | .F64) {
                 return pure_result(f,types,dst)
             }
             let t = int_type(types,operand_ty) ?? return opaque
@@ -452,7 +559,7 @@ fn frame_flow(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, entry: 
             if p.slot.to_u64() >= f.slots.len() || p.ty.to_u64() >= types.len() ||
                 !seen.insert(p.slot) || f.slots[p.slot.to_u64()].ty != p.ty { fail bad }
             if cell_width(types,p.ty) is .Some(w) { values[p.slot.to_u64()] = oath.prover.word(0,maximum(w)) }
-            else if types[p.ty.to_u64()] is .Struct | .Tuple | .Enum | .Scalar {
+            else if types[p.ty.to_u64()] is .Struct | .Tuple | .Enum | .Scalar || float_lanes(types,p.ty) is .Some {
                 values[p.slot.to_u64()] = oath.prover.Bounds { shape: .Data }
             }
             if types[p.ty.to_u64()] is .Array { len, .. } {

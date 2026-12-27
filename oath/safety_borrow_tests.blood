@@ -1,0 +1,143 @@
+namespace oath
+
+test "a vector loop uses the live temporary and discards the borrowed payload" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let bytes = local_image("struct Row { name: str, n: u64 }
+    fn f(v: Vec<Row>) -> u64 {
+        for item in v { if item.name == \"first\" { return item.n } }
+        0
+    }")?
+    let src = bytes.view_of()
+    let image = safety_image(src)?
+    let m = image.wire.module
+    let f = m.functions[0].function
+    let data = safety_data(m,f)
+    let types = [m.types[i].clone() for i in 0..7]
+    let records = [s.clone() for s in m.structs if types.any(|t| t is .Struct { def } && def == s.def)]
+    let fragment = blood.codec.pack(types)
+    bind.Pack.pack(records,mut fragment.items)
+    bind.Pack.pack(image.frames[0],mut fragment.items)
+    assert std.sys.Fs.read_text("lean/Checks/borrow-bir.hex")? == "${std.enc.hex_str(fragment.view_of())}\n"
+    let .Some(v) = inferred_indices(src,image)? else { assert false; return }
+    let site = OptSite { definition: f.def, frame: 0, block: 2, instruction: 6 }
+    assert v.sites == [site] && v.usage.fuel > 0
+    assert propose_safety(src,image,0)? is .None && (try image.request(site)) is .Err
+    assert guard_free_flow(src,image,[])? is .Err
+    let (flow,positions) = inferred_flow(image)?
+    let .Some(plan) = propose_ranges(flow) else { assert false; return }
+    assert plan.sites == [(2u64,6u64)] && positions[2][6] == 6 && positions[2][7] == 6
+    assert plan.results[2][7].shape is .Data
+    let inst = f.blocks[2].insts[6]
+    let .Some(a) = borrowed_index(f,m.types,inst,data) else { assert false; return }
+    assert a.rule is .Load && a.checked && a.x == 1 && a.y == f.slots.len()+11 && a.dst == f.slots.len()+13
+    // Keep the genuine plan but substitute the saved length for the
+    // index. Even a fresh proof of the resulting statement must fail.
+    flow.blocks[2].ops[6].y = f.slots.len()+2
+    let wrong = safety_module(sha(src),conditions(flow,plan)?,v.sites)?
+    let cert = safety_certificate(wrong,1)?
+    let .Err(reason) = try check_safety_module(wrong,cert.view_of()) else { assert false; return }
+    assert reason.why.contains("core rejected safety declaration")
+
+    let .LoadPlace { dst, place } = inst.op else { assert false; return }
+    let .Some(.Read { loan, .. }) = inst.ownership else { assert false; return }
+    let bad = inst.clone()
+    bad.ownership = .Some(.Copy { dst, access: .Root { at: place.clone() } })
+    assert borrowed_index(f,m.types,bad,data) is .None
+    bad.ownership = .Some(.Read { dst, access: .Through { at: place.clone(), loan, path: [] }, loan })
+    assert borrowed_index(f,m.types,bad,data) is .None
+    let .Index { index, elem_ty, .. } = place.projections[1] else { assert false; return }
+    for q in [compiler.BirProj.Index { index, elem_ty, bounds: .Checked },
+              compiler.BirProj.Index { index, elem_ty, bounds: .IndexMax(1) },
+              compiler.BirProj.Index { index: dst, elem_ty, bounds: .Proved },
+              compiler.BirProj.Index { index, elem_ty: 0, bounds: .Proved }] {
+        let other = place.clone()
+        other.projections[1] = q
+        bad.op = inst.op.clone()
+        bad.ownership = .Some(.Read { dst, access: .Root { at: other.clone() }, loan })
+        assert borrowed_index(f,m.types,bad,data) is .None
+        bad.op = .LoadPlace { dst, place: other }
+        assert borrowed_index(f,m.types,bad,data) is .None
+    }
+    for id in [1u32,2u32] {
+        let changed = m.clone()
+        let .Some(row) = compiler.struct_at(m,id) else { assert false; return }
+        changed.structs[row.to_u64()].interior_mut = true
+        assert borrowed_index(f,m.types,inst,safety_data(changed,f)) is .None
+    }
+}
+
+test "string borrows retain original site numbers and reject stale bounds and copies" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    for (body,count) in [
+        ("if i < v.len() { (v[i] == \"x\", v[i] == \"y\") } else { (false,false) }",2u64),
+        ("if i <= v.len() { (v[i] == \"x\",false) } else { (false,false) }",0u64),
+        ("if i < w.len() { (v[i] == \"x\",false) } else { (false,false) }",0u64),
+        ("if i < v.len() { v = []; (v[i] == \"x\",false) } else { (false,false) }",0u64),
+        ("if i < v.len() { (v[i].clone() == \"x\",false) } else { (false,false) }",0u64)
+    ] {
+        let bytes = local_image("fn f(mut v: Vec<str>, w: Vec<str>, i: u64) -> (bool,bool) { $body }")?
+        let src = bytes.view_of()
+        let image = safety_image(src)?
+        assert propose_safety(src,image,0)? is .None
+        let verdict = inferred_indices(src,image)?
+        assert (verdict is .Some) == (count > 0)
+        if verdict is .Some(v) {
+            let m = image.wire.module
+            let f = m.functions[0].function
+            let data = safety_data(m,f)
+            assert v.sites.len() == count && v.sites[0] != v.sites[1]
+            for site in v.sites {
+                let inst = f.blocks[site.block].insts[site.instruction]
+                assert borrowed_index(f,m.types,inst,data) is .Some && (try image.request(site)) is .Err
+            }
+        }
+    }
+    let bytes = local_image("struct Row { name: str, n: u64 }
+        @inline(never) fn lookup(rows: Vec<Row>) -> u64 {
+            for item in rows { if item.name == \"first\" { return item.n } }
+            0
+        }
+        fn f(x: u64) -> u64 {
+            lookup([Row { name: \"other\", n: 0 }, Row { name: \"first\", n: x }])
+        }")?
+    let image = safety_image(bytes.view_of())?
+    assert image.calls.len() == 0
+    assert mixed_result(image.wire.module,37)? == ("returned",37)
+}
+
+test "slice and text window obligations keep every operation open" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let p = compile("fn f(x: u8) -> u8 { x }","f")?
+    let place = compiler.BirPlace { root: 0, projections: [] }
+    for bounds in [compiler.Bounds.Checked,compiler.Bounds.Proved] {
+        let f = p.module.functions[0].function.clone()
+        let ops: Vec<compiler.BirOp> = [
+            .SliceSub { dst: 0, elem_ty: 0, src: 0, start: 0, end: 0, bounds },
+            .BufSlice { dst: 0, elem_ty: 0, place: place.clone(), start: 0, end: 0, writable: true, bounds },
+            .StrSlice { dst: 0, src: 0, start: 0, end: 0, bounds },
+            .BufStrView { dst: 0, place: place.clone(), from: 0, to: 0, bounds }
+        ]
+        let inst = f.blocks[0].insts[0].clone()
+        inst.ownership = .None
+        f.blocks[0].insts = []
+        for op in ops {
+            inst.op = op.clone()
+            f.blocks[0].insts.push(inst.clone())
+        }
+        let s = SafetyReview {}
+        s.inventory(f,p.module.types,p.sources[0],.None)
+        assert !s.complete() && s.open_sites.len() == 4 && s.checked.len() == 0 && s.inferred.len() == 0
+        let first = if bounds is .Checked { 0u64 } else { 2u64 }
+        assert s.remaining.len() == 4-first
+        for j in first..4 {
+            let g = s.remaining[j-first]
+            assert g.site == s.open_sites[j].site && g.operation == s.open_sites[j].operation
+            assert g.obligation.contains("<= length") == (j < 2)
+            assert g.obligation.contains("byte length") == (j >= 2 && first == 0)
+            assert g.obligation.contains("UTF-8") == (j >= 2)
+        }
+    }
+}

@@ -109,10 +109,24 @@ test "a multi-package diagnostic uses the selected unit and a proof still needs 
     assert r.get("bir")?.as_str() == .Some("") && r.get("subject")?.as_str() == .Some("")
     let unmodeled = std.json.encode(r.get("safety")?.get("unmodeled")?)
     assert unmodeled.contains("\"Call\"") && unmodeled.contains("\"StrSlice\"")
+    let open = r.get("safety")?.get("open_sites")?
+    assert open.len() == 2 && open.at(0)?.get("at")?.get("expression")?.as_str() == .Some("names.title()")
+    assert open.at(1)?.get("operation")?.as_str() == .Some("StrSlice")
     std.sys.Fs.write_atomic(file,"$header { names.title().len().to_u8() }")?
     let fresh = report(exe,dir,["prove","."],0)?.at(0)?
     assert fresh.get("verdict")?.as_str() == .Some("PROVED") && (fresh.get("bir")?.as_str() ?? "") != ""
     assert fresh.get("safety")?.get("guard_free")?.as_bool() == .Some(true)
+    std.sys.Fs.write_atomic(file,"namespace app
+        struct Record { title: str, items: Vec<u8> }
+        @oath pub fn main() -> u8 {
+            let r = Record { title: names.title(), items: [] }
+            r.items.len().to_u8()
+        }")?
+    let nested = report(exe,dir,["prove","."],0)?.at(0)?
+    assert nested.get("verdict")?.as_str() == .Some("PROVED") && (nested.get("bir")?.as_str() ?? "") != ""
+    assert nested.get("safety")?.get("guard_free")?.as_bool() == .Some(true)
+    let built = invoke(exe,dir,["build","app","--explain","-o","run"],0)?
+    assert built.stdout.contains("PROVED  app.main (guard-free)")
 }
 
 @timeout(secs: 120)
@@ -131,7 +145,7 @@ test "unchecked helpers never close a caller or preserve a stale Vec index" prov
         @inline(never) fn rec(x: u64) -> u64 { if x == 0 { 0 } else { rec(x - 1) } }
         @inline(never) fn clear(mut v: Vec<u8>) { v.truncate(0) }
         @oath fn overflow(x: u64, y: u64) -> u64 { too_big(x) ^ y }
-        @oath fn read(x: str) -> u8 { bad(x) }
+        @oath fn read(x: str, y: str) -> u8 { bad(x) ^ bad(y) }
         @oath fn small(x: u64, y: u64) -> u64 { needs_small(x) ^ y }
         @oath fn cycle(x: u64, y: u64) -> u64 { rec(x) ^ y }
         @oath fn stale(mut v: Vec<u8>, i: u64) -> u8 { if i < v.len() { clear(mut v); v[i] } else { 0 } }
@@ -146,8 +160,153 @@ test "unchecked helpers never close a caller or preserve a stale Vec index" prov
             assert review.get("unmodeled")?.at(0)?.as_str() == .Some("Call")
             assert review.get("checked")?.len() == 0 && review.get("inferred")?.len() == 0
             if r.get("target")?.as_str() == .Some("bits.stale") { assert review.get("remaining")?.len() == 1 }
+            if r.get("target")?.as_str() == .Some("bits.read") {
+                let open = review.get("open_sites")?
+                assert open.len() == 2 && review.get("unmodeled")?.len() == 1
+                assert open.at(0)?.get("site")? != open.at(1)?.get("site")?
+                for (j,expr) in [(0u64,"bad(x)"),(1u64,"bad(y)")] {
+                    let at = open.at(j)?.get("at")?
+                    assert open.at(j)?.get("operation")?.as_str() == .Some("Call")
+                    assert at.get("expression")?.as_str() == .Some(expr.clone()) && at.get("line")?.as_u64() == .Some(8)
+                    assert at.get("file")?.as_str() == .Some("app.blood") && (at.get("column")?.as_u64() ?? 0) > 0
+                }
+            }
         }
     }
+    let text = invoke(exe,dir,["goals",".","bits.read"],2)?.stdout
+    assert text.contains("2 unmodeled sites") && text.contains("app.blood:8:")
+    assert text.contains("bad(x)") && text.contains("bad(y)")
+}
+
+@timeout(secs: 120)
+test "SIMD memory checks report the full span in bytes or elements at the open site" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-lanes")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/lanes.blood","@oath fn copy(mut xs: [f32], mut bytes: [u8], i: u64) {
+        let a = std.simd.f32x4.load_slice(xs, i)
+        let b = std.simd.f32x4.load(bytes, i)
+        std.simd.f32x4.store_slice(a + b, mut xs, i)
+        std.simd.f32x4.store(a, mut bytes, i)
+    }")?
+    for verb in ["prove","check","goals"] {
+        let r = report(exe,dir,[verb.clone(),"lanes.blood","copy"],2)?
+        assert r.get("verdict")?.as_str() == .Some("UNKNOWN")
+        assert r.get("reason")?.as_str() == .Some("mutable slice parameters are unsupported")
+        let s = r.get("safety")?
+        let goals = s.get("remaining")?
+        let open = s.get("open_sites")?
+        // The sum is register-only. Both loads and both stores stay open.
+        assert goals.len() == 4 && open.len() == 4 && s.get("checked")?.len() == 0 && s.get("inferred")?.len() == 0
+        for (i,op,span) in [(0u64,"LoadSlice","4 (elements)"),(1u64,"Load","16 (bytes)"),
+                            (2u64,"StoreSlice","4 (elements)"),(3u64,"Store","16 (bytes)")] {
+            let goal = goals.at(i)?
+            assert goal.get("operation")?.as_str() == .Some("LaneOp.$op")
+            assert goal.get("obligation")?.as_str() == .Some("offset <= length and length - offset >= $span")
+            assert open.at(i)?.get("operation")?.as_str() == .Some("LaneOp")
+            assert goal.get("site")? == open.at(i)?.get("site")? && goal.get("at")? == open.at(i)?.get("at")?
+            assert goal.get("at")?.get("line")?.as_u64() == .Some(i+2)
+        }
+    }
+}
+
+@timeout(secs: 120)
+test "stock bounds on unsupported elements retain the open read and write sites" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-elements")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/elements.blood","@oath fn update(mut v: Vec<f32>, i: u64) -> f32 {
+        if i < v.len() { v[i] = v[i] + 1.0f32 }
+        v[v.len()]
+    }")?
+    for verb in ["prove","check","goals"] {
+        let r = report(exe,dir,[verb.clone(),"elements.blood","update"],2)?
+        assert r.get("verdict")?.as_str() == .Some("UNKNOWN")
+        let s = r.get("safety")?
+        let stock = s.get("stock_only")?
+        let open = s.get("open_sites")?
+        let goals = s.get("remaining")?
+        assert stock.len() == 2 && goals.len() == 1 && open.len() == 3
+        assert s.get("checked")?.len() == 0 && s.get("inferred")?.len() == 0
+        for (i,op) in [(0u64,"BufGet"),(1u64,"BufSet")] {
+            assert open.at(i)?.get("operation")?.as_str() == .Some(op.clone())
+            assert open.at(i)?.get("site")? == stock.at(i)?
+        }
+        assert goals.at(0)?.get("site")? == open.at(2)?.get("site")?
+        assert goals.at(0)?.get("at")?.get("expression")?.as_str() == .Some("v[v.len()]")
+    }
+}
+
+@timeout(secs: 120)
+test "slice goals keep the source range and string boundary checks" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-windows")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/ranges.blood","@oath fn part(b: [u8], lo: u64, hi: u64) -> u64 { b[lo..hi].len() }
+        @oath fn text(s: str, lo: u64, hi: u64) -> u64 { s[lo..hi].len() }")?
+    for verb in ["prove","check","goals"] {
+        let rows = report(exe,dir,[verb.clone(),"ranges.blood"],2)?
+        assert rows.len() == 2
+        for (i,op,expr,why) in [
+            (0u64,"SliceSub","b[lo..hi]","start <= end <= length"),
+            (1u64,"StrSlice","s[lo..hi]","start <= end <= byte length and both offsets are UTF-8 boundaries")
+        ] {
+            let r = rows.at(i)?
+            let s = r.get("safety")?
+            assert r.get("verdict")?.as_str() == .Some("UNKNOWN")
+            assert s.get("checked")?.len() == 0 && s.get("inferred")?.len() == 0 && s.get("remaining")?.len() == 1
+            let g = s.get("remaining")?.at(0)?
+            let open = s.get("open_sites")?.at(0)?
+            assert g.get("operation")?.as_str() == .Some(op.clone()) && g.get("obligation")?.as_str() == .Some(why.clone())
+            assert g.get("site")? == open.get("site")? && g.get("at")? == open.get("at")?
+            assert g.get("at")?.get("expression")?.as_str() == .Some(expr.clone())
+        }
+    }
+}
+
+@timeout(secs: 120)
+test "a checked index inside a call stays visible at the argument use" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-argument")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/args.blood","struct Item { key: str, tag: u64 }
+        struct Records { code: u64, items: Vec<Item> }
+        @inline(never) fn tag(x: Item) -> u64 { x.tag }
+        @oath fn read(r: Records, i: u64) -> u64 { tag(r.items[i]) }
+        @oath fn guarded(r: Records, i: u64) -> u64 {
+            if i < r.items.len() { tag(r.items[i]) } else { 0 }
+        }")?
+    for verb in ["prove","check","goals"] {
+        let r = report(exe,dir,[verb.clone(),"args.blood","read"],2)?
+        assert r.get("verdict")?.as_str() == .Some("UNKNOWN")
+        let s = r.get("safety")?
+        let goals = s.get("remaining")?
+        let open = s.get("open_sites")?
+        assert goals.len() == 1 && open.len() == 1 && s.get("checked")?.len() == 0
+        let g = goals.at(0)?
+        assert g.get("operation")?.as_str() == .Some("Call") && g.get("site")? == open.at(0)?.get("site")?
+        assert g.get("at")?.get("expression")?.as_str() == .Some("tag(r.items[i])")
+        assert g.get("obligation")?.as_str() == .Some("argument 1: index < length")
+    }
+    let r = report(exe,dir,["prove","args.blood","guarded"],2)?
+    let s = r.get("safety")?
+    assert r.get("verdict")?.as_str() == .Some("UNKNOWN")
+    assert s.get("inferred")?.len() == 0 && s.get("remaining")?.len() == 0
+    let open = s.get("open_sites")?
+    assert open.len() == 1 && open.at(0)?.get("operation")?.as_str() == .Some("Call")
+    assert s.get("stock_only")?.len() == 1 && s.get("stock_only")?.at(0)? == open.at(0)?.get("site")?
 }
 
 @timeout(secs: 120)
@@ -170,6 +329,9 @@ test "safety reports distinguish mutable sequences and list a repeated trap once
     }
     let open = rows.at(2)?.get("safety")?.get("unmodeled")?
     assert open.len() == 1 && open.at(0)?.as_str() == .Some("Trap (assertion_failed)")
+    let traps = rows.at(2)?.get("safety")?.get("open_sites")?
+    assert traps.len() == 2 && traps.at(0)?.get("site")? != traps.at(1)?.get("site")?
+    assert traps.at(0)?.get("at")?.get("expression")? != traps.at(1)?.get("at")?.get("expression")?
 }
 
 @timeout(secs: 120)
@@ -705,8 +867,11 @@ test "read-only inspection reaches real kernel buffers and reports per-visit con
     let s = goals.get("safety")?
     assert s.get("conditional")?.len() == 6 && s.get("guards")?.len() == 3
     let proof = invoke(exe,".",["prove",file.clone(),"oath.core.Kernel.synth"],2)?
-    assert proof.stdout.contains("UNKNOWN  oath.core.Kernel.synth") && proof.stdout.contains("0 proved, 7 remaining")
+    assert proof.stdout.contains("UNKNOWN  oath.core.Kernel.synth") && proof.stdout.contains("0 proved, 8 remaining")
+    assert std.text.count(proof.stdout,"  goal        ") == 8
+    assert std.text.count(proof.stdout,"inferred by Blood, unverified by Blood Oath") == 1
+    assert proof.stdout.contains("0.12.6 index < length (inferred") && proof.stdout.contains("0.12.6 BufGet at")
     assert proof.stdout.contains("LoadPlace: index < length") && proof.stdout.contains("k.globals[slot.to_u64()].ty")
-    assert proof.stdout.contains("BufGet") && proof.stdout.contains("BufPush")
+    assert proof.stdout.contains("k.context[k.context.len() - skip]") && proof.stdout.contains("BufPush")
     assert std.sys.Fs.read(file)? == original
 }

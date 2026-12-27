@@ -1,4 +1,4 @@
-# Which Blood programs can I verify with Blood Oath 0.7.2?
+# Which Blood programs can I verify with Blood Oath 0.7.3?
 
 Start with the row closest to your function. Each row describes a combination
 exercised by the linked verifier on Blood 0.0.25 (BIR v31, `oath-bir-v4`).
@@ -146,14 +146,47 @@ blood-oath prove kernel/core/check.blood oath.core.Kernel.synth --json
 ```
 
 Both exit 2. `load` reports `CONDITIONAL`: six arithmetic checks across
-three blocks need bounds on every visit. `synth` reports `UNKNOWN` with
-seven remaining checks, including the index in `k.globals[slot.to_u64()].ty`.
-This is read-only inspection. The guarded blocks stay checked.
+three blocks need bounds on every visit. `synth` reports `UNKNOWN`.
+Its eight open goals consist of seven checks in `remaining`, including
+the index in `k.globals[slot.to_u64()].ty`, and one bound in `stock_only`
+that Blood inferred for `k.context[k.context.len() - skip]`. This is
+read-only inspection. The guarded blocks stay checked.
 
 In a multi-package program, a diagnostic can come directly from Blood's
 checked unit when the function contains unmodeled operations and has no
 candidate proof. This returns `UNKNOWN` with no linked BIR digest.
 Every positive result still requires a linked program and a proof check.
+
+`safety.remaining` lists checks that still need proofs. A function can
+have zero remaining checks and still be `UNKNOWN`. For example, two
+calls without verified helpers appear once as `Call` in
+`safety.unmodeled` and twice in `safety.open_sites`. Each site gives
+the operation, its BIR coordinates and, when available, the file, line,
+column and source expression. A checked index on an unsupported access
+can appear in both `remaining` and `open_sites`. The text report shows
+each `open` site as `definition.block.instruction`. JSON omits
+`open_sites` when there are none. The [offline example](OFFLINE.md#inspect-a-borrowed-read-and-a-string-slice)
+shows a proved index and an open string slice side by side.
+
+For a call such as `tag(r.items[i])`, Blood can pass the element by
+place. The call itself then carries the index check. `remaining` gives
+the argument number, starting at one, and the call's source expression.
+A bound already inferred by Blood appears in `stock_only` at the call
+site. The call stays open in both cases.
+
+For a checked slice such as `text[start..end]`, `remaining` gives
+`start <= end <= length`. An empty slice at the end is valid. For a
+string, both byte offsets must also fall on UTF-8 character boundaries.
+Creating a string view of a byte buffer requires the selected bytes to
+be valid UTF-8. These text checks stay visible even when Blood has
+inferred the range. The slice and view operations stay open.
+
+For a checked SIMD load or store, the whole vector must fit from the
+given offset. For example, `std.simd.f32x4.load_slice(xs, i)` needs four
+elements starting at `i`, while `std.simd.f32x4.load(bytes, i)` needs
+16 bytes. `remaining` also distinguishes a lane index (strictly below
+the lane count) from an `alignr` shift (at most the lane count).
+These operations stay open and their checks stay in the executable.
 
 A pure function with no contract clauses can have a complete safety
 proof even when it contains no checks to remove. For example,
@@ -161,9 +194,21 @@ proof even when it contains no checks to remove. For example,
 The local checker verifies every instruction and terminator and checks
 the flow proof against the linked function. The report shows
 `safety.guard_free: true`. Exclusive `mut` scalar and ordinary record
-parameters are allowed when every operation is modeled. Assertions,
-traps and unmodeled operations prevent this result. A guard-free proof
+parameters are allowed when every operation is modeled. A guard-free proof
 gives no termination guarantee and authorizes no edits.
+
+An [exhaustive match](../oath/safety_match.blood) on a single read-only
+enum parameter can also qualify. The function must start by matching
+the parameter, with one distinct arm per variant. Blood can borrow the
+value through a temporary or copy a fieldless `@derive(Copy)` enum
+through a local. Both reads must use the same form. The rule requires
+the default representation and excludes recursive and `linear` enums.
+The checker verifies that every valid tag selects an arm and that no
+other path reaches the compiler's fallback trap. For a borrowed value,
+only the first instruction of an arm can use that tag to read a field
+of the active variant. The fallback stays in the executable. Calls,
+extra branches, explicit assertions and unmodeled operations in an arm
+keep this proof open.
 
 A [direct call](../oath/safety_calls.blood) preserves the caller's bounds
 only after each read-only helper has a separate safety proof for all its
@@ -186,10 +231,34 @@ site still counts against its caller.
 Local safety preserves unrelated facts across aggregate construction,
 field reads, string literals, lengths and equality. A field write drops
 facts about its whole slot. Baked data that can require a recursive copy
-and writes that may narrow a compact C handle stay open. Floating-point
-literals, negation, addition, subtraction, multiplication and comparisons
-supply no numeric facts. Floating-point division, remainder and conversions
-stay open.
+and writes that may narrow a compact C handle stay open.
+
+Converting a signed or unsigned integer to `f32` or `f64` preserves
+unrelated bounds. The result can round: `16777217u64.to_f32()` can lose
+the low bit. The checker derives no numeric facts from the conversion,
+floating-point literals, negation, addition, subtraction, multiplication
+or comparisons. It also accepts widening `f32` to `f64`, division and
+the scalar operations `sqrt`, `abs`, `floor`, `ceil` and `trunc` in
+either format. The result may be infinite or NaN. Floating-point
+remainder and narrowing stay open.
+
+`to_bits` and `from_bits` can pass any encoding between `f32` and `u32`
+or between `f64` and `u64`, including signed zeros and NaNs. The checker
+gives `x.to_bits()` the full unsigned range. Using those bits as an
+index still requires a bound on that index.
+
+For SIMD values with 1 to 64 lanes of `f32` or `f64`, the checker accepts
+`splat`, lane-wise `+`, `-`, `*`, `/`, comparisons, `select` and `reduce_add`.
+A comparison produces a Boolean mask with one entry per lane. `select`
+requires a mask of the same length as both vectors. The proof assumes
+no particular lane values or reduction order. For example, in
+`std.simd.f32x8.load_slice(xs, i).reduce_add()`, the load still needs
+eight elements starting at `i`.
+
+For `xs: [f32]`, `if i < xs.len() { xs[i].to_f64() / d } else { 0.0 }`
+needs an index proof. The checker can verify a copied element of an
+`[f32]` or `[f64]` slice using its current length. A different slice's
+length gives no bound on `xs[i]`.
 
 In a loop such as `while i < xs.len { n = xs[i]; i += 1 }`, the
 [checker](../oath/safety_conditions.blood) relates the length register
@@ -197,8 +266,10 @@ to the slice and transports the strict inequality along the true edge.
 It checks the entry, every transfer and every incoming edge, including
 backedges. Blood already infers this simple bound. An independent proof
 is reported as `inferred` and counts as zero additional edits.
-`stock_only` lists accesses whose bounds Blood inferred but Blood Oath
-could not independently prove. These remain open in the safety report.
+`stock_only` lists element accesses whose bounds Blood inferred but
+Blood Oath could not independently prove. For example, an inferred read
+of a `Vec<f32>` element appears in `stock_only` and in `open_sites` at
+the same coordinates. Its element type remains unsupported.
 Changing `<` to `<=` permits `i == xs.len` and leaves the access open.
 
 For `s: str`, `if i < s.len() { s.byte(i) } else { 0 }` checks the current
@@ -213,6 +284,21 @@ taking the slot or changing the length invalidates that bound.
 `v[v.len()]` stays open. For a [checked read or write](../integration/project_tests.blood)
 with a complete bounds proof, `build` can change the bounds mode to `Proved`.
 `--explain` distinguishes these edits from checks Blood already inferred.
+
+For `v: Vec<str>`, the checker can independently prove the index in
+`if i < v.len() { v[i] == "first" } else { false }`. It can also check
+the implicit index in `for item in rows` when the elements are strings
+or ordinary records with only string, Boolean or scalar fields. This
+[rule](../oath/safety_borrow.blood) covers a borrow with a bound already
+inferred by Blood. A successful proof appears in `inferred` and makes
+no edits. The element's contents remain unknown, so `item.n + 1` still
+needs an overflow proof. Copying an owned element can allocate and
+stays open.
+
+For a vector in an ordinary struct, such as `track.weights`, the
+checker follows the declared fields down to the buffer. It treats
+`track.weights.len()` as an arbitrary `u64`. This read preserves bounds
+on other values, but cannot justify indexing a sibling vector.
 
 An early return such as `if b.len() != 8 { return 0 }` establishes
 length eight on the other branch. The checker can prove `b[0]` through

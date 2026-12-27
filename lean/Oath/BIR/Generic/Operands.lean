@@ -85,6 +85,7 @@ inductive Kind where
   | unit
   | number (t : Integer)
   | float (width : Nat)
+  | floatLanes (bits count : Nat)
   | boolean
   | array (elem size : Nat)
   | slice (elem : Nat)
@@ -119,7 +120,10 @@ def typeNode : Read Kind := do
     skip (vector (ids 1 *> skip (tag 3)))
     ids 1
     if k = 11 then flag
-  | 12 => skip (tag 11); ids 1
+  | 12 =>
+    let lane ← scalarKind
+    let n ← uint
+    if let .float bits := lane then return .floatLanes bits n
   | 15 => skip (tag 4); ids 1
   | _ => pure ()
   return .other
@@ -136,6 +140,16 @@ structure Constant where
   ty : Nat
   value : Baked
 
+-- Keep the nominal Copy flag and alignment separate from the ownership
+-- rows. A pair of copy instructions cannot establish either property.
+structure EnumLayout where
+  variants : List (List Nat)
+  copy : Bool
+  alignment : Nat
+
+abbrev EnumLayouts := List (Nat × EnumLayout)
+abbrev RecordLayouts := List (Nat × List Nat)
+
 structure Layout where
   types : List Kind
   slots : List Nat
@@ -145,6 +159,8 @@ structure Layout where
   consts : List Constant := []
   compact : List Nat := []
   drops : List Nat := []
+  enums : EnumLayouts := []
+  records : RecordLayouts := []
 
 def Layout.reg (l : Layout) (d : Nat) := (nth l.regs d).bind (nth l.types)
 
@@ -167,6 +183,7 @@ structure Index where
   deriving DecidableEq
 
 inductive Projection where
+  | variant (tag index ty : Nat)
   | field (index ty : Nat)
   | index (i : Index)
   | other
@@ -174,7 +191,7 @@ inductive Projection where
 
 def projectionAt (stop : Nat) (role : Role) : Read Projection := do
   match ← tag 5 with
-  | 0 => ids 1; skip u64; ids 1
+  | 0 => return .variant (← uint) (← u64) (← uint)
   | 1 => return .field (← u64) (← uint)
   | 4 => skip u64; ids 1
   | 2 =>
@@ -209,6 +226,40 @@ def Layout.bufferElem (l : Layout) (p : Place) : Option Nat := do
     let some (.buffer elem) := nth l.types ty | none
     return elem
   | _,_ => none
+
+-- Validate the whole path against ordinary struct declarations. Never
+-- infer the type of an intermediate field from the projection alone.
+def Layout.recordBuffer (l : Layout) : Option Kind → List Projection → Bool
+  | some (.buffer t),[] => (nth l.types t).isSome
+  | some (.record id),.field k t :: rest =>
+    decide ((l.records.lookup id).bind (nth · k) = some t) && l.recordBuffer (nth l.types t) rest
+  | _,_ => false
+
+inductive BufferPath (l : Layout) : Option Kind → List Projection → Prop where
+  | buffer (existsElem : nth l.types t = some ty) : BufferPath l (some (.buffer t)) []
+  | field (decl : l.records.lookup declId = some fields) (ty : nth fields k = some t)
+      (tail : BufferPath l (nth l.types t) rest) :
+      BufferPath l (some (.record declId)) (.field k t :: rest)
+
+theorem Layout.recordBuffer_sound (ok : l.recordBuffer root path = true) :
+    BufferPath l root path := by
+  induction path generalizing root with
+  | nil =>
+    cases root with
+    | none => contradiction
+    | some kind =>
+      cases kind <;> try contradiction
+      obtain ⟨_,h⟩ := Option.isSome_iff_exists.mp ok
+      exact .buffer h
+  | cons q path ih =>
+    cases root with
+    | none => contradiction
+    | some kind =>
+      cases kind <;> try contradiction
+      cases q <;> try contradiction
+      obtain ⟨here,rest⟩ := Bool.and_eq_true_iff.mp ok
+      obtain ⟨_,decl,ty⟩ := Option.bind_eq_some_iff.mp (of_decide_eq_true here)
+      exact .field decl ty (ih rest)
 
 def placeAt (stop : Nat) (role : Role) : Read Place := do
   return ⟨← uint,← vector (projectionAt stop role)⟩

@@ -302,6 +302,11 @@ theorem Body.Verified.frame_step {b : Body} {u : World} (v : b.Verified known n 
     simp only [resolveCall,op,execute,h]
     exact .tick ⟨rfl,rfl,rfl⟩
   | pureOpaque | pureStore => simp only [resolveCall,op,execute]; exact .assign
+  | enumTag =>
+    simp only [resolveCall,op,execute]
+    split
+    · exact .tick ⟨rfl,rfl,rfl⟩
+    · exact .assign
   | _ => simp [supported,op,interior,resolveCall,execute] at localOp operands ⊢ <;> exact .tick ⟨rfl,rfl,rfl⟩
 
 theorem Framed.next {s t : State} {u z : World} {pkt : Packets.Op (.run s)}

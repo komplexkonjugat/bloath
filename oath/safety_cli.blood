@@ -11,6 +11,13 @@ struct SafetyGoal {
 }
 
 @derive(std.Json)
+struct OpenSite {
+    site: OptSite
+    operation: str
+    at: Location
+}
+
+@derive(std.Json)
 struct SafetyReview {
     guard_free: bool = false
     checked: Vec<SafetyGoal> = []
@@ -19,6 +26,8 @@ struct SafetyReview {
     stock_only: Vec<OptSite> = []
     remaining: Vec<SafetyGoal> = []
     unmodeled: Vec<str> = []
+    @std.Json(omit_empty: true)
+    open_sites: Vec<OpenSite> = []
     guards: Vec<GuardedBlock> = []
     conditional: Vec<OptSite> = []
     support: Vec<Signoff> = []
@@ -30,6 +39,21 @@ fn SafetyReview.unmodeled_once(mut s: SafetyReview, name: str) {
     if !s.unmodeled.contains(name) { s.unmodeled.push(name.clone()) }
 }
 
+// Keep the encounter-ordered summary for existing consumers. Two calls
+// with the same opcode can have different arguments and source spans.
+priv fn SafetyReview.record_open(mut s: SafetyReview, site: OptSite, operation: str, at: Location) {
+    s.unmodeled_once(operation)
+    s.open_sites.push(OpenSite { site, operation: operation.clone(), at: at.clone() })
+}
+
+fn SafetyReview.render_open(s: SafetyReview, file: str) -> str {
+    let text = ""
+    for row in s.open_sites {
+        text.push("  open        ${row.site.label()} ${row.operation} at ${row.at.render(file)}\n")
+    }
+    text
+}
+
 // A batch can justify individual edits while leaving the function open.
 // Inspection and project builds must agree on when local safety is complete.
 fn SafetyReview.complete(s: SafetyReview) -> bool {
@@ -38,7 +62,10 @@ fn SafetyReview.complete(s: SafetyReview) -> bool {
 }
 
 fn SafetyReview.render(s: SafetyReview, file: str) -> str {
-    let text = "  safety      ${s.checked.len()+s.inferred.len()} proved, ${s.remaining.len()+s.stock_only.len()} remaining (read-only)\n"
+    let open = if s.open_sites.len() == 0 { "" }
+        else if s.open_sites.len() == 1 { ", 1 unmodeled site" }
+        else { ", ${s.open_sites.len()} unmodeled sites" }
+    let text = "  safety      ${s.checked.len()+s.inferred.len()} proved, ${s.remaining.len()+s.stock_only.len()} remaining$open (read-only)\n"
     if s.guard_free { text = "  safety      guard-free function, all operations checked (read-only)\n" }
     for site in s.inferred { text.push("  proved      ${site.label()} index < length (already inferred by Blood)\n") }
     for site in s.stock_only { text.push("  goal        ${site.label()} index < length (inferred by Blood, unverified by Blood Oath)\n") }
@@ -49,6 +76,7 @@ fn SafetyReview.render(s: SafetyReview, file: str) -> str {
         text.push("  goal        ${row.site.label()} ${row.operation}: ${row.obligation} at ${row.at.render(file)}\n")
     }
     if s.unmodeled.len() > 0 { text.push("  unmodeled   ${std.text.join(s.unmodeled,", ")}\n") }
+    text.push(s.render_open(file))
     for g in s.guards {
         text.push("  on every visit to ${g.entry.label()} through instruction ${g.stop-1}: slots ${std.json.encode(g.slots)} <= ${g.cap}\n")
     }
@@ -62,7 +90,7 @@ fn SafetyReview.render(s: SafetyReview, file: str) -> str {
     text
 }
 
-priv fn safety_goal(inst: compiler.BirInst, source: Source, site: OptSite) -> Option<SafetyGoal> {
+priv fn safety_goal(inst: compiler.BirInst, types: Vec<compiler.BirTypeNode>, source: Source, site: OptSite) -> Option<SafetyGoal> {
     let op = compiler.bir_op_name(inst.op)
     let goal = match inst.op {
         .Binary { op: code, .. } if binary_action(code).1 => {
@@ -80,16 +108,70 @@ priv fn safety_goal(inst: compiler.BirInst, source: Source, site: OptSite) -> Op
             "index < length"
         }
         .StrByte { bounds: .Checked, .. } | .BufGet { bounds: .Checked, .. } | .BufSet { bounds: .Checked, .. } => "index < length"
+        // A half-open window may end at the length. The UTF-8 test is
+        // independent and remains even if Blood proved the byte range.
+        .SliceSub { bounds: .Checked, .. } | .BufSlice { bounds: .Checked, .. } => "start <= end <= length"
+        .StrSlice { bounds: .Proved, .. } => "both offsets are UTF-8 boundaries"
+        .StrSlice => "start <= end <= byte length and both offsets are UTF-8 boundaries"
+        .BufStrView { bounds: .Proved, .. } => "selected bytes are valid UTF-8"
+        .BufStrView => "from <= to <= byte length and selected bytes are valid UTF-8"
+        // These checks remain open. A vector access needs the entire span,
+        // measured in elements for typed slices and bytes for raw loads/stores.
+        .LaneGet { bounds: .Checked, .. } => "index < lane count"
+        .LaneOp { kind: .Alignr, bounds: .Checked, .. } => {
+            op = "LaneOp.Alignr"
+            "shift <= lane count"
+        }
+        .LaneOp { kind, ty, bounds: .Checked, .. } => {
+            op = match kind {
+                .Load => "LaneOp.Load"
+                .Store => "LaneOp.Store"
+                .LoadSlice => "LaneOp.LoadSlice"
+                .StoreSlice => "LaneOp.StoreSlice"
+                _ => return .None
+            }
+            let (count,bytes) = match types.get_cloned(ty.to_u64()) {
+                .Some(.Simd { lane, width }) => (width.to_u64(),compiler.bit_width(lane)/8)
+                .Some(.Array { elem, len }) if types.get_cloned(elem.to_u64()) is .Some(.Bool) => (len.to_u64(),1u64)
+                _ => return .None
+            }
+            if kind is .LoadSlice | .StoreSlice { "offset <= length and length - offset >= $count (elements)" }
+            else { "offset <= length and length - offset >= ${count*bytes} (bytes)" }
+        }
         _ => return .None
     }
     .Some(SafetyGoal { site, operation: op, at: source.location(inst.origin), obligation: goal })
 }
 
-priv fn inferred_index(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst: compiler.BirInst,
-                       a: oath.prover.Action) -> bool {
-    if a.checked || !(a.rule is .Load | .Store) { return false }
-    inst.op is .StrByte { bounds: .Proved, .. } | .BufGet { bounds: .Proved, .. } | .BufSet { bounds: .Proved, .. } ||
-        a.rule is .Load && a.x < f.slots.len() && types[f.slots[a.x].ty.to_u64()] is .Slice
+// Inventory the bounds mode even if the element or its ownership
+// transfer is unsupported. Only a modeled load/store can enter replay.
+priv fn stock_index(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst: compiler.BirInst,
+                    a: oath.prover.Action) -> bool {
+    match inst.op {
+        .StrByte { bounds: .Proved, .. } | .BufGet { bounds: .Proved, .. } | .BufSet { bounds: .Proved, .. } => true
+        .LoadPlace { place, .. } | .StorePlace { place, .. } if a.rule is .Opaque =>
+            place.projections.any(|q| q is .Index { bounds: .Proved, .. })
+        _ => !a.checked && a.rule is .Load && a.x < f.slots.len() && types[f.slots[a.x].ty.to_u64()] is .Slice
+    }
+}
+
+// A by-place argument can evaluate an index inside the call instruction,
+// with no separate LoadPlace. These projections never enter the edit plan.
+priv fn SafetyReview.argument_bounds(mut s: SafetyReview, args: Vec<compiler.BirCallArg>,
+                                    inst: compiler.BirInst, source: Source, site: OptSite) {
+    let stock = false
+    for i in 0..args.len() {
+        let .ByPlace { place, .. } = args[i] else { continue }
+        for q in place.projections {
+            let .Index { bounds, .. } = q else { continue }
+            if bounds is .Proved { stock = true }
+            if bounds is .Checked {
+                s.remaining.push(SafetyGoal { site, operation: compiler.bir_op_name(inst.op),
+                    at: source.location(inst.origin), obligation: "argument ${i+1}: index < length" })
+            }
+        }
+    }
+    if stock { s.stock_only.push(site) }
 }
 
 // Blood lowers [value; N] to a comparison of the written length with
@@ -162,16 +244,16 @@ fn review_safety(src: [u8], image: SafetyImage, source: Source, proof: Option<Sa
             s.conditional = move verdict.sites
         }
     }
+    let eligible = s.unmodeled.len() == 0
     s.inventory(f,m.types,source,proof,.Some(m.entry),safety_data(m,f,image.calls))
     if bounds.len() == 0 && proof is .None && source.clauses.len() == 0 && s.inferred.len() == 0 &&
-       s.remaining.len() == 0 && s.stock_only.len() == 0 && s.unmodeled.len() == 0 {
+       s.remaining.len() == 0 && s.stock_only.len() == 0 && eligible &&
+       (s.unmodeled.len() == 0 || f.blocks.len() != 0 && f.blocks[0].term is .Switch) {
+        // An exhaustive entry switch can discharge its fallback trap
+        // and matching reads together. On refusal keep the raw inventory.
         match guard_free_flow(src,image,source.params)? {
-            .Err(why) => s.unmodeled_once(why)
-            .Ok((usage,nodes)) => {
-                s.guard_free = true
-                s.nodes = nodes
-                s.fuel = usage.fuel
-            }
+            .Err(why) => if s.unmodeled.len() == 0 { s.unmodeled_once(why) }
+            .Ok((usage,nodes)) => return SafetyReview { guard_free: true, nodes, fuel: usage.fuel }
         }
     }
     if bounds.len() == 0 && s.remaining.len() != 0 && suggest_versions(src,image,0)? is .Some(p) {
@@ -189,22 +271,30 @@ fn SafetyReview.inventory(mut s: SafetyReview, f: compiler.BirFunction, types: V
                           data: SafetyData = SafetyData {}) {
     if f.budget is .Some { s.unmodeled_once("function budget") }
     for b in f.blocks {
+        // The terminator follows the last instruction in the v31 frame.
+        let end = OptSite { definition: f.def, frame: 0, block: b.id.to_u64(), instruction: b.insts.len() }
         match b.term {
             .Trap { kind: .RequiresViolation, origin } if entry == .Some(f.def) && entry_requirement(f,source,b.id,origin) => {}
             .Trap { kind: .BoundsCheck, .. } if proof is .Some && constant_length_trap(f,b.id) => {}
-            .Trap { kind, .. } => s.unmodeled_once("Trap (${compiler.trap_name(kind)})")
-            .Interrupt => s.unmodeled_once("Interrupt")
+            .Trap { kind, origin } => s.record_open(end,"Trap (${compiler.trap_name(kind)})",source.location(origin))
+            .Interrupt { origin } => s.record_open(end,"Interrupt",source.location(origin))
             .Return | .Jump | .Branch | .Switch => {}
         }
         for j in 0..b.insts.len() {
             let inst = b.insts[j]
             let a = safety_action(f,types,inst,data)
             let site = OptSite { definition: f.def, frame: 0, block: b.id.to_u64(), instruction: j }
-            if a.rule is .Opaque { s.unmodeled_once(compiler.bir_op_name(inst.op)) }
-            if inferred_index(f,types,inst,a) && !s.inferred.contains(site) {
+            if a.rule is .Opaque && borrowed_index(f,types,inst,data) is .None {
+                s.record_open(site,compiler.bir_op_name(inst.op),source.location(inst.origin))
+            }
+            if inst.op is .Call { args, .. } | .CallFn { args, .. } | .CCall { args, .. } {
+                s.argument_bounds(args,inst,source,site)
+                continue
+            }
+            if stock_index(f,types,inst,a) && !s.inferred.contains(site) {
                 s.stock_only.push(site)
             }
-            let row = safety_goal(inst,source,site) ?? continue
+            let row = safety_goal(inst,types,source,site) ?? continue
             if proof is .Some(p) && p.support.len() == 0 && p.plan.sites.contains((site.block,j)) {
                 s.checked.push(move row)
             } else { s.remaining.push(move row) }
@@ -293,6 +383,9 @@ priv fn open_unit_report(tool: Compiler, input: Capture, opt: Options, target: T
                          platform: str) -> Option<Report> needs { std.sys.Fs } {
     let f = blood.link.decode_unit_body(unit) ?? return .None
     let types = unit.unit.types
+    // The unit-only inventory lacks the linked nominal declarations.
+    // Defer projected vector operations to the same full link used by build.
+    if needs_record_layouts(f) { return .None }
     if !f.reg_types.any(|ty| types.get_cloned(ty.to_u64()) is .Some(.Struct | .Enum | .Str)) ||
        f.params.any(|p| p.convention is .Inout) { return .None }
     let source = describe(sites,name,false,f) ?? return .None

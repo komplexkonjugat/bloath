@@ -55,8 +55,11 @@ def Check.roles : Check → List Wire.Role
 
 inductive Action where
   | guard (check : Check) (mode : Bounds)
+  | borrow (dst slot idx : Nat)
   | literal (dst value : Nat)
   | pureOpaque (dst : Nat) (width : Nat := 0)
+  | enumTag (dst width decl src : Nat)
+  | variantRead (dst width decl slot tag field : Nat) (bytes : List Nat)
   | pureStore (slot : Nat)
   | drop (slot : Nat)
   | complement (dst width src : Nat)
@@ -102,8 +105,9 @@ def blame (p : Code) (s : State) (kind : Nat) (o : Origin) : Nat × Origin :=
   else (s.id,o)
 
 def word (s : State) (r : Nat) : Option Nat := do
-  let .word n ← s.frame.get (.reg r) | none
-  return n
+  match ← s.frame.get (.reg r) with
+  | .word n => return n
+  | .variant .. | .array .. | .loan _ | .other _ => none
 
 def write (s : State) (d v : Nat) := s.write (.reg d) (.word v)
 
@@ -164,7 +168,7 @@ def view (s : State) (m : Memory) (slot : Nat) : Option View := do
     let r ← m.loans.rights.live t
     return ⟨r.size,fun i => m.heap (r.base+i),fun i v =>
       ({s with frame := {s.frame with pc := s.frame.pc+1}},m.write r i v)⟩
-  | .word _ | .other _ => failure
+  | .word _ | .variant .. | .other _ => failure
 
 /- Resolve the guard independently of the annotation. Unknown operands
    allow an arbitrary interaction and cannot establish the precondition. -/
@@ -190,20 +194,20 @@ def Check.eval (c : Check) (s : State) (m : Memory) :
     | .array n a =>
       let i ← word s ix
       return if i < n then .ok (write s d (a i),m) else .error 3
-    | .word _ | .loan _ | .other _ => none
+    | .word _ | .loan _ | .variant .. | .other _ => none
   | .strByte d src ix =>
     match ← s.frame.get (.reg src) with
     | .array n a =>
       let i ← word s ix
       return if i < n then .ok (write s d (a i % 256),m) else .error 3
-    | .word _ | .loan _ | .other _ => none
+    | .word _ | .loan _ | .variant .. | .other _ => none
   | .bufSet slot ix src =>
     match ← s.frame.get (.slot slot) with
     | .array n a =>
       let i ← word s ix
       let v ← word s src
       return if i < n then .ok (s.write (.slot slot) (.array n (storeByte a i v)),m) else .error 3
-    | .word _ | .loan _ | .other _ => none
+    | .word _ | .loan _ | .variant .. | .other _ => none
 
 def Precondition (c : Check) (s : State) (m : Memory) :=
   ∃ result, c.eval s m = some (.ok result)
@@ -264,12 +268,40 @@ theorem replacement (h : Precondition c s m) (o : Origin) :
   obtain ⟨⟨t,u⟩,ok⟩ := h
   simp only [checked,checked.resolve,ok]
 
+-- A represented enum records the nominal definition, active variant
+-- and one opaque token per field. No equation about field contents is
+-- needed. For a general aggregate the tag keeps its old full range.
+def readTag (s : State) (decl src width : Nat) : Option Nat := do
+  match ← s.frame.get (.reg src) with
+  | .variant id tag _ =>
+    guard (id = decl ∧ tag < 2^width)
+    return tag
+  | .word _ | .array .. | .loan _ | .other _ => none
+
+def activeField (s : State) (decl slot tag field : Nat) : Bool :=
+  match s.frame.get (.slot slot) with
+  | some (.variant id k fields) => decide (id = decl ∧ k = tag ∧ field < fields.length)
+  | _ => false
+
 def execute (s : State) (m : Memory) (i : Instruction) : Packets.Op (.run s) :=
   let go := fun t => Packets.Op.tick (s := s) (.run t) m
   match i.action with
   | .guard c b => checked s m i.origin c b
+  -- A stock-inferred borrow has the same live bound as BufGet. Its
+  -- payload is opaque: no word read from the buffer reaches the caller.
+  | .borrow d slot ix =>
+    match (Check.bufGet d slot ix).eval s m with
+    | some (.ok _) => .assign (.reg d) 0
+    | some (.error _) => finish s m (.proofGap i.origin)
+    | none => .request []
   | .literal d v => go (write s d v)
   | .pureOpaque d width => .assign (.reg d) width
+  | .enumTag d width decl x =>
+    match readTag s decl x width with
+    | some k => go (write s d k)
+    | none => .assign (.reg d) width
+  | .variantRead d width decl slot tag field bytes =>
+    if activeField s decl slot tag field then .assign (.reg d) width else .request bytes
   | .pureStore slot => .assign (.slot slot) 0
   | .drop slot => go (s.write (.slot slot) (.other []))
   | .complement d width x =>
@@ -300,7 +332,7 @@ def execute (s : State) (m : Memory) (i : Instruction) : Packets.Op (.run s) :=
   | .strLen d src =>
     match s.frame.get (.reg src) with
     | some (.array n _) => go (write s d n)
-    | _ => .request []
+    | none | some (.word _) | some (.loan _) | some (.variant ..) | some (.other _) => .request []
   | .jump j => go (s.goto j)
   | .branch c y n =>
     match word s c with
@@ -331,6 +363,21 @@ def dispatch (p : Code) : (i : Config) → Packets.machine.Op i
     match fetch p (point s) with
     | some i => execute s w.memory i
     | none => finish s w.memory .unsupported
+
+theorem borrow_frame (hit : fetch p (point s) = some inst) (op : inst.action = .borrow d slot ix)
+    (w : World) (live : s.frame.get (.slot slot) = some (.array n a)) (index : word s ix = some i) :
+    (Precondition (.bufGet d slot ix) s w.memory ↔ i < n) ∧
+    (i < n → ∀ j, Step (dispatch p) (.run s,w) j ↔ ∃ v, (.run (s.write (.reg d) v),w) = j) ∧
+    (n ≤ i → execute s w.memory inst = finish s w.memory (.proofGap inst.origin)) ∧
+    ∀ v, (s.write (.reg d) v).saved = s.saved ∧
+      ∀ y, y ≠ .reg d → (s.write (.reg d) v).frame.get y = s.frame.get y := by
+  refine ⟨bufGet_iff live index,?_,?_,fun v => ⟨rfl,fun y ne => (assign_frame s _ y v ne).1⟩⟩
+  · intro ok j
+    have h : dispatch p (.run s,w) = Packets.Op.assign (.reg d) 0 := by
+      simp [dispatch,hit,execute,op,Check.eval,live,index,ok]; rfl
+    exact assign_iff h
+  · intro bad
+    simp [execute,op,Check.eval,live,index,Nat.not_lt.mpr bad]
 
 theorem pure_register (hit : fetch p (point s) = some i) (op : i.action = .pureOpaque dst width)
     (w : World) (v : Datum) :

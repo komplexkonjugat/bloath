@@ -152,17 +152,29 @@ def main (args : List String) : IO Unit := do
   let generic := names.filter fun n => n.startsWith "Oath.BIR.Generic." ||
     n.startsWith "Checks.Multisite." || n.startsWith "Refusal.batch_"
   unless ["V31.inventory","Loans.bracket","Memory.frame","opaque_step","blame_rewrite",
+          "V31.floatCast_range","V31.floatCast_checked","V31.floatCast_frame",
+          "V31.FloatOp.sound","V31.floatBits_adequate","V31.Lanes.adequate","V31.floatRead_sound",
+          "V31.Layout.recordBuffer_sound","V31.recordLength_sound",
+          "borrow_frame","V31.borrowedRead_adequate",
           "assign_iff","assign_step","assign_frame","pure_register","pure_slot",
           "bufGet_iff","bufSet_iff","bufSet_frame","Batch.Exact.buffer",
           "strLen_frame","strByte_iff","strByte_frame","Batch.Exact.oneBound","Batch.Exact.strByte",
           "drop_frame","call_frame","V31.call_layer","V31.call_refused","V31.verified_layer",
           "V31.Body.Verified.guard_step","V31.guard_frame","V31.Body.Verified.frame_step",
           "V31.Framed.next","V31.Body.Verified.prefix_frame","V31.verified_return",
+          "V31.EnumSwitch.covered","V31.EnumSwitch.validated","V31.EnumSwitch.binding",
+          "V31.EnumSwitch.Checked.keeps","V31.EnumSwitch.Checked.sound","V31.EnumSwitch.sound",
+          "V31.EnumSwitch.copied_arity","V31.EnumSwitch.copied_sound",
           "compose","commute","at_visit","reachable_iff","infinite_iff","simultaneous",
           "no_new_gap","Batch.validated","Batch.Exact.changed","Batch.permute","Batch.sound"].all
             (fun n => generic.contains s!"Oath.BIR.Generic.{n}") &&
       ["unsafe_among_safe","opaque_index","proof_gap","late_visit",
-       "vec_decode","vec_refusal","stale_buffer","data_decode","data_frames",
+       "vec_decode","vec_refusal","record_decode","stale_buffer","data_decode","data_frames",
+       "borrow_decode","borrow_refusal","window_refusal",
+       "floatCast_decode","floatCast_refusal","float_decode","float_refusal",
+       "floatBits_decode","floatBits_refusal","lanes_decode","lanes_refusal",
+       "enum_decode","enum_refusal","inactive_payload",
+       "copied_decode","copied_refusal",
        "string_decode","drop_decode","stale_drop","stale_string",
        "call_decode","call_denied","unknown_return"].all
             (fun n => generic.contains s!"Checks.Multisite.{n}") &&

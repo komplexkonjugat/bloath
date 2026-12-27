@@ -1,4 +1,4 @@
-# Blood Oath 0.7.2 measurements
+# Blood Oath 0.7.3 measurements
 
 <a id="repeatable-costs"></a>
 
@@ -9,17 +9,19 @@ the [pinned sieve](OPTIMIZATION.md), Replay includes both implementations.
 
 | Program | Certificate bytes | Standalone Check | Source Replay | Independent Lean reference checker |
 |---|---:|---:|---:|---|
-| [Byte midpoint](../examples/midpoint.blood) | 15,218 | 1.628 ms | 166.524 ms | Accepted |
-| [First true](../examples/first.blood) | 17,731 | 1.763 ms | 165.055 ms | Accepted |
-| [Binary search](../release-examples/search/export.blood) | 81,893 | 5.861 ms | 162.849 ms | Accepted |
-| [Trial division](../release-examples/prime_count_reference.blood) | 58,824 | 5.363 ms | 283.761 ms | Accepted |
-| [Packed sieve with `oath.lock`](../release-examples/prime/prime_count_efficient.blood) | 102,241 | 11.489 ms | 298.430 ms | Accepted |
+| [Byte midpoint](../examples/midpoint.blood) | 15,218 | 1.587 ms | 168.203 ms | Accepted |
+| [First true](../examples/first.blood) | 17,731 | 1.789 ms | 167.968 ms | Accepted |
+| [Binary search](../release-examples/search/export.blood) | 81,893 | 5.891 ms | 164.580 ms | Accepted |
+| [Trial division](../release-examples/prime_count_reference.blood) | 58,824 | 5.395 ms | 285.500 ms | Accepted |
+| [Packed sieve with `oath.lock`](../release-examples/prime/prime_count_efficient.blood) | 102,241 | 11.561 ms | 300.761 ms | Accepted |
 
-We timed the commands in the extracted **0.7.2** archive on logical CPU 10.
-Each time is the median wall time of seven fresh processes after one
-warm-up, with `env -i PATH=/nonexistent`, `--json` and no evidence cache. The
-search and trial division Replays also validate one proposed edit. The
-[independent Lean reference checker](../lean/Verify.lean) accepted the
+We timed the commands in the extracted **0.7.3** archive on logical CPU 10
+with `taskset -c 10`. Each time is the median wall time of seven fresh
+processes after one warm-up, with `env -i PATH=/nonexistent`, `--json` and
+no evidence cache. We reversed the order of the ten commands on alternate
+rounds. All 70 timed runs reproduced the JSON from their respective warm-ups.
+The search and trial division Replays also validate one proposed edit each.
+The [independent Lean reference checker](../lean/Verify.lean) accepted the
 same 24 modules and 35 graphs. Its column reports the standalone verdict.
 
 <a id="reproduce-the-measurements"></a>
@@ -82,6 +84,45 @@ code and measure your workload separately.
   fell from 3 / 1 to 1 / 0 in `mix.fill` and from 0 / 2 to 0 / 1 in the
   transitive helper `mix.leaf`. The unrelated `mix.run` kept all 4 / 1.
   With no markers or pins, all three kept their stock counts.
+
+## Ecosystem hardening (0.7.3)
+
+We drew **60 previously unseen functions and member declarations** from
+**32 repositories** in six batches of ten. Each batch used Blood 0.0.25.
+We marked the selected declaration with `@oath` and updated toolchain
+pins and dependency locks as needed in isolated copies. Function bodies
+stayed unchanged. We ran `prove` on each batch before and after its
+own changes. Each subsequent batch started with the previous fixes.
+The arrows show the change within each batch.
+
+| Pull request | `PROVED` out of 10 | Open operations | What changed |
+|---|---:|---:|---|
+| [#65](https://github.com/komplexkonjugat/blood-oath/pull/65) | 1 → 2 | First recorded: 44 | `Tool.output_path` gained a proof for a borrowed enum match. `build_http_request` listed all nine open calls. |
+| [#66](https://github.com/komplexkonjugat/blood-oath/pull/66) | 2 → 2 | 57 → 54 | The checker handled three integer-to-float conversions in `Profile.gun` and reported four SIMD spans in `pk_add_pair`. |
+| [#67](https://github.com/komplexkonjugat/blood-oath/pull/67) | 1 → 2 | 37 → 36 | `srv_state` gained a proof for a fieldless `Copy` match. Two other functions reported four bounds in `stock_only`. |
+| [#68](https://github.com/komplexkonjugat/blood-oath/pull/68) | 0 → 0 | 136 → 128 | Only `cos` stayed unmodeled in `goertzel_power`. A call in `build_response_object_json` exposed the bound on `b.completed_items[i]`. |
+| [#69](https://github.com/komplexkonjugat/blood-oath/pull/69) | 1 → 2 | 103 → 61 | `dart_max` gained a proof. `block_cost` went from 77 open operations to 40, including three SIMD loads. |
+| [#70](https://github.com/komplexkonjugat/blood-oath/pull/70) | 2 → 2 | 57 → 53 | `structs.total` gained a loop index proof but still needs two overflow proofs. `invoice.wrap` now reports the range of `text[para_start..i]`. |
+
+**Seven functions had safety proofs before their batch and ten after.**
+Nine of the ten were guard-free. In `jxl.jxt_icc_is_cmyk`, Blood Oath
+independently proved four index bounds that Blood had already inferred.
+No additional executable checks were removed. The other 50 results were
+`UNKNOWN`, including six unsupported member declarations and one project
+missing a dependency. The 120 `prove` and 80 `goals` invocations completed
+with **zero crashes and zero timeouts**.
+
+The first batch introduced [`open_sites`](SUPPORT.md#inspect-local-checks),
+which lists each occurrence of an unmodeled operation. In the five batches
+with counts on both sides, the total fell from **390 to 332**. In the
+updated reports for all six batches, 372 of 376 occurrences had a file,
+line, column and source expression. Four compiler-generated traps had no
+source line.
+
+An operation can appear in both `open_sites` and `remaining`. The latter
+lists the checks that still need proofs. Its total rose from 40 to 46
+across the 60 selections as the reports exposed four SIMD spans, one
+index in an argument passed by place and one slice range.
 
 ## Ecosystem hardening and optimization (0.7.1)
 
@@ -157,12 +198,12 @@ Linux x86-64, AMD Ryzen 9 9950X3D, Blood 0.0.25
 (`427981f4d5a53da52eaa1f70b75170bd23c2de46`), Clang and LLD 21.1.8,
 Lean 4.37.1. The [verification report](PROGRESS.md#tested) describes
 the independent checks and [reproduction steps](PROGRESS.md#reproduction).
-The paired Check and Replay measurements used this local 0.7.2
+The paired Check and Replay measurements used this local 0.7.3
 executable and sealed standard library:
 
 ```text
-archive SHA-256         327dda6e0388988d0fadb44ea3200e2dfb07f46159ba897dfd8e42619e12eac7
-bin/blood-oath SHA-256  87b253b46d71668fd186927fe442b9b47b8315623c79c84f370da244ae0739e2
-compiler_image          ed79bf5a85efca2164240ee4eacd20549c3263b515d6b73cf32bfee9ae076823
-std_store               2b6ca6c0d7232d69755c9b90667f884a80fe026b55c63f33b4794d0910d0b762
+archive SHA-256         4bf7d0758f0f392f37ca71b4ddc85a3ac9dc2fc88641cfda9bc83301c2908766
+bin/blood-oath SHA-256  9a7e0e590651c0b6b8393e3edca0cc0cfd9141ba385054f3991cf22569202bc4
+compiler_image          675578304920c5fea83929b2dfd7ab4c8cdce39210f8579f182e59e71d353138
+std_store               3e35cd297fa0ab5f2fbdbb84b79163ffb927852137ce5ef4b89f36b29bd7c85b
 ```

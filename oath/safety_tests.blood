@@ -54,6 +54,201 @@ test "only independently checked direct callees preserve caller facts" provide {
     assert inferred_indices(unknown.view_of(),opaque)? is .None
 }
 
+test "integer to float casts validate both registers and supply no numeric fact" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let bytes = local_image("fn f(x: u64, y: i64) -> (f32, f64) { (x.to_f32(), y.to_f64()) }")?
+    let image = safety_image(bytes.view_of())?
+    assert guard_free_flow(bytes.view_of(),image,[])? is .Ok
+    let m = image.wire.module
+    let f = m.functions[0].function
+    let seen = 0u64
+    for inst in f.blocks[0].insts {
+        let .Cast { dst, src, src_ty, dst_ty, kind } = inst.op else { continue }
+        seen += 1
+        let a = safety_action(f,m.types,inst)
+        assert a.rule is .PureOpaque && a.dst == f.slots.len()+dst.to_u64() && a.value == 0 && !a.checked
+        let wrong = if kind is .IntToFloatSigned { compiler.BirCastKind.IntToFloatUnsigned }
+                    else { compiler.BirCastKind.IntToFloatSigned }
+        let bad = inst.clone()
+        bad.op = .Cast { dst, src, src_ty, dst_ty, kind: wrong }
+        assert safety_action(f,m.types,bad).rule is .Opaque
+        bad.op = .Cast { dst, src: dst, src_ty, dst_ty, kind }
+        assert safety_action(f,m.types,bad).rule is .Opaque
+        bad.op = .Cast { dst: src, src, src_ty, dst_ty, kind }
+        assert safety_action(f,m.types,bad).rule is .Opaque
+        bad.op = inst.op.clone()
+        bad.ownership = .Some(.CopyReg { dst, src: .Inspect(src) })
+        assert safety_action(f,m.types,bad).rule is .Opaque
+        let types = m.types.clone()
+        types[dst_ty.to_u64()] = .Scalar { scalar: .F16 }
+        assert safety_action(f,types,inst).rule is .Opaque
+    }
+    assert seen == 2
+    // Rounding can move an index up to the length. The reverse conversion
+    // stays open and the earlier comparison cannot justify this byte read.
+    for (index,safe) in [("i",true),("x.to_u64()",false)] {
+        let guarded = local_image("fn f(s: str, i: u64) -> (f32, u8) {
+            if i < s.len() { let x = i.to_f32(); (x, s.byte($index)) } else { (0.0f32, 0) }
+        }")?
+        let src = guarded.view_of()
+        let linked = safety_image(src)?
+        let proof = propose_safety(src,linked,0)?
+        assert (proof is .Some || inferred_indices(src,linked)? is .Some) == safe
+        if proof is .Some(p) { let _ = replay_safety(src,0,p)? }
+    }
+}
+
+test "floating division and widening preserve unrelated facts and accept exceptional results" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let bytes = local_image("fn f(x: f32, y: f64) -> (f32,f64) { (x / x, x.to_f64() / y) }")?
+    let image = safety_image(bytes.view_of())?
+    assert guard_free_flow(bytes.view_of(),image,[])? is .Ok
+    let m = image.wire.module
+    let f = m.functions[0].function
+    let seen = 0u64
+    for inst in f.blocks[0].insts {
+        let bad = inst.clone()
+        match inst.op {
+            .Cast { dst, src, src_ty, dst_ty, kind: .FloatExtend } => {
+                bad.op = .Cast { dst, src: dst, src_ty, dst_ty, kind: .FloatExtend }
+                assert safety_action(f,m.types,bad).rule is .Opaque
+                bad.op = .Cast { dst, src, src_ty, dst_ty, kind: .Bitcast }
+            }
+            .Binary { dst, operand_ty, lhs, rhs, op: .FloatDiv } => {
+                let types = m.types.clone()
+                types[operand_ty.to_u64()] = .Scalar { scalar: .F16 }
+                assert safety_action(f,types,inst).rule is .Opaque
+                bad.op = .Binary { dst, operand_ty, lhs, rhs: std.u32.MAX, op: .FloatDiv }
+                assert safety_action(f,m.types,bad).rule is .Opaque
+                bad.op = .Binary { dst, operand_ty, lhs, rhs, op: .FloatRem }
+            }
+            _ => continue
+        }
+        let a = safety_action(f,m.types,inst)
+        assert a.rule is .PureOpaque && a.value == 0 && !a.checked
+        assert safety_action(f,m.types,bad).rule is .Opaque
+        bad.op = inst.op.clone()
+        bad.ownership = .Some(.CopyReg { dst: 0, src: .Inspect(0) })
+        assert safety_action(f,m.types,bad).rule is .Opaque
+        seen += 1
+    }
+    assert seen == 3
+    let zero = blood.eval.Val.Bits { bits: 0 }
+    assert blood.eval.scalar_fold_binary(.Scalar { scalar: .F32 },.FloatDiv,zero,zero) is .Some(.Bits { bits: 0x7fc00000 })
+    let one = blood.eval.Val.Bits { bits: 1.0f64.to_bits() }
+    assert blood.eval.scalar_fold_binary(.Scalar { scalar: .F64 },.FloatDiv,one,zero) is .Some(.Bits { bits: 0x7ff0000000000000 })
+}
+
+test "copied floating slice elements need the current index and both matching bounds tags" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    for (body,safe) in [("i < xs.len()",true),("i <= xs.len()",false),("i < ys.len()",false)] {
+        let bytes = local_image("fn f(xs: [f32], ys: [f32], i: u64, d: f64) -> f64 {
+            if $body { xs[i].to_f64() / d } else { 0.0 }
+        }")?
+        let src = bytes.view_of()
+        let image = safety_image(src)?
+        assert (inferred_indices(src,image)? is .Some) == safe
+        assert propose_safety(src,image,0)? is .None
+        assert guard_free_flow(src,image,[])? is .Err
+        if !safe { continue }
+        let m = image.wire.module
+        let f = m.functions[0].function
+        let found = false
+        for b in f.blocks {
+            for inst in b.insts {
+                let .LoadPlace { dst, place } = inst.op else { continue }
+                if place.projections.len() != 1 { continue }
+                let .Index { index, elem_ty, .. } = place.projections[0] else { continue }
+                let a = safety_action(f,m.types,inst)
+                assert a.rule is .Load && a.width == 32 && !a.checked
+                let bad = inst.clone()
+                let path = place.clone()
+                path.projections[0] = .Index { index, elem_ty, bounds: .IndexMax { max: 3 } }
+                bad.op = .LoadPlace { dst, place: path.clone() }
+                assert safety_action(f,m.types,bad).rule is .Opaque
+                bad.ownership = .Some(.Copy { dst, access: .Root { at: path } })
+                assert safety_action(f,m.types,bad).rule is .Opaque
+                found = true
+            }
+        }
+        assert found
+    }
+    let bytes = local_image("fn f(xs: [f64]) -> f64 {
+        if xs.len() < 64 { return 0.0 }
+        let i = 0i64
+        let x = 0.0f64
+        while i < 16 { let j = (i << 1).to_u64() + 1; x += xs[j + 2]; i += 1 }
+        x
+    }")?
+    let src = bytes.view_of()
+    let image = safety_image(src)?
+    let .Some(p) = propose_safety(src,image,0)? else { assert false; return }
+    let dst = batch_bytes(src,p.requests)?
+    let _ = authorize_safety(src,dst.view_of(),0,p)?
+    let f = image.wire.module.functions[0].function
+    let reads = [r.clone() for r in p.requests if f.blocks[r.site.block].insts[r.site.instruction].op is .LoadPlace]
+    assert reads.len() == 1 && reads[0].spans.len() == 2
+    for span in reads[0].spans {
+        let broken = dst.clone()
+        broken[span.start] = src[span.start]
+        assert (try authorize_safety(src,broken.view_of(),0,p)) is .Err
+    }
+}
+
+test "a nested vector length needs the declared path and supplies no slot bound" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let bytes = local_image("struct Track { id: u64, weights: Vec<f32> }
+        fn f(t: Track, xs: [f32], i: u64) -> f64 {
+            if i < xs.len() { xs[i].to_f64() / t.weights.len().to_f64() } else { 0.0 }
+        }")?
+    let image = safety_image(bytes.view_of())?
+    let m = image.wire.module
+    let f = m.functions[0].function
+    let data = safety_data(m,f,image.calls)
+    let .Some(v) = inferred_indices(bytes.view_of(),image)? else { assert false; return }
+    assert v.sites.len() == 1 && v.usage.fuel > 0
+    // Keep the two nominal declarations and entry frame in the Lean test.
+    let types = [m.types[i].clone() for i in 0..9]
+    let records = [s.clone() for s in m.structs if types.any(|t| t is .Struct { def } && def == s.def)]
+    let fragment = blood.codec.pack(types)
+    bind.Pack.pack(records,mut fragment.items)
+    bind.Pack.pack(image.frames[0],mut fragment.items)
+    assert std.sys.Fs.read_text("lean/Checks/track-bir.hex")? == "${std.enc.hex_str(fragment.view_of())}\n"
+    let inst = f.blocks[2].insts[4]
+    let .BufLen { dst, source: .Place { place } } = inst.op else { assert false; return }
+    let a = safety_action(f,m.types,inst,data)
+    assert a.rule is .PureOpaque && a.value == 64 && !a.checked && a.dst == f.slots.len()+dst.to_u64()
+    assert safety_action(f,m.types,inst).rule is .Opaque
+    for j in 0..place.projections.len() {
+        let .Field { field_idx, field_ty } = place.projections[j] else { assert false; return }
+        for proj in [compiler.BirProj.Field { field_idx: field_idx ^ 1, field_ty },
+                     compiler.BirProj.Field { field_idx, field_ty: 0 },
+                     compiler.BirProj.Index { index: 4, elem_ty: field_ty, bounds: .Proved }] {
+            let bad = inst.clone()
+            let other = place.clone()
+            other.projections[j] = proj
+            bad.op = .BufLen { dst, source: .Place { place: other } }
+            assert safety_action(f,m.types,bad,data).rule is .Opaque
+        }
+    }
+    for repr in [compiler.BirRepr.Union,compiler.BirRepr.C { nopad: false }] {
+        let changed = m.clone()
+        let .Some(row) = compiler.struct_at(m,1) else { assert false; return }
+        changed.structs[row.to_u64()].repr = repr
+        assert safety_action(f,m.types,inst,safety_data(changed,f)).rule is .Opaque
+    }
+    let other = local_image("struct Pair { a: Vec<u8>, b: Vec<u8> }
+        fn f(p: Pair, i: u64) -> u8 { if i < p.a.len() { p.b[i] } else { 0 } }")?
+    let src = other.view_of()
+    let pair = safety_image(src)?
+    assert propose_safety(src,pair,0)? is .None && inferred_indices(src,pair)? is .None
+    assert guard_free_flow(src,pair,[])? is .Err
+}
+
 test "string byte reads use this live length and retain UTF-8 and mutation barriers" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
@@ -126,6 +321,65 @@ test "buffer bounds use the current sequence and reject a stale or unrelated len
         assert propose_safety(src,image,0)? is .None
         assert (proof is .Some) == proved
         if proof is .Some(v) { assert v.sites.len() == 1 && v.usage.fuel > 0 }
+    }
+}
+
+test "stock index diagnostics never turn opaque accesses into proofs" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    for (source,count) in [
+        ("fn f(v: [f16], i: u64, z: f16) -> f16 { if i < v.len() { v[i] } else { z } }",1u64),
+        ("fn f(mut v: Vec<f32>, i: u64) { if i < v.len() { v[i] = v[i] + 1.0f32 } }",2u64),
+        ("fn f(v: Vec<f32>, i: u64) -> f32 { v[i] }",0u64)
+    ] {
+        let bytes = local_image(source)?
+        let src = bytes.view_of()
+        let image = safety_image(src)?
+        let m = image.wire.module
+        let f = m.functions[0].function
+        let seen = 0u64
+        for b in f.blocks {
+            for inst in b.insts {
+                let a = safety_action(f,m.types,inst)
+                if !stock_index(f,m.types,inst,a) { continue }
+                assert a.rule is .Opaque
+                seen += 1
+            }
+        }
+        assert seen == count
+        assert inferred_indices(src,image)? is .None && propose_safety(src,image,0)? is .None
+        assert guard_free_flow(src,image,[])? is .Err
+    }
+}
+
+test "indexed call arguments keep their own checked and inferred bounds" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let p = compile("fn f(x: u8) -> u8 { x }","f")?
+    let f = p.module.functions[0].function
+    let place = compiler.BirPlace { root: 0, projections: [.Index { index: 0, elem_ty: 0, bounds: .Checked }] }
+    let inferred = place.clone()
+    inferred.projections[0] = .Index { index: 0, elem_ty: 0, bounds: .Proved }
+    let args: Vec<compiler.BirCallArg> = [.ByValue { reg: 0, convention: .Read },
+        .ByPlace { place, convention: .Read },.ByPlace { place: inferred.clone(), convention: .Read },
+        .ByPlace { place: inferred, convention: .Inout }]
+    let data = SafetyData { calls: [1] }
+    let sig = compiler.CSignature { symbol: "probe", kind: .Plain, params: [], ret: .Void,
+        errno: false, variadic_from: .None, callbacks: [] }
+    for op in [compiler.BirOp.Call { dst: 0, callee: 1, args: args.clone() },
+               compiler.BirOp.CallFn { dst: 0, callee: 1, args: args.clone() },
+               compiler.BirOp.CCall { dst: 0, errno: .None, sig, args: args.clone() }] {
+        let inst = f.blocks[0].insts[0].clone()
+        inst.op = op.clone()
+        inst.ownership = .None
+        f.blocks[0].insts = [inst.clone()]
+        let s = SafetyReview {}
+        s.inventory(f,p.module.types,p.sources[0],.None,.Some(f.def),data)
+        assert safety_action(f,p.module.types,inst,data).rule is .Opaque && !s.complete()
+        assert s.open_sites.len() == 1 && s.stock_only == [s.open_sites[0].site]
+        assert s.remaining.len() == 1 && s.remaining[0].site == s.open_sites[0].site
+        assert s.remaining[0].obligation == "argument 2: index < length"
+        assert s.inferred.len() == 0 && s.checked.len() == 0
     }
 }
 
@@ -502,6 +756,133 @@ test "a slice loop derives the index bound from this length on the strict edge o
     }
 }
 
+// Compare the type prefix, the nominal declaration and the linked entry
+// frame with the standalone Lean controls. Omit unrelated runtime frames.
+priv fn enum_fragment(image: SafetyImage, row: u32, count: u64) -> str {
+    let m = image.wire.module
+    let types = [m.types[i].clone() for i in 0..count]
+    let fragment = blood.codec.pack(types)
+    bind.Pack.pack(m.enums[row.to_u64()],mut fragment.items)
+    bind.Pack.pack(image.frames[0],mut fragment.items)
+    std.enc.hex_str(fragment.view_of())
+}
+
+test "only exhaustive entry switches justify the first active payload read" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let bytes = local_image("struct Pair { x: str, y: str }
+        enum Pick { First(Pair), Second(Pair), Skip }
+        fn f(p: Pick) -> u64 {
+            match p { .First(a) => a.x.len(), .Second(b) => b.y.len(), .Skip => 0 }
+        }")?
+    let image = safety_image(bytes.view_of())?
+    let m = image.wire.module
+    let f = m.functions[0].function
+    let .Some(d) = enum_dispatch(m,f) else { assert false; return }
+    assert d.reads.len() == 2 && guard_free_flow(bytes.view_of(),image,[])? is .Ok
+    assert propose_safety(bytes.view_of(),image,0)? is .None
+    let .Some(row) = compiler.enum_at(m,1) else { assert false; return }
+    let hex = enum_fragment(image,row,6)
+    assert std.sys.Fs.read_text("lean/Checks/enum-bir.hex")? == "$hex\n"
+    let .Switch { discr, discr_ty, cases, default_bb } = f.blocks[0].term else { assert false; return }
+    let arm = cases[0].block.to_u64()
+    let read = f.blocks[arm].insts[0]
+    // The local rule alone must still refuse this projection.
+    assert safety_action(f,m.types,read).rule is .Opaque
+    let .LoadPlace { dst, place } = read.op else { assert false; return }
+    let .Some(.Read { loan, .. }) = read.ownership else { assert false; return }
+    let .Variant { field_ty, .. } = place.projections[0] else { assert false; return }
+    for (tag,field) in [(1u32,0u64),(0u32,1u64)] {
+        let bad = f.clone()
+        let wrong = place.clone()
+        wrong.projections[0] = .Variant { variant_idx: tag, field_idx: field, field_ty }
+        bad.blocks[arm].insts[0].op = .LoadPlace { dst, place: wrong.clone() }
+        assert enum_dispatch(m,bad) is .None
+        bad.blocks[arm].insts[0].ownership = .Some(.Read { dst, access: .Root { at: wrong }, loan })
+        assert enum_dispatch(m,bad) is .None
+    }
+    for target in [default_bb,cases[0].block] {
+        let bad = f.clone()
+        bad.blocks[cases[1].block.to_u64()].term = .Jump { target }
+        assert enum_dispatch(m,bad) is .None
+    }
+    let bad = f.clone()
+    bad.blocks[default_bb.to_u64()].term = .Trap { kind: .AssertionFailed, origin: .Some(0) }
+    assert enum_dispatch(m,bad) is .None
+    let missing = cases.clone()
+    missing[1].case = 0
+    bad = f.clone()
+    bad.blocks[0].term = .Switch { discr, discr_ty, cases: missing, default_bb }
+    assert enum_dispatch(m,bad) is .None
+}
+
+test "two matching copies can dispatch a fieldless enum by value" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let bytes = local_image("@derive(Copy)
+        enum Light { Red, Amber, Green }
+        fn f(x: Light) -> str { match x { .Red => \"stop\", .Amber => \"wait\", .Green => \"go\" } }")?
+    let image = safety_image(bytes.view_of())?
+    let m = image.wire.module
+    let f = m.functions[0].function
+    let .Some(d) = enum_dispatch(m,f) else { assert false; return }
+    assert d.reads.len() == 0 && guard_free_flow(bytes.view_of(),image,[])? is .Ok
+    assert propose_safety(bytes.view_of(),image,0)? is .None
+    let .ExtractEnumTag { enum_hash, .. } = f.blocks[0].insts[3].op else { assert false; return }
+    let .Some(row) = compiler.enum_at(m,enum_hash) else { assert false; return }
+    let hex = enum_fragment(image,row,4)
+    assert std.sys.Fs.read_text("lean/Checks/light-bir.hex")? == "$hex\n"
+    let .StorePlace { place, .. } = f.blocks[0].insts[1].op else { assert false; return }
+    let changed = m.clone()
+    changed.enums[row.to_u64()].copy = false
+    assert enum_dispatch(changed,f) is .None
+    changed = m.clone()
+    changed.enums[row.to_u64()].variants[0].fields.push(compiler.BirField { name: "value", ty: f.return_type })
+    assert enum_dispatch(changed,f) is .None
+    let bad = f.clone()
+    bad.slots[place.root.to_u64()].kind = .Temp
+    assert enum_dispatch(m,bad) is .None
+    bad = f.clone()
+    bad.slots[f.params[0].slot.to_u64()].kind = .ParamBorrow
+    assert enum_dispatch(m,bad) is .None
+    for j in [0u64,2u64] {
+        let .Some(.Copy { dst, access: .Root { at } }) = f.blocks[0].insts[j].ownership else { assert false; return }
+        bad = f.clone()
+        bad.blocks[0].insts[j].ownership = .Some(.Read { dst, access: .Root { at: at.clone() }, loan: 0 })
+        assert enum_dispatch(m,bad) is .None
+        let wrong = at.clone()
+        wrong.root = if j == 0 { place.root } else { f.params[0].slot }
+        bad.blocks[0].insts[j].ownership = .Some(.Copy { dst, access: .Root { at: wrong } })
+        assert enum_dispatch(m,bad) is .None
+    }
+}
+
+test "SIMD alignment and lane checks distinguish inclusive and strict bounds" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    for (shift,index,checked) in [("i.to_u32()","i",true),("16u32","15u64",false)] {
+        let p = compile("fn f(i: u64) -> u8 {
+            let a = std.simd.u8x16.splat(i.to_u8())
+            let b = std.simd.u8x16.alignr(a, a, $shift)
+            std.simd.u8x16.lane(b, $index)
+        }","f")?
+        let f = p.module.functions[0].function
+        let s = SafetyReview {}
+        s.inventory(f,p.module.types,p.sources[0],.None)
+        assert !s.complete() && s.checked.len() == 0 && s.inferred.len() == 0
+        assert s.unmodeled.contains("LaneOp") && s.unmodeled.contains("LaneGet")
+        if checked {
+            assert s.remaining.len() == 2
+            assert s.remaining[0].operation == "LaneOp.Alignr" && s.remaining[0].obligation == "shift <= lane count"
+            assert s.remaining[1].operation == "LaneGet" && s.remaining[1].obligation == "index < lane count"
+        } else {
+            assert s.remaining.len() == 0
+            assert f.blocks[0].insts.any(|i| i.op is .LaneOp { kind: .Alignr, bounds: .Proved, .. })
+            assert f.blocks[0].insts.any(|i| i.op is .LaneGet { bounds: .Proved, .. })
+        }
+    }
+}
+
 test "unmodeled terminators are reported once per kind in encounter order" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
@@ -515,6 +896,12 @@ test "unmodeled terminators are reported once per kind in encounter order" provi
     let s = SafetyReview {}
     s.inventory(f,p.module.types,p.sources[0],.None)
     assert s.unmodeled == ["Interrupt","Trap (assertion_failed)"]
+    assert s.open_sites.len() == f.blocks.len()
+    for i in 0..f.blocks.len() {
+        let row = s.open_sites[i]
+        assert row.site.block == i && row.site.instruction == f.blocks[i].insts.len()
+        assert row.at.line == 0 && row.at.expression == ""
+    }
 }
 
 test "only the live slice length on the selected comparison edge can cover the read" provide {

@@ -281,6 +281,7 @@ priv fn CheckedBuild.automatic(mut checked: CheckedBuild, pr: Project, row: Buil
         }
         if review.unmodeled.len() > 0 {
             checked.details.push("  ${source.name} unmodeled: ${std.text.join(review.unmodeled,", ")}\n")
+            checked.details.push(review.render_open(pr.root))
         }
         for g in review.guards {
             checked.details.push("  CONDITIONAL ${source.name} at ${g.entry.label()}: slots ${std.json.encode(g.slots)} <= ${g.cap} on every visit; kept\n")

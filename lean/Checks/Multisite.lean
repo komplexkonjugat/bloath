@@ -1,4 +1,4 @@
-import Oath.BIR.Generic.Batch
+import Oath.BIR.Generic.Enum
 import Checks.Translator
 import Checks.Runner
 
@@ -168,11 +168,11 @@ def volatileRow := [0,0,125,0,2,3,0,0]
 def indexRow := [1,2,1,0,0,1,2,0,0,0,0,34,1,0,1,2,0,0,0,0,0]
 def mixedBytes := volatileRow ++ indexRow ++ [0,0]
 def mixedLayout : V31.Layout :=
-  ⟨[.number ⟨8,false⟩,.number ⟨64,false⟩,.array 0 2],[2],[1,0,1],0,mixedBytes.length,[],[],[]⟩
+  ⟨[.number ⟨8,false⟩,.number ⟨64,false⟩,.array 0 2],[2],[1,0,1],0,mixedBytes.length,[],[],[],[],[]⟩
 def mixed : Code :=
   let read := do
     let rows ← Oath.BIR.Wire.many 2 (V31.instruction mixedLayout)
-    return rows ++ [← V31.endBlock mixedLayout 1]
+    return rows.map Prod.fst ++ [← V31.endBlock mixedLayout 1]
   match read.run mixedBytes with
   | some (rows,[]) => rows.zipIdx.map fun (op,j) => (⟨0,0,j⟩,op)
   | _ => []
@@ -237,10 +237,10 @@ theorem late_visit :
 def vecTypes : List V31.Kind :=
   [.number ⟨8,false⟩,.number ⟨64,false⟩,.buffer 0,.record 7,.boolean,.float 32]
 
-def vecLayout : V31.Layout := ⟨vecTypes,[3],[2,1,0,1,4,5],0,0,[],[],[]⟩
+def vecLayout : V31.Layout := ⟨vecTypes,[3],[2,1,0,1,4,5],0,0,[],[],[],[],[]⟩
 
 def row (bytes : List Nat) (l : V31.Layout := vecLayout) : Option (Action × List Oath.BIR.Wire.Span) := do
-  let (i,[]) ← (V31.instruction {l with stop := bytes.length}).run bytes | none
+  let ((i,_,_),[]) ← (V31.instruction {l with stop := bytes.length}).run bytes | none
   return (i.action,i.fields)
 
 def vecField := [0,1,1,0,2]
@@ -266,6 +266,68 @@ theorem vec_refusal :
     openRow (vecGet.set 11 2) ∧ openRow (vecSet.set 10 1) ∧
     openRow (vecRead.set 7 1) ∧ row (vecGet.set 12 3) = none ∧
     openRow ([0,0,58] ++ vecField ++ [1,0,0]) := by decide +kernel
+
+def borrowLayout : V31.Layout :=
+  {vecLayout with types := vecTypes.set 0 .text, records := [(7,[2])]}
+def rowsLayout : V31.Layout :=
+  {borrowLayout with types := vecTypes.set 0 (.record 8), records := [(7,[2]),(8,[1,4,5])]}
+def borrowPlace := [0,2,1,0,2,2,1,0,1]
+def borrowRow := [1,0,2,0] ++ borrowPlace ++ [3,0,34,2] ++ borrowPlace ++ [0,0]
+
+theorem borrow_decode :
+    row borrowRow borrowLayout = some (.borrow 2 0 1,[]) ∧
+    row borrowRow rowsLayout = some (.borrow 2 0 1,[]) ∧
+    V31.supported [] {action := .borrow 2 0 1} = false ∧
+    promote {action := .borrow 2 0 1} = {action := .borrow 2 0 1} ∧
+    execute guardState context.memory {action := .borrow 2 0 1} = .assign (.reg 2) 0 ∧
+    execute guardState context.memory {action := .borrow 2 0 3} = .request [] ∧
+    (let s := guardState.write (.slot 0) (.array 1 (fun _ => 0))
+     execute s context.memory {action := .borrow 2 0 1,origin := some 9} =
+       finish s context.memory (.proofGap (some 9))) := by
+  exact ⟨by decide +kernel,by decide +kernel,rfl,rfl,rfl,rfl,rfl⟩
+
+theorem borrow_refusal :
+    openRow (borrowRow.set 2 3) borrowLayout ∧ openRow (borrowRow.set 4 1) borrowLayout ∧
+    openRow (borrowRow.set 7 1) borrowLayout ∧ openRow (borrowRow.set 21 3) borrowLayout ∧
+    openRow (borrowRow.set 10 3) borrowLayout ∧ openRow (borrowRow.set 24 1) borrowLayout ∧
+    openRow (borrowRow.set 12 0) borrowLayout ∧ openRow (borrowRow.set 25 0) borrowLayout ∧
+    openRow ((borrowRow.set 12 0).set 25 0) borrowLayout ∧
+    openRow ([1,2,2,0] ++ borrowPlace ++ [0,34,2] ++ borrowPlace ++ [0,0]) borrowLayout ∧
+    openRow borrowRow {borrowLayout with regs := [2,4,0]} ∧
+    openRow borrowRow {borrowLayout with regs := [2,1,1]} ∧
+    openRow borrowRow {borrowLayout with types := borrowLayout.types.set 2 (.buffer 1)} ∧
+    openRow borrowRow {borrowLayout with records := [(7,[2,2])]} ∧
+    openRow borrowRow {rowsLayout with records := [(7,[2])]} ∧
+    openRow borrowRow {rowsLayout with records := [(7,[2]),(8,[2])]} := by
+  repeat' apply And.intro
+  all_goals decide +kernel
+
+-- Ranges and UTF-8 validation are reported separately by the CLI.
+-- These operations still issue requests and have no editable fields.
+theorem window_refusal :
+    openRow [0,0,50,3,1,0,1,2,0,0,0] ∧
+    openRow [0,0,50,3,1,0,1,2,1,0,0] ∧
+    openRow ([0,0,62,3,0] ++ vecField ++ [1,3,0,0,0,0]) ∧
+    openRow ([0,0,62,3,0] ++ vecField ++ [1,3,1,0,0,0]) ∧
+    openRow ([0,0,63,3] ++ vecField ++ [1,3,0,0,0]) ∧
+    openRow ([0,0,63,3] ++ vecField ++ [1,3,1,0,0]) := by decide +kernel
+
+def recordLayout : V31.Layout :=
+  {vecLayout with types := vecTypes ++ [.record 8], slots := [6], records := [(8,[1,3,3]),(7,[2])]}
+def nestedField := [0,2,1,1,3,1,0,2]
+def nestedLen := [0,0,53,3,0] ++ nestedField ++ [0,0]
+
+theorem record_decode :
+    row nestedLen recordLayout = some (.pureOpaque 3 64,[]) ∧
+    row ((nestedLen.set 8 2).set 3 1) recordLayout = some (.pureOpaque 1 64,[]) ∧
+    openRow nestedLen vecLayout ∧ openRow nestedLen {recordLayout with records := [(8,[1,3,3])]} ∧
+    openRow (nestedLen.set 8 0) recordLayout ∧ openRow (nestedLen.set 11 1) recordLayout ∧
+    openRow (nestedLen.set 9 2) recordLayout ∧ openRow (nestedLen.set 12 0) recordLayout ∧
+    openRow (nestedLen.set 3 2) recordLayout ∧
+    openRow ([0,0,54,2,0] ++ nestedField ++ [1,0,0,0,0]) recordLayout ∧
+    openRow ([0,0,55] ++ nestedField ++ [1,2,0,0,0,0]) recordLayout := by
+  repeat' apply And.intro
+  all_goals decide +kernel
 
 def changed : Code :=
   [(⟨0,0,0⟩,{action := .length 3 0}), (⟨0,0,1⟩,{action := .pureStore 0}),
@@ -296,13 +358,208 @@ theorem data_decode :
     row [0,0,4,4,4,3,4,0,0] = some (.complement 4 1 4,[]) ∧
     row [0,0,4,2,0,4,2,0,0] = some (.complement 2 8 2,[]) ∧
     row [0,0,5,5,5,16,5,5,0,0] = some (.pureOpaque 5 0,[]) ∧
-    openRow [0,0,5,5,5,19,5,5,0,0] ∧
+    row [0,0,5,5,5,19,5,5,0,0] = some (.pureOpaque 5 0,[]) ∧
+    openRow [0,0,5,5,5,20,5,5,0,0] ∧
     plain ⟨8,false⟩ 34 3 9 = some 6 ∧ plain ⟨8,true⟩ 35 128 9 = some 192 := by
   decide +kernel
 
 def dataLayout : V31.Layout :=
   {vecLayout with types := vecTypes ++ [.record 10,.tuple [0,0],.enumeration 11,.text],
-                  regs := vecLayout.regs ++ [6,7,8,9]}
+                   regs := vecLayout.regs ++ [6,7,8,9]}
+
+def castLayout : V31.Layout :=
+  {vecLayout with types := [.number ⟨64,true⟩,.number ⟨64,false⟩,.float 32,.float 64,.float 16],
+                  regs := [0,1,2,3,4]}
+
+def sampleLayout (w : Nat) := {mixedLayout with types := [.float w,.number ⟨64,false⟩,.slice 0]}
+
+theorem float_decode :
+    row [0,0,6,3,2,3,7,2,0,0] castLayout = some (.pureOpaque 3 0,[]) ∧
+    row [0,0,5,3,3,19,3,3,0,0] castLayout = some (.pureOpaque 3 0,[]) ∧
+    row indexRow (sampleLayout 32) = some (.guard (.load 1 0 0) .checked,
+      [⟨9,10,.ownership⟩,⟨18,19,.bounds⟩]) ∧
+    row ((indexRow.set 9 1).set 18 1) (sampleLayout 64) = some (.guard (.load 1 0 0) .proved,
+      [⟨9,10,.ownership⟩,⟨18,19,.bounds⟩]) := by decide +kernel
+
+theorem float_refusal :
+    openRow [0,0,6,3,2,3,7,3,0,0] castLayout ∧
+    openRow [0,0,6,2,3,2,7,3,0,0] castLayout ∧
+    openRow [0,0,6,2,3,2,8,3,0,0] castLayout ∧
+    openRow [0,0,5,3,3,19,3,2,0,0] castLayout ∧
+    openRow [0,0,5,2,3,19,3,3,0,0] castLayout ∧
+    openRow [0,0,5,4,4,19,4,4,0,0] castLayout ∧
+    openRow [0,0,5,1,1,19,1,1,0,0] castLayout ∧
+    openRow [1,3,3,0,2,0,5,3,3,19,3,3,0,0] castLayout ∧
+    openRow indexRow (sampleLayout 16) ∧
+    openRow indexRow {sampleLayout 32 with regs := [0,0,1]} ∧
+    openRow [1,2,1,0,0,1,2,0,0,2,3,0,34,1,0,1,2,0,0,2,3,0,0] (sampleLayout 32) ∧
+    openRow (indexRow.set 9 1) (sampleLayout 32) ∧
+    openRow (indexRow.set 7 2) (sampleLayout 64) ∧
+    openRow [0,0,35,0,1,2,0,0,0,1,0,0] (sampleLayout 32) := by
+  repeat' apply And.intro
+  all_goals decide +kernel
+
+theorem floatCast_decode :
+    row [0,0,6,2,1,2,4,1,0,0] castLayout = some (.pureOpaque 2 0,[]) ∧
+    row [0,0,6,3,0,3,3,0,0,0] castLayout = some (.pureOpaque 3 0,[]) ∧
+    row [0,0,6,3,1,3,4,1,0,0] castLayout = some (.pureOpaque 3 0,[]) ∧
+    row [0,0,6,2,0,2,3,0,0,0] castLayout = some (.pureOpaque 2 0,[]) ∧
+    row [0,0,6,1,0,1,9,0,0,0] castLayout = some (.cast 1 ⟨64,true⟩ ⟨64,false⟩ 0,[]) := by
+  decide +kernel
+
+-- Wrong signedness, register declarations, ownership, narrowing to f16,
+-- saturating reverse conversion and width-changing bitcasts stay open.
+theorem floatCast_refusal :
+    openRow [0,0,6,2,1,2,3,1,0,0] castLayout ∧
+    openRow [0,0,6,3,0,3,4,0,0,0] castLayout ∧
+    openRow [0,0,6,2,1,2,4,0,0,0] castLayout ∧
+    openRow [0,0,6,3,1,2,4,1,0,0] castLayout ∧
+    openRow [1,3,2,0,1,0,6,2,1,2,4,1,0,0] castLayout ∧
+    openRow [0,0,6,4,1,4,4,1,0,0] castLayout ∧
+    openRow [0,0,6,1,2,1,6,2,0,0] castLayout ∧
+    openRow [0,0,6,2,1,2,9,1,0,0] castLayout := by
+  decide +kernel
+
+def bitsLayout : V31.Layout :=
+  {castLayout with types := castLayout.types ++ [V31.Kind.number ⟨32,false⟩,.number ⟨16,false⟩],
+                   regs := [0,1,2,3,4,5,6]}
+
+theorem floatBits_decode :
+    row [0,0,6,3,1,3,9,1,0,0] bitsLayout = some (.pureOpaque 3 0,[]) ∧
+    row [0,0,6,1,3,1,9,3,0,0] bitsLayout = some (.pureOpaque 1 64,[]) ∧
+    row [0,0,6,2,5,2,9,5,0,0] bitsLayout = some (.pureOpaque 2 0,[]) ∧
+    row [0,0,6,5,2,5,9,2,0,0] bitsLayout = some (.pureOpaque 5 32,[]) ∧
+    row [0,0,7,2,8,0,2,0,0] bitsLayout = some (.pureOpaque 2 0,[]) ∧
+    row [0,0,7,3,9,4,3,0,0] bitsLayout = some (.pureOpaque 3 0,[]) := by
+  decide +kernel
+
+theorem floatBits_refusal :
+    openRow [0,0,6,0,3,0,9,3,0,0] bitsLayout ∧
+    openRow [0,0,6,4,6,4,9,6,0,0] bitsLayout ∧
+    openRow [0,0,6,1,2,1,9,2,0,0] bitsLayout ∧
+    openRow [0,0,6,1,3,1,9,2,0,0] bitsLayout ∧
+    openRow [0,0,6,2,3,1,9,3,0,0] bitsLayout ∧
+    openRow [1,3,1,0,3,0,6,1,3,1,9,3,0,0] bitsLayout ∧
+    openRow [0,0,7,4,10,0,4,0,0] bitsLayout ∧
+    openRow [0,0,7,1,3,0,1,0,0] bitsLayout ∧
+    openRow [0,0,7,2,8,0,3,0,0] bitsLayout ∧
+    openRow [0,0,7,3,8,1,2,0,0] bitsLayout ∧
+    openRow [1,3,2,0,2,0,7,2,8,0,2,0,0] bitsLayout ∧
+    row [0,0,7,2,8,5,2,0,0] bitsLayout = none := by
+  repeat' apply And.intro
+  all_goals decide +kernel
+
+def laneLayout := {vecLayout with types := [.float 32,.floatLanes 32 8,.boolean,.array 2 8,
+                                             .float 64,.floatLanes 64 2,.array 2 2],
+                                   regs := [0,1,2,3,4,5,6]}
+def selectRow := [0,0,105,1,1,1,4,3,3,1,1,0,1,0,0]
+def reduceRow := [0,0,105,1,0,1,10,1,1,0,1,0,0]
+
+theorem lanes_decode :
+    row [0,0,10,1,1,0,0,0] laneLayout = some (.pureOpaque 1 0,[]) ∧
+    row [0,0,9,5,5,19,5,5,0,0] laneLayout = some (.pureOpaque 5 0,[]) ∧
+    row [0,0,9,3,1,25,1,1,0,0] laneLayout = some (.pureOpaque 3 0,[]) ∧
+    row selectRow laneLayout = some (.pureOpaque 1 0,[]) ∧
+    row reduceRow laneLayout = some (.pureOpaque 0 0,[]) := by
+  decide +kernel
+
+theorem lanes_refusal :
+    let splat := [0,0,10,1,1,0,0,0]
+    openRow splat {laneLayout with types := [.float 32,.floatLanes 32 0]} ∧
+    openRow splat {laneLayout with types := [.float 32,.floatLanes 32 65]} ∧
+    openRow splat {laneLayout with types := [.float 16,.floatLanes 16 8]} ∧
+    openRow (splat.set 5 4) laneLayout ∧
+    openRow [0,0,9,1,1,0,1,1,0,0] laneLayout ∧
+    openRow [0,0,9,1,1,20,1,1,0,0] laneLayout ∧
+    openRow [0,0,9,1,1,16,5,1,0,0] laneLayout ∧
+    openRow [0,0,9,1,1,25,1,1,0,0] laneLayout ∧
+    openRow [0,0,9,6,1,25,1,1,0,0] laneLayout ∧
+    openRow (selectRow.set 8 6) laneLayout ∧
+    openRow (selectRow.set 9 5) laneLayout ∧
+    openRow (selectRow.set 12 0) laneLayout ∧
+    openRow (reduceRow.set 4 4) laneLayout ∧
+    openRow (reduceRow.set 6 1) laneLayout ∧
+    openRow [0,0,105,1,0,1,10,2,1,1,0,1,0,0] laneLayout ∧
+    openRow [0,0,105,1,0,1,10,1,1,1,0,0,1,0,0] laneLayout ∧
+    openRow [1,3,1,0,0,0,10,1,1,0,0,0] laneLayout := by
+  repeat' apply And.intro
+  all_goals decide +kernel
+
+-- A borrowed field carries a second copy of the place in its ownership
+-- row. Both must match the layout and the actual destination register.
+def enumLayout := {dataLayout with slots := [8,8], enums := [(11,⟨[[0],[0]],false,0⟩)]}
+def armBytes (k : Nat) :=
+  let path := [0,1,0,k,0,0]
+  [1,0,2,0] ++ path ++ [1,0,34,2] ++ path ++ [0,0]
+def armRead (k : Nat) := Action.variantRead 2 8 11 0 k 0 ((armBytes k).take 20)
+
+theorem enum_decode :
+    row (armBytes 0) enumLayout = some (armRead 0,[]) ∧
+    openRow ((armBytes 0).set 7 1) enumLayout ∧ openRow ((armBytes 0).set 1 2) enumLayout ∧
+    openRow (armBytes 2) enumLayout ∧ openRow (armBytes 0) {enumLayout with enums := [(11,⟨[[1]],false,0⟩)]} ∧
+    openRow [0,0,29,2,12,8,0,0] enumLayout ∧
+    V31.supported [] {action := armRead 0} = false := by
+  repeat' apply And.intro
+  all_goals decide +kernel
+
+-- The first block copies a by-value parameter into a local and switches
+-- on the tag of the second copy. Change either load to a borrow or
+-- change just the ownership place of the reload.
+def copiedEntry (borrowFirst borrowSecond : Bool) (slot : Nat) : Bool :=
+  let load := fun d s (borrow : Bool) =>
+    (if borrow then [1,0,d,0,s,0,1] else [1,2,d,0,s,0]) ++ [0,34,d,s,0,0,0]
+  let bytes := [0,0,4] ++ load 3 1 borrowFirst ++ [0,0,35,0,0,3,0,0] ++
+    (load 8 0 borrowSecond).set 4 slot ++ [0,0,29,2,11,8,0,0,2,2,0,2,0,1,1,2,3,0]
+  let l := {enumLayout with
+    stop := bytes.length, regs := enumLayout.regs.set 3 8, enums := [(11,⟨[[],[]],true,0⟩)]}
+  match (V31.blockAt l 4 0).run bytes with
+  | some (b,[]) => (b.enumRole matches .copied) &&
+      (b.body.map Instruction.action == [.copy (.reg 3) (.slot 1) false,
+        .copy (.slot 0) (.reg 3) false, .copy (.reg 8) (.slot 0) false, .enumTag 2 8 11 8])
+  | _ => false
+
+theorem copied_decode :
+    copiedEntry false false 0 = true ∧ copiedEntry true false 0 = false ∧
+    copiedEntry false true 0 = false ∧ copiedEntry false false 1 = false := by
+  repeat' apply And.intro
+  all_goals decide +kernel
+
+theorem copied_refusal :
+    let accept := V31.EnumRole.copied.entry
+    accept ⟨[[],[]],true,0⟩ 2 0 = true ∧ accept ⟨[[],[]],false,0⟩ 2 0 = false ∧
+    accept ⟨[[],[]],true,4⟩ 2 0 = false ∧ accept ⟨[[],[0]],true,0⟩ 2 0 = false ∧
+    accept ⟨[[],[]],true,0⟩ 4 0 = false ∧ accept ⟨[[],[]],true,0⟩ 2 1 = false := by
+  decide +kernel
+
+def choice : V31.EnumSwitch := ⟨0,11,1,0,3,8,4,8,[1,1],[(0,1),(1,2)],3⟩
+
+def branches (d : V31.EnumSwitch) (read tail : Action) : V31.Image :=
+  let code : Code := [
+    (⟨0,0,0⟩,{action := .copy (.reg 3) (.slot 1) false}),
+    (⟨0,0,1⟩,{action := .copy (.slot 0) (.reg 3) false}),
+    (⟨0,0,2⟩,{action := .copy (.reg 8) (.slot 0) false}),
+    (⟨0,0,3⟩,{action := .enumTag 4 8 11 8}),
+    (⟨0,0,4⟩,{action := .switch 4 d.cases 3}),
+    (⟨0,1,0⟩,{action := read}), (⟨0,1,1⟩,{action := .ret 2}),
+    (⟨0,2,0⟩,{action := .literal 5 0}), (⟨0,2,1⟩,{action := tail}),
+    (⟨0,3,0⟩,{action := .trap 8})]
+  ⟨[],0,0,[],code,some (1,11,[1,1])⟩
+
+theorem enum_refusal :
+    let check := fun d a t => V31.EnumSwitch.validate d (branches d a t)
+    check choice (armRead 0) (.ret 5) = true ∧ check choice (armRead 1) (.ret 5) = false ∧
+    check choice (armRead 0) (.jump 1) = false ∧ check choice (armRead 0) (.jump 3) = false ∧
+    check {choice with cases := [(0,1)]} (armRead 0) (.ret 5) = false ∧
+    check {choice with cases := [(0,1),(1,1)]} (armRead 0) (.ret 5) = false ∧
+    check {choice with cases := [(0,1),(1,3)]} (armRead 0) (.ret 5) = false := by
+  dsimp only
+  repeat' apply And.intro
+  all_goals decide +kernel
+
+theorem inactive_payload :
+    let s : State := ⟨0,⟨1,0,fun _ => some (.variant 11 1 [7])⟩,[]⟩
+    execute s context.memory {action := armRead 0} = .request ((armBytes 0).take 20) ∧
+    execute s context.memory {action := armRead 1} = .assign (.reg 2) 8 := ⟨rfl,rfl⟩
 
 theorem data_frames :
     V31.plainTypes [.number ⟨8,false⟩,.record 2,.tuple [0,1],.buffer 2,.enumeration 4,
@@ -316,7 +573,7 @@ theorem data_frames :
     row [0,0,25,7,7,2,2,2,0,0] dataLayout = some (.pureOpaque 7 0,[]) ∧
     row [0,0,27,2,6,6,0,0,0] dataLayout = some (.pureOpaque 2 8,[]) ∧
     row [0,0,28,8,11,1,1,2,0,0] dataLayout = some (.pureOpaque 8 0,[]) ∧
-    row [0,0,29,2,11,8,0,0] dataLayout = some (.pureOpaque 2 8,[]) ∧
+    row [0,0,29,2,11,8,0,0] dataLayout = some (.enumTag 2 8 11 8,[]) ∧
     row [0,0,30,2,11,1,0,8,0,0] dataLayout = some (.pureOpaque 2 8,[]) ∧
     row [0,0,39,9,1,97,0,0] dataLayout = some (.pureOpaque 9 0,[]) ∧
     row [0,0,40,1,9,0,0] dataLayout = some (.strLen 1 9,[]) ∧
@@ -387,7 +644,7 @@ theorem stale_string :
 def callRow := [0,0,69,1,5,1,0,3,0,0,0]
 def direct (g : Nat) := Action.direct 1 64 g 1 (callRow.take 9)
 def helper (g : Nat) (a : Action) : V31.Body :=
-  ⟨g,some 1,[(⟨g,0,0⟩,{action := a}), (⟨g,0,1⟩,{action := .ret 1})]⟩
+  ⟨g,some 1,[(⟨g,0,0⟩,{action := a}), (⟨g,0,1⟩,{action := .ret 1})],none⟩
 def leaf := helper 5 (.literal 1 0)
 def nested := helper 4 (direct 5)
 
@@ -425,8 +682,91 @@ theorem unknown_return : ¬ Authorized afterCall [byteRequest] (.run textState,c
   refine ⟨_,_,⟨reached,rfl⟩,iff_of_false ?_ Bool.false_ne_true⟩
   exact fun ok => Bool.false_ne_true ((passes_iff (w := context)).mpr ok)
 
+-- Native tests compare these three v31 fields byte for byte with a
+-- fresh link: the type prefix, enum declaration and entry frame.
+def enumFrame (d : V31.EnumSwitch) (bytes : List Nat) : Bool :=
+  let read : Oath.BIR.Wire.Read V31.Image := do
+    let types ← V31.vector V31.typeNode
+    let (_,some layout) ← V31.enumDef types | failure
+    let (span,b) ← V31.frameAt bytes.length types [] [] [] [layout] [] 0 0
+    return ⟨[],2,0,[span],b.code,b.enumInput⟩
+  match read.run bytes with
+  | some (p,[]) => d.validate p
+  | _ => false
+
+def recordFrame (bytes : List Nat) : Option V31.Body :=
+  let read : Oath.BIR.Wire.Read V31.Body := do
+    let types ← V31.vector V31.typeNode
+    let structs ← V31.vector (V31.structDef types)
+    let (_,b) ← V31.frameAt bytes.length types [] [] [] [] (structs.filterMap Prod.snd) 0 0
+    return b
+  match read.run bytes with
+  | some (b,[]) => some b
+  | _ => none
+
+def borrowFrame (bytes : List Nat) : Bool :=
+  (recordFrame bytes).any fun b =>
+    let atPc := fun k pc => (fetch b.code ⟨0,k,pc⟩).map fun i => (i.action,i.fields)
+    decide (atPc 0 3 = some (.length 2 1,[]) ∧ atPc 2 6 = some (.borrow 13 1 11,[]))
+
+-- Track.weights.len() supplies a divisor. The read of xs[i] still has
+-- its own guard and two distinct bounds fields in the linked frame.
+def trackFrame (bytes : List Nat) : Bool :=
+  (recordFrame bytes).any fun b =>
+    let atPc := fun pc => (fetch b.code ⟨0,2,pc⟩).map fun i => (i.action,i.fields)
+    decide (atPc 1 = some (.guard (.load 5 1 4) .proved,[⟨403,404,.ownership⟩,⟨413,414,.bounds⟩]) ∧
+      atPc 2 = some (.pureOpaque 6 0,[]) ∧ atPc 4 = some (.pureOpaque 8 64,[]) ∧
+      atPc 6 = some (.pureOpaque 10 0,[]))
+
+-- The linked function converts an unsigned word to f32, takes its square
+-- root, splats, multiplies, compares, selects and sums, then reads the bits.
+def laneFrame (bytes : List Nat) : Bool :=
+  let read : Oath.BIR.Wire.Read V31.Body := do
+    let types ← V31.vector V31.typeNode
+    let (_,b) ← V31.frameAt bytes.length types [] [] [] [] [] 0 0
+    return b
+  match read.run bytes with
+  | some (b,[]) =>
+    let expected := [(1,1),(2,2),(3,3),(7,6),(11,9),(14,12),(15,13),(16,14)]
+    expected.all fun (pc,d) =>
+      let action := (fetch b.code ⟨0,0,pc⟩).map fun i => (i.action,i.fields)
+      decide (action = some (.pureOpaque d (if pc = 16 then 32 else 0),[]))
+  | _ => false
+
 -- The compiled suite also exercises the controls on full linked frames.
 def tests : IO Unit := do
+  let rows ← Checks.faultBytes "borrow"
+  require "linked vector borrow: record declarations, ownership, index and both modes"
+    (borrowFrame rows && !borrowFrame (rows.set 31 5) && !borrowFrame (rows.set 44 3) &&
+      !borrowFrame (rows.set 761 12) && !borrowFrame (rows.set 783 10) &&
+      !borrowFrame (rows.set 771 0) && !borrowFrame (rows.set 785 0))
+  let lanes ← Checks.faultBytes "lanes"
+  require "linked float bitcasts, math and SIMD: register, kind, mask shape and operand checks"
+    (laneFrame lanes && !laneFrame (lanes.set 238 3) && !laneFrame (lanes.set 247 9) &&
+      !laneFrame (lanes.set 258 0) && !laneFrame (lanes.set 304 0) && !laneFrame (lanes.set 12 4) &&
+      !laneFrame (lanes.set 394 10) && !laneFrame (lanes.set 408 1) && !laneFrame (lanes.set 423 0))
+  let track ← Checks.faultBytes "track"
+  require "linked nested length: declaration, path and representation"
+    (trackFrame track && !trackFrame (track.set 34 4) && !trackFrame (track.set 463 0) &&
+      !trackFrame (track.set 466 1) && !trackFrame (track.set 40 5))
+  require "linked float load, widening and division: own bounds, result and operand types"
+    (!trackFrame (track.set 403 0) && !trackFrame (track.set 413 0) &&
+      !trackFrame (track.set 422 2) && !trackFrame (track.set 489 8))
+  let pick ← Checks.faultBytes "enum"
+  let pickFrame := enumFrame ⟨0,1,0,1,0,6,11,8,[1,1,0],[(0,4),(1,5),(2,6)],8⟩
+  require "linked enum, switch width and ordered cases"
+    (pickFrame pick && !pickFrame (pick.set 395 1) && !pickFrame (pick.set 399 0))
+  require "wrong active variant in the place alone and in both copies"
+    (!pickFrame (pick.set 547 1) && !pickFrame ((pick.set 536 1).set 547 1))
+  require "another jump to an arm or the fallback"
+    (!pickFrame (pick.set 610 4) && !pickFrame (pick.set 610 8))
+  let light ← Checks.faultBytes "light"
+  let byValue := enumFrame ⟨0,1,0,1,0,4,7,8,[0,0,0],[(0,4),(1,5),(2,6)],8⟩
+  require "linked fieldless enum: Copy flag, alignment, parameter and local slot kinds"
+    (byValue light && !byValue (light.set 35 0) && !byValue (light.set 33 4) &&
+      !byValue (light.set 199 4) && !byValue (light.set 213 1))
+  require "copied switch: ownership root, tag source and default target"
+    (!byValue (light.set 271 0) && !byValue (light.set 287 0) && !byValue (light.set 300 4))
   let src ← Checks.faultBytes "owned/cells"
   let dst := edit src
   let some p := V31.decode src | throw (IO.userError "missing v31 cells")
