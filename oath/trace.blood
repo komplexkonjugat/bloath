@@ -207,6 +207,15 @@ fn Trace.instruction(mut t: Trace, m: compiler.BirModule, mut frame: Frame, inst
 {
     let site = Site { function: frame.function, origin: inst.origin }
     if t.owned && t.byte_access(m,mut frame,inst,site)? { return }
+    if inst.op is .LoadConstDef { dst, def_hash } {
+        let bad = Problem { why: "expected a typed baked scalar constant" }
+        if inst.ownership is .Some { fail bad }
+        let ty = m.functions[frame.function.to_u64()].function.reg_types.get_cloned(dst.to_u64()) ?? fail bad
+        let .Some(.Literal(value)) = baked_value(m.types,m.consts,m.baked,def_hash,ty) else { fail bad }
+        let folded = inst.clone()
+        folded.op = .Const { dst, value }
+        return t.instruction(m,mut frame,folded)?
+    }
     let (dst,v) = match inst.op {
         .Const { dst, value } => {
             let v = match value {

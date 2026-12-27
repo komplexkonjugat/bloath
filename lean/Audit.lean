@@ -301,6 +301,14 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Generic.Memory.unwind_frame
 #print axioms Oath.BIR.Generic.Memory.frame
 #print axioms Oath.BIR.Generic.request_step
+#print axioms Oath.BIR.Generic.assign_iff
+#print axioms Oath.BIR.Generic.assign_step
+#print axioms Oath.BIR.Generic.assign_frame
+#print axioms Oath.BIR.Generic.pure_register
+#print axioms Oath.BIR.Generic.pure_slot
+#print axioms Oath.BIR.Generic.bufGet_iff
+#print axioms Oath.BIR.Generic.bufSet_iff
+#print axioms Oath.BIR.Generic.bufSet_frame
 #print axioms Oath.BIR.Generic.opaque_step
 #print axioms Oath.BIR.Generic.replacement
 #print axioms Oath.BIR.Generic.fetch_rewrite
@@ -320,6 +328,7 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Generic.Batch.scanned
 #print axioms Oath.BIR.Generic.Batch.validated
 #print axioms Oath.BIR.Generic.Batch.Exact.changed
+#print axioms Oath.BIR.Generic.Batch.Exact.buffer
 #print axioms Oath.BIR.Generic.Batch.scan_permute
 #print axioms Oath.BIR.Generic.Batch.permute
 #print axioms Oath.BIR.Generic.Batch.Exact.safe
@@ -335,6 +344,11 @@ import Lean.Util.CollectAxioms
 #print axioms Checks.Multisite.opaque_reply
 #print axioms Checks.Multisite.opaque_index
 #print axioms Checks.Multisite.late_visit
+#print axioms Checks.Multisite.vec_decode
+#print axioms Checks.Multisite.vec_refusal
+#print axioms Checks.Multisite.stale_buffer
+#print axioms Checks.Multisite.data_decode
+#print axioms Checks.Multisite.data_frames
 #print axioms Checks.Primes.pairs_iff
 #print axioms Checks.Primes.recurrence
 #print axioms Checks.Primes.count_denotes

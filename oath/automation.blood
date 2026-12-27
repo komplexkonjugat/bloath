@@ -104,6 +104,22 @@ priv fn nonzero(mut g: Tree, c: Context, n: u32, zero: u32) -> Option<u32> {
 priv fn strict(mut g: Tree, c: Context, x: u32, y: u32) -> Option<u32> {
     let lt = g.call("lt",[x,y])
     if c.get(lt,true) is .Some(p) { return .Some(p) }
+    // same(x,y) is both(le(x,y),le(y,x)). Transport the negative
+    // equation along a known first conjunct, leaving Fails(le(y,x)).
+    let le = g.call("le",[x,y])
+    let eq = g.call("same",[x,y])
+    if c.get(le,true) is .Some(h) && c.get(eq,false) is .Some(ne) {
+        let b = g.prim(.Bool)
+        let z = g.var(c.depth)
+        let path = g.builtin(.Id,[b,le,z])
+        let reverse = g.call("le",[y,x])
+        let both = g.call("both",[z,reverse])
+        let no = g.call("Fails",[both])
+        let motive = g.bind_all([b,path],no,false)
+        let truth = g.prim(.True)
+        let failure = g.builtin(.IdElim,[b,le,motive,ne,truth,h])
+        return .Some(g.call("not_le",[y,x,failure]))
+    }
     let zero = g.num(0)
     if x == zero && g.nodes[y.to_u64()] is .App { callee, .. } && g.nodes[callee.to_u64()] is .Const(.Succ) {
         return .Some(reflexive(mut g,true))
@@ -129,9 +145,58 @@ priv fn strict(mut g: Tree, c: Context, x: u32, y: u32) -> Option<u32> {
     .None
 }
 
+// 1 << k is positive for k < w. Use the zero-quotient decomposition
+// of the product, so the checker never evaluates divmod on 2^k.
+priv fn one_hot_positive(mut g: Tree, c: Context, y: u32) -> Option<u32> {
+    let rem = g.args(y,"remainder",2) ?? return .None
+    let mul = g.args(rem[0],"mul",2) ?? return .None
+    let one = g.num(1)
+    if mul[0] != one { return .None }
+    let succ = g.prim(.Succ)
+    let .App { callee: a, argument: ck } = g.nodes[mul[1].to_u64()] else { return .None }
+    let .App { callee: b, argument: cw } = g.nodes[rem[1].to_u64()] else { return .None }
+    if a != succ || b != succ { return .None }
+    let k = (g.args(ck,"capacity",1) ?? return .None)[0]
+    let w = (g.args(cw,"capacity",1) ?? return .None)[0]
+    let h = strict(mut g,c,k,w) ?? return .None
+    let next = g.app(succ,k)
+    let cap = g.call("capacity",[next])
+    let first = g.call("le_add",[ck,ck])
+    let last = g.call("capacity_mono",[next,w,h])
+    let scale = mul[1]
+    let small = g.call("le_trans",[scale,cap,cw,first,last])
+    let n = rem[0]
+    let d = rem[1]
+    let zero = g.num(0)
+    let nat = g.prim(.Nat)
+    let z = g.var(c.depth)
+    let path = g.builtin(.Id,[nat,n,z])
+    let back = g.builtin(.Id,[nat,z,n])
+    let motive = g.bind_all([nat,path],back,false)
+    let refl = g.builtin(.Refl,[nat,n])
+    let unit = g.call("one_mul",[scale])
+    let reverse = g.builtin(.IdElim,[nat,n,motive,refl,scale,unit])
+    let times = g.call("mul",[d,zero])
+    let empty = g.call("mul_zero",[d])
+    let plus = g.call("add",[])
+    let decomposition = g.call("map2",[nat,nat,nat,plus,times,zero,scale,n,empty,reverse])
+    let nz = reflexive(mut g,true)
+    let pair = g.call("divmod_unique",[n,d,zero,scale,nz,decomposition,small])
+    let q = g.call("quotient",[n,d])
+    let left = g.builtin(.Id,[nat,q,zero])
+    let right = g.builtin(.Id,[nat,y,scale])
+    let fiber = g.bind_all([left],right,false)
+    let equal = g.builtin(.Second,[left,fiber,pair])
+    let le = g.call("le",[])
+    let boolean = g.prim(.Bool)
+    let same = g.builtin(.Refl,[nat,one])
+    .Some(g.call("map2",[nat,nat,boolean,le,one,one,y,scale,same,equal]))
+}
+
 priv fn weak_order(mut g: Tree, c: Context, x: u32, y: u32) -> Option<u32> {
     if x == y { return .Some(g.call("le_refl",[x])) }
     if x == g.num(0) { return .Some(reflexive(mut g,true)) }
+    if x == g.num(1) && one_hot_positive(mut g,c,y) is .Some(h) { return .Some(h) }
     if g.args(y,"add",2) is .Some(a) && a[0] == x { return .Some(g.call("le_add",a)) }
     if g.args(x,"quotient",2) is .Some(a) && a[0] == y { return .Some(g.call("quotient_le",a)) }
     if strict(mut g,c,x,y) is .Some(h) { return .Some(g.call("weaken",[x,y,h])) }

@@ -164,10 +164,23 @@ the flow proof against the linked function. The report shows
 operations prevent this result. This proof covers local safety only.
 It gives no termination guarantee and authorizes no edits.
 
-Read-only inspection treats wrapping shifts (`@overflow(wrap)`),
+Local safety treats wrapping shifts (`@overflow(wrap)`),
 Boolean `!` and bitwise `~` as trap-free. It uses the full result range
 of each type. A checked shift still needs a bound on the shift count.
 Mutable slice and array parameters remain unsupported.
+
+Scalar proofs can use baked constants such as `std.u64.MAX`. For example,
+`if w == 64 { std.u64.MAX } else { (1u64 << w) - 1 }` needs `requires w <= 64`.
+The entry check stays in the executable. A failed requirement at a call
+site still counts against its caller.
+
+Local safety preserves unrelated facts across aggregate construction,
+field reads, string literals, lengths and equality. A field write drops
+facts about its whole slot. Baked data that can require a recursive copy
+and writes that may narrow a compact C handle stay open. Floating-point
+literals, negation, addition, subtraction, multiplication and comparisons
+supply no numeric facts. Floating-point division, remainder and conversions
+stay open.
 
 In a loop such as `while i < xs.len { n = xs[i]; i += 1 }`, the
 [checker](../oath/safety_conditions.blood) relates the length register
@@ -175,9 +188,16 @@ to the slice and transports the strict inequality along the true edge.
 It checks the entry, every transfer and every incoming edge, including
 backedges. Blood already infers this simple bound. An independent proof
 is reported as `inferred` and counts as zero additional edits.
-`stock_only` lists slice loads whose bounds Blood inferred but Blood Oath
+`stock_only` lists accesses whose bounds Blood inferred but Blood Oath
 could not independently prove. These remain open in the safety report.
 Changing `<` to `<=` permits `i == xs.len` and leaves the access open.
+
+For `v: Vec<u8>`, `if i < v.len() { v[i] } else { 0 }` uses the current
+buffer length. Element writes preserve it. Calls, replacement, taking the
+slot and operations that may change the length invalidate that bound.
+`v[v.len()]` stays open. For a [checked read or write](../integration/project_tests.blood)
+with a complete bounds proof, `build` can change the bounds mode to `Proved`.
+`--explain` distinguishes these edits from checks Blood already inferred.
 
 An early return such as `if b.len() != 8 { return 0 }` establishes
 length eight on the other branch. The checker can prove `b[0]` through

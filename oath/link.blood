@@ -118,7 +118,7 @@ fn subject_key(target: str, image: blood.Hash, library: blood.Hash, sources: Vec
 
 /// Blood closes over runtime roots as well. Follow the selected entry's
 /// actual unit references, and require the strict linker to resolve all of
-/// them without runtime bindings, external constants or gap stubs.
+/// them without runtime bindings, initializer thunks or gap stubs.
 priv fn reachable(prog: blood.query.ClosedBundle, entry: u64) -> Vec<blood.link.LinkUnit> {
     let seen = Set.new<u64>()
     let _ = seen.insert(entry)
@@ -140,6 +140,17 @@ priv fn reachable(prog: blood.query.ClosedBundle, entry: u64) -> Vec<blood.link.
     units
 }
 
+// A project build may contain unrelated constants. Keep only the baked
+// rows referenced by this entry's transitive unit closure.
+priv fn linked_constants(prog: blood.query.ClosedBundle, units: Vec<blood.link.LinkUnit>) -> Vec<blood.Baked> {
+    if prog.consts.len() == 0 { return [] }
+    let refs = Set.new<blood.Hash>()
+    for u in units {
+        for r in u.refs { if r is .Some(id) { let _ = refs.insert(id) } }
+    }
+    [k.baked.clone() for k in prog.consts if refs.contains(k.baked.def)]
+}
+
 fn link_program(prog: blood.query.ClosedBundle, link: blood.query.LinkInputs, sites: blood.drive.ImportSites,
                 target: str, image: blood.Hash, library: blood.Hash, opts: LinkOptions) -> Program fails { Problem } {
     let entry_unit = match opts.unit {
@@ -158,8 +169,9 @@ fn link_program(prog: blood.query.ClosedBundle, link: blood.query.LinkInputs, si
         })
     }
     let abi = if views { compiler.EntryAbi.Library } else { compiler.EntryAbi.Report }
+    let consts = linked_constants(prog,units)
     let linked = try {
-        blood.link.link_bir_named(units, prog.sigs, [], [], [], prog.target, abi, .Some(entry), .AllowWithProof, .Refuse)?
+        blood.link.link_bir_named(units, prog.sigs, consts, [], [], prog.target, abi, .Some(entry), .AllowWithProof, .Refuse)?
     } catch {
         compiler.BodyGap { reason } if reason.trim() != "" => fail Problem { why: reason }
         _ => fail Problem { why: "Blood could not link the selected function as a self-contained BIR entry" }

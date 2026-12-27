@@ -79,10 +79,17 @@ priv fn safety_goal(inst: compiler.BirInst, source: Source, site: OptSite) -> Op
             if !place.projections.any(|p| p is .Index { bounds: .Checked, .. }) { return .None }
             "index < length"
         }
-        .BufGet | .BufSet => "buffer access is in bounds (unmodeled)"
+        .BufGet { bounds: .Checked, .. } | .BufSet { bounds: .Checked, .. } => "index < length"
         _ => return .None
     }
     .Some(SafetyGoal { site, operation: op, at: source.location(inst.origin), obligation: goal })
+}
+
+priv fn inferred_index(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst: compiler.BirInst,
+                       a: oath.prover.Action) -> bool {
+    if a.checked || !(a.rule is .Load | .Store) { return false }
+    inst.op is .BufGet { bounds: .Proved, .. } | .BufSet { bounds: .Proved, .. } ||
+        a.rule is .Load && types[f.slots[a.x].ty.to_u64()] is .Slice
 }
 
 // Blood lowers [value; N] to a comparison of the written length with
@@ -113,6 +120,28 @@ priv fn constant_length_trap(f: compiler.BirFunction, trap: u32) -> bool {
     found
 }
 
+// Only the rejecting edge of an actual source requirement at the entry
+// restricts its domain. The trap stays in the executable. No other edge
+// (including a later jump into the same trap) can use this exception.
+priv fn entry_requirement(f: compiler.BirFunction, source: Source, trap: u32, origin: Option<u32>) -> bool {
+    if trap == 0 || f.blocks[trap.to_u64()].insts.len() != 0 { return false }
+    let found = false
+    for b in f.blocks {
+        match b.term {
+            .Jump { target } => if target == trap { return false }
+            .Switch { cases, default_bb, .. } => if default_bb == trap || cases.any(|c| c.block == trap) { return false }
+            .Branch { then_bb, else_bb, cond, .. } => {
+                if then_bb == trap { return false }
+                if else_bb != trap { continue }
+                if found || b.id != 0 || !source.matches_clause(0,.RequiresViolation,origin,b,cond) { return false }
+                found = true
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
 fn review_safety(src: [u8], image: SafetyImage, source: Source, proof: Option<SafetyProof>,
                  bounds: Vec<InputBound> = []) -> SafetyReview fails { Problem } {
     let s = SafetyReview {}
@@ -133,7 +162,7 @@ fn review_safety(src: [u8], image: SafetyImage, source: Source, proof: Option<Sa
             s.conditional = move verdict.sites
         }
     }
-    s.inventory(f,m.types,source,proof)
+    s.inventory(f,m.types,source,proof,.Some(m.entry),safety_data(m,f))
     if bounds.len() == 0 && proof is .None && source.clauses.len() == 0 && s.inferred.len() == 0 &&
        s.remaining.len() == 0 && s.stock_only.len() == 0 && s.unmodeled.len() == 0 {
         match guard_free_flow(src,image,source.params)? {
@@ -156,9 +185,12 @@ fn review_safety(src: [u8], image: SafetyImage, source: Source, proof: Option<Sa
 }
 
 fn SafetyReview.inventory(mut s: SafetyReview, f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>,
-                          source: Source, proof: Option<SafetyProof>) {
+                          source: Source, proof: Option<SafetyProof>, entry: Option<u32> = .None,
+                          data: SafetyData = SafetyData {}) {
+    if f.budget is .Some { s.unmodeled_once("function budget") }
     for b in f.blocks {
         match b.term {
+            .Trap { kind: .RequiresViolation, origin } if entry == .Some(f.def) && entry_requirement(f,source,b.id,origin) => {}
             .Trap { kind: .BoundsCheck, .. } if proof is .Some && constant_length_trap(f,b.id) => {}
             .Trap { kind, .. } => s.unmodeled_once("Trap (${compiler.trap_name(kind)})")
             .Interrupt => s.unmodeled_once("Interrupt")
@@ -166,10 +198,10 @@ fn SafetyReview.inventory(mut s: SafetyReview, f: compiler.BirFunction, types: V
         }
         for j in 0..b.insts.len() {
             let inst = b.insts[j]
-            let a = safety_action(f,types,inst,true)
+            let a = safety_action(f,types,inst,data)
             let site = OptSite { definition: f.def, frame: 0, block: b.id.to_u64(), instruction: j }
             if a.rule is .Opaque { s.unmodeled_once(compiler.bir_op_name(inst.op)) }
-            if a.rule is .Load && !a.checked && types[f.slots[a.x].ty.to_u64()] is .Slice && !s.inferred.contains(site) {
+            if inferred_index(f,types,inst,a) && !s.inferred.contains(site) {
                 s.stock_only.push(site)
             }
             let row = safety_goal(inst,source,site) ?? continue

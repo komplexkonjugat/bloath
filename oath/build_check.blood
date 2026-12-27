@@ -225,7 +225,22 @@ priv fn CheckedBuild.authorize(mut checked: CheckedBuild, pr: Project, move p: P
     checked.checked += 1
     if pr.explain { checked.details.push("PROVED  ${p.target} (${p.sources[0].file})\n") }
     if pr.explain && pinned is .Some { checked.details.push("  pinned by oath.lock: ${report.oath_hash}\n") }
-    if all is .Absent { return false }
+    if all is .Absent {
+        // The scalar theorem checks inferred guards too. These are
+        // already absent from stock IR and do not count as new edits.
+        if pr.explain {
+            for b in p.module.functions[0].function.blocks {
+                for inst in b.insts {
+                    let .Binary { op, .. } = inst.op else { continue }
+                    let (name,_,reason) = binary_rule(op) ?? continue
+                    if reason != "already inferred" { continue }
+                    let at = p.sources[0].location(inst.origin)
+                    checked.details.push("  proved $name at ${at.render(pr.root)} (already inferred by Blood)\n")
+                }
+            }
+        }
+        return false
+    }
     let inventory = report.optimization ?? fail Problem { why: "missing verified domain" }
     inventory.inventory(p,.None)
     let sites: Vec<OptSite> = []

@@ -39,20 +39,26 @@ inductive Check where
   | arithmetic (dst : Nat) (type : Integer) (op : Arithmetic) (x y : Nat)
   | load (dst slot idx : Nat)
   | store (slot idx src : Nat)
+  | bufGet (dst slot idx : Nat)
+  | bufSet (slot idx src : Nat)
   deriving DecidableEq
 
 def Check.tags : Check → Nat × Nat
   | .arithmetic _ _ op .. => op.tags
-  | .load .. | .store .. => (0,1)
+  | .load .. | .store .. | .bufGet .. | .bufSet .. => (0,1)
 
 def Check.roles : Check → List Wire.Role
   | .arithmetic .. => [.arithmetic]
   | .load .. => [.ownership,.bounds]
-  | .store .. => [.bounds]
+  | .store .. | .bufGet .. | .bufSet .. => [.bounds]
 
 inductive Action where
   | guard (check : Check) (mode : Bounds)
   | literal (dst value : Nat)
+  | pureOpaque (dst : Nat) (width : Nat := 0)
+  | pureStore (slot : Nat)
+  | complement (dst width src : Nat)
+  | empty (dst : Nat)
   | copy (dst src : Loc) (take : Bool)
   | cast (dst : Nat) (fromTy toTy : Integer) (src : Nat)
   | binary (dst : Nat) (type : Integer) (tag x y : Nat)
@@ -136,6 +142,8 @@ def plain (t : Integer) (tag a b : Nat) : Option Nat :=
   | 24 => some (decide (x ≤ y)).toNat
   | 25 => some (decide (x > y)).toNat
   | 26 => some (decide (x ≥ y)).toNat
+  | 34 => some ((a <<< (b % t.bits)) % t.modulus)
+  | 35 => some (t.encode (x / (2^(b % t.bits))))
   | _ => none
 
 structure View where
@@ -173,12 +181,39 @@ def Check.eval (c : Check) (s : State) (m : Memory) :
     let i ← word s ix
     let v ← word s src
     return if i < a.size then .ok (a.store i v) else .error 3
+  | .bufGet d slot ix =>
+    let .array n a ← s.frame.get (.slot slot) | none
+    let i ← word s ix
+    return if i < n then .ok (write s d (a i),m) else .error 3
+  | .bufSet slot ix src =>
+    let .array n a ← s.frame.get (.slot slot) | none
+    let i ← word s ix
+    let v ← word s src
+    return if i < n then .ok (s.write (.slot slot) (.array n (storeByte a i v)),m) else .error 3
 
 def Precondition (c : Check) (s : State) (m : Memory) :=
   ∃ result, c.eval s m = some (.ok result)
 
+-- A Vec slot denotes its live buffer, never a saved length register.
+-- Element stores preserve the length and alter only the indexed cell.
+theorem bufGet_iff {s : State} (live : s.frame.get (.slot slot) = some (.array n a))
+    (index : word s ix = some i) :
+    Precondition (.bufGet d slot ix) s m ↔ i < n := by
+  by_cases ok : i < n <;> simp [Precondition,Check.eval,live,index,ok]
+
+theorem bufSet_iff {s : State} (live : s.frame.get (.slot slot) = some (.array n a))
+    (index : word s ix = some i) (value : word s src = some v) :
+    Precondition (.bufSet slot ix src) s m ↔ i < n := by
+  by_cases ok : i < n <;> simp [Precondition,Check.eval,live,index,value,ok]
+
+theorem bufSet_frame {s : State} (live : s.frame.get (.slot slot) = some (.array n a))
+    (index : word s ix = some i) (value : word s src = some v) (ok : i < n) :
+    (Check.bufSet slot ix src).eval s m =
+      some (.ok (s.write (.slot slot) (.array n (storeByte a i v)),m)) := by
+  simp [Check.eval,live,index,value,ok]
+
 def Check.index (s : State) : Check → Option Nat
-  | .load _ _ i | .store _ i _ => word s i
+  | .load _ _ i | .store _ i _ | .bufGet _ _ i | .bufSet _ i _ => word s i
   | _ => none
 
 def finish (s : State) (m : Memory) (e : Exit) : Packets.Op (.run s) :=
@@ -206,6 +241,13 @@ def execute (s : State) (m : Memory) (i : Instruction) : Packets.Op (.run s) :=
   match i.action with
   | .guard c b => checked s m i.origin c b
   | .literal d v => go (write s d v)
+  | .pureOpaque d width => .assign (.reg d) width
+  | .pureStore slot => .assign (.slot slot) 0
+  | .complement d width x =>
+    match word s x with
+    | some a => go (write s d (2^width - 1 - a))
+    | none => .request []
+  | .empty d => go (s.write (.reg d) (.array 0 (fun _ => 0)))
   | .copy d x take =>
     match s.frame.get x with
     | some v => go (s.write d v (if take then some x else none))
@@ -251,6 +293,20 @@ def dispatch (p : Code) : (i : Config) → Packets.machine.Op i
     match fetch p (point s) with
     | some i => execute s w.memory i
     | none => finish s w.memory .unsupported
+
+theorem pure_register (hit : fetch p (point s) = some i) (op : i.action = .pureOpaque dst width)
+    (w : World) (v : Datum) :
+    Step (dispatch p) (.run s,w) (.run (s.write (.reg dst) (Packets.result width v)),w) := by
+  apply assign_step
+  simp only [dispatch,hit,execute,op]
+  rfl
+
+theorem pure_slot (hit : fetch p (point s) = some i) (op : i.action = .pureStore slot)
+    (w : World) (v : Datum) :
+    Step (dispatch p) (.run s,w) (.run (s.write (.slot slot) v),w) := by
+  apply assign_step (width := 0) (v := v)
+  simp only [dispatch,hit,execute,op]
+  rfl
 
 theorem opaque_step (hit : fetch p (point s) = some i) (effect : i.action = .effect bytes)
     (w : World) (r : Reply) :

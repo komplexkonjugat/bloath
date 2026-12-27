@@ -65,8 +65,20 @@ priv fn cover_edge(mut v: oath.proof.Columns, state: oath.prover.Intervals, e: o
             next.values[e.y] = oath.prover.word(lo,hi)
         }
     } else if e.relation is .Ne {
-        if b.hi == 0 && a.hi > 0 { next.values[e.x].lo = std.num.max(a.lo,1u64) }
-        if a.hi == 0 && b.hi > 0 { next.values[e.y].lo = std.num.max(b.lo,1u64) }
+        // Exclude a singleton only at an endpoint, e.g. w <= 64,
+        // w != 64. Check the successor/predecessor in the core.
+        for (slot,other) in [(e.x,e.y),(e.y,e.x)] {
+            let range = state.values[slot]
+            let k = state.values[other]
+            if k.lo != k.hi || range.lo >= range.hi { continue }
+            if range.lo == k.hi {
+                next.values[slot].lo = range.lo+1
+                v.add(k.hi,1,next.values[slot].lo)
+            } else if range.hi == k.lo {
+                next.values[slot].hi = range.hi-1
+                v.add(next.values[slot].hi,1,k.lo)
+            }
+        }
     } else if a.hi <= e.positive && b.hi <= e.positive &&
               (a.lo < b.hi || a.lo == b.hi && e.relation is .Le) {
         v.le(a.hi,e.positive)
@@ -264,6 +276,9 @@ priv fn transfer_conditions(mut v: oath.proof.Columns, mut s: oath.prover.Interv
     match a.rule {
         .Opaque => fail bad
         .Literal => within_range(mut v,oath.prover.word(a.value,a.value),z)?
+        .PureOpaque if a.value != 0 => within_range(mut v,oath.prover.word(0,maximum(a.width)),z)?
+        .PureOpaque | .PureStore => if z != (oath.prover.Bounds { shape: .Data }) { fail bad }
+        .Empty => within_range(mut v,oath.prover.Bounds { shape: .Array },z)?
         .Copy | .Take => {
             within_range(mut v,x,z)?
             if a.rule is .Take { s.values[a.x] = oath.prover.Bounds {} }
@@ -319,7 +334,7 @@ fn conditions(flow: oath.prover.Flow, plan: oath.prover.Plan) -> Conditions fail
         if head.values.len() != flow.initial.values.len() || head.differences.len() > 64 { fail bad }
         for d in head.differences {
             if d.lower >= head.values.len() || d.upper >= head.values.len() ||
-               head.values[d.lower].shape is .Unknown || head.values[d.upper].shape is .Unknown { fail bad }
+               head.values[d.lower].shape is .Unknown | .Data || head.values[d.upper].shape is .Unknown | .Data { fail bad }
         }
         for value in head.values {
             if !(value.shape is .Unknown) { c.flow.le(value.lo,value.hi) }
