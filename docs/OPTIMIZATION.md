@@ -1,4 +1,4 @@
-# Pinned Oaths and proof-directed optimization in Blood Oath 0.7.0
+# Pinned oaths and proof-directed optimization in Blood Oath 0.7.0
 
 Start with trial division, replace it with a bit-packed sieve, then
 remove both read bounds checks and a checked addition. The promise stays the same:
@@ -58,7 +58,7 @@ and `n <= 10_000_000` supplies the upper bound. Blood checks the
 precondition at runtime. Blood Oath reads the written bounds and checks
 that the compiled entry enforces them.
 
-## 2. Review and pin the Oath
+## 2. Review and pin the oath
 
 After reviewing the program and the interval, run:
 
@@ -70,8 +70,8 @@ blood-oath pin prime_count_reference.blood \
 `pin` compiles the reference to Blood's intermediate representation
 (BIR), runs it on an **admission witness** (here `0 → 0`) and writes
 `prime/oath.lock`. The entry associates the new name with the original
-source, signature, witness, Oath hash and available reference proof files.
-The [Oath hash](../oath/reference_domain.blood) covers the model, argument
+source, signature, admission witness, oath hash and available reference proof files.
+The [oath hash](../oath/reference_domain.blood) covers the model, argument
 and result types, inclusive interval and exact linked reference BIR.
 
 Review the lock once and protect changes to it separately from changes
@@ -217,7 +217,7 @@ entire graph from the fixed signature, including imported lemmas.
 blood-oath prove prime --explain-opt
 ```
 
-Blood Oath recompiles the snapshot and compares its signature and Oath hash with the lock.
+Blood Oath recompiles the snapshot and compares its signature and oath hash with the lock.
 It checks the proof against both linked programs and uses `blood.eval`
 to confirm normal, equal returns on the admission witness, `n = 0`.
 Here are the relevant lines:
@@ -266,17 +266,26 @@ them. The build rechecks its inputs before publishing the new library.
 An invalid lock, a refused mandatory proof or a failed build leaves an
 existing output intact.
 
-### Ordinary functions in a project
+### Which functions can the build change?
 
-The same build also examines unmarked functions. It can remove individual
-checks in loops even when a function uses structures, enums, calls and I/O.
-An unmodeled operation invalidates the available facts. Assignments after
-the operation can establish new bounds. The [mixed program test](../integration/workflow_tests.blood)
-proves three checks, keeps an access indexed by a call result and exercises
-the out-of-bounds trap in the emitted program. `--explain` reports
-`SAFETY  mix.run (3 checks proved, 1 kept)` and counts the function as
-optimized. Adding `@oath` requires a complete proof. The same open access
-and unmodeled call then stop the build with `UNKNOWN` (exit 2).
+`build` starts at every function pinned in `oath.lock` and every `@oath`
+function reachable in the selected build. It follows calls from those
+entries through every level of helpers. Callers and siblings outside
+that set receive stock Blood compilation. Blood Oath skips safety analysis
+and BIR and LLVM edits for them, and `--explain` omits them.
+
+Each entry requires a complete proof. An unmarked, unpinned helper can
+keep unproved checks. To remove a check from a shared helper, the builder
+must prove it safe independently of any one caller. A partial edit appears
+as `SAFETY` in `--explain` and does not count as a verified function.
+
+In the [mixed program test](../integration/workflow_tests.blood), the
+marked `mix.fill` loses three checks. The same loop in the unrelated
+`mix.run` keeps all its checks. The marked `mix.root` calls `mix.helper`,
+which calls `mix.leaf`. One addition in `mix.leaf` loses its overflow
+check; `base + extra` keeps its check. Marking `mix.run` leaves an open
+index and an unmodeled call, so the build exits 2 with `UNKNOWN` and
+preserves the previous binary.
 
 ### Compare one edit at a time
 
@@ -389,7 +398,7 @@ The [sibling proof](../release-examples/search/binary_search.proof)
 covers the read of `xs[mid]` for every represented slice and key.
 Even for lengths above `u32.MAX`, the narrowed upper endpoint stays
 within `xs.len`. The edit preserves the returned value on unordered
-inputs too. The [insertion-position Oath](SLICES.md#separate-safety-from-sortedness)
+inputs too. The [insertion-position oath](SLICES.md#separate-safety-from-sortedness)
 gives a stronger result on its smaller domain.
 
 ### Which edits qualify?
@@ -397,12 +406,12 @@ gives a stronger result on its smaller domain.
 - In the scalar profile, O1 supports checked `i64` addition, subtraction,
   multiplication and remainder, and indexed loads and stores on owned
   byte arrays. In the read-only profile it supports indexed `u32` loads
-  and checked `u32` addition. The current edit set is limited to the
-  entry function. The project builder checks each site against the
-  original and then checks their simultaneous application.
+  and checked `u32` addition. O1 targets the entry function. The project
+  builder can also check helpers independently. It checks each site
+  against the original and then checks all edits together.
 - O1 needs a checked graph establishing normal termination throughout
   the selected domain. Examples include direct comparisons, the
-  [scalar and slice Oath layouts](../lean/README.md#checking-a-program-and-an-edit)
+  [scalar and slice oath layouts](../lean/README.md#checking-a-program-and-an-edit)
   and all-input read-only proofs. The inventory records why it retains
   other operations, including checked division and shifts.
 - O2 also requires a matching, self-contained package with one export.
@@ -483,8 +492,8 @@ indicated step. A build requires a valid proof against the reviewed lock.
   term is required for every theorem, including imported lemmas.
 - **Vacuous proof.** Trying to pin a reference with `requires 10 <= n && n <= 5`
   gives `empty reference domain` and leaves any existing pin intact.
-  Every Oath requires a concrete
-  admission witness. For agreement, both functions must run normally
+  Every oath requires a concrete admission witness.
+  For agreement, both functions must run normally
   and return the same value there.
 - **Damaged Certificate.** Source Replay and cache hits reconstruct
   the obligations and check the graph afresh, even with proof search

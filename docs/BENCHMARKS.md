@@ -69,14 +69,24 @@ native and WebAssembly edits, checks the retained entry guard in LLVM IR
 and calls the native export. It returns 4 at 9 and 664,579 at 10,000,000.
 At 10,000,001 it records trap code 5.
 
-The same suite captures the actual LLVM passed to Clang for a mixed
-program with I/O, a struct, an enum, a constant and an opaque call.
-Inside `mix.run`, the stock build had four calls to the bounds trap and
-one to the overflow trap. The unmarked Blood Oath build had two bounds
-calls and zero overflow calls. The loop lost three BIR checks. The final
-index comes from the call. Both native programs accepted indices 1 and
-63 and trapped on 64. Marking `mix.run` with `@oath` makes `prove`,
-`check` and `build` report `UNKNOWN` and exit 2.
+The same suite counts calls to the **bounds / overflow** traps in the
+LLVM IR passed to Clang for a mixed program. Stock Blood and the first
+Blood Oath build use the same source with no markers or pins. The last
+build marks `mix.fill` and `mix.root` with `@oath`.
+
+| Function | Stock Blood | No markers or pins | Two marked entries |
+|---|---:|---:|---:|
+| `mix.run`, unrelated loop with I/O | 4 / 1 | 4 / 1 | 4 / 1 |
+| `mix.fill`, pure loop | 3 / 1 | 3 / 1 | 1 / 0 |
+| `mix.leaf`, called via `mix.root` → `mix.helper` | 0 / 2 | 0 / 2 | 0 / 1 |
+
+With no markers or pins, `--explain` reports `0 verified, 0 optimized in LLVM IR`.
+Blood Oath follows calls only from reachable `@oath` entries and functions
+pinned in `oath.lock`. The last build removes three checks in `mix.fill`
+and one in the unmarked `mix.leaf`. The remaining overflow check guards
+`base + extra`. All three binaries accept indices 1 and 63 and trap on
+64 in `mix.run`. Marking `mix.run` makes `prove`, `check` and `build`
+report `UNKNOWN` and exit 2.
 
 ### Single-site edits (O1)
 
@@ -91,10 +101,10 @@ blanks and comments in the named source and final `.proof` file.
 | Program and promise | Lines of code (Blood / attachment) | Sites, checked separately | Nodes | Blood fuel | Lean fuel |
 |---|---:|---|---:|---:|---:|
 | [Lower bound](SLICES.md), limited length | 74 / 69 | `0.3.6` load | 42,451 | 1,340,937 | 1,431,431 |
-| [Trial division](../examples/primes/trial.blood), mathematical Oath | 14 / 6 | `0.5.2` multiply, `0.9.2` add | 25,350 | 913,695 | 1,026,501 |
-| [Packed sieve](../examples/primes/packed.blood), mathematical Oath | 21 / 7 | `0.7.13`, `0.14.17` loads | 40,979 | 2,235,877 | 2,504,497 |
-| Sum of squares, direct summation, mathematical Oath | 12 / 30 | `0.3.7` multiply, `0.3.9` add | 19,617 | 584,485 | 699,240 |
-| [Tile border](../release-examples/border/frame.blood), mathematical Oath | 7 / 11 | `0.0.2` add, `0.0.6`, `0.0.9` multiply, `0.0.10` subtract | 16,909 | 431,681 | 498,719 |
+| [Trial division](../examples/primes/trial.blood), mathematical oath | 14 / 6 | `0.5.2` multiply, `0.9.2` add | 25,350 | 913,695 | 1,026,501 |
+| [Packed sieve](../examples/primes/packed.blood), mathematical oath | 21 / 7 | `0.7.13`, `0.14.17` loads | 40,979 | 2,235,877 | 2,504,497 |
+| Sum of squares, direct summation, mathematical oath | 12 / 30 | `0.3.7` multiply, `0.3.9` add | 19,617 | 584,485 | 699,240 |
+| [Tile border](../release-examples/border/frame.blood), mathematical oath | 7 / 11 | `0.0.2` add, `0.0.6`, `0.0.9` multiply, `0.0.10` subtract | 16,909 | 431,681 | 498,719 |
 | Same border, [Blood reference](../release-examples/border/edges.blood) | 7 / 9 | `0.0.6` multiply, `0.0.10` subtract | 18,133 | 448,268 | 515,926 |
 | [Exported search](../release-examples/search/export.blood), all represented inputs | 23 / 7 | `0.3.6` load | 38,188 | 1,010,297 | 1,073,612 |
 | [Exported sieve](../release-examples/prime/prime_count_efficient.blood), Blood reference | 22 / 8 | `0.8.13`, `0.15.17` loads | 43,359 | 2,528,336 | 2,819,775 |
@@ -109,7 +119,7 @@ The [tile border reference](../release-examples/border/edges.blood) counts
 `4 * (n + 1)` tiles. The implementation subtracts areas. The two
 proofs share the same [arithmetic lemmas](../release-examples/border/areas.proof).
 The [installed workflow](../integration/workflow_tests.blood) checks
-both routes on the same function. The Oath hashes and proofs differ.
+both routes on the same function. The oath hashes and proofs differ.
 
 ### Linked libraries (O2)
 
@@ -633,7 +643,7 @@ suffix from generated names.
 | `prime-reference` | 1,045,880 | 919,170 | 7 | `entry` | 280,417 |
 | `prime-count` | 2,528,336 | 2,268,170 | 19 | `entry` | 604,721 |
 
-For the mathematical Oath, the [trial](../examples/primes/trial.proof)
+For the mathematical oath, the [trial](../examples/primes/trial.proof)
 and [packed](../examples/primes/packed.proof) proofs share the full
 interval. The [byte sieve](../examples/primes/sieve.proof) has a smaller
 domain. Most of the argument lives in imported files.
@@ -738,7 +748,7 @@ The prime and slice programs receive compiled Lean validation in both modes.
   Lean gate is 976,000 ticks. For the flattened `primes` module, the
   gates allow 18,500 nodes, 306,000 elaboration ticks and 460,000
   checking ticks. The [linked tests](../integration/prime_tests.blood)
-  also pin the exact cost and peak for the six mathematical Oath results
+  also pin the exact cost and peak for the six mathematical oath results
   for prime counting, including the two refutations.
 - The [whole-process gates](../integration/replay.blood#L12-L23) require
   at most 8,400 nodes, 159,000 ticks, 3,100 peak nodes, 8,800 statement
