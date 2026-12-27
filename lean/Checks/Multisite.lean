@@ -50,7 +50,7 @@ theorem tick_step (h : tick p i = some j) : Step (dispatch p) i j := by
     change Packets.Op (.run s) at pkt
     cases pkt with
     | tick t m => cases h; exact ⟨(),rfl⟩
-    | request | interrupt => contradiction
+    | request | interrupt | assign => contradiction
 
 def walk (p : Code) (entry : Config) : Nat → Option Config
   | 0 => some entry
@@ -168,7 +168,7 @@ def volatileRow := [0,0,125,0,2,3,0,0]
 def indexRow := [1,2,1,0,0,1,2,0,0,0,0,34,1,0,1,2,0,0,0,0,0]
 def mixedBytes := volatileRow ++ indexRow ++ [0,0]
 def mixedLayout : V31.Layout :=
-  ⟨[.number ⟨8,false⟩,.number ⟨64,false⟩,.array 0 2],[2],[1,0,1],0,mixedBytes.length⟩
+  ⟨[.number ⟨8,false⟩,.number ⟨64,false⟩,.array 0 2],[2],[1,0,1],0,mixedBytes.length,[],[],[]⟩
 def mixed : Code :=
   let read := do
     let rows ← Oath.BIR.Wire.many 2 (V31.instruction mixedLayout)
@@ -231,6 +231,199 @@ theorem late_visit :
   refine ⟨⟨one,rfl⟩,⟨_,rfl⟩,⟨four,rfl⟩,?_⟩
   intro ok
   exact Bool.false_ne_true ((passes_iff (w := later)).mpr ok)
+
+-- A Vec projects its buffer through field zero. Include the last
+-- take/taken byte and both source offsets in each instruction.
+def vecTypes : List V31.Kind :=
+  [.number ⟨8,false⟩,.number ⟨64,false⟩,.buffer 0,.record 7,.boolean,.float 32]
+
+def vecLayout : V31.Layout := ⟨vecTypes,[3],[2,1,0,1,4,5],0,0,[],[],[]⟩
+
+def row (bytes : List Nat) (l : V31.Layout := vecLayout) : Option (Action × List Oath.BIR.Wire.Span) := do
+  let (i,[]) ← (V31.instruction {l with stop := bytes.length}).run bytes | none
+  return (i.action,i.fields)
+
+def vecField := [0,1,1,0,2]
+def vecRead := [1,0,0,0] ++ vecField ++ [1,0,34,0] ++ vecField ++ [0,0]
+def vecGet := [0,1,7,54,2,0] ++ vecField ++ [1,0,0,9,3]
+def vecSet := [0,1,8,55] ++ vecField ++ [1,2,0,0,10,4]
+def openRow (bytes : List Nat) (l : V31.Layout := vecLayout) :=
+  (row bytes l).any (fun (op,fields) => (op matches .effect _) && fields.isEmpty)
+
+theorem vec_decode :
+    row vecRead = some (.pureOpaque 0 0,[]) ∧
+    row ([0,0,53,3,0] ++ vecField ++ [0,0]) = some (.length 3 0,[]) ∧
+    row [0,0,51,0,0,0,0] = some (.empty 0,[]) ∧
+    row vecGet = some (.guard (.bufGet 2 0 1) .checked,[⟨12,13,.bounds⟩]) ∧
+    row (vecGet.set 12 1) = some (.guard (.bufGet 2 0 1) .proved,[⟨12,13,.bounds⟩]) ∧
+    row vecSet = some (.guard (.bufSet 0 1 2) .checked,[⟨11,12,.bounds⟩]) ∧
+    row (vecSet.set 11 1) = some (.guard (.bufSet 0 1 2) .proved,[⟨11,12,.bounds⟩]) := by
+  decide +kernel
+
+theorem vec_refusal :
+    openRow (vecGet.set 13 1) ∧ openRow (vecSet.set 12 1) ∧
+    openRow (vecGet.set 9 1) ∧ openRow (vecGet.set 10 0) ∧
+    openRow (vecGet.set 11 2) ∧ openRow (vecSet.set 10 1) ∧
+    openRow (vecRead.set 7 1) ∧ row (vecGet.set 12 3) = none ∧
+    openRow ([0,0,58] ++ vecField ++ [1,0,0]) := by decide +kernel
+
+def changed : Code :=
+  [(⟨0,0,0⟩,{action := .length 3 0}), (⟨0,0,1⟩,{action := .pureStore 0}),
+   (⟨0,0,2⟩,{action := .guard (.bufGet 2 0 1) .checked})]
+
+-- A legal reply to a field write can replace the whole buffer. The
+-- saved length stays two even though index one is now out of bounds.
+theorem stale_buffer :
+    let s := write guardState 3 2
+    let t := s.write (.slot 0) (.array 0 (fun _ => 0))
+    ReachableAt changed initial ⟨0,0,2⟩ t context ∧ word t 3 = some 2 ∧
+    ¬ Precondition (.bufGet 2 0 1) t context.memory := by
+  intro s t
+  have seen : Reachable changed initial (.run s,context) := .step .start ⟨(),rfl⟩
+  have next : Reachable changed initial (.run t,context) :=
+    .step seen (pure_slot (i := {action := .pureStore 0}) rfl rfl context (.array 0 (fun _ => 0)))
+  exact ⟨⟨next,rfl⟩,rfl,fun ok => Bool.false_ne_true ((passes_iff (w := context)).mpr ok)⟩
+
+def constRow (v : V31.Baked) : V31.Constant := ⟨9,0,v⟩
+def bakedRow (v : V31.Baked) := row [0,0,1,2,9,0,0] {vecLayout with consts := [constRow v]}
+
+theorem data_decode :
+    bakedRow (.literal (.number ⟨8,false⟩) 255) = some (.literal 2 255,[]) ∧
+    (bakedRow (.literal (.number ⟨8,false⟩) 256)).any (fun p => p.1 matches .effect _) ∧
+    (bakedRow (.literal (.number ⟨8,true⟩) 1)).any (fun p => p.1 matches .effect _) ∧
+    (bakedRow .unsupported).any (fun p => p.1 matches .effect _) ∧
+    row ([0,0,35] ++ vecField ++ [0,0,0]) = some (.pureStore 0,[]) ∧
+    row [0,0,4,4,4,3,4,0,0] = some (.complement 4 1 4,[]) ∧
+    row [0,0,4,2,0,4,2,0,0] = some (.complement 2 8 2,[]) ∧
+    row [0,0,5,5,5,16,5,5,0,0] = some (.pureOpaque 5 0,[]) ∧
+    openRow [0,0,5,5,5,19,5,5,0,0] ∧
+    plain ⟨8,false⟩ 34 3 9 = some 6 ∧ plain ⟨8,true⟩ 35 128 9 = some 192 := by
+  decide +kernel
+
+def dataLayout : V31.Layout :=
+  {vecLayout with types := vecTypes ++ [.record 10,.tuple [0,0],.enumeration 11,.text],
+                  regs := vecLayout.regs ++ [6,7,8,9]}
+
+theorem data_frames :
+    V31.plainTypes [.number ⟨8,false⟩,.record 2,.tuple [0,1],.buffer 2,.enumeration 4,
+                     .record 5,.array 5 1,.record 6]
+      [(2,some [0]),(4,some [4]),(5,none)] =
+        [true,true,true,true,false,false,false,false] ∧
+    row [0,0,1,0,9,0,0] {vecLayout with consts := [⟨9,2,.items 3⟩]} = some (.pureOpaque 0 0,[]) ∧
+    (row [0,0,1,2,9,0,0] {vecLayout with consts := [constRow .unsupported,
+      constRow (.literal (.number ⟨8,false⟩) 3)]}).any (fun p => p.1 matches .effect _) ∧
+    row [0,0,24,6,10,1,2,0,0] dataLayout = some (.pureOpaque 6 0,[]) ∧
+    row [0,0,25,7,7,2,2,2,0,0] dataLayout = some (.pureOpaque 7 0,[]) ∧
+    row [0,0,27,2,6,6,0,0,0] dataLayout = some (.pureOpaque 2 8,[]) ∧
+    row [0,0,28,8,11,1,1,2,0,0] dataLayout = some (.pureOpaque 8 0,[]) ∧
+    row [0,0,29,2,11,8,0,0] dataLayout = some (.pureOpaque 2 8,[]) ∧
+    row [0,0,30,2,11,1,0,8,0,0] dataLayout = some (.pureOpaque 2 8,[]) ∧
+    row [0,0,39,9,1,97,0,0] dataLayout = some (.pureOpaque 9 0,[]) ∧
+    row [0,0,40,1,9,0,0] dataLayout = some (.strLen 1 9,[]) ∧
+    row [0,0,42,4,9,9,0,0] dataLayout = some (.pureOpaque 4 1,[]) ∧
+    row [0,0,0,5,2,8,0,0,0] = some (.pureOpaque 5 0,[]) ∧
+    row [0,0,4,5,5,2,5,0,0] = some (.pureOpaque 5 0,[]) ∧
+    openRow [0,0,5,5,5,20,5,5,0,0] ∧
+    openRow [0,0,6,2,5,0,4,5,0,0] ∧
+    openRow [0,0,35,0,2,1,0,2,3,2,0,0,0,0] ∧
+    openRow [0,0,24,6,10,1,2,0,0] {dataLayout with compact := [10]} ∧
+    openRow [0,0,28,8,11,1,1,2,0,0] {dataLayout with compact := [11]} ∧
+    openRow ([0,0,35] ++ vecField ++ [0,0,0]) {vecLayout with compact := [7]} := by
+  repeat' apply And.intro
+  all_goals decide +kernel
+
+def byteRow := [0,1,7,43,2,9,1,0,9,3]
+def dropRow := [1,9,0,0,0,0,0,0,36,0,0,0]
+def localLayout := {dataLayout with slots := [9], drops := [0]}
+
+theorem string_decode :
+    row byteRow dataLayout = some (.guard (.strByte 2 9 1) .checked,[⟨7,8,.bounds⟩]) ∧
+    row (byteRow.set 7 1) dataLayout = some (.guard (.strByte 2 9 1) .proved,[⟨7,8,.bounds⟩]) ∧
+    openRow (byteRow.set 4 1) dataLayout ∧ openRow (byteRow.set 5 0) dataLayout ∧
+    openRow (byteRow.set 6 2) dataLayout ∧ row (byteRow.set 7 3) dataLayout = none ∧
+    openRow [0,0,43,2,9,1,2,7,0,0] dataLayout ∧
+    openRow [0,0,41,9,9,1,3,0,0,0] dataLayout ∧
+    openRow [0,0,41,9,9,1,3,1,0,0] dataLayout ∧
+    openRow [0,0,45,0,0,9,0,0] localLayout := by decide +kernel
+
+theorem drop_decode :
+    row dropRow localLayout = some (.drop 0,[]) ∧
+    openRow dropRow dataLayout ∧ openRow (dropRow.set 3 1) localLayout ∧
+    openRow [1,9,0,0,1,1,0,9,0,0,0,36,0,0,0] localLayout ∧
+    openRow [1,9,1,0,0,0,0,0,0,0,36,0,0,0] localLayout ∧
+    openRow [1,9,0,0,0,0,1,1,0,36,0,0,0] localLayout ∧
+    V31.plainTypes [.text,.buffer 0,.slice 0,.record 2,.tuple [0,1],.other,.record 3]
+      [(2,some [3]),(3,none)] true = [true,true,false,false,true,false,false] := by
+  decide +kernel
+
+def dropped : Code :=
+  [(⟨0,0,0⟩,{action := .length 3 0}), (⟨0,0,1⟩,{action := .drop 0}),
+   (⟨0,0,2⟩,{action := .guard (.bufGet 2 0 1) .checked})]
+
+theorem stale_drop :
+    let t := (write guardState 3 2).write (.slot 0) (.other [])
+    ReachableAt dropped initial ⟨0,0,2⟩ t context ∧ word t 3 = some 2 ∧
+      ¬ Precondition (.bufGet 2 0 1) t context.memory := by
+  exact ⟨⟨walk_reachable (n := 2) rfl,rfl⟩,rfl,
+    fun ok => Bool.false_ne_true ((passes_iff (w := context)).mpr ok)⟩
+
+def textState : State :=
+  ⟨0,⟨0,0,fun
+    | .reg 9 => some (.array 2 (fun j => if j = 0 then 195 else 169))
+    | .reg 1 => some (.word 1)
+    | _ => none⟩,[]⟩
+
+-- A byte within a UTF-8 character is readable. After replacing the
+-- string, the old length does not justify that same byte index.
+theorem stale_string :
+    let s := write textState 3 2
+    let t := s.write (.reg 9) (.array 0 (fun _ => 0))
+    execute textState context.memory {action := .strLen 3 9} = .tick (.run s) context.memory ∧
+      (Check.strByte 2 9 1).eval s context.memory = some (.ok (write s 2 169,context.memory)) ∧
+      word t 3 = some 2 ∧ (Check.strByte 2 9 1).eval t context.memory = some (.error 3) ∧
+      ¬ Precondition (.strByte 2 9 1) t context.memory := by
+  exact ⟨rfl,rfl,rfl,rfl,fun ok => Bool.false_ne_true ((passes_iff (w := context)).mpr ok)⟩
+
+def callRow := [0,0,69,1,5,1,0,3,0,0,0]
+def direct (g : Nat) := Action.direct 1 64 g 1 (callRow.take 9)
+def helper (g : Nat) (a : Action) : V31.Body :=
+  ⟨g,some 1,[(⟨g,0,0⟩,{action := a}), (⟨g,0,1⟩,{action := .ret 1})]⟩
+def leaf := helper 5 (.literal 1 0)
+def nested := helper 4 (direct 5)
+
+theorem call_decode :
+    row callRow = some (direct 5,[]) ∧ openRow (callRow.set 8 1) ∧
+    openRow (callRow.set 8 2) ∧ openRow (callRow.set 2 72) ∧
+    (V31.resolveCall [(5,1)] {action := direct 5}).action = .pureOpaque 1 64 ∧
+    (V31.resolveCall [(5,2)] {action := direct 5}).action = direct 5 ∧
+    V31.closeCalls [nested,leaf] 1 = [(5,1)] ∧ V31.closeCalls [nested,leaf] 2 = [(4,1),(5,1)] ∧
+    (V31.descendants [helper 0 (direct 4),nested,leaf,helper 6 (.literal 1 2)] 0).map V31.Body.id =
+      [4,5] := by decide +kernel
+
+theorem call_denied :
+    V31.closeCalls [nested] 2 = [] ∧ V31.closeCalls [nested,helper 5 (direct 4)] 3 = [] ∧
+    V31.closeCalls [helper 5 (direct 5)] 2 = [] ∧
+    V31.closeCalls [nested,{leaf with readArity := none}] 2 = [] ∧
+    V31.closeCalls [nested,helper 5 (.trap 4)] 2 = [] ∧
+    V31.closeCalls [nested,helper 5 (.effect [12])] 2 = [] ∧
+    V31.closeCalls [nested,helper 5 (.guard (.strByte 2 9 1) .proved)] 2 = [] ∧
+    V31.closeCalls [nested,helper 5 (.guard (.strByte 2 9 1) .checked)] 2 = [] := by
+  decide +kernel
+
+-- Even a call to a literal-returning function cannot supply a trusted
+-- index. The allowed result equal to the byte length defeats the edit.
+def afterCall : Code :=
+  [(⟨0,0,0⟩,V31.resolveCall (V31.closeCalls [leaf] 1) {action := direct 5}),
+   (⟨0,0,1⟩,{action := .guard (.strByte 2 9 1) .checked})]
+def byteRequest : Request := ⟨⟨0,0,1⟩,0,.strByte 2 9 1,none,[]⟩
+
+theorem unknown_return : ¬ Authorized afterCall [byteRequest] (.run textState,context) := by
+  have hit : fetch afterCall (point textState) = some {action := .pureOpaque 1 64} := rfl
+  have reached : Reachable afterCall (.run textState,context) (.run (write textState 1 2),context) :=
+    .step .start (pure_register hit rfl context (.word 2))
+  apply refused (r := byteRequest) _ (.head _)
+  refine ⟨_,_,⟨reached,rfl⟩,iff_of_false ?_ Bool.false_ne_true⟩
+  exact fun ok => Bool.false_ne_true ((passes_iff (w := context)).mpr ok)
 
 -- The compiled suite also exercises the controls on full linked frames.
 def tests : IO Unit := do

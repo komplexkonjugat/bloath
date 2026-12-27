@@ -204,8 +204,8 @@ blood-oath replay "$s/count_lt.blood" audit.count_lt build/count_lt.ogp \
 ```
 
 Compare the [13-line attachment](../examples/slices/count_lt_short.proof)
-with the [explicit statements](../examples/slices/count_lt.proof). The
-[cost comparison](BENCHMARKS.md#attachment-size-and-cost) includes both.
+with the [explicit statements](../examples/slices/count_lt.proof). Use
+[`--costs`](PROOFS.md#inspect-proof-costs) to compare the checking work.
 The [Blood source](../examples/slices/count_lt.blood) also contains a
 `<=` variant. This command exits 1: the
 [pointwise proof](../examples/slices/count_lt_bug.proof) establishes

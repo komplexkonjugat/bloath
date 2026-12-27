@@ -144,8 +144,8 @@ blood-oath prove "$p/sieve.blood" demo.sieve --oath "$p/sieve.oath" \
 The [attachment](../examples/primes/sieve.proof) imports `spec`, `loops`
 and the private proof. It rewrites the initializer's length comparison
 with `same_refl(1000001)`. This discharges the equality symbolically,
-avoiding a million successor reductions during conversion. See the
-[cost breakdown](BENCHMARKS.md#prime-counting) for the checking work
+avoiding a million successor reductions during conversion. Use
+[`--costs`](PROOFS.md#inspect-proof-costs) to inspect the checking work
 in the shared library, loop proofs and final attachments.
 
 The private proofs [import siblings](PROOFS.md#files-and-names), and

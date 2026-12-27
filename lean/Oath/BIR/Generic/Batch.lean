@@ -115,6 +115,36 @@ theorem Exact.changed (h : Exact p rs src dst) (mem : r ∈ rs) :
   | arithmetic _ _ op _ _ => cases op <;> simp [Check.tags,Arithmetic.tags]
   | _ => simp [Check.tags]
 
+-- The mode is the only changing byte. The operands, ownership,
+-- origin and any take flag survive the edit.
+theorem Exact.oneBound (h : Exact p [r] src dst)
+    (kind : r.check matches .bufGet .. | .bufSet .. | .strByte ..) :
+    ∃ k, r.fields = [⟨k,k+1,.bounds⟩] ∧ nth src k = some 0 ∧ nth dst k = some 1 ∧
+      ∀ j, j ≠ k → nth src j = nth dst j := by
+  obtain ⟨_,_,_,_,coords,marks⟩ := h.located r (.head _)
+  have roles : r.check.roles = [.bounds] := by
+    cases e : r.check <;> simp [e,Check.roles] at kind ⊢
+  obtain ⟨_,_,_,_,_,_,_,_,_,fields,_⟩ := coords
+  obtain ⟨s,hs,hr⟩ := List.map_eq_singleton_iff.mp (fields.trans roles)
+  obtain ⟨_,stop,_,before,after⟩ := marks s (by rw [hs]; exact .head _)
+  have tags : r.check.tags = (0,1) := by
+    cases e : r.check <;> simp [e,Check.tags] at kind ⊢
+  rw [tags] at before after
+  refine ⟨s.first,?_,before,after,fun j ne => h.elsewhere j ?_⟩
+  · rw [hs,← stop,← hr]
+  · simp [offsets,hs,ne]
+
+theorem Exact.buffer (h : Exact p [r] src dst)
+    (kind : r.check matches .bufGet .. | .bufSet ..) :
+    ∃ k, r.fields = [⟨k,k+1,.bounds⟩] ∧ nth src k = some 0 ∧ nth dst k = some 1 ∧
+      ∀ j, j ≠ k → nth src j = nth dst j :=
+  h.oneBound (by cases e : r.check <;> simp [e] at kind ⊢)
+
+theorem Exact.strByte (h : Exact p [r] src dst) (kind : r.check = .strByte d srcReg ix) :
+    ∃ k, r.fields = [⟨k,k+1,.bounds⟩] ∧ nth src k = some 0 ∧ nth dst k = some 1 ∧
+      ∀ j, j ≠ k → nth src j = nth dst j :=
+  h.oneBound (by rw [kind])
+
 theorem scan_permute {xs ys : List Nat} (order : xs.Perm ys) (k : Nat) (src dst : List Nat) :
     scan xs k src dst = scan ys k src dst := by
   induction src generalizing k dst with
@@ -159,3 +189,193 @@ theorem sound (h : validate rs src dst = true)
   exact ⟨p,_,hp,hq,exact,rfl,simultaneous (exact.safe (auth p hp))⟩
 
 end Oath.BIR.Generic.Batch
+
+namespace Oath.BIR.Generic.V31
+set_option backward.match.sparseCases false
+
+-- A body with partial instructions needs a proof at every visit, even
+-- for a guard tagged Proved by the producer. The entry predicate is the
+-- callee's parameter typing, independent of any particular caller.
+def Body.resolved (b : Body) (known : Summaries) : Code :=
+  b.code.map fun (k,i) => (k,resolveCall known i)
+
+def invocation (id : Nat) (args : Values) (saved : List (Saved Datum)) (w : World) : Config :=
+  (.run ⟨id,⟨0,0,args⟩,saved⟩,{w with memory := w.memory.enter})
+
+structure Body.Verified (b : Body) (known : Summaries) (n : Nat) (typed : Values → Prop) : Prop where
+  readOnly : b.readArity = some n
+  closed : b.closed known
+  checks : ∀ args, typed args → ∀ saved w k i, (k,i) ∈ b.code → ∀ c mode,
+    i.action = .guard c mode → ∀ s u,
+    ReachableAt (b.resolved known) (invocation b.id args saved w) k s u →
+    Precondition c s u.memory
+
+-- The automatic decoder uses just the zero-guard instance of this rule.
+theorem verified_layer (mem : (g,n) ∈ closeCalls bodies (fuel+1)) (typed : Values → Prop) :
+    ∃ b ∈ bodies, b.id = g ∧ b.Verified (closeCalls bodies fuel) n typed := by
+  obtain ⟨b,hb,id,arity,closed,noGuards,_⟩ := call_layer mem
+  exact ⟨b,hb,id,arity,closed,fun _ _ _ _ k i hi c mode guard =>
+    False.elim (noGuards k i hi c mode guard)⟩
+
+theorem Body.Verified.guard_step {b : Body} {mode : Bounds} (v : b.Verified known n typed) (input : typed args)
+    (row : (k,i) ∈ b.code) (guard : i.action = .guard c mode)
+    (visit : ReachableAt (b.resolved known) (invocation b.id args saved w) k s u) :
+    ∃ t m, execute s u.memory (resolveCall known i) = .tick (.run t) m := by
+  obtain ⟨⟨t,m⟩,ok⟩ := v.checks args input saved w k i row c mode guard s u visit
+  have localOp := List.all_eq_true.mp (Bool.and_eq_true_iff.mp v.closed).2 (k,i) row
+  refine ⟨t,m,?_⟩
+  cases mode <;> simp [supported,resolveCall,guard,execute,checked,checked.resolve,ok] at localOp ⊢
+
+-- Operand typing and ownership are prerequisites of the v31 reader.
+-- In particular, a read-only function may store into its own array,
+-- never through a loan from the caller. No guard bound is assumed here.
+def interior (s : State) (m : Memory) : Action → Prop
+  | .ret _ => False
+  | .guard (.store slot ..) _ => ∃ n a, s.frame.get (.slot slot) = some (.array n a)
+  | .copy _ x _ => ∃ v, s.frame.get x = some v
+  | .complement _ _ x | .cast _ _ _ x | .fill _ _ x | .switch x .. => ∃ v, word s x = some v
+  | .binary _ t tag x y => ∃ v, (do plain t tag (← word s x) (← word s y)) = some v
+  | .length _ slot => ∃ a, view s m slot = some a
+  | .strLen _ x => ∃ n a, s.frame.get (.reg x) = some (.array n a)
+  | .branch x .. => word s x = some 0 ∨ word s x = some 1
+  | _ => True
+
+inductive Framed (s : State) (m : Memory) : Packets.Op (.run s) → Prop where
+  | tick {t : State} {u : Memory} (same : t.id = s.id ∧ t.saved = s.saved ∧ u = m) :
+      Framed s m (.tick (.run t) u)
+  | assign : Framed s m (.assign d width)
+
+theorem guard_frame {c : Check} {mode : Bounds} (ok : c.eval s m = some (.ok (t,u)))
+    (operands : interior s m (.guard c mode)) :
+    t.id = s.id ∧ t.saved = s.saved ∧ u = m := by
+  cases c
+  case arithmetic d t op x y =>
+    simp [Check.eval,Option.bind_eq_some_iff] at ok
+    obtain ⟨a,_,b,_,_,ok⟩ := ok
+    cases h : calculate t op a b <;> simp [h,Except.map] at ok
+    obtain ⟨rfl,rfl⟩ := ok
+    exact ⟨rfl,rfl,rfl⟩
+  case store slot ix src =>
+    obtain ⟨n,a,own⟩ := operands
+    simp [Check.eval,view,own,Option.bind_eq_some_iff] at ok
+    obtain ⟨_,_,_,_,ok⟩ := ok
+    split at ok <;> cases ok <;> exact ⟨rfl,rfl,rfl⟩
+  case load =>
+    simp [Check.eval,Option.bind_eq_some_iff] at ok
+    obtain ⟨_,_,_,_,ok⟩ := ok
+    split at ok <;> cases ok <;> exact ⟨rfl,rfl,rfl⟩
+  all_goals
+    simp [Check.eval,Option.bind_eq_some_iff] at ok
+    obtain ⟨val,_,ok⟩ := ok
+    cases val <;> simp [Option.bind_eq_some_iff] at ok
+    first | obtain ⟨_,_,_,_,ok⟩ := ok | obtain ⟨_,_,ok⟩ := ok
+    split at ok <;> cases ok <;> exact ⟨rfl,rfl,rfl⟩
+
+theorem Body.Verified.frame_step {b : Body} {u : World} (v : b.Verified known n typed) (input : typed args)
+    (row : (k,i) ∈ b.code) (operands : interior s u.memory i.action)
+    (visit : ReachableAt (b.resolved known) (invocation b.id args saved w) k s u) :
+    Framed s u.memory (execute s u.memory (resolveCall known i)) := by
+  have localOp : supported known i = true :=
+    List.all_eq_true.mp (Bool.and_eq_true_iff.mp v.closed).2 (k,i) row
+  cases op : i.action with
+  | guard c mode =>
+    obtain ⟨⟨t,m⟩,ok⟩ := v.checks args input saved w k i row c mode op s u visit
+    rw [op] at operands
+    have same := guard_frame ok operands
+    cases mode <;> simp [supported,resolveCall,op,execute,checked,checked.resolve,ok] at localOp ⊢
+    all_goals exact .tick same
+  | direct =>
+    simp only [supported,op] at localOp
+    simp only [resolveCall,op,of_decide_eq_true localOp,ite_true,execute]
+    exact .assign
+  | branch =>
+    rw [op] at operands
+    rcases operands with h | h <;> simp only [resolveCall,op,execute,h] <;> exact .tick ⟨rfl,rfl,rfl⟩
+  | strLen =>
+    rw [op] at operands
+    obtain ⟨_,_,h⟩ := operands
+    simp only [resolveCall,op,execute,h]
+    exact .tick ⟨rfl,rfl,rfl⟩
+  | copy | complement | cast | fill | switch | length | binary =>
+    rw [op] at operands
+    obtain ⟨_,h⟩ := operands
+    simp only [resolveCall,op,execute,h]
+    exact .tick ⟨rfl,rfl,rfl⟩
+  | pureOpaque | pureStore => simp only [resolveCall,op,execute]; exact .assign
+  | _ => simp [supported,op,interior,resolveCall,execute] at localOp operands ⊢ <;> exact .tick ⟨rfl,rfl,rfl⟩
+
+theorem Framed.next {s t : State} {u z : World} {pkt : Packets.Op (.run s)}
+    (frame : Framed s u.memory pkt) (r : Packets.Answer pkt)
+    (step : (Packets.next pkt r,Packets.update pkt r u) = (.run t,z)) :
+    t.id = s.id ∧ t.saved = s.saved ∧ z = u := by
+  cases frame with
+  | tick same =>
+    simp only [Packets.next,Packets.update,Prod.mk.injEq,Control.run.injEq] at step
+    obtain ⟨rfl,rfl⟩ := step
+    exact ⟨same.1,same.2.1,by rw [same.2.2]⟩
+  | assign =>
+    simp only [Packets.next,Packets.update,Prod.mk.injEq,Control.run.injEq] at step
+    obtain ⟨rfl,rfl⟩ := step
+    exact ⟨rfl,rfl,rfl⟩
+
+-- Any finite prefix before return, with ordinary v31 operand typing.
+-- The steps are those of the machine. Neither the saved caller nor the
+-- world is constrained in the step constructor.
+inductive Body.Prefix (b : Body) (known : Summaries) (args : Values)
+    (saved : List (Saved Datum)) (w : World) : State → World → Prop where
+  | start : b.Prefix known args saved w ⟨b.id,⟨0,0,args⟩,saved⟩ {w with memory := w.memory.enter}
+  | step {s : State} {u : World} {i t z} (prior : b.Prefix known args saved w s u)
+      (row : (point s,i) ∈ b.code)
+      (hit : fetch (b.resolved known) (point s) = some (resolveCall known i))
+      (operands : interior s u.memory i.action)
+      (next : Step (dispatch (b.resolved known)) (.run s,u) (.run t,z)) :
+      b.Prefix known args saved w t z
+
+theorem Body.Verified.prefix_frame {b : Body} (v : b.Verified known n typed) (input : typed args)
+    (run : b.Prefix known args saved w t z) :
+    Reachable (b.resolved known) (invocation b.id args saved w) (.run t,z) ∧
+      t.id = b.id ∧ t.saved = saved ∧ z = {w with memory := w.memory.enter} := by
+  induction run with
+  | start => exact ⟨.start,rfl,rfl,rfl⟩
+  | @step s u i t z _ row hit operands next ih =>
+    have frame : Framed s u.memory (dispatch (b.resolved known) (.run s,u)) := by
+      simp only [dispatch,hit]
+      exact v.frame_step input row operands ⟨ih.1,rfl⟩
+    refine ⟨.step ih.1 next,?_⟩
+    obtain ⟨r,eq⟩ := next
+    obtain ⟨id,stack,world⟩ := frame.next r eq
+    exact ⟨id.trans ih.2.1,stack.trans ih.2.2.1,world.trans ih.2.2.2⟩
+
+-- Every typed return after such a prefix is covered by one summary
+-- step. No equation about the result or termination is needed.
+theorem verified_return {b : Body} {s child : State} {u : World}
+    (verified : b.Verified known n typed) (input : typed args)
+    (call : i.action = .direct dst width b.id n bytes)
+    (hit : fetch p (point s) = some (resolveCall ((b.id,n)::known) i))
+    (run : b.Prefix known args (⟨s.id,s.frame,dst⟩::s.saved) w child u)
+    (endAt : fetch (b.resolved known) (point child) = some ret)
+    (last : ret.action = .ret r) (result : child.frame.get (.reg r) = some v)
+    (fits : Packets.result width v = v) :
+    let suspended := Saved.mk s.id s.frame dst
+    let next := suspended.resume s.saved v
+    Step (dispatch (b.resolved known)) (.run child,u) (.run next,w) ∧
+      Step (dispatch p) (.run s,w) (.run next,w) ∧
+      ∀ x, x ≠ .reg dst → next.frame.get x = s.frame.get x := by
+  intro suspended next
+  have op : (resolveCall ((b.id,n)::known) i).action = .pureOpaque dst width := by
+    have same : ((b.id,n)::known).lookup b.id = some n := by
+      rw [List.lookup,show (b.id == b.id) = true from Nat.beq_refl b.id]
+    simp only [resolveCall,call,same,ite_true]
+  obtain ⟨step,_,same⟩ := call_frame hit op w v fits
+  obtain ⟨_,_,stack,world⟩ := verified.prefix_frame input run
+  refine ⟨?_,step,same⟩
+  have resume : dispatch (b.resolved known) (.run child,u) = Packets.Op.tick (.run next) w.memory := by
+    simp only [dispatch,endAt]
+    simp only [execute,last,result,stack,world]
+    rfl
+  unfold Step
+  rw [resume]
+  subst u
+  exact ⟨(),rfl⟩
+
+end Oath.BIR.Generic.V31

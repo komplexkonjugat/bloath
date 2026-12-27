@@ -551,8 +551,7 @@ The [observer](../proof/costs.blood) rechecks declarations in order after
 ordinary verification and compares the totals with that check. The
 numbers describe proof work, excluding linking, proof search, the evaluator
 and the observer's own extra pass. Whole-process timings with `--costs`
-include additional work. Reports stay out of statements, certificates, Oath hashes and caches.
-See [three measured attachments](BENCHMARKS.md#attachment-size-and-cost).
+include additional work. Reports stay out of statements, certificates, oath hashes and caches.
 
 ## Following the sorting proof
 

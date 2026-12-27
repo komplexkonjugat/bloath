@@ -415,7 +415,7 @@ specifies the result through 10,000,000. The original and edited
 [`prime_count_efficient`](release-examples/prime/prime_count_efficient.blood)
 must both reject every larger `u32` at entry with the same caller blame.
 The [emitter](oath/opt_emit.blood) uses Blood's stock LLVM interfaces;
-the [executable comparison](release-examples/compare.mjs) tests that path.
+the [native and WebAssembly comparison tests](integration/project_tests.blood) exercise that path.
 
 The [simultaneous preservation theorem](lean/Oath/BIR/Generic/Batch.lean)
 requires the original guard at every reachable visit to each selected

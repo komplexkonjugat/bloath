@@ -28,7 +28,7 @@ priv fn check_requests(request: Options) -> Option<Vec<Report>>
 {
     if request.file.ends_with(".oath") { return .Some(manifest_check(request.file,.None,request)?) }
     let opt = request.clone()
-    let root = lock_root(opt.file)?
+    let (root,prefix) = project_paths(opt.file)?
     let lock = read_lock(root)?
     let is_lock = (std.path.file_name_in(std.path.host_flavor(),opt.file) ?? "") == "oath.lock"
     if is_lock { opt.file = root.clone() }
@@ -42,19 +42,22 @@ priv fn check_requests(request: Options) -> Option<Vec<Report>>
     if file || exists || workspace {
         let dir = blood.drive_core.scratch_work_dir("oath-check") ?? fail bad
         defer { std.os.remove_all(dir) ?? () }
-        let input = capture_path(opt.file,dir) ?? {
-            if lock.entries.len() != 0 || file || opt.expected is .Some { fail bad }
-            return .None
+        let input = try { capture_path(if prefix == "" { opt.file } else { root },dir,prefix)? } catch {
+            Problem { why, misplaced_marker: true } => fail Problem { why }
+            _ => {
+                if lock.entries.len() != 0 || file || opt.expected is .Some { fail bad }
+                return .None
+            }
         }
         // Blood owns syntax and malformed marker diagnostics. An
         // outstanding pin must still fail closed on any load error.
         if input.refusal != "" && lock.entries.len() == 0 && !file && opt.expected is .None { return .None }
-        if input.marked.len() != 0 || lock.entries.len() != 0 {
+        if input.batch_targets(lock,opt.file).len() != 0 {
             reports.append_move(verify(opt))
         }
         if !file {
             for path in input.held.keys_view() {
-                if blood.drive_core.pkg_external_split(path) is .Some { continue }
+                if !path.starts_with(prefix) || blood.drive_core.pkg_external_split(path) is .Some { continue }
                 let parent = std.path.parent_in(std.path.host_flavor(),"${input.root}/$path") ?? fail bad
                 dirs.insert(parent,true)
             }
@@ -66,7 +69,7 @@ priv fn check_requests(request: Options) -> Option<Vec<Report>>
         let path = "${opt.file[0..opt.file.len-6]}.oath"
         if std.sys.Fs.exists(path) ?? fail bad { reports.append_move(manifest_check(path,.None,opt)?) }
     } else {
-        dirs.insert(root.clone(),true)
+        dirs.insert(if prefix == "" { root.clone() } else { std.sys.Fs.resolve(opt.file) ?? fail bad },true)
         for folder in compiler.sorted_text(dirs.keys_view()) {
             let files = std.sys.Fs.list(folder) ?? fail bad
             for f in files {

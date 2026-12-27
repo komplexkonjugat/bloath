@@ -21,7 +21,7 @@ priv fn render_definition(unit: compiler.UnitInput, linkage: compiler.IrLinkage 
     let cfg = compiler.ShardConfig { target: unit.target.clone() }
     let glue = Set.new<str>()
     let result = try { compiler.emit_fn_unit_in_shard(unit.clone(),base,mut glue)? }
-        catch { compiler.BodyGap { reason } => fail Problem { why: reason }, _ => fail bad }
+        catch { compiler.BodyGap { reason } if reason.trim() != "" => fail Problem { why: reason }, _ => fail bad }
     let shard = compiler.ShardAssembly {}
     let header = compiler.shard_finish(shard,cfg) ?? fail bad
     let found = false
@@ -30,8 +30,10 @@ priv fn render_definition(unit: compiler.UnitInput, linkage: compiler.IrLinkage 
     for row in mut result.rows {
         if row.key == name && row.def is .Fn { def: f } {
             if found || !(row.kind is .Define) || f.sym != name || f.dbg != "" ||
-               !(if leaf { f.linkage is .AvailableExternally } else { f.linkage is .Hidden }) { fail bad }
-            if linkage is .Internal { compiler.shard_internal_row(mut row,name) }
+               !(if leaf { f.linkage is .AvailableExternally }
+                 else if unit.internal_call_sites > 0 { linkage is .Internal && f.linkage is .Internal }
+                 else { f.linkage is .Hidden }) { fail bad }
+            if linkage is .Internal && unit.internal_call_sites == 0 { compiler.shard_internal_row(mut row,name) }
             compiler.shard_add_row(mut shard,row) ?? fail bad
             found = true
         } else if row.key.starts_with("!") {

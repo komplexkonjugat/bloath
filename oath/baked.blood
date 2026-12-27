@@ -1,0 +1,59 @@
+/// The strict linker has checked every child of a baked aggregate.
+/// Only an actual Value is a read: an absent row may run an initializer,
+/// and a recorded Trap or Failed is never a value.
+namespace oath
+
+@derive(Copy)
+enum BakedValue { Literal(compiler.BirLiteral), Data }
+
+@derive(Copy)
+struct ResolvedConstant { def: u32, ty: u32, value: BakedValue }
+
+// eval_clone_const_cells and LLVM retained_load share static bytes and
+// strings, but retaining recursive enum cells or Box can allocate. Use
+// the pinned ownership walk on the linked layouts before treating a
+// non-scalar load as a pure read. An open unit has no such table.
+fn safety_constants(m: compiler.BirModule, f: compiler.BirFunction) -> Vec<ResolvedConstant> {
+    let rows: Vec<ResolvedConstant> = []
+    if m.consts.len() == 0 { return rows }
+    let seen = Set.new<u32>()
+    for b in f.blocks {
+        for inst in b.insts {
+            let .LoadConstDef { def_hash, dst } = inst.op else { continue }
+            if !seen.insert(def_hash) { continue }
+            let ty = f.reg_types.get_cloned(dst.to_u64()) ?? continue
+            let value = baked_value(m.types,m.consts,m.baked,def_hash,ty) ?? continue
+            if value is .Data && compiler.type_has_rec_cell_in(m,compiler.abi_memo(m),ty) { continue }
+            rows.push(ResolvedConstant { def: def_hash, ty, value })
+        }
+    }
+    rows
+}
+
+fn baked_value(types: Vec<compiler.BirTypeNode>, consts: Vec<compiler.BirConstDef>,
+               pool: Vec<compiler.BirConstNode>, def: u32, ty: u32) -> Option<BakedValue> {
+    let at: Option<u32> = .None
+    for row in consts {
+        if row.def != def { continue }
+        let .Some(.Value { value }) = row.baked else { return .None }
+        if at is .Some || row.ty != ty || row.blob is .Some ||
+           row.value is .Some(id) && id != value { return .None }
+        at = .Some(value)
+    }
+    let i = (at ?? return .None).to_u64()
+    if i >= pool.len() || ty.to_u64() >= types.len() { return .None }
+    let t = types[ty.to_u64()]
+    .Some(match pool[i] {
+        .Unit if t is .Unit => .Literal(.Unit)
+        .Bool { value } if t is .Bool => .Literal(.Bool { value })
+        .Scalar { scalar, bits } if t == (compiler.BirTypeNode.Scalar { scalar }) &&
+            bits <= maximum(compiler.bit_width(scalar)) => .Literal(.Scalar { scalar, bits })
+        .Str if t is .Str => .Data
+        .Tuple { items } if t is .Tuple { items: ts } && items.len() == ts.len() => .Data
+        .Array { items } if t is .Array { len, .. } && items.len() == len.to_u64() => .Data
+        .Array if t is .Buf | .Slice => .Data
+        .Struct { def: a, .. } if t is .Struct { def: b } && a == b => .Data
+        .Enum { def: a, .. } if t is .Enum { def: b } && a == b => .Data
+        _ => return .None
+    })
+}

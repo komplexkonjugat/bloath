@@ -18,7 +18,24 @@ priv fn within_range(mut v: oath.proof.Columns, inner: oath.prover.Bounds, outer
 priv fn covers_state(mut v: oath.proof.Columns, incoming: oath.prover.Intervals, head: oath.prover.Intervals)
     fails { Problem }
 {
-    for j in 0..head.values.len() { within_range(mut v,incoming.values[j],head.values[j])? }
+    for j in 0..head.values.len() {
+        let inner = incoming.values[j]
+        let outer = head.values[j]
+        if inner.shape is .Array && outer.shape is .Array && (inner.lo < outer.lo || inner.hi > outer.hi) {
+            // A live difference means lower + gap <= upper. Use only its
+            // direction, and the word bounds on this particular edge.
+            // A saved length whose slot was replaced has no such relation.
+            for d in incoming.differences {
+                if d.upper == j && incoming.values[d.lower].shape is .Word {
+                    inner.lo = std.num.max(inner.lo,incoming.values[d.lower].lo)
+                }
+                if d.lower == j && incoming.values[d.upper].shape is .Word {
+                    inner.hi = std.num.min(inner.hi,incoming.values[d.upper].hi)
+                }
+            }
+        }
+        within_range(mut v,inner,outer)?
+    }
     for wanted in head.differences {
         let established = for d in incoming.differences {
             if d.lower == wanted.lower && d.upper == wanted.upper && d.gap >= wanted.gap {
@@ -48,8 +65,20 @@ priv fn cover_edge(mut v: oath.proof.Columns, state: oath.prover.Intervals, e: o
             next.values[e.y] = oath.prover.word(lo,hi)
         }
     } else if e.relation is .Ne {
-        if b.hi == 0 && a.hi > 0 { next.values[e.x].lo = std.num.max(a.lo,1u64) }
-        if a.hi == 0 && b.hi > 0 { next.values[e.y].lo = std.num.max(b.lo,1u64) }
+        // Exclude a singleton only at an endpoint, e.g. w <= 64,
+        // w != 64. Check the successor/predecessor in the core.
+        for (slot,other) in [(e.x,e.y),(e.y,e.x)] {
+            let range = state.values[slot]
+            let k = state.values[other]
+            if k.lo != k.hi || range.lo >= range.hi { continue }
+            if range.lo == k.hi {
+                next.values[slot].lo = range.lo+1
+                v.add(k.hi,1,next.values[slot].lo)
+            } else if range.hi == k.lo {
+                next.values[slot].hi = range.hi-1
+                v.add(next.values[slot].hi,1,k.lo)
+            }
+        }
     } else if a.hi <= e.positive && b.hi <= e.positive &&
               (a.lo < b.hi || a.lo == b.hi && e.relation is .Le) {
         v.le(a.hi,e.positive)
@@ -192,7 +221,10 @@ priv fn update_relations(mut v: oath.proof.Columns, mut s: oath.prover.Intervals
                          x: oath.prover.Bounds, y: oath.prover.Bounds) fails { Problem } {
     // A verified, single-element store preserves the container length.
     if a.rule is .Store { return }
-    if s.differences.len() == 0 && !(a.rule is .Length) { return }
+    // A string read copies its current byte length into a register. Tie
+    // that register to the slot only until either one is overwritten.
+    let equal_length = a.rule is .Length || a.rule is .Copy && x.shape is .Array
+    if s.differences.len() == 0 && !equal_length { return }
     let copy = a.rule is .Take | .Copy | .Length
     let affine = a.rule is .Add && y.lo == y.hi && y.hi <= positive_limit(a) && x.hi <= positive_limit(a)-y.hi
     if affine { guard_conditions(mut v,a,x,y)? }
@@ -213,7 +245,7 @@ priv fn update_relations(mut v: oath.proof.Columns, mut s: oath.prover.Intervals
             live.push(oath.prover.Difference { lower: a.dst, upper: old.upper, gap: remain })
         }
     }
-    if a.rule is .Length {
+    if equal_length {
         live.push(oath.prover.Difference { lower: a.dst, upper: a.x, gap: 0 })
         live.push(oath.prover.Difference { lower: a.x, upper: a.dst, gap: 0 })
     }
@@ -247,6 +279,10 @@ priv fn transfer_conditions(mut v: oath.proof.Columns, mut s: oath.prover.Interv
     match a.rule {
         .Opaque => fail bad
         .Literal => within_range(mut v,oath.prover.word(a.value,a.value),z)?
+        .PureOpaque if a.text => within_range(mut v,oath.prover.Bounds { shape: .Array, hi: std.u64.MAX },z)?
+        .PureOpaque if a.value != 0 => within_range(mut v,oath.prover.word(0,maximum(a.width)),z)?
+        .PureOpaque | .PureStore => if z != (oath.prover.Bounds { shape: .Data }) { fail bad }
+        .Empty => within_range(mut v,oath.prover.Bounds { shape: .Array },z)?
         .Copy | .Take => {
             within_range(mut v,x,z)?
             if a.rule is .Take { s.values[a.x] = oath.prover.Bounds {} }
@@ -302,7 +338,7 @@ fn conditions(flow: oath.prover.Flow, plan: oath.prover.Plan) -> Conditions fail
         if head.values.len() != flow.initial.values.len() || head.differences.len() > 64 { fail bad }
         for d in head.differences {
             if d.lower >= head.values.len() || d.upper >= head.values.len() ||
-               head.values[d.lower].shape is .Unknown || head.values[d.upper].shape is .Unknown { fail bad }
+               head.values[d.lower].shape is .Unknown | .Data || head.values[d.upper].shape is .Unknown | .Data { fail bad }
         }
         for value in head.values {
             if !(value.shape is .Unknown) { c.flow.le(value.lo,value.hi) }

@@ -9,14 +9,16 @@ const USAGE: str = "Blood Oath verification:
   blood-oath replay PATH FUNCTION EVIDENCE [--dump] [--costs] [--json]
   blood-oath oath FILE.oath [--costs] [--json]
 PATH is a Blood file, package or workspace (default: current directory).
+Member directories select local entries and use the enclosing workspace for dependencies.
+FUNCTION can be a unique short name or Type.method.
 pin writes a reviewed reference snapshot to oath.lock. --hash-only leaves the file alone.
-prove and build automatically use pinned entries. check also accepts oath.lock or an Oath manifest and emits no binary.
+prove and build automatically use pinned entries. check also accepts oath.lock or an oath manifest and emits no binary.
 --expect-oath HASH can additionally constrain the selected pin.
 For an external Blood reference use --oath REF.blood or --reference PATH, with --expect-oath HASH [--reference-fn FUNCTION] [--witness N].
-For an Oath manifest use --oath FILE.oath --expect-oath HASH. Independently approve the Oath hash before use.
+For an oath manifest use --oath FILE.oath --expect-oath HASH. Independently approve the oath hash before use.
 Legacy aliases: claim, --frozen, --right-frozen, --expect-claim.
-For a counterexample add --counterexample N against a Blood reference, INPUT[,INPUT...]:EXPECTED or :trap with an Oath manifest.
-Slice Oath manifests use a JSON argument list, e.g. --counterexample '[[1,1],1]:0'.
+For a counterexample add --counterexample N against a Blood reference, INPUT[,INPUT...]:EXPECTED or :trap with an oath manifest.
+Slice oath manifests use a JSON argument list, e.g. --counterexample '[[1,1],1]:0'.
 Use --dump-obligations for a proof template, --dump-callee for the selected scalar contract.
 Add --callee-proof FILE.proof or FILE.ocp to --proof to bypass scalar proof search.
 Plain prove PATH checks pinned and @oath functions. A Blood reference or optimization selects exactly one unless FUNCTION is given.
@@ -323,7 +325,7 @@ priv fn verify_contract(tool: Compiler, mut batch: Checkout, input: Capture, opt
             return report
         }
         if p.views {
-            if opt.refute { fail Problem { why: "a view counterexample needs an Oath manifest and a checked point" } }
+            if opt.refute { fail Problem { why: "a view counterexample needs an oath manifest and a checked point" } }
             if run_total(p,opt,mut report)? is .Some((verdict,all)) { finish(p,opt,move verdict,mut report,.Views(move all))? }
             return report
         }
@@ -344,6 +346,16 @@ priv fn verify_contract(tool: Compiler, mut batch: Checkout, input: Capture, opt
                 if site is .Some(at) { report.unknown_at = .Some(locate(p, at)) }
                 report.diagnostic = move diagnostic
                 report.reason = why
+                // A plain function may exceed the scalar trace fragment
+                // (for example two u64 inputs). Only a translation refusal
+                // can take this route. Keep failed proofs and budgets final.
+                if opt.can_inspect() && p.contract_policy() is .Source && p.sources[0].clauses.len() == 0 &&
+                   (try trace(p)) is .Err && (try inspect_safety(tool,mut batch,input,opt,target)) is .Ok(local) {
+                    if local.verdict == "PROVED" && local.safety is .Some(SafetyReview { guard_free: true, .. }) {
+                        return local
+                    }
+                    report.safety = move local.safety
+                }
                 return report
             }
         }
@@ -357,7 +369,7 @@ priv fn verify_contract(tool: Compiler, mut batch: Checkout, input: Capture, opt
     report
 }
 
-priv fn Options.can_inspect(opt: Options) -> bool {
+fn Options.can_inspect(opt: Options) -> bool {
     opt.evidence is .None && opt.reference is .None && opt.frozen is .None && opt.expected is .None &&
     opt.attachment is .None && opt.cache is .None && opt.output is .None && opt.counter is .None &&
     !opt.refute && !opt.optimization.explain && (!opt.obligations || opt.inspect) && opt.budget != 0
@@ -368,7 +380,7 @@ priv fn verify_target(tool: Compiler, mut batch: Checkout, input: Capture, opt: 
 {
     let r = if opt.safety { Report { file: opt.file.clone(), target: target.name.clone() } }
         else { verify_contract(tool,mut batch,input,opt,target) }
-    if !opt.can_inspect() || r.code() != 2 || r.goals != "" || r.diagnostic is .Some { return r }
+    if !opt.can_inspect() || r.code() != 2 || r.goals != "" || r.diagnostic is .Some || r.safety is .Some { return r }
     let reviewed = try { inspect_safety(tool,mut batch,input,opt,target)? } catch {
         Problem { why } => {
             if opt.safety || r.reason.contains("self-contained BIR entry") { r.reason = why }
@@ -390,9 +402,12 @@ fn verify_batch(mut tool: Compiler, input: Capture, db: str, opt: Options, targe
     needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process }
 {
     let reports: Vec<Report> = []
+    if targets.len() == 1 && lock.find(targets[0].name) is .None &&
+       inspect_open_unit(mut tool,input,"$db-unit",opt,targets[0]) is .Some(report) { return [move report] }
     let batch = try { tool.prepare(input, db, targets)? } catch {
         Problem { why } => {
-            if input.refusal == "" && targets.len() == 1 && opt.can_inspect() && lock.find(targets[0].name) is .None {
+            if input.refusal == "" && targets.len() == 1 && !input.marked_generic(targets[0]) &&
+               opt.can_inspect() && lock.find(targets[0].name) is .None {
                 if (try program_safety(mut tool,input,db,opt,targets[0])) is .Ok(r) { return [r.clone()] }
             }
             if input.refusal != "" || targets.len() == 1 || input.single_file && opt.can_inspect() &&
@@ -425,7 +440,7 @@ fn verify_batch(mut tool: Compiler, input: Capture, db: str, opt: Options, targe
                 reports.push(verify_contract(tool,mut batch,input,opt,t))
             } else { reports.push(verify_locked(mut tool,mut batch,input,opt,t,entry,"$db-lock-$i")) }
         } else if opt.frozen is .None && (opt.expected is .Some || opt.counter is .Some) {
-            reports.push(Report { file: opt.file.clone(), target: t.name.clone(), reason: "missing pinned Oath in oath.lock" })
+            reports.push(Report { file: opt.file.clone(), target: t.name.clone(), reason: "missing pinned oath in oath.lock" })
         } else {
             reports.push(verify_target(tool, mut batch, input, opt, t))
         }
@@ -466,8 +481,9 @@ priv fn standalone_locks(opt: Options, root: str, lock: OathLock) -> Option<Vec<
     if (std.sys.Fs.resolve(opt.file) ?? fail bad) != root ||
        (std.sys.Fs.exists("$root/package.blood") ?? fail bad) ||
        (std.sys.Fs.exists("$root/workspace.blood") ?? fail bad) { return .None }
+    let suffix = !opt.marked && short_function(opt.target) && lock.find(opt.target) is .None
     let entries = [e.clone() for e in lock.entries if opt.marked || e.function == opt.target ||
-                   !opt.target.contains(".") && e.function.ends_with(".${opt.target}")]
+                   suffix && e.function.ends_with(".${opt.target}")]
     if entries.len() == 0 || entries.len() != 1 && (opt.single() || opt.attachment is .Some) { fail bad }
     let reports: Vec<Report> = []
     for e in entries {
@@ -486,24 +502,16 @@ priv fn standalone_locks(opt: Options, root: str, lock: OathLock) -> Option<Vec<
 fn verify(request: Options) -> Vec<Report> needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } {
     let opt = request.clone()
     try {
-        let root = lock_root(opt.file)?
+        let (root,prefix) = project_paths(opt.file)?
+        if prefix != "" { opt.file = root.clone() }
         let lock = read_lock(root)?
-        if opt.reference is .Some { return [verify_reference(opt,lock)] }
+        if opt.reference is .Some { return [verify_reference(opt,lock,prefix)] }
         if standalone_locks(opt,root,lock)? is .Some(list) { return list }
         let dir = blood.drive_core.scratch_work_dir("blood-oath") ?? fail Problem { why: "cannot create scratch directory" }
         defer { std.os.remove_all(dir) ?? () }
-        let input = capture_path(opt.file, dir)?
-        let targets: Vec<Target> = if opt.marked { input.marked.clone() }
+        let input = capture_path(opt.file,dir,prefix)?
+        let targets: Vec<Target> = if opt.marked { input.batch_targets(lock,opt.file) }
             else { [Target { name: input.function_name(opt.target), file: "" }] }
-        if opt.marked {
-            for entry in lock.entries {
-                if targets.any(|t| t.name == entry.function) { continue }
-                if input.single_file && !input.functions.contains(entry.function) &&
-                   (std.path.file_name_in(std.path.host_flavor(),opt.file) ?? "") !=
-                   (std.path.file_name_in(std.path.host_flavor(),entry.source) ?? "") { continue }
-                targets.push(Target { name: entry.function.clone(), file: "" })
-            }
-        }
         if input.single_file && (opt.can_inspect() || opt.refute) && opt.marked && targets.len() == 0 {
             targets = input.declared.clone()
         }

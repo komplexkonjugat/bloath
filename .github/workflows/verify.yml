@@ -41,8 +41,6 @@ jobs:
           echo "BLOOD_CACHE_DIR=$RUNNER_TEMP/blood-cache" >> "$GITHUB_ENV"
       - name: Build, replay, lint, test both engines and benchmark
         run: blood run integration/verify.blood
-      - name: Compare stock and optimized native and WebAssembly exports
-        run: node release-examples/compare.mjs build/comparison
       - name: Verify the archive and all three proof manifests
         run: |
           cd build

@@ -9,36 +9,107 @@ namespace Oath.BIR.Generic.V31
 open Wire
 set_option backward.match.sparseCases false
 
-def reference : Read Unit := do
-  match ← tag 4 with
+def reference : Read Bool := do
+  let k ← tag 4
+  match k with
   | 0 | 1 => skip (many 4 u64)
   | 2 => skip (many 4 u64); ids 1
   | _ => skip (many 2 u64)
+  return k == 0
 
-def baked : Read Unit := do
+def baked : Read Baked := do
   match ← tag 12 with
-  | 1 => flag
-  | 2 => skip (tag 11); skip u64
-  | 3 => ids 1; skip (vector (string *> ids 1))
-  | 4 => ids 1; string; skip (vector (string *> ids 1))
-  | 5 | 6 => numbers
+  | 0 => return .literal .unit 0
+  | 1 => return .literal .boolean (← tag 2)
+  | 2 => return .literal (← scalarKind) (← u64)
+  | 3 =>
+    let id ← uint
+    skip (vector (string *> ids 1))
+    return .data (.record id)
+  | 4 =>
+    let id ← uint
+    string
+    skip (vector (string *> ids 1))
+    return .data (.enumeration id)
+  | 5 => return .product (← vector uint).length
+  | 6 => return .items (← vector uint).length
   | 7 | 8 => skip u64
-  | 10 | 11 => string
+  | 10 => string; return .data .text
+  | 11 => string
   | _ => pure ()
+  return .unsupported
 
-def reprKind : Read Unit := do
-  match ← tag 6 with
+def reprKind : Read Nat := do
+  let k ← tag 6
+  match k with
   | 1 => flag
   | 3 => skip (tag 11)
   | 4 => skip (tag 4); flag
   | _ => pure ()
+  return k
 
-def fields : Read Unit := do
-  skip (vector (string *> ids 2 *> flag))
-  skip (vector (opt (u64 *> u64)))
+-- A counted load can deep-copy recursive cells. Recover the type graph
+-- and the v31 Box marker independently of the compiler's ownership walk.
+def fields : Read (List Nat × Bool) := do
+  let ts ← vector do
+    string
+    let ty ← uint
+    ids 1
+    flag
+    return ty
+  let ranges ← vector (opt do return (← u64,← u64))
+  return (ts,ranges == [some (16,0xffffffffffffffff)])
 
-def structDef := ids 1 *> fields *> reprKind *> ids 1 *> flag *> flag *> flag
-def enumDef := ids 1 *> skip (vector (string *> fields)) *> numbers *> reprKind *> ids 1 *> flag *> flag
+abbrev Nominal := Nat × Option (List Nat)
+
+-- Compact C handles may narrow on 32-bit targets, including in an
+-- array. Exclude a potentially narrowing constructor or field store.
+def compactFields (types : List Kind) (ts : List Nat) :=
+  ts.any (fun t => (nth types t).any (fun k => k matches .array .. | .record _))
+
+def structDef (types : List Kind) : Read (Nominal × Bool) := do
+  let id ← uint
+  let (ts,marker) ← fields
+  let repr ← reprKind
+  ids 1
+  let linear ← tag 2
+  let interior ← tag 2
+  flag
+  let box := marker && ts.length == 1 && ts.any (fun t => (nth types t).any (fun k => k matches .buffer _))
+  let compact := repr == 5 || repr == 1 && compactFields types ts
+  return ((id,if box || linear != 0 || interior != 0 || repr == 5 then none else some ts),compact)
+
+def enumDef (types : List Kind) : Read (Nominal × Bool) := do
+  let id ← uint
+  let variants ← vector (string *> fields)
+  let group ← vector uint
+  let repr ← reprKind
+  ids 1
+  let linear ← tag 2
+  flag
+  let ts := variants.flatMap Prod.fst
+  let compact := (repr == 1 || repr == 3) && compactFields types ts
+  return ((id,if group.isEmpty && linear == 0 then some ts else none),compact)
+
+-- Only add aggregates after their owned fields have been admitted.
+-- Cycles and missing layouts cannot enter this least fixed point.
+def plainTypes (types : List Kind) (nominals : List Nominal) (drop : Bool := false) : List Bool :=
+  let step := fun (known : List Bool) =>
+    let ok := fun i => (nth known i).getD false
+    types.map fun k => match k with
+      | .number _ | .boolean | .unit | .float _ | .text => true
+      | .slice _ => !drop
+      | .array t n => (!drop && n == 0) || ok t
+      | .buffer t => ok t
+      | .tuple ts => ts.all ok
+      | .record d | .enumeration d => (nominals.lookup d).join.any (fun ts => ts.all ok)
+      | .other => false
+  let rec close : Nat → List Bool → List Bool
+    | 0,seen => seen
+    | n+1,seen =>
+      let next := step seen
+      if next == seen then seen else close n next
+  close types.length []
 
 def slotOwn : Read Unit := do
   if (← tag 4) = 1 then ids 1
@@ -46,15 +117,16 @@ def slotOwn : Read Unit := do
 def regOwn : Read Unit := do
   if (← tag 4) = 2 then ids 1
 
-def slotType (nt j : Nat) : Read Nat := do
+def slotType (nt j : Nat) : Read (Nat × Bool) := do
   guard ((← uint) = j)
   string
   let t ← idBelow nt
-  skip (tag 6)
+  let kind ← tag 6
   maybe
-  slotOwn
+  let own ← tag 4
+  if own = 1 then ids 1
   flag
-  return t
+  return (t,kind < 2 && (own == 0 || own == 2))
 
 def wired : Read Unit := do
   ids 2
@@ -66,17 +138,19 @@ def mutStep : Read Unit := do
   if (← tag 2) = 1 then ids 1
   skip u64
 
-def tailFields : Read Unit := do
-  flag
-  skip (opt enumDef)
-  skip (vector wired)
-  numbers
-  skip (vector (u64 *> numbers *> maybe))
-  skip (vector (ids 1 *> vector (vector (vector mutStep))))
+def tailFields : Read Bool := do
+  let arena ← tag 2
+  let fails ← opt (enumDef [])
+  let services ← vector wired
+  let needs ← vector uint
+  let caps ← vector (u64 *> numbers *> maybe)
+  let muts ← vector (ids 1 *> vector (vector (vector mutStep)))
   skip (opt string)
   skip byte
   flag
   skip (uint 65535)
+  return arena == 0 && fails.isNone && services.isEmpty && needs.isEmpty &&
+    caps.isEmpty && muts.all List.isEmpty
 
 structure Dimensions where
   regs : Nat
@@ -116,24 +190,29 @@ structure Function where
   id : Nat
   dims : Dimensions
   blocks : List Block
+  readArity : Option Nat
 
-def function (types : List Kind) (frame stop : Nat) : Read Function := do
+def function (types : List Kind) (frame stop : Nat) (consts : List Constant := [])
+    (compact : List Nat := []) (droppable : List Bool := []) : Read Function := do
   let dims ← opt counted
   let id ← uint
   skip (many 4 flag)
-  skip (opt (many 3 (opt u64) *> flag))
+  let budget ← opt (many 3 (opt u64) *> flag)
   skip (opt flag)
-  skip (vector (string *> ids 1 *> idBelow types.length *> tag 3))
+  let params ← vector (string *> ids 1 *> idBelow types.length *> tag 3)
   skip (idBelow types.length)
   let slots ← (List.range (← count)).mapM (slotType types.length)
   let regs ← vector (idBelow types.length)
-  let l := Layout.mk types slots regs frame stop
+  let drops := slots.zipIdx.filterMap fun ((t,localSlot),j) =>
+    if localSlot && (nth droppable t).getD false then some j else none
+  let l := Layout.mk types (slots.map Prod.fst) regs frame stop consts compact drops
   let nb ← count
   let blocks ← (List.range nb).mapM (blockAt l nb)
   let actual := Dimensions.mk regs.length slots.length (blocks.map (·.body.length))
   guard (dims.all (· == actual))
-  tailFields
-  return ⟨id,actual,blocks⟩
+  let clean ← tailFields
+  let arity := if clean && budget.isNone && params.all (· == 0) then some params.length else none
+  return ⟨id,actual,blocks,arity⟩
 
 -- Only ghost loan markers can inhabit BirFrames effects. The inline
 -- ownership transfer of a LoadPlace is read separately, with its span.
@@ -167,24 +246,37 @@ def frameEffects (f : Function) : Read Unit := do
     guard ((← count) = edges)
     skip (many edges ghosts)
 
-def packedFunction (types : List Kind) (id frame stop : Nat) : Read Code := do
+structure Body where
+  id : Nat
+  readArity : Option Nat
+  code : Code
+
+def packedFunction (types : List Kind) (consts : List Constant) (compact : List Nat)
+    (droppable : List Bool) (id frame stop : Nat) : Read Body := do
   expect 178
-  let f ← function types frame stop
+  let f ← function types frame stop consts compact droppable
   guard (f.id = id)
   skip (opt (frameEffects f))
-  return f.blocks.zipIdx.flatMap fun (b,j) =>
+  let code : Code := f.blocks.zipIdx.flatMap fun (b,j) =>
     (b.body ++ [b.term]).zipIdx.map fun (i,pc) => (⟨id,j,pc⟩,i)
+  return ⟨id,f.readArity,code⟩
 
-def constDef (types : List Kind) (size : Nat) : Read Unit := do
-  ids 2
+def constDef (types : List Kind) (plain : List Bool) (pool : List Baked) (size : Nat) : Read Constant := do
+  let id ← uint
+  let ty ← uint
   skip (function types 0 size)
-  maybe
-  skip (opt (many 4 u64))
-  skip (opt do
+  let root ← opt uint
+  let blob ← opt (many 4 u64)
+  let row ← opt do
     match ← tag 3 with
-    | 0 => ids 1
+    | 0 =>
+      let n ← uint
+      if blob.isNone && root.all (· == n) && (nth plain ty).getD false then
+        return (nth pool n).getD Baked.unsupported
     | 1 => skip (tag 15); ids 1; maybe
-    | _ => string)
+    | _ => string
+    return Baked.unsupported
+  return ⟨id,ty,row.getD .unsupported⟩
 
 def names := skip (vector (ids 1 *> string))
 
@@ -214,14 +306,94 @@ structure Range where
   stop : Nat
   deriving DecidableEq
 
-def frameAt (size : Nat) (types : List Kind) (id frame : Nat) : Read (Range × Code) := do
+def frameAt (size : Nat) (types : List Kind) (consts : List Constant) (compact : List Nat)
+    (droppable : List Bool) (id frame : Nat) : Read (Range × Body) := do
   let n ← count
   let bytes ← get
   let first := size - bytes.length
   let stop := first+n
-  let some (p,[]) := (packedFunction types id frame stop).run (bytes.take n) | failure
+  let some (p,[]) := (packedFunction types consts compact droppable id frame stop).run (bytes.take n) | failure
   set (bytes.drop n)
   return (⟨id,first,stop⟩,p)
+
+-- A raw direct instruction has the full open-request semantics. Resolve
+-- it only against a smaller, already closed layer of the same image.
+-- In the absence of independent guard proofs only guard-free bodies can
+-- enter that layer. In particular a stock Proved tag is insufficient.
+abbrev Summaries := List (Nat × Nat)
+
+def resolveCall (known : Summaries) (i : Instruction) : Instruction :=
+  match i.action with
+  | .direct d width g n _ =>
+    if known.lookup g = some n then {i with action := .pureOpaque d width} else i
+  | _ => i
+
+def supported (known : Summaries) (i : Instruction) : Bool :=
+  match i.action with
+  | .direct _ _ g n _ => decide (known.lookup g = some n)
+  | .effect .. | .trap .. | .interrupt | .guard _ (.indexMax _) => false
+  | _ => true
+
+def Body.closed (b : Body) (known : Summaries) : Bool :=
+  b.code.any (fun (_,i) => i.action matches .ret _) &&
+    b.code.all (fun (_,i) => supported known i)
+
+def Body.summary (b : Body) (known : Summaries) : Option (Nat × Nat) :=
+  if b.closed known && !b.code.any (fun (_,i) => i.action matches .guard ..) then
+    b.readArity.map (b.id,·)
+  else none
+
+def closeCalls (bodies : List Body) : Nat → Summaries
+  | 0 => []
+  | fuel+1 =>
+    let known := closeCalls bodies fuel
+    bodies.filterMap fun b => b.summary known
+
+theorem call_layer (mem : (g,n) ∈ closeCalls bodies (fuel+1)) :
+    ∃ b ∈ bodies, b.id = g ∧ b.readArity = some n ∧ b.closed (closeCalls bodies fuel) ∧
+      (∀ k i, (k,i) ∈ b.code → ∀ c mode, i.action ≠ .guard c mode) ∧
+      (∀ k i, (k,i) ∈ b.code → ∀ d w id arity bytes, i.action = .direct d w id arity bytes →
+        (closeCalls bodies fuel).lookup id = some arity) := by
+  obtain ⟨b,hb,eq⟩ := List.mem_filterMap.mp mem
+  unfold Body.summary at eq
+  split at eq
+  · next valid =>
+      obtain ⟨ok,noGuard⟩ := Bool.and_eq_true_iff.mp valid
+      obtain ⟨arity,ha,pair⟩ := Option.map_eq_some_iff.mp eq
+      cases pair
+      refine ⟨b,hb,rfl,ha,ok,?_,?_⟩
+      · intro k i hi c mode guard
+        have h : b.code.any (fun (_,j) => j.action matches .guard ..) = true :=
+          List.any_eq_true.mpr ⟨(k,i),hi,by simp [guard]⟩
+        rw [h] at noGuard
+        contradiction
+      · intro k i hi d w id arity bytes call
+        have h := List.all_eq_true.mp (Bool.and_eq_true_iff.mp ok).2 (k,i) hi
+        change supported _ i = true at h
+        simp only [supported,call] at h
+        exact of_decide_eq_true h
+  · contradiction
+
+theorem call_refused (absent : known.lookup g ≠ some n) :
+    (resolveCall known {action := .direct d w g n bytes}).action = .direct d w g n bytes := by
+  simp [resolveCall,absent]
+
+-- Only walk edges reachable from the selected root. A missing body
+-- contributes no summary; a back edge to the root cannot be discharged.
+def descendants (bodies : List Body) (entry : Nat) : List Body :=
+  let rec walk : Nat → List Nat → List Nat → List Nat
+    | 0,_,seen => seen
+    | _+1,[],seen => seen
+    | fuel+1,front,seen =>
+      let next := bodies.flatMap fun b =>
+        if front.contains b.id then b.code.filterMap fun (_,i) =>
+          match i.action with
+          | .direct _ _ g _ _ => if seen.contains g then none else some g
+          | _ => none
+        else []
+      walk fuel next (next ++ seen)
+  let seen := walk bodies.length [entry] [entry]
+  bodies.filter fun b => b.id != entry && seen.contains b.id
 
 structure Image where
   target : List Nat
@@ -244,22 +416,33 @@ def envelope : Read Image := do
   skip (vector string)
   let refs ← vector reference
   let types ← vector typeNode
-  skip (vector baked)
-  skip (vector structDef)
+  let pool ← vector baked
+  let structs ← vector (structDef types)
   numbers
-  skip (vector enumDef)
+  let enums ← vector (enumDef types)
   numbers
-  skip (vector (constDef types size))
+  let rows := structs ++ enums
+  let compact := (rows.filter Prod.snd).map (fun r => r.1.1)
+  let plain := if pool.isEmpty then [] else plainTypes types (rows.map Prod.fst)
+  let droppable := plainTypes types (rows.map Prod.fst) true
+  let consts ← vector (constDef types plain pool size)
   numbers
   let defs ← vector (idBelow refs.length)
   guard (defs.Pairwise (· ≠ ·))
   guard ((← count) = defs.length)
-  let frames ← defs.zipIdx.mapM fun (id,j) => frameAt size types id j
+  let frames ← defs.zipIdx.mapM fun (id,j) => frameAt size types consts compact droppable id j
   skip (vector (ids 2))
   names
   names
   skip (opt abiPlan)
-  return ⟨platform,abi,entry,frames.map Prod.fst,frames.flatMap Prod.snd⟩
+  let bodies := frames.map Prod.snd
+  let eligible := (descendants bodies entry).filter (fun b => (nth refs b.id).getD false)
+  let known := closeCalls eligible eligible.length
+  let code := bodies.flatMap fun b =>
+    if b.id = entry || eligible.any (fun x => x.id == b.id) then
+      b.code.map fun (k,i) => (k,resolveCall known i)
+    else b.code
+  return ⟨platform,abi,entry,frames.map Prod.fst,code⟩
 
 def decode (bytes : List Nat) : Option Image := do
   let (p,[]) ← envelope.run bytes | none

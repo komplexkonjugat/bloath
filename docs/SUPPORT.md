@@ -1,4 +1,4 @@
-# Which Blood programs can I verify with Blood Oath 0.7.0?
+# Which Blood programs can I verify with Blood Oath 0.7.1?
 
 Start with the row closest to your function. Each row describes a combination
 exercised by the linked verifier on Blood 0.0.24 (BIR v31, `oath-bir-v4`).
@@ -9,7 +9,7 @@ to pin the specification outside the implementation.
 | How to state the promise | Inputs and result | Where to start |
 |---|---|---|
 | Inline `requires` / `ensures` | Scalar `Report` entry, at most 64 input bits in total | [Contract attachments](PROOFS.md#attaching-a-proof-to-a-blood-function) |
-| Direct Blood reference oath | One word input, inclusive interval, word result, matching candidate interface | [Pin a Blood function](OATHS.md#direct-blood-reference-oaths) |
+| Direct Blood reference oath | One word input, inclusive interval, word or `bool` result, matching candidate interface | [Pin a Blood function](OATHS.md#direct-blood-reference-oaths) |
 | Scalar oath | Integer words, including nonnegative `i64`; same `Report` limit | [Domain, reference and admission](OATHS.md#review-the-oath) |
 | Slice oath | `Library` entry with at least one borrowed view; `[u32]`, `[u32; N]`, `u32` and `u64` parameters; word result | [Bounds, exactness and admission](SLICES.md#separate-safety-from-sortedness) |
 | Safety of a read-only function | Same view types, every represented argument, any normal result | [Search with unrestricted lengths](SLICES.md#prove-safety-for-every-represented-length) |
@@ -26,6 +26,36 @@ With `--oath REF.blood`, `--explain-opt` or `--opt-site`, omitting the
 function name selects exactly one marked candidate and returns one
 report. An absent or ambiguous selection gives `UNKNOWN`. `replay`
 takes an explicit name.
+
+For a workspace member directory, `prove`, `goals`, `refute` and `check`
+load the enclosing `workspace.blood`, its `package.lock` and its `oath.lock`.
+`prove pkg_a` discovers marked and pinned functions under `pkg_a/` and
+links any sibling helpers they call. Run `prove .` at the workspace root
+to select all members. A standalone file still selects just that file.
+An exact function name takes precedence. You can omit the
+namespace for a unique function or method: `Meter.twice` can select
+`app.Meter.twice`. If two namespaces match, give the full name.
+
+You can select a private function directly, even in a file without a
+`main`. For example, save this as `bits.blood` and run `blood-oath prove
+bits.blood low` or `blood-oath check bits.blood`:
+
+```blood
+@oath priv fn low(x: u64) -> bool { x & 1 == 1 }
+```
+
+Verification preserves the function's visibility. A build still needs a
+valid program entry or library export. Put `@oath` on a concrete function.
+For a generic helper, mark a wrapper that fixes its type arguments.
+`prove`, `check` and `goals` report `UNKNOWN` for a marked generic.
+`build` also refuses a marked generic in the selected package, even when
+the program never calls it.
+
+Place the marker on a top-level `fn`, including a `Type.method` defined
+at the top level. `prove`, `check`, `goals` and `build` reject markers
+on other declarations and on members of an `impl`, `trait`, `layer`,
+`service` or `extern service`. The diagnostic names the declaration
+or the member and its container.
 
 Blood Oath's [embedded compiler](../integration/blood-0.0.24.patch)
 recognizes `@oath`. For a package you also build with stock Blood, leave
@@ -73,7 +103,8 @@ instructions and control flow, even for marked functions.
 | `pin [PATH] [FUNCTION]` | Record or update one reference in `oath.lock`. Check its interface, interval and admission witness. `--hash-only` leaves the lock alone. |
 | `goals [PATH] [FUNCTION]` | Print a proof template or the local checks, open operations and remaining conditions. `--dump-obligations` on a named `prove` remains available. |
 | `prove [PATH] [FUNCTION]` | Rebuild the obligations and check the proof. A successful local safety report has `mode: "safety"` and covers just the reported checks. |
-| `build [ENTRY] --explain` | Verify each pin and reachable `@oath` entry, follow calls recursively, report edits and retained checks, then publish the program. Run it from the project. |
+| `build [ENTRY] --explain` | Select a package directory or entry, verify each pin and reachable `@oath` entry, follow calls recursively, report edits and retained checks, then publish the program. |
+| `build [ENTRY] --compare NEW_DIR` | Publish the baseline and optimized binaries together. Both use the same target and compilation flags. |
 | `check [PATH]` | Check `oath.lock`, marked functions and matching oath manifests without emitting a program. A selected `.oath` uses its sibling `.blood` and `.proof`. Ordinary projects without obligations use Blood's checker. |
 | `refute [PATH] [FUNCTION]` | Search for and confirm a violation. Write `FUNCTION.ocv` using the qualified name, or select `--out FILE.ocv`. `--replay FILE.ocv` rechecks a supplied point. |
 | `replay PATH FUNCTION FILE` | Reconstruct the consumer's obligations from source and check the supplied Evidence, either a Certificate or a Counterexample. |
@@ -88,7 +119,13 @@ build. Only these entries and the helpers they call, directly or indirectly,
 qualify for proof-directed optimization. Blood Oath leaves all other
 functions to stock Blood, with no safety analysis, `--explain` lines or
 changes to BIR or LLVM IR. With no entries, `--explain` reports
-`0 verified, 0 optimized in LLVM IR`.
+`0 verified, 0 optimized in LLVM IR`. The flag changes only the report.
+
+From `release-examples/`, `blood-oath build prime --release -o prime.so`
+selects a shared library because the package declares FFI symbols without
+an `entry`. Explicit `--cdylib` and `--emit` options take precedence.
+Use `--target wasm32-unknown-unknown` for WebAssembly. Replace `-o prime.so`
+with `--compare dist-native` for a [matched pair](OPTIMIZATION.md#compare-the-whole-build).
 
 If a function has both a pin and an oath manifest, `check` requires
 both proofs. The [tile example](../release-examples/border/) uses
@@ -110,8 +147,49 @@ blood-oath prove kernel/core/check.blood oath.core.Kernel.synth --json
 
 Both exit 2. `load` reports `CONDITIONAL`: six arithmetic checks across
 three blocks need bounds on every visit. `synth` reports `UNKNOWN` with
-eight remaining checks, including a `BufGet` on `k.context`. This is
-read-only inspection. The guarded blocks stay checked.
+seven remaining checks, including the index in `k.globals[slot.to_u64()].ty`.
+This is read-only inspection. The guarded blocks stay checked.
+
+In a multi-package program, a diagnostic can come directly from Blood's
+checked unit when the function contains unmodeled operations and has no
+candidate proof. This returns `UNKNOWN` with no linked BIR digest.
+Every positive result still requires a linked program and a proof check.
+
+A pure function with no contract clauses can have a complete safety
+proof even when it contains no checks to remove. For example,
+`fn mask(x: u64, y: u64) -> u64 { x ^ y }` exceeds the scalar input limit.
+The local checker verifies every instruction and terminator and checks
+the flow proof against the linked function. The report shows
+`safety.guard_free: true`. Exclusive `mut` scalar and ordinary record
+parameters are allowed when every operation is modeled. Assertions,
+traps and unmodeled operations prevent this result. A guard-free proof
+gives no termination guarantee and authorizes no edits.
+
+A [direct call](../oath/safety_calls.blood) preserves the caller's bounds
+only after each read-only helper has a separate safety proof for all its
+typed inputs. The result can be any value of its type. Missing or indirect
+targets, recursion, preconditions, traps, budgets, `fails`, service calls
+and mutable or moved arguments keep the call open. A whole `DropSlot` on
+a local or temporary with trap-free cleanup discards facts about that slot.
+Projected drops and cleanup through a loan stay open.
+
+Local safety treats wrapping shifts (`@overflow(wrap)`),
+Boolean `!` and bitwise `~` as trap-free. It uses the full result range
+of each type. A checked shift still needs a bound on the shift count.
+Mutable slice and array parameters remain unsupported.
+
+Scalar proofs can use baked constants such as `std.u64.MAX`. For example,
+`if w == 64 { std.u64.MAX } else { (1u64 << w) - 1 }` needs `requires w <= 64`.
+The entry check stays in the executable. A failed requirement at a call
+site still counts against its caller.
+
+Local safety preserves unrelated facts across aggregate construction,
+field reads, string literals, lengths and equality. A field write drops
+facts about its whole slot. Baked data that can require a recursive copy
+and writes that may narrow a compact C handle stay open. Floating-point
+literals, negation, addition, subtraction, multiplication and comparisons
+supply no numeric facts. Floating-point division, remainder and conversions
+stay open.
 
 In a loop such as `while i < xs.len { n = xs[i]; i += 1 }`, the
 [checker](../oath/safety_conditions.blood) relates the length register
@@ -119,9 +197,29 @@ to the slice and transports the strict inequality along the true edge.
 It checks the entry, every transfer and every incoming edge, including
 backedges. Blood already infers this simple bound. An independent proof
 is reported as `inferred` and counts as zero additional edits.
-`stock_only` lists slice loads whose bounds Blood inferred but Blood Oath
+`stock_only` lists accesses whose bounds Blood inferred but Blood Oath
 could not independently prove. These remain open in the safety report.
 Changing `<` to `<=` permits `i == xs.len` and leaves the access open.
+
+For `s: str`, `if i < s.len() { s.byte(i) } else { 0 }` checks the current
+byte length. Replacing or mutating the string invalidates the old bound.
+`s.byte(s.len())` stays open. `StrSlice` also checks UTF-8 boundaries:
+`"é"[0..1]` splits a character even though both offsets are in range.
+The local checker leaves `StrSlice` unmodeled.
+
+For `v: Vec<u8>`, `if i < v.len() { v[i] } else { 0 }` uses the current
+buffer length. Element writes preserve it. An open call, replacement,
+taking the slot or changing the length invalidates that bound.
+`v[v.len()]` stays open. For a [checked read or write](../integration/project_tests.blood)
+with a complete bounds proof, `build` can change the bounds mode to `Proved`.
+`--explain` distinguishes these edits from checks Blood already inferred.
+
+An early return such as `if b.len() != 8 { return 0 }` establishes
+length eight on the other branch. The checker can prove `b[0]` through
+`b[7]` there; `b[8]` stays open. It also follows `==`, `>=`, `>` and
+`<` comparisons while the length still belongs to the same slice.
+An unsupported operation on a separate error path can leave the
+function `UNKNOWN` even when all eight reads have proofs.
 
 For `fn plus(x: u8, y: u8) -> u8 { x + y }`, try
 `blood-oath goals . plus --assume 0:0:100 --assume 1:0:155 --json`.
@@ -199,7 +297,7 @@ index, including accesses the compiler marked `Proved`. The separate
 | Convert a `u64` with bit 63 set to `i64` | The value leaves the nonnegative profile. The conversion cannot establish a runtime trap. | [Sign-bit guard](../oath/signed_tests.blood#L78-L82) |
 | Side entry, duplicate latch for a header, stale temporary or missing live slot | Translation refused | [Loop cuts](../oath/loop_tests.blood) |
 | Variable divisor for `/` under a scalar oath, or literal zero divisor for `%` | Translation refused. For variable `%`, zero traps under `Checked` and leaves a gap under `NonZero`. | [Remainder](../oath/loop_tests.blood), [scalar interface](../oath/recursion_tests.blood) |
-| Signed or wrapping shift, bitwise XOR, malformed width change | Translation refused | [Word boundaries](../oath/word_tests.blood) |
+| Signed or wrapping shift, bitwise XOR, malformed width change in a scalar oath | Scalar translation refused | [Word boundaries](../oath/word_tests.blood) |
 | Shift a byte by eight places | Checked shift: `REFUTED` at 8. An invalid inferred count leaves a proof gap. | [Count](../lean/Checks/words/count.blood), [Replay](../oath/word_fault_tests.blood) |
 | Wrong narrowing width, shift, mask or neighboring bit; omitted store bound | Standalone Check accepts the altered mathematics; Replay rejects the binding | [Eight controls](../oath/word_fault_tests.blood), [Lean refusals](../lean/Refusal.lean) |
 | Write bit `m % 8` instead of `(m / 2) % 8` | `REFUTED` at `9`: expected `4`, observed `5` | [Wrong mask](PRIMES.md#the-wrong-mask) |

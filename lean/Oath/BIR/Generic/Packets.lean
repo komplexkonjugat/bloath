@@ -96,19 +96,30 @@ def Reply.update (r : Reply) (w : Memory) : Memory :=
 
 namespace Packets
 
+-- A pure result is arbitrary within its type. Width zero denotes an
+-- uninterpreted value. No reply can change any other location or world.
+def result (width : Nat) (v : Datum) : Datum :=
+  if width = 0 then v else
+    match v with
+    | .word n => .word (n % 2^width)
+    | _ => .word 0
+
 inductive Op : Control → Type where
   | tick (next : Control) (memory : Memory) : Op (.run s)
+  | assign (dst : Loc) (width : Nat) : Op (.run s)
   | request (bytes : List Nat) : Op (.run s)
   | interrupt (origin : Origin) : Op (.run s)
   | done : Op (.stop s reason)
 
 def Answer : {i : Control} → Op i → Type
   | _, .tick .. | _, .interrupt _ => Unit
+  | _, .assign .. => Datum
   | _, .request _ => Reply
   | _, .done => Empty
 
 def next : {i : Control} → (p : Op i) → Answer p → Control
   | _, .tick j _, _ => j
+  | .run s, .assign dst width, v => .run (s.write dst (result width v))
   | .run s, .request _, r => r.transfer.next s
   | .run s, .interrupt o, _ =>
     match s.saved with
@@ -118,6 +129,7 @@ def next : {i : Control} → (p : Op i) → Answer p → Control
 
 def update : {i : Control} → (p : Op i) → Answer p → World → World
   | _, .tick _ m, _, w => {w with memory := m}
+  | _, .assign .., _, w => w
   | .run s, .request bytes, r, w =>
     ⟨r.update w.memory,.interaction (point s) bytes r.events::w.history⟩
   | .run s, .interrupt o, _, w =>
@@ -134,6 +146,25 @@ abbrev Config := Control × World
 
 def Step (dispatch : (i : Config) → Packets.machine.Op i) (i j : Config) : Prop :=
   ∃ r : Packets.machine.Reply (dispatch i), Packets.machine.next (dispatch i) r = j
+
+theorem assign_iff {dispatch : (i : Config) → Packets.machine.Op i}
+    {s : State} {w : World} (h : dispatch (.run s,w) = Packets.Op.assign dst width) :
+    Step dispatch (.run s,w) j ↔
+      ∃ v, (.run (s.write dst (Packets.result width v)),w) = j := by
+  unfold Step
+  rw [h]
+  rfl
+
+theorem assign_step {dispatch : (i : Config) → Packets.machine.Op i}
+    {s : State} {w : World} (h : dispatch (.run s,w) = Packets.Op.assign dst width)
+    (v : Datum) :
+    Step dispatch (.run s,w) (.run (s.write dst (Packets.result width v)),w) := by
+  exact (assign_iff h).mpr ⟨v,rfl⟩
+
+theorem assign_frame (s : State) (dst other : Loc) (v : Datum) (h : other ≠ dst) :
+    (s.write dst v).frame.get other = s.frame.get other ∧
+    (s.write dst v).saved = s.saved ∧ (s.write dst v).frame.pc = s.frame.pc + 1 := by
+  simp [Stack.write,Frame.write,h]
 
 theorem request_step {dispatch : (i : Config) → Packets.machine.Op i}
     {s : State} {w : World} (h : dispatch (.run s,w) = Packets.Op.request payload)
