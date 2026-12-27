@@ -82,7 +82,7 @@ Package {
 }
 ```
 
-In [`prime/prime_count_efficient.blood`](release-examples/prime/prime_count_efficient.blood), replace trial division with a bit-packed odd sieve: count 2 separately, store one bit per odd number, and for each unmarked `p`, cross out its odd multiples starting at `p * p`.
+In [`prime/prime_count_efficient.blood`](release-examples/prime/prime_count_efficient.blood), replace trial division with a more efficient algorithm such as a bit-packed odd sieve: count 2 separately, store one bit per odd number, and for each unmarked `p`, cross out its odd multiples starting at `p * p`.
 
 ```blood
 namespace example
