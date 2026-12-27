@@ -271,7 +271,7 @@ four `nanoda` checks. The constructive proofs allow only `propext` and
 - [Read-only inspection](SUPPORT.md#inspect-local-checks) of
   [`check.blood`](../kernel/core/check.blood) exposes six conditional
   checks in three blocks of `Kernel.load`. `Kernel.synth` retains
-  seven checks including a `BufGet`. These observations establish no
+  seven checks including a `LoadPlace`, with `BufGet` left unmodeled. These observations establish no
   correctness result for the verifier itself.
 
 ### Executable checks

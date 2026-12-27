@@ -142,7 +142,7 @@ Three rewrites return fallback values on inputs where the original can trap:
   where the original traps.
 - `#044 layout` returns six zeros if any argument is at least 2³⁰.
   The original can overflow or return valid offsets on those inputs.
-- `#049 find_subslice` returns `None` when adding a nonempty pattern's
+- `#049` (a substring-search helper) returns `None` when adding a nonempty pattern's
   length to the start index would overflow. The original traps. Tests
   used a corrected forward scan for this case.
 
