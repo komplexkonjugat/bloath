@@ -43,9 +43,9 @@ test "version flags belong to the invoked program" {
 
 test "proof commands distinguish marked targets and named replay" {
     let .Some(a) = options(["prove", "--json"]) else { assert false; return }
-    assert a.file == "." && a.marked && a.json
+    assert a.file == "." && a.target == "" && a.json
     let .Some(b) = options(["prove", "p.blood", "p.f", "--budget", "0", "--cache", "out"]) else { assert false; return }
-    assert !b.marked && b.target == "p.f" && b.budget == 0 && b.cache == .Some("out")
+    assert b.target == "p.f" && b.budget == 0 && b.cache == .Some("out")
     let .Some(c) = options(["replay", ".", "p.f", "p.oath", "--json"]) else { assert false; return }
     assert c.evidence == .Some("p.oath") && c.json
     assert options(["check", "."]) is .None
@@ -57,7 +57,7 @@ test "proof commands distinguish marked targets and named replay" {
     assert options(["replay", ".", "f", "in.oath", "--budget", "10"]) is .None
     assert options(["prove",".","f","--dump-obligations"]) is .Some(Options { obligations: true })
     assert options(["prove",".","f","--proof","p.proof","--budget","0","--cache","c"]) is .Some(Options { attachment: .Some("p.proof") })
-    assert options(["prove",".","--proof","p.proof"]) is .Some(Options { marked: true, attachment: .Some("p.proof") })
+    assert options(["prove",".","--proof","p.proof"]) is .Some(Options { target: "", attachment: .Some("p.proof") })
     assert options(["prove",".","--dump-obligations"]) is .None
     assert options(["prove",".","f","--proof","p.proof","--dump-obligations"]) is .None
     assert options(["prove",".","f","--dump-obligations","--proof","p.proof"]) is .None
@@ -146,8 +146,8 @@ test "a marked batch reports every target even on failure" provide { std.os.Libc
     let src = "@oath fn unsupported(x: i64) -> i64 { x }\n@oath fn bad() -> u8 ensures { r => r == 1 } { 0 }\n@oath fn ok(x: bool) -> bool { x }\n"
     let input = standalone(src, dir)?
     let tool = test_compiler(dir)?
-    let opt = Options { file: "a.blood", marked: true }
-    let reports = verify_batch(mut tool, input, "$dir/db", opt, input.marked)
+    let opt = Options { file: "a.blood" }
+    let reports = verify_batch(mut tool, input, "$dir/db", opt, input.select(.Verify)?)
     assert reports.len() == 3
     assert reports[0].code() == 2 && reports[0].reason != ""
     assert reports[1].code() == 1 && reports[1].counterexample is .Some
@@ -160,7 +160,8 @@ test "a shared checkout links each marked entry independently" provide { std.os.
     let src = "namespace p\n@oath fn f(x: u8) -> u8 requires x < 4 { x + 1 }\n@oath fn g(x: u8) -> u8 { f(x) }\n@oath fn h(x: u8) -> u8 { x * x }"
     let input = standalone(src, dir)?
     let tool = test_compiler(dir)?
-    let batch = tool.prepare(input, "$dir/group", input.marked)?
+    let roots = input.select(.Verify)?
+    let batch = tool.prepare(input, "$dir/group", roots)?
     defer batch.read.cs.close()
     assert batch.products.len() == 3
     let entry = tool.link(mut batch, "p.f", LinkOptions { single_file: true })?
@@ -168,8 +169,8 @@ test "a shared checkout links each marked entry independently" provide { std.os.
     assert entry.key == single.key && entry.sources.len() == 1
     let client = tool.link(mut batch, "p.g", LinkOptions { single_file: true })?
     assert client.sources.len() == 2 && refutation(client)?.trap == "requires_violation"
-    let opt = Options { file: "a.blood", marked: true }
-    let reports = verify_batch(mut tool, input, "$dir/batch", opt, input.marked)
+    let opt = Options { file: "a.blood" }
+    let reports = verify_batch(mut tool, input, "$dir/batch", opt, roots)
     assert reports.len() == 3
     assert reports[0].code() == 0 && reports[0].proof is .Some(Statistics { admitted: "4", .. })
     assert reports[1].code() == 1 && reports[1].counterexample is .Some(Violation { trap: "requires_violation", .. })
@@ -184,8 +185,8 @@ test "a compiler refusal leaves the other marked verdicts visible" provide { std
     let src = "namespace p\n@oath fn f(x: u8) -> u8 requires x > 0 { x - 1 }\n@oath fn g() -> u8 { f(0) }\n"
     let input = standalone(src, dir)?
     let tool = test_compiler(dir)?
-    let opt = Options { file: "a.blood", marked: true }
-    let reports = verify_batch(mut tool, input, "$dir/db", opt, input.marked)
+    let opt = Options { file: "a.blood" }
+    let reports = verify_batch(mut tool, input, "$dir/db", opt, input.select(.Verify)?)
     assert reports.len() == 2
     assert reports[0].proof is .Some(Statistics { admitted: "255", .. })
     assert reports[1].code() == 2 && reports[1].reason.contains("contract_violation_static")

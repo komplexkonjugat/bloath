@@ -3,18 +3,11 @@
 /// parameter types. No caller facts or assumptions about callees enter it.
 namespace oath
 
-priv fn order_units(mut units: Vec<blood.link.LinkUnit>) {
-    units.sort_by(|x: blood.link.LinkUnit, y: blood.link.LinkUnit| -> Ordering {
-        if blood.hash_before(x.id,y.id) { .Less } else if x.id.eq(y.id) { .Equal } else { .Greater }
-    })
-}
-
 fn safety_link(prog: blood.query.ClosedBundle, i: u64) -> Vec<u8> fails { Problem } {
     let bad = Problem { why: "cannot link selected safety entry" }
     if i >= prog.units.len() { fail bad }
     let entry = prog.units[i].unit.id
-    let units = reachable(prog,i)
-    order_units(mut units)
+    let units = cone_units(prog,i,true)?
     let linked = try {
         blood.link.link_bir_named(units,prog.sigs,linked_constants(prog,units),[],[],prog.target,.Library,.Some(entry),
                                   .AllowWithProof,.Refuse)?

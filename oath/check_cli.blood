@@ -32,7 +32,7 @@ priv fn check_requests(request: Options) -> Option<Vec<Report>>
     let lock = read_lock(root)?
     let is_lock = (std.path.file_name_in(std.path.host_flavor(),opt.file) ?? "") == "oath.lock"
     if is_lock { opt.file = root.clone() }
-    if !opt.marked || opt.reference is .Some || opt.frozen is .Some { return .Some(verify(opt)) }
+    if opt.target != "" || opt.reference is .Some || opt.frozen is .Some { return .Some(verify(opt)) }
     let bad = Problem { why: "cannot read project obligations in ${opt.file}" }
     let exists = std.sys.Fs.exists("$root/package.blood") ?? fail bad
     let workspace = std.sys.Fs.exists("$root/workspace.blood") ?? fail bad
@@ -52,8 +52,10 @@ priv fn check_requests(request: Options) -> Option<Vec<Report>>
         // Blood owns syntax and malformed marker diagnostics. An
         // outstanding pin must still fail closed on any load error.
         if input.refusal != "" && lock.entries.len() == 0 && !file && opt.expected is .None { return .None }
-        if input.batch_targets(lock,opt.file).len() != 0 {
-            reports.append_move(verify(opt))
+        let targets = input.select(.Verify,lock,"",opt.file)?
+        if targets.len() != 0 {
+            if prefix != "" { opt.file = root.clone() }
+            reports.append_move(verify_capture(opt,input,targets,lock,dir)?)
         }
         if !file {
             for path in input.held.keys_view() {
@@ -69,7 +71,7 @@ priv fn check_requests(request: Options) -> Option<Vec<Report>>
         let path = "${opt.file[0..opt.file.len-6]}.oath"
         if std.sys.Fs.exists(path) ?? fail bad { reports.append_move(manifest_check(path,.None,opt)?) }
     } else {
-        dirs.insert(if prefix == "" { root.clone() } else { std.sys.Fs.resolve(opt.file) ?? fail bad },true)
+        dirs.insert(if prefix == "" { root.clone() } else { std.sys.Fs.resolve(request.file) ?? fail bad },true)
         for folder in compiler.sorted_text(dirs.keys_view()) {
             let files = std.sys.Fs.list(folder) ?? fail bad
             for f in files {

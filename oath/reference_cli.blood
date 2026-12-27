@@ -58,14 +58,12 @@ fn Compiler.reference(mut tool: Compiler, path: str, target: Option<str>, dir: s
     -> Program needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
 {
     let input = capture_path(path,dir,prefix)?
-    if target is .Some(name) { return tool.checkout(input,"$dir/db",input.function_name(name))? }
-    let choices = if input.marked.len() == 0 {
-        [t.clone() for t in input.declared if t.file.starts_with(prefix)]
-    } else { input.marked }
+    let lock = if target is .None { read_lock(lock_root(path)?)? } else { OathLock {} }
+    let choices = input.select(.Pin,lock,target.clone() ?? "",path)?
     if choices.len() != 1 { fail Problem { why: "select one @oath reference or name its function" } }
     let t = choices[0]
     let p = tool.checkout(input,"$dir/db",t.name)?
-    if p.sources[0].file != t.file { fail Problem { why: "reference differs from selected @oath definition" } }
+    if !t.matches(p.sources[0]) { fail Problem { why: "reference differs from selected @oath definition" } }
     p
 }
 
@@ -107,7 +105,9 @@ fn pin_command(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Env, std.sys.S
         let dir = blood.drive_core.scratch_work_dir("oath-pin") ?? fail Problem { why: "cannot create scratch directory" }
         defer { std.os.remove_all(dir) ?? () }
         let tool = Compiler.open(dir)?
-        let p = tool.reference(opt.file,opt.target,"$dir/reference")?
+        let (root,prefix) = project_paths(opt.file)?
+        if prefix != "" { opt.file = root }
+        let p = tool.reference(opt.file,opt.target,"$dir/reference",prefix)?
         let sig = pin(p,opt.witness)?
         if !opt.hash_only { save_pin(mut tool,opt,p,sig,dir)? }
         sig
@@ -137,11 +137,12 @@ fn verify_reference(request: Options, lock: OathLock, prefix: str) -> Report nee
         if ref_prefix != "" { path = root; opt.reference = .Some(path.clone()) }
         let p = tool.reference(path,opt.reference_fn,"$dir/reference",ref_prefix)?
         let input = capture_path(opt.file,"$dir/candidate",prefix)?
-        if opt.marked {
-            if input.marked.len() != 1 { fail Problem { why: "select one @oath candidate or name its function" } }
-            report.target = input.marked[0].name.clone()
-        } else { report.target = input.function_name(opt.target) }
-        if lock.find(report.target) is .Some(entry) {
+        let choices = input.select(.Verify,lock,opt.target,opt.file)?
+        if choices.len() != 1 { fail Problem { why: "select one @oath candidate or name its function" } }
+        let t = choices[0]
+        report.target = t.name.clone()
+        if t.pin is .Some(i) {
+            let entry = lock.entries[i]
             // An explicit reference can constrain a pin, never replace it.
             let _ = entry.reopen(mut tool,"$dir/locked")?
             if opt.expected is .Some(hash) && hash != entry.signature.oath_hash {
@@ -150,7 +151,7 @@ fn verify_reference(request: Options, lock: OathLock, prefix: str) -> Report nee
             opt.expected = .Some(entry.signature.oath_hash.clone())
         }
         let q = tool.checkout(input,"$dir/db",report.target)?
-        if opt.marked && q.sources[0].file != input.marked[0].file {
+        if !t.matches(q.sources[0]) {
             fail Problem { why: "candidate differs from selected @oath definition" }
         }
         report.identify(q)

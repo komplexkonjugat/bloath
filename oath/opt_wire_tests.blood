@@ -16,7 +16,7 @@ test "optimization options select one proof and one canonical entry coordinate" 
         args.append_move(suffix.clone())
         assert options(args) is .None
     }
-    assert options(["prove","p","--explain-opt"]) is .Some(Options { marked: true })
+    assert options(["prove","p","--explain-opt"]) is .Some(Options { target: "" })
     let valid: Vec<Vec<str>> = [
         ["prove","p","demo.f","--opt-site","0.3.6"],
         ["prove","p","--opt-site","0.3.6","--opt-out","dir"],

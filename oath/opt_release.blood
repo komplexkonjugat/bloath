@@ -57,13 +57,8 @@ priv fn Compiler.release(mut tool: Compiler, p: Program, input: Capture, db: str
 }
 
 priv fn release_wire(prog: blood.query.ClosedBundle, i: u64, views: bool) -> Vec<u8> fails { Problem } {
-    let units = reachable(prog,i)
+    let units = cone_units(prog,i,views)?
     let entry = prog.units[i].unit.id
-    if views {
-        units.sort_by(|x: blood.link.LinkUnit, y: blood.link.LinkUnit| -> Ordering {
-            if blood.hash_before(x.id,y.id) { .Less } else if x.id.eq(y.id) { .Equal } else { .Greater }
-        })
-    }
     let bad = Problem { why: "strict release link refused" }
     let linked = blood.link.link_bir_named(units,prog.sigs,[],[],[],prog.target,.Library,.Some(entry),
                                           .AllowWithProof,.Refuse) ?? fail bad

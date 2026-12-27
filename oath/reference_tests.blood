@@ -108,17 +108,18 @@ test "a marked view proves normal termination for every represented slice with n
     let path = "$dir/measure.blood"
     std.sys.Fs.write_atomic(path,src)?
     std.sys.Fs.write_atomic("$dir/measure.proof","import views\nattach entry := fn(xs,ok) => pair(0,pair(refl,refl))\n")?
-    let opt = Options { file: path.clone(), marked: true, dump: true, cache: .Some("$dir/cache") }
+    let opt = Options { file: path.clone(), dump: true, cache: .Some("$dir/cache") }
     let tool = test_compiler(dir)?
     let input = capture_path(path,"$dir/first")?
-    let reports = verify_batch(mut tool,input,"$dir/one",opt,input.marked)
+    let roots = input.select(.Verify)?
+    let reports = verify_batch(mut tool,input,"$dir/one",opt,roots)
     if reports[0].reason != "" { std.sys.Stdio.write_err_bytes(reports[0].reason)? }
     assert reports[0].proof is .Some && reports[0].mode == "total" && reports[0].goals.contains("AnyValue")
     opt.budget = 0
-    let again = verify_batch(mut tool,input,"$dir/two",opt,input.marked)
+    let again = verify_batch(mut tool,input,"$dir/two",opt,roots)
     assert again[0].verdict == "PROVED" && again[0].cached && again[0].evidence_id == reports[0].evidence_id
     opt.attachment = .Some("$dir/missing.proof")
-    assert verify_batch(mut tool,input,"$dir/three",opt,input.marked)[0].verdict == "UNKNOWN"
+    assert verify_batch(mut tool,input,"$dir/three",opt,roots)[0].verdict == "UNKNOWN"
 }
 
 test "direct export coverage uses unsigned ABI width and the linked candidate entry" provide {
