@@ -36,6 +36,42 @@ Types, ownership and effects rule out whole classes of crashes and unmanaged sid
 
 Blood Oath lets you review a simple reference once, pin it as an oath, and let humans or coding agents optimize it beyond recognition. It checks a formal proof that the new implementation agrees with your pinned oath for every permitted input, and automatically strips proven-redundant runtime checks from native and WebAssembly builds.
 
+## Automatic safety proofs
+
+For ordinary Blood projects, `blood-oath build` proves and removes redundant bounds and arithmetic checks automatically, with no `@oath` markers or `.proof` files required:
+
+```blood
+namespace demo
+
+fn fill_pairs(pick: u64) -> u8 {
+    let table = [0u8; 64]
+    let i = 0i64
+    while i < 16 {
+        let j = (i << 1).to_u64() + 1
+        table[j] = i.to_u8()
+        table[j + 1] = table[j + 2]
+        i += 1
+    }
+    table[pick]
+}
+```
+
+```sh
+blood-oath build --release --explain -o app
+```
+
+```text
+  kept LoadPlace check at main.blood:12:5 in demo.fill_pairs: table[pick]: index < length
+SAFETY  demo.fill_pairs (3 checks proved, 1 kept)
+  removed arithmetic check from BIR at main.blood:7:17 in demo.fill_pairs: (i << 1).to_u64() + 1
+  removed bounds check from BIR at main.blood:8:9 in demo.fill_pairs: table[j] = i.to_u8()
+  removed bounds check from BIR at main.blood:9:24 in demo.fill_pairs: table[j + 2]
+0 verified, 1 optimized in LLVM IR, 0 attached copies updated
+built app (x86_64-unknown-linux-gnu)
+```
+
+Blood Oath's built-in analyzer proves each removable loop check through `oath.core` and strips it from the compiled IR, while keeping the unproved `table[pick]` check so out-of-bounds callers still trap. Unmodeled features elsewhere in the project stay intact instead of blocking the build.
+
 ## A worked example
 
 [Get started](#get-started), then run these commands from [`release-examples/`](release-examples/). The [full walkthrough](docs/OPTIMIZATION.md) includes every file, the build steps and a CI check.
