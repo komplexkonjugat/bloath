@@ -40,8 +40,8 @@ test "prove and replay the example in independent processes" provide { std.sys.S
     let info = report(exe, dir, ["--version"], 0)?
     let .Some(release) = info.get("version")?.as_str() else { assert false; return }
     assert release == bootstrap.release_version()?
-    assert info.get("blood_version")?.as_str() == .Some("0.0.24")
-    assert info.get("blood_revision")?.as_str() == .Some("41b020de0f8213cccfbd1d538d937ca0eb4b9c1a")
+    assert info.get("blood_version")?.as_str() == .Some("0.0.25")
+    assert info.get("blood_revision")?.as_str() == .Some("427981f4d5a53da52eaa1f70b75170bd23c2de46")
     assert info.get("bir_version")?.as_u64() == .Some(31u64)
     assert info.get("views_base")?.as_str() == .Some("707d5a09ca2173caae40573f6020cdf051a166c70c22ed5179bc1f64eb7f5c7a")
     assert invoke(exe, dir, ["-V"], 0)?.stdout.starts_with("blood-oath $release ")

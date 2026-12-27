@@ -4,7 +4,7 @@ For Linux x86-64, verify the release archive against a checksum you trust
 before extracting it:
 
 ```sh
-archive=blood-oath-0.7.1-blood-0.0.24-x86_64-unknown-linux-gnu.tar.gz
+archive=blood-oath-0.7.2-blood-0.0.25-x86_64-unknown-linux-gnu.tar.gz
 sha256sum -c "$archive.sha256" || exit 1
 tar -xzf "$archive" || exit 1
 cd blood-oath
@@ -13,17 +13,18 @@ cd blood-oath
 Run the following checks from that directory. Keep the executable with
 `bin/std-store-oath` and unset `BLOOD_STD_STORE` so it uses the bundled
 library. The archive contains everything needed for offline Check and
-Replay. `--version --json` should report Blood Oath `0.7.1`, Blood
-`0.0.24` (revision `41b020de0f8213cccfbd1d538d937ca0eb4b9c1a`) and BIR
-version `31`. Regenerate linked certificates and caches when changing compiler images.
+Replay. `--version --json` should report Blood Oath `0.7.2`, Blood
+`0.0.25` (revision `427981f4d5a53da52eaa1f70b75170bd23c2de46`) and BIR
+version `31`. Regenerate linked Certificates, Counterexamples and caches
+when changing compiler images.
 
-Replay checks a certificate against the Blood source or reproduces a
-counterexample. Standalone Check (`proof replay` with a pair of binary
-files) checks the supplied mathematics. For programs with an external
-promise, the Oath, review the Blood reference or the definitions and
-Oath manifest first. Protect the reviewed `oath.lock` independently of
+Replay checks a Certificate against the Blood source or reproduces a
+Counterexample. Standalone Check (`proof replay` with a pair of binary
+files) checks the supplied mathematics. For programs with a pinned oath,
+review the Blood reference or the definitions and oath manifest first.
+Protect the reviewed `oath.lock` independently of
 the program and proof. The examples below use `--hash-only` and explicit
-Oath hashes to reproduce the bundled reports without writing a lock.
+oath hashes to reproduce the bundled reports without writing a lock.
 Run the shell examples in order. The examples create files in the
 extracted directory and leave the bundled copies in `proofs/` intact.
 
@@ -79,7 +80,7 @@ Use `--json` without `--dump` to reproduce the reports in `midpoint.json`,
 `recede.json`, `double.json`, `repeated.json`, `equiv.json`,
 `bisect.json`, `split.json` and `bisect-split.json`.
 
-The pinned Oath uses `examples/oaths/spec.proof`: for each natural
+The pinned oath uses `examples/oaths/spec.proof`: for each natural
 `x ≤ 1000000`, `double`, `repeated`, `bisect` and `split` must return
 `2*x` normally using nonnegative `i64` values. Admission is checked
 at 3 for `repeated` and at 5 for the other three. Behavior outside
@@ -87,13 +88,13 @@ the domain is unconstrained. `equiv --replay` relinks both functions,
 checks both admissions and checks the equality proof in a single graph.
 Only the combined pair is needed for this command.
 `bin/blood-oath oath examples/oaths/double.oath --json` computes a
-candidate Oath hash.
+candidate oath hash.
 
 ## Use Blood as the reference
 
 Read `examples/primes/reference.blood`. Its `@oath` function tries
 divisors up to the square root, with `requires` limiting `n` to
-0..10,000,000. `pin` computes a candidate Oath hash and runs the
+0..10,000,000. `pin` computes a candidate oath hash and runs the
 admission witness. The first Replay establishes that trial division
 returns normally throughout that interval. The second proves the packed
 sieve returns the same answer on every input in it. The last reproduces
@@ -171,7 +172,7 @@ bin/blood-oath check release-examples/prime
 )
 ```
 
-The project build checks the pinned Oath and removes the three proved
+The project build checks the pinned oath and removes the three proved
 checks together. Run it on a working copy after the bundled Replay steps.
 To compare just one edit (O2), select a site and add `--opt-out NEW_DIR`.
 The selected `@export` supplies the symbol. This step requires Clang and
@@ -199,10 +200,10 @@ for name in total guarded-trial guarded-packed; do cmp "$name.check" "$name.json
 ## Count primes
 
 Review `examples/primes/spec.proof` and `million.proof` with the five
-Oath manifests. Both definitions count primes from 2 through `n` by
+oath manifests. Both definitions count primes from 2 through `n` by
 checking all ordered pairs of factors in `2..t` for each candidate `t`.
 Trial division and the packed sieve agree on **0..10,000,000**. The byte
-sieve has 1,000,001 cells and covers **0..1,000,000**. Its Oath hash
+sieve has 1,000,001 cells and covers **0..1,000,000**. Its oath hash
 cannot authorize the full-domain substitution.
 
 ```sh
@@ -391,10 +392,10 @@ done
 ## Independent checks
 
 `--emit-bir` writes the exact linked v31 envelope beside an `.ocp`, `.ogp`
-or pinned Oath's `.ocv`. Direct comparisons also save `.ref.bir`. Blood
+or pinned oath's `.ocv`. Direct comparisons also save `.ref.bir`. Blood
 relinks the source on Replay. The separate Lean project checks the 38
 exported BIR files against independently selected specifications, including
-the ordered comparisons, both kinds of prime Oath, the all-input search
+the ordered comparisons, both kinds of prime oath, the all-input search
 and all seven counterexamples. Use the matching
 source checkout and its pinned Lean toolchain. From `lean/`:
 
@@ -468,6 +469,6 @@ checks just the supplied core statements. Use `replay examples ...` above to
 also establish their binding to the selected function. Both routes check
 the whole module from scratch in `oath.core`. The same distinction applies
 to standalone `proof replay proofs/double.ogs proofs/double.ogp --dag` and
-Replay under a pinned Oath. The source guarantee relies on faithful compilation and
+Replay under a pinned oath. The source guarantee relies on faithful compilation and
 translation of the linked intermediate code. Native code generation remains
 outside the proof.

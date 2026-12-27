@@ -176,7 +176,7 @@ priv fn compile_objects(dir: str, units: Vec<str>, cc_path: str, cc: blood.emit.
     let seen = Set.new<str>()
     if !(cc.backend is .Clang) { fail bad }
     let level = blood.emit.emit_backing_spec_from_cc(cc,purpose,false).opt_level
-    // Blood 0.0.24's size tiers key the original shard with the version
+    // Blood 0.0.25's size tiers key the original shard with the version
     // of emit_ir_with_size_attr. This changes ordering in ThinLTO.
     let identity = cc.clone()
     if blood.emit.libllvm_level_is_size(level) { identity.version.push(" s6") }
