@@ -67,7 +67,8 @@ test "pin and source Replay bind both selected Blood definitions, the interval a
     std.sys.Fs.write_atomic("$dir/original.proof",std.sys.Fs.read("$dir/copy.proof")?)?
     let pin = report(exe,dir,["pin","original.blood","--witness","6"],0)?
     let hash = pin.get("oath_hash")?.as_str() ?? ""
-    assert hash == "59bb32e2fb6aa0a66638ca42ce5cbf89ab2c106a649ecd4e7b74bce170e08477"
+    assert hash == if bootstrap.APPLE { "4165594bd319c41347269a2de0fa75c99585f63c3b2650a2d2126ecba8d47a9d" }
+        else { "59bb32e2fb6aa0a66638ca42ce5cbf89ab2c106a649ecd4e7b74bce170e08477" }
     assert pin.get("domain")?.get("hi")?.as_u64() == .Some(1000) && pin.get("value")?.as_u64() == .Some(6)
     assert report(exe,dir,["pin","original.blood","probe.original"],0)?.get("oath_hash")? == pin.get("oath_hash")?
     let _ = report(exe,dir,["pin","original.blood","--witness","1001"],2)?

@@ -225,6 +225,8 @@ export PATH="$PWD/build/bin:$PATH"
 blood-oath prove examples
 ```
 
+This also works on Apple silicon Macs with Xcode or its command line tools. There `build` emits native arm64 executables and libraries. The hash of a Blood reference covers the platform, so run `blood-oath pin` again on each platform. A release archive is available for Linux x86-64 only.
+
 ## Guarantees and trust boundary
 
 | Verdict | Exit | Meaning |

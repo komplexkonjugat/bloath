@@ -73,6 +73,17 @@ priv fn Project.check_tools(pr: Project, dest: Option<std.sys.FileId>, spec: blo
     if pr.target.is_wasm() {
         let driver = blood.drive_core.link_wasm_ld_program()
         disjoint(dest,std.sys.which(driver,.BinaryOnly) ?? fail bad)?
+    } else if pr.target.is_apple() {
+        // Clang can take a tool beside itself or on PATH before Xcode's.
+        // A static library uses ld as well to rename its runtime symbols.
+        let driver = std.sys.Fs.resolve(cc) ?? fail bad
+        let dir = std.path.parent_in(std.path.host_flavor(),driver) ?? fail bad
+        for tool in ["ld","libtool"] {
+            disjoint(dest,blood.drive_core.apple_xcrun_find_opt(tool) ?? fail bad)?
+            let beside = std.path.join(dir,tool)
+            if std.sys.Fs.exists(beside) ?? fail bad { disjoint(dest,beside)? }
+            if std.sys.which(tool,.BinaryOnly) is .Some(path) { disjoint(dest,path)? }
+        }
     } else if pr.kind is .StaticLib {
         disjoint(dest,blood.drive_core.elf_staticlib_ar_program(cc) ?? fail bad)?
         if blood.drive_core.elf_staticlib_objcopy_program(pr.target,cc) is .Some(oc) {

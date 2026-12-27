@@ -150,7 +150,7 @@ test "guard-free builds check every operation and --explain changes only the rep
     for name in ["plain","explained"] {
         let capture = "$dir/$name-ir"
         std.sys.Fs.make_dir_all(capture)?
-        let args: Vec<str> = ["build","--release","-o",name.clone()]
+        let args: Vec<str> = ["build","--release","-o","$name/bits"]
         if name == "explained" { args.push("--explain") }
         let out = with_driver(exe,dir,move args,["OATH_TEST_IR=$capture"])?
         if !(out.status is .Code { code: 0 }) { let _ = dbg(out); assert false }
@@ -158,15 +158,17 @@ test "guard-free builds check every operation and --explain changes only the rep
             assert out.stdout.contains("PROVED  bits.mask (guard-free)") && out.stdout.contains("PROVED  bits.low")
             assert out.stdout.contains("2 verified, 0 optimized in LLVM IR")
         } else { assert !out.stdout.contains("PROVED") }
-        let _ = invoke("$dir/$name",dir,[],8)?
+        let _ = invoke("$dir/$name/bits",dir,[],8)?
     }
     let files = std.sys.Fs.list("$dir/plain-ir")?
     assert files.len() > 0 && files.len() == std.sys.Fs.list("$dir/explained-ir")?.len()
     for f in files {
         assert std.sys.Fs.read("$dir/plain-ir/${f.name}")? == std.sys.Fs.read("$dir/explained-ir/${f.name}")?
     }
-    let binary = std.sys.Fs.read("$dir/plain")?
-    assert binary == std.sys.Fs.read("$dir/explained")?
+    // Apple's linker signs each executable under its file name, so both
+    // builds use the same one.
+    let binary = std.sys.Fs.read("$dir/plain/bits")?
+    assert binary == std.sys.Fs.read("$dir/explained/bits")?
     // Neither the assertion's trap terminator nor a call to a trapping
     // helper is a checked arithmetic or index instruction in mask.
     let helper = "\n@inline(never) fn trap(x: u64) -> u64 { assert x != 0; x }"
@@ -175,11 +177,11 @@ test "guard-free builds check every operation and --explain changes only the rep
         let r = report(exe,dir,["prove",".","mask"],2)?
         assert r.get("verdict")?.as_str() == .Some("UNKNOWN") && std.json.encode(r.get("safety")?).contains(reason)
         for explain in [false,true] {
-            let args: Vec<str> = ["build","-o","plain"]
+            let args: Vec<str> = ["build","-o","plain/bits"]
             if explain { args.push("--explain") }
             let out = invoke(exe,dir,move args,2)?
             assert out.stderr.contains("UNKNOWN  bits.mask") && out.stderr.contains(reason)
-            assert std.sys.Fs.read("$dir/plain")? == binary
+            assert std.sys.Fs.read("$dir/plain/bits")? == binary
         }
     }
 }
@@ -1047,16 +1049,25 @@ test "build cannot replace or shadow an archive in the native library closure" p
     let built = invoke(exe,dir,["build","--explain","-o","libs/shop"],0)?
     assert built.stdout.contains("0 verified, 0 optimized")
     let _ = invoke("$dir/libs/shop",dir,[],5)?
-    for name in ["order","coupon"] {
+    // Mach-O objects ignore #pragma comment(lib), so only order is linked.
+    let linked: Vec<str> = if bootstrap.APPLE { ["order"] } else { ["order","coupon"] }
+    let suffixes: Vec<str> = if bootstrap.APPLE { ["a","so","tbd","dylib","DYLIB"] } else { ["a","so"] }
+    for name in linked {
         let path = "$dir/libs/lib$name.a"
         let before = std.sys.Fs.stat(path)?
         let bytes = std.sys.Fs.read(path)?
-        for ext in ["a","so"] {
+        for ext in suffixes {
             let refused = invoke(exe,dir,["build","-o","libs/lib$name.$ext"],2)?
             assert refused.stderr.contains("library lookup")
         }
         assert std.sys.Fs.stat(path)? == before && std.sys.Fs.read(path)? == bytes
         assert !std.sys.Fs.exists("$dir/libs/lib$name.so")?
+    }
+    if bootstrap.APPLE {
+        // A dylib wins the search, yet a stub beside it is still an input.
+        let _ = invoke(cc,dir,["-dynamiclib","order.o","-o","libs/liborder.dylib"],0)?
+        let refused = invoke(exe,dir,["build","-o","libs/liborder.tbd"],2)?
+        assert refused.stderr.contains("library lookup") && !std.sys.Fs.exists("$dir/libs/liborder.tbd")?
     }
 }
 
@@ -1091,7 +1102,9 @@ test "build cannot change native header lookup by publishing a new file" provide
         #endif
         uint32_t adjust(uint32_t n) { return n - AMOUNT - EXTRA; }")?
     let _ = invoke(exe,dir,["build","-o","first/shop"],0)?
-    for path in ["../alias/amount.h","first/sale"] {
+    let hidden: Vec<str> = ["../alias/amount.h","first/sale"]
+    if bootstrap.APPLE { hidden.append_move(["first/AMOUNT.H","first/Sale"]) }
+    for path in hidden {
         let out = invoke(exe,dir,["build","-o",path.clone()],2)?
         assert out.stderr.contains("header lookup") && !std.sys.Fs.exists("$dir/$path")?
     }

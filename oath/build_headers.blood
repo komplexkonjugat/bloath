@@ -28,7 +28,9 @@ priv fn Project.header_overlay(pr: Project, dirs: Vec<str>) -> str
             rows.push("{\"type\":\"file\",\"name\":${std.json.encode(path)},\"external-contents\":${std.json.encode(marker)}}")
         }
     }
-    let json = "{\"version\":0,\"use-external-names\":true,\"roots\":[${std.text.join(rows,",")}]}"
+    // Match a default macOS volume, where AMOUNT.H also hides amount.h.
+    let sensitive = !std.os.macos()
+    let json = "{\"version\":0,\"case-sensitive\":$sensitive,\"use-external-names\":true,\"roots\":[${std.text.join(rows,",")}]}"
     std.sys.Fs.write_atomic(overlay,json) ?? fail bad
     overlay
 }

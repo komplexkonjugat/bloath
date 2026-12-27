@@ -28,9 +28,15 @@ const GRAPHS: [str; 10] = ["unsigned", "mergesort", "index", "examples", "combin
 const PRIME_CASES: [str; 5] = ["trial","sieve","stride","packed","mask"]
 const DIRECT_CASES: [str; 7] = ["direct-trial","direct-packed","direct-mask","guarded-trial","guarded-packed",
                                 "prime-reference","prime-count"]
-const REFERENCE_OATH: str = "b0b5db63e2bebbeeb3b480382934a978a3cc8b3446a3a56f02faf113b1ac1e36"
-const TRIAL_OATH: str = "8c27ec38068cbce37c96eea91a39b1b130e30d1c37027bbba1acf65e6beb084e"
-const GUARDED_OATH: str = "3cb57ebec8b4a4d8f8f800ff2647ba52032eff3909030ef7aa6261356228a3c9"
+// The hash of a Blood reference binds the host platform. These pins cover
+// x86-64 Linux and Apple silicon; every other claim is the same on both.
+const APPLE: bool = std.os.target_os() == 1u8
+const REFERENCE_OATH: str = if APPLE { "c2b8d5d38764a810af457baa6f2fb9409eed7b3526f364f5b3e65464e89d08a3" }
+    else { "b0b5db63e2bebbeeb3b480382934a978a3cc8b3446a3a56f02faf113b1ac1e36" }
+const TRIAL_OATH: str = if APPLE { "be478ff2e06792e6eda9c47a6dea920c9366f7c3208ddb98d959970b234edf1d" }
+    else { "8c27ec38068cbce37c96eea91a39b1b130e30d1c37027bbba1acf65e6beb084e" }
+const GUARDED_OATH: str = if APPLE { "fa6cff493f6f018c908d6200885d5b555e185589d4eb4a579891a9634200a05c" }
+    else { "3cb57ebec8b4a4d8f8f800ff2647ba52032eff3909030ef7aa6261356228a3c9" }
 const PRIME_FULL: str = "50f2ff71d46ba4babba4d3de760abe4215d2a88dea2b18613197bac6ebc23430"
 const PRIME_MILLION: str = "78745bfe9442c28e1417a9d7f6e57cd5b08ee91e1b125de6bc498030ec08343b"
 const DOUBLE_CLAIM: str = "ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3"

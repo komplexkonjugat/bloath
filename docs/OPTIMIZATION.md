@@ -248,6 +248,9 @@ program; inspect them again after editing the source.
 ## 7. Emit the library
 
 Install Clang and LLD for Linux x86-64, plus `wasm-ld` for WebAssembly.
+On Apple silicon, Xcode or its command line tools suffice for the native
+build; name its output `prime.dylib`. WebAssembly builds with `oath.lock`
+are supported only on Linux x86-64.
 The [measurements](BENCHMARKS.md#proof-directed-optimization) use LLVM 21.
 From `release-examples/`, build the package with all three eligible edits:
 

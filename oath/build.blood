@@ -269,7 +269,10 @@ priv fn resolve_project(mut inv: blood.drive.CliInvocation, work: str, store: st
     }
     let pt = blood.drive_core.Target.parse_or_host(blood.drive.resolve_cli_target(target))
         ?? fail Problem { why: "unknown target $target" }
-    if !pt.is_elf() && !pt.is_wasm() { fail Problem { why: "expected an ELF or WebAssembly target" } }
+    let mac = std.os.macos() && pt.is_apple_arm64() && !pt.is_apple_app()
+    if !pt.is_elf() && !pt.is_wasm() && !mac {
+        fail Problem { why: "expected an ELF or WebAssembly target, or native Apple silicon macOS" }
+    }
     let disk = blood.drive_core.system_disk()
     let cwd = std.os.physical_path(".") ?? fail Problem { why: "cannot resolve working directory" }
     let (root,selection) = project_entry(mut disk,cwd,entry,kind,explicit_emit)?

@@ -47,7 +47,7 @@ priv fn Libraries.dependencies(mut libs: Libraries, path: str) needs { std.sys.F
     }
 }
 
-priv fn Project.library_dirs(pr: Project, link: blood.drive_core.LinkInputs) -> Vec<str> needs { std.sys.Env } {
+priv fn Project.library_dirs(pr: Project, link: blood.drive_core.LinkInputs) -> Vec<str> needs { std.os.Libc, std.sys.Env } {
     let dirs = link.lib_dirs.clone()
     for flag in link.ld_flags {
         if flag.starts_with("-L") { dirs.push(flag[2..flag.len].clone()) }
@@ -58,27 +58,42 @@ priv fn Project.library_dirs(pr: Project, link: blood.drive_core.LinkInputs) -> 
     if pr.target.is_elf() {
         let abi = if pr.target.arch() is .Aarch64 { "aarch64-linux-gnu" } else { "x86_64-linux-gnu" }
         dirs.append_move(["/usr/local/lib","/usr/lib/$abi","/usr/lib64","/usr/lib","/lib/$abi","/lib64","/lib"])
+    } else if pr.target.is_apple() {
+        let sdk = blood.emit.native_apple_link_sysroot(pr.cc.flags,link.ld_flags)
+        if sdk is .None { sdk = blood.emit.np_default_macos_sdk_dir() }
+        if sdk is .Some(root) { dirs.append_move(["$root/usr/local/lib","$root/usr/lib"]) }
+        dirs.push("/usr/lib")
     }
     dirs
 }
 
-priv fn Destination.library(d: Destination, dirs: Vec<str>, name: str) -> Option<str>
+// A default macOS volume finds liborder.a under LibOrder.a as well.
+priv fn same_name(a: str, b: str) -> bool {
+    a == b || std.os.macos() && std.text.lower(a) == std.text.lower(b)
+}
+
+priv fn Destination.library(d: Destination, dirs: Vec<str>, name: str, suffixes: [str]) -> Vec<str>
     needs { std.os.Libc } fails { Problem }
 {
+    let found: Vec<str> = []
     for dir in dirs {
         let here = (try std.os.physical_path(dir)) is .Ok(path) && path == d.parent
-        for leaf in ["lib$name.so","lib$name.a"] {
+        for suffix in suffixes {
+            // The first file wins, but a stub beside a dylib is also read.
+            if found.len() != 0 && suffix != "tbd" { continue }
+            let leaf = "lib$name.$suffix"
             let path = "$dir/$leaf"
-            if here && d.leaf == leaf { fail Problem { why: "output would change library lookup at $path" } }
+            if here && same_name(d.leaf,leaf) { fail Problem { why: "output would change library lookup at $path" } }
             let st = std.sys.zero_stat()
             let code = std.os.lstat_code(path,mut st)
             if code == std.os.ENOENT || code == std.os.ENOTDIR { continue }
             let bad = Problem { why: "cannot inspect library $path" }
             if code != 0 { fail bad }
-            return .Some(std.os.physical_path(path) ?? fail bad)
+            found.push(std.os.physical_path(path) ?? fail bad)
         }
+        if found.len() != 0 { break }
     }
-    .None
+    found
 }
 
 fn Project.check_libraries(pr: Project, dest: Option<std.sys.FileId>, link: blood.drive_core.LinkInputs)
@@ -86,15 +101,16 @@ fn Project.check_libraries(pr: Project, dest: Option<std.sys.FileId>, link: bloo
 {
     if link.libs.len() == 0 { return }
     let dirs = pr.library_dirs(link)
+    let suffixes: Vec<str> = if pr.target.is_apple() { ["dylib","tbd","so","a"] } else { ["so","a"] }
     let libs = Libraries {}
     for lib in link.libs { libs.include(blood.drive_core.link_optional_lib_name(lib) ?? lib.clone())? }
     let i = 0u64
     while i < libs.names.len() {
-        let path = pr.destination.library(dirs,libs.names[i])?
+        let paths = pr.destination.library(dirs,libs.names[i],suffixes)?
         i += 1
         // Only an unresolved optional name can be absent after the
         // native proof. All earlier candidate paths were checked above.
-        if path is .Some(file) {
+        for file in paths {
             disjoint(dest,file)?
             if pr.target.is_elf() { libs.dependencies(file)? }
         }
