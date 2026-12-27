@@ -10,7 +10,8 @@ open Oath.BIR.Generic Multisite
 set_option backward.match.sparseCases false
 
 def bytes (n : Nat) := Datum.buffer (.word 8) n (fun i => .word (i+10))
-def records (n : Nat) := Datum.buffer (.object (.record 1 2)) n (fun i => .other [17,i+3])
+def records (n : Nat) :=
+  Datum.buffer (.object namedType) n (fun i => .record 1 [.text [17],.word (i+3)])
 
 def unsupported (s : State) (m : Memory) (a : Action) : Bool :=
   execute [] .contract s m {action := a} matches .tick (.stop _ .unsupported) _
@@ -22,9 +23,9 @@ def setByte (slot : Nat) (b : Oath.BIR.Bounds := .checked) :=
 
 def badBuffers : Bool :=
   let bad := fun v i x => unsupported (Arrays.sample v i x) .empty
-  let obj := Action.borrow 2 0 0 (.record 1 2)
-  let forged := fun v => Datum.buffer (.object (.record 1 2)) 2 (fun _ => v)
-  [Datum.array 2 id,.owned 8 2 id,.slice 8 [0,1],.buffer (.word 16) 2 (.word ·),
+  let obj := Action.borrow 2 0 0 namedType
+  let forged := fun v => Datum.buffer (.object namedType) 2 (fun _ => v)
+  [Datum.text [0,1],.owned 8 2 id,.slice 8 [0,1],.buffer (.word 16) 2 (.word ·),
     bytes (2^64),records 2,.loan 0,.bufferRef 0 (.word 8)].all (fun v =>
       bad v 0 42 (getByte 0) && bad v 0 42 (setByte 0) && bad v 0 42 (.bufLen 2 0 (.word 8)) &&
       bad v 0 42 (.bufField 2 0 (.word 8))) &&
@@ -35,9 +36,13 @@ def badBuffers : Bool :=
     bad (bytes 2) 1 42 (getByte 0 (.indexMax 1)) && bad (bytes 2) 1 42 (setByte 0 (.indexMax 0)) &&
     bad (bytes 2) 0 42 (.guard (.load 2 0 0 bytes2) .checked) &&
     bad (bytes 2) 0 42 (.guard (.bufSet 0 0 1 8 true) .checked) &&
-    bad (records 2) (2^64) 0 obj && bad (records 2) 0 0 (.borrow 2 0 0 (.record 3 2)) &&
-    bad (forged (.word 0)) 0 0 obj && bad (forged (.other [1])) 0 0 obj &&
-    bad (forged (.loan 0)) 0 0 obj && bad (forged (.array 2 id)) 0 0 obj &&
+    bad (records 2) (2^64) 0 obj && bad (records 2) 0 0 (.borrow 2 0 0 (.record 3 1 [.text,.word 64])) &&
+    bad (forged (.word 0)) 0 0 obj && bad (forged (.record 1 [.word 1])) 0 0 obj &&
+    bad (forged (.record 2 [.text [],.word 1])) 0 0 obj &&
+    bad (forged (.record 1 [.text [],.loan 0])) 0 0 obj &&
+    bad (forged (.record 1 [.text [256],.word 0])) 0 0 obj &&
+    bad (forged (.record 1 [.text [],.word (2^64)])) 0 0 obj &&
+    bad (forged (.loan 0)) 0 0 obj && bad (forged (.text [0,1])) 0 0 obj &&
     unsupported (Arrays.sample (bytes 2) 1 1) .empty (.guard (.bufGet 2 0 7 8) .checked) &&
     unsupported (Arrays.sample (bytes 2) 1 1) .empty (.guard (.bufSet 0 0 7 8) .checked)
 
@@ -116,7 +121,7 @@ def objectCode : Code :=
   | _ => []
 
 def objectStart : State := ⟨0,⟨0,0,fun
-  | .slot 0 => some (.buffer (.object (.record 0 3)) 1 (fun _ => .other [7,0,2]))
+  | .slot 0 => some (.buffer (.object rowType) 1 (fun _ => .record 8 [.word 7,.word 0,.word 2]))
   | .slot 1 => some (.slice 8 [42])
   | .reg 1 => some (.word 1)
   | _ => none⟩,[]⟩
@@ -128,7 +133,7 @@ theorem object_guard :
     (fetch objectCode sliceGuard.site).any (fun i =>
       decide (i.action = .guard sliceGuard.check .checked ∧ i.fields = sliceGuard.fields)) = true ∧
     ¬ Batch.Authorized objectCode [sliceGuard] (.run objectStart,context) := by
-  let t := objectStart.write (.reg 0) (.bufferRef 0 (.object (.record 0 3)))
+  let t := objectStart.write (.reg 0) (.bufferRef 0 (.object rowType))
   let u := write t 3 1
   let w := {context with history := [.interaction (point objectStart) (vecRead.take 18) []]}
   let z := {w with history := .interaction (point t) (vecLen.take 10) [] :: w.history}
@@ -303,17 +308,31 @@ def borrow (data : List Nat) : Bool := Id.run do
   let some (.run s,_) := walk b.code (Arrays.start 0 [records 2]) 19 | return false
   let some (.stop _ (.returned (.word 0)),_) := walk b.code (Arrays.start 0 [records 0]) 18
     | return false
-  return (s.frame.get (.reg 13) matches some (.other [17,3])) &&
-    decide (point s = ⟨0,2,7⟩ ∧ word s 2 = some 2 ∧ word s 11 = some 0)
+  let matchRow := Datum.buffer (.object namedType) 1
+    (fun _ => .record 1 [.text [102,105,114,115,116],.word 73])
+  return (s.frame.get (.reg 13) matches some (.record 1 [.text [17],.word 3])) &&
+    decide (point s = ⟨0,2,7⟩ ∧ word s 2 = some 2 ∧ word s 11 = some 0 ∧
+      Scalars.run b.code (Arrays.start 0 [matchRow]) 29 = some (.word 73))
+
+-- Supply a value only at the expected pure assignment packet.
+def assign (p : Code) (c : Config) (r width : Nat) (v : Datum) : Option Config := do
+  let (.run s,w) := c | none
+  let .assign dst bits := dispatch p (.run s,w) | none
+  guard (dst = .reg r ∧ bits = width)
+  return Packets.machine.next (i := (.run s,w)) (Packets.Op.assign dst bits) v
 
 -- Track's nested record length is an arbitrary u64. The proved load
 -- reads the distinct slice; neither the root nor a sibling supplies it.
 def track (data : List Nat) : Bool := Id.run do
   let some b := recordFrame data | return false
-  let args := [Datum.other [17,0],.slice 32 [5,71],.word 1]
-  let some (.run s,_) := walk b.code (Arrays.start 0 args) 6 | return false
+  let args := [Datum.record 1 [.word 17,.buffer (.word 32) 0 (.word ·)],.slice 32 [5,71],.word 1]
+  let some (.run s,w) := walk b.code (Arrays.start 0 args) 6 | return false
+  let some cast := assign b.code (.run s,w) 6 0 (.word 0) | return false
+  let some field := assign b.code cast 7 0 (bytes 8) | return false
+  let some (.run t,_) := assign b.code field 8 64 (.word 91) | return false
   return decide (point s = ⟨0,2,2⟩ ∧ word s 5 = some 71 ∧ word s 1 = some 2) &&
-    ((fetch b.code ⟨0,2,4⟩).map Instruction.action matches some (.pureOpaque 8 64)) &&
+    decide (point t = ⟨0,2,5⟩ ∧ word t 8 = some 91 ∧ word t 5 = some 71 ∧ word t 1 = some 2) &&
+    (t.frame.get (.slot 0) matches some (.record 1 [.word 17,.buffer (.word 32) 0 _])) &&
     (walk b.code (Arrays.start 0 (args.set 1 (.slice 32 [5,2^32]))) 6 matches some (.stop _ .unsupported,_))
 
 def tests : IO Unit := do

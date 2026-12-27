@@ -1,10 +1,10 @@
 import Checks.Scalars
 import Oath.BIR.Generic.Arrays
 
-/- Run the linked code, including the actual two-word leaf reached by
-   the slice fixtures. The only reply this observer supplies to an open
+/- Run the linked code, including the two-word leaf reached by the slice
+   fixtures and the unary callees in split and bisect. The only reply to an open
    request is an invocation with the operands of that exact call row.
-   The leaf must produce its own result via the ordinary return packet. -/
+   Each callee produces its own result via the ordinary return packet. -/
 namespace Checks.Arrays
 open Oath.BIR.Generic
 set_option backward.match.sparseCases false
@@ -17,6 +17,17 @@ def invoke (link : V31.Module) (s : State) (w : World) (bytes : List Nat) : Opti
   let caller ← link.frames.find? (·.fn.id == s.id)
   let block ← V31.nth caller.fn.blocks s.frame.block
   let row ← V31.nth block.rows s.frame.pc
+  if let .Call d id [.value x 0] := row.op then
+    let callee ← link.frames.find? (·.fn.id == id)
+    let [u] := callee.fn.params | none
+    guard (u.convention == 0 && V31.nth link.types u.ty == some (.number ⟨64,true⟩) &&
+      V31.nth caller.fn.regs x == some u.ty && V31.nth caller.fn.regs d == some callee.fn.result)
+    let width := if u.ty = callee.fn.result then 64 else 0
+    guard (width = 64 ∨ V31.nth link.types callee.fn.result = some (.tuple [u.ty,u.ty]))
+    guard (row.instruction.action = .direct d width id 1 bytes)
+    let a ← operand s 64 x
+    let args : Values := fun loc => if loc = .slot u.slot then some (.word a) else none
+    return ⟨.invoke id d s.frame.get args,w.memory.heap,[],[]⟩
   let .Call d id [.value x 0,.value y 0] := row.op | none
   guard (row.instruction.action = .direct d 32 id 2 bytes)
   let leaf ← link.frames.find? (·.fn.id == id)
@@ -257,6 +268,12 @@ def distribution (dir : System.FilePath) : IO Unit := do
   let sieve ← load "sieve"
   let lower ← load "lower"
   let diff ← load "first_diff"
+  let split ← load "split"
+  let bisect ← load "bisect"
+  let countdown ← load "countdown"
+  require "generic split pair, bisect calls and countdown loop"
+    (decide (linked split [.word 5] 420 = some (.word 10) ∧
+      linked bisect [.word 5] 420 = some (.word 10) ∧ linked countdown [.word 5] 420 = some (.word 0)))
   require "generic byte sieve: count primes through the square of three"
     (decide (linked sieve [.word 9] 347 = some (.word 4)))
   require "generic binary search: first occurrence via the linked midpoint"
@@ -264,6 +281,6 @@ def distribution (dir : System.FilePath) : IO Unit := do
   require "generic first_diff: two independent slices and the shorter extent"
     (decide (linked diff [.slice 32 [0,1,2],.slice 32 [0,1,3]] 81 = some (.word 2) ∧
       linked diff [.slice 32 [0,1,2],.slice 32 [0]] 64 = some (.word 1)))
-  IO.println "Checked generic byte sieve, binary search and first_diff"
+  IO.println "Checked generic split, bisect, countdown, byte sieve, binary search and first_diff"
 
 end Checks.Arrays

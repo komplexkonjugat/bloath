@@ -48,14 +48,11 @@ def constDef (types : List Kind) (nr np size : Nat) : Read ConstDef := do
     | _ => return .failed (← string)
   return ⟨id,ty,init,root,blob,baked⟩
 
-def ConstDef.summary (plain : List Bool) (pool : List ConstNode) (c : ConstDef) : Constant :=
-  let value := match c.baked with
-    | some (.value n) =>
-      if c.blob.isNone && (nth plain c.ty).getD false then
-        ((nth pool n).map ConstNode.summary).getD .unsupported
-      else .unsupported
-    | _ => .unsupported
-  ⟨c.id,c.ty,value⟩
+def ConstDef.summary (pool : Pool) (c : ConstDef) : Constant :=
+  ⟨c.id,c.ty,do
+    let some (.value root) := c.baked | none
+    guard (c.blob.isNone && c.root.all (· == root))
+    pool.compile root c.ty⟩
 
 structure Module where
   target : Bytes
@@ -226,7 +223,7 @@ def envelope : Read Module := do
   let decls := nominals types structs enums
   let plain := if pool.isEmpty then [] else plainTypes types decls
   let tables : Tables := {
-    types, consts := consts.map (ConstDef.summary plain pool)
+    types, consts := consts.map (ConstDef.summary ⟨types,structs,plain,pool⟩)
     compact := compactIds types structs enums, droppable := plainTypes types decls true
     enums := enums.filterMap EnumDef.layout, records := structs.filterMap (StructDef.layout types) }
   let frames ← defs.zipIdx.mapM fun (id,j) => frameAt size tables id j

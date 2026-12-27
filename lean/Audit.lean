@@ -5,6 +5,7 @@ import Checks.Multisite
 import Checks.Scalars
 import Checks.Arrays
 import Checks.Storage
+import Checks.Aggregates
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
 
@@ -463,9 +464,65 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Generic.V31.buffer_decode
 #print axioms Oath.BIR.Generic.V31.buffer_max_refused
 #print axioms Oath.BIR.Generic.V31.wrapper_store
+#print axioms Oath.BIR.Generic.Form.unpack_pack
+#print axioms Oath.BIR.Generic.item_set
+#print axioms Oath.BIR.Generic.item_other
+#print axioms Oath.BIR.Generic.gather_field
+#print axioms Oath.BIR.Generic.read_after_make
+#print axioms Oath.BIR.Generic.extract_step
+#print axioms Oath.BIR.Generic.Datum.read_after_write
+#print axioms Oath.BIR.Generic.Datum.sibling
+#print axioms Oath.BIR.Generic.update_frame
+#print axioms Oath.BIR.Generic.sibling_buffer
+#print axioms Oath.BIR.Generic.missing_field
+#print axioms Oath.BIR.Generic.enum_recovery
+#print axioms Oath.BIR.Generic.active_payload
+#print axioms Oath.BIR.Generic.payload_refused
+#print axioms Oath.BIR.Generic.tag_refused
+#print axioms Oath.BIR.Generic.V31.Layout.path_iff
+#print axioms Oath.BIR.Generic.V31.field_decode
+#print axioms Oath.BIR.Generic.V31.field_load
+#print axioms Oath.BIR.Generic.V31.field_store
+#print axioms Oath.BIR.Generic.V31.makeFields_decode
+#print axioms Oath.BIR.Generic.V31.tuple_decode
+#print axioms Oath.BIR.Generic.V31.record_decode
+#print axioms Oath.BIR.Generic.V31.extract_decode
+#print axioms Oath.BIR.Generic.V31.enum_decode
+#print axioms Oath.BIR.Generic.V31.tag_decode
+#print axioms Oath.BIR.Generic.V31.payload_decode
+#print axioms Oath.BIR.Generic.V31.variant_load
+#print axioms Oath.BIR.Generic.Legacy.pair_make
+#print axioms Oath.BIR.Generic.Legacy.pair_project
+#print axioms Oath.BIR.Generic.Initializer.children_iff
+#print axioms Oath.BIR.Generic.Initializer.words_iff
+#print axioms Oath.BIR.Generic.Initializer.node_iff
+#print axioms Oath.BIR.Generic.Initializer.builds_iff
+#print axioms Oath.BIR.Generic.Initializer.eval_iff
+#print axioms Oath.BIR.Generic.array_words
+#print axioms Oath.BIR.Generic.baked_frame
+#print axioms Oath.BIR.Generic.V31.Pool.unplain
+#print axioms Oath.BIR.Generic.V31.Pool.leaves
+#print axioms Oath.BIR.Generic.V31.Pool.products
+#print axioms Oath.BIR.Generic.V31.Pool.record_fields
+#print axioms Oath.BIR.Generic.V31.constant_refused
+#print axioms Oath.BIR.Generic.V31.baked_decode
+#print axioms Oath.BIR.Generic.V31.baked_open
+#print axioms Oath.BIR.Generic.V31.baked_unsupported
+#print axioms Oath.BIR.Generic.text_iff
+#print axioms Oath.BIR.Generic.text_byte
+#print axioms Oath.BIR.Generic.strConst_frame
+#print axioms Oath.BIR.Generic.strEq_frame
 #print axioms Oath.BIR.Generic.strLen_frame
 #print axioms Oath.BIR.Generic.strByte_iff
 #print axioms Oath.BIR.Generic.strByte_frame
+#print axioms Oath.BIR.Generic.strByte_step
+#print axioms Oath.BIR.Generic.strByte_bounds
+#print axioms Oath.BIR.Generic.strByte_invalid
+#print axioms Oath.BIR.Generic.strByte_wide
+#print axioms Oath.BIR.Generic.strByte_max
+#print axioms Oath.BIR.Generic.V31.strByte_decode
+#print axioms Oath.BIR.Generic.V31.strByte_max_refused
+#print axioms Oath.BIR.Generic.V31.string_decode
 #print axioms Oath.BIR.Generic.drop_frame
 #print axioms Oath.BIR.Generic.call_frame
 #print axioms Oath.BIR.Generic.V31.call_layer
@@ -479,6 +536,7 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Generic.V31.verified_return
 #print axioms Oath.BIR.Generic.V31.EnumSwitch.covered
 #print axioms Oath.BIR.Generic.V31.EnumSwitch.validated
+#print axioms Oath.BIR.Generic.V31.EnumSwitch.field_exists
 #print axioms Oath.BIR.Generic.V31.EnumSwitch.binding
 #print axioms Oath.BIR.Generic.V31.EnumSwitch.Checked.keeps
 #print axioms Oath.BIR.Generic.V31.EnumSwitch.Checked.sound
@@ -571,6 +629,10 @@ import Lean.Util.CollectAxioms
 #print axioms Checks.Storage.object_guard
 #print axioms Checks.Storage.independent
 #print axioms Checks.Storage.scopes
+#print axioms Checks.Aggregates.field_rows
+#print axioms Checks.Aggregates.baked_rows
+#print axioms Checks.Aggregates.string_rows
+#print axioms Checks.Aggregates.byte_reached
 #print axioms Checks.Primes.pairs_iff
 #print axioms Checks.Primes.recurrence
 #print axioms Checks.Primes.count_denotes
@@ -614,6 +676,24 @@ run_cmd liftTermElabM do
     throwError "legacy memory equations rejected by the kernel"
   logInfo "Checked the memoryStep, Slice.load and Slice.access equations"
 
+open Lean Elab Command Oath.BIR Oath.BIR.Generic.Legacy in
+run_cmd liftTermElabM do
+  let rules ← `(show ∀ p mode depth, PairRules (fun s => s.frame.fetch p s.id)
+      (step p mode depth) from by
+    intro p mode depth
+    constructor
+    · intro s d x y a b op left right
+      delta step
+      simp only [op,left,right]
+    · intro s d slot high a b op pair
+      delta step
+      simp only [op,pair])
+  let e ← Term.elabTerm rules none
+  Term.synthesizeSyntheticMVarsNoPostponing
+  if let .error _ := Kernel.check (← getEnv) {} (← instantiateMVars e) then
+    throwError "legacy tuple and projection equations rejected by the kernel"
+  logInfo "Checked the step equations for tuple and project"
+
 open Lean in
 run_cmd
   -- Also check declarations outside the printed selection, including private
@@ -625,6 +705,7 @@ run_cmd
     let some idx := env.getModuleIdxFor? name | continue
     let origin := env.header.moduleNames[idx.toNat]!
     let constructive := origin == `Oath.BIR.Wire || (`Oath.BIR.Generic).isPrefixOf origin ||
+      origin == `Checks.Aggregates ||
       ([`Checks.Multisite,`Checks.Scalars,`Checks.Arrays,`Checks.Storage].contains origin && decl.isTheorem)
     unless (`Oath).isPrefixOf origin || origin == `Checks.PrimeSpec || constructive do continue
     for ax in ← collectAxioms name do
@@ -634,7 +715,7 @@ run_cmd
         throwError "{name} depends on forbidden axiom {ax}"
     count := count + 1
   if count == 0 then throwError "expected imported Oath declarations"
-  logInfo m!"Audited {count} declarations in Oath, Checks.PrimeSpec and the multisite, scalar, array and storage proofs"
+  logInfo m!"Audited {count} declarations in Oath, Checks.PrimeSpec and the generic BIR checks"
 
 /- Charge the literal fuel of every closed checker equation in the
    kernel smoke module, including negative cases. A new success or refusal

@@ -126,17 +126,10 @@ def typeNode : Read Kind := do
   | 14 => return .mutRef (← uint)
   | _ => return .runtimeCell (← tag 4) (← uint)
 
-inductive Baked where
-  | literal (kind : Kind) (value : Nat)
-  | data (kind : Kind)
-  | product (arity : Nat)
-  | items (count : Nat)
-  | unsupported
-
 structure Constant where
   id : Nat
   ty : Nat
-  value : Baked
+  value : Option Initializer
 
 -- Keep the nominal Copy flag and alignment separate from the ownership
 -- rows. A pair of copy instructions cannot establish either property.
@@ -175,6 +168,12 @@ def Layout.sequence (l : Layout) (slot : Nat) : Option (Nat × Storage) :=
     some (t,if l.inout slot then .loan (some n) else
       if nth l.slotKinds slot = some 4 then .slice (some n) else .owned n)
   | some (.slice t) => some (t,if l.inout slot then .loan none else .slice none)
+  | _ => none
+
+def Kind.wordWidth : Kind → Option Nat
+  | .number t => some t.bits
+  | .float w => some w
+  | .boolean => some 1
   | _ => none
 
 def Layout.elementWidth (l : Layout) (elem : Nat) (floats := false) : Option Nat :=

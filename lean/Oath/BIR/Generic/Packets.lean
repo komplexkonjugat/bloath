@@ -28,9 +28,14 @@ structure Site where
 
 -- Scalar cells contain raw words. A non-scalar borrow is identified by
 -- its linked element type and cannot be used as a scalar buffer.
+inductive Leaf where
+  | word (width : Nat)
+  | text
+  deriving DecidableEq
+
 inductive BorrowType where
   | text (elem : Nat)
-  | record (elem arity : Nat)
+  | record (elem decl : Nat) (fields : List Leaf)
   deriving DecidableEq
 
 inductive BufferType where
@@ -46,10 +51,12 @@ inductive Datum where
   -- The result of reading a Vec field identifies its source, but carries
   -- neither an owned copy nor the authority of a mutable ticket.
   | bufferRef (slot : Nat) (type : BufferType)
-  -- String bytes only.
-  | array (size : Nat) (read : Nat → Nat)
+  | text (bytes : List Nat)
+  | tuple (fields : List Datum)
+  | record (decl : Nat) (fields : List Datum)
+  | variant (decl tag : Nat) (fields : List Datum)
+  | fixed (items : List Datum)
   | loan (ticket : Nat)
-  | variant (decl tag : Nat) (fields : List Nat)
   | other (data : List Nat)
 
 abbrev State := Stack Datum

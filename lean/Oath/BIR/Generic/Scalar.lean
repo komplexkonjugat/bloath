@@ -69,7 +69,7 @@ theorem binary_invalid {t : Integer} (read : word s x = some a) (other : word s 
   have miss : (Check.arithmetic d t op x y).eval s m = Option.none := by
     simp [Check.eval,read,other,guard,bad]
   have noIndex : (Check.arithmetic d t op x y).index s = Option.none := rfl
-  cases ann <;> simp [execute,read,other,none,Precondition,checked,Check.bufferOp,noIndex,checked.resolve,miss]
+  cases ann <;> simp [execute,read,other,none,Precondition,checked,Check.rejectsMax,noIndex,checked.resolve,miss]
 
 theorem arithmetic_iff :
     Precondition (.arithmetic d t op x y) s m ↔
@@ -113,7 +113,7 @@ theorem arithmetic_failure {t : Integer} (read : word s x = some a) (other : wor
 theorem index_max {c : Check} (index : c.index s = some i) (m : Memory) (o : Origin) (n : Nat) :
     (n < i → checked s m o c (.indexMax n) = finish s m (.proofGap o)) ∧
     (i ≤ n → checked s m o c (.indexMax n) = checked s m o c .checked) := by
-  have allowed : c.bufferOp = false := by cases c <;> first | rfl | contradiction
+  have allowed : c.rejectsMax = false := by cases c <;> first | rfl | contradiction
   constructor
   · intro exceeds; simp [checked,allowed,index,exceeds]
   · intro within; simp [checked,allowed,index,Nat.not_lt.mpr within,checked.resolve]
