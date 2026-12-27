@@ -15,7 +15,7 @@
 
 Blood Oath is a formal verifier for [Blood](https://github.com/anomalyco/blood). Tests check examples. Blood Oath checks that a function finishes safely and returns the promised result **on every permitted input**.
 
-Write the simple, slow version and mark it `@oath`. Pin its behavior as an [Oath](docs/OATHS.md) in `oath.lock`. Keep that file under separate review. You or a coding agent can rewrite the algorithm and the proofs. Blood Oath checks the new proof from scratch against the pinned Oath and refuses a weaker guarantee.
+Write the simple, slow version and mark it `@oath`. Pin its behavior as an [oath](docs/OATHS.md) in `oath.lock`. Keep that file under separate review. You or a coding agent can rewrite the algorithm and the proofs. Blood Oath checks the new proof from scratch against the pinned oath and refuses a weaker guarantee.
 
 The [Proof Kernel](kernel/core/) uses dependent type theory. It runs in pure Blood without a solver or Lean. Separate [Lean 4 proofs](lean/README.md) establish the soundness of its logic.
 
@@ -34,7 +34,7 @@ Blood gives a verifier strong foundations across both its source language and it
 
 Types, ownership and effects rule out whole classes of crashes and unmanaged side effects, while unit tests sample individual inputs. Neither proves that an optimized implementation preserves the behavior of a simple reference across its entire input domain.
 
-Blood Oath lets you review a simple reference once, pin it as an Oath, and let humans or coding agents optimize it beyond recognition. It checks a formal proof that the new implementation agrees with your pinned Oath for every permitted input, and automatically strips proven-redundant runtime checks from native and WebAssembly builds.
+Blood Oath lets you review a simple reference once, pin it as an oath, and let humans or coding agents optimize it beyond recognition. It checks a formal proof that the new implementation agrees with your pinned oath for every permitted input, and automatically strips proven-redundant runtime checks from native and WebAssembly builds.
 
 ## A worked example
 
@@ -68,7 +68,7 @@ blood-oath pin prime_count_reference.blood \
   --as example.prime_count_efficient --project prime
 ```
 
-`prime/oath.lock` records the execution model, function signature, input range, reference source and Oath hash. Commit the reviewed lock under separate review and keep it protected when checking a submission.
+`prime/oath.lock` records the execution model, function signature, input range, reference source and oath hash. Commit the reviewed lock under separate review and keep it protected when checking a submission.
 
 ### Write the efficient implementation
 
@@ -140,7 +140,7 @@ attach entry := fn(n,h) =>
 blood-oath prove prime --explain-opt
 ```
 
-Blood Oath verifies the pinned Oath in `prime/oath.lock`, discovers `prime_count_efficient.proof`, checks the proof from scratch in `oath.core`, and runs both functions on an **admission witness** (`n = 0`) to confirm the domain is non-empty. With `--explain-opt`, it also lists the runtime bounds and overflow checks that the proof rules out on every visit:
+Blood Oath verifies the pinned oath in `prime/oath.lock`, discovers `prime_count_efficient.proof`, checks the proof from scratch in `oath.core`, and runs both functions on an **admission witness** (`n = 0`) to confirm the domain is non-empty. With `--explain-opt`, it also lists the runtime bounds and overflow checks that the proof rules out on every visit:
 
 ```text
 PROVED  example.prime_count_efficient
@@ -189,7 +189,7 @@ REFUTED  example.prime_count_efficient
 
 **Faulty proof.** Restore the correct sieve. A wrong step, an unproved assumption, a hole (`?`) or a proof covering only `n <= 10` gives `UNKNOWN`. A vacuous reference with `requires 10 <= n && n <= 5` also gives `UNKNOWN`: it has no admission witness.
 
-**Edited reference.** Change the starting count in `prime/oath.lock` to `1i64` and its checksum and Oath hash no longer match. `check`, `prove` and `build` report `UNKNOWN`.
+**Edited reference.** Change the starting count in `prime/oath.lock` to `1i64` and its checksum and oath hash no longer match. `check`, `prove` and `build` report `UNKNOWN`.
 
 **Missing entry check.** Restore the lock and proof, then drop `requires n <= 10_000_000` from `prime_count_efficient` alone. The proof still covers the pinned interval, while the export now accepts larger inputs. `blood-oath build` keeps all runtime checks intact (`0 optimized in LLVM IR`), and requesting an individual site explicitly refuses the build:
 
