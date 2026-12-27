@@ -127,13 +127,13 @@ test "prove and replay the example in independent processes" provide { std.sys.S
     }
 }
 
-test "struct trait metadata is valid but a verification target must be a function" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+test "only functions can be verification targets or carry an oath marker" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
     let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
     let temp = std.r#test.TempDir.with_prefix("oath-trait")?
     let dir = temp.path()
     defer std.r#test.TempDir.close_quiet(move temp)
     std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"ordinary\" }")?
-    let source = "namespace p\ntrait oath {}\n@oath struct Data { x: u8 }\n@oath fn id(x: u8) -> u8 { x }\n"
+    let source = "namespace p\ntrait oath {}\nstruct Data { x: u8 }\n@oath fn id(x: u8) -> u8 { x }\n"
     std.sys.Fs.write_atomic("$dir/data.blood",source)?
     let _ = invoke(exe,dir,["check"],0)?
     let batch = report(exe,dir,["prove"],0)?
@@ -141,6 +141,12 @@ test "struct trait metadata is valid but a verification target must be a functio
     for name in ["p.Data","p.oath"] {
         let r = report(exe,dir,["prove",".",name.clone()],2)?
         assert r.get("reason")?.as_str() == .Some("verification target must be a function: $name")
+    }
+    std.sys.Fs.write_atomic("$dir/data.blood",source.replace("struct Data","@oath struct Data"))?
+    for verb in ["check","prove"] {
+        let r = report(exe,dir,[verb.clone()],2)?.at(0)?
+        assert r.get("verdict")?.as_str() == .Some("UNKNOWN")
+        assert (r.get("reason")?.as_str() ?? "").contains("@oath on struct Data is unsupported")
     }
 }
 

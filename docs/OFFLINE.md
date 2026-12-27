@@ -4,7 +4,7 @@ For Linux x86-64, verify the release archive against a checksum you trust
 before extracting it:
 
 ```sh
-archive=blood-oath-0.7.0-blood-0.0.24-x86_64-unknown-linux-gnu.tar.gz
+archive=blood-oath-0.7.1-blood-0.0.24-x86_64-unknown-linux-gnu.tar.gz
 sha256sum -c "$archive.sha256" || exit 1
 tar -xzf "$archive" || exit 1
 cd blood-oath
@@ -13,7 +13,7 @@ cd blood-oath
 Run the following checks from that directory. Keep the executable with
 `bin/std-store-oath` and unset `BLOOD_STD_STORE` so it uses the bundled
 library. The archive contains everything needed for offline Check and
-Replay. `--version --json` should report Blood Oath `0.7.0`, Blood
+Replay. `--version --json` should report Blood Oath `0.7.1`, Blood
 `0.0.24` (revision `41b020de0f8213cccfbd1d538d937ca0eb4b9c1a`) and BIR
 version `31`. Regenerate linked certificates and caches when changing compiler images.
 
