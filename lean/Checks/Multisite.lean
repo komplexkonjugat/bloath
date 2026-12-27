@@ -304,6 +304,31 @@ def dataLayout : V31.Layout :=
   {vecLayout with types := vecTypes ++ [.record 10,.tuple [0,0],.enumeration 11,.text],
                    regs := vecLayout.regs ++ [6,7,8,9]}
 
+def castLayout : V31.Layout :=
+  {vecLayout with types := [.number ⟨64,true⟩,.number ⟨64,false⟩,.float 32,.float 64,.float 16],
+                  regs := [0,1,2,3,4]}
+
+theorem floatCast_decode :
+    row [0,0,6,2,1,2,4,1,0,0] castLayout = some (.pureOpaque 2 0,[]) ∧
+    row [0,0,6,3,0,3,3,0,0,0] castLayout = some (.pureOpaque 3 0,[]) ∧
+    row [0,0,6,3,1,3,4,1,0,0] castLayout = some (.pureOpaque 3 0,[]) ∧
+    row [0,0,6,2,0,2,3,0,0,0] castLayout = some (.pureOpaque 2 0,[]) ∧
+    row [0,0,6,1,0,1,9,0,0,0] castLayout = some (.cast 1 ⟨64,true⟩ ⟨64,false⟩ 0,[]) := by
+  decide +kernel
+
+-- Wrong signedness, register declarations, ownership, narrowing to f16,
+-- saturating reverse conversion and bit reinterpretation all stay open.
+theorem floatCast_refusal :
+    openRow [0,0,6,2,1,2,3,1,0,0] castLayout ∧
+    openRow [0,0,6,3,0,3,4,0,0,0] castLayout ∧
+    openRow [0,0,6,2,1,2,4,0,0,0] castLayout ∧
+    openRow [0,0,6,3,1,2,4,1,0,0] castLayout ∧
+    openRow [1,3,2,0,1,0,6,2,1,2,4,1,0,0] castLayout ∧
+    openRow [0,0,6,4,1,4,4,1,0,0] castLayout ∧
+    openRow [0,0,6,1,2,1,6,2,0,0] castLayout ∧
+    openRow [0,0,6,3,1,3,9,1,0,0] castLayout := by
+  decide +kernel
+
 -- A borrowed field carries a second copy of the place in its ownership
 -- row. Both must match the layout and the actual destination register.
 def enumLayout := {dataLayout with slots := [8,8], enums := [(11,[[0],[0]])]}

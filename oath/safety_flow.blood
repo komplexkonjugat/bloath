@@ -318,18 +318,19 @@ fn safety_action(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst
             buffer_access(f,types,place,index,elem,bounds,false)
         .Cast { dst, src, src_ty, dst_ty, kind } => {
             let a = int_type(types,src_ty) ?? return opaque
+            if f.reg_types.get_cloned(src.to_u64()) != .Some(src_ty) ||
+               f.reg_types.get_cloned(dst.to_u64()) != .Some(dst_ty) { return opaque }
+            if kind is .IntToFloatSigned | .IntToFloatUnsigned {
+                // Every v31 integer fits in the finite range of both formats.
+                // Rounding is unconstrained, so retain no fact about the result.
+                let .Some(.Scalar { scalar }) = types.get_cloned(dst_ty.to_u64()) else { return opaque }
+                if !(scalar is .F32 | .F64) || !compiler.bir_cast_ok(kind,a,scalar) { return opaque }
+                return pure_result(f,types,dst)
+            }
             let b = int_type(types,dst_ty) ?? return opaque
             let u = compiler.bit_width(a)
             let v = compiler.bit_width(b)
-            if f.reg_types.get_cloned(src.to_u64()) != .Some(src_ty) ||
-               f.reg_types.get_cloned(dst.to_u64()) != .Some(dst_ty) ||
-               !match kind {
-                   .IntExtendSigned => u < v && compiler.is_signed_int(a)
-                   .IntExtendUnsigned => u < v && !compiler.is_signed_int(a)
-                   .IntTrunc => u > v
-                   .Bitcast => u == v
-                   _ => false
-               } { return opaque }
+            if !compiler.bir_cast_ok(kind,a,b) { return opaque }
             let keep = if kind is .IntExtendSigned { maximum(u-1) } else { maximum(u) }
             oath.prover.Action { rule: .Cast, dst: n+dst.to_u64(), x: n+src.to_u64(), width: v, source_max: keep }
         }
