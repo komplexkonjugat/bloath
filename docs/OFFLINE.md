@@ -4,7 +4,7 @@ For Linux x86-64, verify the release archive against a checksum you trust
 before extracting it:
 
 ```sh
-archive=blood-oath-0.7.2-blood-0.0.25-x86_64-unknown-linux-gnu.tar.gz
+archive=blood-oath-0.7.3-blood-0.0.25-x86_64-unknown-linux-gnu.tar.gz
 sha256sum -c "$archive.sha256" || exit 1
 tar -xzf "$archive" || exit 1
 cd blood-oath
@@ -13,7 +13,7 @@ cd blood-oath
 Run the following checks from that directory. Keep the executable with
 `bin/std-store-oath` and unset `BLOOD_STD_STORE` so it uses the bundled
 library. The archive contains everything needed for offline Check and
-Replay. `--version --json` should report Blood Oath `0.7.2`, Blood
+Replay. `--version --json` should report Blood Oath `0.7.3`, Blood
 `0.0.25` (revision `427981f4d5a53da52eaa1f70b75170bd23c2de46`) and BIR
 version `31`. Regenerate linked Certificates, Counterexamples and caches
 when changing compiler images.
@@ -89,6 +89,36 @@ checks both admissions and checks the equality proof in a single graph.
 Only the combined pair is needed for this command.
 `bin/blood-oath oath examples/oaths/double.oath --json` computes a
 candidate oath hash.
+
+## Inspect a borrowed read and a string slice
+
+These two local safety checks need only the extracted verifier. The first
+function borrows a string from a vector. The second takes a range of bytes
+from a string.
+
+```sh
+mkdir safety-example || exit 1
+cat > safety-example/reads.blood <<'BLOOD'
+@oath fn matches(v: Vec<str>, i: u64) -> bool {
+    if i < v.len() { v[i] == "first" } else { false }
+}
+@oath fn width(s: str, lo: u64, hi: u64) -> u64 {
+    s[lo..hi].len()
+}
+BLOOD
+bin/blood-oath prove safety-example/reads.blood matches --safety --json || exit 1
+bin/blood-oath goals safety-example/reads.blood width --safety --json && exit 1
+test "$?" -eq 2 || exit 1
+```
+
+`matches` reports `PROVED` with one entry in `safety.inferred`. Blood
+Oath independently proved the index bound that Blood had already inferred.
+This result makes no edit and says nothing about which string was read.
+
+`width` reports `UNKNOWN` (exit 2). Find `s[lo..hi]` in `safety.open_sites`.
+The matching entry in `safety.remaining` requires `lo <= hi <= s.len()`
+and both byte offsets to be UTF-8 character boundaries. For example,
+`0..1` fits in the two bytes of `"é"` but splits the character.
 
 ## Use Blood as the reference
 

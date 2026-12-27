@@ -1,4 +1,4 @@
-# Which Blood programs can I verify with Blood Oath 0.7.2?
+# Which Blood programs can I verify with Blood Oath 0.7.3?
 
 Start with the row closest to your function. Each row describes a combination
 exercised by the linked verifier on Blood 0.0.25 (BIR v31, `oath-bir-v4`).
@@ -165,7 +165,8 @@ the operation, its BIR coordinates and, when available, the file, line,
 column and source expression. A checked index on an unsupported access
 can appear in both `remaining` and `open_sites`. The text report shows
 each `open` site as `definition.block.instruction`. JSON omits
-`open_sites` when there are none.
+`open_sites` when there are none. The [offline example](OFFLINE.md#inspect-a-borrowed-read-and-a-string-slice)
+shows a proved index and an open string slice side by side.
 
 For a call such as `tag(r.items[i])`, Blood can pass the element by
 place. The call itself then carries the index check. `remaining` gives

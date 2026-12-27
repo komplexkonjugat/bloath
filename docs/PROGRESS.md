@@ -1,4 +1,4 @@
-# Blood Oath 0.7.2: verification report
+# Blood Oath 0.7.3: verification report
 
 The [worked example](OPTIMIZATION.md) starts with a reviewed trial
 division function in `oath.lock`. Its replacement uses a packed sieve.
@@ -15,6 +15,45 @@ The verification model remains `oath-bir-v4`.
 Linked results bind the [compiler image and standard library](BENCHMARKS.md#build-identities).
 
 ## What changed since 0.7.0
+
+### 0.7.3: Local safety and diagnostics
+
+We tested [60 previously unseen functions and member declarations](BENCHMARKS.md#ecosystem-hardening-073)
+from 32 repositories in six batches. Three more functions received local
+safety proofs. The reports also identify which checks still need proofs
+when a function remains `UNKNOWN`.
+
+- **[Exhaustive enum matches](../oath/safety_match.blood).** A function
+  can start by matching its single read-only parameter, either a borrowed
+  enum or a fieldless `@derive(Copy)` enum. The checker verifies a distinct
+  arm for each tag and rules out other paths into an arm or the fallback
+  trap. Only the first instruction of a borrowed arm can use the tag to
+  read a field of the active variant. The trap stays in the executable.
+- **[Floating point](../oath/safety_float_tests.blood).** Integer-to-float
+  conversions, widening from `f32` to `f64`, division and same-width
+  bitcasts between floats and unsigned integers preserve unrelated bounds.
+  The same holds for `sqrt`, `abs`, `floor`, `ceil` and `trunc`.
+  Register-only floating-point SIMD covers `splat`, arithmetic, comparisons,
+  `select` and `reduce_add`. The checker assumes no particular floating-point
+  result. When copying an element from an `[f32]` or `[f64]` slice, it can
+  prove the index bound using that slice's current length.
+- **[Vectors](../oath/safety_borrow.blood).** Reading a nested `Vec` length
+  such as `track.weights.len()` preserves other bounds without establishing
+  a bound on a different vector. Blood Oath can independently prove an
+  index already inferred by Blood for a borrow from `Vec<str>` or
+  `Vec<Row>`, where `Row` is an ordinary record containing only scalar,
+  Boolean or string fields. The proof makes no edit and supplies no facts
+  about the element's contents.
+- **[Open operations](SUPPORT.md#inspect-local-checks).** `safety.open_sites`
+  gives each occurrence its own instruction coordinates and, when available,
+  file, line, column and expression. `remaining` identifies the full span
+  of a SIMD load or store, lane and shift bounds, indexed arguments passed
+  by place, and the range of a slice. String slices require UTF-8 character
+  boundaries. A string view of bytes requires valid UTF-8. `stock_only`
+  lists bounds inferred by Blood that still lack an independent proof.
+
+Try the [offline example](OFFLINE.md#inspect-a-borrowed-read-and-a-string-slice)
+to compare a proved vector index with a string slice that stays open.
 
 ### 0.7.2: Compiler update
 
@@ -198,6 +237,14 @@ Lean 4 checks the [independent soundness proofs](../lean/README.md).
   gives the same reachable states, steps, blame and infinite executions.
   It requires no termination hypothesis. Connecting the Blood analysis
   to those semantic preconditions remains a trusted step.
+- **[Local safety](../lean/Oath/BIR/Generic/Enum.lean).** The enum proofs
+  establish that a valid input tag selects the matching arm and that a
+  permitted payload read uses the active variant. The [operation proofs](../lean/Oath/BIR/Generic/Operations.lean)
+  show that the modeled floating-point and SIMD calculations and nested
+  length reads change only the destination register. For a copied float
+  or a borrowed vector element, they relate the index check to the
+  current length. [Decoder controls](../lean/Checks/Multisite.lean) reject
+  mismatched ownership, layouts, operand widths and SIMD masks.
 
 ### Refusal controls
 
@@ -241,27 +288,30 @@ independent BIR execution theorems. See [reduction coverage](../lean/README.md#c
 
 ## Tested
 
-The table records the **local 0.7.2 release run** on Linux x86-64 with
-Blood 0.0.25, LLVM 21.1.8 and Lean 4.37.1. The [measurements](BENCHMARKS.md)
-pair Standalone Check with Source Replay and identify the measured build.
+The table records the **local 0.7.3 release run** on Linux x86-64 with
+Blood 0.0.25, LLVM 21.1.8 and Lean 4.37.1. We built from a clean source
+tree with the existing Blood workspace cache and disabled verdict reuse.
+The [measurements](BENCHMARKS.md) pair Standalone Check with Source Replay
+and identify the measured build.
 
 | Check | Result |
 |---|---|
-| [Local archive](BENCHMARKS.md#build-identities) | 140,446,708 bytes, 461 files. The archive SHA-256 and [three checksum lists](#reproduction) matched. The extracted proofs were byte-identical to the installed copies. |
-| [Blood workflow](../integration/verify.blood) | Zero lint findings. All **111 VM** and **401 native** tests passed, with no cached, skipped, refused or omitted tests. All 56 proof benchmark and 56 Replay samples passed the work and size checks. |
+| [Local archive](BENCHMARKS.md#build-identities) | 140,462,915 bytes, 461 files. The archive SHA-256 and [three checksum lists](#reproduction) matched. The extracted proofs were byte-identical to the installed copies. |
+| [Blood workflow](../integration/verify.blood) | Zero lint findings. All **111 VM** and **427 native** tests passed, including the installed command tests, with no cached, skipped, refused or omitted tests. All 56 proof benchmark and 56 Replay samples passed the work and size checks. |
 | [Standalone Check](../lean/Verify.lean) | The independent Lean reference checker accepted 24 modules and 35 graphs, refused each at zero fuel and rejected requests above the limits. The Blood and Lean CLIs agreed on **1,975 pairs**, including mutations with recomputed checksums. |
 | [Independent BIR checks](BRIDGE.md#independent-scalar-validation) | 38 files, 27 distinct envelopes. These include seven reference/candidate pairs and seven refuted cases. |
-| [Lean audit](../lean/Audit.lean) | 11,562 declarations. Nine small checker reductions share an allowance of 4,608 ticks. The [refusal suite](../lean/Refusal.lean) uses 512 of 512 steps and 7,751 of 8,192 literal bytes including the mixed instruction stream. |
+| [Lean audit](../lean/Audit.lean) | 12,157 declarations. Nine small checker reductions share an allowance of 4,608 ticks. The [refusal suite](../lean/Refusal.lean) uses 512 of 512 steps and 7,751 of 8,192 literal bytes including the mixed instruction stream. |
 
 Both Lean runs produced the same audit and CLI comparison counts.
 The [external checker](../lean/External.lean) reported zero errors in all
-four `nanoda` checks. The constructive proofs allow only `propext` and
-`Quot.sound`. The aggregate also allows `Classical.choice`.
+four `nanoda` checks. The number of constructive theorem roots rose from
+81 in 0.7.2 to 117 in 0.7.3. These proofs use only `propext` and `Quot.sound`
+as axioms. The aggregate also uses `Classical.choice`.
 
 | `Verify.lean` options | Constructive proofs | Aggregate |
 |---|---:|---:|
-| `--external` | 81 roots / 2,536 declarations | 422 roots / 10,395 declarations |
-| `--external --full-artifacts` | 81 roots / 2,536 declarations | 509 roots / 11,603 declarations |
+| `--external` | 117 roots / 3,119 declarations | 458 roots / 10,798 declarations |
+| `--external --full-artifacts` | 117 roots / 3,119 declarations | 545 roots / 12,006 declarations |
 
 ### Installed commands
 
@@ -280,9 +330,15 @@ four `nanoda` checks. The constructive proofs allow only `propext` and
   incompatible bounds give `UNKNOWN`.
 - [Read-only inspection](SUPPORT.md#inspect-local-checks) of
   [`check.blood`](../kernel/core/check.blood) exposes six conditional
-  checks in three blocks of `Kernel.load`. `Kernel.synth` retains
-  seven checks including a `LoadPlace`, with `BufGet` left unmodeled.
+  checks in three blocks of `Kernel.load`. `Kernel.synth` has eight open
+  goals: seven in `remaining`, including a `LoadPlace`, and one `BufGet`
+  bound in `stock_only`.
   These observations establish no correctness result for the verifier itself.
+- The [borrowed vector test](../integration/project_tests.blood) builds and
+  runs a project with two independently proved indices and zero edits.
+  Changing `return item.n` to `return item.n + 1` leaves the index proof
+  intact. The addition needs an overflow proof, so the build refuses to
+  replace the executable.
 
 ### Executable checks
 
@@ -392,12 +448,12 @@ and 4,992,231 bytes** without overlap:
 
 ### Build history and Replay
 
-Compared with 0.7.1, both mathematical checksum lists and all 56 files
+Compared with 0.7.2, both mathematical checksum lists and all 56 files
 they cover were byte-identical. All 38 BIR files also matched byte for
 byte. The new compiler image and sealed library changed the subject of
 every linked report. In `LINKED.sha256`, all 31 statement and Certificate
-pairs and all seven Counterexamples changed. The verdicts and oath hashes
-stayed the same.
+pairs and all seven Counterexamples changed. The verdicts stayed the same,
+as did the oath hashes in all 30 reports that included one.
 
 Keep the [executable and sealed standard library](../oath/compiler.blood#L59-L74)
 together. The verifier [checks the project's toolchain pin](../oath/selection.blood)
