@@ -155,7 +155,7 @@ PROVED  example.prime_count_efficient
 
 ### Build with proven-redundant checks removed
 
-`blood-oath build` verifies reachable `@oath` and pinned functions in the project, strips every proven-redundant check from them automatically, and leaves unmarked functions untouched (requires Clang and LLD, plus `wasm-ld` for WebAssembly):
+`blood-oath build` verifies reachable `@oath` and pinned functions (and the functions they call), strips every proven-redundant check from them automatically, and leaves unrelated functions untouched (requires Clang and LLD, plus `wasm-ld` for WebAssembly):
 
 ```sh
 (cd prime && blood-oath build . --cdylib --release --explain -o prime.so)
