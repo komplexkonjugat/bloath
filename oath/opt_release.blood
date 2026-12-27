@@ -32,10 +32,10 @@ priv fn Compiler.release(mut tool: Compiler, p: Program, input: Capture, db: str
     let prof = blood.drive_core.RunProfile.off()
     let roots = blood.drive.Qv2Roots.Cdylib { target: "." }
     let attempt = blood.drive.qv2_b2b_prepare_at(inv,input.root,mut tool.lib,tool.id,inv.cmd,roots,.None,[],mut prof) ?? fail bad
-    let read = match attempt { .Ok(v) => v, .Err(e) => fail Problem { why: e.text } }
+    let read = match attempt { .Ok(v) => v, .Err(e) => fail compiler_problem(e,p.target) }
     defer read.cs.close()
     if !input.matches(read.observed) { fail Problem { why: "release sources changed during compilation" } }
-    if !read.cs.is_clean() { fail Problem { why: blood.drive.qv2_b2b_verdict(mut read,.Compact,"blood-oath").text } }
+    if !read.cs.is_clean() { fail compiler_problem(blood.drive.qv2_b2b_verdict(mut read,.Compact,"blood-oath"),p.target) }
     if read.roots.len() != 1 || blood.codec.pack(read.roots[0].native) != blood.codec.pack(blood.emit.NativeLinkSpec {}) {
         fail bad
     }
@@ -175,7 +175,7 @@ priv fn direct_input(u: blood.emit.DirectFnUnit, tbl: blood.emit.EmitFrozenTable
         recoverable_handles: tbl.recoverable_handles, apple_objc: tbl.apple_objc, simd_isa: tbl.simd_isa,
         rt_mode: tbl.rt_mode, target_attrs: tbl.target_attrs.clone() }
     let d = try { blood.link.direct_unit_input_with_env(u.id,f,u.refs,u.unit.types,.Off,opts,rt,env)? }
-        catch { compiler.BodyGap { reason } => fail Problem { why: reason }, _ => fail bad }
+        catch { compiler.BodyGap { reason } if reason.trim() != "" => fail Problem { why: reason }, _ => fail bad }
     d.input.source = u.source.clone()
     d.input.uses_arena_cone = u.uses_arena_cone
     d.input.uses_frame_cone = u.uses_frame_cone

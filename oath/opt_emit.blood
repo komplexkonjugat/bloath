@@ -21,7 +21,7 @@ priv fn render_definition(unit: compiler.UnitInput, linkage: compiler.IrLinkage 
     let cfg = compiler.ShardConfig { target: unit.target.clone() }
     let glue = Set.new<str>()
     let result = try { compiler.emit_fn_unit_in_shard(unit.clone(),base,mut glue)? }
-        catch { compiler.BodyGap { reason } => fail Problem { why: reason }, _ => fail bad }
+        catch { compiler.BodyGap { reason } if reason.trim() != "" => fail Problem { why: reason }, _ => fail bad }
     let shard = compiler.ShardAssembly {}
     let header = compiler.shard_finish(shard,cfg) ?? fail bad
     let found = false

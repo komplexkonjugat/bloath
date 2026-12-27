@@ -394,7 +394,8 @@ fn verify_batch(mut tool: Compiler, input: Capture, db: str, opt: Options, targe
     let reports: Vec<Report> = []
     let batch = try { tool.prepare(input, db, targets)? } catch {
         Problem { why } => {
-            if input.refusal == "" && targets.len() == 1 && opt.can_inspect() && lock.find(targets[0].name) is .None {
+            if input.refusal == "" && targets.len() == 1 && !input.marked_generic(targets[0]) &&
+               opt.can_inspect() && lock.find(targets[0].name) is .None {
                 if (try program_safety(mut tool,input,db,opt,targets[0])) is .Ok(r) { return [r.clone()] }
             }
             if input.refusal != "" || targets.len() == 1 || input.single_file && opt.can_inspect() &&

@@ -76,6 +76,39 @@ fn Compiler.open(db: str) -> Compiler needs { std.os.Libc, std.sys.Env } fails {
     Compiler { id, lib, base: bridge_path(exe)? }
 }
 
+fn compiler_problem(error: blood.diag.Rendered, target: str) -> Problem {
+    if error.text.trim() != "" { return Problem { why: error.text.clone() } }
+    if error.compact_text is .Some(text) && text.trim() != "" { return Problem { why: text.clone() } }
+    Problem { why: "Blood refused to compile or wire $target without a diagnostic" }
+}
+
+// Named and Entry both select Link products in BinaryEntry mode. For a
+// private root use the FunctionCone mode of Blood's profile --prove. The
+// driver returns an already evaluated session, so re-admit into the same
+// scratch store and require the identical snapshot before changing modes.
+priv fn inspect_functions(mut read: blood.drive.Qv2Read, inv: blood.drive.CliInvocation,
+                          mut lib: blood.drive.QueryStd, mut prof: blood.drive_core.RunProfile)
+    needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
+{
+    let disk = blood.drive_core.system_disk()
+    let owner = blood.query.QuerySession.open("${inv.db}/k2") ??
+        fail Problem { why: "cannot reopen the compiler store for private function verification" }
+    let phase = blood.drive_core.start_span(mut prof,.Discover)
+    defer { let _ = blood.drive_core.finish_span(mut prof,phase) }
+    let request = read.request.clone()
+    let admitted = blood.drive.qv2_admit_checkout(mut disk,inv,read.root,mut lib,mut owner,mut request,mut prof,mut phase) ??
+        fail Problem { why: "cannot reload the checkout for private function verification" }
+    let changed = Problem { why: "source changed during private function verification" }
+    let digests = [read.observed.get_cloned(f.path) ?? fail changed for f in read.program.files]
+    if blood.drive.qv2_sources_digest(read.program,digests) != admitted.sources ||
+       blood.query.CacheStamp.of(owner) != read.cs.result.evaluated { fail changed }
+    read.request.parameters.insert(blood.query.close_root_mode_key(),blood_core.packed<blood.query.LinkRootMode>(.FunctionCone))
+    let cs = blood.query.QuerySession.inspect(move owner,read.request) ??
+        fail Problem { why: "Blood could not inspect the selected private functions" }
+    read.cs.close()
+    read.cs = move cs
+}
+
 /// Resolve the marked definitions together so they share a single source
 /// snapshot, standard library mount and compiler query graph.
 fn Compiler.prepare(mut tool: Compiler, input: Capture, db: str, targets: Vec<Target>) -> Checkout
@@ -84,6 +117,9 @@ fn Compiler.prepare(mut tool: Compiler, input: Capture, db: str, targets: Vec<Ta
     if targets.len() == 0 { fail Problem { why: "no @oath functions found" } }
     if input.refusal != "" { fail Problem { why: input.refusal.clone() } }
     input.check_toolchain()?
+    for t in targets {
+        if input.marked_generic(t) { fail generic_marker_problem(t.name) }
+    }
     let target = targets[0].name
     if targets.len() == 1 && input.other.contains(target) && !input.functions.contains(target) {
         fail Problem { why: "verification target must be a function: $target" }
@@ -104,14 +140,17 @@ fn Compiler.prepare(mut tool: Compiler, input: Capture, db: str, targets: Vec<Ta
     } catch { _ => fail Problem { why: "Blood could not load the checkout or standard library" } }
     let read = match attempt {
         .Ok(v) => v
-        .Err(e) => fail Problem { why: e.text }
+        .Err(e) => fail compiler_problem(e,target)
     }
     errdefer read.cs.close()
     if !input.matches(read.observed) { fail Problem { why: "source changed during verification" } }
     if input.local_std { check_local_std(mut tool.lib,read)? }
+    if !read.cs.is_clean() && targets.any(|t| input.private_names.contains(t.name)) {
+        inspect_functions(mut read,inv,mut lib,mut prof)?
+    }
     if !read.cs.is_clean() {
         let error = blood.drive.qv2_b2b_verdict(mut read, .Compact, "blood-oath")
-        fail Problem { why: error.text }
+        fail compiler_problem(error,target)
     }
     let products = Map.new<str, Option<blood_core.Product>>()
     for r in read.roots {
