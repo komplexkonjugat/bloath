@@ -1,0 +1,147 @@
+import Oath.BIR.Generic.Rights
+
+/- The index is the current control state. A shape determines a reply
+   type and a successor for every reply. Refining the index with memory
+   and observations leaves the available replies unchanged. -/
+namespace Oath.BIR.Generic
+
+set_option backward.match.sparseCases false
+
+structure Signature (I : Type) where
+  Op : I → Type
+  Reply : {i : I} → Op i → Type
+  next : {i : I} → (op : Op i) → Reply op → I
+
+def Scope.track {I W : Type} (s : Signature I)
+    (update : ∀ {i} (op : s.Op i), s.Reply op → W → W) : Signature (I × W) where
+  Op i := s.Op i.1
+  Reply := s.Reply
+  next := fun {i} op a => (s.next op a, update op a i.2)
+
+structure Site where
+  definition : Nat
+  block : Nat
+  pc : Nat
+  deriving DecidableEq, Repr
+
+inductive Datum where
+  | word (n : Nat)
+  | array (size : Nat) (read : Nat → Nat)
+  | loan (ticket : Nat)
+  | other (data : List Nat)
+
+abbrev State := Stack Datum
+abbrev Values := Loc → Option Datum
+
+def point (s : State) : Site := ⟨s.id,s.frame.block,s.frame.pc⟩
+
+inductive Exit where
+  | returned (v : Datum)
+  | trap (kind : Nat) (origin : Origin)
+  | interrupt (origin : Origin)
+  | proofGap (origin : Origin)
+  | unsupported
+
+inductive Control where
+  | run (state : State)
+  | stop (atState : State) (reason : Exit)
+
+/- Opaque interactions retain the full request, including the original
+   operands. Replies can change every value, the heap and the service
+   state, suspend indefinitely, exit, or enter code (including callbacks).
+   No purity, single-result, totality or freshness assumption is made. -/
+inductive Transfer where
+  | resume (values : Values)
+  | invoke (definition dst : Nat) (caller callee : Values)
+  | exit (reason : Exit)
+  | wait
+
+inductive Permission where
+  | lend (parent offset size : Nat)
+  | close (ticket : Nat)
+
+def Permission.apply (l : Loans) : Permission → Option Loans
+  | .lend p i n => l.lend p i n
+  | .close t => l.close t
+
+structure Reply where
+  transfer : Transfer
+  heap : Heap
+  events : List Nat
+  permissions : List Permission := []
+
+inductive Event where
+  | interaction (site : Site) (request response : List Nat)
+  | interrupted (site : Site) (origin : Origin)
+
+structure World where
+  memory : Memory
+  history : List Event := []
+
+def Transfer.next (s : State) : Transfer → Control
+  | .resume get => .run {s with frame := ⟨s.frame.block,s.frame.pc+1,get⟩}
+  | .invoke id dst caller callee =>
+    let saved := Saved.mk s.id {s.frame with get := caller} dst
+    .run ⟨id,⟨0,0,callee⟩,saved::s.saved⟩
+  | .exit e => .stop s e
+  | .wait => .run s
+
+def Reply.update (r : Reply) (w : Memory) : Memory :=
+  let l := (r.permissions.foldlM Permission.apply w.loans).getD w.loans
+  let m := {w with heap := r.heap, loans := l}
+  match r.transfer with
+  | .invoke .. => m.enter
+  | .exit .. => m.unwind
+  | _ => m
+
+namespace Packets
+
+inductive Op : Control → Type where
+  | tick (next : Control) (memory : Memory) : Op (.run s)
+  | request (bytes : List Nat) : Op (.run s)
+  | interrupt (origin : Origin) : Op (.run s)
+  | done : Op (.stop s reason)
+
+def Answer : {i : Control} → Op i → Type
+  | _, .tick .. | _, .interrupt _ => Unit
+  | _, .request _ => Reply
+  | _, .done => Empty
+
+def next : {i : Control} → (p : Op i) → Answer p → Control
+  | _, .tick j _, _ => j
+  | .run s, .request _, r => r.transfer.next s
+  | .run s, .interrupt o, _ =>
+    match s.saved with
+    | [] => .stop s (.interrupt o)
+    | caller::rest => .run (caller.resume rest (.word 0))
+  | _, .done, r => nomatch r
+
+def update : {i : Control} → (p : Op i) → Answer p → World → World
+  | _, .tick _ m, _, w => {w with memory := m}
+  | .run s, .request bytes, r, w =>
+    ⟨r.update w.memory,.interaction (point s) bytes r.events::w.history⟩
+  | .run s, .interrupt o, _, w =>
+    ⟨if s.saved.isEmpty then w.memory.unwind else w.memory.leave,
+      .interrupted (point s) o::w.history⟩
+  | _, .done, r, _ => nomatch r
+
+def core : Signature Control := ⟨Op,Answer,next⟩
+def machine := Scope.track (W := World) core update
+
+end Packets
+
+abbrev Config := Control × World
+
+def Step (dispatch : (i : Config) → Packets.machine.Op i) (i j : Config) : Prop :=
+  ∃ r : Packets.machine.Reply (dispatch i), Packets.machine.next (dispatch i) r = j
+
+theorem request_step {dispatch : (i : Config) → Packets.machine.Op i}
+    {s : State} {w : World} (h : dispatch (.run s,w) = Packets.Op.request payload)
+    (r : Reply) :
+    Step dispatch (.run s,w)
+      (r.transfer.next s,⟨r.update w.memory,.interaction (point s) payload r.events::w.history⟩) := by
+  unfold Step
+  rw [h]
+  exact ⟨r,rfl⟩
+
+end Oath.BIR.Generic

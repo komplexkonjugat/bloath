@@ -2,6 +2,7 @@ import Lean.Elab.Command
 import Lean.Util.CollectAxioms
 import Checks.Views
 import Checks.WordCases
+import Checks.Multisite
 import Oath.BIR.Release
 import Oath.BIR.Reference
 import Oath.BIR.ViewTotal
@@ -214,6 +215,29 @@ theorem projection_refused :
     Opt.validateView readEdit readBIR (readDst.set 242 2) = false ∧
     Opt.validateView readEdit readBIR readDst.dropLast = false ∧
     Opt.validateView {readEdit with frame := 1} readBIR readDst = false := by decide +kernel
+
+section
+open Checks.Multisite
+
+theorem batch_valid :
+    Generic.Batch.validate batch cellsBIR (edit cellsBIR) = true := by decide +kernel
+
+theorem batch_hidden :
+    let dst := edit cellsBIR
+    Generic.V31.decode (hidden dst) = Generic.V31.decode dst ∧
+    Generic.Batch.validate batch cellsBIR (hidden dst) = false := by decide +kernel
+
+theorem batch_wrong_site :
+    Generic.Batch.validate wrongSite cellsBIR (edit cellsBIR) = false := by decide +kernel
+
+theorem batch_spans :
+    let dst := edit cellsBIR
+    Generic.Batch.validate wrongRole cellsBIR dst = false ∧
+    Generic.Batch.validate wrongEnd cellsBIR dst = false ∧
+    Generic.Batch.validate batch cellsBIR (dst.set 540 0) = false ∧
+    Generic.Batch.validate (Multisite.load::batch) cellsBIR dst = false := by decide +kernel
+
+end
 
 theorem cell_gap :
     Disagrees (pointClaim "cells" 4 0) cellsBIR 4 (.trap .bounds (some 4)) ∧
@@ -441,8 +465,8 @@ theorem budget :
     runs.length = 8 ∧ WordCases.all.length = 8 ∧
     2 * arithmeticLimit + 2 * returnLimit + 1 + branchLimit + readLimit + stepLimit + 3 * callLimit +
       4 * cellLimit + nestLimit + 2 * cellSteps + 2 * lateSteps +
-      (WordCases.all.map Case.steps).sum ≤ 512 ∧
-      ((cellsBIR :: nestBIR :: runs).map List.length).sum ≤ 8192 := by decide +kernel
+      (WordCases.all.map Case.steps).sum + Multisite.guardSteps + Multisite.mixedSteps ≤ 512 ∧
+      ((Multisite.mixedBytes :: cellsBIR :: nestBIR :: runs).map List.length).sum ≤ 8192 := by decide +kernel
 
 end Refusal
 
@@ -468,6 +492,10 @@ end Refusal
 #print axioms Refusal.support_refused
 #print axioms Refusal.edit_refused
 #print axioms Refusal.projection_refused
+#print axioms Refusal.batch_valid
+#print axioms Refusal.batch_hidden
+#print axioms Refusal.batch_wrong_site
+#print axioms Refusal.batch_spans
 #print axioms Refusal.cell_gap
 #print axioms Refusal.visits_run
 #print axioms Refusal.late_run
@@ -494,6 +522,11 @@ end Refusal
 
 open Lean in
 run_cmd
+  for thm in [``Refusal.batch_valid, ``Refusal.batch_hidden, ``Refusal.batch_wrong_site,
+              ``Refusal.batch_spans] do
+    for ax in ← collectAxioms thm do
+      unless [``propext, ``Quot.sound].contains ax do
+        throwError "{thm} depends on forbidden axiom {ax}"
   for thm in [``Refusal.refuse_entry, ``Refusal.observation, ``Refusal.mismatch,
               ``Refusal.mismatchView, ``Refusal.guard_refused, ``Refusal.branch_refused,
               ``Refusal.mul_refused, ``Refusal.back_refused, ``Refusal.rise_refused,

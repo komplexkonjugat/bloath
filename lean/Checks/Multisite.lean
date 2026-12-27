@@ -1,0 +1,261 @@
+import Oath.BIR.Generic.Batch
+import Checks.Translator
+import Checks.Runner
+
+/- Run the packet machine itself on fixed v31 controls. This observer
+   follows only deterministic ticks; stopping early, hitting an open
+   request or exhausting the prefix cannot manufacture a visit. -/
+namespace Checks.Multisite
+open Oath.BIR.Generic Oath.BIR.Generic.Batch
+set_option backward.match.sparseCases false
+
+def remainder : Request :=
+  ⟨⟨0,1,4⟩,0,.arithmetic 5 ⟨64,true⟩ .rem 3 4,some 8,[⟨438,439,.arithmetic⟩]⟩
+
+def store : Request := ⟨⟨0,1,7⟩,0,.store 1 6 7,some 4,[⟨473,474,.bounds⟩]⟩
+
+def load : Request :=
+  ⟨⟨0,1,13⟩,0,.load 13 1 12,some 13,[⟨540,541,.ownership⟩,⟨550,551,.bounds⟩]⟩
+
+def batch := [remainder,store,load]
+
+def edit (src : List Nat) := (((src.set 438 31).set 473 1).set 540 1).set 550 1
+
+-- Change a symbol byte in the trailing name table. The operational image
+-- ignores names, so decoded-image equality alone cannot reject this edit.
+def hidden (dst : List Nat) := dst.set (dst.length-3) 120
+
+def wrongSite := [remainder,store,{load with site := ⟨0,1,12⟩}]
+def wrongRole := [remainder,store,{load with fields := [⟨540,541,.bounds⟩,⟨550,551,.ownership⟩]}]
+def wrongEnd := [remainder,store,{load with fields := [⟨540,542,.ownership⟩,⟨550,551,.bounds⟩]}]
+
+def input (x : Nat) : Config :=
+  (.run ⟨0,⟨0,0,fun | .slot 0 => some (.word x) | _ => none⟩,[]⟩,⟨.empty,[]⟩)
+
+def tick (p : Code) : Config → Option Config
+  | (.stop ..,_) => none
+  | (.run s,w) =>
+    match (dispatch p (.run s,w) : Packets.Op (.run s)) with
+    | .tick j m => some (j,{w with memory := m})
+    | _ => none
+
+theorem tick_step (h : tick p i = some j) : Step (dispatch p) i j := by
+  obtain ⟨ctl,w⟩ := i
+  cases ctl with
+  | stop => contradiction
+  | run s =>
+    rw [tick] at h
+    unfold Step
+    generalize dispatch p (.run s,w) = pkt at *
+    change Packets.Op (.run s) at pkt
+    cases pkt with
+    | tick t m => cases h; exact ⟨(),rfl⟩
+    | request | interrupt => contradiction
+
+def walk (p : Code) (entry : Config) : Nat → Option Config
+  | 0 => some entry
+  | n+1 => (walk p entry n).bind (tick p)
+
+theorem walk_reachable (h : walk p entry n = some i) : Reachable p entry i := by
+  induction n generalizing i with
+  | zero => cases h; exact .start
+  | succ n ih =>
+    obtain ⟨prev,first,last⟩ := Option.bind_eq_some_iff.mp h
+    exact .step (ih first) (tick_step last)
+
+def passes (c : Check) (s : State) (w : World) : Bool :=
+  match c.eval s w.memory with
+  | some (.ok _) => true
+  | _ => false
+
+theorem passes_iff : passes c s w = true ↔ Precondition c s w.memory := by
+  unfold passes Precondition
+  cases c.eval s w.memory with
+  | none => simp
+  | some r => cases r <;> simp
+
+def observe (p : Code) (entry : Config) (n : Nat) (r : Request) : Option (Site × Bool) := do
+  let (.run s,w) ← walk p entry n | none
+  return (point s,passes r.check s w)
+
+def Visited (p : Code) (entry : Config) (r : Request) (valid : Bool) :=
+  ∃ s w, ReachableAt p entry r.site s w ∧ (Precondition r.check s w.memory ↔ valid = true)
+
+theorem visit (h : observe p entry n r = some (r.site,valid)) : Visited p entry r valid := by
+  obtain ⟨⟨ctl,w⟩,run,e⟩ := Option.bind_eq_some_iff.mp h
+  cases ctl with
+  | stop => contradiction
+  | run s =>
+    have eq : (point s,passes r.check s w) = (r.site,valid) := Option.some.inj e
+    exact ⟨s,w,⟨walk_reachable run,(Prod.mk.inj eq).1⟩,by rw [← (Prod.mk.inj eq).2,passes_iff]⟩
+
+theorem refused (bad : Visited p entry r false) (mem : r ∈ rs) : ¬ Authorized p rs entry := by
+  obtain ⟨s,w,v,fails⟩ := bad
+  intro ok
+  exact Bool.false_ne_true (fails.mp (ok r mem s w v))
+
+def isGap (p : Code) (entry : Config) (n : Nat) : Option (Bool × Oath.BIR.Origin) := do
+  let (.stop _ e,_) ← walk p entry n | none
+  match e with
+  | .trap 3 o => return (false,o)
+  | .proofGap o => return (true,o)
+  | _ => none
+
+theorem exit_reached (h : isGap p entry n = some (gap,o)) :
+    ∃ s w, Reachable p entry (.stop s (if gap then .proofGap o else .trap 3 o),w) := by
+  obtain ⟨⟨ctl,w⟩,run,e⟩ := Option.bind_eq_some_iff.mp h
+  cases ctl with
+  | run => contradiction
+  | stop s reason =>
+    cases reason with
+    | trap k orig =>
+      have key : k = 3 := by
+        by_cases hit : k = 3
+        · exact hit
+        · simp [hit] at e
+      subst k
+      cases e
+      exact ⟨s,w,walk_reachable run⟩
+    | proofGap orig =>
+      cases e
+      exact ⟨s,w,walk_reachable run⟩
+    | _ => contradiction
+
+def loopStore : Request := ⟨⟨0,7,3⟩,0,.store 1 12 13,some 20,[⟨883,884,.bounds⟩]⟩
+
+def context : World := ⟨.empty,[]⟩
+
+-- Two successful integer guards compute an out-of-bounds index. The
+-- competing runs have the same prefixes up to and including that visit.
+def plus : Request := ⟨⟨0,0,0⟩,0,.arithmetic 2 ⟨64,false⟩ .add 0 1,none,[]⟩
+def times : Request := ⟨⟨0,0,1⟩,0,.arithmetic 3 ⟨64,false⟩ .mul 2 2,none,[]⟩
+def access : Request := ⟨⟨0,0,2⟩,0,.load 4 0 3,some 9,[]⟩
+def requests := [plus,times,access]
+def guards : Code := requests.map fun r => (r.site,{action := .guard r.check .checked,origin := r.origin})
+def guardState : State :=
+  ⟨0,⟨0,0,fun
+    | .reg 0 | .reg 1 => some (.word 1)
+    | .slot 0 => some (.array 2 (fun _ => 42))
+    | _ => none⟩,[]⟩
+
+def initial : Config := (.run guardState,context)
+
+theorem unsafe_among_safe :
+    Visited guards initial plus true ∧ Visited guards initial times true ∧
+    Visited guards initial access false ∧ ¬ Authorized guards requests initial := by
+  have bad : Visited guards initial access false := visit (n := 2) rfl
+  exact ⟨visit (n := 0) rfl,visit (n := 1) rfl,bad,refused bad (.tail _ (.tail _ (.head _)))⟩
+
+def guardSteps := 3
+
+theorem proof_gap :
+    (∃ s w, Reachable guards initial (.stop s (.trap 3 (some 9)),w)) ∧
+    (∃ s w, Reachable (rewrite guards (sites requests)) initial (.stop s (.proofGap (some 9)),w)) ∧
+    ¬ Equivalent guards (rewrite guards (sites requests)) initial := by
+  refine ⟨exit_reached (gap := false) (n := guardSteps) (o := some 9) rfl,
+    exit_reached (gap := true) (n := guardSteps) (o := some 9) rfl,?_⟩
+  intro eq
+  let s := write (write guardState 2 2) 3 4
+  have atLoad : Reachable guards initial (.run s,context) := walk_reachable (n := 2) rfl
+  have impossible := eq.packets _ atLoad
+  change finish s context.memory (.proofGap (some 9)) =
+    finish s context.memory (.trap 3 (some 9)) at impossible
+  cases impossible
+
+-- A volatile u64 result is the index of the following load. The reply
+-- need only change that register. Both the good and bad replies are legal.
+def volatileRow := [0,0,125,0,2,3,0,0]
+def indexRow := [1,2,1,0,0,1,2,0,0,0,0,34,1,0,1,2,0,0,0,0,0]
+def mixedBytes := volatileRow ++ indexRow ++ [0,0]
+def mixedLayout : V31.Layout :=
+  ⟨[.number ⟨8,false⟩,.number ⟨64,false⟩,.array 0 2],[2],[1,0,1],0,mixedBytes.length⟩
+def mixed : Code :=
+  let read := do
+    let rows ← Oath.BIR.Wire.many 2 (V31.instruction mixedLayout)
+    return rows ++ [← V31.endBlock mixedLayout 1]
+  match read.run mixedBytes with
+  | some (rows,[]) => rows.zipIdx.map fun (op,j) => (⟨0,0,j⟩,op)
+  | _ => []
+
+def indexRequest : Request :=
+  ⟨⟨0,0,1⟩,0,.load 1 0 0,none,[⟨17,18,.ownership⟩,⟨26,27,.bounds⟩]⟩
+
+def mixedValues (index : Option Nat) : Values
+  | .slot 0 => some (.array 2 (fun _ => 42))
+  | .reg 0 => index.map Datum.word
+  | .reg 2 => some (.word 8)
+  | _ => none
+
+def before : State := ⟨0,⟨0,0,mixedValues none⟩,[]⟩
+def mixedEntry : Config := (.run before,context)
+def reply (n : Nat) : Reply := ⟨.resume (mixedValues (some n)),context.memory.heap,[n],[]⟩
+
+theorem opaque_reply (n : Nat) :
+    Visited mixed mixedEntry indexRequest (decide (n < 2)) := by
+  have seen : Reachable mixed mixedEntry
+      ((reply n).transfer.next before,
+        ⟨(reply n).update context.memory,[.interaction (point before) (volatileRow.take 6) [n]]⟩) :=
+    .step .start (request_step (payload := volatileRow.take 6) (s := before) (w := context)
+      rfl (reply n))
+  refine ⟨_,_,⟨seen,rfl⟩,?_⟩
+  change (∃ result, some (if n < 2 then Except.ok _ else Except.error 3) =
+    some (.ok result)) ↔ decide (n < 2) = true
+  by_cases small : n < 2 <;> simp [small]
+
+theorem opaque_index :
+    (fetch mixed indexRequest.site).any (fun i =>
+      decide (i.action = .guard indexRequest.check .checked ∧ i.fields = indexRequest.fields)) = true ∧
+    Visited mixed mixedEntry indexRequest true ∧
+    ¬ Authorized mixed [indexRequest] mixedEntry :=
+  ⟨by decide +kernel,opaque_reply 1,refused (opaque_reply 2) (.head _)⟩
+
+def interaction (n : Nat) := Event.interaction (point before) (volatileRow.take 6) [n]
+def after (n : Nat) : State := ⟨0,⟨0,1,mixedValues (some n)⟩,[]⟩
+def first : World := ⟨.empty,[interaction 1]⟩
+def later : World := ⟨.empty,[interaction 2,interaction 1]⟩
+def mixedSteps := 4
+
+theorem late_visit :
+    ReachableAt mixed mixedEntry indexRequest.site (after 1) first ∧
+    Precondition indexRequest.check (after 1) first.memory ∧
+    ReachableAt mixed mixedEntry indexRequest.site (after 2) later ∧
+    ¬ Precondition indexRequest.check (after 2) later.memory := by
+  have one : Reachable mixed mixedEntry (.run (after 1),first) :=
+    .step .start ⟨reply 1,rfl⟩
+  have two : Reachable mixed mixedEntry (.run (write (after 1) 1 42),first) :=
+    .step one ⟨(),rfl⟩
+  have back : Reachable mixed mixedEntry (.run ((write (after 1) 1 42).goto 0),first) :=
+    .step two ⟨(),rfl⟩
+  have four : Reachable mixed mixedEntry (.run (after 2),later) :=
+    .step back ⟨reply 2,rfl⟩
+  refine ⟨⟨one,rfl⟩,⟨_,rfl⟩,⟨four,rfl⟩,?_⟩
+  intro ok
+  exact Bool.false_ne_true ((passes_iff (w := later)).mpr ok)
+
+-- The compiled suite also exercises the controls on full linked frames.
+def tests : IO Unit := do
+  let src ← Checks.faultBytes "owned/cells"
+  let dst := edit src
+  let some p := V31.decode src | throw (IO.userError "missing v31 cells")
+  let some q := V31.decode dst | throw (IO.userError "missing v31 candidate")
+  require "simultaneous v31 arithmetic and indexed store/load"
+    (validate batch src dst && validate batch.reverse src dst)
+  require "exact v31 occurrence and byte set"
+    (!validate wrongSite src dst && !validate wrongRole src dst && !validate wrongEnd src dst &&
+     !validate batch src (hidden dst) && !validate batch src (dst.set 540 0) &&
+     !validate (load::batch) src dst)
+  require "one failing check in a batch"
+    (observe p.code (input 2) 9 remainder == some (remainder.site,true) &&
+     observe p.code (input 2) 12 store == some (store.site,true) &&
+     observe p.code (input 2) 18 load == some (load.site,false) &&
+     isGap p.code (input 2) 19 == some (false,some 13) &&
+     isGap q.code (input 2) 19 == some (true,some 13))
+  let nest ← Checks.faultBytes "owned/nest"
+  let some f := V31.decode nest | throw (IO.userError "missing v31 nested loop")
+  require "third visit to the same loop instruction"
+    (validate [loopStore] nest (nest.set 883 1) &&
+     observe f.code (input 3) 24 loopStore == some (loopStore.site,true) &&
+     observe f.code (input 3) 39 loopStore == some (loopStore.site,true) &&
+     observe f.code (input 3) 54 loopStore == some (loopStore.site,false))
+
+end Checks.Multisite
