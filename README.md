@@ -166,6 +166,8 @@ Before emitting `prime.so` or `prime.wasm`, Blood Oath re-verifies the proof, co
 
 ### When something goes wrong
 
+Blood Oath catches several distinct categories of failure, from logic bugs in the implementation to invalid proofs, tampered locks and uncovered entry points.
+
 **Wrong bit.** In `prime/prime_count_efficient.blood`, drop `/ 2` from the write mask only:
 
 ```blood
