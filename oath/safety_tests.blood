@@ -602,6 +602,32 @@ test "only exhaustive entry switches justify the first active payload read" prov
     assert enum_dispatch(m,bad) is .None
 }
 
+test "SIMD alignment and lane checks distinguish inclusive and strict bounds" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    for (shift,index,checked) in [("i.to_u32()","i",true),("16u32","15u64",false)] {
+        let p = compile("fn f(i: u64) -> u8 {
+            let a = std.simd.u8x16.splat(i.to_u8())
+            let b = std.simd.u8x16.alignr(a, a, $shift)
+            std.simd.u8x16.lane(b, $index)
+        }","f")?
+        let f = p.module.functions[0].function
+        let s = SafetyReview {}
+        s.inventory(f,p.module.types,p.sources[0],.None)
+        assert !s.complete() && s.checked.len() == 0 && s.inferred.len() == 0
+        assert s.unmodeled.contains("LaneOp") && s.unmodeled.contains("LaneGet")
+        if checked {
+            assert s.remaining.len() == 2
+            assert s.remaining[0].operation == "LaneOp.Alignr" && s.remaining[0].obligation == "shift <= lane count"
+            assert s.remaining[1].operation == "LaneGet" && s.remaining[1].obligation == "index < lane count"
+        } else {
+            assert s.remaining.len() == 0
+            assert f.blocks[0].insts.any(|i| i.op is .LaneOp { kind: .Alignr, bounds: .Proved, .. })
+            assert f.blocks[0].insts.any(|i| i.op is .LaneGet { bounds: .Proved, .. })
+        }
+    }
+}
+
 test "unmodeled terminators are reported once per kind in encounter order" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {

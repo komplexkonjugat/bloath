@@ -165,6 +165,13 @@ can appear in both `remaining` and `open_sites`. The text report shows
 each `open` site as `definition.block.instruction`. JSON omits
 `open_sites` when there are none.
 
+For a checked SIMD load or store, the whole vector must fit from the
+given offset. For example, `std.simd.f32x4.load_slice(xs, i)` needs four
+elements starting at `i`, while `std.simd.f32x4.load(bytes, i)` needs
+16 bytes. `remaining` also distinguishes a lane index (strictly below
+the lane count) from an `alignr` shift (at most the lane count).
+These operations stay open and their checks stay in the executable.
+
 A pure function with no contract clauses can have a complete safety
 proof even when it contains no checks to remove. For example,
 `fn mask(x: u64, y: u64) -> u64 { x ^ y }` exceeds the scalar input limit.
