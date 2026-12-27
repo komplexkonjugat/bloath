@@ -11,7 +11,6 @@ Package {
         Dep { name: "binfmt", caps: [] }
         Dep { name: "oath_kernel" }
         Dep { name: "oath_proof" }
-        Dep { name: "oath_prover" }
         Dep { name: "oath_math", caps: [.Env, .Fs, .Stdio] }
     ]
 }

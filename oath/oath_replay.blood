@@ -96,7 +96,7 @@ priv fn frozen_input(opt: Options, key: str) -> Option<str> needs { std.sys.Fs }
     if opt.evidence is .Some || opt.attachment is .Some { return opt.evidence.clone() }
     let dir = opt.cache ?? return .None
     for ext in ["ogp","ocv"] {
-        if opt.counter is .Some && ext != "ocv" { continue }
+        if (opt.refute || opt.counter is .Some) && ext != "ocv" { continue }
         let path = "$dir/$key.$ext"
         let exists = std.sys.Fs.exists(path) ?? fail Problem { why: "cannot inspect the evidence cache at $dir" }
         if exists { return .Some(path) }
@@ -137,6 +137,7 @@ fn run_frozen(p: Program, path: str, opt: Options, mut report: Report) -> Option
         graph = artifact.decode()?
         graph[0].clone()
     } else { machine_library(p.base)? }
+    if opt.refute && request is .None { fail Problem { why: "supply a checked point with --counterexample" } }
     let meter = Meter { enabled: opt.costs }
     let a = meter.specification(path,machine)?
     report.claim = a.claim.clone()

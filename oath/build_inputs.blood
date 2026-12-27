@@ -4,6 +4,7 @@
 namespace oath
 
 struct BuildInputs {
+    lock: OathLock
     cache: Option<str>
     observed: Map<str,blood_core.ContentDigest>
     store: blood.drive.QueryStd
@@ -81,7 +82,7 @@ priv fn proof_bytes(path: str) -> std.bytes.Bytes needs { std.sys.Fs } fails { P
 
 // Pin the choice as well as the bytes. A new, higher priority sibling
 // invalidates the build even when the previous attachment still exists.
-fn BuildInputs.attachment(mut inputs: BuildInputs, pr: Project, p: Program)
+fn BuildInputs.attachment(mut inputs: BuildInputs, pr: Project, p: Program, direct: bool = false)
     -> Option<str> needs { std.sys.Fs } fails { Problem }
 {
     let source = p.sources[0]
@@ -99,7 +100,7 @@ fn BuildInputs.attachment(mut inputs: BuildInputs, pr: Project, p: Program)
     let parent = std.path.parent_in(std.path.host_flavor(),file) ?? fail bad
     std.sys.Fs.create_dir_mode(dir,448) ?? fail bad
     let paths: Vec<str> = [file.clone()]
-    if p.views || signed_entry(p) {
+    if direct || p.views || signed_entry(p) {
         let kind: ExecutionLibrary = if p.views { .Views }
             else if trace(p)?.recursion is .Some { .Recursion } else { .Loops }
         let l = direct_library(p.base,[],kind)?
@@ -134,6 +135,8 @@ fn BuildInputs.confirm(inputs: BuildInputs, pr: Project, dest: Option<std.sys.Fi
 {
     let disk = blood.drive_core.system_disk()
     let bad = Problem { why: "project inputs changed during build" }
+    if read_lock(pr.root)?.checksum != inputs.lock.checksum { fail Problem { why: "oath.lock changed during build" } }
+    if inputs.lock.entries.len() > 0 { disjoint(dest,"${pr.root}/oath.lock")? }
     pr.confirm_selection(mut disk)?
     let now = blood.drive_core.pkg_discover_for(mut disk,pr.root,.Ordinary) ?? fail bad
     if now.package_cache != inputs.cache || now.unnameable.len() != 0 || now.files.len() != inputs.observed.len() { fail bad }

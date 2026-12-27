@@ -146,9 +146,31 @@ priv fn direct_input(u: blood.emit.DirectFnUnit, tbl: blood.emit.EmitFrozenTable
     let target = compiler.target_from_triple(tbl.target) ?? fail bad
     let rt = compiler.runtime_decls_for_target(tbl.rt_mode,target)
     let (rt_index,rt_type_deps) = blood.link.direct_env_build_rt_index(rt)
+    // Rebuild the same frozen environment as the direct shard worker,
+    // including the layouts, failure sets and runtime service bindings
+    // used by ordinary project functions.
     let env = blood.link.DirectEmitEnv { rt_index,rt_type_deps }
     for (id,name) in tbl.labels { env.label_by_id.insert(id,name.clone()) }
-    for e in tbl.callees { env.callee_by_id.insert(e.id,e.abi.clone()) }
+    for (id,name) in tbl.nominal_labels { env.nominal_label_by_id.insert(id,name.clone()) }
+    for n in tbl.nominals { env.nominal_by_id.insert(blood.link.nominal_layout_id(n),n.clone()) }
+    for e in tbl.consts { env.const_by_id.insert(e.id,e.slice.clone()) }
+    for r in tbl.rt_bindings { env.rt_by_name.insert(r.name.clone(),r.id) }
+    for r in tbl.rt_callees { env.callee_by_id.insert(r.id,r.clone()) }
+    for r in tbl.rt_failures {
+        blood.link.direct_env_register_failure_nominal(mut env.nominal_by_id,r.failure)
+        env.failure_by_id.insert(r.id,r.failure.clone())
+    }
+    for i in 0..tbl.callees.len() {
+        let e = tbl.callees[tbl.callees.len()-1-i]
+        if env.callee_by_id.contains(e.id) { continue }
+        env.callee_by_id.insert(e.id,e.abi.clone())
+        if e.switch_arm_inline { let _ = env.switch_arm_inline_ids.insert(e.id) }
+        if e.failure is .Some(fs) {
+            blood.link.direct_env_register_failure_nominal(mut env.nominal_by_id,fs)
+            env.failure_by_id.insert(e.id,fs.clone())
+        }
+    }
+    env.nominal_hash_by_id = blood.link.direct_env_build_nominal_hashes(env.nominal_by_id)
     let opts = blood.link.UnitDirectOptions { target: tbl.target.clone(), located: false, unchecked_bounds: false,
         recoverable_handles: tbl.recoverable_handles, apple_objc: tbl.apple_objc, simd_isa: tbl.simd_isa,
         rt_mode: tbl.rt_mode, target_attrs: tbl.target_attrs.clone() }

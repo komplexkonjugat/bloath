@@ -1,0 +1,119 @@
+/// Check is read-only. For a selected manifest the consumer supplies the
+/// specification itself. Rebuild its identity and check the matching Blood
+/// source and attachment through the same path as an explicit verification.
+namespace oath
+
+priv fn manifest_check(path: str, project: Option<str>, requested: Options) -> Vec<Report>
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem }
+{
+    let base = bridge_path(blood.drive_core.self_image_path())?
+    let meter = Meter { claim_only: true }
+    let (name,hash) = if uses_views(path)? {
+        let a = meter.approve_views(path,view_manifest(path)?,view_library(base)?)?
+        (a.request.manifest.target,a.claim)
+    } else {
+        let a = meter.specification(path,machine_library(base)?)?
+        (a.manifest.target,a.claim)
+    }
+    let stem = path[0..path.len-5]
+    let file = project.clone() ?? "$stem.blood"
+    let proof = requested.attachment.clone() ?? "$stem.proof"
+    let opt = Options { file, target: name, frozen: .Some(path.clone()), attachment: .Some(proof), check_manifest: true,
+                        expected: .Some(requested.expected.clone() ?? hash), json: requested.json, costs: requested.costs }
+    verify(opt)
+}
+
+priv fn check_requests(request: Options) -> Option<Vec<Report>>
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem }
+{
+    if request.file.ends_with(".oath") { return .Some(manifest_check(request.file,.None,request)?) }
+    let opt = request.clone()
+    let root = lock_root(opt.file)?
+    let lock = read_lock(root)?
+    let is_lock = (std.path.file_name_in(std.path.host_flavor(),opt.file) ?? "") == "oath.lock"
+    if is_lock { opt.file = root.clone() }
+    if !opt.marked || opt.reference is .Some || opt.frozen is .Some { return .Some(verify(opt)) }
+    let bad = Problem { why: "cannot read project obligations in ${opt.file}" }
+    let exists = std.sys.Fs.exists("$root/package.blood") ?? fail bad
+    let workspace = std.sys.Fs.exists("$root/workspace.blood") ?? fail bad
+    let file = opt.file.ends_with(".blood")
+    let reports: Vec<Report> = []
+    let dirs = Map.new<str,bool>()
+    if file || exists || workspace {
+        let dir = blood.drive_core.scratch_work_dir("oath-check") ?? fail bad
+        defer { std.os.remove_all(dir) ?? () }
+        let input = capture_path(opt.file,dir) ?? {
+            if lock.entries.len() != 0 || file || opt.expected is .Some { fail bad }
+            return .None
+        }
+        // Blood owns syntax and malformed marker diagnostics. An
+        // outstanding pin must still fail closed on any load error.
+        if input.refusal != "" && lock.entries.len() == 0 && !file && opt.expected is .None { return .None }
+        if input.marked.len() != 0 || lock.entries.len() != 0 {
+            reports.append_move(verify(opt))
+        }
+        if !file {
+            for path in input.held.keys_view() {
+                if blood.drive_core.pkg_external_split(path) is .Some { continue }
+                let parent = std.path.parent_in(std.path.host_flavor(),"${input.root}/$path") ?? fail bad
+                dirs.insert(parent,true)
+            }
+        }
+    } else if lock.entries.len() != 0 {
+        reports.append_move(verify(opt))
+    }
+    if file {
+        let path = "${opt.file[0..opt.file.len-6]}.oath"
+        if std.sys.Fs.exists(path) ?? fail bad { reports.append_move(manifest_check(path,.None,opt)?) }
+    } else {
+        dirs.insert(root.clone(),true)
+        for folder in compiler.sorted_text(dirs.keys_view()) {
+            let files = std.sys.Fs.list(folder) ?? fail bad
+            for f in files {
+                if !f.name.ends_with(".oath") { continue }
+                let project: Option<str> = if exists || workspace { .Some(root.clone()) } else { .None }
+                reports.append_move(manifest_check("$folder/${f.name}",project,opt)?)
+            }
+        }
+    }
+    if reports.len() == 0 {
+        if opt.expected is .Some || is_lock || opt.attachment is .Some { fail bad }
+        return .None
+    }
+    .Some(move reports)
+}
+
+fn check_command(args: Vec<str>) -> Option<u8>
+    needs { std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Process }
+{
+    if args.len() == 2 && (args[1] == "--help" || args[1] == "-h") {
+        std.sys.Stdio.write_out(USAGE) ?? return .Some(2)
+        return .Some(0)
+    }
+    let copy: Vec<str> = ["prove"]
+    let verb = false
+    for arg in args {
+        if !verb && arg == "check" { verb = true; continue }
+        if arg != "--all-errors" && arg != "--no-color" && arg != "--json" { copy.push(arg.clone()) }
+    }
+    if args.contains("--json") { copy.push("--json") }
+    let opt = options(copy) ?? {
+        std.sys.Stdio.write_err_bytes(USAGE) ?? ()
+        return .Some(2)
+    }
+    if opt.optimization.explain || opt.output is .Some || opt.emit_bir || opt.obligations || opt.cache is .Some {
+        std.sys.Stdio.write_err_bytes("UNKNOWN  check does not emit artifacts\n") ?? ()
+        return .Some(2)
+    }
+    if opt.safety {
+        std.sys.Stdio.write_err_bytes("UNKNOWN  use goals --safety to inspect individual checks\n") ?? ()
+        return .Some(2)
+    }
+    let reports = try { check_requests(opt)? ?? return .None } catch {
+        Problem { why, diagnostic } => {
+            let errors: Vec<Report> = [Report { file: opt.file.clone(), target: opt.target.clone(), reason: why, diagnostic }]
+            move errors
+        }
+    }
+    .Some(print_reports(opt,move reports))
+}

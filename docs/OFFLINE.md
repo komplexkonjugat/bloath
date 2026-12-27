@@ -21,8 +21,9 @@ Replay checks a certificate against the Blood source or reproduces a
 counterexample. Standalone Check (`proof replay` with a pair of binary
 files) checks the supplied mathematics. For programs with an external
 promise, the Oath, review the Blood reference or the definitions and
-Oath manifest first. Keep the approved Oath hash independently of the
-program and proof. Supply it with `--expect-oath` on every Replay.
+Oath manifest first. Protect the reviewed `oath.lock` independently of
+the program and proof. The examples below use `--hash-only` and explicit
+Oath hashes to reproduce the bundled reports without writing a lock.
 Run the shell examples in order. The examples create files in the
 extracted directory and leave the bundled copies in `proofs/` intact.
 
@@ -102,7 +103,7 @@ proof that the reference works on the whole interval.
 ```sh
 p=examples/primes
 trial=8c27ec38068cbce37c96eea91a39b1b130e30d1c37027bbba1acf65e6beb084e
-bin/blood-oath pin "$p/reference.blood" --witness 6
+bin/blood-oath pin "$p/reference.blood" --hash-only --witness 6
 bin/blood-oath equiv "$p/reference.blood" direct.trial "$p/reference.blood" direct.trial \
   --expect-oath "$trial" --witness 6 --replay proofs/direct-trial.ogp
 bin/blood-oath equiv "$p/reference.blood" direct.trial "$p/packed.blood" demo.packed \
@@ -138,7 +139,7 @@ match the bundled copy, with `optimization.o1` set to `validated` and
 ```sh
 ref=release-examples/prime_count_reference.blood
 pin=b0b5db63e2bebbeeb3b480382934a978a3cc8b3446a3a56f02faf113b1ac1e36
-test "$(bin/blood-oath pin "$ref")" = "$pin" || exit 1
+test "$(bin/blood-oath pin "$ref" --hash-only)" = "$pin" || exit 1
 bin/blood-oath replay "$ref" direct.prime_count_reference proofs/prime-reference.ogp \
   --oath "$ref" --expect-oath "$pin" --opt-site 0.6.2 --json > prime-reference.check
 bin/blood-oath replay release-examples/prime example.prime_count_efficient proofs/prime-count.ogp \
@@ -157,7 +158,22 @@ sites directly from the source and its sibling proofs:
 bin/blood-oath prove release-examples/prime --oath "$ref" --expect-oath "$pin" --explain-opt
 ```
 
-To request an executable (O2), select one site and add `--opt-out NEW_DIR`.
+For an ordinary project build, pin the reviewed reference once and
+keep the resulting `release-examples/prime/oath.lock`:
+
+```sh
+bin/blood-oath pin "$ref" --as example.prime_count_efficient --project release-examples/prime
+bin/blood-oath check release-examples/prime
+(
+  export PATH="$PWD/bin:$PATH"
+  cd release-examples/prime || exit 1
+  blood-oath build . --cdylib --release --explain -o prime.so
+)
+```
+
+The project build checks the pinned Oath and removes the three proved
+checks together. Run it on a working copy after the bundled Replay steps.
+To compare just one edit (O2), select a site and add `--opt-out NEW_DIR`.
 The selected `@export` supplies the symbol. This step requires Clang and
 LLD for Linux x86-64, plus `wasm-ld` for `--target wasm32-unknown-unknown`.
 The proof verdict controls the exit code. For a required build, also

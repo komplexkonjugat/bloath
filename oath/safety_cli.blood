@@ -1,0 +1,205 @@
+/// Read-only inspection uses the selected unit and the same strict link
+/// as build. A local safety result never discharges a source contract.
+namespace oath
+
+@derive(std.Json)
+struct SafetyGoal {
+    site: OptSite
+    operation: str
+    at: Location
+    obligation: str
+}
+
+@derive(std.Json)
+struct SafetyReview {
+    checked: Vec<SafetyGoal> = []
+    inferred: Vec<OptSite> = []
+    @std.Json(omit_empty: true)
+    stock_only: Vec<OptSite> = []
+    remaining: Vec<SafetyGoal> = []
+    unmodeled: Vec<str> = []
+    guards: Vec<GuardedBlock> = []
+    conditional: Vec<OptSite> = []
+    support: Vec<Signoff> = []
+    nodes: u64 = 0
+    fuel: u64 = 0
+}
+
+// A batch can justify individual edits while leaving the function open.
+// Inspection and project builds must agree on when local safety is complete.
+fn SafetyReview.complete(s: SafetyReview) -> bool {
+    s.checked.len()+s.inferred.len() != 0 && s.remaining.len() == 0 &&
+        s.unmodeled.len() == 0 && s.conditional.len() == 0 && s.stock_only.len() == 0
+}
+
+fn SafetyReview.render(s: SafetyReview, file: str) -> str {
+    let text = "  safety      ${s.checked.len()+s.inferred.len()} proved, ${s.remaining.len()+s.stock_only.len()} remaining (read-only)\n"
+    for site in s.inferred { text.push("  proved      ${site.label()} index < length (already inferred by Blood)\n") }
+    for site in s.stock_only { text.push("  goal        ${site.label()} index < length (inferred by Blood, unverified by Blood Oath)\n") }
+    for row in s.checked {
+        text.push("  proved      ${row.site.label()} ${row.operation}: ${row.obligation} at ${row.at.render(file)}\n")
+    }
+    for row in s.remaining {
+        text.push("  goal        ${row.site.label()} ${row.operation}: ${row.obligation} at ${row.at.render(file)}\n")
+    }
+    if s.unmodeled.len() > 0 { text.push("  unmodeled   ${std.text.join(s.unmodeled,", ")}\n") }
+    for g in s.guards {
+        text.push("  on every visit to ${g.entry.label()} through instruction ${g.stop-1}: slots ${std.json.encode(g.slots)} <= ${g.cap}\n")
+    }
+    for r in s.support {
+        text.push("  requires    input ${r.parameter} (${r.scalar}, slot ${r.slot}) in ${r.lo}..${r.hi}\n")
+    }
+    if s.conditional.len() > 0 {
+        text.push("  conditional ${s.conditional.len()} checks; no executable change\n")
+    }
+    if s.nodes > 0 { text.push("  core        ${s.nodes} nodes, ${s.fuel} fuel\n") }
+    text
+}
+
+priv fn safety_goal(inst: compiler.BirInst, source: Source, site: OptSite) -> Option<SafetyGoal> {
+    let op = compiler.bir_op_name(inst.op)
+    let goal = match inst.op {
+        .Binary { op: code, .. } if binary_action(code).1 => {
+            let (name,_,why) = binary_rule(code) ?? return .None
+            op = name
+            match code {
+                .IntDivChecked => "nonzero divisor and quotient fits"
+                .ShlChecked | .ShrChecked => "shift in range"
+                _ => why
+            }
+        }
+        .Unary { op: .IntNegChecked, .. } => "negation fits"
+        .LoadPlace { place, .. } | .StorePlace { place, .. } => {
+            if !place.projections.any(|p| p is .Index { bounds: .Checked, .. }) { return .None }
+            "index < length"
+        }
+        .BufGet | .BufSet => "buffer access is in bounds (unmodeled)"
+        _ => return .None
+    }
+    .Some(SafetyGoal { site, operation: op, at: source.location(inst.origin), obligation: goal })
+}
+
+fn review_safety(src: [u8], image: SafetyImage, source: Source, proof: Option<SafetyProof>,
+                 bounds: Vec<InputBound> = []) -> SafetyReview fails { Problem } {
+    let s = SafetyReview {}
+    let m = image.wire.module
+    let f = m.functions[0].function
+    if bounds.len() == 0 && inferred_indices(src,image)? is .Some(v) {
+        s.inferred = v.sites.clone()
+        s.nodes += v.nodes
+        s.fuel += v.usage.fuel
+    }
+    if proof is .Some(batch) {
+        let verdict = replay_safety(src,0,batch,bounds)?
+        s.nodes += verdict.nodes
+        s.fuel += verdict.usage.fuel
+        if verdict.remaining.len() > 0 {
+            s.support = move verdict.remaining
+            s.conditional = move verdict.sites
+        }
+    }
+    for b in f.blocks {
+        for j in 0..b.insts.len() {
+            let inst = b.insts[j]
+            let a = safety_action(f,m.types,inst)
+            let site = OptSite { definition: f.def, frame: 0, block: b.id.to_u64(), instruction: j }
+            if a.rule is .Opaque {
+                let name = compiler.bir_op_name(inst.op)
+                if !s.unmodeled.contains(name) { s.unmodeled.push(name) }
+            }
+            if a.rule is .Load && !a.checked && m.types[f.slots[a.x].ty.to_u64()] is .Slice && !s.inferred.contains(site) {
+                s.stock_only.push(site)
+            }
+            let row = safety_goal(inst,source,site) ?? continue
+            if proof is .Some(p) && p.support.len() == 0 && p.plan.sites.contains((site.block,j)) {
+                s.checked.push(move row)
+            } else { s.remaining.push(move row) }
+        }
+    }
+    if bounds.len() == 0 && s.remaining.len() != 0 && suggest_versions(src,image,0)? is .Some(p) {
+        let version = check_versions(src,0,p)?
+        s.guards = move version.blocks
+        s.conditional = move version.sites
+        s.nodes += version.nodes
+        s.fuel += version.usage.fuel
+    }
+    s
+}
+
+priv fn inspect_safety(tool: Compiler, mut batch: Checkout, input: Capture, opt: Options, target: Target,
+                       anchor: str = "")
+    -> Report needs { std.sys.Fs } fails { Problem }
+{
+    let bad = Problem { why: "cannot identify the selected safety frame" }
+    let root = batch.entry(if anchor == "" { target.name } else { anchor }) ?? fail bad
+    let link = batch.read.cs.selected_link(root) ?? fail bad
+    let prog = batch.read.cs.closed_with_link(root,link) ?? fail bad
+    let .Main { entry_unit, .. } = prog.entry else { fail bad }
+    let i = entry_unit
+    if anchor != "" {
+        let found = false
+        for row in link.units {
+            if blood.ingest.vis_label(blood.declared_join(row.name.ns,row.name.label)) != target.name { continue }
+            if found { fail bad }
+            i = prog.unit_by_id.get_cloned(row.id) ?? fail bad
+            found = true
+        }
+        if !found { fail bad }
+    }
+    let bytes = safety_link(prog,i)?
+    let src = bytes.view_of()
+    let image = safety_image(src)?
+    let def = for row in link.units {
+        if row.id == prog.units[i].id { break row.name.clone() }
+    } else { fail bad }
+    let source = describe(batch.read.sites,def,input.single_file,image.wire.module.functions[0].function)?
+    if source.name != target.name || target.file != "" && target.file != source.file { fail bad }
+    let proof = suggest_safety(src,0,opt.bounds)?
+    let s = review_safety(src,image,source,proof,opt.bounds)?
+    let k = tool.lib.key
+    let library = blood.Hash { a: k.a,b: k.b,c: k.c,d: k.d }
+    let r = Report { file: opt.file.clone(), target: target.name.clone(), mode: "safety",
+        platform: prog.target.clone(), std_store: library.hex(), compiler_image: tool.id.image.hex(),
+        bir: blood.digest("oath.bir.v1",src).hex(), subject: sha(src) }
+    if s.conditional.len() != 0 {
+        r.verdict = "CONDITIONAL"
+        r.reason = "the listed bounds remain obligations; other checks are unchanged"
+    } else if s.complete() && source.clauses.len() == 0 {
+        // This path is also reachable when the ordinary entry cannot
+        // link. A local bound cannot stand in for a sibling attachment.
+        let file = if input.single_file { opt.file.clone() } else { "${input.root}/${source.file}" }
+        if first_sibling(sibling_paths(file,source))? is .Some {
+            r.reason = "the sibling proof still requires verification"
+        } else { r.verdict = "PROVED" }
+    } else {
+        r.reason = "no complete proof; open operations and remaining checks are retained"
+    }
+    r.safety = .Some(move s)
+    r
+}
+
+// Service wiring and private declarations can require a real binary root.
+// Select the unique definition in that closure, never a synthesized caller.
+priv fn program_safety(mut tool: Compiler, input: Capture, db: str, opt: Options, target: Target)
+    -> Report needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
+{
+    let bad = Problem { why: "no unambiguous program root for ${target.name}" }
+    let matches = [t.file.clone() for t in input.declared if t.name == target.name]
+    if matches.len() != 1 || target.file != "" && target.file != matches[0] { fail bad }
+    let package = std.sys.Fs.read_text("${input.root}/package.blood") ?? ""
+    let name = if package == "" { "" } else { (blood.drive_core.pkg_decode(package) ?? fail bad).entry.trim().clone() }
+    let roots = [t.clone() for t in input.declared if t.name != target.name &&
+                 (if name != "" { t.name == name } else { t.name == "main" || t.name.ends_with(".main") })]
+    // A library need not have a main. Its private helpers can still be
+    // reached from the actual externally selectable functions in the file.
+    if roots.len() == 0 && input.private_names.contains(target.name) {
+        roots = [t.clone() for t in input.declared if t.file == matches[0] && !input.private_names.contains(t.name)]
+    }
+    if roots.len() == 0 { fail bad }
+    let batch = tool.prepare(input,"$db-program",roots)?
+    defer batch.read.cs.close()
+    for root in roots {
+        if (try inspect_safety(tool,mut batch,input,opt,target,root.name)) is .Ok(r) { return r }
+    }
+    fail bad
+}

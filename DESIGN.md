@@ -9,6 +9,8 @@
 | `prove`, `replay` with `--oath FILE.oath` | A Blood function, [Oath manifest and definitions](docs/OATHS.md), and an independently approved Oath hash | Check the whole graph against the reconstructed specification and linked obligations. Scalar entries return the specified value on the approved domain. [Immutable entries](docs/SLICES.md) have a result bound and a condition for exactness. Both require a concrete admission. |
 | `equiv` with Oath manifests | Two Blood functions, their Oath manifests and a single approved Oath hash | The consumer checks both implementations, both admissions and a [pointwise equality theorem](docs/OATHS.md#check-a-substitution) in one graph. |
 | `prove`, `replay` with `--oath FILE.blood`, or `equiv` with a Blood reference | Two selected unary functions and a pinned [Direct Blood-Reference Oath](docs/OATHS.md#direct-blood-reference-oaths) | Recover the reference interval and both runs. Check normal termination and agreement on the entire interval, and run both functions at admission. |
+| `pin`, then `prove`, `check`, `build` or `replay` | A reviewed [lock](oath/lock.blood) and the current source | Recompile the saved reference and compare its full signature. Require the same two-run proof as an explicit reference. A matching Oath manifest in `check` adds a separate obligation. |
+| `goals`, `prove --safety`, `build --explain` | A function in a linked program | [Local safety](docs/SUPPORT.md#inspect-local-checks) establishes individual guard conditions. A build may remove proved checks and retain the rest. Total correctness requires a separate proof. |
 | `--explain-opt` or `--opt-site` on a single-target `prove` or `replay` | Original proof, optional single edit and optional release package | [Proof-directed optimization](docs/OPTIMIZATION.md) checks an edit on the proved domain. Export requires a separate match to the release unit and coverage of all represented calls. |
 
 The [Lean project](lean/README.md) proves the soundness of the calculus and a separate checking algorithm, and connects checked statements to execution in its BIR machines. Compiled Lean independently checks the distributed programs against consumer-selected specifications. [Optional kernel reductions](lean/README.md#real-proofs-by-lean-kernel-reduction) also close the proofs for eight scalar programs and two comparisons. Source lowering and compiled native code remain outside those proofs.
@@ -23,7 +25,7 @@ The [compatibility tests](integration/cli_tests.blood) exercise ordinary package
 
 Adding `@oath` to a Blood function requests evidence about its existing behavior. The marker must preserve Blood's type, ownership, and runtime checks. Changing a `requires` or `ensures` clause is a separate edit that can change runtime behavior.
 
-A project can select one function or check all marked functions. Existing `@oath` trait metadata on a struct remains ordinary Blood metadata. Explicit verification targets must be functions. Unsupported targets stay visible in the report. Only `PROVED` satisfies a required check. A future build configuration could make verification mandatory by default.
+A project can select one function or check all pinned and marked functions. Existing `@oath` trait metadata on a struct remains ordinary Blood metadata. Explicit verification targets must be functions. Builds require every pin in the selected closure and verify every reachable marked function. A local safety result cannot discharge a failed contract, attachment or pin.
 
 An ordinary Blood function can still run when verification returns `UNKNOWN`. Code that relies on a proof for type correctness must supply that proof before compilation can proceed. For example, an indexing operation might take a `Fin<n>`, a natural number proved smaller than `n`. Disabling a project check cannot let an arbitrary integer stand in for that value.
 
@@ -61,7 +63,7 @@ Users should be able to rely on a proved contract even if the proof author made 
 
 The checker establishes the written contract or the independently pinned Oath. Whoever relies on it must decide whether it captures the intended behavior.
 
-For a named function, `--dump-obligations` prints the complete theorem signatures. [Attached `.proof` files](docs/PROOFS.md#attaching-a-proof-to-a-blood-function) and automatic tactics can supply derivations for those slots. The consumer owns the definitions, domain, result predicate and admission witness. [Exact counts](docs/BRIDGE.md#admission-and-counts) are optional.
+For a named function, `goals` prints the proof template or lists the checks and open conditions in the linked program. `prove --dump-obligations` retains the theorem signature output for scripts. [Attached `.proof` files](docs/PROOFS.md#attaching-a-proof-to-a-blood-function) and automatic tactics can supply derivations for those slots. The consumer owns the definitions, domain, result predicate and admission witness. [Exact counts](docs/BRIDGE.md#admission-and-counts) are optional.
 
 When an agent revises a function, the verification report should separate changes to the contract and its dependencies from edits to the implementation and proof. Where possible, show which previously permitted inputs the new contract excludes. For example, [narrowing the midpoint precondition](docs/BRIDGE.md#both-linked-midpoints) excludes 32,385 pairs, including `(200, 250)`. A valid proof now covers only the remaining 255 pairs.
 
@@ -325,7 +327,8 @@ on the entire domain, which limits only the shorter length to `u32`.
 
 ### Verdicts
 
-- **`PROVED`:** the checker accepts the certificate for all obligations and the evaluator confirms admission.
+- **`PROVED`:** the checker accepts the Certificate for the stated obligations. Total correctness additionally requires evaluator confirmation of the admission witness. A local safety result covers the reported checks only.
+- **`CONDITIONAL`:** the local proof depends on input bounds or conditions on each visit. These remain open obligations and cannot authorize an edit.
 - **`REFUTED`:** Replay demonstrates a violation. For a body failure under a contract, the input must satisfy all entry preconditions. For a trap inside a precondition, Replay must show how evaluation reached that clause. Refutations under an Oath additionally require the pointwise proofs above.
 - **`UNKNOWN`:** the verifier has neither an accepted proof nor a replayable violation. Report missing evidence, unsupported operations, or exhausted budgets explicitly.
 
@@ -414,7 +417,17 @@ must both reject every larger `u32` at entry with the same caller blame.
 The [emitter](oath/opt_emit.blood) uses Blood's stock LLVM interfaces;
 the [executable comparison](release-examples/compare.mjs) tests that path.
 
-Native code generation, linking, and the runtime remain outside the first proof. Extending the guarantee requires two separate results:
+The [simultaneous preservation theorem](lean/Oath/BIR/Generic/Batch.lean)
+requires the original guard at every reachable visit to each selected
+site. It preserves steps, reachability and infinite executions, even
+when the surrounding program makes opaque requests. The [project builder](oath/build_check.blood)
+checks each guard on the original, reconstructs the complete [batch](oath/safety_wire.blood),
+then matches the candidate against the unit used for emission. For local
+proofs, the consumer [rebuilds arithmetic conditions](oath/safety_conditions.blood)
+from the linked frame. `oath.core` checks the resulting terms. Translating
+these bounds into the semantic guard premises remains trusted.
+
+Native code generation, linking, and the runtime remain outside these proofs. Extending the guarantee requires two separate results:
 
 - **BIR to executable.** Show that each execution of the emitted bytes corresponds to a behavior allowed by the BIR model. The proof must cover proof erasure, optimization, code generation, and linking. It must identify the target processor and operating system, the runtime behavior it models, and any remaining assumptions.
 - **Blood source to BIR.** A kernel can check a theorem about BIR even when the compiler translated the wrong expression. Verifying this step requires formal semantics for Blood and its extensions, plus proofs that elaboration and lowering preserve those semantics.

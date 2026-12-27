@@ -2,7 +2,13 @@
 /// compiler queries and intermediate objects belong to this invocation.
 namespace oath
 
-const BUILD_USAGE: str = "Usage: blood-oath build [ENTRY] [-o OUT] [--dev | --release] [--explain]\n  [--emit exe|cdylib|staticlib] [--target TRIPLE] [--opt 0|1|2|3|s|z] [--lto off|thin|full]\nOmit ENTRY to use package.blood. Use . --cdylib -o OUT for all library exports.\nReachable @oath functions must verify. Refuted: exit 1. Unknown or build failure: exit 2.\n--explain lists verified functions and edits to compiler IR. The final binary may be unchanged.\n"
+const BUILD_USAGE: str = "Usage: blood-oath build [ENTRY] [-o OUT] [--dev | --release] [--explain]
+  [--emit exe|cdylib|staticlib] [--target TRIPLE] [--opt 0|1|2|3|s|z] [--lto off|thin|full]
+Omit ENTRY to use package.blood. Use . --cdylib -o OUT for all library exports.
+Build verifies oath.lock and reachable @oath functions. It also checks local safety obligations in ordinary code.
+--explain lists proved and retained checks, unmodeled operations and edits to compiler IR.
+The final binary may be unchanged. Exit: 0 built, 1 refuted, 2 unknown or build failure.
+"
 
 struct Project {
     root: str
@@ -345,7 +351,7 @@ priv fn Project.build(pr: Project, inv: blood.drive.CliInvocation, mut tool: Com
     let spec = blood.drive.qv2_wasm_filter_native(mut disk,pr.root,reached,read.roots[0].native,read.target)
     let native = pr.native_inputs(move spec)?
     tool.lib.files = .None
-    let inputs = BuildInputs { observed: read.observed.clone(), cache: read.program.package_cache.clone(),
+    let inputs = BuildInputs { lock: read_lock(pr.root)?, observed: read.observed.clone(), cache: read.program.package_cache.clone(),
                                store: tool.lib.clone() }
     inputs.confirm(pr)?
     let closed = read.cs.closed_with_link(anchor,link) ?? fail Problem { why: "cannot close ${pr.entry}" }
@@ -363,7 +369,7 @@ priv fn Project.build(pr: Project, inv: blood.drive.CliInvocation, mut tool: Com
         fail Problem { why: "expected a fresh build plan for ${pr.target.triple()}" }
     }
     glue_labels(mut read,prog,mut inp)?
-    let checked = pr.check_units(tool,mut read,link,prog,plan,mut inp,mut inputs)?
+    let checked = pr.check_units(mut tool,mut read,link,prog,plan,mut inp,mut inputs)?
     let cold = try { blood.emit.emit_direct_cold_shards(plan,mut inp,false)? }
         catch { e => fail emission_problem(e) }
     let edits = render_edits(checked.edits,cold)?

@@ -1,4 +1,4 @@
-# Which Blood programs can I verify?
+# Which Blood programs can I verify with Blood Oath 0.7.0?
 
 Start with the row closest to your function. Each row describes a combination
 exercised by the linked verifier on Blood 0.0.24 (BIR v31, `oath-bir-v4`).
@@ -13,11 +13,14 @@ to pin the specification outside the implementation.
 | Scalar Oath | Integer words, including nonnegative `i64`; same `Report` limit | [Domain, reference and admission](OATHS.md#review-the-oath) |
 | Slice Oath | `Library` entry with at least one borrowed view; `[u32]`, `[u32; N]`, `u32` and `u64` parameters; word result | [Bounds, exactness and admission](SLICES.md#separate-safety-from-sortedness) |
 | Safety of a read-only function | Same view types, every represented argument, any normal result | [Search with unrestricted lengths](SLICES.md#prove-safety-for-every-represented-length) |
+| Local safety | Individual arithmetic and index checks in the linked program, including mixed code with I/O, calls, structures and enums | [Inspect local checks](#inspect-local-checks) |
 
 ## Discover functions with `@oath`
 
-`blood-oath prove PATH` selects all functions marked `@oath` in a file,
-package or workspace. With no path it starts in the current directory.
+`blood-oath prove PATH` selects pinned functions and functions marked
+`@oath` in a file, package or workspace. With no path it starts in the
+current directory. A file without either selection also supports
+read-only inspection of its functions. Specify `FUNCTION` for one entry.
 In this batch mode, `--json` returns an array, even for one function.
 With `--oath REF.blood`, `--explain-opt` or `--opt-site`, omitting the
 function name selects exactly one marked candidate and returns one
@@ -29,10 +32,10 @@ recognizes `@oath`. For a package you also build with stock Blood, leave
 the function unmarked and give its qualified name after the path.
 
 The marker requests verification of the **current** code and contracts.
-To keep a promise fixed through rewrites, supply a separately reviewed
-[Oath hash](OATHS.md) and its reference or Oath manifest. The
-[prime example](OPTIMIZATION.md) shows the whole process from `pin`
-to a native or WebAssembly export.
+To keep a promise fixed through rewrites, run `blood-oath pin PATH FUNCTION`
+on the reviewed version. Protect the resulting [`oath.lock`](OATHS.md#direct-blood-reference-oaths).
+The [prime example](OPTIMIZATION.md) shows how to rename the implementation,
+prove agreement and build a native or WebAssembly export.
 
 ```sh
 blood-oath prove examples/midpoint.blood --json
@@ -46,7 +49,9 @@ automatic proof search. A marked unary entry with an `i64` input or
 result uses the direct comparison with itself, which requires a normal
 return throughout its interval. A read-only view without an external
 Oath needs a proof of normal termination on all represented inputs.
-These last two modes require a proof attachment or a checked certificate.
+For these totality proofs, provide a proof attachment or a checked
+certificate. The local safety checker can independently establish
+individual bounds without proving termination.
 
 For `probe.flag` in `bits.blood`, [discovery](../oath/selection.blood)
 looks beside the defining source for `probe.flag.proof`, `flag.proof`,
@@ -60,6 +65,73 @@ The [mixed package test](../integration/reference_tests.blood) exercises
 automatic proofs, loops, direct recursion, bitwise operations, local byte
 arrays and read-only slices in one batch. Support depends on the linked
 instructions and control flow, even for marked functions.
+
+## What each command checks
+
+| Command | Result |
+|---|---|
+| `pin [PATH] [FUNCTION]` | Record or update one reference in `oath.lock`. Check its interface, interval and admission witness. `--hash-only` leaves the lock alone. |
+| `goals [PATH] [FUNCTION]` | Print a proof template or the local checks, open operations and remaining conditions. `--dump-obligations` on a named `prove` remains available. |
+| `prove [PATH] [FUNCTION]` | Rebuild the obligations and check the proof. A successful local safety report has `mode: "safety"` and covers just the reported checks. |
+| `build [ENTRY] --explain` | Verify each pin and reachable marked entry, apply eligible batches, report retained checks and publish a program. Run it from the project. |
+| `check [PATH]` | Check `oath.lock`, marked functions and matching Oath manifests without emitting a program. A selected `.oath` uses its sibling `.blood` and `.proof`. Ordinary projects without obligations use Blood's checker. |
+| `refute [PATH] [FUNCTION]` | Search for and confirm a violation. Write `FUNCTION.ocv` using the qualified name, or select `--out FILE.ocv`. `--replay FILE.ocv` rechecks a supplied point. |
+| `replay PATH FUNCTION FILE` | Reconstruct the consumer's obligations from source and check the supplied Evidence, either a Certificate or a Counterexample. |
+
+`PROVED` exits 0. An evaluator-confirmed `REFUTED` exits 1.
+`UNKNOWN`, `CONDITIONAL` and invalid verification requests exit 2.
+`goals` exits 0 when it prints a template. A successful project build
+can keep unproved checks; `--explain` describes changes to the compiler
+IR. A failed mandatory proof stops publication.
+
+If a function has both a pin and an Oath manifest, `check` requires
+both proofs. The [tile example](../release-examples/border/) uses
+`tiles.frame.proof` for agreement with the pinned Blood reference
+and `frame.proof` for the mathematical Oath in `frame.oath`.
+
+## Inspect local checks
+
+`goals` and `prove` can use the actual program link when a signature
+cannot serve as a standalone scalar entry. The checker selects the
+function by its definition and file, including private helpers reachable
+from the package entry. Use `--safety` to request just this analysis.
+These commands inspect the source in place:
+
+```sh
+blood-oath goals kernel/core/check.blood oath.core.Kernel.load
+blood-oath prove kernel/core/check.blood oath.core.Kernel.synth --json
+```
+
+Both exit 2. `load` reports `CONDITIONAL`: six arithmetic checks across
+three blocks need bounds on every visit. `synth` reports `UNKNOWN` with
+eight remaining checks, including a `BufGet` on `k.context`. This is
+read-only inspection. The guarded blocks stay checked.
+
+In a loop such as `while i < xs.len { n = xs[i]; i += 1 }`, the
+[checker](../oath/safety_conditions.blood) relates the length register
+to the slice and transports the strict inequality along the true edge.
+It checks the entry, every transfer and every incoming edge, including
+backedges. Blood already infers this simple bound. An independent proof
+is reported as `inferred` and counts as zero additional edits.
+`stock_only` lists slice loads whose bounds Blood inferred but Blood Oath
+could not independently prove. These remain open in the safety report.
+Changing `<` to `<=` permits `i == xs.len` and leaves the access open.
+
+For `fn plus(x: u8, y: u8) -> u8 { x + y }`, try
+`blood-oath goals . plus --assume 0:0:100 --assume 1:0:155 --json`.
+Parameters are zero-based and bounds are inclusive. `safety.support`
+records the input restrictions; `safety.conditional` names dependent
+sites. Repeated bounds must share an admission witness. Contradictory
+or unapproved restrictions are refused. `build` accepts no `--assume`.
+
+The [installed tests](../integration/workflow_tests.blood) also check a
+local loop after an opaque call. The call invalidates earlier facts;
+fresh local initialization establishes new ones. The access indexed by
+the call result keeps its trap. `build --explain` labels partial edits
+`SAFETY` and excludes the function from the verified count. A safety
+proof for an `@oath` function must cover every check and leave no
+unmodeled operations. Otherwise `build` exits 2 and preserves any
+previous binary.
 
 ## Combinations with checked proofs
 
@@ -140,9 +212,9 @@ in written contracts. Translation alone leaves the proof to the author.
 
 ## Try your own function
 
-1. Select the function by name and run `blood-oath prove PATH FUNCTION
-   --dump-obligations`. For an Oath, also pass `--oath FILE.oath` or
-   `--oath REF.blood` and `--expect-oath DIGEST`. A printed template means translation succeeded.
+1. Select the function by name and run `blood-oath goals PATH FUNCTION`.
+   A pinned Blood reference is discovered automatically. For a mathematical
+   Oath, review the Oath manifest and use `blood-oath check FILE.oath`.
 2. Provide the required [roles](PROOFS.md#short-attachments) and run `prove`
    with `--proof FILE.proof --budget 0 --costs`. A slice caller may also
    need `--callee-proof`. Keep the `.ocs`/`.ocp` or `.ogs`/`.ogp` pair together.

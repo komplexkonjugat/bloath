@@ -9,24 +9,17 @@ struct UnitEdit {
     owner: u64
     original: compiler.UnitInput
     replacement: compiler.UnitInput
-    edits: UnitProof
+    edits: Vec<SafetyRequest>
 }
-
-enum UnitProof { Total(OptEdit), Safety(Vec<SafetyRequest>) }
 
 // The stock prover stops at its first missing proof. Check the exact
 // coordinate, origin and guard kind against the freshly authorized batch.
 // The source unit, including its attached form, must already have passed.
-priv fn stock_annotations(u: compiler.UnitInput, proof: UnitProof, leaf: Option<u32> = .None) fails { Problem } {
-    if proof is .Total(edit) {
-        let _ = stock_candidate(u,edit,leaf)?
-        return
-    }
+priv fn stock_annotations(u: compiler.UnitInput, requests: Vec<SafetyRequest>, leaf: Option<u32> = .None) fails { Problem } {
     let bad = Problem { why: "unexpected stock verification result for the batch" }
     compiler.verify_unit_input(u) ?? fail bad
     let .Err(f) = try blood.prove.verify_direct_unit(u.clone()) else { fail bad }
     let .Proof { site } = f.kind else { fail bad }
-    let .Safety(requests) = proof else { fail bad }
     for r in requests {
         if f.leaf != leaf || f.block.to_u64() != r.site.block || f.inst.to_u64() != r.site.instruction ||
            f.origin != r.origin { continue }
@@ -69,7 +62,7 @@ struct Substitution {
 priv fn leaf_input(unit: compiler.UnitInput) -> compiler.UnitInput fails { Problem } {
     let bad = Problem { why: "cannot render a checked LLVM leaf" }
     let f = unit.function
-    if !compiler.leaf_body_eligible(f) || counted_or_extended(unit) || f.fails is .Some { fail bad }
+    if !compiler.leaf_body_eligible(f) || unit.leaves.len() != 0 || f.fails is .Some { fail bad }
     let host = unit.clone()
     let fresh = f.def.to_u64()+1
     for callee in unit.callees { compiler.bump_max_def(mut fresh,callee.def) }

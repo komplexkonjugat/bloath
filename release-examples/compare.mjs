@@ -17,7 +17,7 @@ const digest = file => createHash("sha256").update(bytes(file)).digest("hex");
 const pin = "b0b5db63e2bebbeeb3b480382934a978a3cc8b3446a3a56f02faf113b1ac1e36";
 const cli = resolve("build/bin/blood-oath");
 const examples = "release-examples";
-assert.equal(run(cli, ["pin", "prime_count_reference.blood"], {cwd: examples}), pin + "\n");
+assert.equal(run(cli, ["pin", "prime_count_reference.blood", "--hash-only"], {cwd: examples}), pin + "\n");
 const native = `${dir}/native`;
 run(process.env.BLOOD_CC || "clang", ["-std=c11", "-O3", "-Wall", "-Wextra", "-Werror",
     "release-examples/native.c", "-ldl", "-o", native]);
@@ -167,7 +167,7 @@ function measure(symbol, site, cases) {
         const blame = out.stderr.trim().split("\n");
         assert.equal(blame.length, 2);
         assert.equal(blame[0], blame[1]);
-        assert.match(blame[0], /^blood blame: caller example:example\.prime_count_efficient#\w+ \(expr -1\)$/);
+        assert.equal(blame[0], "blood blame: caller example:example.prime_count_efficient (expr -1)");
     }
     const input = cases.map(([k, expected, xs]) => `${k} ${expected} ${xs.length} ${xs.join(" ")}\n`).join("");
     const rows = run(native, [symbol, ...names, mode], {input}).trim().split("\n");

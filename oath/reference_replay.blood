@@ -90,7 +90,8 @@ fn run_reference(p: Program, q: Program, opt: Options, mut r: Report) -> Option<
     c.check_candidate(q,b)?
     let x = c.witness(opt.witness)?
     r.witness = [x]
-    r.reference = .Some(Compared { file: reference_file.clone(), target: p.target.clone(), implementation: ref_id.clone(),
+    r.reference = .Some(Compared { file: if opt.pinned { "oath.lock" } else { reference_file.clone() },
+                                    target: p.target.clone(), implementation: ref_id.clone(),
                                     bir: p.bir.hex(), witness: [x] })
     let src = frozen_input(opt,r.subject)?
     let artifact = Artifact { frames: oath.proof.GraphFrames {} }
@@ -110,6 +111,10 @@ fn run_reference(p: Program, q: Program, opt: Options, mut r: Report) -> Option<
         } else { artifact = read_artifact(file)? }
         graph = artifact.decode()?
     }
+    if src is .None && counter is .None && (opt.pinned || opt.refute) && !opt.obligations && opt.budget > 0 {
+        counter = differing_input(a,b,c.domain,x,opt.budget)
+    }
+    if opt.refute && counter is .None { fail Problem { why: "no confirmed counterexample in the search budget" } }
     if counter is .Some(n) && !c.domain.contains(n) { fail Problem { why: "counterexample outside reference domain" } }
     let recursive = a.recursion is .Some || (counter is .None && b.recursion is .Some)
     let l = direct_library(p.base,graph,if recursive { .Recursion } else { .Loops })?
@@ -118,12 +123,15 @@ fn run_reference(p: Program, q: Program, opt: Options, mut r: Report) -> Option<
     if opt.obligations { return .None }
     let meter = Meter { enabled: opt.costs }
     if src is .None {
-        let path = opt.attachment.clone()
-        if path is .None {
+        let path = if opt.pinned && counter is .Some { opt.baseline_proof.clone() } else { opt.attachment.clone() }
+        if path is .None && !(opt.pinned && counter is .Some) {
             path = if counter is .Some { sibling(reference_file,p)? } else { sibling(opt.file,q)? }
         }
-        let file = path ?? fail Problem { why: "no direct proof; use a sibling .proof, --proof or checked cache entry" }
-        artifact = l.attach(file,roots,mut meter)?
+        if path is .Some(file) { artifact = l.attach(file,roots,mut meter)? }
+        else if opt.pinned && opt.budget >= a.events.len()+b.events.len()+1 && !a.fueled() && (counter is .Some || !b.fueled()) {
+            let other = if counter is .Some { a } else { b }
+            artifact = l.simple(c,a,other,roots,mut meter)?
+        } else { fail Problem { why: "no direct proof; use a sibling .proof, --proof or checked cache entry" } }
         graph = artifact.decode()?
     }
     l.check(graph,roots)?
