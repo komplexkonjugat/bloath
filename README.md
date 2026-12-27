@@ -23,17 +23,45 @@ The [Proof Kernel](kernel/core/) uses dependent type theory. It runs in pure Blo
 
 ## Why Blood?
 
-[Ownership](https://github.com/anomalyco/blood/blob/v0.0.24/docs/guide/ownership.md) makes mutation and sharing explicit. [Typed effects](https://github.com/anomalyco/blood/blob/v0.0.24/docs/guide/effects.md) declare the operations a function needs and the ways it can fail. Blood enforces contracts at runtime and preserves checks in its [typed intermediate representation](https://github.com/anomalyco/blood/tree/v0.0.24/compiler/bir).
+Blood gives a verifier strong foundations across both its source language and its compiler:
+
+- **[Ownership](https://github.com/anomalyco/blood/blob/v0.0.24/docs/guide/ownership.md#call-sites):** shared borrows, exclusive `mut` and `move` make aliasing and mutation explicit at every call site.
+- **[Typed effects](https://github.com/anomalyco/blood/blob/v0.0.24/docs/guide/effects.md#signatures):** `needs` and `fails` declare every side effect and error in function signatures.
+- **[Executable contracts](https://github.com/anomalyco/blood/blob/v0.0.24/docs/guide/language.md#functions-failures-closures):** `requires` and `ensures` clauses state preconditions and postconditions that callers can read and stock Blood enforces at runtime.
+- **[Typed intermediate representation (BIR)](https://github.com/anomalyco/blood/tree/v0.0.24/compiler/bir):** contracts, bounds checks and arithmetic checks stay explicit in the compiled IR for verification and optimization.
 
 ## Why Oath?
 
-A rewrite can pass the type checker and the test suite while changing the answer on an untested input. A pinned Oath lets you check agreement across the whole domain. During a build, Blood Oath can also remove individual runtime checks it proves redundant.
+Types, ownership and effects rule out whole classes of crashes and unmanaged side effects, while unit tests sample individual inputs. Neither proves that an optimized implementation preserves the behavior of a simple reference across its entire input domain.
+
+Blood Oath lets you review a simple reference once, pin it as an Oath, and let humans or coding agents optimize it beyond recognition. It checks a formal proof that the new implementation agrees with your pinned Oath for every permitted input. When you build a project for native or WebAssembly targets, Blood Oath automatically removes runtime checks it proves redundant.
 
 ## A worked example
 
 [Get started](#get-started), then work in a copy of [`release-examples/`](release-examples/). The examples below show selected lines of output. The [walkthrough](docs/OPTIMIZATION.md) includes the source and proofs.
 
-[`prime_count_reference`](release-examples/prime_count_reference.blood) counts primes by trial division. Review the loop and the `requires n <= 10_000_000` contract, then pin it:
+### Review and pin the reference
+
+[`prime_count_reference.blood`](release-examples/prime_count_reference.blood) counts primes by trial division. For each candidate `t`, it tests divisors up to the square root of `t` and counts `t` if none divides it.
+
+```blood
+namespace direct
+
+@oath
+pub fn prime_count_reference(n: u32) -> i64 requires n <= 10_000_000 {
+    let count = 0i64
+    let t = 2i64
+    while t <= n.to_i64() {
+        let d = 2i64
+        while d * d <= t && t % d != 0 { d += 1 }
+        if d * d > t { count += 1 }
+        t += 1
+    }
+    count
+}
+```
+
+`@oath` marks the function for automatic discovery. Its `u32` argument and `requires` clause give the range from 0 through 10,000,000. Review the reference, then pin it:
 
 ```sh
 blood-oath pin prime_count_reference.blood \
@@ -42,7 +70,48 @@ blood-oath pin prime_count_reference.blood \
 
 `--as` names the replacement. `prime/oath.lock` now holds the reference source, signature and Oath hash. Review and commit the lock before accepting changes to the implementation.
 
-[`prime_count_efficient`](release-examples/prime/prime_count_efficient.blood) uses one bit per odd number and crosses out multiples of each prime starting at its square. Both functions must finish normally and return the same count throughout the pinned interval. The [sibling proof](release-examples/prime/prime_count_efficient.proof) uses [lemmas about loops and bits](docs/OPTIMIZATION.md#5-write-the-sibling-proofs).
+### Write the efficient implementation
+
+[`prime/package.blood`](release-examples/prime/package.blood) names the package, selects the Blood toolchain and declares the library export:
+
+```blood
+Package {
+    name: "example"
+    toolchain: "0.0.24"
+    ffi: Ffi { symbols: ["prime_count_efficient"] }
+}
+```
+
+In [`prime/prime_count_efficient.blood`](release-examples/prime/prime_count_efficient.blood), replace trial division with a bit-packed sieve. Count 2 separately, store one bit per odd number, and for each unmarked `p`, cross out its odd multiples starting at `p * p`.
+
+```blood
+namespace example
+
+@oath
+@export("prime_count_efficient")
+pub fn prime_count_efficient(n: u32) -> i64 requires n <= 10_000_000 {
+    if n < 2 { return 0 }
+    let a = [0u8; 625000]
+    let count = 1i64
+    let p = 3i64
+    while p <= n.to_i64() {
+        if (a[p.to_u64() / 16] & (1u8 << ((p.to_u64() / 2) % 8).to_u8())) == 0 {
+            count += 1
+            let m = p * p
+            while m <= n.to_i64() {
+                a[m.to_u64() / 16] = a[m.to_u64() / 16] | (1u8 << ((m.to_u64() / 2) % 8).to_u8())
+                m += 2 * p
+            }
+        }
+        p += 2
+    }
+    count
+}
+```
+
+### Check the proof and build the library
+
+Both functions must finish normally and return the same count throughout the pinned interval. The [sibling proof](release-examples/prime/prime_count_efficient.proof) uses [lemmas about loops and bits](docs/OPTIMIZATION.md#5-write-the-sibling-proofs).
 
 ```sh
 blood-oath goals prime
