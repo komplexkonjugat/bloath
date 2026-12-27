@@ -155,8 +155,8 @@ fn review_safety(src: [u8], image: SafetyImage, source: Source, proof: Option<Sa
     s
 }
 
-priv fn SafetyReview.inventory(mut s: SafetyReview, f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>,
-                               source: Source, proof: Option<SafetyProof>) {
+fn SafetyReview.inventory(mut s: SafetyReview, f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>,
+                          source: Source, proof: Option<SafetyProof>) {
     for b in f.blocks {
         match b.term {
             .Trap { kind: .BoundsCheck, .. } if proof is .Some && constant_length_trap(f,b.id) => {}
@@ -180,6 +180,110 @@ priv fn SafetyReview.inventory(mut s: SafetyReview, f: compiler.BirFunction, typ
     }
 }
 
+// For service-dependent code the instance key comes from the real
+// program link. An ordinary unspecialized request would lose its wiring.
+fn inspect_open_unit(mut tool: Compiler, input: Capture, db: str, opt: Options, target: Target)
+    -> Option<Report> needs { std.os.Libc, std.sys.Fs, std.sys.Process }
+{
+    if !input.multi_package || input.local_std || input.refusal != "" || input.marked_generic(target) ||
+       !opt.can_inspect() || opt.bounds.len() != 0 || opt.dump || opt.dump_callee || opt.emit_bir ||
+       opt.callee_proof is .Some || input.private_names.contains(target.name) { return .None }
+    if blood.check.provide_entry_name(target.name) { return inspect_entry_unit(tool,input,db,opt,target) }
+    if !input.needs_services.contains(target.name) { return .None }
+    let roots = program_roots(input,target) ?? return .None
+    if roots.len() != 1 || input.private_names.contains(roots[0].name) { return .None }
+    let batch = tool.prepare(input,db,roots) ?? return .None
+    defer batch.read.cs.close()
+    let root = batch.entry(roots[0].name) ?? return .None
+    let link = batch.read.cs.selected_link(root) ?? return .None
+    let hits = [i for i in 0..link.units.len() if
+        blood.ingest.vis_label(blood.declared_join(link.units[i].name.ns,link.units[i].name.label)) == target.name]
+    if hits.len() != 1 { return .None }
+    let row = link.units[hits[0]]
+    let unit = checked_unit(mut batch.read.cs,row.key.instance()) ?? return .None
+    if unit.id != row.memo { return .None }
+    open_unit_report(tool,input,opt,target,batch.read.sites,row.name,unit,batch.read.target)
+}
+
+priv fn checked_unit(mut cs: blood.query.QuerySession, product: blood_core.Product) -> Option<blood.link.LinkUnit>
+    needs { std.sys.Fs }
+{
+    let raw = (cs.output(product,.CheckedUnit) ?? return .None) ?? return .None
+    if !cs.complete_selection() { return .None }
+    let body = blood.query.decode_instance_body(raw.view_of()) ?? return .None
+    .Some(blood.link.LinkUnit { id: body.id, unit: move body.unit, refs: move body.refs })
+}
+
+// For a program entry, request the checked instance before asking Blood
+// to instantiate the entire executable. Reopen only this invocation's
+// private checkout and require the same K2 pin and captured source bytes.
+priv fn inspect_entry_unit(tool: Compiler, input: Capture, db: str, opt: Options, target: Target)
+    -> Option<Report> needs { std.os.Libc, std.sys.Fs, std.sys.Process }
+{
+    input.check_toolchain() ?? return .None
+    let inv = blood.drive.parse_args(["build",target.name.clone()],db,.Compact) ?? return .None
+    let lib = tool.lib.clone()
+    let .Ok(prep) = blood.drive.qv2_prepare(inv,input.root,mut lib,tool.id) else { return .None }
+    let disk = blood.drive_core.system_disk()
+    let owner = blood.query.QuerySession.open("$db/k2") ?? return .None
+    let prof = blood.drive_core.RunProfile.off()
+    let phase = blood.drive_core.start_span(mut prof,.Discover)
+    defer { let _ = blood.drive_core.finish_span(mut prof,phase) }
+    let request = prep.request.clone()
+    let admitted = blood.drive.qv2_admit_checkout(mut disk,inv,input.root,mut lib,mut owner,mut request,mut prof,mut phase) ?? return .None
+    if admitted.program.files.len() != input.held.len() || blood.query.CacheStamp.of(owner) != prep.pin.stamp() { return .None }
+    let digests = [input.held.get_cloned(f.path) ?? return .None for f in admitted.program.files]
+    if blood.drive.qv2_sources_digest(admitted.program,digests) != admitted.sources { return .None }
+    let roots = blood.drive.Qv2Roots.Entry { name: target.name.clone(), verb: "blood-oath" }
+    let .Ok(rows) = blood.drive.qv2_b2b_roots(mut disk,input.root,mut owner,mut request,roots,
+        admitted.decls.view_of(),"",.Compact,false) else { return .None }
+    if rows.len() != 1 { return .None }
+    let .Member(id) = rows[0].product.subject else { return .None }
+    let product = blood.query.member_product(id,.Instance)
+    request.scope = .Roots([product])
+    if admitted.sites.library.catalog is .Some {
+        lib.proofs(disk,lib.pack_path(request.mode),admitted.sites.library.prefetch.clone(),mut request)
+    }
+    let cs = blood.query.QuerySession.inspect(move owner,request) ?? return .None
+    defer cs.close()
+    if !cs.is_clean() { return .None }
+    let name = cs.binding(id) ?? return .None
+    let unit = checked_unit(mut cs,product) ?? return .None
+    let close = request.parameters.get_cloned(blood.query.close_target_key()) ?? return .None
+    let platform = blood_core.unpacked<blood.query.CloseTarget>(close) ?? return .None
+    open_unit_report(tool,input,opt,target,admitted.sites,name,unit,platform.triple)
+}
+
+// A diagnostic about an open frame needs no whole-program envelope.
+// Any candidate proof, even a partial one, still takes the strict link.
+priv fn open_unit_report(tool: Compiler, input: Capture, opt: Options, target: Target,
+                         sites: blood.drive.ImportSites, name: blood_core.DefName, unit: blood.link.LinkUnit,
+                         platform: str) -> Option<Report> needs { std.sys.Fs } {
+    let f = blood.link.decode_unit_body(unit) ?? return .None
+    let types = unit.unit.types
+    if !f.reg_types.any(|ty| types.get_cloned(ty.to_u64()) is .Some(.Struct | .Enum | .Str)) ||
+       f.params.any(|p| p.convention is .Inout) { return .None }
+    let source = describe(sites,name,false,f) ?? return .None
+    if source.name != target.name || target.file != "" && target.file != source.file ||
+       blood.drive_core.pkg_external_split(source.file) is .Some ||
+       source.clauses.len() != 0 || (first_sibling(sibling_paths("${input.root}/${source.file}",source)) ?? return .None) is .Some {
+        return .None
+    }
+    let s = SafetyReview {}
+    s.inventory(f,types,source,.None)
+    if s.unmodeled.len() == 0 || s.stock_only.len() != 0 { return .None }
+    if s.remaining.len() != 0 {
+        let flow = frame_flow(f,types,f.def,false) ?? return .None
+        let plan = propose_ranges(flow) ?? return .None
+        if plan.sites.len() != 0 || oath.prover.windows(flow,f.slots.len()).len() != 0 { return .None }
+    }
+    let k = tool.lib.key
+    let library = blood.Hash { a: k.a,b: k.b,c: k.c,d: k.d }
+    .Some(Report { file: opt.file.clone(), target: target.name.clone(), mode: "safety",
+        platform: platform.clone(), std_store: library.hex(), compiler_image: tool.id.image.hex(),
+        reason: "unmodeled operations in the selected Blood unit; no complete proof", safety: .Some(move s) })
+}
+
 priv fn inspect_safety(tool: Compiler, mut batch: Checkout, input: Capture, opt: Options, target: Target,
                        anchor: str = "")
     -> Report needs { std.sys.Fs } fails { Problem }
@@ -200,12 +304,12 @@ priv fn inspect_safety(tool: Compiler, mut batch: Checkout, input: Capture, opt:
         }
         if !found { fail bad }
     }
-    let bytes = safety_link(prog,i)?
-    let src = bytes.view_of()
-    let image = safety_image(src)?
     let def = for row in link.units {
         if row.id == prog.units[i].id { break row.name.clone() }
     } else { fail bad }
+    let bytes = safety_link(prog,i)?
+    let src = bytes.view_of()
+    let image = safety_image(src)?
     let source = describe(batch.read.sites,def,input.single_file,image.wire.module.functions[0].function)?
     if source.name != target.name || target.file != "" && target.file != source.file { fail bad }
     let proof = propose_safety(src,image,0,opt.bounds)?
@@ -236,9 +340,7 @@ priv fn inspect_safety(tool: Compiler, mut batch: Checkout, input: Capture, opt:
 
 // Service wiring can require a real binary root.
 // Select the unique definition in that closure, never a synthesized caller.
-priv fn program_safety(mut tool: Compiler, input: Capture, db: str, opt: Options, target: Target)
-    -> Report needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
-{
+priv fn program_roots(input: Capture, target: Target) -> Vec<Target> needs { std.sys.Fs } fails { Problem } {
     let bad = Problem { why: "no unambiguous program root for ${target.name}" }
     let matches = [t.file.clone() for t in input.declared if t.name == target.name]
     if matches.len() != 1 || target.file != "" && target.file != matches[0] { fail bad }
@@ -252,10 +354,17 @@ priv fn program_safety(mut tool: Compiler, input: Capture, db: str, opt: Options
         roots = [t.clone() for t in input.declared if t.file == matches[0] && !input.private_names.contains(t.name)]
     }
     if roots.len() == 0 { fail bad }
+    roots
+}
+
+priv fn program_safety(mut tool: Compiler, input: Capture, db: str, opt: Options, target: Target)
+    -> Report needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
+{
+    let roots = program_roots(input,target)?
     let batch = tool.prepare(input,"$db-program",roots)?
     defer batch.read.cs.close()
     for root in roots {
         if (try inspect_safety(tool,mut batch,input,opt,target,root.name)) is .Ok(r) { return r }
     }
-    fail bad
+    fail Problem { why: "no unambiguous program root for ${target.name}" }
 }

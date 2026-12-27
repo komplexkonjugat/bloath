@@ -36,6 +36,7 @@ priv fn strata(src: [u8], image: SafetyImage, frame: u64, bounds: Vec<InputBound
     let m = image.wire.module
     let f = m.functions[frame].function
     let world = Strata {}
+    if bounds.len() == 0 { return world }
     let subject = sha(src)
     for r in bounds {
         if r.parameter >= f.params.len() || r.lo > r.hi { fail bad }

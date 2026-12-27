@@ -8,9 +8,11 @@ struct Capture {
     prefix: str = ""
     single_file: bool = false
     local_std: bool = false
+    multi_package: bool = false
     marked: Vec<Target> = []
     declared: Vec<Target> = []
     private_names: Set<str> = Set.new()
+    needs_services: Set<str> = Set.new()
     generic_markers: Vec<Target> = []
     functions: Set<str> = Set.new()
     sequences: Set<str> = Set.new()
@@ -135,6 +137,9 @@ fn Capture.include(mut capture: Capture, path: str, source: str, display: str = 
         }
         let _ = capture.functions.insert(name.clone())
         if item.private_item { let _ = capture.private_names.insert(name.clone()) }
+        if item.kind is .Fn { needs_row: .Some(services), .. } && services.len() != 0 {
+            let _ = capture.needs_services.insert(name.clone())
+        }
         capture.declared.push(Target { name: name.clone(), file: if capture.single_file { "" } else { path.clone() } })
         if sequence_parameters(tree,item) { let _ = capture.sequences.insert(name.clone()) }
         // A standalone @export needs the same symbol declaration as a
@@ -275,7 +280,8 @@ fn capture_path(path: str, dir: str, prefix: str = "") -> Capture needs { std.os
     if !(info.kind is .Dir) { fail Problem { why: "expected a file or directory at $path" } }
     let disk = blood.drive_core.system_disk()
     let program = discover_sources(mut disk,root)?
-    let input = Capture { root, prefix: prefix.clone(), local_std: program.pkgs.any(|p| p.trust is .Std) }
+    let input = Capture { root, prefix: prefix.clone(), local_std: program.pkgs.any(|p| p.trust is .Std),
+                          multi_package: program.pkgs.len() > 1 }
     for file in program.files {
         // A broken file blocks verification of this snapshot. Continue
         // discovery so callers see the names in every readable sibling.

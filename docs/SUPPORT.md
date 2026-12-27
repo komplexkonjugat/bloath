@@ -150,6 +150,11 @@ three blocks need bounds on every visit. `synth` reports `UNKNOWN` with
 eight remaining checks, including a `BufGet` on `k.context`. This is
 read-only inspection. The guarded blocks stay checked.
 
+In a multi-package program, a diagnostic can come directly from Blood's
+checked unit when the function contains unmodeled operations and has no
+candidate proof. This returns `UNKNOWN` with no linked BIR digest.
+Every positive result still requires a linked program and a proof check.
+
 A pure function with no contract clauses can have a complete safety
 proof even when it contains no checks to remove. For example,
 `fn mask(x: u64, y: u64) -> u64 { x ^ y }` exceeds the scalar input limit.

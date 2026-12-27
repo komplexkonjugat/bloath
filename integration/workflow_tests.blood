@@ -85,6 +85,34 @@ test "misplaced markers name the member and container even when Blood refuses th
 }
 
 @timeout(secs: 120)
+test "a multi-package diagnostic uses the selected unit and a proof still needs the full link" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-unit")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.make_dir_all("$dir/app")?
+    std.sys.Fs.make_dir_all("$dir/lib")?
+    std.sys.Fs.write_atomic("$dir/workspace.blood","Workspace { members: [\"app\",\"lib\"] }")?
+    std.sys.Fs.write_atomic("$dir/lib/package.blood","Package { name: \"names\" }")?
+    std.sys.Fs.write_atomic("$dir/lib/data.blood","namespace names\npub fn title() -> str { \"probe\" }")?
+    std.sys.Fs.write_atomic("$dir/app/package.blood","Package {
+        name: \"app\", entry: \"app.main\", deps: [Dep { name: \"names\" }]
+    }")?
+    let file = "$dir/app/main.blood"
+    let header = "namespace app\n@oath pub fn main() -> u8"
+    std.sys.Fs.write_atomic(file,"$header { names.title().len().to_u8() }")?
+    let r = report(exe,dir,["prove","."],2)?.at(0)?
+    assert r.get("verdict")?.as_str() == .Some("UNKNOWN") && r.get("target")?.as_str() == .Some("app.main")
+    assert r.get("bir")?.as_str() == .Some("") && r.get("subject")?.as_str() == .Some("")
+    assert std.json.encode(r.get("safety")?.get("unmodeled")?).contains("Call")
+    std.sys.Fs.write_atomic(file,"$header { 7 }")?
+    let fresh = report(exe,dir,["prove","."],0)?.at(0)?
+    assert fresh.get("verdict")?.as_str() == .Some("PROVED") && (fresh.get("bir")?.as_str() ?? "") != ""
+}
+
+@timeout(secs: 120)
 test "safety reports distinguish mutable sequences and list a repeated trap once" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
