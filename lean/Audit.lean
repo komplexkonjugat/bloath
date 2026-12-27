@@ -694,6 +694,61 @@ run_cmd liftTermElabM do
     throwError "legacy tuple and projection equations rejected by the kernel"
   logInfo "Checked the step equations for tuple and project"
 
+open Lean Elab Command Oath.BIR Oath.BIR.Generic.Legacy in
+run_cmd liftTermElabM do
+  let rules ← `(show CallRules (fun p f i => f.fetch p i) step ∧
+      LibraryRules (fun p f i => f.fetch p i) Slice.step from by
+    constructor
+    · constructor
+      · intro p mode depth s d g r o a op arg
+        have eq : argument (Value.word a) = one a := by
+          unfold argument one
+          congr 1
+          funext x
+          cases x with
+          | reg => rfl
+          | slot i => cases i <;> rfl
+        delta step
+        simp only [op,arg,Stack.enter,eq,push]
+      · intro p mode depth id f c rest r v op result
+        delta step
+        simp only [op,result]; rfl
+      · intro p mode depth id f r n op result
+        delta step
+        simp only [op,result]; rfl
+      · intro p mode depth s k o op
+        delta step
+        simp only [op]
+    · constructor
+      · intro p xs f d g x y o q a b op leaf arity left right
+        have eq : start q (Slice.args a b) = .top (two a b) := by
+          unfold start initial two
+          rw [arity]
+          congr 2
+          funext t
+          cases t with
+          | reg => rfl
+          | slot i =>
+            cases i with
+            | zero => rfl
+            | succ i => cases i <;> rfl
+        simp only [Slice.step,Stack.top,op,Slice.access,leaf,left,right,eq]
+      · intro p xs c f q r n leaf op result
+        rw [Slice.leaf_step leaf]
+        simp only [step,Stack.top,op,result]; rfl
+      · intro p xs c f q o x y site leaf op caller
+        rw [Slice.leaf_step leaf]
+        simp only [step,Stack.top,op,terminal,List.length_nil,Nat.add_zero,ite_true,
+          and_self,Slice.resume,Slice.blame,caller]
+      · intro p xs c f q k o leaf op other
+        rw [Slice.leaf_step leaf]
+        simp [step,Stack.top,op,terminal,other,Slice.resume])
+  let e ← Term.elabTerm rules none
+  Term.synthesizeSyntheticMVarsNoPostponing
+  if let .error _ := Kernel.check (← getEnv) {} (← instantiateMVars e) then
+    throwError "legacy call equations rejected by the kernel"
+  logInfo "Checked call, return, denial and blame equations for step and Slice.step"
+
 open Lean in
 run_cmd
   -- Also check declarations outside the printed selection, including private
