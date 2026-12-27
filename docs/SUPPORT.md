@@ -17,21 +17,28 @@ to pin the specification outside the implementation.
 
 ## Discover functions with `@oath`
 
-`blood-oath prove PATH` selects pinned functions and functions marked
-`@oath` in a file, package or workspace. With no path it starts in the
-current directory. A file without either selection also supports
-read-only inspection of its functions. Specify `FUNCTION` for one entry.
-In this batch mode, `--json` returns an array, even for one function.
+`blood-oath prove PATH` selects functions marked `@oath` or pinned in
+`oath.lock` in a file, package or workspace. With no path it starts in
+the current directory. If neither selects a function, `prove` reports
+`UNKNOWN`. Give a function name for read-only inspection of one entry.
+In batch mode, `--json` returns an array, even for one function.
 With `--oath REF.blood`, `--explain-opt` or `--opt-site`, omitting the
-function name selects exactly one marked candidate and returns one
+function name selects exactly one marked or pinned candidate and returns one
 report. An absent or ambiguous selection gives `UNKNOWN`. `replay`
 takes an explicit name.
 
-For a workspace member directory, `prove`, `goals`, `refute` and `check`
+Plain `prove`, `check`, `goals` and `pin` leave the program unchanged.
+Only `pin` updates `oath.lock`. A later [build](OPTIMIZATION.md#which-functions-can-the-build-change)
+checks the current code and proofs again before removing any checks.
+Only the selected functions and the helpers they call, directly or
+indirectly, are eligible for those changes.
+
+For a workspace member directory, `prove`, `goals`, `refute`, `pin` and `check`
 load the enclosing `workspace.blood`, its `package.lock` and its `oath.lock`.
 `prove pkg_a` discovers marked and pinned functions under `pkg_a/` and
-links any sibling helpers they call. Run `prove .` at the workspace root
-to select all members. A standalone file still selects just that file.
+links any sibling helpers they call. A function named on the command
+line must also belong to the selected member. Run `prove .` at the
+workspace root to select all members. A file selects just that file.
 An exact function name takes precedence. You can omit the
 namespace for a unique function or method: `Meter.twice` can select
 `app.Meter.twice`. If two namespaces match, give the full name.

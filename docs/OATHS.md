@@ -95,12 +95,13 @@ change. A checksum cannot authenticate a replacement lock.
 
 For read-only inspection or existing automation:
 
-- `pin PATH [FUNCTION] --hash-only` prints the Oath hash without writing a lock. Use
+- `pin PATH [FUNCTION] --hash-only` prints the oath hash without writing a lock. Use
   `--oath FILE.blood` to select a reference file or `--reference PATH`
   for a package or workspace. `--reference-fn FUNCTION` selects a
-  particular reference. An unnamed reference selects the sole `@oath`
-  function, or the only function in an unmarked input. An explicit name
-  also selects an ordinary unmarked Blood function. For `replay`, always
+  particular reference. An unnamed reference selects the sole marked or
+  pinned function. If there are no markers or pins, the input must
+  contain exactly one function. An explicit name can also select an
+  unmarked Blood function. For `replay`, always
   give the candidate name and the certificate or counterexample.
 - `equiv LEFT FUNCTION RIGHT FUNCTION --expect-oath HASH` selects
   the left function as the reference. Use `--replay FILE.ogp` to check
