@@ -312,11 +312,29 @@ fn Project.check_units(pr: Project, mut tool: Compiler, mut read: blood.drive.Qv
     inp.fn_units.for_each_mut(|_node: blood.query.CloseNode, mut u: blood.emit.DirectFnUnit| -> () {
         u.source = locations.lookup(u.source_base ?? u.id)
     })
+    // The executable also contains callers, siblings and runtime roots.
+    // Follow only outgoing references from a marked or pinned entry.
+    // LinkUnit.id is a content hash; selection uses the build's UnitId.
+    let treated = Set.new<blood.link.UnitId>()
+    for row in selected {
+        if treated.contains(row.id) { continue }
+        let name = blood.ingest.vis_label(blood.declared_join(row.def.ns,row.def.label))
+        if !row.marked && inputs.lock.find(name) is .None { continue }
+        let bad = Problem { why: "inconsistent build closure for $name" }
+        let i = prog.unit_by_id.get_cloned(row.id) ?? fail bad
+        if i >= prog.units.len() || prog.units[i].id != row.id { fail bad }
+        for unit in reachable(prog,i) {
+            let j = prog.unit_by_hash.get_cloned(unit.id) ?? fail bad
+            let _ = treated.insert(prog.units[j].id)
+        }
+        if !treated.contains(row.id) { fail bad }
+    }
     let k = tool.lib.key
     let library = blood.Hash { a: k.a,b: k.b,c: k.c,d: k.d }
     let checked = CheckedBuild {}
     let consumed = Set.new<str>()
     for row in selected {
+        if !treated.contains(row.id) { continue }
         let name = blood.ingest.vis_label(blood.declared_join(row.def.ns,row.def.label))
         let path = project_path("",inputs.cache,row.file)?
         try {
@@ -356,7 +374,7 @@ fn Project.check_units(pr: Project, mut tool: Compiler, mut read: blood.drive.Qv
                 .Err(e) => if required { fail e }
                 }
             }
-            let required = row.marked && !verified
+            let required = (row.marked || pinned is .Some) && !verified
             let complete = try { checked.automatic(pr,row,required,read.sites,prog,plan,inp)? } catch {
                 Problem { why } => {
                     if required { fail Problem { why } }

@@ -5,7 +5,7 @@ namespace oath
 const BUILD_USAGE: str = "Usage: blood-oath build [ENTRY] [-o OUT] [--dev | --release] [--explain]
   [--emit exe|cdylib|staticlib] [--target TRIPLE] [--opt 0|1|2|3|s|z] [--lto off|thin|full]
 Omit ENTRY to use package.blood. Use . --cdylib -o OUT for all library exports.
-Build verifies oath.lock and reachable @oath functions. It also checks local safety obligations in ordinary code.
+Build verifies oath.lock and reachable @oath functions (and the functions they call). Unrelated functions remain untouched.
 --explain lists proved and retained checks, unmodeled operations and edits to compiler IR.
 The final binary may be unchanged. Exit: 0 built, 1 refuted, 2 unknown or build failure.
 "

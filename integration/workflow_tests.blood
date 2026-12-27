@@ -1,4 +1,4 @@
-/// Exercise the installed commands with no hand-copied Oath hash.
+/// Exercise the installed commands with no hand-copied oath hash.
 namespace integration
 
 @timeout(secs: 180)
@@ -184,7 +184,7 @@ test "check rebuilds an Oath manifest and checks the sibling proof without emitt
 }
 
 @timeout(secs: 180)
-test "partial local edits preserve the opaque index trap and cannot discharge @oath" provide {
+test "build follows @oath calls, leaves siblings untouched and refuses incomplete roots" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
     let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
@@ -192,7 +192,18 @@ test "partial local edits preserve the opaque index trap and cannot discharge @o
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
     std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"mix\", entry: \"mix.main\", caps: [.Stdio,.Env] }")?
-    let src = "namespace mix
+    // The same loop appears in a marked function and an unrelated sibling.
+    let loop_body = "let a = [0u8; 64]
+            let i = 0i64
+            while i < 16 {
+                let j = (i << 1).to_u64() + 1
+                a[j] = 9u8
+                a[j + 1] = a[j + 2]
+                i += 1
+            }"
+    // root -> helper -> leaf. The second caller exercises the high branch.
+    // The last increment of base fits for every byte; base + extra may trap.
+    let scoped = "namespace mix
         struct Box { x: u64 }
         enum Action { Run(Box), No }
         const VALUE: u64 = 33
@@ -201,19 +212,25 @@ test "partial local edits preserve the opaque index trap and cannot discharge @o
             let .Run(b) = act else { return 64 }
             b.x
         }
-        @oath
         fn run(x: Box) -> u64 needs { std.sys.Stdio } {
             let y = read(.Run(x.clone()))
-            let a = [0u8; 64]
-            let i = 0i64
-            while i < 16 {
-                let j = (i << 1).to_u64() + 1
-                a[j] = 9u8
-                a[j + 1] = a[j + 2]
-                i += 1
-            }
+            $loop_body
             a[y].to_u64()
         }
+        @oath
+        @inline(never) fn fill() -> u64 {
+            $loop_body
+            a[1].to_u64()
+        }
+        @inline(never) fn leaf(x: u8, high: bool, extra: u64) -> u64 {
+            let y = x.to_u64()
+            if high {
+                let base = y + 9223372036854775807 + 1 + 1
+                base + extra
+            } else { y }
+        }
+        @inline(never) fn helper(x: u8) -> u64 { leaf(x,false,0) }
+        @oath fn root(x: u8) -> u64 ensures { r => r == x.to_u64() } { helper(x) }
         @inline(never) priv fn size(s: str) -> u64 { s.len() }
         priv fn first(s: str) -> str {
             let end = s.len() + size(s)
@@ -222,51 +239,65 @@ test "partial local edits preserve the opaque index trap and cannot discharge @o
         pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
             let n = std.os.args()[0].parse_u64() ?? return 3
             if first(\"x\") != \"x\" { return 2 }
+            if root(9) != fill() || leaf(2,true,n) <= n { return 4 }
             let answer = run(Box { x: n })
             (VALUE + answer).to_u8()
         }"
     capture_driver(dir)?
     let file = "$dir/app.blood"
-    let counts: Vec<(u64,u64)> = []
-    let plain = src.replace("@oath","     ")
-    std.sys.Fs.write_atomic(file,plain)?
-    for (driver,out) in [("blood","stock"),(exe.clone(),"ordinary")] {
+    let plain = scoped.replace("@oath","     ")
+    for (driver,out) in [("blood","stock"),(exe.clone(),"ordinary"),(exe.clone(),"scoped")] {
+        std.sys.Fs.write_atomic(file,if out == "scoped" { scoped } else { plain })?
         let capture = "$dir/$out-ir"
         std.sys.Fs.make_dir_all(capture)?
         let args: Vec<str> = ["build","--release","-o",out.clone()]
         if driver == exe { args.push("--explain") }
         let built = with_driver(driver,dir,move args,["OATH_TEST_IR=$capture"])?
         if !(built.status is .Code { code: 0 }) { let _ = dbg(built); assert false }
-        if driver == exe {
-            assert built.stdout.contains("SAFETY  mix.run (3 checks proved, 1 kept)") && built.stdout.contains("a[y]")
-            assert built.stdout.contains("0 verified, 1 optimized in LLVM IR") && !built.stdout.contains("PROVED  mix.run")
-            assert built.stdout.contains("mix.first unmodeled:") && built.stdout.contains("StrSlice")
+        if out == "ordinary" {
+            assert built.stdout.starts_with("0 verified, 0 optimized in LLVM IR") && !built.stdout.contains("mix.")
+        } else if out == "scoped" {
+            for name in ["mix.main","mix.first","mix.size","mix.run","mix.read"] {
+                assert !built.stdout.contains(name)
+            }
+            assert built.stdout.contains("PROVED  mix.root") && built.stdout.contains("PROVED  mix.fill (3 safety obligations)")
+            assert built.stdout.contains("mix.helper unmodeled: Call")
+            assert built.stdout.contains("SAFETY  mix.leaf (1 checks proved, 1 kept)") && built.stdout.contains("base + extra")
+            assert !built.stdout.contains("PROVED  mix.leaf") && built.stdout.contains("2 verified, 2 optimized in LLVM IR")
         }
-        let bounds = 0u64
-        let overflow = 0u64
+        let run = TrapCalls {}
+        let fill = TrapCalls {}
+        let leaf = TrapCalls {}
         for ir in std.sys.Fs.list(capture)? {
             let text = std.sys.Fs.read_text("$capture/${ir.name}")?
             for definition in text.split("\ndefine ") {
                 let header = definition.split("\n")[0]
-                if !header.contains("mix.run") { continue }
+                if !header.contains("mix.") { continue }
                 let body = definition.split("\n}")[0]
-                bounds += std.text.count(body,"call void @__blood_trap_bounds")
-                overflow += std.text.count(body,"call void @__blood_trap_integer_overflow")
+                let bounds = std.text.count(body,"call void @__blood_trap_bounds")
+                let overflow = std.text.count(body,"call void @__blood_trap_integer_overflow")
+                if header.contains("mix.run") { run.bounds += bounds; run.overflow += overflow }
+                if header.contains("mix.fill") { fill.bounds += bounds; fill.overflow += overflow }
+                if header.contains("mix.leaf") { leaf.overflow += overflow }
             }
         }
-        counts.push((bounds,overflow))
+        assert run.bounds == 4 && run.overflow == 1
+        if out == "scoped" { assert fill.bounds == 1 && fill.overflow == 0 && leaf.overflow == 1 }
+        else { assert fill.bounds == 3 && fill.overflow == 1 && leaf.overflow == 2 }
         assert invoke("$dir/$out",dir,["1"],42)?.stdout == "input\n"
         let _ = invoke("$dir/$out",dir,["63"],33)?
         let bad = invoke("$dir/$out",dir,["64"],101)?
         assert bad.stderr.contains("bounds_check") && bad.stderr.contains("index 64 out of bounds")
     }
-    assert counts == [(4u64,1u64),(2,0)]
+    // Explicit, read-only inspection can still select an unrelated function.
+    std.sys.Fs.write_atomic(file,plain)?
     let review = report(exe,dir,["goals",".","mix.run"],2)?.get("safety")?
     assert review.get("checked")?.len() == 3 && review.get("remaining")?.len() == 1
     assert review.get("remaining")?.at(0)?.get("at")?.get("expression")?.as_str() == .Some("a[y]")
     let private = invoke(exe,dir,["prove","app.blood","first"],2)?
     assert private.stdout.contains("StrLen") && private.stdout.contains("StrSlice") && private.stdout.contains("s.len() + size(s)")
 
+    let src = plain.replace("fn run(","@oath fn run(")
     std.sys.Fs.write_atomic(file,src)?
     for verb in ["prove","check"] {
         let out = invoke(exe,dir,[verb.clone()],2)?
