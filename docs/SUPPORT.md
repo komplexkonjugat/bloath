@@ -155,6 +155,16 @@ checked unit when the function contains unmodeled operations and has no
 candidate proof. This returns `UNKNOWN` with no linked BIR digest.
 Every positive result still requires a linked program and a proof check.
 
+`safety.remaining` lists checks that still need proofs. A function can
+have zero remaining checks and still be `UNKNOWN`. For example, two
+calls without verified helpers appear once as `Call` in
+`safety.unmodeled` and twice in `safety.open_sites`. Each site gives
+the operation, its BIR coordinates and, when available, the file, line,
+column and source expression. A checked index on an unsupported access
+can appear in both `remaining` and `open_sites`. The text report shows
+each `open` site as `definition.block.instruction`. JSON omits
+`open_sites` when there are none.
+
 A pure function with no contract clauses can have a complete safety
 proof even when it contains no checks to remove. For example,
 `fn mask(x: u64, y: u64) -> u64 { x ^ y }` exceeds the scalar input limit.

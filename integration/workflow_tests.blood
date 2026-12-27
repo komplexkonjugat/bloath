@@ -109,6 +109,9 @@ test "a multi-package diagnostic uses the selected unit and a proof still needs 
     assert r.get("bir")?.as_str() == .Some("") && r.get("subject")?.as_str() == .Some("")
     let unmodeled = std.json.encode(r.get("safety")?.get("unmodeled")?)
     assert unmodeled.contains("\"Call\"") && unmodeled.contains("\"StrSlice\"")
+    let open = r.get("safety")?.get("open_sites")?
+    assert open.len() == 2 && open.at(0)?.get("at")?.get("expression")?.as_str() == .Some("names.title()")
+    assert open.at(1)?.get("operation")?.as_str() == .Some("StrSlice")
     std.sys.Fs.write_atomic(file,"$header { names.title().len().to_u8() }")?
     let fresh = report(exe,dir,["prove","."],0)?.at(0)?
     assert fresh.get("verdict")?.as_str() == .Some("PROVED") && (fresh.get("bir")?.as_str() ?? "") != ""
@@ -131,7 +134,7 @@ test "unchecked helpers never close a caller or preserve a stale Vec index" prov
         @inline(never) fn rec(x: u64) -> u64 { if x == 0 { 0 } else { rec(x - 1) } }
         @inline(never) fn clear(mut v: Vec<u8>) { v.truncate(0) }
         @oath fn overflow(x: u64, y: u64) -> u64 { too_big(x) ^ y }
-        @oath fn read(x: str) -> u8 { bad(x) }
+        @oath fn read(x: str, y: str) -> u8 { bad(x) ^ bad(y) }
         @oath fn small(x: u64, y: u64) -> u64 { needs_small(x) ^ y }
         @oath fn cycle(x: u64, y: u64) -> u64 { rec(x) ^ y }
         @oath fn stale(mut v: Vec<u8>, i: u64) -> u8 { if i < v.len() { clear(mut v); v[i] } else { 0 } }
@@ -146,8 +149,22 @@ test "unchecked helpers never close a caller or preserve a stale Vec index" prov
             assert review.get("unmodeled")?.at(0)?.as_str() == .Some("Call")
             assert review.get("checked")?.len() == 0 && review.get("inferred")?.len() == 0
             if r.get("target")?.as_str() == .Some("bits.stale") { assert review.get("remaining")?.len() == 1 }
+            if r.get("target")?.as_str() == .Some("bits.read") {
+                let open = review.get("open_sites")?
+                assert open.len() == 2 && review.get("unmodeled")?.len() == 1
+                assert open.at(0)?.get("site")? != open.at(1)?.get("site")?
+                for (j,expr) in [(0u64,"bad(x)"),(1u64,"bad(y)")] {
+                    let at = open.at(j)?.get("at")?
+                    assert open.at(j)?.get("operation")?.as_str() == .Some("Call")
+                    assert at.get("expression")?.as_str() == .Some(expr.clone()) && at.get("line")?.as_u64() == .Some(8)
+                    assert at.get("file")?.as_str() == .Some("app.blood") && (at.get("column")?.as_u64() ?? 0) > 0
+                }
+            }
         }
     }
+    let text = invoke(exe,dir,["goals",".","bits.read"],2)?.stdout
+    assert text.contains("2 unmodeled sites") && text.contains("app.blood:8:")
+    assert text.contains("bad(x)") && text.contains("bad(y)")
 }
 
 @timeout(secs: 120)
@@ -170,6 +187,9 @@ test "safety reports distinguish mutable sequences and list a repeated trap once
     }
     let open = rows.at(2)?.get("safety")?.get("unmodeled")?
     assert open.len() == 1 && open.at(0)?.as_str() == .Some("Trap (assertion_failed)")
+    let traps = rows.at(2)?.get("safety")?.get("open_sites")?
+    assert traps.len() == 2 && traps.at(0)?.get("site")? != traps.at(1)?.get("site")?
+    assert traps.at(0)?.get("at")?.get("expression")? != traps.at(1)?.get("at")?.get("expression")?
 }
 
 @timeout(secs: 120)

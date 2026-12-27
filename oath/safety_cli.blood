@@ -11,6 +11,13 @@ struct SafetyGoal {
 }
 
 @derive(std.Json)
+struct OpenSite {
+    site: OptSite
+    operation: str
+    at: Location
+}
+
+@derive(std.Json)
 struct SafetyReview {
     guard_free: bool = false
     checked: Vec<SafetyGoal> = []
@@ -19,6 +26,8 @@ struct SafetyReview {
     stock_only: Vec<OptSite> = []
     remaining: Vec<SafetyGoal> = []
     unmodeled: Vec<str> = []
+    @std.Json(omit_empty: true)
+    open_sites: Vec<OpenSite> = []
     guards: Vec<GuardedBlock> = []
     conditional: Vec<OptSite> = []
     support: Vec<Signoff> = []
@@ -30,6 +39,21 @@ fn SafetyReview.unmodeled_once(mut s: SafetyReview, name: str) {
     if !s.unmodeled.contains(name) { s.unmodeled.push(name.clone()) }
 }
 
+// Keep the encounter-ordered summary for existing consumers. Two calls
+// with the same opcode can have different arguments and source spans.
+priv fn SafetyReview.record_open(mut s: SafetyReview, site: OptSite, operation: str, at: Location) {
+    s.unmodeled_once(operation)
+    s.open_sites.push(OpenSite { site, operation: operation.clone(), at: at.clone() })
+}
+
+fn SafetyReview.render_open(s: SafetyReview, file: str) -> str {
+    let text = ""
+    for row in s.open_sites {
+        text.push("  open        ${row.site.label()} ${row.operation} at ${row.at.render(file)}\n")
+    }
+    text
+}
+
 // A batch can justify individual edits while leaving the function open.
 // Inspection and project builds must agree on when local safety is complete.
 fn SafetyReview.complete(s: SafetyReview) -> bool {
@@ -38,7 +62,10 @@ fn SafetyReview.complete(s: SafetyReview) -> bool {
 }
 
 fn SafetyReview.render(s: SafetyReview, file: str) -> str {
-    let text = "  safety      ${s.checked.len()+s.inferred.len()} proved, ${s.remaining.len()+s.stock_only.len()} remaining (read-only)\n"
+    let open = if s.open_sites.len() == 0 { "" }
+        else if s.open_sites.len() == 1 { ", 1 unmodeled site" }
+        else { ", ${s.open_sites.len()} unmodeled sites" }
+    let text = "  safety      ${s.checked.len()+s.inferred.len()} proved, ${s.remaining.len()+s.stock_only.len()} remaining$open (read-only)\n"
     if s.guard_free { text = "  safety      guard-free function, all operations checked (read-only)\n" }
     for site in s.inferred { text.push("  proved      ${site.label()} index < length (already inferred by Blood)\n") }
     for site in s.stock_only { text.push("  goal        ${site.label()} index < length (inferred by Blood, unverified by Blood Oath)\n") }
@@ -49,6 +76,7 @@ fn SafetyReview.render(s: SafetyReview, file: str) -> str {
         text.push("  goal        ${row.site.label()} ${row.operation}: ${row.obligation} at ${row.at.render(file)}\n")
     }
     if s.unmodeled.len() > 0 { text.push("  unmodeled   ${std.text.join(s.unmodeled,", ")}\n") }
+    text.push(s.render_open(file))
     for g in s.guards {
         text.push("  on every visit to ${g.entry.label()} through instruction ${g.stop-1}: slots ${std.json.encode(g.slots)} <= ${g.cap}\n")
     }
@@ -189,18 +217,20 @@ fn SafetyReview.inventory(mut s: SafetyReview, f: compiler.BirFunction, types: V
                           data: SafetyData = SafetyData {}) {
     if f.budget is .Some { s.unmodeled_once("function budget") }
     for b in f.blocks {
+        // The terminator follows the last instruction in the v31 frame.
+        let end = OptSite { definition: f.def, frame: 0, block: b.id.to_u64(), instruction: b.insts.len() }
         match b.term {
             .Trap { kind: .RequiresViolation, origin } if entry == .Some(f.def) && entry_requirement(f,source,b.id,origin) => {}
             .Trap { kind: .BoundsCheck, .. } if proof is .Some && constant_length_trap(f,b.id) => {}
-            .Trap { kind, .. } => s.unmodeled_once("Trap (${compiler.trap_name(kind)})")
-            .Interrupt => s.unmodeled_once("Interrupt")
+            .Trap { kind, origin } => s.record_open(end,"Trap (${compiler.trap_name(kind)})",source.location(origin))
+            .Interrupt { origin } => s.record_open(end,"Interrupt",source.location(origin))
             .Return | .Jump | .Branch | .Switch => {}
         }
         for j in 0..b.insts.len() {
             let inst = b.insts[j]
             let a = safety_action(f,types,inst,data)
             let site = OptSite { definition: f.def, frame: 0, block: b.id.to_u64(), instruction: j }
-            if a.rule is .Opaque { s.unmodeled_once(compiler.bir_op_name(inst.op)) }
+            if a.rule is .Opaque { s.record_open(site,compiler.bir_op_name(inst.op),source.location(inst.origin)) }
             if inferred_index(f,types,inst,a) && !s.inferred.contains(site) {
                 s.stock_only.push(site)
             }

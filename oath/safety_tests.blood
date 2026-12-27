@@ -570,6 +570,12 @@ test "unmodeled terminators are reported once per kind in encounter order" provi
     let s = SafetyReview {}
     s.inventory(f,p.module.types,p.sources[0],.None)
     assert s.unmodeled == ["Interrupt","Trap (assertion_failed)"]
+    assert s.open_sites.len() == f.blocks.len()
+    for i in 0..f.blocks.len() {
+        let row = s.open_sites[i]
+        assert row.site.block == i && row.site.instruction == f.blocks[i].insts.len()
+        assert row.at.line == 0 && row.at.expression == ""
+    }
 }
 
 test "only the live slice length on the selected comparison edge can cover the read" provide {
