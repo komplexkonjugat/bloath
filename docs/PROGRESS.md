@@ -1,4 +1,4 @@
-# Blood Oath 0.7.1: verification report
+# Blood Oath 0.7.2: verification report
 
 The [worked example](OPTIMIZATION.md) starts with a reviewed trial
 division function in `oath.lock`. Its replacement uses a packed sieve.
@@ -6,15 +6,25 @@ The proof covers all 10,000,001 permitted inputs. A project build removes
 both bounds checks on reads and the overflow check on the count. The
 entry guard still rejects larger inputs. See the [emitted code](BENCHMARKS.md#proof-directed-optimization).
 
-Blood Oath targets [Blood 0.0.24](https://github.com/anomalyco/blood/tree/v0.0.24),
-revision `41b020de0f8213cccfbd1d538d937ca0eb4b9c1a`. The compiled Blood
-intermediate representation is [BIR v31](https://github.com/anomalyco/blood/blob/v0.0.24/compiler/bir/bir.blood#L1-L4).
+Blood Oath targets [Blood 0.0.25](https://github.com/anomalyco/blood/tree/v0.0.25),
+revision `427981f4d5a53da52eaa1f70b75170bd23c2de46`. The compiled Blood
+intermediate representation is [BIR v31](https://github.com/anomalyco/blood/blob/v0.0.25/compiler/bir/bir.blood#L1-L4).
 The verification model remains `oath-bir-v4`.
 
 **On upgrade, regenerate linked Certificates, Counterexamples and caches.**
 Linked results bind the [compiler image and standard library](BENCHMARKS.md#build-identities).
 
 ## What changed since 0.7.0
+
+### 0.7.2: Compiler update
+
+The [49-line patch](../integration/blood-0.0.25.patch) applies unchanged to
+Blood 0.0.25. For projects with a toolchain pin, set `toolchain: "0.0.25"`
+in `workspace.blood` or the standalone `package.blood`. The ordinary Blood
+driver can dispatch to 0.0.24. [Proof commands](../oath/compiler_tests.blood)
+require an exact match, even with a cached Certificate and `--budget 0`.
+
+### 0.7.1: Project builds and safety checks
 
 - **[Workspaces and directories](SUPPORT.md#discover-functions-with-oath).**
   Select a member directory to use its parent workspace and locks.
@@ -231,13 +241,13 @@ independent BIR execution theorems. See [reduction coverage](../lean/README.md#c
 
 ## Tested
 
-The table records the **local 0.7.1 release run** on Linux x86-64 with
-Blood 0.0.24, LLVM 21.1.8 and Lean 4.37.1. The [measurements](BENCHMARKS.md)
+The table records the **local 0.7.2 release run** on Linux x86-64 with
+Blood 0.0.25, LLVM 21.1.8 and Lean 4.37.1. The [measurements](BENCHMARKS.md)
 pair Standalone Check with Source Replay and identify the measured build.
 
 | Check | Result |
 |---|---|
-| [Local archive](BENCHMARKS.md#build-identities) | 140,155,321 bytes, 461 files. The archive SHA-256 and [three checksum lists](#reproduction) matched. The extracted proofs were byte-identical to the installed copies. |
+| [Local archive](BENCHMARKS.md#build-identities) | 140,446,708 bytes, 461 files. The archive SHA-256 and [three checksum lists](#reproduction) matched. The extracted proofs were byte-identical to the installed copies. |
 | [Blood workflow](../integration/verify.blood) | Zero lint findings. All **111 VM** and **401 native** tests passed, with no cached, skipped, refused or omitted tests. All 56 proof benchmark and 56 Replay samples passed the work and size checks. |
 | [Standalone Check](../lean/Verify.lean) | The independent Lean reference checker accepted 24 modules and 35 graphs, refused each at zero fuel and rejected requests above the limits. The Blood and Lean CLIs agreed on **1,975 pairs**, including mutations with recomputed checksums. |
 | [Independent BIR checks](BRIDGE.md#independent-scalar-validation) | 38 files, 27 distinct envelopes. These include seven reference/candidate pairs and seven refuted cases. |
@@ -271,8 +281,8 @@ four `nanoda` checks. The constructive proofs allow only `propext` and
 - [Read-only inspection](SUPPORT.md#inspect-local-checks) of
   [`check.blood`](../kernel/core/check.blood) exposes six conditional
   checks in three blocks of `Kernel.load`. `Kernel.synth` retains
-  seven checks including a `LoadPlace`, with `BufGet` left unmodeled. These observations establish no
-  correctness result for the verifier itself.
+  seven checks including a `LoadPlace`, with `BufGet` left unmodeled.
+  These observations establish no correctness result for the verifier itself.
 
 ### Executable checks
 
@@ -321,7 +331,7 @@ four `nanoda` checks. The constructive proofs allow only `propext` and
 
 Start from a clean checkout with the [native prerequisites](../README.md#get-started),
 Clang, LLD and `wasm-ld` on `PATH`. For an offline build put the pinned
-source archive at `build/blood-0.0.24.tar.gz`. The [bootstrap](../integration/build.blood)
+source archive at `build/blood-0.0.25.tar.gz`. The [bootstrap](../integration/build.blood)
 checks its SHA-256. Use a new private Blood workspace cache outside the
 checkout, with an absolute path and no `.` or `..` segments.
 
@@ -345,7 +355,7 @@ Verify the archive as in the [Blood workflow](../.github/workflows/verify.yml):
   set -eu
   version=$(sed -nE 's/^pub const VERSION: str = "([0-9.]+)"$/\1/p' oath/version.blood)
   cd build
-  archive="blood-oath-$version-blood-0.0.24-x86_64-unknown-linux-gnu.tar.gz"
+  archive="blood-oath-$version-blood-0.0.25-x86_64-unknown-linux-gnu.tar.gz"
   sha256sum -c "$archive.sha256"
   tar -xzf "$archive" blood-oath/proofs
   cd blood-oath
@@ -382,6 +392,13 @@ and 4,992,231 bytes** without overlap:
 
 ### Build history and Replay
 
+Compared with 0.7.1, both mathematical checksum lists and all 56 files
+they cover were byte-identical. All 38 BIR files also matched byte for
+byte. The new compiler image and sealed library changed the subject of
+every linked report. In `LINKED.sha256`, all 31 statement and Certificate
+pairs and all seven Counterexamples changed. The verdicts and oath hashes
+stayed the same.
+
 Keep the [executable and sealed standard library](../oath/compiler.blood#L59-L74)
 together. The verifier [checks the project's toolchain pin](../oath/selection.blood)
 before proof reuse. Blood's workspace database under `BLOOD_CACHE_DIR`
@@ -394,7 +411,6 @@ or point. The consumer reconstructs the obligations and checks the
 result again. `--budget 0` disables proof search and retains checking.
 An explicit `--expect-oath` must agree with the selected lock entry.
 
-The [compiler patch](../integration/blood-0.0.24.patch) remains 49 lines.
 The Proof Kernel and [checking limits](../kernel/RULES.md#checked-imports)
 are unchanged: 32,768 table nodes and 2,000,000 ticks per module,
 16,000,000 ticks per graph.

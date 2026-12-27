@@ -1,4 +1,4 @@
-# Pinned oaths and proof-directed optimization in Blood Oath 0.7.1
+# Pinned oaths and proof-directed optimization in Blood Oath 0.7.2
 
 Start with trial division, replace it with a bit-packed sieve, then
 remove both read bounds checks and a checked addition. The promise stays the same:
@@ -89,7 +89,7 @@ declare the package and the symbol callers will use:
 ```blood
 Package {
     name: "example"
-    toolchain: "0.0.24"
+    toolchain: "0.0.25"
     ffi: Ffi { symbols: ["prime_count_efficient"] }
 }
 ```
@@ -357,7 +357,7 @@ The [emitter](../oath/opt_emit.blood) uses Blood's `emit_fn_unit_in_shard`
 to render both definitions. It requires a unique exact match in the
 stock IR export and the source-located release shards. It replaces that
 definition, compiles fresh objects and links both libraries. The
-compiler patch stays [unchanged](../integration/blood-0.0.24.patch).
+compiler patch stays [unchanged](../integration/blood-0.0.25.patch).
 
 **Measure before choosing a site.** Removing a bounds check can change
 code layout. In the [local runs](BENCHMARKS.md#proof-directed-optimization),
