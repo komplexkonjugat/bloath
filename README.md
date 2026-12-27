@@ -117,7 +117,7 @@ Ask Blood Oath for the exact goal:
 blood-oath goals prime
 ```
 
-Both functions must terminate normally and return the same `i64` on every permitted input. The built-in prover handles patterns like [midpoint arithmetic](examples/midpoint.blood) and a [first-true scan](examples/first.blood) automatically. For this rewrite, you or the agent supply the argument in [Blood Oath's proof language](docs/PROOFS.md).
+Both functions must terminate normally and return the same `i64` on every permitted input. Blood Oath proves many bounds, overflow and contract checks automatically, while deeper algorithmic rewrites like this sieve take an explicit argument written by you or an agent in [Blood Oath's proof language](docs/PROOFS.md).
 
 Write [`prime/prime_count_efficient.proof`](release-examples/prime/prime_count_efficient.proof) beside `prime_count_efficient.blood`. `attach entry` takes its goal from the two compiled functions:
 
