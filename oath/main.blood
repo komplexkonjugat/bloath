@@ -9,7 +9,8 @@ const USAGE: str = "Blood Oath verification:
   blood-oath replay PATH FUNCTION EVIDENCE [--dump] [--costs] [--json]
   blood-oath oath FILE.oath [--costs] [--json]
 PATH is a Blood file, package or workspace (default: current directory).
-Member directories use the enclosing workspace. FUNCTION can be a unique short name or Type.method.
+Member directories select local entries and use the enclosing workspace for dependencies.
+FUNCTION can be a unique short name or Type.method.
 pin writes a reviewed reference snapshot to oath.lock. --hash-only leaves the file alone.
 prove and build automatically use pinned entries. check also accepts oath.lock or an oath manifest and emits no binary.
 --expect-oath HASH can additionally constrain the selected pin.
@@ -488,29 +489,16 @@ priv fn standalone_locks(opt: Options, root: str, lock: OathLock) -> Option<Vec<
 fn verify(request: Options) -> Vec<Report> needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } {
     let opt = request.clone()
     try {
-        let (root,file) = project_paths(opt.file)?
-        opt.file = file
+        let (root,prefix) = project_paths(opt.file)?
+        if prefix != "" { opt.file = root.clone() }
         let lock = read_lock(root)?
-        if opt.reference is .Some(path) {
-            let (_,reference) = project_paths(path)?
-            opt.reference = .Some(reference)
-            return [verify_reference(opt,lock)]
-        }
+        if opt.reference is .Some { return [verify_reference(opt,lock,prefix)] }
         if standalone_locks(opt,root,lock)? is .Some(list) { return list }
         let dir = blood.drive_core.scratch_work_dir("blood-oath") ?? fail Problem { why: "cannot create scratch directory" }
         defer { std.os.remove_all(dir) ?? () }
-        let input = capture_path(opt.file, dir)?
-        let targets: Vec<Target> = if opt.marked { input.marked.clone() }
+        let input = capture_path(opt.file,dir,prefix)?
+        let targets: Vec<Target> = if opt.marked { input.batch_targets(lock,opt.file) }
             else { [Target { name: input.function_name(opt.target), file: "" }] }
-        if opt.marked {
-            for entry in lock.entries {
-                if targets.any(|t| t.name == entry.function) { continue }
-                if input.single_file && !input.functions.contains(entry.function) &&
-                   (std.path.file_name_in(std.path.host_flavor(),opt.file) ?? "") !=
-                   (std.path.file_name_in(std.path.host_flavor(),entry.source) ?? "") { continue }
-                targets.push(Target { name: entry.function.clone(), file: "" })
-            }
-        }
         if input.single_file && (opt.can_inspect() || opt.refute) && opt.marked && targets.len() == 0 {
             targets = input.declared.clone()
         }

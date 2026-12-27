@@ -29,8 +29,10 @@ takes an explicit name.
 
 For a workspace member directory, `prove`, `goals`, `refute` and `check`
 load the enclosing `workspace.blood`, its `package.lock` and its `oath.lock`.
-This lets a member use its sibling packages. A standalone file still selects
-just that file. An exact function name takes precedence. You can omit the
+`prove pkg_a` discovers marked and pinned functions under `pkg_a/` and
+links any sibling helpers they call. Run `prove .` at the workspace root
+to select all members. A standalone file still selects just that file.
+An exact function name takes precedence. You can omit the
 namespace for a unique function or method: `Meter.twice` can select
 `app.Meter.twice`. If two namespaces match, give the full name.
 

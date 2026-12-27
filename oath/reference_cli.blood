@@ -54,12 +54,14 @@ fn signed_entry(p: Program) -> bool {
     f.params.len() == 1 && (is_signed(p.module,f.return_type) || is_signed(p.module,f.params[0].ty))
 }
 
-fn Compiler.reference(mut tool: Compiler, path: str, target: Option<str>, dir: str)
+fn Compiler.reference(mut tool: Compiler, path: str, target: Option<str>, dir: str, prefix: str = "")
     -> Program needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
 {
-    let input = capture_path(path,dir)?
+    let input = capture_path(path,dir,prefix)?
     if target is .Some(name) { return tool.checkout(input,"$dir/db",input.function_name(name))? }
-    let choices = if input.marked.len() == 0 { input.declared } else { input.marked }
+    let choices = if input.marked.len() == 0 {
+        [t.clone() for t in input.declared if t.file.starts_with(prefix)]
+    } else { input.marked }
     if choices.len() != 1 { fail Problem { why: "select one @oath reference or name its function" } }
     let t = choices[0]
     let p = tool.checkout(input,"$dir/db",t.name)?
@@ -123,16 +125,18 @@ fn pin_command(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Env, std.sys.S
     0
 }
 
-fn verify_reference(request: Options, lock: OathLock) -> Report needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } {
+fn verify_reference(request: Options, lock: OathLock, prefix: str) -> Report needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } {
     let opt = request.clone()
     let report = Report { file: opt.file.clone(), target: opt.target.clone(), mode: "reference" }
     try {
         let dir = blood.drive_core.scratch_work_dir("oath-reference") ?? fail Problem { why: "cannot create scratch directory" }
         defer { std.os.remove_all(dir) ?? () }
         let tool = Compiler.open(dir)?
-        let path = opt.reference ?? fail Problem { why: "missing reference" }
-        let p = tool.reference(path,opt.reference_fn,"$dir/reference")?
-        let input = capture_path(opt.file,"$dir/candidate")?
+        let path = opt.reference.clone() ?? fail Problem { why: "missing reference" }
+        let (root,ref_prefix) = project_paths(path)?
+        if ref_prefix != "" { path = root; opt.reference = .Some(path.clone()) }
+        let p = tool.reference(path,opt.reference_fn,"$dir/reference",ref_prefix)?
+        let input = capture_path(opt.file,"$dir/candidate",prefix)?
         if opt.marked {
             if input.marked.len() != 1 { fail Problem { why: "select one @oath candidate or name its function" } }
             report.target = input.marked[0].name.clone()

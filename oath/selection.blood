@@ -5,6 +5,7 @@ namespace oath
 struct Target { name: str, file: str }
 struct Capture {
     root: str
+    prefix: str = ""
     single_file: bool = false
     local_std: bool = false
     marked: Vec<Target> = []
@@ -30,6 +31,31 @@ fn Capture.function_name(input: Capture, name: str) -> str {
         if hits.len() == 1 { return hits[0].clone() }
     }
     name.clone()
+}
+
+// A pin names the current implementation. Its baseline may come from
+// a different file or even a different package (pin --as). Retain the
+// selected source path so verify_locked can check the linked definition.
+fn Capture.batch_targets(input: Capture, lock: OathLock, file: str) -> Vec<Target> {
+    let targets = input.marked.clone()
+    for entry in lock.entries {
+        if targets.any(|t| t.name == entry.function) { continue }
+        if input.single_file && !input.functions.contains(entry.function) &&
+           (std.path.file_name_in(std.path.host_flavor(),file) ?? "") !=
+           (std.path.file_name_in(std.path.host_flavor(),entry.source) ?? "") { continue }
+        if input.prefix != "" {
+            if input.functions.contains(entry.function) {
+                for t in input.declared {
+                    if t.name == entry.function && t.file.starts_with(input.prefix) { targets.push(t.clone()) }
+                }
+                continue
+            }
+            // A missing implementation must still fail in its original member.
+            if !entry.source.starts_with(input.prefix) { continue }
+        }
+        targets.push(Target { name: entry.function.clone(), file: "" })
+    }
+    targets
 }
 
 priv fn rejected(path: str, source: str, diags: Vec<blood.Diag>) -> str {
@@ -72,7 +98,7 @@ fn Capture.include(mut capture: Capture, path: str, source: str, display: str = 
                 true
             }
         }
-        if marked {
+        if marked && path.starts_with(capture.prefix) {
             let file = if capture.single_file { "" } else { path.clone() }
             capture.marked.push(Target { name, file })
         }
@@ -182,14 +208,14 @@ fn discover_sources(mut disk: blood.drive_core.Disk, root: str)
     }
 }
 
-fn capture_path(path: str, dir: str) -> Capture needs { std.os.Libc, std.sys.Fs } fails { Problem } {
+fn capture_path(path: str, dir: str, prefix: str = "") -> Capture needs { std.os.Libc, std.sys.Fs } fails { Problem } {
     let root = std.sys.Fs.resolve(path) ?? fail Problem { why: "cannot resolve $path" }
     let info = std.sys.Fs.stat(root) ?? fail Problem { why: "cannot read $path" }
     if info.kind is .File { return standalone(read_source(root)?, dir, path)? }
     if !(info.kind is .Dir) { fail Problem { why: "expected a file or directory at $path" } }
     let disk = blood.drive_core.system_disk()
     let program = discover_sources(mut disk,root)?
-    let input = Capture { root, local_std: program.pkgs.any(|p| p.trust is .Std) }
+    let input = Capture { root, prefix: prefix.clone(), local_std: program.pkgs.any(|p| p.trust is .Std) }
     for file in program.files {
         // A broken file blocks verification of this snapshot. Continue
         // discovery so callers see the names in every readable sibling.
