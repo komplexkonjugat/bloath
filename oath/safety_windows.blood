@@ -101,7 +101,7 @@ priv fn version_spec(src: [u8], image: SafetyImage, key: VersionKey) -> oath.cor
 
 priv fn suggest_versions(src: [u8], image: SafetyImage, frame: u64) -> Option<VersionProof> fails { Problem } {
     let m = image.wire.module
-    let flow = safety_flow(m,frame)?
+    let flow = safety_flow(m,frame,false,image.calls)?
     let key = VersionKey { original: sha(src), frame }
     for w in oath.prover.windows(flow,m.functions[frame].function.slots.len()) {
         let input = window_input(m,frame,w) ?? continue

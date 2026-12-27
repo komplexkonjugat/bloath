@@ -7,6 +7,7 @@ struct SafetyImage {
     wire: compiler.BirWire
     frames: Vec<Vec<u8>>
     starts: Vec<u64>
+    calls: Vec<u32>
 }
 
 fn safety_image(bytes: [u8]) -> SafetyImage fails { Problem } {
@@ -40,7 +41,8 @@ fn safety_image(bytes: [u8]) -> SafetyImage fails { Problem } {
     }
     let original = compiler.write_envelope(d.wire.clone(),d.frames.clone(),31) ?? fail bad
     if !std.bytes.eq(original.view_of(),bytes) { fail bad }
-    SafetyImage { wire: move d.wire, frames: move d.frames, starts }
+    let calls = verified_calls(d.wire,bytes)
+    SafetyImage { wire: move d.wire, frames: move d.frames, starts, calls }
 }
 
 @derive(Eq, bind.Pack)

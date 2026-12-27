@@ -141,11 +141,11 @@ priv fn project_substitution(prog: blood.query.ClosedBundle, id: blood.link.Unit
     let edits = match move authority {
         .Safety { original, proof } => {
             let src = original.view_of()
-            match_safety_unit(safety_image(src)?,stock,proof.requests)?
+            match_safety_unit(safety_image(src)?,stock,d.folded,proof.requests)?
             let dst = batch_bytes(src,proof.requests)?
             let checked = authorize_safety(src,dst.view_of(),0,proof)?
             for s in checked.sites { promote(mut next.function.blocks[s.block].insts[s.instruction])? }
-            match_safety_unit(safety_image(dst.view_of())?,next,proof.requests)?
+            match_safety_unit(safety_image(dst.view_of())?,next,d.folded,proof.requests)?
             move proof.requests
         }
         .Total { program: p, host, proof, sites } => {

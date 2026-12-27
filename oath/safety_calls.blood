@@ -1,0 +1,103 @@
+/// Summaries belong to this particular decoded closure. A certificate
+/// never supplies a callee list, a return value or an entry assumption.
+namespace oath
+
+// write_call_mut_op emits a row even for a read-only call. Its argument
+// vector extends only through the last mut argument. Check both this
+// metadata and the actual conventions at the call and the definition.
+priv fn mutable_calls(f: compiler.BirFunction) -> bool {
+    f.call_muts.any(|row| row.args.len() != 0)
+}
+
+// Use the callee's own typed entry, even for an internal definition.
+// Demand a guard theorem for every partial operation, including checks
+// already inferred by Blood. No prefix, caller bounds or edits here.
+priv fn safe_callee(m: compiler.BirModule, frame: u64, calls: Vec<u32>, subject: str)
+    -> bool fails { Problem }
+{
+    let f = m.functions[frame].function
+    if f.budget is .Some || f.fails is .Some || f.uses_arena || f.needs.len() != 0 ||
+       f.call_caps.len() != 0 || mutable_calls(f) || f.wired.len() != 0 ||
+       f.params.any(|p| !(p.convention is .Read)) || !f.blocks.any(|b| b.term is .Return) ||
+       f.blocks.any(|b| b.term is .Trap | .Interrupt) { return false }
+    let flow = frame_flow(f,m.types,f.def,false,safety_data(m,f,calls))?
+    let required: Vec<(u64,u64)> = []
+    for i in 0..flow.blocks.len() {
+        for j in 0..flow.blocks[i].ops.len() {
+            let a = flow.blocks[i].ops[j]
+            if a.rule is .Opaque { return false }
+            // IndexMax has its own evaluator premise in addition to the
+            // length test. A store through a view could write caller memory.
+            if a.rule is .Load | .Store {
+                let op = f.blocks[i].insts[j].op
+                if op is .LoadPlace { place, .. } | .StorePlace { place, .. } &&
+                   place.projections.any(|p| p is .Index { bounds: .IndexMax, .. }) { return false }
+                if a.rule is .Store && m.types[f.slots[a.x].ty.to_u64()] is .Slice { return false }
+            }
+            if a.checked || a.rule is .Load | .Store | .Div | .Rem | .Shl | .Shr | .Neg ||
+               a.rule is .Add | .Sub | .Mul &&
+               !(f.blocks[i].insts[j].op is .Binary { op: .IntAddWrap | .IntSubWrap | .IntMulWrap, .. }) {
+                flow.blocks[i].ops[j].checked = true
+                required.push((i,j))
+            }
+        }
+    }
+    let plan = propose_ranges(flow) ?? return false
+    if plan.sites != required || plan.results.any(|row| row.any(|r| r.shape is .Unknown)) { return false }
+    let sites = [OptSite { definition: f.def, frame, block: i, instruction: j } for (i,j) in required]
+    let key = ("oath.callee.v1",(subject.clone(),frame),plan.clone())
+    let spec = safety_module(sha(blood.codec.pack(key).view_of()),conditions(flow,plan)?,sites)?
+    let proof = safety_certificate(spec,sites.len())?
+    let _ = check_safety_module(spec,proof.view_of())?
+    true
+}
+
+// Follow direct edges from the selected root only. Each successful
+// leaf releases one count per incoming call site. A missing definition,
+// a failed proof or a cycle leaves a positive count forever. In
+// particular the root can never discharge a back edge into itself.
+priv fn verified_calls(w: compiler.BirWire, bytes: [u8]) -> Vec<u32> {
+    let m = w.module
+    let n = m.functions.len()
+    if n < 2 || m.functions[0].def != m.entry ||
+       !m.functions[0].function.blocks.any(|b| b.insts.any(|i| i.op is .Call)) { return [] }
+    let rows = Map.new<u32,u64>()
+    for i in 0..n { rows.insert(m.functions[i].def,i) }
+    let parents: Vec<Vec<u64>> = [[] for _ in 0..n]
+    let pending = Vec.filled(n,0u64)
+    let seen = Vec.filled(n,false)
+    let work: Vec<u64> = [0]
+    seen[0] = true
+    let ready: Vec<u64> = []
+    while work.len() != 0 {
+        let i = work.pop() ?? return []
+        for b in m.functions[i].function.blocks {
+            for inst in b.insts {
+                let .Call { callee, .. } = inst.op else { continue }
+                pending[i] += 1
+                let child = rows.get_cloned(callee) ?? continue
+                if child == 0 || !(m.refs[callee.to_u64()] is .Callee) { continue }
+                parents[child].push(i)
+                if !seen[child] { seen[child] = true; work.push(child) }
+            }
+        }
+        if i != 0 && pending[i] == 0 { ready.push(i) }
+    }
+    if ready.len() == 0 { return [] }
+    let verified = blood.prove.VerifiedModule.new(m) ?? return []
+    verified.set_has_entry(!(w.entry_abi is .Library))
+    let subject = sha(bytes)
+    let calls: Vec<u32> = []
+    while ready.len() != 0 {
+        let i = ready.pop() ?? return []
+        let f = m.functions[i].function
+        verified.check_unit(f) ?? continue
+        if !(safe_callee(m,i,calls,subject) ?? false) { continue }
+        calls.push(f.def)
+        for p in parents[i] {
+            pending[p] -= 1
+            if p != 0 && pending[p] == 0 { ready.push(p) }
+        }
+    }
+    calls
+}

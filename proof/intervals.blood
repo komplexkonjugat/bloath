@@ -33,6 +33,7 @@ pub struct Action {
     value: u64 = 0
     width: u64 = 64
     signed: bool = false
+    text: bool = false
     source_max: u64 = std.u64.MAX
     checked: bool = false
 }
@@ -106,6 +107,7 @@ priv fn output(a: Action, x: Bounds, y: Bounds, safe: bool) -> Bounds {
     match a.rule {
         .Copy | .Take | .Store => x
         .Literal => word(a.value,a.value)
+        .PureOpaque if a.text => Bounds { shape: .Array, hi: std.u64.MAX }
         .PureOpaque => if a.value == 0 { Bounds { shape: .Data } } else { any }
         .PureStore => Bounds { shape: .Data }
         .Empty => Bounds { shape: .Array }
@@ -141,7 +143,8 @@ priv fn remember(mut facts: Vec<Difference>, d: Difference) {
 // when the branch supplied enough slack.
 priv fn propagate(mut s: Intervals, a: Action, y: Bounds, safe: bool) {
     if a.rule is .Store { return }
-    if s.differences.len() == 0 && !(a.rule is .Length) { return }
+    let equal_length = a.rule is .Length || a.rule is .Copy && s.values[a.x].shape is .Array
+    if s.differences.len() == 0 && !equal_length { return }
     let keep: Vec<Difference> = []
     let copy = a.rule is .Copy | .Take | .Length
     let add = a.rule is .Add && safe && y.lo == y.hi
@@ -156,7 +159,7 @@ priv fn propagate(mut s: Intervals, a: Action, y: Bounds, safe: bool) {
             if d.upper == a.x { remember(mut keep,Difference { lower: d.lower, upper: a.dst, gap: d.gap }) }
         }
     }
-    if a.rule is .Length {
+    if equal_length {
         remember(mut keep,Difference { lower: a.dst, upper: a.x, gap: 0 })
         remember(mut keep,Difference { lower: a.x, upper: a.dst, gap: 0 })
     }
