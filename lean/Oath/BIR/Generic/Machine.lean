@@ -1,0 +1,263 @@
+import Oath.BIR.Generic.Packets
+import Oath.BIR.Decode
+
+/- One flat fetch space for the linked definitions. Slot and register
+   addresses remain distinct. The same instruction can run at different
+   stack depths, with different loans and after different external events. -/
+namespace Oath.BIR.Generic
+
+-- Lean's sparse matcher and unbounded Nat.bitwise both pull in
+-- WellFounded.fixF. Use ordinary cases and finite-width recursion.
+set_option backward.match.sparseCases false
+
+structure Integer where
+  bits : Nat
+  signed : Bool
+  deriving DecidableEq
+
+def Integer.modulus (t : Integer) : Nat := 2^t.bits
+
+def Integer.value (t : Integer) (a : Nat) : Int :=
+  if t.signed && a ≥ t.modulus / 2 then (a : Int) - t.modulus else a
+
+def Integer.encode (t : Integer) (x : Int) := (x % (t.modulus : Int)).toNat
+
+def Integer.fits (t : Integer) (x : Int) : Bool :=
+  let n : Int := t.modulus
+  if t.signed then decide (-(n/2) ≤ x ∧ x < n/2) else decide (0 ≤ x ∧ x < n)
+
+inductive Arithmetic where
+  | add | sub | mul | div | rem | neg | shl | shr
+  deriving DecidableEq
+
+def Arithmetic.tags : Arithmetic → Nat × Nat
+  | .add => (0,27) | .sub => (1,28) | .mul => (2,29)
+  | .div => (3,30) | .rem => (4,31) | .neg => (0,9)
+  | .shl => (12,32) | .shr => (13,33)
+
+inductive Check where
+  | arithmetic (dst : Nat) (type : Integer) (op : Arithmetic) (x y : Nat)
+  | load (dst slot idx : Nat)
+  | store (slot idx src : Nat)
+  deriving DecidableEq
+
+def Check.tags : Check → Nat × Nat
+  | .arithmetic _ _ op .. => op.tags
+  | .load .. | .store .. => (0,1)
+
+def Check.roles : Check → List Wire.Role
+  | .arithmetic .. => [.arithmetic]
+  | .load .. => [.ownership,.bounds]
+  | .store .. => [.bounds]
+
+inductive Action where
+  | guard (check : Check) (mode : Bounds)
+  | literal (dst value : Nat)
+  | copy (dst src : Loc) (take : Bool)
+  | cast (dst : Nat) (fromTy toTy : Integer) (src : Nat)
+  | binary (dst : Nat) (type : Integer) (tag x y : Nat)
+  | fill (dst size src : Nat)
+  | length (dst slot : Nat)
+  | jump (target : Nat)
+  | branch (cond yes no : Nat)
+  | switch (discr : Nat) (cases : List (Nat × Nat)) (fallback : Nat)
+  | ret (reg : Nat)
+  | trap (kind : Nat)
+  | interrupt
+  | effect (bytes : List Nat)
+  deriving DecidableEq
+
+structure Instruction where
+  action : Action
+  origin : Origin := none
+  frame : Nat := 0
+  first : Nat := 0
+  stop : Nat := 0
+  fields : List Wire.Span := []
+  deriving DecidableEq
+
+abbrev Code := List (Site × Instruction)
+
+def fetch (p : Code) (k : Site) := p.lookup k
+
+-- A failed requirement reached through a call is attributed to the
+-- suspended call instruction. Other failures keep the faulting origin.
+def blame (p : Code) (s : State) (kind : Nat) (o : Origin) : Nat × Origin :=
+  if kind = 4 then
+    match s.saved with
+    | caller::_ =>
+      let k : Site := ⟨caller.id,caller.frame.block,caller.frame.pc⟩
+      (caller.id,(fetch p k).bind Instruction.origin)
+    | [] => (s.id,o)
+  else (s.id,o)
+
+def word (s : State) (r : Nat) : Option Nat := do
+  let .word n ← s.frame.get (.reg r) | none
+  return n
+
+def write (s : State) (d v : Nat) := s.write (.reg d) (.word v)
+
+/- A failed checked division can have either trap. In particular signed
+   minimum with -1 is invalid for remainder too. Truncation toward zero is
+   shared by the two operations. Trap numbers are BirTrapKind wire tags. -/
+def calculate (t : Integer) (op : Arithmetic) (a b : Nat) : Except Nat Nat :=
+  let x := t.value a
+  let y := t.value b
+  let checked := fun z => if t.fits z then Except.ok (t.encode z) else .error 0
+  match op with
+  | .add => checked (x+y)
+  | .sub => checked (x-y)
+  | .mul => checked (x*y)
+  | .neg => checked (-x)
+  | .div | .rem =>
+    if b = 0 then .error 1
+    else if t.signed && a == t.modulus/2 && b == t.modulus-1 then .error 0
+    else .ok (t.encode (if op = .div then x.tdiv y else x.tmod y))
+  | .shl => if b < t.bits then .ok ((a <<< b) % t.modulus) else .error 2
+  | .shr => if b < t.bits then .ok (t.encode (x / (2^b))) else .error 2
+
+def bits (f : Bool → Bool → Bool) : Nat → Nat → Nat → Nat
+  | 0,_,_ => 0
+  | n+1,a,b => (f (a%2 == 1) (b%2 == 1)).toNat + 2 * bits f n (a/2) (b/2)
+
+def plain (t : Integer) (tag a b : Nat) : Option Nat :=
+  let x := t.value a
+  let y := t.value b
+  match tag with
+  | 5 => some (t.encode (x+y))
+  | 6 => some (t.encode (x-y))
+  | 7 => some (t.encode (x*y))
+  | 9 => some (bits (· && ·) t.bits a b)
+  | 10 => some (bits (· || ·) t.bits a b)
+  | 11 => some (bits (· != ·) t.bits a b)
+  | 21 => some (decide (x = y)).toNat
+  | 22 => some (decide (x ≠ y)).toNat
+  | 23 => some (decide (x < y)).toNat
+  | 24 => some (decide (x ≤ y)).toNat
+  | 25 => some (decide (x > y)).toNat
+  | 26 => some (decide (x ≥ y)).toNat
+  | _ => none
+
+structure View where
+  size : Nat
+  read : Nat → Nat
+  store : Nat → Nat → State × Memory
+
+def view (s : State) (m : Memory) (slot : Nat) : Option View := do
+  match ← s.frame.get (.slot slot) with
+  | .array n a =>
+    return ⟨n,a,fun i v => (s.write (.slot slot) (.array n (storeByte a i v)),m)⟩
+  | .loan t =>
+    guard (t < m.loans.next)
+    let r ← m.loans.rights.live t
+    return ⟨r.size,fun i => m.heap (r.base+i),fun i v =>
+      ({s with frame := {s.frame with pc := s.frame.pc+1}},m.write r i v)⟩
+  | _ => failure
+
+/- Resolve the guard independently of the annotation. Unknown operands
+   allow an arbitrary interaction and cannot establish the precondition. -/
+def Check.eval (c : Check) (s : State) (m : Memory) :
+    Option (Except Nat (State × Memory)) := do
+  match c with
+  | .arithmetic d t op x y =>
+    let a ← word s x
+    let b ← word s y
+    guard (a < t.modulus ∧ b < t.modulus)
+    return (calculate t op a b).map fun v => (write s d v,m)
+  | .load d slot ix =>
+    let a ← view s m slot
+    let i ← word s ix
+    return if i < a.size then .ok (write s d (a.read i),m) else .error 3
+  | .store slot ix src =>
+    let a ← view s m slot
+    let i ← word s ix
+    let v ← word s src
+    return if i < a.size then .ok (a.store i v) else .error 3
+
+def Precondition (c : Check) (s : State) (m : Memory) :=
+  ∃ result, c.eval s m = some (.ok result)
+
+def Check.index (s : State) : Check → Option Nat
+  | .load _ _ i | .store _ i _ => word s i
+  | _ => none
+
+def finish (s : State) (m : Memory) (e : Exit) : Packets.Op (.run s) :=
+  .tick (.stop s e) m.unwind
+
+def checked (s : State) (m : Memory) (o : Origin) (c : Check) (b : Bounds) :
+    Packets.Op (.run s) :=
+  if let .indexMax n := b then
+    if (c.index s).any (n < ·) then finish s m (.proofGap o) else resolve
+  else resolve
+where
+  resolve : Packets.Op (.run s) :=
+    match c.eval s m with
+    | none => .request []
+    | some (.ok (t,u)) => .tick (.run t) u
+    | some (.error k) => finish s m (if b = .proved then .proofGap o else .trap k o)
+
+theorem replacement (h : Precondition c s m) (o : Origin) :
+    checked s m o c .proved = checked s m o c .checked := by
+  obtain ⟨⟨t,u⟩,ok⟩ := h
+  simp only [checked,checked.resolve,ok]
+
+def execute (s : State) (m : Memory) (i : Instruction) : Packets.Op (.run s) :=
+  let go := fun t => Packets.Op.tick (s := s) (.run t) m
+  match i.action with
+  | .guard c b => checked s m i.origin c b
+  | .literal d v => go (write s d v)
+  | .copy d x take =>
+    match s.frame.get x with
+    | some v => go (s.write d v (if take then some x else none))
+    | none => .request []
+  | .cast d src dst x =>
+    match word s x with
+    | some a => go (write s d (dst.encode (src.value a)))
+    | none => .request []
+  | .binary d t tag x y =>
+    match (do plain t tag (← word s x) (← word s y)) with
+    | some v => go (write s d v)
+    | none => .request []
+  | .fill d n x =>
+    match word s x with
+    | some v => go (s.write (.reg d) (.array n (fun _ => v)))
+    | none => .request []
+  | .length d slot =>
+    match view s m slot with
+    | some a => go (write s d a.size)
+    | none => .request []
+  | .jump j => go (s.goto j)
+  | .branch c y n =>
+    match word s c with
+    | some 1 => go (s.goto y)
+    | some 0 => go (s.goto n)
+    | _ => finish s m .unsupported
+  | .switch x cases fallback =>
+    match word s x with
+    | some a => go (s.goto ((cases.lookup a).getD fallback))
+    | none => finish s m .unsupported
+  | .ret r =>
+    match s.frame.get (.reg r), s.saved with
+    | some v, [] => finish s m (.returned v)
+    | some v, caller::rest => .tick (.run (caller.resume rest v)) m.leave
+    | none, _ => finish s m .unsupported
+  | .trap k => finish s m (.trap k i.origin)
+  | .interrupt => .interrupt i.origin
+  | .effect bytes => .request bytes
+
+def dispatch (p : Code) : (i : Config) → Packets.machine.Op i
+  | (.stop ..,_) => Packets.Op.done
+  | (.run s,w) =>
+    match fetch p (point s) with
+    | some i => execute s w.memory i
+    | none => finish s w.memory .unsupported
+
+theorem opaque_step (hit : fetch p (point s) = some i) (effect : i.action = .effect bytes)
+    (w : World) (r : Reply) :
+    Step (dispatch p) (.run s,w)
+      (r.transfer.next s,⟨r.update w.memory,.interaction (point s) bytes r.events::w.history⟩) := by
+  apply request_step
+  simp only [dispatch,hit,execute,effect]
+  rfl
+
+end Oath.BIR.Generic
