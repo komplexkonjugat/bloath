@@ -359,12 +359,58 @@ theorem floatRead_sound (ok : floatRead l slot d i = true)
   · intro h
     simp [checked,checked.resolve,Check.eval,live,index,Nat.not_lt.mpr h]
 
+def Layout.borrowPayload (l : Layout) (t : Nat) : Bool :=
+  match nth l.types t with
+  | some .text => true
+  | some (.record id) => (l.records.lookup id).any fun fields =>
+    fields.all fun k => (nth l.types k).any (fun ty => ty matches .text | .number _ | .float _ | .boolean)
+  | _ => false
+
+-- A Read has a loan id after its ownership place. Compare the actual
+-- projections, ignoring only the distinct byte positions of their tags.
+def borrowedRead (l : Layout) (d slot t u : Nat) (i j : Index) : Decoded :=
+  match l.slot slot with
+  | some (.record id) =>
+    if t = u ∧ i.reg = j.reg ∧ i.elem = j.elem ∧ i.mode = .proved ∧ j.mode = .proved ∧
+        l.records.lookup id = some [t] ∧ nth l.types t = some (.buffer i.elem) ∧
+        nth l.regs d = some i.elem ∧ l.reg i.reg = some (.number ⟨64,false⟩) ∧ l.borrowPayload i.elem then
+      plainOp (.borrow d slot i.reg)
+    else none
+  | _ => none
+
+theorem borrowedRead_adequate (ok : borrowedRead l d slot t u i j = some (op,fields))
+    (hit : fetch p (point s) = some inst) (act : inst.action = op) (w : World)
+    (live : s.frame.get (.slot slot) = some (.array n a)) (index : word s i.reg = some k) :
+    (∃ id, l.slot slot = some (.record id) ∧ l.records.lookup id = some [t]) ∧
+    t = u ∧ i.reg = j.reg ∧ i.elem = j.elem ∧ i.mode = .proved ∧ j.mode = .proved ∧
+    nth l.types t = some (.buffer i.elem) ∧ nth l.regs d = some i.elem ∧
+    l.reg i.reg = some (.number ⟨64,false⟩) ∧ l.borrowPayload i.elem ∧ fields = [] ∧
+    (Precondition (.bufGet d slot i.reg) s w.memory ↔ k < n) ∧
+    (k < n → ∀ result, Step (dispatch p) (.run s,w) (.run (s.write (.reg d) result),w)) ∧
+    (n ≤ k → execute s w.memory inst = finish s w.memory (.proofGap inst.origin)) := by
+  unfold borrowedRead at ok
+  split at ok
+  · next id root =>
+    split at ok
+    · next valid =>
+      cases ok
+      obtain ⟨ty,reg,elem,b,c,decl,buf,dst,ix,payload⟩ := valid
+      obtain ⟨bound,step,gap,_⟩ := borrow_frame hit act w live index
+      exact ⟨⟨id,root,decl⟩,ty,reg,elem,b,c,buf,dst,ix,payload,rfl,bound,
+        fun h v => (step h _).mpr ⟨v,rfl⟩,gap⟩
+    · contradiction
+  · contradiction
+
 def loadOp (l : Layout) (own : Option Ownership) : Read Decoded := do
   let d ← uint
   let p ← placeAt l.stop .bounds
   let some (.copy dst q) := own | do
     let some (.read dst q) := own | return none
-    if dst ≠ d ∨ p.slot ≠ q.slot ∨ p.path ≠ q.path then return none
+    if dst ≠ d ∨ p.slot ≠ q.slot then return none
+    if let [.field 0 t,.index i] := p.path then
+      let [.field 0 u,.index j] := q.path | return none
+      return borrowedRead l d p.slot t u i j
+    if p.path ≠ q.path then return none
     if p.path.isEmpty then return plainOp (.copy (.reg d) (.slot p.slot) false)
     if let [.variant tag field ty] := p.path then
       let some (.enumeration decl) := l.slot p.slot | return none

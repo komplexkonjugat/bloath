@@ -155,6 +155,7 @@ def main (args : List String) : IO Unit := do
           "V31.floatCast_range","V31.floatCast_checked","V31.floatCast_frame",
           "V31.FloatOp.sound","V31.floatBits_adequate","V31.Lanes.adequate","V31.floatRead_sound",
           "V31.Layout.recordBuffer_sound","V31.recordLength_sound",
+          "borrow_frame","V31.borrowedRead_adequate",
           "assign_iff","assign_step","assign_frame","pure_register","pure_slot",
           "bufGet_iff","bufSet_iff","bufSet_frame","Batch.Exact.buffer",
           "strLen_frame","strByte_iff","strByte_frame","Batch.Exact.oneBound","Batch.Exact.strByte",
@@ -169,6 +170,7 @@ def main (args : List String) : IO Unit := do
             (fun n => generic.contains s!"Oath.BIR.Generic.{n}") &&
       ["unsafe_among_safe","opaque_index","proof_gap","late_visit",
        "vec_decode","vec_refusal","record_decode","stale_buffer","data_decode","data_frames",
+       "borrow_decode","borrow_refusal","window_refusal",
        "floatCast_decode","floatCast_refusal","float_decode","float_refusal",
        "floatBits_decode","floatBits_refusal","lanes_decode","lanes_refusal",
        "enum_decode","enum_refusal","inactive_payload",

@@ -27,8 +27,12 @@ struct SafetyData {
 }
 
 priv fn needs_record_layouts(f: compiler.BirFunction) -> bool {
-    f.blocks.any(|b| b.insts.any(|i|
-        i.op is .BufLen { source: .Place { place }, .. } && place.projections.len() > 1))
+    f.blocks.any(|b| b.insts.any(|i| match i.op {
+        .BufLen { source: .Place { place }, .. } => place.projections.len() > 1
+        .LoadPlace { place, .. } => i.ownership is .Some(.Read) && place.projections.len() == 2 &&
+            place.projections[1] is .Index { bounds: .Proved, .. }
+        _ => false
+    }))
 }
 
 // A 32-bit C record can narrow a transparent handle or an array of

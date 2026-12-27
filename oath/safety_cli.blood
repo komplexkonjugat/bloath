@@ -108,6 +108,13 @@ priv fn safety_goal(inst: compiler.BirInst, types: Vec<compiler.BirTypeNode>, so
             "index < length"
         }
         .StrByte { bounds: .Checked, .. } | .BufGet { bounds: .Checked, .. } | .BufSet { bounds: .Checked, .. } => "index < length"
+        // A half-open window may end at the length. The UTF-8 test is
+        // independent and remains even if Blood proved the byte range.
+        .SliceSub { bounds: .Checked, .. } | .BufSlice { bounds: .Checked, .. } => "start <= end <= length"
+        .StrSlice { bounds: .Proved, .. } => "both offsets are UTF-8 boundaries"
+        .StrSlice => "start <= end <= byte length and both offsets are UTF-8 boundaries"
+        .BufStrView { bounds: .Proved, .. } => "selected bytes are valid UTF-8"
+        .BufStrView => "from <= to <= byte length and selected bytes are valid UTF-8"
         // These checks remain open. A vector access needs the entire span,
         // measured in elements for typed slices and bytes for raw loads/stores.
         .LaneGet { bounds: .Checked, .. } => "index < lane count"
@@ -277,7 +284,9 @@ fn SafetyReview.inventory(mut s: SafetyReview, f: compiler.BirFunction, types: V
             let inst = b.insts[j]
             let a = safety_action(f,types,inst,data)
             let site = OptSite { definition: f.def, frame: 0, block: b.id.to_u64(), instruction: j }
-            if a.rule is .Opaque { s.record_open(site,compiler.bir_op_name(inst.op),source.location(inst.origin)) }
+            if a.rule is .Opaque && borrowed_index(f,types,inst,data) is .None {
+                s.record_open(site,compiler.bir_op_name(inst.op),source.location(inst.origin))
+            }
             if inst.op is .Call { args, .. } | .CallFn { args, .. } | .CCall { args, .. } {
                 s.argument_bounds(args,inst,source,site)
                 continue
@@ -375,7 +384,7 @@ priv fn open_unit_report(tool: Compiler, input: Capture, opt: Options, target: T
     let f = blood.link.decode_unit_body(unit) ?? return .None
     let types = unit.unit.types
     // The unit-only inventory lacks the linked nominal declarations.
-    // Defer a nested length to the same full link used by build.
+    // Defer projected vector operations to the same full link used by build.
     if needs_record_layouts(f) { return .None }
     if !f.reg_types.any(|ty| types.get_cloned(ty.to_u64()) is .Some(.Struct | .Enum | .Str)) ||
        f.params.any(|p| p.convention is .Inout) { return .None }
