@@ -231,13 +231,15 @@ theorem Body.Verified.guard_step {b : Body} {mode : Bounds} (v : b.Verified know
 -- never through a loan from the caller. No guard bound is assumed here.
 def interior (s : State) (m : Memory) : Action → Prop
   | .ret _ => False
-  | .guard (.store slot ..) _ => ∃ n a, s.frame.get (.slot slot) = some (.array n a)
+  | .guard (.store slot _ _ t) _ => ∃ n a, t.storage = .owned n ∧
+      s.frame.get (.slot slot) = some (.owned t.width n a)
   | .copy _ x _ => ∃ v, s.frame.get x = some v
   | .complement _ w x => ∃ v, operand s w x = some v
   | .cast _ t _ x | .negWrap _ t x => ∃ v, operand s t.bits x = some v
-  | .fill _ _ x | .switch x .. => ∃ v, word s x = some v
+  | .fill _ n x w => ∃ v, initializer s w n x = some v
+  | .switch x .. => ∃ v, word s x = some v
   | .binary _ t tag x y => ∃ v, (do plain t tag (← word s x) (← word s y)) = some v
-  | .length _ slot => ∃ a, view s m slot = some a
+  | .length _ slot shape => ∃ a, view s m slot shape = some a
   | .strLen _ x => ∃ n a, s.frame.get (.reg x) = some (.array n a)
   | .branch x .. => word s x = some 0 ∨ word s x = some 1
   | _ => True
@@ -257,15 +259,26 @@ theorem guard_frame {c : Check} {mode : Bounds} (ok : c.eval s m = some (.ok (t,
     cases h : calculate t op a b <;> simp [h,Except.map] at ok
     obtain ⟨rfl,rfl⟩ := ok
     exact ⟨rfl,rfl,rfl⟩
-  case store slot ix src =>
-    obtain ⟨n,a,own⟩ := operands
-    simp [Check.eval,view,own,Option.bind_eq_some_iff] at ok
-    obtain ⟨_,_,_,_,ok⟩ := ok
-    split at ok <;> cases ok <;> exact ⟨rfl,rfl,rfl⟩
-  case load =>
+  case store slot ix src shape =>
+    obtain ⟨w,storage⟩ := shape
+    obtain ⟨n,a,rfl,own⟩ := operands
+    by_cases small : n < 2^64
+    · simp [Check.eval,view,own,guard,small,Option.bind_eq_some_iff] at ok
+      obtain ⟨_,_,_,_,ok⟩ := ok
+      split at ok <;> cases ok <;> exact ⟨rfl,rfl,rfl⟩
+    · simp [Check.eval,view,own,guard,small] at ok
+      contradiction
+  case load _ _ _ shape =>
     simp [Check.eval,Option.bind_eq_some_iff] at ok
-    obtain ⟨_,_,_,_,ok⟩ := ok
-    split at ok <;> cases ok <;> exact ⟨rfl,rfl,rfl⟩
+    obtain ⟨a,_,i,_,ok⟩ := ok
+    by_cases hit : i < a.size
+    · by_cases raw : a.read i < 2^shape.width
+      · simp [readAt,hit,guard,raw] at ok
+        obtain ⟨rfl,rfl⟩ := ok
+        exact ⟨rfl,rfl,rfl⟩
+      · simp [readAt,hit,guard,raw] at ok
+        contradiction
+    · simp [readAt,hit] at ok
   all_goals
     simp [Check.eval,Option.bind_eq_some_iff] at ok
     obtain ⟨val,_,ok⟩ := ok

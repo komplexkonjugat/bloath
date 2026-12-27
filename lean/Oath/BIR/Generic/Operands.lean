@@ -159,19 +159,37 @@ structure Layout where
   drops : List Nat := []
   enums : EnumLayouts := []
   records : RecordLayouts := []
+  slotKinds : List Nat := []
 
 def Layout.reg (l : Layout) (d : Nat) := (nth l.regs d).bind (nth l.types)
 
 def Layout.slot (l : Layout) (s : Nat) := (nth l.slots s).bind (nth l.types)
 
-def Layout.indexed (l : Layout) (slot elem idx v : Nat) : Bool :=
-  let root := (nth l.slots slot).bind (nth l.types)
-  let indexType := (nth l.regs idx).bind (nth l.types)
-  let valid := match root with
-    | some (.array t _) | some (.slice t) => t == elem
-    | _ => false
-  valid && nth l.regs v == some elem && indexType == some (.number ⟨64,false⟩) &&
-    ((nth l.types elem).any fun t => t matches .number _ | .boolean)
+-- ParamInout (5) may alias caller storage. Even a whole-slot transfer
+-- needs the caller's loan semantics, so keep these accesses open.
+def Layout.inoutSequence (l : Layout) (slot : Nat) : Bool :=
+  decide (nth l.slotKinds slot = some 5) && (l.slot slot matches some (.array ..) | some (.slice _))
+
+-- ParamBorrow (4) includes fixed arrays with a read-only extent.
+def Layout.sequence (l : Layout) (slot : Nat) : Option (Nat × Storage) :=
+  if l.inoutSequence slot then none else
+  match l.slot slot with
+  | some (.array t n) =>
+    some (t,if nth l.slotKinds slot = some 4 then .slice (some n) else .owned n)
+  | some (.slice t) => some (t,.slice none)
+  | _ => none
+
+def Layout.elementWidth (l : Layout) (elem : Nat) (floats := false) : Option Nat :=
+  match nth l.types elem with
+  | some (.number t) => some t.bits
+  | some .boolean => some 1
+  | some (.float w) => if floats ∧ (w = 32 ∨ w = 64) then some w else none
+  | _ => none
+
+def Layout.indexed (l : Layout) (slot elem idx v : Nat) (floats := false) : Option Shape := do
+  let (t,storage) ← l.sequence slot
+  guard (t = elem ∧ nth l.regs v = some elem ∧ l.reg idx = some (.number ⟨64,false⟩))
+  return ⟨← l.elementWidth elem floats,storage⟩
 
 structure Index where
   reg : Nat
@@ -214,6 +232,12 @@ def projectionAt (ids : Locals) (stop : Nat) (role : Role) : Read Projection := 
 structure Place where
   slot : Nat
   path : List Projection
+
+-- A slice binding can be initialized or rebound without changing its
+-- elements. A borrowed parameter also protects the binding itself.
+def Layout.immutableWrite (l : Layout) (p : Place) : Bool :=
+  (l.sequence p.slot matches some (_,.slice _)) &&
+    (decide (nth l.slotKinds p.slot = some 4) || !p.path.isEmpty)
 
 def Place.fields (p : Place) : Bool :=
   !p.path.isEmpty && p.path.all (fun q => q matches .field ..)

@@ -3,6 +3,7 @@ import Oath.Examples
 import Checks.PrimeSpec
 import Checks.Multisite
 import Checks.Scalars
+import Checks.Arrays
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
 
@@ -359,6 +360,42 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Generic.Legacy.binary
 #print axioms Oath.BIR.Generic.Legacy.cast
 #print axioms Oath.BIR.Generic.Legacy.denial
+#print axioms Oath.BIR.Generic.fill_step
+#print axioms Oath.BIR.Generic.fill_invalid
+#print axioms Oath.BIR.Generic.owned_view
+#print axioms Oath.BIR.Generic.slice_view
+#print axioms Oath.BIR.Generic.owned_mismatch
+#print axioms Oath.BIR.Generic.slice_mismatch
+#print axioms Oath.BIR.Generic.slice_lookup
+#print axioms Oath.BIR.Generic.length_step
+#print axioms Oath.BIR.Generic.checked_index
+#print axioms Oath.BIR.Generic.load_iff
+#print axioms Oath.BIR.Generic.load_step
+#print axioms Oath.BIR.Generic.store_step
+#print axioms Oath.BIR.Generic.store_frame
+#print axioms Oath.BIR.Generic.read_after_write
+#print axioms Oath.BIR.Generic.access_invalid
+#print axioms Oath.BIR.Generic.immutable_store
+#print axioms Oath.BIR.Generic.shape_invalid
+#print axioms Oath.BIR.Generic.index_invalid
+#print axioms Oath.BIR.Generic.source_invalid
+#print axioms Oath.BIR.Generic.element_invalid
+#print axioms Oath.BIR.Generic.V31.immutable_refused
+#print axioms Oath.BIR.Generic.V31.borrowed_write
+#print axioms Oath.BIR.Generic.V31.slice_binding
+#print axioms Oath.BIR.Generic.V31.inout_open
+#print axioms Oath.BIR.Generic.V31.Layout.indexed_not_inout
+#print axioms Oath.BIR.Generic.V31.fill_decode
+#print axioms Oath.BIR.Generic.V31.length_decode
+#print axioms Oath.BIR.Generic.V31.load_decode
+#print axioms Oath.BIR.Generic.V31.store_decode
+#print axioms Oath.BIR.Generic.Legacy.index_step
+#print axioms Oath.BIR.Generic.Legacy.fill
+#print axioms Oath.BIR.Generic.Legacy.load
+#print axioms Oath.BIR.Generic.Legacy.store
+#print axioms Oath.BIR.Generic.Legacy.slice_load
+#print axioms Oath.BIR.Generic.Legacy.slice_length
+#print axioms Oath.BIR.Generic.Legacy.slice_index
 #print axioms Oath.BIR.Generic.V31.floatCast_range
 #print axioms Oath.BIR.Generic.V31.floatCast_checked
 #print axioms Oath.BIR.Generic.V31.floatCast_frame
@@ -479,6 +516,12 @@ import Lean.Util.CollectAxioms
 #print axioms Checks.Scalars.invalid
 #print axioms Checks.Scalars.caller
 #print axioms Checks.Scalars.wrong_blame
+#print axioms Checks.Arrays.drive_reached
+#print axioms Checks.Arrays.linked_reached
+#print axioms Checks.Arrays.rows
+#print axioms Checks.Arrays.slot_writes
+#print axioms Checks.Arrays.malformed
+#print axioms Checks.Arrays.refusals
 #print axioms Checks.Primes.pairs_iff
 #print axioms Checks.Primes.recurrence
 #print axioms Checks.Primes.count_denotes
@@ -487,6 +530,40 @@ import Lean.Util.CollectAxioms
 #print axioms Checks.Primes.substitution
 #print axioms Checks.Primes.refuted
 #print axioms Checks.Primes.mask_refuted
+
+-- Specialize both sides of the parametric correspondence to the actual
+-- old transition functions, for arbitrary inputs. Their sparse matchers
+-- and List indexing import choice. Keep the instance check here, so all
+-- the generic theorems and their dependencies retain the strict audit.
+open Lean Elab Command Oath.BIR Oath.BIR.Generic.Legacy in
+run_cmd liftTermElabM do
+  let rules ← `(show ArrayRules memoryStep ∧
+      SliceRules (fun xs i => xs[i]?) Slice.load Slice.access from by
+    constructor
+    · constructor
+      · intro s d n r v h
+        delta memoryStep
+        simp only [h]
+      · intro s d slot r b o n a i array ix
+        delta memoryStep
+        simp only [array,ix]
+        cases b <;> rfl
+      · intro s slot r src b o n a i v array ix value
+        delta memoryStep
+        simp only [array,ix,value]
+        cases b <;> rfl
+    · refine ⟨fun _ => rfl,fun _ _ => rfl,fun _ _ _ => rfl,?_,fun _ _ _ _ _ => rfl,?_⟩
+      · intro xs i b
+        cases b <;> rfl
+      · intro p xs f d slot r b o i h
+        delta Slice.access
+        simp only [h]
+        rfl)
+  let e ← Term.elabTerm rules none
+  Term.synthesizeSyntheticMVarsNoPostponing
+  if let .error _ := Kernel.check (← getEnv) {} (← instantiateMVars e) then
+    throwError "legacy memory equations rejected by the kernel"
+  logInfo "Checked the memoryStep, Slice.load and Slice.access equations"
 
 open Lean in
 run_cmd
@@ -499,7 +576,7 @@ run_cmd
     let some idx := env.getModuleIdxFor? name | continue
     let origin := env.header.moduleNames[idx.toNat]!
     let constructive := origin == `Oath.BIR.Wire || (`Oath.BIR.Generic).isPrefixOf origin ||
-      ((origin == `Checks.Multisite || origin == `Checks.Scalars) && decl.isTheorem)
+      ([`Checks.Multisite,`Checks.Scalars,`Checks.Arrays].contains origin && decl.isTheorem)
     unless (`Oath).isPrefixOf origin || origin == `Checks.PrimeSpec || constructive do continue
     for ax in ← collectAxioms name do
       if constructive && ax == ``Classical.choice then
@@ -508,7 +585,7 @@ run_cmd
         throwError "{name} depends on forbidden axiom {ax}"
     count := count + 1
   if count == 0 then throwError "expected imported Oath declarations"
-  logInfo m!"Audited {count} declarations in Oath, Checks.PrimeSpec and the multisite and scalar proofs"
+  logInfo m!"Audited {count} declarations in Oath, Checks.PrimeSpec and the multisite, scalar and array proofs"
 
 /- Charge the literal fuel of every closed checker equation in the
    kernel smoke module, including negative cases. A new success or refusal

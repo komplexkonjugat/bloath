@@ -147,10 +147,11 @@ def main (args : List String) : IO Unit := do
            "direct_refused","partial_refused","infinite_refused","interval_refused","total_refused",
            "budget"].all (fun n => refusals.contains s!"Refusal.{n}") do
     throw (IO.userError "incomplete universal refusal or kernel smoke suite")
-  let base := #["Oath","Oath.Examples","Refusal","Checks.PrimeSpec","Checks.Multisite","Checks.Scalars"]
+  let base := #["Oath","Oath.Examples","Refusal","Checks.PrimeSpec","Checks.Multisite","Checks.Scalars",
+    "Checks.Arrays"]
   let names := names ++ refusals
   let generic := names.filter fun n => n.startsWith "Oath.BIR.Generic." ||
-    n.startsWith "Checks.Multisite." || n.startsWith "Checks.Scalars." ||
+    n.startsWith "Checks.Multisite." || n.startsWith "Checks.Scalars." || n.startsWith "Checks.Arrays." ||
     n.startsWith "Refusal.batch_" || n.startsWith "Refusal.generic_"
   unless ["bits_range","digit_succ","bits_digit","Integer.positive","Integer.encode_range",
           "Integer.encode_nat","Integer.encode_value","Integer.halves","Integer.fits_iff",
@@ -170,6 +171,18 @@ def main (args : List String) : IO Unit := do
             (fun n => generic.contains s!"Checks.Scalars.{n}") &&
       ["midpoint","words"].all (fun n => generic.contains s!"Refusal.generic_{n}") do
     throw (IO.userError "incomplete constructive scalar execution or linked controls")
+  unless ["fill_step","fill_invalid","owned_view","slice_view","owned_mismatch","slice_mismatch",
+          "slice_lookup","length_step","checked_index","load_iff","load_step","store_step",
+          "store_frame","read_after_write","access_invalid","immutable_store","shape_invalid",
+          "index_invalid","source_invalid","element_invalid","V31.immutable_refused","V31.borrowed_write",
+          "V31.slice_binding","V31.inout_open","V31.Layout.indexed_not_inout","V31.fill_decode",
+          "V31.length_decode","V31.load_decode","V31.store_decode","Legacy.index_step",
+          "Legacy.fill","Legacy.load","Legacy.store","Legacy.slice_load","Legacy.slice_length",
+          "Legacy.slice_index"].all (fun n => generic.contains s!"Oath.BIR.Generic.{n}") &&
+      ["drive_reached","linked_reached","rows","slot_writes","malformed","refusals"].all
+        (fun n => generic.contains s!"Checks.Arrays.{n}") &&
+      ["arrays","views","view_refusal"].all (fun n => generic.contains s!"Refusal.generic_{n}") do
+    throw (IO.userError "incomplete array, immutable view or memory correspondence proofs")
   unless ["V31.inventory","V31.decode_linked","Loans.bracket","Memory.frame","opaque_step","blame_rewrite",
           "V31.floatCast_range","V31.floatCast_checked","V31.floatCast_frame",
           "V31.FloatOp.sound","V31.floatBits_adequate","V31.Lanes.adequate","V31.floatRead_sound",

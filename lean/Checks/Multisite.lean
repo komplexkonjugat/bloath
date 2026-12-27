@@ -12,10 +12,12 @@ set_option backward.match.sparseCases false
 def remainder : Request :=
   ⟨⟨0,1,4⟩,0,.arithmetic 5 ⟨64,true⟩ .rem 3 4,some 8,[⟨438,439,.arithmetic⟩]⟩
 
-def store : Request := ⟨⟨0,1,7⟩,0,.store 1 6 7,some 4,[⟨473,474,.bounds⟩]⟩
+def bytes2 : Shape := ⟨8,.owned 2⟩
+
+def store : Request := ⟨⟨0,1,7⟩,0,.store 1 6 7 bytes2,some 4,[⟨473,474,.bounds⟩]⟩
 
 def load : Request :=
-  ⟨⟨0,1,13⟩,0,.load 13 1 12,some 13,[⟨540,541,.ownership⟩,⟨550,551,.bounds⟩]⟩
+  ⟨⟨0,1,13⟩,0,.load 13 1 12 bytes2,some 13,[⟨540,541,.ownership⟩,⟨550,551,.bounds⟩]⟩
 
 def batch := [remainder,store,load]
 
@@ -122,7 +124,7 @@ theorem exit_reached (h : isGap p entry n = some (gap,o)) :
       exact ⟨s,w,walk_reachable run⟩
     | _ => contradiction
 
-def loopStore : Request := ⟨⟨0,7,3⟩,0,.store 1 12 13,some 20,[⟨883,884,.bounds⟩]⟩
+def loopStore : Request := ⟨⟨0,7,3⟩,0,.store 1 12 13 bytes2,some 20,[⟨883,884,.bounds⟩]⟩
 
 def context : World := {memory := .empty}
 
@@ -130,13 +132,14 @@ def context : World := {memory := .empty}
 -- competing runs have the same prefixes up to and including that visit.
 def plus : Request := ⟨⟨0,0,0⟩,0,.arithmetic 2 ⟨64,false⟩ .add 0 1,none,[]⟩
 def times : Request := ⟨⟨0,0,1⟩,0,.arithmetic 3 ⟨64,false⟩ .mul 2 2,none,[]⟩
-def access : Request := ⟨⟨0,0,2⟩,0,.load 4 0 3,some 9,[]⟩
+def access : Request := ⟨⟨0,0,2⟩,0,.load 4 1 3 bytes2,some 9,[]⟩
 def requests := [plus,times,access]
 def guards : Code := requests.map fun r => (r.site,{action := .guard r.check .checked,origin := r.origin})
 def guardState : State :=
   ⟨0,⟨0,0,fun
     | .reg 0 | .reg 1 => some (.word 1)
     | .slot 0 => some (.array 2 (fun _ => 42))
+    | .slot 1 => some (.owned 8 2 (fun _ => 42))
     | _ => none⟩,[]⟩
 
 def initial : Config := (.run guardState,context)
@@ -169,7 +172,8 @@ def volatileRow := [0,0,125,0,2,3,0,0]
 def indexRow := [1,2,1,0,0,1,2,0,0,0,0,34,1,0,1,2,0,0,0,0,0]
 def mixedBytes := volatileRow ++ indexRow ++ [0,0]
 def mixedLayout : V31.Layout :=
-  ⟨[.number ⟨8,false⟩,.number ⟨64,false⟩,.array 0 2],[2],[1,0,1],0,mixedBytes.length,[],[],[],[],[]⟩
+  {types := [.number ⟨8,false⟩,.number ⟨64,false⟩,.array 0 2],slots := [2],regs := [1,0,1],
+    frame := 0,stop := mixedBytes.length}
 def mixed : Code :=
   let read := do
     let rows ← Oath.BIR.Wire.many 2 (V31.instruction mixedLayout mixedLayout.locals)
@@ -179,10 +183,10 @@ def mixed : Code :=
   | _ => []
 
 def indexRequest : Request :=
-  ⟨⟨0,0,1⟩,0,.load 1 0 0,none,[⟨17,18,.ownership⟩,⟨26,27,.bounds⟩]⟩
+  ⟨⟨0,0,1⟩,0,.load 1 0 0 bytes2,none,[⟨17,18,.ownership⟩,⟨26,27,.bounds⟩]⟩
 
 def mixedValues (index : Option Nat) : Values
-  | .slot 0 => some (.array 2 (fun _ => 42))
+  | .slot 0 => some (.owned 8 2 (fun _ => 42))
   | .reg 0 => index.map Datum.word
   | .reg 2 => some (.word 8)
   | _ => none
@@ -199,9 +203,15 @@ theorem opaque_reply (n : Nat) :
     .step .start (request_step (payload := volatileRow.take 6) (s := before) (w := context)
       rfl (reply n))
   refine ⟨_,_,⟨seen,rfl⟩,?_⟩
-  change (∃ result, some (if n < 2 then Except.ok _ else Except.error 3) =
-    some (.ok result)) ↔ decide (n < 2) = true
-  by_cases small : n < 2 <;> simp [small]
+  change Precondition (.load 1 0 0 bytes2) ⟨0,⟨0,1,mixedValues (some n)⟩,[]⟩ context.memory ↔ _
+  by_cases small : n < 2
+  · have raw := Nat.lt_trans small (by decide : 2 < 2^64)
+    simp [Precondition,Check.eval,view,bytes2,operand,word,mixedValues,readAt,guard,small,raw]
+  · by_cases raw : n < 2^64
+    · simp [Precondition,Check.eval,view,bytes2,operand,word,mixedValues,readAt,guard,small,raw]
+    · have invalid : operand ⟨0,⟨0,1,mixedValues (some n)⟩,[]⟩ 64 0 = none := by
+        simp [operand,word,mixedValues,guard,raw]
+      simp [Precondition,Check.eval,invalid,view,bytes2,mixedValues,guard,small]
 
 theorem opaque_index :
     (fetch mixed indexRequest.site).any (fun i =>
@@ -238,7 +248,7 @@ theorem late_visit :
 def vecTypes : List V31.Kind :=
   [.number ⟨8,false⟩,.number ⟨64,false⟩,.buffer 0,.record 7,.boolean,.float 32]
 
-def vecLayout : V31.Layout := ⟨vecTypes,[3],[2,1,0,1,4,5],0,0,[],[],[],[],[]⟩
+def vecLayout : V31.Layout := {types := vecTypes,slots := [3],regs := [2,1,0,1,4,5],frame := 0,stop := 0}
 
 def row (bytes : List Nat) (l : V31.Layout := vecLayout) : Option (Action × List Oath.BIR.Wire.Span) := do
   let (r,[]) ← (V31.instruction {l with stop := bytes.length} {}).run bytes | none
@@ -377,9 +387,9 @@ def sampleLayout (w : Nat) := {mixedLayout with types := [.float w,.number ⟨64
 theorem float_decode :
     row [0,0,6,3,2,3,7,2,0,0] castLayout = some (.pureOpaque 3 0,[]) ∧
     row [0,0,5,3,3,19,3,3,0,0] castLayout = some (.pureOpaque 3 0,[]) ∧
-    row indexRow (sampleLayout 32) = some (.guard (.load 1 0 0) .checked,
+    row indexRow (sampleLayout 32) = some (.guard (.load 1 0 0 ⟨32,.slice none⟩) .checked,
       [⟨9,10,.ownership⟩,⟨18,19,.bounds⟩]) ∧
-    row ((indexRow.set 9 1).set 18 1) (sampleLayout 64) = some (.guard (.load 1 0 0) .proved,
+    row ((indexRow.set 9 1).set 18 1) (sampleLayout 64) = some (.guard (.load 1 0 0 ⟨64,.slice none⟩) .proved,
       [⟨9,10,.ownership⟩,⟨18,19,.bounds⟩]) := by decide +kernel
 
 theorem float_refusal :
@@ -396,7 +406,7 @@ theorem float_refusal :
     openRow [1,2,1,0,0,1,2,0,0,2,3,0,34,1,0,1,2,0,0,2,3,0,0] (sampleLayout 32) ∧
     openRow (indexRow.set 9 1) (sampleLayout 32) ∧
     openRow (indexRow.set 7 2) (sampleLayout 64) ∧
-    openRow [0,0,35,0,1,2,0,0,0,1,0,0] (sampleLayout 32) := by
+    row [0,0,35,0,1,2,0,0,0,1,0,0] (sampleLayout 32) = none := by
   repeat' apply And.intro
   all_goals decide +kernel
 
@@ -717,7 +727,8 @@ def borrowFrame (bytes : List Nat) : Bool :=
 def trackFrame (bytes : List Nat) : Bool :=
   (recordFrame bytes).any fun b =>
     let atPc := fun pc => (fetch b.code ⟨0,2,pc⟩).map fun i => (i.action,i.fields)
-    decide (atPc 1 = some (.guard (.load 5 1 4) .proved,[⟨403,404,.ownership⟩,⟨413,414,.bounds⟩]) ∧
+    decide (atPc 1 = some (.guard (.load 5 1 4 ⟨32,.slice none⟩) .proved,
+        [⟨403,404,.ownership⟩,⟨413,414,.bounds⟩]) ∧
       atPc 2 = some (.pureOpaque 6 0,[]) ∧ atPc 4 = some (.pureOpaque 8 64,[]) ∧
       atPc 6 = some (.pureOpaque 10 0,[]))
 
