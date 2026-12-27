@@ -1,11 +1,11 @@
-/// Run from the repository root with Blood 0.0.24. Only the initial source
+/// Run from the repository root with Blood 0.0.25. Only the initial source
 /// download needs a network connection. The executable and optional
 /// distribution archive go in build/.
 namespace bootstrap
 
-const RELEASE: str = "0.0.24"
+const RELEASE: str = "0.0.25"
 const SOURCE: str = "https://codeload.github.com/anomalyco/blood/tar.gz/refs/tags/v$RELEASE"
-const SHA256: str = "d0b45f925c7cfda0a01e962b4dc43f0cb86ddc4f083b1c7a436238d7e17ceeab"
+const SHA256: str = "26bbe6ab2fc277aca02817b9020e592d89e1af0b32552dfbc6a0aa7e460205ca"
 const PATCH: str = "integration/blood-$RELEASE.patch"
 const ARCHIVE: str = "build/blood-$RELEASE.tar.gz"
 const OUTPUT: str = "build/bin"
@@ -186,7 +186,7 @@ fn archive_name(json: str, target: str, expected: str) -> str fails { Error } {
         if report.get("verdict")?.as_str() != .Some("PROVED") ||
            report.get("target")?.as_str() != .Some("example.$target") ||
            report.get("blood_version")?.as_str() != .Some(RELEASE) ||
-           report.get("blood_revision")?.as_str() != .Some("41b020de0f8213cccfbd1d538d937ca0eb4b9c1a") ||
+           report.get("blood_revision")?.as_str() != .Some("427981f4d5a53da52eaa1f70b75170bd23c2de46") ||
            report.get("bir_version")?.as_u64() != .Some(31u64) ||
            report.get("checker")?.as_str() != .Some("oath.core") ||
            report.get("proof")?.get("admitted")?.as_str() != .Some(admitted) ||

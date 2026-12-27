@@ -1,4 +1,4 @@
-# Blood Oath 0.7.1 measurements
+# Blood Oath 0.7.2 measurements
 
 <a id="repeatable-costs"></a>
 
@@ -9,13 +9,13 @@ the [pinned sieve](OPTIMIZATION.md), Replay includes both implementations.
 
 | Program | Certificate bytes | Standalone Check | Source Replay | Independent Lean reference checker |
 |---|---:|---:|---:|---|
-| [Byte midpoint](../examples/midpoint.blood) | 15,218 | 1.591 ms | 164.804 ms | Accepted |
-| [First true](../examples/first.blood) | 17,731 | 1.727 ms | 164.270 ms | Accepted |
-| [Binary search](../release-examples/search/export.blood) | 81,893 | 5.785 ms | 162.276 ms | Accepted |
-| [Trial division](../release-examples/prime_count_reference.blood) | 58,824 | 5.315 ms | 280.595 ms | Accepted |
-| [Packed sieve with `oath.lock`](../release-examples/prime/prime_count_efficient.blood) | 102,241 | 11.337 ms | 295.338 ms | Accepted |
+| [Byte midpoint](../examples/midpoint.blood) | 15,218 | 1.628 ms | 166.524 ms | Accepted |
+| [First true](../examples/first.blood) | 17,731 | 1.763 ms | 165.055 ms | Accepted |
+| [Binary search](../release-examples/search/export.blood) | 81,893 | 5.861 ms | 162.849 ms | Accepted |
+| [Trial division](../release-examples/prime_count_reference.blood) | 58,824 | 5.363 ms | 283.761 ms | Accepted |
+| [Packed sieve with `oath.lock`](../release-examples/prime/prime_count_efficient.blood) | 102,241 | 11.489 ms | 298.430 ms | Accepted |
 
-We timed the commands in the extracted **0.7.1** archive on logical CPU 10.
+We timed the commands in the extracted **0.7.2** archive on logical CPU 10.
 Each time is the median wall time of seven fresh processes after one
 warm-up, with `env -i PATH=/nonexistent`, `--json` and no evidence cache. The
 search and trial division Replays also validate one proposed edit. The
@@ -47,6 +47,9 @@ For the other rows, use these files under `proofs/` and the corresponding
 | `prime_count_reference` | `--dag prime-reference.ogs prime-reference.ogp` | `--opt-site 0.6.2` with the reviewed reference |
 
 ## Proof-directed optimization
+
+The symbol sizes and single-site timings below come from the 0.7.0
+measurements on Blood 0.0.24.
 
 From `release-examples/` with the reviewed lock above, use a new directory
 for each [comparison](OPTIMIZATION.md#compare-the-whole-build):
@@ -150,16 +153,16 @@ Three rewrites return fallback values on inputs where the original can trap:
 
 <a id="kernel-replay"></a>
 
-Linux x86-64, AMD Ryzen 9 9950X3D, Blood 0.0.24
-(`41b020de0f8213cccfbd1d538d937ca0eb4b9c1a`), Clang and LLD 21.1.8,
+Linux x86-64, AMD Ryzen 9 9950X3D, Blood 0.0.25
+(`427981f4d5a53da52eaa1f70b75170bd23c2de46`), Clang and LLD 21.1.8,
 Lean 4.37.1. The [verification report](PROGRESS.md#tested) describes
 the independent checks and [reproduction steps](PROGRESS.md#reproduction).
-The paired Check and Replay measurements used this local 0.7.1
+The paired Check and Replay measurements used this local 0.7.2
 executable and sealed standard library:
 
 ```text
-archive SHA-256         c3dba7fd8dcb5779e67d544051f23c903405fb159932ed780990c194987b376e
-bin/blood-oath SHA-256  2f98c1b970ec056d7d68d89b01fd42cde9939d14cb37e504ad9edb8265e9fe8c
-compiler_image          b4aaf8e9f8a70ae311fd8c4ec4e6a89fb6483b960b3738d08fe680bcc94daea7
-std_store               e933587eef64fbde7bb4f4dfb3f53075cd096baf4d5c10788d23da5ba3a2ec3a
+archive SHA-256         327dda6e0388988d0fadb44ea3200e2dfb07f46159ba897dfd8e42619e12eac7
+bin/blood-oath SHA-256  87b253b46d71668fd186927fe442b9b47b8315623c79c84f370da244ae0739e2
+compiler_image          ed79bf5a85efca2164240ee4eacd20549c3263b515d6b73cf32bfee9ae076823
+std_store               2b6ca6c0d7232d69755c9b90667f884a80fe026b55c63f33b4794d0910d0b762
 ```
