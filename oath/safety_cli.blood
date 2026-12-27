@@ -374,6 +374,9 @@ priv fn open_unit_report(tool: Compiler, input: Capture, opt: Options, target: T
                          platform: str) -> Option<Report> needs { std.sys.Fs } {
     let f = blood.link.decode_unit_body(unit) ?? return .None
     let types = unit.unit.types
+    // The unit-only inventory lacks the linked nominal declarations.
+    // Defer a nested length to the same full link used by build.
+    if needs_record_layouts(f) { return .None }
     if !f.reg_types.any(|ty| types.get_cloned(ty.to_u64()) is .Some(.Struct | .Enum | .Str)) ||
        f.params.any(|p| p.convention is .Inout) { return .None }
     let source = describe(sites,name,false,f) ?? return .None

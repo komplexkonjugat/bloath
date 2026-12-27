@@ -198,6 +198,57 @@ test "copied floating slice elements need the current index and both matching bo
     }
 }
 
+test "a nested vector length needs the declared path and supplies no slot bound" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let bytes = local_image("struct Track { id: u64, weights: Vec<f32> }
+        fn f(t: Track, xs: [f32], i: u64) -> f64 {
+            if i < xs.len() { xs[i].to_f64() / t.weights.len().to_f64() } else { 0.0 }
+        }")?
+    let image = safety_image(bytes.view_of())?
+    let m = image.wire.module
+    let f = m.functions[0].function
+    let data = safety_data(m,f,image.calls)
+    let .Some(v) = inferred_indices(bytes.view_of(),image)? else { assert false; return }
+    assert v.sites.len() == 1 && v.usage.fuel > 0
+    // Keep the two nominal declarations and entry frame in the Lean test.
+    let types = [m.types[i].clone() for i in 0..9]
+    let records = [s.clone() for s in m.structs if types.any(|t| t is .Struct { def } && def == s.def)]
+    let fragment = blood.codec.pack(types)
+    bind.Pack.pack(records,mut fragment.items)
+    bind.Pack.pack(image.frames[0],mut fragment.items)
+    assert std.sys.Fs.read_text("lean/Checks/track-bir.hex")? == "${std.enc.hex_str(fragment.view_of())}\n"
+    let inst = f.blocks[2].insts[4]
+    let .BufLen { dst, source: .Place { place } } = inst.op else { assert false; return }
+    let a = safety_action(f,m.types,inst,data)
+    assert a.rule is .PureOpaque && a.value == 64 && !a.checked && a.dst == f.slots.len()+dst.to_u64()
+    assert safety_action(f,m.types,inst).rule is .Opaque
+    for j in 0..place.projections.len() {
+        let .Field { field_idx, field_ty } = place.projections[j] else { assert false; return }
+        for proj in [compiler.BirProj.Field { field_idx: field_idx ^ 1, field_ty },
+                     compiler.BirProj.Field { field_idx, field_ty: 0 },
+                     compiler.BirProj.Index { index: 4, elem_ty: field_ty, bounds: .Proved }] {
+            let bad = inst.clone()
+            let other = place.clone()
+            other.projections[j] = proj
+            bad.op = .BufLen { dst, source: .Place { place: other } }
+            assert safety_action(f,m.types,bad,data).rule is .Opaque
+        }
+    }
+    for repr in [compiler.BirRepr.Union,compiler.BirRepr.C { nopad: false }] {
+        let changed = m.clone()
+        let .Some(row) = compiler.struct_at(m,1) else { assert false; return }
+        changed.structs[row.to_u64()].repr = repr
+        assert safety_action(f,m.types,inst,safety_data(changed,f)).rule is .Opaque
+    }
+    let other = local_image("struct Pair { a: Vec<u8>, b: Vec<u8> }
+        fn f(p: Pair, i: u64) -> u8 { if i < p.a.len() { p.b[i] } else { 0 } }")?
+    let src = other.view_of()
+    let pair = safety_image(src)?
+    assert propose_safety(src,pair,0)? is .None && inferred_indices(src,pair)? is .None
+    assert guard_free_flow(src,pair,[])? is .Err
+}
+
 test "string byte reads use this live length and retain UTF-8 and mutation barriers" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {

@@ -168,7 +168,7 @@ def volatileRow := [0,0,125,0,2,3,0,0]
 def indexRow := [1,2,1,0,0,1,2,0,0,0,0,34,1,0,1,2,0,0,0,0,0]
 def mixedBytes := volatileRow ++ indexRow ++ [0,0]
 def mixedLayout : V31.Layout :=
-  ⟨[.number ⟨8,false⟩,.number ⟨64,false⟩,.array 0 2],[2],[1,0,1],0,mixedBytes.length,[],[],[],[]⟩
+  ⟨[.number ⟨8,false⟩,.number ⟨64,false⟩,.array 0 2],[2],[1,0,1],0,mixedBytes.length,[],[],[],[],[]⟩
 def mixed : Code :=
   let read := do
     let rows ← Oath.BIR.Wire.many 2 (V31.instruction mixedLayout)
@@ -237,7 +237,7 @@ theorem late_visit :
 def vecTypes : List V31.Kind :=
   [.number ⟨8,false⟩,.number ⟨64,false⟩,.buffer 0,.record 7,.boolean,.float 32]
 
-def vecLayout : V31.Layout := ⟨vecTypes,[3],[2,1,0,1,4,5],0,0,[],[],[],[]⟩
+def vecLayout : V31.Layout := ⟨vecTypes,[3],[2,1,0,1,4,5],0,0,[],[],[],[],[]⟩
 
 def row (bytes : List Nat) (l : V31.Layout := vecLayout) : Option (Action × List Oath.BIR.Wire.Span) := do
   let ((i,_,_),[]) ← (V31.instruction {l with stop := bytes.length}).run bytes | none
@@ -266,6 +266,23 @@ theorem vec_refusal :
     openRow (vecGet.set 11 2) ∧ openRow (vecSet.set 10 1) ∧
     openRow (vecRead.set 7 1) ∧ row (vecGet.set 12 3) = none ∧
     openRow ([0,0,58] ++ vecField ++ [1,0,0]) := by decide +kernel
+
+def recordLayout : V31.Layout :=
+  {vecLayout with types := vecTypes ++ [.record 8], slots := [6], records := [(8,[1,3,3]),(7,[2])]}
+def nestedField := [0,2,1,1,3,1,0,2]
+def nestedLen := [0,0,53,3,0] ++ nestedField ++ [0,0]
+
+theorem record_decode :
+    row nestedLen recordLayout = some (.pureOpaque 3 64,[]) ∧
+    row ((nestedLen.set 8 2).set 3 1) recordLayout = some (.pureOpaque 1 64,[]) ∧
+    openRow nestedLen vecLayout ∧ openRow nestedLen {recordLayout with records := [(8,[1,3,3])]} ∧
+    openRow (nestedLen.set 8 0) recordLayout ∧ openRow (nestedLen.set 11 1) recordLayout ∧
+    openRow (nestedLen.set 9 2) recordLayout ∧ openRow (nestedLen.set 12 0) recordLayout ∧
+    openRow (nestedLen.set 3 2) recordLayout ∧
+    openRow ([0,0,54,2,0] ++ nestedField ++ [1,0,0,0,0]) recordLayout ∧
+    openRow ([0,0,55] ++ nestedField ++ [1,2,0,0,0,0]) recordLayout := by
+  repeat' apply And.intro
+  all_goals decide +kernel
 
 def changed : Code :=
   [(⟨0,0,0⟩,{action := .length 3 0}), (⟨0,0,1⟩,{action := .pureStore 0}),
@@ -561,14 +578,37 @@ def enumFrame (d : V31.EnumSwitch) (bytes : List Nat) : Bool :=
   let read : Oath.BIR.Wire.Read V31.Image := do
     let types ← V31.vector V31.typeNode
     let (_,some layout) ← V31.enumDef types | failure
-    let (span,b) ← V31.frameAt bytes.length types [] [] [] [layout] 0 0
+    let (span,b) ← V31.frameAt bytes.length types [] [] [] [layout] [] 0 0
     return ⟨[],2,0,[span],b.code,b.enumInput⟩
   match read.run bytes with
   | some (p,[]) => d.validate p
   | _ => false
 
+-- Track.weights.len() supplies a divisor. The read of xs[i] still has
+-- its own guard and two distinct bounds fields in the linked frame.
+def trackFrame (bytes : List Nat) : Bool :=
+  let read : Oath.BIR.Wire.Read V31.Body := do
+    let types ← V31.vector V31.typeNode
+    let structs ← V31.vector (V31.structDef types)
+    let (_,b) ← V31.frameAt bytes.length types [] [] [] [] (structs.filterMap Prod.snd) 0 0
+    return b
+  match read.run bytes with
+  | some (b,[]) =>
+    let atPc := fun pc => (fetch b.code ⟨0,2,pc⟩).map fun i => (i.action,i.fields)
+    decide (atPc 1 = some (.guard (.load 5 1 4) .proved,[⟨403,404,.ownership⟩,⟨413,414,.bounds⟩]) ∧
+      atPc 2 = some (.pureOpaque 6 0,[]) ∧ atPc 4 = some (.pureOpaque 8 64,[]) ∧
+      atPc 6 = some (.pureOpaque 10 0,[]))
+  | _ => false
+
 -- The compiled suite also exercises the controls on full linked frames.
 def tests : IO Unit := do
+  let track ← Checks.faultBytes "track"
+  require "linked nested length: declaration, path and representation"
+    (trackFrame track && !trackFrame (track.set 34 4) && !trackFrame (track.set 463 0) &&
+      !trackFrame (track.set 466 1) && !trackFrame (track.set 40 5))
+  require "linked float load, widening and division: own bounds, result and operand types"
+    (!trackFrame (track.set 403 0) && !trackFrame (track.set 413 0) &&
+      !trackFrame (track.set 422 2) && !trackFrame (track.set 489 8))
   let pick ← Checks.faultBytes "enum"
   let pickFrame := enumFrame ⟨0,1,0,1,0,6,11,8,[1,1,0],[(0,4),(1,5),(2,6)],8⟩
   require "linked enum, switch width and ordered cases"

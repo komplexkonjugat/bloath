@@ -300,6 +300,40 @@ def storeOp (l : Layout) (own : Option Ownership) : Read Decoded := do
     return none
   | _ => return fieldOp l p v false
 
+-- Nested buffers have no slot of their own in the machine. Reading one
+-- length must admit every u64, independently of any other field or read.
+def recordLength (l : Layout) (d : Nat) (p : Place) : Decoded :=
+  if 2 ≤ p.path.length ∧ l.reg d = some (.number ⟨64,false⟩) ∧
+      l.recordBuffer (l.slot p.slot) p.path then plainOp (.pureOpaque d 64) else none
+
+theorem recordLength_sound (ok : recordLength l d q = some (a,fields))
+    (hit : fetch p (point s) = some i) (act : i.action = a) (w : World) :
+    2 ≤ q.path.length ∧ BufferPath l (l.slot q.slot) q.path ∧
+    l.reg d = some (.number ⟨64,false⟩) ∧ fields = [] ∧
+    (∀ j, Step (dispatch p) (.run s,w) j ↔ ∃ n, n < 2^64 ∧ (.run (write s d n),w) = j) ∧
+    ∀ n, (write s d n).saved = s.saved ∧
+      ∀ y, y ≠ .reg d → (write s d n).frame.get y = s.frame.get y := by
+  unfold recordLength at ok
+  split at ok
+  · next valid =>
+    cases ok
+    have h : dispatch p (.run s,w) = Packets.Op.assign (.reg d) 64 := by
+      simp only [dispatch,hit,execute,act]; rfl
+    refine ⟨valid.1,Layout.recordBuffer_sound valid.2.2,valid.2.1,rfl,?_,
+      fun n => ⟨rfl,fun y ne => (assign_frame s _ y _ ne).1⟩⟩
+    intro j
+    rw [assign_iff h]
+    constructor
+    · rintro ⟨v,rfl⟩
+      cases v with
+      | word n => exact ⟨n % 2^64,Nat.mod_lt _ (by decide),rfl⟩
+      | _ => exact ⟨0,by decide,rfl⟩
+    · rintro ⟨n,lt,rfl⟩
+      refine ⟨.word n,?_⟩
+      change (Control.run (write s d (n % 2^64)),w) = _
+      rw [Nat.mod_eq_of_lt lt]
+  · contradiction
+
 def bufferAccess (l : Layout) (p : Option Place) (idx v : Nat) (load : Bool) : Read Decoded := do
   let first ← position l.stop
   let mode ← bounds
@@ -420,7 +454,7 @@ def operands (l : Layout) (own : Option Ownership) : Op → Read Decoded
     let some p ← buffer l.stop | return none
     if (l.bufferElem p).isSome ∧ l.reg d = some (.number ⟨64,false⟩) then
       return plainOp (.length d p.slot)
-    return none
+    return recordLength l d p
   | .BufGet => do
     let d ← uint
     bufferAccess l (← buffer l.stop) (← uint) d true

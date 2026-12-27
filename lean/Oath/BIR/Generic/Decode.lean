@@ -67,7 +67,7 @@ abbrev Nominal := Nat × Option (List Nat)
 def compactFields (types : List Kind) (ts : List Nat) :=
   ts.any (fun t => (nth types t).any (fun k => k matches .array .. | .record _))
 
-def structDef (types : List Kind) : Read (Nominal × Bool) := do
+def structDef (types : List Kind) : Read ((Nominal × Bool) × Option (Nat × List Nat)) := do
   let id ← uint
   let (ts,marker) ← fields
   let repr ← reprKind
@@ -77,7 +77,9 @@ def structDef (types : List Kind) : Read (Nominal × Bool) := do
   flag
   let box := marker && ts.length == 1 && ts.any (fun t => (nth types t).any (fun k => k matches .buffer _))
   let compact := repr == 5 || repr == 1 && compactFields types ts
-  return ((id,if box || linear != 0 || interior != 0 || repr == 5 then none else some ts),compact)
+  let plain := !box && linear == 0 && interior == 0 && repr != 5
+  let layout := if plain && repr == 0 then some (id,ts) else none
+  return (((id,if plain then some ts else none),compact),layout)
 
 def enumDef (types : List Kind) : Read ((Nominal × Bool) × Option (Nat × EnumLayout)) := do
   let id ← uint
@@ -221,7 +223,8 @@ structure Function where
   enumInput : Option EnumInput
 
 def function (types : List Kind) (frame stop : Nat) (consts : List Constant := [])
-    (compact : List Nat := []) (droppable : List Bool := []) (enums : EnumLayouts := []) : Read Function := do
+    (compact : List Nat := []) (droppable : List Bool := []) (enums : EnumLayouts := [])
+    (records : RecordLayouts := []) : Read Function := do
   let dims ← opt counted
   let id ← uint
   skip (many 4 flag)
@@ -235,7 +238,7 @@ def function (types : List Kind) (frame stop : Nat) (consts : List Constant := [
   let regs ← vector (idBelow types.length)
   let drops := slots.zipIdx.filterMap fun ((t,_,localSlot),j) =>
     if localSlot && (nth droppable t).getD false then some j else none
-  let l := Layout.mk types (slots.map Prod.fst) regs frame stop consts compact drops enums
+  let l := Layout.mk types (slots.map Prod.fst) regs frame stop consts compact drops enums records
   let nb ← count
   let blocks ← (List.range nb).mapM (blockAt l nb)
   let actual := Dimensions.mk regs.length slots.length (blocks.map (·.body.length))
@@ -300,9 +303,9 @@ structure Body where
   enumInput : Option EnumInput := none
 
 def packedFunction (types : List Kind) (consts : List Constant) (compact : List Nat)
-    (droppable : List Bool) (enums : EnumLayouts) (id frame stop : Nat) : Read Body := do
+    (droppable : List Bool) (enums : EnumLayouts) (records : RecordLayouts) (id frame stop : Nat) : Read Body := do
   expect 178
-  let f ← function types frame stop consts compact droppable enums
+  let f ← function types frame stop consts compact droppable enums records
   guard (f.id = id)
   skip (opt (frameEffects f))
   let code : Code := f.blocks.zipIdx.flatMap fun (b,j) =>
@@ -355,12 +358,12 @@ structure Range where
   deriving DecidableEq
 
 def frameAt (size : Nat) (types : List Kind) (consts : List Constant) (compact : List Nat)
-    (droppable : List Bool) (enums : EnumLayouts) (id frame : Nat) : Read (Range × Body) := do
+    (droppable : List Bool) (enums : EnumLayouts) (records : RecordLayouts) (id frame : Nat) : Read (Range × Body) := do
   let n ← count
   let bytes ← get
   let first := size - bytes.length
   let stop := first+n
-  let some (p,[]) := (packedFunction types consts compact droppable enums id frame stop).run (bytes.take n) | failure
+  let some (p,[]) := (packedFunction types consts compact droppable enums records id frame stop).run (bytes.take n) | failure
   set (bytes.drop n)
   return (⟨id,first,stop⟩,p)
 
@@ -470,7 +473,8 @@ def envelope : Read Image := do
   numbers
   let enums ← vector (enumDef types)
   numbers
-  let rows := structs ++ enums.map Prod.fst
+  let rows := structs.map Prod.fst ++ enums.map Prod.fst
+  let records := structs.filterMap Prod.snd
   let layouts := enums.filterMap Prod.snd
   let compact := (rows.filter Prod.snd).map (fun r => r.1.1)
   let plain := if pool.isEmpty then [] else plainTypes types (rows.map Prod.fst)
@@ -480,7 +484,7 @@ def envelope : Read Image := do
   let defs ← vector (idBelow refs.length)
   guard (defs.Pairwise (· ≠ ·))
   guard ((← count) = defs.length)
-  let frames ← defs.zipIdx.mapM fun (id,j) => frameAt size types consts compact droppable layouts id j
+  let frames ← defs.zipIdx.mapM fun (id,j) => frameAt size types consts compact droppable layouts records id j
   skip (vector (ids 2))
   names
   names

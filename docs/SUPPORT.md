@@ -263,6 +263,11 @@ taking the slot or changing the length invalidates that bound.
 with a complete bounds proof, `build` can change the bounds mode to `Proved`.
 `--explain` distinguishes these edits from checks Blood already inferred.
 
+For a vector in an ordinary struct, such as `track.weights`, the
+checker follows the declared fields down to the buffer. It treats
+`track.weights.len()` as an arbitrary `u64`. This read preserves bounds
+on other values, but cannot justify indexing a sibling vector.
+
 An early return such as `if b.len() != 8 { return 0 }` establishes
 length eight on the other branch. The checker can prove `b[0]` through
 `b[7]` there; `b[8]` stays open. It also follows `==`, `>=`, `>` and
