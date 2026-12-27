@@ -15,9 +15,9 @@
 
 Blood Oath is a formal verifier for [Blood](https://github.com/anomalyco/blood). Tests check examples. Blood Oath checks that a function finishes safely and returns the promised result **on every permitted input**.
 
-Write the simple, slow version and mark it `@oath`. Pin its behavior as an [Oath](docs/OATHS.md) in `oath.lock`. Keep that file under separate review. You or a coding agent can rewrite the algorithm and the proofs. Blood Oath checks the new proof from scratch against the pinned Oath and refuses a weaker guarantee.
+Write the simple, slow version and mark it `@oath`. Pin its behavior outside the implementation as an [Oath](docs/OATHS.md) in `oath.lock`. You or a coding agent can rewrite the algorithm and every proof. Blood Oath reads the new code and checks the proof from scratch against your pinned Oath. Whoever rewrites the code cannot weaken the promise.
 
-The [Proof Kernel](kernel/core/) uses dependent type theory. It runs in pure Blood without a solver or Lean. Its logic has [independent soundness proofs](lean/README.md) in Lean 4.
+The [Proof Kernel](kernel/core/) uses dependent type theory. It runs in pure Blood without a solver or Lean. Separate [Lean 4 proofs](lean/README.md) establish the soundness of its logic.
 
 *Does all this dependent type theory talk confuse you because you just wanted an auth library? You're probably looking for [baronunread/blood-oath](https://github.com/baronunread/blood-oath).*
 
@@ -34,15 +34,15 @@ Blood gives a verifier strong foundations across both its source language and it
 
 Types, ownership and effects rule out whole classes of crashes and unmanaged side effects, while unit tests sample individual inputs. Neither proves that an optimized implementation preserves the behavior of a simple reference across its entire input domain.
 
-Blood Oath lets you review a simple reference once, pin it as an Oath, and let humans or coding agents optimize it beyond recognition. It checks a formal proof that the new implementation agrees with your pinned Oath for every permitted input. When you build a project for native or WebAssembly targets, Blood Oath automatically removes runtime checks it proves redundant.
+Blood Oath lets you review a simple reference once, pin it as an Oath, and let humans or coding agents optimize it beyond recognition. It checks a formal proof that the new implementation agrees with your pinned Oath for every permitted input, and automatically strips proven-redundant runtime checks from native and WebAssembly builds.
 
 ## A worked example
 
-[Get started](#get-started), then work in a copy of [`release-examples/`](release-examples/). The examples below show selected lines of output. The [walkthrough](docs/OPTIMIZATION.md) includes the source and proofs.
+[Get started](#get-started), then run these commands from [`release-examples/`](release-examples/). The [full walkthrough](docs/OPTIMIZATION.md) includes every file, the build steps and a CI check.
 
 ### Review and pin the reference
 
-[`prime_count_reference.blood`](release-examples/prime_count_reference.blood) counts primes by trial division. For each candidate `t`, it tests divisors up to the square root of `t` and counts `t` if none divides it.
+Write [`prime_count_reference.blood`](release-examples/prime_count_reference.blood) using trial division, a well-known, easy-to-understand, but inefficient algorithm: for each candidate `t`, test divisors up to its square root and count `t` if none divides it.
 
 ```blood
 namespace direct
@@ -68,11 +68,11 @@ blood-oath pin prime_count_reference.blood \
   --as example.prime_count_efficient --project prime
 ```
 
-`--as` names the replacement. `prime/oath.lock` now holds the reference source, signature and Oath hash. Review and commit the lock before accepting changes to the implementation.
+`prime/oath.lock` records the execution model, function signature, input range, reference source and Oath hash. Commit the reviewed lock under separate review and keep it protected when checking a submission.
 
 ### Write the efficient implementation
 
-[`prime/package.blood`](release-examples/prime/package.blood) names the package, selects the Blood toolchain and declares the library export:
+You or a coding agent write the package and proofs. Blood requires [`prime/package.blood`](release-examples/prime/package.blood) to build a shared or WebAssembly library:
 
 ```blood
 Package {
@@ -82,7 +82,7 @@ Package {
 }
 ```
 
-In [`prime/prime_count_efficient.blood`](release-examples/prime/prime_count_efficient.blood), replace trial division with a bit-packed sieve. Count 2 separately, store one bit per odd number, and for each unmarked `p`, cross out its odd multiples starting at `p * p`.
+In [`prime/prime_count_efficient.blood`](release-examples/prime/prime_count_efficient.blood), replace trial division with a bit-packed odd sieve: count 2 separately, store one bit per odd number, and for each unmarked `p`, cross out its odd multiples starting at `p * p`.
 
 ```blood
 namespace example
@@ -109,37 +109,74 @@ pub fn prime_count_efficient(n: u32) -> i64 requires n <= 10_000_000 {
 }
 ```
 
-### Check the proof and build the library
+### Write the proof
 
-Both functions must finish normally and return the same count throughout the pinned interval. The [sibling proof](release-examples/prime/prime_count_efficient.proof) uses [lemmas about loops and bits](docs/OPTIMIZATION.md#5-write-the-sibling-proofs).
+Ask Blood Oath for the exact goal:
 
 ```sh
 blood-oath goals prime
-blood-oath prove prime
-blood-oath check prime
 ```
+
+Both functions must terminate normally and return the same `i64` on every permitted input. The built-in prover handles patterns like [midpoint arithmetic](examples/midpoint.blood) and a [first-true scan](examples/first.blood) automatically. For this rewrite, you or the agent supply the argument in [Blood Oath's proof language](docs/PROOFS.md).
+
+Write [`prime/prime_count_efficient.proof`](release-examples/prime/prime_count_efficient.proof) beside `prime_count_efficient.blood`. `attach entry` takes its goal from the two compiled functions:
+
+```text
+import loops
+import bounded
+
+attach entry := fn(n,h) =>
+    let hi = both_right(le(0,n),le(n,10000000),h);
+    let fit: Holds(le(n,capacity(32))) =
+        le_trans(n,10000000,capacity(32),hi,bound_fits(32,10000000,num_bound(10000000,32)));
+    rw(fit,hi,same_refl(625000),bounded_agreement(n,hi))
+```
+
+[`loops`](math/loops.proof) comes with Blood Oath. [`bounded.proof`](release-examples/prime/bounded.proof) and its [sibling proofs](docs/OPTIMIZATION.md#5-write-the-sibling-proofs) show that the sieve marks exactly the odd composites, stays in bounds, terminates and agrees with trial division. All proof files are untrusted.
+
+### Verify the proof and inspect removable runtime checks
+
+```sh
+blood-oath prove prime --explain-opt
+```
+
+Blood Oath verifies the pinned Oath in `prime/oath.lock`, discovers `prime_count_efficient.proof`, checks the proof from scratch in `oath.core`, and runs both functions on an **admission witness** (`n = 0`) to confirm the domain is non-empty. With `--explain-opt`, it also lists the runtime bounds and overflow checks that the proof rules out on every visit:
 
 ```text
 PROVED  example.prime_count_efficient
   proof       both return normally and agree on 0..10000000; admission at [0]
+  O1          available checks (select one with --opt-site)
+  scope       u32 0..10000000 inclusive; same normal result, equal to direct.prime_count_reference
+  outside     same entry requires violation
+  0.8.13  LoadPlace.Checked -> LoadPlace.Proved: index < length (a[p.to_u64() / 16])
+  0.11.2  IntAddChecked -> IntAddNoWrap: sum fits (count += 1)
+  0.15.17  LoadPlace.Checked -> LoadPlace.Proved: index < length (a[m.to_u64() / 16])
 ```
 
-Blood Oath checks the proof and runs both functions on an admission witness. With Clang and LLD installed, build the [library](release-examples/prime/package.blood):
+### Build with proven-redundant checks removed
+
+`blood-oath build` applies every validated optimization in the project automatically and also proves and removes redundant bounds and overflow checks in unmarked functions (requires Clang and LLD, plus `wasm-ld` for WebAssembly):
 
 ```sh
-cd prime
-blood-oath build . --cdylib --release --explain -o prime.so
+(cd prime && blood-oath build . --cdylib --release --explain -o prime.so)
+(cd prime && blood-oath build . --cdylib --target wasm32-unknown-unknown --release --explain -o prime.wasm)
 ```
 
-The build removes the bounds checks on both sieve reads and the overflow check on `count += 1`. It keeps the entry check for callers outside the pinned interval. [Inspect the emitted code](docs/BENCHMARKS.md#proof-directed-optimization).
+Before emitting `prime.so` or `prime.wasm`, Blood Oath re-verifies the proof, confirms the entry `requires` clause still traps out-of-range callers, and validates all three removed checks together in the compiled IR: both sieve read bounds checks and the overflow check on `count += 1`. To compare one site at a time against a baseline binary, `blood-oath prove prime --opt-site 0.8.13 --opt-out dist-native` still emits matched `baseline` and `optimized` libraries side by side. In our [local runs](docs/BENCHMARKS.md#proof-directed-optimization), stripping `0.8.13` sped up the sieve on both Linux and WebAssembly (always benchmark: stripping the inner check `0.15.17` eliminated its bounds check too, yet slowed the native binary).
 
 ### When something goes wrong
 
-Edit only the [write mask](docs/OPTIMIZATION.md#faulty-bitmask) in `prime_count_efficient.blood`. Replace `((m.to_u64() / 2) % 8)` with `(m.to_u64() % 8)`. The sieve now counts 9 as prime.
+**Wrong bit.** In `prime/prime_count_efficient.blood`, drop `/ 2` from the write mask only:
+
+```blood
+a[m.to_u64() / 16] = a[m.to_u64() / 16] | (1u8 << (m.to_u64() % 8).to_u8())
+```
+
+The old proof now gives `UNKNOWN`. Inputs through 8 still work. At 9 the sieve marks the bit for 3 after counting it, leaving 9 unmarked. Using the included [`prime_count_reference.proof`](release-examples/prime_count_reference.proof) and its [five sibling modules](docs/OPTIMIZATION.md#faulty-bitmask) saved by `pin` to prove the reference terminates, Blood Oath finds and replays the counterexample automatically:
 
 ```sh
-blood-oath refute . example.prime_count_efficient --out mask.ocv
-blood-oath replay . example.prime_count_efficient mask.ocv
+blood-oath refute prime example.prime_count_efficient --out mask.ocv
+blood-oath replay prime example.prime_count_efficient mask.ocv
 ```
 
 ```text
@@ -147,13 +184,31 @@ REFUTED  example.prime_count_efficient
   input       n = 9
   expected    4 (checked)
   observed    5
+  at          prime/prime_count_efficient.blood in example.prime_count_efficient
 ```
 
-A damaged lock, a hole in the proof or an empty reference domain gives `UNKNOWN`. The [failure cases](docs/OPTIMIZATION.md#8-when-something-goes-wrong) also show why removing the entry contract can prevent an optimization.
+**Faulty proof.** Restore the correct sieve. A wrong step, an unproved assumption, a hole (`?`) or a proof covering only `n <= 10` gives `UNKNOWN`. A vacuous reference with `requires 10 <= n && n <= 5` also gives `UNKNOWN`: it has no admission witness.
+
+**Edited reference.** Change the starting count in `prime/oath.lock` to `1i64` and its checksum and Oath hash no longer match. `check`, `prove` and `build` report `UNKNOWN`.
+
+**Missing entry check.** Restore the lock and proof, then drop `requires n <= 10_000_000` from `prime_count_efficient` alone. The proof still covers the pinned interval, while the export now accepts larger inputs. `blood-oath build` keeps all runtime checks intact (`0 optimized in LLVM IR`), and requesting an individual site explicitly refuses the build:
+
+```sh
+blood-oath prove prime --opt-site 0.7.13 --opt-out dist-bad
+```
+
+```text
+PROVED  example.prime_count_efficient
+  O1          validated
+  O2          refused x86_64-unknown-linux-gnu prime_count_efficient
+  coverage  the proof does not cover the unrestricted export; no validated guard and fallback
+```
+
+Because the proof itself still succeeded, `prove` exits 0; [CI requiring a changed executable](docs/OPTIMIZATION.md#require-an-optimized-build-in-ci) must check `optimization.stage == "complete"` and `optimization.applied == true` in `--json` output.
 
 ## Get started
 
-Use the Linux x86-64 archive from [GitHub Releases](https://github.com/komplexkonjugat/blood-oath/releases) and put its `bin/` on `PATH` ([offline guide](docs/OFFLINE.md)). Or install [Blood 0.0.24](https://github.com/anomalyco/blood/tree/v0.0.24#get-started), its native build tools, Git, curl, tar and gzip. From the repository root:
+Use the Linux x86-64 tarball from [GitHub Releases](https://github.com/komplexkonjugat/blood-oath/releases) and put its `bin/` on `PATH` ([offline guide](docs/OFFLINE.md)). Or install [Blood 0.0.24](https://github.com/anomalyco/blood/tree/v0.0.24#get-started), its native build tools, Git, curl, tar and gzip. From the repository root:
 
 ```sh
 blood run integration/build.blood -- --release
@@ -165,13 +220,18 @@ blood-oath prove examples
 
 | Verdict | Exit | Meaning |
 |---|---:|---|
-| `PROVED` | 0 | The proof covers the stated obligations. A local safety result covers only the listed checks. |
+| `PROVED` | 0 | The proof covers every permitted input (or the listed safety checks in an unmarked function). Blood's evaluator confirmed a normal return on the admission witness. |
 | `REFUTED` | 1 | Blood's evaluator reproduced a concrete violation. |
-| `UNKNOWN` or `CONDITIONAL` | 2 | A proof is missing, invalid or [unsupported](docs/SUPPORT.md), or listed conditions remain open. |
+| `UNKNOWN` or `CONDITIONAL` | 2 | The proof is missing or invalid, a [feature is unsupported](docs/SUPPORT.md), open conditions remain or a resource limit was reached. |
 
-Lean 4 and `nanoda` check [independent soundness proofs](docs/PROGRESS.md#formal-rules-proved-sound) for the formal rules of compiled Blood IR. We [test emitted programs](docs/PROGRESS.md#tested) and [trust](DESIGN.md#trust-boundaries) source lowering, BIR translation, the Blood Proof Kernel binary, the evaluator and LLVM/WebAssembly code generation.
+Proofs cover compiled Blood IR, with [independent soundness proofs](docs/PROGRESS.md#formal-rules-proved-sound) in Lean 4 rechecked by `nanoda`. We [test the emitted libraries](docs/PROGRESS.md#tested) and [trust](DESIGN.md#trust-boundaries) source lowering, BIR translation, the Blood Proof Kernel binary, the evaluator and LLVM/WebAssembly code generation.
 
 ## Roadmap
 
-- **Next:** grounded source-to-BIR, WebAssembly and core x86-64 binary translation validation, plus ecosystem hardening across real Blood packages.
-- **Later:** algebraic data types, byte views, `char`, `fails`, full signed arithmetic, exclusive borrowing, collection contracts and first-order effects.
+- **0.7.1: Blood ecosystem hardening.** Audit and harden Blood Oath against real Blood packages across the ecosystem.
+- **0.8.0: Grounded binary translation validation.** Extend machine-checked validation from compiled Blood IR to source lowering, WebAssembly and core x86-64 machine code.
+- **Toward 1.0:**
+  - **0.9.0:** Algebraic data types, byte views, `char` and three outcomes for `fails`: return, failure or trap.
+  - **0.10.0:** Full signed arithmetic and exclusive `mut` borrowing.
+  - **0.11.0:** Collection contracts and concrete generics.
+  - **0.12.0:** First-order algebraic effects.
