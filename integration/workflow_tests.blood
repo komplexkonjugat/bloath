@@ -102,14 +102,52 @@ test "a multi-package diagnostic uses the selected unit and a proof still needs 
     }")?
     let file = "$dir/app/main.blood"
     let header = "namespace app\n@oath pub fn main() -> u8"
-    std.sys.Fs.write_atomic(file,"$header { names.title().len().to_u8() }")?
+    // Both endpoints are in the byte range, but one splits a character.
+    std.sys.Fs.write_atomic(file,"$header { (names.title().len() ^ \"é\"[0..1].len()).to_u8() }")?
     let r = report(exe,dir,["prove","."],2)?.at(0)?
     assert r.get("verdict")?.as_str() == .Some("UNKNOWN") && r.get("target")?.as_str() == .Some("app.main")
     assert r.get("bir")?.as_str() == .Some("") && r.get("subject")?.as_str() == .Some("")
-    assert std.json.encode(r.get("safety")?.get("unmodeled")?).contains("Call")
-    std.sys.Fs.write_atomic(file,"$header { 7 }")?
+    let unmodeled = std.json.encode(r.get("safety")?.get("unmodeled")?)
+    assert unmodeled.contains("\"Call\"") && unmodeled.contains("\"StrSlice\"")
+    std.sys.Fs.write_atomic(file,"$header { names.title().len().to_u8() }")?
     let fresh = report(exe,dir,["prove","."],0)?.at(0)?
     assert fresh.get("verdict")?.as_str() == .Some("PROVED") && (fresh.get("bir")?.as_str() ?? "") != ""
+    assert fresh.get("safety")?.get("guard_free")?.as_bool() == .Some(true)
+}
+
+@timeout(secs: 120)
+test "unchecked helpers never close a caller or preserve a stale Vec index" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-callees")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"bits\", entry: \"bits.main\" }")?
+    std.sys.Fs.write_atomic("$dir/app.blood","namespace bits
+        @inline(never) fn too_big(x: u64) -> u64 { x + 1 }
+        @inline(never) fn bad(x: str) -> u8 { x.byte(x.len()) }
+        @inline(never) fn needs_small(x: u64) -> u64 requires x < 10 { x }
+        @inline(never) fn rec(x: u64) -> u64 { if x == 0 { 0 } else { rec(x - 1) } }
+        @inline(never) fn clear(mut v: Vec<u8>) { v.truncate(0) }
+        @oath fn overflow(x: u64, y: u64) -> u64 { too_big(x) ^ y }
+        @oath fn read(x: str) -> u8 { bad(x) }
+        @oath fn small(x: u64, y: u64) -> u64 { needs_small(x) ^ y }
+        @oath fn cycle(x: u64, y: u64) -> u64 { rec(x) ^ y }
+        @oath fn stale(mut v: Vec<u8>, i: u64) -> u8 { if i < v.len() { clear(mut v); v[i] } else { 0 } }
+        pub fn main() -> u8 { 0 }")?
+    for verb in ["prove","check","goals"] {
+        let rows = report(exe,dir,[verb.clone(),"."],2)?
+        assert rows.len() == 5
+        for i in 0..rows.len() {
+            let r = rows.at(i)?
+            let review = r.get("safety")?
+            assert r.get("verdict")?.as_str() == .Some("UNKNOWN")
+            assert review.get("unmodeled")?.at(0)?.as_str() == .Some("Call")
+            assert review.get("checked")?.len() == 0 && review.get("inferred")?.len() == 0
+            if r.get("target")?.as_str() == .Some("bits.stale") { assert review.get("remaining")?.len() == 1 }
+        }
+    }
 }
 
 @timeout(secs: 120)
@@ -582,7 +620,7 @@ test "build follows @oath calls, leaves siblings untouched and refuses incomplet
     assert review.get("remaining")?.at(0)?.get("at")?.get("expression")?.as_str() == .Some("a[y]")
     let private = invoke(exe,dir,["prove","app.blood","first"],2)?
     assert private.stdout.contains("UNKNOWN  mix.first") && private.stdout.contains("s.len() + size(s)")
-    assert private.stdout.contains("unmodeled   Call, StrSlice") && !private.stdout.contains("StrLen")
+    assert private.stdout.contains("unmodeled   StrSlice") && !private.stdout.contains("Call") && !private.stdout.contains("StrLen")
 
     let src = plain.replace("fn run(","@oath fn run(")
     std.sys.Fs.write_atomic(file,src)?

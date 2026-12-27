@@ -221,7 +221,10 @@ priv fn update_relations(mut v: oath.proof.Columns, mut s: oath.prover.Intervals
                          x: oath.prover.Bounds, y: oath.prover.Bounds) fails { Problem } {
     // A verified, single-element store preserves the container length.
     if a.rule is .Store { return }
-    if s.differences.len() == 0 && !(a.rule is .Length) { return }
+    // A string read copies its current byte length into a register. Tie
+    // that register to the slot only until either one is overwritten.
+    let equal_length = a.rule is .Length || a.rule is .Copy && x.shape is .Array
+    if s.differences.len() == 0 && !equal_length { return }
     let copy = a.rule is .Take | .Copy | .Length
     let affine = a.rule is .Add && y.lo == y.hi && y.hi <= positive_limit(a) && x.hi <= positive_limit(a)-y.hi
     if affine { guard_conditions(mut v,a,x,y)? }
@@ -242,7 +245,7 @@ priv fn update_relations(mut v: oath.proof.Columns, mut s: oath.prover.Intervals
             live.push(oath.prover.Difference { lower: a.dst, upper: old.upper, gap: remain })
         }
     }
-    if a.rule is .Length {
+    if equal_length {
         live.push(oath.prover.Difference { lower: a.dst, upper: a.x, gap: 0 })
         live.push(oath.prover.Difference { lower: a.x, upper: a.dst, gap: 0 })
     }
@@ -276,6 +279,7 @@ priv fn transfer_conditions(mut v: oath.proof.Columns, mut s: oath.prover.Interv
     match a.rule {
         .Opaque => fail bad
         .Literal => within_range(mut v,oath.prover.word(a.value,a.value),z)?
+        .PureOpaque if a.text => within_range(mut v,oath.prover.Bounds { shape: .Array, hi: std.u64.MAX },z)?
         .PureOpaque if a.value != 0 => within_range(mut v,oath.prover.word(0,maximum(a.width)),z)?
         .PureOpaque | .PureStore => if z != (oath.prover.Bounds { shape: .Data }) { fail bad }
         .Empty => within_range(mut v,oath.prover.Bounds { shape: .Array },z)?

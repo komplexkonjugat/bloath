@@ -21,13 +21,22 @@ priv fn cell_width(types: Vec<compiler.BirTypeNode>, t: u32) -> Option<u64> {
 struct SafetyData {
     consts: Vec<ResolvedConstant> = []
     compact: Vec<u32> = []
+    drops: Vec<u32> = []
+    calls: Vec<u32> = []
 }
 
 // A 32-bit C record can narrow a transparent handle or an array of
 // handles at a store (LLVM copy_c_words). Exclude those layouts on all
 // targets. Ordinary records and tuples use the full Blood representation.
-fn safety_data(m: compiler.BirModule, f: compiler.BirFunction) -> SafetyData {
-    let data = SafetyData { consts: safety_constants(m,f) }
+fn safety_data(m: compiler.BirModule, f: compiler.BirFunction, calls: Vec<u32> = []) -> SafetyData {
+    let data = SafetyData { consts: safety_constants(m,f), calls: calls.clone() }
+    if f.blocks.any(|b| b.insts.any(|i| i.op is .DropSlot)) {
+        let abi = compiler.abi_memo(m)
+        for s in f.slots {
+            if s.kind is .Local | .Temp && s.ownership is .Ordinary | .Lexical &&
+               local_drop_type(m,abi,s.ty) { data.drops.push(s.id) }
+        }
+    }
     for s in m.structs {
         if s.repr is .Union || s.repr is .C && s.fields.any(|field|
             m.types.get_cloned(field.ty.to_u64()) is .Some(.Struct | .Array)) {
@@ -41,6 +50,38 @@ fn safety_data(m: compiler.BirModule, f: compiler.BirFunction) -> SafetyData {
         }
     }
     data
+}
+
+// LLVM's recursive-cell drop stack can allocate. Exclude it and Box,
+// indirect closure glue, runtime cells, loans and unresolved layouts.
+// The remaining glue only visits owned fields and frees their storage.
+priv fn local_drop_type(m: compiler.BirModule, abi: compiler.AbiMemo, ty: u32) -> bool {
+    if compiler.type_has_rec_cell_in(m,abi,ty) { return false }
+    let pending: Vec<u32> = [ty]
+    let seen = Set.new<u32>()
+    while pending.len() != 0 {
+        let t = pending.pop() ?? return false
+        if !seen.insert(t) { continue }
+        match m.types.get_cloned(t.to_u64()) ?? return false {
+            .Unit | .Bool | .Scalar | .Str => {}
+            .Buf { elem } | .Array { elem, .. } => pending.push(elem)
+            .Tuple { items } => pending.append_move(items.clone())
+            .Struct { def } => {
+                let i = compiler.memo_struct_row(abi,def) ?? return false
+                let s = m.structs[i.to_u64()]
+                if s.linear || s.interior_mut || s.repr is .Union { return false }
+                for field in s.fields { pending.push(field.ty) }
+            }
+            .Enum { def } => {
+                let i = compiler.memo_enum_row(abi,def) ?? return false
+                let e = m.enums[i.to_u64()]
+                if e.linear { return false }
+                for v in e.variants { for field in v.fields { pending.push(field.ty) } }
+            }
+            _ => return false
+        }
+    }
+    true
 }
 
 priv fn compact_store(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, p: compiler.BirPlace,
@@ -61,7 +102,7 @@ priv fn pure_result(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, d
     let ty = f.reg_types.get_cloned(dst.to_u64()) ?? return oath.prover.Action {}
     if ty.to_u64() >= types.len() { return oath.prover.Action {} }
     let w = cell_width(types,ty)
-    oath.prover.Action { rule: .PureOpaque, dst: f.slots.len()+dst.to_u64(),
+    oath.prover.Action { rule: .PureOpaque, dst: f.slots.len()+dst.to_u64(), text: types[ty.to_u64()] is .Str,
                          width: w ?? 64, value: w ?? 0 }
 }
 
@@ -167,6 +208,14 @@ fn safety_action(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst
     let opaque = oath.prover.Action {}
     if inst.op is .StorePlace { place, .. } && compact_store(f,types,place,data) { return opaque }
     match inst.op {
+        .DropSlot { slot } => {
+            if !data.drops.contains(slot) { return opaque }
+            if inst.ownership is .Some(own) {
+                let .Drop { access: .Root { at }, reuse: .None, .. } = own else { return opaque }
+                if at.root != slot || at.projections.len() != 0 { return opaque }
+            }
+            oath.prover.Action { rule: .PureStore, dst: slot.to_u64() }
+        }
         .LoadPlace { dst, place } => {
             if inst.ownership is .Some(.Read { dst: d, access: .Root { at }, .. }) {
                 if d != dst || at != place || place.projections.any(|q| !(q is .Field)) { return opaque }
@@ -194,6 +243,15 @@ fn safety_action(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst
             access_action(f,types,place,src,false)
         }
         _ if inst.ownership is .Some => opaque
+        .Call { dst, callee, args } => {
+            if !data.calls.contains(callee) || f.call_muts.any(|r| r.callee == callee && r.args.len() != 0) ||
+               !args.all(|arg| match arg {
+                .ByValue { convention: .Read, .. } => true
+                .ByPlace { convention: .Read, place } => place.projections.all(|q| q is .Field)
+                _ => false
+            }) { return opaque }
+            pure_result(f,types,dst)
+        }
         .StorePlace { place, src } => access_action(f,types,place,src,false)
         .Const { dst, value } => literal_action(f,types,dst,value)
         .LoadConstDef { dst, def_hash } => {
@@ -211,7 +269,24 @@ fn safety_action(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst
         .MakeEnum { enum_hash, .. } if data.compact.contains(enum_hash) => opaque
         .MakeStruct { dst, .. } | .MakeTuple { dst, .. } | .MakeEnum { dst, .. } |
         .ExtractField { dst, .. } | .ExtractEnumTag { dst, .. } | .ExtractEnumField { dst, .. } |
-        .StrConst { dst, .. } | .StrLen { dst, .. } | .StrEq { dst, .. } => pure_result(f,types,dst)
+        .StrConst { dst, .. } | .StrEq { dst, .. } => pure_result(f,types,dst)
+        .StrLen { dst, src } => {
+            let t = f.reg_types.get_cloned(src.to_u64()) ?? return opaque
+            let result = f.reg_types.get_cloned(dst.to_u64()) ?? return opaque
+            if int_type(types,result) != .Some(compiler.BirScalar.U64) { return opaque }
+            if !(types.get_cloned(t.to_u64()) is .Some(.Str)) { return pure_result(f,types,dst) }
+            oath.prover.Action { rule: .Length, dst: n+dst.to_u64(), x: n+src.to_u64() }
+        }
+        .StrByte { dst, src, index, bounds } => {
+            let t = f.reg_types.get_cloned(src.to_u64()) ?? return opaque
+            let it = f.reg_types.get_cloned(index.to_u64()) ?? return opaque
+            let result = f.reg_types.get_cloned(dst.to_u64()) ?? return opaque
+            if bounds is .IndexMax || !(types.get_cloned(t.to_u64()) is .Some(.Str)) ||
+               int_type(types,it) != .Some(compiler.BirScalar.U64) ||
+               int_type(types,result) != .Some(compiler.BirScalar.U8) { return opaque }
+            oath.prover.Action { rule: .Load, dst: n+dst.to_u64(), x: n+src.to_u64(),
+                y: n+index.to_u64(), width: 8, checked: bounds is .Checked }
+        }
         .MakeArrayRepeat { dst, elem_ty, len, elem } => {
             let t = f.reg_types.get_cloned(dst.to_u64()) ?? return opaque
             if types.get_cloned(t.to_u64()) != .Some(compiler.BirTypeNode.Array { elem: elem_ty, len }) ||
@@ -344,10 +419,10 @@ priv fn exits(b: compiler.BirBlock, ops: Vec<oath.prover.Action>, slots: u64) ->
     }
 }
 
-fn safety_flow(m: compiler.BirModule, frame: u64, inspection: bool = false) -> oath.prover.Flow fails { Problem } {
+fn safety_flow(m: compiler.BirModule, frame: u64, inspection: bool = false, calls: Vec<u32> = []) -> oath.prover.Flow fails { Problem } {
     if frame >= m.functions.len() { fail Problem { why: "invalid safety frame" } }
     let f = m.functions[frame].function
-    frame_flow(f,m.types,m.entry,inspection,safety_data(m,f))?
+    frame_flow(f,m.types,m.entry,inspection,safety_data(m,f,calls))?
 }
 
 fn frame_flow(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, entry: u32, inspection: bool,
@@ -377,12 +452,12 @@ fn frame_flow(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, entry: 
             if p.slot.to_u64() >= f.slots.len() || p.ty.to_u64() >= types.len() ||
                 !seen.insert(p.slot) || f.slots[p.slot.to_u64()].ty != p.ty { fail bad }
             if cell_width(types,p.ty) is .Some(w) { values[p.slot.to_u64()] = oath.prover.word(0,maximum(w)) }
-            else if types[p.ty.to_u64()] is .Struct | .Tuple | .Enum | .Str | .Scalar {
+            else if types[p.ty.to_u64()] is .Struct | .Tuple | .Enum | .Scalar {
                 values[p.slot.to_u64()] = oath.prover.Bounds { shape: .Data }
             }
             if types[p.ty.to_u64()] is .Array { len, .. } {
                 values[p.slot.to_u64()] = oath.prover.Bounds { shape: .Array, lo: len.to_u64(), hi: len.to_u64() }
-            } else if types[p.ty.to_u64()] is .Slice | .Buf ||
+            } else if types[p.ty.to_u64()] is .Slice | .Buf | .Str ||
                 types[p.ty.to_u64()] is .Struct && blocks.any(|b| b.ops.any(|a|
                     a.x == p.slot.to_u64() && a.rule is .Length | .Load | .Store)) {
                 values[p.slot.to_u64()] = oath.prover.Bounds { shape: .Array, lo: 0, hi: std.u64.MAX }

@@ -110,7 +110,7 @@ priv fn safety_statement(name: str, index: u32) -> oath.core.Declaration fails {
 }
 
 priv fn input_flow(image: SafetyImage, frame: u64, support: Vec<Signoff>) -> oath.prover.Flow fails { Problem } {
-    let flow = safety_flow(image.wire.module,frame)?
+    let flow = safety_flow(image.wire.module,frame,false,image.calls)?
     for r in support {
         let i = r.slot.to_u64()
         if !(flow.initial.values[i].shape is .Word) { fail Problem { why: "no stable scalar input for signoff" } }
@@ -163,12 +163,12 @@ priv fn safety_module(id: str, c: Conditions, sites: Vec<OptSite>) -> oath.core.
 }
 
 // Blood often infers the simple loop bound before linking. Independently
-// re-establish slice and buffer obligations when inspecting the original. These
+// re-establish sequence bounds when inspecting the original. These
 // sites have no wire edit and cannot be passed to authorize_safety.
 fn inferred_indices(src: [u8], image: SafetyImage) -> Option<SafetyVerdict> fails { Problem } {
     let m = image.wire.module
     let f = m.functions[0].function
-    let flow = safety_flow(m,0,true)?
+    let flow = safety_flow(m,0,true,image.calls)?
     let found = false
     for i in 0..flow.blocks.len() {
         for j in 0..flow.blocks[i].ops.len() {
@@ -206,6 +206,13 @@ fn propose_safety(src: [u8], image: SafetyImage, frame: u64, bounds: Vec<InputBo
 }
 
 priv fn safety_certificate(spec: oath.core.Module, sites: u64) -> Vec<u8> fails { Problem } {
+    if sites == 0 {
+        let g = Tree {}
+        let b = g.prim(.Bool)
+        let yes = g.prim(.True)
+        let refl = g.builtin(.Refl,[b,yes])
+        return spec.certificate([g.close(refl)?]) ?? fail Problem { why: "guard-free certificate limit" }
+    }
     let proofs = oath.prover.safety_proofs(sites) ?? fail Problem { why: "proof plan limit" }
     spec.certificate(proofs) ?? fail Problem { why: "safety certificate limit" }
 }
@@ -254,16 +261,27 @@ fn guard_free_flow(src: [u8], image: SafetyImage, params: Vec<str>) -> Result<(o
     if f.budget is .Some { return .Err("function budget") }
     if f.wired.len() != 0 { return .Err("wired services") }
     if f.call_caps.len() != 0 { return .Err("call capabilities") }
-    if f.call_muts.len() != 0 { return .Err("mutable call arguments") }
+    if mutable_calls(f) { return .Err("mutable call arguments") }
+    let data = safety_data(m,f,image.calls)
     for i in 0..f.params.len() {
-        let mode = f.params[i].convention
+        let p = f.params[i]
+        let mode = p.convention
         if mode is .Read { continue }
+        // The verifier checks ParamInout and exclusive access. This
+        // exception is local to the entry, never a read-only call fact.
+        if mode is .Inout && f.slots.get_view(p.slot.to_u64()) is .Some(slot) && slot.kind is .ParamInout {
+            match m.types.get_cloned(p.ty.to_u64()) {
+                .Some(.Scalar | .Bool) => continue
+                .Some(.Struct { def }) if !data.compact.contains(def) => continue
+                _ => {}
+            }
+        }
         // The linked frame renames source parameters to local0, local1, ...
         let name = params.get_cloned(i) ?? "#${i+1}"
         return .Err(if mode is .Inout { "mut parameter $name" } else { "move parameter $name" })
     }
     if !f.blocks.any(|b| b.term is .Return) { return .Err("no return block") }
-    let flow = safety_flow(m,0,true)?
+    let flow = frame_flow(f,m.types,m.entry,true,data)?
     for i in 0..f.blocks.len() {
         let b = f.blocks[i]
         if !(b.term is .Return | .Jump | .Branch | .Switch) {
@@ -289,11 +307,7 @@ fn guard_free_flow(src: [u8], image: SafetyImage, params: Vec<str>) -> Result<(o
     verify_original(image,0)?
     let key = ("oath.guard-free.v1",sha(src),plan.clone())
     let spec = safety_module(sha(blood.codec.pack(key).view_of()),conditions(flow,plan)?,[])?
-    let g = Tree {}
-    let b = g.prim(.Bool)
-    let yes = g.prim(.True)
-    let refl = g.builtin(.Refl,[b,yes])
-    let proof = spec.certificate([g.close(refl)?]) ?? fail Problem { why: "guard-free certificate limit" }
+    let proof = safety_certificate(spec,0)?
     .Ok(check_safety_module(spec,proof.view_of())?)
 }
 

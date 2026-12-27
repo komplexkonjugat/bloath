@@ -79,7 +79,7 @@ priv fn safety_goal(inst: compiler.BirInst, source: Source, site: OptSite) -> Op
             if !place.projections.any(|p| p is .Index { bounds: .Checked, .. }) { return .None }
             "index < length"
         }
-        .BufGet { bounds: .Checked, .. } | .BufSet { bounds: .Checked, .. } => "index < length"
+        .StrByte { bounds: .Checked, .. } | .BufGet { bounds: .Checked, .. } | .BufSet { bounds: .Checked, .. } => "index < length"
         _ => return .None
     }
     .Some(SafetyGoal { site, operation: op, at: source.location(inst.origin), obligation: goal })
@@ -88,8 +88,8 @@ priv fn safety_goal(inst: compiler.BirInst, source: Source, site: OptSite) -> Op
 priv fn inferred_index(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst: compiler.BirInst,
                        a: oath.prover.Action) -> bool {
     if a.checked || !(a.rule is .Load | .Store) { return false }
-    inst.op is .BufGet { bounds: .Proved, .. } | .BufSet { bounds: .Proved, .. } ||
-        a.rule is .Load && types[f.slots[a.x].ty.to_u64()] is .Slice
+    inst.op is .StrByte { bounds: .Proved, .. } | .BufGet { bounds: .Proved, .. } | .BufSet { bounds: .Proved, .. } ||
+        a.rule is .Load && a.x < f.slots.len() && types[f.slots[a.x].ty.to_u64()] is .Slice
 }
 
 // Blood lowers [value; N] to a comparison of the written length with
@@ -162,7 +162,7 @@ fn review_safety(src: [u8], image: SafetyImage, source: Source, proof: Option<Sa
             s.conditional = move verdict.sites
         }
     }
-    s.inventory(f,m.types,source,proof,.Some(m.entry),safety_data(m,f))
+    s.inventory(f,m.types,source,proof,.Some(m.entry),safety_data(m,f,image.calls))
     if bounds.len() == 0 && proof is .None && source.clauses.len() == 0 && s.inferred.len() == 0 &&
        s.remaining.len() == 0 && s.stock_only.len() == 0 && s.unmodeled.len() == 0 {
         match guard_free_flow(src,image,source.params)? {
@@ -303,7 +303,8 @@ priv fn open_unit_report(tool: Compiler, input: Capture, opt: Options, target: T
     }
     let s = SafetyReview {}
     s.inventory(f,types,source,.None)
-    if s.unmodeled.len() == 0 || s.stock_only.len() != 0 { return .None }
+    if s.unmodeled.all(|op| op == "Call" || op == "DropSlot" || op == "LoadConstDef") { return .None }
+    if s.stock_only.len() != 0 { return .None }
     if s.remaining.len() != 0 {
         let flow = frame_flow(f,types,f.def,false) ?? return .None
         let plan = propose_ranges(flow) ?? return .None

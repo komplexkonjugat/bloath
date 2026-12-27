@@ -136,6 +136,10 @@ priv fn promote(mut inst: compiler.BirInst) fails { Problem } {
         inst.op = .Unary { dst, ty, op: .IntNegNoWrap, src }
         return
     }
+    if old is .StrByte { dst, src, index, bounds: .Checked } && inst.ownership is .None {
+        inst.op = .StrByte { dst, src, index, bounds: .Proved }
+        return
+    }
     if old is .BufGet { dst, source: .Place { place }, index, bounds: .Checked, take: false } && inst.ownership is .None {
         inst.op = .BufGet { dst, source: .Place { place: place.clone() }, index, bounds: .Proved, take: false }
         return
@@ -230,6 +234,10 @@ fn opt_fields(inst: compiler.BirInst, start: u64) -> Vec<OptSpan> fails { Proble
             [octet("ownership",owned-1,0,1),octet("bounds",stop-1,0,1)]
         }
         .StorePlace { place, .. } => [octet("bounds",operands+blood.codec.pack(place).len()-1,0,1)]
+        .StrByte { dst, src, index, bounds: .Checked } if inst.ownership is .None => {
+            let offset = operands+blood.codec.pack(dst).len()+blood.codec.pack(src).len()+blood.codec.pack(index).len()
+            [octet("bounds",offset,0,1)]
+        }
         // A buffer access carries one bounds byte before the take flag.
         // The separate field Read has no index or ownership mirror to edit.
         .BufGet { dst, source, index, bounds: .Checked, take: false } => {

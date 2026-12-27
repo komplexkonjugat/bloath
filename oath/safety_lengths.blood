@@ -1,5 +1,5 @@
 /// The interval producer already narrows the compared word on each edge.
-/// A SliceLen also gives two differences tying that word to the live
+/// A length read gives two differences tying that word to the live
 /// sequence. Propose the corresponding length cut at each block head;
 /// covers_state must rederive both endpoints on every incoming edge.
 namespace oath
@@ -28,6 +28,10 @@ fn propose_ranges(flow: oath.prover.Flow) -> Option<oath.prover.Plan> {
         for j in 0..flow.blocks[i].ops.len() {
             let a = flow.blocks[i].ops[j]
             let z = plan.results[i][j]
+            if changed && a.rule is .Copy && values[a.x].shape is .Array && z.shape is .Array {
+                z = values[a.x]
+                plan.results[i][j] = z
+            }
             if plan.sites.get_cloned(next) == .Some((i,j)) {
                 sites.push((i,j))
                 next += 1

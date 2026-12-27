@@ -147,8 +147,8 @@ blood-oath prove kernel/core/check.blood oath.core.Kernel.synth --json
 
 Both exit 2. `load` reports `CONDITIONAL`: six arithmetic checks across
 three blocks need bounds on every visit. `synth` reports `UNKNOWN` with
-eight remaining checks, including a `BufGet` on `k.context`. This is
-read-only inspection. The guarded blocks stay checked.
+seven remaining checks, including the index in `k.globals[slot.to_u64()].ty`.
+This is read-only inspection. The guarded blocks stay checked.
 
 In a multi-package program, a diagnostic can come directly from Blood's
 checked unit when the function contains unmodeled operations and has no
@@ -160,9 +160,18 @@ proof even when it contains no checks to remove. For example,
 `fn mask(x: u64, y: u64) -> u64 { x ^ y }` exceeds the scalar input limit.
 The local checker verifies every instruction and terminator and checks
 the flow proof against the linked function. The report shows
-`safety.guard_free: true`. Calls, assertions, traps and unmodeled
-operations prevent this result. This proof covers local safety only.
-It gives no termination guarantee and authorizes no edits.
+`safety.guard_free: true`. Exclusive `mut` scalar and ordinary record
+parameters are allowed when every operation is modeled. Assertions,
+traps and unmodeled operations prevent this result. A guard-free proof
+gives no termination guarantee and authorizes no edits.
+
+A [direct call](../oath/safety_calls.blood) preserves the caller's bounds
+only after each read-only helper has a separate safety proof for all its
+typed inputs. The result can be any value of its type. Missing or indirect
+targets, recursion, preconditions, traps, budgets, `fails`, service calls
+and mutable or moved arguments keep the call open. A whole `DropSlot` on
+a local or temporary with trap-free cleanup discards facts about that slot.
+Projected drops and cleanup through a loan stay open.
 
 Local safety treats wrapping shifts (`@overflow(wrap)`),
 Boolean `!` and bitwise `~` as trap-free. It uses the full result range
@@ -192,9 +201,15 @@ is reported as `inferred` and counts as zero additional edits.
 could not independently prove. These remain open in the safety report.
 Changing `<` to `<=` permits `i == xs.len` and leaves the access open.
 
+For `s: str`, `if i < s.len() { s.byte(i) } else { 0 }` checks the current
+byte length. Replacing or mutating the string invalidates the old bound.
+`s.byte(s.len())` stays open. `StrSlice` also checks UTF-8 boundaries:
+`"é"[0..1]` splits a character even though both offsets are in range.
+The local checker leaves `StrSlice` unmodeled.
+
 For `v: Vec<u8>`, `if i < v.len() { v[i] } else { 0 }` uses the current
-buffer length. Element writes preserve it. Calls, replacement, taking the
-slot and operations that may change the length invalidate that bound.
+buffer length. Element writes preserve it. An open call, replacement,
+taking the slot or changing the length invalidates that bound.
 `v[v.len()]` stays open. For a [checked read or write](../integration/project_tests.blood)
 with a complete bounds proof, `build` can change the bounds mode to `Proved`.
 `--explain` distinguishes these edits from checks Blood already inferred.
