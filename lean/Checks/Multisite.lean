@@ -363,7 +363,7 @@ theorem floatCast_decode :
   decide +kernel
 
 -- Wrong signedness, register declarations, ownership, narrowing to f16,
--- saturating reverse conversion and bit reinterpretation all stay open.
+-- saturating reverse conversion and width-changing bitcasts stay open.
 theorem floatCast_refusal :
     openRow [0,0,6,2,1,2,3,1,0,0] castLayout ∧
     openRow [0,0,6,3,0,3,4,0,0,0] castLayout ∧
@@ -372,8 +372,73 @@ theorem floatCast_refusal :
     openRow [1,3,2,0,1,0,6,2,1,2,4,1,0,0] castLayout ∧
     openRow [0,0,6,4,1,4,4,1,0,0] castLayout ∧
     openRow [0,0,6,1,2,1,6,2,0,0] castLayout ∧
-    openRow [0,0,6,3,1,3,9,1,0,0] castLayout := by
+    openRow [0,0,6,2,1,2,9,1,0,0] castLayout := by
   decide +kernel
+
+def bitsLayout : V31.Layout :=
+  {castLayout with types := castLayout.types ++ [V31.Kind.number ⟨32,false⟩,.number ⟨16,false⟩],
+                   regs := [0,1,2,3,4,5,6]}
+
+theorem floatBits_decode :
+    row [0,0,6,3,1,3,9,1,0,0] bitsLayout = some (.pureOpaque 3 0,[]) ∧
+    row [0,0,6,1,3,1,9,3,0,0] bitsLayout = some (.pureOpaque 1 64,[]) ∧
+    row [0,0,6,2,5,2,9,5,0,0] bitsLayout = some (.pureOpaque 2 0,[]) ∧
+    row [0,0,6,5,2,5,9,2,0,0] bitsLayout = some (.pureOpaque 5 32,[]) ∧
+    row [0,0,7,2,8,0,2,0,0] bitsLayout = some (.pureOpaque 2 0,[]) ∧
+    row [0,0,7,3,9,4,3,0,0] bitsLayout = some (.pureOpaque 3 0,[]) := by
+  decide +kernel
+
+theorem floatBits_refusal :
+    openRow [0,0,6,0,3,0,9,3,0,0] bitsLayout ∧
+    openRow [0,0,6,4,6,4,9,6,0,0] bitsLayout ∧
+    openRow [0,0,6,1,2,1,9,2,0,0] bitsLayout ∧
+    openRow [0,0,6,1,3,1,9,2,0,0] bitsLayout ∧
+    openRow [0,0,6,2,3,1,9,3,0,0] bitsLayout ∧
+    openRow [1,3,1,0,3,0,6,1,3,1,9,3,0,0] bitsLayout ∧
+    openRow [0,0,7,4,10,0,4,0,0] bitsLayout ∧
+    openRow [0,0,7,1,3,0,1,0,0] bitsLayout ∧
+    openRow [0,0,7,2,8,0,3,0,0] bitsLayout ∧
+    openRow [0,0,7,3,8,1,2,0,0] bitsLayout ∧
+    openRow [1,3,2,0,2,0,7,2,8,0,2,0,0] bitsLayout ∧
+    row [0,0,7,2,8,5,2,0,0] bitsLayout = none := by
+  repeat' apply And.intro
+  all_goals decide +kernel
+
+def laneLayout := {vecLayout with types := [.float 32,.floatLanes 32 8,.boolean,.array 2 8,
+                                             .float 64,.floatLanes 64 2,.array 2 2],
+                                   regs := [0,1,2,3,4,5,6]}
+def selectRow := [0,0,105,1,1,1,4,3,3,1,1,0,1,0,0]
+def reduceRow := [0,0,105,1,0,1,10,1,1,0,1,0,0]
+
+theorem lanes_decode :
+    row [0,0,10,1,1,0,0,0] laneLayout = some (.pureOpaque 1 0,[]) ∧
+    row [0,0,9,5,5,19,5,5,0,0] laneLayout = some (.pureOpaque 5 0,[]) ∧
+    row [0,0,9,3,1,25,1,1,0,0] laneLayout = some (.pureOpaque 3 0,[]) ∧
+    row selectRow laneLayout = some (.pureOpaque 1 0,[]) ∧
+    row reduceRow laneLayout = some (.pureOpaque 0 0,[]) := by
+  decide +kernel
+
+theorem lanes_refusal :
+    let splat := [0,0,10,1,1,0,0,0]
+    openRow splat {laneLayout with types := [.float 32,.floatLanes 32 0]} ∧
+    openRow splat {laneLayout with types := [.float 32,.floatLanes 32 65]} ∧
+    openRow splat {laneLayout with types := [.float 16,.floatLanes 16 8]} ∧
+    openRow (splat.set 5 4) laneLayout ∧
+    openRow [0,0,9,1,1,0,1,1,0,0] laneLayout ∧
+    openRow [0,0,9,1,1,20,1,1,0,0] laneLayout ∧
+    openRow [0,0,9,1,1,16,5,1,0,0] laneLayout ∧
+    openRow [0,0,9,1,1,25,1,1,0,0] laneLayout ∧
+    openRow [0,0,9,6,1,25,1,1,0,0] laneLayout ∧
+    openRow (selectRow.set 8 6) laneLayout ∧
+    openRow (selectRow.set 9 5) laneLayout ∧
+    openRow (selectRow.set 12 0) laneLayout ∧
+    openRow (reduceRow.set 4 4) laneLayout ∧
+    openRow (reduceRow.set 6 1) laneLayout ∧
+    openRow [0,0,105,1,0,1,10,2,1,1,0,1,0,0] laneLayout ∧
+    openRow [0,0,105,1,0,1,10,1,1,1,0,0,1,0,0] laneLayout ∧
+    openRow [1,3,1,0,0,0,10,1,1,0,0,0] laneLayout := by
+  repeat' apply And.intro
+  all_goals decide +kernel
 
 -- A borrowed field carries a second copy of the place in its ownership
 -- row. Both must match the layout and the actual destination register.
@@ -600,8 +665,28 @@ def trackFrame (bytes : List Nat) : Bool :=
       atPc 6 = some (.pureOpaque 10 0,[]))
   | _ => false
 
+-- The linked function converts an unsigned word to f32, takes its square
+-- root, splats, multiplies, compares, selects and sums, then reads the bits.
+def laneFrame (bytes : List Nat) : Bool :=
+  let read : Oath.BIR.Wire.Read V31.Body := do
+    let types ← V31.vector V31.typeNode
+    let (_,b) ← V31.frameAt bytes.length types [] [] [] [] [] 0 0
+    return b
+  match read.run bytes with
+  | some (b,[]) =>
+    let expected := [(1,1),(2,2),(3,3),(7,6),(11,9),(14,12),(15,13),(16,14)]
+    expected.all fun (pc,d) =>
+      let action := (fetch b.code ⟨0,0,pc⟩).map fun i => (i.action,i.fields)
+      decide (action = some (.pureOpaque d (if pc = 16 then 32 else 0),[]))
+  | _ => false
+
 -- The compiled suite also exercises the controls on full linked frames.
 def tests : IO Unit := do
+  let lanes ← Checks.faultBytes "lanes"
+  require "linked float bitcasts, math and SIMD: register, kind, mask shape and operand checks"
+    (laneFrame lanes && !laneFrame (lanes.set 238 3) && !laneFrame (lanes.set 247 9) &&
+      !laneFrame (lanes.set 258 0) && !laneFrame (lanes.set 304 0) && !laneFrame (lanes.set 12 4) &&
+      !laneFrame (lanes.set 394 10) && !laneFrame (lanes.set 408 1) && !laneFrame (lanes.set 423 0))
   let track ← Checks.faultBytes "track"
   require "linked nested length: declaration, path and representation"
     (trackFrame track && !trackFrame (track.set 34 4) && !trackFrame (track.set 463 0) &&

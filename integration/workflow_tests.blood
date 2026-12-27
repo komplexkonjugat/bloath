@@ -199,14 +199,15 @@ test "SIMD memory checks report the full span in bytes or elements at the open s
         let s = r.get("safety")?
         let goals = s.get("remaining")?
         let open = s.get("open_sites")?
-        assert goals.len() == 4 && open.len() == 5 && s.get("checked")?.len() == 0 && s.get("inferred")?.len() == 0
-        assert open.at(2)?.get("operation")?.as_str() == .Some("LaneBinary")
-        for (i,j,op,span) in [(0u64,0u64,"LoadSlice","4 (elements)"),(1u64,1u64,"Load","16 (bytes)"),
-                              (2u64,3u64,"StoreSlice","4 (elements)"),(3u64,4u64,"Store","16 (bytes)")] {
+        // The sum is register-only. Both loads and both stores stay open.
+        assert goals.len() == 4 && open.len() == 4 && s.get("checked")?.len() == 0 && s.get("inferred")?.len() == 0
+        for (i,op,span) in [(0u64,"LoadSlice","4 (elements)"),(1u64,"Load","16 (bytes)"),
+                            (2u64,"StoreSlice","4 (elements)"),(3u64,"Store","16 (bytes)")] {
             let goal = goals.at(i)?
             assert goal.get("operation")?.as_str() == .Some("LaneOp.$op")
             assert goal.get("obligation")?.as_str() == .Some("offset <= length and length - offset >= $span")
-            assert goal.get("site")? == open.at(j)?.get("site")? && goal.get("at")? == open.at(j)?.get("at")?
+            assert open.at(i)?.get("operation")?.as_str() == .Some("LaneOp")
+            assert goal.get("site")? == open.at(i)?.get("site")? && goal.get("at")? == open.at(i)?.get("at")?
             assert goal.get("at")?.get("line")?.as_u64() == .Some(i+2)
         }
     }

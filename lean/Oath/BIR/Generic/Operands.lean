@@ -85,6 +85,7 @@ inductive Kind where
   | unit
   | number (t : Integer)
   | float (width : Nat)
+  | floatLanes (bits count : Nat)
   | boolean
   | array (elem size : Nat)
   | slice (elem : Nat)
@@ -119,7 +120,10 @@ def typeNode : Read Kind := do
     skip (vector (ids 1 *> skip (tag 3)))
     ids 1
     if k = 11 then flag
-  | 12 => skip (tag 11); ids 1
+  | 12 =>
+    let lane ← scalarKind
+    let n ← uint
+    if let .float bits := lane then return .floatLanes bits n
   | 15 => skip (tag 4); ids 1
   | _ => pure ()
   return .other

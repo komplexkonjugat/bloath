@@ -96,17 +96,47 @@ def unaryOp (l : Layout) : Read Decoded := do
     return some (.guard (.arithmetic d t .neg x x) b,[⟨first,stop,.arithmetic⟩])
   return none
 
--- Division can produce infinity or NaN even on finite inputs. Widening
--- can change the NaN encoding. Neither operation has an integer guard.
+-- A comparison produces the same Boolean array that select consumes.
+-- No memory operand, lane lookup or checked integer operation is here.
+def Layout.mask (l : Layout) (r n : Nat) : Bool :=
+  match l.reg r with
+  | some (.array t len) => decide (len = n ∧ nth l.types t = some .boolean)
+  | _ => false
+
+inductive Lanes where
+  | splat (x : Nat)
+  | binary (op x y : Nat)
+  | select (mask yes no : Nat)
+  | reduceAdd (x : Nat)
+
+def Lanes.typed (l : Layout) (d t bits n : Nat) : Lanes → Prop
+  | .splat x => l.reg x = some (.float bits) ∧ nth l.regs d = some t
+  | .binary op x y => nth l.regs x = some t ∧ nth l.regs y = some t ∧
+      ((16 ≤ op ∧ op ≤ 19 ∧ nth l.regs d = some t) ∨ (21 ≤ op ∧ op ≤ 26 ∧ l.mask d n))
+  | .select mask yes no => l.mask mask n ∧ nth l.regs yes = some t ∧
+      nth l.regs no = some t ∧ nth l.regs d = some t
+  | .reduceAdd x => nth l.regs x = some t ∧ l.reg d = some (.float bits)
+
+instance (l d t bits n op) : Decidable (Lanes.typed l d t bits n op) := by
+  cases op <;> unfold Lanes.typed <;> infer_instance
+
+-- Division and square root can produce exceptional results. No rounding,
+-- comparison, reduction order or NaN encoding is assumed.
 inductive FloatOp where
   | divide (ty x y : Nat)
   | widen (src dst x : Nat)
+  | math (scalar : Kind) (op x : Nat)
+  | lanes (ty bits count : Nat) (op : Lanes)
 
 def FloatOp.typed (l : Layout) (d : Nat) : FloatOp → Prop
   | .divide t x y => nth l.regs x = some t ∧ nth l.regs y = some t ∧ nth l.regs d = some t ∧
       (nth l.types t = some (.float 32) ∨ nth l.types t = some (.float 64))
   | .widen a b x => nth l.regs x = some a ∧ nth l.regs d = some b ∧
       nth l.types a = some (.float 32) ∧ nth l.types b = some (.float 64)
+  | .math t op x => (t = .float 32 ∨ t = .float 64) ∧ op < 5 ∧
+      l.reg x = some t ∧ l.reg d = some t
+  | .lanes t bits n op => nth l.types t = some (.floatLanes bits n) ∧
+      (bits = 32 ∨ bits = 64) ∧ 0 < n ∧ n ≤ 64 ∧ op.typed l d t bits n
 
 instance (l d op) : Decidable (FloatOp.typed l d op) := by
   cases op <;> unfold FloatOp.typed <;> infer_instance
@@ -130,6 +160,35 @@ theorem FloatOp.sound (ok : FloatOp.decode l d op = some (a,fields))
       simp only [dispatch,hit,execute,act]; rfl
     exact ⟨valid,rfl,fun _ => assign_iff h,fun v => ⟨rfl,fun y ne => (assign_frame s _ y v ne).1⟩⟩
   · contradiction
+
+def Lanes.decode (l : Layout) (d t : Nat) (op : Lanes) : Decoded :=
+  match nth l.types t with
+  | some (.floatLanes bits n) => FloatOp.decode l d (.lanes t bits n op)
+  | _ => none
+
+theorem Lanes.adequate (ok : Lanes.decode l d t op = some (a,fields))
+    (hit : fetch p (point s) = some i) (act : i.action = a) (w : World) :
+    (∃ bits n, nth l.types t = some (.floatLanes bits n) ∧
+      (bits = 32 ∨ bits = 64) ∧ 0 < n ∧ n ≤ 64 ∧ op.typed l d t bits n) ∧
+    fields = [] ∧ ∀ result, Step (dispatch p) (.run s,w) (.run (s.write (.reg d) result),w) := by
+  unfold Lanes.decode at ok
+  split at ok
+  · next bits n _ =>
+    obtain ⟨typed,empty,step,_⟩ := FloatOp.sound ok hit act w
+    exact ⟨⟨bits,n,typed⟩,empty,fun v => (step _).mpr ⟨v,rfl⟩⟩
+  · contradiction
+
+def laneOp (l : Layout) : Read Decoded := do
+  let d ← opt uint
+  let t ← uint
+  let kind ← tag 20
+  let args ← vector uint
+  let dest ← opt place
+  let b ← bounds
+  match d,kind,args,dest,b with
+  | some dst,4,[mask,x,y],none,.proved => return Lanes.decode l dst t (.select mask x y)
+  | some dst,10,[x],none,.proved => return Lanes.decode l dst t (.reduceAdd x)
+  | _,_,_,_,_ => return none
 
 def binaryOp (l : Layout) : Read Decoded := do
   let d ← uint
@@ -173,6 +232,42 @@ def castResult (l : Layout) (d a b k x : Nat) : Decoded :=
     | _,_ => none
   else none
 
+-- A bitcast can transport every encoding unchanged. Only the unsigned
+-- destination has a word bound, independent of all facts about the source.
+def bitKind (bits : Nat) (word : Bool) : Kind :=
+  if word then .number ⟨bits,false⟩ else .float bits
+
+def floatBits (l : Layout) (d a b x bits : Nat) (toWord : Bool) : Decoded :=
+  if (bits = 32 ∨ bits = 64) ∧ nth l.regs x = some a ∧ nth l.regs d = some b ∧
+      nth l.types a = some (bitKind bits !toWord) ∧ nth l.types b = some (bitKind bits toWord) then
+    plainOp (.pureOpaque d (if toWord then bits else 0))
+  else none
+
+theorem floatBits_adequate {bits : Nat} (ok : floatBits l d a b x bits toWord = some (op,fields))
+    (hit : fetch p (point s) = some i) (act : i.action = op) (w : World) :
+    (bits = 32 ∨ bits = 64) ∧ nth l.regs x = some a ∧ nth l.regs d = some b ∧
+    nth l.types a = some (bitKind bits !toWord) ∧ nth l.types b = some (bitKind bits toWord) ∧
+    fields = [] ∧
+    (∀ n, n < 2^bits → Step (dispatch p) (.run s,w) (.run (write s d n),w)) ∧
+    ∀ j, Step (dispatch p) (.run s,w) j ↔
+      ∃ v, (.run (s.write (.reg d) (Packets.result (if toWord then bits else 0) v)),w) = j := by
+  unfold floatBits at ok
+  split at ok
+  · next typed =>
+    cases ok
+    obtain ⟨width,src,dst,fromTy,toTy⟩ := typed
+    have h : dispatch p (.run s,w) = Packets.Op.assign (.reg d) (if toWord then bits else 0) := by
+      simp only [dispatch,hit,execute,act]; rfl
+    refine ⟨width,src,dst,fromTy,toTy,rfl,?_,fun _ => assign_iff h⟩
+    intro n lt
+    apply (assign_iff h).mpr
+    refine ⟨.word n,?_⟩
+    cases toWord
+    · rfl
+    · rcases width with rfl | rfl <;>
+        exact congrArg (fun v => (Control.run (write s d v),w)) (Nat.mod_eq_of_lt lt)
+  · contradiction
+
 def castOp (l : Layout) : Read Decoded := do
   let d ← uint
   let a ← uint
@@ -180,6 +275,9 @@ def castOp (l : Layout) : Read Decoded := do
   let k ← tag 10
   let x ← uint
   if k = 7 then return FloatOp.decode l d (.widen a b x)
+  if k = 9 then
+    if let some (.float w) := nth l.types a then return floatBits l d a b x w true
+    if let some (.float w) := nth l.types b then return floatBits l d a b x w false
   return castResult l d a b k x
 
 -- 2^127 is finite in both formats. Even the magnitude of the most
@@ -360,8 +458,11 @@ def operands (l : Layout) (own : Option Ownership) : Op → Read Decoded
   | .Unary => unaryOp l
   | .Binary => binaryOp l
   | .Cast => castOp l
-  | .MathUnary => external (ids 1 *> skip (tag 11) *> skip (tag 5) *> ids 1)
-  | .LaneBinary => external (ids 2 *> skip (tag 37) *> ids 2)
+  | .MathUnary => do
+    return FloatOp.decode l (← uint) (.math (← scalarKind) (← tag 5) (← uint))
+  | .LaneBinary => do
+    return Lanes.decode l (← uint) (← uint) (.binary (← tag 37) (← uint) (← uint))
+  | .LaneSplat => do return Lanes.decode l (← uint) (← uint) (.splat (← uint))
   | .LaneGet => external (ids 4 *> mode)
   | .ContractBegin | .ContractEnd => external (pure ())
   | .UnwindBegin | .UnwindEnd | .MonotonicNs | .WallNs | .TargetLinux | .SiteHere
@@ -397,7 +498,7 @@ def operands (l : Layout) (own : Option Ownership) : Op → Read Decoded
     if t.signed || l.reg src != some (.enumeration decl) then return none
     return plainOp (.enumTag d t.bits decl src)
   | .StrEq => dataOp l (ids 2)
-  | .BlackBox | .LaneSplat | .StrConcat | .RtLoadU8 | .RtLoadU64
+  | .BlackBox | .StrConcat | .RtLoadU8 | .RtLoadU64
   | .RtStoreU8 | .RtStoreU64 | .RtAtomicLoadU64 | .RtAtomicStoreU64 | .Crc32Ieee =>
     external (ids 3)
   | .ExtractEnumField => dataOp l (ids 2 *> skip u64 *> ids 1)
@@ -488,7 +589,7 @@ def operands (l : Layout) (own : Option Ownership) : Op → Read Decoded
   | .SwapPlaces => external (place *> place)
   | .VolatileZero => external place
   | .RtSliceFromParts => external (ids 2 *> place *> ids 2)
-  | .LaneOp => external (maybe *> ids 1 *> skip (tag 20) *> numbers *> skip (opt place) *> mode)
+  | .LaneOp => laneOp l
   | .CryptoSha256Blocks => external (place *> ids 1 *> mode)
   | .RtBufFromParts => external (ids 2 *> skip u64 *> ids 3)
   | .TypeSize => external (ids 2 *> skip layoutQuery)
