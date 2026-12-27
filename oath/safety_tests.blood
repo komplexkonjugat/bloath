@@ -202,6 +202,37 @@ test "stock index diagnostics never turn opaque accesses into proofs" provide {
     }
 }
 
+test "indexed call arguments keep their own checked and inferred bounds" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let p = compile("fn f(x: u8) -> u8 { x }","f")?
+    let f = p.module.functions[0].function
+    let place = compiler.BirPlace { root: 0, projections: [.Index { index: 0, elem_ty: 0, bounds: .Checked }] }
+    let inferred = place.clone()
+    inferred.projections[0] = .Index { index: 0, elem_ty: 0, bounds: .Proved }
+    let args: Vec<compiler.BirCallArg> = [.ByValue { reg: 0, convention: .Read },
+        .ByPlace { place, convention: .Read },.ByPlace { place: inferred.clone(), convention: .Read },
+        .ByPlace { place: inferred, convention: .Inout }]
+    let data = SafetyData { calls: [1] }
+    let sig = compiler.CSignature { symbol: "probe", kind: .Plain, params: [], ret: .Void,
+        errno: false, variadic_from: .None, callbacks: [] }
+    for op in [compiler.BirOp.Call { dst: 0, callee: 1, args: args.clone() },
+               compiler.BirOp.CallFn { dst: 0, callee: 1, args: args.clone() },
+               compiler.BirOp.CCall { dst: 0, errno: .None, sig, args: args.clone() }] {
+        let inst = f.blocks[0].insts[0].clone()
+        inst.op = op.clone()
+        inst.ownership = .None
+        f.blocks[0].insts = [inst.clone()]
+        let s = SafetyReview {}
+        s.inventory(f,p.module.types,p.sources[0],.None,.Some(f.def),data)
+        assert safety_action(f,p.module.types,inst,data).rule is .Opaque && !s.complete()
+        assert s.open_sites.len() == 1 && s.stock_only == [s.open_sites[0].site]
+        assert s.remaining.len() == 1 && s.remaining[0].site == s.open_sites[0].site
+        assert s.remaining[0].obligation == "argument 2: index < length"
+        assert s.inferred.len() == 0 && s.checked.len() == 0
+    }
+}
+
 test "field access requires matching root ownership and a field-only path" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {

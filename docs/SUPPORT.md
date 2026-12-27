@@ -167,6 +167,12 @@ can appear in both `remaining` and `open_sites`. The text report shows
 each `open` site as `definition.block.instruction`. JSON omits
 `open_sites` when there are none.
 
+For a call such as `tag(r.items[i])`, Blood can pass the element by
+place. The call itself then carries the index check. `remaining` gives
+the argument number, starting at one, and the call's source expression.
+A bound already inferred by Blood appears in `stock_only` at the call
+site. The call stays open in both cases.
+
 For a checked SIMD load or store, the whole vector must fit from the
 given offset. For example, `std.simd.f32x4.load_slice(xs, i)` needs four
 elements starting at `i`, while `std.simd.f32x4.load(bytes, i)` needs

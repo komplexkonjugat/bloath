@@ -232,6 +232,32 @@ test "stock bounds on unsupported elements retain the open read and write sites"
 }
 
 @timeout(secs: 120)
+test "a checked index inside a call stays visible at the argument use" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-argument")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/args.blood","struct Item { key: str, tag: u64 }
+        struct Records { code: u64, items: Vec<Item> }
+        @inline(never) fn tag(x: Item) -> u64 { x.tag }
+        @oath fn read(r: Records, i: u64) -> u64 { tag(r.items[i]) }")?
+    for verb in ["prove","check","goals"] {
+        let r = report(exe,dir,[verb.clone(),"args.blood","read"],2)?
+        assert r.get("verdict")?.as_str() == .Some("UNKNOWN")
+        let s = r.get("safety")?
+        let goals = s.get("remaining")?
+        let open = s.get("open_sites")?
+        assert goals.len() == 1 && open.len() == 1 && s.get("checked")?.len() == 0
+        let g = goals.at(0)?
+        assert g.get("operation")?.as_str() == .Some("Call") && g.get("site")? == open.at(0)?.get("site")?
+        assert g.get("at")?.get("expression")?.as_str() == .Some("tag(r.items[i])")
+        assert g.get("obligation")?.as_str() == .Some("argument 1: index < length")
+    }
+}
+
+@timeout(secs: 120)
 test "safety reports distinguish mutable sequences and list a repeated trap once" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {

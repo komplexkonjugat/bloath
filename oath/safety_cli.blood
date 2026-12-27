@@ -148,6 +148,25 @@ priv fn stock_index(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, i
     }
 }
 
+// A by-place argument can evaluate an index inside the call instruction,
+// with no separate LoadPlace. These projections never enter the edit plan.
+priv fn SafetyReview.argument_bounds(mut s: SafetyReview, args: Vec<compiler.BirCallArg>,
+                                    inst: compiler.BirInst, source: Source, site: OptSite) {
+    let stock = false
+    for i in 0..args.len() {
+        let .ByPlace { place, .. } = args[i] else { continue }
+        for q in place.projections {
+            let .Index { bounds, .. } = q else { continue }
+            if bounds is .Proved { stock = true }
+            if bounds is .Checked {
+                s.remaining.push(SafetyGoal { site, operation: compiler.bir_op_name(inst.op),
+                    at: source.location(inst.origin), obligation: "argument ${i+1}: index < length" })
+            }
+        }
+    }
+    if stock { s.stock_only.push(site) }
+}
+
 // Blood lowers [value; N] to a comparison of the written length with
 // the array length, even when both are the same literal. For a guarded
 // proof, check every incoming edge to that bounds trap. Keep the branch
@@ -259,6 +278,10 @@ fn SafetyReview.inventory(mut s: SafetyReview, f: compiler.BirFunction, types: V
             let a = safety_action(f,types,inst,data)
             let site = OptSite { definition: f.def, frame: 0, block: b.id.to_u64(), instruction: j }
             if a.rule is .Opaque { s.record_open(site,compiler.bir_op_name(inst.op),source.location(inst.origin)) }
+            if inst.op is .Call { args, .. } | .CallFn { args, .. } | .CCall { args, .. } {
+                s.argument_bounds(args,inst,source,site)
+                continue
+            }
             if stock_index(f,types,inst,a) && !s.inferred.contains(site) {
                 s.stock_only.push(site)
             }
