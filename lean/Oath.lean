@@ -9,6 +9,7 @@ import Oath.BIR.SliceCounter
 import Oath.BIR.Release
 import Oath.BIR.Reference
 import Oath.BIR.ViewTotal
+import Oath.BIR.Generic.Batch
 
 namespace Oath
 
