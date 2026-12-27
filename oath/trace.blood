@@ -325,6 +325,7 @@ fn trace(p: Program) -> Trace fails { Problem } {
     let m = p.module
     if p.sources.len() != m.functions.len() { fail Problem { why: "missing linked source" } }
     if m.functions.len() == 0 || m.functions[0].def != m.entry { fail Problem { why: "missing BIR entry" } }
+    if mutable_sequence(m) is .Some(why) { fail Problem { why } }
     let owned = !p.views && m.functions.any(|row| row.function.slots.any(|s| byte_length(m,s.ty) is .Some) ||
         row.function.reg_types.any(|ty| byte_length(m,ty) is .Some))
     let array = if p.views || owned { Option<u32>.None } else { scan_type(m) }

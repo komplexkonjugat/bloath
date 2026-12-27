@@ -8,9 +8,11 @@ struct Capture {
     prefix: str = ""
     single_file: bool = false
     local_std: bool = false
+    multi_package: bool = false
     marked: Vec<Target> = []
     declared: Vec<Target> = []
     private_names: Set<str> = Set.new()
+    needs_services: Set<str> = Set.new()
     generic_markers: Vec<Target> = []
     functions: Set<str> = Set.new()
     sequences: Set<str> = Set.new()
@@ -73,6 +75,43 @@ fn generic_function(item: blood.SurfaceItem) -> bool {
     item.kind is .Fn { generics, .. } && generics.len() != 0
 }
 
+// oath_marked deliberately recognizes only functions. Inspect the other
+// declarations before discovery can discard them or fall back to stock check.
+fn check_marker_placement(tree: blood.Surface, item: blood.SurfaceItem, source: str, path: str) fails { Problem } {
+    if item.kind is .Fn { return }
+    let members = match item.kind {
+        .Impl { members, .. } | .Layer { members, .. } | .Trait { members, .. } | .Service { members, .. } => members
+        _ => []
+    }
+    let member = for id in members {
+        let m = tree.members[id.index()]
+        if m.attrs.any(|a| a.path == "oath") { break m.name.clone() }
+    } else { "" }
+    if member == "" && !item.attrs.any(|a| a.path == "oath") { return }
+    let name = item.name
+    let owner = match item.kind {
+        .Impl { trait_ty, for_ty, .. } | .DerivedImpl { trait_ty, for_ty, .. } => {
+            let a = tree.types[trait_ty.index()].span
+            let b = tree.types[for_ty.index()].span
+            "impl ${source[a.lo.to_u64()..b.hi.to_u64()]}"
+        }
+        .Layer => "layer $name"
+        .Trait => "trait $name"
+        .Service => if members.any(|id| tree.members[id.index()].extern_binding is .Some) { "extern service $name" }
+                    else { "service $name" }
+        .Struct => "struct $name"
+        .Enum => "enum $name"
+        .Const => "const $name"
+        .Test => "test $name"
+        .Alias => "type $name"
+        .Bundle => "bundle $name"
+        _ => "declaration $name"
+    }
+    let where = if member == "" { owner } else { "member $member in $owner" }
+    fail Problem { why: "$path: @oath on $where is unsupported; mark a concrete top-level function instead",
+                   misplaced_marker: true }
+}
+
 // Do not let a private generic in a different package shadow a concrete
 // public function. Leave ambiguous explicit names to Blood's resolver;
 // describe checks the declaration of the actual linked definition.
@@ -92,11 +131,15 @@ fn Capture.include(mut capture: Capture, path: str, source: str, display: str = 
     for item in tree.items {
         let name = blood.surface_binding(tree,item)
         let .Fn { .. } = item.kind else {
+            if path.starts_with(capture.prefix) { check_marker_placement(tree,item,source,label)? }
             let _ = capture.other.insert(name.clone())
             continue
         }
         let _ = capture.functions.insert(name.clone())
         if item.private_item { let _ = capture.private_names.insert(name.clone()) }
+        if item.kind is .Fn { needs_row: .Some(services), .. } && services.len() != 0 {
+            let _ = capture.needs_services.insert(name.clone())
+        }
         capture.declared.push(Target { name: name.clone(), file: if capture.single_file { "" } else { path.clone() } })
         if sequence_parameters(tree,item) { let _ = capture.sequences.insert(name.clone()) }
         // A standalone @export needs the same symbol declaration as a
@@ -237,7 +280,8 @@ fn capture_path(path: str, dir: str, prefix: str = "") -> Capture needs { std.os
     if !(info.kind is .Dir) { fail Problem { why: "expected a file or directory at $path" } }
     let disk = blood.drive_core.system_disk()
     let program = discover_sources(mut disk,root)?
-    let input = Capture { root, prefix: prefix.clone(), local_std: program.pkgs.any(|p| p.trust is .Std) }
+    let input = Capture { root, prefix: prefix.clone(), local_std: program.pkgs.any(|p| p.trust is .Std),
+                          multi_package: program.pkgs.len() > 1 }
     for file in program.files {
         // A broken file blocks verification of this snapshot. Continue
         // discovery so callers see the names in every readable sibling.
@@ -245,6 +289,7 @@ fn capture_path(path: str, dir: str, prefix: str = "") -> Capture needs { std.os
             let source = project_path(input.root,program.package_cache,file.path)?
             input.include(file.path,read_source(source)?)?
         } catch {
+            Problem { why, misplaced_marker: true } => fail Problem { why, misplaced_marker: true }
             Problem { why } => if input.refusal == "" { input.refusal = why }
         }
     }

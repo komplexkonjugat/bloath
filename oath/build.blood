@@ -319,14 +319,26 @@ priv fn Project.checkout(pr: Project, inv: blood.drive.CliInvocation, mut tool: 
     let lib = if pr.local_std { blood.drive.QueryStd {} } else { tool.lib.clone() }
     let query = blood.drive.qv2_b2b_prepare_at(inv,pr.root,mut lib,tool.id,inv.cmd,pr.roots,.None,[],mut prof)
         ?? fail Problem { why: "cannot read the build checkout" }
-    let read = match query { .Ok(v) => v, .Err(e) => fail compiler_problem(e,pr.entry) }
+    let read = match query {
+        .Ok(v) => v
+        .Err(e) => {
+            // A misplaced attribute may stop Blood during import, before
+            // there is a checkout to inspect. This scan can only refuse.
+            if (try capture_path(pr.root,pr.work)) is .Err(problem) && problem.misplaced_marker { fail problem }
+            fail compiler_problem(e,pr.entry)
+        }
+    }
     errdefer read.cs.close()
-    if !read.cs.is_clean() { fail compiler_problem(blood.drive.qv2_b2b_verdict(mut read,.Compact,"build"),pr.entry) }
+    if !read.cs.is_clean() {
+        // A non-function marker can itself cause a resolver error.
+        if read.roots.len() == 1 && (try check_package_markers(mut read)) is .Err(e) && e.misplaced_marker { fail e }
+        fail compiler_problem(blood.drive.qv2_b2b_verdict(mut read,.Compact,"build"),pr.entry)
+    }
     if read.roots.len() != 1 || read.root != pr.root || read.target != pr.target.triple() ||
        !(read.program.purpose is .Ordinary) { fail Problem { why: "unexpected build selection" } }
     if pr.local_std { check_local_std(mut tool.lib,read)? }
     if pr.kind is .Executable { pr.check_entry(mut read)? }
-    check_generic_markers(mut read)?
+    check_package_markers(mut read)?
     read
 }
 

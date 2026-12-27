@@ -18,7 +18,24 @@ priv fn within_range(mut v: oath.proof.Columns, inner: oath.prover.Bounds, outer
 priv fn covers_state(mut v: oath.proof.Columns, incoming: oath.prover.Intervals, head: oath.prover.Intervals)
     fails { Problem }
 {
-    for j in 0..head.values.len() { within_range(mut v,incoming.values[j],head.values[j])? }
+    for j in 0..head.values.len() {
+        let inner = incoming.values[j]
+        let outer = head.values[j]
+        if inner.shape is .Array && outer.shape is .Array && (inner.lo < outer.lo || inner.hi > outer.hi) {
+            // A live difference means lower + gap <= upper. Use only its
+            // direction, and the word bounds on this particular edge.
+            // A saved length whose slot was replaced has no such relation.
+            for d in incoming.differences {
+                if d.upper == j && incoming.values[d.lower].shape is .Word {
+                    inner.lo = std.num.max(inner.lo,incoming.values[d.lower].lo)
+                }
+                if d.lower == j && incoming.values[d.upper].shape is .Word {
+                    inner.hi = std.num.min(inner.hi,incoming.values[d.upper].hi)
+                }
+            }
+        }
+        within_range(mut v,inner,outer)?
+    }
     for wanted in head.differences {
         let established = for d in incoming.differences {
             if d.lower == wanted.lower && d.upper == wanted.upper && d.gap >= wanted.gap {

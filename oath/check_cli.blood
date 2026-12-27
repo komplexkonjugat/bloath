@@ -42,9 +42,12 @@ priv fn check_requests(request: Options) -> Option<Vec<Report>>
     if file || exists || workspace {
         let dir = blood.drive_core.scratch_work_dir("oath-check") ?? fail bad
         defer { std.os.remove_all(dir) ?? () }
-        let input = capture_path(if prefix == "" { opt.file } else { root },dir,prefix) ?? {
-            if lock.entries.len() != 0 || file || opt.expected is .Some { fail bad }
-            return .None
+        let input = try { capture_path(if prefix == "" { opt.file } else { root },dir,prefix)? } catch {
+            Problem { why, misplaced_marker: true } => fail Problem { why }
+            _ => {
+                if lock.entries.len() != 0 || file || opt.expected is .Some { fail bad }
+                return .None
+            }
         }
         // Blood owns syntax and malformed marker diagnostics. An
         // outstanding pin must still fail closed on any load error.

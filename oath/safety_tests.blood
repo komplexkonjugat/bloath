@@ -1,5 +1,9 @@
 namespace oath
 
+priv fn suggest_safety(src: [u8], frame: u64, bounds: Vec<InputBound> = []) -> Option<SafetyProof> fails { Problem } {
+    propose_safety(src,safety_image(src)?,frame,bounds)?
+}
+
 // Use the original kernel sources and Blood's selected, verified link.
 // The small entry only makes the library reachable. Recover the definitions
 // in check.blood by their source provenance, independently of symbol names.
@@ -219,6 +223,70 @@ test "a slice loop derives the index bound from this length on the strict edge o
             assert v.verdict == "PROVED" && v.sites.len() > 0
         } else { assert inferred_indices(bytes,safety_image(bytes)?)? is .None }
     }
+}
+
+test "unmodeled terminators are reported once per kind in encounter order" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let p = compile("fn f(x: u8) -> u8 { assert x != 0; assert x < 128; x }","f")?
+    let f = p.module.functions[0].function
+    assert f.blocks.len() >= 4
+    for i in 0..f.blocks.len() {
+        f.blocks[i].term = if i < 2 { .Interrupt { origin: .None } }
+            else { .Trap { kind: .AssertionFailed, origin: .None } }
+    }
+    let s = SafetyReview {}
+    s.inventory(f,p.module.types,p.sources[0],.None)
+    assert s.unmodeled == ["Interrupt","Trap (assertion_failed)"]
+}
+
+test "only the live slice length on the selected comparison edge can cover the read" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    for (body,proved) in [
+        ("if b.len() == 8 { b[7] } else { 0 }",true),
+        ("if b.len() >= 8 { b[7] } else { 0 }",true),
+        ("if b.len() > 7 { b[7] } else { 0 }",true),
+        ("if b.len() < 8 { return 0 }; b[7]",true),
+        ("if b.len() < 8 { b[7] } else { 0 }",false),
+        ("if other.len() != 8 { return 0 }; b[7]",false),
+        ("if b.len() >= 8 || other.len() == 0 { b[7] } else { 0 }",false)
+    ] {
+        let p = compile_view("fn read(b: [u8], other: [u8]) -> u8 { $body }","read")?
+        let src = p.module.bytes.view_of()
+        let image = safety_image(src)?
+        let review = review_safety(src,image,p.sources[0],propose_safety(src,image,0)?)?
+        assert review.complete() == proved
+        assert review.inferred.len()+review.checked.len()+review.stock_only.len()+review.remaining.len() == 1
+        if proved { assert review.fuel > 0 }
+    }
+}
+
+test "a claimed ninth byte must follow from the incoming edge even with a fresh certificate" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let p = compile_view("fn read(b: [u8]) -> u8 { if b.len() != 8 { return 0 }; b[8] }","read")?
+    let src = p.module.bytes.view_of()
+    let image = safety_image(src)?
+    let flow = safety_flow(p.module,0)?
+    let .Some(plan) = propose_ranges(flow) else { assert false; return }
+    assert plan.sites.len() == 0
+    for i in 0..flow.blocks.len() {
+        for j in 0..flow.blocks[i].ops.len() {
+            let a = flow.blocks[i].ops[j]
+            if !(a.rule is .Load) { continue }
+            assert a.checked && plan.heads[i].values[a.x].lo == 8
+            plan.heads[i].values[a.x].lo = 9
+            plan.heads[i].values[a.x].hi = 9
+            plan.sites.push((i,j))
+        }
+    }
+    assert plan.sites.len() == 1
+    let requests = selected_requests(image,0,plan)?
+    let fake = SafetyProof { frame: 0, support: [], plan, requests, certificate: [] }
+    fake.certificate = safety_spec(src,image,fake)?.certificate(oath.prover.safety_proofs(1)?)?
+    let .Err(reason) = try replay_safety(src,0,fake) else { assert false; return }
+    assert reason.why.contains("core rejected safety declaration 1")
 }
 
 test "simultaneous authorization rejects one unsafe site, a second byte and a re-framed bad proof" provide {

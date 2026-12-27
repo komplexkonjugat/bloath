@@ -369,7 +369,7 @@ priv fn verify_contract(tool: Compiler, mut batch: Checkout, input: Capture, opt
     report
 }
 
-priv fn Options.can_inspect(opt: Options) -> bool {
+fn Options.can_inspect(opt: Options) -> bool {
     opt.evidence is .None && opt.reference is .None && opt.frozen is .None && opt.expected is .None &&
     opt.attachment is .None && opt.cache is .None && opt.output is .None && opt.counter is .None &&
     !opt.refute && !opt.optimization.explain && (!opt.obligations || opt.inspect) && opt.budget != 0
@@ -402,6 +402,8 @@ fn verify_batch(mut tool: Compiler, input: Capture, db: str, opt: Options, targe
     needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process }
 {
     let reports: Vec<Report> = []
+    if targets.len() == 1 && lock.find(targets[0].name) is .None &&
+       inspect_open_unit(mut tool,input,"$db-unit",opt,targets[0]) is .Some(report) { return [move report] }
     let batch = try { tool.prepare(input, db, targets)? } catch {
         Problem { why } => {
             if input.refusal == "" && targets.len() == 1 && !input.marked_generic(targets[0]) &&

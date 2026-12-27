@@ -51,6 +51,12 @@ For a generic helper, mark a wrapper that fixes its type arguments.
 `build` also refuses a marked generic in the selected package, even when
 the program never calls it.
 
+Place the marker on a top-level `fn`, including a `Type.method` defined
+at the top level. `prove`, `check`, `goals` and `build` reject markers
+on other declarations and on members of an `impl`, `trait`, `layer`,
+`service` or `extern service`. The diagnostic names the declaration
+or the member and its container.
+
 Blood Oath's [embedded compiler](../integration/blood-0.0.24.patch)
 recognizes `@oath`. For a package you also build with stock Blood, leave
 the function unmarked and give its qualified name after the path.
@@ -144,6 +150,11 @@ three blocks need bounds on every visit. `synth` reports `UNKNOWN` with
 eight remaining checks, including a `BufGet` on `k.context`. This is
 read-only inspection. The guarded blocks stay checked.
 
+In a multi-package program, a diagnostic can come directly from Blood's
+checked unit when the function contains unmodeled operations and has no
+candidate proof. This returns `UNKNOWN` with no linked BIR digest.
+Every positive result still requires a linked program and a proof check.
+
 A pure function with no contract clauses can have a complete safety
 proof even when it contains no checks to remove. For example,
 `fn mask(x: u64, y: u64) -> u64 { x ^ y }` exceeds the scalar input limit.
@@ -152,6 +163,11 @@ the flow proof against the linked function. The report shows
 `safety.guard_free: true`. Calls, assertions, traps and unmodeled
 operations prevent this result. This proof covers local safety only.
 It gives no termination guarantee and authorizes no edits.
+
+Read-only inspection treats wrapping shifts (`@overflow(wrap)`),
+Boolean `!` and bitwise `~` as trap-free. It uses the full result range
+of each type. A checked shift still needs a bound on the shift count.
+Mutable slice and array parameters remain unsupported.
 
 In a loop such as `while i < xs.len { n = xs[i]; i += 1 }`, the
 [checker](../oath/safety_conditions.blood) relates the length register
@@ -162,6 +178,13 @@ is reported as `inferred` and counts as zero additional edits.
 `stock_only` lists slice loads whose bounds Blood inferred but Blood Oath
 could not independently prove. These remain open in the safety report.
 Changing `<` to `<=` permits `i == xs.len` and leaves the access open.
+
+An early return such as `if b.len() != 8 { return 0 }` establishes
+length eight on the other branch. The checker can prove `b[0]` through
+`b[7]` there; `b[8]` stays open. It also follows `==`, `>=`, `>` and
+`<` comparisons while the length still belongs to the same slice.
+An unsupported operation on a separate error path can leave the
+function `UNKNOWN` even when all eight reads have proofs.
 
 For `fn plus(x: u8, y: u8) -> u8 { x + y }`, try
 `blood-oath goals . plus --assume 0:0:100 --assume 1:0:155 --json`.
@@ -239,7 +262,7 @@ index, including accesses the compiler marked `Proved`. The separate
 | Convert a `u64` with bit 63 set to `i64` | The value leaves the nonnegative profile. The conversion cannot establish a runtime trap. | [Sign-bit guard](../oath/signed_tests.blood#L78-L82) |
 | Side entry, duplicate latch for a header, stale temporary or missing live slot | Translation refused | [Loop cuts](../oath/loop_tests.blood) |
 | Variable divisor for `/` under a scalar oath, or literal zero divisor for `%` | Translation refused. For variable `%`, zero traps under `Checked` and leaves a gap under `NonZero`. | [Remainder](../oath/loop_tests.blood), [scalar interface](../oath/recursion_tests.blood) |
-| Signed or wrapping shift, bitwise XOR, malformed width change | Translation refused | [Word boundaries](../oath/word_tests.blood) |
+| Signed or wrapping shift, bitwise XOR, malformed width change in a scalar oath | Scalar translation refused | [Word boundaries](../oath/word_tests.blood) |
 | Shift a byte by eight places | Checked shift: `REFUTED` at 8. An invalid inferred count leaves a proof gap. | [Count](../lean/Checks/words/count.blood), [Replay](../oath/word_fault_tests.blood) |
 | Wrong narrowing width, shift, mask or neighboring bit; omitted store bound | Standalone Check accepts the altered mathematics; Replay rejects the binding | [Eight controls](../oath/word_fault_tests.blood), [Lean refusals](../lean/Refusal.lean) |
 | Write bit `m % 8` instead of `(m / 2) % 8` | `REFUTED` at `9`: expected `4`, observed `5` | [Wrong mask](PRIMES.md#the-wrong-mask) |
