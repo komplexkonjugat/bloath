@@ -11,10 +11,11 @@ struct EnumDispatch {
 
 // Require the ownership mirror to read exactly the same place. In
 // particular, a read through a loan is not a read of the switch slot.
-priv fn enum_read(inst: compiler.BirInst) -> Option<(u32,compiler.BirPlace)> {
+priv fn enum_read(inst: compiler.BirInst, copied: bool = false) -> Option<(u32,compiler.BirPlace)> {
     let .LoadPlace { dst, place } = inst.op else { return .None }
-    let .Some(.Read { dst: d, access: .Root { at }, .. }) = inst.ownership else { return .None }
-    if d != dst || at != place { return .None }
+    let .Some(.Read { dst: d, access: .Root { at }, .. } | .Copy { dst: d, access: .Root { at } }) =
+        inst.ownership else { return .None }
+    if (inst.ownership is .Some(.Copy)) != copied || d != dst || at != place { return .None }
     .Some((dst,place.clone()))
 }
 
@@ -23,22 +24,27 @@ priv fn enum_dispatch(m: compiler.BirModule, f: compiler.BirFunction) -> Option<
     let entry = f.blocks[0]
     let .Switch { discr, discr_ty, cases, default_bb } = entry.term else { return .None }
     if entry.insts.len() != 4 || !compiler.is_int(discr_ty) || compiler.is_signed_int(discr_ty) { return .None }
-    // Load the parameter, save the scrutinee in a temporary, reload it
-    // and switch immediately on its tag. No intervening writes or calls.
-    let (a,p) = enum_read(entry.insts[0]) ?? return .None
+    // The two loads must agree. Blood saves a borrowed scrutinee in a
+    // temporary, but copies a fieldless by-value enum into a local.
+    let copied = entry.insts[0].ownership is .Some(.Copy)
+    let (a,p) = enum_read(entry.insts[0],copied) ?? return .None
     let .StorePlace { place, src } = entry.insts[1].op else { return .None }
-    let (b,q) = enum_read(entry.insts[2]) ?? return .None
+    let (b,q) = enum_read(entry.insts[2],copied) ?? return .None
     let .ExtractEnumTag { dst, enum_hash, src: reg } = entry.insts[3].op else { return .None }
     let t = f.params[0].ty
+    let param = f.slots.get_cloned(p.root.to_u64()) ?? return .None
     let slot = f.slots.get_cloned(place.root.to_u64()) ?? return .None
-    if p.root != f.params[0].slot || p.projections.len() != 0 || src != a || entry.insts[1].ownership is .Some ||
-       place.root == p.root || place.projections.len() != 0 || place != q || !(slot.kind is .Temp) || slot.ty != t ||
+    if p.root != f.params[0].slot || param.ty != t || p.projections.len() != 0 || src != a || entry.insts[1].ownership is .Some ||
+       place.root == p.root || place.projections.len() != 0 || place != q || slot.ty != t ||
        reg != b || dst != discr || entry.insts[3].ownership is .Some ||
        f.reg_types.get_cloned(a.to_u64()) != .Some(t) || f.reg_types.get_cloned(b.to_u64()) != .Some(t) ||
        m.types.get_cloned(t.to_u64()) != .Some(.Enum { def: enum_hash }) ||
        int_type(m.types,f.reg_types.get_cloned(dst.to_u64()) ?? return .None) != .Some(discr_ty) { return .None }
     let row = compiler.enum_at(m,enum_hash) ?? return .None
     let e = m.enums[row.to_u64()]
+    if copied {
+        if !(param.kind is .ParamValue) || !(slot.kind is .Local) || !compiler.bir_copy_fieldless_enum(e) { return .None }
+    } else if !(slot.kind is .Temp) { return .None }
     let n = e.variants.len()
     if !(e.repr is .Default) || e.linear || e.group.len() != 0 || n < 2 || n != cases.len() ||
        n-1 > maximum(compiler.bit_width(discr_ty)) { return .None }

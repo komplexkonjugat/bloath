@@ -183,11 +183,13 @@ gives no termination guarantee and authorizes no edits.
 
 An [exhaustive match](../oath/safety_match.blood) on a single read-only
 enum parameter can also qualify. The function must start by matching
-the parameter, with one distinct arm per variant. The rule requires
-borrowed reads and the default representation. Recursive and `linear`
-enums are excluded. The checker verifies that every valid tag selects an
-arm and that no other path reaches the compiler's fallback trap.
-Only the first instruction of an arm can use that tag to read a field
+the parameter, with one distinct arm per variant. Blood can borrow the
+value through a temporary or copy a fieldless `@derive(Copy)` enum
+through a local. Both reads must use the same form. The rule requires
+the default representation and excludes recursive and `linear` enums.
+The checker verifies that every valid tag selects an arm and that no
+other path reaches the compiler's fallback trap. For a borrowed value,
+only the first instruction of an arm can use that tag to read a field
 of the active variant. The fallback stays in the executable. Calls,
 extra branches, explicit assertions and unmodeled operations in an arm
 keep this proof open.

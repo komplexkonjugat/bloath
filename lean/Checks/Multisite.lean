@@ -526,15 +526,14 @@ theorem unknown_return : ¬ Authorized afterCall [byteRequest] (.run textState,c
   refine ⟨_,_,⟨reached,rfl⟩,iff_of_false ?_ Bool.false_ne_true⟩
   exact fun ok => Bool.false_ne_true ((passes_iff (w := context)).mpr ok)
 
--- The native test checks these three v31 fields byte for byte against
--- a fresh link: the type prefix, Pick's declaration and the entry frame.
-def pickFrame (bytes : List Nat) : Bool :=
+-- Native tests compare these three v31 fields byte for byte with a
+-- fresh link: the type prefix, enum declaration and entry frame.
+def enumFrame (d : V31.EnumSwitch) (bytes : List Nat) : Bool :=
   let read : Oath.BIR.Wire.Read V31.Image := do
     let types ← V31.vector V31.typeNode
     let (_,some layout) ← V31.enumDef types | failure
     let (span,b) ← V31.frameAt bytes.length types [] [] [] [layout] 0 0
     return ⟨[],2,0,[span],b.code,b.enumInput⟩
-  let d : V31.EnumSwitch := ⟨0,1,0,1,0,6,11,8,[1,1,0],[(0,4),(1,5),(2,6)],8⟩
   match read.run bytes with
   | some (p,[]) => d.validate p
   | _ => false
@@ -542,12 +541,20 @@ def pickFrame (bytes : List Nat) : Bool :=
 -- The compiled suite also exercises the controls on full linked frames.
 def tests : IO Unit := do
   let pick ← Checks.faultBytes "enum"
+  let pickFrame := enumFrame ⟨0,1,0,1,0,6,11,8,[1,1,0],[(0,4),(1,5),(2,6)],8⟩
   require "linked enum, switch width and ordered cases"
     (pickFrame pick && !pickFrame (pick.set 395 1) && !pickFrame (pick.set 399 0))
   require "wrong active variant in the place alone and in both copies"
     (!pickFrame (pick.set 547 1) && !pickFrame ((pick.set 536 1).set 547 1))
   require "another jump to an arm or the fallback"
     (!pickFrame (pick.set 610 4) && !pickFrame (pick.set 610 8))
+  let light ← Checks.faultBytes "light"
+  let byValue := enumFrame ⟨0,1,0,1,0,4,7,8,[0,0,0],[(0,4),(1,5),(2,6)],8⟩
+  require "linked fieldless enum: Copy flag, alignment, parameter and local slot kinds"
+    (byValue light && !byValue (light.set 35 0) && !byValue (light.set 33 4) &&
+      !byValue (light.set 199 4) && !byValue (light.set 213 1))
+  require "copied switch: ownership root, tag source and default target"
+    (!byValue (light.set 271 0) && !byValue (light.set 287 0) && !byValue (light.set 300 4))
   let src ← Checks.faultBytes "owned/cells"
   let dst := edit src
   let some p := V31.decode src | throw (IO.userError "missing v31 cells")

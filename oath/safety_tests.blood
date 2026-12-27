@@ -547,6 +547,17 @@ test "a slice loop derives the index bound from this length on the strict edge o
     }
 }
 
+// Compare the type prefix, the nominal declaration and the linked entry
+// frame with the standalone Lean controls. Omit unrelated runtime frames.
+priv fn enum_fragment(image: SafetyImage, row: u32, count: u64) -> str {
+    let m = image.wire.module
+    let types = [m.types[i].clone() for i in 0..count]
+    let fragment = blood.codec.pack(types)
+    bind.Pack.pack(m.enums[row.to_u64()],mut fragment.items)
+    bind.Pack.pack(image.frames[0],mut fragment.items)
+    std.enc.hex_str(fragment.view_of())
+}
+
 test "only exhaustive entry switches justify the first active payload read" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
@@ -561,14 +572,8 @@ test "only exhaustive entry switches justify the first active payload read" prov
     let .Some(d) = enum_dispatch(m,f) else { assert false; return }
     assert d.reads.len() == 2 && guard_free_flow(bytes.view_of(),image,[])? is .Ok
     assert propose_safety(bytes.view_of(),image,0)? is .None
-    // Keep the linked entry, its type prefix and Pick's nominal layout
-    // for the standalone Lean controls. Omit unrelated runtime frames.
     let .Some(row) = compiler.enum_at(m,1) else { assert false; return }
-    let types = [m.types[i].clone() for i in 0..6]
-    let fragment = blood.codec.pack(types)
-    bind.Pack.pack(m.enums[row.to_u64()],mut fragment.items)
-    bind.Pack.pack(image.frames[0],mut fragment.items)
-    let hex = std.enc.hex_str(fragment.view_of())
+    let hex = enum_fragment(image,row,6)
     assert std.sys.Fs.read_text("lean/Checks/enum-bir.hex")? == "$hex\n"
     let .Switch { discr, discr_ty, cases, default_bb } = f.blocks[0].term else { assert false; return }
     let arm = cases[0].block.to_u64()
@@ -600,6 +605,47 @@ test "only exhaustive entry switches justify the first active payload read" prov
     bad = f.clone()
     bad.blocks[0].term = .Switch { discr, discr_ty, cases: missing, default_bb }
     assert enum_dispatch(m,bad) is .None
+}
+
+test "two matching copies can dispatch a fieldless enum by value" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let bytes = local_image("@derive(Copy)
+        enum Light { Red, Amber, Green }
+        fn f(x: Light) -> str { match x { .Red => \"stop\", .Amber => \"wait\", .Green => \"go\" } }")?
+    let image = safety_image(bytes.view_of())?
+    let m = image.wire.module
+    let f = m.functions[0].function
+    let .Some(d) = enum_dispatch(m,f) else { assert false; return }
+    assert d.reads.len() == 0 && guard_free_flow(bytes.view_of(),image,[])? is .Ok
+    assert propose_safety(bytes.view_of(),image,0)? is .None
+    let .ExtractEnumTag { enum_hash, .. } = f.blocks[0].insts[3].op else { assert false; return }
+    let .Some(row) = compiler.enum_at(m,enum_hash) else { assert false; return }
+    let hex = enum_fragment(image,row,4)
+    assert std.sys.Fs.read_text("lean/Checks/light-bir.hex")? == "$hex\n"
+    let .StorePlace { place, .. } = f.blocks[0].insts[1].op else { assert false; return }
+    let changed = m.clone()
+    changed.enums[row.to_u64()].copy = false
+    assert enum_dispatch(changed,f) is .None
+    changed = m.clone()
+    changed.enums[row.to_u64()].variants[0].fields.push(compiler.BirField { name: "value", ty: f.return_type })
+    assert enum_dispatch(changed,f) is .None
+    let bad = f.clone()
+    bad.slots[place.root.to_u64()].kind = .Temp
+    assert enum_dispatch(m,bad) is .None
+    bad = f.clone()
+    bad.slots[f.params[0].slot.to_u64()].kind = .ParamBorrow
+    assert enum_dispatch(m,bad) is .None
+    for j in [0u64,2u64] {
+        let .Some(.Copy { dst, access: .Root { at } }) = f.blocks[0].insts[j].ownership else { assert false; return }
+        bad = f.clone()
+        bad.blocks[0].insts[j].ownership = .Some(.Read { dst, access: .Root { at: at.clone() }, loan: 0 })
+        assert enum_dispatch(m,bad) is .None
+        let wrong = at.clone()
+        wrong.root = if j == 0 { place.root } else { f.params[0].slot }
+        bad.blocks[0].insts[j].ownership = .Some(.Copy { dst, access: .Root { at: wrong } })
+        assert enum_dispatch(m,bad) is .None
+    }
 }
 
 test "SIMD alignment and lane checks distinguish inclusive and strict bounds" provide {
