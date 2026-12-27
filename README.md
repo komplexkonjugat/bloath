@@ -11,7 +11,7 @@
 </div>
 
 > [!WARNING]
-> **Experimental, unaudited pre-alpha software.** Blood Oath `0.7.0` targets [Blood 0.0.24](https://github.com/anomalyco/blood/tree/v0.0.24). Proofs cover compiled Blood IR. Source lowering and LLVM/WebAssembly code generation remain [outside the proof](docs/PROGRESS.md#still-trusted).
+> **Experimental, unaudited pre-alpha software.** Blood Oath `0.7.1` targets [Blood 0.0.24](https://github.com/anomalyco/blood/tree/v0.0.24). Proofs cover compiled Blood IR. Source lowering and LLVM/WebAssembly code generation remain [outside the proof](docs/PROGRESS.md#still-trusted).
 
 Blood Oath is a formal verifier for [Blood](https://github.com/anomalyco/blood). Tests check examples. Blood Oath checks that a function finishes safely and returns the promised result **on every permitted input**.
 
@@ -158,11 +158,11 @@ PROVED  example.prime_count_efficient
 `blood-oath build` verifies reachable `@oath` and pinned functions (and the functions they call), strips every proven-redundant check from them automatically, and leaves unrelated functions untouched (requires Clang and LLD, plus `wasm-ld` for WebAssembly):
 
 ```sh
-(cd prime && blood-oath build . --cdylib --release --explain -o prime.so)
-(cd prime && blood-oath build . --cdylib --target wasm32-unknown-unknown --release --explain -o prime.wasm)
+blood-oath build prime --release --explain -o prime.so
+blood-oath build prime --target wasm32-unknown-unknown --release --explain -o prime.wasm
 ```
 
-Before emitting `prime.so` or `prime.wasm`, Blood Oath re-verifies the proof, confirms the entry `requires` clause still traps out-of-range callers, and validates all three removed checks together in the compiled IR: both sieve read bounds checks and the overflow check on `count += 1`. To compare one site at a time against a baseline binary, `blood-oath prove prime --opt-site 0.8.13 --opt-out dist-native` still emits matched `baseline` and `optimized` libraries side by side. In our [local runs](docs/BENCHMARKS.md#proof-directed-optimization), stripping `0.8.13` sped up the sieve on both Linux and WebAssembly (always benchmark: stripping the inner check `0.15.17` eliminated its bounds check too, yet slowed the native binary).
+Before emitting `prime.so` or `prime.wasm`, Blood Oath re-verifies the proof, confirms the entry `requires` clause still traps out-of-range callers, and validates all three removed checks together in the compiled IR: both sieve read bounds checks and the overflow check on `count += 1`. To compare a baseline and optimized build side by side, run `blood-oath build prime --release --compare dist-native --explain` (or `blood-oath prove prime --opt-site 0.8.13 --opt-out dist-native` for one edit at a time). Always benchmark: removing a proven-redundant check shrinks the emitted code, yet can either speed up or slow down a native binary depending on code layout (see our [local runs](docs/BENCHMARKS.md#proof-directed-optimization)).
 
 ### When something goes wrong
 
@@ -206,6 +206,15 @@ PROVED  example.prime_count_efficient
   coverage  the proof does not cover the unrestricted export; no validated guard and fallback
 ```
 
+## Tested on real Blood packages
+
+In `0.7.1`, we ran Blood Oath across a fixed draw of 100 functions from 36 third-party Blood 0.0.24 repositories (400 runs, **zero crashes**), and benchmarked 20 safety-proved functions on native Linux x86-64:
+
+- **Speedups across 20 safety-proved functions:** **1.50x** geometric mean (**1.12x** median, range **0.78x to 33.65x**), led by zero-allocation and lookup-table rewrites such as `tok_class` (**33.65x**), `starts_with_tag` (**3.43x**), `glyph_width` (**2.54x**), and `RRect.inflate` (**2.29x**), with two slower rewrites (`0.89x`, `0.78x`) retained honestly.
+- **Safety and bug-finding:** Blood Oath confirmed 84 inferred bounds checks across those 20 functions and flagged a real integer-overflow trap in a project.
+
+Full methodology, standalone Check and source Replay timings, and per-function numbers live in [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+
 ## Get started
 
 Use the Linux x86-64 tarball from [GitHub Releases](https://github.com/komplexkonjugat/blood-oath/releases) and put its `bin/` on `PATH` ([offline guide](docs/OFFLINE.md)). Or install [Blood 0.0.24](https://github.com/anomalyco/blood/tree/v0.0.24#get-started), its native build tools, Git, curl, tar and gzip. From the repository root:
@@ -228,7 +237,6 @@ Proofs cover compiled Blood IR, with [independent soundness proofs](docs/PROGRES
 
 ## Roadmap
 
-- **0.7.1: Blood ecosystem hardening.** Audit and harden Blood Oath against real Blood packages across the ecosystem.
 - **0.8.0: Grounded binary translation validation.** Extend machine-checked validation from compiled Blood IR to source lowering, WebAssembly and core x86-64 machine code.
 - **Toward 1.0:**
   - **0.9.0:** Algebraic data types, byte views, `char` and three outcomes for `fails`: return, failure or trap.
