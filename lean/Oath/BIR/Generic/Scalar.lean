@@ -68,7 +68,8 @@ theorem binary_invalid {t : Integer} (read : word s x = some a) (other : word s 
   have none : plain t tag a b = Option.none := by simp [plain,guard,bad]
   have miss : (Check.arithmetic d t op x y).eval s m = Option.none := by
     simp [Check.eval,read,other,guard,bad]
-  cases ann <;> simp [execute,read,other,none,Precondition,checked,Check.index,checked.resolve,miss]
+  have noIndex : (Check.arithmetic d t op x y).index s = Option.none := rfl
+  cases ann <;> simp [execute,read,other,none,Precondition,checked,noIndex,checked.resolve,miss]
 
 theorem arithmetic_iff :
     Precondition (.arithmetic d t op x y) s m ↔
@@ -154,14 +155,24 @@ theorem binary_tags {l : Layout} {op : Arithmetic} (binary : op ≠ .neg)
     cases op <;> first | contradiction | decide
   obtain ⟨c,p,lo,hi⟩ := ordinary
   obtain ⟨checked,proved⟩ := arithmetic_tags binary
-  simp [binaryOp,left,right,dst,kind,c,p,Nat.not_le.mpr lo,Nat.not_le.mpr hi,checked,proved]
+  delta binaryOp
+  rw [left,right,dst,kind,checked,proved]
+  simp [c,p,Nat.not_le.mpr lo,Nat.not_le.mpr hi]
 
 theorem negation_tags {l : Layout} (src : nth l.regs x = some ty) (dst : nth l.regs d = some ty)
     (kind : nth l.types ty = some (.number t)) (sign : t.signed = true) (span : Wire.Span) :
     unaryOp l d ty 0 x span = some (.guard (.arithmetic d t .neg x x) .checked,[span]) ∧
     unaryOp l d ty 1 x span = some (.negWrap d t x,[]) ∧
     unaryOp l d ty 9 x span = some (.guard (.arithmetic d t .neg x x) .proved,[span]) := by
-  simp [unaryOp,src,dst,kind,sign,plainOp]
+  -- Reduce the known type directly. Generating a splitter for every
+  -- possible Kind here would import Lean's sparse matcher.
+  have regs : ¬ (nth l.regs x ≠ some ty ∨ nth l.regs d ≠ some ty) := by simp [src,dst]
+  obtain ⟨w,s⟩ := t
+  change s = true at sign
+  subst s
+  delta unaryOp
+  rw [kind,ite_eq_right regs,ite_eq_right regs,ite_eq_right regs]
+  exact ⟨rfl,rfl,rfl⟩
 
 theorem cast_tags {l : Layout} (fromReg : nth l.regs x = some a) (toReg : nth l.regs d = some b)
     (src : nth l.types a = some (.number t)) (dst : nth l.types b = some (.number u)) :

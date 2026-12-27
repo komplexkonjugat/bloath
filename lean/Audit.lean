@@ -2,6 +2,7 @@ import Oath
 import Oath.Examples
 import Checks.PrimeSpec
 import Checks.Multisite
+import Checks.Scalars
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
 
@@ -297,6 +298,67 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Slice.Total.refuse
 #print axioms Oath.BIR.Generic.V31.inventory
 #print axioms Oath.BIR.Generic.V31.decode_linked
+#print axioms Oath.BIR.Generic.bits_range
+#print axioms Oath.BIR.Generic.digit_succ
+#print axioms Oath.BIR.Generic.bits_digit
+#print axioms Oath.BIR.Generic.Integer.positive
+#print axioms Oath.BIR.Generic.Integer.encode_range
+#print axioms Oath.BIR.Generic.Integer.encode_nat
+#print axioms Oath.BIR.Generic.Integer.encode_value
+#print axioms Oath.BIR.Generic.Integer.halves
+#print axioms Oath.BIR.Generic.Integer.fits_iff
+#print axioms Oath.BIR.Generic.Integer.value_fits
+#print axioms Oath.BIR.Generic.Integer.encode_small
+#print axioms Oath.BIR.Generic.Integer.encode_negative
+#print axioms Oath.BIR.Generic.Integer.value_encode
+#print axioms Oath.BIR.Generic.Integer.representable
+#print axioms Oath.BIR.Generic.Integer.extend_signed
+#print axioms Oath.BIR.Generic.Integer.extend_unsigned
+#print axioms Oath.BIR.Generic.Integer.truncate
+#print axioms Oath.BIR.Generic.Integer.bitcast
+#print axioms Oath.BIR.Generic.calculate_range
+#print axioms Oath.BIR.Generic.plain_range
+#print axioms Oath.BIR.Generic.checked_exact
+#print axioms Oath.BIR.Generic.arithmetic_exact
+#print axioms Oath.BIR.Generic.Integer.value_mod
+#print axioms Oath.BIR.Generic.wrapping_arithmetic
+#print axioms Oath.BIR.Generic.divrem_zero
+#print axioms Oath.BIR.Generic.divrem_min
+#print axioms Oath.BIR.Generic.divrem_exact
+#print axioms Oath.BIR.Generic.shift_excess
+#print axioms Oath.BIR.Generic.shift_exact
+#print axioms Oath.BIR.Generic.shift_wrap
+#print axioms Oath.BIR.Generic.logical_right
+#print axioms Oath.BIR.Generic.arithmetic_right
+#print axioms Oath.BIR.Generic.bitwise
+#print axioms Oath.BIR.Generic.complement_sum
+#print axioms Oath.BIR.Generic.complement
+#print axioms Oath.BIR.Generic.Integer.order
+#print axioms Oath.BIR.Generic.comparisons
+#print axioms Oath.BIR.Generic.tick_iff
+#print axioms Oath.BIR.Generic.write_frame
+#print axioms Oath.BIR.Generic.operand_iff
+#print axioms Oath.BIR.Generic.unary_steps
+#print axioms Oath.BIR.Generic.binary_step
+#print axioms Oath.BIR.Generic.unary_invalid
+#print axioms Oath.BIR.Generic.binary_invalid
+#print axioms Oath.BIR.Generic.arithmetic_iff
+#print axioms Oath.BIR.Generic.arithmetic_success
+#print axioms Oath.BIR.Generic.arithmetic_failure
+#print axioms Oath.BIR.Generic.index_max
+#print axioms Oath.BIR.Generic.entry_denied
+#print axioms Oath.BIR.Generic.caller_blame
+#print axioms Oath.BIR.Generic.own_blame
+#print axioms Oath.BIR.Generic.V31.arithmetic_tags
+#print axioms Oath.BIR.Generic.V31.binary_tags
+#print axioms Oath.BIR.Generic.V31.negation_tags
+#print axioms Oath.BIR.Generic.V31.cast_tags
+#print axioms Oath.BIR.Generic.Legacy.profile
+#print axioms Oath.BIR.Generic.Legacy.fits
+#print axioms Oath.BIR.Generic.Legacy.checked_nat
+#print axioms Oath.BIR.Generic.Legacy.binary
+#print axioms Oath.BIR.Generic.Legacy.cast
+#print axioms Oath.BIR.Generic.Legacy.denial
 #print axioms Oath.BIR.Generic.V31.floatCast_range
 #print axioms Oath.BIR.Generic.V31.floatCast_checked
 #print axioms Oath.BIR.Generic.V31.floatCast_frame
@@ -348,6 +410,7 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Generic.fetch_rewrite
 #print axioms Oath.BIR.Generic.promote_idem
 #print axioms Oath.BIR.Generic.blame_rewrite
+#print axioms Oath.BIR.Generic.execute_rewrite
 #print axioms Oath.BIR.Generic.compose
 #print axioms Oath.BIR.Generic.same_set
 #print axioms Oath.BIR.Generic.commute
@@ -409,6 +472,13 @@ import Lean.Util.CollectAxioms
 #print axioms Checks.Multisite.call_decode
 #print axioms Checks.Multisite.call_denied
 #print axioms Checks.Multisite.unknown_return
+#print axioms Checks.Scalars.reached
+#print axioms Checks.Scalars.linked_reached
+#print axioms Checks.Scalars.overflow
+#print axioms Checks.Scalars.words
+#print axioms Checks.Scalars.invalid
+#print axioms Checks.Scalars.caller
+#print axioms Checks.Scalars.wrong_blame
 #print axioms Checks.Primes.pairs_iff
 #print axioms Checks.Primes.recurrence
 #print axioms Checks.Primes.count_denotes
@@ -429,7 +499,7 @@ run_cmd
     let some idx := env.getModuleIdxFor? name | continue
     let origin := env.header.moduleNames[idx.toNat]!
     let constructive := origin == `Oath.BIR.Wire || (`Oath.BIR.Generic).isPrefixOf origin ||
-      (origin == `Checks.Multisite && decl.isTheorem)
+      ((origin == `Checks.Multisite || origin == `Checks.Scalars) && decl.isTheorem)
     unless (`Oath).isPrefixOf origin || origin == `Checks.PrimeSpec || constructive do continue
     for ax in ← collectAxioms name do
       if constructive && ax == ``Classical.choice then
@@ -438,7 +508,7 @@ run_cmd
         throwError "{name} depends on forbidden axiom {ax}"
     count := count + 1
   if count == 0 then throwError "expected imported Oath declarations"
-  logInfo m!"Audited {count} declarations in Oath, Checks.PrimeSpec and the multisite proofs"
+  logInfo m!"Audited {count} declarations in Oath, Checks.PrimeSpec and the multisite and scalar proofs"
 
 /- Charge the literal fuel of every closed checker equation in the
    kernel smoke module, including negative cases. A new success or refusal
