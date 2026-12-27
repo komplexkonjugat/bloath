@@ -206,8 +206,6 @@ PROVED  example.prime_count_efficient
   coverage  the proof does not cover the unrestricted export; no validated guard and fallback
 ```
 
-Because the proof itself still succeeded, `prove` exits 0; [CI requiring a changed executable](docs/OPTIMIZATION.md#require-an-optimized-build-in-ci) must check `optimization.stage == "complete"` and `optimization.applied == true` in `--json` output.
-
 ## Get started
 
 Use the Linux x86-64 tarball from [GitHub Releases](https://github.com/komplexkonjugat/blood-oath/releases) and put its `bin/` on `PATH` ([offline guide](docs/OFFLINE.md)). Or install [Blood 0.0.24](https://github.com/anomalyco/blood/tree/v0.0.24#get-started), its native build tools, Git, curl, tar and gzip. From the repository root:
