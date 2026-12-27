@@ -193,7 +193,8 @@ def Module.linked (m : Module) : Bool :=
     orderedIds b.constants m.constOrder &&
     m.types.all (Kind.linked b) && m.pool.all (ConstNode.linked b) &&
     m.enums.all (fun e => e.group.all b.hasEnum) &&
-    m.consts.all (fun c => c.init.linked b) && m.frames.all (fun f => f.fn.linked b) &&
+    m.consts.all (fun c => c.init.linked b) &&
+    m.frames.all (fun f => f.effects.isSome && f.fn.linked b) &&
     m.services.all (fun (s,i) => b.hasRef s && b.hasRef i) &&
     m.names.all (fun n => b.hasRef n.1) && m.runtime.all (fun n => b.hasFn n.1) &&
     (m.abi == .library) == m.library.isSome && m.library.all (AbiPlan.linked b) &&

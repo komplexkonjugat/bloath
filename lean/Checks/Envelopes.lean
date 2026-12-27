@@ -61,6 +61,11 @@ def tests : IO Unit := do
   let b ← faultBytes "views/call"
   require "v31 Report: signature, places, ownership, arithmetic and return" ((decodeModule a).any report)
   require "v31 Library: slice, linked call, branch and trap" ((decodeModule b).any library)
+  refuse "BirFrames says CellDrop for an Ordinary slot" (a.set 248 3)
+  -- Replace frame 0's BirFrames at [482,545) with None. Its payload
+  -- shrinks from 383 to 321 bytes (LEB128 [193,2]); frame 1 stays intact.
+  let stripped := (b.take 482).set 160 193 ++ [0] ++ b.drop 545
+  refuse "linked function without BirFrames" stripped
   -- The two length-prefixed frames occupy [160,545) and [545,808).
   let swapped := b.take 160 ++ (b.drop 545).take 263 ++ (b.drop 160).take 385 ++ b.drop 808
   refuse "mismatched frame ids" swapped

@@ -1,9 +1,9 @@
 import Oath.BIR.Generic.Operations
 import Oath.BIR.Generic.Tables
 
-/- A linked function is solved: the counted ownership table is present.
-   The optional BirFrames table follows the body, so loan and flag bounds
-   for inline transfers are checked after reading that table. -/
+/- Linked functions carry counted ownership and BirFrames. Standalone
+   frames may omit BirFrames. The table follows the body, so loan and
+   flag bounds for inline transfers are checked after reading it. -/
 namespace Oath.BIR.Generic.V31
 open Wire
 set_option backward.match.sparseCases false
@@ -67,6 +67,7 @@ structure Parameter where
 structure OwnershipClass where
   kind : Nat
   loan : Option Nat
+  deriving DecidableEq
 
 def ownClass (borrowed : Nat) : Read OwnershipClass := do
   let k ← tag 4
@@ -295,11 +296,13 @@ def frameEffects (nt stop : Nat) (f : Function) : Read FrameEffects := do
   let ids := Locals.mk (idBelow f.regs.length) (idBelow f.slots.length) (idBelow nt)
   guard ((← count) = f.slots.length)
   let slots ← many f.slots.length (ownClass 1)
+  -- Blood restores ownership from BirFrames before lowering. The body
+  -- used to classify DropSlot must agree with that table, including loans.
+  guard (slots = f.slots.map Slot.ownership)
   guard ((← count) = f.regs.length)
   let regs ← many f.regs.length (ownClass 2)
   let loans ← uint
   guard ((slots ++ regs).all (fun c => c.loan.all (· < loans)))
-  guard (f.slots.all (fun s => s.ownership.loan.all (· < loans)))
   let flags ← vector (placeAt ids stop .ownership)
   let pairs ← uint
   let tokens ← uint
