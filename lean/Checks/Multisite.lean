@@ -1,4 +1,4 @@
-import Oath.BIR.Generic.Batch
+import Oath.BIR.Generic.Enum
 import Checks.Translator
 import Checks.Runner
 
@@ -168,11 +168,11 @@ def volatileRow := [0,0,125,0,2,3,0,0]
 def indexRow := [1,2,1,0,0,1,2,0,0,0,0,34,1,0,1,2,0,0,0,0,0]
 def mixedBytes := volatileRow ++ indexRow ++ [0,0]
 def mixedLayout : V31.Layout :=
-  ⟨[.number ⟨8,false⟩,.number ⟨64,false⟩,.array 0 2],[2],[1,0,1],0,mixedBytes.length,[],[],[]⟩
+  ⟨[.number ⟨8,false⟩,.number ⟨64,false⟩,.array 0 2],[2],[1,0,1],0,mixedBytes.length,[],[],[],[]⟩
 def mixed : Code :=
   let read := do
     let rows ← Oath.BIR.Wire.many 2 (V31.instruction mixedLayout)
-    return rows ++ [← V31.endBlock mixedLayout 1]
+    return rows.map Prod.fst ++ [← V31.endBlock mixedLayout 1]
   match read.run mixedBytes with
   | some (rows,[]) => rows.zipIdx.map fun (op,j) => (⟨0,0,j⟩,op)
   | _ => []
@@ -237,10 +237,10 @@ theorem late_visit :
 def vecTypes : List V31.Kind :=
   [.number ⟨8,false⟩,.number ⟨64,false⟩,.buffer 0,.record 7,.boolean,.float 32]
 
-def vecLayout : V31.Layout := ⟨vecTypes,[3],[2,1,0,1,4,5],0,0,[],[],[]⟩
+def vecLayout : V31.Layout := ⟨vecTypes,[3],[2,1,0,1,4,5],0,0,[],[],[],[]⟩
 
 def row (bytes : List Nat) (l : V31.Layout := vecLayout) : Option (Action × List Oath.BIR.Wire.Span) := do
-  let (i,[]) ← (V31.instruction {l with stop := bytes.length}).run bytes | none
+  let ((i,_,_),[]) ← (V31.instruction {l with stop := bytes.length}).run bytes | none
   return (i.action,i.fields)
 
 def vecField := [0,1,1,0,2]
@@ -302,7 +302,54 @@ theorem data_decode :
 
 def dataLayout : V31.Layout :=
   {vecLayout with types := vecTypes ++ [.record 10,.tuple [0,0],.enumeration 11,.text],
-                  regs := vecLayout.regs ++ [6,7,8,9]}
+                   regs := vecLayout.regs ++ [6,7,8,9]}
+
+-- A borrowed field carries a second copy of the place in its ownership
+-- row. Both must match the layout and the actual destination register.
+def enumLayout := {dataLayout with slots := [8,8], enums := [(11,[[0],[0]])]}
+def armBytes (k : Nat) :=
+  let path := [0,1,0,k,0,0]
+  [1,0,2,0] ++ path ++ [1,0,34,2] ++ path ++ [0,0]
+def armRead (k : Nat) := Action.variantRead 2 8 11 0 k 0 ((armBytes k).take 20)
+
+theorem enum_decode :
+    row (armBytes 0) enumLayout = some (armRead 0,[]) ∧
+    openRow ((armBytes 0).set 7 1) enumLayout ∧ openRow ((armBytes 0).set 1 2) enumLayout ∧
+    openRow (armBytes 2) enumLayout ∧ openRow (armBytes 0) {enumLayout with enums := [(11,[[1]])]} ∧
+    openRow [0,0,29,2,12,8,0,0] enumLayout ∧
+    V31.supported [] {action := armRead 0} = false := by
+  repeat' apply And.intro
+  all_goals decide +kernel
+
+def choice : V31.EnumSwitch := ⟨0,11,1,0,3,8,4,8,[1,1],[(0,1),(1,2)],3⟩
+
+def branches (d : V31.EnumSwitch) (read tail : Action) : V31.Image :=
+  let code : Code := [
+    (⟨0,0,0⟩,{action := .copy (.reg 3) (.slot 1) false}),
+    (⟨0,0,1⟩,{action := .copy (.slot 0) (.reg 3) false}),
+    (⟨0,0,2⟩,{action := .copy (.reg 8) (.slot 0) false}),
+    (⟨0,0,3⟩,{action := .enumTag 4 8 11 8}),
+    (⟨0,0,4⟩,{action := .switch 4 d.cases 3}),
+    (⟨0,1,0⟩,{action := read}), (⟨0,1,1⟩,{action := .ret 2}),
+    (⟨0,2,0⟩,{action := .literal 5 0}), (⟨0,2,1⟩,{action := tail}),
+    (⟨0,3,0⟩,{action := .trap 8})]
+  ⟨[],0,0,[],code,some (1,11,[1,1])⟩
+
+theorem enum_refusal :
+    let check := fun d a t => V31.EnumSwitch.validate d (branches d a t)
+    check choice (armRead 0) (.ret 5) = true ∧ check choice (armRead 1) (.ret 5) = false ∧
+    check choice (armRead 0) (.jump 1) = false ∧ check choice (armRead 0) (.jump 3) = false ∧
+    check {choice with cases := [(0,1)]} (armRead 0) (.ret 5) = false ∧
+    check {choice with cases := [(0,1),(1,1)]} (armRead 0) (.ret 5) = false ∧
+    check {choice with cases := [(0,1),(1,3)]} (armRead 0) (.ret 5) = false := by
+  dsimp only
+  repeat' apply And.intro
+  all_goals decide +kernel
+
+theorem inactive_payload :
+    let s : State := ⟨0,⟨1,0,fun _ => some (.variant 11 1 [7])⟩,[]⟩
+    execute s context.memory {action := armRead 0} = .request ((armBytes 0).take 20) ∧
+    execute s context.memory {action := armRead 1} = .assign (.reg 2) 8 := ⟨rfl,rfl⟩
 
 theorem data_frames :
     V31.plainTypes [.number ⟨8,false⟩,.record 2,.tuple [0,1],.buffer 2,.enumeration 4,
@@ -316,7 +363,7 @@ theorem data_frames :
     row [0,0,25,7,7,2,2,2,0,0] dataLayout = some (.pureOpaque 7 0,[]) ∧
     row [0,0,27,2,6,6,0,0,0] dataLayout = some (.pureOpaque 2 8,[]) ∧
     row [0,0,28,8,11,1,1,2,0,0] dataLayout = some (.pureOpaque 8 0,[]) ∧
-    row [0,0,29,2,11,8,0,0] dataLayout = some (.pureOpaque 2 8,[]) ∧
+    row [0,0,29,2,11,8,0,0] dataLayout = some (.enumTag 2 8 11 8,[]) ∧
     row [0,0,30,2,11,1,0,8,0,0] dataLayout = some (.pureOpaque 2 8,[]) ∧
     row [0,0,39,9,1,97,0,0] dataLayout = some (.pureOpaque 9 0,[]) ∧
     row [0,0,40,1,9,0,0] dataLayout = some (.strLen 1 9,[]) ∧
@@ -387,7 +434,7 @@ theorem stale_string :
 def callRow := [0,0,69,1,5,1,0,3,0,0,0]
 def direct (g : Nat) := Action.direct 1 64 g 1 (callRow.take 9)
 def helper (g : Nat) (a : Action) : V31.Body :=
-  ⟨g,some 1,[(⟨g,0,0⟩,{action := a}), (⟨g,0,1⟩,{action := .ret 1})]⟩
+  ⟨g,some 1,[(⟨g,0,0⟩,{action := a}), (⟨g,0,1⟩,{action := .ret 1})],none⟩
 def leaf := helper 5 (.literal 1 0)
 def nested := helper 4 (direct 5)
 
@@ -425,8 +472,28 @@ theorem unknown_return : ¬ Authorized afterCall [byteRequest] (.run textState,c
   refine ⟨_,_,⟨reached,rfl⟩,iff_of_false ?_ Bool.false_ne_true⟩
   exact fun ok => Bool.false_ne_true ((passes_iff (w := context)).mpr ok)
 
+-- The native test checks these three v31 fields byte for byte against
+-- a fresh link: the type prefix, Pick's declaration and the entry frame.
+def pickFrame (bytes : List Nat) : Bool :=
+  let read : Oath.BIR.Wire.Read V31.Image := do
+    let types ← V31.vector V31.typeNode
+    let (_,some layout) ← V31.enumDef types | failure
+    let (span,b) ← V31.frameAt bytes.length types [] [] [] [layout] 0 0
+    return ⟨[],2,0,[span],b.code,b.enumInput⟩
+  let d : V31.EnumSwitch := ⟨0,1,0,1,0,6,11,8,[1,1,0],[(0,4),(1,5),(2,6)],8⟩
+  match read.run bytes with
+  | some (p,[]) => d.validate p
+  | _ => false
+
 -- The compiled suite also exercises the controls on full linked frames.
 def tests : IO Unit := do
+  let pick ← Checks.faultBytes "enum"
+  require "linked enum, switch width and ordered cases"
+    (pickFrame pick && !pickFrame (pick.set 395 1) && !pickFrame (pick.set 399 0))
+  require "wrong active variant in the place alone and in both copies"
+    (!pickFrame (pick.set 547 1) && !pickFrame ((pick.set 536 1).set 547 1))
+  require "another jump to an arm or the fallback"
+    (!pickFrame (pick.set 610 4) && !pickFrame (pick.set 610 8))
   let src ← Checks.faultBytes "owned/cells"
   let dst := edit src
   let some p := V31.decode src | throw (IO.userError "missing v31 cells")

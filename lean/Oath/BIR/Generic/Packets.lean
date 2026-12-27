@@ -28,6 +28,7 @@ inductive Datum where
   | word (n : Nat)
   | array (size : Nat) (read : Nat → Nat)
   | loan (ticket : Nat)
+  | variant (decl tag : Nat) (fields : List Nat)
   | other (data : List Nat)
 
 abbrev State := Stack Datum

@@ -149,6 +149,13 @@ def loadOp (l : Layout) (own : Option Ownership) : Read Decoded := do
     let some (.read dst q) := own | return none
     if dst ≠ d ∨ p.slot ≠ q.slot ∨ p.path ≠ q.path then return none
     if p.path.isEmpty then return plainOp (.copy (.reg d) (.slot p.slot) false)
+    if let [.variant tag field ty] := p.path then
+      let some (.enumeration decl) := l.slot p.slot | return none
+      let some variants := l.enums.lookup decl | return none
+      let some fields := nth variants tag | return none
+      let some (.pureOpaque _ width,_) := pureResult l d | return none
+      if nth fields field ≠ some ty ∨ nth l.regs d ≠ some ty then return none
+      return plainOp (.variantRead d width decl p.slot tag field [])
     return fieldOp l p d true
   if dst ≠ d ∨ p.slot ≠ q.slot then return none
   match p.path,q.path with
@@ -228,7 +235,14 @@ def operands (l : Layout) (own : Option Ownership) : Op → Read Decoded
     return none
   | .ExtractField => dataOp l (ids 2 *> skip u64)
   | .ConstructRec => external (ids 3 *> numbers)
-  | .ExtractEnumTag | .StrEq => dataOp l (ids 2)
+  | .ExtractEnumTag => do
+    let d ← uint
+    let decl ← uint
+    let src ← uint
+    let some (.number t) := l.reg d | return none
+    if t.signed || l.reg src != some (.enumeration decl) then return none
+    return plainOp (.enumTag d t.bits decl src)
+  | .StrEq => dataOp l (ids 2)
   | .BlackBox | .LaneSplat | .StrConcat | .RtLoadU8 | .RtLoadU64
   | .RtStoreU8 | .RtStoreU64 | .RtAtomicLoadU64 | .RtAtomicStoreU64 | .Crc32Ieee =>
     external (ids 3)
@@ -333,7 +347,9 @@ def operands (l : Layout) (own : Option Ownership) : Op → Read Decoded
   | .BufPushWithinCap => external (ids 2 *> place *> ids 1)
   | .VolatileLoad | .VolatileStore => external (ids 2 *> skip (tag 4))
 
-def instruction (l : Layout) : Read Instruction := do
+-- Keep the source opcode and transfer until block decoding. Several
+-- distinct operations can resolve to the same pure action.
+def instruction (l : Layout) : Read (Instruction × Op × Option Ownership) := do
   let bytes ← get
   let first := l.stop - bytes.length
   let own ← opt (ownershipAt l.stop)
@@ -349,8 +365,10 @@ def instruction (l : Layout) : Read Instruction := do
   let (action,fields) := recognized.getD (.effect (bytes.take (stop-first)),[])
   let action := match action with
     | .direct d w id n _ => Action.direct d w id n (bytes.take (stop-first))
+    | .variantRead d w id slot k field _ =>
+      Action.variantRead d w id slot k field (bytes.take (stop-first))
     | other => other
-  return ⟨action,origin,l.frame,first,stop,fields⟩
+  return (⟨action,origin,l.frame,first,stop,fields⟩,code,own)
 
 def endBlock (l : Layout) (blocks : Nat) : Read Instruction := do
   let first ← position l.stop
@@ -364,7 +382,8 @@ def endBlock (l : Layout) (blocks : Nat) : Read Instruction := do
       return (a,none)
     | 2 =>
       let x ← uint
-      skip (tag 11)
+      let .number t ← scalarKind | failure
+      guard (l.reg x = some (.number t))
       let cases ← vector do return (← u64,← targetId)
       return (.switch x cases (← targetId),none)
     | 3 => return (.ret (← uint),← opt uint)

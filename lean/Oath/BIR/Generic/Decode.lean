@@ -79,7 +79,7 @@ def structDef (types : List Kind) : Read (Nominal × Bool) := do
   let compact := repr == 5 || repr == 1 && compactFields types ts
   return ((id,if box || linear != 0 || interior != 0 || repr == 5 then none else some ts),compact)
 
-def enumDef (types : List Kind) : Read (Nominal × Bool) := do
+def enumDef (types : List Kind) : Read ((Nominal × Bool) × Option (Nat × List (List Nat))) := do
   let id ← uint
   let variants ← vector (string *> fields)
   let group ← vector uint
@@ -89,7 +89,9 @@ def enumDef (types : List Kind) : Read (Nominal × Bool) := do
   flag
   let ts := variants.flatMap Prod.fst
   let compact := (repr == 1 || repr == 3) && compactFields types ts
-  return ((id,if group.isEmpty && linear == 0 then some ts else none),compact)
+  let plain := group.isEmpty && linear == 0
+  let layout := if plain && repr == 0 then some (id,variants.map Prod.fst) else none
+  return (((id,if plain then some ts else none),compact),layout)
 
 -- Only add aggregates after their owned fields have been admitted.
 -- Cycles and missing layouts cannot enter this least fixed point.
@@ -117,7 +119,7 @@ def slotOwn : Read Unit := do
 def regOwn : Read Unit := do
   if (← tag 4) = 2 then ids 1
 
-def slotType (nt j : Nat) : Read (Nat × Bool) := do
+def slotType (nt j : Nat) : Read (Nat × Nat × Bool) := do
   guard ((← uint) = j)
   string
   let t ← idBelow nt
@@ -126,7 +128,7 @@ def slotType (nt j : Nat) : Read (Nat × Bool) := do
   let own ← tag 4
   if own = 1 then ids 1
   flag
-  return (t,kind < 2 && (own == 0 || own == 2))
+  return (t,kind,kind < 2 && (own == 0 || own == 2))
 
 def wired : Read Unit := do
   ids 2
@@ -177,42 +179,70 @@ def counted : Read Dimensions := do
 structure Block where
   body : List Instruction
   term : Instruction
+  enumEligible : Bool
 
 def blockAt (l : Layout) (nb j : Nat) : Read Block := do
   guard ((← uint) = j)
   string
-  let body ← vector (instruction l)
+  let rows ← vector (instruction l)
   let term ← endBlock l nb
   maybe
-  return ⟨body,term⟩
+  -- The entry borrows twice. Neither a copied payload nor a helper
+  -- resolved by an ordinary call summary can justify an arm binding.
+  let eligible := if j = 0 then
+    rows matches [(_, .LoadPlace, some (.read ..)), (_, .StorePlace, none),
+                  (_, .LoadPlace, some (.read ..)), (_, .ExtractEnumTag, none)]
+  else rows.all fun (_,op,_) => !(op matches .Call | .ExtractEnumField)
+  return ⟨rows.map Prod.fst,term,eligible⟩
+
+-- Slot, nominal definition and all variant arities for a single
+-- read-only parameter. Obtain these from the actual v31 tables.
+abbrev EnumInput := Nat × Nat × List Nat
 
 structure Function where
   id : Nat
   dims : Dimensions
   blocks : List Block
   readArity : Option Nat
+  enumInput : Option EnumInput
 
 def function (types : List Kind) (frame stop : Nat) (consts : List Constant := [])
-    (compact : List Nat := []) (droppable : List Bool := []) : Read Function := do
+    (compact : List Nat := []) (droppable : List Bool := []) (enums : EnumLayouts := []) : Read Function := do
   let dims ← opt counted
   let id ← uint
   skip (many 4 flag)
   let budget ← opt (many 3 (opt u64) *> flag)
   skip (opt flag)
-  let params ← vector (string *> ids 1 *> idBelow types.length *> tag 3)
+  let params ← vector do
+    string
+    return (← uint,← idBelow types.length,← tag 3)
   skip (idBelow types.length)
   let slots ← (List.range (← count)).mapM (slotType types.length)
   let regs ← vector (idBelow types.length)
-  let drops := slots.zipIdx.filterMap fun ((t,localSlot),j) =>
+  let drops := slots.zipIdx.filterMap fun ((t,_,localSlot),j) =>
     if localSlot && (nth droppable t).getD false then some j else none
-  let l := Layout.mk types (slots.map Prod.fst) regs frame stop consts compact drops
+  let l := Layout.mk types (slots.map Prod.fst) regs frame stop consts compact drops enums
   let nb ← count
   let blocks ← (List.range nb).mapM (blockAt l nb)
   let actual := Dimensions.mk regs.length slots.length (blocks.map (·.body.length))
   guard (dims.all (· == actual))
   let clean ← tailFields
-  let arity := if clean && budget.isNone && params.all (· == 0) then some params.length else none
-  return ⟨id,actual,blocks,arity⟩
+  let arity := if clean && budget.isNone && params.all (·.2.2 == 0) then some params.length else none
+  let input : Option EnumInput := do
+    guard (arity = some 1)
+    let [(slot,ty,_)] := params | none
+    guard (nth l.slots slot = some ty)
+    let .enumeration decl ← l.slot slot | none
+    guard (blocks.all (·.enumEligible) && blocks.any fun b => b.term.action matches .ret _)
+    let b ← blocks.head?
+    let [a,u,r,_] := b.body | none
+    let .copy (.reg x) .. := a.action | none
+    let .copy (.slot tmp) .. := u.action | none
+    let .copy (.reg y) .. := r.action | none
+    let some (t,1,_) := nth slots tmp | none -- Temp
+    guard (t = ty ∧ nth regs x = some ty ∧ nth regs y = some ty)
+    return (slot,decl,(← enums.lookup decl).map List.length)
+  return ⟨id,actual,blocks,arity,input⟩
 
 -- Only ghost loan markers can inhabit BirFrames effects. The inline
 -- ownership transfer of a LoadPlace is read separately, with its span.
@@ -250,16 +280,17 @@ structure Body where
   id : Nat
   readArity : Option Nat
   code : Code
+  enumInput : Option EnumInput := none
 
 def packedFunction (types : List Kind) (consts : List Constant) (compact : List Nat)
-    (droppable : List Bool) (id frame stop : Nat) : Read Body := do
+    (droppable : List Bool) (enums : EnumLayouts) (id frame stop : Nat) : Read Body := do
   expect 178
-  let f ← function types frame stop consts compact droppable
+  let f ← function types frame stop consts compact droppable enums
   guard (f.id = id)
   skip (opt (frameEffects f))
   let code : Code := f.blocks.zipIdx.flatMap fun (b,j) =>
     (b.body ++ [b.term]).zipIdx.map fun (i,pc) => (⟨id,j,pc⟩,i)
-  return ⟨id,f.readArity,code⟩
+  return ⟨id,f.readArity,code,f.enumInput⟩
 
 def constDef (types : List Kind) (plain : List Bool) (pool : List Baked) (size : Nat) : Read Constant := do
   let id ← uint
@@ -307,12 +338,12 @@ structure Range where
   deriving DecidableEq
 
 def frameAt (size : Nat) (types : List Kind) (consts : List Constant) (compact : List Nat)
-    (droppable : List Bool) (id frame : Nat) : Read (Range × Body) := do
+    (droppable : List Bool) (enums : EnumLayouts) (id frame : Nat) : Read (Range × Body) := do
   let n ← count
   let bytes ← get
   let first := size - bytes.length
   let stop := first+n
-  let some (p,[]) := (packedFunction types consts compact droppable id frame stop).run (bytes.take n) | failure
+  let some (p,[]) := (packedFunction types consts compact droppable enums id frame stop).run (bytes.take n) | failure
   set (bytes.drop n)
   return (⟨id,first,stop⟩,p)
 
@@ -331,7 +362,7 @@ def resolveCall (known : Summaries) (i : Instruction) : Instruction :=
 def supported (known : Summaries) (i : Instruction) : Bool :=
   match i.action with
   | .direct _ _ g n _ => decide (known.lookup g = some n)
-  | .effect .. | .trap .. | .interrupt | .guard _ (.indexMax _) => false
+  | .effect .. | .variantRead .. | .trap .. | .interrupt | .guard _ (.indexMax _) => false
   | _ => true
 
 def Body.closed (b : Body) (known : Summaries) : Bool :=
@@ -401,6 +432,7 @@ structure Image where
   entry : Nat
   frames : List Range
   code : Code
+  enumInput : Option EnumInput
   deriving DecidableEq
 
 def envelope : Read Image := do
@@ -421,7 +453,8 @@ def envelope : Read Image := do
   numbers
   let enums ← vector (enumDef types)
   numbers
-  let rows := structs ++ enums
+  let rows := structs ++ enums.map Prod.fst
+  let layouts := enums.filterMap Prod.snd
   let compact := (rows.filter Prod.snd).map (fun r => r.1.1)
   let plain := if pool.isEmpty then [] else plainTypes types (rows.map Prod.fst)
   let droppable := plainTypes types (rows.map Prod.fst) true
@@ -430,7 +463,7 @@ def envelope : Read Image := do
   let defs ← vector (idBelow refs.length)
   guard (defs.Pairwise (· ≠ ·))
   guard ((← count) = defs.length)
-  let frames ← defs.zipIdx.mapM fun (id,j) => frameAt size types consts compact droppable id j
+  let frames ← defs.zipIdx.mapM fun (id,j) => frameAt size types consts compact droppable layouts id j
   skip (vector (ids 2))
   names
   names
@@ -442,7 +475,8 @@ def envelope : Read Image := do
     if b.id = entry || eligible.any (fun x => x.id == b.id) then
       b.code.map fun (k,i) => (k,resolveCall known i)
     else b.code
-  return ⟨platform,abi,entry,frames.map Prod.fst,code⟩
+  let input := (bodies.find? (fun b => b.id == entry)).bind Body.enumInput
+  return ⟨platform,abi,entry,frames.map Prod.fst,code,input⟩
 
 def decode (bytes : List Nat) : Option Image := do
   let (p,[]) ← envelope.run bytes | none

@@ -136,6 +136,9 @@ structure Constant where
   ty : Nat
   value : Baked
 
+-- For each eligible enum keep the field type indices grouped by tag.
+abbrev EnumLayouts := List (Nat × List (List Nat))
+
 structure Layout where
   types : List Kind
   slots : List Nat
@@ -145,6 +148,7 @@ structure Layout where
   consts : List Constant := []
   compact : List Nat := []
   drops : List Nat := []
+  enums : EnumLayouts := []
 
 def Layout.reg (l : Layout) (d : Nat) := (nth l.regs d).bind (nth l.types)
 
@@ -167,6 +171,7 @@ structure Index where
   deriving DecidableEq
 
 inductive Projection where
+  | variant (tag index ty : Nat)
   | field (index ty : Nat)
   | index (i : Index)
   | other
@@ -174,7 +179,7 @@ inductive Projection where
 
 def projectionAt (stop : Nat) (role : Role) : Read Projection := do
   match ← tag 5 with
-  | 0 => ids 1; skip u64; ids 1
+  | 0 => return .variant (← uint) (← u64) (← uint)
   | 1 => return .field (← u64) (← uint)
   | 4 => skip u64; ids 1
   | 2 =>
