@@ -38,6 +38,14 @@ test "equiv cold and cached CLI relink both files even when their qualified name
     assert raw.get("verdict")?.as_str() == .Some("REPLAYED")
     let roles = raw.get("theorems")?
     assert (roles.at(roles.len()-1)?.as_str() ?? "").contains("equiv_")
+    // The pair is valid for the manifest. A separate pin on the same
+    // qualified name still has to hold on both captured implementations.
+    std.sys.Fs.write_atomic("$dir/identity.blood",
+        "namespace policy\npub fn identity(x: i64) -> i64 requires 0 <= x && x <= 1000000 { x }")?
+    let _ = invoke(exe,dir,["pin","identity.blood","--as","demo.double"],0)?
+    let blocked = linked(exe,dir,replay.clone(),2)?
+    assert blocked.get("verdict")?.as_str() == .Some("UNKNOWN")
+    std.sys.Fs.remove("$dir/oath.lock")?
     for file in ["double","loop","induction","bounds"] { std.sys.Fs.remove("$dir/$file.proof")? }
     let no_fallback = linked(exe,dir,prove,2)?
     assert no_fallback.get("verdict")?.as_str() == .Some("UNKNOWN")

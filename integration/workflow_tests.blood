@@ -420,6 +420,11 @@ test "a pinned project checks a rewrite, replays both outcomes and preserves the
     let entry = std.json.Value.parse(lock)?.get("entries")?.at(0)?
     assert entry.get("function")?.as_str() == .Some("work.twice")
     assert entry.get("signature")? == pin && entry.get("baseline")?.at(0)?.get("text")?.as_str() == .Some(src.clone())
+    let hash = pin.get("oath_hash")?.as_str() ?? ""
+    let same = report(exe,dir,["equiv",".","twice",".","twice","--expect-oath",hash.clone()],0)?
+    assert same.get("reference")?.get("file")?.as_str() == .Some("oath.lock")
+    let _ = invoke(exe,dir,["equiv",".","twice",".","twice","--expect-oath",hash.clone(),"--witness","1"],2)?
+    assert std.sys.Fs.read_text(file)? == src && !std.sys.Fs.exists("$dir/work")?
     let improved = src.replace("x + x","2 * x")
     std.sys.Fs.write_atomic(file,improved)?
     assert invoke(exe,dir,["goals"],0)?.stdout.contains("EqualRuns")
@@ -429,7 +434,14 @@ test "a pinned project checks a rewrite, replays both outcomes and preserves the
     assert hit.get("cached")?.as_bool() == .Some(true) && hit.get("graph")? == fresh.get("graph")?
     let replay = report(exe,dir,["replay",".","work.twice","ok.ogp"],0)?
     assert replay.get("evidence_id")? == fresh.get("evidence_id")?
-    let _ = invoke(exe,dir,["check","oath.lock"],0)?
+    let checked = report(exe,dir,["check","oath.lock"],0)?.at(0)?
+    assert fresh.get("subject")? != same.get("subject")?
+    for r in [hit,replay,checked] {
+        for field in ["subject","implementation","reference","oath_hash","witness"] {
+            assert r.get(field)? == fresh.get(field)?
+        }
+    }
+    assert std.sys.Fs.read_text(file)? == improved && std.sys.Fs.read_text("$dir/oath.lock")? == lock
     assert !std.sys.Fs.exists("$dir/work")?
     let built = invoke(exe,dir,["build","--explain"],0)?
     assert built.stdout.contains("pinned by oath.lock") && built.stdout.contains("work.twice")
@@ -437,7 +449,6 @@ test "a pinned project checks a rewrite, replays both outcomes and preserves the
     let binary = std.sys.Fs.read("$dir/work")?
     let _ = invoke(exe,dir,["refute",".","work.twice"],2)?
     assert !std.sys.Fs.exists("$dir/work.twice.ocv")?
-    let hash = pin.get("oath_hash")?.as_str() ?? ""
     let _ = invoke(exe,dir,["prove",".","work.twice","--expect-oath",hash.clone()],0)?
     let wrong = if hash.starts_with("0") { "1${hash[1..64]}" } else { "0${hash[1..64]}" }
     let _ = invoke(exe,dir,["prove",".","work.twice","--expect-oath",wrong],2)?
@@ -449,7 +460,26 @@ test "a pinned project checks a rewrite, replays both outcomes and preserves the
         let _ = invoke(exe,dir,["check"],2)?
         assert std.sys.Fs.read("$dir/work")? == binary
     }
+    // Even a canonical checksum cannot make an edited snapshot match
+    // the reviewed interface, linked bytes and admission witness.
+    let altered = lock.replace("x + x","x + 1")
+    let rows = std.text.split_once(std.text.split_once(altered,"\"entries\":")?.after,",\"checksum\":")?.before
+    let checksum = std.json.Value.parse(lock)?.get("checksum")?.as_str() ?? ""
+    let resealed = altered.replace(checksum,std.enc.hex_str(std.crypto.sha256("oath.lock.v1\n$rows")))
+    std.sys.Fs.write_atomic("$dir/oath.lock",resealed)?
+    let stale = invoke(exe,dir,["build"],2)?
+    assert stale.stderr.contains("oath.lock source, signature or oath hash changed")
+    let _ = invoke(exe,dir,["replay",".","twice","ok.ogp"],2)?
+    assert std.sys.Fs.read("$dir/work")? == binary
     std.sys.Fs.write_atomic("$dir/oath.lock",lock)?
+    // Equal answers on the admission input and the old proof are
+    // insufficient for a new loop with no proof of termination.
+    std.sys.Fs.write_atomic(file,improved.replace("2 * x","let i = 0u32; while i < x { i += 1 }; i + i"))?
+    let unproved = report(exe,dir,["prove",".","twice","--cache","cache","--budget","0"],2)?
+    assert unproved.get("subject")? != fresh.get("subject")? && unproved.get("cached")?.as_bool() == .Some(false)
+    let _ = invoke(exe,dir,["replay",".","twice","ok.ogp"],2)?
+    assert invoke(exe,dir,["build"],2)?.stderr.contains("UNKNOWN")
+    assert std.sys.Fs.read("$dir/work")? == binary
     for changed in [improved.replace("twice","renamed"),improved.replace("u32","u64")] {
         std.sys.Fs.write_atomic(file,changed)?
         let _ = invoke(exe,dir,["prove","--cache","cache","--budget","0"],2)?
@@ -517,11 +547,16 @@ test "a renamed pinned sieve uses all three sites, retains its entry guard and r
     let dir = temp.path()
     bootstrap.copy_release_examples(dir)?
     let target = "example.prime_count_efficient"
-    let _ = invoke(exe,dir,["pin","prime_count_reference.blood","--as",target.clone(),"--project","prime"],0)?
+    let project = "$dir/prime"
+    let original = report(exe,dir,["prove","prime_count_reference.blood","--budget","0"],0)?.at(0)?
+    assert original.get("verdict")?.as_str() == .Some("PROVED") && !std.sys.Fs.exists("$project/oath.lock")?
+    let pin = report(exe,dir,["pin","prime_count_reference.blood","--as",target.clone(),"--project","prime"],0)?
+    assert pin.get("oath_hash")? == original.get("oath_hash")?
     std.sys.Fs.remove("$dir/prime_count_reference.blood")?
     std.sys.Fs.remove("$dir/prime_count_reference.proof")?
-    let project = "$dir/prime"
-    let _ = invoke(exe,dir,["prove","prime"],0)?
+    let rewrite = report(exe,dir,["prove","prime"],0)?.at(0)?
+    assert rewrite.get("oath_hash")? == pin.get("oath_hash")? && rewrite.get("subject")? != original.get("subject")?
+    assert !std.sys.Fs.exists("$project/libexample.so")? && !std.sys.Fs.exists("$project/example.wasm")?
     capture_driver(project)?
     let (built,traps) = library_calls(exe,project,"example","x86_64-unknown-linux-gnu","$project/captured")?
     assert built.contains("1 verified, 1 optimized in LLVM IR") && built.contains("pinned by oath.lock")
@@ -808,8 +843,11 @@ test "build follows @oath calls, leaves siblings untouched and refuses incomplet
         let bad = invoke("$dir/$out",dir,["64"],101)?
         assert bad.stderr.contains("bounds_check") && bad.stderr.contains("index 64 out of bounds")
     }
-    // A previous success cannot authorize the same root after a leaf changes.
     let saved = std.sys.Fs.read("$dir/scoped")?
+    let collision = report(exe,dir,["prove",".","mix.root","--out","scoped"],2)?
+    assert (collision.get("reason")?.as_str() ?? "").contains("refusing to replace an executable")
+    assert std.sys.Fs.read("$dir/scoped")? == saved && !std.sys.Fs.exists("$dir/scoped.ocs")?
+    // A previous success cannot authorize the same root after a leaf changes.
     std.sys.Fs.write_atomic(file,scoped.replace("} else { y }","} else { y + 1 }"))?
     let stale = invoke(exe,dir,["build","--explain","-o","scoped"],1)?
     assert stale.stderr.contains("REFUTED  mix.root") && std.sys.Fs.read("$dir/scoped")? == saved
