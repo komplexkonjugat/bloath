@@ -11,7 +11,7 @@
 </div>
 
 > [!WARNING]
-> **Experimental, unaudited pre-alpha software.** Blood Oath `0.7.2` targets [Blood 0.0.25](https://github.com/anomalyco/blood/tree/v0.0.25). Proofs cover compiled Blood IR. Source lowering and LLVM/WebAssembly code generation remain [outside the proof](docs/PROGRESS.md#still-trusted).
+> **Experimental, unaudited pre-alpha software.** Blood Oath `0.7.3` targets [Blood 0.0.25](https://github.com/anomalyco/blood/tree/v0.0.25). Proofs cover compiled Blood IR. Source lowering and LLVM/WebAssembly code generation remain [outside the proof](docs/PROGRESS.md#still-trusted).
 
 Blood Oath is a formal verifier for [Blood](https://github.com/anomalyco/blood). Tests check examples. Blood Oath checks that a function finishes safely and returns the promised result **on every permitted input**.
 
