@@ -51,6 +51,12 @@ For a generic helper, mark a wrapper that fixes its type arguments.
 `build` also refuses a marked generic in the selected package, even when
 the program never calls it.
 
+Place the marker on a top-level `fn`, including a `Type.method` defined
+at the top level. `prove`, `check`, `goals` and `build` reject markers
+on other declarations and on members of an `impl`, `trait`, `layer`,
+`service` or `extern service`. The diagnostic names the declaration
+or the member and its container.
+
 Blood Oath's [embedded compiler](../integration/blood-0.0.24.patch)
 recognizes `@oath`. For a package you also build with stock Blood, leave
 the function unmarked and give its qualified name after the path.

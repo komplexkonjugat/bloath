@@ -136,7 +136,8 @@ test "only unambiguous function attributes select targets" {
     other.include("a.blood", "fn oath() {}")?
     assert !input.matches(other.held)
     let metadata = Capture { root: "." }
-    metadata.include("c.blood", "@oath struct UserData { oath: u8 }")?
+    let .Err(error) = try metadata.include("c.blood", "@oath struct UserData { oath: u8 }") else { assert false; return }
+    assert error.misplaced_marker && error.why.contains("struct UserData")
     assert metadata.marked.len() == 0
 }
 

@@ -18,10 +18,9 @@ priv struct BuildFunction {
     clauses: bool
 }
 
-// An unused generic has no unit in the link. Inspect declarations in the
-// selected package, including files other than the entry's. A dependency's
-// actual specializations are checked separately in build_function.
-fn check_generic_markers(mut read: blood.drive.Qv2Read) needs { std.sys.Fs } fails { Problem } {
+// An unused generic or an unsupported declaration may have no unit in
+// the link. Check the selected package against the captured source rows.
+fn check_package_markers(mut read: blood.drive.Qv2Read) needs { std.sys.Fs } fails { Problem } {
     let bad = Problem { why: "cannot identify the package for @oath discovery" }
     let .Member(id) = read.roots[0].product.subject else { fail bad }
     let owner = read.cs.binding(id) ?? fail bad
@@ -37,6 +36,7 @@ fn check_generic_markers(mut read: blood.drive.Qv2Read) needs { std.sys.Fs } fai
         let tree = try { blood.resolve.parse_for_unit_with_scratch(f.path,f.batch,text,mut scratch)? }
             catch { blood.Rejected { diags } => fail Problem { why: rejected(f.path,text,diags) } }
         for item in tree.items {
+            check_marker_placement(tree,item,text,f.path)?
             if !generic_function(item) { continue }
             let marked = try { blood.resolve.oath_marked(item)? }
                 catch { blood.Rejected { diags } => fail Problem { why: rejected(f.path,text,diags) } }
@@ -52,6 +52,7 @@ priv fn build_function(ctx: blood.diag.StoreSpanContext, id: blood.link.UnitId, 
     let tree = blood.parse(ctx.item_text) ?? fail bad
     if tree.items.len() != 1 { fail bad }
     let item = tree.items[0]
+    check_marker_placement(tree,item,ctx.item_text,ctx.path)?
     let .Fn { .. } = item.kind else { return .None }
     let marked = blood.resolve.oath_marked(item) ?? fail bad
     if marked && generic_function(item) { fail generic_marker_problem(blood.surface_binding(tree,item)) }

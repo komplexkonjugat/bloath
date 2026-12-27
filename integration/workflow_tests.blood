@@ -54,6 +54,37 @@ test "a private Boolean function has the same verification root alone, in a batc
 }
 
 @timeout(secs: 120)
+test "misplaced markers name the member and container even when Blood refuses the import" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-placement")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"mark\", entry: \"mark.main\" }")?
+    std.sys.Fs.write_atomic("$dir/main.blood","namespace mark\npub fn main() -> u8 { 0 }")?
+    for (item,where) in [
+        ("trait Codec { fn ping() -> u8 }\nstruct Data {}\nimpl Codec for Data { @oath fn ping() -> u8 { 1 } }",
+         "member ping in impl Codec for Data"),
+        ("service S { @oath fn ping() -> u8 }","member ping in service S"),
+        ("service S { fn ping() -> u8 }\nlayer Platform: S { @oath fn ping() -> u8 { 1 } }","member ping in layer Platform"),
+        ("extern service Wic { @oath fn ping() -> u8 = \"ping\" }","member ping in extern service Wic"),
+        ("trait Codec { @oath fn ping() -> u8 }","member ping in trait Codec"),
+        ("@oath struct UserData { oath: u8 }","struct UserData"),
+        ("@oath const N: u8 = 8","const N")
+    ] {
+        std.sys.Fs.write_atomic("$dir/extra.blood","namespace mark\n$item")?
+        let why = "extra.blood: @oath on $where is unsupported"
+        for verb in ["prove","check","goals"] {
+            let r = report(exe,dir,[verb.clone(),"."],2)?.at(0)?
+            assert r.get("verdict")?.as_str() == .Some("UNKNOWN")
+            assert (r.get("reason")?.as_str() ?? "").contains(why)
+        }
+        assert invoke(exe,dir,["build"],2)?.stderr.contains(why) && !std.sys.Fs.exists("$dir/mark")?
+    }
+}
+
+@timeout(secs: 120)
 test "generic markers are refused before specialization and compiler errors retain diagnostics" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
