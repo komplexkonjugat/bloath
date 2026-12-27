@@ -133,6 +133,23 @@ header {
   margin-top: clamp(32px, 5vw, 64px);
 }
 
+header.hero {
+  width: min-content;
+  max-width: 100%;
+}
+
+header.hero .deck,
+header.hero .lead,
+header.hero .caveat,
+header.hero .aside {
+  max-width: none;
+  width: 100%;
+}
+
+header.hero .deck {
+  font-size: 27.5px;
+}
+
 header > * + * {
   margin-top: 1.45em;
 }
@@ -188,6 +205,9 @@ header > * + * {
     height: 88px;
     transform: translateY(3px);
   }
+  header.hero .deck {
+    font-size: 19.6px;
+  }
 }
 
 @media (max-width: 520px) {
@@ -204,6 +224,9 @@ header > * + * {
     width: 48px;
     height: 59px;
     transform: translateY(2px);
+  }
+  header.hero .deck {
+    font-size: 13px;
   }
 }
 
@@ -235,39 +258,6 @@ header > * + * {
   max-width: 72ch;
   color: var(--muted);
   font-size: 0.88em;
-}
-
-/* Key metrics strip: flat ruled cells, no rounded cards */
-.facts {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 1px;
-  margin-top: 2.2em;
-  background: var(--rule);
-  border: 1px solid var(--rule);
-}
-
-.fact {
-  background: var(--panel);
-  padding: 1.15em 1.2em;
-}
-
-.fact-num {
-  font: 400 clamp(26px, 3vw, 34px) / 1.05 Anton, Impact, sans-serif;
-  letter-spacing: 0.02em;
-  color: var(--bright);
-  text-transform: uppercase;
-}
-
-.fact-num span {
-  color: var(--red);
-}
-
-.fact-desc {
-  margin-top: 0.55em;
-  font-size: 0.84em;
-  line-height: 1.5;
-  color: var(--muted);
 }
 
 /* Editorial two-column bands matching bloodpkgs.org / blood-lang.org */
@@ -541,9 +531,6 @@ footer .links a::after {
 }
 
 @media (max-width: 920px) {
-  .facts {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
   section {
     grid-template-columns: 200px minmax(0, 1fr);
     gap: 1.2em 36px;
@@ -554,8 +541,5 @@ footer .links a::after {
   section {
     grid-template-columns: minmax(0, 1fr);
     gap: 1.1em;
-  }
-  .facts {
-    grid-template-columns: minmax(0, 1fr);
   }
 }

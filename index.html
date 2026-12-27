@@ -22,7 +22,7 @@
   <link rel="preload" href="./fonts/openmono-kinky-400.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="./fonts/openmono-brand-700.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="./fonts/openmono-cond-500.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="./style.css?v=543b81a4bf">
+  <link rel="stylesheet" href="./style.css?v=61cade0102">
 </head>
 <body>
   <svg class="filters" width="0" height="0" aria-hidden="true">
@@ -60,7 +60,7 @@
     </nav>
   </div>
 
-  <header>
+  <header class="hero">
     <a class="wordmark" href="./" aria-label="Blood Oath">
       <span class="wordmark-text">Blood</span><span class="wordmark-gap" aria-hidden="true"></span><img class="wordmark-o" src="./logo.png?v=76c6334306" width="101" height="124" alt="O"><span class="wordmark-text">ath</span>
     </a>
@@ -86,25 +86,6 @@
     <p class="aside">
       does all this dependent type theory talk confuse you because you just wanted an auth library? you're probably looking for <a href="https://oath.bloodpkgs.org">oath.bloodpkgs.org</a> (<a href="https://github.com/baronunread/blood-oath">baronunread/blood-oath</a>).
     </p>
-
-    <div class="facts">
-      <div class="fact">
-        <div class="fact-num">704 <span>loc</span></div>
-        <div class="fact-desc">dependent-type proof kernel in pure Blood. zero dependencies. zero capabilities. zero user axioms.</div>
-      </div>
-      <div class="fact">
-        <div class="fact-num">1.4<span>–</span>11.7 <span>ms</span></div>
-        <div class="fact-desc">standalone Certificate Check from scratch in Blood (0.16–0.34 s full source Replay; independent Lean 4.37.1 reference checker accepted all 24 modules and 35 graphs).</div>
-      </div>
-      <div class="fact">
-        <div class="fact-num"><span>oath</span></div>
-        <div class="fact-desc">pin a simple <code>@oath</code> reference in <code>oath.lock</code>. rewrite the code, replace the proofs, and remove proved checks without weakening the guarantee.</div>
-      </div>
-      <div class="fact">
-        <div class="fact-num">458 <span>roots</span></div>
-        <div class="fact-desc">zero-Mathlib Lean 4 + <code>nanoda</code> independent soundness proofs (117 constructive roots / 3,119 decls without <code>Classical.choice</code>; 458 / 10,798 default, 545 / 12,006 with <code>--full-artifacts</code>).</div>
-      </div>
-    </div>
   </header>
 
   <main>
