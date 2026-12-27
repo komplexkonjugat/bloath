@@ -113,6 +113,8 @@ to the slice and transports the strict inequality along the true edge.
 It checks the entry, every transfer and every incoming edge, including
 backedges. Blood already infers this simple bound. An independent proof
 is reported as `inferred` and counts as zero additional edits.
+`stock_only` lists slice loads whose bounds Blood inferred but Blood Oath
+could not independently prove. These remain open in the safety report.
 Changing `<` to `<=` permits `i == xs.len` and leaves the access open.
 
 For `fn plus(x: u8, y: u8) -> u8 { x + y }`, try
@@ -125,8 +127,11 @@ or unapproved restrictions are refused. `build` accepts no `--assume`.
 The [installed tests](../integration/workflow_tests.blood) also check a
 local loop after an opaque call. The call invalidates earlier facts;
 fresh local initialization establishes new ones. The access indexed by
-the call result keeps its trap. Neither an unmodeled operation nor an
-open condition can supply a premise for a build.
+the call result keeps its trap. `build --explain` labels partial edits
+`SAFETY` and excludes the function from the verified count. A safety
+proof for an `@oath` function must cover every check and leave no
+unmodeled operations. Otherwise `build` exits 2 and preserves any
+previous binary.
 
 ## Combinations with checked proofs
 

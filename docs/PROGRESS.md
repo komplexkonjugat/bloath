@@ -246,9 +246,10 @@ and declaration, and the identities of the archives and executables.
   4 for 9 and 664,579 for 10,000,000. At 10,000,001 the preserved entry
   check reports trap code 5.
 - **Mixed code.** The [installed test](../integration/workflow_tests.blood)
-  captures the LLVM passed to Clang for stock, marked and ordinary
-  builds. The loop loses three checks in both Blood Oath builds. The
-  access indexed by the result of a call still traps at 64.
+  captures the LLVM passed to Clang for the stock and optimized builds.
+  The unmarked loop loses three checks. The access indexed by the result
+  of a call still traps at 64. With `@oath`, the open check and unmodeled
+  call stop the build before publication.
 - **Copies in other shards.** The [project tests](../integration/project_tests.blood)
   check the indexed load and addition in two search helpers, including
   the copies available for inlining. They also check unchanged branch

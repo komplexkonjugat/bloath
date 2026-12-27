@@ -104,5 +104,5 @@ Lean 4 and `nanoda` check [independent soundness proofs](docs/PROGRESS.md#formal
 
 ## Roadmap
 
-- **Next:** algebraic data types, byte views, `char` and the return, failure and trap outcomes of `fails`.
-- **Later:** full signed arithmetic, exclusive borrowing, collection contracts and first-order effects.
+- **Next:** grounded source-to-BIR, WebAssembly and core x86-64 binary translation validation, plus ecosystem hardening across real Blood packages.
+- **Later:** algebraic data types, byte views, `char`, `fails`, full signed arithmetic, exclusive borrowing, collection contracts and first-order effects.

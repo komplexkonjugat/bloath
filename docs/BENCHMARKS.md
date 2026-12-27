@@ -72,10 +72,11 @@ At 10,000,001 it records trap code 5.
 The same suite captures the actual LLVM passed to Clang for a mixed
 program with I/O, a struct, an enum, a constant and an opaque call.
 Inside `mix.run`, the stock build had four calls to the bounds trap and
-one to the overflow trap. Both the marked and unmarked Blood Oath builds
-had two bounds calls and zero overflow calls. The loop lost three BIR
-checks. The final index comes from the call. All three native programs
-accepted indices 1 and 63 and trapped on 64.
+one to the overflow trap. The unmarked Blood Oath build had two bounds
+calls and zero overflow calls. The loop lost three BIR checks. The final
+index comes from the call. Both native programs accepted indices 1 and
+63 and trapped on 64. Marking `mix.run` with `@oath` makes `prove`,
+`check` and `build` report `UNKNOWN` and exit 2.
 
 ### Single-site edits (O1)
 

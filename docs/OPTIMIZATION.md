@@ -273,8 +273,10 @@ checks in loops even when a function uses structures, enums, calls and I/O.
 An unmodeled operation invalidates the available facts. Assignments after
 the operation can establish new bounds. The [mixed program test](../integration/workflow_tests.blood)
 proves three checks, keeps an access indexed by a call result and exercises
-the out-of-bounds trap in the emitted program. `--explain` reports kept
-checks and open conditions. Only unconditional proofs can authorize edits.
+the out-of-bounds trap in the emitted program. `--explain` reports
+`SAFETY  mix.run (3 checks proved, 1 kept)` and counts the function as
+optimized. Adding `@oath` requires a complete proof. The same open access
+and unmodeled call then stop the build with `UNKNOWN` (exit 2).
 
 ### Compare one edit at a time
 
