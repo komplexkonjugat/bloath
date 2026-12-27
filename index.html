@@ -46,7 +46,7 @@
   <div class="ink-grain" aria-hidden="true"></div>
 
   <div class="topstrip">
-    <span>blood-oath <b>0.7.0</b> · blood 0.0.24 · bir v31</span>
+    <span>blood-oath <b>0.7.1</b> · blood 0.0.24 · bir v31</span>
     <nav class="links" aria-label="Primary">
       <a href="#why">why</a>
       <a href="#example">worked example</a>
@@ -55,7 +55,7 @@
       <a href="#install">install</a>
       <a href="#trust">trust</a>
       <a href="#docs">docs</a>
-      <a class="accent" href="https://github.com/komplexkonjugat/blood-oath/releases/tag/v0.7.0">release v0.7.0</a>
+      <a class="accent" href="https://github.com/komplexkonjugat/blood-oath/releases/tag/v0.7.1">release v0.7.1</a>
       <a class="accent" href="https://github.com/komplexkonjugat/blood-oath">github</a>
     </nav>
   </div>
@@ -73,14 +73,14 @@
 
     <p class="links">
       <a href="#example">worked example</a>
-      <a href="#install">install v0.7.0</a>
-      <a href="https://github.com/komplexkonjugat/blood-oath/releases/tag/v0.7.0">linux x86-64 release</a>
+      <a href="#install">install v0.7.1</a>
+      <a href="https://github.com/komplexkonjugat/blood-oath/releases/tag/v0.7.1">linux x86-64 release</a>
       <a href="https://github.com/komplexkonjugat/blood-oath">source on github</a>
       <a href="https://github.com/komplexkonjugat/blood-oath/blob/main/docs/PROGRESS.md">verification report</a>
     </p>
 
     <p class="caveat">
-      <b>experimental, unaudited pre-alpha software.</b> version <code>0.7.0</code> targets <a href="https://github.com/anomalyco/blood/tree/v0.0.24">Blood 0.0.24</a>. proofs cover compiled Blood IR; source lowering and LLVM/WebAssembly code generation remain <a href="#trust">outside the formal proof</a>.
+      <b>experimental, unaudited pre-alpha software.</b> version <code>0.7.1</code> targets <a href="https://github.com/anomalyco/blood/tree/v0.0.24">Blood 0.0.24</a>. proofs cover compiled Blood IR; source lowering and LLVM/WebAssembly code generation remain <a href="#trust">outside the formal proof</a>.
     </p>
 
     <p class="aside">
@@ -94,15 +94,15 @@
       </div>
       <div class="fact">
         <div class="fact-num">1.4<span>–</span>11.7 <span>ms</span></div>
-        <div class="fact-desc">standalone Certificate Check from scratch in Blood (0.17–0.33 s full source Replay; independent Lean 4.37.1 reference checker accepted all 24 modules and 35 graphs).</div>
+        <div class="fact-desc">standalone Certificate Check from scratch in Blood (0.16–0.34 s full source Replay; independent Lean 4.37.1 reference checker accepted all 24 modules and 35 graphs).</div>
       </div>
       <div class="fact">
         <div class="fact-num"><span>oath</span></div>
         <div class="fact-desc">pin a simple <code>@oath</code> reference in <code>oath.lock</code>. rewrite the code, replace the proofs, and remove proved checks without weakening the guarantee.</div>
       </div>
       <div class="fact">
-        <div class="fact-num">385 <span>roots</span></div>
-        <div class="fact-desc">zero-Mathlib Lean 4 + <code>nanoda</code> independent soundness proofs (44 constructive roots / 2,112 decls without <code>Classical.choice</code>; 385 / 10,024 aggregate).</div>
+        <div class="fact-num">422 <span>roots</span></div>
+        <div class="fact-desc">zero-Mathlib Lean 4 + <code>nanoda</code> independent soundness proofs (81 constructive roots / 2,536 decls without <code>Classical.choice</code>; 422 / 10,395 default, 509 / 11,603 with <code>--full-artifacts</code>).</div>
       </div>
     </div>
   </header>
@@ -215,9 +215,9 @@ attach entry := fn(n,h) =&gt;
 
         <h3>5. build with proven-redundant checks removed</h3>
         <p><code>blood-oath build</code> verifies reachable <code>@oath</code> and pinned functions (and the functions they call), strips every proven-redundant check from them automatically, and leaves unrelated functions untouched (requires Clang and LLD, plus <code>wasm-ld</code> for WebAssembly):</p>
-        <pre class="box"><code>(cd prime &amp;&amp; blood-oath build . --cdylib --release --explain -o prime.so)
-(cd prime &amp;&amp; blood-oath build . --cdylib --target wasm32-unknown-unknown --release --explain -o prime.wasm)</code></pre>
-        <p>before emitting <code>prime.so</code> or <code>prime.wasm</code>, Blood Oath re-verifies the proof, confirms the entry <code>requires</code> clause still traps out-of-range callers, and validates all three removed checks together in compiled BIR: both sieve read bounds checks and the overflow check on <code>count += 1</code> (shrinking x86-64 <code>prime_count_efficient</code> from <code>600</code> to <code>548</code> bytes, <code>145</code> to <code>132</code> instructions, <code>8</code> to <code>5</code> calls). to compare one site at a time against a baseline binary, <code>blood-oath prove prime --opt-site 0.8.13 --opt-out dist-native</code> emits matched <code>baseline</code> and <code>optimized</code> libraries side by side. in our <a href="https://github.com/komplexkonjugat/blood-oath/blob/main/docs/BENCHMARKS.md#proof-directed-optimization">local runs</a>, stripping <code>0.8.13</code> sped up the sieve on both Linux (<code>-3.92%</code>) and WebAssembly (<code>-2.75%</code>); always benchmark, because removing an individual check can also slow a native binary.</p>
+        <pre class="box"><code>blood-oath build prime --release --explain -o prime.so
+blood-oath build prime --target wasm32-unknown-unknown --release --explain -o prime.wasm</code></pre>
+        <p>before emitting <code>prime.so</code> or <code>prime.wasm</code>, Blood Oath re-verifies the proof, confirms the entry <code>requires</code> clause still traps out-of-range callers, and validates all three removed checks together in compiled BIR: both sieve read bounds checks and the overflow check on <code>count += 1</code>. to compare a baseline and optimized build side by side, run <code>blood-oath build prime --release --compare dist-native --explain</code> (or <code>blood-oath prove prime --opt-site 0.8.13 --opt-out dist-native</code> for one edit at a time). always benchmark: removing a proven-redundant check shrinks the emitted code, yet can either speed up or slow down a native binary depending on code layout (see our <a href="https://github.com/komplexkonjugat/blood-oath/blob/main/docs/BENCHMARKS.md#proof-directed-optimization">local runs</a>).</p>
       </div>
     </section>
 
@@ -288,9 +288,9 @@ $ blood-oath replay prime example.prime_count_efficient mask.ocv</span>
                 <td class="dim">linked u8</td>
                 <td class="num">7,803</td>
                 <td class="num">15,218 B</td>
-                <td class="num">1.37 ms</td>
+                <td class="num">1.59 ms</td>
                 <td class="num">accepted</td>
-                <td class="num">177 ms</td>
+                <td class="num">165 ms</td>
               </tr>
               <tr>
                 <td><a href="https://github.com/komplexkonjugat/blood-oath/blob/main/docs/goals/midpoint_u32.txt">midpoint_u32</a></td>
@@ -306,9 +306,9 @@ $ blood-oath replay prime example.prime_count_efficient mask.ocv</span>
                 <td class="dim">linked scan loop</td>
                 <td class="num">9,140</td>
                 <td class="num">17,731 B</td>
-                <td class="num">1.51 ms</td>
+                <td class="num">1.73 ms</td>
                 <td class="num">accepted</td>
-                <td class="num">177 ms</td>
+                <td class="num">164 ms</td>
               </tr>
               <tr>
                 <td><a href="https://github.com/komplexkonjugat/blood-oath/blob/main/examples/oaths/repeated.blood">equiv</a></td>
@@ -387,9 +387,9 @@ $ blood-oath replay prime example.prime_count_efficient mask.ocv</span>
                 <td class="dim">ref &harr; packed + lock</td>
                 <td class="num">43,359</td>
                 <td class="num">102,241 B</td>
-                <td class="num">11.42 ms</td>
+                <td class="num">11.34 ms</td>
                 <td class="num">accepted</td>
-                <td class="num">317 ms</td>
+                <td class="num">295 ms</td>
               </tr>
               <tr>
                 <td><a href="https://github.com/komplexkonjugat/blood-oath/blob/main/docs/SLICES.md#substitute-a-helper">lower_swap</a></td>
@@ -412,7 +412,7 @@ $ blood-oath replay prime example.prime_count_efficient mask.ocv</span>
             </tbody>
           </table>
         </div>
-        <p class="footnote">medians on Ryzen 9 9950X3D Linux x86-64 pinned to one logical CPU (<code>PATH=/nonexistent</code>, 1 warm-up + 7 fresh processes, no Evidence cache). standalone Check checks the full certificate against a chosen <code>.ocs</code>/<code>.ogs</code> statement file in Blood; our independent compiled Lean 4.37.1 reference checker accepted all 24 module and 35 graph pairs on identical bytes. full source Replay also invokes the Blood 0.0.24 compiler/linker (both sides for comparisons), reconstructs BIR obligations, validates the optimization edit where applicable, and confirms a concrete admission witness in <code>blood.eval</code> (see <a href="https://github.com/komplexkonjugat/blood-oath/blob/main/docs/BENCHMARKS.md">docs/BENCHMARKS.md</a>).</p>
+        <p class="footnote">medians on Ryzen 9 9950X3D Linux x86-64 pinned to one logical CPU (<code>PATH=/nonexistent</code>, 1 warm-up + 7 fresh processes, no Evidence cache; <code>midpoint</code>, <code>first</code>, <code>prime-count</code>, plus <code>binary_search</code> at 5.79 ms / 162 ms and <code>prime_count_reference</code> at 5.32 ms / 281 ms freshly measured on <code>0.7.1</code>; other rows from the same Blood 0.0.24 series). standalone Check checks the full certificate against a chosen <code>.ocs</code>/<code>.ogs</code> statement file in Blood; our independent compiled Lean 4.37.1 reference checker accepted all 24 module and 35 graph pairs on identical bytes. full source Replay also invokes the Blood 0.0.24 compiler/linker (both sides for comparisons), reconstructs BIR obligations, validates the optimization edit where applicable, and confirms a concrete admission witness in <code>blood.eval</code> (see <a href="https://github.com/komplexkonjugat/blood-oath/blob/main/docs/BENCHMARKS.md">docs/BENCHMARKS.md</a>).</p>
       </div>
     </section>
 
@@ -423,12 +423,12 @@ $ blood-oath replay prime example.prime_count_efficient mask.ocv</span>
         <p>linux x86-64 prebuilt archive or clean build from source. no Lean or solver needed at runtime.</p>
       </div>
       <div>
-        <h3>prebuilt release (v0.7.0)</h3>
+        <h3>prebuilt release (v0.7.1)</h3>
         <p>bundles <code>bin/blood-oath</code>, sealed <code>bin/std-store-oath</code>, and 163 checksummed proof, counterexample, and BIR artifacts (461 files total) for zero-build offline replay (<a href="https://github.com/komplexkonjugat/blood-oath/blob/main/docs/OFFLINE.md">docs/OFFLINE.md</a>):</p>
-        <pre class="box"><code>curl -fsSLO https://github.com/komplexkonjugat/blood-oath/releases/download/v0.7.0/blood-oath-0.7.0-blood-0.0.24-x86_64-unknown-linux-gnu.tar.gz
-curl -fsSLO https://github.com/komplexkonjugat/blood-oath/releases/download/v0.7.0/blood-oath-0.7.0-blood-0.0.24-x86_64-unknown-linux-gnu.tar.gz.sha256
-sha256sum -c blood-oath-0.7.0-blood-0.0.24-x86_64-unknown-linux-gnu.tar.gz.sha256
-tar -xzf blood-oath-0.7.0-blood-0.0.24-x86_64-unknown-linux-gnu.tar.gz</code></pre>
+        <pre class="box"><code>curl -fsSLO https://github.com/komplexkonjugat/blood-oath/releases/download/v0.7.1/blood-oath-0.7.1-blood-0.0.24-x86_64-unknown-linux-gnu.tar.gz
+curl -fsSLO https://github.com/komplexkonjugat/blood-oath/releases/download/v0.7.1/blood-oath-0.7.1-blood-0.0.24-x86_64-unknown-linux-gnu.tar.gz.sha256
+sha256sum -c blood-oath-0.7.1-blood-0.0.24-x86_64-unknown-linux-gnu.tar.gz.sha256
+tar -xzf blood-oath-0.7.1-blood-0.0.24-x86_64-unknown-linux-gnu.tar.gz</code></pre>
 
         <h3>build from source (blood 0.0.24)</h3>
         <p>requires <a href="https://github.com/anomalyco/blood/tree/v0.0.24#get-started">Blood 0.0.24</a> (<code>blood-0.0.24-linux-x86_64.tar.gz</code> SHA-256 <code>e17a873659d8efbc8b772a50fdfda5d4caa34918f03d69b7bbc519028aceda94</code>), Git, and Clang/LLD 21:</p>
@@ -480,15 +480,16 @@ blood-oath prove examples</code></pre>
         </div>
 
         <ul class="spec">
-          <li><b>supported fragment (0.7.0):</b> pure scalar entries (&le; 64 input bits), unsigned/signed guarded arithmetic including variable remainder and bitwise ops (<code>&amp;</code>, <code>|</code>, shifts, truncation), branches, direct calls, nested &amp; sequential <code>while</code> loops, local owned <code>[u8; N]</code> byte arrays, direct recursion (including 2-scalar tuple returns), read-only slice entries (<code>[u32]</code>, <code>[u32; N]</code>), direct Blood-reference oaths pinned in <code>oath.lock</code>, generic BIR v31 over-approximation with proof-producing local safety analysis, and simultaneous multi-site check removal in <code>blood-oath build</code> scoped strictly to reachable <code>@oath</code>/pinned functions and their callees (<a href="https://github.com/komplexkonjugat/blood-oath/blob/main/docs/SUPPORT.md">docs/SUPPORT.md</a>). unsupported features and unproved obligations fail closed as <code>UNKNOWN</code> or <code>CONDITIONAL</code>.</li>
-          <li><b>proved in Lean 4 + <code>nanoda</code>:</b> calculus consistency, checker soundness, modular DAG relocation, universal BIR v31 operational semantics, adequacy, direct reference comparison, entry-<code>requires</code> preservation, generic BIR over-approximation, and multi-site check-elimination soundness across all supported fragments (<b>44 constructive roots / 2,112 declarations</b> without <code>Classical.choice</code>, plus <b>385 aggregate roots / 10,024 declarations</b> allowing only <code>Quot.sound</code>, <code>propext</code>, <code>Classical.choice</code>).</li>
-          <li><b>independent reference checker &amp; tests:</b> standalone compiled Lean validates 24 modules and 35 graphs plus 38 linked BIR files (27 envelopes), substitutions, multi-site optimization edits, and counterexamples; <b>1,975 Blood&harr;Lean differential pairs</b>, negative translation controls, and full native sweeps (<code>111/111</code> VM, <code>372/372</code> native, <code>0</code> lint).</li>
+          <li><b>supported fragment (0.7.1):</b> pure scalar entries (&le; 64 input bits), unsigned/signed guarded arithmetic including variable remainder and bitwise ops (<code>&amp;</code>, <code>|</code>, shifts, wrapping shifts, <code>BoolNot</code>, <code>BitNot</code>, truncation), branches, direct calls, nested &amp; sequential <code>while</code> loops, local owned <code>[u8; N]</code> byte arrays, direct recursion (including 2-scalar tuple returns), read-only slice entries (<code>[u32]</code>, <code>[u32; N]</code>), direct Blood-reference oaths pinned in <code>oath.lock</code>, workspace-member and private <code>@oath</code> discovery with explicit marker diagnostics, generic BIR v31 over-approximation with local safety proofs (including guard-free functions with <code>mut</code> scalar/struct params, <code>SliceLen</code> branch refinement, <code>LoadConstDef</code> and pure data/string/float framing, live <code>Vec&lt;T&gt;</code>/<code>StrByte</code> lengths, verified direct <code>Call</code> summaries, and trap-free <code>DropSlot</code>), and simultaneous multi-site check removal in <code>blood-oath build</code> (with <code>--compare</code>) scoped strictly to reachable <code>@oath</code>/pinned functions and their callees (<a href="https://github.com/komplexkonjugat/blood-oath/blob/main/docs/SUPPORT.md">docs/SUPPORT.md</a>). unsupported features and unproved obligations fail closed as <code>UNKNOWN</code> or <code>CONDITIONAL</code>.</li>
+          <li><b>tested on real Blood packages (0.7.1):</b> across a fixed draw of 100 functions from 36 third-party Blood 0.0.24 repositories (400 runs, <b>zero crashes</b>), untouched local-safety <code>PROVED</code> rose from 0 to 7, static checks flagged a real integer-overflow trap in a project, and 20 safety-proved functions ran at <b>1.50x</b> geometric mean speedup on native Linux x86-64 (1.12x median, range 0.78x to 33.65x, 280/280 checksum matches; <a href="https://github.com/komplexkonjugat/blood-oath/blob/main/docs/BENCHMARKS.md#ecosystem-hardening-and-optimization-071">docs/BENCHMARKS.md</a>).</li>
+          <li><b>proved in Lean 4 + <code>nanoda</code>:</b> calculus consistency, checker soundness, modular DAG relocation, universal BIR v31 operational semantics, adequacy, direct reference comparison, entry-<code>requires</code> preservation, generic BIR over-approximation, caller framing, slot release, string byte correspondence, and multi-site check-elimination soundness across all supported fragments (<b>81 constructive roots / 2,536 declarations</b> without <code>Classical.choice</code>, plus <b>422 aggregate roots / 10,395 declarations</b> default and <b>509 / 11,603</b> with <code>--full-artifacts</code>, allowing only <code>Quot.sound</code>, <code>propext</code>, <code>Classical.choice</code>).</li>
+          <li><b>independent reference checker &amp; tests:</b> standalone compiled Lean validates 24 modules and 35 graphs plus 38 linked BIR files (27 envelopes), substitutions, multi-site optimization edits, and counterexamples; <b>1,975 Blood&harr;Lean differential pairs</b>, <b>11,562</b> audited Lean declarations, negative translation controls, and full native sweeps (<code>111/111</code> VM, <code>401/401</code> native, <code>0</code> lint).</li>
           <li><b>still trusted:</b> ordinary CLI runs rely on Blood's source lowering, BIR translation, evaluator, Blood <code>oath.core</code> implementation, and runtime. independent Lean BIR checks trust the formal BIR v31 model, chosen inputs, and Lean/<code>nanoda</code> kernels. LLVM and WebAssembly codegen remain outside the proof (<a href="https://github.com/komplexkonjugat/blood-oath/blob/main/DESIGN.md#trust-boundaries">DESIGN.md</a>).</li>
         </ul>
 
         <pre class="box"><code><span class="cm"># reproduce full verification</span>
 blood run integration/verify.blood
-(cd lean &amp;&amp; lean --run Verify.lean --external ../build/bin/proofs ../build/bin/blood-oath)</code></pre>
+(cd lean &amp;&amp; lean --run Verify.lean --external ../build/blood-oath/proofs ../build/bin/blood-oath)</code></pre>
       </div>
     </section>
 
@@ -516,7 +517,6 @@ blood run integration/verify.blood
 
         <h3>what's next</h3>
         <ol class="spec">
-          <li><b>Blood ecosystem hardening (0.7.1):</b> audit and harden Blood Oath against real Blood packages across the ecosystem, and polish <code>blood-oath build</code> ergonomics.</li>
           <li><b>grounded binary translation validation (0.8.0):</b> extend machine-checked validation from compiled Blood IR to source lowering, WebAssembly, and core x86-64 machine code while keeping LLVM <code>-O3</code> speed.</li>
           <li><b>everyday sequential Blood (0.9.0–0.12.0):</b> algebraic data types, byte views, <code>char</code>, three outcomes for <code>fails</code>, full signed arithmetic, exclusive <code>mut</code> borrows, collection contracts, concrete generics, and first-order algebraic effects.</li>
           <li><b>stable release (1.0.0):</b> freeze certificate formats and CLI/JSON interfaces, publish a migration guide, and test the complete offline workflow on standard-library and external package code.</li>
