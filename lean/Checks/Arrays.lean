@@ -132,13 +132,16 @@ def slotWrites : Bool :=
   ([0,1,2,3].all fun k =>
     let l := {sliceLayout with slotKinds := [k]}
     decide (row bindRow l = some (.copy (.slot 0) (.reg 2) false,[]) ∧ row storeRow l = none)) &&
-  ([arrayLayout,sliceLayout].all fun l =>
+  ([(arrayLayout,some 2),(sliceLayout,none)].all fun (l,extent) =>
     let borrowed := {l with slotKinds := [4]}
     let shared := {l with slotKinds := [5]}
+    let shape : Shape := ⟨8,.loan extent⟩
     decide (row bindRow borrowed = none ∧ row storeRow borrowed = none ∧
       row bindRow shared = some (.effect (bindRow.take 6),[]) ∧
-      row storeRow shared = some (.effect (storeRow.take 10),[])) &&
-    [loadWhole,takeWhole,indexRow,lenRow].all (fun bytes => openRow bytes shared))
+      row storeRow shared = some (.guard (.store 0 0 1 shape) .checked,[⟨8,9,.bounds⟩]) ∧
+      row indexRow shared = some (.guard (.load 1 0 0 shape) .checked,
+        [⟨9,10,.ownership⟩,⟨18,19,.bounds⟩]) ∧ row lenRow shared = some (.length 0 0 (some shape),[])) &&
+    [loadWhole,takeWhole].all (fun bytes => openRow bytes shared))
 
 theorem slot_writes : slotWrites = true := by decide +kernel
 
@@ -191,9 +194,11 @@ theorem refusals :
     stale .proved = some (.gap (some 7)) ∧ stale (.indexMax 1) = some (.gap (some 7)) ∧
     stale (.indexMax 2) = some (.trap 3 (some 7)) := by decide +kernel
 
-def openStore (bytes : List Nat) (site : Site) : Bool :=
+def loanStore (bytes : List Nat) (site : Site) (shape : Shape) : Bool :=
   (V31.decode bytes).any fun image => (fetch image.code site).any fun i =>
-    i.fields.isEmpty && decide (i.action = .effect (bytes.extract i.first i.stop))
+    match i.action with
+    | .guard (.store _ _ _ t) .checked => decide (t = shape ∧ i.fields.map (·.role) = [.bounds])
+    | _ => false
 
 def tests : IO Unit := do
   let cells ← faultBytes "owned/cells"
@@ -215,10 +220,10 @@ def tests : IO Unit := do
       linked paint [.word 2] 17 = some (.trap 3 (some 4))))
   let read ← faultBytes "views/read"
   -- Change the array slot kind in cells and the parameter convention
-  -- and slot kind in read. Both indexed writes must survive frame decoding.
-  require "slice rebinding, borrowed writes and open inout sequences"
-    (slotWrites && openStore (cells.set 305 5) ⟨0,1,7⟩ &&
-      openStore (writeView ((read.set 181 1).set 193 5)) ⟨0,0,2⟩)
+  -- and slot kind in read. Only a live loan can satisfy either write.
+  require "slice rebinding, borrowed writes and inout loan shapes"
+    (slotWrites && loanStore (cells.set 305 5) ⟨0,1,7⟩ ⟨8,.loan (some 2)⟩ &&
+      loanStore (writeView ((read.set 181 1).set 193 5)) ⟨0,0,2⟩ ⟨32,.loan none⟩)
   let words := [Datum.slice 32 [2,3,4]]
   require "immutable read: discarded load, maximum before bounds and immutable store"
     (decide (linked read [] 6 = none ∧ linked read [.slice 32 []] 2 = some (.trap 3 (some 1)) ∧

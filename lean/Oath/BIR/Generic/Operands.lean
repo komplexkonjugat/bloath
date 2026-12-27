@@ -165,18 +165,16 @@ def Layout.reg (l : Layout) (d : Nat) := (nth l.regs d).bind (nth l.types)
 
 def Layout.slot (l : Layout) (s : Nat) := (nth l.slots s).bind (nth l.types)
 
--- ParamInout (5) may alias caller storage. Even a whole-slot transfer
--- needs the caller's loan semantics, so keep these accesses open.
-def Layout.inoutSequence (l : Layout) (slot : Nat) : Bool :=
-  decide (nth l.slotKinds slot = some 5) && (l.slot slot matches some (.array ..) | some (.slice _))
+-- The calling convention applies to the whole binding, regardless of type.
+def Layout.inout (l : Layout) (slot : Nat) : Bool := decide (nth l.slotKinds slot = some 5)
 
 -- ParamBorrow (4) includes fixed arrays with a read-only extent.
 def Layout.sequence (l : Layout) (slot : Nat) : Option (Nat × Storage) :=
-  if l.inoutSequence slot then none else
   match l.slot slot with
   | some (.array t n) =>
-    some (t,if nth l.slotKinds slot = some 4 then .slice (some n) else .owned n)
-  | some (.slice t) => some (t,.slice none)
+    some (t,if l.inout slot then .loan (some n) else
+      if nth l.slotKinds slot = some 4 then .slice (some n) else .owned n)
+  | some (.slice t) => some (t,if l.inout slot then .loan none else .slice none)
   | _ => none
 
 def Layout.elementWidth (l : Layout) (elem : Nat) (floats := false) : Option Nat :=
@@ -233,11 +231,15 @@ structure Place where
   slot : Nat
   path : List Projection
 
--- A slice binding can be initialized or rebound without changing its
--- elements. A borrowed parameter also protects the binding itself.
+def Place.derefs (p : Place) : Bool := p.path.any (fun q => q matches .deref ..)
+
+def Place.singleIndex (p : Place) : Bool := p.path matches [.index _]
+
+-- A dereference writes through a reference, not to the borrowed binding.
+-- Ordinary slices can be rebound but their elements are read-only.
 def Layout.immutableWrite (l : Layout) (p : Place) : Bool :=
-  (l.sequence p.slot matches some (_,.slice _)) &&
-    (decide (nth l.slotKinds p.slot = some 4) || !p.path.isEmpty)
+  if nth l.slotKinds p.slot = some 4 then !p.derefs
+  else !l.inout p.slot && (l.slot p.slot matches some (.slice _)) && !p.path.isEmpty
 
 def Place.fields (p : Place) : Bool :=
   !p.path.isEmpty && p.path.all (fun q => q matches .field ..)
@@ -254,10 +256,20 @@ def Layout.compactStore (l : Layout) (p : Place) : Bool :=
 def Layout.bufferElem (l : Layout) (p : Place) : Option Nat := do
   match p.path,← l.slot p.slot with
   | [],.buffer elem => return elem
-  | [.field 0 ty],.record _ =>
+  | [.field 0 ty],.record id =>
+    guard (l.records.lookup id = some [ty])
     let some (.buffer elem) := nth l.types ty | none
     return elem
   | _,_ => none
+
+def Layout.bufferRoot (l : Layout) (slot : Nat) : Bool :=
+  match l.slot slot with
+  | some (.buffer _) => true
+  | some (.record id) =>
+    match l.records.lookup id with
+    | some [ty] => (nth l.types ty matches some (.buffer _))
+    | _ => false
+  | _ => false
 
 -- Validate the whole path against ordinary struct declarations. Never
 -- infer the type of an intermediate field from the projection alone.

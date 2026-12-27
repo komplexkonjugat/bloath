@@ -13,10 +13,12 @@ structure Signature (I : Type) where
   next : {i : I} → (op : Op i) → Reply op → I
 
 def Scope.track {I W : Type} (s : Signature I)
-    (update : ∀ {i} (op : s.Op i), s.Reply op → W → W) : Signature (I × W) where
+    (update : ∀ {i} (op : s.Op i), s.Reply op → W → s.Reply op × W) : Signature (I × W) where
   Op i := s.Op i.1
   Reply := s.Reply
-  next := fun {i} op a => (s.next op a, update op a i.2)
+  next := fun {i} op a =>
+    let (answer,w) := update op a i.2
+    (s.next op answer,w)
 
 structure Site where
   definition : Nat
@@ -24,11 +26,27 @@ structure Site where
   pc : Nat
   deriving DecidableEq, Repr
 
+-- Scalar cells contain raw words. A non-scalar borrow is identified by
+-- its linked element type and cannot be used as a scalar buffer.
+inductive BorrowType where
+  | text (elem : Nat)
+  | record (elem arity : Nat)
+  deriving DecidableEq
+
+inductive BufferType where
+  | word (width : Nat)
+  | object (type : BorrowType)
+  deriving DecidableEq
+
 inductive Datum where
   | word (n : Nat)
   | owned (width size : Nat) (read : Nat → Nat)
   | slice (width : Nat) (words : List Nat)
-  -- Existing buffer and string payloads have separate operations.
+  | buffer (type : BufferType) (size : Nat) (read : Nat → Datum)
+  -- The result of reading a Vec field identifies its source, but carries
+  -- neither an owned copy nor the authority of a mutable ticket.
+  | bufferRef (slot : Nat) (type : BufferType)
+  -- String bytes only.
   | array (size : Nat) (read : Nat → Nat)
   | loan (ticket : Nat)
   | variant (decl tag : Nat) (fields : List Nat)
@@ -62,11 +80,11 @@ inductive Transfer where
   | wait
 
 inductive Permission where
-  | lend (parent offset size : Nat)
+  | lend (parent offset size slot : Nat)
   | close (ticket : Nat)
 
 def Permission.apply (l : Loans) : Permission → Option Loans
-  | .lend p i n => l.lend p i n
+  | .lend p i n slot => l.lend p i n slot
   | .close t => l.close t
 
 structure Reply where
@@ -92,13 +110,24 @@ def Transfer.next (s : State) : Transfer → Control
   | .exit e => .stop s e
   | .wait => .run s
 
-def Reply.update (r : Reply) (w : Memory) : Memory :=
-  let l := (r.permissions.foldlM Permission.apply w.loans).getD w.loans
-  let m := {w with heap := r.heap, loans := l}
-  match r.transfer with
-  | .invoke .. => m.enter
-  | .exit .. => m.unwind
-  | _ => m
+def Transfer.scope (w : Memory) : Transfer → Memory
+  | .invoke .. => w.enter
+  | .resume .. | .exit .. | .wait => w
+
+-- Save the caller before granting anything to the callee. A malformed
+-- permission sequence cannot resume with the original permissions and
+-- an unchecked replacement heap.
+def Reply.resolve (r : Reply) (w : Memory) : Transfer × Memory :=
+  let base := r.transfer.scope w
+  match r.permissions.foldlM Permission.apply base.loans with
+  | none => (.exit .unsupported,w.unwind)
+  | some l =>
+    let m := {base with heap := r.heap, loans := l}
+    (r.transfer,match r.transfer with
+      | .exit .. => m.unwind
+      | .invoke .. | .resume .. | .wait => m)
+
+def Reply.update (r : Reply) (w : Memory) := (r.resolve w).2
 
 namespace Packets
 
@@ -133,14 +162,15 @@ def next : {i : Control} → (p : Op i) → Answer p → Control
     | caller::rest => .run (caller.resume rest (.word 0))
   | _, .done, r => nomatch r
 
-def update : {i : Control} → (p : Op i) → Answer p → World → World
-  | _, .tick _ m, _, w => {w with memory := m}
-  | _, .assign .., _, w => w
+def update : {i : Control} → (p : Op i) → Answer p → World → Answer p × World
+  | _, .tick _ m, a, w => (a,{w with memory := m})
+  | _, .assign .., a, w => (a,w)
   | .run s, .request bytes, r, w =>
-    {w with memory := r.update w.memory, history := .interaction (point s) bytes r.events::w.history}
-  | .run s, .interrupt o, _, w =>
-    ⟨if s.saved.isEmpty then w.memory.unwind else w.memory.leave,
-      .interrupted (point s) o::w.history,w.mode⟩
+    let (transfer,memory) := r.resolve w.memory
+    ({r with transfer},{w with memory, history := .interaction (point s) bytes r.events::w.history})
+  | .run s, .interrupt o, a, w =>
+    (a,⟨if s.saved.isEmpty then w.memory.unwind else w.memory.leave,
+      .interrupted (point s) o::w.history,w.mode⟩)
   | _, .done, r, _ => nomatch r
 
 def core : Signature Control := ⟨Op,Answer,next⟩
@@ -176,7 +206,7 @@ theorem request_step {dispatch : (i : Config) → Packets.machine.Op i}
     {s : State} {w : World} (h : dispatch (.run s,w) = Packets.Op.request payload)
     (r : Reply) :
     Step dispatch (.run s,w)
-      (r.transfer.next s,⟨r.update w.memory,.interaction (point s) payload r.events::w.history,w.mode⟩) := by
+      ((r.resolve w.memory).1.next s,⟨r.update w.memory,.interaction (point s) payload r.events::w.history,w.mode⟩) := by
   unfold Step
   rw [h]
   exact ⟨r,rfl⟩

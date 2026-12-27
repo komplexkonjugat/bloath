@@ -72,7 +72,8 @@ def allowed (d : EnumSwitch) (b pc : Nat) : Action → Bool
       (nth d.arities k).any (fun n => decide (field < n))
   | .jump t => decide (t ≠ 0 ∧ t ≠ d.fallback) && d.cases.all (fun c => c.2 != t)
   | .ret .. | .literal .. | .copy .. | .drop .. | .cast .. | .binary .. | .complement .. | .negWrap ..
-  | .empty .. | .fill .. | .length .. | .strLen .. | .pureOpaque .. | .pureStore .. | .enumTag .. => true
+  | .empty .. | .fill .. | .length .. | .bufLen .. | .bufField .. | .strLen .. | .pureOpaque ..
+  | .pureStore .. | .enumTag .. => true
   | _ => false
 
 structure Checked (d : EnumSwitch) (p : Code) : Prop where
@@ -166,7 +167,8 @@ theorem Checked.keeps {d : EnumSwitch} {s : State} {w : World} (v : d.Checked p)
     obtain ⟨_,_,eq⟩ := live
     rw [eq]
     exact .tick a.write rfl
-  case copy | complement | negWrap | cast | fill | length | binary =>
+  case drop => exact .tick ⟨a.id,a.outside,a.safe,fun _ bad => nomatch bad⟩ rfl
+  case copy | complement | negWrap | cast | fill | length | bufLen | bufField | binary =>
     obtain ⟨_,eq⟩ := live
     rw [eq]
     exact .tick a.write rfl

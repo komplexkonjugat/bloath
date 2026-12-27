@@ -4,6 +4,7 @@ import Checks.PrimeSpec
 import Checks.Multisite
 import Checks.Scalars
 import Checks.Arrays
+import Checks.Storage
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
 
@@ -380,11 +381,13 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Generic.index_invalid
 #print axioms Oath.BIR.Generic.source_invalid
 #print axioms Oath.BIR.Generic.element_invalid
+#print axioms Oath.BIR.Generic.V31.instruction_action
 #print axioms Oath.BIR.Generic.V31.immutable_refused
 #print axioms Oath.BIR.Generic.V31.borrowed_write
 #print axioms Oath.BIR.Generic.V31.slice_binding
+#print axioms Oath.BIR.Generic.V31.inout_store
 #print axioms Oath.BIR.Generic.V31.inout_open
-#print axioms Oath.BIR.Generic.V31.Layout.indexed_not_inout
+#print axioms Oath.BIR.Generic.V31.Layout.inout_shape
 #print axioms Oath.BIR.Generic.V31.fill_decode
 #print axioms Oath.BIR.Generic.V31.length_decode
 #print axioms Oath.BIR.Generic.V31.load_decode
@@ -411,15 +414,55 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Generic.Memory.restore
 #print axioms Oath.BIR.Generic.Memory.unwind_frame
 #print axioms Oath.BIR.Generic.Memory.frame
+#print axioms Oath.BIR.Generic.Memory.region_iff
+#print axioms Oath.BIR.Generic.Memory.exclusive
+#print axioms Oath.BIR.Generic.Memory.loan_frame
+#print axioms Oath.BIR.Generic.loan_view
+#print axioms Oath.BIR.Generic.loan_buffer
+#print axioms Oath.BIR.Generic.loan_store
+#print axioms Oath.BIR.Generic.loan_bufSet
+#print axioms Oath.BIR.Generic.inactive_ticket
+#print axioms Oath.BIR.Generic.loan_refused
+#print axioms Oath.BIR.Generic.Memory.close_child
+#print axioms Oath.BIR.Generic.Memory.unwind_enter
+#print axioms Oath.BIR.Generic.Memory.scope_write
+#print axioms Oath.BIR.Generic.Reply.bad_permissions
+#print axioms Oath.BIR.Generic.Reply.invoke_scope
+#print axioms Oath.BIR.Generic.return_scope
 #print axioms Oath.BIR.Generic.request_step
 #print axioms Oath.BIR.Generic.assign_iff
 #print axioms Oath.BIR.Generic.assign_step
 #print axioms Oath.BIR.Generic.assign_frame
 #print axioms Oath.BIR.Generic.pure_register
 #print axioms Oath.BIR.Generic.pure_slot
+#print axioms Oath.BIR.Generic.bufNew_frame
+#print axioms Oath.BIR.Generic.buffer_live
+#print axioms Oath.BIR.Generic.buffer_mismatch
+#print axioms Oath.BIR.Generic.bufLen_step
+#print axioms Oath.BIR.Generic.bufField_frame
 #print axioms Oath.BIR.Generic.bufGet_iff
 #print axioms Oath.BIR.Generic.bufSet_iff
+#print axioms Oath.BIR.Generic.bufGet_step
 #print axioms Oath.BIR.Generic.bufSet_frame
+#print axioms Oath.BIR.Generic.bufRead_after_write
+#print axioms Oath.BIR.Generic.buffer_bounds
+#print axioms Oath.BIR.Generic.buffer_max
+#print axioms Oath.BIR.Generic.buffer_invalid
+#print axioms Oath.BIR.Generic.buffer_index_invalid
+#print axioms Oath.BIR.Generic.buffer_value_invalid
+#print axioms Oath.BIR.Generic.take_frame
+#print axioms Oath.BIR.Generic.vacant_slot
+#print axioms Oath.BIR.Generic.pureStore_frame
+#print axioms Oath.BIR.Generic.replace_length
+#print axioms Oath.BIR.Generic.V31.Layout.bufferElem_exact
+#print axioms Oath.BIR.Generic.V31.bufNew_decode
+#print axioms Oath.BIR.Generic.V31.Layout.inout_word
+#print axioms Oath.BIR.Generic.V31.inout_buffer_word
+#print axioms Oath.BIR.Generic.V31.inout_object_open
+#print axioms Oath.BIR.Generic.V31.bufLen_decode
+#print axioms Oath.BIR.Generic.V31.buffer_decode
+#print axioms Oath.BIR.Generic.V31.buffer_max_refused
+#print axioms Oath.BIR.Generic.V31.wrapper_store
 #print axioms Oath.BIR.Generic.strLen_frame
 #print axioms Oath.BIR.Generic.strByte_iff
 #print axioms Oath.BIR.Generic.strByte_frame
@@ -522,6 +565,12 @@ import Lean.Util.CollectAxioms
 #print axioms Checks.Arrays.slot_writes
 #print axioms Checks.Arrays.malformed
 #print axioms Checks.Arrays.refusals
+#print axioms Checks.Storage.invalid
+#print axioms Checks.Storage.rows
+#print axioms Checks.Storage.parameter_rows
+#print axioms Checks.Storage.object_guard
+#print axioms Checks.Storage.independent
+#print axioms Checks.Storage.scopes
 #print axioms Checks.Primes.pairs_iff
 #print axioms Checks.Primes.recurrence
 #print axioms Checks.Primes.count_denotes
@@ -576,7 +625,7 @@ run_cmd
     let some idx := env.getModuleIdxFor? name | continue
     let origin := env.header.moduleNames[idx.toNat]!
     let constructive := origin == `Oath.BIR.Wire || (`Oath.BIR.Generic).isPrefixOf origin ||
-      ([`Checks.Multisite,`Checks.Scalars,`Checks.Arrays].contains origin && decl.isTheorem)
+      ([`Checks.Multisite,`Checks.Scalars,`Checks.Arrays,`Checks.Storage].contains origin && decl.isTheorem)
     unless (`Oath).isPrefixOf origin || origin == `Checks.PrimeSpec || constructive do continue
     for ax in ← collectAxioms name do
       if constructive && ax == ``Classical.choice then
@@ -585,7 +634,7 @@ run_cmd
         throwError "{name} depends on forbidden axiom {ax}"
     count := count + 1
   if count == 0 then throwError "expected imported Oath declarations"
-  logInfo m!"Audited {count} declarations in Oath, Checks.PrimeSpec and the multisite, scalar and array proofs"
+  logInfo m!"Audited {count} declarations in Oath, Checks.PrimeSpec and the multisite, scalar, array and storage proofs"
 
 /- Charge the literal fuel of every closed checker equation in the
    kernel smoke module, including negative cases. A new success or refusal

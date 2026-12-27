@@ -138,7 +138,7 @@ def guards : Code := requests.map fun r => (r.site,{action := .guard r.check .ch
 def guardState : State :=
   ⟨0,⟨0,0,fun
     | .reg 0 | .reg 1 => some (.word 1)
-    | .slot 0 => some (.array 2 (fun _ => 42))
+    | .slot 0 => some (.buffer (.word 8) 2 (fun _ => .word 42))
     | .slot 1 => some (.owned 8 2 (fun _ => 42))
     | _ => none⟩,[]⟩
 
@@ -248,7 +248,8 @@ theorem late_visit :
 def vecTypes : List V31.Kind :=
   [.number ⟨8,false⟩,.number ⟨64,false⟩,.buffer 0,.record 7,.boolean,.float 32]
 
-def vecLayout : V31.Layout := {types := vecTypes,slots := [3],regs := [2,1,0,1,4,5],frame := 0,stop := 0}
+def vecLayout : V31.Layout :=
+  {types := vecTypes,slots := [3],regs := [2,1,0,1,4,5],records := [(7,[2])],frame := 0,stop := 0}
 
 def row (bytes : List Nat) (l : V31.Layout := vecLayout) : Option (Action × List Oath.BIR.Wire.Span) := do
   let (r,[]) ← (V31.instruction {l with stop := bytes.length} {}).run bytes | none
@@ -262,13 +263,13 @@ def openRow (bytes : List Nat) (l : V31.Layout := vecLayout) :=
   (row bytes l).any (fun (op,fields) => (op matches .effect _) && fields.isEmpty)
 
 theorem vec_decode :
-    row vecRead = some (.pureOpaque 0 0,[]) ∧
-    row ([0,0,53,3,0] ++ vecField ++ [0,0]) = some (.length 3 0,[]) ∧
-    row [0,0,51,0,0,0,0] = some (.empty 0,[]) ∧
-    row vecGet = some (.guard (.bufGet 2 0 1) .checked,[⟨12,13,.bounds⟩]) ∧
-    row (vecGet.set 12 1) = some (.guard (.bufGet 2 0 1) .proved,[⟨12,13,.bounds⟩]) ∧
-    row vecSet = some (.guard (.bufSet 0 1 2) .checked,[⟨11,12,.bounds⟩]) ∧
-    row (vecSet.set 11 1) = some (.guard (.bufSet 0 1 2) .proved,[⟨11,12,.bounds⟩]) := by
+    row vecRead = some (.bufField 0 0 (.word 8),[]) ∧
+    row ([0,0,53,3,0] ++ vecField ++ [0,0]) = some (.bufLen 3 0 (.word 8),[]) ∧
+    row [0,0,51,0,0,0,0] = some (.empty 0 (.word 8),[]) ∧
+    row vecGet = some (.guard (.bufGet 2 0 1 8) .checked,[⟨12,13,.bounds⟩]) ∧
+    row (vecGet.set 12 1) = some (.guard (.bufGet 2 0 1 8) .proved,[⟨12,13,.bounds⟩]) ∧
+    row vecSet = some (.guard (.bufSet 0 1 2 8) .checked,[⟨11,12,.bounds⟩]) ∧
+    row (vecSet.set 11 1) = some (.guard (.bufSet 0 1 2 8) .proved,[⟨11,12,.bounds⟩]) := by
   decide +kernel
 
 theorem vec_refusal :
@@ -286,14 +287,17 @@ def borrowPlace := [0,2,1,0,2,2,1,0,1]
 def borrowRow := [1,0,2,0] ++ borrowPlace ++ [3,0,34,2] ++ borrowPlace ++ [0,0]
 
 theorem borrow_decode :
-    row borrowRow borrowLayout = some (.borrow 2 0 1,[]) ∧
-    row borrowRow rowsLayout = some (.borrow 2 0 1,[]) ∧
-    V31.supported [] {action := .borrow 2 0 1} = false ∧
-    promote {action := .borrow 2 0 1} = {action := .borrow 2 0 1} ∧
-    execute [] context.mode guardState context.memory {action := .borrow 2 0 1} = .assign (.reg 2) 0 ∧
-    execute [] context.mode guardState context.memory {action := .borrow 2 0 3} = .request [] ∧
-    (let s := guardState.write (.slot 0) (.array 1 (fun _ => 0))
-     execute [] context.mode s context.memory {action := .borrow 2 0 1,origin := some 9} =
+    row borrowRow borrowLayout = some (.borrow 2 0 1 (.text 0),[]) ∧
+    row borrowRow rowsLayout = some (.borrow 2 0 1 (.record 0 3),[]) ∧
+    V31.supported [] {action := .borrow 2 0 1 (.text 0)} = false ∧
+    promote {action := .borrow 2 0 1 (.text 0)} = {action := .borrow 2 0 1 (.text 0)} ∧
+    (let s := guardState.write (.slot 0) (.buffer (.object (.record 0 3)) 2 (fun i => .other [i,5,6]))
+     execute [] context.mode s context.memory {action := .borrow 2 0 1 (.record 0 3)} =
+       .tick (.run (s.write (.reg 2) (.other [1,5,6]))) context.memory) ∧
+    execute [] context.mode guardState context.memory {action := .borrow 2 0 3 (.text 0)} =
+      finish guardState context.memory .unsupported ∧
+    (let s := guardState.write (.slot 0) (.buffer (.object (.text 0)) 1 (fun _ => .array 0 id))
+     execute [] context.mode s context.memory {action := .borrow 2 0 1 (.text 0),origin := some 9} =
        finish s context.memory (.proofGap (some 9))) := by
   exact ⟨by decide +kernel,by decide +kernel,rfl,rfl,rfl,rfl,rfl⟩
 
@@ -341,20 +345,21 @@ theorem record_decode :
   all_goals decide +kernel
 
 def changed : Code :=
-  [(⟨0,0,0⟩,{action := .length 3 0}), (⟨0,0,1⟩,{action := .pureStore 0}),
-   (⟨0,0,2⟩,{action := .guard (.bufGet 2 0 1) .checked})]
+  [(⟨0,0,0⟩,{action := .bufLen 3 0 (.word 8)}), (⟨0,0,1⟩,{action := .pureStore 0}),
+   (⟨0,0,2⟩,{action := .guard (.bufGet 2 0 1 8) .checked})]
 
 -- A legal reply to a field write can replace the whole buffer. The
 -- saved length stays two even though index one is now out of bounds.
 theorem stale_buffer :
     let s := write guardState 3 2
-    let t := s.write (.slot 0) (.array 0 (fun _ => 0))
+    let t := s.write (.slot 0) (.buffer (.word 8) 0 (fun _ => .word 0))
     ReachableAt changed initial ⟨0,0,2⟩ t context ∧ word t 3 = some 2 ∧
-    ¬ Precondition (.bufGet 2 0 1) t context.memory := by
+    ¬ Precondition (.bufGet 2 0 1 8) t context.memory := by
   intro s t
   have seen : Reachable changed initial (.run s,context) := .step .start ⟨(),rfl⟩
   have next : Reachable changed initial (.run t,context) :=
-    .step seen (pure_slot (i := {action := .pureStore 0}) rfl rfl context (.array 0 (fun _ => 0)))
+    .step seen (pure_slot (i := {action := .pureStore 0}) rfl rfl context
+      (.buffer (.word 8) 0 (fun _ => .word 0)))
   exact ⟨⟨next,rfl⟩,rfl,fun ok => Bool.false_ne_true ((passes_iff (w := context)).mpr ok)⟩
 
 def constRow (v : V31.Baked) : V31.Constant := ⟨9,0,v⟩
@@ -625,13 +630,13 @@ theorem drop_decode :
   decide +kernel
 
 def dropped : Code :=
-  [(⟨0,0,0⟩,{action := .length 3 0}), (⟨0,0,1⟩,{action := .drop 0}),
-   (⟨0,0,2⟩,{action := .guard (.bufGet 2 0 1) .checked})]
+  [(⟨0,0,0⟩,{action := .bufLen 3 0 (.word 8)}), (⟨0,0,1⟩,{action := .drop 0}),
+   (⟨0,0,2⟩,{action := .guard (.bufGet 2 0 1 8) .checked})]
 
 theorem stale_drop :
-    let t := (write guardState 3 2).write (.slot 0) (.other [])
+    let t := release (write guardState 3 2) 0
     ReachableAt dropped initial ⟨0,0,2⟩ t context ∧ word t 3 = some 2 ∧
-      ¬ Precondition (.bufGet 2 0 1) t context.memory := by
+      ¬ Precondition (.bufGet 2 0 1 8) t context.memory := by
   exact ⟨⟨walk_reachable (n := 2) rfl,rfl⟩,rfl,
     fun ok => Bool.false_ne_true ((passes_iff (w := context)).mpr ok)⟩
 
@@ -711,7 +716,9 @@ def recordFrame (bytes : List Nat) : Option V31.Body :=
   let read : Oath.BIR.Wire.Read V31.Body := do
     let types ← V31.typeTable
     let structs ← V31.vector (V31.structDef types.length)
-    let tables : V31.Tables := {types,records := structs.filterMap (V31.StructDef.layout types)}
+    let tables : V31.Tables := {
+      types,records := structs.filterMap (V31.StructDef.layout types),
+      droppable := V31.plainTypes types (V31.nominals types structs []) true}
     return (← V31.frameAt bytes.length tables 0 0).fn.body tables
   match read.run bytes with
   | some (b,[]) => some b
@@ -720,7 +727,8 @@ def recordFrame (bytes : List Nat) : Option V31.Body :=
 def borrowFrame (bytes : List Nat) : Bool :=
   (recordFrame bytes).any fun b =>
     let atPc := fun k pc => (fetch b.code ⟨0,k,pc⟩).map fun i => (i.action,i.fields)
-    decide (atPc 0 3 = some (.length 2 1,[]) ∧ atPc 2 6 = some (.borrow 13 1 11,[]))
+    decide (atPc 0 3 = some (.bufLen 2 1 (.object (.record 1 2)),[]) ∧
+      atPc 2 6 = some (.borrow 13 1 11 (.record 1 2),[]))
 
 -- Track.weights.len() supplies a divisor. The read of xs[i] still has
 -- its own guard and two distinct bounds fields in the linked frame.

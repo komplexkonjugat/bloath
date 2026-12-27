@@ -148,11 +148,11 @@ def main (args : List String) : IO Unit := do
            "budget"].all (fun n => refusals.contains s!"Refusal.{n}") do
     throw (IO.userError "incomplete universal refusal or kernel smoke suite")
   let base := #["Oath","Oath.Examples","Refusal","Checks.PrimeSpec","Checks.Multisite","Checks.Scalars",
-    "Checks.Arrays"]
+    "Checks.Arrays","Checks.Storage"]
   let names := names ++ refusals
   let generic := names.filter fun n => n.startsWith "Oath.BIR.Generic." ||
     n.startsWith "Checks.Multisite." || n.startsWith "Checks.Scalars." || n.startsWith "Checks.Arrays." ||
-    n.startsWith "Refusal.batch_" || n.startsWith "Refusal.generic_"
+    n.startsWith "Checks.Storage." || n.startsWith "Refusal.batch_" || n.startsWith "Refusal.generic_"
   unless ["bits_range","digit_succ","bits_digit","Integer.positive","Integer.encode_range",
           "Integer.encode_nat","Integer.encode_value","Integer.halves","Integer.fits_iff",
           "Integer.value_fits","Integer.encode_small","Integer.encode_negative","Integer.value_encode",
@@ -175,7 +175,8 @@ def main (args : List String) : IO Unit := do
           "slice_lookup","length_step","checked_index","load_iff","load_step","store_step",
           "store_frame","read_after_write","access_invalid","immutable_store","shape_invalid",
           "index_invalid","source_invalid","element_invalid","V31.immutable_refused","V31.borrowed_write",
-          "V31.slice_binding","V31.inout_open","V31.Layout.indexed_not_inout","V31.fill_decode",
+          "V31.instruction_action","V31.slice_binding","V31.inout_store","V31.inout_open",
+          "V31.Layout.inout_shape","V31.fill_decode",
           "V31.length_decode","V31.load_decode","V31.store_decode","Legacy.index_step",
           "Legacy.fill","Legacy.load","Legacy.store","Legacy.slice_load","Legacy.slice_length",
           "Legacy.slice_index"].all (fun n => generic.contains s!"Oath.BIR.Generic.{n}") &&
@@ -183,6 +184,21 @@ def main (args : List String) : IO Unit := do
         (fun n => generic.contains s!"Checks.Arrays.{n}") &&
       ["arrays","views","view_refusal"].all (fun n => generic.contains s!"Refusal.generic_{n}") do
     throw (IO.userError "incomplete array, immutable view or memory correspondence proofs")
+  unless ["bufNew_frame","buffer_live","buffer_mismatch","bufLen_step","bufField_frame","bufGet_step",
+          "bufRead_after_write","buffer_bounds","buffer_max","buffer_invalid","buffer_index_invalid",
+          "buffer_value_invalid","take_frame","vacant_slot","pureStore_frame","replace_length",
+          "V31.Layout.bufferElem_exact","V31.bufNew_decode","V31.bufLen_decode","V31.buffer_decode",
+          "V31.Layout.inout_word","V31.inout_buffer_word","V31.inout_object_open",
+          "V31.buffer_max_refused","V31.wrapper_store","Memory.region_iff","Memory.exclusive",
+          "Memory.loan_frame","loan_view","loan_buffer","loan_store","loan_bufSet","inactive_ticket",
+          "loan_refused","Memory.close_child","Memory.unwind_enter","Memory.scope_write",
+          "Memory.restore","Memory.unwind_frame","Reply.bad_permissions","Reply.invoke_scope","return_scope"].all
+            (fun n => generic.contains s!"Oath.BIR.Generic.{n}") &&
+      ["invalid","rows","parameter_rows","object_guard","independent","scopes"].all
+        (fun n => generic.contains s!"Checks.Storage.{n}") &&
+      ["vec","storage_refusal","sink_drop","loans","borrow"].all
+        (fun n => generic.contains s!"Refusal.generic_{n}") do
+    throw (IO.userError "incomplete buffer, ownership or scoped storage proofs")
   unless ["V31.inventory","V31.decode_linked","Loans.bracket","Memory.frame","opaque_step","blame_rewrite",
           "V31.floatCast_range","V31.floatCast_checked","V31.floatCast_frame",
           "V31.FloatOp.sound","V31.floatBits_adequate","V31.Lanes.adequate","V31.floatRead_sound",
