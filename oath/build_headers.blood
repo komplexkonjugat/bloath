@@ -23,7 +23,10 @@ priv fn Project.header_overlay(pr: Project, dirs: Vec<str>) -> str
     }
     let rows: Vec<str> = []
     for name in names.items_view() {
-        rows.push("{\"type\":\"file\",\"name\":${std.json.encode(name)},\"external-contents\":${std.json.encode(marker)}}")
+        for leaf in pr.outputs() {
+            let path = if pr.compare { std.path.join(name,leaf) } else { name }
+            rows.push("{\"type\":\"file\",\"name\":${std.json.encode(path)},\"external-contents\":${std.json.encode(marker)}}")
+        }
     }
     let json = "{\"version\":0,\"use-external-names\":true,\"roots\":[${std.text.join(rows,",")}]}"
     std.sys.Fs.write_atomic(overlay,json) ?? fail bad

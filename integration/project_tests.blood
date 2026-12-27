@@ -157,6 +157,48 @@ priv fn library_calls(exe: str, dir: str, package: str, target: str, capture: st
 }
 
 @timeout(secs: 240)
+test "a package directory builds matched native and WebAssembly libraries from its parent" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-compare")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    bootstrap.copy_release_examples(dir)?
+    let _ = invoke(exe,dir,["pin","prime_count_reference.blood","--as","example.prime_count_efficient","--project","prime"],0)?
+    let path = "$dir/prime/prime_count_efficient.blood"
+    let src = std.sys.Fs.read_text(path)?
+    for (target,ext) in [("x86_64-unknown-linux-gnu","so"),("wasm32-unknown-unknown","wasm")] {
+        let args: Vec<str> = ["build","prime","--release"]
+        if ext == "wasm" { args.append_move(["--target",target.clone()]) }
+        let single = args.clone()
+        single.append_move(["--explain","-o","prime.$ext"])
+        let out = invoke(exe,dir,move single,0)?
+        assert out.stdout.contains("pinned by oath.lock") && std.text.count(out.stdout,"removed ") == 3
+        let pair = "dist-$ext"
+        args.append_move(["--compare",pair.clone()])
+        let built = invoke(exe,dir,args.clone(),0)?
+        assert built.stdout.contains("$pair/baseline.$ext") && built.stdout.contains("$pair/optimized.$ext")
+        let optimized = std.sys.Fs.read("$dir/$pair/optimized.$ext")?
+        let baseline = std.sys.Fs.read("$dir/$pair/baseline.$ext")?
+        assert optimized == std.sys.Fs.read("$dir/prime.$ext")? && baseline != optimized
+        // Stock Blood needs a blank line in place of the opt-in marker.
+        std.sys.Fs.write_atomic(path,src.replace("@oath\n","     \n"))?
+        let _ = invoke("blood","$dir/prime",["build",".","--cdylib","--release","--target",target.clone(),"-o","$dir/stock.$ext"],0)?
+        assert baseline == std.sys.Fs.read("$dir/stock.$ext")?
+        std.sys.Fs.write_atomic(path,src)?
+        let _ = invoke(exe,dir,move args,2)?
+        assert std.sys.Fs.read("$dir/$pair/optimized.$ext")? == optimized
+    }
+    let _ = invoke(exe,dir,["build","prime","--emit","exe","-o","wrong"],2)?
+    let _ = invoke(exe,dir,["build","prime","--compare","pair","-o","wrong"],2)?
+    assert !std.sys.Fs.exists("$dir/wrong")?
+    std.sys.Fs.write_atomic("$dir/prime/oath.lock","{}")?
+    let _ = invoke(exe,dir,["build","prime","--compare","pair"],2)?
+    assert !std.sys.Fs.exists("$dir/pair")?
+}
+
+@timeout(secs: 240)
 test "build replaces cross-shard copies in native and WebAssembly libraries" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
