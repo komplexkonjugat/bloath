@@ -167,6 +167,12 @@ can appear in both `remaining` and `open_sites`. The text report shows
 each `open` site as `definition.block.instruction`. JSON omits
 `open_sites` when there are none.
 
+For a call such as `tag(r.items[i])`, Blood can pass the element by
+place. The call itself then carries the index check. `remaining` gives
+the argument number, starting at one, and the call's source expression.
+A bound already inferred by Blood appears in `stock_only` at the call
+site. The call stays open in both cases.
+
 For a checked SIMD load or store, the whole vector must fit from the
 given offset. For example, `std.simd.f32x4.load_slice(xs, i)` needs four
 elements starting at `i`, while `std.simd.f32x4.load(bytes, i)` needs
@@ -223,8 +229,14 @@ Converting a signed or unsigned integer to `f32` or `f64` preserves
 unrelated bounds. The result can round: `16777217u64.to_f32()` can lose
 the low bit. The checker derives no numeric facts from the conversion,
 floating-point literals, negation, addition, subtraction, multiplication
-or comparisons. Floating-point division, remainder and other conversions
-involving floating-point values stay open.
+or comparisons. It also accepts widening `f32` to `f64` and division in
+either format. The result may be infinite or NaN, including when the
+divisor is zero. Floating-point remainder and narrowing stay open.
+
+For `xs: [f32]`, `if i < xs.len() { xs[i].to_f64() / d } else { 0.0 }`
+needs an index proof. The checker can verify a copied element of an
+`[f32]` or `[f64]` slice using its current length. A different slice's
+length gives no bound on `xs[i]`.
 
 In a loop such as `while i < xs.len { n = xs[i]; i += 1 }`, the
 [checker](../oath/safety_conditions.blood) relates the length register
@@ -250,6 +262,11 @@ taking the slot or changing the length invalidates that bound.
 `v[v.len()]` stays open. For a [checked read or write](../integration/project_tests.blood)
 with a complete bounds proof, `build` can change the bounds mode to `Proved`.
 `--explain` distinguishes these edits from checks Blood already inferred.
+
+For a vector in an ordinary struct, such as `track.weights`, the
+checker follows the declared fields down to the buffer. It treats
+`track.weights.len()` as an arbitrary `u64`. This read preserves bounds
+on other values, but cannot justify indexing a sibling vector.
 
 An early return such as `if b.len() != 8 { return 0 }` establishes
 length eight on the other branch. The checker can prove `b[0]` through

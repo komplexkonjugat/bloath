@@ -23,6 +23,12 @@ struct SafetyData {
     compact: Vec<u32> = []
     drops: Vec<u32> = []
     calls: Vec<u32> = []
+    records: Map<u32,Vec<u32>> = Map.new()
+}
+
+priv fn needs_record_layouts(f: compiler.BirFunction) -> bool {
+    f.blocks.any(|b| b.insts.any(|i|
+        i.op is .BufLen { source: .Place { place }, .. } && place.projections.len() > 1))
 }
 
 // A 32-bit C record can narrow a transparent handle or an array of
@@ -37,7 +43,12 @@ fn safety_data(m: compiler.BirModule, f: compiler.BirFunction, calls: Vec<u32> =
                local_drop_type(m,abi,s.ty) { data.drops.push(s.id) }
         }
     }
+    let nested = needs_record_layouts(f)
     for s in m.structs {
+        if nested && s.repr is .Default && !s.linear && !s.interior_mut &&
+           !compiler.is_std_box_struct(s.fields,s.field_ranges,m.types) {
+            data.records.insert(s.def,[field.ty for field in s.fields])
+        }
         if s.repr is .Union || s.repr is .C && s.fields.any(|field|
             m.types.get_cloned(field.ty.to_u64()) is .Some(.Struct | .Array)) {
             data.compact.push(s.def)
@@ -149,7 +160,12 @@ priv fn access_action(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>,
     if element != elem_ty || f.reg_types.get_cloned(v.to_u64()) != .Some(element) { return opaque }
     let it = f.reg_types.get_cloned(index.to_u64()) ?? return opaque
     if int_type(types,it) != .Some(compiler.BirScalar.U64) { return opaque }
-    let width = cell_width(types,element) ?? return opaque
+    // A copy from a floating-point slice transports the element's bits.
+    // Only the index is ordered. Do not admit float stores or IndexMax.
+    let width = if load && !(bounds is .IndexMax) && types[t.ty.to_u64()] is .Slice &&
+        types.get_cloned(element.to_u64()) is .Some(.Scalar { scalar }) && scalar is .F32 | .F64 {
+        compiler.bit_width(scalar)
+    } else { cell_width(types,element) ?? return opaque }
     oath.prover.Action { rule: if load { .Load } else { .Store }, dst: if load { r } else { s },
         x: s, y: f.slots.len()+index.to_u64(), value: r, width, checked: bounds is .Checked }
 }
@@ -167,6 +183,22 @@ priv fn buffer_element(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>
     }
     let .Some(.Buf { elem }) = types.get_cloned(ty.to_u64()) else { return .None }
     .Some(elem)
+}
+
+// A record may hold several vectors. Check each declared field type, but
+// never give the root slot a length that belongs to one of its fields.
+priv fn nested_buffer(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, place: compiler.BirPlace,
+                      data: SafetyData) -> bool {
+    if place.projections.len() < 2 { return false }
+    let ty = (f.slots.get_cloned(place.root.to_u64()) ?? return false).ty
+    for q in place.projections {
+        let .Field { field_idx, field_ty } = q else { return false }
+        let .Some(.Struct { def }) = types.get_cloned(ty.to_u64()) else { return false }
+        let fields = data.records.get_view(def) ?? return false
+        if fields.get_cloned(field_idx) != .Some(field_ty) { return false }
+        ty = field_ty
+    }
+    types.get_cloned(ty.to_u64()) is .Some(.Buf { elem }) && elem.to_u64() < types.len()
 }
 
 priv fn buffer_access(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, place: compiler.BirPlace,
@@ -308,8 +340,9 @@ fn safety_action(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst
         }
         .BufLen { dst, source: .Place { place } } => {
             let result = f.reg_types.get_cloned(dst.to_u64()) ?? return opaque
-            if buffer_element(f,types,place) is .None ||
-               int_type(types,result) != .Some(compiler.BirScalar.U64) { return opaque }
+            if int_type(types,result) != .Some(compiler.BirScalar.U64) { return opaque }
+            if nested_buffer(f,types,place,data) { return pure_result(f,types,dst) }
+            if buffer_element(f,types,place) is .None { return opaque }
             oath.prover.Action { rule: .Length, dst: n+dst.to_u64(), x: place.root.to_u64() }
         }
         .BufGet { dst, source: .Place { place }, index, bounds, take: false } =>
@@ -317,9 +350,13 @@ fn safety_action(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst
         .BufSet { place, index, elem, bounds, taken: false } =>
             buffer_access(f,types,place,index,elem,bounds,false)
         .Cast { dst, src, src_ty, dst_ty, kind } => {
-            let a = int_type(types,src_ty) ?? return opaque
             if f.reg_types.get_cloned(src.to_u64()) != .Some(src_ty) ||
                f.reg_types.get_cloned(dst.to_u64()) != .Some(dst_ty) { return opaque }
+            if kind is .FloatExtend && types.get_cloned(src_ty.to_u64()) is .Some(.Scalar { scalar: .F32 }) &&
+               types.get_cloned(dst_ty.to_u64()) is .Some(.Scalar { scalar: .F64 }) {
+                return pure_result(f,types,dst)
+            }
+            let a = int_type(types,src_ty) ?? return opaque
             if kind is .IntToFloatSigned | .IntToFloatUnsigned {
                 // Every v31 integer fits in the finite range of both formats.
                 // Rounding is unconstrained, so retain no fact about the result.
@@ -362,8 +399,10 @@ fn safety_action(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst
             if rule is .Compare {
                 if !(types.get_cloned(result.to_u64()) is .Some(.Bool)) { return opaque }
             } else if result != operand_ty { return opaque }
+            // IEEE division by zero can return infinity or NaN. No
+            // relation between the result and either operand is retained.
             if types.get_cloned(operand_ty.to_u64()) is .Some(.Scalar { scalar }) && compiler.is_float(scalar) &&
-               (rule is .Compare || op is .FloatAdd | .FloatSub | .FloatMul) {
+               (rule is .Compare || op is .FloatAdd | .FloatSub | .FloatMul || op is .FloatDiv && scalar is .F32 | .F64) {
                 return pure_result(f,types,dst)
             }
             let t = int_type(types,operand_ty) ?? return opaque

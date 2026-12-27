@@ -299,6 +299,10 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Generic.V31.floatCast_range
 #print axioms Oath.BIR.Generic.V31.floatCast_checked
 #print axioms Oath.BIR.Generic.V31.floatCast_frame
+#print axioms Oath.BIR.Generic.V31.FloatOp.sound
+#print axioms Oath.BIR.Generic.V31.floatRead_sound
+#print axioms Oath.BIR.Generic.V31.Layout.recordBuffer_sound
+#print axioms Oath.BIR.Generic.V31.recordLength_sound
 #print axioms Oath.BIR.Generic.Loans.bracket
 #print axioms Oath.BIR.Generic.Memory.restore
 #print axioms Oath.BIR.Generic.Memory.unwind_frame
@@ -373,11 +377,14 @@ import Lean.Util.CollectAxioms
 #print axioms Checks.Multisite.late_visit
 #print axioms Checks.Multisite.vec_decode
 #print axioms Checks.Multisite.vec_refusal
+#print axioms Checks.Multisite.record_decode
 #print axioms Checks.Multisite.stale_buffer
 #print axioms Checks.Multisite.data_decode
 #print axioms Checks.Multisite.data_frames
 #print axioms Checks.Multisite.floatCast_decode
 #print axioms Checks.Multisite.floatCast_refusal
+#print axioms Checks.Multisite.float_decode
+#print axioms Checks.Multisite.float_refusal
 #print axioms Checks.Multisite.enum_decode
 #print axioms Checks.Multisite.copied_decode
 #print axioms Checks.Multisite.copied_refusal
