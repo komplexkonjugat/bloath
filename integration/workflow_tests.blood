@@ -116,6 +116,17 @@ test "a multi-package diagnostic uses the selected unit and a proof still needs 
     let fresh = report(exe,dir,["prove","."],0)?.at(0)?
     assert fresh.get("verdict")?.as_str() == .Some("PROVED") && (fresh.get("bir")?.as_str() ?? "") != ""
     assert fresh.get("safety")?.get("guard_free")?.as_bool() == .Some(true)
+    std.sys.Fs.write_atomic(file,"namespace app
+        struct Record { title: str, items: Vec<u8> }
+        @oath pub fn main() -> u8 {
+            let r = Record { title: names.title(), items: [] }
+            r.items.len().to_u8()
+        }")?
+    let nested = report(exe,dir,["prove","."],0)?.at(0)?
+    assert nested.get("verdict")?.as_str() == .Some("PROVED") && (nested.get("bir")?.as_str() ?? "") != ""
+    assert nested.get("safety")?.get("guard_free")?.as_bool() == .Some(true)
+    let built = invoke(exe,dir,["build","app","--explain","-o","run"],0)?
+    assert built.stdout.contains("PROVED  app.main (guard-free)")
 }
 
 @timeout(secs: 120)
@@ -242,7 +253,10 @@ test "a checked index inside a call stays visible at the argument use" provide {
     std.sys.Fs.write_atomic("$dir/args.blood","struct Item { key: str, tag: u64 }
         struct Records { code: u64, items: Vec<Item> }
         @inline(never) fn tag(x: Item) -> u64 { x.tag }
-        @oath fn read(r: Records, i: u64) -> u64 { tag(r.items[i]) }")?
+        @oath fn read(r: Records, i: u64) -> u64 { tag(r.items[i]) }
+        @oath fn guarded(r: Records, i: u64) -> u64 {
+            if i < r.items.len() { tag(r.items[i]) } else { 0 }
+        }")?
     for verb in ["prove","check","goals"] {
         let r = report(exe,dir,[verb.clone(),"args.blood","read"],2)?
         assert r.get("verdict")?.as_str() == .Some("UNKNOWN")
@@ -255,6 +269,13 @@ test "a checked index inside a call stays visible at the argument use" provide {
         assert g.get("at")?.get("expression")?.as_str() == .Some("tag(r.items[i])")
         assert g.get("obligation")?.as_str() == .Some("argument 1: index < length")
     }
+    let r = report(exe,dir,["prove","args.blood","guarded"],2)?
+    let s = r.get("safety")?
+    assert r.get("verdict")?.as_str() == .Some("UNKNOWN")
+    assert s.get("inferred")?.len() == 0 && s.get("remaining")?.len() == 0
+    let open = s.get("open_sites")?
+    assert open.len() == 1 && open.at(0)?.get("operation")?.as_str() == .Some("Call")
+    assert s.get("stock_only")?.len() == 1 && s.get("stock_only")?.at(0)? == open.at(0)?.get("site")?
 }
 
 @timeout(secs: 120)

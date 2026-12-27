@@ -318,11 +318,21 @@ test "floating slice reads check bounds independently of widening and division" 
         @oath fn read(xs: [f32], i: u64, d: f64) -> f64 {
             if i < xs.len() { xs[i].to_f64() / d } else { 0.0 }
         }
+        @oath fn total(xs: [f64]) -> f64 {
+            if xs.len() < 64 { return 0.0 }
+            let i = 0i64
+            let x = 0.0f64
+            while i < 16 { let j = (i << 1).to_u64() + 1; x += xs[j + 2]; i += 1 }
+            x
+        }
         pub fn main() -> u8 {
             let xs: [f32;2] = [1.0f32, 0.0f32]
             let (a,b) = divide(xs[1],0.0)
+            let long = [1.5f64;64]
+            let short = [1.5f64;12]
             if a.is_nan() && b.is_nan() && read(xs,0,0.0) == std.f64.INFINITY &&
-               read(xs,1,0.0).is_nan() && read(xs,2,0.0) == 0.0 { 0 } else { 1 }
+               read(xs,1,0.0).is_nan() && read(xs,2,0.0) == 0.0 &&
+               total(long) == 24.0 && total(short) == 0.0 { 0 } else { 1 }
         }"
     std.sys.Fs.write_atomic(file,src)?
     for verb in ["prove","check","goals"] {
@@ -332,13 +342,55 @@ test "floating slice reads check bounds independently of widening and division" 
         assert s.get("unmodeled")?.len() == 0 && (s.get("fuel")?.as_u64() ?? 0) > 0
     }
     let built = invoke(exe,dir,["build","--explain","-o","run"],0)?
-    assert built.stdout.contains("PROVED  sample.divide (guard-free)") && built.stdout.contains("2 verified, 0 optimized in LLVM IR")
+    assert built.stdout.contains("PROVED  sample.divide (guard-free)") && built.stdout.contains("3 verified, 1 optimized in LLVM IR")
+    assert std.text.count(built.stdout,"removed bounds check from BIR") == 1
+    assert built.stdout.contains("in sample.total: xs[j + 2]")
     let _ = invoke("$dir/run",dir,[],0)?
+    let original = std.sys.Fs.read("$dir/run")?
     std.sys.Fs.write_atomic(file,src.replace("i < xs.len()","i <= xs.len()"))?
     let bad = report(exe,dir,["prove",".","read"],2)?
     assert bad.get("verdict")?.as_str() == .Some("UNKNOWN")
     assert bad.get("safety")?.get("remaining")?.at(0)?.get("at")?.get("expression")?.as_str() == .Some("xs[i]")
-    let _ = invoke(exe,dir,["build","-o","run"],2)?
+    let refused = invoke(exe,dir,["build","-o","run"],2)?
+    assert refused.stderr.contains("UNKNOWN  sample.read") && std.sys.Fs.read("$dir/run")? == original
+}
+
+@timeout(secs: 120)
+test "a nested vector length preserves the bound on a different sequence without supplying it" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-record")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"track\", entry: \"track.main\" }")?
+    let file = "$dir/track.blood"
+    let src = "namespace track
+        struct Track { id: u64, weights: Vec<f32> }
+        @oath fn count(t: Track) -> u64 { t.weights.len() }
+        @oath fn read(t: Track, xs: Vec<u8>, i: u64) -> u64 {
+            if i < xs.len() { t.weights.len() ^ xs[i].to_u64() } else { 0 }
+        }
+        pub fn main() -> u8 {
+            let t = Track { id: 8, weights: [1.0f32, 2.0f32] }
+            if count(t) == 2 && read(t,[5],0) == 7 && read(t,[5],1) == 0 { 0 } else { 1 }
+        }"
+    std.sys.Fs.write_atomic(file,src)?
+    let count = report(exe,dir,["prove",".","count"],0)?
+    assert count.get("safety")?.get("guard_free")?.as_bool() == .Some(true)
+    let read = report(exe,dir,["check",".","read"],0)?
+    assert read.get("safety")?.get("inferred")?.len() == 1
+    let built = invoke(exe,dir,["build","--explain","-o","run"],0)?
+    assert built.stdout.contains("PROVED  track.count (guard-free)") && built.stdout.contains("2 verified, 0 optimized in LLVM IR")
+    let _ = invoke("$dir/run",dir,[],0)?
+    std.sys.Fs.write_atomic(file,src.replace("i < xs.len()","i < t.weights.len()"))?
+    let bad = report(exe,dir,["goals",".","read"],2)?
+    let s = bad.get("safety")?
+    assert bad.get("verdict")?.as_str() == .Some("UNKNOWN") && s.get("unmodeled")?.len() == 0
+    assert s.get("remaining")?.at(0)?.get("at")?.get("expression")?.as_str() == .Some("xs[i]")
+    let refused = invoke(exe,dir,["build","-o","run"],2)?
+    assert refused.stderr.contains("UNKNOWN  track.read")
+    let _ = invoke("$dir/run",dir,[],0)?
 }
 
 @timeout(secs: 120)
