@@ -159,6 +159,11 @@ the flow proof against the linked function. The report shows
 operations prevent this result. This proof covers local safety only.
 It gives no termination guarantee and authorizes no edits.
 
+Read-only inspection treats wrapping shifts (`@overflow(wrap)`),
+Boolean `!` and bitwise `~` as trap-free. It uses the full result range
+of each type. A checked shift still needs a bound on the shift count.
+Mutable slice and array parameters remain unsupported.
+
 In a loop such as `while i < xs.len { n = xs[i]; i += 1 }`, the
 [checker](../oath/safety_conditions.blood) relates the length register
 to the slice and transports the strict inequality along the true edge.
@@ -245,7 +250,7 @@ index, including accesses the compiler marked `Proved`. The separate
 | Convert a `u64` with bit 63 set to `i64` | The value leaves the nonnegative profile. The conversion cannot establish a runtime trap. | [Sign-bit guard](../oath/signed_tests.blood#L78-L82) |
 | Side entry, duplicate latch for a header, stale temporary or missing live slot | Translation refused | [Loop cuts](../oath/loop_tests.blood) |
 | Variable divisor for `/` under a scalar oath, or literal zero divisor for `%` | Translation refused. For variable `%`, zero traps under `Checked` and leaves a gap under `NonZero`. | [Remainder](../oath/loop_tests.blood), [scalar interface](../oath/recursion_tests.blood) |
-| Signed or wrapping shift, bitwise XOR, malformed width change | Translation refused | [Word boundaries](../oath/word_tests.blood) |
+| Signed or wrapping shift, bitwise XOR, malformed width change in a scalar oath | Scalar translation refused | [Word boundaries](../oath/word_tests.blood) |
 | Shift a byte by eight places | Checked shift: `REFUTED` at 8. An invalid inferred count leaves a proof gap. | [Count](../lean/Checks/words/count.blood), [Replay](../oath/word_fault_tests.blood) |
 | Wrong narrowing width, shift, mask or neighboring bit; omitted store bound | Standalone Check accepts the altered mathematics; Replay rejects the binding | [Eight controls](../oath/word_fault_tests.blood), [Lean refusals](../lean/Refusal.lean) |
 | Write bit `m % 8` instead of `(m / 2) % 8` | `REFUTED` at `9`: expected `4`, observed `5` | [Wrong mask](PRIMES.md#the-wrong-mask) |

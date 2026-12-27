@@ -221,6 +221,21 @@ test "a slice loop derives the index bound from this length on the strict edge o
     }
 }
 
+test "unmodeled terminators are reported once per kind in encounter order" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let p = compile("fn f(x: u8) -> u8 { assert x != 0; assert x < 128; x }","f")?
+    let f = p.module.functions[0].function
+    assert f.blocks.len() >= 4
+    for i in 0..f.blocks.len() {
+        f.blocks[i].term = if i < 2 { .Interrupt { origin: .None } }
+            else { .Trap { kind: .AssertionFailed, origin: .None } }
+    }
+    let s = SafetyReview {}
+    s.inventory(f,p.module.types,p.sources[0],.None)
+    assert s.unmodeled == ["Interrupt","Trap (assertion_failed)"]
+}
+
 test "simultaneous authorization rejects one unsafe site, a second byte and a re-framed bad proof" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {

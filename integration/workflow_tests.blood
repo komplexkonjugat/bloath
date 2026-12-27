@@ -85,6 +85,28 @@ test "misplaced markers name the member and container even when Blood refuses th
 }
 
 @timeout(secs: 120)
+test "safety reports distinguish mutable sequences and list a repeated trap once" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-inout")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/probe.blood","@oath fn write(mut xs: [u32]) -> u32 { xs[0] = 5; xs[0] }
+        @oath fn store(mut xs: [u32; 2]) -> u32 { xs[0] = 5; xs[0] }
+        @oath fn repeated(x: u64, y: u64) -> u64 { assert x != y; assert x > 0; x ^ y }")?
+    let rows = report(exe,dir,["prove","probe.blood"],2)?
+    assert rows.len() == 3
+    for (i,kind) in [(0u64,"slice"),(1u64,"array")] {
+        let r = rows.at(i)?
+        assert r.get("verdict")?.as_str() == .Some("UNKNOWN")
+        assert r.get("reason")?.as_str() == .Some("mutable $kind parameters are unsupported")
+    }
+    let open = rows.at(2)?.get("safety")?.get("unmodeled")?
+    assert open.len() == 1 && open.at(0)?.as_str() == .Some("Trap (assertion_failed)")
+}
+
+@timeout(secs: 120)
 test "generic markers are refused before specialization and compiler errors retain diagnostics" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {

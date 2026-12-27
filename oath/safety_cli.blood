@@ -26,6 +26,10 @@ struct SafetyReview {
     fuel: u64 = 0
 }
 
+fn SafetyReview.unmodeled_once(mut s: SafetyReview, name: str) {
+    if !s.unmodeled.contains(name) { s.unmodeled.push(name.clone()) }
+}
+
 // A batch can justify individual edits while leaving the function open.
 // Inspection and project builds must agree on when local safety is complete.
 fn SafetyReview.complete(s: SafetyReview) -> bool {
@@ -114,6 +118,7 @@ fn review_safety(src: [u8], image: SafetyImage, source: Source, proof: Option<Sa
     let s = SafetyReview {}
     let m = image.wire.module
     let f = m.functions[0].function
+    if mutable_sequence(m) is .Some(why) { s.unmodeled_once(why) }
     if bounds.len() == 0 && inferred_indices(src,image)? is .Some(v) {
         s.inferred = v.sites.clone()
         s.nodes += v.nodes
@@ -128,34 +133,11 @@ fn review_safety(src: [u8], image: SafetyImage, source: Source, proof: Option<Sa
             s.conditional = move verdict.sites
         }
     }
-    for b in f.blocks {
-        match b.term {
-            .Trap { kind: .BoundsCheck, .. } if proof is .Some && constant_length_trap(f,b.id) => {}
-            .Trap { kind, .. } => s.unmodeled.push("Trap (${compiler.trap_name(kind)})")
-            .Interrupt => s.unmodeled.push("Interrupt")
-            .Return | .Jump | .Branch | .Switch => {}
-        }
-        for j in 0..b.insts.len() {
-            let inst = b.insts[j]
-            let a = safety_action(f,m.types,inst)
-            let site = OptSite { definition: f.def, frame: 0, block: b.id.to_u64(), instruction: j }
-            if a.rule is .Opaque {
-                let name = compiler.bir_op_name(inst.op)
-                if !s.unmodeled.contains(name) { s.unmodeled.push(name) }
-            }
-            if a.rule is .Load && !a.checked && m.types[f.slots[a.x].ty.to_u64()] is .Slice && !s.inferred.contains(site) {
-                s.stock_only.push(site)
-            }
-            let row = safety_goal(inst,source,site) ?? continue
-            if proof is .Some(p) && p.support.len() == 0 && p.plan.sites.contains((site.block,j)) {
-                s.checked.push(move row)
-            } else { s.remaining.push(move row) }
-        }
-    }
+    s.inventory(f,m.types,source,proof)
     if bounds.len() == 0 && proof is .None && source.clauses.len() == 0 && s.inferred.len() == 0 &&
        s.remaining.len() == 0 && s.stock_only.len() == 0 && s.unmodeled.len() == 0 {
         match guard_free_flow(src,image,source.params)? {
-            .Err(why) => s.unmodeled.push(why)
+            .Err(why) => s.unmodeled_once(why)
             .Ok((usage,nodes)) => {
                 s.guard_free = true
                 s.nodes = nodes
@@ -171,6 +153,31 @@ fn review_safety(src: [u8], image: SafetyImage, source: Source, proof: Option<Sa
         s.fuel += version.usage.fuel
     }
     s
+}
+
+priv fn SafetyReview.inventory(mut s: SafetyReview, f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>,
+                               source: Source, proof: Option<SafetyProof>) {
+    for b in f.blocks {
+        match b.term {
+            .Trap { kind: .BoundsCheck, .. } if proof is .Some && constant_length_trap(f,b.id) => {}
+            .Trap { kind, .. } => s.unmodeled_once("Trap (${compiler.trap_name(kind)})")
+            .Interrupt => s.unmodeled_once("Interrupt")
+            .Return | .Jump | .Branch | .Switch => {}
+        }
+        for j in 0..b.insts.len() {
+            let inst = b.insts[j]
+            let a = safety_action(f,types,inst,true)
+            let site = OptSite { definition: f.def, frame: 0, block: b.id.to_u64(), instruction: j }
+            if a.rule is .Opaque { s.unmodeled_once(compiler.bir_op_name(inst.op)) }
+            if a.rule is .Load && !a.checked && types[f.slots[a.x].ty.to_u64()] is .Slice && !s.inferred.contains(site) {
+                s.stock_only.push(site)
+            }
+            let row = safety_goal(inst,source,site) ?? continue
+            if proof is .Some(p) && p.support.len() == 0 && p.plan.sites.contains((site.block,j)) {
+                s.checked.push(move row)
+            } else { s.remaining.push(move row) }
+        }
+    }
 }
 
 priv fn inspect_safety(tool: Compiler, mut batch: Checkout, input: Capture, opt: Options, target: Target,
@@ -208,7 +215,9 @@ priv fn inspect_safety(tool: Compiler, mut batch: Checkout, input: Capture, opt:
     let r = Report { file: opt.file.clone(), target: target.name.clone(), mode: "safety",
         platform: prog.target.clone(), std_store: library.hex(), compiler_image: tool.id.image.hex(),
         bir: blood.digest("oath.bir.v1",src).hex(), subject: sha(src) }
-    if s.conditional.len() != 0 {
+    if mutable_sequence(image.wire.module) is .Some(why) {
+        r.reason = why
+    } else if s.conditional.len() != 0 {
         r.verdict = "CONDITIONAL"
         r.reason = "the listed bounds remain obligations; other checks are unchanged"
     } else if s.complete() && source.clauses.len() == 0 {

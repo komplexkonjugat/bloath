@@ -262,7 +262,7 @@ fn guard_free_flow(src: [u8], image: SafetyImage, params: Vec<str>) -> Result<(o
         return .Err(if mode is .Inout { "mut parameter $name" } else { "move parameter $name" })
     }
     if !f.blocks.any(|b| b.term is .Return) { return .Err("no return block") }
-    let flow = safety_flow(m,0)?
+    let flow = safety_flow(m,0,true)?
     for i in 0..f.blocks.len() {
         let b = f.blocks[i]
         if !(b.term is .Return | .Jump | .Branch | .Switch) {

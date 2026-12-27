@@ -41,7 +41,7 @@ priv fn access_action(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>,
         x: s, y: f.slots.len()+index.to_u64(), value: r, width, checked: bounds is .Checked }
 }
 
-priv fn binary_action(op: compiler.BirBinOp) -> (oath.prover.Rule,bool) {
+priv fn binary_action(op: compiler.BirBinOp, inspection: bool = false) -> (oath.prover.Rule,bool) {
     match op {
         .IntAddChecked | .IntAddNoWrap | .IntAddWrap => (.Add,op is .IntAddChecked)
         .IntSubChecked | .IntSubNoWrap | .IntSubWrap => (.Sub,op is .IntSubChecked)
@@ -53,11 +53,15 @@ priv fn binary_action(op: compiler.BirBinOp) -> (oath.prover.Rule,bool) {
         .Lt | .Le | .Gt | .Ge | .Eq | .Ne => (.Compare,false)
         .BitAnd => (.Mask,false)
         .BitOr | .BitXor => (.Bits,false)
+        .ShlWrap | .ShrWrap if inspection => (.Bits,false)
         _ => (.Opaque,false)
     }
 }
 
-fn safety_action(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst: compiler.BirInst)
+// For read-only proofs a masked shift or a complement returns a word
+// of the operand width. The generic edit decoder still treats these as
+// open requests, so no edit may depend on facts crossing one of them.
+fn safety_action(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst: compiler.BirInst, inspection: bool = false)
     -> oath.prover.Action
 {
     let n = f.slots.len()
@@ -122,6 +126,13 @@ fn safety_action(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst
             let keep = if kind is .IntExtendSigned { maximum(u-1) } else { maximum(u) }
             oath.prover.Action { rule: .Cast, dst: n+dst.to_u64(), x: n+src.to_u64(), width: v, source_max: keep }
         }
+        .Unary { dst, ty, op: .BoolNot | .BitNot, src } if inspection => {
+            let width = cell_width(types,ty) ?? return opaque
+            if (width == 1) != (inst.op is .Unary { op: .BoolNot, .. }) ||
+               f.reg_types.get_cloned(src.to_u64()) != .Some(ty) ||
+               f.reg_types.get_cloned(dst.to_u64()) != .Some(ty) { return opaque }
+            oath.prover.Action { rule: .Bits, dst: n+dst.to_u64(), x: n+src.to_u64(), y: n+src.to_u64(), width }
+        }
         .Unary { dst, ty, op: .IntNegChecked | .IntNegNoWrap, src } => {
             let t = int_type(types,ty) ?? return opaque
             if !compiler.is_signed_int(t) || f.reg_types.get_cloned(src.to_u64()) != .Some(ty) ||
@@ -131,7 +142,7 @@ fn safety_action(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst
         }
         .Binary { dst, operand_ty, op, lhs, rhs } => {
             let t = int_type(types,operand_ty) ?? return opaque
-            let (rule,checked) = binary_action(op)
+            let (rule,checked) = binary_action(op,inspection)
             let result = f.reg_types.get_cloned(dst.to_u64()) ?? return opaque
             if f.reg_types.get_cloned(lhs.to_u64()) != .Some(operand_ty) ||
                f.reg_types.get_cloned(rhs.to_u64()) != .Some(operand_ty) { return opaque }
@@ -191,10 +202,14 @@ priv fn exits(b: compiler.BirBlock, ops: Vec<oath.prover.Action>, slots: u64) ->
     }
 }
 
-fn safety_flow(m: compiler.BirModule, frame: u64) -> oath.prover.Flow fails { Problem } {
-    let bad = Problem { why: "invalid or oversized safety frame" }
-    if frame >= m.functions.len() { fail bad }
+fn safety_flow(m: compiler.BirModule, frame: u64, inspection: bool = false) -> oath.prover.Flow fails { Problem } {
+    if frame >= m.functions.len() { fail Problem { why: "invalid safety frame" } }
     let f = m.functions[frame].function
+    frame_flow(f,m.types,m.entry,inspection)?
+}
+
+fn frame_flow(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, entry: u32, inspection: bool) -> oath.prover.Flow fails { Problem } {
+    let bad = Problem { why: "invalid or oversized safety frame" }
     let size = f.reg_types.len()+f.slots.len()
     if size == 0 || f.blocks.len() == 0 || size > 1048576/f.blocks.len() { fail bad }
     let values = Vec.filled(size,oath.prover.Bounds {})
@@ -202,7 +217,7 @@ fn safety_flow(m: compiler.BirModule, frame: u64) -> oath.prover.Flow fails { Pr
     let open = false
     for b in f.blocks {
         if b.id.to_u64() != blocks.len() { fail bad }
-        let ops = [safety_action(f,m.types,i) for i in b.insts]
+        let ops = [safety_action(f,types,i,inspection) for i in b.insts]
         if ops.any(|a| a.rule is .Opaque) { open = true }
         for a in ops {
             if a.x >= size || a.y >= size || a.dst >= size || a.rule is .Store && a.value >= size { fail bad }
@@ -211,18 +226,17 @@ fn safety_flow(m: compiler.BirModule, frame: u64) -> oath.prover.Flow fails { Pr
         for e in edges { if e.target >= f.blocks.len() || e.x >= size || e.y >= size { fail bad } }
         blocks.push(oath.prover.Region { ops, edges })
     }
-    // Opaque callbacks can enter any definition. The external ABI is
-    // usable only on a closed entry. In mixed code start with no facts;
-    // local assignments can re-establish facts after arbitrary replies.
-    if !open && f.def == m.entry {
+    // An edit must also cover arbitrary callbacks. Read-only inspection
+    // can separately check a closed prefix from the typed entry.
+    if f.def == entry && (!open || inspection) {
         let seen = Set.new<u32>()
         for p in f.params {
-            if p.slot.to_u64() >= f.slots.len() || p.ty.to_u64() >= m.types.len() ||
-               !seen.insert(p.slot) || f.slots[p.slot.to_u64()].ty != p.ty { fail bad }
-            if cell_width(m.types,p.ty) is .Some(w) { values[p.slot.to_u64()] = oath.prover.word(0,maximum(w)) }
-            if m.types[p.ty.to_u64()] is .Array { len, .. } {
+            if p.slot.to_u64() >= f.slots.len() || p.ty.to_u64() >= types.len() ||
+                !seen.insert(p.slot) || f.slots[p.slot.to_u64()].ty != p.ty { fail bad }
+            if cell_width(types,p.ty) is .Some(w) { values[p.slot.to_u64()] = oath.prover.word(0,maximum(w)) }
+            if types[p.ty.to_u64()] is .Array { len, .. } {
                 values[p.slot.to_u64()] = oath.prover.Bounds { shape: .Array, lo: len.to_u64(), hi: len.to_u64() }
-            } else if m.types[p.ty.to_u64()] is .Slice {
+            } else if types[p.ty.to_u64()] is .Slice {
                 values[p.slot.to_u64()] = oath.prover.Bounds { shape: .Array, lo: 0, hi: std.u64.MAX }
             }
         }

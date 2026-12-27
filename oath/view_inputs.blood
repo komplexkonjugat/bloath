@@ -29,6 +29,20 @@ fn view_type(s: str) -> ViewType fails { Problem } {
     .Array(n.to_u32())
 }
 
+// Inspect the linked convention before trying to decode the read-only
+// fragment. Even an unsupported element or result type can hide an inout.
+fn mutable_sequence(m: compiler.BirModule) -> Option<str> {
+    for p in m.functions[0].function.params {
+        if !(p.convention is .Inout) { continue }
+        match m.types.get_cloned(p.ty.to_u64()) {
+            .Some(.Slice) => return .Some("mutable slice parameters are unsupported")
+            .Some(.Array) => return .Some("mutable array parameters are unsupported")
+            _ => {}
+        }
+    }
+    .None
+}
+
 fn parameter(m: compiler.BirModule, ty: u32) -> ViewType fails { Problem } {
     let bad = Problem { why: "unsupported immutable parameter type" }
     match m.types.get_cloned(ty.to_u64()) ?? fail bad {
