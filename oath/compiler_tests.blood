@@ -71,6 +71,58 @@ test "named entry, linked callees and original clauses" provide { std.os.Libc, s
     assert (try compile(src, "p.missing")) is .Err(_)
 }
 
+test "baked loads require one matching typed value and never enter an initializer" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let p = compile("fn f(x: u8) -> u8 { if x == 0 { std.u8.MAX } else { x } }","f")?
+    let m = p.module
+    assert m.consts.len() == 1
+    let row = m.consts[0].clone()
+    let id = row.def
+    assert baked_value(m.types,m.consts,m.baked,id,row.ty) is .Some(.Literal(.Scalar { scalar: .U8, bits: 255 }))
+    assert (try trace(p)) is .Ok
+    row.ty = 0
+    row.value = .Some(0)
+    row.baked = .Some(.Value { value: 0 })
+    let byte: Vec<compiler.BirTypeNode> = [.Scalar { scalar: .U8 }]
+    let pool: Vec<compiler.BirConstNode> = [.Scalar { scalar: .U8, bits: 255 }]
+    assert baked_value([.Unit],[row.clone()],[.Unit],id,0) is .Some(.Literal(.Unit))
+    assert baked_value([.Bool],[row.clone()],[.Bool { value: true }],id,0) is .Some(.Literal(.Bool { value: true }))
+    assert baked_value([.Str],[row.clone()],[.Str { value: "read only" }],id,0) is .Some(.Data)
+    assert baked_value(byte,[row.clone(),row.clone()],pool,id,0) is .None
+    assert baked_value(byte,[row.clone()],pool,id,1) is .None
+    assert baked_value(byte,[row.clone()],[.Scalar { scalar: .I8, bits: 1 }],id,0) is .None
+    assert baked_value(byte,[row.clone()],[.Scalar { scalar: .U8, bits: 256 }],id,0) is .None
+    assert baked_value(byte,[row.clone()],[.Bool { value: false }],id,0) is .None
+    assert baked_value(byte,[row.clone()],[],id,0) is .None
+    row.value = .Some(1)
+    assert baked_value(byte,[row.clone()],pool,id,0) is .None
+    row.value = .None
+    row.baked = .None
+    assert baked_value(byte,[row.clone()],pool,id,0) is .None
+    row.baked = .Some(.Failed { message: "failed" })
+    assert baked_value(byte,[row.clone()],pool,id,0) is .None
+    row.baked = .Some(.Trap { trap: compiler.BirConstTrap { kind: .IntegerOverflow, def: id, expr_id: .None } })
+    assert baked_value(byte,[row.clone()],pool,id,0) is .None
+}
+
+test "only the rejecting edge of the selected entry can exclude a precondition failure" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let p = compile("fn f(w: u64) -> u64 requires w <= 64 { if w == 64 { std.u64.MAX } else { (1u64 << w) - 1 } }","f")?
+    let m = p.module
+    let f = m.functions[0].function.clone()
+    let .Branch { else_bb, .. } = f.blocks[0].term else { assert false; return }
+    let .Trap { kind: .RequiresViolation, .. } = f.blocks[else_bb.to_u64()].term else { assert false; return }
+    for (entry,extra) in [(m.entry,false),(m.entry+1,false),(m.entry,true)] {
+        if extra { f.blocks[1].term = .Jump { target: else_bb } }
+        let s = SafetyReview {}
+        s.inventory(f,m.types,p.sources[0],.None,.Some(entry),safety_data(m,f))
+        assert s.unmodeled.contains("Trap (requires_violation)") == (entry != m.entry || extra)
+        assert !s.unmodeled.contains("LoadConstDef")
+    }
+}
+
 test "a contract trap must match the kind and location of its source clause" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
     let text = "namespace p\n/// Keep the two identical expressions distinct.\n@oath\nfn f(x: u8) -> u8 requires x > 0 requires (x < 255) ensures { r => x > 0 } { x }"
     let p = compile(text, "p.f")?

@@ -163,7 +163,7 @@ priv fn safety_module(id: str, c: Conditions, sites: Vec<OptSite>) -> oath.core.
 }
 
 // Blood often infers the simple loop bound before linking. Independently
-// re-establish those slice obligations when inspecting the original. These
+// re-establish slice and buffer obligations when inspecting the original. These
 // sites have no wire edit and cannot be passed to authorize_safety.
 fn inferred_indices(src: [u8], image: SafetyImage) -> Option<SafetyVerdict> fails { Problem } {
     let m = image.wire.module
@@ -173,7 +173,7 @@ fn inferred_indices(src: [u8], image: SafetyImage) -> Option<SafetyVerdict> fail
     for i in 0..flow.blocks.len() {
         for j in 0..flow.blocks[i].ops.len() {
             let a = flow.blocks[i].ops[j]
-            let index = !a.checked && a.rule is .Load && m.types[f.slots[a.x].ty.to_u64()] is .Slice
+            let index = inferred_index(f,m.types,f.blocks[i].insts[j],a)
             flow.blocks[i].ops[j].checked = index
             if index { found = true }
         }
@@ -184,7 +184,7 @@ fn inferred_indices(src: [u8], image: SafetyImage) -> Option<SafetyVerdict> fail
     verify_original(image,0)?
     inferred_prefix(mut flow,mut plan)?
     let sites = [OptSite { definition: f.def, frame: 0, block: i, instruction: j } for (i,j) in plan.sites]
-    let key = ("oath.inferred.slice.v1",sha(src),plan.clone())
+    let key = ("oath.inferred.index.v2",sha(src),plan.clone())
     let spec = safety_module(sha(blood.codec.pack(key).view_of()),conditions(flow,plan)?,sites)?
     let proof = safety_certificate(spec,sites.len())?
     let (usage,nodes) = check_safety_module(spec,proof.view_of())?
@@ -273,7 +273,8 @@ fn guard_free_flow(src: [u8], image: SafetyImage, params: Vec<str>) -> Result<(o
             let a = flow.blocks[i].ops[j]
             // In particular, inferred indices, NoWrap, NonZero and
             // InRange still have premises even without an emitted check.
-            if a.checked || !(a.rule is .Literal | .Copy | .Take | .Cast | .Compare | .Fill | .Length | .Mask | .Bits ||
+            if a.checked || !(a.rule is .Literal | .Copy | .Take | .Cast | .Compare | .Fill | .Length | .Mask | .Bits |
+                .PureOpaque | .PureStore | .Empty ||
                 b.insts[j].op is .Binary { op: .IntAddWrap | .IntSubWrap | .IntMulWrap, .. } && !(a.rule is .Opaque)) {
                 let inst = b.insts[j]
                 if inst.op is .Binary { op, .. } && binary_rule(op) is .Some((name,_,_)) { return .Err(name) }

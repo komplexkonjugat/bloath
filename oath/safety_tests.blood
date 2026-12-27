@@ -1,5 +1,160 @@
 namespace oath
 
+priv fn local_image(source: str) -> Vec<u8>
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem }
+{
+    let bad = Problem { why: "missing safety test entry" }
+    let dir = blood.drive_core.scratch_work_dir("oath-flow") ?? fail bad
+    defer { std.os.remove_all(dir) ?? () }
+    let c = test_compiler(dir)?
+    let batch = c.prepare(standalone(source,dir)?,"$dir/db",[Target { name: "f", file: "" }])?
+    defer batch.read.cs.close()
+    let root = batch.entry("f") ?? fail bad
+    let link = batch.read.cs.selected_link(root) ?? fail bad
+    let p = batch.read.cs.closed_with_link(root,link) ?? fail bad
+    let .Main { entry_unit, .. } = p.entry else { fail bad }
+    safety_link(p,entry_unit)?
+}
+
+test "buffer bounds use the current sequence and reject a stale or unrelated length" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    for (source,proved) in [
+        ("fn f(v: Vec<u8>, i: u64) -> u8 { if i < v.len() { v[i] } else { 0 } }",true),
+        ("fn f(mut v: Vec<u8>, i: u64) { if i < v.len() { v[i] = 37 } }",true),
+        ("fn f(v: Vec<u8>) -> u8 { v[v.len()] }",false),
+        ("fn f(v: Vec<u8>, u: Vec<u8>, i: u64) -> u8 { if i < u.len() { v[i] } else { 0 } }",false),
+        ("fn f(mut v: Vec<u8>, i: u64) -> u8 { if i < v.len() { v = []; v[i] } else { 0 } }",false),
+        ("fn f(mut v: Vec<u8>, i: u64) -> u8 { if i < v.len() { v.truncate(0); v[i] } else { 0 } }",false)
+    ] {
+        let bytes = local_image(source)?
+        let src = bytes.view_of()
+        let image = safety_image(src)?
+        let proof = inferred_indices(src,image)?
+        assert propose_safety(src,image,0)? is .None
+        assert (proof is .Some) == proved
+        if proof is .Some(v) { assert v.sites.len() == 1 && v.usage.fuel > 0 }
+    }
+}
+
+test "field access requires matching root ownership and a field-only path" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let m = safety_image(local_image("fn f(v: Vec<u8>) -> u64 { v.len() }")?.view_of())?.wire.module
+    let f = m.functions[0].function
+    let reads = 0u64
+    for b in f.blocks {
+        for inst in b.insts {
+            let .LoadPlace { dst, place } = inst.op else { continue }
+            if place.projections.len() == 0 { continue }
+            reads += 1
+            assert safety_action(f,m.types,inst).rule is .PureOpaque
+            let ty = f.reg_types[dst.to_u64()]
+            let write = inst.clone()
+            write.op = .StorePlace { place: place.clone(), src: dst }
+            write.ownership = .Some(.Replace { access: .Root { at: place.clone() }, src: .Acquire { reg: dst } })
+            assert safety_action(f,m.types,write).rule is .PureStore
+            let bad: Vec<compiler.BirProj> = [.Deref { elem_ty: ty, mutable: false },
+                .Index { index: dst, elem_ty: ty, bounds: .Checked },
+                .Variant { variant_idx: 0, field_idx: 0, field_ty: ty },.UnionField { field_idx: 0, field_ty: ty }]
+            for q in bad {
+                let path = place.clone()
+                path.projections.push(q)
+                let read = inst.clone()
+                read.op = .LoadPlace { dst, place: path.clone() }
+                assert safety_action(f,m.types,read).rule is .Opaque
+                read.ownership = .Some(.Copy { dst, access: .Root { at: path.clone() } })
+                assert safety_action(f,m.types,read).rule is .Opaque
+                write.op = .StorePlace { place: path.clone(), src: dst }
+                write.ownership = .None
+                assert safety_action(f,m.types,write).rule is .Opaque
+            }
+            let changing: Vec<compiler.BirOp> = [
+                .BufPush { place: place.clone(), elem: 0 },
+                .BufPop { dst, place: place.clone(), bounds: .Checked },
+                .BufTruncate { place: place.clone(), len: 0 },
+                .BufDropFrom { place: place.clone(), start: 0 },
+                .BufCopyBytes { place: place.clone(), at: 0, src: .None, from: 0, count: 0, bounds: .Checked },
+                .BufGrowU8 { place: place.clone(), used: 0, new_cap: 0, bounds: .Checked },
+                .BufPushWithinCap { dst, enum_hash: 0, place: place.clone(), elem: 0 },
+                .Call { dst, callee: 0, args: [] }
+            ]
+            for op in changing {
+                let changed = inst.clone()
+                changed.ownership = .None
+                changed.op = op.clone()
+                assert safety_action(f,m.types,changed).rule is .Opaque
+            }
+        }
+    }
+    assert reads == 1
+}
+
+test "a pure field write forgets exactly its root and the checker rejects a stale relation" {
+    let array = oath.prover.Bounds { shape: .Array, lo: 4, hi: 4 }
+    let initial = oath.prover.Intervals { values: [array,array,oath.prover.word(0,0),
+        oath.prover.Bounds {},oath.prover.Bounds {},oath.prover.Bounds {}] }
+    let ops: Vec<oath.prover.Action> = [
+        oath.prover.Action { rule: .Length, x: 0, dst: 3 },
+        oath.prover.Action { rule: .Length, x: 1, dst: 4 },
+        oath.prover.Action { rule: .PureOpaque, dst: 5 },
+        oath.prover.Action { rule: .PureStore, dst: 0 }
+    ]
+    let flow = oath.prover.Flow { initial, blocks: [
+        oath.prover.Region { ops, edges: [oath.prover.Arc { target: 1 }] },
+        oath.prover.Region { ops: [oath.prover.Action { rule: .Load, dst: 5, x: 1, y: 2, width: 8, checked: true }], edges: [] }
+    ] }
+    let .Some(plan) = oath.prover.propose(flow) else { assert false; return }
+    assert plan.sites == [(1u64,0u64)]
+    assert plan.heads[1].values[0].shape is .Data && plan.heads[1].values[1] == array
+    assert plan.heads[1].values[3] == oath.prover.word(4,4)
+    assert plan.heads[1].differences.len() == 2 && plan.heads[1].differences.all(|d| d.lower != 0 && d.upper != 0)
+    let _ = conditions(flow,plan)?
+    plan.heads[1].values[0] = array
+    plan.heads[1].differences.push(oath.prover.Difference { lower: 3, upper: 0, gap: 0 })
+    assert (try conditions(flow,plan)) is .Err
+}
+
+test "checked Vec accesses edit only the bounds byte on a verified loop" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    for (body,kind) in [("x = x ^ v[j + 2]","BufGet"),("v[j] = 37","BufSet")] {
+        let bytes = local_image("fn f(mut v: Vec<u8>) -> u8 {
+            if v.len() < 64 { return 0 }
+            let i = 0i64
+            let x = 0u8
+            while i < 16 { let j = (i << 1).to_u64() + 1; $body; i += 1 }
+            x
+        }")?
+        let src = bytes.view_of()
+        let image = safety_image(src)?
+        let .Some(p) = propose_safety(src,image,0)? else { assert false; return }
+        let dst = batch_bytes(src,p.requests)?
+        let v = authorize_safety(src,dst.view_of(),0,p)?
+        assert v.verdict == "PROVED" && v.usage.fuel > 0
+        let found = false
+        for r in p.requests {
+            let inst = image.wire.module.functions[0].function.blocks[r.site.block].insts[r.site.instruction]
+            if compiler.bir_op_name(inst.op) != kind { continue }
+            assert !found && r.spans.len() == 1 && r.spans[0].role == "bounds"
+            found = true
+            let k = r.spans[0].start
+            assert src[k] == 0 && dst[k] == 1 && dst[k+1] == 0
+            for other in [k-1,k+1] {
+                let corrupt = dst.clone()
+                corrupt[other] = corrupt[other] ^ 1
+                assert (try validate_batch(src,corrupt.view_of(),p.requests)) is .Err
+            }
+            let forged = r.clone()
+            forged.spans[0].start += 1
+            forged.spans[0].end += 1
+            let wrong = batch_bytes(src,[forged.clone()])?
+            assert (try validate_batch(src,wrong.view_of(),[forged.clone()])) is .Err
+        }
+        assert found
+    }
+}
+
 priv fn suggest_safety(src: [u8], frame: u64, bounds: Vec<InputBound> = []) -> Option<SafetyProof> fails { Problem } {
     propose_safety(src,safety_image(src)?,frame,bounds)?
 }
