@@ -117,9 +117,10 @@ priv fn project_substitution(prog: blood.query.ClosedBundle, id: blood.link.Unit
     let edits = match move authority {
         .Safety { original, proof } => {
             let src = original.view_of()
-            match_safety_unit(safety_image(src)?,stock,d.folded,proof.requests)?
+            let before = safety_image(src)?
+            match_safety_unit(before,stock,d.folded,proof.requests)?
             let dst = batch_bytes(src,proof.requests)?
-            let checked = authorize_safety(src,dst.view_of(),0,proof)?
+            let checked = authorize_safety(src,dst.view_of(),before.entry_frame,proof)?
             for s in checked.sites { promote(mut next.function.blocks[s.block].insts[s.instruction])? }
             match_safety_unit(safety_image(dst.view_of())?,next,d.folded,proof.requests)?
             move proof.requests
@@ -135,12 +136,11 @@ priv fn project_substitution(prog: blood.query.ClosedBundle, id: blood.link.Unit
             // Recover each independently justified guard on the original.
             // Then validate the complete simultaneous image, including all
             // ownership mirrors, before using any change in the renderer.
-            let image = safety_image(src)?
             let requests: Vec<SafetyRequest> = []
             let host_edits: Vec<SafetyRequest> = []
             for s in sites {
                 let tx = opt_transaction(p,OptOptions {},s)?
-                let request = image.request(s)?
+                let request = before.request(s)?
                 if request.spans != tx.edit.spans { fail bad }
                 if host is .Some(h) {
                     let original = opt_transaction(h,OptOptions {},s)?
@@ -238,10 +238,10 @@ priv fn CheckedBuild.automatic(mut checked: CheckedBuild, pr: Project, row: Buil
     let original = safety_link(prog,i)?
     let image = safety_image(original.view_of())?
     let m = image.wire.module
-    let body = m.functions[0].function
+    let body = m.functions[image.entry_frame].function
     let source = describe(sites,row.def,false,body)?
     if source.file != row.file { fail Problem { why: "safety entry source changed" } }
-    let suggestion = propose_safety(original.view_of(),image,0)?
+    let suggestion = propose_safety(original.view_of(),image,image.entry_frame)?
     let review = review_safety(original.view_of(),image,source,suggestion)?
     let complete = review.complete() && !row.clauses
     if required && !complete {

@@ -25,14 +25,10 @@ priv fn check_owned(p: Program) fails { Problem } {
         } else { let _ = width(m,i.to_u32())? }
         for j in 0..i { if m.types[i] == m.types[j] { fail bad } }
     }
-    let frames = compiler.read_envelope_with_frames(m.bytes.view_of(),compiler.WIRE_VERSION) ?? fail bad
-    if frames.frames.len() != 1 || frames.wire.entry_abi != .Report || frames.wire.unchecked_bounds ||
-       frames.wire.arena_capacity_bytes != 0 { fail bad }
-    let raw = frames.frames[0]
-    let pos = 0u64
-    let decoded = compiler.unpack_function_checked(raw.view_of(),mut pos,m.refs,m.types,true) ?? fail bad
-    let fx = decoded.frames ?? fail bad
-    if pos != raw.len() || fx.loans != 0 || !plain_effects(f,fx) || f.blocks.len() > 64 ||
+    let image = wire_image(m.bytes.view_of())?
+    if image.frames.len() != 1 || image.wire.entry_abi != .Report || image.wire.arena_capacity_bytes != 0 { fail bad }
+    let fx = image.frames[0].effects
+    if fx.loans != 0 || !plain_effects(f,fx) || f.blocks.len() > 64 ||
        f.slots.len() > 64 || f.reg_types.len() > 256 || f.params.len() == 0 || f.params.len() > 2 ||
        f.params.len() > f.slots.len() || f.call_muts.len() != 0 || f.call_caps.len() != 0 ||
        f.overflow is .Some || f.always_inline || f.inline_hint || f.inline_never || f.cold || f.signal_safe ||

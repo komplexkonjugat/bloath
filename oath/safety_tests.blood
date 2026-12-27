@@ -216,7 +216,7 @@ test "a nested vector length needs the declared path and supplies no slot bound"
     let records = [s.clone() for s in m.structs if types.any(|t| t is .Struct { def } && def == s.def)]
     let fragment = blood.codec.pack(types)
     bind.Pack.pack(records,mut fragment.items)
-    bind.Pack.pack(image.frames[0],mut fragment.items)
+    bind.Pack.pack(image.frames[0].raw,mut fragment.items)
     assert std.sys.Fs.read_text("lean/Checks/track-bir.hex")? == "${std.enc.hex_str(fragment.view_of())}\n"
     let inst = f.blocks[2].insts[4]
     let .BufLen { dst, source: .Place { place } } = inst.op else { assert false; return }
@@ -604,7 +604,8 @@ test "automatic safety visits the actual linked check kernel" provide {
     }
     let image = safety_image(src.view_of())?
     let m = image.wire.module
-    assert ids.len() > 0
+    assert ids.len() > 0 && image.wire.entry_abi == .Program && image.encode()? == src
+    assert (try opt_wire(src.view_of(),image.wire.target,false)) is .Err
     // Load both a Pi and a lambda containing an application. This exercises
     // all three relocation arms in the original, unmodified kernel.
     let heap = blood.eval.heap_new()
@@ -758,12 +759,12 @@ test "a slice loop derives the index bound from this length on the strict edge o
 
 // Compare the type prefix, the nominal declaration and the linked entry
 // frame with the standalone Lean controls. Omit unrelated runtime frames.
-priv fn enum_fragment(image: SafetyImage, row: u32, count: u64) -> str {
+priv fn enum_fragment(image: WireImage, row: u32, count: u64) -> str {
     let m = image.wire.module
     let types = [m.types[i].clone() for i in 0..count]
     let fragment = blood.codec.pack(types)
     bind.Pack.pack(m.enums[row.to_u64()],mut fragment.items)
-    bind.Pack.pack(image.frames[0],mut fragment.items)
+    bind.Pack.pack(image.frames[0].raw,mut fragment.items)
     std.enc.hex_str(fragment.view_of())
 }
 
@@ -984,7 +985,7 @@ test "simultaneous authorization rejects one unsafe site, a second byte and a re
     let hidden = safety_image(dst.view_of())?
     let name = hidden.wire.module.names[0].name
     hidden.wire.module.names[0].name = "Z${name[1..name.len]}"
-    let altered = compiler.write_envelope(move hidden.wire,move hidden.frames,31)?
+    let altered = hidden.encode()?
     assert altered.len() == dst.len() && altered != dst
     assert (try authorize_safety(src,altered.view_of(),0,h)) is .Err
     let bad = h.clone()

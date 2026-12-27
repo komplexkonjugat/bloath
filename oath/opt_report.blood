@@ -40,8 +40,14 @@ fn OptOptions.valid(o: OptOptions) -> bool {
 // A sibling's export or an FFI declaration cannot make this entry public.
 fn OptOptions.defaults(o: OptOptions, p: Program, path: str) -> OptOptions {
     let result = o.clone()
+    // The CLI label contains a definition, block and instruction. Resolve
+    // its frame once here; validation requires the full coordinate to match.
+    let frame = (function_index(p.module,p.module.entry) ?? return result).to_u64()
+    if result.site is .Some(s) {
+        result.site = .Some(OptSite { definition: s.definition, frame, block: s.block, instruction: s.instruction })
+    }
     if result.output == "" { return result }
-    let symbol = p.module.functions[0].function.export_name
+    let symbol = p.module.functions[frame].function.export_name
     if symbol is .None && result.release == "" { return result }
     if result.release == "" { result.release = path.clone() }
     if result.symbol == "" { result.symbol = symbol.clone() ?? "" }
@@ -165,7 +171,9 @@ fn Optimization.render(o: Optimization) -> str {
 
 fn Optimization.inventory(mut o: Optimization, p: Program, selected: Option<OptSite>) {
     o.original_sha256 = sha(p.module.bytes.view_of())
-    o.entry = p.module.names[0].name.clone()
+    for row in p.module.names {
+        if row.def == p.module.entry { o.entry = row.name.clone(); break }
+    }
     o.profile = if p.views { "Library" } else { "Report" }
     for i in 0..p.module.functions.len() {
         let f = p.module.functions[i].function
@@ -176,7 +184,7 @@ fn Optimization.inventory(mut o: Optimization, p: Program, selected: Option<OptS
                 let site = OptSite { definition: f.def, frame: i, block: b, instruction: j }
                 let at = locate(p,Site { function: i.to_u32(), origin: op.origin })
                 let why = if op.reason != "" { op.reason.clone() }
-                    else if i != 0 { "callee edits disabled" }
+                    else if f.def != p.module.entry { "callee edits disabled" }
                     else if o.scope is .None { "no supported totality theorem" } else { "" }
                 let choose = selected == .Some(site)
                 let reason = if why != "" || choose { why.clone() } else { "requires a separate transaction" }
