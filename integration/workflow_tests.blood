@@ -202,6 +202,36 @@ test "SIMD memory checks report the full span in bytes or elements at the open s
 }
 
 @timeout(secs: 120)
+test "stock bounds on unsupported elements retain the open read and write sites" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-elements")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/elements.blood","@oath fn update(mut v: Vec<f32>, i: u64) -> f32 {
+        if i < v.len() { v[i] = v[i] + 1.0f32 }
+        v[v.len()]
+    }")?
+    for verb in ["prove","check","goals"] {
+        let r = report(exe,dir,[verb.clone(),"elements.blood","update"],2)?
+        assert r.get("verdict")?.as_str() == .Some("UNKNOWN")
+        let s = r.get("safety")?
+        let stock = s.get("stock_only")?
+        let open = s.get("open_sites")?
+        let goals = s.get("remaining")?
+        assert stock.len() == 2 && goals.len() == 1 && open.len() == 3
+        assert s.get("checked")?.len() == 0 && s.get("inferred")?.len() == 0
+        for (i,op) in [(0u64,"BufGet"),(1u64,"BufSet")] {
+            assert open.at(i)?.get("operation")?.as_str() == .Some(op.clone())
+            assert open.at(i)?.get("site")? == stock.at(i)?
+        }
+        assert goals.at(0)?.get("site")? == open.at(2)?.get("site")?
+        assert goals.at(0)?.get("at")?.get("expression")?.as_str() == .Some("v[v.len()]")
+    }
+}
+
+@timeout(secs: 120)
 test "safety reports distinguish mutable sequences and list a repeated trap once" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
@@ -759,8 +789,11 @@ test "read-only inspection reaches real kernel buffers and reports per-visit con
     let s = goals.get("safety")?
     assert s.get("conditional")?.len() == 6 && s.get("guards")?.len() == 3
     let proof = invoke(exe,".",["prove",file.clone(),"oath.core.Kernel.synth"],2)?
-    assert proof.stdout.contains("UNKNOWN  oath.core.Kernel.synth") && proof.stdout.contains("0 proved, 7 remaining")
+    assert proof.stdout.contains("UNKNOWN  oath.core.Kernel.synth") && proof.stdout.contains("0 proved, 8 remaining")
+    assert std.text.count(proof.stdout,"  goal        ") == 8
+    assert std.text.count(proof.stdout,"inferred by Blood, unverified by Blood Oath") == 1
+    assert proof.stdout.contains("0.12.6 index < length (inferred") && proof.stdout.contains("0.12.6 BufGet at")
     assert proof.stdout.contains("LoadPlace: index < length") && proof.stdout.contains("k.globals[slot.to_u64()].ty")
-    assert proof.stdout.contains("BufGet") && proof.stdout.contains("BufPush")
+    assert proof.stdout.contains("k.context[k.context.len() - skip]") && proof.stdout.contains("BufPush")
     assert std.sys.Fs.read(file)? == original
 }

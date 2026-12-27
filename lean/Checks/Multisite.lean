@@ -331,7 +331,7 @@ theorem floatCast_refusal :
 
 -- A borrowed field carries a second copy of the place in its ownership
 -- row. Both must match the layout and the actual destination register.
-def enumLayout := {dataLayout with slots := [8,8], enums := [(11,[[0],[0]])]}
+def enumLayout := {dataLayout with slots := [8,8], enums := [(11,⟨[[0],[0]],false,0⟩)]}
 def armBytes (k : Nat) :=
   let path := [0,1,0,k,0,0]
   [1,0,2,0] ++ path ++ [1,0,34,2] ++ path ++ [0,0]
@@ -340,11 +340,40 @@ def armRead (k : Nat) := Action.variantRead 2 8 11 0 k 0 ((armBytes k).take 20)
 theorem enum_decode :
     row (armBytes 0) enumLayout = some (armRead 0,[]) ∧
     openRow ((armBytes 0).set 7 1) enumLayout ∧ openRow ((armBytes 0).set 1 2) enumLayout ∧
-    openRow (armBytes 2) enumLayout ∧ openRow (armBytes 0) {enumLayout with enums := [(11,[[1]])]} ∧
+    openRow (armBytes 2) enumLayout ∧ openRow (armBytes 0) {enumLayout with enums := [(11,⟨[[1]],false,0⟩)]} ∧
     openRow [0,0,29,2,12,8,0,0] enumLayout ∧
     V31.supported [] {action := armRead 0} = false := by
   repeat' apply And.intro
   all_goals decide +kernel
+
+-- The first block copies a by-value parameter into a local and switches
+-- on the tag of the second copy. Change either load to a borrow or
+-- change just the ownership place of the reload.
+def copiedEntry (borrowFirst borrowSecond : Bool) (slot : Nat) : Bool :=
+  let load := fun d s (borrow : Bool) =>
+    (if borrow then [1,0,d,0,s,0,1] else [1,2,d,0,s,0]) ++ [0,34,d,s,0,0,0]
+  let bytes := [0,0,4] ++ load 3 1 borrowFirst ++ [0,0,35,0,0,3,0,0] ++
+    (load 8 0 borrowSecond).set 4 slot ++ [0,0,29,2,11,8,0,0,2,2,0,2,0,1,1,2,3,0]
+  let l := {enumLayout with
+    stop := bytes.length, regs := enumLayout.regs.set 3 8, enums := [(11,⟨[[],[]],true,0⟩)]}
+  match (V31.blockAt l 4 0).run bytes with
+  | some (b,[]) => (b.enumRole matches .copied) &&
+      (b.body.map Instruction.action == [.copy (.reg 3) (.slot 1) false,
+        .copy (.slot 0) (.reg 3) false, .copy (.reg 8) (.slot 0) false, .enumTag 2 8 11 8])
+  | _ => false
+
+theorem copied_decode :
+    copiedEntry false false 0 = true ∧ copiedEntry true false 0 = false ∧
+    copiedEntry false true 0 = false ∧ copiedEntry false false 1 = false := by
+  repeat' apply And.intro
+  all_goals decide +kernel
+
+theorem copied_refusal :
+    let accept := V31.EnumRole.copied.entry
+    accept ⟨[[],[]],true,0⟩ 2 0 = true ∧ accept ⟨[[],[]],false,0⟩ 2 0 = false ∧
+    accept ⟨[[],[]],true,4⟩ 2 0 = false ∧ accept ⟨[[],[0]],true,0⟩ 2 0 = false ∧
+    accept ⟨[[],[]],true,0⟩ 4 0 = false ∧ accept ⟨[[],[]],true,0⟩ 2 1 = false := by
+  decide +kernel
 
 def choice : V31.EnumSwitch := ⟨0,11,1,0,3,8,4,8,[1,1],[(0,1),(1,2)],3⟩
 
@@ -497,15 +526,14 @@ theorem unknown_return : ¬ Authorized afterCall [byteRequest] (.run textState,c
   refine ⟨_,_,⟨reached,rfl⟩,iff_of_false ?_ Bool.false_ne_true⟩
   exact fun ok => Bool.false_ne_true ((passes_iff (w := context)).mpr ok)
 
--- The native test checks these three v31 fields byte for byte against
--- a fresh link: the type prefix, Pick's declaration and the entry frame.
-def pickFrame (bytes : List Nat) : Bool :=
+-- Native tests compare these three v31 fields byte for byte with a
+-- fresh link: the type prefix, enum declaration and entry frame.
+def enumFrame (d : V31.EnumSwitch) (bytes : List Nat) : Bool :=
   let read : Oath.BIR.Wire.Read V31.Image := do
     let types ← V31.vector V31.typeNode
     let (_,some layout) ← V31.enumDef types | failure
     let (span,b) ← V31.frameAt bytes.length types [] [] [] [layout] 0 0
     return ⟨[],2,0,[span],b.code,b.enumInput⟩
-  let d : V31.EnumSwitch := ⟨0,1,0,1,0,6,11,8,[1,1,0],[(0,4),(1,5),(2,6)],8⟩
   match read.run bytes with
   | some (p,[]) => d.validate p
   | _ => false
@@ -513,12 +541,20 @@ def pickFrame (bytes : List Nat) : Bool :=
 -- The compiled suite also exercises the controls on full linked frames.
 def tests : IO Unit := do
   let pick ← Checks.faultBytes "enum"
+  let pickFrame := enumFrame ⟨0,1,0,1,0,6,11,8,[1,1,0],[(0,4),(1,5),(2,6)],8⟩
   require "linked enum, switch width and ordered cases"
     (pickFrame pick && !pickFrame (pick.set 395 1) && !pickFrame (pick.set 399 0))
   require "wrong active variant in the place alone and in both copies"
     (!pickFrame (pick.set 547 1) && !pickFrame ((pick.set 536 1).set 547 1))
   require "another jump to an arm or the fallback"
     (!pickFrame (pick.set 610 4) && !pickFrame (pick.set 610 8))
+  let light ← Checks.faultBytes "light"
+  let byValue := enumFrame ⟨0,1,0,1,0,4,7,8,[0,0,0],[(0,4),(1,5),(2,6)],8⟩
+  require "linked fieldless enum: Copy flag, alignment, parameter and local slot kinds"
+    (byValue light && !byValue (light.set 35 0) && !byValue (light.set 33 4) &&
+      !byValue (light.set 199 4) && !byValue (light.set 213 1))
+  require "copied switch: ownership root, tag source and default target"
+    (!byValue (light.set 271 0) && !byValue (light.set 287 0) && !byValue (light.set 300 4))
   let src ← Checks.faultBytes "owned/cells"
   let dst := edit src
   let some p := V31.decode src | throw (IO.userError "missing v31 cells")

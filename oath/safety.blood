@@ -173,7 +173,7 @@ fn inferred_indices(src: [u8], image: SafetyImage) -> Option<SafetyVerdict> fail
     for i in 0..flow.blocks.len() {
         for j in 0..flow.blocks[i].ops.len() {
             let a = flow.blocks[i].ops[j]
-            let index = inferred_index(f,m.types,f.blocks[i].insts[j],a)
+            let index = !a.checked && a.rule is .Load | .Store && stock_index(f,m.types,f.blocks[i].insts[j],a)
             flow.blocks[i].ops[j].checked = index
             if index { found = true }
         }

@@ -228,6 +228,45 @@ test "a guard-free enum match checks every arm without removing any code" provid
 }
 
 @timeout(secs: 120)
+test "a fieldless Copy match verifies by value and keeps the fallback in the program" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-light")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"lights\", entry: \"lights.main\" }")?
+    let file = "$dir/lights.blood"
+    let src = "namespace lights
+        @derive(Copy)
+        enum Light { Red, Amber, Green }
+        @oath priv fn label(x: Light) -> str {
+            match x { .Red => \"stop\", .Amber => \"wait\", .Green => \"go\" }
+        }
+        pub fn main() -> u8 {
+            if label(.Red) == \"stop\" && label(.Amber) == \"wait\" && label(.Green) == \"go\" { 0 } else { 1 }
+        }"
+    std.sys.Fs.write_atomic(file,src)?
+    for verb in ["prove","check","goals"] {
+        let r = report(exe,dir,[verb.clone(),".","label"],0)?
+        assert r.get("verdict")?.as_str() == .Some("PROVED") && r.get("mode")?.as_str() == .Some("safety")
+        let s = r.get("safety")?
+        assert s.get("guard_free")?.as_bool() == .Some(true) && (s.get("fuel")?.as_u64() ?? 0) > 0
+        assert s.get("unmodeled")?.len() == 0 && s.get("checked")?.len() == 0
+    }
+    let built = invoke(exe,dir,["build","--explain","-o","lights"],0)?
+    assert built.stdout.contains("PROVED  lights.label (guard-free)") && built.stdout.contains("1 verified, 0 optimized in LLVM IR")
+    let _ = invoke("$dir/lights",dir,[],0)?
+    let original = std.sys.Fs.read("$dir/lights")?
+    std.sys.Fs.write_atomic(file,src.replace(".Amber => \"wait\"",".Amber => { assert false; \"wait\" }"))?
+    let bad = report(exe,dir,["prove",".","label"],2)?
+    assert bad.get("verdict")?.as_str() == .Some("UNKNOWN")
+    assert std.json.encode(bad.get("safety")?.get("unmodeled")?).contains("Trap (assertion_failed)")
+    let refused = invoke(exe,dir,["build","-o","lights"],2)?
+    assert refused.stderr.contains("UNKNOWN  lights.label") && std.sys.Fs.read("$dir/lights")? == original
+}
+
+@timeout(secs: 120)
 test "integer conversions preserve rounding and leave checked input arithmetic open" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {

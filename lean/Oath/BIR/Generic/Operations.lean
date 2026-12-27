@@ -207,8 +207,8 @@ def loadOp (l : Layout) (own : Option Ownership) : Read Decoded := do
     if p.path.isEmpty then return plainOp (.copy (.reg d) (.slot p.slot) false)
     if let [.variant tag field ty] := p.path then
       let some (.enumeration decl) := l.slot p.slot | return none
-      let some variants := l.enums.lookup decl | return none
-      let some fields := nth variants tag | return none
+      let some layout := l.enums.lookup decl | return none
+      let some fields := nth layout.variants tag | return none
       let some (.pureOpaque _ width,_) := pureResult l d | return none
       if nth fields field ≠ some ty ∨ nth l.regs d ≠ some ty then return none
       return plainOp (.variantRead d width decl p.slot tag field [])

@@ -161,6 +161,7 @@ def main (args : List String) : IO Unit := do
           "V31.Framed.next","V31.Body.Verified.prefix_frame","V31.verified_return",
           "V31.EnumSwitch.covered","V31.EnumSwitch.validated","V31.EnumSwitch.binding",
           "V31.EnumSwitch.Checked.keeps","V31.EnumSwitch.Checked.sound","V31.EnumSwitch.sound",
+          "V31.EnumSwitch.copied_arity","V31.EnumSwitch.copied_sound",
           "compose","commute","at_visit","reachable_iff","infinite_iff","simultaneous",
           "no_new_gap","Batch.validated","Batch.Exact.changed","Batch.permute","Batch.sound"].all
             (fun n => generic.contains s!"Oath.BIR.Generic.{n}") &&
@@ -168,6 +169,7 @@ def main (args : List String) : IO Unit := do
        "vec_decode","vec_refusal","stale_buffer","data_decode","data_frames",
        "floatCast_decode","floatCast_refusal",
        "enum_decode","enum_refusal","inactive_payload",
+       "copied_decode","copied_refusal",
        "string_decode","drop_decode","stale_drop","stale_string",
        "call_decode","call_denied","unknown_return"].all
             (fun n => generic.contains s!"Checks.Multisite.{n}") &&

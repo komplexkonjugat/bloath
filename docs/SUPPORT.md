@@ -146,9 +146,11 @@ blood-oath prove kernel/core/check.blood oath.core.Kernel.synth --json
 ```
 
 Both exit 2. `load` reports `CONDITIONAL`: six arithmetic checks across
-three blocks need bounds on every visit. `synth` reports `UNKNOWN` with
-seven remaining checks, including the index in `k.globals[slot.to_u64()].ty`.
-This is read-only inspection. The guarded blocks stay checked.
+three blocks need bounds on every visit. `synth` reports `UNKNOWN`.
+Its eight open goals consist of seven checks in `remaining`, including
+the index in `k.globals[slot.to_u64()].ty`, and one bound in `stock_only`
+that Blood inferred for `k.context[k.context.len() - skip]`. This is
+read-only inspection. The guarded blocks stay checked.
 
 In a multi-package program, a diagnostic can come directly from Blood's
 checked unit when the function contains unmodeled operations and has no
@@ -183,11 +185,13 @@ gives no termination guarantee and authorizes no edits.
 
 An [exhaustive match](../oath/safety_match.blood) on a single read-only
 enum parameter can also qualify. The function must start by matching
-the parameter, with one distinct arm per variant. The rule requires
-borrowed reads and the default representation. Recursive and `linear`
-enums are excluded. The checker verifies that every valid tag selects an
-arm and that no other path reaches the compiler's fallback trap.
-Only the first instruction of an arm can use that tag to read a field
+the parameter, with one distinct arm per variant. Blood can borrow the
+value through a temporary or copy a fieldless `@derive(Copy)` enum
+through a local. Both reads must use the same form. The rule requires
+the default representation and excludes recursive and `linear` enums.
+The checker verifies that every valid tag selects an arm and that no
+other path reaches the compiler's fallback trap. For a borrowed value,
+only the first instruction of an arm can use that tag to read a field
 of the active variant. The fallback stays in the executable. Calls,
 extra branches, explicit assertions and unmodeled operations in an arm
 keep this proof open.
@@ -228,8 +232,10 @@ to the slice and transports the strict inequality along the true edge.
 It checks the entry, every transfer and every incoming edge, including
 backedges. Blood already infers this simple bound. An independent proof
 is reported as `inferred` and counts as zero additional edits.
-`stock_only` lists accesses whose bounds Blood inferred but Blood Oath
-could not independently prove. These remain open in the safety report.
+`stock_only` lists element accesses whose bounds Blood inferred but
+Blood Oath could not independently prove. For example, an inferred read
+of a `Vec<f32>` element appears in `stock_only` and in `open_sites` at
+the same coordinates. Its element type remains unsupported.
 Changing `<` to `<=` permits `i == xs.len` and leaves the access open.
 
 For `s: str`, `if i < s.len() { s.byte(i) } else { 0 }` checks the current

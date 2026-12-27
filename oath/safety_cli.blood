@@ -136,11 +136,16 @@ priv fn safety_goal(inst: compiler.BirInst, types: Vec<compiler.BirTypeNode>, so
     .Some(SafetyGoal { site, operation: op, at: source.location(inst.origin), obligation: goal })
 }
 
-priv fn inferred_index(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst: compiler.BirInst,
-                       a: oath.prover.Action) -> bool {
-    if a.checked || !(a.rule is .Load | .Store) { return false }
-    inst.op is .StrByte { bounds: .Proved, .. } | .BufGet { bounds: .Proved, .. } | .BufSet { bounds: .Proved, .. } ||
-        a.rule is .Load && a.x < f.slots.len() && types[f.slots[a.x].ty.to_u64()] is .Slice
+// Inventory the bounds mode even if the element or its ownership
+// transfer is unsupported. Only a modeled load/store can enter replay.
+priv fn stock_index(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst: compiler.BirInst,
+                    a: oath.prover.Action) -> bool {
+    match inst.op {
+        .StrByte { bounds: .Proved, .. } | .BufGet { bounds: .Proved, .. } | .BufSet { bounds: .Proved, .. } => true
+        .LoadPlace { place, .. } | .StorePlace { place, .. } if a.rule is .Opaque =>
+            place.projections.any(|q| q is .Index { bounds: .Proved, .. })
+        _ => !a.checked && a.rule is .Load && a.x < f.slots.len() && types[f.slots[a.x].ty.to_u64()] is .Slice
+    }
 }
 
 // Blood lowers [value; N] to a comparison of the written length with
@@ -254,7 +259,7 @@ fn SafetyReview.inventory(mut s: SafetyReview, f: compiler.BirFunction, types: V
             let a = safety_action(f,types,inst,data)
             let site = OptSite { definition: f.def, frame: 0, block: b.id.to_u64(), instruction: j }
             if a.rule is .Opaque { s.record_open(site,compiler.bir_op_name(inst.op),source.location(inst.origin)) }
-            if inferred_index(f,types,inst,a) && !s.inferred.contains(site) {
+            if stock_index(f,types,inst,a) && !s.inferred.contains(site) {
                 s.stock_only.push(site)
             }
             let row = safety_goal(inst,types,source,site) ?? continue
