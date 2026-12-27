@@ -14,36 +14,47 @@ The verification model remains `oath-bir-v4`.
 **On upgrade, regenerate linked Certificates, Counterexamples and caches.**
 Linked results bind the [compiler image and standard library](BENCHMARKS.md#build-identities).
 
-## What changed since 0.6.0
+## What changed since 0.7.0
 
-- **[Build from a parent directory](OPTIMIZATION.md#7-emit-the-library).**
-  In 0.7.1, `blood-oath build prime --release -o prime.so` infers
-  `--cdylib` from the package's FFI symbols and absent entry. Replace
-  `-o prime.so` with `--compare dist-native` to publish a baseline and
-  an optimized build together. WebAssembly uses the same interface.
-- **[Select a workspace member](SUPPORT.md#discover-functions-with-oath).**
-  `prove`, `goals` and `refute` use the parent workspace and its dependency
-  lock. A unique `Type.method` resolves to its qualified name before the
-  verifier looks up an oath.
-- **[Pin a function](OATHS.md#direct-blood-reference-oaths).** `pin`
-  records the reference source, signature, oath hash and admission
-  witness. Review `oath.lock` independently of the rewrite. `prove`,
-  `check`, `build` and source Replay read it automatically. A script
-  can also supply `--expect-oath`. Only another `pin` updates the entry.
-- **[Inspect and check](SUPPORT.md#what-each-command-checks).** `goals`
-  prints proof obligations or open safety checks. `check` verifies the
-  project, lock or oath manifest without emitting an executable. `refute`
-  writes or rechecks a Counterexample. `PROVED` exits 0, `REFUTED` exits
-  1, and `UNKNOWN` and `CONDITIONAL` exit 2. A printed template exits 0.
-- **[Build a project](OPTIMIZATION.md#7-emit-the-library).** `build`
-  verifies every pin and reachable `@oath` entry. It can also remove
-  independently proved checks in their direct and transitive callees.
-  Unrelated functions receive no Blood Oath analysis, `--explain` lines
-  or edits. A failed mandatory proof stops publication.
-- **[Prove local bounds](SUPPORT.md#inspect-local-checks).** Inspect the
-  actual linked function even when its signature, effects or private
-  helpers require the surrounding program. An unsupported operation
-  leaves an open obligation. Subsequent code can establish fresh bounds.
+- **[Workspaces and directories](SUPPORT.md#discover-functions-with-oath).**
+  Select a member directory to use its parent workspace and locks.
+  A unique `Type.method` resolves before oath lookup. `build` accepts a
+  package directory and infers a shared library for a package with FFI
+  symbols and no entry. [`--compare NEW_DIR`](OPTIMIZATION.md#compare-the-whole-build)
+  publishes baseline and optimized binaries together for native or WebAssembly targets.
+- **Private functions and markers.** `@oath` can select a private function
+  without changing its visibility. A marker on a generic function, an
+  unsupported member or another declaration now gets an explicit refusal.
+  Mark a concrete top-level wrapper to select a generic instantiation.
+- **[Guard-free safety proofs](SUPPORT.md#inspect-local-checks).** A function
+  without guards can receive `PROVED` when the checker accounts for every
+  instruction and terminator. This includes exclusive `mut` scalar and
+  ordinary record parameters. A guard-free proof guarantees neither
+  termination nor a particular return value and authorizes no edits.
+- **Words and slices.** Local safety handles wrapping shifts, `BoolNot`
+  and `BitNot`. A checked shift still needs a bound. Comparisons with
+  `SliceLen` [refine bounds on each branch](../oath/safety_lengths.blood).
+  For example, after `if xs.len() != 8 { return 0 }`, the checker can
+  justify reads at indices 0 through 7 on the continuing path.
+- **Constants and data.** The checker resolves supported `LoadConstDef`
+  values and preserves unrelated bounds across pure struct, enum, tuple,
+  string and floating-point operations. It derives no numeric bounds
+  from floating-point arithmetic.
+- **Buffers and strings.** The checker tracks the current length for
+  `Vec<T>` reads and writes and for `StrByte` reads. Replacing the
+  value invalidates old bounds. A proved edit changes just the bounds
+  byte at that site. A read already inferred by Blood counts as zero edits.
+- **[Direct calls](../oath/safety_calls.blood) and cleanup.** A `Call`
+  summary preserves caller bounds only after an independent safety proof
+  for the read-only callee on all its typed inputs. Recursive and indirect
+  calls remain open. A trap-free `DropSlot` on a whole local or temporary
+  discards facts about that slot.
+
+The [generic BIR model](../lean/Oath/BIR/Generic/) now includes constructive
+proofs of which values these operations preserve, how verified calls
+return to the caller, and exactly which byte a bounds edit changes.
+The [ecosystem measurements](BENCHMARKS.md#ecosystem-hardening-and-optimization-071)
+show where the checker still leaves operations open.
 
 The separate `--opt-site` command still checks one proposed edit.
 Its exit code describes the proof. [CI requiring a changed executable](OPTIMIZATION.md#require-an-optimized-build-in-ci)
@@ -70,8 +81,8 @@ The [tile example](../release-examples/border/) was written after the
 verifier. Both proofs use ordinary imports and attachments. Neither
 required a new verifier rule or a program-specific Lean interpretation.
 A wrong border calculation gave `REFUTED` at 5: expected 24, observed 11.
-See the [paired measurements](BENCHMARKS.md) for standalone Check and
-source Replay.
+See the [paired measurements](BENCHMARKS.md) for Standalone Check and
+Source Replay.
 
 ### What accepts a proof
 
@@ -220,20 +231,33 @@ independent BIR execution theorems. See [reduction coverage](../lean/README.md#c
 
 ## Tested
 
-The table records the **local 0.7.0 release run** on Linux x86-64 with
+The table records the **local 0.7.1 release run** on Linux x86-64 with
 Blood 0.0.24, LLVM 21.1.8 and Lean 4.37.1. The [measurements](BENCHMARKS.md)
-pair standalone Check with full source Replay and identify the measured build.
+pair Standalone Check with Source Replay and identify the measured build.
 
 | Check | Result |
 |---|---|
-| [Blood workflow](../integration/verify.blood) | Zero lint findings, **111 VM** and **372 native** tests, with no cached, skipped, refused or omitted tests. All 56 proof benchmark and 56 Replay samples passed the work and size checks. |
+| [Local archive](BENCHMARKS.md#build-identities) | 140,155,321 bytes, 461 files. The archive SHA-256 and [three checksum lists](#reproduction) matched. The extracted proofs were byte-identical to the installed copies. |
+| [Blood workflow](../integration/verify.blood) | Zero lint findings. All **111 VM** and **401 native** tests passed, with no cached, skipped, refused or omitted tests. All 56 proof benchmark and 56 Replay samples passed the work and size checks. |
 | [Standalone Check](../lean/Verify.lean) | The independent Lean reference checker accepted 24 modules and 35 graphs, refused each at zero fuel and rejected requests above the limits. The Blood and Lean CLIs agreed on **1,975 pairs**, including mutations with recomputed checksums. |
 | [Independent BIR checks](BRIDGE.md#independent-scalar-validation) | 38 files, 27 distinct envelopes. These include seven reference/candidate pairs and seven refuted cases. |
-| [Lean audit](../lean/Audit.lean) | 10,932 declarations. Nine small checker reductions share an allowance of 4,608 ticks. The [refusal suite](../lean/Refusal.lean) uses 512 of 512 steps and 7,751 of 8,192 literal bytes including the mixed instruction stream. |
-| [External checker](../lean/External.lean) | `nanoda` checked **44 roots / 2,112 declarations** without `Classical.choice`, then **385 roots / 10,024 declarations** in the aggregate. Both runs reported zero errors. The aggregate allows `propext`, `Quot.sound` and `Classical.choice`. |
+| [Lean audit](../lean/Audit.lean) | 11,562 declarations. Nine small checker reductions share an allowance of 4,608 ticks. The [refusal suite](../lean/Refusal.lean) uses 512 of 512 steps and 7,751 of 8,192 literal bytes including the mixed instruction stream. |
+
+Both Lean runs produced the same audit and CLI comparison counts.
+The [external checker](../lean/External.lean) reported zero errors in all
+four `nanoda` checks. The constructive proofs allow only `propext` and
+`Quot.sound`. The aggregate also allows `Classical.choice`.
+
+| `Verify.lean` options | Constructive proofs | Aggregate |
+|---|---:|---:|
+| `--external` | 81 roots / 2,536 declarations | 422 roots / 10,395 declarations |
+| `--external --full-artifacts` | 81 roots / 2,536 declarations | 509 roots / 11,603 declarations |
 
 ### Installed commands
 
+- The [CLI test](../integration/cli_tests.blood#L130) checks that `prove`
+  selects only the marked function beside a struct and a trait called
+  `oath`. Both `check` and `prove` report `UNKNOWN` for `@oath` on the struct.
 - The [lock workflow](../integration/workflow_tests.blood) pins `x + x`
   on `0..100`, changes it to `2 * x` and checks fresh, cached and
   zero-budget runs. Changing it to `x + 1` gives `REFUTED` at zero.
@@ -247,7 +271,7 @@ pair standalone Check with full source Replay and identify the measured build.
 - [Read-only inspection](SUPPORT.md#inspect-local-checks) of
   [`check.blood`](../kernel/core/check.blood) exposes six conditional
   checks in three blocks of `Kernel.load`. `Kernel.synth` retains
-  eight checks including a `BufGet`. These observations establish no
+  seven checks including a `BufGet`. These observations establish no
   correctness result for the verifier itself.
 
 ### Executable checks
@@ -302,9 +326,10 @@ checks its SHA-256. Use a new private Blood workspace cache outside the
 checkout, with an absolute path and no `.` or `..` segments.
 
 ```sh
-export BLOOD_JOBS=8 BLOOD_THREADS=8 BLOOD_NO_VERDICT_CACHE=1
-unset BLOOD_DB BLOOD_STD_STORE
-export BLOOD_CACHE_DIR="$(mktemp -d /var/tmp/blood-cache.XXXXXXXX)"
+export BLOOD_JOBS=4 BLOOD_THREADS=4 BLOOD_NO_VERDICT_CACHE=1
+unset BLOOD_DB BLOOD_STD_STORE BLOOD_OBJ_CACHE
+BLOOD_CACHE_DIR=$(mktemp -d) || exit 1
+export BLOOD_CACHE_DIR
 blood run integration/verify.blood
 ```
 
@@ -336,7 +361,8 @@ run the [independent workflow](../.github/workflows/lean.yml):
 
 ```sh
 (
-  cd lean &&
+  cd lean || exit 1
+  export LEAN_NUM_THREADS=4
   lean --run Verify.lean --external ../build/blood-oath/proofs ../build/bin/blood-oath
 )
 ```
@@ -345,8 +371,8 @@ For [individual program proofs](#proofs-for-individual-programs), add
 `--full-artifacts` after `--external`. For a baseline and optimized binary, use
 the [comparison commands](BENCHMARKS.md#proof-directed-optimization) with a new
 output directory. The [offline guide](OFFLINE.md) reproduces the linked
-results from the archive. Its three checksum lists cover 163 files
-without overlap:
+results from the archive. Its three checksum lists cover **163 files
+and 4,992,231 bytes** without overlap:
 
 | List under `proofs/` | Contents | Files | Bytes |
 |---|---|---:|---:|
@@ -375,8 +401,10 @@ are unchanged: 32,768 table nodes and 2,000,000 ticks per module,
 
 ## Roadmap
 
-- **0.8.0:** Algebraic data types, byte views, `char` and three outcomes
+- **0.8.0:** Grounded binary translation validation for source lowering,
+  WebAssembly and core x86-64 machine code.
+- **0.9.0:** Algebraic data types, byte views, `char` and three outcomes
   for `fails`: return, failure or trap.
-- **0.9.0:** Full signed arithmetic and exclusive `mut` borrowing.
-- **0.10.0:** Collection contracts and concrete generics.
-- **0.11.0:** First-order algebraic effects.
+- **0.10.0:** Full signed arithmetic and exclusive `mut` borrowing.
+- **0.11.0:** Collection contracts and concrete generics.
+- **0.12.0:** First-order algebraic effects.
