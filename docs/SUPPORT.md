@@ -1,4 +1,4 @@
-# Which Blood programs can I verify with Blood Oath 0.7.0?
+# Which Blood programs can I verify with Blood Oath 0.7.1?
 
 Start with the row closest to your function. Each row describes a combination
 exercised by the linked verifier on Blood 0.0.24 (BIR v31, `oath-bir-v4`).
@@ -26,6 +26,13 @@ With `--oath REF.blood`, `--explain-opt` or `--opt-site`, omitting the
 function name selects exactly one marked candidate and returns one
 report. An absent or ambiguous selection gives `UNKNOWN`. `replay`
 takes an explicit name.
+
+For a workspace member directory, `prove`, `goals`, `refute` and `check`
+load the enclosing `workspace.blood`, its `package.lock` and its `oath.lock`.
+This lets a member use its sibling packages. A standalone file still selects
+just that file. An exact function name takes precedence. You can omit the
+namespace for a unique function or method: `Meter.twice` can select
+`app.Meter.twice`. If two namespaces match, give the full name.
 
 Blood Oath's [embedded compiler](../integration/blood-0.0.24.patch)
 recognizes `@oath`. For a package you also build with stock Blood, leave
@@ -73,7 +80,8 @@ instructions and control flow, even for marked functions.
 | `pin [PATH] [FUNCTION]` | Record or update one reference in `oath.lock`. Check its interface, interval and admission witness. `--hash-only` leaves the lock alone. |
 | `goals [PATH] [FUNCTION]` | Print a proof template or the local checks, open operations and remaining conditions. `--dump-obligations` on a named `prove` remains available. |
 | `prove [PATH] [FUNCTION]` | Rebuild the obligations and check the proof. A successful local safety report has `mode: "safety"` and covers just the reported checks. |
-| `build [ENTRY] --explain` | Verify each pin and reachable `@oath` entry, follow calls recursively, report edits and retained checks, then publish the program. Run it from the project. |
+| `build [ENTRY] --explain` | Select a package directory or entry, verify each pin and reachable `@oath` entry, follow calls recursively, report edits and retained checks, then publish the program. |
+| `build [ENTRY] --compare NEW_DIR` | Publish the baseline and optimized binaries together. Both use the same target and compilation flags. |
 | `check [PATH]` | Check `oath.lock`, marked functions and matching oath manifests without emitting a program. A selected `.oath` uses its sibling `.blood` and `.proof`. Ordinary projects without obligations use Blood's checker. |
 | `refute [PATH] [FUNCTION]` | Search for and confirm a violation. Write `FUNCTION.ocv` using the qualified name, or select `--out FILE.ocv`. `--replay FILE.ocv` rechecks a supplied point. |
 | `replay PATH FUNCTION FILE` | Reconstruct the consumer's obligations from source and check the supplied Evidence, either a Certificate or a Counterexample. |
@@ -89,6 +97,12 @@ qualify for proof-directed optimization. Blood Oath leaves all other
 functions to stock Blood, with no safety analysis, `--explain` lines or
 changes to BIR or LLVM IR. With no entries, `--explain` reports
 `0 verified, 0 optimized in LLVM IR`.
+
+From `release-examples/`, `blood-oath build prime --release -o prime.so`
+selects a shared library because the package declares FFI symbols without
+an `entry`. Explicit `--cdylib` and `--emit` options take precedence.
+Use `--target wasm32-unknown-unknown` for WebAssembly. Replace `-o prime.so`
+with `--compare dist-native` for a [matched pair](OPTIMIZATION.md#compare-the-whole-build).
 
 If a function has both a pin and an oath manifest, `check` requires
 both proofs. The [tile example](../release-examples/border/) uses

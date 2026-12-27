@@ -1,4 +1,4 @@
-# Blood Oath 0.7.0: verification report
+# Blood Oath 0.7.1: verification report
 
 The [worked example](OPTIMIZATION.md) starts with a reviewed trial
 division function in `oath.lock`. Its replacement uses a packed sieve.
@@ -16,6 +16,15 @@ Linked results bind the [compiler image and standard library](BENCHMARKS.md#buil
 
 ## What changed since 0.6.0
 
+- **[Build from a parent directory](OPTIMIZATION.md#7-emit-the-library).**
+  In 0.7.1, `blood-oath build prime --release -o prime.so` infers
+  `--cdylib` from the package's FFI symbols and absent entry. Replace
+  `-o prime.so` with `--compare dist-native` to publish a baseline and
+  an optimized build together. WebAssembly uses the same interface.
+- **[Select a workspace member](SUPPORT.md#discover-functions-with-oath).**
+  `prove`, `goals` and `refute` use the parent workspace and its dependency
+  lock. A unique `Type.method` resolves to its qualified name before the
+  verifier looks up an oath.
 - **[Pin a function](OATHS.md#direct-blood-reference-oaths).** `pin`
   records the reference source, signature, oath hash and admission
   witness. Review `oath.lock` independently of the rewrite. `prove`,
@@ -61,8 +70,8 @@ The [tile example](../release-examples/border/) was written after the
 verifier. Both proofs use ordinary imports and attachments. Neither
 required a new verifier rule or a program-specific Lean interpretation.
 A wrong border calculation gave `REFUTED` at 5: expected 24, observed 11.
-See the [checking costs](BENCHMARKS.md#repeatable-costs) for the linked
-functions and their proof libraries.
+See the [paired measurements](BENCHMARKS.md) for standalone Check and
+source Replay.
 
 ### What accepts a proof
 
@@ -207,14 +216,13 @@ scalar fault controls and eight literal word decoder equations.
 
 The prime and slice programs receive compiled validation in both modes.
 The byte midpoint and first-true scan have checked derivations without
-independent BIR execution theorems. See [kernel costs and limits](BENCHMARKS.md#kernel-replay).
+independent BIR execution theorems. See [reduction coverage](../lean/README.md#certification-coverage).
 
 ## Tested
 
-These are **local** results on Linux x86-64 with Blood 0.0.24,
-LLVM 21.1.8 and Lean 4.37.1. [Measurements](BENCHMARKS.md)
-include standalone Check alongside full source Replay, work by module
-and declaration, and the identities of the archives and executables.
+The table records the **local 0.7.0 release run** on Linux x86-64 with
+Blood 0.0.24, LLVM 21.1.8 and Lean 4.37.1. The [measurements](BENCHMARKS.md)
+pair standalone Check with full source Replay and identify the measured build.
 
 | Check | Result |
 |---|---|
@@ -251,18 +259,17 @@ and declaration, and the identities of the archives and executables.
 - **Mixed code.** The [installed test](../integration/workflow_tests.blood)
   captures the LLVM passed to Clang. A marked loop loses three checks and
   an unmarked helper two calls below a marked entry loses one. The
-  unrelated `mix.run` keeps the [stock trap counts](BENCHMARKS.md#project-builds)
+  unrelated `mix.run` keeps the [stock trap counts](BENCHMARKS.md#proof-directed-optimization)
   and still traps at index 64. Marking `mix.run` makes its incomplete
   proof mandatory. The build returns `UNKNOWN` and preserves the binary.
 - **Copies in other shards.** The [project tests](../integration/project_tests.blood)
   check the indexed load and addition in two search helpers, including
   the copies available for inlining. They also check unchanged branch
   weights, denial paths and division checks.
-- **One edit at a time.** The [comparison harness](../release-examples/compare.mjs)
-  compared stock Blood with the single-site native and WebAssembly
-  builds. Both targets passed 40,400 searches and 280 sieve calls per
-  edit. All three denied inputs retained the same caller blame or
-  WebAssembly trap record. See [measurements and disassembly](BENCHMARKS.md#linked-libraries-o2).
+- **Matched builds.** The [project tests](../integration/project_tests.blood)
+  compare `build --compare` with independent stock and optimized builds on
+  Linux x86-64 and WebAssembly. The [single-site tests](../integration/optimization_tests.blood)
+  also exercise `prove --opt-site` and its separate optimization report.
 
 ## Still trusted
 
@@ -335,8 +342,8 @@ run the [independent workflow](../.github/workflows/lean.yml):
 ```
 
 For [individual program proofs](#proofs-for-individual-programs), add
-`--full-artifacts` after `--external`. For timings and disassembly, use
-the [measurement commands](BENCHMARKS.md#linked-libraries-o2) with a new
+`--full-artifacts` after `--external`. For a baseline and optimized binary, use
+the [comparison commands](BENCHMARKS.md#proof-directed-optimization) with a new
 output directory. The [offline guide](OFFLINE.md) reproduces the linked
 results from the archive. Its three checksum lists cover 163 files
 without overlap:
