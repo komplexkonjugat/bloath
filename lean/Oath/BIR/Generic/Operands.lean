@@ -159,19 +159,35 @@ structure Layout where
   drops : List Nat := []
   enums : EnumLayouts := []
   records : RecordLayouts := []
+  borrowed : List Nat := []
 
 def Layout.reg (l : Layout) (d : Nat) := (nth l.regs d).bind (nth l.types)
 
 def Layout.slot (l : Layout) (s : Nat) := (nth l.slots s).bind (nth l.types)
 
-def Layout.indexed (l : Layout) (slot elem idx v : Nat) : Bool :=
-  let root := (nth l.slots slot).bind (nth l.types)
-  let indexType := (nth l.regs idx).bind (nth l.types)
-  let valid := match root with
-    | some (.array t _) | some (.slice t) => t == elem
-    | _ => false
-  valid && nth l.regs v == some elem && indexType == some (.number ⟨64,false⟩) &&
-    ((nth l.types elem).any fun t => t matches .number _ | .boolean)
+-- ParamBorrow (4) includes fixed array parameters. The array type
+-- alone says how many elements there are, not who may update them.
+def Layout.sequence (l : Layout) (slot : Nat) : Option (Nat × Storage) :=
+  match l.slot slot with
+  | some (.array t n) =>
+    some (t,if l.borrowed.contains slot then .slice (some n) else .owned n)
+  | some (.slice t) => some (t,.slice none)
+  | _ => none
+
+def Layout.immutable (l : Layout) (slot : Nat) : Bool :=
+  l.sequence slot matches some (_,.slice _)
+
+def Layout.elementWidth (l : Layout) (elem : Nat) (floats := false) : Option Nat :=
+  match nth l.types elem with
+  | some (.number t) => some t.bits
+  | some .boolean => some 1
+  | some (.float w) => if floats ∧ (w = 32 ∨ w = 64) then some w else none
+  | _ => none
+
+def Layout.indexed (l : Layout) (slot elem idx v : Nat) (floats := false) : Option Shape := do
+  let (t,storage) ← l.sequence slot
+  guard (t = elem ∧ nth l.regs v = some elem ∧ l.reg idx = some (.number ⟨64,false⟩))
+  return ⟨← l.elementWidth elem floats,storage⟩
 
 structure Index where
   reg : Nat

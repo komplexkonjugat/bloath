@@ -35,10 +35,24 @@ def Arithmetic.tags : Arithmetic → Nat × Nat
   | .div => (3,30) | .rem => (4,31) | .neg => (0,9)
   | .shl => (12,32) | .shr => (13,33)
 
+-- A borrowed fixed array carries a static extent just like a local
+-- array, but only the local permits StorePlace. A slice derives its
+-- live length from its contents. A loan must resolve its own ticket.
+inductive Storage where
+  | owned (size : Nat)
+  | slice (extent : Option Nat)
+  | loan
+  deriving DecidableEq
+
+structure Shape where
+  width : Nat
+  storage : Storage
+  deriving DecidableEq
+
 inductive Check where
   | arithmetic (dst : Nat) (type : Integer) (op : Arithmetic) (x y : Nat)
-  | load (dst slot idx : Nat)
-  | store (slot idx src : Nat)
+  | load (dst slot idx : Nat) (shape : Shape)
+  | store (slot idx src : Nat) (shape : Shape)
   | bufGet (dst slot idx : Nat)
   | bufSet (slot idx src : Nat)
   | strByte (dst src idx : Nat)
@@ -68,8 +82,8 @@ inductive Action where
   | copy (dst src : Loc) (take : Bool)
   | cast (dst : Nat) (fromTy toTy : Integer) (src : Nat)
   | binary (dst : Nat) (type : Integer) (tag x y : Nat)
-  | fill (dst size src : Nat)
-  | length (dst slot : Nat)
+  | fill (dst size src width : Nat)
+  | length (dst slot : Nat) (shape : Option Shape := none)
   | strLen (dst src : Nat)
   | direct (dst width callee arity : Nat) (bytes : List Nat)
   | jump (target : Nat)
@@ -119,7 +133,7 @@ def terminalExit (p : Code) (mode : Mode) (s : State) (kind : Nat) (o : Origin) 
 def word (s : State) (r : Nat) : Option Nat := do
   match ← s.frame.get (.reg r) with
   | .word n => return n
-  | .variant .. | .array .. | .loan _ | .other _ => none
+  | .variant .. | .array .. | .owned .. | .slice .. | .loan _ | .other _ => none
 
 def operand (s : State) (width r : Nat) : Option Nat := do
   let a ← word s r
@@ -171,21 +185,43 @@ def plain (t : Integer) (tag a b : Nat) : Option Nat := do
 structure View where
   size : Nat
   read : Nat → Nat
-  store : Nat → Nat → State × Memory
+  store : Option (Nat → Nat → State × Memory) := none
 
-def view (s : State) (m : Memory) (slot : Nat) : Option View := do
+def sliceWord (xs : List Nat) (i : Nat) := (Wire.itemAt xs i).getD 0
+
+def view (s : State) (m : Memory) (slot : Nat) (shape : Option Shape) : Option View := do
   match ← s.frame.get (.slot slot) with
-  | .array n a =>
-    return ⟨n,a,fun i v => (s.write (.slot slot) (.array n (storeByte a i v)),m)⟩
+  | .owned w n a =>
+    guard (shape = some ⟨w,.owned n⟩ ∧ n < 2^64)
+    return ⟨n,a,some fun i v => (s.write (.slot slot) (.owned w n (storeByte a i v)),m)⟩
+  | .slice w xs =>
+    guard ((shape = some ⟨w,.slice none⟩ ∨ shape = some ⟨w,.slice (some xs.length)⟩) ∧
+      xs.length < 2^64)
+    return ⟨xs.length,sliceWord xs,none⟩
   | .loan t =>
-    guard (t < m.loans.next)
+    guard (shape.map Shape.storage = some .loan ∧ t < m.loans.next)
     let r ← m.loans.rights.live t
-    return ⟨r.size,fun i => m.heap (r.base+i),fun i v =>
+    guard (r.size < 2^64)
+    return ⟨r.size,fun i => m.heap (r.base+i),some fun i v =>
       ({s with frame := {s.frame with pc := s.frame.pc+1}},m.write r i v)⟩
+  | .array n a => guard shape.isNone; return ⟨n,a,none⟩
   | .word _ | .variant .. | .other _ => failure
 
-/- Resolve the guard independently of the annotation. Unknown operands
-   allow an arbitrary interaction and cannot establish the precondition. -/
+def initializer (s : State) (width size x : Nat) : Option Nat := do
+  guard (size < 2^64)
+  operand s width x
+
+-- Never inspect a cell outside the live extent.
+def readAt (s : State) (m : Memory) (d width : Nat) (a : View) (i : Nat) :
+    Option (Except Nat (State × Memory)) := do
+  if i < a.size then
+    let v := a.read i
+    guard (v < 2^width)
+    return .ok (write s d v,m)
+  return .error 3
+
+/- Resolve the guard independently of the annotation. Invalid operands
+   cannot establish a precondition. A malformed array access stops. -/
 def Check.eval (c : Check) (s : State) (m : Memory) :
     Option (Except Nat (State × Memory)) := do
   match c with
@@ -194,34 +230,35 @@ def Check.eval (c : Check) (s : State) (m : Memory) :
     let b ← word s y
     guard (a < t.modulus ∧ b < t.modulus)
     return (calculate t op a b).map fun v => (write s d v,m)
-  | .load d slot ix =>
-    let a ← view s m slot
-    let i ← word s ix
-    return if i < a.size then .ok (write s d (a.read i),m) else .error 3
-  | .store slot ix src =>
-    let a ← view s m slot
-    let i ← word s ix
-    let v ← word s src
-    return if i < a.size then .ok (a.store i v) else .error 3
+  | .load d slot ix shape =>
+    let a ← view s m slot (some shape)
+    let i ← operand s 64 ix
+    readAt s m d shape.width a i
+  | .store slot ix src shape =>
+    let a ← view s m slot (some shape)
+    let put ← a.store
+    let i ← operand s 64 ix
+    let v ← operand s shape.width src
+    return if i < a.size then .ok (put i v) else .error 3
   | .bufGet d slot ix =>
     match ← s.frame.get (.slot slot) with
     | .array n a =>
       let i ← word s ix
       return if i < n then .ok (write s d (a i),m) else .error 3
-    | .word _ | .loan _ | .variant .. | .other _ => none
+    | .word _ | .loan _ | .owned .. | .slice .. | .variant .. | .other _ => none
   | .strByte d src ix =>
     match ← s.frame.get (.reg src) with
     | .array n a =>
       let i ← word s ix
       return if i < n then .ok (write s d (a i % 256),m) else .error 3
-    | .word _ | .loan _ | .variant .. | .other _ => none
+    | .word _ | .loan _ | .owned .. | .slice .. | .variant .. | .other _ => none
   | .bufSet slot ix src =>
     match ← s.frame.get (.slot slot) with
     | .array n a =>
       let i ← word s ix
       let v ← word s src
       return if i < n then .ok (s.write (.slot slot) (.array n (storeByte a i v)),m) else .error 3
-    | .word _ | .loan _ | .variant .. | .other _ => none
+    | .word _ | .loan _ | .owned .. | .slice .. | .variant .. | .other _ => none
 
 def Precondition (c : Check) (s : State) (m : Memory) :=
   ∃ result, c.eval s m = some (.ok result)
@@ -259,8 +296,10 @@ theorem strByte_frame {s : State} (live : s.frame.get (.reg src) = some (.array 
   simp [Check.eval,live,index,ok,write,Stack.write,Frame.write,different]
 
 def Check.index (s : State) : Check → Option Nat
-  | .load _ _ i | .store _ i _ | .bufGet _ _ i | .bufSet _ i _ | .strByte _ _ i => word s i
-  | _ => none
+  -- The asserted maximum is about a u64, not an arbitrary natural.
+  | .load _ _ i _ | .store _ i _ _ => operand s 64 i
+  | .bufGet _ _ i | .bufSet _ i _ | .strByte _ _ i => word s i
+  | .arithmetic .. => none
 
 def finish (s : State) (m : Memory) (e : Exit) : Packets.Op (.run s) :=
   .tick (.stop s e) m.unwind
@@ -273,7 +312,10 @@ def checked (s : State) (m : Memory) (o : Origin) (c : Check) (b : Bounds) :
 where
   resolve : Packets.Op (.run s) :=
     match c.eval s m with
-    | none => .request []
+    | none =>
+      match c with
+      | .load .. | .store .. => finish s m .unsupported
+      | .arithmetic .. | .bufGet .. | .bufSet .. | .strByte .. => .request []
     | some (.ok (t,u)) => .tick (.run t) u
     | some (.error k) => finish s m (if b = .proved then .proofGap o else .trap k o)
 
@@ -290,7 +332,7 @@ def readTag (s : State) (decl src width : Nat) : Option Nat := do
   | .variant id tag _ =>
     guard (id = decl ∧ tag < 2^width)
     return tag
-  | .word _ | .array .. | .loan _ | .other _ => none
+  | .word _ | .array .. | .owned .. | .slice .. | .loan _ | .other _ => none
 
 def activeField (s : State) (decl slot tag field : Nat) : Bool :=
   match s.frame.get (.slot slot) with
@@ -340,18 +382,19 @@ def execute (p : Code) (mode : Mode) (s : State) (m : Memory) (i : Instruction) 
     match (do plain t tag (← word s x) (← word s y)) with
     | some v => go (write s d v)
     | none => .request []
-  | .fill d n x =>
-    match word s x with
-    | some v => go (s.write (.reg d) (.array n (fun _ => v)))
-    | none => .request []
-  | .length d slot =>
-    match view s m slot with
+  | .fill d n x width =>
+    match initializer s width n x with
+    | some v => go (s.write (.reg d) (.owned width n (fun _ => v)))
+    | none => finish s m .unsupported
+  | .length d slot shape =>
+    match view s m slot shape with
     | some a => go (write s d a.size)
-    | none => .request []
+    | none => if shape.isSome then finish s m .unsupported else .request []
   | .strLen d src =>
     match s.frame.get (.reg src) with
     | some (.array n _) => go (write s d n)
-    | none | some (.word _) | some (.loan _) | some (.variant ..) | some (.other _) => .request []
+    | none | some (.word _) | some (.loan _) | some (.owned ..) | some (.slice ..)
+    | some (.variant ..) | some (.other _) => .request []
   | .jump j => go (s.goto j)
   | .branch c y n =>
     match word s c with
@@ -417,10 +460,11 @@ theorem pure_slot (hit : fetch p (point s) = some i) (op : i.action = .pureStore
 theorem drop_frame (hit : fetch p (point s) = some i) (op : i.action = .drop slot) (w : World) :
     let t := s.write (.slot slot) (.other [])
     (∀ j, Step (dispatch p) (.run s,w) j ↔ j = (.run t,w)) ∧
-      view t w.memory slot = none ∧ t.saved = s.saved ∧
+      (∀ shape, view t w.memory slot shape = none) ∧ t.saved = s.saved ∧
       ∀ x, x ≠ .slot slot → t.frame.get x = s.frame.get x := by
   intro t
-  refine ⟨?_,by simp [t,view,Stack.write,Frame.write]; rfl,rfl,fun x ne => (assign_frame s _ x _ ne).1⟩
+  refine ⟨?_,fun _ => by simp [t,view,Stack.write,Frame.write]; rfl,rfl,
+    fun x ne => (assign_frame s _ x _ ne).1⟩
   intro j
   have h : dispatch p (.run s,w) = Packets.Op.tick (.run t) w.memory := by
     simp only [dispatch,hit,execute,op]; rfl
