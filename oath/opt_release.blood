@@ -68,18 +68,18 @@ priv fn release_wire(prog: blood.query.ClosedBundle, i: u64, views: bool) -> Vec
 
 // Only the target, export and empty ABI plan may differ. Canonical encoding
 // compares complete frames, including helper bodies, effects and origins.
-fn corresponds(p: Program, src: [u8], release: OptWire, symbol: str) fails { Problem } {
+fn corresponds(p: Program, src: [u8], release: WireImage, symbol: str) fails { Problem } {
     let a = opt_wire(src,p.platform,p.views)?
     let b = release.clone()
-    let exported = a.wire.module.functions[0].function.export_name
+    let exported = a.wire.module.functions[a.entry_frame].function.export_name
     let bad = Problem { why: "release platform, export, ABI or linked program differs" }
-    if b.wire.module.functions[0].function.export_name != .Some(symbol.clone()) ||
+    if b.wire.module.functions[b.entry_frame].function.export_name != .Some(symbol.clone()) ||
        exported is .Some(name) && name != symbol { fail bad }
     b.wire.target = a.wire.target.clone()
     b.wire.entry_abi = a.wire.entry_abi
     b.wire.library = a.wire.library.clone()
     b.wire.module.strings = a.wire.module.strings.clone()
-    b.wire.module.functions[0].function.export_name = exported.clone()
+    b.wire.module.functions[b.entry_frame].function.export_name = exported.clone()
     if !std.bytes.eq(src,b.encode()?.view_of()) { fail bad }
 }
 
@@ -112,11 +112,11 @@ priv fn release_map(m: compiler.BirModule, u: compiler.UnitInput, refs: Vec<bloo
     map
 }
 
-fn match_unit(release: OptWire, u: compiler.UnitInput, refs: Vec<blood.link.DefRef>,
+fn match_unit(release: WireImage, u: compiler.UnitInput, refs: Vec<blood.link.DefRef>,
               runtime: compiler.RtMode = .Library) fails { Problem } {
     let m = release.wire.module
     let map = release_map(m,u,refs)?
-    let f = m.functions[0].function
+    let f = m.functions[release.entry_frame].function
     let bad = Problem { why: "release frame differs from the direct unit" }
     if u.target != release.wire.target || blood.codec.pack(u.rt_mode) != blood.codec.pack(runtime) ||
        u.unchecked_bounds || counted_or_extended(u) { fail bad }
@@ -292,7 +292,7 @@ fn optimize_release(p: Program, opt: OptOptions, t: Transaction, all: ReleasePro
     r.original_sha256 = sha(before.view_of())
     let a = opt_wire(before.view_of(),opt.platform,true)?
     if r.symbol == "" {
-        r.symbol = a.wire.module.functions[0].function.export_name.clone() ?? fail Problem { why: "missing release export" }
+        r.symbol = a.wire.module.functions[a.entry_frame].function.export_name.clone() ?? fail Problem { why: "missing release export" }
     }
     corresponds(p,p.module.bytes.view_of(),a,r.symbol)?
     match_unit(a,d.original,d.refs)?

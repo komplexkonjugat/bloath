@@ -56,18 +56,17 @@ priv fn safe_callee(m: compiler.BirModule, frame: u64, calls: Vec<u32>, subject:
 // leaf releases one count per incoming call site. A missing definition,
 // a failed proof or a cycle leaves a positive count forever. In
 // particular the root can never discharge a back edge into itself.
-priv fn verified_calls(w: compiler.BirWire, bytes: [u8]) -> Vec<u32> {
+priv fn verified_calls(w: compiler.BirWire, bytes: [u8], entry: u64) -> Vec<u32> {
     let m = w.module
     let n = m.functions.len()
-    if n < 2 || m.functions[0].def != m.entry ||
-       !m.functions[0].function.blocks.any(|b| b.insts.any(|i| i.op is .Call)) { return [] }
+    if n < 2 || !m.functions[entry].function.blocks.any(|b| b.insts.any(|i| i.op is .Call)) { return [] }
     let rows = Map.new<u32,u64>()
     for i in 0..n { rows.insert(m.functions[i].def,i) }
     let parents: Vec<Vec<u64>> = [[] for _ in 0..n]
     let pending = Vec.filled(n,0u64)
     let seen = Vec.filled(n,false)
-    let work: Vec<u64> = [0]
-    seen[0] = true
+    let work: Vec<u64> = [entry]
+    seen[entry] = true
     let ready: Vec<u64> = []
     while work.len() != 0 {
         let i = work.pop() ?? return []
@@ -76,12 +75,12 @@ priv fn verified_calls(w: compiler.BirWire, bytes: [u8]) -> Vec<u32> {
                 let .Call { callee, .. } = inst.op else { continue }
                 pending[i] += 1
                 let child = rows.get_cloned(callee) ?? continue
-                if child == 0 || !(m.refs[callee.to_u64()] is .Callee) { continue }
+                if child == entry || !(m.refs[callee.to_u64()] is .Callee) { continue }
                 parents[child].push(i)
                 if !seen[child] { seen[child] = true; work.push(child) }
             }
         }
-        if i != 0 && pending[i] == 0 { ready.push(i) }
+        if i != entry && pending[i] == 0 { ready.push(i) }
     }
     if ready.len() == 0 { return [] }
     let verified = blood.prove.VerifiedModule.new(m) ?? return []
@@ -96,7 +95,7 @@ priv fn verified_calls(w: compiler.BirWire, bytes: [u8]) -> Vec<u32> {
         calls.push(f.def)
         for p in parents[i] {
             pending[p] -= 1
-            if p != 0 && pending[p] == 0 { ready.push(p) }
+            if p != entry && pending[p] == 0 { ready.push(p) }
         }
     }
     calls

@@ -62,6 +62,115 @@ fn test_candidate(p: Program, dst: Vec<u8>) -> Program fails { std.Malformed } {
     q
 }
 
+test "Report and Library recover single and simultaneous edits after moving the entry behind its callee" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    for library in [false,true] {
+        let p = if library {
+            compile_view("@inline(never) fn g(x: u32) -> u32 { x + x }
+                fn f(xs: [u32], i: u64) -> u32 { g(xs[i]) }","f")?
+        } else {
+            compile("@inline(never) fn g(x: i64) -> i64 { x + x }
+                fn f(x: i64) -> i64 { g(x) + x }","f")?
+        }
+        let original = p.module.bytes.view_of()
+        let w = opt_wire(original,p.platform,library)?
+        assert w.entry_frame == 0 && w.frames.len() == 2 && std.bytes.eq(w.encode()?.view_of(),original)
+        // Move only the physical rows and their effects. Keep the definition
+        // ids, references, names and call operands exactly as linked.
+        w.wire.module.functions.swap(0,1)
+        w.frames.swap(0,1)
+        let bytes = w.encode()?
+        let src = bytes.view_of()
+        let a = opt_wire(src,p.platform,library)?
+        let b = safety_image(src)?
+        assert a.entry_frame == 1 && b.entry_frame == 1 && a.encode()? == bytes && b.encode()? == bytes
+        assert a.frames[0].stop+blood.codec.pack(w.frames[1].raw.len()).len() == a.frames[1].start
+        let requests: Vec<SafetyRequest> = []
+        for i in 0..2 {
+            let frame = a.frames[i]
+            assert frame.start == b.frames[i].start && frame.stop == b.frames[i].stop
+            assert std.bytes.eq(src[frame.start..frame.stop],w.frames[i].raw.view_of())
+            let f = a.wire.module.functions[i].function
+            for block in f.blocks {
+                for j in 0..block.insts.len() {
+                    if !safety_action(f,a.wire.module.types,block.insts[j]).checked { continue }
+                    let s = OptSite { definition: f.def, frame: i, block: block.id.to_u64(), instruction: j }
+                    let r = b.request(s)?
+                    assert r.instruction == blood.codec.pack(block.insts[j]) && r == a.request(s)?
+                    assert r.spans.all(|span| span.start >= frame.start && span.end <= frame.stop)
+                    requests.push(move r)
+                }
+            }
+        }
+        assert requests.len() == 2
+        let leaf = requests[0].site
+        let entry = requests[1].site
+        assert leaf.definition == 1 && leaf.frame == 0 && entry.definition == 0 && entry.frame == 1
+        assert (try a.edit(src,library,leaf)) is .Err
+        let .Some(wrong) = opt_site(entry.label()) else { assert false; return }
+        assert (try a.edit(src,library,wrong)) is .Err && (try b.request(wrong)) is .Err
+        let q = test_candidate(p,bytes)?
+        q.sources.swap(0,1)
+        let options = (OptOptions { site: .Some(wrong) }).defaults(q,"")
+        assert options.site == .Some(entry)
+        let tx = opt_transaction(q,options,entry)?
+        assert tx.edit.frame_start == a.frames[1].start && tx.edit.frame_end == a.frames[1].stop
+        assert tx.edit.spans == requests[1].spans && tx.edit.spans.len() == (if library { 2u64 } else { 1u64 })
+        validate_batch(src,tx.candidate.view_of(),[requests[1].clone()])?
+        let dst = batch_bytes(src,requests)?
+        requests.reverse()
+        validate_batch(src,dst.view_of(),requests)?
+        assert (try validate_batch(src,tx.candidate.view_of(),requests)) is .Err
+        assert (try validate_edit(src,dst.view_of(),p.platform,library,false,tx.edit)) is .Err
+        // Even a literal edit that matches the candidate cannot borrow the
+        // other instruction's offset or the other frame's coordinates.
+        let forged = requests[1].clone()
+        forged.spans = requests[0].spans.clone()
+        assert (try validate_batch(src,tx.candidate.view_of(),[forged.clone()])) is .Err
+        forged.site.frame = 2
+        assert (try b.request(forged.site)) is .Err
+        forged.site = entry
+        forged.site.instruction = std.u64.MAX
+        assert (try b.request(forged.site)) is .Err
+    }
+}
+
+test "both readers refuse missing or contradictory linked effects and noncanonical framing" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let p = compile("@inline(never) fn g(x: i64) -> i64 { x }
+        fn f(x: i64) -> i64 { g(x) + x }","f")?
+    let src = p.module.bytes.view_of()
+    let w = opt_wire(src,p.platform,false)?
+    assert w.frames.len() == 2
+    let leaf = w.wire.module.functions[1].function
+    let missing: Vec<u8> = [compiler.FRAME_PACK_TAG]
+    bind.Pack.pack(leaf,mut missing.items)
+    missing.push(0)
+    let bad = leaf.clone()
+    bad.slots[0].ownership = .Lexical
+    let conflict = opt_frame(bad,w.frames[1].effects)
+    let start = w.frames[1].start
+    let overlong = [x for x in src[0..start-1]]
+    overlong.push(src[start-1]+128)
+    overlong.push(0)
+    overlong.push_bytes(src[start..src.len])
+    let extra = w.encode()?
+    extra.push(0)
+    let absent = compiler.write_envelope(w.wire.clone(),[w.frames[0].raw.clone(),move missing],31)?
+    let unequal = compiler.write_envelope(w.wire.clone(),[w.frames[0].raw.clone(),move conflict],31)?
+    w.wire.unchecked_bounds = true
+    for bytes in [move absent,move unequal,move overlong,move extra,w.encode()?] {
+        assert (try opt_wire(bytes.view_of(),p.platform,false)) is .Err
+        assert (try safety_image(bytes.view_of())) is .Err
+    }
+    let effects = w.frames[1].effects.clone()
+    bad.slots[0].ownership = .LendingTemp { loan: 0 }
+    effects.slots[0] = .LendingTemp { loan: 1 }
+    assert (try linked_effects(opt_frame(bad,effects).view_of())) is .Err
+}
+
 test "O1 rejects wrong coordinates operands framing CFG and hidden second edits" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
@@ -125,6 +234,23 @@ test "O1 pairs ownership with the operation and preserves saved caller blame" pr
     let (e,b) = test_edit(p,"0.3.6")?
     assert e.spans == [octet("ownership",810,0,1),octet("bounds",820,0,1)]
     let src = p.module.bytes.view_of()
+    let r = safety_image(src)?.request(e.site)?
+    assert r.spans == e.spans
+    let reversed = r.spans.clone()
+    reversed.reverse()
+    let invalid: Vec<Vec<OptSpan>> = [[],move reversed,[r.spans[0].clone(),r.spans[0].clone()],
+        [octet("bounds",src.len,0,1)],[octet("bounds",820,1,0)],[octet("bounds",820,0,0)]]
+    for spans in invalid {
+        assert (try literal_edit(src,spans)) is .Err
+        let wrong = r.clone()
+        wrong.spans = spans.clone()
+        assert (try batch_bytes(src,[move wrong])) is .Err
+    }
+    assert (try validate_batch(src,src,[])) is .Err
+    assert (try batch_bytes(src,[r.clone(),r.clone()])) is .Err
+    let altered = e.clone()
+    altered.frame_start += 1
+    assert (try validate_edit(src,b.view_of(),p.platform,true,false,altered)) is .Err
     for s in e.spans {
         let other = b.clone()
         other[s.start] = 0

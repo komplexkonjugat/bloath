@@ -61,7 +61,7 @@ priv fn window_input(m: compiler.BirModule, frame: u64, w: oath.prover.Window) -
     WindowInput { slots, flow: oath.prover.Flow { initial, blocks: [oath.prover.Region { ops, edges: [] }] } }
 }
 
-priv fn local_requests(image: SafetyImage, frame: u64, part: LocalPlan) -> Vec<SafetyRequest> fails { Problem } {
+priv fn local_requests(image: WireImage, frame: u64, part: LocalPlan) -> Vec<SafetyRequest> fails { Problem } {
     let w = part.window
     let definition = image.wire.module.functions[frame].def
     let out: Vec<SafetyRequest> = []
@@ -72,7 +72,7 @@ priv fn local_requests(image: SafetyImage, frame: u64, part: LocalPlan) -> Vec<S
     out
 }
 
-priv fn version_spec(src: [u8], image: SafetyImage, key: VersionKey) -> oath.core.Module fails { Problem } {
+priv fn version_spec(src: [u8], image: WireImage, key: VersionKey) -> oath.core.Module fails { Problem } {
     let bad = Problem { why: "invalid guarded version" }
     if key.format != "oath.safety.guarded.v1" || key.original != sha(src) || key.parts.len() == 0 ||
        key.requests.len() > (oath.core.MAX_DECLARATIONS-2)/2 { fail bad }
@@ -99,7 +99,7 @@ priv fn version_spec(src: [u8], image: SafetyImage, key: VersionKey) -> oath.cor
     safety_module(sha(blood.codec.pack(key).view_of()),combined,[r.site for r in requests])?
 }
 
-priv fn suggest_versions(src: [u8], image: SafetyImage, frame: u64) -> Option<VersionProof> fails { Problem } {
+priv fn suggest_versions(src: [u8], image: WireImage, frame: u64) -> Option<VersionProof> fails { Problem } {
     let m = image.wire.module
     let flow = safety_flow(m,frame,false,image.calls)?
     let key = VersionKey { original: sha(src), frame }

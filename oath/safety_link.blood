@@ -24,7 +24,7 @@ fn safety_link(prog: blood.query.ClosedBundle, i: u64) -> Vec<u8> fails { Proble
         }
     }
     let m = linked.wire.module
-    if linked.gaps.len() != 0 || m.functions.len() == 0 || m.functions[0].def != m.entry ||
+    if linked.gaps.len() != 0 || !m.functions.any(|row| row.def == m.entry) ||
        m.entry.to_u64() >= linked.row_hashes.len() || !linked.row_hashes[m.entry.to_u64()].eq(entry) ||
        linked.wire.target != prog.target || linked.wire.unchecked_bounds { fail bad }
     compiler.write_envelope(move linked.wire,move linked.frames,compiler.WIRE_VERSION) ?? fail bad
@@ -34,11 +34,11 @@ fn safety_link(prog: blood.query.ClosedBundle, i: u64) -> Vec<u8> fails { Proble
 // inputs come from the same closed unit. Compare the entire translation
 // used by the proof (including every edge, operand, entry fact and kill),
 // then recover every edited instruction again in direct coordinates.
-fn match_safety_unit(image: SafetyImage, u: compiler.UnitInput, refs: Vec<blood.link.DefRef>,
+fn match_safety_unit(image: WireImage, u: compiler.UnitInput, refs: Vec<blood.link.DefRef>,
                      requests: Vec<SafetyRequest>) fails { Problem } {
     let bad = Problem { why: "linked safety obligations differ from the selected LLVM unit" }
     let m = image.wire.module
-    let f = m.functions[0].function
+    let f = m.functions[image.entry_frame].function
     if u.target != image.wire.target || u.unchecked_bounds || u.leaves.len() != 0 ||
        f.def != m.entry || u.function.slots.len() != f.slots.len() ||
        u.function.reg_types.len() != f.reg_types.len() || u.function.params.len() != f.params.len() { fail bad }
@@ -61,10 +61,10 @@ fn match_safety_unit(image: SafetyImage, u: compiler.UnitInput, refs: Vec<blood.
             calls.push(id)
         }
     }
-    if safety_flow(m,0,false,image.calls)? != safety_flow(direct,0,false,calls)? { fail bad }
+    if safety_flow(m,image.entry_frame,false,image.calls)? != safety_flow(direct,0,false,calls)? { fail bad }
     for request in requests {
         let s = request.site
-        if s.frame != 0 || s.definition != f.def { fail bad }
+        if s.frame != image.entry_frame || s.definition != f.def { fail bad }
         let inst = u.function.blocks[s.block].insts[s.instruction]
         if inst.origin != request.origin || compiler.bir_op_name(inst.op) !=
             compiler.bir_op_name(f.blocks[s.block].insts[s.instruction].op) { fail bad }

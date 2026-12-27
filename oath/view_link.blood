@@ -102,8 +102,8 @@ fn validate_library(w: compiler.BirWire, entry: blood.Hash, units: Vec<blood.lin
     }
     strings.push(w.target.clone())
     if m.strings != strings { fail bad }
-    let frames = compiler.read_envelope_with_frames(m.bytes.view_of(),compiler.WIRE_VERSION) ?? fail bad
-    if frames.frames.len() != n { fail bad }
+    let image = wire_image(m.bytes.view_of())?
+    if image.frames.len() != n { fail bad }
     let seen = Set.new<compiler.BirRef>()
     for i in 0..n {
         let row = m.functions[i]
@@ -114,10 +114,7 @@ fn validate_library(w: compiler.BirWire, entry: blood.Hash, units: Vec<blood.lin
         let sym = unit.symbol ?? fail bad
         if m.names[i].name != compiler.symbol_wire_name(sym) ||
            m.refs[j] != (compiler.BirRef.Callee { sym: compiler.symbol_hash(sym) }) { fail bad }
-        let raw = frames.frames[i]
-        let at = 0u64
-        let decoded = compiler.unpack_function_checked(raw.view_of(),mut at,m.refs,m.types,true) ?? fail bad
-        if at != raw.len() || !plain_effects(row.function,decoded.frames ?? fail bad) { fail bad }
+        if !plain_effects(row.function,image.frames[i].effects) { fail bad }
     }
 }
 

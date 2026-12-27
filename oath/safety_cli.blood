@@ -224,19 +224,20 @@ priv fn entry_requirement(f: compiler.BirFunction, source: Source, trap: u32, or
     found
 }
 
-fn review_safety(src: [u8], image: SafetyImage, source: Source, proof: Option<SafetyProof>,
+fn review_safety(src: [u8], image: WireImage, source: Source, proof: Option<SafetyProof>,
                  bounds: Vec<InputBound> = []) -> SafetyReview fails { Problem } {
     let s = SafetyReview {}
     let m = image.wire.module
-    let f = m.functions[0].function
-    if mutable_sequence(m) is .Some(why) { s.unmodeled_once(why) }
+    let frame = image.entry_frame
+    let f = m.functions[frame].function
+    if mutable_sequence(m,frame) is .Some(why) { s.unmodeled_once(why) }
     if bounds.len() == 0 && inferred_indices(src,image)? is .Some(v) {
         s.inferred = v.sites.clone()
         s.nodes += v.nodes
         s.fuel += v.usage.fuel
     }
     if proof is .Some(batch) {
-        let verdict = replay_safety(src,0,batch,bounds)?
+        let verdict = replay_safety(src,frame,batch,bounds)?
         s.nodes += verdict.nodes
         s.fuel += verdict.usage.fuel
         if verdict.remaining.len() > 0 {
@@ -245,7 +246,7 @@ fn review_safety(src: [u8], image: SafetyImage, source: Source, proof: Option<Sa
         }
     }
     let eligible = s.unmodeled.len() == 0
-    s.inventory(f,m.types,source,proof,.Some(m.entry),safety_data(m,f,image.calls))
+    s.inventory(f,m.types,source,proof,.Some(m.entry),safety_data(m,f,image.calls),frame)
     if bounds.len() == 0 && proof is .None && source.clauses.len() == 0 && s.inferred.len() == 0 &&
        s.remaining.len() == 0 && s.stock_only.len() == 0 && eligible &&
        (s.unmodeled.len() == 0 || f.blocks.len() != 0 && f.blocks[0].term is .Switch) {
@@ -256,8 +257,8 @@ fn review_safety(src: [u8], image: SafetyImage, source: Source, proof: Option<Sa
             .Ok((usage,nodes)) => return SafetyReview { guard_free: true, nodes, fuel: usage.fuel }
         }
     }
-    if bounds.len() == 0 && s.remaining.len() != 0 && suggest_versions(src,image,0)? is .Some(p) {
-        let version = check_versions(src,0,p)?
+    if bounds.len() == 0 && s.remaining.len() != 0 && suggest_versions(src,image,frame)? is .Some(p) {
+        let version = check_versions(src,frame,p)?
         s.guards = move version.blocks
         s.conditional = move version.sites
         s.nodes += version.nodes
@@ -268,11 +269,11 @@ fn review_safety(src: [u8], image: SafetyImage, source: Source, proof: Option<Sa
 
 fn SafetyReview.inventory(mut s: SafetyReview, f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>,
                           source: Source, proof: Option<SafetyProof>, entry: Option<u32> = .None,
-                          data: SafetyData = SafetyData {}) {
+                          data: SafetyData = SafetyData {}, frame: u64 = 0) {
     if f.budget is .Some { s.unmodeled_once("function budget") }
     for b in f.blocks {
         // The terminator follows the last instruction in the v31 frame.
-        let end = OptSite { definition: f.def, frame: 0, block: b.id.to_u64(), instruction: b.insts.len() }
+        let end = OptSite { definition: f.def, frame, block: b.id.to_u64(), instruction: b.insts.len() }
         match b.term {
             .Trap { kind: .RequiresViolation, origin } if entry == .Some(f.def) && entry_requirement(f,source,b.id,origin) => {}
             .Trap { kind: .BoundsCheck, .. } if proof is .Some && constant_length_trap(f,b.id) => {}
@@ -283,7 +284,7 @@ fn SafetyReview.inventory(mut s: SafetyReview, f: compiler.BirFunction, types: V
         for j in 0..b.insts.len() {
             let inst = b.insts[j]
             let a = safety_action(f,types,inst,data)
-            let site = OptSite { definition: f.def, frame: 0, block: b.id.to_u64(), instruction: j }
+            let site = OptSite { definition: f.def, frame, block: b.id.to_u64(), instruction: j }
             if a.rule is .Opaque && borrowed_index(f,types,inst,data) is .None {
                 s.record_open(site,compiler.bir_op_name(inst.op),source.location(inst.origin))
             }
@@ -428,16 +429,16 @@ priv fn inspect_safety(tool: Compiler, mut batch: Checkout, input: Capture, opt:
     let bytes = safety_link(prog,i)?
     let src = bytes.view_of()
     let image = safety_image(src)?
-    let source = describe(batch.read.sites,def,input.single_file,image.wire.module.functions[0].function)?
+    let source = describe(batch.read.sites,def,input.single_file,image.wire.module.functions[image.entry_frame].function)?
     if !target.matches(source) { fail bad }
-    let proof = propose_safety(src,image,0,opt.bounds)?
+    let proof = propose_safety(src,image,image.entry_frame,opt.bounds)?
     let s = review_safety(src,image,source,proof,opt.bounds)?
     let k = tool.lib.key
     let library = blood.Hash { a: k.a,b: k.b,c: k.c,d: k.d }
     let r = Report { file: opt.file.clone(), target: target.name.clone(), mode: "safety",
         platform: prog.target.clone(), std_store: library.hex(), compiler_image: tool.id.image.hex(),
         bir: blood.digest("oath.bir.v1",src).hex(), subject: sha(src) }
-    if mutable_sequence(image.wire.module) is .Some(why) {
+    if mutable_sequence(image.wire.module,image.entry_frame) is .Some(why) {
         r.reason = why
     } else if s.conditional.len() != 0 {
         r.verdict = "CONDITIONAL"

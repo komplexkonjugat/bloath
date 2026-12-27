@@ -3,46 +3,10 @@
 /// through a second round of stock check inference.
 namespace oath
 
-struct SafetyImage {
-    wire: compiler.BirWire
-    frames: Vec<Vec<u8>>
-    starts: Vec<u64>
-    calls: Vec<u32>
-}
-
-fn safety_image(bytes: [u8]) -> SafetyImage fails { Problem } {
-    let bad = Problem { why: "invalid or noncanonical v31 safety input" }
-    if compiler.WIRE_VERSION != 31 { fail bad }
-    let d = compiler.read_envelope_with_frames(bytes,31) ?? fail bad
-    let m = d.wire.module
-    let n = d.frames.len()
-    if d.wire.unchecked_bounds || n == 0 || m.functions.len() != n { fail bad }
-    let seen = Set.new<u32>()
-    // Measure the exact suffix, including every variable-sized frame
-    // length. Logical definitions need not be physical frame numbers.
-    let tail: Vec<u8> = []
-    bind.Pack.pack(m.services,mut tail.items)
-    bind.Pack.pack(m.names,mut tail.items)
-    bind.Pack.pack(m.runtime,mut tail.items)
-    bind.Pack.pack(d.wire.library,mut tail.items)
-    if tail.len() > bytes.len { fail bad }
-    let stop = bytes.len-tail.len()
-    let starts = Vec.filled(n,0u64)
-    for i in 0..n {
-        let j = n-1-i
-        let row = m.functions[j]
-        if row.def != row.function.def || row.def.to_u64() >= m.refs.len() || !seen.insert(row.def) { fail bad }
-        let size = d.frames[j].len()
-        let prefix = blood.codec.pack(size).len()
-        if size+prefix > stop { fail bad }
-        starts[j] = stop-size
-        if !std.bytes.eq(bytes[stop-size..stop],d.frames[j].view_of()) { fail bad }
-        stop -= size+prefix
-    }
-    let original = compiler.write_envelope(d.wire.clone(),d.frames.clone(),31) ?? fail bad
-    if !std.bytes.eq(original.view_of(),bytes) { fail bad }
-    let calls = verified_calls(d.wire,bytes)
-    SafetyImage { wire: move d.wire, frames: move d.frames, starts, calls }
+fn safety_image(bytes: [u8]) -> WireImage fails { Problem } {
+    let image = wire_image(bytes)?
+    image.calls = verified_calls(image.wire,bytes,image.entry_frame)
+    image
 }
 
 @derive(Eq, bind.Pack)
@@ -55,32 +19,24 @@ struct SafetyRequest {
     spans: Vec<OptSpan>
 }
 
-fn SafetyImage.request(image: SafetyImage, s: OptSite) -> SafetyRequest fails { Problem } {
-    let bad = Problem { why: "not a recoverable checked v31 site" }
-    if s.frame >= image.frames.len() { fail bad }
+fn WireImage.request(image: WireImage, s: OptSite) -> SafetyRequest fails { Problem } {
+    let (instruction,spans) = image.fields(s)?
     let m = image.wire.module
     let f = m.functions[s.frame].function
-    if f.def != s.definition { fail bad }
-    let frame = image.frames[s.frame]
-    let base = image.starts[s.frame]
-    let start = base + inst_start(frame.view_of(),f,s)?
     let inst = f.blocks[s.block].insts[s.instruction]
-    if !safety_action(f,m.types,inst).checked { fail bad }
-    let spans = opt_fields(inst,start)?
-    let bytes = blood.codec.pack(inst)
-    let stop = start+bytes.len()-blood.codec.pack(inst.body_start).len()-blood.codec.pack(inst.body_len).len()
-    let last = start
-    for span in spans {
-        if span.start < last || span.end != span.start+1 || span.end > stop ||
-           frame[span.start-base] != span.before || span.before == span.after { fail bad }
-        last = span.end
+    if !safety_action(f,m.types,inst).checked {
+        fail Problem { why: "not a recoverable checked v31 site" }
     }
-    SafetyRequest { site: s, origin: inst.origin, instruction: move bytes, spans }
+    SafetyRequest { site: s, origin: inst.origin, instruction, spans }
 }
 
 fn batch_bytes(src: [u8], requests: Vec<SafetyRequest>) -> Vec<u8> fails { Problem } {
     let spans: Vec<OptSpan> = []
-    for r in requests { spans.append_move(r.spans.clone()) }
+    // Requests can be permuted. The fields within one request cannot.
+    for r in requests {
+        check_spans(src,0,0,src.len,r.spans)?
+        spans.append_move(r.spans.clone())
+    }
     spans.sort_by(|x: OptSpan, y: OptSpan| -> Ordering {
         if x.start < y.start { .Less } else if x.start == y.start { .Equal } else { .Greater }
     })
@@ -91,28 +47,11 @@ fn batch_bytes(src: [u8], requests: Vec<SafetyRequest>) -> Vec<u8> fails { Probl
 // checks all the original's entry, edge and guard obligations together.
 fn validate_batch(src: [u8], dst: [u8], requests: Vec<SafetyRequest>) fails { Problem } {
     let bad = Problem { why: "candidate differs from simultaneous checked-site edits" }
-    let a = safety_image(src)?
+    let a = wire_image(src)?
     if src.len != dst.len || !std.bytes.eq(batch_bytes(src,requests)?.view_of(),dst) { fail bad }
-    let b = safety_image(dst)?
-    let touched = Set.new<u64>()
     for r in requests {
         if a.request(r.site)? != r { fail bad }
-        let _ = touched.insert(r.site.frame)
     }
-    for r in requests {
-        let s = r.site
-        promote(mut a.wire.module.functions[s.frame].function.blocks[s.block].insts[s.instruction])?
-    }
-    let m = a.wire.module
-    for i in 0..a.frames.len() {
-        if !touched.contains(i) { continue }
-        let pos = 0u64
-        let f = compiler.unpack_function_checked(a.frames[i].view_of(),mut pos,m.refs,m.types,true) ?? fail bad
-        let expected = m.functions[i].function
-        if pos != a.frames[i].len() || opt_frame(f.function,f.frames) != a.frames[i] ||
-           blood.codec.pack(expected) != blood.codec.pack(b.wire.module.functions[i].function) { fail bad }
-        a.frames[i] = opt_frame(expected,f.frames)
-    }
-    let canonical = compiler.write_envelope(move a.wire,move a.frames,31) ?? fail bad
-    if !std.bytes.eq(canonical.view_of(),dst) { fail bad }
+    let _ = wire_image(dst)?
+    check_promotions(move a,dst,[r.site for r in requests])?
 }

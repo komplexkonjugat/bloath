@@ -39,9 +39,9 @@ priv fn borrowed_index(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>
 // Check the index against the live slot, then forget the element. No
 // instruction or edge between these two transfers can use a word result.
 // Keep the original instruction numbers for mixed blocks and reports.
-priv fn inferred_flow(image: SafetyImage) -> (oath.prover.Flow,Vec<Vec<u64>>) fails { Problem } {
+priv fn inferred_flow(image: WireImage) -> (oath.prover.Flow,Vec<Vec<u64>>) fails { Problem } {
     let m = image.wire.module
-    let f = m.functions[0].function
+    let f = m.functions[image.entry_frame].function
     let data = safety_data(m,f,image.calls)
     let flow = frame_flow(f,m.types,m.entry,true,data)?
     let positions: Vec<Vec<u64>> = []
