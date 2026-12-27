@@ -67,13 +67,119 @@ def Check.roles : Check → List Wire.Role
   | .load .. => [.ownership,.bounds]
   | .store .. | .bufGet .. | .bufSet .. | .strByte .. => [.bounds]
 
+-- Every field selection carries the layout of its parent. A record
+-- with the same arity as a tuple or a different record is distinct.
+inductive Form where
+  | tuple
+  | record (decl : Nat)
+  | variant (decl tag : Nat)
+  deriving DecidableEq
+
+abbrev FieldPath := List (Form × Nat)
+
+def Form.pack : Form → List Datum → Datum
+  | .tuple => .tuple
+  | .record id => .record id
+  | .variant id k => .variant id k
+
+def Form.unpack (f : Form) : Datum → Option (List Datum)
+  | .tuple xs => if f = .tuple then some xs else none
+  | .record id xs => if f = .record id then some xs else none
+  | .variant id k xs => if f = .variant id k then some xs else none
+  | .word _ | .owned .. | .slice .. | .buffer .. | .bufferRef .. | .loan _ | .text _ | .fixed _ | .other _ => none
+
+def Datum.readPath (v : Datum) : FieldPath → Option Datum
+  | [] => some v
+  | (f,i)::path => do
+    let fields ← f.unpack v
+    let child ← Wire.itemAt fields i
+    child.readPath path
+
+def Datum.writePath (v value : Datum) : FieldPath → Option Datum
+  | [] => some value
+  | (f,i)::path => do
+    let fields ← f.unpack v
+    let child ← Wire.itemAt fields i
+    return f.pack (fields.set i (← child.writePath value path))
+
+def gather (s : State) (args : List Nat) := args.mapM (fun r => s.frame.get (.reg r))
+
+def projectField (s : State) (src : Loc) (path : FieldPath) : Option Datum := do
+  (← s.frame.get src).readPath path
+
+def updateField (s : State) (slot src : Nat) (path : FieldPath) : Option Datum := do
+  (← s.frame.get (.slot slot)).writePath (← s.frame.get (.reg src)) path
+
+def validText (xs : List Nat) := decide (xs.length < 2^64) && xs.all (· < 256)
+
+def text (s : State) (src : Nat) : Option (List Nat) := do
+  match ← s.frame.get (.reg src) with
+  | .text xs => guard (validText xs); return xs
+  | .word _ | .owned .. | .slice .. | .buffer .. | .bufferRef .. | .loan _ | .fixed _ | .other _
+  | .variant .. | .tuple .. | .record .. => none
+
+def sameText (s : State) (x y : Nat) : Option Nat := do
+  let a ← text s x
+  let b ← text s y
+  return (decide (a = b)).toNat
+
+def sliceWord (xs : List Nat) (i : Nat) := (Wire.itemAt xs i).getD 0
+
+-- Keep sharing in the constant pool. Rows refer to previously computed
+-- values by pool index; repeated references never expand a tree of copies.
+inductive InitNode where
+  | word (n : Nat)
+  | text (bytes : List Nat)
+  | make (form : Form) (children : List Nat)
+  | array (width : Option Nat) (children : List Nat)
+  deriving DecidableEq
+
+structure Initializer where
+  root : Nat
+  rows : List (Nat × InitNode)
+  deriving DecidableEq
+
+@[simp] def Datum.asWord : Datum → Option Nat
+  | .word n => some n
+  | .owned .. | .slice .. | .buffer .. | .bufferRef .. | .loan _ | .text _ | .fixed _ | .other _
+  | .variant .. | .tuple .. | .record .. => none
+
+-- Fixed arrays of words use the same representation as MakeArrayRepeat.
+-- Other fixed arrays keep every element but have no scalar access rule.
+def arrayData (width : Option Nat) (xs : List Datum) : Option Datum := do
+  match width with
+  | none => return .fixed xs
+  | some w =>
+    let raw ← xs.mapM Datum.asWord
+    guard (raw.all (· < 2^w))
+    return .owned w raw.length (sliceWord raw)
+
+def arrayArgs (s : State) (width : Option Nat) (args : List Nat) : Option Datum :=
+  (gather s args).bind (arrayData width)
+
+def InitNode.eval (prior : List (Nat × Datum)) : InitNode → Option Datum
+  | .word v => some (.word v)
+  | .text xs => some (.text xs)
+  | .make form ids => form.pack <$> ids.mapM (fun i => prior.lookup i)
+  | .array width ids => (ids.mapM (fun i => prior.lookup i)).bind (arrayData width)
+
+def Initializer.eval (c : Initializer) : Option Datum := do
+  let values ← c.rows.foldlM (fun acc (i,row) => do
+    return (i,← row.eval acc) :: acc) []
+  values.lookup c.root
+
 inductive Action where
   | guard (check : Check) (mode : Bounds)
   | borrow (dst slot idx : Nat) (type : BorrowType)
   | literal (dst value : Nat)
+  | baked (dst : Nat) (value : Initializer)
   | pureOpaque (dst : Nat) (width : Nat := 0)
   | enumTag (dst width decl src : Nat)
-  | variantRead (dst width decl slot tag field : Nat) (bytes : List Nat)
+  | make (dst : Nat) (form : Form) (args : List Nat)
+  | array (dst : Nat) (width : Option Nat) (args : List Nat)
+  | extract (dst : Nat) (src : Loc) (path : FieldPath)
+  | update (slot src : Nat) (path : FieldPath) (take : Bool)
+  | variantRead (dst decl : Nat) (src : Loc) (tag field : Nat) (bytes : List Nat)
   | pureStore (slot : Nat)
   | drop (slot : Nat)
   | complement (dst width src : Nat)
@@ -86,7 +192,9 @@ inductive Action where
   | binary (dst : Nat) (type : Integer) (tag x y : Nat)
   | fill (dst size src width : Nat)
   | length (dst slot : Nat) (shape : Option Shape := none)
+  | strConst (dst : Nat) (bytes : List Nat)
   | strLen (dst src : Nat)
+  | strEq (dst x y : Nat)
   | direct (dst width callee arity : Nat) (bytes : List Nat)
   | jump (target : Nat)
   | branch (cond yes no : Nat)
@@ -132,10 +240,7 @@ def terminalExit (p : Code) (mode : Mode) (s : State) (kind : Nat) (o : Origin) 
       .trap kind site.2 (some site.1)
   else .trap kind o
 
-def word (s : State) (r : Nat) : Option Nat := do
-  match ← s.frame.get (.reg r) with
-  | .word n => return n
-  | .variant .. | .array .. | .buffer .. | .bufferRef .. | .owned .. | .slice .. | .loan _ | .other _ => none
+def word (s : State) (r : Nat) : Option Nat := (s.frame.get (.reg r)).bind Datum.asWord
 
 def operand (s : State) (width r : Nat) : Option Nat := do
   let a ← word s r
@@ -193,8 +298,6 @@ structure View where
   read : Nat → Nat
   store : Option (Nat → Nat → State × Memory) := none
 
-def sliceWord (xs : List Nat) (i : Nat) := (Wire.itemAt xs i).getD 0
-
 -- Even a duplicated ticket is usable only at its granted binding.
 def Memory.region (m : Memory) (ticket slot : Nat) (kind : LoanKind) : Option Region := do
   guard (ticket < m.loans.next)
@@ -218,7 +321,7 @@ def view (s : State) (m : Memory) (slot : Nat) (shape : Option Shape) : Option V
     guard (shape = some ⟨r.width,.loan none⟩ ∨ shape = some ⟨r.width,.loan (some r.size)⟩)
     return ⟨r.size,fun i => m.heap (r.base+i),some fun i v =>
       (advance s,m.write r i v)⟩
-  | .buffer .. | .bufferRef .. | .array .. | .word _ | .variant .. | .other _ => failure
+  | .buffer .. | .bufferRef .. | .text .. | .fixed .. | .word _ | .variant .. | .record .. | .tuple .. | .other _ => failure
 
 -- An owned buffer is a value at a particular frame location. Only an
 -- inout operand names shared storage, by a live, width-checked ticket.
@@ -240,7 +343,8 @@ def bufferView (s : State) (m : Memory) (slot : Nat) (ty : BufferType) (inout : 
     let r ← m.region t slot .buffer
     guard (inout = true ∧ ty = .word r.width)
     return ⟨r.size,fun i => .word (m.heap (r.base+i)),fun i v => (advance s,m.write r i v)⟩
-  | .word _ | .owned .. | .slice .. | .array .. | .bufferRef .. | .variant .. | .other _ => none
+  | .word _ | .owned .. | .slice .. | .text .. | .fixed .. | .bufferRef ..
+  | .variant .. | .tuple .. | .record .. | .other _ => none
 
 def initializer (s : State) (width size x : Nat) : Option Nat := do
   guard (size < 2^64)
@@ -283,7 +387,8 @@ def Check.eval (c : Check) (s : State) (m : Memory) :
       | .word v =>
         guard (v < 2^width)
         return .ok (write s d v,m)
-      | .owned .. | .slice .. | .buffer .. | .bufferRef .. | .array .. | .loan _ | .variant .. | .other _ => none
+      | .owned .. | .slice .. | .buffer .. | .bufferRef .. | .text .. | .fixed .. | .loan _
+      | .variant .. | .tuple .. | .record .. | .other _ => none
     else return .error 3
   | .bufSet slot ix src width shared =>
     let a ← bufferView s m slot (.word width) shared
@@ -291,38 +396,35 @@ def Check.eval (c : Check) (s : State) (m : Memory) :
     let v ← operand s width src
     return if i < a.size then .ok (a.put i v) else .error 3
   | .strByte d src ix =>
-    match ← s.frame.get (.reg src) with
-    | .array n a =>
-      let i ← word s ix
-      return if i < n then .ok (write s d (a i % 256),m) else .error 3
-    | .word _ | .loan _ | .owned .. | .slice .. | .buffer .. | .bufferRef .. | .variant .. | .other _ => none
+    let xs ← text s src
+    let i ← operand s 64 ix
+    return if i < xs.length then .ok (write s d (sliceWord xs i),m) else .error 3
 
 def Precondition (c : Check) (s : State) (m : Memory) :=
   ∃ result, c.eval s m = some (.ok result)
 
 -- A string is a sequence of bytes. The index is into the current
 -- register value, including when that value was copied from a slot.
-theorem strByte_iff {s : State} (live : s.frame.get (.reg src) = some (.array n a))
-    (index : word s ix = some i) :
-    Precondition (.strByte d src ix) s m ↔ i < n := by
-  by_cases ok : i < n <;> simp [Precondition,Check.eval,live,index,ok]
+theorem strByte_iff (live : text s src = some xs) (index : operand s 64 ix = some i) :
+    Precondition (.strByte d src ix) s m ↔ i < xs.length := by
+  by_cases ok : i < xs.length <;> simp [Precondition,Check.eval,live,index,ok]
 
-theorem strByte_frame {s : State} (live : s.frame.get (.reg src) = some (.array n a))
-    (index : word s ix = some i) (ok : i < n) (different : src ≠ d) :
-    let t := write s d (a i % 256)
+theorem strByte_frame (live : text s src = some xs)
+    (index : operand s 64 ix = some i) (ok : i < xs.length) (different : src ≠ d) :
+    let t := write s d (sliceWord xs i)
     (Check.strByte d src ix).eval s m = some (.ok (t,m)) ∧
-      t.frame.get (.reg src) = some (.array n a) := by
-  simp [Check.eval,live,index,ok,write,Stack.write,Frame.write,different]
+      text t src = some xs := by
+  exact ⟨by simp [Check.eval,live,index,ok],by
+    simpa [text,write,Stack.write,Frame.write,different] using live⟩
 
 def Check.index (s : State) : Check → Option Nat
   -- The asserted maximum is about a u64, not an arbitrary natural.
   | .load _ _ i _ | .store _ i _ _ => operand s 64 i
-  | .strByte _ _ i => word s i
-  | .arithmetic .. | .bufGet .. | .bufSet .. => none
+  | .arithmetic .. | .bufGet .. | .bufSet .. | .strByte .. => none
 
-def Check.bufferOp : Check → Bool
-  | .bufGet .. | .bufSet .. => true
-  | .arithmetic .. | .load .. | .store .. | .strByte .. => false
+def Check.rejectsMax : Check → Bool
+  | .bufGet .. | .bufSet .. | .strByte .. => true
+  | .arithmetic .. | .load .. | .store .. => false
 
 def finish (s : State) (m : Memory) (e : Exit) : Packets.Op (.run s) :=
   .tick (.stop s e) m.unwind
@@ -330,7 +432,7 @@ def finish (s : State) (m : Memory) (e : Exit) : Packets.Op (.run s) :=
 def checked (s : State) (m : Memory) (o : Origin) (c : Check) (b : Bounds) :
     Packets.Op (.run s) :=
   if let .indexMax n := b then
-    if c.bufferOp then finish s m .unsupported else
+    if c.rejectsMax then finish s m .unsupported else
     if (c.index s).any (n < ·) then finish s m (.proofGap o) else resolve
   else resolve
 where
@@ -338,8 +440,8 @@ where
     match c.eval s m with
     | none =>
       match c with
-      | .load .. | .store .. | .bufGet .. | .bufSet .. => finish s m .unsupported
-      | .arithmetic .. | .strByte .. => .request []
+      | .load .. | .store .. | .bufGet .. | .bufSet .. | .strByte .. => finish s m .unsupported
+      | .arithmetic .. => .request []
     | some (.ok (t,u)) => .tick (.run t) u
     | some (.error k) => finish s m (if b = .proved then .proofGap o else .trap k o)
 
@@ -348,25 +450,24 @@ theorem replacement (h : Precondition c s m) (o : Origin) :
   obtain ⟨⟨t,u⟩,ok⟩ := h
   simp only [checked,checked.resolve,ok]
 
--- A represented enum records the nominal definition, active variant
--- and one opaque token per field. No equation about field contents is
--- needed. For a general aggregate the tag keeps its old full range.
+-- Switch and payload operations check the same nominal definition.
 def readTag (s : State) (decl src width : Nat) : Option Nat := do
   match ← s.frame.get (.reg src) with
   | .variant id tag _ =>
     guard (id = decl ∧ tag < 2^width)
     return tag
-  | .word _ | .array .. | .buffer .. | .bufferRef .. | .owned .. | .slice .. | .loan _ | .other _ => none
+  | .word _ | .text .. | .fixed .. | .tuple .. | .record .. | .buffer .. | .bufferRef ..
+  | .owned .. | .slice .. | .loan _ | .other _ => none
 
-def activeField (s : State) (decl slot tag field : Nat) : Bool :=
-  match s.frame.get (.slot slot) with
-  | some (.variant id k fields) => decide (id = decl ∧ k = tag ∧ field < fields.length)
-  | _ => false
+def Leaf.accepts : Leaf → Datum → Bool
+  | .word w,.word n => decide (n < 2^w)
+  | .text,.text bytes => validText bytes
+  | _,_ => false
 
--- Record contents are still opaque, one token per declared field.
 def BorrowType.accepts : BorrowType → Datum → Bool
-  | .record _ fields,.other data => decide (data.length = fields)
-  | .text _,.array n _ => decide (n < 2^64)
+  | .record _ id fields,.record decl data =>
+    decide (decl = id ∧ data.length = fields.length) && (fields.zip data).all fun (ty,v) => ty.accepts v
+  | .text _,.text bytes => validText bytes
   | _,_ => false
 
 def execute (p : Code) (mode : Mode) (s : State) (m : Memory) (i : Instruction) :
@@ -375,7 +476,6 @@ def execute (p : Code) (mode : Mode) (s : State) (m : Memory) (i : Instruction) 
   match i.action with
   | .guard c b => checked s m i.origin c b
   -- The compiler's Proved tag is checked against the live object buffer.
-  -- A borrowed record stays opaque; it cannot manufacture a loan or word.
   | .borrow d slot ix elem =>
     match bufferView s m slot (.object elem) false, operand s 64 ix with
     | some a, some j =>
@@ -386,13 +486,35 @@ def execute (p : Code) (mode : Mode) (s : State) (m : Memory) (i : Instruction) 
       else finish s m (.proofGap i.origin)
     | none,_ | some _,none => finish s m .unsupported
   | .literal d v => go (write s d v)
+  | .baked d c =>
+    match c.eval with
+    | some v => go (s.write (.reg d) v)
+    | none => finish s m .unsupported
   | .pureOpaque d width => .assign (.reg d) width
+  | .make d f args =>
+    match gather s args with
+    | some fields => go (s.write (.reg d) (f.pack fields))
+    | none => finish s m .unsupported
+  | .array d width args =>
+    match arrayArgs s width args with
+    | some xs => go (s.write (.reg d) xs)
+    | none => finish s m .unsupported
+  | .extract d src path =>
+    match projectField s src path with
+    | some v => go (s.write (.reg d) v)
+    | none => finish s m .unsupported
+  | .update slot src path take =>
+    match updateField s slot src path with
+    | some v => go (s.write (.slot slot) v (if take then some (.reg src) else none))
+    | none => finish s m .unsupported
   | .enumTag d width decl x =>
     match readTag s decl x width with
     | some k => go (write s d k)
-    | none => .assign (.reg d) width
-  | .variantRead d width decl slot tag field bytes =>
-    if activeField s decl slot tag field then .assign (.reg d) width else .request bytes
+    | none => finish s m .unsupported
+  | .variantRead d decl src tag field bytes =>
+    match projectField s src [(.variant decl tag,field)] with
+    | some v => go (s.write (.reg d) v)
+    | none => .request bytes
   | .pureStore slot => .assign (.slot slot) 0
   | .drop slot => go (release s slot)
   | .complement d width x =>
@@ -432,11 +554,15 @@ def execute (p : Code) (mode : Mode) (s : State) (m : Memory) (i : Instruction) 
     match view s m slot shape with
     | some a => go (write s d a.size)
     | none => finish s m .unsupported
+  | .strConst d xs => go (s.write (.reg d) (.text xs))
   | .strLen d src =>
-    match s.frame.get (.reg src) with
-    | some (.array n _) => go (write s d n)
-    | none | some (.word _) | some (.loan _) | some (.buffer ..) | some (.owned ..) | some (.slice ..)
-    | some (.bufferRef ..) | some (.variant ..) | some (.other _) => .request []
+    match text s src with
+    | some xs => go (write s d xs.length)
+    | none => finish s m .unsupported
+  | .strEq d x y =>
+    match sameText s x y with
+    | some b => go (write s d b)
+    | none => finish s m .unsupported
   | .jump j => go (s.goto j)
   | .branch c y n =>
     match word s c with
@@ -455,11 +581,11 @@ def execute (p : Code) (mode : Mode) (s : State) (m : Memory) (i : Instruction) 
   | .interrupt => .interrupt i.origin
   | .direct _ _ _ _ bytes | .effect bytes => .request bytes
 
-theorem strLen_frame {s : State} (live : s.frame.get (.reg src) = some (.array n a))
-    (different : src ≠ d) :
-    execute p mode s m {action := .strLen d src} = .tick (.run (write s d n)) m ∧
-    (write s d n).frame.get (.reg src) = some (.array n a) := by
-  simp [execute,live,write,Stack.write,Frame.write,different]
+theorem strLen_frame (live : text s src = some xs) (different : src ≠ d) :
+    execute p mode s m {action := .strLen d src} = .tick (.run (write s d xs.length)) m ∧
+    text (write s d xs.length) src = some xs := by
+  exact ⟨by simp [execute,live],by
+    simpa [text,write,Stack.write,Frame.write,different] using live⟩
 
 def dispatch (p : Code) : (i : Config) → Packets.machine.Op i
   | (.stop ..,_) => Packets.Op.done

@@ -71,17 +71,6 @@ def constNode (prior : Nat) : Read ConstNode := do
   | 10 => return .text (← string)
   | _ => return .variantSummary (← string)
 
-def ConstNode.summary : ConstNode → Baked
-  | .unit => .literal .unit 0
-  | .boolean b => .literal .boolean b.toNat
-  | .scalar t v => .literal t v
-  | .record id _ => .data (.record id)
-  | .enumeration id .. => .data (.enumeration id)
-  | .tuple xs => .product xs.length
-  | .array xs => .items xs.length
-  | .text _ => .data .text
-  | _ => .unsupported
-
 inductive Representation where
   | normal | c (noPad : Bool) | transparent | tagged (kind : Kind)
   | targetInt (kind : Nat) (signed : Bool) | union
@@ -191,6 +180,70 @@ def plainTypes (types : List Kind) (decls : List Nominal) (drop : Bool := false)
       let next := step seen
       if next == seen then seen else close n next
   close types.length []
+
+-- Check the reachable part of a baked pool against its declared type.
+-- Demand travels backwards from the root; the resulting nodes run in
+-- wire order. An unrelated summary in the same pool is immaterial.
+structure Pool where
+  types : List Kind
+  structs : List StructDef
+  plain : List Bool
+  nodes : List ConstNode
+
+abbrev Demand := List (Nat × Nat)
+
+def Pool.node (p : Pool) (t : Kind) : ConstNode → Option (InitNode × Demand)
+  | .unit => do
+    guard (t = .unit)
+    return (.word 0,[])
+  | .boolean b => do
+    guard (t = .boolean)
+    return (.word b.toNat,[])
+  | .scalar k n => do
+    guard (t = k ∧ (k matches .number _ | .float _))
+    guard (n < 2^(← k.wordWidth))
+    return (.word n,[])
+  | .text xs => do
+    guard (t = .text ∧ validText xs)
+    return (.text xs,[])
+  | .tuple ids => do
+    let .tuple ts := t | none
+    guard (ids.length = ts.length)
+    return (.make .tuple ids,ids.zip ts)
+  | .record id fields => do
+    guard (t = .record id)
+    let [decl] := p.structs.filter (·.id == id) | none
+    let (_,ts) ← decl.layout p.types
+    let names := decl.fields.items.map Field.name
+    -- Blood resolves named initializers in declaration order, even when
+    -- the fields in the pool were written in another order.
+    guard (fields.length = names.length ∧ names.Pairwise (· ≠ ·))
+    let ids ← names.mapM fun name => fields.lookup name
+    return (.make (.record id) ids,ids.zip ts)
+  | .array ids => do
+    let .array elem n := t | none
+    guard (ids.length = n)
+    let kind ← nth p.types elem
+    guard ((nth p.plain elem).getD false)
+    return (.array kind.wordWidth ids,ids.map (·,elem))
+  | _ => none
+
+def Pool.collect (p : Pool) (acc : Demand × List (Nat × InitNode)) (entry : ConstNode × Nat) :
+    Option (Demand × List (Nat × InitNode)) := do
+  let (need,rows) := acc
+  let (node,i) := entry
+  let some ty := need.lookup i | return acc
+  guard ((nth p.plain ty).getD false)
+  guard (need.all fun (j,u) => j != i || u == ty)
+  let (payload,deps) ← p.node (← nth p.types ty) node
+  guard (deps.all (·.1 < i))
+  return (deps ++ need.filter (·.1 != i),(i,payload)::rows)
+
+def Pool.compile (p : Pool) (root ty : Nat) : Option Initializer := do
+  guard ((nth p.plain ty).getD false)
+  let (missing,rows) ← (p.nodes.take (root+1)).zipIdx.reverse.foldlM p.collect ([(root,ty)],[])
+  guard missing.isEmpty
+  return ⟨root,rows⟩
 
 inductive AbiParam where
   | scalar (kind : Kind) | boolean | enumeration (id : Nat)

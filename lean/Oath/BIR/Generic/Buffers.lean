@@ -126,11 +126,11 @@ theorem buffer_bounds (live : bufferView s m slot (.word w) shared = some a)
       checked s m o set .proved = finish s m (.proofGap o) := by
   simp [checked,checked.resolve,Check.eval,live,index,value,Nat.not_lt.mpr bad]
 
-theorem buffer_max (s : State) (m : Memory) (o : Origin) (n : Nat) (h : c.bufferOp = true) :
+theorem buffer_max (s : State) (m : Memory) (o : Origin) (n : Nat) (h : c.rejectsMax = true) :
     checked s m o c (.indexMax n) = finish s m .unsupported := by
   simp only [checked,h,ite_true]
 
-theorem buffer_invalid (kind : c.bufferOp = true) (bad : c.eval s m = none) :
+theorem buffer_invalid (kind : c.rejectsMax = true) (bad : c.eval s m = none) :
     ¬Precondition c s m ∧ ∀ o b, checked s m o c b = finish s m .unsupported := by
   refine ⟨by simp [Precondition,bad],?_⟩
   intro o b
@@ -383,7 +383,7 @@ theorem wrapper_store {id : Nat} (root : l.slot slot = some (.record id)) (decl 
   change fieldOp l ⟨slot,[.field 0 ty]⟩ v false = _
   delta fieldOp
   simp [show Place.fields ⟨slot,[.field 0 ty]⟩ = true from rfl,root,wrapper,reg,valid,regular,
-    rw,Layout.inout,owned,guard]
+    rw,Layout.inout,owned,guard,plainOp]
 
 end V31
 end Oath.BIR.Generic

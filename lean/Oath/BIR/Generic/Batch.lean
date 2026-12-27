@@ -243,7 +243,14 @@ def interior (s : State) (m : Memory) : Action → Prop
   | .binary _ t tag x y => ∃ v, (do plain t tag (← word s x) (← word s y)) = some v
   | .length _ slot shape => ∃ a, view s m slot shape = some a
   | .bufLen _ slot ty shared | .bufField _ slot ty shared => ∃ a, bufferView s m slot ty shared = some a
-  | .strLen _ x => ∃ n a, s.frame.get (.reg x) = some (.array n a)
+  | .make _ _ args => ∃ vs, gather s args = some vs
+  | .array _ width args => ∃ v, arrayArgs s width args = some v
+  | .baked _ c => ∃ v, c.eval = some v
+  | .extract _ src path => ∃ v, projectField s src path = some v
+  | .update slot src path _ => ∃ v, updateField s slot src path = some v
+  | .enumTag _ width decl x => ∃ k, readTag s decl x width = some k
+  | .strLen _ x => ∃ xs, text s x = some xs
+  | .strEq _ x y => ∃ b, sameText s x y = some b
   | .branch x .. => word s x = some 0 ∨ word s x = some 1
   | _ => True
 
@@ -300,9 +307,7 @@ theorem guard_frame {c : Check} {mode : Bounds} (ok : c.eval s m = some (.ok (t,
       contradiction
   case strByte =>
     simp [Check.eval,Option.bind_eq_some_iff] at ok
-    obtain ⟨val,_,ok⟩ := ok
-    cases val <;> simp [Option.bind_eq_some_iff] at ok
-    obtain ⟨_,_,ok⟩ := ok
+    obtain ⟨_,_,_,_,ok⟩ := ok
     split at ok <;> cases ok <;> exact ⟨rfl,rfl,rfl⟩
 
 theorem Body.Verified.frame_step {b : Body} {u : World} (v : b.Verified known n typed) (input : typed args)
@@ -325,22 +330,13 @@ theorem Body.Verified.frame_step {b : Body} {u : World} (v : b.Verified known n 
   | branch =>
     rw [op] at operands
     rcases operands with h | h <;> simp only [resolveCall,op,execute,h] <;> exact .tick ⟨rfl,rfl,rfl⟩
-  | strLen =>
-    rw [op] at operands
-    obtain ⟨_,_,h⟩ := operands
-    simp only [resolveCall,op,execute,h]
-    exact .tick ⟨rfl,rfl,rfl⟩
-  | copy | complement | negWrap | cast | fill | switch | length | bufLen | bufField | binary =>
+  | copy | complement | negWrap | cast | fill | switch | length | bufLen | bufField | binary
+  | make | array | extract | update | enumTag | strLen | strEq | baked =>
     rw [op] at operands
     obtain ⟨_,h⟩ := operands
     simp only [resolveCall,op,execute,h]
     exact .tick ⟨rfl,rfl,rfl⟩
   | pureOpaque | pureStore => simp only [resolveCall,op,execute]; exact .assign
-  | enumTag =>
-    simp only [resolveCall,op,execute]
-    split
-    · exact .tick ⟨rfl,rfl,rfl⟩
-    · exact .assign
   | _ => simp [supported,op,interior,resolveCall,execute] at localOp operands ⊢ <;> exact .tick ⟨rfl,rfl,rfl⟩
 
 theorem Framed.next {s t : State} {u z : World} {pkt : Packets.Op (.run s)}

@@ -195,7 +195,7 @@ theorem access_invalid (kind : c matches .load .. | .store ..) (bad : c.eval s m
   cases b with
   | checked | proved => exact .inl (fail ..)
   | indexMax max =>
-    have allowed : c.bufferOp = false := by cases c <;> first | rfl | contradiction
+    have allowed : c.rejectsMax = false := by cases c <;> first | rfl | contradiction
     by_cases h : (c.index s).any (max < ·)
     · exact .inr ⟨max,rfl,by simp [checked,allowed,h]⟩
     · exact .inl (by simp [checked,allowed,h,fail])
