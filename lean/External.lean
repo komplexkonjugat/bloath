@@ -152,6 +152,7 @@ def main (args : List String) : IO Unit := do
   let generic := names.filter fun n => n.startsWith "Oath.BIR.Generic." ||
     n.startsWith "Checks.Multisite." || n.startsWith "Refusal.batch_"
   unless ["V31.inventory","Loans.bracket","Memory.frame","opaque_step","blame_rewrite",
+          "V31.floatCast_range","V31.floatCast_checked","V31.floatCast_frame",
           "assign_iff","assign_step","assign_frame","pure_register","pure_slot",
           "bufGet_iff","bufSet_iff","bufSet_frame","Batch.Exact.buffer",
           "strLen_frame","strByte_iff","strByte_frame","Batch.Exact.oneBound","Batch.Exact.strByte",
@@ -165,6 +166,7 @@ def main (args : List String) : IO Unit := do
             (fun n => generic.contains s!"Oath.BIR.Generic.{n}") &&
       ["unsafe_among_safe","opaque_index","proof_gap","late_visit",
        "vec_decode","vec_refusal","stale_buffer","data_decode","data_frames",
+       "floatCast_decode","floatCast_refusal",
        "enum_decode","enum_refusal","inactive_payload",
        "string_decode","drop_decode","stale_drop","stale_string",
        "call_decode","call_denied","unknown_return"].all

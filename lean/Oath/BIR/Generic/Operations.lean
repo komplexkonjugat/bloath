@@ -120,19 +120,75 @@ def binaryOp (l : Layout) : Read Decoded := do
   if op matches 5 | 6 | 7 | 9 | 10 | 11 | 34 | 35 then return plainOp (.binary d t op x y)
   return none
 
+-- Integer casts retain their word semantics. Conversion to f32 or f64
+-- can round, so only a fresh, uninterpreted destination is available.
+def castResult (l : Layout) (d a b k x : Nat) : Decoded :=
+  if nth l.regs x = some a ∧ nth l.regs d = some b then
+    match nth l.types a, nth l.types b with
+    | some (.number t),some (.number u) =>
+      if (k = 0 ∧ t.signed ∧ t.bits < u.bits) ∨ (k = 1 ∧ !t.signed ∧ t.bits < u.bits) ∨
+          (k = 2 ∧ u.bits < t.bits) ∨ (k = 9 ∧ t.bits = u.bits) then
+        plainOp (.cast d t u x)
+      else none
+    | some (.number t),some (.float w) =>
+      if t.bits ≤ 64 ∧ (w = 32 ∨ w = 64) ∧ ((k = 3 ∧ t.signed) ∨ (k = 4 ∧ !t.signed)) then
+        plainOp (.pureOpaque d 0)
+      else none
+    | _,_ => none
+  else none
+
 def castOp (l : Layout) : Read Decoded := do
   let d ← uint
   let a ← uint
   let b ← uint
   let k ← tag 10
   let x ← uint
-  let some (.number t) := nth l.types a | return none
-  let some (.number u) := nth l.types b | return none
-  if nth l.regs x ≠ some a ∨ nth l.regs d ≠ some b then return none
-  if (k = 0 ∧ t.signed ∧ t.bits < u.bits) ∨ (k = 1 ∧ !t.signed ∧ t.bits < u.bits) ∨
-      (k = 2 ∧ u.bits < t.bits) ∨ (k = 9 ∧ t.bits = u.bits) then
-    return plainOp (.cast d t u x)
-  return none
+  return castResult l d a b k x
+
+-- 2^127 is finite in both formats. Even the magnitude of the most
+-- negative signed input fits below it. No exact rounding law is assumed.
+theorem floatCast_range {t : Integer} (size : t.bits ≤ 64) (raw : n < t.modulus) :
+    (t.value n).natAbs < 2^127 := by
+  have limit : t.modulus < 2^127 :=
+    Nat.lt_of_le_of_lt (Nat.pow_le_pow_right (by decide : 2 > 0) size) (by decide)
+  unfold Integer.value
+  split
+  · rw [← Int.natAbs_neg,Int.neg_sub,← Int.ofNat_sub (Nat.le_of_lt raw),Int.natAbs_natCast]
+    exact Nat.lt_of_le_of_lt (Nat.sub_le ..) limit
+  · rw [Int.natAbs_natCast]
+    exact Nat.lt_trans raw limit
+
+theorem floatCast_checked (ok : castResult l d a b k x = some (.pureOpaque dst width,fields)) :
+    dst = d ∧ width = 0 ∧ fields = [] ∧ nth l.regs x = some a ∧ nth l.regs d = some b ∧
+      ∃ t w, nth l.types a = some (.number t) ∧ nth l.types b = some (.float w) ∧
+        (w = 32 ∨ w = 64) ∧ ((k = 3 ∧ t.signed) ∨ (k = 4 ∧ !t.signed)) ∧
+        ∀ n, n < t.modulus → (t.value n).natAbs < 2^127 := by
+  unfold castResult at ok
+  split at ok
+  · next regs =>
+    split at ok
+    · split at ok <;> cases ok
+    · next t w src dest =>
+      split at ok
+      · next good =>
+        cases ok
+        exact ⟨rfl,rfl,rfl,regs.1,regs.2,t,w,src,dest,good.2.1,good.2.2,
+          fun _ => floatCast_range good.1⟩
+      · contradiction
+    · contradiction
+  · contradiction
+
+-- Every possible conversion result is admitted. Every step preserves
+-- the world, the caller and every location except this destination.
+theorem floatCast_frame (ok : castResult l d a b k x = some (.pureOpaque dst width,fields))
+    (hit : fetch p (point s) = some i) (op : i.action = .pureOpaque dst width) (w : World) :
+    (∀ j, Step (dispatch p) (.run s,w) j ↔ ∃ v, (.run (s.write (.reg d) v),w) = j) ∧
+      ∀ v, (s.write (.reg d) v).saved = s.saved ∧
+        ∀ y, y ≠ .reg d → (s.write (.reg d) v).frame.get y = s.frame.get y := by
+  obtain ⟨rfl,rfl,_⟩ := floatCast_checked ok
+  have h : dispatch p (.run s,w) = Packets.Op.assign (.reg dst) 0 := by
+    simp only [dispatch,hit,execute,op]; rfl
+  exact ⟨fun _ => assign_iff h,fun v => ⟨rfl,fun y ne => (assign_frame s _ y v ne).1⟩⟩
 
 def fieldOp (l : Layout) (p : Place) (v : Nat) (load : Bool) : Decoded := do
   guard (p.fields && (l.slot p.slot).isSome)
