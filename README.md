@@ -15,7 +15,7 @@
 
 Blood Oath is a formal verifier for [Blood](https://github.com/anomalyco/blood). Tests check examples. Blood Oath checks that a function finishes safely and returns the promised result **on every permitted input**.
 
-Write the simple, slow version and mark it `@oath`. Pin its behavior outside the implementation as an [Oath](docs/OATHS.md) in `oath.lock`. You or a coding agent can rewrite the algorithm and every proof. Blood Oath reads the new code and checks the proof from scratch against your pinned Oath. Whoever rewrites the code cannot weaken the promise.
+Write the simple, slow version and mark it `@oath`. Pin its behavior as an [Oath](docs/OATHS.md) in `oath.lock`. Keep that file under separate review. You or a coding agent can rewrite the algorithm and the proofs. Blood Oath checks the new proof from scratch against the pinned Oath and refuses a weaker guarantee.
 
 The [Proof Kernel](kernel/core/) uses dependent type theory. It runs in pure Blood without a solver or Lean. Separate [Lean 4 proofs](lean/README.md) establish the soundness of its logic.
 
