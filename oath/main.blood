@@ -346,6 +346,16 @@ priv fn verify_contract(tool: Compiler, mut batch: Checkout, input: Capture, opt
                 if site is .Some(at) { report.unknown_at = .Some(locate(p, at)) }
                 report.diagnostic = move diagnostic
                 report.reason = why
+                // A plain function may exceed the scalar trace fragment
+                // (for example two u64 inputs). Only a translation refusal
+                // can take this route. Keep failed proofs and budgets final.
+                if opt.can_inspect() && p.contract_policy() is .Source && p.sources[0].clauses.len() == 0 &&
+                   (try trace(p)) is .Err && (try inspect_safety(tool,mut batch,input,opt,target)) is .Ok(local) {
+                    if local.verdict == "PROVED" && local.safety is .Some(SafetyReview { guard_free: true, .. }) {
+                        return local
+                    }
+                    report.safety = move local.safety
+                }
                 return report
             }
         }
@@ -370,7 +380,7 @@ priv fn verify_target(tool: Compiler, mut batch: Checkout, input: Capture, opt: 
 {
     let r = if opt.safety { Report { file: opt.file.clone(), target: target.name.clone() } }
         else { verify_contract(tool,mut batch,input,opt,target) }
-    if !opt.can_inspect() || r.code() != 2 || r.goals != "" || r.diagnostic is .Some { return r }
+    if !opt.can_inspect() || r.code() != 2 || r.goals != "" || r.diagnostic is .Some || r.safety is .Some { return r }
     let reviewed = try { inspect_safety(tool,mut batch,input,opt,target)? } catch {
         Problem { why } => {
             if opt.safety || r.reason.contains("self-contained BIR entry") { r.reason = why }

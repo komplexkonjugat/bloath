@@ -236,6 +236,44 @@ priv fn check_safety_module(spec: oath.core.Module, certificate: [u8]) -> (oath.
     (usage,nodes)
 }
 
+// Zero proposed edits says nothing about safety. For a guard-free frame,
+// require a closed transfer for every operation and check the complete
+// flow theorem on the original. There is no guard theorem or edit request.
+fn guard_free_flow(src: [u8], image: SafetyImage) -> Option<(oath.core.Usage,u64)> fails { Problem } {
+    let m = image.wire.module
+    let f = m.functions[0].function
+    // A marked unary i64 entry uses the bounded reference policy.
+    if f.params.len() == 1 && (is_signed(m,f.return_type) || is_signed(m,f.params[0].ty)) { return .None }
+    if f.def != m.entry || f.needs.len() != 0 || f.fails is .Some || f.uses_arena || f.budget is .Some ||
+       f.wired.len() != 0 || f.call_caps.len() != 0 || f.call_muts.len() != 0 ||
+       f.params.any(|p| p.convention != .Read) || !f.blocks.any(|b| b.term is .Return) { return .None }
+    let flow = safety_flow(m,0)?
+    for i in 0..f.blocks.len() {
+        let b = f.blocks[i]
+        if !(b.term is .Return | .Jump | .Branch | .Switch) { return .None }
+        for j in 0..b.insts.len() {
+            let a = flow.blocks[i].ops[j]
+            // In particular, inferred indices, NoWrap, NonZero and
+            // InRange still have premises even without an emitted check.
+            if a.checked || !(a.rule is .Literal | .Copy | .Take | .Cast | .Compare | .Fill | .Length | .Mask | .Bits ||
+                b.insts[j].op is .Binary { op: .IntAddWrap | .IntSubWrap | .IntMulWrap, .. } && !(a.rule is .Opaque)) {
+                return .None
+            }
+        }
+    }
+    let plan = oath.prover.propose(flow) ?? return .None
+    if plan.sites.len() != 0 || plan.results.any(|row| row.any(|r| r.shape is .Unknown)) { return .None }
+    verify_original(image,0)?
+    let key = ("oath.guard-free.v1",sha(src),plan.clone())
+    let spec = safety_module(sha(blood.codec.pack(key).view_of()),conditions(flow,plan)?,[])?
+    let g = Tree {}
+    let b = g.prim(.Bool)
+    let yes = g.prim(.True)
+    let refl = g.builtin(.Refl,[b,yes])
+    let proof = spec.certificate([g.close(refl)?]) ?? fail Problem { why: "guard-free certificate limit" }
+    .Some(check_safety_module(spec,proof.view_of())?)
+}
+
 fn replay_safety(src: [u8], frame: u64, p: SafetyProof, approved: Vec<InputBound> = []) -> SafetyVerdict fails { Problem } {
     let image = safety_image(src)?
     if frame != p.frame || strata(src,image,frame,approved)?.support != p.support {

@@ -113,7 +113,7 @@ build. Only these entries and the helpers they call, directly or indirectly,
 qualify for proof-directed optimization. Blood Oath leaves all other
 functions to stock Blood, with no safety analysis, `--explain` lines or
 changes to BIR or LLVM IR. With no entries, `--explain` reports
-`0 verified, 0 optimized in LLVM IR`.
+`0 verified, 0 optimized in LLVM IR`. The flag changes only the report.
 
 From `release-examples/`, `blood-oath build prime --release -o prime.so`
 selects a shared library because the package declares FFI symbols without
@@ -143,6 +143,15 @@ Both exit 2. `load` reports `CONDITIONAL`: six arithmetic checks across
 three blocks need bounds on every visit. `synth` reports `UNKNOWN` with
 eight remaining checks, including a `BufGet` on `k.context`. This is
 read-only inspection. The guarded blocks stay checked.
+
+A pure function with no contract clauses can have a complete safety
+proof even when it contains no checks to remove. For example,
+`fn mask(x: u64, y: u64) -> u64 { x ^ y }` exceeds the scalar input limit.
+The local checker verifies every instruction and terminator and checks
+the flow proof against the linked function. The report shows
+`safety.guard_free: true`. Calls, assertions, traps and unmodeled
+operations prevent this result. This proof covers local safety only.
+It gives no termination guarantee and authorizes no edits.
 
 In a loop such as `while i < xs.len { n = xs[i]; i += 1 }`, the
 [checker](../oath/safety_conditions.blood) relates the length register

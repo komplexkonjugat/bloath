@@ -12,6 +12,7 @@ struct SafetyGoal {
 
 @derive(std.Json)
 struct SafetyReview {
+    guard_free: bool = false
     checked: Vec<SafetyGoal> = []
     inferred: Vec<OptSite> = []
     @std.Json(omit_empty: true)
@@ -28,12 +29,13 @@ struct SafetyReview {
 // A batch can justify individual edits while leaving the function open.
 // Inspection and project builds must agree on when local safety is complete.
 fn SafetyReview.complete(s: SafetyReview) -> bool {
-    s.checked.len()+s.inferred.len() != 0 && s.remaining.len() == 0 &&
+    (s.guard_free || s.checked.len()+s.inferred.len() != 0) && s.remaining.len() == 0 &&
         s.unmodeled.len() == 0 && s.conditional.len() == 0 && s.stock_only.len() == 0
 }
 
 fn SafetyReview.render(s: SafetyReview, file: str) -> str {
     let text = "  safety      ${s.checked.len()+s.inferred.len()} proved, ${s.remaining.len()+s.stock_only.len()} remaining (read-only)\n"
+    if s.guard_free { text = "  safety      guard-free function, all operations checked (read-only)\n" }
     for site in s.inferred { text.push("  proved      ${site.label()} index < length (already inferred by Blood)\n") }
     for site in s.stock_only { text.push("  goal        ${site.label()} index < length (inferred by Blood, unverified by Blood Oath)\n") }
     for row in s.checked {
@@ -79,6 +81,34 @@ priv fn safety_goal(inst: compiler.BirInst, source: Source, site: OptSite) -> Op
     .Some(SafetyGoal { site, operation: op, at: source.location(inst.origin), obligation: goal })
 }
 
+// Blood lowers [value; N] to a comparison of the written length with
+// the array length, even when both are the same literal. For a guarded
+// proof, check every incoming edge to that bounds trap. Keep the branch
+// and the trap in the executable. A guard-free proof never uses this case.
+priv fn constant_length_trap(f: compiler.BirFunction, trap: u32) -> bool {
+    if trap == 0 { return false }
+    let found = false
+    for b in f.blocks {
+        match b.term {
+            .Jump { target } => if target == trap { return false }
+            .Switch { cases, default_bb, .. } => if default_bb == trap || cases.any(|c| c.block == trap) { return false }
+            .Branch { then_bb, else_bb, cond, .. } => {
+                if then_bb == trap { return false }
+                if else_bb != trap { continue }
+                let n = b.insts.len()
+                if n < 3 { return false }
+                let .Binary { op: .Eq, dst, lhs, rhs, .. } = b.insts[n-1].op else { return false }
+                let .Const { dst: x, value: .Scalar { scalar: a, bits: i } } = b.insts[n-3].op else { return false }
+                let .Const { dst: y, value: .Scalar { scalar: d, bits: j } } = b.insts[n-2].op else { return false }
+                if dst != cond || lhs != x || rhs != y || a != d || compiler.is_float(a) || i != j { return false }
+                found = true
+            }
+            .Trap | .Return | .Interrupt => {}
+        }
+    }
+    found
+}
+
 fn review_safety(src: [u8], image: SafetyImage, source: Source, proof: Option<SafetyProof>,
                  bounds: Vec<InputBound> = []) -> SafetyReview fails { Problem } {
     let s = SafetyReview {}
@@ -99,6 +129,12 @@ fn review_safety(src: [u8], image: SafetyImage, source: Source, proof: Option<Sa
         }
     }
     for b in f.blocks {
+        match b.term {
+            .Trap { kind: .BoundsCheck, .. } if proof is .Some && constant_length_trap(f,b.id) => {}
+            .Trap { kind, .. } => s.unmodeled.push("Trap (${compiler.trap_name(kind)})")
+            .Interrupt => s.unmodeled.push("Interrupt")
+            .Return | .Jump | .Branch | .Switch => {}
+        }
         for j in 0..b.insts.len() {
             let inst = b.insts[j]
             let a = safety_action(f,m.types,inst)
@@ -115,6 +151,13 @@ fn review_safety(src: [u8], image: SafetyImage, source: Source, proof: Option<Sa
                 s.checked.push(move row)
             } else { s.remaining.push(move row) }
         }
+    }
+    if bounds.len() == 0 && proof is .None && source.clauses.len() == 0 && s.inferred.len() == 0 &&
+       s.remaining.len() == 0 && s.stock_only.len() == 0 && s.unmodeled.len() == 0 &&
+       guard_free_flow(src,image)? is .Some((usage,nodes)) {
+        s.guard_free = true
+        s.nodes = nodes
+        s.fuel = usage.fuel
     }
     if bounds.len() == 0 && s.remaining.len() != 0 && suggest_versions(src,image,0)? is .Some(p) {
         let version = check_versions(src,0,p)?
@@ -178,7 +221,7 @@ priv fn inspect_safety(tool: Compiler, mut batch: Checkout, input: Capture, opt:
     r
 }
 
-// Service wiring and private declarations can require a real binary root.
+// Service wiring can require a real binary root.
 // Select the unique definition in that closure, never a synthesized caller.
 priv fn program_safety(mut tool: Compiler, input: Capture, db: str, opt: Options, target: Target)
     -> Report needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
