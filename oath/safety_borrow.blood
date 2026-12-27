@@ -1,0 +1,78 @@
+/// A borrowed Vec element is a LoadPlace, with the index repeated in
+/// the ownership Read. This path is for inspecting stock bounds only.
+/// A Copy can clone owned storage and a checked read needs a real edit
+/// proof for both tags. Neither enters this translation.
+namespace oath
+
+priv fn vector_field(types: Vec<compiler.BirTypeNode>, data: SafetyData, ty: u32) -> Option<u32> {
+    let .Some(.Struct { def }) = types.get_cloned(ty.to_u64()) else { return .None }
+    let fields = data.records.get_view(def) ?? return .None
+    if fields.len() != 1 || !(types.get_cloned(fields[0].to_u64()) is .Some(.Buf)) { return .None }
+    .Some(fields[0])
+}
+
+priv fn borrowed_index(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst: compiler.BirInst,
+                       data: SafetyData) -> Option<oath.prover.Action> {
+    let .LoadPlace { dst, place } = inst.op else { return .None }
+    let .Some(.Read { dst: d, access: .Root { at }, .. }) = inst.ownership else { return .None }
+    if dst != d || at != place || place.projections.len() != 2 { return .None }
+    let .Field { field_idx: 0, field_ty } = place.projections[0] else { return .None }
+    let .Index { index, elem_ty, bounds: .Proved } = place.projections[1] else { return .None }
+    let slot = place.root.to_u64()
+    let root = f.slots.get_view(slot) ?? return .None
+    if vector_field(types,data,root.ty) != .Some(field_ty) ||
+       types.get_cloned(field_ty.to_u64()) != .Some(.Buf { elem: elem_ty }) ||
+       f.reg_types.get_cloned(dst.to_u64()) != .Some(elem_ty) ||
+       reg_type(f,types,index) != .Some(.Scalar { scalar: .U64 }) { return .None }
+    match types.get_cloned(elem_ty.to_u64()) {
+        .Some(.Str) => {}
+        .Some(.Struct { def }) => {
+            let fields = data.records.get_view(def) ?? return .None
+            if !fields.all(|t| types.get_cloned(t.to_u64()) is .Some(.Str | .Scalar | .Bool)) { return .None }
+        }
+        _ => return .None
+    }
+    let n = f.slots.len()
+    .Some(oath.prover.Action { rule: .Load, dst: n+dst.to_u64(), x: slot, y: n+index.to_u64(), checked: true })
+}
+
+// Check the index against the live slot, then forget the element. No
+// instruction or edge between these two transfers can use a word result.
+// Keep the original instruction numbers for mixed blocks and reports.
+priv fn inferred_flow(image: SafetyImage) -> (oath.prover.Flow,Vec<Vec<u64>>) fails { Problem } {
+    let m = image.wire.module
+    let f = m.functions[0].function
+    let data = safety_data(m,f,image.calls)
+    let flow = frame_flow(f,m.types,m.entry,true,data)?
+    let positions: Vec<Vec<u64>> = []
+    let borrowed = false
+    for i in 0..flow.blocks.len() {
+        let ops: Vec<oath.prover.Action> = []
+        let row: Vec<u64> = []
+        for j in 0..flow.blocks[i].ops.len() {
+            let inst = f.blocks[i].insts[j]
+            let a = flow.blocks[i].ops[j]
+            if borrowed_index(f,m.types,inst,data) is .Some(guard) {
+                borrowed = true
+                ops.push(guard)
+                row.push(j)
+                a = oath.prover.Action { rule: .PureOpaque, dst: guard.dst }
+            }
+            a.checked = !a.checked && a.rule is .Load | .Store && stock_index(f,m.types,inst,a)
+            ops.push(a)
+            row.push(j)
+        }
+        flow.blocks[i].ops = move ops
+        positions.push(move row)
+    }
+    // A for-loop first copies the whole parameter into a temporary.
+    // The length belongs to that copy, even when the input has no BufLen.
+    if borrowed && f.def == m.entry {
+        for p in f.params {
+            if vector_field(m.types,data,p.ty) is .Some {
+                flow.initial.values[p.slot.to_u64()] = oath.prover.Bounds { shape: .Array, hi: std.u64.MAX }
+            }
+        }
+    }
+    (move flow,move positions)
+}

@@ -382,7 +382,7 @@ def resolveCall (known : Summaries) (i : Instruction) : Instruction :=
 def supported (known : Summaries) (i : Instruction) : Bool :=
   match i.action with
   | .direct _ _ g n _ => decide (known.lookup g = some n)
-  | .effect .. | .variantRead .. | .trap .. | .interrupt | .guard _ (.indexMax _) => false
+  | .effect .. | .variantRead .. | .borrow .. | .trap .. | .interrupt | .guard _ (.indexMax _) => false
   | _ => true
 
 def Body.closed (b : Body) (known : Summaries) : Bool :=

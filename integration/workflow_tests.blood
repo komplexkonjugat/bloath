@@ -244,6 +244,36 @@ test "stock bounds on unsupported elements retain the open read and write sites"
 }
 
 @timeout(secs: 120)
+test "slice goals keep the source range and string boundary checks" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-windows")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/ranges.blood","@oath fn part(b: [u8], lo: u64, hi: u64) -> u64 { b[lo..hi].len() }
+        @oath fn text(s: str, lo: u64, hi: u64) -> u64 { s[lo..hi].len() }")?
+    for verb in ["prove","check","goals"] {
+        let rows = report(exe,dir,[verb.clone(),"ranges.blood"],2)?
+        assert rows.len() == 2
+        for (i,op,expr,why) in [
+            (0u64,"SliceSub","b[lo..hi]","start <= end <= length"),
+            (1u64,"StrSlice","s[lo..hi]","start <= end <= byte length and both offsets are UTF-8 boundaries")
+        ] {
+            let r = rows.at(i)?
+            let s = r.get("safety")?
+            assert r.get("verdict")?.as_str() == .Some("UNKNOWN")
+            assert s.get("checked")?.len() == 0 && s.get("inferred")?.len() == 0 && s.get("remaining")?.len() == 1
+            let g = s.get("remaining")?.at(0)?
+            let open = s.get("open_sites")?.at(0)?
+            assert g.get("operation")?.as_str() == .Some(op.clone()) && g.get("obligation")?.as_str() == .Some(why.clone())
+            assert g.get("site")? == open.get("site")? && g.get("at")? == open.get("at")?
+            assert g.get("at")?.get("expression")?.as_str() == .Some(expr.clone())
+        }
+    }
+}
+
+@timeout(secs: 120)
 test "a checked index inside a call stays visible at the argument use" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {

@@ -55,6 +55,7 @@ def Check.roles : Check → List Wire.Role
 
 inductive Action where
   | guard (check : Check) (mode : Bounds)
+  | borrow (dst slot idx : Nat)
   | literal (dst value : Nat)
   | pureOpaque (dst : Nat) (width : Nat := 0)
   | enumTag (dst width decl src : Nat)
@@ -286,6 +287,13 @@ def execute (s : State) (m : Memory) (i : Instruction) : Packets.Op (.run s) :=
   let go := fun t => Packets.Op.tick (s := s) (.run t) m
   match i.action with
   | .guard c b => checked s m i.origin c b
+  -- A stock-inferred borrow has the same live bound as BufGet. Its
+  -- payload is opaque: no word read from the buffer reaches the caller.
+  | .borrow d slot ix =>
+    match (Check.bufGet d slot ix).eval s m with
+    | some (.ok _) => .assign (.reg d) 0
+    | some (.error _) => finish s m (.proofGap i.origin)
+    | none => .request []
   | .literal d v => go (write s d v)
   | .pureOpaque d width => .assign (.reg d) width
   | .enumTag d width decl x =>
@@ -355,6 +363,21 @@ def dispatch (p : Code) : (i : Config) → Packets.machine.Op i
     match fetch p (point s) with
     | some i => execute s w.memory i
     | none => finish s w.memory .unsupported
+
+theorem borrow_frame (hit : fetch p (point s) = some inst) (op : inst.action = .borrow d slot ix)
+    (w : World) (live : s.frame.get (.slot slot) = some (.array n a)) (index : word s ix = some i) :
+    (Precondition (.bufGet d slot ix) s w.memory ↔ i < n) ∧
+    (i < n → ∀ j, Step (dispatch p) (.run s,w) j ↔ ∃ v, (.run (s.write (.reg d) v),w) = j) ∧
+    (n ≤ i → execute s w.memory inst = finish s w.memory (.proofGap inst.origin)) ∧
+    ∀ v, (s.write (.reg d) v).saved = s.saved ∧
+      ∀ y, y ≠ .reg d → (s.write (.reg d) v).frame.get y = s.frame.get y := by
+  refine ⟨bufGet_iff live index,?_,?_,fun v => ⟨rfl,fun y ne => (assign_frame s _ y v ne).1⟩⟩
+  · intro ok j
+    have h : dispatch p (.run s,w) = Packets.Op.assign (.reg d) 0 := by
+      simp [dispatch,hit,execute,op,Check.eval,live,index,ok]; rfl
+    exact assign_iff h
+  · intro bad
+    simp [execute,op,Check.eval,live,index,Nat.not_lt.mpr bad]
 
 theorem pure_register (hit : fetch p (point s) = some i) (op : i.action = .pureOpaque dst width)
     (w : World) (v : Datum) :

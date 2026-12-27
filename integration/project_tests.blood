@@ -687,6 +687,52 @@ test "Vec indexing distinguishes inferred checks from executable read and write 
     let _ = invoke("$dir/bits",dir,[],37)?
 }
 
+@timeout(secs: 120)
+test "borrowed vector elements require independent bounds and give no field facts" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-borrow")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"rows\", entry: \"rows.main\" }")?
+    let file = "$dir/rows.blood"
+    let src = "namespace rows
+        struct Row { name: str, n: u64 }
+        @oath fn find(v: Vec<Row>) -> u64 {
+            for item in v { if item.name == \"first\" { return item.n } }
+            0
+        }
+        @oath fn matches(v: Vec<str>, i: u64) -> bool {
+            if i < v.len() { v[i] == \"first\" } else { false }
+        }
+        pub fn main() -> u8 {
+            let rows: Vec<Row> = [Row { name: \"second\", n: 9 },Row { name: \"first\", n: 7 }]
+            if find(rows) == 7 && find([]) == 0 && matches([\"first\"],0) && !matches([],0) { 0 } else { 1 }
+        }"
+    std.sys.Fs.write_atomic(file,src)?
+    for (verb,name) in [("prove","find"),("check","matches")] {
+        let r = report(exe,dir,[verb.clone(),".",name.clone()],0)?
+        let s = r.get("safety")?
+        assert r.get("verdict")?.as_str() == .Some("PROVED") && s.get("inferred")?.len() == 1
+        assert s.get("checked")?.len() == 0 && s.get("remaining")?.len() == 0
+        assert s.get("unmodeled")?.len() == 0 && (s.get("fuel")?.as_u64() ?? 0) > 0
+    }
+    let built = invoke(exe,dir,["build","--explain","-o","run"],0)?
+    assert std.text.count(built.stdout,"proved index < length (already inferred by Blood)") == 2
+    assert built.stdout.contains("2 verified, 0 optimized in LLVM IR")
+    let _ = invoke("$dir/run",dir,[],0)?
+    let original = std.sys.Fs.read("$dir/run")?
+    std.sys.Fs.write_atomic(file,src.replace("return item.n","return item.n + 1"))?
+    let bad = report(exe,dir,["prove",".","find","--safety"],2)?
+    let s = bad.get("safety")?
+    assert bad.get("verdict")?.as_str() == .Some("UNKNOWN") && s.get("inferred")?.len() == 1
+    assert s.get("remaining")?.at(0)?.get("operation")?.as_str() == .Some("IntAddChecked")
+    let refused = invoke(exe,dir,["build","-o","run"],2)?
+    assert refused.stderr.contains("UNKNOWN  rows.find") && std.sys.Fs.read("$dir/run")? == original
+    let _ = invoke("$dir/run",dir,[],0)?
+}
+
 priv struct TrapCalls {
     bounds: u64 = 0
     overflow: u64 = 0

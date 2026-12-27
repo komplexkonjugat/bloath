@@ -267,6 +267,51 @@ theorem vec_refusal :
     openRow (vecRead.set 7 1) ∧ row (vecGet.set 12 3) = none ∧
     openRow ([0,0,58] ++ vecField ++ [1,0,0]) := by decide +kernel
 
+def borrowLayout : V31.Layout :=
+  {vecLayout with types := vecTypes.set 0 .text, records := [(7,[2])]}
+def rowsLayout : V31.Layout :=
+  {borrowLayout with types := vecTypes.set 0 (.record 8), records := [(7,[2]),(8,[1,4,5])]}
+def borrowPlace := [0,2,1,0,2,2,1,0,1]
+def borrowRow := [1,0,2,0] ++ borrowPlace ++ [3,0,34,2] ++ borrowPlace ++ [0,0]
+
+theorem borrow_decode :
+    row borrowRow borrowLayout = some (.borrow 2 0 1,[]) ∧
+    row borrowRow rowsLayout = some (.borrow 2 0 1,[]) ∧
+    V31.supported [] {action := .borrow 2 0 1} = false ∧
+    promote {action := .borrow 2 0 1} = {action := .borrow 2 0 1} ∧
+    execute guardState context.memory {action := .borrow 2 0 1} = .assign (.reg 2) 0 ∧
+    execute guardState context.memory {action := .borrow 2 0 3} = .request [] ∧
+    (let s := guardState.write (.slot 0) (.array 1 (fun _ => 0))
+     execute s context.memory {action := .borrow 2 0 1,origin := some 9} =
+       finish s context.memory (.proofGap (some 9))) := by
+  exact ⟨by decide +kernel,by decide +kernel,rfl,rfl,rfl,rfl,rfl⟩
+
+theorem borrow_refusal :
+    openRow (borrowRow.set 2 3) borrowLayout ∧ openRow (borrowRow.set 4 1) borrowLayout ∧
+    openRow (borrowRow.set 7 1) borrowLayout ∧ openRow (borrowRow.set 21 3) borrowLayout ∧
+    openRow (borrowRow.set 10 3) borrowLayout ∧ openRow (borrowRow.set 24 1) borrowLayout ∧
+    openRow (borrowRow.set 12 0) borrowLayout ∧ openRow (borrowRow.set 25 0) borrowLayout ∧
+    openRow ((borrowRow.set 12 0).set 25 0) borrowLayout ∧
+    openRow ([1,2,2,0] ++ borrowPlace ++ [0,34,2] ++ borrowPlace ++ [0,0]) borrowLayout ∧
+    openRow borrowRow {borrowLayout with regs := [2,4,0]} ∧
+    openRow borrowRow {borrowLayout with regs := [2,1,1]} ∧
+    openRow borrowRow {borrowLayout with types := borrowLayout.types.set 2 (.buffer 1)} ∧
+    openRow borrowRow {borrowLayout with records := [(7,[2,2])]} ∧
+    openRow borrowRow {rowsLayout with records := [(7,[2])]} ∧
+    openRow borrowRow {rowsLayout with records := [(7,[2]),(8,[2])]} := by
+  repeat' apply And.intro
+  all_goals decide +kernel
+
+-- Ranges and UTF-8 validation are reported separately by the CLI.
+-- These operations still issue requests and have no editable fields.
+theorem window_refusal :
+    openRow [0,0,50,3,1,0,1,2,0,0,0] ∧
+    openRow [0,0,50,3,1,0,1,2,1,0,0] ∧
+    openRow ([0,0,62,3,0] ++ vecField ++ [1,3,0,0,0,0]) ∧
+    openRow ([0,0,62,3,0] ++ vecField ++ [1,3,1,0,0,0]) ∧
+    openRow ([0,0,63,3] ++ vecField ++ [1,3,0,0,0]) ∧
+    openRow ([0,0,63,3] ++ vecField ++ [1,3,1,0,0]) := by decide +kernel
+
 def recordLayout : V31.Layout :=
   {vecLayout with types := vecTypes ++ [.record 8], slots := [6], records := [(8,[1,3,3]),(7,[2])]}
 def nestedField := [0,2,1,1,3,1,0,2]
@@ -649,21 +694,29 @@ def enumFrame (d : V31.EnumSwitch) (bytes : List Nat) : Bool :=
   | some (p,[]) => d.validate p
   | _ => false
 
--- Track.weights.len() supplies a divisor. The read of xs[i] still has
--- its own guard and two distinct bounds fields in the linked frame.
-def trackFrame (bytes : List Nat) : Bool :=
+def recordFrame (bytes : List Nat) : Option V31.Body :=
   let read : Oath.BIR.Wire.Read V31.Body := do
     let types ← V31.vector V31.typeNode
     let structs ← V31.vector (V31.structDef types)
     let (_,b) ← V31.frameAt bytes.length types [] [] [] [] (structs.filterMap Prod.snd) 0 0
     return b
   match read.run bytes with
-  | some (b,[]) =>
+  | some (b,[]) => some b
+  | _ => none
+
+def borrowFrame (bytes : List Nat) : Bool :=
+  (recordFrame bytes).any fun b =>
+    let atPc := fun k pc => (fetch b.code ⟨0,k,pc⟩).map fun i => (i.action,i.fields)
+    decide (atPc 0 3 = some (.length 2 1,[]) ∧ atPc 2 6 = some (.borrow 13 1 11,[]))
+
+-- Track.weights.len() supplies a divisor. The read of xs[i] still has
+-- its own guard and two distinct bounds fields in the linked frame.
+def trackFrame (bytes : List Nat) : Bool :=
+  (recordFrame bytes).any fun b =>
     let atPc := fun pc => (fetch b.code ⟨0,2,pc⟩).map fun i => (i.action,i.fields)
     decide (atPc 1 = some (.guard (.load 5 1 4) .proved,[⟨403,404,.ownership⟩,⟨413,414,.bounds⟩]) ∧
       atPc 2 = some (.pureOpaque 6 0,[]) ∧ atPc 4 = some (.pureOpaque 8 64,[]) ∧
       atPc 6 = some (.pureOpaque 10 0,[]))
-  | _ => false
 
 -- The linked function converts an unsigned word to f32, takes its square
 -- root, splats, multiplies, compares, selects and sums, then reads the bits.
@@ -682,6 +735,11 @@ def laneFrame (bytes : List Nat) : Bool :=
 
 -- The compiled suite also exercises the controls on full linked frames.
 def tests : IO Unit := do
+  let rows ← Checks.faultBytes "borrow"
+  require "linked vector borrow: record declarations, ownership, index and both modes"
+    (borrowFrame rows && !borrowFrame (rows.set 31 5) && !borrowFrame (rows.set 44 3) &&
+      !borrowFrame (rows.set 761 12) && !borrowFrame (rows.set 783 10) &&
+      !borrowFrame (rows.set 771 0) && !borrowFrame (rows.set 785 0))
   let lanes ← Checks.faultBytes "lanes"
   require "linked float bitcasts, math and SIMD: register, kind, mask shape and operand checks"
     (laneFrame lanes && !laneFrame (lanes.set 238 3) && !laneFrame (lanes.set 247 9) &&
