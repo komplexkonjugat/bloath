@@ -173,6 +173,13 @@ the argument number, starting at one, and the call's source expression.
 A bound already inferred by Blood appears in `stock_only` at the call
 site. The call stays open in both cases.
 
+For a checked slice such as `text[start..end]`, `remaining` gives
+`start <= end <= length`. An empty slice at the end is valid. For a
+string, both byte offsets must also fall on UTF-8 character boundaries.
+Creating a string view of a byte buffer requires the selected bytes to
+be valid UTF-8. These text checks stay visible even when Blood has
+inferred the range. The slice and view operations stay open.
+
 For a checked SIMD load or store, the whole vector must fit from the
 given offset. For example, `std.simd.f32x4.load_slice(xs, i)` needs four
 elements starting at `i`, while `std.simd.f32x4.load(bytes, i)` needs
@@ -276,6 +283,16 @@ taking the slot or changing the length invalidates that bound.
 `v[v.len()]` stays open. For a [checked read or write](../integration/project_tests.blood)
 with a complete bounds proof, `build` can change the bounds mode to `Proved`.
 `--explain` distinguishes these edits from checks Blood already inferred.
+
+For `v: Vec<str>`, the checker can independently prove the index in
+`if i < v.len() { v[i] == "first" } else { false }`. It can also check
+the implicit index in `for item in rows` when the elements are strings
+or ordinary records with only string, Boolean or scalar fields. This
+[rule](../oath/safety_borrow.blood) covers a borrow with a bound already
+inferred by Blood. A successful proof appears in `inferred` and makes
+no edits. The element's contents remain unknown, so `item.n + 1` still
+needs an overflow proof. Copying an owned element can allocate and
+stays open.
 
 For a vector in an ordinary struct, such as `track.weights`, the
 checker follows the declared fields down to the buffer. It treats
