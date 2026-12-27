@@ -106,7 +106,7 @@ private def substitution (r : Runner) (good call changed : List Nat) : IO Unit :
   let full := (r.dir / "guarded.blood").toString
   IO.FS.writeFile full ((← IO.FS.readFile src).replace "requires a < b"
     "requires a < b\n    ensures { result => a <= result && result < b }\n    ensures { result => result.to_u64() == (a.to_u64() + b.to_u64()) / 2 }\n")
-  let args := #["--frozen","Checks/views/call.oath","--expect-claim",pin]
+  let args := #["--oath","Checks/views/call.oath","--expect-oath",pin]
   let path := fun name => (r.dir / s!"{name}.ogp").toString
   let mut sides := []
   for (name,file) in [("plain",src),("guarded",full)] do
@@ -154,7 +154,7 @@ private def points (r : Runner) (read call : List Nat) : IO Unit := do
       IO.FS.writeFile source (code.replace "mid(0,2)" "mid(2,2)")
     let path := (r.dir / s!"{name}.ocv").toString
     let out ← IO.Process.output {cmd := blood, args := #["prove",source,s!"probe.{target}",
-      "--frozen",s!"Checks/views/{target}.oath","--expect-claim",pin,"--counterexample",text,
+      "--oath",s!"Checks/views/{target}.oath","--expect-oath",pin,"--counterexample",text,
       "--proof",s!"Checks/views/{name}.proof","--budget","0","--emit-bir","--out",path]}
     require s!"{name}: Blood counterexample {out.stdout} {out.stderr}"
       (out.exitCode == 1 && out.stdout.startsWith "REFUTED")

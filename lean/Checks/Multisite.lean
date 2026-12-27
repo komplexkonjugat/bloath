@@ -171,8 +171,8 @@ def mixedLayout : V31.Layout :=
   ⟨[.number ⟨8,false⟩,.number ⟨64,false⟩,.array 0 2],[2],[1,0,1],0,mixedBytes.length,[],[],[],[],[]⟩
 def mixed : Code :=
   let read := do
-    let rows ← Oath.BIR.Wire.many 2 (V31.instruction mixedLayout)
-    return rows.map Prod.fst ++ [← V31.endBlock mixedLayout 1]
+    let rows ← Oath.BIR.Wire.many 2 (V31.instruction mixedLayout mixedLayout.locals)
+    return rows.map V31.Row.instruction ++ [(← V31.endBlock mixedLayout 1).2]
   match read.run mixedBytes with
   | some (rows,[]) => rows.zipIdx.map fun (op,j) => (⟨0,0,j⟩,op)
   | _ => []
@@ -240,8 +240,8 @@ def vecTypes : List V31.Kind :=
 def vecLayout : V31.Layout := ⟨vecTypes,[3],[2,1,0,1,4,5],0,0,[],[],[],[],[]⟩
 
 def row (bytes : List Nat) (l : V31.Layout := vecLayout) : Option (Action × List Oath.BIR.Wire.Span) := do
-  let ((i,_,_),[]) ← (V31.instruction {l with stop := bytes.length}).run bytes | none
-  return (i.action,i.fields)
+  let (r,[]) ← (V31.instruction {l with stop := bytes.length} {}).run bytes | none
+  return (r.instruction.action,r.instruction.fields)
 
 def vecField := [0,1,1,0,2]
 def vecRead := [1,0,0,0] ++ vecField ++ [1,0,34,0] ++ vecField ++ [0,0]
@@ -686,20 +686,22 @@ theorem unknown_return : ¬ Authorized afterCall [byteRequest] (.run textState,c
 -- fresh link: the type prefix, enum declaration and entry frame.
 def enumFrame (d : V31.EnumSwitch) (bytes : List Nat) : Bool :=
   let read : Oath.BIR.Wire.Read V31.Image := do
-    let types ← V31.vector V31.typeNode
-    let (_,some layout) ← V31.enumDef types | failure
-    let (span,b) ← V31.frameAt bytes.length types [] [] [] [layout] [] 0 0
-    return ⟨[],2,0,[span],b.code,b.enumInput⟩
+    let types ← V31.typeTable
+    let some layout := (← V31.enumDef types.length).layout | failure
+    let tables : V31.Tables := {types,enums := [layout]}
+    let frame ← V31.frameAt bytes.length tables 0 0
+    let b := frame.fn.body tables
+    return ⟨[],2,0,[frame.range],b.code,b.enumInput⟩
   match read.run bytes with
   | some (p,[]) => d.validate p
   | _ => false
 
 def recordFrame (bytes : List Nat) : Option V31.Body :=
   let read : Oath.BIR.Wire.Read V31.Body := do
-    let types ← V31.vector V31.typeNode
-    let structs ← V31.vector (V31.structDef types)
-    let (_,b) ← V31.frameAt bytes.length types [] [] [] [] (structs.filterMap Prod.snd) 0 0
-    return b
+    let types ← V31.typeTable
+    let structs ← V31.vector (V31.structDef types.length)
+    let tables : V31.Tables := {types,records := structs.filterMap (V31.StructDef.layout types)}
+    return (← V31.frameAt bytes.length tables 0 0).fn.body tables
   match read.run bytes with
   | some (b,[]) => some b
   | _ => none
@@ -722,9 +724,8 @@ def trackFrame (bytes : List Nat) : Bool :=
 -- root, splats, multiplies, compares, selects and sums, then reads the bits.
 def laneFrame (bytes : List Nat) : Bool :=
   let read : Oath.BIR.Wire.Read V31.Body := do
-    let types ← V31.vector V31.typeNode
-    let (_,b) ← V31.frameAt bytes.length types [] [] [] [] [] 0 0
-    return b
+    let tables : V31.Tables := {types := ← V31.typeTable}
+    return (← V31.frameAt bytes.length tables 0 0).fn.body tables
   match read.run bytes with
   | some (b,[]) =>
     let expected := [(1,1),(2,2),(3,3),(7,6),(11,9),(14,12),(15,13),(16,14)]

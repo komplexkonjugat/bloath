@@ -151,7 +151,7 @@ def main (args : List String) : IO Unit := do
   let names := names ++ refusals
   let generic := names.filter fun n => n.startsWith "Oath.BIR.Generic." ||
     n.startsWith "Checks.Multisite." || n.startsWith "Refusal.batch_"
-  unless ["V31.inventory","Loans.bracket","Memory.frame","opaque_step","blame_rewrite",
+  unless ["V31.inventory","V31.decode_linked","Loans.bracket","Memory.frame","opaque_step","blame_rewrite",
           "V31.floatCast_range","V31.floatCast_checked","V31.floatCast_frame",
           "V31.FloatOp.sound","V31.floatBits_adequate","V31.Lanes.adequate","V31.floatRead_sound",
           "V31.Layout.recordBuffer_sound","V31.recordLength_sound",
@@ -178,7 +178,7 @@ def main (args : List String) : IO Unit := do
        "string_decode","drop_decode","stale_drop","stale_string",
        "call_decode","call_denied","unknown_return"].all
             (fun n => generic.contains s!"Checks.Multisite.{n}") &&
-      ["valid","hidden","wrong_site","spans"].all (fun n => generic.contains s!"Refusal.batch_{n}") do
+      ["envelopes","valid","hidden","wrong_site","spans"].all (fun n => generic.contains s!"Refusal.batch_{n}") do
     throw (IO.userError "incomplete generic BIR or simultaneous elimination proofs")
   check base generic true
   match args with

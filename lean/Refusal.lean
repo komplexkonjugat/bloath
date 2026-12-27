@@ -219,6 +219,12 @@ theorem projection_refused :
 section
 open Checks.Multisite
 
+theorem batch_envelopes :
+    (Generic.V31.decodeModule doubleBIR).any (fun m => m.abi == .report && m.frames.length == 1) ∧
+    (Generic.V31.decodeModule readBIR).any (fun m => m.abi == .library && m.library.isSome) ∧
+    (Generic.V31.decode (doubleBIR.set 33 1)).isNone ∧
+    (Generic.V31.decode (readBIR.set 120 205)).isNone := by decide +kernel
+
 theorem batch_valid :
     Generic.Batch.validate batch cellsBIR (edit cellsBIR) = true := by decide +kernel
 
@@ -492,6 +498,7 @@ end Refusal
 #print axioms Refusal.support_refused
 #print axioms Refusal.edit_refused
 #print axioms Refusal.projection_refused
+#print axioms Refusal.batch_envelopes
 #print axioms Refusal.batch_valid
 #print axioms Refusal.batch_hidden
 #print axioms Refusal.batch_wrong_site
@@ -522,7 +529,7 @@ end Refusal
 
 open Lean in
 run_cmd
-  for thm in [``Refusal.batch_valid, ``Refusal.batch_hidden, ``Refusal.batch_wrong_site,
+  for thm in [``Refusal.batch_envelopes, ``Refusal.batch_valid, ``Refusal.batch_hidden, ``Refusal.batch_wrong_site,
               ``Refusal.batch_spans] do
     for ax in ← collectAxioms thm do
       unless [``propext, ``Quot.sound].contains ax do

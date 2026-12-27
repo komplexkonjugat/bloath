@@ -430,7 +430,7 @@ private def positive (r : Runner) (dir : System.FilePath) (name manifest : Strin
   let .ok none := Validate.inspect selection text g a none | throw (IO.userError s!"{name}: readout")
   let base := (dir / name).toString
   let args := #["--bir",base ++ ".ogs",base ++ ".ogp",base ++ ".bir",manifest,
-    "--expect-claim",selection.hash,"--entry",selection.entry,"--platform",selection.platform,
+    "--expect-oath",selection.hash,"--entry",selection.entry,"--platform",selection.platform,
     "--spec-module",toString selection.segment] ++
       (selection.leaf.map (fun k => #["--leaf",k])).getD #[]
   let run := fun (tail : Array String) (code : UInt32) (output : String) => do
@@ -458,7 +458,7 @@ private def linked (r : Runner) : IO Unit := do
   let name := "reduce"
   let path := "Checks/owned/reduce"
   let out ← IO.Process.output {cmd := blood, args := #["prove",path ++ ".blood","demo.reduce",
-    "--frozen",path ++ ".oath","--expect-claim",one,"--proof",path ++ ".proof",
+    "--oath",path ++ ".oath","--expect-oath",one,"--proof",path ++ ".proof",
     "--budget","0","--emit-bir","--out",(r.dir / "reduce.ogp").toString]}
   require s!"reduce: {out.stdout} {out.stderr}" (out.exitCode == 0)
   let g ← graph r.dir name
