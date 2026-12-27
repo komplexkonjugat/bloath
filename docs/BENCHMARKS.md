@@ -9,16 +9,16 @@ the [pinned sieve](OPTIMIZATION.md), Replay includes both implementations.
 
 | Program | Certificate bytes | Standalone Check | Source Replay | Independent Lean reference checker |
 |---|---:|---:|---:|---|
-| [Byte midpoint](../examples/midpoint.blood) | 15,218 | 1.371 ms | 176.957 ms | Accepted |
-| [First true](../examples/first.blood) | 17,731 | 1.514 ms | 176.509 ms | Accepted |
-| [Binary search](../release-examples/search/export.blood) | 81,893 | 5.700 ms | 172.962 ms | Accepted |
-| [Trial division](../release-examples/prime_count_reference.blood) | 58,824 | 5.230 ms | 300.575 ms | Accepted |
-| [Packed sieve with `oath.lock`](../release-examples/prime/prime_count_efficient.blood) | 102,241 | 11.422 ms | 317.114 ms | Accepted |
+| [Byte midpoint](../examples/midpoint.blood) | 15,218 | 1.591 ms | 164.804 ms | Accepted |
+| [First true](../examples/first.blood) | 17,731 | 1.727 ms | 164.270 ms | Accepted |
+| [Binary search](../release-examples/search/export.blood) | 81,893 | 5.785 ms | 162.276 ms | Accepted |
+| [Trial division](../release-examples/prime_count_reference.blood) | 58,824 | 5.315 ms | 280.595 ms | Accepted |
+| [Packed sieve with `oath.lock`](../release-examples/prime/prime_count_efficient.blood) | 102,241 | 11.337 ms | 295.338 ms | Accepted |
 
-These are the latest local release measurements, from **0.7.0**. Each
-time is the median of seven fresh processes after one warm-up, pinned to
-logical CPU 10, with `--json` and no evidence cache. The search and trial
-division Replays also validate one proposed edit. The
+We timed the commands in the extracted **0.7.1** archive on logical CPU 10.
+Each time is the median wall time of seven fresh processes after one
+warm-up, with `env -i PATH=/nonexistent`, `--json` and no evidence cache. The
+search and trial division Replays also validate one proposed edit. The
 [independent Lean reference checker](../lean/Verify.lean) accepted the
 same 24 modules and 35 graphs. Its column reports the standalone verdict.
 
@@ -35,6 +35,16 @@ env -i PATH=/nonexistent bin/blood-oath proof replay --dag "$p.ogs" "$p.ogp" --j
 env -i PATH=/nonexistent bin/blood-oath replay release-examples/prime \
   example.prime_count_efficient "$p.ogp" --json
 ```
+
+For the other rows, use these files under `proofs/` and the corresponding
+[Source Replay commands](OFFLINE.md). Use `--json` in place of `--dump`.
+
+| Function | Standalone Check inputs | Source Replay |
+|---|---|---|
+| `midpoint` | `midpoint.ocs midpoint.ocp` | `example.midpoint` in `examples` |
+| `first` | `first.ocs first.ocp` | `example.first` in `examples` |
+| `binary_search` | `--dag export-search.ogs export-search.ogp` | `--opt-site 0.3.6` |
+| `prime_count_reference` | `--dag prime-reference.ogs prime-reference.ogp` | `--opt-site 0.6.2` with the reviewed reference |
 
 ## Proof-directed optimization
 
@@ -70,6 +80,72 @@ code and measure your workload separately.
   transitive helper `mix.leaf`. The unrelated `mix.run` kept all 4 / 1.
   With no markers or pins, all three kept their stock counts.
 
+## Ecosystem hardening and optimization (0.7.1)
+
+### Unchanged function bodies
+
+We drew 100 functions from 36 repositories in the Blood 0.0.24 ecosystem
+and kept the draw fixed for four sweeps. We added only `@oath` to select
+each function. Safety `PROVED` counts rose from **0 to 1 to 4 to 7**.
+The final seven were all from third-party code:
+`#015 ChannelRouter.new`, `#017 apply_edit`, `#020 xorshift_next`,
+`#036 Decoder.set_box_buffer`, `#059 parse_version`, `#079 Shape.of`
+and `#097 history_allowed`. The verifier silently missed six markers in
+the first sweep and none in the last. Each unsupported placement now gets
+an explicit diagnostic. Across 400 runs there were
+**zero crashes** and nine timeouts, two in the final sweep.
+
+Ten data and string operations went from at least one unmodeled report
+to zero: `MakeEnum`, `ExtractEnumTag`, `ExtractEnumField`, `MakeStruct`,
+`MakeTuple`, `ExtractField`, `StrConst`, `StrLen`, `StrEq` and `StrByte`.
+`LoadConstDef` fell from 18 functions to one (`#008`), and `Const` from
+15 to one (`#019`). These counts use the first 12 unmodeled names recorded
+per function. See [local safety limits](SUPPORT.md#inspect-local-checks).
+
+### Native execution on 20 selected workloads
+
+We compared stock `blood build --release` on each original with
+`blood-oath build --release` on the candidate. All 20 candidates received
+`PROVED` in safety mode. The verifier independently confirmed **84**
+reads already inferred by Blood and made **zero BIR edits**. These
+measurements include source changes and build differences. Three pairs
+kept the original body as a control (`#015`, `#020`, `#036`); their
+ratios ranged from 0.999x to 1.028x.
+
+The 17 rewrites passed **3,560,288 differential comparisons** on their
+tested domains. For example, `#014 pinch_value` used finite floats.
+Safety proofs cover the reported checks. The experiment establishes
+no formal equivalence to a pinned reference.
+
+We ran one binary at a time on logical CPU 2 with the machine otherwise
+idle. Each binary had one warm-up and seven timed runs, alternating
+between the two builds. Checksums matched in **280/280** measured runs.
+Speedup is the original median time per call divided by the candidate
+median. Across the 20 pairs the geometric mean
+was **1.497x**, the median **1.121x** and the range **0.781x to 33.649x**.
+Twelve were faster (at least 1.05x), six were flat (between 0.95x and
+1.05x) and two were slower (at most 0.95x).
+
+| Function | Source change | Original ns/call | Candidate ns/call | Speedup |
+|---|---|---:|---:|---:|
+| `#018 tok_class` | Replace two temporary vectors and 54 pushes with byte tests | 77.2141 | 2.2947 | 33.649x |
+| `#080 starts_with_tag` | Scan ASCII without allocating strings | 21.5213 | 6.2840 | 3.425x |
+| `#068 glyph_width` | Use a 512-entry lookup | 4.1371 | 1.6264 | 2.544x |
+| `#013 RRect.inflate` | Specialize the radius clamp | 3.1175 | 1.3589 | 2.294x |
+| `#017 apply_edit` | Avoid cloning fields that will be overwritten | 109.7493 | 65.6852 | 1.671x |
+| `#016 tagged_origin` | Check the length once and construct the record directly | 0.7855 | 0.8830 | 0.890x |
+| `#031 named` | Dispatch on UTF-8 byte length | 6.1761 | 7.9117 | 0.781x |
+
+Three rewrites return fallback values on inputs where the original can trap:
+
+- `#016 tagged_origin` returns a zeroed record for fewer than 16 bytes
+  where the original traps.
+- `#044 layout` returns six zeros if any argument is at least 2³⁰.
+  The original can overflow or return valid offsets on those inputs.
+- `#049` (a substring-search helper) returns `None` when adding a nonempty pattern's
+  length to the start index would overflow. The original traps. Tests
+  used a corrected forward scan for this case.
+
 ## Build identities
 
 <a id="kernel-replay"></a>
@@ -78,10 +154,12 @@ Linux x86-64, AMD Ryzen 9 9950X3D, Blood 0.0.24
 (`41b020de0f8213cccfbd1d538d937ca0eb4b9c1a`), Clang and LLD 21.1.8,
 Lean 4.37.1. The [verification report](PROGRESS.md#tested) describes
 the independent checks and [reproduction steps](PROGRESS.md#reproduction).
-The measured release used this executable and sealed standard library:
+The paired Check and Replay measurements used this local 0.7.1
+executable and sealed standard library:
 
 ```text
-bin/blood-oath SHA-256  f8d9dd2b8abc274fa1806d4b5bd165aba7275fc6e772ab5b67803b24d0e70c20
-compiler_image          727ddb7dbc6eba91ec4f3e33c0b261cbf55e205b03453a3deb6e3f1964cfd718
-std_store               fe5e1a77eda321bc036505f5ab9aff24a6c9feee0ae7ef079d0757943cf7310d
+archive SHA-256         c3dba7fd8dcb5779e67d544051f23c903405fb159932ed780990c194987b376e
+bin/blood-oath SHA-256  2f98c1b970ec056d7d68d89b01fd42cde9939d14cb37e504ad9edb8265e9fe8c
+compiler_image          b4aaf8e9f8a70ae311fd8c4ec4e6a89fb6483b960b3738d08fe680bcc94daea7
+std_store               e933587eef64fbde7bb4f4dfb3f53075cd096baf4d5c10788d23da5ba3a2ec3a
 ```
