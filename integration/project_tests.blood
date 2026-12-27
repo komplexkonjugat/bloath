@@ -185,6 +185,49 @@ test "guard-free builds check every operation and --explain changes only the rep
 }
 
 @timeout(secs: 120)
+test "a guard-free enum match checks every arm without removing any code" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-enum")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"jobs\", entry: \"jobs.main\" }")?
+    let file = "$dir/jobs.blood"
+    let src = "namespace jobs
+        struct File { path: Option<str>, name: str }
+        enum Job { Copy(File), Move(File), Skip }
+        @oath fn output(j: Job) -> Option<str> {
+            match j { .Copy(a) => a.path.clone(), .Move(b) => .Some(b.name.clone()), .Skip => .None }
+        }
+        pub fn main() -> u8 {
+            let f = File { path: .Some(\"out\"), name: \"in\" }
+            if (output(.Copy(f.clone())) ?? \"\") != \"out\" { return 1 }
+            if (output(.Move(f)) ?? \"\") != \"in\" { return 2 }
+            if output(.Skip) is .Some { return 3 }
+            0
+        }"
+    std.sys.Fs.write_atomic(file,src)?
+    for verb in ["prove","check","goals"] {
+        let r = report(exe,dir,[verb.clone(),".","output"],0)?
+        assert r.get("verdict")?.as_str() == .Some("PROVED") && r.get("mode")?.as_str() == .Some("safety")
+        let s = r.get("safety")?
+        assert s.get("guard_free")?.as_bool() == .Some(true) && (s.get("fuel")?.as_u64() ?? 0) > 0
+        assert s.get("unmodeled")?.len() == 0 && !std.json.encode(s).contains("open_sites")
+    }
+    let built = invoke(exe,dir,["build","--explain","-o","jobs"],0)?
+    assert built.stdout.contains("PROVED  jobs.output (guard-free)") && built.stdout.contains("1 verified, 0 optimized in LLVM IR")
+    let _ = invoke("$dir/jobs",dir,[],0)?
+    let original = std.sys.Fs.read("$dir/jobs")?
+    std.sys.Fs.write_atomic(file,src.replace("a.path.clone()","{ assert a.name != \"\"; a.path.clone() }"))?
+    let bad = report(exe,dir,["prove",".","output"],2)?
+    assert bad.get("verdict")?.as_str() == .Some("UNKNOWN")
+    assert std.json.encode(bad.get("safety")?.get("unmodeled")?).contains("Trap (assertion_failed)")
+    let refused = invoke(exe,dir,["build","-o","jobs"],2)?
+    assert refused.stderr.contains("UNKNOWN  jobs.output") && std.sys.Fs.read("$dir/jobs")? == original
+}
+
+@timeout(secs: 120)
 test "wrapping shifts and both complements admit guard-free proofs without executable edits" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {

@@ -155,15 +155,35 @@ checked unit when the function contains unmodeled operations and has no
 candidate proof. This returns `UNKNOWN` with no linked BIR digest.
 Every positive result still requires a linked program and a proof check.
 
+`safety.remaining` lists checks that still need proofs. A function can
+have zero remaining checks and still be `UNKNOWN`. For example, two
+calls without verified helpers appear once as `Call` in
+`safety.unmodeled` and twice in `safety.open_sites`. Each site gives
+the operation, its BIR coordinates and, when available, the file, line,
+column and source expression. A checked index on an unsupported access
+can appear in both `remaining` and `open_sites`. The text report shows
+each `open` site as `definition.block.instruction`. JSON omits
+`open_sites` when there are none.
+
 A pure function with no contract clauses can have a complete safety
 proof even when it contains no checks to remove. For example,
 `fn mask(x: u64, y: u64) -> u64 { x ^ y }` exceeds the scalar input limit.
 The local checker verifies every instruction and terminator and checks
 the flow proof against the linked function. The report shows
 `safety.guard_free: true`. Exclusive `mut` scalar and ordinary record
-parameters are allowed when every operation is modeled. Assertions,
-traps and unmodeled operations prevent this result. A guard-free proof
+parameters are allowed when every operation is modeled. A guard-free proof
 gives no termination guarantee and authorizes no edits.
+
+An [exhaustive match](../oath/safety_match.blood) on a single read-only
+enum parameter can also qualify. The function must start by matching
+the parameter, with one distinct arm per variant. The rule requires
+borrowed reads and the default representation. Recursive and `linear`
+enums are excluded. The checker verifies that every valid tag selects an
+arm and that no other path reaches the compiler's fallback trap.
+Only the first instruction of an arm can use that tag to read a field
+of the active variant. The fallback stays in the executable. Calls,
+extra branches, explicit assertions and unmodeled operations in an arm
+keep this proof open.
 
 A [direct call](../oath/safety_calls.blood) preserves the caller's bounds
 only after each read-only helper has a separate safety proof for all its

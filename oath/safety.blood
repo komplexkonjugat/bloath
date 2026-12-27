@@ -282,9 +282,14 @@ fn guard_free_flow(src: [u8], image: SafetyImage, params: Vec<str>) -> Result<(o
     }
     if !f.blocks.any(|b| b.term is .Return) { return .Err("no return block") }
     let flow = frame_flow(f,m.types,m.entry,true,data)?
+    let dispatch = enum_dispatch(m,f)
+    if dispatch is .Some(d) {
+        for (block,read) in d.reads { flow.blocks[block].ops[0] = read }
+    }
     for i in 0..f.blocks.len() {
         let b = f.blocks[i]
         if !(b.term is .Return | .Jump | .Branch | .Switch) {
+            if dispatch is .Some(d) && b.id == d.fallback { continue }
             return .Err(if b.term is .Trap { "Trap" } else { "Interrupt" })
         }
         for j in 0..b.insts.len() {
@@ -306,7 +311,9 @@ fn guard_free_flow(src: [u8], image: SafetyImage, params: Vec<str>) -> Result<(o
     if plan.results.any(|row| row.any(|r| r.shape is .Unknown)) { return .Err("unproved flow") }
     verify_original(image,0)?
     let key = ("oath.guard-free.v1",sha(src),plan.clone())
-    let spec = safety_module(sha(blood.codec.pack(key).view_of()),conditions(flow,plan)?,[])?
+    let checks = conditions(flow,plan)?
+    if dispatch is .Some(d) { checks.flow.include_all(d.coverage) }
+    let spec = safety_module(sha(blood.codec.pack(key).view_of()),checks,[])?
     let proof = safety_certificate(spec,0)?
     .Ok(check_safety_module(spec,proof.view_of())?)
 }

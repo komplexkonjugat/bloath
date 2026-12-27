@@ -323,6 +323,12 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Generic.V31.Framed.next
 #print axioms Oath.BIR.Generic.V31.Body.Verified.prefix_frame
 #print axioms Oath.BIR.Generic.V31.verified_return
+#print axioms Oath.BIR.Generic.V31.EnumSwitch.covered
+#print axioms Oath.BIR.Generic.V31.EnumSwitch.validated
+#print axioms Oath.BIR.Generic.V31.EnumSwitch.binding
+#print axioms Oath.BIR.Generic.V31.EnumSwitch.Checked.keeps
+#print axioms Oath.BIR.Generic.V31.EnumSwitch.Checked.sound
+#print axioms Oath.BIR.Generic.V31.EnumSwitch.sound
 #print axioms Oath.BIR.Generic.opaque_step
 #print axioms Oath.BIR.Generic.replacement
 #print axioms Oath.BIR.Generic.fetch_rewrite
@@ -365,6 +371,9 @@ import Lean.Util.CollectAxioms
 #print axioms Checks.Multisite.stale_buffer
 #print axioms Checks.Multisite.data_decode
 #print axioms Checks.Multisite.data_frames
+#print axioms Checks.Multisite.enum_decode
+#print axioms Checks.Multisite.enum_refusal
+#print axioms Checks.Multisite.inactive_payload
 #print axioms Checks.Multisite.string_decode
 #print axioms Checks.Multisite.drop_decode
 #print axioms Checks.Multisite.stale_drop
