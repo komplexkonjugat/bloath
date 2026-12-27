@@ -105,7 +105,7 @@ test "pin and source Replay bind both selected Blood definitions, the interval a
     }
     let _ = report(exe,dir,["prove","copy.blood","probe.copy","--reference","original.blood"],2)?
     let _ = report(exe,dir,["equiv","original.blood","probe.original","copy.blood","probe.copy",
-                           "--expect-claim",hash.clone(),"--replay","copy.ogp"],0)?
+                           "--expect-oath",hash.clone(),"--replay","copy.ogp"],0)?
     for src in ["1 % x","while x > 0 { }; x"] {
         let text = std.sys.Fs.read_text("$dir/original.blood")?
         std.sys.Fs.write_atomic("$dir/partial.blood",text.replace("    x\n","    $src\n"))?

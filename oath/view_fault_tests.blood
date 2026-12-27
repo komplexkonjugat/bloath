@@ -36,7 +36,7 @@ test "a translator erasing a discarded read or substituting a verified but unlin
         let p = compile_view(std.sys.Fs.read_text(src)?,"probe.$name")?
         let a = approve_views(path,view_manifest(path)?,lib)?
         assert a.claim == VIEW_CLAIM
-        let real = view_side(p,a.clone(),trace(p)?)?
+        let real = view_side(p,implementation(p),a.clone(),trace(p)?)?
         let faulty = real.clone()
         real.confirm(p)?
         if name == "read" {

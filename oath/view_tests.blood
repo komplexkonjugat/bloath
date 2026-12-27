@@ -161,7 +161,7 @@ test "immutable arrays, slices and mixed scalars keep their parameter positions 
     let path = "$VIEW_FIXTURE/mixed.oath"
     let a = approve_views(path,view_manifest(path)?,view_library("build/bin/bridge")?)?
     assert a.claim == "e8c53d031c0e4204ba4bd6ec0b132dfb77488b869627c71691e12b68de374173"
-    let side = view_side(p,a,t.clone())?
+    let side = view_side(p,implementation(p),a,t.clone())?
     let meter = Meter {}
     let graph = side.attachment(p,"$VIEW_FIXTURE/mixed.proof",0,mut meter)?.decode()?
     side.check(graph,graph.len()-1)?

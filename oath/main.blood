@@ -16,7 +16,6 @@ prove and build automatically use pinned entries. check also accepts oath.lock o
 --expect-oath HASH can additionally constrain the selected pin.
 For an external Blood reference use --oath REF.blood or --reference PATH, with --expect-oath HASH [--reference-fn FUNCTION] [--witness N].
 For an oath manifest use --oath FILE.oath --expect-oath HASH. Independently approve the oath hash before use.
-Legacy aliases: claim, --frozen, --right-frozen, --expect-claim.
 For a counterexample add --counterexample N against a Blood reference, INPUT[,INPUT...]:EXPECTED or :trap with an oath manifest.
 Slice oath manifests use a JSON argument list, e.g. --counterexample '[[1,1],1]:0'.
 Use --dump-obligations for a proof template, --dump-callee for the selected scalar contract.
@@ -38,9 +37,6 @@ struct Options {
     safety: bool = false
     bounds: Vec<InputBound> = []
     refute: bool = false
-    pinned: bool = false
-    check_manifest: bool = false
-    baseline_proof: Option<str> = .None
     target: str = ""
     evidence: Option<str> = .None
     attachment: Option<str> = .None
@@ -117,8 +113,8 @@ fn options(args: Vec<str>) -> Option<Options> {
            opt.reference is .None { opt.reference = .Some(value.clone()) }
         else if flag == "--reference-fn" && opt.reference_fn is .None { opt.reference_fn = .Some(value.clone()) }
         else if flag == "--witness" && opt.witness is .None { opt.witness = .Some(coordinate(value) ?? return .None) }
-        else if (flag == "--oath" || flag == "--frozen") && opt.frozen is .None { opt.frozen = .Some(value.clone()) }
-        else if (flag == "--expect-oath" || flag == "--expect-claim") && opt.expected is .None { opt.expected = .Some(value.clone()) }
+        else if flag == "--oath" && opt.frozen is .None { opt.frozen = .Some(value.clone()) }
+        else if flag == "--expect-oath" && opt.expected is .None { opt.expected = .Some(value.clone()) }
         else if opt.optimization.option(flag,value) { continue }
         else if opt.refute && flag == "--replay" && opt.evidence is .None && value.ends_with(".ocv") {
             opt.evidence = .Some(value.clone())
@@ -185,8 +181,10 @@ priv fn validate_output(source: str, dest: str) needs { std.sys.Fs } fails { Pro
         if dest.ends_with(".blood") || dest.ends_with(".proof") || std.sys.Fs.resolve(source)? == std.sys.Fs.resolve(dest)? {
             fail Problem { why: "refusing to overwrite the input source" }
         }
-        if std.sys.Fs.exists(dest)? && !(std.sys.Fs.stat(dest)?.kind is .File) {
-            fail Problem { why: "refusing to replace a non-regular file: $dest" }
+        if std.sys.Fs.exists(dest)? {
+            let st = std.sys.Fs.stat(dest)?
+            if !(st.kind is .File) { fail Problem { why: "refusing to replace a non-regular file: $dest" } }
+            if (st.mode & 0o111u16) != 0 { fail Problem { why: "refusing to replace an executable: $dest" } }
         }
     } catch {
         std.sys.IoError { .. } => fail Problem { why: "cannot resolve evidence path $dest" }
@@ -282,10 +280,10 @@ fn validate_bir_output(opt: Options, path: str) needs { std.sys.Fs } fails { Pro
 
 // decode_version retains a copy of the exact envelope hashed in link_program.
 // Never serialize the symbolic translation as a substitute for these bytes.
-priv fn finish(p: Program, opt: Options, move verdict: Verdict, mut report: Report, all: ReleaseProof = .Absent)
+priv fn finish(p: Program, opt: Options, move verdict: Verdict, mut report: Report, all: ReleaseProof)
     needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem }
 {
-    if opt.emit_bir && (verdict is .Proved || opt.counter is .Some || opt.pinned || opt.refute || report.mode == "reference") {
+    if opt.emit_bir && (verdict is .Proved || opt.counter is .Some || opt.refute || report.mode == "reference") {
         let path = bir_path(opt)?
         let bytes = p.module.bytes.slice_u8(0,p.module.bytes.len())
         if blood.digest("oath.bir.v1",bytes) != p.bir { fail Problem { why: "linked BIR digest mismatch" } }
@@ -298,13 +296,14 @@ priv fn finish(p: Program, opt: Options, move verdict: Verdict, mut report: Repo
     }
 }
 
-priv fn verify_contract(tool: Compiler, mut batch: Checkout, input: Capture, opt: Options, target: Target) -> Report
+priv fn verify_contract(tool: Compiler, mut batch: Checkout, input: Capture, opt: Options, target: Target,
+                        move baseline: Option<Baseline>) -> Report
     needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process }
 {
     let report = Report { file: opt.file.clone(), target: target.name.clone() }
     try {
         let views = if opt.frozen is .Some(path) { uses_views(path)? }
-            else { opt.reference is .None && input.sequences.contains(target.name) }
+            else { baseline is .None && input.sequences.contains(target.name) }
         if !views && (opt.callee_proof is .Some || opt.dump_callee) {
             fail Problem { why: "expected a read-only sequence entry" }
         }
@@ -312,34 +311,18 @@ priv fn verify_contract(tool: Compiler, mut batch: Checkout, input: Capture, opt
         if !target.matches(p.sources[0]) {
             fail Problem { why: "the selected definition is not the @oath function in ${target.file}" }
         }
-        report.identify(p)
+        if opt.frozen is .Some && baseline is .Some(b) {
+            let pinned = b.check_pin(p,opt.file,opt.budget)?
+            if pinned.code() != 0 { return pinned }
+            baseline = .None
+        }
         if opt.emit_bir {
             let dest = bir_path(opt)?
             validate_bir_output(opt,dest)?
             if opt.frozen is .Some(path) { validate_output(path,dest)? }
         }
-        if opt.frozen is .Some(path) {
-            if run_frozen(p,path,opt,mut report)? is .Some(verdict) { finish(p,opt,move verdict,mut report)? }
-            return report
-        }
-        if p.views {
-            if opt.refute { fail Problem { why: "a view counterexample needs an oath manifest and a checked point" } }
-            if run_total(p,opt,mut report)? is .Some((verdict,all)) { finish(p,opt,move verdict,mut report,.Views(move all))? }
-            return report
-        }
         let marked = target.marked || target.file == "" && input.declared.any(|d| d.marked && d.matches(p.sources[0]))
-        if marked && signed_entry(p) {
-            if run_reference(p,p,opt,mut report)? is .Some((verdict,all)) { finish(p,opt,move verdict,mut report,all)? }
-            return report
-        }
-        if opt.emit_bir && opt.output is .Some(out) && !out.ends_with(".ocp") {
-            fail Problem { why: "use an .ocp path for a contract" }
-        }
-        if opt.obligations {
-            report.goals = template(p)?
-            return report
-        }
-        let verdict = try { run(p, opt, mut report, marked)? } catch {
+        let result = try { authorize_entry(p,opt,marked,baseline,mut report)? } catch {
             Problem { why, site, diagnostic } => {
                 if site is .Some(at) { report.unknown_at = .Some(locate(p, at)) }
                 report.diagnostic = move diagnostic
@@ -348,7 +331,8 @@ priv fn verify_contract(tool: Compiler, mut batch: Checkout, input: Capture, opt
                 // discharge local safety independently. inspect_safety requires
                 // complete coverage and no sibling proof. A failed contract,
                 // attachment or proof search must never take this route.
-                if opt.can_inspect() && p.contract_policy() is .Source && p.sources[0].clauses.len() == 0 &&
+                if baseline is .None && !p.views && !(marked && signed_entry(p)) && !opt.obligations &&
+                   opt.can_inspect() && p.contract_policy() is .Source && p.sources[0].clauses.len() == 0 &&
                    (try trace(p)) is .Err && (try inspect_safety(tool,mut batch,input,opt,target)) is .Ok(local) {
                     if local.verdict == "PROVED" && (marked || local.safety is .Some(SafetyReview { guard_free: true, .. })) {
                         return local
@@ -358,7 +342,7 @@ priv fn verify_contract(tool: Compiler, mut batch: Checkout, input: Capture, opt
                 return report
             }
         }
-        finish(p,opt,move verdict,mut report)?
+        if result is .Some((verdict,all)) { finish(p,opt,move verdict,mut report,all)? }
     } catch {
         Problem { why, diagnostic } => {
             report.reason = why
@@ -374,11 +358,13 @@ fn Options.can_inspect(opt: Options) -> bool {
     !opt.refute && !opt.optimization.explain && (!opt.obligations || opt.inspect) && opt.budget != 0
 }
 
-priv fn verify_target(tool: Compiler, mut batch: Checkout, input: Capture, opt: Options, target: Target) -> Report
+priv fn verify_target(tool: Compiler, mut batch: Checkout, input: Capture, opt: Options, target: Target,
+                      move baseline: Option<Baseline>) -> Report
     needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process }
 {
+    if baseline is .Some { return verify_contract(tool,mut batch,input,opt,target,move baseline) }
     let r = if opt.safety { Report { file: opt.file.clone(), target: target.name.clone() } }
-        else { verify_contract(tool,mut batch,input,opt,target) }
+        else { verify_contract(tool,mut batch,input,opt,target,.None) }
     if !opt.can_inspect() || r.code() != 2 || r.goals != "" || r.diagnostic is .Some || r.safety is .Some { return r }
     let reviewed = try { inspect_safety(tool,mut batch,input,opt,target)? } catch {
         Problem { why } => {
@@ -428,21 +414,14 @@ fn verify_batch(mut tool: Compiler, input: Capture, db: str, opt: Options, targe
         // or name the conflicting packages just as it would during replay.
         if targets.len() > 1 && batch.entry(t.name) is .None {
             reports.append_move(verify_batch(mut tool, input, "$db-$i", opt, [t.clone()],lock))
-        } else if t.pin is .Some(index) {
-            let entry = lock.entries[index]
-            // A manifest selected by check is an additional obligation.
-            // Check the pin on the same captured definition first, using
-            // its own sibling proof, domain and admission witness.
-            if opt.check_manifest {
-                let pinned = Options { file: opt.file.clone(), target: t.name.clone() }
-                let r = verify_locked(mut tool,mut batch,input,pinned,t,entry,"$db-lock-$i")
-                if r.code() != 0 { reports.push(move r); continue }
-                reports.push(verify_contract(tool,mut batch,input,opt,t))
-            } else { reports.push(verify_locked(mut tool,mut batch,input,opt,t,entry,"$db-lock-$i")) }
-        } else if opt.frozen is .None && (opt.expected is .Some || opt.counter is .Some) {
-            reports.push(Report { file: opt.file.clone(), target: t.name.clone(), reason: "missing pinned oath in oath.lock" })
         } else {
-            reports.push(verify_target(tool, mut batch, input, opt, t))
+            let baseline = try { tool.baseline(t,lock,"$db-$i",opt)? } catch {
+                Problem { why, diagnostic } => {
+                    reports.push(Report { file: opt.file.clone(), target: t.name.clone(), mode: "reference", reason: why, diagnostic })
+                    continue
+                }
+            }
+            reports.push(verify_target(tool,mut batch,input,opt,t,move baseline))
         }
     }
     reports
@@ -504,7 +483,6 @@ fn verify(request: Options) -> Vec<Report> needs { std.os.Libc, std.sys.Env, std
         let (root,prefix) = project_paths(opt.file)?
         if prefix != "" { opt.file = root.clone() }
         let lock = read_lock(root)?
-        if opt.reference is .Some { return [verify_reference(opt,lock,prefix)] }
         if standalone_locks(opt,root,lock)? is .Some(list) { return list }
         let dir = blood.drive_core.scratch_work_dir("blood-oath") ?? fail Problem { why: "cannot create scratch directory" }
         defer { std.os.remove_all(dir) ?? () }
@@ -556,7 +534,7 @@ fn verify_capture(request: Options, input: Capture, targets: Vec<Target>, lock: 
 pub fn main() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Process } {
     let args = std.os.args()
     if args.len() > 0 && args[0] == "proof" { return oath.math.command(args) }
-    if args.len() > 0 && (args[0] == "oath" || args[0] == "claim") { return claim_command(args) }
+    if args.len() > 0 && args[0] == "oath" { return oath_command(args) }
     if args.len() > 0 && args[0] == "pin" { return pin_command(args) }
     if args.len() > 0 && (args[0] == "check" ||
        args[0].starts_with("-") && args.contains("check") && blood.drive.scan_verb(args) == "check") {
@@ -574,7 +552,8 @@ pub fn main() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Fs,
     // Keep Blood's normal command parsing, workers, diagnostics and runtime.
     if args.len() == 0 || !(args[0] is "prove" | "replay" | "goals" | "refute") {
         if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
-            std.sys.Stdio.write_out("$BUILD_USAGE\n$USAGE$OPT_USAGE\n$EQUIV_USAGE\n${oath.math.HELP}\n") ?? return 2
+            std.sys.Stdio.write_out("$BUILD_USAGE\n$USAGE$OPT_USAGE\n$EQUIV_USAGE\n${oath.math.HELP}\nFor other Blood commands, see blood --help.\n") ?? return 2
+            return 0
         }
         return blood.drive.cli_entry(args)
     }

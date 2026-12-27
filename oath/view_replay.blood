@@ -13,17 +13,11 @@ priv struct ViewEvidence {
     ocv: str
 }
 
-fn run_views(p: Program, path: str, opt: Options, mut report: Report) -> Option<Verdict>
+fn run_views(p: Program, path: str, expected: str, opt: Options, src: Option<str>, mut report: Report) -> Option<Verdict>
     needs { std.sys.Fs } fails { Problem }
 {
-    report.mode = "slices"
-    report.evidence_format = LINKED_GRAPH
-    report.implementation = implementation(p)
-    let expected = opt.expected ?? fail Problem { why: "verification with an Oath manifest requires --expect-oath" }
-    let key = binding(expected,report.implementation)
-    report.subject = key.clone()
+    let key = report.subject.clone()
     let request = view_manifest(path)?
-    let src = frozen_input(opt,key)?
     let artifact = Artifact { frames: oath.proof.GraphFrames {} }
     let graph: Vec<oath.core.Segment> = []
     let counter: Option<ViewPoint> = .None
@@ -47,9 +41,8 @@ fn run_views(p: Program, path: str, opt: Options, mut report: Report) -> Option<
     let library = if src is .Some { graph } else { view_library(p.base)? }
     let meter = Meter { enabled: opt.costs }
     let a = meter.approve_views(path,move request,library)?
-    report.claim = a.claim.clone()
     report.oath_hash = a.claim.clone()
-    if expected != a.claim { fail Problem { why: "Oath hash differs from --expect-oath" } }
+    require_oath(expected,a.claim)?
     let t = trace(p)?
     let cost = oath.core.GraphUsage { declarations: 0, nodes: 0, fuel: 0, conversion_fuel: 0, peak_nodes: 0 }
     let inputs = a.request.witness.clone()
@@ -77,7 +70,7 @@ fn run_views(p: Program, path: str, opt: Options, mut report: Report) -> Option<
         artifact.ocv = view_counter_bytes(h,x.args,artifact)?
         .Refuted(move v)
     } else {
-        let side = view_side(p,move a,move t)?
+        let side = view_side(p,report.implementation,move a,move t)?
         if opt.dump_callee {
             let l = side.leaf ?? fail Problem { why: "missing linked scalar definition" }
             report.goals = contract_template(p.leaf(p.leaves[0].id)?,l.body,l.portable())?
@@ -109,25 +102,11 @@ fn run_views(p: Program, path: str, opt: Options, mut report: Report) -> Option<
             let goals = side.approved.roles(side.trace,key,.None,swap)?
             report.goals = view_template(p,side.trace,side.approved,goals)?
         }
-        let usage = oath.core.Usage { fuel: cost.fuel, peak_nodes: cost.peak_nodes }
-        .Proved { admitted: "unavailable", excluded: "unavailable", total: "unavailable",
-                  nodes: cost.nodes, usage, ocs: 0, ocp: 0 }
+        graph_verdict(cost)
     }
     meter.graph(graph,cost)?
     report.costs = cost_report(move meter)
-    let dest = src.clone() ?? ""
-    if src is .None && opt.cache is .Some(dir) {
-        std.sys.Fs.make_dir_all(dir) ?? fail Problem { why: "cannot create the evidence cache at $dir" }
-        let ext = if counter is .Some { "ocv" } else { "ogp" }
-        dest = "$dir/$key.$ext"
-        artifact.store(opt.file,path,dest)?
-    }
-    if opt.output is .Some(output) {
-        artifact.store(opt.file,path,output)?
-        dest = output.clone()
-    }
-    report.evidence = move dest
-    report.cached = src is .Some && opt.evidence is .None
+    artifact.publish(opt,src,mut report)?
     report.structured = .Some(view_witness(inputs))
     let stats = artifact.statistics(graph.len(),cost)
     let id = ViewEvidence { subject: key.clone(), inputs: move inputs, ogs: stats.ogs_sha256.clone(),

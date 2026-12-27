@@ -11,8 +11,7 @@ fn double_options() -> Options {
 fn frozen_report(p: Program, opt: Options) -> Report needs { std.sys.Fs } fails { Problem } {
     let report = Report { file: opt.file.clone(), target: p.target.clone() }
     report.identify(p)
-    let path = opt.frozen ?? fail Problem { why: "missing test manifest" }
-    if run_frozen(p,path,opt,mut report)? is .Some(v) { report.accept(move v) }
+    if run_manifest(p,opt,mut report)? is .Some(v) { report.accept(move v) }
     report
 }
 
@@ -23,7 +22,7 @@ test "portable roles check the reconstructed statements, independent of auxiliar
     let opt = double_options()
     let p = compile(std.sys.Fs.read_text(opt.file)?,opt.target)?
     let first = frozen_report(p,opt)?
-    assert first.code() == 0 && !first.cached && first.claim == DOUBLE_CLAIM
+    assert first.code() == 0 && !first.cached && first.oath_hash == DOUBLE_CLAIM
     assert first.graph is .Some(GraphStatistics { modules: 4, declarations: 210, nodes: 14785, fuel: 301762, peak_nodes: 4686 })
     let text = std.sys.Fs.read_text("examples/oaths/double.proof")?
     std.sys.Fs.write_atomic("$dir/bounds.proof",std.sys.Fs.read_text("examples/oaths/bounds.proof")?)?
@@ -32,7 +31,7 @@ test "portable roles check the reconstructed statements, independent of auxiliar
     std.sys.Fs.write_atomic("$dir/other.proof",root)?
     opt.attachment = .Some("$dir/other.proof")
     let second = frozen_report(p,opt)?
-    assert second.code() == 0 && first.claim == second.claim && first.implementation == second.implementation
+    assert second.code() == 0 && first.oath_hash == second.oath_hash && first.implementation == second.implementation
     assert first.subject == second.subject && first.evidence_id != second.evidence_id
     let .Some(s) = second.graph else { assert false; return }
     assert s.modules == 5 && first.graph is .Some(f) && s.ogs_sha256 != f.ogs_sha256
@@ -114,7 +113,7 @@ test "recomputed graph digests cannot authorize altered goals, proof tables or B
     }
     repack(mut q)?
     assert implementation(q) != first.implementation && trace(q)?.observe([5])? is .Normal(25)
-    let key = binding(first.claim,implementation(q))
+    let key = binding(first.oath_hash,implementation(q))
     let changed = original.clone()
     changed[last].spec.entries[0].name = "entry_${key[0..32]}"
     changed[last].spec.entries[1].name = "live_${key[32..64]}"
@@ -153,7 +152,7 @@ test "a witness is evidence only and cannot be changed under an old live theorem
     opt.attachment = .Some("$dir/large.proof")
     let second = frozen_report(p,opt)?
     assert second.code() == 0 && second.witness == [1000000u64]
-    assert second.implementation == first.implementation && second.claim == first.claim && second.subject == first.subject
+    assert second.implementation == first.implementation && second.oath_hash == first.oath_hash && second.subject == first.subject
     assert second.evidence_id != first.evidence_id
     opt.attachment = .None
     assert frozen_report(p,opt)?.cached
@@ -184,7 +183,7 @@ test "a renamed implementation can reuse source roles but cannot reuse a bound c
     opt.frozen = .Some("$dir/test.oath")
     opt.output = .None
     let renamed = frozen_report(p,opt)?
-    assert first.claim == renamed.claim && first.implementation != renamed.implementation
+    assert first.oath_hash == renamed.oath_hash && first.implementation != renamed.implementation
     assert first.subject != renamed.subject && first.evidence_id != renamed.evidence_id
     opt.attachment = .None
     opt.evidence = .Some(first.evidence.clone())

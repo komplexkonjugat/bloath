@@ -52,7 +52,6 @@ struct Report {
     axioms: Vec<str> = []
     contracts: Vec<Contract> = []
     mode: str = "contract"
-    claim: str = ""
     @std.Json(omit_empty: true)
     oath_hash: str = ""
     @std.Json(omit_empty: true)
@@ -132,7 +131,7 @@ fn Report.render(r: Report) -> str {
     }
     if r.bir != "" { out = "$out  BIR v${r.bir_version}     ${r.bir}\n" }
     if r.std_store != "" { out = "$out  std-store   ${r.std_store}\n" }
-    if r.claim != "" { out = "$out  Oath hash   ${r.claim}\n" }
+    if r.oath_hash != "" { out = "$out  oath hash   ${r.oath_hash}\n" }
     if r.reference is .Some(a) { out = "$out  reference   ${a.file}:${a.target}\n" }
     if r.implementation != "" { out = "$out  impl        ${r.implementation}\n" }
     if r.subject != "" { out = "$out  subject     ${r.subject}\n" }

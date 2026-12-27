@@ -80,17 +80,12 @@ fn TotalView.check(a: TotalView, l: DirectLibrary, t: Trace, graph: Vec<oath.cor
     } else { l.check(graph,roots)? }
 }
 
-fn total_key(p: Program) -> [u8;32] {
-    std.crypto.sha256(blood.codec.pack(("oath.views.total.v1",implementation(p))).view_of())
-}
-
 fn TotalView.verify(a: TotalView, p: Program, l: DirectLibrary, t: Trace, graph: Vec<oath.core.Segment>)
     -> oath.core.GraphUsage fails { Problem }
 {
     a.check(l,t,graph)?
     let cost = checked_graph(graph)?
-    if a.leaf is .Some(leaf) { confirm_return(p.leaf(p.leaves[0].id)?,leaf.body,[0,1])? }
-    if !(observe_library(p,t,a.witness)? is .Normal) { fail Problem { why: "invalid view admission witness" } }
+    confirm_view(p,t,a.witness,a.leaf)?
     cost
 }
 
@@ -98,9 +93,9 @@ fn run_total(p: Program, opt: Options, mut r: Report) -> Option<(Verdict,Vec<oat
     r.mode = "total"
     r.evidence_format = LINKED_GRAPH
     r.implementation = implementation(p)
-    let key = total_key(p)
+    let key = total_key(r.implementation)
     r.subject = std.enc.hex_str(key)
-    let src = frozen_input(opt,r.subject)?
+    let src = graph_input(opt,r.subject)?
     let e = Artifact { frames: oath.proof.GraphFrames {} }
     let graph: Vec<oath.core.Segment> = []
     if src is .Some(file) { e = read_artifact(file)?; graph = e.decode()? }

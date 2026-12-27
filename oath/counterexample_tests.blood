@@ -18,9 +18,9 @@ test "counterexample flags select one explicit point in frozen mode only" {
         assert (try point(bad)) is .Err
     }
     assert options(["prove",".","f","--counterexample","1:2"]) is .None
-    assert options(["replay",".","f","v.ocv","--frozen","s.oath","--counterexample","1:2"]) is .None
-    assert options(["prove",".","f","--frozen","s.oath","--counterexample","1:2","--counterexample","1:2"]) is .None
-    assert options(["prove",".","f","--frozen","s.oath","--counterexample","1:trap","--dump-obligations"]) is .Some
+    assert options(["replay",".","f","v.ocv","--oath","s.oath","--counterexample","1:2"]) is .None
+    assert options(["prove",".","f","--oath","s.oath","--counterexample","1:2","--counterexample","1:2"]) is .None
+    assert options(["prove",".","f","--oath","s.oath","--counterexample","1:trap","--dump-obligations"]) is .Some
 }
 
 test "OCV2 frame bounds, canonical lengths, strict header and trailing-byte checks precede graph decoding" {

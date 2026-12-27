@@ -1,25 +1,5 @@
 namespace oath
 
-@derive(bind.Pack)
-priv struct Subject {
-    oath_version: str = VERSION
-    blood_version: str = blood.BLOOD_VERSION
-    blood_revision: str = BLOOD_REVISION
-    image: blood.Hash
-    model: str = MODEL
-    checker: str = CHECKER
-    base: str = BASE_SHA256
-    iteration: str = SCAN_SHA256
-    machine: str = MACHINE_SHA256
-    loops: str = LOOPS_SHA256
-    recursion: str = RECURSION_SHA256
-    library: blood.Hash
-    axioms: Vec<str> = []
-    target: str
-    definitions: Vec<(blood_core.DefName, str)>
-    bir: blood.Hash
-}
-
 @derive(Copy, Eq, Hash)
 pub struct ClauseSite { promise: bool, offset: u32, len: u32 }
 
@@ -108,12 +88,6 @@ priv fn describe(sites: blood.drive.ImportSites, name: blood_core.DefName, singl
     let file = if single_file && name.pkg == "oath_input" { "" } else { ctx.path.clone() }
     let checks = clause_sites(tree,ctx.smap.prefix_bytes) ?? fail Problem { why: "missing clause positions" }
     Source { definition: name.clone(), name: full, file, params: [p.name.clone() for p in params], clauses, checks, text, spans: ctx.smap.expr_spans, locations }
-}
-
-fn subject_key(target: str, image: blood.Hash, library: blood.Hash, sources: Vec<Source>, bir: blood.Hash) -> blood.Hash {
-    let definitions = [(s.definition.clone(),s.text.clone()) for s in sources]
-    let binding = blood.codec.pack(Subject { target: target.clone(), image, library, definitions, bir })
-    blood.digest("oath.subject.v2",binding.view_of())
 }
 
 // A project build may contain unrelated constants. Keep only the baked

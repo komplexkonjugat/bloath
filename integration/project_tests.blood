@@ -983,7 +983,7 @@ test "build checks local contracts by identity and preserves the previous image 
         let _ = invoke(exe,dir,["build","-o",dest.clone()],2)?
     }
     for args in [["build","--explain","--explain"],["build","-o","--explain"],["build","--target","--explain"],
-                 ["build","--read-only-store","--explain"],["--frozen","build","--explain"]] {
+                 ["build","--read-only-store","--explain"],["--read-only-store","build","--explain"]] {
         let _ = invoke(exe,dir,[arg.clone() for arg in args],2)?
     }
     std.sys.Fs.write_atomic("$output.state-abi.json","prior")?

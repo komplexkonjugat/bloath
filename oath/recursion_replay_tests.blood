@@ -76,7 +76,7 @@ test "recursive replay reconstructs sibling calls, pins the body and checks ever
     }
     let q = lose_sibling(p)?
     assert normal_value(q,trace(q)?,[3],"stale result",true)? == 8
-    let key = binding(first.claim,implementation(q))
+    let key = binding(first.oath_hash,implementation(q))
     graph[7].spec.entries[0].name = "entry_${key[0..32]}"
     graph[7].spec.entries[1].name = "live_${key[32..64]}"
     let _ = checked_graph(graph)?

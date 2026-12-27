@@ -24,7 +24,7 @@ test "loop and recursive attachments, envelopes and both replay paths work in a 
         let prove: Vec<str> = ["prove",file.clone(),target.clone()]
         let replay: Vec<str> = ["replay",file.clone(),target.clone(),path.clone()]
         if ext == "ogp" {
-            let policy: Vec<str> = ["--frozen","$name.oath","--expect-claim",APPROVED_DOUBLE]
+            let policy: Vec<str> = ["--oath","$name.oath","--expect-oath",APPROVED_DOUBLE]
             prove.append_move(policy.clone())
             replay.append_move(move policy)
         }
@@ -58,8 +58,12 @@ test "loop and recursive attachments, envelopes and both replay paths work in a 
         let hit = report(exe,dir,prove.clone(),0)?
         let cold = report(exe,dir,replay.clone(),0)?
         assert hit.get("cached")?.as_bool() == .Some(true) && cold.get("cached")?.as_bool() == .Some(false)
-        for field in ["subject","claim","implementation","bir","proof","graph","evidence_id"] {
+        for field in ["subject","implementation","bir","proof","graph","evidence_id"] {
             assert fresh.get(field)? == hit.get(field)? && fresh.get(field)? == cold.get(field)?
+        }
+        for r in [fresh,hit,cold] {
+            if ext == "ogp" { assert r.get("oath_hash")?.as_str() == .Some(APPROVED_DOUBLE) }
+            else { assert (try r.get("oath_hash")) is .Err }
         }
         let altered = source.replace("y -= 1","y -= 2").replace("total += 2","total += 3")
             .replace("recede(x - 1)","recede(x - 2)").replace("x + x","x + 1")

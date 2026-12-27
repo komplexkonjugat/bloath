@@ -60,30 +60,6 @@ priv fn Capture.linked_function(mut input: Capture, ctx: blood.diag.StoreSpanCon
                           clauses: item.contracts.len() != 0 })
 }
 
-priv fn check_contract(p: Program, opt: Options, mut report: Report) -> ReleaseProof
-    needs { std.sys.Fs } fails { Problem, BuildRefuted }
-{
-    let bad = Problem { why: "expected a checked certificate" }
-    report.identify(p)
-    if p.views || signed_entry(p) {
-        if opt.attachment is .None { fail Problem { why: "missing sibling proof" } }
-        let (verdict,all) = if p.views {
-            let (v,g) = run_total(p,opt,mut report)? ?? fail bad
-            (move v,ReleaseProof.Views(move g))
-        } else { run_reference(p,p,opt,mut report)? ?? fail bad }
-        report.accept(move verdict)
-        if report.proof is .None || report.graph is .None { fail bad }
-        return all
-    }
-    // Contract verification checks its own admission and exclusion rules.
-    // It does not by itself authorize an unrestricted executable edit.
-    let verdict = run(p,opt,mut report)?
-    report.accept(move verdict)
-    if report.counterexample is .Some { fail BuildRefuted { report: report.render() } }
-    if report.proof is .None { fail bad }
-    .Absent
-}
-
 priv enum Authority {
     Total { program: Program, host: Option<Program>, proof: ReleaseProof, sites: Vec<OptSite> }
     Safety { original: Vec<u8>, proof: SafetyProof }
@@ -193,24 +169,21 @@ priv fn project_substitution(prog: blood.query.ClosedBundle, id: blood.link.Unit
 
 priv fn CheckedBuild.authorize(mut checked: CheckedBuild, pr: Project, move p: Program, prog: blood.query.ClosedBundle,
                                id: blood.link.UnitId, plan: blood.emit.ShardPlan, inp: blood.emit.DirectEmitInput,
-                               mut inputs: BuildInputs, pinned: Option<(LockedOath,Baseline)>, move host: Option<Program>)
+                               mut inputs: BuildInputs, baseline: Option<Baseline>, move host: Option<Program>)
     -> bool needs { std.sys.Fs } fails { Problem, BuildRefuted }
 {
-    let attachment = inputs.attachment(pr,p,pinned is .Some)?
+    let attachment = inputs.attachment(pr,p,baseline is .Some)?
     let opt = Options { file: pr.root.clone(), target: p.target.clone(), attachment,
                         optimization: OptOptions { explain: true } }
     let report = Report { file: pr.root.clone(), target: p.target.clone() }
     let all = try {
-        if pinned is .Some((entry,baseline)) {
-            let candidate = host.clone() ?? p.clone()
-            report.identify(candidate)
-            let (verdict,proof) = run_locked(entry,baseline,candidate,opt,mut report)? ??
-                fail Problem { why: "missing pinned proof" }
-            report.accept(move verdict)
-            if report.counterexample is .Some { fail BuildRefuted { report: report.render() } }
-            if report.proof is .None || report.graph is .None { fail Problem { why: "incomplete pinned verification" } }
-            move proof
-        } else { check_contract(p,opt,mut report)? }
+        let candidate = if host is .Some(h) { h } else { p }
+        let bad = Problem { why: "expected a checked certificate" }
+        let (verdict,proof) = authorize_entry(candidate,opt,true,baseline,mut report)? ?? fail bad
+        report.accept(move verdict)
+        if report.counterexample is .Some { fail BuildRefuted { report: report.render() } }
+        if report.proof is .None || (baseline is .Some || p.views || signed_entry(p)) && report.graph is .None { fail bad }
+        move proof
     } catch {
         Problem { why, diagnostic, site } => {
             if diagnostic is .Some(d) && inputs.originals.get_cloned(d.file) is .Some(path) {
@@ -224,7 +197,7 @@ priv fn CheckedBuild.authorize(mut checked: CheckedBuild, pr: Project, move p: P
     }
     checked.checked += 1
     if pr.explain { checked.details.push("PROVED  ${p.target} (${p.sources[0].file})\n") }
-    if pr.explain && pinned is .Some { checked.details.push("  pinned by oath.lock: ${report.oath_hash}\n") }
+    if pr.explain && baseline is .Some { checked.details.push("  pinned by oath.lock: ${report.oath_hash}\n") }
     if all is .Absent {
         // The scalar theorem checks inferred guards too. These are
         // already absent from stock IR and do not count as new edits.
@@ -350,19 +323,13 @@ fn Project.check_units(pr: Project, mut tool: Compiler, mut read: blood.drive.Qv
         let path = project_path("",inputs.cache,row.file)?
         try {
             let verified = false
-            let pinned: Option<(LockedOath,Baseline)> = .None
-            if root is .Some(Target { pin: .Some(i), .. }) {
-                let entry = inputs.lock.entries[i]
-                let baseline = entry.reopen(mut tool,"${pr.work}/locked-$i")?
-                pinned = .Some((entry.clone(),move baseline))
-            }
             if root is .Some(target) {
                 let opts = LinkOptions { single_file: false, views: row.views, unit: .Some(row.id) }
                 let result = try link_program(prog,link,read.sites,name,tool.id.image,library,opts)
                 let choices = sibling_names(std.path.join(pr.root,path),name,row.def.label)
                 let attachment = first_sibling(choices)?
                 inputs.siblings.push((move choices,attachment.clone()))
-                let required = row.clauses || attachment is .Some || pinned is .Some
+                let required = row.clauses || attachment is .Some || target.pin is .Some
                 match move result {
                 .Ok(p) => {
                     if p.sources[0].definition != row.def || !target.matches(p.sources[0]) {
@@ -373,12 +340,13 @@ fn Project.check_units(pr: Project, mut tool: Compiler, mut read: blood.drive.Qv
                     // substituting an unrelated local safety result.
                     if required || !p.views && (try trace(p)) is .Ok(t) && (try t.contract_mode()) is .Ok {
                         let host: Option<Program> = .None
-                        if target.pin is .Some(i) && p.platform != inputs.lock.entries[i].signature.platform {
+                        let baseline = inputs.lock.baseline(mut tool,target,"${pr.work}/pin-${checked.checked}")?
+                        if target.pin is .Some(i) && baseline is .Some(b) && p.platform != b.program.platform {
                             host = .Some(host_candidate(pr,mut tool,inputs,p,i)?)
                         }
                         for source in mut p.sources { source.file = project_path("",inputs.cache,source.file)? }
                         p.base = tool.base.clone()
-                        if checked.authorize(pr,move p,prog,row.id,plan,inp,mut inputs,pinned,move host)? { continue }
+                        if checked.authorize(pr,move p,prog,row.id,plan,inp,mut inputs,baseline,move host)? { continue }
                         verified = true
                     }
                 }

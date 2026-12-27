@@ -20,20 +20,7 @@ fn record_graph(e: Artifact, graph: Vec<oath.core.Segment>, cost: oath.core.Grap
     let id = ("oath.application.v1",r.subject.clone(),(move fields,move admitted))
     r.evidence_id = sha(blood.codec.pack(id).view_of())
     r.graph = .Some(move stats)
-    let file = opt.reference.clone() ?? opt.file.clone()
-    let dest = src.clone() ?? ""
-    if src is .None && opt.cache is .Some(dir) {
-        std.sys.Fs.make_dir_all(dir) ?? fail Problem { why: "cannot create the evidence cache at $dir" }
-        let suffix = if e.ocv.len() == 0 { "ogp" } else { "ocv" }
-        dest = "$dir/${r.subject}.$suffix"
-        e.store(opt.file,file,dest)?
-    }
-    if opt.output is .Some(output) {
-        e.store(opt.file,file,output)?
-        dest = output.clone()
-    }
-    r.evidence = move dest
-    r.cached = src is .Some && opt.evidence is .None
+    e.publish(opt,src,mut r)?
 }
 
 priv fn counter_input(text: str) -> u64 fails { Problem } {
@@ -49,7 +36,7 @@ priv fn direct_counter(p: Program, a: Trace, q: Program, b: Trace, x: u64, opt: 
     if opt.counter is .Some(text) && text.contains(":") && point(text)? != at {
         fail Problem { why: "proposed observation differs from the evaluated reference or implementation" }
     }
-    let (h,v) = confirm_counter(q,b,at,r.claim,r.subject)?
+    let (h,v) = confirm_counter(q,b,at,r.oath_hash,r.subject)?
     v.expected = .Some(value)
     (move h,move v)
 }
@@ -65,35 +52,38 @@ fn Reference.covers_export(c: Reference, q: Program, t: Trace) -> bool {
 fn run_reference(p: Program, q: Program, opt: Options, mut r: Report) -> Option<(Verdict,ReleaseProof)>
     needs { std.sys.Fs } fails { Problem }
 {
-    let a = trace(p)?
-    let c = reference(p,a)?
-    let hash = c.hash(p)
+    let admitted = admit_reference(p,opt.witness)?
+    admitted.compare(p,q,opt,mut r)?
+}
+
+fn AdmittedReference.compare(admitted: AdmittedReference, p: Program, q: Program, opt: Options, mut r: Report,
+                             locked: bool = false, baseline_proof: Option<str> = .None) -> Option<(Verdict,ReleaseProof)>
+    needs { std.sys.Fs } fails { Problem }
+{
+    if opt.reference is .Some && opt.expected is .None {
+        fail Problem { why: "reference differs from --expect-oath or pin missing" }
+    }
+    if opt.reference is .None && (opt.expected is .Some || opt.counter is .Some) {
+        fail Problem { why: "an external reference requires a pinned oath hash" }
+    }
+    let candidate = admitted.bind(p,q,opt.expected)?
+    let a = admitted.body
+    let b = candidate.body
+    let c = admitted.spec
+    let sig = admitted.signature
+    let x = sig.witness[0]
     let reference_file = opt.reference.clone() ?? opt.file.clone()
-    let ref_id = implementation(p)
     r.mode = "reference"
     r.evidence_format = LINKED_GRAPH
-    r.claim = hash.clone()
-    r.oath_hash = hash.clone()
+    r.oath_hash = sig.oath_hash.clone()
     r.interval = .Some(c.domain)
-    r.implementation = implementation(q)
-    let key = direct_key(hash,ref_id,r.implementation)
-    r.subject = std.enc.hex_str(key)
-    if opt.reference is .Some {
-        if opt.expected != .Some(hash.clone()) { fail Problem { why: "reference differs from --expect-oath or pin missing" } }
-    } else if ref_id != r.implementation || opt.expected is .Some || opt.counter is .Some {
-        fail Problem { why: "an external reference requires a pinned Oath hash" }
-    }
-    if p.image != q.image || p.library != q.library || p.platform != q.platform {
-        fail Problem { why: "reference and implementation use different compiler inputs" }
-    }
-    let b = trace(q)?
-    c.check_candidate(q,b)?
-    let x = c.witness(opt.witness)?
+    r.implementation = candidate.subject.right.clone()
+    r.subject = std.enc.hex_str(candidate.subject.key)
     r.witness = [x]
-    r.reference = .Some(Compared { file: if opt.pinned { "oath.lock" } else { reference_file.clone() },
-                                    target: p.target.clone(), implementation: ref_id.clone(),
+    r.reference = .Some(Compared { file: if locked { "oath.lock" } else { reference_file.clone() },
+                                    target: p.target.clone(), implementation: candidate.subject.left.clone(),
                                     bir: p.bir.hex(), witness: [x] })
-    let src = frozen_input(opt,r.subject)?
+    let src = graph_input(opt,r.subject)?
     let artifact = Artifact { frames: oath.proof.GraphFrames {} }
     let graph: Vec<oath.core.Segment> = []
     let supplied: Option<CounterHeader> = .None
@@ -111,32 +101,30 @@ fn run_reference(p: Program, q: Program, opt: Options, mut r: Report) -> Option<
         } else { artifact = read_artifact(file)? }
         graph = artifact.decode()?
     }
-    if src is .None && counter is .None && (opt.pinned || opt.refute) && !opt.obligations && opt.budget > 0 {
+    if src is .None && counter is .None && (locked || opt.refute) && !opt.obligations && opt.budget > 0 {
         counter = differing_input(a,b,c.domain,x,opt.budget)
     }
     if opt.refute && counter is .None { fail Problem { why: "no confirmed counterexample in the search budget" } }
     if counter is .Some(n) && !c.domain.contains(n) { fail Problem { why: "counterexample outside reference domain" } }
-    let recursive = a.recursion is .Some || (counter is .None && b.recursion is .Some)
-    let l = direct_library(p.base,graph,if recursive { .Recursion } else { .Loops })?
-    let roots = if counter is .Some { c.roots(l,a,a,direct_key(hash,ref_id,ref_id))? } else { c.roots(l,a,b,key)? }
+    let goal = admitted.goal(candidate,p.base,graph,counter is .Some)?
+    let l = goal.library
+    let roots = goal.roots
     if opt.obligations || opt.dump { r.goals = l.template(p,roots)? }
     if opt.obligations { return .None }
     let meter = Meter { enabled: opt.costs }
     if src is .None {
-        let path = if opt.pinned && counter is .Some { opt.baseline_proof.clone() } else { opt.attachment.clone() }
-        if path is .None && !(opt.pinned && counter is .Some) {
+        let path = if locked && counter is .Some { baseline_proof.clone() } else { opt.attachment.clone() }
+        if path is .None && !q.project && !(locked && counter is .Some) {
             path = if counter is .Some { sibling(reference_file,p)? } else { sibling(opt.file,q)? }
         }
         if path is .Some(file) { artifact = l.attach(file,roots,mut meter)? }
-        else if opt.pinned && opt.budget >= a.events.len()+b.events.len()+1 && !a.fueled() && (counter is .Some || !b.fueled()) {
+        else if locked && opt.budget >= a.events.len()+b.events.len()+1 && !a.fueled() && (counter is .Some || !b.fueled()) {
             let other = if counter is .Some { a } else { b }
             artifact = l.simple(c,a,other,roots,mut meter)?
         } else { fail Problem { why: "no direct proof; use a sibling .proof, --proof or checked cache entry" } }
         graph = artifact.decode()?
     }
-    l.check(graph,roots)?
-    let cost = checked_graph(graph)?
-    let original = normal_value(p,a,[x],"reference admission witness",true)?
+    let cost = goal.verify(q,candidate,sig,graph)?
     let verdict: Verdict = if counter is .Some(n) {
         let (h,v) = direct_counter(p,a,q,b,n,opt,r)?
         if supplied is .Some(record) {
@@ -145,9 +133,6 @@ fn run_reference(p: Program, q: Program, opt: Options, mut r: Report) -> Option<
         artifact.ocv = counter_bytes(h,artifact)?
         .Refuted(move v)
     } else {
-        if normal_value(q,b,[x],"implementation admission witness",true)? != original {
-            fail Problem { why: "reference and implementation disagree at admission" }
-        }
         if opt.optimization.explain {
             r.optimization = .Some(Optimization { scope: .Some(OptScope {
                 domain: "${c.input.label()} ${c.domain.lo}..${c.domain.hi} inclusive",
@@ -172,7 +157,7 @@ fn run_reference(p: Program, q: Program, opt: Options, mut r: Report) -> Option<
     record_graph(artifact,graph,cost,opt,src,mut r,mut meter)?
     r.costs = cost_report(move meter)
     let all: ReleaseProof = if (opt.optimization.output != "" || (q.project && c.covers_export(q,b))) && counter is .None {
-        .Direct { reference: p.clone(), hash: move hash, witness: x, graph: move graph }
+        .Direct { reference: p.clone(), hash: sig.oath_hash.clone(), witness: x, graph: move graph }
     } else { .Absent }
     .Some((move verdict,move all))
 }

@@ -214,7 +214,7 @@ test "verification and a build select the same outgoing calls and keep nested pi
     assert p.sources.len() == 3 && p.sources.any(|s| s.name == "cone.via") && p.sources.any(|s| s.name == "cone.leaf")
     let leaf = tool.checkout(input,"$dir/leaf","cone.leaf")?
     let opt = PinOptions { file: file.clone(), target: .Some("cone.leaf") }
-    save_pin(mut tool,opt,leaf,pin(leaf,.None)?,dir)?
+    save_pin(mut tool,opt,leaf,admit_reference(leaf,.None)?,dir)?
     let lock = read_lock(dir)?
     let selected = input.select(.Verify,lock,"",file)?
     assert selected.len() == 2 && selected.any(|t| t.name == "cone.leaf" && t.pin == .Some(0))
