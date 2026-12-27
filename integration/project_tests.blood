@@ -594,11 +594,14 @@ test "build checks local contracts by identity and preserves the previous image 
     let bad = invoke(exe,dir,["build"],1)?
     assert bad.stderr.contains("REFUTED") && bad.stderr.contains("x = 255") && bad.stderr.contains("app.blood:")
     assert std.sys.Fs.stat(output)? == before && std.sys.Fs.read(output)? == bytes
+    // Vec.len() is guard-free. Keep a real call in the marked entry so
+    // an incomplete proof still has to preserve the previous executable.
     std.sys.Fs.write_atomic(src,"namespace example
-        @oath fn count(xs: Vec<u8>) -> u8 { xs.len().to_u8() }
+        @inline(never) fn size(xs: Vec<u8>) -> u64 { xs.len() }
+        @oath fn count(xs: Vec<u8>) -> u8 { size(xs).to_u8() }
         fn main() -> u8 { count([1u8]) }")?
     let unknown = invoke(exe,dir,["build","example.main","--explain"],2)?
-    assert unknown.stderr.contains("UNKNOWN") && unknown.stderr.contains("example.count")
+    assert unknown.stderr.contains("UNKNOWN  example.count") && unknown.stderr.contains("unmodeled   Call")
     assert std.sys.Fs.stat(output)? == before && std.sys.Fs.read(output)? == bytes
     std.sys.Fs.write_atomic(src,good)?
     std.sys.Fs.symlink("example","$dir/alias")?

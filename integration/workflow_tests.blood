@@ -152,14 +152,14 @@ test "the false edge of a length mismatch proves exactly the first eight slice r
     let rows = report(exe,dir,["prove","count.blood"],2)?
     assert rows.len() == 3 && rows.at(0)?.get("verdict")?.as_str() == .Some("PROVED")
     assert rows.at(1)?.get("verdict")?.as_str() == .Some("UNKNOWN")
-    assert rows.at(2)?.get("verdict")?.as_str() == .Some("UNKNOWN")
+    assert rows.at(2)?.get("verdict")?.as_str() == .Some("PROVED")
     for i in 0..3 {
         let s = rows.at(i)?.get("safety")?
         assert s.get("inferred")?.len() == 8 && (s.get("fuel")?.as_u64() ?? 0) > 0
         assert (try s.get("stock_only")) is .Err
         assert s.get("remaining")?.len() == (if i == 1 { 1u64 } else { 0u64 })
+        assert s.get("unmodeled")?.len() == 0
     }
-    assert std.json.encode(rows.at(2)?.get("safety")?.get("unmodeled")?).contains("MakeEnum")
     let last = rows.at(1)?.get("safety")?.get("remaining")?.at(0)?
     assert last.get("at")?.get("expression")?.as_str() == .Some("b[8]")
 }
@@ -581,7 +581,8 @@ test "build follows @oath calls, leaves siblings untouched and refuses incomplet
     assert review.get("checked")?.len() == 3 && review.get("remaining")?.len() == 1
     assert review.get("remaining")?.at(0)?.get("at")?.get("expression")?.as_str() == .Some("a[y]")
     let private = invoke(exe,dir,["prove","app.blood","first"],2)?
-    assert private.stdout.contains("StrLen") && private.stdout.contains("StrSlice") && private.stdout.contains("s.len() + size(s)")
+    assert private.stdout.contains("UNKNOWN  mix.first") && private.stdout.contains("s.len() + size(s)")
+    assert private.stdout.contains("unmodeled   Call, StrSlice") && !private.stdout.contains("StrLen")
 
     let src = plain.replace("fn run(","@oath fn run(")
     std.sys.Fs.write_atomic(file,src)?
@@ -666,6 +667,8 @@ test "read-only inspection reaches real kernel buffers and reports per-visit con
     let s = goals.get("safety")?
     assert s.get("conditional")?.len() == 6 && s.get("guards")?.len() == 3
     let proof = invoke(exe,".",["prove",file.clone(),"oath.core.Kernel.synth"],2)?
-    assert proof.stdout.contains("UNKNOWN") && proof.stdout.contains("BufGet") && proof.stdout.contains("k.context[")
+    assert proof.stdout.contains("UNKNOWN  oath.core.Kernel.synth") && proof.stdout.contains("0 proved, 7 remaining")
+    assert proof.stdout.contains("LoadPlace: index < length") && proof.stdout.contains("k.globals[slot.to_u64()].ty")
+    assert proof.stdout.contains("BufGet") && proof.stdout.contains("BufPush")
     assert std.sys.Fs.read(file)? == original
 }
