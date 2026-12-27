@@ -195,9 +195,10 @@ theorem access_invalid (kind : c matches .load .. | .store ..) (bad : c.eval s m
   cases b with
   | checked | proved => exact .inl (fail ..)
   | indexMax max =>
+    have allowed : c.bufferOp = false := by cases c <;> first | rfl | contradiction
     by_cases h : (c.index s).any (max < ·)
-    · exact .inr ⟨max,rfl,by simp [checked,h]⟩
-    · exact .inl (by simp [checked,h,fail])
+    · exact .inr ⟨max,rfl,by simp [checked,allowed,h]⟩
+    · exact .inl (by simp [checked,allowed,h,fail])
 
 theorem immutable_store {s : State} (live : s.frame.get (.slot slot) = some (.slice w xs))
     (m : Memory) (r src : Nat) (shape : Shape) :
@@ -260,6 +261,10 @@ theorem slice_binding (ty : l.slot slot = some (.slice elem))
     delta Layout.sequence
     rw [localSeq,ty]
     rfl
+  have localBuf : l.inoutBuffer slot = false := by
+    delta Layout.inoutBuffer
+    rw [decide_eq_false localSlot]
+    rfl
   have denied (path : List Projection) : l.immutableWrite ⟨slot,path⟩ = !path.isEmpty := by
     delta Layout.immutableWrite
     dsimp only
@@ -269,39 +274,39 @@ theorem slice_binding (ty : l.slot slot = some (.slice elem))
   change storeOp l none ⟨slot,[]⟩ src = _
   delta storeOp
   dsimp only
-  rw [denied,localSeq,source]
+  rw [denied,localSeq,localBuf,source]
   simp
 
--- The reader accepts the row, but projection yields no local action.
--- In particular, a whole-slot copy cannot bypass the loan boundary.
+-- Replacing a whole inout binding is still an open interaction. Element
+-- access and length have a concrete loan shape, including static extents.
 theorem inout_open (kind : nth l.slotKinds p.slot = some 5)
     (root : l.slot p.slot = some (.slice elem) ∨ ∃ n, l.slot p.slot = some (.array elem n))
-    (own : Option Ownership) (r : Nat) :
-    l.sequence p.slot = none ∧ l.immutableWrite p = false ∧
+    (whole : p.path = []) (own : Option Ownership) (r : Nat) :
+    l.immutableWrite p = false ∧
     project l own (.StorePlace p r) = none ∧ project l own (.LoadPlace r p) = none := by
   have shared : l.inoutSequence p.slot = true := by
     delta Layout.inoutSequence
     rcases root with ty | ⟨_,ty⟩ <;> rw [kind,ty] <;> rfl
-  have seq : l.sequence p.slot = none := by simp [Layout.sequence,shared]
   have allowed : l.immutableWrite p = false := by
-    delta Layout.immutableWrite
-    rw [seq]
-    rfl
-  refine ⟨seq,allowed,?_,?_⟩
+    delta Layout.immutableWrite Layout.sequence
+    rcases root with ty | ⟨_,ty⟩ <;> rw [ty,shared] <;> rfl
+  refine ⟨allowed,?_,?_⟩
   · change storeOp l own p r = none
     delta storeOp
-    rw [allowed,shared]
+    rw [allowed,whole,shared]
     rfl
   · change loadOp l own r p = none
     delta loadOp
-    rw [shared]
+    rw [whole,shared]
     rfl
 
-theorem Layout.indexed_not_inout {slot : Nat} (ok : l.indexed slot elem idx v floats = some t) :
-    l.inoutSequence slot = false := by
-  cases h : l.inoutSequence slot with
-  | false => rfl
-  | true => simp [Layout.indexed,Layout.sequence,h] at ok
+theorem Layout.inout_shape {slot : Nat} (kind : nth l.slotKinds slot = some 5) :
+    (l.slot slot = some (.slice elem) → l.sequence slot = some (elem,.loan none)) ∧
+    (∀ n, l.slot slot = some (.array elem n) → l.sequence slot = some (elem,.loan (some n))) := by
+  delta Layout.sequence Layout.inoutSequence
+  constructor
+  · intro ty; rw [ty,kind]; rfl
+  · intro n ty; rw [ty,kind]; rfl
 
 theorem fill_decode (source : nth l.regs src = some elem)
     (dest : l.reg d = some (.array elem n)) (ty : l.elementWidth elem = some width) :
@@ -325,8 +330,7 @@ theorem load_decode (shapeEq : l.indexed slot i.elem i.reg d (floatRead l slot d
   change loadOp l (some (.copy d (.root owner))) d path = _
   delta loadOp
   dsimp only [path,owner]
-  rw [Layout.indexed_not_inout shapeEq,ite_eq_right (by simp),shapeEq]
-  simp
+  simp [shapeEq]
 
 theorem store_decode (rw : l.immutableWrite ⟨slot,[.index i]⟩ = false)
     (shapeEq : l.indexed slot i.elem i.reg src = some t) :
@@ -335,8 +339,7 @@ theorem store_decode (rw : l.immutableWrite ⟨slot,[.index i]⟩ = false)
   change storeOp l none ⟨slot,[.index i]⟩ src = _
   delta storeOp
   dsimp only
-  rw [rw,Layout.indexed_not_inout shapeEq,shapeEq]
-  rfl
+  simp [rw,shapeEq]
 
 end V31
 end Oath.BIR.Generic

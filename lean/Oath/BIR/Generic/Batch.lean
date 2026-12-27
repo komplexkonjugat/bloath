@@ -233,6 +233,8 @@ def interior (s : State) (m : Memory) : Action → Prop
   | .ret _ => False
   | .guard (.store slot _ _ t) _ => ∃ n a, t.storage = .owned n ∧
       s.frame.get (.slot slot) = some (.owned t.width n a)
+  | .guard (.bufSet slot _ _ width shared) _ => shared = false ∧
+      ∃ n a, s.frame.get (.slot slot) = some (.buffer (.word width) n a)
   | .copy _ x _ => ∃ v, s.frame.get x = some v
   | .complement _ w x => ∃ v, operand s w x = some v
   | .cast _ t _ x | .negWrap _ t x => ∃ v, operand s t.bits x = some v
@@ -240,6 +242,7 @@ def interior (s : State) (m : Memory) : Action → Prop
   | .switch x .. => ∃ v, word s x = some v
   | .binary _ t tag x y => ∃ v, (do plain t tag (← word s x) (← word s y)) = some v
   | .length _ slot shape => ∃ a, view s m slot shape = some a
+  | .bufLen _ slot ty shared | .bufField _ slot ty shared => ∃ a, bufferView s m slot ty shared = some a
   | .strLen _ x => ∃ n a, s.frame.get (.reg x) = some (.array n a)
   | .branch x .. => word s x = some 0 ∨ word s x = some 1
   | _ => True
@@ -279,11 +282,27 @@ theorem guard_frame {c : Check} {mode : Bounds} (ok : c.eval s m = some (.ok (t,
       · simp [readAt,hit,guard,raw] at ok
         contradiction
     · simp [readAt,hit] at ok
-  all_goals
+  case bufGet =>
+    simp [Check.eval,Option.bind_eq_some_iff] at ok
+    obtain ⟨a,_,i,_,ok⟩ := ok
+    split at ok
+    · cases h : a.read i <;> simp [h,Option.bind_eq_some_iff] at ok
+      obtain ⟨_,rfl,rfl⟩ := ok
+      exact ⟨rfl,rfl,rfl⟩
+    · cases ok
+  case bufSet =>
+    obtain ⟨rfl,n,a,live⟩ := operands
+    by_cases small : n < 2^64
+    · simp [Check.eval,bufferView,live,guard,small,Option.bind_eq_some_iff] at ok
+      obtain ⟨_,_,_,_,ok⟩ := ok
+      split at ok <;> cases ok <;> exact ⟨rfl,rfl,rfl⟩
+    · simp [Check.eval,bufferView,live,guard,small] at ok
+      contradiction
+  case strByte =>
     simp [Check.eval,Option.bind_eq_some_iff] at ok
     obtain ⟨val,_,ok⟩ := ok
     cases val <;> simp [Option.bind_eq_some_iff] at ok
-    first | obtain ⟨_,_,_,_,ok⟩ := ok | obtain ⟨_,_,ok⟩ := ok
+    obtain ⟨_,_,ok⟩ := ok
     split at ok <;> cases ok <;> exact ⟨rfl,rfl,rfl⟩
 
 theorem Body.Verified.frame_step {b : Body} {u : World} (v : b.Verified known n typed) (input : typed args)
@@ -311,7 +330,7 @@ theorem Body.Verified.frame_step {b : Body} {u : World} (v : b.Verified known n 
     obtain ⟨_,_,h⟩ := operands
     simp only [resolveCall,op,execute,h]
     exact .tick ⟨rfl,rfl,rfl⟩
-  | copy | complement | negWrap | cast | fill | switch | length | binary =>
+  | copy | complement | negWrap | cast | fill | switch | length | bufLen | bufField | binary =>
     rw [op] at operands
     obtain ⟨_,h⟩ := operands
     simp only [resolveCall,op,execute,h]
@@ -326,15 +345,17 @@ theorem Body.Verified.frame_step {b : Body} {u : World} (v : b.Verified known n 
 
 theorem Framed.next {s t : State} {u z : World} {pkt : Packets.Op (.run s)}
     (frame : Framed s u.memory pkt) (r : Packets.Answer pkt)
-    (step : (Packets.next pkt r,Packets.update pkt r u) = (.run t,z)) :
+    (step : Packets.machine.next (i := (.run s,u)) pkt r = (.run t,z)) :
     t.id = s.id ∧ t.saved = s.saved ∧ z = u := by
   cases frame with
   | tick same =>
-    simp only [Packets.next,Packets.update,Prod.mk.injEq,Control.run.injEq] at step
+    change (Control.run _,{u with memory := _}) = (Control.run t,z) at step
+    simp only [Prod.mk.injEq,Control.run.injEq] at step
     obtain ⟨rfl,rfl⟩ := step
     exact ⟨same.1,same.2.1,by rw [same.2.2]⟩
   | assign =>
-    simp only [Packets.next,Packets.update,Prod.mk.injEq,Control.run.injEq] at step
+    change (Control.run _,u) = (Control.run t,z) at step
+    simp only [Prod.mk.injEq,Control.run.injEq] at step
     obtain ⟨rfl,rfl⟩ := step
     exact ⟨rfl,rfl,rfl⟩
 

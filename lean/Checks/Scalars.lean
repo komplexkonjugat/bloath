@@ -122,7 +122,7 @@ def refused : Bool := decide (
   binary false 5 256 0 = none ∧ binary false 9 0 256 = none ∧ binary true 27 256 0 = none)
 
 def maxGap : Bool :=
-  let c := Check.bufGet 2 0 1
+  let c := Check.load 2 1 1 Multisite.bytes2
   let p : Code := [(⟨0,0,0⟩,{action := .guard c (.indexMax 0),origin := some 19})]
   Multisite.passes c Multisite.guardState contract &&
     decide (run p (.run Multisite.guardState,contract) 1 = some (.gap (some 19)))

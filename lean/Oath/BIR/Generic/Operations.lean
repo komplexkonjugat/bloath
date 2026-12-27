@@ -275,10 +275,30 @@ theorem floatCast_frame (ok : castResult l d a b k x = some (.pureOpaque dst wid
     simp only [dispatch,hit,execute,op]; rfl
   exact ⟨fun _ => assign_iff h,fun v => ⟨rfl,fun y ne => (assign_frame s _ y v ne).1⟩⟩
 
+def Layout.borrowPayload (l : Layout) (t : Nat) : Option BorrowType :=
+  match nth l.types t with
+  | some .text => some (.text t)
+  | some (.record id) => do
+    let fields ← l.records.lookup id
+    guard (fields.all fun k => (nth l.types k).any
+      (fun ty => ty matches .text | .number _ | .float _ | .boolean))
+    return .record t fields.length
+  | _ => none
+
+def Layout.bufferType (l : Layout) (elem : Nat) : Option BufferType := do
+  if let some w := l.elementWidth elem true then return .word w
+  return .object (← l.borrowPayload elem)
+
 def fieldOp (l : Layout) (p : Place) (v : Nat) (load : Bool) : Decoded := do
   guard (p.fields && (l.slot p.slot).isSome)
   let some (.field _ ty) := p.path.getLast? | none
   guard (nth l.regs v = some ty)
+  -- Stock Blood reads the field before accessing the same place. Resolve
+  -- the root again at the actual access, even if the earlier read succeeded.
+  if l.bufferRoot p.slot then
+    let elem ← l.bufferElem p
+    if load then return (.bufField v p.slot (← l.bufferType elem) (l.inoutBuffer p.slot),[])
+    guard (nth l.slotKinds p.slot ≠ some 4 ∧ nth l.slotKinds p.slot ≠ some 5)
   if load then pureResult l v else
     guard (!l.compactStore p)
     plainOp (.pureStore p.slot)
@@ -313,50 +333,47 @@ theorem floatRead_sound (ok : floatRead l slot d i = true)
   · intro h
     simp [checked,checked.resolve,Check.eval,live,index,readAt,Nat.not_lt.mpr h]
 
-def Layout.borrowPayload (l : Layout) (t : Nat) : Bool :=
-  match nth l.types t with
-  | some .text => true
-  | some (.record id) => (l.records.lookup id).any fun fields =>
-    fields.all fun k => (nth l.types k).any (fun ty => ty matches .text | .number _ | .float _ | .boolean)
-  | _ => false
-
 -- A Read has a loan id after its ownership place. Compare the actual
 -- projections, ignoring only the distinct byte positions of their tags.
 def borrowedRead (l : Layout) (d slot t u : Nat) (i j : Index) : Decoded :=
-  match l.slot slot with
-  | some (.record id) =>
+  match l.slot slot,l.borrowPayload i.elem with
+  | some (.record id),some ty =>
     if t = u ∧ i.reg = j.reg ∧ i.elem = j.elem ∧ i.mode = .proved ∧ j.mode = .proved ∧
         l.records.lookup id = some [t] ∧ nth l.types t = some (.buffer i.elem) ∧
-        nth l.regs d = some i.elem ∧ l.reg i.reg = some (.number ⟨64,false⟩) ∧ l.borrowPayload i.elem then
-      plainOp (.borrow d slot i.reg)
+        nth l.regs d = some i.elem ∧ l.reg i.reg = some (.number ⟨64,false⟩) ∧
+        nth l.slotKinds slot ≠ some 5 then
+      plainOp (.borrow d slot i.reg ty)
     else none
-  | _ => none
+  | _,_ => none
 
 theorem borrowedRead_adequate (ok : borrowedRead l d slot t u i j = some (op,fields))
-    (hit : fetch p (point s) = some inst) (act : inst.action = op) (w : World)
-    (live : s.frame.get (.slot slot) = some (.array n a)) (index : word s i.reg = some k) :
+    (hit : fetch p (point s) = some inst) (act : inst.action = op) (w : World) :
     (∃ id, l.slot slot = some (.record id) ∧ l.records.lookup id = some [t]) ∧
     t = u ∧ i.reg = j.reg ∧ i.elem = j.elem ∧ i.mode = .proved ∧ j.mode = .proved ∧
     nth l.types t = some (.buffer i.elem) ∧ nth l.regs d = some i.elem ∧
-    l.reg i.reg = some (.number ⟨64,false⟩) ∧ l.borrowPayload i.elem ∧ fields = [] ∧
-    (Precondition (.bufGet d slot i.reg) s w.memory ↔ k < n) ∧
-    (k < n → ∀ result, Step (dispatch p) (.run s,w) (.run (s.write (.reg d) result),w)) ∧
-    (n ≤ k → execute p w.mode s w.memory inst = finish s w.memory (.proofGap inst.origin)) := by
+    l.reg i.reg = some (.number ⟨64,false⟩) ∧ nth l.slotKinds slot ≠ some 5 ∧ fields = [] ∧
+    ∃ ty, l.borrowPayload i.elem = some ty ∧ op = .borrow d slot i.reg ty ∧
+      ∀ n a k, s.frame.get (.slot slot) = some (.buffer (.object ty) n a) → n < 2^64 →
+      operand s 64 i.reg = some k → (k < n → ty.accepts (a k)) →
+      (k < n → ∀ result, Step (dispatch p) (.run s,w) result ↔
+        result = (.run (s.write (.reg d) (a k)),w)) ∧
+      (n ≤ k → execute p w.mode s w.memory inst = finish s w.memory (.proofGap inst.origin)) := by
   unfold borrowedRead at ok
   split at ok
-  · next id root =>
+  · next id payload root found =>
     split at ok
     · next valid =>
       cases ok
-      obtain ⟨ty,reg,elem,b,c,decl,buf,dst,ix,payload⟩ := valid
-      obtain ⟨bound,step,gap,_⟩ := borrow_frame hit act w live index
-      exact ⟨⟨id,root,decl⟩,ty,reg,elem,b,c,buf,dst,ix,payload,rfl,bound,
-        fun h v => (step h _).mpr ⟨v,rfl⟩,gap⟩
+      obtain ⟨ty,reg,elem,b,c,decl,buf,dst,ix,localSlot⟩ := valid
+      refine ⟨⟨id,root,decl⟩,ty,reg,elem,b,c,buf,dst,ix,localSlot,rfl,payload,found,rfl,?_⟩
+      intro n a k live size index typed
+      obtain ⟨step,gap,_⟩ := borrow_frame hit act w live size index typed
+      exact ⟨step,gap⟩
     · contradiction
   · contradiction
 
 def loadOp (l : Layout) (own : Option Ownership) (d : Nat) (p : Place) : Decoded := Id.run do
-  if l.inoutSequence p.slot then return none
+  if p.path.isEmpty && (l.inoutSequence p.slot || l.inoutBuffer p.slot) then return none
   let some (.copy dst (.root q)) := own | do
     let some (.read dst (.root q) _) := own | return none
     if dst ≠ d ∨ p.slot ≠ q.slot then return none
@@ -384,7 +401,8 @@ def loadOp (l : Layout) (own : Option Ownership) (d : Nat) (p : Place) : Decoded
   | _,_ => return if p.path = q.path then fieldOp l p d true else none
 
 def storeOp (l : Layout) (own : Option Ownership) (p : Place) (v : Nat) : Decoded := Id.run do
-  if l.immutableWrite p || l.inoutSequence p.slot then return none
+  if l.immutableWrite p then return none
+  if p.path.isEmpty && (l.inoutSequence p.slot || l.inoutBuffer p.slot) then return none
   if own.isSome then
     match own with
     | some (.fill (.root q) src) | some (.replace (.root q) src) =>
@@ -393,7 +411,10 @@ def storeOp (l : Layout) (own : Option Ownership) (p : Place) (v : Nat) : Decode
   match p.path with
   | [] =>
     if nth l.slots p.slot ≠ nth l.regs v then return none
-    return plainOp (.copy (.slot p.slot) (.reg v) false)
+    let consume := match own with
+      | some (.fill _ u) | some (.replace _ u) => decide (u.kind = 1)
+      | _ => false
+    return plainOp (.copy (.slot p.slot) (.reg v) consume)
   | [.index i] =>
     if own.isSome then return none
     let some shape := l.indexed p.slot i.elem i.reg v | return none
@@ -439,9 +460,20 @@ def bufferAccess (l : Layout) (q : Place) (idx v : Nat) (load take : Bool)
   let some elem := l.bufferElem q | return none
   if take ∨ (mode matches .indexMax _) ∨ nth l.regs v ≠ some elem ∨
        l.reg idx ≠ some (.number ⟨64,false⟩) then return none
-  if !(l.reg v).any (fun t => t matches .number _ | .boolean) then return none
-  let c := if load then Check.bufGet v q.slot idx else .bufSet q.slot idx v
+  let some w := l.elementWidth elem | return none
+  if !load && decide (nth l.slotKinds q.slot = some 4) then return none
+  let shared := l.inoutBuffer q.slot
+  let c := if load then Check.bufGet v q.slot idx w shared else .bufSet q.slot idx v w shared
   return some (.guard c mode,[span])
+
+def makeRecord (l : Layout) (d id : Nat) (args : List Nat) : Decoded := do
+  guard (!l.compact.contains id)
+  if let some [ty] := l.records.lookup id then
+    if nth l.types ty matches some (.buffer _) then
+      let [src] := args | none
+      guard (l.reg d = some (.record id) ∧ nth l.regs src = some ty)
+      return (.copy (.reg d) (.reg src) true,[])
+  pureResult l d
 
 -- Only this projection loses information. Unmodeled operations, modes
 -- and transfers still have their full typed payload in the source row.
@@ -462,7 +494,8 @@ def project (l : Layout) (own : Option Ownership) : Operation → Decoded
   | .LaneOp (some d) t 4 [mask,x,y] none .proved => Lanes.decode l d t (.select mask x y)
   | .LaneOp (some d) t 10 [x] none .proved => Lanes.decode l d t (.reduceAdd x)
   | .LoadConstDef d id => loadConstant l d id
-  | .MakeStruct d id _ | .MakeEnum d id _ _ =>
+  | .MakeStruct d id args => makeRecord l d id args
+  | .MakeEnum d id _ _ =>
     if l.compact.contains id then none else pureResult l d
   | .MakeTuple d .. | .ExtractField d .. | .ExtractEnumField d .. | .StrConst d .. | .StrEq d .. =>
     pureResult l d
@@ -483,7 +516,8 @@ def project (l : Layout) (own : Option Ownership) : Operation → Decoded
     | _ => none
   | .TakeSlot d s => do
     let some (.take a (.root ⟨b,[]⟩)) := own | none
-    guard (d = a ∧ s = b ∧ !l.inoutSequence s)
+    guard (d = a ∧ s = b ∧ nth l.regs d = nth l.slots s ∧ (l.slot s).isSome ∧
+      nth l.slotKinds s ≠ some 4 ∧ nth l.slotKinds s ≠ some 5)
     plainOp (.copy (.reg d) (.slot s) true)
   | .StrLen d src => do
     guard (l.reg d = some (.number ⟨64,false⟩))
@@ -492,9 +526,13 @@ def project (l : Layout) (own : Option Ownership) : Operation → Decoded
     guard (l.reg d = some (.number ⟨8,false⟩) ∧ l.reg src = some .text ∧
       l.reg ix = some (.number ⟨64,false⟩) ∧ !(b matches .indexMax _))
     return (.guard (.strByte d src ix) b,[s])
-  | .BufNew d ty => if l.reg d = some (.buffer ty) then plainOp (.empty d) else none
-  | .BufLen d (.place p) =>
-    if (l.bufferElem p).isSome ∧ l.reg d = some (.number ⟨64,false⟩) then plainOp (.length d p.slot)
+  | .BufNew d ty => do
+    guard (l.reg d = some (.buffer ty))
+    plainOp (.empty d (← l.bufferType ty))
+  | .BufLen d (.place p) => do
+    if let some elem := l.bufferElem p then
+      guard (l.reg d = some (.number ⟨64,false⟩))
+      plainOp (.bufLen d p.slot (← l.bufferType elem) (l.inoutBuffer p.slot))
     else recordLength l d p
   | .BufGet d (.place p) i (b,s) take => bufferAccess l p i d true take b s
   | .BufSet p i v (b,s) take => bufferAccess l p i v false take b s
@@ -524,7 +562,13 @@ def instruction (l : Layout) (ids : Locals) : Read Row := do
   let op ← operands ids l.stop code
   -- An immutable write is invalid even as an open interaction. Do not
   -- let the opaque fallback supply an arbitrary replacement for it.
-  if let .StorePlace p _ := op then guard (!l.immutableWrite p)
+  match op with
+  | .StorePlace p _ =>
+    guard (!l.immutableWrite p)
+    guard (!(l.bufferRoot p.slot && decide (nth l.slotKinds p.slot = some 4)))
+  | .BufGet _ _ _ (.indexMax _,_) _ | .BufSet _ _ _ (.indexMax _,_) _ => failure
+  | .BufSet p .. => guard (nth l.slotKinds p.slot ≠ some 4)
+  | _ => pure ()
   let stop ← position l.stop
   let decoded := project l own op
   let recognized := match code with
