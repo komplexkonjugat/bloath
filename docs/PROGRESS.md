@@ -17,20 +17,20 @@ Linked results bind the [compiler image and standard library](BENCHMARKS.md#buil
 ## What changed since 0.6.0
 
 - **[Pin a function](OATHS.md#direct-blood-reference-oaths).** `pin`
-  records the reference source, signature, Oath hash and admission
+  records the reference source, signature, oath hash and admission
   witness. Review `oath.lock` independently of the rewrite. `prove`,
   `check`, `build` and source Replay read it automatically. A script
   can also supply `--expect-oath`. Only another `pin` updates the entry.
 - **[Inspect and check](SUPPORT.md#what-each-command-checks).** `goals`
   prints proof obligations or open safety checks. `check` verifies the
-  project, lock or Oath manifest without emitting an executable. `refute`
+  project, lock or oath manifest without emitting an executable. `refute`
   writes or rechecks a Counterexample. `PROVED` exits 0, `REFUTED` exits
   1, and `UNKNOWN` and `CONDITIONAL` exit 2. A printed template exits 0.
 - **[Build a project](OPTIMIZATION.md#7-emit-the-library).** `build`
-  verifies the pins and reachable `@oath` entries, and can remove several
-  checks in each function. Ordinary functions can also qualify for local
-  edits. `--explain` reports the proved and retained checks. A failed
-  mandatory proof stops publication.
+  verifies every pin and reachable `@oath` entry. It can also remove
+  independently proved checks in their direct and transitive callees.
+  Unrelated functions receive no Blood Oath analysis, `--explain` lines
+  or edits. A failed mandatory proof stops publication.
 - **[Prove local bounds](SUPPORT.md#inspect-local-checks).** Inspect the
   actual linked function even when its signature, effects or private
   helpers require the surrounding program. An unsupported operation
@@ -44,7 +44,7 @@ must also check the optimization report and file digest.
 
 These are guarantees about the linked programs in the supported BIR
 model. A proof of agreement with another program inherits the behavior
-of the chosen reference. A mathematical Oath can specify the result
+of the chosen reference. A mathematical oath can specify the result
 independently of either implementation.
 
 | Program | Guarantee or confirmed violation |
@@ -52,10 +52,10 @@ independently of either implementation.
 | [`prime_count_efficient`](../release-examples/prime/prime_count_efficient.blood) | Both programs terminate normally and return the same `i64` for every `u32` from 0 through 10,000,000. [`prime_count_reference`](../release-examples/prime_count_reference.blood) tests divisors through the square root. Both the original and the edited export reject every larger word at entry. |
 | [`trial` and `packed`](PRIMES.md#pin-trial-division) | The signed examples agree on the same interval. [Separate mathematical proofs](PRIMES.md#check-the-full-domain-substitution) establish the inclusive prime count and the ordered substitution. |
 | [Wrong mask](OPTIMIZATION.md#faulty-bitmask) | `REFUTED` at 9. The write marks the already counted 3 and misses 9. Expected **4**, observed **5**. Every access in this run stays in bounds. |
-| [Byte sieve](PRIMES.md#the-wrong-stride) | Counts primes through 1,000,000 under a separate, restricted Oath. The wrong stride skips 6: expected **3**, observed **4**. |
+| [Byte sieve](PRIMES.md#the-wrong-stride) | Counts primes through 1,000,000 under a separate, restricted oath. The wrong stride skips 6: expected **3**, observed **4**. |
 | [Exported binary search](SLICES.md#prove-safety-for-every-represented-length) | Normal termination for every represented slice and key. Changing the check on `xs[mid]` preserves the returned value, even on unordered inputs and for lengths above `u32.MAX`. |
 | [Lower and upper bounds](SLICES.md#separate-safety-from-sortedness) | For lengths through `u32.MAX`, the result is in `0..xs.len`. On sorted inputs it counts the elements `< key` or `≤ key`. [Replacing the midpoint helper](SLICES.md#substitute-a-helper) preserves each result on the whole safety domain. |
-| [Tile border](OATHS.md#direct-blood-reference-oaths) | `(n+2)² − n²` and `4*(n+1)` agree on `0..1,000,000`. The mathematical Oath and Blood reference justify the same subtraction edit. |
+| [Tile border](OATHS.md#direct-blood-reference-oaths) | `(n+2)² − n²` and `4*(n+1)` agree on `0..1,000,000`. The mathematical oath and Blood reference justify the same subtraction edit. |
 
 The [tile example](../release-examples/border/) was written after the
 verifier. Both proofs use ordinary imports and attachments. Neither
@@ -66,7 +66,7 @@ functions and their proof libraries.
 
 ### What accepts a proof
 
-The consumer selects the source, contract or pinned Oath and reconstructs
+The consumer selects the source, contract or pinned oath and reconstructs
 the obligations. Tactics, proof files and caches can supply proof terms.
 Every positive path runs a fresh [Proof Kernel](../kernel/core/) check
 from the [fixed signature](../kernel/core/signature.blood), with no initial
@@ -77,8 +77,8 @@ permitted input. A local safety proof covers only the named checks.
 | Route | What the consumer checks |
 |---|---|
 | [Inline contract](BRIDGE.md) | Link the function, match the ordered clauses to the compiled branches, compare the complete reconstructed statements and check every definition and proof. |
-| [Oath manifest](OATHS.md#review-the-oath) | Check the approved hash, definitions, implementation and admission. For [read-only inputs](SLICES.md), distinguish unconditional safety from the condition for an exact result. Reconstruct the actual linked helper when reusing its proof. |
-| [Substitution with Oath manifests](OATHS.md#check-a-substitution) | Check both roots and the equality theorem in one ordered graph under the same Oath hash. Confirm both admissions. |
+| [oath manifest](OATHS.md#review-the-oath) | Check the approved hash, definitions, implementation and admission. For [read-only inputs](SLICES.md), distinguish unconditional safety from the condition for an exact result. Reconstruct the actual linked helper when reusing its proof. |
+| [Substitution with oath manifests](OATHS.md#check-a-substitution) | Check both roots and the equality theorem in one ordered graph under the same oath hash. Confirm both admissions. |
 | [Blood reference](../oath/reference_replay.blood) | Match the word types and the written interval to the entry branches. Require a finite normal run on each side with a common return value for every permitted input. Evaluate both at admission. |
 | [Local safety](../oath/safety.blood) | Reconstruct the entry bounds, transfers, incoming edges including loop backedges, and the condition at each selected instruction. Check the arithmetic proof terms and require all caller obligations to be discharged before editing. |
 | [Standalone Check](PROOFS.md) | Check the mathematical statements and certificate in an ordered module or graph. Source Replay additionally establishes the binding to the linked program. |
@@ -93,13 +93,16 @@ a hole or a proof that assumes a narrower domain gives `UNKNOWN`.
 ### From proof to executable
 
 1. **Select the original.** The [project builder](../oath/build_check.blood)
-   selects each unit in the actual target closure. Stock Blood checks
-   the unedited unit, including ownership and existing proof annotations.
+   follows linked calls from marked and pinned entries in the selected
+   target. Stock Blood checks the original code, including ownership and
+   existing proof annotations. A pin outside the build stops publication.
 2. **Justify each change.** A totality proof must cover every represented
    call or establish the matching entry denial. The builder rechecks the
    proof and admission. Alternatively it checks a local safety proof on
    the [linked frame](../oath/safety_link.blood), matching its control
-   flow and operands to the unit used for emission. `--assume` and
+   flow and operands to the unit used for emission. An unmarked, unpinned
+   helper can retain open checks. Its local proof cannot rely on restrictions
+   from one caller or replace a required entry proof. `--assume` and
    [per-visit conditions](../oath/safety_windows.blood) are diagnostic only.
 3. **Validate the batch.** Recover every coordinate, guard, origin and
    byte span from the original. Check the complete decoded candidate and
@@ -136,13 +139,13 @@ Lean 4 checks the [independent soundness proofs](../lean/README.md).
   [owned byte arrays](../lean/README.md#owned-arrays-and-prime-counting),
   [read-only views and calls](../lean/README.md#immutable-views-and-calls).
 - **[Reading the specification](../lean/README.md#from-a-checked-graph-to-an-optimized-program).**
-  For supported mathematical Oaths, the checker follows the selected
+  For supported mathematical oaths, the checker follows the selected
   definitions through their types and bodies. Every dependency used
   to determine a public result must be transparent. For a Blood
   reference it reconstructs the two executions directly. Independent
   termination witnesses allow the algorithms to take different numbers
   of steps. A validated disagreement excludes every accepted agreement
-  proof for those programs and that Oath.
+  proof for those programs and that oath.
 - **[Preservation](../lean/README.md#single-site-preservation).** The
   decoders retain instruction locations and recover the same programs
   as the original decoders. Normal termination of the original rules
@@ -246,10 +249,11 @@ and declaration, and the identities of the archives and executables.
   4 for 9 and 664,579 for 10,000,000. At 10,000,001 the preserved entry
   check reports trap code 5.
 - **Mixed code.** The [installed test](../integration/workflow_tests.blood)
-  captures the LLVM passed to Clang for the stock and optimized builds.
-  The unmarked loop loses three checks. The access indexed by the result
-  of a call still traps at 64. With `@oath`, the open check and unmodeled
-  call stop the build before publication.
+  captures the LLVM passed to Clang. A marked loop loses three checks and
+  an unmarked helper two calls below a marked entry loses one. The
+  unrelated `mix.run` keeps the [stock trap counts](BENCHMARKS.md#project-builds)
+  and still traps at index 64. Marking `mix.run` makes its incomplete
+  proof mandatory. The build returns `UNKNOWN` and preserves the binary.
 - **Copies in other shards.** The [project tests](../integration/project_tests.blood)
   check the indexed load and addition in two search helpers, including
   the copies available for inlining. They also check unchanged branch
