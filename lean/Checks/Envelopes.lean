@@ -51,7 +51,7 @@ private def constant (m : Module) : Bool := Id.run do
   let [_,_,r] := b.rows | return false
   return c.id == 1 && c.ty == 1 && c.init.id == 1 && c.root == some 0 &&
     (c.baked matches some (.value 0)) && (r.op matches .LoadConstDef 2 1) &&
-    (r.instruction.action matches .literal 2 9)
+    (r.instruction.action matches .baked 2 ⟨0,[(0,.word 9)]⟩)
 
 private def refuse (name : String) (bytes : Bytes) : IO Unit := do
   require s!"v31: {name}" ((decodeModule bytes).isNone && (decode bytes).isNone)

@@ -6,6 +6,7 @@ import Checks.Multisite
 import Checks.Scalars
 import Checks.Arrays
 import Checks.Storage
+import Checks.Aggregates
 import Oath.BIR.Release
 import Oath.BIR.Reference
 import Oath.BIR.ViewTotal
@@ -105,6 +106,54 @@ theorem generic_loans : Storage.loan loanBIR = true := by decide +kernel
 theorem generic_borrow :
     Storage.borrow borrowBIR = true ∧ Storage.track trackBIR = true := by
   exact ⟨by decide +kernel,by decide +kernel⟩
+
+def fieldsBIR : List Nat := fixture% "aggregates/fields"
+def payloadBIR : List Nat := fixture% "aggregates/payload"
+def seedsBIR : List Nat := fixture% "aggregates/seeds"
+def bakedBIR : List Nat := fixture% "aggregates/baked"
+def textBIR : List Nat := fixture% "aggregates/text"
+def enumBIR : List Nat := fixture% "enum"
+def lightBIR : List Nat := fixture% "light"
+
+theorem generic_fields :
+    Aggregates.fields fieldsBIR = true ∧
+    Arrays.Executes (fieldsBIR.set 376 3) [.word 42] (.word 59) := by
+  exact ⟨by decide +kernel, Arrays.linked_reached (n := 22) (by decide +kernel)⟩
+
+theorem generic_variants :
+    Arrays.Executes payloadBIR [.word 37] (.word 37) ∧
+    Aggregates.borrowed enumBIR = true ∧ Aggregates.copied lightBIR = true ∧
+    Aggregates.inactive enumBIR = true := by
+  exact ⟨Arrays.linked_reached (n := 16) (by decide +kernel),
+    by decide +kernel,by decide +kernel,by decide +kernel⟩
+
+theorem generic_baked :
+    Arrays.Executes seedsBIR [.word 0] (.word 16) ∧
+    Arrays.Executes (Aggregates.reordered seedsBIR) [.word 1] (.word 22) ∧
+    Arrays.Executes bakedBIR [.word 2] (.word 20) ∧
+    Arrays.Executes (bakedBIR.set 385 97) [.word 2] (.word 17) := by
+  exact ⟨Arrays.linked_reached (n := 28) (by decide +kernel),
+    Arrays.linked_reached (n := 28) (by decide +kernel),
+    Arrays.linked_reached (n := 36) (by decide +kernel),
+    Arrays.linked_reached (n := 36) (by decide +kernel)⟩
+
+theorem generic_text :
+    Aggregates.Observes textBIR 2 (.word 169) ∧
+    Aggregates.Observes textBIR 3 (.trap 3 (some 14)) ∧
+    Aggregates.Observes (textBIR.set 483 1) 3 (.gap (some 14)) := by
+  exact ⟨Aggregates.byte_reached (n := 17) (by decide +kernel),
+    Aggregates.byte_reached (n := 14) (by decide +kernel),
+    Aggregates.byte_reached (n := 14) (by decide +kernel)⟩
+
+theorem generic_data_refusal :
+    (Generic.V31.decode (fieldsBIR.set 376 4)).isNone = true ∧
+    Aggregates.isOpen (fieldsBIR.set 376 5) 0 5 = true ∧
+    Aggregates.isOpen (payloadBIR.set 461 1) 0 1 = true ∧
+    Aggregates.isOpen (seedsBIR.set 390 97) 5 0 = true ∧
+    Aggregates.isOpen (seedsBIR.set 423 1) 5 0 = true ∧
+    Aggregates.textBounds textBIR = true := by
+  repeat' apply And.intro
+  all_goals decide +kernel
 
 -- The overflowing sum lies outside the consumer domain. Its observed
 -- trap alone cannot refute that claim. Instead, show that the missing
@@ -587,6 +636,11 @@ end Refusal
 #print axioms Refusal.generic_sink_drop
 #print axioms Refusal.generic_loans
 #print axioms Refusal.generic_borrow
+#print axioms Refusal.generic_fields
+#print axioms Refusal.generic_variants
+#print axioms Refusal.generic_baked
+#print axioms Refusal.generic_text
+#print axioms Refusal.generic_data_refusal
 #print axioms Refusal.cell_gap
 #print axioms Refusal.visits_run
 #print axioms Refusal.late_run
@@ -617,7 +671,9 @@ run_cmd
               ``Refusal.batch_spans, ``Refusal.generic_midpoint, ``Refusal.generic_words,
               ``Refusal.generic_arrays, ``Refusal.generic_views, ``Refusal.generic_view_refusal,
               ``Refusal.generic_vec, ``Refusal.generic_storage_refusal, ``Refusal.generic_sink_drop,
-              ``Refusal.generic_loans, ``Refusal.generic_borrow] do
+              ``Refusal.generic_loans, ``Refusal.generic_borrow, ``Refusal.generic_fields,
+              ``Refusal.generic_variants, ``Refusal.generic_baked, ``Refusal.generic_text,
+              ``Refusal.generic_data_refusal] do
     for ax in ← collectAxioms thm do
       unless [``propext, ``Quot.sound].contains ax do
         throwError "{thm} depends on forbidden axiom {ax}"

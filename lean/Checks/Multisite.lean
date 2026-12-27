@@ -285,18 +285,21 @@ def rowsLayout : V31.Layout :=
   {borrowLayout with types := vecTypes.set 0 (.record 8), records := [(7,[2]),(8,[1,4,5])]}
 def borrowPlace := [0,2,1,0,2,2,1,0,1]
 def borrowRow := [1,0,2,0] ++ borrowPlace ++ [3,0,34,2] ++ borrowPlace ++ [0,0]
+def rowType := BorrowType.record 0 8 [.word 64,.word 1,.word 32]
+def namedType := BorrowType.record 1 1 [.text,.word 64]
 
 theorem borrow_decode :
     row borrowRow borrowLayout = some (.borrow 2 0 1 (.text 0),[]) ∧
-    row borrowRow rowsLayout = some (.borrow 2 0 1 (.record 0 3),[]) ∧
+    row borrowRow rowsLayout = some (.borrow 2 0 1 rowType,[]) ∧
     V31.supported [] {action := .borrow 2 0 1 (.text 0)} = false ∧
     promote {action := .borrow 2 0 1 (.text 0)} = {action := .borrow 2 0 1 (.text 0)} ∧
-    (let s := guardState.write (.slot 0) (.buffer (.object (.record 0 3)) 2 (fun i => .other [i,5,6]))
-     execute [] context.mode s context.memory {action := .borrow 2 0 1 (.record 0 3)} =
-       .tick (.run (s.write (.reg 2) (.other [1,5,6]))) context.memory) ∧
+    (let data := fun i => Datum.record 8 [.word i,.word 1,.word 6]
+     let s := guardState.write (.slot 0) (.buffer (.object rowType) 2 data)
+     execute [] context.mode s context.memory {action := .borrow 2 0 1 rowType} =
+       .tick (.run (s.write (.reg 2) (data 1))) context.memory) ∧
     execute [] context.mode guardState context.memory {action := .borrow 2 0 3 (.text 0)} =
       finish guardState context.memory .unsupported ∧
-    (let s := guardState.write (.slot 0) (.buffer (.object (.text 0)) 1 (fun _ => .array 0 id))
+    (let s := guardState.write (.slot 0) (.buffer (.object (.text 0)) 1 (fun _ => .text []))
      execute [] context.mode s context.memory {action := .borrow 2 0 1 (.text 0),origin := some 9} =
        finish s context.memory (.proofGap (some 9))) := by
   exact ⟨by decide +kernel,by decide +kernel,rfl,rfl,rfl,rfl,rfl⟩
@@ -362,14 +365,16 @@ theorem stale_buffer :
       (.buffer (.word 8) 0 (fun _ => .word 0)))
   exact ⟨⟨next,rfl⟩,rfl,fun ok => Bool.false_ne_true ((passes_iff (w := context)).mpr ok)⟩
 
-def constRow (v : V31.Baked) : V31.Constant := ⟨9,0,v⟩
-def bakedRow (v : V31.Baked) := row [0,0,1,2,9,0,0] {vecLayout with consts := [constRow v]}
+def constRow (v : V31.ConstNode) : V31.Constant :=
+  let pool : V31.Pool := ⟨vecTypes,[],[true],[v]⟩
+  ⟨9,0,pool.compile 0 0⟩
+def bakedRow (v : V31.ConstNode) := row [0,0,1,2,9,0,0] {vecLayout with consts := [constRow v]}
 
 theorem data_decode :
-    bakedRow (.literal (.number ⟨8,false⟩) 255) = some (.literal 2 255,[]) ∧
-    (bakedRow (.literal (.number ⟨8,false⟩) 256)).any (fun p => p.1 matches .effect _) ∧
-    (bakedRow (.literal (.number ⟨8,true⟩) 1)).any (fun p => p.1 matches .effect _) ∧
-    (bakedRow .unsupported).any (fun p => p.1 matches .effect _) ∧
+    bakedRow (.scalar (.number ⟨8,false⟩) 255) = some (.baked 2 ⟨0,[(0,.word 255)]⟩,[]) ∧
+    (bakedRow (.scalar (.number ⟨8,false⟩) 256)).any (fun p => p.1 matches .effect _) ∧
+    (bakedRow (.scalar (.number ⟨8,true⟩) 1)).any (fun p => p.1 matches .effect _) ∧
+    (bakedRow .fnSummary).any (fun p => p.1 matches .effect _) ∧
     row ([0,0,35] ++ vecField ++ [0,0,0]) = some (.pureStore 0,[]) ∧
     row [0,0,4,4,4,3,4,0,0] = some (.complement 4 1 4,[]) ∧
     row [0,0,4,2,0,4,2,0,0] = some (.complement 2 8 2,[]) ∧
@@ -381,6 +386,7 @@ theorem data_decode :
 
 def dataLayout : V31.Layout :=
   {vecLayout with types := vecTypes ++ [.record 10,.tuple [0,0],.enumeration 11,.text],
+                   records := [(7,[2]),(10,[0])], enums := [(11,⟨[[0],[0]],false,0⟩)],
                    regs := vecLayout.regs ++ [6,7,8,9]}
 
 def castLayout : V31.Layout :=
@@ -507,7 +513,7 @@ def enumLayout := {dataLayout with slots := [8,8], enums := [(11,⟨[[0],[0]],fa
 def armBytes (k : Nat) :=
   let path := [0,1,0,k,0,0]
   [1,0,2,0] ++ path ++ [1,0,34,2] ++ path ++ [0,0]
-def armRead (k : Nat) := Action.variantRead 2 8 11 0 k 0 ((armBytes k).take 20)
+def armRead (k : Nat) := Action.variantRead 2 11 (.slot 0) k 0 ((armBytes k).take 20)
 
 theorem enum_decode :
     row (armBytes 0) enumLayout = some (armRead 0,[]) ∧
@@ -573,27 +579,28 @@ theorem enum_refusal :
   all_goals decide +kernel
 
 theorem inactive_payload :
-    let s : State := ⟨0,⟨1,0,fun _ => some (.variant 11 1 [7])⟩,[]⟩
+    let s : State := ⟨0,⟨1,0,fun _ => some (.variant 11 1 [.word 7])⟩,[]⟩
     execute [] context.mode s context.memory {action := armRead 0} = .request ((armBytes 0).take 20) ∧
-    execute [] context.mode s context.memory {action := armRead 1} = .assign (.reg 2) 8 := ⟨rfl,rfl⟩
+    execute [] context.mode s context.memory {action := armRead 1} =
+      .tick (.run (write s 2 7)) context.memory := ⟨rfl,rfl⟩
 
 theorem data_frames :
     V31.plainTypes [.number ⟨8,false⟩,.record 2,.tuple [0,1],.buffer 2,.enumeration 4,
                      .record 5,.array 5 1,.record 6]
       [(2,some [0]),(4,some [4]),(5,none)] =
         [true,true,true,true,false,false,false,false] ∧
-    row [0,0,1,0,9,0,0] {vecLayout with consts := [⟨9,2,.items 3⟩]} = some (.pureOpaque 0 0,[]) ∧
-    (row [0,0,1,2,9,0,0] {vecLayout with consts := [constRow .unsupported,
-      constRow (.literal (.number ⟨8,false⟩) 3)]}).any (fun p => p.1 matches .effect _) ∧
-    row [0,0,24,6,10,1,2,0,0] dataLayout = some (.pureOpaque 6 0,[]) ∧
-    row [0,0,25,7,7,2,2,2,0,0] dataLayout = some (.pureOpaque 7 0,[]) ∧
-    row [0,0,27,2,6,6,0,0,0] dataLayout = some (.pureOpaque 2 8,[]) ∧
-    row [0,0,28,8,11,1,1,2,0,0] dataLayout = some (.pureOpaque 8 0,[]) ∧
+    openRow [0,0,1,0,9,0,0] {vecLayout with consts := [⟨9,2,none⟩]} ∧
+    (row [0,0,1,2,9,0,0] {vecLayout with consts := [constRow .fnSummary,
+      constRow (.scalar (.number ⟨8,false⟩) 3)]}).any (fun p => p.1 matches .effect _) ∧
+    row [0,0,24,6,10,1,2,0,0] dataLayout = some (.make 6 (.record 10) [2],[]) ∧
+    row [0,0,25,7,7,2,2,2,0,0] dataLayout = some (.make 7 .tuple [2,2],[]) ∧
+    row [0,0,27,2,6,6,0,0,0] dataLayout = some (.extract 2 (.reg 6) [(.record 10,0)],[]) ∧
+    row [0,0,28,8,11,1,1,2,0,0] dataLayout = some (.make 8 (.variant 11 1) [2],[]) ∧
     row [0,0,29,2,11,8,0,0] dataLayout = some (.enumTag 2 8 11 8,[]) ∧
-    row [0,0,30,2,11,1,0,8,0,0] dataLayout = some (.pureOpaque 2 8,[]) ∧
-    row [0,0,39,9,1,97,0,0] dataLayout = some (.pureOpaque 9 0,[]) ∧
+    row [0,0,30,2,11,1,0,8,0,0] dataLayout = some (.variantRead 2 11 (.reg 8) 1 0 [0,0,30,2,11,1,0,8],[]) ∧
+    row [0,0,39,9,1,97,0,0] dataLayout = some (.strConst 9 [97],[]) ∧
     row [0,0,40,1,9,0,0] dataLayout = some (.strLen 1 9,[]) ∧
-    row [0,0,42,4,9,9,0,0] dataLayout = some (.pureOpaque 4 1,[]) ∧
+    row [0,0,42,4,9,9,0,0] dataLayout = some (.strEq 4 9 9,[]) ∧
     row [0,0,0,5,2,8,0,0,0] = some (.pureOpaque 5 0,[]) ∧
     row [0,0,4,5,5,2,5,0,0] = some (.pureOpaque 5 0,[]) ∧
     openRow [0,0,5,5,5,20,5,5,0,0] ∧
@@ -614,7 +621,7 @@ theorem string_decode :
     row (byteRow.set 7 1) dataLayout = some (.guard (.strByte 2 9 1) .proved,[⟨7,8,.bounds⟩]) ∧
     openRow (byteRow.set 4 1) dataLayout ∧ openRow (byteRow.set 5 0) dataLayout ∧
     openRow (byteRow.set 6 2) dataLayout ∧ row (byteRow.set 7 3) dataLayout = none ∧
-    openRow [0,0,43,2,9,1,2,7,0,0] dataLayout ∧
+    row [0,0,43,2,9,1,2,7,0,0] dataLayout = none ∧
     openRow [0,0,41,9,9,1,3,0,0,0] dataLayout ∧
     openRow [0,0,41,9,9,1,3,1,0,0] dataLayout ∧
     openRow [0,0,45,0,0,9,0,0] localLayout := by decide +kernel
@@ -642,7 +649,7 @@ theorem stale_drop :
 
 def textState : State :=
   ⟨0,⟨0,0,fun
-    | .reg 9 => some (.array 2 (fun j => if j = 0 then 195 else 169))
+    | .reg 9 => some (.text [195,169])
     | .reg 1 => some (.word 1)
     | _ => none⟩,[]⟩
 
@@ -650,7 +657,7 @@ def textState : State :=
 -- string, the old length does not justify that same byte index.
 theorem stale_string :
     let s := write textState 3 2
-    let t := s.write (.reg 9) (.array 0 (fun _ => 0))
+    let t := s.write (.reg 9) (.text [])
     execute [] context.mode textState context.memory {action := .strLen 3 9} = .tick (.run s) context.memory ∧
       (Check.strByte 2 9 1).eval s context.memory = some (.ok (write s 2 169,context.memory)) ∧
       word t 3 = some 2 ∧ (Check.strByte 2 9 1).eval t context.memory = some (.error 3) ∧
@@ -698,19 +705,30 @@ theorem unknown_return : ¬ Authorized afterCall [byteRequest] (.run textState,c
   refine ⟨_,_,⟨reached,rfl⟩,iff_of_false ?_ Bool.false_ne_true⟩
   exact fun ok => Bool.false_ne_true ((passes_iff (w := context)).mpr ok)
 
--- Native tests compare these three v31 fields byte for byte with a
--- fresh link: the type prefix, enum declaration and entry frame.
-def enumFrame (d : V31.EnumSwitch) (bytes : List Nat) : Bool :=
+-- The native fixture preserves the type prefix, enum declaration and
+-- entry frame. Decode Pair's separate struct declaration from the same
+-- v31 link so both string projections have an independent field type.
+def pairDecl := [2,2,1,120,4,0,0,1,121,4,0,0,2,0,0,0,0,0,0,0]
+
+def enumImage (bytes : List Nat) (record : List Nat := pairDecl) : Option V31.Image :=
   let read : Oath.BIR.Wire.Read V31.Image := do
     let types ← V31.typeTable
     let some layout := (← V31.enumDef types.length).layout | failure
-    let tables : V31.Tables := {types,enums := [layout]}
+    let records ← if types.contains (.record 2) then do
+      let some (decl,[]) := (V31.structDef types.length).run record | failure
+      let some fields := decl.layout types | failure
+      pure [fields]
+    else pure []
+    let tables : V31.Tables := {types,enums := [layout],records}
     let frame ← V31.frameAt bytes.length tables 0 0
     let b := frame.fn.body tables
     return ⟨[],2,0,[frame.range],b.code,b.enumInput⟩
   match read.run bytes with
-  | some (p,[]) => d.validate p
-  | _ => false
+  | some (p,[]) => some p
+  | _ => none
+
+def enumFrame (d : V31.EnumSwitch) (bytes : List Nat) : Bool :=
+  (enumImage bytes).any d.validate
 
 def recordFrame (bytes : List Nat) : Option V31.Body :=
   let read : Oath.BIR.Wire.Read V31.Body := do
@@ -727,8 +745,8 @@ def recordFrame (bytes : List Nat) : Option V31.Body :=
 def borrowFrame (bytes : List Nat) : Bool :=
   (recordFrame bytes).any fun b =>
     let atPc := fun k pc => (fetch b.code ⟨0,k,pc⟩).map fun i => (i.action,i.fields)
-    decide (atPc 0 3 = some (.bufLen 2 1 (.object (.record 1 2)),[]) ∧
-      atPc 2 6 = some (.borrow 13 1 11 (.record 1 2),[]))
+    decide (atPc 0 3 = some (.bufLen 2 1 (.object namedType),[]) ∧
+      atPc 2 6 = some (.borrow 13 1 11 namedType,[]))
 
 -- Track.weights.len() supplies a divisor. The read of xs[i] still has
 -- its own guard and two distinct bounds fields in the linked frame.
