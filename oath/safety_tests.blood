@@ -16,6 +16,98 @@ priv fn local_image(source: str) -> Vec<u8>
     safety_link(p,entry_unit)?
 }
 
+test "only independently checked direct callees preserve caller facts" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    for (helper,body) in [
+        ("fn g(x: u64) -> u64 { x + 1 }","g(x)"),
+        ("@budget(max_steps: 30) fn g(x: u64) -> u64 { x }","g(x)"),
+        ("fn g(x: u64) -> u64 requires x < 10 { x }","g(x)"),
+        ("fn g(x: u64) -> u64 { assert x != 0; x }","g(x)"),
+        ("fn g(x: u64) -> u64 { if x == 0 { 0 } else { g(x - 1) } }","g(x)"),
+        ("fn g(s: str) -> u8 { s.byte(s.len()) }","g(s).to_u64()"),
+        ("fn g(mut v: Vec<u8>) { v.truncate(0) }","g(mut v); x")
+    ] {
+        let bytes = local_image("@inline(never) $helper
+            fn f(s: str, x: u64, mut v: Vec<u8>) -> u64 { $body }")?
+        let image = safety_image(bytes.view_of())?
+        let m = image.wire.module
+        let f = m.functions[0].function
+        let data = safety_data(m,f,image.calls)
+        assert f.blocks.any(|b| b.insts.any(|i| i.op is .Call && safety_action(f,m.types,i,data).rule is .Opaque))
+    }
+    let bytes = local_image("@inline(never) fn leaf(x: u8) -> u64 { x.to_u64() + 9223372036854775807 + 1 }
+        @inline(never) fn g(x: u8) -> u64 { leaf(x) }
+        fn f(x: u8, y: u64) -> u64 { g(x) ^ y }")?
+    let image = safety_image(bytes.view_of())?
+    assert image.calls.len() == 2 && guard_free_flow(bytes.view_of(),image,[])? is .Ok
+    let indirect = local_image("fn f(g: |u64| -> u64, x: u64) -> u64 { g(x) }")?
+    let open = safety_image(indirect.view_of())?
+    let im = open.wire.module
+    let root = im.functions[0].function
+    assert root.blocks.any(|b| b.insts.any(|i| i.op is .CallFn && safety_action(root,im.types,i).rule is .Opaque))
+    // A verified body gives no equation for the returned index.
+    let unknown = local_image("@inline(never) fn zero(x: u64) -> u64 { x ^ x }
+        fn f(s: str, i: u64) -> u8 { if i < s.len() { s.byte(zero(i)) } else { 0 } }")?
+    let opaque = safety_image(unknown.view_of())?
+    assert opaque.calls.len() == 1 && propose_safety(unknown.view_of(),opaque,0)? is .None
+    assert inferred_indices(unknown.view_of(),opaque)? is .None
+}
+
+test "string byte reads use this live length and retain UTF-8 and mutation barriers" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    for (source,proved) in [
+        ("fn f(s: str, i: u64) -> u8 { if i < s.len() { s.byte(i) } else { 0 } }",true),
+        ("fn f(s: str) -> u8 { s.byte(s.len()) }",false),
+        ("fn f(s: str, t: str, i: u64) -> u8 { if i < s.len() { t.byte(i) } else { 0 } }",false),
+        ("fn f(mut s: str, i: u64) -> u8 { if i < s.len() { s = \"\"; s.byte(i) } else { 0 } }",false)
+    ] {
+        let bytes = local_image(source)?
+        let src = bytes.view_of()
+        let image = safety_image(src)?
+        let checked = propose_safety(src,image,0)?
+        let inferred = inferred_indices(src,image)?
+        assert (checked is .Some || inferred is .Some) == proved
+        if checked is .Some(p) { let _ = replay_safety(src,0,p)? }
+    }
+    let bytes = local_image("fn f(mut s: str) -> str { s.push(\"x\"); s[0..1].clone() }")?
+    let m = safety_image(bytes.view_of())?.wire.module
+    let f = m.functions[0].function
+    for name in ["StrPush","StrSlice"] {
+        assert f.blocks.any(|b| b.insts.any(|i| compiler.bir_op_name(i.op) == name && safety_action(f,m.types,i).rule is .Opaque))
+    }
+}
+
+test "a checked string byte after a pure call edits precisely one bounds tag" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let bytes = local_image("@inline(never) fn salt(x: u8) -> u8 { ~x }
+        fn f(s: str) -> u8 {
+            if s.len() < 64 { return 0 }
+            let i = 0i64
+            let x = salt(5)
+            while i < 16 { let j = (i << 1).to_u64() + 1; x = x ^ s.byte(j + 2); i += 1 }
+            x
+        }")?
+    let src = bytes.view_of()
+    let image = safety_image(src)?
+    assert image.calls.len() == 1
+    let .Some(p) = propose_safety(src,image,0)? else { assert false; return }
+    let dst = batch_bytes(src,p.requests)?
+    let _ = authorize_safety(src,dst.view_of(),0,p)?
+    let f = image.wire.module.functions[0].function
+    let reads = [r.clone() for r in p.requests if f.blocks[r.site.block].insts[r.site.instruction].op is .StrByte]
+    assert reads.len() == 1 && reads[0].spans.len() == 1 && reads[0].spans[0].role == "bounds"
+    let k = reads[0].spans[0].start
+    assert src[k] == 0 && dst[k] == 1
+    let single = batch_bytes(src,reads)?
+    validate_batch(src,single.view_of(),reads)?
+    assert std.bytes.eq(src[0..k],single.view_of()[0..k]) && std.bytes.eq(src[k+1..src.len],single.view_of()[k+1..src.len])
+    single[k-1] = single[k-1] ^ 1
+    assert (try validate_batch(src,single.view_of(),reads)) is .Err
+}
+
 test "buffer bounds use the current sequence and reject a stale or unrelated length" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
@@ -90,7 +182,37 @@ test "field access requires matching root ownership and a field-only path" provi
     assert reads == 1
 }
 
-test "a pure field write forgets exactly its root and the checker rejects a stale relation" {
+test "a whole local drop forgets exactly its root and the checker rejects a stale relation" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let linked = local_image("@inline(never) fn title() -> str { \"probe\" }
+        fn f(s: str) -> u64 { let t = title(); if s == t { return 1 }; t.len() }")?
+    let live = safety_image(linked.view_of())?
+    let root = live.wire.module.functions[0].function
+    let facts = safety_data(live.wire.module,root,live.calls)
+    assert root.blocks.any(|b| b.insts.any(|i| i.op is .DropSlot &&
+        safety_action(root,live.wire.module.types,i,facts).rule is .PureStore))
+    assert guard_free_flow(linked.view_of(),live,[])? is .Ok
+    let m = safety_image(local_image("fn f(s: str) -> u64 { s.len() }")?.view_of())?.wire.module
+    let f = m.functions[0].function.clone()
+    let inst = f.blocks[0].insts[0].clone()
+    inst.op = .DropSlot { slot: 0 }
+    let place = compiler.BirPlace { root: 0, projections: [] }
+    inst.ownership = .Some(.Drop { access: .Root { at: place.clone() }, flag: .None, reuse: .None })
+    f.blocks[0].insts.push(inst.clone())
+    assert safety_action(f,m.types,inst,safety_data(m,f)).rule is .Opaque
+    f.slots[0].kind = .Local
+    f.params = []
+    let data = safety_data(m,f)
+    let drop = safety_action(f,m.types,inst,data)
+    assert drop.rule is .PureStore && drop.dst == 0
+    inst.ownership = .Some(.Drop { access: .Through { at: place.clone(), loan: 0, path: [] }, flag: .None, reuse: .None })
+    assert safety_action(f,m.types,inst,data).rule is .Opaque
+    inst.ownership = .Some(.Drop { access: .Root { at: place.clone() }, flag: .None, reuse: .Some(0) })
+    assert safety_action(f,m.types,inst,data).rule is .Opaque
+    place.projections.push(.Deref { elem_ty: f.slots[0].ty, mutable: true })
+    inst.ownership = .Some(.Drop { access: .Root { at: place }, flag: .None, reuse: .None })
+    assert safety_action(f,m.types,inst,data).rule is .Opaque
     let array = oath.prover.Bounds { shape: .Array, lo: 4, hi: 4 }
     let initial = oath.prover.Intervals { values: [array,array,oath.prover.word(0,0),
         oath.prover.Bounds {},oath.prover.Bounds {},oath.prover.Bounds {}] }
@@ -98,7 +220,7 @@ test "a pure field write forgets exactly its root and the checker rejects a stal
         oath.prover.Action { rule: .Length, x: 0, dst: 3 },
         oath.prover.Action { rule: .Length, x: 1, dst: 4 },
         oath.prover.Action { rule: .PureOpaque, dst: 5 },
-        oath.prover.Action { rule: .PureStore, dst: 0 }
+        drop
     ]
     let flow = oath.prover.Flow { initial, blocks: [
         oath.prover.Region { ops, edges: [oath.prover.Arc { target: 1 }] },
@@ -466,8 +588,12 @@ test "simultaneous authorization rejects one unsafe site, a second byte and a re
     assert extra.requests.len() == h.requests.len()+1
     let unsafe_bytes = batch_bytes(src,extra.requests)?
     validate_batch(src,unsafe_bytes.view_of(),extra.requests)?
-    assert (try safety_spec(src,image,extra)) is .Err
-    assert (try authorize_safety(src,unsafe_bytes.view_of(),0,extra)) is .Err
+    // The total helper now yields a full-width word, so the extra guard
+    // has a statement. Reframe the proof and require the core to reject it.
+    let wrong = safety_spec(src,image,extra)?
+    extra.certificate = wrong.certificate(oath.prover.safety_proofs(extra.requests.len())?)?
+    let .Err(refused) = try authorize_safety(src,unsafe_bytes.view_of(),0,extra) else { assert false; return }
+    assert refused.why.contains("core rejected safety declaration")
     let hidden = safety_image(dst.view_of())?
     let name = hidden.wire.module.names[0].name
     hidden.wire.module.names[0].name = "Z${name[1..name.len]}"
