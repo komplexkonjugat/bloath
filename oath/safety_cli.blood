@@ -162,16 +162,16 @@ fn review_safety(src: [u8], image: SafetyImage, source: Source, proof: Option<Sa
             s.conditional = move verdict.sites
         }
     }
+    let eligible = s.unmodeled.len() == 0
     s.inventory(f,m.types,source,proof,.Some(m.entry),safety_data(m,f,image.calls))
     if bounds.len() == 0 && proof is .None && source.clauses.len() == 0 && s.inferred.len() == 0 &&
-       s.remaining.len() == 0 && s.stock_only.len() == 0 && s.unmodeled.len() == 0 {
+       s.remaining.len() == 0 && s.stock_only.len() == 0 && eligible &&
+       (s.unmodeled.len() == 0 || f.blocks.len() != 0 && f.blocks[0].term is .Switch) {
+        // An exhaustive entry switch can discharge its fallback trap
+        // and matching reads together. On refusal keep the raw inventory.
         match guard_free_flow(src,image,source.params)? {
-            .Err(why) => s.unmodeled_once(why)
-            .Ok((usage,nodes)) => {
-                s.guard_free = true
-                s.nodes = nodes
-                s.fuel = usage.fuel
-            }
+            .Err(why) => if s.unmodeled.len() == 0 { s.unmodeled_once(why) }
+            .Ok((usage,nodes)) => return SafetyReview { guard_free: true, nodes, fuel: usage.fuel }
         }
     }
     if bounds.len() == 0 && s.remaining.len() != 0 && suggest_versions(src,image,0)? is .Some(p) {

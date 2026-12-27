@@ -1,0 +1,89 @@
+/// Recover a single exhaustive switch on a read-only enum parameter.
+/// Only guard-free entry checking uses this information. No instruction,
+/// edge or default trap is removed from the original function.
+namespace oath
+
+struct EnumDispatch {
+    fallback: u32
+    reads: Vec<(u64,oath.prover.Action)> = []
+    coverage: oath.proof.Columns = oath.proof.Columns.new()
+}
+
+// Require the ownership mirror to read exactly the same place. In
+// particular, a read through a loan is not a read of the switch slot.
+priv fn enum_read(inst: compiler.BirInst) -> Option<(u32,compiler.BirPlace)> {
+    let .LoadPlace { dst, place } = inst.op else { return .None }
+    let .Some(.Read { dst: d, access: .Root { at }, .. }) = inst.ownership else { return .None }
+    if d != dst || at != place { return .None }
+    .Some((dst,place.clone()))
+}
+
+priv fn enum_dispatch(m: compiler.BirModule, f: compiler.BirFunction) -> Option<EnumDispatch> {
+    if f.params.len() != 1 || !(f.params[0].convention is .Read) || f.blocks.len() == 0 { return .None }
+    let entry = f.blocks[0]
+    let .Switch { discr, discr_ty, cases, default_bb } = entry.term else { return .None }
+    if entry.insts.len() != 4 || !compiler.is_int(discr_ty) || compiler.is_signed_int(discr_ty) { return .None }
+    // Load the parameter, save the scrutinee in a temporary, reload it
+    // and switch immediately on its tag. No intervening writes or calls.
+    let (a,p) = enum_read(entry.insts[0]) ?? return .None
+    let .StorePlace { place, src } = entry.insts[1].op else { return .None }
+    let (b,q) = enum_read(entry.insts[2]) ?? return .None
+    let .ExtractEnumTag { dst, enum_hash, src: reg } = entry.insts[3].op else { return .None }
+    let t = f.params[0].ty
+    let slot = f.slots.get_cloned(place.root.to_u64()) ?? return .None
+    if p.root != f.params[0].slot || p.projections.len() != 0 || src != a || entry.insts[1].ownership is .Some ||
+       place.root == p.root || place.projections.len() != 0 || place != q || !(slot.kind is .Temp) || slot.ty != t ||
+       reg != b || dst != discr || entry.insts[3].ownership is .Some ||
+       f.reg_types.get_cloned(a.to_u64()) != .Some(t) || f.reg_types.get_cloned(b.to_u64()) != .Some(t) ||
+       m.types.get_cloned(t.to_u64()) != .Some(.Enum { def: enum_hash }) ||
+       int_type(m.types,f.reg_types.get_cloned(dst.to_u64()) ?? return .None) != .Some(discr_ty) { return .None }
+    let row = compiler.enum_at(m,enum_hash) ?? return .None
+    let e = m.enums[row.to_u64()]
+    let n = e.variants.len()
+    if !(e.repr is .Default) || e.linear || e.group.len() != 0 || n < 2 || n != cases.len() ||
+       n-1 > maximum(compiler.bit_width(discr_ty)) { return .None }
+    let fallback = default_bb.to_u64()
+    if fallback == 0 || fallback >= f.blocks.len() || f.blocks[fallback].insts.len() != 0 ||
+       !(f.blocks[fallback].term is .Trap { kind: .AssertionFailed, origin: .None }) { return .None }
+    let checked = EnumDispatch { fallback: default_bb }
+    checked.coverage.le(n-1,maximum(compiler.bit_width(discr_ty)))
+    checked.coverage.add(n,0,cases.len())
+    let protected = Set.new<u32>()
+    let _ = protected.insert(0)
+    let _ = protected.insert(default_bb)
+    for i in 0..n {
+        let c = cases[i]
+        let k = c.block.to_u64()
+        if c.case != i || k >= f.blocks.len() || !protected.insert(c.block) { return .None }
+        checked.coverage.add(c.case,0,i)
+        // Only the very first instruction of a case can use this fact.
+        // Ignored payloads need no read. All other operations go through
+        // the ordinary guard-free rules, including later projections.
+        if f.blocks[k].insts.len() == 0 { continue }
+        let first = f.blocks[k].insts[0]
+        let .LoadPlace { place: path, .. } = first.op else { continue }
+        if !path.projections.any(|q| q is .Variant) { continue }
+        let (v,r) = enum_read(first) ?? return .None
+        if r.root != place.root || r.projections.len() != 1 { return .None }
+        let .Variant { variant_idx, field_idx, field_ty } = r.projections[0] else { return .None }
+        let fields = e.variants[i].fields
+        if variant_idx.to_u64() != c.case || field_idx >= fields.len() || fields[field_idx].ty != field_ty ||
+           f.reg_types.get_cloned(v.to_u64()) != .Some(field_ty) { return .None }
+        checked.coverage.add(variant_idx.to_u64(),0,c.case)
+        checked.coverage.lt(field_idx,fields.len())
+        checked.reads.push((k,pure_result(f,m.types,v)))
+    }
+    // A second predecessor could enter a binding block with another
+    // variant, or reach the fallback without testing the tag at all.
+    for i in 1..f.blocks.len() {
+        if i == fallback { continue }
+        let block = f.blocks[i]
+        if block.insts.any(|inst| inst.op is .Call | .ExtractEnumField) { return .None }
+        match block.term {
+            .Jump { target } if !protected.contains(target) => {}
+            .Return => {}
+            _ => return .None
+        }
+    }
+    .Some(move checked)
+}

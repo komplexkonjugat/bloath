@@ -161,9 +161,19 @@ proof even when it contains no checks to remove. For example,
 The local checker verifies every instruction and terminator and checks
 the flow proof against the linked function. The report shows
 `safety.guard_free: true`. Exclusive `mut` scalar and ordinary record
-parameters are allowed when every operation is modeled. Assertions,
-traps and unmodeled operations prevent this result. A guard-free proof
+parameters are allowed when every operation is modeled. A guard-free proof
 gives no termination guarantee and authorizes no edits.
+
+An [exhaustive match](../oath/safety_match.blood) on a single read-only
+enum parameter can also qualify. The function must start by matching
+the parameter, with one distinct arm per variant. The rule requires
+borrowed reads and the default representation. Recursive and `linear`
+enums are excluded. The checker verifies that every valid tag selects an
+arm and that no other path reaches the compiler's fallback trap.
+Only the first instruction of an arm can use that tag to read a field
+of the active variant. The fallback stays in the executable. Calls,
+extra branches, explicit assertions and unmodeled operations in an arm
+keep this proof open.
 
 A [direct call](../oath/safety_calls.blood) preserves the caller's bounds
 only after each read-only helper has a separate safety proof for all its
