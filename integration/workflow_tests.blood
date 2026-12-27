@@ -107,6 +107,36 @@ test "safety reports distinguish mutable sequences and list a repeated trap once
 }
 
 @timeout(secs: 120)
+test "the false edge of a length mismatch proves exactly the first eight slice reads" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-length")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let eight = "if b.len() != 8 { return 0 }; b[0] ^ b[1] ^ b[2] ^ b[3] ^ b[4] ^ b[5] ^ b[6] ^ b[7]"
+    std.sys.Fs.write_atomic("$dir/count.blood","@oath fn valid(b: [u8]) -> u8 { $eight }
+        @oath fn past(b: [u8]) -> u8 { $eight ^ b[8] }
+        @oath fn parse(b: [u8]) -> Option<u8> {
+            if b.len() != 8 { return .None }
+            .Some(b[0] ^ b[1] ^ b[2] ^ b[3] ^ b[4] ^ b[5] ^ b[6] ^ b[7])
+        }")?
+    let rows = report(exe,dir,["prove","count.blood"],2)?
+    assert rows.len() == 3 && rows.at(0)?.get("verdict")?.as_str() == .Some("PROVED")
+    assert rows.at(1)?.get("verdict")?.as_str() == .Some("UNKNOWN")
+    assert rows.at(2)?.get("verdict")?.as_str() == .Some("UNKNOWN")
+    for i in 0..3 {
+        let s = rows.at(i)?.get("safety")?
+        assert s.get("inferred")?.len() == 8 && (s.get("fuel")?.as_u64() ?? 0) > 0
+        assert (try s.get("stock_only")) is .Err
+        assert s.get("remaining")?.len() == (if i == 1 { 1u64 } else { 0u64 })
+    }
+    assert std.json.encode(rows.at(2)?.get("safety")?.get("unmodeled")?).contains("MakeEnum")
+    let last = rows.at(1)?.get("safety")?.get("remaining")?.at(0)?
+    assert last.get("at")?.get("expression")?.as_str() == .Some("b[8]")
+}
+
+@timeout(secs: 120)
 test "generic markers are refused before specialization and compiler errors retain diagnostics" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {

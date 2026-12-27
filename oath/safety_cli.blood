@@ -208,7 +208,7 @@ priv fn inspect_safety(tool: Compiler, mut batch: Checkout, input: Capture, opt:
     } else { fail bad }
     let source = describe(batch.read.sites,def,input.single_file,image.wire.module.functions[0].function)?
     if source.name != target.name || target.file != "" && target.file != source.file { fail bad }
-    let proof = suggest_safety(src,0,opt.bounds)?
+    let proof = propose_safety(src,image,0,opt.bounds)?
     let s = review_safety(src,image,source,proof,opt.bounds)?
     let k = tool.lib.key
     let library = blood.Hash { a: k.a,b: k.b,c: k.c,d: k.d }

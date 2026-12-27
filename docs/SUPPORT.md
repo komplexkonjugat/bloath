@@ -174,6 +174,13 @@ is reported as `inferred` and counts as zero additional edits.
 could not independently prove. These remain open in the safety report.
 Changing `<` to `<=` permits `i == xs.len` and leaves the access open.
 
+An early return such as `if b.len() != 8 { return 0 }` establishes
+length eight on the other branch. The checker can prove `b[0]` through
+`b[7]` there; `b[8]` stays open. It also follows `==`, `>=`, `>` and
+`<` comparisons while the length still belongs to the same slice.
+An unsupported operation on a separate error path can leave the
+function `UNKNOWN` even when all eight reads have proofs.
+
 For `fn plus(x: u8, y: u8) -> u8 { x + y }`, try
 `blood-oath goals . plus --assume 0:0:100 --assume 1:0:155 --json`.
 Parameters are zero-based and bounds are inclusive. `safety.support`

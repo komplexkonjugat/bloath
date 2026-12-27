@@ -167,7 +167,7 @@ priv fn safety_module(id: str, c: Conditions, sites: Vec<OptSite>) -> oath.core.
 fn inferred_indices(src: [u8], image: SafetyImage) -> Option<SafetyVerdict> fails { Problem } {
     let m = image.wire.module
     let f = m.functions[0].function
-    let flow = safety_flow(m,0)?
+    let flow = safety_flow(m,0,true)?
     let found = false
     for i in 0..flow.blocks.len() {
         for j in 0..flow.blocks[i].ops.len() {
@@ -178,9 +178,10 @@ fn inferred_indices(src: [u8], image: SafetyImage) -> Option<SafetyVerdict> fail
         }
     }
     if !found { return .None }
-    let plan = oath.prover.propose(flow) ?? return .None
+    let plan = propose_ranges(flow) ?? return .None
     if plan.sites.len() == 0 { return .None }
     verify_original(image,0)?
+    inferred_prefix(mut flow,mut plan)?
     let sites = [OptSite { definition: f.def, frame: 0, block: i, instruction: j } for (i,j) in plan.sites]
     let key = ("oath.inferred.slice.v1",sha(src),plan.clone())
     let spec = safety_module(sha(blood.codec.pack(key).view_of()),conditions(flow,plan)?,sites)?
@@ -191,11 +192,10 @@ fn inferred_indices(src: [u8], image: SafetyImage) -> Option<SafetyVerdict> fail
 
 // Only this function uses search. Its output remains untrusted even
 // when consumed in the same process, and even on a future cache hit.
-fn suggest_safety(src: [u8], frame: u64, bounds: Vec<InputBound> = []) -> Option<SafetyProof> fails { Problem } {
-    let image = safety_image(src)?
+fn propose_safety(src: [u8], image: SafetyImage, frame: u64, bounds: Vec<InputBound> = []) -> Option<SafetyProof> fails { Problem } {
     let world = strata(src,image,frame,bounds)?
     let flow = input_flow(image,frame,world.support)?
-    let plan = oath.prover.propose(flow) ?? return .None
+    let plan = propose_ranges(flow) ?? return .None
     if plan.sites.len() == 0 { return .None }
     let requests = selected_requests(image,frame,plan)?
     let p = SafetyProof { frame, support: move world.support, plan, requests, certificate: [] }

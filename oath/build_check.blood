@@ -253,7 +253,7 @@ priv fn CheckedBuild.automatic(mut checked: CheckedBuild, pr: Project, row: Buil
     let body = m.functions[0].function
     let source = describe(sites,row.def,false,body)?
     if source.file != row.file { fail Problem { why: "safety entry source changed" } }
-    let suggestion = suggest_safety(original.view_of(),0)?
+    let suggestion = propose_safety(original.view_of(),image,0)?
     let review = review_safety(original.view_of(),image,source,suggestion)?
     let complete = review.complete() && !row.clauses
     if required && !complete {
