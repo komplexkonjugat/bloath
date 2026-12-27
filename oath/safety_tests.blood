@@ -77,7 +77,7 @@ test "automatic safety visits the actual linked check kernel" provide {
     let ran = blood.eval.eval_run(m,m.entry,[],mut heap,move how)?
     assert ran.value is .Bits(0)
     let survived = 0u64
-    let removed = 0u64
+    let guarded = 0u64
     for i in 0..m.functions.len() {
         let row = m.functions[i]
         if !ids.contains(row.def) { continue }
@@ -96,34 +96,30 @@ test "automatic safety visits the actual linked check kernel" provide {
             Problem { why } => { std.sys.Stdio.write_err_bytes("$why\n")?; assert false; return }
         }
         assert v.nodes <= oath.core.MAX_MODULE_NODES && v.usage.fuel <= oath.core.MODULE_FUEL
+        let candidate = safety_image(batch_bytes(src.view_of(),p.key.requests)?.view_of())?
         for block in v.blocks {
-            let slots: Vec<blood.eval.Val> = Vec.filled(row.function.slots.len(),.Unit)
-            for slot in block.slots { slots[slot] = .Bits(7) }
-            let .Some((next,writes)) = visit_window(block,block.entry,slots) else { assert false; return }
-            assert next.instruction == block.entry.instruction + block.body.len()
+            assert block.slots.len() > 0 && block.cap == std.u32.MAX_U64/2
             let count = 0u64
             for site in v.sites {
                 if site.block != block.entry.block { continue }
                 assert site.definition == row.def && site.frame == i
                 let old = row.function.blocks[site.block].insts[site.instruction]
-                let fast = block.body[site.instruction-block.entry.instruction]
+                assert site.instruction >= block.entry.instruction && site.instruction < block.stop
+                let fast = candidate.wire.module.functions[i].function.blocks[site.block].insts[site.instruction]
                 assert old.origin is .Some && old.origin == fast.origin
                 assert old.op is .Binary { op: .IntAddChecked, .. }
-                let .Binary { op: .IntAddNoWrap, dst, .. } = fast.op else { assert false; return }
-                assert writes.get_cloned(dst) == .Some(14u64)
+                assert fast.op is .Binary { op: .IntAddNoWrap, .. }
                 count += 1
             }
             assert count >= 2
-            removed += count
-            // A later reply may replace every word. Re-check the actual
-            // snapshot, including the last input, before any fast write.
-            slots[block.slots[block.slots.len()-1]] = .Bits(std.u32.MAX_U64)
-            assert visit_window(block,block.entry,slots) is .None
-            assert visit_window(block,next,slots) is .None
+            guarded += count
         }
+        let altered = p.clone()
+        altered.key.parts[0].window.cap = std.u32.MAX_U64
+        assert (try check_versions(src.view_of(),i,altered)) is .Err
         std.sys.Stdio.write_out("check.blood: ${v.sites.len()} guarded sites in ${v.blocks.len()} blocks, ${v.nodes} nodes, ${v.usage.fuel} fuel\n")?
     }
-    assert survived >= 15 && removed >= 6
+    assert survived >= 15 && guarded >= 6
 }
 
 priv fn mixed_loop() -> Program needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
@@ -182,6 +178,47 @@ test "automatic mixed code analysis keeps the opaque index checked" provide {
         else { assert result == ("returned",if x == 1 { 9u64 } else { 0u64 }) }
     }
     std.sys.Stdio.write_out("mixed: ${verdict.sites.len()} sites, ${verdict.nodes} nodes, ${verdict.usage.fuel} fuel\n")?
+}
+
+test "a slice loop derives the index bound from this length on the strict edge only" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let src = "fn sum(xs: [u64]) -> u64 {
+        let i = 0u64
+        let total = 0u64
+        while i < xs.len {
+            total += xs[i]
+            i += 1
+        }
+        total
+    }"
+    for (header,strict) in [("while i < xs.len",true),("while i <= xs.len",false)] {
+        let p = compile_view(src.replace("while i < xs.len",header),"sum")?
+        let bytes = p.module.bytes.view_of()
+        let flow = safety_flow(p.module,0)?
+        let .Some(plan) = oath.prover.propose(flow) else { assert false; return }
+        let loads = 0u64
+        for i in 0..flow.blocks.len() {
+            for j in 0..flow.blocks[i].ops.len() {
+                let a = flow.blocks[i].ops[j]
+                if !(a.rule is .Load) { continue }
+                loads += 1
+                assert plan.sites.contains((i,j)) == (strict && a.checked)
+                assert plan.heads[i].differences.any(|d| d.upper == a.x && d.gap > 0) == strict
+            }
+        }
+        assert loads == 1
+        if strict && plan.sites.len() == 0 {
+            let image = safety_image(bytes)?
+            let .Some(v) = inferred_indices(bytes,image)? else { assert false; return }
+            assert v.sites.len() == 1 && v.usage.fuel > 0
+        } else if strict {
+            let .Some(h) = suggest_safety(bytes,0)? else { assert false; return }
+            let dst = batch_bytes(bytes,h.requests)?
+            let v = authorize_safety(bytes,dst.view_of(),0,h)?
+            assert v.verdict == "PROVED" && v.sites.len() > 0
+        } else { assert inferred_indices(bytes,safety_image(bytes)?)? is .None }
+    }
 }
 
 test "simultaneous authorization rejects one unsafe site, a second byte and a re-framed bad proof" provide {

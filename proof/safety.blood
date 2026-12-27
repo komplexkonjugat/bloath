@@ -1,4 +1,4 @@
-/// Untrusted proof plan. The consumer supplies neither axioms nor
+/// Untrusted safety proof plan. The consumer supplies neither axioms nor
 /// pre-checked globals: slot 0 defines the flow equations, slot 1 proves
 /// True = flow, then each guard has its own definition and theorem.
 namespace oath.prover

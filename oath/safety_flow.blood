@@ -98,8 +98,13 @@ fn safety_action(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst
             oath.prover.Action { rule: .Fill, dst: n+dst.to_u64(), x: n+elem.to_u64(), value: len.to_u64(),
                                  width: cell_width(types,elem_ty) ?? return opaque }
         }
-        .SliceLen { dst, place } if place.projections.len() == 0 =>
+        .SliceLen { dst, place } if place.projections.len() == 0 => {
+            let slot = f.slots.get_cloned(place.root.to_u64()) ?? return opaque
+            let result = f.reg_types.get_cloned(dst.to_u64()) ?? return opaque
+            if !(types.get_cloned(slot.ty.to_u64()) is .Some(.Slice)) ||
+                int_type(types,result) != .Some(compiler.BirScalar.U64) { return opaque }
             oath.prover.Action { rule: .Length, dst: n+dst.to_u64(), x: place.root.to_u64() }
+        }
         .Cast { dst, src, src_ty, dst_ty, kind } => {
             let a = int_type(types,src_ty) ?? return opaque
             let b = int_type(types,dst_ty) ?? return opaque
@@ -217,6 +222,8 @@ fn safety_flow(m: compiler.BirModule, frame: u64) -> oath.prover.Flow fails { Pr
             if cell_width(m.types,p.ty) is .Some(w) { values[p.slot.to_u64()] = oath.prover.word(0,maximum(w)) }
             if m.types[p.ty.to_u64()] is .Array { len, .. } {
                 values[p.slot.to_u64()] = oath.prover.Bounds { shape: .Array, lo: len.to_u64(), hi: len.to_u64() }
+            } else if m.types[p.ty.to_u64()] is .Slice {
+                values[p.slot.to_u64()] = oath.prover.Bounds { shape: .Array, lo: 0, hi: std.u64.MAX }
             }
         }
     }

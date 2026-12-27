@@ -1,9 +1,6 @@
-/// A guarded straight-line version has a different scope from a static
-/// edit. After an open reply the machine may hold arbitrary values. On
-/// EVERY visit, test the actual inputs together before entering the fast
-/// path. A miss leaves the original checked instructions in charge. The
-/// only result of a hit is the register writes and the next original PC.
-/// A guarded version must never escape as a replacement function.
+/// A guarded region is a diagnostic only. After an open reply the machine
+/// may hold arbitrary values. The reported bounds would have to hold on
+/// every visit; there is no replacement function or executable fast path.
 namespace oath
 
 @derive(bind.Pack)
@@ -99,7 +96,7 @@ priv fn version_spec(src: [u8], image: SafetyImage, key: VersionKey) -> oath.cor
         requests.append_move(local_requests(image,key.frame,part)?)
     }
     if requests != key.requests { fail bad }
-    safety_module(sha(blood.codec.pack(key).view_of()),combined,requests)?
+    safety_module(sha(blood.codec.pack(key).view_of()),combined,[r.site for r in requests])?
 }
 
 priv fn suggest_versions(src: [u8], image: SafetyImage, frame: u64) -> Option<VersionProof> fails { Problem } {
@@ -122,12 +119,12 @@ priv fn suggest_versions(src: [u8], image: SafetyImage, frame: u64) -> Option<Ve
     .Some(VersionProof { key, certificate })
 }
 
-priv struct GuardedBlock {
+@derive(std.Json)
+struct GuardedBlock {
     entry: OptSite
     slots: Vec<u64>
     cap: u64
-    body: Vec<compiler.BirInst>
-    types: Vec<compiler.BirTypeNode>
+    stop: u64
 }
 
 priv struct CheckedVersions {
@@ -138,9 +135,8 @@ priv struct CheckedVersions {
 }
 
 // Reconstruct from the actual original, replay from the fixed signature
-// and check the whole simultaneous wire difference. Retain only the
-// bounded, gated slices of the candidate. The original handles every
-// other PC, including all opaque interactions and subsequent re-entry.
+// and check the whole simultaneous wire difference. Return only the
+// preconditions and locations needed to explain the remaining goals.
 priv fn check_versions(src: [u8], frame: u64, p: VersionProof) -> CheckedVersions fails { Problem } {
     let image = safety_image(src)?
     if frame != p.key.frame { fail Problem { why: "wrong guarded frame" } }
@@ -149,53 +145,14 @@ priv fn check_versions(src: [u8], frame: u64, p: VersionProof) -> CheckedVersion
     let (usage,nodes) = check_safety_module(spec,p.certificate.view_of())?
     let dst = batch_bytes(src,p.key.requests)?
     validate_batch(src,dst.view_of(),p.key.requests)?
-    let candidate = safety_image(dst.view_of())?
     let m = image.wire.module
-    let f = candidate.wire.module.functions[frame].function
+    let f = m.functions[frame].function
     let result = CheckedVersions { sites: [r.site for r in p.key.requests], usage, nodes }
     for part in p.key.parts {
         let w = part.window
         let input = window_input(m,frame,w)?
         let entry = OptSite { frame, definition: f.def, block: w.block, instruction: w.first }
-        let body = [f.blocks[w.block].insts[j].clone() for j in w.first..w.stop]
-        result.blocks.push(GuardedBlock { entry, slots: move input.slots, cap: w.cap, body, types: m.types.clone() })
+        result.blocks.push(GuardedBlock { entry, slots: move input.slots, cap: w.cap, stop: w.stop })
     }
     result
-}
-
-// On refusal nothing has been written. Use the same slot snapshot for
-// admission and execution. For unsigned words each operand is bounded
-// above by their bitwise OR, so one comparison suffices for the batch.
-priv fn visit_window(g: GuardedBlock, pc: OptSite, slots: Vec<blood.eval.Val>)
-    -> Option<(OptSite,Map<u32,u64>)>
-{
-    if pc != g.entry { return .None }
-    let bits = 0u64
-    for s in g.slots {
-        if s >= slots.len() { return .None }
-        let .Bits(v) = slots[s] else { return .None }
-        bits |= v
-    }
-    if bits > g.cap { return .None }
-    let writes = Map.new<u32,u64>()
-    for inst in g.body {
-        match inst.op {
-            .LoadPlace { dst, place } => {
-                let .Bits(v) = slots[place.root.to_u64()] else { return .None }
-                writes.insert(dst,v)
-            }
-            .Const { dst, value: .Scalar { bits: v, .. } } => writes.insert(dst,v)
-            .Binary { dst, lhs, rhs, operand_ty, op } => {
-                let x = writes.get_cloned(lhs) ?? return .None
-                let y = writes.get_cloned(rhs) ?? return .None
-                let ty = g.types[operand_ty.to_u64()]
-                let .Some(.Bits(z)) = blood.eval.scalar_fold_binary(ty,op,.Bits(x),.Bits(y)) else { return .None }
-                writes.insert(dst,z)
-            }
-            _ => return .None
-        }
-    }
-    let next = pc
-    next.instruction += g.body.len()
-    .Some((next,move writes))
 }

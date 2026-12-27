@@ -60,6 +60,13 @@ priv fn cover_edge(mut v: oath.proof.Columns, state: oath.prover.Intervals, e: o
         v.add(hi,d,b.hi)
         v.add(a.lo,d,lo)
         next.differences.push(oath.prover.Difference { lower: e.x, upper: e.y, gap: d })
+        // The register compared on this edge may be a copy of a length.
+        // Require an established upper bound on this very register.
+        for rel in state.differences {
+            if rel.lower == e.y && state.values[rel.upper].shape is .Array {
+                next.differences.push(oath.prover.Difference { lower: e.x, upper: rel.upper, gap: d })
+            }
+        }
         next.values[e.x].hi = std.num.min(a.hi,hi)
         next.values[e.y].lo = std.num.max(b.lo,lo)
     }
@@ -112,7 +119,7 @@ priv fn guard_conditions(mut v: oath.proof.Columns, a: oath.prover.Action, x: oa
         }
         .Neg => if x.hi <= cap { v.le(x.hi,cap) } else { v.lt(cap+1,x.lo) }
         .Shl | .Shr => v.lt(y.hi,a.width)
-        .Load | .Store => v.lt(y.hi,x.lo)
+        .Load | .Store => if difference is .Some(gap) { v.lt(0,gap) } else { v.lt(y.hi,x.lo) }
         _ => fail Problem { why: "opaque or uneditable safety operation" }
     }
 }
@@ -183,8 +190,10 @@ priv fn arithmetic_range(mut v: oath.proof.Columns, a: oath.prover.Action, x: oa
 // In particular no relation is transported through modular overflow.
 priv fn update_relations(mut v: oath.proof.Columns, mut s: oath.prover.Intervals, a: oath.prover.Action,
                          x: oath.prover.Bounds, y: oath.prover.Bounds) fails { Problem } {
-    if s.differences.len() == 0 { return }
-    let copy = a.rule is .Take | .Copy
+    // A verified, single-element store preserves the container length.
+    if a.rule is .Store { return }
+    if s.differences.len() == 0 && !(a.rule is .Length) { return }
+    let copy = a.rule is .Take | .Copy | .Length
     let affine = a.rule is .Add && y.lo == y.hi && y.hi <= positive_limit(a) && x.hi <= positive_limit(a)-y.hi
     if affine { guard_conditions(mut v,a,x,y)? }
     let live: Vec<oath.prover.Difference> = []
@@ -204,6 +213,10 @@ priv fn update_relations(mut v: oath.proof.Columns, mut s: oath.prover.Intervals
             live.push(oath.prover.Difference { lower: a.dst, upper: old.upper, gap: remain })
         }
     }
+    if a.rule is .Length {
+        live.push(oath.prover.Difference { lower: a.dst, upper: a.x, gap: 0 })
+        live.push(oath.prover.Difference { lower: a.x, upper: a.dst, gap: 0 })
+    }
     if live.len() > 1024 { fail Problem { why: "too many live differences" } }
     s.differences = move live
 }
@@ -222,9 +235,12 @@ priv fn transfer_conditions(mut v: oath.proof.Columns, mut s: oath.prover.Interv
         return g
     }
     let difference: Option<u64> = .None
-    if a.rule is .Sub {
+    if a.rule is .Sub | .Load | .Store {
         for d in s.differences {
-            if d.lower == a.y && d.upper == a.x { difference = .Some(d.gap); break }
+            if d.lower == a.y && d.upper == a.x && (a.rule is .Sub || d.gap > 0) {
+                difference = .Some(d.gap)
+                break
+            }
         }
     }
     v.le(z.lo,z.hi)
@@ -286,7 +302,7 @@ fn conditions(flow: oath.prover.Flow, plan: oath.prover.Plan) -> Conditions fail
         if head.values.len() != flow.initial.values.len() || head.differences.len() > 64 { fail bad }
         for d in head.differences {
             if d.lower >= head.values.len() || d.upper >= head.values.len() ||
-               !(head.values[d.lower].shape is .Word) || !(head.values[d.upper].shape is .Word) { fail bad }
+               head.values[d.lower].shape is .Unknown || head.values[d.upper].shape is .Unknown { fail bad }
         }
         for value in head.values {
             if !(value.shape is .Unknown) { c.flow.le(value.lo,value.hi) }

@@ -1,4 +1,4 @@
-/// Forward search for inductive bounds. This package never authorizes an
+/// Forward search for inductive bounds. This producer never authorizes an
 /// edit. The client must check entry, every transfer and every incoming
 /// edge (including backedges) against its own decoded program.
 namespace oath.prover
@@ -23,7 +23,7 @@ pub enum Rule {
     Add, Sub, Mul, Div, Rem, Shl, Shr, Neg, Mask, Bits
 }
 
-@derive(Copy)
+@derive(Copy, Eq)
 pub struct Action {
     rule: Rule = .Opaque
     dst: u64 = 0
@@ -48,7 +48,7 @@ priv fn Action.mask(a: Action) -> u64 {
 @derive(Copy, Eq)
 pub enum Relation { Any, Lt, Le, Eq, Ne }
 
-@derive(Copy)
+@derive(Copy, Eq)
 pub struct Arc {
     target: u64
     relation: Relation = .Any
@@ -58,16 +58,18 @@ pub struct Arc {
     positive: u64 = std.u64.MAX
 }
 
+@derive(Eq)
 pub struct Region { ops: Vec<Action>, edges: Vec<Arc> }
 
-// lower + gap <= upper, on unsigned bit patterns. Keep a sparse
-// collection so bounds on two varying operands can survive a join.
+// lower + gap <= upper. A word denotes its unsigned bit pattern; a
+// sequence denotes its current length. A write invalidates either.
 @derive(Copy, Eq, bind.Pack)
 pub struct Difference { lower: u64, upper: u64, gap: u64 }
 
 @derive(Eq, bind.Pack)
 pub struct Intervals { values: Vec<Bounds>, differences: Vec<Difference> = [] }
 
+@derive(Eq)
 pub struct Flow { initial: Intervals, blocks: Vec<Region> }
 
 @derive(Eq, bind.Pack)
@@ -92,7 +94,8 @@ priv fn fits(a: Action, x: Bounds, y: Bounds, state: Intervals) -> bool {
         .Div | .Rem => y.lo > 0 && (!a.signed || y.hi < a.mask() || x.hi <= cap || x.lo > cap+1)
         .Shl | .Shr => y.hi < a.width
         .Neg => x.hi <= cap || x.lo > cap+1
-        .Load | .Store => y.hi < x.lo
+        .Load | .Store => y.hi < x.lo ||
+            state.differences.any(|d| d.lower == a.y && d.upper == a.x && d.gap > 0)
         _ => false
     }
 }
@@ -133,9 +136,10 @@ priv fn remember(mut facts: Vec<Difference>, d: Difference) {
 // the source's inequalities, as does a non-overflowing affine increment
 // when the branch supplied enough slack.
 priv fn propagate(mut s: Intervals, a: Action, y: Bounds, safe: bool) {
-    if s.differences.len() == 0 { return }
+    if a.rule is .Store { return }
+    if s.differences.len() == 0 && !(a.rule is .Length) { return }
     let keep: Vec<Difference> = []
-    let copy = a.rule is .Copy | .Take
+    let copy = a.rule is .Copy | .Take | .Length
     let add = a.rule is .Add && safe && y.lo == y.hi
     for d in s.differences {
         if d.lower == a.dst || d.upper == a.dst { continue }
@@ -147,6 +151,10 @@ priv fn propagate(mut s: Intervals, a: Action, y: Bounds, safe: bool) {
             }
             if d.upper == a.x { remember(mut keep,Difference { lower: d.lower, upper: a.dst, gap: d.gap }) }
         }
+    }
+    if a.rule is .Length {
+        remember(mut keep,Difference { lower: a.dst, upper: a.x, gap: 0 })
+        remember(mut keep,Difference { lower: a.x, upper: a.dst, gap: 0 })
     }
     s.differences = move keep
 }
@@ -188,7 +196,12 @@ priv fn refine(mut s: Intervals, edge: Arc) {
         if a.hi > edge.positive || b.hi > edge.positive { return }
         let strict = edge.relation is .Lt
         if a.lo > b.hi || strict && a.lo == b.hi { return }
-        remember(mut s.differences,Difference { lower: edge.x, upper: edge.y, gap: if strict { 1 } else { 0 } })
+        let gap = if strict { 1u64 } else { 0 }
+        let lengths = [d.upper for d in s.differences if d.lower == edge.y && s.values[d.upper].shape is .Array]
+        remember(mut s.differences,Difference { lower: edge.x, upper: edge.y, gap })
+        for array in lengths {
+            remember(mut s.differences,Difference { lower: edge.x, upper: array, gap })
+        }
         a.hi = std.num.min(a.hi,if strict { b.hi-1 } else { b.hi })
         b.lo = std.num.max(b.lo,if strict { a.lo+1 } else { a.lo })
     } else if edge.relation is .Eq {
