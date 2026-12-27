@@ -281,5 +281,32 @@ theorem sound {d : EnumSwitch} {args : Values} {fields : List Nat}
   rw [id]
   exact checked.sound input typed w
 
+-- For a by-value parameter the wire declaration supplies every arity.
+-- A tag in range needs no premise about a payload or a borrowed field.
+theorem copied_arity {layout : EnumLayout}
+    (ok : EnumRole.copied.entry layout paramKind savedKind = true) (lt : k < layout.variants.length) :
+    nth (layout.variants.map List.length) k = some 0 := by
+  have empty : layout.variants.all List.isEmpty = true := (Bool.and_eq_true_iff.mp ok).2
+  clear ok
+  generalize layout.variants = vs at *
+  induction vs generalizing k with
+  | nil => exact False.elim (Nat.not_lt_zero _ lt)
+  | cons v vs ih =>
+    simp only [List.all_cons,Bool.and_eq_true,List.isEmpty_iff] at empty
+    cases k with
+    | zero => rw [empty.1]; rfl
+    | succ k => exact ih (Nat.lt_of_succ_lt_succ lt) empty.2
+
+theorem copied_sound {d : EnumSwitch} {layout : EnumLayout} {args : Values}
+    (ok : d.check src = true) (byValue : EnumRole.copied.entry layout paramKind savedKind = true)
+    (shape : d.arities = layout.variants.map List.length)
+    (input : args (.slot d.param) = some (.variant d.decl k []))
+    (lt : k < layout.variants.length) (w : World) :
+    ∃ p, decode src = some p ∧ p.enumInput = some (d.param,d.decl,d.arities) ∧
+      d.SafeFrom p.code ⟨p.entry,⟨0,0,args⟩,[]⟩ w := by
+  apply sound ok input _ w
+  rw [shape]
+  exact copied_arity byValue lt
+
 end EnumSwitch
 end Oath.BIR.Generic.V31

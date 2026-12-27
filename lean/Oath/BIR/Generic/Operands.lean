@@ -136,8 +136,14 @@ structure Constant where
   ty : Nat
   value : Baked
 
--- For each eligible enum keep the field type indices grouped by tag.
-abbrev EnumLayouts := List (Nat × List (List Nat))
+-- Keep the nominal Copy flag and alignment separate from the ownership
+-- rows. A pair of copy instructions cannot establish either property.
+structure EnumLayout where
+  variants : List (List Nat)
+  copy : Bool
+  alignment : Nat
+
+abbrev EnumLayouts := List (Nat × EnumLayout)
 
 structure Layout where
   types : List Kind

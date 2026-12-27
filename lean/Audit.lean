@@ -332,6 +332,8 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Generic.V31.EnumSwitch.Checked.keeps
 #print axioms Oath.BIR.Generic.V31.EnumSwitch.Checked.sound
 #print axioms Oath.BIR.Generic.V31.EnumSwitch.sound
+#print axioms Oath.BIR.Generic.V31.EnumSwitch.copied_arity
+#print axioms Oath.BIR.Generic.V31.EnumSwitch.copied_sound
 #print axioms Oath.BIR.Generic.opaque_step
 #print axioms Oath.BIR.Generic.replacement
 #print axioms Oath.BIR.Generic.fetch_rewrite
@@ -377,6 +379,8 @@ import Lean.Util.CollectAxioms
 #print axioms Checks.Multisite.floatCast_decode
 #print axioms Checks.Multisite.floatCast_refusal
 #print axioms Checks.Multisite.enum_decode
+#print axioms Checks.Multisite.copied_decode
+#print axioms Checks.Multisite.copied_refusal
 #print axioms Checks.Multisite.enum_refusal
 #print axioms Checks.Multisite.inactive_payload
 #print axioms Checks.Multisite.string_decode

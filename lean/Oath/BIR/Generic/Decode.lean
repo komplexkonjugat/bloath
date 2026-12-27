@@ -79,18 +79,18 @@ def structDef (types : List Kind) : Read (Nominal × Bool) := do
   let compact := repr == 5 || repr == 1 && compactFields types ts
   return ((id,if box || linear != 0 || interior != 0 || repr == 5 then none else some ts),compact)
 
-def enumDef (types : List Kind) : Read ((Nominal × Bool) × Option (Nat × List (List Nat))) := do
+def enumDef (types : List Kind) : Read ((Nominal × Bool) × Option (Nat × EnumLayout)) := do
   let id ← uint
   let variants ← vector (string *> fields)
   let group ← vector uint
   let repr ← reprKind
-  ids 1
+  let alignment ← uint
   let linear ← tag 2
-  flag
+  let copy ← tag 2
   let ts := variants.flatMap Prod.fst
   let compact := (repr == 1 || repr == 3) && compactFields types ts
   let plain := group.isEmpty && linear == 0
-  let layout := if plain && repr == 0 then some (id,variants.map Prod.fst) else none
+  let layout := if plain && repr == 0 then some (id,EnumLayout.mk (variants.map Prod.fst) (copy == 1) alignment) else none
   return (((id,if plain then some ts else none),compact),layout)
 
 -- Only add aggregates after their owned fields have been admitted.
@@ -176,10 +176,21 @@ def counted : Read Dimensions := do
     return ops.length
   return ⟨regs.length,slots.length,counts⟩
 
+inductive EnumRole where
+  | borrowed | copied | body | invalid
+
+-- v31 uses ParamValue (2) and Local (0) for a by-value scrutinee,
+-- and a Temp (1) for the borrowed form. Never copy a variant payload.
+def EnumRole.entry (layout : EnumLayout) (param saved : Nat) : EnumRole → Bool
+  | .borrowed => saved == 1
+  | .copied => param == 2 && saved == 0 && layout.copy && layout.alignment == 0 &&
+      !layout.variants.isEmpty && layout.variants.all List.isEmpty
+  | _ => false
+
 structure Block where
   body : List Instruction
   term : Instruction
-  enumEligible : Bool
+  enumRole : EnumRole
 
 def blockAt (l : Layout) (nb j : Nat) : Read Block := do
   guard ((← uint) = j)
@@ -187,13 +198,16 @@ def blockAt (l : Layout) (nb j : Nat) : Read Block := do
   let rows ← vector (instruction l)
   let term ← endBlock l nb
   maybe
-  -- The entry borrows twice. Neither a copied payload nor a helper
-  -- resolved by an ordinary call summary can justify an arm binding.
-  let eligible := if j = 0 then
-    rows matches [(_, .LoadPlace, some (.read ..)), (_, .StorePlace, none),
-                  (_, .LoadPlace, some (.read ..)), (_, .ExtractEnumTag, none)]
-  else rows.all fun (_,op,_) => !(op matches .Call | .ExtractEnumField)
-  return ⟨rows.map Prod.fst,term,eligible⟩
+  -- The two loads must agree before erasure to the same copy action.
+  let role : EnumRole := if j = 0 then
+    match rows with
+    | [(_, .LoadPlace, some (.read ..)), (_, .StorePlace, none),
+       (_, .LoadPlace, some (.read ..)), (_, .ExtractEnumTag, none)] => .borrowed
+    | [(_, .LoadPlace, some (.copy ..)), (_, .StorePlace, none),
+       (_, .LoadPlace, some (.copy ..)), (_, .ExtractEnumTag, none)] => .copied
+    | _ => .invalid
+  else if rows.any fun (_,op,_) => op matches .Call | .ExtractEnumField then .invalid else .body
+  return ⟨rows.map Prod.fst,term,role⟩
 
 -- Slot, nominal definition and all variant arities for a single
 -- read-only parameter. Obtain these from the actual v31 tables.
@@ -231,17 +245,20 @@ def function (types : List Kind) (frame stop : Nat) (consts : List Constant := [
   let input : Option EnumInput := do
     guard (arity = some 1)
     let [(slot,ty,_)] := params | none
-    guard (nth l.slots slot = some ty)
+    let (paramTy,param,_) ← nth slots slot
+    guard (paramTy = ty)
     let .enumeration decl ← l.slot slot | none
-    guard (blocks.all (·.enumEligible) && blocks.any fun b => b.term.action matches .ret _)
-    let b ← blocks.head?
+    let layout ← enums.lookup decl
+    let b::rest := blocks | none
+    guard (rest.all (fun r => r.enumRole matches .body) && blocks.any fun r => r.term.action matches .ret _)
     let [a,u,r,_] := b.body | none
     let .copy (.reg x) .. := a.action | none
     let .copy (.slot tmp) .. := u.action | none
     let .copy (.reg y) .. := r.action | none
-    let some (t,1,_) := nth slots tmp | none -- Temp
+    let (t,saved,_) ← nth slots tmp
+    guard (b.enumRole.entry layout param saved)
     guard (t = ty ∧ nth regs x = some ty ∧ nth regs y = some ty)
-    return (slot,decl,(← enums.lookup decl).map List.length)
+    return (slot,decl,layout.variants.map List.length)
   return ⟨id,actual,blocks,arity,input⟩
 
 -- Only ghost loan markers can inhabit BirFrames effects. The inline

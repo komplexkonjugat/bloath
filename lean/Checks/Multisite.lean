@@ -331,7 +331,7 @@ theorem floatCast_refusal :
 
 -- A borrowed field carries a second copy of the place in its ownership
 -- row. Both must match the layout and the actual destination register.
-def enumLayout := {dataLayout with slots := [8,8], enums := [(11,[[0],[0]])]}
+def enumLayout := {dataLayout with slots := [8,8], enums := [(11,⟨[[0],[0]],false,0⟩)]}
 def armBytes (k : Nat) :=
   let path := [0,1,0,k,0,0]
   [1,0,2,0] ++ path ++ [1,0,34,2] ++ path ++ [0,0]
@@ -340,11 +340,40 @@ def armRead (k : Nat) := Action.variantRead 2 8 11 0 k 0 ((armBytes k).take 20)
 theorem enum_decode :
     row (armBytes 0) enumLayout = some (armRead 0,[]) ∧
     openRow ((armBytes 0).set 7 1) enumLayout ∧ openRow ((armBytes 0).set 1 2) enumLayout ∧
-    openRow (armBytes 2) enumLayout ∧ openRow (armBytes 0) {enumLayout with enums := [(11,[[1]])]} ∧
+    openRow (armBytes 2) enumLayout ∧ openRow (armBytes 0) {enumLayout with enums := [(11,⟨[[1]],false,0⟩)]} ∧
     openRow [0,0,29,2,12,8,0,0] enumLayout ∧
     V31.supported [] {action := armRead 0} = false := by
   repeat' apply And.intro
   all_goals decide +kernel
+
+-- The first block copies a by-value parameter into a local and switches
+-- on the tag of the second copy. Change either load to a borrow or
+-- change just the ownership place of the reload.
+def copiedEntry (borrowFirst borrowSecond : Bool) (slot : Nat) : Bool :=
+  let load := fun d s (borrow : Bool) =>
+    (if borrow then [1,0,d,0,s,0,1] else [1,2,d,0,s,0]) ++ [0,34,d,s,0,0,0]
+  let bytes := [0,0,4] ++ load 3 1 borrowFirst ++ [0,0,35,0,0,3,0,0] ++
+    (load 8 0 borrowSecond).set 4 slot ++ [0,0,29,2,11,8,0,0,2,2,0,2,0,1,1,2,3,0]
+  let l := {enumLayout with
+    stop := bytes.length, regs := enumLayout.regs.set 3 8, enums := [(11,⟨[[],[]],true,0⟩)]}
+  match (V31.blockAt l 4 0).run bytes with
+  | some (b,[]) => (b.enumRole matches .copied) &&
+      (b.body.map Instruction.action == [.copy (.reg 3) (.slot 1) false,
+        .copy (.slot 0) (.reg 3) false, .copy (.reg 8) (.slot 0) false, .enumTag 2 8 11 8])
+  | _ => false
+
+theorem copied_decode :
+    copiedEntry false false 0 = true ∧ copiedEntry true false 0 = false ∧
+    copiedEntry false true 0 = false ∧ copiedEntry false false 1 = false := by
+  repeat' apply And.intro
+  all_goals decide +kernel
+
+theorem copied_refusal :
+    let accept := V31.EnumRole.copied.entry
+    accept ⟨[[],[]],true,0⟩ 2 0 = true ∧ accept ⟨[[],[]],false,0⟩ 2 0 = false ∧
+    accept ⟨[[],[]],true,4⟩ 2 0 = false ∧ accept ⟨[[],[0]],true,0⟩ 2 0 = false ∧
+    accept ⟨[[],[]],true,0⟩ 4 0 = false ∧ accept ⟨[[],[]],true,0⟩ 2 1 = false := by
+  decide +kernel
 
 def choice : V31.EnumSwitch := ⟨0,11,1,0,3,8,4,8,[1,1],[(0,1),(1,2)],3⟩
 
