@@ -6,6 +6,7 @@ struct Target { name: str, file: str }
 struct Capture {
     root: str
     single_file: bool = false
+    local_std: bool = false
     marked: Vec<Target> = []
     declared: Vec<Target> = []
     private_names: Set<str> = Set.new()
@@ -17,10 +18,14 @@ struct Capture {
     exports: Vec<str> = []
 }
 
-// Normalize a short spelling before selecting an obligation. An ambiguous
-// name must never pick a different definition from the one in oath.lock.
+// A leaf or Type.method may omit its namespace. Prefer an exact name
+// and expand only a unique suffix before looking up the obligation.
+fn short_function(name: str) -> bool {
+    std.text.count(name,".") <= 1 && !name.starts_with(".") && !name.ends_with(".")
+}
+
 fn Capture.function_name(input: Capture, name: str) -> str {
-    if !name.contains(".") && !input.functions.contains(name) {
+    if !input.functions.contains(name) && short_function(name) {
         let hits = [t.name.clone() for t in input.declared if t.name.ends_with(".$name")]
         if hits.len() == 1 { return hits[0].clone() }
     }
@@ -184,7 +189,7 @@ fn capture_path(path: str, dir: str) -> Capture needs { std.os.Libc, std.sys.Fs 
     if !(info.kind is .Dir) { fail Problem { why: "expected a file or directory at $path" } }
     let disk = blood.drive_core.system_disk()
     let program = discover_sources(mut disk,root)?
-    let input = Capture { root }
+    let input = Capture { root, local_std: program.pkgs.any(|p| p.trust is .Std) }
     for file in program.files {
         // A broken file blocks verification of this snapshot. Continue
         // discovery so callers see the names in every readable sibling.

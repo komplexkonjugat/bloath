@@ -28,7 +28,8 @@ priv fn check_requests(request: Options) -> Option<Vec<Report>>
 {
     if request.file.ends_with(".oath") { return .Some(manifest_check(request.file,.None,request)?) }
     let opt = request.clone()
-    let root = lock_root(opt.file)?
+    let (root,selected) = project_paths(opt.file)?
+    opt.file = selected
     let lock = read_lock(root)?
     let is_lock = (std.path.file_name_in(std.path.host_flavor(),opt.file) ?? "") == "oath.lock"
     if is_lock { opt.file = root.clone() }

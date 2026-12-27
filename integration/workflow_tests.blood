@@ -152,7 +152,49 @@ test "a renamed pinned sieve uses all three sites, retains its entry guard and r
 }
 
 @timeout(secs: 120)
-test "check rebuilds an Oath manifest and checks the sibling proof without emitting a program" provide {
+test "a member uses the workspace dependencies and resolves a unique Type.method before looking up its pin" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-member")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    for sub in ["client","lib"] { std.sys.Fs.make_dir_all("$dir/$sub")? }
+    std.sys.Fs.write_atomic("$dir/workspace.blood","Workspace { members: [\"client\",\"lib\"] }")?
+    std.sys.Fs.write_atomic("$dir/package.lock","Lock { deps: [] }")?
+    std.sys.Fs.write_atomic("$dir/lib/package.blood","Package { name: \"common\" }")?
+    std.sys.Fs.write_atomic("$dir/lib/common.blood","namespace common\npub fn keep(x: u8) -> u8 { x }")?
+    std.sys.Fs.write_atomic("$dir/client/package.blood","Package { name: \"app\", deps: [Dep { name: \"common\" }] }")?
+    std.sys.Fs.write_atomic("$dir/client/checked.blood","namespace app
+        @oath pub fn checked(x: u8) -> u8 { common.keep(x) }")?
+    // Keep the pinned reference self-contained when its source is
+    // reopened without the rest of the workspace.
+    let source = "namespace app
+        pub struct Meter { value: u8 }
+        pub fn Meter.twice(x: u8) -> u8 requires x <= 100 { x + x }"
+    std.sys.Fs.write_atomic("$dir/client/app.blood",source)?
+    let r = report(exe,dir,["prove","client","checked"],0)?
+    assert r.get("target")?.as_str() == .Some("app.checked")
+    let goals = report(exe,"$dir/client",["goals",".","checked"],0)?
+    assert goals.get("subject")? == r.get("subject")? && (goals.get("goals")?.as_str() ?? "") != ""
+    let pin = report(exe,dir,["pin",".","app.Meter.twice"],0)?
+    let short = report(exe,dir,["prove","client","Meter.twice"],0)?
+    assert short.get("target")?.as_str() == .Some("app.Meter.twice") && short.get("oath_hash")? == pin.get("oath_hash")?
+    assert invoke(exe,dir,["goals","client","Meter.twice"],0)?.stdout.contains("EqualRuns")
+    std.sys.Fs.write_atomic("$dir/client/app.blood",source.replace("x + x","x + 1"))?
+    let _ = invoke(exe,dir,["refute","client","Meter.twice"],1)?
+    assert std.sys.Fs.exists("$dir/app.Meter.twice.ocv")?
+    std.sys.Fs.write_atomic("$dir/lib/other.blood","namespace other\npub struct Meter { value: u8 }
+        pub fn Meter.twice(x: u8) -> u8 { x }")?
+    let _ = invoke(exe,dir,["prove","client","Meter.twice"],2)?
+    let _ = invoke(exe,dir,["prove","client","app.Meter.twice"],1)?
+    std.sys.Fs.write_atomic("$dir/package.lock","Lock { schema_version: 99 }")?
+    let refused = invoke(exe,dir,["goals","client","checked"],2)?
+    assert refused.stdout.contains("package.lock")
+}
+
+@timeout(secs: 120)
+test "check rebuilds an oath manifest and checks the sibling proof without emitting a program" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
     let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
@@ -168,7 +210,7 @@ test "check rebuilds an Oath manifest and checks the sibling proof without emitt
     let _ = invoke(exe,dir,["check","double.oath"],2)?
     assert !std.sys.Fs.exists("$dir/double")?
 
-    // Both the pinned Blood reference and the mathematical Oath apply
+    // Both the pinned Blood reference and the mathematical oath apply
     // to the same replacement. Each has its own proof attachment.
     let border = "$dir/border"
     std.sys.Fs.make_dir_all(border)?

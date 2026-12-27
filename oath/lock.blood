@@ -30,6 +30,14 @@ struct OathLock {
 }
 
 fn lock_root(path: str) -> str needs { std.os.Libc, std.sys.Fs } fails { Problem } {
+    let (root,_) = project_paths(path)?
+    root
+}
+
+// Return the lock directory and the compiler input together. Blood's
+// source paths and sibling proofs are relative to the checkout that owns
+// package.lock. A file operand still selects the file alone.
+fn project_paths(path: str) -> (str,str) needs { std.os.Libc, std.sys.Fs } fails { Problem } {
     let bad = Problem { why: "cannot locate oath.lock for $path" }
     let full = std.sys.Fs.resolve(path) ?? fail bad
     let st = std.sys.Fs.stat(full) ?? fail bad
@@ -39,10 +47,11 @@ fn lock_root(path: str) -> str needs { std.os.Libc, std.sys.Fs } fails { Problem
     // the project builder. Standalone examples outside a package keep
     // their lock beside the input, even inside a repository workspace.
     let disk = blood.drive_core.system_disk()
-    if blood.drive_core.pkg_enclosing_package(mut disk,dir) is .Package {
-        return blood.drive_core.pkg_root_above(mut disk,dir) ?? fail bad
-    }
-    dir
+    let root = if blood.drive_core.pkg_enclosing_package(mut disk,dir) is .Package {
+        blood.drive_core.pkg_root_above(mut disk,dir) ?? fail bad
+    } else { dir.clone() }
+    let input = if st.kind is .Dir && root != dir { root.clone() } else { path.clone() }
+    (root,input)
 }
 
 priv fn lock_digest(entries: Vec<LockedOath>) -> str {
