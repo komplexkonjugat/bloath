@@ -229,7 +229,7 @@ blood-oath prove examples
 
 | Verdict | Exit | Meaning |
 |---|---:|---|
-| `PROVED` | 0 | The proof covers every permitted input. Blood's evaluator confirmed a normal return on the admission witness. |
+| `PROVED` | 0 | For a contract or oath, the proof covers every permitted input and Blood's evaluator confirmed a normal return on the admission witness. In local safety mode (`mode: "safety"`), every modeled arithmetic and bounds check is discharged (or the function is guard-free), with no termination proof or admission witness. |
 | `REFUTED` | 1 | Blood's evaluator reproduced a concrete violation. |
 | `UNKNOWN` or `CONDITIONAL` | 2 | The proof is missing or invalid, a [feature is unsupported](docs/SUPPORT.md), open conditions remain or a resource limit was reached. |
 
