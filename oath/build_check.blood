@@ -45,7 +45,7 @@ priv fn check_contract(p: Program, opt: Options, mut report: Report) -> ReleaseP
 
 priv fn project_substitution(p: Program, prog: blood.query.ClosedBundle, id: blood.link.UnitId,
                              plan: blood.emit.ShardPlan, inp: blood.emit.DirectEmitInput,
-                             proof: ReleaseProof, site: OptSite) -> UnitEdit
+                             proof: ReleaseProof, site: Option<OptSite>, safety: Option<SafetyProof> = .None) -> UnitEdit
     needs { std.sys.Fs } fails { Problem }
 {
     let bad = Problem { why: "the proposed edit does not match the selected build unit" }
@@ -72,16 +72,25 @@ priv fn project_substitution(p: Program, prog: blood.query.ClosedBundle, id: blo
     let stock = verified.into_input()
     let before = p.module.bytes.view_of()
     match_unit(opt_wire(before,prog.target,p.views)?,stock,d.folded,prog.rt_mode)?
-    // Reconstruct the consumer statement after stock verification and
-    // check the graph from the fixed signature, before decoding any edit.
-    recheck_total(p,proof)?
-    let tx = opt_transaction(p,OptOptions {},site)?
     let next = stock.clone()
-    promote(mut next.function.blocks[site.block].insts[site.instruction])?
-    let after = opt_wire(tx.candidate.view_of(),prog.target,p.views)?
-    match_unit(after,next,d.folded,prog.rt_mode)?
-    let _ = stock_candidate(next,tx.edit)?
-    UnitEdit { owner, original: move stock, replacement: move next, edit: move tx.edit }
+    let edits = if safety is .Some(batch) {
+        if site is .Some || blood.digest("oath.bir.v1",before) != p.bir { fail bad }
+        let dst = batch_bytes(before,batch.requests)?
+        let checked = authorize_safety(before,dst.view_of(),0,batch)?
+        for s in checked.sites { promote(mut next.function.blocks[s.block].insts[s.instruction])? }
+        match_unit(opt_wire(dst.view_of(),prog.target,p.views)?,next,d.folded,prog.rt_mode)?
+        UnitProof.Safety(batch.requests.clone())
+    } else {
+        // The existing totality route still justifies only one edit.
+        recheck_total(p,proof)?
+        let s = site ?? fail bad
+        let tx = opt_transaction(p,OptOptions {},s)?
+        promote(mut next.function.blocks[s.block].insts[s.instruction])?
+        match_unit(opt_wire(tx.candidate.view_of(),prog.target,p.views)?,next,d.folded,prog.rt_mode)?
+        UnitProof.Total(move tx.edit)
+    }
+    stock_annotations(next,edits)?
+    UnitEdit { owner, original: move stock, replacement: move next, edits }
 }
 
 priv fn CheckedBuild.authorize(mut checked: CheckedBuild, pr: Project, p: Program, prog: blood.query.ClosedBundle,
@@ -105,14 +114,28 @@ priv fn CheckedBuild.authorize(mut checked: CheckedBuild, pr: Project, p: Progra
     }
     checked.checked += 1
     if pr.explain { checked.details.push("PROVED  ${p.target} (${p.sources[0].file})\n") }
-    if all is .Absent { return }
-    // The existing translation validator authorizes one instruction per
-    // independently proved entry. Keep every other check in that entry.
+    // A scalar contract is still mandatory. A separate, unconditional
+    // proof can now authorize multiple edits without relying on any of
+    // that contract's assumptions. Unsupported emission shapes stay stock.
+    if all is .Absent {
+        let src = p.module.bytes.view_of()
+        if (try opt_wire(src,prog.target,p.views)) is .Err { return }
+        let .Some(batch) = suggest_safety(src,0)? else { return }
+        let pair = project_substitution(p,prog,id,plan,inp,all,.None,.Some(batch.clone()))?
+        checked.edits.push(move pair)
+        if pr.explain {
+            for r in batch.requests {
+                let at = locate(p,Site { function: 0, origin: r.origin })
+                checked.details.push("  removed ${r.spans[r.spans.len()-1].role} check from BIR at ${at.render(pr.root)}\n")
+            }
+        }
+        return
+    }
     let inventory = report.optimization ?? fail Problem { why: "missing verified domain" }
     inventory.inventory(p,.None)
     for check in inventory.checks {
         if !check.proposed { continue }
-        let edit = project_substitution(p,prog,id,plan,inp,all,check.site)?
+        let edit = project_substitution(p,prog,id,plan,inp,all,.Some(check.site))?
         checked.edits.push(move edit)
         if pr.explain {
             checked.details.push("  removed ${check.operation.before} from BIR at ${check.at.render(pr.root)}\n")

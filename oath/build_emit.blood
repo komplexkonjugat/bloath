@@ -9,7 +9,41 @@ struct UnitEdit {
     owner: u64
     original: compiler.UnitInput
     replacement: compiler.UnitInput
-    edit: OptEdit
+    edits: UnitProof
+}
+
+enum UnitProof { Total(OptEdit), Safety(Vec<SafetyRequest>) }
+
+// The stock prover stops at its first missing proof. Check the exact
+// coordinate, origin and guard kind against the freshly authorized batch.
+// The source unit, including its attached form, must already have passed.
+priv fn stock_annotations(u: compiler.UnitInput, proof: UnitProof, leaf: Option<u32> = .None) fails { Problem } {
+    if proof is .Total(edit) {
+        let _ = stock_candidate(u,edit,leaf)?
+        return
+    }
+    let bad = Problem { why: "unexpected stock verification result for the batch" }
+    compiler.verify_unit_input(u) ?? fail bad
+    let .Err(f) = try blood.prove.verify_direct_unit(u.clone()) else { fail bad }
+    let .Proof { site } = f.kind else { fail bad }
+    let .Safety(requests) = proof else { fail bad }
+    for r in requests {
+        if f.leaf != leaf || f.block.to_u64() != r.site.block || f.inst.to_u64() != r.site.instruction ||
+           f.origin != r.origin { continue }
+        let field = r.spans[0]
+        let expected: blood.prove.ProofSite = if field.role != "arithmetic" { .IndexBounds } else {
+            match field.after {
+                27 => .AddNoWrap
+                9 | 28 => .SubNoWrap
+                29 => .MulNoWrap
+                30 | 31 => .DivByZero
+                32 | 33 => .ShiftRange
+                _ => fail bad
+            }
+        }
+        if expected == site { return }
+    }
+    fail bad
 }
 
 struct Placement {
@@ -97,7 +131,7 @@ priv fn substitution(pair: UnitEdit, ir: str) -> Substitution fails { Problem } 
         let host = leaf_input(old)?
         let a = render_definition(host,.AvailableExternally)?
         host.leaves[0].function = next.function.clone()
-        let _ = stock_candidate(host,pair.edit,.Some(0))?
+        stock_annotations(host,pair.edits,.Some(0))?
         let b = render_definition(host,.AvailableExternally)?
         edit.add_form(move a,move b,.AvailableExternally)?
     }

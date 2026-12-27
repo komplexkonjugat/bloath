@@ -1,0 +1,201 @@
+/// A guarded straight-line version has a different scope from a static
+/// edit. After an open reply the machine may hold arbitrary values. On
+/// EVERY visit, test the actual inputs together before entering the fast
+/// path. A miss leaves the original checked instructions in charge. The
+/// only result of a hit is the register writes and the next original PC.
+/// A guarded version must never escape as a replacement function.
+namespace oath
+
+@derive(bind.Pack)
+priv struct LocalPlan { window: oath.prover.Window, plan: oath.prover.Plan }
+
+@derive(bind.Pack)
+priv struct VersionKey {
+    format: str = "oath.safety.guarded.v1"
+    original: str
+    frame: u64
+    parts: Vec<LocalPlan> = []
+    requests: Vec<SafetyRequest> = []
+}
+
+priv struct VersionProof { key: VersionKey, certificate: Vec<u8> }
+
+priv struct WindowInput {
+    flow: oath.prover.Flow
+    slots: Vec<u64>
+}
+
+// Only reads of whole scalar slots, scalar literals and arithmetic are
+// allowed between the gate and the exit. Every register read must be
+// established inside this window. No heap, loans, calls, terminators or
+// incoming register facts cross the boundary.
+priv fn window_input(m: compiler.BirModule, frame: u64, w: oath.prover.Window) -> WindowInput fails { Problem } {
+    let bad = Problem { why: "unsupported guarded region" }
+    if frame >= m.functions.len() { fail bad }
+    let f = m.functions[frame].function
+    if w.block >= f.blocks.len() || w.first >= w.stop { fail bad }
+    let b = f.blocks[w.block]
+    if b.id.to_u64() != w.block || w.stop > b.insts.len() { fail bad }
+    let n = f.slots.len()
+    let slots: Vec<u64> = []
+    let values = Vec.filled(n+f.reg_types.len(),oath.prover.Bounds {})
+    let ops: Vec<oath.prover.Action> = []
+    for j in w.first..w.stop {
+        let inst = b.insts[j]
+        let a = safety_action(f,m.types,inst)
+        if a.dst < n || a.dst >= values.len() || a.x >= values.len() || a.y >= values.len() { fail bad }
+        match inst.op {
+            .LoadPlace { dst, place } if a.rule is .Copy && a.x < n => {
+                let ty = f.slots[a.x].ty
+                let t = int_type(m.types,ty) ?? fail bad
+                if place.projections.len() != 0 || f.reg_types[dst.to_u64()] != ty ||
+                   w.cap > maximum(compiler.bit_width(t)) { fail bad }
+                if !slots.contains(a.x) { slots.push(a.x) }
+                values[a.x] = oath.prover.word(0,w.cap)
+            }
+            .Const { value: .Scalar, .. } if a.rule is .Literal => {}
+            .Binary if a.checked => {}
+            _ => fail bad
+        }
+        ops.push(a)
+    }
+    if slots.len() == 0 { fail bad }
+    let initial = oath.prover.Intervals { values }
+    WindowInput { slots, flow: oath.prover.Flow { initial, blocks: [oath.prover.Region { ops, edges: [] }] } }
+}
+
+priv fn local_requests(image: SafetyImage, frame: u64, part: LocalPlan) -> Vec<SafetyRequest> fails { Problem } {
+    let w = part.window
+    let definition = image.wire.module.functions[frame].def
+    let out: Vec<SafetyRequest> = []
+    for (i,j) in part.plan.sites {
+        if i != 0 || j >= w.stop-w.first { fail Problem { why: "guard outside its window" } }
+        out.push(image.request(OptSite { frame, definition, block: w.block, instruction: w.first+j })?)
+    }
+    out
+}
+
+priv fn version_spec(src: [u8], image: SafetyImage, key: VersionKey) -> oath.core.Module fails { Problem } {
+    let bad = Problem { why: "invalid guarded version" }
+    if key.format != "oath.safety.guarded.v1" || key.original != sha(src) || key.parts.len() == 0 ||
+       key.requests.len() > (oath.core.MAX_DECLARATIONS-2)/2 { fail bad }
+    let requests: Vec<SafetyRequest> = []
+    let combined = Conditions {}
+    let last: Option<oath.prover.Window> = .None
+    for part in key.parts {
+        let w = part.window
+        if last is .Some(prev) && (w.block < prev.block || w.block == prev.block && w.first < prev.stop) { fail bad }
+        last = .Some(w)
+        let input = window_input(image.wire.module,key.frame,w)?
+        let proof = conditions(input.flow,part.plan)?
+        // All arithmetic in this version must be discharged. The gate
+        // never jumps past a possibly trapping, unproved operation.
+        let ops = input.flow.blocks[0].ops
+        let checks = 0u64
+        for op in ops { if op.checked { checks += 1 } }
+        if checks < 2 || checks != proof.guards.len() { fail bad }
+        combined.flow.include_all(proof.flow)
+        combined.guards.append_move(move proof.guards)
+        requests.append_move(local_requests(image,key.frame,part)?)
+    }
+    if requests != key.requests { fail bad }
+    safety_module(sha(blood.codec.pack(key).view_of()),combined,requests)?
+}
+
+priv fn suggest_versions(src: [u8], image: SafetyImage, frame: u64) -> Option<VersionProof> fails { Problem } {
+    let m = image.wire.module
+    let flow = safety_flow(m,frame)?
+    let key = VersionKey { original: sha(src), frame }
+    for w in oath.prover.windows(flow,m.functions[frame].function.slots.len()) {
+        let input = window_input(m,frame,w) ?? continue
+        let plan = oath.prover.propose(input.flow) ?? continue
+        let checks = 0u64
+        for op in input.flow.blocks[0].ops { if op.checked { checks += 1 } }
+        if checks < 2 || plan.sites.len() != checks || plan.results[0].any(|z| z.shape is .Unknown) { continue }
+        let part = LocalPlan { window: w, plan }
+        key.requests.append_move(local_requests(image,frame,part)?)
+        key.parts.push(move part)
+    }
+    if key.parts.len() == 0 { return .None }
+    let spec = version_spec(src,image,key)?
+    let certificate = safety_certificate(spec,key.requests.len())?
+    .Some(VersionProof { key, certificate })
+}
+
+priv struct GuardedBlock {
+    entry: OptSite
+    slots: Vec<u64>
+    cap: u64
+    body: Vec<compiler.BirInst>
+    types: Vec<compiler.BirTypeNode>
+}
+
+priv struct CheckedVersions {
+    blocks: Vec<GuardedBlock> = []
+    sites: Vec<OptSite>
+    usage: oath.core.Usage
+    nodes: u64
+}
+
+// Reconstruct from the actual original, replay from the fixed signature
+// and check the whole simultaneous wire difference. Retain only the
+// bounded, gated slices of the candidate. The original handles every
+// other PC, including all opaque interactions and subsequent re-entry.
+priv fn check_versions(src: [u8], frame: u64, p: VersionProof) -> CheckedVersions fails { Problem } {
+    let image = safety_image(src)?
+    if frame != p.key.frame { fail Problem { why: "wrong guarded frame" } }
+    verify_original(image,frame)?
+    let spec = version_spec(src,image,p.key)?
+    let (usage,nodes) = check_safety_module(spec,p.certificate.view_of())?
+    let dst = batch_bytes(src,p.key.requests)?
+    validate_batch(src,dst.view_of(),p.key.requests)?
+    let candidate = safety_image(dst.view_of())?
+    let m = image.wire.module
+    let f = candidate.wire.module.functions[frame].function
+    let result = CheckedVersions { sites: [r.site for r in p.key.requests], usage, nodes }
+    for part in p.key.parts {
+        let w = part.window
+        let input = window_input(m,frame,w)?
+        let entry = OptSite { frame, definition: f.def, block: w.block, instruction: w.first }
+        let body = [f.blocks[w.block].insts[j].clone() for j in w.first..w.stop]
+        result.blocks.push(GuardedBlock { entry, slots: move input.slots, cap: w.cap, body, types: m.types.clone() })
+    }
+    result
+}
+
+// On refusal nothing has been written. Use the same slot snapshot for
+// admission and execution. For unsigned words each operand is bounded
+// above by their bitwise OR, so one comparison suffices for the batch.
+priv fn visit_window(g: GuardedBlock, pc: OptSite, slots: Vec<blood.eval.Val>)
+    -> Option<(OptSite,Map<u32,u64>)>
+{
+    if pc != g.entry { return .None }
+    let bits = 0u64
+    for s in g.slots {
+        if s >= slots.len() { return .None }
+        let .Bits(v) = slots[s] else { return .None }
+        bits |= v
+    }
+    if bits > g.cap { return .None }
+    let writes = Map.new<u32,u64>()
+    for inst in g.body {
+        match inst.op {
+            .LoadPlace { dst, place } => {
+                let .Bits(v) = slots[place.root.to_u64()] else { return .None }
+                writes.insert(dst,v)
+            }
+            .Const { dst, value: .Scalar { bits: v, .. } } => writes.insert(dst,v)
+            .Binary { dst, lhs, rhs, operand_ty, op } => {
+                let x = writes.get_cloned(lhs) ?? return .None
+                let y = writes.get_cloned(rhs) ?? return .None
+                let ty = g.types[operand_ty.to_u64()]
+                let .Some(.Bits(z)) = blood.eval.scalar_fold_binary(ty,op,.Bits(x),.Bits(y)) else { return .None }
+                writes.insert(dst,z)
+            }
+            _ => return .None
+        }
+    }
+    let next = pc
+    next.instruction += g.body.len()
+    .Some((next,move writes))
+}

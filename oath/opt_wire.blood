@@ -122,11 +122,18 @@ priv fn promote(mut inst: compiler.BirInst) fails { Problem } {
             .IntAddChecked => compiler.BirBinOp.IntAddNoWrap
             .IntSubChecked => .IntSubNoWrap
             .IntMulChecked => .IntMulNoWrap
+            .IntDivChecked => .IntDivNonZero
             .IntRemChecked => .IntRemNonZero
+            .ShlChecked => .ShlInRange
+            .ShrChecked => .ShrInRange
             _ => fail bad
         }
         if inst.ownership is .Some { fail bad }
         inst.op = .Binary { dst, operand_ty, op: replacement, lhs, rhs }
+        return
+    }
+    if old is .Unary { dst, ty, op: .IntNegChecked, src } && inst.ownership is .None {
+        inst.op = .Unary { dst, ty, op: .IntNegNoWrap, src }
         return
     }
     let at = match old {
@@ -191,15 +198,22 @@ fn opt_fields(inst: compiler.BirInst, start: u64) -> Vec<OptSpan> fails { Proble
     let operands = owned + blood.codec.pack(inst.origin).len() + 1
     match inst.op {
         .Binary { dst, operand_ty, op, .. } => {
-            let tag = match op {
-                .IntAddChecked => 0u8
-                .IntSubChecked => 1
-                .IntMulChecked => 2
-                .IntRemChecked => 4
+            let (tag,replacement) = match op {
+                .IntAddChecked => (0u8,27u8)
+                .IntSubChecked => (1u8,28u8)
+                .IntMulChecked => (2u8,29u8)
+                .IntDivChecked => (3u8,30u8)
+                .IntRemChecked => (4u8,31u8)
+                .ShlChecked => (12u8,32u8)
+                .ShrChecked => (13u8,33u8)
                 _ => fail bad
             }
             let at = operands + blood.codec.pack(dst).len() + blood.codec.pack(operand_ty).len()
-            [octet("arithmetic",at,tag,tag+27)]
+            [octet("arithmetic",at,tag,replacement)]
+        }
+        .Unary { dst, ty, op: .IntNegChecked, .. } => {
+            let at = operands + blood.codec.pack(dst).len() + blood.codec.pack(ty).len()
+            [octet("arithmetic",at,0,9)]
         }
         // The last field of a single checked Index is the bounds tag.
         // Copy.Root ends in that place; LoadPlace starts with its dst.
