@@ -229,9 +229,23 @@ Converting a signed or unsigned integer to `f32` or `f64` preserves
 unrelated bounds. The result can round: `16777217u64.to_f32()` can lose
 the low bit. The checker derives no numeric facts from the conversion,
 floating-point literals, negation, addition, subtraction, multiplication
-or comparisons. It also accepts widening `f32` to `f64` and division in
-either format. The result may be infinite or NaN, including when the
-divisor is zero. Floating-point remainder and narrowing stay open.
+or comparisons. It also accepts widening `f32` to `f64`, division and
+the scalar operations `sqrt`, `abs`, `floor`, `ceil` and `trunc` in
+either format. The result may be infinite or NaN. Floating-point
+remainder and narrowing stay open.
+
+`to_bits` and `from_bits` can pass any encoding between `f32` and `u32`
+or between `f64` and `u64`, including signed zeros and NaNs. The checker
+gives `x.to_bits()` the full unsigned range. Using those bits as an
+index still requires a bound on that index.
+
+For SIMD values with 1 to 64 lanes of `f32` or `f64`, the checker accepts
+`splat`, lane-wise `+`, `-`, `*`, `/`, comparisons, `select` and `reduce_add`.
+A comparison produces a Boolean mask with one entry per lane. `select`
+requires a mask of the same length as both vectors. The proof assumes
+no particular lane values or reduction order. For example, in
+`std.simd.f32x8.load_slice(xs, i).reduce_add()`, the load still needs
+eight elements starting at `i`.
 
 For `xs: [f32]`, `if i < xs.len() { xs[i].to_f64() / d } else { 0.0 }`
 needs an index proof. The checker can verify a copied element of an

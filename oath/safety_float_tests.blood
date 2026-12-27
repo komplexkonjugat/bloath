@@ -1,0 +1,142 @@
+namespace oath
+
+test "floating bitcasts keep only the destination type and preserve every encoding" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    for (width,small) in [("32",true),("64",false)] {
+        let bytes = local_image("fn f(n: u$width) -> u$width { std.f$width.from_bits(n).to_bits() }")?
+        let image = safety_image(bytes.view_of())?
+        assert guard_free_flow(bytes.view_of(),image,[])? is .Ok
+        let m = image.wire.module
+        let f = m.functions[0].function
+        let seen = 0u64
+        for inst in f.blocks[0].insts {
+            let .Cast { dst, src, src_ty, dst_ty, kind: .Bitcast } = inst.op else { continue }
+            let a = safety_action(f,m.types,inst)
+            let bits = if small { 32u64 } else { 64u64 }
+            assert a.rule is .PureOpaque && a.dst == f.slots.len()+dst.to_u64() && !a.checked
+            assert a.value == (if seen == 0 { 0 } else { bits }) && (a.value == 0 || a.width == bits)
+            let word = if seen == 0 { src_ty } else { dst_ty }
+            let types = m.types.clone()
+            types[word.to_u64()] = .Scalar { scalar: if small { .I32 } else { .I64 } }
+            assert safety_action(f,types,inst).rule is .Opaque
+            types[word.to_u64()] = .Scalar { scalar: if small { .U64 } else { .U32 } }
+            assert safety_action(f,types,inst).rule is .Opaque
+            let bad = inst.clone()
+            bad.op = .Cast { dst, src: dst, src_ty, dst_ty, kind: .Bitcast }
+            assert safety_action(f,m.types,bad).rule is .Opaque
+            bad.op = .Cast { dst: src, src, src_ty, dst_ty, kind: .Bitcast }
+            assert safety_action(f,m.types,bad).rule is .Opaque
+            seen += 1
+        }
+        assert seen == 2
+        let patterns: Vec<u64> = if small { [0x80000000,0x7f800000,0x7f800001,0xffffffff] }
+            else { [0x8000000000000000,0x7ff0000000000000,0x7ff0000000000001,std.u64.MAX] }
+        for n in patterns { assert mixed_result(m,n)? == ("returned",n) }
+    }
+}
+
+test "scalar math admits exceptional results without transferring an index bound" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let bytes = local_image("fn f(x: f32, y: f64) -> (f32,f64) {
+        (x.sqrt().abs().floor(), y.ceil().trunc())
+    }")?
+    let image = safety_image(bytes.view_of())?
+    assert guard_free_flow(bytes.view_of(),image,[])? is .Ok
+    let m = image.wire.module
+    let f = m.functions[0].function
+    let seen = 0u64
+    for inst in f.blocks[0].insts {
+        let .MathUnary { dst, scalar, op, src } = inst.op else { continue }
+        let a = safety_action(f,m.types,inst)
+        assert a.rule is .PureOpaque && a.value == 0 && !a.checked
+        let bad = inst.clone()
+        bad.op = .MathUnary { dst, scalar: .F16, op, src }
+        assert safety_action(f,m.types,bad).rule is .Opaque
+        bad.op = .MathUnary { dst, scalar, op, src: std.u32.MAX }
+        assert safety_action(f,m.types,bad).rule is .Opaque
+        seen += 1
+    }
+    assert seen == 5
+    for (index,safe) in [("i",true),("j",false)] {
+        let guarded = local_image("fn f(s: str, i: u64) -> (u64,u8) {
+            if i < s.len() {
+                let j = std.f64.from_bits(i).sqrt().to_bits()
+                (j,s.byte($index))
+            } else { (0,0) }
+        }")?
+        let src = guarded.view_of()
+        let linked = safety_image(src)?
+        assert (inferred_indices(src,linked)? is .Some) == safe
+        assert propose_safety(src,linked,0)? is .None
+    }
+}
+
+test "floating SIMD validates lanes and masks without admitting memory or integer operations" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let bytes = local_image("fn f(n: u32) -> u32 {
+        let x = std.simd.f32x8.splat(std.f32.from_bits(n).sqrt())
+        let y = x * x
+        std.simd.f32x8.select(y > x, y, x).reduce_add().to_bits()
+    }")?
+    let image = safety_image(bytes.view_of())?
+    let m = image.wire.module
+    let f = m.functions[0].function
+    let fragment = blood.codec.pack(m.types)
+    bind.Pack.pack(image.frames[0],mut fragment.items)
+    assert std.sys.Fs.read_text("lean/Checks/lanes-bir.hex")? == "${std.enc.hex_str(fragment.view_of())}\n"
+    assert guard_free_flow(bytes.view_of(),image,[])? is .Ok
+    assert mixed_result(m,4.0f32.to_bits().to_u64())? == ("returned",32.0f32.to_bits().to_u64())
+    assert mixed_result(m,0xbf800000)? == ("returned",0x7fc00000)
+    let seen = 0u64
+    for inst in f.blocks[0].insts {
+        let bad = inst.clone()
+        match inst.op {
+            .LaneSplat { dst, ty, .. } => {
+                let types = m.types.clone()
+                for width in [0u32,65u32] {
+                    types[ty.to_u64()] = .Simd { lane: .F32, width }
+                    assert safety_action(f,types,inst).rule is .Opaque
+                }
+                bad.op = .LaneSplat { dst, ty, src: dst }
+            }
+            .LaneBinary { dst, ty, op, lhs, rhs } => {
+                bad.op = .LaneBinary { dst, ty, op: .IntAddChecked, lhs, rhs }
+                assert safety_action(f,m.types,bad).rule is .Opaque
+                bad.op = .LaneBinary { dst, ty, op, lhs, rhs: 0 }
+            }
+            .LaneOp { dst, ty, kind, args, .. } => {
+                let place = compiler.BirPlace { root: 0, projections: [] }
+                bad.op = .LaneOp { dst, ty, kind, args: args.clone(), place: .Some(place), bounds: .Proved }
+                assert safety_action(f,m.types,bad).rule is .Opaque
+                bad.op = .LaneOp { dst, ty, kind, args: args.clone(), place: .None, bounds: .Checked }
+                assert safety_action(f,m.types,bad).rule is .Opaque
+                bad.op = .LaneOp { dst, ty, kind: .LoadSlice, args: args.clone(), place: .None, bounds: .Proved }
+                assert safety_action(f,m.types,bad).rule is .Opaque
+                bad.op = .LaneOp { dst, ty, kind, args: [], place: .None, bounds: .Proved }
+            }
+            _ => continue
+        }
+        let a = safety_action(f,m.types,inst)
+        assert a.rule is .PureOpaque && !a.checked && a.value == 0
+        assert safety_action(f,m.types,bad).rule is .Opaque
+        bad.op = inst.op.clone()
+        bad.ownership = .Some(.CopyReg { dst: 0, src: .Inspect(0) })
+        assert safety_action(f,m.types,bad).rule is .Opaque
+        seen += 1
+    }
+    assert seen == 5
+    let types = m.types.clone()
+    for i in 0..types.len() {
+        if types[i] is .Array { elem, len: 8 } { types[i] = .Array { elem, len: 4 } }
+    }
+    assert safety_action(f,types,f.blocks[0].insts[11]).rule is .Opaque
+    assert safety_action(f,types,f.blocks[0].insts[14]).rule is .Opaque
+    let other = local_image("fn f(v: simd<f64, 2>, x: f64) -> f64 {
+        let q = std.simd.f64x2.splat(x)
+        ((v / q) - q).reduce_add()
+    }")?
+    assert guard_free_flow(other.view_of(),safety_image(other.view_of())?,[])? is .Ok
+}

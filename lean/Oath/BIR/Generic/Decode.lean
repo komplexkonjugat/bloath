@@ -107,7 +107,7 @@ def plainTypes (types : List Kind) (nominals : List Nominal) (drop : Bool := fal
       | .buffer t => ok t
       | .tuple ts => ts.all ok
       | .record d | .enumeration d => (nominals.lookup d).join.any (fun ts => ts.all ok)
-      | .other => false
+      | .floatLanes .. | .other => false
   let rec close : Nat → List Bool → List Bool
     | 0,seen => seen
     | n+1,seen =>

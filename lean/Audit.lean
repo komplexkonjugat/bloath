@@ -300,6 +300,8 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Generic.V31.floatCast_checked
 #print axioms Oath.BIR.Generic.V31.floatCast_frame
 #print axioms Oath.BIR.Generic.V31.FloatOp.sound
+#print axioms Oath.BIR.Generic.V31.floatBits_adequate
+#print axioms Oath.BIR.Generic.V31.Lanes.adequate
 #print axioms Oath.BIR.Generic.V31.floatRead_sound
 #print axioms Oath.BIR.Generic.V31.Layout.recordBuffer_sound
 #print axioms Oath.BIR.Generic.V31.recordLength_sound
@@ -385,6 +387,10 @@ import Lean.Util.CollectAxioms
 #print axioms Checks.Multisite.floatCast_refusal
 #print axioms Checks.Multisite.float_decode
 #print axioms Checks.Multisite.float_refusal
+#print axioms Checks.Multisite.floatBits_decode
+#print axioms Checks.Multisite.floatBits_refusal
+#print axioms Checks.Multisite.lanes_decode
+#print axioms Checks.Multisite.lanes_refusal
 #print axioms Checks.Multisite.enum_decode
 #print axioms Checks.Multisite.copied_decode
 #print axioms Checks.Multisite.copied_refusal
