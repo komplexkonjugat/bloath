@@ -64,7 +64,11 @@ fn project_command(args: Vec<str>) -> Option<u8>
                 return .Some(0)
             }
             if verb != "build" || e is .HelpAllRequested | .VersionRequested { return .None }
-            std.sys.Stdio.write_err_bytes("UNKNOWN  ${blood.drive.cli_error_message(e)}\n") ?? ()
+            let why = if compare != 0 && !output && (e is .MissingValue { flag: "-o" } ||
+                e is .BadOperand { want: "a non-empty path for -o", .. }) {
+                blood.drive.cli_error_message(.MissingValue { flag: "--compare" })
+            } else { blood.drive.cli_error_message(e) }
+            std.sys.Stdio.write_err_bytes("UNKNOWN  $why\n") ?? ()
             return .Some(2)
         }
     }

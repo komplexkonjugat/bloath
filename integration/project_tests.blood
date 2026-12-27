@@ -191,6 +191,8 @@ test "a package directory builds matched native and WebAssembly libraries from i
         assert std.sys.Fs.read("$dir/$pair/optimized.$ext")? == optimized
     }
     let _ = invoke(exe,dir,["build","prime","--emit","exe","-o","wrong"],2)?
+    let missing = invoke(exe,dir,["build","prime","--compare"],2)?
+    assert missing.stderr.contains("flag '--compare' requires a value") && !missing.stderr.contains("'-o'")
     let _ = invoke(exe,dir,["build","prime","--compare","pair","-o","wrong"],2)?
     assert !std.sys.Fs.exists("$dir/wrong")?
     std.sys.Fs.write_atomic("$dir/prime/oath.lock","{}")?
