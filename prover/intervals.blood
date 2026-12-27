@@ -1,0 +1,329 @@
+/// Forward search for inductive bounds. This package never authorizes an
+/// edit. The client must check entry, every transfer and every incoming
+/// edge (including backedges) against its own decoded program.
+namespace oath.prover
+
+@derive(Copy, Eq, bind.Pack)
+pub enum Shape { Unknown, Word, Array }
+
+// Unsigned bit patterns in the machine. An array interval describes
+// lengths, never the contents of the array or its backing memory.
+@derive(Copy, Eq, bind.Pack)
+pub struct Bounds {
+    shape: Shape = .Unknown
+    lo: u64 = 0
+    hi: u64 = 0
+}
+
+pub fn word(lo: u64, hi: u64) -> Bounds { Bounds { shape: .Word, lo, hi } }
+
+@derive(Copy, Eq)
+pub enum Rule {
+    Opaque, Literal, Copy, Take, Cast, Compare, Fill, Length, Load, Store,
+    Add, Sub, Mul, Div, Rem, Shl, Shr, Neg, Mask, Bits
+}
+
+@derive(Copy)
+pub struct Action {
+    rule: Rule = .Opaque
+    dst: u64 = 0
+    x: u64 = 0
+    y: u64 = 0
+    value: u64 = 0
+    width: u64 = 64
+    signed: bool = false
+    source_max: u64 = std.u64.MAX
+    checked: bool = false
+}
+
+priv fn Action.limit(a: Action) -> u64 {
+    let bits = if a.signed { a.width-1 } else { a.width }
+    if bits == 64 { std.u64.MAX } else { (1u64 << bits)-1 }
+}
+
+priv fn Action.mask(a: Action) -> u64 {
+    if a.width == 64 { std.u64.MAX } else { (1u64 << a.width)-1 }
+}
+
+@derive(Copy, Eq)
+pub enum Relation { Any, Lt, Le, Eq, Ne }
+
+@derive(Copy)
+pub struct Arc {
+    target: u64
+    relation: Relation = .Any
+    x: u64 = 0
+    y: u64 = 0
+    // Signed comparisons cannot be used as unsigned order across zero.
+    positive: u64 = std.u64.MAX
+}
+
+pub struct Region { ops: Vec<Action>, edges: Vec<Arc> }
+
+// lower + gap <= upper, on unsigned bit patterns. Keep a sparse
+// collection so bounds on two varying operands can survive a join.
+@derive(Copy, Eq, bind.Pack)
+pub struct Difference { lower: u64, upper: u64, gap: u64 }
+
+@derive(Eq, bind.Pack)
+pub struct Intervals { values: Vec<Bounds>, differences: Vec<Difference> = [] }
+
+pub struct Flow { initial: Intervals, blocks: Vec<Region> }
+
+@derive(Eq, bind.Pack)
+pub struct Plan {
+    heads: Vec<Intervals>
+    // Unknown loses all facts; it cannot discharge a later guard.
+    results: Vec<Vec<Bounds>> = []
+    sites: Vec<(u64,u64)> = []
+}
+
+priv fn nonnegative(a: Action, x: Bounds, y: Bounds) -> bool {
+    x.hi <= a.limit() && y.hi <= a.limit()
+}
+
+priv fn fits(a: Action, x: Bounds, y: Bounds, state: Intervals) -> bool {
+    let cap = a.limit()
+    match a.rule {
+        .Add => nonnegative(a,x,y) && x.hi <= cap-y.hi
+        .Sub => nonnegative(a,x,y) && (y.hi <= x.lo ||
+            state.differences.any(|d| d.lower == a.y && d.upper == a.x))
+        .Mul => nonnegative(a,x,y) && (y.hi == 0 || x.hi <= cap/y.hi)
+        .Div | .Rem => y.lo > 0 && (!a.signed || y.hi < a.mask() || x.hi <= cap || x.lo > cap+1)
+        .Shl | .Shr => y.hi < a.width
+        .Neg => x.hi <= cap || x.lo > cap+1
+        .Load | .Store => y.hi < x.lo
+        _ => false
+    }
+}
+
+priv fn output(a: Action, x: Bounds, y: Bounds, safe: bool) -> Bounds {
+    let any = word(0,a.mask())
+    match a.rule {
+        .Copy | .Take | .Store => x
+        .Literal => word(a.value,a.value)
+        .Length => word(x.lo,x.hi)
+        .Fill => Bounds { shape: .Array, lo: a.value, hi: a.value }
+        .Compare => word(0,1)
+        .Cast => if x.hi <= a.source_max && x.hi <= a.mask() { x } else { any }
+        .Mask => word(0,std.num.min(x.hi,y.hi))
+        .Add if safe => word(x.lo+y.lo,x.hi+y.hi)
+        .Sub if safe && y.lo <= x.hi => word(if y.hi <= x.lo { x.lo-y.hi } else { 0 },x.hi-y.lo)
+        .Mul if safe => word(x.lo*y.lo,x.hi*y.hi)
+        .Div if safe && nonnegative(a,x,y) => word(0,x.hi/y.lo)
+        .Rem if safe && nonnegative(a,x,y) => word(0,std.num.min(x.hi,y.hi-1))
+        .Shl if safe && x.hi <= a.limit() >> y.hi => word(x.lo << y.lo,x.hi << y.hi)
+        .Shr if safe && x.hi <= a.limit() => word(x.lo >> y.hi,x.hi >> y.lo)
+        _ => any
+    }
+}
+
+priv fn remember(mut facts: Vec<Difference>, d: Difference) {
+    if d.lower == d.upper || facts.len() >= 64 { return }
+    for old in mut facts {
+        if old.lower == d.lower && old.upper == d.upper {
+            old.gap = std.num.max(old.gap,d.gap)
+            return
+        }
+    }
+    facts.push(d)
+}
+
+// A write kills relations mentioning the destination. A copy transports
+// the source's inequalities, as does a non-overflowing affine increment
+// when the branch supplied enough slack.
+priv fn propagate(mut s: Intervals, a: Action, y: Bounds, safe: bool) {
+    if s.differences.len() == 0 { return }
+    let keep: Vec<Difference> = []
+    let copy = a.rule is .Copy | .Take
+    let add = a.rule is .Add && safe && y.lo == y.hi
+    for d in s.differences {
+        if d.lower == a.dst || d.upper == a.dst { continue }
+        if !(a.rule is .Take) || d.lower != a.x && d.upper != a.x { remember(mut keep,d) }
+        if copy || add {
+            let shift = if copy { 0u64 } else { y.lo }
+            if d.lower == a.x && d.gap >= shift {
+                remember(mut keep,Difference { lower: a.dst, upper: d.upper, gap: d.gap-shift })
+            }
+            if d.upper == a.x { remember(mut keep,Difference { lower: d.lower, upper: a.dst, gap: d.gap }) }
+        }
+    }
+    s.differences = move keep
+}
+
+priv fn step(mut s: Intervals, a: Action) -> (Bounds,bool) {
+    let x = s.values[a.x]
+    let y = s.values[a.y]
+    let known = match a.rule {
+        .Opaque => false
+        .Literal => true
+        .Copy | .Take => !(x.shape is .Unknown)
+        .Length => x.shape is .Array
+        .Load | .Store => x.shape is .Array && y.shape is .Word &&
+            (a.rule is .Load || s.values[a.value].shape is .Word)
+        .Fill | .Cast => x.shape is .Word
+        _ => x.shape is .Word && y.shape is .Word && x.hi <= a.mask() && y.hi <= a.mask()
+    }
+    if !known {
+        // A missing operand is also an open request. A reply can replace
+        // every register and slot, or enter another function.
+        s.values = Vec.filled(s.values.len(),Bounds {})
+        s.differences = []
+        return (Bounds {},false)
+    }
+    let ok = fits(a,x,y,s)
+    let result = output(a,x,y,ok)
+    propagate(mut s,a,y,ok)
+    if a.rule is .Take { s.values[a.x] = Bounds {} }
+    s.values[a.dst] = result
+    (result,a.checked && ok)
+}
+
+priv fn refine(mut s: Intervals, edge: Arc) {
+    if edge.relation is .Any || edge.x == edge.y { return }
+    let a = s.values[edge.x]
+    let b = s.values[edge.y]
+    if !(a.shape is .Word) || !(b.shape is .Word) { return }
+    if edge.relation is .Lt | .Le {
+        if a.hi > edge.positive || b.hi > edge.positive { return }
+        let strict = edge.relation is .Lt
+        if a.lo > b.hi || strict && a.lo == b.hi { return }
+        remember(mut s.differences,Difference { lower: edge.x, upper: edge.y, gap: if strict { 1 } else { 0 } })
+        a.hi = std.num.min(a.hi,if strict { b.hi-1 } else { b.hi })
+        b.lo = std.num.max(b.lo,if strict { a.lo+1 } else { a.lo })
+    } else if edge.relation is .Eq {
+        a.lo = std.num.max(a.lo,b.lo)
+        a.hi = std.num.min(a.hi,b.hi)
+        if a.lo > a.hi { return }
+        b = a
+    } else {
+        if b.hi == 0 && a.hi > 0 { a.lo = std.num.max(1u64,a.lo) }
+        if a.hi == 0 && b.hi > 0 { b.lo = std.num.max(1u64,b.lo) }
+    }
+    s.values[edge.x] = a
+    s.values[edge.y] = b
+}
+
+priv fn merge(mut dst: Intervals, src: Intervals, widen: bool, cuts: Vec<u64>) -> bool {
+    let changed = false
+    for j in 0..dst.values.len() {
+        let old = dst.values[j]
+        let a = src.values[j]
+        let next = Bounds {}
+        if old.shape == a.shape {
+            next.shape = a.shape
+            next.lo = std.num.min(old.lo,a.lo)
+            next.hi = std.num.max(old.hi,a.hi)
+            if widen && next.lo < old.lo { next.lo = 0 }
+            if widen && next.hi > old.hi {
+                let cap = std.u64.MAX
+                for n in cuts { if n >= next.hi && n < cap { cap = n } }
+                next.hi = cap
+            }
+        }
+        if next != old { changed = true; dst.values[j] = next }
+    }
+    let both: Vec<Difference> = []
+    for old in dst.differences {
+        for r in src.differences {
+            if old.lower == r.lower && old.upper == r.upper {
+                both.push(Difference { lower: r.lower, upper: r.upper, gap: std.num.min(old.gap,r.gap) })
+                break
+            }
+        }
+    }
+    if both != dst.differences { changed = true; dst.differences = move both }
+    changed
+}
+
+/// Widen increasing ranges at literal thresholds. This worklist is only
+/// a heuristic: even a proposed fixed point has to prove inductiveness.
+pub fn propose(flow: Flow) -> Option<Plan> {
+    let n = flow.blocks.len()
+    let size = flow.initial.values.len()
+    if n == 0 || size == 0 || size > 1048576/n { return .None }
+    let cuts: Vec<u64> = []
+    for b in flow.blocks {
+        for a in b.ops {
+            if a.rule is .Literal { cuts.push(a.value) }
+            if a.rule is .Opaque { continue }
+            if a.dst >= size || a.x >= size || a.y >= size || a.rule is .Store && a.value >= size ||
+               a.width == 0 || a.width > 64 {
+                return .None
+            }
+        }
+        for e in b.edges { if e.target >= n || e.x >= size || e.y >= size { return .None } }
+    }
+    let top = Intervals { values: Vec.filled(size,Bounds {}) }
+    let plan = Plan { heads: [top.clone() for _i in 0..n] }
+    plan.heads[0] = flow.initial.clone()
+    let visits = Vec.filled(n,0u64)
+    let pending = Vec.filled(n,false)
+    let queue: Vec<u64> = [0]
+    pending[0] = true
+    let cursor = 0u64
+    while cursor < queue.len() {
+        let i = queue[cursor]
+        cursor += 1
+        pending[i] = false
+        visits[i] += 1
+        if visits[i] > 128 { return .None }
+        let s = plan.heads[i].clone()
+        for op in flow.blocks[i].ops { let _ = step(mut s,op) }
+        for e in flow.blocks[i].edges {
+            let j = e.target
+            let state = s.clone()
+            refine(mut state,e)
+            let first = visits[j] == 0 && !pending[j]
+            if first { plan.heads[j] = move state }
+            else if !merge(mut plan.heads[j],state,visits[j] >= 2 && j <= i,cuts) { continue }
+            if !pending[j] { pending[j] = true; queue.push(j) }
+        }
+    }
+    for i in 0..n {
+        let s = plan.heads[i].clone()
+        let results: Vec<Bounds> = []
+        for op in flow.blocks[i].ops {
+            let (value,safe) = step(mut s,op)
+            if safe && visits[i] > 0 { plan.sites.push((i,results.len())) }
+            results.push(value)
+        }
+        plan.results.push(move results)
+    }
+    .Some(move plan)
+}
+
+// A second, local proposal for open programs. Look for adjacent checked
+// computations that can share one range test on their live-in words.
+// The consumer will recover the slice, its dependencies and its exact
+// effect boundary independently. These are never global edit proposals.
+@derive(Copy, Eq, bind.Pack)
+pub struct Window { block: u64, first: u64, stop: u64, cap: u64 }
+
+pub fn windows(flow: Flow, slots: u64) -> Vec<Window> {
+    let out: Vec<Window> = []
+    for i in 0..flow.blocks.len() {
+        let ops = flow.blocks[i].ops
+        let first = 0u64
+        let stop = 0u64
+        let cap = std.u64.MAX
+        let guards = 0u64
+        for j in 0..ops.len()+1 {
+            if j < ops.len() {
+                let a = ops[j]
+                if a.rule is .Copy && a.dst >= slots && a.x < slots || a.rule is .Literal { continue }
+                if a.checked && a.rule is .Add | .Sub | .Mul | .Shl | .Shr | .Div | .Rem {
+                    cap = std.num.min(cap,a.limit()/2)
+                    guards += 1
+                    stop = j+1
+                    continue
+                }
+            }
+            if guards > 1 { out.push(Window { block: i, first, stop, cap }) }
+            first = j+1
+            guards = 0
+            cap = std.u64.MAX
+        }
+    }
+    out
+}

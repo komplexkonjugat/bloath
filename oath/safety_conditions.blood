@@ -1,0 +1,317 @@
+/// Verification-condition translation, separate from fixed-point search.
+/// A proposed block invariant is a cut: it must contain the initial state
+/// and the image of EVERY incoming edge. Each use of a proposed result
+/// range requires its local transfer equations. No reachability mask,
+/// worklist state, proof of convergence or native arithmetic verdict is
+/// accepted from the producer.
+namespace oath
+
+priv fn within_range(mut v: oath.proof.Columns, inner: oath.prover.Bounds, outer: oath.prover.Bounds)
+    fails { Problem }
+{
+    if outer.shape is .Unknown { return }
+    if inner.shape != outer.shape { fail Problem { why: "unsupported interval premise" } }
+    v.le(outer.lo,inner.lo)
+    v.le(inner.hi,outer.hi)
+}
+
+priv fn covers_state(mut v: oath.proof.Columns, incoming: oath.prover.Intervals, head: oath.prover.Intervals)
+    fails { Problem }
+{
+    for j in 0..head.values.len() { within_range(mut v,incoming.values[j],head.values[j])? }
+    for wanted in head.differences {
+        let established = for d in incoming.differences {
+            if d.lower == wanted.lower && d.upper == wanted.upper && d.gap >= wanted.gap {
+                break d.gap
+            }
+        } else { fail Problem { why: "difference has no derivation on this edge" } }
+        v.le(wanted.gap,established)
+    }
+}
+
+// For x < y, the exit may use x <= upper(y)-1 and y >= lower(x)+1.
+// Check the predecessor/successor arithmetic as well. If a branch looks
+// impossible, use the unrefined state instead of dropping the edge.
+priv fn cover_edge(mut v: oath.proof.Columns, state: oath.prover.Intervals, e: oath.prover.Arc,
+                   head: oath.prover.Intervals) fails { Problem } {
+    let a = state.values[e.x]
+    let b = state.values[e.y]
+    if e.relation is .Any || e.x == e.y || !(a.shape is .Word) || !(b.shape is .Word) {
+        return covers_state(mut v,state,head)?
+    }
+    let next = state.clone()
+    if e.relation is .Eq {
+        let lo = std.num.max(a.lo,b.lo)
+        let hi = std.num.min(a.hi,b.hi)
+        if lo <= hi {
+            next.values[e.x] = oath.prover.word(lo,hi)
+            next.values[e.y] = oath.prover.word(lo,hi)
+        }
+    } else if e.relation is .Ne {
+        if b.hi == 0 && a.hi > 0 { next.values[e.x].lo = std.num.max(a.lo,1u64) }
+        if a.hi == 0 && b.hi > 0 { next.values[e.y].lo = std.num.max(b.lo,1u64) }
+    } else if a.hi <= e.positive && b.hi <= e.positive &&
+              (a.lo < b.hi || a.lo == b.hi && e.relation is .Le) {
+        v.le(a.hi,e.positive)
+        v.le(b.hi,e.positive)
+        let d = if e.relation is .Lt { 1u64 } else { 0 }
+        let hi = b.hi-d
+        let lo = a.lo+d
+        v.add(hi,d,b.hi)
+        v.add(a.lo,d,lo)
+        next.differences.push(oath.prover.Difference { lower: e.x, upper: e.y, gap: d })
+        next.values[e.x].hi = std.num.min(a.hi,hi)
+        next.values[e.y].lo = std.num.max(b.lo,lo)
+    }
+    covers_state(mut v,next,head)?
+}
+
+priv fn quotient_endpoint(mut v: oath.proof.Columns, n: u64, d: u64) -> u64 fails { Problem } {
+    if d == 0 { fail Problem { why: "zero divisor in interval proposal" } }
+    let q = n/d
+    let r = n%d
+    let product = n-r
+    v.mul(q,d,product)
+    v.add(product,r,n)
+    v.lt(r,d)
+    q
+}
+
+// Closed guard equations on the original operands. An unsuccessful
+// CHECKED instruction may trap. Only a selected instruction requires
+// success on the entire incoming range.
+priv fn guard_conditions(mut v: oath.proof.Columns, a: oath.prover.Action, x: oath.prover.Bounds,
+                         y: oath.prover.Bounds, difference: Option<u64> = .None) fails { Problem } {
+    let cap = positive_limit(a)
+    match a.rule {
+        .Add | .Sub | .Mul => {
+            v.le(x.hi,cap)
+            v.le(y.hi,cap)
+            match a.rule {
+                .Sub => if difference is .Some(gap) { v.le(0,gap) } else { v.le(y.hi,x.lo) }
+                .Add => {
+                    let sum = x.hi.wrapping_add(y.hi)
+                    v.add(x.hi,y.hi,sum)
+                    v.le(sum,cap)
+                }
+                _ => {
+                    let product = x.hi.wrapping_mul(y.hi)
+                    v.mul(x.hi,y.hi,product)
+                    v.le(product,cap)
+                }
+            }
+        }
+        .Div | .Rem => {
+            v.lt(0,y.lo)
+            // Both signed operations trap on minimum paired with -1.
+            if a.signed {
+                if y.hi < maximum(a.width) { v.lt(y.hi,maximum(a.width)) }
+                else if x.hi <= cap { v.le(x.hi,cap) }
+                else { v.lt(cap+1,x.lo) }
+            }
+        }
+        .Neg => if x.hi <= cap { v.le(x.hi,cap) } else { v.lt(cap+1,x.lo) }
+        .Shl | .Shr => v.lt(y.hi,a.width)
+        .Load | .Store => v.lt(y.hi,x.lo)
+        _ => fail Problem { why: "opaque or uneditable safety operation" }
+    }
+}
+
+priv fn arithmetic_range(mut v: oath.proof.Columns, a: oath.prover.Action, x: oath.prover.Bounds,
+                         y: oath.prover.Bounds, z: oath.prover.Bounds, difference: Option<u64> = .None) fails { Problem } {
+    let bad = Problem { why: "invalid arithmetic range" }
+    if !(z.shape is .Word) { fail bad }
+    // On the success continuation a machine operation always yields a
+    // word, even if its guard has to remain checked.
+    if z.lo == 0 && z.hi == maximum(a.width) { return }
+    match a.rule {
+        .Cast => {
+            v.le(x.hi,a.source_max)
+            v.le(x.hi,maximum(a.width))
+            within_range(mut v,x,z)?
+        }
+        .Mask => {
+            v.le(z.lo,0)
+            v.le(std.num.min(x.hi,y.hi),z.hi)
+        }
+        .Add | .Sub | .Mul => {
+            guard_conditions(mut v,a,x,y,difference)?
+            match a.rule {
+                .Add => { v.add(x.lo,y.lo,z.lo); v.add(x.hi,y.hi,z.hi) }
+                .Sub => {
+                    if difference is .Some(gap) && y.hi > x.lo { v.le(z.lo,gap) }
+                    else { v.add(z.lo,y.hi,x.lo) }
+                    v.add(z.hi,y.lo,x.hi)
+                }
+                _ => { v.mul(x.lo,y.lo,z.lo); v.mul(x.hi,y.hi,z.hi) }
+            }
+        }
+        .Div | .Rem => {
+            v.le(x.hi,positive_limit(a))
+            v.le(y.hi,positive_limit(a))
+            v.lt(0,y.lo)
+            v.le(z.lo,0)
+            if a.rule is .Div {
+                let hi = quotient_endpoint(mut v,x.hi,y.lo)?
+                v.le(hi,z.hi)
+            } else if z.hi >= x.hi { v.le(x.hi,z.hi) }
+            else { v.add(z.hi,1,y.hi) }
+        }
+        .Shl | .Shr => {
+            if y.hi >= 64 { fail bad }
+            v.lt(y.hi,a.width)
+            v.le(x.hi,positive_limit(a))
+            let l = 1u64 << y.lo
+            let h = 1u64 << y.hi
+            if a.rule is .Shl {
+                v.mul(x.lo,l,z.lo)
+                v.mul(x.hi,h,z.hi)
+                v.le(z.hi,positive_limit(a))
+            } else {
+                let lo = quotient_endpoint(mut v,x.lo,h)?
+                let hi = quotient_endpoint(mut v,x.hi,l)?
+                v.le(z.lo,lo)
+                v.le(hi,z.hi)
+            }
+        }
+        _ => fail bad
+    }
+}
+
+// Derive the available relations from actual instructions. The producer
+// may propose a cut at a block head but cannot name facts at a use site.
+// In particular no relation is transported through modular overflow.
+priv fn update_relations(mut v: oath.proof.Columns, mut s: oath.prover.Intervals, a: oath.prover.Action,
+                         x: oath.prover.Bounds, y: oath.prover.Bounds) fails { Problem } {
+    if s.differences.len() == 0 { return }
+    let copy = a.rule is .Take | .Copy
+    let affine = a.rule is .Add && y.lo == y.hi && y.hi <= positive_limit(a) && x.hi <= positive_limit(a)-y.hi
+    if affine { guard_conditions(mut v,a,x,y)? }
+    let live: Vec<oath.prover.Difference> = []
+    for old in s.differences {
+        if old.lower == a.dst || old.upper == a.dst { continue }
+        if !(a.rule is .Take) || old.lower != a.x && old.upper != a.x { live.push(old) }
+        if !copy && !affine { continue }
+        // A nonnegative increment of the upper word preserves the gap.
+        if old.upper == a.x {
+            live.push(oath.prover.Difference { lower: old.lower, upper: a.dst, gap: old.gap })
+        }
+        if old.lower == a.x {
+            let delta = if affine { y.lo } else { 0u64 }
+            if old.gap < delta { continue }
+            let remain = old.gap-delta
+            v.add(remain,delta,old.gap)
+            live.push(oath.prover.Difference { lower: a.dst, upper: old.upper, gap: remain })
+        }
+    }
+    if live.len() > 1024 { fail Problem { why: "too many live differences" } }
+    s.differences = move live
+}
+
+priv fn transfer_conditions(mut v: oath.proof.Columns, mut s: oath.prover.Intervals, a: oath.prover.Action,
+                            z: oath.prover.Bounds, selected: bool) -> oath.proof.Columns fails { Problem } {
+    let bad = Problem { why: "guard has no established operands or transfer" }
+    let g = oath.proof.Columns.new()
+    if selected && !a.checked { fail bad }
+    let x = s.values[a.x]
+    let y = s.values[a.y]
+    if z.shape is .Unknown {
+        if selected { fail bad }
+        s.values = Vec.filled(s.values.len(),oath.prover.Bounds {})
+        s.differences = []
+        return g
+    }
+    let difference: Option<u64> = .None
+    if a.rule is .Sub {
+        for d in s.differences {
+            if d.lower == a.y && d.upper == a.x { difference = .Some(d.gap); break }
+        }
+    }
+    v.le(z.lo,z.hi)
+    match a.rule {
+        .Opaque => fail bad
+        .Literal => within_range(mut v,oath.prover.word(a.value,a.value),z)?
+        .Copy | .Take => {
+            within_range(mut v,x,z)?
+            if a.rule is .Take { s.values[a.x] = oath.prover.Bounds {} }
+        }
+        .Fill => {
+            if !(x.shape is .Word) { fail bad }
+            v.le(x.hi,maximum(a.width))
+            within_range(mut v,oath.prover.Bounds { shape: .Array, lo: a.value, hi: a.value },z)?
+        }
+        .Length => {
+            if !(x.shape is .Array) { fail bad }
+            within_range(mut v,oath.prover.word(x.lo,x.hi),z)?
+        }
+        .Load | .Store => {
+            if !(x.shape is .Array) || !(y.shape is .Word) { fail bad }
+            if a.rule is .Store {
+                let src = s.values[a.value]
+                if !(src.shape is .Word) { fail bad }
+                v.le(src.hi,maximum(a.width))
+                within_range(mut v,x,z)?
+            } else { within_range(mut v,oath.prover.word(0,maximum(a.width)),z)? }
+        }
+        .Cast => {
+            if !(x.shape is .Word) { fail bad }
+            arithmetic_range(mut v,a,x,y,z)?
+        }
+        _ => {
+            if !(x.shape is .Word) || !(y.shape is .Word) { fail bad }
+            v.le(x.hi,maximum(a.width))
+            v.le(y.hi,maximum(a.width))
+            if a.rule is .Compare { within_range(mut v,oath.prover.word(0,1),z)? }
+            else { arithmetic_range(mut v,a,x,y,z,difference)? }
+        }
+    }
+    if selected { guard_conditions(mut g,a,x,y,difference)? }
+    update_relations(mut v,mut s,a,x,y)?
+    s.values[a.dst] = z
+    g
+}
+
+struct Conditions {
+    flow: oath.proof.Columns = oath.proof.Columns.new()
+    guards: Vec<oath.proof.Columns> = []
+}
+
+fn conditions(flow: oath.prover.Flow, plan: oath.prover.Plan) -> Conditions fails { Problem } {
+    let bad = Problem { why: "incomplete invariant or site selection" }
+    let n = flow.blocks.len()
+    if n == 0 || plan.heads.len() != n || plan.results.len() != n ||
+       plan.sites.len() > (oath.core.MAX_DECLARATIONS-2)/2 { fail bad }
+    let c = Conditions {}
+    for head in plan.heads {
+        if head.values.len() != flow.initial.values.len() || head.differences.len() > 64 { fail bad }
+        for d in head.differences {
+            if d.lower >= head.values.len() || d.upper >= head.values.len() ||
+               !(head.values[d.lower].shape is .Word) || !(head.values[d.upper].shape is .Word) { fail bad }
+        }
+        for value in head.values {
+            if !(value.shape is .Unknown) { c.flow.le(value.lo,value.hi) }
+        }
+    }
+    covers_state(mut c.flow,flow.initial,plan.heads[0])?
+    // An open reply can re-enter this definition with arbitrary values.
+    // Even a missing operand on a nominally precise action is a request.
+    // Entry facts are valid only if every instruction is covered.
+    let restricted = flow.initial.values.any(|x| !(x.shape is .Unknown))
+    for i in 0..n {
+        let block = flow.blocks[i]
+        if plan.results[i].len() != block.ops.len() { fail bad }
+        let state = plan.heads[i].clone()
+        for j in 0..block.ops.len() {
+            if restricted && plan.results[i][j].shape is .Unknown { fail bad }
+            let selected = plan.sites.get_cloned(c.guards.len()) == .Some((i,j))
+            let g = transfer_conditions(mut c.flow,mut state,block.ops[j],plan.results[i][j],selected)?
+            if selected { c.guards.push(move g) }
+        }
+        for e in block.edges {
+            if e.target >= n { fail bad }
+            cover_edge(mut c.flow,state,e,plan.heads[e.target])?
+        }
+    }
+    if c.guards.len() != plan.sites.len() { fail bad }
+    c
+}
