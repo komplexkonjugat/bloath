@@ -75,6 +75,71 @@ def malformed : Bool :=
 
 theorem rows : malformed = true := by decide +kernel
 
+-- These rows end in two one-byte source offsets. A deferred operation
+-- must retain everything before them, including the ownership operand.
+def deferred (wire : List Nat) (l : V31.Layout) :=
+  decide (row wire l = some (.effect (wire.take (wire.length-2)),[]))
+
+def vecLen := [0,0,53,3,0] ++ vecField ++ [0,0]
+
+def parameterRows : Bool :=
+  let pair := {vecLayout with records := [(7,[0,1])],regs := [2,1,3]}
+  let scalar := {vecLayout with slots := [1],regs := [2,1,1]}
+  let ref := {scalar with types := vecTypes ++ [.mutRef 1],slots := [6],slotKinds := [4]}
+  let field := [0,0,35,0,1,1,0,0,2,0,0]
+  let fieldLayout := {pair with regs := [2,1,0]}
+  ([pair,scalar].all fun l =>
+    let shared := {l with slotKinds := [5]}
+    deferred Arrays.bindRow shared && deferred Arrays.loadWhole shared &&
+      (row Arrays.bindRow {l with slotKinds := [4]}).isNone) &&
+    deferred field {fieldLayout with slotKinds := [5]} &&
+    (row field {fieldLayout with slotKinds := [4]}).isNone &&
+    deferred [0,0,35,0,1,3,1,1,2,0,0] ref &&
+    ([borrowLayout,rowsLayout].all fun l =>
+      let shared := {l with slotKinds := [5]}
+      deferred vecRead shared && deferred vecLen shared &&
+        deferred [0,0,53,3,0,0,0,0,0] {shared with slots := [2]}) &&
+    decide (row vecLen {vecLayout with slotKinds := [5]} = some (.bufLen 3 0 (.word 8) true,[]))
+
+theorem parameter_rows : parameterRows = true := by decide +kernel
+
+-- mut v: Vec<Row>, xs: [u8], i: u64. Both open requests in v.len()
+-- can resume, so the subsequent checked xs[i] still needs a proof.
+def objectCode : Code :=
+  let load := [1,2,2,0,1,1,2,1,6,0,0,34,2,1,1,2,1,6,0,0,0]
+  let wire := vecRead ++ vecLen ++ load
+  let l := {rowsLayout with
+    types := rowsLayout.types ++ [.number ⟨8,false⟩,.slice 6]
+    slots := [3,7],slotKinds := [5,4],regs := [2,1,6,1],stop := wire.length}
+  match (Oath.BIR.Wire.many 3 (V31.instruction l l.locals)).run wire with
+  | some (ops,[]) => ops.zipIdx.map fun (op,j) => (⟨0,0,j⟩,op.instruction)
+  | _ => []
+
+def objectStart : State := ⟨0,⟨0,0,fun
+  | .slot 0 => some (.buffer (.object (.record 0 3)) 1 (fun _ => .other [7,0,2]))
+  | .slot 1 => some (.slice 8 [42])
+  | .reg 1 => some (.word 1)
+  | _ => none⟩,[]⟩
+
+def sliceGuard : Batch.Request :=
+  ⟨⟨0,0,2⟩,0,.load 2 1 1 ⟨8,.slice none⟩,none,[⟨41,42,.ownership⟩,⟨50,51,.bounds⟩]⟩
+
+theorem object_guard :
+    (fetch objectCode sliceGuard.site).any (fun i =>
+      decide (i.action = .guard sliceGuard.check .checked ∧ i.fields = sliceGuard.fields)) = true ∧
+    ¬ Batch.Authorized objectCode [sliceGuard] (.run objectStart,context) := by
+  let t := objectStart.write (.reg 0) (.bufferRef 0 (.object (.record 0 3)))
+  let u := write t 3 1
+  let w := {context with history := [.interaction (point objectStart) (vecRead.take 18) []]}
+  let z := {w with history := .interaction (point t) (vecLen.take 10) [] :: w.history}
+  have one : Reachable objectCode (.run objectStart,context) (.run t,w) :=
+    .step .start ⟨Reply.mk (.resume t.frame.get) context.memory.heap [] [],rfl⟩
+  have two : Reachable objectCode (.run objectStart,context) (.run u,z) :=
+    .step one ⟨Reply.mk (.resume u.frame.get) w.memory.heap [] [],rfl⟩
+  refine ⟨by decide +kernel,refused (r := sliceGuard) ?_ (.head _)⟩
+  refine ⟨u,z,⟨two,rfl⟩,iff_of_false ?_ Bool.false_ne_true⟩
+  exact fun ok => Bool.false_ne_true ((passes_iff (w := z)).mpr ok)
+
 -- Equal contents in two different slots do not make those slots aliases.
 def siblings : Bool :=
   let a := bytes 2
@@ -165,6 +230,16 @@ theorem scopes : scopeCases .sequence = true ∧ scopeCases .buffer = true ∧ l
   repeat' apply And.intro
   all_goals decide +kernel
 
+-- Substitute a whole-slot Drop for the equally sized initial Take in
+-- transfer. Only the move parameter owns the released value.
+def sinkDrop (data : List Nat) : Bool := Id.run do
+  let dropped := data.take 337 ++ [1,9,0,0,0,0,0,1,2,36,0] ++ data.drop 348
+  let some b := recordFrame dropped | return false
+  let some (.run s,w) := walk b.code (Arrays.start 0 [bytes 2,.word 1,.word 87]) 1 | return false
+  return (s.frame.get (.slot 0)).isNone && unsupported s w.memory (.bufLen 0 0 (.word 8)) &&
+    [4,5].all fun k => (recordFrame (dropped.set 255 k)).any fun frame =>
+      (fetch frame.code ⟨0,0,0⟩).any (fun i => i.action matches .effect _)
+
 -- transfer(move v: Vec<u8>, i: u64, x: u8) moves v to w, then stores
 -- and reloads w[i] inside the length guard. Both exits drop w.
 def transfer (data : List Nat) : Bool := Id.run do
@@ -245,6 +320,8 @@ def tests : IO Unit := do
   let v ← faultBytes "transfer"
   require "Vec: take, move, checked and inferred bounds, read after write and both drops"
     (transfer v && transfer ((v.set 520 0).set 579 0) && invalidTransfer v)
+  require "parameter ownership: sink drop, borrowed writes and deferred inout operations"
+    (sinkDrop v && parameterRows)
   require "Vec: empty construction, drop, mutable parameter and caller restoration"
     (change (← faultBytes "change"))
   require "linked mutable slice: scoped write, read, return and failed store"

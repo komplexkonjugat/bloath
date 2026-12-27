@@ -250,7 +250,8 @@ def function (tables : Tables) (frame stop : Nat) : Read Function := do
   guard ((← count) = states.regs.length)
   let regs ← many states.regs.length (idBelow nt)
   let drops := slots.filterMap fun s =>
-    if s.kind < 2 && (s.ownership.kind == 0 || s.ownership.kind == 2) &&
+    -- Local, Temp and ParamSink (move) are callee-owned.
+    if (s.kind < 2 || s.kind == 3) && (s.ownership.kind == 0 || s.ownership.kind == 2) &&
       (nth tables.droppable s.ty).getD false then some s.id else none
   let l := Layout.mk tables.types (slots.map Slot.ty) regs frame stop
     tables.consts tables.compact drops tables.enums tables.records (slots.map Slot.kind)

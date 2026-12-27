@@ -98,6 +98,8 @@ theorem generic_vec :
 
 theorem generic_storage_refusal : Storage.invalidTransfer transferBIR = true := by decide +kernel
 
+theorem generic_sink_drop : Storage.sinkDrop transferBIR = true := by decide +kernel
+
 theorem generic_loans : Storage.loan loanBIR = true := by decide +kernel
 
 theorem generic_borrow :
@@ -582,6 +584,7 @@ end Refusal
 #print axioms Refusal.generic_view_refusal
 #print axioms Refusal.generic_vec
 #print axioms Refusal.generic_storage_refusal
+#print axioms Refusal.generic_sink_drop
 #print axioms Refusal.generic_loans
 #print axioms Refusal.generic_borrow
 #print axioms Refusal.cell_gap
@@ -613,8 +616,8 @@ run_cmd
   for thm in [``Refusal.batch_envelopes, ``Refusal.batch_valid, ``Refusal.batch_hidden, ``Refusal.batch_wrong_site,
               ``Refusal.batch_spans, ``Refusal.generic_midpoint, ``Refusal.generic_words,
               ``Refusal.generic_arrays, ``Refusal.generic_views, ``Refusal.generic_view_refusal,
-              ``Refusal.generic_vec, ``Refusal.generic_storage_refusal, ``Refusal.generic_loans,
-              ``Refusal.generic_borrow] do
+              ``Refusal.generic_vec, ``Refusal.generic_storage_refusal, ``Refusal.generic_sink_drop,
+              ``Refusal.generic_loans, ``Refusal.generic_borrow] do
     for ax in ← collectAxioms thm do
       unless [``propext, ``Quot.sound].contains ax do
         throwError "{thm} depends on forbidden axiom {ax}"

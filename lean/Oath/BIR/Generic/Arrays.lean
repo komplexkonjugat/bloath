@@ -241,11 +241,25 @@ theorem immutable_refused (ro : l.immutableWrite p = true) (own : Option Ownersh
   rw [ro]
   rfl
 
+-- No borrowed root can be overwritten, regardless of its type. Only a
+-- path through a reference can request a write to a different location.
 theorem borrowed_write (kind : nth l.slotKinds p.slot = some 4)
-    (root : l.slot p.slot = some (.slice elem) ∨ ∃ n, l.slot p.slot = some (.array elem n)) :
-    l.immutableWrite p = true := by
-  delta Layout.immutableWrite Layout.sequence Layout.inoutSequence
-  rcases root with ty | ⟨_,ty⟩ <;> rw [kind,ty] <;> rfl
+    (own : Option Ownership) (src : Nat) (payload : List Nat) :
+    l.immutableWrite p = !p.derefs ∧ project l own (.StorePlace p src) = none ∧
+    fieldOp l p src false = none ∧ rowAction l own (.StorePlace p src) payload =
+      if p.derefs then plainOp (.effect payload) else none := by
+  have ro : l.immutableWrite p = !p.derefs := by rw [Layout.immutableWrite,ite_eq_left kind]
+  have skip : project l own (.StorePlace p src) = none := by
+    change storeOp l own p src = none
+    delta storeOp
+    rw [ro]
+    cases p.derefs <;> rfl
+  refine ⟨ro,skip,?_,?_⟩
+  · delta fieldOp; rw [kind]; rfl
+  · delta rowAction
+    dsimp only
+    rw [ro,skip]
+    cases p.derefs <;> rfl
 
 theorem slice_binding (ty : l.slot slot = some (.slice elem))
     (binding : nth l.slotKinds slot ≠ some 4) (localSlot : nth l.slotKinds slot ≠ some 5)
@@ -253,57 +267,60 @@ theorem slice_binding (ty : l.slot slot = some (.slice elem))
     l.immutableWrite ⟨slot,[]⟩ = false ∧
     project l none (.StorePlace ⟨slot,[]⟩ src) = plainOp (.copy (.slot slot) (.reg src) false) ∧
     ∀ q path, l.immutableWrite ⟨slot,q::path⟩ = true := by
-  have localSeq : l.inoutSequence slot = false := by
-    delta Layout.inoutSequence
-    rw [decide_eq_false localSlot]
-    rfl
-  have seq : l.sequence slot = some (elem,.slice none) := by
-    delta Layout.sequence
-    rw [localSeq,ty]
-    rfl
-  have localBuf : l.inoutBuffer slot = false := by
-    delta Layout.inoutBuffer
-    rw [decide_eq_false localSlot]
-    rfl
+  have localSeq : l.inout slot = false := decide_eq_false localSlot
   have denied (path : List Projection) : l.immutableWrite ⟨slot,path⟩ = !path.isEmpty := by
     delta Layout.immutableWrite
     dsimp only
-    rw [seq,decide_eq_false binding]
+    rw [ite_eq_right binding,localSeq,ty]
     rfl
   refine ⟨denied [],?_,fun q path => denied (q::path)⟩
   change storeOp l none ⟨slot,[]⟩ src = _
   delta storeOp
   dsimp only
-  rw [denied,localSeq,localBuf,source]
+  rw [denied,localSeq,source,show Place.derefs ⟨slot,[]⟩ = false from rfl]
   simp
 
--- Replacing a whole inout binding is still an open interaction. Element
--- access and length have a concrete loan shape, including static extents.
-theorem inout_open (kind : nth l.slotKinds p.slot = some 5)
-    (root : l.slot p.slot = some (.slice elem) ∨ ∃ n, l.slot p.slot = some (.array elem n))
-    (whole : p.path = []) (own : Option Ownership) (r : Nat) :
-    l.immutableWrite p = false ∧
-    project l own (.StorePlace p r) = none ∧ project l own (.LoadPlace r p) = none := by
-  have shared : l.inoutSequence p.slot = true := by
-    delta Layout.inoutSequence
-    rcases root with ty | ⟨_,ty⟩ <;> rw [kind,ty] <;> rfl
+-- Only an indexed store can update a loan. Whole bindings and fields
+-- must retain the possibility of changing the caller's storage.
+theorem inout_store (kind : nth l.slotKinds p.slot = some 5) (other : p.singleIndex = false)
+    (own : Option Ownership) (r : Nat) (payload : List Nat) :
+    l.immutableWrite p = false ∧ project l own (.StorePlace p r) = none ∧
+    fieldOp l p r false = none ∧ rowAction l own (.StorePlace p r) payload = plainOp (.effect payload) := by
+  have shared : l.inout p.slot = true := decide_eq_true kind
   have allowed : l.immutableWrite p = false := by
-    delta Layout.immutableWrite Layout.sequence
-    rcases root with ty | ⟨_,ty⟩ <;> rw [ty,shared] <;> rfl
-  refine ⟨allowed,?_,?_⟩
-  · change storeOp l own p r = none
+    delta Layout.immutableWrite
+    rw [kind,shared]; rfl
+  have skip : project l own (.StorePlace p r) = none := by
+    change storeOp l own p r = none
     delta storeOp
-    rw [allowed,whole,shared]
+    rw [allowed,shared,other]
+    cases p.derefs <;> rfl
+  refine ⟨allowed,skip,?_,?_⟩
+  · delta fieldOp; rw [shared,kind]; rfl
+  · delta rowAction; dsimp only; rw [skip,allowed]; rfl
+
+theorem inout_open (kind : nth l.slotKinds p.slot = some 5)
+    (whole : p.path = []) (own : Option Ownership) (r : Nat) (payload : List Nat) :
+    l.immutableWrite p = false ∧ project l own (.StorePlace p r) = none ∧
+    project l own (.LoadPlace r p) = none ∧
+    rowAction l own (.StorePlace p r) payload = plainOp (.effect payload) ∧
+    rowAction l own (.LoadPlace r p) payload = plainOp (.effect payload) := by
+  have other : p.singleIndex = false := by delta Place.singleIndex; rw [whole]
+  obtain ⟨allowed,store,_,write⟩ := inout_store kind other own r payload
+  have shared : l.inout p.slot = true := decide_eq_true kind
+  have skip : project l own (.LoadPlace r p) = none := by
+    change loadOp l own r p = none
+    delta loadOp Place.singleIndex Place.fields
+    rw [shared,whole]
     rfl
-  · change loadOp l own r p = none
-    delta loadOp
-    rw [whole,shared]
-    rfl
+  refine ⟨allowed,store,skip,write,?_⟩
+  delta rowAction
+  rw [skip]; rfl
 
 theorem Layout.inout_shape {slot : Nat} (kind : nth l.slotKinds slot = some 5) :
     (l.slot slot = some (.slice elem) → l.sequence slot = some (elem,.loan none)) ∧
     (∀ n, l.slot slot = some (.array elem n) → l.sequence slot = some (elem,.loan (some n))) := by
-  delta Layout.sequence Layout.inoutSequence
+  delta Layout.sequence Layout.inout
   constructor
   · intro ty; rw [ty,kind]; rfl
   · intro n ty; rw [ty,kind]; rfl
@@ -330,7 +347,7 @@ theorem load_decode (shapeEq : l.indexed slot i.elem i.reg d (floatRead l slot d
   change loadOp l (some (.copy d (.root owner))) d path = _
   delta loadOp
   dsimp only [path,owner]
-  simp [shapeEq]
+  simp [shapeEq,Place.singleIndex,show Place.fields ⟨slot,[.index i]⟩ = false from rfl]
 
 theorem store_decode (rw : l.immutableWrite ⟨slot,[.index i]⟩ = false)
     (shapeEq : l.indexed slot i.elem i.reg src = some t) :
@@ -339,7 +356,7 @@ theorem store_decode (rw : l.immutableWrite ⟨slot,[.index i]⟩ = false)
   change storeOp l none ⟨slot,[.index i]⟩ src = _
   delta storeOp
   dsimp only
-  simp [rw,shapeEq]
+  simp [rw,shapeEq,Place.singleIndex,show Place.derefs ⟨slot,[.index i]⟩ = false from rfl]
 
 end V31
 end Oath.BIR.Generic

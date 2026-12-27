@@ -381,9 +381,11 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Generic.index_invalid
 #print axioms Oath.BIR.Generic.source_invalid
 #print axioms Oath.BIR.Generic.element_invalid
+#print axioms Oath.BIR.Generic.V31.instruction_action
 #print axioms Oath.BIR.Generic.V31.immutable_refused
 #print axioms Oath.BIR.Generic.V31.borrowed_write
 #print axioms Oath.BIR.Generic.V31.slice_binding
+#print axioms Oath.BIR.Generic.V31.inout_store
 #print axioms Oath.BIR.Generic.V31.inout_open
 #print axioms Oath.BIR.Generic.V31.Layout.inout_shape
 #print axioms Oath.BIR.Generic.V31.fill_decode
@@ -454,6 +456,9 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Generic.replace_length
 #print axioms Oath.BIR.Generic.V31.Layout.bufferElem_exact
 #print axioms Oath.BIR.Generic.V31.bufNew_decode
+#print axioms Oath.BIR.Generic.V31.Layout.inout_word
+#print axioms Oath.BIR.Generic.V31.inout_buffer_word
+#print axioms Oath.BIR.Generic.V31.inout_object_open
 #print axioms Oath.BIR.Generic.V31.bufLen_decode
 #print axioms Oath.BIR.Generic.V31.buffer_decode
 #print axioms Oath.BIR.Generic.V31.buffer_max_refused
@@ -562,6 +567,8 @@ import Lean.Util.CollectAxioms
 #print axioms Checks.Arrays.refusals
 #print axioms Checks.Storage.invalid
 #print axioms Checks.Storage.rows
+#print axioms Checks.Storage.parameter_rows
+#print axioms Checks.Storage.object_guard
 #print axioms Checks.Storage.independent
 #print axioms Checks.Storage.scopes
 #print axioms Checks.Primes.pairs_iff

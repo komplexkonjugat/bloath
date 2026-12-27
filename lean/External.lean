@@ -175,7 +175,8 @@ def main (args : List String) : IO Unit := do
           "slice_lookup","length_step","checked_index","load_iff","load_step","store_step",
           "store_frame","read_after_write","access_invalid","immutable_store","shape_invalid",
           "index_invalid","source_invalid","element_invalid","V31.immutable_refused","V31.borrowed_write",
-          "V31.slice_binding","V31.inout_open","V31.Layout.inout_shape","V31.fill_decode",
+          "V31.instruction_action","V31.slice_binding","V31.inout_store","V31.inout_open",
+          "V31.Layout.inout_shape","V31.fill_decode",
           "V31.length_decode","V31.load_decode","V31.store_decode","Legacy.index_step",
           "Legacy.fill","Legacy.load","Legacy.store","Legacy.slice_load","Legacy.slice_length",
           "Legacy.slice_index"].all (fun n => generic.contains s!"Oath.BIR.Generic.{n}") &&
@@ -187,13 +188,16 @@ def main (args : List String) : IO Unit := do
           "bufRead_after_write","buffer_bounds","buffer_max","buffer_invalid","buffer_index_invalid",
           "buffer_value_invalid","take_frame","vacant_slot","pureStore_frame","replace_length",
           "V31.Layout.bufferElem_exact","V31.bufNew_decode","V31.bufLen_decode","V31.buffer_decode",
+          "V31.Layout.inout_word","V31.inout_buffer_word","V31.inout_object_open",
           "V31.buffer_max_refused","V31.wrapper_store","Memory.region_iff","Memory.exclusive",
           "Memory.loan_frame","loan_view","loan_buffer","loan_store","loan_bufSet","inactive_ticket",
           "loan_refused","Memory.close_child","Memory.unwind_enter","Memory.scope_write",
           "Memory.restore","Memory.unwind_frame","Reply.bad_permissions","Reply.invoke_scope","return_scope"].all
             (fun n => generic.contains s!"Oath.BIR.Generic.{n}") &&
-      ["invalid","rows","independent","scopes"].all (fun n => generic.contains s!"Checks.Storage.{n}") &&
-      ["vec","storage_refusal","loans","borrow"].all (fun n => generic.contains s!"Refusal.generic_{n}") do
+      ["invalid","rows","parameter_rows","object_guard","independent","scopes"].all
+        (fun n => generic.contains s!"Checks.Storage.{n}") &&
+      ["vec","storage_refusal","sink_drop","loans","borrow"].all
+        (fun n => generic.contains s!"Refusal.generic_{n}") do
     throw (IO.userError "incomplete buffer, ownership or scoped storage proofs")
   unless ["V31.inventory","V31.decode_linked","Loans.bracket","Memory.frame","opaque_step","blame_rewrite",
           "V31.floatCast_range","V31.floatCast_checked","V31.floatCast_frame",

@@ -255,9 +255,78 @@ theorem bufNew_decode (dst : l.reg d = some (.buffer elem)) (ty : l.bufferType e
   delta project
   simp [dst,ty,guard]
 
-theorem bufLen_decode (root : l.bufferElem p = some elem) (ty : l.bufferType elem = some t)
+-- Get and set already require a word width. Field and length reads
+-- resolve their buffer type with the same restriction on a loan.
+theorem Layout.inout_word (ty : l.bufferType elem true = some t) :
+    ∃ w, l.elementWidth elem true = some w ∧ t = .word w := by
+  delta bufferType at ty
+  cases h : l.elementWidth elem true with
+  | none => rw [h] at ty; cases ty
+  | some w => rw [h] at ty; cases ty; exact ⟨w,rfl,rfl⟩
+
+theorem inout_buffer_word (kind : nth l.slotKinds p.slot = some 5) (root : l.bufferElem p = some elem)
+    (ok : project l own (.LoadPlace d p) = some (a,fs) ∨
+      project l own (.BufLen d (.place p)) = some (a,fs)) :
+    ∃ w, l.elementWidth elem true = some w ∧ fs = [] ∧
+      (a = .bufField d p.slot (.word w) true ∨ a = .bufLen d p.slot (.word w) true) := by
+  have shared : l.inout p.slot = true := decide_eq_true kind
+  rcases ok with load | len
+  · rcases Layout.bufferElem_exact root with ⟨whole,_⟩ | ⟨id,ty,path,slot,decl,field⟩
+    · rw [(inout_open kind whole own d []).2.2.1] at load; contradiction
+    have wrapper : l.bufferRoot p.slot = true := by
+      delta Layout.bufferRoot
+      simp only [slot,decl,field]
+    have fields : p.fields = true := by delta Place.fields; rw [path]; rfl
+    change loadOp l own d p = _ at load
+    delta loadOp at load
+    rw [fields] at load
+    split at load
+    · cases load
+    cases h : fieldSource d p own <;> rw [h] at load
+    · cases load
+    change fieldOp l p d true = _ at load
+    delta fieldOp at load
+    rw [path] at load
+    simp only [List.getLast?_singleton,wrapper,root,shared,ite_true,Option.bind_eq_bind,
+      Option.bind_some,Option.bind_eq_some_iff] at load
+    obtain ⟨_,_,_,_,_,_,t,typed,eq⟩ := load
+    obtain ⟨w,width,rfl⟩ := Layout.inout_word typed
+    cases eq
+    exact ⟨w,width,rfl,.inl rfl⟩
+  · delta project at len
+    simp only [root,shared,Option.bind_eq_bind,Option.bind_eq_some_iff] at len
+    obtain ⟨_,_,t,typed,eq⟩ := len
+    obtain ⟨w,width,rfl⟩ := Layout.inout_word typed
+    cases eq
+    exact ⟨w,width,rfl,.inr rfl⟩
+
+theorem inout_object_open (kind : nth l.slotKinds p.slot = some 5) (root : l.bufferElem p = some elem)
+    (obj : l.bufferType elem = some (.object t)) (own : Option Ownership) (r : Nat) (payload : List Nat) :
+    project l own (.LoadPlace r p) = none ∧ project l own (.BufLen r (.place p)) = none ∧
+    rowAction l own (.LoadPlace r p) payload = plainOp (.effect payload) ∧
+    rowAction l own (.BufLen r (.place p)) payload = plainOp (.effect payload) := by
+  have denied {a fs} (ok : project l own (.LoadPlace r p) = some (a,fs) ∨
+      project l own (.BufLen r (.place p)) = some (a,fs)) : False := by
+    obtain ⟨_,width,_⟩ := inout_buffer_word kind root ok
+    delta Layout.bufferType at obj
+    rw [width] at obj
+    cases obj
+  have load : project l own (.LoadPlace r p) = none := by
+    cases h : project l own (.LoadPlace r p) with
+    | none => rfl
+    | some result => exact (denied (.inl h)).elim
+  have len : project l own (.BufLen r (.place p)) = none := by
+    cases h : project l own (.BufLen r (.place p)) with
+    | none => rfl
+    | some result => exact (denied (.inr h)).elim
+  refine ⟨load,len,?_,?_⟩
+  · delta rowAction; rw [load]; rfl
+  · delta rowAction; rw [len]; cases own <;> rfl
+
+theorem bufLen_decode (root : l.bufferElem p = some elem)
+    (ty : l.bufferType elem (l.inout p.slot) = some t)
     (dst : l.reg d = some (.number ⟨64,false⟩)) :
-    project l none (.BufLen d (.place p)) = plainOp (.bufLen d p.slot t (l.inoutBuffer p.slot)) := by
+    project l none (.BufLen d (.place p)) = plainOp (.bufLen d p.slot t (l.inout p.slot)) := by
   delta project
   simp [root,ty,dst,guard]
 
@@ -265,9 +334,9 @@ theorem buffer_decode (root : l.bufferElem p = some elem) (width : l.elementWidt
     (reg : nth l.regs v = some elem) (idx : l.reg ix = some (.number ⟨64,false⟩))
     (mode : b = Bounds.checked ∨ b = .proved) (span : Wire.Span) :
     project l none (.BufGet v (.place p) ix (b,span) false) =
-      some (.guard (.bufGet v p.slot ix w (l.inoutBuffer p.slot)) b,[span]) ∧
+      some (.guard (.bufGet v p.slot ix w (l.inout p.slot)) b,[span]) ∧
     (nth l.slotKinds p.slot ≠ some 4 → project l none (.BufSet p ix v (b,span) false) =
-      some (.guard (.bufSet p.slot ix v w (l.inoutBuffer p.slot)) b,[span])) := by
+      some (.guard (.bufSet p.slot ix v w (l.inout p.slot)) b,[span])) := by
   constructor
   · change bufferAccess l p ix v true false b span = _
     delta bufferAccess
@@ -291,9 +360,9 @@ theorem wrapper_store {id : Nat} (root : l.slot slot = some (.record id)) (decl 
     (owned : nth l.slotKinds slot ≠ some 5) :
     project l none (.StorePlace ⟨slot,[.field 0 ty]⟩ v) = plainOp (.pureStore slot) := by
   have permitted : l.immutableWrite ⟨slot,[.field 0 ty]⟩ = false := by
-    delta Layout.immutableWrite Layout.sequence
+    delta Layout.immutableWrite
     dsimp only
-    rw [root]; rfl
+    rw [ite_eq_right rw,root,show l.inout slot = false from decide_eq_false owned]; rfl
   have wrapper : l.bufferRoot slot = true := by
     delta Layout.bufferRoot
     simp only [root,decl,field]
@@ -309,9 +378,12 @@ theorem wrapper_store {id : Nat} (root : l.slot slot = some (.record id)) (decl 
   change storeOp l none ⟨slot,[.field 0 ty]⟩ v = _
   delta storeOp
   rw [permitted]
+  dsimp only
+  rw [show l.inout slot = false from decide_eq_false owned]
   change fieldOp l ⟨slot,[.field 0 ty]⟩ v false = _
   delta fieldOp
-  simp [show Place.fields ⟨slot,[.field 0 ty]⟩ = true from rfl,root,wrapper,reg,valid,regular,rw,owned,guard]
+  simp [show Place.fields ⟨slot,[.field 0 ty]⟩ = true from rfl,root,wrapper,reg,valid,regular,
+    rw,Layout.inout,owned,guard]
 
 end V31
 end Oath.BIR.Generic

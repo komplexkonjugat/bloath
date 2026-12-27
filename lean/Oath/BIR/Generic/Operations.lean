@@ -285,11 +285,15 @@ def Layout.borrowPayload (l : Layout) (t : Nat) : Option BorrowType :=
     return .record t fields.length
   | _ => none
 
-def Layout.bufferType (l : Layout) (elem : Nat) : Option BufferType := do
+-- A loan supplies words from the shared heap. Object payloads live only
+-- in owned buffers; an inout object read must remain an interaction.
+def Layout.bufferType (l : Layout) (elem : Nat) (shared := false) : Option BufferType := do
   if let some w := l.elementWidth elem true then return .word w
+  guard (!shared)
   return .object (← l.borrowPayload elem)
 
 def fieldOp (l : Layout) (p : Place) (v : Nat) (load : Bool) : Decoded := do
+  guard (load ∨ (nth l.slotKinds p.slot ≠ some 4 ∧ !l.inout p.slot))
   guard (p.fields && (l.slot p.slot).isSome)
   let some (.field _ ty) := p.path.getLast? | none
   guard (nth l.regs v = some ty)
@@ -297,8 +301,9 @@ def fieldOp (l : Layout) (p : Place) (v : Nat) (load : Bool) : Decoded := do
   -- the root again at the actual access, even if the earlier read succeeded.
   if l.bufferRoot p.slot then
     let elem ← l.bufferElem p
-    if load then return (.bufField v p.slot (← l.bufferType elem) (l.inoutBuffer p.slot),[])
-    guard (nth l.slotKinds p.slot ≠ some 4 ∧ nth l.slotKinds p.slot ≠ some 5)
+    if load then
+      let shared := l.inout p.slot
+      return (.bufField v p.slot (← l.bufferType elem shared) shared,[])
   if load then pureResult l v else
     guard (!l.compactStore p)
     plainOp (.pureStore p.slot)
@@ -372,8 +377,15 @@ theorem borrowedRead_adequate (ok : borrowedRead l d slot t u i j = some (op,fie
     · contradiction
   · contradiction
 
+-- A field read requires the same place in both copies of the row.
+def fieldSource (d : Nat) (p : Place) : Option Ownership → Bool
+  | some (.copy dst (.root q)) | some (.read dst (.root q) _) =>
+    decide (dst = d ∧ p.slot = q.slot ∧ p.path = q.path)
+  | _ => false
+
 def loadOp (l : Layout) (own : Option Ownership) (d : Nat) (p : Place) : Decoded := Id.run do
-  if p.path.isEmpty && (l.inoutSequence p.slot || l.inoutBuffer p.slot) then return none
+  if l.inout p.slot && !(p.singleIndex || (p.fields && l.bufferRoot p.slot)) then return none
+  if p.fields then return if fieldSource d p own then fieldOp l p d true else none
   let some (.copy dst (.root q)) := own | do
     let some (.read dst (.root q) _) := own | return none
     if dst ≠ d ∨ p.slot ≠ q.slot then return none
@@ -389,7 +401,7 @@ def loadOp (l : Layout) (own : Option Ownership) (d : Nat) (p : Place) : Decoded
       let some (.pureOpaque _ width,_) := pureResult l d | return none
       if nth fields field ≠ some ty ∨ nth l.regs d ≠ some ty then return none
       return plainOp (.variantRead d width decl p.slot tag field [])
-    return fieldOp l p d true
+    return none
   if dst ≠ d ∨ p.slot ≠ q.slot then return none
   match p.path,q.path with
   | [],[] => return plainOp (.copy (.reg d) (.slot p.slot) false)
@@ -398,11 +410,11 @@ def loadOp (l : Layout) (own : Option Ownership) (d : Nat) (p : Place) : Decoded
     if i.reg = j.reg ∧ i.elem = j.elem ∧ i.mode = j.mode then
       return some (.guard (.load d p.slot i.reg shape) i.mode,[j.span,i.span])
     return none
-  | _,_ => return if p.path = q.path then fieldOp l p d true else none
+  | _,_ => return none
 
 def storeOp (l : Layout) (own : Option Ownership) (p : Place) (v : Nat) : Decoded := Id.run do
   if l.immutableWrite p then return none
-  if p.path.isEmpty && (l.inoutSequence p.slot || l.inoutBuffer p.slot) then return none
+  if p.derefs || (l.inout p.slot && !p.singleIndex) then return none
   if own.isSome then
     match own with
     | some (.fill (.root q) src) | some (.replace (.root q) src) =>
@@ -462,7 +474,7 @@ def bufferAccess (l : Layout) (q : Place) (idx v : Nat) (load take : Bool)
        l.reg idx ≠ some (.number ⟨64,false⟩) then return none
   let some w := l.elementWidth elem | return none
   if !load && decide (nth l.slotKinds q.slot = some 4) then return none
-  let shared := l.inoutBuffer q.slot
+  let shared := l.inout q.slot
   let c := if load then Check.bufGet v q.slot idx w shared else .bufSet q.slot idx v w shared
   return some (.guard c mode,[span])
 
@@ -532,7 +544,8 @@ def project (l : Layout) (own : Option Ownership) : Operation → Decoded
   | .BufLen d (.place p) => do
     if let some elem := l.bufferElem p then
       guard (l.reg d = some (.number ⟨64,false⟩))
-      plainOp (.bufLen d p.slot (← l.bufferType elem) (l.inoutBuffer p.slot))
+      let shared := l.inout p.slot
+      plainOp (.bufLen d p.slot (← l.bufferType elem shared) shared)
     else recordLength l d p
   | .BufGet d (.place p) i (b,s) take => bufferAccess l p i d true take b s
   | .BufSet p i v (b,s) take => bufferAccess l p i v false take b s
@@ -553,6 +566,25 @@ structure Row where
   bodyStart : Nat
   bodyLen : Nat
 
+-- Invalid writes and buffer IndexMax have no row. A valid operation
+-- outside the concrete fragment keeps its full payload as a request.
+def rowAction (l : Layout) (own : Option Ownership) (op : Operation) (payload : List Nat) : Decoded := do
+  match op with
+  | .StorePlace p _ => guard (!l.immutableWrite p)
+  | .BufGet _ _ _ (.indexMax _,_) _ | .BufSet _ _ _ (.indexMax _,_) _ => none
+  | .BufSet p .. => guard (nth l.slotKinds p.slot ≠ some 4)
+  | _ => pure ()
+  let decoded := project l own op
+  let recognized := match op with
+    | .Copy .. | .TakeSlot .. | .LoadPlace .. | .StorePlace .. | .DropSlot .. => decoded
+    | _ => if own.isNone then decoded else none
+  let (action,fields) := recognized.getD (.effect payload,[])
+  let action := match action with
+    | .direct d w id n _ => Action.direct d w id n payload
+    | .variantRead d w id slot k field _ => Action.variantRead d w id slot k field payload
+    | other => other
+  return (action,fields)
+
 def instruction (l : Layout) (ids : Locals) : Read Row := do
   let bytes ← get
   let first := l.stop - bytes.length
@@ -560,27 +592,29 @@ def instruction (l : Layout) (ids : Locals) : Read Row := do
   let origin ← opt uint
   let some code := nth table (← byte) | failure
   let op ← operands ids l.stop code
-  -- An immutable write is invalid even as an open interaction. Do not
-  -- let the opaque fallback supply an arbitrary replacement for it.
-  match op with
-  | .StorePlace p _ =>
-    guard (!l.immutableWrite p)
-    guard (!(l.bufferRoot p.slot && decide (nth l.slotKinds p.slot = some 4)))
-  | .BufGet _ _ _ (.indexMax _,_) _ | .BufSet _ _ _ (.indexMax _,_) _ => failure
-  | .BufSet p .. => guard (nth l.slotKinds p.slot ≠ some 4)
-  | _ => pure ()
   let stop ← position l.stop
-  let decoded := project l own op
-  let recognized := match code with
-    | .Copy | .TakeSlot | .LoadPlace | .StorePlace | .DropSlot => decoded
-    | _ => if own.isNone then decoded else none
-  let (action,fields) := recognized.getD (.effect (bytes.take (stop-first)),[])
-  let action := match action with
-    | .direct d w id n _ => Action.direct d w id n (bytes.take (stop-first))
-    | .variantRead d w id slot k field _ =>
-      Action.variantRead d w id slot k field (bytes.take (stop-first))
-    | other => other
+  let some (action,fields) := rowAction l own op (bytes.take (stop-first)) | failure
   return ⟨⟨action,origin,l.frame,first,stop,fields⟩,op,own,← u64,← u64⟩
+
+theorem instruction_action (ok : (instruction l ids).run bytes = some (r,rest)) :
+    rowAction l r.ownership r.op (bytes.take (r.instruction.stop - r.instruction.first)) =
+      some (r.instruction.action,r.instruction.fields) := by
+  simp only [instruction,StateT.run_bind,StateT.run_get,Option.pure_def,Option.bind_eq_bind,
+    Option.bind_some,Option.bind_eq_some_iff] at ok
+  obtain ⟨⟨own,a⟩,_,⟨origin,b⟩,_,⟨tag,c⟩,_,ok⟩ := ok
+  dsimp only at ok
+  split at ok
+  · simp only [StateT.run_bind,Option.bind_eq_bind,Option.bind_eq_some_iff] at ok
+    obtain ⟨⟨op,d⟩,_,⟨stop,e⟩,_,ok⟩ := ok
+    dsimp only at ok
+    split at ok
+    · simp only [StateT.run_bind,StateT.run_pure,Option.pure_def,Option.bind_eq_bind,
+        Option.bind_eq_some_iff] at ok
+      obtain ⟨_,_,_,_,eq⟩ := ok
+      cases eq
+      assumption
+    · contradiction
+  · contradiction
 
 def endBlock (l : Layout) (blocks : Nat) : Read (Terminator × Instruction) := do
   let first ← position l.stop
