@@ -2,6 +2,94 @@
 namespace integration
 
 @timeout(secs: 180)
+test "a private Boolean function has the same verification root alone, in a batch and through its pin" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-private")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let src = "namespace bits
+        @oath priv fn low(x: u64) -> bool { x & 1 == 1 }
+        @oath pub fn high(x: u64) -> u64 { x }
+        pub fn main() -> u8 { if low(3) { 7 } else { 0 } }"
+    for path in ["bits.blood","."] {
+        let dir = if path == "." { "${temp.path()}/package" } else { "${temp.path()}/single" }
+        std.sys.Fs.make_dir_all(dir)?
+        if path == "." {
+            std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"bits\", entry: \"bits.main\" }")?
+        }
+        let file = "$dir/bits.blood"
+        std.sys.Fs.write_atomic(file,src)?
+        for verb in ["prove","check","goals"] {
+            let single = report(exe,dir,[verb.clone(),path.clone(),"low"],0)?
+            let batch = report(exe,dir,[verb.clone(),path.clone()],0)?
+            let verdict = if verb == "goals" { "OBLIGATIONS" } else { "PROVED" }
+            assert batch.len() == 2 && batch.at(0)? == single
+            assert single.get("target")?.as_str() == .Some("bits.low") && single.get("verdict")?.as_str() == .Some(verdict.clone())
+            assert batch.at(1)?.get("target")?.as_str() == .Some("bits.high") && batch.at(1)?.get("verdict")?.as_str() == .Some(verdict)
+        }
+        let none = report(exe,dir,["refute",path.clone(),"low"],2)?
+        assert (none.get("reason")?.as_str() ?? "").contains("no confirmed counterexample")
+        // The standalone root must also work without any public caller.
+        let only = if path == "." { src.replace("@oath pub","pub") }
+            else { "namespace bits\n@oath priv fn low(x: u64) -> bool { x & 1 == 1 }" }
+        std.sys.Fs.write_atomic(file,only)?
+        assert report(exe,dir,["prove",path.clone()],0)?.at(0)?.get("proof")?.is_object()
+        let pin = report(exe,dir,["pin",path.clone(),"low","--hash-only"],0)?
+        assert pin.get("result")?.as_str() == .Some("bool") && report(exe,dir,["pin",path.clone()],0)? == pin
+        let proof = report(exe,dir,["prove",path.clone(),"low","--out","low.ogp"],0)?
+        assert proof.get("oath_hash")? == pin.get("oath_hash")?
+        let _ = invoke(exe,dir,["replay",path.clone(),"low","low.ogp"],0)?
+        let _ = invoke(exe,dir,["check",path.clone()],0)?
+        if path == "." {
+            let built = invoke(exe,dir,["build","--explain"],0)?
+            assert built.stdout.contains("PROVED  bits.low") && built.stdout.contains("pinned by oath.lock")
+            let _ = invoke("$dir/bits",dir,[],7)?
+        }
+        std.sys.Fs.write_atomic(file,only.replace("== 1","== 0"))?
+        let bad = report(exe,dir,["refute",path.clone()],1)?.get("counterexample")?
+        assert bad.get("expected")?.as_u64() == .Some(0) && bad.get("observed")?.as_u64() == .Some(1)
+        let _ = invoke(exe,dir,["replay",path.clone(),"low","bits.low.ocv"],1)?
+    }
+}
+
+@timeout(secs: 120)
+test "generic markers are refused before specialization and compiler errors retain diagnostics" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-generic")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"pick\", entry: \"pick.main\" }")?
+    let src = "namespace pick\n@oath pub fn id<T>(move x: T) -> T { x }"
+    let file = "$dir/id.blood"
+    std.sys.Fs.write_atomic(file,src)?
+    for body in ["7","id<u8>(7)"] {
+        std.sys.Fs.write_atomic("$dir/main.blood","namespace pick\npub fn main() -> u8 { $body }")?
+        for verb in ["prove","check","goals"] {
+            let single = report(exe,dir,[verb.clone(),".","id"],2)?
+            let batch = report(exe,dir,[verb.clone(),"."],2)?
+            assert batch.len() == 1 && batch.at(0)? == single
+            assert single.get("verdict")?.as_str() == .Some("UNKNOWN")
+            assert (single.get("reason")?.as_str() ?? "").contains("generic @oath function pick.id")
+        }
+        for explain in [false,true] {
+            let args: Vec<str> = ["build"]
+            if explain { args.push("--explain") }
+            let refused = invoke(exe,dir,move args,2)?
+            assert refused.stderr.contains("generic @oath function pick.id") && !std.sys.Fs.exists("$dir/pick")?
+        }
+    }
+    std.sys.Fs.write_atomic(file,src.replace("@oath ",""))?
+    let _ = invoke(exe,dir,["build"],0)?
+    let _ = invoke("$dir/pick",dir,[],7)?
+    std.sys.Fs.write_atomic(file,"namespace pick\n@oath priv fn broken(x: u64) -> u64 { missing(x) }")?
+    let bad = report(exe,dir,["prove","id.blood","broken"],2)?
+    assert bad.get("verdict")?.as_str() == .Some("UNKNOWN") && (bad.get("reason")?.as_str() ?? "").trim() != ""
+}
+
+@timeout(secs: 180)
 test "a pinned project checks a rewrite, replays both outcomes and preserves the last good binary" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {

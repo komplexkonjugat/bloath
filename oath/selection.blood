@@ -11,6 +11,7 @@ struct Capture {
     marked: Vec<Target> = []
     declared: Vec<Target> = []
     private_names: Set<str> = Set.new()
+    generic_markers: Vec<Target> = []
     functions: Set<str> = Set.new()
     sequences: Set<str> = Set.new()
     other: Set<str> = Set.new()
@@ -64,6 +65,24 @@ priv fn rejected(path: str, source: str, diags: Vec<blood.Diag>) -> str {
     blood.diag.render_fault_with_context(fault, .Some(move ctx), .Compact)
 }
 
+fn generic_marker_problem(name: str) -> Problem {
+    Problem { why: "generic @oath function $name is unsupported; mark a concrete wrapper instead" }
+}
+
+fn generic_function(item: blood.SurfaceItem) -> bool {
+    item.kind is .Fn { generics, .. } && generics.len() != 0
+}
+
+// Do not let a private generic in a different package shadow a concrete
+// public function. Leave ambiguous explicit names to Blood's resolver;
+// describe checks the declaration of the actual linked definition.
+fn Capture.marked_generic(input: Capture, t: Target) -> bool {
+    if !input.generic_markers.any(|g| g.name == t.name && (t.file == "" || g.file == t.file)) { return false }
+    if t.file != "" { return true }
+    let matches = [d.file.clone() for d in input.declared if d.name == t.name]
+    matches.len() == 1
+}
+
 fn Capture.include(mut capture: Capture, path: str, source: str, display: str = "") fails { Problem } {
     capture.held.insert(path.clone(), blood.query.as_digest(blood.ingest.source_digest(source)))
     let label = if display == "" { path } else { display }
@@ -97,6 +116,9 @@ fn Capture.include(mut capture: Capture, path: str, source: str, display: str = 
                 if capture.refusal == "" { capture.refusal = rejected(label, source, diags) }
                 true
             }
+        }
+        if marked && generic_function(item) {
+            capture.generic_markers.push(Target { name: name.clone(), file: if capture.single_file { "" } else { path.clone() } })
         }
         if marked && path.starts_with(capture.prefix) {
             let file = if capture.single_file { "" } else { path.clone() }

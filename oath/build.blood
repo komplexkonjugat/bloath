@@ -319,13 +319,14 @@ priv fn Project.checkout(pr: Project, inv: blood.drive.CliInvocation, mut tool: 
     let lib = if pr.local_std { blood.drive.QueryStd {} } else { tool.lib.clone() }
     let query = blood.drive.qv2_b2b_prepare_at(inv,pr.root,mut lib,tool.id,inv.cmd,pr.roots,.None,[],mut prof)
         ?? fail Problem { why: "cannot read the build checkout" }
-    let read = match query { .Ok(v) => v, .Err(e) => fail Problem { why: e.text } }
+    let read = match query { .Ok(v) => v, .Err(e) => fail compiler_problem(e,pr.entry) }
     errdefer read.cs.close()
-    if !read.cs.is_clean() { fail Problem { why: blood.drive.qv2_b2b_verdict(mut read,.Compact,"build").text } }
+    if !read.cs.is_clean() { fail compiler_problem(blood.drive.qv2_b2b_verdict(mut read,.Compact,"build"),pr.entry) }
     if read.roots.len() != 1 || read.root != pr.root || read.target != pr.target.triple() ||
        !(read.program.purpose is .Ordinary) { fail Problem { why: "unexpected build selection" } }
     if pr.local_std { check_local_std(mut tool.lib,read)? }
     if pr.kind is .Executable { pr.check_entry(mut read)? }
+    check_generic_markers(mut read)?
     read
 }
 

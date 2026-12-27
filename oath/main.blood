@@ -346,6 +346,16 @@ priv fn verify_contract(tool: Compiler, mut batch: Checkout, input: Capture, opt
                 if site is .Some(at) { report.unknown_at = .Some(locate(p, at)) }
                 report.diagnostic = move diagnostic
                 report.reason = why
+                // A plain function may exceed the scalar trace fragment
+                // (for example two u64 inputs). Only a translation refusal
+                // can take this route. Keep failed proofs and budgets final.
+                if opt.can_inspect() && p.contract_policy() is .Source && p.sources[0].clauses.len() == 0 &&
+                   (try trace(p)) is .Err && (try inspect_safety(tool,mut batch,input,opt,target)) is .Ok(local) {
+                    if local.verdict == "PROVED" && local.safety is .Some(SafetyReview { guard_free: true, .. }) {
+                        return local
+                    }
+                    report.safety = move local.safety
+                }
                 return report
             }
         }
@@ -370,7 +380,7 @@ priv fn verify_target(tool: Compiler, mut batch: Checkout, input: Capture, opt: 
 {
     let r = if opt.safety { Report { file: opt.file.clone(), target: target.name.clone() } }
         else { verify_contract(tool,mut batch,input,opt,target) }
-    if !opt.can_inspect() || r.code() != 2 || r.goals != "" || r.diagnostic is .Some { return r }
+    if !opt.can_inspect() || r.code() != 2 || r.goals != "" || r.diagnostic is .Some || r.safety is .Some { return r }
     let reviewed = try { inspect_safety(tool,mut batch,input,opt,target)? } catch {
         Problem { why } => {
             if opt.safety || r.reason.contains("self-contained BIR entry") { r.reason = why }
@@ -394,7 +404,8 @@ fn verify_batch(mut tool: Compiler, input: Capture, db: str, opt: Options, targe
     let reports: Vec<Report> = []
     let batch = try { tool.prepare(input, db, targets)? } catch {
         Problem { why } => {
-            if input.refusal == "" && targets.len() == 1 && opt.can_inspect() && lock.find(targets[0].name) is .None {
+            if input.refusal == "" && targets.len() == 1 && !input.marked_generic(targets[0]) &&
+               opt.can_inspect() && lock.find(targets[0].name) is .None {
                 if (try program_safety(mut tool,input,db,opt,targets[0])) is .Ok(r) { return [r.clone()] }
             }
             if input.refusal != "" || targets.len() == 1 || input.single_file && opt.can_inspect() &&

@@ -18,6 +18,34 @@ priv struct BuildFunction {
     clauses: bool
 }
 
+// An unused generic has no unit in the link. Inspect declarations in the
+// selected package, including files other than the entry's. A dependency's
+// actual specializations are checked separately in build_function.
+fn check_generic_markers(mut read: blood.drive.Qv2Read) needs { std.sys.Fs } fails { Problem } {
+    let bad = Problem { why: "cannot identify the package for @oath discovery" }
+    let .Member(id) = read.roots[0].product.subject else { fail bad }
+    let owner = read.cs.binding(id) ?? fail bad
+    let scratch = blood.parse_scratch_new()
+    for f in read.program.files {
+        let pkg = blood.ingest.pkg_id_of_path(read.program.pkgs,f.path)
+        if read.program.names.get_cloned(pkg) != .Some(owner.pkg.clone()) { continue }
+        let path = project_path(read.root,read.program.package_cache,f.path)?
+        let text = read_source(path)?
+        if read.observed.get_cloned(f.path) != .Some(blood.query.as_digest(blood.ingest.source_digest(text))) {
+            fail Problem { why: "source changed during @oath discovery: ${f.path}" }
+        }
+        let tree = try { blood.resolve.parse_for_unit_with_scratch(f.path,f.batch,text,mut scratch)? }
+            catch { blood.Rejected { diags } => fail Problem { why: rejected(f.path,text,diags) } }
+        for item in tree.items {
+            if !generic_function(item) { continue }
+            let marked = try { blood.resolve.oath_marked(item)? }
+                catch { blood.Rejected { diags } => fail Problem { why: rejected(f.path,text,diags) } }
+            if marked { fail generic_marker_problem(blood.surface_binding(tree,item)) }
+        }
+        blood.parse_scratch_recycle(mut scratch,move tree)
+    }
+}
+
 priv fn build_function(ctx: blood.diag.StoreSpanContext, id: blood.link.UnitId, def: blood_core.DefName)
     -> Option<BuildFunction> fails { Problem } {
     let bad = Problem { why: "cannot identify @oath declaration in ${ctx.path}" }
@@ -25,8 +53,10 @@ priv fn build_function(ctx: blood.diag.StoreSpanContext, id: blood.link.UnitId, 
     if tree.items.len() != 1 { fail bad }
     let item = tree.items[0]
     let .Fn { .. } = item.kind else { return .None }
+    let marked = blood.resolve.oath_marked(item) ?? fail bad
+    if marked && generic_function(item) { fail generic_marker_problem(blood.surface_binding(tree,item)) }
     .Some(BuildFunction { id, def: def.clone(), file: ctx.path.clone(), views: sequence_parameters(tree,item),
-                          marked: blood.resolve.oath_marked(item) ?? fail bad, clauses: item.contracts.len() != 0 })
+                          marked, clauses: item.contracts.len() != 0 })
 }
 
 priv fn check_contract(p: Program, opt: Options, mut report: Report) -> ReleaseProof
@@ -211,32 +241,11 @@ priv fn CheckedBuild.authorize(mut checked: CheckedBuild, pr: Project, move p: P
     true
 }
 
-// A cheap negative filter, never authority for an edit. Avoid relinking
-// functions with no checked arithmetic or indexed operations.
-priv fn has_guards(f: compiler.BirFunction) -> bool {
-    for b in f.blocks {
-        for inst in b.insts {
-            match inst.op {
-                .Binary { op, .. } => if binary_action(op).1 { return true }
-                .Unary { op: .IntNegChecked, .. } => return true
-                .BufGet | .BufSet => return true
-                .LoadPlace { place, .. } | .StorePlace { place, .. } =>
-                    if place.projections.any(|p| p is .Index) { return true }
-                _ => {}
-            }
-        }
-    }
-    false
-}
-
 priv fn CheckedBuild.automatic(mut checked: CheckedBuild, pr: Project, row: BuildFunction, required: bool, sites: blood.drive.ImportSites,
                                prog: blood.query.ClosedBundle, plan: blood.emit.ShardPlan, inp: blood.emit.DirectEmitInput)
     -> bool needs { std.sys.Fs } fails { Problem }
 {
     let i = prog.unit_by_id.get_cloned(row.id) ?? fail Problem { why: "missing safety unit" }
-    let unit = prog.units[i].unit
-    let f = blood.link.decode_unit_frame(unit,unit.unit.body) ?? fail Problem { why: "missing safety frame" }
-    if !has_guards(f) && !pr.explain { return false }
     let original = safety_link(prog,i)?
     let image = safety_image(original.view_of())?
     let m = image.wire.module
@@ -244,13 +253,13 @@ priv fn CheckedBuild.automatic(mut checked: CheckedBuild, pr: Project, row: Buil
     let source = describe(sites,row.def,false,body)?
     if source.file != row.file { fail Problem { why: "safety entry source changed" } }
     let suggestion = suggest_safety(original.view_of(),0)?
-    if suggestion is .None && !required && !pr.explain { return false }
     let review = review_safety(original.view_of(),image,source,suggestion)?
     let complete = review.complete() && !row.clauses
     if required && !complete {
         fail Problem { why: "incomplete @oath safety proof\n${review.render(pr.root)}" }
     }
     if pr.explain {
+        if required && review.guard_free { checked.details.push("PROVED  ${source.name} (guard-free)\n") }
         for g in review.remaining {
             checked.details.push("  kept ${g.operation} check at ${g.at.render(pr.root)}: ${g.obligation}\n")
         }

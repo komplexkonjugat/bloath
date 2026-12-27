@@ -89,6 +89,9 @@ priv fn describe(sites: blood.drive.ImportSites, name: blood_core.DefName, singl
         catch { _ => fail Problem { why: "cannot recover the contract of $full" } }
     if tree.items.len() != 1 { fail Problem { why: "expected one item for $full" } }
     let .Fn { params, .. } = tree.items[0].kind else { fail Problem { why: "expected a function: $full" } }
+    if generic_function(tree.items[0]) && (blood.resolve.oath_marked(tree.items[0]) ?? fail generic_marker_problem(full)) {
+        fail generic_marker_problem(full)
+    }
     if !contract_traps_match(f, tree, ctx.smap.prefix_bytes, ctx.smap.expr_spans) {
         fail Problem { why: "linked contract checks do not match the declared clauses of $full" }
     }
@@ -158,7 +161,7 @@ fn link_program(prog: blood.query.ClosedBundle, link: blood.query.LinkInputs, si
     let linked = try {
         blood.link.link_bir_named(units, prog.sigs, [], [], [], prog.target, abi, .Some(entry), .AllowWithProof, .Refuse)?
     } catch {
-        compiler.BodyGap { reason } => fail Problem { why: reason }
+        compiler.BodyGap { reason } if reason.trim() != "" => fail Problem { why: reason }
         _ => fail Problem { why: "Blood could not link the selected function as a self-contained BIR entry" }
     }
     if linked.gaps.len() != 0 { fail Problem { why: "gaps in selected closure" } }

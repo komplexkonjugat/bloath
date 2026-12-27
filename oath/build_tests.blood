@@ -1,5 +1,13 @@
 namespace oath
 
+test "a compiler refusal always names a problem even when the renderer has no text" {
+    let e = blood.diag.Rendered { text: "", code: 1 }
+    assert compiler_problem(e,"bits.low").why.contains("bits.low")
+    e.text = " \n"
+    e.compact_text = .Some("service_wiring: missing provider")
+    assert compiler_problem(e,"bits.low").why == "service_wiring: missing provider"
+}
+
 test "project output follows the selected entry and target" {
     let elf = blood.drive_core.Target.parse("x86_64-unknown-linux-gnu")?
     let wasm = blood.drive_core.Target.parse("wasm32-unknown-unknown")?

@@ -9,7 +9,7 @@ to pin the specification outside the implementation.
 | How to state the promise | Inputs and result | Where to start |
 |---|---|---|
 | Inline `requires` / `ensures` | Scalar `Report` entry, at most 64 input bits in total | [Contract attachments](PROOFS.md#attaching-a-proof-to-a-blood-function) |
-| Direct Blood reference oath | One word input, inclusive interval, word result, matching candidate interface | [Pin a Blood function](OATHS.md#direct-blood-reference-oaths) |
+| Direct Blood reference oath | One word input, inclusive interval, word or `bool` result, matching candidate interface | [Pin a Blood function](OATHS.md#direct-blood-reference-oaths) |
 | Scalar oath | Integer words, including nonnegative `i64`; same `Report` limit | [Domain, reference and admission](OATHS.md#review-the-oath) |
 | Slice oath | `Library` entry with at least one borrowed view; `[u32]`, `[u32; N]`, `u32` and `u64` parameters; word result | [Bounds, exactness and admission](SLICES.md#separate-safety-from-sortedness) |
 | Safety of a read-only function | Same view types, every represented argument, any normal result | [Search with unrestricted lengths](SLICES.md#prove-safety-for-every-represented-length) |
@@ -35,6 +35,21 @@ to select all members. A standalone file still selects just that file.
 An exact function name takes precedence. You can omit the
 namespace for a unique function or method: `Meter.twice` can select
 `app.Meter.twice`. If two namespaces match, give the full name.
+
+You can select a private function directly, even in a file without a
+`main`. For example, save this as `bits.blood` and run `blood-oath prove
+bits.blood low` or `blood-oath check bits.blood`:
+
+```blood
+@oath priv fn low(x: u64) -> bool { x & 1 == 1 }
+```
+
+Verification preserves the function's visibility. A build still needs a
+valid program entry or library export. Put `@oath` on a concrete function.
+For a generic helper, mark a wrapper that fixes its type arguments.
+`prove`, `check` and `goals` report `UNKNOWN` for a marked generic.
+`build` also refuses a marked generic in the selected package, even when
+the program never calls it.
 
 Blood Oath's [embedded compiler](../integration/blood-0.0.24.patch)
 recognizes `@oath`. For a package you also build with stock Blood, leave
@@ -98,7 +113,7 @@ build. Only these entries and the helpers they call, directly or indirectly,
 qualify for proof-directed optimization. Blood Oath leaves all other
 functions to stock Blood, with no safety analysis, `--explain` lines or
 changes to BIR or LLVM IR. With no entries, `--explain` reports
-`0 verified, 0 optimized in LLVM IR`.
+`0 verified, 0 optimized in LLVM IR`. The flag changes only the report.
 
 From `release-examples/`, `blood-oath build prime --release -o prime.so`
 selects a shared library because the package declares FFI symbols without
@@ -128,6 +143,15 @@ Both exit 2. `load` reports `CONDITIONAL`: six arithmetic checks across
 three blocks need bounds on every visit. `synth` reports `UNKNOWN` with
 eight remaining checks, including a `BufGet` on `k.context`. This is
 read-only inspection. The guarded blocks stay checked.
+
+A pure function with no contract clauses can have a complete safety
+proof even when it contains no checks to remove. For example,
+`fn mask(x: u64, y: u64) -> u64 { x ^ y }` exceeds the scalar input limit.
+The local checker verifies every instruction and terminator and checks
+the flow proof against the linked function. The report shows
+`safety.guard_free: true`. Calls, assertions, traps and unmodeled
+operations prevent this result. This proof covers local safety only.
+It gives no termination guarantee and authorizes no edits.
 
 In a loop such as `while i < xs.len { n = xs[i]; i += 1 }`, the
 [checker](../oath/safety_conditions.blood) relates the length register
