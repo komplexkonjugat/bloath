@@ -239,30 +239,51 @@ priv fn check_safety_module(spec: oath.core.Module, certificate: [u8]) -> (oath.
 // Zero proposed edits says nothing about safety. For a guard-free frame,
 // require a closed transfer for every operation and check the complete
 // flow theorem on the original. There is no guard theorem or edit request.
-fn guard_free_flow(src: [u8], image: SafetyImage) -> Option<(oath.core.Usage,u64)> fails { Problem } {
+fn guard_free_flow(src: [u8], image: SafetyImage, params: Vec<str>) -> Result<(oath.core.Usage,u64),str> fails { Problem } {
     let m = image.wire.module
     let f = m.functions[0].function
     // A marked unary i64 entry uses the bounded reference policy.
-    if f.params.len() == 1 && (is_signed(m,f.return_type) || is_signed(m,f.params[0].ty)) { return .None }
-    if f.def != m.entry || f.needs.len() != 0 || f.fails is .Some || f.uses_arena || f.budget is .Some ||
-       f.wired.len() != 0 || f.call_caps.len() != 0 || f.call_muts.len() != 0 ||
-       f.params.any(|p| p.convention != .Read) || !f.blocks.any(|b| b.term is .Return) { return .None }
+    if f.params.len() == 1 && (is_signed(m,f.return_type) || is_signed(m,f.params[0].ty)) {
+        return .Err("unary i64 entry requires a bounded reference")
+    }
+    if f.def != m.entry { return .Err("different entry function") }
+    if f.needs.len() != 0 { return .Err("needs") }
+    if f.fails is .Some { return .Err("fails") }
+    if f.uses_arena { return .Err("arena use") }
+    if f.budget is .Some { return .Err("function budget") }
+    if f.wired.len() != 0 { return .Err("wired services") }
+    if f.call_caps.len() != 0 { return .Err("call capabilities") }
+    if f.call_muts.len() != 0 { return .Err("mutable call arguments") }
+    for i in 0..f.params.len() {
+        let mode = f.params[i].convention
+        if mode is .Read { continue }
+        // The linked frame renames source parameters to local0, local1, ...
+        let name = params.get_cloned(i) ?? "#${i+1}"
+        return .Err(if mode is .Inout { "mut parameter $name" } else { "move parameter $name" })
+    }
+    if !f.blocks.any(|b| b.term is .Return) { return .Err("no return block") }
     let flow = safety_flow(m,0)?
     for i in 0..f.blocks.len() {
         let b = f.blocks[i]
-        if !(b.term is .Return | .Jump | .Branch | .Switch) { return .None }
+        if !(b.term is .Return | .Jump | .Branch | .Switch) {
+            return .Err(if b.term is .Trap { "Trap" } else { "Interrupt" })
+        }
         for j in 0..b.insts.len() {
             let a = flow.blocks[i].ops[j]
             // In particular, inferred indices, NoWrap, NonZero and
             // InRange still have premises even without an emitted check.
             if a.checked || !(a.rule is .Literal | .Copy | .Take | .Cast | .Compare | .Fill | .Length | .Mask | .Bits ||
                 b.insts[j].op is .Binary { op: .IntAddWrap | .IntSubWrap | .IntMulWrap, .. } && !(a.rule is .Opaque)) {
-                return .None
+                let inst = b.insts[j]
+                if inst.op is .Binary { op, .. } && binary_rule(op) is .Some((name,_,_)) { return .Err(name) }
+                if inst.op is .Unary { op: .IntNegNoWrap, .. } { return .Err("IntNegNoWrap") }
+                return .Err(compiler.bir_op_name(inst.op))
             }
         }
     }
-    let plan = oath.prover.propose(flow) ?? return .None
-    if plan.sites.len() != 0 || plan.results.any(|row| row.any(|r| r.shape is .Unknown)) { return .None }
+    let plan = oath.prover.propose(flow) ?? return .Err("unproved flow")
+    if plan.sites.len() != 0 { return .Err("flow requires guard proofs") }
+    if plan.results.any(|row| row.any(|r| r.shape is .Unknown)) { return .Err("unproved flow") }
     verify_original(image,0)?
     let key = ("oath.guard-free.v1",sha(src),plan.clone())
     let spec = safety_module(sha(blood.codec.pack(key).view_of()),conditions(flow,plan)?,[])?
@@ -271,7 +292,7 @@ fn guard_free_flow(src: [u8], image: SafetyImage) -> Option<(oath.core.Usage,u64
     let yes = g.prim(.True)
     let refl = g.builtin(.Refl,[b,yes])
     let proof = spec.certificate([g.close(refl)?]) ?? fail Problem { why: "guard-free certificate limit" }
-    .Some(check_safety_module(spec,proof.view_of())?)
+    .Ok(check_safety_module(spec,proof.view_of())?)
 }
 
 fn replay_safety(src: [u8], frame: u64, p: SafetyProof, approved: Vec<InputBound> = []) -> SafetyVerdict fails { Problem } {

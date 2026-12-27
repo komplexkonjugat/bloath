@@ -184,6 +184,32 @@ test "guard-free builds check every operation and --explain changes only the rep
     }
 }
 
+@timeout(secs: 120)
+test "guard-free refusals name the blocking operation or parameter" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-guard-free-refusal")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"gf\", entry: \"gf.main\" }")?
+    for (mode,body,why) in [("","(x ^ y) / 2","IntDivNonZero"),("","(x ^ y) << 1","ShlInRange"),
+                            ("mut ","x = x ^ y; x","mut parameter x")] {
+        std.sys.Fs.write_atomic("$dir/gf.blood","namespace gf
+            @oath pub fn target(${mode}x: u64, y: u64) -> u64 { $body }
+            pub fn main() -> u8 { let x = 1u64; target(${mode}x,2).to_u8() }")?
+        let r = report(exe,dir,["prove",".","target"],2)?
+        assert r.get("verdict")?.as_str() == .Some("UNKNOWN")
+        assert r.get("safety")?.get("unmodeled")?.at(0)?.as_str() == .Some(why.clone())
+        let proof = invoke(exe,dir,["prove",".","target"],2)?
+        assert proof.stdout.contains("unmodeled   $why")
+        let plain = invoke(exe,dir,["build"],2)?
+        let explained = invoke(exe,dir,["build","--explain"],2)?
+        assert plain.stderr.contains("UNKNOWN  gf.target") && plain.stderr.contains("unmodeled   $why")
+        assert explained.stderr == plain.stderr
+    }
+}
+
 priv struct TrapCalls {
     bounds: u64 = 0
     overflow: u64 = 0

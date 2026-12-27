@@ -153,11 +153,15 @@ fn review_safety(src: [u8], image: SafetyImage, source: Source, proof: Option<Sa
         }
     }
     if bounds.len() == 0 && proof is .None && source.clauses.len() == 0 && s.inferred.len() == 0 &&
-       s.remaining.len() == 0 && s.stock_only.len() == 0 && s.unmodeled.len() == 0 &&
-       guard_free_flow(src,image)? is .Some((usage,nodes)) {
-        s.guard_free = true
-        s.nodes = nodes
-        s.fuel = usage.fuel
+       s.remaining.len() == 0 && s.stock_only.len() == 0 && s.unmodeled.len() == 0 {
+        match guard_free_flow(src,image,source.params)? {
+            .Err(why) => s.unmodeled.push(why)
+            .Ok((usage,nodes)) => {
+                s.guard_free = true
+                s.nodes = nodes
+                s.fuel = usage.fuel
+            }
+        }
     }
     if bounds.len() == 0 && s.remaining.len() != 0 && suggest_versions(src,image,0)? is .Some(p) {
         let version = check_versions(src,0,p)?
