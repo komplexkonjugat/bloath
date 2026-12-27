@@ -296,7 +296,8 @@ theorem data_decode :
     row [0,0,4,4,4,3,4,0,0] = some (.complement 4 1 4,[]) ∧
     row [0,0,4,2,0,4,2,0,0] = some (.complement 2 8 2,[]) ∧
     row [0,0,5,5,5,16,5,5,0,0] = some (.pureOpaque 5 0,[]) ∧
-    openRow [0,0,5,5,5,19,5,5,0,0] ∧
+    row [0,0,5,5,5,19,5,5,0,0] = some (.pureOpaque 5 0,[]) ∧
+    openRow [0,0,5,5,5,20,5,5,0,0] ∧
     plain ⟨8,false⟩ 34 3 9 = some 6 ∧ plain ⟨8,true⟩ 35 128 9 = some 192 := by
   decide +kernel
 
@@ -307,6 +308,34 @@ def dataLayout : V31.Layout :=
 def castLayout : V31.Layout :=
   {vecLayout with types := [.number ⟨64,true⟩,.number ⟨64,false⟩,.float 32,.float 64,.float 16],
                   regs := [0,1,2,3,4]}
+
+def sampleLayout (w : Nat) := {mixedLayout with types := [.float w,.number ⟨64,false⟩,.slice 0]}
+
+theorem float_decode :
+    row [0,0,6,3,2,3,7,2,0,0] castLayout = some (.pureOpaque 3 0,[]) ∧
+    row [0,0,5,3,3,19,3,3,0,0] castLayout = some (.pureOpaque 3 0,[]) ∧
+    row indexRow (sampleLayout 32) = some (.guard (.load 1 0 0) .checked,
+      [⟨9,10,.ownership⟩,⟨18,19,.bounds⟩]) ∧
+    row ((indexRow.set 9 1).set 18 1) (sampleLayout 64) = some (.guard (.load 1 0 0) .proved,
+      [⟨9,10,.ownership⟩,⟨18,19,.bounds⟩]) := by decide +kernel
+
+theorem float_refusal :
+    openRow [0,0,6,3,2,3,7,3,0,0] castLayout ∧
+    openRow [0,0,6,2,3,2,7,3,0,0] castLayout ∧
+    openRow [0,0,6,2,3,2,8,3,0,0] castLayout ∧
+    openRow [0,0,5,3,3,19,3,2,0,0] castLayout ∧
+    openRow [0,0,5,2,3,19,3,3,0,0] castLayout ∧
+    openRow [0,0,5,4,4,19,4,4,0,0] castLayout ∧
+    openRow [0,0,5,1,1,19,1,1,0,0] castLayout ∧
+    openRow [1,3,3,0,2,0,5,3,3,19,3,3,0,0] castLayout ∧
+    openRow indexRow (sampleLayout 16) ∧
+    openRow indexRow {sampleLayout 32 with regs := [0,0,1]} ∧
+    openRow [1,2,1,0,0,1,2,0,0,2,3,0,34,1,0,1,2,0,0,2,3,0,0] (sampleLayout 32) ∧
+    openRow (indexRow.set 9 1) (sampleLayout 32) ∧
+    openRow (indexRow.set 7 2) (sampleLayout 64) ∧
+    openRow [0,0,35,0,1,2,0,0,0,1,0,0] (sampleLayout 32) := by
+  repeat' apply And.intro
+  all_goals decide +kernel
 
 theorem floatCast_decode :
     row [0,0,6,2,1,2,4,1,0,0] castLayout = some (.pureOpaque 2 0,[]) ∧

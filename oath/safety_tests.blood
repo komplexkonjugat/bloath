@@ -99,6 +99,105 @@ test "integer to float casts validate both registers and supply no numeric fact"
     }
 }
 
+test "floating division and widening preserve unrelated facts and accept exceptional results" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let bytes = local_image("fn f(x: f32, y: f64) -> (f32,f64) { (x / x, x.to_f64() / y) }")?
+    let image = safety_image(bytes.view_of())?
+    assert guard_free_flow(bytes.view_of(),image,[])? is .Ok
+    let m = image.wire.module
+    let f = m.functions[0].function
+    let seen = 0u64
+    for inst in f.blocks[0].insts {
+        let bad = inst.clone()
+        match inst.op {
+            .Cast { dst, src, src_ty, dst_ty, kind: .FloatExtend } => {
+                bad.op = .Cast { dst, src: dst, src_ty, dst_ty, kind: .FloatExtend }
+                assert safety_action(f,m.types,bad).rule is .Opaque
+                bad.op = .Cast { dst, src, src_ty, dst_ty, kind: .Bitcast }
+            }
+            .Binary { dst, operand_ty, lhs, rhs, op: .FloatDiv } => {
+                let types = m.types.clone()
+                types[operand_ty.to_u64()] = .Scalar { scalar: .F16 }
+                assert safety_action(f,types,inst).rule is .Opaque
+                bad.op = .Binary { dst, operand_ty, lhs, rhs: std.u32.MAX, op: .FloatDiv }
+                assert safety_action(f,m.types,bad).rule is .Opaque
+                bad.op = .Binary { dst, operand_ty, lhs, rhs, op: .FloatRem }
+            }
+            _ => continue
+        }
+        let a = safety_action(f,m.types,inst)
+        assert a.rule is .PureOpaque && a.value == 0 && !a.checked
+        assert safety_action(f,m.types,bad).rule is .Opaque
+        bad.op = inst.op.clone()
+        bad.ownership = .Some(.CopyReg { dst: 0, src: .Inspect(0) })
+        assert safety_action(f,m.types,bad).rule is .Opaque
+        seen += 1
+    }
+    assert seen == 3
+    let zero = blood.eval.Val.Bits { bits: 0 }
+    assert blood.eval.scalar_fold_binary(.Scalar { scalar: .F32 },.FloatDiv,zero,zero) is .Some(.Bits { bits: 0x7fc00000 })
+    let one = blood.eval.Val.Bits { bits: 1.0f64.to_bits() }
+    assert blood.eval.scalar_fold_binary(.Scalar { scalar: .F64 },.FloatDiv,one,zero) is .Some(.Bits { bits: 0x7ff0000000000000 })
+}
+
+test "copied floating slice elements need the current index and both matching bounds tags" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    for (body,safe) in [("i < xs.len()",true),("i <= xs.len()",false),("i < ys.len()",false)] {
+        let bytes = local_image("fn f(xs: [f32], ys: [f32], i: u64, d: f64) -> f64 {
+            if $body { xs[i].to_f64() / d } else { 0.0 }
+        }")?
+        let src = bytes.view_of()
+        let image = safety_image(src)?
+        assert (inferred_indices(src,image)? is .Some) == safe
+        assert propose_safety(src,image,0)? is .None
+        assert guard_free_flow(src,image,[])? is .Err
+        if !safe { continue }
+        let m = image.wire.module
+        let f = m.functions[0].function
+        let found = false
+        for b in f.blocks {
+            for inst in b.insts {
+                let .LoadPlace { dst, place } = inst.op else { continue }
+                if place.projections.len() != 1 { continue }
+                let .Index { index, elem_ty, .. } = place.projections[0] else { continue }
+                let a = safety_action(f,m.types,inst)
+                assert a.rule is .Load && a.width == 32 && !a.checked
+                let bad = inst.clone()
+                let path = place.clone()
+                path.projections[0] = .Index { index, elem_ty, bounds: .IndexMax { max: 3 } }
+                bad.op = .LoadPlace { dst, place: path.clone() }
+                assert safety_action(f,m.types,bad).rule is .Opaque
+                bad.ownership = .Some(.Copy { dst, access: .Root { at: path } })
+                assert safety_action(f,m.types,bad).rule is .Opaque
+                found = true
+            }
+        }
+        assert found
+    }
+    let bytes = local_image("fn f(xs: [f64]) -> f64 {
+        if xs.len() < 64 { return 0.0 }
+        let i = 0i64
+        let x = 0.0f64
+        while i < 16 { let j = (i << 1).to_u64() + 1; x += xs[j + 2]; i += 1 }
+        x
+    }")?
+    let src = bytes.view_of()
+    let image = safety_image(src)?
+    let .Some(p) = propose_safety(src,image,0)? else { assert false; return }
+    let dst = batch_bytes(src,p.requests)?
+    let _ = authorize_safety(src,dst.view_of(),0,p)?
+    let f = image.wire.module.functions[0].function
+    let reads = [r.clone() for r in p.requests if f.blocks[r.site.block].insts[r.site.instruction].op is .LoadPlace]
+    assert reads.len() == 1 && reads[0].spans.len() == 2
+    for span in reads[0].spans {
+        let broken = dst.clone()
+        broken[span.start] = src[span.start]
+        assert (try authorize_safety(src,broken.view_of(),0,p)) is .Err
+    }
+}
+
 test "string byte reads use this live length and retain UTF-8 and mutation barriers" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
@@ -178,7 +277,7 @@ test "stock index diagnostics never turn opaque accesses into proofs" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
     for (source,count) in [
-        ("fn f(v: [f32], i: u64) -> f32 { if i < v.len() { v[i] } else { 0.0f32 } }",1u64),
+        ("fn f(v: [f16], i: u64, z: f16) -> f16 { if i < v.len() { v[i] } else { z } }",1u64),
         ("fn f(mut v: Vec<f32>, i: u64) { if i < v.len() { v[i] = v[i] + 1.0f32 } }",2u64),
         ("fn f(v: Vec<f32>, i: u64) -> f32 { v[i] }",0u64)
     ] {

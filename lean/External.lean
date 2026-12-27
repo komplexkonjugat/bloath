@@ -153,6 +153,7 @@ def main (args : List String) : IO Unit := do
     n.startsWith "Checks.Multisite." || n.startsWith "Refusal.batch_"
   unless ["V31.inventory","Loans.bracket","Memory.frame","opaque_step","blame_rewrite",
           "V31.floatCast_range","V31.floatCast_checked","V31.floatCast_frame",
+          "V31.FloatOp.sound","V31.floatRead_sound",
           "assign_iff","assign_step","assign_frame","pure_register","pure_slot",
           "bufGet_iff","bufSet_iff","bufSet_frame","Batch.Exact.buffer",
           "strLen_frame","strByte_iff","strByte_frame","Batch.Exact.oneBound","Batch.Exact.strByte",
@@ -167,7 +168,7 @@ def main (args : List String) : IO Unit := do
             (fun n => generic.contains s!"Oath.BIR.Generic.{n}") &&
       ["unsafe_among_safe","opaque_index","proof_gap","late_visit",
        "vec_decode","vec_refusal","stale_buffer","data_decode","data_frames",
-       "floatCast_decode","floatCast_refusal",
+       "floatCast_decode","floatCast_refusal","float_decode","float_refusal",
        "enum_decode","enum_refusal","inactive_payload",
        "copied_decode","copied_refusal",
        "string_decode","drop_decode","stale_drop","stale_string",

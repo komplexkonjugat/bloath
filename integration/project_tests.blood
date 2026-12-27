@@ -304,6 +304,44 @@ test "integer conversions preserve rounding and leave checked input arithmetic o
 }
 
 @timeout(secs: 120)
+test "floating slice reads check bounds independently of widening and division" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-sample")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"sample\", entry: \"sample.main\" }")?
+    let file = "$dir/sample.blood"
+    let src = "namespace sample
+        @oath fn divide(x: f32, y: f64) -> (f32,f64) { (x / x, x.to_f64() / y) }
+        @oath fn read(xs: [f32], i: u64, d: f64) -> f64 {
+            if i < xs.len() { xs[i].to_f64() / d } else { 0.0 }
+        }
+        pub fn main() -> u8 {
+            let xs: [f32;2] = [1.0f32, 0.0f32]
+            let (a,b) = divide(xs[1],0.0)
+            if a.is_nan() && b.is_nan() && read(xs,0,0.0) == std.f64.INFINITY &&
+               read(xs,1,0.0).is_nan() && read(xs,2,0.0) == 0.0 { 0 } else { 1 }
+        }"
+    std.sys.Fs.write_atomic(file,src)?
+    for verb in ["prove","check","goals"] {
+        let r = report(exe,dir,[verb.clone(),".","read"],0)?
+        let s = r.get("safety")?
+        assert r.get("verdict")?.as_str() == .Some("PROVED") && s.get("inferred")?.len() == 1
+        assert s.get("unmodeled")?.len() == 0 && (s.get("fuel")?.as_u64() ?? 0) > 0
+    }
+    let built = invoke(exe,dir,["build","--explain","-o","run"],0)?
+    assert built.stdout.contains("PROVED  sample.divide (guard-free)") && built.stdout.contains("2 verified, 0 optimized in LLVM IR")
+    let _ = invoke("$dir/run",dir,[],0)?
+    std.sys.Fs.write_atomic(file,src.replace("i < xs.len()","i <= xs.len()"))?
+    let bad = report(exe,dir,["prove",".","read"],2)?
+    assert bad.get("verdict")?.as_str() == .Some("UNKNOWN")
+    assert bad.get("safety")?.get("remaining")?.at(0)?.get("at")?.get("expression")?.as_str() == .Some("xs[i]")
+    let _ = invoke(exe,dir,["build","-o","run"],2)?
+}
+
+@timeout(secs: 120)
 test "wrapping shifts and both complements admit guard-free proofs without executable edits" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {

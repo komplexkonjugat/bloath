@@ -96,6 +96,41 @@ def unaryOp (l : Layout) : Read Decoded := do
     return some (.guard (.arithmetic d t .neg x x) b,[⟨first,stop,.arithmetic⟩])
   return none
 
+-- Division can produce infinity or NaN even on finite inputs. Widening
+-- can change the NaN encoding. Neither operation has an integer guard.
+inductive FloatOp where
+  | divide (ty x y : Nat)
+  | widen (src dst x : Nat)
+
+def FloatOp.typed (l : Layout) (d : Nat) : FloatOp → Prop
+  | .divide t x y => nth l.regs x = some t ∧ nth l.regs y = some t ∧ nth l.regs d = some t ∧
+      (nth l.types t = some (.float 32) ∨ nth l.types t = some (.float 64))
+  | .widen a b x => nth l.regs x = some a ∧ nth l.regs d = some b ∧
+      nth l.types a = some (.float 32) ∧ nth l.types b = some (.float 64)
+
+instance (l d op) : Decidable (FloatOp.typed l d op) := by
+  cases op <;> unfold FloatOp.typed <;> infer_instance
+
+def FloatOp.decode (l : Layout) (d : Nat) (op : FloatOp) : Decoded :=
+  if op.typed l d then plainOp (.pureOpaque d 0) else none
+
+-- The model admits every bit pattern. Only the destination can change,
+-- and the decoder supplies no editable span.
+theorem FloatOp.sound (ok : FloatOp.decode l d op = some (a,fields))
+    (hit : fetch p (point s) = some i) (act : i.action = a) (w : World) :
+    op.typed l d ∧ fields = [] ∧
+    (∀ j, Step (dispatch p) (.run s,w) j ↔ ∃ v, (.run (s.write (.reg d) v),w) = j) ∧
+    ∀ v, (s.write (.reg d) v).saved = s.saved ∧
+      ∀ y, y ≠ .reg d → (s.write (.reg d) v).frame.get y = s.frame.get y := by
+  unfold FloatOp.decode at ok
+  split at ok
+  · next valid =>
+    cases ok
+    have h : dispatch p (.run s,w) = Packets.Op.assign (.reg d) 0 := by
+      simp only [dispatch,hit,execute,act]; rfl
+    exact ⟨valid,rfl,fun _ => assign_iff h,fun v => ⟨rfl,fun y ne => (assign_frame s _ y v ne).1⟩⟩
+  · contradiction
+
 def binaryOp (l : Layout) : Read Decoded := do
   let d ← uint
   let ty ← uint
@@ -104,6 +139,7 @@ def binaryOp (l : Layout) : Read Decoded := do
   let stop ← position l.stop
   let x ← uint
   let y ← uint
+  if op = 19 then return FloatOp.decode l d (.divide ty x y)
   if nth l.regs x ≠ some ty ∨ nth l.regs y ≠ some ty then return none
   if let some (.float _) := nth l.types ty then
     if 21 ≤ op ∧ op ≤ 26 ∧ l.reg d = some .boolean then return pureResult l d
@@ -143,6 +179,7 @@ def castOp (l : Layout) : Read Decoded := do
   let b ← uint
   let k ← tag 10
   let x ← uint
+  if k = 7 then return FloatOp.decode l d (.widen a b x)
   return castResult l d a b k x
 
 -- 2^127 is finite in both formats. Even the magnitude of the most
@@ -198,6 +235,32 @@ def fieldOp (l : Layout) (p : Place) (v : Nat) (load : Bool) : Decoded := do
     guard (!l.compactStore p)
     plainOp (.pureStore p.slot)
 
+-- A copied scalar slice element is a word of raw bits. Its contents
+-- play no part in the bounds check. Stores retain the old element rule.
+def floatRead (l : Layout) (slot d : Nat) (i : Index) : Bool :=
+  decide (l.slot slot = some (.slice i.elem) ∧ nth l.regs d = some i.elem ∧
+    l.reg i.reg = some (.number ⟨64,false⟩) ∧ (i.mode = .checked ∨ i.mode = .proved) ∧
+    (nth l.types i.elem = some (.float 32) ∨ nth l.types i.elem = some (.float 64)))
+
+theorem floatRead_sound (ok : floatRead l slot d i = true)
+    (live : view s m slot = some a) (index : word s i.reg = some n) (o : Origin) :
+    l.slot slot = some (.slice i.elem) ∧ nth l.regs d = some i.elem ∧
+    l.reg i.reg = some (.number ⟨64,false⟩) ∧
+    (nth l.types i.elem = some (.float 32) ∨ nth l.types i.elem = some (.float 64)) ∧
+    (Precondition (.load d slot i.reg) s m ↔ n < a.size) ∧
+    (n < a.size → checked s m o (.load d slot i.reg) i.mode =
+      .tick (.run (write s d (a.read n))) m) ∧
+    (a.size ≤ n → checked s m o (.load d slot i.reg) .checked = finish s m (.trap 3 o) ∧
+      checked s m o (.load d slot i.reg) .proved = finish s m (.proofGap o)) := by
+  unfold floatRead at ok
+  obtain ⟨root,dest,ix,mode,elem⟩ := of_decide_eq_true ok
+  refine ⟨root,dest,ix,elem,?_,?_,?_⟩
+  · by_cases h : n < a.size <;> simp [Precondition,Check.eval,live,index,h]
+  · intro h
+    rcases mode with eq | eq <;> simp [eq,checked,checked.resolve,Check.eval,live,index,h]
+  · intro h
+    simp [checked,checked.resolve,Check.eval,live,index,Nat.not_lt.mpr h]
+
 def loadOp (l : Layout) (own : Option Ownership) : Read Decoded := do
   let d ← uint
   let p ← placeAt l.stop .bounds
@@ -217,7 +280,8 @@ def loadOp (l : Layout) (own : Option Ownership) : Read Decoded := do
   match p.path,q.path with
   | [],[] => return plainOp (.copy (.reg d) (.slot p.slot) false)
   | [.index i],[.index j] =>
-    if i.reg = j.reg ∧ i.elem = j.elem ∧ i.mode = j.mode ∧ l.indexed p.slot i.elem i.reg d then
+    if i.reg = j.reg ∧ i.elem = j.elem ∧ i.mode = j.mode ∧
+        (l.indexed p.slot i.elem i.reg d || floatRead l p.slot d i) then
       return some (.guard (.load d p.slot i.reg) i.mode,[j.span,i.span])
     return none
   | _,_ => return if p.path = q.path then fieldOp l p d true else none

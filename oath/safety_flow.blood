@@ -149,7 +149,12 @@ priv fn access_action(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>,
     if element != elem_ty || f.reg_types.get_cloned(v.to_u64()) != .Some(element) { return opaque }
     let it = f.reg_types.get_cloned(index.to_u64()) ?? return opaque
     if int_type(types,it) != .Some(compiler.BirScalar.U64) { return opaque }
-    let width = cell_width(types,element) ?? return opaque
+    // A copy from a floating-point slice transports the element's bits.
+    // Only the index is ordered. Do not admit float stores or IndexMax.
+    let width = if load && !(bounds is .IndexMax) && types[t.ty.to_u64()] is .Slice &&
+        types.get_cloned(element.to_u64()) is .Some(.Scalar { scalar }) && scalar is .F32 | .F64 {
+        compiler.bit_width(scalar)
+    } else { cell_width(types,element) ?? return opaque }
     oath.prover.Action { rule: if load { .Load } else { .Store }, dst: if load { r } else { s },
         x: s, y: f.slots.len()+index.to_u64(), value: r, width, checked: bounds is .Checked }
 }
@@ -317,9 +322,13 @@ fn safety_action(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst
         .BufSet { place, index, elem, bounds, taken: false } =>
             buffer_access(f,types,place,index,elem,bounds,false)
         .Cast { dst, src, src_ty, dst_ty, kind } => {
-            let a = int_type(types,src_ty) ?? return opaque
             if f.reg_types.get_cloned(src.to_u64()) != .Some(src_ty) ||
                f.reg_types.get_cloned(dst.to_u64()) != .Some(dst_ty) { return opaque }
+            if kind is .FloatExtend && types.get_cloned(src_ty.to_u64()) is .Some(.Scalar { scalar: .F32 }) &&
+               types.get_cloned(dst_ty.to_u64()) is .Some(.Scalar { scalar: .F64 }) {
+                return pure_result(f,types,dst)
+            }
+            let a = int_type(types,src_ty) ?? return opaque
             if kind is .IntToFloatSigned | .IntToFloatUnsigned {
                 // Every v31 integer fits in the finite range of both formats.
                 // Rounding is unconstrained, so retain no fact about the result.
@@ -362,8 +371,10 @@ fn safety_action(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst
             if rule is .Compare {
                 if !(types.get_cloned(result.to_u64()) is .Some(.Bool)) { return opaque }
             } else if result != operand_ty { return opaque }
+            // IEEE division by zero can return infinity or NaN. No
+            // relation between the result and either operand is retained.
             if types.get_cloned(operand_ty.to_u64()) is .Some(.Scalar { scalar }) && compiler.is_float(scalar) &&
-               (rule is .Compare || op is .FloatAdd | .FloatSub | .FloatMul) {
+               (rule is .Compare || op is .FloatAdd | .FloatSub | .FloatMul || op is .FloatDiv && scalar is .F32 | .F64) {
                 return pure_result(f,types,dst)
             }
             let t = int_type(types,operand_ty) ?? return opaque
