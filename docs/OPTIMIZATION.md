@@ -1,4 +1,4 @@
-# Pinned oaths and proof-directed optimization in Blood Oath 0.7.0
+# Pinned oaths and proof-directed optimization in Blood Oath 0.7.1
 
 Start with trial division, replace it with a bit-packed sieve, then
 remove both read bounds checks and a checked addition. The promise stays the same:
@@ -195,7 +195,8 @@ files from [`prime/`](../release-examples/prime/) beside the attachment:
 The attachment and its siblings total 18 `.proof` files and 1,317
 lines of code, counting reused sources, comments and blank lines. The smaller
 [tile border example](OATHS.md#direct-blood-reference-oaths) has five
-proof files and 69 lines of code by the same count. See [proof costs](BENCHMARKS.md#prime-counting).
+proof files and 69 lines of code by the same count. To inspect the work
+per declaration, use [`--costs`](PROOFS.md#inspect-proof-costs).
 
 Run these commands as you develop the proof:
 
@@ -248,14 +249,16 @@ program; inspect them again after editing the source.
 
 Install Clang and LLD for Linux x86-64, plus `wasm-ld` for WebAssembly.
 The [measurements](BENCHMARKS.md#proof-directed-optimization) use LLVM 21.
-Use the project builder to apply all three eligible edits:
+From `release-examples/`, build the package with all three eligible edits:
 
 ```sh
-(
-  cd prime || exit 1
-  blood-oath build . --cdylib --release --explain -o prime.so
-)
+blood-oath build prime --release --explain -o prime.so
+blood-oath build prime --target wasm32-unknown-unknown --release -o prime.wasm
 ```
+
+`prime/package.blood` declares FFI symbols and has no `entry`, so `build`
+selects `--cdylib` automatically. An explicit `--cdylib` or `--emit` takes
+precedence. Relative outputs go in the directory where you run the command.
 
 The [project verifier](../oath/build_check.blood) finds the locked entry
 in the actual target closure. It rechecks the proof and entry guard,
@@ -287,6 +290,24 @@ check; `base + extra` keeps its check. Marking `mix.run` leaves an open
 index and an unmodeled call, so the build exits 2 with `UNKNOWN` and
 preserves the previous binary.
 
+### Compare the whole build
+
+Use `--compare` in place of `-o` to build both versions in one invocation.
+Choose a new directory for each target:
+
+```sh
+blood-oath build prime --release --compare dist-native
+blood-oath build prime --target wasm32-unknown-unknown --release --compare dist-wasm
+```
+
+`dist-native/` contains `baseline.so` and `optimized.so`. `dist-wasm/`
+contains `baseline.wasm` and `optimized.wasm`. The baseline keeps the
+original LLVM definitions. The optimized build applies every validated
+edit, using the same linked program, compiler and flags. The two binaries
+can be identical. Add `--explain` to see which checks changed. A failed
+proof or link publishes neither binary, and a repeat leaves the existing
+directory intact.
+
 ### Compare one edit at a time
 
 The following lower-level commands emit matched libraries for measuring
@@ -294,10 +315,10 @@ the outer-loop bounds check in isolation. Choose a new directory for
 each build. Both link at `-O3`:
 
 ```sh
-blood-oath prove prime --opt-site 0.8.13 --opt-out dist-native
+blood-oath prove prime --opt-site 0.8.13 --opt-out outer-native
 
 blood-oath prove prime --opt-site 0.8.13 \
-  --target wasm32-unknown-unknown --opt-out dist-wasm
+  --target wasm32-unknown-unknown --opt-out outer-wasm
 ```
 
 The selected `@export` supplies `prime_count_efficient`. The package defaults
@@ -338,10 +359,9 @@ stock IR export and the source-located release shards. It replaces that
 definition, compiles fresh objects and links both libraries. The
 compiler patch stays [unchanged](../integration/blood-0.0.24.patch).
 
-**Measure before choosing a site.** The [local runs](BENCHMARKS.md#runtime-of-the-exported-functions)
-compare the outer read at `0.8.13` and the inner read at `0.15.17`.
-Both checks disappeared in their respective builds. Each choice uses
-the same proof. Their effects on runtime differ.
+**Measure before choosing a site.** Removing a bounds check can change
+code layout. In the [local runs](BENCHMARKS.md#proof-directed-optimization),
+the same search edit had different effects on native and WebAssembly runtime.
 
 ### Require an optimized build in CI
 
@@ -382,8 +402,7 @@ differ. Identical binaries give `applied: false`. The report records
 `backend_check_survives: "unknown"`; `instruction_delta` and
 `runtime_delta_ns` remain `null`. Inspect the actual optimized IR,
 disassembly and WebAssembly text to confirm the branch disappeared.
-Measure runtime separately. The [comparison harness](BENCHMARKS.md#proof-directed-optimization)
-does both on matched stock and edited libraries.
+Measure runtime separately on [matched binaries](#compare-the-whole-build).
 
 ### Binary search
 
@@ -391,11 +410,13 @@ The [search package](../release-examples/search/) exports `binary_search`.
 From `release-examples/`, using a fresh output directory:
 
 ```sh
-blood-oath prove search --opt-site 0.3.6 --opt-out dist-search
+blood-oath build search --release --explain --compare dist-search
 ```
 
 The [sibling proof](../release-examples/search/binary_search.proof)
-covers the read of `xs[mid]` for every represented slice and key.
+covers the read of `xs[mid]` and the addition `mid + 1` for every
+represented slice and key. To isolate just the read, run
+`blood-oath prove search --opt-site 0.3.6 --opt-out search-read`.
 Even for lengths above `u32.MAX`, the narrowed upper endpoint stays
 within `xs.len`. The edit preserves the returned value on unordered
 inputs too. The [insertion-position oath](SLICES.md#separate-safety-from-sortedness)

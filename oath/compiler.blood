@@ -96,8 +96,11 @@ fn Compiler.prepare(mut tool: Compiler, input: Capture, db: str, targets: Vec<Ta
     } else {
         blood.drive.Qv2Roots.Named([t.name.clone() for t in targets])
     }
+    // As in project builds, a compiler workspace supplies its own std.
+    // Check those source rows against the image-bound store below.
+    let lib = if input.local_std { blood.drive.QueryStd {} } else { tool.lib.clone() }
     let attempt = try {
-        blood.drive.qv2_b2b_prepare_at(inv, input.root, mut tool.lib, tool.id, inv.cmd, roots, .None, [], mut prof)?
+        blood.drive.qv2_b2b_prepare_at(inv, input.root, mut lib, tool.id, inv.cmd, roots, .None, [], mut prof)?
     } catch { _ => fail Problem { why: "Blood could not load the checkout or standard library" } }
     let read = match attempt {
         .Ok(v) => v
@@ -105,6 +108,7 @@ fn Compiler.prepare(mut tool: Compiler, input: Capture, db: str, targets: Vec<Ta
     }
     errdefer read.cs.close()
     if !input.matches(read.observed) { fail Problem { why: "source changed during verification" } }
+    if input.local_std { check_local_std(mut tool.lib,read)? }
     if !read.cs.is_clean() {
         let error = blood.drive.qv2_b2b_verdict(mut read, .Compact, "blood-oath")
         fail Problem { why: error.text }

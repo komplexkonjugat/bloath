@@ -1,6 +1,6 @@
 /// The package linker can publish several files and fail after the first
-/// one. Give it a private destination and accept one complete image only.
-/// The caller's output changes at the very last rename.
+/// one. Link each image privately, then publish the whole file or
+/// comparison directory with a single rename.
 namespace oath
 
 struct NativeInputs {
@@ -225,24 +225,10 @@ priv fn Objects.confirm(objects: Objects) needs { std.sys.Fs } fails { Problem }
     }
 }
 
-fn Project.publish(pr: Project, objects: Objects, native: NativeInputs, symbols: Option<Vec<str>>, inputs: BuildInputs)
-    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem }
+priv fn Project.link_image(pr: Project, tmp: str, objects: Objects, native: NativeInputs, symbols: Option<Vec<str>>)
+    -> blood.emit.OutputReceipt needs { std.os.Libc } fails { Problem }
 {
-    let d = pr.destination
-    let _ = d.confirm(pr.out)?
-    let bad = Problem { why: "incomplete link or unexpected output companions" }
-    let parent = std.os.DirFd.open_dir_nofollow(d.parent) ?? fail bad
-    defer std.os.DirFd.close_quiet(move parent)
-    if std.sys.stat_meta(parent.fstatat(".",0) ?? fail bad).file_id() != .Some(d.directory) { fail bad }
-    let stage = blood.drive_core.link_open_stage_dir(d.parent,.Proof) ?? fail Problem { why: "cannot stage ${pr.out}" }
-    let tmp = stage.payload_path(d.leaf)
-    defer {
-        blood.drive_core.link_unlink_publish_lock(tmp)
-        blood.drive_core.LinkStageDir.cleanup(move stage)
-    }
-    let dir = std.path.parent_in(std.path.host_flavor(),tmp) ?? fail bad
-    let payload = std.os.DirFd.open_dir_nofollow(dir) ?? fail bad
-    defer std.os.DirFd.close_quiet(move payload)
+    defer blood.drive_core.link_unlink_publish_lock(tmp)
     let plan = blood.drive_core.LinkPlan { objects: objects.files.clone(), out_path: tmp.clone(),
         target: pr.target, purpose: pr.purpose, keep_syms: pr.purpose is .Dev, kind: pr.kind,
         export_symbols: symbols.clone(), rt_prefix: pr.rt_prefix.clone() }
@@ -254,20 +240,62 @@ fn Project.publish(pr: Project, objects: Objects, native: NativeInputs, symbols:
         blood.emit.NativeFault.Cc { at, stderr } => fail Problem { why: "native compilation failed at $at: $stderr" }
         _ => fail Problem { why: "package link failed for ${pr.out}" }
     }
+    let bad = Problem { why: "incomplete link or unexpected output companions" }
     let image = output ?? fail bad
-    if receipt.bin_path != tmp || receipt.objects != objects.files.len()+compiled.len()+native.spec.inputs.native_objs.len() ||
+    if compiled != native.objects || receipt.bin_path != tmp ||
+       receipt.objects != objects.files.len()+compiled.len()+native.spec.inputs.native_objs.len() ||
        image.companions.len() != 0 || image.primary.path != tmp { fail bad }
-    native.check_headers(pr,compiled)?
+    image
+}
+
+fn Project.publish(pr: Project, builds: Vec<Objects>, native: NativeInputs, symbols: Option<Vec<str>>, inputs: BuildInputs)
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem }
+{
+    let d = pr.destination
+    let _ = d.confirm(pr.out)?
+    let bad = Problem { why: "incomplete or changed build output" }
+    let parent = std.os.DirFd.open_dir_nofollow(d.parent) ?? fail bad
+    defer std.os.DirFd.close_quiet(move parent)
+    if std.sys.stat_meta(parent.fstatat(".",0) ?? fail bad).file_id() != .Some(d.directory) { fail bad }
+    let stage = blood.drive_core.link_open_stage_dir(d.parent,.Proof) ?? fail Problem { why: "cannot stage ${pr.out}" }
+    defer blood.drive_core.LinkStageDir.cleanup(move stage)
+    let names = pr.outputs()
+    if names.len() != builds.len() { fail bad }
+    let dir = std.path.parent_in(std.path.host_flavor(),stage.payload_path(names[0])) ?? fail bad
+    let payload = std.os.DirFd.open_dir_nofollow(dir) ?? fail bad
+    defer std.os.DirFd.close_quiet(move payload)
+    let images: Vec<blood.emit.OutputReceipt> = []
+    for i in 0..names.len() {
+        images.push(pr.link_image(stage.payload_path(names[i]),builds[i],native,symbols)?)
+    }
+    native.check_headers(pr,native.objects)?
     let lock = blood.drive_core.link_acquire_publish_lock(d.path) ?? fail Problem { why: "cannot lock ${d.path}" }
     defer std.os.close_quiet(move lock)
     let id = d.confirm(pr.out)?
-    native.confirm(pr,compiled,id)?
-    objects.confirm()?
+    native.confirm(pr,native.objects,id)?
+    for objects in builds { objects.confirm()? }
     inputs.check_store(id)?
     inputs.confirm(pr,id)?
-    let file = std.sys.Fs.lstat(tmp) ?? fail bad
-    if !(file.kind is .File) || file.nlink != 1 || file.len == 0 || !blood.emit.verify_output_artifact(tmp,image,mut disk) ||
-       std.sys.stat_meta(payload.fstatat(d.leaf,std.os.AT_SYMLINK_NOFOLLOW) ?? fail bad) != file ||
-       d.confirm(pr.out)? != id { fail bad }
-    payload.rename_at_bytes(d.leaf,parent,d.leaf) ?? fail Problem { why: "cannot publish ${d.path}" }
+    let disk = blood.drive_core.system_disk()
+    for i in 0..names.len() {
+        let tmp = stage.payload_path(names[i])
+        let file = std.sys.Fs.lstat(tmp) ?? fail bad
+        if !(file.kind is .File) || file.nlink != 1 || file.len == 0 ||
+           !blood.emit.verify_output_artifact(tmp,images[i],mut disk) ||
+           std.sys.stat_meta(payload.fstatat(names[i],std.os.AT_SYMLINK_NOFOLLOW) ?? fail bad) != file { fail bad }
+    }
+    let refused = Problem { why: "cannot publish ${d.path}" }
+    if pr.compare {
+        // Move only the verified payload, leaving stage metadata private.
+        let outer = std.os.DirFd.open_dir_nofollow(stage.path) ?? fail bad
+        defer std.os.DirFd.close_quiet(move outer)
+        let leaf = std.path.file_name_in(std.path.host_flavor(),dir) ?? fail bad
+        if (std.sys.Fs.list(dir) ?? fail bad).len() != names.len() ||
+           std.sys.stat_meta(outer.fstatat(leaf,std.os.AT_SYMLINK_NOFOLLOW) ?? fail bad) !=
+           std.sys.stat_meta(payload.fstatat(".",0) ?? fail bad) || d.confirm(pr.out)? is .Some { fail bad }
+        outer.rename_at_bytes(leaf,parent,d.leaf) ?? fail refused
+    } else {
+        if d.confirm(pr.out)? != id { fail bad }
+        payload.rename_at_bytes(d.leaf,parent,d.leaf) ?? fail refused
+    }
 }
