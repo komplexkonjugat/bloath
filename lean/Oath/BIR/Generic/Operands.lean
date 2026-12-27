@@ -82,27 +82,39 @@ def maybe := skip (opt uint)
 def mode := skip bounds
 
 inductive Kind where
+  | unit
   | number (t : Integer)
+  | float (width : Nat)
   | boolean
   | array (elem size : Nat)
   | slice (elem : Nat)
+  | buffer (elem : Nat)
+  | record (id : Nat)
+  | enumeration (id : Nat)
+  | tuple (types : List Nat)
+  | text
   | other
   deriving DecidableEq
 
 def scalarKind : Read Kind := do
   let k ← tag 11
-  if k ≥ 8 then return .other
+  if k ≥ 8 then return .float (if k = 8 then 32 else if k = 9 then 64 else 16)
   return .number ⟨8 * 2^(k%4),k ≥ 4⟩
 
 def typeNode : Read Kind := do
   let k ← tag 16
   match k with
+  | 0 => return .unit
   | 1 => return .boolean
   | 2 => return ← scalarKind
-  | 3 | 4 | 9 | 13 | 14 => ids 1
-  | 5 => numbers
+  | 3 => return .record (← uint)
+  | 4 => return .enumeration (← uint)
+  | 5 => return .tuple (← vector uint)
   | 6 => return .array (← uint) (← uint)
   | 7 => return .slice (← uint)
+  | 8 => return .text
+  | 9 => return .buffer (← uint)
+  | 13 | 14 => ids 1
   | 10 | 11 =>
     skip (vector (ids 1 *> skip (tag 3)))
     ids 1
@@ -112,12 +124,30 @@ def typeNode : Read Kind := do
   | _ => pure ()
   return .other
 
+inductive Baked where
+  | literal (kind : Kind) (value : Nat)
+  | data (kind : Kind)
+  | product (arity : Nat)
+  | items (count : Nat)
+  | unsupported
+
+structure Constant where
+  id : Nat
+  ty : Nat
+  value : Baked
+
 structure Layout where
   types : List Kind
   slots : List Nat
   regs : List Nat
   frame : Nat
   stop : Nat
+  consts : List Constant := []
+  compact : List Nat := []
+
+def Layout.reg (l : Layout) (d : Nat) := (nth l.regs d).bind (nth l.types)
+
+def Layout.slot (l : Layout) (s : Nat) := (nth l.slots s).bind (nth l.types)
 
 def Layout.indexed (l : Layout) (slot elem idx v : Nat) : Bool :=
   let root := (nth l.slots slot).bind (nth l.types)
@@ -133,23 +163,51 @@ structure Index where
   elem : Nat
   mode : Bounds
   span : Span
+  deriving DecidableEq
 
-def projectionAt (stop : Nat) (role : Role) : Read (Option Index) := do
+inductive Projection where
+  | field (index ty : Nat)
+  | index (i : Index)
+  | other
+  deriving DecidableEq
+
+def projectionAt (stop : Nat) (role : Role) : Read Projection := do
   match ← tag 5 with
   | 0 => ids 1; skip u64; ids 1
-  | 1 | 4 => skip u64; ids 1
+  | 1 => return .field (← u64) (← uint)
+  | 4 => skip u64; ids 1
   | 2 =>
     let r ← uint
     let t ← uint
     let start ← position stop
     let b ← bounds
-    return some ⟨r,t,b,⟨start,← position stop,role⟩⟩
+    return .index ⟨r,t,b,⟨start,← position stop,role⟩⟩
   | _ => ids 1; flag
-  return none
+  return .other
 
 structure Place where
   slot : Nat
-  path : List (Option Index)
+  path : List Projection
+
+def Place.fields (p : Place) : Bool :=
+  !p.path.isEmpty && p.path.all (fun q => q matches .field ..)
+
+def Layout.compactStore (l : Layout) (p : Place) : Bool :=
+  let rec walk (parent : Option Kind) : List Projection → Bool
+    | .field _ ty :: more =>
+      (match parent with
+       | some (.record id) => l.compact.contains id
+       | _ => false) || walk (nth l.types ty) more
+    | _ => false
+  walk (l.slot p.slot) p.path
+
+def Layout.bufferElem (l : Layout) (p : Place) : Option Nat := do
+  match p.path,← l.slot p.slot with
+  | [],.buffer elem => return elem
+  | [.field 0 ty],.record _ =>
+    let some (.buffer elem) := nth l.types ty | none
+    return elem
+  | _,_ => none
 
 def placeAt (stop : Nat) (role : Role) : Read Place := do
   return ⟨← uint,← vector (projectionAt stop role)⟩
@@ -167,6 +225,8 @@ def access (stop : Nat) : Read (Option Place) := do
 def valueUse := skip (tag 3) *> ids 1
 
 inductive Ownership where
+  | read (dst : Nat) (p : Place)
+  | store (p : Place) (src : Nat)
   | copy (dst : Nat) (p : Place)
   | take (dst : Nat) (p : Place)
   | reg (dst src : Nat)
@@ -175,7 +235,11 @@ inductive Ownership where
 def ownershipAt (stop : Nat) : Read Ownership := do
   let kind ← tag 14
   match kind with
-  | 0 => ids 1; skip (access stop); ids 1
+  | 0 =>
+    let d ← uint
+    let p ← access stop
+    ids 1
+    if let some q := p then return .read d q
   | 1 | 2 =>
     let d ← uint
     if let some p ← access stop then
@@ -184,11 +248,16 @@ def ownershipAt (stop : Nat) : Read Ownership := do
     let d ← uint
     let u ← tag 3
     let x ← uint
-    if u = 0 then return .reg d x
+    if u ≠ 1 then return .reg d x
   | 4 => ids 1; skip (access stop); flag; maybe
   | 5 => ids 2; maybe
   | 6 => ids 1
-  | 7 | 8 => skip (access stop); valueUse
+  | 7 | 8 =>
+    let p ← access stop
+    let k ← tag 3
+    let x ← uint
+    if let some q := p then
+      if k ≠ 0 then return .store q x
   | 9 => skip (access stop); maybe; maybe
   | 10 => valueUse
   | 11 => numbers
@@ -196,8 +265,11 @@ def ownershipAt (stop : Nat) : Read Ownership := do
   | _ => ids 1; skip (access stop); valueUse
   return .other
 
-def buffer : Read Unit := do
-  if (← tag 2) = 0 then place else ids 1 *> skip (vector u64)
+def buffer (stop : Nat) : Read (Option Place) := do
+  if (← tag 2) = 0 then return some (← placeAt stop .bounds)
+  ids 1
+  skip (vector u64)
+  return none
 
 def target : Read Unit := do
   if (← tag 2) = 0 then place else ids 1

@@ -15,30 +15,98 @@ def reference : Read Unit := do
   | 2 => skip (many 4 u64); ids 1
   | _ => skip (many 2 u64)
 
-def baked : Read Unit := do
+def baked : Read Baked := do
   match ← tag 12 with
-  | 1 => flag
-  | 2 => skip (tag 11); skip u64
-  | 3 => ids 1; skip (vector (string *> ids 1))
-  | 4 => ids 1; string; skip (vector (string *> ids 1))
-  | 5 | 6 => numbers
+  | 0 => return .literal .unit 0
+  | 1 => return .literal .boolean (← tag 2)
+  | 2 => return .literal (← scalarKind) (← u64)
+  | 3 =>
+    let id ← uint
+    skip (vector (string *> ids 1))
+    return .data (.record id)
+  | 4 =>
+    let id ← uint
+    string
+    skip (vector (string *> ids 1))
+    return .data (.enumeration id)
+  | 5 => return .product (← vector uint).length
+  | 6 => return .items (← vector uint).length
   | 7 | 8 => skip u64
-  | 10 | 11 => string
+  | 10 => string; return .data .text
+  | 11 => string
   | _ => pure ()
+  return .unsupported
 
-def reprKind : Read Unit := do
-  match ← tag 6 with
+def reprKind : Read Nat := do
+  let k ← tag 6
+  match k with
   | 1 => flag
   | 3 => skip (tag 11)
   | 4 => skip (tag 4); flag
   | _ => pure ()
+  return k
 
-def fields : Read Unit := do
-  skip (vector (string *> ids 2 *> flag))
-  skip (vector (opt (u64 *> u64)))
+-- A counted load can deep-copy recursive cells. Recover the type graph
+-- and the v31 Box marker independently of the compiler's ownership walk.
+def fields : Read (List Nat × Bool) := do
+  let ts ← vector do
+    string
+    let ty ← uint
+    ids 1
+    flag
+    return ty
+  let ranges ← vector (opt do return (← u64,← u64))
+  return (ts,ranges == [some (16,0xffffffffffffffff)])
 
-def structDef := ids 1 *> fields *> reprKind *> ids 1 *> flag *> flag *> flag
-def enumDef := ids 1 *> skip (vector (string *> fields)) *> numbers *> reprKind *> ids 1 *> flag *> flag
+abbrev Nominal := Nat × Option (List Nat)
+
+-- Compact C handles may narrow on 32-bit targets, including in an
+-- array. Exclude a potentially narrowing constructor or field store.
+def compactFields (types : List Kind) (ts : List Nat) :=
+  ts.any (fun t => (nth types t).any (fun k => k matches .array .. | .record _))
+
+def structDef (types : List Kind) : Read (Nominal × Bool) := do
+  let id ← uint
+  let (ts,marker) ← fields
+  let repr ← reprKind
+  ids 1
+  flag
+  flag
+  flag
+  let box := marker && ts.length == 1 && ts.any (fun t => (nth types t).any (fun k => k matches .buffer _))
+  let compact := repr == 5 || repr == 1 && compactFields types ts
+  return ((id,if box then none else some ts),compact)
+
+def enumDef (types : List Kind) : Read (Nominal × Bool) := do
+  let id ← uint
+  let variants ← vector (string *> fields)
+  let group ← vector uint
+  let repr ← reprKind
+  ids 1
+  flag
+  flag
+  let ts := variants.flatMap Prod.fst
+  let compact := (repr == 1 || repr == 3) && compactFields types ts
+  return ((id,if group.isEmpty then some ts else none),compact)
+
+-- Only add aggregates after their owned fields have been admitted.
+-- Cycles and missing layouts cannot enter this least fixed point.
+def plainTypes (types : List Kind) (nominals : List Nominal) : List Bool :=
+  let step := fun (known : List Bool) =>
+    let ok := fun i => (nth known i).getD false
+    types.map fun k => match k with
+      | .number _ | .boolean | .unit | .float _ | .text | .slice _ => true
+      | .array t n => n == 0 || ok t
+      | .buffer t => ok t
+      | .tuple ts => ts.all ok
+      | .record d | .enumeration d => (nominals.lookup d).join.any (fun ts => ts.all ok)
+      | .other => false
+  let rec close : Nat → List Bool → List Bool
+    | 0,seen => seen
+    | n+1,seen =>
+      let next := step seen
+      if next == seen then seen else close n next
+  close types.length []
 
 def slotOwn : Read Unit := do
   if (← tag 4) = 1 then ids 1
@@ -68,7 +136,7 @@ def mutStep : Read Unit := do
 
 def tailFields : Read Unit := do
   flag
-  skip (opt enumDef)
+  skip (opt (enumDef []))
   skip (vector wired)
   numbers
   skip (vector (u64 *> numbers *> maybe))
@@ -117,7 +185,8 @@ structure Function where
   dims : Dimensions
   blocks : List Block
 
-def function (types : List Kind) (frame stop : Nat) : Read Function := do
+def function (types : List Kind) (frame stop : Nat) (consts : List Constant := [])
+    (compact : List Nat := []) : Read Function := do
   let dims ← opt counted
   let id ← uint
   skip (many 4 flag)
@@ -127,7 +196,7 @@ def function (types : List Kind) (frame stop : Nat) : Read Function := do
   skip (idBelow types.length)
   let slots ← (List.range (← count)).mapM (slotType types.length)
   let regs ← vector (idBelow types.length)
-  let l := Layout.mk types slots regs frame stop
+  let l := Layout.mk types slots regs frame stop consts compact
   let nb ← count
   let blocks ← (List.range nb).mapM (blockAt l nb)
   let actual := Dimensions.mk regs.length slots.length (blocks.map (·.body.length))
@@ -167,24 +236,31 @@ def frameEffects (f : Function) : Read Unit := do
     guard ((← count) = edges)
     skip (many edges ghosts)
 
-def packedFunction (types : List Kind) (id frame stop : Nat) : Read Code := do
+def packedFunction (types : List Kind) (consts : List Constant) (compact : List Nat)
+    (id frame stop : Nat) : Read Code := do
   expect 178
-  let f ← function types frame stop
+  let f ← function types frame stop consts compact
   guard (f.id = id)
   skip (opt (frameEffects f))
   return f.blocks.zipIdx.flatMap fun (b,j) =>
     (b.body ++ [b.term]).zipIdx.map fun (i,pc) => (⟨id,j,pc⟩,i)
 
-def constDef (types : List Kind) (size : Nat) : Read Unit := do
-  ids 2
+def constDef (types : List Kind) (plain : List Bool) (pool : List Baked) (size : Nat) : Read Constant := do
+  let id ← uint
+  let ty ← uint
   skip (function types 0 size)
-  maybe
-  skip (opt (many 4 u64))
-  skip (opt do
+  let root ← opt uint
+  let blob ← opt (many 4 u64)
+  let row ← opt do
     match ← tag 3 with
-    | 0 => ids 1
+    | 0 =>
+      let n ← uint
+      if blob.isNone && root.all (· == n) && (nth plain ty).getD false then
+        return (nth pool n).getD Baked.unsupported
     | 1 => skip (tag 15); ids 1; maybe
-    | _ => string)
+    | _ => string
+    return Baked.unsupported
+  return ⟨id,ty,row.getD .unsupported⟩
 
 def names := skip (vector (ids 1 *> string))
 
@@ -214,12 +290,13 @@ structure Range where
   stop : Nat
   deriving DecidableEq
 
-def frameAt (size : Nat) (types : List Kind) (id frame : Nat) : Read (Range × Code) := do
+def frameAt (size : Nat) (types : List Kind) (consts : List Constant) (compact : List Nat)
+    (id frame : Nat) : Read (Range × Code) := do
   let n ← count
   let bytes ← get
   let first := size - bytes.length
   let stop := first+n
-  let some (p,[]) := (packedFunction types id frame stop).run (bytes.take n) | failure
+  let some (p,[]) := (packedFunction types consts compact id frame stop).run (bytes.take n) | failure
   set (bytes.drop n)
   return (⟨id,first,stop⟩,p)
 
@@ -244,17 +321,20 @@ def envelope : Read Image := do
   skip (vector string)
   let refs ← vector reference
   let types ← vector typeNode
-  skip (vector baked)
-  skip (vector structDef)
+  let pool ← vector baked
+  let structs ← vector (structDef types)
   numbers
-  skip (vector enumDef)
+  let enums ← vector (enumDef types)
   numbers
-  skip (vector (constDef types size))
+  let rows := structs ++ enums
+  let compact := (rows.filter Prod.snd).map (fun r => r.1.1)
+  let plain := if pool.isEmpty then [] else plainTypes types (rows.map Prod.fst)
+  let consts ← vector (constDef types plain pool size)
   numbers
   let defs ← vector (idBelow refs.length)
   guard (defs.Pairwise (· ≠ ·))
   guard ((← count) = defs.length)
-  let frames ← defs.zipIdx.mapM fun (id,j) => frameAt size types id j
+  let frames ← defs.zipIdx.mapM fun (id,j) => frameAt size types consts compact id j
   skip (vector (ids 2))
   names
   names

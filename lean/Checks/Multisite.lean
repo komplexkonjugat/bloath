@@ -50,7 +50,7 @@ theorem tick_step (h : tick p i = some j) : Step (dispatch p) i j := by
     change Packets.Op (.run s) at pkt
     cases pkt with
     | tick t m => cases h; exact ⟨(),rfl⟩
-    | request | interrupt => contradiction
+    | request | interrupt | assign => contradiction
 
 def walk (p : Code) (entry : Config) : Nat → Option Config
   | 0 => some entry
@@ -168,7 +168,7 @@ def volatileRow := [0,0,125,0,2,3,0,0]
 def indexRow := [1,2,1,0,0,1,2,0,0,0,0,34,1,0,1,2,0,0,0,0,0]
 def mixedBytes := volatileRow ++ indexRow ++ [0,0]
 def mixedLayout : V31.Layout :=
-  ⟨[.number ⟨8,false⟩,.number ⟨64,false⟩,.array 0 2],[2],[1,0,1],0,mixedBytes.length⟩
+  ⟨[.number ⟨8,false⟩,.number ⟨64,false⟩,.array 0 2],[2],[1,0,1],0,mixedBytes.length,[],[]⟩
 def mixed : Code :=
   let read := do
     let rows ← Oath.BIR.Wire.many 2 (V31.instruction mixedLayout)
@@ -231,6 +231,106 @@ theorem late_visit :
   refine ⟨⟨one,rfl⟩,⟨_,rfl⟩,⟨four,rfl⟩,?_⟩
   intro ok
   exact Bool.false_ne_true ((passes_iff (w := later)).mpr ok)
+
+-- A Vec projects its buffer through field zero. Include the last
+-- take/taken byte and both source offsets in each instruction.
+def vecTypes : List V31.Kind :=
+  [.number ⟨8,false⟩,.number ⟨64,false⟩,.buffer 0,.record 7,.boolean,.float 32]
+
+def vecLayout : V31.Layout := ⟨vecTypes,[3],[2,1,0,1,4,5],0,0,[],[]⟩
+
+def row (bytes : List Nat) (l : V31.Layout := vecLayout) : Option (Action × List Oath.BIR.Wire.Span) := do
+  let (i,[]) ← (V31.instruction {l with stop := bytes.length}).run bytes | none
+  return (i.action,i.fields)
+
+def vecField := [0,1,1,0,2]
+def vecRead := [1,0,0,0] ++ vecField ++ [1,0,34,0] ++ vecField ++ [0,0]
+def vecGet := [0,1,7,54,2,0] ++ vecField ++ [1,0,0,9,3]
+def vecSet := [0,1,8,55] ++ vecField ++ [1,2,0,0,10,4]
+def openRow (bytes : List Nat) (l : V31.Layout := vecLayout) :=
+  (row bytes l).any (fun (op,fields) => (op matches .effect _) && fields.isEmpty)
+
+theorem vec_decode :
+    row vecRead = some (.pureOpaque 0 0,[]) ∧
+    row ([0,0,53,3,0] ++ vecField ++ [0,0]) = some (.length 3 0,[]) ∧
+    row [0,0,51,0,0,0,0] = some (.empty 0,[]) ∧
+    row vecGet = some (.guard (.bufGet 2 0 1) .checked,[⟨12,13,.bounds⟩]) ∧
+    row (vecGet.set 12 1) = some (.guard (.bufGet 2 0 1) .proved,[⟨12,13,.bounds⟩]) ∧
+    row vecSet = some (.guard (.bufSet 0 1 2) .checked,[⟨11,12,.bounds⟩]) ∧
+    row (vecSet.set 11 1) = some (.guard (.bufSet 0 1 2) .proved,[⟨11,12,.bounds⟩]) := by
+  decide +kernel
+
+theorem vec_refusal :
+    openRow (vecGet.set 13 1) ∧ openRow (vecSet.set 12 1) ∧
+    openRow (vecGet.set 9 1) ∧ openRow (vecGet.set 10 0) ∧
+    openRow (vecGet.set 11 2) ∧ openRow (vecSet.set 10 1) ∧
+    openRow (vecRead.set 7 1) ∧ row (vecGet.set 12 3) = none ∧
+    openRow ([0,0,58] ++ vecField ++ [1,0,0]) := by decide +kernel
+
+def changed : Code :=
+  [(⟨0,0,0⟩,{action := .length 3 0}), (⟨0,0,1⟩,{action := .pureStore 0}),
+   (⟨0,0,2⟩,{action := .guard (.bufGet 2 0 1) .checked})]
+
+-- A legal reply to a field write can replace the whole buffer. The
+-- saved length stays two even though index one is now out of bounds.
+theorem stale_buffer :
+    let s := write guardState 3 2
+    let t := s.write (.slot 0) (.array 0 (fun _ => 0))
+    ReachableAt changed initial ⟨0,0,2⟩ t context ∧ word t 3 = some 2 ∧
+    ¬ Precondition (.bufGet 2 0 1) t context.memory := by
+  intro s t
+  have seen : Reachable changed initial (.run s,context) := .step .start ⟨(),rfl⟩
+  have next : Reachable changed initial (.run t,context) :=
+    .step seen (pure_slot (i := {action := .pureStore 0}) rfl rfl context (.array 0 (fun _ => 0)))
+  exact ⟨⟨next,rfl⟩,rfl,fun ok => Bool.false_ne_true ((passes_iff (w := context)).mpr ok)⟩
+
+def constRow (v : V31.Baked) : V31.Constant := ⟨9,0,v⟩
+def bakedRow (v : V31.Baked) := row [0,0,1,2,9,0,0] {vecLayout with consts := [constRow v]}
+
+theorem data_decode :
+    bakedRow (.literal (.number ⟨8,false⟩) 255) = some (.literal 2 255,[]) ∧
+    (bakedRow (.literal (.number ⟨8,false⟩) 256)).any (fun p => p.1 matches .effect _) ∧
+    (bakedRow (.literal (.number ⟨8,true⟩) 1)).any (fun p => p.1 matches .effect _) ∧
+    (bakedRow .unsupported).any (fun p => p.1 matches .effect _) ∧
+    row ([0,0,35] ++ vecField ++ [0,0,0]) = some (.pureStore 0,[]) ∧
+    row [0,0,4,4,4,3,4,0,0] = some (.complement 4 1 4,[]) ∧
+    row [0,0,4,2,0,4,2,0,0] = some (.complement 2 8 2,[]) ∧
+    row [0,0,5,5,5,16,5,5,0,0] = some (.pureOpaque 5 0,[]) ∧
+    openRow [0,0,5,5,5,19,5,5,0,0] ∧
+    plain ⟨8,false⟩ 34 3 9 = some 6 ∧ plain ⟨8,true⟩ 35 128 9 = some 192 := by
+  decide +kernel
+
+def dataLayout : V31.Layout :=
+  {vecLayout with types := vecTypes ++ [.record 10,.tuple [0,0],.enumeration 11,.text],
+                  regs := vecLayout.regs ++ [6,7,8,9]}
+
+theorem data_frames :
+    V31.plainTypes [.number ⟨8,false⟩,.record 2,.tuple [0,1],.buffer 2,.enumeration 4,
+                     .record 5,.array 5 1,.record 6]
+      [(2,some [0]),(4,some [4]),(5,none)] =
+        [true,true,true,true,false,false,false,false] ∧
+    row [0,0,1,0,9,0,0] {vecLayout with consts := [⟨9,2,.items 3⟩]} = some (.pureOpaque 0 0,[]) ∧
+    (row [0,0,1,2,9,0,0] {vecLayout with consts := [constRow .unsupported,
+      constRow (.literal (.number ⟨8,false⟩) 3)]}).any (fun p => p.1 matches .effect _) ∧
+    row [0,0,24,6,10,1,2,0,0] dataLayout = some (.pureOpaque 6 0,[]) ∧
+    row [0,0,25,7,7,2,2,2,0,0] dataLayout = some (.pureOpaque 7 0,[]) ∧
+    row [0,0,27,2,6,6,0,0,0] dataLayout = some (.pureOpaque 2 8,[]) ∧
+    row [0,0,28,8,11,1,1,2,0,0] dataLayout = some (.pureOpaque 8 0,[]) ∧
+    row [0,0,29,2,11,8,0,0] dataLayout = some (.pureOpaque 2 8,[]) ∧
+    row [0,0,30,2,11,1,0,8,0,0] dataLayout = some (.pureOpaque 2 8,[]) ∧
+    row [0,0,39,9,1,97,0,0] dataLayout = some (.pureOpaque 9 0,[]) ∧
+    row [0,0,40,1,9,0,0] dataLayout = some (.pureOpaque 1 64,[]) ∧
+    row [0,0,42,4,9,9,0,0] dataLayout = some (.pureOpaque 4 1,[]) ∧
+    row [0,0,0,5,2,8,0,0,0] = some (.pureOpaque 5 0,[]) ∧
+    row [0,0,4,5,5,2,5,0,0] = some (.pureOpaque 5 0,[]) ∧
+    openRow [0,0,5,5,5,20,5,5,0,0] ∧
+    openRow [0,0,6,2,5,0,4,5,0,0] ∧
+    openRow [0,0,35,0,2,1,0,2,3,2,0,0,0,0] ∧
+    openRow [0,0,24,6,10,1,2,0,0] {dataLayout with compact := [10]} ∧
+    openRow [0,0,28,8,11,1,1,2,0,0] {dataLayout with compact := [11]} ∧
+    openRow ([0,0,35] ++ vecField ++ [0,0,0]) {vecLayout with compact := [7]} := by
+  repeat' apply And.intro
+  all_goals decide +kernel
 
 -- The compiled suite also exercises the controls on full linked frames.
 def tests : IO Unit := do

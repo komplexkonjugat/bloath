@@ -115,6 +115,25 @@ theorem Exact.changed (h : Exact p rs src dst) (mem : r ∈ rs) :
   | arithmetic _ _ op _ _ => cases op <;> simp [Check.tags,Arithmetic.tags]
   | _ => simp [Check.tags]
 
+-- For a single buffer edit the mode is the only changing byte. In
+-- particular the place, index, ownership, origin and take flag survive.
+theorem Exact.buffer (h : Exact p [r] src dst)
+    (kind : r.check matches .bufGet .. | .bufSet ..) :
+    ∃ k, r.fields = [⟨k,k+1,.bounds⟩] ∧ nth src k = some 0 ∧ nth dst k = some 1 ∧
+      ∀ j, j ≠ k → nth src j = nth dst j := by
+  obtain ⟨_,_,_,_,coords,marks⟩ := h.located r (.head _)
+  have roles : r.check.roles = [.bounds] := by
+    cases e : r.check <;> simp [e,Check.roles] at kind ⊢
+  obtain ⟨_,_,_,_,_,_,_,_,_,fields,_⟩ := coords
+  obtain ⟨s,hs,hr⟩ := List.map_eq_singleton_iff.mp (fields.trans roles)
+  obtain ⟨_,stop,_,before,after⟩ := marks s (by rw [hs]; exact .head _)
+  have tags : r.check.tags = (0,1) := by
+    cases e : r.check <;> simp [e,Check.tags] at kind ⊢
+  rw [tags] at before after
+  refine ⟨s.first,?_,before,after,fun j ne => h.elsewhere j ?_⟩
+  · rw [hs,← stop,← hr]
+  · simp [offsets,hs,ne]
+
 theorem scan_permute {xs ys : List Nat} (order : xs.Perm ys) (k : Nat) (src dst : List Nat) :
     scan xs k src dst = scan ys k src dst := by
   induction src generalizing k dst with
