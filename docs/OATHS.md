@@ -554,7 +554,7 @@ Different private lemmas can also change the `.ogs` digest.
 
 ### Compatibility
 
-Blood Oath 0.7.0 keeps the existing mathematical Oath hashes and
+Blood Oath 0.7.2 keeps the existing mathematical oath hashes and
 `oath-bir-v4`. `oath`, `--oath`, `--right-oath` and `--expect-oath`
 are the current spellings. `claim`, `--frozen`, `--right-frozen` and
 `--expect-claim` remain available for existing scripts. The JSON

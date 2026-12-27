@@ -182,7 +182,7 @@ unusable program search path. It checks 24 standalone module and 35 graph
 pairs, repeats them at zero fuel and refuses requests over the budget.
 Only the optional last argument starts a separate Blood checker
 for each differential test. The [workflow](../.github/workflows/lean.yml)
-uses Blood 0.0.24 to generate the 0.7.0 corpus, verifies the archive, compares
+uses Blood 0.0.25 to generate the 0.7.2 corpus, verifies the archive, compares
 the mathematical pairs to the [standalone](../integration/proofs.sha256)
 and [graph](../integration/graphs.sha256) pins and checks the
 compiler-specific `proofs/LINKED.sha256` checksum list.
@@ -190,8 +190,9 @@ compiler-specific `proofs/LINKED.sha256` checksum list.
 The local run compared **1,975** pairs, including 13 false mathematical
 propositions with matching digests and repaired certificates for damaged
 imports. With the packaged inputs alone, Lean checked 1,940 pairs.
-The audit covered **9,026** declarations in the imported Oath
-modules and [the prime specification](Checks/PrimeSpec.lean). The [external audit](#independent-kernel-check)
+The audit covered **11,562** declarations in the imported `Oath` modules,
+[the prime specification](Checks/PrimeSpec.lean) and the
+[multisite proofs](Checks/Multisite.lean). The [external audit](#independent-kernel-check)
 also checks the selected execution, substitution and refusal theorems.
 Lean reported only `propext`, `Classical.choice` and `Quot.sound` as axioms.
 The Oath modules themselves contain no axiom declaration.
@@ -1035,8 +1036,8 @@ standalone checker accepts the restricted edit and refuses the export.
 The Linux release of Lean 4.37.1 includes `leanexport` and the Rust
 checker [nanoda](https://github.com/ammkrn/nanoda_lib) 0.4.31. CI pins
 both binaries by SHA-256 inside the pinned toolchain. `--external` runs
-[External.lean](External.lean) after a clean build. It exports the 296
-theorems named in `Audit.lean` and 45 from `Refusal.lean`.
+[External.lean](External.lean) after a clean build. It exports the 373
+theorems named in `Audit.lean` and 49 from `Refusal.lean`.
 `--full-artifacts` adds the 32 from
 `KernelReplay.lean`, 12 from `ScalarReplay.lean`, five from `LoopReplay.lean`,
 nine from `LoopSemantics.lean`, four from `FaultReplay.lean`, 16 from
@@ -1046,14 +1047,14 @@ includes their types, proof bodies and transitive dependencies, including those
 from Lean's library. The checker starts without the project's imported
 environment.
 
-The driver requires `nanoda` to find every named theorem. In the
-[local 0.6.0 run](../docs/PROGRESS.md#tested), withholding `Classical.choice`
-produced the required rejection. With only `propext`, `Classical.choice`
-and `Quot.sound` allowed, `nanoda` checked **341 theorem roots** and their
-dependencies (8,956 declarations) by default. The [full run](../docs/PROGRESS.md#tested)
-included 87 additional roots, for **428 roots and 10,165 declarations**.
-See the [kernel replay measurements](../docs/BENCHMARKS.md#kernel-replay)
-for the resource limits and observed peaks.
+The driver requires `nanoda` to find every named theorem. In the local
+0.7.2 run, `nanoda` checked **81 constructive roots** and their dependencies
+(2,536 declarations) with only `propext` and `Quot.sound` allowed. The
+same restriction rejected the aggregate export as required. With
+`Classical.choice` also allowed, `nanoda` checked **422 roots and 10,395
+declarations** by default. The [verification report](../docs/PROGRESS.md#tested) compares
+this export with the one that includes 87 additional roots for individual
+programs.
 
 Supplying a proof directory enables compiled artifact checks without
 changing the default export. This cross-check still depends on the
@@ -1107,14 +1108,15 @@ conversion mismatch with fuel left, and checks rejection by both CLIs.
 | `check_tests` | All 25 signatures, universes through explicit `U 31`, scope, self-application, capture, depth, gas and dependent projections. Blood's arena rollback and peak live nodes are specific to its implementation. |
 | `graph_tests`, [graph budget tests](../integration/graph_budget_tests.blood) | [Graph](Checks/Graph.lean): independent writer, repaired nested frames, reversed imports, sibling slots, cross-module witness shifts, indirect opaque `Nat` witnesses `0` and `1`, and graph resource limits. |
 
-The Blood 0.0.24 conversion test and its Lean counterpart agree on all
+The Blood 0.0.25 conversion test and its Lean counterpart agree on all
 1,833 draws. Their byte sequence has SHA-256
 `77647ecc4353f95f68d2d41bc91a711df1204e5da42f35f3021f86f7b9a2263a`.
 The 18 mathematical pairs still match the 0.2.0 checksums byte for byte.
 All ten mathematical graphs match the [graph checksums](../integration/graphs.sha256).
-All 22 BIR files carried forward from Blood Oath 0.5.0 are byte-identical.
-The linked pairs carry new program identities in their `entry_`,
-`live_` and `equiv_` labels. The same kernel reduction scripts check the new tables.
+All 38 BIR files are byte-identical to their 0.7.1 counterparts. The
+31 linked pairs carry new program identities in `entry_`, `live_` or
+`equiv_` labels. The [verification report](../docs/PROGRESS.md#build-history-and-replay)
+records which files changed with the compiler.
 
 The two midpoint modules each have 128 declarations with 83 proofs.
 Their measured Lean costs are 159,716 and 162,836 ticks respectively.
