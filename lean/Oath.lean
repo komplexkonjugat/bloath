@@ -11,6 +11,7 @@ import Oath.BIR.Reference
 import Oath.BIR.ViewTotal
 import Oath.BIR.Generic.Enum
 import Oath.BIR.Generic.Legacy
+import Oath.BIR.Generic.LegacyMemory
 
 namespace Oath
 
