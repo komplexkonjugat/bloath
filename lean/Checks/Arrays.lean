@@ -225,6 +225,19 @@ def tests : IO Unit := do
     (invalid && decide (stale .proved = some (.gap (some 7))))
   IO.println "Checked generic owned arrays, immutable views, linked leaves and bounds failures"
 
+-- Inspect the first self-call before either sibling can return. The two
+-- suspended destinations belong to different activations.
+def recursiveEntry (bytes : List Nat) (steps dst pc : Nat) : Bool := Id.run do
+  let some m := V31.decodeModule bytes | return false
+  let some (.run s,w) := drive m.image.code steps (start m.entry [.word 5]) | return false
+  let [self,root] := s.saved | return false
+  return decide (point s = ⟨1,0,0⟩ ∧ w.memory.callers.length = 2 ∧
+      self.id = 1 ∧ self.frame.block = 4 ∧ self.frame.pc = pc ∧ self.dst = dst ∧
+      root.id = 0 ∧ root.frame.pc = 1 ∧ root.dst = 1) &&
+    (s.frame.get (.slot 0) matches some (.word 2)) && (s.frame.get (.reg 0)).isNone &&
+    (self.frame.get (.slot 0) matches some (.word 5)) &&
+    (V31.closeCalls m.eligible m.eligible.length).isEmpty
+
 -- These larger links live in the distributed proof corpus.
 def distribution (dir : System.FilePath) : IO Unit := do
   let load := fun name => do
@@ -236,6 +249,8 @@ def distribution (dir : System.FilePath) : IO Unit := do
   let split ← load "split"
   let bisect ← load "bisect"
   let countdown ← load "countdown"
+  require "recursive helper saves its own destination above the linked entry"
+    (recursiveEntry bisect 17 10 6 && recursiveEntry split 15 11 4)
   require "generic split pair, bisect calls and countdown loop"
     (decide (linked split [.word 5] 420 = some (.word 10) ∧
       linked bisect [.word 5] 420 = some (.word 10) ∧ linked countdown [.word 5] 420 = some (.word 0)))
