@@ -776,6 +776,7 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Generic.Checked.roots
 #print axioms Oath.BIR.Generic.Checked.mean
 #print axioms Oath.BIR.Generic.Roots.unique
+#print axioms Oath.BIR.Generic.Scalar.Pred.invert_eval
 #print axioms Oath.BIR.Generic.Scalar.Clause.short_circuit
 #print axioms Oath.BIR.Generic.Scalar.Clause.guard_eval
 #print axioms Oath.BIR.Generic.Scalar.divide_eval

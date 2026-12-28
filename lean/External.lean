@@ -262,7 +262,7 @@ def main (args : List String) : IO Unit := do
           "Execution.unique","Execution.deterministic","Execution.closed","Execution.no_request",
           "Execution.first_fault","Execution.selected","Checked.roots","Checked.mean","Roots.unique"].all
             (fun n => generic.contains s!"Oath.BIR.Generic.{n}") &&
-      ["Clause.short_circuit","Clause.guard_eval","divide_eval","binary_pass","apply_sound","step_sound",
+      ["Pred.invert_eval","Clause.short_circuit","Clause.guard_eval","divide_eval","binary_pass","apply_sound","step_sound",
        "walk_sound","initial_valid","reconstruct_sound","compact_denotes","half","capacity","fits",
        "division","divmod","power","narrow","zip","Num.denotes","Pred.denotes","branch_denotes",
        "sub_render","render_denotes","admitted","correct","onDomain","Promise.sound","witness_represents",

@@ -46,6 +46,41 @@ private def fresh (r : Runner) : IO Unit := do
     require "guarded: raw proof still checks, contract role no longer matches"
       (checkModule 2000000 changed ps && !guarded.validate b 256 changed)
 
+private def negation (r : Runner) : IO Unit := do
+  let some (_,blood) := r.executables | return
+  let prove := fun (name file : String) (extra : Array String) => do
+    let out ← IO.Process.output {cmd := blood, args :=
+      #["prove","Checks/negation.blood",s!"demo.{name}","--emit-bir","--out",(r.dir / file).toString] ++ extra}
+    require s!"{name}: {out.stdout} {out.stderr}" (out.exitCode == 0)
+  -- The written requires keeps both negations. Only the executable
+  -- branch cancels them, so even an equivalent replacement must fail.
+  let isOne : Clause := {value := .eq (.input 0) (.lit 1)}
+  let clause : Contract := {
+    name := nameBytes "oath_input:demo.dbl_neg2", params := [.u8], result := .u8, witness := [1]
+    pre := {value := .neg (.neg isOne.value)}, post := .predicate isOne}
+  let body : Contract := {
+    name := nameBytes "oath_input:demo.body_dbl_neg", params := [.u8], result := .u8, witness := [0]
+    pre := {value := .lit true}, post := .predicate {value := .le (.input 0) (.lit 1)}}
+  for (name,c,changed) in [("dbl_neg2",clause,{clause with pre := isOne}),
+                            ("body_dbl_neg",body,{body with post := .predicate isOne})] do
+    prove name s!"{name}.ocp" #[]
+    let (m,ps) ← contract r.dir name
+    let b ← image r.dir name
+    require s!"{name}: checked proof" (checkModule 2000000 m ps)
+    require s!"{name}: entry and live" (c.validate b 256 m)
+    require s!"{name}: altered clause" (!changed.validate b 256 m)
+  let pin := "9dbd8df31c3c8fa9be3ad86f102c88fb0f3c0d31e90eebd1f4b32bc30a6ee107"
+  prove "reduce" "negate_signed.ogp" #["--oath","Checks/owned/reduce.oath","--expect-oath",pin,
+    "--proof","Checks/owned/reduce.proof","--budget","0"]
+  let g ← graph r.dir "negate_signed"
+  let b ← image r.dir "negate_signed"
+  let spec := pointClaim "reduce" 1 1
+  let c : Bounded := ⟨spec.name,spec.domain,spec.function,spec.witness⟩
+  let m := Graph.statements g
+  require "signed double negation: checked graph" (checkGraph Graph.maxFuel g)
+  require "signed double negation: entry and live" (c.validate b 256 m)
+  require "signed double negation: altered function" (!{c with function := .lam BIR.N BIR.Z}.validate b 256 m)
+
 def tests (r : Runner) (dir : System.FilePath) : IO Unit := do
   for (label,c) in [("remaining",remaining),("midpoint_u32",midpoint)] do
     let b ← image dir label
@@ -75,6 +110,7 @@ def tests (r : Runner) (dir : System.FilePath) : IO Unit := do
     require s!"{label}: signed word result" (decide (
       result bytes name [x] 24 .frozen = some (.returned y)))
   fresh r
+  negation r
   IO.println "Checked v31 scalar certificates, ordered clauses and independent entry and live roles"
 
 end Checks.Certificates

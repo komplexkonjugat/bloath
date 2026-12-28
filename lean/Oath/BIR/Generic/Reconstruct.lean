@@ -124,7 +124,7 @@ def applyOp (l : Layout) (s : Store) : Operation → Option Next
   | .drop i => some (.advance (dropSlot s i))
   | .invert d r => do
     let b ← readBit s r
-    return .advance (s.write (.reg d) (.bit (.neg b)))
+    return .advance (s.write (.reg d) (.bit b.invert))
   | .cast d t u r => do
     let a ← readNum s t r
     let (v,g) := cast t u a

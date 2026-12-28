@@ -154,9 +154,9 @@ theorem apply_sound {op : Operation} (ok : applyOp l s op = some next) (h : Vali
     intro _
     have bit : (b.eval x).toNat < 2^1 := by cases b.eval x <;> decide
     have src := operand_iff.mpr ⟨state_word (bit_read read) l x,bit⟩
-    refine ⟨h.write (v := .bit (.neg b)) trivial _ _,?_⟩
+    refine ⟨h.write (v := .bit b.invert) trivial _ _,?_⟩
     rw [state_write]
-    simp only [Operation.action,execute,src,Register.eval,Pred.eval]
+    simp only [Operation.action,execute,src,Register.eval,Pred.invert_eval]
     cases b.eval x <;> rfl
   | cast d t u r =>
     obtain ⟨a,read,eq⟩ := Option.bind_eq_some_iff.mp ok

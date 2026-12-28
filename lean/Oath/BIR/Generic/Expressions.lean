@@ -57,6 +57,15 @@ def Pred.eval (x : Inputs) : Pred → Bool
   | .both a b => a.eval x && b.eval x
   | .choose a b c => if a.eval x then b.eval x else c.eval x
 
+-- The execution bridge cancels a leading negation on BoolNot. Written
+-- clauses retain their original syntax when the consumer builds the roots.
+def Pred.invert : Pred → Pred
+  | .neg a => a
+  | a => .neg a
+
+theorem Pred.invert_eval (b : Pred) (x : Inputs) : b.invert.eval x = !b.eval x := by
+  cases b <;> simp only [invert,eval,Bool.not_not]
+
 -- A source expression has an independent definedness obligation. In
 -- particular, a failed operation inside `requires` cannot deny the input.
 structure Clause where
