@@ -192,16 +192,22 @@ theorem bind_result (h : Valid x s) (small : Fits ty a b) (tail : Tail) (d : Nat
     cases isPair ty <;> rfl
   · simp only [active,Stack.write,lift,List.length_map]
 
+-- Keep the predicate itself in a Boolean slot. The concrete frame
+-- represents its truth value as a one-bit word.
+def argumentWidth : Register → Nat
+  | .num t _ => t.width
+  | .bit _ => 1
+
 -- Each descriptor reads the original frame. This mirrors bindArgs,
 -- including the check for duplicate destinations before entering.
 def bind (f : Frame Item) : List Binding → Option Cells
   | [] => some (fun _ => none)
   | a::rest => do
-    let .scalar (.num t n) ← f.get a.src | none
-    guard (a.path = [] ∧ a.type = .leaf (.word t.width))
+    let .scalar v ← f.get a.src | none
+    guard (a.path = [] ∧ a.type = .leaf (.word (argumentWidth v)))
     let more ← bind f rest
     guard (more (.slot a.slot)).isNone
-    return fun j => if j = .slot a.slot then some (.scalar (.num t n)) else more j
+    return fun j => if j = .slot a.slot then some (.scalar v) else more j
 
 def concrete (x : Inputs) (get : Cells) : Values := fun j => (get j).map (Item.datum x)
 
@@ -214,37 +220,30 @@ theorem bind_sound {get : Cells} (h : Valid x s) (ok : bind s.frame args = some 
     cases item with
     | pair => contradiction
     | scalar v =>
-      cases v with
-      | bit => contradiction
-      | num t n =>
-        simp only [guard,Option.bind_eq_bind,Option.bind_eq_some_iff,Option.pure_def,Option.some.injEq,
-          Option.isNone_iff_eq_none] at ok
-        split at ok
-        · next sig =>
-          obtain ⟨_,_,more,bound,ok⟩ := ok
-          split at ok
-          · next free =>
-            obtain ⟨_,_,rfl⟩ := ok
-            obtain ⟨live,eq⟩ := ih bound
-            have valid : n.eval x < 2^t.bits := h.frame _ _ found
-            have fits := (Legacy.profile valid).1
-            constructor
-            · intro j u get
-              dsimp only at get
-              split at get
-              · cases get; exact valid
-              · exact live _ _ get
-            · have empty : concrete x more (.slot a.slot) = none := by simp [concrete,free]
-              have accepts : a.type.accepts (Datum.word (n.eval x)) = true := by
-                rw [sig.2]; exact decide_eq_true fits
-              rw [bindArgs,projectField,read found,sig.1]
-              simp only [Option.bind_eq_bind,Option.bind_some,Datum.readPath,Item.datum,
-                Register.eval,accepts,guard,ite_true,eq,empty,Option.isNone_none,Option.pure_def]
-              congr 1
-              funext j
-              simp only [concrete]
-              split <;> rfl
-          · obtain ⟨_,bad,_⟩ := ok; contradiction
-        · obtain ⟨_,bad,_⟩ := ok; contradiction
+      simp [guard,Option.bind_eq_some_iff,-not_and] at ok
+      obtain ⟨⟨path,ty⟩,more,bound,free,rfl⟩ := ok
+      obtain ⟨live,eq⟩ := ih bound
+      have valid : v.Valid x := h.frame _ _ found
+      constructor
+      · intro j u get
+        dsimp only at get
+        split at get
+        · cases get; exact valid
+        · exact live _ _ get
+      · have empty : concrete x more (.slot a.slot) = none := by simp [concrete,free]
+        have accepts : a.type.accepts (.word (v.eval x)) = true := by
+          rw [ty]
+          cases v with
+          | num t n => exact decide_eq_true (Legacy.profile (t := t) (a := n.eval x) valid).1
+          | bit b =>
+            change decide ((b.eval x).toNat < 2^1) = true
+            cases b.eval x <;> rfl
+        rw [bindArgs,projectField,read found,path]
+        simp only [Option.bind_eq_bind,Option.bind_some,Datum.readPath,Item.datum,
+          accepts,guard,ite_true,eq,empty,Option.isNone_none,Option.pure_def]
+        congr 1
+        funext j
+        simp only [concrete]
+        split <;> rfl
 
 end Oath.BIR.Generic.Recursion

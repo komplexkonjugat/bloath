@@ -45,12 +45,12 @@ def parameterKind : Input → Nat
   | .leaf (.word _) => 2 -- ParamValue
   | .leaf .text | .fields .. | .slice .. => 4 -- ParamBorrow
 
--- A scalar Move is a by-value transfer to a ParamSink. A moved
+-- An integer or Boolean Move is a by-value transfer to a ParamSink. A moved
 -- aggregate or a mutable place cannot be handled by copying a word.
 def Argument.transfers (l : Layout) (p : Parameter) (t : Input) (kind : Nat) (a : Argument) : Bool :=
   (a.readOnly l && p.convention == 0 && kind == parameterKind t) ||
   (p.convention == 2 && kind == 3 && (a matches .value _ 2) &&
-    (t matches .leaf (.word _)) && (nth l.types p.ty).any (· matches .number _))
+    (t matches .leaf (.word _)) && (nth l.types p.ty).any (· matches .number _ | .boolean))
 
 def Layout.binding (l : Layout) (slots : List Slot) (a : Argument) (p : Parameter) :
     Option Binding := do

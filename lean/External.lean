@@ -323,6 +323,7 @@ def main (args : List String) : IO Unit := do
       ["observed_stop","runs","recede_point","stationary_refused","rise_spec","field_spec","refuse"].all
         (fun n => generic.contains s!"Checks.CallCertificates.{n}") &&
       ["recursive_certificate","recursive_move","recursive_rank","recursive_blame","recursive_target",
+       "call_order","call_rows","bool_helpers","argument_refusal",
        "recursive_sibling","recursive_faults","linked_helper","restricted"].all
         (fun n => generic.contains s!"Refusal.generic_{n}") do
     throw (IO.userError "incomplete v31 recursive execution, substitution or call refusal proofs")

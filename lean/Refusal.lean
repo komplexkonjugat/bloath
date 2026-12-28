@@ -47,6 +47,13 @@ def scalarMoveBIR : List Nat := fixture% "scalar_move"
 def mutMoveBIR : List Nat := fixture% "mut_move_param"
 def recedeBIR : List Nat := fixture% "recede"
 def recedeMoveBIR : List Nat := fixture% "recede_move"
+def recedeChainBIR : List Nat := fixture% "recede_chain"
+def idHelperBIR : List Nat := fixture% "id_helper"
+def idBoolBIR : List Nat := fixture% "id_bool2"
+def readBoolBIR : List Nat := fixture% "arg_bool_caller"
+def moveBoolBIR : List Nat := fixture% "call_move_bool"
+def topBIR : List Nat := fixture% "top"
+def reorderedBIR : List Nat := fixture% "reordered"
 def relayBIR : List Nat := fixture% "relay"
 def bisectBIR : List Nat := fixture% "bisect"
 def splitBIR : List Nat := fixture% "split"
@@ -426,6 +433,49 @@ theorem generic_recursive_target :
     (recover (((bisectBIR.set 804 0).set 855 0).set 884 0) bisect.name 128).isNone = true ∧
     (recover (splitBIR.set 1154 2) CallCertificates.split.name 128).isNone = true :=
   ⟨by decide +kernel,by decide +kernel,by decide +kernel⟩
+
+-- Exercise the recursive branch at a positive input, beyond the
+-- singleton interval used by the direct reference test.
+theorem generic_call_order :
+    callRows idHelperBIR 0 [1,0] [1,0] = true ∧
+    CallCertificates.Executes idHelperBIR idHelper 3 0 .frozen ∧
+    CallCertificates.Executes recedeChainBIR recedeChain.name 3 1 .contract ∧
+    callRows topBIR 2 [4,3] [4,3] = true ∧
+    Certificates.result topBIR (Certificates.nameBytes "oath_input:demo.top") [7] 128 .contract =
+      some (.returned 7) ∧
+    callRows reorderedBIR 0 [1,3,2] [1,2,3] = true ∧
+    Certificates.result reorderedBIR (Certificates.nameBytes "oath_input:demo.reordered") [1] 128 .contract =
+      some (.returned 1) := by
+  exact ⟨by decide +kernel,runs (budget := 128) (k := 3) (by decide +kernel),
+    runs (budget := 128) (k := 2) (by decide +kernel),
+    by decide +kernel,by decide +kernel,by decide +kernel,by decide +kernel⟩
+
+theorem generic_call_rows :
+    splitRows splitBIR [2,1] true = true ∧ splitRows splitBIR [2,2] false = true ∧
+    splitRows splitBIR [1] false = true ∧ splitRows splitBIR [1,2,0] false = true ∧
+    splitRows splitBIR [1,0] false = true := by
+  repeat' apply And.intro
+  all_goals decide +kernel
+
+theorem generic_bool_helpers :
+    callRows idBoolBIR 0 [0,1] [0,1] = true ∧
+    CallCertificates.Executes idBoolBIR idBool 3 0 .frozen ∧
+    Certificates.result readBoolBIR (Certificates.nameBytes "oath_input:demo.arg_bool_caller") [7] 128 .contract =
+      some (.returned 7) ∧
+    Certificates.result moveBoolBIR moveBool.name [1] 128 .contract = some (.returned 0) ∧
+    Certificates.result moveBoolBIR moveBool.name [2] 128 .contract = some (.returned 2) := by
+  exact ⟨by decide +kernel,runs (budget := 128) (k := 3) (by decide +kernel),
+    by decide +kernel,by decide +kernel,by decide +kernel⟩
+
+-- Check the linked argument types and the symbolic binder separately.
+-- Even a byte whose value fits in one bit has the wrong type.
+theorem generic_argument_refusal (b : Generic.Scalar.Pred) (n : Generic.Scalar.Num) :
+    wrongArguments idBoolBIR moveBoolBIR = true ∧
+    Generic.Recursion.bind ⟨0,0,fun _ => some (.scalar (.bit b))⟩
+      [⟨.reg 0,[],0,.leaf (.word 8)⟩] = none ∧
+    Generic.Recursion.bind ⟨0,0,fun _ => some (.scalar (.num .u8 n))⟩
+      [⟨.reg 0,[],0,.leaf (.word 1)⟩] = none :=
+  ⟨by decide +kernel,rfl,rfl⟩
 
 -- Use the right sibling twice, or project the first field instead of
 -- the second. Both altered images still terminate and return a word.
@@ -978,6 +1028,10 @@ end Refusal
 #print axioms Refusal.generic_recursive_rank
 #print axioms Refusal.generic_recursive_blame
 #print axioms Refusal.generic_recursive_target
+#print axioms Refusal.generic_call_order
+#print axioms Refusal.generic_call_rows
+#print axioms Refusal.generic_bool_helpers
+#print axioms Refusal.generic_argument_refusal
 #print axioms Refusal.generic_recursive_sibling
 #print axioms Refusal.generic_recursive_faults
 #print axioms Refusal.generic_linked_helper
@@ -1028,6 +1082,8 @@ run_cmd
               ``Refusal.generic_recursive_certificate, ``Refusal.generic_recursive_move,
               ``Refusal.generic_recursive_rank, ``Refusal.generic_recursive_blame,
               ``Refusal.generic_recursive_target, ``Refusal.generic_recursive_sibling,
+              ``Refusal.generic_call_order, ``Refusal.generic_call_rows,
+              ``Refusal.generic_bool_helpers, ``Refusal.generic_argument_refusal,
               ``Refusal.generic_recursive_faults, ``Refusal.generic_linked_helper,
               ``Refusal.generic_restricted] do
     for ax in ← collectAxioms thm do

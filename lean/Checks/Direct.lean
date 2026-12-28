@@ -96,6 +96,18 @@ private def recursive (r : Runner) (lean blood : String) : IO Unit := do
     !validateRecursiveReference {c with interval := ⟨0,1⟩} a a 128 g &&
     !validateRecursiveReference {c with input := .u16} a a 128 g &&
     !validateRecursiveReference {c with witness := 1} a a 128 g)
+  -- The same reference admits zero. Exercise both recursive implementations
+  -- and an acyclic helper with a moved predicate through the standalone CLI.
+  for label in ["id_helper","id_bool2","call_move_bool"] do
+    let name := s!"demo.{label}"
+    let out := (r.dir / s!"direct-{label}").toString
+    let verdict ← produce blood #["prove","Checks/linked_calls.blood",name,"--reference",file,
+      "--expect-oath",hash,"--proof","Checks/direct/identity.proof","--budget","0","--emit-bir","--out",out ++ ".ogp"]
+    require s!"{name}: fresh linked image" (verdict.startsWith "PROVED" &&
+      (← bytes r s!"direct-{label}") == (← faultBytes label))
+    standalone lean #["--direct",out ++ ".ogs",out ++ ".ogp",out ++ ".ref.bir",out ++ ".bir",
+      "--expect-oath",hash,"--reference-entry",entry,"--entry",s!"oath_input:{name}",
+      "--platform",host,"--domain","0:0","--witness","0"] 0
 
 private def marked (r : Runner) (lean blood : String) : IO Unit := do
   for name in ["extent","paint"] do

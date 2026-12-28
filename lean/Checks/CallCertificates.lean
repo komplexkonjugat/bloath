@@ -12,7 +12,13 @@ def recede : Contract :=
   {scalarMove with name := nameBytes "oath_input:demo.recede", wide := true
                    post := .predicate {value := .eq (.input 0) (.lit 1)}}
 def recedeMove := {recede with name := nameBytes "oath_input:demo.recede_move"}
+def recedeChain := {recede with name := nameBytes "oath_input:demo.recede_chain"}
 def relay := {scalarMove with name := nameBytes "oath_input:demo.relay"}
+def moveBool : Contract :=
+  {scalarMove with name := nameBytes "oath_input:demo.call_move_bool", witness := [0]
+                   pre := {value := .lit true}, post := .predicate {value := .le (.input 0) (.input 1)}}
+def idHelper := nameBytes "oath_input:demo.id_helper"
+def idBool := nameBytes "oath_input:demo.id_bool2"
 def restricted :=
   {remaining with name := nameBytes "oath_input:restricted.remaining", witness := [5,0]
                   pre := Clause.join false {value := .le (.lit 5) (.input 0)} remaining.pre}
@@ -21,6 +27,28 @@ def split := {double with name := nameBytes "oath_input:demo.split"}
 def comparison : Recursion.Comparison := ⟨bisect,split.name,split.witness⟩
 
 def moveCases (wire : List Nat) := Certificates.moveCases wire 353 365
+
+-- Confirm the two orders on the decoded frame, including after an edit.
+def callRows (wire : List Nat) (id : Nat) (calls rows : List Nat) :=
+  (V31.decodeModule wire).any fun m => (V31.nth m.frames id).any fun f =>
+    f.fn.id == id && Recursion.targets f.fn == calls && f.fn.tail.clean && f.fn.tail.muts.map Prod.fst == rows
+
+-- In split's second frame each empty row takes two bytes. Update both
+-- the frame length (801 bytes before rows) and the vector count.
+def splitRows (wire ids : List Nat) (expected : Bool) :=
+  let head := (wire.take 1153).set 472 (161 + 2 * ids.length)
+  let edited := head ++ [ids.length] ++ ids.flatMap (fun i => [i,0]) ++ wire.drop 1158
+  callRows edited 1 [1,2] ids && (Recursion.recover edited split.name 128).isSome == expected
+
+-- A mistyped argument leaves a well-framed request at the original call.
+def openAt (wire : List Nat) (site : Site) :=
+  (V31.decodeModule wire).any fun m => (fetch m.image.code site).any (·.action matches .effect _)
+
+def wrongArguments (read move : List Nat) :=
+  [read.set 518 10,read.set 521 9].all (fun b =>
+    openAt b ⟨0,4,3⟩ && (Recursion.recover b idBool 128).isNone) &&
+  [move.set 409 3,move.set 412 2,move.set 410 0,move.set 410 1].all (fun b =>
+    openAt b ⟨0,0,4⟩ && (Scalar.recover b moveBool.name 128).isNone)
 
 def observed (bytes name : List Nat) (x steps : Nat) (mode : Oath.BIR.Mode) : Option Scalars.Answer := do
   let p ← V31.decodeModule bytes

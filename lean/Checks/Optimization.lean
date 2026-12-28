@@ -455,6 +455,15 @@ private def positive (r : Runner) (dir : System.FilePath) (name manifest : Strin
 
 private def linked (r : Runner) : IO Unit := do
   let some (_,blood) := r.executables | return
+  -- The recursive frame computes its midpoint through a linked helper
+  -- before either self call. Reuse the original proof and public roles.
+  let base := "../examples/oaths/bisect"
+  let bisection ← IO.Process.output {cmd := blood, args := #["prove","Checks/linked_calls.blood","demo.bisect",
+    "--oath",base ++ ".oath","--expect-oath",double,"--proof",base ++ ".proof",
+    "--budget","0","--emit-bir","--out",(r.dir / "linked_bisect.ogp").toString]}
+  require s!"linked bisect: {bisection.stdout} {bisection.stderr}"
+    (bisection.exitCode == 0 && bisection.stdout.startsWith "PROVED")
+  positive r r.dir "linked_bisect" (base ++ ".oath") ⟨double,host,"oath_input:demo.bisect",none,1⟩ []
   let name := "reduce"
   let path := "Checks/owned/reduce"
   let out ← IO.Process.output {cmd := blood, args := #["prove",path ++ ".blood","demo.reduce",

@@ -103,7 +103,9 @@ private def tuples (bytes : List Nat) (g : Graph) : IO Unit := do
     ("wrong ownership field",170,0),("wrong field",179,0),("non-i64 field",180,2)]
   malformed bytes split.name f [("tuple width",420,1),("tuple element",421,2),("tuple type",419,1),
     ("bad recursive target",496,3),("inconsistent projection",528,0),
-    ("uninitialized tuple element",665,22),("misordered mut rows",680,2)]
+    ("uninitialized tuple element",665,22),("duplicate mutation row",680,2)]
+  require "one empty mutation row per distinct callee"
+    (splitRows bytes [2,1] true && [[2,2],[1],[1,2,0],[1,0]].all (fun ids => splitRows bytes ids false))
   for edit in [(bytes.set (a+170) 0).set (a+179) 0, (bytes.set (f+519) 0).set (f+528) 0,
                (bytes.set (f+665) 18).set (f+666) 19, bytes.set (f+556) 3] do
     let q ← link edit split.name
@@ -171,9 +173,12 @@ private def fresh (r : Runner) (label : String) : IO Unit := do
   let some (_,blood) := r.executables | return
   let frozen := ["bisect","split"].contains label
   let extra := ["recede_move","relay"].contains label
+  let helper := ["top","reordered","arg_bool_caller","call_move_bool"].contains label
   let stem := if frozen then s!"../examples/oaths/{label}" else s!"../examples/{label}"
   let target := if label == "restricted" then "restricted.remaining" else s!"demo.{label}"
-  let src := #[if extra then "Checks/recursion.blood" else stem ++ ".blood",target]
+  let file := if helper || label == "recede_chain" then "Checks/linked_calls.blood"
+    else if extra then "Checks/recursion.blood" else stem ++ ".blood"
+  let src := #[file,target]
   let spec := if frozen then #["--oath",stem ++ ".oath","--expect-oath",pin] else #[]
   let out := (r.dir / (label ++ if frozen then ".ogp" else ".ocp")).toString
   let cache := #["--cache",(r.dir / s!"{label}-cache").toString]
@@ -181,12 +186,12 @@ private def fresh (r : Runner) (label : String) : IO Unit := do
     let res ← IO.Process.output {cmd := blood, args := args.push "--json"}
     require s!"{label}: {res.stdout} {res.stderr}" (res.exitCode == 0)
     IO.ofExcept (Lean.Json.parse res.stdout)
-  let proof ← if label == "relay" then pure #[] else if frozen then
+  let proof ← if label == "relay" || helper then pure #[] else if frozen then
       pure #["--proof",stem ++ ".proof","--budget","0"]
     else do
       let dump ← run (#["prove"] ++ src ++ #["--dump-obligations"])
       let key ← IO.ofExcept (dump.getObjValAs? String "subject")
-      let text ← IO.FS.readFile (if extra then "../examples/recede.proof" else stem ++ ".proof")
+      let text ← IO.FS.readFile (if extra || label == "recede_chain" then "../examples/recede.proof" else stem ++ ".proof")
       let path := r.dir / s!"{label}.proof"
       IO.FS.writeFile path ((text.replace "entry_KEY" s!"entry_{key.take 32}").replace
         "live_KEY" s!"live_{key.drop 32}")
@@ -227,8 +232,15 @@ private def fresh (r : Runner) (label : String) : IO Unit := do
         ((← IO.FS.readBinFile (r.dir / "restricted.ocs")) == (← IO.FS.readBinFile (path ++ ".ocs")))
       pure (← contract r.dir "restricted-sums").2
     require label (checkModule 2000000 m ps)
+    if helper then
+      let c := if label == "call_move_bool" then moveBool else
+        {relay with name := Certificates.nameBytes s!"oath_input:{target}"}
+      require s!"{label}: recovered scalar entry and live roots" (c.validate bytes 128 m)
+      return
     match label with
     | "recede_move" => require label (moveCases bytes fun w _ => Recursion.Contract.validate recedeMove w 128 m)
+    | "recede_chain" => require label (callRows bytes 0 [1,0] [1,0] && callRows bytes 1 [2] [2] &&
+        Recursion.Contract.validate recedeChain bytes 128 m)
     | "recede" => require label (Recursion.Contract.validate recede bytes 128 m)
     | "remaining" => require label (Certificates.remaining.validate bytes 128 m)
     | "restricted" => require label (restricted.validate bytes 128 m &&
@@ -256,8 +268,12 @@ def tests (r : Runner) (dir : System.FilePath) : IO Unit := do
     require label (matchesFault bytes c altered (Graph.statements altered) n wrong answer &&
       observed bytes c.name n steps .frozen == some actual &&
       !BIR.validateRecursive c bytes 128 altered)
-  for label in ["recede","remaining","restricted","bisect","split","relay","recede_move"] do
+  for label in ["recede","remaining","restricted","bisect","split","relay","recede_move","recede_chain",
+                "top","reordered","arg_bool_caller","call_move_bool"] do
     fresh r label
+  require "diamond and reordered blocks"
+    (callRows (← faultBytes "top") 2 [4,3] [4,3] && callRows (← faultBytes "reordered") 0 [1,3,2] [1,2,3])
+  require "Boolean argument types and conventions" (wrongArguments (← faultBytes "id_bool2") (← faultBytes "call_move_bool"))
   IO.println "Checked v31 calls, sibling results, tuple ownership, substitution, translator faults and recursive Replay"
 
 end Checks.CallCertificates

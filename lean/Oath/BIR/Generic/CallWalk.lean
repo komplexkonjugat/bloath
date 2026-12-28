@@ -25,16 +25,15 @@ def typeOf (ts : List V31.Kind) (i : Nat) : Option Ty := do
     return .pair
   | k => Scalar.typeOf k
 
--- The mutation table lists distinct callees in order, even when two
--- invocations have the same target. Empty rows still carry that identity.
+-- Blood collects one mutation row per callee before the final block
+-- layout. Its order may differ from both block order and definition ids.
 def targets (f : V31.Function) :=
   (f.blocks.flatMap fun b => b.rows.filterMap fun row =>
     match row.op with | .Call _ g _ => some g | _ => none).eraseDups
 
 def signature (ts : List V31.Kind) (f : V31.Function) : Option Layout := do
   let rows := f.tail.muts.map Prod.fst
-  guard (f.tail.clean && f.attrs.budget.isNone && f.returns &&
-    decide (rows.Pairwise (· < ·)) && V31.orderedIds (targets f) rows)
+  guard (f.tail.clean && f.attrs.budget.isNone && f.returns && V31.orderedIds (targets f) rows)
   let params ← entryParams f fun i => (V31.nth ts i).bind Scalar.typeOf
   return ⟨f.id,← f.regs.mapM (typeOf ts),← typeOf ts f.result,params⟩
 
