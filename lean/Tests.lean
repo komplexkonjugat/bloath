@@ -19,6 +19,7 @@ import Checks.CallStack
 import Checks.Floats
 import Checks.Simd
 import Checks.CertificateTests
+import Checks.LoopCertificateTests
 import Checks.Envelopes
 import Checks.Direct
 import Oath.Examples
@@ -248,6 +249,7 @@ def main (args : List String) : IO Unit := IO.FS.withTempDir fun dir => do
     graphCorpus r path
     scalarTests r path
     Certificates.tests r path
+    LoopCertificates.tests r path
     loopTests r path
     callTests r path
     Owned.tests r path
