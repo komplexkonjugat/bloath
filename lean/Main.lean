@@ -1,6 +1,27 @@
 import Oath.BIR.Validate
+import Oath.BIR.Generic.SafetyWire
 
 open Oath
+
+private def safetySite (text : String) : Option BIR.Generic.Site := do
+  let [d,b,i] := text.splitOn "." | none
+  let site := BIR.Generic.Site.mk (← d.toNat?) (← b.toNat?) (← i.toNat?)
+  guard (text = s!"{site.definition}.{site.block}.{site.pc}")
+  return site
+
+-- The caller names the exact checked sites on the original. A producer
+-- cannot omit an obligation by deleting its own selection row.
+private def replaySafety (bir plan : String) (sites : List String) : IO UInt32 := do
+  let some targets := sites.mapM safetySite | return 2
+  if targets.isEmpty then return 2
+  let original ← Frame.readFile bir
+  let candidate ← Frame.readFile plan
+  if BIR.Generic.Safety.validate (original.data.toList.map UInt8.toNat)
+      (candidate.data.toList.map UInt8.toNat) targets then
+    IO.println s!"CHECKED scalar safety {bir}: {String.intercalate ", " sites}"
+    return 0
+  IO.eprintln "REJECTED (scalar safety): invalid original, plan or guard selection"
+  return 1
 
 private def replay (ocs ocp : String) (fuel : Nat) : IO UInt32 := do
   let spec ← Frame.readFile ocs
@@ -33,6 +54,9 @@ private def replayGraph (ogs ogp : String) (fuel : Nat) : IO UInt32 := do
 def main (args : List String) : IO UInt32 := do
   try
     match args with
+    | "--safety-plan" :: bir :: plan :: sites =>
+      let result ← replaySafety bir plan sites
+      if result != 2 then return result
     | "--bir" :: rest =>
       let result ← BIR.Validate.run rest
       if result != 2 then return result
@@ -53,6 +77,7 @@ def main (args : List String) : IO UInt32 := do
     | _ => pure ()
     IO.eprintln "Usage: oath-replay FILE.ocs FILE.ocp [--fuel N] (0 ≤ N ≤ 2000000)"
     IO.eprintln "       oath-replay --dag FILE.ogs FILE.ogp [--fuel N] (0 ≤ N ≤ 16000000)"
+    IO.eprintln "       oath-replay --safety-plan ORIGINAL.bir SAFETY.plan DEFINITION.BLOCK.PC ..."
     IO.eprintln "       oath-replay --bir FILE.ogs FILE.ogp FILE.bir FILE.oath --expect-oath HASH --entry PKG:NAME --platform TARGET --spec-module N [--leaf PKG:NAME]"
     IO.eprintln "       oath-replay --direct FILE.ogs FILE.ogp REF.bir FILE.bir --expect-oath HASH --reference-entry PKG:NAME --entry PKG:NAME --platform TARGET --domain L:H --witness N"
     IO.eprintln "       oath-replay --total FILE.ogs FILE.ogp FILE.bir --entry PKG:NAME --platform TARGET [--leaf PKG:NAME]"

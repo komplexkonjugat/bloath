@@ -1,0 +1,13 @@
+namespace demo
+
+// Signed induction, a cast to unsigned, and two remaining checked sums.
+pub fn fold_words(x: u64) -> u64 {
+    let i = 0i64
+    let a = x
+    while i < 16 {
+        let j = (i << 1).to_u64() + 1
+        a = a ^ (j + 2)
+        i += 1
+    }
+    a
+}

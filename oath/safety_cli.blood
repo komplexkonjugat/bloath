@@ -309,7 +309,7 @@ fn inspect_open_unit(mut tool: Compiler, input: Capture, db: str, opt: Options, 
     -> Option<Report> needs { std.os.Libc, std.sys.Fs, std.sys.Process }
 {
     if !input.multi_package || input.local_std || input.refusal != "" || input.marked_generic(target) ||
-       !opt.can_inspect() || opt.bounds.len() != 0 || opt.dump || opt.dump_callee || opt.emit_bir ||
+       !opt.can_inspect() || opt.bounds.len() != 0 || opt.plan_out is .Some || opt.dump || opt.dump_callee || opt.emit_bir ||
        opt.callee_proof is .Some || input.private_names.contains(target.name) { return .None }
     if blood.check.provide_entry_name(target.name) { return inspect_entry_unit(tool,input,db,opt,target) }
     if !input.needs_services.contains(target.name) { return .None }
@@ -410,7 +410,7 @@ priv fn open_unit_report(tool: Compiler, input: Capture, opt: Options, target: T
 
 priv fn inspect_safety(tool: Compiler, mut batch: Checkout, input: Capture, opt: Options, target: Target,
                        anchor: str = "")
-    -> Report needs { std.sys.Fs } fails { Problem }
+    -> Report needs { std.os.Libc, std.sys.Fs } fails { Problem }
 {
     let bad = Problem { why: "cannot identify the selected safety frame" }
     let root = batch.entry(if anchor == "" { target.name } else { anchor }) ?? fail bad
@@ -452,6 +452,12 @@ priv fn inspect_safety(tool: Compiler, mut batch: Checkout, input: Capture, opt:
         } else { r.verdict = "PROVED" }
     } else {
         r.reason = "no complete proof; open operations and remaining checks are retained"
+    }
+    if opt.plan_out is .Some(path) {
+        let .Some(p) = proof else { fail Problem { why: "no selected safety guards to export" } }
+        let candidate = scalar_plan(image.wire.module,image.entry_frame,p.plan)?
+        publish_opt(path,[OptFile { name: "original.bir", bytes: [b for b in src] },
+                          OptFile { name: "safety.plan", bytes: candidate }])?
     }
     r.safety = .Some(move s)
     r

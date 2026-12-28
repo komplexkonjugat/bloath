@@ -13,6 +13,7 @@ import Checks.Simd
 import Checks.Certificates
 import Checks.LoopCertificates
 import Checks.CallCertificates
+import Checks.SafetyPlans
 import Oath.BIR.CheckedRoots
 import Oath.BIR.Release
 import Oath.BIR.Reference
@@ -947,6 +948,43 @@ theorem generic_spec_roles {b : Generic.Scalar.Bounded}
 
 end
 
+section
+open Generic.Safety SafetyPlans
+
+-- A narrower header still covers entry and passes its own body.
+-- Only the incoming edge from the latch invalidates this proposal.
+theorem generic_safety_predecessor :
+    let bad := {plan with heads := cuts 254}
+    bad.cover (loop false).initial 0 = true ∧
+    block (loop false) bad 0 = true ∧ block (loop false) bad 1 = true ∧
+    block (loop false) bad 2 = false ∧ check (loop false) targets bad = false := by
+  decide +kernel
+
+-- The new literal fits the same proposed interval. It kills the
+-- relation needed for subtraction, as does dropping the branch fact.
+theorem generic_safety_difference :
+    check (loop true) targets plan = false ∧
+    check (loop false) targets {plan with heads := cuts 255 false} = false := by
+  decide +kernel
+
+theorem generic_safety_width :
+    check (loop false) targets (changed ⟨16,false⟩) = false := by decide +kernel
+
+theorem generic_safety_signedness :
+    check (loop false) targets (changed ⟨8,true⟩) = false := by decide +kernel
+
+theorem generic_safety_guard :
+    check (loop false) targets {plan with sites := targets.tail} = false ∧
+    check (loop false) targets.reverse {plan with sites := targets.reverse} = false := by
+  decide +kernel
+
+theorem generic_safety_transfer :
+    check (loop false) targets {plan with results := ranges 254} = false ∧
+    check (loop false) targets {plan with results := plan.results.dropLast} = false := by
+  decide +kernel
+
+end
+
 open Reference in
 theorem interval_refused :
     let low := Test.le (.lit 2) (.input 0)
@@ -1195,6 +1233,12 @@ end Refusal
 #print axioms Refusal.generic_spec_conventions
 #print axioms Refusal.generic_spec_image
 #print axioms Refusal.generic_spec_roles
+#print axioms Refusal.generic_safety_predecessor
+#print axioms Refusal.generic_safety_difference
+#print axioms Refusal.generic_safety_width
+#print axioms Refusal.generic_safety_signedness
+#print axioms Refusal.generic_safety_guard
+#print axioms Refusal.generic_safety_transfer
 #print axioms Refusal.cell_gap
 #print axioms Refusal.visits_run
 #print axioms Refusal.late_run
@@ -1251,7 +1295,10 @@ run_cmd
               ``Refusal.generic_recursive_faults, ``Refusal.generic_linked_helper,
               ``Refusal.generic_restricted, ``Refusal.generic_spec_selection, ``Refusal.generic_spec_reference,
               ``Refusal.generic_spec_domain, ``Refusal.generic_spec_pin, ``Refusal.generic_spec_admission,
-              ``Refusal.generic_spec_conventions, ``Refusal.generic_spec_image, ``Refusal.generic_spec_roles] do
+              ``Refusal.generic_spec_conventions, ``Refusal.generic_spec_image, ``Refusal.generic_spec_roles,
+              ``Refusal.generic_safety_predecessor, ``Refusal.generic_safety_difference,
+              ``Refusal.generic_safety_width, ``Refusal.generic_safety_signedness,
+              ``Refusal.generic_safety_guard, ``Refusal.generic_safety_transfer] do
     for ax in ← collectAxioms thm do
       unless [``propext, ``Quot.sound].contains ax do
         throwError "{thm} depends on forbidden axiom {ax}"

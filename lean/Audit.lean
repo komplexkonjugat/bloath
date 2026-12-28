@@ -12,6 +12,7 @@ import Checks.Simd
 import Checks.Certificates
 import Checks.LoopCertificates
 import Checks.CallCertificates
+import Checks.SafetyPlans
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
 
@@ -747,6 +748,49 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Generic.Checked.roots
 #print axioms Oath.BIR.Generic.Checked.mean
 #print axioms Oath.BIR.Generic.Roots.unique
+#print axioms Oath.BIR.Generic.Safety.Write.framed
+#print axioms Oath.BIR.Generic.Safety.Write.transport_sound
+#print axioms Oath.BIR.Generic.Safety.Write.alias_sound
+#print axioms Oath.BIR.Generic.Safety.Write.sound
+#print axioms Oath.BIR.Generic.Safety.Satisfies.established
+#print axioms Oath.BIR.Generic.Safety.covers_state_sound
+#print axioms Oath.BIR.Generic.Safety.refine_sound
+#print axioms Oath.BIR.Generic.Safety.cover_edge_sound
+#print axioms Oath.BIR.Generic.Safety.cast_sound
+#print axioms Oath.BIR.Generic.Safety.div_safe
+#print axioms Oath.BIR.Generic.Safety.neg_safe
+#print axioms Oath.BIR.Generic.Safety.predict_sound
+#print axioms Oath.BIR.Generic.Safety.mask_le
+#print axioms Oath.BIR.Generic.Safety.wrapping_sound
+#print axioms Oath.BIR.Generic.Safety.binary_sound
+#print axioms Oath.BIR.Generic.Safety.comparison_sound
+#print axioms Oath.BIR.Generic.Safety.assign_sound
+#print axioms Oath.BIR.Generic.Safety.arithmetic_sound
+#print axioms Oath.BIR.Generic.Safety.transfer_sound
+#print axioms Oath.BIR.Generic.Safety.initialized
+#print axioms Oath.BIR.Generic.Safety.metadata
+#print axioms Oath.BIR.Generic.Safety.checked_blocks
+#print axioms Oath.BIR.Generic.Safety.Prefix.scanned
+#print axioms Oath.BIR.Generic.Safety.Invariant.head
+#print axioms Oath.BIR.Generic.Safety.start
+#print axioms Oath.BIR.Generic.Safety.exit_sound
+#print axioms Oath.BIR.Generic.Safety.preserves
+#print axioms Oath.BIR.Generic.Safety.inductive_plan
+#print axioms Oath.BIR.Generic.Safety.at_target
+#print axioms Oath.BIR.Generic.Safety.sound
+#print axioms Oath.BIR.Generic.Safety.equivalent
+#print axioms Oath.BIR.Generic.Safety.recovered
+#print axioms Oath.BIR.Generic.Safety.validate_sound
+#print axioms Oath.BIR.Generic.Safety.Write.invalidates
+#print axioms Oath.BIR.Generic.Safety.missing_predecessor
+#print axioms Oath.BIR.Generic.Safety.missing_branch
+#print axioms Oath.BIR.Generic.Safety.wrong_layout
+#print axioms Oath.BIR.Generic.Safety.missing_target
+#print axioms Oath.BIR.Generic.Safety.unsafe_visit
+#print axioms Oath.BIR.Generic.Safety.invalid_transfer
+#print axioms Checks.SafetyPlans.accepted
+#print axioms Checks.SafetyPlans.visits
+#print axioms Checks.SafetyPlans.all_visits
 #print axioms Oath.BIR.Generic.Scalar.Pred.invert_eval
 #print axioms Oath.BIR.Generic.Scalar.Clause.short_circuit
 #print axioms Oath.BIR.Generic.Scalar.Clause.guard_eval
@@ -1198,7 +1242,7 @@ run_cmd
     let constructive := origin == `Oath.BIR.Wire || (`Oath.BIR.Generic).isPrefixOf origin ||
       origin == `Checks.Aggregates || origin == `Checks.CallStack || origin == `Checks.Floats ||
       origin == `Checks.Simd || origin == `Checks.Certificates || origin == `Checks.LoopCertificates ||
-      origin == `Checks.CallCertificates ||
+      origin == `Checks.CallCertificates || origin == `Checks.SafetyPlans ||
       [``Checks.Primes.bounded_spec,``Checks.Primes.loop_adequate].contains name ||
       ([`Checks.Multisite,`Checks.Scalars,`Checks.Arrays,`Checks.Storage].contains origin && decl.isTheorem)
     unless (`Oath).isPrefixOf origin || origin == `Checks.PrimeSpec || constructive do continue
