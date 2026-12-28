@@ -31,7 +31,7 @@ def roots (t : Path) : Roots :=
    glob 208 ⋆ c.pre.value.code c.enc ρ ⋆ family .contract 202 c.enc ρ t⟩
 
 def accepts (a : Link) (m : Module) :=
-  c.inScope && c.wide && decide (c.shape a.plan.signature) && compactPins m && pinned m 202 &&
+  c.inScope && c.wide && decide (c.shape a.plan.signature) && c.post.pins m true && compactPins m && pinned m 202 &&
   (roots c (path c a)).matches m
 
 def validate (wire : List Nat) (budget : Nat) (m : Module) :=
@@ -42,6 +42,7 @@ theorem goal_sub (t : Path) (σ ρ : Vars) :
   simp only [goal,sub,Pred.sub_code,Promise.sub_code,sub_family]
 
 theorem sound (h : Checked m D) (L : Library D) (pins : Loop.Pins D 202)
+    (postPins : c.post.pins m true = true)
     (support : Support D c.enc) (shape : c.shape plan.signature)
     (valid : Represents c.params (values c.witness)) (walk : reconstruct p plan budget = some t)
     (general : Has D f (roots c (path c ⟨p,plan,t⟩)).entry)
@@ -72,7 +73,7 @@ theorem sound (h : Checked m D) (L : Library D) (pins : Loop.Pins D 202)
     have ret (d : c.pre.value.eval x = true) : c.Returns p plan.signature x := by
       obtain ⟨n,normal,_,post⟩ := yes d
       rw [pass] at normal post
-      exact ⟨_,reconstruct_sound walk small (Answer.returns normal),c.post.sound h L support input post⟩
+      exact ⟨_,reconstruct_sound walk small (Answer.returns normal),c.post.sound h L support input postPins post⟩
     refine ⟨defined,?_,?_,?_⟩
     · intro yes
       rw [Clause.eval,ite_eq_left defined] at yes
@@ -110,13 +111,13 @@ theorem adequate (h : Checked m D) (ok : validate c wire budget m = true) :
       c.Adequate p plan.signature := by
   obtain ⟨p,plan,t,dec,sig,walk,ok⟩ := linked ok
   simp only [accepts,Scalar.Contract.inScope,Bool.and_eq_true,decide_eq_true_eq] at ok
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨_,_⟩,valid⟩,_⟩,wide⟩,shape⟩,compact⟩,pins⟩,checked⟩ := ok
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨_,_⟩,valid⟩,_⟩,wide⟩,shape⟩,postPins⟩,compact⟩,pins⟩,checked⟩ := ok
   obtain ⟨L,entry,admission⟩ := h.roots checked
   obtain ⟨even,odd,mul⟩ := of_decide_eq_true compact
   have e : Support D c.enc := by
     rw [Scalar.Contract.enc,ite_eq_left wide]
     exact ⟨h.body mul,compact_denotes L (h.body even) (h.body odd),by nofun⟩
-  exact ⟨p,plan,dec,sig,sound c h L (pins_of_checked h pins) e shape
+  exact ⟨p,plan,dec,sig,sound c h L (pins_of_checked h pins) postPins e shape
     (witness_represents valid) walk entry admission⟩
 
 end Contract

@@ -1,4 +1,5 @@
 import Oath.BIR.Generic.LoopValues
+import Oath.BIR.Generic.Refuse
 
 /- Only the live part of the frame is specified. The machine may still
    contain old registers, dead slots and the previous bytes. No read can
@@ -68,27 +69,31 @@ inductive Kind where
   | num (ty : Ty)
   | bit
   | bytes (size : Nat)
+  | flags (size : Nat)
   deriving DecidableEq
 
 def Kind.field : Kind → FieldTy
   | .num _ => .num
   | .bit => .bit
-  | .bytes n => .bytes n
+  | .bytes n | .flags n => .bytes n
 
 def Kind.variable (i : Nat) : Kind → Item
   | .num t => .num t (.field i)
   | .bit => .bit (.field i)
   | .bytes n => .bytes n (.buffer i)
+  | .flags n => .flags n
 
 def Item.kind : Item → Kind
   | .num t _ => .num t
   | .bit _ => .bit
   | .bytes n _ => .bytes n
+  | .flags n => .flags n
 
 def Item.value (x : Inputs) (s : BIR.Values) : Item → Contents
   | .num _ a => {num := a.eval x s}
   | .bit c => {bit := c.eval x s}
   | .bytes _ a => {bytes := a.eval x s}
+  | .flags n => {bytes := (inputWords 0 n).eval x s}
 
 abbrev Capture := Nat × Nat × Ty
 abbrev Cells := List (Nat × Kind)
@@ -99,6 +104,7 @@ structure Cut where
   header : Nat
   latch : Nat
   captures : List Capture
+  arrays : List (Nat × Nat)
   cells : Cells
   deriving DecidableEq
 
@@ -134,8 +140,13 @@ def capture (f : Store) (c : Capture) : Bool :=
   | some (.num t (.input i)) => decide ((i,t) = c.2)
   | _ => false
 
+def arrayCapture (f : Store) (c : Nat × Nat) : Bool :=
+  match f.get (.slot c.1) with
+  | some (.flags n) => decide (n = c.2)
+  | _ => false
+
 def Cut.snapshot (cut : Cut) (f : Store) : Option Transfer :=
-  if cut.captures.all (capture f) then gather f cut.cells else none
+  if cut.captures.all (capture f) && cut.arrays.all (arrayCapture f) then gather f cut.cells else none
 
 def Cut.frame (cut : Cut) : Store :=
   ⟨cut.header,0,fun
@@ -143,7 +154,10 @@ def Cut.frame (cut : Cut) : Store :=
     | .slot j =>
       match cut.cells.lookup j with
       | some k => some (k.variable j)
-      | none => (cut.captures.lookup j).map fun (i,t) => .num t (.input i)⟩
+      | none =>
+        match cut.arrays.lookup j with
+        | some n => some (.flags n)
+        | none => (cut.captures.lookup j).map fun (i,t) => .num t (.input i)⟩
 
 -- Use just the two constructive equality laws for slot lookup.
 local instance : ReflBEq Nat where
@@ -159,6 +173,16 @@ theorem capture_read {cs : List Capture} {f : Store} (caps : cs.all (capture f) 
   simp only [capture] at hit
   split at hit
   · next u k h =>
+    cases of_decide_eq_true hit; exact h
+  · contradiction
+
+theorem array_read {cs : List (Nat × Nat)} {f : Store} (caps : cs.all (arrayCapture f) = true)
+    (get : cs.lookup j = some n) : f.get (.slot j) = some (.flags n) := by
+  obtain ⟨left,_,rfl,_⟩ := List.lookup_eq_some_iff.mp get
+  have hit := List.all_eq_true.mp caps (j,n) (List.mem_append_right left (.head _))
+  simp only [arrayCapture] at hit
+  split at hit
+  · next size h =>
     cases of_decide_eq_true hit; exact h
   · contradiction
 
@@ -187,6 +211,7 @@ theorem Agrees.snapshot {cut : Cut} (h : Agrees l x s f u) (ok : cut.snapshot f 
   unfold Cut.snapshot at ok
   split at ok
   · next caps =>
+    obtain ⟨params,arrays⟩ := Bool.and_eq_true_iff.mp caps
     refine ⟨(h.goto cut.header).here,h.top,?_⟩
     intro j v read
     cases j with
@@ -200,8 +225,10 @@ theorem Agrees.snapshot {cut : Cut} (h : Agrees l x s f u) (ok : cut.snapshot f 
         have live := h.live _ _ old
         cases a <;> simp only [Item.kind,Kind.variable,Item.Valid,Word.eval,Bytes.eval,Cond.eval,
           Item.datum,value,Item.value] <;> exact live
-      · obtain ⟨⟨i,t⟩,get,rfl⟩ := Option.map_eq_some_iff.mp read
-        exact h.live _ _ (capture_read caps get)
+      · split at read
+        · next n get => cases read; exact h.live _ _ (array_read arrays get)
+        · obtain ⟨⟨i,t⟩,get,rfl⟩ := Option.map_eq_some_iff.mp read
+          exact h.live _ _ (capture_read params get)
   · contradiction
 
 end Oath.BIR.Generic.Loops

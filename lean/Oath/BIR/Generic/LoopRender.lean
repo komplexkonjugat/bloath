@@ -12,6 +12,7 @@ def Item.code (enc : Encoding) (ρ : Vars) (φ : Bindings) : Item → Term
   | .num _ a => a.code enc ρ φ
   | .bit c => c.code enc ρ φ
   | .bytes _ a => a.code enc ρ φ
+  | .flags n => (inputWords 0 n).code enc ρ φ
 
 def tuple (enc : Encoding) (ρ : Vars) (φ : Bindings) : Transfer → Term
   | [] => Z
@@ -43,6 +44,8 @@ private theorem component (L : Library D) (support : Support D enc)
   | bit c => exact ⟨.refl _,eq.trans (c.denotes L support input read),fun _ => .root .beta⟩
   | bytes _ a =>
     exact ⟨.refl _,.refl _,fun i => (eq.fn _).trans (a.denotes L support input read i)⟩
+  | flags n =>
+    exact ⟨.refl _,.refl _,fun i => (eq.fn _).trans ((inputWords 0 n).denotes L support input read i)⟩
 
 theorem tuple_reads (L : Library D) (support : Support D enc)
     (input : ∀ i, Denotes D (ρ i) (x i)) (read : Reads D φ s)
