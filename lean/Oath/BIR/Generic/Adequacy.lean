@@ -1,4 +1,5 @@
 import Oath.BIR.Generic.Contracts
+import Oath.BIR.Generic.Helpers
 
 /- The consumer recovers the signature, initial frame and path from
    the same decoded image. Only the two resulting statements and the

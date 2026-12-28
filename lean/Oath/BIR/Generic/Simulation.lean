@@ -301,10 +301,4 @@ theorem initial_valid (h : InBounds (l.params.map Prod.snd) x) :
 def start (l : Layout) (x : Inputs) (mode : Mode) : Config :=
   (.run (state l x (initial l)),{memory := .empty,mode})
 
-theorem reconstruct_sound (ok : reconstruct m l fuel = some t)
-    (h : InBounds (l.params.map Prod.snd) x) (answer : Answers (observe mode x t) e) :
-    Execution m.image.code (start l x mode) e := by
-  obtain ⟨⟨t,left⟩,walk,rfl⟩ := Option.map_eq_some_iff.mp ok
-  exact walk_sound (w := {memory := .empty,mode}) walk (initial_valid h) answer
-
 end Oath.BIR.Generic.Scalar

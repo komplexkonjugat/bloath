@@ -16,8 +16,8 @@ fn Tree.tuple(mut g: Tree, first: u32, second: u32) -> u32 {
     g.builtin(.Pair,[nat,family,first,second])
 }
 
-priv fn rec_terms(mut g: Tree, t: Trace, depth: u64) -> RecTerms {
-    let pair = t.recursion is .Some(Recursion { pair: true, .. })
+fn ExecutionCertificate.rec_terms(c: ExecutionCertificate, mut g: Tree, depth: u64) -> RecTerms {
+    let pair = c.recursion is .Some(Recursion { pair: true, .. })
     let nat = g.prim(.Nat)
     let z = g.num(0)
     let result = if pair { g.call("And",[nat,nat]) } else { nat }
@@ -33,9 +33,9 @@ fn RecTerms.bound(v: RecTerms, mut g: Tree, result: Payload) -> u32 {
     g.builtin(if result.high { .Second } else { .First },[nat,family,r])
 }
 
-fn RecTerms.call(v: RecTerms, mut g: Tree, inner: bool, x: u32, next: u32) -> u32 {
+fn RecTerms.call(v: RecTerms, mut g: Tree, inner: bool, edge: Invocation, ids: Vec<u32>, next: u32) -> u32 {
     let f = g.var(v.depth+(if inner { 2u64 } else { 1u64 }))
-    let outcome = g.app(f,x)
+    let outcome = g.app(f,ids[edge.inputs[0]])
     let cont = g.bind_all([v.result],next,false)
     if inner { g.call("bind",[v.result,v.zero,outcome,cont]) }
     else { g.call("invoke",[v.result,outcome,cont]) }

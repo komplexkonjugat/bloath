@@ -9,17 +9,6 @@ import Oath.BIR.Release
 namespace Oath.BIR.Reference
 open Term Model
 
-structure Request where
-  reference : List Nat
-  implementation : List Nat
-  input : Ty
-  result : Ty
-  interval : Interval
-  witness : Nat
-
-def Interval.code (d : Interval) (a : Term) :=
-  glob 16 ⋆ lessEq (compact d.lo) a ⋆ lessEq a (compact d.hi)
-
 theorem Interval.truth (l : Signed D) (d : Interval) (x : Nat) :
     Truth D (d.code (numeral x)) (d.inside x) :=
   l.base.both (l.base.le (l.supported.number d.lo) (.refl _))
@@ -41,18 +30,16 @@ def family (t : Computation) (a : Term) := (t.check c.guard).family 202 .signed 
 def entry (u v : Computation) :=
   N ⇒' holdsT (c.interval.code ♯0) ⇒' (glob 216 ⋆ c.family u ♯1 ⋆ c.family v ♯1)
 
-def libraries (g : Graph) (recursive : Bool) :=
-  let base := if recursive then 2 else 1
+def libraries (g : Graph) :=
   g[0]?.any (fun b => b.deps.isEmpty && b.spec.length == 202) &&
   g[1]?.any (fun b => b.deps == [0] && b.spec.length == 17) &&
-  (!recursive || g[2]?.any (fun b => b.deps == [1] && b.spec.length == 21)) &&
-  g.getLast?.any (fun b => b.spec.length == 1 && b.deps.head? == some base)
+  g.getLast?.any (fun b => b.spec.length == 1 && b.deps.head? == some 1)
 
 def validate (a b : List Nat) (g : Graph) :=
   let m := Graph.statements g
   (linkRun .frozen a).any fun (p,u) =>
     (linkRun .frozen b).any fun (q,v) =>
-      libraries g (u.recursive || v.recursive) && pinned m && signedPins m && Loop.pinned m 202 &&
+      libraries g && pinned m && signedPins m && Loop.pinned m 202 &&
       u.extensions m 202 && v.extensions m 202 && decide (c.shape p q) &&
       domain p c.interval c.input && c.interval.inside c.witness &&
       decide (theoremAt m (m.length-1) = some (c.entry u v))

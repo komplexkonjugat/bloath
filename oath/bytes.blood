@@ -65,8 +65,9 @@ priv fn check_owned(image: WireImage, size: u64) fails { Problem } {
         }
         if i < f.params.len() {
             let a = f.params[i]
-            if a.convention != .Read || a.slot != s.id || a.ty != s.ty || a.name != s.name ||
-               !(s.kind is .ParamValue) || s.pres_local != .Some(s.id) ||
+            if !((a.convention is .Read && s.kind is .ParamValue) ||
+                 (a.convention is .Move && s.kind is .ParamSink)) ||
+               a.slot != s.id || a.ty != s.ty || a.name != s.name || s.pres_local != .Some(s.id) ||
                (if flags { width(m,s.ty)? != 1 } else { width(m,s.ty)? < 8 }) { fail bad }
         } else if !(s.kind is .Local || (s.kind is .Temp && s.pres_local is .None)) { fail bad }
     }

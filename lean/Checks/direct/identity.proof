@@ -1,0 +1,6 @@
+import recursion
+
+attach entry := fn(x,h) =>
+    let hi = both_right(le(0,x),le(x,0),h);
+    let eq = le_antisym(x,0,hi,refl);
+    rw(eq,pair(0,pair(0,pair(refl,pair(refl,refl)))))

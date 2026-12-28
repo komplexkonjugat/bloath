@@ -11,6 +11,7 @@ import Checks.Floats
 import Checks.Simd
 import Checks.Certificates
 import Checks.LoopCertificates
+import Checks.CallCertificates
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
 
@@ -180,16 +181,6 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Structured.Path.denotes
 #print axioms Oath.BIR.Structured.normal_execution
 #print axioms Oath.BIR.Structured.denied_execution
-#print axioms Oath.BIR.Calls.walk_sound
-#print axioms Oath.BIR.Calls.recur_sound
-#print axioms Oath.BIR.Calls.recover_sound
-#print axioms Oath.BIR.Calls.pins_of_checked
-#print axioms Oath.BIR.Calls.Path.sub_render
-#print axioms Oath.BIR.Calls.Body.sub_family
-#print axioms Oath.BIR.Calls.Path.denotes
-#print axioms Oath.BIR.Calls.Body.denotes
-#print axioms Oath.BIR.Calls.normal_execution
-#print axioms Oath.BIR.Calls.denied_execution
 #print axioms Oath.BIR.Computation.family_denotes
 #print axioms Oath.BIR.Computation.admitted
 #print axioms Oath.BIR.Computation.correct
@@ -199,6 +190,10 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.checked_bounded
 #print axioms Oath.BIR.checked_loop_contract
 #print axioms Oath.BIR.checked_loop_bounded
+#print axioms Oath.BIR.checked_recursive_contract
+#print axioms Oath.BIR.checked_recursive_bounded
+#print axioms Oath.BIR.checked_recursive_equiv
+#print axioms Oath.BIR.checked_recursive_reference
 #print axioms Oath.BIR.Contract.refuse_denied
 #print axioms Oath.BIR.Frozen.checkGraph_adequate
 #print axioms Oath.BIR.Frozen.refuse_mismatch
@@ -244,6 +239,10 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Public.scalar_read
 #print axioms Oath.BIR.Public.scalar
 #print axioms Oath.BIR.Public.scalarPair
+#print axioms Oath.BIR.Public.recursive
+#print axioms Oath.BIR.Public.recursivePair
+#print axioms Oath.BIR.Public.recursiveEdit
+#print axioms Oath.BIR.Public.recursiveReferenceEdit
 #print axioms Oath.BIR.Public.View.unique
 #print axioms Oath.BIR.Public.view_read
 #print axioms Oath.BIR.Public.enrich_pinned
@@ -892,6 +891,8 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Generic.Loops.terminates
 #print axioms Oath.BIR.Generic.Loops.exactRun
 #print axioms Oath.BIR.Generic.Loops.live
+#print axioms Oath.BIR.Generic.Loops.equalRuns
+#print axioms Oath.BIR.Generic.Loops.quote_sound
 #print axioms Oath.BIR.Generic.Loops.guarded_eval
 #print axioms Oath.BIR.Generic.Loops.Contract.goal_sub
 #print axioms Oath.BIR.Generic.Loops.Contract.sound
@@ -925,6 +926,105 @@ import Lean.Util.CollectAxioms
 #print axioms Checks.LoopCertificates.refuse_hit
 #print axioms Checks.LoopCertificates.refuse_point
 #print axioms Checks.LoopCertificates.probe_refuses
+#print axioms Oath.BIR.Generic.Family.goal_sub
+#print axioms Oath.BIR.Generic.Family.contract_sound
+#print axioms Oath.BIR.Generic.Family.sub_args
+#print axioms Oath.BIR.Generic.Family.Sound.finish
+#print axioms Oath.BIR.Generic.Family.bounded_sound
+#print axioms Oath.BIR.Generic.Execution.safe
+#print axioms Oath.BIR.Generic.Execution.edited
+#print axioms Oath.BIR.Generic.Recursion.read
+#print axioms Oath.BIR.Generic.Recursion.Live.write
+#print axioms Oath.BIR.Generic.Recursion.Valid.write
+#print axioms Oath.BIR.Generic.Recursion.realize_write
+#print axioms Oath.BIR.Generic.Recursion.Valid.drop
+#print axioms Oath.BIR.Generic.Recursion.realize_drop
+#print axioms Oath.BIR.Generic.Recursion.lifted_num
+#print axioms Oath.BIR.Generic.Recursion.lifted_pred
+#print axioms Oath.BIR.Generic.Recursion.lifted_item
+#print axioms Oath.BIR.Generic.Recursion.Live.lift
+#print axioms Oath.BIR.Generic.Recursion.Valid.lift
+#print axioms Oath.BIR.Generic.Recursion.realize_lift
+#print axioms Oath.BIR.Generic.Recursion.bind_result
+#print axioms Oath.BIR.Generic.Recursion.bind_sound
+#print axioms Oath.BIR.Generic.Recursion.num_read
+#print axioms Oath.BIR.Generic.Recursion.Valid.num
+#print axioms Oath.BIR.Generic.Recursion.bit_read
+#print axioms Oath.BIR.Generic.Recursion.scalar_sound
+#print axioms Oath.BIR.Generic.Recursion.apply_sound
+#print axioms Oath.BIR.Generic.Recursion.step_sound
+#print axioms Oath.BIR.Generic.Recursion.linked
+#print axioms Oath.BIR.Generic.Recursion.initial_valid
+#print axioms Oath.BIR.Generic.Recursion.formal_valid
+#print axioms Oath.BIR.Generic.Recursion.actual_sound
+#print axioms Oath.BIR.Generic.Recursion.pushed
+#print axioms Oath.BIR.Generic.Recursion.resumed
+#print axioms Oath.BIR.Generic.Recursion.output_sound
+#print axioms Oath.BIR.Generic.Recursion.check_pass
+#print axioms Oath.BIR.Generic.Recursion.walk_sound
+#print axioms Oath.BIR.Generic.Recursion.recur_sound
+#print axioms Oath.BIR.Generic.Recursion.entry_sound
+#print axioms Oath.BIR.Generic.Recursion.reconstruct_sound
+#print axioms Oath.BIR.Generic.Recursion.close_sound
+#print axioms Oath.BIR.Generic.Recursion.pins_of_checked
+#print axioms Oath.BIR.Generic.Recursion.sub_render
+#print axioms Oath.BIR.Generic.Recursion.Body.sub_stepTerm
+#print axioms Oath.BIR.Generic.Recursion.Body.sub_entryTerm
+#print axioms Oath.BIR.Generic.Recursion.Body.sub_withDepth
+#print axioms Oath.BIR.Generic.Recursion.Body.sub_family
+#print axioms Oath.BIR.Generic.Recursion.apply_next
+#print axioms Oath.BIR.Generic.Recursion.Body.apply_entry
+#print axioms Oath.BIR.Generic.Recursion.Body.apply_step
+#print axioms Oath.BIR.Generic.Recursion.Body.apply_family
+#print axioms Oath.BIR.Generic.Recursion.render_denotes
+#print axioms Oath.BIR.Generic.Recursion.recur_denotes
+#print axioms Oath.BIR.Generic.Recursion.Body.denotes
+#print axioms Oath.BIR.Generic.Recursion.quote_sound
+#print axioms Oath.BIR.Generic.Recursion.Contract.adequate
+#print axioms Oath.BIR.Generic.Recursion.checked_extensions
+#print axioms Oath.BIR.Generic.Recursion.Bounded.sound
+#print axioms Oath.BIR.Generic.Recursion.Bounded.adequate
+#print axioms Oath.BIR.Generic.Recursion.Comparison.sound
+#print axioms Oath.BIR.Generic.Recursion.Comparison.adequate
+#print axioms Oath.BIR.Generic.Recursion.Side.linked
+#print axioms Oath.BIR.Generic.Recursion.Side.constant_sound
+#print axioms Oath.BIR.Generic.Recursion.Side.quote_sound
+#print axioms Oath.BIR.Generic.Recursion.Side.sound
+#print axioms Oath.BIR.Generic.Recursion.Endpoint.scalar_eval
+#print axioms Oath.BIR.Generic.Recursion.Endpoint.loop_eval
+#print axioms Oath.BIR.Generic.Recursion.Prefix.branch_refuses
+#print axioms Oath.BIR.Generic.Recursion.Prefix.denial_sound
+#print axioms Oath.BIR.Generic.Recursion.Prefix.above
+#print axioms Oath.BIR.Generic.Recursion.Prefix.outside
+#print axioms Oath.BIR.Generic.Recursion.Prefix.scalar
+#print axioms Oath.BIR.Generic.Recursion.Prefix.loop
+#print axioms Oath.BIR.Generic.Recursion.Prefix.calls
+#print axioms Oath.BIR.Generic.Recursion.Side.denies
+#print axioms Oath.BIR.Generic.Recursion.Direct.sound
+#print axioms Oath.BIR.Generic.Recursion.Direct.adequate
+#print axioms Oath.BIR.Generic.Recursion.demanded
+#print axioms Oath.BIR.Generic.Recursion.Progress.bound
+#print axioms Oath.BIR.Generic.Recursion.Progress.decreases
+#print axioms Oath.BIR.Generic.Recursion.nondecreasing
+#print axioms Oath.BIR.Generic.Recursion.unchanged
+#print axioms Oath.BIR.Generic.Recursion.sibling
+#print axioms Oath.BIR.Generic.Recursion.wrong_caller
+#print axioms Oath.BIR.Generic.Recursion.Contract.refuse_root
+#print axioms Oath.BIR.Generic.Recursion.Contract.at_link
+#print axioms Oath.BIR.Generic.Recursion.Contract.refuse_infinite
+#print axioms Oath.BIR.Generic.Recursion.Contract.refuse_fault
+#print axioms Oath.BIR.Generic.Recursion.Contract.refuse_depth
+#print axioms Oath.BIR.Generic.Recursion.Bounded.refuse_root
+#print axioms Oath.BIR.Generic.Recursion.Bounded.at_link
+#print axioms Oath.BIR.Generic.Recursion.Bounded.refuse
+#print axioms Oath.BIR.Generic.Recursion.Bounded.refuse_infinite
+#print axioms Checks.CallCertificates.observed_stop
+#print axioms Checks.CallCertificates.runs
+#print axioms Checks.CallCertificates.recede_point
+#print axioms Checks.CallCertificates.stationary_refused
+#print axioms Checks.CallCertificates.rise_spec
+#print axioms Checks.CallCertificates.field_spec
+#print axioms Checks.CallCertificates.refuse
 #print axioms Checks.Primes.bounded_spec
 #print axioms Checks.Primes.loop_adequate
 #print axioms Checks.Primes.pairs_iff
@@ -1056,6 +1156,7 @@ run_cmd
     let constructive := origin == `Oath.BIR.Wire || (`Oath.BIR.Generic).isPrefixOf origin ||
       origin == `Checks.Aggregates || origin == `Checks.CallStack || origin == `Checks.Floats ||
       origin == `Checks.Simd || origin == `Checks.Certificates || origin == `Checks.LoopCertificates ||
+      origin == `Checks.CallCertificates ||
       [``Checks.Primes.bounded_spec,``Checks.Primes.loop_adequate].contains name ||
       ([`Checks.Multisite,`Checks.Scalars,`Checks.Arrays,`Checks.Storage].contains origin && decl.isTheorem)
     unless (`Oath).isPrefixOf origin || origin == `Checks.PrimeSpec || constructive do continue

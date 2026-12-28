@@ -228,7 +228,7 @@ fn save_pin(mut tool: Compiler, opt: PinOptions, p: Program, a: AdmittedReferenc
         entry.baseline.push(SnapshotFile { path: "package.blood", text: "Package { name: ${std.json.encode(pkg)}$ffi }\n" })
     }
     if sibling(opt.file,p)? is .Some(file) {
-        let kind: ExecutionLibrary = if a.body.recursion is .Some { .Recursion } else { .Loops }
+        let kind: ExecutionLibrary = if a.body.certificate.recursion is .Some { .Recursion } else { .Loops }
         let library = direct_library(p.base,[],kind)?
         let files = library.sources()
         if (try files.attach(file,library.name())) is .Err(d) { fail source_problem(d) }

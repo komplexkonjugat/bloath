@@ -1,11 +1,12 @@
-import Oath.BIR.LoopLibrary
-import Oath.BIR.Calls
+import Oath.BIR.Generic.CallSimulation
+import Oath.BIR.Generic.LoopRoots
 
 /- Pin the transparent part of the recursion extension after relocation.
    The prefix before this segment has 219 declarations for contracts
    and 221 for the two-definition frozen interface. -/
-namespace Oath.BIR.Calls
-open Term Model
+namespace Oath.BIR.Generic.Recursion
+open Scalar Term
+set_option backward.match.sparseCases false
 
 inductive Pin where
   | outcome | yield | abort | select | require | bind | invoke | body | recur | withDepth
@@ -34,16 +35,15 @@ def Pin.entry (b : Nat) : Pin → Nat × Term
       (lam ((N ⇒' glob b ⋆ ♯4) ⇒' glob 91) (♯0 ⋆ (glob (b+8) ⋆ ♯4 ⋆ ♯3 ⋆ ♯2 ⋆ ♯1)))))))
 
 def pinned (m : Module) (base : Nat) :=
-  Pin.all.all fun s => decide (definitionAt m (s.entry base).1 = some (s.entry base).2)
+  Pin.all.all fun s => decide (bodyAt m (s.entry base).1 = some (s.entry base).2)
 
 def Pins (D : Defs) (base : Nat) :=
   ∀ s : Pin, Red D (glob (s.entry base).1) (s.entry base).2
 
-theorem pins_of_checked (h : Derives [] m ps E) (p : pinned m base = true) :
-    Pins (interpretation E) base := by
+theorem pins_of_checked (h : Checked m D) (p : pinned m base = true) : Pins D base := by
   intro s
   have all : ∀ k : Pin, k ∈ Pin.all := by intro k; cases k <;> decide
-  exact checked_def h (of_decide_eq_true (List.all_eq_true.mp p s (all s)))
+  exact h.body (of_decide_eq_true (List.all_eq_true.mp p s (all s)))
 
 def resultTy (pair : Bool) := if pair then andT N N else N
 def payload (pair : Bool) (x y : Term) := if pair then mkPair N N x y else x
@@ -64,36 +64,46 @@ def invoke (b : Nat) (pair inner : Bool) (t next : Term) :=
   if inner then glob (b+5) ⋆ resultTy pair ⋆ payload pair Z Z ⋆ t ⋆ next
   else glob (b+6) ⋆ resultTy pair ⋆ t ⋆ next
 
-def Path.render (base : Nat) (pair inner : Bool) (enc : Encoding)
+def render (mode : Mode) (base : Nat) (pair inner : Bool) (enc : Encoding)
     (ρ : Nat → Term) (more : Term) : Path → Term
-  | .yield a d =>
-    let x := a.render enc ρ emptyBindings
-    if inner then glob (base+1) ⋆ resultTy pair ⋆ payload pair x (d.render enc ρ emptyBindings)
+  | .returned _ v =>
+    let x := v.1.code enc ρ
+    if inner then glob (base+1) ⋆ resultTy pair ⋆ payload pair x (v.2.code enc ρ)
     else glob 95 ⋆ x
-  | .denied => if inner then glob (base+2) ⋆ resultTy pair ⋆ payload pair Z Z else glob 96
-  | .fault => if inner then glob (base+2) ⋆ resultTy pair ⋆ payload pair Z Z else glob 97
-  | .guard c t =>
-    require base pair inner (c.code enc ρ) (t.render base pair inner enc ρ more)
-  | .branch c t f =>
-    select base pair inner (c.code enc ρ) (t.render base pair inner enc ρ more)
-      (f.render base pair inner enc ρ more)
-  | .call a next =>
-    invoke base pair inner (more ⋆ a.render enc ρ emptyBindings)
-      (lam (resultTy pair) (next.render base pair inner enc (bound pair ♯0 (liftArgs ρ)) (shift 1 more)))
+  | .trap _ k _ entry =>
+    if inner then glob (base+2) ⋆ resultTy pair ⋆ payload pair Z Z
+    else if mode = .contract ∧ entry ∧ k = 4 then glob 96 else glob 97
+  | .resume .. => if inner then glob (base+2) ⋆ resultTy pair ⋆ payload pair Z Z else glob 97
+  | .guard _ c t =>
+    require base pair inner (c.code enc ρ) (render mode base pair inner enc ρ more t)
+  | .branch _ c t f =>
+    select base pair inner (c.code enc ρ) (render mode base pair inner enc ρ more t)
+      (render mode base pair inner enc ρ more f)
+  | .enter _ e next =>
+    invoke base pair inner (more ⋆ e.arg.code enc ρ)
+      (lam (resultTy pair) (render mode base pair inner enc (bound pair ♯0 (liftArgs ρ)) (shift 1 more) next))
 
-def Body.stepTerm (b : Body) (base : Nat) (enc : Encoding) :=
-  lam N (lam (fnTy base b.pair) (b.step.render base b.pair true enc (fun _ => ♯1) ♯0))
+def Body.stepTerm (b : Body) (mode : Mode) (base : Nat) (enc : Encoding) :=
+  lam N (lam (fnTy base b.pair) (render mode base b.pair true enc (fun _ => ♯1) ♯0 b.step))
 
-def Body.entryTerm (b : Body) (base : Nat) (enc : Encoding) (ρ : Nat → Term) :=
-  lam (fnTy base b.pair) (b.entry.render base b.pair false enc (liftArgs ρ) ♯0)
+def Body.entryTerm (b : Body) (mode : Mode) (base : Nat) (enc : Encoding) (ρ : Vars) :=
+  lam (fnTy base b.pair) (render mode base b.pair false enc (liftArgs ρ) ♯0 b.entry)
 
-def Body.withDepth (b : Body) (base : Nat) (enc : Encoding) (ρ : Nat → Term) (depth : Term) :=
-  glob (base+9) ⋆ resultTy b.pair ⋆ payload b.pair Z Z ⋆ b.stepTerm base enc ⋆ depth ⋆
-    b.entryTerm base enc ρ
+def Body.withDepth (b : Body) (mode : Mode) (base : Nat) (enc : Encoding) (ρ : Vars) (depth : Term) :=
+  glob (base+9) ⋆ resultTy b.pair ⋆ payload b.pair Z Z ⋆ b.stepTerm mode base enc ⋆ depth ⋆
+    b.entryTerm mode base enc ρ
 
-def Body.family (b : Body) (base : Nat) (enc : Encoding) (ρ : Nat → Term) :=
-  let t := b.withDepth base enc (liftArgs ρ) ♯0
-  lam N (match b.pre with | some c => glob 99 ⋆ c.code enc (liftArgs ρ) ⋆ t | none => t)
+-- Representation and source definedness guard the entire application.
+-- They never become hypotheses of the smaller recursive function.
+def trivialGuard : Pred → Bool
+  | .lit b => b
+  | _ => false
+
+def protect (pre : Pred) (enc : Encoding) (ρ : Vars) (t : Term) :=
+  if trivialGuard pre then t else glob 99 ⋆ pre.code enc ρ ⋆ t
+
+def Body.family (b : Body) (mode : Mode) (base : Nat) (enc : Encoding) (ρ : Vars) (pre : Pred) :=
+  lam N (protect pre enc (liftArgs ρ) (b.withDepth mode base enc (liftArgs ρ) ♯0))
 
 theorem sub_type (pair : Bool) : sub σ (resultTy pair) = resultTy pair := by cases pair <;> rfl
 
@@ -116,64 +126,70 @@ private theorem sub_liftArgs (ρ : Nat → Term) :
     (fun i => sub (up σ) (liftArgs ρ i)) = liftArgs (fun i => sub σ (ρ i)) :=
   funext fun _ => sub_lift _
 
-theorem Path.sub_render (t : Path) :
-    sub σ (t.render base pair inner enc ρ more) =
-      t.render base pair inner enc (fun i => sub σ (ρ i)) (sub σ more) := by
+theorem sub_render (t : Path) :
+    sub σ (render mode base pair inner enc ρ more t) =
+      render mode base pair inner enc (fun i => sub σ (ρ i)) (sub σ more) t := by
   induction t generalizing σ ρ more with
-  | call a next ih =>
+  | enter _ _ _ ih =>
     cases inner <;> simp only [render,invoke,ite_true,Bool.false_eq_true,ite_false,sub,
-      sub_type,sub_payload,Expr.sub_render,ih,sub_lift,sub_bound,sub_liftArgs,up] <;> rfl
+      sub_type,sub_payload,Num.sub_code,ih,sub_lift,sub_bound,sub_liftArgs,up] <;> rfl
+  | trap =>
+    cases inner
+    · simp only [render,Bool.false_eq_true,ite_false]; split <;> rfl
+    · cases pair <;> rfl
   | _ =>
     cases inner <;> simp only [render,select,require,ite_true,Bool.false_eq_true,ite_false,sub,
-      sub_type,sub_payload,Expr.sub_render,Test.sub_code, *] <;> rfl
+      sub_type,sub_payload,Num.sub_code,Pred.sub_code, *] <;> rfl
 
 theorem Body.sub_stepTerm (b : Body) :
-    sub σ (b.stepTerm base enc) = b.stepTerm base enc := by
-  simp only [stepTerm,fnTy,sub,sub_type,Path.sub_render,up,N]
+    sub σ (b.stepTerm mode base enc) = b.stepTerm mode base enc := by
+  simp only [stepTerm,fnTy,sub,sub_type,sub_render,up,N]
   rfl
 
 theorem Body.sub_entryTerm (b : Body) :
-    sub σ (b.entryTerm base enc ρ) = b.entryTerm base enc (fun i => sub σ (ρ i)) := by
-  simp only [entryTerm,fnTy,sub,sub_type,Path.sub_render,sub_liftArgs,up,N]
+    sub σ (b.entryTerm mode base enc ρ) = b.entryTerm mode base enc (fun i => sub σ (ρ i)) := by
+  simp only [entryTerm,fnTy,sub,sub_type,sub_render,sub_liftArgs,up,N]
 
 theorem Body.sub_withDepth (b : Body) :
-    sub σ (b.withDepth base enc ρ k) = b.withDepth base enc (fun i => sub σ (ρ i)) (sub σ k) := by
+    sub σ (b.withDepth mode base enc ρ k) = b.withDepth mode base enc (fun i => sub σ (ρ i)) (sub σ k) := by
   simp only [withDepth,sub,sub_type,sub_payload,sub_stepTerm,sub_entryTerm,Z]
 
+theorem sub_protect (pre : Pred) :
+    sub σ (protect pre enc ρ t) = protect pre enc (fun i => sub σ (ρ i)) (sub σ t) := by
+  unfold protect; split <;> simp only [sub,Pred.sub_code]
+
 theorem Body.sub_family (b : Body) :
-    sub σ (b.family base enc ρ) = b.family base enc (fun i => sub σ (ρ i)) := by
-  unfold family
-  cases b.pre <;> simp only [sub,sub_withDepth,sub_liftArgs,Test.sub_code,up,N]
+    sub σ (b.family mode base enc ρ pre) = b.family mode base enc (fun i => sub σ (ρ i)) pre := by
+  simp only [family,sub,sub_protect,sub_withDepth,sub_liftArgs,up,N]
 
 theorem apply_next (t : Path) (v : Term) :
-    Conv D (lam (resultTy pair) (t.render base pair inner enc (bound pair ♯0 (liftArgs ρ))
-      (shift 1 more)) ⋆ v) (t.render base pair inner enc (bound pair v ρ) more) := by
+    Conv D (lam (resultTy pair) (render mode base pair inner enc (bound pair ♯0 (liftArgs ρ))
+      (shift 1 more) t) ⋆ v) (render mode base pair inner enc (bound pair v ρ) more t) := by
   have undo : (fun i => sub (pushMany [v]) (liftArgs ρ i)) = ρ := funext fun _ => inst_shift _ _
   refine (one .refl v).conv.trans ?_
-  rw [Path.sub_render,sub_bound,undo]
-  change Conv D (t.render _ _ _ _ (bound pair v ρ) (inst (shift 1 more) v)) _
+  rw [sub_render,sub_bound,undo]
+  change Conv D (render _ _ _ _ _ (bound pair v ρ) (inst (shift 1 more) v) t) _
   rw [inst_shift]
 
 theorem Body.apply_entry (b : Body) (f : Term) :
-    Conv D (b.entryTerm base enc ρ ⋆ f) (b.entry.render base b.pair false enc ρ f) := by
+    Conv D (b.entryTerm mode base enc ρ ⋆ f) (render mode base b.pair false enc ρ f b.entry) := by
   have undo : (fun i => sub (pushMany [f]) (liftArgs ρ i)) = ρ := funext fun _ => inst_shift _ _
   refine (one .refl f).conv.trans ?_
-  rw [Path.sub_render,undo]
+  rw [sub_render,undo]
   exact .refl _
 
 theorem Body.apply_step (b : Body) (x f : Term) :
-    Conv D (b.stepTerm base enc ⋆ x ⋆ f) (b.step.render base b.pair true enc (fun _ => x) f) := by
+    Conv D (b.stepTerm mode base enc ⋆ x ⋆ f) (render mode base b.pair true enc (fun _ => x) f b.step) := by
   refine (two .refl x f).conv.trans ?_
-  rw [Path.sub_render]
+  rw [sub_render]
   exact .refl _
 
 theorem Body.apply_family (b : Body) (k : Term) :
-    Conv D (b.family base enc ρ ⋆ k)
-      (match b.pre with
-       | some c => glob 99 ⋆ c.code enc ρ ⋆ b.withDepth base enc ρ k
-       | none => b.withDepth base enc ρ k) := by
+    Conv D (b.family mode base enc ρ pre ⋆ k)
+      (protect pre enc ρ (b.withDepth mode base enc ρ k)) := by
   have undo : (fun i => sub (pushMany [k]) (liftArgs ρ i)) = ρ := funext fun _ => inst_shift _ _
   refine (one .refl k).conv.trans ?_
-  cases b.pre <;> simp only [sub,sub_withDepth,Test.sub_code,undo] <;> exact .refl _
+  rw [sub_protect,sub_withDepth,undo]
+  exact .refl _
 
-end Oath.BIR.Calls
+end Oath.BIR.Generic.Recursion

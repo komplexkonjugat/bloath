@@ -41,11 +41,14 @@ struct ExecutionCertificate {
     cuts: Vec<LoopCut> = []
     steps: Vec<LoopStep> = []
     edges: Vec<CutEdge> = []
+    calls: Vec<Invocation> = []
+    recursion: Option<Recursion> = .None
+    step_start: u64 = 0
 }
 
 fn ExecutionCertificate.visits(c: ExecutionCertificate) -> bool { c.owned || c.cuts.len() != 0 }
 
-fn Trace.fueled(t: Trace) -> bool { t.certificate.visits() || t.recursion is .Some }
+fn Trace.fueled(t: Trace) -> bool { t.certificate.visits() || t.certificate.recursion is .Some }
 
 fn Trace.scalar_path(t: Trace) -> bool { !t.views && !t.fueled() }
 
@@ -105,26 +108,27 @@ fn ExecutionCertificate.complete(c: ExecutionCertificate) fails { Problem } {
        resumed.contains(false) { fail bad }
 }
 
-// Rebind the live expression graph before quoting a loop or owned array
+// Rebind the live expression graph before quoting a loop, call or owned array
 // for a consumer. Equal widths alone cannot distinguish a stale slot from
 // the value just written to it. Compare the entire ordered reconstruction,
 // including the operands of each update and both successors of every test.
 fn Trace.bind_report(t: Trace, p: Program) fails { Problem } {
     t.check_report(p)?
     let c = t.certificate
-    if t.scalar_path() {
+    if t.scalar_path() && p.module.functions.len() == 1 && c.calls.len() == 0 {
         // Deleting every visit must not turn a loop into a scalar path.
         if recover_cuts(p,p.module)?.len() != 0 { fail Problem { why: "missing loop cuts" } }
         return
     }
-    if !c.visits() { return }
     let fresh = trace(p)?
     let expected = fresh.certificate
-    if c.owned != expected.owned || c.steps != expected.steps || c.edges != expected.edges ||
+    if c.recursion != expected.recursion || c.step_start != expected.step_start ||
+       blood.codec.pack(c.calls) != blood.codec.pack(expected.calls) ||
+       c.owned != expected.owned || c.steps != expected.steps || c.edges != expected.edges ||
        blood.codec.pack(c.cuts) != blood.codec.pack(expected.cuts) ||
        blood.codec.pack(c.path) != blood.codec.pack(expected.path) ||
        blood.codec.pack(t.values) != blood.codec.pack(fresh.values) {
-        fail Problem { why: "loop cut or owned value differs from the selected link" }
+        fail Problem { why: "execution path or value differs from the selected link" }
     }
 }
 
@@ -142,11 +146,10 @@ fn Trace.check_report(t: Trace, p: Program) fails { Problem } {
         if !(t.values[i].expr is .Input) || !t.values[i].has_type(m,f.params[i].ty)? ||
            c.params[i].width != t.values[i].width || c.params[i].signed != t.values[i].signed { fail bad }
     }
-    if t.views || c.owned != owns_arrays(m) { fail bad }
-    if t.recursion is .Some {
-        if c.visits() || c.steps.len() != 0 || c.edges.len() != 0 { fail bad }
-        return
-    }
+    if t.views || c.owned != owns_arrays(m) || c.recursion != direct_recursion(m)? { fail bad }
+    if c.recursion is .Some {
+        if c.visits() || c.step_start == 0 || c.step_start >= c.path.len() { fail bad }
+    } else if c.step_start != 0 { fail bad }
     c.complete()?
     // Bind the independent first-hit claim to a complete input array
     // and a single u64 index. The ordinary cut supplies both edges.
@@ -162,8 +165,17 @@ fn Trace.check_report(t: Trace, p: Program) fails { Problem } {
     // Each pending false edge must start immediately after the entire
     // true subtree. Reject crossed edges, omitted leaves and trailing runs.
     let ends: Vec<u64> = [c.path.len()]
+    if c.recursion is .Some { ends.push(c.step_start) }
     for i in 0..c.steps.len() { ends.push(c.steps[c.steps.len()-1-i].start) }
+    let levels: Vec<u64> = []
+    let level = 0u64
+    let root = c.entry.frame
     for i in 0..c.path.len() {
+        if c.recursion is .Some(rec) && i == c.step_start {
+            if ends.len() != 1 || levels.len() != 0 { fail bad }
+            root = rec.function.to_u64()
+            level = 0
+        }
         let s = c.path[i].at
         if bir_site(m,s.frame,s.block,s.instruction)? != s { fail bad }
         let b = m.functions[s.frame].function.blocks[s.block]
@@ -194,10 +206,24 @@ fn Trace.check_report(t: Trace, p: Program) fails { Problem } {
                 if !end || !(b.term is .Branch) || condition >= t.values.len() ||
                    t.values[condition].width != 1 || other <= i+1 || other >= limit { fail bad }
                 ends.push(other)
+                levels.push(level)
+            }
+            .Call { edge, level: binding } => {
+                let rec = c.recursion ?? fail bad
+                if end || edge >= c.calls.len() || binding != level || i+1 >= limit { fail bad }
+                let call = c.calls[edge]
+                let inst = b.insts[s.instruction]
+                if call.at != s || call.target != bir_site(m,rec.function.to_u64(),0,0)? ||
+                   call.resume != bir_site(m,s.frame,s.block,s.instruction+1)? ||
+                   call.site.function.to_u64() != s.frame || call.site.origin != inst.origin ||
+                   !(inst.op is .Call { dst, callee, .. } && dst == call.dst && callee == call.target.definition) ||
+                   call.inputs.len() != 1 || call.inputs[0] >= t.values.len() ||
+                   !t.values[call.inputs[0]].has_type(m,m.functions[call.target.frame].function.params[0].ty)? { fail bad }
+                level += 1
             }
             .Return(x) => {
-                if !end || !(b.term is .Return) || s.frame != c.entry.frame || x >= t.values.len() ||
-                   t.values[x].width != c.result.width || t.values[x].signed != c.result.signed ||
+                if !end || !(b.term is .Return) || s.frame != root || x >= t.values.len() ||
+                   !t.values[x].has_type(m,m.functions[root].function.return_type)? ||
                    i+1 != limit { fail bad }
                 let _ = ends.pop() ?? fail bad
             }
@@ -208,12 +234,12 @@ fn Trace.check_report(t: Trace, p: Program) fails { Problem } {
             }
             .Trap { kind, site, caller } => {
                 if !end || !(b.term is .Trap { kind: k, origin } && k == kind && origin == site.origin) ||
-                   site.function.to_u64() != s.frame || (caller is .None) != (s.frame == c.entry.frame) ||
+                    site.function.to_u64() != s.frame || (caller is .None) != (s.frame == root) ||
                    i+1 != limit { fail bad }
                 let _ = ends.pop() ?? fail bad
             }
-            _ => fail bad
         }
+        if i+1 == limit && levels.len() > 0 { level = levels.pop() ?? fail bad }
     }
     if ends.len() != 0 { fail bad }
 }

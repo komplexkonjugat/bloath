@@ -87,7 +87,7 @@ theorem sound (h : Derives [] m ps E) (l : Pins (interpretation E))
   | linked j q t i =>
     obtain ⟨lookup,shape,recovered,body,entry,live⟩ := of_decide_eq_true ok
     have sig := (meanContract q).sound (t := .scalar t) l.words.base (l.words.compact_supported 32)
-      ⟨by nofun,by nofun⟩ shape (show 0 < 2^32 ∧ 1 < 2^32 by decide)
+      ⟨by nofun⟩ shape (show 0 < 2^32 ∧ 1 < 2^32 by decide)
       recovered (checked_root h entry) (checked_root h live)
     refine ⟨⟨lookup,sig⟩,leaf_denotes l (checked_def h body),?_⟩
     intro id target x y n _ _ _ success

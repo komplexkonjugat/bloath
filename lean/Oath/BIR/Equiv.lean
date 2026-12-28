@@ -21,10 +21,10 @@ variable (c : Equiv)
 def left : Frozen := ⟨c.leftName,c.domain,c.function,c.leftWitness⟩
 def right : Frozen := ⟨c.rightName,c.domain,c.function,c.rightWitness⟩
 
-def pair (g : Graph) (recursive : Bool) : Option (Nat × Nat) := do
+def pair (g : Graph) : Option (Nat × Nat) := do
   let root ← g.getLast?
   guard (root.spec.length = 1)
-  let libs := if recursive then [1,2,3] else [1,2]
+  let libs := [1,2]
   guard (root.deps.take libs.length = libs)
   match root.deps.drop libs.length with
   | [i] => return (i,i)
@@ -41,10 +41,8 @@ def validate (a b : List Nat) (g : Graph) :=
   let m := Graph.statements g
   (linkRun .frozen a).any fun (p,u) =>
     (linkRun .frozen b).any fun (q,v) =>
-      let recurs := u.recursive || v.recursive
-      (pair g recurs).any fun (i,j) =>
-        Frozen.libraries g true recurs && pinned m && signedPins m && Loop.pinned m 204 &&
-        decide (recurs = true → Calls.pinned m 221 = true) &&
+      (pair g).any fun (i,j) =>
+        Frozen.libraries g true && pinned m && signedPins m && Loop.pinned m 204 &&
         c.left.rootsAt g m i p u && c.right.rootsAt g m j q v &&
         decide (theoremAt m (m.length-1) = some (equality u v))
 
@@ -71,15 +69,12 @@ private theorem instance_goal (L : Library D) (h : Has D f (equality u v))
 theorem sound (spec : c.left.ReadsAt (interpretation E) dom value)
     (h : Derives [] m ps E) (l : Signed (interpretation E))
     (pins : Loop.Pins (interpretation E) 204)
-    (calls : (u.recursive || v.recursive) = true → Calls.Pins (interpretation E) 221)
     (ra : Computation.Matches p .frozen u) (rb : Computation.Matches q .frozen v)
     (a : c.left.rootsAt g m i p u = true) (b : c.right.rootsAt g m j q v = true)
     (root : theoremAt m (m.length-1) = some (equality u v)) :
     c.Adequate p q dom value := by
-  have leftPins : Computation.Pins (interpretation E) 204 u :=
-    ⟨fun _ => pins,fun e => calls (Bool.or_eq_true_iff.mpr (.inl e))⟩
-  have rightPins : Computation.Pins (interpretation E) 204 v :=
-    ⟨fun _ => pins,fun e => calls (Bool.or_eq_true_iff.mpr (.inr e))⟩
+  have leftPins : Computation.Pins (interpretation E) 204 u := ⟨fun _ => pins⟩
+  have rightPins : Computation.Pins (interpretation E) 204 v := ⟨fun _ => pins⟩
   obtain ⟨d,first⟩ := c.left.rootsAt_sound spec h l leftPins ra a
   obtain ⟨_,second⟩ := c.right.rootsAt_sound spec h l rightPins rb b
   refine ⟨first,second,?_⟩
@@ -108,15 +103,14 @@ theorem checkGraph_adequate (spec : c.left.Interprets dom value) (ok : checkGrap
   obtain ⟨_,_,E,_,h⟩ := checkGraph_sound _ _ ok
   obtain ⟨p,u,da,ra,more⟩ := linked_run accept
   obtain ⟨q,v,db,rb,good⟩ := linked_run more
-  cases e : pair g (u.recursive || v.recursive) with
+  cases e : pair g with
   | none => simp [e] at good
   | some ij =>
     obtain ⟨i,j⟩ := ij
     simp only [e,Option.any_some,Bool.and_eq_true,decide_eq_true_eq] at good
-    obtain ⟨⟨⟨⟨⟨⟨⟨_,lib⟩,s⟩,loops⟩,calls⟩,first⟩,second⟩,root⟩ := good
+    obtain ⟨⟨⟨⟨⟨⟨_,lib⟩,s⟩,loops⟩,first⟩,second⟩,root⟩ := good
     have l := signed_of_checked h (library_of_checked h lib) s
-    exact ⟨p,q,da,db,c.sound (spec l) h l (Loop.pins_of_checked h loops)
-      (fun r => Calls.pins_of_checked h (calls r)) ra rb first second root⟩
+    exact ⟨p,q,da,db,c.sound (spec l) h l (Loop.pins_of_checked h loops) ra rb first second root⟩
 
 end Equiv
 end Oath.BIR

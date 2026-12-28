@@ -1,5 +1,59 @@
 namespace oath
 
+test "call certificates retain linked targets, saved destinations, arguments and caller blame" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let p = compile(std.sys.Fs.read_text("examples/recede.blood")?,"demo.recede")?
+    let t = trace(p)?
+    let c = t.certificate
+    assert c.calls.len() == 2 && c.calls[0].target == c.entry
+    let at = for i in 0..c.path.len() {
+        if c.path[i].event is .Call { edge: 1, .. } { break i }
+    } else { assert false; return }
+    t.bind_report(p)?
+    for edit in 0..8 {
+        let u = t.clone()
+        match edit {
+            0 => u.certificate.calls[1].resume.instruction -= 1
+            1 => u.certificate.calls[1].dst += 1
+            2 => u.certificate.calls[1].target.definition += 1
+            3 => u.certificate.calls[1].inputs[0] = 0
+            4 => u.certificate.calls[1].site.origin = .None
+            5 => u.certificate.step_start += 1
+            6 => u.certificate.path[at].event = .Call { edge: 1, level: 1 }
+            _ => u.certificate.recursion = .None
+        }
+        assert (try u.bind_report(p)) is .Err
+    }
+    let q = compile("fn a(x: u8) -> u8 { b(x) }\nfn b(x: u8) -> u8 { c(x) }\nfn c(x: u8) -> u8 requires x > 0 { x }","a")?
+    let u = trace(q)?
+    u.bind_report(q)?
+    assert u.certificate.calls.len() == 2 && normal_value(q,u,[7],"nested helper")? == 7
+    let (fault,_) = confirm_trap(q,u,[0],false)?
+    assert fault.trap == "requires_violation" && fault.at.expression == "c(x)"
+    let j = u.certificate.path.len()-1
+    let .Trap { kind, site, caller: .Some(caller) } = u.certificate.path[j].event else { assert false; return }
+    assert caller.function == 1
+    u.certificate.path[j].event = .Trap { kind, site, caller: .Some(u.certificate.calls[0].site) }
+    assert (try u.bind_report(q)) is .Err
+}
+
+test "recursive Report entries admit Read and Move and reject either mutable tag" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    for prefix in ["","move "] {
+        let p = compile("fn f(${prefix}x: u8) -> u8 { if x == 0 { return 1 }; f(x-1) }","f")?
+        let t = trace(p)?
+        assert t.certificate.recursion is .Some && normal_value(p,t,[5],"parameter")? == 1
+        for edit in 0..3 {
+            let q = p.clone()
+            if edit != 1 { q.module.functions[0].function.params[0].convention = .Inout }
+            if edit != 0 { q.module.functions[0].function.slots[0].kind = .ParamInout }
+            assert (try trace_link(q,q.module)) is .Err(Problem { why: "mutable parameters are unsupported" })
+        }
+    }
+}
+
 test "recursive contract checks the entry, every callee, and both roles under the pinned library" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
     let temp = std.r#test.TempDir.with_prefix("oath-recede")?
     defer std.r#test.TempDir.close_quiet(move temp)
@@ -7,7 +61,7 @@ test "recursive contract checks the entry, every callee, and both roles under th
     let src = std.sys.Fs.read_text("examples/recede.blood")?
     let p = compile(src,"demo.recede")?
     let t = trace(p)?
-    assert t.recursion is .Some(Recursion { function: 0, pair: false }) && t.step_start > 0
+    assert t.certificate.recursion is .Some(Recursion { function: 0, pair: false }) && t.certificate.step_start > 0
     let goals = template(p)?
     for token in [RECURSION_SHA256,"with_depth(","bind(","invoke(","abort(","denied","Live("] {
         assert goals.contains(token)
@@ -88,7 +142,8 @@ test "recursive signed arithmetic distinguishes negative results from genuine ov
             // Stock Blood rejects literal % 0 before lowering. Mutate the
             // decoded constant to exercise the verifier's own rejection.
             for v in mut u.values { if v.expr is .Literal(2) { v.expr = .Literal(0) } }
-            assert (try require_interface(d,r,u)) is .Err(Problem { why: "literal zero divisor in remainder" })
+            assert (try require_total_operations(u)) is .Err(Problem { why: "literal zero divisor in remainder" })
+            assert (try require_interface(d,r,u)) is .Err(Problem { why: "execution path or value differs from the selected link" })
         }
     }
 }

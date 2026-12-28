@@ -41,7 +41,7 @@ enum Event {
     Guard { result: u64, site: Site, trap: Option<compiler.BirTrapKind> }
     Branch { condition: u64, other: u64 }
     Return(u64)
-    Call { input: u64, site: Site, level: u64 }
+    Call { edge: u64, level: u64 }
     Enter(u64)
     Back(u64)
     Trap { kind: compiler.BirTrapKind, site: Site, caller: Option<Site> }
@@ -56,8 +56,6 @@ struct Trace {
     result_signed: bool = false
     values: Vec<Scalar> = []
     unit: Option<u64> = .None
-    recursion: Option<Recursion> = .None
-    step_start: u64 = 0
 }
 
 struct Frame {
@@ -70,8 +68,7 @@ struct Frame {
     rejecting: bool = false
     slots: Vec<Option<u64>>
     regs: Vec<Option<u64>>
-    caller: Option<Site>
-    dst: u32
+    incoming: Option<u64> = .None
 }
 
 fn maximum(w: u64) -> u64 { if w == 64 { std.u64.MAX } else { (1u64 << w) - 1 } }
@@ -110,7 +107,10 @@ priv fn validate_subset(m: compiler.BirModule, f: compiler.BirFunction) fails { 
     }
     if f.slots.len() + f.reg_types.len() > 1024 { fail Problem { why: "symbolic frame budget exhausted" } }
     for p in f.params {
-        if p.convention is .Inout { fail Problem { why: "mutable parameters are unsupported" } }
+        let s = f.slots.get_cloned(p.slot.to_u64()) ?? fail Problem { why: "missing parameter slot" }
+        if !(p.convention is .Read | .Move) || s.kind is .ParamInout {
+            fail Problem { why: "mutable parameters are unsupported" }
+        }
         let _ = width(m,p.ty)?
     }
     for slot in f.slots {
@@ -122,7 +122,7 @@ priv fn validate_subset(m: compiler.BirModule, f: compiler.BirFunction) fails { 
     if !pair_type(m,f.return_type) { let _ = width(m,f.return_type)? }
 }
 
-priv fn enter(m: compiler.BirModule, t: Trace, index: u32, args: Vec<u64>, caller: Option<Site>, dst: u32)
+priv fn enter(m: compiler.BirModule, t: Trace, index: u32, args: Vec<u64>, incoming: Option<u64> = .None)
     -> Frame fails { Problem }
 {
     let f = m.functions[index.to_u64()].function
@@ -130,11 +130,12 @@ priv fn enter(m: compiler.BirModule, t: Trace, index: u32, args: Vec<u64>, calle
     let slots = Vec.filled(f.slots.len(), Option<u64>.None)
     for i in 0..args.len() {
         let id = f.params[i].slot.to_u64()
-        if id >= slots.len() || slots[id] is .Some || f.slots[id].ty != f.params[i].ty ||
+        if id >= slots.len() || slots[id] is .Some || f.slots[id].id != f.params[i].slot ||
+           f.slots[id].ty != f.params[i].ty ||
            !t.values[args[i]].has_type(m,f.params[i].ty)? { fail Problem { why: "call argument type mismatch" } }
         slots[id] = .Some(args[i])
     }
-    Frame { function: index, slots, regs: Vec.filled(f.reg_types.len(), Option<u64>.None), caller, dst }
+    Frame { function: index, slots, regs: Vec.filled(f.reg_types.len(), Option<u64>.None), incoming }
 }
 
 priv fn read(ids: Vec<Option<u64>>, id: u32) -> u64 fails { Problem } {
@@ -360,10 +361,10 @@ priv fn trace_link(p: Program, m: compiler.BirModule) -> Trace fails { Problem }
         t.certificate.params.push(Word { width: w, signed })
         t.values.push(Scalar { width: w, signed, expr: .Input })
     }
-    let frame = enter(m,t,0,[i for i in 0..t.inputs],.None,0)?
+    let frame = enter(m,t,0,[i for i in 0..t.inputs])?
     t.certificate.cuts = recover_cuts(p,m)?
-    t.recursion = direct_recursion(m)?
-    if t.recursion is .Some && t.certificate.cuts.len() != 0 {
+    t.certificate.recursion = direct_recursion(m)?
+    if t.certificate.recursion is .Some && t.certificate.cuts.len() != 0 {
         fail Problem { why: "mixed loops and recursive calls are unsupported" }
     }
     let stack: Vec<Frame> = []
@@ -395,11 +396,15 @@ priv fn trace_link(p: Program, m: compiler.BirModule) -> Trace fails { Problem }
             }
             if inst.op is .Call { dst, callee, args } {
                 let id = function_index(m,callee)?
-                if t.recursion is .Some(rec) && rec.function == id {
+                let edge = t.certificate.calls.len()
+                let call = invocation(m,frame,id,dst,args,site,at)?
+                let next = enter(m,t,id,call.inputs,.Some(edge))?
+                t.certificate.calls.push(move call)
+                if t.certificate.recursion is .Some(rec) && rec.function == id {
                     if frame.function != id && stack.any(|a| a.function == id) {
                         fail Problem { why: "mutual recursion is unsupported", site: .Some(site) }
                     }
-                    t.call(m,rec,mut frame,dst,args,site,level,at)?
+                    t.call(m,rec,mut frame,edge,level)?
                     if t.values.len() > 65536 { fail Problem { why: "symbolic expression budget exhausted" } }
                     level += 1
                     continue
@@ -408,7 +413,6 @@ priv fn trace_link(p: Program, m: compiler.BirModule) -> Trace fails { Problem }
                     fail Problem { why: "recursive calls are unsupported", site: .Some(site) }
                 }
                 if stack.len() >= 31 { fail Problem { why: "call depth budget exhausted" } }
-                let next = enter(m,t,id,arguments(frame,args)?,.Some(site),dst)?
                 stack.push(move frame)
                 frame = move next
             } else {
@@ -452,7 +456,13 @@ priv fn trace_link(p: Program, m: compiler.BirModule) -> Trace fails { Problem }
                 let v = read(frame.regs,value)?
                 if !t.values[v].has_type(m,f.return_type)? { fail Problem { why: "return type mismatch" } }
                 if (try stack.pop()) is .Ok(parent) {
-                    parent.assign(m,t,frame.dst,v)?
+                    let edge = frame.incoming ?? fail Problem { why: "missing caller" }
+                    let call = t.certificate.calls[edge]
+                    if call.target.frame != frame.function.to_u64() ||
+                       call.resume != bir_site(m,parent.function.to_u64(),parent.block.to_u64(),parent.offset)? {
+                        fail Problem { why: "invalid return continuation" }
+                    }
+                    parent.assign(m,t,call.dst,v)?
                     frame = move parent
                     continue
                 }
@@ -463,14 +473,16 @@ priv fn trace_link(p: Program, m: compiler.BirModule) -> Trace fails { Problem }
                     fail Problem { why: "contract trap without a matching branch" }
                 }
                 let site = Site { function: frame.function, origin }
-                t.record(at,.Trap { kind, site, caller: frame.caller })
+                let caller = if frame.incoming is .Some(j) { Option.Some(t.certificate.calls[j].site) }
+                             else { Option<Site>.None }
+                t.record(at,.Trap { kind, site, caller })
             }
             _ => fail Problem { why: "unsupported BIR terminator" }
         }
         let .Ok((branch,other,parents,bindings)) = try pending.pop() else {
-            if t.recursion is .Some(rec) && t.step_start == 0 {
+            if t.certificate.recursion is .Some(rec) && t.certificate.step_start == 0 {
                 if !t.certificate.path.any(|s| s.event is .Call) { fail Problem { why: "missing call to recursive function" } }
-                t.step_start = t.certificate.path.len()
+                t.certificate.step_start = t.certificate.path.len()
                 stack.truncate(0)
                 level = 0
                 frame = t.formal(m,rec)?

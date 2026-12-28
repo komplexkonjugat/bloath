@@ -45,12 +45,18 @@ def parameterKind : Input → Nat
   | .leaf (.word _) => 2 -- ParamValue
   | .leaf .text | .fields .. | .slice .. => 4 -- ParamBorrow
 
+-- An integer or Boolean Move is a by-value transfer to a ParamSink. A moved
+-- aggregate or a mutable place cannot be handled by copying a word.
+def Argument.transfers (l : Layout) (p : Parameter) (t : Input) (kind : Nat) (a : Argument) : Bool :=
+  (a.readOnly l && p.convention == 0 && kind == parameterKind t) ||
+  (p.convention == 2 && kind == 3 && (a matches .value _ 2) &&
+    (t matches .leaf (.word _)) && (nth l.types p.ty).any (· matches .number _ | .boolean))
+
 def Layout.binding (l : Layout) (slots : List Slot) (a : Argument) (p : Parameter) :
     Option Binding := do
-  guard (a.readOnly l && p.convention == 0)
   let slot ← nth slots p.slot
   let input ← l.input p.ty
-  guard (slot.id = p.slot ∧ slot.ty = p.ty ∧ slot.kind = parameterKind input)
+  guard (slot.id = p.slot ∧ slot.ty = p.ty ∧ a.transfers l p input slot.kind = true)
   let (src,path) ← l.actual p.ty a
   return ⟨src,path,p.slot,input⟩
 

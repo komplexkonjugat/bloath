@@ -23,7 +23,7 @@ priv fn side(p: Program, impl_id: str, move t: Trace, move a: Approved, extra: o
              recursion: Option<oath.core.Segment>) -> Side fails { Problem } {
     require_interface(a.manifest,p,t)?
     if t.fueled() { a.add_loops(extra.clone())? }
-    if t.recursion is .Some {
+    if t.certificate.recursion is .Some {
         a.add_recursion(recursion.clone() ?? fail Problem { why: "missing recursion library" })?
     }
     let roots = frozen_roots(a,t,binding(a.claim,impl_id))?
@@ -99,7 +99,7 @@ fn comparison(p: Program, q: Program, pair: PairSubject, opt: EquivOptions, grap
     require_loops(machine,extra)?
     let u = trace(p)?
     let v = trace(q)?
-    let recursion = if u.recursion is .Some || v.recursion is .Some {
+    let recursion = if u.certificate.recursion is .Some || v.certificate.recursion is .Some {
         if graph.len() == 0 { Option.Some(recursion_library(p.base,n)?) }
         else { graph.get_cloned(n+1) }
     } else { Option<oath.core.Segment>.None }

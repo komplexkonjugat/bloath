@@ -77,6 +77,38 @@ private def equality (r : Runner) (lean blood : String) : IO Unit := do
     !q.validateCounter 9 9 mismatch a b proof 128 && !q.validateCounter 9 9 mismatch a u g 128 &&
     !q.validateCounter 9 9 (.mismatch 9 11) a u proof 128)
 
+private def recursive (r : Runner) (lean blood : String) : IO Unit := do
+  let file := "Checks/direct/identity.blood"
+  let path := (r.dir / "identity").toString
+  let entry := "oath_input:demo.identity"
+  let hash ← produce blood #["pin",file,"demo.identity","--hash-only"]
+  let _ ← produce blood #["prove",file,"demo.identity","--reference",file,"--expect-oath",hash,
+    "--proof","Checks/direct/identity.proof","--budget","0","--emit-bir","--out",path ++ ".ogp"]
+  let args := #["--direct",path ++ ".ogs",path ++ ".ogp",path ++ ".ref.bir",path ++ ".bir",
+    "--expect-oath",hash,"--reference-entry",entry,"--entry",entry,"--platform",host,
+    "--domain","0:0","--witness","0"]
+  standalone lean args 0
+  standalone lean (args.set! 14 "0:1") 1
+  let g ← graph r.dir "identity"
+  let a ← bytes r "identity"
+  let c : Reference.Request := ⟨octets entry,octets entry,.u8,.u8,⟨0,0⟩,0⟩
+  require "recursive reference: interval, signature and witness" (validateRecursiveReference c a a 128 g &&
+    !validateRecursiveReference {c with interval := ⟨0,1⟩} a a 128 g &&
+    !validateRecursiveReference {c with input := .u16} a a 128 g &&
+    !validateRecursiveReference {c with witness := 1} a a 128 g)
+  -- The same reference admits zero. Exercise both recursive implementations
+  -- and an acyclic helper with a moved predicate through the standalone CLI.
+  for label in ["id_helper","id_bool2","call_move_bool"] do
+    let name := s!"demo.{label}"
+    let out := (r.dir / s!"direct-{label}").toString
+    let verdict ← produce blood #["prove","Checks/linked_calls.blood",name,"--reference",file,
+      "--expect-oath",hash,"--proof","Checks/direct/identity.proof","--budget","0","--emit-bir","--out",out ++ ".ogp"]
+    require s!"{name}: fresh linked image" (verdict.startsWith "PROVED" &&
+      (← bytes r s!"direct-{label}") == (← faultBytes label))
+    standalone lean #["--direct",out ++ ".ogs",out ++ ".ogp",out ++ ".ref.bir",out ++ ".bir",
+      "--expect-oath",hash,"--reference-entry",entry,"--entry",s!"oath_input:{name}",
+      "--platform",host,"--domain","0:0","--witness","0"] 0
+
 private def marked (r : Runner) (lean blood : String) : IO Unit := do
   for name in ["extent","paint"] do
     let path := (r.dir / name).toString
@@ -153,6 +185,7 @@ def tests (r : Runner) (dir : System.FilePath) : IO Unit := do
   primes r dir
   let some (lean,blood) := r.executables | return
   equality r lean blood
+  recursive r lean blood
   marked r lean blood
   IO.println "Checked Direct Blood-Reference Oaths, OCV2 disagreement, owned bytes and all-input slices"
 

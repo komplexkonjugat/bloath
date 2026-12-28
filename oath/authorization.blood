@@ -60,7 +60,7 @@ fn AdmittedReference.goal(a: AdmittedReference, b: DirectCandidate, base: str,
     needs { std.sys.Fs } fails { Problem }
 {
     let other = if counter { a.body } else { b.body }
-    let recursive = a.body.recursion is .Some || other.recursion is .Some
+    let recursive = a.body.certificate.recursion is .Some || other.certificate.recursion is .Some
     let library = direct_library(base,graph,if recursive { .Recursion } else { .Loops })?
     let subject = b.subject
     let key = if counter { pair_key(.Reference,a.signature.oath_hash,subject.left,subject.left) } else { subject.key }

@@ -12,6 +12,8 @@ import Checks.Floats
 import Checks.Simd
 import Checks.Certificates
 import Checks.LoopCertificates
+import Checks.CallCertificates
+import Oath.BIR.CheckedRoots
 import Oath.BIR.Release
 import Oath.BIR.Reference
 import Oath.BIR.ViewTotal
@@ -43,6 +45,20 @@ def cellsBIR : List Nat := fixture% "owned/cells"
 def nestBIR : List Nat := fixture% "owned/nest"
 def scalarMoveBIR : List Nat := fixture% "scalar_move"
 def mutMoveBIR : List Nat := fixture% "mut_move_param"
+def recedeBIR : List Nat := fixture% "recede"
+def recedeMoveBIR : List Nat := fixture% "recede_move"
+def recedeChainBIR : List Nat := fixture% "recede_chain"
+def idHelperBIR : List Nat := fixture% "id_helper"
+def idBoolBIR : List Nat := fixture% "id_bool2"
+def readBoolBIR : List Nat := fixture% "arg_bool_caller"
+def moveBoolBIR : List Nat := fixture% "call_move_bool"
+def topBIR : List Nat := fixture% "top"
+def reorderedBIR : List Nat := fixture% "reordered"
+def relayBIR : List Nat := fixture% "relay"
+def bisectBIR : List Nat := fixture% "bisect"
+def splitBIR : List Nat := fixture% "split"
+def remainingBIR : List Nat := fixture% "remaining"
+def restrictedBIR : List Nat := fixture% "restricted"
 
 -- Check the linked bytes through the generic machine, including the
 -- high-word midpoint and both outcomes of its entry requirement.
@@ -371,6 +387,131 @@ theorem generic_invariant_refusal :
 
 end
 
+section
+open CallCertificates Generic.Recursion
+
+theorem generic_recursive_certificate :
+    CallCertificates.Executes recedeBIR recede.name 2 1 .contract ∧
+    CallCertificates.Executes recedeMoveBIR recedeMove.name 2 1 .contract ∧
+    CallCertificates.Executes bisectBIR bisect.name 3 6 .frozen ∧
+    CallCertificates.Executes splitBIR CallCertificates.split.name 5 10 .frozen := by
+  exact ⟨runs (budget := 128) (k := 1) (by decide +kernel),
+    runs (budget := 128) (k := 1) (by decide +kernel),
+    runs (budget := 128) (k := 3) (by decide +kernel),
+    runs (budget := 128) (k := 4) (by decide +kernel)⟩
+
+theorem generic_recursive_move :
+    moveCases recedeMoveBIR (fun _ m => (layout m recedeMove.name).isSome) = true :=
+  by decide +kernel
+
+-- A zero decrement is a stationary activation. In contrast, decrement
+-- by two at input two reaches a requires trap inside the callee.
+theorem generic_recursive_rank (h : Generic.Checked m D) :
+    Contract.validate recede (recedeBIR.set 691 0) 128 m = false ∧
+    ∃ a, recover (recedeBIR.set 691 0) recede.name 128 = some a ∧
+      ∀ rank post, ¬ Progress .contract a.body (fun n => 0 < n) rank post :=
+  stationary_refused (by decide +kernel) h
+
+theorem generic_recursive_blame (h : Generic.Checked m D) :
+    Stopped (recedeBIR.set 691 2) recede.name 2 .contract (.trap 4 (some 14) (some 0)) ∧
+    Contract.validate recede (recedeBIR.set 691 2) budget m = false := by
+  have seen : Stopped (recedeBIR.set 691 2) recede.name 2 .contract (.trap 4 (some 14) (some 0)) :=
+    observed_stop (steps := 23) (by decide +kernel)
+  refine ⟨seen,?_⟩
+  obtain ⟨_,_,dec,sig,_,_,stop⟩ := seen
+  have repr : Generic.Scalar.Represents recede.params (Generic.Scalar.Bounded.inputs 2) := by
+    have same : Generic.Scalar.Bounded.inputs 2 = Generic.Scalar.values [2] := by
+      funext i; cases i with
+      | zero => rfl
+      | succ i => cases i <;> rfl
+    rw [same]
+    exact Generic.Scalar.witness_represents rfl
+  exact Contract.refuse_fault h dec sig repr stop (by nofun)
+
+theorem generic_recursive_target :
+    (Generic.V31.decodeModule (recedeBIR.set 724 1)).isNone = true ∧
+    (recover (((bisectBIR.set 804 0).set 855 0).set 884 0) bisect.name 128).isNone = true ∧
+    (recover (splitBIR.set 1154 2) CallCertificates.split.name 128).isNone = true :=
+  ⟨by decide +kernel,by decide +kernel,by decide +kernel⟩
+
+-- Exercise the recursive branch at a positive input, beyond the
+-- singleton interval used by the direct reference test.
+theorem generic_call_order :
+    callRows idHelperBIR 0 [1,0] [1,0] = true ∧
+    CallCertificates.Executes idHelperBIR idHelper 3 0 .frozen ∧
+    CallCertificates.Executes recedeChainBIR recedeChain.name 3 1 .contract ∧
+    callRows topBIR 2 [4,3] [4,3] = true ∧
+    Certificates.result topBIR (Certificates.nameBytes "oath_input:demo.top") [7] 128 .contract =
+      some (.returned 7) ∧
+    callRows reorderedBIR 0 [1,3,2] [1,2,3] = true ∧
+    Certificates.result reorderedBIR (Certificates.nameBytes "oath_input:demo.reordered") [1] 128 .contract =
+      some (.returned 1) := by
+  exact ⟨by decide +kernel,runs (budget := 128) (k := 3) (by decide +kernel),
+    runs (budget := 128) (k := 2) (by decide +kernel),
+    by decide +kernel,by decide +kernel,by decide +kernel,by decide +kernel⟩
+
+theorem generic_call_rows :
+    splitRows splitBIR [2,1] true = true ∧ splitRows splitBIR [2,2] false = true ∧
+    splitRows splitBIR [1] false = true ∧ splitRows splitBIR [1,2,0] false = true ∧
+    splitRows splitBIR [1,0] false = true := by
+  repeat' apply And.intro
+  all_goals decide +kernel
+
+theorem generic_bool_helpers :
+    callRows idBoolBIR 0 [0,1] [0,1] = true ∧
+    CallCertificates.Executes idBoolBIR idBool 3 0 .frozen ∧
+    Certificates.result readBoolBIR (Certificates.nameBytes "oath_input:demo.arg_bool_caller") [7] 128 .contract =
+      some (.returned 7) ∧
+    Certificates.result moveBoolBIR moveBool.name [1] 128 .contract = some (.returned 0) ∧
+    Certificates.result moveBoolBIR moveBool.name [2] 128 .contract = some (.returned 2) := by
+  exact ⟨by decide +kernel,runs (budget := 128) (k := 3) (by decide +kernel),
+    by decide +kernel,by decide +kernel,by decide +kernel⟩
+
+-- Check the linked argument types and the symbolic binder separately.
+-- Even a byte whose value fits in one bit has the wrong type.
+theorem generic_argument_refusal (b : Generic.Scalar.Pred) (n : Generic.Scalar.Num) :
+    wrongArguments idBoolBIR moveBoolBIR = true ∧
+    Generic.Recursion.bind ⟨0,0,fun _ => some (.scalar (.bit b))⟩
+      [⟨.reg 0,[],0,.leaf (.word 8)⟩] = none ∧
+    Generic.Recursion.bind ⟨0,0,fun _ => some (.scalar (.num .u8 n))⟩
+      [⟨.reg 0,[],0,.leaf (.word 1)⟩] = none :=
+  ⟨by decide +kernel,rfl,rfl⟩
+
+-- Use the right sibling twice, or project the first field instead of
+-- the second. Both altered images still terminate and return a word.
+theorem generic_recursive_sibling (h : Generic.Checked m D) :
+    Bounded.validate bisect (bisectBIR.set 869 14) budget g m = false ∧
+    Bounded.validate CallCertificates.split ((splitBIR.set 374 0).set 383 0) budget g m = false := by
+  exact ⟨refuse (x := 3) (a := .word 8) Certificates.double_spec (by decide)
+      (observed_stop (steps := 67) (by decide +kernel)) (by nofun) h,
+    refuse (x := 5) (a := .word 5) Certificates.double_spec (by decide)
+      (observed_stop (steps := 112) (by decide +kernel)) (by nofun) h⟩
+
+theorem generic_recursive_faults (h : Generic.Checked m D) :
+    Bounded.validate rise riseBIR budget g m = false ∧ Bounded.validate field fieldBIR budget g m = false :=
+  ⟨refuse rise_spec (x := 2^63-1) (a := .trap 0 (some 8)) (by decide)
+     (observed_stop (steps := 21) (by decide +kernel)) (by nofun) h,
+   refuse field_spec (x := 5) (a := .word 2) (by decide)
+     (observed_stop (steps := 28) (by decide +kernel)) (by nofun) h⟩
+
+theorem generic_linked_helper (h : Generic.Checked m D) :
+    Certificates.result relayBIR relay.name [1] 128 .contract = some (.returned 1) ∧
+    Certificates.observed (relayBIR.set 438 24) relay.name [0] 14 .contract =
+      some (.trap 4 (some 0) (some 1)) ∧
+    relay.validate (relayBIR.set 438 24) budget m = false := by
+  have bad : Certificates.observed (relayBIR.set 438 24) relay.name [0] 14 .contract =
+      some (.trap 4 (some 0) (some 1)) := by decide +kernel
+  obtain ⟨_,_,dec,sig,_,_,stop⟩ := Certificates.observed_stop bad
+  exact ⟨by decide +kernel,bad,Generic.Scalar.Contract.refuse_fault h dec sig
+    (Generic.Scalar.witness_represents rfl) stop (by nofun)⟩
+
+theorem generic_restricted :
+    Certificates.result remainingBIR Certificates.remaining.name [0,0] 128 .contract = some (.returned 60) ∧
+    Certificates.result restrictedBIR restricted.name [0,0] 128 .contract = some .denied ∧
+    Certificates.result restrictedBIR restricted.name [5,0] 128 .contract = some (.returned 55) :=
+  ⟨by decide +kernel,by decide +kernel,by decide +kernel⟩
+end
+
 -- The overflowing sum lies outside the consumer domain. Its observed
 -- trap alone cannot refute that claim. Instead, show that the missing
 -- guard changes the required entry statement for *every* such graph.
@@ -384,7 +525,7 @@ theorem refuse_entry (diff : Frozen.entry real ≠ Frozen.entry bad)
     obtain ⟨p,t⟩ := l
     rw [h] at fault
     simp only [Option.any_some,Bool.and_eq_true,beq_iff_eq] at fault
-    obtain ⟨⟨⟨⟨⟨⟨⟨rfl,_⟩,_⟩,_⟩,_⟩,_⟩,_⟩,wrong⟩ := fault
+    obtain ⟨⟨⟨⟨⟨⟨rfl,_⟩,_⟩,_⟩,_⟩,_⟩,wrong⟩ := fault
     apply Bool.eq_false_iff.mpr
     intro ok
     have right := (Bool.and_eq_true_iff.mp ok).2
@@ -437,17 +578,6 @@ private theorem zero_interprets :
   intro D l n
   exact ⟨(Conv.root .beta).trans (l.base.same (.refl _) (.refl _)),.root .beta⟩
 
-private theorem rise_interprets :
-    riseClaim.Interprets (fun n => decide (n < 2^63)) (fun n => 1+n) := by
-  intro D l n
-  exact ⟨(Conv.root .beta).trans (l.base.bound l.supported (n := n) (.refl _) .i64),
-    (Conv.root .beta).trans (l.base.add (.refl _) (.refl _))⟩
-
-private theorem field_interprets :
-    fieldClaim.Interprets (fun n => decide (n < 2^63)) (fun _ => 1) := by
-  intro D l n
-  exact ⟨(Conv.root .beta).trans (l.base.bound l.supported (n := n) (.refl _) .i64),.root .beta⟩
-
 def Disagrees (c : Frozen) (bytes : List Nat) (x : Nat) (o : Outcome) :=
   (∃ p, decode bytes = some p ∧ Completes p .frozen (inputs x 0) o) ∧
     ∀ fuel g, checkGraph fuel g = true → c.validate bytes g = false
@@ -465,11 +595,23 @@ theorem mul_refused : Disagrees squareClaim squareBIR (2^32) (.trap .overflow (s
 theorem back_refused : Disagrees zeroClaim repeatedBIR 1 (.normal 2) :=
   mismatch zero_interprets (by decide) (by decide) callLimit (by decide +kernel)
 
-theorem rise_refused : Disagrees riseClaim riseBIR (2^63-1) (.trap .overflow (some 8)) :=
-  mismatch rise_interprets (by decide) (by decide) callLimit (by decide +kernel)
+open CallCertificates in
+theorem rise_refused :
+    Stopped riseBIR rise.name (2^63-1) .frozen (.trap 0 (some 8)) ∧
+    ∀ gas g budget, checkGraph gas g = true → validateRecursive rise riseBIR budget g = false := by
+  refine ⟨observed_stop (steps := 21) (by decide +kernel),?_⟩
+  intro gas g budget ok
+  obtain ⟨_,_,_,_,d⟩ := checkGraph_sound _ _ ok
+  exact (generic_recursive_faults (checked_interface d)).1
 
-theorem field_refused : Disagrees fieldClaim fieldBIR 5 (.normal 2) :=
-  mismatch field_interprets (by decide) (by decide) callLimit (by decide +kernel)
+open CallCertificates in
+theorem field_refused :
+    Stopped fieldBIR field.name 5 .frozen (.word 2) ∧
+    ∀ gas g budget, checkGraph gas g = true → validateRecursive field fieldBIR budget g = false := by
+  refine ⟨observed_stop (steps := 28) (by decide +kernel),?_⟩
+  intro gas g budget ok
+  obtain ⟨_,_,_,_,d⟩ := checkGraph_sound _ _ ok
+  exact (generic_recursive_faults (checked_interface d)).2
 
 -- A singleton domain makes every mutation falsifiable by one machine
 -- run. Five faults share the same decoded array program.
@@ -881,6 +1023,19 @@ end Refusal
 #print axioms Refusal.generic_store_refusal
 #print axioms Refusal.generic_rank_refusal
 #print axioms Refusal.generic_invariant_refusal
+#print axioms Refusal.generic_recursive_certificate
+#print axioms Refusal.generic_recursive_move
+#print axioms Refusal.generic_recursive_rank
+#print axioms Refusal.generic_recursive_blame
+#print axioms Refusal.generic_recursive_target
+#print axioms Refusal.generic_call_order
+#print axioms Refusal.generic_call_rows
+#print axioms Refusal.generic_bool_helpers
+#print axioms Refusal.generic_argument_refusal
+#print axioms Refusal.generic_recursive_sibling
+#print axioms Refusal.generic_recursive_faults
+#print axioms Refusal.generic_linked_helper
+#print axioms Refusal.generic_restricted
 #print axioms Refusal.cell_gap
 #print axioms Refusal.visits_run
 #print axioms Refusal.late_run
@@ -923,7 +1078,14 @@ run_cmd
               ``Refusal.generic_loop_certificate, ``Refusal.generic_backedge_refusal,
               ``Refusal.generic_scan_certificate, ``Refusal.generic_scan_refusal,
               ``Refusal.generic_stale_refusal, ``Refusal.generic_extent_refusal, ``Refusal.generic_store_refusal,
-              ``Refusal.generic_rank_refusal, ``Refusal.generic_invariant_refusal] do
+              ``Refusal.generic_rank_refusal, ``Refusal.generic_invariant_refusal,
+              ``Refusal.generic_recursive_certificate, ``Refusal.generic_recursive_move,
+              ``Refusal.generic_recursive_rank, ``Refusal.generic_recursive_blame,
+              ``Refusal.generic_recursive_target, ``Refusal.generic_recursive_sibling,
+              ``Refusal.generic_call_order, ``Refusal.generic_call_rows,
+              ``Refusal.generic_bool_helpers, ``Refusal.generic_argument_refusal,
+              ``Refusal.generic_recursive_faults, ``Refusal.generic_linked_helper,
+              ``Refusal.generic_restricted] do
     for ax in ← collectAxioms thm do
       unless [``propext, ``Quot.sound].contains ax do
         throwError "{thm} depends on forbidden axiom {ax}"

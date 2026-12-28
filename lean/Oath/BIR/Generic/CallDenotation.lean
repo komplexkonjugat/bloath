@@ -1,20 +1,20 @@
-import Oath.BIR.CallLibrary
-import Oath.BIR.CallSimulation
+import Oath.BIR.Generic.CallLibrary
 
 /- The result type of a recursive call is fixed for the whole program.
    The entry returns a Run, while internal paths return Outcome(R). A
    failed call discards the continuation in both interpretations. -/
-namespace Oath.BIR.Calls
-open Term
+namespace Oath.BIR.Generic.Recursion
+open Scalar Term
+set_option backward.match.sparseCases false
 
-def Answer.pack (pair inner : Bool) (a : Answer) :=
+def Reply.pack (pair inner : Bool) (a : Reply) :=
   if inner then
     match a with
     | .ok x y => mkPair B (resultTy pair) Y (payload pair (numeral x) (numeral y))
     | _ => mkPair B (resultTy pair) F (payload pair Z Z)
   else a.observe.pack
 
-def Smaller (D : Defs) (pair : Bool) (f : Term) (more : Nat → Answer) :=
+def Smaller (D : Defs) (pair : Bool) (f : Term) (more : Nat → Reply) :=
   ∀ x n, Denotes D x n → Conv D (f ⋆ x) ((more n).pack pair true)
 
 private theorem payload_conv (pair : Bool) (a : Conv D x u) (b : Conv D y v) :
@@ -43,7 +43,7 @@ private theorem args_bound (args : ∀ i, Denotes D (ρ i) (x i)) (pair : Bool) 
 variable {D : Defs} {base : Nat} {enc : Encoding}
 
 private theorem abort_conv (pins : Pins D base) (pair : Bool) :
-    Conv D (glob (base+2) ⋆ resultTy pair ⋆ payload pair Z Z) (Answer.fault.pack pair true) := by
+    Conv D (glob (base+2) ⋆ resultTy pair ⋆ payload pair Z Z) (Reply.fault.pack pair true) := by
   cases pair <;> exact (two (pins .abort) _ _).conv
 
 private theorem select_conv (L : Library D) (pins : Pins D base) (pair inner : Bool)
@@ -55,7 +55,7 @@ private theorem select_conv (L : Library D) (pins : Pins D base) (pair inner : B
 
 private theorem require_conv (L : Library D) (pins : Pins D base) (pair inner : Bool)
     (h : Truth D c b) (t : Term) :
-    Conv D (require base pair inner c t) (if b then t else Answer.fault.pack pair inner) := by
+    Conv D (require base pair inner c t) (if b then t else Reply.fault.pack pair inner) := by
   cases inner
   · refine (two (L .guard) c t).conv.trans ((L.branch h t (glob 97)).trans ?_)
     cases b
@@ -71,7 +71,7 @@ private theorem require_conv (L : Library D) (pins : Pins D base) (pair inner : 
 private theorem invoke_conv (L : Library D) (pins : Pins D base) (pair inner : Bool)
     (h : Conv D u (mkPair B (resultTy pair) (boolean b) v)) (t : Term) :
     Conv D (invoke base pair inner u t)
-      (if b then t ⋆ v else Answer.fault.pack pair inner) := by
+      (if b then t ⋆ v else Reply.fault.pack pair inner) := by
   let R := resultTy pair
   have fst : Truth D (proj .first B R u) b := (Conv.arg _ h).trans (.root .fst)
   have snd : Conv D (proj .second B R u) v := (Conv.arg _ h).trans (.root .snd)
@@ -84,41 +84,44 @@ private theorem invoke_conv (L : Library D) (pins : Pins D base) (pair inner : B
   · exact .refl _
   · exact Conv.arg t snd
 
-theorem Path.denotes (L : Library D) (pins : Pins D base) (e : enc.supported D)
+theorem render_denotes (L : Library D) (pins : Pins D base) (e : Support D enc)
     (args : ∀ i, Denotes D (ρ i) (x i)) (calls : Smaller D pair f more)
     (t : Path) (inner : Bool) :
-    Conv D (t.render base pair inner enc ρ f) ((t.run pair x more).pack pair inner) := by
+    Conv D (render mode base pair inner enc ρ f t) ((observe mode pair x more t).pack pair inner) := by
   induction t generalizing ρ x with
-  | yield a b =>
-    have v := L.expr e args (empty_reads D) a
+  | returned _ u =>
+    have v := u.1.denotes L e args
     cases inner
     · exact (Conv.arg _ v).trans (one (L .returned) _).conv
-    · refine (Conv.arg _ (payload_conv pair v (L.expr e args (empty_reads D) b))).trans ?_
+    · refine (Conv.arg _ (payload_conv pair v (u.2.denotes L e args))).trans ?_
       cases pair <;> exact (two (pins .yield) _ _).conv
-  | denied =>
+  | trap =>
     cases inner
-    · exact (L .denied).conv
-    · exact abort_conv pins pair
-  | fault =>
+    · simp only [render,observe,Bool.false_eq_true,ite_false]
+      split
+      · exact (L .denied).conv
+      · exact (L .fault).conv
+    · simp only [render,observe,ite_true]; split <;> exact abort_conv pins pair
+  | resume =>
     cases inner
     · exact (L .fault).conv
     · exact abort_conv pins pair
-  | guard c t ih =>
-    rw [render,run]
-    refine (require_conv L pins pair inner (L.test e args c) _).trans ?_
+  | guard _ c t ih =>
+    rw [render,observe]
+    refine (require_conv L pins pair inner (c.denotes L e args) _).trans ?_
     cases c.eval x
     · exact .refl _
     · exact ih args
-  | branch c t f ih jh =>
-    rw [render,run]
-    refine (select_conv L pins pair inner (L.test e args c) _ _).trans ?_
+  | branch _ c t f ih jh =>
+    rw [render,observe]
+    refine (select_conv L pins pair inner (c.denotes L e args) _ _).trans ?_
     cases c.eval x
     · exact jh args
     · exact ih args
-  | call a next ih =>
-    rw [render,run]
-    have out := calls _ _ (L.expr e args (empty_reads D) a)
-    cases r : more (a.atState x emptyValues) with
+  | enter _ edge next ih =>
+    rw [render,observe]
+    have out := calls _ _ (edge.arg.denotes L e args)
+    cases r : more (edge.arg.eval x) with
     | denied | fault =>
       rw [r] at out
       exact invoke_conv L pins pair inner (b := false) (v := payload pair Z Z) out _
@@ -149,17 +152,17 @@ private theorem unroll (base : Nat) (pair : Bool) (f z : Term) (n : Nat) :
   simp only [sub,undo]
   exact .refl _
 
-private theorem recur_denotes (L : Library D) (pins : Pins D base) (e : enc.supported D)
+theorem recur_denotes (L : Library D) (pins : Pins D base) (e : Support D enc)
     (b : Body) (k : Nat) :
     Smaller D b.pair
-      (glob (base+8) ⋆ resultTy b.pair ⋆ payload b.pair Z Z ⋆ b.stepTerm base enc ⋆ numeral k)
-      (recur b.pair b.step k) := by
-  let f := b.stepTerm base enc
+      (glob (base+8) ⋆ resultTy b.pair ⋆ payload b.pair Z Z ⋆ b.stepTerm mode base enc ⋆ numeral k)
+      (recur mode b.pair b.step k) := by
+  let f := b.stepTerm mode base enc
   have expand (pair : Bool) : Conv D
       (glob (base+8) ⋆ resultTy pair ⋆ payload pair Z Z ⋆ f ⋆ numeral k)
       (roll base pair f k) := by
     cases pair <;> exact (four (pins .recur) _ _ _ _).conv
-  suffices Smaller D b.pair (roll base b.pair f k) (recur b.pair b.step k) from
+  suffices Smaller D b.pair (roll base b.pair f k) (recur mode b.pair b.step k) from
     fun x n h => ((expand _).fn x).trans (this x n h)
   clear expand
   induction k with
@@ -173,42 +176,31 @@ private theorem recur_denotes (L : Library D) (pins : Pins D base) (e : enc.supp
   | succ k ih =>
     intro x n h
     refine (unroll _ _ _ _ _).trans ((b.apply_step x (roll base b.pair f k)).trans ?_)
-    exact b.step.denotes L pins e (fun _ => h) ih true
+    exact render_denotes L pins e (fun _ => h) ih b.step true
 
-theorem Body.denotes (b : Body) (L : Library D) (pins : Pins D base) (e : enc.supported D)
+def Body.guarded (b : Body) (mode : Mode) (pre : Pred) (x : Inputs) (k : Nat) :=
+  if pre.eval x then b.run mode x k else Answer.fault
+
+theorem Body.denotes (b : Body) (L : Library D) (pins : Pins D base) (e : Support D enc)
     (args : ∀ i, Denotes D (ρ i) (x i)) :
-    Loop.Denotation D (b.family base enc ρ) (b.run x) := by
+    Loops.Denotation D (b.family mode base enc ρ pre) (b.guarded mode pre x) := by
   intro k
-  have eq : Conv D (b.withDepth base enc ρ (numeral k))
-      (b.entry.run b.pair x (recur b.pair b.step k)).observe.pack := by
+  have eq : Conv D (b.withDepth mode base enc ρ (numeral k)) (b.run mode x k).pack := by
     exact ((four (pins .withDepth) _ _ _ _).betaMany _).conv.trans
-      ((b.apply_entry _).trans (b.entry.denotes L pins e args (recur_denotes L pins e b k) false))
+      ((b.apply_entry _).trans (render_denotes L pins e args (recur_denotes L pins e b k) b.entry false))
   refine (b.apply_family _).trans ?_
-  rw [run]
-  cases b.pre with
-  | none => exact eq
-  | some c =>
-    refine (require_conv L pins b.pair false (L.test e args c) _).trans ?_
-    change Conv D (if c.eval x then b.withDepth base enc ρ (numeral k) else Result.fault.pack)
-      (if c.eval x then (b.entry.run b.pair x (recur b.pair b.step k)).observe else Result.fault).pack
-    cases c.eval x
+  unfold protect guarded
+  split
+  · next trivial =>
+    have yes : pre = .lit true := by
+      cases pre with
+      | lit b => exact congrArg Pred.lit trivial
+      | _ => contradiction
+    subst pre
+    exact eq
+  · refine (require_conv L pins b.pair false (pre.denotes L e args) _).trans ?_
+    cases pre.eval x
     · exact .refl _
     · exact eq
 
-theorem normal_execution (r : recover p mode = some b)
-    (ok : ((b.check c).run x k).normal = true) :
-    Completes p mode x (.normal ((b.check c).run x k).value) := by
-  obtain ⟨o,fin,eq⟩ := recover_sound (c := c) (x := x) (k := k) r
-    (by intro bad; rw [bad] at ok; contradiction)
-  rw [← eq] at ok ⊢
-  cases o <;> first | contradiction | exact completes fin
-
-theorem denied_execution (r : recover p .contract = some b)
-    (ok : ((b.check c).run x 0).excluded = true) :
-    Completes p .contract x .denied := by
-  obtain ⟨o,fin,eq⟩ := recover_sound (c := c) (x := x) (k := 0) r
-    (by intro bad; rw [bad] at ok; contradiction)
-  rw [← eq] at ok
-  cases o <;> first | contradiction | exact completes fin
-
-end Oath.BIR.Calls
+end Oath.BIR.Generic.Recursion

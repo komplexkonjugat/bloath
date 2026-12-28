@@ -1,0 +1,20 @@
+namespace demo
+
+pub fn recede_move(move x: u8) -> u8
+    requires x > 0
+    ensures { r => r == 1 }
+{
+    if x == 1 { return 1 }
+    recede_move(x - 1)
+}
+
+pub fn relay(x: u8) -> u8
+    requires x > 0
+    ensures { r => r == x }
+{
+    middle(x)
+}
+
+fn middle(x: u8) -> u8 { leaf(x) }
+
+fn leaf(x: u8) -> u8 requires x > 0 { x }

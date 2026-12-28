@@ -16,9 +16,12 @@ structure Bounded where
 namespace Bounded
 variable (c : Bounded)
 
-def Interprets (dom : Nat → Bool) (value : Nat → Nat) :=
-  ∀ {D : Defs}, Signed D → ∀ n,
+def ReadsAt (D : Defs) (dom : Nat → Bool) (value : Nat → Nat) :=
+  ∀ n,
     Truth D (c.domain ⋆ numeral n) (dom n) ∧ Denotes D (c.function ⋆ numeral n) (value n)
+
+def Interprets (dom : Nat → Bool) (value : Nat → Nat) :=
+  ∀ {D : Defs}, Signed D → c.ReadsAt D dom value
 
 def inputs (n : Nat) : Inputs := fun i => if i = 0 then n else 0
 def args (t : Term) : Vars := fun i => if i = 0 then t else Z
@@ -69,7 +72,7 @@ private theorem specialize (h : Checked m D) (general : Has D f (c.roots t).entr
   simp only [inst,sub,sub_render,arg,push,up] at root
   exact root
 
-theorem sound (h : Checked m D) (lib : Signed D) (spec : c.Interprets dom value)
+theorem sound (h : Checked m D) (lib : Signed D) (spec : c.ReadsAt D dom value)
     (domain : Red D (glob 202) c.domain) (fn : Red D (glob 203) c.function)
     (sig : shape l) (run : reconstruct p l fuel = some t)
     (general : Has D f (c.roots (path ⟨p,l,t⟩)).entry)
@@ -78,7 +81,7 @@ theorem sound (h : Checked m D) (lib : Signed D) (spec : c.Interprets dom value)
   have support : Support D .signed :=
     ⟨lib.mul,compact_denotes lib.base lib.bit0 lib.bit1,fun _ => lib.bound⟩
   have read (n) : Truth D (glob 202 ⋆ numeral n) (dom n) :=
-    (domain.conv.fn _).trans (spec lib n).1
+    (domain.conv.fn _).trans (spec n).1
   have point (n) (yes : dom n = true) : Returns p l n (value n) := by
     have d := read n
     rw [yes] at d
@@ -88,7 +91,7 @@ theorem sound (h : Checked m D) (lib : Signed D) (spec : c.Interprets dom value)
     have val : Has D _ (ident N (numeral r) (glob 203 ⋆ inst (shift 1 (numeral n)) (numeral r))) :=
       post.cast (.root .beta)
     rw [inst_shift] at val
-    have result : r = value n := h.nat val (.refl _) ((fn.conv.fn _).trans (spec lib n).2)
+    have result : r = value n := h.nat val (.refl _) ((fn.conv.fn _).trans (spec n).2)
     have answer := Answer.returns normal
     rw [← result]
     obtain ⟨guard,rest⟩ := check_pass (g := some (.fits .i64 (.input 0))) (k := position l (initial l))
@@ -114,7 +117,7 @@ theorem adequate (h : Checked m D) (spec : c.Interprets dom value) (ok : c.valid
   obtain ⟨_,shape,bound,onDom,d,fn⟩ := of_decide_eq_true extra
   obtain ⟨L,entry,live⟩ := h.roots roots
   have lib : Signed D := ⟨L,h.body even,h.body odd,h.body mul,h.body bound,h.body onDom⟩
-  exact ⟨p,l,dec,sig,c.sound h lib spec (h.body d) (h.body fn) shape run entry live⟩
+  exact ⟨p,l,dec,sig,c.sound h lib (spec lib) (h.body d) (h.body fn) shape run entry live⟩
 
 end Bounded
 end Oath.BIR.Generic.Scalar

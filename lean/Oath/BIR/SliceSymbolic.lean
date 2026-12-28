@@ -1,5 +1,5 @@
 import Oath.BIR.Slice
-import Oath.BIR.Calls
+import Oath.BIR.SliceBindings
 
 /- A path alternates ordinary scalar expressions with observations of an
    immutable view or a scalar call. Bind keeps the observation even when
@@ -52,7 +52,7 @@ def Path.run (xs : Views) (call : Oracle) (x : Nat → Nat) (w : Values)
   | .bind op t =>
     match op.eval xs call x w with
     | none => .fault
-    | some n => t.run xs call (Calls.extend n 0 x) w k
+    | some n => t.run xs call (extend n 0 x) w k
 
 def Path.check (c : Option Test) (body : Path) :=
   match c with | some b => guard b body | none => body
@@ -64,12 +64,12 @@ def Path.uniform (fields : Fields) : Path → Bool
   | _ => true
 
 def liftCell : Cell → Cell
-  | .num a => .num (Calls.liftExpr a)
-  | .bit b => .bit (Calls.liftTest b)
-  | .bytes n t => .bytes n (Calls.liftBytes t)
+  | .num a => .num (liftExpr a)
+  | .bit b => .bit (liftTest b)
+  | .bytes n t => .bytes n (liftBytes t)
 
 def bindFrame (s : Frame Cell) (d : Nat) :=
-  (Calls.mapFrame liftCell s).write (.reg d) (.num (.input 0))
+  (mapFrame liftCell s).write (.reg d) (.num (.input 0))
 
 def finish (edge : Cut) (s : Frame Cell) (offset : Nat) : Option Path := do
   guard (s.block = edge.fromBlock)

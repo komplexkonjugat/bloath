@@ -17,17 +17,17 @@ private theorem num (h : numeric s i = some a) : s.get (.reg i) = some (.num a) 
   exact e
 
 private theorem lift_test (c : Test) :
-    (Calls.liftTest c).atState (Calls.extend a b x) w = c.atState x w := by
-  induction c <;> simp only [Calls.liftTest,Test.atState,Calls.lift_expr, *]
+    (liftTest c).atState (extend a b x) w = c.atState x w := by
+  induction c <;> simp only [liftTest,Test.atState,lift_expr, *]
 
 private theorem bound (a : Agrees x w s f) (n d : Nat) :
-    Agrees (Calls.extend n 0 x) w (bindFrame s d) (f.write (.reg d) (.word n)) := by
-  have prev : Agrees (Calls.extend n 0 x) w (Calls.mapFrame liftCell s) f := by
+    Agrees (extend n 0 x) w (bindFrame s d) (f.write (.reg d) (.word n)) := by
+  have prev : Agrees (extend n 0 x) w (mapFrame liftCell s) f := by
     refine ⟨a.block,a.pc,?_⟩
     intro i c e
     obtain ⟨v,p,rfl⟩ := Option.map_eq_some_iff.mp e
     rw [a.read p]
-    cases v <;> simp only [liftCell,Cell.atState,Calls.lift_expr,Calls.lift_bytes,lift_test]
+    cases v <;> simp only [liftCell,Cell.atState,lift_expr,lift_bytes,lift_test]
   exact prev.write _ (.num (.input 0)) none
 
 private theorem finish_sound (h : finish edge s offset = some t) (a : Agrees x w s f)
@@ -121,7 +121,7 @@ theorem walk_sound (h : walk p.main target cut fuel offset s = some path)
     obtain ⟨ins,fetch,rest⟩ := Option.bind_eq_some_iff.mp h
     have pc : f.fetch p.main = some ins := by
       simpa only [Frame.fetch,a.pc,a.block] using fetch
-    have lift (z : Nat) : ∀ i, Calls.extend z 0 x (i+(offset+2)) = original i := by
+    have lift (z : Nat) : ∀ i, extend z 0 x (i+(offset+2)) = original i := by
       intro i
       change x (i+offset) = original i
       exact outer i

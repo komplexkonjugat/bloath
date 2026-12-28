@@ -283,5 +283,5 @@ fn Trace.header_frame(mut t: Trace, f: compiler.BirFunction, step: u64) -> Frame
     if t.values.len() > 65536 { fail Problem { why: "symbolic expression budget exhausted" } }
     t.certificate.steps[step].start = t.certificate.path.len()
     Frame { function: 0, block: s.header, checked: s.required, slots, outer,
-            regs: Vec.filled(f.reg_types.len(),Option<u64>.None), caller: .None, dst: 0 }
+            regs: Vec.filled(f.reg_types.len(),Option<u64>.None) }
 }

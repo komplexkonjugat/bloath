@@ -37,7 +37,7 @@ def Path.render (v : Terms) (f : Term) (ρ : Terms) (φ : Bindings) (κ : Term) 
   | .fault => glob 97
   | .guard c t => glob 99 ⋆ c.render enc ρ φ ⋆ t.render v f ρ φ κ
   | .branch c t u => glob 98 ⋆ c.render enc ρ φ ⋆ t.render v f ρ φ κ ⋆ u.render v f ρ φ κ
-  | .bind op t => op.protect v f ρ φ (t.render v f (Calls.extend (op.value v f ρ φ) Z ρ) φ κ)
+  | .bind op t => op.protect v f ρ φ (t.render v f (extend (op.value v f ρ φ) Z ρ) φ κ)
 
 def replace (σ ρ : Terms) : Terms := fun i => sub σ (ρ i)
 
@@ -56,7 +56,7 @@ theorem Effect.sub_protect (e : Effect) :
   cases e <;> simp only [protect,sub,sub_readTest,Expr.sub_render,callTest,conjunction,within,
     lessEq,below,cap,sub_numeral,replace] <;> rfl
 
-theorem sub_extend : replace σ (Calls.extend a Z ρ) = Calls.extend (sub σ a) Z (replace σ ρ) := by
+theorem sub_extend : replace σ (extend a Z ρ) = extend (sub σ a) Z (replace σ ρ) := by
   funext i
   cases i with
   | zero => rfl
@@ -169,7 +169,7 @@ theorem Path.denotes (l : Pins D) (views : Represents D v xs) (calls : Computes 
   | bind op t ih =>
     rw [render,run]
     refine (op.denotes l views calls args state _
-      (fun n => t.run xs call (Calls.extend n 0 x) w k) ?_).trans ?_
+      (fun n => t.run xs call (extend n 0 x) w k) ?_).trans ?_
     · intro n h
       apply ih _ ok
       intro i

@@ -102,7 +102,7 @@ fn BuildInputs.attachment(mut inputs: BuildInputs, pr: Project, p: Program, dire
     let paths: Vec<str> = [file.clone()]
     if direct || p.views || signed_entry(p) {
         let kind: ExecutionLibrary = if p.views { .Views }
-            else if trace(p)?.recursion is .Some { .Recursion } else { .Loops }
+            else if trace(p)?.certificate.recursion is .Some { .Recursion } else { .Loops }
         let l = direct_library(p.base,[],kind)?
         let s = l.sources()
         if (try s.attach(file,l.name())) is .Err(d) { fail source_problem(d) }

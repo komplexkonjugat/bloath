@@ -266,113 +266,6 @@ private theorem structured (h : Structured.walk p .contract fuel s = some t)
       simp only [step,Stack.top,Stack.write,pc,a.read ea,a.read eb,Cell.atState]
       exact calculate_sound found x emptyValues inf site (fun z => .more (.top (f.write (.reg d) z)))
 
-open Calls in
-private theorem calling (h : walk p .contract r fuel leaves s = some t)
-    (denial : (calls t).refuses x = true) : Rejects p (realize x [] s) := by
-  induction fuel generalizing leaves s t with
-  | zero => contradiction
-  | succ fuel ih =>
-    rw [walk] at h
-    obtain ⟨op,atPC,h⟩ := Option.bind_eq_some_iff.mp h
-    have pc : (realize x [] s).frame.fetch p (realize x [] s).id = some op := atPC
-    have get : ∀ {i v}, s.frame.get i = some v →
-        (realize x [] s).frame.get i = some (eval x v) := fun e => Calls.read e
-    cases op with
-    | access | memory => contradiction
-    | const =>
-      obtain ⟨_,e,h⟩ := Option.bind_eq_some_iff.mp h
-      refine .next pc trivial ?_ (ih h denial)
-      simp only [step,pc,write,eval_cell,lit_sound e]
-    | copy | extend =>
-      obtain ⟨_,e,h⟩ := Option.bind_eq_some_iff.mp h
-      refine .next pc trivial ?_ (ih h denial)
-      simp only [step,pc,write,get e]
-    | trunc =>
-      obtain ⟨v,e,h⟩ := Option.bind_eq_some_iff.mp h
-      cases v <;> try contradiction
-      obtain ⟨_,_,h⟩ := Option.bind_eq_some_iff.mp h
-      refine .next pc trivial ?_ (ih h denial)
-      simp only [step,pc,write,get e,eval,Expr.atState]
-    | toSigned =>
-      obtain ⟨v,_,h⟩ := Option.bind_eq_some_iff.mp h
-      cases v <;> try contradiction
-      obtain ⟨_,_,q⟩ := Option.bind_eq_some_iff.mp h
-      cases q; contradiction
-    | jump =>
-      refine .next pc trivial ?_ (ih h denial)
-      rw [step,pc]; rfl
-    | branch =>
-      obtain ⟨v,e,h⟩ := Option.bind_eq_some_iff.mp h
-      cases v <;> try contradiction
-      rename_i c
-      obtain ⟨_,_,h⟩ := Option.bind_eq_some_iff.mp h
-      obtain ⟨yes,ey,h⟩ := Option.bind_eq_some_iff.mp h
-      obtain ⟨no,en,q⟩ := Option.bind_eq_some_iff.mp h
-      cases q
-      change (if c.eval x then _ else _) = true at denial
-      split at denial
-      · refine .next pc trivial ?_ (ih ey denial)
-        simp only [step,pc,get e,eval,‹c.eval x = true›]; rfl
-      · refine .next pc trivial ?_ (ih en denial)
-        simp only [step,pc,get e,eval,Bool.eq_false_iff.mpr ‹c.eval x ≠ true›]; rfl
-    | trap kind site =>
-      change some (if Mode.contract = .contract ∧ kind = .requiresClause ∧ r.inner = false ∧ s.saved = []
-        then Path.denied else .fault) = some t at h
-      split at h
-      · rename_i ok
-        obtain ⟨_,rfl,_,empty⟩ := ok
-        exact .endAt (by simp [realize,empty]) pc
-      · cases h; contradiction
-    | tuple =>
-      obtain ⟨a,ea,h⟩ := Option.bind_eq_some_iff.mp h
-      cases a <;> try contradiction
-      obtain ⟨b,eb,h⟩ := Option.bind_eq_some_iff.mp h
-      cases b <;> try contradiction
-      refine .next pc trivial ?_ (ih h denial)
-      simp only [step,pc,get ea,get eb,write,eval]
-    | project _ _ high =>
-      obtain ⟨a,e,h⟩ := Option.bind_eq_some_iff.mp h
-      cases a <;> try contradiction
-      refine .next pc trivial ?_ (ih h denial)
-      cases high <;> simp only [step,pc,get e,write,eval,Bool.false_eq_true,ite_true,ite_false]
-    | ret =>
-      obtain ⟨v,e,h⟩ := Option.bind_eq_some_iff.mp h
-      cases saved : s.saved with
-      | nil =>
-        rw [saved] at h
-        cases v <;> simp only [finish] at h <;> try contradiction
-        all_goals split at h <;> cases h <;> contradiction
-      | cons f rest =>
-        rw [saved] at h
-        refine .next pc trivial ?_ (ih h denial)
-        simp only [step,pc,get e,resume]
-        simp only [realize,saved,List.map_cons,List.cons_append,leave]
-    | binary d ty op inf i j site =>
-      obtain ⟨a,ea,h⟩ := Option.bind_eq_some_iff.mp h
-      cases a <;> try contradiction
-      obtain ⟨b,eb,h⟩ := Option.bind_eq_some_iff.mp h
-      cases b <;> try contradiction
-      obtain ⟨_,_,h⟩ := Option.bind_eq_some_iff.mp h
-      obtain ⟨⟨v,c⟩,found,h⟩ := Option.bind_eq_some_iff.mp h
-      obtain ⟨body,rest,q⟩ := Option.bind_eq_some_iff.mp h
-      cases q
-      cases c <;> try contradiction
-      refine .next pc (unguarded found) ?_ (ih rest denial)
-      rw [write,eval_cell]
-      simp only [step,pc,get ea,get eb,eval]
-      exact calculate_sound found x emptyValues inf site
-        (fun v => .more ((realize x [] s).write (.reg d) v))
-    | call d id i site =>
-      obtain ⟨v,e,h⟩ := Option.bind_eq_some_iff.mp h
-      cases v <;> try contradiction
-      by_cases hit : id = r.target
-      · simp only [ite_eq_left hit] at h
-        obtain ⟨_,_,q⟩ := Option.bind_eq_some_iff.mp h
-        cases q; contradiction
-      · simp only [ite_eq_right hit] at h
-        refine .next pc trivial ?_ (ih h denial)
-        simp only [step,pc,get e,eval,enter]
-
 private theorem entry (h : Computation.Matches p .contract t)
     (denial : (read t).refuses x = true) : Rejects p (start p x) := by
   cases t with
@@ -387,14 +280,6 @@ private theorem entry (h : Computation.Matches p .contract t)
     cases eq
     exact scalar run (agrees_start p x) denial
   | structured => exact structured h (agrees_start p x) denial
-  | calls =>
-    obtain ⟨_,_,h⟩ := Option.bind_eq_some_iff.mp h
-    obtain ⟨_,_,h⟩ := Option.bind_eq_some_iff.mp h
-    obtain ⟨_,run,h⟩ := Option.bind_eq_some_iff.mp h
-    obtain ⟨_,_,eq⟩ := Option.bind_eq_some_iff.mp h
-    cases eq
-    rw [← Calls.initial_eq]
-    exact calling run denial
 
 end Front
 

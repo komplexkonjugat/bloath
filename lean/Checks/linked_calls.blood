@@ -1,0 +1,91 @@
+namespace demo
+
+// The helper's mutation row precedes the self edge.
+pub fn id_helper(x: u8) -> u8 {
+    if x == 0 { return x }
+    id_helper(dec1(x))
+}
+
+fn dec1(x: u8) -> u8 { x - 1 }
+
+pub fn recede_chain(move x: u8) -> u8
+    requires x > 0
+    ensures { r => r == 1 }
+{
+    if x == 1 { return 1 }
+    recede_chain(next(x))
+}
+
+fn next(move x: u8) -> u8 { dec1(x) }
+
+// Here the self edge comes first, so Boolean transfer is independent
+// of the order of the mutation rows.
+pub fn id_bool2(x: u8) -> u8 {
+    if x > 0 { return id_bool2(x - 1) }
+    use_bool(true, x)
+}
+
+fn use_bool(b: bool, x: u8) -> u8 {
+    if b { return x }
+    1
+}
+
+pub fn arg_bool_caller(x: u8) -> u8
+    requires x > 0
+    ensures { r => r == x }
+{
+    use_bool(x > 0, x)
+}
+
+pub fn call_move_bool(x: u8) -> u8
+    ensures { r => r <= x }
+{
+    keep_bool(x > 1, x)
+}
+
+fn keep_bool(move b: bool, x: u8) -> u8 {
+    if b { return x }
+    0
+}
+
+// The two arms visit their shared leaves in opposite orders.
+pub fn top(x: u8) -> u8
+    requires x > 0
+    ensures { r => r == x }
+{
+    hd(ha(x))
+}
+
+fn ha(x: u8) -> u8 { hb(hc(x)) }
+fn hd(x: u8) -> u8 { hc(hb(x)) }
+fn hc(x: u8) -> u8 { x }
+fn hb(x: u8) -> u8 { x }
+
+// The outer else block precedes the inner then block in the image.
+pub fn reordered(x: u8) -> u8
+    requires x > 0
+    ensures { r => r == x }
+{
+    let a = one(x)
+    if a == 1 {
+        if x == 1 { two(x) } else { x }
+    } else { three(x) }
+}
+
+fn one(x: u8) -> u8 { x }
+fn two(x: u8) -> u8 { x }
+fn three(x: u8) -> u8 { x }
+
+// Keep the existing bisect proof, moving the division into a helper.
+fn half(n: i64) -> i64 { n / 2 }
+
+fn count(n: i64) -> i64 {
+    if n < 2 { return n }
+    let m = half(n)
+    count(m) + count(n - m)
+}
+
+pub fn bisect(n: i64) -> i64 {
+    let x = count(n)
+    x + x
+}

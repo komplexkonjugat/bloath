@@ -94,14 +94,12 @@ def main (args : List String) : IO Unit := do
         "Oath.BIR.Structured.walk_sound","Oath.BIR.Structured.Path.render_denotes",
         "Oath.BIR.Structured.Path.denotes","Oath.BIR.Structured.normal_execution",
         "Oath.BIR.Structured.denied_execution",
-        "Oath.BIR.Calls.walk_sound","Oath.BIR.Calls.recur_sound","Oath.BIR.Calls.recover_sound",
-        "Oath.BIR.Calls.pins_of_checked","Oath.BIR.Calls.Path.sub_render","Oath.BIR.Calls.Body.sub_family",
-        "Oath.BIR.Calls.Path.denotes","Oath.BIR.Calls.Body.denotes",
-        "Oath.BIR.Calls.normal_execution","Oath.BIR.Calls.denied_execution",
        "Oath.BIR.Computation.family_denotes","Oath.BIR.Computation.correct","Oath.BIR.Computation.admitted",
         "Oath.BIR.Contract.checkModule_adequate","Oath.BIR.Frozen.checkGraph_adequate",
          "Oath.BIR.checked_interface","Oath.BIR.checked_contract","Oath.BIR.checked_bounded",
-         "Oath.BIR.checked_loop_contract","Oath.BIR.checked_loop_bounded",
+          "Oath.BIR.checked_loop_contract","Oath.BIR.checked_loop_bounded",
+          "Oath.BIR.checked_recursive_contract","Oath.BIR.checked_recursive_bounded",
+          "Oath.BIR.checked_recursive_equiv","Oath.BIR.checked_recursive_reference",
         "Oath.BIR.Frozen.refuse_mismatch","Oath.BIR.Equiv.sound","Oath.BIR.Equiv.checkGraph_adequate",
         "Oath.BIR.Frozen.counter_sound","Oath.BIR.Frozen.checkGraph_refutes",
         "Oath.BIR.Slice.load_word","Oath.BIR.Slice.maximum_first","Oath.BIR.Slice.narrow_iff",
@@ -118,7 +116,8 @@ def main (args : List String) : IO Unit := do
     throw (IO.userError "incomplete formal theorem selection")
   unless ["Public.covered","Public.table_uses","Public.has_role","Public.checked_equations",
           "Public.statement","Public.Realizes.transport","Public.Scalar.unique","Public.scalar_read",
-          "Public.scalar","Public.scalarPair","Public.View.unique","Public.view_read","Public.enrich_pinned",
+          "Public.scalar","Public.scalarPair","Public.recursive","Public.recursivePair","Public.recursiveEdit",
+          "Public.recursiveReferenceEdit","Public.View.unique","Public.view_read","Public.enrich_pinned",
           "Public.synthesize","Public.view","Public.viewPair","Wire.erase_operation","Wire.erase_exact",
           "erase_decode","Slice.erase_decode","Opt.Change.fetch","Opt.Change.nonidentity",
           "Opt.arithmetic_defined","Opt.index_defined","Opt.view_defined","Opt.replacement",
@@ -151,13 +150,13 @@ def main (args : List String) : IO Unit := do
     throw (IO.userError "incomplete universal refusal or kernel smoke suite")
   let base := #["Oath","Oath.Examples","Refusal","Checks.PrimeSpec","Checks.Multisite","Checks.Scalars",
     "Checks.Arrays","Checks.Storage","Checks.Aggregates","Checks.CallStack","Checks.Floats","Checks.Simd",
-    "Checks.Certificates","Checks.LoopCertificates"]
+    "Checks.Certificates","Checks.LoopCertificates","Checks.CallCertificates"]
   let names := names ++ refusals
   let generic := names.filter fun n => n.startsWith "Oath.BIR.Generic." ||
     n.startsWith "Checks.Multisite." || n.startsWith "Checks.Scalars." || n.startsWith "Checks.Arrays." ||
     n.startsWith "Checks.Storage." || n.startsWith "Checks.Aggregates." || n.startsWith "Checks.CallStack." ||
     n.startsWith "Checks.Floats." || n.startsWith "Checks.Simd." || n.startsWith "Checks.Certificates." ||
-    n.startsWith "Checks.LoopCertificates." ||
+    n.startsWith "Checks.LoopCertificates." || n.startsWith "Checks.CallCertificates." ||
     ["Checks.Primes.bounded_spec","Checks.Primes.loop_adequate","Checks.Primes.count_denotes"].contains n ||
     n.startsWith "Refusal.batch_" || n.startsWith "Refusal.generic_"
   unless ["bits_range","digit_succ","bits_digit","Integer.positive","Integer.encode_range",
@@ -302,6 +301,32 @@ def main (args : List String) : IO Unit := do
        "rank_refusal","invariant_refusal","scan_certificate","scan_refusal"].all
         (fun n => generic.contains s!"Refusal.generic_{n}") do
     throw (IO.userError "incomplete v31 loop, ranking, owned array or refusal proofs")
+  unless ["Loops.equalRuns","Loops.quote_sound","Family.goal_sub","Family.contract_sound","Family.sub_args",
+          "Family.Sound.finish","Family.bounded_sound","Execution.safe","Execution.edited"].all
+            (fun n => generic.contains s!"Oath.BIR.Generic.{n}") &&
+      ["read","Live.write","Valid.write","realize_write","Valid.drop","realize_drop","lifted_num",
+       "lifted_pred","lifted_item","Live.lift","Valid.lift","realize_lift","bind_result","bind_sound",
+       "num_read","Valid.num","bit_read","scalar_sound","apply_sound","step_sound","linked","initial_valid",
+       "formal_valid","actual_sound","pushed","resumed","output_sound","check_pass","walk_sound",
+       "recur_sound","entry_sound","reconstruct_sound","close_sound","pins_of_checked","sub_render",
+       "Body.sub_stepTerm","Body.sub_entryTerm","Body.sub_withDepth","Body.sub_family","apply_next",
+       "Body.apply_entry","Body.apply_step","Body.apply_family","render_denotes","recur_denotes",
+       "Body.denotes","quote_sound","Contract.adequate","checked_extensions","Bounded.sound",
+       "Bounded.adequate","Comparison.sound","Comparison.adequate","Side.linked","Side.constant_sound",
+       "Side.quote_sound","Side.sound","Endpoint.scalar_eval","Endpoint.loop_eval","Prefix.branch_refuses",
+       "Prefix.denial_sound","Prefix.above","Prefix.outside","Prefix.scalar","Prefix.loop","Prefix.calls",
+       "Side.denies","Direct.sound","Direct.adequate","demanded","Progress.bound",
+       "Progress.decreases","nondecreasing","unchanged","sibling","wrong_caller","Contract.refuse_root",
+       "Contract.at_link","Contract.refuse_infinite","Contract.refuse_fault","Contract.refuse_depth",
+       "Bounded.refuse_root","Bounded.at_link","Bounded.refuse","Bounded.refuse_infinite"].all
+        (fun n => generic.contains s!"Oath.BIR.Generic.Recursion.{n}") &&
+      ["observed_stop","runs","recede_point","stationary_refused","rise_spec","field_spec","refuse"].all
+        (fun n => generic.contains s!"Checks.CallCertificates.{n}") &&
+      ["recursive_certificate","recursive_move","recursive_rank","recursive_blame","recursive_target",
+       "call_order","call_rows","bool_helpers","argument_refusal",
+       "recursive_sibling","recursive_faults","linked_helper","restricted"].all
+        (fun n => generic.contains s!"Refusal.generic_{n}") do
+    throw (IO.userError "incomplete v31 recursive execution, substitution or call refusal proofs")
   unless ["V31.inventory","V31.decode_linked","Loans.bracket","Memory.frame","opaque_step","blame_rewrite",
           "V31.floatCast_range","V31.floatCast_checked","V31.floatCast_frame",
           "V31.floatBits_adequate","V31.floatRead_sound",
