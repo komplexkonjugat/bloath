@@ -2,8 +2,46 @@
 /// retain their ordinary frame and return continuation during tracing.
 namespace oath
 
-@derive(Copy)
+@derive(Copy, Eq)
 struct Recursion { function: u32, pair: bool }
+
+// Target and return address are full wire coordinates. The argument
+// vector is a snapshot of the caller before writing the destination.
+@derive(bind.Pack)
+struct Invocation {
+    at: OptSite
+    site: Site
+    target: OptSite
+    resume: OptSite
+    dst: u32
+    inputs: Vec<u64>
+}
+
+priv fn invocation(m: compiler.BirModule, frame: Frame, id: u32, dst: u32, args: Vec<compiler.BirCallArg>,
+                   site: Site, at: OptSite) -> Invocation fails { Problem } {
+    let bad = Problem { why: "linked call signature mismatch", site: .Some(site) }
+    let f = m.functions[id.to_u64()].function
+    let caller = m.functions[at.frame].function
+    if caller.reg_types.get_cloned(dst.to_u64()) != .Some(f.return_type) || args.len() != f.params.len() { fail bad }
+    for i in 0..args.len() {
+        let param = f.params[i]
+        let slot = f.slots.get_cloned(param.slot.to_u64()) ?? fail bad
+        match args[i] {
+            .ByValue { reg, convention } => {
+                if convention != param.convention || caller.reg_types.get_cloned(reg.to_u64()) != .Some(param.ty) ||
+                   !(if convention is .Move { slot.kind is .ParamSink } else { slot.kind is .ParamValue }) { fail bad }
+            }
+            .ByPlace { place, convention: .Read } => {
+                let src = caller.slots.get_cloned(place.root.to_u64()) ?? fail bad
+                if param.convention != .Read || !(slot.kind is .ParamValue) || src.kind is .ParamInout ||
+                   src.ty != param.ty { fail bad }
+            }
+            _ => fail bad
+        }
+    }
+    Invocation { at, site, target: bir_site(m,id.to_u64(),0,0)?,
+                 resume: bir_site(m,at.frame,at.block,at.instruction+1)?, dst, inputs: arguments(frame,args)? }
+}
 
 priv fn pair_type(m: compiler.BirModule, ty: u32) -> bool {
     if ty.to_u64() >= m.types.len() { return false }
@@ -21,7 +59,7 @@ priv fn direct_recursion(m: compiler.BirModule) -> Option<Recursion> fails { Pro
         }
         let pair = pair_type(m,f.return_type)
         if found is .Some || f.params.len() != 1 || width(m,f.params[0].ty)? < 8 ||
-           !(f.params[0].convention is .Read) || (!pair && width(m,f.return_type)? < 8) {
+           !(f.params[0].convention is .Read | .Move) || (!pair && width(m,f.return_type)? < 8) {
             fail Problem { why: "expected one directly recursive function on one integer with an integer or i64 pair result" }
         }
         found = .Some(Recursion { function: i.to_u32(), pair })
@@ -33,22 +71,20 @@ fn Trace.formal(mut t: Trace, m: compiler.BirModule, rec: Recursion) -> Frame fa
     let ty = m.functions[rec.function.to_u64()].function.params[0].ty
     let id = t.values.len()
     t.values.push(Scalar { width: width(m,ty)?, signed: is_signed(m,ty), expr: .Formal })
-    enter(m,t,rec.function,[id],.None,0)?
+    enter(m,t,rec.function,[id])?
 }
 
 // Each bind introduces a new level on just this path. Its payload is
 // visible to every continuation, including an inlined helper's caller.
 fn Trace.call(mut t: Trace, m: compiler.BirModule, rec: Recursion, mut frame: Frame,
-                   dst: u32, args: Vec<compiler.BirCallArg>, site: Site, level: u64, at: OptSite) fails { Problem } {
-    let inner = t.step_start != 0
+              edge: u64, level: u64) fails { Problem } {
+    let inner = t.certificate.step_start != 0
+    let call = t.certificate.calls[edge]
+    let site = call.site
     if inner && frame.function != rec.function {
         fail Problem { why: "mutual recursion is unsupported", site: .Some(site) }
     }
     let f = m.functions[rec.function.to_u64()].function
-    let bad = Problem { why: "recursive call signature mismatch", site: .Some(site) }
-    if args.len() != 1 || !(args[0] is .ByValue { convention: .Read, .. }) { fail bad }
-    let input = arguments(frame,args)?[0]
-    if !t.values[input].has_type(m,f.params[0].ty)? { fail bad }
     let id = t.values.len()
     let expr = Expression.Bound(Payload { level, inner, high: false })
     if rec.pair {
@@ -58,8 +94,8 @@ fn Trace.call(mut t: Trace, m: compiler.BirModule, rec: Recursion, mut frame: Fr
     } else {
         t.values.push(Scalar { width: width(m,f.return_type)?, signed: is_signed(m,f.return_type), expr })
     }
-    frame.assign(m,t,dst,t.values.len()-1)?
-    t.record(at,.Call { input, site, level })
+    frame.assign(m,t,call.dst,t.values.len()-1)?
+    t.record(call.at,.Call { edge, level })
 }
 
 fn Trace.project(t: Trace, m: compiler.BirModule, frame: Frame, inst: compiler.BirInst,

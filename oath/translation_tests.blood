@@ -26,7 +26,7 @@ priv fn translator_fault(dir: str, name: str, opt: Options, p: Program, t: Trace
     std.sys.Fs.write_atomic("$dir/goal.proof",std.sys.Fs.read_text(proof)?.replace("POINT","$witness"))?
     let a = specification(manifest,machine_library(p.base)?)?
     if t.fueled() { a.add_loops(loop_library(p.base)?)? }
-    if t.recursion is .Some { a.add_recursion(recursion_library(p.base,a.prefix.len())?)? }
+    if t.certificate.recursion is .Some { a.add_recursion(recursion_library(p.base,a.prefix.len())?)? }
     let key = binding(a.claim,implementation(p))
     let good = frozen_roots(a,trace(p)?,key)?
     let bad = frozen_roots(a,t,key)?
@@ -72,7 +72,7 @@ test "a translator erasing a recursive addition guard or reversing a returned fi
         let t = trace(p)?
         let bytes = std.enc.hex_str(p.module.bytes.view_of())
         assert std.sys.Fs.read_text("lean/Checks/$name-bir.hex")? == "$bytes\n"
-        assert t.recursion is .Some(Recursion { function: 1 })
+        assert t.certificate.recursion is .Some(Recursion { function: 1 })
         let value = "1"
         if name == "rise" {
             let high: Vec<u64> = [maximum(63)]
@@ -81,7 +81,7 @@ test "a translator erasing a recursive addition guard or reversing a returned fi
             assert at.function == 1 && v.trap == "integer_overflow"
             let i = t.certificate.path.len()-2
             let .Guard { result, .. } = t.certificate.path[i].event else { assert false; return }
-            assert i > t.step_start && t.certificate.path[i-1].event is .Call &&
+            assert i > t.certificate.step_start && t.certificate.path[i-1].event is .Call &&
                    t.certificate.path[i+1].event is .Return(x) && x == result
             t.certificate.path[i] = t.certificate.path[i+1].clone()
             let _ = t.certificate.path.pop()?
@@ -90,11 +90,12 @@ test "a translator erasing a recursive addition guard or reversing a returned fi
         } else {
             assert normal_value(p,t,[5],"returned field",true)? == 2
             let .Return(x) = t.certificate.path[1].event else { assert false; return }
-            assert t.step_start == 2 && t.values[x].expr is .Bound(Payload { high: true, level: 0 })
+            assert t.certificate.step_start == 2 && t.values[x].expr is .Bound(Payload { high: true, level: 0 })
             assert t.values[x-1].expr is .Bound(Payload { high: false, level: 0 })
             t.certificate.path[1].event = .Return(x-1)
             assert t.observe([5],true)? is .Normal(1)
         }
+        assert (try t.bind_report(p)) is .Err
         translator_fault(temp.path(),name,opt,p,t,
             "def D(x: Nat) -> Bool { I64NatBool(x) }\ndef S(x: Nat) -> Nat { $value }")?
     }

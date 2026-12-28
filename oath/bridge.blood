@@ -181,7 +181,7 @@ fn execution(mut g: Tree, t: Trace, ws: Widths, xs: Vec<u32>, depth: u64 = 0, fr
                   leaf: Option<u32> = .None)
     -> u32 fails { Problem } {
     let steps = t.certificate.loop_terms(mut g,depth)
-    let rec = rec_terms(mut g,t,depth)
+    let rec = t.certificate.rec_terms(mut g,depth)
     let ids = xs.clone()
     for i in t.inputs..t.values.len() {
         let v = t.values[i]
@@ -225,9 +225,9 @@ fn execution(mut g: Tree, t: Trace, ws: Widths, xs: Vec<u32>, depth: u64 = 0, fr
     for j in 0..n {
         let i = n-1-j
         let next = runs[i+1]
-        let inner = t.recursion is .Some && i >= t.step_start
+        let inner = t.certificate.recursion is .Some && i >= t.certificate.step_start
         runs[i] = match t.certificate.path[i].event {
-            .Call { input, .. } => rec.call(mut g,inner,ids[input],next)
+            .Call { edge, .. } => rec.call(mut g,inner,t.certificate.calls[edge],ids,next)
             .Guard { result, .. } => {
                 let c = guard_term(mut g,t,ws,ids,result,leaf)?
                 if inner { g.call("require",[rec.result,rec.zero,c,next]) }
@@ -259,7 +259,8 @@ fn execution(mut g: Tree, t: Trace, ws: Widths, xs: Vec<u32>, depth: u64 = 0, fr
             .Trap { .. } => g.call("fault",[])
         }
     }
-    if t.recursion is .Some { rec.enter(mut g,runs[t.step_start],runs[0]) } else { runs[0] }
+    if t.certificate.recursion is .Some { rec.enter(mut g,runs[t.certificate.step_start],runs[0]) }
+    else { runs[0] }
 }
 
 @derive(Copy)
