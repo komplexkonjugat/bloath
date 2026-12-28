@@ -132,12 +132,13 @@ def bitPatterns : Bool :=
 
 theorem transport_bits : bitPatterns = true := by decide +kernel
 
--- Check the linked scalar prefix up to the first SIMD assignment.
+-- Check the linked scalar prefix and the exact words it splats.
 def scalarPrefix (data : List Nat) : Bool := Id.run do
   let some b := laneBody data | return false
-  let some (.run s,w) := walk b.code (Arrays.start 0 [.word 0x40800000]) 3 | return false
+  let some (.run s,_) := walk b.code (Arrays.start 0 [.word 0x40800000]) 4 | return false
+  let some (.lanes .f32 xs) := s.frame.get (.reg 3) | return false
   return decide (word s 1 = some 0x40800000 ∧ word s 2 = some 0x40000000) &&
-    (dispatch b.code (.run s,w) matches .assign (.reg 3) 0) &&
+    xs == List.replicate 8 0x40000000 &&
     (walk b.code (Arrays.start 0 [.word (2^32)]) 2 matches some (.stop _ .unsupported,_))
 
 -- Replace track's widening opcode with narrowing, and separately
@@ -297,7 +298,7 @@ def tests (load : String → IO (List Nat)) : IO Unit := do
   require "float bit patterns, transport and numeric casts" (bitPatterns && conversions && saturation)
   require "float slices, arrays, views and loans" (shapes && owned && shared && views)
   require "malformed float instructions, values and ownership" (badScalars && badShapes && badValues)
-  require "linked bitcast and square root before lane assignment" (scalarPrefix (← load "lanes"))
+  require "linked bitcast, square root and splat" (scalarPrefix (← load "lanes"))
   require "linked width and opcode refusals" (openTrack (← load "track"))
   require "open cast and out-of-bounds converted index"
     (deferred (layout 32 4 (.slice 0)) (indexCast 5) &&

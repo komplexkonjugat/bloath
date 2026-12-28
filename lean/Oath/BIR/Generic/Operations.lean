@@ -30,9 +30,18 @@ def literal (l : Layout) (d : Nat) (k : Kind) (v : Nat) : Decoded := do
   | _ => none
   plainOp (.literal d v)
 
+-- Use the same format, count and opcode limits for whole-vector
+-- transfers and computations. rowAction attaches the original payload.
+def FloatOp.decode (dst : Loc) (bits n : Nat) (op : Simd.Op) : Decoded := do
+  let t := Simd.mk (← FP.ofWidth bits) n
+  guard (t.valid op)
+  plainOp (.simd dst t op [])
+
 def transport (ty : Option Kind) (dst src : Loc) (take : Bool) : Decoded := do
   match ty with
   | some (.float w) => plainOp (.fp dst (.move (← FP.ofWidth w) src take))
+  | some (.floatLanes w n) => FloatOp.decode dst w n (.move src take)
+  | some (.lanes ..) => none
   | some _ => plainOp (.copy dst src take)
   | none => none
 
@@ -74,16 +83,11 @@ def Layout.mask (l : Layout) (r n : Nat) : Bool :=
   | some (.array t len) => decide (len = n ∧ nth l.types t = some .boolean)
   | _ => false
 
-inductive Lanes where
-  | splat (x : Nat)
-  | binary (op x y : Nat)
-  | select (mask yes no : Nat)
-  | reduceAdd (x : Nat)
-
-def Lanes.typed (l : Layout) (d t bits n : Nat) : Lanes → Prop
+def Lanes.typed (l : Layout) (d t bits n : Nat) : Simd.Op → Prop
+  | .move .. => False -- only transport can validate an ownership transfer
   | .splat x => l.reg x = some (.float bits) ∧ nth l.regs d = some t
   | .binary op x y => nth l.regs x = some t ∧ nth l.regs y = some t ∧
-      ((16 ≤ op ∧ op ≤ 19 ∧ nth l.regs d = some t) ∨ (21 ≤ op ∧ op ≤ 26 ∧ l.mask d n))
+      (if 21 ≤ op then l.mask d n = true else nth l.regs d = some t)
   | .select mask yes no => l.mask mask n ∧ nth l.regs yes = some t ∧
       nth l.regs no = some t ∧ nth l.regs d = some t
   | .reduceAdd x => nth l.regs x = some t ∧ l.reg d = some (.float bits)
@@ -91,53 +95,10 @@ def Lanes.typed (l : Layout) (d t bits n : Nat) : Lanes → Prop
 instance (l d t bits n op) : Decidable (Lanes.typed l d t bits n op) := by
   cases op <;> unfold Lanes.typed <;> infer_instance
 
--- Only lane operations retain the conservative register assignment.
-inductive FloatOp where
-  | lanes (ty bits count : Nat) (op : Lanes)
-
-def FloatOp.typed (l : Layout) (d : Nat) : FloatOp → Prop
-  | .lanes t bits n op => nth l.types t = some (.floatLanes bits n) ∧
-      (bits = 32 ∨ bits = 64) ∧ 0 < n ∧ n ≤ 64 ∧ op.typed l d t bits n
-
-instance (l d op) : Decidable (FloatOp.typed l d op) := by
-  cases op <;> unfold FloatOp.typed <;> infer_instance
-
-def FloatOp.decode (l : Layout) (d : Nat) (op : FloatOp) : Decoded :=
-  if op.typed l d then plainOp (.pureOpaque d 0) else none
-
--- The model admits every bit pattern. Only the destination can change,
--- and the decoder supplies no editable span.
-theorem FloatOp.sound (ok : FloatOp.decode l d op = some (a,fields))
-    (hit : fetch p (point s) = some i) (act : i.action = a) (w : World) :
-    op.typed l d ∧ fields = [] ∧
-    (∀ j, Step (dispatch p) (.run s,w) j ↔ ∃ v, (.run (s.write (.reg d) v),w) = j) ∧
-    ∀ v, (s.write (.reg d) v).saved = s.saved ∧
-      ∀ y, y ≠ .reg d → (s.write (.reg d) v).frame.get y = s.frame.get y := by
-  unfold FloatOp.decode at ok
-  split at ok
-  · next valid =>
-    cases ok
-    have h : dispatch p (.run s,w) = Packets.Op.assign (.reg d) 0 := by
-      simp only [dispatch,hit,execute,act]; rfl
-    exact ⟨valid,rfl,fun _ => assign_iff h,fun v => ⟨rfl,fun y ne => (assign_frame s _ y v ne).1⟩⟩
-  · contradiction
-
-def Lanes.decode (l : Layout) (d t : Nat) (op : Lanes) : Decoded :=
-  match nth l.types t with
-  | some (.floatLanes bits n) => FloatOp.decode l d (.lanes t bits n op)
-  | _ => none
-
-theorem Lanes.adequate (ok : Lanes.decode l d t op = some (a,fields))
-    (hit : fetch p (point s) = some i) (act : i.action = a) (w : World) :
-    (∃ bits n, nth l.types t = some (.floatLanes bits n) ∧
-      (bits = 32 ∨ bits = 64) ∧ 0 < n ∧ n ≤ 64 ∧ op.typed l d t bits n) ∧
-    fields = [] ∧ ∀ result, Step (dispatch p) (.run s,w) (.run (s.write (.reg d) result),w) := by
-  unfold Lanes.decode at ok
-  split at ok
-  · next bits n _ =>
-    obtain ⟨typed,empty,step,_⟩ := FloatOp.sound ok hit act w
-    exact ⟨⟨bits,n,typed⟩,empty,fun v => (step _).mpr ⟨v,rfl⟩⟩
-  · contradiction
+def Lanes.decode (l : Layout) (d t : Nat) (op : Simd.Op) : Decoded := do
+  let .floatLanes bits n ← nth l.types t | none
+  guard (Lanes.typed l d t bits n op)
+  FloatOp.decode (.reg d) bits n op
 
 def binaryOp (l : Layout) (d ty op x y : Nat) (span : Span) : Decoded := Id.run do
   if nth l.regs x ≠ some ty ∨ nth l.regs y ≠ some ty then return none
@@ -582,6 +543,7 @@ def rowAction (l : Layout) (own : Option Ownership) (op : Operation) (payload : 
   let (action,fields) := recognized.getD (.effect payload,[])
   let action := match action with
     | .variantRead d id src k field _ => Action.variantRead d id src k field payload
+    | .simd d t op _ => .simd d t op payload
     | other => other
   return (action,fields)
 
