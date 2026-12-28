@@ -67,7 +67,9 @@ test "integer to float casts validate both registers and supply no numeric fact"
         let .Cast { dst, src, src_ty, dst_ty, kind } = inst.op else { continue }
         seen += 1
         let a = safety_action(f,m.types,inst)
-        assert a.rule is .PureOpaque && a.dst == f.slots.len()+dst.to_u64() && a.value == 0 && !a.checked
+        let .Scalar { scalar } = m.types[dst_ty.to_u64()] else { assert false; return }
+        assert a.rule is .PureOpaque && a.dst == f.slots.len()+dst.to_u64() && !a.checked
+        assert a.value == compiler.bit_width(scalar) && a.width == a.value
         let wrong = if kind is .IntToFloatSigned { compiler.BirCastKind.IntToFloatUnsigned }
                     else { compiler.BirCastKind.IntToFloatSigned }
         let bad = inst.clone()
@@ -86,7 +88,7 @@ test "integer to float casts validate both registers and supply no numeric fact"
     }
     assert seen == 2
     // Rounding can move an index up to the length. The reverse conversion
-    // stays open and the earlier comparison cannot justify this byte read.
+    // supplies only a width, so the earlier comparison cannot justify it.
     for (index,safe) in [("i",true),("x.to_u64()",false)] {
         let guarded = local_image("fn f(s: str, i: u64) -> (f32, u8) {
             if i < s.len() { let x = i.to_f32(); (x, s.byte($index)) } else { (0.0f32, 0) }
@@ -127,7 +129,7 @@ test "floating division and widening preserve unrelated facts and accept excepti
             _ => continue
         }
         let a = safety_action(f,m.types,inst)
-        assert a.rule is .PureOpaque && a.value == 0 && !a.checked
+        assert a.rule is .PureOpaque && a.value == a.width && (a.width == 32 || a.width == 64) && !a.checked
         assert safety_action(f,m.types,bad).rule is .Opaque
         bad.op = inst.op.clone()
         bad.ownership = .Some(.CopyReg { dst: 0, src: .Inspect(0) })
@@ -324,13 +326,14 @@ test "buffer bounds use the current sequence and reject a stale or unrelated len
     }
 }
 
-test "stock index diagnostics never turn opaque accesses into proofs" provide {
+test "stock index diagnostics require a supported float width and a live bound" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    for (source,count) in [
-        ("fn f(v: [f16], i: u64, z: f16) -> f16 { if i < v.len() { v[i] } else { z } }",1u64),
-        ("fn f(mut v: Vec<f32>, i: u64) { if i < v.len() { v[i] = v[i] + 1.0f32 } }",2u64),
-        ("fn f(v: Vec<f32>, i: u64) -> f32 { v[i] }",0u64)
+    for (source,count,proved) in [
+        ("fn f(v: [f16], i: u64, z: f16) -> f16 { if i < v.len() { v[i] } else { z } }",1u64,false),
+        ("fn f(mut v: Vec<f32>, i: u64) { if i < v.len() { v[i] = v[i] + 1.0f32 } }",2u64,true),
+        ("fn f(mut v: Vec<f64>, i: u64) { if i < v.len() { v[i] = v[i] + 1.0f64 } }",2u64,true),
+        ("fn f(v: Vec<f32>, i: u64) -> f32 { v[i] }",0u64,false)
     ] {
         let bytes = local_image(source)?
         let src = bytes.view_of()
@@ -342,12 +345,15 @@ test "stock index diagnostics never turn opaque accesses into proofs" provide {
             for inst in b.insts {
                 let a = safety_action(f,m.types,inst)
                 if !stock_index(f,m.types,inst,a) { continue }
-                assert a.rule is .Opaque
+                if proved { assert a.rule is .Load | .Store && (a.width == 32 || a.width == 64) }
+                else { assert a.rule is .Opaque }
                 seen += 1
             }
         }
         assert seen == count
-        assert inferred_indices(src,image)? is .None && propose_safety(src,image,0)? is .None
+        let verified = inferred_indices(src,image)?
+        assert (verified is .Some) == proved && propose_safety(src,image,0)? is .None
+        if verified is .Some(v) { assert v.sites.len() == 2 && v.usage.fuel > 0 }
         assert guard_free_flow(src,image,[])? is .Err
     }
 }
