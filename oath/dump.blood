@@ -135,13 +135,13 @@ fn dump(spec: [u8]) -> str fails { Problem } {
     let out = Display {}
     // Validate the actual prefix before displaying its digest, even if a
     // future scalar program has a long generated suffix.
-    let scan = m.entries.len() > SCAN_SIZE && m.entries[SCAN_SIZE].name == "visit"
     let machine = m.entries.len() > MACHINE_SIZE && m.entries[BASE_SIZE].name == "bit0"
     let loops = machine && m.entries.len() > LOOPS_SIZE && m.entries[MACHINE_SIZE].name == "Step"
     let rec = loops && m.entries.len() > RECURSION_SIZE && m.entries[LOOPS_SIZE].name == "Outcome"
-    let digest = if rec { RECURSION_SHA256 } else if loops { LOOPS_SHA256 } else if scan { SCAN_SHA256 }
+    let flags = loops && m.entries.len() > FLAGS_SIZE && m.entries[LOOPS_SIZE].name == "Skipped"
+    let digest = if rec { RECURSION_SHA256 } else if flags { FLAGS_SHA256 } else if loops { LOOPS_SHA256 }
         else if machine { MACHINE_SHA256 } else { BASE_SHA256 }
-    let start = if rec { RECURSION_SIZE } else if loops { LOOPS_SIZE } else if scan { SCAN_SIZE }
+    let start = if rec { RECURSION_SIZE } else if flags { FLAGS_SIZE } else if loops { LOOPS_SIZE }
         else if machine { MACHINE_SIZE } else { BASE_SIZE }
     if m.entries.len() <= start { fail Problem { why: "missing linked goal" } }
     let base = oath.core.Module { entries: [m.entries[i].clone() for i in 0..start] }
@@ -172,7 +172,6 @@ priv fn Display.bind(mut out: Display, g: Tree, hint: str) {
 
 priv fn Display.parameters(mut out: Display, p: Program, t: Trace, g: Tree, label: str) {
     out.names.truncate(0)
-    if label == "progress" { out.bind(g,"xs"); return }
     if label.starts_with("live_") {
         if t.fueled() { out.loop_names(g) }
         return
@@ -182,7 +181,7 @@ priv fn Display.parameters(mut out: Display, p: Program, t: Trace, g: Tree, labe
         if t.values[i].width != 0 { out.bind(g,p.sources[0].params[i]) }
     }
     for i in 0..t.inputs {
-        if t.values[i].width >= 8 { out.bind(g,"fits_${p.sources[0].params[i]}") }
+        if t.values[i].width >= 8 || t.flags() { out.bind(g,"fits_${p.sources[0].params[i]}") }
     }
     if t.fueled() { out.loop_names(g) } else { out.bind(g,"r") }
 }

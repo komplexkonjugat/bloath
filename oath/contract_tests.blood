@@ -139,7 +139,7 @@ test "ordinary scans retain first-hit progress and their written result bound" p
     let source = std.sys.Fs.read_text("examples/first.blood")?.replace("namespace example","namespace other")
     let p = compile(source,"other.first")?
     let text = template(p)?
-    assert text.contains("// provided definition visit") && text.contains("theorem progress(")
+    assert text.contains("Exact(True,") && text.contains("visits(Nat,") && text.contains("Live(True,")
     assert text.contains("And(FirstHit(") && text.contains("Holds(le(r,8))")
     assert verified(p)? is .Proved { admitted: "256", .. }
     let broken = compile(source.replace("i < 8","i < 7"),"other.first")?

@@ -9,7 +9,7 @@ priv fn byte_template(p: Program, t: Trace) -> str needs { std.sys.Fs } fails { 
 test "owned byte arrays keep pre-store values and independent slots" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
     let p = compile("fn f(n: i64) -> i64 { let a=[5u8; 9]; let b=[17u8; 9]; let i=n.to_u64(); let old=a[i]; a[i]=9u8; b[1]=a[i]; a[1]=old; a[i].to_i64()+b[i].to_i64() }","f")?
     let t = trace(p)?
-    assert t.certificate.owned && t.certificate.cuts.len() == 0 && t.scan is .None
+    assert t.certificate.owned && t.certificate.cuts.len() == 0 && !t.flags()
     assert byte_template(p,t)?.contains("machine.Choose(Nat,machine.same(")
     for i in 0..9 {
         assert normal_value(p,t,[i],"point update",true)? == (if i == 1 { 14 } else { 26 })

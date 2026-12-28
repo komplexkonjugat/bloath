@@ -14,7 +14,6 @@ struct Goals {
     tree: Tree
     spec: oath.core.Module
     general: Option<Obligation>
-    step: Option<u32>
     entry: Obligation
     live: Obligation
     policy: Policy
@@ -106,10 +105,6 @@ priv fn guard_term(mut g: Tree, t: Trace, ws: Widths, ids: Vec<u32>, i: u64, lea
         let ok = g.call("both",[ordered,normal])
         return g.call("both",[represented,ok])
     }
-    if v.expr is .Read(index) {
-        let n = g.num(t.inputs)
-        return g.call("lt",[ids[index],n])
-    }
     let .Binary { op, x, y } = v.expr else { fail Problem { why: "missing arithmetic operation" } }
     match op {
         .IntAddChecked | .IntAddNoWrap | .IntMulChecked | .IntMulNoWrap => {
@@ -153,6 +148,35 @@ priv fn Tree.invoke(mut g: Tree, leaf: Option<u32>, x: u32, y: u32) -> u32 fails
     g.app(a,y)
 }
 
+priv fn Tree.put_word(mut g: Tree, array: u32, index: u32, v: u32) -> u32 {
+    let nat = g.prim(.Nat)
+    let j = g.innermost()
+    let equal = g.call("same",[j,index])
+    let old = g.app(array,j)
+    let value = g.call("Choose",[nat,equal,v,old])
+    g.bind_all([nat],value,false)
+}
+
+// An array literal is a sequence of persistent writes. The total
+// function's default is unreachable after the ordinary extent guard.
+fn Tree.input_words(mut g: Tree, xs: Vec<u32>) -> u32 {
+    let nat = g.prim(.Nat)
+    let zero = g.num(0)
+    let data = g.bind_all([nat],zero,false)
+    for j in 0..xs.len() {
+        let i = xs.len()-1-j
+        let index = g.num(i)
+        data = g.put_word(data,index,xs[i])
+    }
+    data
+}
+
+fn Tree.flag_at(mut g: Tree, data: u32, index: u32) -> u32 {
+    let raw = g.app(data,index)
+    let zero = g.num(0)
+    g.call("lt",[zero,raw])
+}
+
 fn execution(mut g: Tree, t: Trace, ws: Widths, xs: Vec<u32>, depth: u64 = 0, frozen: bool = false,
                   leaf: Option<u32> = .None)
     -> u32 fails { Problem } {
@@ -178,21 +202,15 @@ fn execution(mut g: Tree, t: Trace, ws: Widths, xs: Vec<u32>, depth: u64 = 0, fr
             .Bound(result) => rec.bound(mut g,result)
             .Tuple { first, second } => g.tuple(ids[first],ids[second])
             .Carried { step, index } => steps[step].fields[index]
+            .Flags => g.input_words(xs)
             .Filled(value) => {
                 let nat = g.prim(.Nat)
                 g.bind_all([nat],ids[value],false)
             }
             .Byte { array, index, write, .. } => if write is .Some(v) {
-                let nat = g.prim(.Nat)
-                let j = g.innermost()
-                let equal = g.call("same",[j,ids[index]])
-                let old = g.app(ids[array],j)
-                let value = g.call("Choose",[nat,equal,ids[v],old])
-                g.bind_all([nat],value,false)
-            } else { g.app(ids[array],ids[index]) }
-            // scan_step binds xs, i and the continuation at levels 0,1,2.
-            .Cursor => g.var(1)
-            .Read(index) => { let array = g.var(0); g.app(array,ids[index]) }
+                g.put_word(ids[array],ids[index],ids[v])
+            } else if v.width == 1 { g.flag_at(ids[array],ids[index]) }
+            else { g.app(ids[array],ids[index]) }
             .Literal(n) => if v.width == 1 { g.prim(if n == 1 { .True } else { .False }) } else { g.num(n) }
             .Not(x) => if g.args(ids[x],"neg",1) is .Some(a) { a[0] } else { g.call("neg",[ids[x]]) }
             .Extend(x) | .ToSigned(x) => ids[x]
@@ -225,7 +243,6 @@ fn execution(mut g: Tree, t: Trace, ws: Widths, xs: Vec<u32>, depth: u64 = 0, fr
                 let r = if t.result_width == 1 { g.call("bit",[ids[value]]) } else { ids[value] }
                 g.call("returned",[r])
             }
-            .Continue(next_index) => { let k = g.var(2); g.app(k,ids[next_index]) }
             .Back(index) => {
                 let edge = t.certificate.edges[index]
                 let loop_vars = steps[edge.step]
@@ -261,25 +278,45 @@ priv fn obligation(mut g: Tree, t: Trace, pol: Policy, narrow: u64, kind: Instan
         domains.push(g.call("Le",[two,w]))
     }
     let xs: Vec<u32> = []
+    let flags = t.flags()
     for i in 0..t.inputs {
         let bits = t.certificate.params[i].width
         if kind is .Witness || bits == 0 {
-            xs.push(if bits == 1 { g.prim(if pol.witness[i] == 1 { .True } else { .False }) } else { g.num(pol.witness[i]) })
+            xs.push(if bits == 1 && !flags { g.prim(if pol.witness[i] == 1 { .True } else { .False }) } else { g.num(pol.witness[i]) })
         } else {
             xs.push(g.var(domains.len()))
-            domains.push(if bits == 1 { g.prim(.Bool) } else { nat })
+            domains.push(if bits == 1 && !flags { g.prim(.Bool) } else { nat })
         }
     }
     if !(kind is .Witness) {
         for i in 0..t.inputs {
             let bits = t.certificate.params[i].width
-            if bits < 8 { continue }
+            if bits < 8 && !flags { continue }
             let size = ws.term(mut g,bits)
             domains.push(g.call("Fits",[size,xs[i]]))
         }
     }
-    let (domain,defined,post) = pol.predicates(mut g,t.certificate,ws,xs,domains.len())?
-    if t.scan is .Some { return scan_instance(mut g,move domains,move xs,post) }
+    let args = xs.clone()
+    if flags {
+        let zero = g.num(0)
+        for i in 0..xs.len() { args[i] = g.call("lt",[zero,xs[i]]) }
+    }
+    let (domain,defined,post) = pol.predicates(mut g,t.certificate,ws,args,domains.len())?
+    if flags {
+        let data = g.input_words(xs)
+        let i = g.innermost()
+        let value = g.flag_at(data,i)
+        let array = g.bind_all([nat],value,false)
+        let n = g.num(xs.len())
+        let hit = g.call("FirstHit",[n,array])
+        if g.nodes[post.to_u64()] is .Lam { body, .. } {
+            let r = g.var(domains.len())
+            let extra = replace(mut g,body,r,i)
+            let first = g.app(hit,i)
+            let both = g.call("And",[first,extra])
+            post = g.bind_all([nat],both,false)
+        } else { post = hit }
+    }
     let run = execution(mut g,t,ws,xs,domains.len())?
     if defined != g.prim(.True) { run = g.call("guard",[defined,run]) }
     if t.fueled() { run = g.bind_all([nat],run,false) }
@@ -300,7 +337,7 @@ fn reconstruct(p: Program, t: Trace, move base: oath.core.Module, mean_leaf: boo
     t.bind_report(p)?
     require_base(base,t)?
     let pol = if mean_leaf {
-        if t.fueled() || t.scan is .Some || t.inputs != 2 || t.values[0].width != 32 ||
+        if t.fueled() || t.inputs != 2 || t.values[0].width != 32 ||
            t.values[1].width != 32 || t.result_width != 32 { fail Problem { why: "expected a u32 midpoint leaf" } }
         Policy { mean: true, witness: [0,1] }
     } else { policy(p,t)? }
@@ -308,7 +345,6 @@ fn reconstruct(p: Program, t: Trace, move base: oath.core.Module, mean_leaf: boo
     for d in base.entries { g.register(d.name) }
     let narrow = 0u64
     let general: Option<Obligation> = .None
-    let step: Option<u32> = if t.scan is .Some { .Some(scan_step(mut g,mut base,t)?) } else { .None }
     if t.inputs == 2 && t.values[0].width >= 8 && t.values[0].width == t.values[1].width {
         narrow = t.values[0].width
     }
@@ -326,5 +362,5 @@ fn reconstruct(p: Program, t: Trace, move base: oath.core.Module, mean_leaf: boo
     let key = t.certificate.subject.hex()
     declare(mut g,mut base,"entry_${key[0..32]}",entry,false,t.fueled())?
     declare(mut g,mut base,"live_${key[32..64]}",live,true,t.fueled())?
-    Goals { tree: g, spec: base, general, step, entry, live, policy: pol }
+    Goals { tree: g, spec: base, general, entry, live, policy: pol }
 }

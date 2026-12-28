@@ -10,7 +10,7 @@ fn Program.leaf_traces(p: Program) -> Vec<LeafTrace> fails { Problem } {
     for leaf in p.leaves {
         let q = p.leaf(leaf.id)?
         let body = trace(q)?
-        if body.fueled() || body.scan is .Some || body.inputs != 2 || body.result_width != 32 ||
+        if body.fueled() || body.inputs != 2 || body.result_width != 32 ||
            body.values[0].width != 32 || body.values[1].width != 32 { fail Problem { why: "unsupported scalar leaf" } }
         leaves.push(LeafTrace { id: leaf.id, index: function_index(p.module,leaf.id)?, body })
     }
@@ -50,7 +50,7 @@ fn Trace.observe_views(t: Trace, args: Vec<ViewArg>, leaves: Vec<LeafTrace>) -> 
     for _i in 0..REPLAY_STEPS {
         if work < cost { break }
         work -= cost
-        let result = t.visit(input,0,true,current,mut state,mut arrays,mut work,args,leaves)?
+        let result = t.visit(input,true,current,mut state,mut arrays,mut work,args,leaves)?
         let .Repeat(start) = result else { return result }
         current.resume = start
     }

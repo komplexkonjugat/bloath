@@ -11,7 +11,6 @@ enum Outcome {
     Normal(u64)
     Descend { arg: u64, site: Site, resume: u64 }
     Yield { first: u64, second: u64 }
-    Continue(u64)
     Repeat(u64)
     Exhausted
     Excluded
@@ -55,7 +54,7 @@ fn Trace.observe(t: Trace, input: Vec<u64>, frozen: bool = false) -> Outcome fai
     let work = OBSERVATION_WORK
     t.bounded(input,mut work,frozen)? ?? fail Problem {
         why: if t.recursion is .Some { "recursive observation budget exhausted" }
-            else if t.fueled() { "loop observation budget exhausted" } else { "scan exceeded its visit bound" }
+            else { "loop observation budget exhausted" }
     }
 }
 
@@ -66,10 +65,9 @@ fn Trace.bounded(t: Trace, input: Vec<u64>, mut work: u64, frozen: bool = false)
     for i in 0..t.inputs {
         if input[i] > t.values[i].maximum_value() { fail Problem { why: "witness out of range" } }
     }
-    let cursor = 0u64
     let state: Vec<u64> = []
     let arrays = ByteHistory {}
-    let visits = if t.fueled() { REPLAY_STEPS } else { t.inputs+1 }
+    let visits = if t.fueled() { REPLAY_STEPS } else { 1u64 }
     let current = Activation {}
     let stack: Vec<Activation> = []
     for _i in 0..visits {
@@ -78,10 +76,9 @@ fn Trace.bounded(t: Trace, input: Vec<u64>, mut work: u64, frozen: bool = false)
             if work < cost { return .None }
             work -= cost
         }
-        let outcome = t.visit(input,cursor,frozen,current,mut state,mut arrays,mut work)?
+        let outcome = t.visit(input,frozen,current,mut state,mut arrays,mut work)?
         match outcome {
             .Exhausted => return .None
-            .Continue(next) => cursor = next
             .Repeat(start) => current.resume = start
             .Descend { arg, site, resume } => {
                 current.resume = resume
@@ -98,7 +95,7 @@ fn Trace.bounded(t: Trace, input: Vec<u64>, mut work: u64, frozen: bool = false)
     .None
 }
 
-fn Trace.visit(t: Trace, input: Vec<u64>, cursor: u64, frozen: bool, current: Activation, mut state: Vec<u64>,
+fn Trace.visit(t: Trace, input: Vec<u64>, frozen: bool, current: Activation, mut state: Vec<u64>,
                     mut arrays: ByteHistory, mut work: u64, args: Vec<ViewArg> = [], leaves: Vec<LeafTrace> = [])
     -> Outcome fails { Problem } {
     let vs = input.clone()
@@ -135,6 +132,11 @@ fn Trace.visit(t: Trace, input: Vec<u64>, cursor: u64, frozen: bool, current: Ac
             .Carried { step, index } =>
                 (if current.resume == t.certificate.steps[step].start { state[index] } else { 0u64 },true)
             .Filled(value) => (vs[value],true)
+            .Flags(n) => {
+                let id = 0u64
+                for j in 0..n { id = byte_edit(mut arrays,id,j,input[j]) }
+                (id,true)
+            }
             .Byte { array, index, bounds, write } => {
                 let n = t.values[array].bytes ?? fail Problem { why: "missing array length" }
                 let j = vs[index]
@@ -142,8 +144,6 @@ fn Trace.visit(t: Trace, input: Vec<u64>, cursor: u64, frozen: bool, current: Ac
                 else if write is .Some(v) { (byte_edit(mut arrays,vs[array],j,vs[v]),true) }
                 else { (byte_load(arrays,vs[array],j,mut work)? ?? return .Exhausted,true) }
             }
-            .Cursor => (cursor,true)
-            .Read(i) => if vs[i] < input.len() { (input[vs[i]],true) } else { (0u64,false) }
             .Literal(n) => (n,true)
             .Extend(x) => (vs[x],true)
             .ToSigned(x) => if vs[x] <= maximum(63) { (vs[x],true) } else { (0u64,false) }
@@ -182,7 +182,6 @@ fn Trace.visit(t: Trace, input: Vec<u64>, cursor: u64, frozen: bool, current: Ac
                 }
                 return .Yield { first: vs[value], second: 0 }
             }
-            .Continue(next) => return .Continue(vs[next])
             .Enter(i) | .Back(i) => {
                 // Every right hand side sees the same old state.
                 state.truncate(0)
@@ -204,8 +203,7 @@ fn Trace.visit(t: Trace, input: Vec<u64>, cursor: u64, frozen: bool, current: Ac
 priv struct Probes { choices: Vec<Vec<u64>>, total: u64, remaining: u64, work: u64 = OBSERVATION_WORK }
 
 priv fn probes(t: Trace, limit: u64, admission: bool) -> Probes {
-    let visits = if t.scan is .Some { t.inputs+1 } else { 1u64 }
-    let cap = OBSERVATION_WORK / ((t.values.len()+1)*visits)
+    let cap = OBSERVATION_WORK / (t.values.len()+1)
     let remaining = if limit > cap { cap } else { limit }
     let small = admission && !t.compact()
     let choices: Vec<Vec<u64>> = []
@@ -256,7 +254,13 @@ fn examples(t: Trace, limit: u64) -> Option<Vec<u64>> fails { Problem } {
     let gap: Option<Site> = .None
     for k in 0..p.total {
         let args = p.input(k)
-        if t.bounded(args,mut p.work)? is .Some(.Fault { kind, site, .. }) {
+        // On small finite domains reserve work for later tuples even
+        // when an earlier execution fails to terminate.
+        let share = if t.fueled() && t.bits <= 8 { p.work / (p.total-k) } else { p.work }
+        let left = share
+        let answer = t.bounded(args,mut left)?
+        p.work -= share-left
+        if answer is .Some(.Fault { kind, site, .. }) {
             if kind is .Some { return .Some(move args) }
             if gap is .None { gap = .Some(site) }
         }

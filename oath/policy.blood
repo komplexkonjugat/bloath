@@ -29,7 +29,7 @@ fn Program.contract_policy(p: Program) -> ContractPolicy {
 
 fn policy(p: Program, t: Trace) -> Policy fails { Problem } {
     let contract = p.contract_policy()
-    if contract is .First && (t.scan is .None || t.inputs != 8) {
+    if contract is .First && (!t.flags() || t.inputs != 8) {
         fail Problem { why: "expected the published eight-flag scan" }
     }
     let pol = Policy { mean: contract is .Midpoint, witness: Vec.filled(t.inputs,0u64) }
@@ -37,7 +37,7 @@ fn policy(p: Program, t: Trace) -> Policy fails { Problem } {
         if t.inputs != 2 || t.values[0].width != w || t.values[1].width != w || t.result_width != w {
             fail Problem { why: "expected the published midpoint signature" }
         }
-    } else if contract is .Source {
+    } else {
         let source = p.sources[0]
         let tree = try { blood.parse(source.text)? } catch { _ => fail Problem { why: "cannot parse entry contract" } }
         if tree.items.len() != 1 || !(clause_sites(tree,0) is .Some(sites) && sites == source.checks) {

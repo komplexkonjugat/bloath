@@ -10,6 +10,9 @@ struct LoopCut {
     required: u64
     // Unmodified parameters are captured directly from the input binders.
     captures: Vec<(u32,u64)> = []
+    // An immutable literal is captured only when every incoming edge
+    // proves the same extent and the same ordered input expressions.
+    arrays: Vec<(u32,u64)> = []
     slots: Vec<u32> = []
     cells: Vec<Scalar> = []
 }
@@ -197,6 +200,10 @@ priv fn loop_state(mut plans: Vec<LoopCut>, m: compiler.BirModule, f: compiler.B
                 continue
             }
             let ty = f.slots[j].ty
+            if !views && flag_length(m,ty) is .Some(len) {
+                plan.arrays.push((j.to_u32(),len))
+                continue
+            }
             let expr = Expression.Carried { step: 0, index: plan.slots.len() }
             plan.slots.push(j.to_u32())
             if !views && byte_length(m,ty) is .Some(len) {
@@ -222,6 +229,12 @@ fn ExecutionCertificate.transfer(mut c: ExecutionCertificate, values: Vec<Scalar
     }
     for (id,input) in s.captures {
         if read(f.slots,id)? != input { fail Problem { why: "modified loop capture" } }
+    }
+    for (id,n) in s.arrays {
+        let a = values[read(f.slots,id)?]
+        if !(a.expr is .Flags(k) && k == n) || a.bytes != .Some(n) {
+            fail Problem { why: "modified array capture" }
+        }
     }
     let state: Vec<u64> = []
     for j in 0..s.slots.len() {
@@ -257,6 +270,10 @@ fn Trace.header_frame(mut t: Trace, f: compiler.BirFunction, step: u64) -> Frame
     // No preheader register, temporary or stale value survives abstraction.
     let slots = Vec.filled(f.slots.len(),Option<u64>.None)
     for (id,input) in s.captures { slots[id.to_u64()] = .Some(input) }
+    for (id,n) in s.arrays {
+        slots[id.to_u64()] = .Some(t.values.len())
+        t.values.push(Scalar { width: 0, bytes: .Some(n), expr: .Flags(n) })
+    }
     for i in 0..s.cells.len() {
         slots[s.slots[i].to_u64()] = .Some(t.values.len())
         let v = s.cells[i].clone()
