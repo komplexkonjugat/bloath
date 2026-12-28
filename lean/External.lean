@@ -102,15 +102,9 @@ def main (args : List String) : IO Unit := do
           "Oath.BIR.checked_recursive_equiv","Oath.BIR.checked_recursive_reference",
         "Oath.BIR.Frozen.refuse_mismatch","Oath.BIR.Equiv.sound","Oath.BIR.Equiv.checkGraph_adequate",
         "Oath.BIR.Frozen.counter_sound","Oath.BIR.Frozen.checkGraph_refutes",
-        "Oath.BIR.Slice.load_word","Oath.BIR.Slice.maximum_first","Oath.BIR.Slice.narrow_iff",
-        "Oath.BIR.Slice.return_to_caller","Oath.BIR.Slice.denial_blames_caller",
-        "Oath.BIR.Slice.observe_sound","Oath.BIR.Slice.walk_sound","Oath.BIR.Slice.recover_sound",
-        "Oath.BIR.Slice.pins_of_checked","Oath.BIR.Slice.Pins.read","Oath.BIR.Slice.Pins.trunc",
-        "Oath.BIR.Slice.Pins.legal","Oath.BIR.Slice.Effect.denotes","Oath.BIR.Slice.Path.denotes",
-        "Oath.BIR.Slice.Body.denotes","Oath.BIR.Slice.Callee.covered","Oath.BIR.Slice.Callee.sound",
-        "Oath.BIR.Slice.Spec.checkGraph_adequate","Oath.BIR.Slice.Spec.refuse",
-         "Oath.BIR.Slice.Spec.checkGraph_substitution","Oath.BIR.Slice.Spec.counter_sound",
-          "Oath.BIR.Slice.Spec.checkGraph_refutes","Checks.Primes.pairs_iff","Checks.Primes.recurrence",
+         "Oath.BIR.bodyAt_eq","Oath.BIR.checked_immutable","Oath.BIR.checked_immutable_pair",
+         "Oath.BIR.checked_immutable_total","Oath.BIR.checked_immutable_counter",
+          "Checks.Primes.pairs_iff","Checks.Primes.recurrence",
           "Checks.Primes.count_denotes","Checks.Primes.interprets","Checks.Primes.adequate",
            "Checks.Primes.substitution","Checks.Primes.refuted","Checks.Primes.mask_refuted"].all names.contains do
     throw (IO.userError "incomplete formal theorem selection")
@@ -119,22 +113,22 @@ def main (args : List String) : IO Unit := do
           "Public.scalar","Public.scalarPair","Public.recursive","Public.recursivePair","Public.recursiveEdit",
           "Public.recursiveReferenceEdit","Public.View.unique","Public.view_read","Public.enrich_pinned",
           "Public.synthesize","Public.view","Public.viewPair","Wire.erase_operation","Wire.erase_exact",
-          "erase_decode","Slice.erase_decode","Opt.Change.fetch","Opt.Change.nonidentity",
-          "Opt.arithmetic_defined","Opt.index_defined","Opt.view_defined","Opt.replacement",
-          "Opt.Change.step_eq","Opt.Change.blame","Opt.Change.resume","Opt.Change.denial",
-          "Opt.Change.slice_step","Opt.transfer","Opt.Change.preserve","Opt.Change.preserve_view",
+          "erase_decode","Opt.ReadOnly.erase_decode","Opt.Change.fetch","Opt.Change.nonidentity",
+          "Opt.arithmetic_defined","Opt.index_defined","Opt.replacement",
+          "Opt.Change.step_eq","Opt.transfer","Opt.Change.preserve",
           "Opt.Request.coordinates","Opt.Request.literal","Opt.validated","Opt.validatedView",
           "Opt.changed","Opt.changedView","Opt.scalar_result","Opt.view_result","Opt.checked",
           "Opt.checkedView","Opt.Release.same","Opt.Release.scalar_link","Opt.Release.view_link",
-          "Opt.Release.exact_candidate","Opt.Release.bound_scalar","Opt.Release.bound_view",
+          "Opt.Release.exact_candidate","Opt.Release.exact_view","Opt.Release.linked_view",
+          "Opt.Release.bound_scalar","Opt.Release.bound_view",
           "Opt.Release.direct","Opt.Release.direct_view","Opt.Release.uncovered",
           "Opt.Release.gap_excludes","Opt.Release.view_gap_excludes",
           "Reference.Front.sound","Reference.Front.outside","Reference.excluded","Reference.entry_denial",
           "Reference.Interval.truth","Reference.Request.sound","Reference.Request.checkGraph_adequate",
           "Reference.Request.refuse","Reference.Request.mismatch","Reference.Request.fault",
           "Reference.Request.diverges","Reference.Request.checkGraph_refutes",
-          "Reference.Request.optimized","Reference.Request.covers","Reference.Request.bound","Slice.Total.specialize",
-          "Slice.Total.checkGraph_adequate","Slice.Total.optimized","Slice.Total.bound","Slice.Total.refuse"].all
+          "Reference.Request.optimized","Reference.Request.covers","Reference.Request.bound",
+          "Opt.preserve_all","Opt.optimized","Opt.bound_total"].all
             (fun n => names.contains s!"Oath.BIR.{n}") do
     throw (IO.userError "incomplete readout, translation validation or release correspondence proofs")
   let refusals ← roots "Refusal.lean"
@@ -184,8 +178,7 @@ def main (args : List String) : IO Unit := do
           "V31.instruction_action","V31.slice_binding","V31.inout_store","V31.inout_open",
           "V31.Layout.inout_shape","V31.fill_decode",
           "V31.length_decode","V31.load_decode","V31.store_decode","Legacy.index_step",
-          "Legacy.fill","Legacy.load","Legacy.store","Legacy.slice_load","Legacy.slice_length",
-          "Legacy.slice_index"].all (fun n => generic.contains s!"Oath.BIR.Generic.{n}") &&
+          "Legacy.fill","Legacy.load","Legacy.store"].all (fun n => generic.contains s!"Oath.BIR.Generic.{n}") &&
       ["drive_reached","linked_reached","rows","slot_writes","malformed","refusals"].all
         (fun n => generic.contains s!"Checks.Arrays.{n}") &&
       ["arrays","views","view_refusal"].all (fun n => generic.contains s!"Refusal.generic_{n}") do
@@ -232,8 +225,7 @@ def main (args : List String) : IO Unit := do
           "V31.Concrete.reachable","V31.summary_return","V31.Concrete.project","V31.concrete_return",
           "V31.result_typed","V31.closed_return","Legacy.frame_write","Legacy.report_call",
           "Legacy.report_resume","Legacy.report_return","Legacy.report_entry","Legacy.report_requires",
-          "Legacy.report_trap","Legacy.slice_call","Legacy.slice_return","Legacy.slice_blame",
-          "Legacy.slice_trap"].all (fun n => generic.contains s!"Oath.BIR.Generic.{n}") &&
+          "Legacy.report_trap"].all (fun n => generic.contains s!"Oath.BIR.Generic.{n}") &&
       ["recursive_return","wrong_resume","stack_controls","replies","open_replies","helper_return"].all
         (fun n => generic.contains s!"Checks.CallStack.{n}") &&
       ["helper","nested","blame","call_refusal"].all
@@ -327,6 +319,24 @@ def main (args : List String) : IO Unit := do
        "recursive_sibling","recursive_faults","linked_helper","restricted"].all
         (fun n => generic.contains s!"Refusal.generic_{n}") do
     throw (IO.userError "incomplete v31 recursive execution, substitution or call refusal proofs")
+  unless generic.contains "Oath.BIR.Generic.Execution.transport" &&
+      ["decoded","narrow_iff","Borrowed.stable","Borrowed.write","initial_sound","lift_word","lift_cond",
+       "bind_sound","snapshot_sound","uniform_of_recover","read_word","call_args","load_word","access_sound",
+       "check_pass","walk_sound","visits_sound","recover_sound","pins_of_checked","quote_has","quote_closed",
+       "Pins.sequence","Pins.length","Pins.elements","Pins.read","Pins.trunc","Pins.readTest","Pins.callTest",
+       "Pins.legal","Pins.specialize","sub_render","Effect.denotes","render_denotes","Body.sub_family",
+       "Body.apply_family","Body.denotes","leaf_denotes","leaf_implements","Callee.selected","Callee.covered",
+       "Callee.sound","linked","family_denotes","Spec.specialize","Spec.post_sound","Spec.safe_denotes",
+       "Spec.sound","Spec.roots_sound","Spec.adequate","Spec.refuse","Spec.swap_sound","Spec.substitution",
+       "observe_sound","Spec.counter_sound","Spec.refutes","Total.specialize","Total.adequate","Total.refuse",
+       "dispatch_relative","relocate","Callee.relocate","Spec.Adequate.relocate","Total.Adequate.relocate",
+       "batch_change","Change.preserve","Borrowed.swapped","wrong_extent","wrong_width","wrong_callee",
+       "read_operands","stale_read","above_maximum","Callee.refuse_leaf","Spec.at_link","Spec.refuse_root",
+       "Spec.refuse_signature","Total.refuse_root","Spec.refuse_caller"].all
+        (fun n => generic.contains s!"Oath.BIR.Generic.Immutable.{n}") &&
+      ["trace","refusal","runs","certificate","swap","extent","wire","total","faults"].all
+        (fun n => generic.contains s!"Refusal.generic_immutable_{n}") do
+    throw (IO.userError "incomplete v31 immutable execution, substitution, totality or refusal proofs")
   unless ["V31.inventory","V31.decode_linked","Loans.bracket","Memory.frame","opaque_step","blame_rewrite",
           "V31.floatCast_range","V31.floatCast_checked","V31.floatCast_frame",
           "V31.floatBits_adequate","V31.floatRead_sound",

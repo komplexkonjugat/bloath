@@ -201,34 +201,11 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Frozen.checkGraph_refutes
 #print axioms Oath.BIR.Equiv.sound
 #print axioms Oath.BIR.Equiv.checkGraph_adequate
-#print axioms Oath.BIR.Slice.load_word
-#print axioms Oath.BIR.Slice.maximum_first
-#print axioms Oath.BIR.Slice.narrow_iff
-#print axioms Oath.BIR.Slice.return_to_caller
-#print axioms Oath.BIR.Slice.denial_blames_caller
-#print axioms Oath.BIR.Slice.completes
-#print axioms Oath.BIR.Slice.observe_sound
-#print axioms Oath.BIR.Slice.walk_sound
-#print axioms Oath.BIR.Slice.recover_sound
-#print axioms Oath.BIR.Slice.pins_of_checked
-#print axioms Oath.BIR.Slice.Pins.sequence
-#print axioms Oath.BIR.Slice.Pins.length
-#print axioms Oath.BIR.Slice.Pins.elements
-#print axioms Oath.BIR.Slice.Pins.read
-#print axioms Oath.BIR.Slice.Pins.trunc
-#print axioms Oath.BIR.Slice.Pins.legal
-#print axioms Oath.BIR.Slice.Effect.denotes
-#print axioms Oath.BIR.Slice.Path.denotes
-#print axioms Oath.BIR.Slice.Body.denotes
-#print axioms Oath.BIR.Slice.Callee.covered
-#print axioms Oath.BIR.Slice.Callee.sound
-#print axioms Oath.BIR.Slice.Spec.specialize
-#print axioms Oath.BIR.Slice.Spec.post_sound
-#print axioms Oath.BIR.Slice.Spec.checkGraph_adequate
-#print axioms Oath.BIR.Slice.Spec.refuse
-#print axioms Oath.BIR.Slice.Spec.checkGraph_substitution
-#print axioms Oath.BIR.Slice.Spec.counter_sound
-#print axioms Oath.BIR.Slice.Spec.checkGraph_refutes
+#print axioms Oath.BIR.bodyAt_eq
+#print axioms Oath.BIR.checked_immutable
+#print axioms Oath.BIR.checked_immutable_pair
+#print axioms Oath.BIR.checked_immutable_total
+#print axioms Oath.BIR.checked_immutable_counter
 #print axioms Oath.BIR.Public.covered
 #print axioms Oath.BIR.Public.table_uses
 #print axioms Oath.BIR.Public.has_role
@@ -252,21 +229,15 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Wire.erase_operation
 #print axioms Oath.BIR.Wire.erase_exact
 #print axioms Oath.BIR.erase_decode
-#print axioms Oath.BIR.Slice.erase_decode
+#print axioms Oath.BIR.Opt.ReadOnly.erase_decode
 #print axioms Oath.BIR.Opt.Change.fetch
 #print axioms Oath.BIR.Opt.Change.nonidentity
 #print axioms Oath.BIR.Opt.arithmetic_defined
 #print axioms Oath.BIR.Opt.index_defined
-#print axioms Oath.BIR.Opt.view_defined
 #print axioms Oath.BIR.Opt.replacement
 #print axioms Oath.BIR.Opt.Change.step_eq
-#print axioms Oath.BIR.Opt.Change.blame
-#print axioms Oath.BIR.Opt.Change.resume
-#print axioms Oath.BIR.Opt.Change.denial
-#print axioms Oath.BIR.Opt.Change.slice_step
 #print axioms Oath.BIR.Opt.transfer
 #print axioms Oath.BIR.Opt.Change.preserve
-#print axioms Oath.BIR.Opt.Change.preserve_view
 #print axioms Oath.BIR.Opt.Request.coordinates
 #print axioms Oath.BIR.Opt.Request.literal
 #print axioms Oath.BIR.Opt.validated
@@ -281,6 +252,8 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Opt.Release.scalar_link
 #print axioms Oath.BIR.Opt.Release.view_link
 #print axioms Oath.BIR.Opt.Release.exact_candidate
+#print axioms Oath.BIR.Opt.Release.exact_view
+#print axioms Oath.BIR.Opt.Release.linked_view
 #print axioms Oath.BIR.Opt.Release.bound_scalar
 #print axioms Oath.BIR.Opt.Release.bound_view
 #print axioms Oath.BIR.Opt.Release.direct
@@ -303,11 +276,9 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Reference.Request.optimized
 #print axioms Oath.BIR.Reference.Request.covers
 #print axioms Oath.BIR.Reference.Request.bound
-#print axioms Oath.BIR.Slice.Total.specialize
-#print axioms Oath.BIR.Slice.Total.checkGraph_adequate
-#print axioms Oath.BIR.Slice.Total.optimized
-#print axioms Oath.BIR.Slice.Total.bound
-#print axioms Oath.BIR.Slice.Total.refuse
+#print axioms Oath.BIR.Opt.preserve_all
+#print axioms Oath.BIR.Opt.optimized
+#print axioms Oath.BIR.Opt.bound_total
 #print axioms Oath.BIR.Generic.V31.inventory
 #print axioms Oath.BIR.Generic.V31.decode_linked
 #print axioms Oath.BIR.Generic.bits_range
@@ -406,9 +377,6 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Generic.Legacy.fill
 #print axioms Oath.BIR.Generic.Legacy.load
 #print axioms Oath.BIR.Generic.Legacy.store
-#print axioms Oath.BIR.Generic.Legacy.slice_load
-#print axioms Oath.BIR.Generic.Legacy.slice_length
-#print axioms Oath.BIR.Generic.Legacy.slice_index
 #print axioms Oath.BIR.Generic.FP.halfway
 #print axioms Oath.BIR.Generic.FP.below_half
 #print axioms Oath.BIR.Generic.FP.above_half
@@ -639,10 +607,6 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Generic.Legacy.report_entry
 #print axioms Oath.BIR.Generic.Legacy.report_requires
 #print axioms Oath.BIR.Generic.Legacy.report_trap
-#print axioms Oath.BIR.Generic.Legacy.slice_call
-#print axioms Oath.BIR.Generic.Legacy.slice_return
-#print axioms Oath.BIR.Generic.Legacy.slice_blame
-#print axioms Oath.BIR.Generic.Legacy.slice_trap
 #print axioms Oath.BIR.Generic.V31.EnumSwitch.covered
 #print axioms Oath.BIR.Generic.V31.EnumSwitch.validated
 #print axioms Oath.BIR.Generic.V31.EnumSwitch.field_exists
@@ -1025,6 +989,85 @@ import Lean.Util.CollectAxioms
 #print axioms Checks.CallCertificates.rise_spec
 #print axioms Checks.CallCertificates.field_spec
 #print axioms Checks.CallCertificates.refuse
+#print axioms Oath.BIR.Generic.Immutable.decoded
+#print axioms Oath.BIR.Generic.Immutable.narrow_iff
+#print axioms Oath.BIR.Generic.Immutable.Borrowed.stable
+#print axioms Oath.BIR.Generic.Immutable.Borrowed.write
+#print axioms Oath.BIR.Generic.Immutable.initial_sound
+#print axioms Oath.BIR.Generic.Immutable.lift_word
+#print axioms Oath.BIR.Generic.Immutable.lift_cond
+#print axioms Oath.BIR.Generic.Immutable.bind_sound
+#print axioms Oath.BIR.Generic.Immutable.snapshot_sound
+#print axioms Oath.BIR.Generic.Immutable.uniform_of_recover
+#print axioms Oath.BIR.Generic.Immutable.read_word
+#print axioms Oath.BIR.Generic.Immutable.call_args
+#print axioms Oath.BIR.Generic.Immutable.load_word
+#print axioms Oath.BIR.Generic.Immutable.access_sound
+#print axioms Oath.BIR.Generic.Immutable.check_pass
+#print axioms Oath.BIR.Generic.Immutable.walk_sound
+#print axioms Oath.BIR.Generic.Immutable.visits_sound
+#print axioms Oath.BIR.Generic.Immutable.recover_sound
+#print axioms Oath.BIR.Generic.Immutable.pins_of_checked
+#print axioms Oath.BIR.Generic.Immutable.quote_has
+#print axioms Oath.BIR.Generic.Immutable.quote_closed
+#print axioms Oath.BIR.Generic.Immutable.Pins.sequence
+#print axioms Oath.BIR.Generic.Immutable.Pins.length
+#print axioms Oath.BIR.Generic.Immutable.Pins.elements
+#print axioms Oath.BIR.Generic.Immutable.Pins.read
+#print axioms Oath.BIR.Generic.Immutable.Pins.trunc
+#print axioms Oath.BIR.Generic.Immutable.Pins.readTest
+#print axioms Oath.BIR.Generic.Immutable.Pins.callTest
+#print axioms Oath.BIR.Generic.Immutable.Pins.legal
+#print axioms Oath.BIR.Generic.Immutable.Pins.specialize
+#print axioms Oath.BIR.Generic.Immutable.sub_render
+#print axioms Oath.BIR.Generic.Immutable.Effect.denotes
+#print axioms Oath.BIR.Generic.Immutable.render_denotes
+#print axioms Oath.BIR.Generic.Immutable.Body.sub_family
+#print axioms Oath.BIR.Generic.Immutable.Body.apply_family
+#print axioms Oath.BIR.Generic.Immutable.Body.denotes
+#print axioms Oath.BIR.Generic.Immutable.leaf_denotes
+#print axioms Oath.BIR.Generic.Immutable.leaf_implements
+#print axioms Oath.BIR.Generic.Immutable.Callee.selected
+#print axioms Oath.BIR.Generic.Immutable.Callee.covered
+#print axioms Oath.BIR.Generic.Immutable.Callee.sound
+#print axioms Oath.BIR.Generic.Immutable.linked
+#print axioms Oath.BIR.Generic.Immutable.family_denotes
+#print axioms Oath.BIR.Generic.Immutable.Spec.specialize
+#print axioms Oath.BIR.Generic.Immutable.Spec.post_sound
+#print axioms Oath.BIR.Generic.Immutable.Spec.safe_denotes
+#print axioms Oath.BIR.Generic.Immutable.Spec.sound
+#print axioms Oath.BIR.Generic.Immutable.Spec.roots_sound
+#print axioms Oath.BIR.Generic.Immutable.Spec.adequate
+#print axioms Oath.BIR.Generic.Immutable.Spec.refuse
+#print axioms Oath.BIR.Generic.Immutable.Spec.swap_sound
+#print axioms Oath.BIR.Generic.Immutable.Spec.substitution
+#print axioms Oath.BIR.Generic.Immutable.observe_sound
+#print axioms Oath.BIR.Generic.Immutable.Spec.counter_sound
+#print axioms Oath.BIR.Generic.Immutable.Spec.refutes
+#print axioms Oath.BIR.Generic.Immutable.Total.specialize
+#print axioms Oath.BIR.Generic.Immutable.Total.adequate
+#print axioms Oath.BIR.Generic.Immutable.Total.refuse
+#print axioms Oath.BIR.Generic.Execution.transport
+#print axioms Oath.BIR.Generic.Immutable.dispatch_relative
+#print axioms Oath.BIR.Generic.Immutable.relocate
+#print axioms Oath.BIR.Generic.Immutable.Callee.relocate
+#print axioms Oath.BIR.Generic.Immutable.Spec.Adequate.relocate
+#print axioms Oath.BIR.Generic.Immutable.Total.Adequate.relocate
+#print axioms Oath.BIR.Generic.Immutable.batch_change
+#print axioms Oath.BIR.Generic.Immutable.Change.preserve
+#print axioms Oath.BIR.Generic.Immutable.Borrowed.swapped
+#print axioms Oath.BIR.Generic.Immutable.wrong_extent
+#print axioms Oath.BIR.Generic.Immutable.wrong_width
+#print axioms Oath.BIR.Generic.Immutable.wrong_callee
+#print axioms Oath.BIR.Generic.Immutable.read_operands
+#print axioms Oath.BIR.Generic.Immutable.stale_read
+#print axioms Oath.BIR.Generic.Immutable.above_maximum
+#print axioms Oath.BIR.Generic.Immutable.Callee.refuse_leaf
+#print axioms Oath.BIR.Generic.Immutable.Spec.at_link
+#print axioms Oath.BIR.Generic.Immutable.Spec.refuse_root
+#print axioms Oath.BIR.Generic.Immutable.Spec.refuse_signature
+#print axioms Oath.BIR.Generic.Immutable.Total.refuse_root
+#print axioms Oath.BIR.Generic.Immutable.Spec.refuse_caller
 #print axioms Checks.Primes.bounded_spec
 #print axioms Checks.Primes.loop_adequate
 #print axioms Checks.Primes.pairs_iff
@@ -1042,33 +1085,24 @@ import Lean.Util.CollectAxioms
 -- the generic theorems and their dependencies retain the strict audit.
 open Lean Elab Command Oath.BIR Oath.BIR.Generic.Legacy in
 run_cmd liftTermElabM do
-  let rules ← `(show ArrayRules memoryStep ∧
-      SliceRules (fun xs i => xs[i]?) Slice.load Slice.access from by
+  let rules ← `(show ArrayRules memoryStep from by
     constructor
-    · constructor
-      · intro s d n r v h
-        delta memoryStep
-        simp only [h]
-      · intro s d slot r b o n a i array ix
-        delta memoryStep
-        simp only [array,ix]
-        cases b <;> rfl
-      · intro s slot r src b o n a i v array ix value
-        delta memoryStep
-        simp only [array,ix,value]
-        cases b <;> rfl
-    · refine ⟨fun _ => rfl,fun _ _ => rfl,fun _ _ _ => rfl,?_,fun _ _ _ _ _ => rfl,?_⟩
-      · intro xs i b
-        cases b <;> rfl
-      · intro p xs f d slot r b o i h
-        delta Slice.access
-        simp only [h]
-        rfl)
+    · intro s d n r v h
+      delta memoryStep
+      simp only [h]
+    · intro s d slot r b o n a i array ix
+      delta memoryStep
+      simp only [array,ix]
+      cases b <;> rfl
+    · intro s slot r src b o n a i v array ix value
+      delta memoryStep
+      simp only [array,ix,value]
+      cases b <;> rfl)
   let e ← Term.elabTerm rules none
   Term.synthesizeSyntheticMVarsNoPostponing
   if let .error _ := Kernel.check (← getEnv) {} (← instantiateMVars e) then
     throwError "legacy memory equations rejected by the kernel"
-  logInfo "Checked the memoryStep, Slice.load and Slice.access equations"
+  logInfo "Checked the memoryStep equations"
 
 open Lean Elab Command Oath.BIR Oath.BIR.Generic.Legacy in
 run_cmd liftTermElabM do
@@ -1090,58 +1124,32 @@ run_cmd liftTermElabM do
 
 open Lean Elab Command Oath.BIR Oath.BIR.Generic.Legacy in
 run_cmd liftTermElabM do
-  let rules ← `(show CallRules (fun p f i => f.fetch p i) step ∧
-      LibraryRules (fun p f i => f.fetch p i) Slice.step from by
+  let rules ← `(show CallRules (fun p f i => f.fetch p i) step from by
     constructor
-    · constructor
-      · intro p mode depth s d g r o a op arg
-        have eq : argument (Value.word a) = Generic.Legacy.one a := by
-          unfold argument Generic.Legacy.one
-          congr 1
-          funext x
-          cases x with
-          | reg => rfl
-          | slot i => cases i <;> rfl
-        delta step
-        simp only [op,arg,Stack.enter,eq,push]
-      · intro p mode depth id f c rest r v op result
-        delta step
-        simp only [op,result]; rfl
-      · intro p mode depth id f r n op result
-        delta step
-        simp only [op,result]; rfl
-      · intro p mode depth s k o op
-        delta step
-        simp only [op]
-    · constructor
-      · intro p xs f d g x y o q a b op leaf arity left right
-        have eq : start q (Slice.args a b) = .top (Generic.Legacy.two a b) := by
-          unfold start initial Generic.Legacy.two
-          rw [arity]
-          congr 2
-          funext t
-          cases t with
-          | reg => rfl
-          | slot i =>
-            cases i with
-            | zero => rfl
-            | succ i => cases i <;> rfl
-        simp only [Slice.step,Stack.top,op,Slice.access,leaf,left,right,eq]
-      · intro p xs c f q r n leaf op result
-        rw [Slice.leaf_step leaf]
-        simp only [step,Stack.top,op,result]; rfl
-      · intro p xs c f q o x y site leaf op caller
-        rw [Slice.leaf_step leaf]
-        simp only [step,Stack.top,op,terminal,List.length_nil,Nat.add_zero,ite_true,
-          and_self,Slice.resume,Slice.blame,caller]
-      · intro p xs c f q k o leaf op other
-        rw [Slice.leaf_step leaf]
-        simp [step,Stack.top,op,terminal,other,Slice.resume])
+    · intro p mode depth s d g r o a op arg
+      have eq : argument (Value.word a) = Generic.Legacy.one a := by
+        unfold argument Generic.Legacy.one
+        congr 1
+        funext x
+        cases x with
+        | reg => rfl
+        | slot i => cases i <;> rfl
+      delta step
+      simp only [op,arg,Stack.enter,eq,push]
+    · intro p mode depth id f c rest r v op result
+      delta step
+      simp only [op,result]; rfl
+    · intro p mode depth id f r n op result
+      delta step
+      simp only [op,result]; rfl
+    · intro p mode depth s k o op
+      delta step
+      simp only [op])
   let e ← Term.elabTerm rules none
   Term.synthesizeSyntheticMVarsNoPostponing
   if let .error _ := Kernel.check (← getEnv) {} (← instantiateMVars e) then
     throwError "legacy call equations rejected by the kernel"
-  logInfo "Checked call, return, denial and blame equations for step and Slice.step"
+  logInfo "Checked Report call, return, denial and blame equations"
 
 open Lean in
 run_cmd
