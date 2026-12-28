@@ -44,6 +44,10 @@ fn linked_view_case() needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Proc
     let t = trace(p)?
     assert t.values.any(|v| v.expr is .Invoke)
     assert t.values.any(|v| v.expr is .Indexed)
+    assert t.certificate.calls.len() == 1 && t.certificate.types == [.Slice]
+    let stale = t.clone()
+    stale.certificate.calls[0].target.definition = p.module.entry
+    assert (try stale.bind_report(p)) is .Err
     assert observe_library(p,t,[ViewArg { ty: .Slice, items: [7,11] }])? is .Normal(11)
     assert observe_library(p,t,[ViewArg { ty: .Slice }])? is .Fault { kind: .Some(.RequiresViolation), caller: .Some, .. }
     let library = view_library("build/bin/bridge")?
@@ -91,6 +95,12 @@ test "immutable reads check IndexMax before length and never turn a gap into a r
     let ct = trace(checked)?
     let pt = trace(proved)?
     let bt = trace(bounded)?
+    assert (try ct.bind_report(bounded)) is .Err
+    let stale = ct.clone()
+    for v in mut stale.values {
+        if v.expr is .Indexed { input, index, .. } { v.expr = .Indexed { input, index, bounds: .Proved } }
+    }
+    assert (try stale.bind_report(checked)) is .Err
     for n in 0..4 {
         let xs: Vec<u32> = [4,5,6]
         xs.truncate(n)
@@ -139,9 +149,14 @@ test "immutable Library follows definition ids even when leaf frames are permute
     assert observe_library(p,t,[slice_arg([9])])? is .Normal(2)
     let q = p.clone()
     if q.module.functions[1].def == 1 {
-        q.module.functions.swap(1,2)
-        q.module.names.swap(1,2)
+        let image = wire_image(q.module.bytes.view_of())?
+        image.wire.module.functions.swap(1,2)
+        image.wire.module.names.swap(1,2)
+        image.frames.swap(1,2)
         q.sources.swap(1,2)
+        q.module = linked_wire(image.encode()?)?.module
+        q.bir = blood.digest("oath.bir.v1",q.module.bytes.view_of())
+        q.key = subject_key(q.target,q.image,q.library,q.sources,q.bir)
     }
     assert function_index(q.module,1)? == 2 && function_index(q.module,2)? == 1
     let u = trace(q)?
@@ -156,6 +171,16 @@ test "immutable arrays, slices and mixed scalars keep their parameter positions 
     let p = compile_view(src,"probe.pick")?
     let t = trace(p)?
     assert t.inputs == 4 && t.values[0].expr is .View(.Array(2)) && t.values[2].expr is .View(.Slice)
+    let stale = t.clone()
+    stale.certificate.types[0] = .Array(3)
+    assert (try stale.bind_report(p)) is .Err
+    stale = t.clone()
+    for v in mut stale.values {
+        if v.expr is .Indexed { input, index, bounds } {
+            v.expr = .Indexed { input: if input == 0 { 2 } else { 0 }, index, bounds }
+        }
+    }
+    assert (try stale.bind_report(p)) is .Err
     assert t.values.any(|v| v.expr is .Length(2)) && t.values.any(|v| v.expr is .Trunc)
     assert t.values.any(|v| v.expr is .Binary { op: .Ne, .. })
     let path = "$VIEW_FIXTURE/mixed.oath"

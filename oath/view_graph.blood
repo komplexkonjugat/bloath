@@ -12,6 +12,7 @@ struct ViewSide {
 }
 
 fn view_side(p: Program, impl_id: str, move a: ViewSpec, move t: Trace) -> ViewSide fails { Problem } {
+    t.bind_report(p)?
     a.interface(p,t)?
     let key = binding(a.claim,impl_id)
     let leaf: Option<LeafGoals> = .None

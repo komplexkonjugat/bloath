@@ -322,9 +322,8 @@ fn Trace.instruction(mut t: Trace, m: compiler.BirModule, mut frame: Frame, inst
 }
 
 fn trace(p: Program) -> Trace fails { Problem } {
-    if p.views { return trace_link(p,p.module)? }
     let image = report_image(p)?
-    if owns_arrays(image.wire.module) { check_owned(image,p.module.bytes.len())? }
+    if !p.views && owns_arrays(image.wire.module) { check_owned(image,p.module.bytes.len())? }
     let t = trace_link(p,image.wire.module)?
     t.check_report(p)?
     t
@@ -337,7 +336,7 @@ priv fn trace_link(p: Program, m: compiler.BirModule) -> Trace fails { Problem }
     if m.functions.len() == 0 || m.functions[0].def != m.entry { fail Problem { why: "missing BIR entry" } }
     if mutable_sequence(m) is .Some(why) { fail Problem { why } }
     let owned = !p.views && owns_arrays(m)
-    if p.views { check_views(p)? }
+    if p.views { check_views(p,m)? }
     for i in 0..m.functions.len() {
         if p.views { continue }
         try { validate_subset(m,m.functions[i].function)? } catch {
@@ -352,7 +351,12 @@ priv fn trace_link(p: Program, m: compiler.BirModule) -> Trace fails { Problem }
     for param in entry.params {
         if p.views {
             let ty = parameter(m,param.ty)?
-            if ty.sequence() { t.values.push(Scalar { width: 0, expr: .View(ty) }); continue }
+            t.certificate.types.push(ty)
+            if ty.sequence() {
+                t.certificate.params.push(Word { width: 0, signed: false })
+                t.values.push(Scalar { width: 0, expr: .View(ty) })
+                continue
+            }
         }
         let w = width(m,param.ty)?
         t.bits += w
@@ -496,7 +500,6 @@ priv fn trace_link(p: Program, m: compiler.BirModule) -> Trace fails { Problem }
                 next_step += 1
                 continue
             }
-            if t.views { t.certificate.complete()?; t.check_calls(p)? }
             return t
         }
         let .Branch { condition, .. } = t.certificate.path[branch].event else { fail Problem { why: "invalid branch index" } }
