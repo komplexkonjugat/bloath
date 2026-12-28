@@ -382,6 +382,29 @@ def main (args : List String) : IO Unit := do
          ["stale","gap","alias","extent","boundary","resize_rows"].all
             (fun n => generic.contains s!"Refusal.generic_safety_{n}") do
     throw (IO.userError "incomplete memory safety induction, framing or refusal proofs")
+  unless ["Simd.fromArray_iff","V31.Lanes.fromArray","V31.Lanes.array_shape","V31.Lanes.wrong_copy",
+          "V31.variant_copy","Produced.bounds","Produced.nonzero","Produced.exact","Produced.quiet",
+          "Produced.alternative","FP.Op.same","FP.Op.transport","FP.Op.choice_width","Paired.length_eq",
+          "Simd.Choice.exact","Simd.Choice.reduce","Simd.Choice.typed","Wide.ordinary","Wide.failed",
+          "Wide.float_iff","Wide.simd_iff","Wide.copy","Wide.select","Wide.reduction","Wide.singleton",
+          "Wide.external","WideReachable.append","Reachable.wide"].all
+            (fun n => generic.contains s!"Oath.BIR.Generic.{n}") &&
+         ["Satisfies.plain","Holds.install","Holds.put","Holds.setWord","Holds.effect","Holds.readWords",
+          "paired_item","paired_set","written","quiet_mem","quiet_divisor","isNaN_sound","nan_binary",
+          "passed","floatEffect_sound","floatStep_sound","nan_fold","nan_lanes","tabulate","Output.sound",
+          "Holds.vector","simdResult_sound","simdStep_sound","Holds.field","replaceField_sound",
+          "readField_sound","array_words","Holds.tagSource","tagStep_sound","products_sound","callArgs_sound",
+          "callEntry","calleeEffect_sound","During.bind","During.entry","WideTick","nonGuard","helper_sound",
+          "callStep_sound","Holds.released","guarded_sound","ordinary_sound","effect_sound","selected_transfer",
+          "advanceFacts_sound","external_refused","coversData_sound","Holds.active","Prefix.definition",
+          "enter_head","goto_head","switch_destination","root_visit","helper_guard","wide_guards",
+          "unsafe_wide_visit","zero_divisor","reduction_refused","missing_selection","cleanup_detaches",
+          "inactive_arm","narrow_call","unverified_call","narrow_nan","narrow_scalar"].all
+            (fun n => generic.contains s!"Oath.BIR.Generic.Safety.{n}") &&
+         ["array_rows","float_buffers"].all (fun n => generic.contains s!"Checks.SafetyPlans.{n}") &&
+         ["array_rows","payload","transport","inactive","effects"].all
+            (fun n => generic.contains s!"Refusal.generic_safety_{n}") do
+    throw (IO.userError "incomplete wide safety induction, call, aggregate or refusal proofs")
   unless ["V31.inventory","V31.decode_linked","Loans.bracket","Memory.frame","opaque_step","blame_rewrite",
           "V31.floatCast_range","V31.floatCast_checked","V31.floatCast_frame",
           "V31.floatBits_adequate","V31.floatRead_sound",
