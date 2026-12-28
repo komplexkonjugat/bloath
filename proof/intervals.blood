@@ -21,7 +21,7 @@ pub fn word(lo: u64, hi: u64) -> Bounds { Bounds { shape: .Word, lo, hi } }
 pub enum Rule {
     Opaque, Literal, Copy, Take, Cast, Compare, Fill, Length, Load, Store,
     Add, Sub, Mul, Div, Rem, Shl, Shr, Neg, Mask, Bits,
-    PureOpaque, PureStore, Empty
+    PureOpaque, PureStore, Empty, Filled, Push, Pop, Truncate
 }
 
 @derive(Copy, Eq)
@@ -96,6 +96,7 @@ priv fn fits(a: Action, x: Bounds, y: Bounds, state: Intervals) -> bool {
         .Div | .Rem => y.lo > 0 && (!a.signed || y.hi < a.mask() || x.hi <= cap || x.lo > cap+1)
         .Shl | .Shr => y.hi < a.width
         .Neg => x.hi <= cap || x.lo > cap+1
+        .Pop => x.lo > 0
         .Load | .Store => y.hi < x.lo ||
             state.differences.any(|d| d.lower == a.y && d.upper == a.x && d.gap > 0)
         _ => false
@@ -111,6 +112,10 @@ priv fn output(a: Action, x: Bounds, y: Bounds, safe: bool) -> Bounds {
         .PureOpaque => if a.value == 0 { Bounds { shape: .Data } } else { any }
         .PureStore => Bounds { shape: .Data }
         .Empty => Bounds { shape: .Array }
+        .Filled => Bounds { shape: .Array, lo: x.lo, hi: x.hi }
+        .Push => if x.hi == std.u64.MAX { Bounds { shape: .Array, hi: std.u64.MAX } }
+                 else { Bounds { shape: .Array, lo: x.lo+1, hi: x.hi+1 } }
+        .Truncate => Bounds { shape: .Array, lo: std.num.min(x.lo,y.lo), hi: std.num.min(x.hi,y.hi) }
         .Length => word(x.lo,x.hi)
         .Fill => Bounds { shape: .Array, lo: a.value, hi: a.value }
         .Compare => word(0,1)
@@ -143,14 +148,14 @@ priv fn remember(mut facts: Vec<Difference>, d: Difference) {
 // when the branch supplied enough slack.
 priv fn propagate(mut s: Intervals, a: Action, y: Bounds, safe: bool) {
     if a.rule is .Store { return }
-    let equal_length = a.rule is .Length || a.rule is .Copy && s.values[a.x].shape is .Array
+    let equal_length = a.rule is .Length | .Filled || a.rule is .Copy && s.values[a.x].shape is .Array
     if s.differences.len() == 0 && !equal_length { return }
     let keep: Vec<Difference> = []
-    let copy = a.rule is .Copy | .Take | .Length
+    let copy = a.rule is .Copy | .Take | .Length | .Filled
     let add = a.rule is .Add && safe && y.lo == y.hi
     for d in s.differences {
         if d.lower == a.dst || d.upper == a.dst { continue }
-        if !(a.rule is .Take) || d.lower != a.x && d.upper != a.x { remember(mut keep,d) }
+        if !(a.rule is .Take | .Pop) || d.lower != a.x && d.upper != a.x { remember(mut keep,d) }
         if copy || add {
             let shift = if copy { 0u64 } else { y.lo }
             if d.lower == a.x && d.gap >= shift {
@@ -162,6 +167,10 @@ priv fn propagate(mut s: Intervals, a: Action, y: Bounds, safe: bool) {
     if equal_length {
         remember(mut keep,Difference { lower: a.dst, upper: a.x, gap: 0 })
         remember(mut keep,Difference { lower: a.x, upper: a.dst, gap: 0 })
+        if a.rule is .Filled && a.value != 0 {
+            remember(mut keep,Difference { lower: a.dst, upper: a.value-1, gap: 0 })
+            remember(mut keep,Difference { lower: a.value-1, upper: a.dst, gap: 0 })
+        }
     }
     s.differences = move keep
 }
@@ -173,7 +182,10 @@ priv fn step(mut s: Intervals, a: Action) -> (Bounds,bool) {
         .Opaque => false
         .Literal | .PureOpaque | .PureStore | .Empty => true
         .Copy | .Take => !(x.shape is .Unknown)
-        .Length => x.shape is .Array
+        .Length | .Pop => x.shape is .Array
+        .Filled => x.shape is .Word && y.shape is .Word && y.hi <= a.mask()
+        .Truncate => x.shape is .Array && y.shape is .Word
+        .Push => x.shape is .Array && y.shape is .Word && y.hi <= a.mask()
         .Load | .Store => x.shape is .Array && y.shape is .Word &&
             (a.rule is .Load || s.values[a.value].shape is .Word)
         .Fill | .Cast => x.shape is .Word
@@ -190,6 +202,10 @@ priv fn step(mut s: Intervals, a: Action) -> (Bounds,bool) {
     let result = output(a,x,y,ok)
     propagate(mut s,a,y,ok)
     if a.rule is .Take { s.values[a.x] = Bounds {} }
+    if a.rule is .Pop {
+        s.values[a.x] = Bounds { shape: .Array, lo: if x.lo == 0 { 0 } else { x.lo-1 },
+                                 hi: if x.hi == 0 { 0 } else { x.hi-1 } }
+    }
     s.values[a.dst] = result
     (result,a.checked && ok)
 }
@@ -271,6 +287,7 @@ pub fn propose(flow: Flow) -> Option<Plan> {
             if a.rule is .Literal { cuts.push(a.value) }
             if a.rule is .Opaque { continue }
             if a.dst >= size || a.x >= size || a.y >= size || a.rule is .Store && a.value >= size ||
+               a.rule is .Filled && a.value > size ||
                a.width == 0 || a.width > 64 {
                 return .None
             }

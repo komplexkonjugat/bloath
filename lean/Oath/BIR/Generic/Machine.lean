@@ -55,17 +55,18 @@ inductive Check where
   | store (slot idx src : Nat) (shape : Shape)
   | bufGet (dst slot idx width : Nat) (inout : Bool := false)
   | bufSet (slot idx src width : Nat) (inout : Bool := false)
+  | bufPop (dst slot width : Nat)
   | strByte (dst src idx : Nat)
   deriving DecidableEq
 
 def Check.tags : Check → Nat × Nat
   | .arithmetic _ _ op .. => op.tags
-  | .load .. | .store .. | .bufGet .. | .bufSet .. | .strByte .. => (0,1)
+  | .load .. | .store .. | .bufGet .. | .bufSet .. | .bufPop .. | .strByte .. => (0,1)
 
 def Check.roles : Check → List Wire.Role
   | .arithmetic .. => [.arithmetic]
   | .load .. => [.ownership,.bounds]
-  | .store .. | .bufGet .. | .bufSet .. | .strByte .. => [.bounds]
+  | .store .. | .bufGet .. | .bufSet .. | .bufPop .. | .strByte .. => [.bounds]
 
 -- Every field selection carries the layout of its parent. A record
 -- with the same arity as a tuple or a different record is distinct.
@@ -223,6 +224,14 @@ def Simd.Op.kill : Simd.Op → Option Loc
   | .move src true => some src
   | _ => none
 
+-- Only an owner can replace the backing store. A loan grants access to
+-- a fixed region and cannot be widened by a resize.
+inductive Resize where
+  | filled (dst count elem width : Nat)
+  | push (slot elem width : Nat)
+  | truncate (slot len width : Nat)
+  deriving DecidableEq
+
 inductive Action where
   | guard (check : Check) (mode : Bounds)
   | borrow (dst slot idx : Nat) (type : BorrowType)
@@ -240,6 +249,7 @@ inductive Action where
   | complement (dst width src : Nat)
   | negWrap (dst : Nat) (type : Integer) (src : Nat)
   | empty (dst : Nat) (type : BufferType)
+  | resize (op : Resize)
   | bufField (dst slot : Nat) (type : BufferType) (inout : Bool := false)
   | bufLen (dst slot : Nat) (type : BufferType) (inout : Bool := false)
   | copy (dst src : Loc) (take : Bool)
@@ -470,6 +480,33 @@ structure BufferView where
 
 def putWord (a : Nat → Datum) (i v : Nat) := fun j => if j = i then .word v else a j
 
+-- A pop updates the owner and returns the removed element at one pc.
+def popState (s : State) (slot d width n : Nat) (a : Nat → Datum) (v : Nat) : State :=
+  let t := s.write (.slot slot) (.buffer (.word width) (n-1) a)
+  {t with frame := {t.frame with get := (write t d v).frame.get}}
+
+def owner (s : State) (slot width : Nat) : Option (Nat × (Nat → Datum)) := do
+  let some (.buffer (.word w) n a) := s.frame.get (.slot slot) | none
+  guard (w = width ∧ n < 2^64)
+  return (n,a)
+
+-- Clear is BufTruncate with a zero length register in v31. Truncation
+-- cannot grow a buffer. Inaccessible cells never witness a later read.
+def Resize.eval (s : State) : Resize → Option (Loc × Datum)
+  | .filled d count src w => do
+    let n ← operand s 64 count
+    let v ← operand s w src
+    return (.reg d,.buffer (.word w) n (fun _ => .word v))
+  | .push slot src w => do
+    let (n,a) ← owner s slot w
+    let v ← operand s w src
+    guard (n+1 < 2^64)
+    return (.slot slot,.buffer (.word w) (n+1) (putWord a n v))
+  | .truncate slot len w => do
+    let (n,a) ← owner s slot w
+    let k ← operand s 64 len
+    return (.slot slot,.buffer (.word w) (min n k) a)
+
 def bufferView (s : State) (m : Memory) (slot : Nat) (ty : BufferType) (inout : Bool) :
     Option BufferView := do
   match ← s.frame.get (.slot slot) with
@@ -532,6 +569,15 @@ def Check.eval (c : Check) (s : State) (m : Memory) :
     let i ← operand s 64 ix
     let v ← operand s width src
     return if i < a.size then .ok (a.put i v) else .error 3
+  | .bufPop d slot width =>
+    let (n,a) ← owner s slot width
+    if n = 0 then return .error 3
+    match a (n-1) with
+    | .word v =>
+      guard (v < 2^width)
+      return .ok (popState s slot d width n a v,m)
+    | .lanes .. | .owned .. | .slice .. | .buffer .. | .bufferRef .. | .text .. | .fixed .. | .loan _
+    | .variant .. | .tuple .. | .record .. | .other _ => none
   | .strByte d src ix =>
     let xs ← text s src
     let i ← operand s 64 ix
@@ -557,10 +603,10 @@ theorem strByte_frame (live : text s src = some xs)
 def Check.index (s : State) : Check → Option Nat
   -- The asserted maximum is about a u64, not an arbitrary natural.
   | .load _ _ i _ | .store _ i _ _ => operand s 64 i
-  | .arithmetic .. | .bufGet .. | .bufSet .. | .strByte .. => none
+  | .arithmetic .. | .bufGet .. | .bufSet .. | .bufPop .. | .strByte .. => none
 
 def Check.rejectsMax : Check → Bool
-  | .bufGet .. | .bufSet .. | .strByte .. => true
+  | .bufGet .. | .bufSet .. | .bufPop .. | .strByte .. => true
   | .arithmetic .. | .load .. | .store .. => false
 
 def finish (s : State) (m : Memory) (e : Exit) : Packets.Op (.run s) :=
@@ -577,7 +623,7 @@ where
     match c.eval s m with
     | none =>
       match c with
-      | .load .. | .store .. | .bufGet .. | .bufSet .. | .strByte .. => finish s m .unsupported
+      | .load .. | .store .. | .bufGet .. | .bufSet .. | .bufPop .. | .strByte .. => finish s m .unsupported
       | .arithmetic .. => .request []
     | some (.ok (t,u)) => .tick (.run t) u
     | some (.error k) => finish s m (if b = .proved then .proofGap o else .trap k o)
@@ -685,6 +731,10 @@ def execute (p : Code) (mode : Mode) (s : State) (m : Memory) (i : Instruction) 
     | some a => go (write s d (t.encode (-t.value a)))
     | none => .request []
   | .empty d ty => go (s.write (.reg d) (.buffer ty 0 (fun _ => .other [])))
+  | .resize op =>
+    match op.eval s with
+    | some (dst,v) => go (s.write dst v)
+    | none => finish s m .unsupported
   | .bufField d slot ty shared =>
     match bufferView s m slot ty shared with
     | some _ => go (s.write (.reg d) (.bufferRef slot ty))

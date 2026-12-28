@@ -195,9 +195,20 @@ def Layout.floatView (l : Layout) (slot ty : Nat) : Option (Nat × Storage) := d
   guard ((FP.ofWidth w).isSome)
   return (elem,.slice extent)
 
+def Layout.wordView (l : Layout) (slot ty : Nat) : Option (Nat × Storage) := do
+  -- v31 materializes an immutable view in a temporary before dereference.
+  let role ← nth l.slotKinds slot
+  guard (l.slot slot = some (.view ty) ∧ (role = 4 ∨ role = 1 ∨ role = 0))
+  let (elem,extent) ← match ← nth l.types ty with
+    | .array t n => some (t,some n)
+    | .slice t => some (t,none)
+    | _ => none
+  guard (l.elementWidth elem).isSome
+  return (elem,.slice extent)
+
 def Layout.sequenceAt (l : Layout) (slot : Nat) : Option Nat → Option (Nat × Storage)
   | none => l.sequence slot
-  | some ty => l.floatView slot ty
+  | some ty => l.floatView slot ty <|> l.wordView slot ty
 
 def Layout.indexed (l : Layout) (slot elem idx v : Nat) (mode : Bounds)
     (through : Option Nat := none) : Option Shape := do

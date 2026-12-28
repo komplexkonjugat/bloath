@@ -24,7 +24,13 @@ priv fn stock_annotations(u: compiler.UnitInput, requests: Vec<SafetyRequest>, l
         if f.leaf != leaf || f.block.to_u64() != r.site.block || f.inst.to_u64() != r.site.instruction ||
            f.origin != r.origin { continue }
         let field = r.spans[0]
-        let expected: blood.prove.ProofSite = if field.role != "arithmetic" { .IndexBounds } else {
+        let expected: blood.prove.ProofSite = if field.role != "arithmetic" {
+            // Pop shares the bounds byte with indexing, but stock checks
+            // nonemptiness at a distinct proof site in the promoted body.
+            let body = if leaf is .Some(l) { u.leaves[l.to_u64()].function } else { u.function }
+            let inst = body.blocks[r.site.block].insts[r.site.instruction]
+            if inst.op is .BufPop { bounds: .Proved, .. } { .BufPop } else { .IndexBounds }
+        } else {
             match field.after {
                 27 => .AddNoWrap
                 9 | 28 => .SubNoWrap

@@ -180,13 +180,15 @@ def main (args : List String) : IO Unit := do
           "index_invalid","source_invalid","element_invalid","V31.immutable_refused","V31.borrowed_write",
           "V31.instruction_action","V31.slice_binding","V31.inout_store","V31.inout_open",
           "V31.Layout.inout_shape","V31.fill_decode",
-          "V31.length_decode","V31.load_decode","V31.store_decode","Legacy.index_step",
+          "V31.length_decode","V31.load_decode","V31.store_decode","V31.Layout.wordView_sound","Legacy.index_step",
           "Legacy.fill","Legacy.load","Legacy.store"].all (fun n => generic.contains s!"Oath.BIR.Generic.{n}") &&
       ["drive_reached","linked_reached","rows","slot_writes","malformed","refusals"].all
         (fun n => generic.contains s!"Checks.Arrays.{n}") &&
       ["arrays","views","view_refusal"].all (fun n => generic.contains s!"Refusal.generic_{n}") do
     throw (IO.userError "incomplete array, immutable view or memory correspondence proofs")
   unless ["bufNew_frame","buffer_live","buffer_mismatch","bufLen_step","bufField_frame","bufGet_step",
+          "bufFilled_step","bufPush_step","bufTruncate_step","bufPop_frame","bufPop_empty",
+          "V31.bufFilled_decode","V31.resize_decode","V31.resize_refused",
           "bufRead_after_write","buffer_bounds","buffer_max","buffer_invalid","buffer_index_invalid",
           "buffer_value_invalid","take_frame","vacant_slot","pureStore_frame","replace_length",
           "V31.Layout.bufferElem_exact","V31.bufNew_decode","V31.bufLen_decode","V31.buffer_decode",
@@ -365,6 +367,21 @@ def main (args : List String) : IO Unit := do
          ["predecessor","difference","width","signedness","guard","transfer"].all
             (fun n => generic.contains s!"Refusal.generic_safety_{n}") do
     throw (IO.userError "incomplete scalar safety induction, loop or refusal proofs")
+  unless ["scalarTransfer_sound","Write.install_sound","Write.object_sound","Typed.initial","Typed.move",
+          "Satisfies.operand","Satisfies.coversObject","Satisfies.edgeFacts","Satisfies.link",
+          "length_sound","replace_sound","move_sound","forget_sound","release_sound","Satisfies.overwrite",
+          "heap_cells","Satisfies.heap","loan_size","Satisfies.sequence","Satisfies.buffer","Satisfies.inside",
+          "load_sound","store_sound","access_step","access_sound","filled_sound","pop_sound","resize_sound",
+          "memoryAssign_sound","memoryTransfer_sound","selected_access","guards","memory_sound",
+          "unsafe_index","outside","wrong_storage","stale_loan","wrong_extent","wrong_width","missing_index",
+          "empty_pop","Abstract.Detached.no_gap","Abstract.Detached.no_cut","Write.detach","replaced",
+          "forgotten","consumed","push_detaches","pop_detaches","truncate_detaches","stale_index",
+          "insufficient_gap","detached_access"].all
+            (fun n => generic.contains s!"Oath.BIR.Generic.Safety.{n}") &&
+         ["live_index","resize_rows"].all (fun n => generic.contains s!"Checks.SafetyPlans.{n}") &&
+         ["stale","gap","alias","extent","boundary","resize_rows"].all
+            (fun n => generic.contains s!"Refusal.generic_safety_{n}") do
+    throw (IO.userError "incomplete memory safety induction, framing or refusal proofs")
   unless ["V31.inventory","V31.decode_linked","Loans.bracket","Memory.frame","opaque_step","blame_rewrite",
           "V31.floatCast_range","V31.floatCast_checked","V31.floatCast_frame",
           "V31.floatBits_adequate","V31.floatRead_sound",

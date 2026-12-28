@@ -431,6 +431,12 @@ def Layout.stringReg (l : Layout) (r : Nat) : Bool :=
   | some (.view ty) => decide (nth l.types ty = some .text)
   | _ => false
 
+def Layout.resizeOwner (l : Layout) (p : Place) : Option (Nat × Nat) := do
+  let role ← nth l.slotKinds p.slot
+  guard ((role = 0 ∨ role = 1 ∨ role = 3) ∧ !l.compactStore p)
+  let t ← l.bufferElem p
+  return (t,← l.elementWidth t)
+
 -- Only this projection loses information. Unmodeled operations, modes
 -- and transfers still have their full typed payload in the source row.
 def project (l : Layout) (own : Option Ownership) : Operation → Decoded
@@ -497,6 +503,22 @@ def project (l : Layout) (own : Option Ownership) : Operation → Decoded
   | .BufNew d ty => do
     guard (l.reg d = some (.buffer ty))
     plainOp (.empty d (← l.bufferType ty))
+  | .BufFilled d count ty src => do
+    guard (l.reg d = some (.buffer ty) ∧ l.reg count = some (.number ⟨64,false⟩) ∧
+      nth l.regs src = some ty)
+    plainOp (.resize (.filled d count src (← l.elementWidth ty)))
+  | .BufPush p src => do
+    let (ty,w) ← l.resizeOwner p
+    guard (nth l.regs src = some ty)
+    plainOp (.resize (.push p.slot src w))
+  | .BufPop d p (mode,span) => do
+    let (ty,w) ← l.resizeOwner p
+    guard (nth l.regs d = some ty ∧ (mode = .checked ∨ mode = .proved))
+    return (.guard (.bufPop d p.slot w) mode,[span])
+  | .BufTruncate p len => do
+    let (_,w) ← l.resizeOwner p
+    guard (l.reg len = some (.number ⟨64,false⟩))
+    plainOp (.resize (.truncate p.slot len w))
   | .BufLen d (.place p) => do
     if let some elem := l.bufferElem p then
       guard (l.reg d = some (.number ⟨64,false⟩))
@@ -510,7 +532,7 @@ def project (l : Layout) (own : Option Ownership) : Operation → Decoded
     let (elem,storage) ← match p.path with
       | [] => l.sequence p.slot
       | [.deref ty false] => do
-        let pair ← l.floatView p.slot ty
+        let pair ← l.sequenceAt p.slot (some ty)
         guard (pair.2 = .slice none)
         some pair
       | _ => none

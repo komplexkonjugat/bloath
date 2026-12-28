@@ -58,7 +58,7 @@ priv fn inferred_flow(image: WireImage) -> (oath.prover.Flow,Vec<Vec<u64>>) fail
                 row.push(j)
                 a = oath.prover.Action { rule: .PureOpaque, dst: guard.dst }
             }
-            a.checked = !a.checked && a.rule is .Load | .Store && stock_index(f,m.types,inst,a)
+            a.checked = !a.checked && a.rule is .Load | .Store | .Pop && stock_index(f,m.types,inst,a)
             ops.push(a)
             row.push(j)
         }

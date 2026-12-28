@@ -148,13 +148,21 @@ priv fn promote(mut inst: compiler.BirInst) fails { Problem } {
         inst.op = .BufSet { place: place.clone(), index, elem, bounds: .Proved, taken: false }
         return
     }
+    if old is .BufPop { dst, place, bounds: .Checked } && inst.ownership is .None {
+        inst.op = .BufPop { dst, place: place.clone(), bounds: .Proved }
+        return
+    }
     let at = match old {
         .LoadPlace { place, .. } | .StorePlace { place, .. } => place.clone()
         _ => fail bad
     }
-    if at.projections.len() != 1 { fail bad }
-    let .Index { index, elem_ty, bounds: .Checked } = at.projections[0] else { fail bad }
-    at.projections[0] = .Index { index, elem_ty, bounds: .Proved }
+    // A view load has an immutable dereference before the final Index.
+    // The full place still has to agree with its ownership mirror.
+    if at.projections.len() != 1 && !(at.projections.len() == 2 && old is .LoadPlace &&
+        at.projections[0] is .Deref { mutable: false, .. }) { fail bad }
+    let last = at.projections.len()-1
+    let .Index { index, elem_ty, bounds: .Checked } = at.projections[last] else { fail bad }
+    at.projections[last] = .Index { index, elem_ty, bounds: .Proved }
     match old {
         .LoadPlace { dst, place } => {
             let .Some(.Copy { dst: d, access: .Root { at: src } }) = inst.ownership else { fail bad }
@@ -213,6 +221,10 @@ fn opt_fields(inst: compiler.BirInst, start: u64) -> Vec<OptSpan> fails { Proble
         }
         .BufSet { place, index, elem, bounds: .Checked, taken: false } => {
             let offset = operands+blood.codec.pack(place).len()+blood.codec.pack(index).len()+blood.codec.pack(elem).len()
+            [octet("bounds",offset,0,1)]
+        }
+        .BufPop { dst, place, bounds: .Checked } if inst.ownership is .None => {
+            let offset = operands+blood.codec.pack(dst).len()+blood.codec.pack(place).len()
             [octet("bounds",offset,0,1)]
         }
         _ => fail bad

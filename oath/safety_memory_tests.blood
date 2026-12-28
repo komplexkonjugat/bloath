@@ -1,0 +1,131 @@
+namespace oath
+
+test "linked view and owned buffer guards bind every bounds field" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    for (body,view_load) in [
+        ("fn f(xs: view [u8]) -> u8 {
+            let i = 0u64
+            let total = 0u8
+            while i < xs.len { total = total ^ xs[i]; i += 1 }
+            total
+        }",true),
+        ("fn f(n: u64) -> u8 {
+            let v = Vec.filled(n,3u8)
+            v.items.truncate(0)
+            v.push(17u8)
+            v.push(11u8)
+            let x = v.items.pop()
+            v.items.truncate(1)
+            x ^ v[0]
+        }",false)
+    ] {
+        let bytes = local_image(body)?
+        let src = bytes.view_of()
+        let image = safety_image(src)?
+        let frame = image.entry_frame
+        let .Some(p) = propose_safety(src,image,frame)? else { assert false; return }
+        let dst = batch_bytes(src,p.requests)?
+        let verdict = authorize_safety(src,dst.view_of(),frame,p)?
+        assert verdict.verdict == "PROVED" && verdict.usage.fuel > 0
+        let m = image.wire.module
+        let f = m.functions[frame].function
+        let data = safety_data(m,f)
+        let plan = export_safety_plan(image,.Some(p.clone()),SafetyReview {})?
+        assert plan[0] == 2 && plan == safety_plan_bytes(m,frame,p.plan,false)?
+        let ops = [compiler.bir_op_name(f.blocks[r.site.block].insts[r.site.instruction].op) for r in p.requests]
+        if view_load {
+            assert ops == ["LoadPlace"] && p.requests[0].spans.len() == 2
+            assert p.requests[0].spans[0].role == "ownership" && p.requests[0].spans[1].role == "bounds"
+        } else {
+            assert ops == ["BufPop","BufGet"] && p.requests.all(|r| r.spans.len() == 1 && r.spans[0].role == "bounds")
+        }
+        for r in p.requests {
+            for span in r.spans {
+                assert src[span.start] == 0 && dst[span.start] == 1
+                let partial = dst.clone()
+                partial[span.start] = 0
+                assert (try validate_batch(src,partial.view_of(),p.requests)) is .Err
+            }
+        }
+        for inst in f.blocks[0].insts {
+            if inst.op is .BufFilled { dst, count, elem_ty, .. } {
+                let bad = inst.clone()
+                bad.op = .BufFilled { dst, count, elem_ty, elem: count }
+                assert safety_action(f,m.types,bad,data).rule is .Opaque
+            }
+            if inst.op is .BufPop { place, .. } | .BufPush { place, .. } | .BufTruncate { place, .. } {
+                let shared = f.clone()
+                shared.slots[place.root.to_u64()].kind = .ParamInout
+                assert safety_action(shared,m.types,inst,data).rule is .Opaque
+            }
+        }
+    }
+}
+
+test "filled length comes from the live count and cannot survive replacement" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let bytes = local_image("fn f(n: u64) -> u8 {
+        let v = Vec.filled(n,3u8)
+        let i = 0u64
+        let x = 0u8
+        while i < n { v[i] = 7; x = x ^ v[i]; i += 1 }
+        x
+    }")?
+    let src = bytes.view_of()
+    let image = safety_image(src)?
+    let .Some(replayed) = inferred_indices(src,image)? else { assert false; return }
+    assert replayed.sites.len() == 2 && replayed.usage.fuel > 0
+    let review = SafetyReview { inferred: replayed.sites.clone() }
+    assert export_safety_plan(image,.None,review)?[0] == 2
+    review.inferred[0].instruction = 0
+    assert (try export_safety_plan(image,.None,review)) is .Err
+    for body in [
+        "let v = Vec.filled(0u64,3u8); v.items.pop()",
+        "let v = Vec.filled(n,3u8); if i < n { v.items.truncate(0); v[i] } else { 0 }",
+        "let v = Vec.filled(n,3u8); if i < n { v = Vec.filled(i,5u8); v[i] } else { 0 }",
+        "let v = Vec.filled(n,3u8); if i < n { v.items.truncate(i); v[i] } else { 0 }"
+    ] {
+        let original = local_image("fn f(n: u64, i: u64) -> u8 { $body }")?
+        let source = original.view_of()
+        let linked = safety_image(source)?
+        assert propose_safety(source,linked,linked.entry_frame)? is .None && inferred_indices(source,linked)? is .None
+    }
+}
+
+test "resize and move kill both orientations of saved length differences" {
+    let array = oath.prover.Bounds { shape: .Array, lo: 1, hi: 4 }
+    let initial = oath.prover.Intervals { values: [array,array,oath.prover.word(0,3),oath.prover.word(0,0),
+        oath.prover.Bounds {},oath.prover.Bounds {}], differences: [
+        oath.prover.Difference { lower: 2, upper: 0, gap: 1 },
+        oath.prover.Difference { lower: 2, upper: 1, gap: 1 }] }
+    let length = oath.prover.Action { rule: .Length, x: 0, dst: 4 }
+    let get = oath.prover.Action { rule: .Load, dst: 5, x: 0, y: 2, width: 8, checked: true }
+    let actions: Vec<oath.prover.Action> = [
+        oath.prover.Action { rule: .Pop, x: 0, dst: 5, width: 8, checked: true },
+        oath.prover.Action { rule: .Truncate, x: 0, y: 2, dst: 0 },
+        oath.prover.Action { rule: .Truncate, x: 0, y: 3, dst: 0 },
+        oath.prover.Action { rule: .Push, x: 0, y: 3, dst: 0, width: 8 },
+        oath.prover.Action { rule: .Take, x: 0, dst: 5 },
+        oath.prover.Action { rule: .Empty, dst: 0 }
+    ]
+    for op in actions {
+        let flow = oath.prover.Flow { initial: initial.clone(), blocks: [
+            oath.prover.Region { ops: [length,op], edges: [oath.prover.Arc { target: 1 }] },
+            oath.prover.Region { ops: if op.rule is .Take { [] } else { [get] }, edges: [] }
+        ] }
+        let .Some(plan) = propose_ranges(flow) else { assert false; return }
+        let _ = conditions(flow,plan)?
+        assert !plan.sites.contains((1u64,0u64)) && plan.sites.contains((0u64,1u64)) == (op.rule is .Pop)
+        let head = plan.heads[1]
+        assert head.differences.all(|d| d.lower != 0 && d.upper != 0)
+        assert head.differences.contains(initial.differences[1]) && head.values[4] == oath.prover.word(1,4)
+        if op.rule is .Take { assert head.values[0].shape is .Unknown && head.values[5] == array }
+        for (lower,upper) in [(0u64,4u64),(4u64,0u64),(2u64,0u64)] {
+            let stale = plan.clone()
+            stale.heads[1].differences.push(oath.prover.Difference { lower, upper, gap: 0 })
+            assert (try conditions(flow,stale)) is .Err
+        }
+    }
+}

@@ -14,13 +14,15 @@ private def safetySite (text : String) : Option BIR.Generic.Site := do
 private def replaySafety (bir plan : String) (sites : List String) : IO UInt32 := do
   let some targets := sites.mapM safetySite | return 2
   if targets.isEmpty then return 2
-  let original ← Frame.readFile bir
+  -- A linked Vec image may include the runtime closure. Use the existing
+  -- v31 envelope limit for that input; the candidate keeps its own limit.
+  let original ← Frame.readFile bir BIR.Generic.V31.maxWireBytes
   let candidate ← Frame.readFile plan
   if BIR.Generic.Safety.validate (original.data.toList.map UInt8.toNat)
       (candidate.data.toList.map UInt8.toNat) targets then
-    IO.println s!"CHECKED scalar safety {bir}: {String.intercalate ", " sites}"
+    IO.println s!"CHECKED safety plan {bir}: {String.intercalate ", " sites}"
     return 0
-  IO.eprintln "REJECTED (scalar safety): invalid original, plan or guard selection"
+  IO.eprintln "REJECTED (safety plan): invalid original, plan or guard selection"
   return 1
 
 private def replay (ocs ocp : String) (fuel : Nat) : IO UInt32 := do

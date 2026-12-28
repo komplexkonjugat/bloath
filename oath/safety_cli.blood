@@ -103,6 +103,7 @@ priv fn safety_goal(inst: compiler.BirInst, types: Vec<compiler.BirTypeNode>, so
             }
         }
         .Unary { op: .IntNegChecked, .. } => "negation fits"
+        .BufPop { bounds: .Checked, .. } => "length > 0"
         .LoadPlace { place, .. } | .StorePlace { place, .. } => {
             if !place.projections.any(|p| p is .Index { bounds: .Checked, .. }) { return .None }
             "index < length"
@@ -144,12 +145,14 @@ priv fn safety_goal(inst: compiler.BirInst, types: Vec<compiler.BirTypeNode>, so
 }
 
 // Inventory the bounds mode even if the element or its ownership
-// transfer is unsupported. Only a modeled load/store can enter replay.
+// transfer is unsupported. Only a modeled operation can enter replay.
 priv fn stock_index(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst: compiler.BirInst,
                     a: oath.prover.Action) -> bool {
     match inst.op {
-        .StrByte { bounds: .Proved, .. } | .BufGet { bounds: .Proved, .. } | .BufSet { bounds: .Proved, .. } => true
-        .LoadPlace { place, .. } | .StorePlace { place, .. } if a.rule is .Opaque =>
+        .StrByte { bounds: .Proved, .. } | .BufGet { bounds: .Proved, .. } |
+        .BufSet { bounds: .Proved, .. } | .BufPop { bounds: .Proved, .. } => true
+        .LoadPlace { place, .. } | .StorePlace { place, .. } if a.rule is .Opaque ||
+            types.get_cloned(f.slots[place.root.to_u64()].ty.to_u64()) is .Some(.View) =>
             place.projections.any(|q| q is .Index { bounds: .Proved, .. })
         _ => !a.checked && a.rule is .Load && a.x < f.slots.len() && types[f.slots[a.x].ty.to_u64()] is .Slice
     }
@@ -454,13 +457,40 @@ priv fn inspect_safety(tool: Compiler, mut batch: Checkout, input: Capture, opt:
         r.reason = "no complete proof; open operations and remaining checks are retained"
     }
     if opt.plan_out is .Some(path) {
-        let .Some(p) = proof else { fail Problem { why: "no selected safety guards to export" } }
-        let candidate = scalar_plan(image.wire.module,image.entry_frame,p.plan)?
+        let candidate = export_safety_plan(image,proof,s)?
         publish_opt(path,[OptFile { name: "original.bir", bytes: [b for b in src] },
                           OptFile { name: "safety.plan", bytes: candidate }])?
     }
     r.safety = .Some(move s)
     r
+}
+
+// Keep checked rewrites separate from read-only observations. If every
+// index was inferred, use the exact positions from the independent review
+// and the full original CFG. Never export a shortened or expanded prefix.
+fn export_safety_plan(image: WireImage, proof: Option<SafetyProof>, review: SafetyReview)
+    -> Vec<u8> fails { Problem }
+{
+    let m = image.wire.module
+    let frame = image.entry_frame
+    if proof is .Some(p) {
+        if p.support.len() != 0 { fail Problem { why: "conditional safety plan" } }
+        return safety_plan_bytes(m,frame,p.plan,false)?
+    }
+    let bad = Problem { why: "no closed memory guards to export" }
+    if review.inferred.len() == 0 { fail bad }
+    let flow = safety_flow(m,frame,true,image.calls)?
+    let plan = propose_ranges(flow) ?? fail bad
+    if plan.results.any(|row| row.any(|r| r.shape is .Unknown)) { fail bad }
+    plan.sites = []
+    for k in review.inferred {
+        if k.definition != m.entry || k.frame != frame || k.block >= flow.blocks.len() ||
+           k.instruction >= flow.blocks[k.block].ops.len() { fail bad }
+        let a = flow.blocks[k.block].ops[k.instruction]
+        if a.checked || !(a.rule is .Load | .Store | .Pop) { fail bad }
+        plan.sites.push((k.block,k.instruction))
+    }
+    safety_plan_bytes(m,frame,plan,true)?
 }
 
 // Service wiring can require a real binary root.

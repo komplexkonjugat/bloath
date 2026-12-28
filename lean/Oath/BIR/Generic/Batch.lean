@@ -118,7 +118,7 @@ theorem Exact.changed (h : Exact p rs src dst) (mem : r ∈ rs) :
 -- The mode is the only changing byte. The operands, ownership,
 -- origin and any take flag survive the edit.
 theorem Exact.oneBound (h : Exact p [r] src dst)
-    (kind : r.check matches .bufGet .. | .bufSet .. | .strByte ..) :
+    (kind : r.check matches .bufGet .. | .bufSet .. | .bufPop .. | .strByte ..) :
     ∃ k, r.fields = [⟨k,k+1,.bounds⟩] ∧ nth src k = some 0 ∧ nth dst k = some 1 ∧
       ∀ j, j ≠ k → nth src j = nth dst j := by
   obtain ⟨_,_,_,_,coords,marks⟩ := h.located r (.head _)
@@ -135,7 +135,7 @@ theorem Exact.oneBound (h : Exact p [r] src dst)
   · simp [offsets,hs,ne]
 
 theorem Exact.buffer (h : Exact p [r] src dst)
-    (kind : r.check matches .bufGet .. | .bufSet ..) :
+    (kind : r.check matches .bufGet .. | .bufSet .. | .bufPop ..) :
     ∃ k, r.fields = [⟨k,k+1,.bounds⟩] ∧ nth src k = some 0 ∧ nth dst k = some 1 ∧
       ∀ j, j ≠ k → nth src j = nth dst j :=
   h.oneBound (by cases e : r.check <;> simp [e] at kind ⊢)
@@ -330,6 +330,14 @@ theorem guard_frame {c : Check} {mode : Bounds} (ok : c.eval s m = some (.ok (t,
       split at ok <;> cases ok <;> exact ⟨rfl,rfl,rfl⟩
     · simp [Check.eval,bufferView,live,guard,small] at ok
       contradiction
+  case bufPop =>
+    simp [Check.eval,Option.bind_eq_some_iff] at ok
+    obtain ⟨n,a,_,ok⟩ := ok
+    by_cases empty : n = 0
+    · simp [empty] at ok
+    · cases h : a (n-1) <;> simp [empty,h,Option.bind_eq_some_iff] at ok
+      obtain ⟨_,rfl,rfl⟩ := ok
+      exact ⟨rfl,rfl,rfl⟩
   case strByte =>
     simp [Check.eval,Option.bind_eq_some_iff] at ok
     obtain ⟨_,_,_,_,ok⟩ := ok
