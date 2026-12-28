@@ -16,10 +16,14 @@ private theorem index_eq (xs : List α) (i : Nat) : V31.nth xs i = xs[i]? := by
     | zero => rfl
     | succ i => rw [List.getElem?_cons_succ]; exact ih i
 
+theorem bodyAt_eq (m : Module) (i : Nat) : bodyAt m i = definitionAt m i := by
+  rw [bodyAt,index_eq]
+  rfl
+
 theorem checked_interface (d : Derives [] m ps E) : Generic.Checked m (interpretation E) := by
   refine ⟨?_,?_,Has.applyPi,?_,fun h => canonical_number h.number,path_bit,path_number⟩
   · intro i a eq
-    rw [bodyAt,index_eq] at eq
+    rw [bodyAt_eq] at eq
     exact checked_def d eq
   · intro i a eq
     rw [rootAt,index_eq] at eq
