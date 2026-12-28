@@ -156,8 +156,7 @@ priv fn Tree.invoke(mut g: Tree, leaf: Option<u32>, x: u32, y: u32) -> u32 fails
 fn execution(mut g: Tree, t: Trace, ws: Widths, xs: Vec<u32>, depth: u64 = 0, frozen: bool = false,
                   leaf: Option<u32> = .None)
     -> u32 fails { Problem } {
-    let steps: Vec<LoopTerms> = []
-    for step in t.steps { steps.push(loop_terms(mut g,t.cycles[step.plan],depth,step.outer.len())) }
+    let steps = t.certificate.loop_terms(mut g,depth)
     let rec = rec_terms(mut g,t,depth)
     let ids = xs.clone()
     for i in t.inputs..t.values.len() {
@@ -228,14 +227,15 @@ fn execution(mut g: Tree, t: Trace, ws: Widths, xs: Vec<u32>, depth: u64 = 0, fr
             }
             .Continue(next_index) => { let k = g.var(2); g.app(k,ids[next_index]) }
             .Back(index) => {
-                let loop_vars = steps[t.destinations[index]]
-                let state = loop_vars.tuple(mut g,ids,t.states[index])?
+                let edge = t.certificate.edges[index]
+                let loop_vars = steps[edge.step]
+                let state = loop_vars.tuple(mut g,ids,edge.state)?
                 g.app(loop_vars.more,state)
             }
             .Enter(index) => {
-                let step = t.destinations[index]
-                let init = steps[step].tuple(mut g,ids,t.states[index])?
-                steps[step].enter(mut g,runs[t.steps[step].start],init)
+                let edge = t.certificate.edges[index]
+                let init = steps[edge.step].tuple(mut g,ids,edge.state)?
+                steps[edge.step].enter(mut g,runs[t.certificate.steps[edge.step].start],init)
             }
             .Trap { .. } if inner => g.call("abort",[rec.result,rec.zero])
             .Trap { kind: .RequiresViolation, caller: .None, .. } if !frozen => g.call("denied",[])

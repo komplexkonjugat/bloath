@@ -26,6 +26,7 @@ fn report_image(p: Program) -> WireImage fails { Problem } {
 
 // Each visit owns its coordinate, even when two predecessors reach the
 // same instruction. Event operands index the trace's typed expression graph.
+@derive(bind.Pack)
 struct ExecutionStep { at: OptSite, event: Event }
 
 // Inputs stay in parameter order, regardless of the physical slot chosen
@@ -36,7 +37,15 @@ struct ExecutionCertificate {
     params: Vec<Word> = []
     result: Word
     path: Vec<ExecutionStep> = []
+    owned: bool = false
+    cuts: Vec<LoopCut> = []
+    steps: Vec<LoopStep> = []
+    edges: Vec<CutEdge> = []
 }
+
+fn ExecutionCertificate.visits(c: ExecutionCertificate) -> bool { c.owned || c.cuts.len() != 0 }
+
+fn Trace.fueled(t: Trace) -> bool { t.certificate.visits() || t.recursion is .Some }
 
 fn Trace.scalar_path(t: Trace) -> bool { !t.views && !t.fueled() && t.scan is .None }
 
@@ -49,7 +58,75 @@ fn ExecutionCertificate.event(c: ExecutionCertificate, i: u64) -> Option<Event> 
     .Some(step.event)
 }
 
+// A step is emitted after its entry. Its body can start a new visit
+// or resume an enclosing visit, including on an inner loop's exit.
+// Check coverage from the actual events, independently of step creation.
+fn ExecutionCertificate.complete(c: ExecutionCertificate) fails { Problem } {
+    let bad = Problem { why: "missing or out-of-scope loop continuation" }
+    let selected = Vec.filled(c.cuts.len(),false)
+    let entered = Vec.filled(c.steps.len(),false)
+    let resumed = Vec.filled(c.steps.len(),false)
+    let active: Vec<u64> = []
+    let body = 0u64
+    let edge = 0u64
+    for i in 0..c.path.len() {
+        if body < c.steps.len() && c.steps[body].start == i {
+            if !entered[body] { fail bad }
+            active = c.steps[body].outer.clone()
+            active.push(body)
+            body += 1
+        }
+        let visit = c.path[i]
+        let (j,first) = match visit.event {
+            .Enter(j) => (j,true)
+            .Back(j) => (j,false)
+            _ => continue
+        }
+        if j != edge || j >= c.edges.len() || visit.at.frame != c.entry.frame { fail bad }
+        edge += 1
+        let e = c.edges[j]
+        if e.step >= c.steps.len() { fail bad }
+        let step = c.steps[e.step]
+        if step.plan >= c.cuts.len() { fail bad }
+        let cut = c.cuts[step.plan]
+        if e.state.len() != cut.cells.len() || cut.cells.len() != cut.slots.len() { fail bad }
+        if first {
+            if visit.at.block != cut.preheader.to_u64() || step.outer != active || step.start <= i { fail bad }
+            selected[step.plan] = true
+            entered[e.step] = true
+        } else {
+            if visit.at.block != cut.latch.to_u64() || !active.contains(e.step) { fail bad }
+            resumed[e.step] = true
+        }
+    }
+    if body != c.steps.len() || edge != c.edges.len() || selected.contains(false) ||
+       resumed.contains(false) { fail bad }
+}
+
+// Rebind the live expression graph before quoting a loop or owned array
+// for a consumer. Equal widths alone cannot distinguish a stale slot from
+// the value just written to it. Compare the entire ordered reconstruction,
+// including the operands of each update and both successors of every test.
 fn Trace.bind_report(t: Trace, p: Program) fails { Problem } {
+    t.check_report(p)?
+    let c = t.certificate
+    if t.scalar_path() {
+        // Deleting every visit must not turn a loop into a scalar path.
+        if recover_cuts(p,p.module)?.len() != 0 { fail Problem { why: "missing loop cuts" } }
+        return
+    }
+    if !c.visits() { return }
+    let fresh = trace(p)?
+    let expected = fresh.certificate
+    if c.owned != expected.owned || c.steps != expected.steps || c.edges != expected.edges ||
+       blood.codec.pack(c.cuts) != blood.codec.pack(expected.cuts) ||
+       blood.codec.pack(c.path) != blood.codec.pack(expected.path) ||
+       blood.codec.pack(t.values) != blood.codec.pack(fresh.values) {
+        fail Problem { why: "loop cut or owned value differs from the selected link" }
+    }
+}
+
+fn Trace.check_report(t: Trace, p: Program) fails { Problem } {
     let c = t.certificate
     let m = p.module
     let bad = Problem { why: "execution certificate differs from the selected contract" }
@@ -63,10 +140,16 @@ fn Trace.bind_report(t: Trace, p: Program) fails { Problem } {
         if !(t.values[i].expr is .Input) || !t.values[i].has_type(m,f.params[i].ty)? ||
            c.params[i].width != t.values[i].width || c.params[i].signed != t.values[i].signed { fail bad }
     }
-    if !t.scalar_path() { return }
+    if t.views || c.owned != owns_bytes(m) { fail bad }
+    if t.recursion is .Some || t.scan is .Some {
+        if c.visits() || c.steps.len() != 0 || c.edges.len() != 0 { fail bad }
+        return
+    }
+    c.complete()?
     // Each pending false edge must start immediately after the entire
     // true subtree. Reject crossed edges, omitted leaves and trailing runs.
     let ends: Vec<u64> = [c.path.len()]
+    for i in 0..c.steps.len() { ends.push(c.steps[c.steps.len()-1-i].start) }
     for i in 0..c.path.len() {
         let s = c.path[i].at
         if bir_site(m,s.frame,s.block,s.instruction)? != s { fail bad }
@@ -82,6 +165,15 @@ fn Trace.bind_report(t: Trace, p: Program) fails { Problem } {
                     (.Binary { op, .. },.Binary { op: actual, .. })
                         if blood.codec.pack(op) == blood.codec.pack(actual) => ()
                     (.Cast { kind: .Bitcast, .. },.ToSigned(_)) => ()
+                    (.LoadPlace { place, .. },.Byte { array, bounds, write: .None, .. }) |
+                    (.StorePlace { place, .. },.Byte { array, bounds, write: .Some, .. }) => {
+                        if !c.owned || array >= result || place.projections.len() != 1 { fail bad }
+                        let .Index { bounds: mode, .. } = place.projections[0] else { fail bad }
+                        let slot = f.slots.get_cloned(place.root.to_u64()) ?? fail bad
+                        let size = byte_length(m,slot.ty) ?? fail bad
+                        if t.values[array].bytes != .Some(size) ||
+                           blood.codec.pack(bounds) != blood.codec.pack(mode) { fail bad }
+                    }
                     _ => fail bad
                 }
             }
@@ -94,6 +186,11 @@ fn Trace.bind_report(t: Trace, p: Program) fails { Problem } {
                 if !end || !(b.term is .Return) || s.frame != c.entry.frame || x >= t.values.len() ||
                    t.values[x].width != c.result.width || t.values[x].signed != c.result.signed ||
                    i+1 != limit { fail bad }
+                let _ = ends.pop() ?? fail bad
+            }
+            .Enter(j) | .Back(j) => {
+                let cut = c.cuts[c.steps[c.edges[j].step].plan]
+                if !end || !(b.term is .Jump { target } && target == cut.header) || i+1 != limit { fail bad }
                 let _ = ends.pop() ?? fail bad
             }
             .Trap { kind, site, caller } => {

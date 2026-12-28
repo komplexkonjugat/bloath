@@ -216,7 +216,7 @@ fn contract_template(p: Program, t: Trace, goal: Goals) -> str fails { Problem }
     let witness = std.text.join(inputs,", ")
     let out = Display {}
     let text = "// base OCS SHA-256 $digest\n// subject ${p.key.hex()}\n// witness ($witness)\n"
-    for plan in t.cycles { text = "$text${plan.comments()}" }
+    for plan in t.certificate.cuts { text = "$text${plan.comments()}" }
     for i in t.base_size()..m.entries.len() {
         let d = m.entries[i]
         let ty = d.statement
@@ -304,7 +304,7 @@ fn frozen_template(p: Program, a: Approved, roots: Roots) -> str fails { Problem
         } else {
             let t = trace(p)?
             if !t.fueled() { fail Problem { why: "missing loop in linked template" } }
-            for plan in t.cycles { header = "$header${plan.comments()}" }
+            for plan in t.certificate.cuts { header = "$header${plan.comments()}" }
         }
     }
     let text = ""
@@ -359,7 +359,7 @@ fn view_template(p: Program, t: Trace, a: ViewSpec, roots: Roots) -> str fails {
     let g = a.tree()
     let m = view_labels(g)
     let header = "import spec\n"
-    for plan in t.cycles { header = "$header${plan.comments()}" }
+    for plan in t.certificate.cuts { header = "$header${plan.comments()}" }
     let text = ""
     for i in 0..roots.roles.len() {
         let role = roots.roles[i]

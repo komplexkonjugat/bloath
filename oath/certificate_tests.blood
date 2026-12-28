@@ -1,5 +1,46 @@
 namespace oath
 
+test "each loop transfer is bound to the current frame, enclosing continuations and owned extent" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let p = compile(std.sys.Fs.read_text("lean/Checks/owned/sequence.blood")?,"demo.sequence")?
+    let t = trace(p)?
+    let c = t.certificate
+    assert c.owned && c.cuts.len() == 3 && c.steps.len() == 3
+    assert c.edges.len() == 6 && c.cuts.all(|cut| cut.cells[0].bytes == .Some(2))
+    for n in 0..3 { assert normal_value(p,t,[n],"sequential access",true)? == n }
+    let (bad,_) = confirm_trap(p,t,[3],true)?
+    assert bad.trap == "bounds_check"
+    t.bind_report(p)?
+    let latch = for i in 0..c.path.len() {
+        if c.path[i].event is .Back(j) && c.edges[j].step == 0 { break i }
+    } else { assert false; return }
+    let .Back(j) = c.path[latch].event else { assert false; return }
+    let old = c.edges[0].state[0]
+    assert t.values[old].expr is .Filled && c.edges[j].state[0] != old
+    for edit in 0..7 {
+        let u = t.clone()
+        match edit {
+            0 => u.certificate.path[latch].event = .Return(0)
+            1 => u.certificate.path[latch].at.instruction += 1
+            2 => u.certificate.edges[j].state[0] = old
+            3 => u.certificate.edges[j].step = 2
+            4 => u.certificate.cuts[0].cells[0].bytes = .Some(3)
+            5 => u.certificate.steps[1].outer = []
+            _ => u.values[old].bytes = .Some(3)
+        }
+        assert (try u.bind_report(p)) is .Err
+    }
+    let q = compile(COUNTDOWN,"f")?
+    let u = trace(q)?
+    u.certificate.cuts = []
+    u.certificate.steps = []
+    u.certificate.edges = []
+    u.certificate.path = [s.clone() for s in u.certificate.path if s.event is .Return]
+    assert u.scalar_path() && u.certificate.path.len() == 1
+    assert (try u.bind_report(q)) is .Err(Problem { why: "missing loop cuts" })
+}
+
 test "Report certificates retain the linked frame, interface and complete branch subtrees" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {

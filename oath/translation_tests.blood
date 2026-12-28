@@ -20,7 +20,7 @@ priv fn translator_fault(dir: str, name: str, opt: Options, p: Program, t: Trace
         }
         else if name == "words/checked" || name == "words/inferred" { "lean/Checks/words/unbounded.proof" }
         else if name.starts_with("words/") {
-            if t.owned { "lean/Checks/owned/point.proof" } else { "lean/Checks/words/point.proof" }
+            if t.certificate.owned { "lean/Checks/owned/point.proof" } else { "lean/Checks/words/point.proof" }
         }
         else { "$fixture.proof" }
     std.sys.Fs.write_atomic("$dir/goal.proof",std.sys.Fs.read_text(proof)?.replace("POINT","$witness"))?
@@ -141,13 +141,14 @@ test "a translator carrying a stale accumulator proves the wrong repeated result
     let edits = 0u64
     for step in t.certificate.path {
         if step.event is .Back(i) {
-            let .Binary { x, .. } = t.values[t.states[i][1]].expr else { assert false; return }
+            let .Binary { x, .. } = t.values[t.certificate.edges[i].state[1]].expr else { assert false; return }
             assert t.values[x].expr is .Carried { step: 0, index: 1 }
-            t.states[i][1] = x
+            t.certificate.edges[i].state[1] = x
             edits += 1
         }
     }
     assert edits == 1 && t.observe([1],true)? is .Normal(0)
+    assert (try t.bind_report(p)) is .Err
     translator_fault(temp.path(),"back",opt,p,t,
         "def D(x: Nat) -> Bool { same(x,1) }\ndef S(x: Nat) -> Nat { 0 }")?
 }
