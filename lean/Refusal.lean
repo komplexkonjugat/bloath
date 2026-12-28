@@ -10,6 +10,7 @@ import Checks.Aggregates
 import Checks.CallStack
 import Checks.Floats
 import Checks.Simd
+import Checks.Certificates
 import Oath.BIR.Release
 import Oath.BIR.Reference
 import Oath.BIR.ViewTotal
@@ -227,6 +228,58 @@ theorem generic_simd_refusal :
     ¬ Generic.Batch.Authorized (Simd.guardCode 1) [Simd.nextLoad] (Simd.entry 0 (2^32)) := by
   obtain ⟨_,_,_,_,_,checked,mask,lane⟩ := Simd.open_guard
   exact ⟨by decide +kernel,checked,mask,lane⟩
+
+section
+open Certificates
+open Oath.BIR.Generic.Scalar
+
+-- Check the path reconstructed from the entire packed function, including
+-- the shift guard, truncation width, bit mask and both sides of the join.
+theorem generic_certificate :
+    (∃ p l, Generic.V31.decodeModule clipBIR = some p ∧
+      layout p (nameBytes "oath_input:demo.clip") = some l ∧
+      Generic.Execution p.image.code (Generic.Scalar.start l (values [257]) .frozen)
+        (.returned (.word 256))) ∧
+    (∃ p l, Generic.V31.decodeModule parityBIR = some p ∧
+      layout p (nameBytes "oath_input:demo.parity") = some l ∧
+      Generic.Execution p.image.code (Generic.Scalar.start l (values [260]) .frozen)
+        (.returned (.word 1))) :=
+  ⟨runs (fuel := 7) (by decide +kernel),runs (fuel := 24) (by decide +kernel)⟩
+
+theorem generic_clause_refusal (h : Generic.Checked m D) :
+    reordered.validate bytes fuel m = false ∧ impossible.validate bytes fuel m = false :=
+  ⟨reordered_refused h,altered_refused h⟩
+
+-- The two successor bytes of midpoint's entry branch are at 623 and
+-- 624. Their reversal denies the admission witness and exposes a false
+-- inferred subtraction on the opposite edge.
+def reversedBIR := (midpointBIR.set 623 11).set 624 1
+
+theorem generic_branch_refusal (h : Generic.Checked m D) :
+    observed reversedBIR midpoint.name [0,1] 5 .contract = some .denied ∧
+    observed reversedBIR midpoint.name [1,0] 8 .contract = some (.gap (some 23)) ∧
+    midpoint.validate reversedBIR fuel m = false := by
+  have denied : observed reversedBIR midpoint.name [0,1] 5 .contract = some .denied := by decide +kernel
+  have gap : observed reversedBIR midpoint.name [1,0] 8 .contract = some (.gap (some 23)) := by decide +kernel
+  obtain ⟨_,_,dec,sig,_,_,stop⟩ := observed_stop gap
+  exact ⟨denied,gap,Generic.Scalar.Contract.refuse_fault h dec sig (witness_represents rfl) stop (by nofun)⟩
+
+-- Corrupt only the tag of the original packed frame. Neither consumer
+-- can substitute a path from another image, for any proof or allowance.
+theorem generic_frame_refusal (c : Generic.Scalar.Contract) (b : Bounded) :
+    c.validate (doubleBIR.set 119 177) fuel m = false ∧
+    b.validate (doubleBIR.set 119 177) fuel m = false :=
+  Generic.Scalar.malformed (by decide +kernel) c b
+
+theorem generic_role_refusal (link : recover bytes guarded.name fuel = some a) :
+    (Generic.rootAt m (m.length-2) ≠ some (guarded.roots (guarded.path a)).entry →
+      guarded.validate bytes fuel m = false) ∧
+    (Generic.rootAt m (m.length-1) ≠ some (guarded.roots (guarded.path a)).live →
+      guarded.validate bytes fuel m = false) :=
+  ⟨fun h => Generic.Scalar.Contract.refuse_root link (.inl h),
+   fun h => Generic.Scalar.Contract.refuse_root link (.inr h)⟩
+
+end
 
 -- The overflowing sum lies outside the consumer domain. Its observed
 -- trap alone cannot refute that claim. Instead, show that the missing
@@ -722,6 +775,11 @@ end Refusal
 #print axioms Refusal.generic_float_refusal
 #print axioms Refusal.generic_simd
 #print axioms Refusal.generic_simd_refusal
+#print axioms Refusal.generic_certificate
+#print axioms Refusal.generic_clause_refusal
+#print axioms Refusal.generic_branch_refusal
+#print axioms Refusal.generic_frame_refusal
+#print axioms Refusal.generic_role_refusal
 #print axioms Refusal.cell_gap
 #print axioms Refusal.visits_run
 #print axioms Refusal.late_run
@@ -757,7 +815,9 @@ run_cmd
               ``Refusal.generic_data_refusal, ``Refusal.generic_helper, ``Refusal.generic_nested,
               ``Refusal.generic_blame, ``Refusal.generic_call_refusal,
               ``Refusal.generic_floats, ``Refusal.generic_float_refusal,
-              ``Refusal.generic_simd, ``Refusal.generic_simd_refusal] do
+              ``Refusal.generic_simd, ``Refusal.generic_simd_refusal,
+              ``Refusal.generic_certificate, ``Refusal.generic_clause_refusal, ``Refusal.generic_branch_refusal,
+              ``Refusal.generic_frame_refusal, ``Refusal.generic_role_refusal] do
     for ax in ← collectAxioms thm do
       unless [``propext, ``Quot.sound].contains ax do
         throwError "{thm} depends on forbidden axiom {ax}"

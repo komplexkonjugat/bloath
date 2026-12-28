@@ -9,6 +9,7 @@ import Checks.Aggregates
 import Checks.CallStack
 import Checks.Floats
 import Checks.Simd
+import Checks.Certificates
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
 
@@ -192,6 +193,9 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Computation.admitted
 #print axioms Oath.BIR.Computation.correct
 #print axioms Oath.BIR.Contract.checkModule_adequate
+#print axioms Oath.BIR.checked_interface
+#print axioms Oath.BIR.checked_contract
+#print axioms Oath.BIR.checked_bounded
 #print axioms Oath.BIR.Contract.refuse_denied
 #print axioms Oath.BIR.Frozen.checkGraph_adequate
 #print axioms Oath.BIR.Frozen.refuse_mismatch
@@ -758,6 +762,76 @@ import Lean.Util.CollectAxioms
 #print axioms Checks.Simd.transport_bits
 #print axioms Checks.Simd.malformed
 #print axioms Checks.Simd.open_guard
+#print axioms Oath.BIR.Generic.Execution.prepend
+#print axioms Oath.BIR.Generic.Execution.next
+#print axioms Oath.BIR.Generic.Execution.suffix
+#print axioms Oath.BIR.Generic.Execution.terminates
+#print axioms Oath.BIR.Generic.Execution.finish
+#print axioms Oath.BIR.Generic.Execution.unique
+#print axioms Oath.BIR.Generic.Execution.deterministic
+#print axioms Oath.BIR.Generic.Execution.closed
+#print axioms Oath.BIR.Generic.Execution.no_request
+#print axioms Oath.BIR.Generic.Execution.first_fault
+#print axioms Oath.BIR.Generic.Execution.selected
+#print axioms Oath.BIR.Generic.Checked.roots
+#print axioms Oath.BIR.Generic.Checked.mean
+#print axioms Oath.BIR.Generic.Roots.unique
+#print axioms Oath.BIR.Generic.Scalar.Clause.short_circuit
+#print axioms Oath.BIR.Generic.Scalar.Clause.guard_eval
+#print axioms Oath.BIR.Generic.Scalar.divide_eval
+#print axioms Oath.BIR.Generic.Scalar.binary_pass
+#print axioms Oath.BIR.Generic.Scalar.apply_sound
+#print axioms Oath.BIR.Generic.Scalar.step_sound
+#print axioms Oath.BIR.Generic.Scalar.walk_sound
+#print axioms Oath.BIR.Generic.Scalar.initial_valid
+#print axioms Oath.BIR.Generic.Scalar.reconstruct_sound
+#print axioms Oath.BIR.Generic.Scalar.compact_denotes
+#print axioms Oath.BIR.Generic.Scalar.half
+#print axioms Oath.BIR.Generic.Scalar.capacity
+#print axioms Oath.BIR.Generic.Scalar.fits
+#print axioms Oath.BIR.Generic.Scalar.division
+#print axioms Oath.BIR.Generic.Scalar.divmod
+#print axioms Oath.BIR.Generic.Scalar.power
+#print axioms Oath.BIR.Generic.Scalar.narrow
+#print axioms Oath.BIR.Generic.Scalar.zip
+#print axioms Oath.BIR.Generic.Scalar.Num.denotes
+#print axioms Oath.BIR.Generic.Scalar.Pred.denotes
+#print axioms Oath.BIR.Generic.Scalar.branch_denotes
+#print axioms Oath.BIR.Generic.Scalar.sub_render
+#print axioms Oath.BIR.Generic.Scalar.render_denotes
+#print axioms Oath.BIR.Generic.Scalar.admitted
+#print axioms Oath.BIR.Generic.Scalar.correct
+#print axioms Oath.BIR.Generic.Scalar.onDomain
+#print axioms Oath.BIR.Generic.Scalar.Promise.sound
+#print axioms Oath.BIR.Generic.Scalar.witness_represents
+#print axioms Oath.BIR.Generic.Scalar.instantiate
+#print axioms Oath.BIR.Generic.Scalar.linked
+#print axioms Oath.BIR.Generic.Scalar.Total.refuse
+#print axioms Oath.BIR.Generic.Scalar.Total.closed
+#print axioms Oath.BIR.Generic.Scalar.Contract.Point.total
+#print axioms Oath.BIR.Generic.Scalar.Contract.sound
+#print axioms Oath.BIR.Generic.Scalar.Contract.adequate
+#print axioms Oath.BIR.Generic.Scalar.Bounded.sound
+#print axioms Oath.BIR.Generic.Scalar.Bounded.adequate
+#print axioms Oath.BIR.Generic.Scalar.malformed
+#print axioms Oath.BIR.Generic.Scalar.different_roots
+#print axioms Oath.BIR.Generic.Scalar.reject_root
+#print axioms Oath.BIR.Generic.Scalar.Contract.refuse_root
+#print axioms Oath.BIR.Generic.Scalar.Contract.at_link
+#print axioms Oath.BIR.Generic.Scalar.Contract.refuse_denied
+#print axioms Oath.BIR.Generic.Scalar.Contract.refuse_undefined
+#print axioms Oath.BIR.Generic.Scalar.Contract.refuse_promise
+#print axioms Oath.BIR.Generic.Scalar.Contract.refuse_fault
+#print axioms Oath.BIR.Generic.Scalar.Contract.refuse_request
+#print axioms Oath.BIR.Generic.Scalar.Bounded.refuse_root
+#print axioms Oath.BIR.Generic.Scalar.Bounded.refuse
+#print axioms Checks.Certificates.double_spec
+#print axioms Checks.Certificates.order
+#print axioms Checks.Certificates.reordered_refused
+#print axioms Checks.Certificates.altered_refused
+#print axioms Checks.Certificates.observed_stop
+#print axioms Checks.Certificates.wrong_branch
+#print axioms Checks.Certificates.runs
 #print axioms Checks.Primes.pairs_iff
 #print axioms Checks.Primes.recurrence
 #print axioms Checks.Primes.count_denotes
@@ -886,7 +960,7 @@ run_cmd
     let origin := env.header.moduleNames[idx.toNat]!
     let constructive := origin == `Oath.BIR.Wire || (`Oath.BIR.Generic).isPrefixOf origin ||
       origin == `Checks.Aggregates || origin == `Checks.CallStack || origin == `Checks.Floats ||
-      origin == `Checks.Simd ||
+      origin == `Checks.Simd || origin == `Checks.Certificates ||
       ([`Checks.Multisite,`Checks.Scalars,`Checks.Arrays,`Checks.Storage].contains origin && decl.isTheorem)
     unless (`Oath).isPrefixOf origin || origin == `Checks.PrimeSpec || constructive do continue
     for ax in ← collectAxioms name do
