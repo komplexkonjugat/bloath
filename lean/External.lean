@@ -405,6 +405,16 @@ def main (args : List String) : IO Unit := do
          ["array_rows","payload","transport","inactive","effects"].all
             (fun n => generic.contains s!"Refusal.generic_safety_{n}") do
     throw (IO.userError "incomplete wide safety induction, call, aggregate or refusal proofs")
+  unless ["InductiveProof.keeps","Batch.canonical"].all (fun n => generic.contains s!"Oath.BIR.Generic.{n}") &&
+         ["selected_max","selected_entry","FrameCode.input","FrameCode.listed","stopped","incoming",
+          "root_proof","certify","joined","Complete.guards","Complete.callers","Complete.root","bound",
+          "Bound.subject","wrong_consumer","existing_selection","Bound.checked","Bound.guards",
+          "flow_authorized","replay_authorized"].all (fun n => generic.contains s!"Oath.BIR.Generic.Safety.{n}") &&
+         ["wide_visits","empty_input","third_visit","successive","inventory","callback_refused"].all
+            (fun n => generic.contains s!"Checks.SafetyPlans.{n}") &&
+         ["third","successive","omission","maximum","consumer","reentry"].all
+            (fun n => generic.contains s!"Refusal.generic_safety_{n}") do
+    throw (IO.userError "incomplete safety authorization, inventory or consumer binding proofs")
   unless ["V31.inventory","V31.decode_linked","Loans.bracket","Memory.frame","opaque_step","blame_rewrite",
           "V31.floatCast_range","V31.floatCast_checked","V31.floatCast_frame",
           "V31.floatBits_adequate","V31.floatRead_sound",

@@ -12,10 +12,12 @@ private def selected (text : String) (inferred : Bool) : Except String (List Sit
   unless (← report.getObjValAs? String "verdict") == "PROVED" do throw "incomplete review"
   let review ← report.getObjVal? "safety"
   let rows ← review.getObjValAs? (List Lean.Json) (if inferred then "inferred" else "checked")
-  rows.mapM fun row => do
+  let extra := if inferred then (review.getObjValAs? (List Lean.Json) "premises").toOption.getD [] else []
+  let sites ← (rows ++ extra).mapM fun row => do
     let site ← if inferred then pure row else row.getObjVal? "site"
-    return ⟨← site.getObjValAs? Nat "definition",← site.getObjValAs? Nat "block",
-      ← site.getObjValAs? Nat "instruction"⟩
+    return Site.mk (← site.getObjValAs? Nat "definition") (← site.getObjValAs? Nat "block")
+      (← site.getObjValAs? Nat "instruction")
+  return sites.mergeSort (fun a b => decide (Safety.earlier a b))
 
 private def bytes (file : System.FilePath) (limit := Oath.Frame.maxBytes) : IO (List Nat) := do
   return (← Oath.Frame.readFile file limit).data.toList.map UInt8.toNat
@@ -135,13 +137,28 @@ private def linked (root : System.FilePath) (lean blood : String) (ex : Sample) 
   let out ← IO.Process.output {cmd := blood, args := #["goals","Checks/safety.blood",s!"demo.{ex.name}",
       "--safety","--json","--plan-out",dir.toString]}
   require s!"{ex.name} plan export: {out.stdout} {out.stderr}" (out.exitCode == 0)
-  let sites ← IO.ofExcept (selected out.stdout ex.inferred)
+  let checked ← IO.ofExcept (selected out.stdout false)
+  let inferred ← IO.ofExcept (selected out.stdout true)
+  let sites := if ex.inferred then inferred else checked
   let bir := dir / "original.bir"
   let file := dir / "safety.plan"
   let src ← bytes bir V31.maxWireBytes
   let candidate ← bytes file
-  let some p := (V31.decodeModule src).bind Safety.recover | throw (IO.userError s!"{ex.name} entry")
+  let name := s!"oath_input:demo.{ex.name}"
+  let some p := (V31.decodeModule src).bind (Safety.selectEntry · (name.toUTF8.data.toList.map UInt8.toNat))
+    | throw (IO.userError s!"{ex.name} entry")
   let some pl := Safety.decodePlan p candidate | throw (IO.userError s!"{ex.name} plan")
+  require s!"{ex.name}: complete original inventory"
+    (checked == p.inventory false && inferred == p.inventory true && sites == p.primary)
+  let edited := dir / "edited.bir"
+  let extra := dir / "inferred.plan"
+  require s!"{ex.name}: read-only selections do not edit"
+    ((← edited.pathExists) == !checked.isEmpty && (← extra.pathExists) == p.mixed)
+  if p.mixed then
+    let some second := Safety.decodePlan p (← bytes extra) | throw (IO.userError "missing inferred plan")
+    require s!"{ex.name}: disjoint original plans"
+      (second.inferred && Safety.check p inferred second && !Safety.check p checked second &&
+       !Safety.check p inferred pl && !Safety.check p inferred {second with sites := inferred.tail})
   let mut paths := ex.runs
   if ex.name == "active" then
     let [(_, .sum decl _)] := p.needs 0 | throw (IO.userError "missing linked enum declaration")
@@ -153,7 +170,7 @@ private def linked (root : System.FilePath) (lean blood : String) (ex : Sample) 
   for path in paths do
     let setup := if path.visits.any (· > 0) && ex.name == "active" then "payload" :: ex.setup else ex.setup
     require s!"{ex.name}: concrete visits {path.visits} and result {path.result}"
-      (runs path setup p sites && runs path setup {p with code := rewrite p.code sites} sites)
+      (runs path setup p sites && runs path setup {p with code := rewrite p.code checked} sites)
   let other := if sites.isEmpty then [⟨p.entry,0,0⟩] else sites.tail
   require s!"{ex.name}: wrong mode, selection, layout or framing"
     (!Safety.check p sites {pl with inferred := !pl.inferred} &&
@@ -172,18 +189,33 @@ private def linked (root : System.FilePath) (lean blood : String) (ex : Sample) 
     let denied := Arrays.drive p.code 16 (Arrays.start p.entry [.word 0])
     require "entry requirement: rejection edge remains" (denied matches some (.stop _ .denied,_))
   effects p pl sites ex
-  let args := #["--safety-plan",bir.toString,file.toString] ++
-    (sites.map fun k => s!"{k.definition}.{k.block}.{k.pc}").toArray
+  let head := #["--safety-plan",bir.toString,file.toString,"--entry",name]
+  let change := if checked.isEmpty then #[] else #["--edited",edited.toString]
+  let stock := if p.mixed then #["--inferred",extra.toString] else #[]
+  let coords := (sites.map fun k => s!"{k.definition}.{k.block}.{k.pc}").toArray
+  let args := head ++ change ++ stock ++ coords
   let pass ← IO.Process.output {cmd := lean,args}
   require s!"{ex.name} plan CLI: {pass.stdout} {pass.stderr}"
     (pass.exitCode == 0 && pass.stdout.startsWith "CHECKED safety plan")
   if ex.name == "fold_words" || ex.name == "fold_view" then
+    require s!"{ex.name}: expected a mixed selection" p.mixed
+    for bad in [args.set! 4 "oath_input:demo.helper",head ++ change ++ coords,
+        head ++ change ++ #["--inferred",file.toString] ++ coords,head ++ stock ++ coords] do
+      let reject ← IO.Process.output {cmd := lean,args := bad}
+      require s!"{ex.name}: wrong consumer, missing or overlapping plan, or absent edit"
+        (reject.exitCode == 1 && reject.stderr.startsWith "REJECTED (safety plan)")
     let fail ← IO.Process.output {cmd := lean,args := if sites.length > 1 then args.pop else args.push "0.0.0"}
     require s!"{ex.name} CLI selection: {fail.stderr}"
       (fail.exitCode == 1 && fail.stderr.startsWith "REJECTED (safety plan)")
     let some k := sites.head? | throw (IO.userError "missing target")
     let some i := fetch p.code k | throw (IO.userError "missing guard")
     let .guard c .checked := i.action | throw (IO.userError "expected checked guard")
+    let some field := i.fields.head? | throw (IO.userError "missing edit field")
+    let dst ← bytes edited V31.maxWireBytes
+    let partialEdit := dst.set field.first c.tags.1
+    require s!"{ex.name}: missing a checked edit or its ownership mirror"
+      (partialEdit != dst && !Safety.replay (name.toUTF8.data.toList.map UInt8.toNat) src partialEdit
+        ⟨candidate,some (← bytes extra)⟩ sites)
     let promoted := i.fields.foldl (fun bs f => bs.set f.first c.tags.2) src
     require s!"{ex.name}: altered original still decodes, old selection refused"
       (i.fields.length == c.roles.length && (V31.decode promoted).isSome &&
@@ -211,9 +243,9 @@ def tests (r : Runner) : IO Unit := do
   let samples : List Sample :=
     [⟨"fold_words",false,["arithmetic","arithmetic"],[⟨[.word 0],32,[16,16]⟩],[]⟩,
      ⟨"fold_array",false,["arithmetic","store","load"],[⟨[.word 19],0,[16,16,16]⟩],["repeat"]⟩,
-     ⟨"fold_slice",true,["load"],[⟨[.slice 64 [1,2,4]],7,[3]⟩],["length"]⟩,
+     ⟨"fold_slice",true,["load","arithmetic"],[⟨[.slice 64 [1,2,4]],7,[3,3]⟩],["length"]⟩,
      ⟨"fold_view",false,["load"],[⟨[.slice 8 [1,2,4]],7,[3]⟩],["length"]⟩,
-     ⟨"fold_vec",true,["set","get"],[⟨[.word 3],7,[3,3]⟩],["filled","bufLen"]⟩,
+     ⟨"fold_vec",true,["set","get","arithmetic"],[⟨[.word 3],7,[3,3,3]⟩],["filled","bufLen"]⟩,
      ⟨"resize_vec",false,["pop","get"],[⟨[.word 3],26,[1,1]⟩],["filled","push","truncate"]⟩,
      ⟨"from_array32",false,[],[⟨[],0x40600000,[]⟩],["array","from_array","reduce_add"]⟩,
      ⟨"from_array64",false,[],[⟨[],0x400c000000000000,[]⟩],["array","from_array","reduce_add"]⟩,
@@ -224,7 +256,7 @@ def tests (r : Runner) : IO Unit := do
      ⟨"active",true,["arithmetic","arithmetic"],[],["tag","switch"]⟩,
      ⟨"admitted",true,["arithmetic"],[⟨[.word 4],4,[1]⟩],[]⟩,
      ⟨"casts",false,[],[⟨[.word 253],253,[]⟩],["fromInt","convert","toInt"]⟩,
-     ⟨"float_vec",true,["set","get"],[⟨[.word 3],0x4000000000000000,[3,3]⟩],["filled","bufLen","bitcast","drop"]⟩]
+     ⟨"float_vec",true,["set","get","arithmetic"],[⟨[.word 3],0x4000000000000000,[3,3,3]⟩],["filled","bufLen","bitcast","drop"]⟩]
   for ex in samples do linked r.dir lean blood ex
   for name in ["seam32","seam64","open_result"] do refused blood name
 
