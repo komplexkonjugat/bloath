@@ -72,4 +72,29 @@ theorem live (proof : Has D t (glob (base+6) ⋆ d ⋆ f))
   obtain ⟨a,n⟩ := admitted h L hy dom (eq k)
   exact ⟨a,k,n⟩
 
+theorem equalRuns (proof : Has D t (glob (base+14) ⋆ left ⋆ right))
+    (a : Denotation D left u) (b : Denotation D right v) :
+    ∃ i j, (u i).normal = true ∧ (v j).normal = true ∧ (u i).value = (v j).value := by
+  let body := Loop.existsNat (Loop.equal (shift 1 (shift 1 left) ⋆ ♯1) (shift 1 (shift 1 right) ⋆ ♯0))
+  have pack : Has D t (Loop.existsNat body) := proof.cast (two (pins .equalRuns) left right).conv
+  obtain ⟨i,y,hy⟩ := witness h pack
+  have undo (s : Term) : sub (up (push (numeral i) var)) (shift 1 (shift 1 s)) =
+      shift 1 s := by
+    unfold shift
+    rw [sub_rename,sub_rename,rename_as_sub]
+    rfl
+  change Has D y (Loop.existsNat (Loop.equal
+    (sub (up (push (numeral i) var)) (shift 1 (shift 1 left)) ⋆ shift 1 (numeral i))
+    (sub (up (push (numeral i) var)) (shift 1 (shift 1 right)) ⋆ ♯0))) at hy
+  rw [undo,undo] at hy
+  obtain ⟨j,z,hz⟩ := witness h hy
+  change Has D z (Loop.equal (inst (shift 1 left) (numeral j) ⋆ inst (shift 1 (numeral i)) (numeral j))
+    (inst (shift 1 right) (numeral j) ⋆ numeral j)) at hz
+  rw [inst_shift,inst_shift,inst_shift] at hz
+  obtain ⟨_,_,l,rest⟩ := h.split L hz
+  obtain ⟨_,_,r,val⟩ := h.split L rest
+  obtain ⟨nl,_,vl⟩ := projections L (a i)
+  obtain ⟨nr,_,vr⟩ := projections L (b j)
+  exact ⟨i,j,h.holds L l nl,h.holds L r nr,h.nat val vl vr⟩
+
 end Oath.BIR.Generic.Loops
