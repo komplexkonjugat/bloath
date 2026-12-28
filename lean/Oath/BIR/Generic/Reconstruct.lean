@@ -26,17 +26,24 @@ structure Layout where
   result : Ty
   params : List (Nat × Ty)
 
+-- A Report entry takes Read (0) or Move (2) values. Check the slot
+-- independently: even an unused ParamInout (5) is a caller binding.
+def entryParams (f : V31.Function) (ty : Nat → Option Ty) : Option (List (Nat × Ty)) := do
+  guard ((f.params.map V31.Parameter.slot).Pairwise (· ≠ ·))
+  f.params.mapM fun p => do
+    guard (p.convention == 0 || p.convention == 2)
+    let slot ← V31.nth f.slots p.slot
+    guard (slot.kind ≠ 5)
+    return (p.slot,← ty p.ty)
+
 def layout (m : V31.Module) (name : List Nat) : Option Layout := do
   guard (m.abi = .report ∧ m.usesArena = false ∧ m.usesProcess = false)
   let [entry] := m.frames.filter (fun f => f.fn.id == m.entry) | none
   guard (m.names.filter (fun n => n.1 == m.entry) = [(m.entry,name)])
   let f := entry.fn
   guard (f.tail.clean && f.attrs.budget.isNone && f.returns)
-  guard ((f.params.map V31.Parameter.slot).Pairwise (· ≠ ·))
   let ty := fun i => (V31.nth m.types i).bind typeOf
-  let params ← f.params.mapM fun p => do
-    guard (p.convention ≠ 2)
-    return (p.slot,← ty p.ty)
+  let params ← entryParams f ty
   return ⟨m.entry,← f.regs.mapM ty,← ty f.result,params⟩
 
 inductive Operation where

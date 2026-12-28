@@ -41,6 +41,23 @@ def positive : Clause := {value := .lt (.lit 0) (.input 0)}
 def zero : Clause := {value := .eq (.input 0) (.lit 0)}
 def divide : Clause := ⟨.le (.div (.lit 1) (.input 0)) (.lit 1),positive.value⟩
 
+def scalarMove : Contract :=
+  {name := nameBytes "oath_input:demo.scalar_move", params := [.u8], result := .u8
+   pre := positive, post := .predicate {value := .eq (.input 0) (.input 1)}, witness := [1]}
+
+-- Check the decoded tags on every edit. A malformed frame would otherwise
+-- mask a missing convention or slot check in the entry layout.
+def moveCases (bytes : List Nat) (conv kind : Nat) (accept : List Nat → V31.Module → Bool) : Bool :=
+  let check := fun wire c k expected => (V31.decodeModule wire).any fun m => Id.run do
+    let [f] := m.frames | return false
+    let [p] := f.fn.params | return false
+    let some slot := V31.nth f.fn.slots p.slot | return false
+    return p.convention == c && slot.kind == k && accept wire m == expected
+  check bytes 2 3 true && check (bytes.set conv 1) 1 3 false &&
+    check (bytes.set kind 5) 2 5 false && check ((bytes.set conv 1).set kind 5) 1 5 false
+
+def scalarMoveCases (bytes : List Nat) := moveCases bytes 260 272
+
 def guarded : Contract :=
   {name := nameBytes "oath_input:demo.guarded"
    params := [.u8], result := .u8, witness := [1]

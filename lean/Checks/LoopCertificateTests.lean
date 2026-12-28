@@ -1,5 +1,6 @@
 import Checks.LoopCertificates
 import Checks.Loops
+import Lean.Data.Json
 
 /- The flat Blood step table and the nested Lean certificate must quote
    the same entry and admission witness, even on an enclosing resume. -/
@@ -35,6 +36,29 @@ private def contractChecks (dir : System.FilePath) : IO Unit := do
   require "countdown: zero decrement"
     (result stuck countdown.name 1 64 8 .contract == some .fault &&
      !Loops.Contract.validate countdown stuck 64 m)
+
+private def moveParam (r : Runner) : IO Unit := do
+  let some (_,blood) := r.executables | return
+  let source := #["prove","Checks/move.blood","demo.mut_move_param"]
+  let dump ← IO.Process.output {cmd := blood, args := source ++ #["--dump-obligations","--json"]}
+  require s!"mut_move_param: {dump.stdout} {dump.stderr}" (dump.exitCode == 0)
+  let report ← IO.ofExcept (Lean.Json.parse dump.stdout)
+  let key ← IO.ofExcept (report.getObjValAs? String "subject")
+  require "mut_move_param: subject" (key.length == 64)
+  -- The countdown proof also applies when the parameter itself is the live cell.
+  let template ← IO.FS.readFile "../examples/countdown.proof"
+  let proof := r.dir / "mut_move_param.proof"
+  IO.FS.writeFile proof ((template.replace "entry_KEY" s!"entry_{key.take 32}").replace
+    "live_KEY" s!"live_{key.drop 32}")
+  let out ← IO.Process.output {cmd := blood, args := source ++ #["--proof",proof.toString,
+    "--budget","0","--emit-bir","--out",(r.dir / "mut_move_param.ocp").toString]}
+  require s!"mut_move_param: {out.stdout} {out.stderr}" (out.exitCode == 0)
+  let (m,ps) ← contract r.dir "mut_move_param"
+  let b ← image r.dir "mut_move_param"
+  require "mut_move_param: checked proof and kernel fixture"
+    (checkModule 2000000 m ps && b == (← faultBytes "mut_move_param"))
+  require "mut_move_param: accept Move, refuse Inout and ParamInout independently"
+    (loopMoveCases b fun wire _ => Loops.Contract.validate mutMoveParam wire 64 m)
 
 private def repeatedChecks (dir : System.FilePath) : IO Unit := do
   let bytes ← image dir "repeated"
@@ -91,6 +115,7 @@ private def sequence (r : Runner) : IO Unit := do
 
 def tests (r : Runner) (dir : System.FilePath) : IO Unit := do
   contractChecks dir
+  moveParam r
   repeatedChecks dir
   sequence r
   IO.println "Checked v31 cuts, transfers, invariant and rank controls, exact roots and cached loop Replay"

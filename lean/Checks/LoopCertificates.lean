@@ -12,6 +12,9 @@ def countdown : Contract :=
   {name := nameBytes "oath_input:demo.countdown", params := [.u8], result := .u8
    pre := positive, post := .predicate zero, witness := [1], wide := true}
 
+def mutMoveParam := {countdown with name := nameBytes "oath_input:demo.mut_move_param"}
+def loopMoveCases (bytes : List Nat) := moveCases bytes 358 370
+
 def repeated : Bounded :=
   {double with name := nameBytes "oath_input:demo.repeated", witness := 3}
 

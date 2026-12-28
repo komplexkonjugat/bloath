@@ -102,11 +102,8 @@ def layout (m : V31.Module) (name : List Nat) : Option Plan := do
   let f := entry.fn
   guard (f.id = m.entry ∧ m.names.filter (fun n => n.1 == m.entry) = [(m.entry,name)])
   guard (f.tail.clean && f.attrs.budget.isNone && f.returns)
-  guard ((f.params.map V31.Parameter.slot).Pairwise (· ≠ ·))
   let scalar := fun i => (V31.nth m.types i).bind Scalar.typeOf
-  let params ← f.params.mapM fun p => do
-    guard (p.convention ≠ 2)
-    return (p.slot,← scalar p.ty)
+  let params ← Scalar.entryParams f scalar
   let regs ← f.regs.mapM (typeOf m.types)
   let slots ← f.slots.mapM fun s => typeOf m.types s.ty
   let cuts ← plans f.blocks slots params

@@ -276,7 +276,8 @@ def main (args : List String) : IO Unit := do
        "Bounded.refuse"].all (fun n => generic.contains s!"Oath.BIR.Generic.Scalar.{n}") &&
       ["double_spec","order","reordered_refused","altered_refused","observed_stop","wrong_branch","runs"].all
         (fun n => generic.contains s!"Checks.Certificates.{n}") &&
-      ["certificate","clause_refusal","branch_refusal","frame_refusal","role_refusal"].all
+      ["certificate","move_certificate","inout_refusal","clause_refusal","branch_refusal",
+       "frame_refusal","role_refusal"].all
         (fun n => generic.contains s!"Refusal.generic_{n}") do
     throw (IO.userError "incomplete v31 execution certificates, contract adequacy or refusal proofs")
   unless ["Cond.invert_eval","Word.rhs_eval","Item.lift_valid","Item.lift_datum","indexGuard_iff",

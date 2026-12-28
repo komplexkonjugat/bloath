@@ -46,6 +46,18 @@ private def fresh (r : Runner) : IO Unit := do
     require "guarded: raw proof still checks, contract role no longer matches"
       (checkModule 2000000 changed ps && !guarded.validate b 256 changed)
 
+private def moveParam (r : Runner) : IO Unit := do
+  let some (_,blood) := r.executables | return
+  let out ← IO.Process.output {cmd := blood, args := #["prove","Checks/move.blood","demo.scalar_move",
+    "--emit-bir","--out",(r.dir / "scalar_move.ocp").toString]}
+  require s!"scalar_move: {out.stdout} {out.stderr}" (out.exitCode == 0)
+  let (m,ps) ← contract r.dir "scalar_move"
+  let b ← image r.dir "scalar_move"
+  require "scalar_move: checked proof and kernel fixture"
+    (checkModule 2000000 m ps && b == (← faultBytes "scalar_move"))
+  require "scalar_move: accept Move, refuse Inout and ParamInout independently"
+    (scalarMoveCases b fun wire _ => scalarMove.validate wire 64 m)
+
 private def negation (r : Runner) : IO Unit := do
   let some (_,blood) := r.executables | return
   let prove := fun (name file : String) (extra : Array String) => do
@@ -110,6 +122,7 @@ def tests (r : Runner) (dir : System.FilePath) : IO Unit := do
     require s!"{label}: signed word result" (decide (
       result bytes name [x] 24 .frozen = some (.returned y)))
   fresh r
+  moveParam r
   negation r
   IO.println "Checked v31 scalar certificates, ordered clauses and independent entry and live roles"
 

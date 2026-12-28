@@ -40,6 +40,8 @@ def readBIR : List Nat := fixture% "views/read"
 def callBIR : List Nat := fixture% "views/call"
 def cellsBIR : List Nat := fixture% "owned/cells"
 def nestBIR : List Nat := fixture% "owned/nest"
+def scalarMoveBIR : List Nat := fixture% "scalar_move"
+def mutMoveBIR : List Nat := fixture% "mut_move_param"
 
 -- Check the linked bytes through the generic machine, including the
 -- high-word midpoint and both outcomes of its entry requirement.
@@ -246,6 +248,23 @@ theorem generic_certificate :
       Generic.Execution p.image.code (Generic.Scalar.start l (values [260]) .frozen)
         (.returned (.word 1))) :=
   ⟨runs (fuel := 7) (by decide +kernel),runs (fuel := 24) (by decide +kernel)⟩
+
+theorem generic_move_certificate :
+    (∃ p l, Generic.V31.decodeModule scalarMoveBIR = some p ∧
+      layout p scalarMove.name = some l ∧
+      Generic.Execution p.image.code (Generic.Scalar.start l (values [1]) .contract)
+        (.returned (.word 1))) ∧
+    LoopCertificates.Executes mutMoveBIR LoopCertificates.mutMoveParam.name 1 0 .contract :=
+  ⟨runs (fuel := 64) (by decide +kernel),
+   LoopCertificates.runs (budget := 64) (fuel := 2) (by decide +kernel)⟩
+
+-- Each mutation still decodes. Refuse it at layout selection, before
+-- looking at the instructions that use the parameter or at either root.
+theorem generic_inout_refusal :
+    scalarMoveCases scalarMoveBIR (fun _ m => (layout m scalarMove.name).isSome) = true ∧
+    LoopCertificates.loopMoveCases mutMoveBIR
+      (fun _ m => (Generic.Loops.layout m LoopCertificates.mutMoveParam.name).isSome) = true :=
+  ⟨by decide +kernel,by decide +kernel⟩
 
 theorem generic_clause_refusal (h : Generic.Checked m D) :
     reordered.validate bytes fuel m = false ∧ impossible.validate bytes fuel m = false :=
@@ -831,6 +850,8 @@ end Refusal
 #print axioms Refusal.generic_simd
 #print axioms Refusal.generic_simd_refusal
 #print axioms Refusal.generic_certificate
+#print axioms Refusal.generic_move_certificate
+#print axioms Refusal.generic_inout_refusal
 #print axioms Refusal.generic_clause_refusal
 #print axioms Refusal.generic_branch_refusal
 #print axioms Refusal.generic_frame_refusal
@@ -878,6 +899,7 @@ run_cmd
               ``Refusal.generic_blame, ``Refusal.generic_call_refusal,
               ``Refusal.generic_floats, ``Refusal.generic_float_refusal,
               ``Refusal.generic_simd, ``Refusal.generic_simd_refusal,
+              ``Refusal.generic_move_certificate, ``Refusal.generic_inout_refusal,
               ``Refusal.generic_certificate, ``Refusal.generic_clause_refusal, ``Refusal.generic_branch_refusal,
               ``Refusal.generic_frame_refusal, ``Refusal.generic_role_refusal,
               ``Refusal.generic_loop_certificate, ``Refusal.generic_backedge_refusal,
