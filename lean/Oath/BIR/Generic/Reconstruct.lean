@@ -153,6 +153,8 @@ def step (p : Code) (l : Layout) (s : Store) : Option (Next × Origin) := do
 
 -- A single counter pays for both children, including repeated visits to
 -- a join. Depth bounds the recursion independently of the residual count.
+def pathDepth (work : Nat) := min work 128
+
 def walk (p : Code) (l : Layout) : Nat → Nat → Store → Option (Path × Nat)
   | 0,_,_ | _,0,_ => none
   | depth+1,budget+1,s => do

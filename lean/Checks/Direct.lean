@@ -181,6 +181,12 @@ private def primes (r : Runner) (dir : System.FilePath) : IO Unit := do
   let ocv ← Frame.readFile (dir / "direct-mask.ocv") Frame.maxGraphBytes
   let failure := Failure.mismatch 4 5
   let some g := Counter.scalar ocv hash 9 failure | throw (IO.userError "direct prime OCV2")
+  let run : Generic.Application := {wire := u,other := a,budget := 512,steps := 512}
+  let point : Generic.Selection := ⟨.difference,.signed 9,some (.signed 6),some q.interval⟩
+  let verify := Pin.verify (.counterexample (.reference bad a 9 4 failure)) point hash
+  require "direct v31 counterexample: shared reconstruction work and independent execution steps"
+    (verify run g && !verify {run with budget := 256} g && !verify {run with steps := 0} g &&
+      !verify {run with wire := b} g)
   require "direct prime OCV2 checks the reference theorem and re-evaluates both sides"
     (encodeGraph g == encodeGraph self && checkGraph Graph.maxFuel g &&
      !bad.validate a u pair && bad.validateCounter 9 4 failure a u g 512 &&

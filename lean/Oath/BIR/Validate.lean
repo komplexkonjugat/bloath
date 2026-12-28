@@ -193,10 +193,11 @@ def recursiveEdit (p : Generic.V31.Image) (src : List Nat)
       Generic.Batch.validate [row] src dst do throw "candidate BIR"
   return some ⟨request,i.fields,dst,false⟩
 
--- The canonical loop traversal charges both children against a single
--- counter. Use the same 256-node traversal as the v31 loop certificates;
--- recursive reconstruction retains its separate 128-node allowance.
-private def walkBudget (recursive : Bool) := if recursive then 128 else 256
+-- Scalar and loop paths retain the 128-step depth limit. The v31 traversal
+-- also charges both children and repeated joins to one work counter per
+-- image. Direct references can branch on domain checks before the body.
+private def walkBudget (recursive : Bool) (directReference := false) :=
+  if recursive then 128 else if directReference then 512 else 256
 
 def inspect (p : Selection) (manifest : String) (g : Graph) (src : List Nat)
     (opt : Option (Opt.Site × Option (List Nat))) : Except String (Option Proposal) := do
@@ -233,11 +234,13 @@ def direct (hash platform refName name : String) (d : Reference.Interval) (w : N
   unless l.abi == .report && r.abi == .report && l.target == octets platform && l.target == r.target do
     throw "reference ABI or platform"
   let recursive := Generic.Recursion.Direct.libraries g
-  let budget := walkBudget recursive
-  let some side := Generic.Recursion.Side.select a (octets refName) budget | throw "reference path"
-  let [(_,t)] := side.signature.params | throw "expected a unary reference"
-  let c : Reference.Request := ⟨octets refName,octets name,t,side.signature.result,d,w⟩
-  let request : Generic.Selection := ⟨.reference,.words [t] side.signature.result [w],none,some d⟩
+  let budget := walkBudget recursive true
+  let [⟨_,.number arg⟩] := l.inputs | throw "expected a unary reference"
+  let .number ret := l.result | throw "reference result"
+  let some t := Generic.Scalar.integer arg | throw "reference input width"
+  let some u := Generic.Scalar.integer ret | throw "reference result width"
+  let c : Reference.Request := ⟨octets refName,octets name,t,u,d,w⟩
+  let request : Generic.Selection := ⟨.reference,.words [t] u [w],none,some d⟩
   unless Pin.verify (.reference c ref) request hash {wire := src, other := ref, budget} g do
     throw "reference oath hash, BIR or original roots"
   if opt.isNone then return none
