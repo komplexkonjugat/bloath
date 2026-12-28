@@ -1037,6 +1037,61 @@ theorem generic_safety_resize_rows :
     openRow ([0,0,58] ++ vecField ++ [1,0,0]) {ownedLayout with slotKinds := [5]} := by
   decide +kernel
 
+open Multisite in
+theorem generic_safety_array_rows :
+    let l := arrayLayout 32 4
+    openRow (arrayCopy.set 3 1) l ∧ openRow (arrayCopy.set 3 2) l ∧
+    openRow (arrayCopy.set 4 2) l ∧ openRow (arrayCopy.set 2 4) l ∧
+    openRow arrayCopy (arrayLayout 64 3) ∧
+    openRow arrayCopy {l with types := l.types.set 1 (.float 64)} ∧
+    openRow arrayCopy {l with types := l.types.set 1 (.number ⟨32,false⟩)} ∧
+    row vecSet {ownedLayout with slotKinds := [4],types := vecTypes.set 0 (.float 64)} = none := by
+  decide +kernel
+
+theorem generic_safety_payload (t : Generic.Simd) (a : Facts) (multi : 2 ≤ t.count)
+    (live : a.vector t (.reg x) = some true) (d : Loc) :
+    let n := t.format.nan
+    t.Choice (.reduceAdd x) (.word n) (.word (n+1)) ∧
+    simdStep a d t (.reduceAdd x) ⟨n,n⟩ = none := by
+  intro n
+  exact ⟨.sum rfl multi (Generic.Produced.alternative _).1,
+    narrow_nan live multi (fun h => Nat.not_succ_le_self n h.2)⟩
+
+theorem generic_safety_transport (f : Generic.FP) (x : Nat) :
+    ¬ (Generic.Simd.mk f 1).Choice (.reduceAdd x) (.word f.nan) (.word (f.nan+1)) ∧
+    ¬ (Generic.FP.Op.bitcast f x).Choice f.nan (f.nan+1) ∧
+    ¬ Generic.Produced f f.nan (f.infinity+1) ∧
+    ¬ Generic.Produced f f.nan (2^f.width+f.nan) := by
+  refine ⟨?_,Nat.ne_of_lt (Nat.lt_succ_self _),?_,?_⟩
+  · intro step
+    have eq := step.exact (fun _ _ _ bad => nomatch bad) (fun _ _ => Nat.lt_succ_self _)
+    exact Nat.ne_of_lt (Nat.lt_succ_self _) (Generic.Datum.word.inj eq)
+  · intro bad
+    have high := bad.bounds.1
+    exact (by cases f <;> decide : ¬ f.nan ≤ f.infinity+1) high
+  · intro bad
+    exact Nat.not_lt_of_ge (Nat.le_add_right ..) bad.bounds.2
+
+theorem generic_safety_inactive :
+    let a : Facts := {
+      base := (Head.mk [] [] []).start
+      data := fun _ => some (.fields (.variant 0 0) [byteRange])}
+    let read := fun (b : Facts) k => advanceFacts (loop false).closure b
+      (.variantRead 0 0 (.slot 0) k 0 []) byteRange false
+    (read a 0).isSome ∧ (read a 1).isNone ∧ (read (a.released 0) 0).isNone ∧
+      (advanceFacts (loop false).closure a (.update 0 1 [(.variant 0 1,0)] false) zero false).isNone := by
+  decide +kernel
+
+theorem generic_safety_effects :
+    let a := Facts.plain (Head.mk [] [] []).start
+    let c : Closure := ⟨[(⟨1,0,0⟩,{action := .effect []})],0,[(1,0)]⟩
+    (callStep c a 0 64 1 [] sizes).isNone ∧
+    (callStep {c with readOnly := []} a 0 64 1 [] sizes).isNone ∧
+    (advanceFacts c a (.effect []) sizes false).isNone ∧
+    (advanceFacts c a (.effect []) sizes true).isNone ∧
+    check (loop false) [] {plan with sites := []} = false := by
+  decide +kernel
+
 end
 
 open Reference in
@@ -1299,6 +1354,11 @@ end Refusal
 #print axioms Refusal.generic_safety_extent
 #print axioms Refusal.generic_safety_boundary
 #print axioms Refusal.generic_safety_resize_rows
+#print axioms Refusal.generic_safety_array_rows
+#print axioms Refusal.generic_safety_payload
+#print axioms Refusal.generic_safety_transport
+#print axioms Refusal.generic_safety_inactive
+#print axioms Refusal.generic_safety_effects
 #print axioms Refusal.cell_gap
 #print axioms Refusal.visits_run
 #print axioms Refusal.late_run
@@ -1361,7 +1421,10 @@ run_cmd
               ``Refusal.generic_safety_guard, ``Refusal.generic_safety_transfer,
               ``Refusal.generic_safety_stale, ``Refusal.generic_safety_gap,
               ``Refusal.generic_safety_alias, ``Refusal.generic_safety_extent,
-              ``Refusal.generic_safety_boundary, ``Refusal.generic_safety_resize_rows] do
+              ``Refusal.generic_safety_boundary, ``Refusal.generic_safety_resize_rows,
+              ``Refusal.generic_safety_array_rows, ``Refusal.generic_safety_payload,
+              ``Refusal.generic_safety_transport, ``Refusal.generic_safety_inactive,
+              ``Refusal.generic_safety_effects] do
     for ax in ← collectAxioms thm do
       unless [``propext, ``Quot.sound].contains ax do
         throwError "{thm} depends on forbidden axiom {ax}"

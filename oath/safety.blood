@@ -139,7 +139,8 @@ fn safety_spec(src: [u8], image: WireImage, proof: SafetyProof) -> oath.core.Mod
        proof.plan.sites.len() > (oath.core.MAX_DECLARATIONS-2)/2 ||
        selected_requests(image,frame,proof.plan)? != proof.requests { fail bad }
     let flow = input_flow(image,frame,proof.support)?
-    let c = conditions(flow,proof.plan)?
+    let m = image.wire.module
+    let c = conditions(flow,proof.plan,enum_dispatch(m,m.functions[frame].function))?
     for i in 0..world.support.len() {
         let r = world.support[i]
         c.flow.le(r.lo,world.witness[i])
@@ -173,10 +174,43 @@ fn inferred_indices(src: [u8], image: WireImage) -> Option<SafetyVerdict> fails 
     let frame = image.entry_frame
     verify_original(image,frame)?
     inferred_prefix(mut flow,mut plan)?
-    let definition = image.wire.module.entry
+    let m = image.wire.module
+    let definition = m.entry
     let sites = [OptSite { definition, frame, block: i, instruction: positions[i][j] } for (i,j) in plan.sites]
     let key = ("oath.inferred.index.v3",sha(src),plan.clone())
-    let spec = safety_module(sha(blood.codec.pack(key).view_of()),conditions(flow,plan)?,sites)?
+    let checks = conditions(flow,plan,enum_dispatch(m,m.functions[frame].function))?
+    let spec = safety_module(sha(blood.codec.pack(key).view_of()),checks,sites)?
+    let proof = safety_certificate(spec,sites.len())?
+    let (usage,nodes) = check_safety_module(spec,proof.view_of())?
+    .Some(SafetyVerdict { verdict: "PROVED", remaining: [], sites, usage, nodes })
+}
+
+// A frame containing only inferred arithmetic still has obligations.
+// Re-establish every one from the typed entry. Never turn these rows
+// into edit requests, and do not accept a prefix or a partial selection.
+fn inferred_arithmetic(src: [u8], image: WireImage) -> Option<SafetyVerdict> fails { Problem } {
+    let frame = image.entry_frame
+    let m = image.wire.module
+    let f = m.functions[frame].function
+    let .Ok(data) = closed_entry_data(image,[]) else { return .None }
+    let flow = frame_flow(f,m.types,m.entry,false,data)?
+    let required: Vec<(u64,u64)> = []
+    for i in 0..flow.blocks.len() {
+        for j in 0..flow.blocks[i].ops.len() {
+            let a = flow.blocks[i].ops[j]
+            if a.checked || a.rule is .Opaque | .Load | .Store | .Pop { return .None }
+            if !stock_arithmetic(f.blocks[i].insts[j]) { continue }
+            flow.blocks[i].ops[j].checked = true
+            required.push((i,j))
+        }
+    }
+    if required.len() == 0 { return .None }
+    let plan = propose_ranges(flow) ?? return .None
+    if plan.sites != required || plan.results.any(|row| row.any(|r| r.shape is .Unknown)) { return .None }
+    verify_original(image,frame)?
+    let sites = [OptSite { definition: f.def, frame, block: i, instruction: j } for (i,j) in required]
+    let key = ("oath.inferred.arithmetic.v1",sha(src),plan.clone())
+    let spec = safety_module(sha(blood.codec.pack(key).view_of()),conditions(flow,plan,data.dispatch)?,sites)?
     let proof = safety_certificate(spec,sites.len())?
     let (usage,nodes) = check_safety_module(spec,proof.view_of())?
     .Some(SafetyVerdict { verdict: "PROVED", remaining: [], sites, usage, nodes })
@@ -235,10 +269,9 @@ priv fn check_safety_module(spec: oath.core.Module, certificate: [u8]) -> (oath.
     (usage,nodes)
 }
 
-// Zero proposed edits says nothing about safety. For a guard-free frame,
-// require a closed transfer for every operation and check the complete
-// flow theorem on the original. There is no guard theorem or edit request.
-fn guard_free_flow(src: [u8], image: WireImage, params: Vec<str>) -> Result<(oath.core.Usage,u64),str> fails { Problem } {
+// The same entry restrictions apply whether the frame has no guards
+// or only arithmetic that Blood has already inferred.
+priv fn closed_entry_data(image: WireImage, params: Vec<str>) -> Result<SafetyData,str> {
     let m = image.wire.module
     let f = m.functions[image.entry_frame].function
     // A marked unary i64 entry uses the bounded reference policy.
@@ -272,15 +305,29 @@ fn guard_free_flow(src: [u8], image: WireImage, params: Vec<str>) -> Result<(oat
         return .Err(if mode is .Inout { "mut parameter $name" } else { "move parameter $name" })
     }
     if !f.blocks.any(|b| b.term is .Return) { return .Err("no return block") }
-    let flow = frame_flow(f,m.types,m.entry,true,data)?
-    let dispatch = enum_dispatch(m,f)
-    if dispatch is .Some(d) {
-        for (block,read) in d.reads { flow.blocks[block].ops[0] = read }
+    .Ok(move data)
+}
+
+// Zero proposed edits says nothing about safety. For a guard-free frame,
+// require a closed transfer for every operation and check the complete
+// flow theorem on the original. There is no guard theorem or edit request.
+fn guard_free_flow(src: [u8], image: WireImage, params: Vec<str>, admission: Option<Source> = .None)
+    -> Result<(oath.core.Usage,u64),str> fails { Problem }
+{
+    let m = image.wire.module
+    let f = m.functions[image.entry_frame].function
+    let data = match closed_entry_data(image,params) {
+        .Ok(data) => move data
+        .Err(reason) => return .Err(move reason)
     }
+    let flow = frame_flow(f,m.types,m.entry,true,data)?
+    let dispatch = data.dispatch
     for i in 0..f.blocks.len() {
         let b = f.blocks[i]
         if !(b.term is .Return | .Jump | .Branch | .Switch) {
             if dispatch is .Some(d) && b.id == d.fallback { continue }
+            if admission is .Some(source) && b.term is .Trap { kind: .RequiresViolation, origin } &&
+               entry_requirement(f,source,b.id,origin) { continue }
             return .Err(if b.term is .Trap { "Trap" } else { "Interrupt" })
         }
         for j in 0..b.insts.len() {
@@ -288,7 +335,7 @@ fn guard_free_flow(src: [u8], image: WireImage, params: Vec<str>) -> Result<(oat
             // In particular, inferred indices, NoWrap, NonZero and
             // InRange still have premises even without an emitted check.
             if a.checked || !(a.rule is .Literal | .Copy | .Take | .Cast | .Compare | .Fill | .Length | .Mask | .Bits |
-                .PureOpaque | .PureStore | .Empty ||
+                .PureOpaque | .PureStore | .Empty | .QuietNaN ||
                 b.insts[j].op is .Binary { op: .IntAddWrap | .IntSubWrap | .IntMulWrap, .. } && !(a.rule is .Opaque)) {
                 let inst = b.insts[j]
                 if inst.op is .Binary { op, .. } && binary_rule(op) is .Some((name,_,_)) { return .Err(name) }
@@ -302,8 +349,7 @@ fn guard_free_flow(src: [u8], image: WireImage, params: Vec<str>) -> Result<(oat
     if plan.results.any(|row| row.any(|r| r.shape is .Unknown)) { return .Err("unproved flow") }
     verify_original(image,image.entry_frame)?
     let key = ("oath.guard-free.v1",sha(src),plan.clone())
-    let checks = conditions(flow,plan)?
-    if dispatch is .Some(d) { checks.flow.include_all(d.coverage) }
+    let checks = conditions(flow,plan,dispatch)?
     let spec = safety_module(sha(blood.codec.pack(key).view_of()),checks,[])?
     let proof = safety_certificate(spec,0)?
     .Ok(check_safety_module(spec,proof.view_of())?)

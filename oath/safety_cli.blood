@@ -67,7 +67,7 @@ fn SafetyReview.render(s: SafetyReview, file: str) -> str {
         else { ", ${s.open_sites.len()} unmodeled sites" }
     let text = "  safety      ${s.checked.len()+s.inferred.len()} proved, ${s.remaining.len()+s.stock_only.len()} remaining$open (read-only)\n"
     if s.guard_free { text = "  safety      guard-free function, all operations checked (read-only)\n" }
-    for site in s.inferred { text.push("  proved      ${site.label()} index < length (already inferred by Blood)\n") }
+    for site in s.inferred { text.push("  proved      ${site.label()} guard (already inferred by Blood)\n") }
     for site in s.stock_only { text.push("  goal        ${site.label()} index < length (inferred by Blood, unverified by Blood Oath)\n") }
     for row in s.checked {
         text.push("  proved      ${row.site.label()} ${row.operation}: ${row.obligation} at ${row.at.render(file)}\n")
@@ -144,6 +144,12 @@ priv fn safety_goal(inst: compiler.BirInst, types: Vec<compiler.BirTypeNode>, so
     .Some(SafetyGoal { site, operation: op, at: source.location(inst.origin), obligation: goal })
 }
 
+fn stock_arithmetic(inst: compiler.BirInst) -> bool {
+    inst.op is .Unary { op: .IntNegNoWrap, .. } |
+        .Binary { op: .IntAddNoWrap | .IntSubNoWrap | .IntMulNoWrap | .IntDivNonZero |
+                      .IntRemNonZero | .ShlInRange | .ShrInRange, .. }
+}
+
 // Inventory the bounds mode even if the element or its ownership
 // transfer is unsupported. Only a modeled operation can enter replay.
 priv fn stock_index(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst: compiler.BirInst,
@@ -208,8 +214,8 @@ priv fn constant_length_trap(f: compiler.BirFunction, trap: u32) -> bool {
 // Only the rejecting edge of an actual source requirement at the entry
 // restricts its domain. The trap stays in the executable. No other edge
 // (including a later jump into the same trap) can use this exception.
-priv fn entry_requirement(f: compiler.BirFunction, source: Source, trap: u32, origin: Option<u32>) -> bool {
-    if trap == 0 || f.blocks[trap.to_u64()].insts.len() != 0 { return false }
+fn entry_requirement(f: compiler.BirFunction, source: Source, trap: u32, origin: Option<u32>) -> bool {
+    if trap == 0 || trap.to_u64() >= f.blocks.len() || f.blocks[trap.to_u64()].insts.len() != 0 { return false }
     let found = false
     for b in f.blocks {
         match b.term {
@@ -225,6 +231,14 @@ priv fn entry_requirement(f: compiler.BirFunction, source: Source, trap: u32, or
         }
     }
     found
+}
+
+// A local safety verdict is conditional on entry admission. It cannot
+// establish an ensures clause or reinterpret a callee's failed contract.
+priv fn safety_admission(f: compiler.BirFunction, source: Source) -> bool {
+    if source.clauses.len() == 0 { return true }
+    if source.clauses.len() != 1 || source.checks.len() != 1 || source.checks[0].promise { return false }
+    f.blocks.any(|b| b.term is .Trap { kind: .RequiresViolation, origin } && entry_requirement(f,source,b.id,origin))
 }
 
 fn review_safety(src: [u8], image: WireImage, source: Source, proof: Option<SafetyProof>,
@@ -250,12 +264,19 @@ fn review_safety(src: [u8], image: WireImage, source: Source, proof: Option<Safe
     }
     let eligible = s.unmodeled.len() == 0
     s.inventory(f,m.types,source,proof,.Some(m.entry),safety_data(m,f,image.calls),frame)
-    if bounds.len() == 0 && proof is .None && source.clauses.len() == 0 && s.inferred.len() == 0 &&
+    if bounds.len() == 0 && proof is .None && safety_admission(f,source) && s.inferred.len() == 0 &&
        s.remaining.len() == 0 && s.stock_only.len() == 0 && eligible &&
        (s.unmodeled.len() == 0 || f.blocks.len() != 0 && f.blocks[0].term is .Switch) {
+        if s.unmodeled.len() == 0 && f.blocks.any(|b| b.insts.any(|i| stock_arithmetic(i))) &&
+           inferred_arithmetic(src,image)? is .Some(v) {
+            s.inferred = move v.sites
+            s.nodes += v.nodes
+            s.fuel += v.usage.fuel
+            return s
+        }
         // An exhaustive entry switch can discharge its fallback trap
         // and matching reads together. On refusal keep the raw inventory.
-        match guard_free_flow(src,image,source.params)? {
+        match guard_free_flow(src,image,source.params,.Some(source.clone()))? {
             .Err(why) => if s.unmodeled.len() == 0 { s.unmodeled_once(why) }
             .Ok((usage,nodes)) => return SafetyReview { guard_free: true, nodes, fuel: usage.fuel }
         }
@@ -279,6 +300,7 @@ fn SafetyReview.inventory(mut s: SafetyReview, f: compiler.BirFunction, types: V
         let end = OptSite { definition: f.def, frame, block: b.id.to_u64(), instruction: b.insts.len() }
         match b.term {
             .Trap { kind: .RequiresViolation, origin } if entry == .Some(f.def) && entry_requirement(f,source,b.id,origin) => {}
+            .Trap { kind: .AssertionFailed, origin: .None } if data.dispatch is .Some(d) && b.id == d.fallback => {}
             .Trap { kind: .BoundsCheck, .. } if proof is .Some && constant_length_trap(f,b.id) => {}
             .Trap { kind, origin } => s.record_open(end,"Trap (${compiler.trap_name(kind)})",source.location(origin))
             .Interrupt { origin } => s.record_open(end,"Interrupt",source.location(origin))
@@ -287,6 +309,9 @@ fn SafetyReview.inventory(mut s: SafetyReview, f: compiler.BirFunction, types: V
         for j in 0..b.insts.len() {
             let inst = b.insts[j]
             let a = safety_action(f,types,inst,data)
+            if j == 0 && data.dispatch is .Some(d) {
+                for (block,read) in d.reads { if block == b.id.to_u64() { a = read } }
+            }
             let site = OptSite { definition: f.def, frame, block: b.id.to_u64(), instruction: j }
             if a.rule is .Opaque && borrowed_index(f,types,inst,data) is .None {
                 s.record_open(site,compiler.bir_op_name(inst.op),source.location(inst.origin))
@@ -446,7 +471,8 @@ priv fn inspect_safety(tool: Compiler, mut batch: Checkout, input: Capture, opt:
     } else if s.conditional.len() != 0 {
         r.verdict = "CONDITIONAL"
         r.reason = "the listed bounds remain obligations; other checks are unchanged"
-    } else if s.complete() && source.clauses.len() == 0 {
+    } else if s.complete() && (source.clauses.len() == 0 || opt.safety &&
+               safety_admission(image.wire.module.functions[image.entry_frame].function,source)) {
         // This path is also reachable when the ordinary entry cannot
         // link. A local bound cannot stand in for a sibling attachment.
         let file = if input.single_file { opt.file.clone() } else { "${input.root}/${source.file}" }
@@ -465,9 +491,9 @@ priv fn inspect_safety(tool: Compiler, mut batch: Checkout, input: Capture, opt:
     r
 }
 
-// Keep checked rewrites separate from read-only observations. If every
-// index was inferred, use the exact positions from the independent review
-// and the full original CFG. Never export a shortened or expanded prefix.
+// Keep checked rewrites separate from read-only observations. For inferred
+// guards, use the exact positions from the independent review and the full
+// original CFG. Never export a shortened or expanded prefix.
 fn export_safety_plan(image: WireImage, proof: Option<SafetyProof>, review: SafetyReview)
     -> Vec<u8> fails { Problem }
 {
@@ -477,8 +503,8 @@ fn export_safety_plan(image: WireImage, proof: Option<SafetyProof>, review: Safe
         if p.support.len() != 0 { fail Problem { why: "conditional safety plan" } }
         return safety_plan_bytes(m,frame,p.plan,false)?
     }
-    let bad = Problem { why: "no closed memory guards to export" }
-    if review.inferred.len() == 0 { fail bad }
+    let bad = Problem { why: "no closed safety plan to export" }
+    if review.inferred.len() == 0 && !review.guard_free { fail bad }
     let flow = safety_flow(m,frame,true,image.calls)?
     let plan = propose_ranges(flow) ?? fail bad
     if plan.results.any(|row| row.any(|r| r.shape is .Unknown)) { fail bad }
@@ -487,10 +513,11 @@ fn export_safety_plan(image: WireImage, proof: Option<SafetyProof>, review: Safe
         if k.definition != m.entry || k.frame != frame || k.block >= flow.blocks.len() ||
            k.instruction >= flow.blocks[k.block].ops.len() { fail bad }
         let a = flow.blocks[k.block].ops[k.instruction]
-        if a.checked || !(a.rule is .Load | .Store | .Pop) { fail bad }
+        let inst = m.functions[frame].function.blocks[k.block].insts[k.instruction]
+        if a.checked || !(a.rule is .Load | .Store | .Pop || stock_arithmetic(inst)) { fail bad }
         plan.sites.push((k.block,k.instruction))
     }
-    safety_plan_bytes(m,frame,plan,true)?
+    safety_plan_bytes(m,frame,plan,!review.guard_free)?
 }
 
 // Service wiring can require a real binary root.

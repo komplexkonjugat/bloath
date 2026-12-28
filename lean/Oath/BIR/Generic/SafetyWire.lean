@@ -12,6 +12,7 @@ def scalar : V31.Kind → Option Integer
   | .unit => some ⟨0,false⟩
   | .boolean => some ⟨1,false⟩
   | .number t => some t
+  | .float w => (FP.ofWidth w).map fun f => ⟨f.width,false⟩
   | _ => none
 
 def element (m : V31.Module) (i : Nat) : Option Integer := do
@@ -21,11 +22,36 @@ def element (m : V31.Module) (i : Nat) : Option Integer := do
 
 def CellType.sequence (m : V31.Module) (elem : Nat) (storage : Storage) : Option CellType := do
   let t ← element m elem
-  return ⟨t,some (.seq ⟨t.bits,storage⟩)⟩
+  return ⟨t,some (.seq ⟨t.bits,storage⟩),none⟩
 
 def CellType.buffer (m : V31.Module) (elem : Nat) (shared : Bool) : Option CellType := do
   let t ← element m elem
-  return ⟨t,some (.buf t.bits shared)⟩
+  return ⟨t,some (.buf t.bits shared),none⟩
+
+def wordFields (m : V31.Module) (ts : List Nat) : Option (List Interval) :=
+  ts.mapM fun t => (element m t).map full
+
+def arms (m : V31.Module) (decl : Nat) : Option (List (List Interval)) := do
+  let [e] := m.enums.filter (·.id == decl) | none
+  let (_,layout) ← e.layout
+  layout.variants.mapM (wordFields m)
+
+def details (m : V31.Module) (ty : Nat) : Option Info := do
+  match ← V31.nth m.types ty with
+  | .floatLanes w n =>
+    guard (0 < n ∧ n ≤ 64)
+    return .lanes ⟨← FP.ofWidth w,n⟩ false
+  | .tuple ts => return .fields .tuple (← wordFields m ts)
+  | .record id =>
+    let [r] := m.structs.filter (·.id == id) | none
+    let (_,ts) ← r.layout m.types
+    return .fields (.record id) (← wordFields m ts)
+  | .enumeration id => return .sum id (← arms m id)
+  | _ => none
+
+def aggregate (m : V31.Module) (ty role : Nat) : Option CellType := do
+  guard (role ≠ 5 ∧ (details m ty).isSome)
+  return ⟨⟨0,false⟩,none,some ty⟩
 
 -- A view carries its referent's extent. A register and an owned array
 -- slot have value semantics; a borrowed fixed array is a read-only view.
@@ -47,12 +73,14 @@ def describe (m : V31.Module) (ty role : Nat) : Option CellType := do
   | .buffer i => CellType.buffer m i (role == 5)
   | .record id =>
     let [r] := m.structs.filter (·.id == id) | none
-    let some (_,[field]) := r.layout m.types | none
-    let some (.buffer i) := V31.nth m.types field | none
-    CellType.buffer m i (role == 5)
+    if let some (_,[field]) := r.layout m.types then
+      if let some (.buffer i) := V31.nth m.types field then
+        return ← CellType.buffer m i (role == 5)
+    aggregate m ty role
+  | .tuple _ | .enumeration _ | .floatLanes .. => aggregate m ty role
   | _ =>
     guard (role ≠ 5)
-    return ⟨← scalar k,none⟩
+    return ⟨← scalar k,none,none⟩
 
 def parameter (m : V31.Module) (f : V31.Function) (arg : V31.Parameter) : Option (Loc × CellType) := do
   let s ← V31.nth f.slots arg.slot
@@ -60,9 +88,9 @@ def parameter (m : V31.Module) (f : V31.Function) (arg : V31.Parameter) : Option
   let t ← describe m s.ty s.kind
   match ← V31.nth m.types arg.ty with
   | .view _ => guard (arg.convention = 0 ∧ s.kind = 4)
-  | .record _ | .buffer _ =>
+  | .record _ | .buffer _ | .enumeration _ | .tuple _ | .floatLanes .. =>
     guard ((arg.convention = 0 ∧ s.kind = 4) ∨ (arg.convention = 1 ∧ s.kind = 5) ∨
-      (arg.convention = 2 ∧ s.kind = 3))
+      (arg.convention = 2 ∧ s.kind = 3) ∨ (arg.convention = 0 ∧ s.kind = 2 ∧ t.aggregate.isSome))
   | _ => let _ ← Entry.parameter m f arg
   return (.slot s.id,t)
 
@@ -72,7 +100,7 @@ def signature (m : V31.Module) : Option (Layout × List (Loc × CellType) × Lis
   let f := frame.fn
   guard (f.tail.clean && f.attrs.budget.isNone && f.returns)
   guard ((f.params.map V31.Parameter.slot).Pairwise (· ≠ ·))
-  guard ((V31.nth m.types f.result).bind scalar).isSome
+  guard (((V31.nth m.types f.result).bind scalar).isSome || (details m f.result).isSome)
   let slots ← f.slots.mapM fun s => describe m s.ty s.kind
   let regs ← f.regs.mapM fun i => describe m i 0
   let cells := slots ++ regs
@@ -80,23 +108,37 @@ def signature (m : V31.Module) : Option (Layout × List (Loc × CellType) × Lis
   let params ← f.params.mapM (parameter m f)
   return (⟨f.slots.length,cells⟩,params,f.blocks.map (·.rows.length))
 
+-- A first payload read is a demand on all incoming edges. The row
+-- supplies no evidence that the scrutinee is in the requested arm.
+def demand (m : V31.Module) (b : Nat) : Option (Loc × Info) := do
+  let i ← fetch m.image.code ⟨m.entry,b,0⟩
+  let .variantRead _ decl src k .. := i.action | none
+  let fields ← Wire.itemAt (← arms m decl) k
+  return (src,.fields (.variant decl k) fields)
+
 def recover (m : V31.Module) : Option FrameCode :=
-  (signature m).map fun (l,params,ns) => ⟨m.image.code,m.entry,l,params,ns⟩
+  (signature m).map fun (l,params,ns) =>
+    let inputs := params.filterMap fun (x,t) => (t.aggregate.bind (details m)).map (x,·)
+    let cuts := (List.range ns.length).map fun b =>
+      if b = 0 then inputs else (demand m b).toList
+    let arities := m.frames.filterMap fun f => f.fn.readArity.map (f.fn.id,·)
+    ⟨m.image.code,m.entry,l,params,ns,cuts,arities⟩
 
 def Layout.location (l : Layout) (i : Nat) : Loc :=
   if i < l.slots then .slot i else .reg (i-l.slots)
 
 def readType : Read CellType := do
-  let shape ← tag 6
+  let shape ← tag 7
   let t := Integer.mk (← uint 64) (← V31.bit)
   let n ← u64
-  guard (shape = 1 ∨ shape = 3 ∨ n = 0)
+  guard (shape = 1 ∨ shape = 3 ∨ shape = 6 ∨ n = 0)
   match shape with
-  | 0 => return ⟨t,none⟩
-  | 1 => return ⟨t,some (.seq ⟨t.bits,.owned n⟩)⟩
-  | 2 => return ⟨t,some (.seq ⟨t.bits,.slice none⟩)⟩
-  | 3 => return ⟨t,some (.seq ⟨t.bits,.slice (some n)⟩)⟩
-  | _ => return ⟨t,some (.buf t.bits (shape == 5))⟩
+  | 0 => return ⟨t,none,none⟩
+  | 1 => return ⟨t,some (.seq ⟨t.bits,.owned n⟩),none⟩
+  | 2 => return ⟨t,some (.seq ⟨t.bits,.slice none⟩),none⟩
+  | 3 => return ⟨t,some (.seq ⟨t.bits,.slice (some n)⟩),none⟩
+  | 6 => return ⟨t,none,some n⟩
+  | _ => return ⟨t,some (.buf t.bits (shape == 5)),none⟩
 
 -- Unknown and Data carry no usable fact. In particular a backing-field
 -- reference cannot become a length-bearing object at the next head.
@@ -111,8 +153,8 @@ def readHead (l : Layout) : Read Head := do
   guard ((← V31.count) = l.cells.length)
   let cells ← l.cells.zipIdx.mapM fun (t,i) => do
     let (shape,z) ← readCell
-    guard ((shape = 1 → t.kind.isNone) ∧ (shape = 2 → t.kind.isSome) ∧
-      (shape = 3 → t.kind.isSome))
+    guard ((shape = 1 → t.scalar.isSome) ∧ (shape = 2 → t.kind.isSome) ∧
+      (shape = 3 → (t.kind.isSome || t.aggregate.isSome)))
     return (l.location i,shape,t.kind,z)
   let ds ← vec 64 do
     let x ← idBelow l.cells.length
@@ -123,7 +165,9 @@ def readHead (l : Layout) : Read Head := do
   return ⟨words,ds,objects⟩
 
 def resultShape (l : Layout) : Action → Nat
-  | .copy d _ _ => if (l.kind d).isSome then 2 else 1
+  | .copy d _ _ => if l.data d then 3 else if (l.kind d).isSome then 2 else 1
+  | .simd _ _ (.reduceAdd _) _ => 1
+  | .simd .. | .make .. | .array .. | .update .. => 3
   | .fill .. | .empty .. | .resize ..
   | .guard (.store ..) _ | .guard (.bufSet ..) _ => 2
   | .bufField .. | .drop .. => 3
@@ -147,6 +191,10 @@ def readPlan (p : FrameCode) : Read Plan := do
       guard (shape = resultShape l inst.action)
       return i
   let sites ← V31.vector do return Site.mk p.entry (← uint) (← uint)
+  -- Empty selections are reserved for a closed, guard-free entry.
+  -- A deleted selection row cannot turn a guarded plan into one.
+  if sites.isEmpty then
+    guard (!inferred && p.guardFree)
   return ⟨l,heads,results,sites,inferred⟩
 
 def decodePlan (p : FrameCode) (bytes : List Nat) := readExact V31.maxWireBytes (readPlan p) bytes
@@ -163,7 +211,8 @@ theorem validate_sound (ok : validate original candidate targets) :
     ∃ m p pl, V31.decodeModule original = some m ∧ V31.decode original = some m.image ∧
       recover m = some p ∧ decodePlan p candidate = some pl ∧ check p targets pl ∧
       ∀ s (w : World), p.Input s w.memory →
-        (∀ t u, Reachable m.image.code (.run s,w) (.run t,u) → Invariant p pl t u.memory) ∧
+        (∀ t u, WideReachable m.image.code (.run s,w) (.run t,u) → Executing p pl t u) ∧
+        WideGuards p targets (.run s,w) ∧
         Guards p targets (.run s,w) ∧
         Safe m.image.code targets (.run s,w) ∧
         Equivalent m.image.code (rewrite m.image.code targets) (.run s,w) := by
@@ -173,7 +222,7 @@ theorem validate_sound (ok : validate original candidate targets) :
   refine ⟨m,p,pl,wire,by rw [V31.decode,wire]; rfl,frame,plan,pass,?_⟩
   intro s w input
   rw [← (recovered frame).1]
-  exact ⟨fun _ _ visit => inductive_plan pass input visit,guards pass input,
+  exact ⟨fun _ _ visit => inductive_plan pass input visit,wide_guards pass input,guards pass input,
     sound pass input,equivalent pass input⟩
 
 end Oath.BIR.Generic.Safety

@@ -11,7 +11,7 @@ set_option backward.match.sparseCases false
 
 def byteTy : Integer := ⟨8,false⟩
 def layout : Safety.Layout :=
-  ⟨2,[byteTy,byteTy,byteTy,byteTy,⟨1,false⟩,byteTy,byteTy,byteTy].map (⟨·,none⟩)⟩
+  ⟨2,[byteTy,byteTy,byteTy,byteTy,⟨1,false⟩,byteTy,byteTy,byteTy].map (⟨·,none,none⟩)⟩
 
 def rows (b : Nat) (ops : List Action) : Code :=
   ops.zipIdx.map fun (act,pc) => (⟨0,b,pc⟩,{action := act})
@@ -19,7 +19,7 @@ def rows (b : Nat) (ops : List Action) : Code :=
 def loop (overwrite := false) : FrameCode where
   entry := 0
   layout := layout
-  params := [(.slot 0,⟨byteTy,none⟩)]
+  params := [(.slot 0,⟨byteTy,none,none⟩)]
   lengths := [2,3,7,1]
   code :=
     rows 0 [.literal 0 0,.copy (.slot 1) (.reg 0) false,.jump 1] ++
@@ -46,7 +46,7 @@ def ranges (sumHi := 255) : List (List Interval) :=
 def plan : Plan := ⟨layout,cuts,ranges,targets,false⟩
 
 def changed (t : Integer) : Plan :=
-  {plan with layout := {layout with cells := layout.cells.set 2 ⟨t,none⟩}}
+  {plan with layout := {layout with cells := layout.cells.set 2 ⟨t,none,none⟩}}
 
 def visit (n : Nat) : Option Site := do
   let (.run s,_) ← Multisite.walk (loop false).code (Scalars.start 0 [2] .frozen) n | none
@@ -63,19 +63,19 @@ theorem all_visits (w : World) (input : (loop false).Input s w.memory) :
 -- establishes a bound there. The body admits an intervening operation
 -- so the refusal suite can check what survives a mutation or a move.
 def sizeTy : Integer := ⟨64,false⟩
-def bufferTy : CellType := ⟨byteTy,some (.buf 8 false)⟩
+def bufferTy : CellType := ⟨byteTy,some (.buf 8 false),none⟩
 def sizes := full sizeTy
 def byteRange := full byteTy
 def zero : Interval := ⟨0,0⟩
 def buf : Object := ⟨.buf 8 false,sizes⟩
 def bufferLayout : Safety.Layout :=
-  ⟨3,[bufferTy,bufferTy,⟨sizeTy,none⟩,⟨sizeTy,none⟩,⟨sizeTy,none⟩,⟨⟨1,false⟩,none⟩,
-      ⟨byteTy,none⟩,⟨sizeTy,none⟩,bufferTy]⟩
+  ⟨3,[bufferTy,bufferTy,⟨sizeTy,none,none⟩,⟨sizeTy,none,none⟩,⟨sizeTy,none,none⟩,⟨⟨1,false⟩,none,none⟩,
+      ⟨byteTy,none,none⟩,⟨sizeTy,none,none⟩,bufferTy]⟩
 
 def memory (change : Action) (slot := 0) : FrameCode where
   entry := 0
   layout := bufferLayout
-  params := [(.slot 0,bufferTy),(.slot 1,bufferTy),(.slot 2,⟨sizeTy,none⟩)]
+  params := [(.slot 0,bufferTy),(.slot 1,bufferTy),(.slot 2,⟨sizeTy,none,none⟩)]
   lengths := [3,4,1]
   code :=
     rows 0 [.copy (.reg 0) (.slot 2) false,.bufLen 1 0 (.word 8),
@@ -109,6 +109,32 @@ theorem resize_rows :
     row ([0,0,57,2] ++ vecField ++ [0,0,0]) ownedLayout =
       some (.guard (.bufPop 2 0 8) .checked,[⟨9,10,.bounds⟩]) ∧
     row ([0,0,58] ++ vecField ++ [1,0,0]) ownedLayout = some (.resize (.truncate 0 1 8),[]) := by
+  decide +kernel
+
+-- v31 CopyReg (Inspect r4) followed by Copy r5 r4. The destination
+-- names a vector type, while MakeTuple produced a fixed-size array.
+def arrayLayout (w n : Nat) : V31.Layout :=
+  {types := [.unit,.float w,.array 1 n,.floatLanes w 4],regs := [1,1,1,1,2,3,1],
+    slots := [],frame := 0,stop := 0}
+
+def arrayCopy := [1,3,5,0,4,0,3,5,4,0,0]
+
+open Multisite in
+theorem array_rows :
+    row arrayCopy (arrayLayout 32 4) =
+      some (.simd (.reg 5) ⟨.f32,4⟩ (.fromArray 4) (arrayCopy.take 9),[]) ∧
+    row arrayCopy (arrayLayout 64 4) =
+      some (.simd (.reg 5) ⟨.f64,4⟩ (.fromArray 4) (arrayCopy.take 9),[]) := by
+  decide +kernel
+
+open Multisite in
+theorem float_buffers :
+    let l := {ownedLayout with types := vecTypes.set 0 (.float 32)}
+    let r := {ownedLayout with types := vecTypes.set 0 (.float 64)}
+    row vecGet l = some (.guard (.bufGet 2 0 1 32) .checked,[⟨12,13,.bounds⟩]) ∧
+    row vecSet l = some (.guard (.bufSet 0 1 2 32) .checked,[⟨11,12,.bounds⟩]) ∧
+    row vecGet r = some (.guard (.bufGet 2 0 1 64) .checked,[⟨12,13,.bounds⟩]) ∧
+    row vecSet r = some (.guard (.bufSet 0 1 2 64) .checked,[⟨11,12,.bounds⟩]) := by
   decide +kernel
 
 end Checks.SafetyPlans

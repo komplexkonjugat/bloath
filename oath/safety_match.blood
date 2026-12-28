@@ -1,6 +1,6 @@
 /// Recover a single exhaustive switch on a read-only enum parameter.
-/// Only guard-free entry checking uses this information. No instruction,
-/// edge or default trap is removed from the original function.
+/// The flow and inventory use the same validated binding blocks. No
+/// instruction, edge or default trap is removed from the original function.
 namespace oath
 
 struct EnumDispatch {
@@ -24,8 +24,8 @@ priv fn enum_dispatch(m: compiler.BirModule, f: compiler.BirFunction) -> Option<
     let entry = f.blocks[0]
     let .Switch { discr, discr_ty, cases, default_bb } = entry.term else { return .None }
     if entry.insts.len() != 4 || !compiler.is_int(discr_ty) || compiler.is_signed_int(discr_ty) { return .None }
-    // The two loads must agree. Blood saves a borrowed scrutinee in a
-    // temporary, but copies a fieldless by-value enum into a local.
+    // Both loads must agree. A borrowed enum with only scalar payloads
+    // can also use Copy, even without an explicit Copy declaration.
     let copied = entry.insts[0].ownership is .Some(.Copy)
     let (a,p) = enum_read(entry.insts[0],copied) ?? return .None
     let .StorePlace { place, src } = entry.insts[1].op else { return .None }
@@ -42,9 +42,12 @@ priv fn enum_dispatch(m: compiler.BirModule, f: compiler.BirFunction) -> Option<
        int_type(m.types,f.reg_types.get_cloned(dst.to_u64()) ?? return .None) != .Some(discr_ty) { return .None }
     let row = compiler.enum_at(m,enum_hash) ?? return .None
     let e = m.enums[row.to_u64()]
-    if copied {
+    let words = copied && param.kind is .ParamBorrow && slot.kind is .Temp &&
+        e.variants.any(|v| v.fields.len() != 0) &&
+        e.variants.all(|v| v.fields.all(|field| cell_width(m.types,field.ty) is .Some))
+    if copied && !words {
         if !(param.kind is .ParamValue) || !(slot.kind is .Local) || !compiler.bir_copy_fieldless_enum(e) { return .None }
-    } else if !(slot.kind is .Temp) { return .None }
+    } else if !(param.kind is .ParamBorrow) || !(slot.kind is .Temp) { return .None }
     let n = e.variants.len()
     if !(e.repr is .Default) || e.linear || e.group.len() != 0 || n < 2 || n != cases.len() ||
        n-1 > maximum(compiler.bit_width(discr_ty)) { return .None }
@@ -64,12 +67,12 @@ priv fn enum_dispatch(m: compiler.BirModule, f: compiler.BirFunction) -> Option<
         checked.coverage.add(c.case,0,i)
         // Only the very first instruction of a case can use this fact.
         // Ignored payloads need no read. All other operations go through
-        // the ordinary guard-free rules, including later projections.
+        // the ordinary transfer rules, including later projections.
         if f.blocks[k].insts.len() == 0 { continue }
         let first = f.blocks[k].insts[0]
         let .LoadPlace { place: path, .. } = first.op else { continue }
         if !path.projections.any(|q| q is .Variant) { continue }
-        let (v,r) = enum_read(first) ?? return .None
+        let (v,r) = enum_read(first,words) ?? return .None
         if r.root != place.root || r.projections.len() != 1 { return .None }
         let .Variant { variant_idx, field_idx, field_ty } = r.projections[0] else { return .None }
         let fields = e.variants[i].fields

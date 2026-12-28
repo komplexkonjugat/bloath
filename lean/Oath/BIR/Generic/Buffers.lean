@@ -313,14 +313,14 @@ theorem bufNew_decode (dst : l.reg d = some (.buffer elem)) (ty : l.bufferType e
 
 theorem bufFilled_decode (dst : l.reg d = some (.buffer elem))
     (count : l.reg n = some (.number ⟨64,false⟩)) (src : nth l.regs v = some elem)
-    (width : l.elementWidth elem = some w) :
+    (width : l.elementWidth elem true = some w) :
     project l none (.BufFilled d n elem v) = plainOp (.resize (.filled d n v w)) := by
   delta project
   simp [guard,dst,count,src,width]
 
 theorem resize_decode (role : nth l.slotKinds p.slot = some s)
     (owned : s = 0 ∨ s = 1 ∨ s = 3) (regular : l.compactStore p = false)
-    (root : l.bufferElem p = some elem) (width : l.elementWidth elem = some w)
+    (root : l.bufferElem p = some elem) (width : l.elementWidth elem true = some w)
     (reg : nth l.regs v = some elem) (size : l.reg n = some (.number ⟨64,false⟩))
     (mode : b = Bounds.checked ∨ b = .proved) (span : Wire.Span) :
     project l none (.BufPush p v) = plainOp (.resize (.push p.slot v w)) ∧
@@ -423,7 +423,7 @@ theorem bufLen_decode (root : l.bufferElem p = some elem)
   delta project
   simp [root,ty,dst,guard]
 
-theorem buffer_decode (root : l.bufferElem p = some elem) (width : l.elementWidth elem = some w)
+theorem buffer_decode (root : l.bufferElem p = some elem) (width : l.elementWidth elem true = some w)
     (reg : nth l.regs v = some elem) (idx : l.reg ix = some (.number ⟨64,false⟩))
     (mode : b = Bounds.checked ∨ b = .proved) (span : Wire.Span) :
     project l none (.BufGet v (.place p) ix (b,span) false) =

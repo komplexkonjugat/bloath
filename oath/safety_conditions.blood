@@ -284,6 +284,11 @@ priv fn transfer_conditions(mut v: oath.proof.Columns, mut s: oath.prover.Interv
     match a.rule {
         .Opaque => fail bad
         .Literal => within_range(mut v,oath.prover.word(a.value,a.value),z)?
+        .QuietNaN => {
+            if a.width != 32 && a.width != 64 { fail bad }
+            let first = if a.width == 32 { 0x7fc00000u64 } else { 0x7ff8000000000000u64 }
+            within_range(mut v,oath.prover.word(first,maximum(a.width)),z)?
+        }
         .PureOpaque if a.text => within_range(mut v,oath.prover.Bounds { shape: .Array, hi: std.u64.MAX },z)?
         .PureOpaque if a.value != 0 => within_range(mut v,oath.prover.word(0,maximum(a.width)),z)?
         .PureOpaque | .PureStore => if z != (oath.prover.Bounds { shape: .Data }) { fail bad }
@@ -362,7 +367,9 @@ struct Conditions {
     guards: Vec<oath.proof.Columns> = []
 }
 
-fn conditions(flow: oath.prover.Flow, plan: oath.prover.Plan) -> Conditions fails { Problem } {
+fn conditions(flow: oath.prover.Flow, plan: oath.prover.Plan, dispatch: Option<EnumDispatch> = .None)
+    -> Conditions fails { Problem }
+{
     let bad = Problem { why: "incomplete invariant or site selection" }
     let n = flow.blocks.len()
     if n == 0 || plan.heads.len() != n || plan.results.len() != n ||
@@ -399,5 +406,8 @@ fn conditions(flow: oath.prover.Flow, plan: oath.prover.Plan) -> Conditions fail
         }
     }
     if c.guards.len() != plan.sites.len() { fail bad }
+    // The consumer reconstructs the switch and its binding blocks from
+    // the original frame for checked, inferred and guard-free plans.
+    if dispatch is .Some(d) { c.flow.include_all(d.coverage) }
     c
 }

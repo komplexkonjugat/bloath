@@ -38,7 +38,7 @@ theorem missing_target (need : k ∈ targets) (missing : k ∉ pl.sites) :
   exact missing need
 
 theorem invalid_transfer (pre : Prefix p pl k a (z::zs)) (hit : fetch p.code k = some i)
-    (bad : transfer a i.action z (pl.selected k) = none) : check p targets pl = false := by
+    (bad : advanceFacts p.closure a i.action z (pl.selected k) = none) : check p targets pl = false := by
   apply Bool.eq_false_iff.mpr
   intro ok
   have pass := pre.scanned ok
@@ -48,7 +48,7 @@ theorem invalid_transfer (pre : Prefix p pl k a (z::zs)) (hit : fetch p.code k =
 -- Every syntactic predecessor is checked, even if the producer never
 -- visited the block and even if the comparison appears impossible.
 theorem missing_predecessor (pre : Prefix p pl k a []) (hit : fetch p.code k = some i)
-    (failed : pl.exits a i.action = false) : check p targets pl = false := by
+    (failed : pl.exits p a i.action = false) : check p targets pl = false := by
   apply Bool.eq_false_iff.mpr
   intro ok
   have pass := pre.scanned ok
@@ -57,11 +57,11 @@ theorem missing_predecessor (pre : Prefix p pl k a []) (hit : fetch p.code k = s
 
 theorem missing_branch (pre : Prefix p pl k a []) (hit : fetch p.code k = some i)
     (branch : i.action = .branch c y n)
-    (bad : pl.branch a c true y = false ∨ pl.branch a c false n = false) :
+    (bad : pl.branch p a c true y = false ∨ pl.branch p a c false n = false) :
     check p targets pl = false := by
   apply missing_predecessor pre hit
   rw [branch]
-  change (_ && pl.branch a c true y && pl.branch a c false n) = false
+  change (_ && pl.branch p a c true y && pl.branch p a c false n) = false
   rcases bad with h|h <;> simp only [h,Bool.and_false,Bool.false_and]
 
 theorem unsafe_visit (input : p.Input s w.memory) (need : k ∈ targets)
@@ -69,6 +69,41 @@ theorem unsafe_visit (input : p.Input s w.memory) (need : k ∈ targets)
     (act : i.action = .guard c .checked) (bad : ¬ Precondition c t u.memory) (plan : Plan) :
     check p targets plan = false :=
   Bool.eq_false_iff.mpr fun ok => bad (sound ok input k need t u seen i c hit act)
+
+-- A single visit with a different permitted NaN payload suffices.
+-- This does not require the canonical execution to reach the guard.
+theorem unsafe_wide_visit (input : p.Input s w.memory) (need : point t ∈ targets)
+    (seen : WideReachable p.code (.run s,w) (.run t,u)) (hit : fetch p.code (point t) = some i)
+    (act : i.action = .guard c mode) (bad : ¬ Precondition c t u.memory) (plan : Plan) :
+    check p targets plan = false :=
+  Bool.eq_false_iff.mpr fun ok => bad (wide_guards ok input t u seen need i c mode hit act)
+
+theorem zero_divisor (input : p.Input s w.memory) (need : point t ∈ targets)
+    (seen : WideReachable p.code (.run s,w) (.run t,u)) (hit : fetch p.code (point t) = some i)
+    (act : i.action = .guard (.arithmetic dst ty .div x y) mode)
+    (zero : word t y = some 0) (plan : Plan) : check p targets plan = false := by
+  apply unsafe_wide_visit input need seen hit act _ plan
+  intro pass
+  obtain ⟨_,_,_,_,read,_,_,ok⟩ := arithmetic_iff.mp pass
+  cases Option.some.inj (read.symm.trans zero)
+  contradiction
+
+-- The suffix can include exact transports and branches on the result.
+-- One permitted quiet word leading to a zero divisor rules out every
+-- plan for that selection, even if a different word bypasses the site.
+theorem reduction_refused (input : p.Input s w.memory) (need : point t ∈ targets)
+    (before : WideReachable p.code (.run s,w) (.run r,v))
+    (atSum : fetch p.code (point r) = some row)
+    (sum : row.action = .simd d ty (.reduceAdd x) bytes) (multi : 2 ≤ ty.count)
+    (nan : ty.eval r (.reduceAdd x) = some (.word ty.format.nan)) (allowed : Quiet ty.format b)
+    (after : WideReachable p.code (.run (r.write d (.word b)),v) (.run t,u))
+    (hit : fetch p.code (point t) = some i) (act : i.action = .guard (.arithmetic dst int .div y z) mode)
+    (zero : word t z = some 0) (plan : Plan) : check p targets plan = false :=
+  zero_divisor input need ((before.step (.lanes atSum sum nan
+    (.sum rfl multi (Produced.quiet.mpr allowed)))).append after) hit act zero plan
+
+theorem missing_selection (guarded : p.guardFree = false) (plan : Plan) :
+    check p [] plan = false := by simp [check,guarded]
 
 theorem unsafe_index (input : p.Input s w.memory) (need : k ∈ targets)
     (seen : ReachableAt p.code (.run s,w) k t u) (hit : fetch p.code k = some i)
@@ -251,5 +286,75 @@ theorem detached_access {k : Container} (gone : a.Detached (.slot slot))
     (overlap : length.lo ≤ index.hi) :
     access a k slot r v load mode z true = none := by
   simp [access,live,ix,stale_index gone overlap]
+
+theorem cleanup_detaches (a : Facts) (slot : Nat) :
+    let b := a.released slot
+    b.base.Detached (.slot slot) ∧ b.base.objects (.slot slot) = none ∧
+      b.base.get (.slot slot) = none ∧ b.data (.slot slot) = none ∧ b.last = none ∧
+      ∀ x, b.base.source x = x := by
+  intro b
+  exact ⟨(forgotten _ _).1,(forgotten _ _).2,by simp [b,Facts.released,forget,Write.install],
+    by simp [b,Facts.released],rfl,fun _ => rfl⟩
+
+theorem inactive_arm {a : Facts} {id : Nat} (known : a.data x = some (.fields (.variant id tag) fields))
+    (wrong : id ≠ decl ∨ tag ≠ k) :
+    advanceFacts c a (.variantRead dst decl x k i bytes) z selected = none := by
+  have miss : a.field x (.variant decl k) i = none := by
+    unfold Facts.field
+    rw [known]
+    have ne : Form.variant id tag ≠ .variant decl k := by
+      intro eq
+      cases eq
+      exact wrong.elim (· rfl) (· rfl)
+    change (guard (Form.variant id tag = .variant decl k) : Option Unit).bind _ = none
+    unfold guard
+    rw [ite_eq_right ne]
+    rfl
+  cases selected
+  · have no : a.readField dst x (.variant decl k) i z = none := by
+      simp [Facts.readField,miss]
+    have absent : effect c a z (.variantRead dst decl x k i bytes) = none := by
+      change (match a.readField dst x (.variant decl k) i z with
+        | some b => some b
+        | none => guarded a (.variantRead dst decl x k i bytes) z false) = none
+      rw [no]
+      rfl
+    simp only [advanceFacts,Bool.false_eq_true,ite_false,absent]
+    rfl
+  · rfl
+
+theorem narrow_call {c : Closure} {a : Facts} {z : Interval}
+    (narrow : ¬(full ⟨width,false⟩).within z) : callStep c a dst width g args z = none := by
+  simp [callStep,guard,narrow]
+
+theorem unverified_call {c : Closure} {a : Facts}
+    (outside : c.accepts [] g args = false ∨
+      ∀ get, callArgs a.base args = some get →
+        helper c c.code.length [g] ⟨g,0,0⟩ (arguments get) width = false) :
+    callStep c a dst width g args z = none := by
+  cases eq : callStep c a dst width g args z with
+  | none => rfl
+  | some b =>
+    obtain ⟨_,eligible,rest⟩ := Option.bind_eq_some_iff.mp eq
+    obtain ⟨_,get,rest⟩ := Option.bind_eq_some_iff.mp rest
+    obtain ⟨_,verified,_⟩ := Option.bind_eq_some_iff.mp rest
+    rcases outside with bad|bad
+    · rw [bad] at eligible; contradiction
+    · rw [bad _ get] at verified; contradiction
+
+theorem narrow_nan {t : Simd} {a : Facts} {z : Interval}
+    (live : a.vector t (.reg x) = some true) (multi : 2 ≤ t.count)
+    (missing : ¬ z.Mem (t.format.nan+1)) :
+    simdStep a dst t (.reduceAdd x) z = none := by
+  have sub : (quietRange t.format).within z = false := Bool.eq_false_iff.mpr fun h =>
+    missing (Interval.weaken (quiet_mem (Produced.alternative t.format).1) h)
+  simp [simdStep,simdResult,live,multi,Output.apply,sub,guard]
+
+theorem narrow_scalar {a : Facts} {z : Interval} (found : floatEffect a.base dst op = some e)
+    (range : e.range = quietRange f) (missing : ¬ z.Mem (f.nan+1)) :
+    floatStep a dst op z = none := by
+  have sub : (quietRange f).within z = false := Bool.eq_false_iff.mpr fun h =>
+    missing (Interval.weaken (quiet_mem (Produced.alternative f).1) h)
+  simp [floatStep,found,range,sub,guard]
 
 end Oath.BIR.Generic.Safety

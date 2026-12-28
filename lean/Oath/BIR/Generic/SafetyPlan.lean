@@ -1,4 +1,4 @@
-import Oath.BIR.Generic.SafetyMemory
+import Oath.BIR.Generic.SafetyArms
 
 /- The consumer fixes the code, parameter types, block lengths and target
    coordinates. A candidate supplies one cut per block and one result per
@@ -10,9 +10,11 @@ set_option backward.match.sparseCases false
 structure CellType where
   elem : Integer
   kind : Option Container := none
+  aggregate : Option Nat := none
   deriving DecidableEq
 
-def CellType.scalar (t : CellType) := if t.kind.isNone then some t.elem else none
+def CellType.scalar (t : CellType) :=
+  if t.kind.isNone && t.aggregate.isNone then some t.elem else none
 
 structure Layout where
   slots : Nat
@@ -25,6 +27,8 @@ def Layout.atLoc (l : Layout) : Loc → Option CellType
 
 def Layout.cell (l : Layout) (x : Loc) := (l.atLoc x).bind CellType.scalar
 def Layout.kind (l : Layout) (x : Loc) := (l.atLoc x).bind CellType.kind
+
+def Layout.data (l : Layout) (x : Loc) := ((l.atLoc x).bind CellType.aggregate).isSome
 
 def Layout.fits (l : Layout) (x : Loc) (z : Interval) :=
   (l.cell x).any fun t => decide (z.lo ≤ z.hi ∧ z.hi < t.modulus)
@@ -51,7 +55,16 @@ def Layout.indexed (l : Layout) (k : Container) (slot ix r : Nat) (load : Bool) 
 def Layout.row (l : Layout) (z : Interval) : Action → Bool
   | .literal d _ | .baked d _ => l.fits (.reg d) z
   | .copy d x _ => decide (l.atLoc d = l.atLoc x) &&
-      (l.fits d z || (l.kind d).any fun k => l.extent d k z)
+      (l.fits d z || (l.data d && decide (z = ⟨0,0⟩)) ||
+        (l.kind d).any fun k => l.extent d k z)
+  | .fp d op => l.fits d z && (l.cell d).any (·.bits == op.width)
+  | .simd d ty (.reduceAdd _) _ => l.fits d z && (l.cell d).any (·.bits == ty.format.width)
+  | .simd d _ _ _ => (l.data d || (l.kind d).isSome) && decide (z = ⟨0,0⟩)
+  | .direct d width .. => l.fits (.reg d) z && (l.cell (.reg d)).any (·.bits == width)
+  | .make d .. => l.data (.reg d) && decide (z = ⟨0,0⟩)
+  | .array d (some w) rs => l.container (.reg d) (.seq ⟨w,.owned rs.length⟩) && decide (z = ⟨0,0⟩)
+  | .extract d .. | .variantRead d .. | .enumTag d .. => l.fits (.reg d) z
+  | .update slot .. => l.data (.slot slot) && decide (z = ⟨0,0⟩)
   | .cast d t u x => l.fits (.reg d) z &&
       decide (l.cell (.reg x) = some t ∧ l.cell (.reg d) = some u)
   | .complement d n x => l.fits (.reg d) z &&
@@ -95,6 +108,13 @@ structure FrameCode where
   layout : Layout
   params : List (Loc × CellType)
   lengths : List Nat
+  details : List Details := []
+  readOnly : V31.Summaries := []
+
+def FrameCode.closure (p : FrameCode) : Closure := ⟨p.code,p.entry,p.readOnly⟩
+def FrameCode.needs (p : FrameCode) (b : Nat) := (Wire.itemAt p.details b).getD []
+def FrameCode.cut (p : FrameCode) (b : Nat) (h : Head) : Facts :=
+  {base := h.start, data := fun x => (p.needs b).lookup x}
 
 structure Plan where
   layout : Layout
@@ -134,7 +154,8 @@ def FrameCode.Input (p : FrameCode) (s : State) (m : Memory) :=
   (∀ x t, (p.params.lookup x).bind CellType.scalar = some t →
     ∃ v, s.frame.get x = some (.word v) ∧ v < t.modulus) ∧
   (∀ x k, (p.params.lookup x).bind CellType.kind = some k →
-    ∃ v, s.frame.get x = some v ∧ Typed m x k v)
+    ∃ v, s.frame.get x = some v ∧ Typed m x k v) ∧
+  Matches s (fun x => (p.needs 0).lookup x)
 
 theorem initialized {p : FrameCode} (input : p.Input s m) : Satisfies p.initial s m := by
   refine ⟨?_,(fun _ bad => nomatch bad),fun _ => rfl,(fun _ bad => nomatch bad),?_⟩
@@ -146,7 +167,7 @@ theorem initialized {p : FrameCode} (input : p.Input s m) : Satisfies p.initial 
     exact ⟨get,full_mem lt⟩
   · intro x b h
     obtain ⟨k,ty,rfl⟩ := Option.map_eq_some_iff.mp h
-    obtain ⟨v,get,typed⟩ := input.2.2.2 _ _ ty
+    obtain ⟨v,get,typed⟩ := input.2.2.2.1 _ _ ty
     exact ⟨⟨v,get,typed⟩,by rw [raw,get]; exact typed.initial⟩
 
 def Abstract.available (a : Abstract) (x : Loc) := (a.get x).isSome || (a.objects x).isSome
@@ -166,33 +187,37 @@ def Plan.selected (pl : Plan) (k : Site) := decide (k ∈ pl.sites)
 def Plan.cover (pl : Plan) (a : Abstract) (b : Nat) :=
   (pl.head b).any (covers_state a)
 
-def Plan.branch (pl : Plan) (a : Abstract) (c : Nat) (yes : Bool) (b : Nat) :=
-  (pl.head b).any (cover_edge a c yes)
+def Plan.branch (pl : Plan) (p : FrameCode) (a : Facts) (c : Nat) (yes : Bool) (b : Nat) :=
+  (pl.head b).any (cover_edge a.base c yes) && coversData a.data (p.needs b)
 
-def Plan.exits (pl : Plan) (a : Abstract) : Action → Bool
-  | .jump b => pl.cover a b
-  | .branch c y n => (a.get (.reg c)).any (fun i => i.hi ≤ 1) &&
-      pl.branch a c true y && pl.branch a c false n
-  | .switch x cases fallback => (a.get (.reg x)).isSome && pl.cover a fallback &&
-      cases.all fun (_,b) => pl.cover a b
-  | .ret r => (a.get (.reg r)).isSome
+def Plan.destination (pl : Plan) (p : FrameCode) (a : Abstract) (data : Loc → Option Info) (b : Nat) :=
+  pl.cover a b && coversData data (p.needs b)
+
+def Plan.exits (pl : Plan) (p : FrameCode) (a : Facts) : Action → Bool
+  | .jump b => pl.destination p a.base a.data b
+  | .branch c y n => (a.base.get (.reg c)).any (fun i => i.hi ≤ 1) &&
+      pl.branch p a c true y && pl.branch p a c false n
+  | .switch x cases fallback => (a.base.get (.reg x)).isSome &&
+      pl.destination p a.base a.data fallback &&
+      cases.all fun (k,b) => pl.destination p a.base (a.active x k) b
+  | .ret r => (a.base.get (.reg r)).isSome || (a.data (.reg r)).isSome
   | .trap _ | .interrupt => true
   | _ => false
 
 -- Only an instruction in the body can be selected. A terminal branch
 -- checks both edges even if their targets coincide.
-def scan (p : FrameCode) (pl : Plan) : Site → Abstract → List Interval → Bool
-  | k,a,[] => !pl.selected k && (fetch p.code k).any fun i => pl.exits a i.action
+def scan (p : FrameCode) (pl : Plan) : Site → Facts → List Interval → Bool
+  | k,a,[] => !pl.selected k && (fetch p.code k).any fun i => pl.exits p a i.action
   | k,a,z::zs =>
     (fetch p.code k).any fun i =>
       p.layout.row z i.action &&
-      (transfer a i.action z (pl.selected k)).any fun b =>
+      (advanceFacts p.closure a i.action z (pl.selected k)).any fun b =>
         scan p pl (nextSite k) b zs
 
 def block (p : FrameCode) (pl : Plan) (b : Nat) :=
   (pl.head b).any fun h => (pl.resultsAt b).any fun zs =>
     h.valid p.layout && decide (Wire.itemAt p.lengths b = some zs.length) &&
-    scan p pl ⟨p.entry,b,0⟩ h.start zs
+    scan p pl ⟨p.entry,b,0⟩ (p.cut b h) zs
 
 def Plan.mode (pl : Plan) : Bounds := if pl.inferred then .proved else .checked
 
@@ -205,7 +230,11 @@ def FrameCode.target (p : FrameCode) (pl : Plan) (k : Site) :=
 def earlier (k j : Site) : Prop := k.block < j.block ∨ k.block = j.block ∧ k.pc < j.pc
 instance (k j : Site) : Decidable (earlier k j) := by unfold earlier; infer_instance
 
+def FrameCode.guardFree (p : FrameCode) :=
+  !p.code.any fun (k,i) => k.definition == p.entry && (i.action matches .guard ..)
+
 def check (p : FrameCode) (targets : List Site) (pl : Plan) : Bool :=
+  (!targets.isEmpty || (!pl.inferred && p.guardFree)) &&
   decide (pl.layout = p.layout ∧ pl.sites = targets ∧ targets.Pairwise earlier ∧
     pl.heads.length = p.lengths.length ∧ pl.results.length = p.lengths.length) &&
   targets.all (p.target pl) && pl.cover p.initial 0 &&
@@ -216,11 +245,11 @@ variable {p : FrameCode} {pl : Plan} {s : State} {targets : List Site}
 theorem metadata (ok : check p targets pl) :
     pl.layout = p.layout ∧ pl.sites = targets ∧ targets.Pairwise earlier ∧
     pl.heads.length = p.lengths.length ∧ pl.results.length = p.lengths.length :=
-  of_decide_eq_true (Bool.and_eq_true_iff.mp
-    (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp ok).1).1).1
+  of_decide_eq_true (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp
+    (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp ok).1).1).1).2
 
 theorem checked_blocks (ok : check p targets pl) (h : pl.head b = some cut) :
-    ∃ zs, pl.resultsAt b = some zs ∧ scan p pl ⟨p.entry,b,0⟩ cut.start zs := by
+    ∃ zs, pl.resultsAt b = some zs ∧ scan p pl ⟨p.entry,b,0⟩ (p.cut b cut) zs := by
   have bound {xs : List Head} {i : Nat} (hit : Wire.itemAt xs i = some cut) : i < xs.length := by
     induction xs generalizing i with
     | nil => contradiction
@@ -237,11 +266,11 @@ theorem checked_blocks (ok : check p targets pl) (h : pl.head b = some cut) :
 
 -- This derivation ties each intermediate abstract state to the actual
 -- block head, exact prefix of fetched rows and checked result suffix.
-inductive Prefix (p : FrameCode) (pl : Plan) : Site → Abstract → List Interval → Prop
+inductive Prefix (p : FrameCode) (pl : Plan) : Site → Facts → List Interval → Prop
   | head : pl.head b = some h → pl.resultsAt b = some zs →
-      Prefix p pl ⟨p.entry,b,0⟩ h.start zs
+      Prefix p pl ⟨p.entry,b,0⟩ (p.cut b h) zs
   | row : Prefix p pl k a (z::zs) → fetch p.code k = some i →
-      transfer a i.action z (pl.selected k) = some a' →
+      advanceFacts p.closure a i.action z (pl.selected k) = some a' →
       Prefix p pl (nextSite k) a' zs
 
 theorem Prefix.definition (pre : Prefix p pl k a zs) : k.definition = p.entry := by
@@ -263,7 +292,7 @@ theorem Prefix.scanned (pre : Prefix p pl k a zs) (ok : check p targets pl) :
     exact tail
 
 def Invariant (p : FrameCode) (pl : Plan) (s : State) (m : Memory) :=
-  s.saved = [] ∧ ∃ a zs, Prefix p pl (point s) a zs ∧ Satisfies a s m ∧ scan p pl (point s) a zs
+  s.saved = [] ∧ ∃ a zs, Prefix p pl (point s) a zs ∧ Holds a s m ∧ scan p pl (point s) a zs
 
 theorem Invariant.head (inv : Invariant p pl s m) (first : s.frame.pc = 0) :
     ∃ h, pl.head s.frame.block = some h ∧ Satisfies h.start s m := by
@@ -272,23 +301,24 @@ theorem Invariant.head (inv : Invariant p pl s m) (first : s.frame.pc = 0) :
   cases pre with
   | head read _ =>
     have same := congrArg Site.block eq
-    exact ⟨_,by rw [show s.frame.block = _ from same]; exact read,sat⟩
+    exact ⟨_,by rw [show s.frame.block = _ from same]; exact read,sat.sat⟩
   | row =>
     have same := congrArg Site.pc eq
     simp only [point,nextSite,first] at same
     contradiction
 
 theorem enter_head (ok : check p targets pl) (site : point s = ⟨p.entry,b,0⟩)
-    (root : s.saved = []) (hit : pl.head b = some h) (sat : Satisfies h.start s m) :
+    (root : s.saved = []) (hit : pl.head b = some h) (sat : Satisfies h.start s m)
+    (values : Matches s (fun x => (p.needs b).lookup x)) :
     Invariant p pl s m := by
   obtain ⟨zs,get,pass⟩ := checked_blocks ok hit
-  refine ⟨root,_,zs,?_,sat,?_⟩
+  refine ⟨root,p.cut b h,zs,?_,⟨sat,values,fun _ bad => nomatch bad⟩,?_⟩
   · rw [site]; exact .head hit get
   · rw [site]; exact pass
 
 theorem start (ok : check p targets pl) (input : p.Input s m) : Invariant p pl s m := by
   have cover := (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp ok).1).2
   obtain ⟨h,hit,sub⟩ := (Option.any_eq_true ..).mp cover
-  exact enter_head ok input.1 input.2.1 hit (covers_state_sound (initialized input) sub)
+  exact enter_head ok input.1 input.2.1 hit (covers_state_sound (initialized input) sub) input.2.2.2.2
 
 end Oath.BIR.Generic.Safety

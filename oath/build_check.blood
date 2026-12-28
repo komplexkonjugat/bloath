@@ -231,7 +231,9 @@ priv fn CheckedBuild.authorize(mut checked: CheckedBuild, pr: Project, move p: P
 }
 
 priv fn inferred_obligation(body: compiler.BirFunction, site: OptSite) -> str {
-    if body.blocks[site.block].insts[site.instruction].op is .BufPop { "length > 0" } else { "index < length" }
+    let inst = body.blocks[site.block].insts[site.instruction]
+    if stock_arithmetic(inst) { return "arithmetic guard" }
+    if inst.op is .BufPop { "length > 0" } else { "index < length" }
 }
 
 priv fn CheckedBuild.automatic(mut checked: CheckedBuild, pr: Project, row: BuildFunction, required: bool, sites: blood.drive.ImportSites,

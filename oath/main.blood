@@ -22,7 +22,7 @@ Use --dump-obligations for a proof template, --dump-callee for the selected scal
 Add --callee-proof FILE.proof or FILE.ocp to --proof to bypass scalar proof search.
 Plain prove PATH checks pinned and @oath functions. A Blood reference or optimization selects exactly one unless FUNCTION is given.
 --safety inspects local checks. --assume names a zero-based input and inclusive bounds; conditional results never authorize edits.
---plan-out exports original.bir and an untrusted safety.plan for one word or sequence entry.
+--plan-out exports original.bir and an untrusted safety.plan for one supported entry, including guard-free entries.
 --proof overrides a sibling attachment for one target and bypasses cache reads.
 --budget bounds proof search (0 to 200000). --costs reports fuel, conversion, nodes and remaining budgets.
 Single-target prove accepts --out FILE.ocp (contract), FILE.ogp (graph) or FILE.ocv (counterexample). --dump prints linked goals.

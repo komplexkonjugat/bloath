@@ -67,7 +67,7 @@ def arithmetic (a : Abstract) (selected : Bool) (d : Nat) (t : Integer) (op : Ar
   let i ← a.operand t x
   let j ← a.operand t y
   let pred := predict t op i j (a.ordered x y)
-  if (mode = .checked ∨ mode = .proved) ∧ (selected = true → mode = .checked ∧ pred.isSome) then
+  if (mode = .checked ∨ mode = .proved) ∧ (selected = true → pred.isSome = true) then
     some (computed d x (pred.getD (unconstrained t)))
   else none
 
@@ -189,7 +189,7 @@ theorem arithmetic_sound {ins : Instruction} (sat : Satisfies a s w.memory)
     | error k =>
       have no : selected ≠ true := by
         intro sel
-        obtain ⟨est,pred⟩ := Option.isSome_iff_exists.mp (allow.2 sel).2
+        obtain ⟨est,pred⟩ := Option.isSome_iff_exists.mp (allow.2 sel)
         obtain ⟨_,eq,_⟩ := success pred
         rw [h] at eq; contradiction
       have fail := arithmetic_failure lx.read ly.read ltx lty h w.memory d ins.origin
