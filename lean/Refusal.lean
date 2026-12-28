@@ -7,6 +7,7 @@ import Checks.Scalars
 import Checks.Arrays
 import Checks.Storage
 import Checks.Aggregates
+import Checks.CallStack
 import Oath.BIR.Release
 import Oath.BIR.Reference
 import Oath.BIR.ViewTotal
@@ -154,6 +155,41 @@ theorem generic_data_refusal :
     Aggregates.textBounds textBIR = true := by
   repeat' apply And.intro
   all_goals decide +kernel
+
+def nestedBIR : List Nat := fixture% "nested"
+
+open Generic in
+theorem generic_helper :
+    ∃ m, V31.decodeModule nestedBIR = some m ∧
+      ∀ (s : Generic.State) x (w : World), point s = CallStack.site →
+        s.frame.get (.reg 10) = some (.word x) → x < 2^64 →
+        Reachable m.image.code (.run s,w) (.run (write s 11 x),w) ∧
+        Step (dispatch m.summaryCode) (.run s,w) (.run (write s 11 x),w) := by
+  have checked : (V31.decodeModule nestedBIR).any CallStack.helpers = true := by decide +kernel
+  cases h : V31.decodeModule nestedBIR with
+  | none => rw [h] at checked; contradiction
+  | some m =>
+    rw [h] at checked
+    exact ⟨m,rfl,fun _ _ w atCall actual small => CallStack.helper_return (m := m) checked atCall actual small w⟩
+
+theorem generic_nested :
+    CallStack.nested nestedBIR = true ∧
+    Arrays.Executes nestedBIR [.word 37] (.word 37) ∧
+    Scalars.Executes nestedBIR [101] .contract .denied ∧
+    Scalars.Executes nestedBIR [101] .frozen (.trap 4 (some 0)) := by
+  exact ⟨by decide +kernel,Arrays.linked_reached (n := 32) (by decide +kernel),
+    Scalars.linked_reached (n := 15) (by decide +kernel),Scalars.linked_reached (n := 15) (by decide +kernel)⟩
+
+theorem generic_blame :
+    CallStack.blame callBIR = true ∧
+    Arrays.Executes (CallStack.leafTrap nestedBIR 4) [.word 37] (.trap 4 (some 0) (some 1)) ∧
+    Arrays.Executes (CallStack.leafTrap nestedBIR 5) [.word 37] (.trap 5 (some 42)) := by
+  exact ⟨by decide +kernel,Arrays.linked_reached (n := 20) (by decide +kernel),
+    Arrays.linked_reached (n := 20) (by decide +kernel)⟩
+
+theorem generic_call_refusal :
+    CallStack.mismatches nestedBIR = true ∧ CallStack.noSummary nestedBIR = true := by
+  exact ⟨by decide +kernel,by decide +kernel⟩
 
 -- The overflowing sum lies outside the consumer domain. Its observed
 -- trap alone cannot refute that claim. Instead, show that the missing
@@ -641,6 +677,10 @@ end Refusal
 #print axioms Refusal.generic_baked
 #print axioms Refusal.generic_text
 #print axioms Refusal.generic_data_refusal
+#print axioms Refusal.generic_helper
+#print axioms Refusal.generic_nested
+#print axioms Refusal.generic_blame
+#print axioms Refusal.generic_call_refusal
 #print axioms Refusal.cell_gap
 #print axioms Refusal.visits_run
 #print axioms Refusal.late_run
@@ -673,7 +713,8 @@ run_cmd
               ``Refusal.generic_vec, ``Refusal.generic_storage_refusal, ``Refusal.generic_sink_drop,
               ``Refusal.generic_loans, ``Refusal.generic_borrow, ``Refusal.generic_fields,
               ``Refusal.generic_variants, ``Refusal.generic_baked, ``Refusal.generic_text,
-              ``Refusal.generic_data_refusal] do
+              ``Refusal.generic_data_refusal, ``Refusal.generic_helper, ``Refusal.generic_nested,
+              ``Refusal.generic_blame, ``Refusal.generic_call_refusal] do
     for ax in ← collectAxioms thm do
       unless [``propext, ``Quot.sound].contains ax do
         throwError "{thm} depends on forbidden axiom {ax}"

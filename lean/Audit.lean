@@ -6,6 +6,7 @@ import Checks.Scalars
 import Checks.Arrays
 import Checks.Storage
 import Checks.Aggregates
+import Checks.CallStack
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
 
@@ -534,6 +535,52 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Generic.V31.Framed.next
 #print axioms Oath.BIR.Generic.V31.Body.Verified.prefix_frame
 #print axioms Oath.BIR.Generic.V31.verified_return
+#print axioms Oath.BIR.Generic.arguments_frame
+#print axioms Oath.BIR.Generic.call_step
+#print axioms Oath.BIR.Generic.call_entry
+#print axioms Oath.BIR.Generic.resume_frame
+#print axioms Oath.BIR.Generic.return_step
+#print axioms Oath.BIR.Generic.top_return
+#print axioms Oath.BIR.Generic.top_requires
+#print axioms Oath.BIR.Generic.requires_after_call
+#print axioms Oath.BIR.Generic.interrupt_step
+#print axioms Oath.BIR.Generic.open_call
+#print axioms Oath.BIR.Generic.V31.matched_iff
+#print axioms Oath.BIR.Generic.V31.binding_typed
+#print axioms Oath.BIR.Generic.V31.Matched.slots
+#print axioms Oath.BIR.Generic.V31.call_typed
+#print axioms Oath.BIR.Generic.V31.linked_call
+#print axioms Oath.BIR.Generic.V31.call_unresolved
+#print axioms Oath.BIR.Generic.V31.external_call
+#print axioms Oath.BIR.Generic.leave_depth
+#print axioms Oath.BIR.Generic.Reply.aligned
+#print axioms Oath.BIR.Generic.guard_depth
+#print axioms Oath.BIR.Generic.checked_depth
+#print axioms Oath.BIR.Generic.execute_depth
+#print axioms Oath.BIR.Generic.Balanced.next
+#print axioms Oath.BIR.Generic.step_depth
+#print axioms Oath.BIR.Generic.reachable_depth
+#print axioms Oath.BIR.Generic.Reachable.append
+#print axioms Oath.BIR.Generic.V31.fetch_summary
+#print axioms Oath.BIR.Generic.V31.body_fetch
+#print axioms Oath.BIR.Generic.V31.internal_step
+#print axioms Oath.BIR.Generic.V31.Concrete.reachable
+#print axioms Oath.BIR.Generic.V31.summary_return
+#print axioms Oath.BIR.Generic.V31.Concrete.project
+#print axioms Oath.BIR.Generic.V31.concrete_return
+#print axioms Oath.BIR.Generic.V31.result_typed
+#print axioms Oath.BIR.Generic.V31.closed_return
+#print axioms Oath.BIR.Generic.Legacy.frame_write
+#print axioms Oath.BIR.Generic.Legacy.report_call
+#print axioms Oath.BIR.Generic.Legacy.report_resume
+#print axioms Oath.BIR.Generic.Legacy.report_return
+#print axioms Oath.BIR.Generic.Legacy.report_entry
+#print axioms Oath.BIR.Generic.Legacy.report_requires
+#print axioms Oath.BIR.Generic.Legacy.report_trap
+#print axioms Oath.BIR.Generic.Legacy.slice_call
+#print axioms Oath.BIR.Generic.Legacy.slice_return
+#print axioms Oath.BIR.Generic.Legacy.slice_blame
+#print axioms Oath.BIR.Generic.Legacy.slice_trap
 #print axioms Oath.BIR.Generic.V31.EnumSwitch.covered
 #print axioms Oath.BIR.Generic.V31.EnumSwitch.validated
 #print axioms Oath.BIR.Generic.V31.EnumSwitch.field_exists
@@ -633,6 +680,12 @@ import Lean.Util.CollectAxioms
 #print axioms Checks.Aggregates.baked_rows
 #print axioms Checks.Aggregates.string_rows
 #print axioms Checks.Aggregates.byte_reached
+#print axioms Checks.CallStack.recursive_return
+#print axioms Checks.CallStack.wrong_resume
+#print axioms Checks.CallStack.stack_controls
+#print axioms Checks.CallStack.replies
+#print axioms Checks.CallStack.open_replies
+#print axioms Checks.CallStack.helper_return
 #print axioms Checks.Primes.pairs_iff
 #print axioms Checks.Primes.recurrence
 #print axioms Checks.Primes.count_denotes
@@ -701,8 +754,8 @@ run_cmd liftTermElabM do
     constructor
     · constructor
       · intro p mode depth s d g r o a op arg
-        have eq : argument (Value.word a) = one a := by
-          unfold argument one
+        have eq : argument (Value.word a) = Generic.Legacy.one a := by
+          unfold argument Generic.Legacy.one
           congr 1
           funext x
           cases x with
@@ -721,8 +774,8 @@ run_cmd liftTermElabM do
         simp only [op]
     · constructor
       · intro p xs f d g x y o q a b op leaf arity left right
-        have eq : start q (Slice.args a b) = .top (two a b) := by
-          unfold start initial two
+        have eq : start q (Slice.args a b) = .top (Generic.Legacy.two a b) := by
+          unfold start initial Generic.Legacy.two
           rw [arity]
           congr 2
           funext t
@@ -760,7 +813,7 @@ run_cmd
     let some idx := env.getModuleIdxFor? name | continue
     let origin := env.header.moduleNames[idx.toNat]!
     let constructive := origin == `Oath.BIR.Wire || (`Oath.BIR.Generic).isPrefixOf origin ||
-      origin == `Checks.Aggregates ||
+      origin == `Checks.Aggregates || origin == `Checks.CallStack ||
       ([`Checks.Multisite,`Checks.Scalars,`Checks.Arrays,`Checks.Storage].contains origin && decl.isTheorem)
     unless (`Oath).isPrefixOf origin || origin == `Checks.PrimeSpec || constructive do continue
     for ax in ← collectAxioms name do
