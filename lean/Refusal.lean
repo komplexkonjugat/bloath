@@ -9,6 +9,7 @@ import Checks.Storage
 import Checks.Aggregates
 import Checks.CallStack
 import Checks.Floats
+import Checks.Simd
 import Oath.BIR.Release
 import Oath.BIR.Reference
 import Oath.BIR.ViewTotal
@@ -204,6 +205,28 @@ theorem generic_float_refusal :
     ¬ Generic.Batch.Authorized Floats.badCode [Floats.nextLoad] Floats.entry ∧
     ¬ Generic.Batch.Authorized (Floats.accessCode 6) [Floats.nextLoad] Floats.entry := by
   exact ⟨by decide +kernel,Floats.open_guard.2.2.2,Floats.converted_index.1⟩
+
+def simdBIR : List Nat := fixture% "simd"
+
+-- Both selections occur: for 4.0 the square wins, for 0.25 the square
+-- root wins. For negative zero, selecting the square would lose the sign.
+theorem generic_simd :
+    (simdBIR.drop 101).take 13 ++ (simdBIR.drop 124).take 494 = lanesBIR ∧
+    Simd.fragment lanesBIR = true ∧
+    Scalars.Executes simdBIR [0x40800000] .contract (.word 0x42000000) ∧
+    Scalars.Executes simdBIR [0x3e800000] .contract (.word 0x40800000) ∧
+    Scalars.Executes simdBIR [0x80000000] .contract (.word 0x80000000) ∧
+    Scalars.Executes simdBIR [0xbf800000] .contract (.word 0x7fc00000) := by
+  refine ⟨by decide +kernel,by decide +kernel,?_,?_,?_,?_⟩
+  all_goals exact Scalars.linked_reached (n := 18) (by decide +kernel)
+
+theorem generic_simd_refusal :
+    Simd.openLink simdBIR = true ∧
+    ¬ Generic.Batch.Authorized (Simd.guardCode 0) [Simd.nextLoad] (Simd.entry 0 1) ∧
+    ¬ Generic.Batch.Authorized (Simd.guardCode 1) [Simd.nextLoad] (Simd.entry 2 1) ∧
+    ¬ Generic.Batch.Authorized (Simd.guardCode 1) [Simd.nextLoad] (Simd.entry 0 (2^32)) := by
+  obtain ⟨_,_,_,_,_,checked,mask,lane⟩ := Simd.open_guard
+  exact ⟨by decide +kernel,checked,mask,lane⟩
 
 -- The overflowing sum lies outside the consumer domain. Its observed
 -- trap alone cannot refute that claim. Instead, show that the missing
@@ -697,6 +720,8 @@ end Refusal
 #print axioms Refusal.generic_call_refusal
 #print axioms Refusal.generic_floats
 #print axioms Refusal.generic_float_refusal
+#print axioms Refusal.generic_simd
+#print axioms Refusal.generic_simd_refusal
 #print axioms Refusal.cell_gap
 #print axioms Refusal.visits_run
 #print axioms Refusal.late_run
@@ -731,7 +756,8 @@ run_cmd
               ``Refusal.generic_variants, ``Refusal.generic_baked, ``Refusal.generic_text,
               ``Refusal.generic_data_refusal, ``Refusal.generic_helper, ``Refusal.generic_nested,
               ``Refusal.generic_blame, ``Refusal.generic_call_refusal,
-              ``Refusal.generic_floats, ``Refusal.generic_float_refusal] do
+              ``Refusal.generic_floats, ``Refusal.generic_float_refusal,
+              ``Refusal.generic_simd, ``Refusal.generic_simd_refusal] do
     for ax in ← collectAxioms thm do
       unless [``propext, ``Quot.sound].contains ax do
         throwError "{thm} depends on forbidden axiom {ax}"

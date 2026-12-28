@@ -8,6 +8,7 @@ import Checks.Storage
 import Checks.Aggregates
 import Checks.CallStack
 import Checks.Floats
+import Checks.Simd
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
 
@@ -435,8 +436,26 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Generic.V31.floatCast_range
 #print axioms Oath.BIR.Generic.V31.floatCast_checked
 #print axioms Oath.BIR.Generic.V31.floatCast_frame
-#print axioms Oath.BIR.Generic.V31.FloatOp.sound
 #print axioms Oath.BIR.Generic.V31.floatBits_adequate
+#print axioms Oath.BIR.Generic.Simd.read_iff
+#print axioms Oath.BIR.Generic.Simd.readMask_iff
+#print axioms Oath.BIR.Generic.Simd.mask_roundtrip
+#print axioms Oath.BIR.Generic.Simd.binary_at
+#print axioms Oath.BIR.Generic.Simd.select_at
+#print axioms Oath.BIR.Generic.Simd.binary_words
+#print axioms Oath.BIR.Generic.Simd.select_words
+#print axioms Oath.BIR.Generic.Simd.reduce_order
+#print axioms Oath.BIR.Generic.Simd.move_iff
+#print axioms Oath.BIR.Generic.Simd.splat_iff
+#print axioms Oath.BIR.Generic.Simd.binary_iff
+#print axioms Oath.BIR.Generic.Simd.select_iff
+#print axioms Oath.BIR.Generic.Simd.reduce_iff
+#print axioms Oath.BIR.Generic.Simd.eval_typed
+#print axioms Oath.BIR.Generic.Simd.step
+#print axioms Oath.BIR.Generic.Simd.refused
+#print axioms Oath.BIR.Generic.Simd.refuses_next
+#print axioms Oath.BIR.Generic.V31.FloatOp.sound
+#print axioms Oath.BIR.Generic.V31.simd_transport
 #print axioms Oath.BIR.Generic.V31.Lanes.adequate
 #print axioms Oath.BIR.Generic.V31.view_load_decode
 #print axioms Oath.BIR.Generic.V31.Layout.floatView_sound
@@ -733,6 +752,12 @@ import Lean.Util.CollectAxioms
 #print axioms Checks.Floats.malformed
 #print axioms Checks.Floats.open_guard
 #print axioms Checks.Floats.converted_index
+#print axioms Checks.Simd.arithmetic
+#print axioms Checks.Simd.mask_select
+#print axioms Checks.Simd.reduction_order
+#print axioms Checks.Simd.transport_bits
+#print axioms Checks.Simd.malformed
+#print axioms Checks.Simd.open_guard
 #print axioms Checks.Primes.pairs_iff
 #print axioms Checks.Primes.recurrence
 #print axioms Checks.Primes.count_denotes
@@ -861,6 +886,7 @@ run_cmd
     let origin := env.header.moduleNames[idx.toNat]!
     let constructive := origin == `Oath.BIR.Wire || (`Oath.BIR.Generic).isPrefixOf origin ||
       origin == `Checks.Aggregates || origin == `Checks.CallStack || origin == `Checks.Floats ||
+      origin == `Checks.Simd ||
       ([`Checks.Multisite,`Checks.Scalars,`Checks.Arrays,`Checks.Storage].contains origin && decl.isTheorem)
     unless (`Oath).isPrefixOf origin || origin == `Checks.PrimeSpec || constructive do continue
     for ax in ← collectAxioms name do

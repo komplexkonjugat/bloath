@@ -148,12 +148,13 @@ def main (args : List String) : IO Unit := do
            "budget"].all (fun n => refusals.contains s!"Refusal.{n}") do
     throw (IO.userError "incomplete universal refusal or kernel smoke suite")
   let base := #["Oath","Oath.Examples","Refusal","Checks.PrimeSpec","Checks.Multisite","Checks.Scalars",
-    "Checks.Arrays","Checks.Storage","Checks.Aggregates","Checks.CallStack","Checks.Floats"]
+    "Checks.Arrays","Checks.Storage","Checks.Aggregates","Checks.CallStack","Checks.Floats","Checks.Simd"]
   let names := names ++ refusals
   let generic := names.filter fun n => n.startsWith "Oath.BIR.Generic." ||
     n.startsWith "Checks.Multisite." || n.startsWith "Checks.Scalars." || n.startsWith "Checks.Arrays." ||
     n.startsWith "Checks.Storage." || n.startsWith "Checks.Aggregates." || n.startsWith "Checks.CallStack." ||
-    n.startsWith "Checks.Floats." || n.startsWith "Refusal.batch_" || n.startsWith "Refusal.generic_"
+    n.startsWith "Checks.Floats." || n.startsWith "Checks.Simd." ||
+    n.startsWith "Refusal.batch_" || n.startsWith "Refusal.generic_"
   unless ["bits_range","digit_succ","bits_digit","Integer.positive","Integer.encode_range",
           "Integer.encode_nat","Integer.encode_value","Integer.halves","Integer.fits_iff",
           "Integer.value_fits","Integer.encode_small","Integer.encode_negative","Integer.value_encode",
@@ -246,9 +247,18 @@ def main (args : List String) : IO Unit := do
         "open_guard","converted_index"].all (fun n => generic.contains s!"Checks.Floats.{n}") &&
       ["floats","float_refusal"].all (fun n => generic.contains s!"Refusal.generic_{n}") do
     throw (IO.userError "incomplete scalar float, bitcast, element access or refusal proofs")
+  unless ["Simd.read_iff","Simd.readMask_iff","Simd.mask_roundtrip","Simd.binary_at","Simd.select_at",
+          "Simd.binary_words","Simd.select_words","Simd.reduce_order","Simd.move_iff","Simd.splat_iff",
+          "Simd.binary_iff","Simd.select_iff","Simd.reduce_iff","Simd.eval_typed","Simd.step",
+          "Simd.refused","Simd.refuses_next","V31.FloatOp.sound","V31.simd_transport","V31.Lanes.adequate"].all
+            (fun n => generic.contains s!"Oath.BIR.Generic.{n}") &&
+      ["arithmetic","mask_select","reduction_order","transport_bits","malformed","open_guard"].all
+            (fun n => generic.contains s!"Checks.Simd.{n}") &&
+      ["simd","simd_refusal"].all (fun n => generic.contains s!"Refusal.generic_{n}") do
+    throw (IO.userError "incomplete register SIMD, mask, reduction or refusal proofs")
   unless ["V31.inventory","V31.decode_linked","Loans.bracket","Memory.frame","opaque_step","blame_rewrite",
           "V31.floatCast_range","V31.floatCast_checked","V31.floatCast_frame",
-          "V31.FloatOp.sound","V31.floatBits_adequate","V31.Lanes.adequate","V31.floatRead_sound",
+          "V31.floatBits_adequate","V31.floatRead_sound",
           "V31.Layout.recordBuffer_sound","V31.recordLength_sound",
           "borrow_frame","V31.borrowedRead_adequate",
           "assign_iff","assign_step","assign_frame","pure_register","pure_slot",
