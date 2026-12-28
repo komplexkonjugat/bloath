@@ -76,7 +76,7 @@ theorem unsafe_wide_visit (input : p.Input s w.memory) (need : point t ∈ targe
     (seen : WideReachable p.code (.run s,w) (.run t,u)) (hit : fetch p.code (point t) = some i)
     (act : i.action = .guard c mode) (bad : ¬ Precondition c t u.memory) (plan : Plan) :
     check p targets plan = false :=
-  Bool.eq_false_iff.mpr fun ok => bad (wide_guards ok input t u seen need i c mode hit act)
+  Bool.eq_false_iff.mpr fun ok => bad (wide_guards ok input t u seen need i c mode hit act).1
 
 theorem zero_divisor (input : p.Input s w.memory) (need : point t ∈ targets)
     (seen : WideReachable p.code (.run s,w) (.run t,u)) (hit : fetch p.code (point t) = some i)
@@ -99,8 +99,8 @@ theorem reduction_refused (input : p.Input s w.memory) (need : point t ∈ targe
     (after : WideReachable p.code (.run (r.write d (.word b)),v) (.run t,u))
     (hit : fetch p.code (point t) = some i) (act : i.action = .guard (.arithmetic dst int .div y z) mode)
     (zero : word t z = some 0) (plan : Plan) : check p targets plan = false :=
-  zero_divisor input need ((before.step (.lanes atSum sum nan
-    (.sum rfl multi (Produced.quiet.mpr allowed)))).append after) hit act zero plan
+  zero_divisor input need (WideReachable.append (before.step (.lanes atSum sum nan
+    (.sum rfl multi (Produced.quiet.mpr allowed)))) after) hit act zero plan
 
 theorem missing_selection (guarded : p.guardFree = false) (plan : Plan) :
     check p [] plan = false := by simp [check,guarded]

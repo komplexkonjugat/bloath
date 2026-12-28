@@ -149,15 +149,15 @@ def FrameCode.initial (p : FrameCode) : Abstract :=
   {get := fun x => ((p.params.lookup x).bind CellType.scalar).map full
    objects := fun x => ((p.params.lookup x).bind CellType.kind).map Container.initial}
 
-def FrameCode.Input (p : FrameCode) (s : State) (m : Memory) :=
-  point s = ⟨p.entry,0,0⟩ ∧ s.saved = [] ∧
+def FrameCode.Input (p : FrameCode) (s : State) (m : Memory) (stack : List (Saved Datum) := []) :=
+  point s = ⟨p.entry,0,0⟩ ∧ s.saved = stack ∧
   (∀ x t, (p.params.lookup x).bind CellType.scalar = some t →
     ∃ v, s.frame.get x = some (.word v) ∧ v < t.modulus) ∧
   (∀ x k, (p.params.lookup x).bind CellType.kind = some k →
     ∃ v, s.frame.get x = some v ∧ Typed m x k v) ∧
   Matches s (fun x => (p.needs 0).lookup x)
 
-theorem initialized {p : FrameCode} (input : p.Input s m) : Satisfies p.initial s m := by
+theorem initialized {p : FrameCode} (input : p.Input s m stack) : Satisfies p.initial s m := by
   refine ⟨?_,(fun _ bad => nomatch bad),fun _ => rfl,(fun _ bad => nomatch bad),?_⟩
   · intro x i h
     obtain ⟨t,ty,rfl⟩ := Option.map_eq_some_iff.mp h
@@ -219,12 +219,14 @@ def block (p : FrameCode) (pl : Plan) (b : Nat) :=
     h.valid p.layout && decide (Wire.itemAt p.lengths b = some zs.length) &&
     scan p pl ⟨p.entry,b,0⟩ (p.cut b h) zs
 
-def Plan.mode (pl : Plan) : Bounds := if pl.inferred then .proved else .checked
+def existing : Bounds → Bool
+  | .checked => false
+  | .proved | .indexMax _ => true
 
 def FrameCode.target (p : FrameCode) (pl : Plan) (k : Site) :=
   decide (k.definition = p.entry) && (Wire.itemAt p.lengths k.block).any (k.pc < ·) &&
     (fetch p.code k).any fun i => match i.action with
-      | .guard _ mode => decide (mode = pl.mode)
+      | .guard _ mode => decide (existing mode = pl.inferred)
       | _ => false
 
 def earlier (k j : Site) : Prop := k.block < j.block ∨ k.block = j.block ∧ k.pc < j.pc
@@ -291,8 +293,8 @@ theorem Prefix.scanned (pre : Prefix p pl k a zs) (ok : check p targets pl) :
     rw [move,Option.any_some] at tail
     exact tail
 
-def Invariant (p : FrameCode) (pl : Plan) (s : State) (m : Memory) :=
-  s.saved = [] ∧ ∃ a zs, Prefix p pl (point s) a zs ∧ Holds a s m ∧ scan p pl (point s) a zs
+def Invariant (p : FrameCode) (pl : Plan) (s : State) (m : Memory) (stack : List (Saved Datum) := []) :=
+  s.saved = stack ∧ ∃ a zs, Prefix p pl (point s) a zs ∧ Holds a s m ∧ scan p pl (point s) a zs
 
 theorem Invariant.head (inv : Invariant p pl s m) (first : s.frame.pc = 0) :
     ∃ h, pl.head s.frame.block = some h ∧ Satisfies h.start s m := by
@@ -308,15 +310,15 @@ theorem Invariant.head (inv : Invariant p pl s m) (first : s.frame.pc = 0) :
     contradiction
 
 theorem enter_head (ok : check p targets pl) (site : point s = ⟨p.entry,b,0⟩)
-    (root : s.saved = []) (hit : pl.head b = some h) (sat : Satisfies h.start s m)
+    (root : s.saved = stack) (hit : pl.head b = some h) (sat : Satisfies h.start s m)
     (values : Matches s (fun x => (p.needs b).lookup x)) :
-    Invariant p pl s m := by
+    Invariant p pl s m stack := by
   obtain ⟨zs,get,pass⟩ := checked_blocks ok hit
   refine ⟨root,p.cut b h,zs,?_,⟨sat,values,fun _ bad => nomatch bad⟩,?_⟩
   · rw [site]; exact .head hit get
   · rw [site]; exact pass
 
-theorem start (ok : check p targets pl) (input : p.Input s m) : Invariant p pl s m := by
+theorem start (ok : check p targets pl) (input : p.Input s m stack) : Invariant p pl s m stack := by
   have cover := (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp ok).1).2
   obtain ⟨h,hit,sub⟩ := (Option.any_eq_true ..).mp cover
   exact enter_head ok input.1 input.2.1 hit (covers_state_sound (initialized input) sub) input.2.2.2.2

@@ -77,9 +77,14 @@ def Signature.structured (s : Signature) :=
     s.inputs.any (fun i => i.shape != .value) && s.inputs.all (fun i => i.shape != .moved) &&
     (s.inputs.map (·.shape.extent)).sum ≤ 1048576
 
+-- Both the structured pin reader and the safety reader use the unique
+-- name of the consumer's linked entry, before applying their ABI rules.
+def named (m : V31.Module) (name : List Nat) :=
+  decide (m.names.filter (fun n => n.1 == m.entry) = [(m.entry,name)])
+
 def select (m : V31.Module) (name : List Nat) : Option Signature := do
   guard (m.abi != .program)
-  guard (m.names.filter (fun n => n.1 == m.entry) = [(m.entry,name)])
+  guard (named m name)
   let [frame] := m.frames.filter (fun a => a.fn.id == m.entry) | none
   let f := frame.fn
   guard (f.tail.fails.isNone && f.tail.needs.isEmpty && f.tail.services.isEmpty)

@@ -12,11 +12,17 @@ def Container.check (k : Container) (slot ix r : Nat) (load : Bool) : Check :=
   | .buf w u,true => .bufGet r slot ix w u
   | .buf w u,false => .bufSet slot ix r w u
 
+-- IndexMax is an extra promise about the index, even for an in-bounds
+-- access. Only array and slice operations admit that annotation.
+def withinMax (k : Container) (index : Interval) : Bounds → Bool
+  | .indexMax n => (k matches .seq _) && decide (index.hi ≤ n)
+  | _ => true
+
 def access (a : Abstract) (k : Container) (slot ix r : Nat) (load : Bool)
     (mode : Bounds) (z : Interval) (selected : Bool) : Option Abstract := do
   let length ← a.object slot k
   let index ← a.operand ⟨64,false⟩ ix
-  if selected = true → (mode = .checked ∨ mode = .proved) ∧ a.inside slot ix length index then
+  if selected = true → withinMax k index mode ∧ a.inside slot ix length index then
     if load then
       if (full ⟨k.width,false⟩).within z then some (Write.update {dst := .reg r} a z) else none
     else

@@ -281,9 +281,11 @@ theorem Wide.external (hit : fetch p (point s) = some i) (op : i.action = .effec
       ((r.resolve w.memory).1.next s,⟨r.update w.memory,.interaction (point s) bytes r.events::w.history,w.mode⟩) :=
   .canonical (opaque_step hit op w r)
 
-inductive WideReachable (p : Code) (entry : Config) : Config → Prop
-  | start : WideReachable p entry entry
-  | step : WideReachable p entry i → Wide p i j → WideReachable p entry j
+inductive Visits (move : Config → Config → Prop) (entry : Config) : Config → Prop
+  | start : Visits move entry entry
+  | step : Visits move entry i → move i j → Visits move entry j
+
+abbrev WideReachable (p : Code) := Visits (Wide p)
 
 theorem WideReachable.append (before : WideReachable p e i) (after : WideReachable p i j) :
     WideReachable p e j := by
