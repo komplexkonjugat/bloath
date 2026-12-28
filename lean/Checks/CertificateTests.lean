@@ -36,6 +36,9 @@ private def fresh (r : Runner) : IO Unit := do
   let (m,ps) ← contract r.dir "guarded"
   let b ← image r.dir "guarded"
   require "guarded: linked entry and live" (checkModule 2000000 m ps && guarded.validate b 256 m)
+  let valid := fun c => (Specification.contract c).validateWith {wire := b,budget := 256} [] m
+  require "guarded: selected source contract" (valid guarded && !valid reordered && !valid impossible &&
+    !valid {guarded with witness := [0]} && !valid {guarded with params := [.u16]})
   require "guarded: short circuit" (decide (
     result b guarded.name [0] 256 .contract = some .denied ∧
     result b guarded.name [1] 256 .contract = some (.returned 1)))

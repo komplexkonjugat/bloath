@@ -52,6 +52,15 @@ private def equality (r : Runner) (lean blood : String) : IO Unit := do
   let g ← graph r.dir "copy"
   let bad ← damage r "reference" g
   let q : Reference.Request := ⟨octets original,octets copy,.i64,.i64,⟨0,1000⟩,6⟩
+  let use := Generic.Selection.direct q
+  let link : Generic.Application := {wire := b,other := a,budget := 128}
+  let check := Pin.verify (.reference q a)
+  require "independent constructor, domain, signature, digest and reference bytes"
+    (check use pin link g && !check {use with purpose := .mathematical} pin link g &&
+     !check {use with arguments := .words [.u64] .i64 [6]} pin link g &&
+     !check {use with arguments := .signed 5} pin link g &&
+     !check {use with interval := some ⟨1,1000⟩} pin link g &&
+     !check use (pin ++ "0") link g && !check use pin {link with other := b} g)
   require "reference identity, application and admission" (Validate.referenceHash q a == pin &&
     q.validate a b g && !q.validate b a g && !q.validate a u g && !q.validate a b g.dropLast &&
     !(Validate.direct pin host original copy q.interval 6 bad a b none).isOk)
@@ -70,6 +79,13 @@ private def equality (r : Runner) (lean blood : String) : IO Unit := do
   let mismatch := Failure.mismatch 9 10
   let some proof := Counter.scalar recd pin 9 mismatch | throw (IO.userError "direct OCV2")
   let _ ← damage r "reference self-equality for OCV2" proof
+  let diff := Generic.Specification.counterexample (.reference q a 9 9 mismatch)
+  let point : Generic.Selection := ⟨.difference,.signed 9,some (.signed 6),some q.interval⟩
+  let app := {link with wire := u,steps := 128}
+  require "selected direct counterexample"
+    (Pin.verify diff point pin app proof && !Pin.verify diff use pin app proof &&
+     !Pin.verify diff point pin {app with other := b} proof &&
+     !Pin.verify diff point pin {app with wire := b} proof && !Pin.verify diff point pin app g)
   require "both observations, point, graph and reference" (a == (← bytes r "wrong.ref") &&
     (Counter.scalar recd pin 8 mismatch).isNone && (Counter.scalar recd pin 9 (.mismatch 9 11)).isNone &&
     q.validateCounter 9 9 mismatch a u proof 128 && !q.validateCounter 9 9 mismatch a u proof 0 &&
@@ -118,6 +134,12 @@ private def marked (r : Runner) (lean blood : String) : IO Unit := do
     let bad ← damage r name g
     let a ← bytes r name
     if name == "extent" then
+      let hash ← produce blood #["pin",file,"--hash-only"]
+      let some sig := Generic.Entry.recover a (octets extent) | throw (IO.userError "slice signature")
+      let desc : Generic.Entry.Pin := ⟨octets extent,a,sig,[0]⟩
+      require "typed slice admission agrees with the Blood pin"
+        (Pin.entry desc hash a && !Pin.entry {desc with witness := [1]} hash a &&
+          !Pin.entry desc (hash ++ "0") a && !Pin.entry desc hash (a ++ [0]))
       let args := #["--total",path ++ ".ogs",path ++ ".ogp",path ++ ".bir","--entry",extent,"--platform",host]
       standalone lean args 0
       standalone lean (args.push "--leaf" |>.push copy) 1

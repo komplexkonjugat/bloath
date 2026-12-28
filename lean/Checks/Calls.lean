@@ -48,6 +48,13 @@ private def recursiveContract (dir : System.FilePath) : IO Unit := do
   -- two. This violation cannot discharge the entry by exclusion.
   let bad := bytes.set (f+572) 2
   let q ← link bad recede.name
+  let fault := Specification.counterexample (.contract recede [2] .requiresClause (some 14))
+  let run : Application := {wire := bad,budget := 128,steps := 128}
+  require "recursive contract and concrete nested trap"
+    ((Specification.contract recede).validateWith {run with wire := bytes} [] m &&
+      !(Specification.contract recede).validateWith run [] m &&
+      fault.validateWith run [] m && !fault.validateWith {run with wire := bytes} [] m &&
+      !fault.validateWith {run with steps := 0} [] m)
   require "nested precondition" (!Recursion.Contract.validate recede bad 128 m &&
     execute q 2 .contract == some (.trap 4 (some 14) (some 0)) &&
     q.body.run .contract (values [2]) 4 == .fault)
@@ -122,6 +129,10 @@ private def tuples (bytes : List Nat) (g : Graph) : IO Unit := do
 
 private def pins (r : Runner) (a b : List Nat) (g : Graph) : IO Unit := do
   let valid := BIR.validateRecursivePair comparison a b 128
+  let spec := Specification.equiv comparison
+  require "recursive ordered comparison"
+    (spec.validateWith {wire := b,other := a,budget := 128} g (Graph.statements g) &&
+      !spec.validateWith {wire := a,other := b,budget := 128} g (Graph.statements g))
   require "recursive substitution" (valid g && !BIR.validateRecursivePair comparison b a 128 g)
   let root := g[10]!
   for deps in [[1,2,7,9],[1,2,3,9,7],[1,2,3,7,7],[1,2,3,7],[1,3,7,9]] do

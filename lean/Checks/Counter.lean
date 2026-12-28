@@ -1,5 +1,6 @@
 import Checks.Graph
 import Oath.BIR.ImmutableRoots
+import Oath.BIR.Pin
 
 /- The consumer chooses the point and the expected failure independently.
    Read the OCV2/OCV3 envelope, compare the typed header, replay its raw graph
@@ -111,6 +112,14 @@ def checkScalar (r : Runner) (dir : System.FilePath) (name claim : String) (spec
   for bad in [data.set! 3 51,data.set! (j+130) 0,data.set! (j+131) 32,data.set! (j+132) 0,
               data.push 0,data.extract 0 (data.size-1)] do
     require s!"{name}: malformed OCV2" ((scalar (bad ++ sha256 bad) claim x observed).isNone)
+  let c : Generic.Scalar.Bounded := ⟨spec.name,spec.domain,spec.function,spec.witness⟩
+  let selected := Generic.Specification.counterexample (.mathematical c x observed)
+  let point : Generic.Selection := {purpose := .point,arguments := .signed x}
+  let link : Generic.Application := {wire := bytes,budget := 256,steps}
+  require s!"{name}: v31 mathematical counterexample"
+    (Pin.verify selected point claim link g &&
+      !Pin.verify selected {point with arguments := .signed (x+1)} claim link g &&
+      !Pin.verify selected point claim {link with steps := 0} g)
   require s!"{name}: independent pointwise validation"
     (spec.validateCounter x observed bytes g steps && !spec.validate bytes g &&
       !spec.validateCounter x observed bytes g 0 && !spec.validateCounter x other bytes g steps &&
@@ -138,6 +147,11 @@ def check (r : Runner) (dir : System.FilePath) (name claim : String) (spec : Spe
     IO.FS.writeBinFile s frames.1
     IO.FS.writeBinFile p frames.2
     graphFuel r name g cost s p
+  let selected := Generic.Specification.counterexample (.immutable spec point observed)
+  let request : Generic.Selection := {purpose := .viewPoint,arguments := .views point.witness}
+  let link : Generic.Application := {wire := bytes,budget := 128,steps := 1024}
+  require s!"{name}: v31 immutable counterexample"
+    (Pin.verify selected request claim link g && !Pin.verify selected request claim {link with steps := 0} g)
   let other := match observed with
     | .mismatch want got => Failure.mismatch (want+1) got
     | .trap k i => .trap k (some (i.getD 0 + 1))

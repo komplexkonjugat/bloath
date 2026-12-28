@@ -56,7 +56,9 @@ def moveCases (bytes : List Nat) (conv kind : Nat) (accept : List Nat → V31.Mo
   check bytes 2 3 true && check (bytes.set conv 1) 1 3 false &&
     check (bytes.set kind 5) 2 5 false && check ((bytes.set conv 1).set kind 5) 1 5 false
 
-def scalarMoveCases (bytes : List Nat) := moveCases bytes 260 272
+def scalarMoveCases (bytes : List Nat) (accept : List Nat → V31.Module → Bool) :=
+  moveCases bytes 260 272 accept && [bytes.set 260 0, bytes.set 272 2].all fun wire =>
+    (V31.decodeModule wire).any fun m => !accept wire m
 
 def guarded : Contract :=
   {name := nameBytes "oath_input:demo.guarded"

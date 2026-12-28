@@ -99,7 +99,9 @@ def main (args : List String) : IO Unit := do
          "Oath.BIR.checked_interface","Oath.BIR.checked_contract","Oath.BIR.checked_bounded",
           "Oath.BIR.checked_loop_contract","Oath.BIR.checked_loop_bounded",
           "Oath.BIR.checked_recursive_contract","Oath.BIR.checked_recursive_bounded",
-          "Oath.BIR.checked_recursive_equiv","Oath.BIR.checked_recursive_reference",
+           "Oath.BIR.checked_recursive_equiv","Oath.BIR.checked_recursive_reference",
+           "Oath.BIR.checked_source","Oath.BIR.checked_specification","Oath.BIR.Pin.verified",
+           "Oath.BIR.Pin.entry_bound","Oath.BIR.Pin.wrong_digest",
         "Oath.BIR.Frozen.refuse_mismatch","Oath.BIR.Equiv.sound","Oath.BIR.Equiv.checkGraph_adequate",
         "Oath.BIR.Frozen.counter_sound","Oath.BIR.Frozen.checkGraph_refutes",
          "Oath.BIR.bodyAt_eq","Oath.BIR.checked_immutable","Oath.BIR.checked_immutable_pair",
@@ -337,6 +339,18 @@ def main (args : List String) : IO Unit := do
       ["trace","refusal","runs","certificate","swap","extent","wire","total","faults"].all
         (fun n => generic.contains s!"Refusal.generic_immutable_{n}") do
     throw (IO.userError "incomplete v31 immutable execution, substitution, totality or refusal proofs")
+  unless ["Entry.Pin.bound","Entry.Pin.changed","Entry.Pin.wrong_signature","Entry.Pin.wrong_witness",
+          "Entry.Pin.wrong_mutability","Entry.convention","Entry.wrong_convention","Entry.wrong_slot",
+          "Recursion.Side.contract_sound","Recursion.Side.mathematical_sound","Recursion.Side.mathematical_pins",
+          "Counter.observed","Counter.disagrees","Counter.linked","Counter.contract_trap","Counter.point_sound",
+          "Counter.mathematical_failure","Counter.reference_failure","Specification.adequate",
+          "Specification.bound","Specification.sound","Specification.changed_reference",
+          "Specification.wrong_constructor","Specification.wrong_admission","Specification.wrong_domain",
+          "Specification.wrong_digest","Specification.wrong_bodies","Specification.wrong_roots",
+          "Specification.wrong_equality"].all (fun n => generic.contains s!"Oath.BIR.Generic.{n}") &&
+       ["selection","reference","domain","pin","admission","conventions","image","roles"].all
+         (fun n => generic.contains s!"Refusal.generic_spec_{n}") do
+    throw (IO.userError "incomplete v31 specification binding, entry pin or refusal proofs")
   unless ["V31.inventory","V31.decode_linked","Loans.bracket","Memory.frame","opaque_step","blame_rewrite",
           "V31.floatCast_range","V31.floatCast_checked","V31.floatCast_frame",
           "V31.floatBits_adequate","V31.floatRead_sound",

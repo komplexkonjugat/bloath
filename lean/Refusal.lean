@@ -898,6 +898,55 @@ theorem infinite_refused {c : Reference.Request} (inside : c.interval.inside 0 =
     ⟨fun _ => start spin (inputs 0 0),rfl,fun _ => rfl⟩
   exact c.refuse d d inside (Reference.Request.diverges loop) ok
 
+section
+open Generic
+
+variable {s : Specification} {intent : Generic.Selection} {a : Application}
+         {expected computed : String} {c : Reference.Request}
+
+-- A digest or a shared word signature alone cannot change the judgment.
+theorem generic_spec_selection (wrong : intent.purpose ≠ s.selection.purpose) :
+    s.bind intent expected computed a g m = false :=
+  Specification.wrong_constructor wrong
+
+theorem generic_spec_reference (changed : a.other ≠ baseline) :
+    (Specification.reference c baseline).validateWith a g m = false ∧
+    (Specification.counterexample (.reference c baseline x n bad)).validateWith a g m = false :=
+  Specification.changed_reference changed
+
+theorem generic_spec_domain (diff : intent.interval ≠ some c.interval) :
+    (Specification.reference c baseline).bind intent expected computed a g m = false ∧
+    (Specification.counterexample (.reference c baseline x n bad)).bind intent expected computed a g m = false :=
+  ⟨Specification.wrong_domain diff,Specification.wrong_domain diff⟩
+
+theorem generic_spec_pin (wrong : expected ≠ computed) :
+    s.bind intent expected computed a g m = false := Specification.wrong_digest wrong
+
+theorem generic_spec_admission (wrong : intent.arguments ≠ .words [c.input] c.result [c.witness]) :
+    (Specification.reference c baseline).bind intent expected computed a g m = false :=
+  Specification.wrong_admission (.inl wrong)
+
+-- Each change still decodes. Even an inout slot paired with an inout
+-- convention cannot turn a scalar value into a mutable buffer.
+theorem generic_spec_conventions :
+    Certificates.scalarMoveCases scalarMoveBIR
+      (fun _ m => (Generic.Entry.select m Certificates.scalarMove.name).isSome) = true := by
+  decide +kernel
+
+theorem generic_spec_image {p : Generic.Entry.Pin} (change : wire ≠ p.wire)
+    (edit : a.other ≠ p.wire) :
+    p.check wire = false ∧ (Specification.reference c p.wire).validateWith a g m = false :=
+  ⟨Generic.Entry.Pin.changed change,(Specification.changed_reference (c := c) (x := 0)
+    (n := 0) (bad := .mismatch 0 1) edit).1⟩
+
+theorem generic_spec_roles {b : Generic.Scalar.Bounded}
+    (wrong : bodyAt m 202 ≠ some b.domain ∨ bodyAt m 203 ≠ some b.function) :
+    (Specification.mathematical b).validateWith a g m = false ∧
+    (Specification.counterexample (.mathematical b x bad)).validateWith a g m = false :=
+  Specification.wrong_bodies wrong
+
+end
+
 open Reference in
 theorem interval_refused :
     let low := Test.le (.lit 2) (.input 0)
@@ -1138,6 +1187,14 @@ end Refusal
 #print axioms Refusal.generic_recursive_faults
 #print axioms Refusal.generic_linked_helper
 #print axioms Refusal.generic_restricted
+#print axioms Refusal.generic_spec_selection
+#print axioms Refusal.generic_spec_reference
+#print axioms Refusal.generic_spec_domain
+#print axioms Refusal.generic_spec_pin
+#print axioms Refusal.generic_spec_admission
+#print axioms Refusal.generic_spec_conventions
+#print axioms Refusal.generic_spec_image
+#print axioms Refusal.generic_spec_roles
 #print axioms Refusal.cell_gap
 #print axioms Refusal.visits_run
 #print axioms Refusal.late_run
@@ -1192,7 +1249,9 @@ run_cmd
               ``Refusal.generic_call_order, ``Refusal.generic_call_rows,
               ``Refusal.generic_bool_helpers, ``Refusal.generic_argument_refusal,
               ``Refusal.generic_recursive_faults, ``Refusal.generic_linked_helper,
-              ``Refusal.generic_restricted] do
+              ``Refusal.generic_restricted, ``Refusal.generic_spec_selection, ``Refusal.generic_spec_reference,
+              ``Refusal.generic_spec_domain, ``Refusal.generic_spec_pin, ``Refusal.generic_spec_admission,
+              ``Refusal.generic_spec_conventions, ``Refusal.generic_spec_image, ``Refusal.generic_spec_roles] do
     for ax in ← collectAxioms thm do
       unless [``propext, ``Quot.sound].contains ax do
         throwError "{thm} depends on forbidden axiom {ax}"

@@ -24,6 +24,10 @@ private def contractChecks (dir : System.FilePath) : IO Unit := do
   let t := Loops.Contract.path countdown a
   require "countdown: checked Exact and Live" (checkModule 2000000 m ps &&
     Loops.Contract.validate countdown bytes 64 m && !Loops.Contract.validate countdown bytes 0 m)
+  let selected := Specification.contract countdown
+  require "countdown: unified loop contract"
+    (selected.validateWith {wire := bytes,budget := 64} [] m &&
+    !selected.validateWith {wire := bytes,budget := 0} [] m)
   require "countdown: missing backedge"
     (!Loops.complete a.plan.cuts (omitBack a.path) && !(Loops.Contract.roots countdown (omitBack t)).matches m)
   for n in [0,1,7,255] do
