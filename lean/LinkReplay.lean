@@ -1,4 +1,5 @@
 import Replay
+import Oath.BIR.CheckedRoots
 
 /- Split the independent validation of a combined graph into reductions
    for the library, each role pair and the equality. Every reduction starts
@@ -29,7 +30,7 @@ def substitution (c : Comparison) (g : Graph) (left right : List Nat) :=
       decide (conclusion m (m.length-1) = some (Comparison.equality a.frozen b.frozen))
 
 theorem validatePair {c : Comparison} {g : Graph} {i j : Nat}
-    (layout : Comparison.roles g = some (i,j)) (lib : checks g = true)
+    (layout : Comparison.roles g true = some (i,j)) (lib : checks g = true)
     (first : roles c.left g i left = true) (second : roles c.right g j right = true)
     (last : substitution c g left right = true) :
     validateRecursivePair c left right 128 g = true := by
