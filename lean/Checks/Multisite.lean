@@ -766,19 +766,22 @@ def trackFrame (bytes : List Nat) : Bool :=
 
 -- The linked function bitcasts an unsigned word to f32, takes its square
 -- root, splats, multiplies, compares, selects and sums, then reads the bits.
-def laneFrame (bytes : List Nat) : Bool :=
+def laneBody (bytes : List Nat) : Option V31.Body :=
   let read : Oath.BIR.Wire.Read V31.Body := do
     let tables : V31.Tables := {types := ← V31.typeTable}
     return (← V31.frameAt bytes.length tables 0 0).fn.body tables
   match read.run bytes with
-  | some (b,[]) =>
+  | some (b,[]) => some b
+  | _ => none
+
+def laneFrame (bytes : List Nat) : Bool :=
+  (laneBody bytes).any fun b =>
     let atPc := fun pc => (fetch b.code ⟨0,0,pc⟩).map fun i => (i.action,i.fields)
     decide (atPc 1 = some (.fp (.reg 1) (.bitcast .f32 0),[]) ∧
       atPc 2 = some (.fp (.reg 2) (.math .f32 0 1),[]) ∧
       atPc 16 = some (.fp (.reg 14) (.bitcast .f32 13),[])) &&
       [(3,3),(7,6),(11,9),(14,12),(15,13)].all fun (pc,d) =>
         decide (atPc pc = some (.pureOpaque d 0,[]))
-  | _ => false
 
 -- The compiled suite also exercises the controls on full linked frames.
 def tests : IO Unit := do

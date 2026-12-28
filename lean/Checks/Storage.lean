@@ -331,11 +331,12 @@ def track (data : List Nat) : Bool := Id.run do
   let some cast := tick b.code (.run s,w) | return false
   let some field := assign b.code cast 7 0 (bytes 8) | return false
   let some (.run t,z) := assign b.code field 8 64 (.word 91) | return false
-  let some (.run u,_) := walk b.code (.run t,z) 2 | return false
+  let some (.run u,q) := walk b.code (.run t,z) 2 | return false
   return decide (point s = ⟨0,2,2⟩ ∧ word s 5 = some 71 ∧ word s 1 = some 2) &&
     decide (point t = ⟨0,2,5⟩ ∧ word t 8 = some 91 ∧ word t 5 = some 71 ∧ word t 1 = some 2) &&
     decide (word t 6 = some 0x3701c00000000000 ∧ word u 9 = some 0x4056c00000000000 ∧
-      word u 10 = some 0x3698f78f78f78f79) &&
+      word u 10 = some 0x3698f78f78f78f79 ∧
+      Scalars.run b.code (.run u,q) 4 = some (.word 0x3698f78f78f78f79)) &&
     (t.frame.get (.slot 0) matches some (.record 1 [.word 17,.buffer (.word 32) 0 _])) &&
     (walk b.code (Arrays.start 0 (args.set 1 (.slice 32 [5,2^32]))) 6 matches some (.stop _ .unsupported,_))
 
