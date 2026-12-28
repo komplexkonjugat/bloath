@@ -71,7 +71,7 @@ fn LeafGoals.segment(a: LeafGoals, q: Program, machine: oath.core.Segment, budge
             let text = std.bytes.to_str(bytes.view_of()) ?? fail Problem { why: "invalid scalar attachment" }
             proofs.append_move(meter.attached(a.portable(),a.body,text,false,path,"callee")?)
         } else {
-            if budget == 0 || budget < a.body.events.len() || budget > MAX_SEARCH {
+            if budget == 0 || budget < a.body.certificate.path.len() || budget > MAX_SEARCH {
                 fail Problem { why: "scalar proof search budget exhausted; supply --callee-proof or replay a linked graph" }
             }
             produce(a.goal,a.body,mut proofs,budget)?

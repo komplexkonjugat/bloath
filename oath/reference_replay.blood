@@ -118,7 +118,8 @@ fn AdmittedReference.compare(admitted: AdmittedReference, p: Program, q: Program
             path = if counter is .Some { sibling(reference_file,p)? } else { sibling(opt.file,q)? }
         }
         if path is .Some(file) { artifact = l.attach(file,roots,mut meter)? }
-        else if locked && opt.budget >= a.events.len()+b.events.len()+1 && !a.fueled() && (counter is .Some || !b.fueled()) {
+        else if locked && opt.budget >= a.certificate.path.len()+b.certificate.path.len()+1 &&
+                !a.fueled() && (counter is .Some || !b.fueled()) {
             let other = if counter is .Some { a } else { b }
             artifact = l.simple(c,a,other,roots,mut meter)?
         } else { fail Problem { why: "no direct proof; use a sibling .proof, --proof or checked cache entry" } }

@@ -203,13 +203,13 @@ fn execution(mut g: Tree, t: Trace, ws: Widths, xs: Vec<u32>, depth: u64 = 0, fr
     }
     // Fold from leaves to root. Both branch subtrees include the entire
     // remaining call stack. Keep even literal branches on loop paths.
-    let n = t.events.len()
+    let n = t.certificate.path.len()
     let runs = Vec.filled(n+1,g.call("fault",[]))
     for j in 0..n {
         let i = n-1-j
         let next = runs[i+1]
         let inner = t.recursion is .Some && i >= t.step_start
-        runs[i] = match t.events[i] {
+        runs[i] = match t.certificate.path[i].event {
             .Call { input, .. } => rec.call(mut g,inner,ids[input],next)
             .Guard { result, .. } => {
                 let c = guard_term(mut g,t,ws,ids,result,leaf)?
@@ -262,7 +262,7 @@ priv fn obligation(mut g: Tree, t: Trace, pol: Policy, narrow: u64, kind: Instan
     }
     let xs: Vec<u32> = []
     for i in 0..t.inputs {
-        let bits = t.values[i].width
+        let bits = t.certificate.params[i].width
         if kind is .Witness || bits == 0 {
             xs.push(if bits == 1 { g.prim(if pol.witness[i] == 1 { .True } else { .False }) } else { g.num(pol.witness[i]) })
         } else {
@@ -272,12 +272,13 @@ priv fn obligation(mut g: Tree, t: Trace, pol: Policy, narrow: u64, kind: Instan
     }
     if !(kind is .Witness) {
         for i in 0..t.inputs {
-            if t.values[i].width < 8 { continue }
-            let size = ws.term(mut g,t.values[i].width)
+            let bits = t.certificate.params[i].width
+            if bits < 8 { continue }
+            let size = ws.term(mut g,bits)
             domains.push(g.call("Fits",[size,xs[i]]))
         }
     }
-    let (domain,defined,post) = pol.predicates(mut g,t,ws,xs,domains.len())?
+    let (domain,defined,post) = pol.predicates(mut g,t.certificate,ws,xs,domains.len())?
     if t.scan is .Some { return scan_instance(mut g,move domains,move xs,post) }
     let run = execution(mut g,t,ws,xs,domains.len())?
     if defined != g.prim(.True) { run = g.call("guard",[defined,run]) }
@@ -296,6 +297,7 @@ priv fn declare(mut g: Tree, mut m: oath.core.Module, name: str, o: Obligation, 
 
 fn reconstruct(p: Program, t: Trace, move base: oath.core.Module, mean_leaf: bool = false) -> Goals fails { Problem } {
     t.contract_mode()?
+    t.bind_report(p)?
     require_base(base,t)?
     let pol = if mean_leaf {
         if t.fueled() || t.scan is .Some || t.inputs != 2 || t.values[0].width != 32 ||
@@ -321,7 +323,7 @@ fn reconstruct(p: Program, t: Trace, move base: oath.core.Module, mean_leaf: boo
     pol.select(mut g,t,entry)?
     let live = obligation(mut g,t,pol,narrow,.Witness)?
     // Two labels carry all 256 subject bits, within the 64-byte label limit.
-    let key = p.key.hex()
+    let key = t.certificate.subject.hex()
     declare(mut g,mut base,"entry_${key[0..32]}",entry,false,t.fueled())?
     declare(mut g,mut base,"live_${key[32..64]}",live,true,t.fueled())?
     Goals { tree: g, spec: base, general, step, entry, live, policy: pol }

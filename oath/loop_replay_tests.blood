@@ -52,18 +52,11 @@ test "loop frozen replay pins the extension and reconstructs both roles even und
     // Drop each guard before quotation, or replace a back edge with
     // an immediate result. Both the entry and the live run must change.
     let edits = 0u64
-    for i in 0..t.events.len() {
+    for i in 0..t.certificate.path.len() {
         let u = t.clone()
-        match t.events[i] {
-            .Back(index) => u.events[i] = .Return(t.states[index][1])
-            .Guard { .. } => {
-                u.events = [t.events[j] for j in 0..t.events.len() if j != i]
-                for e in mut u.events {
-                    if e is .Branch { condition, other } && other > i {
-                        e = .Branch { condition, other: other-1 }
-                    }
-                }
-            }
+        match t.certificate.path[i].event {
+            .Back(index) => u.certificate.path[i].event = .Return(t.states[index][1])
+            .Guard { .. } => omit_check(mut u,i)
             _ => continue
         }
         let changed = frozen_roots(a,u,first.subject)?

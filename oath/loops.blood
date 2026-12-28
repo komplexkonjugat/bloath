@@ -203,7 +203,7 @@ priv fn loop_state(mut plans: Vec<Loop>, m: compiler.BirModule, f: compiler.BirF
     }
 }
 
-fn Trace.transfer(mut t: Trace, f: Frame, plan: u64) fails { Problem } {
+fn Trace.transfer(mut t: Trace, f: Frame, plan: u64, at: OptSite) fails { Problem } {
     let s = t.cycles[plan]
     let existing = for i in f.outer {
         if t.steps[i].plan == plan { break Option<u64>.Some(i) }
@@ -234,7 +234,7 @@ fn Trace.transfer(mut t: Trace, f: Frame, plan: u64) fails { Problem } {
     let i = t.states.len()
     t.states.push(move state)
     t.destinations.push(step)
-    t.events.push(if first { .Enter(i) } else { .Back(i) })
+    t.record(at,if first { .Enter(i) } else { .Back(i) })
 }
 
 fn Trace.header_frame(mut t: Trace, f: compiler.BirFunction, step: u64) -> Frame fails { Problem } {
@@ -251,7 +251,7 @@ fn Trace.header_frame(mut t: Trace, f: compiler.BirFunction, step: u64) -> Frame
         t.values.push(v)
     }
     if t.values.len() > 65536 { fail Problem { why: "symbolic expression budget exhausted" } }
-    t.steps[step].start = t.events.len()
+    t.steps[step].start = t.certificate.path.len()
     Frame { function: 0, block: s.header, checked: s.required, slots, outer,
             regs: Vec.filled(f.reg_types.len(),Option<u64>.None), caller: .None, dst: 0 }
 }

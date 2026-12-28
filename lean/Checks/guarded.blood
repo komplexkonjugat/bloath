@@ -1,0 +1,8 @@
+namespace demo
+
+pub fn guarded(x: u8) -> u8
+    requires x > 0 && 1 / x <= 1
+    ensures { r => r == 0 || 1 / r <= 1 }
+{
+    x
+}

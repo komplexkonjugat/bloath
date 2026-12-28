@@ -1,0 +1,19 @@
+namespace demo
+
+pub fn dbl_neg2(x: u8) -> u8
+    requires !(x != 1)
+    ensures { r => r == 1 }
+{
+    x
+}
+
+pub fn body_dbl_neg(x: u8) -> u8
+    ensures { r => r <= 1 }
+{
+    if !(x != 1) { 1 } else { 0 }
+}
+
+// Reuse the point specification for demo.reduce at n = 1.
+pub fn reduce(n: i64) -> i64 {
+    if !!(n == 1) { 1 } else { 0 }
+}

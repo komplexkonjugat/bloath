@@ -21,6 +21,7 @@ import Oath.BIR.Generic.Summaries
 import Oath.BIR.Generic.LegacyCalls
 import Oath.BIR.Generic.FloatSteps
 import Oath.BIR.Generic.Simd
+import Oath.BIR.CheckedRoots
 
 namespace Oath
 

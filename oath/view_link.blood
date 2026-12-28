@@ -128,7 +128,7 @@ fn relink_leaf(prog: blood.query.ClosedBundle, u: blood.link.LinkUnit, caller: c
                                             .AllowWithProof,.Refuse) ?? fail bad
     if result.gaps.len() != 0 || result.row_hashes.len() != 1 || !result.row_hashes[0].eq(u.id) { fail bad }
     let raw = compiler.write_envelope(move result.wire,move result.frames,compiler.WIRE_VERSION) ?? fail bad
-    let w = compiler.decode_version(raw.view_of(),compiler.WIRE_VERSION) ?? fail bad
+    let w = linked_wire(move raw)?
     let m = w.module
     if w.entry_abi != .Report || w.unchecked_bounds || w.target != prog.target || m.functions.len() != 1 ||
        m.entry != 0 || m.functions[0].def != m.entry || m.refs.len() != 1 || m.refs[0] != caller.refs[id.to_u64()] {

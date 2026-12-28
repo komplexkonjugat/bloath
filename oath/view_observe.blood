@@ -37,11 +37,11 @@ fn Trace.observe_views(t: Trace, args: Vec<ViewArg>, leaves: Vec<LeafTrace>) -> 
     let input: Vec<u64> = [a.word for a in args]
     let state: Vec<u64> = []
     let current = Activation {}
-    let cost = t.values.len()+t.events.len()+1
+    let cost = t.values.len()+t.certificate.path.len()+1
     for v in t.values {
         if v.expr is .Invoke { callee, .. } {
             for l in leaves {
-                if l.id == callee { cost += l.body.values.len()+l.body.events.len()+1 }
+                if l.id == callee { cost += l.body.values.len()+l.body.certificate.path.len()+1 }
             }
         }
     }

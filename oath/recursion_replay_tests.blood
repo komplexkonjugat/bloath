@@ -36,7 +36,7 @@ test "recursive replay reconstructs sibling calls, pins the body and checks ever
     let p = compile(std.sys.Fs.read_text(c.file)?,c.target)?
     let t = trace(p)?
     assert t.recursion is .Some(Recursion { function: 1, pair: false })
-    let levels = [level for e in t.events if e is .Call { level, .. }]
+    let levels = [level for step in t.certificate.path if step.event is .Call { level, .. }]
     assert levels == [0u64,0,1]
     for n in [0u64,1,2,3,7,128,255] { assert normal_value(p,t,[n],"sibling calls",true)? == n+n }
     let first = frozen_report(p,opt)?
@@ -123,6 +123,7 @@ test "recursive pairs keep ordered fields, call targets and matching ownership" 
             }
         }
         assert changed == 1 && (try trace(q)) is .Err
+        assert (try trace_link(q,q.module)) is .Err
     }
 }
 

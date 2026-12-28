@@ -74,7 +74,7 @@ fn Trace.bounded(t: Trace, input: Vec<u64>, mut work: u64, frozen: bool = false)
     let stack: Vec<Activation> = []
     for _i in 0..visits {
         if t.fueled() {
-            let cost = t.values.len()+t.events.len()+1
+            let cost = t.values.len()+t.certificate.path.len()+1
             if work < cost { return .None }
             work -= cost
         }
@@ -154,8 +154,8 @@ fn Trace.visit(t: Trace, input: Vec<u64>, cursor: u64, frozen: bool, current: Ac
         ok.push(valid)
     }
     let at = current.resume
-    while at < t.events.len() {
-        let event = t.events[at]
+    while at < t.certificate.path.len() {
+        let event = t.certificate.path[at].event
         at += 1
         match event {
             .Guard { result, site, trap } => if !ok[result] {
@@ -259,14 +259,14 @@ fn examples(t: Trace, limit: u64) -> Option<Vec<u64>> fails { Problem } {
             if kind is .Some { return .Some(move args) }
             if gap is .None { gap = .Some(site) }
         }
-        if t.fueled() && p.work <= t.values.len()+t.events.len() { break }
+        if t.fueled() && p.work <= t.values.len()+t.certificate.path.len() { break }
     }
     if gap is .Some { fail Problem { why: "compiler-inferred guard is false", site: gap } }
     .None
 }
 
 priv fn Probes.returns(mut p: Probes, t: Trace, args: Vec<u64>) -> bool fails { Problem } {
-    if p.remaining == 0 || (t.fueled() && p.work <= t.values.len()+t.events.len()) {
+    if p.remaining == 0 || (t.fueled() && p.work <= t.values.len()+t.certificate.path.len()) {
         fail Problem { why: "normal-return witness search exhausted" }
     }
     p.remaining -= 1

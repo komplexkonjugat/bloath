@@ -1,0 +1,109 @@
+/// Consumer-owned execution data. The producer supplies proof terms only.
+/// The function table used for diagnostics and evaluator replay must encode
+/// back to the same image as the independently decoded symbolic execution.
+namespace oath
+
+fn report_image(p: Program) -> WireImage fails { Problem } {
+    p.check_identity()?
+    let bytes = p.module.bytes.view_of()
+    let image = wire_image(bytes)?
+    let bad = Problem { why: "Report frame differs from the selected link" }
+    if image.wire.entry_abi != .Report || image.wire.target != p.platform ||
+       image.entry_frame != 0 || p.module.functions.len() != image.frames.len() { fail bad }
+    // write_envelope packs the outer ids separately from the function frames.
+    // Check both copies, including callees never visited on the witness path.
+    let seen = Set.new<u32>()
+    for row in p.module.functions {
+        if row.def != row.function.def || seen.contains(row.def) { fail bad }
+        let _ = seen.insert(row.def)
+    }
+    let wire = image.wire.clone()
+    wire.module = p.module.clone()
+    let bound = WireImage { wire, frames: image.frames.clone(), entry_frame: image.entry_frame }
+    if !std.bytes.eq(bound.encode()?.view_of(),bytes) { fail bad }
+    image
+}
+
+// Each visit owns its coordinate, even when two predecessors reach the
+// same instruction. Event operands index the trace's typed expression graph.
+struct ExecutionStep { at: OptSite, event: Event }
+
+// Inputs stay in parameter order, regardless of the physical slot chosen
+// for each one. All consumers use the same forward DFS edges.
+struct ExecutionCertificate {
+    subject: blood.Hash
+    entry: OptSite
+    params: Vec<Word> = []
+    result: Word
+    path: Vec<ExecutionStep> = []
+}
+
+fn Trace.scalar_path(t: Trace) -> bool { !t.views && !t.fueled() && t.scan is .None }
+
+fn Trace.record(mut t: Trace, at: OptSite, event: Event) {
+    t.certificate.path.push(ExecutionStep { at, event })
+}
+
+fn ExecutionCertificate.event(c: ExecutionCertificate, i: u64) -> Option<Event> {
+    let step = c.path.get_cloned(i) ?? return .None
+    .Some(step.event)
+}
+
+fn Trace.bind_report(t: Trace, p: Program) fails { Problem } {
+    let c = t.certificate
+    let m = p.module
+    let bad = Problem { why: "execution certificate differs from the selected contract" }
+    if p.views || c.subject != p.key || c.entry != bir_site(m,0,0,0)? || c.entry.definition != m.entry ||
+        c.params.len() != t.inputs || t.values.len() < t.inputs ||
+        c.result.width != t.result_width || c.result.signed != t.result_signed { fail bad }
+    let f = m.functions[c.entry.frame].function
+    if f.params.len() != t.inputs || c.result.width != width(m,f.return_type)? ||
+       c.result.signed != is_signed(m,f.return_type) { fail bad }
+    for i in 0..t.inputs {
+        if !(t.values[i].expr is .Input) || !t.values[i].has_type(m,f.params[i].ty)? ||
+           c.params[i].width != t.values[i].width || c.params[i].signed != t.values[i].signed { fail bad }
+    }
+    if !t.scalar_path() { return }
+    // Each pending false edge must start immediately after the entire
+    // true subtree. Reject crossed edges, omitted leaves and trailing runs.
+    let ends: Vec<u64> = [c.path.len()]
+    for i in 0..c.path.len() {
+        let s = c.path[i].at
+        if bir_site(m,s.frame,s.block,s.instruction)? != s { fail bad }
+        let b = m.functions[s.frame].function.blocks[s.block]
+        let end = s.instruction == b.insts.len()
+        if ends.len() == 0 { fail bad }
+        let limit = ends[ends.len()-1]
+        match c.path[i].event {
+            .Guard { site, result, .. } => {
+                if end || result >= t.values.len() || i+1 >= limit ||
+                   site.function.to_u64() != s.frame || site.origin != b.insts[s.instruction].origin { fail bad }
+                match (b.insts[s.instruction].op,t.values[result].expr) {
+                    (.Binary { op, .. },.Binary { op: actual, .. })
+                        if blood.codec.pack(op) == blood.codec.pack(actual) => ()
+                    (.Cast { kind: .Bitcast, .. },.ToSigned(_)) => ()
+                    _ => fail bad
+                }
+            }
+            .Branch { condition, other } => {
+                if !end || !(b.term is .Branch) || condition >= t.values.len() ||
+                   t.values[condition].width != 1 || other <= i+1 || other >= limit { fail bad }
+                ends.push(other)
+            }
+            .Return(x) => {
+                if !end || !(b.term is .Return) || s.frame != c.entry.frame || x >= t.values.len() ||
+                   t.values[x].width != c.result.width || t.values[x].signed != c.result.signed ||
+                   i+1 != limit { fail bad }
+                let _ = ends.pop() ?? fail bad
+            }
+            .Trap { kind, site, caller } => {
+                if !end || !(b.term is .Trap { kind: k, origin } && k == kind && origin == site.origin) ||
+                   site.function.to_u64() != s.frame || (caller is .None) != (s.frame == c.entry.frame) ||
+                   i+1 != limit { fail bad }
+                let _ = ends.pop() ?? fail bad
+            }
+            _ => fail bad
+        }
+    }
+    if ends.len() != 0 { fail bad }
+}

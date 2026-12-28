@@ -132,10 +132,10 @@ fn require_interface(m: Manifest, p: Program, t: Trace) fails { Problem } {
         fail Problem { why: "published targets require their independent contract policy" }
     }
     let bad = Problem { why: "Oath word interface does not match the linked BIR" }
-    if t.scan is .Some || t.inputs != m.inputs.len() ||
-       word(m.result)? != (Word { width: t.result_width, signed: t.result_signed }) { fail bad }
+    t.bind_report(p)?
+    if t.scan is .Some || t.inputs != m.inputs.len() || word(m.result)? != t.certificate.result { fail bad }
     for i in 0..t.inputs {
-        if word(m.inputs[i])? != (Word { width: t.values[i].width, signed: t.values[i].signed }) { fail bad }
+        if word(m.inputs[i])? != t.certificate.params[i] { fail bad }
     }
     require_total_operations(t)?
 }
@@ -198,8 +198,8 @@ priv fn frozen_run(mut g: Tree, t: Trace, xs: Vec<u32>, depth: u64) -> u32 fails
     let run = execution(mut g,t,ws,xs,depth,true)?
     for j in 0..t.inputs {
         let i = t.inputs-1-j
-        let c = if t.values[i].signed { g.call("I64NatBool",[xs[i]]) } else {
-            let w = g.num(t.values[i].width)
+        let c = if t.certificate.params[i].signed { g.call("I64NatBool",[xs[i]]) } else {
+            let w = g.num(t.certificate.params[i].width)
             let cap = g.call("capacity",[w])
             g.call("le",[xs[i],cap])
         }

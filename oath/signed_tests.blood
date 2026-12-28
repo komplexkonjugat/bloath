@@ -5,9 +5,9 @@ test "stock exported i64 entry preserves every intermediate and guard in linked 
     let p = compile(src,"sample.f")?
     let t = trace(p)?
     assert t.inputs == 1 && t.values[0].signed && t.result_signed && t.result_width == 64
-    assert t.events.len() == 7
+    assert t.certificate.path.len() == 7
     for i in 0..6 {
-        let .Guard { result, .. } = t.events[i] else { assert false; return }
+        let .Guard { result, .. } = t.certificate.path[i].event else { assert false; return }
         let v = t.values[result]
         assert v.signed && v.width == 64
         let .Binary { op, .. } = v.expr else { assert false; return }
@@ -17,7 +17,7 @@ test "stock exported i64 entry preserves every intermediate and guard in linked 
             _ => op is .IntDivChecked | .IntDivNonZero
         }
     }
-    assert t.events[6] is .Return
+    assert t.certificate.path[6].event is .Return
     for (n,result) in [(0u64,0u64),(1,1),(5,55),(1000000,333333833333500000)] {
         assert t.observe([n])? is .Normal(x) && x == result
         confirm_return(p,t,[n])?
@@ -36,7 +36,7 @@ test "nonnegative arithmetic distinguishes representation gaps from checked trap
     for (body,bad,good,inferred) in rows {
         let p = compile("fn f(n: i64) -> i64 { n $body }","f")?
         let t = trace(p)?
-        assert t.events.len() == 2 && t.events[0] is .Guard
+        assert t.certificate.path.len() == 2 && t.certificate.path[0].event is .Guard
         let x = if body == "- 10" { 10u64 } else { 9u64 }
         assert t.observe([x])? is .Normal(v) && v == good
         confirm_return(p,t,[x])?
@@ -97,5 +97,6 @@ test "signedness follows slots, casts, calls and return registers; unsafe casts 
             }
         }
         assert (try trace(changed)) is .Err
+        assert (try trace_link(changed,changed.module)) is .Err
     }
 }

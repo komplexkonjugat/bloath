@@ -107,8 +107,10 @@ test "proved arithmetic instructions still impose guards" provide { std.os.Libc,
         }
     }
     assert edited
-    let claim = Evidence { body: encode(p.key,move Claim.Violation([200,250])) }
     let invalid = Program { module: m.clone(), ..p }
+    assert (try trace(invalid)) is .Err
+    repack(mut invalid)?
+    let claim = Evidence { body: encode(invalid.key,move Claim.Violation([200,250])) }
     assert trace(invalid)?.observe([200,250])? is .Fault { kind: .None, .. }
     let .Err(problem) = (try replay(invalid,claim)) else { assert false; return }
     assert problem.why.contains("guard is false")

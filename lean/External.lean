@@ -99,7 +99,8 @@ def main (args : List String) : IO Unit := do
         "Oath.BIR.Calls.Path.denotes","Oath.BIR.Calls.Body.denotes",
         "Oath.BIR.Calls.normal_execution","Oath.BIR.Calls.denied_execution",
        "Oath.BIR.Computation.family_denotes","Oath.BIR.Computation.correct","Oath.BIR.Computation.admitted",
-       "Oath.BIR.Contract.checkModule_adequate","Oath.BIR.Frozen.checkGraph_adequate",
+        "Oath.BIR.Contract.checkModule_adequate","Oath.BIR.Frozen.checkGraph_adequate",
+        "Oath.BIR.checked_interface","Oath.BIR.checked_contract","Oath.BIR.checked_bounded",
         "Oath.BIR.Frozen.refuse_mismatch","Oath.BIR.Equiv.sound","Oath.BIR.Equiv.checkGraph_adequate",
         "Oath.BIR.Frozen.counter_sound","Oath.BIR.Frozen.checkGraph_refutes",
         "Oath.BIR.Slice.load_word","Oath.BIR.Slice.maximum_first","Oath.BIR.Slice.narrow_iff",
@@ -148,12 +149,13 @@ def main (args : List String) : IO Unit := do
            "budget"].all (fun n => refusals.contains s!"Refusal.{n}") do
     throw (IO.userError "incomplete universal refusal or kernel smoke suite")
   let base := #["Oath","Oath.Examples","Refusal","Checks.PrimeSpec","Checks.Multisite","Checks.Scalars",
-    "Checks.Arrays","Checks.Storage","Checks.Aggregates","Checks.CallStack","Checks.Floats","Checks.Simd"]
+    "Checks.Arrays","Checks.Storage","Checks.Aggregates","Checks.CallStack","Checks.Floats","Checks.Simd",
+    "Checks.Certificates"]
   let names := names ++ refusals
   let generic := names.filter fun n => n.startsWith "Oath.BIR.Generic." ||
     n.startsWith "Checks.Multisite." || n.startsWith "Checks.Scalars." || n.startsWith "Checks.Arrays." ||
     n.startsWith "Checks.Storage." || n.startsWith "Checks.Aggregates." || n.startsWith "Checks.CallStack." ||
-    n.startsWith "Checks.Floats." || n.startsWith "Checks.Simd." ||
+    n.startsWith "Checks.Floats." || n.startsWith "Checks.Simd." || n.startsWith "Checks.Certificates." ||
     n.startsWith "Refusal.batch_" || n.startsWith "Refusal.generic_"
   unless ["bits_range","digit_succ","bits_digit","Integer.positive","Integer.encode_range",
           "Integer.encode_nat","Integer.encode_value","Integer.halves","Integer.fits_iff",
@@ -256,6 +258,24 @@ def main (args : List String) : IO Unit := do
             (fun n => generic.contains s!"Checks.Simd.{n}") &&
       ["simd","simd_refusal"].all (fun n => generic.contains s!"Refusal.generic_{n}") do
     throw (IO.userError "incomplete register SIMD, mask, reduction or refusal proofs")
+  unless ["Execution.prepend","Execution.next","Execution.suffix","Execution.terminates","Execution.finish",
+          "Execution.unique","Execution.deterministic","Execution.closed","Execution.no_request",
+          "Execution.first_fault","Execution.selected","Checked.roots","Checked.mean","Roots.unique"].all
+            (fun n => generic.contains s!"Oath.BIR.Generic.{n}") &&
+      ["Pred.invert_eval","Clause.short_circuit","Clause.guard_eval","divide_eval","binary_pass","apply_sound","step_sound",
+       "walk_sound","initial_valid","reconstruct_sound","compact_denotes","half","capacity","fits",
+       "division","divmod","power","narrow","zip","Num.denotes","Pred.denotes","branch_denotes",
+       "sub_render","render_denotes","admitted","correct","onDomain","Promise.sound","witness_represents",
+       "instantiate","linked","Total.refuse","Total.closed","Contract.Point.total","Contract.sound",
+       "Contract.adequate","Bounded.sound","Bounded.adequate","malformed","different_roots","reject_root",
+       "Contract.refuse_root","Contract.at_link","Contract.refuse_denied","Contract.refuse_undefined",
+       "Contract.refuse_promise","Contract.refuse_fault","Contract.refuse_request","Bounded.refuse_root",
+       "Bounded.refuse"].all (fun n => generic.contains s!"Oath.BIR.Generic.Scalar.{n}") &&
+      ["double_spec","order","reordered_refused","altered_refused","observed_stop","wrong_branch","runs"].all
+        (fun n => generic.contains s!"Checks.Certificates.{n}") &&
+      ["certificate","clause_refusal","branch_refusal","frame_refusal","role_refusal"].all
+        (fun n => generic.contains s!"Refusal.generic_{n}") do
+    throw (IO.userError "incomplete v31 execution certificates, contract adequacy or refusal proofs")
   unless ["V31.inventory","V31.decode_linked","Loans.bracket","Memory.frame","opaque_step","blame_rewrite",
           "V31.floatCast_range","V31.floatCast_checked","V31.floatCast_frame",
           "V31.floatBits_adequate","V31.floatRead_sound",

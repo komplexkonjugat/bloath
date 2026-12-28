@@ -104,7 +104,7 @@ priv fn check_owned(p: Program) fails { Problem } {
     if !repeat { fail bad }
 }
 
-fn Trace.byte_access(mut t: Trace, m: compiler.BirModule, mut f: Frame, inst: compiler.BirInst, site: Site)
+fn Trace.byte_access(mut t: Trace, m: compiler.BirModule, mut f: Frame, inst: compiler.BirInst, site: Site, at: OptSite)
     -> bool fails { Problem }
 {
     let bad = Problem { why: "invalid byte-array initializer or indexed place" }
@@ -131,7 +131,7 @@ fn Trace.byte_access(mut t: Trace, m: compiler.BirModule, mut f: Frame, inst: co
         fail bad
     }
     let expr = Expression.Byte { array, index, bounds, write }
-    t.events.push(.Guard { result: t.values.len(), site,
+    t.record(at,.Guard { result: t.values.len(), site,
         trap: if bounds is .Proved { .None } else { .Some(.BoundsCheck) } })
     if write is .Some(id) {
         if !t.values[id].has_type(m,elem_ty)? { fail bad }

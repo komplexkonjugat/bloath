@@ -3,11 +3,11 @@ namespace oath
 // Keep the implementation and its binding fixed. Only the translator
 // sees a missing guard, a different index, or the pre-write array.
 priv fn omit_check(mut t: Trace, i: u64) {
-    assert t.events[i] is .Guard
-    t.events = [t.events[j] for j in 0..t.events.len() if j != i]
-    for e in mut t.events {
-        if e is .Branch { condition, other } && other > i {
-            e = .Branch { condition, other: other-1 }
+    assert t.certificate.path[i].event is .Guard
+    t.certificate.path = [t.certificate.path[j].clone() for j in 0..t.certificate.path.len() if j != i]
+    for step in mut t.certificate.path {
+        if step.event is .Branch { condition, other } && other > i {
+            step.event = .Branch { condition, other: other-1 }
         }
     }
 }
@@ -26,7 +26,8 @@ priv fn cell_faults(dir: str, name: str) needs { std.os.Libc, std.sys.Env, std.s
         assert t.steps.len() == 2 && t.steps[1].outer == [0u64]
         assert normal_value(p,t,[1],"nested return",true)? == 1
         let reset = 0u64
-        for event in t.events {
+        for step in t.certificate.path {
+            let event = step.event
             if event is .Enter(i) && t.destinations[i] == 0 { reset = t.states[i][0] }
             if event is .Back(i) && t.destinations[i] == 0 {
                 assert t.values[reset].expr is .Filled
@@ -39,10 +40,10 @@ priv fn cell_faults(dir: str, name: str) needs { std.os.Libc, std.sys.Env, std.s
             "def D(n: Nat) -> Bool { same(n,1) }\ndef S(n: Nat) -> Nat { 0 }")?
         return
     }
-    assert t.steps.len() == 0 && t.events.len() == 7
-    let .Guard { result: rem, .. } = t.events[1] else { assert false; return }
-    let .Guard { result: store, .. } = t.events[2] else { assert false; return }
-    let .Guard { result: load, .. } = t.events[4] else { assert false; return }
+    assert t.steps.len() == 0 && t.certificate.path.len() == 7
+    let .Guard { result: rem, .. } = t.certificate.path[1].event else { assert false; return }
+    let .Guard { result: store, .. } = t.certificate.path[2].event else { assert false; return }
+    let .Guard { result: load, .. } = t.certificate.path[4].event else { assert false; return }
     assert t.values[rem].expr is .Binary { op: .IntRemChecked, y: 0, .. }
     let .Byte { array, bounds, write: .Some(v), .. } = t.values[store].expr else { assert false; return }
     let .Byte { array: updated, index, write: .None, .. } = t.values[load].expr else { assert false; return }
