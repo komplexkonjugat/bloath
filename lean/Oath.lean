@@ -20,6 +20,7 @@ import Oath.BIR.Generic.Depth
 import Oath.BIR.Generic.Summaries
 import Oath.BIR.Generic.LegacyCalls
 import Oath.BIR.Generic.FloatSteps
+import Oath.BIR.Generic.Simd
 
 namespace Oath
 

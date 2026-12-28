@@ -1,4 +1,5 @@
 import Oath.BIR.Generic.Rights
+import Oath.BIR.Generic.Floats
 
 /- The index is the current control state. A shape determines a reply
    type and a successor for every reply. Refining the index with memory
@@ -45,6 +46,9 @@ inductive BufferType where
 
 inductive Datum where
   | word (n : Nat)
+  -- The list fixes the lane count. A comparison instead builds an
+  -- ordinary owned [bool; n], usable by select and by array operations.
+  | lanes (format : FP) (words : List Nat)
   | owned (width size : Nat) (read : Nat → Nat)
   | slice (width : Nat) (words : List Nat)
   | buffer (type : BufferType) (size : Nat) (read : Nat → Datum)

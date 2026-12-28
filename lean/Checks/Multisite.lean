@@ -483,11 +483,15 @@ def selectRow := [0,0,105,1,1,1,4,3,3,1,1,0,1,0,0]
 def reduceRow := [0,0,105,1,0,1,10,1,1,0,1,0,0]
 
 theorem lanes_decode :
-    row [0,0,10,1,1,0,0,0] laneLayout = some (.pureOpaque 1 0,[]) ∧
-    row [0,0,9,5,5,19,5,5,0,0] laneLayout = some (.pureOpaque 5 0,[]) ∧
-    row [0,0,9,3,1,25,1,1,0,0] laneLayout = some (.pureOpaque 3 0,[]) ∧
-    row selectRow laneLayout = some (.pureOpaque 1 0,[]) ∧
-    row reduceRow laneLayout = some (.pureOpaque 0 0,[]) := by
+    let f := Simd.mk .f32 8
+    let splat := [0,0,10,1,1,0,0,0]
+    let div := [0,0,9,5,5,19,5,5,0,0]
+    let gt := [0,0,9,3,1,25,1,1,0,0]
+    row splat laneLayout = some (.simd (.reg 1) f (.splat 0) (splat.take 6),[]) ∧
+    row div laneLayout = some (.simd (.reg 5) ⟨.f64,2⟩ (.binary 19 5 5) (div.take 8),[]) ∧
+    row gt laneLayout = some (.simd (.reg 3) f (.binary 25 1 1) (gt.take 8),[]) ∧
+    row selectRow laneLayout = some (.simd (.reg 1) f (.select 3 1 1) (selectRow.take 13),[]) ∧
+    row reduceRow laneLayout = some (.simd (.reg 0) f (.reduceAdd 1) (reduceRow.take 11),[]) := by
   decide +kernel
 
 theorem lanes_refusal :
@@ -777,11 +781,14 @@ def laneBody (bytes : List Nat) : Option V31.Body :=
 def laneFrame (bytes : List Nat) : Bool :=
   (laneBody bytes).any fun b =>
     let atPc := fun pc => (fetch b.code ⟨0,0,pc⟩).map fun i => (i.action,i.fields)
+    let lanes := fun pc dst op => (fetch b.code ⟨0,0,pc⟩).any fun i =>
+      let raw := (bytes.drop i.first).take (i.stop-i.first)
+      decide (i.action = .simd (.reg dst) ⟨.f32,8⟩ op raw ∧ i.fields = [])
     decide (atPc 1 = some (.fp (.reg 1) (.bitcast .f32 0),[]) ∧
       atPc 2 = some (.fp (.reg 2) (.math .f32 0 1),[]) ∧
       atPc 16 = some (.fp (.reg 14) (.bitcast .f32 13),[])) &&
-      [(3,3),(7,6),(11,9),(14,12),(15,13)].all fun (pc,d) =>
-        decide (atPc pc = some (.pureOpaque d 0,[]))
+      lanes 3 3 (.splat 2) && lanes 7 6 (.binary 18 4 5) && lanes 11 9 (.binary 25 7 8) &&
+      lanes 14 12 (.select 9 10 11) && lanes 15 13 (.reduceAdd 12)
 
 -- The compiled suite also exercises the controls on full linked frames.
 def tests : IO Unit := do

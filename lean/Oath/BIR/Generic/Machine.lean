@@ -1,5 +1,4 @@
 import Oath.BIR.Generic.Packets
-import Oath.BIR.Generic.Floats
 import Oath.BIR.Wire
 
 /- One flat fetch space for the linked definitions. Slot and register
@@ -87,7 +86,7 @@ def Form.unpack (f : Form) : Datum → Option (List Datum)
   | .tuple xs => if f = .tuple then some xs else none
   | .record id xs => if f = .record id then some xs else none
   | .variant id k xs => if f = .variant id k then some xs else none
-  | .word _ | .owned .. | .slice .. | .buffer .. | .bufferRef .. | .loan _ | .text _ | .fixed _ | .other _ => none
+  | .word _ | .lanes .. | .owned .. | .slice .. | .buffer .. | .bufferRef .. | .loan _ | .text _ | .fixed _ | .other _ => none
 
 def Datum.readPath (v : Datum) : FieldPath → Option Datum
   | [] => some v
@@ -116,7 +115,7 @@ def validText (xs : List Nat) := decide (xs.length < 2^64) && xs.all (· < 256)
 def text (s : State) (src : Nat) : Option (List Nat) := do
   match ← s.frame.get (.reg src) with
   | .text xs => guard (validText xs); return xs
-  | .word _ | .owned .. | .slice .. | .buffer .. | .bufferRef .. | .loan _ | .fixed _ | .other _
+  | .word _ | .lanes .. | .owned .. | .slice .. | .buffer .. | .bufferRef .. | .loan _ | .fixed _ | .other _
   | .variant .. | .tuple .. | .record .. => none
 
 def sameText (s : State) (x y : Nat) : Option Nat := do
@@ -142,7 +141,7 @@ structure Initializer where
 
 @[simp] def Datum.asWord : Datum → Option Nat
   | .word n => some n
-  | .owned .. | .slice .. | .buffer .. | .bufferRef .. | .loan _ | .text _ | .fixed _ | .other _
+  | .lanes .. | .owned .. | .slice .. | .buffer .. | .bufferRef .. | .loan _ | .text _ | .fixed _ | .other _
   | .variant .. | .tuple .. | .record .. => none
 
 -- Fixed arrays of words use the same representation as MakeArrayRepeat.
@@ -207,6 +206,23 @@ def FP.Op.width : FP.Op → Nat
   | .binary f tag .. => if 21 ≤ tag then 1 else f.width
   | .toInt _ t _ => t.bits
 
+structure Simd where
+  format : FP
+  count : Nat
+  deriving DecidableEq
+
+inductive Simd.Op where
+  | move (src : Loc) (take : Bool)
+  | splat (x : Nat)
+  | binary (tag x y : Nat)
+  | select (mask yes no : Nat)
+  | reduceAdd (x : Nat)
+  deriving DecidableEq
+
+def Simd.Op.kill : Simd.Op → Option Loc
+  | .move src true => some src
+  | _ => none
+
 inductive Action where
   | guard (check : Check) (mode : Bounds)
   | borrow (dst slot idx : Nat) (type : BorrowType)
@@ -228,6 +244,7 @@ inductive Action where
   | bufLen (dst slot : Nat) (type : BufferType) (inout : Bool := false)
   | copy (dst src : Loc) (take : Bool)
   | fp (dst : Loc) (op : FP.Op)
+  | simd (dst : Loc) (type : Simd) (op : Simd.Op) (bytes : List Nat)
   | cast (dst : Nat) (fromTy toTy : Integer) (src : Nat)
   | binary (dst : Nat) (type : Integer) (tag x y : Nat)
   | fill (dst size src width : Nat)
@@ -308,6 +325,65 @@ def FP.Op.eval (s : State) : FP.Op → Option Nat
     guard (src ≠ dst)
     return src.convert dst (← operand s src.width x)
 
+namespace Simd
+
+def valid (t : Simd) (op : Op) : Bool :=
+  decide (0 < t.count ∧ t.count ≤ 64) &&
+    match op with
+    | .binary tag .. => FP.binaryTag tag
+    | _ => true
+
+-- An open reply may have replaced any register or slot. Check the
+-- format, exact length and every lane, including unselected lanes.
+def read (t : Simd) (s : State) (src : Loc) : Option (List Nat) := do
+  let .lanes f xs ← s.frame.get src | none
+  guard (f = t.format ∧ xs.length = t.count)
+  guard (xs.all (· < 2^f.width))
+  return xs
+
+def mask (xs : List Nat) : Datum := .owned 1 xs.length (sliceWord xs)
+
+-- Fixed arrays can be local or borrowed. In either representation
+-- validate the entire mask before selecting even the first lane.
+def maskWords (n : Nat) : Datum → Option (List Nat)
+  | .owned 1 size read => if size = n then some ((List.range n).map read) else none
+  | .slice 1 words => if words.length = n then some words else none
+  | _ => none
+
+def readMask (n : Nat) (s : State) (r : Nat) : Option (List Nat) := do
+  let xs ← maskWords n (← s.frame.get (.reg r))
+  guard (xs.all (· < 2))
+  return xs
+
+def select (bits xs ys : List Nat) : List Nat :=
+  bits.zipWith (fun b pair => if b = 1 then pair.1 else pair.2) (xs.zip ys)
+
+-- Blood starts with lane zero, without performing an addition on it.
+-- A singleton retains even a signaling NaN. Each later step rounds once.
+def reduceAdd (f : FP) : List Nat → Option Nat
+  | [] => none
+  | a::rest => some (rest.foldl (f.binary 16) a)
+
+def eval (t : Simd) (s : State) (op : Op) : Option Datum := do
+  guard (t.valid op)
+  let f := t.format
+  match op with
+  | .move src _ => return .lanes f (← t.read s src)
+  | .splat x => return .lanes f (List.replicate t.count (← operand s f.width x))
+  | .binary tag x y =>
+    let xs ← t.read s (.reg x)
+    let ys ← t.read s (.reg y)
+    let zs := xs.zipWith (f.binary tag) ys
+    return if 21 ≤ tag then mask zs else .lanes f zs
+  | .select m x y =>
+    let bits ← readMask t.count s m
+    let xs ← t.read s (.reg x)
+    let ys ← t.read s (.reg y)
+    return .lanes f (select bits xs ys)
+  | .reduceAdd x => return .word (← reduceAdd f (← t.read s (.reg x)))
+
+end Simd
+
 def write (s : State) (d v : Nat) := s.write (.reg d) (.word v)
 
 def release (s : State) (slot : Nat) : State :=
@@ -382,7 +458,7 @@ def view (s : State) (m : Memory) (slot : Nat) (shape : Option Shape) : Option V
     guard (shape = some ⟨r.width,.loan none⟩ ∨ shape = some ⟨r.width,.loan (some r.size)⟩)
     return ⟨r.size,fun i => m.heap (r.base+i),some fun i v =>
       (advance s,m.write r i v)⟩
-  | .buffer .. | .bufferRef .. | .text .. | .fixed .. | .word _ | .variant .. | .record .. | .tuple .. | .other _ => failure
+  | .buffer .. | .bufferRef .. | .text .. | .fixed .. | .word _ | .lanes .. | .variant .. | .record .. | .tuple .. | .other _ => failure
 
 -- An owned buffer is a value at a particular frame location. Only an
 -- inout operand names shared storage, by a live, width-checked ticket.
@@ -404,7 +480,7 @@ def bufferView (s : State) (m : Memory) (slot : Nat) (ty : BufferType) (inout : 
     let r ← m.region t slot .buffer
     guard (inout = true ∧ ty = .word r.width)
     return ⟨r.size,fun i => .word (m.heap (r.base+i)),fun i v => (advance s,m.write r i v)⟩
-  | .word _ | .owned .. | .slice .. | .text .. | .fixed .. | .bufferRef ..
+  | .word _ | .lanes .. | .owned .. | .slice .. | .text .. | .fixed .. | .bufferRef ..
   | .variant .. | .tuple .. | .record .. | .other _ => none
 
 def initializer (s : State) (width size x : Nat) : Option Nat := do
@@ -448,7 +524,7 @@ def Check.eval (c : Check) (s : State) (m : Memory) :
       | .word v =>
         guard (v < 2^width)
         return .ok (write s d v,m)
-      | .owned .. | .slice .. | .buffer .. | .bufferRef .. | .text .. | .fixed .. | .loan _
+      | .lanes .. | .owned .. | .slice .. | .buffer .. | .bufferRef .. | .text .. | .fixed .. | .loan _
       | .variant .. | .tuple .. | .record .. | .other _ => none
     else return .error 3
   | .bufSet slot ix src width shared =>
@@ -517,7 +593,7 @@ def readTag (s : State) (decl src width : Nat) : Option Nat := do
   | .variant id tag _ =>
     guard (id = decl ∧ tag < 2^width)
     return tag
-  | .word _ | .text .. | .fixed .. | .tuple .. | .record .. | .buffer .. | .bufferRef ..
+  | .word _ | .lanes .. | .text .. | .fixed .. | .tuple .. | .record .. | .buffer .. | .bufferRef ..
   | .owned .. | .slice .. | .loan _ | .other _ => none
 
 def Leaf.accepts : Leaf → Datum → Bool
@@ -625,6 +701,10 @@ def execute (p : Code) (mode : Mode) (s : State) (m : Memory) (i : Instruction) 
     match op.eval s with
     | some v => go (s.write d (.word v) op.kill)
     | none => finish s m .unsupported
+  | .simd d ty op bytes =>
+    match ty.eval s op with
+    | some v => go (s.write d v op.kill)
+    | none => .request bytes
   | .cast d src dst x =>
     match operand s src.bits x with
     | some a => go (write s d (dst.encode (src.value a)))

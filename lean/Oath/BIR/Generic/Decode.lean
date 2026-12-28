@@ -271,6 +271,7 @@ def resolveCall (known : Summaries) (i : Instruction) : Instruction :=
 def supported (known : Summaries) (i : Instruction) : Bool :=
   match i.action with
   | .direct _ _ g args _ => decide (known.lookup g = some args.length)
+  | .simd _ t op _ => t.valid op && i.fields.isEmpty
   | .effect .. | .variantRead .. | .borrow .. | .trap .. | .interrupt | .guard _ (.indexMax _) => false
   | _ => true
 
