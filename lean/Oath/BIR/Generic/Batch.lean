@@ -197,13 +197,6 @@ theorem Exact.safe (h : Exact p rs src dst) (auth : Authorized p.code rs entry) 
   rw [eq.1]
   exact auth r hr s w visit
 
-theorem sound (h : validate rs src dst = true)
-    (auth : ∀ p, V31.decode src = some p → Authorized p.code rs entry) :
-    ∃ p q, V31.decode src = some p ∧ V31.decode dst = some q ∧ Exact p rs src dst ∧
-      q = candidate p rs ∧ Equivalent p.code q.code entry := by
-  obtain ⟨p,hp,hq,exact⟩ := validated h
-  exact ⟨p,_,hp,hq,exact,rfl,simultaneous (exact.safe (auth p hp))⟩
-
 end Oath.BIR.Generic.Batch
 
 namespace Oath.BIR.Generic.V31

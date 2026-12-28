@@ -23,6 +23,7 @@ import Oath.BIR.Generic.FloatSteps
 import Oath.BIR.Generic.Simd
 import Oath.BIR.Generic.SafetyRefusal
 import Oath.BIR.Generic.SafetyAuthorization
+import Oath.BIR.Generic.Project
 import Oath.BIR.CheckedRoots
 import Oath.BIR.Pin
 

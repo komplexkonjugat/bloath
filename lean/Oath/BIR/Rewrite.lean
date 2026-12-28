@@ -145,17 +145,65 @@ theorem Request.literal {r : Request} (ok : r.apply a src = some dst) :
 
 -- Two independent tests: a literal reconstruction keeps even ignored
 -- fields, and the complete decoded edit includes every plan and callee.
+-- Compatibility for the one-site CLI. Recover the actual check and all
+-- mirror fields from the same original used for the batch.
+def Edit.matchesCheck (o : Origin) (c : Generic.Check) : Edit → Bool
+  | .binary d t op x y org =>
+    match c with
+    | .arithmetic dst ty kind a b =>
+      decide (org = o ∧ d = dst ∧ x = a ∧ y = b ∧ ty = ⟨t.width,t == .i64⟩ ∧
+        kind.tags = (op.tag,op.tag+27))
+    | _ => false
+  | .load d s x org =>
+    match c with
+    | .load dst slot ix _ => decide (org = o ∧ d = dst ∧ s = slot ∧ x = ix)
+    | _ => false
+  | .store s x v org =>
+    match c with
+    | .store slot ix src _ => decide (org = o ∧ s = slot ∧ x = ix ∧ v = src)
+    | _ => false
+
+def Request.row (r : Request) (p : Generic.V31.Image) : Option Generic.Batch.Request := do
+  let k := Generic.Site.mk r.definition r.site.block r.site.pc
+  let abi := if r.profile == .report then Generic.V31.EntryAbi.report else .library
+  guard (enabled r.profile r.edit && p.abi == abi.ctorIdx)
+  guard (r.definition = 0 ∧ r.frame = 0 ∧ p.entry = 0 ∧ p.target = r.target)
+  let i ← Generic.fetch p.code k
+  let .guard c .checked := i.action | none
+  guard (i.frame == r.frame && r.edit.matchesCheck i.origin c)
+  return ⟨k,i.frame,c,i.origin,i.fields⟩
+
+def Request.batch (r : Request) (src dst : List Nat) :=
+  ((Generic.V31.decode src).bind r.row).any fun row => Generic.Batch.validate [row] src dst
+
+theorem Request.sound {r : Request} {roots : Generic.Config → Prop} (h : r.batch src dst)
+    (auth : ∀ p row, Generic.V31.decode src = some p → r.row p = some row →
+      Generic.Batch.Covers p.code [row] roots) :
+    ∃ p row, Generic.V31.decode src = some p ∧ r.row p = some row ∧
+      Generic.V31.decode dst = some (Generic.Batch.candidate p [row]) ∧
+      Generic.Batch.Exact p [row] src dst ∧
+      ∀ e, roots e → Generic.EquivalentWide p.code (Generic.Batch.candidate p [row]).code e := by
+  obtain ⟨row,found,pass⟩ := (Option.any_eq_true ..).mp h
+  obtain ⟨p,hp,atSite⟩ := Option.bind_eq_some_iff.mp found
+  have proof (a) (ha : Generic.V31.decode src = some a) (_ : Generic.Batch.Exact a [row] src dst) :
+      Generic.Batch.Covers a.code [row] roots := by
+    cases Option.some.inj (ha.symm.trans hp)
+    exact auth _ _ hp atSite
+  obtain ⟨a,_,ha,new,bytes,rfl,eq⟩ := Generic.Batch.sound pass proof
+  cases Option.some.inj (ha.symm.trans hp)
+  exact ⟨p,row,hp,atSite,new,bytes,fun e root => (eq e root).2⟩
+
 def validate (r : Request) (src dst : List Nat) :=
   (annotated src).any fun a =>
     decide (r.profile = .report ∧ r.apply a src = some dst ∧
       r.site.get a.image = some (r.edit.instr false) ∧
-      decode dst = some (r.site.put a.image (r.edit.instr true)))
+      decode dst = some (r.site.put a.image (r.edit.instr true))) && r.batch src dst
 
 theorem validated (h : validate r src dst = true) :
     ∃ a q, annotated src = some a ∧ r.apply a src = some dst ∧
       decode src = some a.image ∧ decode dst = some q ∧ Change a.image q r.site r.edit := by
   obtain ⟨a,atSrc,v⟩ := (Option.any_eq_true ..).mp h
-  obtain ⟨_,wire,old,new⟩ := of_decide_eq_true v
+  obtain ⟨_,wire,old,new⟩ := of_decide_eq_true (Bool.and_eq_true_iff.mp v).1
   exact ⟨a,_,atSrc,wire,by rw [← erase_decode,atSrc]; rfl,new,old,rfl⟩
 
 theorem changed (h : validate r src dst = true) : src ≠ dst := by

@@ -187,10 +187,9 @@ def recursiveEdit (p : Generic.V31.Image) (src : List Nat)
     | .rem => pure .rem
     | _ => throw "unsupported edit"
   let request : Opt.Request := ⟨p.target,.report,0,0,site,.binary d .i64 tag x y i.origin⟩
-  let row : Generic.Batch.Request := ⟨k,0,check,i.origin,i.fields⟩
   let dst := Opt.replace src check.tags.2 i.fields
   unless p.entry == 0 && Opt.enabled .report request.edit && bytes.all (· == dst) &&
-      Generic.Batch.validate [row] src dst do throw "candidate BIR"
+      request.batch src dst do throw "candidate BIR"
   return some ⟨request,i.fields,dst,false⟩
 
 -- Scalar and loop paths retain the 128-step depth limit. The v31 traversal

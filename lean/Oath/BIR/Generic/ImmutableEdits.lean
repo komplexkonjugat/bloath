@@ -143,7 +143,7 @@ theorem batch_change (old : decode src = some p) (new : decode dst = some q)
 theorem Change.preserve (h : Change p q k) (run : returns p xs n) :
     returns q xs n ∧ Safe p.code [k] (start xs) ∧ Equivalent p.code q.code (start xs) := by
   have safe := Execution.safe run [k]
-  have eq : Equivalent p.code q.code (start xs) := by rw [h.code]; exact simultaneous safe
+  have eq : Equivalent p.code q.code (start xs) := by rw [h.code]; exact safe.fixed.1
   exact ⟨Execution.transport run eq.packets,safe,eq⟩
 
 end Immutable

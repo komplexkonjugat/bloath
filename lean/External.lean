@@ -15,7 +15,33 @@ private def roots (file : System.FilePath) : IO (Array String) := do
     throw (IO.userError s!"empty or duplicate theorem selection in {file}")
   return names.toArray
 
-private def check (modules names : Array String) (constructive := false) : IO Unit := IO.FS.withTempDir fun dir => do
+-- Parse declaration headers only. A reference in another statement or a
+-- longer name sharing its prefix cannot confirm a missing declaration.
+private def header (line : String) : Option String := do
+  guard (line.startsWith "theorem ")
+  -- nanoda can print named binders before the result colon.
+  let head :: _ :: _ := (line.drop 8).toString.splitOn " :" | none
+  let head := (head.splitOn " (").headD ""
+  let name ← match head.splitOn ".{" with
+    | [n] => some n
+    | [n,us] => do
+      guard (us.endsWith "}")
+      let params := ((us.dropEnd 1).toString.replace "," " ").splitOn " " |>.filter (· != "")
+      guard (!params.isEmpty && params.eraseDups == params &&
+        params.all fun u => u.toList.all (fun c => c.isAlphanum || c == '_'))
+      some (n ++ ".{" ++ String.intercalate "," params ++ "}")
+    | _ => none
+  guard (!name.isEmpty && !name.contains ' ')
+  return name
+
+private def confirmed (names : Array String) (out : String) : Bool :=
+  let lines := (out.splitOn "\n").filter (·.startsWith "theorem ")
+  let parsed := lines.filterMap header
+  lines.length == names.size && parsed.length == names.size &&
+    parsed.eraseDups.length == names.size && names.all parsed.contains
+
+private def check (modules names : Array String) (mode := "aggregate") : IO Unit := IO.FS.withTempDir fun dir => do
+  let constructive := mode == "constructive"
   let bin := (← IO.appPath).parent.getD "."
   let path := dir / "proofs.ndjson"
   let config := dir / "nanoda.json"
@@ -39,21 +65,33 @@ private def check (modules names : Array String) (constructive := false) : IO Un
     IO.Process.output {cmd := (bin / "nanoda_bin").toString, args := #[config.toString]}
   -- The existing aggregate uses choice. Require the smaller allowlist
   -- to accept the generic BIR closure and to reject the aggregate.
-  let restricted ← invoke ["propext","Quot.sound"]
+  let allowed := ["propext","Quot.sound"]
+  IO.FS.writeFile config (settings allowed).compress
+  let inventory ← IO.Process.output {cmd := "python3", args :=
+    #["-I","inventory.py",mode,config.toString,path.toString,bin.toString]}
+  unless inventory.exitCode == 0 do
+    throw (IO.userError s!"{mode} theorem inventory: {inventory.stderr}")
+  let headers := inventory.stdout.splitOn "\n" |>.filter (· != "") |>.toArray
+  let restricted ← invoke allowed
   let result ← if constructive then pure restricted else do
     unless restricted.exitCode != 0 && restricted.stderr.contains "unpermitted axiom \"Classical.choice\"" do
       throw (IO.userError s!"unexpected result of nanoda axiom control: {restricted.stderr}")
     invoke ["propext","Classical.choice","Quot.sound"]
   unless result.exitCode == 0 && result.stdout.contains "declarations with no errors" do
     throw (IO.userError s!"nanoda rejected export ({result.exitCode}): {result.stderr}")
-  for name in names do
-    unless result.stdout.contains s!"theorem {name} " do
-      throw (IO.userError s!"missing exported theorem: {name}")
+  unless headers.size == names.size && confirmed headers result.stdout do
+    throw (IO.userError s!"{mode}: missing, extra or duplicate theorem confirmation")
   IO.println s!"nanoda: {names.size} theorems and their dependencies"
   for line in result.stdout.splitOn "\n" do
     if line.startsWith "Checked " || line.startsWith "axiom " then IO.println line
 
 def main (args : List String) : IO Unit := do
+  unless confirmed #["T","P.{u_1,u_2}"] "theorem T : True\ntheorem P.{u_1 u_2} :\n  True" &&
+      header "theorem P.{u_1, u_2} (x : Nat) :" == some "P.{u_1,u_2}" &&
+      !confirmed #["T.{u}"] "theorem T : True" &&
+      !confirmed #["T"] "theorem T :\ntheorem T.{u} :" &&
+      !confirmed #["T"] "theorem Tail : T" do
+    throw (IO.userError "theorem header controls failed")
   let names ← roots "Audit.lean"
   unless names.size >= 293 &&
       ["Oath.action_replace","Oath.action_up","Oath.Red.betaMany","Oath.Ty.appMany",
@@ -118,7 +156,7 @@ def main (args : List String) : IO Unit := do
           "erase_decode","Opt.ReadOnly.erase_decode","Opt.Change.fetch","Opt.Change.nonidentity",
           "Opt.arithmetic_defined","Opt.index_defined","Opt.replacement",
           "Opt.Change.step_eq","Opt.transfer","Opt.Change.preserve",
-          "Opt.Request.coordinates","Opt.Request.literal","Opt.validated","Opt.validatedView",
+          "Opt.Request.coordinates","Opt.Request.literal","Opt.Request.sound","Opt.validated","Opt.validatedView",
           "Opt.changed","Opt.changedView","Opt.scalar_result","Opt.view_result","Opt.checked",
           "Opt.checkedView","Opt.Release.same","Opt.Release.scalar_link","Opt.Release.view_link",
           "Opt.Release.exact_candidate","Opt.Release.exact_view","Opt.Release.linked_view",
@@ -147,6 +185,10 @@ def main (args : List String) : IO Unit := do
   let base := #["Oath","Oath.Examples","Refusal","Checks.PrimeSpec","Checks.Multisite","Checks.Scalars",
     "Checks.Arrays","Checks.Storage","Checks.Aggregates","Checks.CallStack","Checks.Floats","Checks.Simd",
     "Checks.Certificates","Checks.LoopCertificates","Checks.CallCertificates","Checks.SafetyPlans"]
+  let built ← IO.Process.output {cmd := "lake", args := #["--rehash","--no-build","build"] ++
+    (base.filter (· != "Refusal"))}
+  unless built.exitCode == 0 do
+    throw (IO.userError s!"stale Lean build: {built.stdout} {built.stderr}")
   let names := names ++ refusals
   let generic := names.filter fun n => n.startsWith "Oath.BIR.Generic." ||
     n.startsWith "Checks.Multisite." || n.startsWith "Checks.Scalars." || n.startsWith "Checks.Arrays." ||
@@ -430,9 +472,12 @@ def main (args : List String) : IO Unit := do
           "V31.EnumSwitch.Checked.keeps","V31.EnumSwitch.Checked.sound","V31.EnumSwitch.sound",
           "V31.EnumSwitch.copied_arity","V31.EnumSwitch.copied_sound",
           "compose","commute","at_visit","reachable_iff","infinite_iff","simultaneous",
-          "no_new_gap","Batch.validated","Batch.Exact.changed","Batch.permute","Batch.sound"].all
+          "no_new_gap","Batch.validated","Batch.Exact.changed","Batch.permute","Batch.sound",
+          "Batch.canonical_sound","Batch.Covers.union","Batch.project","Batch.flow","Batch.total",
+          "EquivalentWide.restrict","EquivalentWide.targets","EquivalentWide.denied",
+          "EquivalentWide.replies","outlet_rewrite","simultaneousWide"].all
             (fun n => generic.contains s!"Oath.BIR.Generic.{n}") &&
-      ["unsafe_among_safe","opaque_index","proof_gap","late_visit",
+      ["unsafe_among_safe","opaque_index","proof_gap","late_visit","open_gap","hidden_cell",
        "vec_decode","vec_refusal","record_decode","stale_buffer","data_decode","data_frames",
        "borrow_decode","borrow_refusal","window_refusal",
        "floatCast_decode","floatCast_refusal","float_decode","float_refusal",
@@ -442,9 +487,10 @@ def main (args : List String) : IO Unit := do
        "string_decode","drop_decode","stale_drop","stale_string",
        "call_decode","call_denied","unknown_return"].all
             (fun n => generic.contains s!"Checks.Multisite.{n}") &&
-      ["envelopes","valid","hidden","wrong_site","spans"].all (fun n => generic.contains s!"Refusal.batch_{n}") do
+      ["envelopes","valid","hidden","wrong_site","spans","mirror","link","shared","project"].all
+        (fun n => generic.contains s!"Refusal.batch_{n}") do
     throw (IO.userError "incomplete generic BIR or simultaneous elimination proofs")
-  check base generic true
+  check base generic "constructive"
   match args with
   | [] => check base names
   | ["--full-artifacts"] =>
@@ -490,5 +536,5 @@ def main (args : List String) : IO Unit := do
       throw (IO.userError "missing linked word refusal")
     check (base ++ #["KernelReplay","ScalarReplay","LoopReplay","LoopSemantics",
              "FaultReplay","ViewReplay","WordReplay"] ++ recursion)
-      (names ++ pairs ++ scalar ++ runs ++ loops ++ controls ++ results ++ views ++ words)
+      (names ++ pairs ++ scalar ++ runs ++ loops ++ controls ++ results ++ views ++ words) "full"
   | _ => throw (IO.userError "usage: lean --run External.lean [--full-artifacts]")
