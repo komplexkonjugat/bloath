@@ -7,6 +7,7 @@ import Checks.Arrays
 import Checks.Storage
 import Checks.Aggregates
 import Checks.CallStack
+import Checks.Floats
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
 
@@ -401,13 +402,49 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Generic.Legacy.slice_load
 #print axioms Oath.BIR.Generic.Legacy.slice_length
 #print axioms Oath.BIR.Generic.Legacy.slice_index
+#print axioms Oath.BIR.Generic.FP.halfway
+#print axioms Oath.BIR.Generic.FP.below_half
+#print axioms Oath.BIR.Generic.FP.above_half
+#print axioms Oath.BIR.Generic.FP.ofWidth_iff
+#print axioms Oath.BIR.Generic.FP.mag_lt
+#print axioms Oath.BIR.Generic.FP.sign_lt
+#print axioms Oath.BIR.Generic.FP.infinity_lt
+#print axioms Oath.BIR.Generic.FP.nan_lt
+#print axioms Oath.BIR.Generic.FP.negate_lt
+#print axioms Oath.BIR.Generic.FP.pack_lt
+#print axioms Oath.BIR.Generic.FP.round_lt
+#print axioms Oath.BIR.Generic.FP.root_lt
+#print axioms Oath.BIR.Generic.FP.binary_lt
+#print axioms Oath.BIR.Generic.FP.comparison_lt
+#print axioms Oath.BIR.Generic.FP.math_lt
+#print axioms Oath.BIR.Generic.FP.toInt_lt
+#print axioms Oath.BIR.Generic.FP.convert_lt
+#print axioms Oath.BIR.Generic.FP.sign_mag
+#print axioms Oath.BIR.Generic.FP.negate_twice
+#print axioms Oath.BIR.Generic.FP.Op.eval_width
+#print axioms Oath.BIR.Generic.FP.Op.step
+#print axioms Oath.BIR.Generic.FP.Op.refused
+#print axioms Oath.BIR.Generic.FP.move_iff
+#print axioms Oath.BIR.Generic.FP.binary_iff
+#print axioms Oath.BIR.Generic.FP.math_iff
+#print axioms Oath.BIR.Generic.FP.bitcast_roundtrip
+#print axioms Oath.BIR.Generic.V31.float_literal
+#print axioms Oath.BIR.Generic.V31.float_unary
+#print axioms Oath.BIR.Generic.V31.float_binary
+#print axioms Oath.BIR.Generic.V31.float_convert
 #print axioms Oath.BIR.Generic.V31.floatCast_range
 #print axioms Oath.BIR.Generic.V31.floatCast_checked
 #print axioms Oath.BIR.Generic.V31.floatCast_frame
 #print axioms Oath.BIR.Generic.V31.FloatOp.sound
 #print axioms Oath.BIR.Generic.V31.floatBits_adequate
 #print axioms Oath.BIR.Generic.V31.Lanes.adequate
+#print axioms Oath.BIR.Generic.V31.view_load_decode
+#print axioms Oath.BIR.Generic.V31.Layout.floatView_sound
+#print axioms Oath.BIR.Generic.V31.view_length_decode
+#print axioms Oath.BIR.Generic.V31.float_indexed
 #print axioms Oath.BIR.Generic.V31.floatRead_sound
+#print axioms Oath.BIR.Generic.V31.floatWrite_sound
+#print axioms Oath.BIR.Generic.V31.unmodeled_row
 #print axioms Oath.BIR.Generic.V31.Layout.recordBuffer_sound
 #print axioms Oath.BIR.Generic.V31.recordLength_sound
 #print axioms Oath.BIR.Generic.borrow_frame
@@ -615,6 +652,7 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Generic.Batch.Exact.strByte
 #print axioms Oath.BIR.Generic.Batch.scan_permute
 #print axioms Oath.BIR.Generic.Batch.permute
+#print axioms Oath.BIR.Generic.Batch.request_refuses_next
 #print axioms Oath.BIR.Generic.Batch.Exact.safe
 #print axioms Oath.BIR.Generic.Batch.sound
 #print axioms Checks.Multisite.tick_step
@@ -686,6 +724,15 @@ import Lean.Util.CollectAxioms
 #print axioms Checks.CallStack.replies
 #print axioms Checks.CallStack.open_replies
 #print axioms Checks.CallStack.helper_return
+#print axioms Checks.Floats.arithmetic
+#print axioms Checks.Floats.comparisons
+#print axioms Checks.Floats.math_results
+#print axioms Checks.Floats.cast_results
+#print axioms Checks.Floats.transport_bits
+#print axioms Checks.Floats.memory
+#print axioms Checks.Floats.malformed
+#print axioms Checks.Floats.open_guard
+#print axioms Checks.Floats.converted_index
 #print axioms Checks.Primes.pairs_iff
 #print axioms Checks.Primes.recurrence
 #print axioms Checks.Primes.count_denotes
@@ -813,7 +860,7 @@ run_cmd
     let some idx := env.getModuleIdxFor? name | continue
     let origin := env.header.moduleNames[idx.toNat]!
     let constructive := origin == `Oath.BIR.Wire || (`Oath.BIR.Generic).isPrefixOf origin ||
-      origin == `Checks.Aggregates || origin == `Checks.CallStack ||
+      origin == `Checks.Aggregates || origin == `Checks.CallStack || origin == `Checks.Floats ||
       ([`Checks.Multisite,`Checks.Scalars,`Checks.Arrays,`Checks.Storage].contains origin && decl.isTheorem)
     unless (`Oath).isPrefixOf origin || origin == `Checks.PrimeSpec || constructive do continue
     for ax in ← collectAxioms name do
