@@ -55,10 +55,11 @@ test "loop frozen replay pins the extension and reconstructs both roles even und
     for i in 0..t.certificate.path.len() {
         let u = t.clone()
         match t.certificate.path[i].event {
-            .Back(index) => u.certificate.path[i].event = .Return(t.states[index][1])
+            .Back(index) => u.certificate.path[i].event = .Return(t.certificate.edges[index].state[1])
             .Guard { .. } => omit_check(mut u,i)
             _ => continue
         }
+        assert (try require_interface(a.manifest,p,u)) is .Err
         let changed = frozen_roots(a,u,first.subject)?
         for role in 0..2 { assert roots.spec.entries[role].statement != changed.spec.entries[role].statement }
         assert (try require_roots(a,changed,graph)) is .Err

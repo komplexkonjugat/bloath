@@ -133,7 +133,7 @@ fn Trace.visit(t: Trace, input: Vec<u64>, cursor: u64, frozen: bool, current: Ac
             }
             .Tuple { .. } => (0u64,true) // fields have their own expression IDs
             .Carried { step, index } =>
-                (if current.resume == t.steps[step].start { state[index] } else { 0u64 },true)
+                (if current.resume == t.certificate.steps[step].start { state[index] } else { 0u64 },true)
             .Filled(value) => (vs[value],true)
             .Byte { array, index, bounds, write } => {
                 let n = t.values[array].bytes ?? fail Problem { why: "missing array length" }
@@ -186,8 +186,9 @@ fn Trace.visit(t: Trace, input: Vec<u64>, cursor: u64, frozen: bool, current: Ac
             .Enter(i) | .Back(i) => {
                 // Every right hand side sees the same old state.
                 state.truncate(0)
-                for id in t.states[i] { state.push(vs[id]) }
-                return .Repeat(t.steps[t.destinations[i]].start)
+                let edge = t.certificate.edges[i]
+                for id in edge.state { state.push(vs[id]) }
+                return .Repeat(t.certificate.steps[edge.step].start)
             }
             // Only contract mode lets an entry precondition exclude an
             // input. OnDomain requires a normal return everywhere D holds.

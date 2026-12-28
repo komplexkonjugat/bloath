@@ -12,6 +12,7 @@ inductive Certificate (Test Value Next : Type) where
   | branch (site : Site) (condition : Test) (yes no : Certificate Test Value Next)
   | returned (site : Site) (value : Value)
   | trap (site : Site) (kind : Nat) (origin : Origin) (entry : Bool)
+  | enter (site : Site) (next : Next) (body : Certificate Test Value Next)
   | resume (site : Site) (next : Next)
 
 -- A closed path contains only ticks. In particular a producer cannot

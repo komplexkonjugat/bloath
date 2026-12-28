@@ -161,8 +161,8 @@ fn Meter.generate(mut meter: Meter, p: Program, limit: u64, attachment: Option<s
         if examples(t,limit)? is .Some(input) {
             return Evidence { body: encode(p.key,move Claim.Violation(move input)) }
         }
-        if t.owned { fail Problem { why: "local arrays require an attached proof; use --dump-obligations" } }
-        if t.cycles.len() != 0 { fail Problem { why: "scalar loops require an attached proof; use --dump-obligations" } }
+        if t.certificate.owned { fail Problem { why: "local arrays require an attached proof; use --dump-obligations" } }
+        if t.certificate.cuts.len() != 0 { fail Problem { why: "scalar loops require an attached proof; use --dump-obligations" } }
         if t.recursion is .Some { fail Problem { why: "recursive calls require an attached proof; use --dump-obligations" } }
     }
     let goal = obligations(p,t)?

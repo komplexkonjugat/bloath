@@ -5,13 +5,13 @@
 /// A false edge points forward to the start of the other subtree.
 namespace oath
 
-@derive(Copy)
+@derive(Copy, bind.Pack)
 struct Site { function: u32, origin: Option<u32> }
 
-@derive(Copy)
+@derive(Copy, bind.Pack)
 struct Payload { level: u64, inner: bool, high: bool }
 
-@derive(Copy)
+@derive(Copy, bind.Pack)
 enum Expression {
     Input
     View(ViewType)
@@ -34,9 +34,10 @@ enum Expression {
     Binary { op: compiler.BirBinOp, x: u64, y: u64 }
 }
 
+@derive(bind.Pack)
 struct Scalar { width: u64, signed: bool = false, bytes: Option<u64> = .None, expr: Expression }
 
-@derive(Copy)
+@derive(Copy, bind.Pack)
 enum Event {
     Guard { result: u64, site: Site, trap: Option<compiler.BirTrapKind> }
     Branch { condition: u64, other: u64 }
@@ -52,19 +53,14 @@ struct Trace {
     certificate: ExecutionCertificate
     inputs: u64
     views: bool = false
-    owned: bool = false
     bits: u64 = 0
     result_width: u64
     result_signed: bool = false
     values: Vec<Scalar> = []
     unit: Option<u64> = .None
     scan: Option<Scan> = .None
-    cycles: Vec<Loop> = []
-    steps: Vec<LoopStep> = []
-    destinations: Vec<u64> = []
     recursion: Option<Recursion> = .None
     step_start: u64 = 0
-    states: Vec<Vec<u64>> = []
 }
 
 struct Frame {
@@ -206,7 +202,7 @@ fn Trace.instruction(mut t: Trace, m: compiler.BirModule, mut frame: Frame, inst
     fails { Problem }
 {
     let site = Site { function: frame.function, origin: inst.origin }
-    if t.owned && t.byte_access(m,mut frame,inst,site,at)? { return }
+    if t.certificate.owned && t.byte_access(m,mut frame,inst,site,at)? { return }
     if inst.op is .LoadConstDef { dst, def_hash } {
         let bad = Problem { why: "expected a typed baked scalar constant" }
         if inst.ownership is .Some { fail bad }
@@ -331,8 +327,9 @@ fn Trace.instruction(mut t: Trace, m: compiler.BirModule, mut frame: Frame, inst
 fn trace(p: Program) -> Trace fails { Problem } {
     if p.views { return trace_link(p,p.module)? }
     let image = report_image(p)?
+    if owns_bytes(image.wire.module) { check_owned(image,p.module.bytes.len())? }
     let t = trace_link(p,image.wire.module)?
-    t.bind_report(p)?
+    t.check_report(p)?
     t
 }
 
@@ -342,10 +339,8 @@ priv fn trace_link(p: Program, m: compiler.BirModule) -> Trace fails { Problem }
     if p.sources.len() != m.functions.len() { fail Problem { why: "missing linked source" } }
     if m.functions.len() == 0 || m.functions[0].def != m.entry { fail Problem { why: "missing BIR entry" } }
     if mutable_sequence(m) is .Some(why) { fail Problem { why } }
-    let owned = !p.views && m.functions.any(|row| row.function.slots.any(|s| byte_length(m,s.ty) is .Some) ||
-        row.function.reg_types.any(|ty| byte_length(m,ty) is .Some))
+    let owned = !p.views && owns_bytes(m)
     let array = if p.views || owned { Option<u32>.None } else { scan_type(m) }
-    if owned { check_owned(p)? }
     if p.views { check_views(p)? }
     for i in 0..m.functions.len() {
         if p.views { continue }
@@ -355,8 +350,8 @@ priv fn trace_link(p: Program, m: compiler.BirModule) -> Trace fails { Problem }
     }
     let entry = m.functions[0].function
     let result = Word { width: width(m,entry.return_type)?, signed: is_signed(m,entry.return_type) }
-    let certificate = ExecutionCertificate { subject: p.key, entry: bir_site(m,0,0,0)?, result }
-    let t = Trace { certificate, inputs: entry.params.len(), views: p.views, owned,
+    let certificate = ExecutionCertificate { subject: p.key, entry: bir_site(m,0,0,0)?, result, owned }
+    let t = Trace { certificate, inputs: entry.params.len(), views: p.views,
                     result_width: result.width, result_signed: result.signed }
     for param in entry.params {
         if p.views {
@@ -372,9 +367,9 @@ priv fn trace_link(p: Program, m: compiler.BirModule) -> Trace fails { Problem }
     }
     let frame = enter(m,t,0,[i for i in 0..t.inputs],.None,0)?
     if array is .Some(ty) { t.start_scan(p,mut frame,ty)? }
-    else { t.cycles = scalar_loops(p)? }
+    else { t.certificate.cuts = recover_cuts(p,m)? }
     t.recursion = direct_recursion(m)?
-    if t.recursion is .Some && (t.cycles.len() != 0 || t.scan is .Some) {
+    if t.recursion is .Some && (t.certificate.cuts.len() != 0 || t.scan is .Some) {
         fail Problem { why: "mixed loops and recursive calls are unsupported" }
     }
     let stack: Vec<Frame> = []
@@ -433,11 +428,11 @@ priv fn trace_link(p: Program, m: compiler.BirModule) -> Trace fails { Problem }
         frame.offset = 0
         match block.term {
             .Jump { target } => {
-                let plan = for i in 0..t.cycles.len() {
-                    if t.cycles[i].header == target { break Option<u64>.Some(i) }
+                let plan = for i in 0..t.certificate.cuts.len() {
+                    if t.certificate.cuts[i].header == target { break Option<u64>.Some(i) }
                 } else { Option<u64>.None }
                 if frame.function == 0 && plan is .Some(i) {
-                    t.transfer(frame,i,at)?
+                    t.certificate.transfer(t.values,frame,i,at)?
                 } else if t.scan is .Some(s) && target == s.header {
                     if frame.checked != 0 { fail Problem { why: "contract check on a loop continuation" } }
                     let next = read(frame.slots,s.cursor)?
@@ -492,7 +487,7 @@ priv fn trace_link(p: Program, m: compiler.BirModule) -> Trace fails { Problem }
                 frame = t.formal(m,rec)?
                 continue
             }
-            if next_step < t.steps.len() {
+            if next_step < t.certificate.steps.len() {
                 // Every child body follows all its entries in the event
                 // stream, so the backwards fold can share the rendered step.
                 stack.truncate(0)
@@ -500,13 +495,10 @@ priv fn trace_link(p: Program, m: compiler.BirModule) -> Trace fails { Problem }
                 next_step += 1
                 continue
             }
-            if t.steps.len() < t.cycles.len() || t.steps.any(|s| !s.resumed) {
-                fail Problem { why: "missing loop continuation" }
-            }
             if t.scan is .Some && (!t.certificate.path.any(|s| s.event is .Continue) || !t.values.any(|v| v.expr is .Read)) {
                 fail Problem { why: "expected a scan with a bounded read and a back edge" }
             }
-            if t.views { t.check_calls(p)? }
+            if t.views { t.certificate.complete()?; t.check_calls(p)? }
             return t
         }
         let .Branch { condition, .. } = t.certificate.path[branch].event else { fail Problem { why: "invalid branch index" } }

@@ -1,6 +1,7 @@
 import Checks.Loops
 import Checks.Counter
 import Oath.BIR.Validate
+import Checks.LoopCertificates
 
 /- The native tests generate six accepted raw proofs for incorrect
    translations of two linked programs. Here we reconstruct each edit
@@ -83,6 +84,9 @@ private def linked (r : Runner) (cellsBIR nestBIR : List Nat) : IO Unit := do
   raw r "nested" g true
   let bytes := (← Frame.readFile (r.dir / "nest.bir") 65536).data.toList.map UInt8.toNat
   let c := pointClaim "nest" 1 1
+  require "nested: v31 entry and live, complete array state"
+    (Generic.Loops.Bounded.validate (LoopCertificates.point c.name 1 1) bytes 64 (Graph.statements g) &&
+      LoopCertificates.result bytes c.name 1 64 2 .frozen == some (.returned 1))
   let choice : Validate.Selection := ⟨pin,"x86_64-unknown-linux-gnu","oath_input:demo.nest",none,1⟩
   let manifest ← IO.FS.readFile "Checks/owned/nest.oath"
   require "nested: the checked store is covered at 1"
@@ -111,17 +115,31 @@ def tests (r : Runner) (dir : System.FilePath) : IO Unit := do
   let g ← graph dir "repeated"
   let b ← faultBytes "owned/cells"
   mutations b
+  let f ← frameStart b 17
+  let name := Certificates.nameBytes "oath_input:demo.cells"
+  require "v31: distinct indices and read after write"
+    (LoopCertificates.result b name 1 32 0 .frozen == some (.returned 0) &&
+      LoopCertificates.result b name 3 32 0 .frozen == some (.returned 1))
+  require "v31: wrong extent and out-of-bounds store"
+    ((Generic.Loops.recover (b.set (f+269) 3) name 32).isNone &&
+      LoopCertificates.result b name 4 32 0 .frozen == some .fault &&
+      LoopCertificates.observed b name 4 13 .frozen == some (.trap 3 (some 4)))
   for (label,edit,x,wrong,actual) in
       [("rem",Edit.rem,0,1,Outcome.trap .divisionByZero (some 8)),
        ("store",.store,4,0,.trap .bounds (some 4)), ("load",.load,2,0,.trap .bounds (some 13)),
        ("index",.index,1,1,.normal 0), ("stale",.stale,3,0,.normal 1)] do
     let altered ← faultGraph g s!"owned/{label}"
+    require s!"v31: refuse altered {label}"
+      (!Generic.Loops.Bounded.validate (LoopCertificates.point name x wrong) b 32 (Graph.statements altered))
     raw r s!"translator: {label}" altered true
     frozenDisagreement label b (pointClaim "cells" x wrong) altered (cells .none) (cells edit)
       x 0 wrong actual
   let altered ← faultGraph g "owned/nest"
   raw r "translator: nested exit" altered true
   let nestBIR ← faultBytes "owned/nest"
+  require "v31: refuse reset on outer continuation"
+    (!Generic.Loops.Bounded.validate (LoopCertificates.point (Certificates.nameBytes "oath_input:demo.nest") 1 0)
+      nestBIR 64 (Graph.statements altered))
   frozenDisagreement "nested exit" nestBIR (pointClaim "nest" 1 0) altered
     (nest false) (nest true) 1 2 0 (.normal 1)
   linked r b nestBIR

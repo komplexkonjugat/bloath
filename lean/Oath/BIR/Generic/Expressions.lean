@@ -121,7 +121,7 @@ def observe (mode : Mode) (x : Inputs) : Path → Answer
   | .trap _ k _ entry => if mode = .contract ∧ entry ∧ k = 4 then .denied else .fault
   | .guard _ c t => if c.eval x then observe mode x t else .fault
   | .branch _ c t f => if c.eval x then observe mode x t else observe mode x f
-  | .resume _ e => nomatch e
+  | .enter _ e _ | .resume _ e => nomatch e
 
 inductive Register where
   | num (ty : Ty) (value : Num)

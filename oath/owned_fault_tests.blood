@@ -23,24 +23,25 @@ priv fn cell_faults(dir: str, name: str) needs { std.os.Libc, std.sys.Env, std.s
     assert std.sys.Fs.read_text("lean/Checks/owned/$name-bir.hex")? == "$bytes\n"
     let t = trace(p)?
     if name == "nest" {
-        assert t.steps.len() == 2 && t.steps[1].outer == [0u64]
+        assert t.certificate.steps.len() == 2 && t.certificate.steps[1].outer == [0u64]
         assert normal_value(p,t,[1],"nested return",true)? == 1
         let reset = 0u64
         for step in t.certificate.path {
             let event = step.event
-            if event is .Enter(i) && t.destinations[i] == 0 { reset = t.states[i][0] }
-            if event is .Back(i) && t.destinations[i] == 0 {
+            if event is .Enter(i) && t.certificate.edges[i].step == 0 { reset = t.certificate.edges[i].state[0] }
+            if event is .Back(i) && t.certificate.edges[i].step == 0 {
                 assert t.values[reset].expr is .Filled
-                assert t.values[t.states[i][0]].expr is .Carried { step: 1, index: 0 }
-                t.states[i][0] = reset
+                assert t.values[t.certificate.edges[i].state[0]].expr is .Carried { step: 1, index: 0 }
+                t.certificate.edges[i].state[0] = reset
             }
         }
         assert t.observe([1],true)? is .Normal(0)
+        assert (try t.bind_report(p)) is .Err
         translator_fault(dir,"owned/nest",opt,p,t,
             "def D(n: Nat) -> Bool { same(n,1) }\ndef S(n: Nat) -> Nat { 0 }")?
         return
     }
-    assert t.steps.len() == 0 && t.certificate.path.len() == 7
+    assert t.certificate.steps.len() == 0 && t.certificate.path.len() == 7
     let .Guard { result: rem, .. } = t.certificate.path[1].event else { assert false; return }
     let .Guard { result: store, .. } = t.certificate.path[2].event else { assert false; return }
     let .Guard { result: load, .. } = t.certificate.path[4].event else { assert false; return }
@@ -63,6 +64,7 @@ priv fn cell_faults(dir: str, name: str) needs { std.os.Libc, std.sys.Env, std.s
             assert normal_value(p,t,[n],"array observation",true)? == 1-wrong
             assert u.observe([n],true)? is .Normal(k) && k == wrong
         }
+        assert (try u.bind_report(p)) is .Err
         translator_fault(dir,"owned/$fault",opt,p,u,
             "def D(n: Nat) -> Bool { same(n,$n) }\ndef S(n: Nat) -> Nat { $wrong }",n)?
     }

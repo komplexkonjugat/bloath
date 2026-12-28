@@ -1,0 +1,23 @@
+namespace demo
+
+// The second scan observes the final state of the first loop. At n=1
+// all three headers require exactly two visits.
+pub fn sequence(n: i64) -> i64 {
+    let a = [0u8; 2]
+    let i = 0i64
+    while i < n {
+        let j = 0i64
+        while j < n {
+            a[j.to_u64()] = 1u8
+            j += 1
+        }
+        i += 1
+    }
+    let count = 0i64
+    let k = 0i64
+    while k < n {
+        count += a[k.to_u64()].to_i64()
+        k += 1
+    }
+    count
+}

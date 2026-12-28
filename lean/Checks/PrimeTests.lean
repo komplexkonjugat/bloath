@@ -1,6 +1,7 @@
 import Checks.Loops
 import Checks.Counter
 import Checks.PrimeSpec
+import Checks.Arrays
 
 /- Check the released graphs against their own domains. In particular
    the two identical functions in the specification blocks do not give
@@ -26,6 +27,14 @@ private def positive (dir : System.FilePath) (name target : String) (solver : So
     (checkGraph Graph.maxFuel g && c.validate bytes g && !(claim target wrong).validate bytes g &&
      !({c with witness := 5} : Frozen).validate bytes g &&
      !({c with function := .lam N Z} : Frozen).validate bytes g)
+  let some a := Generic.Loops.recover bytes c.name 256 | throw (IO.userError s!"{name}: v31 cuts")
+  let m := Graph.statements g
+  require s!"{name}: v31 roots, cut layout and domain"
+    (Generic.Loops.Bounded.validate (bounded c.name limit) bytes 256 m &&
+      !Generic.Loops.Bounded.validate (bounded c.name wrong) bytes 256 m &&
+      a.plan.cuts.map (fun cut => (cut.header,Generic.Loops.fields cut.cells)) ==
+        p.plans.map (fun plan => (plan.header,plan.fields)) &&
+      a.plan.cuts.all fun cut => cut.captures == [(0,0,.i64)])
   require s!"{name}: input capture" (p.plans.all fun plan => plan.captures == [0])
   match solver with
   | .trial => require name (p.plans.map Plan.header == [1,5])
@@ -43,6 +52,13 @@ private def positive (dir : System.FilePath) (name target : String) (solver : So
   for (n,value) in [(0,0),(1,0),(2,1),(3,2),(4,2),(6,3),(9,4),(15,6),(16,6),(17,7),
                     (25,9),(31,11),(32,11),(33,11),(49,15),(100,25)] do
     let xs := inputs n 0
+    if n ≤ 17 then
+      let startAt := Generic.Scalar.start a.plan.signature xs .frozen
+      let code := a.image.image.code
+      let some last := Arrays.drive code 10000 startAt | throw (IO.userError s!"{name}: open request")
+      require s!"{name}: v31 visits and machine at {n}"
+        (Generic.Loops.run .frozen xs a.path (n+2) == .returned value &&
+          Scalars.run code last 0 == some (.word value))
     require s!"{name}: π({n}) = {value}" (count n == value &&
       runSteps p .frozen 0 10000 (start p xs) == some (.normal value))
     -- Re-evaluating the symbolic read-modify-write closures duplicates
@@ -75,6 +91,7 @@ def check (r : Runner) (dir : System.FilePath) (trial sieve stride packed mask :
   -- changed computation itself must account for the refusal.
   require "prime-count: changed program, stride, observation or domain"
     (!(claim trial.2 1000000).validate a gb && !(claim sieve.2 10000000).validate b ga &&
+     !Generic.Loops.Bounded.validate (bounded c.name 1000000) d 256 (Graph.statements gb) &&
      !c.validate d gb && !(claim sieve.2 1000000).validateCounter 6 bad b gd 512 &&
      !(claim stride.2 10000000).validateCounter 6 bad d gd 512 &&
      !c.validateCounter 6 (.mismatch 2 4) d gd 512)
@@ -83,6 +100,7 @@ def check (r : Runner) (dir : System.FilePath) (trial sieve stride packed mask :
   let (v,gv) ← point r dir mask.1 full m 9 4 5 537609
   let some (_,t) := linkRun .frozen v | throw (IO.userError "mask reconstruction")
   require "prime-count: mask, expected result and domain" (t.run (inputs 9 0) 11 == .returned 5 &&
+    !Generic.Loops.Bounded.validate (bounded m.name 10000000) v 256 (Graph.statements gu) &&
     !m.validate v gu && !(claim packed.2 10000000).validateCounter 9 wrong u gv 512 &&
     !(claim mask.2 1000000).validateCounter 9 wrong v gv 512 &&
     !m.validateCounter 9 (.mismatch 3 5) v gv 512)

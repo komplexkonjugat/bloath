@@ -100,7 +100,8 @@ def main (args : List String) : IO Unit := do
         "Oath.BIR.Calls.normal_execution","Oath.BIR.Calls.denied_execution",
        "Oath.BIR.Computation.family_denotes","Oath.BIR.Computation.correct","Oath.BIR.Computation.admitted",
         "Oath.BIR.Contract.checkModule_adequate","Oath.BIR.Frozen.checkGraph_adequate",
-        "Oath.BIR.checked_interface","Oath.BIR.checked_contract","Oath.BIR.checked_bounded",
+         "Oath.BIR.checked_interface","Oath.BIR.checked_contract","Oath.BIR.checked_bounded",
+         "Oath.BIR.checked_loop_contract","Oath.BIR.checked_loop_bounded",
         "Oath.BIR.Frozen.refuse_mismatch","Oath.BIR.Equiv.sound","Oath.BIR.Equiv.checkGraph_adequate",
         "Oath.BIR.Frozen.counter_sound","Oath.BIR.Frozen.checkGraph_refutes",
         "Oath.BIR.Slice.load_word","Oath.BIR.Slice.maximum_first","Oath.BIR.Slice.narrow_iff",
@@ -150,12 +151,14 @@ def main (args : List String) : IO Unit := do
     throw (IO.userError "incomplete universal refusal or kernel smoke suite")
   let base := #["Oath","Oath.Examples","Refusal","Checks.PrimeSpec","Checks.Multisite","Checks.Scalars",
     "Checks.Arrays","Checks.Storage","Checks.Aggregates","Checks.CallStack","Checks.Floats","Checks.Simd",
-    "Checks.Certificates"]
+    "Checks.Certificates","Checks.LoopCertificates"]
   let names := names ++ refusals
   let generic := names.filter fun n => n.startsWith "Oath.BIR.Generic." ||
     n.startsWith "Checks.Multisite." || n.startsWith "Checks.Scalars." || n.startsWith "Checks.Arrays." ||
     n.startsWith "Checks.Storage." || n.startsWith "Checks.Aggregates." || n.startsWith "Checks.CallStack." ||
     n.startsWith "Checks.Floats." || n.startsWith "Checks.Simd." || n.startsWith "Checks.Certificates." ||
+    n.startsWith "Checks.LoopCertificates." ||
+    ["Checks.Primes.bounded_spec","Checks.Primes.loop_adequate","Checks.Primes.count_denotes"].contains n ||
     n.startsWith "Refusal.batch_" || n.startsWith "Refusal.generic_"
   unless ["bits_range","digit_succ","bits_digit","Integer.positive","Integer.encode_range",
           "Integer.encode_nat","Integer.encode_value","Integer.halves","Integer.fits_iff",
@@ -273,9 +276,29 @@ def main (args : List String) : IO Unit := do
        "Bounded.refuse"].all (fun n => generic.contains s!"Oath.BIR.Generic.Scalar.{n}") &&
       ["double_spec","order","reordered_refused","altered_refused","observed_stop","wrong_branch","runs"].all
         (fun n => generic.contains s!"Checks.Certificates.{n}") &&
-      ["certificate","clause_refusal","branch_refusal","frame_refusal","role_refusal"].all
+      ["certificate","move_certificate","inout_refusal","clause_refusal","branch_refusal",
+       "frame_refusal","role_refusal"].all
         (fun n => generic.contains s!"Refusal.generic_{n}") do
     throw (IO.userError "incomplete v31 execution certificates, contract adequacy or refusal proofs")
+  unless ["Cond.invert_eval","Word.rhs_eval","Item.lift_valid","Item.lift_datum","indexGuard_iff",
+          "Word.sub_code","Bytes.sub_code","Cond.sub_code","Word.denotes","Bytes.denotes","Cond.denotes",
+          "Agrees.goto","Agrees.write","Agrees.drop","initial_agrees","gather_schema","capture_read",
+          "gather_read","Agrees.snapshot","Agrees.num","Agrees.bit","Agrees.bytes","emit_sound","scalar_sound",
+          "apply_sound","step_sound","check_pass","linked","Resumes.iterate_sound","walk_sound","reconstruct_sound",
+          "Item.sub_code","sub_tuple","tuple_reads","sub_render","sub_family","iterate_denotes","render_denotes",
+          "family_denotes","pins_of_checked","witness","finite","terminates","exactRun","live","guarded_eval",
+          "Contract.goal_sub","Contract.sound","Contract.adequate","Bounded.sound","Bounded.adequate",
+          "Progress.bound","Progress.finite","Progress.decreases","Progress.preserves","ranked_execution",
+          "nondecreasing","altered_invariant","complete_of_reconstruct","missing_backedge","stale_slot",
+          "missing_live","wrong_extent","outside","Contract.refuse_root","Contract.at_link","Contract.refuse_infinite",
+          "Bounded.refuse_root","Bounded.at_link","Bounded.refuse","Bounded.refuse_infinite"].all
+            (fun n => generic.contains s!"Oath.BIR.Generic.Loops.{n}") &&
+      ["repeated_spec","point_spec","runs","refuse_point","probe_refuses"].all
+        (fun n => generic.contains s!"Checks.LoopCertificates.{n}") &&
+      ["bounded_spec","loop_adequate","count_denotes"].all (fun n => generic.contains s!"Checks.Primes.{n}") &&
+      ["loop_certificate","backedge_refusal","stale_refusal","extent_refusal","store_refusal",
+       "rank_refusal","invariant_refusal"].all (fun n => generic.contains s!"Refusal.generic_{n}") do
+    throw (IO.userError "incomplete v31 loop, ranking, owned byte or refusal proofs")
   unless ["V31.inventory","V31.decode_linked","Loans.bracket","Memory.frame","opaque_step","blame_rewrite",
           "V31.floatCast_range","V31.floatCast_checked","V31.floatCast_frame",
           "V31.floatBits_adequate","V31.floatRead_sound",
