@@ -725,6 +725,88 @@ theorem batch_spans :
     Generic.Batch.validate batch cellsBIR (dst.set 540 0) = false ∧
     Generic.Batch.validate (Multisite.load::batch) cellsBIR dst = false := by decide +kernel
 
+theorem batch_mirror :
+    let dup := {Multisite.load with fields := Multisite.load.fields ++ Multisite.load.fields}
+    Generic.Batch.validate [dup] cellsBIR ((cellsBIR.set 540 1).set 550 1) = false ∧
+    Generic.Batch.validate [remainder,store] cellsBIR (edit cellsBIR) = false ∧
+    Generic.Batch.validate batch (hidden cellsBIR) (edit cellsBIR) = false := by decide +kernel
+
+end
+
+section
+open Generic
+set_option backward.match.sparseCases false
+
+-- Checks/safety.blood: demo.helper calls demo.bump. Restore checked tags
+-- for the division and addition and select checked rows in the v2 plan.
+def linkedDst := fixture% "helper"
+def linkedSrc := (linkedDst.set 282 3).set 454 0
+def localDst := linkedSrc.set 282 30
+def helperName := [111,97,116,104,95,105,110,112,117,116,58,100,101,109,111,46,104,101,108,112,101,114]
+def helperPlan : Safety.Plans := ⟨[
+  2,1,5,0,8,0,0,0,8,0,0,0,64,0,0,0,64,0,0,0,64,0,0,0,1,5,1,0,255,1,
+  0,0,0,0,0,0,0,0,0,0,0,0,0,1,4,1,0,255,1,1,0,255,255,255,255,255,255,255,255,255,
+  1,1,2,2,1,0,255,255,255,255,255,255,255,255,127,1,0,3],none⟩
+
+def quotient : Batch.Request :=
+  ⟨⟨0,0,3⟩,0,.arithmetic 3 ⟨64,false⟩ .div 1 2,some 0,[⟨282,283,.arithmetic⟩]⟩
+def increment : Batch.Request :=
+  ⟨⟨1,0,3⟩,1,.arithmetic 3 ⟨64,false⟩ .add 1 2,some 0,[⟨454,455,.arithmetic⟩]⟩
+
+def arg : Generic.Values := fun | .slot 0 => some (.word 5) | _ => none
+def invocation (id : Nat) : Config := (.run ⟨id,⟨0,0,arg⟩,[]⟩,Multisite.context)
+
+theorem batch_link :
+    Safety.authorize helperName linkedSrc localDst helperPlan [quotient] ∧
+    Batch.validate [quotient,increment] linkedSrc linkedDst ∧
+    Batch.validate [quotient] linkedSrc linkedDst = false ∧
+    Batch.validate [quotient,increment] localDst linkedDst = false := by decide +kernel
+
+theorem batch_shared (read : V31.decode linkedSrc = some p) :
+    Scalar.Total p.code (invocation 1) ∧ Batch.Stable p.code (invocation 1) ∧
+    Multisite.Visited p.code (invocation 1) increment true ∧
+    Multisite.Visited p.code (invocation 0) increment true ∧
+    Multisite.Visited p.code (invocation 0) quotient true := by
+  have control : (V31.decode linkedSrc).any (fun a =>
+      (a.code.all fun row => !row.2.action.floating) &&
+      decide (Immutable.runSteps a.code 5 (invocation 1) = some (.normal 6) ∧
+        Multisite.observe a.code (invocation 1) 3 increment = some (increment.site,true) ∧
+        Multisite.observe a.code (invocation 0) 5 increment = some (increment.site,true) ∧
+        Multisite.observe a.code (invocation 0) 8 quotient = some (quotient.site,true))) := by decide +kernel
+  rw [read,Option.any_some] at control
+  obtain ⟨plain,tests⟩ := Bool.and_eq_true_iff.mp control
+  obtain ⟨answer,direct,nested,after⟩ := of_decide_eq_true tests
+  obtain ⟨e,done,eq⟩ := Immutable.observe_sound answer
+  rw [Immutable.normal_outcome eq] at done
+  exact ⟨⟨_,done,True.intro⟩,Batch.ordinary plain,
+    Multisite.visit direct,Multisite.visit nested,Multisite.visit after⟩
+
+theorem batch_project :
+    ∃ p q, V31.decode linkedSrc = some p ∧ V31.decode linkedDst = some q ∧
+      Batch.Exact p [quotient,increment] linkedSrc linkedDst ∧
+      EquivalentWide p.code q.code (invocation 0) ∧ EquivalentWide p.code q.code (invocation 1) := by
+  have closed (p) (read : V31.decode linkedSrc = some p) (e) (root : e = invocation 1) :
+      Scalar.Total p.code e ∧ Batch.Stable p.code e := by
+    subst e
+    exact ⟨(batch_shared read).1,(batch_shared read).2.1⟩
+  obtain ⟨m,f,q,b,hq,bytes,_,eq⟩ := Batch.project (rs := [increment]) (roots := (· = invocation 1))
+    batch_link.1 batch_link.2.1 closed
+  have shape : ((V31.decodeModule linkedSrc).bind Safety.recover).any (fun g =>
+      decide (g.entry = 0 ∧ g.params = [(.slot 0,⟨⟨8,false⟩,none,none⟩)] ∧ g.needs 0 = [])) := by
+    decide +kernel
+  rw [b.original,Option.bind_some,b.frame,Option.any_some] at shape
+  obtain ⟨id,params,needs⟩ := of_decide_eq_true shape
+  have typed : Batch.Inputs f (invocation 0) := by
+    refine ⟨arg,Multisite.context,⟨?_,?_⟩,by simp only [invocation,Safety.FrameCode.initialState,id]⟩
+    · intro x t mem
+      rw [params,List.mem_singleton] at mem
+      cases mem
+      exact ⟨fun ty h => by cases h; exact ⟨5,rfl,by decide⟩,fun k h => nomatch h⟩
+    · intro x t mem
+      rw [needs] at mem
+      contradiction
+  exact ⟨m.image,q,b.subject.1,hq,bytes,(eq _ (.inr typed)).2,(eq _ (.inl rfl)).2⟩
+
 end
 
 theorem cell_gap :
@@ -1310,6 +1392,10 @@ end Refusal
 #print axioms Refusal.batch_hidden
 #print axioms Refusal.batch_wrong_site
 #print axioms Refusal.batch_spans
+#print axioms Refusal.batch_mirror
+#print axioms Refusal.batch_link
+#print axioms Refusal.batch_shared
+#print axioms Refusal.batch_project
 #print axioms Refusal.generic_midpoint
 #print axioms Refusal.generic_words
 #print axioms Refusal.generic_arrays
@@ -1429,7 +1515,8 @@ end Refusal
 open Lean in
 run_cmd
   for thm in [``Refusal.batch_envelopes, ``Refusal.batch_valid, ``Refusal.batch_hidden, ``Refusal.batch_wrong_site,
-              ``Refusal.batch_spans, ``Refusal.generic_midpoint, ``Refusal.generic_words,
+              ``Refusal.batch_spans, ``Refusal.batch_mirror, ``Refusal.batch_link,
+              ``Refusal.batch_shared, ``Refusal.batch_project, ``Refusal.generic_midpoint, ``Refusal.generic_words,
               ``Refusal.generic_arrays, ``Refusal.generic_views, ``Refusal.generic_view_refusal,
               ``Refusal.generic_immutable_trace, ``Refusal.generic_immutable_refusal,
               ``Refusal.generic_immutable_runs, ``Refusal.generic_immutable_certificate,

@@ -1,4 +1,5 @@
 import Oath.BIR.Generic.Enum
+import Oath.BIR.Generic.Project
 import Checks.Translator
 import Checks.Runner
 
@@ -242,6 +243,49 @@ theorem late_visit :
   refine ⟨⟨one,rfl⟩,⟨_,rfl⟩,⟨four,rfl⟩,?_⟩
   intro ok
   exact Bool.false_ne_true ((passes_iff (w := later)).mpr ok)
+
+-- A single legal reply reaches the same failing load in both programs.
+-- Inspect the history and both stopping packets, including the origin.
+theorem open_gap :
+    let edited := rewrite mixed [indexRequest.site]
+    let w : World := {memory := .empty,history := [interaction 2]}
+    WideReachable mixed mixedEntry (.stop (after 2) (.trap 3 none),w) ∧
+    WideReachable edited mixedEntry (.stop (after 2) (.proofGap none),w) ∧
+    ¬ EquivalentWide mixed edited mixedEntry := by
+  intro edited w
+  have old : WideReachable mixed mixedEntry (.run (after 2),w) :=
+    .step .start (.canonical ⟨reply 2,rfl⟩)
+  have new : WideReachable edited mixedEntry (.run (after 2),w) :=
+    .step .start (.canonical ⟨reply 2,rfl⟩)
+  refine ⟨old.step (.canonical ⟨(),rfl⟩),new.step (.canonical ⟨(),rfl⟩),?_⟩
+  intro eq
+  have bad := eq.packets _ old
+  change finish (after 2) w.memory (.proofGap none) = finish (after 2) w.memory (.trap 3 none) at bad
+  cases bad
+
+-- Two independent instruction substitutions can preserve every projected
+-- prefix separately. The second exposes the cell written by the first.
+def hiddenRun (storeBit expose : Bool) : Code :=
+  [(⟨0,0,0⟩,{action := .literal 0 storeBit.toNat}),
+   (⟨0,0,1⟩,{action := if expose then .copy (.reg 1) (.reg 0) false else .literal 1 0}),
+   (⟨0,0,2⟩,{action := .ret 1})]
+
+def visible (storeBit expose : Bool) (n : Nat) : Option Nat := do
+  let (.stop _ (.returned (.word v)),_) ← walk (hiddenRun storeBit expose) initial n | none
+  return v
+
+theorem hidden_cell :
+    (∀ n, visible true false n = visible false false n) ∧
+    (∀ n, visible false true n = visible false false n) ∧
+    visible true true 3 ≠ visible false false 3 := by
+  have ended (a b : Bool) (n) : walk (hiddenRun a b) initial (4+n) = none := by
+    induction n with
+    | zero => cases a <;> cases b <;> rfl
+    | succ n ih => rw [Nat.add_succ,walk,ih]; rfl
+  refine ⟨?_,?_,by decide +kernel⟩ <;> intro n <;>
+    match n with
+    | 0 | 1 | 2 | 3 => rfl
+    | k+4 => simp only [visible,Nat.add_comm k 4,ended,Option.bind_eq_bind,Option.bind_none]
 
 -- A Vec projects its buffer through field zero. Include the last
 -- take/taken byte and both source offsets in each instruction.
