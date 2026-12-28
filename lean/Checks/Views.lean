@@ -1,5 +1,5 @@
 import Checks.Translator
-import Oath.BIR.SliceEquiv
+import Oath.BIR.ImmutableRoots
 
 /- Reproduce the three imports from the distributed mathematical DAG.
    The checker sees every declaration and proof after relocation. The
@@ -33,7 +33,7 @@ def viewFixture (lib : Graph) (name : String) : IO Graph := do
   return g
 
 namespace Views
-open Oath.BIR.Slice
+open Oath.BIR.Generic.Immutable
 
 def claim : Spec := ⟨[.view none],.u32,394,395,396,397,
   [(394,lam lists Y),(395,lam lists (numeral 1)),(396,lam lists Y),(397,lam lists (numeral 1))]⟩

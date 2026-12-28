@@ -48,7 +48,7 @@ private def support (r : Runner) : IO Unit := do
 private def wide : IO Unit := do
   let regs := List.replicate 128 Ty.unit ++ [.u8,.u64]
   let slots := List.replicate 128 Ty.unit ++ [.bytes 32]
-  let layout : Wire.Layout := ⟨[.u8],regs,slots,.i64,1,false,1024⟩
+  let layout : Wire.Layout := ⟨[.u8],regs,slots,.i64,1,1024⟩
   let index := [128,1,1,2,129,1,0,0]
   let site := [1,129,128,1]
   let src := [1,2,128,1,0] ++ index ++ site ++ [34,128,1] ++ index
@@ -144,7 +144,7 @@ private def edits (dir : System.FilePath) : IO Unit := do
     require "packed machine" ((run parsed.image).isSome && run parsed.image == run changed.image)
   let a ← read dir "lower"
   let b := (a.set 811 1).set 821 1
-  let r : Opt.Request := ⟨bytes host,.library,0,0,⟨3,6⟩,.view 12 0 11 (some 19)⟩
+  let r : Opt.Request := ⟨bytes host,.library,0,0,⟨3,6⟩,.load 12 0 11 (some 19)⟩
   require "view edit and complete closure" (Opt.validateView r a b && !Opt.validateView r a (b.set 946 27) &&
     !Opt.validateView {r with frame := 1} a b && !Opt.validateView r a (← read dir "lower_alt"))
   let p ← Views.image a
@@ -182,18 +182,21 @@ private def bindings (dir : System.FilePath) : IO Unit := do
   for (name,symbol,site,report) in [("lower","binary_search",Opt.Site.mk 3 6,false),
                                    ("packed","packed",⟨14,17⟩,true)] do
     let src ← read dir name
-    let select := fun {α} (a : Wire.Annotated α) => do
-      let f ← a.frames.head?
-      let p ← Validate.proposal a (if report then .report else .library) (bytes host) src site
-      pure (f,p)
-    let some (f,p) := (if report then (annotated src).bind select else (Slice.annotated src).bind select)
+    let candidate := (do
+      if report then
+        let a ← annotated src
+        return (← a.frames.head?,← Validate.proposal a .report (bytes host) src site)
+      let a ← Opt.ReadOnly.annotated src
+      let some p ← (Validate.immutableEdit (bytes host) src a true (some (site,none))).toOption | none
+      return (← a.frames.head?,p) : Option (Wire.Region × Validate.Proposal))
+    let some (f,p) := candidate
       | throw (IO.userError "release proposal")
     for platform in [host,wasm] do
       let before := library src f symbol platform report
       let after := library p.bytes f symbol platform report
       let l : Validate.Link := ⟨platform,symbol,before,after⟩
       require s!"{name} release {platform}" (Validate.bound l p src &&
-         (decode before).isNone && ((Slice.decode before).isSome == !report))
+         (decode before).isNone && ((Generic.Immutable.decode before).isSome == !report))
       for wrong in [{l with symbol := "other"},{l with platform := "other"},{l with original := src},
                   {l with candidate := p.bytes},{l with candidate := before},
                   {l with candidate := after.dropLast},{l with candidate := after ++ [0]},
@@ -248,7 +251,7 @@ private def unrestricted (r : Runner) (dir : System.FilePath) : IO Unit := do
   let leaf := "example:example.midpoint_u32"
   let check := fun s b => Validate.total host entry (some leaf) s a (some (⟨3,6⟩,b))
   let .ok (some p) := check g none | throw (IO.userError "all-input search proof")
-  let some parsed := Slice.annotated a | throw (IO.userError "all-input search BIR")
+  let some parsed := Opt.ReadOnly.annotated a | throw (IO.userError "all-input search BIR")
   let f :: _ := parsed.frames | throw (IO.userError "missing search frame")
   require "all-input search: distinct authorization"
     (a == (← read dir "lower") && p.bytes == (a.set 811 1).set 821 1 &&
@@ -261,13 +264,14 @@ private def unrestricted (r : Runner) (dir : System.FilePath) : IO Unit := do
     "--platform",host,"--leaf",leaf,"--opt","0.3.6"]
   let exported ← read dir "export-search"
   let self ← graph dir "export-search"
-  let some linked := Slice.annotated exported | throw (IO.userError "exported search BIR")
+  let some linked := Opt.ReadOnly.annotated exported | throw (IO.userError "exported search BIR")
   let frame :: _ := linked.frames | throw (IO.userError "exported search frame")
   let .ok (some automatic) := Validate.total host entry (some leaf) self exported (some (⟨3,6⟩,none))
     | throw (IO.userError "exported all-input proof")
   require "the checked search already carries its own export"
     (frame.exported == some (bytes "binary_search") && automatic.bytes == (exported.set 825 1).set 835 1 &&
-      (Slice.annotated (exported.set 38 99)).isNone && (Slice.annotated (exported.set 1070 99)).isNone)
+      (Opt.ReadOnly.annotated (exported.set 38 99)).isNone &&
+      (Opt.ReadOnly.annotated (exported.set 1070 99)).isNone)
   let src := (dir / "export-search").toString
   let short := #["--total",src ++ ".ogs",src ++ ".ogp",src ++ ".bir","--entry",entry,
     "--platform",host,"--leaf",leaf,"--opt","0.3.6"]

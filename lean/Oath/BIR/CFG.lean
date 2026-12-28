@@ -19,7 +19,6 @@ private structure Facts where
 private def before : Instr → List Nat → List Nat
   | .copy (.slot i) _ _, live => live.erase i
   | .copy _ (.slot i) _, live => live.insert i
-  | .access (.length _ i), live | .access (.index _ i ..), live => live.insert i
   | .memory (.load _ i ..), live | .memory (.store i ..), live => live.insert i
   | _, live => live
 

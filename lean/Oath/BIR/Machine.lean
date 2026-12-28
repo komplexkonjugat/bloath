@@ -42,15 +42,6 @@ inductive Bounds where
   | checked | proved | indexMax (maximum : Nat)
   deriving DecidableEq, Repr
 
--- Only Library frames can contain these operations. The Report decoder,
--- machine and symbolic walkers refuse them.
-inductive Access where
-  | length (dst slot : Nat)
-  | index (dst slot reg : Nat) (bounds : Bounds) (site : Origin)
-  | trunc (dst src : Nat)
-  | call (dst id a b : Nat) (site : Origin)
-  deriving DecidableEq, Repr
-
 inductive Memory where
   | fill (dst size src : Nat)
   | load (dst slot index : Nat) (bounds : Bounds) (site : Origin)
@@ -71,7 +62,6 @@ inductive Instr where
   | branch (cond yes no : Nat)
   | ret (reg : Nat)
   | trap (kind : Trap) (site : Origin)
-  | access (op : Access)
   | memory (op : Memory)
   deriving DecidableEq, Repr
 
@@ -276,7 +266,7 @@ def memoryStep (s : State) : Memory → Move
 
 def step (p : Program) (mode : Mode) (depth : Nat) (s : State) : Move :=
   match s.frame.fetch p s.id with
-  | none | some (.access _) => .stop .stuck
+  | none => .stop .stuck
   | some (.memory op) => memoryStep s op
   | some (.const dst _ v) => .more (s.write (.reg dst) (.word v))
   | some (.copy dst src take) =>

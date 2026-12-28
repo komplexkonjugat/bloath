@@ -1,6 +1,5 @@
 import Oath.BIR.Visits
 import Oath.BIR.Readout
-import Oath.BIR.ViewReadout
 
 /- The consumer approves the original bytes and the graph separately.
    One transaction changes fixed-width tags at the parsed occurrence and
@@ -36,7 +35,7 @@ def Edit.tags : Edit → Nat × Nat
 def Edit.roles : Edit → List Role
   | .binary .. => [.arithmetic]
   | .store .. => [.bounds]
-  | .view .. | .load .. => [.ownership,.bounds]
+  | .load .. => [.ownership,.bounds]
 
 -- Keep the wire policy narrower than the machine lemma. In particular,
 -- a shift, an IndexMax, a wrapping operation and edits in leaves do not
@@ -44,13 +43,12 @@ def Edit.roles : Edit → List Role
 def enabled : Profile → Edit → Bool
   | .report, .binary _ .i64 op .. => op != .div
   | .report, .load .. | .report, .store .. => true
-  | .library, .view .. | .library, .binary _ .u32 .add .. => true
+  | .library, .load .. | .library, .binary _ .u32 .add .. => true
   | _, _ => false
 
 def suggest : Instr → Option Edit
   | .memory (.load d s i .checked o) => some (.load d s i o)
   | .memory (.store s i v .checked o) => some (.store s i v o)
-  | .access (.index d s i .checked o) => some (.view d s i o)
   | .binary d t op false x y o => do
     let b ← match op with
       | .add => some Arithmetic.add
@@ -63,7 +61,7 @@ def suggest : Instr → Option Edit
   | _ => none
 
 def Request.select (r : Request) (a : Annotated α) : Option (Region × Located) := do
-  guard (r.definition = 0 ∧ r.frame = 0 ∧ r.target = a.target)
+  guard (r.profile = .report ∧ r.definition = 0 ∧ r.frame = 0 ∧ r.target = a.target)
   guard (enabled r.profile r.edit)
   let f ← a.frames[r.frame]?
   guard (f.id = r.definition)
@@ -95,7 +93,7 @@ theorem Request.coordinates {r : Request} {a : Annotated α}
     by_cases h : p <;> simp [guard,h]
   simp only [select,Option.bind_eq_bind,Option.bind_eq_some_iff,test,Option.pure_def,
     Option.some.injEq,Prod.mk.injEq] at hit
-  obtain ⟨_,⟨a,b,c⟩,_,d,_,h,_,i,_,u,_,v,_,w,rfl,rfl⟩ := hit
+  obtain ⟨_,⟨_,a,b,c⟩,_,d,_,h,_,i,_,u,_,v,_,w,rfl,rfl⟩ := hit
   exact ⟨a,b,c,d,h,i,Option.bind_eq_some_iff.mpr ⟨_,u,v⟩,w⟩
 
 theorem replace_length (src : List Nat) (tag : Nat) (fs : List Span) :
@@ -153,43 +151,24 @@ def validate (r : Request) (src dst : List Nat) :=
       r.site.get a.image = some (r.edit.instr false) ∧
       decode dst = some (r.site.put a.image (r.edit.instr true)))
 
-def validateView (r : Request) (src dst : List Nat) :=
-  (Slice.annotated src).any fun a =>
-    decide (r.profile = .library ∧ r.apply a src = some dst ∧
-      r.site.get a.image.main = some (r.edit.instr false) ∧
-      Slice.decode dst = some {a.image with main := r.site.put a.image.main (r.edit.instr true)})
-
 theorem validated (h : validate r src dst = true) :
     ∃ a q, annotated src = some a ∧ r.apply a src = some dst ∧
       decode src = some a.image ∧ decode dst = some q ∧ Change a.image q r.site r.edit := by
-  obtain ⟨a,atSrc,v⟩ := Slice.any_ok h
+  obtain ⟨a,atSrc,v⟩ := (Option.any_eq_true ..).mp h
   obtain ⟨_,wire,old,new⟩ := of_decide_eq_true v
   exact ⟨a,_,atSrc,wire,by rw [← erase_decode,atSrc]; rfl,new,old,rfl⟩
-
-theorem validatedView (h : validateView r src dst = true) :
-    ∃ a q, Slice.annotated src = some a ∧ r.apply a src = some dst ∧
-      Slice.decode src = some a.image ∧ Slice.decode dst = some q ∧
-      Change a.image.main q.main r.site r.edit ∧ q.leaves = a.image.leaves := by
-  obtain ⟨a,atSrc,v⟩ := Slice.any_ok h
-  obtain ⟨_,wire,old,new⟩ := of_decide_eq_true v
-  exact ⟨a,_,atSrc,wire,by rw [← Slice.erase_decode,atSrc]; rfl,new,⟨old,rfl⟩,rfl⟩
 
 theorem changed (h : validate r src dst = true) : src ≠ dst := by
   rintro rfl
   obtain ⟨_,_,_,_,a,b,c⟩ := validated h
   exact c.nonidentity (Option.some.inj (a.symm.trans b))
 
-theorem changedView (h : validateView r src dst = true) : src ≠ dst := by
-  rintro rfl
-  obtain ⟨_,_,_,_,a,b,c,_⟩ := validatedView h
-  exact c.nonidentity (congrArg Slice.Image.main (Option.some.inj (a.symm.trans b)))
-
 def ScalarResult (r : Request) (p q : Program) (d : Nat → Bool) (f : Nat → Nat) :=
   p ≠ q ∧ ∀ x, d x = true →
     let args := inputs x 0
     Completes p .frozen args (.normal (f x)) ∧ Completes q .frozen args (.normal (f x)) ∧
     Preservation (step p .frozen 0) (step q .frozen 0) (start p args) (f x)
-      (fun s => r.site.Active s → r.edit.Defined (fun _ => []) s)
+      (fun s => r.site.Active s → r.edit.Defined s)
 
 theorem scalar_result {c : Frozen} (a : c.Adequate d f p)
     (change : Change p q r.site r.edit) : ScalarResult r p q d f := by
@@ -209,37 +188,5 @@ theorem checked {c : Frozen} (ok : checkGraph fuel g = true)
   obtain ⟨_,q,_,_,old,new,change⟩ := validated edit
   cases Option.some.inj (old.symm.trans dec)
   exact ⟨_,_,_,_,dec,new,pub,a,scalar_result a change⟩
-
-def ViewResult (r : Request) (p q : Slice.Image) (c : Slice.Spec) (s : Slice.Meaning) :=
-  p.main ≠ q.main ∧ p.leaves = q.leaves ∧
-  ∀ xs : Slice.Inputs, xs.map Slice.Arg.ty = c.params → s.safe xs = true →
-    ∃ n, Slice.returns p xs n ∧ Slice.returns q xs n ∧ s.post xs n ∧
-      Preservation (Slice.step p (Slice.views xs)) (Slice.step q (Slice.views xs))
-        (start p.main (Slice.scalars xs)) n
-        (fun z => r.edit.Visits r.site z → r.edit.Defined (Slice.views xs) z)
-
-theorem view_result {c : Slice.Spec} {p q : Slice.Image} (a : c.Adequate req s p)
-    (change : Change p.main q.main r.site r.edit) (leaves : q.leaves = p.leaves) :
-    ViewResult r p q c s := by
-  obtain ⟨p,ls⟩ := p
-  obtain ⟨q,rs⟩ := q
-  change rs = ls at leaves
-  subst rs
-  refine ⟨change.nonidentity,rfl,?_⟩
-  intro xs ty safe
-  obtain ⟨n,old,post⟩ := a.point xs ty safe
-  obtain ⟨new,visits⟩ := change.preserve_view old.1
-  exact ⟨n,old,Slice.completes new,post,visits⟩
-
-theorem checkedView {c : Slice.Spec} (ok : checkGraph fuel g = true)
-    (roles : Public.viewReady g selected c = true) (accepted : c.validate req src g = true)
-    (edit : validateView r src dst = true) :
-    ∃ p q s, Slice.decode src = some p ∧ Slice.decode dst = some q ∧
-      Public.View (definitionAt (Graph.statements g)) c s ∧ c.Adequate req s p ∧
-      ViewResult r p q c s := by
-  obtain ⟨p,s,dec,pub,a⟩ := Public.view ok roles accepted
-  obtain ⟨_,q,_,_,old,new,change,same⟩ := validatedView edit
-  cases Option.some.inj (old.symm.trans dec)
-  exact ⟨_,_,_,dec,new,pub,a,view_result a change same⟩
 
 end Oath.BIR.Opt

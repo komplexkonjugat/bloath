@@ -173,7 +173,7 @@ theorem optimized (ok : checkGraph fuel g = true) (accept : c.validate a b g = t
         ∃ n, Completes p .frozen (inputs x 0) (.normal n) ∧
           Completes z .frozen (inputs x 0) (.normal n) ∧
           Opt.Preservation (step q .frozen 0) (step z .frozen 0) (start q (inputs x 0)) n
-            (fun s => r.site.Active s → r.edit.Defined (fun _ => []) s) := by
+            (fun s => r.site.Active s → r.edit.Defined s) := by
   obtain ⟨p,q,da,db,result⟩ := c.checkGraph_adequate ok accept
   obtain ⟨_,z,_,_,old,new,change⟩ := Opt.validated edit
   cases Option.some.inj (old.symm.trans db)
@@ -204,7 +204,7 @@ def ExportResult (r : Opt.Request) (p q z : Program) (x : Nat) :=
       Completes q .frozen (inputs x 0) (.normal n) ∧
       Completes z .frozen (inputs x 0) (.normal n) ∧
       Opt.Preservation (step q .frozen 0) (step z .frozen 0)
-        (start q (inputs x 0)) n (fun s => r.site.Active s → r.edit.Defined (fun _ => []) s)
+        (start q (inputs x 0)) n (fun s => r.site.Active s → r.edit.Defined s)
   else SameDenial q z r.site x
 
 open Opt.Release in

@@ -1,12 +1,12 @@
 import Checks.Graph
-import Oath.BIR.SliceCounter
+import Oath.BIR.ImmutableRoots
 
 /- The consumer chooses the point and the expected failure independently.
    Read the OCV2/OCV3 envelope, compare the typed header, replay its raw graph
    and validate the pointwise statements against the actual linked BIR.
    Source/image identity is checked by Blood on linked replay. -/
 namespace Checks.Counter
-open Oath Oath.BIR Oath.BIR.Slice
+open Oath Oath.BIR Oath.BIR.Generic.Immutable
 
 private def trapName : Trap → String
   | .bounds => "bounds_check"

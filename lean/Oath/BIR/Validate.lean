@@ -1,7 +1,6 @@
 import Oath.BIR.Pin
 import Oath.BIR.Release
 import Oath.BIR.Reference
-import Oath.BIR.ViewTotal
 import Oath.GraphFrame
 import Lean.Data.Json
 
@@ -62,9 +61,9 @@ private def viewTy (s : String) : Except String Ty := do
       throw "invalid array length"
     return .view (some n)
 
-private def argument (t : Ty) (v : Json) : Except String Slice.Arg := do
+private def argument (t : Ty) (v : Json) : Except String Generic.Immutable.Arg := do
   let x ← match t with
-    | .u32 => pure (Slice.Arg.u32 (← v.getNat?))
+    | .u32 => pure (Generic.Immutable.Arg.u32 (← v.getNat?))
     | .u64 => pure (.u64 (← v.getNat?))
     | .view n => pure (.view n (← (← v.getArr?).toList.mapM Json.getNat?))
     | _ => throw "invalid argument type"
@@ -80,7 +79,7 @@ structure Selection where
 
 inductive Bound where
   | report (c : Frozen) (roles : List Public.Occurrence)
-  | library (c : Slice.Spec) (req : Slice.Request) (roles : List Public.Occurrence)
+  | library (c : Generic.Immutable.Spec) (req : Generic.Immutable.Request) (roles : List Public.Occurrence)
 
 def select (p : Selection) (j : Json) (g : Graph) : Except String Bound := do
   let field := j.getObjValAs? String
@@ -153,18 +152,26 @@ def bound (l : Link) (p : Proposal) (src : List Nat) :=
   let t := Opt.Release.Target.mk p.request.target (octets l.platform) (octets l.symbol)
   match p.request.profile with
   | .report => Opt.Release.pair annotated Opt.Release.scalar t p.request src p.bytes l.original l.candidate
-  | .library => Opt.Release.pair Slice.annotated Opt.Release.view t p.request src p.bytes l.original l.candidate
+  | .library => Opt.Release.libraryPair t p.request src p.bytes l.original l.candidate
 
-def inspectEdit (target src : List Nat) (a : Wire.Annotated α) (profile : Opt.Profile) (valid : Bool)
+def inspectEdit (target src : List Nat) (a : Wire.Annotated Program) (valid : Bool)
     (opt : Option (Opt.Site × Option (List Nat))) (coversExport := false) : Except String (Option Proposal) := do
   unless valid && a.target == target do throw "BIR, platform or original roots"
   let some (site,bytes) := opt | return none
-  let some t := proposal a profile target src site | throw "unsupported edit"
+  let some t := proposal a .report target src site | throw "unsupported edit"
   let dst := bytes.getD t.bytes
-  unless (match profile with
-    | .report => Opt.validate t.request src dst
-    | .library => Opt.validateView t.request src dst) do throw "candidate BIR"
+  unless Opt.validate t.request src dst do throw "candidate BIR"
   return some {t with coversExport}
+
+def immutableEdit (target src : List Nat) (a : Wire.Annotated Generic.Immutable.Image) (valid : Bool)
+    (opt : Option (Opt.Site × Option (List Nat))) (coversExport := false) : Except String (Option Proposal) := do
+  unless valid && a.target == target do throw "BIR, platform or original roots"
+  let some (site,bytes) := opt | return none
+  let some (edit,row) := Opt.ReadOnly.select a.image site | throw "unsupported edit"
+  let r : Opt.Request := ⟨target,.library,0,0,site,edit⟩
+  let dst := Opt.replace src row.check.tags.2 row.fields
+  unless bytes.all (· == dst) && Opt.validateView r src dst do throw "candidate BIR"
+  return some ⟨r,row.fields,dst,coversExport⟩
 
 -- The linked instruction supplies both the arithmetic operands and the
 -- spans. Restrict the single-site CLI to the existing Report edit policy.
@@ -201,10 +208,10 @@ def inspect (p : Selection) (manifest : String) (g : Graph) (src : List Nat)
         throw "BIR, platform or original roots"
       return ← recursiveEdit a src opt
     let some a := annotated src | throw "Report decode"
-    inspectEdit target src a .report (Public.scalarReady g selected && c.validate src g) opt
+    inspectEdit target src a (Public.scalarReady g selected && c.validate src g) opt
   | .library c req selected =>
-    let some a := Slice.annotated src | throw "Library decode"
-    inspectEdit target src a .library (Public.viewReady g selected c && c.validate req src g) opt
+    let some a := Opt.ReadOnly.annotated src | throw "Library decode"
+    immutableEdit target src a (Public.viewReady g selected c && c.validate req src g) opt
 
 private def wordName (t : Ty) := if t = .i64 then "i64" else s!"u{t.width}"
 
@@ -231,10 +238,10 @@ def direct (hash platform refName name : String) (d : Reference.Interval) (w : N
   let [t] := a.image.params | throw "expected a unary reference"
   let c : Reference.Request := ⟨octets refName,octets name,t,a.image.result,d,w⟩
   unless a.target == octets platform && referenceHash c ref == hash do throw "reference Oath hash or platform"
-  inspectEdit (octets platform) src b .report (c.validate ref src g) opt
+  inspectEdit (octets platform) src b (c.validate ref src g) opt
     (c.coversExport b.image && b.frames.length == 1)
 
-private def zeroArg : Ty → Option Slice.Arg
+private def zeroArg : Ty → Option Generic.Immutable.Arg
   | .u32 => some (.u32 0)
   | .u64 => some (.u64 0)
   | .view size => do
@@ -246,13 +253,13 @@ private def zeroArg : Ty → Option Slice.Arg
 def total (platform name : String) (leaf : Option String) (g : Graph) (src : List Nat)
     (opt : Option (Opt.Site × Option (List Nat))) : Except String (Option Proposal) := do
   unless checkGraph Graph.maxFuel g do throw "graph check"
-  let some a := Slice.annotated src | throw "Library decode"
+  let some a := Opt.ReadOnly.annotated src | throw "Library decode"
   let ts := a.image.main.params
   unless (ts.map (fun t => match t with | .view (some n) => n | _ => 0)).sum ≤ 1048576 do
     throw "oversized fixed array admission"
   let some xs := ts.mapM zeroArg | throw "expected read-only arguments"
-  let req := Slice.Request.mk (octets name) (leaf.map octets) xs
-  inspectEdit (octets platform) src a .library (Slice.Total.validate req src g) opt true
+  let req := Generic.Immutable.Request.mk (octets name) (leaf.map octets) xs
+  immutableEdit (octets platform) src a (Generic.Immutable.Total.validate req src g) opt true
 
 private def read (path : String) : IO (List Nat) := do
   return (← Oath.Frame.readFile path 65536).data.toList.map UInt8.toNat

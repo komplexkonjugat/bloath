@@ -1,11 +1,11 @@
 import Oath.BIR.Support
-import Oath.BIR.SliceEquiv
+import Oath.BIR.ImmutableRoots
 
 /- Read the four observations at the exact mixed telescope. A constructor
    quotation has no globals. Converting the compact quoted arguments of a
    checked entry to these terms uses the independently pinned word library. -/
 namespace Oath.BIR.Public
-open Term Model Slice
+open Term Model Generic.Immutable
 
 def viewRoles (c : Spec) : Roles :=
   [(c.domain,quantify c.params B),(c.limit,quantify c.params N),
@@ -127,7 +127,7 @@ theorem enrich_pinned (c : Spec) (m : Module) (u : Mask) :
     · obtain ⟨b,eq,rfl⟩ := Option.map_eq_some_iff.mp get
       exact decide_eq_true eq
     · contradiction
-  simp only [Spec.pinned,enrich,List.all_append,all,Bool.and_true]
+  simp only [Spec.pinned,enrich,List.all_append,bodyAt_eq,all,Bool.and_true]
 
 theorem synthesize {c : Spec} (h : Derives [] m ps E) (ok : accepts m u (viewRoles c) = true) :
     ∃ s, View (definitionAt m) c s ∧ (enrich m u c).Interprets s := by
@@ -156,30 +156,30 @@ private theorem forget {c : Spec} (a : (enrich m u c).Adequate req s p) :
 
 theorem view {c : Spec} (ok : checkGraph fuel g = true) (selected : viewReady g roles c = true)
     (accepted : c.validate req bytes g = true) :
-    ∃ p s, Slice.decode bytes = some p ∧ View (definitionAt (Graph.statements g)) c s ∧
+    ∃ p s, Generic.Immutable.decode bytes = some p ∧ View (definitionAt (Graph.statements g)) c s ∧
       c.Adequate req s p := by
   obtain ⟨_,_,_,_,h⟩ := checkGraph_sound _ _ ok
   obtain ⟨s,read,spec⟩ := synthesize (c := c) h (Bool.and_eq_true_iff.mp selected).2
   have valid : (enrich (Graph.statements g) (hull (Graph.statements g) (viewRoles c)) c).validate
       req bytes g = true := by
-    unfold Spec.validate
+    unfold Spec.validate Spec.validateWith
     simp only [enrich_pinned]
     exact accepted
-  obtain ⟨p,dec,a⟩ := Spec.checkGraph_adequate _ spec ok valid
+  obtain ⟨p,dec,a⟩ := checked_immutable spec ok valid
   exact ⟨p,s,dec,read,forget a⟩
 
 theorem viewPair {c : Spec} (ok : checkGraph fuel g = true) (selected : viewReady g roles c = true)
     (accepted : c.validateSwap a b left right g = true) :
-    ∃ p q s, Slice.decode left = some p ∧ Slice.decode right = some q ∧
+    ∃ p q s, Generic.Immutable.decode left = some p ∧ Generic.Immutable.decode right = some q ∧
       View (definitionAt (Graph.statements g)) c s ∧ c.Swap a b s p q := by
   obtain ⟨_,_,_,_,h⟩ := checkGraph_sound _ _ ok
   obtain ⟨s,read,spec⟩ := synthesize (c := c) h (Bool.and_eq_true_iff.mp selected).2
   have valid : (enrich (Graph.statements g) (hull (Graph.statements g) (viewRoles c)) c).validateSwap
       a b left right g = true := by
-    unfold Spec.validateSwap
+    unfold Spec.validateSwap Spec.swapWith
     simp only [enrich_pinned]
     exact accepted
-  obtain ⟨p,q,d,e,swap⟩ := Spec.checkGraph_substitution _ spec ok valid
+  obtain ⟨p,q,d,e,swap⟩ := checked_immutable_pair spec ok valid
   exact ⟨p,q,s,d,e,read,swap.sameCaller,forget swap.left,forget swap.right,swap.substitute⟩
 
 end Oath.BIR.Public

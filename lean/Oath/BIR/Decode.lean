@@ -3,7 +3,6 @@ import Oath.BIR.Wire
 
 /- Independent reader for a deliberately narrow BIR v31 profile. One
    Report entry, closed pure direct calls, integer words and i64 pairs.
-   SliceDecode also uses the frame reader with the Library profile.
    The input is a list of octets so that the *wire decode itself* can be
    reduced by the kernel on literal envelopes. No Blood decoder is involved. -/
 namespace Oath.BIR
@@ -75,7 +74,6 @@ structure Layout where
   slots : List Ty
   result : Ty
   count : Nat
-  library : Bool
   frameEnd : Nat
 
 def fieldAt (l : Layout) (role : Role) (read : Read α) : Read (α × Span) :=
@@ -162,10 +160,10 @@ def projection (l : Layout) (role : Role) : Read (Option Projection × List Span
     let tag ← byte
     if tag = 2 then
       let r ← uint
-      guard (l.regs[r]? = some .u64 ∧ (← index l.types) = (if l.library then .u32 else .u8))
+      guard (l.regs[r]? = some .u64 ∧ (← index l.types) = .u8)
       let (b,span) ← fieldAt l role bounds
       return (some (.index r b),[span])
-    guard (!l.library ∧ tag = 1) -- Field
+    guard (tag = 1) -- Field
     let j ← uint 1
     guard ((← index l.types) = .i64)
     return (some (.field (j == 1)),[])
@@ -204,11 +202,8 @@ private def instruction (l : Layout) : Read (Instr × List Span) := do
     guard (own = some (d,.slot s,code == 37,part))
     if let some (.index r b) := part then
       let spans := (moved.map Prod.snd).getD [] ++ fields
-      if !l.library then
-        guard (l.slots[s]?.any Ty.isBytes ∧ l.regs[d]? = some .u8)
-        return (.memory (.load d s r b site),spans)
-      guard (l.slots[s]?.any Ty.isView ∧ l.regs[d]? = some .u32)
-      return (.access (.index d s r b site),spans)
+      guard (l.slots[s]?.any Ty.isBytes ∧ l.regs[d]? = some .u8)
+      return (.memory (.load d s r b site),spans)
     if let some (.field high) := part then
       guard (l.slots[s]? = some .pair ∧ l.regs[d]? = some .i64)
       return (.project d s high,[])
@@ -230,7 +225,7 @@ private def instruction (l : Layout) : Read (Instr × List Span) := do
     let y ← uint
     guard (t.width ≥ 8)
     if op matches .bitAnd | .bitOr | .shl | .shr then
-      guard (!l.library ∧ t ≠ .i64)
+      guard (t ≠ .i64)
     let dest := match op with | .eq | .ne | .lt | .le | .gt | .ge => Ty.bool | _ => t
     guard (l.regs[d]? = some dest ∧ l.regs[x]? = some t ∧ l.regs[y]? = some t)
     return (.binary d t op inf x y site,[span])
@@ -242,13 +237,9 @@ private def instruction (l : Layout) : Read (Instr × List Span) := do
     let x ← uint
     guard (l.regs[d]? = some b ∧ l.regs[x]? = some a)
     if kind == 2 then
-      if l.library then
-        guard (a = .u64 ∧ b = .u32)
-        return (.access (.trunc d x),[])
       guard (b.width ≥ 8 ∧ b.width < a.width ∧ b ≠ .i64)
       return (.trunc d x a b,[])
     if kind == 9 && a == .u64 && b == .i64 then
-      guard (!l.library)
       return (.toSigned d x site,[])
     guard ((kind = 1 ∧ 8 ≤ a.width ∧ a.width < b.width) ∨
       (kind = 9 ∧ a = .i64 ∧ b = .u64))
@@ -279,28 +270,9 @@ private def instruction (l : Layout) : Read (Instr × List Span) := do
     guard (l.slots[s]?.isSome ∧ l.slots[s]? = l.regs[x]?)
     guard (!(l.slots[s]?.any Ty.isView))
     return (.copy (.slot s) (.reg x) false,[])
-  | 64 =>
-    guard l.library
-    let d ← uint
-    let s ← uint
-    expect 0
-    guard (l.regs[d]? = some .u64 ∧ l.slots[s]? = some (.view none))
-    return (.access (.length d s),[])
   | 69 =>
     let d ← idBelow l.regs.length
     let callee ← uint
-    if l.library then
-      expect 2
-      let arg := do
-        expect 0
-        let r ← uint
-        guard (l.regs[r]? = some .u32)
-        expect 0
-        pure r
-      let a ← arg
-      let b ← arg
-      guard (l.regs[d]? = some .u32)
-      return (.access (.call d callee a b site),[])
     expect 1 -- one ByValue, Read argument
     expect 0
     let x ← idBelow l.regs.length
@@ -343,7 +315,7 @@ def terminator (l : Layout) : Read Instr := do
     match k with
     | 0 => return .trap .overflow i
     | 1 => return .trap .divisionByZero i
-    | 2 => guard (!l.library); return .trap .shiftOutOfBounds i
+    | 2 => return .trap .shiftOutOfBounds i
     | 3 => guard (l.types.any Ty.isBytes); return .trap .bounds i
     | 4 => return .trap .requiresClause i
     | 5 => return .trap .ensuresClause i
@@ -408,8 +380,6 @@ def writeReg : Instr → Option Nat
   | .copy (.reg d) .. | .const d .. | .binary d .. | .extend d .. | .trunc d .. | .toSigned d ..
   | .tuple d .. | .project d .. | .call d .. => some d
   | .memory (.fill d ..) | .memory (.load d ..) => some d
-  | .access (.length d ..) | .access (.index d ..)
-  | .access (.trunc d ..) | .access (.call d ..) => some d
   | _ => none
 
 def update (live : List Loc) (op : Instr) : Option (List Loc) := do
@@ -418,19 +388,19 @@ def update (live : List Loc) (op : Instr) : Option (List Loc) := do
     guard (s ∈ live)
     -- Overwriting a slot cannot leave a second copy live after a take.
     return (if take then live.erase s else live).insert d
-  | .extend d x .. | .trunc d x .. | .toSigned d x _ | .call d _ x _ | .access (.trunc d x) | .memory (.fill d _ x) =>
+  | .extend d x .. | .trunc d x .. | .toSigned d x _ | .call d _ x _ | .memory (.fill d _ x) =>
     guard (.reg x ∈ live)
     return .reg d :: live
-  | .access (.index d s i ..) | .memory (.load d s i ..) =>
+  | .memory (.load d s i ..) =>
     guard (.slot s ∈ live ∧ .reg i ∈ live)
     return .reg d :: live
   | .memory (.store s i x ..) =>
     guard (.slot s ∈ live ∧ .reg i ∈ live ∧ .reg x ∈ live)
     return live
-  | .project d s _ | .access (.length d s) =>
+  | .project d s _ =>
     guard (.slot s ∈ live)
     return .reg d :: live
-  | .binary d _ _ _ a b _ | .tuple d a b | .access (.call d _ a b _) =>
+  | .binary d _ _ _ a b _ | .tuple d a b =>
     guard (.reg a ∈ live ∧ .reg b ∈ live)
     return .reg d :: live
   | .const d .. => return .reg d :: live
@@ -476,10 +446,10 @@ structure Body where
 
 def targets (blocks : List (List Instr)) :=
   (blocks.flatten.filterMap fun
-    | .call _ j .. | .access (.call _ j ..) => some j
+    | .call _ j .. => some j
     | _ => none).eraseDups
 
-def functionBody (types : List Ty) (id first stop : Nat) (library := false) : Read Body := do
+def functionBody (types : List Ty) (id first stop : Nat) : Read Body := do
   expect 178
   expect 1
   let nr ← uint 256
@@ -490,16 +460,16 @@ def functionBody (types : List Ty) (id first stop : Nat) (library := false) : Re
   guard (!os.isEmpty)
   guard ((← uint) = id)
   zeros 6 -- default inline, budget, overflow
-  let np ← uint (if library then ns else 2)
+  let np ← uint 2
   guard (0 < np ∧ np ≤ ns)
   let args ← (List.range np).mapM fun i => do
     let name ← text
     guard ((← uint) = i)
     let t ← index types
-    guard (t.width ≥ 8 ∨ (library ∧ t.isView))
+    guard (t.width ≥ 8)
     expect 0
     return (name,t)
-  guard (library ∨ (args.map fun a => a.2.width).sum ≤ 64)
+  guard ((args.map fun a => a.2.width).sum ≤ 64)
   let result ← index types
   guard (result.width ≥ 8 ∨ (id ≠ 0 ∧ result = .pair))
   guard ((← uint) = ns)
@@ -515,13 +485,13 @@ def functionBody (types : List Ty) (id first stop : Nat) (library := false) : Re
       guard (source = some localId)
       localId := localId + 1
     match args[i]? with
-    | some a => guard (a = (name,t) ∧ kind = (if t.isView then 4 else 2) ∧ source = some i)
+    | some a => guard (a = (name,t) ∧ kind = 2 ∧ source = some i)
     | none => guard (!t.isView ∧ (kind = 0 ∨ (kind = 1 ∧ source.isNone)))
     zeros 2
     slots := slots ++ [t]
   guard ((← uint) = nr)
   let regs ← many nr (index types)
-  let layout : Layout := ⟨types,regs,slots,result,os.length,library,stop⟩
+  let layout : Layout := ⟨types,regs,slots,result,os.length,stop⟩
   guard ((← uint) = os.length)
   let parsed ← os.zipIdx.mapM fun (o,i) => block layout i o
   let blocks := parsed.map Prod.fst
@@ -546,18 +516,12 @@ def functionBody (types : List Ty) (id first stop : Nat) (library := false) : Re
   zeros ns
   guard ((← uint) = nr)
   zeros nr
-  -- The loan count is diagnostic for this read-only fragment. There are
-  -- no borrowed registers, flags, pairs, tokens or effectful uses.
-  if library then
-    let _ ← uint (blocks.flatten.length + ns)
-  else expect 0
+  expect 0 -- loans
   zeros 3
   guard ((← uint) = os.length)
   blocks.forM effects
   let written := blocks.flatten.filterMap writeReg
-  -- SliceLen lowering may reserve an unused view-typed register. No
-  -- instruction may define it; walk checks every use against live defs.
-  guard (written.Nodup ∧ (!library || written.all fun i => !(regs[i]?.any Ty.isView)))
+  guard written.Nodup
   if types.any Ty.isBytes then
     guard (js.isEmpty ∧ .pair ∉ types)
     guard (blocks.flatten.any fun | .memory (.fill ..) => true | _ => false)
@@ -567,13 +531,12 @@ def functionBody (types : List Ty) (id first stop : Nat) (library := false) : Re
     guard placed.Nodup
   guard (checkJoins blocks os ns np)
   let some back := walk blocks os 256 [⟨0,[],(List.range np).map Loc.slot⟩] [] [] | failure
-  guard (!library || back.length ≤ 1)
   let some plans := CFG.plans blocks slots np back | failure
   let region := Region.mk id first stop (parsed.map Prod.snd) exported exportStart exportStop
   return ⟨⟨args.map Prod.snd,result,blocks⟩,regs,plans,exported,region⟩
 
-def frame (size : Nat) (types : List Ty) (id : Nat) (library := false) : Read Body :=
-  framed size 65536 fun first stop => functionBody types id first stop library
+def frame (size : Nat) (types : List Ty) (id : Nat) : Read Body :=
+  framed size 65536 fun first stop => functionBody types id first stop
 
 -- Resolve calls only after reading all signatures. Remove the single
 -- allowed self edge; all remaining edges must form a reachable DAG.
