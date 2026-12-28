@@ -1,4 +1,4 @@
-import Oath.BIR.Generic.SafetyTransfer
+import Oath.BIR.Generic.SafetyMemory
 
 /- The consumer fixes the code, parameter types, block lengths and target
    coordinates. A candidate supplies one cut per block and one result per
@@ -7,23 +7,51 @@ namespace Oath.BIR.Generic.Safety
 
 set_option backward.match.sparseCases false
 
-structure Layout where
-  slots : Nat
-  cells : List Integer
+structure CellType where
+  elem : Integer
+  kind : Option Container := none
   deriving DecidableEq
 
-def Layout.cell (l : Layout) : Loc → Option Integer
+def CellType.scalar (t : CellType) := if t.kind.isNone then some t.elem else none
+
+structure Layout where
+  slots : Nat
+  cells : List CellType
+  deriving DecidableEq
+
+def Layout.atLoc (l : Layout) : Loc → Option CellType
   | .slot i => if i < l.slots then Wire.itemAt l.cells i else none
   | .reg i => Wire.itemAt l.cells (l.slots+i)
 
+def Layout.cell (l : Layout) (x : Loc) := (l.atLoc x).bind CellType.scalar
+def Layout.kind (l : Layout) (x : Loc) := (l.atLoc x).bind CellType.kind
+
 def Layout.fits (l : Layout) (x : Loc) (z : Interval) :=
   (l.cell x).any fun t => decide (z.lo ≤ z.hi ∧ z.hi < t.modulus)
+
+def Layout.container (l : Layout) (x : Loc) (k : Container) :=
+  (l.atLoc x).any fun t =>
+    decide (t.kind = some k ∧ t.elem.bits = k.width ∧ 0 < k.width ∧ k.width ≤ 64)
+
+def Layout.extent (l : Layout) (x : Loc) (k : Container) (z : Interval) :=
+  l.container x k && decide (z.lo ≤ z.hi ∧ z.hi < 2^64) &&
+    k.extent.all fun n => decide (z.lo = n ∧ z.hi = n)
+
+def Layout.element (l : Layout) (x : Loc) (k : Container) (r : Nat) :=
+  l.container x k && decide (l.cell (.reg r) = (l.atLoc x).map CellType.elem)
+
+def Layout.index (l : Layout) (ix : Nat) := decide (l.cell (.reg ix) = some ⟨64,false⟩)
+
+def Layout.indexed (l : Layout) (k : Container) (slot ix r : Nat) (load : Bool) (z : Interval) :=
+  l.index ix && l.element (.slot slot) k r &&
+    if load then l.fits (.reg r) z else l.extent (.slot slot) k z
 
 -- A result annotation has the destination width, even on a cast or a
 -- Boolean comparison. Operand signedness belongs to the decoded action.
 def Layout.row (l : Layout) (z : Interval) : Action → Bool
   | .literal d _ | .baked d _ => l.fits (.reg d) z
-  | .copy d x _ => l.fits d z && decide (l.cell d = l.cell x)
+  | .copy d x _ => decide (l.atLoc d = l.atLoc x) &&
+      (l.fits d z || (l.kind d).any fun k => l.extent d k z)
   | .cast d t u x => l.fits (.reg d) z &&
       decide (l.cell (.reg x) = some t ∧ l.cell (.reg d) = some u)
   | .complement d n x => l.fits (.reg d) z &&
@@ -36,13 +64,36 @@ def Layout.row (l : Layout) (z : Interval) : Action → Bool
         l.cell (.reg x) = some t ∧ l.cell (.reg y) = some t)
   | .guard (.arithmetic d t _ x y) _ => l.fits (.reg d) z &&
       decide (l.cell (.reg d) = some t ∧ l.cell (.reg x) = some t ∧ l.cell (.reg y) = some t)
+  | .guard (.load r s ix t) _ => l.indexed (.seq t) s ix r true z
+  | .guard (.store s ix r t) _ => l.indexed (.seq t) s ix r false z
+  | .guard (.bufGet r s ix w u) _ => l.indexed (.buf w u) s ix r true z
+  | .guard (.bufSet s ix r w u) _ => l.indexed (.buf w u) s ix r false z
+  | .fill d n src w =>
+    let c := Container.seq ⟨w,.owned n⟩
+    l.extent (.reg d) c z && l.element (.reg d) c src
+  | .empty d (.word w) => l.extent (.reg d) (.buf w false) z
+  | .resize (.filled d count src w) =>
+    l.index count && l.extent (.reg d) (.buf w false) z && l.element (.reg d) (.buf w false) src
+  | .resize (.push slot src w) =>
+    l.extent (.slot slot) (.buf w false) z && l.element (.slot slot) (.buf w false) src
+  | .guard (.bufPop d slot w) _ =>
+    l.element (.slot slot) (.buf w false) d && l.fits (.reg d) z
+  | .resize (.truncate slot len w) => l.index len && l.extent (.slot slot) (.buf w false) z
+  | .length d slot (some t) =>
+    l.container (.slot slot) (.seq t) && l.index d && l.fits (.reg d) z
+  | .bufLen d slot (.word w) shared =>
+    l.container (.slot slot) (.buf w shared) && l.index d && l.fits (.reg d) z
+  | .bufField d slot (.word w) shared =>
+    l.container (.slot slot) (.buf w shared) && l.container (.reg d) (.buf w false) &&
+      decide ((l.atLoc (.slot slot)).map CellType.elem = (l.atLoc (.reg d)).map CellType.elem ∧ z = ⟨0,0⟩)
+  | .drop slot => (l.atLoc (.slot slot)).isSome && decide (z = ⟨0,0⟩)
   | _ => false
 
 structure FrameCode where
   code : Code
   entry : Nat
   layout : Layout
-  params : List (Loc × Integer)
+  params : List (Loc × CellType)
   lengths : List Nat
 
 structure Plan where
@@ -50,28 +101,62 @@ structure Plan where
   heads : List Head
   results : List (List Interval)
   sites : List Site
+  inferred : Bool := false
+
+def Container.initial (k : Container) : Object :=
+  ⟨k,match k.extent with | some n => ⟨n,n⟩ | none => full ⟨64,false⟩⟩
+
+theorem Typed.initial (ty : Typed m x k v) : k.initial.length.Mem (amount m v) := by
+  cases ty with
+  | owned => exact ⟨Nat.le_refl _,Nat.le_refl _⟩
+  | slice size extent _ =>
+    rcases extent with rfl|rfl
+    · exact full_mem (t := ⟨64,false⟩) size
+    · exact ⟨Nat.le_refl _,Nat.le_refl _⟩
+  | buffer size _ => exact full_mem (t := ⟨64,false⟩) size
+  | sequenceLoan live extent _ =>
+    obtain ⟨_,read,size,_⟩ := Memory.region_iff.mp live
+    simp only [amount,read,Option.map_some,Option.getD_some]
+    rcases extent with rfl|rfl
+    · exact full_mem (t := ⟨64,false⟩) size
+    · exact ⟨Nat.le_refl _,Nat.le_refl _⟩
+  | bufferLoan live _ =>
+    obtain ⟨_,read,size,_⟩ := Memory.region_iff.mp live
+    simp only [amount,read,Option.map_some,Option.getD_some]
+    exact full_mem (t := ⟨64,false⟩) size
 
 def FrameCode.initial (p : FrameCode) : Abstract :=
-  {get := fun x => (p.params.lookup x).map full}
+  {get := fun x => ((p.params.lookup x).bind CellType.scalar).map full
+   objects := fun x => ((p.params.lookup x).bind CellType.kind).map Container.initial}
 
-def FrameCode.Input (p : FrameCode) (s : State) :=
+def FrameCode.Input (p : FrameCode) (s : State) (m : Memory) :=
   point s = ⟨p.entry,0,0⟩ ∧ s.saved = [] ∧
-  ∀ x t, p.params.lookup x = some t → ∃ v, s.frame.get x = some (.word v) ∧ v < t.modulus
+  (∀ x t, (p.params.lookup x).bind CellType.scalar = some t →
+    ∃ v, s.frame.get x = some (.word v) ∧ v < t.modulus) ∧
+  (∀ x k, (p.params.lookup x).bind CellType.kind = some k →
+    ∃ v, s.frame.get x = some v ∧ Typed m x k v)
 
-theorem initialized {p : FrameCode} (input : p.Input s) : Satisfies p.initial s := by
-  refine ⟨?_,(fun _ bad => nomatch bad),fun _ => rfl,fun _ bad => nomatch bad⟩
-  intro x i h
-  obtain ⟨t,ty,rfl⟩ := Option.map_eq_some_iff.mp h
-  obtain ⟨v,get,lt⟩ := input.2.2 _ _ ty
-  have val : raw s x = v := by rw [raw,get]; rfl
-  rw [Live,val]
-  exact ⟨get,full_mem lt⟩
+theorem initialized {p : FrameCode} (input : p.Input s m) : Satisfies p.initial s m := by
+  refine ⟨?_,(fun _ bad => nomatch bad),fun _ => rfl,(fun _ bad => nomatch bad),?_⟩
+  · intro x i h
+    obtain ⟨t,ty,rfl⟩ := Option.map_eq_some_iff.mp h
+    obtain ⟨v,get,lt⟩ := input.2.2.1 _ _ ty
+    have val : raw m s x = v := by rw [raw,get]; rfl
+    rw [Live,val]
+    exact ⟨get,full_mem lt⟩
+  · intro x b h
+    obtain ⟨k,ty,rfl⟩ := Option.map_eq_some_iff.mp h
+    obtain ⟨v,get,typed⟩ := input.2.2.2 _ _ ty
+    exact ⟨⟨v,get,typed⟩,by rw [raw,get]; exact typed.initial⟩
+
+def Abstract.available (a : Abstract) (x : Loc) := (a.get x).isSome || (a.objects x).isSome
 
 def Head.valid (l : Layout) (h : Head) : Bool :=
   h.values.all (fun (x,i) => l.fits x i) &&
-  decide ((h.values.map Prod.fst).Pairwise (· ≠ ·)) &&
+  h.objects.all (fun (x,b) => l.extent x b.kind b.length) &&
+  decide ((h.values.map Prod.fst ++ h.objects.map Prod.fst).Pairwise (· ≠ ·)) &&
   decide (h.differences.length ≤ 64) && h.differences.all fun d =>
-    (h.start.get d.lower).isSome && (h.start.get d.upper).isSome &&
+    h.start.available d.lower && h.start.available d.upper &&
     decide (d.lower ≠ d.upper ∧ d.gap < 2^64)
 
 def Plan.head (pl : Plan) (b : Nat) := Wire.itemAt pl.heads b
@@ -109,9 +194,13 @@ def block (p : FrameCode) (pl : Plan) (b : Nat) :=
     h.valid p.layout && decide (Wire.itemAt p.lengths b = some zs.length) &&
     scan p pl ⟨p.entry,b,0⟩ h.start zs
 
-def FrameCode.target (p : FrameCode) (k : Site) :=
+def Plan.mode (pl : Plan) : Bounds := if pl.inferred then .proved else .checked
+
+def FrameCode.target (p : FrameCode) (pl : Plan) (k : Site) :=
   decide (k.definition = p.entry) && (Wire.itemAt p.lengths k.block).any (k.pc < ·) &&
-    (fetch p.code k).any (fun i => i.action matches .guard (.arithmetic ..) .checked)
+    (fetch p.code k).any fun i => match i.action with
+      | .guard _ mode => decide (mode = pl.mode)
+      | _ => false
 
 def earlier (k j : Site) : Prop := k.block < j.block ∨ k.block = j.block ∧ k.pc < j.pc
 instance (k j : Site) : Decidable (earlier k j) := by unfold earlier; infer_instance
@@ -119,7 +208,7 @@ instance (k j : Site) : Decidable (earlier k j) := by unfold earlier; infer_inst
 def check (p : FrameCode) (targets : List Site) (pl : Plan) : Bool :=
   decide (pl.layout = p.layout ∧ pl.sites = targets ∧ targets.Pairwise earlier ∧
     pl.heads.length = p.lengths.length ∧ pl.results.length = p.lengths.length) &&
-  targets.all p.target && pl.cover p.initial 0 &&
+  targets.all (p.target pl) && pl.cover p.initial 0 &&
   (List.range pl.heads.length).all (block p pl)
 
 variable {p : FrameCode} {pl : Plan} {s : State} {targets : List Site}
@@ -173,11 +262,11 @@ theorem Prefix.scanned (pre : Prefix p pl k a zs) (ok : check p targets pl) :
     rw [move,Option.any_some] at tail
     exact tail
 
-def Invariant (p : FrameCode) (pl : Plan) (s : State) :=
-  s.saved = [] ∧ ∃ a zs, Prefix p pl (point s) a zs ∧ Satisfies a s ∧ scan p pl (point s) a zs
+def Invariant (p : FrameCode) (pl : Plan) (s : State) (m : Memory) :=
+  s.saved = [] ∧ ∃ a zs, Prefix p pl (point s) a zs ∧ Satisfies a s m ∧ scan p pl (point s) a zs
 
-theorem Invariant.head (inv : Invariant p pl s) (first : s.frame.pc = 0) :
-    ∃ h, pl.head s.frame.block = some h ∧ Satisfies h.start s := by
+theorem Invariant.head (inv : Invariant p pl s m) (first : s.frame.pc = 0) :
+    ∃ h, pl.head s.frame.block = some h ∧ Satisfies h.start s m := by
   obtain ⟨_,a,zs,pre,sat,_⟩ := inv
   generalize eq : point s = k at pre
   cases pre with
@@ -190,14 +279,14 @@ theorem Invariant.head (inv : Invariant p pl s) (first : s.frame.pc = 0) :
     contradiction
 
 theorem enter_head (ok : check p targets pl) (site : point s = ⟨p.entry,b,0⟩)
-    (root : s.saved = []) (hit : pl.head b = some h) (sat : Satisfies h.start s) :
-    Invariant p pl s := by
+    (root : s.saved = []) (hit : pl.head b = some h) (sat : Satisfies h.start s m) :
+    Invariant p pl s m := by
   obtain ⟨zs,get,pass⟩ := checked_blocks ok hit
   refine ⟨root,_,zs,?_,sat,?_⟩
   · rw [site]; exact .head hit get
   · rw [site]; exact pass
 
-theorem start (ok : check p targets pl) (input : p.Input s) : Invariant p pl s := by
+theorem start (ok : check p targets pl) (input : p.Input s m) : Invariant p pl s m := by
   have cover := (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp ok).1).2
   obtain ⟨h,hit,sub⟩ := (Option.any_eq_true ..).mp cover
   exact enter_head ok input.1 input.2.1 hit (covers_state_sound (initialized input) sub)

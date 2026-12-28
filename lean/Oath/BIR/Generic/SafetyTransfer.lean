@@ -14,24 +14,24 @@ structure Effect where
 def Effect.update (e : Effect) (a : Abstract) (z : Interval) :=
   {e.write.update a z with last := e.last}
 
-def Effect.Valid (e : Effect) (s : State) (v : Nat) :=
-  e.range.Mem v ∧ e.write.Exact s v ∧
-    ∀ c, e.last = some c → c.Valid (e.write.apply s v)
+def Effect.Valid (e : Effect) (mem : Memory) (s : State) (v : Nat) :=
+  e.range.Mem v ∧ e.write.Exact mem s v ∧
+    ∀ c, e.last = some c → c.Valid mem (e.write.apply s v)
 
-theorem Effect.sound {e : Effect} (sat : Satisfies a s) (ok : e.Valid s v)
-    (sub : e.range.within z) : Satisfies (e.update a z) (e.write.apply s v) := by
+theorem Effect.sound {e : Effect} (sat : Satisfies a s mem) (ok : e.Valid mem s v)
+    (sub : e.range.within z) : Satisfies (e.update a z) (e.write.apply s v) mem := by
   have h := Write.sound sat ok.2.1 (Interval.weaken ok.1 sub)
-  exact ⟨h.live,h.relations,h.copies,ok.2.2⟩
+  exact ⟨h.live,h.relations,h.copies,ok.2.2,h.storage⟩
 
 def simple (d : Nat) (i : Interval) : Effect := ⟨{dst := .reg d},i,none⟩
 def computed (d x : Nat) (e : Estimate) (c : Option Comparison := none) : Effect :=
   ⟨{dst := .reg d,origin := e.increment.map fun k => (.reg x,k)},e.range,c⟩
 
-theorem simple_valid {i : Interval} (m : i.Mem v) : (simple d i).Valid s v :=
+theorem simple_valid {i : Interval} (m : i.Mem v) : (simple d i).Valid mem s v :=
   ⟨m,(fun _ _ bad => nomatch bad),fun _ bad => nomatch bad⟩
 
-theorem computed_valid {e : Estimate} (m : e.Correct (raw s (.reg x)) v)
-    (test : ∀ t, c = some t → t.Valid (write s d v)) : (computed d x e c).Valid s v := by
+theorem computed_valid {e : Estimate} (m : e.Correct (raw mem s (.reg x)) v)
+    (test : ∀ t, c = some t → t.Valid mem (write s d v)) : (computed d x e c).Valid mem s v := by
   refine ⟨m.1,?_,test⟩
   intro y k h
   change e.increment.map (fun k => (Loc.reg x,k)) = some (y,k) at h
@@ -43,9 +43,9 @@ def Abstract.operand (a : Abstract) (t : Integer) (r : Nat) : Cell :=
   (a.get (.reg r)).bind fun i =>
     if 0 < t.bits ∧ t.bits ≤ 64 ∧ i.hi < t.modulus then some i else none
 
-theorem Satisfies.operand (sat : Satisfies a s) (ok : a.operand t r = some i) :
-    0 < t.bits ∧ Live s (.reg r) i ∧ raw s (.reg r) < t.modulus ∧
-    Generic.operand s t.bits r = some (raw s (.reg r)) := by
+theorem Satisfies.operand (sat : Satisfies a s mem) (ok : a.operand t r = some i) :
+    0 < t.bits ∧ Live mem s (.reg r) i ∧ raw mem s (.reg r) < t.modulus ∧
+    Generic.operand s t.bits r = some (raw mem s (.reg r)) := by
   obtain ⟨j,h,g⟩ := Option.bind_eq_some_iff.mp ok
   split at g
   · next valid =>
@@ -58,8 +58,8 @@ theorem Satisfies.operand (sat : Satisfies a s) (ok : a.operand t r = some i) :
 def Abstract.ordered (a : Abstract) (x y : Nat) :=
   a.establishes ⟨.reg y,.reg x,0⟩
 
-theorem Satisfies.ordered (sat : Satisfies a s) (ok : a.ordered x y) :
-    raw s (.reg y) ≤ raw s (.reg x) :=
+theorem Satisfies.ordered (sat : Satisfies a s mem) (ok : a.ordered x y) :
+    raw mem s (.reg y) ≤ raw mem s (.reg x) :=
   sat.established (d := ⟨.reg y,.reg x,0⟩) ok
 
 def arithmetic (a : Abstract) (selected : Bool) (d : Nat) (t : Integer) (op : Arithmetic)
@@ -100,7 +100,7 @@ def evaluate (a : Abstract) (selected : Bool) : Action → Option Effect
   | .guard (.arithmetic d t op x y) b => arithmetic a selected d t op x y b
   | act => if selected then none else assign a act
 
-def transfer (a : Abstract) (act : Action) (z : Interval) (selected : Bool) : Option Abstract := do
+def scalarTransfer (a : Abstract) (act : Action) (z : Interval) (selected : Bool) : Option Abstract := do
   let e ← evaluate a selected act
   let b := e.update a z
   if e.range.within z ∧ z.lo ≤ z.hi ∧ z.hi < 2^64 ∧ b.differences.length ≤ 1024 then
@@ -108,16 +108,18 @@ def transfer (a : Abstract) (act : Action) (z : Interval) (selected : Bool) : Op
   else none
 
 def Advances (p : Code) (w : World) (s : State) (ins : Instruction) (e : Effect) :=
-  ∃ v, execute p w.mode s w.memory ins = .tick (.run (e.write.apply s v)) w.memory ∧ e.Valid s v
+  ∃ v, execute p w.mode s w.memory ins = .tick (.run (e.write.apply s v)) w.memory ∧ e.Valid w.memory s v
 
 def Ends (p : Code) (w : World) (s : State) (ins : Instruction) :=
   ∃ reason, execute p w.mode s w.memory ins = finish s w.memory reason
 
 def Discharged (selected : Bool) (act : Action) (s : State) (m : Memory) :=
-  selected = true → ∃ c, act = .guard c .checked ∧ Precondition c s m
+  selected = true → ∃ c mode, act = .guard c mode ∧ Precondition c s m
 
-theorem assign_sound {ins : Instruction} (sat : Satisfies a s)
-    (ok : assign a ins.action = some e) (p : Code) (w : World) : Advances p w s ins e := by
+variable {w : World}
+
+theorem assign_sound {ins : Instruction} (sat : Satisfies a s w.memory)
+    (ok : assign a ins.action = some e) (p : Code) : Advances p w s ins e := by
   unfold assign at ok
   split at ok
   · next d v h =>
@@ -133,7 +135,7 @@ theorem assign_sound {ins : Instruction} (sat : Satisfies a s)
     obtain ⟨i,get,eq⟩ := Option.bind_eq_some_iff.mp ok
     cases eq
     have live := sat.live _ _ get
-    refine ⟨raw s x,by simp only [execute,h,live.1]; rfl,live.2,?_,fun _ bad => nomatch bad⟩
+    refine ⟨raw w.memory s x,by simp only [execute,h,live.1]; rfl,live.2,?_,fun _ bad => nomatch bad⟩
     intro y k fromX
     cases fromX
     rfl
@@ -146,14 +148,14 @@ theorem assign_sound {ins : Instruction} (sat : Satisfies a s)
     obtain ⟨i,get,eq⟩ := Option.bind_eq_some_iff.mp ok
     cases eq
     obtain ⟨_,_,lt,read⟩ := sat.operand get
-    refine ⟨2^n-1-raw s (.reg x),?_,simple_valid (full_mem (complement lt).1)⟩
+    refine ⟨2^n-1-raw w.memory s (.reg x),?_,simple_valid (full_mem (complement lt).1)⟩
     change operand s n x = _ at read
     simp only [execute,h,read]; rfl
   · next d t x h =>
     obtain ⟨i,get,eq⟩ := Option.bind_eq_some_iff.mp ok
     cases eq
     obtain ⟨_,_,_,read⟩ := sat.operand get
-    exact ⟨t.encode (-t.value (raw s (.reg x))),by simp only [execute,h,read]; rfl,
+    exact ⟨t.encode (-t.value (raw w.memory s (.reg x))),by simp only [execute,h,read]; rfl,
       simple_valid (full_mem (t.encode_range _))⟩
   · next d t tag x y h =>
     obtain ⟨i,hx,rest⟩ := Option.bind_eq_some_iff.mp ok
@@ -169,9 +171,9 @@ theorem assign_sound {ins : Instruction} (sat : Satisfies a s)
     rfl
   · contradiction
 
-theorem arithmetic_sound {ins : Instruction} (sat : Satisfies a s)
+theorem arithmetic_sound {ins : Instruction} (sat : Satisfies a s w.memory)
     (act : ins.action = .guard (.arithmetic d t op x y) mode)
-    (ok : arithmetic a selected d t op x y mode = some e) (p : Code) (w : World) :
+    (ok : arithmetic a selected d t op x y mode = some e) (p : Code) :
     Discharged selected ins.action s w.memory ∧ (Advances p w s ins e ∨ Ends p w s ins) := by
   obtain ⟨i,hx,rest⟩ := Option.bind_eq_some_iff.mp ok
   obtain ⟨j,hy,rest⟩ := Option.bind_eq_some_iff.mp rest
@@ -183,7 +185,7 @@ theorem arithmetic_sound {ins : Instruction} (sat : Satisfies a s)
     obtain ⟨_,ly,lty,_⟩ := sat.operand hy
     have success := fun {est} (pred : predict t op i j (a.ordered x y) = some est) =>
       predict_sound width lx.2 ly.2 ltx sat.ordered pred
-    cases h : calculate t op (raw s (.reg x)) (raw s (.reg y)) with
+    cases h : calculate t op (raw w.memory s (.reg x)) (raw w.memory s (.reg y)) with
     | error k =>
       have no : selected ≠ true := by
         intro sel
@@ -197,7 +199,7 @@ theorem arithmetic_sound {ins : Instruction} (sat : Satisfies a s)
       · exact ⟨_,by simp only [execute,act]; exact fail.2.2⟩
     | ok v =>
       have pass := arithmetic_success lx.read ly.read ltx lty h w.memory d ins.origin
-      refine ⟨fun sel => ⟨_,by rw [act,(allow.2 sel).1],pass.2.1⟩,.inl ⟨v,?_,?_⟩⟩
+      refine ⟨fun _ => ⟨_,_,act,pass.2.1⟩,.inl ⟨v,?_,?_⟩⟩
       · simp only [execute,act]
         rcases allow.1 with rfl|rfl
         · exact pass.2.2.2
@@ -210,25 +212,25 @@ theorem arithmetic_sound {ins : Instruction} (sat : Satisfies a s)
           rw [h] at run; cases run; exact good
   · contradiction
 
-theorem evaluate_sound {ins : Instruction} (sat : Satisfies a s)
-    (ok : evaluate a selected ins.action = some e) (p : Code) (w : World) :
+theorem evaluate_sound {ins : Instruction} (sat : Satisfies a s w.memory)
+    (ok : evaluate a selected ins.action = some e) (p : Code) :
     Discharged selected ins.action s w.memory ∧ (Advances p w s ins e ∨ Ends p w s ins) := by
   unfold evaluate at ok
   split at ok
-  · next _ _ _ _ _ _ h => exact arithmetic_sound sat h ok p w
+  · next _ _ _ _ _ _ h => exact arithmetic_sound sat h ok p
   · split at ok
     · contradiction
-    · next no => exact ⟨fun yes => False.elim (no yes),.inl (assign_sound sat ok p w)⟩
+    · next no => exact ⟨fun yes => False.elim (no yes),.inl (assign_sound sat ok p)⟩
 
 def nextSite (k : Site) : Site := {k with pc := k.pc+1}
 
-theorem transfer_sound (sat : Satisfies a s) (hit : fetch p (point s) = some ins)
-    (ok : transfer a ins.action z selected = some b) (w : World) :
+theorem scalarTransfer_sound (sat : Satisfies a s w.memory) (hit : fetch p (point s) = some ins)
+    (ok : scalarTransfer a ins.action z selected = some b) :
     Discharged selected ins.action s w.memory ∧
     ∀ t u, Step (dispatch p) (.run s,w) (.run t,u) →
-      point t = nextSite (point s) ∧ t.saved = s.saved ∧ Satisfies b t := by
+      point t = nextSite (point s) ∧ t.saved = s.saved ∧ Satisfies b t u.memory := by
   obtain ⟨e,ev,rest⟩ := Option.bind_eq_some_iff.mp ok
-  obtain ⟨pass,how⟩ := evaluate_sound sat ev p w
+  obtain ⟨pass,how⟩ := evaluate_sound sat ev p
   refine ⟨pass,?_⟩
   intro t u step
   rcases how with ⟨v,run,valid⟩|⟨reason,run⟩

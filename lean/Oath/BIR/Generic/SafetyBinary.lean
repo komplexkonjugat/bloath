@@ -101,8 +101,8 @@ def comparison (st : Abstract) (d x y : Nat) (t : Integer) (i j : Interval) (tag
 
 theorem test_sound (ha : a < t.modulus) (hb : b < t.modulus)
     (run : plain t tag a b = some v) (pos : positive = true → a < limit t ∧ b < limit t)
-    (dst : word s d = some v) (left : raw s l = a) (right : raw s r = b)
-    (ok : testFor d l r positive tag = some c) : c.Valid s := by
+    (dst : word s d = some v) (left : raw mem s l = a) (right : raw mem s r = b)
+    (ok : testFor d l r positive tag = some c) : c.Valid mem s := by
   obtain ⟨eq,ne,lt,le,gt,ge⟩ := comparisons ha hb
   have forward (h : positive = true) : t.before a b = decide (a < b) := by
     rw [← Integer.order ha hb,positive_value (pos h).1,positive_value (pos h).2]
@@ -122,17 +122,17 @@ theorem test_sound (ha : a < t.modulus) (hb : b < t.modulus)
     simp [Comparison.Valid,Constraint.Holds,dst,left,right,Bool.toNat_eq_one,
       Bool.toNat_eq_zero,Nat.not_lt,Nat.succ_le_iff]
 
-theorem comparison_sound (sat : Satisfies st s)
-    (x : i.Mem (raw s (.reg p))) (y : j.Mem (raw s (.reg q)))
-    (ha : raw s (.reg p) < t.modulus) (hb : raw s (.reg q) < t.modulus)
-    (run : plain t tag (raw s (.reg p)) (raw s (.reg q)) = some v)
-    (ok : comparison st d p q t i j tag = some c) : c.Valid (write s d v) := by
+theorem comparison_sound (sat : Satisfies st s mem)
+    (x : i.Mem (raw mem s (.reg p))) (y : j.Mem (raw mem s (.reg q)))
+    (ha : raw mem s (.reg p) < t.modulus) (hb : raw mem s (.reg q) < t.modulus)
+    (run : plain t tag (raw mem s (.reg p)) (raw mem s (.reg q)) = some v)
+    (ok : comparison st d p q t i j tag = some c) : c.Valid mem (write s d v) := by
   unfold comparison at ok
   dsimp only at ok
   split at ok
   · next disjoint =>
     have frame (z : Loc) (h : st.source z ≠ .reg d) :
-        raw (write s d v) (st.source z) = raw s z := by
+        raw mem (write s d v) (st.source z) = raw mem s z := by
       rw [raw,(write_frame s d v).2.2.2.2.2 _ h]
       exact sat.copies z
     refine test_sound ha hb run ?_ (write_frame s d v).1

@@ -38,10 +38,10 @@ def Abstract.narrow (a : Abstract) (x y : Loc) (i j : Interval)
   {a with get := fun z => if z = x then some i else if z = y then some j else a.get z,
           differences := ds ++ a.differences}
 
-theorem Satisfies.narrow (sat : Satisfies a s) (left : Live s x i) (right : Live s y j)
-    (ds : List Difference := []) (ok : ∀ d ∈ ds, d.Holds s := by simp) :
-    Satisfies (a.narrow x y i j ds) s := by
-  refine ⟨?_,?_,sat.copies,sat.test⟩
+theorem Satisfies.narrow (sat : Satisfies a s mem) (left : Live mem s x i) (right : Live mem s y j)
+    (ds : List Difference := []) (ok : ∀ d ∈ ds, d.Holds mem s := by simp) :
+    Satisfies (a.narrow x y i j ds) s mem := by
+  refine ⟨?_,?_,sat.copies,sat.test,sat.storage⟩
   · intro l b h
     simp only [Abstract.narrow] at h
     split at h
@@ -51,6 +51,24 @@ theorem Satisfies.narrow (sat : Satisfies a s) (left : Live s x i) (right : Live
       · exact sat.live _ _ h
   · intro d mem
     exact (List.mem_append.mp mem).elim (ok d) (sat.relations d)
+
+-- In i < n, the same n must still be bounded by the current extent.
+def Abstract.edgeFacts (a : Abstract) (x y : Loc) (k : Nat) : List Difference :=
+  ⟨x,y,k⟩ :: a.differences.filterMap fun d =>
+    if d.lower = y ∧ (a.objects d.upper).isSome then some ⟨x,d.upper,k⟩ else none
+
+theorem Satisfies.edgeFacts (sat : Satisfies a s mem) (lt : raw mem s x + k ≤ raw mem s y) :
+    ∀ d ∈ a.edgeFacts x y k, d.Holds mem s := by
+  intro d h
+  rcases List.mem_cons.mp h with rfl|h
+  · exact lt
+  obtain ⟨old,member,eq⟩ := List.mem_filterMap.mp h
+  split at eq
+  · next valid =>
+    cases eq
+    rw [← valid.1] at lt
+    exact Nat.le_trans lt (Nat.le_trans (Nat.le_add_right ..) (sat.relations _ member))
+  · contradiction
 
 def refine (a : Abstract) (r : Constraint) : Abstract :=
   match a.get r.x,a.get r.y with
@@ -62,11 +80,11 @@ def refine (a : Abstract) (r : Constraint) : Abstract :=
     | .unequal => a.narrow r.x r.y (i.exclude j) (j.exclude i)
     | .order k =>
       if i.lo + k ≤ j.hi then
-        a.narrow r.x r.y ⟨i.lo,min i.hi (j.hi-k)⟩ ⟨max j.lo (i.lo+k),j.hi⟩ [⟨r.x,r.y,k⟩]
+        a.narrow r.x r.y ⟨i.lo,min i.hi (j.hi-k)⟩ ⟨max j.lo (i.lo+k),j.hi⟩ (a.edgeFacts r.x r.y k)
       else a
   | _,_ => a
 
-theorem refine_sound (sat : Satisfies a s) (holds : r.Holds s) : Satisfies (refine a r) s := by
+theorem refine_sound (sat : Satisfies a s mem) (holds : r.Holds mem s) : Satisfies (refine a r) s mem := by
   unfold refine
   split
   · next i j xi yj =>
@@ -76,8 +94,8 @@ theorem refine_sound (sat : Satisfies a s) (holds : r.Holds s) : Satisfies (refi
     cases rel : r.rel with
     | equal =>
       rw [rel] at holds
-      change raw s r.x = raw s r.y at holds
-      have mem : Interval.Mem ⟨max i.lo j.lo,min i.hi j.hi⟩ (raw s r.x) :=
+      change raw mem s r.x = raw mem s r.y at holds
+      have mem : Interval.Mem ⟨max i.lo j.lo,min i.hi j.hi⟩ (raw mem s r.x) :=
         ⟨Nat.max_le.mpr ⟨x.2.1,holds.symm ▸ y.2.1⟩,Nat.le_min.mpr ⟨x.2.2,holds.symm ▸ y.2.2⟩⟩
       dsimp only
       split
@@ -85,22 +103,19 @@ theorem refine_sound (sat : Satisfies a s) (holds : r.Holds s) : Satisfies (refi
       · exact sat
     | unequal =>
       rw [rel] at holds
-      change raw s r.x ≠ raw s r.y at holds
+      change raw mem s r.x ≠ raw mem s r.y at holds
       exact sat.narrow ⟨x.1,Interval.exclude_sound x.2 y.2 holds⟩
         ⟨y.1,Interval.exclude_sound y.2 x.2 (Ne.symm holds)⟩
     | order k =>
       rw [rel] at holds
-      change raw s r.x + k ≤ raw s r.y at holds
+      change raw mem s r.x + k ≤ raw mem s r.y at holds
       dsimp only
       split
       · refine sat.narrow (i := ⟨i.lo,min i.hi (j.hi-k)⟩) (j := ⟨max j.lo (i.lo+k),j.hi⟩)
           ⟨x.1,x.2.1,Nat.le_min.mpr ⟨x.2.2,
           Nat.le_sub_of_add_le (Nat.le_trans holds y.2.2)⟩⟩
           ⟨y.1,Nat.max_le.mpr ⟨y.2.1,Nat.le_trans (Nat.add_le_add_right x.2.1 k) holds⟩,y.2.2⟩
-          _ ?_
-        intro d mem
-        obtain rfl := List.mem_singleton.mp mem
-        exact holds
+          _ (sat.edgeFacts holds)
       · exact sat
   · exact sat
 
@@ -112,8 +127,8 @@ def edge (a : Abstract) (c : Nat) (yes : Bool) : Abstract :=
 def cover_edge (a : Abstract) (c : Nat) (yes : Bool) (head : Head) : Bool :=
   covers_state (edge a c yes) head
 
-theorem cover_edge_sound (sat : Satisfies a s) (taken : word s c = some yes.toNat)
-    (ok : cover_edge a c yes h) : Satisfies h.start s := by
+theorem cover_edge_sound (sat : Satisfies a s mem) (taken : word s c = some yes.toNat)
+    (ok : cover_edge a c yes h) : Satisfies h.start s mem := by
   apply covers_state_sound _ ok
   unfold edge
   split
