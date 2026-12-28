@@ -42,16 +42,15 @@ def live (t : Computation) :=
 
 -- Use the global offsets of the checked relocation. The two public
 -- definitions and optional execution libraries precede all private imports.
-def libraries (g : Graph) (loops recursive : Bool) :=
+def libraries (g : Graph) (loops : Bool) :=
   g[0]?.any (fun b => b.deps.isEmpty && b.spec.length == 202) &&
   g[1]?.any (fun b => b.deps == [0] && b.spec.length == 2) &&
-  (!loops || g[2]?.any (fun b => b.deps == [0] && b.spec.length == 17)) &&
-  (!recursive || g[3]?.any (fun b => b.deps == [2] && b.spec.length == 21))
+  (!loops || g[2]?.any (fun b => b.deps == [0] && b.spec.length == 17))
 
 def rootsAt (g : Graph) (m : Module) (i : Nat) (p : Program) (t : Computation) :=
   let j := Graph.start g i
   g[i]?.any (fun b => b.spec.length == 2 && b.deps.head? == some 1 &&
-    (!t.fueled || b.deps[1]? == some 2) && (!t.recursive || b.deps[2]? == some 3)) &&
+    (!t.fueled || b.deps[1]? == some 2)) &&
   decide (c.witness ≤ 64 ∧ c.shape p ∧ definitionAt m 202 = some c.domain ∧
     definitionAt m 203 = some c.function ∧ theoremAt m j = some (entry t) ∧
     theoremAt m (j+1) = some (c.live t))
@@ -59,7 +58,7 @@ def rootsAt (g : Graph) (m : Module) (i : Nat) (p : Program) (t : Computation) :
 def validate (bytes : List Nat) (g : Graph) :=
   let m := Graph.statements g
   (linkRun .frozen bytes).any fun (p,t) =>
-    libraries g t.fueled t.recursive && pinned m && signedPins m && t.extensions m 204 &&
+    libraries g t.fueled && pinned m && signedPins m && t.extensions m 204 &&
     c.rootsAt g m (g.length-1) p t
 
 def Returns (p : Program) (value : Nat → Nat) (a : Nat) :=

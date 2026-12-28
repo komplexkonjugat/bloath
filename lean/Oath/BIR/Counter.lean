@@ -29,7 +29,7 @@ def counterRoots (x : Nat) (m : Module) : Failure → Bool
 def validateCounter (x : Nat) (bad : Failure) (bytes : List Nat) (g : Graph) (steps : Nat) :=
   let m := Graph.statements g
   (linkRun .frozen bytes).any fun (p,_) =>
-    libraries g false false && pinned m && signedPins m && counterRoots x m bad &&
+    libraries g false && pinned m && signedPins m && counterRoots x m bad &&
       decide (x < 2^63 ∧ c.shape p ∧ definitionAt m 202 = some c.domain ∧
         definitionAt m 203 = some c.function ∧
         runSteps p .frozen 0 steps (start p (inputs x 0)) = some bad.outcome)

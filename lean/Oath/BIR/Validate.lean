@@ -166,12 +166,40 @@ def inspectEdit (target src : List Nat) (a : Wire.Annotated α) (profile : Opt.P
     | .library => Opt.validateView t.request src dst) do throw "candidate BIR"
   return some {t with coversExport}
 
+-- The linked instruction supplies both the arithmetic operands and the
+-- spans. Restrict the single-site CLI to the existing Report edit policy.
+def recursiveEdit (p : Generic.V31.Image) (src : List Nat)
+    (opt : Option (Opt.Site × Option (List Nat))) : Except String (Option Proposal) := do
+  let some (site,bytes) := opt | return none
+  let k : Generic.Site := ⟨0,site.block,site.pc⟩
+  let some i := Generic.fetch p.code k | throw "unsupported edit"
+  let .guard check .checked := i.action | throw "unsupported edit"
+  let .arithmetic d ⟨64,true⟩ op x y := check | throw "unsupported edit"
+  let tag ← match op with
+    | .add => pure Opt.Arithmetic.add
+    | .sub => pure .sub
+    | .mul => pure .mul
+    | .rem => pure .rem
+    | _ => throw "unsupported edit"
+  let request : Opt.Request := ⟨p.target,.report,0,0,site,.binary d .i64 tag x y i.origin⟩
+  let row : Generic.Batch.Request := ⟨k,0,check,i.origin,i.fields⟩
+  let dst := Opt.replace src check.tags.2 i.fields
+  unless p.entry == 0 && Opt.enabled .report request.edit && bytes.all (· == dst) &&
+      Generic.Batch.validate [row] src dst do throw "candidate BIR"
+  return some ⟨request,i.fields,dst,false⟩
+
 def inspect (p : Selection) (manifest : String) (g : Graph) (src : List Nat)
     (opt : Option (Opt.Site × Option (List Nat))) : Except String (Option Proposal) := do
   unless checkGraph Graph.maxFuel g do throw "graph check"
   let target := octets p.platform
   match ← select p (← manifestJson manifest) g with
   | .report c selected =>
+    if Generic.Recursion.libraries g then
+      let some a := Generic.V31.decode src | throw "Report decode"
+      let claim : Generic.Scalar.Bounded := ⟨c.name,c.domain,c.function,c.witness⟩
+      unless a.target == target && Public.scalarReady g selected && validateRecursive claim src 128 g do
+        throw "BIR, platform or original roots"
+      return ← recursiveEdit a src opt
     let some a := annotated src | throw "Report decode"
     inspectEdit target src a .report (Public.scalarReady g selected && c.validate src g) opt
   | .library c req selected =>
@@ -189,6 +217,15 @@ def direct (hash platform refName name : String) (d : Reference.Interval) (w : N
     (g : Graph) (ref src : List Nat) (opt : Option (Opt.Site × Option (List Nat))) :
     Except String (Option Proposal) := do
   unless checkGraph Graph.maxFuel g do throw "graph check"
+  if Generic.Recursion.Direct.libraries g then
+    let some a := Generic.V31.decodeModule ref | throw "reference decode"
+    let some b := Generic.V31.decode src | throw "implementation decode"
+    let some side := Generic.Recursion.Side.select a (octets refName) 128 | throw "reference path"
+    let [(_,t)] := side.signature.params | throw "expected a unary reference"
+    let c : Reference.Request := ⟨octets refName,octets name,t,side.signature.result,d,w⟩
+    unless a.image.target == octets platform && b.target == a.image.target && referenceHash c ref == hash &&
+        validateRecursiveReference c ref src 128 g do throw "reference BIR, platform or original roots"
+    return ← recursiveEdit b src opt
   let some a := annotated ref | throw "reference decode"
   let some b := annotated src | throw "implementation decode"
   let [t] := a.image.params | throw "expected a unary reference"

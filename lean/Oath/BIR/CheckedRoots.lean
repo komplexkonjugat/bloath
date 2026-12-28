@@ -1,4 +1,6 @@
 import Oath.BIR.Generic.LoopRefusal
+import Oath.BIR.Generic.CallRefusal
+import Oath.BIR.Generic.CallReference
 
 /- The existing core soundness proof uses the full logical relation.
    Instantiate the smaller constructive interface at its interpretation,
@@ -53,5 +55,44 @@ theorem checked_loop_bounded {c : Scalar.Bounded} (spec : c.Interprets dom value
       c.Adequate dom value p plan.signature := by
   obtain ⟨_,_,_,_,d⟩ := checkGraph_sound _ _ ok
   exact Loops.Bounded.adequate c (checked_interface d) spec accept
+
+theorem checked_recursive_contract {c : Scalar.Contract} (ok : checkModule gas m ps = true)
+    (accept : Recursion.Contract.validate c wire budget m = true) :
+    ∃ p plan, V31.decodeModule wire = some p ∧ Recursion.layout p c.name = some plan ∧
+      c.Adequate p plan.signature := by
+  obtain ⟨_,_,d⟩ := checkModule_sound _ _ _ ok
+  exact Recursion.Contract.adequate c (checked_interface d) accept
+
+def validateRecursive (c : Scalar.Bounded) (wire : List Nat) (budget : Nat) (g : Graph) :=
+  Recursion.Bounded.validate c wire budget g (Graph.statements g)
+
+def validateRecursivePair (c : Recursion.Comparison) (a b : List Nat) (budget : Nat) (g : Graph) :=
+  c.validate a b budget g (Graph.statements g)
+
+theorem checked_recursive_bounded {c : Scalar.Bounded} (spec : c.Interprets dom value)
+    (ok : checkGraph gas g = true) (accept : validateRecursive c wire budget g = true) :
+    ∃ p plan, V31.decodeModule wire = some p ∧ Recursion.layout p c.name = some plan ∧
+      c.Adequate dom value p plan.signature := by
+  obtain ⟨_,_,_,_,d⟩ := checkGraph_sound _ _ ok
+  exact Recursion.Bounded.adequate c (checked_interface d) spec accept
+
+theorem checked_recursive_equiv {c : Recursion.Comparison} (spec : c.left.Interprets dom value)
+    (ok : checkGraph gas g = true) (accept : validateRecursivePair c first second budget g = true) :
+    ∃ p q l r, V31.decodeModule first = some p ∧ V31.decodeModule second = some q ∧
+      Recursion.Side.Linked p c.left.name budget l ∧ Recursion.Side.Linked q c.right.name budget r ∧
+      c.Adequate p q l.signature r.signature dom value := by
+  obtain ⟨_,_,_,_,d⟩ := checkGraph_sound _ _ ok
+  exact c.adequate (checked_interface d) spec accept
+
+def validateRecursiveReference (c : Reference.Request) (a b : List Nat) (budget : Nat) (g : Graph) :=
+  Recursion.Direct.validate c a b budget g (Graph.statements g)
+
+theorem checked_recursive_reference {c : Reference.Request} (ok : checkGraph gas g = true)
+    (accept : validateRecursiveReference c first second budget g = true) :
+    ∃ p q l r, V31.decodeModule first = some p ∧ V31.decodeModule second = some q ∧
+      Recursion.Side.Linked p c.reference budget l ∧ Recursion.Side.Linked q c.implementation budget r ∧
+      Recursion.Direct.Adequate c p q l.signature r.signature := by
+  obtain ⟨_,_,_,_,d⟩ := checkGraph_sound _ _ ok
+  exact Recursion.Direct.adequate c (checked_interface d) accept
 
 end Oath.BIR
