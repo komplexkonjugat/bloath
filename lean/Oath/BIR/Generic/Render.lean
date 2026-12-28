@@ -1,0 +1,183 @@
+import Oath.BIR.Generic.Numerals
+
+/- Quote the same certificate twice: once under the input binders and
+   once at the independent admission witness. Coordinates are erased only
+   after reconstruction; branches and guards remain in evaluation order. -/
+namespace Oath.BIR.Generic.Scalar
+open Term
+set_option backward.match.sparseCases false
+
+abbrev Vars := Nat → Term
+
+def number : Encoding → Nat → Term
+  | .unsigned _ => numeral
+  | .compact _ | .signed => compact
+
+def product : Encoding → Term
+  | .unsigned _ => productBody
+  | .compact _ | .signed => glob 127
+
+def bound (enc : Encoding) (t : Ty) (a : Term) :=
+  if enc = .signed ∧ t = .i64 then glob 194 ⋆ a else lessEq a (glob 45 ⋆ enc.width t.bits)
+
+structure Support (D : Defs) (enc : Encoding) : Prop where
+  mul : Red D (product enc) productBody
+  literal : ∀ n, Denotes D (number enc n) n
+  signed : enc = .signed → Red D (glob 194) signedBound
+
+def Num.code (enc : Encoding) (ρ : Vars) : Num → Term
+  | .input i => ρ i
+  | .lit n => number enc n
+  | .add a b => plus (a.code enc ρ) (b.code enc ρ)
+  | .sub a b => glob 62 ⋆ a.code enc ρ ⋆ b.code enc ρ
+  | .mul a b => product enc ⋆ a.code enc ρ ⋆ b.code enc ρ
+  | .half a => glob 52 ⋆ a.code enc ρ
+  | .div a b => glob 78 ⋆ a.code enc ρ ⋆ b.code enc ρ
+  | .rem a b => glob 79 ⋆ a.code enc ρ ⋆ b.code enc ρ
+  | .narrow w a => Words.narrow (numeral w) (a.code enc ρ)
+  | .zip op w a b => Words.fold op w ⋆ a.code enc ρ ⋆ b.code enc ρ
+  | .shl w a b => Words.narrow (numeral w) (product enc ⋆ a.code enc ρ ⋆ Words.power (b.code enc ρ))
+  | .shr a b => glob 78 ⋆ a.code enc ρ ⋆ Words.power (b.code enc ρ)
+
+def Pred.code (enc : Encoding) (ρ : Vars) : Pred → Term
+  | .lit b => boolean b
+  | .eq a b => glob 37 ⋆ a.code enc ρ ⋆ b.code enc ρ
+  | .le a b => lessEq (a.code enc ρ) (b.code enc ρ)
+  | .lt a b => below (a.code enc ρ) (b.code enc ρ)
+  | .fits t a => bound enc t (a.code enc ρ)
+  | .neg a => glob 82 ⋆ a.code enc ρ
+  | .both a b => glob 16 ⋆ a.code enc ρ ⋆ b.code enc ρ
+  | .choose a b c => glob 11 ⋆ B ⋆ a.code enc ρ ⋆ b.code enc ρ ⋆ c.code enc ρ
+
+def branch (enc : Encoding) (ρ : Vars) (c : Pred) (yes no : Term) :=
+  match c with
+  | .lit true => yes
+  | .lit false => no
+  | _ => glob 98 ⋆ c.code enc ρ ⋆ yes ⋆ no
+
+def render (mode : Mode) (enc : Encoding) (ρ : Vars) : Path → Term
+  | .returned _ a => glob 95 ⋆ a.code enc ρ
+  | .trap _ k _ entry => if mode = .contract ∧ entry ∧ k = 4 then glob 96 else glob 97
+  | .guard _ c t => glob 99 ⋆ c.code enc ρ ⋆ render mode enc ρ t
+  | .branch _ c t f => branch enc ρ c (render mode enc ρ t) (render mode enc ρ f)
+  | .resume _ e => nomatch e
+
+theorem Num.sub_code (a : Num) :
+    Term.sub σ (a.code enc ρ) = a.code enc (fun i => Term.sub σ (ρ i)) := by
+  have cl : Term.sub σ (product enc) = product enc := by cases enc <;> rfl
+  have lit (n : Nat) : Term.sub σ (number enc n) = number enc n := by
+    cases enc <;> first | exact sub_numeral n σ | exact sub_compact n
+  induction a <;> simp only [code,plus,Term.sub,Words.sub_fold,Words.narrow,Words.power,
+    sub_numeral,S, *] <;> rfl
+
+theorem Pred.sub_code (c : Pred) :
+    sub σ (c.code enc ρ) = c.code enc (fun i => sub σ (ρ i)) := by
+  induction c with
+  | lit b => cases b <;> rfl
+  | fits t a =>
+    simp only [code,bound]
+    split <;> simp only [lessEq,sub,Num.sub_code,Encoding.sub_width]
+  | _ => simp only [code,lessEq,below,sub,Num.sub_code,B, *]
+
+theorem sub_render (t : Path) :
+    sub σ (render mode enc ρ t) = render mode enc (fun i => sub σ (ρ i)) t := by
+  induction t with
+  | resume _ e => exact nomatch e
+  | trap => simp only [render]; split <;> rfl
+  | branch _ c _ _ a b =>
+    simp only [render,branch]
+    split <;> simp only [sub,Pred.sub_code,a,b]
+  | _ => simp only [render,sub,Num.sub_code,Pred.sub_code, *]
+
+def Answer.normal : Answer → Bool
+  | .returned _ => true
+  | _ => false
+
+def Answer.excluded : Answer → Bool
+  | .denied => true
+  | _ => false
+
+def Answer.value : Answer → Nat
+  | .returned n => n
+  | _ => 0
+
+def Answer.pack (a : Answer) := flags (boolean a.normal) (boolean a.excluded) (numeral a.value)
+
+variable {D : Defs} {enc : Encoding} {ρ : Vars} {x : Inputs}
+variable (L : Library D) (support : Support D enc) (args : ∀ i, Denotes D (ρ i) (x i))
+include L support args
+
+theorem Num.denotes (a : Num) : Denotes D (a.code enc ρ) (a.eval x) := by
+  induction a with
+  | input i => exact args i
+  | lit n => exact support.literal n
+  | add _ _ p q => exact L.add p q
+  | sub _ _ p q => exact L.sub p q
+  | mul _ _ p q => exact L.product support.mul p q
+  | half _ p => exact Scalar.half L p
+  | div _ _ p q => exact (divmod L p q).1
+  | rem _ _ p q => exact (divmod L p q).2
+  | narrow w _ p => exact Scalar.narrow L p w
+  | zip op w _ _ p q => exact Scalar.zip L op w p q
+  | shl w _ _ p q => exact Scalar.narrow L (L.product support.mul p (power L q)) w
+  | shr _ _ p q =>
+    have v := (divmod L p (power L q)).1
+    rw [quotient,ite_eq_right (Nat.ne_of_gt (Nat.two_pow_pos _))] at v
+    exact v
+
+theorem Pred.denotes (c : Pred) : Truth D (c.code enc ρ) (c.eval x) := by
+  induction c with
+  | lit => exact .refl _
+  | eq a b => exact L.same (a.denotes L support args) (b.denotes L support args)
+  | le a b => exact L.le (a.denotes L support args) (b.denotes L support args)
+  | lt a b => exact L.lt (a.denotes L support args) (b.denotes L support args)
+  | fits t a =>
+    have v := a.denotes L support args
+    simp only [code,bound]
+    split
+    · next sign =>
+      obtain ⟨eq,rfl⟩ := sign
+      exact (one (support.signed eq) _).conv.trans (Scalar.fits L v (k := 63) (.refl _))
+    · exact Scalar.fits L v (L.width enc t.bits)
+  | neg _ a => exact L.neg a
+  | both _ _ a b => exact L.both a b
+  | choose a _ _ u v w =>
+    refine (L.choose B u _ _).trans ?_
+    rw [eval]
+    cases a.eval x
+    · exact w
+    · exact v
+
+theorem branch_denotes (c : Pred) (t f : Term) :
+    Conv D (branch enc ρ c t f) (if c.eval x then t else f) := by
+  unfold branch
+  split
+  · exact .refl _
+  · exact .refl _
+  · exact L.branch (c.denotes L support args) _ _
+
+theorem render_denotes (t : Path) :
+    Conv D (render mode enc ρ t) (observe mode x t).pack := by
+  induction t with
+  | resume _ e => exact nomatch e
+  | returned _ a => exact (Conv.arg _ (a.denotes L support args)).trans (one (L .returned) _).conv
+  | trap =>
+    simp only [render,observe]
+    split
+    · exact (L .denied).conv
+    · exact (L .fault).conv
+  | guard _ c t ih =>
+    rw [render,observe]
+    refine (two (L .guard) _ _).conv.trans
+      ((L.branch (c.denotes L support args) _ (glob 97)).trans ?_)
+    cases c.eval x
+    · exact (L .fault).conv
+    · exact ih
+  | branch _ c _ _ a b =>
+    rw [render,observe]
+    refine (branch_denotes L support args c _ _).trans ?_
+    cases c.eval x
+    · exact b
+    · exact a
+
+end Oath.BIR.Generic.Scalar
