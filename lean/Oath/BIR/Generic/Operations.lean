@@ -432,7 +432,8 @@ def Layout.stringReg (l : Layout) (r : Nat) : Bool :=
   | _ => false
 
 def Layout.resizeOwner (l : Layout) (p : Place) : Option (Nat × Nat) := do
-  guard (nth l.slotKinds p.slot ≠ some 4 ∧ !l.inout p.slot ∧ !l.compactStore p)
+  let role ← nth l.slotKinds p.slot
+  guard ((role = 0 ∨ role = 1 ∨ role = 3) ∧ !l.compactStore p)
   let t ← l.bufferElem p
   return (t,← l.elementWidth t)
 
@@ -510,10 +511,10 @@ def project (l : Layout) (own : Option Ownership) : Operation → Decoded
     let (ty,w) ← l.resizeOwner p
     guard (nth l.regs src = some ty)
     plainOp (.resize (.push p.slot src w))
-  | .BufPop d p mode => do
+  | .BufPop d p (mode,span) => do
     let (ty,w) ← l.resizeOwner p
     guard (nth l.regs d = some ty ∧ (mode = .checked ∨ mode = .proved))
-    plainOp (.resize (.pop d p.slot w mode))
+    return (.guard (.bufPop d p.slot w) mode,[span])
   | .BufTruncate p len => do
     let (_,w) ← l.resizeOwner p
     guard (l.reg len = some (.number ⟨64,false⟩))
@@ -531,7 +532,7 @@ def project (l : Layout) (own : Option Ownership) : Operation → Decoded
     let (elem,storage) ← match p.path with
       | [] => l.sequence p.slot
       | [.deref ty false] => do
-        let pair ← l.floatView p.slot ty
+        let pair ← l.sequenceAt p.slot (some ty)
         guard (pair.2 = .slice none)
         some pair
       | _ => none

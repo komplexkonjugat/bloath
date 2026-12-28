@@ -350,7 +350,7 @@ theorem load_decode (shapeEq : l.indexed slot i.elem i.reg d i.mode = some t)
   dsimp only [path,owner]
   simp [indexLoad,guard,shapeEq,Place.singleIndex,show Place.fields ⟨slot,[.index i]⟩ = false from rfl]
 
-theorem view_load_decode (borrow : nth l.slotKinds slot = some 4)
+theorem view_load_decode (readonly : l.inout slot = false)
     (shapeEq : l.indexed slot i.elem i.reg d i.mode (some ty) = some t) (span : Wire.Span) :
     let path := Place.mk slot [.deref ty false,.index i]
     let owner := Place.mk slot [.deref ty false,.index {i with span}]
@@ -360,8 +360,32 @@ theorem view_load_decode (borrow : nth l.slotKinds slot = some 4)
   change loadOp l (some (.copy d (.root owner))) d path = _
   delta loadOp
   dsimp only [path,owner]
-  simp [Layout.inout,borrow,indexLoad,guard,shapeEq,
+  simp [readonly,indexLoad,guard,shapeEq,
     show Place.fields ⟨slot,[.deref ty false,.index i]⟩ = false from rfl]
+
+theorem Layout.wordView_sound {slot : Nat} (ok : l.wordView slot ty = some (elem,storage)) :
+    l.slot slot = some (.view ty) ∧ l.inout slot = false ∧
+    ((nth l.types ty = some (.slice elem) ∧ storage = .slice none) ∨
+      ∃ n, nth l.types ty = some (.array elem n) ∧ storage = .slice (some n)) ∧
+    ∃ width, l.elementWidth elem = some width := by
+  obtain ⟨role,kind,h⟩ := Option.bind_eq_some_iff.mp ok
+  dsimp only [guard] at h
+  split at h
+  · next valid =>
+    refine ⟨valid.1,?_,?_⟩
+    · rcases valid.2 with rfl|rfl|rfl <;> simp [inout,kind]
+    dsimp only [Option.pure_def,Option.bind_eq_bind,Option.bind_some] at h
+    obtain ⟨parent,decl,h⟩ := Option.bind_eq_some_iff.mp h
+    cases parent <;> try contradiction
+    all_goals
+      dsimp only [Option.bind_some] at h
+      split at h
+      · next sized =>
+        cases h
+        exact ⟨by first | exact .inl ⟨decl,rfl⟩ | exact .inr ⟨_,decl,rfl⟩,
+          Option.isSome_iff_exists.mp sized⟩
+      · contradiction
+  · contradiction
 
 theorem Layout.floatView_sound {slot : Nat} (ok : l.floatView slot ty = some (elem,storage)) :
     l.slot slot = some (.view ty) ∧ nth l.slotKinds slot = some 4 ∧
@@ -391,7 +415,7 @@ theorem Layout.floatView_sound {slot : Nat} (ok : l.floatView slot ty = some (el
   · contradiction
 
 theorem view_length_decode (dest : l.reg d = some (.number ⟨64,false⟩))
-    (root : l.floatView slot ty = some (elem,.slice none)) (width : l.elementWidth elem true = some w) :
+    (root : l.sequenceAt slot (some ty) = some (elem,.slice none)) (width : l.elementWidth elem true = some w) :
     project l none (.SliceLen d ⟨slot,[.deref ty false]⟩) =
       plainOp (.length d slot (some ⟨w,.slice none⟩)) := by
   delta project

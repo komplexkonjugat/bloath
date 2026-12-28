@@ -32,6 +32,62 @@ theorem buffer_mismatch {s : State} (live : s.frame.get (.slot slot) = some (.bu
   · simp [bufferView,live,guard,Nat.not_lt.mpr bad]
   · simp [bufferView,live,guard]
 
+theorem bufFilled_step (count : operand s 64 r = some n) (value : operand s width src = some v)
+    (p : Code) (mode : Mode) (m : Memory) (d : Nat) :
+    let b := Datum.buffer (.word width) n (fun _ => .word v)
+    let t := s.write (.reg d) b
+    execute p mode s m {action := .resize (.filled d r src width)} = .tick (.run t) m ∧
+      t.frame.get (.reg d) = some b ∧ ∀ x, x ≠ .reg d → t.frame.get x = s.frame.get x := by
+  intro b t
+  exact ⟨by simp [execute,Resize.eval,count,value,t,b],by simp [t,Stack.write,Frame.write],
+    fun x ne => (assign_frame s _ x b ne).1⟩
+
+theorem bufPush_step (live : owner s slot width = some (n,a)) (value : operand s width src = some v)
+    (size : n+1 < 2^64) (p : Code) (mode : Mode) (m : Memory) :
+    let b := Datum.buffer (.word width) (n+1) (putWord a n v)
+    let t := s.write (.slot slot) b
+    execute p mode s m {action := .resize (.push slot src width)} = .tick (.run t) m ∧
+      t.frame.get (.slot slot) = some b ∧ putWord a n v n = .word v ∧
+      (∀ j, j < n → putWord a n v j = a j) ∧
+      ∀ x, x ≠ .slot slot → t.frame.get x = s.frame.get x := by
+  intro b t
+  exact ⟨by simp [execute,Resize.eval,live,value,guard,size,t,b],by simp [t,Stack.write,Frame.write],
+    ite_eq_left rfl,fun _ lt => ite_eq_right (Nat.ne_of_lt lt),fun x ne => (assign_frame s _ x b ne).1⟩
+
+theorem bufTruncate_step (live : owner s slot width = some (n,a)) (len : operand s 64 r = some k)
+    (p : Code) (mode : Mode) (m : Memory) :
+    let b := Datum.buffer (.word width) (min n k) a
+    let t := s.write (.slot slot) b
+    execute p mode s m {action := .resize (.truncate slot r width)} = .tick (.run t) m ∧
+      t.frame.get (.slot slot) = some b ∧ ∀ x, x ≠ .slot slot → t.frame.get x = s.frame.get x := by
+  intro b t
+  exact ⟨by simp [execute,Resize.eval,live,len,t,b],by simp [t,Stack.write,Frame.write],
+    fun x ne => (assign_frame s _ x b ne).1⟩
+
+theorem bufPop_frame (live : owner s slot width = some (n,a)) (nonempty : n ≠ 0)
+    (last : a (n-1) = .word v) (small : v < 2^width) (d : Nat) (m : Memory) (o : Origin) :
+    let t := popState s slot d width n a v
+    let c := Check.bufPop d slot width
+    checked s m o c .checked = .tick (.run t) m ∧ checked s m o c .proved = .tick (.run t) m ∧
+      word t d = some v ∧ t.frame.get (.slot slot) = some (.buffer (.word width) (n-1) a) ∧
+      t.saved = s.saved ∧ t.frame.pc = s.frame.pc+1 ∧
+      ∀ x, x ≠ .reg d → x ≠ .slot slot → t.frame.get x = s.frame.get x := by
+  intro t c
+  have eval : c.eval s m = some (.ok (t,m)) := by
+    simp [c,Check.eval,live,nonempty,last,guard,small,t]
+  refine ⟨by simp [checked,checked.resolve,eval],by simp [checked,checked.resolve,eval],
+    ?_,?_,rfl,rfl,?_⟩
+  · simp [t,popState,word,write,Stack.write,Frame.write]
+  · simp [t,popState,write,Stack.write,Frame.write]
+  · intro x reg loc
+    simp [t,popState,write,Stack.write,Frame.write,reg,loc]
+
+theorem bufPop_empty (live : owner s slot width = some (0,a)) (d : Nat) (m : Memory) (o : Origin) :
+    let c := Check.bufPop d slot width
+    ¬Precondition c s m ∧ checked s m o c .checked = finish s m (.trap 3 o) ∧
+      checked s m o c .proved = finish s m (.proofGap o) := by
+  simp [Precondition,checked,checked.resolve,Check.eval,live]
+
 theorem bufLen_step (live : bufferView s m slot ty shared = some a)
     (p : Code) (mode : Mode) (d : Nat) :
     execute p mode s m {action := .bufLen d slot ty shared} = .tick (.run (write s d a.size)) m ∧
@@ -254,6 +310,43 @@ theorem bufNew_decode (dst : l.reg d = some (.buffer elem)) (ty : l.bufferType e
     project l none (.BufNew d elem) = plainOp (.empty d t) := by
   delta project
   simp [dst,ty,guard]
+
+theorem bufFilled_decode (dst : l.reg d = some (.buffer elem))
+    (count : l.reg n = some (.number ⟨64,false⟩)) (src : nth l.regs v = some elem)
+    (width : l.elementWidth elem = some w) :
+    project l none (.BufFilled d n elem v) = plainOp (.resize (.filled d n v w)) := by
+  delta project
+  simp [guard,dst,count,src,width]
+
+theorem resize_decode (role : nth l.slotKinds p.slot = some s)
+    (owned : s = 0 ∨ s = 1 ∨ s = 3) (regular : l.compactStore p = false)
+    (root : l.bufferElem p = some elem) (width : l.elementWidth elem = some w)
+    (reg : nth l.regs v = some elem) (size : l.reg n = some (.number ⟨64,false⟩))
+    (mode : b = Bounds.checked ∨ b = .proved) (span : Wire.Span) :
+    project l none (.BufPush p v) = plainOp (.resize (.push p.slot v w)) ∧
+    project l none (.BufPop v p (b,span)) = some (.guard (.bufPop v p.slot w) b,[span]) ∧
+    project l none (.BufTruncate p n) = plainOp (.resize (.truncate p.slot n w)) := by
+  have access : l.resizeOwner p = some (elem,w) := by
+    simp [Layout.resizeOwner,role,guard,owned,regular,root,width]
+  delta project
+  simp [access,reg,mode,guard,size,plainOp]
+
+-- A pinned region may accept element stores. Its allocation and extent
+-- remain fixed, so a resize through it cannot become a closed transfer.
+theorem resize_refused (role : nth l.slotKinds p.slot = some 4 ∨ nth l.slotKinds p.slot = some 5)
+    (v n : Nat) (b : Bounds × Wire.Span) (payload : List Nat) :
+    rowAction l none (.BufPush p v) payload = plainOp (.effect payload) ∧
+    rowAction l none (.BufPop v p b) payload = plainOp (.effect payload) ∧
+    rowAction l none (.BufTruncate p n) payload = plainOp (.effect payload) := by
+  have closed : l.resizeOwner p = none := by
+    rcases role with h|h <;> simp [Layout.resizeOwner,h,guard]
+  obtain ⟨mode,span⟩ := b
+  have push : project l none (.BufPush p v) = none := by delta project; simp [closed]
+  have pop : project l none (.BufPop v p (mode,span)) = none := by delta project; simp [closed]
+  have truncate : project l none (.BufTruncate p n) = none := by delta project; simp [closed]
+  delta rowAction
+  rw [push,pop,truncate]
+  exact ⟨rfl,rfl,rfl⟩
 
 -- Get and set already require a word width. Field and length reads
 -- resolve their buffer type with the same restriction on a loan.
