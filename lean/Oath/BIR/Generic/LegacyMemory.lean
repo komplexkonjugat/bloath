@@ -1,10 +1,10 @@
 import Oath.BIR.Generic.Arrays
-import Oath.BIR.Slice
+import Oath.BIR.Machine
 
 /- The old machines use sparse matches and List's optional indexing.
    Quantify over their constructor equations so the proofs also apply
    to any implementation with those equations. Audit.lean checks the
-   equations against memoryStep, Slice.load and Slice.access themselves.
+   equations against memoryStep itself.
    Only the legacy side of the comparison supplies these operations. -/
 namespace Oath.BIR.Generic.Legacy
 set_option backward.match.sparseCases false
@@ -81,70 +81,5 @@ theorem store (rules : ArrayRules step) {old : BIR.State} {s : State}
       (checked s m o (.store slot r src ⟨8,.owned n⟩) b) := by
   rw [rules.store _ _ _ _ _ _ _ _ _ _ array read source,(store_step live size ix value m o b).2]
   exact index_step (.bytes (.slot slot) n (storeByte a i v)) n i b o
-
-def readMove (f : Frame Value) (d : Nat) (o : Origin) : Slice.ReadResult → Move
-  | .word v => .more (.top (f.write (.reg d) (.word v)))
-  | .badMaximum | .badProof => .stop (.proofGap o)
-  | .outOfBounds => .stop (.trap .bounds o)
-
-structure SliceRules (get : List Nat → Nat → Option Nat)
-    (read : List Nat → Nat → Bounds → Slice.ReadResult)
-    (access : Slice.Image → Slice.Views → Frame Value → Access → Move) : Prop where
-  nil : ∀ i, get [] i = none
-  head : ∀ x xs, get (x::xs) 0 = some x
-  tail : ∀ x xs i, get (x::xs) (i+1) = get xs i
-  load : ∀ xs i b, read xs i b =
-    if permits i b then
-      match get xs i with
-      | some v => .word v
-      | none => if b = .proved then .badProof else .outOfBounds
-    else .badMaximum
-  length : ∀ p xs f d slot, access p xs f (.length d slot) =
-    .more (.top (f.write (.reg d) (.word (xs slot).length)))
-  index : ∀ p xs f d slot r b o i, f.get (.reg r) = some (.word i) →
-    access p xs f (.index d slot r b o) = readMove f d o (read (xs slot) i b)
-
-variable {get : List Nat → Nat → Option Nat} {read : List Nat → Nat → Bounds → Slice.ReadResult}
-  {access : Slice.Image → Slice.Views → Frame Value → Access → Move}
-
-theorem slice_load (rules : SliceRules get read access) (xs : List Nat) (i : Nat) (b : Bounds) :
-    read xs i b = indexCase xs.length i b (.word (sliceWord xs i)) .badMaximum .badProof .outOfBounds := by
-  have lookup : get xs i = Wire.itemAt xs i := by
-    induction xs generalizing i with
-    | nil => exact rules.nil i
-    | cons x xs ih =>
-      cases i with
-      | zero => exact rules.head x xs
-      | succ i => exact (rules.tail x xs i).trans (ih i)
-  rw [rules.load,lookup,slice_lookup]
-  by_cases h : i < xs.length <;> simp [indexCase,h]
-
-theorem slice_length (rules : SliceRules get read access) {s : State} {xs : Slice.Views}
-    (live : s.frame.get (.slot slot) = some (.slice 32 (xs slot)))
-    (extent : e = none ∨ e = some (xs slot).length) (size : (xs slot).length < 2^64)
-    (image : Slice.Image) (f : Frame Value) (p : Code) (mode : Mode) (m : Memory) (d : Nat) :
-    SameStep (.top f) s m (access image xs f (.length d slot))
-      (execute p mode s m {action := .length d slot (some ⟨32,.slice e⟩)}) := by
-  rw [rules.length,(length_step (slice_view live extent size m) p mode d).1]
-  exact .word d (xs slot).length
-
-theorem slice_index (rules : SliceRules get read access) {s : State} {xs : Slice.Views}
-    {f : Frame Value} (source : f.get (.reg r) = some (.word i))
-    (live : s.frame.get (.slot slot) = some (.slice 32 (xs slot)))
-    (extent : e = none ∨ e = some (xs slot).length) (size : (xs slot).length < 2^64)
-    (ix : operand s 64 r = some i) (raw : i < (xs slot).length → sliceWord (xs slot) i < 2^32)
-    (image : Slice.Image) (m : Memory) (d : Nat) (o : Origin) (b : Bounds) :
-    SameStep (.top f) s m (access image xs f (.index d slot r b o))
-      (checked s m o (.load d slot r ⟨32,.slice e⟩) b) := by
-  rw [rules.index _ _ _ _ _ _ _ _ _ source,slice_load rules,
-    load_step (slice_view live extent size m) ix raw]
-  unfold accessResult indexCase
-  split
-  · split
-    · exact .word d (sliceWord (xs slot) i)
-    · split
-      · exact .gap o
-      · exact .trap o
-  · exact .gap o
 
 end Oath.BIR.Generic.Legacy

@@ -216,7 +216,7 @@ theorem explore_sound (h : explore p mode cut fuel s = some tree)
     have atPC : f.fetch p = some ins := by
       simpa only [Frame.fetch,a.pc,a.block] using fetch
     cases ins with
-    | tuple | project | call | access | memory => contradiction
+    | tuple | project | call | memory => contradiction
     | const d t n =>
       obtain ⟨v,e,r⟩ := Option.bind_eq_some_iff.mp rest
       apply (ih r (a.write _ v none) ok).prepend

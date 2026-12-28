@@ -1,4 +1,5 @@
 import Oath.BIR.Rewrite
+import Oath.BIR.ImmutableReadout
 import Oath.SHA256
 
 /- Reproduce the pinned Oath hash from the independently decoded graph.
@@ -62,7 +63,7 @@ private def putView (b : ByteArray) : Ty → Option ByteArray
   | .view (some n) => if n < 2^32 then some (uint (b.push 3) n) else none
   | _ => none
 
-def viewHash (m : Module) (c : Slice.Spec) : Option String := do
+def viewHash (m : Module) (c : Generic.Immutable.Spec) : Option String := do
   let ids ← identities m (viewRoles c)
   let header := ["oath.claim.slices.v2","oath-bir-v4",
     "707d5a09ca2173caae40573f6020cdf051a166c70c22ed5179bc1f64eb7f5c7a",
@@ -78,12 +79,12 @@ def occurrence (g : Graph) (segment : Nat) (name : String) : Option Occurrence :
   return ⟨segment,i,name⟩
 
 def selectView (g : Graph) (roles : List Occurrence) (params : List Ty) (result : Ty) :
-    Option Slice.Spec := do
+    Option Generic.Immutable.Spec := do
   let slots := roles.map fun r => Graph.start g r.segment + r.localSlot
   let [d,l,c,f] := slots | none
   let m := Graph.statements g
   let pins ← slots.mapM fun i => return (i,← definitionAt m i)
-  let spec : Slice.Spec := ⟨params,result,d,l,c,f,pins⟩
+  let spec : Generic.Immutable.Spec := ⟨params,result,d,l,c,f,pins⟩
   guard (viewReady g roles spec)
   return spec
 

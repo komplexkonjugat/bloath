@@ -170,7 +170,7 @@ theorem walk_sound {w : World} (ok : walk p l cuts depth budget f = some (t,left
         obtain ⟨⟨tail,n⟩,more,eq⟩ := Option.bind_eq_some_iff.mp eq
         cases eq
         obtain ⟨pass,rest⟩ := check_pass answer
-        obtain ⟨_,valid,move⟩ := law pass
+        obtain ⟨_,valid,_,move⟩ := law pass
         exact .prepend hit w move (ih more valid continuations rest)
       | fork c y n =>
         obtain ⟨⟨yes,b⟩,first,eq⟩ := Option.bind_eq_some_iff.mp eq

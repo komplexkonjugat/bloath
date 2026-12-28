@@ -285,7 +285,7 @@ def explore (p : Program) (mode : Mode) (cut : Option Cut) : Nat → Frame Cell 
       let .num a ← s.get (.reg r) | none
       return .returned a
     | .trap k i => return .stop (terminal mode 0 k i)
-    | .tuple .. | .project .. | .call .. | .access _ | .memory _ => none
+    | .tuple .. | .project .. | .call .. | .memory _ => none
 
 def trace (p : Program) (mode : Mode) := explore p mode none
 

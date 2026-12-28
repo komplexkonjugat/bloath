@@ -58,8 +58,7 @@ priv fn validate_access(m: compiler.BirModule, f: compiler.BirFunction, inst: co
     }
 }
 
-fn check_views(p: Program) fails { Problem } {
-    let m = p.module
+fn check_views(p: Program, m: compiler.BirModule) fails { Problem } {
     let bad = Problem { why: "invalid immutable closure or type table" }
     if m.functions.len() != p.leaves.len()+1 || m.functions.len() > 32 { fail bad }
     for i in 0..m.types.len() {
@@ -86,10 +85,10 @@ fn check_views(p: Program) fails { Problem } {
             }
         }
         if targets.len() != f.call_muts.len() { fail bad }
-        for j in 0..f.call_muts.len() {
-            let record = f.call_muts[j]
+        let rows = Set.new<u32>()
+        for record in f.call_muts {
             if !targets.contains(record.callee) || record.args.len() != 0 ||
-               (j > 0 && record.callee <= f.call_muts[j-1].callee) { fail bad }
+               !rows.insert(record.callee) { fail bad }
         }
         bad.why = "expected plain ownership in immutable function $k"
         let counted = f.counted ?? fail bad
@@ -156,10 +155,13 @@ fn Trace.access(mut t: Trace, m: compiler.BirModule, mut frame: Frame, inst: com
             (dst,Scalar { width: 32, expr: .Trunc(x) })
         }
         .Call { dst, callee, args } => {
-            let actual = arguments(frame,args)?
+            let call = invocation(m,frame,function_index(m,callee)?,dst,args,site,at)?
+            let actual = call.inputs
             if actual.len() != 2 || t.values[actual[0]].width != 32 || t.values[actual[1]].width != 32 { fail bad }
             t.record(at,.Guard { result: t.values.len(), site, trap: .None })
-            (dst,Scalar { width: 32, expr: .Invoke { callee, x: actual[0], y: actual[1] } })
+            let v = Scalar { width: 32, expr: .Invoke { callee, x: actual[0], y: actual[1] } }
+            t.certificate.calls.push(move call)
+            (dst,move v)
         }
         _ => return false
     }

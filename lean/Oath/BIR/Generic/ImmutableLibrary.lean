@@ -1,12 +1,10 @@
-import Oath.BIR.Loop
-import Oath.BIR.Signed
-import Oath.BIR.Slice
+import Oath.BIR.Generic.ImmutableSimulation
 
 /- Pin the small set of definitions used by the Library translation at
    their *relocated* addresses. The sequence/search lemmas between them
    are ordinary checked declarations; the interpretation never uses their
    names, the producer's dependency graph or a bounded evaluator. -/
-namespace Oath.BIR.Slice
+namespace Oath.BIR.Generic.Immutable
 open Term Model
 
 abbrev listT (A : Term) := con .list ⋆ A
@@ -43,32 +41,43 @@ def Pin.entry : Pin → Nat × Term
   | .read => (386,lam lists (lam N (glob 241 ⋆ N ⋆ Z ⋆ (glob 323 ⋆ N ⋆ ♯0 ⋆ ♯1))))
   | .narrow => (387,narrowBody 32)
 
-def pinned (m : Module) := BIR.pinned m && signedPins m && Loop.pinned m 202 &&
-  Pin.all.all fun s => decide (definitionAt m s.entry.1 = some s.entry.2)
+def pinned (m : Module) := libraryPins m && compactPins m && Loops.pinned m 202 &&
+  Pin.all.all fun s => decide (bodyAt m s.entry.1 = some s.entry.2)
 
 structure Pins (D : Defs) : Prop where
-  words : Signed D
+  base : Library D
+  support : ∀ w, Scalar.Support D (.compact w)
   loop : Loop.Pins D 202
   atSlot : ∀ s : Pin, Red D (glob s.entry.1) s.entry.2
 
-theorem pins_of_checked (h : Derives [] m ps E) (p : pinned m = true) :
-    Pins (interpretation E) := by
+theorem pins_of_checked (h : Checked m D) (p : pinned m = true) : Pins D := by
   simp only [pinned,Bool.and_eq_true] at p
   obtain ⟨⟨⟨lib,a⟩,b⟩,c⟩ := p
-  refine ⟨signed_of_checked h (library_of_checked h lib) a,Loop.pins_of_checked h b,?_⟩
+  have L : Library D := by
+    intro s
+    have mem : s ∈ Symbol.all := by cases s <;> decide
+    exact h.body (of_decide_eq_true (List.all_eq_true.mp lib s mem))
+  obtain ⟨even,odd,mul⟩ := of_decide_eq_true a
+  refine ⟨L,fun _ => ⟨h.body mul,Scalar.compact_denotes L (h.body even) (h.body odd),by nofun⟩,
+    Loops.pins_of_checked h b,?_⟩
   intro s
   have all : ∀ k : Pin, k ∈ Pin.all := by intro k; cases k <;> decide
-  exact checked_def h (of_decide_eq_true (List.all_eq_true.mp c s (all s)))
+  exact h.body (of_decide_eq_true (List.all_eq_true.mp c s (all s)))
 
 def quoteList : List Nat → Term
   | [] => nil
   | n::xs => link (numeral n) (quoteList xs)
 
 theorem quote_has (D : Defs) (xs : List Nat) : Has D (quoteList xs) lists := by
-  apply Has.ofCode (seqCode .natural)
+  apply Has.ofCode (X := Seq D N (Number D)) (.list (.nat (.refl _)) (.refl _))
   induction xs with
   | nil => exact .empty (.refl _)
-  | cons n xs ih => exact .link (numeral_has D n) ih (.refl _)
+  | cons n xs ih =>
+    refine .link ?_ ih (.refl _)
+    clear ih
+    induction n with
+    | zero => exact .zero (.refl _)
+    | succ _ h => exact .succ h (.refl _)
 
 theorem quote_closed (xs : List Nat) : Closed (quoteList xs) := by
   intro σ
@@ -78,15 +87,13 @@ def compactList : List Nat → Term
   | [] => nil
   | n::xs => link (compact n) (compactList xs)
 
-def represented (xs : List Nat) := xs.all fun n => decide (n < 2^32)
-
 namespace Pins
 variable {D : Defs} (l : Pins D)
 include l
 
-theorem supported : (Encoding.compact 0).supported D := l.words.compact_supported 0
+theorem supported : Scalar.Support D (.compact 0) := l.support 0
 
-theorem number (n : Nat) : Denotes D (compact n) n := l.supported.number n
+theorem number (n : Nat) : Denotes D (compact n) n := l.supported.literal n
 
 theorem sequence (xs : List Nat) : Conv D (compactList xs) (quoteList xs) := by
   induction xs with
@@ -111,7 +118,7 @@ theorem elements (a : Conv D t (quoteList xs)) :
   | nil => exact .root .lz
   | cons x xs ih =>
     refine (Conv.root .ls).trans ((three (Red.refl (a := wordsStep)) _ _ _).conv.trans ?_)
-    exact l.words.base.both (l.words.base.fits (bits := 32) (n := x) (.refl _) (.refl _)) ih
+    exact l.base.both (Scalar.fits l.base (k := 32) (n := x) (.refl _) (.refl _)) ih
 
 theorem tail (x xs) :
     Conv D (glob 242 ⋆ N ⋆ quoteList (x::xs)) (quoteList xs) := by
@@ -125,7 +132,7 @@ theorem head (x xs) :
 
 -- No property of head_or on [] is used. A successful lookup supplies
 -- the Link constructor on which both projections have a meaning.
-theorem read (a : Conv D t (quoteList xs)) (b : Denotes D i j) (ok : xs[j]? = some n) :
+theorem read (a : Conv D t (quoteList xs)) (b : Denotes D i j) (ok : V31.nth xs j = some n) :
     Denotes D (glob 386 ⋆ t ⋆ i) n := by
   have unfoldDrop := (two (l.atSlot .drop) N (numeral j)).conv
   refine ((Conv.arg _ a).app b).trans ((two (l.atSlot .read) _ _).conv.trans
@@ -155,19 +162,20 @@ private theorem mask (w n : Nat) (h : Red D op (narrowBody w)) :
     Denotes D (op ⋆ numeral n) (n % 2^w) := by
   have pos := Nat.two_pow_pos w
   have den : Denotes D (S ⋆ cap w) (2^w) := by
-    have c := l.words.base.capacity (n := w) (.refl _)
+    have c := Scalar.capacity l.base (n := w) (.refl _)
     rw [← Nat.sub_add_cancel pos]
     exact .arg S c
-  have test := l.words.base.fits (n := n) (bits := w) (.refl _) (.refl _)
+  have test := Scalar.fits l.base (n := n) (k := w) (.refl _) (.refl _)
   refine (one h _).conv.trans ?_
   simp only [sub,sub_numeral,pushMany,push]
-  refine (l.words.base.choose N test _ _).trans ?_
+  refine (l.base.choose N test _ _).trans ?_
   split
   · rw [Nat.mod_eq_of_lt (of_decide_eq_true ‹_›)]
-  · exact l.words.base.remainder (.refl _) den pos
+  · have eq := (Scalar.divmod l.base (n := n) (.refl _) den).2
+    rwa [Scalar.remainder,ite_eq_right (Nat.ne_of_gt pos)] at eq
 
 theorem trunc (a : Denotes D x n) : Denotes D (glob 387 ⋆ x) (narrow n) :=
   (Conv.arg _ a).trans (l.mask 32 n (l.atSlot .narrow))
 
 end Pins
-end Oath.BIR.Slice
+end Oath.BIR.Generic.Immutable

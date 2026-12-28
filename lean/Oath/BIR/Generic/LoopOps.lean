@@ -227,9 +227,24 @@ theorem words_length (n : Nat) : (words x i n).length = n := by
   | zero => rfl
   | succ n ih => rw [words,List.length_cons,ih]
 
-def Next.Sound (p : Code) (l : Layout) (x : Inputs) (s : BIR.Values) (u : State)
+-- Expose the frame fact for callers which also carry immutable slots
+-- outside the scalar/owned store. A take invalidates its source.
+def keeps (j : Nat) : Action → Bool
+  | .copy d r take => decide (d ≠ .slot j ∧ (take = true → r ≠ .slot j))
+  | .drop i | .guard (.store i ..) _ => decide (j ≠ i)
+  | _ => true
+
+def Stable (op : Action) (u v : State) :=
+  ∀ j, keeps j op = true → v.frame.get (.slot j) = u.frame.get (.slot j)
+
+theorem stable_reg (u : State) (d : Nat) (v : Datum) (op : Action) :
+    Stable op u (u.write (.reg d) v) := by
+  intro j _
+  exact (assign_frame u _ _ v (by nofun)).1
+
+def Next.Sound (p : Code) (l : Layout) (x : Inputs) (s : BIR.Values) (u : State) (op : Action)
     (w : World) (o : Origin) (packet : Packets.Op (.run u)) : Next → Prop
-  | .advance f g => passes x s g → ∃ v, Agrees l x s f v ∧ packet = .tick (.run v) w.memory
+  | .advance f g => passes x s g → ∃ v, Agrees l x s f v ∧ Stable op u v ∧ packet = .tick (.run v) w.memory
   | .jump j => packet = .tick (.run (u.goto j)) w.memory
   | .fork c y n => packet = .tick (.run (u.goto (if c.eval x s then y else n))) w.memory
   | .returned a => packet = finish u w.memory (.returned (.word (a.eval x s)))
@@ -239,15 +254,15 @@ theorem emit_sound {v : Register × Option Pred} (h : Agrees l x s f u)
     (law : Scalar.passes (args (a.eval x s) (b.eval x s)) v.2 →
       v.1.Valid (args (a.eval x s) (b.eval x s)) ∧
       packet = Packets.Op.tick (.run (write u d (v.1.eval (args (a.eval x s) (b.eval x s))))) w.memory) :
-    Next.Sound p l x s u w o packet (emit f d a b v) := by
+    Next.Sound p l x s u op w o packet (emit f d a b v) := by
   intro pass
   obtain ⟨valid,eq⟩ := law (by cases v with | mk _ g => cases g <;> exact pass)
-  refine ⟨_,h.write (Item.lift_valid _ valid) _ _,?_⟩
+  refine ⟨_,h.write (Item.lift_valid _ valid) _ _,stable_reg _ _ _ _,?_⟩
   rw [Item.lift_datum]; exact eq
 
 theorem scalar_sound {op : Operation} (ok : applyScalar l f op = some next) (h : Agrees l x s f u)
     (p : Code) (w : World) (o : Origin) :
-    Next.Sound p l x s u w o (execute p w.mode u w.memory {action := op.action,origin := o}) next := by
+    Next.Sound p l x s u op.action w o (execute p w.mode u w.memory {action := op.action,origin := o}) next := by
   cases op with
   | literal d v =>
     obtain ⟨t,_,eq⟩ := Option.bind_eq_some_iff.mp ok
@@ -255,7 +270,7 @@ theorem scalar_sound {op : Operation} (ok : applyScalar l f op = some next) (h :
     · next bound =>
       cases eq
       intro _
-      refine ⟨_,h.write (v := literal t v) ?_ _ _,?_⟩
+      refine ⟨_,h.write (v := literal t v) ?_ _ _,stable_reg _ _ _ _,?_⟩
       · unfold literal; split
         · exact trivial
         · exact bound
@@ -273,15 +288,23 @@ theorem scalar_sound {op : Operation} (ok : applyScalar l f op = some next) (h :
     cases eq
     intro _
     obtain ⟨valid,live⟩ := h.live _ _ read
-    exact ⟨_,h.write valid _ _,by simp [execute,Operation.action,live]⟩
-  | drop i => cases ok; exact fun _ => ⟨_,h.drop _,rfl⟩
+    refine ⟨_,h.write valid _ _,?_,by simp [execute,Operation.action,live]⟩
+    intro j keep
+    obtain ⟨dst,src⟩ := of_decide_eq_true keep
+    cases take <;> simp [Stack.write,Frame.write,Ne.symm dst]
+    exact fun eq => False.elim (src rfl eq.symm)
+  | drop i =>
+    cases ok
+    refine fun _ => ⟨_,h.drop _,?_,rfl⟩
+    intro j keep
+    simp [release,show j ≠ i from of_decide_eq_true keep]
   | invert d r =>
     obtain ⟨b,read,eq⟩ := Option.bind_eq_some_iff.mp ok
     cases eq
     intro _
     have small : (b.eval x s).toNat < 2^1 := by cases b.eval x s <;> decide
     have src := operand_iff.mpr ⟨h.bit read,small⟩
-    refine ⟨_,h.write (v := .bit b.invert) trivial _ _,?_⟩
+    refine ⟨_,h.write (v := .bit b.invert) trivial _ _,stable_reg _ _ _ _,?_⟩
     simp only [Operation.action,execute,src,Item.datum,Cond.invert_eval]
     cases b.eval x s <;> rfl
   | cast d t v r =>
@@ -328,7 +351,7 @@ theorem scalar_sound {op : Operation} (ok : applyScalar l f op = some next) (h :
 
 theorem apply_sound {op : Op} (ok : applyOp l f op = some next) (h : Agrees l x s f u)
     (p : Code) (w : World) (o : Origin) :
-    Next.Sound p l x s u w o (execute p w.mode u w.memory {action := op.action,origin := o}) next := by
+    Next.Sound p l x s u op.action w o (execute p w.mode u w.memory {action := op.action,origin := o}) next := by
   cases op with
   | scalar a => exact scalar_sound (op := a) ok h p w o
   | fill d n r =>
@@ -340,7 +363,7 @@ theorem apply_sound {op : Op} (ok : applyOp l f op = some next) (h : Agrees l x 
       intro _
       obtain ⟨small,src⟩ := h.num read
       have cap : n < 2^64 := Nat.lt_of_le_of_lt size (by decide)
-      refine ⟨_,h.write (v := .bytes n (.fill a)) ⟨cap,fun _ _ => small⟩ _ _,?_⟩
+      refine ⟨_,h.write (v := .bytes n (.fill a)) ⟨cap,fun _ _ => small⟩ _ _,stable_reg _ _ _ _,?_⟩
       exact (fill_step (operand_iff.mpr ⟨src,small⟩) cap p w.mode w.memory d).1
     · contradiction
   | array d regs =>
@@ -351,7 +374,7 @@ theorem apply_sound {op : Op} (ok : applyOp l f op = some next) (h : Agrees l x 
       intro _
       obtain ⟨ready,valid,small⟩ := h.flagArgs good.2.2
       have cap : regs.length < 2^64 := Nat.lt_of_le_of_lt good.2.1 (by decide)
-      refine ⟨_,h.write (v := .flags regs.length) ⟨cap,?_⟩ _ _,?_⟩
+      refine ⟨_,h.write (v := .flags regs.length) ⟨cap,?_⟩ _ _,stable_reg _ _ _ _,?_⟩
       · intro j inside; simpa only [Nat.zero_add] using small j inside
       · have law := (array_words ready valid d p w.mode w.memory).1
         rw [words_length] at law
@@ -366,7 +389,7 @@ theorem apply_sound {op : Op} (ok : applyOp l f op = some next) (h : Agrees l x 
     obtain ⟨⟨size,small⟩,live⟩ := h.data arr
     obtain ⟨bound,index⟩ := h.num idx
     obtain ⟨valid,eq⟩ := elem.loaded_word (a := .load data i) (x := x) (s := s) (small _ inside)
-    refine ⟨_,h.write valid _ _,?_⟩
+    refine ⟨_,h.write valid _ _,stable_reg _ _ _ _,?_⟩
     rw [eq]
     have law := load_step (owned_view live size w.memory) (operand_iff.mpr ⟨index,bound⟩)
       (small _) d o b
@@ -382,12 +405,14 @@ theorem apply_sound {op : Op} (ok : applyOp l f op = some next) (h : Agrees l x 
     obtain ⟨⟨size,small⟩,live⟩ := h.bytes arr
     obtain ⟨bound,index⟩ := h.num idx
     obtain ⟨byte,source⟩ := h.num value
-    refine ⟨_,h.write (v := .bytes n (.put data i v)) ⟨size,?_⟩ _ _,?_⟩
+    refine ⟨_,h.write (v := .bytes n (.put data i v)) ⟨size,?_⟩ _ _,?_,?_⟩
     · intro j range
       simp only [Bytes.eval,storeByte]
       split
       · exact byte
       · exact small j range
+    · intro j keep
+      simp [Stack.write,Frame.write,show j ≠ slot from of_decide_eq_true keep]
     · have law := (store_step live size (operand_iff.mpr ⟨index,bound⟩)
         (operand_iff.mpr ⟨source,byte⟩) w.memory o b).2
       rw [accessResult,indexCase,ite_eq_left permit,ite_eq_left inside] at law
@@ -395,7 +420,7 @@ theorem apply_sound {op : Op} (ok : applyOp l f op = some next) (h : Agrees l x 
 
 theorem step_sound (ok : step p l f = some (next,o)) (h : Agrees l x s f u) (w : World) :
     ∃ i, fetch p (point u) = some i ∧
-      Next.Sound p l x s u w o (execute p w.mode u w.memory i) next := by
+      Next.Sound p l x s u i.action w o (execute p w.mode u w.memory i) next := by
   obtain ⟨i,hit,more⟩ := Option.bind_eq_some_iff.mp ok
   obtain ⟨op,_,eq⟩ := Option.bind_eq_some_iff.mp more
   split at eq

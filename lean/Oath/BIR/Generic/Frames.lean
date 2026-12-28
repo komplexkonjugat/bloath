@@ -131,6 +131,8 @@ structure Tail where
   caps : List CallCaps
   muts : List (Nat × List (List (List MutStep)))
   exportName : Option Bytes
+  exportStart : Nat
+  exportStop : Nat
   targetMask : Nat
   signalSafe : Bool
   targetFeatures : Nat
@@ -138,8 +140,15 @@ structure Tail where
 def tailFields (l : Layout) : Read Tail := do
   let caps := vector do return CallCaps.mk (← u64) (← vector uint) (← opt uint)
   let muts := vector do return (← uint,← vector (vector (vector mutStep)))
-  return ⟨← bit,← opt (enumDef l.types.length),← vector (wired l),← vector uint,← caps,← muts,
-    ← opt string,← byte,← bit,← uint 65535⟩
+  let arena ← bit
+  let fails ← opt (enumDef l.types.length)
+  let services ← vector (wired l)
+  let needs ← vector uint
+  let calls ← caps
+  let writes ← muts
+  let first ← position l.stop
+  let name ← opt string
+  return ⟨arena,fails,services,needs,calls,writes,name,first,← position l.stop,← byte,← bit,← uint 65535⟩
 
 def Tail.clean (t : Tail) :=
   !t.arena && t.fails.isNone && t.services.isEmpty && t.needs.isEmpty &&

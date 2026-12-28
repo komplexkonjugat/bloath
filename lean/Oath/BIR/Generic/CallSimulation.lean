@@ -14,7 +14,7 @@ def After (p : Code) (w : World) (tail : Tail) (ty : Ty) (e : Exit) : Reply → 
     | [] => e = .returned (value ty a b)
     | f::rest => Fits ty a b → Execution p (.run (f.resume rest (value ty a b)),
         {w with memory := w.memory.leave}) e
-  | .denied => e = .denied
+  | .denied => tail = [] ∧ e = .denied
   | .fault => False
 
 def Returns (p : Code) (mode : Mode) (cut : Option Cut) (more : Nat → Reply) :=
@@ -125,7 +125,7 @@ theorem check_pass {pair : Bool} (ok : After p w tail ty e (observe mode pair x 
 def paired (cut : Option Cut) := cut.any fun c => isPair c.result
 
 theorem walk_sound {w : World} (ok : walk p ls cut inner ty depth budget s = some (t,left))
-    (h : Valid x s) (top : inner = false → tail = [])
+    (h : Valid x s)
     (callsReturn : Returns p w.mode cut more)
     (answer : After p w tail ty e (observe w.mode (paired cut) x more t)) :
     Execution p (.run (realize x tail s),active w s) e := by
@@ -161,11 +161,11 @@ theorem walk_sound {w : World} (ok : walk p ls cut inner ty depth budget s = som
         simp only [observe,Bool.and_eq_true,Bool.not_eq_true',List.isEmpty_iff] at answer
         split at answer
         · next denied =>
+          obtain ⟨top,exit⟩ := answer
           have empty : (realize x tail s).saved = [] := by
-            simp only [realize,denied.2.1.2,top denied.2.1.1,List.map_nil,List.nil_append]
+            simp only [realize,denied.2.1.2,top,List.map_nil,List.nil_append]
           have stop := (entry_denied p w.mode (realize x tail s) kind o).mpr ⟨denied.1,empty,denied.2.2⟩
-          change e = .denied at answer
-          rw [answer,← stop]
+          rw [exit,← stop]
           exact .prepend hit (active w s) law .done
         · contradiction
       | ret v =>
@@ -239,7 +239,7 @@ theorem recur_sound (ok : walk p ls (some c) true c.result depth budget (formal 
     rintro n small a b out f rest w e rfl cont
     obtain ⟨live,eq⟩ := formal_valid c small (f::rest)
     rw [← eq]
-    apply walk_sound (w := {w with memory := w.memory.enter}) ok live (by nofun) ih
+    apply walk_sound (w := {w with memory := w.memory.enter}) ok live ih
     rw [recur] at out
     change After _ _ _ _ _ (observe w.mode (isPair c.result) (fun _ => n) _ body)
     rw [out]
@@ -253,10 +253,10 @@ theorem entry_sound {l : Layout}
     Execution p (Scalar.start l x mode) e := by
   obtain ⟨live,eq⟩ := initial_valid small
   rw [Scalar.start,← eq]
-  apply walk_sound (w := {memory := .empty,mode}) walk live (fun _ => rfl) returns
+  apply walk_sound (w := {memory := .empty,mode}) walk live returns
   cases h : observe mode (paired cut) x more t <;> rw [h] at ans
   · simp only [After,value,scalar,Bool.false_eq_true,ite_false]; exact ans
-  · exact ans
+  · exact ⟨rfl,ans⟩
   · contradiction
 
 theorem reconstruct_sound (ok : reconstruct m plan budget = some b)

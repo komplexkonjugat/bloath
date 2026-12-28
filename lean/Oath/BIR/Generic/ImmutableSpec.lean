@@ -1,10 +1,10 @@
-import Oath.BIR.SliceLeaf
+import Oath.BIR.Generic.ImmutableLeaf
 
 /- The consumer chooses four independent, transparent observations:
    domain of safety, a bound on every result, a condition for exactness,
    and a reference value. Live uses the intersection. In particular the
    condition for exactness cannot narrow either safety or substitution. -/
-namespace Oath.BIR.Slice
+namespace Oath.BIR.Generic.Immutable
 open Term Model
 
 structure Spec where
@@ -36,16 +36,16 @@ theorem sub_family (b : Body) :
 
 theorem family_denotes (l : Pins D) (calls : Computes D f call) (b : Body) (u : b.uniform)
     (xs : Inputs) :
-    Loop.Denotation D (family b f (actual xs)) (b.run (views xs) call (scalars xs)) :=
+    Loops.Denotation D (family b f (actual xs)) (b.run (views xs) call (scalars xs)) :=
   b.denotes l (l.sequences xs) calls (l.numbers xs) u
 
 namespace Spec
 variable (c : Spec)
 
-def pinned (m : Module) := c.definitions.all fun d => decide (definitionAt m d.1 = some d.2)
+def pinned (m : Module) := c.definitions.all fun d => decide (bodyAt m d.1 = some d.2)
 def Equations (D : Defs) := ∀ d ∈ c.definitions, Red D (glob d.1) d.2
-theorem equations (h : Derives [] m ps E) (p : c.pinned m = true) : c.Equations (interpretation E) :=
-  fun d a => checked_def h (of_decide_eq_true (List.all_eq_true.mp p d a))
+theorem equations (h : Checked m D) (p : c.pinned m = true) : c.Equations D :=
+  fun d a => h.body (of_decide_eq_true (List.all_eq_true.mp p d a))
 
 structure Interprets (c : Spec) (s : Meaning) : Prop where
   read : ∀ {D}, Pins D → c.Equations D → ∀ xs : Inputs, xs.map Arg.ty = c.params →
@@ -92,15 +92,15 @@ theorem sub_comparison (a b : Body) (zs : Formals) :
   simp only [comparison,holdsT,sub,sub_lift,sub_safe,sub_family]
 
 theorem specialize {body : Formals → Term} {xs : Inputs}
-    (l : Pins D) (h : Has D t (quantify c.params (body (formal c.params))))
+    (checked : Checked m D) (l : Pins D) (h : Has D t (quantify c.params (body (formal c.params))))
     (closure : ∀ σ zs, sub σ (body zs) = body (subst σ zs))
     (ty : xs.map Arg.ty = c.params) : ∃ t', Has D t' (body (actual xs)) := by
   rw [← ty,← sub_var (quantify _ _)] at h
-  obtain ⟨t',σ,p,q,_⟩ := l.specialize xs h
+  obtain ⟨t',σ,p,q,_⟩ := l.specialize checked xs h
   rw [closure,q] at p
   exact ⟨t',p⟩
 
-theorem post_sound (l : Pins D) (eq : c.Equations D) (spec : c.Interprets s)
+theorem post_sound (checked : Checked m D) (l : Pins D) (eq : c.Equations D) (spec : c.Interprets s)
     (ty : xs.map Arg.ty = c.params) (h : Has D t (c.post (actual xs) ⋆ numeral n)) :
     s.post xs n := by
   obtain ⟨_,bound,test,answer⟩ := spec.read l eq xs ty
@@ -118,13 +118,13 @@ theorem post_sound (l : Pins D) (eq : c.Equations D) (spec : c.Interprets s)
       (holdsT (inst (shift 1 cond) (numeral n)) ⇒' shift 1 (ident N (numeral n) ref))) at hh
     rw [inst_shift,inst_shift] at hh
     exact hh
-  obtain ⟨_,_,a,b⟩ := l.words.base.split_and pair
-  refine ⟨l.words.base.le_elim a (.refl _) bound,?_⟩
+  obtain ⟨_,_,a,b⟩ := checked.split l.base pair
+  refine ⟨checked.le l.base a (.refl _) bound,?_⟩
   intro ok
   rw [ok] at test
-  have result := b.applyPi (l.words.base.holds_intro test)
+  have result := checked.applyPi b (l.base.holds_intro test)
   rw [inst_shift] at result
-  exact path_number result (.refl _) answer
+  exact checked.nat result (.refl _) answer
 
 end Spec
-end Oath.BIR.Slice
+end Oath.BIR.Generic.Immutable

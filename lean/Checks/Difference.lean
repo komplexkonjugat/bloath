@@ -1,10 +1,10 @@
-import Oath.BIR.SliceCounter
+import Oath.BIR.ImmutableRoots
 
 /- A consumer of the two-view fragment. Give the specification an
    independent meaning at all represented inputs, then characterize the
    returned index using pointwise lookup, including the end of a prefix. -/
 namespace Checks.Difference
-open Oath Oath.Term Oath.BIR Oath.BIR.Slice
+open Oath Oath.Term Oath.BIR Oath.BIR.Generic.Immutable
 
 def common : List Nat → List Nat → Nat
   | [], _ | _::_, [] => 0
@@ -76,7 +76,7 @@ theorem common_denotes (l : Pins D) (defn : Red D f (lam lists (recursor ♯0)))
       refine (Conv.root .ls).trans ((three (Red.refl (a := inner (numeral x) prev)) _ _ _).conv.trans ?_)
       simp only [sub,sub_numeral,pushMany,push]
       rw [prevClosed _]
-      refine (l.words.base.choose N (l.words.base.same (m := x) (n := y) (.refl _) (.refl _)) _ _).trans ?_
+      refine (l.base.choose N (l.base.same (m := x) (n := y) (.refl _) (.refl _)) _ _).trans ?_
       by_cases e : x = y
       · simp only [common,e,decide_true,ite_true]
         exact .arg S (ih ys)
@@ -95,14 +95,14 @@ theorem interprets : claim.Interprets meaning := by
   have n := l.length (l.sequence b)
   have bound : Denotes D (glob 395 ⋆ compactList a ⋆ compactList b) (min a.length b.length) := by
     refine (two (eq (395,shorter) (by decide)) _ _).conv.trans
-      ((l.words.base.choose N (l.words.base.le m n) _ _).trans ?_)
+      ((l.base.choose N (l.base.le m n) _ _).trans ?_)
     split
     · rw [Nat.min_eq_left (of_decide_eq_true ‹_›)]
       exact m
     · rw [Nat.min_eq_right (by rename_i h; simp at h; omega)]
       exact n
   exact ⟨(two (eq (396,bindViews (within 32 (glob 395 ⋆ ♯1 ⋆ ♯0))) (by decide)) _ _).conv.trans
-      (l.words.base.fits (bits := 32) bound (.refl _)),bound,
+      (l.base.fits (bits := 32) bound (.refl _)),bound,
     (two (eq (397,bindViews Y) (by decide)) _ _).conv,
     (two (eq (398,bindViews (glob 394 ⋆ ♯1 ⋆ ♯0)) (by decide)) _ _).conv.trans
       (common_denotes l (eq (394,lam lists (recursor ♯0)) (by decide)) a b)⟩
@@ -113,10 +113,10 @@ def request (bug : Bool) : Request :=
   ⟨s!"example:example.first_diff{suffix}".toList.map Char.toNat,none,input [1,3] [1,2]⟩
 
 theorem first_diff (ok : checkGraph fuel g = true) (valid : claim.validate req bytes g = true) :
-    ∃ p, Slice.decode bytes = some p ∧ ∀ a b, represented a = true → represented b = true →
+    ∃ p, Generic.Immutable.decode bytes = some p ∧ ∀ a b, represented a = true → represented b = true →
       a.length < 2^64 → b.length < 2^64 → min a.length b.length < 2^32 →
       ∃ i, returns p (input a b) i ∧ First a b i := by
-  obtain ⟨p,h,adequate⟩ := claim.checkGraph_adequate interprets ok valid
+  obtain ⟨p,h,adequate⟩ := checked_immutable interprets ok valid
   refine ⟨p,h,?_⟩
   intro a b ha hb ma mb small
   have safe : meaning.safe (input a b) = true := by
@@ -129,10 +129,12 @@ theorem first_diff (ok : checkGraph fuel g = true) (valid : claim.validate req b
 
 theorem first_diff_bug (ok : checkGraph fuel g = true)
     (valid : claim.validateCounter (request true) (.mismatch 1 2) bytes g steps = true) :
-    (∃ p, Slice.decode bytes = some p ∧ returns p (input [1,3] [1,2]) 2 ∧
+    (∃ p, Generic.Immutable.decode bytes = some p ∧ returns p (input [1,3] [1,2]) 2 ∧
       ¬ First [1,3] [1,2] 2) ∧
     ∀ r k candidate, checkGraph k candidate = true → claim.validate r bytes candidate = false := by
-  obtain ⟨⟨p,h,_,done,_⟩,refusal⟩ := claim.checkGraph_refutes interprets ok valid
+  obtain ⟨⟨p,e,h,_,done,result,_⟩,refusal⟩ := checked_immutable_counter interprets ok valid
+  have actual := normal_outcome (n := 2) result
+  subst e
   refine ⟨⟨p,h,done,?_⟩,refusal⟩
   intro result
   have wrong := result.2.1 1 (by decide)

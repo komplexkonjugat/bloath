@@ -7,8 +7,8 @@ fn report_image(p: Program) -> WireImage fails { Problem } {
     p.check_identity()?
     let bytes = p.module.bytes.view_of()
     let image = wire_image(bytes)?
-    let bad = Problem { why: "Report frame differs from the selected link" }
-    if image.wire.entry_abi != .Report || image.wire.target != p.platform ||
+    let bad = Problem { why: "execution frame differs from the selected link" }
+    if image.wire.entry_abi != (if p.views { .Library } else { .Report }) || image.wire.target != p.platform ||
        image.entry_frame != 0 || p.module.functions.len() != image.frames.len() { fail bad }
     // write_envelope packs the outer ids separately from the function frames.
     // Check both copies, including callees never visited on the witness path.
@@ -21,6 +21,11 @@ fn report_image(p: Program) -> WireImage fails { Problem } {
     wire.module = p.module.clone()
     let bound = WireImage { wire, frames: image.frames.clone(), entry_frame: image.entry_frame }
     if !std.bytes.eq(bound.encode()?.view_of(),bytes) { fail bad }
+    if p.views {
+        for i in 0..image.frames.len() {
+            if !plain_effects(image.wire.module.functions[i].function,image.frames[i].effects) { fail bad }
+        }
+    }
     image
 }
 
@@ -35,6 +40,8 @@ struct ExecutionCertificate {
     subject: blood.Hash
     entry: OptSite
     params: Vec<Word> = []
+    // Library inputs include the exact borrowed extent, in parameter order.
+    types: Vec<ViewType> = []
     result: Word
     path: Vec<ExecutionStep> = []
     owned: bool = false
@@ -136,17 +143,28 @@ fn Trace.check_report(t: Trace, p: Program) fails { Problem } {
     let c = t.certificate
     let m = p.module
     let bad = Problem { why: "execution certificate differs from the selected contract" }
-    if p.views || c.subject != p.key || c.entry != bir_site(m,0,0,0)? || c.entry.definition != m.entry ||
+    if p.views != t.views || c.subject != p.key || c.entry != bir_site(m,0,0,0)? || c.entry.definition != m.entry ||
         c.params.len() != t.inputs || t.values.len() < t.inputs ||
         c.result.width != t.result_width || c.result.signed != t.result_signed { fail bad }
     let f = m.functions[c.entry.frame].function
     if f.params.len() != t.inputs || c.result.width != width(m,f.return_type)? ||
        c.result.signed != is_signed(m,f.return_type) { fail bad }
+    if c.types.len() != (if p.views { t.inputs } else { 0 }) { fail bad }
     for i in 0..t.inputs {
+        if p.views {
+            let ty = parameter(m,f.params[i].ty)?
+            if c.types[i] != ty { fail bad }
+            if ty.sequence() {
+                if !(t.values[i].expr is .View(v) && v == ty) || t.values[i].width != 0 ||
+                   t.values[i].signed || c.params[i].width != 0 || c.params[i].signed { fail bad }
+                continue
+            }
+        }
         if !(t.values[i].expr is .Input) || !t.values[i].has_type(m,f.params[i].ty)? ||
            c.params[i].width != t.values[i].width || c.params[i].signed != t.values[i].signed { fail bad }
     }
-    if t.views || c.owned != owns_arrays(m) || c.recursion != direct_recursion(m)? { fail bad }
+    if c.owned != (!p.views && owns_arrays(m)) || c.recursion != direct_recursion(m)? { fail bad }
+    if p.views { t.check_calls(p)? }
     if c.recursion is .Some {
         if c.visits() || c.step_start == 0 || c.step_start >= c.path.len() { fail bad }
     } else if c.step_start != 0 { fail bad }
@@ -170,6 +188,7 @@ fn Trace.check_report(t: Trace, p: Program) fails { Problem } {
     let levels: Vec<u64> = []
     let level = 0u64
     let root = c.entry.frame
+    let leaf = 0u64
     for i in 0..c.path.len() {
         if c.recursion is .Some(rec) && i == c.step_start {
             if ends.len() != 1 || levels.len() != 0 { fail bad }
@@ -190,6 +209,22 @@ fn Trace.check_report(t: Trace, p: Program) fails { Problem } {
                     (.Binary { op, .. },.Binary { op: actual, .. })
                         if blood.codec.pack(op) == blood.codec.pack(actual) => ()
                     (.Cast { kind: .Bitcast, .. },.ToSigned(_)) => ()
+                    (.LoadPlace { place, .. },.Indexed { input, index, bounds }) => {
+                        if !p.views || input >= t.inputs || index >= result || t.values[index].width != 64 ||
+                           !c.types[input].sequence() || place.root != f.params[input].slot ||
+                           place.projections.len() != 1 || t.values[result].width != 32 { fail bad }
+                        let .Index { bounds: mode, .. } = place.projections[0] else { fail bad }
+                        if blood.codec.pack(bounds) != blood.codec.pack(mode) { fail bad }
+                    }
+                    (.Call { dst, callee, .. },.Invoke { callee: target, x, y }) => {
+                        if !p.views || leaf >= c.calls.len() || x >= result || y >= result ||
+                           target != callee || t.values[result].width != 32 { fail bad }
+                        let call = c.calls[leaf]
+                        if call.at != s || call.target != bir_site(m,function_index(m,callee)?.to_u64(),0,0)? ||
+                           call.resume != bir_site(m,s.frame,s.block,s.instruction+1)? ||
+                           call.dst != dst || call.inputs != [x,y] { fail bad }
+                        leaf += 1
+                    }
                     (.LoadPlace { place, .. },.Byte { array, bounds, write: .None, .. }) |
                     (.StorePlace { place, .. },.Byte { array, bounds, write: .Some, .. }) => {
                         if !c.owned || array >= result || place.projections.len() != 1 { fail bad }
@@ -241,5 +276,5 @@ fn Trace.check_report(t: Trace, p: Program) fails { Problem } {
         }
         if i+1 == limit && levels.len() > 0 { level = levels.pop() ?? fail bad }
     }
-    if ends.len() != 0 { fail bad }
+    if ends.len() != 0 || (p.views && leaf != c.calls.len()) { fail bad }
 }

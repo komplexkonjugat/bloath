@@ -4,11 +4,11 @@ import Oath.Chunks
 import Oath.Visibility
 import Oath.BIR.Contract
 import Oath.BIR.Equiv
-import Oath.BIR.SliceEquiv
-import Oath.BIR.SliceCounter
+import Oath.BIR.ImmutableRoots
+import Oath.BIR.Generic.ImmutableRefusal
 import Oath.BIR.Release
 import Oath.BIR.Reference
-import Oath.BIR.ViewTotal
+import Oath.BIR.ImmutableWire
 import Oath.BIR.Generic.Enum
 import Oath.BIR.Generic.Legacy
 import Oath.BIR.Generic.LegacyMemory

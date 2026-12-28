@@ -45,7 +45,7 @@ theorem walk_sound (h : walk p mode n s = some t) (a : Agrees x w s f)
     have pc : f.fetch p = some ins := by
       simpa only [Frame.fetch,a.pc,a.block] using fetch
     cases ins with
-    | tuple | project | call | access => contradiction
+    | tuple | project | call => contradiction
     | memory op =>
       obtain ⟨⟨d,v,c⟩,e,rest⟩ := Option.bind_eq_some_iff.mp rest
       obtain ⟨body,ebody,last⟩ := Option.bind_eq_some_iff.mp rest

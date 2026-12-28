@@ -11,7 +11,7 @@ private def quiet : Instr → Prop
   | .binary _ _ op .. => match op with
     | .add | .sub | .mul | .div | .rem => False
     | _ => True
-  | .memory (.load ..) | .memory (.store ..) | .access .. => False
+  | .memory (.load ..) | .memory (.store ..) => False
   | _ => True
 
 private theorem unguarded (h : calculate t a b op = some (v,none)) :
@@ -94,7 +94,7 @@ private theorem scalar (h : explore p .contract cut fuel s = some t)
     obtain ⟨ins,fetch,rest⟩ := Option.bind_eq_some_iff.mp h
     have pc : f.fetch p = some ins := by simpa only [Frame.fetch,a.pc,a.block] using fetch
     cases ins with
-    | tuple | project | call | access | memory => contradiction
+    | tuple | project | call | memory => contradiction
     | const d ty n =>
       obtain ⟨v,e,r⟩ := Option.bind_eq_some_iff.mp rest
       refine .next pc trivial ?_ (ih r (a.write _ v none) denial)
@@ -191,7 +191,7 @@ private theorem structured (h : Structured.walk p .contract fuel s = some t)
     obtain ⟨ins,fetch,rest⟩ := Option.bind_eq_some_iff.mp h
     have pc : f.fetch p = some ins := by simpa only [Frame.fetch,a.pc,a.block] using fetch
     cases ins with
-    | tuple | project | call | access => contradiction
+    | tuple | project | call => contradiction
     | memory op =>
       obtain ⟨⟨d,v,c⟩,e,rest⟩ := Option.bind_eq_some_iff.mp rest
       obtain ⟨body,ebody,last⟩ := Option.bind_eq_some_iff.mp rest

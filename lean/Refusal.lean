@@ -16,7 +16,7 @@ import Checks.CallCertificates
 import Oath.BIR.CheckedRoots
 import Oath.BIR.Release
 import Oath.BIR.Reference
-import Oath.BIR.ViewTotal
+import Oath.BIR.Generic.ImmutableRefusal
 
 /- Each refusal is universal in the candidate proof. The small closed
    reductions fix the counterexample in the decoded BIR machine. The
@@ -670,7 +670,7 @@ theorem support_refused :
 def host := "x86_64-unknown-linux-gnu".toList.map Char.toNat
 def cellEdit : Opt.Request := ⟨host,.report,0,0,⟨1,7⟩,.store 1 6 7 (some 4)⟩
 def nestEdit : Opt.Request := ⟨host,.report,0,0,⟨7,3⟩,.store 1 12 13 (some 20)⟩
-def readEdit : Opt.Request := ⟨host,.library,0,0,⟨0,1⟩,.view 1 0 0 (some 1)⟩
+def readEdit : Opt.Request := ⟨host,.library,0,0,⟨0,1⟩,.load 1 0 0 (some 1)⟩
 def readDst := (readBIR.set 240 1).set 250 1
 def lateSteps := 55
 
@@ -820,7 +820,7 @@ def exportRead (b : List Nat) :=
   let header := (b.take 36 ++ [2,1,114] ++ (b.drop 37).take 83)
   header ++ [206,1] ++ (b.drop 122).take 169 ++ [1,1,114] ++ b.drop 292
 
-def releaseRead := Opt.Release.pair Slice.annotated Opt.Release.view
+def releaseRead := Opt.Release.libraryPair
   ⟨host,host,[114]⟩ readEdit readBIR readDst
 
 theorem release_refused :
@@ -833,7 +833,7 @@ theorem release_refused :
     ∀ other, other ≠ after → releaseRead before other = false := by
   have ok : releaseRead (exportRead readBIR) (exportRead readDst) = true := by decide +kernel
   exact ⟨ok,by decide +kernel,by decide +kernel,by decide +kernel,
-    fun _ h => Opt.Release.exact_candidate ok h⟩
+    fun _ h => Opt.Release.exact_view ok h⟩
 
 -- Factor at the decoder boundary. The kernel checks the actual typed
 -- instructions, both symbolic answers and the refusal for *any* encoding.
@@ -911,21 +911,119 @@ theorem interval_refused :
     check (.branch low (.branch high .other (.branch (.lit true) .other .denied)) .denied) = false ∧
     check (.branch low .other .denied) = false := by decide +kernel
 
-open Oath.BIR.Slice Checks.Views
+open Oath.BIR.Generic.Immutable Checks.Views
 
 def viewSample (bytes : List Nat) (xs : Inputs) (steps : Nat) :=
-  (Slice.decode bytes).bind fun p => Slice.observe p (views xs) steps (start p.main (scalars xs))
+  (Generic.Immutable.decode bytes).bind fun p =>
+    Generic.Immutable.runSteps p.code steps (Generic.Immutable.start xs)
+
+def ViewTrace (bytes : List Nat) (xs : Inputs) (o : Outcome) :=
+  ∃ p e, Generic.Immutable.decode bytes = some p ∧
+    Generic.Execution p.code (Generic.Immutable.start xs) e ∧ Generic.Immutable.outcome e = some o
+
+theorem generic_immutable_trace (e : viewSample bytes xs steps = some o) : ViewTrace bytes xs o := by
+  obtain ⟨p,h,run⟩ := Option.bind_eq_some_iff.mp e
+  obtain ⟨_,fin,obs⟩ := Generic.Immutable.observe_sound run
+  exact ⟨p,_,h,fin,obs⟩
+
+theorem generic_immutable_refusal {c : Spec} (spec : c.Interprets s) (h : Generic.Checked m D)
+    (ty : xs.map Arg.ty = c.params) (inside : s.safe xs = true) (trace : ViewTrace bytes xs o)
+    (wrong : ∀ n, s.post xs n → o ≠ .normal n) : c.validateWith r bytes g m = false := by
+  obtain ⟨_,_,dec,fin,obs⟩ := trace
+  obtain ⟨_,_,stop⟩ := fin.finish .start
+  apply c.refuse h spec dec ty inside stop
+  rintro n post rfl
+  exact wrong n post (Option.some.inj obs.symm)
+
+-- The last read of the mixed entry is a[0]. Change both the ownership
+-- place and the instruction to b[0]. Both links are executable and the
+-- two scalar arguments stay at their original positions.
+def pickBIR : List Nat := fixture% "views/mixed"
+def swappedBIR := (pickBIR.set 668 2).set 678 2
+def picked : Inputs := [.view (some 2) [8,5],.u64 1,.view none [9,5],.u32 17]
+
+def viewRun (bytes : List Nat) (xs : Inputs) : Option Generic.Scalar.Answer := do
+  let p ← Generic.Immutable.decode bytes
+  guard (Total.eligible p xs)
+  let b ← Generic.Immutable.recover p none
+  return b.run (views xs) (fun _ _ => .fault) (scalars xs) 0
+
+theorem generic_immutable_runs (ok : viewRun bytes xs = some (.returned n)) :
+    ViewTrace bytes xs (.normal n) := by
+  obtain ⟨p,dec,ok⟩ := Option.bind_eq_some_iff.mp ok
+  obtain ⟨_,valid,ok⟩ := Option.bind_eq_some_iff.mp ok
+  obtain ⟨_,walk,ok⟩ := Option.bind_eq_some_iff.mp ok
+  unfold guard at valid
+  split at valid
+  · next fits =>
+    exact ⟨p,_,dec,Generic.Immutable.recover_sound (k := 0) (call := fun _ _ => .fault)
+      walk (fun _ h => nomatch h) fits.1 fits.2 (Option.some.inj ok),rfl⟩
+  · contradiction
+
+theorem generic_immutable_certificate :
+    ViewTrace pickBIR picked (.normal 8) ∧ ViewTrace swappedBIR picked (.normal 9) :=
+  ⟨generic_immutable_runs (by decide +kernel),generic_immutable_runs (by decide +kernel)⟩
+
+theorem generic_immutable_swap {c : Spec} (spec : c.Interprets s) (h : Generic.Checked m D)
+    (ty : picked.map Arg.ty = c.params) (inside : s.safe picked = true)
+    (precise : ∀ n, s.post picked n → n = 8) : c.validateWith r swappedBIR g m = false := by
+  apply generic_immutable_refusal spec h ty inside generic_immutable_certificate.2
+  intro n post
+  rw [precise n post]
+  nofun
+
+-- The changed array length is well-formed on the wire. It cannot
+-- inherit the old entry signature even if both reads are in bounds.
+theorem generic_immutable_extent {c : Spec} (ty : picked.map Arg.ty = c.params) :
+    c.validateWith r (pickBIR.set 109 3) g m = false := by
+  have size : (Generic.Immutable.decode (pickBIR.set 109 3)).any (fun p =>
+      decide (p.main.params ≠ picked.map Arg.ty)) = true := by decide +kernel
+  obtain ⟨p,dec,bad⟩ := (Option.any_eq_true ..).mp size
+  exact c.refuse_signature dec (.inl (ty ▸ of_decide_eq_true bad))
+
+-- Change the width of the sequence element, change the target of the
+-- direct call, or change just one of the two Index projections.
+theorem generic_immutable_wire :
+    (Generic.Immutable.decode (readBIR.set 105 1)).isNone = true ∧
+    (Generic.Immutable.decode (callBIR.set 390 0)).isNone = true ∧
+    (Generic.Immutable.decode (readBIR.set 238 1)).isNone = true ∧
+    (Generic.Immutable.decode (readBIR.set 250 1)).isNone = true := by decide +kernel
+
+theorem generic_immutable_total (h : Generic.Checked m D) (trace : ViewTrace bytes xs o)
+    (eligible : (Generic.Immutable.decode bytes).any (fun p => decide (Total.eligible p xs)) = true)
+    (wrong : ∀ n, o ≠ .normal n) : Total.validateWith r bytes g m = false := by
+  obtain ⟨_,_,dec,fin,obs⟩ := trace
+  obtain ⟨_,_,stop⟩ := fin.finish .start
+  rw [dec,Option.any_some] at eligible
+  apply Total.refuse h dec (of_decide_eq_true eligible) stop
+  rintro n rfl
+  exact wrong n (Option.some.inj obs.symm)
+
+-- Change the literal index to 2, restrict IndexMax to 1, or reverse
+-- both scalar arguments of the leaf. The last fault belongs to the caller.
+theorem generic_immutable_faults (h : Generic.Checked m D) :
+    Total.validateWith r (Arrays.atTwo readBIR) g m = false ∧
+    Total.validateWith r (Arrays.bounded readBIR 1) g m = false ∧
+    Total.validateWith r ((callBIR.set 393 6).set 396 5) g m = false := by
+  exact ⟨generic_immutable_total h (xs := marked [1]) (o := .trap .bounds (some 1))
+      (generic_immutable_trace (steps := 2) (by decide +kernel)) (by decide +kernel) (by intro; nofun),
+    generic_immutable_total h (xs := marked [1,2,3]) (o := .proofGap (some 1))
+      (generic_immutable_trace (steps := 2) (by decide +kernel)) (by decide +kernel) (by intro; nofun),
+    generic_immutable_total h (xs := marked [0]) (o := .trap .requiresClause (some 6))
+      (generic_immutable_trace (steps := 13) (by decide +kernel)) (by decide +kernel) (by intro; nofun)⟩
 
 def Rejected (bytes : List Nat) (xs : Inputs) (o : Outcome) :=
-  (∃ p, Slice.decode bytes = some p ∧ Slice.Completes p (views xs) (scalars xs) o) ∧
+  ViewTrace bytes xs o ∧
     ∀ r fuel g, checkGraph fuel g = true → claim.validate r bytes g = false
 
 theorem mismatchView (ty : xs.map Arg.ty = claim.params) (inDomain : meaning.safe xs = true)
     (wrong : o ≠ Outcome.normal 1) (steps : Nat) (e : viewSample bytes xs steps = some o) :
     Rejected bytes xs o := by
-  obtain ⟨p,h,run⟩ := Option.bind_eq_some_iff.mp e
-  have fin := Slice.completes (Slice.observe_sound run)
-  refine ⟨⟨p,h,fin⟩,fun _ _ _ => claim.refuse interprets h ty inDomain fin.1 ?_⟩
+  have trace := generic_immutable_trace e
+  refine ⟨trace,?_⟩
+  intro r fuel g ok
+  obtain ⟨_,_,_,_,d⟩ := checkGraph_sound _ _ ok
+  apply generic_immutable_refusal interprets (checked_interface d) ty inDomain trace
   intro n post
   have eq : n = 1 := post.2 rfl
   rw [eq]
@@ -936,13 +1034,8 @@ theorem read_refused : Rejected readBIR (marked []) (.trap .bounds (some 1)) :=
 
 theorem total_refused (ok : checkGraph fuel g = true) :
     Total.validate req readBIR g = false := by
-  obtain ⟨p,h,fin⟩ := read_refused.1
-  have eligible : ∀ q, Slice.decode readBIR = some q → Total.eligible q (marked []) := by
-    have actual : (Slice.decode readBIR).any (fun q => decide (Total.eligible q (marked []))) = true := by
-      decide +kernel
-    intro q d
-    simpa [d] using actual
-  exact Total.refuse h (eligible p h) fin.1 (by intro; nofun) ok
+  obtain ⟨_,_,_,_,d⟩ := checkGraph_sound _ _ ok
+  exact generic_immutable_total (checked_interface d) read_refused.1 (by decide +kernel) (by intro; nofun)
 
 theorem call_refused : Rejected callBIR (marked [0]) (.normal 0) :=
   mismatchView rfl (by decide) (by decide) stepLimit (by decide +kernel)
@@ -989,6 +1082,15 @@ end Refusal
 #print axioms Refusal.generic_arrays
 #print axioms Refusal.generic_views
 #print axioms Refusal.generic_view_refusal
+#print axioms Refusal.generic_immutable_trace
+#print axioms Refusal.generic_immutable_refusal
+#print axioms Refusal.generic_immutable_runs
+#print axioms Refusal.generic_immutable_certificate
+#print axioms Refusal.generic_immutable_swap
+#print axioms Refusal.generic_immutable_extent
+#print axioms Refusal.generic_immutable_wire
+#print axioms Refusal.generic_immutable_total
+#print axioms Refusal.generic_immutable_faults
 #print axioms Refusal.generic_vec
 #print axioms Refusal.generic_storage_refusal
 #print axioms Refusal.generic_sink_drop
@@ -1065,6 +1167,11 @@ run_cmd
   for thm in [``Refusal.batch_envelopes, ``Refusal.batch_valid, ``Refusal.batch_hidden, ``Refusal.batch_wrong_site,
               ``Refusal.batch_spans, ``Refusal.generic_midpoint, ``Refusal.generic_words,
               ``Refusal.generic_arrays, ``Refusal.generic_views, ``Refusal.generic_view_refusal,
+              ``Refusal.generic_immutable_trace, ``Refusal.generic_immutable_refusal,
+              ``Refusal.generic_immutable_runs, ``Refusal.generic_immutable_certificate,
+              ``Refusal.generic_immutable_swap, ``Refusal.generic_immutable_extent,
+              ``Refusal.generic_immutable_wire, ``Refusal.generic_immutable_total,
+              ``Refusal.generic_immutable_faults,
               ``Refusal.generic_vec, ``Refusal.generic_storage_refusal, ``Refusal.generic_sink_drop,
               ``Refusal.generic_loans, ``Refusal.generic_borrow, ``Refusal.generic_fields,
               ``Refusal.generic_variants, ``Refusal.generic_baked, ``Refusal.generic_text,
