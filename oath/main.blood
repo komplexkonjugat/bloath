@@ -2,7 +2,7 @@ namespace oath
 
 const USAGE: str = "Blood Oath verification:
   blood-oath pin [PATH] [FUNCTION] [--as FUNCTION] [--project DIR] [--witness N] [--hash-only] [--json]
-  blood-oath goals [PATH] [FUNCTION] [--safety] [--assume PARAM:LO:HI] [--json]
+  blood-oath goals [PATH] [FUNCTION] [--safety] [--assume PARAM:LO:HI | --plan-out NEW_DIR] [--json]
   blood-oath prove [PATH] [FUNCTION] [--proof FILE.proof] [--cache DIR] [--budget N] [--costs] [--json]
   blood-oath refute [PATH] [FUNCTION] [--counterexample N] [--out FILE.ocv | --replay FILE.ocv] [--json]
   blood-oath check [PATH] [FUNCTION] [--json]
@@ -22,6 +22,7 @@ Use --dump-obligations for a proof template, --dump-callee for the selected scal
 Add --callee-proof FILE.proof or FILE.ocp to --proof to bypass scalar proof search.
 Plain prove PATH checks pinned and @oath functions. A Blood reference or optimization selects exactly one unless FUNCTION is given.
 --safety inspects local checks. --assume names a zero-based input and inclusive bounds; conditional results never authorize edits.
+--plan-out exports original.bir and an untrusted scalar safety.plan for one --safety entry.
 --proof overrides a sibling attachment for one target and bypasses cache reads.
 --budget bounds proof search (0 to 200000). --costs reports fuel, conversion, nodes and remaining budgets.
 Single-target prove accepts --out FILE.ocp (contract), FILE.ogp (graph) or FILE.ocv (counterexample). --dump prints linked goals.
@@ -35,6 +36,7 @@ struct Options {
     file: str
     inspect: bool = false
     safety: bool = false
+    plan_out: Option<str> = .None
     bounds: Vec<InputBound> = []
     refute: bool = false
     target: str = ""
@@ -103,7 +105,8 @@ fn options(args: Vec<str>) -> Option<Options> {
         let value = args[i]
         if value == "" || value.starts_with("--") { return .None }
         i += 1
-        if flag == "--assume" {
+        if flag == "--plan-out" && opt.plan_out is .None { opt.plan_out = .Some(value.clone()) }
+        else if flag == "--assume" {
             let parts = value.split(":")
             if parts.len() != 3 || opt.bounds.len() >= 64 { return .None }
             opt.bounds.push(InputBound { parameter: coordinate(parts[0]) ?? return .None,
@@ -135,6 +138,8 @@ fn options(args: Vec<str>) -> Option<Options> {
         } else { return .None }
     }
     if opt.optimization.site is .Some { opt.optimization.explain = true }
+    if opt.plan_out is .Some && (!opt.inspect || !opt.safety || !opt.can_inspect() ||
+       opt.dump_callee || opt.bounds.len() != 0 || opt.target == "") { return .None }
     if !opt.optimization.valid() || (opt.optimization.explain && opt.obligations) { return .None }
     if !opt.single() && (opt.output is .Some || opt.obligations && !opt.inspect || opt.frozen is .Some) { return .None }
     if opt.safety && (opt.refute || opt.attachment is .Some || opt.evidence is .Some || opt.cache is .Some ||
@@ -363,7 +368,13 @@ priv fn verify_target(tool: Compiler, mut batch: Checkout, input: Capture, opt: 
                       move baseline: Option<Baseline>) -> Report
     needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process }
 {
-    if baseline is .Some { return verify_contract(tool,mut batch,input,opt,target,move baseline) }
+    if baseline is .Some {
+        if opt.plan_out is .Some {
+            return Report { file: opt.file.clone(), target: target.name.clone(),
+                            reason: "a pinned comparison cannot export a scalar safety plan" }
+        }
+        return verify_contract(tool,mut batch,input,opt,target,move baseline)
+    }
     let r = if opt.safety { Report { file: opt.file.clone(), target: target.name.clone() } }
         else { verify_contract(tool,mut batch,input,opt,target,.None) }
     if !opt.can_inspect() || r.code() != 2 || r.goals != "" || r.diagnostic is .Some || r.safety is .Some { return r }

@@ -18,6 +18,26 @@ priv fn cell_width(types: Vec<compiler.BirTypeNode>, t: u32) -> Option<u64> {
     .Some(compiler.bit_width(int_type(types,t) ?? return .None))
 }
 
+// The scalar plan reuses bind.Pack for Plan, including every head,
+// difference, row result and selected (block,pc). Echo the slot/register
+// boundary and types so an independent reader can reject a stale layout.
+fn scalar_plan(m: compiler.BirModule, frame: u64, plan: oath.prover.Plan) -> Vec<u8> fails { Problem } {
+    let bad = Problem { why: "expected a closed scalar safety entry" }
+    if frame >= m.functions.len() { fail bad }
+    let f = m.functions[frame].function
+    if f.def != m.entry || f.params.any(|p| !(p.convention is .Read | .Move)) { fail bad }
+    let layout: Vec<(u64,bool)> = []
+    let ids = [s.ty for s in f.slots]
+    ids.append_move(f.reg_types.clone())
+    for id in ids {
+        if m.types.get_cloned(id.to_u64()) is .Some(.Unit) { layout.push((0u64,false)); continue }
+        let w = cell_width(m.types,id) ?? fail bad
+        let sign = int_type(m.types,id) is .Some(t) && compiler.is_signed_int(t)
+        layout.push((w,sign))
+    }
+    blood.codec.pack((1u8,(f.slots.len(),layout),plan.clone()))
+}
+
 struct SafetyData {
     consts: Vec<ResolvedConstant> = []
     compact: Vec<u32> = []
@@ -322,7 +342,11 @@ fn safety_action(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst
                 inst.ownership else { return opaque }
             if at != place || use is .Inspect || compiler.operand_reg(use) != src ||
                place.projections.any(|q| !(q is .Field)) { return opaque }
-            access_action(f,types,place,src,false)
+            let a = access_action(f,types,place,src,false)
+            // A whole-slot consuming store removes the source register
+            // and its old differences, just like a take from a slot.
+            if a.rule is .Copy && use is .Consume { a.rule = .Take }
+            a
         }
         _ if inst.ownership is .Some => opaque
         .Call { dst, callee, args } => {

@@ -1092,6 +1092,32 @@ test "safety arithmetic covers division remainder shifts products differences an
     validate_batch(src,dst.view_of(),h.requests)?
 }
 
+test "a consuming scalar store transports the value and kills the old register" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let bytes = local_image("fn f(x: u32) -> u32 {
+        let y = x
+        while y < 16 { y += 1 }
+        y
+    }")?
+    let image = safety_image(bytes.view_of())?
+    let m = image.wire.module
+    let f = m.functions[image.entry_frame].function
+    for b in f.blocks {
+        for inst in b.insts {
+            let .StorePlace { place, src } = inst.op else { continue }
+            let store = inst.clone()
+            store.ownership = .Some(.Replace { access: .Root { at: place.clone() }, src: .Acquire { reg: src } })
+            assert safety_action(f,m.types,store).rule is .Copy
+            store.ownership = .Some(.Replace { access: .Root { at: place.clone() }, src: .Consume { reg: src } })
+            let a = safety_action(f,m.types,store)
+            assert a.rule is .Take && a.dst == place.root.to_u64() && a.x == f.slots.len()+src.to_u64()
+            return
+        }
+    }
+    assert false
+}
+
 test "strict branch differences survive an affine update and must follow from every incoming edge" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {

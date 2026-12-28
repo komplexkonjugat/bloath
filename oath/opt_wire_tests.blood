@@ -1,5 +1,14 @@
 namespace oath
 
+test "scalar plan inspection needs one unconditional safety entry" {
+    assert options(["goals","p","f","--safety","--plan-out","out"]) is .Some
+    assert options(["goals","p","--safety","--plan-out","out"]) is .None
+    assert options(["prove","p","f","--safety","--plan-out","out"]) is .None
+    assert options(["goals","p","f","--plan-out","out"]) is .None
+    assert options(["goals","p","f","--assume","0:0:1","--plan-out","out"]) is .None
+    assert options(["goals","p","f","--safety","--dump-callee","--plan-out","out"]) is .None
+}
+
 test "optimization options select one proof and one canonical entry coordinate" {
     let head: Vec<str> = ["prove","p","demo.f","--explain-opt"]
     assert options(head) is .Some
