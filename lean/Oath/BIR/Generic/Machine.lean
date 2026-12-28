@@ -214,6 +214,7 @@ structure Simd where
 
 inductive Simd.Op where
   | move (src : Loc) (take : Bool)
+  | fromArray (src : Nat)
   | splat (x : Nat)
   | binary (tag x y : Nat)
   | select (mask yes no : Nat)
@@ -351,6 +352,15 @@ def read (t : Simd) (s : State) (src : Loc) : Option (List Nat) := do
   guard (xs.all (· < 2^f.width))
   return xs
 
+-- A fixed array produced by MakeTuple is an owned sequence. The
+-- type-changing Copy reads its live cells in increasing index order.
+def arrayWords (t : Simd) (s : State) (src : Nat) : Option (List Nat) := do
+  let .owned w n a ← s.frame.get (.reg src) | none
+  guard (w = t.format.width ∧ n = t.count)
+  let xs := (List.range n).map a
+  guard (xs.all (· < 2^w))
+  return xs
+
 def mask (xs : List Nat) : Datum := .owned 1 xs.length (sliceWord xs)
 
 -- Fixed arrays can be local or borrowed. In either representation
@@ -379,6 +389,7 @@ def eval (t : Simd) (s : State) (op : Op) : Option Datum := do
   let f := t.format
   match op with
   | .move src _ => return .lanes f (← t.read s src)
+  | .fromArray x => return .lanes f (← t.arrayWords s x)
   | .splat x => return .lanes f (List.replicate t.count (← operand s f.width x))
   | .binary tag x y =>
     let xs ← t.read s (.reg x)

@@ -160,6 +160,39 @@ theorem splat_iff :
       ∃ a, operand s t.format.width x = some a ∧ v = .lanes t.format (List.replicate t.count a) := by
   simp [eval,guard,Option.bind_eq_some_iff,eq_comm (a := v)]
 
+theorem fromArray_iff :
+    t.eval s (.fromArray x) = some v ↔ t.valid (.fromArray x) ∧
+      ∃ a, s.frame.get (.reg x) = some (.owned t.format.width t.count a) ∧
+        Words t.format.width t.count ((List.range t.count).map a) ∧
+        v = .lanes t.format ((List.range t.count).map a) := by
+  constructor
+  · intro ok
+    obtain ⟨_,valid,rest⟩ := Option.bind_eq_some_iff.mp ok
+    obtain ⟨xs,read,eq⟩ := Option.bind_eq_some_iff.mp rest
+    obtain ⟨u,get,rest⟩ := Option.bind_eq_some_iff.mp read
+    cases u <;> try contradiction
+    next w n a =>
+      obtain ⟨_,shape,rest⟩ := Option.bind_eq_some_iff.mp rest
+      obtain ⟨rfl,rfl⟩ := guarded shape
+      obtain ⟨_,small,vals⟩ := Option.bind_eq_some_iff.mp rest
+      cases vals; cases eq
+      exact ⟨guarded valid,a,get,⟨by rw [List.length_map,List.length_range],
+        fun _ mem => of_decide_eq_true (List.all_eq_true.mp (guarded small) _ mem)⟩,rfl⟩
+  · rintro ⟨valid,a,get,words,rfl⟩
+    have all (i : Nat) (lt : i < t.count) : a i < 2^t.format.width :=
+      words.2 _ (List.mem_map.mpr ⟨i,List.mem_range.mpr lt,rfl⟩)
+    have vals : t.arrayWords s x = some ((List.range t.count).map a) := by
+      unfold arrayWords
+      rw [get]
+      change (do
+        guard (t.format.width = t.format.width ∧ t.count = t.count)
+        let xs := (List.range t.count).map a
+        guard (xs.all (· < 2^t.format.width))
+        pure xs : Option (List Nat)) = _
+      simp [guard]
+      rw [ite_eq_left all]; rfl
+    simp [eval,guard,valid,vals]
+
 theorem binary_iff :
     t.eval s (.binary tag x y) = some v ↔ t.valid (.binary tag x y) ∧
       ∃ xs ys, t.read s (.reg x) = some xs ∧ t.read s (.reg y) = some ys ∧
@@ -205,6 +238,9 @@ theorem eval_typed (ok : t.eval s op = some v) :
   | move =>
     obtain ⟨_,xs,_,words,rfl⟩ := move_iff.mp ok
     exact ⟨xs,rfl,words⟩
+  | fromArray =>
+    obtain ⟨_,_,_,words,rfl⟩ := fromArray_iff.mp ok
+    exact ⟨_,rfl,words⟩
   | splat =>
     obtain ⟨_,a,got,rfl⟩ := splat_iff.mp ok
     refine ⟨_,rfl,List.length_replicate,fun z mem => ?_⟩
@@ -273,10 +309,49 @@ theorem simd_transport (dst src : Loc) (take : Bool) (f : FP) (n : Nat) (k : Int
     Bool.and_true _
   by_cases count : 0 < n ∧ n ≤ 64 <;> simp [FloatOp.decode,width,guard,valid,count] <;> rfl
 
--- The projection premise reduces by definition on the four register
--- encodings. The parsed row attaches the real bytes, even on failure.
-theorem Lanes.adequate (projection : project l none raw = Lanes.decode l d ty op)
-    (hit : fetch p (point s) = some i) (parsed : rowAction l none raw bytes = some (i.action,i.fields))
+-- Unlike splat and binary operations, the array conversion has an
+-- ownership mirror. Only Inspect can project a type-changing Copy.
+theorem Lanes.fromArray (dst : nth l.regs d = some ty)
+    (different : nth l.regs d ≠ nth l.regs x) :
+    project l (some (.reg d ⟨0,x⟩)) (.Copy d x) = Lanes.decode l d ty (.fromArray x) := by
+  delta project
+  simp [guard,dst,show some ty ≠ nth l.regs x from dst ▸ different]
+
+theorem Lanes.array_shape {bits : Nat} (typed : Lanes.typed l d ty bits n (.fromArray x)) :
+    nth l.regs d = some ty ∧ ∃ elem, l.reg x = some (.array elem n) ∧
+      nth l.types elem = some (.float bits) := by
+  obtain ⟨dst,src⟩ := typed
+  cases hit : l.reg x with
+  | none => rw [hit] at src; contradiction
+  | some kind =>
+    rw [hit] at src
+    cases kind <;> try contradiction
+    next elem size =>
+      obtain ⟨ty,rfl⟩ := of_decide_eq_true src
+      exact ⟨dst,elem,rfl,ty⟩
+
+theorem Lanes.wrong_copy (different : nth l.regs d ≠ nth l.regs x)
+    (wrong : own ≠ some (.reg d ⟨0,x⟩)) : project l own (.Copy d x) = none := by
+  cases own with
+  | none => rfl
+  | some transfer =>
+    cases transfer <;> try rfl
+    next a b =>
+      obtain ⟨kind,r⟩ := b
+      by_cases good : d = a ∧ x = r ∧ kind ≠ 1
+      · obtain ⟨rfl,rfl,_⟩ := good
+        have bad : kind ≠ 0 := by intro eq; cases eq; exact wrong rfl
+        delta project
+        simp [different,bad,guard]
+        all_goals rfl
+      · delta project
+        simp [good,guard]
+        all_goals rfl
+
+-- The parsed row attaches the real bytes, even on failure.
+theorem Lanes.adequate (projection : project l own raw = Lanes.decode l d ty op)
+    (ownership : (raw matches .Copy ..) || own.isNone)
+    (hit : fetch p (point s) = some i) (parsed : rowAction l own raw bytes = some (i.action,i.fields))
     (w : World) :
     i.fields = [] ∧
       ((Lanes.decode l d ty op = none ∧ dispatch p (.run s,w) = Packets.Op.request bytes) ∨
@@ -302,8 +377,12 @@ theorem Lanes.adequate (projection : project l none raw = Lanes.decode l d ty op
       have keep : op.kill = none := by cases op <;> first | rfl | contradiction
       obtain ⟨_,_,row⟩ := Option.bind_eq_some_iff.mp parsed
       rw [projected] at row
-      dsimp only [Option.isNone_none] at row
-      rw [ite_eq_left (Bool.or_true _)] at row
+      dsimp only at row
+      rw [ite_eq_left] at row
+      case hc =>
+        rcases Bool.or_eq_true_iff.mp ownership with copy|missing
+        · cases raw <;> first | rfl | contradiction
+        · exact Bool.or_eq_true_iff.mpr (.inr missing)
       have row := Prod.mk.inj (Option.some.inj row)
       have act := row.1.symm
       refine ⟨row.2.symm,.inr ⟨⟨f,n⟩,kind,shape,valid,act,fun bad => Simd.refused hit act bad w,?_⟩⟩

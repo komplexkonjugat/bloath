@@ -333,5 +333,32 @@ theorem variant_load (slot : l.slot j = some (.enumeration decl)) (owned : l.ino
   delta rowAction
   rw [hit]; rfl
 
+theorem variant_copy (slot : l.slot j = some (.enumeration decl)) (temp : nth l.slotKinds j = some 1)
+    (width : l.elementWidth ty true = some w) (arm : l.arm decl tag = some ts)
+    (index : nth ts i = some ty) (dst : nth l.regs d = some ty)
+    (known : nth l.types ty = some kind) (bytes : List Nat) :
+    let q := Place.mk j [.variant tag i ty]
+    rowAction l (some (.copy d (.root q))) (.LoadPlace d q) bytes =
+      plainOp (.variantRead d decl (.slot j) tag i bytes) := by
+  intro q
+  have hit : project l (some (.copy d (.root q))) (.LoadPlace d q) =
+      plainOp (.variantRead d decl (.slot j) tag i []) := by
+    change loadOp l _ d q = _
+    have same : fieldSource d q (some (.copy d (.root q))) = true := decide_eq_true ⟨rfl,rfl,rfl⟩
+    have owned : l.inout j = false := by simp [Layout.inout,temp]
+    delta loadOp
+    rw [same,show l.inout q.slot = false from owned,show q.fields = false from rfl,
+        show q.path = [.variant tag i ty] from rfl,show l.slot q.slot = _ from slot,dst,
+        show nth l.slotKinds q.slot = _ from temp]
+    have sameType : (some ty != some ty) = false := by
+      change (!(Nat.beq ty ty)) = false
+      rw [Nat.beq_refl]; rfl
+    simp only [sameType,width,Option.isNone_some,not_true_eq_false,ne_eq,or_self,
+      Bool.false_eq_true,ite_false,ite_true,Bool.not_true,Bool.or_self]
+    change variantOp l d decl tag i (.slot j) = _
+    simp [variantOp,arm,index,dst,known,guard,plainOp]
+  delta rowAction
+  rw [hit]; rfl
+
 end V31
 end Oath.BIR.Generic

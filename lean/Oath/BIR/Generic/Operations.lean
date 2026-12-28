@@ -85,6 +85,10 @@ def Layout.mask (l : Layout) (r n : Nat) : Bool :=
 
 def Lanes.typed (l : Layout) (d t bits n : Nat) : Simd.Op → Prop
   | .move .. => False -- only transport can validate an ownership transfer
+  | .fromArray x => nth l.regs d = some t ∧
+      (match l.reg x with
+       | some (.array elem size) => decide (nth l.types elem = some (.float bits) ∧ size = n)
+       | _ => false) = true
   | .splat x => l.reg x = some (.float bits) ∧ nth l.regs d = some t
   | .binary op x y => nth l.regs x = some t ∧ nth l.regs y = some t ∧
       (if 21 ≤ op then l.mask d n = true else nth l.regs d = some t)
@@ -302,8 +306,11 @@ def loadOp (l : Layout) (own : Option Ownership) (d : Nat) (p : Place) : Decoded
   if l.inout p.slot && !(p.singleIndex || (p.fields && l.bufferRoot p.slot)) then return none
   if p.fields then return if fieldSource d p own then fieldOp l p d true else none
   if let [.variant tag field ty] := p.path then
-    let some (.read ..) := own | return none
     let some (.enumeration decl) := l.slot p.slot | return none
+    -- Copying a scalar out of the temporary scrutinee is distinct from
+    -- borrowing a payload. A copy of an owned object stays open.
+    if own matches some (.copy ..) then
+      if nth l.slotKinds p.slot ≠ some 1 ∨ (l.elementWidth ty true).isNone then return none
     if !fieldSource d p own || nth l.regs d != some ty then return none
     return variantOp l d decl tag field (.slot p.slot)
   let some (.copy dst (.root q)) := own | do
@@ -388,7 +395,7 @@ def bufferAccess (l : Layout) (q : Place) (idx v : Nat) (load take : Bool)
   let some elem := l.bufferElem q | return none
   if take ∨ (mode matches .indexMax _) ∨ nth l.regs v ≠ some elem ∨
        l.reg idx ≠ some (.number ⟨64,false⟩) then return none
-  let some w := l.elementWidth elem | return none
+  let some w := l.elementWidth elem true | return none
   if !load && decide (nth l.slotKinds q.slot = some 4) then return none
   let shared := l.inout q.slot
   let c := if load then Check.bufGet v q.slot idx w shared else .bufSet q.slot idx v w shared
@@ -435,7 +442,7 @@ def Layout.resizeOwner (l : Layout) (p : Place) : Option (Nat × Nat) := do
   let role ← nth l.slotKinds p.slot
   guard ((role = 0 ∨ role = 1 ∨ role = 3) ∧ !l.compactStore p)
   let t ← l.bufferElem p
-  return (t,← l.elementWidth t)
+  return (t,← l.elementWidth t true)
 
 -- Only this projection loses information. Unmodeled operations, modes
 -- and transfers still have their full typed payload in the source row.
@@ -445,8 +452,11 @@ def project (l : Layout) (own : Option Ownership) : Operation → Decoded
   | .Const d (.scalar k v) => literal l d k v
   | .Copy d x => do
     let some (.reg a b) := own | none
-    guard (d = a ∧ x = b.reg ∧ b.kind ≠ 1 ∧ nth l.regs d = nth l.regs x)
-    transport (l.reg d) (.reg d) (.reg x) false
+    guard (d = a ∧ x = b.reg ∧ b.kind ≠ 1)
+    if nth l.regs d = nth l.regs x then transport (l.reg d) (.reg d) (.reg x) false
+    else
+      guard (b.kind = 0)
+      Lanes.decode l d (← nth l.regs d) (.fromArray x)
   | .Unary d t (k,s) x => unaryOp l d t k x s
   | .Binary d t (k,s) x y => binaryOp l d t k x y s
   | .Cast d a b k x => castOp l d a b k x
@@ -506,7 +516,7 @@ def project (l : Layout) (own : Option Ownership) : Operation → Decoded
   | .BufFilled d count ty src => do
     guard (l.reg d = some (.buffer ty) ∧ l.reg count = some (.number ⟨64,false⟩) ∧
       nth l.regs src = some ty)
-    plainOp (.resize (.filled d count src (← l.elementWidth ty)))
+    plainOp (.resize (.filled d count src (← l.elementWidth ty true)))
   | .BufPush p src => do
     let (ty,w) ← l.resizeOwner p
     guard (nth l.regs src = some ty)
