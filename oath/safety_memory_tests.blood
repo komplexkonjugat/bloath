@@ -20,7 +20,7 @@ test "linked view and owned buffer guards bind every bounds field" provide {
             x ^ v[0]
         }",false)
     ] {
-        let bytes = local_image(body)?
+        let (bytes,source) = local_entry(body)?
         let src = bytes.view_of()
         let image = safety_image(src)?
         let frame = image.entry_frame
@@ -31,14 +31,21 @@ test "linked view and owned buffer guards bind every bounds field" provide {
         let m = image.wire.module
         let f = m.functions[frame].function
         let data = safety_data(m,f)
-        let plan = export_safety_plan(image,.Some(p.clone()),SafetyReview {})?
+        let review = review_safety(src,image,source,.Some(p.clone()))?
+        let plan = export_safety_plan(image,.Some(p.clone()),review)?
         assert plan[0] == 2 && plan == safety_plan_bytes(m,frame,p.plan,false)?
         let ops = [compiler.bir_op_name(f.blocks[r.site.block].insts[r.site.instruction].op) for r in p.requests]
         if view_load {
             assert ops == ["LoadPlace"] && p.requests[0].spans.len() == 2
             assert p.requests[0].spans[0].role == "ownership" && p.requests[0].spans[1].role == "bounds"
+            assert review.inferred.len() == 1 && export_safety_plan(image,.None,review)? != plan
+            review.inferred = []
+            assert (try export_safety_plan(image,.Some(p.clone()),review)) is .Err
         } else {
             assert ops == ["BufPop","BufGet"] && p.requests.all(|r| r.spans.len() == 1 && r.spans[0].role == "bounds")
+            // Stock Blood cannot re-establish these two promotions. The
+            // edit is never evidence for a new original's premises.
+            assert (try inferred_guards(dst.view_of(),safety_image(dst.view_of())?)) is .Err
         }
         for r in p.requests {
             for span in r.spans {
@@ -63,6 +70,49 @@ test "linked view and owned buffer guards bind every bounds field" provide {
     }
 }
 
+test "a stock BufPop must be replayed and cannot become an edit or a guard-free entry" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let bytes = local_image("fn f(n: u64) -> u8 {
+        let v = Vec.filled(n,3u8)
+        if v.len() > 0 { v.items.pop() } else { 0 }
+    }")?
+    let src = bytes.view_of()
+    let image = safety_image(src)?
+    let .Some(stock) = inferred_guards(src,image)? else { assert false; return }
+    assert stock.sites.len() == 1 && stock.usage.fuel > 0
+    let k = stock.sites[0]
+    assert image.wire.module.functions[k.frame].function.blocks[k.block].insts[k.instruction].op is .BufPop { bounds: .Proved, .. }
+    assert (try image.request(k)) is .Err
+    assert export_safety_plan(image,.None,SafetyReview { inferred: [k] })?[0] == 2
+    assert (try export_safety_plan(image,.None,SafetyReview { guard_free: true })) is .Err
+}
+
+test "IndexMax requires the absolute bound as well as a live length" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let bytes = local_image("fn f(b: [u8]) -> u8 { if b.len() == 8 { b[7] } else { 0 } }")?
+    let image = safety_image(bytes.view_of())?
+    let .Some(v) = inferred_indices(bytes.view_of(),image)? else { assert false; return }
+    let site = v.sites[0]
+    let inst = image.wire.module.functions[site.frame].function.blocks[site.block].insts[site.instruction].clone()
+    let .LoadPlace { dst, place } = inst.op else { assert false; return }
+    let .Index { index, elem_ty, .. } = place.projections[0] else { assert false; return }
+    for max in [7u64,6u64] {
+        let path = place.clone()
+        path.projections[0] = .Index { index, elem_ty, bounds: .IndexMax { max } }
+        let row = inst.clone()
+        row.op = .LoadPlace { dst, place: path.clone() }
+        row.ownership = .Some(.Copy { dst, access: .Root { at: path } })
+        image.wire.module.functions[site.frame].function.blocks[site.block].insts[site.instruction] = move row
+        let original = image.encode()?
+        let linked = safety_image(original.view_of())?
+        assert inferred_indices(original.view_of(),linked)? is .None
+        assert (try export_safety_plan(linked,.None,SafetyReview { guard_free: true })) is .Err
+        assert (inferred_guards(original.view_of(),linked)? is .Some) == (max == 7)
+    }
+}
+
 test "filled length comes from the live count and cannot survive replacement" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
@@ -78,6 +128,10 @@ test "filled length comes from the live count and cannot survive replacement" pr
     let .Some(replayed) = inferred_indices(src,image)? else { assert false; return }
     assert replayed.sites.len() == 2 && replayed.usage.fuel > 0
     let review = SafetyReview { inferred: replayed.sites.clone() }
+    assert (try export_safety_plan(image,.None,review)) is .Err
+    let .Some(all) = inferred_guards(src,image)? else { assert false; return }
+    assert all.sites.len() == 3 && all.sites[0] == replayed.sites[0] && all.sites[1] == replayed.sites[1]
+    review.premises.push(all.sites[2])
     assert export_safety_plan(image,.None,review)?[0] == 2
     review.inferred[0].instruction = 0
     assert (try export_safety_plan(image,.None,review)) is .Err

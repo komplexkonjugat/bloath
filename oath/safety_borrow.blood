@@ -58,7 +58,10 @@ priv fn inferred_flow(image: WireImage) -> (oath.prover.Flow,Vec<Vec<u64>>) fail
                 row.push(j)
                 a = oath.prover.Action { rule: .PureOpaque, dst: guard.dst }
             }
-            a.checked = !a.checked && a.rule is .Load | .Store | .Pop && stock_index(f,m.types,inst,a)
+            // A prefix proof only checks length. IndexMax needs the full
+            // replay, which also proves the original absolute upper bound.
+            a.checked = !a.checked && a.rule is .Load | .Store | .Pop && stock_index(inst) &&
+                        index_max(inst) is .None
             ops.push(a)
             row.push(j)
         }

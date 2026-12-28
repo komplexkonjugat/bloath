@@ -22,6 +22,12 @@ struct SafetyReview {
     guard_free: bool = false
     checked: Vec<SafetyGoal> = []
     inferred: Vec<OptSite> = []
+    // Keep inferred access counts stable when a loop also has arithmetic
+    // premises. Both lists are read-only and replayed in original order.
+    @std.Json(omit_empty: true)
+    premises: Vec<OptSite> = []
+    @std.Json(omit_empty: true)
+    open_arithmetic: Vec<OptSite> = []
     @std.Json(omit_empty: true)
     stock_only: Vec<OptSite> = []
     remaining: Vec<SafetyGoal> = []
@@ -58,7 +64,7 @@ fn SafetyReview.render_open(s: SafetyReview, file: str) -> str {
 // Inspection and project builds must agree on when local safety is complete.
 fn SafetyReview.complete(s: SafetyReview) -> bool {
     (s.guard_free || s.checked.len()+s.inferred.len() != 0) && s.remaining.len() == 0 &&
-        s.unmodeled.len() == 0 && s.conditional.len() == 0 && s.stock_only.len() == 0
+        s.unmodeled.len() == 0 && s.conditional.len() == 0 && s.stock_only.len() == 0 && s.open_arithmetic.len() == 0
 }
 
 fn SafetyReview.render(s: SafetyReview, file: str) -> str {
@@ -68,6 +74,8 @@ fn SafetyReview.render(s: SafetyReview, file: str) -> str {
     let text = "  safety      ${s.checked.len()+s.inferred.len()} proved, ${s.remaining.len()+s.stock_only.len()} remaining$open (read-only)\n"
     if s.guard_free { text = "  safety      guard-free function, all operations checked (read-only)\n" }
     for site in s.inferred { text.push("  proved      ${site.label()} guard (already inferred by Blood)\n") }
+    for site in s.premises { text.push("  premise     ${site.label()} arithmetic guard proved\n") }
+    for site in s.open_arithmetic { text.push("  premise     ${site.label()} arithmetic guard unverified\n") }
     for site in s.stock_only { text.push("  goal        ${site.label()} index < length (inferred by Blood, unverified by Blood Oath)\n") }
     for row in s.checked {
         text.push("  proved      ${row.site.label()} ${row.operation}: ${row.obligation} at ${row.at.render(file)}\n")
@@ -152,16 +160,23 @@ fn stock_arithmetic(inst: compiler.BirInst) -> bool {
 
 // Inventory the bounds mode even if the element or its ownership
 // transfer is unsupported. Only a modeled operation can enter replay.
-priv fn stock_index(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst: compiler.BirInst,
-                    a: oath.prover.Action) -> bool {
+priv fn stock_index(inst: compiler.BirInst) -> bool {
     match inst.op {
-        .StrByte { bounds: .Proved, .. } | .BufGet { bounds: .Proved, .. } |
-        .BufSet { bounds: .Proved, .. } | .BufPop { bounds: .Proved, .. } => true
-        .LoadPlace { place, .. } | .StorePlace { place, .. } if a.rule is .Opaque ||
-            types.get_cloned(f.slots[place.root.to_u64()].ty.to_u64()) is .Some(.View) =>
-            place.projections.any(|q| q is .Index { bounds: .Proved, .. })
-        _ => !a.checked && a.rule is .Load && a.x < f.slots.len() && types[f.slots[a.x].ty.to_u64()] is .Slice
+        .StrByte { bounds, .. } | .BufGet { bounds, .. } |
+        .BufSet { bounds, .. } | .BufPop { bounds, .. } => !(bounds is .Checked)
+        .LoadPlace { place, .. } | .StorePlace { place, .. } =>
+            place.projections.any(|q| q is .Index { bounds: .Proved | .IndexMax, .. })
+        _ => false
     }
+}
+
+priv fn index_max(inst: compiler.BirInst) -> Option<u64> {
+    if inst.op is .LoadPlace { place, .. } | .StorePlace { place, .. } {
+        for q in place.projections {
+            if q is .Index { bounds: .IndexMax { max }, .. } { return .Some(max) }
+        }
+    }
+    .None
 }
 
 // A by-place argument can evaluate an index inside the call instruction,
@@ -173,7 +188,7 @@ priv fn SafetyReview.argument_bounds(mut s: SafetyReview, args: Vec<compiler.Bir
         let .ByPlace { place, .. } = args[i] else { continue }
         for q in place.projections {
             let .Index { bounds, .. } = q else { continue }
-            if bounds is .Proved { stock = true }
+            if !(bounds is .Checked) { stock = true }
             if bounds is .Checked {
                 s.remaining.push(SafetyGoal { site, operation: compiler.bir_op_name(inst.op),
                     at: source.location(inst.origin), obligation: "argument ${i+1}: index < length" })
@@ -248,10 +263,20 @@ fn review_safety(src: [u8], image: WireImage, source: Source, proof: Option<Safe
     let frame = image.entry_frame
     let f = m.functions[frame].function
     if mutable_sequence(m,frame) is .Some(why) { s.unmodeled_once(why) }
-    if bounds.len() == 0 && inferred_indices(src,image)? is .Some(v) {
-        s.inferred = v.sites.clone()
-        s.nodes += v.nodes
-        s.fuel += v.usage.fuel
+    if bounds.len() == 0 {
+        let inferred = inferred_guards(src,image)?
+        // Prefix-only inspection remains available for borrowed reads.
+        // Any omitted stock or arithmetic premise prevents export.
+        if inferred is .None { inferred = inferred_indices(src,image)? }
+        if inferred is .Some(v) {
+            let indexed = v.sites.any(|k| stock_index(f.blocks[k.block].insts[k.instruction]))
+            for k in v.sites {
+                if indexed && stock_arithmetic(f.blocks[k.block].insts[k.instruction]) { s.premises.push(k) }
+                else { s.inferred.push(k) }
+            }
+            s.nodes += v.nodes
+            s.fuel += v.usage.fuel
+        }
     }
     if proof is .Some(batch) {
         let verdict = replay_safety(src,frame,batch,bounds)?
@@ -265,15 +290,8 @@ fn review_safety(src: [u8], image: WireImage, source: Source, proof: Option<Safe
     let eligible = s.unmodeled.len() == 0
     s.inventory(f,m.types,source,proof,.Some(m.entry),safety_data(m,f,image.calls),frame)
     if bounds.len() == 0 && proof is .None && safety_admission(f,source) && s.inferred.len() == 0 &&
-       s.remaining.len() == 0 && s.stock_only.len() == 0 && eligible &&
+       s.remaining.len() == 0 && s.stock_only.len() == 0 && s.open_arithmetic.len() == 0 && eligible &&
        (s.unmodeled.len() == 0 || f.blocks.len() != 0 && f.blocks[0].term is .Switch) {
-        if s.unmodeled.len() == 0 && f.blocks.any(|b| b.insts.any(|i| stock_arithmetic(i))) &&
-           inferred_arithmetic(src,image)? is .Some(v) {
-            s.inferred = move v.sites
-            s.nodes += v.nodes
-            s.fuel += v.usage.fuel
-            return s
-        }
         // An exhaustive entry switch can discharge its fallback trap
         // and matching reads together. On refusal keep the raw inventory.
         match guard_free_flow(src,image,source.params,.Some(source.clone()))? {
@@ -291,10 +309,41 @@ fn review_safety(src: [u8], image: WireImage, source: Source, proof: Option<Safe
     s
 }
 
+priv fn shared_buffer(f: compiler.BirFunction, inst: compiler.BirInst) -> Option<u32> {
+    let root = match inst.op {
+        .BufGet { source: .Place { place }, .. } | .BufSet { place, .. } => place.root
+        _ => return .None
+    }
+    if f.slots.get_view(root.to_u64()) is .Some(slot) && slot.kind is .ParamInout { .Some(root) } else { .None }
+}
+
+// For a caller-owned buffer, report the read and write sites together.
+// A partial selection cannot close the buffer's obligations if another
+// access to that same incoming slot still needs its checked guard.
+priv fn open_buffers(f: compiler.BirFunction, proof: Option<SafetyProof>) -> Set<u32> {
+    let open = Set.new<u32>()
+    if !f.params.any(|p| p.convention is .Inout) { return move open }
+    for b in f.blocks {
+        for j in 0..b.insts.len() {
+            let inst = b.insts[j]
+            let root = shared_buffer(f,inst) ?? continue
+            if stock_index(inst) { continue }
+            if proof is .Some(p) && p.support.len() == 0 && p.plan.sites.contains((b.id.to_u64(),j)) { continue }
+            open.insert(root)
+        }
+    }
+    move open
+}
+
 fn SafetyReview.inventory(mut s: SafetyReview, f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>,
                           source: Source, proof: Option<SafetyProof>, entry: Option<u32> = .None,
                           data: SafetyData = SafetyData {}, frame: u64 = 0) {
     if f.budget is .Some { s.unmodeled_once("function budget") }
+    let open = open_buffers(f,proof)
+    if open.len() != 0 {
+        s.inferred = [k for k in s.inferred if !(shared_buffer(f,f.blocks[k.block].insts[k.instruction]) is .Some(root) &&
+                                                open.contains(root))]
+    }
     for b in f.blocks {
         // The terminator follows the last instruction in the v31 frame.
         let end = OptSite { definition: f.def, frame, block: b.id.to_u64(), instruction: b.insts.len() }
@@ -313,15 +362,17 @@ fn SafetyReview.inventory(mut s: SafetyReview, f: compiler.BirFunction, types: V
                 for (block,read) in d.reads { if block == b.id.to_u64() { a = read } }
             }
             let site = OptSite { definition: f.def, frame, block: b.id.to_u64(), instruction: j }
-            if a.rule is .Opaque && borrowed_index(f,types,inst,data) is .None {
+            if a.rule is .Opaque && borrowed_index(f,types,inst,data) is .None ||
+               open.len() != 0 && shared_buffer(f,inst) is .Some(root) && open.contains(root) {
                 s.record_open(site,compiler.bir_op_name(inst.op),source.location(inst.origin))
             }
             if inst.op is .Call { args, .. } | .CallFn { args, .. } | .CCall { args, .. } {
                 s.argument_bounds(args,inst,source,site)
                 continue
             }
-            if stock_index(f,types,inst,a) && !s.inferred.contains(site) {
-                s.stock_only.push(site)
+            if stock_index(inst) && !s.inferred.contains(site) { s.stock_only.push(site) }
+            if stock_arithmetic(inst) && !s.inferred.contains(site) && !s.premises.contains(site) {
+                s.open_arithmetic.push(site)
             }
             let row = safety_goal(inst,types,source,site) ?? continue
             if proof is .Some(p) && p.support.len() == 0 && p.plan.sites.contains((site.block,j)) {
@@ -483,9 +534,18 @@ priv fn inspect_safety(tool: Compiler, mut batch: Checkout, input: Capture, opt:
         r.reason = "no complete proof; open operations and remaining checks are retained"
     }
     if opt.plan_out is .Some(path) {
-        let candidate = export_safety_plan(image,proof,s)?
-        publish_opt(path,[OptFile { name: "original.bir", bytes: [b for b in src] },
-                          OptFile { name: "safety.plan", bytes: candidate }])?
+        if r.verdict != "PROVED" { fail Problem { why: "incomplete safety review" } }
+        let files: Vec<OptFile> = [OptFile { name: "original.bir", bytes: [b for b in src] },
+                                   OptFile { name: "safety.plan", bytes: export_safety_plan(image,proof,s)? }]
+        if proof is .Some(p) {
+            let dst = batch_bytes(src,p.requests)?
+            validate_batch(src,dst.view_of(),p.requests)?
+            files.push(OptFile { name: "edited.bir", bytes: move dst })
+            if s.inferred.len() != 0 {
+                files.push(OptFile { name: "inferred.plan", bytes: export_safety_plan(image,.None,s)? })
+            }
+        }
+        publish_opt(path,files)?
     }
     r.safety = .Some(move s)
     r
@@ -499,17 +559,30 @@ fn export_safety_plan(image: WireImage, proof: Option<SafetyProof>, review: Safe
 {
     let m = image.wire.module
     let frame = image.entry_frame
+    let bad = Problem { why: "no closed safety plan to export" }
+    if !review.complete() { fail bad }
+    let f = m.functions[frame].function
+    let required: Vec<OptSite> = []
+    for b in f.blocks {
+        for j in 0..b.insts.len() {
+            if stock_index(b.insts[j]) || stock_arithmetic(b.insts[j]) {
+                required.push(OptSite { definition: f.def, frame, block: b.id.to_u64(), instruction: j })
+            }
+        }
+    }
+    if required.len() != review.inferred.len()+review.premises.len() ||
+       required.any(|k| !review.inferred.contains(k) && !review.premises.contains(k)) { fail bad }
     if proof is .Some(p) {
         if p.support.len() != 0 { fail Problem { why: "conditional safety plan" } }
+        if [r.site for r in p.requests] != [g.site for g in review.checked] { fail bad }
         return safety_plan_bytes(m,frame,p.plan,false)?
     }
-    let bad = Problem { why: "no closed safety plan to export" }
     if review.inferred.len() == 0 && !review.guard_free { fail bad }
     let flow = safety_flow(m,frame,true,image.calls)?
     let plan = propose_ranges(flow) ?? fail bad
     if plan.results.any(|row| row.any(|r| r.shape is .Unknown)) { fail bad }
     plan.sites = []
-    for k in review.inferred {
+    for k in required {
         if k.definition != m.entry || k.frame != frame || k.block >= flow.blocks.len() ||
            k.instruction >= flow.blocks[k.block].ops.len() { fail bad }
         let a = flow.blocks[k.block].ops[k.instruction]
