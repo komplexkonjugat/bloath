@@ -25,9 +25,6 @@ def validateWith (r : Request) (bytes : List Nat) (g : Graph) (m : Module) :=
     decide (l.image.main.name = r.name ∧ l.callee.name = r.leaf ∧ eligible l.image r.witness ∧
       rootAt m (Graph.start g i) = some (entry l.image.main.params l.body l.callee.code))
 
-def validate (r : Request) (bytes : List Nat) (g : Graph) :=
-  validateWith r bytes g (Graph.statements g)
-
 structure Adequate (r : Request) (p : Image) : Prop where
   selected : p.main.name = r.name ∧ ∃ c : Callee, c.name = r.leaf ∧ c.Verified p
   all : ∀ xs, eligible p xs → ∃ n, returns p xs n

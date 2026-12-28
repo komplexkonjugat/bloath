@@ -69,9 +69,6 @@ def validateWith (r : Request) (bytes : List Nat) (g : Graph) (m : Module) :=
   let i := g.length-1
   (linkRun bytes g i).any fun l => Immutable.pinned m && c.pinned m && c.roots r g m i l
 
-def validate (r : Request) (bytes : List Nat) (g : Graph) :=
-  c.validateWith r bytes g (Graph.statements g)
-
 def Returns (s : Meaning) (p : Image) (xs : Inputs) := ∃ n, returns p xs n ∧ s.post xs n
 
 structure Adequate (c : Spec) (r : Request) (s : Meaning) (p : Image) : Prop where

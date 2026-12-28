@@ -9,6 +9,22 @@ import Oath.BIR.Generic.ImmutableTotal
 namespace Oath.BIR
 open Generic
 
+namespace Generic.Immutable
+
+def Spec.validate (c : Spec) (r : Request) (bytes : List Nat) (g : Graph) :=
+  c.validateWith r bytes g (Graph.statements g)
+
+def Spec.validateSwap (c : Spec) (a b : Request) (left right : List Nat) (g : Graph) :=
+  c.swapWith a b left right g (Graph.statements g)
+
+def Spec.validateCounter (c : Spec) (point : Request) (failure : Failure) (bytes : List Nat)
+    (g : Graph) (steps : Nat) := c.counterWith point failure bytes (Graph.statements g) steps
+
+def Total.validate (r : Request) (bytes : List Nat) (g : Graph) :=
+  validateWith r bytes g (Graph.statements g)
+
+end Generic.Immutable
+
 theorem checked_immutable {c : Immutable.Spec} (spec : c.Interprets s)
     (ok : checkGraph fuel g = true) (accepted : c.validate req bytes g = true) :
     ∃ p, Immutable.decode bytes = some p ∧ c.Adequate req s p := by

@@ -32,7 +32,7 @@ def Effect.eval (xs : Views) (call : Oracle) (x : Scalar.Inputs) (s : BIR.Values
     if i < 2^32 ∧ j < 2^32 ∧ i < j then
       match call i j with
       | .returned n => some n
-      | _ => none
+      | .fault | .denied => none
     else none
 
 def effect (p : Main) (target : Option Nat) (f : Store) : Access → Option (Nat × Effect)

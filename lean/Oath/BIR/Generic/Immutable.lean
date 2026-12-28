@@ -165,7 +165,7 @@ inductive Arg where
   | u32 (n : Nat)
   | u64 (n : Nat)
   | view (count : Option Nat) (xs : List Nat)
-  deriving Repr, DecidableEq
+  deriving DecidableEq
 
 def Arg.ty : Arg → Ty
   | .u32 _ => .u32
@@ -178,7 +178,7 @@ def Arg.value : Arg → Nat
 
 def Arg.elements : Arg → List Nat
   | .view _ xs => xs
-  | _ => []
+  | .u32 _ | .u64 _ => []
 
 def represented (xs : List Nat) := xs.all fun n => decide (n < 2^32)
 

@@ -133,8 +133,7 @@ theorem Effect.denotes (l : Pins D) (views : Represents D v xs) (calls : Compute
     · rw [ite_eq_left valid]
       cases u : call (a.eval x w) (b.eval x w) <;> rw [u] at result
       all_goals
-        simp only [valid.1,valid.2.1,valid.2.2,Answer.normal,Bool.false_eq_true,true_and,
-          ite_true,ite_false]
+        simp only [valid.1,valid.2.1,valid.2.2,true_and]
         first | exact .refl _ | exact ih _ result
     · rw [ite_eq_right valid,ite_eq_right (fun h => valid ⟨h.1.1,h.1.2,h.2.1⟩)]
 

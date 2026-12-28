@@ -44,9 +44,6 @@ def swapWith (a b : Request) (left right : List Nat) (g : Graph) (m : Module) :=
             context p.image = context q.image ∧
             rootAt m (m.length-1) = some (c.equality p.body q.body p.callee.code q.callee.code))
 
-def validateSwap (a b : Request) (left right : List Nat) (g : Graph) :=
-  c.swapWith a b left right g (Graph.statements g)
-
 def Substitutes (s : Meaning) (p q : Image) :=
   ∀ xs : Inputs, xs.map Arg.ty = c.params → s.safe xs = true →
     ∃ n, returns p xs n ∧ returns q xs n ∧ s.post xs n

@@ -71,9 +71,6 @@ def counterWith (point : Request) (failure : Failure) (bytes : List Nat) (m : Mo
         p.main.params = c.params ∧ p.main.result = c.result ∧ xs.map Arg.ty = c.params ∧
         runSteps p.code steps (start xs) = some failure.outcome)
 
-def validateCounter (point : Request) (failure : Failure) (bytes : List Nat) (g : Graph)
-    (steps : Nat) := c.counterWith point failure bytes (Graph.statements g) steps
-
 theorem counter_sound {failure : Failure} (h : Checked m D) (l : Pins D)
     (eq : c.Equations D) (spec : c.Interprets s)
     (ty : xs.map Arg.ty = c.params) (ok : c.counterRoots xs m failure = true) :

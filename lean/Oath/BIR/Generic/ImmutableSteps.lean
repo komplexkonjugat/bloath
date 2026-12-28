@@ -24,8 +24,9 @@ theorem call_args (left : word u i = some a) (right : word u j = some b)
     (ha : a < 2^32) (hb : b < 2^32) :
     bindArgs u [⟨.reg i,[],0,.leaf (.word 32)⟩,⟨.reg j,[],1,.leaf (.word 32)⟩] =
       some (operands a b) := by
-  simp [bindArgs,projectField,read_word left,read_word right,Datum.readPath,
-    Input.accepts,Leaf.accepts,ha,hb,guard]
+  have first : Input.accepts (.leaf (.word 32)) (.word a) := decide_eq_true ha
+  have second : Input.accepts (.leaf (.word 32)) (.word b) := decide_eq_true hb
+  simp [bindArgs,projectField,read_word left,read_word right,Datum.readPath,first,second,guard]
   rfl
 
 theorem load_word {xs : List Nat} (ok : represented xs = true) (get : V31.nth xs i = some v) :

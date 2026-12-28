@@ -23,7 +23,8 @@ theorem Borrowed.stable (h : Borrowed p xs u) (safe : immutable p op = true)
   intro i e atSlot
   have mem := List.mem_range.mpr (nth_mem atSlot).1
   have keep := List.all_eq_true.mp safe i mem
-  simp only [atSlot,Option.any_some,borrowed,Bool.not_true,Bool.false_or] at keep
+  have view : borrowed (.view e) = true := rfl
+  simp only [atSlot,Option.any_some,view,Bool.not_true,Bool.false_or] at keep
   rw [step i keep]
   exact h i e atSlot
 
