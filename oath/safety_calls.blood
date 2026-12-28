@@ -9,6 +9,26 @@ priv fn mutable_calls(f: compiler.BirFunction) -> bool {
     f.call_muts.any(|row| row.args.len() != 0)
 }
 
+priv fn helper_word(types: Vec<compiler.BirTypeNode>, ty: u32) -> bool {
+    types.get_cloned(ty.to_u64()) is .Some(.Bool) || int_type(types,ty) is .Some
+}
+
+// Check the call site as well as the verified body. A projected argument,
+// a literal text result or an open call cannot support an edit or a plan.
+priv fn scalar_calls(image: WireImage, frame: u64) -> bool {
+    let m = image.wire.module
+    let f = m.functions[frame].function
+    let data = SafetyData { calls: image.calls.clone() }
+    for b in f.blocks {
+        for inst in b.insts {
+            let .Call { dst, .. } = inst.op else { continue }
+            let ty = f.reg_types.get_cloned(dst.to_u64()) ?? return false
+            if !helper_word(m.types,ty) || safety_action(f,m.types,inst,data).rule is .Opaque { return false }
+        }
+    }
+    true
+}
+
 // Use the callee's own typed entry, even for an internal definition.
 // Demand a guard theorem for every partial operation, including checks
 // already inferred by Blood. No prefix, caller bounds or edits here.
@@ -18,28 +38,37 @@ priv fn safe_callee(m: compiler.BirModule, frame: u64, calls: Vec<u32>, subject:
     let f = m.functions[frame].function
     if f.budget is .Some || f.fails is .Some || f.uses_arena || f.needs.len() != 0 ||
        f.call_caps.len() != 0 || mutable_calls(f) || f.wired.len() != 0 ||
-       f.params.any(|p| !(p.convention is .Read)) || !f.blocks.any(|b| b.term is .Return) ||
-       f.blocks.any(|b| b.term is .Trap | .Interrupt) { return false }
+       f.blocks.len() != 1 { return false }
+    let b = f.blocks[0]
+    let .Return { value, .. } = b.term else { return false }
+    if f.reg_types.get_cloned(value.to_u64()) != .Some(f.return_type) { return false }
+    // SafetyCalls.helper follows nextSite to the return. A return in
+    // another block cannot justify a jump, branch or back edge here.
+    let text = m.types.get_cloned(f.return_type.to_u64()) is .Some(.Str)
+    if text {
+        // A literal leaf has no inputs, branches or effects. Local
+        // guard-free inspection can forget its contents and track the
+        // caller's DropSlot without assuming any particular length.
+        if f.params.len() != 0 || b.insts.len() != 1 ||
+           !(b.insts[0].op is .StrConst { dst, .. } && dst == value) { return false }
+    } else {
+        if !f.reg_types.all(|t| helper_word(m.types,t)) ||
+           !f.slots.all(|s| helper_word(m.types,s.ty)) { return false }
+        for p in f.params {
+            let slot = f.slots.get_view(p.slot.to_u64()) ?? return false
+            if !(p.convention is .Read) || !(slot.kind is .ParamValue) || slot.ty != p.ty { return false }
+        }
+    }
     let flow = frame_flow(f,m.types,f.def,false,safety_data(m,f,calls))?
     let required: Vec<(u64,u64)> = []
-    for i in 0..flow.blocks.len() {
-        for j in 0..flow.blocks[i].ops.len() {
-            let a = flow.blocks[i].ops[j]
-            if a.rule is .Opaque | .Filled | .Push | .Pop | .Truncate { return false }
-            // IndexMax has its own evaluator premise in addition to the
-            // length test. A store through a view could write caller memory.
-            if a.rule is .Load | .Store {
-                let op = f.blocks[i].insts[j].op
-                if op is .LoadPlace { place, .. } | .StorePlace { place, .. } &&
-                   place.projections.any(|p| p is .Index { bounds: .IndexMax, .. }) { return false }
-                if a.rule is .Store && m.types[f.slots[a.x].ty.to_u64()] is .Slice { return false }
-            }
-            if a.checked || a.rule is .Load | .Store | .Div | .Rem | .Shl | .Shr | .Neg ||
-               a.rule is .Add | .Sub | .Mul &&
-               !(f.blocks[i].insts[j].op is .Binary { op: .IntAddWrap | .IntSubWrap | .IntMulWrap, .. }) {
-                flow.blocks[i].ops[j].checked = true
-                required.push((i,j))
-            }
+    for j in 0..b.insts.len() {
+        let a = flow.blocks[0].ops[j]
+        if !(a.rule is .Literal | .Copy | .Take | .Cast | .Compare | .Mask | .Bits |
+             .Add | .Sub | .Mul | .Div | .Rem | .Shl | .Shr | .Neg ||
+             a.rule is .PureOpaque && (text || b.insts[j].op is .Call)) { return false }
+        if a.checked || stock_arithmetic(b.insts[j]) {
+            flow.blocks[0].ops[j].checked = true
+            required.push((0,j))
         }
     }
     let plan = propose_ranges(flow) ?? return false
@@ -59,7 +88,9 @@ priv fn safe_callee(m: compiler.BirModule, frame: u64, calls: Vec<u32>, subject:
 priv fn verified_calls(w: compiler.BirWire, bytes: [u8], entry: u64) -> Vec<u32> {
     let m = w.module
     let n = m.functions.len()
-    if n < 2 || !m.functions[entry].function.blocks.any(|b| b.insts.any(|i| i.op is .Call)) { return [] }
+    if n < 2 || entry >= n { return [] }
+    let root = m.functions[entry].function
+    if !root.blocks.any(|b| b.insts.any(|i| i.op is .Call)) { return [] }
     let rows = Map.new<u32,u64>()
     for i in 0..n { rows.insert(m.functions[i].def,i) }
     let parents: Vec<Vec<u64>> = [[] for _ in 0..n]
@@ -87,9 +118,13 @@ priv fn verified_calls(w: compiler.BirWire, bytes: [u8], entry: u64) -> Vec<u32>
     verified.set_has_entry(!(w.entry_abi is .Library))
     let subject = sha(bytes)
     let calls: Vec<u32> = []
+    let stock = root.blocks.any(|b| b.insts.any(|a| stock_index(a) || stock_arithmetic(a)))
     while ready.len() != 0 {
         let i = ready.pop() ?? return []
         let f = m.functions[i].function
+        // Keep literal text out of nested summaries and stock guard proofs.
+        if m.types.get_cloned(f.return_type.to_u64()) is .Some(.Str) &&
+           (stock || parents[i].any(|p| p != entry)) { continue }
         verified.check_unit(f) ?? continue
         if !(safe_callee(m,i,calls,subject) ?? false) { continue }
         calls.push(f.def)

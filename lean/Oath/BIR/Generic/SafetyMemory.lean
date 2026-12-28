@@ -157,12 +157,16 @@ theorem transfer_sound (sat : Satisfies a s w.memory) (hit : fetch p (point s) =
       · cases (tick_iff hit w run).mp step
     · contradiction
 
+def Maximum (c : Check) (mode : Bounds) (s : State) :=
+  ∀ n, mode = .indexMax n → ∃ j, c.index s = some j ∧ j ≤ n
+
 -- Recover the two actual operands at a selected access. In particular
 -- the upper endpoint is the extent of the live datum at this pc.
 theorem selected_access {k : Container} (sat : Satisfies a s m)
     (ok : transfer a (.guard (k.check slot ix r load) mode) z true = some b) :
     (∃ v, s.frame.get (.slot slot) = some v ∧ Typed m (.slot slot) k v) ∧
-    operand s 64 ix = some (raw m s (.reg ix)) ∧ raw m s (.reg ix) < raw m s (.slot slot) := by
+    operand s 64 ix = some (raw m s (.reg ix)) ∧ raw m s (.reg ix) < raw m s (.slot slot) ∧
+    Maximum (k.check slot ix r load) mode s := by
   have hit : ∃ t, access a k slot ix r load mode z true = some t := by
     have scalar : scalarTransfer a (.guard (k.check slot ix r load) mode) z true = none := by
       cases k <;> cases load <;> rfl
@@ -176,8 +180,46 @@ theorem selected_access {k : Container} (sat : Satisfies a s m)
   obtain ⟨_,index,rest⟩ := Option.bind_eq_some_iff.mp rest
   split at rest
   · next valid =>
-    exact ⟨(sat.storage _ _ (object_hit read)).1,(sat.operand index).2.2.2,
-      sat.inside (object_hit read) (operand_hit index) (valid rfl).2⟩
+    refine ⟨(sat.storage _ _ (object_hit read)).1,(sat.operand index).2.2.2,
+      sat.inside (object_hit read) (operand_hit index) (valid rfl).2,?_⟩
+    rintro n rfl
+    have max := Bool.and_eq_true_iff.mp (valid rfl).1
+    refine ⟨_,?_,Nat.le_trans (sat.operand index).2.1.2.2 (of_decide_eq_true max.2)⟩
+    cases k with
+    | buf => cases max.1
+    | seq => cases load <;> exact (sat.operand index).2.2.2
   · contradiction
+
+theorem selected_max (sat : Satisfies a s m)
+    (ok : transfer a (.guard c mode) z true = some b) : Maximum c mode s := by
+  rintro n rfl
+  cases c with
+  | load r slot ix t =>
+    exact (selected_access (k := .seq t) (slot := slot) (ix := ix) (r := r)
+      (load := true) sat ok).2.2.2 n rfl
+  | store slot ix r t =>
+    exact (selected_access (k := .seq t) (slot := slot) (ix := ix) (r := r)
+      (load := false) sat ok).2.2.2 n rfl
+  | bufGet r slot ix w u =>
+    exact (selected_access (k := .buf w u) (slot := slot) (ix := ix) (r := r)
+      (load := true) sat ok).2.2.2 n rfl
+  | bufSet slot ix r w u =>
+    exact (selected_access (k := .buf w u) (slot := slot) (ix := ix) (r := r)
+      (load := false) sat ok).2.2.2 n rfl
+  | arithmetic d t op x y =>
+    have bad : evaluate a true (.guard (.arithmetic d t op x y) (.indexMax n)) = none := by
+      change arithmetic a true d t op x y (.indexMax n) = none
+      cases hx : a.operand t x <;> cases hy : a.operand t y <;> simp [arithmetic,hx,hy]
+    unfold transfer scalarTransfer at ok
+    rw [bad] at ok
+    contradiction
+  | bufPop d slot w =>
+    have bad : memoryTransfer a (.guard (.bufPop d slot w) (.indexMax n)) z true = none := by
+      change pop a d slot w (.indexMax n) z true = none
+      cases h : a.object slot (.buf w false) <;> simp [pop,h]
+    unfold transfer at ok
+    rw [bad] at ok
+    contradiction
+  | strByte => contradiction
 
 end Oath.BIR.Generic.Safety

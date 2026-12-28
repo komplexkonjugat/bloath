@@ -81,7 +81,8 @@ def calleeEffect (a : Abstract) (act : Action) :=
   evaluate a (act matches .guard ..) act
 
 def Guarded (p : Code) (s : State) (m : Memory) :=
-  ∀ i c mode, fetch p (point s) = some i → i.action = .guard c mode → Precondition c s m
+  ∀ i c mode, fetch p (point s) = some i → i.action = .guard c mode →
+    Precondition c s m ∧ Maximum c mode s
 
 theorem calleeEffect_sound {i : Instruction} {w : World} (sat : Satisfies a s w.memory)
     (hit : fetch p (point s) = some i) (ok : calleeEffect a i.action = some e) :
@@ -91,12 +92,21 @@ theorem calleeEffect_sound {i : Instruction} {w : World} (sat : Satisfies a s w.
     cases Option.some.inj (hit.symm.trans got)
     have pass := (evaluate_sound (w := w) (ins := i) sat ok p).1
     obtain ⟨_,_,eq,pre⟩ := pass (by rw [act])
-    cases eq.symm.trans act; exact pre
+    cases eq.symm.trans act
+    refine ⟨pre,?_⟩
+    rintro n rfl
+    rw [act] at ok
+    cases c <;> try contradiction
+    next d ty op x y =>
+      change arithmetic a true d ty op x y (.indexMax n) = some e at ok
+      obtain ⟨_,_,rest⟩ := Option.bind_eq_some_iff.mp ok
+      obtain ⟨_,_,rest⟩ := Option.bind_eq_some_iff.mp rest
+      simp at rest
   refine ⟨guard,?_,?_⟩
   · cases h : i.action <;> rw [h] at ok <;> first | rfl | contradiction
   cases act : i.action with
   | guard c mode =>
-    have pre := guard i c mode hit act
+    have pre := (guard i c mode hit act).1
     rcases (evaluate_sound (w := w) (ins := i) sat ok p).2 with good|⟨reason,bad⟩
     · exact good
     obtain ⟨⟨t,m⟩,run⟩ := pre

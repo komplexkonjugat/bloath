@@ -259,7 +259,7 @@ priv fn update_relations(mut v: oath.proof.Columns, mut s: oath.prover.Intervals
 }
 
 priv fn transfer_conditions(mut v: oath.proof.Columns, mut s: oath.prover.Intervals, a: oath.prover.Action,
-                            z: oath.prover.Bounds, selected: bool) -> oath.proof.Columns fails { Problem } {
+                            z: oath.prover.Bounds, selected: bool, cap: Option<u64>) -> oath.proof.Columns fails { Problem } {
     let bad = Problem { why: "guard has no established operands or transfer" }
     let g = oath.proof.Columns.new()
     if selected && !a.checked { fail bad }
@@ -356,7 +356,13 @@ priv fn transfer_conditions(mut v: oath.proof.Columns, mut s: oath.prover.Interv
             else { arithmetic_range(mut v,a,x,y,z,difference)? }
         }
     }
-    if selected { guard_conditions(mut g,a,x,y,difference)? }
+    if selected {
+        guard_conditions(mut g,a,x,y,difference)?
+        if cap is .Some(max) {
+            if !(a.rule is .Load | .Store) || y.hi > max { fail bad }
+            g.le(y.hi,max)
+        }
+    }
     update_relations(mut v,mut s,a,x,y)?
     s.values[a.dst] = z
     g
@@ -367,7 +373,8 @@ struct Conditions {
     guards: Vec<oath.proof.Columns> = []
 }
 
-fn conditions(flow: oath.prover.Flow, plan: oath.prover.Plan, dispatch: Option<EnumDispatch> = .None)
+fn conditions(flow: oath.prover.Flow, plan: oath.prover.Plan, dispatch: Option<EnumDispatch> = .None,
+              original: Option<compiler.BirFunction> = .None)
     -> Conditions fails { Problem }
 {
     let bad = Problem { why: "incomplete invariant or site selection" }
@@ -397,7 +404,9 @@ fn conditions(flow: oath.prover.Flow, plan: oath.prover.Plan, dispatch: Option<E
         for j in 0..block.ops.len() {
             if restricted && plan.results[i][j].shape is .Unknown { fail bad }
             let selected = plan.sites.get_cloned(c.guards.len()) == .Some((i,j))
-            let g = transfer_conditions(mut c.flow,mut state,block.ops[j],plan.results[i][j],selected)?
+            let cap: Option<u64> = .None
+            if selected && original is .Some(f) { cap = index_max(f.blocks[i].insts[j]) }
+            let g = transfer_conditions(mut c.flow,mut state,block.ops[j],plan.results[i][j],selected,cap)?
             if selected { c.guards.push(move g) }
         }
         for e in block.edges {

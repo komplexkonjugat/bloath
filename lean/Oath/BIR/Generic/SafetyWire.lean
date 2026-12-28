@@ -124,6 +124,19 @@ def recover (m : V31.Module) : Option FrameCode :=
     let arities := m.frames.filterMap fun f => f.fn.readArity.map (f.fn.id,·)
     ⟨m.image.code,m.entry,l,params,ns,cuts,arities⟩
 
+-- A library safety entry also permits scalar-only and aggregate signatures.
+-- Use the same name binding as Entry.select without imposing the structured
+-- pin profile on those functions.
+def selectEntry (m : V31.Module) (name : List Nat) : Option FrameCode :=
+  if Entry.named m name then recover m else none
+
+theorem selected_entry (ok : selectEntry m name = some p) :
+    m.names.filter (fun n => n.1 == m.entry) = [(m.entry,name)] ∧ recover m = some p := by
+  unfold selectEntry at ok
+  split at ok
+  · next bound => exact ⟨of_decide_eq_true bound,ok⟩
+  · contradiction
+
 def Layout.location (l : Layout) (i : Nat) : Loc :=
   if i < l.slots then .slot i else .reg (i-l.slots)
 

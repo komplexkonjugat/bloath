@@ -1092,6 +1092,43 @@ theorem generic_safety_effects :
     check (loop false) [] {plan with sites := []} = false := by
   decide +kernel
 
+theorem generic_safety_third (pl : Generic.Safety.Plan) :
+    check countdown [division.site] pl = false := third_visit.2.2.2 pl
+
+theorem generic_safety_successive (pl : Generic.Safety.Plan) :
+    Multisite.observe twice.code beginRun 6
+      ⟨⟨0,0,6⟩,0,.arithmetic 5 word32 .div 4 3,none,[]⟩ = some (⟨0,0,6⟩,true) ∧
+    check twice [⟨0,0,6⟩] pl = false := by
+  refine ⟨rfl,?_⟩
+  exact zero_divisor (p := twice) (empty_input _ _ _) (.head _) successive.1
+    (i := {action := .guard (.arithmetic 5 word32 .div 4 3) .checked}) rfl rfl successive.2.2.2 pl
+
+-- A candidate cannot delete a BufPop, NoWrap or IndexMax premise, even
+-- when it presents a complete, disjoint list of checked requests.
+theorem generic_safety_omission (pl : Generic.Safety.Plan)
+    (missing : (⟨0,0,0⟩ : Generic.Site) ∉ pl.sites ∨ (⟨0,0,1⟩ : Generic.Site) ∉ pl.sites ∨
+      (⟨0,0,2⟩ : Generic.Site) ∉ pl.sites) :
+    check premises (premises.inventory true) pl = false := by
+  rcases missing with h|h|h <;> apply missing_target _ h <;> decide
+
+theorem generic_safety_maximum :
+    let a := (Head.mk [(.reg 0,⟨1,1⟩)] [] [(.slot 0,⟨.seq ⟨8,.owned 2⟩,⟨2,2⟩⟩)]).start
+    let load := fun n => transfer a (.guard (.load 1 0 0 ⟨8,.owned 2⟩) (.indexMax n)) byteRange true
+    (load 1).isSome ∧ (load 0).isNone := by decide +kernel
+
+theorem generic_safety_consumer (wire : Generic.V31.decodeModule src = some m)
+    (named : m.names.filter (fun n => n.1 == m.entry) = [(m.entry,name)]) (wrong : name ≠ other) :
+    authorize other src dst plans rs = false := by
+  apply wrong_consumer wire
+  rw [named]
+  simp [wrong]
+
+theorem generic_safety_reentry (pl : Generic.Safety.Plan) :
+    check callback [⟨0,0,0⟩] pl = false ∧
+    let c : Closure := ⟨[(⟨1,0,0⟩,{action := .direct 0 64 1 [] []})],0,[(1,0)]⟩
+    (callStep c (Facts.plain (Head.mk [] [] []).start) 0 64 1 [] sizes).isNone := by
+  exact ⟨callback_refused pl,by decide +kernel⟩
+
 end
 
 open Reference in
@@ -1359,6 +1396,12 @@ end Refusal
 #print axioms Refusal.generic_safety_transport
 #print axioms Refusal.generic_safety_inactive
 #print axioms Refusal.generic_safety_effects
+#print axioms Refusal.generic_safety_third
+#print axioms Refusal.generic_safety_successive
+#print axioms Refusal.generic_safety_omission
+#print axioms Refusal.generic_safety_maximum
+#print axioms Refusal.generic_safety_consumer
+#print axioms Refusal.generic_safety_reentry
 #print axioms Refusal.cell_gap
 #print axioms Refusal.visits_run
 #print axioms Refusal.late_run
@@ -1424,7 +1467,10 @@ run_cmd
               ``Refusal.generic_safety_boundary, ``Refusal.generic_safety_resize_rows,
               ``Refusal.generic_safety_array_rows, ``Refusal.generic_safety_payload,
               ``Refusal.generic_safety_transport, ``Refusal.generic_safety_inactive,
-              ``Refusal.generic_safety_effects] do
+              ``Refusal.generic_safety_effects, ``Refusal.generic_safety_third,
+              ``Refusal.generic_safety_successive, ``Refusal.generic_safety_omission,
+              ``Refusal.generic_safety_maximum, ``Refusal.generic_safety_consumer,
+              ``Refusal.generic_safety_reentry] do
     for ax in ← collectAxioms thm do
       unless [``propext, ``Quot.sound].contains ax do
         throwError "{thm} depends on forbidden axiom {ax}"

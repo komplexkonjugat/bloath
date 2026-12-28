@@ -3,6 +3,13 @@ namespace oath
 priv fn local_image(source: str) -> Vec<u8>
     needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem }
 {
+    let (bytes,_) = local_entry(source)?
+    move bytes
+}
+
+priv fn local_entry(source: str) -> (Vec<u8>,Source)
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem }
+{
     let bad = Problem { why: "missing safety test entry" }
     let dir = blood.drive_core.scratch_work_dir("oath-flow") ?? fail bad
     defer { std.os.remove_all(dir) ?? () }
@@ -13,7 +20,13 @@ priv fn local_image(source: str) -> Vec<u8>
     let link = batch.read.cs.selected_link(root) ?? fail bad
     let p = batch.read.cs.closed_with_link(root,link) ?? fail bad
     let .Main { entry_unit, .. } = p.entry else { fail bad }
-    safety_link(p,entry_unit)?
+    let def = for row in link.units {
+        if row.id == p.units[entry_unit].id { break row.name.clone() }
+    } else { fail bad }
+    let bytes = safety_link(p,entry_unit)?
+    let image = wire_image(bytes.view_of())?
+    let target = describe(batch.read.sites,def,true,image.wire.module.functions[image.entry_frame].function)?
+    (move bytes,move target)
 }
 
 test "only independently checked direct callees preserve caller facts" provide {
@@ -344,7 +357,7 @@ test "stock index diagnostics require a supported float width and a live bound" 
         for b in f.blocks {
             for inst in b.insts {
                 let a = safety_action(f,m.types,inst)
-                if !stock_index(f,m.types,inst,a) { continue }
+                if !stock_index(inst) { continue }
                 if proved { assert a.rule is .Load | .Store && (a.width == 32 || a.width == 64) }
                 else { assert a.rule is .Opaque }
                 seen += 1
@@ -453,6 +466,11 @@ test "a whole local drop forgets exactly its root and the checker rejects a stal
     assert root.blocks.any(|b| b.insts.any(|i| i.op is .DropSlot &&
         safety_action(root,live.wire.module.types,i,facts).rule is .PureStore))
     assert guard_free_flow(linked.view_of(),live,[])? is .Ok
+    assert (try export_safety_plan(live,.None,SafetyReview { guard_free: true })) is .Err
+    let guarded = local_image("@inline(never) fn title() -> str { \"probe\" }
+        fn f() -> u64 { title().len() / 2 }")?
+    let open = safety_image(guarded.view_of())?
+    assert open.calls.len() == 0 && inferred_guards(guarded.view_of(),open)? is .None
     let m = safety_image(local_image("fn f(s: str) -> u64 { s.len() }")?.view_of())?.wire.module
     let f = m.functions[0].function.clone()
     let inst = f.blocks[0].insts[0].clone()

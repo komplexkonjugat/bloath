@@ -135,7 +135,7 @@ fn safety_spec(src: [u8], image: WireImage, proof: SafetyProof) -> oath.core.Mod
     let frame = proof.frame
     let bounds = [InputBound { parameter: r.parameter, lo: r.lo, hi: r.hi } for r in proof.support]
     let world = strata(src,image,frame,bounds)?
-    if world.support != proof.support || proof.plan.sites.len() == 0 ||
+    if !scalar_calls(image,frame) || world.support != proof.support || proof.plan.sites.len() == 0 ||
        proof.plan.sites.len() > (oath.core.MAX_DECLARATIONS-2)/2 ||
        selected_requests(image,frame,proof.plan)? != proof.requests { fail bad }
     let flow = input_flow(image,frame,proof.support)?
@@ -164,8 +164,8 @@ priv fn safety_module(id: str, c: Conditions, sites: Vec<OptSite>) -> oath.core.
 }
 
 // Blood often infers the simple loop bound before linking. Independently
-// re-establish sequence bounds when inspecting the original. These
-// sites have no wire edit and cannot be passed to authorize_safety.
+// re-establish sequence bounds and any arithmetic in borrowed loops.
+// These sites have no wire edit and cannot be passed to authorize_safety.
 fn inferred_indices(src: [u8], image: WireImage) -> Option<SafetyVerdict> fails { Problem } {
     let (flow,positions) = inferred_flow(image)?
     if !flow.blocks.any(|b| b.ops.any(|a| a.checked)) { return .None }
@@ -185,22 +185,26 @@ fn inferred_indices(src: [u8], image: WireImage) -> Option<SafetyVerdict> fails 
     .Some(SafetyVerdict { verdict: "PROVED", remaining: [], sites, usage, nodes })
 }
 
-// A frame containing only inferred arithmetic still has obligations.
-// Re-establish every one from the typed entry. Never turn these rows
-// into edit requests, and do not accept a prefix or a partial selection.
-fn inferred_arithmetic(src: [u8], image: WireImage) -> Option<SafetyVerdict> fails { Problem } {
+// Re-establish every stock premise in a separate pass over the original
+// frame. Checked operations still transfer, but cannot supply an inferred
+// site. No prefix, caller bounds or earlier promotion enters this pass.
+fn inferred_guards(src: [u8], image: WireImage) -> Option<SafetyVerdict> fails { Problem } {
     let frame = image.entry_frame
     let m = image.wire.module
     let f = m.functions[frame].function
+    if !f.blocks.any(|b| b.insts.any(|i| stock_arithmetic(i) || stock_index(i))) { return .None }
     let .Ok(data) = closed_entry_data(image,[]) else { return .None }
     let flow = frame_flow(f,m.types,m.entry,false,data)?
     let required: Vec<(u64,u64)> = []
     for i in 0..flow.blocks.len() {
         for j in 0..flow.blocks[i].ops.len() {
             let a = flow.blocks[i].ops[j]
-            if a.checked || a.rule is .Opaque | .Load | .Store | .Pop { return .None }
-            if !stock_arithmetic(f.blocks[i].insts[j]) { continue }
-            flow.blocks[i].ops[j].checked = true
+            let inst = f.blocks[i].insts[j]
+            if a.rule is .Opaque { return .None }
+            let stock = stock_index(inst) || stock_arithmetic(inst)
+            flow.blocks[i].ops[j].checked = stock
+            if !stock { continue }
+            if a.checked || stock_index(inst) && !(a.rule is .Load | .Store | .Pop) { return .None }
             required.push((i,j))
         }
     }
@@ -209,8 +213,9 @@ fn inferred_arithmetic(src: [u8], image: WireImage) -> Option<SafetyVerdict> fai
     if plan.sites != required || plan.results.any(|row| row.any(|r| r.shape is .Unknown)) { return .None }
     verify_original(image,frame)?
     let sites = [OptSite { definition: f.def, frame, block: i, instruction: j } for (i,j) in required]
-    let key = ("oath.inferred.arithmetic.v1",sha(src),plan.clone())
-    let spec = safety_module(sha(blood.codec.pack(key).view_of()),conditions(flow,plan,data.dispatch)?,sites)?
+    let key = ("oath.inferred.guards.v1",sha(src),plan.clone())
+    let checks = conditions(flow,plan,data.dispatch,.Some(f.clone())) ?? return .None
+    let spec = safety_module(sha(blood.codec.pack(key).view_of()),checks,sites)?
     let proof = safety_certificate(spec,sites.len())?
     let (usage,nodes) = check_safety_module(spec,proof.view_of())?
     .Some(SafetyVerdict { verdict: "PROVED", remaining: [], sites, usage, nodes })
@@ -220,6 +225,7 @@ fn inferred_arithmetic(src: [u8], image: WireImage) -> Option<SafetyVerdict> fai
 // when consumed in the same process, and even on a future cache hit.
 fn propose_safety(src: [u8], image: WireImage, frame: u64, bounds: Vec<InputBound> = []) -> Option<SafetyProof> fails { Problem } {
     let world = strata(src,image,frame,bounds)?
+    if !scalar_calls(image,frame) { return .None }
     let flow = input_flow(image,frame,world.support)?
     let plan = propose_ranges(flow) ?? return .None
     if plan.sites.len() == 0 { return .None }
@@ -269,15 +275,11 @@ priv fn check_safety_module(spec: oath.core.Module, certificate: [u8]) -> (oath.
     (usage,nodes)
 }
 
-// The same entry restrictions apply whether the frame has no guards
-// or only arithmetic that Blood has already inferred.
+// Check the linked entry and its effects independently of the policy
+// for classifying a guard-free function.
 priv fn closed_entry_data(image: WireImage, params: Vec<str>) -> Result<SafetyData,str> {
     let m = image.wire.module
     let f = m.functions[image.entry_frame].function
-    // A marked unary i64 entry uses the bounded reference policy.
-    if f.params.len() == 1 && (is_signed(m,f.return_type) || is_signed(m,f.params[0].ty)) {
-        return .Err("unary i64 entry requires a bounded reference")
-    }
     if f.def != m.entry { return .Err("different entry function") }
     if f.needs.len() != 0 { return .Err("needs") }
     if f.fails is .Some { return .Err("fails") }
@@ -316,6 +318,11 @@ fn guard_free_flow(src: [u8], image: WireImage, params: Vec<str>, admission: Opt
 {
     let m = image.wire.module
     let f = m.functions[image.entry_frame].function
+    // A guard-free unary i64 entry uses the bounded reference policy.
+    // This policy must not prevent replay of actual stock guards.
+    if f.params.len() == 1 && (is_signed(m,f.return_type) || is_signed(m,f.params[0].ty)) {
+        return .Err("unary i64 entry requires a bounded reference")
+    }
     let data = match closed_entry_data(image,params) {
         .Ok(data) => move data
         .Err(reason) => return .Err(move reason)

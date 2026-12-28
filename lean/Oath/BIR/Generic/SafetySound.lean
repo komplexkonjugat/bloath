@@ -9,9 +9,9 @@ set_option backward.match.sparseCases false
 
 variable {p : FrameCode} {pl : Plan} {s t : State} {targets : List Site} {w u : World}
 
-theorem goto_head (ok : check p targets pl) (entry : s.id = p.entry) (root : s.saved = [])
+theorem goto_head (ok : check p targets pl) (entry : s.id = p.entry) (root : s.saved = stack)
     (hit : pl.head b = some h) (sat : Satisfies h.start s m)
-    (values : Matches s (fun x => (p.needs b).lookup x)) : Invariant p pl (s.goto b) m := by
+    (values : Matches s (fun x => (p.needs b).lookup x)) : Invariant p pl (s.goto b) m stack := by
   refine enter_head (s := s.goto b) ok ?_ root hit ⟨sat.live,sat.relations,sat.copies,sat.test,sat.storage⟩
     (fun x i get => values x i get)
   simp only [point,Stack.goto,Frame.goto,entry]
@@ -26,9 +26,10 @@ theorem switch_destination {cases : List (Nat × Nat)} (hit : cases.lookup k = s
   obtain ⟨l,_,eq,_⟩ := List.lookup_eq_some_iff.mp hit
   rw [eq]; exact List.mem_append_right l (.head _)
 
-theorem exit_sound (ok : check p targets pl) (entry : s.id = p.entry) (root : s.saved = [])
+theorem exit_sound (ok : check p targets pl) (entry : s.id = p.entry) (root : s.saved = stack)
     (live : Holds a s w.memory) (hit : fetch p.code (point s) = some ins) (pass : pl.exits p a ins.action)
-    (move : Wide p.code (.run s,w) (.run t,u)) : Invariant p pl t u.memory := by
+    (move : Wide p.code (.run s,w) (.run t,u)) (inside : stack.length ≤ t.saved.length) :
+    Invariant p pl t u.memory stack := by
   have sat := live.sat
   have step := move.ordinary hit (by cases op : ins.action <;> first | rfl | rw [op] at pass; contradiction)
   have go (b : Nat) (run : execute p.code w.mode s w.memory ins =
@@ -40,12 +41,12 @@ theorem exit_sound (ok : check p targets pl) (entry : s.id = p.entry) (root : s.
     have eq := (tick_iff hit w run).mp step
     cases eq
   have jump {b : Nat} {data : Loc → Option Info} (vals : Matches s data)
-      (cov : pl.destination p a.base data b) : Invariant p pl (s.goto b) w.memory := by
+      (cov : pl.destination p a.base data b) : Invariant p pl (s.goto b) w.memory stack := by
     obtain ⟨base,extra⟩ := Bool.and_eq_true_iff.mp cov
     obtain ⟨h,hh,sub⟩ := (Option.any_eq_true ..).mp base
     exact goto_head ok entry root hh (covers_state_sound sat sub) (coversData_sound vals extra)
   have branch {b c : Nat} {yes : Bool} (cov : pl.branch p a c yes b)
-      (read : word s c = some yes.toNat) : Invariant p pl (s.goto b) w.memory := by
+      (read : word s c = some yes.toNat) : Invariant p pl (s.goto b) w.memory stack := by
     obtain ⟨base,extra⟩ := Bool.and_eq_true_iff.mp cov
     obtain ⟨h,hh,sub⟩ := (Option.any_eq_true ..).mp base
     exact goto_head ok entry root hh (cover_edge_sound sat read sub) (coversData_sound live.values extra)
@@ -91,26 +92,25 @@ theorem exit_sound (ok : check p targets pl) (entry : s.id = p.entry) (root : s.
         obtain ⟨_,read,_⟩ := live.values _ _ get
         exact ⟨_,read⟩
     obtain ⟨v,read⟩ := ready
-    exact False.elim (stop (.returned v) (by simp only [execute,op,read,root]))
+    cases stack with
+    | nil => exact False.elim (stop (.returned v) (by simp only [execute,op,read,root]))
+    | cons caller rest =>
+      cases (return_step hit op read root w _).mp step
+      exact False.elim (Nat.not_succ_le_self _ inside)
   case trap k =>
     exact False.elim (stop (terminalExit p.code w.mode s k ins.origin) (by simp only [execute,op]))
   case interrupt =>
-    have intr : dispatch p.code (.run s,w) = Packets.Op.interrupt ins.origin := by
-      simp only [dispatch,hit,execute,op]; rfl
-    unfold Step at step
-    rw [intr] at step
-    obtain ⟨_,eq⟩ := step
-    have ctrl := congrArg Prod.fst eq
-    change (match s.saved with
-      | [] => Control.stop s (.interrupt ins.origin)
-      | caller::rest => .run (caller.resume rest (.word 0))) = .run t at ctrl
-    rw [root] at ctrl; contradiction
+    have eq := (interrupt_step hit op w _).mp step
+    rw [root] at eq
+    cases stack <;> cases eq
+    exact False.elim (Nat.not_succ_le_self _ inside)
 
-def Executing (p : FrameCode) (pl : Plan) :=
-  During p.closure (fun s w => Invariant p pl s w.memory)
+def Executing (p : FrameCode) (pl : Plan) (s : State) (w : World) (stack : List (Saved Datum) := []) :=
+  During p.closure (fun t u => Invariant p pl t u.memory stack) s w
 
-theorem preserves (ok : check p targets pl) (inv : Executing p pl s w)
-    (step : Wide p.code (.run s,w) (.run t,u)) : Executing p pl t u := by
+theorem preserves (ok : check p targets pl) (inv : Executing p pl s w stack)
+    (step : Wide p.code (.run s,w) (.run t,u)) (inside : stack.length ≤ t.saved.length) :
+    Executing p pl t u stack := by
   cases inv with
   | inside _ _ tick rest => cases (tick _).mp step; exact rest
   | resumed inv =>
@@ -119,7 +119,7 @@ theorem preserves (ok : check p targets pl) (inv : Executing p pl s w)
   | nil =>
     rw [scan] at pass
     obtain ⟨i,hit,exit⟩ := (Option.any_eq_true ..).mp (Bool.and_eq_true_iff.mp pass).2
-    exact .resumed (exit_sound ok pre.definition root sat hit exit step)
+    exact .resumed (exit_sound ok pre.definition root sat hit exit step inside)
   | cons z zs =>
     rw [scan] at pass
     obtain ⟨i,hit,rest⟩ := (Option.any_eq_true ..).mp pass
@@ -140,7 +140,7 @@ theorem inductive_plan (ok : check p targets pl) (input : p.Input s w.memory)
       rintro v m rfl
       obtain ⟨ctl,world⟩ := i
       cases ctl with
-      | run state => exact preserves ok (ih state world rfl) move
+      | run state => exact preserves ok (ih state world rfl) move (Nat.zero_le _)
       | stop => cases move with | canonical tick => obtain ⟨r,_⟩ := tick; exact nomatch r
   exact all visit t u rfl
 
@@ -163,9 +163,10 @@ theorem helper_guard (ok : check p targets pl) (input : p.Input s w.memory)
     obtain ⟨_,_,_,pre,_⟩ := h
     exact False.elim (away pre.definition)
 
-theorem at_target (ok : check p targets pl) (inv : Invariant p pl s m)
+theorem at_target (ok : check p targets pl) (inv : Invariant p pl s m stack)
     (target : point s ∈ targets) :
-    ∃ i c, fetch p.code (point s) = some i ∧ i.action = .guard c pl.mode ∧ Precondition c s m := by
+    ∃ i c mode, fetch p.code (point s) = some i ∧ i.action = .guard c mode ∧
+      existing mode = pl.inferred ∧ Precondition c s m ∧ Maximum c mode s := by
   have same := (metadata ok).2.1
   have sel : pl.selected (point s) := decide_eq_true (same.symm ▸ target)
   obtain ⟨_,a,zs,_,sat,pass⟩ := inv
@@ -180,8 +181,9 @@ theorem at_target (ok : check p targets pl) (inv : Invariant p pl s m)
       (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp ok).1).1).2
     have valid := (Bool.and_eq_true_iff.mp (List.all_eq_true.mp all _ target)).2
     rw [hit,Option.any_some,act] at valid
-    have eq : mode = pl.mode := of_decide_eq_true valid
-    exact ⟨i,c,hit,eq ▸ act,pre⟩
+    refine ⟨i,c,mode,hit,act,of_decide_eq_true valid,pre,?_⟩
+    rw [sel,act] at move
+    exact selected_max sat.sat (selected_transfer move)
 
 -- This statement also covers existing Proved tags. No promotion is
 -- performed for those sites and the precondition still has to hold.
@@ -195,15 +197,15 @@ def WideGuards (p : FrameCode) (targets : List Site) (entry : Config) :=
 theorem wide_guards (ok : check p targets pl) (input : p.Input s w.memory) :
     WideGuards p targets (.run s,w) := by
   intro t u visit mem i c mode hit op
-  obtain ⟨j,d,got,act,pre⟩ := at_target ok (root_visit ok input visit mem) mem
+  obtain ⟨j,d,_,got,act,_,pre⟩ := at_target ok (root_visit ok input visit mem) mem
   cases Option.some.inj (got.symm.trans hit)
-  cases Action.guard.inj (act.symm.trans op) |>.1
+  cases act.symm.trans op
   exact pre
 
 theorem guards (ok : check p targets pl) (input : p.Input s w.memory) :
     Guards p targets (.run s,w) := by
   rintro k mem t u ⟨visit,rfl⟩
-  exact wide_guards ok input _ _ visit.wide mem
+  exact fun i c mode hit act => (wide_guards ok input _ _ visit.wide mem i c mode hit act).1
 
 theorem memory_sound {k : Container} (ok : check p targets pl) (input : p.Input s w.memory)
     (target : site ∈ targets) (seen : ReachableAt p.code (.run s,w) site t u)
@@ -222,7 +224,7 @@ theorem memory_sound {k : Container} (ok : check p targets pl) (input : p.Input 
     rw [scan,hit,Option.any_some] at pass
     obtain ⟨_,move,_⟩ := (Option.any_eq_true ..).mp (Bool.and_eq_true_iff.mp pass).2
     rw [sel,op] at move
-    obtain ⟨typed,index,lt⟩ := selected_access sat.sat (selected_transfer move)
+    obtain ⟨typed,index,lt,_⟩ := selected_access sat.sat (selected_transfer move)
     exact ⟨typed,index,lt,pre⟩
 
 theorem sound (ok : check p targets pl) (input : p.Input s w.memory) :
