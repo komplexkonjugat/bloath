@@ -21,6 +21,18 @@ struct ReferencePin {
 
 struct AdmittedReference { body: Trace, spec: Reference, signature: ReferencePin }
 
+enum Admission { Reference(AdmittedReference), Entry(ReferencePin) }
+
+fn Admission.signature(a: Admission) -> ReferencePin {
+    match a { .Reference(r) => r.signature.clone(), .Entry(s) => s.clone() }
+}
+
+fn admit_pin(p: Program, witness: Option<u64>) -> Admission fails { Problem } {
+    if !p.entry_only { return .Reference(admit_reference(p,witness)?) }
+    if witness is .Some { fail Problem { why: "a scalar witness cannot describe a structured entry" } }
+    .Entry(admit_entry(p)?)
+}
+
 fn admit_reference(p: Program, witness: Option<u64>) -> AdmittedReference fails { Problem } {
     p.check_identity()?
     let t = trace(p)?
@@ -28,10 +40,13 @@ fn admit_reference(p: Program, witness: Option<u64>) -> AdmittedReference fails 
     let x = c.witness(witness)?
     let value = normal_value(p,t,[x],"reference admission witness",true)?
     if !c.result.contains(value) { fail Problem { why: "unrepresented reference answer" } }
+    AdmittedReference { body: move t, spec: c, signature: c.descriptor(p,x,value) }
+}
+
+priv fn Reference.descriptor(c: Reference, p: Program, x: u64, value: u64) -> ReferencePin {
     let hash = c.hash(p)
-    let signature = ReferencePin { target: p.target.clone(), platform: p.platform.clone(), inputs: [c.input.label()],
+    ReferencePin { target: p.target.clone(), platform: p.platform.clone(), inputs: [c.input.label()],
         result: c.result.label(), domain: c.domain, witness: [x], value, bir: p.bir.hex(), oath_hash: hash.clone(), claim: hash }
-    AdmittedReference { body: move t, spec: c, signature }
 }
 
 struct DirectCandidate { body: Trace, subject: PairSubject }
@@ -41,6 +56,12 @@ fn AdmittedReference.bind(a: AdmittedReference, p: Program, q: Program, expected
 {
     let hash = a.signature.oath_hash
     if expected is .Some(digest) { require_oath(digest,hash)? }
+    p.check_identity()?
+    let bad = Problem { why: "reference admission differs from the selected link" }
+    if a.body.certificate.subject != p.key || a.signature.witness.len() != 1 ||
+       reference(p,a.body)? != a.spec || !a.spec.domain.contains(a.signature.witness[0]) { fail bad }
+    let .Normal(value) = a.body.observe(a.signature.witness,true)? else { fail bad }
+    if a.spec.descriptor(p,a.signature.witness[0],value) != a.signature { fail bad }
     q.check_identity()?
     let subject = pair_subject(.Reference,hash,p,q)?
     if expected is .None && subject.left != subject.right {
@@ -83,14 +104,21 @@ fn Baseline.verify(b: Baseline, p: Program, request: Options, mut r: Report)
     -> Option<(Verdict,ReleaseProof)> needs { std.sys.Fs } fails { Problem }
 {
     let opt = request.clone()
-    let sig = b.admitted.signature
+    let sig = b.admitted.signature()
     if p.target != b.function || opt.frozen is .Some || opt.safety || opt.callee_proof is .Some ||
-       opt.dump_callee || opt.witness is .Some(x) && x != sig.witness[0] {
+       opt.dump_callee || opt.witness is .Some(x) && (b.admitted is .Entry || x != sig.witness[0]) {
         fail Problem { why: "selected obligation conflicts with the reference or oath.lock" }
     }
     if b.locked && opt.expected is .None { opt.expected = .Some(sig.oath_hash.clone()) }
     opt.reference = .Some(b.path.clone())
-    b.admitted.compare(b.program,p,opt,mut r,b.locked,b.attachment)?
+    let .Reference(a) = b.admitted else {
+        if opt.expected is .Some(hash) { require_oath(hash,sig.oath_hash)? }
+        if entry_signature(p)? != entry_signature(b.program)? {
+            fail Problem { why: "pinned entry signature differs from the implementation" }
+        }
+        fail Problem { why: "unsupported non-scalar reference comparison" }
+    }
+    a.compare(b.program,p,opt,mut r,b.locked,b.attachment)?
 }
 
 // Check the pin on this exact link with its own proof and admission witness.

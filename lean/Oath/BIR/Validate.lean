@@ -77,9 +77,9 @@ structure Selection where
   leaf : Option String
   segment : Nat
 
-inductive Bound where
-  | report (c : Frozen) (roles : List Public.Occurrence)
-  | library (c : Generic.Immutable.Spec) (req : Generic.Immutable.Request) (roles : List Public.Occurrence)
+structure Bound where
+  specification : Generic.Specification
+  request : Generic.Selection
 
 def select (p : Selection) (j : Json) (g : Graph) : Except String Bound := do
   let field := j.getObjValAs? String
@@ -108,11 +108,10 @@ def select (p : Selection) (j : Json) (g : Graph) : Except String Bound := do
     let [x] := witness | throw "expected a single admission witness"
     let w ← x.getNat?
     let selected ← roles [dom,val]
-    unless w ≤ 64 && Public.scalarReady g selected && Pin.scalarHash m == some p.hash do
-      throw "scalar roles, admission witness or Oath hash"
+    unless w ≤ 64 && Public.scalarReady g selected do throw "scalar roles or admission witness"
     let some d := definitionAt m 202 | throw "missing domain"
     let some f := definitionAt m 203 | throw "missing function"
-    return .report ⟨octets p.entry,d,f,w⟩ selected
+    return ⟨.mathematical ⟨octets p.entry,d,f,w⟩,{purpose := .mathematical,arguments := .signed w}⟩
   | 2,"slices" =>
     let leaf ← field "callee"
     let ts ← params.mapM viewTy
@@ -123,8 +122,7 @@ def select (p : Selection) (j : Json) (g : Graph) : Except String Bound := do
     let xs ← (ts.zip witness).mapM fun (t,v) => argument t v
     let selected ← roles [dom,← field "limit",← field "condition",val]
     let some c := Pin.selectView g selected ts ret | throw "invalid view roles or support"
-    unless Pin.viewHash m c == some p.hash do throw "slice Oath hash"
-    return .library c ⟨octets p.entry,p.leaf.map octets,xs⟩ selected
+    return ⟨.immutable c ⟨octets p.entry,p.leaf.map octets,xs⟩,{purpose := .immutable,arguments := .views xs}⟩
   | _,_ => throw "unsupported Oath manifest version or mode"
 
 -- A target and an explicit logical coordinate are required even when
@@ -195,51 +193,60 @@ def recursiveEdit (p : Generic.V31.Image) (src : List Nat)
       Generic.Batch.validate [row] src dst do throw "candidate BIR"
   return some ⟨request,i.fields,dst,false⟩
 
+-- Scalar and loop paths retain the 128-step depth limit. The v31 traversal
+-- also charges both children and repeated joins to one work counter per
+-- image. Direct references can branch on domain checks before the body.
+private def walkBudget (recursive : Bool) (directReference := false) :=
+  if recursive then 128 else if directReference then 512 else 256
+
 def inspect (p : Selection) (manifest : String) (g : Graph) (src : List Nat)
     (opt : Option (Opt.Site × Option (List Nat))) : Except String (Option Proposal) := do
   unless checkGraph Graph.maxFuel g do throw "graph check"
   let target := octets p.platform
-  match ← select p (← manifestJson manifest) g with
-  | .report c selected =>
-    if Generic.Recursion.libraries g then
-      let some a := Generic.V31.decode src | throw "Report decode"
-      let claim : Generic.Scalar.Bounded := ⟨c.name,c.domain,c.function,c.witness⟩
-      unless a.target == target && Public.scalarReady g selected && validateRecursive claim src 128 g do
-        throw "BIR, platform or original roots"
-      return ← recursiveEdit a src opt
-    let some a := annotated src | throw "Report decode"
-    inspectEdit target src a (Public.scalarReady g selected && c.validate src g) opt
-  | .library c req selected =>
-    let some a := Opt.ReadOnly.annotated src | throw "Library decode"
-    immutableEdit target src a (Public.viewReady g selected c && c.validate req src g) opt
+  let choice ← select p (← manifestJson manifest) g
+  let some image := Generic.V31.decodeModule src | throw "BIR decode"
+  let some sig := Generic.Entry.select image (octets p.entry) | throw "entry signature"
+  let recursive := Generic.Recursion.libraries g
+  unless sig.target == target &&
+      Pin.verify choice.specification choice.request p.hash {wire := src,budget := walkBudget recursive} g do
+    throw "oath hash, BIR, platform or original roots"
+  if opt.isNone then return none
+  match sig.abi with
+  | .report =>
+    if recursive then return ← recursiveEdit image.image src opt
+    let some a := annotated src | throw "Report edit"
+    inspectEdit target src a true opt
+  | .library =>
+    let some a := Opt.ReadOnly.annotated src | throw "Library edit"
+    immutableEdit target src a true opt
+  | .program => throw "unexpected program entry"
 
-private def wordName (t : Ty) := if t = .i64 then "i64" else s!"u{t.width}"
-
-def referenceHash (c : Reference.Request) (bytes : List Nat) :=
-  let abi := s!"{wordName c.input}->{wordName c.result}"
-  let tag := s!"oath.reference.v1\noath-bir-v4\n{abi}\n{c.interval.lo}:{c.interval.hi}\n"
-  Pin.hex (sha256 (tag.toUTF8 ++ ByteArray.mk (bytes.map Nat.toUInt8).toArray))
+abbrev referenceHash := Pin.referenceHash
 
 def direct (hash platform refName name : String) (d : Reference.Interval) (w : Nat)
     (g : Graph) (ref src : List Nat) (opt : Option (Opt.Site × Option (List Nat))) :
     Except String (Option Proposal) := do
   unless checkGraph Graph.maxFuel g do throw "graph check"
-  if Generic.Recursion.Direct.libraries g then
-    let some a := Generic.V31.decodeModule ref | throw "reference decode"
-    let some b := Generic.V31.decode src | throw "implementation decode"
-    let some side := Generic.Recursion.Side.select a (octets refName) 128 | throw "reference path"
-    let [(_,t)] := side.signature.params | throw "expected a unary reference"
-    let c : Reference.Request := ⟨octets refName,octets name,t,side.signature.result,d,w⟩
-    unless a.image.target == octets platform && b.target == a.image.target && referenceHash c ref == hash &&
-        validateRecursiveReference c ref src 128 g do throw "reference BIR, platform or original roots"
-    return ← recursiveEdit b src opt
-  let some a := annotated ref | throw "reference decode"
-  let some b := annotated src | throw "implementation decode"
-  let [t] := a.image.params | throw "expected a unary reference"
-  let c : Reference.Request := ⟨octets refName,octets name,t,a.image.result,d,w⟩
-  unless a.target == octets platform && referenceHash c ref == hash do throw "reference Oath hash or platform"
-  inspectEdit (octets platform) src b (c.validate ref src g) opt
-    (c.coversExport b.image && b.frames.length == 1)
+  let some a := Generic.V31.decodeModule ref | throw "reference decode"
+  let some b := Generic.V31.decodeModule src | throw "implementation decode"
+  let some l := Generic.Entry.select a (octets refName) | throw "reference signature"
+  let some r := Generic.Entry.select b (octets name) | throw "implementation signature"
+  unless l.abi == .report && r.abi == .report && l.target == octets platform && l.target == r.target do
+    throw "reference ABI or platform"
+  let recursive := Generic.Recursion.Direct.libraries g
+  let budget := walkBudget recursive true
+  let [⟨_,.number arg⟩] := l.inputs | throw "expected a unary reference"
+  let .number ret := l.result | throw "reference result"
+  let some t := Generic.Scalar.integer arg | throw "reference input width"
+  let some u := Generic.Scalar.integer ret | throw "reference result width"
+  let c : Reference.Request := ⟨octets refName,octets name,t,u,d,w⟩
+  let request : Generic.Selection := ⟨.reference,.words [t] u [w],none,some d⟩
+  unless Pin.verify (.reference c ref) request hash {wire := src, other := ref, budget} g do
+    throw "reference oath hash, BIR or original roots"
+  if opt.isNone then return none
+  if recursive then return ← recursiveEdit b.image src opt
+  let some edit := annotated src | throw "implementation edit"
+  inspectEdit (octets platform) src edit true opt (c.coversExport edit.image && edit.frames.length == 1)
 
 private def zeroArg : Ty → Option Generic.Immutable.Arg
   | .u32 => some (.u32 0)
@@ -259,7 +266,8 @@ def total (platform name : String) (leaf : Option String) (g : Graph) (src : Lis
     throw "oversized fixed array admission"
   let some xs := ts.mapM zeroArg | throw "expected read-only arguments"
   let req := Generic.Immutable.Request.mk (octets name) (leaf.map octets) xs
-  immutableEdit (octets platform) src a (Generic.Immutable.Total.validate req src g) opt true
+  let request : Generic.Selection := {purpose := .total,arguments := .views xs}
+  immutableEdit (octets platform) src a (Pin.verify (.total req) request "" {wire := src,budget := 128} g) opt true
 
 private def read (path : String) : IO (List Nat) := do
   return (← Oath.Frame.readFile path 65536).data.toList.map UInt8.toNat

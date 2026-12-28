@@ -37,11 +37,7 @@ def Linked (p : V31.Module) (name : List Nat) (budget : Nat) : Side → Prop
   | .loop l t => Loops.layout p name = some l ∧ Loops.reconstruct p l budget = some t
   | .calls l b => layout p name = some l ∧ reconstruct p l budget = some b
 
-theorem linked (ok : (recover wire name budget).any test = true) :
-    ∃ p a, V31.decodeModule wire = some p ∧ Linked p name budget a ∧ test a = true := by
-  obtain ⟨a,ok,pass⟩ := (Option.any_eq_true ..).mp ok
-  obtain ⟨p,dec,sel⟩ := Option.bind_eq_some_iff.mp ok
-  refine ⟨p,a,dec,?_,pass⟩
+theorem selected (sel : select p name budget = some a) : Linked p name budget a := by
   unfold select at sel
   split at sel
   · obtain ⟨_,sig,sel⟩ := Option.bind_eq_some_iff.mp sel
@@ -54,6 +50,12 @@ theorem linked (ok : (recover wire name budget).any test = true) :
     · obtain ⟨_,sig,sel⟩ := Option.bind_eq_some_iff.mp sel
       obtain ⟨_,run,eq⟩ := Option.bind_eq_some_iff.mp sel
       cases eq; exact ⟨sig,run⟩
+
+theorem linked (ok : (recover wire name budget).any test = true) :
+    ∃ p a, V31.decodeModule wire = some p ∧ Linked p name budget a ∧ test a = true := by
+  obtain ⟨a,ok,pass⟩ := (Option.any_eq_true ..).mp ok
+  obtain ⟨p,dec,sel⟩ := Option.bind_eq_some_iff.mp ok
+  exact ⟨p,a,dec,selected sel,pass⟩
 
 def constant (t : Scalar.Path) : Family :=
   ⟨fun ρ => lam N (shift 1 (Scalar.render .frozen .signed ρ t)),
@@ -82,19 +84,19 @@ def quotePath (base : Nat) (d : Pred) : Side → Family
       (Loops.guarded (Loops.site l.signature (Loops.initial l.signature)) d t)
   | .calls _ b => b.quotePath .frozen (base+17) .signed d
 
+def recursive : Side → Bool
+  | .calls .. => true
+  | .scalar .. | .loop .. => false
+
 theorem quote_sound {a : Side} (link : Linked p name budget a)
-    (loops : Loop.Pins D base) (pins : Pins D (base+17)) (d : Pred) :
+    (loops : Loop.Pins D base) (pins : a.recursive = true → Pins D (base+17)) (d : Pred) :
     (a.quotePath base d).Sound D .signed p a.signature .frozen d := by
   cases a with
   | scalar l t => exact constant_sound link.2 (position l (Scalar.initial l)) d
   | loop l t => exact Loops.quote_sound link.2 loops (Loops.site l.signature (Loops.initial l.signature)) d
-  | calls => exact Recursion.quote_sound link.2 pins
+  | calls => exact Recursion.quote_sound link.2 (pins rfl)
 
 def frozen (a : Side) := a.quotePath 204 Family.representation
-
-def recursive : Side → Bool
-  | .calls .. => true
-  | .scalar .. | .loop .. => false
 
 def imports : Side → List Nat
   | .scalar .. => [1]
@@ -116,7 +118,7 @@ def rootsAt (c : Scalar.Bounded) (g : Graph) (m : Module) (i : Nat) (a : Side) :
 
 theorem sound {c : Scalar.Bounded} {value : Nat → Nat} {a : Side}
     (h : Checked m D) (spec : c.ReadsAt D dom value)
-    (lib : Signed D) (loops : Loop.Pins D 204) (pins : Pins D 221)
+    (lib : Signed D) (loops : Loop.Pins D 204) (pins : a.recursive = true → Pins D 221)
     (link : Linked p c.name budget a) (ok : a.rootsAt c g m i = true) :
     Red D (glob 202) c.domain ∧ c.Adequate dom value p a.signature := by
   obtain ⟨_,sig,d,fn,entry,live⟩ := of_decide_eq_true (Bool.and_eq_true_iff.mp ok).2

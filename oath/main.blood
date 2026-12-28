@@ -307,7 +307,8 @@ priv fn verify_contract(tool: Compiler, mut batch: Checkout, input: Capture, opt
         if !views && (opt.callee_proof is .Some || opt.dump_callee) {
             fail Problem { why: "expected a read-only sequence entry" }
         }
-        let p = tool.link(mut batch, target.name, LinkOptions { single_file: input.single_file, views })?
+        let p = tool.link(mut batch, target.name, LinkOptions { single_file: input.single_file, views,
+                          pin: baseline is .Some && opt.frozen is .None })?
         if !target.matches(p.sources[0]) {
             fail Problem { why: "the selected definition is not the @oath function in ${target.file}" }
         }

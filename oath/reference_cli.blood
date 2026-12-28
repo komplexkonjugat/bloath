@@ -65,8 +65,10 @@ fn Compiler.selected_source(mut tool: Compiler, path: str, target: Option<str>, 
     let choices = input.select(if manifest is .Some { .Verify } else { .Pin },lock,target.clone() ?? "",path)?
     if choices.len() != 1 { fail Problem { why: "select one @oath reference or name its function" } }
     let t = choices[0]
-    let views = if manifest is .Some(file) { uses_views(file)? } else { false }
-    let p = tool.checkout(input,"$dir/db",t.name,views)?
+    let mode: CheckoutMode = if manifest is .Some(file) {
+        if uses_views(file)? { .Views } else { .Report }
+    } else { .Pin }
+    let p = tool.checkout(input,"$dir/db",t.name,mode)?
     if !t.matches(p.sources[0]) { fail Problem { why: "linked source differs from selected definition" } }
     (move p,t.clone(),move lock)
 }
@@ -84,9 +86,9 @@ fn pin_command(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Env, std.sys.S
         let (root,prefix) = project_paths(opt.file)?
         if prefix != "" { opt.file = root }
         let (p,_,_) = tool.selected_source(opt.file,opt.target,"$dir/reference",prefix)?
-        let a = admit_reference(p,opt.witness)?
+        let a = admit_pin(p,opt.witness)?
         if !opt.hash_only { save_pin(mut tool,opt,p,a,dir)? }
-        a.signature
+        a.signature()
     } catch {
         Problem { why } => {
             if opt.json {
@@ -126,9 +128,9 @@ fn Compiler.baseline(mut tool: Compiler, t: Target, lock: OathLock, dir: str, op
     }
     // The pair proof covers an unchanged reference directly. A rewritten
     // reference must independently satisfy its own pin as well.
-    let admitted = if saved is .Some(b) { b.admitted } else { admit_reference(program,opt.witness)? }
+    let admitted = if saved is .Some(b) { b.admitted } else { admit_pin(program,opt.witness)? }
     if own is .Some(b) && implementation(program) != implementation(b.program) {
-        if opt.expected is .Some(hash) { require_oath(hash,admitted.signature.oath_hash)? }
+        if opt.expected is .Some(hash) { require_oath(hash,admitted.signature().oath_hash)? }
         b.require_pin(program,path,opt.budget)?
     }
     if saved is .Some { return saved }

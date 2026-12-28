@@ -1,6 +1,7 @@
 import Oath.BIR.Generic.LoopRefusal
 import Oath.BIR.Generic.CallRefusal
 import Oath.BIR.Generic.CallReference
+import Oath.BIR.Generic.Binding
 
 /- The existing core soundness proof uses the full logical relation.
    Instantiate the smaller constructive interface at its interpretation,
@@ -37,6 +38,18 @@ theorem checked_contract {c : Scalar.Contract} (ok : checkModule gas m ps = true
     ∃ p l, V31.decodeModule bytes = some p ∧ Scalar.layout p c.name = some l ∧ c.Adequate p l := by
   obtain ⟨_,_,d⟩ := checkModule_sound _ _ _ ok
   exact c.adequate (checked_interface d) accept
+
+theorem checked_specification {s : Specification} (ok : checkGraph gas g = true)
+    (accept : s.bind request expected digest a g (Graph.statements g) = true) :
+    request = s.selection ∧ expected = digest ∧ s.Adequate a := by
+  obtain ⟨_,_,_,_,d⟩ := checkGraph_sound _ _ ok
+  exact s.sound (checked_interface d) accept
+
+theorem checked_source {c : Scalar.Contract} (ok : checkModule gas m ps = true)
+    (accept : (Specification.contract c).validateWith a [] m = true) :
+    Specification.Linked a c.name c.Adequate := by
+  obtain ⟨_,_,d⟩ := checkModule_sound _ _ _ ok
+  exact Specification.adequate (checked_interface d) accept
 
 theorem checked_bounded {c : Scalar.Bounded} (spec : c.Interprets dom value)
     (ok : checkGraph gas g = true) (accept : c.validate bytes fuel (Graph.statements g) = true) :

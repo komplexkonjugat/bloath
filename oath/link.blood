@@ -110,17 +110,14 @@ fn link_program(prog: blood.query.ClosedBundle, link: blood.query.LinkInputs, si
     if entry_unit >= prog.units.len() || (opts.unit is .Some(id) && prog.units[entry_unit].id != id) {
         fail Problem { why: "inconsistent entry in the selected closure" }
     }
-    let views = opts.views
-    let units = cone_units(prog,entry_unit,views)?
+    let entry_only = opts.pin && structured_entry(prog.units[entry_unit].unit)?
+    let views = opts.views && !entry_only
+    let units = cone_units(prog,entry_unit,views || entry_only)?
+    let direct = Set.new<blood.Hash>()
+    if entry_only { for u in units { let _ = direct.insert(u.id) } }
     let entry = prog.units[entry_unit].unit.id
-    let abi = if views { compiler.EntryAbi.Library } else { compiler.EntryAbi.Report }
-    let consts = linked_constants(prog,units)
-    let linked = try {
-        blood.link.link_bir_named(units, prog.sigs, consts, [], [], prog.target, abi, .Some(entry), .AllowWithProof, .Refuse)?
-    } catch {
-        compiler.BodyGap { reason } if reason.trim() != "" => fail Problem { why: reason }
-        _ => fail Problem { why: "Blood could not link the selected function as a self-contained BIR entry" }
-    }
+    let abi = if views || entry_only { compiler.EntryAbi.Library } else { compiler.EntryAbi.Report }
+    let linked = link_closure(prog,entry_unit,mut units,abi,entry_only)?
     if linked.gaps.len() != 0 { fail Problem { why: "gaps in selected closure" } }
     // Match clauses and model execution on the exact bytes bound to the proof.
     let bytes = try { compiler.write_envelope(move linked.wire, move linked.frames, compiler.WIRE_VERSION)? }
@@ -131,12 +128,14 @@ fn link_program(prog: blood.query.ClosedBundle, link: blood.query.LinkInputs, si
         fail Problem { why: "unexpected linked BIR profile" }
     }
     if views { validate_library(wire,entry,units,linked.row_hashes)? }
+    if entry_only { check_nominals(wire.module,prog.sigs,units,linked.row_hashes)? }
     let by_id = Map.new<blood.link.UnitId, blood_core.DefName>()
     for row in link.units { by_id.insert(row.id, row.name.clone()) }
     let sources: Vec<Source> = []
     let leaves: Vec<ScalarLeaf> = []
     for f in wire.module.functions {
         let hash = linked.row_hashes.get_cloned(f.def.to_u64()) ?? fail Problem { why: "missing link row" }
+        if direct.len() != 0 && !direct.contains(hash) { continue }
         let i = prog.unit_by_hash.get_cloned(hash) ?? fail Problem { why: "unidentified link unit" }
         let name = by_id.get_cloned(prog.units[i].id) ?? fail Problem { why: "unidentified definition" }
         let item = describe(sites, name, opts.single_file, f.function)?
@@ -152,5 +151,38 @@ fn link_program(prog: blood.query.ClosedBundle, link: blood.query.LinkInputs, si
     }
     let key = subject_key(target,image,library,sources,bir)
     Program { target: target.clone(), platform: wire.target, image, library, bir, key, module: wire.module,
-              sources, views, leaves, project: opts.unit is .Some }
+              sources, views, entry_only, leaves, project: opts.unit is .Some }
+}
+
+// A Buf requires runtime support even for a length query. Add exactly
+// the helpers requested by the strict linker, including their transitive
+// dependencies. A retry must consume at least one new compiler binding.
+priv fn link_closure(prog: blood.query.ClosedBundle, i: u64, mut units: Vec<blood.link.LinkUnit>,
+                     abi: compiler.EntryAbi, entry_only: bool) -> blood.link.LinkedBir fails { Problem } {
+    let entry = prog.units[i].unit.id
+    let roots: Vec<u64> = [i]
+    let runtime: Vec<blood.link.RtBinding> = []
+    let bound = Set.new<str>()
+    loop {
+        let consts = linked_constants(prog,units)
+        try {
+            return blood.link.link_bir_named(units,prog.sigs,consts,[],runtime,prog.target,abi,
+                                              .Some(entry),.AllowWithProof,.Refuse)?
+        } catch {
+            blood.link.RtMissing { names, .. } if entry_only && names.len() != 0 => {
+                for name in names {
+                    let bad = Problem { why: "missing entry runtime: $name" }
+                    if !bound.insert(name.clone()) { fail bad }
+                    let j = for r in prog.runtime { if r.name == name { break r.unit_index } } else { fail bad }
+                    if j >= prog.units.len() { fail bad }
+                    roots.push(j)
+                    runtime.push(blood.link.RtBinding { name: name.clone(), id: prog.units[j].content })
+                }
+                units = [prog.units[j].unit.clone() for j in call_cone(prog,roots)?]
+                order_units(mut units)
+            }
+            compiler.BodyGap { reason } if reason.trim() != "" => fail Problem { why: reason }
+            _ => fail Problem { why: "Blood could not link the selected function as a self-contained BIR entry" }
+        }
+    }
 }

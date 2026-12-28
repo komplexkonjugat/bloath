@@ -1,5 +1,6 @@
 import Oath.BIR.Rewrite
 import Oath.BIR.ImmutableReadout
+import Oath.BIR.Generic.Binding
 import Oath.SHA256
 
 /- Reproduce the pinned Oath hash from the independently decoded graph.
@@ -87,5 +88,76 @@ def selectView (g : Graph) (roles : List Occurrence) (params : List Ty) (result 
   let spec : Generic.Immutable.Spec := ⟨params,result,d,l,c,f,pins⟩
   guard (viewReady g roles spec)
   return spec
+
+private def wordName : Ty → String
+  | .i64 => "i64"
+  | .bool => "bool"
+  | t => s!"u{t.width}"
+
+private def hashImage (header : String) (wire : List Nat) :=
+  hex (sha256 (header.toUTF8 ++ ByteArray.mk (wire.map Nat.toUInt8).toArray))
+
+def referenceHash (c : Reference.Request) (wire : List Nat) :=
+  let abi := s!"{wordName c.input}->{wordName c.result}"
+  hashImage s!"oath.reference.v1\noath-bir-v4\n{abi}\n{c.interval.lo}:{c.interval.hi}\n" wire
+
+open Generic
+
+private def atomName : Entry.Atom → String
+  | .unit => "unit"
+  | .boolean => "bool"
+  | .number t => (if t.signed then "i" else "u") ++ toString t.bits
+  | .float n => s!"f{n}"
+
+private def inputName (i : Entry.Input) : String :=
+  let t := atomName i.atom
+  match i.shape with
+  | .value => "read " ++ t
+  | .moved => "move " ++ t
+  | .slice => s!"read [{t}]"
+  | .array n => s!"read [{t};{n}]"
+  | .vector _ => s!"inout Vec<{t}>"
+
+def entryHash (s : Entry.Signature) (wire : List Nat) :=
+  let args := String.intercalate "," (s.inputs.map inputName)
+  hashImage s!"oath.entry.v1\noath-bir-v4\n{args}->{atomName s.result}\nzero\n" wire
+
+-- A descriptor has a separate hash namespace. Its only checked conclusion
+-- is the exact image and a typed zero coordinate for each parameter.
+def entry (p : Entry.Pin) (hash : String) (wire : List Nat) :=
+  p.check wire && decide (hash = entryHash p.signature wire)
+
+theorem entry_bound {p : Entry.Pin} {hash : String} (ok : entry p hash wire = true) :
+    hash = entryHash p.signature wire ∧ wire = p.wire ∧
+    Entry.recover wire p.name = some p.signature ∧
+    p.witness = List.replicate p.signature.inputs.length 0 := by
+  obtain ⟨selected,key⟩ := Bool.and_eq_true_iff.mp ok
+  obtain ⟨same,_,zero,_,dec,read⟩ := Entry.Pin.bound selected
+  exact ⟨of_decide_eq_true key,same,Option.bind_eq_some_iff.mpr ⟨_,dec,read⟩,zero⟩
+
+def digest (m : Module) : Specification → Option String
+  | .contract _ | .total _ | .counterexample (.contract ..) => some ""
+  | .mathematical _ | .equiv _ | .counterexample (.mathematical ..) => scalarHash m
+  | .immutable c _ | .swap c .. | .counterexample (.immutable c ..) => viewHash m c
+  | .reference c ref | .counterexample (.reference c ref ..) => some (referenceHash c ref)
+
+def verify (s : Specification) (request : Generic.Selection) (expected : String)
+    (a : Application) (g : Graph) :=
+  let m := Graph.statements g
+  (digest m s).any fun actual => s.bind request expected actual a g m
+
+theorem wrong_digest {s : Specification} (wrong : digest (Graph.statements g) s ≠ some expected) :
+    verify s request expected a g = false := by
+  apply Bool.eq_false_iff.mpr
+  intro ok
+  obtain ⟨_,read,accept⟩ := (Option.any_eq_true ..).mp ok
+  exact wrong (read.trans (congrArg some (Specification.bound accept).2.1.symm))
+
+theorem verified {s : Specification} (checked : checkGraph fuel g = true)
+    (ok : verify s request expected a g = true) :
+    request = s.selection ∧ digest (Graph.statements g) s = some expected ∧ s.Adequate a := by
+  obtain ⟨_,read,accept⟩ := (Option.any_eq_true ..).mp ok
+  obtain ⟨intent,rfl,result⟩ := checked_specification checked accept
+  exact ⟨intent,read,result⟩
 
 end Oath.BIR.Pin

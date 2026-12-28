@@ -1,0 +1,91 @@
+namespace oath
+
+test "a structured pin restores the linked array and slice and refuses altered lock fields" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-entry")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let path = "$dir/source.blood"
+    std.sys.Fs.write_atomic(path,std.sys.Fs.read_text("lean/Checks/views/mixed.blood")?)?
+    let tool = test_compiler(dir)?
+    let (p,_,_) = tool.selected_source(path,.Some("probe.pick"),"$dir/original")?
+    let a = admit_pin(p,.None)?
+    let sig = a.signature()
+    assert a is .Entry && sig.mode == "entry" && p.entry_only && !p.views
+    assert sig.inputs == ["read [u32;2]","read u64","read [u32]","read u32"] && sig.result == "u32"
+    assert sig.witness == [0u64,0,0,0] && sig.value == 0
+    assert (try admit_pin(p,.Some(0))) is .Err && (try trace(p)) is .Err
+    save_pin(mut tool,PinOptions { file: path.clone() },p,a,dir)?
+    let lock = read_lock(dir)?
+    let e = lock.entries[0]
+    let b = e.reopen(mut tool,"$dir/reopen")?
+    assert b.admitted.signature() == sig && b.program.bir == p.bir
+    assert (try b.check_pin(p,path,0)) is .Err(Problem { why: "unsupported non-scalar reference comparison" })
+    for edit in 0..5 {
+        let changed = e.clone()
+        match edit {
+            0 => changed.signature.inputs[0] = "read [u32;3]"
+            1 => changed.signature.value = 7
+            2 => changed.signature.witness[2] = 1
+            3 => changed.baseline[0].text = changed.baseline[0].text.replace("a[0]","a[1]")
+            _ => {
+                changed.signature.oath_hash = sig.bir.clone()
+                changed.signature.claim = sig.bir.clone()
+            }
+        }
+        assert (try changed.reopen(mut tool,"$dir/changed-$edit")) is .Err
+    }
+}
+
+test "mutable Vec pins preserve nominal identity, element width and the inout convention" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-vector")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let file = "$dir/entry.blood"
+    let src = "namespace probe
+        fn size(n: i32, mut a: Vec<f64>) -> u64 {
+            if n == 0 { a.len() } else { a = Vec.filled(2,0.0); a.len() }
+        }"
+    std.sys.Fs.write_atomic(file,src)?
+    let tool = test_compiler(dir)?
+    let (p,_,_) = tool.selected_source(file,.Some("probe.size"),"$dir/vec")?
+    let a = admit_pin(p,.None)?
+    let sig = a.signature()
+    assert sig.mode == "entry" && sig.inputs == ["read i32","inout Vec<f64>"]
+    assert sig.result == "u64" && sig.value == 0 && sig.witness == [0u64,0]
+    save_pin(mut tool,PinOptions { file: file.clone() },p,a,dir)?
+    let b = read_lock(dir)?.entries[0].reopen(mut tool,"$dir/restored")?
+    assert b.admitted.signature() == sig && (try b.check_pin(p,file,0)) is .Err
+    assert (try admit_reference(p,.None)) is .Err
+    for slot in [false,true] {
+        let q = p.clone()
+        let i = q.module.functions[0].function.params[1].slot.to_u64()
+        if slot { q.module.functions[0].function.slots[i].kind = .ParamBorrow }
+        else { q.module.functions[0].function.params[1].convention = .Read }
+        repack(mut q)?
+        assert (try admit_pin(q,.None)) is .Err
+    }
+    std.sys.Fs.write_atomic(file,src.replace("f64","f32"))?
+    let (q,_,_) = tool.selected_source(file,.Some("probe.size"),"$dir/other")?
+    assert admit_pin(q,.None)?.signature().oath_hash != sig.oath_hash
+    assert (try b.check_pin(q,file,0)) is .Err(Problem { why: "pinned entry signature differs from the implementation" })
+}
+
+test "an entry pin cannot assume a successful admission or treat a borrowed vector as mutable" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-admission")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let tool = test_compiler(dir)?
+    let bad = ["fn f(xs: [u32]) -> u32 { xs[0] }",
+               "fn f(a: Vec<u32>) -> u64 { a.len() }",
+               "fn f(mut a: [u32; 2]) -> u32 { a[0] = 1; a[0] }"]
+    for i in 0..bad.len() {
+        let p = tool.checkout(standalone(bad[i],dir)?,"$dir/input-$i","f",.Pin)?
+        assert (try admit_pin(p,.None)) is .Err
+    }
+}

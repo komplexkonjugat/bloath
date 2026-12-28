@@ -5,11 +5,9 @@ namespace oath
 
 // Equal hashes can survive an unrelated edit to a specification module.
 // Composition also needs one common ordered declaration prefix.
-fn require_common_spec(expected: str, left: str, right: str, a: Vec<oath.core.Segment>, b: Vec<oath.core.Segment>)
+fn require_common_spec(a: Vec<oath.core.Segment>, b: Vec<oath.core.Segment>)
     fails { Problem }
 {
-    require_oath(expected,left)?
-    require_oath(expected,right)?
     let bad = Problem { why: "equiv requires a shared specification graph" }
     if a.len() != b.len() { fail bad }
     for i in 0..a.len() {
@@ -19,9 +17,9 @@ fn require_common_spec(expected: str, left: str, right: str, a: Vec<oath.core.Se
 
 struct Side { approved: Approved, trace: Trace, roots: Roots }
 
-priv fn side(p: Program, impl_id: str, move t: Trace, move a: Approved, extra: oath.core.Segment,
+priv fn side(p: Program, impl_id: str, expected: str, move t: Trace, move a: Approved, extra: oath.core.Segment,
              recursion: Option<oath.core.Segment>) -> Side fails { Problem } {
-    require_interface(a.manifest,p,t)?
+    bind_spec(.Equiv { side: .Words(a.manifest.clone()), expected: expected.clone(), actual: a.claim.clone() },p,t)?
     if t.fueled() { a.add_loops(extra.clone())? }
     if t.certificate.recursion is .Some {
         a.add_recursion(recursion.clone() ?? fail Problem { why: "missing recursion library" })?
@@ -90,7 +88,7 @@ fn comparison(p: Program, q: Program, pair: PairSubject, opt: EquivOptions, grap
     let a = meter.specification(opt.left.manifest,machine)?
     meter.side = "right "
     let b = meter.specification(opt.right.manifest,machine)?
-    require_common_spec(opt.expected,a.claim,b.claim,a.prefix,b.prefix)?
+    require_common_spec(a.prefix,b.prefix)?
     let n = a.prefix.len()
     let extra = if graph.len() == 0 { loop_library(p.base)? } else {
         graph.get_cloned(n) ?? fail Problem { why: "missing loop library in equivalence graph" }
@@ -103,8 +101,8 @@ fn comparison(p: Program, q: Program, pair: PairSubject, opt: EquivOptions, grap
         if graph.len() == 0 { Option.Some(recursion_library(p.base,n)?) }
         else { graph.get_cloned(n+1) }
     } else { Option<oath.core.Segment>.None }
-    let left = side(p,pair.left,move u,move a,extra,recursion)?
-    let right = side(q,pair.right,move v,move b,extra,recursion)?
+    let left = side(p,pair.left,opt.expected,move u,move a,extra,recursion)?
+    let right = side(q,pair.right,opt.expected,move v,move b,extra,recursion)?
     let equality = equation(left,right,extra,pair.key)?
     Comparison { left, right, extra, recursion, equality }
 }

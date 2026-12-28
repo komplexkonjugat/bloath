@@ -127,13 +127,17 @@ fn Meter.specification(mut meter: Meter, path: str, machine: oath.core.Segment) 
 }
 
 fn require_interface(m: Manifest, p: Program, t: Trace) fails { Problem } {
+    bind_spec(.Mathematical(.Words(m.clone())),p,t)?
+}
+
+fn Manifest.interface(m: Manifest, p: Program, t: Trace) fails { Problem } {
     if p.target != m.target { fail Problem { why: "selected entry does not match manifest target" } }
     if !(p.contract_policy() is .Source) {
         fail Problem { why: "published targets require their independent contract policy" }
     }
     let bad = Problem { why: "Oath word interface does not match the linked BIR" }
-    t.bind_report(p)?
-    if t.flags() || t.inputs != m.inputs.len() || word(m.result)? != t.certificate.result { fail bad }
+    if p.views || t.flags() || t.inputs != m.inputs.len() || word(m.result)? != t.certificate.result { fail bad }
+    m.arguments(m.witness)?
     for i in 0..t.inputs {
         if word(m.inputs[i])? != t.certificate.params[i] { fail bad }
     }

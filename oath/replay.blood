@@ -130,9 +130,9 @@ fn confirm_trap(p: Program, t: Trace, input: Vec<u64>, frozen: bool) -> (Violati
 /// proof is never interpreted as a refutation.
 fn Meter.replay(mut meter: Meter, p: Program, e: Evidence) -> Verdict fails { Problem } {
     let t = trace(p)?
-    t.contract_mode()?
     if e.spec.len() == 0 {
         let .Violation(input) = decode(p.key,e.body.view_of())? else { fail Problem { why: "missing counterexample" } }
+        bind_spec(.Counterexample(.Contract(input.clone())),p,t)?
         let (v,_) = confirm_trap(p,t,input,false)?
         return .Refuted(move v)
     }

@@ -90,6 +90,13 @@ private def mixed (r : Runner) (lib : Graph) : IO Unit := do
   let c : Spec := ⟨[.view (some 2),.u64,.view none,.u32],.u32,394,395,394,395,
     [(394,bind Y),(395,bind ref)]⟩
   require "mixed validation" (c.validate request bytes graph)
+  let some sig := Generic.Entry.recover bytes request.name | throw (IO.userError "mixed signature")
+  let desc : Generic.Entry.Pin := ⟨request.name,bytes,sig,[0,0,0,0]⟩
+  let changed := {sig with inputs := sig.inputs.drop 1}
+  require "linked array extent, slice shape and admission arity"
+    (sig.inputs.map (·.shape) == [.array 2,.value,.slice,.value] && desc.check bytes &&
+      !({desc with signature := changed} : Generic.Entry.Pin).check bytes &&
+      !desc.check (bytes.set 109 3) && !desc.check ((bytes.set 668 2).set 678 2))
   for d in [{c with params := [.view (some 3),.u64,.view none,.u32]},
             {c with params := [.view none,.u64,.view none,.u32]},
             {c with definitions := [(394,bind Y),(395,bind Z)]}] do
@@ -132,6 +139,12 @@ private def substitution (r : Runner) (good call changed : List Nat) : IO Unit :
   let g ← graph r.dir "ordered"
   raw r "ordered substitution" g true
   let ok := claim.validateSwap callRequest callRequest
+  let selected := Generic.Specification.swap claim callRequest callRequest
+  let args := Generic.Arguments.views callRequest.witness
+  let req : Generic.Selection := ⟨.swap,args,some args,none⟩
+  require "pinned immutable comparison"
+    (Pin.verify selected req pin {wire := b,other := a,budget := 128} g &&
+     !Pin.verify selected req pin {wire := a,other := b,budget := 128} g)
   require "ordered caller and leaf" (ok a b g && !ok b a g && !ok a a g &&
     !ok call b g && !ok a call g && !ok changed b g && !ok a changed g &&
     !claim.validateSwap callRequest readRequest a b g)

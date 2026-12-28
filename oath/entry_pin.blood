@@ -1,0 +1,166 @@
+/// A structured pin identifies the whole v31 Library link and records one
+/// evaluator run. No statement about other inputs, or about the final
+/// contents of caller-owned storage, follows from that run.
+namespace oath
+
+// Inspect the selected unit only to choose the ABI. Recover the actual
+// signature after relocation, from the independently decoded envelope.
+fn structured_entry(u: blood.link.LinkUnit) -> bool fails { Problem } {
+    let f = blood.link.decode_unit_body(u) ?? fail Problem { why: "missing selected entry frame" }
+    f.params.any(|p| u.unit.types.get_cloned(p.ty.to_u64()) is .Some(.Slice | .Array | .Struct))
+}
+
+// The v31 layout records fields, but the nominal origin is still in the
+// compiler's signature table. Follow the linker's exact specialization key.
+fn check_nominals(m: compiler.BirModule, sigs: blood.Sigs, units: Vec<blood.link.LinkUnit>, ids: Vec<blood.Hash>)
+    fails { Problem }
+{
+    let bad = Problem { why: "expected a linked std.Vec parameter" }
+    for p in m.functions[0].function.params {
+        let .Some(.Struct { def }) = m.types.get_cloned(p.ty.to_u64()) else { continue }
+        let id = ids.get_cloned(def.to_u64()) ?? fail bad
+        let found = false
+        for u in units {
+            for k in u.nominals {
+                if blood.link.inst_hash_canonical(k) != id { continue }
+                let i = blood.link.inst_row(sigs,k.def) ?? fail bad
+                if k.args.len() != 1 || !(sigs.sig_view(i).node is .Struct { origin, .. } &&
+                    origin == blood.STD_VEC_ORIGIN) { fail bad }
+                found = true
+            }
+        }
+        if !found { fail bad }
+    }
+}
+
+@derive(Copy, Eq)
+enum EntryAtom { Unit, Bool, Scalar(compiler.BirScalar) }
+
+fn EntryAtom.label(t: EntryAtom) -> str {
+    match t { .Unit => "unit", .Bool => "bool", .Scalar(s) => compiler.scalar_spelling(s) }
+}
+
+fn EntryAtom.zero(t: EntryAtom) -> blood.eval.Val {
+    match t { .Unit => .Unit, .Bool => .Bool { b: false }, .Scalar => .Bits { bits: 0 } }
+}
+
+priv fn entry_atom(m: compiler.BirModule, ty: u32) -> EntryAtom fails { Problem } {
+    match m.types.get_cloned(ty.to_u64()) {
+        .Some(.Unit) => .Unit
+        .Some(.Bool) => .Bool
+        .Some(.Scalar { scalar }) => .Scalar(scalar)
+        _ => fail Problem { why: "unsupported entry element or result" }
+    }
+}
+
+@derive(Copy, Eq)
+enum EntryShape { Value, Slice, Array(u32), Vector }
+
+@derive(Copy, Eq)
+struct EntryInput { shape: EntryShape, atom: EntryAtom }
+
+fn EntryInput.label(t: EntryInput) -> str {
+    let name = t.atom.label()
+    match t.shape {
+        .Value => "read $name"
+        .Slice => "read [$name]"
+        .Array(n) => "read [$name;$n]"
+        .Vector => "inout Vec<$name>"
+    }
+}
+
+@derive(Eq)
+struct EntrySignature { inputs: Vec<EntryInput>, result: EntryAtom }
+
+priv fn entry_input(m: compiler.BirModule, p: compiler.BirParam, slot: compiler.BirSlot) -> EntryInput fails { Problem } {
+    let bad = Problem { why: "unsupported entry type, slot or parameter convention" }
+    if p.slot != slot.id || p.ty != slot.ty { fail bad }
+    let ty = m.types.get_cloned(p.ty.to_u64()) ?? fail bad
+    if ty is .Struct { def } {
+        if !(p.convention is .Inout && slot.kind is .ParamInout) { fail bad }
+        let rows = [s.clone() for s in m.structs if s.def == def]
+        if rows.len() != 1 { fail bad }
+        let s = rows[0]
+        if s.fields.len() != 1 || s.linear || s.copy || s.interior_mut || !(s.repr is .Default) ||
+           s.align != 0 || s.fields[0].align != 0 || s.field_ranges.any(|r| r is .Some) { fail bad }
+        let .Some(.Buf { elem }) = m.types.get_cloned(s.fields[0].ty.to_u64()) else { fail bad }
+        return EntryInput { shape: .Vector, atom: entry_atom(m,elem)? }
+    }
+    if !(p.convention is .Read) { fail bad }
+    if slot.kind is .ParamValue { return EntryInput { shape: .Value, atom: entry_atom(m,p.ty)? } }
+    if !(slot.kind is .ParamBorrow) { fail bad }
+    match ty {
+        .Slice { elem } => EntryInput { shape: .Slice, atom: entry_atom(m,elem)? }
+        .Array { elem, len } => EntryInput { shape: .Array(len), atom: entry_atom(m,elem)? }
+        _ => fail bad
+    }
+}
+
+fn entry_signature(p: Program) -> EntrySignature fails { Problem } {
+    let bad = Problem { why: "expected a structured Library entry" }
+    if !p.entry_only { fail bad }
+    let m = report_image(p)?.wire.module
+    let f = m.functions[0].function
+    // The linked buffer runtime includes process and arena helpers even
+    // for len(). Only a closed evaluator run can admit a particular input.
+    if f.fails is .Some || f.needs.len() != 0 || f.wired.len() != 0 ||
+       f.params.len() == 0 || f.params.len() > 64 { fail bad }
+    let seen = Set.new<u32>()
+    let inputs: Vec<EntryInput> = []
+    let remaining = compiler.MAX_SEQUENCE_ITEMS
+    for param in f.params {
+        if !seen.insert(param.slot) { fail bad }
+        let t = entry_input(m,param,f.slots.get_cloned(param.slot.to_u64()) ?? fail bad)?
+        if t.shape is .Array(n) {
+            if n.to_u64() > remaining { fail bad }
+            remaining -= n.to_u64()
+        }
+        inputs.push(t)
+    }
+    if inputs.all(|t| t.shape is .Value) ||
+       (m.uses_arena || m.uses_process) && !inputs.any(|t| t.shape is .Vector) { fail bad }
+    EntrySignature { inputs, result: entry_atom(m,f.return_type)? }
+}
+
+// The zero witness uses empty slices and fresh, disjoint empty buffers.
+// Each fixed array has exactly its declared number of zero elements.
+priv fn EntrySignature.run(s: EntrySignature, p: Program) -> blood.eval.Val fails { blood.eval.Trap, blood.eval.Gap } {
+    let heap = blood.eval.heap_new()
+    let args: Vec<blood.eval.Val> = []
+    for t in s.inputs {
+        match t.shape {
+            .Value => args.push(t.atom.zero())
+            .Array(n) => args.push(blood.eval.heap_put_move(mut heap,.Record { fields: Vec.filled(n.to_u64(),t.atom.zero()) }))
+            .Slice | .Vector => {
+                let buf = blood.eval.heap_put_move(mut heap,.Buf { items: [] })
+                if t.shape is .Slice { args.push(blood.eval.heap_view(mut heap,buf,0,0)?) }
+                else { args.push(blood.eval.heap_put_move(mut heap,.Record { fields: [buf] })) }
+            }
+        }
+    }
+    let how = blood.eval.EvalRun { budget: blood.eval.Budget { max_steps: REPLAY_STEPS } }
+    blood.eval.eval_run(p.module,0,args,mut heap,move how)?.value
+}
+
+fn admit_entry(p: Program) -> ReferencePin fails { Problem } {
+    let s = entry_signature(p)?
+    let bad = Problem { why: "structured admission witness did not return a represented result" }
+    let v = s.run(p) ?? fail bad
+    let value = match (s.result,v) {
+        (.Unit,.Unit) => 0u64
+        (.Bool,.Bool { b }) => if b { 1u64 } else { 0u64 }
+        (.Scalar(t),.Bits { bits }) if compiler.canonical_scalar_bits(t,bits) == bits => bits
+        _ => fail bad
+    }
+    let inputs = [t.label() for t in s.inputs]
+    let result = s.result.label()
+    let h = std.crypto.Sha256.new()
+    h.update("oath.entry.v1\n$MODEL\n${std.text.join(inputs,",")}->$result\nzero\n")
+    h.update(p.module.bytes.view_of())
+    let hash = std.enc.hex_str(h.finish())
+    // Keep the v1 lock encoding. In entry mode each coordinate denotes
+    // zero at its declared type. The singleton is only an admission domain.
+    ReferencePin { mode: "entry", target: p.target.clone(), platform: p.platform.clone(), inputs, result,
+        domain: Interval { lo: 0, hi: 0 }, witness: Vec.filled(s.inputs.len(),0u64), value,
+        bir: p.bir.hex(), oath_hash: hash.clone(), claim: hash }
+}

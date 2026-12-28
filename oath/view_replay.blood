@@ -47,8 +47,7 @@ fn run_views(p: Program, path: str, expected: str, opt: Options, src: Option<str
     let cost = oath.core.GraphUsage { declarations: 0, nodes: 0, fuel: 0, conversion_fuel: 0, peak_nodes: 0 }
     let inputs = a.request.witness.clone()
     let verdict: Verdict = if counter is .Some(x) {
-        a.interface(p,t)?
-        t.validate_args(x.args)?
+        bind_spec(.Counterexample(.Immutable { request: a.request.clone(), point: x.clone() }),p,t)?
         inputs = x.args.clone()
         report.evidence_format = VIEW_COUNTER
         let roots = a.counter(x,key)?

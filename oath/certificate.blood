@@ -8,7 +8,8 @@ fn report_image(p: Program) -> WireImage fails { Problem } {
     let bytes = p.module.bytes.view_of()
     let image = wire_image(bytes)?
     let bad = Problem { why: "execution frame differs from the selected link" }
-    if image.wire.entry_abi != (if p.views { .Library } else { .Report }) || image.wire.target != p.platform ||
+    if p.views && p.entry_only ||
+       image.wire.entry_abi != (if p.views || p.entry_only { .Library } else { .Report }) || image.wire.target != p.platform ||
        image.entry_frame != 0 || p.module.functions.len() != image.frames.len() { fail bad }
     // write_envelope packs the outer ids separately from the function frames.
     // Check both copies, including callees never visited on the witness path.

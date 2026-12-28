@@ -26,14 +26,13 @@ structure Layout where
   result : Ty
   params : List (Nat × Ty)
 
--- A Report entry takes Read (0) or Move (2) values. Check the slot
--- independently: even an unused ParamInout (5) is a caller binding.
+-- A Report entry takes Read (0) or Move (2) values. Check both tags
+-- even for an unused parameter: Read needs ParamValue, Move needs ParamSink.
 def entryParams (f : V31.Function) (ty : Nat → Option Ty) : Option (List (Nat × Ty)) := do
   guard ((f.params.map V31.Parameter.slot).Pairwise (· ≠ ·))
   f.params.mapM fun p => do
-    guard (p.convention == 0 || p.convention == 2)
     let slot ← V31.nth f.slots p.slot
-    guard (slot.kind ≠ 5)
+    guard ((p.convention == 0 && slot.kind == 2) || (p.convention == 2 && slot.kind == 3))
     return (p.slot,← ty p.ty)
 
 def layout (m : V31.Module) (name : List Nat) : Option Layout := do
@@ -154,6 +153,8 @@ def step (p : Code) (l : Layout) (s : Store) : Option (Next × Origin) := do
 
 -- A single counter pays for both children, including repeated visits to
 -- a join. Depth bounds the recursion independently of the residual count.
+def pathDepth (work : Nat) := min work 128
+
 def walk (p : Code) (l : Layout) : Nat → Nat → Store → Option (Path × Nat)
   | 0,_,_ | _,0,_ => none
   | depth+1,budget+1,s => do

@@ -25,7 +25,6 @@ fn reference_abi(p: Program, t: Trace) -> (Word,Word) fails { Problem } {
         fail Problem { why: "expected a unary word function for the Blood reference" }
     }
     require_total_operations(t)?
-    t.bind_report(p)?
     (t.certificate.params[0],t.certificate.result)
 }
 
@@ -78,6 +77,7 @@ priv fn Trace.check_endpoint(t: Trace, offset: u64, lower: bool, n: u64) fails {
 }
 
 fn reference(p: Program, t: Trace) -> Reference fails { Problem } {
+    t.bind_report(p)?
     let (input,result) = reference_abi(p,t)?
     let source = p.sources[0]
     let tree = try { blood.parse(source.text)? } catch { _ => fail Problem { why: "cannot read reference clauses" } }
@@ -125,6 +125,11 @@ fn Reference.witness(c: Reference, value: Option<u64>) -> u64 fails { Problem } 
 }
 
 fn Reference.check_candidate(c: Reference, p: Program, t: Trace) fails { Problem } {
+    bind_spec(.Reference(c),p,t)?
+}
+
+fn Reference.candidate(c: Reference, p: Program, t: Trace) fails { Problem } {
     let (input,result) = reference_abi(p,t)?
     if input != c.input || result != c.result { fail Problem { why: "Blood reference and implementation ABIs differ" } }
+    if c.domain.lo > c.domain.hi || !input.contains(c.domain.hi) { fail Problem { why: "invalid reference domain" } }
 }

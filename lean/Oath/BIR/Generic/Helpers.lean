@@ -38,11 +38,11 @@ end Recursion
 namespace Scalar
 def reconstruct (m : V31.Module) (l : Layout) (fuel : Nat) : Option Path := do
   if m.frames.length ≤ 1 then
-    return (← walk m.image.code l fuel fuel (initial l)).1
+    return (← walk m.image.code l (pathDepth fuel) fuel (initial l)).1
   else
     guard (!Recursion.isPair l.result)
     let ls ← Recursion.tables m
-    let (t,_) ← Recursion.walk m.image.code ls none false l.result fuel fuel (Recursion.initial l)
+    let (t,_) ← Recursion.walk m.image.code ls none false l.result (pathDepth fuel) fuel (Recursion.initial l)
     Recursion.close t
 
 theorem reconstruct_sound (ok : reconstruct m l fuel = some t)

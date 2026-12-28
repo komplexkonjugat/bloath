@@ -1,4 +1,5 @@
 import Checks.Scalar
+import Oath.BIR.Pin
 
 /- Exercise cut selection separately from the counted ownership walk,
    then check both together on packed v31 frames. -/
@@ -166,6 +167,14 @@ def graph (dir : System.FilePath) (name : String) : IO Graph := do
   return g
 
 private def comparisonTests (r : Runner) (a b : List Nat) (g : Graph) : IO Unit := do
+  let left : Generic.Scalar.Bounded := ⟨comparison.leftName,comparison.domain,comparison.function,3⟩
+  let claim := Generic.Specification.equiv ⟨left,comparison.rightName,5⟩
+  let use : Generic.Selection := ⟨.equiv,.signed 5,some (.signed 3),none⟩
+  let some pin := Pin.scalarHash (Graph.statements g) | throw (IO.userError "missing public definitions")
+  let valid := fun a b g => Pin.verify claim use pin {wire := b,other := a,budget := 128} g
+  require "loop and scalar ordered comparison"
+    (valid a b g && !valid b a g &&
+     !Pin.verify claim {use with other := some (.signed 5)} pin {wire := b,other := a,budget := 128} g)
   require "ordered substitution" (comparison.validate a b g && !comparison.validate b a g &&
     !comparison.validate a a g && !comparison.validate b b g)
   for c in [{comparison with leftWitness := 5},{comparison with rightWitness := 3},
@@ -187,7 +196,7 @@ private def comparisonTests (r : Runner) (a b : List Nat) (g : Graph) : IO Unit 
     let spec := seg.spec.set j {d with statement := [.con .nat]}
     let other := g.set i {seg with spec, proofs := seg.proofs.set j [.con .zero]}
     raw r s!"unrelated substitution role {i}.{j}" other true
-    require "unrelated theorem" (!comparison.validate a b other)
+    require "unrelated theorem" (!comparison.validate a b other && !valid a b other)
   -- Beta-expand a closed definition. Raw conversion still succeeds,
   -- so a refusal specifically exercises the relocated body pins.
   for (i,j) in [(0,127),(0,78),(2,1),(2,14),(1,0),(1,1)] do
@@ -198,7 +207,7 @@ private def comparisonTests (r : Runner) (a b : List Nat) (g : Graph) : IO Unit 
     let expanded := body ++ [.con .nat,.lam n (n-1),.con .zero,.app (n+1) (n+2)]
     let other := g.set i {seg with spec := seg.spec.set j {d with definition := some expanded}}
     raw r s!"beta-expanded {d.name}" other true
-    require s!"pin {d.name}" (!comparison.validate a b other)
+    require s!"pin {d.name}" (!comparison.validate a b other && !valid a b other)
 
 def loopTests (r : Runner) (dir : System.FilePath) : IO Unit := do
   cuts

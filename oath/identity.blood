@@ -59,6 +59,10 @@ fn implementation(p: Program) -> str {
         target: p.target.clone(), platform: p.platform.clone(), image: p.image, store: p.library,
         definitions: definitions(p.sources), bir: p.bir
     }
+    if p.entry_only {
+        key.tag = "oath.implementation.entry.v1"
+        key.execution = "Library/AllowWithProof/Refuse"
+    }
     if p.views {
         key.tag = "oath.implementation.slices.v2"
         key.execution = "Library/AllowWithProof/Refuse"

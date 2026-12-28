@@ -111,6 +111,9 @@ priv fn validate_subset(m: compiler.BirModule, f: compiler.BirFunction) fails { 
         if !(p.convention is .Read | .Move) || s.kind is .ParamInout {
             fail Problem { why: "mutable parameters are unsupported" }
         }
+        if !(if p.convention is .Move { s.kind is .ParamSink } else { s.kind is .ParamValue }) {
+            fail Problem { why: "parameter slot differs from its passing convention" }
+        }
         let _ = width(m,p.ty)?
     }
     for slot in f.slots {
@@ -322,6 +325,7 @@ fn Trace.instruction(mut t: Trace, m: compiler.BirModule, mut frame: Frame, inst
 }
 
 fn trace(p: Program) -> Trace fails { Problem } {
+    if p.entry_only { fail Problem { why: "unsupported non-scalar reference comparison" } }
     let image = report_image(p)?
     if !p.views && owns_arrays(image.wire.module) { check_owned(image,p.module.bytes.len())? }
     let t = trace_link(p,image.wire.module)?

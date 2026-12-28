@@ -334,8 +334,7 @@ priv fn declare(mut g: Tree, mut m: oath.core.Module, name: str, o: Obligation, 
 }
 
 fn reconstruct(p: Program, t: Trace, move base: oath.core.Module, mean_leaf: bool = false) -> Goals fails { Problem } {
-    t.contract_mode()?
-    t.bind_report(p)?
+    bind_spec(.Contract,p,t)?
     require_base(base,t)?
     let pol = if mean_leaf {
         if t.fueled() || t.inputs != 2 || t.values[0].width != 32 ||

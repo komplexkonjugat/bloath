@@ -100,7 +100,7 @@ def walk (p : Code) (l : Layout) (cuts : List Cut) : Nat → Nat → Store → O
 
 def reconstruct (m : V31.Module) (plan : Plan) (budget : Nat) : Option Path := do
   let l := plan.signature
-  let (t,_) ← walk m.image.code l plan.cuts budget budget (initial l)
+  let (t,_) ← walk m.image.code l plan.cuts (pathDepth budget) budget (initial l)
   if complete plan.cuts t then some t else none
 
 structure Link where

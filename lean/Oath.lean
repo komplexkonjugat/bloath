@@ -22,6 +22,7 @@ import Oath.BIR.Generic.LegacyCalls
 import Oath.BIR.Generic.FloatSteps
 import Oath.BIR.Generic.Simd
 import Oath.BIR.CheckedRoots
+import Oath.BIR.Pin
 
 namespace Oath
 
