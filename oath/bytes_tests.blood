@@ -107,5 +107,6 @@ test "owned slots reject whole-array copies, dynamic storage and invalid initial
             }
         }
         assert (try trace(q)) is .Err
+        assert (try trace_link(q,q.module)) is .Err
     }
 }

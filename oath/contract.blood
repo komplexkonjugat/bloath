@@ -161,9 +161,12 @@ priv fn ClauseScope.lower(s: ClauseScope, mut g: Tree, tree: blood.Surface, id: 
 /// D has a separate definedness guard on the entire execution. An
 /// undefined precondition must not be discharged by proving exclusion.
 /// P binds a fresh Nat, decoding a Boolean return from its bit.
-fn Policy.predicates(pol: Policy, mut g: Tree, t: Trace, ws: Widths, xs: Vec<u32>, depth: u64)
+fn Policy.predicates(pol: Policy, mut g: Tree, c: ExecutionCertificate, ws: Widths, xs: Vec<u32>, depth: u64)
     -> (u32,u32,u32) fails { Problem }
 {
+    if c.params.len() != xs.len() || c.params.any(|w| w.signed) || c.result.signed {
+        fail Problem { why: "expected the full unsigned contract interface" }
+    }
     let truth = g.prim(.True)
     if pol.mean {
         let ordered = g.call("lt",[xs[0],xs[1]])
@@ -177,7 +180,7 @@ fn Policy.predicates(pol: Policy, mut g: Tree, t: Trace, ws: Widths, xs: Vec<u32
         let name = params[i].name
         if scope.names.contains(name) { fail Problem { why: "ambiguous contract parameter" } }
         scope.names.push(name.clone())
-        scope.values.push(ExpressionValue { width: t.values[i].width, value: xs[i], defined: truth })
+        scope.values.push(ExpressionValue { width: c.params[i].width, value: xs[i], defined: truth })
     }
     let pre: Option<ExpressionValue> = .None
     let post: Option<ExpressionValue> = .None
@@ -191,9 +194,9 @@ fn Policy.predicates(pol: Policy, mut g: Tree, t: Trace, ws: Widths, xs: Vec<u32
                 fail Problem { why: "unsupported or shadowed result binder" }
             }
             let r = g.var(depth)
-            if t.result_width == 1 { let zero = g.num(0); r = g.call("lt",[zero,r]) }
+            if c.result.width == 1 { let zero = g.num(0); r = g.call("lt",[zero,r]) }
             scope.names.push(binders[0].name.clone())
-            scope.values.push(ExpressionValue { width: t.result_width, value: r, defined: truth })
+            scope.values.push(ExpressionValue { width: c.result.width, value: r, defined: truth })
             id = body
         }
         let v = scope.lower(mut g,tree,id,0)?

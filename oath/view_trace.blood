@@ -130,7 +130,7 @@ fn check_views(p: Program) fails { Problem } {
     }
 }
 
-fn Trace.access(mut t: Trace, m: compiler.BirModule, mut frame: Frame, inst: compiler.BirInst, site: Site)
+fn Trace.access(mut t: Trace, m: compiler.BirModule, mut frame: Frame, inst: compiler.BirInst, site: Site, at: OptSite)
     -> bool fails { Problem }
 {
     let bad = Problem { why: "invalid immutable view, index, cast or call", site: .Some(site) }
@@ -146,7 +146,7 @@ fn Trace.access(mut t: Trace, m: compiler.BirModule, mut frame: Frame, inst: com
             let index = read(frame.regs,r)?
             if input >= t.inputs || !(t.values[input].expr is .View) || t.values[index].width != 64 ||
                parameter(m,elem_ty)? != .U32 { fail bad }
-            t.events.push(.Guard { result: t.values.len(), site,
+            t.record(at,.Guard { result: t.values.len(), site,
                 trap: if bounds is .Proved { .None } else { .Some(.BoundsCheck) } })
             (dst,Scalar { width: 32, expr: .Indexed { input, index, bounds } })
         }
@@ -158,7 +158,7 @@ fn Trace.access(mut t: Trace, m: compiler.BirModule, mut frame: Frame, inst: com
         .Call { dst, callee, args } => {
             let actual = arguments(frame,args)?
             if actual.len() != 2 || t.values[actual[0]].width != 32 || t.values[actual[1]].width != 32 { fail bad }
-            t.events.push(.Guard { result: t.values.len(), site, trap: .None })
+            t.record(at,.Guard { result: t.values.len(), site, trap: .None })
             (dst,Scalar { width: 32, expr: .Invoke { callee, x: actual[0], y: actual[1] } })
         }
         _ => return false

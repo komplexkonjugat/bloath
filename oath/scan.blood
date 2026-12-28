@@ -28,7 +28,7 @@ fn Trace.start_scan(mut t: Trace, p: Program, mut f: Frame, ty: u32) fails { Pro
     if target == 0 { fail bad }
     for j in 0..n {
         if !(b.insts[j].op is .LoadPlace { .. }) { fail bad }
-        t.instruction(m,mut f,b.insts[j])?
+        t.instruction(m,mut f,b.insts[j],bir_site(m,0,0,j)?)?
     }
     let .MakeTuple { dst, ty: built, elems } = b.insts[n].op else { fail bad }
     if built != ty || entry.reg_types.get_cloned(dst.to_u64()) != .Some(ty) || elems.len() != n { fail bad }
@@ -38,8 +38,8 @@ fn Trace.start_scan(mut t: Trace, p: Program, mut f: Frame, ty: u32) fails { Pro
     if src != dst || array.to_u64() >= entry.slots.len() || entry.slots[array.to_u64()].ty != ty { fail bad }
     if !(b.insts[n+2].op is .Const { value: .Scalar { scalar: .U64, bits: 0 }, .. }) { fail bad }
     let .StorePlace { place: index, .. } = b.insts[n+3].op else { fail bad }
-    t.instruction(m,mut f,b.insts[n+2])?
-    t.instruction(m,mut f,b.insts[n+3])?
+    t.instruction(m,mut f,b.insts[n+2],bir_site(m,0,0,n+2)?)?
+    t.instruction(m,mut f,b.insts[n+3],bir_site(m,0,0,n+3)?)?
     let cursor = slot(index)?
     let init = read(f.slots,cursor)?
     if t.values[init].width != 64 || !(t.values[init].expr is .Literal(0)) { fail bad }
@@ -52,7 +52,7 @@ fn Trace.start_scan(mut t: Trace, p: Program, mut f: Frame, ty: u32) fails { Pro
     f.block = target
 }
 
-fn Trace.indexed(mut t: Trace, f: Frame, place: compiler.BirPlace, site: Site) -> Scalar fails { Problem } {
+fn Trace.indexed(mut t: Trace, f: Frame, place: compiler.BirPlace, site: Site, at: OptSite) -> Scalar fails { Problem } {
     let bad = Problem { why: "unsupported place projection" }
     let s = t.scan ?? fail bad
     if place.root != s.array || place.projections.len() != 1 { fail bad }
@@ -60,7 +60,7 @@ fn Trace.indexed(mut t: Trace, f: Frame, place: compiler.BirPlace, site: Site) -
     let i = read(f.regs,index)?
     if elem_ty != s.elem || t.values[i].width != 64 || t.values[i].signed || bounds is .IndexMax { .. } { fail bad }
     let trap: Option<compiler.BirTrapKind> = if bounds is .Checked { .Some(.BoundsCheck) } else { .None }
-    t.events.push(.Guard { result: t.values.len(), site, trap })
+    t.record(at,.Guard { result: t.values.len(), site, trap })
     Scalar { width: 1, expr: .Read(i) }
 }
 

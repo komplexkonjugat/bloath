@@ -14,7 +14,7 @@ priv fn differing_input(a: Trace, b: Trace, d: Interval, witness: u64, budget: u
     points.push(d.hi)
     points.push(d.lo+(d.hi-d.lo)/2)
     for i in 0..points.len() {
-        if i >= budget || work <= a.values.len()+b.values.len()+a.events.len()+b.events.len() { break }
+        if i >= budget || work <= a.values.len()+b.values.len()+a.certificate.path.len()+b.certificate.path.len() { break }
         let x = points[i]
         let .Some(.Normal(expected)) = a.bounded([x],mut work,true) ?? continue else { continue }
         let actual = b.bounded([x],mut work,true) ?? continue
@@ -41,8 +41,8 @@ priv fn simple_atom(t: Trace, i: u64, hi: u64) -> Option<(str,u64,str)> {
 }
 
 priv fn SimpleProof.result(mut proof: SimpleProof, t: Trace, hi: u64) -> Option<str> {
-    for event in t.events {
-        let .Return(i) = event else { continue }
+    for step in t.certificate.path {
+        let .Return(i) = step.event else { continue }
         if simple_atom(t,i,hi) is .Some((text,_,_)) { return .Some(text.clone()) }
         let value = t.values[i]
         let .Binary { op, x, y } = value.expr else { return .None }

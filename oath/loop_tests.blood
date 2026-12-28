@@ -90,7 +90,7 @@ test "loop preheaders, calls, short-circuit conditions and early exits preserve 
     }
     let r = compile("fn f(n: u8) -> u8 { let k=n; while k>0 { if k==4 { return k }; k-=1 }; k }","f")?
     let v = trace(r)?
-    assert v.events.len() == 7 && template(r)?.contains("branch(same(s,4)")
+    assert v.certificate.path.len() == 7 && template(r)?.contains("branch(same(s,4)")
     for n in [0u64,1,3,4,5,255] { assert normal_value(r,v,[n],"exit")? == (if n < 4 { 0u64 } else { 4u64 }) }
 }
 
@@ -113,6 +113,8 @@ test "loop traps are ordered and neither a failed inferred guard nor fuel exhaus
         }
     }
     assert changed
+    assert (try trace(p)) is .Err
+    repack(mut p)?
     let invalid = trace(p)?
     assert invalid.observe([1])? is .Fault { kind: .None, .. }
     assert (try confirm_trap(p,invalid,[1],false)) is .Err
@@ -158,6 +160,8 @@ test "variable remainder checks both opcode modes and preserves short circuit co
             }
         }
     }
+    assert (try trace(q)) is .Err
+    repack(mut q)?
     let u = trace(q)?
     assert u.observe([0],true)? is .Fault { kind: .None, .. }
     assert (try confirm_trap(q,u,[0],true)) is .Err
@@ -196,6 +200,7 @@ test "loop cuts reject side entries, stale temporaries and disappearing cells" p
         }
         q.module.functions[0].function.blocks = move blocks
         assert (try trace(q)) is .Err
+        assert (try trace_link(q,q.module)) is .Err
     }
     let side = compile("fn f(x: u8) -> u8 { if x==0 { return x }; let y=x; while y>0 { y-=1 }; y }","f")?
     let .Some(loop_info) = trace(side)?.cycles.get_cloned(0) else { assert false; return }
@@ -203,4 +208,5 @@ test "loop cuts reject side entries, stale temporaries and disappearing cells" p
         else { assert false; return }
     side.module.functions[0].function.blocks[0].term = .Branch { cond: check, then_bb: loop_info.latch, else_bb: pre, weights: w }
     assert (try trace(side)) is .Err
+    assert (try trace_link(side,side.module)) is .Err
 }

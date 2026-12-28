@@ -98,8 +98,8 @@ test "both real linked widths produce the same general theorem and cold replay t
         let t = trace(p)?
         check_graph(p.module.functions[0].function)
         let guards = 0u64
-        for event in t.events {
-            if event is .Guard { trap: .None, .. } { guards += 1 }
+        for step in t.certificate.path {
+            if step.event is .Guard { trap: .None, .. } { guards += 1 }
         }
         // The DFS also walks the literal false arms before run construction.
         assert guards >= 5

@@ -150,8 +150,8 @@ test "direct export coverage uses unsigned ABI width and the linked candidate en
             let interval = reference(bounded,v)?
             assert interval.covers_export(bounded,v) && !interval.covers_export(upper,u)
             assert !partial.covers_export(bounded,v) && !partial.covers_export(upper,t)
-            let .Branch { condition, .. } = v.events[1] else { assert false; return }
-            v.events[1] = .Branch { condition, other: 0 }
+            let .Branch { condition, .. } = v.certificate.path[1].event else { assert false; return }
+            v.certificate.path[1].event = .Branch { condition, other: 0 }
             assert !interval.covers_export(bounded,v)
         }
         let signed = compile(ID_SOURCE,"original")?
@@ -194,8 +194,8 @@ test "direct reference recovers the written interval and the actual denial edges
         let other = compile(ID_SOURCE.replace("1_000","999"),"original")?
         assert reference(other,trace(other)?)?.hash(other) != digest
         assert (try reference(other,a)) is .Err
-        let .Branch { condition, .. } = a.events[1] else { assert false; return }
-        a.events[1] = .Branch { condition, other: 0 }
+        let .Branch { condition, .. } = a.certificate.path[1].event else { assert false; return }
+        a.certificate.path[1].event = .Branch { condition, other: 0 }
         assert (try reference(p,a)) is .Err
     } catch {
         Problem { why } => { std.sys.Stdio.write_err_bytes("$why\n")?; assert false }

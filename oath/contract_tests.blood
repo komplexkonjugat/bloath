@@ -66,7 +66,7 @@ test "a wrapping BIR edit cannot erase checked arithmetic in either source predi
         }
         repack(mut p)?
         let t = trace(p)?
-        assert changed && !t.events.any(|e| e is .Guard)
+        assert changed && !t.certificate.path.any(|s| s.event is .Guard)
         confirm_return(p,t,[255])?
         let text = template(p)?
         assert text.contains("branch(le(0,wrap_add(8,x,1))")
@@ -117,7 +117,7 @@ test "unsupported source syntax and ambiguous binders cannot supply positive goa
     let g = Tree {}
     let x = g.var(0)
     let ws = Widths { narrow: 0, w: 0, double: 0 }
-    assert (try pol.predicates(mut g,trace(id)?,ws,[x],1)) is .Err(Problem { why: "ambiguous or inconsistent contract widths" })
+    assert (try pol.predicates(mut g,trace(id)?.certificate,ws,[x],1)) is .Err(Problem { why: "ambiguous or inconsistent contract widths" })
 }
 
 test "compact contracts bind every large literal and checked multiplication" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {

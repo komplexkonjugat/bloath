@@ -41,7 +41,7 @@ fn Trace.formal(mut t: Trace, m: compiler.BirModule, rec: Recursion) -> Frame fa
 // Each bind introduces a new level on just this path. Its payload is
 // visible to every continuation, including an inlined helper's caller.
 fn Trace.call(mut t: Trace, m: compiler.BirModule, rec: Recursion, mut frame: Frame,
-                   dst: u32, args: Vec<compiler.BirCallArg>, site: Site, level: u64) fails { Problem } {
+                   dst: u32, args: Vec<compiler.BirCallArg>, site: Site, level: u64, at: OptSite) fails { Problem } {
     let inner = t.step_start != 0
     if inner && frame.function != rec.function {
         fail Problem { why: "mutual recursion is unsupported", site: .Some(site) }
@@ -61,7 +61,7 @@ fn Trace.call(mut t: Trace, m: compiler.BirModule, rec: Recursion, mut frame: Fr
         t.values.push(Scalar { width: width(m,f.return_type)?, signed: is_signed(m,f.return_type), expr })
     }
     frame.assign(m,t,dst,t.values.len()-1)?
-    t.events.push(.Call { input, site, level })
+    t.record(at,.Call { input, site, level })
 }
 
 fn Trace.project(t: Trace, m: compiler.BirModule, frame: Frame, inst: compiler.BirInst,

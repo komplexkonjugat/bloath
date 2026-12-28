@@ -41,11 +41,11 @@ test "a translator erasing a discarded read or substituting a verified but unlin
         real.confirm(p)?
         if name == "read" {
             let t = real.trace
-            assert t.events.len() == 2 && t.events[0] is .Guard { result, .. } && t.values[result].expr is .Indexed
-            assert t.events[1] is .Return(x) && t.values[x].expr is .Literal(1)
+            assert t.certificate.path.len() == 2 && t.certificate.path[0].event is .Guard { result, .. } && t.values[result].expr is .Indexed
+            assert t.certificate.path[1].event is .Return(x) && t.values[x].expr is .Literal(1)
             let xs: Vec<ViewArg> = [ViewArg { ty: .Slice }]
             assert observe_library(p,t,xs)? is .Fault { kind: .Some(.BoundsCheck), .. }
-            faulty.trace.events = [t.events[1]]
+            faulty.trace.certificate.path = [t.certificate.path[1].clone()]
             assert faulty.trace.observe_views(xs,[])? is .Normal(1)
         } else {
             let q = compile_view(std.sys.Fs.read_text("$VIEW_FIXTURE/good.blood")?,"probe.call")?

@@ -79,19 +79,20 @@ test "a translator erasing a recursive addition guard or reversing a returned fi
             assert normal_value(p,t,[5],"recursive addition",true)? == 6
             let (v,at) = confirm_trap(p,t,high,true)?
             assert at.function == 1 && v.trap == "integer_overflow"
-            let i = t.events.len()-2
-            let .Guard { result, .. } = t.events[i] else { assert false; return }
-            assert i > t.step_start && t.events[i-1] is .Call && t.events[i+1] is .Return(x) && x == result
-            t.events[i] = .Return(result)
-            let _ = t.events.pop()?
+            let i = t.certificate.path.len()-2
+            let .Guard { result, .. } = t.certificate.path[i].event else { assert false; return }
+            assert i > t.step_start && t.certificate.path[i-1].event is .Call &&
+                   t.certificate.path[i+1].event is .Return(x) && x == result
+            t.certificate.path[i] = t.certificate.path[i+1].clone()
+            let _ = t.certificate.path.pop()?
             assert t.observe(high,true)? is .Normal(0)
             value = "1+x"
         } else {
             assert normal_value(p,t,[5],"returned field",true)? == 2
-            let .Return(x) = t.events[1] else { assert false; return }
+            let .Return(x) = t.certificate.path[1].event else { assert false; return }
             assert t.step_start == 2 && t.values[x].expr is .Bound(Payload { high: true, level: 0 })
             assert t.values[x-1].expr is .Bound(Payload { high: false, level: 0 })
-            t.events[1] = .Return(x-1)
+            t.certificate.path[1].event = .Return(x-1)
             assert t.observe([5],true)? is .Normal(1)
         }
         translator_fault(temp.path(),name,opt,p,t,
@@ -122,9 +123,9 @@ test "a translator omitting a multiplication guard certifies an overflowing squa
     let high: Vec<u64> = [1u64 << 32]
     let (v,_) = confirm_trap(p,t,high,true)?
     assert v.trap == "integer_overflow"
-    let .Guard { result, .. } = t.events[0] else { assert false; return }
-    assert t.events.len() == 2 && t.events[1] is .Return(x) && x == result
-    t.events = [.Return(result)]
+    let .Guard { result, .. } = t.certificate.path[0].event else { assert false; return }
+    assert t.certificate.path.len() == 2 && t.certificate.path[1].event is .Return(x) && x == result
+    omit_check(mut t,0)
     assert t.observe(high,true)? is .Normal(0)
     translator_fault(temp.path(),"mul",opt,p,t,
         "def D(x: Nat) -> Bool { I64NatBool(x) }\ndef S(x: Nat) -> Nat { x*x }")?
@@ -138,8 +139,8 @@ test "a translator carrying a stale accumulator proves the wrong repeated result
     let t = trace(p)?
     assert normal_value(p,t,[1],"repeated",true)? == 2
     let edits = 0u64
-    for event in t.events {
-        if event is .Back(i) {
+    for step in t.certificate.path {
+        if step.event is .Back(i) {
             let .Binary { x, .. } = t.values[t.states[i][1]].expr else { assert false; return }
             assert t.values[x].expr is .Carried { step: 0, index: 1 }
             t.states[i][1] = x
@@ -168,10 +169,10 @@ test "a translator omitting an arithmetic guard can still produce a valid raw gr
     let high: Vec<u64> = [1u64 << 62]
     assert t.observe(high,true)? is .Fault { kind: .Some(.IntegerOverflow), .. }
     let _ = confirm_trap(p,t,high,true)?
-    assert t.events.len() == 2
-    let .Guard { result, .. } = t.events[0] else { assert false; return }
-    assert t.events[1] is .Return(x) && x == result
-    t.events = [.Return(result)]
+    assert t.certificate.path.len() == 2
+    let .Guard { result, .. } = t.certificate.path[0].event else { assert false; return }
+    assert t.certificate.path[1].event is .Return(x) && x == result
+    omit_check(mut t,0)
     assert t.observe(high,true)? is .Normal(0)
     let bad = frozen_roots(a,t,key)?
     assert good.spec != bad.spec
@@ -238,6 +239,9 @@ test "a translator reversing a real branch can certify the wrong run under the n
         _ => ?
     }
     assert denied
+    assert (try obligations(q,t)) is .Err
+    // Simulate the faulty translator by rebinding its subject too.
+    t.certificate.subject = q.key
     let goals = obligations(q,t)?
     let proofs = proof_tables(prefix(statements(goals.spec)?.view_of(),t)?,load("${t.library(q)}.ocp")?.view_of())?
     produce(goals,t,mut proofs,MAX_SEARCH)?
