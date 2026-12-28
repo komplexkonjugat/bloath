@@ -54,26 +54,44 @@ end Contract
 
 -- A combined graph relocates each pair of roots separately. In particular
 -- it is insufficient to compare only the final two statements of the DAG.
-def libraries (g : Graph) :=
+def publicLibraries (g : Graph) :=
   (V31.nth g 0).any (fun b => b.deps.isEmpty && b.spec.length == 202) &&
-  (V31.nth g 1).any (fun b => b.deps == [0] && b.spec.length == 2) &&
-  (V31.nth g 2).any (fun b => b.deps == [0] && b.spec.length == 17) &&
-  (V31.nth g 3).any (fun b => b.deps == [2] && b.spec.length == 21)
+  (V31.nth g 1).any (fun b => b.deps == [0] && b.spec.length == 2)
 
-def extensions (m : Module) (base := 204) :=
-  libraryPins m && compactPins m && Loops.pinned m base && pinned m (base+17) &&
+def libraries (g : Graph) (calls := true) :=
+  publicLibraries g &&
+  (V31.nth g 2).any (fun b => b.deps == [0] && b.spec.length == 17) &&
+  (!calls || (V31.nth g 3).any (fun b => b.deps == [2] && b.spec.length == 21))
+
+def signedLibrary (m : Module) :=
+  libraryPins m && compactPins m &&
     decide (bodyAt m 194 = some signedBound ∧ bodyAt m 198 = some onDomainBody)
 
-theorem checked_extensions (h : Checked m D) (ok : extensions m base = true) :
-    Signed D ∧ Loop.Pins D base ∧ Pins D (base+17) := by
-  simp only [extensions,Bool.and_eq_true,compactPins,decide_eq_true_eq] at ok
-  obtain ⟨⟨⟨⟨lib,even,odd,mul⟩,loops⟩,calls⟩,bound,onDom⟩ := ok
+theorem signed_checked (h : Checked m D) (ok : signedLibrary m = true) : Signed D := by
+  simp only [signedLibrary,Bool.and_eq_true,compactPins,decide_eq_true_eq] at ok
+  obtain ⟨⟨lib,even,odd,mul⟩,bound,onDom⟩ := ok
   have L : Library D := by
     intro s
     have listed : s ∈ Symbol.all := by cases s <;> decide
     exact h.body (of_decide_eq_true (List.all_eq_true.mp lib s listed))
-  exact ⟨⟨L,h.body even,h.body odd,h.body mul,h.body bound,h.body onDom⟩,
-    Loops.pins_of_checked h loops,pins_of_checked h calls⟩
+  exact ⟨L,h.body even,h.body odd,h.body mul,h.body bound,h.body onDom⟩
+
+def extensions (m : Module) (base := 204) (calls := true) :=
+  signedLibrary m && Loops.pinned m base && (!calls || pinned m (base+17))
+
+theorem pair_extensions {calls : Bool} (h : Checked m D) (ok : extensions m base calls = true) :
+    Signed D ∧ Loop.Pins D base ∧ (calls = true → Pins D (base+17)) := by
+  obtain ⟨head,more⟩ := Bool.and_eq_true_iff.mp ok
+  obtain ⟨lib,loops⟩ := Bool.and_eq_true_iff.mp head
+  refine ⟨signed_checked h lib,Loops.pins_of_checked h loops,?_⟩
+  intro yes
+  rw [yes] at more
+  exact pins_of_checked h more
+
+theorem checked_extensions (h : Checked m D) (ok : extensions m base = true) :
+    Signed D ∧ Loop.Pins D base ∧ Pins D (base+17) := by
+  obtain ⟨lib,loops,calls⟩ := pair_extensions h ok
+  exact ⟨lib,loops,calls rfl⟩
 
 def Body.frozen (b : Body) := b.quotePath .frozen 221 .signed Family.representation
 

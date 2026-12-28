@@ -112,7 +112,7 @@ theorem recursivePair {c : Recursion.Comparison} (ok : checkGraph fuel g = true)
   simp only [Bool.and_eq_true,decide_eq_true_eq] at good
   obtain ⟨⟨⟨⟨_,ext⟩,left⟩,right⟩,root⟩ := good
   have checked := checked_interface h
-  obtain ⟨lib,loops,pins⟩ := Recursion.checked_extensions checked ext
+  obtain ⟨lib,loops,pins⟩ := Recursion.pair_extensions checked ext
   obtain ⟨_,_,dom,fn,_⟩ := of_decide_eq_true (Bool.and_eq_true_iff.mp left).2
   exact ⟨p,q,l,r,d,f,da,db,la,lb,pub,c.sound checked (read.recursiveBodies checked dom fn)
     lib loops pins la lb left right root⟩
