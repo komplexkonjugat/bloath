@@ -77,3 +77,4 @@ def main (args : List String) : IO Unit := do
   if opts.contains "--external" then
     let mode := if full then #["--full-artifacts"] else #[]
     run "lean" (#["-DwarningAsError=true","--run","External.lean"] ++ mode)
+      #[("OATH_PROOFS",args.head?)]
