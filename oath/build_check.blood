@@ -230,6 +230,10 @@ priv fn CheckedBuild.authorize(mut checked: CheckedBuild, pr: Project, move p: P
     true
 }
 
+priv fn inferred_obligation(body: compiler.BirFunction, site: OptSite) -> str {
+    if body.blocks[site.block].insts[site.instruction].op is .BufPop { "length > 0" } else { "index < length" }
+}
+
 priv fn CheckedBuild.automatic(mut checked: CheckedBuild, pr: Project, row: BuildFunction, required: bool, sites: blood.drive.ImportSites,
                                prog: blood.query.ClosedBundle, plan: blood.emit.ShardPlan, inp: blood.emit.DirectEmitInput)
     -> bool needs { std.sys.Fs } fails { Problem }
@@ -260,10 +264,10 @@ priv fn CheckedBuild.automatic(mut checked: CheckedBuild, pr: Project, row: Buil
             checked.details.push("  CONDITIONAL ${source.name} at ${g.entry.label()}: slots ${std.json.encode(g.slots)} <= ${g.cap} on every visit; kept\n")
         }
         for site in review.inferred {
-            checked.details.push("  ${source.name} ${site.label()} proved index < length (already inferred by Blood)\n")
+            checked.details.push("  ${source.name} ${site.label()} proved ${inferred_obligation(body,site)} (already inferred by Blood)\n")
         }
         for site in review.stock_only {
-            checked.details.push("  ${source.name} ${site.label()} index < length inferred by Blood, unverified by Blood Oath\n")
+            checked.details.push("  ${source.name} ${site.label()} ${inferred_obligation(body,site)} inferred by Blood, unverified by Blood Oath\n")
         }
     }
     let .Some(batch) = move suggestion else { return required && complete }

@@ -688,6 +688,64 @@ test "Vec indexing distinguishes inferred checks from executable read and write 
 }
 
 @timeout(secs: 120)
+test "build removes a checked BufPop and reports an inferred pop separately" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-pop")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"stack\", entry: \"stack.main\" }")?
+    let src = "namespace stack
+        @oath pub fn last(n: u64) -> u8 {
+            let v = Vec.filled(n,3u8)
+            v.items.truncate(0)
+            v.push(17u8)
+            v.items.pop()
+        }
+        @oath pub fn guarded(n: u64) -> u8 {
+            let v = Vec.filled(n,3u8)
+            if v.len() > 0 { v.items.pop() } else { 0 }
+        }
+        pub fn main() -> u8 { last(3) ^ guarded(2) ^ 18u8 }"
+    capture_driver(dir)?
+    for (marked,code) in [(false,src.replace("@oath ","")),(true,move src)] {
+        std.sys.Fs.write_atomic("$dir/stack.blood",code)?
+        if marked {
+            let r = report(exe,dir,["prove",".","stack.last"],0)?
+            let checked = r.get("safety")?.get("checked")?
+            assert r.get("verdict")?.as_str() == .Some("PROVED")
+            assert checked.len() == 1 && checked.at(0)?.get("operation")?.as_str() == .Some("BufPop")
+        }
+        let name = if marked { "after" } else { "before" }
+        let capture = "$dir/$name"
+        std.sys.Fs.make_dir_all(capture)?
+        let built = with_driver(exe,dir,["build","--explain","-o","$name.bin"],["OATH_TEST_IR=$capture"])?
+        if !(built.status is .Code { code: 0 }) { let _ = dbg(built); assert false }
+        // The pop is the only bounds check in last. Inspect the owner and
+        // any attached copies in the IR passed to Clang, before optimization.
+        let bodies = 0u64
+        let traps = 0u64
+        for file in std.sys.Fs.list(capture)? {
+            let ir = std.sys.Fs.read_text("$capture/${file.name}")?
+            let selected = false
+            for line in std.text.lines(ir) {
+                if line.starts_with("define ") && line.contains("stack.last") { selected = true; bodies += 1 }
+                if selected && line.contains("call void @__blood_trap_bounds(") { traps += 1 }
+                if line == "}" { selected = false }
+            }
+        }
+        assert bodies > 0
+        if marked {
+            assert traps == 0 && std.text.count(built.stdout,"removed bounds check from BIR") == 1
+            assert built.stdout.contains("2 verified, 1 optimized in LLVM IR, ${bodies-1} attached copies updated")
+            assert built.stdout.contains("proved length > 0 (already inferred by Blood)")
+        } else { assert traps == bodies }
+        let _ = invoke("$dir/$name.bin",dir,[],0)?
+    }
+}
+
+@timeout(secs: 120)
 test "borrowed vector elements require independent bounds and give no field facts" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
