@@ -1,0 +1,185 @@
+import Oath.BIR.Generic.Refuse
+import Oath.BIR.Generic.Arrays
+import Oath.BIR.Loop
+
+/- A scalar operation uses exactly the two operand positions from the
+   scalar bridge. Their arguments can now read the current product or a
+   persistent byte array. A store captures all three operands before the
+   slot changes, even when the value itself contains an indexed load. -/
+namespace Oath.BIR.Generic.Loops
+open Scalar Term
+set_option backward.match.sparseCases false
+
+def args (a b : α) : Nat → α := fun i => if i = 0 then a else b
+
+mutual
+inductive Word where
+  | input (i : Nat)
+  | field (i : Nat)
+  | lit (n : Nat)
+  | scalar (op : Scalar.Num) (a b : Word)
+  | load (data : Bytes) (index : Word)
+
+inductive Bytes where
+  | buffer (i : Nat)
+  | fill (value : Word)
+  | put (data : Bytes) (index value : Word)
+end
+
+inductive Cond where
+  | clause (op : Pred)
+  | field (i : Nat)
+  | scalar (op : Pred) (a b : Word)
+  | neg (c : Cond)
+
+mutual
+def Word.eval (x : Inputs) (s : BIR.Values) : Word → Nat
+  | .input i => x i
+  | .field i => (s i).num
+  | .lit n => n
+  | .scalar op a b => op.eval (args (a.eval x s) (b.eval x s))
+  | .load data index => data.eval x s (index.eval x s)
+
+def Bytes.eval (x : Inputs) (s : BIR.Values) : Bytes → Nat → Nat
+  | .buffer i => (s i).bytes
+  | .fill v => fun _ => v.eval x s
+  | .put a i v => storeByte (a.eval x s) (i.eval x s) (v.eval x s)
+end
+
+def Cond.eval (x : Inputs) (s : BIR.Values) : Cond → Bool
+  | .clause op => op.eval x
+  | .field i => (s i).bit
+  | .scalar op a b => op.eval (args (a.eval x s) (b.eval x s))
+  | .neg c => !c.eval x s
+
+def Cond.invert : Cond → Cond
+  | .clause op => .clause op.invert
+  | .neg c => c
+  | .scalar op a b => .scalar op.invert a b
+  | .field i => .neg (.field i)
+
+theorem Cond.invert_eval (c : Cond) : c.invert.eval x s = !c.eval x s := by
+  cases c <;> simp only [invert,eval,Pred.invert_eval,Bool.not_not]
+
+-- Only a literal divisor of two enables the unsigned half operation.
+def Word.rhs : Word → Scalar.Num
+  | .lit n => .lit n
+  | _ => .input 1
+
+theorem Word.rhs_eval (a b : Word) :
+    b.rhs.eval (args (a.eval x s) (b.eval x s)) = b.eval x s := by cases b <;> rfl
+
+inductive Item where
+  | num (ty : Ty) (a : Word)
+  | bit (b : Cond)
+  | bytes (size : Nat) (a : Bytes)
+
+def Item.lift (a b : Word) : Register → Item
+  | .num t v => .num t (.scalar v a b)
+  | .bit op => .bit (.scalar op a b)
+
+def Item.datum (x : Inputs) (s : BIR.Values) : Item → Datum
+  | .num _ e => .word (e.eval x s)
+  | .bit c => .word (c.eval x s).toNat
+  | .bytes n a => .owned 8 n (a.eval x s)
+
+def Item.Valid (x : Inputs) (s : BIR.Values) : Item → Prop
+  | .num t e => e.eval x s < 2^t.bits
+  | .bit _ => True
+  | .bytes n a => n < 2^64 ∧ ∀ i, i < n → a.eval x s i < 2^8
+
+theorem Item.lift_valid (v : Register) (valid : v.Valid (args (a.eval x s) (b.eval x s))) :
+    (lift a b v).Valid x s := by cases v <;> exact valid
+
+theorem Item.lift_datum (v : Register) :
+    (lift a b v).datum x s = .word (v.eval (args (a.eval x s) (b.eval x s))) := by
+  cases v <;> rfl
+
+def indexGuard (i : Word) (n : Nat) (b : Bounds) : Cond :=
+  let valid := Pred.lt (.input 0) (.lit n)
+  let test := match b with
+    | .indexMax max => Pred.both (.le (.input 0) (.lit max)) valid
+    | _ => valid
+  .scalar test i (.lit 0)
+
+theorem indexGuard_iff (i : Word) (n : Nat) (b : Bounds) :
+    (indexGuard i n b).eval x s = true ↔ permits (i.eval x s) b = true ∧ i.eval x s < n := by
+  cases b <;> simp [indexGuard,Cond.eval,Pred.eval,Num.eval,args,permits]
+
+mutual
+def Word.code (enc : Encoding) (ρ : Vars) (φ : Bindings) : Word → Term
+  | .input i => ρ i
+  | .field i => (φ i).num
+  | .lit n => number enc n
+  | .scalar op a b => op.code enc (args (a.code enc ρ φ) (b.code enc ρ φ))
+  | .load data index => data.code enc ρ φ ⋆ index.code enc ρ φ
+
+def Bytes.code (enc : Encoding) (ρ : Vars) (φ : Bindings) : Bytes → Term
+  | .buffer i => (φ i).bytes
+  | .fill v => lam N (shift 1 (v.code enc ρ φ))
+  | .put a i v => putTerm (a.code enc ρ φ) (i.code enc ρ φ) (v.code enc ρ φ)
+end
+
+def Cond.code (enc : Encoding) (ρ : Vars) (φ : Bindings) : Cond → Term
+  | .clause op => op.code enc ρ
+  | .field i => (φ i).bit
+  | .scalar op a b => op.code enc (args (a.code enc ρ φ) (b.code enc ρ φ))
+  | .neg c => glob 82 ⋆ c.code enc ρ φ
+
+private theorem sub_args (σ : Vars) (a b : Term) :
+    (fun i => sub σ (args a b i)) = args (sub σ a) (sub σ b) := by
+  funext i; cases i <;> rfl
+
+theorem Word.sub_code (a : Word) :
+    sub σ (a.code enc ρ φ) = a.code enc (fun i => sub σ (ρ i)) (substBindings σ φ) := by
+  induction a using Word.rec (motive_2 := fun t =>
+    sub σ (t.code enc ρ φ) = t.code enc (fun i => sub σ (ρ i)) (substBindings σ φ)) with
+  | lit n => cases enc <;> first | exact sub_numeral n σ | exact sub_compact n
+  | _ => simp only [code,Bytes.code,Num.sub_code,sub_args,putTerm,N,sub,sub_shift_one, *] <;> rfl
+
+theorem Bytes.sub_code (a : Bytes) :
+    sub σ (a.code enc ρ φ) = a.code enc (fun i => sub σ (ρ i)) (substBindings σ φ) := by
+  have h := Word.sub_code (σ := σ) (enc := enc) (ρ := ρ) (φ := φ) (.load a (.lit 0))
+  exact (Term.app.inj h).1
+
+theorem Cond.sub_code (c : Cond) :
+    sub σ (c.code enc ρ φ) = c.code enc (fun i => sub σ (ρ i)) (substBindings σ φ) := by
+  induction c <;> simp only [code,Pred.sub_code,sub_args,Word.sub_code,sub, *] <;> rfl
+
+variable {D : Defs} {enc : Encoding} {ρ : Vars} {x : Inputs} {s : BIR.Values}
+variable (L : Library D) (e : Support D enc) (input : ∀ i, Denotes D (ρ i) (x i)) (read : Reads D φ s)
+
+private theorem args_denote (ha : Denotes D a i) (hb : Denotes D b j) :
+    ∀ k, Denotes D (args a b k) (args i j k) := by
+  intro k; cases k with | zero => exact ha | succ => exact hb
+
+include L e input read
+
+theorem Word.denotes (a : Word) : Denotes D (a.code enc ρ φ) (a.eval x s) := by
+  induction a using Word.rec (motive_2 := fun t =>
+      ReadsBytes D (t.code enc ρ φ) (t.eval x s)) with
+  | input i => exact input i
+  | field i => exact (read i).num
+  | buffer i => exact (read i).bytes
+  | lit n => exact e.literal n
+  | scalar op _ _ u v => exact op.denotes L e (args_denote u v)
+  | load _ _ a i => exact (Conv.arg _ i).trans (a _)
+  | fill _ v =>
+    intro j
+    refine (Conv.root .beta).trans ?_
+    rw [inst_shift]; exact v
+  | put _ _ _ a i v => exact L.put_denotes a i v
+
+theorem Bytes.denotes (a : Bytes) : ReadsBytes D (a.code enc ρ φ) (a.eval x s) := by
+  intro i
+  exact (Conv.arg _ (e.literal i).symm).trans (Word.denotes L e input read (.load a (.lit i)))
+
+theorem Cond.denotes (c : Cond) : Truth D (c.code enc ρ φ) (c.eval x s) := by
+  induction c with
+  | clause op => exact op.denotes L e input
+  | field i => exact (read i).bit
+  | scalar op a b =>
+    exact op.denotes L e (args_denote (a.denotes L e input read) (b.denotes L e input read))
+  | neg _ ih => exact L.neg ih
+
+end Oath.BIR.Generic.Loops

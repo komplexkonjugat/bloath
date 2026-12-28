@@ -21,6 +21,7 @@ structure Checked (m : Module) (D : Defs) : Prop where
   root : ∀ {i a}, rootAt m i = some a → Has D (glob i) a
   applyPi : ∀ {f A P x}, Has D f (A ⇒' P) → Has D x A → Has D (f ⋆ x) (inst P x)
   pair : ∀ {t A P}, Has D t (con .sigma ⋆ A ⋆ P) → ∃ x y, Has D x A ∧ Has D y (P ⋆ x)
+  number : ∀ {t}, Has D t N → ∃ n, Denotes D t n
   bit : ∀ {t a b v w}, Has D t (ident B a b) → Truth D a v → Truth D b w → v = w
   nat : ∀ {t a b i j}, Has D t (ident N a b) → Denotes D a i → Denotes D b j → i = j
 

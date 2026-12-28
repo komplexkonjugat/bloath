@@ -60,7 +60,7 @@ def render (mode : Mode) (enc : Encoding) (ρ : Vars) : Path → Term
   | .trap _ k _ entry => if mode = .contract ∧ entry ∧ k = 4 then glob 96 else glob 97
   | .guard _ c t => glob 99 ⋆ c.code enc ρ ⋆ render mode enc ρ t
   | .branch _ c t f => branch enc ρ c (render mode enc ρ t) (render mode enc ρ f)
-  | .resume _ e => nomatch e
+  | .enter _ e _ | .resume _ e => nomatch e
 
 theorem Num.sub_code (a : Num) :
     Term.sub σ (a.code enc ρ) = a.code enc (fun i => Term.sub σ (ρ i)) := by
@@ -82,7 +82,7 @@ theorem Pred.sub_code (c : Pred) :
 theorem sub_render (t : Path) :
     sub σ (render mode enc ρ t) = render mode enc (fun i => sub σ (ρ i)) t := by
   induction t with
-  | resume _ e => exact nomatch e
+  | enter _ e | resume _ e => exact nomatch e
   | trap => simp only [render]; split <;> rfl
   | branch _ c _ _ a b =>
     simp only [render,branch]
@@ -159,7 +159,7 @@ theorem branch_denotes (c : Pred) (t f : Term) :
 theorem render_denotes (t : Path) :
     Conv D (render mode enc ρ t) (observe mode x t).pack := by
   induction t with
-  | resume _ e => exact nomatch e
+  | enter _ e | resume _ e => exact nomatch e
   | returned _ a => exact (Conv.arg _ (a.denotes L support args)).trans (one (L .returned) _).conv
   | trap =>
     simp only [render,observe]

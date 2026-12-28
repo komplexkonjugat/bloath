@@ -62,7 +62,7 @@ theorem state_word (read : s.get (.reg r) = some v) (l x) :
     word (state l x s) r = some (v.eval x) := by
   simp [state,word,read]
 
-private theorem cast_pass {t u : Ty} {x : Inputs} {a : Num} (ha : a.eval x < 2^t.bits)
+theorem cast_pass {t u : Ty} {x : Inputs} {a : Num} (ha : a.eval x < 2^t.bits)
     (pass : passes x (cast t u a).2) :
     (cast t u a).1.Valid x ∧ (cast t u a).1.eval x = a.eval x % 2^u.width := by
   have raw : a.eval x < 2^t.width := (Legacy.profile ha).1
@@ -86,7 +86,7 @@ private theorem cast_pass {t u : Ty} {x : Inputs} {a : Num} (ha : a.eval x < 2^t
   · rw [low,Ty.bits,ite_eq_right signed]
     exact Nat.mod_lt _ (Nat.two_pow_pos _)
 
-private theorem binary_step {s : State} {t : Ty} {a b : Num} {x : Inputs}
+theorem binary_step {s : State} {t : Ty} {a b : Num} {x : Inputs}
     (ha : a.eval x < 2^t.bits) (hb : b.eval x < 2^t.bits)
     (ra : word s i = some (a.eval x)) (rb : word s j = some (b.eval x))
     (ok : allowed t op) (pass : passes x (binary t a b op).2)
