@@ -1,5 +1,6 @@
 import Oath
 import Oath.Examples
+import Oath.BIR.Validate
 import Checks.PrimeSpec
 import Checks.Multisite
 import Checks.Scalars
@@ -13,6 +14,7 @@ import Checks.Certificates
 import Checks.LoopCertificates
 import Checks.CallCertificates
 import Checks.SafetyPlans
+import Checks.ReleaseCases
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
 
@@ -268,6 +270,20 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Opt.Release.uncovered
 #print axioms Oath.BIR.Opt.Release.gap_excludes
 #print axioms Oath.BIR.Opt.Release.view_gap_excludes
+#print axioms Oath.BIR.Opt.Release.web_extent
+#print axioms Oath.BIR.Opt.Release.linux_extent
+#print axioms Oath.BIR.Opt.Release.Export.single
+#print axioms Oath.BIR.Opt.Release.matched
+#print axioms Oath.BIR.Opt.Release.verified
+#print axioms Oath.BIR.Opt.Release.checked
+#print axioms Oath.BIR.Opt.Release.wrong_digest
+#print axioms Oath.BIR.Opt.Release.paired_checked
+#print axioms Oath.BIR.Opt.Release.relative_wide
+#print axioms Oath.BIR.Opt.Release.compose
+#print axioms Oath.BIR.Opt.Release.Rejects.transport
+#print axioms Oath.BIR.Opt.Release.Rejects.ordinary
+#print axioms Oath.BIR.Opt.Release.batch_sound
+#print axioms Oath.BIR.Validate.bound_checked
 #print axioms Oath.BIR.Reference.Front.sound
 #print axioms Oath.BIR.Reference.Front.outside
 #print axioms Oath.BIR.Reference.excluded
@@ -1457,6 +1473,8 @@ run_cmd
     let some idx := env.getModuleIdxFor? name | continue
     let origin := env.header.moduleNames[idx.toNat]!
     let constructive := origin == `Oath.BIR.Wire || (`Oath.BIR.Generic).isPrefixOf origin ||
+      origin == `Oath.BIR.Release || origin == `Checks.ReleaseCases ||
+      [``Oath.BIR.Validate.bound,``Oath.BIR.Validate.bound_checked].contains name ||
       origin == `Checks.Aggregates || origin == `Checks.CallStack || origin == `Checks.Floats ||
       origin == `Checks.Simd || origin == `Checks.Certificates || origin == `Checks.LoopCertificates ||
       origin == `Checks.CallCertificates || origin == `Checks.SafetyPlans ||

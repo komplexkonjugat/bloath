@@ -14,6 +14,7 @@ import Checks.Certificates
 import Checks.LoopCertificates
 import Checks.CallCertificates
 import Checks.SafetyPlans
+import Checks.ReleaseCases
 import Oath.BIR.CheckedRoots
 import Oath.BIR.Release
 import Oath.BIR.Reference
@@ -734,7 +735,7 @@ theorem batch_mirror :
 end
 
 section
-open Generic
+open Generic hiding owner
 set_option backward.match.sparseCases false
 
 -- Checks/safety.blood: demo.helper calls demo.bump. Restore checked tags
@@ -806,6 +807,153 @@ theorem batch_project :
       rw [needs] at mem
       contradiction
   exact ⟨m.image,q,b.subject.1,hq,bytes,(eq _ (.inr typed)).2,(eq _ (.inl rfl)).2⟩
+
+open Opt.Release ReleaseCases
+
+def releaseRows := [quotient,increment]
+def releases := images linkedSrc linkedDst
+
+theorem batch_release_links :
+    Batch.offsets releaseRows = [282,454] ∧
+    (∀ t, verify roster Platform.linux.name t releaseRows linkedSrc linkedDst
+      (releases t).1 (releases t).2) ∧
+    (V31.decode (releases .web).1).any (fun b =>
+      decide (Batch.offsets (releaseRows.map (relocate b)) = [283,460])) ∧
+    (V31.decode (releases .linux).1).any (fun b =>
+      decide (Batch.offsets (releaseRows.map (relocate b)) = [287,464])) := by
+  exact ⟨rfl,fun t => by cases t <;> decide +kernel,by decide +kernel,by decide +kernel⟩
+
+-- Discharge the guard premise for *all* u8 inputs to the exported caller
+-- and both modes, including the addition inside the unexported leaf.
+theorem batch_release_covered (t : Platform) (allow : Policy) (read : V31.decode linkedSrc = some p) :
+    Coverage (whole t) allow roster.exports releaseRows p.code := by
+  obtain ⟨m,f,b,flow,_⟩ := Batch.flow (rs := [increment]) batch_link.1 batch_link.2.1
+  cases Option.some.inj (read.symm.trans b.subject.1)
+  have shape : ((V31.decodeModule linkedSrc).bind Safety.recover).any (fun g =>
+      decide (g.entry = 0 ∧ g.params = [(.slot 0,⟨⟨8,false⟩,none,none⟩)] ∧ g.needs 0 = [])) := by
+    decide +kernel
+  rw [b.original,Option.bind_some,b.frame,Option.any_some] at shape
+  obtain ⟨id,params,needs⟩ := of_decide_eq_true shape
+  refine ⟨?_,fun _ _ _ _ outside => nomatch outside⟩
+  rintro _ ⟨e,mem,args,valid,mode,rfl⟩
+  cases List.mem_singleton.mp mem
+  obtain ⟨x,rfl,small⟩ := Export.single (e := owner) rfl valid
+  apply flow
+  let slots : Generic.Values := fun
+    | .reg _ => none
+    | .slot i => ([(0,Arg.word x)].lookup i).map Arg.datum
+  refine ⟨slots,{memory := .empty,mode},⟨?_,?_⟩,?_⟩
+  · intro j ty h
+    rw [params,List.mem_singleton] at h
+    cases h
+    exact ⟨fun _ h => by cases h; exact ⟨x,rfl,small⟩,fun _ h => nomatch h⟩
+  · intro j info h
+    rw [needs] at h
+    contradiction
+  · rw [Safety.FrameCode.initialState,id]; rfl
+
+-- Bind the four independently measured SHA-256 values. A swapped
+-- candidate digest is rejected even with the platform tag unchanged.
+theorem batch_release_wide (hash : Measure)
+    (measured : ∀ t, measure hash t (releases t).1 (releases t).2 = pins t) :
+    paired hash pins roster Platform.linux.name releaseRows linkedSrc linkedDst releases ∧
+    Opt.Release.check hash {(pins .web) with candidate := (pins .linux).candidate}
+      roster Platform.linux.name .web releaseRows linkedSrc linkedDst
+      (releases .web).1 (releases .web).2 = false ∧
+    ∀ t allow, Uses t allow → ∃ a b c d,
+      Correspondence (whole t) allow roster releaseRows Platform.linux.name linkedSrc linkedDst
+        (releases t).1 (releases t).2 a b c d := by
+  have ok : paired hash pins roster Platform.linux.name releaseRows linkedSrc linkedDst releases := by
+    refine Bool.and_eq_true_iff.mpr ⟨by decide +kernel,List.all_eq_true.mpr ?_⟩
+    intro t _
+    apply decide_eq_true
+    have valid : (pins t).valid := by cases t <;> decide +kernel
+    simp only [replay,measured t,batch_release_links.2.1 t,valid,Bool.and_self,ite_true]
+  obtain ⟨_,different,pass⟩ := paired_checked ok
+  refine ⟨ok,wrong_digest (.inr ?_),?_⟩
+  · exact fun same => different ((congrArg Receipt.candidate (measured .web)).symm.trans same)
+  · intro t allow policy
+    exact (batch_sound (domain := whole t) policy (pass t)
+      (fun _ read _ => batch_release_covered t allow read)).2.2
+
+theorem batch_release_refused :
+    let tryMap := fun map => verify map Platform.linux.name .web releaseRows linkedSrc linkedDst
+      (releases .web).1 (releases .web).2
+    let redirect := fun bytes => library .web bytes [98,117,109,112]
+    tryMap {roster with callers := []} = false ∧
+    tryMap {roster with owners := [0]} = false ∧
+    (V31.decode (redirect linkedSrc)).isSome ∧
+    verify roster Platform.linux.name .web releaseRows linkedSrc linkedDst
+      (redirect linkedSrc) (redirect linkedDst) = false ∧
+    verify roster Platform.linux.name .linux releaseRows linkedSrc linkedDst
+      (releases .web).1 (releases .web).2 = false ∧
+    Batch.validate releaseRows (releases .web).1 (releases .web).2 = false := by decide +kernel
+
+-- Each change is an exact simultaneous edit in isolation. Even the
+-- execution images agree across the pool mutation.
+theorem batch_release_pool :
+    let src := withPool linkedSrc 147 7
+    let dst := withPool linkedDst 147 7
+    let before := withPool (releases .web).1 148 8
+    let after := withPool (releases .web).2 148 8
+    let rows := [{quotient with fields := [⟨285,286,.arithmetic⟩]},
+                 {increment with fields := [⟨457,458,.arithmetic⟩]}]
+    Batch.validate rows src dst ∧
+    (V31.decode before).any (fun b => Batch.validate (rows.map (relocate b)) before after) ∧
+    V31.decode before = V31.decode (withPool (releases .web).1 148 7) ∧
+    verify roster Platform.linux.name .web rows src dst
+      (withPool (releases .web).1 148 7) (withPool (releases .web).2 148 7) ∧
+    verify roster Platform.linux.name .web rows src dst before after = false := by decide +kernel
+
+theorem batch_release_extent :
+    Platform.web.extent 0 0 ∧ Platform.web.extent 4 536870911 ∧
+    Platform.web.extent 4 536870912 = false ∧ Platform.web.extent (2^32-4) 1 = false ∧
+    Platform.web.extent 0 1 = false ∧ Platform.web.extent 4 (2^32) = false ∧
+    lowWord (2^32) = 0 ∧ Platform.linux.extent 4 (2^32) ∧
+    Platform.linux.extent 0 1 = false ∧ Platform.linux.extent 4 (2^48) = false ∧
+    Platform.linux.extent (2^64-4) 1 = false := by decide +kernel
+
+def positiveDomain (arch : Platform) : Domain :=
+  ⟨arch,fun _ args => match args with | [.word x] => decide (1 ≤ x) | _ => false⟩
+
+-- Zero is an ABI-valid start outside 1..255. Observe the actual denial
+-- and its exact frozen origin, and cover the prefix in both modes.
+theorem batch_release_denied (arch : Platform) (allow : Policy) :
+    (positiveDomain arch).starts [owner] (owner.start [.word 0] .contract) ∧
+    ∃ m, V31.decodeModule scalarMoveBIR = some m ∧ exportAt m (0,demo) = some owner ∧
+      (positiveDomain arch).denies [owner] m.image.code allow := by
+  have ok : (V31.decodeModule scalarMoveBIR).any (fun m =>
+      (m.image.code.all fun row => !row.2.action.floating) &&
+      decide (exportAt m (0,demo) = some owner ∧
+        Immutable.runSteps m.image.code 5 (owner.start [.word 0] .contract) = some .denied ∧
+        Scalars.run m.image.code (owner.start [.word 0] .contract) 5 = some .denied ∧
+        Immutable.runSteps m.image.code 5 (owner.start [.word 0] .frozen) = some (.trap .requiresClause (some 0)) ∧
+        Scalars.run m.image.code (owner.start [.word 0] .frozen) 5 = some (.trap 4 (some 0)))) := by
+    decide +kernel
+  obtain ⟨m,read,h⟩ := (Option.any_eq_true ..).mp ok
+  obtain ⟨plain,h⟩ := Bool.and_eq_true_iff.mp h
+  obtain ⟨sig,contract,denial,frozen,origin⟩ := of_decide_eq_true h
+  refine ⟨⟨owner,.head _,[.word 0],rfl,.contract,rfl⟩,m,read,sig,?_⟩
+  intro e mem args valid outside
+  cases List.mem_singleton.mp mem
+  obtain ⟨x,rfl,_⟩ := Export.single (e := owner) rfl valid
+  cases x with
+  | succ x => exact False.elim (of_decide_eq_false outside (Nat.succ_pos x))
+  | zero =>
+    refine ⟨some 0,?_⟩
+    intro mode
+    apply Rejects.ordinary _ plain
+    cases mode with
+    | contract =>
+      obtain ⟨_,run,_⟩ := Immutable.observe_sound contract
+      obtain ⟨_,_,stop⟩ := Scalars.reached denial
+      rw [← run.unique stop] at run
+      exact run
+    | frozen =>
+      obtain ⟨_,run,_⟩ := Immutable.observe_sound frozen
+      obtain ⟨_,_,stop⟩ := Scalars.reached origin
+      rw [← run.unique stop] at run
+      exact run
 
 end
 
@@ -1396,6 +1544,13 @@ end Refusal
 #print axioms Refusal.batch_link
 #print axioms Refusal.batch_shared
 #print axioms Refusal.batch_project
+#print axioms Refusal.batch_release_links
+#print axioms Refusal.batch_release_covered
+#print axioms Refusal.batch_release_wide
+#print axioms Refusal.batch_release_refused
+#print axioms Refusal.batch_release_pool
+#print axioms Refusal.batch_release_extent
+#print axioms Refusal.batch_release_denied
 #print axioms Refusal.generic_midpoint
 #print axioms Refusal.generic_words
 #print axioms Refusal.generic_arrays
@@ -1516,7 +1671,10 @@ open Lean in
 run_cmd
   for thm in [``Refusal.batch_envelopes, ``Refusal.batch_valid, ``Refusal.batch_hidden, ``Refusal.batch_wrong_site,
               ``Refusal.batch_spans, ``Refusal.batch_mirror, ``Refusal.batch_link,
-              ``Refusal.batch_shared, ``Refusal.batch_project, ``Refusal.generic_midpoint, ``Refusal.generic_words,
+              ``Refusal.batch_shared, ``Refusal.batch_project,
+              ``Refusal.batch_release_links, ``Refusal.batch_release_covered, ``Refusal.batch_release_wide,
+              ``Refusal.batch_release_refused, ``Refusal.batch_release_pool, ``Refusal.batch_release_extent,
+              ``Refusal.batch_release_denied, ``Refusal.generic_midpoint, ``Refusal.generic_words,
               ``Refusal.generic_arrays, ``Refusal.generic_views, ``Refusal.generic_view_refusal,
               ``Refusal.generic_immutable_trace, ``Refusal.generic_immutable_refusal,
               ``Refusal.generic_immutable_runs, ``Refusal.generic_immutable_certificate,

@@ -184,13 +184,18 @@ def main (args : List String) : IO Unit := do
     throw (IO.userError "incomplete universal refusal or kernel smoke suite")
   let base := #["Oath","Oath.Examples","Refusal","Checks.PrimeSpec","Checks.Multisite","Checks.Scalars",
     "Checks.Arrays","Checks.Storage","Checks.Aggregates","Checks.CallStack","Checks.Floats","Checks.Simd",
-    "Checks.Certificates","Checks.LoopCertificates","Checks.CallCertificates","Checks.SafetyPlans"]
+    "Checks.Certificates","Checks.LoopCertificates","Checks.CallCertificates","Checks.SafetyPlans",
+    "Oath.BIR.Validate","Checks.ReleaseCases"]
   let built ← IO.Process.output {cmd := "lake", args := #["--rehash","--no-build","build"] ++
     (base.filter (· != "Refusal"))}
   unless built.exitCode == 0 do
     throw (IO.userError s!"stale Lean build: {built.stdout} {built.stderr}")
   let names := names ++ refusals
+  let release := (["web_extent","linux_extent","Export.single","matched","verified","checked",
+    "wrong_digest","paired_checked","relative_wide","compose","Rejects.transport","Rejects.ordinary",
+    "batch_sound"].map fun n => s!"Oath.BIR.Opt.Release.{n}") ++ ["Oath.BIR.Validate.bound_checked"]
   let generic := names.filter fun n => n.startsWith "Oath.BIR.Generic." ||
+    release.contains n ||
     n.startsWith "Checks.Multisite." || n.startsWith "Checks.Scalars." || n.startsWith "Checks.Arrays." ||
     n.startsWith "Checks.Storage." || n.startsWith "Checks.Aggregates." || n.startsWith "Checks.CallStack." ||
     n.startsWith "Checks.Floats." || n.startsWith "Checks.Simd." || n.startsWith "Checks.Certificates." ||
@@ -198,6 +203,10 @@ def main (args : List String) : IO Unit := do
     n.startsWith "Checks.SafetyPlans." ||
     ["Checks.Primes.bounded_spec","Checks.Primes.loop_adequate","Checks.Primes.count_denotes"].contains n ||
     n.startsWith "Refusal.batch_" || n.startsWith "Refusal.generic_"
+  unless release.all generic.contains &&
+      ["links","covered","wide","refused","pool","extent","denied"].all
+        (fun n => generic.contains s!"Refusal.batch_release_{n}") do
+    throw (IO.userError "incomplete constructive release correspondence or controls")
   unless ["bits_range","digit_succ","bits_digit","Integer.positive","Integer.encode_range",
           "Integer.encode_nat","Integer.encode_value","Integer.halves","Integer.fits_iff",
           "Integer.value_fits","Integer.encode_small","Integer.encode_negative","Integer.value_encode",
