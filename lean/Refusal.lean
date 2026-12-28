@@ -983,6 +983,60 @@ theorem generic_safety_transfer :
     check (loop false) targets {plan with results := plan.results.dropLast} = false := by
   decide +kernel
 
+-- The original comparison dominates the access in all of these
+-- programs. The intervening row changes which extent it describes.
+theorem generic_safety_stale :
+    check (memory (.guard (.bufPop 3 0 8) .checked)) indexSites (bufferPlan byteRange) = false ∧
+    check (memory (.resize (.truncate 0 0 8))) indexSites (bufferPlan sizes) = false ∧
+    check (memory (.resize (.truncate 0 4 8))) indexSites (bufferPlan zero) = false ∧
+    check (memory (.copy (.slot 0) (.slot 1) true)) indexSites (bufferPlan sizes) = false := by
+  repeat' apply And.intro
+  all_goals decide +kernel
+
+theorem generic_safety_gap :
+    check (memory keepLength 1) indexSites (bufferPlan sizes) = false ∧
+    check (memory keepLength) indexSites (bufferPlan sizes 0) = false ∧
+    check (memory keepLength) indexSites (bufferPlan sizes 2) = false := by
+  decide +kernel
+
+theorem generic_safety_alias :
+    check (memory (.copy (.reg 5) (.slot 0) true)) indexSites (bufferPlan sizes) = false ∧
+    check (memory (.copy (.reg 5) (.slot 0) false)) indexSites (bufferPlan sizes) = false ∧
+    check (memory (.drop 0)) indexSites (bufferPlan zero) = false ∧
+    let loan := Head.mk [] [] [(.slot 0,⟨.buf 8 true,sizes⟩)]
+    (transfer loan.start (.copy (.reg 5) (.slot 0) true) sizes false).isNone ∧
+    (transfer loan.start (.resize (.truncate 0 4 8)) zero false).isNone ∧
+    (transfer loan.start (.guard (.bufGet 3 0 0 8) .checked) byteRange true).isNone := by
+  decide +kernel
+
+theorem generic_safety_extent :
+    let a := (Head.mk [(.reg 0,⟨1,1⟩)] [] [(.slot 0,⟨.seq ⟨8,.owned 2⟩,⟨2,2⟩⟩)]).start
+    let read := fun w n => transfer a (.guard (.load 1 0 0 ⟨w,.owned n⟩) .checked) byteRange true
+    (read 8 2).isSome ∧ (read 8 3).isNone ∧ (read 16 2).isNone ∧
+    (transfer a (.guard (.store 0 0 1 ⟨8,.owned 2⟩) .checked) ⟨2,2⟩ true).isNone ∧
+    (transfer a (.guard (.load 1 0 2 ⟨8,.owned 2⟩) .checked) byteRange true).isNone ∧
+    (transfer a (.resize (.filled 2 0 1 8)) sizes false).isNone := by
+  decide +kernel
+
+theorem generic_safety_boundary :
+    let a := (Head.mk [(.reg 0,⟨2,2⟩)] [] [(.slot 0,⟨.buf 8 false,⟨2,2⟩⟩)]).start
+    let empty := replace a (.slot 0) ⟨.buf 8 false,zero⟩
+    (transfer a (.guard (.bufGet 1 0 0 8) .checked) byteRange true).isNone ∧
+    (transfer a (.guard (.bufGet 1 0 0 8) .proved) byteRange true).isNone ∧
+    (transfer empty (.guard (.bufPop 1 0 8) .checked) byteRange true).isNone ∧
+    (transfer empty (.guard (.bufPop 1 0 8) .proved) byteRange true).isNone := by
+  decide +kernel
+
+open Multisite in
+theorem generic_safety_resize_rows :
+    openRow [0,0,52,0,2,0,2,0,0] ownedLayout ∧
+    openRow [0,0,52,0,1,0,1,0,0] ownedLayout ∧
+    openRow ([0,0,56] ++ vecField ++ [1,0,0]) ownedLayout ∧
+    openRow ([0,0,57,1] ++ vecField ++ [0,0,0]) ownedLayout ∧
+    openRow ([0,0,58] ++ vecField ++ [2,0,0]) ownedLayout ∧
+    openRow ([0,0,58] ++ vecField ++ [1,0,0]) {ownedLayout with slotKinds := [5]} := by
+  decide +kernel
+
 end
 
 open Reference in
@@ -1239,6 +1293,12 @@ end Refusal
 #print axioms Refusal.generic_safety_signedness
 #print axioms Refusal.generic_safety_guard
 #print axioms Refusal.generic_safety_transfer
+#print axioms Refusal.generic_safety_stale
+#print axioms Refusal.generic_safety_gap
+#print axioms Refusal.generic_safety_alias
+#print axioms Refusal.generic_safety_extent
+#print axioms Refusal.generic_safety_boundary
+#print axioms Refusal.generic_safety_resize_rows
 #print axioms Refusal.cell_gap
 #print axioms Refusal.visits_run
 #print axioms Refusal.late_run
@@ -1298,7 +1358,10 @@ run_cmd
               ``Refusal.generic_spec_conventions, ``Refusal.generic_spec_image, ``Refusal.generic_spec_roles,
               ``Refusal.generic_safety_predecessor, ``Refusal.generic_safety_difference,
               ``Refusal.generic_safety_width, ``Refusal.generic_safety_signedness,
-              ``Refusal.generic_safety_guard, ``Refusal.generic_safety_transfer] do
+              ``Refusal.generic_safety_guard, ``Refusal.generic_safety_transfer,
+              ``Refusal.generic_safety_stale, ``Refusal.generic_safety_gap,
+              ``Refusal.generic_safety_alias, ``Refusal.generic_safety_extent,
+              ``Refusal.generic_safety_boundary, ``Refusal.generic_safety_resize_rows] do
     for ax in ← collectAxioms thm do
       unless [``propext, ``Quot.sound].contains ax do
         throwError "{thm} depends on forbidden axiom {ax}"

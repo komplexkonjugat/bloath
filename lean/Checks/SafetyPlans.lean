@@ -10,7 +10,8 @@ open Oath.BIR.Generic Oath.BIR.Generic.Safety
 set_option backward.match.sparseCases false
 
 def byteTy : Integer := ⟨8,false⟩
-def layout : Safety.Layout := ⟨2,[byteTy,byteTy,byteTy,byteTy,⟨1,false⟩,byteTy,byteTy,byteTy]⟩
+def layout : Safety.Layout :=
+  ⟨2,[byteTy,byteTy,byteTy,byteTy,⟨1,false⟩,byteTy,byteTy,byteTy].map (⟨·,none⟩)⟩
 
 def rows (b : Nat) (ops : List Action) : Code :=
   ops.zipIdx.map fun (act,pc) => (⟨0,b,pc⟩,{action := act})
@@ -18,7 +19,7 @@ def rows (b : Nat) (ops : List Action) : Code :=
 def loop (overwrite := false) : FrameCode where
   entry := 0
   layout := layout
-  params := [(.slot 0,byteTy)]
+  params := [(.slot 0,⟨byteTy,none⟩)]
   lengths := [2,3,7,1]
   code :=
     rows 0 [.literal 0 0,.copy (.slot 1) (.reg 0) false,.jump 1] ++
@@ -33,19 +34,19 @@ def loop (overwrite := false) : FrameCode where
 def targets : List Site := [⟨0,2,3⟩,⟨0,2,5⟩]
 
 def cuts (hi := 255) (related := true) : List Head :=
-  [⟨[(.slot 0,⟨0,255⟩)],[]⟩,
-   ⟨[(.slot 0,⟨0,255⟩),(.slot 1,⟨0,hi⟩)],[]⟩,
-   ⟨[(.slot 0,⟨1,255⟩),(.slot 1,⟨0,254⟩)],if related then [⟨.slot 1,.slot 0,1⟩] else []⟩,
-   ⟨[(.slot 0,⟨0,255⟩),(.slot 1,⟨0,255⟩)],[⟨.slot 0,.slot 1,0⟩]⟩]
+  [⟨[(.slot 0,⟨0,255⟩)],[],[]⟩,
+   ⟨[(.slot 0,⟨0,255⟩),(.slot 1,⟨0,hi⟩)],[],[]⟩,
+   ⟨[(.slot 0,⟨1,255⟩),(.slot 1,⟨0,254⟩)],if related then [⟨.slot 1,.slot 0,1⟩] else [],[]⟩,
+   ⟨[(.slot 0,⟨0,255⟩),(.slot 1,⟨0,255⟩)],[⟨.slot 0,.slot 1,0⟩],[]⟩]
 
 def ranges (sumHi := 255) : List (List Interval) :=
   [[⟨0,0⟩,⟨0,0⟩],[⟨0,255⟩,⟨0,255⟩,⟨0,1⟩],
    [⟨0,254⟩,⟨1,255⟩,⟨1,1⟩,⟨1,sumHi⟩,⟨1,255⟩,⟨0,254⟩,⟨1,255⟩],[⟨0,255⟩]]
 
-def plan : Plan := ⟨layout,cuts,ranges,targets⟩
+def plan : Plan := ⟨layout,cuts,ranges,targets,false⟩
 
 def changed (t : Integer) : Plan :=
-  {plan with layout := {layout with cells := layout.cells.set 2 t}}
+  {plan with layout := {layout with cells := layout.cells.set 2 ⟨t,none⟩}}
 
 def visit (n : Nat) : Option Site := do
   let (.run s,_) ← Multisite.walk (loop false).code (Scalars.start 0 [2] .frozen) n | none
@@ -55,7 +56,59 @@ theorem accepted : check (loop false) targets plan = true := by decide +kernel
 
 theorem visits : visit 12 = some ⟨0,2,5⟩ ∧ visit 24 = some ⟨0,2,5⟩ := by decide +kernel
 
-theorem all_visits (input : (loop false).Input s) (w : World) :
-    Safe (loop false).code targets (.run s,w) := sound accepted input w
+theorem all_visits (w : World) (input : (loop false).Input s w.memory) :
+    Safe (loop false).code targets (.run s,w) := sound accepted input
+
+-- Both buffers have the same interval. Only the length read from slot 0
+-- establishes a bound there. The body admits an intervening operation
+-- so the refusal suite can check what survives a mutation or a move.
+def sizeTy : Integer := ⟨64,false⟩
+def bufferTy : CellType := ⟨byteTy,some (.buf 8 false)⟩
+def sizes := full sizeTy
+def byteRange := full byteTy
+def zero : Interval := ⟨0,0⟩
+def buf : Object := ⟨.buf 8 false,sizes⟩
+def bufferLayout : Safety.Layout :=
+  ⟨3,[bufferTy,bufferTy,⟨sizeTy,none⟩,⟨sizeTy,none⟩,⟨sizeTy,none⟩,⟨⟨1,false⟩,none⟩,
+      ⟨byteTy,none⟩,⟨sizeTy,none⟩,bufferTy]⟩
+
+def memory (change : Action) (slot := 0) : FrameCode where
+  entry := 0
+  layout := bufferLayout
+  params := [(.slot 0,bufferTy),(.slot 1,bufferTy),(.slot 2,⟨sizeTy,none⟩)]
+  lengths := [3,4,1]
+  code :=
+    rows 0 [.copy (.reg 0) (.slot 2) false,.bufLen 1 0 (.word 8),
+      .binary 2 sizeTy 23 0 1,.branch 2 1 2] ++
+    rows 1 [.copy (.reg 0) (.slot 2) false,.literal 4 0,change,
+      .guard (.bufGet 3 slot 0 8) .checked,.ret 3] ++
+    rows 2 [.literal 3 0,.ret 3]
+
+def indexSites : List Site := [⟨0,1,3⟩]
+def bufferPlan (result : Interval) (gap := 1) : Plan :=
+  let objects : List (Oath.BIR.Loc × Object) := [(.slot 0,buf),(.slot 1,buf)]
+  let head : Head := ⟨[(.slot 2,sizes)],[],objects⟩
+  let body := {head with differences := [⟨.slot 2,.slot 0,gap⟩]}
+  ⟨bufferLayout,[head,body,⟨[],[],[]⟩],
+    [[sizes,sizes,⟨0,1⟩],[sizes,zero,result,byteRange],[zero]],indexSites,false⟩
+
+def keepLength := Action.bufLen 1 1 (.word 8)
+
+theorem live_index :
+    check (memory keepLength) indexSites (bufferPlan sizes) = true ∧
+    check (memory (.resize (.truncate 1 4 8))) indexSites (bufferPlan zero) = true := by
+  decide +kernel
+
+open Multisite in
+def ownedLayout := {vecLayout with slotKinds := [0]}
+
+open Multisite in
+theorem resize_rows :
+    row [0,0,52,0,1,0,2,0,0] ownedLayout = some (.resize (.filled 0 1 2 8),[]) ∧
+    row ([0,0,56] ++ vecField ++ [2,0,0]) ownedLayout = some (.resize (.push 0 2 8),[]) ∧
+    row ([0,0,57,2] ++ vecField ++ [0,0,0]) ownedLayout =
+      some (.guard (.bufPop 2 0 8) .checked,[⟨9,10,.bounds⟩]) ∧
+    row ([0,0,58] ++ vecField ++ [1,0,0]) ownedLayout = some (.resize (.truncate 0 1 8),[]) := by
+  decide +kernel
 
 end Checks.SafetyPlans

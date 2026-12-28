@@ -11,3 +11,61 @@ pub fn fold_words(x: u64) -> u64 {
     }
     a
 }
+
+pub fn fold_slice(xs: [u64]) -> u64 {
+    let end = xs.len
+    let i = 0u64
+    let total = 0u64
+    while i < end {
+        total = total ^ xs[i]
+        i += 1
+    }
+    total
+}
+
+pub fn fold_view(xs: view [u8]) -> u8 {
+    let i = 0u64
+    let total = 0u8
+    while i < xs.len {
+        total = total ^ xs[i]
+        i += 1
+    }
+    total
+}
+
+pub fn fold_array(x: u8) -> u8 {
+    let a = [0u8; 64]
+    let i = 0i64
+    let total = 0u8
+    while i < 16 {
+        let j = (i << 1).to_u64() + 1
+        a[j] = x
+        total = total ^ a[j+1]
+        i += 1
+    }
+    total
+}
+
+pub fn fold_vec(n: u64) -> u8 {
+    let v = Vec.filled(n,3u8)
+    let i = 0u64
+    let total = 0u8
+    while i < v.len() {
+        v[i] = 7u8
+        total = total ^ v[i]
+        i += 1
+    }
+    total
+}
+
+// Keep the raw buffer operations visible at the entry. The library's
+// out-of-line clear and truncate helpers would introduce calls here.
+pub fn resize_vec(n: u64) -> u8 {
+    let v = Vec.filled(n,3u8)
+    v.items.truncate(0)
+    v.push(17u8)
+    v.push(11u8)
+    let x = v.items.pop()
+    v.items.truncate(1)
+    x ^ v[0]
+}
