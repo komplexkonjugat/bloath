@@ -148,11 +148,11 @@ def main (args : List String) : IO Unit := do
            "budget"].all (fun n => refusals.contains s!"Refusal.{n}") do
     throw (IO.userError "incomplete universal refusal or kernel smoke suite")
   let base := #["Oath","Oath.Examples","Refusal","Checks.PrimeSpec","Checks.Multisite","Checks.Scalars",
-    "Checks.Arrays","Checks.Storage","Checks.Aggregates"]
+    "Checks.Arrays","Checks.Storage","Checks.Aggregates","Checks.CallStack"]
   let names := names ++ refusals
   let generic := names.filter fun n => n.startsWith "Oath.BIR.Generic." ||
     n.startsWith "Checks.Multisite." || n.startsWith "Checks.Scalars." || n.startsWith "Checks.Arrays." ||
-    n.startsWith "Checks.Storage." || n.startsWith "Checks.Aggregates." ||
+    n.startsWith "Checks.Storage." || n.startsWith "Checks.Aggregates." || n.startsWith "Checks.CallStack." ||
     n.startsWith "Refusal.batch_" || n.startsWith "Refusal.generic_"
   unless ["bits_range","digit_succ","bits_digit","Integer.positive","Integer.encode_range",
           "Integer.encode_nat","Integer.encode_value","Integer.halves","Integer.fits_iff",
@@ -218,6 +218,22 @@ def main (args : List String) : IO Unit := do
       ["fields","variants","baked","text","data_refusal"].all
         (fun n => generic.contains s!"Refusal.generic_{n}") do
     throw (IO.userError "incomplete aggregate, enum, baked constant or string proofs")
+  unless ["arguments_frame","call_step","call_entry","resume_frame","return_step","top_return",
+          "top_requires","requires_after_call","interrupt_step","open_call","V31.matched_iff",
+          "V31.binding_typed","V31.Matched.slots","V31.call_typed","V31.linked_call",
+          "V31.call_unresolved","V31.external_call","leave_depth","Reply.aligned","guard_depth",
+          "checked_depth","execute_depth","Balanced.next","step_depth","reachable_depth",
+          "Reachable.append","V31.fetch_summary","V31.body_fetch","V31.internal_step",
+          "V31.Concrete.reachable","V31.summary_return","V31.Concrete.project","V31.concrete_return",
+          "V31.result_typed","V31.closed_return","Legacy.frame_write","Legacy.report_call",
+          "Legacy.report_resume","Legacy.report_return","Legacy.report_entry","Legacy.report_requires",
+          "Legacy.report_trap","Legacy.slice_call","Legacy.slice_return","Legacy.slice_blame",
+          "Legacy.slice_trap"].all (fun n => generic.contains s!"Oath.BIR.Generic.{n}") &&
+      ["recursive_return","wrong_resume","stack_controls","replies","open_replies","helper_return"].all
+        (fun n => generic.contains s!"Checks.CallStack.{n}") &&
+      ["helper","nested","blame","call_refusal"].all
+        (fun n => generic.contains s!"Refusal.generic_{n}") do
+    throw (IO.userError "incomplete linked call, continuation, summary or blame proofs")
   unless ["V31.inventory","V31.decode_linked","Loans.bracket","Memory.frame","opaque_step","blame_rewrite",
           "V31.floatCast_range","V31.floatCast_checked","V31.floatCast_frame",
           "V31.FloatOp.sound","V31.floatBits_adequate","V31.Lanes.adequate","V31.floatRead_sound",

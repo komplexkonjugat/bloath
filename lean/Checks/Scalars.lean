@@ -136,12 +136,10 @@ theorem invalid : refused = true ∧ maxGap = true := by decide +kernel
 def empty : Values := fun _ => none
 def parent : State := ⟨7,⟨3,4,empty⟩,[]⟩
 def child : State := ⟨11,⟨0,0,empty⟩,[⟨7,parent.frame,2⟩]⟩
-def invoke : Reply := ⟨.invoke 11 2 empty empty,contract.memory.heap,[],[]⟩
-def nested : World :=
-  ⟨invoke.update contract.memory,[.interaction (point parent) [41] []],contract.mode⟩
+def nested : World := {contract with memory := contract.memory.enter}
 def calls (kind : Nat) : Code :=
   [(⟨7,0,0⟩,{action := .jump 3,origin := some 1}),
-   (point parent,{action := .direct 2 8 11 0 [41],origin := some 23}),
+   (point parent,{action := .direct 2 8 11 [] [41],origin := some 23}),
    (⟨7,3,5⟩,{action := .ret 2,origin := some 24}),
    (point child,{action := .trap kind,origin := some 90})]
 
@@ -156,7 +154,7 @@ theorem caller :
       (.stop child (.trap 4 (some 23) (some 7)),{nested with memory := nested.memory.unwind}) ∧
     blameCases = true := by
   have seen : Reachable (calls 4) (.run parent,contract) (.run child,nested) :=
-    .step .start (request_step (s := parent) (w := contract) (payload := [41]) rfl invoke)
+    .step .start ⟨(),rfl⟩
   exact ⟨.step seen ⟨(),rfl⟩,by decide +kernel⟩
 
 theorem wrong_blame :
@@ -164,7 +162,7 @@ theorem wrong_blame :
       ¬ Step (dispatch (calls 4)) (.run child,nested) (.stop child .denied,w) := by
   intro o w
   have step := (caller_blame (p := calls 4) (s := child) (caller := ⟨7,parent.frame,2⟩)
-    (rest := []) rfl (call := {action := .direct 2 8 11 0 [41],origin := some 23}) rfl
+    (rest := []) rfl (call := {action := .direct 2 8 11 [] [41],origin := some 23}) rfl
     (i := {action := .trap 4,origin := some 90}) rfl rfl nested).2
   simp only [step,Prod.mk.injEq,Control.stop.injEq,Exit.trap.injEq,reduceCtorEq]
   simp

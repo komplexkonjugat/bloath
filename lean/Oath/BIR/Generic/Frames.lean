@@ -395,9 +395,9 @@ structure Body where
   code : Code
   enumInput : Option EnumInput := none
 
-def Function.body (f : Function) (tables : Tables) : Body :=
+def Function.body (f : Function) (tables : Tables) (lower : Row → Instruction := Row.instruction) : Body :=
   let code := f.blocks.flatMap fun b =>
-    (b.body ++ [b.term]).zipIdx.map fun (i,pc) => (Site.mk f.id b.id pc,i)
+    (b.rows.map lower ++ [b.term]).zipIdx.map fun (i,pc) => (Site.mk f.id b.id pc,i)
   ⟨f.id,f.readArity,code,f.enumInput tables⟩
 
 end Oath.BIR.Generic.V31

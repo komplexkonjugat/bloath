@@ -627,10 +627,7 @@ def project (l : Layout) (own : Option Ownership) : Operation → Decoded
     guard (p.path.isEmpty ∧ l.reg d = some (.number ⟨64,false⟩))
     let (elem,storage) ← l.sequence p.slot
     plainOp (.length d p.slot (some ⟨← l.elementWidth elem true,storage⟩))
-  | .Call d id args => do
-    let (.pureOpaque _ w,_) ← pureResult l d | none
-    guard (args.all (Argument.readOnly l))
-    plainOp (.direct d w id args.length [])
+  -- Calls stay open until the callee frame and signature are available.
   | _ => none
 
 structure Row where
@@ -655,7 +652,6 @@ def rowAction (l : Layout) (own : Option Ownership) (op : Operation) (payload : 
     | _ => if own.isNone then decoded else none
   let (action,fields) := recognized.getD (.effect payload,[])
   let action := match action with
-    | .direct d w id n _ => Action.direct d w id n payload
     | .variantRead d id src k field _ => Action.variantRead d id src k field payload
     | other => other
   return (action,fields)

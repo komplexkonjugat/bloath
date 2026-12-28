@@ -16,6 +16,9 @@ import Oath.BIR.Generic.LegacyPair
 import Oath.BIR.Generic.Strings
 import Oath.BIR.Generic.Constants
 import Oath.BIR.Generic.Loans
+import Oath.BIR.Generic.Depth
+import Oath.BIR.Generic.Summaries
+import Oath.BIR.Generic.LegacyCalls
 
 namespace Oath
 

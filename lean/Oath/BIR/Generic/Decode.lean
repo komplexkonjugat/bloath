@@ -1,4 +1,4 @@
-import Oath.BIR.Generic.Frames
+import Oath.BIR.Generic.Link
 
 /- The typed linked v31 reader. Resolve references by definition id,
    independently of physical frame order. Blood's type, dominance and
@@ -147,7 +147,9 @@ def Operation.linked (b : Bindings) : Operation → Bool
   | .ExtractEnumTag _ id _ | .ReadRecTag _ id _ | .BufPushWithinCap _ id .. => b.hasEnum id
   | .ExtractEnumField _ id k field _ | .TakeRec _ _ id k field =>
     (b.variant id k).any (fun fs => field < fs.items.length)
-  | .Call _ id args => b.functions.lookup id == some args.length
+  -- A dangling id is malformed. A known target with a mismatched
+  -- signature is an open request, never a concrete or summarized call.
+  | .Call _ id _ => b.hasFn id
   | .MakeFn _ id _ | .MakeStackFn _ id _ => b.hasFn id
   | .CCall _ _ sig _ => sig.linked b
   | _ => true
@@ -235,21 +237,40 @@ def decodeModule (bytes : Bytes) : Option Module := do
   let m ← readExact maxWireBytes envelope bytes
   if m.linked then some m else none
 
--- A raw direct instruction has the full open-request semantics. Resolve
--- it only against a smaller, already closed layer of the same image.
+def Module.linkCall (m : Module) (l : Layout) (dst g : Nat) (args : List Argument) (bytes : Bytes) :
+    Option Action := do
+  let some (.callee _) := nth m.refs g | none
+  let f ← m.frames.find? (fun frame => frame.fn.id == g)
+  f.fn.call l dst args bytes
+
+def Module.lower (m : Module) (l : Layout) (row : Row) : Instruction :=
+  let i := row.instruction
+  match row.op,row.ownership,i.action with
+  | .Call dst g args,none,.effect bytes =>
+    {i with action := (m.linkCall l dst g args bytes).getD i.action}
+  | _,_,_ => i
+
+def Module.bodies (m : Module) : List Body :=
+  let t : Tables := {
+    types := m.types, enums := m.enums.filterMap EnumDef.layout
+    records := m.structs.filterMap (StructDef.layout m.types), compact := compactIds m.types m.structs m.enums }
+  m.frames.map fun f => f.fn.body t (m.lower (f.fn.layout t))
+
+-- Summary projection is separate from the concrete machine. Resolve
+-- a linked call only against a smaller, already closed layer.
 -- In the absence of independent guard proofs only guard-free bodies can
 -- enter that layer. In particular a stock Proved tag is insufficient.
 abbrev Summaries := List (Nat × Nat)
 
 def resolveCall (known : Summaries) (i : Instruction) : Instruction :=
   match i.action with
-  | .direct d width g n _ =>
-    if known.lookup g = some n then {i with action := .pureOpaque d width} else i
+  | .direct d width g args _ =>
+    if known.lookup g = some args.length then {i with action := .pureOpaque d width} else i
   | _ => i
 
 def supported (known : Summaries) (i : Instruction) : Bool :=
   match i.action with
-  | .direct _ _ g n _ => decide (known.lookup g = some n)
+  | .direct _ _ g args _ => decide (known.lookup g = some args.length)
   | .effect .. | .variantRead .. | .borrow .. | .trap .. | .interrupt | .guard _ (.indexMax _) => false
   | _ => true
 
@@ -271,8 +292,8 @@ def closeCalls (bodies : List Body) : Nat → Summaries
 theorem call_layer (mem : (g,n) ∈ closeCalls bodies (fuel+1)) :
     ∃ b ∈ bodies, b.id = g ∧ b.readArity = some n ∧ b.closed (closeCalls bodies fuel) ∧
       (∀ k i, (k,i) ∈ b.code → ∀ c mode, i.action ≠ .guard c mode) ∧
-      (∀ k i, (k,i) ∈ b.code → ∀ d w id arity bytes, i.action = .direct d w id arity bytes →
-        (closeCalls bodies fuel).lookup id = some arity) := by
+      (∀ k i, (k,i) ∈ b.code → ∀ d w id args bytes, i.action = .direct d w id args bytes →
+        (closeCalls bodies fuel).lookup id = some args.length) := by
   obtain ⟨b,hb,eq⟩ := List.mem_filterMap.mp mem
   unfold Body.summary at eq
   split at eq
@@ -286,15 +307,15 @@ theorem call_layer (mem : (g,n) ∈ closeCalls bodies (fuel+1)) :
           List.any_eq_true.mpr ⟨(k,i),hi,by simp [guard]⟩
         rw [h] at noGuard
         contradiction
-      · intro k i hi d w id arity bytes call
+      · intro k i hi d w id args bytes call
         have h := List.all_eq_true.mp (Bool.and_eq_true_iff.mp ok).2 (k,i) hi
         change supported _ i = true at h
         simp only [supported,call] at h
         exact of_decide_eq_true h
   · contradiction
 
-theorem call_refused (absent : known.lookup g ≠ some n) :
-    (resolveCall known {action := .direct d w g n bytes}).action = .direct d w g n bytes := by
+theorem call_refused {args : List Binding} (absent : known.lookup g ≠ some args.length) :
+    (resolveCall known {action := .direct d w g args bytes}).action = .direct d w g args bytes := by
   simp [resolveCall,absent]
 
 -- Only walk edges reachable from the selected root. A missing body
@@ -323,17 +344,13 @@ structure Image where
   enumInput : Option EnumInput
   deriving DecidableEq
 
+def Module.eligible (m : Module) : List Body :=
+  (descendants m.bodies m.entry).filter (fun b => (nth m.refs b.id).any (· matches .callee _))
+
 def Module.image (m : Module) : Image :=
-  let tables : Tables := {types := m.types,enums := m.enums.filterMap EnumDef.layout}
-  let bodies := m.frames.map (fun f => f.fn.body tables)
-  let eligible := (descendants bodies m.entry).filter (fun b => (nth m.refs b.id).any (· matches .callee _))
-  let known := closeCalls eligible eligible.length
-  let code := bodies.flatMap fun b =>
-    if b.id = m.entry || eligible.any (fun x => x.id == b.id) then
-      b.code.map fun (k,i) => (k,resolveCall known i)
-    else b.code
+  let bodies := m.bodies
   let input := (bodies.find? (fun b => b.id == m.entry)).bind Body.enumInput
-  ⟨m.target,m.abi.ctorIdx,m.entry,m.frames.map FunctionFrame.range,code,input⟩
+  ⟨m.target,m.abi.ctorIdx,m.entry,m.frames.map FunctionFrame.range,bodies.flatMap Body.code,input⟩
 
 def decode (bytes : Bytes) : Option Image := (decodeModule bytes).map Module.image
 

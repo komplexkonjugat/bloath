@@ -196,8 +196,14 @@ set_option backward.match.sparseCases false
 -- A body with partial instructions needs a proof at every visit, even
 -- for a guard tagged Proved by the producer. The entry predicate is the
 -- callee's parameter typing, independent of any particular caller.
-def Body.resolved (b : Body) (known : Summaries) : Code :=
-  b.code.map fun (k,i) => (k,resolveCall known i)
+def summarize (p : Code) (known : Summaries) : Code :=
+  p.map fun (k,i) => (k,resolveCall known i)
+
+def Body.resolved (b : Body) (known : Summaries) : Code := summarize b.code known
+
+def Module.summaryCode (m : Module) : Code :=
+  let candidates := m.eligible
+  summarize m.image.code (closeCalls candidates candidates.length)
 
 def invocation (id : Nat) (args : Values) (saved : List (Saved Datum)) (w : World) : Config :=
   (.run ⟨id,⟨0,0,args⟩,saved⟩,{w with memory := w.memory.enter})
@@ -231,6 +237,7 @@ theorem Body.Verified.guard_step {b : Body} {mode : Bounds} (v : b.Verified know
 -- never through a loan from the caller. No guard bound is assumed here.
 def interior (s : State) (m : Memory) : Action → Prop
   | .ret _ => False
+  | .direct _ _ _ bindings _ => ∃ args, bindArgs s bindings = some args
   | .guard (.store slot _ _ t) _ => ∃ n a, t.storage = .owned n ∧
       s.frame.get (.slot slot) = some (.owned t.width n a)
   | .guard (.bufSet slot _ _ width shared) _ => shared = false ∧
@@ -385,10 +392,12 @@ theorem Body.Verified.prefix_frame {b : Body} (v : b.Verified known n typed) (in
 
 -- Every typed return after such a prefix is covered by one summary
 -- step. No equation about the result or termination is needed.
-theorem verified_return {b : Body} {s child : State} {u : World}
-    (verified : b.Verified known n typed) (input : typed args)
-    (call : i.action = .direct dst width b.id n bytes)
-    (hit : fetch p (point s) = some (resolveCall ((b.id,n)::known) i))
+theorem verified_return {b : Body} {s child : State} {u : World} {bindings : List Binding}
+    {parent : Summaries}
+    (verified : b.Verified known bindings.length typed) (input : typed args)
+    (call : i.action = .direct dst width b.id bindings bytes)
+    (found : parent.lookup b.id = some bindings.length)
+    (hit : fetch p (point s) = some (resolveCall parent i))
     (run : b.Prefix known args (⟨s.id,s.frame,dst⟩::s.saved) w child u)
     (endAt : fetch (b.resolved known) (point child) = some ret)
     (last : ret.action = .ret r) (result : child.frame.get (.reg r) = some v)
@@ -399,10 +408,8 @@ theorem verified_return {b : Body} {s child : State} {u : World}
       Step (dispatch p) (.run s,w) (.run next,w) ∧
       ∀ x, x ≠ .reg dst → next.frame.get x = s.frame.get x := by
   intro suspended next
-  have op : (resolveCall ((b.id,n)::known) i).action = .pureOpaque dst width := by
-    have same : ((b.id,n)::known).lookup b.id = some n := by
-      rw [List.lookup,show (b.id == b.id) = true from Nat.beq_refl b.id]
-    simp only [resolveCall,call,same,ite_true]
+  have op : (resolveCall parent i).action = .pureOpaque dst width := by
+    simp only [resolveCall,call,found,ite_true]
   obtain ⟨step,_,same⟩ := call_frame hit op w v fits
   obtain ⟨_,_,stack,world⟩ := verified.prefix_frame input run
   refine ⟨?_,step,same⟩
