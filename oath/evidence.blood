@@ -3,8 +3,9 @@ namespace oath
 const FORMAT: str = oath.math.FORMAT
 const BASE_SHA256: str = "71d0f7e6618b2c68e53ec300418fbc31ea8a3625184208c64830cc0c6de9f575"
 const BASE_SIZE: u64 = 125
-const SCAN_SHA256: str = "613e28947be352f768c29c728a5c022299f3f38fb87a6fe18a2875f12978839a"
-const SCAN_SIZE: u64 = 146
+const ITERATION_SHA256: str = "613e28947be352f768c29c728a5c022299f3f38fb87a6fe18a2875f12978839a"
+const FLAGS_SHA256: str = "f25802e3a21ddea2a1742c3d3305fa04be02f195518966aa002d5eb9d7348267"
+const FLAGS_SIZE: u64 = 232
 const MACHINE_SHA256: str = "b4aae79a14126aacb79384417efaf79e2f90089a75e91ce09fb76200903c1c13"
 const MACHINE_SIZE: u64 = 202
 const LOOPS_SHA256: str = "2ff93deb03e9477514379a3786d21b27491ca851f0f997ad2173a9d9b8367649"
@@ -39,7 +40,7 @@ fn Trace.compact(t: Trace) -> bool {
     if t.fueled() { return true }
     // Admission also probes the successor of a literal. At the boundary
     // `x > 64` the literal stays unary but the first witness needs bit1.
-    let neighbor = t.scan is .None && t.values[0..t.inputs].any(|v| v.width >= 8)
+    let neighbor = t.values[0..t.inputs].any(|v| v.width >= 8)
     t.values.any(|v| (v.expr is .Literal(n) && (n > 64 || (neighbor && n == 64))) ||
                      v.expr is .Binary { op: .IntMulChecked | .IntMulNoWrap | .ShlChecked | .ShlInRange, .. })
 }
@@ -51,19 +52,20 @@ fn Trace.contract_mode(t: Trace) fails { Problem } {
     if t.result_signed || t.values.any(|v| v.signed) {
         fail Problem { why: "nonnegative i64 verification needs a bounded @oath entry, a Blood reference or an Oath manifest" }
     }
-    if t.scan is .Some && t.compact() { fail Problem { why: "compact arithmetic in scans is unsupported" } }
 }
 
 fn Trace.base_size(t: Trace) -> u64 {
     if t.recursion is .Some { return RECURSION_SIZE }
+    if t.flags() { return FLAGS_SIZE }
     if t.fueled() { return LOOPS_SIZE }
-    if t.scan is .Some { SCAN_SIZE } else if t.compact() { MACHINE_SIZE } else { BASE_SIZE }
+    if t.compact() { MACHINE_SIZE } else { BASE_SIZE }
 }
 
 fn Trace.pin(t: Trace) -> str {
     if t.recursion is .Some { return RECURSION_SHA256 }
+    if t.flags() { return FLAGS_SHA256 }
     if t.fueled() { return LOOPS_SHA256 }
-    if t.scan is .Some { SCAN_SHA256 } else if t.compact() { MACHINE_SHA256 } else { BASE_SHA256 }
+    if t.compact() { MACHINE_SHA256 } else { BASE_SHA256 }
 }
 
 fn require_pin(base: oath.core.Module, size: u64, digest: str) fails { Problem } {
@@ -120,25 +122,59 @@ fn decode(subject: blood.Hash, bytes: [u8]) -> Claim fails { Problem } {
 fn Trace.library(t: Trace, p: Program) -> str {
     if t.recursion is .Some { return "${p.base}-recursion" }
     if t.fueled() { return "${p.base}-loops" }
-    if t.scan is .Some { "${p.base}-scan" } else if t.compact() { "${p.base}-machine" } else { p.base.clone() }
+    if t.compact() { "${p.base}-machine" } else { p.base.clone() }
+}
+
+// Import just the mathematical interval Skipped through index_increment.
+// The standalone iteration example has its own Step and visits: neither
+// those definitions nor any theorem about that run belongs in this module.
+// Replay pins the complete relocated prefix and needs no installed files.
+priv fn flag_lemmas(p: Program, mut base: oath.core.Module, mut proofs: Vec<oath.core.Terms>, bodies: bool)
+    needs { std.sys.Fs } fails { Problem }
+{
+    let lib = parse_spec(load("${p.base}-scan.ocs")?.view_of())?
+    require_pin(lib,146,ITERATION_SHA256)?
+    let tables = if bodies { proof_tables(lib,load("${p.base}-scan.ocp")?.view_of())? } else { [] }
+    let slots: Vec<u32> = []
+    let next = 0u64
+    let bad = Problem { why: "invalid first-hit lemma reference" }
+    for i in 0..145 {
+        let d = lib.entries[i]
+        if i >= 132 {
+            let statement = oath.proof.relocate(d.statement,slots) ?? fail bad
+            let item = oath.core.Declaration { name: d.name.clone(), statement }
+            if d.definition is .Some(def) {
+                item.definition = .Some(oath.proof.relocate(def,slots) ?? fail bad)
+            } else if bodies {
+                let term = tables.get_cloned(next) ?? fail bad
+                proofs.push(oath.proof.relocate(term,slots) ?? fail bad)
+            }
+            slots.push(base.entries.len().to_u32())
+            base.entries.push(move item)
+        } else { slots.push(if i < BASE_SIZE { i.to_u32() } else { std.u32.MAX }) }
+        if d.definition is .None { next += 1 }
+    }
 }
 
 fn obligations(p: Program, t: Trace) -> Goals needs { std.sys.Fs } fails { Problem } {
     t.contract_mode()?
     let bytes = load("${t.library(p)}.ocs")?
-    reconstruct(p,t,move parse_spec(bytes.view_of())?)?
+    let base = parse_spec(bytes.view_of())?
+    if t.flags() {
+        let unused: Vec<oath.core.Terms> = []
+        flag_lemmas(p,mut base,mut unused,false)?
+    }
+    reconstruct(p,t,move base)?
 }
 
-/// The consumer supplies any generated definitions (currently `visit`).
 /// Only proofs for the remaining theorem slots may come from the file.
 fn Meter.attached(mut meter: Meter, goal: Goals, t: Trace, text: str, template: bool, path: str = "attachment",
                   phase: str = "attachment") -> Vec<oath.core.Terms> fails { Problem } {
-    let start = t.base_size() + (if t.scan is .Some { 1u64 } else { 0u64 })
+    let start = t.base_size()
     let notation = if t.compact() { oath.proof.Notation.Machine } else { oath.proof.Notation.Standalone }
     // Auxiliary theorems retain their explicit signatures. Only the two
     // final, subject-labelled slots have short names in a contract.
     let roles: Vec<str> = []
-    if goal.step is .Some { roles.push("progress") }
     if goal.general is .Some { roles.push("all_widths") }
     roles.append_move(["entry","live"])
     let options = oath.proof.ElabOptions { costs: meter.enabled }
@@ -161,15 +197,19 @@ fn Meter.generate(mut meter: Meter, p: Program, limit: u64, attachment: Option<s
         if examples(t,limit)? is .Some(input) {
             return Evidence { body: encode(p.key,move Claim.Violation(move input)) }
         }
-        if t.certificate.owned { fail Problem { why: "local arrays require an attached proof; use --dump-obligations" } }
-        if t.certificate.cuts.len() != 0 { fail Problem { why: "scalar loops require an attached proof; use --dump-obligations" } }
+        if !t.flags() {
+            if t.certificate.owned { fail Problem { why: "local arrays require an attached proof; use --dump-obligations" } }
+            if t.certificate.cuts.len() != 0 { fail Problem { why: "scalar loops require an attached proof; use --dump-obligations" } }
+        }
         if t.recursion is .Some { fail Problem { why: "recursive calls require an attached proof; use --dump-obligations" } }
     }
     let goal = obligations(p,t)?
     let spec = statements(goal.spec)?
     let base = prefix(spec.view_of(),t)?
+    if t.flags() { base.entries.truncate(LOOPS_SIZE) }
     let lib = load("${t.library(p)}.ocp")?
     let proofs = proof_tables(base,lib.view_of())?
+    if t.flags() { flag_lemmas(p,mut base,mut proofs,true)? }
     if attachment is .Some(path) {
         let bytes = std.sys.Fs.read_regular_bounded(path,oath.proof.MAX_BYTES)
             ?? fail Problem { why: "cannot read attachment at $path (maximum ${oath.proof.MAX_BYTES} bytes)" }

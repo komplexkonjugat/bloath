@@ -25,8 +25,7 @@ enum Expression {
     Carried { step: u64, index: u64 }
     Filled(u64)
     Byte { array: u64, index: u64, bounds: compiler.Bounds, write: Option<u64> }
-    Cursor
-    Read(u64)
+    Flags(u64)
     Literal(u64)
     Not(u64)
     Extend(u64)
@@ -43,7 +42,6 @@ enum Event {
     Branch { condition: u64, other: u64 }
     Return(u64)
     Call { input: u64, site: Site, level: u64 }
-    Continue(u64)
     Enter(u64)
     Back(u64)
     Trap { kind: compiler.BirTrapKind, site: Site, caller: Option<Site> }
@@ -58,7 +56,6 @@ struct Trace {
     result_signed: bool = false
     values: Vec<Scalar> = []
     unit: Option<u64> = .None
-    scan: Option<Scan> = .None
     recursion: Option<Recursion> = .None
     step_start: u64 = 0
 }
@@ -87,6 +84,7 @@ priv fn is_signed(m: compiler.BirModule, ty: u32) -> bool {
 
 fn Scalar.has_type(v: Scalar, m: compiler.BirModule, ty: u32) -> bool fails { Problem } {
     if v.expr is .View(seq) { return seq == parameter(m,ty)? }
+    if v.expr is .Flags(n) { return flag_length(m,ty) == .Some(n) && v.bytes == .Some(n) }
     if v.bytes is .Some { return v.bytes == byte_length(m,ty) }
     if v.expr is .Tuple { return pair_type(m,ty) }
     v.width == width(m,ty)? && v.signed == is_signed(m,ty)
@@ -105,7 +103,7 @@ priv fn width(m: compiler.BirModule, ty: u32) -> u64 fails { Problem } {
     }
 }
 
-priv fn validate_subset(m: compiler.BirModule, f: compiler.BirFunction, array: Option<u32>) fails { Problem } {
+priv fn validate_subset(m: compiler.BirModule, f: compiler.BirFunction) fails { Problem } {
     if f.blocks.len() == 0 { fail Problem { why: "function has no entry block" } }
     if f.needs.len() != 0 || f.fails is .Some || f.wired.len() != 0 || f.uses_arena || f.budget is .Some {
         fail Problem { why: "effects, declared failures, arenas and function budgets are unsupported" }
@@ -116,10 +114,10 @@ priv fn validate_subset(m: compiler.BirModule, f: compiler.BirFunction, array: O
         let _ = width(m,p.ty)?
     }
     for slot in f.slots {
-        if array != .Some(slot.ty) && !pair_type(m,slot.ty) && byte_length(m,slot.ty) is .None { let _ = width(m,slot.ty)? }
+        if !pair_type(m,slot.ty) && array_length(m,slot.ty) is .None { let _ = width(m,slot.ty)? }
     }
     for ty in f.reg_types {
-        if array != .Some(ty) && !pair_type(m,ty) && byte_length(m,ty) is .None { let _ = width(m,ty)? }
+        if !pair_type(m,ty) && array_length(m,ty) is .None { let _ = width(m,ty)? }
     }
     if !pair_type(m,f.return_type) { let _ = width(m,f.return_type)? }
 }
@@ -202,7 +200,7 @@ fn Trace.instruction(mut t: Trace, m: compiler.BirModule, mut frame: Frame, inst
     fails { Problem }
 {
     let site = Site { function: frame.function, origin: inst.origin }
-    if t.certificate.owned && t.byte_access(m,mut frame,inst,site,at)? { return }
+    if t.certificate.owned && t.array_access(m,mut frame,inst,site,at)? { return }
     if inst.op is .LoadConstDef { dst, def_hash } {
         let bad = Problem { why: "expected a typed baked scalar constant" }
         if inst.ownership is .Some { fail bad }
@@ -240,11 +238,10 @@ fn Trace.instruction(mut t: Trace, m: compiler.BirModule, mut frame: Frame, inst
             if !t.values[first].signed || !t.values[second].signed { fail bad }
             (dst,Scalar { width: 0, expr: .Tuple { first, second } })
         }
-        .LoadPlace { dst, place } if place.projections.len() != 0 && t.scan is .None => {
+        .LoadPlace { dst, place } if place.projections.len() != 0 => {
             let v = t.project(m,frame,inst,dst,place)?
             return frame.assign(m,t,dst,v)?
         }
-        .LoadPlace { dst, place } if place.projections.len() != 0 => (dst,t.indexed(frame,place,site,at)?)
         .LoadPlace { dst, place } | .LendPlace { dst, place } => {
             let id = read(frame.slots,slot(place)?)?
             return frame.assign(m,t,dst,id)?
@@ -265,7 +262,6 @@ fn Trace.instruction(mut t: Trace, m: compiler.BirModule, mut frame: Frame, inst
             return
         }
         .DropSlot { slot: id } => {
-            if t.scan is .Some(s) && id == s.array { fail Problem { why: "scan array must remain live" } }
             if id.to_u64() >= frame.slots.len() { fail Problem { why: "invalid drop slot" } }
             // eval_drop_slot uses a projected ownership place as a write,
             // even when the instruction itself names a different slot.
@@ -327,7 +323,7 @@ fn Trace.instruction(mut t: Trace, m: compiler.BirModule, mut frame: Frame, inst
 fn trace(p: Program) -> Trace fails { Problem } {
     if p.views { return trace_link(p,p.module)? }
     let image = report_image(p)?
-    if owns_bytes(image.wire.module) { check_owned(image,p.module.bytes.len())? }
+    if owns_arrays(image.wire.module) { check_owned(image,p.module.bytes.len())? }
     let t = trace_link(p,image.wire.module)?
     t.check_report(p)?
     t
@@ -339,12 +335,11 @@ priv fn trace_link(p: Program, m: compiler.BirModule) -> Trace fails { Problem }
     if p.sources.len() != m.functions.len() { fail Problem { why: "missing linked source" } }
     if m.functions.len() == 0 || m.functions[0].def != m.entry { fail Problem { why: "missing BIR entry" } }
     if mutable_sequence(m) is .Some(why) { fail Problem { why } }
-    let owned = !p.views && owns_bytes(m)
-    let array = if p.views || owned { Option<u32>.None } else { scan_type(m) }
+    let owned = !p.views && owns_arrays(m)
     if p.views { check_views(p)? }
     for i in 0..m.functions.len() {
         if p.views { continue }
-        try { validate_subset(m,m.functions[i].function,array)? } catch {
+        try { validate_subset(m,m.functions[i].function)? } catch {
             Problem { why } => fail Problem { why, site: .Some(Site { function: i.to_u32(), origin: .None }) }
         }
     }
@@ -366,10 +361,9 @@ priv fn trace_link(p: Program, m: compiler.BirModule) -> Trace fails { Problem }
         t.values.push(Scalar { width: w, signed, expr: .Input })
     }
     let frame = enter(m,t,0,[i for i in 0..t.inputs],.None,0)?
-    if array is .Some(ty) { t.start_scan(p,mut frame,ty)? }
-    else { t.certificate.cuts = recover_cuts(p,m)? }
+    t.certificate.cuts = recover_cuts(p,m)?
     t.recursion = direct_recursion(m)?
-    if t.recursion is .Some && (t.certificate.cuts.len() != 0 || t.scan is .Some) {
+    if t.recursion is .Some && t.certificate.cuts.len() != 0 {
         fail Problem { why: "mixed loops and recursive calls are unsupported" }
     }
     let stack: Vec<Frame> = []
@@ -433,11 +427,6 @@ priv fn trace_link(p: Program, m: compiler.BirModule) -> Trace fails { Problem }
                 } else { Option<u64>.None }
                 if frame.function == 0 && plan is .Some(i) {
                     t.certificate.transfer(t.values,frame,i,at)?
-                } else if t.scan is .Some(s) && target == s.header {
-                    if frame.checked != 0 { fail Problem { why: "contract check on a loop continuation" } }
-                    let next = read(frame.slots,s.cursor)?
-                    if t.values[next].signed { fail Problem { why: "signed scan cursor" } }
-                    t.record(at,.Continue(next))
                 } else { frame.block = target; continue }
             }
             .Branch { cond, then_bb, else_bb, .. } => {
@@ -494,9 +483,6 @@ priv fn trace_link(p: Program, m: compiler.BirModule) -> Trace fails { Problem }
                 frame = t.header_frame(entry,next_step)?
                 next_step += 1
                 continue
-            }
-            if t.scan is .Some && (!t.certificate.path.any(|s| s.event is .Continue) || !t.values.any(|v| v.expr is .Read)) {
-                fail Problem { why: "expected a scan with a bounded read and a back edge" }
             }
             if t.views { t.certificate.complete()?; t.check_calls(p)? }
             return t

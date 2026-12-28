@@ -15,7 +15,7 @@ priv struct Subject {
     model: str = MODEL
     checker: str = CHECKER
     base: str = BASE_SHA256
-    iteration: str = SCAN_SHA256
+    iteration: str = ITERATION_SHA256
     machine: str = MACHINE_SHA256
     loops: str = LOOPS_SHA256
     recursion: str = RECURSION_SHA256

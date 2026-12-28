@@ -1,4 +1,4 @@
-/// Fixed byte arrays are private values in a single Report frame. Their
+/// Fixed word arrays are private values in a single Report frame. Their
 /// length comes from the type table. Every symbolic update produces a new
 /// array value, so earlier loads and sibling branch frames keep their view.
 namespace oath
@@ -11,20 +11,34 @@ priv fn byte_length(m: compiler.BirModule, ty: u32) -> Option<u64> {
     .None
 }
 
-priv fn owns_bytes(m: compiler.BirModule) -> bool {
-    m.functions.any(|row| row.function.slots.any(|s| byte_length(m,s.ty) is .Some) ||
-        row.function.reg_types.any(|ty| byte_length(m,ty) is .Some))
+priv fn flag_length(m: compiler.BirModule, ty: u32) -> Option<u64> {
+    let .Some(.Array { elem, len }) = m.types.get_cloned(ty.to_u64()) else { return .None }
+    if m.types.get_cloned(elem.to_u64()) is .Some(.Bool) && len > 0 && len <= 8 {
+        return .Some(len.to_u64())
+    }
+    .None
+}
+
+priv fn array_length(m: compiler.BirModule, ty: u32) -> Option<u64> {
+    if byte_length(m,ty) is .Some(n) { return .Some(n) }
+    flag_length(m,ty)
+}
+
+priv fn owns_arrays(m: compiler.BirModule) -> bool {
+    m.functions.any(|row| row.function.slots.any(|s| array_length(m,s.ty) is .Some) ||
+        row.function.reg_types.any(|ty| array_length(m,ty) is .Some))
 }
 
 priv fn check_owned(image: WireImage, size: u64) fails { Problem } {
     let m = image.wire.module
-    let bad = Problem { why: "expected one plain Report frame with local fixed byte arrays" }
+    let bad = Problem { why: "expected one plain Report frame with local fixed arrays" }
     if m.functions.len() != 1 || m.entry != 0 || m.runtime.len() != 0 || m.services.len() != 0 ||
        m.uses_arena || m.uses_process || m.consts.len() != 0 || m.baked.len() != 0 || m.types.len() > 8 ||
        m.structs.len() != 0 || m.enums.len() != 0 || size > 65536 { fail bad }
     let f = m.functions[0].function
+    let flags = f.slots.any(|s| flag_length(m,s.ty) is .Some)
     for i in 0..m.types.len() {
-        if byte_length(m,i.to_u32()) is .Some {
+        if array_length(m,i.to_u32()) is .Some {
             let .Array { elem, .. } = m.types[i] else { fail bad }
             if elem.to_u64() >= i { fail bad }
         } else { let _ = width(m,i.to_u32())? }
@@ -33,7 +47,7 @@ priv fn check_owned(image: WireImage, size: u64) fails { Problem } {
     if image.frames.len() != 1 || image.wire.entry_abi != .Report || image.wire.arena_capacity_bytes != 0 { fail bad }
     let fx = image.frames[0].effects
     if fx.loans != 0 || !plain_effects(f,fx) || f.blocks.len() > 64 ||
-       f.slots.len() > 64 || f.reg_types.len() > 256 || f.params.len() == 0 || f.params.len() > 2 ||
+        f.slots.len() > 64 || f.reg_types.len() > 256 || f.params.len() == 0 || f.params.len() > (if flags { 8 } else { 2 }) ||
        f.params.len() > f.slots.len() || f.call_muts.len() != 0 || f.call_caps.len() != 0 ||
        f.overflow is .Some || f.always_inline || f.inline_hint || f.inline_never || f.cold || f.signal_safe ||
        f.target_mask != 255 || f.target_features != 0 || width(m,f.return_type)? < 8 { fail bad }
@@ -52,12 +66,13 @@ priv fn check_owned(image: WireImage, size: u64) fails { Problem } {
         if i < f.params.len() {
             let a = f.params[i]
             if a.convention != .Read || a.slot != s.id || a.ty != s.ty || a.name != s.name ||
-               !(s.kind is .ParamValue) || s.pres_local != .Some(s.id) || width(m,s.ty)? < 8 { fail bad }
+               !(s.kind is .ParamValue) || s.pres_local != .Some(s.id) ||
+               (if flags { width(m,s.ty)? != 1 } else { width(m,s.ty)? < 8 }) { fail bad }
         } else if !(s.kind is .Local || (s.kind is .Temp && s.pres_local is .None)) { fail bad }
     }
     let defined = Set.new<u32>()
     let placed = Set.new<u32>()
-    let repeat = false
+    let initialized = false
     for b in f.blocks {
         if b.insts.len() > 128 { fail bad }
         if b.term is .Trap { kind, .. } && !(kind is .IntegerOverflow | .DivisionByZero | .ShiftOutOfBounds | .BoundsCheck |
@@ -67,9 +82,10 @@ priv fn check_owned(image: WireImage, size: u64) fails { Problem } {
             if other is .Some { fail bad }
             if result is .Some(r) {
                 let ty = f.reg_types.get_cloned(r.to_u64()) ?? fail bad
-                // Only a repeat can introduce an array, and it may be
-                // installed in a slot just once. No whole-array aliases.
-                if !defined.insert(r) || (byte_length(m,ty) is .Some) != (inst.op is .MakeArrayRepeat) { fail bad }
+                // A literal or repeat can be installed just once. No
+                // whole-array aliases or implicit changes of element type.
+                if !defined.insert(r) || (byte_length(m,ty) is .Some) != (inst.op is .MakeArrayRepeat) ||
+                   (flag_length(m,ty) is .Some) != (inst.op is .MakeTuple) { fail bad }
             }
             match inst.op {
                 .LoadPlace { dst, place } => {
@@ -86,13 +102,24 @@ priv fn check_owned(image: WireImage, size: u64) fails { Problem } {
                     let .Some(.CopyReg { dst: d, src: .Inspect { reg } }) = inst.ownership else { fail bad }
                     if d != dst || reg != src { fail bad }
                 }
+                .DropSlot { slot } if flags => {
+                    if inst.ownership is .Some(row) {
+                        let .Drop { access: .Root { at }, flag: .None, reuse: .None } = row else { fail bad }
+                        if at.root != slot || at.projections.len() != 0 { fail Problem { why: "expected a whole-slot drop" } }
+                    }
+                    if flag_length(m,(f.slots.get_cloned(slot.to_u64()) ?? fail bad).ty) is .Some {
+                        fail Problem { why: "immutable array must remain live" }
+                    }
+                }
                 _ if inst.ownership is .Some => fail bad
                 .StorePlace { place, src } => {
                     if place.projections.len() == 0 &&
-                       byte_length(m,f.reg_types.get_cloned(src.to_u64()) ?? fail bad) is .Some &&
+                       array_length(m,f.reg_types.get_cloned(src.to_u64()) ?? fail bad) is .Some &&
                        !placed.insert(src) { fail bad }
                 }
-                .MakeArrayRepeat { .. } => repeat = true
+                .MakeTuple { .. } if flags => initialized = true
+                .MakeArrayRepeat { .. } if !flags => initialized = true
+                .Unary { op: .BoolNot, .. } if flags => ()
                 .Const { .. } => ()
                 .Binary { op, operand_ty, .. } => {
                     if width(m,operand_ty)? < 8 || !(op is .IntAddChecked | .IntSubChecked | .IntMulChecked |
@@ -105,13 +132,27 @@ priv fn check_owned(image: WireImage, size: u64) fails { Problem } {
             }
         }
     }
-    if !repeat { fail bad }
+    if !initialized { fail bad }
 }
 
-fn Trace.byte_access(mut t: Trace, m: compiler.BirModule, mut f: Frame, inst: compiler.BirInst, site: Site, at: OptSite)
+fn Trace.array_access(mut t: Trace, m: compiler.BirModule, mut f: Frame, inst: compiler.BirInst, site: Site, at: OptSite)
     -> bool fails { Problem }
 {
-    let bad = Problem { why: "invalid byte-array initializer or indexed place" }
+    let bad = Problem { why: "invalid fixed-array initializer or indexed place" }
+    if inst.op is .MakeTuple { dst, ty, elems } {
+        let n = flag_length(m,ty) ?? fail bad
+        if n != t.inputs || elems.len() != n || m.functions[at.frame].function.reg_types.get_cloned(dst.to_u64()) != .Some(ty) {
+            fail bad
+        }
+        // Flags(n) denotes exactly the first n input words in order.
+        // Check the actual register holding each one before abstracting.
+        for i in 0..n {
+            if read(f.regs,elems[i])? != i || t.values[i].width != 1 { fail bad }
+        }
+        t.values.push(Scalar { width: 0, bytes: .Some(n), expr: .Flags(n) })
+        f.assign(m,t,dst,t.values.len()-1)?
+        return true
+    }
     if inst.op is .MakeArrayRepeat { dst, elem_ty, len, elem } {
         let value = read(f.regs,elem)?
         if width(m,elem_ty)? != 8 || !t.values[value].has_type(m,elem_ty)? { fail bad }
@@ -132,7 +173,10 @@ fn Trace.byte_access(mut t: Trace, m: compiler.BirModule, mut f: Frame, inst: co
     let index = read(f.regs,r)?
     let size = t.values[array].bytes
     let slot_ty = m.functions[at.frame].function.slots[place.root.to_u64()].ty
-    if size is .None || size != byte_length(m,slot_ty) || width(m,elem_ty)? != 8 ||
+    let .Some(.Array { elem, .. }) = m.types.get_cloned(slot_ty.to_u64()) else { fail bad }
+    let flags = t.values[array].expr is .Flags
+    if size is .None || !t.values[array].has_type(m,slot_ty)? || elem != elem_ty ||
+       (flags && (write is .Some || bounds is .IndexMax)) ||
        t.values[index].width != 64 || t.values[index].signed {
         fail bad
     }
@@ -144,7 +188,7 @@ fn Trace.byte_access(mut t: Trace, m: compiler.BirModule, mut f: Frame, inst: co
         f.slots[place.root.to_u64()] = .Some(t.values.len())
         t.values.push(Scalar { width: 0, bytes: size, expr })
     } else {
-        t.values.push(Scalar { width: 8, expr })
+        t.values.push(Scalar { width: width(m,elem_ty)?, expr })
         f.assign(m,t,dst,t.values.len()-1)?
     }
     true

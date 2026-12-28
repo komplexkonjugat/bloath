@@ -1,4 +1,5 @@
-import Oath.BIR.Generic.Refuse
+import Oath.BIR.Generic.Roots
+import Oath.BIR.Generic.Simulation
 import Oath.BIR.Generic.Arrays
 import Oath.BIR.Loop
 
@@ -69,10 +70,49 @@ def Word.rhs : Word → Scalar.Num
 theorem Word.rhs_eval (a b : Word) :
     b.rhs.eval (args (a.eval x s) (b.eval x s)) = b.eval x s := by cases b <;> rfl
 
+-- Write each argument to its own index. This uses exactly the persistent
+-- array expressions used by ordinary stores, including the default word.
+def inputWords (i : Nat) : Nat → Bytes
+  | 0 => .fill (.lit 0)
+  | n+1 => .put (inputWords (i+1) n) (.lit i) (.input i)
+
+def words (x : Inputs) (i : Nat) : Nat → List Nat
+  | 0 => []
+  | n+1 => x i :: words x (i+1) n
+
+theorem inputWords_read (n : Nat) :
+    (inputWords i n).eval x s (i+j) = sliceWord (words x i n) j := by
+  induction n generalizing i j with
+  | zero => rfl
+  | succ n ih =>
+    cases j with
+    | zero => simp [inputWords,Bytes.eval,Word.eval,storeByte,words,sliceWord,Wire.itemAt]
+    | succ j =>
+      have ne : i+j.succ ≠ i := Nat.ne_of_gt (Nat.lt_add_of_pos_right (Nat.succ_pos j))
+      rw [inputWords,Bytes.eval,storeByte,Word.eval,Word.eval,ite_eq_right ne,← Nat.add_assoc,Nat.add_right_comm i j 1]
+      exact ih (i := i+1) (j := j)
+
+theorem inputWords_eval (x : Inputs) (s : BIR.Values) (n : Nat) :
+    (inputWords 0 n).eval x s = sliceWord (words x 0 n) := by
+  funext j
+  simpa only [Nat.zero_add] using inputWords_read (x := x) (s := s) (i := 0) (j := j) n
+
+theorem words_read (inside : j < n) :
+    sliceWord (words x i n) j = x (i+j) := by
+  induction n generalizing i j with
+  | zero => exact False.elim (Nat.not_lt_zero _ inside)
+  | succ n ih =>
+    cases j with
+    | zero => rfl
+    | succ j =>
+      change sliceWord (words x (i+1) n) j = _
+      rw [ih (Nat.lt_of_succ_lt_succ inside),Nat.add_right_comm,Nat.add_assoc]
+
 inductive Item where
   | num (ty : Ty) (a : Word)
   | bit (b : Cond)
   | bytes (size : Nat) (a : Bytes)
+  | flags (size : Nat)
 
 def Item.lift (a b : Word) : Register → Item
   | .num t v => .num t (.scalar v a b)
@@ -82,11 +122,13 @@ def Item.datum (x : Inputs) (s : BIR.Values) : Item → Datum
   | .num _ e => .word (e.eval x s)
   | .bit c => .word (c.eval x s).toNat
   | .bytes n a => .owned 8 n (a.eval x s)
+  | .flags n => .owned 1 n (sliceWord (words x 0 n))
 
 def Item.Valid (x : Inputs) (s : BIR.Values) : Item → Prop
   | .num t e => e.eval x s < 2^t.bits
   | .bit _ => True
   | .bytes n a => n < 2^64 ∧ ∀ i, i < n → a.eval x s i < 2^8
+  | .flags n => n < 2^64 ∧ ∀ i, i < n → x i < 2^1
 
 theorem Item.lift_valid (v : Register) (valid : v.Valid (args (a.eval x s) (b.eval x s))) :
     (lift a b v).Valid x s := by cases v <;> exact valid

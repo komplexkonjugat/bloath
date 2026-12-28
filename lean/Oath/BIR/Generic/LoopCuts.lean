@@ -63,7 +63,7 @@ def kind : Ty → Kind
   | .bytes n => .bytes n
   | t => .num t
 
-def plans (bs : Blocks) (slots : List Ty) (params : List (Nat × Ty)) : Option (List Cut) := do
+def plans (bs : Blocks) (slots : List Kind) (params : List (Nat × Ty)) : Option (List Cut) := do
   guard (0 < bs.length ∧ bs.length ≤ 2048)
   let back ← dfs bs (3*bs.length+1) [(0,0,false)] [] [] []
   if back.isEmpty then return []
@@ -80,17 +80,30 @@ def plans (bs : Blocks) (slots : List Ty) (params : List (Nat × Ty)) : Option (
     let need ← V31.nth live header
     let captures := params.zipIdx.filterMap fun ((j,t),i) =>
       if need.contains j && !changed.contains j then some (j,i,t) else none
+    let arrays := slots.zipIdx.filterMap fun (t,j) =>
+      if let .flags n := t then if need.contains j then some (j,n) else none else none
     let cells := slots.zipIdx.filterMap fun (t,j) =>
-      if need.contains j && (captures.lookup j).isNone then some (j,kind t) else none
-    return ⟨pre.id,header,latch,captures,cells⟩
+      if need.contains j && (captures.lookup j).isNone && (arrays.lookup j).isNone then some (j,t) else none
+    return ⟨pre.id,header,latch,captures,arrays,cells⟩
 
-def typeOf (ts : List V31.Kind) (i : Nat) : Option Ty := do
+def slotKind (ts : List V31.Kind) (i : Nat) : Option Kind := do
   let k ← V31.nth ts i
   match k with
   | .array elem n =>
+    if V31.nth ts elem = some .boolean then
+      guard (0 < n ∧ n ≤ 8)
+      return .flags n
     guard (n ≤ 1048576 ∧ V31.nth ts elem = some (.number ⟨8,false⟩))
     return .bytes n
-  | _ => Scalar.typeOf k
+  | _ => return kind (← Scalar.typeOf k)
+
+-- Layout.regs supplies scalar widths for literals. Both array kinds
+-- reserve an extent there; the projection retains the actual word width.
+def typeOf (ts : List V31.Kind) (i : Nat) : Option Ty := do
+  match ← slotKind ts i with
+  | .flags n | .bytes n => return .bytes n
+  | .num t => return t
+  | .bit => return .bool
 
 structure Plan where
   signature : Layout
@@ -105,7 +118,7 @@ def layout (m : V31.Module) (name : List Nat) : Option Plan := do
   let scalar := fun i => (V31.nth m.types i).bind Scalar.typeOf
   let params ← Scalar.entryParams f scalar
   let regs ← f.regs.mapM (typeOf m.types)
-  let slots ← f.slots.mapM fun s => typeOf m.types s.ty
+  let slots ← f.slots.mapM fun s => slotKind m.types s.ty
   let cuts ← plans f.blocks slots params
   guard (!cuts.isEmpty || regs.any fun t => t matches .bytes _)
   return ⟨⟨m.entry,regs,← scalar f.result,params⟩,cuts⟩

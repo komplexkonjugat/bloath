@@ -110,7 +110,9 @@ test "native scan finds the first true flag in every array with marked and stock
         assert digest.len == 64
         digests.push(digest.clone())
         let cold = report(exe,dir,["replay",".","example.first","first.ocp","--dump"],0)?
-        assert cold.get("proof")? == r.get("proof")? && (cold.get("goals")?.as_str() ?? "").contains("Progress(")
+        let goals = cold.get("goals")?.as_str() ?? ""
+        assert cold.get("proof")? == r.get("proof")? && goals.contains("visits(Nat,")
+        assert goals.contains("FirstHit(8,") && goals.contains("Exact(True,") && goals.contains("Live(True,")
         if tool != "blood" {
             let batch = report(exe,dir,["prove",".","--cache","cache","--budget","0"],0)?
             assert batch.len() == 1 && batch.at(0)?.get("cached")?.as_bool() == .Some(true)

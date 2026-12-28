@@ -1,5 +1,4 @@
-import Oath.BIR.Generic.Simulation
-import Oath.BIR.Generic.Roots
+import Oath.BIR.Generic.FirstHit
 
 /- A consumer specifies typed clauses, never a path. Quantify all inputs
    before their bounds, in the order of the v31 parameters. A precondition
@@ -43,11 +42,21 @@ inductive Promise where
   | any
   | predicate (c : Clause)
   | mean
+  | firstHit (size : Nat) (written : Option Clause)
 
 def Promise.scoped (arity : Nat) (wide : Bool) : Promise → Bool
   | .any => true
   | .predicate c => c.scoped (arity+1) wide
   | .mean => arity == 2
+  | .firstHit n c => n == arity && 0 < n && n ≤ 8 && c.all (Clause.scoped (arity+1) wide)
+
+def Promise.interface (params : List Ty) (result : Ty) : Promise → Bool
+  | .firstHit n _ => decide (result = .u64 ∧ params = List.replicate n .bool)
+  | _ => (result::params).all (fun t => t matches .u8 | .u16 | .u32 | .u64)
+
+def Promise.pins (m : Module) (loops : Bool) : Promise → Bool
+  | .firstHit .. => loops && Loops.FirstHit.pinned m
+  | _ => true
 
 def withResult (ρ : Vars) := push ♯0 (fun i => shift 1 (ρ i))
 
@@ -55,48 +64,70 @@ def Promise.code (enc : Encoding) (ρ : Vars) : Promise → Term
   | .any => glob 106
   | .predicate c => lam N (holdsT ((c.defined.conj c.value).code enc (withResult ρ)))
   | .mean => glob 108 ⋆ ρ 0 ⋆ ρ 1
+  | .firstHit n none => Loops.FirstHit.code enc ρ n
+  | .firstHit n (some c) => lam N (andT (shift 1 (Loops.FirstHit.code enc ρ n) ⋆ ♯0)
+      (holdsT ((c.defined.conj c.value).code enc (withResult ρ))))
 
 def Promise.holds (x : Inputs) (n : Nat) : Promise → Prop
   | .any => True
   | .predicate c => c.eval (fun | 0 => n | i+1 => x i) = some true
   | .mean => Mean (x 0) (x 1) n
+  | .firstHit size none => Loops.FirstHit size x n
+  | .firstHit size (some c) =>
+    Loops.FirstHit size x n ∧ c.eval (fun | 0 => n | i+1 => x i) = some true
 
 theorem Promise.sub_code (p : Promise) :
     sub σ (p.code enc ρ) = p.code enc (fun i => sub σ (ρ i)) := by
+  have eq : (fun i => sub (up σ) (withResult ρ i)) = withResult (fun i => sub σ (ρ i)) := by
+    funext i
+    cases i with
+    | zero => rfl
+    | succ i => exact sub_shift_one σ (ρ i)
   cases p with
   | any | mean => rfl
-  | predicate c =>
-    have eq : (fun i => sub (up σ) (withResult ρ i)) = withResult (fun i => sub σ (ρ i)) := by
-      funext i
-      cases i with
-      | zero => rfl
-      | succ i => exact sub_shift_one σ (ρ i)
-    simp only [code,holdsT,N,sub,Pred.sub_code,eq]
+  | predicate c => simp only [code,holdsT,N,sub,Pred.sub_code,eq]
+  | firstHit n c =>
+    cases c <;> simp only [code,andT,holdsT,N,sub,sub_shift_one,up,Loops.FirstHit.sub_code,Pred.sub_code,eq]
+
+private theorem written {enc : Encoding} {x : Inputs} (h : Checked m D) (L : Library D) (e : Support D enc)
+    (args : ∀ i, Denotes D (ρ i) (x i)) (c : Clause)
+    (val : Has D t (holdsT (inst ((c.defined.conj c.value).code enc (withResult ρ)) (numeral n)))) :
+    c.eval (fun | 0 => n | i+1 => x i) = some true := by
+  let bind : Inputs := fun | 0 => n | i+1 => x i
+  rw [inst,Pred.sub_code] at val
+  have ok : (c.defined.conj c.value).eval bind = true := by
+    apply h.holds L val
+    apply Pred.denotes L e
+    intro i
+    cases i with
+    | zero => exact .refl _
+    | succ i =>
+      change Denotes D (inst (shift 1 (ρ i)) (numeral n)) (x i)
+      rw [inst_shift]
+      exact args i
+  rw [Pred.conj_eval,Bool.and_eq_true] at ok
+  change c.eval bind = some true
+  rw [Clause.eval,ite_eq_left ok.1,ok.2]
 
 theorem Promise.sound {enc : Encoding} (h : Checked m D) (L : Library D) (e : Support D enc)
     (args : ∀ i, Denotes D (ρ i) (x i)) (post : Promise)
+    (pins : post.pins m loops = true)
     (proof : Has D t (post.code enc ρ ⋆ numeral n)) : post.holds x n := by
   cases post with
   | any => exact trivial
   | mean => exact h.mean L proof (args 0) (args 1) (.refl _)
-  | predicate c =>
-    let bind : Inputs := fun | 0 => n | i+1 => x i
-    have val : Has D t (holdsT (inst ((c.defined.conj c.value).code enc (withResult ρ)) (numeral n))) :=
-      proof.cast (.root .beta)
-    rw [inst,Pred.sub_code] at val
-    have ok : (c.defined.conj c.value).eval bind = true := by
-      apply h.holds L val
-      apply Pred.denotes L e
-      intro i
-      cases i with
-      | zero => exact .refl _
-      | succ i =>
-        change Denotes D (inst (shift 1 (ρ i)) (numeral n)) (x i)
-        rw [inst_shift]
-        exact args i
-    rw [Pred.conj_eval,Bool.and_eq_true] at ok
-    change c.eval bind = some true
-    rw [Clause.eval,ite_eq_left ok.1,ok.2]
+  | predicate c => exact written h L e args c (proof.cast (.root .beta))
+  | firstHit size c =>
+    have ok := (Bool.and_eq_true_iff.mp pins).2
+    cases c with
+    | none => exact Loops.FirstHit.sound L e args h ok proof
+    | some c =>
+      have pair : Has D t (andT (inst (shift 1 (Loops.FirstHit.code enc ρ size)) (numeral n) ⋆ numeral n)
+          (holdsT (inst ((c.defined.conj c.value).code enc (withResult ρ)) (numeral n)))) :=
+        proof.cast (.root .beta)
+      rw [inst_shift] at pair
+      obtain ⟨_,_,hit,promise⟩ := h.split L pair
+      exact ⟨Loops.FirstHit.sound L e args h ok hit,written h L e args c promise⟩
 
 def values (xs : List Nat) : Inputs := fun i => (V31.nth xs i).getD 0
 

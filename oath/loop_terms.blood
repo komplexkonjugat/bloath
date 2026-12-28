@@ -63,6 +63,7 @@ fn LoopTerms.enter(v: LoopTerms, mut g: Tree, body: u32, initial: u32) -> u32 {
 fn LoopCut.comments(s: LoopCut) -> str {
     let text = "// loop header ${s.header}, preheader ${s.preheader}, latch ${s.latch}\n"
     for (id,input) in s.captures { text = "${text}// slot $id captures input $input\n" }
+    for (id,n) in s.arrays { text = "${text}// slot $id captures [bool; $n] in input order\n" }
     for i in 0..s.slots.len() {
         let v = s.cells[i]
         let ty = if v.bytes is .Some(n) { "[u8; $n]" } else if v.signed { "i64" } else if v.width == 1 { "bool" }

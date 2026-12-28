@@ -282,7 +282,9 @@ def main (args : List String) : IO Unit := do
     throw (IO.userError "incomplete v31 execution certificates, contract adequacy or refusal proofs")
   unless ["Cond.invert_eval","Word.rhs_eval","Item.lift_valid","Item.lift_datum","indexGuard_iff",
           "Word.sub_code","Bytes.sub_code","Cond.sub_code","Word.denotes","Bytes.denotes","Cond.denotes",
-          "Agrees.goto","Agrees.write","Agrees.drop","initial_agrees","gather_schema","capture_read",
+           "Agrees.goto","Agrees.write","Agrees.drop","initial_agrees","gather_schema","capture_read",
+           "array_read","inputWords_read","inputWords_eval","words_read","words_length","Element.loaded_word",
+           "Agrees.flagArgs","Agrees.data","FirstHit.sub_code","FirstHit.read","FirstHit.sound",
           "gather_read","Agrees.snapshot","Agrees.num","Agrees.bit","Agrees.bytes","emit_sound","scalar_sound",
           "apply_sound","step_sound","check_pass","linked","Resumes.iterate_sound","walk_sound","reconstruct_sound",
           "Item.sub_code","sub_tuple","tuple_reads","sub_render","sub_family","iterate_denotes","render_denotes",
@@ -293,12 +295,13 @@ def main (args : List String) : IO Unit := do
           "missing_live","wrong_extent","outside","Contract.refuse_root","Contract.at_link","Contract.refuse_infinite",
           "Bounded.refuse_root","Bounded.at_link","Bounded.refuse","Bounded.refuse_infinite"].all
             (fun n => generic.contains s!"Oath.BIR.Generic.Loops.{n}") &&
-      ["repeated_spec","point_spec","runs","refuse_point","probe_refuses"].all
+      ["repeated_spec","point_spec","runs","first_adequate","refuse_hit","refuse_point","probe_refuses"].all
         (fun n => generic.contains s!"Checks.LoopCertificates.{n}") &&
       ["bounded_spec","loop_adequate","count_denotes"].all (fun n => generic.contains s!"Checks.Primes.{n}") &&
       ["loop_certificate","backedge_refusal","stale_refusal","extent_refusal","store_refusal",
-       "rank_refusal","invariant_refusal"].all (fun n => generic.contains s!"Refusal.generic_{n}") do
-    throw (IO.userError "incomplete v31 loop, ranking, owned byte or refusal proofs")
+       "rank_refusal","invariant_refusal","scan_certificate","scan_refusal"].all
+        (fun n => generic.contains s!"Refusal.generic_{n}") do
+    throw (IO.userError "incomplete v31 loop, ranking, owned array or refusal proofs")
   unless ["V31.inventory","V31.decode_linked","Loans.bracket","Memory.frame","opaque_step","blame_rewrite",
           "V31.floatCast_range","V31.floatCast_checked","V31.floatCast_frame",
           "V31.floatBits_adequate","V31.floatRead_sound",

@@ -853,6 +853,17 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Generic.Loops.initial_agrees
 #print axioms Oath.BIR.Generic.Loops.gather_schema
 #print axioms Oath.BIR.Generic.Loops.capture_read
+#print axioms Oath.BIR.Generic.Loops.array_read
+#print axioms Oath.BIR.Generic.Loops.inputWords_read
+#print axioms Oath.BIR.Generic.Loops.inputWords_eval
+#print axioms Oath.BIR.Generic.Loops.words_read
+#print axioms Oath.BIR.Generic.Loops.words_length
+#print axioms Oath.BIR.Generic.Loops.Element.loaded_word
+#print axioms Oath.BIR.Generic.Loops.Agrees.flagArgs
+#print axioms Oath.BIR.Generic.Loops.Agrees.data
+#print axioms Oath.BIR.Generic.Loops.FirstHit.sub_code
+#print axioms Oath.BIR.Generic.Loops.FirstHit.read
+#print axioms Oath.BIR.Generic.Loops.FirstHit.sound
 #print axioms Oath.BIR.Generic.Loops.gather_read
 #print axioms Oath.BIR.Generic.Loops.Agrees.snapshot
 #print axioms Oath.BIR.Generic.Loops.Agrees.num
@@ -910,6 +921,8 @@ import Lean.Util.CollectAxioms
 #print axioms Checks.LoopCertificates.repeated_spec
 #print axioms Checks.LoopCertificates.point_spec
 #print axioms Checks.LoopCertificates.runs
+#print axioms Checks.LoopCertificates.first_adequate
+#print axioms Checks.LoopCertificates.refuse_hit
 #print axioms Checks.LoopCertificates.refuse_point
 #print axioms Checks.LoopCertificates.probe_refuses
 #print axioms Checks.Primes.bounded_spec

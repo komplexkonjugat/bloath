@@ -47,7 +47,9 @@ fn ExecutionCertificate.visits(c: ExecutionCertificate) -> bool { c.owned || c.c
 
 fn Trace.fueled(t: Trace) -> bool { t.certificate.visits() || t.recursion is .Some }
 
-fn Trace.scalar_path(t: Trace) -> bool { !t.views && !t.fueled() && t.scan is .None }
+fn Trace.scalar_path(t: Trace) -> bool { !t.views && !t.fueled() }
+
+fn Trace.flags(t: Trace) -> bool { t.certificate.owned && t.values.any(|v| v.expr is .Flags) }
 
 fn Trace.record(mut t: Trace, at: OptSite, event: Event) {
     t.certificate.path.push(ExecutionStep { at, event })
@@ -140,12 +142,23 @@ fn Trace.check_report(t: Trace, p: Program) fails { Problem } {
         if !(t.values[i].expr is .Input) || !t.values[i].has_type(m,f.params[i].ty)? ||
            c.params[i].width != t.values[i].width || c.params[i].signed != t.values[i].signed { fail bad }
     }
-    if t.views || c.owned != owns_bytes(m) { fail bad }
-    if t.recursion is .Some || t.scan is .Some {
+    if t.views || c.owned != owns_arrays(m) { fail bad }
+    if t.recursion is .Some {
         if c.visits() || c.steps.len() != 0 || c.edges.len() != 0 { fail bad }
         return
     }
     c.complete()?
+    // Bind the independent first-hit claim to a complete input array
+    // and a single u64 index. The ordinary cut supplies both edges.
+    if t.flags() {
+        if c.cuts.len() != 1 || c.steps.len() != 1 || c.result.width != 64 || c.result.signed ||
+           c.params.any(|v| v.width != 1) || c.cuts[0].required != 0 || c.cuts[0].captures.len() != 0 ||
+           c.cuts[0].arrays.len() != 1 || c.cuts[0].arrays[0].1 != t.inputs ||
+           c.cuts[0].cells.len() != 1 || c.cuts[0].cells[0].width != 64 || c.cuts[0].cells[0].signed ||
+           !(c.event(0) is .Some(.Enter(0))) || c.edges[0].state[0] >= t.values.len() ||
+           !(t.values[c.edges[0].state[0]].expr is .Literal(0)) ||
+           !t.values.any(|v| v.width == 1 && v.expr is .Byte) { fail bad }
+    }
     // Each pending false edge must start immediately after the entire
     // true subtree. Reject crossed edges, omitted leaves and trailing runs.
     let ends: Vec<u64> = [c.path.len()]
@@ -170,8 +183,8 @@ fn Trace.check_report(t: Trace, p: Program) fails { Problem } {
                         if !c.owned || array >= result || place.projections.len() != 1 { fail bad }
                         let .Index { bounds: mode, .. } = place.projections[0] else { fail bad }
                         let slot = f.slots.get_cloned(place.root.to_u64()) ?? fail bad
-                        let size = byte_length(m,slot.ty) ?? fail bad
-                        if t.values[array].bytes != .Some(size) ||
+                        let size = array_length(m,slot.ty) ?? fail bad
+                        if !t.values[array].has_type(m,slot.ty)? || t.values[array].bytes != .Some(size) ||
                            blood.codec.pack(bounds) != blood.codec.pack(mode) { fail bad }
                     }
                     _ => fail bad

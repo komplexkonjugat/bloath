@@ -133,7 +133,7 @@ fn require_interface(m: Manifest, p: Program, t: Trace) fails { Problem } {
     }
     let bad = Problem { why: "Oath word interface does not match the linked BIR" }
     t.bind_report(p)?
-    if t.scan is .Some || t.inputs != m.inputs.len() || word(m.result)? != t.certificate.result { fail bad }
+    if t.flags() || t.inputs != m.inputs.len() || word(m.result)? != t.certificate.result { fail bad }
     for i in 0..t.inputs {
         if word(m.inputs[i])? != t.certificate.params[i] { fail bad }
     }

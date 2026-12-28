@@ -1,4 +1,5 @@
 import Oath.BIR.Generic.LoopFrame
+import Oath.BIR.Generic.Constants
 
 /- Scalar operands are interpreted by the same templates in both
    fragments. Indexed operations additionally bind the slot's current
@@ -7,22 +8,33 @@ namespace Oath.BIR.Generic.Loops
 open Scalar
 set_option backward.match.sparseCases false
 
+inductive Element where
+  | byte | flag
+
+def Element.bits : Element → Nat
+  | .byte => 8
+  | .flag => 1
+
 inductive Op where
   | scalar (op : Operation)
   | fill (d n src : Nat)
-  | load (d slot r n : Nat) (mode : Bounds)
+  | array (d : Nat) (regs : List Nat)
+  | load (d slot r n : Nat) (elem : Element) (mode : Bounds)
   | store (slot r src n : Nat) (mode : Bounds)
 
 def Op.project : Action → Option Op
   | .fill d n src 8 => some (.fill d n src)
-  | .guard (.load d slot r ⟨8,.owned n⟩) b => some (.load d slot r n b)
+  | .array d (some 1) regs => some (.array d regs)
+  | .guard (.load d slot r ⟨8,.owned n⟩) b => some (.load d slot r n .byte b)
+  | .guard (.load d slot r ⟨1,.owned n⟩) b => some (.load d slot r n .flag b)
   | .guard (.store slot r src ⟨8,.owned n⟩) b => some (.store slot r src n b)
   | a => (Scalar.project a).map scalar
 
 def Op.action : Op → Action
   | .scalar op => op.action
   | .fill d n src => .fill d n src 8
-  | .load d slot r n b => .guard (.load d slot r ⟨8,.owned n⟩) b
+  | .array d regs => .array d (some 1) regs
+  | .load d slot r n elem b => .guard (.load d slot r ⟨elem.bits,.owned n⟩) b
   | .store slot r src n b => .guard (.store slot r src ⟨8,.owned n⟩) b
 
 def num (f : Store) (t : Ty) (r : Nat) : Option Word := do
@@ -36,6 +48,39 @@ def bit (f : Store) (r : Nat) : Option Cond := do
 def bytes (f : Store) (slot n : Nat) : Option Bytes := do
   let .bytes size a ← f.get (.slot slot) | none
   if size = n then some a else none
+
+-- Test the register contents, not register numbers or source names.
+def flagArgs (f : Store) (i : Nat) : List Nat → Bool
+  | [] => true
+  | r::rs =>
+    match f.get (.reg r) with
+    | some (.num .bool (.input j)) => decide (i = j) && flagArgs f (i+1) rs
+    | _ => false
+
+def Element.data (f : Store) (slot n : Nat) : Element → Option Bytes
+  | .byte => bytes f slot n
+  | .flag =>
+    match f.get (.slot slot) with
+    | some (.flags size) => if size = n then some (inputWords 0 n) else none
+    | _ => none
+
+def Element.loaded (a : Word) : Element → Item
+  | .byte => .num .u8 a
+  | .flag => .bit (.scalar (.lt (.lit 0) (.input 0)) a (.lit 0))
+
+theorem Element.loaded_word (e : Element) (small : a.eval x s < 2^e.bits) :
+    (e.loaded a).Valid x s ∧ (e.loaded a).datum x s = .word (a.eval x s) := by
+  cases e with
+  | byte => exact ⟨small,rfl⟩
+  | flag =>
+    refine ⟨trivial,?_⟩
+    change Datum.word (decide (0 < a.eval x s)).toNat = _
+    cases h : a.eval x s with
+    | zero => rfl
+    | succ k =>
+      rw [h] at small
+      have zero : k = 0 := Nat.eq_zero_of_le_zero (Nat.le_of_lt_succ (Nat.lt_of_succ_lt_succ small))
+      subst k; rfl
 
 def passes (x : Inputs) (s : BIR.Values) (c : Option Cond) :=
   (c.map (Cond.eval x s)).getD true
@@ -80,10 +125,14 @@ def applyOp (l : Layout) (f : Store) : Op → Option Next
     if n ≤ 1048576 then
       return .advance (f.write (.reg d) (.bytes n (.fill (← num f .u8 src))))
     else none
-  | .load d slot r n b => do
-    let data ← bytes f slot n
+  | .array d regs =>
+    if 0 < regs.length ∧ regs.length ≤ 8 ∧ flagArgs f 0 regs then
+      some (.advance (f.write (.reg d) (.flags regs.length)))
+    else none
+  | .load d slot r n elem b => do
+    let data ← elem.data f slot n
     let i ← num f .u64 r
-    return .advance (f.write (.reg d) (.num .u8 (.load data i))) (some (indexGuard i n b))
+    return .advance (f.write (.reg d) (elem.loaded (.load data i))) (some (indexGuard i n b))
   | .store slot r src n b => do
     let data ← bytes f slot n
     let i ← num f .u64 r
@@ -99,7 +148,7 @@ theorem Agrees.num (h : Agrees l x s f u) (read : num f t r = some a) :
     a.eval x s < 2^t.bits ∧ word u r = some (a.eval x s) := by
   obtain ⟨v,hv,eq⟩ := Option.bind_eq_some_iff.mp read
   cases v with
-  | bit | bytes => contradiction
+  | bit | bytes | flags => contradiction
   | num ty b =>
     change (if ty = t then some b else none) = some a at eq
     split at eq
@@ -119,12 +168,64 @@ theorem Agrees.bytes (h : Agrees l x s f u) (read : bytes f slot n = some a) :
       u.frame.get (.slot slot) = some (.owned 8 n (a.eval x s)) := by
   obtain ⟨v,hv,eq⟩ := Option.bind_eq_some_iff.mp read
   cases v with
-  | num | bit => contradiction
+  | num | bit | flags => contradiction
   | bytes size data =>
     change (if size = n then some data else none) = some a at eq
     split at eq
     · cases eq; subst size; exact h.live _ _ hv
     · contradiction
+
+theorem Agrees.data {e : Element} (h : Agrees l x s f u) (read : e.data f slot n = some a) :
+    (n < 2^64 ∧ ∀ i, i < n → a.eval x s i < 2^e.bits) ∧
+      u.frame.get (.slot slot) = some (.owned e.bits n (a.eval x s)) := by
+  cases e with
+  | byte => exact h.bytes read
+  | flag =>
+    simp only [Element.data] at read
+    split at read
+    · next size get =>
+      split at read
+      · cases read; subst size
+        obtain ⟨⟨bound,small⟩,live⟩ := h.live _ _ get
+        rw [inputWords_eval]
+        refine ⟨⟨bound,?_⟩,live⟩
+        intro i inside
+        rw [words_read inside,Nat.zero_add]
+        exact small i inside
+      · contradiction
+    · contradiction
+
+theorem Agrees.flagArgs (h : Agrees l x s f u) (ok : flagArgs f i rs = true) :
+    Generic.gather u rs = some ((words x i rs.length).map Datum.word) ∧
+    (words x i rs.length).all (· < 2^1) = true ∧
+    ∀ j, j < rs.length → x (i+j) < 2^1 := by
+  induction rs generalizing i with
+  | nil => exact ⟨rfl,rfl,fun _ bad => False.elim (Nat.not_lt_zero _ bad)⟩
+  | cons r rs ih =>
+    rw [Loops.flagArgs] at ok
+    split at ok
+    · next j get =>
+      obtain ⟨same,tail⟩ := Bool.and_eq_true_iff.mp ok
+      cases of_decide_eq_true same
+      obtain ⟨small,live⟩ := h.live _ _ get
+      obtain ⟨ready,valid,bounds⟩ := ih tail
+      refine ⟨?_,?_,?_⟩
+      · unfold Generic.gather at ready ⊢
+        rw [List.mapM_cons,live,ready]; rfl
+      · rw [List.length_cons,words,List.all_cons,valid,Bool.and_true]
+        exact decide_eq_true small
+      · intro j inside
+        cases j with
+        | zero => exact small
+        | succ k =>
+          rw [← Nat.add_assoc,Nat.add_right_comm]
+          exact bounds k (Nat.lt_of_succ_lt_succ inside)
+    · contradiction
+
+theorem words_length (n : Nat) : (words x i n).length = n := by
+  induction n generalizing i with
+  | zero => rfl
+  | succ n ih => rw [words,List.length_cons,ih]
 
 def Next.Sound (p : Code) (l : Layout) (x : Inputs) (s : BIR.Values) (u : State)
     (w : World) (o : Origin) (packet : Packets.Op (.run u)) : Next → Prop
@@ -242,15 +343,31 @@ theorem apply_sound {op : Op} (ok : applyOp l f op = some next) (h : Agrees l x 
       refine ⟨_,h.write (v := .bytes n (.fill a)) ⟨cap,fun _ _ => small⟩ _ _,?_⟩
       exact (fill_step (operand_iff.mpr ⟨src,small⟩) cap p w.mode w.memory d).1
     · contradiction
-  | load d slot r n b =>
+  | array d regs =>
+    simp only [applyOp] at ok
+    split at ok
+    · next good =>
+      cases ok
+      intro _
+      obtain ⟨ready,valid,small⟩ := h.flagArgs good.2.2
+      have cap : regs.length < 2^64 := Nat.lt_of_le_of_lt good.2.1 (by decide)
+      refine ⟨_,h.write (v := .flags regs.length) ⟨cap,?_⟩ _ _,?_⟩
+      · intro j inside; simpa only [Nat.zero_add] using small j inside
+      · have law := (array_words ready valid d p w.mode w.memory).1
+        rw [words_length] at law
+        exact law
+    · contradiction
+  | load d slot r n elem b =>
     obtain ⟨data,arr,ok⟩ := Option.bind_eq_some_iff.mp ok
     obtain ⟨i,idx,eq⟩ := Option.bind_eq_some_iff.mp ok
     cases eq
     intro pass
     obtain ⟨permit,inside⟩ := (indexGuard_iff (x := x) (s := s) i n b).mp pass
-    obtain ⟨⟨size,small⟩,live⟩ := h.bytes arr
+    obtain ⟨⟨size,small⟩,live⟩ := h.data arr
     obtain ⟨bound,index⟩ := h.num idx
-    refine ⟨_,h.write (v := .num .u8 (.load data i)) (small _ inside) _ _,?_⟩
+    obtain ⟨valid,eq⟩ := elem.loaded_word (a := .load data i) (x := x) (s := s) (small _ inside)
+    refine ⟨_,h.write valid _ _,?_⟩
+    rw [eq]
     have law := load_step (owned_view live size w.memory) (operand_iff.mpr ⟨index,bound⟩)
       (small _) d o b
     rw [accessResult,indexCase,ite_eq_left permit] at law

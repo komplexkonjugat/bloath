@@ -34,6 +34,7 @@ def doubleBIR : List Nat := fixture% "double"
 def branchBIR := flipBranch (fixture% "midpoint_u32")
 def squareBIR := squareBytes doubleBIR
 def repeatedBIR : List Nat := fixture% "repeated"
+def firstBIR : List Nat := fixture% "first"
 def riseBIR : List Nat := fixture% "rise"
 def fieldBIR : List Nat := fixture% "field"
 def readBIR : List Nat := fixture% "views/read"
@@ -254,7 +255,7 @@ theorem generic_move_certificate :
       layout p scalarMove.name = some l ∧
       Generic.Execution p.image.code (Generic.Scalar.start l (values [1]) .contract)
         (.returned (.word 1))) ∧
-    LoopCertificates.Executes mutMoveBIR LoopCertificates.mutMoveParam.name 1 0 .contract :=
+    LoopCertificates.Executes mutMoveBIR LoopCertificates.mutMoveParam.name [1] 0 .contract :=
   ⟨runs (fuel := 64) (by decide +kernel),
    LoopCertificates.runs (budget := 64) (fuel := 2) (by decide +kernel)⟩
 
@@ -310,9 +311,24 @@ def cellsName := Certificates.nameBytes "oath_input:demo.cells"
 -- Decode the original frames and run the certificate. The conclusion
 -- concerns the machine, including the transfer from inner to outer body.
 theorem generic_loop_certificate :
-    Executes repeatedBIR repeated.name 1 2 .frozen ∧ Executes nestBIR nestName 1 1 .frozen :=
+    Executes repeatedBIR repeated.name [1] 2 .frozen ∧ Executes nestBIR nestName [1] 1 .frozen :=
   ⟨runs (budget := 32) (fuel := 2) (by decide +kernel),
    runs (budget := 64) (fuel := 2) (by decide +kernel)⟩
+
+-- The exit test itself needs a visit, even after the last false flag.
+theorem generic_scan_certificate :
+    Executes firstBIR flagContract.name [0,0,1,1,0,0,0,0] 2 .contract ∧
+    Executes firstBIR flagContract.name flagContract.witness 8 .contract ∧
+    resultFor firstBIR flagContract.name flagContract.witness 128 8 .contract = some .fault :=
+  ⟨runs (budget := 128) (fuel := 3) (by decide +kernel),
+   runs (budget := 128) (fuel := 9) (by decide +kernel),by decide +kernel⟩
+
+theorem generic_scan_refusal (h : Generic.Checked m D) :
+    Generic.Loops.Contract.validate flagContract (shortExit firstBIR) budget m = false := by
+  have stop : Executes (shortExit firstBIR) flagContract.name flagContract.witness 7 .contract :=
+    runs (budget := 128) (fuel := 8) (by decide +kernel)
+  exact refuse_hit h stop (by decide +kernel) fun hit =>
+    Nat.not_lt_zero 0 (hit.2.2 (by decide))
 
 theorem generic_backedge_refusal (mem : cut ∈ plan.cuts) (absent : backs cut t = false) :
     Generic.Loops.reconstruct p plan budget ≠ some t :=
@@ -857,6 +873,8 @@ end Refusal
 #print axioms Refusal.generic_frame_refusal
 #print axioms Refusal.generic_role_refusal
 #print axioms Refusal.generic_loop_certificate
+#print axioms Refusal.generic_scan_certificate
+#print axioms Refusal.generic_scan_refusal
 #print axioms Refusal.generic_backedge_refusal
 #print axioms Refusal.generic_stale_refusal
 #print axioms Refusal.generic_extent_refusal
@@ -903,6 +921,7 @@ run_cmd
               ``Refusal.generic_certificate, ``Refusal.generic_clause_refusal, ``Refusal.generic_branch_refusal,
               ``Refusal.generic_frame_refusal, ``Refusal.generic_role_refusal,
               ``Refusal.generic_loop_certificate, ``Refusal.generic_backedge_refusal,
+              ``Refusal.generic_scan_certificate, ``Refusal.generic_scan_refusal,
               ``Refusal.generic_stale_refusal, ``Refusal.generic_extent_refusal, ``Refusal.generic_store_refusal,
               ``Refusal.generic_rank_refusal, ``Refusal.generic_invariant_refusal] do
     for ax in ← collectAxioms thm do
