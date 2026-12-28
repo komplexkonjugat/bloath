@@ -253,7 +253,7 @@ def main (args : List String) : IO Unit := IO.FS.withTempDir fun dir => do
     Certificates.tests r path
     LoopCertificates.tests r path
     loopTests r path
-    callTests r path
+    CallCertificates.tests r path
     Owned.tests r path
     WordCases.tests r path
     Primes.tests r path
