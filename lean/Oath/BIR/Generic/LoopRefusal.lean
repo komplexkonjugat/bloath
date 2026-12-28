@@ -42,7 +42,10 @@ theorem missing_live {cut : Cut} {f : Store} (get : cut.cells.lookup i = some k)
   · rfl
 
 theorem wrong_extent {f : Store} (read : f.get (.slot slot) = some (.bytes n a)) (bad : n ≠ size) :
-    bytes f slot size = none := by simp [bytes,read,bad]
+    bytes f slot size = none := by
+  rw [bytes,read]
+  change (if n = size then some a else none) = none
+  exact ite_eq_right bad
 
 theorem outside (bad : n ≤ i.eval x s) (b : Bounds) :
     (indexGuard i n b).eval x s = false := by

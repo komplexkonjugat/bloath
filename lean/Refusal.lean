@@ -11,6 +11,7 @@ import Checks.CallStack
 import Checks.Floats
 import Checks.Simd
 import Checks.Certificates
+import Checks.LoopCertificates
 import Oath.BIR.Release
 import Oath.BIR.Reference
 import Oath.BIR.ViewTotal
@@ -278,6 +279,60 @@ theorem generic_role_refusal (link : recover bytes guarded.name fuel = some a) :
       guarded.validate bytes fuel m = false) :=
   ⟨fun h => Generic.Scalar.Contract.refuse_root link (.inl h),
    fun h => Generic.Scalar.Contract.refuse_root link (.inr h)⟩
+
+end
+
+section
+open LoopCertificates Generic.Loops
+
+def nestName := Certificates.nameBytes "oath_input:demo.nest"
+def cellsName := Certificates.nameBytes "oath_input:demo.cells"
+
+-- Decode the original frames and run the certificate. The conclusion
+-- concerns the machine, including the transfer from inner to outer body.
+theorem generic_loop_certificate :
+    Executes repeatedBIR repeated.name 1 2 .frozen ∧ Executes nestBIR nestName 1 1 .frozen :=
+  ⟨runs (budget := 32) (fuel := 2) (by decide +kernel),
+   runs (budget := 64) (fuel := 2) (by decide +kernel)⟩
+
+theorem generic_backedge_refusal (mem : cut ∈ plan.cuts) (absent : backs cut t = false) :
+    Generic.Loops.reconstruct p plan budget ≠ some t :=
+  missing_backedge mem absent
+
+-- These two raw graphs would return zero after carrying the old
+-- accumulator or a reset array. The canonical image returns two or one.
+theorem generic_stale_refusal (h : Generic.Checked m D) :
+    Bounded.validate (LoopCertificates.point repeated.name 1 0) repeatedBIR budget m = false ∧
+    Bounded.validate (LoopCertificates.point nestName 1 0) nestBIR budget m = false :=
+  ⟨refuse_point (steps := 31) (a := .word 2) h (by decide +kernel) (by nofun),
+   refuse_point (steps := 60) (a := .word 1) h (by decide +kernel) (by nofun)⟩
+
+theorem generic_extent_refusal {f : Store} (get : f.get (.slot i) = some (.bytes 2 a)) :
+    Generic.Loops.bytes f i 3 = none := wrong_extent get (by decide)
+
+theorem generic_store_refusal (h : Generic.Checked m D) (v : Nat) :
+    Bounded.validate (LoopCertificates.point cellsName 4 v) cellsBIR budget m = false :=
+  refuse_point (steps := 13) (a := .trap 3 (some 4)) h (by decide +kernel) (by nofun)
+
+-- The first iteration at input 1 changes both components from (0,0)
+-- to (1,2). Separate the two false premises: a constant measure with
+-- a true invariant, and a decreasing measure with a false invariant.
+def repeatedBody (e : Edge) (t : Generic.Loops.Path) (more : Resume) (s : Oath.BIR.Values) :=
+  Generic.Loops.observe .frozen (Generic.Scalar.Bounded.inputs 1) 2 s
+    (install (fun _ _ => .fault) e.key more) t
+
+theorem generic_rank_refusal :
+    ∃ e t, first repeatedBIR 32 = some (e,t) ∧
+      ¬ Progress (repeatedBody e t) (fun _ => true = true) (fun _ => 0) (fun _ => True) :=
+  probe_refuses (x := Generic.Scalar.Bounded.inputs 1) (fuel := 2)
+    (inv := fun _ => true) (rank := fun _ => 0) (by decide +kernel)
+
+theorem generic_invariant_refusal :
+    ∃ e t, first repeatedBIR 32 = some (e,t) ∧
+      ¬ Progress (repeatedBody e t) (fun s => ((s 2).num == 0) = true)
+        (fun s => 1-(s 1).num) (fun _ => True) :=
+  probe_refuses (x := Generic.Scalar.Bounded.inputs 1) (fuel := 2)
+    (inv := fun s => (s 2).num == 0) (rank := fun s => 1-(s 1).num) (by decide +kernel)
 
 end
 
@@ -780,6 +835,13 @@ end Refusal
 #print axioms Refusal.generic_branch_refusal
 #print axioms Refusal.generic_frame_refusal
 #print axioms Refusal.generic_role_refusal
+#print axioms Refusal.generic_loop_certificate
+#print axioms Refusal.generic_backedge_refusal
+#print axioms Refusal.generic_stale_refusal
+#print axioms Refusal.generic_extent_refusal
+#print axioms Refusal.generic_store_refusal
+#print axioms Refusal.generic_rank_refusal
+#print axioms Refusal.generic_invariant_refusal
 #print axioms Refusal.cell_gap
 #print axioms Refusal.visits_run
 #print axioms Refusal.late_run
@@ -817,7 +879,10 @@ run_cmd
               ``Refusal.generic_floats, ``Refusal.generic_float_refusal,
               ``Refusal.generic_simd, ``Refusal.generic_simd_refusal,
               ``Refusal.generic_certificate, ``Refusal.generic_clause_refusal, ``Refusal.generic_branch_refusal,
-              ``Refusal.generic_frame_refusal, ``Refusal.generic_role_refusal] do
+              ``Refusal.generic_frame_refusal, ``Refusal.generic_role_refusal,
+              ``Refusal.generic_loop_certificate, ``Refusal.generic_backedge_refusal,
+              ``Refusal.generic_stale_refusal, ``Refusal.generic_extent_refusal, ``Refusal.generic_store_refusal,
+              ``Refusal.generic_rank_refusal, ``Refusal.generic_invariant_refusal] do
     for ax in ← collectAxioms thm do
       unless [``propext, ``Quot.sound].contains ax do
         throwError "{thm} depends on forbidden axiom {ax}"

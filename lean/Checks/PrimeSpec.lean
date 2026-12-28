@@ -1,5 +1,6 @@
 import Oath.BIR.Counter
 import Oath.BIR.Equiv
+import Oath.BIR.CheckedRoots
 
 /- A consumer's specification of inclusive prime counting. No divisor
    cutoff, sieve state or instruction from either implementation occurs
@@ -72,9 +73,12 @@ private def step :=
   let test := glob 16 ⋆ lessEq (numeral 2) (S ⋆ ♯1) ⋆ (glob 82 ⋆ composite)
   lam N (lam N (glob 11 ⋆ N ⋆ test ⋆ (S ⋆ ♯0) ⋆ ♯0))
 
+def bounded (name : List Nat) (limit : Nat) : Generic.Scalar.Bounded :=
+  ⟨name,lam N (lessEq ♯0 (compact limit)),lam N (inductionN N Z step ♯0),6⟩
+
 def claim (target : String) (limit : Nat) : Frozen :=
-  ⟨("oath_input:" ++ target).toList.map Char.toNat,
-   lam N (lessEq ♯0 (compact limit)),lam N (inductionN N Z step ♯0),6⟩
+  let c := bounded (("oath_input:" ++ target).toList.map Char.toNat) limit
+  ⟨c.name,c.domain,c.function,c.witness⟩
 
 private theorem search_denotes (l : Library D) (test : Term) (f : Nat → Bool)
     (meaning : ∀ i prev, Truth D (sub (pushMany [prev,numeral i]) test) (f i)) (n : Nat) :
@@ -121,19 +125,32 @@ theorem count_denotes (l : Signed D) (n : Nat) :
     · exact .arg S ih
     · exact ih
 
-theorem interprets (target : String) (limit : Nat) :
-    (claim target limit).Interprets (fun n => decide (n ≤ limit)) count := by
+theorem bounded_spec (name : List Nat) (limit : Nat) :
+    (bounded name limit).Interprets (fun n => decide (n ≤ limit)) count := by
   intro D l n
   constructor
   · refine (Conv.root .beta).trans ?_
     simp only [inst,sub,sub_compact]
-    exact l.base.le (.refl _) (l.supported.number limit)
+    exact l.base.le (.refl _) (Generic.Scalar.compact_denotes l.base l.bit0 l.bit1 limit)
   · exact (Conv.root .beta).trans (count_denotes l n)
+
+theorem interprets (target : String) (limit : Nat) :
+    (claim target limit).Interprets (fun n => decide (n ≤ limit)) count :=
+  bounded_spec (claim target limit).name limit
 
 theorem adequate (target : String) (limit : Nat) (ok : checkGraph fuel g = true)
     (valid : (claim target limit).validate bytes g = true) :
     ∃ p, decode bytes = some p ∧ (claim target limit).Adequate (fun n => decide (n ≤ limit)) count p :=
   (claim target limit).checkGraph_adequate (interprets target limit) ok valid
+
+-- This statement covers both ways of storing marks. The only solver
+-- inputs are the selected name and the exact bound of its domain.
+theorem loop_adequate (name : List Nat) (limit : Nat) (h : Generic.Checked m D)
+    (valid : Generic.Loops.Bounded.validate (bounded name limit) bytes budget m = true) :
+    ∃ p plan, Generic.V31.decodeModule bytes = some p ∧
+      Generic.Loops.layout p name = some plan ∧
+      (bounded name limit).Adequate (fun n => decide (n ≤ limit)) count p plan.signature :=
+  Generic.Loops.Bounded.adequate (bounded name limit) h (bounded_spec name limit) valid
 
 -- Both ordered implementations have to meet the full domain. No proof
 -- about the restricted byte sieve supplies either premise.

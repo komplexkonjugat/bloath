@@ -68,7 +68,7 @@ inductive Kind where
   | num (ty : Ty)
   | bit
   | bytes (size : Nat)
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 def Kind.field : Kind → FieldTy
   | .num _ => .num
@@ -100,7 +100,7 @@ structure Cut where
   latch : Nat
   captures : List Capture
   cells : Cells
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 def schema (xs : Transfer) : Cells := xs.map fun (i,v) => (i,v.kind)
 def fields (cs : Cells) : Fields := cs.map fun (i,k) => (i,k.field)
