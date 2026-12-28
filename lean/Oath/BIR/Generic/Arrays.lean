@@ -278,7 +278,7 @@ theorem slice_binding (ty : l.slot slot = some (.slice elem))
   delta storeOp
   dsimp only
   rw [denied,localSeq,source,show Place.derefs ⟨slot,[]⟩ = false from rfl]
-  simp
+  simp [ty,transport]
 
 -- Only an indexed store can update a loan. Whole bindings and fields
 -- must retain the possibility of changing the caller's storage.

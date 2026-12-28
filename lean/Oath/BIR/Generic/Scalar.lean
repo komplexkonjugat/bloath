@@ -152,13 +152,13 @@ theorem binary_tags {l : Layout} {op : Arithmetic} (binary : op ≠ .neg)
     (kind : nth l.types ty = some (.number t)) (span : Wire.Span) :
     binaryOp l d ty op.tags.1 x y span = some (.guard (.arithmetic d t op x y) .checked,[span]) ∧
     binaryOp l d ty op.tags.2 x y span = some (.guard (.arithmetic d t op x y) .proved,[span]) := by
-  have ordinary : op.tags.1 ≠ 19 ∧ op.tags.2 ≠ 19 ∧ op.tags.1 < 21 ∧ 26 < op.tags.2 := by
+  have ordinary : op.tags.1 < 21 ∧ 26 < op.tags.2 := by
     cases op <;> first | contradiction | decide
-  obtain ⟨c,p,lo,hi⟩ := ordinary
+  obtain ⟨lo,hi⟩ := ordinary
   obtain ⟨checked,proved⟩ := arithmetic_tags binary
   delta binaryOp
   rw [left,right,dst,kind,checked,proved]
-  simp [c,p,Nat.not_le.mpr lo,Nat.not_le.mpr hi]
+  simp [Nat.not_le.mpr lo,Nat.not_le.mpr hi]
 
 theorem negation_tags {l : Layout} (src : nth l.regs x = some ty) (dst : nth l.regs d = some ty)
     (kind : nth l.types ty = some (.number t)) (sign : t.signed = true) (span : Wire.Span) :
@@ -181,14 +181,9 @@ theorem cast_tags {l : Layout} (fromReg : nth l.regs x = some a) (toReg : nth l.
       (k = 0 ∧ t.signed = true ∧ t.bits < u.bits) ∨
       (k = 1 ∧ t.signed = false ∧ t.bits < u.bits) ∨
       (k = 2 ∧ u.bits < t.bits) ∨ (k = 9 ∧ t.bits = u.bits) := by
-  by_cases float : k = 7
-  · subst k
-    simp [castOp,FloatOp.decode,FloatOp.typed,fromReg,toReg,src,dst]
-  · have eq : castOp l d a b k x = castResult l d a b k x := by
-      by_cases bits : k = 9 <;> simp [castOp,src,dst,float,bits]
-    rw [eq,castResult,ite_eq_left ⟨fromReg,toReg⟩,src,dst]
-    simp only [Bool.not_eq_true',plainOp]
-    split <;> simp_all only [iff_self,reduceCtorEq]
+  rw [castOp,ite_eq_left ⟨fromReg,toReg⟩,src,dst]
+  simp only [Bool.not_eq_true',plainOp]
+  split <;> simp_all only [iff_self,reduceCtorEq]
 
 end V31
 end Oath.BIR.Generic

@@ -1,4 +1,5 @@
 import Oath.BIR.Generic.Packets
+import Oath.BIR.Generic.Floats
 import Oath.BIR.Wire
 
 /- One flat fetch space for the linked definitions. Slot and register
@@ -184,6 +185,28 @@ structure Binding where
   type : Input
   deriving DecidableEq
 
+-- Like the interpreter's Bits, a scalar word keeps the entire encoding.
+-- The linked instruction carries the format, including on a slot move.
+inductive FP.Op where
+  | move (f : FP) (src : Loc) (take : Bool)
+  | bitcast (f : FP) (x : Nat)
+  | neg (f : FP) (x : Nat)
+  | binary (f : FP) (tag x y : Nat)
+  | math (f : FP) (tag x : Nat)
+  | fromInt (f : FP) (t : Integer) (x : Nat)
+  | toInt (f : FP) (t : Integer) (x : Nat)
+  | convert (src dst : FP) (x : Nat)
+  deriving DecidableEq
+
+def FP.Op.kill : FP.Op → Option Loc
+  | .move _ src true => some src
+  | _ => none
+
+def FP.Op.width : FP.Op → Nat
+  | .move f .. | .bitcast f _ | .neg f _ | .math f .. | .fromInt f .. | .convert _ f _ => f.width
+  | .binary f tag .. => if 21 ≤ tag then 1 else f.width
+  | .toInt _ t _ => t.bits
+
 inductive Action where
   | guard (check : Check) (mode : Bounds)
   | borrow (dst slot idx : Nat) (type : BorrowType)
@@ -204,6 +227,7 @@ inductive Action where
   | bufField (dst slot : Nat) (type : BufferType) (inout : Bool := false)
   | bufLen (dst slot : Nat) (type : BufferType) (inout : Bool := false)
   | copy (dst src : Loc) (take : Bool)
+  | fp (dst : Loc) (op : FP.Op)
   | cast (dst : Nat) (fromTy toTy : Integer) (src : Nat)
   | binary (dst : Nat) (type : Integer) (tag x y : Nat)
   | fill (dst size src width : Nat)
@@ -262,6 +286,27 @@ def operand (s : State) (width r : Nat) : Option Nat := do
   let a ← word s r
   guard (a < 2^width)
   return a
+
+def FP.binaryTag (tag : Nat) := decide ((16 ≤ tag ∧ tag ≤ 19) ∨ (21 ≤ tag ∧ tag ≤ 26))
+
+def FP.Op.eval (s : State) : FP.Op → Option Nat
+  | .move f src _ => do
+    let a ← (s.frame.get src).bind Datum.asWord
+    guard (a < 2^f.width)
+    return a
+  | .bitcast f x => operand s f.width x
+  | .neg f x => f.negate <$> operand s f.width x
+  | .binary f tag x y => do
+    guard (FP.binaryTag tag)
+    return f.binary tag (← operand s f.width x) (← operand s f.width y)
+  | .math f tag x => do
+    guard (tag < 5)
+    return f.math tag (← operand s f.width x)
+  | .fromInt f t x => do return f.fromInt (t.value (← operand s t.bits x))
+  | .toInt f t x => do return f.toInt t.bits t.signed (← operand s f.width x)
+  | .convert src dst x => do
+    guard (src ≠ dst)
+    return src.convert dst (← operand s src.width x)
 
 def write (s : State) (d v : Nat) := s.write (.reg d) (.word v)
 
@@ -575,6 +620,10 @@ def execute (p : Code) (mode : Mode) (s : State) (m : Memory) (i : Instruction) 
   | .copy d x take =>
     match s.frame.get x with
     | some v => go (s.write d v (if take then some x else none))
+    | none => finish s m .unsupported
+  | .fp d op =>
+    match op.eval s with
+    | some v => go (s.write d (.word v) op.kill)
     | none => finish s m .unsupported
   | .cast d src dst x =>
     match operand s src.bits x with

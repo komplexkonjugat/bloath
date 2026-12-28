@@ -243,6 +243,7 @@ def interior (s : State) (m : Memory) : Action → Prop
   | .guard (.bufSet slot _ _ width shared) _ => shared = false ∧
       ∃ n a, s.frame.get (.slot slot) = some (.buffer (.word width) n a)
   | .copy _ x _ => ∃ v, s.frame.get x = some v
+  | .fp _ op => ∃ v, op.eval s = some v
   | .complement _ w x => ∃ v, operand s w x = some v
   | .cast _ t _ x | .negWrap _ t x => ∃ v, operand s t.bits x = some v
   | .fill _ n x w => ∃ v, initializer s w n x = some v
@@ -337,7 +338,7 @@ theorem Body.Verified.frame_step {b : Body} {u : World} (v : b.Verified known n 
   | branch =>
     rw [op] at operands
     rcases operands with h | h <;> simp only [resolveCall,op,execute,h] <;> exact .tick ⟨rfl,rfl,rfl⟩
-  | copy | complement | negWrap | cast | fill | switch | length | bufLen | bufField | binary
+  | copy | fp | complement | negWrap | cast | fill | switch | length | bufLen | bufField | binary
   | make | array | extract | update | enumTag | strLen | strEq | baked =>
     rw [op] at operands
     obtain ⟨_,h⟩ := operands
