@@ -564,24 +564,39 @@ structure Row where
   bodyStart : Nat
   bodyLen : Nat
 
--- Invalid writes and buffer or string IndexMax have no row. A valid operation
--- outside the concrete fragment keeps its full payload as a request.
-def rowAction (l : Layout) (own : Option Ownership) (op : Operation) (payload : List Nat) : Decoded := do
-  match op with
+-- Invalid writes and buffer or string IndexMax have no row.
+def rowPermitted (l : Layout) : Operation → Option Unit
   | .StorePlace p _ => guard (!l.immutableWrite p)
   | .BufGet _ _ _ (.indexMax _,_) _ | .BufSet _ _ _ (.indexMax _,_) _
   | .StrByte _ _ _ (.indexMax _,_) => none
   | .BufSet p .. => guard (nth l.slotKinds p.slot ≠ some 4)
   | _ => pure ()
+
+-- A valid operation outside the concrete fragment keeps its full
+-- payload as a request. Only five projections check an ownership row.
+def rowAction (l : Layout) (own : Option Ownership) (op : Operation) (payload : List Nat) : Decoded := do
+  rowPermitted l op
   let decoded := project l own op
-  let recognized := match op with
-    | .Copy .. | .TakeSlot .. | .LoadPlace .. | .StorePlace .. | .DropSlot .. => decoded
-    | _ => if own.isNone then decoded else none
+  let owned := op matches .Copy .. | .TakeSlot .. | .LoadPlace .. | .StorePlace .. | .DropSlot ..
+  let recognized := if owned || own.isNone then decoded else none
   let (action,fields) := recognized.getD (.effect payload,[])
   let action := match action with
     | .variantRead d id src k field _ => Action.variantRead d id src k field payload
     | other => other
   return (action,fields)
+
+-- A failed projection cannot turn a raw opcode or its ownership bytes
+-- into a rewrite site. The wire reader may instead reject the entire row.
+theorem unmodeled_row (outside : project l own op = none)
+    (parsed : rowAction l own op payload = some (action,fields)) :
+    action = .effect payload ∧ fields = [] := by
+  delta rowAction at parsed
+  obtain ⟨_,_,h⟩ := Option.bind_eq_some_iff.mp parsed
+  rw [outside] at h
+  dsimp only at h
+  rw [ite_self] at h
+  cases h
+  exact ⟨rfl,rfl⟩
 
 def instruction (l : Layout) (ids : Locals) : Read Row := do
   let bytes ← get

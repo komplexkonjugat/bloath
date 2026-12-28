@@ -256,7 +256,7 @@ theorem borrowed_write (kind : nth l.slotKinds p.slot = some 4)
     cases p.derefs <;> rfl
   refine ⟨ro,skip,?_,?_⟩
   · delta fieldOp; rw [kind]; rfl
-  · delta rowAction
+  · delta rowAction rowPermitted
     dsimp only
     rw [ro,skip]
     cases p.derefs <;> rfl
@@ -298,7 +298,7 @@ theorem inout_store (kind : nth l.slotKinds p.slot = some 5) (other : p.singleIn
     cases p.derefs <;> rfl
   refine ⟨allowed,skip,?_,?_⟩
   · delta fieldOp; rw [shared,kind]; rfl
-  · delta rowAction; dsimp only; rw [skip,allowed]; rfl
+  · delta rowAction rowPermitted; dsimp only; rw [skip,allowed]; rfl
 
 theorem inout_open (kind : nth l.slotKinds p.slot = some 5)
     (whole : p.path = []) (own : Option Ownership) (r : Nat) (payload : List Nat) :

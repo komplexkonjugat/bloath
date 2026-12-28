@@ -6,6 +6,28 @@ import Oath.BIR.Generic.Scalar
 namespace Oath.BIR.Generic
 set_option backward.match.sparseCases false
 
+-- Splitting a bounded word into sign and magnitude is lossless,
+-- irrespective of the exponent or payload.
+theorem FP.sign_mag (f : FP) (raw : a < 2^f.width) :
+    f.sign (f.negative a) (f.mag a) = a := by
+  have size : 2^f.width = f.signBit + f.signBit := by cases f <;> decide
+  rw [size] at raw
+  by_cases neg : f.signBit ≤ a
+  · have small : a - f.signBit < f.signBit :=
+      Nat.lt_of_add_lt_add_left (by rw [Nat.add_sub_of_le neg]; exact raw : f.signBit + (a - f.signBit) < _)
+    simp [sign,negative,neg,mag,Nat.mod_eq_sub_mod neg,Nat.mod_eq_of_lt small,Nat.add_sub_of_le neg]
+  · simp [sign,negative,neg,mag,Nat.mod_eq_of_lt (Nat.lt_of_not_ge neg)]
+
+theorem FP.negate_twice (f : FP) (raw : a < 2^f.width) : f.negate (f.negate a) = a := by
+  have small := f.mag_lt a
+  have signs (b : Bool) : f.negative (f.sign b (f.mag a)) = b ∧
+      f.mag (f.sign b (f.mag a)) = f.mag a := by
+    cases b
+    · exact ⟨decide_eq_false (Nat.not_le.mpr small),Nat.mod_eq_of_lt small⟩
+    · exact ⟨decide_eq_true (Nat.le_add_right ..),(Nat.add_mod_left ..).trans (Nat.mod_eq_of_lt small)⟩
+  unfold negate
+  rw [(signs _).1,(signs _).2,Bool.not_not,f.sign_mag raw]
+
 theorem FP.Op.eval_width {op : FP.Op} (ok : op.eval s = some v) : v < 2^op.width := by
   cases op with
   | bitcast => exact (operand_iff.mp ok).2
@@ -106,6 +128,43 @@ theorem float_literal (dst : l.reg d = some (.float f.width)) :
   have ok : FP.ofWidth f.width = some f := FP.ofWidth_iff.mpr rfl
   delta literal
   by_cases small : n < 2^f.width <;> simp [dst,ok,guard,small] <;> rfl
+
+theorem float_unary (src : nth l.regs x = some ty) (dst : nth l.regs d = some ty)
+    (kind : nth l.types ty = some (.float f.width)) (span : Wire.Span) :
+    unaryOp l d ty k x span = (if k = 2 then plainOp (.fp (.reg d) (.neg f x)) else none) ∧
+    mathOp l d (.float f.width) k x =
+      (if k < 5 then plainOp (.fp (.reg d) (.math f k x)) else none) := by
+  have ok : FP.ofWidth f.width = some f := FP.ofWidth_iff.mpr rfl
+  constructor
+  · delta unaryOp
+    rw [kind]
+    by_cases h : k = 2 <;> simp [src,dst,ok,h]
+  · delta mathOp
+    by_cases h : k < 5 <;> simp [Layout.reg,src,dst,kind,ok,guard,h] <;> rfl
+
+theorem float_binary (left : nth l.regs x = some ty) (right : nth l.regs y = some ty)
+    (kind : nth l.types ty = some (.float f.width)) (span : Wire.Span) :
+    binaryOp l d ty k x y span =
+      if FP.binaryTag k ∧ (if 21 ≤ k then l.reg d = some .boolean else nth l.regs d = some ty)
+      then plainOp (.fp (.reg d) (.binary f k x y)) else none := by
+  have ok : FP.ofWidth f.width = some f := FP.ofWidth_iff.mpr rfl
+  delta binaryOp
+  rw [kind]
+  cases FP.binaryTag k
+  · simp [left,right,ok]
+  · by_cases cmp : 21 ≤ k
+    · by_cases dst : l.reg d = some .boolean <;> simp [left,right,ok,cmp,dst]
+    · by_cases dst : nth l.regs d = some ty <;> simp [left,right,ok,cmp,dst]
+
+theorem float_convert {g : FP} (src : nth l.types a = some (.float f.width))
+    (dst : nth l.types b = some (.float g.width)) (xTy : nth l.regs x = some a)
+    (dTy : nth l.regs d = some b) :
+    castOp l d a b k x =
+      if (k = 7 ∧ f = .f32 ∧ g = .f64) ∨ (k = 8 ∧ f = .f64 ∧ g = .f32) then
+        plainOp (.fp (.reg d) (.convert f g x)) else none := by
+  rw [castOp,ite_eq_left ⟨xTy,dTy⟩,src,dst]
+  cases f <;> cases g <;> simp [FP.width,FP.ofWidth,guard] <;> repeat' split
+  all_goals first | rfl | contradiction
 
 theorem floatBits_adequate (src : nth l.types a = some (.number t))
     (dst : nth l.types b = some (.float f.width)) (xTy : nth l.regs x = some a)
