@@ -12,11 +12,7 @@ struct TotalView {
 }
 
 fn total_view(p: Program, t: Trace, l: DirectLibrary, key: str) -> TotalView fails { Problem } {
-    t.bind_report(p)?
-    if !p.views || p.leaves.len() > 1 || p.sources.len() != p.leaves.len()+1 ||
-        !(p.contract_policy() is .Source) {
-        fail Problem { why: "expected a read-only entry with at most one scalar leaf" }
-    }
+    bind_spec(.Total,p,t)?
     let types: Vec<ViewType> = []
     let witness: Vec<ViewArg> = []
     let remaining = compiler.MAX_SEQUENCE_ITEMS

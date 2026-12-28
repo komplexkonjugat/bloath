@@ -105,7 +105,7 @@ fn AdmittedReference.compare(admitted: AdmittedReference, p: Program, q: Program
         counter = differing_input(a,b,c.domain,x,opt.budget)
     }
     if opt.refute && counter is .None { fail Problem { why: "no confirmed counterexample in the search budget" } }
-    if counter is .Some(n) && !c.domain.contains(n) { fail Problem { why: "counterexample outside reference domain" } }
+    if counter is .Some(n) { bind_spec(.Counterexample(.Reference { spec: c, input: n }),q,b)? }
     let goal = admitted.goal(candidate,p.base,graph,counter is .Some)?
     let l = goal.library
     let roots = goal.roots

@@ -1,0 +1,78 @@
+/// The consumer chooses the judgment before reading any theorem roots.
+/// A point has its own type and domain checks and cannot request a pair
+/// proof. An entry-only pin has no constructor here.
+namespace oath
+
+enum PublicSpec { Words(Manifest), Views(ViewRequest) }
+
+enum CounterSpec {
+    Contract(Vec<u64>)
+    Mathematical { manifest: Manifest, point: Point }
+    Immutable { request: ViewRequest, point: ViewPoint }
+    Reference { spec: Reference, input: u64 }
+}
+
+enum Specification {
+    Contract
+    Total
+    Mathematical(PublicSpec)
+    Reference(Reference)
+    Equiv { side: PublicSpec, expected: str, actual: str }
+    Counterexample(CounterSpec)
+}
+
+priv fn PublicSpec.require(s: PublicSpec, p: Program, t: Trace) fails { Problem } {
+    match s {
+        .Words(m) => m.interface(p,t)?
+        .Views(r) => r.interface(p,t)?
+    }
+}
+
+priv fn CounterSpec.require(s: CounterSpec, p: Program, t: Trace) fails { Problem } {
+    match s {
+        .Contract(xs) => {
+            t.contract_mode()?
+            t.check_words(xs)?
+        }
+        .Mathematical { manifest, point } => {
+            manifest.interface(p,t)?
+            manifest.arguments(point.input)?
+            if point.expected is .Some(n) && !t.certificate.result.contains(n) {
+                fail Problem { why: "expected value outside the represented result range" }
+            }
+        }
+        .Immutable { request, point } => {
+            request.interface(p,t)?
+            t.validate_args(point.args)?
+            if point.expected is .Some(n) && !t.certificate.result.contains(n) {
+                fail Problem { why: "expected value outside the represented result range" }
+            }
+        }
+        .Reference { spec, input } => {
+            spec.candidate(p,t)?
+            if !spec.domain.contains(input) { fail Problem { why: "counterexample outside reference domain" } }
+        }
+    }
+}
+
+fn bind_spec(s: Specification, p: Program, t: Trace) fails { Problem } {
+    if p.entry_only { fail Problem { why: "a structured pin does not supply a proof" } }
+    p.check_identity()?
+    t.bind_report(p)?
+    match s {
+        .Contract => t.contract_mode()?
+        .Total => {
+            if !p.views || p.leaves.len() > 1 || p.sources.len() != p.leaves.len()+1 ||
+               !(p.contract_policy() is .Source) {
+                fail Problem { why: "expected a read-only entry with at most one scalar leaf" }
+            }
+        }
+        .Mathematical(public) => public.require(p,t)?
+        .Reference(c) => c.candidate(p,t)?
+        .Equiv { side, expected, actual } => {
+            require_oath(expected,actual)?
+            side.require(p,t)?
+        }
+        .Counterexample(x) => x.require(p,t)?
+    }
+}

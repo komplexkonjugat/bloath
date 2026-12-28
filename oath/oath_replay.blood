@@ -165,7 +165,9 @@ fn run_manifest(p: Program, opt: Options, mut report: Report) -> Option<Verdict>
     report.oath_hash = a.claim.clone()
     require_oath(expected,a.claim)?
     let t = trace(p)?
-    require_interface(a.manifest,p,t)?
+    if request is .Some(x) {
+        bind_spec(.Counterexample(.Mathematical { manifest: a.manifest.clone(), point: x.clone() }),p,t)?
+    } else { require_interface(a.manifest,p,t)? }
     if t.fueled() && request is .None {
         let extra = if src is .Some {
             graph.get_cloned(a.prefix.len()) ?? fail Problem { why: "missing loop library in graph" }

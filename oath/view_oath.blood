@@ -79,11 +79,11 @@ fn Meter.approve_views(mut meter: Meter, path: str, move request: ViewRequest, l
     ViewSpec { request: move request, sources, prefix, claim: sha(blood.codec.pack(key).view_of()) }
 }
 
-fn ViewSpec.interface(a: ViewSpec, p: Program, t: Trace) fails { Problem } {
-    let m = a.request.manifest
+fn ViewRequest.interface(r: ViewRequest, p: Program, t: Trace) fails { Problem } {
+    let m = r.manifest
     let bad = Problem { why: "structured manifest differs from the selected Library interface" }
     if !p.views || p.target != m.target || p.leaves.len() > 1 || p.sources.len() != p.leaves.len()+1 ||
-       parameter(p.module,p.module.functions[0].function.return_type)? != a.request.result { fail bad }
+       t.certificate.types != r.types || parameter(p.module,p.module.functions[0].function.return_type)? != r.result { fail bad }
     if p.leaves.len() == 0 {
         if m.callee != "" { fail bad }
     } else {
@@ -91,7 +91,7 @@ fn ViewSpec.interface(a: ViewSpec, p: Program, t: Trace) fails { Problem } {
         let i = function_index(p.module,id)?
         if p.sources[i.to_u64()].name != m.callee { fail bad }
     }
-    t.validate_args(a.request.witness)?
+    t.validate_args(r.witness)?
 }
 
 fn ViewSpec.tree(a: ViewSpec) -> Tree {

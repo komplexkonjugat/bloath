@@ -195,6 +195,7 @@ fn Meter.generate(mut meter: Meter, p: Program, limit: u64, attachment: Option<s
     if attachment is .None {
         if limit < t.certificate.path.len() || limit > MAX_SEARCH { fail Problem { why: "proof search budget exhausted" } }
         if examples(t,limit)? is .Some(input) {
+            bind_spec(.Counterexample(.Contract(input.clone())),p,t)?
             return Evidence { body: encode(p.key,move Claim.Violation(move input)) }
         }
         if !t.flags() {
