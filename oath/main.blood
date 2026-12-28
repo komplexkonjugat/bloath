@@ -278,7 +278,7 @@ fn validate_bir_output(opt: Options, path: str) needs { std.sys.Fs } fails { Pro
     if opt.optimization.candidate != "" { validate_output(opt.optimization.candidate,path)? }
 }
 
-// decode_version retains a copy of the exact envelope hashed in link_program.
+// linked_wire retains the exact envelope hashed in link_program.
 // Never serialize the symbolic translation as a substitute for these bytes.
 priv fn finish(p: Program, opt: Options, move verdict: Verdict, mut report: Report, all: ReleaseProof)
     needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem }

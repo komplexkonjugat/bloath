@@ -125,8 +125,8 @@ fn link_program(prog: blood.query.ClosedBundle, link: blood.query.LinkInputs, si
     // Match clauses and model execution on the exact bytes bound to the proof.
     let bytes = try { compiler.write_envelope(move linked.wire, move linked.frames, compiler.WIRE_VERSION)? }
         catch { _ => fail Problem { why: "cannot serialize linked BIR" } }
-    let wire = try { compiler.decode_version(bytes.view_of(), compiler.WIRE_VERSION)? }
-        catch { _ => fail Problem { why: "cannot validate linked BIR" } }
+    let bir = blood.digest("oath.bir.v1",bytes.view_of())
+    let wire = linked_wire(move bytes)?
     if wire.entry_abi != abi || wire.unchecked_bounds || wire.target != prog.target {
         fail Problem { why: "unexpected linked BIR profile" }
     }
@@ -150,7 +150,6 @@ fn link_program(prog: blood.query.ClosedBundle, link: blood.query.LinkInputs, si
     if sources.len() == 0 || sources[0].name != target || wire.module.functions[0].def != wire.module.entry {
         fail Problem { why: "linked entry differs from requested definition" }
     }
-    let bir = blood.digest("oath.bir.v1", bytes.view_of())
     let key = subject_key(target,image,library,sources,bir)
     Program { target: target.clone(), platform: wire.target, image, library, bir, key, module: wire.module,
               sources, views, leaves, project: opts.unit is .Some }
