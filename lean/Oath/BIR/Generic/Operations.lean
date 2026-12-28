@@ -277,35 +277,10 @@ def fieldOp (l : Layout) (p : Place) (v : Nat) (load : Bool) (take := false) : D
     guard (load && l.recordBuffer (some root) p.path)
     pureResult l v
 
--- A copied scalar slice element is a word of raw bits. The index and
--- the selected pattern must fit their respective register widths.
-def floatRead (l : Layout) (slot d : Nat) (i : Index) : Bool :=
-  decide (l.slot slot = some (.slice i.elem) ∧ nth l.regs d = some i.elem ∧
-    l.reg i.reg = some (.number ⟨64,false⟩) ∧ (i.mode = .checked ∨ i.mode = .proved) ∧
-    (nth l.types i.elem = some (.float 32) ∨ nth l.types i.elem = some (.float 64)))
-
-theorem floatRead_sound (ok : floatRead l slot d i = true)
-    (elem : nth l.types i.elem = some (.float width))
-    (live : view s m slot (some ⟨width,.slice none⟩) = some a)
-    (index : operand s 64 i.reg = some n) (raw : n < a.size → a.read n < 2^width) (o : Origin) :
-    l.slot slot = some (.slice i.elem) ∧ nth l.regs d = some i.elem ∧
-    l.reg i.reg = some (.number ⟨64,false⟩) ∧
-    (width = 32 ∨ width = 64) ∧
-    (Precondition (.load d slot i.reg ⟨width,.slice none⟩) s m ↔ n < a.size) ∧
-    (n < a.size → checked s m o (.load d slot i.reg ⟨width,.slice none⟩) i.mode =
-      .tick (.run (write s d (a.read n))) m) ∧
-    (a.size ≤ n → checked s m o (.load d slot i.reg ⟨width,.slice none⟩) .checked = finish s m (.trap 3 o) ∧
-      checked s m o (.load d slot i.reg ⟨width,.slice none⟩) .proved = finish s m (.proofGap o)) := by
-  unfold floatRead at ok
-  obtain ⟨root,dest,ix,mode,sizes⟩ := of_decide_eq_true ok
-  refine ⟨root,dest,ix,by simpa [elem] using sizes,?_,?_,?_⟩
-  · by_cases h : n < a.size
-    · simp [Precondition,Check.eval,live,index,readAt,guard,h,raw h]
-    · simp [Precondition,Check.eval,live,index,readAt,h]
-  · intro h
-    rcases mode with eq | eq <;> simp [eq,checked,checked.resolve,Check.eval,live,index,readAt,guard,h,raw h]
-  · intro h
-    simp [checked,checked.resolve,Check.eval,live,index,readAt,Nat.not_lt.mpr h]
+def indexLoad (l : Layout) (slot d : Nat) (i j : Index) (through : Option Nat) : Decoded := do
+  guard (i.reg = j.reg ∧ i.elem = j.elem ∧ i.mode = j.mode)
+  let shape ← l.indexed slot i.elem i.reg d i.mode through
+  return (.guard (.load d slot i.reg shape) i.mode,[j.span,i.span])
 
 -- A Read has a loan id after its ownership place. Compare the actual
 -- projections, ignoring only the distinct byte positions of their tags.
@@ -385,10 +360,9 @@ def loadOp (l : Layout) (own : Option Ownership) (d : Nat) (p : Place) : Decoded
   | [],[] =>
     if nth l.slots p.slot ≠ nth l.regs d then return none
     return transport (l.slot p.slot) (.reg d) (.slot p.slot) false
-  | [.index i],[.index j] =>
-    let some shape := l.indexed p.slot i.elem i.reg d (floatRead l p.slot d i) | return none
-    if i.reg = j.reg ∧ i.elem = j.elem ∧ i.mode = j.mode then
-      return some (.guard (.load d p.slot i.reg shape) i.mode,[j.span,i.span])
+  | [.index i],[.index j] => return indexLoad l p.slot d i j none
+  | [.deref t false,.index i],[.deref u false,.index j] =>
+    if t = u then return indexLoad l p.slot d i j (some t)
     return none
   | _,_ => return none
 
@@ -409,7 +383,7 @@ def storeOp (l : Layout) (own : Option Ownership) (p : Place) (v : Nat) : Decode
     return transport (l.slot p.slot) (.slot p.slot) (.reg v) consume
   | [.index i] =>
     if own.isSome then return none
-    let some shape := l.indexed p.slot i.elem i.reg v | return none
+    let some shape := l.indexed p.slot i.elem i.reg v i.mode | return none
     return some (.guard (.store p.slot i.reg v shape) i.mode,[i.span])
   | _ => return fieldOp l p v false consume
 
@@ -478,7 +452,9 @@ def makeTuple (l : Layout) (d ty : Nat) (args : List Nat) : Decoded := do
   | .tuple ts => makeFields l d .tuple ts args
   | .array elem n =>
     guard (args.length = n ∧ args.all fun r => nth l.regs r == some elem)
-    plainOp (.array d (← nth l.types elem).wordWidth args)
+    let k ← nth l.types elem
+    if let .float w := k then guard ((FP.ofWidth w).isSome)
+    plainOp (.array d k.wordWidth args)
   | _ => none
 
 def enumTagOp (l : Layout) (d decl src : Nat) : Decoded := do
@@ -529,7 +505,7 @@ def project (l : Layout) (own : Option Ownership) : Operation → Decoded
     variantOp l d decl k i (.reg src)
   | .MakeArrayRepeat d elem n src => do
     guard (nth l.regs src = some elem ∧ l.reg d = some (.array elem n))
-    plainOp (.fill d n src (← l.elementWidth elem))
+    plainOp (.fill d n src (← l.elementWidth elem true))
   | .ExtractEnumTag d decl src => enumTagOp l d decl src
   | .LoadPlace d p => loadOp l own d p
   | .StorePlace p v => storeOp l own p v
@@ -569,8 +545,14 @@ def project (l : Layout) (own : Option Ownership) : Operation → Decoded
   | .BufGet d (.place p) i (b,s) take => bufferAccess l p i d true take b s
   | .BufSet p i v (b,s) take => bufferAccess l p i v false take b s
   | .SliceLen d p => do
-    guard (p.path.isEmpty ∧ l.reg d = some (.number ⟨64,false⟩))
-    let (elem,storage) ← l.sequence p.slot
+    guard (l.reg d = some (.number ⟨64,false⟩))
+    let (elem,storage) ← match p.path with
+      | [] => l.sequence p.slot
+      | [.deref ty false] => do
+        let pair ← l.floatView p.slot ty
+        guard (pair.2 = .slice none)
+        some pair
+      | _ => none
     plainOp (.length d p.slot (some ⟨← l.elementWidth elem true,storage⟩))
   -- Calls stay open until the callee frame and signature are available.
   | _ => none

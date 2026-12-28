@@ -167,7 +167,8 @@ def plainTypes (types : List Kind) (decls : List Nominal) (drop : Bool := false)
   let step := fun (known : List Bool) =>
     let ok := fun i => (nth known i).getD false
     types.map fun k => match k with
-      | .number _ | .boolean | .unit | .float _ | .text => true
+      | .number _ | .boolean | .unit | .text => true
+      | .float w => (FP.ofWidth w).isSome
       | .slice _ => !drop
       | .array t n => (!drop && n == 0) || ok t
       | .buffer t => ok t

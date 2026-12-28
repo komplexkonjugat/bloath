@@ -278,7 +278,8 @@ theorem slice_binding (ty : l.slot slot = some (.slice elem))
   delta storeOp
   dsimp only
   rw [denied,localSeq,source,show Place.derefs ⟨slot,[]⟩ = false from rfl]
-  simp [ty,transport]
+  simp [ty]
+  rfl
 
 -- Only an indexed store can update a loan. Whole bindings and fields
 -- must retain the possibility of changing the caller's storage.
@@ -326,7 +327,7 @@ theorem Layout.inout_shape {slot : Nat} (kind : nth l.slotKinds slot = some 5) :
   · intro n ty; rw [ty,kind]; rfl
 
 theorem fill_decode (source : nth l.regs src = some elem)
-    (dest : l.reg d = some (.array elem n)) (ty : l.elementWidth elem = some width) :
+    (dest : l.reg d = some (.array elem n)) (ty : l.elementWidth elem true = some width) :
     project l none (.MakeArrayRepeat d elem n src) = plainOp (.fill d n src width) := by
   delta project
   simp [source,dest,ty,guard,plainOp]
@@ -337,7 +338,7 @@ theorem length_decode (dest : l.reg d = some (.number ⟨64,false⟩))
   delta project
   simp [dest,slotType,ty,guard,plainOp]
 
-theorem load_decode (shapeEq : l.indexed slot i.elem i.reg d (floatRead l slot d i) = some t)
+theorem load_decode (shapeEq : l.indexed slot i.elem i.reg d i.mode = some t)
     (span : Wire.Span) :
     let path := Place.mk slot [.index i]
     let owner := Place.mk slot [.index {i with span}]
@@ -347,16 +348,126 @@ theorem load_decode (shapeEq : l.indexed slot i.elem i.reg d (floatRead l slot d
   change loadOp l (some (.copy d (.root owner))) d path = _
   delta loadOp
   dsimp only [path,owner]
-  simp [shapeEq,Place.singleIndex,show Place.fields ⟨slot,[.index i]⟩ = false from rfl]
+  simp [indexLoad,guard,shapeEq,Place.singleIndex,show Place.fields ⟨slot,[.index i]⟩ = false from rfl]
+
+theorem view_load_decode (borrow : nth l.slotKinds slot = some 4)
+    (shapeEq : l.indexed slot i.elem i.reg d i.mode (some ty) = some t) (span : Wire.Span) :
+    let path := Place.mk slot [.deref ty false,.index i]
+    let owner := Place.mk slot [.deref ty false,.index {i with span}]
+    project l (some (.copy d (.root owner))) (.LoadPlace d path) =
+      some (.guard (.load d slot i.reg t) i.mode,[span,i.span]) := by
+  intro path owner
+  change loadOp l (some (.copy d (.root owner))) d path = _
+  delta loadOp
+  dsimp only [path,owner]
+  simp [Layout.inout,borrow,indexLoad,guard,shapeEq,
+    show Place.fields ⟨slot,[.deref ty false,.index i]⟩ = false from rfl]
+
+theorem Layout.floatView_sound {slot : Nat} (ok : l.floatView slot ty = some (elem,storage)) :
+    l.slot slot = some (.view ty) ∧ nth l.slotKinds slot = some 4 ∧
+    ((nth l.types ty = some (.slice elem) ∧ storage = .slice none) ∨
+      ∃ n, nth l.types ty = some (.array elem n) ∧ storage = .slice (some n)) ∧
+    ∃ f : FP, nth l.types elem = some (.float f.width) := by
+  delta floatView at ok
+  rw [guard] at ok
+  split at ok
+  · next valid =>
+    refine ⟨valid.1,valid.2,?_⟩
+    dsimp only [Option.pure_def,Option.bind_eq_bind,Option.bind_some] at ok
+    obtain ⟨parent,decl,h⟩ := Option.bind_eq_some_iff.mp ok
+    cases parent <;> try contradiction
+    all_goals
+      dsimp only [Option.bind_some] at h
+      obtain ⟨kind,kt,h⟩ := Option.bind_eq_some_iff.mp h
+      cases kind <;> try contradiction
+      dsimp only [guard] at h
+      split at h
+      · next sized =>
+        cases h
+        obtain ⟨f,eq⟩ := Option.isSome_iff_exists.mp sized
+        rw [FP.ofWidth_iff.mp eq] at kt
+        exact ⟨by first | exact .inl ⟨decl,rfl⟩ | exact .inr ⟨_,decl,rfl⟩,f,kt⟩
+      · contradiction
+  · contradiction
+
+theorem view_length_decode (dest : l.reg d = some (.number ⟨64,false⟩))
+    (root : l.floatView slot ty = some (elem,.slice none)) (width : l.elementWidth elem true = some w) :
+    project l none (.SliceLen d ⟨slot,[.deref ty false]⟩) =
+      plainOp (.length d slot (some ⟨w,.slice none⟩)) := by
+  delta project
+  simp [guard,dest,root,width,plainOp]
 
 theorem store_decode (rw : l.immutableWrite ⟨slot,[.index i]⟩ = false)
-    (shapeEq : l.indexed slot i.elem i.reg src = some t) :
+    (shapeEq : l.indexed slot i.elem i.reg src i.mode = some t) :
     project l none (.StorePlace ⟨slot,[.index i]⟩ src) =
       some (.guard (.store slot i.reg src t) i.mode,[i.span]) := by
   change storeOp l none ⟨slot,[.index i]⟩ src = _
   delta storeOp
   dsimp only
   simp [rw,shapeEq,Place.singleIndex,show Place.derefs ⟨slot,[.index i]⟩ = false from rfl]
+
+-- The declaration, both register types and the actual storage kind
+-- survive recovery of a float element. Equal widths alone do not suffice.
+theorem float_indexed {i : Index} (elem : nth l.types i.elem = some (.float width))
+    (ok : l.indexed slot i.elem i.reg v i.mode through = some shape) :
+    l.sequenceAt slot through = some (i.elem,shape.storage) ∧ nth l.regs v = some i.elem ∧
+      l.reg i.reg = some (.number ⟨64,false⟩) ∧ (i.mode = .checked ∨ i.mode = .proved) ∧
+      (width = 32 ∨ width = 64) ∧ shape.width = width := by
+  delta Layout.indexed at ok
+  obtain ⟨⟨t,storage⟩,root,h⟩ := Option.bind_eq_some_iff.mp ok
+  dsimp only [guard] at h
+  split at h
+  · next valid =>
+    obtain ⟨rfl,dst,ix⟩ := valid
+    delta Layout.elementWidth at h
+    rw [elem] at h
+    dsimp only at h
+    split at h
+    · next size =>
+      cases h
+      exact ⟨root,dst,ix,of_decide_eq_true size.1,size.2,rfl⟩
+    · contradiction
+  · contradiction
+
+theorem floatRead_sound {i : Index} (elem : nth l.types i.elem = some (.float width))
+    (ok : l.indexed slot i.elem i.reg d i.mode through = some shape)
+    (live : view s m slot (some shape) = some a)
+    (index : operand s 64 i.reg = some n) (raw : n < a.size → a.read n < 2^width) (o : Origin) :
+    (Precondition (.load d slot i.reg shape) s m ↔ n < a.size) ∧
+    (n < a.size → checked s m o (.load d slot i.reg shape) i.mode =
+      .tick (.run (write s d (a.read n))) m) ∧
+    (a.size ≤ n → checked s m o (.load d slot i.reg shape) .checked = finish s m (.trap 3 o) ∧
+      checked s m o (.load d slot i.reg shape) .proved = finish s m (.proofGap o)) := by
+  obtain ⟨_,_,_,mode,_,eq⟩ := float_indexed elem ok
+  rw [← eq] at raw
+  refine ⟨(load_iff live index).trans ⟨And.left,fun h => ⟨h,raw h⟩⟩,?_,?_⟩
+  · intro h
+    rw [load_step live index raw]
+    rcases mode with e | e <;> simp [e,accessResult,indexCase,permits,h]
+  · intro h
+    simp [load_step live index raw,accessResult,indexCase,permits,Nat.not_lt.mpr h]
+
+theorem floatWrite_sound {i : Index} (elem : nth l.types i.elem = some (.float width))
+    (ok : l.indexed slot i.elem i.reg src i.mode = some shape)
+    (live : view s m slot (some shape) = some a) (writable : a.store = some put)
+    (index : operand s 64 i.reg = some n) (value : operand s width src = some v) (o : Origin) :
+    let c := Check.store slot i.reg src shape
+    v < 2^width ∧ (Precondition c s m ↔ n < a.size) ∧
+    (n < a.size → checked s m o c i.mode = .tick (.run (put n v).1) (put n v).2) ∧
+    (a.size ≤ n → checked s m o c .checked = finish s m (.trap 3 o) ∧
+      checked s m o c .proved = finish s m (.proofGap o)) := by
+  intro c
+  obtain ⟨_,_,_,mode,_,eq⟩ := float_indexed elem ok
+  have size := (operand_iff.mp value).2
+  rw [← eq] at value
+  have eval : c.eval s m = some (if n < a.size then .ok (put n v) else .error 3) := by
+    simp [c,Check.eval,live,writable,index,value]
+  refine ⟨size,?_,?_,?_⟩
+  · by_cases h : n < a.size <;> simp [Precondition,eval,h]
+  · intro h
+    rcases mode with e | e <;> simp [checked,checked.resolve,e,eval,h]
+  · intro h
+    simp [checked,checked.resolve,eval,Nat.not_lt.mpr h]
 
 end V31
 end Oath.BIR.Generic

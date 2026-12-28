@@ -322,16 +322,20 @@ def assign (p : Code) (c : Config) (r width : Nat) (v : Datum) : Option Config :
   return Packets.machine.next (i := (.run s,w)) (Packets.Op.assign dst bits) v
 
 -- Track's nested record length is an arbitrary u64. The proved load
--- reads the distinct slice; neither the root nor a sibling supplies it.
+-- reads a distinct slice. Widen its subnormal element, then divide by
+-- the converted length; only the nested buffer and its length are open.
 def track (data : List Nat) : Bool := Id.run do
   let some b := recordFrame data | return false
   let args := [Datum.record 1 [.word 17,.buffer (.word 32) 0 (.word ·)],.slice 32 [5,71],.word 1]
   let some (.run s,w) := walk b.code (Arrays.start 0 args) 6 | return false
-  let some cast := assign b.code (.run s,w) 6 0 (.word 0) | return false
+  let some cast := tick b.code (.run s,w) | return false
   let some field := assign b.code cast 7 0 (bytes 8) | return false
-  let some (.run t,_) := assign b.code field 8 64 (.word 91) | return false
+  let some (.run t,z) := assign b.code field 8 64 (.word 91) | return false
+  let some (.run u,_) := walk b.code (.run t,z) 2 | return false
   return decide (point s = ⟨0,2,2⟩ ∧ word s 5 = some 71 ∧ word s 1 = some 2) &&
     decide (point t = ⟨0,2,5⟩ ∧ word t 8 = some 91 ∧ word t 5 = some 71 ∧ word t 1 = some 2) &&
+    decide (word t 6 = some 0x3701c00000000000 ∧ word u 9 = some 0x4056c00000000000 ∧
+      word u 10 = some 0x3698f78f78f78f79) &&
     (t.frame.get (.slot 0) matches some (.record 1 [.word 17,.buffer (.word 32) 0 _])) &&
     (walk b.code (Arrays.start 0 (args.set 1 (.slice 32 [5,2^32]))) 6 matches some (.stop _ .unsupported,_))
 
