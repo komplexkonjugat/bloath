@@ -223,6 +223,15 @@ def Simd.Op.kill : Simd.Op → Option Loc
   | .move src true => some src
   | _ => none
 
+-- Only an owner can replace the backing store. A loan grants access to
+-- a fixed region and cannot be widened by a resize.
+inductive Resize where
+  | filled (dst count elem width : Nat)
+  | push (slot elem width : Nat)
+  | pop (dst slot width : Nat) (mode : Bounds)
+  | truncate (slot len width : Nat)
+  deriving DecidableEq
+
 inductive Action where
   | guard (check : Check) (mode : Bounds)
   | borrow (dst slot idx : Nat) (type : BorrowType)
@@ -240,6 +249,7 @@ inductive Action where
   | complement (dst width src : Nat)
   | negWrap (dst : Nat) (type : Integer) (src : Nat)
   | empty (dst : Nat) (type : BufferType)
+  | resize (op : Resize)
   | bufField (dst slot : Nat) (type : BufferType) (inout : Bool := false)
   | bufLen (dst slot : Nat) (type : BufferType) (inout : Bool := false)
   | copy (dst src : Loc) (take : Bool)
@@ -470,6 +480,47 @@ structure BufferView where
 
 def putWord (a : Nat → Datum) (i v : Nat) := fun j => if j = i then .word v else a j
 
+-- A pop updates the owner and returns the removed element at one pc.
+structure BufferResult where
+  dst : Loc
+  data : Datum
+  result : Option (Nat × Nat) := none
+
+def BufferResult.commit (b : BufferResult) (s : State) : State :=
+  let t := s.write b.dst b.data
+  match b.result with
+  | none => t
+  | some (d,v) => {t with frame := {t.frame with get := (write t d v).frame.get}}
+
+def owner (s : State) (slot width : Nat) : Option (Nat × (Nat → Datum)) := do
+  let some (.buffer (.word w) n a) := s.frame.get (.slot slot) | none
+  guard (w = width ∧ n < 2^64)
+  return (n,a)
+
+-- Clear is BufTruncate with a zero length register in v31. Truncation
+-- cannot grow a buffer. Inaccessible cells never witness a later read.
+def Resize.eval (s : State) (o : Origin) : Resize → Option (Except Exit BufferResult)
+  | .filled d count src w => do
+    let n ← operand s 64 count
+    let v ← operand s w src
+    return .ok ⟨.reg d,.buffer (.word w) n (fun _ => .word v),none⟩
+  | .push slot src w => do
+    let (n,a) ← owner s slot w
+    let v ← operand s w src
+    guard (n+1 < 2^64)
+    return .ok ⟨.slot slot,.buffer (.word w) (n+1) (putWord a n v),none⟩
+  | .pop d slot w mode => do
+    let (n,a) ← owner s slot w
+    guard (mode = .checked ∨ mode = .proved)
+    if n = 0 then return .error (if mode = .proved then .proofGap o else .trap 3 o)
+    let .word v := a (n-1) | none
+    guard (v < 2^w)
+    return .ok ⟨.slot slot,.buffer (.word w) (n-1) a,some (d,v)⟩
+  | .truncate slot len w => do
+    let (n,a) ← owner s slot w
+    let k ← operand s 64 len
+    return .ok ⟨.slot slot,.buffer (.word w) (min n k) a,none⟩
+
 def bufferView (s : State) (m : Memory) (slot : Nat) (ty : BufferType) (inout : Bool) :
     Option BufferView := do
   match ← s.frame.get (.slot slot) with
@@ -685,6 +736,11 @@ def execute (p : Code) (mode : Mode) (s : State) (m : Memory) (i : Instruction) 
     | some a => go (write s d (t.encode (-t.value a)))
     | none => .request []
   | .empty d ty => go (s.write (.reg d) (.buffer ty 0 (fun _ => .other [])))
+  | .resize op =>
+    match op.eval s i.origin with
+    | some (.ok result) => go (result.commit s)
+    | some (.error e) => finish s m e
+    | none => finish s m .unsupported
   | .bufField d slot ty shared =>
     match bufferView s m slot ty shared with
     | some _ => go (s.write (.reg d) (.bufferRef slot ty))

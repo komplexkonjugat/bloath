@@ -92,6 +92,11 @@ theorem execute_depth {s : State} {m : Memory} (ok : Aligned (.run s) m)
     (p : Code) (mode : Mode) (i : Instruction) : Balanced (execute p mode s m i) := by
   cases op : i.action <;> simp only [execute,op]
   case guard => exact checked_depth ok ..
+  case resize =>
+    split
+    · unfold BufferResult.commit; split <;> exact ok
+    · exact ⟨rfl,rfl⟩
+    · exact ⟨rfl,rfl⟩
   case ret =>
     split
     · exact ⟨rfl,rfl⟩
