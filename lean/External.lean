@@ -146,13 +146,14 @@ def main (args : List String) : IO Unit := do
     throw (IO.userError "incomplete universal refusal or kernel smoke suite")
   let base := #["Oath","Oath.Examples","Refusal","Checks.PrimeSpec","Checks.Multisite","Checks.Scalars",
     "Checks.Arrays","Checks.Storage","Checks.Aggregates","Checks.CallStack","Checks.Floats","Checks.Simd",
-    "Checks.Certificates","Checks.LoopCertificates","Checks.CallCertificates"]
+    "Checks.Certificates","Checks.LoopCertificates","Checks.CallCertificates","Checks.SafetyPlans"]
   let names := names ++ refusals
   let generic := names.filter fun n => n.startsWith "Oath.BIR.Generic." ||
     n.startsWith "Checks.Multisite." || n.startsWith "Checks.Scalars." || n.startsWith "Checks.Arrays." ||
     n.startsWith "Checks.Storage." || n.startsWith "Checks.Aggregates." || n.startsWith "Checks.CallStack." ||
     n.startsWith "Checks.Floats." || n.startsWith "Checks.Simd." || n.startsWith "Checks.Certificates." ||
     n.startsWith "Checks.LoopCertificates." || n.startsWith "Checks.CallCertificates." ||
+    n.startsWith "Checks.SafetyPlans." ||
     ["Checks.Primes.bounded_spec","Checks.Primes.loop_adequate","Checks.Primes.count_denotes"].contains n ||
     n.startsWith "Refusal.batch_" || n.startsWith "Refusal.generic_"
   unless ["bits_range","digit_succ","bits_digit","Integer.positive","Integer.encode_range",
@@ -351,6 +352,19 @@ def main (args : List String) : IO Unit := do
        ["selection","reference","domain","pin","admission","conventions","image","roles"].all
          (fun n => generic.contains s!"Refusal.generic_spec_{n}") do
     throw (IO.userError "incomplete v31 specification binding, entry pin or refusal proofs")
+  unless ["Write.framed","Write.transport_sound","Write.alias_sound","Write.sound",
+          "Satisfies.established","covers_state_sound","refine_sound","cover_edge_sound",
+          "cast_sound","div_safe","neg_safe","predict_sound","mask_le","wrapping_sound",
+          "binary_sound","comparison_sound","assign_sound","arithmetic_sound","transfer_sound",
+          "initialized","metadata","checked_blocks","Prefix.scanned","Invariant.head","start",
+          "exit_sound","preserves","inductive_plan","at_target","sound","equivalent","recovered",
+          "validate_sound","Write.invalidates","missing_predecessor","missing_branch",
+          "wrong_layout","missing_target","unsafe_visit","invalid_transfer"].all
+            (fun n => generic.contains s!"Oath.BIR.Generic.Safety.{n}") &&
+         ["accepted","visits","all_visits"].all (fun n => generic.contains s!"Checks.SafetyPlans.{n}") &&
+         ["predecessor","difference","width","signedness","guard","transfer"].all
+            (fun n => generic.contains s!"Refusal.generic_safety_{n}") do
+    throw (IO.userError "incomplete scalar safety induction, loop or refusal proofs")
   unless ["V31.inventory","V31.decode_linked","Loans.bracket","Memory.frame","opaque_step","blame_rewrite",
           "V31.floatCast_range","V31.floatCast_checked","V31.floatCast_frame",
           "V31.floatBits_adequate","V31.floatRead_sound",
