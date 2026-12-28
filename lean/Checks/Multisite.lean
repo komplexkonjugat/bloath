@@ -378,8 +378,8 @@ theorem data_decode :
     row ([0,0,35] ++ vecField ++ [0,0,0]) = some (.pureStore 0,[]) ∧
     row [0,0,4,4,4,3,4,0,0] = some (.complement 4 1 4,[]) ∧
     row [0,0,4,2,0,4,2,0,0] = some (.complement 2 8 2,[]) ∧
-    row [0,0,5,5,5,16,5,5,0,0] = some (.pureOpaque 5 0,[]) ∧
-    row [0,0,5,5,5,19,5,5,0,0] = some (.pureOpaque 5 0,[]) ∧
+    row [0,0,5,5,5,16,5,5,0,0] = some (.fp (.reg 5) (.binary .f32 16 5 5),[]) ∧
+    row [0,0,5,5,5,19,5,5,0,0] = some (.fp (.reg 5) (.binary .f32 19 5 5),[]) ∧
     openRow [0,0,5,5,5,20,5,5,0,0] ∧
     plain ⟨8,false⟩ 34 3 9 = some 6 ∧ plain ⟨8,true⟩ 35 128 9 = some 192 := by
   decide +kernel
@@ -396,8 +396,9 @@ def castLayout : V31.Layout :=
 def sampleLayout (w : Nat) := {mixedLayout with types := [.float w,.number ⟨64,false⟩,.slice 0]}
 
 theorem float_decode :
-    row [0,0,6,3,2,3,7,2,0,0] castLayout = some (.pureOpaque 3 0,[]) ∧
-    row [0,0,5,3,3,19,3,3,0,0] castLayout = some (.pureOpaque 3 0,[]) ∧
+    row [0,0,6,3,2,3,7,2,0,0] castLayout = some (.fp (.reg 3) (.convert .f32 .f64 2),[]) ∧
+    row [0,0,6,2,3,2,8,3,0,0] castLayout = some (.fp (.reg 2) (.convert .f64 .f32 3),[]) ∧
+    row [0,0,5,3,3,19,3,3,0,0] castLayout = some (.fp (.reg 3) (.binary .f64 19 3 3),[]) ∧
     row indexRow (sampleLayout 32) = some (.guard (.load 1 0 0 ⟨32,.slice none⟩) .checked,
       [⟨9,10,.ownership⟩,⟨18,19,.bounds⟩]) ∧
     row ((indexRow.set 9 1).set 18 1) (sampleLayout 64) = some (.guard (.load 1 0 0 ⟨64,.slice none⟩) .proved,
@@ -406,7 +407,7 @@ theorem float_decode :
 theorem float_refusal :
     openRow [0,0,6,3,2,3,7,3,0,0] castLayout ∧
     openRow [0,0,6,2,3,2,7,3,0,0] castLayout ∧
-    openRow [0,0,6,2,3,2,8,3,0,0] castLayout ∧
+    openRow [0,0,6,3,2,3,8,2,0,0] castLayout ∧
     openRow [0,0,5,3,3,19,3,2,0,0] castLayout ∧
     openRow [0,0,5,2,3,19,3,3,0,0] castLayout ∧
     openRow [0,0,5,4,4,19,4,4,0,0] castLayout ∧
@@ -422,15 +423,17 @@ theorem float_refusal :
   all_goals decide +kernel
 
 theorem floatCast_decode :
-    row [0,0,6,2,1,2,4,1,0,0] castLayout = some (.pureOpaque 2 0,[]) ∧
-    row [0,0,6,3,0,3,3,0,0,0] castLayout = some (.pureOpaque 3 0,[]) ∧
-    row [0,0,6,3,1,3,4,1,0,0] castLayout = some (.pureOpaque 3 0,[]) ∧
-    row [0,0,6,2,0,2,3,0,0,0] castLayout = some (.pureOpaque 2 0,[]) ∧
+    row [0,0,6,2,1,2,4,1,0,0] castLayout = some (.fp (.reg 2) (.fromInt .f32 ⟨64,false⟩ 1),[]) ∧
+    row [0,0,6,3,0,3,3,0,0,0] castLayout = some (.fp (.reg 3) (.fromInt .f64 ⟨64,true⟩ 0),[]) ∧
+    row [0,0,6,3,1,3,4,1,0,0] castLayout = some (.fp (.reg 3) (.fromInt .f64 ⟨64,false⟩ 1),[]) ∧
+    row [0,0,6,2,0,2,3,0,0,0] castLayout = some (.fp (.reg 2) (.fromInt .f32 ⟨64,true⟩ 0),[]) ∧
+    row [0,0,6,1,2,1,6,2,0,0] castLayout = some (.fp (.reg 1) (.toInt .f32 ⟨64,false⟩ 2),[]) ∧
+    row [0,0,6,0,3,0,5,3,0,0] castLayout = some (.fp (.reg 0) (.toInt .f64 ⟨64,true⟩ 3),[]) ∧
     row [0,0,6,1,0,1,9,0,0,0] castLayout = some (.cast 1 ⟨64,true⟩ ⟨64,false⟩ 0,[]) := by
   decide +kernel
 
 -- Wrong signedness, register declarations, ownership, narrowing to f16,
--- saturating reverse conversion and width-changing bitcasts stay open.
+-- wrong saturation tags and width-changing bitcasts stay open.
 theorem floatCast_refusal :
     openRow [0,0,6,2,1,2,3,1,0,0] castLayout ∧
     openRow [0,0,6,3,0,3,4,0,0,0] castLayout ∧
@@ -438,7 +441,8 @@ theorem floatCast_refusal :
     openRow [0,0,6,3,1,2,4,1,0,0] castLayout ∧
     openRow [1,3,2,0,1,0,6,2,1,2,4,1,0,0] castLayout ∧
     openRow [0,0,6,4,1,4,4,1,0,0] castLayout ∧
-    openRow [0,0,6,1,2,1,6,2,0,0] castLayout ∧
+    openRow [0,0,6,1,2,1,5,2,0,0] castLayout ∧
+    openRow [0,0,6,0,3,0,6,3,0,0] castLayout ∧
     openRow [0,0,6,2,1,2,9,1,0,0] castLayout := by
   decide +kernel
 
@@ -447,16 +451,17 @@ def bitsLayout : V31.Layout :=
                    regs := [0,1,2,3,4,5,6]}
 
 theorem floatBits_decode :
-    row [0,0,6,3,1,3,9,1,0,0] bitsLayout = some (.pureOpaque 3 0,[]) ∧
-    row [0,0,6,1,3,1,9,3,0,0] bitsLayout = some (.pureOpaque 1 64,[]) ∧
-    row [0,0,6,2,5,2,9,5,0,0] bitsLayout = some (.pureOpaque 2 0,[]) ∧
-    row [0,0,6,5,2,5,9,2,0,0] bitsLayout = some (.pureOpaque 5 32,[]) ∧
-    row [0,0,7,2,8,0,2,0,0] bitsLayout = some (.pureOpaque 2 0,[]) ∧
-    row [0,0,7,3,9,4,3,0,0] bitsLayout = some (.pureOpaque 3 0,[]) := by
+    row [0,0,6,3,1,3,9,1,0,0] bitsLayout = some (.fp (.reg 3) (.bitcast .f64 1),[]) ∧
+    row [0,0,6,1,3,1,9,3,0,0] bitsLayout = some (.fp (.reg 1) (.bitcast .f64 3),[]) ∧
+    row [0,0,6,0,3,0,9,3,0,0] bitsLayout = some (.fp (.reg 0) (.bitcast .f64 3),[]) ∧
+    row [0,0,6,2,5,2,9,5,0,0] bitsLayout = some (.fp (.reg 2) (.bitcast .f32 5),[]) ∧
+    row [0,0,6,5,2,5,9,2,0,0] bitsLayout = some (.fp (.reg 5) (.bitcast .f32 2),[]) ∧
+    row [0,0,7,2,8,0,2,0,0] bitsLayout = some (.fp (.reg 2) (.math .f32 0 2),[]) ∧
+    row [0,0,7,3,9,4,3,0,0] bitsLayout = some (.fp (.reg 3) (.math .f64 4 3),[]) := by
   decide +kernel
 
 theorem floatBits_refusal :
-    openRow [0,0,6,0,3,0,9,3,0,0] bitsLayout ∧
+    openRow [0,0,6,0,2,0,9,2,0,0] bitsLayout ∧
     openRow [0,0,6,4,6,4,9,6,0,0] bitsLayout ∧
     openRow [0,0,6,1,2,1,9,2,0,0] bitsLayout ∧
     openRow [0,0,6,1,3,1,9,2,0,0] bitsLayout ∧
@@ -601,8 +606,8 @@ theorem data_frames :
     row [0,0,39,9,1,97,0,0] dataLayout = some (.strConst 9 [97],[]) ∧
     row [0,0,40,1,9,0,0] dataLayout = some (.strLen 1 9,[]) ∧
     row [0,0,42,4,9,9,0,0] dataLayout = some (.strEq 4 9 9,[]) ∧
-    row [0,0,0,5,2,8,0,0,0] = some (.pureOpaque 5 0,[]) ∧
-    row [0,0,4,5,5,2,5,0,0] = some (.pureOpaque 5 0,[]) ∧
+    row [0,0,0,5,2,8,0,0,0] = some (.literal 5 0,[]) ∧
+    row [0,0,4,5,5,2,5,0,0] = some (.fp (.reg 5) (.neg .f32 5),[]) ∧
     openRow [0,0,5,5,5,20,5,5,0,0] ∧
     openRow [0,0,6,2,5,0,4,5,0,0] ∧
     openRow [0,0,35,0,2,1,0,2,3,2,0,0,0,0] ∧
@@ -755,22 +760,28 @@ def trackFrame (bytes : List Nat) : Bool :=
     let atPc := fun pc => (fetch b.code ⟨0,2,pc⟩).map fun i => (i.action,i.fields)
     decide (atPc 1 = some (.guard (.load 5 1 4 ⟨32,.slice none⟩) .proved,
         [⟨403,404,.ownership⟩,⟨413,414,.bounds⟩]) ∧
-      atPc 2 = some (.pureOpaque 6 0,[]) ∧ atPc 4 = some (.pureOpaque 8 64,[]) ∧
-      atPc 6 = some (.pureOpaque 10 0,[]))
+      atPc 2 = some (.fp (.reg 6) (.convert .f32 .f64 5),[]) ∧ atPc 4 = some (.pureOpaque 8 64,[]) ∧
+      atPc 5 = some (.fp (.reg 9) (.fromInt .f64 ⟨64,false⟩ 8),[]) ∧
+      atPc 6 = some (.fp (.reg 10) (.binary .f64 19 6 9),[]))
 
--- The linked function converts an unsigned word to f32, takes its square
+-- The linked function bitcasts an unsigned word to f32, takes its square
 -- root, splats, multiplies, compares, selects and sums, then reads the bits.
-def laneFrame (bytes : List Nat) : Bool :=
+def laneBody (bytes : List Nat) : Option V31.Body :=
   let read : Oath.BIR.Wire.Read V31.Body := do
     let tables : V31.Tables := {types := ← V31.typeTable}
     return (← V31.frameAt bytes.length tables 0 0).fn.body tables
   match read.run bytes with
-  | some (b,[]) =>
-    let expected := [(1,1),(2,2),(3,3),(7,6),(11,9),(14,12),(15,13),(16,14)]
-    expected.all fun (pc,d) =>
-      let action := (fetch b.code ⟨0,0,pc⟩).map fun i => (i.action,i.fields)
-      decide (action = some (.pureOpaque d (if pc = 16 then 32 else 0),[]))
-  | _ => false
+  | some (b,[]) => some b
+  | _ => none
+
+def laneFrame (bytes : List Nat) : Bool :=
+  (laneBody bytes).any fun b =>
+    let atPc := fun pc => (fetch b.code ⟨0,0,pc⟩).map fun i => (i.action,i.fields)
+    decide (atPc 1 = some (.fp (.reg 1) (.bitcast .f32 0),[]) ∧
+      atPc 2 = some (.fp (.reg 2) (.math .f32 0 1),[]) ∧
+      atPc 16 = some (.fp (.reg 14) (.bitcast .f32 13),[])) &&
+      [(3,3),(7,6),(11,9),(14,12),(15,13)].all fun (pc,d) =>
+        decide (atPc pc = some (.pureOpaque d 0,[]))
 
 -- The compiled suite also exercises the controls on full linked frames.
 def tests : IO Unit := do

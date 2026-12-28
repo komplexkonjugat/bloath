@@ -26,9 +26,15 @@ def literal (l : Layout) (d : Nat) (k : Kind) (v : Nat) : Decoded := do
   | .unit => guard (v = 0)
   | .boolean => guard (v < 2)
   | .number t => guard (v < t.modulus)
-  | .float w => guard (v < 2^w); return ← pureResult l d
+  | .float w => guard ((FP.ofWidth w).isSome ∧ v < 2^w)
   | _ => none
   plainOp (.literal d v)
+
+def transport (ty : Option Kind) (dst src : Loc) (take : Bool) : Decoded := do
+  match ty with
+  | some (.float w) => plainOp (.fp dst (.move (← FP.ofWidth w) src take))
+  | some _ => plainOp (.copy dst src take)
+  | none => none
 
 def loadConstant (l : Layout) (d id : Nat) : Decoded := do
   let [c] := l.consts.filter (fun row => row.id == id) | none
@@ -49,7 +55,10 @@ def arithmeticTag : Nat → Option (Arithmetic × Bounds)
 def unaryOp (l : Layout) (d ty op x : Nat) (span : Span) : Decoded := Id.run do
   if nth l.regs x ≠ some ty ∨ nth l.regs d ≠ some ty then return none
   if op = 3 ∧ nth l.types ty = some .boolean then return plainOp (.complement d 1 x)
-  if op = 2 ∧ (nth l.types ty).any (fun k => k matches .float _) then return pureResult l d
+  if let some (.float w) := nth l.types ty then
+    let some f := FP.ofWidth w | return none
+    if op = 2 then return plainOp (.fp (.reg d) (.neg f x))
+    return none
   let some (.number t) := nth l.types ty | return none
   if op = 4 then return plainOp (.complement d t.bits x)
   if t.signed ∧ op = 1 then return plainOp (.negWrap d t x)
@@ -82,21 +91,11 @@ def Lanes.typed (l : Layout) (d t bits n : Nat) : Lanes → Prop
 instance (l d t bits n op) : Decidable (Lanes.typed l d t bits n op) := by
   cases op <;> unfold Lanes.typed <;> infer_instance
 
--- Division and square root can produce exceptional results. No rounding,
--- comparison, reduction order or NaN encoding is assumed.
+-- Only lane operations retain the conservative register assignment.
 inductive FloatOp where
-  | divide (ty x y : Nat)
-  | widen (src dst x : Nat)
-  | math (scalar : Kind) (op x : Nat)
   | lanes (ty bits count : Nat) (op : Lanes)
 
 def FloatOp.typed (l : Layout) (d : Nat) : FloatOp → Prop
-  | .divide t x y => nth l.regs x = some t ∧ nth l.regs y = some t ∧ nth l.regs d = some t ∧
-      (nth l.types t = some (.float 32) ∨ nth l.types t = some (.float 64))
-  | .widen a b x => nth l.regs x = some a ∧ nth l.regs d = some b ∧
-      nth l.types a = some (.float 32) ∧ nth l.types b = some (.float 64)
-  | .math t op x => (t = .float 32 ∨ t = .float 64) ∧ op < 5 ∧
-      l.reg x = some t ∧ l.reg d = some t
   | .lanes t bits n op => nth l.types t = some (.floatLanes bits n) ∧
       (bits = 32 ∨ bits = 64) ∧ 0 < n ∧ n ≤ 64 ∧ op.typed l d t bits n
 
@@ -141,12 +140,14 @@ theorem Lanes.adequate (ok : Lanes.decode l d t op = some (a,fields))
   · contradiction
 
 def binaryOp (l : Layout) (d ty op x y : Nat) (span : Span) : Decoded := Id.run do
-  if op = 19 then return FloatOp.decode l d (.divide ty x y)
   if nth l.regs x ≠ some ty ∨ nth l.regs y ≠ some ty then return none
-  if let some (.float _) := nth l.types ty then
-    if 21 ≤ op ∧ op ≤ 26 ∧ l.reg d = some .boolean then return pureResult l d
-    if 16 ≤ op ∧ op ≤ 18 ∧ nth l.regs d = some ty then return pureResult l d
-    return none
+  if let some (.float w) := nth l.types ty then
+    let some f := FP.ofWidth w | return none
+    if !FP.binaryTag op then return none
+    if 21 ≤ op then
+      if l.reg d ≠ some .boolean then return none
+    else if nth l.regs d ≠ some ty then return none
+    return plainOp (.fp (.reg d) (.binary f op x y))
   let some (.number t) := nth l.types ty | return none
   if 21 ≤ op ∧ op ≤ 26 then
     if (nth l.regs d).bind (nth l.types) = some .boolean then
@@ -158,9 +159,27 @@ def binaryOp (l : Layout) (d ty op x y : Nat) (span : Span) : Decoded := Id.run 
   if op matches 5 | 6 | 7 | 9 | 10 | 11 | 34 | 35 then return plainOp (.binary d t op x y)
   return none
 
--- Integer casts retain their word semantics. Conversion to f32 or f64
--- can round, so only a fresh, uninterpreted destination is available.
-def castResult (l : Layout) (d a b k x : Nat) : Decoded :=
+def mathOp (l : Layout) (d : Nat) (t : Kind) (tag x : Nat) : Decoded := do
+  let .float w := t | none
+  guard (tag < 5 ∧ l.reg x = some t ∧ l.reg d = some t)
+  plainOp (.fp (.reg d) (.math (← FP.ofWidth w) tag x))
+
+-- k = 9 transports the encoding of either signedness. Numeric casts
+-- check signedness at the integer end and round at the destination.
+def floatCast (d x k w : Nat) (t : Integer) (toWord : Bool) : Decoded := do
+  let f ← FP.ofWidth w
+  if k = 9 then
+    guard (t.bits = w)
+    return (.fp (.reg d) (.bitcast f x),[])
+  guard (t.bits = 8 ∨ t.bits = 16 ∨ t.bits = 32 ∨ t.bits = 64)
+  if toWord then
+    guard (k = if t.signed then 5 else 6)
+    plainOp (.fp (.reg d) (.toInt f t x))
+  else
+    guard (k = if t.signed then 3 else 4)
+    plainOp (.fp (.reg d) (.fromInt f t x))
+
+def castOp (l : Layout) (d a b k x : Nat) : Decoded :=
   if nth l.regs x = some a ∧ nth l.regs d = some b then
     match nth l.types a, nth l.types b with
     | some (.number t),some (.number u) =>
@@ -168,58 +187,16 @@ def castResult (l : Layout) (d a b k x : Nat) : Decoded :=
           (k = 2 ∧ u.bits < t.bits) ∨ (k = 9 ∧ t.bits = u.bits) then
         plainOp (.cast d t u x)
       else none
-    | some (.number t),some (.float w) =>
-      if t.bits ≤ 64 ∧ (w = 32 ∨ w = 64) ∧ ((k = 3 ∧ t.signed) ∨ (k = 4 ∧ !t.signed)) then
-        plainOp (.pureOpaque d 0)
-      else none
+    | some (.number t),some (.float w) => floatCast d x k w t false
+    | some (.float w),some (.number t) => floatCast d x k w t true
+    | some (.float sw),some (.float dw) => do
+      guard ((k = 7 ∧ sw < dw) ∨ (k = 8 ∧ dw < sw))
+      plainOp (.fp (.reg d) (.convert (← FP.ofWidth sw) (← FP.ofWidth dw) x))
     | _,_ => none
   else none
 
--- A bitcast can transport every encoding unchanged. Only the unsigned
--- destination has a word bound, independent of all facts about the source.
-def bitKind (bits : Nat) (word : Bool) : Kind :=
-  if word then .number ⟨bits,false⟩ else .float bits
-
-def floatBits (l : Layout) (d a b x bits : Nat) (toWord : Bool) : Decoded :=
-  if (bits = 32 ∨ bits = 64) ∧ nth l.regs x = some a ∧ nth l.regs d = some b ∧
-      nth l.types a = some (bitKind bits !toWord) ∧ nth l.types b = some (bitKind bits toWord) then
-    plainOp (.pureOpaque d (if toWord then bits else 0))
-  else none
-
-theorem floatBits_adequate {bits : Nat} (ok : floatBits l d a b x bits toWord = some (op,fields))
-    (hit : fetch p (point s) = some i) (act : i.action = op) (w : World) :
-    (bits = 32 ∨ bits = 64) ∧ nth l.regs x = some a ∧ nth l.regs d = some b ∧
-    nth l.types a = some (bitKind bits !toWord) ∧ nth l.types b = some (bitKind bits toWord) ∧
-    fields = [] ∧
-    (∀ n, n < 2^bits → Step (dispatch p) (.run s,w) (.run (write s d n),w)) ∧
-    ∀ j, Step (dispatch p) (.run s,w) j ↔
-      ∃ v, (.run (s.write (.reg d) (Packets.result (if toWord then bits else 0) v)),w) = j := by
-  unfold floatBits at ok
-  split at ok
-  · next typed =>
-    cases ok
-    obtain ⟨width,src,dst,fromTy,toTy⟩ := typed
-    have h : dispatch p (.run s,w) = Packets.Op.assign (.reg d) (if toWord then bits else 0) := by
-      simp only [dispatch,hit,execute,act]; rfl
-    refine ⟨width,src,dst,fromTy,toTy,rfl,?_,fun _ => assign_iff h⟩
-    intro n lt
-    apply (assign_iff h).mpr
-    refine ⟨.word n,?_⟩
-    cases toWord
-    · rfl
-    · rcases width with rfl | rfl <;>
-        exact congrArg (fun v => (Control.run (write s d v),w)) (Nat.mod_eq_of_lt lt)
-  · contradiction
-
-def castOp (l : Layout) (d a b k x : Nat) : Decoded := Id.run do
-  if k = 7 then return FloatOp.decode l d (.widen a b x)
-  if k = 9 then
-    if let some (.float w) := nth l.types a then return floatBits l d a b x w true
-    if let some (.float w) := nth l.types b then return floatBits l d a b x w false
-  return castResult l d a b k x
-
 -- 2^127 is finite in both formats. Even the magnitude of the most
--- negative signed input fits below it. No exact rounding law is assumed.
+-- negative signed input fits below it.
 theorem floatCast_range {t : Integer} (size : t.bits ≤ 64) (raw : n < t.modulus) :
     (t.value n).natAbs < 2^127 := by
   have limit : t.modulus < 2^127 :=
@@ -230,38 +207,6 @@ theorem floatCast_range {t : Integer} (size : t.bits ≤ 64) (raw : n < t.modulu
     exact Nat.lt_of_le_of_lt (Nat.sub_le ..) limit
   · rw [Int.natAbs_natCast]
     exact Nat.lt_trans raw limit
-
-theorem floatCast_checked (ok : castResult l d a b k x = some (.pureOpaque dst width,fields)) :
-    dst = d ∧ width = 0 ∧ fields = [] ∧ nth l.regs x = some a ∧ nth l.regs d = some b ∧
-      ∃ t w, nth l.types a = some (.number t) ∧ nth l.types b = some (.float w) ∧
-        (w = 32 ∨ w = 64) ∧ ((k = 3 ∧ t.signed) ∨ (k = 4 ∧ !t.signed)) ∧
-        ∀ n, n < t.modulus → (t.value n).natAbs < 2^127 := by
-  unfold castResult at ok
-  split at ok
-  · next regs =>
-    split at ok
-    · split at ok <;> cases ok
-    · next t w src dest =>
-      split at ok
-      · next good =>
-        cases ok
-        exact ⟨rfl,rfl,rfl,regs.1,regs.2,t,w,src,dest,good.2.1,good.2.2,
-          fun _ => floatCast_range good.1⟩
-      · contradiction
-    · contradiction
-  · contradiction
-
--- Every possible conversion result is admitted. Every step preserves
--- the world, the caller and every location except this destination.
-theorem floatCast_frame (ok : castResult l d a b k x = some (.pureOpaque dst width,fields))
-    (hit : fetch p (point s) = some i) (op : i.action = .pureOpaque dst width) (w : World) :
-    (∀ j, Step (dispatch p) (.run s,w) j ↔ ∃ v, (.run (s.write (.reg d) v),w) = j) ∧
-      ∀ v, (s.write (.reg d) v).saved = s.saved ∧
-        ∀ y, y ≠ .reg d → (s.write (.reg d) v).frame.get y = s.frame.get y := by
-  obtain ⟨rfl,rfl,_⟩ := floatCast_checked ok
-  have h : dispatch p (.run s,w) = Packets.Op.assign (.reg dst) 0 := by
-    simp only [dispatch,hit,execute,op]; rfl
-  exact ⟨fun _ => assign_iff h,fun v => ⟨rfl,fun y ne => (assign_frame s _ y v ne).1⟩⟩
 
 def Layout.leaf (l : Layout) (t : Nat) : Option Leaf := do
   let k ← nth l.types t
@@ -332,35 +277,10 @@ def fieldOp (l : Layout) (p : Place) (v : Nat) (load : Bool) (take := false) : D
     guard (load && l.recordBuffer (some root) p.path)
     pureResult l v
 
--- A copied scalar slice element is a word of raw bits. The index and
--- the selected pattern must fit their respective register widths.
-def floatRead (l : Layout) (slot d : Nat) (i : Index) : Bool :=
-  decide (l.slot slot = some (.slice i.elem) ∧ nth l.regs d = some i.elem ∧
-    l.reg i.reg = some (.number ⟨64,false⟩) ∧ (i.mode = .checked ∨ i.mode = .proved) ∧
-    (nth l.types i.elem = some (.float 32) ∨ nth l.types i.elem = some (.float 64)))
-
-theorem floatRead_sound (ok : floatRead l slot d i = true)
-    (elem : nth l.types i.elem = some (.float width))
-    (live : view s m slot (some ⟨width,.slice none⟩) = some a)
-    (index : operand s 64 i.reg = some n) (raw : n < a.size → a.read n < 2^width) (o : Origin) :
-    l.slot slot = some (.slice i.elem) ∧ nth l.regs d = some i.elem ∧
-    l.reg i.reg = some (.number ⟨64,false⟩) ∧
-    (width = 32 ∨ width = 64) ∧
-    (Precondition (.load d slot i.reg ⟨width,.slice none⟩) s m ↔ n < a.size) ∧
-    (n < a.size → checked s m o (.load d slot i.reg ⟨width,.slice none⟩) i.mode =
-      .tick (.run (write s d (a.read n))) m) ∧
-    (a.size ≤ n → checked s m o (.load d slot i.reg ⟨width,.slice none⟩) .checked = finish s m (.trap 3 o) ∧
-      checked s m o (.load d slot i.reg ⟨width,.slice none⟩) .proved = finish s m (.proofGap o)) := by
-  unfold floatRead at ok
-  obtain ⟨root,dest,ix,mode,sizes⟩ := of_decide_eq_true ok
-  refine ⟨root,dest,ix,by simpa [elem] using sizes,?_,?_,?_⟩
-  · by_cases h : n < a.size
-    · simp [Precondition,Check.eval,live,index,readAt,guard,h,raw h]
-    · simp [Precondition,Check.eval,live,index,readAt,h]
-  · intro h
-    rcases mode with eq | eq <;> simp [eq,checked,checked.resolve,Check.eval,live,index,readAt,guard,h,raw h]
-  · intro h
-    simp [checked,checked.resolve,Check.eval,live,index,readAt,Nat.not_lt.mpr h]
+def indexLoad (l : Layout) (slot d : Nat) (i j : Index) (through : Option Nat) : Decoded := do
+  guard (i.reg = j.reg ∧ i.elem = j.elem ∧ i.mode = j.mode)
+  let shape ← l.indexed slot i.elem i.reg d i.mode through
+  return (.guard (.load d slot i.reg shape) i.mode,[j.span,i.span])
 
 -- A Read has a loan id after its ownership place. Compare the actual
 -- projections, ignoring only the distinct byte positions of their tags.
@@ -433,17 +353,16 @@ def loadOp (l : Layout) (own : Option Ownership) (d : Nat) (p : Place) : Decoded
       return borrowedRead l d p.slot t u i j
     if p.path ≠ q.path then return none
     if p.path.isEmpty && nth l.slots p.slot == nth l.regs d then
-      return plainOp (.copy (.reg d) (.slot p.slot) false)
+      return transport (l.slot p.slot) (.reg d) (.slot p.slot) false
     return none
   if dst ≠ d ∨ p.slot ≠ q.slot then return none
   match p.path,q.path with
   | [],[] =>
     if nth l.slots p.slot ≠ nth l.regs d then return none
-    return plainOp (.copy (.reg d) (.slot p.slot) false)
-  | [.index i],[.index j] =>
-    let some shape := l.indexed p.slot i.elem i.reg d (floatRead l p.slot d i) | return none
-    if i.reg = j.reg ∧ i.elem = j.elem ∧ i.mode = j.mode then
-      return some (.guard (.load d p.slot i.reg shape) i.mode,[j.span,i.span])
+    return transport (l.slot p.slot) (.reg d) (.slot p.slot) false
+  | [.index i],[.index j] => return indexLoad l p.slot d i j none
+  | [.deref t false,.index i],[.deref u false,.index j] =>
+    if t = u then return indexLoad l p.slot d i j (some t)
     return none
   | _,_ => return none
 
@@ -461,10 +380,10 @@ def storeOp (l : Layout) (own : Option Ownership) (p : Place) (v : Nat) : Decode
   match p.path with
   | [] =>
     if nth l.slots p.slot ≠ nth l.regs v then return none
-    return plainOp (.copy (.slot p.slot) (.reg v) consume)
+    return transport (l.slot p.slot) (.slot p.slot) (.reg v) consume
   | [.index i] =>
     if own.isSome then return none
-    let some shape := l.indexed p.slot i.elem i.reg v | return none
+    let some shape := l.indexed p.slot i.elem i.reg v i.mode | return none
     return some (.guard (.store p.slot i.reg v shape) i.mode,[i.span])
   | _ => return fieldOp l p v false consume
 
@@ -533,7 +452,9 @@ def makeTuple (l : Layout) (d ty : Nat) (args : List Nat) : Decoded := do
   | .tuple ts => makeFields l d .tuple ts args
   | .array elem n =>
     guard (args.length = n ∧ args.all fun r => nth l.regs r == some elem)
-    plainOp (.array d (← nth l.types elem).wordWidth args)
+    let k ← nth l.types elem
+    if let .float w := k then guard ((FP.ofWidth w).isSome)
+    plainOp (.array d k.wordWidth args)
   | _ => none
 
 def enumTagOp (l : Layout) (d decl src : Nat) : Decoded := do
@@ -557,12 +478,12 @@ def project (l : Layout) (own : Option Ownership) : Operation → Decoded
   | .Const d (.scalar k v) => literal l d k v
   | .Copy d x => do
     let some (.reg a b) := own | none
-    guard (d = a ∧ x = b.reg ∧ b.kind ≠ 1)
-    plainOp (.copy (.reg d) (.reg x) false)
+    guard (d = a ∧ x = b.reg ∧ b.kind ≠ 1 ∧ nth l.regs d = nth l.regs x)
+    transport (l.reg d) (.reg d) (.reg x) false
   | .Unary d t (k,s) x => unaryOp l d t k x s
   | .Binary d t (k,s) x y => binaryOp l d t k x y s
   | .Cast d a b k x => castOp l d a b k x
-  | .MathUnary d t k x => FloatOp.decode l d (.math t k x)
+  | .MathUnary d t k x => mathOp l d t k x
   | .LaneBinary d t k x y => Lanes.decode l d t (.binary k x y)
   | .LaneSplat d t x => Lanes.decode l d t (.splat x)
   | .LaneOp (some d) t 4 [mask,x,y] none .proved => Lanes.decode l d t (.select mask x y)
@@ -584,7 +505,7 @@ def project (l : Layout) (own : Option Ownership) : Operation → Decoded
     variantOp l d decl k i (.reg src)
   | .MakeArrayRepeat d elem n src => do
     guard (nth l.regs src = some elem ∧ l.reg d = some (.array elem n))
-    plainOp (.fill d n src (← l.elementWidth elem))
+    plainOp (.fill d n src (← l.elementWidth elem true))
   | .ExtractEnumTag d decl src => enumTagOp l d decl src
   | .LoadPlace d p => loadOp l own d p
   | .StorePlace p v => storeOp l own p v
@@ -598,7 +519,7 @@ def project (l : Layout) (own : Option Ownership) : Operation → Decoded
     let some (.take a (.root ⟨b,[]⟩)) := own | none
     guard (d = a ∧ s = b ∧ nth l.regs d = nth l.slots s ∧ (l.slot s).isSome ∧
       nth l.slotKinds s ≠ some 4 ∧ nth l.slotKinds s ≠ some 5)
-    plainOp (.copy (.reg d) (.slot s) true)
+    transport (l.slot s) (.reg d) (.slot s) true
   | .StrConst d xs => do
     guard (l.reg d = some .text ∧ validText xs)
     plainOp (.strConst d xs)
@@ -624,8 +545,14 @@ def project (l : Layout) (own : Option Ownership) : Operation → Decoded
   | .BufGet d (.place p) i (b,s) take => bufferAccess l p i d true take b s
   | .BufSet p i v (b,s) take => bufferAccess l p i v false take b s
   | .SliceLen d p => do
-    guard (p.path.isEmpty ∧ l.reg d = some (.number ⟨64,false⟩))
-    let (elem,storage) ← l.sequence p.slot
+    guard (l.reg d = some (.number ⟨64,false⟩))
+    let (elem,storage) ← match p.path with
+      | [] => l.sequence p.slot
+      | [.deref ty false] => do
+        let pair ← l.floatView p.slot ty
+        guard (pair.2 = .slice none)
+        some pair
+      | _ => none
     plainOp (.length d p.slot (some ⟨← l.elementWidth elem true,storage⟩))
   -- Calls stay open until the callee frame and signature are available.
   | _ => none
@@ -637,24 +564,39 @@ structure Row where
   bodyStart : Nat
   bodyLen : Nat
 
--- Invalid writes and buffer or string IndexMax have no row. A valid operation
--- outside the concrete fragment keeps its full payload as a request.
-def rowAction (l : Layout) (own : Option Ownership) (op : Operation) (payload : List Nat) : Decoded := do
-  match op with
+-- Invalid writes and buffer or string IndexMax have no row.
+def rowPermitted (l : Layout) : Operation → Option Unit
   | .StorePlace p _ => guard (!l.immutableWrite p)
   | .BufGet _ _ _ (.indexMax _,_) _ | .BufSet _ _ _ (.indexMax _,_) _
   | .StrByte _ _ _ (.indexMax _,_) => none
   | .BufSet p .. => guard (nth l.slotKinds p.slot ≠ some 4)
   | _ => pure ()
+
+-- A valid operation outside the concrete fragment keeps its full
+-- payload as a request. Only five projections check an ownership row.
+def rowAction (l : Layout) (own : Option Ownership) (op : Operation) (payload : List Nat) : Decoded := do
+  rowPermitted l op
   let decoded := project l own op
-  let recognized := match op with
-    | .Copy .. | .TakeSlot .. | .LoadPlace .. | .StorePlace .. | .DropSlot .. => decoded
-    | _ => if own.isNone then decoded else none
+  let owned := op matches .Copy .. | .TakeSlot .. | .LoadPlace .. | .StorePlace .. | .DropSlot ..
+  let recognized := if owned || own.isNone then decoded else none
   let (action,fields) := recognized.getD (.effect payload,[])
   let action := match action with
     | .variantRead d id src k field _ => Action.variantRead d id src k field payload
     | other => other
   return (action,fields)
+
+-- A failed projection cannot turn a raw opcode or its ownership bytes
+-- into a rewrite site. The wire reader may instead reject the entire row.
+theorem unmodeled_row (outside : project l own op = none)
+    (parsed : rowAction l own op payload = some (action,fields)) :
+    action = .effect payload ∧ fields = [] := by
+  delta rowAction at parsed
+  obtain ⟨_,_,h⟩ := Option.bind_eq_some_iff.mp parsed
+  rw [outside] at h
+  dsimp only at h
+  rw [ite_self] at h
+  cases h
+  exact ⟨rfl,rfl⟩
 
 def instruction (l : Layout) (ids : Locals) : Read Row := do
   let bytes ← get

@@ -170,6 +170,22 @@ theorem permute {rs ts : List Request} (order : rs.Perm ts) (src dst : List Nat)
 def Authorized (p : Code) (rs : List Request) (entry : Config) :=
   ∀ r ∈ rs, ∀ s w, ReachableAt p entry r.site s w → Precondition r.check s w.memory
 
+-- No guard at the very next instruction can rely on a frame surviving
+-- an open request. One legal reply clears every register and slot.
+theorem request_refuses_next (seen : Reachable p entry (.run s,w))
+    (req : dispatch p (.run s,w) = Packets.Op.request payload)
+    (mem : r ∈ rs) (next : point (advance s) = r.site) : ¬ Authorized p rs entry := by
+  let empty : Values := fun _ => none
+  let reply : Reply := ⟨.resume empty,w.memory.heap,[],[]⟩
+  let t : State := {s with frame := ⟨s.frame.block,s.frame.pc+1,empty⟩}
+  let u : World := {w with history := .interaction (point s) payload []::w.history}
+  have hit : Reachable p entry (.run t,u) := .step seen (request_step req reply)
+  have missing (c : Check) : c.eval t u.memory = none := by cases c <;> rfl
+  intro ok
+  obtain ⟨_,h⟩ := ok r mem t u ⟨hit,next⟩
+  rw [missing] at h
+  contradiction
+
 theorem Exact.safe (h : Exact p rs src dst) (auth : Authorized p.code rs entry) :
     Safe p.code (sites rs) entry := by
   intro k mem s w visit i c hit op
@@ -243,6 +259,7 @@ def interior (s : State) (m : Memory) : Action → Prop
   | .guard (.bufSet slot _ _ width shared) _ => shared = false ∧
       ∃ n a, s.frame.get (.slot slot) = some (.buffer (.word width) n a)
   | .copy _ x _ => ∃ v, s.frame.get x = some v
+  | .fp _ op => ∃ v, op.eval s = some v
   | .complement _ w x => ∃ v, operand s w x = some v
   | .cast _ t _ x | .negWrap _ t x => ∃ v, operand s t.bits x = some v
   | .fill _ n x w => ∃ v, initializer s w n x = some v
@@ -337,7 +354,7 @@ theorem Body.Verified.frame_step {b : Body} {u : World} (v : b.Verified known n 
   | branch =>
     rw [op] at operands
     rcases operands with h | h <;> simp only [resolveCall,op,execute,h] <;> exact .tick ⟨rfl,rfl,rfl⟩
-  | copy | complement | negWrap | cast | fill | switch | length | bufLen | bufField | binary
+  | copy | fp | complement | negWrap | cast | fill | switch | length | bufLen | bufField | binary
   | make | array | extract | update | enumTag | strLen | strEq | baked =>
     rw [op] at operands
     obtain ⟨_,h⟩ := operands

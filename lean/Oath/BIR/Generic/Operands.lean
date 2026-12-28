@@ -172,7 +172,7 @@ def Layout.sequence (l : Layout) (slot : Nat) : Option (Nat × Storage) :=
 
 def Kind.wordWidth : Kind → Option Nat
   | .number t => some t.bits
-  | .float w => some w
+  | .float w => (FP.ofWidth w).map FP.width
   | .boolean => some 1
   | _ => none
 
@@ -183,10 +183,27 @@ def Layout.elementWidth (l : Layout) (elem : Nat) (floats := false) : Option Nat
   | some (.float w) => if floats ∧ (w = 32 ∨ w = 64) then some w else none
   | _ => none
 
-def Layout.indexed (l : Layout) (slot elem idx v : Nat) (floats := false) : Option Shape := do
-  let (t,storage) ← l.sequence slot
+-- A view must be dereferenced explicitly and the type of the referent
+-- occurs in both copies of the place. A direct index on a view is invalid.
+def Layout.floatView (l : Layout) (slot ty : Nat) : Option (Nat × Storage) := do
+  guard (l.slot slot = some (.view ty) ∧ nth l.slotKinds slot = some 4)
+  let (elem,extent) ← match ← nth l.types ty with
+    | .array t n => some (t,some n)
+    | .slice t => some (t,none)
+    | _ => none
+  let .float w ← nth l.types elem | none
+  guard ((FP.ofWidth w).isSome)
+  return (elem,.slice extent)
+
+def Layout.sequenceAt (l : Layout) (slot : Nat) : Option Nat → Option (Nat × Storage)
+  | none => l.sequence slot
+  | some ty => l.floatView slot ty
+
+def Layout.indexed (l : Layout) (slot elem idx v : Nat) (mode : Bounds)
+    (through : Option Nat := none) : Option Shape := do
+  let (t,storage) ← l.sequenceAt slot through
   guard (t = elem ∧ nth l.regs v = some elem ∧ l.reg idx = some (.number ⟨64,false⟩))
-  return ⟨← l.elementWidth elem floats,storage⟩
+  return ⟨← l.elementWidth elem (decide (mode = .checked ∨ mode = .proved)),storage⟩
 
 structure Index where
   reg : Nat

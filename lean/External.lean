@@ -148,12 +148,12 @@ def main (args : List String) : IO Unit := do
            "budget"].all (fun n => refusals.contains s!"Refusal.{n}") do
     throw (IO.userError "incomplete universal refusal or kernel smoke suite")
   let base := #["Oath","Oath.Examples","Refusal","Checks.PrimeSpec","Checks.Multisite","Checks.Scalars",
-    "Checks.Arrays","Checks.Storage","Checks.Aggregates","Checks.CallStack"]
+    "Checks.Arrays","Checks.Storage","Checks.Aggregates","Checks.CallStack","Checks.Floats"]
   let names := names ++ refusals
   let generic := names.filter fun n => n.startsWith "Oath.BIR.Generic." ||
     n.startsWith "Checks.Multisite." || n.startsWith "Checks.Scalars." || n.startsWith "Checks.Arrays." ||
     n.startsWith "Checks.Storage." || n.startsWith "Checks.Aggregates." || n.startsWith "Checks.CallStack." ||
-    n.startsWith "Refusal.batch_" || n.startsWith "Refusal.generic_"
+    n.startsWith "Checks.Floats." || n.startsWith "Refusal.batch_" || n.startsWith "Refusal.generic_"
   unless ["bits_range","digit_succ","bits_digit","Integer.positive","Integer.encode_range",
           "Integer.encode_nat","Integer.encode_value","Integer.halves","Integer.fits_iff",
           "Integer.value_fits","Integer.encode_small","Integer.encode_negative","Integer.value_encode",
@@ -234,6 +234,18 @@ def main (args : List String) : IO Unit := do
       ["helper","nested","blame","call_refusal"].all
         (fun n => generic.contains s!"Refusal.generic_{n}") do
     throw (IO.userError "incomplete linked call, continuation, summary or blame proofs")
+  unless ["FP.halfway","FP.below_half","FP.above_half","FP.ofWidth_iff","FP.mag_lt","FP.sign_lt",
+          "FP.infinity_lt","FP.nan_lt","FP.negate_lt","FP.pack_lt","FP.round_lt","FP.root_lt",
+          "FP.binary_lt","FP.comparison_lt","FP.math_lt","FP.toInt_lt","FP.convert_lt","FP.sign_mag",
+          "FP.negate_twice","FP.Op.eval_width","FP.Op.step","FP.Op.refused","FP.move_iff",
+          "FP.binary_iff","FP.math_iff","FP.bitcast_roundtrip","V31.float_literal","V31.float_unary",
+          "V31.float_binary","V31.float_convert","V31.view_load_decode","V31.Layout.floatView_sound",
+          "V31.view_length_decode","V31.float_indexed","V31.floatWrite_sound","V31.unmodeled_row",
+          "Batch.request_refuses_next"].all (fun n => generic.contains s!"Oath.BIR.Generic.{n}") &&
+      ["arithmetic","comparisons","math_results","cast_results","transport_bits","memory","malformed",
+        "open_guard","converted_index"].all (fun n => generic.contains s!"Checks.Floats.{n}") &&
+      ["floats","float_refusal"].all (fun n => generic.contains s!"Refusal.generic_{n}") do
+    throw (IO.userError "incomplete scalar float, bitcast, element access or refusal proofs")
   unless ["V31.inventory","V31.decode_linked","Loans.bracket","Memory.frame","opaque_step","blame_rewrite",
           "V31.floatCast_range","V31.floatCast_checked","V31.floatCast_frame",
           "V31.FloatOp.sound","V31.floatBits_adequate","V31.Lanes.adequate","V31.floatRead_sound",

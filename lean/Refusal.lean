@@ -8,6 +8,7 @@ import Checks.Arrays
 import Checks.Storage
 import Checks.Aggregates
 import Checks.CallStack
+import Checks.Floats
 import Oath.BIR.Release
 import Oath.BIR.Reference
 import Oath.BIR.ViewTotal
@@ -190,6 +191,19 @@ theorem generic_blame :
 theorem generic_call_refusal :
     CallStack.mismatches nestedBIR = true ∧ CallStack.noSummary nestedBIR = true := by
   exact ⟨by decide +kernel,by decide +kernel⟩
+
+def lanesBIR : List Nat := fixture% "lanes"
+
+theorem generic_floats :
+    Multisite.laneFrame lanesBIR = true ∧ Floats.scalarPrefix lanesBIR = true ∧
+    Multisite.trackFrame trackBIR = true := by
+  exact ⟨by decide +kernel,by decide +kernel,by decide +kernel⟩
+
+theorem generic_float_refusal :
+    Floats.openTrack trackBIR = true ∧
+    ¬ Generic.Batch.Authorized Floats.badCode [Floats.nextLoad] Floats.entry ∧
+    ¬ Generic.Batch.Authorized (Floats.accessCode 6) [Floats.nextLoad] Floats.entry := by
+  exact ⟨by decide +kernel,Floats.open_guard.2.2.2,Floats.converted_index.1⟩
 
 -- The overflowing sum lies outside the consumer domain. Its observed
 -- trap alone cannot refute that claim. Instead, show that the missing
@@ -681,6 +695,8 @@ end Refusal
 #print axioms Refusal.generic_nested
 #print axioms Refusal.generic_blame
 #print axioms Refusal.generic_call_refusal
+#print axioms Refusal.generic_floats
+#print axioms Refusal.generic_float_refusal
 #print axioms Refusal.cell_gap
 #print axioms Refusal.visits_run
 #print axioms Refusal.late_run
@@ -714,7 +730,8 @@ run_cmd
               ``Refusal.generic_loans, ``Refusal.generic_borrow, ``Refusal.generic_fields,
               ``Refusal.generic_variants, ``Refusal.generic_baked, ``Refusal.generic_text,
               ``Refusal.generic_data_refusal, ``Refusal.generic_helper, ``Refusal.generic_nested,
-              ``Refusal.generic_blame, ``Refusal.generic_call_refusal] do
+              ``Refusal.generic_blame, ``Refusal.generic_call_refusal,
+              ``Refusal.generic_floats, ``Refusal.generic_float_refusal] do
     for ax in ← collectAxioms thm do
       unless [``propext, ``Quot.sound].contains ax do
         throwError "{thm} depends on forbidden axiom {ax}"

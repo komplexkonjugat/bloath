@@ -71,7 +71,7 @@ def allowed (d : EnumSwitch) (b pc : Nat) : Action → Bool
     decide (pc = 0 ∧ decl = d.decl ∧ slot = d.temp ∧ d.cases.lookup k = some b) &&
       (nth d.arities k).any (fun n => decide (field < n))
   | .jump t => decide (t ≠ 0 ∧ t ≠ d.fallback) && d.cases.all (fun c => c.2 != t)
-  | .ret .. | .literal .. | .baked .. | .copy .. | .drop .. | .cast .. | .binary .. | .complement .. | .negWrap ..
+  | .ret .. | .literal .. | .baked .. | .copy .. | .fp .. | .drop .. | .cast .. | .binary .. | .complement .. | .negWrap ..
   | .empty .. | .fill .. | .length .. | .bufLen .. | .bufField .. | .strLen .. | .pureOpaque ..
   | .pureStore .. | .enumTag .. | .make .. | .array .. | .extract .. | .update .. | .strConst .. | .strEq .. => true
   | _ => false
@@ -173,7 +173,7 @@ theorem Checked.keeps {d : EnumSwitch} {s : State} {w : World} (v : d.Checked p)
     refine .tick ⟨a.id,nz,ne,fun k _ edge => ?_⟩ rfl
     exact False.elim (bne_iff_ne.mp (List.all_eq_true.mp away (k,_) (member edge)) rfl)
   case drop => exact .tick ⟨a.id,a.outside,a.safe,fun _ bad => nomatch bad⟩ rfl
-  case copy | complement | negWrap | cast | fill | length | bufLen | bufField | binary
+  case copy | fp | complement | negWrap | cast | fill | length | bufLen | bufField | binary
     | make | array | extract | update | enumTag | strLen | strEq | baked =>
     obtain ⟨_,eq⟩ := live
     rw [eq]

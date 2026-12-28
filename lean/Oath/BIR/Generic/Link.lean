@@ -17,13 +17,14 @@ def Layout.input (l : Layout) (ty : Nat) : Option Input := do
   match k with
   | .unit => return .leaf (.word 0)
   | .number t => return .leaf (.word t.bits)
+  | .float _ => return .leaf (.word (← k.wordWidth))
   | .boolean => return .leaf (.word 1)
   | .text => return .leaf .text
   | .tuple .. | .record .. =>
     let (form,items) ← l.parts k
     return .fields form (← items.mapM l.leaf)
-  | .slice elem => return .slice (← l.elementWidth elem) none
-  | .array elem n => return .slice (← l.elementWidth elem) (some n)
+  | .slice elem => return .slice (← l.elementWidth elem true) none
+  | .array elem n => return .slice (← l.elementWidth elem true) (some n)
   | _ => none
 
 def Layout.actual (l : Layout) (ty : Nat) : Argument → Option (Loc × FieldPath)
