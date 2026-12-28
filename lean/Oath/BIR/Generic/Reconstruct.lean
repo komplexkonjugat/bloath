@@ -178,7 +178,4 @@ def slots : List (Nat × Ty) → Nat → Nat → Option Register
 def initial (l : Layout) : Store :=
   ⟨0,0,fun | .slot j => slots l.params 0 j | .reg _ => none⟩
 
-def reconstruct (m : V31.Module) (l : Layout) (fuel : Nat) : Option Path :=
-  (walk m.image.code l fuel fuel (initial l)).map Prod.fst
-
 end Oath.BIR.Generic.Scalar

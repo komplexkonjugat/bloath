@@ -172,20 +172,24 @@ theorem matched_iff {as : List Argument} {ps : List Parameter} {l : Layout}
         | cons bound more => simp only [bound,(ih tail).mpr more]; rfl
 
 theorem binding_typed {l : Layout} (bound : l.binding slots a p = some b) :
-    a.readOnly l ∧ p.convention = 0 ∧ b.slot = p.slot ∧ l.input p.ty = some b.type ∧
+    (p.convention = 0 ∨ p.convention = 2) ∧ b.slot = p.slot ∧ l.input p.ty = some b.type ∧
     l.actual p.ty a = some (b.src,b.path) ∧
     ∃ slot, nth slots p.slot = some slot ∧ slot.id = p.slot ∧ slot.ty = p.ty ∧
-      slot.kind = parameterKind b.type := by
+      a.transfers l p b.type slot.kind = true := by
   delta Layout.binding at bound
   simp [guard,Option.bind_eq_some_iff,-beq_iff_eq,-not_and] at bound
-  obtain ⟨⟨read,conv⟩,slot,here,t,input,⟨id,ty,kind⟩,src,path,actual,rfl⟩ := bound
-  exact ⟨read,Nat.eq_of_beq_eq_true conv,rfl,input,actual,slot,here,id,ty,kind⟩
+  obtain ⟨slot,here,t,input,⟨id,ty,kind⟩,src,path,actual,rfl⟩ := bound
+  refine ⟨?_,rfl,input,actual,slot,here,id,ty,kind⟩
+  rcases Bool.or_eq_true_iff.mp kind with read | moved
+  · exact .inl (Nat.eq_of_beq_eq_true (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp read).1).2)
+  · have byValue := (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp moved).1).1
+    exact .inr (Nat.eq_of_beq_eq_true (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp byValue).1).1)
 
 theorem Matched.slots (paired : Matched l decls as ps bs) :
     bs.length = ps.length ∧ bs.map Binding.slot = ps.map Parameter.slot := by
   induction paired with
   | nil => exact ⟨rfl,rfl⟩
-  | cons head _ ih => simp [ih.1,ih.2,(binding_typed head).2.2.1]
+  | cons head _ ih => simp [ih.1,ih.2,(binding_typed head).2.1]
 
 theorem call_typed {f : Function} (ok : f.call l d args bytes = some op) :
     f.signature l d args ∧ ∃ t bs, l.input f.result = some t ∧ Matched l f.slots args f.params bs ∧
