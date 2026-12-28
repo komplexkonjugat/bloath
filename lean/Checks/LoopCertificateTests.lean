@@ -35,7 +35,45 @@ private def contractChecks (dir : System.FilePath) : IO Unit := do
   let stuck := bytes.set (f+517) 0
   require "countdown: zero decrement"
     (result stuck countdown.name 1 64 8 .contract == some .fault &&
-     !Loops.Contract.validate countdown stuck 64 m)
+      !Loops.Contract.validate countdown stuck 64 m)
+
+private def flagChecks (r : Runner) (dir : System.FilePath) : IO Unit := do
+  let bytes ← faultBytes "first"
+  let c := flagContract
+  let (m,ps) ← contract dir "first"
+  let some a := Loops.recover bytes c.name 128 | throw (IO.userError "first link")
+  let [cut] := a.plan.cuts | throw (IO.userError "first cut")
+  require "first: captured array, carried cursor and checked Exact and Live"
+    (cut.arrays == [(8,8)] && cut.cells == [(9,.num .u64)] &&
+      checkModule 2000000 m ps && Loops.Contract.validate c bytes 128 m)
+  for (xs,i,steps) in [([0,0,1,1,0,0,0,0],2,66),(c.witness,8,146)] do
+    let visit := Loops.run .contract (Scalar.values xs) a.path
+    let entry := Scalar.start a.plan.signature (Scalar.values xs) .contract
+    require "first: visit bound and independent machine execution"
+      (visit i == .fault && visit (i+1) == .returned i &&
+        Scalars.run a.image.image.code entry steps == some (.word i))
+  require "first: normal exit at seven violates the independent first-hit claim"
+    (resultFor (shortExit bytes) c.name c.witness 128 8 .contract == some (.returned 7) &&
+      !Loops.Contract.validate c (shortExit bytes) 128 m &&
+      !Loops.Contract.validate {c with post := .firstHit 8 none} bytes 128 m)
+  -- The expanded bodies still type-check. The consumer must independently
+  -- identify the definitions whose meanings it uses to interpret the roots.
+  for i in [219,220] do
+    let some d := m[i]? | throw (IO.userError "missing first-hit definition")
+    let some body := d.definition | throw (IO.userError "opaque first-hit definition")
+    let n := body.length
+    let expanded := body ++ [.con .nat,.lam n (n-1),.con .zero,.app (n+1) (n+2)]
+    let changed := m.set i {d with definition := some expanded}
+    require s!"first: pin {d.name}"
+      (checkModule 2000000 changed ps && !Loops.Contract.validate c bytes 128 changed)
+  let some (_,blood) := r.executables | return
+  let fresh ← IO.Process.output {cmd := blood, args := #["prove","../examples","example.first",
+    "--emit-bir","--out",(r.dir / "first.ocp").toString]}
+  require s!"first: {fresh.stdout} {fresh.stderr}" (fresh.exitCode == 0)
+  let (spec,proofs) ← contract r.dir "first"
+  require "first: regenerated image matches the kernel fixture and both reconstructed roots"
+    ((← image r.dir "first") == bytes && checkModule 2000000 spec proofs &&
+      Loops.Contract.validate c bytes 128 spec)
 
 private def moveParam (r : Runner) : IO Unit := do
   let some (_,blood) := r.executables | return
@@ -115,9 +153,10 @@ private def sequence (r : Runner) : IO Unit := do
 
 def tests (r : Runner) (dir : System.FilePath) : IO Unit := do
   contractChecks dir
+  flagChecks r dir
   moveParam r
   repeatedChecks dir
   sequence r
-  IO.println "Checked v31 cuts, transfers, invariant and rank controls, exact roots and cached loop Replay"
+  IO.println "Checked v31 cuts, transfers, first-hit exits, invariant and rank controls, exact roots and cached loop Replay"
 
 end Checks.LoopCertificates

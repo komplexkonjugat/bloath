@@ -182,10 +182,12 @@ private def corpus (r : Runner) (dir : System.FilePath) : IO Unit := do
           "term does not inhabit the declared type"
       r.raw s!"{name}: missing witness" false m ps.dropLast
     if name == "first" then
-      require name (m.length == 150 && ps.length == 95 &&
-        m[146]?.any (fun d => d.name == "visit" && d.definition.isSome) &&
-        m[147]?.any (fun d => d.name == "progress" && d.definition.isNone))
-      for i in [91,92,93,94] do
+      require name (m.length == 234 && ps.length == 168 && cost == 400667 &&
+        m[203]?.any (fun d => d.name == "visits" && d.definition.isSome) &&
+        m[220]?.any (fun d => d.name == "FirstHit" && d.definition.isSome) &&
+        m[232]?.any (fun d => d.name.startsWith "entry_" && d.definition.isNone) &&
+        m[233]?.any (fun d => d.name.startsWith "live_" && d.definition.isNone))
+      for i in [153,165,166,167] do
         r.raw s!"scan: invalid proof {i}" false m (ps.set i [.con .zero]) false
           "term does not inhabit the declared type"
       r.raw "scan: missing witness" false m ps.dropLast

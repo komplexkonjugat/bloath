@@ -74,15 +74,26 @@ theorem halves50 : Through halves 50 1957321 := afterSlot order45
 theorem run105 : Through execution 105 1872673 := slot105
 theorem execution114 : Through execution 114 1865746 := afterSlot run105
 
--- The scan adds a finite iteration rule to the same arithmetic base.
-theorem scan125 : Through scan 125 1852963 := slot125
-theorem scan140 : Through scan 140 1845137 := afterSlot scan125
-theorem scan142 : Through scan 142 1836323 := afterSlot scan140
-theorem scan146 : Through scan 146 1830689 := afterSlot scan142
-theorem scan147 : Through scan 147 1830200 := afterSlot scan146
-def scanProgress : Term × Term := oathTheorem% "first" 147
-theorem scan148 : Through scan 148 1821786 := largeStep scan147 using scanProgress at 1830199
-theorem scan150 : Through scan 150 1819194 := afterSlot scan148
+-- The mathematical iteration example is a separate checked module.
+theorem iteration125 : Through iteration 125 1852963 := slot125
+theorem iteration140 : Through iteration 140 1845137 := afterSlot iteration125
+theorem iteration142 : Through iteration 142 1836323 := afterSlot iteration140
+theorem iteration146 : Through iteration 146 1830689 := afterSlot iteration142
+
+-- The linked Boolean array uses the ordinary machine and loop definitions.
+-- Only the mathematical first-hit lemmas follow the loop library.
+theorem scan202 : Through scan 202 1719877 := machine202
+theorem scan212 : Through scan 212 1714073 := afterSlot scan202
+theorem scan218 : Through scan 218 1707524 := afterSlot scan212
+theorem scan219 : Through scan 219 1697801 := afterSlot scan218
+theorem scan228 : Through scan 228 1691099 := afterSlot scan219
+theorem scan232 : Through scan 232 1680929 := afterSlot scan228
+def scanEntry := moduleSplit% "first" 232 after scan232
+theorem scan233 : Through scan 233 1609244 :=
+  chunkedStep scan232 using scanEntry at 1680928
+def scanLive := moduleSplit% "first" 233 after scan233
+theorem scan234 : Through scan 234 1599333 :=
+  chunkedStep scan233 using scanLive at 1609243
 
 theorem halves_checked : checkModule 2000000 halves.1 halves.2 = true :=
   closeModule halves50 (by decide +kernel)
@@ -99,9 +110,9 @@ theorem midpoint_u32_checked : checkModule 2000000 midpoint_u32.1 midpoint_u32.2
 theorem remaining_checked : checkModule 2000000 remainingTables.1 remainingTables.2 = true :=
   closeModule remaining127 (by decide +kernel)
 theorem iteration_checked : checkModule 2000000 iteration.1 iteration.2 = true :=
-  closeModule scan146 (by decide +kernel)
+  closeModule iteration146 (by decide +kernel)
 theorem scan_checked : checkModule 2000000 scan.1 scan.2 = true :=
-  closeModule scan150 (by decide +kernel)
+  closeModule scan234 (by decide +kernel)
 
 theorem halves_derivable : ModuleDerivable halves.1 halves.2 :=
   checkModule_sound _ _ _ halves_checked
