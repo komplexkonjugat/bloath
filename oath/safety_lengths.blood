@@ -38,10 +38,13 @@ fn propose_ranges(flow: oath.prover.Flow) -> Option<oath.prover.Plan> {
             } else if changed && a.checked && a.rule is .Load | .Store && !(z.shape is .Unknown) &&
                       values[a.x].shape is .Array && values[a.y].shape is .Word && values[a.y].hi < values[a.x].lo {
                 sites.push((i,j))
+            } else if changed && a.checked && a.rule is .Pop && z.shape is .Word &&
+                      values[a.x].shape is .Array && values[a.x].lo > 0 {
+                sites.push((i,j))
             }
             if !changed { continue }
             if z.shape is .Unknown { changed = false; continue }
-            if a.rule is .Take { values[a.x] = oath.prover.Bounds {} }
+            if a.rule is .Take | .Pop { values[a.x] = oath.prover.Bounds {} }
             values[a.dst] = z
         }
         plan.heads[i] = move head

@@ -25,7 +25,7 @@ priv fn safe_callee(m: compiler.BirModule, frame: u64, calls: Vec<u32>, subject:
     for i in 0..flow.blocks.len() {
         for j in 0..flow.blocks[i].ops.len() {
             let a = flow.blocks[i].ops[j]
-            if a.rule is .Opaque { return false }
+            if a.rule is .Opaque | .Filled | .Push | .Pop | .Truncate { return false }
             // IndexMax has its own evaluator premise in addition to the
             // length test. A store through a view could write caller memory.
             if a.rule is .Load | .Store {

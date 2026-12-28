@@ -24,7 +24,8 @@ fn WireImage.request(image: WireImage, s: OptSite) -> SafetyRequest fails { Prob
     let m = image.wire.module
     let f = m.functions[s.frame].function
     let inst = f.blocks[s.block].insts[s.instruction]
-    if !safety_action(f,m.types,inst).checked {
+    let data = if inst.op is .BufPop { safety_data(m,f) } else { SafetyData {} }
+    if !safety_action(f,m.types,inst,data).checked {
         fail Problem { why: "not a recoverable checked v31 site" }
     }
     SafetyRequest { site: s, origin: inst.origin, instruction, spans }
