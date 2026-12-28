@@ -1,5 +1,5 @@
 /// A borrowed Vec element is a LoadPlace, with the index repeated in
-/// the ownership Read. This path is for inspecting stock bounds only.
+/// the ownership Read. This path only inspects stock guards.
 /// A Copy can clone owned storage and a checked read needs a real edit
 /// proof for both tags. Neither enters this translation.
 namespace oath
@@ -74,6 +74,15 @@ priv fn inferred_flow(image: WireImage) -> (oath.prover.Flow,Vec<Vec<u64>>) fail
         for p in f.params {
             if vector_field(m.types,data,p.ty) is .Some {
                 flow.initial.values[p.slot.to_u64()] = oath.prover.Bounds { shape: .Array, hi: std.u64.MAX }
+            }
+        }
+        // The loop increment can follow an expanded read. Recover its
+        // original instruction and prove it on the same live back edges.
+        for i in 0..positions.len() {
+            for j in 0..positions[i].len() {
+                if stock_arithmetic(f.blocks[i].insts[positions[i][j]]) {
+                    flow.blocks[i].ops[j].checked = true
+                }
             }
         }
     }

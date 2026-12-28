@@ -466,6 +466,11 @@ test "a whole local drop forgets exactly its root and the checker rejects a stal
     assert root.blocks.any(|b| b.insts.any(|i| i.op is .DropSlot &&
         safety_action(root,live.wire.module.types,i,facts).rule is .PureStore))
     assert guard_free_flow(linked.view_of(),live,[])? is .Ok
+    assert (try export_safety_plan(live,.None,SafetyReview { guard_free: true })) is .Err
+    let guarded = local_image("@inline(never) fn title() -> str { \"probe\" }
+        fn f() -> u64 { title().len() / 2 }")?
+    let open = safety_image(guarded.view_of())?
+    assert open.calls.len() == 0 && inferred_guards(guarded.view_of(),open)? is .None
     let m = safety_image(local_image("fn f(s: str) -> u64 { s.len() }")?.view_of())?.wire.module
     let f = m.functions[0].function.clone()
     let inst = f.blocks[0].insts[0].clone()

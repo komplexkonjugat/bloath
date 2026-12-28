@@ -71,7 +71,8 @@ fn SafetyReview.render(s: SafetyReview, file: str) -> str {
     let open = if s.open_sites.len() == 0 { "" }
         else if s.open_sites.len() == 1 { ", 1 unmodeled site" }
         else { ", ${s.open_sites.len()} unmodeled sites" }
-    let text = "  safety      ${s.checked.len()+s.inferred.len()} proved, ${s.remaining.len()+s.stock_only.len()} remaining$open (read-only)\n"
+    let left = s.remaining.len()+s.stock_only.len()+s.open_arithmetic.len()
+    let text = "  safety      ${s.checked.len()+s.inferred.len()} proved, $left remaining$open (read-only)\n"
     if s.guard_free { text = "  safety      guard-free function, all operations checked (read-only)\n" }
     for site in s.inferred { text.push("  proved      ${site.label()} guard (already inferred by Blood)\n") }
     for site in s.premises { text.push("  premise     ${site.label()} arithmetic guard proved\n") }
@@ -560,7 +561,7 @@ fn export_safety_plan(image: WireImage, proof: Option<SafetyProof>, review: Safe
     let m = image.wire.module
     let frame = image.entry_frame
     let bad = Problem { why: "no closed safety plan to export" }
-    if !review.complete() { fail bad }
+    if !review.complete() || !scalar_calls(image,frame) { fail bad }
     let f = m.functions[frame].function
     let required: Vec<OptSite> = []
     for b in f.blocks {

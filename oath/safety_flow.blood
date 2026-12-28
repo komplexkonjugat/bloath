@@ -428,7 +428,8 @@ fn safety_action(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst
             if !data.calls.contains(callee) || f.call_muts.any(|r| r.callee == callee && r.args.len() != 0) ||
                !args.all(|arg| match arg {
                 .ByValue { convention: .Read, .. } => true
-                .ByPlace { convention: .Read, place } => place.projections.all(|q| q is .Field)
+                .ByPlace { convention: .Read, place } => place.projections.len() == 0 &&
+                    f.slots.get_view(place.root.to_u64()) is .Some(slot) && !(slot.kind is .ParamInout)
                 _ => false
             }) { return opaque }
             pure_result(f,types,dst)

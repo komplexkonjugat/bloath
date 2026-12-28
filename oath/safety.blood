@@ -135,7 +135,7 @@ fn safety_spec(src: [u8], image: WireImage, proof: SafetyProof) -> oath.core.Mod
     let frame = proof.frame
     let bounds = [InputBound { parameter: r.parameter, lo: r.lo, hi: r.hi } for r in proof.support]
     let world = strata(src,image,frame,bounds)?
-    if world.support != proof.support || proof.plan.sites.len() == 0 ||
+    if !scalar_calls(image,frame) || world.support != proof.support || proof.plan.sites.len() == 0 ||
        proof.plan.sites.len() > (oath.core.MAX_DECLARATIONS-2)/2 ||
        selected_requests(image,frame,proof.plan)? != proof.requests { fail bad }
     let flow = input_flow(image,frame,proof.support)?
@@ -164,8 +164,8 @@ priv fn safety_module(id: str, c: Conditions, sites: Vec<OptSite>) -> oath.core.
 }
 
 // Blood often infers the simple loop bound before linking. Independently
-// re-establish sequence bounds when inspecting the original. These
-// sites have no wire edit and cannot be passed to authorize_safety.
+// re-establish sequence bounds and any arithmetic in borrowed loops.
+// These sites have no wire edit and cannot be passed to authorize_safety.
 fn inferred_indices(src: [u8], image: WireImage) -> Option<SafetyVerdict> fails { Problem } {
     let (flow,positions) = inferred_flow(image)?
     if !flow.blocks.any(|b| b.ops.any(|a| a.checked)) { return .None }
@@ -225,6 +225,7 @@ fn inferred_guards(src: [u8], image: WireImage) -> Option<SafetyVerdict> fails {
 // when consumed in the same process, and even on a future cache hit.
 fn propose_safety(src: [u8], image: WireImage, frame: u64, bounds: Vec<InputBound> = []) -> Option<SafetyProof> fails { Problem } {
     let world = strata(src,image,frame,bounds)?
+    if !scalar_calls(image,frame) { return .None }
     let flow = input_flow(image,frame,world.support)?
     let plan = propose_ranges(flow) ?? return .None
     if plan.sites.len() == 0 { return .None }
@@ -274,15 +275,11 @@ priv fn check_safety_module(spec: oath.core.Module, certificate: [u8]) -> (oath.
     (usage,nodes)
 }
 
-// The same entry restrictions apply whether the frame has no guards
-// or only arithmetic that Blood has already inferred.
+// Check the linked entry and its effects independently of the policy
+// for classifying a guard-free function.
 priv fn closed_entry_data(image: WireImage, params: Vec<str>) -> Result<SafetyData,str> {
     let m = image.wire.module
     let f = m.functions[image.entry_frame].function
-    // A marked unary i64 entry uses the bounded reference policy.
-    if f.params.len() == 1 && (is_signed(m,f.return_type) || is_signed(m,f.params[0].ty)) {
-        return .Err("unary i64 entry requires a bounded reference")
-    }
     if f.def != m.entry { return .Err("different entry function") }
     if f.needs.len() != 0 { return .Err("needs") }
     if f.fails is .Some { return .Err("fails") }
@@ -321,6 +318,11 @@ fn guard_free_flow(src: [u8], image: WireImage, params: Vec<str>, admission: Opt
 {
     let m = image.wire.module
     let f = m.functions[image.entry_frame].function
+    // A guard-free unary i64 entry uses the bounded reference policy.
+    // This policy must not prevent replay of actual stock guards.
+    if f.params.len() == 1 && (is_signed(m,f.return_type) || is_signed(m,f.params[0].ty)) {
+        return .Err("unary i64 entry requires a bounded reference")
+    }
     let data = match closed_entry_data(image,params) {
         .Ok(data) => move data
         .Err(reason) => return .Err(move reason)

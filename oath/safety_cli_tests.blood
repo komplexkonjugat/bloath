@@ -1,0 +1,105 @@
+namespace oath
+
+priv fn safety_cli(file: str, name: str, plan: Option<str> = .None) -> std.sys.Output
+    needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError }
+{
+    let cmd = std.sys.command(std.sys.Fs.resolve("build/bin/blood-oath")?)
+    cmd.args = [if plan is .Some { "goals" } else { "prove" },file.clone(),"demo.$name","--safety","--json"]
+    if plan is .Some(dir) { cmd.args.append_move(["--plan-out",dir.clone()]) }
+    std.sys.Process.run_status(cmd)?
+}
+
+@timeout(secs: 120)
+test "only returning straight-line word helpers supply a replayable safety plan" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-helper")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let file = "$dir/calls.blood"
+    std.sys.Fs.write_atomic(file,"namespace demo
+        @inline(never) fn spin(x: u8) -> u64 { let k = x.to_u64(); while k == x.to_u64() {}; k }
+        @inline(never) fn branch(x: u8) -> u64 { if x > 10 { x.to_u64()+1 } else { 2 } }
+        @inline(never) fn size(xs: [u8]) -> u64 { xs.len }
+        @inline(never) fn plus(x: u8) -> f32 { x.to_f32()+1.0f32 }
+        @inline(never) fn bump(x: u8) -> u64 { x.to_u64()+1 }
+        pub fn calls_diverging(x: u8) -> u64 { spin(x)/2 }
+        pub fn calls_branch(x: u8) -> u64 { branch(x)/2 }
+        pub fn calls_slice(xs: [u8]) -> u64 { size(xs)/2 }
+        pub fn calls_float(x: u8) -> f32 { plus(x) }
+        pub fn direct(x: u8) -> u64 { bump(x)/2 }
+        @oath pub fn div_with_view(xs: view [u8], x: u8) -> u64 {
+            let total = spin(x)
+            let i = 0u64
+            while i < xs.len { total = total ^ xs[i].to_u64(); i += 1 }
+            total
+        }
+        pub fn main() -> u8 {
+            let a = Vec.filled(2u64,3u8)
+            let xs = a.view_of()
+            div_with_view(xs,3).to_u8()
+        }")?
+    for name in ["calls_diverging","div_with_view","calls_branch","calls_slice","calls_float"] {
+        let out = safety_cli(file,name)?
+        let r = std.json.Value.parse(out.stdout)?
+        assert out.status is .Code { code: 2 } && r.get("verdict")?.as_str() == .Some("UNKNOWN")
+        let s = r.get("safety")?
+        assert s.get("checked")?.len() == 0 && s.get("unmodeled")?.at(0)?.as_str() == .Some("Call")
+        let rejected = safety_cli(file,name,.Some("$dir/$name"))?
+        assert rejected.status is .Code { code: 2 } && !std.sys.Fs.exists("$dir/$name")?
+    }
+    let accepted = safety_cli(file,"direct",.Some("$dir/direct"))?
+    assert accepted.status is .Code { code: 0 } && std.sys.Fs.exists("$dir/direct/safety.plan")?
+    // Blood-only checkouts do not build Lean. When both consumers are
+    // installed, check the exported bytes with the independent reader.
+    let replay = "lean/.lake/build/bin/oath-replay"
+    if std.sys.Fs.exists(replay)? {
+        let cmd = std.sys.command(std.sys.Fs.resolve(replay)?)
+        cmd.args = ["--safety-plan","$dir/direct/original.bir","$dir/direct/safety.plan","--entry","oath_input:demo.direct","0.0.3"]
+        let checked = std.sys.Process.run_status(cmd)?
+        assert checked.status is .Code { code: 0 } && checked.stdout.starts_with("CHECKED safety plan")
+    }
+    // Keep the marked caller reachable from the executable root.
+    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"demo\", entry: \"demo.main\" }")?
+    let build = std.sys.command(std.sys.Fs.resolve("build/bin/blood-oath")?)
+    std.sys.in_dir(mut build,dir)
+    build.args = ["build","--explain","-o","run"]
+    let result = std.sys.Process.run_status(build)?
+    assert result.status is .Code { code: 2 } && !std.sys.Fs.exists("$dir/run")?
+    assert result.stderr.contains("incomplete @oath safety proof") && result.stderr.contains("spin(x)") &&
+           result.stderr.contains("LoadPlace: index < length")
+}
+
+@timeout(secs: 120)
+test "unary i64 policy does not hide provable stock arithmetic" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-signed")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let file = "${temp.path()}/signed.blood"
+    let body = "let i = 0u64; let total = 0u8
+        while i < xs.len { total = total ^ xs[i]; i += 1 }
+        total.to_i64()"
+    let vector = body.replace("xs.len","xs.len()")
+    std.sys.Fs.write_atomic(file,"namespace demo
+        pub fn slice_to_i64(xs: [u8]) -> i64 { $body }
+        pub fn view_to_i64(xs: view [u8]) -> i64 { $body }
+        pub fn vec_to_i64(xs: Vec<u8>) -> i64 { $vector }
+        pub fn u8_to_i64(x: u8) -> i64 { x.to_i64()+1 }
+        pub fn unary_i64_loop(x: i64) -> i64 {
+            let i = 0i64
+            let total = x
+            while i < 16 { total = total ^ i; i += 1 }
+            total
+        }
+        pub fn identity(x: i64) -> i64 { x }")?
+    for name in ["slice_to_i64","view_to_i64","vec_to_i64","u8_to_i64","unary_i64_loop"] {
+        let out = safety_cli(file,name)?
+        let r = std.json.Value.parse(out.stdout)?
+        assert out.status is .Code { code: 0 } && r.get("verdict")?.as_str() == .Some("PROVED")
+        let s = r.get("safety")?
+        assert s.get("inferred")?.len() > 0 && (try s.get("open_arithmetic")) is .Err
+    }
+    let identity = safety_cli(file,"identity")?
+    assert identity.status is .Code { code: 2 } && identity.stdout.contains("unary i64 entry requires a bounded reference")
+}
