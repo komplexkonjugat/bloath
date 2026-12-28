@@ -13,7 +13,7 @@ fn compile_view(source: str, target: str) -> Program
     let dir = blood.drive_core.scratch_work_dir("oath-library") ?? fail Problem { why: "cannot create scratch directory" }
     defer { std.os.remove_all(dir) ?? () }
     let tool = test_compiler(dir)?
-    tool.checkout(standalone(source,dir)?, "$dir/db", target, true)?
+    tool.checkout(standalone(source,dir)?, "$dir/db", target, .Views)?
 }
 
 test "immutable Library has the original machine and loop prefix" provide { std.sys.SystemFs } {

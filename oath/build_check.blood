@@ -324,7 +324,7 @@ fn Project.check_units(pr: Project, mut tool: Compiler, mut read: blood.drive.Qv
         try {
             let verified = false
             if root is .Some(target) {
-                let opts = LinkOptions { single_file: false, views: row.views, unit: .Some(row.id) }
+                let opts = LinkOptions { single_file: false, views: row.views, pin: target.pin is .Some, unit: .Some(row.id) }
                 let result = try link_program(prog,link,read.sites,name,tool.id.image,library,opts)
                 let choices = sibling_names(std.path.join(pr.root,path),name,row.def.label)
                 let attachment = first_sibling(choices)?

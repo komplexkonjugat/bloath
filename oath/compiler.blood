@@ -32,6 +32,9 @@ pub struct Program {
     sources: Vec<Source>
     base: str = "build/bin/bridge"
     views: bool = false
+    // A Library link selected only to pin an entry. It carries no proof
+    // that the operations or callers belong to the immutable fragment.
+    entry_only: bool = false
     // Project checks always use the source contract, even when a local
     // declaration happens to share a name with a published example.
     project: bool = false
@@ -169,6 +172,7 @@ fn Compiler.prepare(mut tool: Compiler, input: Capture, db: str, targets: Vec<Ta
 struct LinkOptions {
     single_file: bool
     views: bool = false
+    pin: bool = false
     unit: Option<blood.link.UnitId> = .None
 }
 
@@ -185,10 +189,13 @@ fn Compiler.link(tool: Compiler, mut batch: Checkout, target: str, opts: LinkOpt
     p
 }
 
-fn Compiler.checkout(mut tool: Compiler, input: Capture, db: str, target: str, views: bool = false) -> Program
+@derive(Copy)
+enum CheckoutMode { Report, Views, Pin }
+
+fn Compiler.checkout(mut tool: Compiler, input: Capture, db: str, target: str, mode: CheckoutMode = .Report) -> Program
     needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
 {
     let batch = tool.prepare(input, db, [Target { name: target.clone(), file: "" }])?
     defer batch.read.cs.close()
-    tool.link(mut batch, target, LinkOptions { single_file: input.single_file, views })?
+    tool.link(mut batch, target, LinkOptions { single_file: input.single_file, views: mode is .Views, pin: mode is .Pin })?
 }

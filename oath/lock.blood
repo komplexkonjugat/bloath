@@ -71,10 +71,15 @@ priv fn safe_snapshot_path(path: str) -> bool {
 
 priv fn LockedOath.validate(entry: LockedOath) fails { Problem } {
     let bad = Problem { why: "invalid oath.lock entry" }
-    if entry.function == "" || entry.signature.target == "" || entry.signature.witness.len() != 1 ||
+    let sig = entry.signature
+    if sig.mode == "reference" {
+        if sig.inputs.len() != 1 || sig.witness.len() != 1 { fail bad }
+    } else if sig.mode != "entry" || sig.inputs.len() == 0 || sig.inputs.len() > 64 ||
+              sig.inputs.len() != sig.witness.len() || sig.witness.any(|x| x != 0) ||
+              sig.domain.lo != 0 || sig.domain.hi != 0 || entry.proofs.len() != 0 { fail bad }
+    if entry.function == "" || entry.signature.target == "" ||
        entry.signature.oath_hash.len != 64 || entry.signature.claim != entry.signature.oath_hash ||
-       entry.signature.model != MODEL || entry.signature.mode != "reference" ||
-       entry.signature.inputs.len() != 1 || entry.baseline.len() == 0 ||
+       entry.signature.model != MODEL || entry.baseline.len() == 0 ||
        entry.baseline.len() > 512 || entry.proofs.len() > oath.proof.MAX_FILES ||
        !safe_snapshot_path(entry.source) || !entry.source.ends_with(".blood") { fail bad }
     let seen = Set.new<str>()
@@ -141,7 +146,7 @@ priv fn update_lock(root: str, move entry: LockedOath) needs { std.os.Libc, std.
 // Never carry an independently selected lock entry alongside that link.
 struct Baseline {
     program: Program
-    admitted: AdmittedReference
+    admitted: Admission
     path: str
     function: str
     locked: bool = false
@@ -174,8 +179,8 @@ fn LockedOath.reopen(entry: LockedOath, mut tool: Compiler, dir: str) -> Baselin
     let path = if entry.standalone { "$snap/${entry.source}" } else { snap.clone() }
     let sig = entry.signature
     let (program,_,_) = tool.selected_source(path,.Some(sig.target.clone()),"$dir/read")?
-    let admitted = admit_reference(program,.Some(sig.witness[0]))?
-    if !entry.standalone && program.sources[0].file != entry.source || admitted.signature != sig {
+    let admitted = admit_pin(program,if sig.mode == "reference" { .Some(sig.witness[0]) } else { .None })?
+    if !entry.standalone && program.sources[0].file != entry.source || admitted.signature() != sig {
         fail Problem { why: "oath.lock source, signature or oath hash changed for ${entry.function}" }
     }
     let attachment: Option<str> = .None
@@ -195,7 +200,7 @@ priv fn snapshot_text(path: str) -> str needs { std.sys.Fs } fails { Problem } {
     std.bytes.to_str(bytes.view_of()) ?? fail bad
 }
 
-fn save_pin(mut tool: Compiler, opt: PinOptions, p: Program, a: AdmittedReference, dir: str)
+fn save_pin(mut tool: Compiler, opt: PinOptions, p: Program, a: Admission, dir: str)
     needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
 {
     let root = std.sys.Fs.resolve(opt.file) ?? fail Problem { why: "cannot locate the reference" }
@@ -203,7 +208,7 @@ fn save_pin(mut tool: Compiler, opt: PinOptions, p: Program, a: AdmittedReferenc
     let standalone = p.sources[0].file == ""
     let source = if standalone { std.path.file_name_in(std.path.host_flavor(),opt.file) ?? fail bad }
         else { p.sources[0].file.clone() }
-    let sig = a.signature
+    let sig = a.signature()
     let name = opt.alias.clone() ?? sig.target.clone()
     let entry = LockedOath { function: name, source, standalone, signature: sig.clone(),
                              baseline: [], proofs: [], attachment: "" }
@@ -227,8 +232,8 @@ fn save_pin(mut tool: Compiler, opt: PinOptions, p: Program, a: AdmittedReferenc
         let ffi = if exports.len() == 0 { "" } else { ", ffi: Ffi { symbols: ${std.json.encode(exports)} }" }
         entry.baseline.push(SnapshotFile { path: "package.blood", text: "Package { name: ${std.json.encode(pkg)}$ffi }\n" })
     }
-    if sibling(opt.file,p)? is .Some(file) {
-        let kind: ExecutionLibrary = if a.body.certificate.recursion is .Some { .Recursion } else { .Loops }
+    if a is .Reference(r) && sibling(opt.file,p)? is .Some(file) {
+        let kind: ExecutionLibrary = if r.body.certificate.recursion is .Some { .Recursion } else { .Loops }
         let library = direct_library(p.base,[],kind)?
         let files = library.sources()
         if (try files.attach(file,library.name())) is .Err(d) { fail source_problem(d) }

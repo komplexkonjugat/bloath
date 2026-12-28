@@ -230,7 +230,7 @@ test "O1 pairs ownership with the operation and preserves saved caller blame" pr
     defer { std.os.remove_all(dir) ?? () }
     let tool = test_compiler(dir)?
     let a = capture_path("examples",dir)?
-    let p = tool.checkout(a,"$dir/db","example.binary_search_adjacent",true)?
+    let p = tool.checkout(a,"$dir/db","example.binary_search_adjacent",.Views)?
     let (e,b) = test_edit(p,"0.3.6")?
     assert e.spans == [octet("ownership",810,0,1),octet("bounds",820,0,1)]
     let src = p.module.bytes.view_of()
