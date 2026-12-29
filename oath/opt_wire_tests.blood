@@ -9,7 +9,7 @@ test "scalar plan inspection needs one unconditional safety entry" {
     assert options(["goals","p","f","--safety","--dump-callee","--plan-out","out"]) is .None
 }
 
-test "optimization options select one proof and one canonical entry coordinate" {
+test "optimization options select one proof and distinct canonical entry coordinates" {
     let head: Vec<str> = ["prove","p","demo.f","--explain-opt"]
     assert options(head) is .Some
     for bad in ["","3.6","1.3.6","0.3.6.1","0.-1.6","0.3.06","0.3.18446744073709551616"] {
@@ -18,7 +18,7 @@ test "optimization options select one proof and one canonical entry coordinate" 
     let invalid: Vec<Vec<str>> = [["--candidate","q.bir"],["--opt-out","dir"],["--explain-opt"],
                    ["--out","optimized.wasm"],["--out","baseline.so"],["--out","original.bir"],
                    ["--opt-site","0.3.6","--candidate","q.ll"],["--release","pkg","--opt-site","0.3.6"],
-                   ["--opt-site","0.3.6","--opt-site","0.6.2"],["--opt-site","0.3.6","--symbol","f"],
+                   ["--opt-site","0.3.6","--opt-site","0.3.6"],["--opt-site","0.3.6","--symbol","f"],
                    ["--opt-site","0.3.6","--opt-out","dir","--target","host","--target","other"]]
     for suffix in invalid {
         let args = head.clone()
@@ -28,6 +28,7 @@ test "optimization options select one proof and one canonical entry coordinate" 
     assert options(["prove","p","--explain-opt"]) is .Some(Options { target: "" })
     let valid: Vec<Vec<str>> = [
         ["prove","p","demo.f","--opt-site","0.3.6"],
+        ["prove","p","demo.f","--opt-site","0.3.6","--opt-site","0.6.2"],
         ["prove","p","--opt-site","0.3.6","--opt-out","dir"],
         ["prove","p","--opt-site","0.3.6","--explain-opt","--opt-out","dir","--target","wasm32-unknown-unknown"],
         ["prove","p","--oath","ref.blood","--expect-oath","hash","--opt-site","0.3.6","--opt-out","dir"],
@@ -45,13 +46,51 @@ test "O2 requires one whole definition and leaves surrounding LLVM rows intact" 
     let old = "define i32 @f() {\n  ret i32 1\n}\n"
     let next = old.replace("1","2")
     let row = "declare i32 @g()\n"
-    let a = splice([row.clone(),"$row$old$row"],old,next)?
-    assert a.index == 1 && a.replacement == "$row$next$row" && a.units[1] == "$row$old$row"
+    let symbols = Map.new<str,u64>()
+    symbols.insert("@f",0)
+    let edit = Substitution { owner: 1, symbol: "@f",
+        forms: [Placement { original: old.clone(), replacement: next.clone(), weights: [], copy: false }] }
+    let edits: Vec<Substitution> = [edit.clone()]
+    assert place_shard("$row$old$row",1,symbols,mut edits)? == "$row$next$row" && edits[0].placed
     let invalid: Vec<Vec<str>> = [[row.clone()],["x$old"],["$old$old"],[old.clone(),old.clone()],["$old$next"]]
     for shards in invalid {
-        assert (try splice(shards.clone(),old,next)) is .Err
+        let changes: Vec<Substitution> = [edit.clone()]
+        let result = try {
+            for i in 0..shards.len() { let _ = place_shard(shards[i],i,symbols,mut changes)? }
+            changes[0].placed
+        } catch { Problem { .. } => false }
+        assert !result
     }
-    assert (try splice([old.clone()],old,old)) is .Err
+    let same = Definition { text: old.clone(), declaration: "declare i32 @f()", support: [], weights: [] }
+    assert (try edit.add_form(same.clone(),move same,.Hidden)) is .Err
+}
+
+priv fn validate_edit(src: [u8], dst: [u8], target: str, views: bool, release: bool, edit: OptEdit) fails { Problem } {
+    let w = opt_wire(src,target,views || release)?
+    let tx = w.transaction(src,views,[edit.site],.Some([x for x in dst]))?
+    if tx.edits[0] != edit { fail Problem { why: "unexpected edit" } }
+}
+
+test "v31 envelope limit is independent of evidence sizes" {
+    assert wire_size(MAX_BIR_BYTES-1) && wire_size(MAX_BIR_BYTES) && !wire_size(MAX_BIR_BYTES+1)
+    assert compact_size(65535) && compact_size(65536) && !compact_size(65537)
+}
+
+test "compact BIR includes the complete name table and rejects trailing bytes" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let p = compile("fn f(x: i64) -> i64 { x + x }","f")?
+    let w = opt_wire(p.module.bytes.view_of(),p.platform,false)?
+    // A three-byte length replaces the one-byte length of the name.
+    let overhead = p.module.bytes.len()-w.wire.module.names[0].name.len+2
+    for size in [65535u64,65536u64,65537u64] {
+        w.wire.module.names[0].name = std.text.repeat("x",size-overhead)
+        let b = w.encode()?
+        assert b.len() == size && wire_image(b.view_of())?.encode()? == b
+        assert (try opt_wire(b.view_of(),p.platform,false)) is .Ok == (size <= MAX_COMPACT_BIR)
+        b.push(0)
+        assert (try wire_image(b.view_of())) is .Err
+    }
 }
 
 fn test_edit(p: Program, label: str) -> (OptEdit,Vec<u8>) fails { Problem } {
@@ -124,14 +163,14 @@ test "Report and Library recover single and simultaneous edits after moving the 
         let options = (OptOptions { site: .Some(wrong) }).defaults(q,"")
         assert options.site == .Some(entry)
         let tx = opt_transaction(q,options,entry)?
-        assert tx.edit.frame_start == a.frames[1].start && tx.edit.frame_end == a.frames[1].stop
-        assert tx.edit.spans == requests[1].spans && tx.edit.spans.len() == (if library { 2u64 } else { 1u64 })
+        assert tx.edits[0].frame_start == a.frames[1].start && tx.edits[0].frame_end == a.frames[1].stop
+        assert tx.edits[0].spans == requests[1].spans && tx.edits[0].spans.len() == (if library { 2u64 } else { 1u64 })
         validate_batch(src,tx.candidate.view_of(),[requests[1].clone()])?
         let dst = batch_bytes(src,requests)?
         requests.reverse()
         validate_batch(src,dst.view_of(),requests)?
         assert (try validate_batch(src,tx.candidate.view_of(),requests)) is .Err
-        assert (try validate_edit(src,dst.view_of(),p.platform,library,false,tx.edit)) is .Err
+        assert (try validate_edit(src,dst.view_of(),p.platform,library,false,tx.edits[0])) is .Err
         // Even a literal edit that matches the candidate cannot borrow the
         // other instruction's offset or the other frame's coordinates.
         let forged = requests[1].clone()

@@ -117,7 +117,7 @@ priv fn Substitution.owner_form(mut edit: Substitution, old: compiler.UnitInput,
     let a = render_definition(old,linkage)?
     let base = profile_base(a.text,a.weights.len(),ir)?
     if base != 0 { a = render_definition(old,linkage,base)? }
-    let b = render_definition(next,linkage,base)?
+    let b = render_definition(next,linkage,base,.Some(a.attrs.clone()))?
     edit.add_form(move a,move b,linkage)?
 }
 
@@ -156,7 +156,7 @@ priv fn substitution(pair: UnitEdit, ir: str) -> Substitution fails { Problem } 
         let a = render_definition(host,.AvailableExternally)?
         host.leaves[0].function = next.function.clone()
         stock_annotations(host,pair.edits,.Some(0))?
-        let b = render_definition(host,.AvailableExternally)?
+        let b = render_definition(host,.AvailableExternally,0,.Some(a.attrs.clone()))?
         edit.add_form(move a,move b,.AvailableExternally)?
     }
     edit
@@ -170,7 +170,7 @@ fn Substitution.add_form(mut edit: Substitution, move a: Definition, move b: Def
        !b.text.ends_with("}\n") || a.declaration != b.declaration || a.weights != b.weights ||
        b.support.any(|row| !a.support.contains(row)) { fail bad }
     let end = std.text.find_byte_in(a.text,0,a.text.len,'\n')
-    if !b.text.starts_with(a.text[0..end+1]) { fail bad }
+    if end == a.text.len || a.attrs != b.attrs || !b.text.starts_with(a.text[0..end+1]) { fail bad }
     // The local weights in the leaf rendering belong to its enclosing
     // unit. Only the two shared cold branches use numbered nodes here.
     let copy = linkage is .AvailableExternally
