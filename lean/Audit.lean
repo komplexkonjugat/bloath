@@ -21,6 +21,7 @@ import Checks.WasmStructural
 import Checks.WasmLinear
 import Checks.WasmHeap
 import Checks.WasmFloat
+import Checks.WasmWrappers
 import Checks.X64Elf
 import Checks.X64Decode
 import Checks.X64Machine
@@ -1700,6 +1701,54 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.Wasm.Structural.Float.correspondence
 #print axioms Checks.Wasm.Float.reject_relaxed
 #print axioms Checks.Wasm.Float.payload
+#print axioms Oath.Wasm.Structural.Wrappers.Sealed.exact
+#print axioms Oath.Wasm.Structural.Wrappers.save_arg
+#print axioms Oath.Wasm.Structural.Wrappers.panic_record
+#print axioms Oath.Wasm.Structural.Wrappers.shared
+#print axioms Oath.Wasm.Structural.Wrappers.test_result
+#print axioms Oath.Wasm.Structural.Wrappers.Located.accepted
+#print axioms Oath.Wasm.Structural.Wrappers.Packed.domain
+#print axioms Oath.Wasm.Structural.Wrappers.Packed.arguments
+#print axioms Oath.Wasm.Structural.Wrappers.gate_pass
+#print axioms Oath.Wasm.Structural.Wrappers.gate_fail
+#print axioms Oath.Wasm.Structural.Wrappers.guards_result
+#print axioms Oath.Wasm.Structural.Wrappers.latched
+#print axioms Oath.Wasm.Structural.Wrappers.emitted
+#print axioms Oath.Wasm.Structural.Wrappers.binding
+#print axioms Oath.Wasm.Structural.Wrappers.compiled
+#print axioms Oath.Wasm.Structural.Wrappers.assembled
+#print axioms Oath.Wasm.Structural.Wrappers.preserved
+#print axioms Oath.Wasm.Structural.Wrappers.indices
+#print axioms Oath.Wasm.Structural.Wrappers.closure
+#print axioms Oath.Wasm.Structural.Wrappers.checked
+#print axioms Oath.Wasm.Structural.Wrappers.private_link
+#print axioms Oath.Wasm.Structural.Wrappers.public_link
+#print axioms Oath.Wasm.Structural.Wrappers.Chain.preserve
+#print axioms Oath.Wasm.Structural.Wrappers.Chain.entry
+#print axioms Oath.Wasm.Structural.Wrappers.routeTo
+#print axioms Oath.Wasm.Structural.Wrappers.prepare
+#print axioms Oath.Wasm.Structural.Wrappers.activate
+#print axioms Oath.Wasm.Structural.Wrappers.Failed.caller
+#print axioms Oath.Wasm.Structural.Wrappers.fault_transfer
+#print axioms Oath.Wasm.Structural.Wrappers.resume
+#print axioms Oath.Wasm.Structural.Wrappers.finish
+#print axioms Oath.Wasm.Structural.Wrappers.call
+#print axioms Oath.Wasm.Structural.Wrappers.command
+#print axioms Oath.Wasm.Structural.Wrappers.advance
+#print axioms Oath.Wasm.Structural.Wrappers.transfer
+#print axioms Oath.Wasm.Structural.Wrappers.instantiate
+#print axioms Oath.Wasm.Structural.Wrappers.invoke
+#print axioms Oath.Wasm.Structural.Wrappers.launch
+#print axioms Oath.Wasm.Structural.Wrappers.reentry
+#print axioms Oath.Wasm.Structural.Wrappers.invalid
+#print axioms Oath.Wasm.Structural.Wrappers.execution
+#print axioms Oath.Wasm.Structural.Wrappers.returned
+#print axioms Oath.Wasm.Structural.Wrappers.trapped
+#print axioms Oath.Wasm.Structural.Wrappers.denied
+#print axioms Oath.Wasm.Structural.Wrappers.exclusion
+#print axioms Oath.Wasm.Structural.Wrappers.Aligned.isolated
+#print axioms Oath.Wasm.Structural.Wrappers.correspondence
+#print axioms Checks.Wasm.Wrappers.exact_denial
 #print axioms Oath.X64.Bytes.extract_window
 #print axioms Oath.X64.Bytes.slice_sound
 #print axioms Oath.X64.Bytes.word_sound
@@ -2138,6 +2187,7 @@ run_cmd
       origin == `Checks.WasmLinear ||
       origin == `Checks.WasmHeap ||
       origin == `Checks.WasmFloat ||
+      origin == `Checks.WasmWrappers ||
       (`Oath.X64).isPrefixOf origin || origin == `Checks.X64Elf ||
       origin == `Checks.X64Decode ||
       origin == `Checks.X64Machine ||

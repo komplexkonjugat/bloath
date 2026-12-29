@@ -15,6 +15,7 @@ import Checks.WasmStructuralTests
 import Checks.WasmLinearTests
 import Checks.WasmHeapTests
 import Checks.WasmFloatTests
+import Checks.WasmWrapperTests
 import Checks.Source
 
 /- Real linked v32 envelopes. The offsets below are in the fixtures,
@@ -85,6 +86,7 @@ def tests : IO Unit := do
   Wasm.Linear.tests
   Wasm.Heap.tests
   Wasm.Float.tests
+  Wasm.Wrappers.tests
   x64Tests
   X64Tests.tests
   X64Exec.tests
