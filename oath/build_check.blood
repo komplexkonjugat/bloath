@@ -7,6 +7,8 @@ struct CheckedBuild {
     edits: Vec<UnitEdit> = []
     checked: u64 = 0
     details: str = ""
+    captures: Vec<CheckedUnit> = []
+    runtime: Vec<str> = []
 }
 
 priv struct BuildFunction {
@@ -215,6 +217,13 @@ priv fn CheckedBuild.authorize(mut checked: CheckedBuild, pr: Project, move p: P
         _ => ?
     }
     checked.checked += 1
+    if pr.translation {
+        let verified = if host is .Some(h) { h } else { p }
+        checked.captures.push(CheckedUnit {
+            id, name: p.target.clone(), target: verified.platform.clone(), total: true,
+            subject: verified.key.hex(), oath_hash: report.oath_hash.clone(),
+            original: [x for x in verified.module.bytes.view_of()] })
+    }
     if pr.explain { checked.details.push("PROVED  ${p.target} (${p.sources[0].file})\n") }
     if pr.explain && baseline is .Some { checked.details.push("  pinned by oath.lock: ${report.oath_hash}\n") }
     if all is .Absent {
@@ -245,6 +254,7 @@ priv fn CheckedBuild.authorize(mut checked: CheckedBuild, pr: Project, move p: P
     }
     if sites.len() == 0 { return false }
     let authority = Authority.Total { program: move p, host, proof: move all, sites }
+    if pr.translation { checked.captures[checked.captures.len()-1].edit = .Some(checked.edits.len()) }
     checked.edits.push(project_substitution(prog,id,plan,inp,move authority)?)
     true
 }
@@ -285,8 +295,28 @@ priv fn CheckedBuild.automatic(mut checked: CheckedBuild, pr: Project, row: Buil
             checked.details.push("  ${source.name} ${g.site.label()} ${g.operation}: ${g.obligation} inferred by Blood, unverified by Blood Oath\n")
         }
     }
-    let .Some(batch) = move suggestion else { return required && complete }
+    let .Some(batch) = move suggestion else {
+        if pr.translation && complete && !checked.captures.any(|c| c.id == row.id) {
+            checked.captures.push(CheckedUnit { id: row.id, name: source.name.clone(), target: prog.target.clone(),
+                subject: sha(original.view_of()), original: move original })
+        }
+        return required && complete
+    }
+    let snapshot = if pr.translation { original.clone() } else { [] }
     let pair = project_substitution(prog,row.id,plan,inp,.Safety { original: move original, proof: move batch })?
+    if pr.translation {
+        // A total check without edits can be followed by a separate
+        // safety batch. Preserve its specification and use the exact
+        // safety original for the edits that were actually authorized.
+        let c = CheckedUnit { id: row.id, name: source.name.clone(), target: prog.target.clone(),
+            subject: sha(snapshot.view_of()), original: move snapshot, edit: .Some(checked.edits.len()) }
+        if checked.captures.len() != 0 && checked.captures[checked.captures.len()-1].id == row.id {
+            let old = checked.captures.pop() ?? fail Problem { why: "missing checked specification" }
+            c.subject = move old.subject
+            c.oath_hash = move old.oath_hash
+        } else if !complete { fail Problem { why: "incomplete translation leaf" } }
+        checked.captures.push(move c)
+    }
     if pr.explain {
         if complete {
             checked.details.push("PROVED  ${source.name} (${pair.edits.len()} safety obligations)\n")
@@ -335,6 +365,7 @@ fn Project.check_units(pr: Project, mut tool: Compiler, mut read: blood.drive.Qv
     let k = tool.lib.key
     let library = blood.Hash { a: k.a,b: k.b,c: k.c,d: k.d }
     let checked = CheckedBuild {}
+    if pr.translation { checked.runtime = translation_runtime(prog,link,scope,read.mounted_std)? }
     for row in functions {
         if !scope.members.contains(row.id) { continue }
         let root = scope.roots.get_view(row.id)
@@ -375,7 +406,7 @@ fn Project.check_units(pr: Project, mut tool: Compiler, mut read: blood.drive.Qv
             let required = root is .Some && !verified
             let complete = try { checked.automatic(pr,row,required,read.sites,prog,plan,inp)? } catch {
                 Problem { why } => {
-                    if required { fail Problem { why } }
+                    if required || pr.translation { fail Problem { why } }
                     if pr.explain { checked.details.push("  kept $name checks: $why\n") }
                     false
                 }

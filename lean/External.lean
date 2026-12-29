@@ -522,6 +522,12 @@ def main (args : List String) : IO Unit := do
           "LoopExample.exits","LoopExample.spins"].all (fun n => generic.contains s!"Oath.Ground.{n}") &&
       ["stutter","prefix","payload","child"].all (fun n => generic.contains s!"Refusal.ground_{n}") do
     throw (IO.userError "incomplete ranked simulation, continuation or rotation proofs")
+  unless ["profiles","joined","binding","batches","sound","structural","frontend","delivery","published",
+          "HiddenLowering.erased","HiddenLowering.distinct","HiddenSidecar.uniform"].all
+            (fun n => generic.contains s!"Oath.Ground.GroundGate.{n}") &&
+      ["profiles","substitution","missing","role","cross","hidden_lowering","hidden_sidecar"].all
+            (fun n => generic.contains s!"Refusal.ground_{n}") do
+    throw (IO.userError "incomplete grounding obligations or translation binding controls")
   unless ["fixed_exact","frame_exact","u32_bound","signed_bound","lookup_bound","relaxed",
           "body_exact","sections_exact","parse_exact","exact_bytes","checked","paired","body_scope",
           "index_closure","function_index","calls","locals","lookup_mem","definition_scope","member",

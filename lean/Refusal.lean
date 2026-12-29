@@ -1648,6 +1648,60 @@ theorem ground_child :
     child.val = false ∧ ¬correct .f32 child.val payload ∧ ¬Checked bad :=
   ⟨rfl,Bool.false_ne_true,fun h => controls.2.2 h.sound⟩
 
+section
+open Ground.GroundGate
+
+variable {hash : Digest} {k : Key} {r : Route} {base out : Bytes} {c : Completion}
+
+theorem ground_profiles :
+    supported wasm ∧ supported linux ∧
+    !supported {linux with kind := .executable} ∧ !supported {linux with kind := .archive} ∧
+    !supported {wasm with release := false} ∧ !supported {linux with lto := true} ∧
+    !supported {wasm with mixed := true} ∧ !supported {linux with kind := .wasmModule} := by
+  decide +kernel
+
+theorem ground_substitution (changed : c.artifact.bytes ≠ out) :
+    join hash k r base out c = false := by
+  apply Bool.eq_false_iff.mpr
+  intro ok
+  exact changed (congrArg Artifact.bytes (binding ok).2.2.2.2.2)
+
+theorem ground_missing {l : Leaf} (wanted : l ∈ k.leaves) (missing : l ∉ c.subject.leaves) :
+    join hash k r base out c = false := by
+  apply Bool.eq_false_iff.mpr
+  intro ok
+  exact missing (by rw [(binding ok).2.1]; exact wanted)
+
+theorem ground_role (wrong : c.artifact.role = .baseline) :
+    join hash k r base out c = false := by
+  apply Bool.eq_false_iff.mpr
+  intro ok
+  rw [(binding ok).2.2.2.2.2] at wrong
+  contradiction
+
+-- Swap just the release digest, leaving even the target label intact.
+theorem ground_cross {l : Leaf} {other : Bytes}
+    (head : k.leaves = l :: rest) (different : hash other ≠ hash l.release.candidate)
+    (swap : c.releases = ⟨k.profile.triple,l.unit,hash l.release.original,hash other⟩ :: tail) :
+    join hash k r base out c = false := by
+  apply Bool.eq_false_iff.mpr
+  intro ok
+  rw [(binding ok).2.2.1, Ground.GroundGate.releases, head] at swap
+  exact different (congrArg Release.after (List.cons.inj swap).1).symm
+
+theorem ground_hidden_lowering (k : Key) (hash : Digest) (r : Route) (base : Bytes) :
+    HiddenLowering.lower 1 = HiddenLowering.lower 0 ∧
+    join hash (HiddenLowering.pin k 0) r base (HiddenLowering.lower 0)
+      (complete hash (HiddenLowering.pin k 1) r base (HiddenLowering.lower 1)) = false :=
+  ⟨rfl,Bool.eq_false_iff.mpr fun ok => HiddenLowering.distinct k (binding ok).2.1.symm⟩
+
+theorem ground_hidden_sidecar (check : Bytes → Nat → Bool) (word : Nat)
+    (sound : ∀ n h, check (HiddenLowering.lower n) h = true → HiddenLowering.read n word = some word) :
+    check (HiddenLowering.lower 0) 1 = false :=
+  HiddenSidecar.uniform check word sound 1
+
+end
+
 open Checks.Wasm in
 theorem wasm_section :
     (Oath.Wasm.decode (guards.set 9 10)).isNone ∧ (Oath.Wasm.decode (guards.set 42 27)).isNone ∧
@@ -1828,6 +1882,13 @@ end Refusal
 #print axioms Refusal.ground_prefix
 #print axioms Refusal.ground_payload
 #print axioms Refusal.ground_child
+#print axioms Refusal.ground_profiles
+#print axioms Refusal.ground_substitution
+#print axioms Refusal.ground_missing
+#print axioms Refusal.ground_role
+#print axioms Refusal.ground_cross
+#print axioms Refusal.ground_hidden_lowering
+#print axioms Refusal.ground_hidden_sidecar
 #print axioms Refusal.wasm_section
 #print axioms Refusal.wasm_leb
 #print axioms Refusal.wasm_shifted
@@ -1940,6 +2001,9 @@ run_cmd
               ``Refusal.generic_safety_successive, ``Refusal.generic_safety_omission,
               ``Refusal.generic_safety_maximum, ``Refusal.generic_safety_consumer,
               ``Refusal.ground_stutter, ``Refusal.ground_prefix, ``Refusal.ground_payload, ``Refusal.ground_child,
+              ``Refusal.ground_profiles, ``Refusal.ground_substitution, ``Refusal.ground_missing,
+              ``Refusal.ground_role, ``Refusal.ground_cross, ``Refusal.ground_hidden_lowering,
+              ``Refusal.ground_hidden_sidecar,
               ``Refusal.wasm_section, ``Refusal.wasm_leb, ``Refusal.wasm_shifted,
               ``Refusal.wasm_call, ``Refusal.wasm_indices, ``Refusal.wasm_relaxed,
               ``Refusal.wasm_stack, ``Refusal.wasm_bounds, ``Refusal.wasm_choices,
