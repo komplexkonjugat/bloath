@@ -22,13 +22,13 @@ test "a vector loop uses the live temporary and discards the borrowed payload" p
     let .Some(v) = inferred_indices(src,image)? else { assert false; return }
     let site = OptSite { definition: f.def, frame: 0, block: 2, instruction: 6 }
     let review = review_safety(src,image,source,.None)?
-    assert review.complete() && review.inferred == [site] && review.premises.len() == 1
+    assert review.complete() && [g.site for g in review.inferred] == [site] && review.premises.len() == 1
     let step = review.premises[0]
     assert f.blocks[step.block].insts[step.instruction].op is .Binary { op: .IntAddNoWrap, .. }
     assert v.sites.len() == 2 && v.sites.contains(site) && v.sites.contains(step) && v.usage.fuel > 0
     // Reconstruct the old index-only selection. The omitted increment
     // must keep the review open and appear in the remaining count.
-    let partial = SafetyReview { inferred: [site] }
+    let partial = SafetyReview { inferred: review.inferred.clone() }
     partial.inventory(f,m.types,source,.None,.Some(m.entry),data)
     assert !partial.complete() && partial.open_arithmetic == [step] && partial.render("").contains("1 proved, 1 remaining")
     assert propose_safety(src,image,0)? is .None && (try image.request(site)) is .Err
@@ -90,7 +90,7 @@ test "borrowed string iteration proves the original read and the loop increment 
     assert review.complete() && review.checked.len() == 0 && !review.guard_free
     assert review.inferred.len() == 1 && review.premises.len() == 1 && review.open_arithmetic.len() == 0
     let f = image.wire.module.functions[image.entry_frame].function
-    let read = review.inferred[0]
+    let read = review.inferred[0].site
     let step = review.premises[0]
     assert f.blocks[read.block].insts[read.instruction].op is .LoadPlace
     assert f.blocks[step.block].insts[step.instruction].op is .Binary { op: .IntAddNoWrap, .. }

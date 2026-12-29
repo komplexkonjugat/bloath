@@ -13,8 +13,7 @@ private def selected (text : String) (inferred : Bool) : Except String (List Sit
   let review ← report.getObjVal? "safety"
   let rows ← review.getObjValAs? (List Lean.Json) (if inferred then "inferred" else "checked")
   let extra := if inferred then (review.getObjValAs? (List Lean.Json) "premises").toOption.getD [] else []
-  let sites ← (rows ++ extra).mapM fun row => do
-    let site ← if inferred then pure row else row.getObjVal? "site"
+  let sites ← ((← rows.mapM (·.getObjVal? "site")) ++ extra).mapM fun site => do
     return Site.mk (← site.getObjValAs? Nat "definition") (← site.getObjValAs? Nat "block")
       (← site.getObjValAs? Nat "instruction")
   return sites.mergeSort (fun a b => decide (Safety.earlier a b))

@@ -167,6 +167,9 @@ priv fn safety_module(id: str, c: Conditions, sites: Vec<OptSite>) -> oath.core.
 // re-establish sequence bounds and any arithmetic in borrowed loops.
 // These sites have no wire edit and cannot be passed to authorize_safety.
 fn inferred_indices(src: [u8], image: WireImage) -> Option<SafetyVerdict> fails { Problem } {
+    // An open call may resume with different entry facts. Keep the
+    // diagnostic inventory, including stock sites, without a prefix proof.
+    if !scalar_calls(image,image.entry_frame) { return .None }
     let (flow,positions) = inferred_flow(image)?
     if !flow.blocks.any(|b| b.ops.any(|a| a.checked)) { return .None }
     let plan = propose_ranges(flow) ?? return .None

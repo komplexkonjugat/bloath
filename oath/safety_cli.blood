@@ -21,7 +21,7 @@ struct OpenSite {
 struct SafetyReview {
     guard_free: bool = false
     checked: Vec<SafetyGoal> = []
-    inferred: Vec<OptSite> = []
+    inferred: Vec<SafetyGoal> = []
     // Keep inferred access counts stable when a loop also has arithmetic
     // premises. Both lists are read-only and replayed in original order.
     @std.Json(omit_empty: true)
@@ -29,7 +29,7 @@ struct SafetyReview {
     @std.Json(omit_empty: true)
     open_arithmetic: Vec<OptSite> = []
     @std.Json(omit_empty: true)
-    stock_only: Vec<OptSite> = []
+    stock_only: Vec<SafetyGoal> = []
     remaining: Vec<SafetyGoal> = []
     unmodeled: Vec<str> = []
     @std.Json(omit_empty: true)
@@ -74,10 +74,10 @@ fn SafetyReview.render(s: SafetyReview, file: str) -> str {
     let left = s.remaining.len()+s.stock_only.len()+s.open_arithmetic.len()
     let text = "  safety      ${s.checked.len()+s.inferred.len()} proved, $left remaining$open (read-only)\n"
     if s.guard_free { text = "  safety      guard-free function, all operations checked (read-only)\n" }
-    for site in s.inferred { text.push("  proved      ${site.label()} guard (already inferred by Blood)\n") }
+    for row in s.inferred { text.push("  proved      ${row.site.label()} ${row.operation}: ${row.obligation} (already inferred by Blood)\n") }
     for site in s.premises { text.push("  premise     ${site.label()} arithmetic guard proved\n") }
     for site in s.open_arithmetic { text.push("  premise     ${site.label()} arithmetic guard unverified\n") }
-    for site in s.stock_only { text.push("  goal        ${site.label()} index < length (inferred by Blood, unverified by Blood Oath)\n") }
+    for row in s.stock_only { text.push("  goal        ${row.site.label()} ${row.operation}: ${row.obligation} (inferred by Blood, unverified by Blood Oath)\n") }
     for row in s.checked {
         text.push("  proved      ${row.site.label()} ${row.operation}: ${row.obligation} at ${row.at.render(file)}\n")
     }
@@ -159,6 +159,23 @@ fn stock_arithmetic(inst: compiler.BirInst) -> bool {
                       .IntRemNonZero | .ShlInRange | .ShrInRange, .. }
 }
 
+priv fn stock_goal(inst: compiler.BirInst, source: Source, site: OptSite) -> SafetyGoal {
+    let operation = compiler.bir_op_name(inst.op)
+    if inst.op is .Binary { op, .. } && binary_rule(op) is .Some((name,_,_)) { operation = name.clone() }
+    let obligation = match inst.op {
+        .BufPop => "length > 0"
+        .Unary { op: .IntNegNoWrap, .. } => { operation = "IntNegNoWrap"; "negation fits" }
+        .Binary { op: .IntAddNoWrap, .. } => "sum fits"
+        .Binary { op: .IntSubNoWrap, .. } => "rhs <= lhs and difference fits"
+        .Binary { op: .IntMulNoWrap, .. } => "product fits"
+        .Binary { op: .IntDivNonZero, .. } => "nonzero divisor and quotient fits"
+        .Binary { op: .IntRemNonZero, .. } => "divisor is nonzero"
+        .Binary { op: .ShlInRange | .ShrInRange, .. } => "shift in range"
+        _ => "index < length"
+    }
+    SafetyGoal { site, operation, at: source.location(inst.origin), obligation }
+}
+
 // Inventory the bounds mode even if the element or its ownership
 // transfer is unsupported. Only a modeled operation can enter replay.
 priv fn stock_index(inst: compiler.BirInst) -> bool {
@@ -196,7 +213,7 @@ priv fn SafetyReview.argument_bounds(mut s: SafetyReview, args: Vec<compiler.Bir
             }
         }
     }
-    if stock { s.stock_only.push(site) }
+    if stock { s.stock_only.push(stock_goal(inst,source,site)) }
 }
 
 // Blood lowers [value; N] to a comparison of the written length with
@@ -273,7 +290,7 @@ fn review_safety(src: [u8], image: WireImage, source: Source, proof: Option<Safe
             let indexed = v.sites.any(|k| stock_index(f.blocks[k.block].insts[k.instruction]))
             for k in v.sites {
                 if indexed && stock_arithmetic(f.blocks[k.block].insts[k.instruction]) { s.premises.push(k) }
-                else { s.inferred.push(k) }
+                else { s.inferred.push(stock_goal(f.blocks[k.block].insts[k.instruction],source,k)) }
             }
             s.nodes += v.nodes
             s.fuel += v.usage.fuel
@@ -342,7 +359,7 @@ fn SafetyReview.inventory(mut s: SafetyReview, f: compiler.BirFunction, types: V
     if f.budget is .Some { s.unmodeled_once("function budget") }
     let open = open_buffers(f,proof)
     if open.len() != 0 {
-        s.inferred = [k for k in s.inferred if !(shared_buffer(f,f.blocks[k.block].insts[k.instruction]) is .Some(root) &&
+        s.inferred = [k.clone() for k in s.inferred if !(shared_buffer(f,f.blocks[k.site.block].insts[k.site.instruction]) is .Some(root) &&
                                                 open.contains(root))]
     }
     for b in f.blocks {
@@ -371,8 +388,9 @@ fn SafetyReview.inventory(mut s: SafetyReview, f: compiler.BirFunction, types: V
                 s.argument_bounds(args,inst,source,site)
                 continue
             }
-            if stock_index(inst) && !s.inferred.contains(site) { s.stock_only.push(site) }
-            if stock_arithmetic(inst) && !s.inferred.contains(site) && !s.premises.contains(site) {
+            let proved = s.inferred.any(|g| g.site == site)
+            if stock_index(inst) && !proved { s.stock_only.push(stock_goal(inst,source,site)) }
+            if stock_arithmetic(inst) && !proved && !s.premises.contains(site) {
                 s.open_arithmetic.push(site)
             }
             let row = safety_goal(inst,types,source,site) ?? continue
@@ -572,7 +590,7 @@ fn export_safety_plan(image: WireImage, proof: Option<SafetyProof>, review: Safe
         }
     }
     if required.len() != review.inferred.len()+review.premises.len() ||
-       required.any(|k| !review.inferred.contains(k) && !review.premises.contains(k)) { fail bad }
+       required.any(|k| !review.inferred.any(|g| g.site == k) && !review.premises.contains(k)) { fail bad }
     if proof is .Some(p) {
         if p.support.len() != 0 { fail Problem { why: "conditional safety plan" } }
         if [r.site for r in p.requests] != [g.site for g in review.checked] { fail bad }

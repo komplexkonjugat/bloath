@@ -67,12 +67,12 @@ test "verified scalar helpers return a type bound and never a guessed value" pro
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
     let helper = "@inline(never) fn g(x: u8) -> u64 { x.to_u64()+1 }"
-    let bytes = local_image("$helper\nfn f(x: u8) -> u64 { g(x) / 2 }")?
+    let (bytes,source) = local_entry("$helper\nfn f(x: u8) -> u64 { g(x) / 2 }")?
     let image = safety_image(bytes.view_of())?
     assert image.calls.len() == 1
     let .Some(proof) = inferred_guards(bytes.view_of(),image)? else { assert false; return }
     assert proof.sites.len() == 1 && proof.usage.fuel > 0
-    assert export_safety_plan(image,.None,SafetyReview { inferred: proof.sites.clone() })?[0] == 2
+    assert export_safety_plan(image,.None,review_safety(bytes.view_of(),image,source,.None)?)?[0] == 2
     let bad = local_image("$helper\nfn f(x: u8) -> u64 { 17 / g(x) }")?
     assert propose_safety(bad.view_of(),safety_image(bad.view_of())?,0)? is .None
 }
