@@ -2,6 +2,8 @@
 
 # Blood Oath
 
+[![BloodPkg](https://bloodpkg.org/badge/komplexkonjugat/blood-oath.svg)](https://bloodpkg.org/pkg/komplexkonjugat/blood-oath/)
+
 **Every promise has a proof, written in Blood.**
 
 [Why Oath](#why-oath) · [Worked example](#a-worked-example) · [Get started](#get-started) · [Trust boundary](#guarantees-and-trust-boundary) · [Report](docs/PROGRESS.md)
