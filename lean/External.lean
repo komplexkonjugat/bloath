@@ -189,6 +189,7 @@ def main (args : List String) : IO Unit := do
     "Checks.WasmExecution",
     "Checks.X64Elf",
     "Checks.X64Decode",
+    "Checks.X64Machine",
     "Oath.BIR.Validate","Checks.ReleaseCases"]
   let built ← IO.Process.output {cmd := "lake", args := #["--rehash","--no-build","build"] ++
     (base.filter (· != "Refusal"))}
@@ -203,6 +204,7 @@ def main (args : List String) : IO Unit := do
     n.startsWith "Oath.Wasm." || n.startsWith "Checks.Wasm." || n.startsWith "Refusal.wasm_" ||
     n.startsWith "Oath.X64." || n.startsWith "Checks.X64Elf." || n.startsWith "Refusal.x64_" ||
     n.startsWith "Checks.X64Decode." ||
+    n.startsWith "Checks.X64Machine." ||
     release.contains n ||
     n.startsWith "Checks.Multisite." || n.startsWith "Checks.Scalars." || n.startsWith "Checks.Arrays." ||
     n.startsWith "Checks.Storage." || n.startsWith "Checks.Aggregates." || n.startsWith "Checks.CallStack." ||
@@ -563,6 +565,20 @@ def main (args : List String) : IO Unit := do
       ["opcode","truncation","prefix","overlap","interior"].all
         (fun n => generic.contains s!"Refusal.x64_{n}") do
     throw (IO.userError "incomplete x86-64 instruction or stream proofs")
+  unless ["Regs.set_same","Regs.write_other","Regs.write64","Regs.write32","Regs.splice_parts",
+          "Regs.write_low","Regs.write_high","Regs.callee_saved","Flags.keep_carry","Flags.both_refines",
+          "Flags.condition_stable","Flags.no_overflow_read","ByteMap.permitted","ByteMap.load_allowed",
+          "ByteMap.denied","ByteMap.store_byte","ByteMap.store_frame","ByteMap.store_code",
+          "ByteMap.no_fetch","ByteMap.window_exec","ByteMap.fetch_exec","ByteMap.split_exec",
+          "ByteMap.window_prefix","ByteMap.fetch_iff","ByteMap.store_exec","State.missing_flag",
+          "State.returned_saved","State.clobber","State.divide_zero","shift_zero","shift_multi",
+          "Stream.Partition.fetch","step_iff","deterministic","fault_stops","step_sound","run_sound"].all
+            (fun n => generic.contains s!"Oath.X64.{n}") &&
+      ["alias_writes","flag_chain","little_endian","take_overflow"].all
+        (fun n => generic.contains s!"Checks.X64Machine.{n}") &&
+      ["undefined","permissions","fetch","exceptions","clobber"].all
+        (fun n => generic.contains s!"Refusal.x64_{n}") do
+    throw (IO.userError "incomplete x86-64 integer machine or refusal proofs")
   check base generic "constructive"
   match args with
   | [] => check base names
