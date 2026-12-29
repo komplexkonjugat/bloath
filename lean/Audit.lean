@@ -29,6 +29,7 @@ import Checks.X64ABI
 import Checks.X64Structural
 import Checks.X64Storage
 import Checks.X64Heap
+import Checks.X64Numeric
 import Checks.Envelopes
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
@@ -2047,6 +2048,78 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.X64.Structural.Heap.certified
 #print axioms Checks.X64Heap.allocated
 #print axioms Checks.X64Heap.descriptors
+#print axioms Oath.X64.Structural.Numeric.special_exact
+#print axioms Oath.X64.Structural.Numeric.special_roundtrip
+#print axioms Oath.X64.Structural.Numeric.read_special
+#print axioms Oath.X64.Structural.Numeric.unary_choices
+#print axioms Oath.X64.Structural.Numeric.ordinary
+#print axioms Oath.X64.Structural.Numeric.issued
+#print axioms Oath.X64.Structural.Numeric.controls
+#print axioms Oath.X64.Structural.Numeric.partitioned
+#print axioms Oath.X64.Structural.Numeric.Partition.bytes
+#print axioms Oath.X64.Structural.Numeric.Partition.standard
+#print axioms Oath.X64.Structural.Numeric.Partition.fetch
+#print axioms Oath.X64.Structural.Numeric.decoded
+#print axioms Oath.X64.Structural.Numeric.encodes
+#print axioms Oath.X64.Structural.Numeric.Binary.Encodes.slice
+#print axioms Oath.X64.Structural.Numeric.assembled
+#print axioms Oath.X64.Structural.Numeric.arithmetic_kept
+#print axioms Oath.X64.Structural.Numeric.neutral_required
+#print axioms Oath.X64.Structural.Numeric.threshold_exact
+#print axioms Oath.X64.Structural.Numeric.saturation
+#print axioms Oath.X64.Structural.Numeric.unsigned_split
+#print axioms Oath.X64.Structural.Numeric.strict_select
+#print axioms Oath.X64.Structural.Numeric.select_words
+#print axioms Oath.X64.Structural.Numeric.packed_reply
+#print axioms Oath.X64.Structural.Numeric.scalarized
+#print axioms Oath.X64.Structural.Numeric.reduction_order
+#print axioms Oath.X64.Structural.Numeric.addition
+#print axioms Oath.X64.Structural.Numeric.fold_produced
+#print axioms Oath.X64.Structural.Numeric.fold_choice
+#print axioms Oath.X64.Structural.Numeric.reduced
+#print axioms Oath.X64.Structural.Numeric.linked
+#print axioms Oath.X64.Structural.Numeric.emitted
+#print axioms Oath.X64.Structural.Numeric.bound_code
+#print axioms Oath.X64.Structural.Numeric.row_image
+#print axioms Oath.X64.Structural.Numeric.allowed_iff
+#print axioms Oath.X64.Structural.Numeric.paired_iff
+#print axioms Oath.X64.Structural.Numeric.choices_iff
+#print axioms Oath.X64.Structural.Numeric.clamp_exact
+#print axioms Oath.X64.Structural.Numeric.lanes_ok
+#print axioms Oath.X64.Structural.Numeric.committed
+#print axioms Oath.X64.Structural.Numeric.location
+#print axioms Oath.X64.Structural.Numeric.live_vector
+#print axioms Oath.X64.Structural.Numeric.at_site
+#print axioms Oath.X64.Structural.Numeric.prepared
+#print axioms Oath.X64.Structural.Numeric.fetched
+#print axioms Oath.X64.Structural.Numeric.finished
+#print axioms Oath.X64.Structural.Numeric.updated
+#print axioms Oath.X64.Structural.Numeric.transition
+#print axioms Oath.X64.Structural.Numeric.invariant
+#print axioms Oath.X64.Structural.Numeric.Safe.after
+#print axioms Oath.X64.Structural.Numeric.stopped
+#print axioms Oath.X64.Structural.Numeric.enabled
+#print axioms Oath.X64.Structural.Numeric.control
+#print axioms Oath.X64.Structural.Numeric.replies
+#print axioms Oath.X64.Structural.Numeric.lift_path
+#print axioms Oath.X64.Structural.Numeric.forward
+#print axioms Oath.X64.Structural.Numeric.progress
+#print axioms Oath.X64.Structural.Numeric.reflect
+#print axioms Oath.X64.Structural.Numeric.infinite
+#print axioms Oath.X64.Structural.Numeric.complete
+#print axioms Oath.X64.Structural.Numeric.digits
+#print axioms Oath.X64.Structural.Numeric.unique
+#print axioms Oath.X64.Structural.Numeric.checked
+#print axioms Oath.X64.Structural.Numeric.single
+#print axioms Oath.X64.Structural.Numeric.covers
+#print axioms Oath.X64.Structural.Numeric.universal
+#print axioms Oath.X64.Structural.Numeric.refinement
+#print axioms Oath.X64.Structural.Numeric.certified
+#print axioms Oath.X64.Structural.Numeric.all_replies
+#print axioms Oath.X64.Structural.Numeric.returned
+#print axioms Oath.X64.Structural.Numeric.float_result
+#print axioms Checks.X64Numeric.replies
+#print axioms Checks.X64Numeric.forms
 open Lean in
 run_cmd
   -- Also check declarations outside the printed selection, including private
@@ -2074,6 +2147,7 @@ run_cmd
       origin == `Checks.X64Structural ||
       origin == `Checks.X64Storage ||
       origin == `Checks.X64Heap ||
+      origin == `Checks.X64Numeric ||
       origin == `Oath.BIR.Release || origin == `Checks.ReleaseCases ||
       origin == `Oath.BIR.EntryDenial || origin == `Oath.BIR.Observations ||
       (origin == `Oath.BIR.Claims && (`Oath.BIR.Generic).isPrefixOf name) ||

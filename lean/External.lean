@@ -204,6 +204,7 @@ def main (args : List String) : IO Unit := do
     "Checks.X64Structural",
     "Checks.X64Storage",
     "Checks.X64Heap",
+    "Checks.X64Numeric",
     "Oath.BIR.Validate","Checks.ReleaseCases"]
   let built ← IO.Process.output {cmd := "lake", args := #["--rehash","--no-build","build"] ++
     (base.filter (· != "Refusal"))}
@@ -228,6 +229,7 @@ def main (args : List String) : IO Unit := do
     n.startsWith "Checks.X64Structural." ||
     n.startsWith "Checks.X64Storage." ||
     n.startsWith "Checks.X64Heap." ||
+    n.startsWith "Checks.X64Numeric." ||
     release.contains n ||
     n.startsWith "Checks.Multisite." || n.startsWith "Checks.Scalars." || n.startsWith "Checks.Arrays." ||
     n.startsWith "Checks.Storage." || n.startsWith "Checks.Aggregates." || n.startsWith "Checks.CallStack." ||
@@ -737,6 +739,21 @@ def main (args : List String) : IO Unit := do
       ["after_drop","retired","missing","unavailable","static_chain","collision","heap_bounds",
        "empty_pop","heap_store","service_call"].all (fun n => generic.contains s!"Refusal.x64_{n}") do
     throw (IO.userError "incomplete x86-64 heap, cleanup or runtime service proofs")
+  unless ["special_exact","special_roundtrip","read_special","unary_choices","ordinary","issued",
+          "controls","partitioned","Partition.bytes","Partition.standard","Partition.fetch","decoded",
+          "encodes","Binary.Encodes.slice","assembled","arithmetic_kept","neutral_required",
+          "threshold_exact","saturation","unsigned_split","strict_select","select_words","packed_reply",
+          "scalarized","reduction_order","addition","fold_produced","fold_choice","reduced","linked",
+          "emitted","bound_code","row_image","allowed_iff","paired_iff","choices_iff","clamp_exact",
+          "lanes_ok","committed","location","live_vector","at_site","prepared","fetched","finished",
+          "updated","transition","invariant","Safe.after","stopped","enabled","control","replies",
+          "lift_path","forward","progress","reflect","infinite","complete","digits","unique","checked",
+          "single","covers","universal","refinement","certified","all_replies","returned","float_result"].all
+            (fun n => generic.contains s!"Oath.X64.Structural.Numeric.{n}") &&
+      ["replies","forms"].all (fun n => generic.contains s!"Checks.X64Numeric.{n}") &&
+      ["elided","quiet_copy","reversed","reassociated","saturation","float_opcode","simd_opcode"].all
+        (fun n => generic.contains s!"Refusal.x64_{n}") do
+    throw (IO.userError "incomplete structural x86-64 floating-point and SIMD proofs")
   check base generic "constructive"
   match args with
   | [] => check base names

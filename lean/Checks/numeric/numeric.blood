@@ -1,0 +1,72 @@
+namespace demo
+
+pub fn neutral(word: u32, kind: u32) -> u32 {
+    let x = std.f32.from_bits(word)
+    if kind == 0 { return (x * 1.0).to_bits() }
+    if kind == 1 { return (x + -0.0).to_bits() }
+    if kind == 2 { return (x - 0.0).to_bits() }
+    (x / 1.0).to_bits()
+}
+
+pub fn exact(word: u64, mode: u32) -> u64 {
+    let x = std.f64.from_bits(word)
+    if mode == 0 { return (-x).to_bits() }
+    if mode == 1 { return x.abs().to_bits() }
+    x.to_bits()
+}
+
+pub fn clamp(word: u64, mode: u32) -> u64 {
+    let x = std.f64.from_bits(word)
+    if mode == 0 { return x.to_u64() }
+    if mode == 1 { return x.to_i64().to_u64() }
+    if mode == 2 { return x.to_i8().to_u8().to_u64() }
+    if mode == 3 { return x.to_u16().to_u64() }
+    x.to_f32().to_i32().to_u32().to_u64()
+}
+
+pub fn convert(n: u64) -> u64 {
+    (n.to_f32().to_f64() + n.to_i64().to_f64()).to_bits()
+}
+
+pub fn roots(x: f64, op: u32) -> f64 {
+    if op == 0 { return x.sqrt() }
+    if op == 1 { return x.floor() }
+    if op == 2 { return x.ceil() }
+    x.trunc()
+}
+
+pub fn scale_probe(a: f32, factor: f32) -> f32 {
+    let xs = std.simd.f32x8.from_array([a,1.0,-2.0,3.0,4.0,-5.0,6.0,-7.0])
+    let y = xs * std.simd.f32x8.splat(factor)
+    std.simd.f32x8.select(y > xs, y, xs).reduce_add()
+}
+
+pub fn order(a: f64, b: f64) -> f64 {
+    let xs = std.simd.f64x4.from_array([a,1.0,b,3.0])
+    xs.reduce_add()
+}
+
+pub fn mask(a: f64, b: f64) -> f64 {
+    let xs = std.simd.f64x2.splat(a)
+    let ys = std.simd.f64x2.splat(b)
+    let q = xs / ys
+    std.simd.f64x2.select(xs < ys, q, xs - ys).reduce_add()
+}
+
+pub fn min_pair(a: f64, b: f64) -> f64 {
+    let xs = std.simd.f64x2.splat(a)
+    let ys = std.simd.f64x2.splat(b)
+    std.simd.f64x2.select(xs < ys, xs, ys).reduce_add()
+}
+
+pub fn compare(a: f32, b: f32) -> f32 {
+    if a != b { return a }
+    b
+}
+
+pub fn round32(x: f32, op: u32) -> f32 {
+    if op == 0 { return x.sqrt() }
+    if op == 1 { return x.floor() }
+    if op == 2 { return x.ceil() }
+    x.trunc()
+}

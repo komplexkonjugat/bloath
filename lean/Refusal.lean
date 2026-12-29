@@ -23,6 +23,7 @@ import Checks.X64ABI
 import Checks.X64Structural
 import Checks.X64Storage
 import Checks.X64Heap
+import Checks.X64Numeric
 import Oath.BIR.CheckedRoots
 import Oath.BIR.Support
 import Oath.BIR.Release
@@ -264,6 +265,14 @@ theorem x64_heap_bounds : X64Heap.bounds = true := by decide +kernel
 theorem x64_empty_pop : X64Heap.emptyPop = true := by decide +kernel
 theorem x64_heap_store : X64Heap.changed false = true := by decide +kernel
 theorem x64_service_call : X64Heap.changed true = true := by decide +kernel
+
+theorem x64_elided : X64Numeric.elided = true := by decide +kernel
+theorem x64_quiet_copy : X64Numeric.exact = true := by decide +kernel
+theorem x64_reversed : X64Numeric.reversed = true := by decide +kernel
+theorem x64_reassociated : X64Numeric.reassociated = true := by decide +kernel
+theorem x64_saturation : X64Numeric.invalidClamp = true := by decide +kernel
+theorem x64_float_opcode : X64Numeric.scalarMutation = true := by decide +kernel
+theorem x64_simd_opcode : X64Numeric.vectorMutation = true := by decide +kernel
 
 end
 
@@ -2291,6 +2300,13 @@ end Refusal
 #print axioms Refusal.x64_empty_pop
 #print axioms Refusal.x64_heap_store
 #print axioms Refusal.x64_service_call
+#print axioms Refusal.x64_elided
+#print axioms Refusal.x64_quiet_copy
+#print axioms Refusal.x64_reversed
+#print axioms Refusal.x64_reassociated
+#print axioms Refusal.x64_saturation
+#print axioms Refusal.x64_float_opcode
+#print axioms Refusal.x64_simd_opcode
 
 open Lean in
 run_cmd
@@ -2322,6 +2338,9 @@ run_cmd
               ``Refusal.x64_unavailable, ``Refusal.x64_static_chain, ``Refusal.x64_collision,
               ``Refusal.x64_heap_bounds, ``Refusal.x64_empty_pop, ``Refusal.x64_heap_store,
               ``Refusal.x64_service_call,
+              ``Refusal.x64_elided, ``Refusal.x64_quiet_copy, ``Refusal.x64_reversed,
+              ``Refusal.x64_reassociated, ``Refusal.x64_saturation,
+              ``Refusal.x64_float_opcode, ``Refusal.x64_simd_opcode,
               ``Refusal.batch_spans, ``Refusal.batch_mirror, ``Refusal.batch_link,
               ``Refusal.batch_shared, ``Refusal.batch_project,
               ``Refusal.batch_release_links, ``Refusal.batch_release_covered, ``Refusal.batch_release_wide,
