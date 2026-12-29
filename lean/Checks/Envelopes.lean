@@ -2,6 +2,7 @@ import Checks.Runner
 import Checks.Translator
 import Checks.X64Elf
 import Checks.X64Tests
+import Checks.X64Exec
 import Oath.BIR.Generic.Decode
 import Checks.WasmTests
 
@@ -70,6 +71,7 @@ def tests : IO Unit := do
   Wasm.tests
   x64Tests
   X64Tests.tests
+  X64Exec.tests
   let a ← faultBytes "double"
   let b ← faultBytes "views/call"
   require "v32 Report: signature, places, ownership, arithmetic and return" ((decodeModule a).any report)

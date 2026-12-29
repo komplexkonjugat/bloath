@@ -19,6 +19,7 @@ import Checks.Wasm
 import Checks.WasmExecution
 import Checks.X64Elf
 import Checks.X64Decode
+import Checks.X64Machine
 import Checks.Envelopes
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
@@ -1576,6 +1577,47 @@ import Lean.Util.CollectAxioms
 #print axioms Checks.X64Decode.registers
 #print axioms Checks.X64Decode.targets
 #print axioms Checks.X64Decode.slices
+#print axioms Oath.X64.Regs.set_same
+#print axioms Oath.X64.Regs.write_other
+#print axioms Oath.X64.Regs.write64
+#print axioms Oath.X64.Regs.write32
+#print axioms Oath.X64.Regs.splice_parts
+#print axioms Oath.X64.Regs.write_low
+#print axioms Oath.X64.Regs.write_high
+#print axioms Oath.X64.Regs.callee_saved
+#print axioms Oath.X64.Flags.keep_carry
+#print axioms Oath.X64.Flags.both_refines
+#print axioms Oath.X64.Flags.condition_stable
+#print axioms Oath.X64.Flags.no_overflow_read
+#print axioms Oath.X64.ByteMap.permitted
+#print axioms Oath.X64.ByteMap.load_allowed
+#print axioms Oath.X64.ByteMap.denied
+#print axioms Oath.X64.ByteMap.store_byte
+#print axioms Oath.X64.ByteMap.store_frame
+#print axioms Oath.X64.ByteMap.store_code
+#print axioms Oath.X64.ByteMap.no_fetch
+#print axioms Oath.X64.ByteMap.window_exec
+#print axioms Oath.X64.ByteMap.fetch_exec
+#print axioms Oath.X64.ByteMap.split_exec
+#print axioms Oath.X64.ByteMap.window_prefix
+#print axioms Oath.X64.ByteMap.fetch_iff
+#print axioms Oath.X64.ByteMap.store_exec
+#print axioms Oath.X64.State.missing_flag
+#print axioms Oath.X64.State.returned_saved
+#print axioms Oath.X64.State.clobber
+#print axioms Oath.X64.State.divide_zero
+#print axioms Oath.X64.shift_zero
+#print axioms Oath.X64.shift_multi
+#print axioms Oath.X64.Stream.Partition.fetch
+#print axioms Oath.X64.step_iff
+#print axioms Oath.X64.deterministic
+#print axioms Oath.X64.fault_stops
+#print axioms Oath.X64.step_sound
+#print axioms Oath.X64.run_sound
+#print axioms Checks.X64Machine.alias_writes
+#print axioms Checks.X64Machine.flag_chain
+#print axioms Checks.X64Machine.little_endian
+#print axioms Checks.X64Machine.take_overflow
 
 -- Specialize both sides of the parametric correspondence to the actual
 -- old transition functions, for arbitrary inputs. Their sparse matchers
@@ -1665,6 +1707,7 @@ run_cmd
       origin == `Checks.WasmExecution ||
       (`Oath.X64).isPrefixOf origin || origin == `Checks.X64Elf ||
       origin == `Checks.X64Decode ||
+      origin == `Checks.X64Machine ||
       origin == `Oath.BIR.Release || origin == `Checks.ReleaseCases ||
       [``Oath.BIR.Validate.bound,``Oath.BIR.Validate.bound_checked].contains name ||
       origin == `Checks.Aggregates || origin == `Checks.CallStack || origin == `Checks.Floats ||

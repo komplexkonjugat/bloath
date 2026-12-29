@@ -17,6 +17,7 @@ import Checks.SafetyPlans
 import Checks.ReleaseCases
 import Checks.X64Elf
 import Checks.X64Decode
+import Checks.X64Machine
 import Oath.BIR.CheckedRoots
 import Oath.BIR.Release
 import Oath.BIR.Reference
@@ -121,6 +122,12 @@ theorem x64_interior :
     (decodeStream 0x1000 [0xe8,1,0,0,0,0x48,0x89,0xc0,0xc3]).isNone = true ∧
     (decodeStream 0x1000 [0xc3,0xeb,0xff]).isNone = true ∧
     (decodeStream (2^64-1) [0xc3]).isNone = true := by decide +kernel
+
+theorem x64_undefined : X64Machine.noFlags = true := by decide +kernel
+theorem x64_permissions : X64Machine.noAccess = true := by decide +kernel
+theorem x64_fetch : X64Machine.noFetch = true := by decide +kernel
+theorem x64_exceptions : X64Machine.exceptions = true := by decide +kernel
+theorem x64_clobber : X64Machine.badReturn = true := by decide +kernel
 
 end
 
@@ -1858,6 +1865,11 @@ end Refusal
 #print axioms Refusal.x64_prefix
 #print axioms Refusal.x64_overlap
 #print axioms Refusal.x64_interior
+#print axioms Refusal.x64_undefined
+#print axioms Refusal.x64_permissions
+#print axioms Refusal.x64_fetch
+#print axioms Refusal.x64_exceptions
+#print axioms Refusal.x64_clobber
 
 open Lean in
 run_cmd
@@ -1866,6 +1878,8 @@ run_cmd
               ``Refusal.x64_relocations, ``Refusal.x64_branch,
               ``Refusal.x64_opcode, ``Refusal.x64_truncation, ``Refusal.x64_prefix,
               ``Refusal.x64_overlap, ``Refusal.x64_interior,
+              ``Refusal.x64_undefined, ``Refusal.x64_permissions, ``Refusal.x64_fetch,
+              ``Refusal.x64_exceptions, ``Refusal.x64_clobber,
               ``Refusal.batch_spans, ``Refusal.batch_mirror, ``Refusal.batch_link,
               ``Refusal.batch_shared, ``Refusal.batch_project,
               ``Refusal.batch_release_links, ``Refusal.batch_release_covered, ``Refusal.batch_release_wide,
