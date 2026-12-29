@@ -1717,6 +1717,22 @@ theorem interval_refused :
 
 open Oath.BIR.Generic.Immutable Checks.Views
 
+theorem generic_immutable_attribution :
+    trapCases callBIR (Arrays.bounded readBIR 1) = true ∧
+    (AttributedTrap.requiresClause 0 (some 6) 1 (some 0)).matchesExit .denied = false ∧
+    (AttributedTrap.assertionFailed 0 (some 1)).matchesExit (.proofGap (some 1)) = false := by
+  decide +kernel
+
+theorem generic_immutable_outside {c : Spec} {request : Request}
+    (spec : c.Interprets s) (h : Generic.Checked m D) (outside : s.safe request.witness = false) :
+    c.trapWith request fault bytes m steps = false := by
+  cases ok : c.trapWith request fault bytes m steps with
+  | false => rfl
+  | true =>
+    obtain ⟨_,_,_,_,inside,_⟩ := (c.trap_refutes spec h ok).1
+    rw [outside] at inside
+    contradiction
+
 def viewSample (bytes : List Nat) (xs : Inputs) (steps : Nat) :=
   (Generic.Immutable.decode bytes).bind fun p =>
     Generic.Immutable.runSteps p.code steps (Generic.Immutable.start xs)
@@ -2092,6 +2108,8 @@ end Refusal
 #print axioms Refusal.generic_immutable_wire
 #print axioms Refusal.generic_immutable_total
 #print axioms Refusal.generic_immutable_faults
+#print axioms Refusal.generic_immutable_attribution
+#print axioms Refusal.generic_immutable_outside
 #print axioms Refusal.generic_vec
 #print axioms Refusal.generic_storage_refusal
 #print axioms Refusal.generic_sink_drop
@@ -2370,6 +2388,7 @@ run_cmd
               ``Refusal.generic_immutable_swap, ``Refusal.generic_immutable_extent,
               ``Refusal.generic_immutable_wire, ``Refusal.generic_immutable_total,
               ``Refusal.generic_immutable_faults,
+              ``Refusal.generic_immutable_attribution, ``Refusal.generic_immutable_outside,
               ``Refusal.generic_vec, ``Refusal.generic_storage_refusal, ``Refusal.generic_sink_drop,
               ``Refusal.generic_loans, ``Refusal.generic_borrow, ``Refusal.generic_fields,
               ``Refusal.generic_variants, ``Refusal.generic_baked, ``Refusal.generic_text,

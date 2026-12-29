@@ -128,7 +128,7 @@ fn Trace.bind_report(t: Trace, p: Program) fails { Problem } {
         if recover_cuts(p,p.module)?.len() != 0 { fail Problem { why: "missing loop cuts" } }
         return
     }
-    let fresh = trace(p)?
+    let fresh = trace(p,t.machine_words)?
     let expected = fresh.certificate
     if c.recursion != expected.recursion || c.step_start != expected.step_start ||
        blood.codec.pack(c.calls) != blood.codec.pack(expected.calls) ||
@@ -209,6 +209,8 @@ fn Trace.check_report(t: Trace, p: Program) fails { Problem } {
                 match (b.insts[s.instruction].op,t.values[result].expr) {
                     (.Binary { op, .. },.Binary { op: actual, .. })
                         if blood.codec.pack(op) == blood.codec.pack(actual) => ()
+                    (.Unary { op: .IntNegChecked, .. },.Binary { op: .IntSubChecked, x, .. })
+                        if t.machine_words && x < result && t.values[x].expr is .Literal(0) => ()
                     (.Cast { kind: .Bitcast, .. },.ToSigned(_)) => ()
                     (.LoadPlace { place, .. },.Indexed { input, index, bounds }) => {
                         if !p.views || input >= t.inputs || index >= result || t.values[index].width != 64 ||

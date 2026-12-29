@@ -421,12 +421,13 @@ def main (args : List String) : IO Unit := do
        "Callee.sound","linked","family_denotes","Spec.specialize","Spec.post_sound","Spec.safe_denotes",
        "Spec.sound","Spec.roots_sound","Spec.adequate","Spec.refuse","Spec.swap_sound","Spec.substitution",
        "observe_sound","Spec.counter_sound","Spec.refutes","Total.specialize","Total.adequate","Total.refuse",
+       "AttributedTrap.exact_exit","runTrap_sound","Spec.trap_refutes",
        "dispatch_relative","relocate","Callee.relocate","Spec.Adequate.relocate","Total.Adequate.relocate",
        "batch_change","Change.preserve","Borrowed.swapped","wrong_extent","wrong_width","wrong_callee",
        "read_operands","stale_read","above_maximum","Callee.refuse_leaf","Spec.at_link","Spec.refuse_root",
        "Spec.refuse_signature","Total.refuse_root","Spec.refuse_caller"].all
         (fun n => generic.contains s!"Oath.BIR.Generic.Immutable.{n}") &&
-      ["trace","refusal","runs","certificate","swap","extent","wire","total","faults"].all
+      ["trace","refusal","runs","certificate","swap","extent","wire","total","faults","attribution","outside"].all
         (fun n => generic.contains s!"Refusal.generic_immutable_{n}") do
     throw (IO.userError "incomplete v32 immutable execution, substitution, totality or refusal proofs")
   unless ["Entry.Pin.bound","Entry.Pin.changed","Entry.Pin.wrong_signature","Entry.Pin.wrong_witness",

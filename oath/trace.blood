@@ -51,6 +51,9 @@ struct Trace {
     certificate: ExecutionCertificate
     inputs: u64
     views: bool = false
+    // OCV1 alone may observe full signed bit patterns. The mathematical
+    // translation of i64 still requires nonnegative inputs and results.
+    machine_words: bool = false
     bits: u64 = 0
     result_width: u64
     result_signed: bool = false
@@ -76,6 +79,12 @@ fn maximum(w: u64) -> u64 { if w == 64 { std.u64.MAX } else { (1u64 << w) - 1 } 
 fn Scalar.maximum_value(v: Scalar) -> u64 { maximum(if v.signed { 63u64 } else { v.width }) }
 
 priv fn is_signed(m: compiler.BirModule, ty: u32) -> bool {
+    ty.to_u64() < m.types.len() && m.types[ty.to_u64()] is .Scalar { scalar: .I8 | .I16 | .I32 | .I64 }
+}
+
+// Only i64 selects the nonnegative reference policy. Narrow signed words
+// remain eligible for the existing local safety check.
+priv fn is_i64(m: compiler.BirModule, ty: u32) -> bool {
     ty.to_u64() < m.types.len() && m.types[ty.to_u64()] is .Scalar { scalar: .I64 }
 }
 
@@ -92,9 +101,9 @@ priv fn width(m: compiler.BirModule, ty: u32) -> u64 fails { Problem } {
     match m.types[ty.to_u64()] {
         .Unit => 0
         .Bool => 1
-        .Scalar { scalar: .U8 } => 8
-        .Scalar { scalar: .U16 } => 16
-        .Scalar { scalar: .U32 } => 32
+        .Scalar { scalar: .U8 | .I8 } => 8
+        .Scalar { scalar: .U16 | .I16 } => 16
+        .Scalar { scalar: .U32 | .I32 } => 32
         .Scalar { scalar: .U64 | .I64 } => 64
         _ => fail Problem { why: "unsupported BIR type; expected (), bool, u8/u16/u32/u64 or i64" }
     }
@@ -179,11 +188,11 @@ priv fn Trace.operation(mut t: Trace, m: compiler.BirModule, ty: u32, op: compil
         .Eq | .Ne | .Lt | .Le | .Gt | .Ge => return Scalar { width: 1, expr }
         .IntAddWrap | .IntSubWrap if !signed => return Scalar { width: size, expr }
         .BitAnd | .BitOr if !signed => return Scalar { width: size, expr }
-        .ShlChecked | .ShrChecked if !signed => .Some(.ShiftOutOfBounds)
-        .ShlInRange | .ShrInRange if !signed => .None
+        .ShlChecked | .ShrChecked if !signed || t.machine_words => .Some(.ShiftOutOfBounds)
+        .ShlInRange | .ShrInRange if !signed || t.machine_words => .None
         // Negative differences are outside the representation. Two
         // nonnegative i64 operands cannot cause signed subtraction overflow.
-        .IntSubChecked if signed => .None
+        .IntSubChecked if signed && !t.machine_words => .None
         .IntAddChecked | .IntSubChecked | .IntMulChecked => .Some(.IntegerOverflow)
         .IntDivChecked | .IntRemChecked => .Some(.DivisionByZero)
         .IntAddNoWrap | .IntSubNoWrap | .IntMulNoWrap | .IntDivNonZero | .IntRemNonZero => .None
@@ -221,9 +230,9 @@ fn Trace.instruction(mut t: Trace, m: compiler.BirModule, mut frame: Frame, inst
                 .Unit => Scalar { width: 0, expr: .Literal(0) }
                 .Bool { value: b } => Scalar { width: 1, expr: .Literal(if b { 1u64 } else { 0u64 }) }
                 .Scalar { scalar, bits } => {
-                    let signed = scalar is .I64
-                    if signed && bits > maximum(63) { fail Problem { why: "negative i64 literal" } }
-                    if !(scalar is .U8 | .U16 | .U32 | .U64 | .I64) || bits > maximum(compiler.bit_width(scalar)) {
+                    let signed = scalar is .I8 | .I16 | .I32 | .I64
+                    if signed && !t.machine_words && bits > maximum(63) { fail Problem { why: "negative i64 literal" } }
+                    if !(signed || scalar is .U8 | .U16 | .U32 | .U64) || bits > maximum(compiler.bit_width(scalar)) {
                         fail Problem { why: "invalid scalar literal" }
                     }
                     Scalar { width: compiler.bit_width(scalar), signed, expr: .Literal(bits) }
@@ -282,6 +291,12 @@ fn Trace.instruction(mut t: Trace, m: compiler.BirModule, mut frame: Frame, inst
             if width(m,ty)? != 1 || t.values[x].width != 1 { fail Problem { why: "non-Boolean negation" } }
             (dst,Scalar { width: 1, expr: .Not(x) })
         }
+        .Unary { dst, op: .IntNegChecked, src, ty } if t.machine_words && is_signed(m,ty) => {
+            let x = read(frame.regs,src)?
+            let zero = t.values.len()
+            t.values.push(Scalar { width: width(m,ty)?, signed: true, expr: .Literal(0) })
+            (dst,t.operation(m,ty,.IntSubChecked,zero,x,site,at)?)
+        }
         .Binary { dst, op, lhs, rhs, operand_ty } => {
             (dst,t.operation(m,operand_ty,op,read(frame.regs,lhs)?,read(frame.regs,rhs)?,site,at)?)
         }
@@ -325,19 +340,22 @@ fn Trace.instruction(mut t: Trace, m: compiler.BirModule, mut frame: Frame, inst
     frame.assign(m,t,dst,t.values.len()-1)?
 }
 
-fn trace(p: Program) -> Trace fails { Problem } {
+fn trace(p: Program, machine_words: bool = false) -> Trace fails { Problem } {
     if p.entry_only { fail Problem { why: "unsupported non-scalar reference comparison" } }
     if !compact_size(p.module.bytes.len()) { fail Problem { why: "oversized compact BIR" } }
     let image = report_image(p)?
     if !p.views && owns_arrays(image.wire.module) { check_owned(image,p.module.bytes.len())? }
-    let t = trace_link(p,image.wire.module)?
+    if !machine_words && image.wire.module.types.any(|ty| ty is .Scalar { scalar: .I8 | .I16 | .I32 }) {
+        fail Problem { why: "unsupported BIR type; expected (), bool, u8/u16/u32/u64 or i64" }
+    }
+    let t = trace_link(p,image.wire.module,machine_words)?
     t.check_report(p)?
     t
 }
 
 /// Keep the entire calling continuation on both successors. Only the
 /// outermost RequiresViolation can remove an input from the domain.
-priv fn trace_link(p: Program, m: compiler.BirModule) -> Trace fails { Problem } {
+priv fn trace_link(p: Program, m: compiler.BirModule, machine_words: bool = false) -> Trace fails { Problem } {
     if p.sources.len() != m.functions.len() { fail Problem { why: "missing linked source" } }
     if m.functions.len() == 0 || m.functions[0].def != m.entry { fail Problem { why: "missing BIR entry" } }
     if mutable_sequence(m) is .Some(why) { fail Problem { why } }
@@ -352,7 +370,8 @@ priv fn trace_link(p: Program, m: compiler.BirModule) -> Trace fails { Problem }
     let entry = m.functions[0].function
     let result = Word { width: width(m,entry.return_type)?, signed: is_signed(m,entry.return_type) }
     let certificate = ExecutionCertificate { subject: p.key, entry: bir_site(m,0,0,0)?, result, owned }
-    let t = Trace { certificate, inputs: entry.params.len(), views: p.views,
+    if machine_words && (p.views || entry.params.len() > 64) { fail Problem { why: "expected up to 64 word arguments" } }
+    let t = Trace { certificate, inputs: entry.params.len(), views: p.views, machine_words,
                     result_width: result.width, result_signed: result.signed }
     for param in entry.params {
         if p.views {
@@ -366,7 +385,7 @@ priv fn trace_link(p: Program, m: compiler.BirModule) -> Trace fails { Problem }
         }
         let w = width(m,param.ty)?
         t.bits += w
-        if !p.views && t.bits > 64 { fail Problem { why: "more than 64 input bits" } }
+        if !p.views && !machine_words && t.bits > 64 { fail Problem { why: "more than 64 input bits" } }
         let signed = is_signed(m,param.ty)
         t.certificate.params.push(Word { width: w, signed })
         t.values.push(Scalar { width: w, signed, expr: .Input })

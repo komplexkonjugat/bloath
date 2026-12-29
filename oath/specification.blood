@@ -31,7 +31,7 @@ priv fn PublicSpec.require(s: PublicSpec, p: Program, t: Trace) fails { Problem 
 priv fn CounterSpec.require(s: CounterSpec, p: Program, t: Trace) fails { Problem } {
     match s {
         .Contract(xs) => {
-            t.contract_mode()?
+            if !t.machine_words { t.contract_mode()? }
             t.check_words(xs)?
         }
         .Mathematical { manifest, point } => {
@@ -56,6 +56,9 @@ priv fn CounterSpec.require(s: CounterSpec, p: Program, t: Trace) fails { Proble
 }
 
 fn bind_spec(s: Specification, p: Program, t: Trace) fails { Problem } {
+    if t.machine_words && !(s is .Counterexample(.Contract)) {
+        fail Problem { why: "full signed words require an OCV1 observation" }
+    }
     if p.entry_only { fail Problem { why: "a structured pin does not supply a proof" } }
     p.check_identity()?
     t.bind_report(p)?

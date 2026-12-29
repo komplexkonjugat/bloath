@@ -3,6 +3,29 @@ namespace oath
 const ID_SOURCE: str = "@oath\npub fn original(x: i64) -> i64 requires 0 <= x && x <= 1_000 { x }\n"
 const ID_PROOF: str = "import loops\nattach entry := fn(x,h) =>\n    let hi = both_right(le(0,x),le(x,1000),h);\n    let ok: Holds(I64NatBool(x)) = i64_below(x,1000,hi,i64_bound(1000,num_bound(1000,63)));\n    rw(ok,hi,pair(0,pair(0,pair(refl,pair(refl,refl)))))\n"
 
+test "directed reference search follows a distant branch only inside the approved interval" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-refute-reference")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let ref = compile(ID_SOURCE,"original")?
+    let sig = admit_reference(ref,.None)?.signature
+    let opt = Options { file: "$dir/id.blood", target: "id", refute: true, reference: .Some("$dir/ref.blood"),
+                        expected: .Some(sig.oath_hash.clone()), output: .Some("$dir/point.ocv") }
+    let r = Report { file: opt.file.clone(), target: opt.target.clone() }
+    let head = "fn id(n: i64) -> i64"
+    let q = compile("$head { if n == 813 { 0 } else { n } }","id")?
+    let .Some((.Refuted(v),.Absent)) = run_reference(ref,q,opt,mut r)? else { assert false; return }
+    assert v.expected == .Some(813) && v.observed == .Some(0)
+    let (h,_) = read_counter(r.evidence)?
+    assert h.input[0].value == 813
+    for source in ["$head { if n == 1001 { 0 } else { n } }","$head requires n != 813 { n }"] {
+        let same = compile(source,"id")?
+        assert (try run_reference(ref,same,opt,mut r)) is .Err(Problem { why: "no confirmed counterexample in the search budget" })
+    }
+}
+
 test "direct reference options keep a unique source and a unique pin" {
     let ref = pin_options(["pin","src","demo.f","--witness","42","--json"])
     assert ref is .Some(PinOptions { target: .Some("demo.f"), witness: .Some(42), json: true })

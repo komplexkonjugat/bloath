@@ -323,7 +323,7 @@ fn guard_free_flow(src: [u8], image: WireImage, params: Vec<str>, admission: Opt
     let f = m.functions[image.entry_frame].function
     // A guard-free unary i64 entry uses the bounded reference policy.
     // This policy must not prevent replay of actual stock guards.
-    if f.params.len() == 1 && (is_signed(m,f.return_type) || is_signed(m,f.params[0].ty)) {
+    if f.params.len() == 1 && (is_i64(m,f.return_type) || is_i64(m,f.params[0].ty)) {
         return .Err("unary i64 entry requires a bounded reference")
     }
     let data = match closed_entry_data(image,params) {

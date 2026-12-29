@@ -153,16 +153,17 @@ fn authorize_entry(p: Program, opt: Options, marked: bool, baseline: Option<Base
         let verdict = run_manifest(p,opt,mut r)? ?? return .None
         return .Some((move verdict,.Absent))
     }
-    if p.project && (p.views || signed_entry(p)) && opt.attachment is .None {
+    let negative = opt.refute || opt.evidence is .Some(file) && file.ends_with(".ocv")
+    if !negative && p.project && (p.views || signed_entry(p)) && opt.attachment is .None {
         fail Problem { why: "missing sibling proof" }
     }
     if p.views {
-        if opt.refute { fail Problem { why: "a view counterexample needs an oath manifest and a checked point" } }
         let (verdict,graph) = run_total(p,opt,mut r)? ?? return .None
+        if verdict is .Refuted { return .Some((move verdict,.Absent)) }
         return .Some((move verdict,.Views(move graph)))
     }
-    if marked && signed_entry(p) { return run_reference(p,p,opt,mut r)? }
-    if opt.emit_bir && opt.output is .Some(out) && !out.ends_with(".ocp") {
+    if !negative && marked && signed_entry(p) { return run_reference(p,p,opt,mut r)? }
+    if !negative && opt.emit_bir && opt.output is .Some(out) && !out.ends_with(".ocp") {
         fail Problem { why: "use an .ocp path for a contract" }
     }
     if opt.obligations { r.goals = template(p)?; return .None }

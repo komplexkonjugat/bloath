@@ -9,6 +9,73 @@ fn point_options() -> Options {
     opt
 }
 
+@timeout(secs: 180)
+test "directed OCV1 trials cover signed extremes, divisors, shifts and contract guards" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    for (definition,kind,value) in [
+        ("(x: i64) -> i64 { x + 1 }","integer_overflow",maximum(63)),
+        ("(x: i32) -> i32 { -x }","integer_overflow",1u64 << 31),
+        ("(x: i64, y: i64) -> i64 requires y != 0 { x / y }","integer_overflow",1u64 << 63),
+        ("(x: u64) -> u64 { x + 1 }","integer_overflow",std.u64.MAX),
+        ("(x: u32) -> u32 requires x >= 74189 { 77 / (x - 74189) }","division_by_zero",74189),
+        ("(x: u16) -> u16 { 45 % x }","division_by_zero",0),
+        ("(x: i64) -> i64 requires x < 0 { 1 << x }","shift_out_of_bounds",1u64 << 63),
+        ("(x: u32) -> u32 { 3 >> x }","shift_out_of_bounds",32),
+        ("(x: u64) -> u64 requires x <= 100000 ensures { r => r != 64537 } { x + 3 }","ensures_violation",64534),
+        ("(x: u8) -> u8 { assert (x & 63) != 19; x }","assertion_failed",19)
+    ] {
+        let p = compile("fn f$definition","f")?
+        let e = contract_counter(p,MAX_SEARCH)?
+        assert std.bytes.eq(e.body.view_of()[0..4],"OCV1")
+        let .Refuted(v) = replay(p,e)? else { assert false; return }
+        assert v.trap == kind && v.input[0].value == value
+        if v.input.len() == 2 { assert v.input[1].value == std.u64.MAX }
+    }
+}
+
+test "OCV1 discovery skips denied inputs, false compiler facts and unfinished visits" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let p = compile("fn f(n: u32) -> u32 requires n > 0 { 10 / n }","f")?
+    assert (try contract_counter(p,MAX_SEARCH)) is .Err
+    let denied = Evidence { body: encode(p.key,move Claim.Violation([0])) }
+    assert (try replay(p,denied)) is .Err
+    let q = compile("fn f(n: u8) -> u8 { 1 >> n }","f")?
+    right_inferred(mut q)?
+    assert (try contract_counter(q,MAX_SEARCH)) is .Err(Problem { why: "compiler-inferred guard is false" })
+    let gap = Evidence { body: encode(q.key,move Claim.Violation([8])) }
+    assert (try replay(q,gap)) is .Err
+    let late = compile("fn f(n: u64) -> u64 {
+        let i = 0u64
+        while i < n { assert i != 72; i += 1 }
+        i
+    }","f")?
+    assert (try contract_counter(late,0)) is .Err
+    let work = 1u64
+    assert trace(late,true)?.bounded([73],mut work)? is .None
+    let .Refuted(v) = replay(late,contract_counter(late,MAX_SEARCH)?)? else { assert false; return }
+    assert v.trap == "assertion_failed" && v.input[0].value >= 73
+}
+
+test "automatic OCV2 generation rechecks the approved function and refuses excluded points" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let opt = double_options()
+    opt.refute = true
+    opt.attachment = .None
+    opt.budget = MAX_SEARCH
+    let head = "namespace demo\npub fn double(x: i64) -> i64"
+    let p = compile("$head { if x == 17 { 35 } else { x + x } }",opt.target)?
+    let found = frozen_report(p,opt)?
+    assert found.witness == [17u64] && found.evidence_format == "OCV2"
+    assert found.counterexample is .Some(Violation { expected: .Some(34), observed: .Some(35) })
+    for source in ["$head requires x > 0 { x + x }","$head { assert x != 1000001; x + x }"] {
+        let q = compile(source,opt.target)?
+        assert (try frozen_report(q,opt)) is .Err
+    }
+}
+
 test "counterexample flags select one explicit point in frozen mode only" {
     assert point("5:55")? == (Point { input: [5], expected: .Some(55) })
     assert point("2,0,9:trap")? == (Point { input: [2,0,9] })
@@ -176,13 +243,13 @@ test "a frozen trap needs a checked domain theorem, an actual fault and the exac
         assert err.why.contains("core rejected graph declaration")
     }
 
-    // A runtime precondition cannot narrow D. It is still an exclusion
-    // when observing an ordinary contract, including in the OCV1 path.
+    // Entry denial cannot supply a counterexample, even when D holds.
+    // The failed helper requirement below belongs to the caller.
     opt.counter = .Some("5:trap")
     std.sys.Fs.write_atomic("$dir/trap.proof",DOMAIN_FIVE)?
     let q = compile("$start requires x < 5 { x }",opt.target)?
     assert trace(q)?.observe([5])? is .Excluded
-    assert frozen_report(q,opt)?.counterexample is .Some(Violation { trap: "requires_violation" })
+    assert (try frozen_report(q,opt)) is .Err(Problem { why: "counterexample fails the entry precondition" })
     let inner = "fn smaller(n: i64) -> i64 requires n < 5 { n }\n"
     let call = compile("$start { smaller(x) }\n$inner",opt.target)?
     assert frozen_report(call,opt)?.counterexample is .Some(Violation { trap: "requires_violation", requires_at: .Some })

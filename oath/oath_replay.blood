@@ -125,8 +125,8 @@ fn Artifact.publish(e: Artifact, opt: Options, src: Option<str>, mut r: Report)
     r.cached = src is .Some && opt.evidence is .None
 }
 
-/// Take no proof-search path for a manifest. Cache hits, explicit replay
-/// and freshly elaborated attachments converge before checking. The cache
+/// Cache hits, explicit replay, generated points and freshly elaborated
+/// attachments converge before checking. The cache
 /// lookup uses the requested digest; the specification must still match it.
 fn run_manifest(p: Program, opt: Options, mut report: Report) -> Option<Verdict>
     needs { std.sys.Fs } fails { Problem }
@@ -159,12 +159,16 @@ fn run_manifest(p: Program, opt: Options, mut report: Report) -> Option<Verdict>
         graph = artifact.decode()?
         graph[0].clone()
     } else { machine_library(p.base)? }
-    if opt.refute && request is .None { fail Problem { why: "supply a checked point with --counterexample" } }
     let meter = Meter { enabled: opt.costs }
     let a = meter.specification(path,machine)?
     report.oath_hash = a.claim.clone()
     require_oath(expected,a.claim)?
     let t = trace(p)?
+    if opt.refute && request is .None {
+        if src is .Some { fail Problem { why: "expected OCV2 evidence" } }
+        require_interface(a.manifest,p,t)?
+        request = .Some(a.discover(t,opt.budget)?)
+    }
     if request is .Some(x) {
         bind_spec(.Counterexample(.Mathematical { manifest: a.manifest.clone(), point: x.clone() }),p,t)?
     } else { require_interface(a.manifest,p,t)? }
@@ -193,8 +197,11 @@ fn run_manifest(p: Program, opt: Options, mut report: Report) -> Option<Verdict>
         return .None
     }
     if src is .None {
-        let file = opt.attachment ?? fail Problem { why: "supply --proof or a checked cache entry for this oath" }
-        artifact = Artifact { frames: meter.attachment_graph(a,roots,file)? }
+        if opt.attachment is .Some(file) {
+            artifact = Artifact { frames: meter.attachment_graph(a,roots,file)? }
+        } else if opt.refute && request is .Some(x) {
+            artifact = point_artifact(a.prefix,a.tree(),roots,x.expected)?
+        } else { fail Problem { why: "supply --proof or a checked cache entry for this oath" } }
         graph = artifact.decode()?
     }
     require_roots(a,roots,graph)?

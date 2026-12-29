@@ -33,6 +33,11 @@ fn Trace.validate_args(t: Trace, args: Vec<ViewArg>) fails { Problem } {
 }
 
 fn Trace.observe_views(t: Trace, args: Vec<ViewArg>, leaves: Vec<LeafTrace>) -> Outcome fails { Problem } {
+    let work = OBSERVATION_WORK
+    t.bounded_views(args,leaves,mut work)?
+}
+
+fn Trace.bounded_views(t: Trace, args: Vec<ViewArg>, leaves: Vec<LeafTrace>, mut work: u64) -> Outcome fails { Problem } {
     t.validate_args(args)?
     let input: Vec<u64> = [a.word for a in args]
     let state: Vec<u64> = []
@@ -45,7 +50,6 @@ fn Trace.observe_views(t: Trace, args: Vec<ViewArg>, leaves: Vec<LeafTrace>) -> 
             }
         }
     }
-    let work = OBSERVATION_WORK
     let arrays = ByteHistory {}
     for _i in 0..REPLAY_STEPS {
         if work < cost { break }

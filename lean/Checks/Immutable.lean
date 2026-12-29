@@ -180,6 +180,17 @@ private def points (r : Runner) (read call : List Nat) : IO Unit := do
       (if denied then some (1,some 0) else none)
     if !denied then require name (bytes == (if target == "read" then read else call))
     require s!"{name}: wrong point" (!claim.validateCounter request fault bytes g 128)
+    if denied then
+      let clause := AttributedTrap.requiresClause 0 (some 6) 1 (some 0)
+      let test := fun input failure witness =>
+        claim.trapWith {request with witness} failure input (Graph.statements g) 128
+      require "OCV3 checked domain and both ends of a call"
+        (test bytes clause xs && !test bytes clause (marked [1]) &&
+          !test bytes (.requiresClause 0 (some 6) 1 (some 1)) xs &&
+          !test bytes (.assertionFailed 1 (some 0)) xs)
+      let tag8 := ((call.set 393 6).set 396 5).set 755 8
+      require "OCV3 assertion at the linked leaf"
+        (test tag8 (.assertionFailed 1 (some 0)) xs && !test tag8 clause xs)
 
 def immutableTests (r : Runner) (dir : System.FilePath) : IO Unit := do
   let prefixGraph := viewLibrary (← graph dir "views")

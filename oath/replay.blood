@@ -98,6 +98,9 @@ fn confirm_trap(p: Program, t: Trace, input: Vec<u64>, frozen: bool) -> (Violati
             else { "compiler-inferred guard is false" }
         fail Problem { why, site: .Some(at) }
     }
+    if kind is .RequiresViolation && caller is .None {
+        fail Problem { why: "counterexample fails the entry precondition" }
+    }
     if frozen && !(kind is .IntegerOverflow | .DivisionByZero | .ShiftOutOfBounds | .AssertionFailed |
                    .RequiresViolation | .EnsuresViolation) &&
        !(t.certificate.owned && kind is .BoundsCheck) {
@@ -129,7 +132,7 @@ fn confirm_trap(p: Program, t: Trace, input: Vec<u64>, frozen: bool) -> (Violati
 /// Rebuild the goal even for a freshly generated certificate. A rejected
 /// proof is never interpreted as a refutation.
 fn Meter.replay(mut meter: Meter, p: Program, e: Evidence) -> Verdict fails { Problem } {
-    let t = trace(p)?
+    let t = trace(p,e.spec.len() == 0)?
     if e.spec.len() == 0 {
         let .Violation(input) = decode(p.key,e.body.view_of())? else { fail Problem { why: "missing counterexample" } }
         bind_spec(.Counterexample(.Contract(input.clone())),p,t)?

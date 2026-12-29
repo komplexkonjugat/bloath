@@ -100,7 +100,7 @@ fn Report.accept(mut r: Report, move result: Verdict) {
         }
         .Refuted(v) => {
             r.verdict = "REFUTED"
-            r.evidence_format = if r.mode == "slices" { VIEW_COUNTER }
+            r.evidence_format = if r.mode == "slices" || r.mode == "total" { VIEW_COUNTER }
                 else if r.mode == "frozen" || r.mode == "reference" { COUNTEREXAMPLE } else { VIOLATION }
             r.counterexample = .Some(move v)
         }
