@@ -108,3 +108,15 @@ def Program.build (p : Program) : Option Module := do
           exports := [⟨runName,.func,root⟩,⟨memoryName,.memory,0⟩], code}
 
 end Oath.Wasm.Structural
+
+namespace Oath.Wasm.Structural.Linear
+
+-- The original scalar certificate pins readProgram and its dependencies.
+-- The extended emitter also admits move parameters. Its layout reader
+-- checks the parameter's type, slot kind and convention together.
+def signatureOK (f : BIR.Generic.V31.Function) :=
+  f.tail.clean && f.attrs.budget.isNone &&
+    f.params.all (fun a => a.convention == 0 || a.convention == 2) &&
+    decide (f.params.map (·.slot) = List.range f.params.length)
+
+end Oath.Wasm.Structural.Linear

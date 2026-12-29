@@ -18,6 +18,7 @@ import Checks.ReleaseCases
 import Checks.Wasm
 import Checks.WasmExecution
 import Checks.WasmStructural
+import Checks.WasmLinear
 import Checks.X64Elf
 import Checks.X64Decode
 import Checks.X64Machine
@@ -1540,6 +1541,63 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Counting.substitution
 #print axioms Oath.BIR.Counting.point_refusal
 #print axioms Oath.BIR.Counting.small_counts
+#print axioms Oath.Wasm.Structural.Linear.extent
+#print axioms Oath.Wasm.Structural.Linear.mapped_index
+#print axioms Oath.Wasm.Structural.Linear.allocation
+#print axioms Oath.Wasm.Structural.Linear.frame_separation
+#print axioms Oath.Wasm.Structural.Linear.fits
+#print axioms Oath.Wasm.Structural.Linear.separate
+#print axioms Oath.Wasm.Structural.Linear.addr_gap
+#print axioms Oath.Wasm.Structural.Linear.stored
+#print axioms Oath.Wasm.Structural.Linear.Patch.load
+#print axioms Oath.Wasm.Structural.Linear.Cells.move
+#print axioms Oath.Wasm.Structural.Linear.Cells.set
+#print axioms Oath.Wasm.Structural.Linear.Flow.allocate
+#print axioms Oath.Wasm.Structural.Linear.Flow.release
+#print axioms Oath.Wasm.Structural.Linear.Flow.index
+#print axioms Oath.Wasm.Structural.Linear.Live.object
+#print axioms Oath.Wasm.Structural.Linear.Live.suspended
+#print axioms Oath.Wasm.Structural.Linear.Flow.expr
+#print axioms Oath.Wasm.Structural.Linear.descriptor_result
+#print axioms Oath.Wasm.Structural.Linear.gate_valid
+#print axioms Oath.Wasm.Structural.Linear.preflight
+#print axioms Oath.Wasm.Structural.Linear.bounds_effect
+#print axioms Oath.Wasm.Structural.Linear.load_effect
+#print axioms Oath.Wasm.Structural.Linear.store_effect
+#print axioms Oath.Wasm.Structural.Linear.length_effect
+#print axioms Oath.Wasm.Structural.Linear.fill_effect
+#print axioms Oath.Wasm.Structural.Linear.array_effect
+#print axioms Oath.Wasm.Structural.Linear.copy_effect
+#print axioms Oath.Wasm.Structural.Linear.make_effect
+#print axioms Oath.Wasm.Structural.Linear.extract_effect
+#print axioms Oath.Wasm.Structural.Linear.update_effect
+#print axioms Oath.Wasm.Structural.Linear.tag_effect
+#print axioms Oath.Wasm.Structural.Linear.row_effect
+#print axioms Oath.Wasm.Structural.Linear.panic_record
+#print axioms Oath.Wasm.Structural.Linear.trap_exact
+#print axioms Oath.Wasm.Structural.Linear.emitted
+#print axioms Oath.Wasm.Structural.Linear.binding
+#print axioms Oath.Wasm.Structural.Linear.compiled
+#print axioms Oath.Wasm.Structural.Linear.Room.callee
+#print axioms Oath.Wasm.Structural.Linear.Suspended.preserve
+#print axioms Oath.Wasm.Structural.Linear.Arguments.live
+#print axioms Oath.Wasm.Structural.Linear.activate
+#print axioms Oath.Wasm.Structural.Linear.call_transfer
+#print axioms Oath.Wasm.Structural.Linear.return_step
+#print axioms Oath.Wasm.Structural.Linear.Final.caller
+#print axioms Oath.Wasm.Structural.Linear.command_step
+#print axioms Oath.Wasm.Structural.Linear.advance
+#print axioms Oath.Wasm.Structural.Linear.transfer
+#print axioms Oath.Wasm.Structural.Linear.instantiate
+#print axioms Oath.Wasm.Structural.Linear.launch
+#print axioms Oath.Wasm.Structural.Linear.refinement
+#print axioms Oath.Wasm.Structural.Linear.preserve
+#print axioms Oath.Wasm.Structural.Linear.execution
+#print axioms Oath.Wasm.Structural.Linear.returned
+#print axioms Oath.Wasm.Structural.Linear.trapped
+#print axioms Oath.Wasm.Structural.Linear.correspondence
+#print axioms Checks.Wasm.Linear.extent_cases
+#print axioms Checks.Wasm.Linear.cells_result
 #print axioms Oath.X64.Bytes.extract_window
 #print axioms Oath.X64.Bytes.slice_sound
 #print axioms Oath.X64.Bytes.word_sound
@@ -1811,6 +1869,7 @@ run_cmd
       (`Oath.Wasm).isPrefixOf origin || origin == `Checks.Wasm ||
       origin == `Checks.WasmExecution ||
       origin == `Checks.WasmStructural ||
+      origin == `Checks.WasmLinear ||
       (`Oath.X64).isPrefixOf origin || origin == `Checks.X64Elf ||
       origin == `Checks.X64Decode ||
       origin == `Checks.X64Machine ||

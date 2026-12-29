@@ -193,6 +193,7 @@ def main (args : List String) : IO Unit := do
     "Checks.Wasm",
     "Checks.WasmExecution",
     "Checks.WasmStructural",
+    "Checks.WasmLinear",
     "Checks.X64Elf",
     "Checks.X64Decode",
     "Checks.X64Machine",
@@ -598,6 +599,19 @@ def main (args : List String) : IO Unit := do
       ["branch_destination","scalar_code","recursive_call","dispatch_pc"].all
         (fun n => generic.contains s!"Refusal.wasm_{n}") do
     throw (IO.userError "incomplete structural Wasm correspondence or refusal controls")
+  unless ["extent","mapped_index","allocation","frame_separation","fits","separate","addr_gap",
+          "stored","Patch.load","Cells.move","Cells.set","Flow.allocate","Flow.release","Flow.index",
+          "Live.object","Live.suspended","Flow.expr","descriptor_result","gate_valid","preflight",
+          "bounds_effect","load_effect","store_effect","length_effect","fill_effect","array_effect",
+          "copy_effect","make_effect","extract_effect","update_effect","tag_effect","row_effect",
+          "panic_record","trap_exact","emitted","binding","compiled","Room.callee","Suspended.preserve",
+          "Arguments.live","activate","call_transfer","return_step","Final.caller","command_step",
+          "advance","transfer","instantiate","launch","refinement","preserve","execution","returned",
+          "trapped","correspondence"].all (fun n => generic.contains s!"Oath.Wasm.Structural.Linear.{n}") &&
+      ["extent_cases","cells_result"].all (fun n => generic.contains s!"Checks.Wasm.Linear.{n}") &&
+      ["frame_overlap","view_width","descriptor","load_offset","store_offset","memory_stride","load_width"].all
+        (fun n => generic.contains s!"Refusal.wasm_{n}") do
+    throw (IO.userError "incomplete structural Wasm memory correspondence or refusal controls")
   unless ["Codec.number_exact","Codec.number_emit","Bits.pack_split","Inst.prefixes",
           "readInst_exact","readInst_encode","decode_encode","decode_exact","decode_suffix",
           "decode_append","decodeAt_bound","decodeAt_window","Inst.end_pc","Stream.walk_sound",
