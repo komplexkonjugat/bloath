@@ -2,3 +2,4 @@ import Oath.Wasm.Entry
 import Oath.Wasm.Trap
 import Oath.Wasm.Sound
 import Oath.Wasm.Linear.Sound
+import Oath.Wasm.Heap.Sound

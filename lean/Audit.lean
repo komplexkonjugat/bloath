@@ -19,6 +19,7 @@ import Checks.Wasm
 import Checks.WasmExecution
 import Checks.WasmStructural
 import Checks.WasmLinear
+import Checks.WasmHeap
 import Checks.X64Elf
 import Checks.X64Decode
 import Checks.X64Machine
@@ -1599,6 +1600,59 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.Wasm.Structural.Linear.correspondence
 #print axioms Checks.Wasm.Linear.extent_cases
 #print axioms Checks.Wasm.Linear.cells_result
+#print axioms Oath.Wasm.Structural.Heap.banks_contract
+#print axioms Oath.Wasm.Structural.Heap.Region.disjoint
+#print axioms Oath.Wasm.Structural.Heap.reallocated
+#print axioms Oath.Wasm.Structural.Heap.missing
+#print axioms Oath.Wasm.Structural.Heap.relocate_ok
+#print axioms Oath.Wasm.Structural.Heap.run_path
+#print axioms Oath.Wasm.Structural.Heap.exhausted_terminal
+#print axioms Oath.Wasm.Structural.Heap.imported
+#print axioms Oath.Wasm.Structural.Heap.adapter
+#print axioms Oath.Wasm.Structural.Heap.service_step
+#print axioms Oath.Wasm.Structural.Heap.Live.heap
+#print axioms Oath.Wasm.Structural.Heap.Live.extend
+#print axioms Oath.Wasm.Structural.Heap.static_bytes
+#print axioms Oath.Wasm.Structural.Heap.Known.load
+#print axioms Oath.Wasm.Structural.Heap.Known.store
+#print axioms Oath.Wasm.Structural.Heap.fill_bytes
+#print axioms Oath.Wasm.Structural.Heap.Content.move
+#print axioms Oath.Wasm.Structural.Heap.Content.store
+#print axioms Oath.Wasm.Structural.Heap.new_effect
+#print axioms Oath.Wasm.Structural.Heap.filled_effect
+#print axioms Oath.Wasm.Structural.Heap.truncate_effect
+#print axioms Oath.Wasm.Structural.Heap.push_effect
+#print axioms Oath.Wasm.Structural.Heap.drop_effect
+#print axioms Oath.Wasm.Structural.Heap.passed
+#print axioms Oath.Wasm.Structural.Heap.failed
+#print axioms Oath.Wasm.Structural.Heap.get_effect
+#print axioms Oath.Wasm.Structural.Heap.string_effect
+#print axioms Oath.Wasm.Structural.Heap.set_effect
+#print axioms Oath.Wasm.Structural.Heap.pop_effect
+#print axioms Oath.Wasm.Structural.Heap.guard_effect
+#print axioms Oath.Wasm.Structural.Heap.move_effect
+#print axioms Oath.Wasm.Structural.Heap.constant_effect
+#print axioms Oath.Wasm.Structural.Heap.row_effect
+#print axioms Oath.Wasm.Structural.Heap.emitted
+#print axioms Oath.Wasm.Structural.Heap.binding
+#print axioms Oath.Wasm.Structural.Heap.compiled
+#print axioms Oath.Wasm.Structural.Heap.command_step
+#print axioms Oath.Wasm.Structural.Heap.advance
+#print axioms Oath.Wasm.Structural.Heap.instantiate
+#print axioms Oath.Wasm.Structural.Heap.invoke
+#print axioms Oath.Wasm.Structural.Heap.launch
+#print axioms Oath.Wasm.Structural.Heap.unique_owner
+#print axioms Oath.Wasm.Structural.Heap.moved
+#print axioms Oath.Wasm.Structural.Heap.dropped
+#print axioms Oath.Wasm.Structural.Heap.Chain.path
+#print axioms Oath.Wasm.Structural.Heap.Funded.granted
+#print axioms Oath.Wasm.Structural.Heap.Final.protected
+#print axioms Oath.Wasm.Structural.Heap.preserve
+#print axioms Oath.Wasm.Structural.Heap.refinement
+#print axioms Oath.Wasm.Structural.Heap.execution
+#print axioms Oath.Wasm.Structural.Heap.exact_result
+#print axioms Oath.Wasm.Structural.Heap.correspondence
+#print axioms Checks.Wasm.Heap.sample_result
 #print axioms Oath.X64.Bytes.extract_window
 #print axioms Oath.X64.Bytes.slice_sound
 #print axioms Oath.X64.Bytes.word_sound
@@ -1919,6 +1973,7 @@ run_cmd
       origin == `Checks.WasmExecution ||
       origin == `Checks.WasmStructural ||
       origin == `Checks.WasmLinear ||
+      origin == `Checks.WasmHeap ||
       (`Oath.X64).isPrefixOf origin || origin == `Checks.X64Elf ||
       origin == `Checks.X64Decode ||
       origin == `Checks.X64Machine ||
