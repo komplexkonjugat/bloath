@@ -1,4 +1,4 @@
-/// Lower a v31 frame to the operations for which we can reconstruct
+/// Lower a v32 frame to the operations for which we can reconstruct
 /// interval verification conditions. Unknown payloads remain in the
 /// original image and issue an open request. Slots precede registers.
 namespace oath
@@ -425,7 +425,7 @@ fn safety_action(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst
             }
             let a = int_type(types,src_ty) ?? return opaque
             if kind is .IntToFloatSigned | .IntToFloatUnsigned {
-                // Every v31 integer fits in the finite range of both formats.
+                // Every v32 integer fits in the finite range of both formats.
                 // Rounding is unconstrained, so retain no fact about the result.
                 let .Some(.Scalar { scalar }) = types.get_cloned(dst_ty.to_u64()) else { return opaque }
                 if !(scalar is .F32 | .F64) || !compiler.bir_cast_ok(kind,a,scalar) { return opaque }

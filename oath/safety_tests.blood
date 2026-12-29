@@ -705,7 +705,7 @@ test "automatic mixed code analysis keeps the opaque index checked" provide {
     }
     assert kinds == ["Binary","StorePlace","LoadPlace"]
     assert h.requests[2].spans.len() == 2 && h.requests[2].spans[0].role == "ownership"
-    let candidate = compiler.decode_version(dst.view_of(),31)?.module
+    let candidate = compiler.decode_version(dst.view_of(),compiler.WIRE_VERSION)?.module
     for x in [1u64,32,63,64] {
         let result = mixed_result(p.module,x)?
         assert result == mixed_result(candidate,x)?
@@ -984,7 +984,7 @@ test "simultaneous authorization rejects one unsafe site, a second byte and a re
     let hidden = safety_image(dst.view_of())?
     let name = hidden.wire.module.names[0].name
     hidden.wire.module.names[0].name = "Z${name[1..name.len]}"
-    let altered = compiler.write_envelope(move hidden.wire,move hidden.frames,31)?
+    let altered = compiler.write_envelope(move hidden.wire,move hidden.frames,compiler.WIRE_VERSION)?
     assert altered.len() == dst.len() && altered != dst
     assert (try authorize_safety(src,altered.view_of(),0,h)) is .Err
     let bad = h.clone()

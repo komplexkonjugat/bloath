@@ -1,4 +1,4 @@
-/// Batch correspondence for the consumer's original v31 envelope. The
+/// Batch correspondence for the consumer's original v32 envelope. The
 /// original comes from a strict Blood link. Replacements never pass
 /// through a second round of stock check inference.
 namespace oath
@@ -11,9 +11,9 @@ struct SafetyImage {
 }
 
 fn safety_image(bytes: [u8]) -> SafetyImage fails { Problem } {
-    let bad = Problem { why: "invalid or noncanonical v31 safety input" }
-    if compiler.WIRE_VERSION != 31 { fail bad }
-    let d = compiler.read_envelope_with_frames(bytes,31) ?? fail bad
+    let bad = Problem { why: "invalid or noncanonical v32 safety input" }
+    if compiler.WIRE_VERSION != 32 { fail bad }
+    let d = compiler.read_envelope_with_frames(bytes,compiler.WIRE_VERSION) ?? fail bad
     let m = d.wire.module
     let n = d.frames.len()
     if d.wire.unchecked_bounds || n == 0 || m.functions.len() != n { fail bad }
@@ -31,7 +31,8 @@ fn safety_image(bytes: [u8]) -> SafetyImage fails { Problem } {
     for i in 0..n {
         let j = n-1-i
         let row = m.functions[j]
-        if row.def != row.function.def || row.def.to_u64() >= m.refs.len() || !seen.insert(row.def) { fail bad }
+        if !(row.function.fork_role is .Ordinary) || row.def != row.function.def ||
+           row.def.to_u64() >= m.refs.len() || !seen.insert(row.def) { fail bad }
         let size = d.frames[j].len()
         let prefix = blood.codec.pack(size).len()
         if size+prefix > stop { fail bad }
@@ -39,7 +40,7 @@ fn safety_image(bytes: [u8]) -> SafetyImage fails { Problem } {
         if !std.bytes.eq(bytes[stop-size..stop],d.frames[j].view_of()) { fail bad }
         stop -= size+prefix
     }
-    let original = compiler.write_envelope(d.wire.clone(),d.frames.clone(),31) ?? fail bad
+    let original = compiler.write_envelope(d.wire.clone(),d.frames.clone(),compiler.WIRE_VERSION) ?? fail bad
     if !std.bytes.eq(original.view_of(),bytes) { fail bad }
     let calls = verified_calls(d.wire,bytes)
     SafetyImage { wire: move d.wire, frames: move d.frames, starts, calls }
@@ -56,7 +57,7 @@ struct SafetyRequest {
 }
 
 fn SafetyImage.request(image: SafetyImage, s: OptSite) -> SafetyRequest fails { Problem } {
-    let bad = Problem { why: "not a recoverable checked v31 site" }
+    let bad = Problem { why: "not a recoverable checked v32 site" }
     if s.frame >= image.frames.len() { fail bad }
     let m = image.wire.module
     let f = m.functions[s.frame].function
@@ -113,6 +114,6 @@ fn validate_batch(src: [u8], dst: [u8], requests: Vec<SafetyRequest>) fails { Pr
            blood.codec.pack(expected) != blood.codec.pack(b.wire.module.functions[i].function) { fail bad }
         a.frames[i] = opt_frame(expected,f.frames)
     }
-    let canonical = compiler.write_envelope(move a.wire,move a.frames,31) ?? fail bad
+    let canonical = compiler.write_envelope(move a.wire,move a.frames,compiler.WIRE_VERSION) ?? fail bad
     if !std.bytes.eq(canonical.view_of(),dst) { fail bad }
 }

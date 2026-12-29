@@ -15,7 +15,7 @@ fn function_index(m: compiler.BirModule, id: u32) -> u32 fails { Problem } {
     found ?? fail Problem { why: "direct call has no linked body" }
 }
 
-// Blood 0.0.25 keeps whole-unit relocation private. For the checked
+// Blood 0.0.26 keeps whole-unit relocation private. For the checked
 // infallible fragment, use its public operand maps on the decoded body
 // and relocate the signature and call metadata with the same tables.
 // Slot and register ids are local. Only names and byte offsets disappear.
@@ -63,7 +63,7 @@ fn view_frame(m: compiler.BirModule, i: u64, types: Vec<compiler.BirTypeNode>, d
 }
 
 priv fn plain_effects(f: compiler.BirFunction, fx: compiler.BirFrames) -> bool {
-    if fx.flags.len() != 0 || fx.pairs != 0 || fx.tokens != 0 || fx.blocks.len() != f.blocks.len() ||
+    if !(f.fork_role is .Ordinary) || fx.flags.len() != 0 || fx.pairs != 0 || fx.tokens != 0 || fx.blocks.len() != f.blocks.len() ||
        fx.slots.len() != f.slots.len() || fx.regs.len() != f.reg_types.len() ||
        !fx.slots.all(|s| s is .Ordinary) || !fx.regs.all(|r| r is .Plain) { return false }
     let count = f.slots.len()

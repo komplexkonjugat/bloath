@@ -95,7 +95,7 @@ test "O1 rejects wrong coordinates operands framing CFG and hidden second edits"
         if i == 5 { other.push(0) }
         if i == 6 { let _ = other.pop()? }
         if i == 7 { other[30] = 2 }
-        if i == 8 { other[4] = 32 }
+        if i == 8 { other[4] = 31 }
         assert (try validate_edit(src,other.view_of(),p.platform,false,false,edit)) is .Err
     }
     let q = test_candidate(p,b)?
@@ -156,7 +156,7 @@ test "O1 checks later visits of a nested store even after earlier success" provi
     assert place_gap(q,t,3)
 }
 
-test "O1 derives v31 fields for wide slots register ids and origins" {
+test "O1 derives v32 fields for wide slots register ids and origins" {
     let place = compiler.BirPlace { root: 128, projections: [.Index { index: 129, elem_ty: 0, bounds: .Checked }] }
     let ty: Vec<compiler.BirTypeNode> = [.Scalar { scalar: .U8 }]
     let load = compiler.BirInst { ownership: .Some(.Copy { dst: 128, access: .Root { at: place.clone() } }),
