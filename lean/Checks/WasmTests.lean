@@ -1,4 +1,5 @@
 import Checks.Wasm
+import Checks.WasmExecution
 import Checks.Runner
 
 namespace Checks.Wasm
@@ -45,5 +46,17 @@ def tests : IO Unit := do
   for op in [0x100:0x114] do
     refuse "relaxed SIMD" ((vector.set 63 (0x80 + op - 0x100)).set 64 2)
   IO.println "Checked Wasm sections, entry bindings, shared handler, memory, floats and SIMD"
+  require "Wasm: loop, recursion and result-bearing branch table" (Execution.countOK 3 10)
+  require "Wasm: start, data segments and indirect call" Execution.mixedRun
+  require "Wasm: little-endian store, overlapping copy and fill" Execution.memoryOK
+  require "Wasm: growth, refusal and maximum" Execution.growOK
+  require "Wasm: scalar and SIMD quiet NaN replies" Execution.choicesOK
+  require "Wasm: cold stores and skipped stack restoration" Execution.abiOK
+  require "Wasm: invalid operand and label types" Execution.badStacks
+  require "Wasm: memory and indirect call traps" Execution.badMemory
+  require "Wasm: signaling NaN, sign edit and bad lane" Execution.badChoices
+  require "Wasm: wrong trap code, origin, function or reserved word" Execution.badRecords
+  require "Wasm: poisoned instance" Execution.noReuse
+  IO.println "Checked Wasm typed execution, recursion, memory, NaN choices, trap records and poisoning"
 
 end Checks.Wasm

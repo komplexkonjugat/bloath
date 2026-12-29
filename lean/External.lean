@@ -186,6 +186,7 @@ def main (args : List String) : IO Unit := do
     "Checks.Arrays","Checks.Storage","Checks.Aggregates","Checks.CallStack","Checks.Floats","Checks.Simd",
     "Checks.Certificates","Checks.LoopCertificates","Checks.CallCertificates","Checks.SafetyPlans",
     "Checks.Wasm",
+    "Checks.WasmExecution",
     "Checks.X64Elf",
     "Oath.BIR.Validate","Checks.ReleaseCases"]
   let built ← IO.Process.output {cmd := "lake", args := #["--rehash","--no-build","build"] ++
@@ -535,6 +536,20 @@ def main (args : List String) : IO Unit := do
       ["header","segments","exports","relocations","branch"].all
         (fun n => generic.contains s!"Refusal.x64_{n}") do
     throw (IO.userError "incomplete constructive ELF64 decoder or refusal controls")
+  unless ["operands_typed","underflow","mismatch","effect_preserves","chosen_lane","scalar_choice",
+          "reply_choice","Numeric.sign_transport","Memory.read_bound","Memory.load_bound",
+          "Memory.replace_bound","Memory.replace_inside","Memory.replace_outside","Memory.store_byte",
+          "Memory.copy_bounds","Memory.init_bounds","Memory.growth","validated_body","invoke_typed",
+          "start_typed","poison_blocks","abort_poison","Cursor.emit_preserves","Cursor.select_bits",
+          "Cursor.write_fault","Cursor.load_fault","Plan.canonical_next","Plan.resume_typed",
+          "Plan.alternatives","issued","preservation","invalid_stack","returned_types","step_sound",
+          "produce_iff","growth_iff","permits_iff","answer_step","drive_path","poisoned_terminal",
+          "trap_final","path_typed","run_path","execution","code_range","trap_record"].all
+          (fun n => generic.contains s!"Oath.Wasm.{n}") &&
+      ["recursive_loop","indirect_start","little_endian","grow_paths","quiet_replies","cold_abi"].all
+        (fun n => generic.contains s!"Checks.Wasm.Execution.{n}") &&
+      ["stack","bounds","choices","record","reuse"].all (fun n => generic.contains s!"Refusal.wasm_{n}") do
+    throw (IO.userError "incomplete Wasm execution, memory, reply or trap proofs")
   check base generic "constructive"
   match args with
   | [] => check base names
