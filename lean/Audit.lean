@@ -21,6 +21,7 @@ import Checks.X64Elf
 import Checks.X64Decode
 import Checks.X64Machine
 import Checks.X64Vector
+import Checks.X64ABI
 import Checks.Envelopes
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
@@ -1693,6 +1694,58 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.Source.is_precedence
 #print axioms Oath.Source.view_precedence
 #print axioms Oath.Source.variant_blocks
+#print axioms Oath.X64.Area.excluded
+#print axioms Oath.X64.Area.access_iff
+#print axioms Oath.X64.Slice.bounds
+#print axioms Oath.X64.Slice.non_overlap
+#print axioms Oath.X64.Slice.element
+#print axioms Oath.X64.Probe.remainder
+#print axioms Oath.X64.Probe.descending
+#print axioms Oath.X64.Probe.outside
+#print axioms Oath.X64.Probe.touched
+#print axioms Oath.X64.Probe.loop_total
+#print axioms Oath.X64.Probe.total
+#print axioms Oath.X64.Probe.sound
+#print axioms Oath.X64.Probe.unchanged
+#print axioms Oath.X64.Probe.caller
+#print axioms Oath.X64.Probe.immutable
+#print axioms Oath.X64.Probe.slice
+#print axioms Oath.X64.SysV.member
+#print axioms Oath.X64.SysV.call_alignment
+#print axioms Oath.X64.SysV.return_alignment
+#print axioms Oath.X64.SysV.frame_return
+#print axioms Oath.X64.SysV.callee_saved
+#print axioms Oath.X64.SysV.read_sp
+#print axioms Oath.X64.ByteMap.load_above
+#print axioms Oath.X64.Frame.push_above
+#print axioms Oath.X64.Frame.push_below
+#print axioms Oath.X64.Frame.restore
+#print axioms Oath.X64.Frame.prologue_sound
+#print axioms Oath.X64.Frame.locals_writable
+#print axioms Oath.X64.Frame.frame_unchanged
+#print axioms Oath.X64.Frame.slice_unchanged
+#print axioms Oath.X64.Frame.preservation
+#print axioms Oath.X64.TLS.reset_idle
+#print axioms Oath.X64.TLS.reset_active
+#print axioms Oath.X64.TLS.normal_iff
+#print axioms Oath.X64.TLS.trap_iff
+#print axioms Oath.X64.TLS.sentinel
+#print axioms Oath.X64.TLS.wrong_code
+#print axioms Oath.X64.TLS.blocked
+#print axioms Oath.X64.Wrapper.entry_sound
+#print axioms Oath.X64.Wrapper.report_sound
+#print axioms Oath.X64.Wrapper.clean_exit
+#print axioms Oath.X64.Wrapper.caught_exit
+#print axioms Oath.X64.Wrapper.trap_stack
+#print axioms Oath.X64.Continuation.setjmp_sound
+#print axioms Oath.X64.Continuation.returns_twice
+#print axioms Oath.X64.Continuation.resumed_saved
+#print axioms Oath.X64.Continuation.longjmp_sound
+#print axioms Oath.X64.Continuation.normal_reset
+#print axioms Oath.X64.Continuation.caught_reset
+#print axioms Checks.X64ABI.argument_classes
+#print axioms Checks.X64ABI.slice_limits
+#print axioms Checks.X64ABI.channel_reset
 
 -- Specialize both sides of the parametric correspondence to the actual
 -- old transition functions, for arbitrary inputs. Their sparse matchers
@@ -1785,6 +1838,7 @@ run_cmd
       origin == `Checks.X64Machine ||
       origin == `Checks.X64Vector ||
       (`Oath.Source).isPrefixOf origin ||
+      origin == `Checks.X64ABI ||
       origin == `Oath.BIR.Release || origin == `Checks.ReleaseCases ||
       [``Oath.BIR.Validate.bound,``Oath.BIR.Validate.bound_checked].contains name ||
       origin == `Checks.Aggregates || origin == `Checks.CallStack || origin == `Checks.Floats ||

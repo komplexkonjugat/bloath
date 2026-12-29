@@ -191,6 +191,7 @@ def main (args : List String) : IO Unit := do
     "Checks.X64Decode",
     "Checks.X64Machine",
     "Checks.X64Vector",
+    "Checks.X64ABI",
     "Oath.BIR.Validate","Checks.ReleaseCases"]
   let built ← IO.Process.output {cmd := "lake", args := #["--rehash","--no-build","build"] ++
     (base.filter (· != "Refusal"))}
@@ -208,6 +209,7 @@ def main (args : List String) : IO Unit := do
     n.startsWith "Checks.X64Machine." ||
     n.startsWith "Checks.X64Vector." ||
     n.startsWith "Oath.Source." || n.startsWith "Refusal.source_" ||
+    n.startsWith "Checks.X64ABI." ||
     release.contains n ||
     n.startsWith "Checks.Multisite." || n.startsWith "Checks.Scalars." || n.startsWith "Checks.Arrays." ||
     n.startsWith "Checks.Storage." || n.startsWith "Checks.Aggregates." || n.startsWith "Checks.CallStack." ||
@@ -613,6 +615,24 @@ def main (args : List String) : IO Unit := do
       ["swapped","indefinite","neutral","mxcsr","mask"].all
         (fun n => generic.contains s!"Refusal.x64_{n}") do
     throw (IO.userError "incomplete x86-64 floating-point or vector proofs")
+  unless ["Area.excluded","Area.access_iff","Slice.bounds","Slice.non_overlap","Slice.element",
+          "Probe.remainder","Probe.descending","Probe.outside","Probe.touched","Probe.loop_total",
+          "Probe.total","Probe.sound","Probe.unchanged","Probe.caller","Probe.immutable","Probe.slice",
+          "SysV.member","SysV.call_alignment","SysV.return_alignment","SysV.frame_return",
+          "SysV.callee_saved","SysV.read_sp","ByteMap.load_above","Frame.push_above",
+          "Frame.push_below","Frame.restore","Frame.prologue_sound","Frame.locals_writable",
+          "Frame.frame_unchanged","Frame.slice_unchanged","Frame.preservation","TLS.reset_idle",
+          "TLS.reset_active","TLS.normal_iff","TLS.trap_iff","TLS.sentinel","TLS.wrong_code",
+          "TLS.blocked","Wrapper.entry_sound","Wrapper.report_sound","Wrapper.clean_exit",
+          "Wrapper.caught_exit","Wrapper.trap_stack","Continuation.setjmp_sound",
+          "Continuation.returns_twice","Continuation.resumed_saved","Continuation.longjmp_sound",
+          "Continuation.normal_reset","Continuation.caught_reset"].all
+            (fun n => generic.contains s!"Oath.X64.{n}") &&
+      ["argument_classes","slice_limits","channel_reset"].all
+        (fun n => generic.contains s!"Checks.X64ABI.{n}") &&
+      ["saved","sentinel","trap_code","unwind","probe"].all
+        (fun n => generic.contains s!"Refusal.x64_{n}") do
+    throw (IO.userError "incomplete System V AMD64 frame or trap channel proofs")
   check base generic "constructive"
   match args with
   | [] => check base names
