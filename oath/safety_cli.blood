@@ -433,43 +433,21 @@ priv fn checked_unit(mut cs: blood.query.QuerySession, product: blood_core.Produ
 }
 
 // For a program entry, request the checked instance before asking Blood
-// to instantiate the entire executable. Reopen only this invocation's
-// private checkout and require the same K2 pin and captured source bytes.
+// to instantiate the entire executable. Use the same admission checks as
+// a link, with the instance as the sole query root.
 priv fn inspect_entry_unit(tool: Compiler, input: Capture, db: str, opt: Options, target: Target)
     -> Option<Report> needs { std.os.Libc, std.sys.Fs, std.sys.Process }
 {
     input.check_toolchain() ?? return .None
     let inv = blood.drive.parse_args(["build",target.name.clone()],db,.Compact) ?? return .None
-    let lib = tool.lib.clone()
-    let .Ok(prep) = blood.drive.qv2_prepare(inv,input.root,mut lib,tool.id) else { return .None }
-    let disk = blood.drive_core.system_disk()
-    let owner = blood.query.QuerySession.open("$db/k2") ?? return .None
-    let prof = blood.drive_core.RunProfile.off()
-    let phase = blood.drive_core.start_span(mut prof,.Discover)
-    defer { let _ = blood.drive_core.finish_span(mut prof,phase) }
-    let request = prep.request.clone()
-    let admitted = blood.drive.qv2_admit_checkout(mut disk,inv,input.root,mut lib,mut owner,mut request,mut prof,mut phase) ?? return .None
-    if admitted.program.files.len() != input.held.len() || blood.query.CacheStamp.of(owner) != prep.pin.stamp() { return .None }
-    let digests = [input.held.get_cloned(f.path) ?? return .None for f in admitted.program.files]
-    if blood.drive.qv2_sources_digest(admitted.program,digests) != admitted.sources { return .None }
     let roots = blood.drive.Qv2Roots.Entry { name: target.name.clone(), verb: "blood-oath" }
-    let .Ok(rows) = blood.drive.qv2_b2b_roots(mut disk,input.root,mut owner,mut request,roots,
-        admitted.decls.view_of(),"",.Compact,false) else { return .None }
-    if rows.len() != 1 { return .None }
-    let .Member(id) = rows[0].product.subject else { return .None }
-    let product = blood.query.member_product(id,.Instance)
-    request.scope = .Roots([product])
-    if admitted.sites.library.catalog is .Some {
-        lib.proofs(disk,lib.pack_path(request.mode),admitted.sites.library.prefetch.clone(),mut request)
-    }
-    let cs = blood.query.QuerySession.inspect(move owner,request) ?? return .None
-    defer cs.close()
-    if !cs.is_clean() { return .None }
-    let name = cs.binding(id) ?? return .None
-    let unit = checked_unit(mut cs,product) ?? return .None
-    let close = request.parameters.get_cloned(blood.query.close_target_key()) ?? return .None
-    let platform = blood_core.unpacked<blood.query.CloseTarget>(close) ?? return .None
-    open_unit_report(tool,input,opt,target,admitted.sites,name,unit,platform.triple)
+    let read = tool.instance_queries(inv,input.query_input(),roots) ?? return .None
+    defer read.cs.close()
+    if !read.cs.is_clean() || !input.matches(read.observed) { return .None }
+    let .Member(id) = read.roots[0].product.subject else { return .None }
+    let name = read.cs.binding(id) ?? return .None
+    let unit = checked_unit(mut read.cs,blood.query.member_product(id,.Instance)) ?? return .None
+    open_unit_report(tool,input,opt,target,read.sites,name,unit,read.target)
 }
 
 // A diagnostic about an open frame needs no whole-program envelope.

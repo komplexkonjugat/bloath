@@ -37,6 +37,7 @@ fn Target.unique_unit(t: Target, link: blood.query.LinkInputs) -> Option<u64> {
 
 struct Capture {
     root: str
+    original: str = ""
     prefix: str = ""
     single_file: bool = false
     local_std: bool = false
@@ -396,7 +397,11 @@ fn discover_sources(mut disk: blood.drive_core.Disk, root: str)
 fn capture_path(path: str, dir: str, prefix: str = "") -> Capture needs { std.os.Libc, std.sys.Fs } fails { Problem } {
     let root = std.sys.Fs.resolve(path) ?? fail Problem { why: "cannot resolve $path" }
     let info = std.sys.Fs.stat(root) ?? fail Problem { why: "cannot read $path" }
-    if info.kind is .File { return standalone(read_source(root)?, dir, path)? }
+    if info.kind is .File {
+        let input = standalone(read_source(root)?, dir, path)?
+        input.original = root
+        return input
+    }
     if !(info.kind is .Dir) { fail Problem { why: "expected a file or directory at $path" } }
     let disk = blood.drive_core.system_disk()
     let program = discover_sources(mut disk,root)?

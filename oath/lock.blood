@@ -153,17 +153,18 @@ struct Baseline {
     attachment: Option<str> = .None
 }
 
-fn OathLock.baseline(lock: OathLock, mut tool: Compiler, t: Target, dir: str) -> Option<Baseline>
+fn OathLock.baseline(lock: OathLock, mut tool: Compiler, t: Target, dir: str, project: str) -> Option<Baseline>
     needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
 {
     let i = t.pin ?? return .None
     if i >= lock.entries.len() || lock.entries[i].function != t.name {
         fail Problem { why: "different pinned definition" }
     }
-    .Some(lock.entries[i].reopen(mut tool,dir)?)
+    let root = lock_root(project)?
+    .Some(lock.entries[i].reopen(mut tool,dir,"$root/oath.lock")?)
 }
 
-fn LockedOath.reopen(entry: LockedOath, mut tool: Compiler, dir: str) -> Baseline
+fn LockedOath.reopen(entry: LockedOath, mut tool: Compiler, dir: str, snapshot_lock: str = "") -> Baseline
     needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
 {
     entry.validate()?
@@ -178,7 +179,7 @@ fn LockedOath.reopen(entry: LockedOath, mut tool: Compiler, dir: str) -> Baselin
     }
     let path = if entry.standalone { "$snap/${entry.source}" } else { snap.clone() }
     let sig = entry.signature
-    let (program,_,_) = tool.selected_source(path,.Some(sig.target.clone()),"$dir/read")?
+    let (program,_,_) = tool.selected_source(path,.Some(sig.target.clone()),"$dir/read","",.None,snapshot_lock)?
     let admitted = admit_pin(program,if sig.mode == "reference" { .Some(sig.witness[0]) } else { .None })?
     if !entry.standalone && program.sources[0].file != entry.source || admitted.signature() != sig {
         fail Problem { why: "oath.lock source, signature or oath hash changed for ${entry.function}" }
@@ -243,7 +244,7 @@ fn save_pin(mut tool: Compiler, opt: PinOptions, p: Program, a: Admission, dir: 
             entry.proofs.push(SnapshotFile { path: leaf, text: snapshot_text(path)? })
         }
     }
-    let _ = entry.reopen(mut tool,"$dir/confirm")?
     let dest = lock_root(opt.project.clone() ?? opt.file.clone())?
+    let _ = entry.reopen(mut tool,"$dir/confirm","$dest/oath.lock")?
     update_lock(dest,move entry)?
 }

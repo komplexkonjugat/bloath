@@ -1,0 +1,341 @@
+/// Only Blood's selected-root query index and packs survive an invocation.
+/// Always admit the sources into a new K2 owner. In particular there is no
+/// reusable workspace HEAD, stat cache, proof, verdict or emission plan.
+namespace oath
+
+@derive(bind.Pack)
+struct QueryBinding {
+    image: blood.Hash
+    library: blood_core.ContentDigest
+    root: str
+    manifest: blood.Hash
+    sources: blood.Hash
+    resolver: str
+    target: str
+    dev: bool
+    features: str
+    selection: blood_core.ContentDigest
+    pin: blood_core.ContentDigest
+}
+
+fn QueryBinding.key(binding: QueryBinding) -> str {
+    sha(blood.codec.pack(("blood-oath.queries.v1",binding.clone())).view_of())
+}
+
+// For generated packages, use the original file or the lock containing
+// the reference snapshot. Its temporary copy changes on every invocation.
+struct QueryInput {
+    root: str
+    file: str = ""
+    selection: Option<(str,blood.Hash)> = .None
+    private_retry: bool = false
+}
+
+// Keep the driver-owned diagnostic on a refused read. Nothing in this
+// structure is deserialized from the persistent directory.
+struct QueryRead {
+    cs: blood.query.QuerySession
+    sites: blood.drive.ImportSites
+    decls: Vec<blood.drive.V2Decl>
+    program: blood.drive_core.PkgProgram
+    roots: Vec<blood.drive.V2Root>
+    request: blood.query.QueryRequest
+    observed: Map<str,blood_core.ContentDigest>
+    mounted_std: bool
+    root: str
+    target: str
+    error: Option<blood.diag.Rendered> = .None
+}
+
+fn Capture.query_input(input: Capture, private_retry: bool = false) -> QueryInput {
+    QueryInput { root: input.root.clone(), file: input.original.clone(), private_retry }
+}
+
+priv fn QueryInput.binding(input: QueryInput, tool: Compiler, inv: blood.drive.CliInvocation,
+                           manifest: blood.Hash, admitted: blood.drive.K2PreparedCheckout,
+                           request: blood.query.QueryRequest, pin: blood.query.CacheStamp,
+                           roots: Vec<blood.drive.V2Root>) -> Option<QueryBinding> needs { std.os.Libc }
+{
+    let .Build { dev, kind, rt_prefix, lto, pgo, opt, .. } = inv.cmd else { return .None }
+    let .Roots(products) = request.scope else { return .None }
+    if products.len() == 0 { return .None }
+    let root = std.os.physical_path(if input.file == "" { input.root } else { input.file }) ?? return .None
+    let raw = request.parameters.get_cloned(blood.query.close_target_key()) ?? return .None
+    let target = blood_core.unpacked<blood.query.CloseTarget>(raw) ?? return .None
+    let knobs = blood.drive_core.BuildKnobs { opt, lto, pgo: pgo.clone() }
+    let flags = [blood.drive_core.env_text(v) for v in [
+        "BLOOD_CPU","BLOOD_FEATURES","BLOOD_NATIVE_TARGET","BLOOD_CC","BLOOD_DEV_BACKEND","BLOOD_DEV_CC",
+        "BLOOD_RELEASE_CC","BLOOD_LTO","BLOOD_NO_LTO","BLOOD_PGO_GENERATE","BLOOD_PGO_USE",
+        "BLOOD_STD_SNAPSHOT","BLOOD_PKG_ALLOW_LOCAL","BLOOD_PKG_OFFICIAL_REPO","BLOOD_PKG_CACHE"
+    ]]
+    let program = admitted.program
+    let packages = [(p.clone(),program.names.get_cloned(p.id)) for p in program.pkgs]
+    let native = [r.native.clone() for r in roots]
+    let resolver = blood.codec.pack(packages)
+    bind.Pack.pack(program.package_cache,mut resolver.items)
+    bind.Pack.pack(program.dependencies,mut resolver.items)
+    bind.Pack.pack(program.member_dirs,mut resolver.items)
+    bind.Pack.pack(input.selection,mut resolver.items)
+    bind.Pack.pack(native,mut resolver.items)
+    let features = blood.codec.pack((kind,rt_prefix.clone()))
+    bind.Pack.pack(knobs,mut features.items)
+    bind.Pack.pack(flags,mut features.items)
+    bind.Pack.pack(request.domains,mut features.items)
+    bind.Pack.pack(tool.lib.dev_runtime,mut features.items)
+    .Some(QueryBinding {
+        image: tool.id.image, library: sealed_store_key(tool.lib), root, manifest, sources: admitted.sources,
+        target: target.triple.clone(), dev, pin: pin.digest(),
+        resolver: sha(resolver.view_of()), features: sha(features.view_of()), selection: blood.query.seal_coverage(request)
+    })
+}
+
+// Blood 0.0.26's first clean installation has a HEAD and local pack files.
+// A prefixed image reads its std packs from the mounted toolchain. Never
+// copy a borrowed base, a source catalog or a path supplied by the cache.
+priv const QUERY_BYTES: u64 = 256 * 1024 * 1024
+
+priv fn query_copy(source: blood.host.StageDir, dest: blood.host.StageDir, key: str,
+                   seal: blood.query.QueryIndex, head: Vec<u8>) -> Option<str> needs { std.sys.Fs }
+{
+    if !(seal.image.slot is .Main) || seal.image.borrowed is .Some || seal.unverified_roots || seal.mixed { return .None }
+    let files: Vec<str> = []
+    if seal.image.prefix is .None { files.append_move(["intern.pack","memo.pack"]) }
+    match seal.image.tail {
+        .Some(.Main) => files.append_move(["intern.a","memo.a"])
+        .Some(.Spare) => files.append_move(["intern.b","memo.b"])
+        .None => ()
+    }
+    let rows: Vec<(str,blood.Hash)> = [("HEAD",blood.digest("blood-oath.query-file.v1",head.view_of()))]
+    let remaining = QUERY_BYTES - head.len()
+    for leaf in files {
+        let bytes = source.read_bounded(leaf,remaining) ?? return .None
+        remaining -= bytes.len()
+        rows.push((leaf.clone(),blood.digest("blood-oath.query-file.v1",bytes.view_of())))
+        dest.write(leaf,bytes.view_of(),blood.host.StageDir.WriteOptions {}) ?? return .None
+    }
+    .Some("$key\n${sha(blood.codec.pack((key.clone(),rows)).view_of())}\n")
+}
+
+priv fn query_restore(slot: blood.host.StageDir, path: str, key: str, pin: blood.query.CacheStamp,
+                      request: blood.query.QueryRequest) -> bool
+    needs { std.sys.Fs }
+{
+    let bytes = slot.read_bounded("binding",130) ?? return false
+    let text = std.bytes.to_str(bytes.view_of()) ?? return false
+    if !text.starts_with("$key\n") { return false }
+    std.sys.Fs.create_dir_mode(path,0o700) ?? return false
+    let dest = blood.host.StageDir.open(path,blood.host.StageDir.OpenOptions { ownership: .Private }) ?? return false
+    defer blood.host.StageDir.close(move dest)
+    let head = slot.read_bounded("HEAD",4096) ?? return false
+    dest.write("HEAD",head.view_of(),blood.host.StageDir.WriteOptions {}) ?? return false
+    let seal = blood.query.read_seal(path) ?? return false
+    if seal.checkout != request.checkout || seal.catalog != request.catalog ||
+       !blood.query.reusable(seal,pin,request) || query_copy(slot,dest,key,seal,head) != .Some(text.clone()) { return false }
+    seal.verify_packs(path,request.std_proof_dir) ?? return false
+    true
+}
+
+priv fn query_save(slot: blood.host.StageDir, path: str, key: str, pin: blood.query.CacheStamp)
+    needs { std.sys.Fs }
+{
+    let seal = blood.query.read_seal(path) ?? return
+    if seal.pin != pin { return }
+    let source = blood.host.StageDir.open(path,blood.host.StageDir.OpenOptions {}) ?? return
+    defer blood.host.StageDir.close(move source)
+    let head = source.read_bounded("HEAD",4096) ?? return
+    let record = query_copy(source,slot,key,seal,head) ?? return
+    slot.write("HEAD",head.view_of(),blood.host.StageDir.WriteOptions {}) ?? return
+    slot.write("binding",record,blood.host.StageDir.WriteOptions {}) ?? ()
+}
+
+// The persistent directory is never a live compiler store. Even a partial
+// copy, concurrent writer or unreadable cache leaves the original scratch
+// path available. Only a complete, matching copy can become a query input.
+priv fn query_session(move owner: blood.store_v2.Session, move request: blood.query.QueryRequest,
+                      binding: QueryBinding, cache: str, db: str) -> Option<blood.query.QuerySession>
+    needs { std.os.Libc, std.sys.Fs, std.sys.Process }
+{
+    let key = binding.key()
+    let .Open { dir, .. } = blood.host.open_private_cache_dir("$cache/v1","blood-oath",.CreateMissing)
+        else { return .None }
+    let parent = blood.host.StageDir.from_pinned(move dir,"blood-oath") ?? return .None
+    defer blood.host.StageDir.close(move parent)
+    let slot = parent.open_child(key,blood.host.StageDir.OpenOptions { create: .CreateMissing, ownership: .Private })
+        ?? return .None
+    defer blood.host.StageDir.close(move slot)
+    let .Some(lock) = slot.try_lock("writer",blood.host.Lock.Options { ownership: .Private, tighten_mode: true })
+        ?? return .None else { return .None }
+    defer blood.host.Lock.release(move lock)
+    let pin = blood.query.CacheStamp.of(owner)
+    let warm = query_restore(slot,"$db/restored",key,pin,request)
+    if !warm { std.sys.Fs.create_dir_mode("$db/fresh",0o700) ?? return .None }
+    request.cache_dir = if warm { "$db/restored" } else { "$db/fresh" }
+    request.backing_access = .ReadOnly
+    // A selected .Roots query may install memos only at an accepted K2
+    // cursor. Advance this throwaway source owner alone, never a workspace
+    // check (which would pull unrelated declarations into the selection).
+    let cuts = blood.store_v2.Cuts { mode: request.sync.mode() }
+    owner.publish(mut cuts) ?? return .None
+    if owner.owner() != pin.fence || blood.query.CacheStamp.of(owner) != pin { return .None }
+    let cs = blood.query.QuerySession.check(move owner,request) ?? return .None
+    if !cs.is_clean() || cs.result.evaluated != pin {
+        cs.close()
+        return .None
+    }
+    if !cs.result.stats.seal_hit && cs.result.stats.install_failures == 0 { query_save(slot,request.cache_dir,key,pin) }
+    .Some(move cs)
+}
+
+// The driver's general root selector excludes libraries. Keep the driver's
+// export ordering, contract roots for exported constants and native grants.
+priv fn query_roots(mut disk: blood.drive_core.Disk, root: str, mut owner: blood.store_v2.Session,
+                    mut request: blood.query.QueryRequest, roots: blood.drive.Qv2Roots,
+                    admitted: blood.drive.K2PreparedCheckout, mut pin: blood.query.PinnedCheckout)
+    -> Option<Vec<blood.drive.V2Root>> needs { std.os.Libc, std.sys.Fs }
+{
+    let .Cdylib { target } = roots else {
+        let .Ok(rows) = blood.drive.qv2_b2b_roots(mut disk,root,mut owner,mut request,roots,
+            admitted.decls.view_of(),"",.Compact,false) else { return .None }
+        return .Some(move rows)
+    }
+    let key = blood.query.close_target_key()
+    let raw = request.parameters.get_cloned(key) ?? return .None
+    let close = blood_core.unpacked<blood.query.CloseTarget>(raw) ?? return .None
+    let scope = blood.drive.qv2_library_exports(mut owner,admitted.decls,admitted.program,target,false,close.triple)
+        ?? return .None
+    if scope.exports.len() == 0 { return .None }
+    let anchor = scope.exports[0]
+    let name = pin.name(anchor) ?? return .None
+    let paths = [d.path.clone() for d in admitted.decls if d.name == name && !d.is_test]
+    if paths.len() != 1 || paths[0] == "" { return .None }
+    let spec = blood.drive_core.pkg_native_link(mut disk,root,paths[0],close.triple,.Ordinary) ?? return .None
+    close.exports = scope.exports.clone()
+    close.ffi_packages = std.mem.take(mut spec.ffi_packages)
+    close.native_callbacks = std.mem.take(mut spec.native_callbacks)
+    request.parameters.insert(key,blood_core.packed(close))
+    let product = blood.query.member_product(anchor,.Link)
+    let products: Vec<blood_core.Product> = [product]
+    for id in scope.consts { products.push(blood.query.member_product(id,.Contract)) }
+    request.scope = .Roots(products)
+    .Some([blood.drive.V2Root { product, name: target.clone(), native: blood.emit.native_link_from_spec(move spec) }])
+}
+
+priv fn QueryInput.cache(input: QueryInput, tool: Compiler) -> Option<str> needs { std.os.Libc } {
+    let cache = tool.queries.clone() ?? return .None
+    if blood.drive_core.env_is_one("BLOOD_QUERY_V2_COLD") ||
+       !(blood.drive_core.VerifyMode.from_env() is .Remember) ||
+       !blood.drive_core.is_cache_dir_usable(cache,["v1","blood-oath"],.ReadWrite) { return .None }
+    let checkout = if input.file == "" { input.root.clone() } else {
+        std.path.parent_in(std.path.host_flavor(),input.file) ?? return .None
+    }
+    blood.drive_core.check_cache_outside_checkout("$cache/v1/blood-oath",checkout,.Project) ?? return .None
+    .Some(cache)
+}
+
+// qv2_b2b_prepare_at calls inspect, which never writes query results. Use
+// the same two-pass admission as a private function or open entry. The
+// captured paths, digests and K2 stamp must agree before reading any memo.
+priv fn Compiler.selected_queries(tool: Compiler, inv: blood.drive.CliInvocation, input: QueryInput,
+                                  mut lib: blood.drive.QueryStd, roots: blood.drive.Qv2Roots,
+                                  instance: bool, cache: Option<str>)
+    -> Option<QueryRead> needs { std.os.Libc, std.sys.Fs, std.sys.Process }
+{
+    let disk = blood.drive_core.system_disk()
+    let manifest = blood.drive_core.pkg_manifest_hash(mut disk,input.root) ?? return .None
+    let .Ok(prep) = blood.drive.qv2_prepare(inv,input.root,mut lib,tool.id) else { return .None }
+    let backing: Option<str> = if lib.k2 { .Some(blood.drive.std_bundle(lib.dir,lib.key)) } else { .None }
+    let owner = blood.query.QuerySession.open("${inv.db}/k2",blood.store_v2.StdBacking.new(backing)) ?? return .None
+    let prof = blood.drive_core.RunProfile.off()
+    let phase = blood.drive_core.start_span(mut prof,.Discover)
+    defer { let _ = blood.drive_core.finish_span(mut prof,phase) }
+    let request = prep.request.clone()
+    let admitted = blood.drive.qv2_admit_checkout(mut disk,inv,input.root,mut lib,mut owner,mut request,mut prof,mut phase)
+        ?? return .None
+    let pin = blood.query.CacheStamp.of(owner)
+    if pin != prep.pin.stamp() || !(admitted.program.purpose is .Ordinary) ||
+       prep.captured_paths.len() != prep.captured_digests.len() ||
+       prep.captured_paths.len() != admitted.program.files.len() { return .None }
+    let observed = Map.new<str,blood_core.ContentDigest>()
+    for i in 0..prep.captured_paths.len() { observed.insert(prep.captured_paths[i].clone(),prep.captured_digests[i]) }
+    let digests = [observed.get_cloned(f.path) ?? return .None for f in admitted.program.files]
+    if blood.drive.qv2_sources_digest(admitted.program,digests) != admitted.sources { return .None }
+    let rows = query_roots(mut disk,input.root,mut owner,mut request,roots,admitted,mut prep.pin) ?? return .None
+    if instance {
+        if rows.len() != 1 { return .None }
+        let .Member(id) = rows[0].product.subject else { return .None }
+        request.scope = .Roots([blood.query.member_product(id,.Instance)])
+    } else if input.private_retry {
+        // A private member cannot be a binary entry. Use the same mode as
+        // inspect_functions, only after Blood resolves the actual member:
+        // an unrelated private namesake must not change a public link.
+        for row in rows {
+            let .Member(id) = row.product.subject else { return .None }
+            let member = prep.pin.member(id) ?? return .None
+            if member.visibility is .Private || blood.ingest.vis_is_private(member.name.label) {
+                request.parameters.insert(blood.query.close_root_mode_key(),blood_core.packed<blood.query.LinkRootMode>(.FunctionCone))
+                break
+            }
+        }
+    }
+    if (blood.drive_core.pkg_manifest_hash(mut disk,input.root) ?? return .None) != manifest { return .None }
+    if admitted.sites.library.catalog is .Some {
+        lib.proofs(disk,lib.pack_path(request.mode),admitted.sites.library.prefetch.clone(),mut request)
+    }
+    lib.attach_proof_dir(lib.pack_path(request.mode),mut request)
+    // The persistent index only answers the selected query. Never give it
+    // a checkout projection or a catalog for a future workspace admission.
+    request.checkout = .None
+    request.catalog = .None
+    let binding = input.binding(tool,inv,manifest,admitted,request,pin,rows) ?? return .None
+    let cs = if cache is .Some(dir) {
+        query_session(move owner,request.clone(),binding,dir,inv.db) ?? return .None
+    } else {
+        blood.query.QuerySession.inspect(move owner,request) ?? return .None
+    }
+    .Some(QueryRead {
+        cs: move cs, sites: move admitted.sites, decls: move admitted.decls, program: move admitted.program,
+        roots: move rows, request, observed, mounted_std: lib.paths.len() != 0,
+        root: input.root.clone(), target: binding.target.clone()
+    })
+}
+
+priv fn Compiler.cached_queries(tool: Compiler, inv: blood.drive.CliInvocation, input: QueryInput,
+                                lib: blood.drive.QueryStd, roots: blood.drive.Qv2Roots, instance: bool)
+    -> Option<QueryRead> needs { std.os.Libc, std.sys.Fs, std.sys.Process }
+{
+    let cache = input.cache(tool) ?? return .None
+    let isolated = blood.drive.CliInvocation { db: "${inv.db}-queries", ..inv.clone() }
+    let mounted = lib.clone()
+    tool.selected_queries(isolated,input,mut mounted,roots,instance,.Some(cache))
+}
+
+fn Compiler.instance_queries(tool: Compiler, inv: blood.drive.CliInvocation, input: QueryInput,
+                             roots: blood.drive.Qv2Roots) -> Option<QueryRead>
+    needs { std.os.Libc, std.sys.Fs, std.sys.Process }
+{
+    if tool.cached_queries(inv,input,tool.lib,roots,true) is .Some(read) { return .Some(move read) }
+    let lib = tool.lib.clone()
+    tool.selected_queries(inv,input,mut lib,roots,true,.None)
+}
+
+fn Compiler.read_queries(tool: Compiler, inv: blood.drive.CliInvocation, input: QueryInput,
+                         mut lib: blood.drive.QueryStd, roots: blood.drive.Qv2Roots, verb: str = "blood-oath")
+    -> Result<QueryRead,blood.diag.Rendered> needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
+{
+    if tool.cached_queries(inv,input,lib,roots,false) is .Some(read) { return .Ok(move read) }
+    // Keep diagnostics, private-function retries and the cold path on a
+    // fresh, independent owner even after an interrupted cache installation.
+    let prof = blood.drive_core.RunProfile.off()
+    let attempt = blood.drive.qv2_b2b_prepare_at(inv,input.root,mut lib,tool.id,inv.cmd,roots,.None,[],mut prof)
+        ?? fail Problem { why: "Blood could not load the checkout or standard library" }
+    let read = match attempt { .Ok(v) => v, .Err(e) => return .Err(e) }
+    errdefer read.cs.close()
+    if input.private_retry && !read.cs.is_clean() { inspect_functions(mut read,inv,mut lib,mut prof)? }
+    let error: Option<blood.diag.Rendered> = if read.cs.is_clean() { .None }
+        else { .Some(blood.drive.qv2_b2b_verdict(mut read,.Compact,verb)) }
+    .Ok(QueryRead {
+        cs: move read.cs, sites: move read.sites, decls: move read.decls, program: move read.program,
+        roots: move read.roots, request: move read.request, observed: move read.observed, mounted_std: read.mounted_std,
+        root: move read.root, target: move read.target, error
+    })
+}
