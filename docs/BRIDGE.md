@@ -422,7 +422,7 @@ reads fail. Word literals must be representable. Values above 64 use
 with its high bit set is refused.
 
 Blood 0.0.26 permits [integer truncation in runtime contracts](https://github.com/anomalyco/blood/blob/v0.0.26/compiler/check/contracts/requires.blood#L119-L124).
-The [scalar translator](../oath/trace.blood#L282-L311) accepts unsigned
+The [scalar translator](../oath/trace.blood#L292-L321) accepts unsigned
 extension to a strictly wider integer, including widening to a nonnegative
 `i64` under an Oath. A bitcast from a nonnegative `i64` to `u64` preserves
 the value. The reverse conversion requires the high bit to be clear.

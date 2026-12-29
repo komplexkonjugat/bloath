@@ -82,8 +82,11 @@ For WebAssembly, set `d=../release-examples/dist-wasm` and use
 two release links. Keep `--platform "$host"` for the original proof.
 `Library correspondence ... (all represented inputs)` means the
 release BIR pair matches the verified pair and the proof covers all
-represented calls. The [binary checks](../docs/BENCHMARKS.md#proof-directed-optimization)
-are a separate experiment.
+represented calls. These links precede Blood's Wasm branch pruning.
+The [Blood implementation](../oath/opt_prune.blood) separately checks the
+folded array length test and recovers the edit offsets in the shorter
+frame. Pruning and [binary checks](../docs/BENCHMARKS.md#proof-directed-optimization)
+are outside the Lean theorem.
 
 Two other modes use the same `--opt` and `--release` syntax:
 
@@ -187,10 +190,13 @@ the mathematical pairs to the [standalone](../integration/proofs.sha256)
 and [graph](../integration/graphs.sha256) pins and checks the
 compiler-specific `proofs/LINKED.sha256` checksum list.
 
-The local 0.7.4 development run compared **1,975** pairs, including 13 false mathematical
-propositions with matching digests and repaired certificates for damaged
-imports. With the generated inputs alone, Lean checked 1,940 pairs.
-The audit covered **12,164** declarations in the imported `Oath` modules,
+The [local 0.7.4 release verification](../docs/PROGRESS.md#tested) passed
+all 111 VM tests and 427 native tests with zero lint findings. Both Lean
+runs compared **1,975** pairs with Blood, including
+13 false mathematical propositions with matching digests and repaired
+certificates for damaged imports. With the generated inputs alone, Lean
+checked 1,940 pairs.
+The audit covered **12,177** declarations in the imported `Oath` modules,
 [the prime specification](Checks/PrimeSpec.lean) and the
 [multisite proofs](Checks/Multisite.lean). The [external audit](#independent-kernel-check)
 also checks the selected execution, substitution and refusal theorems.
@@ -231,7 +237,13 @@ The Oath modules themselves contain no axiom declaration.
   stays stuck; `opaque_ne_rigid` separates it from rigid heads.
 
 [Audit.lean](Audit.lean) prints the headline dependencies and checks every
-declaration of the imported Oath formalization and `Checks.PrimeSpec`, including private lemmas.
+declaration of the imported Oath formalization and `Checks.PrimeSpec`,
+including private lemmas. It also checks the theorems in
+[`Checks.Multisite`](Checks/Multisite.lean). In `subopcodes32`, the
+kernel reduces the v32 decoder on lane tags 20 and 21 and binary tags
+37 through 39. Each yields the original bytes as an opaque effect with
+no editable fields. Lane tag 22 and binary tag 40 fail to decode, with
+the same binary limit for scalar and lane operations.
 Only `propext`, `Classical.choice` and `Quot.sound` are allowed. The audit
 fails on `sorryAx`, `Lean.ofReduceBool`, `Lean.trustCompiler` or any other
 axiom. [Examples](Oath/Examples.lean) include kernel-computed acceptance,
@@ -310,7 +322,10 @@ Neither lemma adds a reduction or typing rule. Both feed the existing
 The following larger reductions run only with `--full-artifacts`.
 The verification driver enforces both Lean's `-M 4096` memory limit and
 a measured peak RSS **below 3,670,016 KiB** for each replay unit. A
-failure of either gate fails the run.
+failure of either gate fails the run. All 20 units, including `Refusal`,
+passed in the local 0.7.4 run. [Replay](Replay.lean) imports just the Lean
+modules needed for reification and axiom checks. `MachineReplay` used
+3,050,032 KiB at peak and `CallContract` had the highest peak at 3,460,112 KiB.
 
 [KernelReplay](KernelReplay.lean) uses [Replay](Replay.lean) to reify
 the decoded tables as literals. For each of
@@ -711,7 +726,7 @@ The decoder bounds envelopes at 65,536 bytes, registers at 256, slots
 and blocks at 64 each, instructions per block at 128 and expanded block
 visits at 256. Reconstruction permits 128 steps per path within each
 walk and arithmetic expression depth up to 10. Exhaustion refuses
-validation. The [decoder](Oath/BIR/Decode.lean#L722-L726) permits literals
+validation. The [decoder](Oath/BIR/Decode.lean#L723-L727) permits literals
 above 64 for programs returning `i64`, using owned arrays or containing
 word operations. These literals use compact binary terms. The profile
 includes copies, unprojected loads, stores and takes, unsigned widening,
@@ -1037,7 +1052,7 @@ standalone checker accepts the restricted edit and refuses the export.
 The Linux release of Lean 4.37.1 includes `leanexport` and the Rust
 checker [nanoda](https://github.com/ammkrn/nanoda_lib) 0.4.31. CI pins
 both binaries by SHA-256 inside the pinned toolchain. `--external` runs
-[External.lean](External.lean) after a clean build. It exports the 373
+[External.lean](External.lean) after a clean build. It exports the 411
 theorems named in `Audit.lean` and 49 from `Refusal.lean`.
 `--full-artifacts` adds the 32 from
 `KernelReplay.lean`, 12 from `ScalarReplay.lean`, five from `LoopReplay.lean`,
@@ -1049,12 +1064,13 @@ from Lean's library. The checker starts without the project's imported
 environment.
 
 The driver requires `nanoda` to find every named theorem. In the local
-0.7.4 run, `nanoda` checked **118 constructive roots** and their dependencies
-(3,124 declarations) with only `propext` and `Quot.sound` allowed. The
+0.7.4 run, `nanoda` checked **119 constructive roots** and their dependencies
+(3,137 declarations) with only `propext` and `Quot.sound` allowed. The
 same restriction rejected the aggregate export as required. With
-`Classical.choice` also allowed, `nanoda` checked **459 roots and 10,803
-declarations** by default. The [verification report](../docs/PROGRESS.md#tested)
-also records the 0.7.3 run with 87 additional roots for individual programs.
+`Classical.choice` also allowed, `nanoda` checked **460 roots and 10,816
+declarations** by default. Adding the 87 roots for individual programs
+with `--full-artifacts` brought the total to **547 roots and 12,024
+declarations**. Both runs completed without errors.
 
 Supplying a proof directory enables compiled artifact checks without
 changing the default export. This cross-check still depends on the
@@ -1220,10 +1236,10 @@ leaves conversion completeness, identical resource refusals, Blood arena
 operations and implementation equivalence open. A refusal alone gives no
 refutation. Blood source Replay additionally relies on lowering, contract
 matching and the BIR translator. The separate BIR theorems use their
-own reconstruction. The compiled checker compares Oath hashes with
+own reconstruction. The compiled checker compares oath hashes with
 consumer-supplied values. Approval of those values, source identity,
-source locations, LLVM IR emission, linking and native or WebAssembly
-execution remain outside the theorems.
+source locations, Wasm branch pruning, LLVM IR emission, linking and
+native or WebAssembly execution remain outside the theorems.
 Checking the graph extracted from an OCV2 or OCV3 record establishes the
 mathematical pointwise statements. The [independent validation](Checks/Counter.lean)
 also checks the chosen point and failure against decoded `Report` or

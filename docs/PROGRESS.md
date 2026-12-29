@@ -31,6 +31,13 @@ functions are supported. The [project builder](../oath/build_emit.blood)
 now accounts for Blood sharing branch weights across functions in the
 same LLVM module. The Proof Kernel and checking limits are unchanged.
 
+For WebAssembly, Blood can replace the sieve's array length test with
+a jump. Both sides of the comparison are the same integer literal.
+Before accepting the [pruned unit](../oath/opt_prune.blood), Blood Oath
+checks every incoming edge to the empty bounds trap, reconstructs the
+complete unit and its digest, and checks the edits again at the new
+byte offsets. The entry guard still depends on the caller's input.
+
 ### 0.7.3: Local safety and diagnostics
 
 We tested [60 previously unseen functions and member declarations](BENCHMARKS.md#ecosystem-hardening-073)
@@ -189,6 +196,8 @@ a hole or a proof that assumes a narrower domain gives `UNKNOWN`.
    every unrelated byte. Both fields describing an indexed load must
    change together. For a pinned WebAssembly export, also match the host
    and target programs before and after the edit, using each image's offsets.
+   If Blood folds a literal array length test, reconstruct both pruned
+   images and require the same edits to produce the second from the first.
 4. **Emit and publish.** The [emitter](../oath/build_emit.blood) checks
    that stock proof inference stops at an authorized new annotation.
    It replaces the matching LLVM definition and every attached copy.
@@ -256,6 +265,9 @@ Lean 4 checks the [independent soundness proofs](../lean/README.md).
   or a borrowed vector element, they relate the index check to the
   current length. [Decoder controls](../lean/Checks/Multisite.lean) reject
   mismatched ownership, layouts, operand widths and SIMD masks.
+  The new v32 lane tags 20 and 21 and binary tags 37 through 39
+  remain opaque requests with no editable fields. The reader rejects
+  lane tag 22 and binary tag 40, including in lane binary operations.
 
 ### Refusal controls
 
@@ -299,45 +311,35 @@ independent BIR execution theorems. See [reduction coverage](../lean/README.md#c
 
 ## Tested
 
-### 0.7.4 development build
+### Local 0.7.4 release verification
 
-With Blood 0.0.26 on Linux x86-64, lint reported zero findings and all
-97 focused native tests passed. The [Blood and Lean CLIs](../lean/Tests.lean)
-agreed on 1,975 pairs using the regenerated proof files.
-
-The [Lean audit](../lean/Audit.lean) covered 12,164 declarations.
-The [refusal suite](../lean/Refusal.lean) used 512 of 512 steps and
-7,764 of 8,192 literal bytes. The [external checker](../lean/External.lean)
-accepted 118 constructive roots and their dependencies (3,124 declarations)
-with only `propext` and `Quot.sound` allowed. The default aggregate
-included 459 roots and 10,803 declarations, also allowing `Classical.choice`.
-
-### 0.7.3 release baseline
-
-The table records the **local 0.7.3 release run** on Linux x86-64 with
-Blood 0.0.25, LLVM 21.1.8 and Lean 4.37.1. We built from a clean source
-tree with the existing Blood workspace cache and disabled verdict reuse.
-The [measurements](BENCHMARKS.md) pair Standalone Check with Source Replay
-and identify the measured build.
+We used Blood 0.0.26, LLVM 21.1.8 and Lean 4.37.1 on Linux x86-64.
+The build started with a clean source tree and an empty Blood workspace
+cache. Verdict reuse was disabled. The [paired timings](BENCHMARKS.md)
+for Standalone Check and Source Replay are from 0.7.3.
 
 | Check | Result |
 |---|---|
-| [Local archive](BENCHMARKS.md#build-identities) | 140,462,915 bytes, 461 files. The archive SHA-256 and [three checksum lists](#reproduction) matched. The extracted proofs were byte-identical to the installed copies. |
+| Local archive | 144,097,911 bytes, 463 files. The archive SHA-256 and [three checksum lists](#reproduction) matched. The extracted proofs were byte-identical to the installed copies. |
 | [Blood workflow](../integration/verify.blood) | Zero lint findings. All **111 VM** and **427 native** tests passed, including the installed command tests, with no cached, skipped, refused or omitted tests. All 56 proof benchmark and 56 Replay samples passed the work and size checks. |
 | [Standalone Check](../lean/Verify.lean) | The independent Lean reference checker accepted 24 modules and 35 graphs, refused each at zero fuel and rejected requests above the limits. The Blood and Lean CLIs agreed on **1,975 pairs**, including mutations with recomputed checksums. |
 | [Independent BIR checks](BRIDGE.md#independent-scalar-validation) | 38 files, 27 distinct envelopes. These include seven reference/candidate pairs and seven refuted cases. |
-| [Lean audit](../lean/Audit.lean) | 12,157 declarations. Nine small checker reductions share an allowance of 4,608 ticks. The [refusal suite](../lean/Refusal.lean) uses 512 of 512 steps and 7,751 of 8,192 literal bytes including the mixed instruction stream. |
+| [Lean audit](../lean/Audit.lean) | 12,177 declarations. Nine small checker reductions share an allowance of 4,608 ticks. The [refusal suite](../lean/Refusal.lean) uses 512 of 512 steps and 7,764 of 8,192 literal bytes including the mixed instruction stream. |
 
 Both Lean runs produced the same audit and CLI comparison counts.
 The [external checker](../lean/External.lean) reported zero errors in all
 four `nanoda` checks. The number of constructive theorem roots rose from
-81 in 0.7.2 to 117 in 0.7.3. These proofs use only `propext` and `Quot.sound`
+117 in 0.7.3 to 119 in 0.7.4. These proofs use only `propext` and `Quot.sound`
 as axioms. The aggregate also uses `Classical.choice`.
 
 | `Verify.lean` options | Constructive proofs | Aggregate |
 |---|---:|---:|
-| `--external` | 117 roots / 3,119 declarations | 458 roots / 10,798 declarations |
-| `--external --full-artifacts` | 117 roots / 3,119 declarations | 545 roots / 12,006 declarations |
+| `--external` | 119 roots / 3,137 declarations | 460 roots / 10,816 declarations |
+| `--external --full-artifacts` | 119 roots / 3,137 declarations | 547 roots / 12,024 declarations |
+
+All 20 [kernel replay units](../lean/README.md#real-proofs-by-lean-kernel-reduction)
+stayed below the 3,670,016 KiB resident memory limit. `CallContract` had
+the highest peak at 3,460,112 KiB.
 
 ### Installed commands
 
@@ -369,9 +371,13 @@ as axioms. The aggregate also uses `Classical.choice`.
 ### Executable checks
 
 - **Pinned sieve.** The native and WebAssembly project builds remove
-  the two load checks and one addition check. The native export returns
-  4 for 9 and 664,579 for 10,000,000. At 10,000,001 the preserved entry
-  check reports trap code 5.
+  the two load checks and one addition check. `prime.so` and `prime.wasm`
+  both returned 4 for 9 and 664,579 for 10,000,000. Both trapped at
+  10,000,001. The native library reported trap code 5.
+- **Binary search.** The `search.wasm` build removed the load check and
+  the addition check. On `[1, 4, 4, 9]`, the export returned positions
+  0, 1, 3 and 4 for keys 0, 4, 7 and 10. Both WebAssembly examples passed
+  `wasm-validate` 1.0.36.
 - **Mixed code.** The [installed test](../integration/workflow_tests.blood)
   captures the LLVM passed to Clang. A marked loop loses three checks and
   an unmarked helper two calls below a marked entry loses one. The
@@ -404,10 +410,10 @@ as axioms. The aggregate also uses `Classical.choice`.
    the formal v32 semantics. They rely on the interpretation of that
    machine, identification of the inputs, reification, export and the
    checking kernels. Compiled checks also rely on Lean's compiler and runtime.
-4. **Executables.** Definition placement, LLVM and WebAssembly code
-   generation, linking, the runtime and hardware lie outside the proofs.
-   Callers must supply valid representations and sufficient memory and
-   stack. See the [design boundary](../DESIGN.md#trust-boundaries).
+4. **Executables.** Wasm branch pruning, definition placement, LLVM and
+   WebAssembly code generation, linking, the runtime and hardware lie
+   outside the proofs. Callers must supply valid representations and
+   sufficient memory and stack. See the [design boundary](../DESIGN.md#trust-boundaries).
 
 ## Reproduction
 
@@ -454,7 +460,7 @@ run the [independent workflow](../.github/workflows/lean.yml):
 ```sh
 (
   cd lean || exit 1
-  export LEAN_NUM_THREADS=4
+  export LEAN_NUM_THREADS=2
   lean --run Verify.lean --external ../build/blood-oath/proofs ../build/bin/blood-oath
 )
 ```
@@ -463,8 +469,8 @@ For [individual program proofs](#proofs-for-individual-programs), add
 `--full-artifacts` after `--external`. For a baseline and optimized binary, use
 the [comparison commands](BENCHMARKS.md#proof-directed-optimization) with a new
 output directory. The [offline guide](OFFLINE.md) reproduces the linked
-results from the archive. The three checksum lists for the 0.7.4
-development build cover **163 files and 4,992,281 bytes** without overlap:
+results from the archive. The three checksum lists for the local 0.7.4
+archive cover **163 files and 4,992,281 bytes** without overlap:
 
 | List under `proofs/` | Contents | Files | Bytes |
 |---|---|---:|---:|
@@ -473,6 +479,15 @@ development build cover **163 files and 4,992,281 bytes** without overlap:
 | `LINKED.sha256` | 6 contract pairs, 25 graph pairs, 3 OCV2 and 4 OCV3 Counterexamples, 38 BIR files | 107 | 3,542,208 |
 
 ### Build history and Replay
+
+These identifiers belong to the local 0.7.4 build:
+
+```text
+archive SHA-256         83237ce5bfa8139133652d1b711681c63ab0679aa611efb50f89cb277d7b75dc
+bin/blood-oath SHA-256  1956b1775aa9b399267bbca42057008666482f2d23cce140e375cb31d3e5b9c6
+compiler_image          2a8eb2b732d47e65f892c717cbd5e886bea733ff300cdff18353cbc18a56ce3c
+std_store               52de6562548ac6af771fb701985f13cbf424b5fe86c59105bb0bf425c0888bff
+```
 
 Compared with 0.7.3, the 56 mathematical files were byte-identical.
 All 38 BIR files changed with the new wire format. The 31 linked
@@ -485,7 +500,7 @@ before proof reuse. Blood's workspace database under `BLOOD_CACHE_DIR`
 is separate from this store and from the Blood Oath evidence cache
 selected with `--cache`.
 
-In the 0.7.3 release run, all 38 source Replay reports matched the
+In the local 0.7.4 run, all 38 Source Replay reports matched the
 packaged JSON byte for byte: 31 `PROVED` and seven `REFUTED`.
 A cache hit reuses the candidate proof
 or point. The consumer reconstructs the obligations and checks the
