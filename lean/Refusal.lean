@@ -20,6 +20,7 @@ import Checks.X64Decode
 import Checks.X64Machine
 import Checks.X64Vector
 import Checks.X64ABI
+import Checks.X64Structural
 import Oath.BIR.CheckedRoots
 import Oath.BIR.Release
 import Oath.BIR.Reference
@@ -230,6 +231,11 @@ theorem x64_sentinel : X64ABI.aliasZero = true := by decide +kernel
 theorem x64_trap_code : X64ABI.wrongCode = true := by decide +kernel
 theorem x64_unwind : X64ABI.bypassReset = true := by decide +kernel
 theorem x64_probe : X64ABI.missingPage = true := by decide +kernel
+
+theorem x64_offset : X64Structural.badOffset = true := by decide +kernel
+theorem x64_wrong_code : X64Structural.badCode = true := by decide +kernel
+theorem x64_call_removed : X64Structural.droppedCall = true := by decide +kernel
+theorem x64_bad_frame : X64Structural.brokenFrame = true := by decide +kernel
 
 end
 
@@ -2065,6 +2071,10 @@ end Refusal
 #print axioms Refusal.x64_trap_code
 #print axioms Refusal.x64_unwind
 #print axioms Refusal.x64_probe
+#print axioms Refusal.x64_offset
+#print axioms Refusal.x64_wrong_code
+#print axioms Refusal.x64_call_removed
+#print axioms Refusal.x64_bad_frame
 
 open Lean in
 run_cmd
@@ -2086,6 +2096,8 @@ run_cmd
               ``Refusal.source_self_pattern,
               ``Refusal.x64_saved, ``Refusal.x64_sentinel, ``Refusal.x64_trap_code,
               ``Refusal.x64_unwind, ``Refusal.x64_probe,
+              ``Refusal.x64_offset, ``Refusal.x64_wrong_code,
+              ``Refusal.x64_call_removed, ``Refusal.x64_bad_frame,
               ``Refusal.batch_spans, ``Refusal.batch_mirror, ``Refusal.batch_link,
               ``Refusal.batch_shared, ``Refusal.batch_project,
               ``Refusal.batch_release_links, ``Refusal.batch_release_covered, ``Refusal.batch_release_wide,

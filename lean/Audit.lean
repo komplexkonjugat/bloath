@@ -23,6 +23,7 @@ import Checks.X64Decode
 import Checks.X64Machine
 import Checks.X64Vector
 import Checks.X64ABI
+import Checks.X64Structural
 import Checks.Envelopes
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
@@ -1800,6 +1801,55 @@ import Lean.Util.CollectAxioms
 #print axioms Checks.X64ABI.argument_classes
 #print axioms Checks.X64ABI.slice_limits
 #print axioms Checks.X64ABI.channel_reset
+#print axioms Oath.X64.Structural.assembled
+#print axioms Oath.X64.Structural.destination
+#print axioms Oath.X64.Structural.fetch
+#print axioms Oath.X64.Structural.encodes
+#print axioms Oath.X64.Structural.Text.Encodes.slice
+#print axioms Oath.X64.Structural.linked
+#print axioms Oath.X64.Structural.room
+#print axioms Oath.X64.Structural.alignment
+#print axioms Oath.X64.Structural.emitted
+#print axioms Oath.X64.Structural.row_image
+#print axioms Oath.X64.Structural.bound
+#print axioms Oath.X64.Structural.tick
+#print axioms Oath.X64.Structural.terminal
+#print axioms Oath.X64.Structural.instruction
+#print axioms Oath.X64.Structural.compliant
+#print axioms Oath.X64.Structural.live_word
+#print axioms Oath.X64.Structural.continuation
+#print axioms Oath.X64.Structural.at_site
+#print axioms Oath.X64.Structural.opened
+#print axioms Oath.X64.Structural.prepared
+#print axioms Oath.X64.Structural.popped
+#print axioms Oath.X64.Structural.pushed
+#print axioms Oath.X64.Structural.current_line
+#print axioms Oath.X64.Structural.finished
+#print axioms Oath.X64.Structural.Exit.value
+#print axioms Oath.X64.Structural.Exit.trap
+#print axioms Oath.X64.Structural.transition
+#print axioms Oath.X64.Structural.invariant
+#print axioms Oath.X64.Structural.Image.Safe.here
+#print axioms Oath.X64.Structural.Image.Safe.after
+#print axioms Oath.X64.Structural.distance_stable
+#print axioms Oath.X64.Structural.rank_drop
+#print axioms Oath.X64.Structural.enabled
+#print axioms Oath.X64.Structural.simulate
+#print axioms Oath.X64.Structural.progress
+#print axioms Oath.X64.Structural.stopped
+#print axioms Oath.X64.Structural.reflect
+#print axioms Oath.X64.Structural.total
+#print axioms Oath.X64.Structural.checked
+#print axioms Oath.X64.Structural.refinement
+#print axioms Oath.X64.Structural.certified
+#print axioms Oath.X64.Structural.blocks
+#print axioms Oath.X64.Structural.control
+#print axioms Oath.X64.Structural.forward_step
+#print axioms Oath.X64.Structural.forward
+#print axioms Oath.X64.Structural.infinite
+#print axioms Checks.X64Structural.relative
+#print axioms Checks.X64Structural.return_channel
+#print axioms Checks.X64Structural.cycle
 
 -- Specialize both sides of the parametric correspondence to the actual
 -- old transition functions, for arbitrary inputs. Their sparse matchers
@@ -1894,6 +1944,7 @@ run_cmd
       origin == `Checks.X64Vector ||
       (`Oath.Source).isPrefixOf origin ||
       origin == `Checks.X64ABI ||
+      origin == `Checks.X64Structural ||
       origin == `Oath.BIR.Release || origin == `Checks.ReleaseCases ||
       [``Oath.BIR.Validate.bound,``Oath.BIR.Validate.bound_checked].contains name ||
       origin == `Checks.Aggregates || origin == `Checks.CallStack || origin == `Checks.Floats ||
