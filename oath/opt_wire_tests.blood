@@ -17,9 +17,9 @@ test "optimization options select one proof and distinct canonical entry coordin
     }
     let invalid: Vec<Vec<str>> = [["--candidate","q.bir"],["--opt-out","dir"],["--explain-opt"],
                    ["--out","optimized.wasm"],["--out","baseline.so"],["--out","original.bir"],
-                   ["--opt-site","0.3.6","--candidate","q.ll"],["--release","pkg","--opt-site","0.3.6"],
-                   ["--opt-site","0.3.6","--opt-site","0.3.6"],["--opt-site","0.3.6","--symbol","f"],
-                   ["--opt-site","0.3.6","--opt-out","dir","--target","host","--target","other"]]
+                   ["--opt","0.3.6","--candidate","q.ll"],["--release","pkg","--opt","0.3.6"],
+                   ["--opt","0.3.6","--opt","0.3.6"],["--opt","0.3.6","--symbol","f"],
+                   ["--opt","0.3.6","--opt-out","dir","--target","host","--target","other"]]
     for suffix in invalid {
         let args = head.clone()
         args.append_move(suffix.clone())
@@ -27,18 +27,19 @@ test "optimization options select one proof and distinct canonical entry coordin
     }
     assert options(["prove","p","--explain-opt"]) is .Some(Options { target: "" })
     let valid: Vec<Vec<str>> = [
-        ["prove","p","demo.f","--opt-site","0.3.6"],
-        ["prove","p","demo.f","--opt-site","0.3.6","--opt-site","0.6.2"],
-        ["prove","p","--opt-site","0.3.6","--opt-out","dir"],
-        ["prove","p","--opt-site","0.3.6","--explain-opt","--opt-out","dir","--target","wasm32-unknown-unknown"],
-        ["prove","p","--oath","ref.blood","--expect-oath","hash","--opt-site","0.3.6","--opt-out","dir"],
-        ["prove","p","demo.f","--opt-site","0.3.6","--opt-out","dir","--release","pkg"]]
+        ["prove","p","demo.f","--opt","0.3.6"],
+        ["prove","p","demo.f","--opt","0.3.6","--opt","0.6.2"],
+        ["prove","p","--opt","0.3.6","--opt-out","dir"],
+        ["prove","p","--opt","0.3.6","--explain-opt","--opt-out","dir","--target","wasm32-unknown-unknown"],
+        ["prove","p","--oath","ref.blood","--expect-oath","hash","--opt","0.3.6","--opt-out","dir"],
+        ["prove","p","demo.f","--opt","0.3.6","--opt-out","dir","--release","pkg"]]
     for args in valid {
         let .Some(o) = options(args) else { assert false; return }
-        assert o.single() && o.optimization.explain && o.optimization.site == opt_site("0.3.6")
+        assert o.single() && o.optimization.explain && opt_site("0.3.6") == .Some(o.optimization.sites[0])
+        assert o.optimization.sites.len() == (if args.contains("0.6.2") { 2u64 } else { 1 })
     }
     assert options(["prove","p","demo.f","--explain-opt","--dump-obligations"]) is .None
-    assert options(["replay","p","demo.f","a.ogp","--explain-opt","--opt-site","0.3.6","--candidate","q.bir",
+    assert options(["replay","p","demo.f","a.ogp","--explain-opt","--opt","0.3.6","--candidate","q.bir",
                     "--opt-out","dir","--release","pkg","--target","host","--symbol","f","--json"]) is .Some
 }
 
@@ -160,9 +161,9 @@ test "Report and Library recover single and simultaneous edits after moving the 
         assert (try a.edit(src,library,wrong)) is .Err && (try b.request(wrong)) is .Err
         let q = test_candidate(p,bytes)?
         q.sources.swap(0,1)
-        let options = (OptOptions { site: .Some(wrong) }).defaults(q,"")
-        assert options.site == .Some(entry)
-        let tx = opt_transaction(q,options,entry)?
+        let options = (OptOptions { sites: [wrong] }).defaults(q,"")
+        assert options.sites == [entry]
+        let tx = opt_transaction(q,options)?
         assert tx.edits[0].frame_start == a.frames[1].start && tx.edits[0].frame_end == a.frames[1].stop
         assert tx.edits[0].spans == requests[1].spans && tx.edits[0].spans.len() == (if library { 2u64 } else { 1u64 })
         validate_batch(src,tx.candidate.view_of(),[requests[1].clone()])?

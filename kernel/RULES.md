@@ -124,14 +124,12 @@ of the source expressions. Acyclic jumps to lower block numbers are
 allowed. Mutual recursion, multiple recursive bodies and block cycles
 outside the scalar loop and scan rules are refused.
 
-The [scan rule](../oath/scan.blood) requires a straight-line preheader
-that builds one immutable Boolean array from one to eight arguments in
-order and initializes a `u64` cursor to zero. At the header only that
-array and cursor survive. Each index projection, including `.Proved`,
+For a flag scan the [loop translator](../oath/loops.blood) recovers the
+live state at the header. Each index projection, including `.Proved`,
 emits a guard against the array length. A jump to the header calls a
-continuation on the actual stored cursor. The consumer reconstructs a
-transparent `visit` and requires a [progress theorem](../math/iteration.proof)
-for arbitrary arrays. To use the continuation, prove both `Skipped`
+continuation on the stored state. The [entry obligation](../oath/bridge.blood)
+uses `FirstHit` on the inputs in argument order. The
+[induction proof](../math/iteration.proof) establishes both `Skipped`
 (the cursor is bounded and every earlier flag is false) and a strict
 decrease in `length − cursor`. Each exit must satisfy `FirstHit` and
 the linked promises. The entry uses at most `length + 1` visits; running
@@ -571,7 +569,7 @@ additionally reduces its own v32 decoder on literal envelopes. The
 ordered derivation supplies the meaning of the pinned definitions and
 the two checked theorems. Agreement with the independently reconstructed
 statements gives finite, unique machine executions for the selected
-inputs. For [substitution](../lean/Oath/BIR/Equiv.lean), the derivation
+inputs. For [substitution](../lean/Oath/BIR/Generic/CallEquiv.lean), the derivation
 also supplies two independent bounds, both admissions and the final
 equality. The [loop comparison](../lean/LoopSemantics.lean) counts header
 visits; the [recursive comparison](../lean/CallSemantics.lean) bounds

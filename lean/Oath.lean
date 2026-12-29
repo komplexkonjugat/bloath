@@ -2,13 +2,9 @@ import Oath.Consistency
 import Oath.Module
 import Oath.Chunks
 import Oath.Visibility
-import Oath.BIR.Contract
-import Oath.BIR.Equiv
 import Oath.BIR.ImmutableRoots
 import Oath.BIR.Generic.ImmutableRefusal
 import Oath.BIR.Release
-import Oath.BIR.Reference
-import Oath.BIR.ImmutableWire
 import Oath.BIR.Generic.Enum
 import Oath.BIR.Generic.Legacy
 import Oath.BIR.Generic.LegacyMemory
@@ -24,7 +20,9 @@ import Oath.BIR.Generic.Simd
 import Oath.BIR.Generic.SafetyRefusal
 import Oath.BIR.Generic.SafetyAuthorization
 import Oath.BIR.Generic.Project
-import Oath.BIR.CheckedRoots
+import Oath.BIR.Claims
+import Oath.BIR.Observations
+import Oath.BIR.Preservation
 import Oath.BIR.Pin
 import Oath.Ground
 import Oath.Wasm

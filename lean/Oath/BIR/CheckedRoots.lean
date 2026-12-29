@@ -112,4 +112,17 @@ theorem checked_recursive_reference {c : Reference.Request} (ok : checkGraph gas
   obtain ⟨_,_,_,_,d⟩ := checkGraph_sound _ _ ok
   exact Recursion.Direct.adequate c (checked_interface d) accept
 
+namespace Generic.Scalar.Bounded
+variable (c : Bounded)
+
+def verifyWith (wire : List Nat) (g : Graph) (m : Module) (budget : Nat) :=
+  (Specification.mathematical c).validateWith {wire,budget} g m
+
+def verify (wire : List Nat) (g : Graph) (budget := 256) :=
+  c.verifyWith wire g (Graph.statements g) budget
+
+def counter (x : Nat) (bad : Failure) (wire : List Nat) (g : Graph) (steps : Nat) (budget := 256) :=
+  Counter.mathematical c x bad wire budget steps g (Graph.statements g)
+
+end Generic.Scalar.Bounded
 end Oath.BIR

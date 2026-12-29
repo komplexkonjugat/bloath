@@ -1,7 +1,7 @@
 import Oath
 import Oath.Examples
 import Oath.BIR.Validate
-import Checks.PrimeSpec
+import Oath.BIR.Counting
 import Checks.Multisite
 import Checks.Scalars
 import Checks.Arrays
@@ -128,14 +128,6 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.Examples.diamond_reordered
 #print axioms Oath.Model.sound
 #print axioms Oath.BIR.denied_iff
-#print axioms Oath.BIR.Finishes.progress
-#print axioms Oath.BIR.Finishes.deterministic
-#print axioms Oath.BIR.Finishes.terminates
-#print axioms Oath.BIR.runSteps_sound
-#print axioms Oath.BIR.calculate_sound
-#print axioms Oath.BIR.explore_sound
-#print axioms Oath.BIR.trace_sound
-#print axioms Oath.BIR.reconstruct_sound
 #print axioms Oath.BIR.checked_def
 #print axioms Oath.BIR.checked_root
 #print axioms Oath.BIR.canonical_number
@@ -149,7 +141,6 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Library.guarded_rem
 #print axioms Oath.BIR.Library.number
 #print axioms Oath.BIR.Library.put_denotes
-#print axioms Oath.BIR.Library.bytes
 #print axioms Oath.BIR.load_store_same
 #print axioms Oath.BIR.load_store_other
 #print axioms Oath.BIR.Words.sub_fold
@@ -160,9 +151,6 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Words.mask_test
 #print axioms Oath.BIR.Words.store_bit
 #print axioms Oath.BIR.Library.quotient
-#print axioms Oath.BIR.Library.expr
-#print axioms Oath.BIR.Library.test
-#print axioms Oath.BIR.Library.tree
 #print axioms Oath.BIR.Library.total
 #print axioms Oath.BIR.Library.correct
 #print axioms Oath.BIR.Library.admitted
@@ -170,10 +158,6 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Library.mean
 #print axioms Oath.BIR.Signed.digit_denotes
 #print axioms Oath.BIR.Signed.product
-#print axioms Oath.BIR.normal_execution
-#print axioms Oath.BIR.denied_execution
-#print axioms Oath.BIR.Loop.recover_sound
-#print axioms Oath.BIR.Loop.tuple_reads
 #print axioms Oath.BIR.Loop.pins_of_checked
 #print axioms Oath.BIR.Loop.witness
 #print axioms Oath.BIR.Loop.Pins.finite
@@ -181,23 +165,6 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Loop.Pins.exactRun
 #print axioms Oath.BIR.Loop.Pins.live
 #print axioms Oath.BIR.Loop.Pins.equalRuns
-#print axioms Oath.BIR.Loop.Body.denotes
-#print axioms Oath.BIR.Loop.normal_execution
-#print axioms Oath.BIR.Loop.denied_execution
-#print axioms Oath.BIR.Structured.index_sound
-#print axioms Oath.BIR.Structured.maximum_first
-#print axioms Oath.BIR.Structured.outside
-#print axioms Oath.BIR.Structured.memory_sound
-#print axioms Oath.BIR.Structured.Resumes.install_step
-#print axioms Oath.BIR.Structured.walk_sound
-#print axioms Oath.BIR.Structured.Path.render_denotes
-#print axioms Oath.BIR.Structured.Path.denotes
-#print axioms Oath.BIR.Structured.normal_execution
-#print axioms Oath.BIR.Structured.denied_execution
-#print axioms Oath.BIR.Computation.family_denotes
-#print axioms Oath.BIR.Computation.admitted
-#print axioms Oath.BIR.Computation.correct
-#print axioms Oath.BIR.Contract.checkModule_adequate
 #print axioms Oath.BIR.checked_interface
 #print axioms Oath.BIR.checked_contract
 #print axioms Oath.BIR.checked_bounded
@@ -212,13 +179,6 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Pin.verified
 #print axioms Oath.BIR.Pin.entry_bound
 #print axioms Oath.BIR.Pin.wrong_digest
-#print axioms Oath.BIR.Contract.refuse_denied
-#print axioms Oath.BIR.Frozen.checkGraph_adequate
-#print axioms Oath.BIR.Frozen.refuse_mismatch
-#print axioms Oath.BIR.Frozen.counter_sound
-#print axioms Oath.BIR.Frozen.checkGraph_refutes
-#print axioms Oath.BIR.Equiv.sound
-#print axioms Oath.BIR.Equiv.checkGraph_adequate
 #print axioms Oath.BIR.bodyAt_eq
 #print axioms Oath.BIR.checked_immutable
 #print axioms Oath.BIR.checked_immutable_pair
@@ -232,8 +192,6 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Public.Realizes.transport
 #print axioms Oath.BIR.Public.Scalar.unique
 #print axioms Oath.BIR.Public.scalar_read
-#print axioms Oath.BIR.Public.scalar
-#print axioms Oath.BIR.Public.scalarPair
 #print axioms Oath.BIR.Public.recursive
 #print axioms Oath.BIR.Public.recursivePair
 #print axioms Oath.BIR.Public.recursiveEdit
@@ -244,42 +202,6 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Public.synthesize
 #print axioms Oath.BIR.Public.view
 #print axioms Oath.BIR.Public.viewPair
-#print axioms Oath.BIR.Wire.erase_operation
-#print axioms Oath.BIR.Wire.erase_exact
-#print axioms Oath.BIR.erase_decode
-#print axioms Oath.BIR.Opt.ReadOnly.erase_decode
-#print axioms Oath.BIR.Opt.Change.fetch
-#print axioms Oath.BIR.Opt.Change.nonidentity
-#print axioms Oath.BIR.Opt.arithmetic_defined
-#print axioms Oath.BIR.Opt.index_defined
-#print axioms Oath.BIR.Opt.replacement
-#print axioms Oath.BIR.Opt.Change.step_eq
-#print axioms Oath.BIR.Opt.transfer
-#print axioms Oath.BIR.Opt.Change.preserve
-#print axioms Oath.BIR.Opt.Request.coordinates
-#print axioms Oath.BIR.Opt.Request.literal
-#print axioms Oath.BIR.Opt.Request.sound
-#print axioms Oath.BIR.Opt.validated
-#print axioms Oath.BIR.Opt.validatedView
-#print axioms Oath.BIR.Opt.changed
-#print axioms Oath.BIR.Opt.changedView
-#print axioms Oath.BIR.Opt.scalar_result
-#print axioms Oath.BIR.Opt.view_result
-#print axioms Oath.BIR.Opt.checked
-#print axioms Oath.BIR.Opt.checkedView
-#print axioms Oath.BIR.Opt.Release.same
-#print axioms Oath.BIR.Opt.Release.scalar_link
-#print axioms Oath.BIR.Opt.Release.view_link
-#print axioms Oath.BIR.Opt.Release.exact_candidate
-#print axioms Oath.BIR.Opt.Release.exact_view
-#print axioms Oath.BIR.Opt.Release.linked_view
-#print axioms Oath.BIR.Opt.Release.bound_scalar
-#print axioms Oath.BIR.Opt.Release.bound_view
-#print axioms Oath.BIR.Opt.Release.direct
-#print axioms Oath.BIR.Opt.Release.direct_view
-#print axioms Oath.BIR.Opt.Release.uncovered
-#print axioms Oath.BIR.Opt.Release.gap_excludes
-#print axioms Oath.BIR.Opt.Release.view_gap_excludes
 #print axioms Oath.BIR.Opt.Release.web_extent
 #print axioms Oath.BIR.Opt.Release.linux_extent
 #print axioms Oath.BIR.Opt.Release.Export.single
@@ -294,24 +216,6 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Opt.Release.Rejects.ordinary
 #print axioms Oath.BIR.Opt.Release.batch_sound
 #print axioms Oath.BIR.Validate.bound_checked
-#print axioms Oath.BIR.Reference.Front.sound
-#print axioms Oath.BIR.Reference.Front.outside
-#print axioms Oath.BIR.Reference.excluded
-#print axioms Oath.BIR.Reference.entry_denial
-#print axioms Oath.BIR.Reference.Interval.truth
-#print axioms Oath.BIR.Reference.Request.sound
-#print axioms Oath.BIR.Reference.Request.checkGraph_adequate
-#print axioms Oath.BIR.Reference.Request.refuse
-#print axioms Oath.BIR.Reference.Request.mismatch
-#print axioms Oath.BIR.Reference.Request.fault
-#print axioms Oath.BIR.Reference.Request.diverges
-#print axioms Oath.BIR.Reference.Request.checkGraph_refutes
-#print axioms Oath.BIR.Reference.Request.optimized
-#print axioms Oath.BIR.Reference.Request.covers
-#print axioms Oath.BIR.Reference.Request.bound
-#print axioms Oath.BIR.Opt.preserve_all
-#print axioms Oath.BIR.Opt.optimized
-#print axioms Oath.BIR.Opt.bound_total
 #print axioms Oath.BIR.Generic.V31.inventory
 #print axioms Oath.BIR.Generic.V31.inventory32
 #print axioms Oath.BIR.Generic.V31.decode_linked
@@ -1044,6 +948,9 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Generic.Scalar.apply_sound
 #print axioms Oath.BIR.Generic.Scalar.step_sound
 #print axioms Oath.BIR.Generic.Scalar.walk_sound
+#print axioms Oath.BIR.Generic.Scalar.binary_observation
+#print axioms Oath.BIR.Generic.Scalar.walk_fault
+#print axioms Oath.BIR.Generic.Scalar.reconstructed
 #print axioms Oath.BIR.Generic.Scalar.initial_valid
 #print axioms Oath.BIR.Generic.Scalar.reconstruct_sound
 #print axioms Oath.BIR.Generic.Scalar.compact_denotes
@@ -1584,16 +1491,55 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.Wasm.Structural.trapped
 #print axioms Checks.Wasm.Structural.recursive_result
 #print axioms Checks.Wasm.Structural.overflow_result
-#print axioms Checks.Primes.bounded_spec
-#print axioms Checks.Primes.loop_adequate
-#print axioms Checks.Primes.pairs_iff
-#print axioms Checks.Primes.recurrence
-#print axioms Checks.Primes.count_denotes
-#print axioms Checks.Primes.interprets
-#print axioms Checks.Primes.adequate
-#print axioms Checks.Primes.substitution
-#print axioms Checks.Primes.refuted
-#print axioms Checks.Primes.mask_refuted
+#print axioms Oath.BIR.Generic.Recursion.Side.selected_signature
+#print axioms Oath.BIR.Generic.Recursion.Direct.interval_truth
+#print axioms Oath.BIR.Generic.Recursion.Direct.mismatch
+#print axioms Oath.BIR.Generic.Recursion.Direct.fault
+#print axioms Oath.BIR.Generic.Recursion.Direct.diverges
+#print axioms Oath.BIR.Generic.Recursion.Direct.refuse
+#print axioms Oath.BIR.Generic.Recursion.Direct.refuted
+#print axioms Oath.BIR.Generic.Recursion.scalar_entry
+#print axioms Oath.BIR.Generic.Recursion.loop_entry
+#print axioms Oath.BIR.Generic.Recursion.call_entry
+#print axioms Oath.BIR.Generic.Recursion.Side.rejected
+#print axioms Oath.BIR.Generic.Batch.edit
+#print axioms Oath.BIR.Generic.Batch.viewEdit
+#print axioms Oath.BIR.Generic.Batch.Edit.nonidentity
+#print axioms Oath.BIR.Generic.Batch.Edit.preserve
+#print axioms Oath.BIR.Generic.Batch.Edit.denial
+#print axioms Oath.BIR.Generic.Batch.Preserves.excludes_gap
+#print axioms Oath.BIR.Generic.Batch.uncovered
+#print axioms Oath.BIR.Public.scalar
+#print axioms Oath.BIR.Public.scalarEdit
+#print axioms Oath.BIR.Public.viewEdit
+#print axioms Oath.BIR.Public.totalEdit
+#print axioms Oath.BIR.Validate.covers
+#print axioms Oath.BIR.Validate.requested
+#print axioms Oath.BIR.Validate.directEdit
+#print axioms Oath.BIR.Opt.Release.relative_execution
+#print axioms Oath.BIR.Generic.guard_passed
+#print axioms Oath.BIR.Generic.project_read
+#print axioms Oath.BIR.Generic.project_exact
+#print axioms Oath.BIR.Opt.Release.Bound.scalar
+#print axioms Oath.BIR.Opt.Release.Bound.direct
+#print axioms Oath.BIR.Opt.Release.Bound.views
+#print axioms Oath.BIR.Opt.Release.Bound.preserve
+#print axioms Oath.BIR.Opt.Release.Bound.denial
+#print axioms Oath.BIR.checked_claim
+#print axioms Oath.BIR.Generic.Scalar.Bounded.checked
+#print axioms Oath.BIR.Generic.Scalar.Bounded.refuse_observation
+#print axioms Oath.BIR.Generic.Scalar.Bounded.refuted
+#print axioms Oath.BIR.Opt.Release.exact_candidate
+#print axioms Oath.BIR.Opt.Release.exact_link
+#print axioms Oath.BIR.Counting.pairs_iff
+#print axioms Oath.BIR.Counting.primeSucc_iff
+#print axioms Oath.BIR.Counting.recurrence
+#print axioms Oath.BIR.Counting.count_denotes
+#print axioms Oath.BIR.Counting.factor_test
+#print axioms Oath.BIR.Counting.bounded_spec
+#print axioms Oath.BIR.Counting.substitution
+#print axioms Oath.BIR.Counting.point_refusal
+#print axioms Oath.BIR.Counting.small_counts
 #print axioms Oath.X64.Bytes.extract_window
 #print axioms Oath.X64.Bytes.slice_sound
 #print axioms Oath.X64.Bytes.word_sound
@@ -1850,79 +1796,6 @@ import Lean.Util.CollectAxioms
 #print axioms Checks.X64Structural.relative
 #print axioms Checks.X64Structural.return_channel
 #print axioms Checks.X64Structural.cycle
-
--- Specialize both sides of the parametric correspondence to the actual
--- old transition functions, for arbitrary inputs. Their sparse matchers
--- and List indexing import choice. Keep the instance check here, so all
--- the generic theorems and their dependencies retain the strict audit.
-open Lean Elab Command Oath.BIR Oath.BIR.Generic.Legacy in
-run_cmd liftTermElabM do
-  let rules ← `(show ArrayRules memoryStep from by
-    constructor
-    · intro s d n r v h
-      delta memoryStep
-      simp only [h]
-    · intro s d slot r b o n a i array ix
-      delta memoryStep
-      simp only [array,ix]
-      cases b <;> rfl
-    · intro s slot r src b o n a i v array ix value
-      delta memoryStep
-      simp only [array,ix,value]
-      cases b <;> rfl)
-  let e ← Term.elabTerm rules none
-  Term.synthesizeSyntheticMVarsNoPostponing
-  if let .error _ := Kernel.check (← getEnv) {} (← instantiateMVars e) then
-    throwError "legacy memory equations rejected by the kernel"
-  logInfo "Checked the memoryStep equations"
-
-open Lean Elab Command Oath.BIR Oath.BIR.Generic.Legacy in
-run_cmd liftTermElabM do
-  let rules ← `(show ∀ p mode depth, PairRules (fun s => s.frame.fetch p s.id)
-      (step p mode depth) from by
-    intro p mode depth
-    constructor
-    · intro s d x y a b op left right
-      delta step
-      simp only [op,left,right]
-    · intro s d slot high a b op pair
-      delta step
-      simp only [op,pair])
-  let e ← Term.elabTerm rules none
-  Term.synthesizeSyntheticMVarsNoPostponing
-  if let .error _ := Kernel.check (← getEnv) {} (← instantiateMVars e) then
-    throwError "legacy tuple and projection equations rejected by the kernel"
-  logInfo "Checked the step equations for tuple and project"
-
-open Lean Elab Command Oath.BIR Oath.BIR.Generic.Legacy in
-run_cmd liftTermElabM do
-  let rules ← `(show CallRules (fun p f i => f.fetch p i) step from by
-    constructor
-    · intro p mode depth s d g r o a op arg
-      have eq : argument (Value.word a) = Generic.Legacy.one a := by
-        unfold argument Generic.Legacy.one
-        congr 1
-        funext x
-        cases x with
-        | reg => rfl
-        | slot i => cases i <;> rfl
-      delta step
-      simp only [op,arg,Stack.enter,eq,push]
-    · intro p mode depth id f c rest r v op result
-      delta step
-      simp only [op,result]; rfl
-    · intro p mode depth id f r n op result
-      delta step
-      simp only [op,result]; rfl
-    · intro p mode depth s k o op
-      delta step
-      simp only [op])
-  let e ← Term.elabTerm rules none
-  Term.synthesizeSyntheticMVarsNoPostponing
-  if let .error _ := Kernel.check (← getEnv) {} (← instantiateMVars e) then
-    throwError "legacy call equations rejected by the kernel"
-  logInfo "Checked Report call, return, denial and blame equations"
-
 open Lean in
 run_cmd
   -- Also check declarations outside the printed selection, including private
@@ -1946,13 +1819,19 @@ run_cmd
       origin == `Checks.X64ABI ||
       origin == `Checks.X64Structural ||
       origin == `Oath.BIR.Release || origin == `Checks.ReleaseCases ||
+      origin == `Oath.BIR.EntryDenial || origin == `Oath.BIR.Observations ||
+      (origin == `Oath.BIR.Claims && (`Oath.BIR.Generic).isPrefixOf name) ||
+      (origin == `Oath.BIR.Preservation && ((`Oath.BIR.Generic).isPrefixOf name ||
+        (`Oath.BIR.Opt.Release).isPrefixOf name ||
+        [``Oath.BIR.Validate.covers,``Oath.BIR.Validate.requested].contains name)) ||
       [``Oath.BIR.Validate.bound,``Oath.BIR.Validate.bound_checked].contains name ||
       origin == `Checks.Aggregates || origin == `Checks.CallStack || origin == `Checks.Floats ||
       origin == `Checks.Simd || origin == `Checks.Certificates || origin == `Checks.LoopCertificates ||
       origin == `Checks.CallCertificates || origin == `Checks.SafetyPlans ||
-      [``Checks.Primes.bounded_spec,``Checks.Primes.loop_adequate].contains name ||
+      [``Oath.BIR.Counting.bounded_spec,``Oath.BIR.Counting.count_denotes,``Oath.BIR.Counting.factor_test,
+        ``Oath.BIR.Generic.Recursion.Side.selected_signature].contains name ||
       ([`Checks.Multisite,`Checks.Scalars,`Checks.Arrays,`Checks.Storage].contains origin && decl.isTheorem)
-    unless (`Oath).isPrefixOf origin || origin == `Checks.PrimeSpec || constructive do continue
+    unless (`Oath).isPrefixOf origin || constructive do continue
     for ax in ← collectAxioms name do
       if constructive && ax == ``Classical.choice then
         throwError "{name} uses choice in the generic BIR proof"
@@ -1960,7 +1839,7 @@ run_cmd
         throwError "{name} depends on forbidden axiom {ax}"
     count := count + 1
   if count == 0 then throwError "expected imported Oath declarations"
-  logInfo m!"Audited {count} declarations in Oath, Checks.PrimeSpec and the generic BIR checks"
+  logInfo m!"Audited {count} declarations in Oath and the generic BIR checks"
 
 /- Charge the literal fuel of every closed checker equation in the
    kernel smoke module, including negative cases. A new success or refusal

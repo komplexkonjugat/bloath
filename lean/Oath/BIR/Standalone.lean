@@ -22,7 +22,9 @@ private def report (result : Except String String) : IO UInt32 := do
   | .ok msg => IO.println s!"CHECKED BIR {msg}"; return 0
 
 private def signature (wire : List Nat) (entry platform : String) : Except String Entry.Signature := do
-  let some s := Entry.recover wire (octets entry) | throw "wrong linked entry"
+  let some m := V31.decodeModule wire | throw "BIR decode"
+  unless Validate.plainEntry m do throw "entry ownership"
+  let some s := Entry.select m (octets entry) | throw "wrong linked entry"
   unless s.target == octets platform do throw "wrong platform"
   return s
 

@@ -301,9 +301,9 @@ Changing the proposed answer to 2 fails the `expected` proof. Submitting
 `6:3` against the correct sieve produces no disagreement. In both cases
 the [verdict is `UNKNOWN`](../integration/prime_tests.blood).
 
-The [Lean interpretation](../lean/Checks/PrimeSpec.lean) proves that the
+The [Lean interpretation](../lean/Oath/BIR/Counting.lean) proves that the
 two factor folds implement the bounded existential above. Compiled Lean
-[checks all five programs and the substitution](../lean/Checks/PrimeTests.lean)
+[checks all five programs and the substitution](../lean/Checks/BoundedCases.lean)
 against that interpretation, including both recorded counterexamples
 and their failing machine executions. See [coverage](../lean/README.md#certification-coverage)
 for the distinction between those runs and the universal kernel theorems.

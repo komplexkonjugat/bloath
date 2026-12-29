@@ -80,10 +80,10 @@ jobs:
           "$app" prove "$src/edges.blood" --budget 0
           "$app" prove "$src/frame.blood" tiles.frame --oath "$src/frame.oath" --expect-oath "$math" \
             --proof "$src/frame.proof" --budget 0 --out build/frame.ogp --emit-bir \
-            --explain-opt --opt-site 0.0.10 --opt-out build/edit
+            --explain-opt --opt 0.0.10 --opt-out build/edit
           "$app" prove "$src/frame.blood" tiles.frame --reference "$src/edges.blood" --expect-oath "$ref" \
             --witness 5 --budget 0 --out build/border.ogp --emit-bir \
-            --explain-opt --opt-site 0.0.10 --opt-out build/direct-edit
+            --explain-opt --opt 0.0.10 --opt-out build/direct-edit
           cmp build/edit/candidate.bir build/direct-edit/candidate.bir
           env -i PATH=/nonexistent lean/.lake/build/bin/oath-replay \
             --bir build/frame.ogs build/frame.ogp build/frame.bir "$src/frame.oath" \

@@ -1,5 +1,5 @@
 import Oath.BIR.Generic.ReleaseLink
-import Oath.BIR.ReleaseCompat
+import Oath.BIR.Generic.ImmutableEdits
 
 /- Release correspondence for a complete linked batch. A platform selects
    the entry domain and restricts floating writes. The consumer must still
@@ -120,5 +120,42 @@ theorem batch_sound (target : Uses domain.arch allow)
     refine ⟨o,fun mode => ⟨(denied mode).transport (relative_wide link.linked.relative),?_⟩⟩
     have start : domain.starts r.exports (e.start args mode) := ⟨e,mem,args,fits,mode,rfl⟩
     exact (denied mode).transport (compose ((eq _ start).2.restrict allow) (relative_wide same))
+
+private theorem ext_bytes {xs ys : Bytes} (same : ∀ i, V31.nth xs i = V31.nth ys i) :
+    xs = ys := by
+  induction xs generalizing ys with
+  | nil =>
+    cases ys with
+    | nil => rfl
+    | cons => have h := same 0; contradiction
+  | cons x xs ih =>
+    cases ys with
+    | nil => have h := same 0; contradiction
+    | cons y ys =>
+      have h : some x = some y := same 0
+      rw [Option.some.inj h,ih (ys := ys) (fun i => same (i+1))]
+
+theorem exact_candidate (left : Batch.validate rs src a) (right : Batch.validate rs src b) :
+    a = b := by
+  obtain ⟨_,_,_,x⟩ := Batch.validated left
+  obtain ⟨_,_,_,y⟩ := Batch.validated right
+  apply ext_bytes
+  intro i
+  let law : LawfulBEq Nat := @LawfulBEq.mk Nat _ ⟨fun {a} => Nat.beq_refl a⟩ Nat.eq_of_beq_eq_true
+  cases @List.instDecidableMemOfLawfulBEq Nat _ law i (Batch.offsets rs) with
+  | isFalse mem => exact (x.elsewhere i mem).symm.trans (y.elsewhere i mem)
+  | isTrue mem =>
+    obtain ⟨r,h,fields⟩ := List.mem_flatMap.mp mem
+    obtain ⟨s,hs,rfl⟩ := List.mem_map.mp fields
+    obtain ⟨_,_,_,_,_,l⟩ := x.located r h
+    obtain ⟨_,_,_,_,_,r⟩ := y.located r h
+    exact (l s hs).2.2.2.2.trans (r s hs).2.2.2.2.symm
+
+theorem exact_link (left : verify r host arch rs src dst before a)
+    (right : verify r host arch rs src dst before b) : a = b := by
+  obtain ⟨_,_,l⟩ := verified left
+  obtain ⟨_,_,h⟩ := verified right
+  cases Option.some.inj (h.release.symm.trans l.release)
+  exact exact_candidate l.relocated h.relocated
 
 end Oath.BIR.Opt.Release

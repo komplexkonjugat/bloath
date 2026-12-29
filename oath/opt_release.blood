@@ -277,7 +277,6 @@ fn optimize_release(p: Program, opt: OptOptions, t: Transaction, all: ReleasePro
     let sites = [row.site for row in t.requests]
     let (pair,tx) = d.unit.total(before.view_of(),a,p.views,sites,.Library,.Some(p.clone()),.Some(t.clone()))?
     r.candidate_sha256 = sha(tx.candidate.view_of())
-    r.edit = .Some(tx.edits[0].clone())
     r.edits = move tx.edits
     r.correspondence = true
     r.stock_candidate = "refused selected proof annotation"

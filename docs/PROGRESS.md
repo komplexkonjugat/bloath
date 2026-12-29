@@ -123,7 +123,7 @@ return to the caller, and exactly which byte a bounds edit changes.
 The [ecosystem measurements](BENCHMARKS.md#ecosystem-hardening-and-optimization-071)
 show where the checker still leaves operations open.
 
-The separate `--opt-site` command still checks one proposed edit.
+The separate `--opt` command still checks one proposed edit.
 Its exit code describes the proof. [CI requiring a changed executable](OPTIMIZATION.md#require-an-optimized-build-in-ci)
 must also check the optimization report and file digest.
 
@@ -235,18 +235,18 @@ Lean 4 checks the [independent soundness proofs](../lean/README.md).
   termination witnesses allow the algorithms to take different numbers
   of steps. A validated disagreement excludes every accepted agreement
   proof for those programs and that oath.
-- **[Preservation](../lean/README.md#single-site-preservation).** The
-  decoders retain instruction locations and recover the same programs
-  as the original decoders. Normal termination of the original rules
+- **[Preservation](../lean/README.md#batch-preservation).** The
+  v32 decoder retains instruction locations for the whole batch. Normal termination of the original rules
   out a failing guard on every reachable visit, including after a loop
   back edge or a return to a caller. The edited run reaches the same
   states and result. [Release correspondence](../lean/Oath/BIR/Release.lean)
   binds both versions to the selected library links.
-- **[Entry denial](../lean/Oath/BIR/ReferenceEntry.lean).** For `u8`,
-  `u16`, `u32` and `u64`, [Reference.Request.bound](../lean/Oath/BIR/Reference.lean)
+- **[Entry denial](../lean/Oath/BIR/EntryDenial.lean).** For `u8`,
+  `u16`, `u32` and `u64`, [Validate.directEdit](../lean/Oath/BIR/Preservation.lean)
   combines in-domain preservation with the behavior on every excluded
   word. Both versions reach the same `RequiresViolation` at the same
-  origin before visiting the edit. [Slice.Total.bound](../lean/Oath/BIR/ViewTotal.lean)
+  origin before visiting any edit.
+  [Immutable.Total.adequate](../lean/Oath/BIR/Generic/ImmutableTotal.lean)
   covers the read-only export on every represented call.
 - **[Simultaneous edits](../lean/Oath/BIR/Generic/Batch.lean).** The v32
   reader handles 128 operation tags and six terminators. The [machine](../lean/Oath/BIR/Generic/Machine.lean)
@@ -391,7 +391,7 @@ the highest peak at 3,460,112 KiB.
 - **Matched builds.** The [project tests](../integration/project_tests.blood)
   compare `build --compare` with independent stock and optimized builds on
   Linux x86-64 and WebAssembly. The [single-site tests](../integration/optimization_tests.blood)
-  also exercise `prove --opt-site` and its separate optimization report.
+  also exercise `prove --opt` and its separate optimization report.
 
 ## Still trusted
 

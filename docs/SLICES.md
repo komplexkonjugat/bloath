@@ -117,7 +117,7 @@ the same decreasing interval as the insertion-position proof.
 blood-oath prove examples example.binary_search --proof "$s/total.proof" \
   --callee-proof build/midpoint_u32.ocp --budget 0 --out build/total.ogp
 blood-oath replay examples example.binary_search build/total.ogp \
-  --opt-site 0.3.6 --json
+  --opt 0.3.6 --json
 ```
 
 This proves normal termination and safe reads for all represented inputs.
@@ -126,7 +126,7 @@ The insertion-position guarantee retains the length and sortedness
 conditions of the original Oath. The [exported version](../release-examples/search/export.blood)
 uses a [sibling attachment](../release-examples/search/binary_search.proof)
 for all lengths. From `release-examples/`, run
-`blood-oath prove search --opt-site 0.3.6 --opt-out dist-native` with
+`blood-oath prove search --opt 0.3.6 --opt-out dist-native` with
 a fresh output path.
 
 ## Substitute a helper

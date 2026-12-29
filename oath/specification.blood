@@ -62,8 +62,7 @@ fn bind_spec(s: Specification, p: Program, t: Trace) fails { Problem } {
     match s {
         .Contract => t.contract_mode()?
         .Total => {
-            if !p.views || p.leaves.len() > 1 || p.sources.len() != p.leaves.len()+1 ||
-               !(p.contract_policy() is .Source) {
+            if !p.views || p.leaves.len() > 1 || p.sources.len() != p.leaves.len()+1 {
                 fail Problem { why: "expected a read-only entry with at most one scalar leaf" }
             }
         }

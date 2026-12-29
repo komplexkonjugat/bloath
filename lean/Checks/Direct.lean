@@ -62,12 +62,12 @@ private def equality (r : Runner) (lean blood : String) : IO Unit := do
      !check {use with interval := some ⟨1,1000⟩} pin link g &&
      !check use (pin ++ "0") link g && !check use pin {link with other := b} g)
   require "reference identity, application and admission" (Validate.referenceHash q a == pin &&
-    q.validate a b g && !q.validate b a g && !q.validate a u g && !q.validate a b g.dropLast &&
-    !(Validate.direct pin host original copy q.interval 6 bad a b none).isOk)
+    validateRecursiveReference q a b 512 g && !validateRecursiveReference q b a 512 g && !validateRecursiveReference q a u 512 g && !validateRecursiveReference q a b 512 g.dropLast &&
+    !(Validate.direct pin host original copy q.interval 6 bad a b []).isOk)
   for req in [{q with interval := ⟨0,999⟩},{q with interval := ⟨1,1000⟩},{q with input := .u64},
               {q with result := .u64},{q with witness := 1001},{q with reference := q.implementation},
               {q with implementation := q.reference}] do
-    require "changed reference selection" (!req.validate a b g)
+    require "changed reference selection" (!validateRecursiveReference req a b 512 g)
   let args := #["--direct",path ++ ".ogs",path ++ ".ogp",path ++ ".ref.bir",path ++ ".bir",
     "--expect-oath",pin,"--reference-entry",original,"--entry",copy,"--platform",host,
     "--domain","0:1000","--witness","6"]
@@ -88,10 +88,10 @@ private def equality (r : Runner) (lean blood : String) : IO Unit := do
      !Pin.verify diff point pin {app with wire := b} proof && !Pin.verify diff point pin app g)
   require "both observations, point, graph and reference" (a == (← bytes r "wrong.ref") &&
     (Counter.scalar recd pin 8 mismatch).isNone && (Counter.scalar recd pin 9 (.mismatch 9 11)).isNone &&
-    q.validateCounter 9 9 mismatch a u proof 128 && !q.validateCounter 9 9 mismatch a u proof 0 &&
-    !q.validateCounter 8 9 mismatch a u proof 128 && !q.validateCounter 9 8 mismatch a u proof 128 &&
-    !q.validateCounter 9 9 mismatch a b proof 128 && !q.validateCounter 9 9 mismatch a u g 128 &&
-    !q.validateCounter 9 9 (.mismatch 9 11) a u proof 128)
+    Generic.Counter.reference q 9 9 mismatch a u 512 128 proof (Graph.statements proof) && !Generic.Counter.reference q 9 9 mismatch a u 512 0 proof (Graph.statements proof) &&
+    !Generic.Counter.reference q 8 9 mismatch a u 512 128 proof (Graph.statements proof) && !Generic.Counter.reference q 9 8 mismatch a u 512 128 proof (Graph.statements proof) &&
+    !Generic.Counter.reference q 9 9 mismatch a b 512 128 proof (Graph.statements proof) && !Generic.Counter.reference q 9 9 mismatch a u 512 128 g (Graph.statements g) &&
+    !Generic.Counter.reference q 9 9 (.mismatch 9 11) a u 512 128 proof (Graph.statements proof))
 
 private def recursive (r : Runner) (lean blood : String) : IO Unit := do
   let file := "Checks/direct/identity.blood"
@@ -149,7 +149,7 @@ private def marked (r : Runner) (lean blood : String) : IO Unit := do
       let args := #["--total",path ++ ".ogs",path ++ ".ogp",path ++ ".bir","--entry",extent,"--platform",host]
       standalone lean args 0
       standalone lean (args.push "--leaf" |>.push copy) 1
-      let check := fun p n g => (Validate.total p n none g a none).isOk
+      let check := fun p n g => (Validate.total p n none g a []).isOk
       require "bare slice, entry, platform and proof" (check host extent g &&
         !check host copy g && !check "wasm32-unknown-unknown" extent g && !check host extent bad)
     else
@@ -157,8 +157,8 @@ private def marked (r : Runner) (lean blood : String) : IO Unit := do
       let target := "oath_input:probe.paint"
       let q : Reference.Request := ⟨octets target,octets target,.i64,.i64,⟨0,1⟩,0⟩
       require "owned byte update and bitwise reads" (Validate.referenceHash q a == hash &&
-        (Validate.direct hash host target target q.interval 1 g a a none).isOk &&
-        !(Validate.direct hash host target target q.interval 1 bad a a none).isOk)
+        (Validate.direct hash host target target q.interval 1 g a a []).isOk &&
+        !(Validate.direct hash host target target q.interval 1 bad a a []).isOk)
 
 -- No claim interpretation for either algorithm. The request names just
 -- the two entries, the ABI, the domain, and a concrete admission witness.
@@ -178,11 +178,11 @@ private def primes (r : Runner) (dir : System.FilePath) : IO Unit := do
     (a == (← read "direct-trial.ref") && a == (← read "direct-packed.ref") &&
      a == (← read "direct-mask.ref") && b == (← read "packed") && u == (← read "mask"))
   require "direct prime reference, packed loop and entire interval"
-    (Validate.referenceHash q a == hash && q.baseline.validate a a self && q.validate a b pair &&
+    (Validate.referenceHash q a == hash && validateRecursiveReference (Generic.Counter.self q) a a 512 self && validateRecursiveReference q a b 512 pair &&
      checkGraph Graph.maxFuel self && checkGraph Graph.maxFuel pair &&
-     !q.validate a b self && !q.baseline.validate a a pair &&
-     !({q with interval := ⟨0,1000000⟩} : Reference.Request).validate a b pair &&
-     !({q with witness := 10000001} : Reference.Request).validate a b pair)
+     !validateRecursiveReference q a b 512 self && !validateRecursiveReference (Generic.Counter.self q) a a 512 pair &&
+     !validateRecursiveReference ({q with interval := ⟨0,1000000⟩} : Reference.Request) a b 512 pair &&
+     !validateRecursiveReference ({q with witness := 10000001} : Reference.Request) a b 512 pair)
   let bad := {q with implementation := octets mask}
   let ocv ← Frame.readFile (dir / "direct-mask.ocv") Frame.maxGraphBytes
   let failure := Failure.mismatch 4 5
@@ -195,10 +195,10 @@ private def primes (r : Runner) (dir : System.FilePath) : IO Unit := do
       !verify {run with wire := b} g)
   require "direct prime OCV2 checks the reference theorem and re-evaluates both sides"
     (encodeGraph g == encodeGraph self && checkGraph Graph.maxFuel g &&
-     !bad.validate a u pair && bad.validateCounter 9 4 failure a u g 512 &&
-     !q.validateCounter 9 4 failure a b g 512 && !bad.validateCounter 9 4 failure a u pair 512 &&
-     !bad.validateCounter 9 3 (.mismatch 3 5) a u g 512 &&
-     !bad.validateCounter 9 4 (.mismatch 4 6) a u g 512 && !bad.validateCounter 8 4 failure a u g 512 &&
+     !validateRecursiveReference bad a u 512 pair && Generic.Counter.reference bad 9 4 failure a u 512 512 g (Graph.statements g) &&
+     !Generic.Counter.reference q 9 4 failure a b 512 512 g (Graph.statements g) && !Generic.Counter.reference bad 9 4 failure a u 512 512 pair (Graph.statements pair) &&
+     !Generic.Counter.reference bad 9 3 (.mismatch 3 5) a u 512 512 g (Graph.statements g) &&
+     !Generic.Counter.reference bad 9 4 (.mismatch 4 6) a u 512 512 g (Graph.statements g) && !Generic.Counter.reference bad 8 4 failure a u 512 512 g (Graph.statements g) &&
      (Counter.scalar ocv hash 9 (.mismatch 4 6)).isNone && (Counter.scalar ocv pin 9 failure).isNone)
   let some (lean,_) := r.executables | return
   for (name,target) in [("direct-trial",trial),("direct-packed",packed)] do

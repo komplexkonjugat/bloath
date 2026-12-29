@@ -77,7 +77,7 @@ test "linked scan reconstructs array, read order, exits, postconditions and the 
         assert (try trace(q)) is .Err(_) && (try replay(q,relabel(q,e)?)) is .Err(_)
     }
     let removed = compile("namespace example\nfn first(x: bool) -> u64 { 0 }","example.first")?
-    assert (try verified(removed)) is .Err(Problem { why: "expected the published eight-flag scan" })
+    assert (try replay(removed,e)) is .Err && verified(removed)? is .Proved { admitted: "2", .. }
 }
 
 test "linked scan requires strict descent, preservation, and safety even at a proved projection" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {

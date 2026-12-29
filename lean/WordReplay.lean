@@ -9,36 +9,37 @@ set_option Elab.async false
 
 namespace WordReplay
 
-private theorem close {c : Case} (refusal : WordRefusal c)
-    (dec : decode bytes = some c.program) : Disagrees c.claim bytes c.x c.actual :=
-  refusal.2.2.2.2.2.1 bytes dec
+private theorem close {c : Case} (refusal : WordRefusal c wire)
+    (dec : Generic.V31.decodeModule bytes = Generic.V31.decodeModule wire) :
+    Disagrees c.claim bytes c.x c.actual :=
+  refusal.2.2.1 bytes dec
 
 theorem width_linked : Disagrees width.claim (fixture% "words/clip") 1 (.normal 256) :=
-  close width_refused (by decide +kernel)
+  close width_refused rfl
 
 theorem mask_linked : Disagrees mask.claim (fixture% "words/left") 16 (.normal 1) :=
-  close mask_refused (by decide +kernel)
+  close mask_refused rfl
 
 theorem arithmetic_linked :
     Disagrees Checks.WordCases.arithmetic.claim (fixture% "words/right") 1 (.normal 0) :=
-  close arithmetic_refused (by decide +kernel)
+  close arithmetic_refused rfl
 
 theorem checked_linked :
     Disagrees checked.claim (fixture% "words/count") 8 (.trap .shiftOutOfBounds (some 1)) :=
-  close checked_refused (by decide +kernel)
+  close checked_refused rfl
 
 theorem inferred_linked :
     Disagrees inferred.claim (fixture% "words/inferred") 9 (.proofGap (some 1)) :=
-  close inferred_refused (by decide +kernel)
+  close inferred_refused rfl
 
 theorem andOr_linked : Disagrees andOr.claim (fixture% "words/parity") 0 (.normal 1) :=
-  close andOr_refused (by decide +kernel)
+  close andOr_refused rfl
 
 theorem neighbor_linked : Disagrees neighbor.claim (fixture% "words/paint") 0 (.normal 3) :=
-  close neighbor_refused (by decide +kernel)
+  close neighbor_refused rfl
 
 theorem proved_linked : Disagrees proved.claim (fixture% "words/proved") 2 (.proofGap (some 4)) :=
-  close proved_refused (by decide +kernel)
+  close proved_refused rfl
 
 end WordReplay
 

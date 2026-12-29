@@ -30,7 +30,7 @@ Add --emit-bir to --out to write the linked .bir and, for a Blood reference, .re
 Exit: 0 proved or goals printed, 1 refuted, 2 unknown, conditional or invalid usage.
 "
 
-const OPT_USAGE: str = "Optimization:\n  blood-oath prove PATH [FUNCTION] --explain-opt [--json]\n  blood-oath prove PATH [FUNCTION] --opt-site 0.BLOCK.PC ... [--candidate FILE.bir] [--opt-out NEW_DIR]\nSelect an @oath or oath.lock target. Repeat --opt-site for distinct checks in the same batch.\n--opt-site implies --explain-opt. Both options also work with replay.\n--opt-out writes the BIR pair. An @export also requests a native build from PATH using the selected export name.\nOverride with --release PATH, --symbol EXPORT or --target wasm32-unknown-unknown.\nThe exit code describes the proof. Check the optimization result separately with --json.\n"
+const OPT_USAGE: str = "Optimization:\n  blood-oath prove PATH [FUNCTION] --explain-opt [--json]\n  blood-oath prove PATH [FUNCTION] --opt 0.BLOCK.PC ... [--candidate FILE.bir] [--opt-out NEW_DIR]\nSelect an @oath or oath.lock target. Repeat --opt for distinct checks in the same batch.\n--opt implies --explain-opt. Both options also work with replay.\n--opt-out writes the BIR pair. An @export also requests a native build from PATH using the selected export name.\nOverride with --release PATH, --symbol EXPORT or --target wasm32-unknown-unknown.\nThe exit code describes the proof. Check the optimization result separately with --json.\n"
 
 struct Options {
     file: str
@@ -61,8 +61,7 @@ struct Options {
     optimization: OptOptions = OptOptions {}
 }
 
-// Plain marked verification is a batch. A pinned comparison or a single
-// edit instead needs one unambiguous entry in the same captured checkout.
+// Each pinned comparison or edit batch needs one unambiguous entry.
 fn Options.single(o: Options) -> bool {
     o.target != "" || o.reference is .Some || o.refute || o.optimization.explain
 }
@@ -137,7 +136,7 @@ fn options(args: Vec<str>) -> Option<Options> {
             if opt.budget > MAX_SEARCH { return .None }
         } else { return .None }
     }
-    if opt.optimization.site is .Some { opt.optimization.explain = true }
+    if opt.optimization.sites.len() != 0 { opt.optimization.explain = true }
     if opt.plan_out is .Some && (!opt.inspect || !opt.safety || !opt.can_inspect() ||
        opt.dump_callee || opt.bounds.len() != 0 || opt.target == "") { return .None }
     if !opt.optimization.valid() || (opt.optimization.explain && opt.obligations) { return .None }
@@ -369,7 +368,7 @@ priv fn verify_contract(tool: Compiler, mut batch: Checkout, input: Capture, opt
                 // complete coverage and no sibling proof. A failed contract,
                 // attachment or proof search must never take this route.
                 if baseline is .None && !p.views && !(marked && signed_entry(p)) && !opt.obligations &&
-                   opt.can_inspect() && p.contract_policy() is .Source && p.sources[0].clauses.len() == 0 &&
+                   opt.can_inspect() && p.sources[0].clauses.len() == 0 &&
                    (try trace(p)) is .Err && (try inspect_safety(tool,mut batch,input,opt,target)) is .Ok(local) {
                     if local.verdict == "PROVED" && (marked || local.safety is .Some(SafetyReview { guard_free: true, .. })) {
                         return local

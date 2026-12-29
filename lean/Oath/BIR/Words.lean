@@ -1,5 +1,5 @@
 import Oath.BIR.Arithmetic
-import Oath.BIR.Machine
+import Oath.BIR.Types
 
 /- The symbolic evaluator uses Nat's bitwise operators. The checked term
    consumes a pair of low bits at each step of a fold over the width.

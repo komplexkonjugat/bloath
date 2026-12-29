@@ -219,3 +219,42 @@ fn Policy.predicates(pol: Policy, mut g: Tree, c: ExecutionCertificate, ws: Widt
     } else { g.call("AnyValue",[]) }
     (d.value,d.defined,predicate)
 }
+
+/// Recognize the complete ordered, widened floor-mean contract. Compare
+/// interned terms with distinct symbolic arguments, including the guard
+/// for the widened sum and the short-circuit order of the promises.
+/// The generic proof then establishes the range and the exact mean for
+/// every width. The linked execution still checks all runtime clauses.
+fn Policy.mean_contract(pol: Policy, mut g: Tree, t: Trace, narrow: u64) -> bool fails { Problem } {
+    if pol.clauses is .None || t.fueled() || narrow == 0 || narrow > 32 || t.result_width != narrow {
+        return false
+    }
+    let w = g.var(0)
+    let wide = g.call("add",[w,w])
+    let ws = Widths { narrow, w, double: wide }
+    let x = g.var(1)
+    let y = g.var(2)
+    let r = g.var(3)
+    let (domain,defined,post) = pol.predicates(mut g,t.certificate,ws,[x,y],3)?
+    let truth = g.prim(.True)
+    if defined != truth || domain != g.call("lt",[x,y]) { return false }
+    let lo = g.call("le",[x,r])
+    let hi = g.call("lt",[r,y])
+    let range = g.call("both",[lo,hi])
+    let sum = g.call("add",[x,y])
+    let bound = g.call("capacity",[wide])
+    let fits = g.call("le",[sum,bound])
+    let zero = g.num(0)
+    let two = g.num(2)
+    let positive = g.call("lt",[zero,two])
+    let safe = g.call("both",[fits,positive])
+    let ty = g.prim(.Bool)
+    let guard = g.call("Choose",[ty,range,safe,truth])
+    let half = g.call("right_size",[sum])
+    let exact = g.call("same",[r,half])
+    let value = g.call("both",[range,exact])
+    let ok = g.call("both",[guard,value])
+    let holds = g.call("Holds",[ok])
+    let nat = g.prim(.Nat)
+    post == g.bind_all([nat],holds,false)
+}
