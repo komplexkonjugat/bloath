@@ -26,6 +26,41 @@ fn report(exe: str, dir: str, move args: Vec<str>, code: u8) -> std.json.Value
 }
 
 @timeout(secs: 120)
+test "a scalar cache hit binds the selected sibling path and its current bytes" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-implicit")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let src = std.sys.Fs.read_text("examples/remaining.blood")?
+    std.sys.Fs.write_atomic("$dir/app.blood",src.replace("fn remaining","@oath fn remaining"))?
+    let dump = invoke(exe,dir,["prove","app.blood","demo.remaining","--dump-obligations"],0)?.stdout
+    let line = std.text.lines(dump)[1]
+    let key = line[11..line.len]
+    let proof = std.sys.Fs.read_text("examples/remaining.proof")?
+        .replace("entry_KEY","entry_${key[0..32]}").replace("live_KEY","live_${key[32..64]}")
+    let cmd: Vec<str> = ["prove","app.blood","demo.remaining","--cache","cache","--budget","0"]
+    let full = "$dir/demo.remaining.proof"
+    for path in ["$dir/app.proof",full.clone()] {
+        std.sys.Fs.write_atomic(path,proof)?
+        for cached in [false,true] {
+            let r = report(exe,dir,cmd.clone(),0)?
+            assert r.get("cached")?.as_bool() == .Some(cached) && r.get("subject")?.as_str() == .Some(key.clone())
+        }
+    }
+    std.sys.Fs.write_atomic(full,"attach entry := ?")?
+    let bad = report(exe,dir,cmd.clone(),2)?
+    assert bad.get("cached")?.as_bool() == .Some(false) && bad.get("verdict")?.as_str() == .Some("UNKNOWN")
+    let direct = cmd.clone()
+    direct.append_move(["--proof","app.proof","--out","ok.ocp"])
+    assert report(exe,dir,move direct,0)?.get("cached")?.as_bool() == .Some(false)
+    let _ = invoke(exe,dir,["replay","app.blood","demo.remaining","ok.ocp"],0)?
+    std.sys.Fs.remove(full)?
+    assert report(exe,dir,cmd,0)?.get("cached")?.as_bool() == .Some(true)
+}
+
+@timeout(secs: 120)
 test "prove and replay the example in independent processes" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
     let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
     let temp = std.r#test.TempDir.with_prefix("oath-proof")?
@@ -79,6 +114,11 @@ test "prove and replay the example in independent processes" provide { std.sys.S
     assert wide.get("proof")?.get("excluded")?.as_str() == .Some("9223372039002259456")
     let cached = report(exe,dir,["prove",".","example.midpoint_u32","--budget","0","--cache","cache","--out","wide.ocp"],0)?
     assert cached.get("cached")?.as_bool() == .Some(true)
+    let implicit = "$dir/example.midpoint_u32.proof"
+    std.sys.Fs.write_atomic(implicit,"attach entry := ?")?
+    let stale = report(exe,dir,["prove",".","example.midpoint_u32","--budget","0","--cache","cache"],2)?
+    assert stale.get("cached")?.as_bool() == .Some(false) && stale.get("verdict")?.as_str() == .Some("UNKNOWN")
+    std.sys.Fs.remove(implicit)?
     let cold = report(exe,dir,["replay",".","example.midpoint_u32","wide.ocp","--dump"],0)?
     assert cold.get("proof")? == wide.get("proof")?
     let goals = cold.get("goals")?.as_str() ?? ""

@@ -56,10 +56,11 @@ fn run_reference(p: Program, q: Program, opt: Options, mut r: Report) -> Option<
     admitted.compare(p,q,opt,mut r)?
 }
 
-fn AdmittedReference.compare(admitted: AdmittedReference, p: Program, q: Program, opt: Options, mut r: Report,
+fn AdmittedReference.compare(admitted: AdmittedReference, p: Program, q: Program, request: Options, mut r: Report,
                              locked: bool = false, baseline_proof: Option<str> = .None) -> Option<(Verdict,ReleaseProof)>
     needs { std.sys.Fs } fails { Problem }
 {
+    let opt = request.clone()
     if opt.reference is .Some && opt.expected is .None {
         fail Problem { why: "reference differs from --expect-oath or pin missing" }
     }
@@ -83,6 +84,14 @@ fn AdmittedReference.compare(admitted: AdmittedReference, p: Program, q: Program
     r.reference = .Some(Compared { file: if locked { "oath.lock" } else { reference_file.clone() },
                                     target: p.target.clone(), implementation: candidate.subject.left.clone(),
                                     bir: p.bir.hex(), witness: [x] })
+    let implicit: Option<str> = .None
+    if opt.evidence is .None && opt.attachment is .None && !q.project && opt.counter is .None && !opt.refute {
+        implicit = sibling(opt.file,q)?
+        if implicit is .Some(file) {
+            let recursive = a.certificate.recursion is .Some || b.certificate.recursion is .Some
+            opt.bind_sibling(q,file,.Some(if recursive { .Recursion } else { .Loops }))?
+        }
+    }
     let src = graph_input(opt,r.subject)?
     let artifact = Artifact { frames: oath.proof.GraphFrames {} }
     let graph: Vec<oath.core.Segment> = []
@@ -115,7 +124,7 @@ fn AdmittedReference.compare(admitted: AdmittedReference, p: Program, q: Program
     if src is .None {
         let path = if locked && counter is .Some { baseline_proof.clone() } else { opt.attachment.clone() }
         if path is .None && !q.project && !(locked && counter is .Some) {
-            path = if counter is .Some { sibling(reference_file,p)? } else { sibling(opt.file,q)? }
+            path = if counter is .Some { sibling(reference_file,p)? } else { implicit.clone() }
         }
         if path is .Some(file) { artifact = l.attach(file,roots,mut meter)? }
         else if locked && opt.budget >= a.certificate.path.len()+b.certificate.path.len()+1 &&

@@ -5,7 +5,7 @@ namespace oath
 // Selection identifies work, never evidence. Only an optimizing build
 // has unit identities from the actual target and can authorize edits.
 @derive(Copy)
-enum Workflow { Verify, Pin, Optimize }
+enum Workflow { Verify, Pin, Edit, Optimize }
 
 struct Target {
     name: str
@@ -82,6 +82,9 @@ fn Capture.select(input: Capture, workflow: Workflow, lock: OathLock = OathLock 
         // Bind a unique declaration to its path before linking.
         let t = if hits.len() == 1 { hits[0].clone() } else { Target { name: name.clone(), file: "" } }
         t.pin = pins.get_cloned(name)
+        if workflow is .Edit && (!t.marked && t.pin is .None || hits.len() != 1) {
+            fail Problem { why: "optimization requires one @oath or oath.lock target: $name" }
+        }
         return [move t]
     }
     let targets: Vec<Target> = []

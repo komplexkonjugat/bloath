@@ -236,7 +236,8 @@ test "stock bounds on unsupported elements retain the open read and write sites"
         assert s.get("checked")?.len() == 0 && s.get("inferred")?.len() == 0
         for (i,op) in [(0u64,"BufGet"),(1u64,"BufSet")] {
             assert open.at(i)?.get("operation")?.as_str() == .Some(op.clone())
-            assert open.at(i)?.get("site")? == stock.at(i)?
+            assert open.at(i)?.get("site")? == stock.at(i)?.get("site")?
+            assert stock.at(i)?.get("obligation")?.as_str() == .Some("index < length")
         }
         assert goals.at(0)?.get("site")? == open.at(2)?.get("site")?
         assert goals.at(0)?.get("at")?.get("expression")?.as_str() == .Some("v[v.len()]")
@@ -306,7 +307,7 @@ test "a checked index inside a call stays visible at the argument use" provide {
     assert s.get("inferred")?.len() == 0 && s.get("remaining")?.len() == 0
     let open = s.get("open_sites")?
     assert open.len() == 1 && open.at(0)?.get("operation")?.as_str() == .Some("Call")
-    assert s.get("stock_only")?.len() == 1 && s.get("stock_only")?.at(0)? == open.at(0)?.get("site")?
+    assert s.get("stock_only")?.len() == 1 && s.get("stock_only")?.at(0)?.get("site")? == open.at(0)?.get("site")?
 }
 
 @timeout(secs: 120)
@@ -690,7 +691,13 @@ test "check rebuilds an oath manifest and checks the sibling proof without emitt
         std.sys.Fs.write("$dir/$file",std.sys.Fs.read("examples/oaths/$file")?)?
     }
     let _ = invoke(exe,dir,["check","double.oath"],0)?
+    let conflict = report(exe,dir,["check","double.oath","other.name"],2)?
+    assert (conflict.get("reason")?.as_str() ?? "").contains("conflicts")
+    std.sys.Fs.write_atomic("$dir/unrelated.oath","{")?
+    let source = std.sys.Fs.read_text("$dir/double.blood")?
+    std.sys.Fs.write_atomic("$dir/double.blood",source.replace("pub fn","@oath pub fn"))?
     let _ = invoke(exe,dir,["check"],0)?
+    std.sys.Fs.write_atomic("$dir/double.blood",source)?
     std.sys.Fs.write_atomic("$dir/double.proof","import spec\nattach entry := ?")?
     let _ = invoke(exe,dir,["check","double.oath"],2)?
     assert !std.sys.Fs.exists("$dir/double")?
@@ -705,6 +712,10 @@ test "check rebuilds an oath manifest and checks the sibling proof without emitt
     }
     let _ = invoke(exe,border,["pin","edges.blood","--as","tiles.frame","--witness","5"],0)?
     let _ = invoke(exe,border,["check","frame.oath"],0)?
+    std.sys.Fs.write_atomic("$border/stray.oath","malformed")?
+    for file in ["double.blood","double.oath","double.proof"] {
+        std.sys.Fs.write("$border/$file",std.sys.Fs.read("$dir/$file")?)?
+    }
     assert report(exe,border,["check","oath.lock"],0)?.len() == 2
     std.sys.Fs.write_atomic("$border/tiles.frame.proof","attach entry := ?")?
     let _ = invoke(exe,border,["check","frame.oath"],2)?
@@ -855,11 +866,13 @@ test "build follows @oath calls, leaves siblings untouched and refuses incomplet
     // Explicit, read-only inspection can still select an unrelated function.
     std.sys.Fs.write_atomic(file,plain)?
     let review = report(exe,dir,["goals",".","mix.run"],2)?.get("safety")?
-    assert review.get("checked")?.len() == 3 && review.get("remaining")?.len() == 1
-    assert review.get("remaining")?.at(0)?.get("at")?.get("expression")?.as_str() == .Some("a[y]")
+    // The effectful call prevents establishing the entry facts for the loop.
+    assert review.get("checked")?.len() == 0 && review.get("remaining")?.len() == 4
+    assert review.get("unmodeled")?.at(0)?.as_str() == .Some("Call")
+    assert review.get("remaining")?.at(3)?.get("at")?.get("expression")?.as_str() == .Some("a[y]")
     let private = invoke(exe,dir,["prove","app.blood","first"],2)?
     assert private.stdout.contains("UNKNOWN  mix.first") && private.stdout.contains("s.len() + size(s)")
-    assert private.stdout.contains("unmodeled   StrSlice") && !private.stdout.contains("Call") && !private.stdout.contains("StrLen")
+    assert private.stdout.contains("unmodeled   Call, StrSlice") && !private.stdout.contains("StrLen")
 
     let src = plain.replace("fn run(","@oath fn run(")
     std.sys.Fs.write_atomic(file,src)?
@@ -876,10 +889,10 @@ test "build follows @oath calls, leaves siblings untouched and refuses incomplet
     }
     assert !std.sys.Fs.exists("$dir/marked")? && std.sys.Fs.read("$dir/ordinary")? == before
 
-    // Even when every remaining guard is proved, the call stays unmodeled.
+    // Removing the final read still leaves the loop behind an open call.
     std.sys.Fs.write_atomic(file,src.replace("a[y].to_u64()","y"))?
     let opaque = invoke(exe,dir,["build","--explain","-o","marked"],2)?
-    assert opaque.stderr.contains("3 proved, 0 remaining") && opaque.stderr.contains("Call")
+    assert opaque.stderr.contains("0 proved, 8 remaining") && opaque.stderr.contains("Call")
     assert !std.sys.Fs.exists("$dir/marked")?
 }
 
@@ -914,7 +927,8 @@ test "slice and conditional safety goals distinguish a strict edge, an assumptio
     let adjacent = src.replace("i < xs.len","i + 1 < xs.len").replace("n = xs[i]","n = xs[i] ^ xs[i + 1]")
     std.sys.Fs.write_atomic("$dir/scan.blood",adjacent)?
     let inferred = invoke(exe,dir,["goals",".","scan.last","--safety"],2)?
-    assert inferred.stdout.contains("0 proved, 2 remaining")
+    assert inferred.stdout.contains("0 proved, 5 remaining")
+    assert std.text.count(inferred.stdout,"arithmetic guard unverified") == 3
     assert std.text.count(inferred.stdout,"inferred by Blood, unverified by Blood Oath") == 2
     let bounds: Vec<str> = ["--assume","0:0:100","--assume","1:0:155"]
     for verb in ["goals","prove"] {
@@ -944,10 +958,11 @@ test "read-only inspection reaches real kernel buffers and reports per-visit con
     let s = goals.get("safety")?
     assert s.get("conditional")?.len() == 6 && s.get("guards")?.len() == 3
     let proof = invoke(exe,".",["prove",file.clone(),"oath.core.Kernel.synth"],2)?
-    assert proof.stdout.contains("UNKNOWN  oath.core.Kernel.synth") && proof.stdout.contains("0 proved, 8 remaining")
+    assert proof.stdout.contains("UNKNOWN  oath.core.Kernel.synth") && proof.stdout.contains("0 proved, 17 remaining")
+    assert std.text.count(proof.stdout,"arithmetic guard unverified") == 9
     assert std.text.count(proof.stdout,"  goal        ") == 8
     assert std.text.count(proof.stdout,"inferred by Blood, unverified by Blood Oath") == 1
-    assert proof.stdout.contains("0.12.6 index < length (inferred") && proof.stdout.contains("0.12.6 BufGet at")
+    assert proof.stdout.contains("0.12.6 BufGet: index < length (inferred") && proof.stdout.contains("0.12.6 BufGet at")
     assert proof.stdout.contains("LoadPlace: index < length") && proof.stdout.contains("k.globals[slot.to_u64()].ty")
     assert proof.stdout.contains("k.context[k.context.len() - skip]") && proof.stdout.contains("BufPush")
     assert std.sys.Fs.read(file)? == original
