@@ -1,5 +1,6 @@
 import Checks.Immutable
 import Checks.Search
+import Checks.ReleaseCases
 import Oath.BIR.Validate
 
 /- Exercise the compiled consumer on the unmodified distribution. Retain
@@ -179,6 +180,12 @@ private def library (src : List Nat) (region : Wire.Region) (symbol platform : S
     (if scalar then tail.dropLast ++ [1,0,0,0,0] else tail)
 
 private def bindings (dir : System.FilePath) : IO Unit := do
+  let dst ← faultBytes "helper"
+  let src := (dst.set 282 3).set 454 0
+  for arch in [Opt.Release.Platform.web,.linux] do
+    let (before,after) := ReleaseCases.images src dst arch
+    require "per-target linked batch SHA-256"
+      (decide (Opt.Release.measure Validate.measurement arch before after = ReleaseCases.pins arch))
   for (name,symbol,site,report) in [("lower","binary_search",Opt.Site.mk 3 6,false),
                                    ("packed","packed",⟨14,17⟩,true)] do
     let src ← read dir name
@@ -195,7 +202,7 @@ private def bindings (dir : System.FilePath) : IO Unit := do
       let before := library src f symbol platform report
       let after := library p.bytes f symbol platform report
       let l : Validate.Link := ⟨platform,symbol,before,after⟩
-      require s!"{name} release {platform}" (Validate.bound l p src &&
+      require s!"{name} release {platform}" ((Validate.bound Validate.measurement l p src).isSome &&
          (decode before).isNone && ((Generic.Immutable.decode before).isSome == !report))
       for wrong in [{l with symbol := "other"},{l with platform := "other"},{l with original := src},
                   {l with candidate := p.bytes},{l with candidate := before},
@@ -203,7 +210,8 @@ private def bindings (dir : System.FilePath) : IO Unit := do
                   {l with candidate := after.set (after.length-1) 1},
                   {l with original := before.set (before.length-8) 65},
                   {l with candidate := after.set (after.length-8) 65}] do
-        require "wrong export, platform, helper name, framing or ABI" (!Validate.bound wrong p src)
+        require "wrong export, platform, helper name, framing or ABI"
+          ((Validate.bound Validate.measurement wrong p src).isNone)
 
 -- Reconstruct each release link independently. Check the same digests as
 -- the stock driver tests and try a stale edit and an incorrect target.
@@ -223,13 +231,14 @@ private def releasePair (r : Runner) (args : Array String) (p : Validate.Proposa
   let (dst,k) ← write "optimized.bir" after
   let l : Validate.Link := ⟨target,symbol,before,after⟩
   require s!"independent {symbol} {target} release images"
-    (p.coversExport && h == old && k == new && Validate.bound l p a)
+    (p.coversExport && h == old && k == new && (Validate.bound Validate.measurement l p a).isSome)
   for (offset,value) in changes do
     let u := emit (a.set offset value)
     let v := emit (p.bytes.set offset value)
     require "a changed limit, denial or fallback is a different program" ((Opt.Release.scalar u).isSome &&
-      (Opt.Release.scalar v).isSome && !Validate.bound {l with original := u, candidate := v} p a &&
-      !Validate.bound {l with candidate := v} p a)
+      (Opt.Release.scalar v).isSome &&
+      (Validate.bound Validate.measurement {l with original := u, candidate := v} p a).isNone &&
+      (Validate.bound Validate.measurement {l with candidate := v} p a).isNone)
   if let some (cmd,_) := r.executables then
     let run := fun (arch b : String) => IO.Process.output {
       cmd,inheritEnv := false,env := #[("PATH",some "/nonexistent")],
@@ -411,7 +420,7 @@ private def limited (r : Runner) : IO Unit := do
     (List.range 9).all fun i => run z (i+1) == some (.normal (7 % (i+1))))
   let emit := fun u => library u f "remainder" wasm true
   let l : Validate.Link := ⟨wasm,"remainder",emit a,emit p.bytes⟩
-  require "both restricted links correspond" (Validate.bound l p a)
+  require "both restricted links correspond" ((Validate.bound Validate.measurement l p a).isSome)
   let write := fun (name : String) (data : List Nat) => do
     let file := path ++ name
     IO.FS.writeBinFile file (ByteArray.mk (data.map Nat.toUInt8).toArray)

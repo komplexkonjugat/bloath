@@ -129,16 +129,20 @@ def select (p : Selection) (j : Json) (g : Graph) : Except String Bound := do
 -- the candidate is provided. Derive the operation and spans afresh.
 structure Proposal where
   request : Opt.Request
-  fields : List Wire.Span
+  row : Generic.Batch.Request
   bytes : List Nat
   coversExport : Bool
+
+def Proposal.fields (p : Proposal) := p.row.fields
 
 def proposal (a : Wire.Annotated α) (profile : Opt.Profile) (target : List Nat)
     (src : List Nat) (site : Opt.Site) : Option Proposal := do
   let f ← a.frames.head?
   let op ← (← f.blocks[site.block]?)[site.pc]?
   let r : Opt.Request := ⟨target,profile,0,0,site,← Opt.suggest op.op⟩
-  return ⟨r,op.fields,← r.apply a src,false⟩
+  let row ← r.row (← Generic.V31.decode src)
+  guard (row.fields = op.fields)
+  return ⟨r,row,← r.apply a src,false⟩
 
 structure Link where
   platform : String
@@ -146,11 +150,24 @@ structure Link where
   original : List Nat
   candidate : List Nat
 
-def bound (l : Link) (p : Proposal) (src : List Nat) :=
-  let t := Opt.Release.Target.mk p.request.target (octets l.platform) (octets l.symbol)
-  match p.request.profile with
-  | .report => Opt.Release.pair annotated Opt.Release.scalar t p.request src p.bytes l.original l.candidate
-  | .library => Opt.Release.libraryPair t p.request src p.bytes l.original l.candidate
+-- The existing CLI names one export and one edit. Recover the whole map
+-- from the consumer's original. Both profiles replay the same transaction.
+def bound (hash : Opt.Release.Measure) (l : Link) (p : Proposal) (src : List Nat) :
+    Option Opt.Release.Receipt := do
+  let arch ← [Opt.Release.Platform.web,.linux].find? (fun t => decide (t.name = octets l.platform))
+  let m ← Generic.V31.decodeModule src
+  let roster ← Opt.Release.inventory m [(m.entry,octets l.symbol)]
+  Opt.Release.replay hash roster p.request.target arch [p.row] src p.bytes l.original l.candidate
+
+theorem bound_checked {hash : Opt.Release.Measure} (h : bound hash l p src = some pin) :
+    ∃ arch m roster, arch.name = octets l.platform ∧ Generic.V31.decodeModule src = some m ∧
+      Opt.Release.inventory m [(m.entry,octets l.symbol)] = some roster ∧
+      Opt.Release.check hash pin roster p.request.target arch [p.row] src p.bytes l.original l.candidate := by
+  obtain ⟨arch,target,rest⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨m,wire,rest⟩ := Option.bind_eq_some_iff.mp rest
+  obtain ⟨roster,selected,pass⟩ := Option.bind_eq_some_iff.mp rest
+  have hit := List.find?_some target
+  exact ⟨arch,m,roster,of_decide_eq_true hit,wire,selected,decide_eq_true pass⟩
 
 def inspectEdit (target src : List Nat) (a : Wire.Annotated Program) (valid : Bool)
     (opt : Option (Opt.Site × Option (List Nat))) (coversExport := false) : Except String (Option Proposal) := do
@@ -169,7 +186,7 @@ def immutableEdit (target src : List Nat) (a : Wire.Annotated Generic.Immutable.
   let r : Opt.Request := ⟨target,.library,0,0,site,edit⟩
   let dst := Opt.replace src row.check.tags.2 row.fields
   unless bytes.all (· == dst) && Opt.validateView r src dst do throw "candidate BIR"
-  return some ⟨r,row.fields,dst,coversExport⟩
+  return some ⟨r,row,dst,coversExport⟩
 
 -- The linked instruction supplies both the arithmetic operands and the
 -- spans. Restrict the single-site CLI to the existing Report edit policy.
@@ -190,7 +207,7 @@ def recursiveEdit (p : Generic.V31.Image) (src : List Nat)
   let dst := Opt.replace src check.tags.2 i.fields
   unless p.entry == 0 && Opt.enabled .report request.edit && bytes.all (· == dst) &&
       request.batch src dst do throw "candidate BIR"
-  return some ⟨request,i.fields,dst,false⟩
+  return some ⟨request,⟨k,i.frame,check,i.origin,i.fields⟩,dst,false⟩
 
 -- Scalar and loop paths retain the 128-step depth limit. The v31 traversal
 -- also charges both children and repeated joins to one work counter per
@@ -271,8 +288,12 @@ def total (platform name : String) (leaf : Option String) (g : Graph) (src : Lis
 private def read (path : String) : IO (List Nat) := do
   return (← Oath.Frame.readFile path 65536).data.toList.map UInt8.toNat
 
-private def digest (bytes : List Nat) :=
-  Pin.hex (sha256 (ByteArray.mk (bytes.map Nat.toUInt8).toArray))
+def measurement (bytes : List Nat) :=
+  (sha256 (ByteArray.mk (bytes.map Nat.toUInt8).toArray)).data.toList.map UInt8.toNat
+
+private def hex (bytes : List Nat) := Pin.hex (ByteArray.mk (bytes.map Nat.toUInt8).toArray)
+
+private def digest (bytes : List Nat) := hex (measurement bytes)
 
 private def files (ogs ogp bir entry platform detail : String) (tail : List String)
     (verify : Graph → List Nat → Option (Opt.Site × Option (List Nat)) → Except String (Option Proposal)) :
@@ -297,24 +318,24 @@ private def files (ogs ogp bir entry platform detail : String) (tail : List Stri
   let result := do
     let g ← Oath.Frame.decodeGraph s p
     let proposal ← verify g src opt
-    if let some l := link then
+    let receipt ← link.mapM fun l => do
       -- Equal Library links alone do not extend a restricted theorem.
       let some t := proposal | throw "missing edit"
       unless t.coversExport do throw "uncovered export"
-      unless ["x86_64-unknown-linux-gnu","wasm32-unknown-unknown"].contains l.platform &&
-          bound l t src do throw "release link correspondence"
-    pure proposal
+      let some pin := bound measurement l t src | throw "release link correspondence"
+      pure (l,pin)
+    pure (proposal,receipt)
   match result with
   | .error msg =>
     IO.eprintln s!"REJECTED (BIR): {msg}"
     return 1
-  | .ok edit =>
+  | .ok (edit,receipt) =>
     IO.println s!"CHECKED BIR {entry} {platform} {detail} original SHA-256 {digest src}"
     if let some t := edit then
       let site := t.request.site
       IO.println s!"O1 0.{site.block}.{site.pc} bytes {t.fields.map (·.first)} candidate SHA-256 {digest t.bytes}"
-    if let some l := link then
-      IO.println s!"Library correspondence {l.platform} {l.symbol} {digest l.original} {digest l.candidate} (all represented inputs)"
+    if let some (l,pin) := receipt then
+      IO.println s!"Library correspondence {l.platform} {l.symbol} {hex pin.original} {hex pin.candidate} (all represented inputs)"
     return 0
 
 private def withLeaf (tail : List String) :=
