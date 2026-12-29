@@ -22,6 +22,7 @@ import Checks.X64Vector
 import Checks.X64ABI
 import Checks.X64Structural
 import Checks.X64Storage
+import Checks.X64Heap
 import Oath.BIR.CheckedRoots
 import Oath.BIR.Support
 import Oath.BIR.Release
@@ -248,6 +249,20 @@ theorem x64_stride : X64Storage.wrongStride = true := by decide +kernel
 theorem x64_width : X64Storage.wrongWidth = true := by decide +kernel
 theorem x64_displacement : X64Storage.displacement = true := by decide +kernel
 theorem x64_proof_gap : X64Storage.badProof = true := by decide +kernel
+
+theorem x64_after_drop : X64Heap.afterDrop = true := by decide +kernel
+theorem x64_retired : X64Heap.stale = true := by decide +kernel
+theorem x64_missing : X64Heap.missing = true := by decide +kernel
+theorem x64_unavailable :
+    ¬ Structural.Heap.Contract X64Heap.rt (fun _ _ _ => False) := X64Heap.unavailable
+theorem x64_static_chain :
+    ¬ Structural.Heap.Contract X64Heap.rt (fun _ _ y => y.machine.core.regs.read GP.r10 = some 0) :=
+  X64Heap.clobbered
+theorem x64_collision : X64Heap.collision = true := by decide +kernel
+theorem x64_heap_bounds : X64Heap.bounds = true := by decide +kernel
+theorem x64_empty_pop : X64Heap.emptyPop = true := by decide +kernel
+theorem x64_heap_store : X64Heap.changed false = true := by decide +kernel
+theorem x64_service_call : X64Heap.changed true = true := by decide +kernel
 
 end
 
@@ -2233,6 +2248,16 @@ end Refusal
 #print axioms Refusal.x64_width
 #print axioms Refusal.x64_displacement
 #print axioms Refusal.x64_proof_gap
+#print axioms Refusal.x64_after_drop
+#print axioms Refusal.x64_retired
+#print axioms Refusal.x64_missing
+#print axioms Refusal.x64_unavailable
+#print axioms Refusal.x64_static_chain
+#print axioms Refusal.x64_collision
+#print axioms Refusal.x64_heap_bounds
+#print axioms Refusal.x64_empty_pop
+#print axioms Refusal.x64_heap_store
+#print axioms Refusal.x64_service_call
 
 open Lean in
 run_cmd
@@ -2260,6 +2285,10 @@ run_cmd
               ``Refusal.x64_descriptor, ``Refusal.x64_low_word,
               ``Refusal.x64_stride, ``Refusal.x64_width,
               ``Refusal.x64_displacement, ``Refusal.x64_proof_gap,
+              ``Refusal.x64_after_drop, ``Refusal.x64_retired, ``Refusal.x64_missing,
+              ``Refusal.x64_unavailable, ``Refusal.x64_static_chain, ``Refusal.x64_collision,
+              ``Refusal.x64_heap_bounds, ``Refusal.x64_empty_pop, ``Refusal.x64_heap_store,
+              ``Refusal.x64_service_call,
               ``Refusal.batch_spans, ``Refusal.batch_mirror, ``Refusal.batch_link,
               ``Refusal.batch_shared, ``Refusal.batch_project,
               ``Refusal.batch_release_links, ``Refusal.batch_release_covered, ``Refusal.batch_release_wide,

@@ -202,6 +202,7 @@ def main (args : List String) : IO Unit := do
     "Checks.X64ABI",
     "Checks.X64Structural",
     "Checks.X64Storage",
+    "Checks.X64Heap",
     "Oath.BIR.Validate","Checks.ReleaseCases"]
   let built ← IO.Process.output {cmd := "lake", args := #["--rehash","--no-build","build"] ++
     (base.filter (· != "Refusal"))}
@@ -225,6 +226,7 @@ def main (args : List String) : IO Unit := do
     n.startsWith "Checks.X64ABI." ||
     n.startsWith "Checks.X64Structural." ||
     n.startsWith "Checks.X64Storage." ||
+    n.startsWith "Checks.X64Heap." ||
     release.contains n ||
     n.startsWith "Checks.Multisite." || n.startsWith "Checks.Scalars." || n.startsWith "Checks.Arrays." ||
     n.startsWith "Checks.Storage." || n.startsWith "Checks.Aggregates." || n.startsWith "Checks.CallStack." ||
@@ -712,6 +714,17 @@ def main (args : List String) : IO Unit := do
       ["regions","guard_page","descriptor","low_word","stride","width","displacement","proof_gap"].all
         (fun n => generic.contains s!"Refusal.x64_{n}") do
     throw (IO.userError "incomplete x86-64 frame, array, view or aggregate proofs")
+  unless ["disjoint","released","copied","invalidated","unchanged","effects","invoked","abi",
+          "reference_contract","linked","proved_row","emitted","bound_code","row_image",
+          "constant_byte","prepared","live_text","live_buffer","access","location","unique","at_site",
+          "step","correspondence","transition","finished","invariant","Safe.after","enabled",
+          "rank_drop","control","stopped","responds","progress","reflect","total","forward_step",
+          "forward","infinite","checked","refinement","certified"].all
+            (fun n => generic.contains s!"Oath.X64.Structural.Heap.{n}") &&
+      ["allocated","descriptors"].all (fun n => generic.contains s!"Checks.X64Heap.{n}") &&
+      ["after_drop","retired","missing","unavailable","static_chain","collision","heap_bounds",
+       "empty_pop","heap_store","service_call"].all (fun n => generic.contains s!"Refusal.x64_{n}") do
+    throw (IO.userError "incomplete x86-64 heap, cleanup or runtime service proofs")
   check base generic "constructive"
   match args with
   | [] => check base names
