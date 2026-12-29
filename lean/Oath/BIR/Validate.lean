@@ -16,7 +16,7 @@ private def octets (s : String) := s.toUTF8.data.toList.map UInt8.toNat
 -- Only unsigned integer tokens occur outside the strings of a manifest.
 -- In particular, do not normalize an exponent to a witness, or spend time
 -- computing its (possibly very large) power in the general JSON parser.
-def manifestJson (text : String) : Except String Json := do
+def manifestJson (text : String) (maxDepth := 3) : Except String Json := do
   let mut quoted := false
   let mut escaped := false
   let mut depth := 0
@@ -29,7 +29,7 @@ def manifestJson (text : String) : Except String Json := do
       if c == '[' || c == '{' then depth := depth + 1
       if c == ']' || c == '}' then depth := depth - 1
       digits := if c.isDigit then digits + 1 else 0
-      if depth > 3 || digits > 20 || (!c.isDigit && !" \r\n\t{}[],:".contains c) then
+      if depth > maxDepth || digits > 20 || (!c.isDigit && !" \r\n\t{}[],:".contains c) then
         throw "expected a manifest with unsigned integer fields"
   Json.parse text
 
@@ -215,8 +215,12 @@ def recursiveEdit (p : Generic.V31.Image) (src : List Nat)
 private def walkBudget (recursive : Bool) (directReference := false) :=
   if recursive then 128 else if directReference then 512 else 256
 
-def inspect (p : Selection) (manifest : String) (g : Graph) (src : List Nat)
-    (opt : Option (Opt.Site × Option (List Nat))) : Except String (Option Proposal) := do
+-- Verify one original and retain its selection policy. Every site is
+-- resolved on that original, including sites after a relocated mirror.
+private abbrev Reader := Option (Opt.Site × Option (List Nat)) → Except String (Option Proposal)
+
+private def inspectReader (p : Selection) (manifest : String) (g : Graph) (src : List Nat) :
+    Except String Reader := do
   unless checkGraph Graph.maxFuel g do throw "graph check"
   let target := octets p.platform
   let choice ← select p (← manifestJson manifest) g
@@ -226,22 +230,26 @@ def inspect (p : Selection) (manifest : String) (g : Graph) (src : List Nat)
   unless sig.target == target &&
       Pin.verify choice.specification choice.request p.hash {wire := src,budget := walkBudget recursive} g do
     throw "oath hash, BIR, platform or original roots"
-  if opt.isNone then return none
-  match sig.abi with
-  | .report =>
-    if recursive then return ← recursiveEdit image.image src opt
-    let some a := annotated src | throw "Report edit"
-    inspectEdit target src a true opt
-  | .library =>
-    let some a := Opt.ReadOnly.annotated src | throw "Library edit"
-    immutableEdit target src a true opt
-  | .program => throw "unexpected program entry"
+  return fun opt => do
+    if opt.isNone then return none
+    match sig.abi with
+    | .report =>
+      if recursive then return ← recursiveEdit image.image src opt
+      let some a := annotated src | throw "Report edit"
+      inspectEdit target src a true opt
+    | .library =>
+      let some a := Opt.ReadOnly.annotated src | throw "Library edit"
+      immutableEdit target src a true opt
+    | .program => throw "unexpected program entry"
+
+def inspect (p : Selection) (manifest : String) (g : Graph) (src : List Nat)
+    (opt : Option (Opt.Site × Option (List Nat))) : Except String (Option Proposal) := do
+  (← inspectReader p manifest g src) opt
 
 abbrev referenceHash := Pin.referenceHash
 
-def direct (hash platform refName name : String) (d : Reference.Interval) (w : Nat)
-    (g : Graph) (ref src : List Nat) (opt : Option (Opt.Site × Option (List Nat))) :
-    Except String (Option Proposal) := do
+private def directReader (hash platform refName name : String) (d : Reference.Interval) (w : Nat)
+    (g : Graph) (ref src : List Nat) : Except String Reader := do
   unless checkGraph Graph.maxFuel g do throw "graph check"
   let some a := Generic.V31.decodeModule ref | throw "reference decode"
   let some b := Generic.V31.decodeModule src | throw "implementation decode"
@@ -259,10 +267,16 @@ def direct (hash platform refName name : String) (d : Reference.Interval) (w : N
   let request : Generic.Selection := ⟨.reference,.words [t] u [w],none,some d⟩
   unless Pin.verify (.reference c ref) request hash {wire := src, other := ref, budget} g do
     throw "reference oath hash, BIR or original roots"
-  if opt.isNone then return none
-  if recursive then return ← recursiveEdit b.image src opt
-  let some edit := annotated src | throw "implementation edit"
-  inspectEdit (octets platform) src edit true opt (c.coversExport edit.image && edit.frames.length == 1)
+  return fun opt => do
+    if opt.isNone then return none
+    if recursive then return ← recursiveEdit b.image src opt
+    let some edit := annotated src | throw "implementation edit"
+    inspectEdit (octets platform) src edit true opt (c.coversExport edit.image && edit.frames.length == 1)
+
+def direct (hash platform refName name : String) (d : Reference.Interval) (w : Nat)
+    (g : Graph) (ref src : List Nat) (opt : Option (Opt.Site × Option (List Nat))) :
+    Except String (Option Proposal) := do
+  (← directReader hash platform refName name d w g ref src) opt
 
 private def zeroArg : Ty → Option Generic.Immutable.Arg
   | .u32 => some (.u32 0)
@@ -273,8 +287,8 @@ private def zeroArg : Ty → Option Generic.Immutable.Arg
     some (.view size (List.replicate n 0))
   | _ => none
 
-def total (platform name : String) (leaf : Option String) (g : Graph) (src : List Nat)
-    (opt : Option (Opt.Site × Option (List Nat))) : Except String (Option Proposal) := do
+private def totalReader (platform name : String) (leaf : Option String) (g : Graph) (src : List Nat) :
+    Except String Reader := do
   unless checkGraph Graph.maxFuel g do throw "graph check"
   let some a := Opt.ReadOnly.annotated src | throw "Library decode"
   let ts := a.image.main.params
@@ -283,10 +297,21 @@ def total (platform name : String) (leaf : Option String) (g : Graph) (src : Lis
   let some xs := ts.mapM zeroArg | throw "expected read-only arguments"
   let req := Generic.Immutable.Request.mk (octets name) (leaf.map octets) xs
   let request : Generic.Selection := {purpose := .total,arguments := .views xs}
-  immutableEdit (octets platform) src a (Pin.verify (.total req) request "" {wire := src,budget := 128} g) opt true
+  unless a.target == octets platform && Pin.verify (.total req) request "" {wire := src,budget := 128} g do
+    throw "BIR, platform or original roots"
+  return fun opt => immutableEdit (octets platform) src a true opt true
+
+def total (platform name : String) (leaf : Option String) (g : Graph) (src : List Nat)
+    (opt : Option (Opt.Site × Option (List Nat))) : Except String (Option Proposal) := do
+  (← totalReader platform name leaf g src) opt
+
+-- Compact proof-bearing images (including each side of a release)
+-- must fit both the Report and immutable Library readers. A safety or
+-- descriptor image can contain the runtime and uses V31.maxWireBytes.
+def compactLimit : Nat := 65536
 
 private def read (path : String) : IO (List Nat) := do
-  return (← Oath.Frame.readFile path 65536).data.toList.map UInt8.toNat
+  return (← Oath.Frame.readFile path compactLimit).data.toList.map UInt8.toNat
 
 def measurement (bytes : List Nat) :=
   (sha256 (ByteArray.mk (bytes.map Nat.toUInt8).toArray)).data.toList.map UInt8.toNat
@@ -295,45 +320,62 @@ private def hex (bytes : List Nat) := Pin.hex (ByteArray.mk (bytes.map Nat.toUIn
 
 private def digest (bytes : List Nat) := hex (measurement bytes)
 
+private def coordinates : List String → Option (List Opt.Site × List String)
+  | "--opt" :: coord :: more => do
+    let ["0",b,j] := coord.splitOn "." | none
+    let site := Opt.Site.mk (← b.toNat?) (← j.toNat?)
+    guard (coord = s!"0.{site.block}.{site.pc}")
+    let (sites,rest) ← coordinates more
+    return (site::sites,rest)
+  | rest => some ([],rest)
+
+private def batch (selectEdit : Reader) (src : List Nat) (sites : List Opt.Site)
+    (candidate : Option (List Nat)) (link : Option Link) :
+    Except String (List Proposal × List Nat × Option (Link × Opt.Release.Receipt)) := do
+  if sites.isEmpty then return ([],src,none)
+  let edits ← sites.mapM fun k => do
+    let some p ← selectEdit (some (k,none)) | throw "missing edit"
+    return p
+  let rows := edits.map Proposal.row
+  let dst := candidate.getD (rows.foldl (fun bs r => Opt.replace bs r.check.tags.2 r.fields) src)
+  unless Generic.Batch.validate rows src dst do throw "candidate BIR"
+  let receipt ← link.mapM fun l => do
+    unless edits.all (·.coversExport) do throw "uncovered export"
+    let some arch := [Opt.Release.Platform.web,.linux].find? (fun t => t.name == octets l.platform)
+      | throw "release link correspondence"
+    let some m := Generic.V31.decodeModule src | throw "original link"
+    let some roster := Opt.Release.inventory m [(m.entry,octets l.symbol)] | throw "release inventory"
+    let some pin := Opt.Release.replay measurement roster m.target arch rows src dst l.original l.candidate
+      | throw "release link correspondence"
+    pure (l,pin)
+  return (edits,dst,receipt)
+
 private def files (ogs ogp bir entry platform detail : String) (tail : List String)
-    (verify : Graph → List Nat → Option (Opt.Site × Option (List Nat)) → Except String (Option Proposal)) :
-    IO UInt32 := do
-  let mut opt := none
+    (verify : Graph → List Nat → Except String Reader) : IO UInt32 := do
+  let some (sites,rest) := coordinates tail | return 2
+  if sites.isEmpty && !rest.isEmpty then return 2
+  let (candidate,rest) := match rest with
+    | [] | "--release" :: _ => (none,rest)
+    | name :: more => (some name,more)
   let mut link := none
-  if !tail.isEmpty then
-    let "--opt" :: coord :: files := tail | return 2
-    let ["0",b,j] := coord.splitOn "." | return 2
-    let some block := b.toNat? | return 2
-    let some pc := j.toNat? | return 2
-    if coord != s!"0.{block}.{pc}" then return 2
-    let (candidate,rest) := match files with
-      | [] | "--release" :: _ => (none,files)
-      | name :: more => (some name,more)
-    if !rest.isEmpty then
-      let ["--release",arch,symbol,before,after] := rest | return 2
-      link := some (Link.mk arch symbol (← read before) (← read after))
-    opt := some (Opt.Site.mk block pc,← candidate.mapM read)
+  if !rest.isEmpty then
+    let ["--release",arch,symbol,before,after] := rest | return 2
+    link := some (Link.mk arch symbol (← read before) (← read after))
   let (s,p) ← Oath.Frame.graphFiles ogs ogp
   let src ← read bir
+  let dst ← candidate.mapM read
   let result := do
     let g ← Oath.Frame.decodeGraph s p
-    let proposal ← verify g src opt
-    let receipt ← link.mapM fun l => do
-      -- Equal Library links alone do not extend a restricted theorem.
-      let some t := proposal | throw "missing edit"
-      unless t.coversExport do throw "uncovered export"
-      let some pin := bound measurement l t src | throw "release link correspondence"
-      pure (l,pin)
-    pure (proposal,receipt)
+    batch (← verify g src) src sites dst link
   match result with
   | .error msg =>
     IO.eprintln s!"REJECTED (BIR): {msg}"
     return 1
-  | .ok (edit,receipt) =>
+  | .ok (edits,candidate,receipt) =>
     IO.println s!"CHECKED BIR {entry} {platform} {detail} original SHA-256 {digest src}"
-    if let some t := edit then
+    for t in edits do
       let site := t.request.site
-      IO.println s!"O1 0.{site.block}.{site.pc} bytes {t.fields.map (·.first)} candidate SHA-256 {digest t.bytes}"
+      IO.println s!"O1 0.{site.block}.{site.pc} bytes {t.fields.map (·.first)} candidate SHA-256 {digest candidate}"
     if let some (l,pin) := receipt then
       IO.println s!"Library correspondence {l.platform} {l.symbol} {hex pin.original} {hex pin.candidate} (all represented inputs)"
     return 0
@@ -351,7 +393,7 @@ def run (args : List String) : IO UInt32 := do
   let (leaf,tail) := withLeaf tail
   let some text := String.fromUTF8? (← Oath.Frame.readFile manifest 16384)
     | throw (IO.userError "expected UTF-8 manifest")
-  files ogs ogp bir entry platform s!"Oath hash {hash}" tail (inspect ⟨hash,platform,entry,leaf,i⟩ text)
+  files ogs ogp bir entry platform s!"oath hash {hash}" tail (inspectReader ⟨hash,platform,entry,leaf,i⟩ text)
 
 def runDirect (args : List String) : IO UInt32 := do
   let ogs :: ogp :: ref :: bir :: expect :: hash :: "--reference-entry" :: left :: "--entry" :: entry ::
@@ -363,12 +405,12 @@ def runDirect (args : List String) : IO UInt32 := do
   let some x := w.toNat? | return 2
   unless a ≤ x && x ≤ b && b < 2^64 do return 2
   let original ← read ref
-  files ogs ogp bir entry platform s!"reference {left} Oath hash {hash}" tail
-    (fun g => direct hash platform left entry ⟨a,b⟩ x g original)
+  files ogs ogp bir entry platform s!"reference {left} oath hash {hash}" tail
+    (fun g => directReader hash platform left entry ⟨a,b⟩ x g original)
 
 def runTotal (args : List String) : IO UInt32 := do
   let ogs :: ogp :: bir :: "--entry" :: entry :: "--platform" :: platform :: tail := args | return 2
   let (leaf,tail) := withLeaf tail
-  files ogs ogp bir entry platform "all represented inputs" tail (total platform entry leaf)
+  files ogs ogp bir entry platform "all represented inputs" tail (totalReader platform entry leaf)
 
 end Oath.BIR.Validate

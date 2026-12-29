@@ -1,4 +1,4 @@
-import Oath.BIR.Validate
+import Oath.BIR.Standalone
 import Oath.BIR.Generic.SafetyAuthorization
 
 open Oath
@@ -67,6 +67,15 @@ private def replayGraph (ogs ogp : String) (fuel : Nat) : IO UInt32 := do
 def main (args : List String) : IO UInt32 := do
   try
     match args with
+    | "--contract" :: rest =>
+      let result ← BIR.Standalone.contract rest
+      if result != 2 then return result
+    | "--descriptor" :: rest =>
+      let result ← BIR.Standalone.descriptor rest
+      if result != 2 then return result
+    | "--equiv" :: rest | "--swap" :: rest =>
+      let result ← BIR.Standalone.pair (if args.head? == some "--swap" then .swap else .equiv) rest
+      if result != 2 then return result
     | "--safety-plan" :: bir :: plan :: "--entry" :: entry :: options =>
       let result ← replaySafety bir plan entry options
       if result != 2 then return result
@@ -94,7 +103,10 @@ def main (args : List String) : IO UInt32 := do
     IO.eprintln "       oath-replay --bir FILE.ogs FILE.ogp FILE.bir FILE.oath --expect-oath HASH --entry PKG:NAME --platform TARGET --spec-module N [--leaf PKG:NAME]"
     IO.eprintln "       oath-replay --direct FILE.ogs FILE.ogp REF.bir FILE.bir --expect-oath HASH --reference-entry PKG:NAME --entry PKG:NAME --platform TARGET --domain L:H --witness N"
     IO.eprintln "       oath-replay --total FILE.ogs FILE.ogp FILE.bir --entry PKG:NAME --platform TARGET [--leaf PKG:NAME]"
-    IO.eprintln "       BIR options: [--opt 0.BLOCK.PC [CANDIDATE.bir] [--release TARGET SYMBOL BEFORE.bir AFTER.bir]]"
+    IO.eprintln "       oath-replay --contract FILE.ocs FILE.ocp FILE.bir CONTRACT.json --entry PKG:NAME --platform TARGET [--fuel N]"
+    IO.eprintln "       oath-replay --descriptor FILE.bir --entry PKG:NAME --platform TARGET --expect-oath HASH --witness 0[,0...]"
+    IO.eprintln "       oath-replay {--equiv|--swap} FILE.ogs FILE.ogp LEFT.bir RIGHT.bir LEFT.oath RIGHT.oath --expect-oath HASH --left-entry PKG:NAME --right-entry PKG:NAME --platform TARGET --spec-module N [--left-leaf PKG:NAME] [--right-leaf PKG:NAME]"
+    IO.eprintln "       --bir, --direct, --total: [--opt 0.BLOCK.PC ... [CANDIDATE.bir] [--release TARGET SYMBOL BEFORE.bir AFTER.bir]]"
     return 2
   catch e =>
     IO.eprintln s!"REJECTED (file): {e}"

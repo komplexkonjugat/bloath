@@ -140,6 +140,12 @@ private def marked (r : Runner) (lean blood : String) : IO Unit := do
       require "typed slice admission agrees with the Blood pin"
         (Pin.entry desc hash a && !Pin.entry {desc with witness := [1]} hash a &&
           !Pin.entry desc (hash ++ "0") a && !Pin.entry desc hash (a ++ [0]))
+      let descriptor := #["--descriptor",path ++ ".bir","--entry",extent,"--platform",host,
+        "--expect-oath",hash,"--witness","0"]
+      standalone lean descriptor 0
+      standalone lean (descriptor.set! 9 "1") 1
+      standalone lean (descriptor.set! 7 (hash ++ "0")) 1
+      standalone lean (descriptor.set! 3 copy) 1
       let args := #["--total",path ++ ".ogs",path ++ ".ogp",path ++ ".bir","--entry",extent,"--platform",host]
       standalone lean args 0
       standalone lean (args.push "--leaf" |>.push copy) 1
