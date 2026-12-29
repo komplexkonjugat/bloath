@@ -567,7 +567,7 @@ and slice comparisons receive compiled validation. Both
 checker result with its exact remaining fuel.
 
 For the [scalar BIR checks](../lean/README.md#scalar-bir-adequacy), Lean
-additionally reduces its own v31 decoder on literal envelopes. The
+additionally reduces its own v32 decoder on literal envelopes. The
 ordered derivation supplies the meaning of the pinned definitions and
 the two checked theorems. Agreement with the independently reconstructed
 statements gives finite, unique machine executions for the selected

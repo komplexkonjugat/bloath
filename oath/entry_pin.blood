@@ -1,4 +1,4 @@
-/// A structured pin identifies the whole v31 Library link and records one
+/// A structured pin identifies the whole v32 Library link and records one
 /// evaluator run. No statement about other inputs, or about the final
 /// contents of caller-owned storage, follows from that run.
 namespace oath
@@ -10,9 +10,10 @@ fn structured_entry(u: blood.link.LinkUnit) -> bool fails { Problem } {
     f.params.any(|p| u.unit.types.get_cloned(p.ty.to_u64()) is .Some(.Slice | .Array | .Struct))
 }
 
-// The v31 layout records fields, but the nominal origin is still in the
-// compiler's signature table. Follow the linker's exact specialization key.
-fn check_nominals(m: compiler.BirModule, sigs: blood.Sigs, units: Vec<blood.link.LinkUnit>, ids: Vec<blood.Hash>)
+// The v32 layout records fields, but the nominal origin is still in the
+// compiler's signature table. Closing collects the specialization keys
+// on the bundle and clears the individual units' nominal tables.
+fn check_nominals(m: compiler.BirModule, prog: blood.query.ClosedBundle, ids: Vec<blood.Hash>)
     fails { Problem }
 {
     let bad = Problem { why: "expected a linked std.Vec parameter" }
@@ -20,14 +21,12 @@ fn check_nominals(m: compiler.BirModule, sigs: blood.Sigs, units: Vec<blood.link
         let .Some(.Struct { def }) = m.types.get_cloned(p.ty.to_u64()) else { continue }
         let id = ids.get_cloned(def.to_u64()) ?? fail bad
         let found = false
-        for u in units {
-            for k in u.nominals {
-                if blood.link.inst_hash_canonical(k) != id { continue }
-                let i = blood.link.inst_row(sigs,k.def) ?? fail bad
-                if k.args.len() != 1 || !(sigs.sig_view(i).node is .Struct { origin, .. } &&
-                    origin == blood.STD_VEC_ORIGIN) { fail bad }
-                found = true
-            }
+        for k in prog.nominal_keys {
+            if blood.link.inst_hash_canonical(k) != id { continue }
+            let i = blood.link.inst_row(prog.sigs,k.def) ?? fail bad
+            if k.args.len() != 1 || !(prog.sigs.sig_view(i).node is .Struct { origin, .. } &&
+                origin == blood.STD_VEC_ORIGIN) { fail bad }
+            found = true
         }
         if !found { fail bad }
     }

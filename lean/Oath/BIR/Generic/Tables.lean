@@ -1,6 +1,6 @@
 import Oath.BIR.Generic.Rows
 
-/- Linked v31 tables. Type and constant nodes refer only to earlier
+/- Linked v32 tables. Type and constant nodes refer only to earlier
    nodes in their own table. Nominal identities are module references
    and can be resolved only after the declarations have been read. -/
 namespace Oath.BIR.Generic.V31
@@ -129,7 +129,7 @@ def enumDef (nt : Nat) : Read EnumDef := do
 
 abbrev Nominal := Nat × Option (List Nat)
 
--- A counted load can deep-copy recursive cells. Recover the v31 Box
+-- A counted load can deep-copy recursive cells. Recover the v32 Box
 -- marker independently of the compiler's ownership walk.
 def StructDef.plain (s : StructDef) (types : List Kind) : Bool :=
   let box := s.fields.ranges == [some (16,0xffffffffffffffff)] &&

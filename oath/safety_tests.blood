@@ -600,7 +600,7 @@ priv fn kernel_frames(root: str) -> (Vec<u8>,Vec<u32>)
     let consts = [k.baked.clone() for k in p.consts]
     let rt = [blood.link.RtBinding { name: r.name.clone(), id: p.units[r.unit_index].content } for r in p.runtime]
     let linked = blood.link.link_bir_named(units,p.sigs,consts,[],rt,p.target,.Program,.Some(entry),
-                                          .AllowWithProof,.Refuse) ?? fail bad
+                                          .AllowWithProof,.Refuse,.Require,p.nominal_keys) ?? fail bad
     let selected: Vec<u32> = []
     for row in link.units {
         let ctx = batch.read.sites.context(row.name) ?? continue
@@ -752,7 +752,7 @@ test "automatic mixed code analysis keeps the opaque index checked" provide {
     }
     assert kinds == ["Binary","StorePlace","LoadPlace"]
     assert h.requests[2].spans.len() == 2 && h.requests[2].spans[0].role == "ownership"
-    let candidate = compiler.decode_version(dst.view_of(),31)?.module
+    let candidate = compiler.decode_version(dst.view_of(),compiler.WIRE_VERSION)?.module
     for x in [1u64,32,63,64] {
         let result = mixed_result(p.module,x)?
         assert result == mixed_result(candidate,x)?

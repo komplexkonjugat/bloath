@@ -26,7 +26,7 @@ priv fn retain_effects(mut f: compiler.IrFnDef, stock: str) fails { Problem } {
     fail Problem { why: "unexpected LLVM effect attributes" }
 }
 
-priv fn render_definition(unit: compiler.UnitInput, linkage: compiler.IrLinkage = .Hidden, base: u64 = 0,
+priv fn render_definition(unit: compiler.UnitInput, linkage: compiler.IrLinkage = .Hidden,
                           original: Option<str> = .None)
     -> Definition fails { Problem }
 {
@@ -38,7 +38,8 @@ priv fn render_definition(unit: compiler.UnitInput, linkage: compiler.IrLinkage 
     } else { compiler.unit_sym_text(unit.self_sym.fn_sym) }
     let cfg = compiler.ShardConfig { target: unit.target.clone() }
     let glue = Set.new<str>()
-    let result = try { compiler.emit_fn_unit_in_shard(unit.clone(),base,mut glue)? }
+    let metadata = compiler.ShardMetadata.new()
+    let result = try { compiler.emit_fn_unit_in_shard(unit.clone(),mut metadata,mut glue)? }
         catch { compiler.BodyGap { reason } if reason.trim() != "" => fail Problem { why: reason }, _ => fail bad }
     let shard = compiler.ShardAssembly {}
     let header = compiler.shard_finish(shard,cfg) ?? fail bad
@@ -63,10 +64,8 @@ priv fn render_definition(unit: compiler.UnitInput, linkage: compiler.IrLinkage 
             compiler.shard_add_row(mut shard,row) ?? fail bad
             found = true
         } else if row.key.starts_with("!") {
-            // Stock reserves !0 and !1 for cold branches. Each unit's
-            // local metadata follows the preceding units in its shard.
-            let i = weights.len()
-            let id = if i < 2 { i } else { base+i }
+            // A fresh shard reserves !0 and !1 for cold branches.
+            let id = weights.len()
             if !(row.kind is .Named) || !(row.def is .Text) || row.key != "!$id" ||
                !row.text.starts_with("${row.key} = !{!\"branch_weights\", ") || !row.text.ends_with("}\n") {
                 fail bad
@@ -181,7 +180,7 @@ priv fn compile_objects(dir: str, units: Vec<str>, cc_path: str, cc: blood.emit.
     let seen = Set.new<str>()
     if !(cc.backend is .Clang) { fail bad }
     let level = blood.emit.emit_backing_spec_from_cc(cc,purpose,false).opt_level
-    // Blood 0.0.25's size tiers key the original shard with the version
+    // Blood 0.0.26's size tiers key the original shard with the version
     // of emit_ir_with_size_attr. This changes ordering in ThinLTO.
     let identity = cc.clone()
     if blood.emit.libllvm_level_is_size(level) { identity.version.push(" s6") }

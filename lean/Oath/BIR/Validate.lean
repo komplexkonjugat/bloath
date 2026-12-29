@@ -209,7 +209,7 @@ def recursiveEdit (p : Generic.V31.Image) (src : List Nat)
       request.batch src dst do throw "candidate BIR"
   return some ⟨request,⟨k,i.frame,check,i.origin,i.fields⟩,dst,false⟩
 
--- Scalar and loop paths retain the 128-step depth limit. The v31 traversal
+-- Scalar and loop paths retain the 128-step depth limit. The v32 traversal
 -- also charges both children and repeated joins to one work counter per
 -- image. Direct references can branch on domain checks before the body.
 private def walkBudget (recursive : Bool) (directReference := false) :=

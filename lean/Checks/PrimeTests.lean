@@ -27,9 +27,9 @@ private def positive (dir : System.FilePath) (name target : String) (solver : So
     (checkGraph Graph.maxFuel g && c.validate bytes g && !(claim target wrong).validate bytes g &&
      !({c with witness := 5} : Frozen).validate bytes g &&
      !({c with function := .lam N Z} : Frozen).validate bytes g)
-  let some a := Generic.Loops.recover bytes c.name 256 | throw (IO.userError s!"{name}: v31 cuts")
+  let some a := Generic.Loops.recover bytes c.name 256 | throw (IO.userError s!"{name}: v32 cuts")
   let m := Graph.statements g
-  require s!"{name}: v31 roots, cut layout and domain"
+  require s!"{name}: v32 roots, cut layout and domain"
     (Generic.Loops.Bounded.validate (bounded c.name limit) bytes 256 m &&
       !Generic.Loops.Bounded.validate (bounded c.name wrong) bytes 256 m &&
       a.plan.cuts.map (fun cut => (cut.header,Generic.Loops.fields cut.cells)) ==
@@ -56,7 +56,7 @@ private def positive (dir : System.FilePath) (name target : String) (solver : So
       let startAt := Generic.Scalar.start a.plan.signature xs .frozen
       let code := a.image.image.code
       let some last := Arrays.drive code 10000 startAt | throw (IO.userError s!"{name}: open request")
-      require s!"{name}: v31 visits and machine at {n}"
+      require s!"{name}: v32 visits and machine at {n}"
         (Generic.Loops.run .frozen xs a.path (n+2) == .returned value &&
           Scalars.run code last 0 == some (.word value))
     require s!"{name}: π({n}) = {value}" (count n == value &&

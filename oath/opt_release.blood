@@ -60,7 +60,7 @@ priv fn release_wire(prog: blood.query.ClosedBundle, i: u64, views: bool) -> Vec
     let entry = prog.units[i].unit.id
     let bad = Problem { why: "strict release link refused" }
     let linked = blood.link.link_bir_named(units,prog.sigs,[],[],[],prog.target,.Library,.Some(entry),
-                                          .AllowWithProof,.Refuse) ?? fail bad
+                                          .AllowWithProof,.Refuse,.Require,prog.nominal_keys) ?? fail bad
     if linked.gaps.len() != 0 || linked.row_hashes.len() != units.len() || !linked.row_hashes[0].eq(entry) { fail bad }
     compiler.write_envelope(move linked.wire,move linked.frames,compiler.WIRE_VERSION) ?? fail bad
 }
@@ -210,7 +210,7 @@ priv fn prepare_unit(prog: blood.query.ClosedBundle, i: u64, emitter: compiler.U
     inp.fn_units.for_each_mut(|_node: blood.query.CloseNode, mut u: blood.emit.DirectFnUnit| -> () {
         u.source = locations.lookup(u.source_base ?? u.id)
     })
-    let unit = try { stock_unit(prog,prog.units[i].id,plan,inp)? }
+    let unit = try { stock_unit(prog,prog.units[i].id,plan,inp,true)? }
         catch { Problem { why } => { r.stock_original = "refused"; fail Problem { why } } }
     r.stock_original = "accepted"
     PreparedUnit { unit, portable, plan: move plan, input: move inp }

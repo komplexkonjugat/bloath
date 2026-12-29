@@ -1,4 +1,8 @@
-# Blood Oath 0.7.3 measurements
+# Blood Oath 0.7.4: benchmark history
+
+Blood Oath 0.7.4 targets Blood 0.0.26 and BIR v32. The paired timings
+below are from 0.7.3 with Blood 0.0.25. We have no new timings for 0.7.4.
+See the [verification report](PROGRESS.md#tested) for current checks.
 
 <a id="repeatable-costs"></a>
 

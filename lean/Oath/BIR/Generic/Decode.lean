@@ -1,6 +1,6 @@
 import Oath.BIR.Generic.Link
 
-/- The typed linked v31 reader. Resolve references by definition id,
+/- The typed linked v32 reader. Resolve references by definition id,
    independently of physical frame order. Blood's type, dominance and
    ownership verification remain prerequisites for lowering. The batch
    machine uses a projection of this same checked module. -/
@@ -152,6 +152,7 @@ def Operation.linked (b : Bindings) : Operation → Bool
   | .Call _ id _ => b.hasFn id
   | .MakeFn _ id _ | .MakeStackFn _ id _ => b.hasFn id
   | .CCall _ _ sig _ => sig.linked b
+  | .Fork (.openBox _ _ _ cleanup) | .Fork (.publish _ _ _ cleanup) => cleanup.all b.hasFn
   | _ => true
 
 def Wired.linked (b : Bindings) (w : Wired) : Bool :=
@@ -201,7 +202,7 @@ def Module.linked (m : Module) : Bool :=
 
 def envelope : Read Module := do
   let size := (← get).length
-  [66,73,82,1,31].forM expect
+  [66,73,82,1,32].forM expect
   let platform ← string
   guard (!platform.isEmpty)
   let abi ← entryAbi

@@ -125,7 +125,7 @@ theorem open_replies :
   repeat' apply And.intro
   all_goals decide +kernel
 
--- Stock v31 demo.nested(x) requires 0 ≤ x ≤ 100 and returns middle(x);
+-- Stock v32 demo.nested(x) requires 0 ≤ x ≤ 100 and returns middle(x);
 -- middle calls leaf, which returns its i64 parameter. Both are guard-free.
 def outer := [0,1,10,69,11,1,1,0,10,0]
 def inner := [0,1,0,69,1,2,1,0,0,0]
@@ -133,11 +133,11 @@ def site : Site := ⟨0,7,2⟩
 def middle : Site := ⟨1,0,1⟩
 
 def entryCall : Instruction := ⟨.direct 11 64 1 [param 10 0 64] outer,some 10,0,722,732,[]⟩
-def middleRead : Instruction := ⟨.copy (.reg 0) (.slot 0) false,some 1,1,1085,1097,[]⟩
-def innerCall : Instruction := ⟨.direct 1 64 2 [param 0 0 64] inner,some 0,1,1099,1109,[]⟩
-def middleRet : Instruction := ⟨.ret 1,some 0,1,1111,1115,[]⟩
-def leafRead : Instruction := ⟨.copy (.reg 0) (.slot 0) false,some 0,2,1209,1221,[]⟩
-def leafRet : Instruction := ⟨.ret 0,some 0,2,1223,1227,[]⟩
+def middleRead : Instruction := ⟨.copy (.reg 0) (.slot 0) false,some 1,1,1086,1098,[]⟩
+def innerCall : Instruction := ⟨.direct 1 64 2 [param 0 0 64] inner,some 0,1,1100,1110,[]⟩
+def middleRet : Instruction := ⟨.ret 1,some 0,1,1112,1116,[]⟩
+def leafRead : Instruction := ⟨.copy (.reg 0) (.slot 0) false,some 0,2,1211,1223,[]⟩
+def leafRet : Instruction := ⟨.ret 0,some 0,2,1225,1229,[]⟩
 
 def helpers (m : V31.Module) : Bool :=
   let p := m.image.code
@@ -215,7 +215,7 @@ def nested (bytes : List Nat) : Bool := Id.run do
 
 -- Replace just the instruction and adjust the containing frame's size.
 def replaceCall (b payload : List Nat) :=
-  (b.take 722 ++ payload ++ b.drop 732).set 197 (168 + payload.length)
+  (b.take 722 ++ payload ++ b.drop 732).set 197 (169 + payload.length)
 
 def isRequest (b payload : List Nat) : Bool := Id.run do
   let some m := V31.decodeModule b | return false
@@ -232,13 +232,13 @@ def mismatches (b : List Nat) : Bool :=
   [indirect,foreign,(outer.take 6 ++ [0]),outer.set 6 2 ++ [0,10,0],
     outer.set 8 8,outer.set 4 9,outer.set 9 1,outer.set 9 2].all
       (fun payload => isRequest (replaceCall b payload) payload) &&
-    [b.set 1059 1,b.set 1071 4,b.set 1078 0].all (fun change => isRequest change outer) &&
+    [b.set 1060 1,b.set 1072 4,b.set 1079 0].all (fun change => isRequest change outer) &&
     (V31.decode (b.set 727 3)).isNone
 
 -- Replace the leaf return by a trap at a distinct origin. Its result
 -- ValueUse disappears from BirFrames, shortening the frame by two.
 def leafTrap (b : List Nat) (kind : Nat) :=
-  (b.take 1223 ++ [4,kind,1,42] ++ (b.drop 1227).take 24 ++ b.drop 1253).set 1149 104
+  (b.take 1225 ++ [4,kind,1,42] ++ (b.drop 1229).take 25 ++ b.drop 1256).set 1151 105
 
 def refused (b : List Nat) : Bool := Id.run do
   let some m := V31.decodeModule b | return false
@@ -247,13 +247,13 @@ def refused (b : List Nat) : Bool := Id.run do
 
 def noSummary (b : List Nat) : Bool :=
   -- Self-call, trapping leaf and indirect call in the middle frame.
-  refused (b.set 1104 1) && refused (leafTrap b 4) && refused ((b.set 1102 72).set 1104 0)
+  refused (b.set 1105 1) && refused (leafTrap b 4) && refused ((b.set 1103 72).set 1105 0)
 
 def blame (b : List Nat) : Bool :=
   let failed := b.set 396 5 -- pass r5 twice, violating the leaf's strict inequality
   let args := [Datum.slice 32 [2,3,4]]
   decide (Arrays.linked failed args 16 = some (.trap 4 (some 6) (some 0)) ∧
-    Arrays.linked (failed.set 754 5) args 16 = some (.trap 5 (some 0)))
+    Arrays.linked (failed.set 755 5) args 16 = some (.trap 5 (some 0)))
 
 def tests (load : String → IO (List Nat)) : IO Unit := do
   let b ← load "nested"

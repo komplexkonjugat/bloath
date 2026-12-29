@@ -1,4 +1,4 @@
-/// Batch correspondence for the consumer's original v31 envelope. The
+/// Batch correspondence for the consumer's original v32 envelope. The
 /// original comes from a strict Blood link. Replacements never pass
 /// through a second round of stock check inference.
 namespace oath
@@ -26,7 +26,7 @@ fn WireImage.request(image: WireImage, s: OptSite) -> SafetyRequest fails { Prob
     let inst = f.blocks[s.block].insts[s.instruction]
     let data = if inst.op is .BufPop { safety_data(m,f) } else { SafetyData {} }
     if !safety_action(f,m.types,inst,data).checked {
-        fail Problem { why: "not a recoverable checked v31 site" }
+        fail Problem { why: "not a recoverable checked v32 site" }
     }
     SafetyRequest { site: s, origin: inst.origin, instruction, spans }
 }

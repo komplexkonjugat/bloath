@@ -1,6 +1,6 @@
 import Oath.BIR.Generic.LoopOps
 
-/- Derive the cut candidates from the entry's v31 rows. The trace will
+/- Derive the cut candidates from the entry's v32 rows. The trace will
    check every use against fetch, including both arms of each branch.
    An underestimated live set therefore makes reconstruction fail. -/
 namespace Oath.BIR.Generic.Loops

@@ -20,7 +20,7 @@ private def replaySafety (bir plan entry : String) (options : List String) : IO 
     | _ => (none,rest)
   let some targets := sites.mapM safetySite | return 2
   -- A linked Vec image may include the runtime closure. Use the existing
-  -- v31 envelope limit for that input; the candidate keeps its own limit.
+  -- v32 envelope limit for that input; the candidate keeps its own limit.
   let original ← Frame.readFile bir BIR.Generic.V31.maxWireBytes
   let candidate ← Frame.readFile plan
   let other ← inferred.mapM fun path => do

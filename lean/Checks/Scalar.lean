@@ -22,13 +22,13 @@ def envelope (dir : System.FilePath) (name : String) (blocks : Nat) : IO (List N
   for i in [:bytes.length] do
     require s!"{name}: prefix {i}" (decode (bytes.take i)).isNone
   let padded := bytes.take 5 ++ [128+bytes[5]!,0] ++ bytes.drop 6
-  for bad in [bytes.set 0 0, bytes.set 3 2, bytes.set 4 30, bytes.set 4 32,
+  for bad in [bytes.set 0 0, bytes.set 3 2, bytes.set 4 30, bytes.set 4 31, bytes.set 4 33,
               bytes.set 6 256, padded, bytes ++ [0], List.replicate 65537 0] do
-    require s!"{name}: malformed v31 framing" (decode bad).isNone
+    require s!"{name}: malformed v32 framing" (decode bad).isNone
   return bytes
 
 -- Locate the packed frame after the variable-length target and reference
--- hashes. Mutation offsets below are local to the pinned v31 test functions.
+-- hashes. Mutation offsets below are local to the pinned v32 test functions.
 def frameStart (bytes : List Nat) (regs : Nat) : IO Nat := do
   let indices := bytes.zipIdx.filterMap fun (b,i) =>
     if b == 178 && (bytes.drop (i+1)).take 2 == [1,regs] then some i else none
@@ -44,20 +44,20 @@ private def transferTests (bytes : List Nat) (f : Nat) : IO Unit := do
   let slice := fun a b => (bytes.drop (f+a)).take (b-a)
   let replace := fun (frame : List Nat) =>
     bytes.take (f-2) ++ (uint ByteArray.empty frame.length).data.toList.map UInt8.toNat ++
-      frame ++ bytes.drop (f+151)
+      frame ++ bytes.drop (f+152)
   -- Add a second parameter and ordinary slot. The same well-formed
   -- function fits the 64-input-bit profile with u32, but not with i64.
   let name := "local1".toList.map Char.toNat
   let two := replace (slice 0 9 ++ [2,0,0,0,0,1,0,1,5] ++ slice 16 36 ++ [2] ++ slice 37 47 ++
     [6] ++ name ++ [1,1,0,1,2] ++ slice 49 63 ++ [1,6] ++ name ++ [1,2,1,1,0,0] ++
-    slice 63 128 ++ [2,0,0] ++ slice 130 151)
+    slice 63 129 ++ [2,0,0] ++ slice 131 152)
   let small ← machine (two.set (f-13) 2)
   require "64 input bits" (small.params == [.u32,.u32] && run small 5 7 == some (.normal 10))
   require "over 64 input bits" (decode two).isNone
   -- Replace the second load by a register copy. Only a matching plain
-  -- CopyReg annotation makes this a solved v31 instruction.
+  -- CopyReg annotation makes this a solved v32 instruction.
   let copy := fun (ann : List Nat) =>
-    replace (slice 0 87 ++ ann ++ [1,2,3,1,0,0,0] ++ slice 101 151)
+    replace (slice 0 87 ++ ann ++ [1,2,3,1,0,0,0] ++ slice 101 152)
   let p ← machine (copy [1,3,1,0,0])
   require "inspect register copy" (run p 5 0 .frozen == some (.normal 10))
   for bad in [[0],[1,3,1,1,0],[1,3,1,0,1],[1,3,2,0,0],[1,2,1,0,0,0]] do
@@ -67,7 +67,7 @@ private def transferTests (bytes : List Nat) (f : Nat) : IO Unit := do
   let change := fun (last : List Nat) => replace (
     slice 0 16 ++ [4] ++ slice 17 21 ++ [0,0,0,1,0,1, 0,0,0,1,0,0] ++ slice 25 72 ++
     [4] ++ slice 73 87 ++ [0,1,2,35,0,0,0,0,0, 1,1,1,0,0,0,1,2,37,1,0,0,0] ++
-    last ++ slice 112 139 ++ [4,0,0] ++ slice 140 151)
+    last ++ slice 112 140 ++ [4,0,0] ++ slice 141 152)
   let ok ← machine (change [1,3,2,0,1,1,0,3,2,1,0,0])
   require "overwrite and take" (run ok 5 0 .frozen == some (.normal 5))
   require "overwrite does not survive take"
@@ -111,9 +111,10 @@ private def doubleTests (r : Runner) (dir : System.FilePath) : IO Unit := do
     ("wrapping",107,5), ("unsupported binary instruction",107,255),
     ("undefined register",108,2), ("operand out of range",109,3),
     ("unknown terminator",112,255), ("return register",113,3),
-    ("wrong return effect",148,1), ("wrong edge count",149,2), ("bad name index",153,1)]
-  require "short frame" (decode (bytes.set (f-2) 150)).isNone
-  let longer := (bytes.take (f+151) ++ [0] ++ bytes.drop (f+151)).set (f-2) 152
+    ("unknown fork role",127,0), ("fork sink",127,4),
+    ("wrong return effect",149,1), ("wrong edge count",150,2), ("bad name index",154,1)]
+  require "short frame" (decode (bytes.set (f-2) 151)).isNone
+  let longer := (bytes.take (f+152) ++ [0] ++ bytes.drop (f+152)).set (f-2) 153
   require "trailing byte inside packed frame" (decode longer).isNone
   require "unsupported scalar type" (decode (bytes.set (f-13) 6)).isNone
   let p ← machine bytes
@@ -275,6 +276,6 @@ def scalarTests (r : Runner) (dir : System.FilePath) : IO Unit := do
   doubleTests r dir
   remainingTests r dir
   midpointTests r dir
-  IO.println "Checked three v31 envelopes, 65536 remaining inputs, malformed frames, guard and branch faults"
+  IO.println "Checked three v32 envelopes, 65536 remaining inputs, malformed frames, guard and branch faults"
 
 end Checks

@@ -1,7 +1,7 @@
 import Oath.BIR.Generic.Scalar
 import Oath.BIR.Generic.Batch
 
-/- Register SIMD in v31. The scalar evaluator supplies every arithmetic
+/- Register SIMD in v32. The scalar evaluator supplies every arithmetic
    result. These laws account for lane correspondence, exact extents,
    mask representation, operand checks and the complete machine step. -/
 namespace Oath.BIR.Generic

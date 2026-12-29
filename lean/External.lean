@@ -334,7 +334,7 @@ def main (args : List String) : IO Unit := do
       ["certificate","move_certificate","inout_refusal","clause_refusal","branch_refusal",
        "frame_refusal","role_refusal"].all
         (fun n => generic.contains s!"Refusal.generic_{n}") do
-    throw (IO.userError "incomplete v31 execution certificates, contract adequacy or refusal proofs")
+    throw (IO.userError "incomplete v32 execution certificates, contract adequacy or refusal proofs")
   unless ["Cond.invert_eval","Word.rhs_eval","Item.lift_valid","Item.lift_datum","indexGuard_iff",
           "Word.sub_code","Bytes.sub_code","Cond.sub_code","Word.denotes","Bytes.denotes","Cond.denotes",
            "Agrees.goto","Agrees.write","Agrees.drop","initial_agrees","gather_schema","capture_read",
@@ -356,7 +356,7 @@ def main (args : List String) : IO Unit := do
       ["loop_certificate","backedge_refusal","stale_refusal","extent_refusal","store_refusal",
        "rank_refusal","invariant_refusal","scan_certificate","scan_refusal"].all
         (fun n => generic.contains s!"Refusal.generic_{n}") do
-    throw (IO.userError "incomplete v31 loop, ranking, owned array or refusal proofs")
+    throw (IO.userError "incomplete v32 loop, ranking, owned array or refusal proofs")
   unless ["Loops.equalRuns","Loops.quote_sound","Family.goal_sub","Family.contract_sound","Family.sub_args",
           "Family.Sound.finish","Family.bounded_sound","Execution.safe","Execution.edited"].all
             (fun n => generic.contains s!"Oath.BIR.Generic.{n}") &&
@@ -382,7 +382,7 @@ def main (args : List String) : IO Unit := do
        "call_order","call_rows","bool_helpers","argument_refusal",
        "recursive_sibling","recursive_faults","linked_helper","restricted"].all
         (fun n => generic.contains s!"Refusal.generic_{n}") do
-    throw (IO.userError "incomplete v31 recursive execution, substitution or call refusal proofs")
+    throw (IO.userError "incomplete v32 recursive execution, substitution or call refusal proofs")
   unless generic.contains "Oath.BIR.Generic.Execution.transport" &&
       ["decoded","narrow_iff","Borrowed.stable","Borrowed.write","initial_sound","lift_word","lift_cond",
        "bind_sound","snapshot_sound","uniform_of_recover","read_word","call_args","load_word","access_sound",
@@ -400,7 +400,7 @@ def main (args : List String) : IO Unit := do
         (fun n => generic.contains s!"Oath.BIR.Generic.Immutable.{n}") &&
       ["trace","refusal","runs","certificate","swap","extent","wire","total","faults"].all
         (fun n => generic.contains s!"Refusal.generic_immutable_{n}") do
-    throw (IO.userError "incomplete v31 immutable execution, substitution, totality or refusal proofs")
+    throw (IO.userError "incomplete v32 immutable execution, substitution, totality or refusal proofs")
   unless ["Entry.Pin.bound","Entry.Pin.changed","Entry.Pin.wrong_signature","Entry.Pin.wrong_witness",
           "Entry.Pin.wrong_mutability","Entry.convention","Entry.wrong_convention","Entry.wrong_slot",
           "Recursion.Side.contract_sound","Recursion.Side.mathematical_sound","Recursion.Side.mathematical_pins",
@@ -412,7 +412,7 @@ def main (args : List String) : IO Unit := do
           "Specification.wrong_equality"].all (fun n => generic.contains s!"Oath.BIR.Generic.{n}") &&
        ["selection","reference","domain","pin","admission","conventions","image","roles"].all
          (fun n => generic.contains s!"Refusal.generic_spec_{n}") do
-    throw (IO.userError "incomplete v31 specification binding, entry pin or refusal proofs")
+    throw (IO.userError "incomplete v32 specification binding, entry pin or refusal proofs")
   unless ["Write.framed","Write.transport_sound","Write.alias_sound","Write.sound",
           "Satisfies.established","covers_state_sound","refine_sound","cover_edge_sound",
           "cast_sound","div_safe","neg_safe","predict_sound","mask_le","wrapping_sound",
@@ -474,7 +474,7 @@ def main (args : List String) : IO Unit := do
          ["third","successive","omission","maximum","consumer","reentry"].all
             (fun n => generic.contains s!"Refusal.generic_safety_{n}") do
     throw (IO.userError "incomplete safety authorization, inventory or consumer binding proofs")
-  unless ["V31.inventory","V31.decode_linked","Loans.bracket","Memory.frame","opaque_step","blame_rewrite",
+  unless ["V31.inventory","V31.inventory32","V31.decode_linked","Loans.bracket","Memory.frame","opaque_step","blame_rewrite",
           "V31.floatCast_range","V31.floatCast_checked","V31.floatCast_frame",
           "V31.floatBits_adequate","V31.floatRead_sound",
           "V31.Layout.recordBuffer_sound","V31.recordLength_sound",
@@ -498,7 +498,7 @@ def main (args : List String) : IO Unit := do
        "vec_decode","vec_refusal","record_decode","stale_buffer","data_decode","data_frames",
        "borrow_decode","borrow_refusal","window_refusal",
        "floatCast_decode","floatCast_refusal","float_decode","float_refusal",
-       "floatBits_decode","floatBits_refusal","lanes_decode","lanes_refusal",
+       "floatBits_decode","floatBits_refusal","subopcodes32","lanes_decode","lanes_refusal",
        "enum_decode","enum_refusal","inactive_payload",
        "copied_decode","copied_refusal",
        "string_decode","drop_decode","stale_drop","stale_string",
