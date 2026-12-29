@@ -195,6 +195,7 @@ def main (args : List String) : IO Unit := do
     "Checks.WasmStructural",
     "Checks.WasmLinear",
     "Checks.WasmHeap",
+    "Checks.WasmFloat",
     "Checks.X64Elf",
     "Checks.X64Decode",
     "Checks.X64Machine",
@@ -630,6 +631,17 @@ def main (args : List String) : IO Unit := do
       ["invalidated","services","overlap","denied","get","set","pop","byte","load","store","call"].all
         (fun n => generic.contains s!"Refusal.wasm_heap_{n}") do
     throw (IO.userError "incomplete structural Wasm heap correspondence or refusal controls")
+  unless ["Covers.bind","Runs.bind","produce","arithmetic1","arithmetic2","arithmetic","compare","neg",
+          "abs","math","conversion","select_bits","from_int","saturate","clamp_value","to_int",
+          "batch","binary_lanes","select_lanes","sum_cons","fold_run","reduction","Live.assign",
+          "Live.gather","lanes_ok","operation_ok","fp_ok","arithmetic_vector","simd_ok","pass_ok",
+          "row_step","arm_ok","branch_ok","simulate","emitted","binding","compiled","launch",
+          "refinement","reflect","exact_result","correspondence"].all
+          (fun n => generic.contains s!"Oath.Wasm.Structural.Float.{n}") &&
+      ["reject_relaxed","payload"].all (fun n => generic.contains s!"Checks.Wasm.Float.{n}") &&
+      ["signal","elisions","opcode","copy","cast","neg","abs","select","order","lane","mask","relaxed"].all
+        (fun n => generic.contains s!"Refusal.wasm_float_{n}") do
+    throw (IO.userError "incomplete structural Wasm float and SIMD correspondence or refusal controls")
   unless ["Codec.number_exact","Codec.number_emit","Bits.pack_split","Inst.prefixes",
           "readInst_exact","readInst_encode","decode_encode","decode_exact","decode_suffix",
           "decode_append","decodeAt_bound","decodeAt_window","Inst.end_pc","Stream.walk_sound",
