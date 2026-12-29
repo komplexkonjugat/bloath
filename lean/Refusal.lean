@@ -20,6 +20,7 @@ import Oath.BIR.Release
 import Oath.BIR.Reference
 import Oath.BIR.Generic.ImmutableRefusal
 import Oath.Ground
+import Checks.Wasm
 
 /- Each refusal is universal in the candidate proof. The small closed
    reductions fix the counterexample in the decoded BIR machine. The
@@ -1545,6 +1546,44 @@ theorem ground_child :
     child.val = false ∧ ¬correct .f32 child.val payload ∧ ¬Checked bad :=
   ⟨rfl,Bool.false_ne_true,fun h => controls.2.2 h.sound⟩
 
+open Checks.Wasm in
+theorem wasm_section :
+    (Oath.Wasm.decode (guards.set 9 10)).isNone ∧ (Oath.Wasm.decode (guards.set 42 27)).isNone ∧
+    (Oath.Wasm.decode (guards.take 104)).isNone ∧ (Oath.Wasm.decode (guards ++ [0])).isNone ∧
+    (Oath.Wasm.decode (guards ++ [4,1,0])).isNone := by decide +kernel
+
+open Oath.Wasm in
+theorem wasm_leb :
+    u32 [128] = none ∧ u32 [128,128,128,128,128,0] = none ∧
+    u32 [255,255,255,255,16] = none ∧ i32 [128,128,128,128,8] = none ∧
+    i64 [128,128,128,128,128,128,128,128,128,1] = none ∧
+    s33 [128,128,128,128,16] = none := by decide +kernel
+
+-- A well-formed edit can still invalidate an earlier entry binding.
+open Oath.Wasm Checks.Wasm in
+theorem wasm_shifted :
+    (readEntry (guards.set 54 1) runName).isSome ∧
+    checkEntry (guards.set 54 1) runName expected = false ∧
+    (readEntry (guards.set 67 2) runName).isSome ∧
+    checkEntry (guards.set 67 2) runName expected = false := by decide +kernel
+
+open Oath.Wasm Checks.Wasm in
+theorem wasm_call :
+    (Oath.Wasm.decode (guards.set 54 3)).isNone ∧ (Oath.Wasm.decode (mixed.set 74 0)).isSome ∧
+    (readEntry (mixed.set 74 0) mixName).isNone := by decide +kernel
+
+open Checks.Wasm in
+theorem wasm_indices :
+    (Oath.Wasm.decode (guards.set 22 2)).isNone ∧ (Oath.Wasm.decode (guards.set 38 3)).isNone ∧
+    (Oath.Wasm.decode (guards.set 49 3)).isNone ∧ (Oath.Wasm.decode (mixed.set 103 2)).isNone ∧
+    (Oath.Wasm.decode (mixed.set 165 1)).isNone ∧ (Oath.Wasm.decode (mixed.set 173 1)).isNone := by decide +kernel
+
+open Checks.Wasm in
+theorem wasm_relaxed :
+    (Oath.Wasm.decode ((vector.set 63 0x80).set 64 2)).isNone ∧
+    (Oath.Wasm.decode ((vector.set 63 0x93).set 64 2)).isNone ∧
+    (Oath.Wasm.decode (vector.set 100 4)).isNone := by decide +kernel
+
 end Refusal
 
 #print axioms Refusal.refuse_entry
@@ -1681,6 +1720,12 @@ end Refusal
 #print axioms Refusal.ground_prefix
 #print axioms Refusal.ground_payload
 #print axioms Refusal.ground_child
+#print axioms Refusal.wasm_section
+#print axioms Refusal.wasm_leb
+#print axioms Refusal.wasm_shifted
+#print axioms Refusal.wasm_call
+#print axioms Refusal.wasm_indices
+#print axioms Refusal.wasm_relaxed
 #print axioms Refusal.cell_gap
 #print axioms Refusal.visits_run
 #print axioms Refusal.late_run
@@ -1754,6 +1799,8 @@ run_cmd
               ``Refusal.generic_safety_successive, ``Refusal.generic_safety_omission,
               ``Refusal.generic_safety_maximum, ``Refusal.generic_safety_consumer,
               ``Refusal.ground_stutter, ``Refusal.ground_prefix, ``Refusal.ground_payload, ``Refusal.ground_child,
+              ``Refusal.wasm_section, ``Refusal.wasm_leb, ``Refusal.wasm_shifted,
+              ``Refusal.wasm_call, ``Refusal.wasm_indices, ``Refusal.wasm_relaxed,
               ``Refusal.generic_safety_reentry] do
     for ax in ← collectAxioms thm do
       unless [``propext, ``Quot.sound].contains ax do

@@ -15,6 +15,7 @@ import Checks.LoopCertificates
 import Checks.CallCertificates
 import Checks.SafetyPlans
 import Checks.ReleaseCases
+import Checks.Wasm
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
 
@@ -1428,6 +1429,33 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.Ground.LoopExample.infinite
 #print axioms Oath.Ground.LoopExample.exits
 #print axioms Oath.Ground.LoopExample.spins
+#print axioms Oath.Wasm.fixed_exact
+#print axioms Oath.Wasm.frame_exact
+#print axioms Oath.Wasm.u32_bound
+#print axioms Oath.Wasm.signed_bound
+#print axioms Oath.Wasm.lookup_bound
+#print axioms Oath.Wasm.relaxed
+#print axioms Oath.Wasm.body_exact
+#print axioms Oath.Wasm.sections_exact
+#print axioms Oath.Wasm.parse_exact
+#print axioms Oath.Wasm.exact_bytes
+#print axioms Oath.Wasm.checked
+#print axioms Oath.Wasm.paired
+#print axioms Oath.Wasm.body_scope
+#print axioms Oath.Wasm.index_closure
+#print axioms Oath.Wasm.function_index
+#print axioms Oath.Wasm.calls
+#print axioms Oath.Wasm.locals
+#print axioms Oath.Wasm.lookup_mem
+#print axioms Oath.Wasm.definition_scope
+#print axioms Oath.Wasm.member
+#print axioms Oath.Wasm.entry_closure
+#print axioms Oath.Wasm.bound_entry
+#print axioms Oath.Wasm.shifted
+#print axioms Checks.Wasm.cold
+#print axioms Checks.Wasm.framed
+#print axioms Checks.Wasm.floats
+#print axioms Checks.Wasm.boundaries
 #print axioms Checks.Primes.bounded_spec
 #print axioms Checks.Primes.loop_adequate
 #print axioms Checks.Primes.pairs_iff
@@ -1523,6 +1551,7 @@ run_cmd
     let origin := env.header.moduleNames[idx.toNat]!
     let constructive := origin == `Oath.BIR.Wire || (`Oath.BIR.Generic).isPrefixOf origin ||
       (`Oath.Ground).isPrefixOf origin ||
+      (`Oath.Wasm).isPrefixOf origin || origin == `Checks.Wasm ||
       origin == `Oath.BIR.Release || origin == `Checks.ReleaseCases ||
       [``Oath.BIR.Validate.bound,``Oath.BIR.Validate.bound_checked].contains name ||
       origin == `Checks.Aggregates || origin == `Checks.CallStack || origin == `Checks.Floats ||

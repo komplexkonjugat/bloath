@@ -1,6 +1,7 @@
 import Checks.Runner
 import Checks.Translator
 import Oath.BIR.Generic.Decode
+import Checks.WasmTests
 
 /- Real linked v31 envelopes. The offsets below are in the fixtures,
    independent of the offsets computed by the reader. -/
@@ -57,6 +58,7 @@ private def refuse (name : String) (bytes : Bytes) : IO Unit := do
   require s!"v31: {name}" ((decodeModule bytes).isNone && (decode bytes).isNone)
 
 def tests : IO Unit := do
+  Wasm.tests
   let a ← faultBytes "double"
   let b ← faultBytes "views/call"
   require "v31 Report: signature, places, ownership, arithmetic and return" ((decodeModule a).any report)
