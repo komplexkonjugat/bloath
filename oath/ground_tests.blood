@@ -47,6 +47,16 @@ test "translation joins only the consumer selection and actual artifact roles" {
         let regenerated = "${std.json.encode(foreign.complete(base,image))}\n"
         assert (try k.join(base,image,foreign.document(),regenerated)) is .Err
     }
+    // Even matching documents cannot make an incomplete key ready.
+    for i in 0..4 {
+        let invalid = k.clone()
+        if i == 0 { invalid.exports.clear() }
+        if i == 1 { invalid.sources.clear() }
+        if i == 2 { invalid.leaves[1].unit = k.leaves[0].unit.clone() }
+        if i == 3 { invalid.leaves[1].release.target = other.target.clone() }
+        let regenerated = "${std.json.encode(invalid.complete(base,image))}\n"
+        assert (try invalid.join(base,image,invalid.document(),regenerated)) is .Err
+    }
 }
 
 test "translation distinguishes module and shared image headers from executables and archives" {

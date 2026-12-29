@@ -105,6 +105,47 @@ test "translation captures every checked release leaf and batch on both targets"
 }
 
 @timeout(secs: 120)
+test "translation binds source files without functions across package dependencies" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-translation-sources")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/workspace.blood","Workspace { members: [\"dep\",\"other\",\"app\",\"base\"] }")?
+    for name in ["dep","other","app","base"] { std.sys.Fs.make_dir_all("$dir/$name")? }
+    std.sys.Fs.write_atomic("$dir/other/package.blood","Package { name: \"other\" }")?
+    std.sys.Fs.write_atomic("$dir/other/unused.blood","namespace other\nconst UNUSED: u64 = 7\n")?
+    std.sys.Fs.write_atomic("$dir/base/package.blood","Package { name: \"base\" }")?
+    std.sys.Fs.write_atomic("$dir/base/defs.blood","namespace base\npub const STEP: u64 = 1\n")?
+    std.sys.Fs.write_atomic("$dir/dep/package.blood","Package { name: \"dep\", deps: [Dep { name: \"base\" }] }")?
+    std.sys.Fs.write_atomic("$dir/app/package.blood","Package { name: \"api\", deps: [Dep { name: \"dep\" }],
+        ffi: Ffi { symbols: [\"masked\"] } }")?
+    std.sys.Fs.write_atomic("$dir/app/export.blood","namespace api
+        @oath @export(\"masked\") pub fn masked(x: u64) -> u64 { (x ^ MASK) & dep.BITS }\n")?
+    let paths = ["app/export.blood","app/types.blood","base/defs.blood","dep/types.blood"]
+    let digests = Set.new<str>()
+    // Change one spelling at a time without changing either constant.
+    for (out,mask,bits) in [("initial","42","15"),("local","21 + 21","15"),("dependency","42","7 + 8")] {
+        std.sys.Fs.write_atomic("$dir/app/types.blood","namespace api\nconst MASK: u64 = $mask\n")?
+        std.sys.Fs.write_atomic("$dir/dep/types.blood","namespace dep\npub const BITS: u64 = $bits + base.STEP\n")?
+        let _ = invoke(exe,dir,["build","app","--release","--translation","--lto","off","--compare",out.clone()],0)?
+        let key = "$dir/$out/translation-key.json"
+        let sources = std.json.Value.parse(std.sys.Fs.read_text(key)?)?.get("sources")?
+        assert sources.len() == paths.len()
+        for i in 0..paths.len() {
+            let path = paths[i]
+            assert sources.at(i)?.get("path")?.as_str() == .Some(path.clone())
+            assert sources.at(i)?.get("text")?.as_str() == .Some(std.sys.Fs.read_text("$dir/$path")?)
+        }
+        let digest = file_sha256(key)?
+        assert digests.insert(digest.clone())
+        let receipt = std.json.Value.parse(std.sys.Fs.read_text("$dir/$out/translation.json")?)?
+        assert receipt.get("key_sha256")?.as_str() == .Some(digest)
+    }
+}
+
+@timeout(secs: 120)
 test "translation refuses unsupported profiles and mixed links without publication" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
@@ -112,6 +153,8 @@ test "translation refuses unsupported profiles and mixed links without publicati
     let temp = std.r#test.TempDir.with_prefix("oath-translation-profile")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
+    let store = invoke(exe,dir,["build","--std-store","store","--translation"],2)?
+    assert store.stderr.contains("--translation") && !std.sys.Fs.exists("$dir/store")?
     let pkg = "Package { name: \"api\", ffi: Ffi { symbols: [\"f\"] } }"
     std.sys.Fs.write_atomic("$dir/package.blood",pkg)?
     std.sys.Fs.write_atomic("$dir/f.blood","namespace api\n@oath @export(\"f\") pub fn f(x: u64) -> u64 { x ^ 1 }\n")?

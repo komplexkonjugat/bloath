@@ -198,14 +198,36 @@ priv fn FrozenTranslation.leaf(mut frozen: FrozenTranslation, c: CheckedUnit, pr
         authorization: if c.total { "total" } else { "safety" }, verified, release })
 }
 
+// A constant or type can disappear during lowering. Start with the
+// packages in the selected link, follow the ordinary manifest edges and
+// freeze all their observed source files, including files with no units.
+fn translation_paths(program: blood.drive_core.PkgProgram, reached: Set<str>) -> Vec<str> {
+    let packages = Set.new<blood.PackageId>()
+    for p in program.pkgs {
+        if reached.contains(p.root) && !(p.trust is .Std) { let _ = packages.insert(p.id) }
+    }
+    loop {
+        let before = packages.len()
+        for (owner,dep) in program.dependencies {
+            if packages.contains(owner) { let _ = packages.insert(dep) }
+        }
+        if packages.len() == before { break }
+    }
+    // The sealed store already binds std, including implicit runtime code.
+    for p in program.pkgs { if p.trust is .Std { let _ = packages.remove(p.id) } }
+    let paths = [f.path.clone() for f in program.files if packages.contains(blood.ingest.pkg_id_of_path(program.pkgs,f.path))]
+    paths.sort()
+    paths
+}
+
 fn CheckedBuild.freeze(checked: CheckedBuild, pr: Project, prog: blood.query.ClosedBundle,
                        plan: blood.emit.ShardPlan, inp: blood.emit.DirectEmitInput, inputs: BuildInputs,
-                       image: blood.Hash, link: blood.Hash, symbols: Option<Vec<str>>)
+                       image: blood.Hash, link: blood.Hash, symbols: Option<Vec<str>>, paths: Vec<str>)
     -> FrozenTranslation needs { std.sys.Fs } fails { Problem }
 {
     let bad = Problem { why: "incomplete translation selection" }
     let exports = symbols ?? fail bad
-    if exports.len() == 0 || checked.paths.len() == 0 ||
+    if exports.len() == 0 || paths.len() == 0 ||
        checked.captures.len()+checked.runtime.len() != prog.units.len() { fail bad }
     let s = inputs.store
     let k = blood.drive.k2_std_key(s.image,s.packages,s.paths,s.paths.len(),s.rows,s.rows_digest,
@@ -216,7 +238,7 @@ fn CheckedBuild.freeze(checked: CheckedBuild, pr: Project, prog: blood.query.Clo
         driver: blood.emit.cc_identity_digest(pr.cc).hex(), linker: link.hex(),
         manifest: pr.manifest.hex(), lock_checksum: inputs.lock.checksum.clone(), exports: exports.clone() }
     let remaining = 16u64*1024*1024
-    for path in checked.paths {
+    for path in paths {
         let bytes = std.sys.Fs.read_regular_bounded(project_path(pr.root,inputs.cache,path)?,remaining) ?? fail bad
         let text = std.bytes.to_str(bytes.view_of()) ?? fail bad
         if inputs.observed.get_cloned(path) != .Some(blood.query.as_digest(blood.ingest.source_digest(text))) { fail bad }

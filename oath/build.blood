@@ -93,7 +93,7 @@ fn project_command(args: Vec<str>) -> Option<u8>
     }
     if !(inv.cmd is .Build) {
         if inv.cmd is .BuildStdStore && (count != 0 || compare != 0 || translation != 0) {
-            std.sys.Stdio.write_err_bytes("UNKNOWN  --explain and --compare require a project build\n") ?? ()
+            std.sys.Stdio.write_err_bytes("UNKNOWN  --explain, --compare and --translation require a project build\n") ?? ()
             return .Some(2)
         }
         return .None
@@ -458,7 +458,8 @@ priv fn Project.build(pr: Project, inv: blood.drive.CliInvocation, mut tool: Com
     glue_labels(mut read,prog,mut inp)?
     let checked = pr.check_units(mut tool,mut read,link,prog,plan,mut inp,mut inputs)?
     let frozen: Option<FrozenTranslation> = if pr.translation {
-        .Some(checked.freeze(pr,prog,plan,inp,inputs,tool.id.image,native.link,symbols)?)
+        let paths = translation_paths(read.program,reached)
+        .Some(checked.freeze(pr,prog,plan,inp,inputs,tool.id.image,native.link,symbols,paths)?)
     } else { .None }
     let cold = try { blood.emit.emit_direct_cold_shards(plan,mut inp,false)? }
         catch { e => fail emission_problem(e) }

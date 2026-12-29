@@ -8,7 +8,6 @@ struct CheckedBuild {
     checked: u64 = 0
     details: str = ""
     captures: Vec<CheckedUnit> = []
-    paths: Vec<str> = []
     runtime: Vec<str> = []
 }
 
@@ -369,7 +368,6 @@ fn Project.check_units(pr: Project, mut tool: Compiler, mut read: blood.drive.Qv
     if pr.translation { checked.runtime = translation_runtime(prog,link,scope,read.mounted_std)? }
     for row in functions {
         if !scope.members.contains(row.id) { continue }
-        if pr.translation && !checked.paths.contains(row.file) { checked.paths.push(row.file.clone()) }
         let root = scope.roots.get_view(row.id)
         let name = function_label(row.def)
         let path = project_path("",inputs.cache,row.file)?

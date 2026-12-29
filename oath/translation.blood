@@ -94,9 +94,15 @@ fn TranslationKey.complete(k: TranslationKey, baseline: TranslationArtifact, art
 fn TranslationKey.join(k: TranslationKey, baseline: TranslationArtifact, artifact: TranslationArtifact,
                        key: [u8], receipt: [u8]) fails { Problem } {
     let bad = Problem { why: "translation key or completion differs from the checked emission" }
-    if k.leaves.len() == 0 || k.profile != translation_profile(k.target)? ||
-       baseline.role != "baseline" || artifact.role != "optimized" ||
-       !std.bytes.eq(key,k.document()) || !std.bytes.eq(receipt,"${std.json.encode(k.complete(baseline,artifact))}\n") {
+    if k.leaves.len() == 0 || k.exports.len() == 0 || k.sources.len() == 0 ||
+       k.profile != translation_profile(k.target)? || baseline.role != "baseline" || artifact.role != "optimized" {
+        fail bad
+    }
+    let units = Set.new<str>()
+    for leaf in k.leaves {
+        if leaf.release.target != k.target || !units.insert(leaf.unit.clone()) { fail bad }
+    }
+    if !std.bytes.eq(key,k.document()) || !std.bytes.eq(receipt,"${std.json.encode(k.complete(baseline,artifact))}\n") {
         fail bad
     }
 }
