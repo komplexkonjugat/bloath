@@ -17,9 +17,9 @@ The [Lean project](lean/README.md) proves the soundness of the calculus and a se
 
 ## Extending Blood
 
-**Every valid Blood program should remain valid unchanged.** Blood Oath 0.7.2 embeds [Blood 0.0.25](https://github.com/anomalyco/blood/tree/v0.0.25) with a [49-line patch](integration/blood-0.0.25.patch). The patch exposes the ordinary driver and recognizes a bare `@oath` on functions. Naming a function explicitly lets a project use unmarked source with stock Blood. Dependent types currently live in separate `.proof` files.
+**Every valid Blood program should remain valid unchanged.** Blood Oath 0.7.4 embeds [Blood 0.0.26](https://github.com/anomalyco/blood/tree/v0.0.26) with a [49-line patch](integration/blood-0.0.26.patch). The patch exposes the ordinary driver and recognizes a bare `@oath` on functions. Naming a function explicitly lets a project use unmarked source with stock Blood. Dependent types currently live in separate `.proof` files.
 
-The [compatibility tests](integration/cli_tests.blood) exercise ordinary packages with both compilers, including Blood's unmodified core tests and dot calls whose visibility changes with the [package dependencies](https://github.com/anomalyco/blood/blob/v0.0.25/docs/guide/packages.md). Verification respects the target's toolchain pin and the compiler's namespace rules for external packages.
+The [compatibility tests](integration/cli_tests.blood) exercise ordinary packages with both compilers, including Blood's unmodified core tests and dot calls whose visibility changes with the [package dependencies](https://github.com/anomalyco/blood/blob/v0.0.26/docs/guide/packages.md). Verification respects the target's toolchain pin and the compiler's namespace rules for external packages.
 
 ### Program validity and verification policy
 
@@ -222,9 +222,9 @@ together.
 
 Ordinary Blood programs can loop, mutate state, perform I/O, and fail. The kernel must be able to compare types without running an arbitrary Blood program. A diverging computation cannot serve as a proof of an arbitrary proposition. Reasoning about such a computation requires a model of its behavior.
 
-Blood's [typed effects](https://github.com/anomalyco/blood/blob/v0.0.25/docs/guide/effects.md) and [linear resources](https://github.com/anomalyco/blood/blob/v0.0.25/docs/guide/ownership.md#linear-types) give that model a starting point. For an upload function, `needs { std.sys.Fs }` identifies the service. A proof about permitted writes also needs a specification of the filesystem operations and the authority attached to each path.
+Blood's [typed effects](https://github.com/anomalyco/blood/blob/v0.0.26/docs/guide/effects.md) and [linear resources](https://github.com/anomalyco/blood/blob/v0.0.26/docs/guide/ownership.md#linear-types) give that model a starting point. For an upload function, `needs { std.sys.Fs }` identifies the service. A proof about permitted writes also needs a specification of the filesystem operations and the authority attached to each path.
 
-A cleanup proof must distinguish normal returns, declared failures, and traps. Blood runs `defer` on structured exits, but [traps skip it](https://github.com/anomalyco/blood/blob/v0.0.25/docs/guide/effects.md#defer-and-errdefer). A proof about a file's state must also respect ownership: reasoning about a handle twice cannot grant permission to close it twice.
+A cleanup proof must distinguish normal returns, declared failures, and traps. Blood runs `defer` on structured exits, but [traps skip it](https://github.com/anomalyco/blood/blob/v0.0.26/docs/guide/effects.md#defer-and-errdefer). A proof about a file's state must also respect ownership: reasoning about a handle twice cannot grant permission to close it twice.
 
 ## Checking Blood contracts
 
@@ -271,7 +271,7 @@ the same smaller depth, and the proof must justify adding the two results.
 This proves termination in the model without imposing a fixed recursion
 limit on all inputs.
 
-Blood [lowers a failed postcondition to a trap](https://github.com/anomalyco/blood/blob/v0.0.25/compiler/check/contracts/requires.blood#L637-L710). Consider:
+Blood [lowers a failed postcondition to a trap](https://github.com/anomalyco/blood/blob/v0.0.26/compiler/check/contracts/requires.blood#L680-L768). Consider:
 
 ```blood
 fn broken() -> u8
@@ -356,7 +356,7 @@ Check bypasses the mathematical frontend and the Blood compiler's BIR model.
 
 The Blood CLI relies on its [translator](oath/trace.blood) to cover every reachable path. If it skips a branch that traps, every proof it requests could still be valid. The verifier is not a sandbox for running hostile Blood packages or build scripts.
 
-**Independent scalar check.** The [Lean bridge](lean/README.md#scalar-bir-adequacy) takes BIR v31 octets, checked tables and a consumer-selected specification. It reconstructs the run from the decoded instructions, checks the expanded definitions and both theorem statements, and proves that the run agrees with a deterministic machine. The proofs for [`remaining`, `midpoint_u32` and `double`](lean/ScalarReplay.lean) and for the [`countdown` and `repeated` loops](lean/LoopSemantics.lean) require no assumption about the Blood translator. [Fault injections](docs/BRIDGE.md#translator-faults) exercise this distinction with fresh, well-typed proofs.
+**Independent scalar check.** The [Lean bridge](lean/README.md#scalar-bir-adequacy) takes BIR v32 octets, checked tables and a consumer-selected specification. It reconstructs the run from the decoded instructions, checks the expanded definitions and both theorem statements, and proves that the run agrees with a deterministic machine. The proofs for [`remaining`, `midpoint_u32` and `double`](lean/ScalarReplay.lean) and for the [`countdown` and `repeated` loops](lean/LoopSemantics.lean) require no assumption about the Blood translator. [Fault injections](docs/BRIDGE.md#translator-faults) exercise this distinction with fresh, well-typed proofs.
 
 The [word semantics](lean/Oath/BIR/Words.lean) prove agreement between
 the transparent fold and natural-number bit operations. The eight
@@ -385,7 +385,7 @@ specification and successful validation against the actual bytes. For a
 refutation, the checked pointwise proof and a disagreeing machine execution
 rule out every positive graph for that specification and program.
 
-The diagram shows the separate inputs to the independent check. Agreement with Blood's implementation of v31, selection of the intended source and specification, and support for other BIR fragments remain open. The ordinary `prove` and `replay` commands run without Lean.
+The diagram shows the separate inputs to the independent check. Agreement with Blood's implementation of v32, selection of the intended source and specification, and support for other BIR fragments remain open. The ordinary `prove` and `replay` commands run without Lean.
 
 ```mermaid
 flowchart TD
@@ -438,7 +438,7 @@ The long-term goal includes verifying Blood's self-hosted compiler. A proof abou
 
 A proof of `midpoint` alone leaves its callers unchecked. A whole-program verdict would require proofs for `main` and all reachable code, including dependencies and the standard library. An ordinary build without proofs carries only Blood's existing guarantees.
 
-The compiler should derive routine safety proofs from Blood's ownership checks. The kernel must check those proofs, including for operations that require [`std.Unsafe`](https://github.com/anomalyco/blood/blob/v0.0.25/docs/guide/ffi.md#imports-extern-service).
+The compiler should derive routine safety proofs from Blood's ownership checks. The kernel must check those proofs, including for operations that require [`std.Unsafe`](https://github.com/anomalyco/blood/blob/v0.0.26/docs/guide/ffi.md#imports-extern-service).
 
 Given a correct trusted base and the stated machine and runtime assumptions, the goal for a verified executable is:
 
@@ -448,7 +448,7 @@ Given a correct trusted base and the stated machine and runtime assumptions, the
 
 Resource exhaustion can still abort a run, including at a call that runs out of stack. A verdict alone gives no bounds on time or memory use and no protection against side channels. A proof about I/O describes the requests and responses in the model. For example, a successful write need not mean the bytes survived a power failure.
 
-The verifier currently refuses unverified [foreign functions](https://github.com/anomalyco/blood/blob/v0.0.25/docs/guide/ffi.md). Allowing a foreign contract as an explicit assumption would require a separate trust policy. Such a verdict would have to list the assumption and stop at BIR. The linked foreign implementation and its interaction with the executable would remain outside the proof.
+The verifier currently refuses unverified [foreign functions](https://github.com/anomalyco/blood/blob/v0.0.26/docs/guide/ffi.md). Allowing a foreign contract as an explicit assumption would require a separate trust policy. Such a verdict would have to list the assumption and stop at BIR. The linked foreign implementation and its interaction with the executable would remain outside the proof.
 
 ## First milestones
 
