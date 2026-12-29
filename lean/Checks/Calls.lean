@@ -1,6 +1,6 @@
 import Checks.Loops
 
-/- Exercise the full linked v31 envelopes. Offsets are relative to the
+/- Exercise the full linked v32 envelopes. Offsets are relative to the
    packed function, after variable-length hashes and the frame length. -/
 namespace Checks
 open Oath Oath.BIR

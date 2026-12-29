@@ -296,6 +296,7 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Slice.Total.bound
 #print axioms Oath.BIR.Slice.Total.refuse
 #print axioms Oath.BIR.Generic.V31.inventory
+#print axioms Oath.BIR.Generic.V31.inventory32
 #print axioms Oath.BIR.Generic.V31.floatCast_range
 #print axioms Oath.BIR.Generic.V31.floatCast_checked
 #print axioms Oath.BIR.Generic.V31.floatCast_frame
@@ -394,6 +395,7 @@ import Lean.Util.CollectAxioms
 #print axioms Checks.Multisite.float_refusal
 #print axioms Checks.Multisite.floatBits_decode
 #print axioms Checks.Multisite.floatBits_refusal
+#print axioms Checks.Multisite.subopcodes32
 #print axioms Checks.Multisite.lanes_decode
 #print axioms Checks.Multisite.lanes_refusal
 #print axioms Checks.Multisite.enum_decode

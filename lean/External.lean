@@ -151,7 +151,7 @@ def main (args : List String) : IO Unit := do
   let names := names ++ refusals
   let generic := names.filter fun n => n.startsWith "Oath.BIR.Generic." ||
     n.startsWith "Checks.Multisite." || n.startsWith "Refusal.batch_"
-  unless ["V31.inventory","Loans.bracket","Memory.frame","opaque_step","blame_rewrite",
+  unless ["V31.inventory","V31.inventory32","Loans.bracket","Memory.frame","opaque_step","blame_rewrite",
           "V31.floatCast_range","V31.floatCast_checked","V31.floatCast_frame",
           "V31.FloatOp.sound","V31.floatBits_adequate","V31.Lanes.adequate","V31.floatRead_sound",
           "V31.Layout.recordBuffer_sound","V31.recordLength_sound",
@@ -172,7 +172,7 @@ def main (args : List String) : IO Unit := do
        "vec_decode","vec_refusal","record_decode","stale_buffer","data_decode","data_frames",
        "borrow_decode","borrow_refusal","window_refusal",
        "floatCast_decode","floatCast_refusal","float_decode","float_refusal",
-       "floatBits_decode","floatBits_refusal","lanes_decode","lanes_refusal",
+       "floatBits_decode","floatBits_refusal","subopcodes32","lanes_decode","lanes_refusal",
        "enum_decode","enum_refusal","inactive_payload",
        "copied_decode","copied_refusal",
        "string_decode","drop_decode","stale_drop","stale_string",

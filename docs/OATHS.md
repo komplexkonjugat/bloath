@@ -251,7 +251,7 @@ to the selected program.
 
 `--emit-bir` also writes `build/double.bir`. The [independent scalar
 check](../lean/README.md#scalar-bir-adequacy) uses the packaged example's
-v31 envelope and relocated graph. It pins the two definition bodies,
+v32 envelope and relocated graph. It pins the two definition bodies,
 proves their mathematical meanings and derives a normal return of `2*x`
 for every `x ≤ 1000000`, including `10` at the admission witness. The
 consumer still selects the intended Oath and approves its hash.
@@ -554,11 +554,15 @@ Different private lemmas can also change the `.ogs` digest.
 
 ### Compatibility
 
-Blood Oath 0.7.2 keeps the existing mathematical oath hashes and
-`oath-bir-v4`. `oath`, `--oath`, `--right-oath` and `--expect-oath`
+Blood Oath 0.7.4 keeps the existing mathematical oath hashes and
+`oath-bir-v4`. A Blood reference includes the compiled BIR in its oath
+hash. When upgrading from 0.7.3, review the reference and pin it again
+with Blood 0.0.26.
+
+`oath`, `--oath`, `--right-oath` and `--expect-oath`
 are the current spellings. `claim`, `--frozen`, `--right-frozen` and
 `--expect-claim` remain available for existing scripts. The JSON
 `claim` field duplicates `oath_hash`. Version 1 accepts `"mode":"oath"`
 and the earlier `"mode":"frozen"` used in the distributed examples.
-Regenerate linked certificates and counterexamples with the new compiler
-image. An unchanged BIR digest alone cannot authorize an old certificate.
+Regenerate linked Certificates and Counterexamples with the new compiler
+image. An unchanged BIR digest alone cannot authorize an old Certificate.

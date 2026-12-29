@@ -274,27 +274,27 @@ priv fn emitted(dir: str, o: std.json.Value, target: str, ext: str, offset: u64,
     // Checks.Optimization reconstructs these two envelopes independently
     // from the verification link and checks them in the standalone process.
     let (before,after) = if bounded && target == WEB_TARGET {
-        ("31534859a7d2d5ee567f1496ada2c50ccf3cf2cea54dd3c4a57bc37b492a35e9",
-         if outer { "47d8c0db939ce673f076e26ff9bc159164ef6f630d9135f898bea9bd222123f4" }
-         else { "d7905fb4287b3806ddd8fd321bcda09fbfb09a1b7e9cbb5754016afe4064597f" })
+        ("7024e49ca67daf32780ef6d368e2512551a83f7e1c819e0f421449326de04844",
+         if outer { "4fd00b3ffbedc2e5fbd94ef596942749f2b99e14ee9e17f8948c0925f1daa2e8" }
+         else { "a56c30dbb2f29f6f4145f52df15e4d6fb16d82a330159304a1bdef38e7c17f41" })
     } else if bounded {
-        ("d73eb2a9ab7980a4c5ba32a2b3db8c65bc7614f74e6aea03465ae0519effd674",
-         if outer { "1e3fb13386f3c702acd5ae586f701fe1da40a657fc2eeafbcbd524b171036ece" }
-         else { "85ce01ab6a469e6cf57004be5641bf1474fff8d3852e1b8b576c07d11d7dfce5" })
+        ("8a8123144b7c51aad483d71dcc650cbe63f4ce5d9a4117b678e30b8f5f7cec36",
+         if outer { "84eba3125da7937a33fc95eb87b70d848ca251ab6e5acd48cb9431fd1f1dbbd5" }
+         else { "c7c1772dd931525add2d44997a9ce697577b05e36ff83e099b6ae8da125a9774" })
     } else if !search && target == WEB_TARGET {
-        ("fd10854b680e3c22551004347199fae213dda8a1e714092d9c825e4117b4bdd3",
-         if outer { "56d477f8665db972369026ef27054b91e0776f1417c1d9ddc00bb9954b4c59f2" }
-         else { "cef1a2c2ffef903f0988a4ecf89efcc7655a7d190af374d6bbef3673af8457b3" })
+        ("eb69fee5e665705f63d64b7b78d5fcf050715f2fc747b788f4e60ab45a6c233a",
+         if outer { "75910f2dfc04682650070d847a8dac75cf435da0c34eac662a9716e9e6668a10" }
+         else { "1f1fe46d2940ef6b0f293466aee5f1febe2f1e434cc25d41f60a10356314c2ea" })
     } else if !search {
-        ("3b77807b3bc43a230eacc18d52ab6a5f9ec66f020eb2094e44751cb8f0a486df",
-         if outer { "1023a76b211caf2142484399dc0e3072ed6c30671184a8cfc257762d0f8e52cc" }
-         else { "0a70bff425fad31c0217f4e0d3845e023f45bf46038e2f561aec1f3363a6247a" })
+        ("0a1a810ba4ad84cdce23d0eb851d0b7ab0121011eba08ce9875f63c5d5eb5afe",
+         if outer { "ffe4c60dbb2dc8a3b3452254f657a58b11df3b8c2adb374a3fc22da1dec272e5" }
+         else { "efe576be12b693bcdcaa1e4c405d461ed8f21a6091fee968c909f56486ee373a" })
     } else if target == WEB_TARGET {
-        ("c06562b3df2b6f9241bc4c906523ee03548ee47a36b3149745dc29d17e97e945",
-         "b183169068d1f9d3f189787dcbaff18db68fa2a88450089643ed9021f65a8501")
+        ("661d0d215bb859d1d824edbe21e55465966a75a485385329baaa61fc49b84ac1",
+         "2598b3edf37afb39e30064f9e4576cf32f26633114ab262ccea69476cd384237")
     } else {
-        ("2271f6d696736562d0f757c1f115a1f0bf18bb4bc2f276baab8e3491b65e8dfb",
-         "7d332645d3b89dc37ab0e8c32a5f979b82e459d90dd3772aaadc5f323c7b579c")
+        ("b3e5ed093d967b50a587ea6d515f282adf9bf38aa490d03e54b3e78efb04d229",
+         "c1ea320fa1c77426bbd3f88e0cd8b21be6f0f003670c68214db06f7df9d24076")
     }
     assert r.get("original_sha256")?.as_str() == .Some(before) && r.get("candidate_sha256")?.as_str() == .Some(after)
     for name in ["baseline","optimized"] {
@@ -303,6 +303,10 @@ priv fn emitted(dir: str, o: std.json.Value, target: str, ext: str, offset: u64,
         assert b.get("sha256")?.as_str() == .Some(file_sha256("$dir/$name.$ext")?)
         assert b.get("bytes")?.as_u64() == .Some(std.sys.Fs.read("$dir/$name.$ext")?.len())
         assert b.get("shard_sha256")?.as_str() == .Some(file_sha256("$dir/$name.ll")?)
+        if target == WEB_TARGET {
+            let key = if name == "baseline" { "exported_shard_sha256" } else { "replacement_shard_sha256" }
+            assert r.get(key)? == b.get("shard_sha256")?
+        }
         let ir = std.sys.Fs.read_text("$dir/$name.ll")?
         if search {
             let address = if target == WEB_TARGET { "getelementptr i32" } else { "getelementptr inbounds i32" }
@@ -314,7 +318,17 @@ priv fn emitted(dir: str, o: std.json.Value, target: str, ext: str, offset: u64,
             let cmp = if bounded { "ule" } else { "ugt" }
             assert ir.contains("icmp $cmp i32 %r_1, 10000000")
             assert ir.contains("call void @__blood_trap_requires_violation") == bounded
-            assert ir.contains("!prof !2") && ir.contains("!2 = !{!\"branch_weights\", i32 10000, i32 1}")
+            // Only the literal initializer branch folds in a Wasm release.
+            // The input guard or fallback must still branch on the caller's n.
+            let entry = if bounded { "label %bb_1, label %bb_21, !prof !2" } else { "label %bb_2, label %bb_3" }
+            assert ir.contains("br i1 %r_2, $entry\n")
+            let (reg,ok,trap) = if bounded { ("89","20","22") } else { ("92","23","24") }
+            let edge = if target == WEB_TARGET { "br label %bb_$ok" }
+                else { "br i1 %r_$reg, label %bb_$ok, label %bb_$trap, !prof !2" }
+            assert ir.contains("%r_$reg = icmp eq i64 625000, 625000\n  $edge\n")
+            let weights = (if bounded { 1u64 } else { 0u64 }) + (if target == WEB_TARGET { 0u64 } else { 1u64 })
+            assert std.text.count(ir,"!prof !2") == weights
+            assert ir.contains("!2 = !{!\"branch_weights\", i32 10000, i32 1}") == (weights > 0)
             let (left,right) = if bounded { ("22","54") } else { ("24","56") }
             assert ir.contains("icmp uge i64 %r_$left, 625000") == (name == "baseline" || !outer)
             assert ir.contains("icmp uge i64 %r_$right, 625000") == (name == "baseline" || outer)
@@ -411,7 +425,7 @@ test "O2 refuses an unsigned export with only the upper guard proved" provide {
         std.sys.Fs.write("$dir/$file",std.sys.Fs.read("$fixed/$file")?)?
     }
     let args: Vec<str> = ["prove","release","example.apply","--reference","limited.blood","--witness","7","--expect-oath",
-                          "e3e8bb4cfdb1e5eb0d2e0d03afb6465d27ec6abca139b6397f0de15d0da0f3ca",
+                          "e5b667f8cdca5e3a45fcc5652d1819bc0766e9ea595e6ada4b32513885fc74d9",
                           "--cache","cache","--budget","0","--explain-opt","--opt-site","0.2.3"]
     args.append_move(executable(WEB_TARGET,"refused","remainder"))
     for cached in [false,true] {

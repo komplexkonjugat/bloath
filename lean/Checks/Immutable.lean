@@ -38,7 +38,7 @@ private def wire (bytes : List Nat) (nr : Nat) (edits : List (Int × Nat)) : IO 
   require "Library is distinct from Report" ((BIR.decode bytes).isNone && (Slice.decode bytes).isSome)
   for i in [:bytes.length] do
     require s!"truncated Library {nr}: {i}" (Slice.decode (bytes.take i)).isNone
-  for b in [bytes.set 4 30,bytes.set 4 32,bytes.set 30 1,bytes.set 32 1,bytes ++ [0],
+  for b in [bytes.set 4 30,bytes.set 4 31,bytes.set 4 33,bytes.set 30 1,bytes.set 32 1,bytes ++ [0],
             bytes.take 5 ++ [128+bytes[5]!,0] ++ bytes.drop 6,List.replicate 65537 0] do
     require "malformed immutable envelope" (Slice.decode b).isNone
   for (i,v) in edits do
@@ -46,13 +46,13 @@ private def wire (bytes : List Nat) (nr : Nat) (edits : List (Int × Nat)) : IO 
   return f
 
 private def bounds (bytes : List Nat) : IO Unit := do
-  let f ← wire bytes 3 [(-16,6),(-4,1),(-2,205),(59,1),(71,2),(110,1),(113,1),(114,0),
+  let f ← wire bytes 3 [(-16,6),(-4,1),(-2,206),(59,1),(71,2),(110,1),(113,1),(114,0),
     (116,2),(117,3),(118,1),(121,37),(123,1),(125,1),(126,2),(127,3),(128,1),(128,3)]
   -- Edit both Index records (ownership and LoadPlace) and the literal
   -- subscript. A maximum adds a byte to each, including to the frame size.
   let atTwo := bytes.set (f+106) 2
   let bounded := fun (m : Nat) => (atTwo.take (f+118) ++ [2,m] ++
-    (atTwo.drop (f+119)).take 9 ++ [2,m] ++ atTwo.drop (f+129)).set (f-2) 206
+    (atTwo.drop (f+119)).take 9 ++ [2,m] ++ atTwo.drop (f+129)).set (f-2) 207
   let proved := (atTwo.set (f+118) 1).set (f+128) 1
   for (kind,b) in [(Bounds.checked,atTwo),(.proved,proved),(.indexMax 1,bounded 1),(.indexMax 2,bounded 2)] do
     let p ← image b

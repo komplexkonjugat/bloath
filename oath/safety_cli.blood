@@ -176,8 +176,8 @@ priv fn SafetyReview.argument_bounds(mut s: SafetyReview, args: Vec<compiler.Bir
 
 // Blood lowers [value; N] to a comparison of the written length with
 // the array length, even when both are the same literal. For a guarded
-// proof, check every incoming edge to that bounds trap. Keep the branch
-// and the trap in the executable. A guard-free proof never uses this case.
+// proof, check every incoming edge to that bounds trap. This grants no
+// edit. A Wasm release can separately check a fold made by stock Blood.
 priv fn constant_length_trap(f: compiler.BirFunction, trap: u32) -> bool {
     if trap == 0 { return false }
     let found = false
@@ -271,7 +271,7 @@ fn SafetyReview.inventory(mut s: SafetyReview, f: compiler.BirFunction, types: V
                           data: SafetyData = SafetyData {}) {
     if f.budget is .Some { s.unmodeled_once("function budget") }
     for b in f.blocks {
-        // The terminator follows the last instruction in the v31 frame.
+        // The terminator follows the last instruction in the v32 frame.
         let end = OptSite { definition: f.def, frame: 0, block: b.id.to_u64(), instruction: b.insts.len() }
         match b.term {
             .Trap { kind: .RequiresViolation, origin } if entry == .Some(f.def) && entry_requirement(f,source,b.id,origin) => {}

@@ -62,12 +62,42 @@ fn test_candidate(p: Program, dst: Vec<u8>) -> Program fails { std.Malformed } {
     q
 }
 
+// Exercise the fold independently of the emitter with the small array
+// fixture. The store keeps its coordinates but its old byte offset is stale.
+priv fn check_length_fold(p: Program, site: OptSite) fails { Problem } {
+    let w = opt_wire(p.module.bytes.view_of(),p.platform,false)?
+    assert (try pruned_bytes(w)) is .Err
+    w.wire.target = "wasm32-unknown-unknown"
+    w.wire.module.strings = [w.wire.target.clone()]
+    let before = w.encode()?
+    let src = pruned_bytes(w)?
+    let stale = safety_image(before.view_of())?.request(site)?
+    let current = safety_image(src.view_of())?.request(site)?
+    assert current.instruction == stale.instruction && current.spans[0].start < stale.spans[0].start
+    let dst = batch_bytes(src.view_of(),[current.clone()])?
+    validate_batch(src.view_of(),dst.view_of(),[current])?
+    assert (try validate_batch(src.view_of(),dst.view_of(),[stale])) is .Err
+    let b = w.wire.module.functions[0].function.blocks[0]
+    let .Branch { else_bb, .. } = b.term else { fail Problem { why: "missing initializer" } }
+    let i = b.insts.len()-2
+    let .Const { dst: reg, value: .Scalar { scalar, bits } } = b.insts[i].op else {
+        fail Problem { why: "missing array length" }
+    }
+    let unequal = w.clone()
+    unequal.wire.module.functions[0].function.blocks[0].insts[i].op =
+        .Const { dst: reg, value: .Scalar { scalar, bits: bits+1 } }
+    assert (try pruned_bytes(unequal)) is .Err
+    w.wire.module.functions[0].function.blocks[1].term = .Jump { target: else_bb }
+    assert (try pruned_bytes(w)) is .Err
+}
+
 test "O1 rejects wrong coordinates operands framing CFG and hidden second edits" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
     let p = compile(std.sys.Fs.read_text("lean/Checks/owned/cells.blood")?,"demo.cells")?
     let src = p.module.bytes.view_of()
     let (edit,b) = test_edit(p,"0.1.7")?
+    check_length_fold(p,edit.site)?
     assert edit.operation.slot == .Some(1u32) && edit.operation.registers == [6u32,7u32]
     assert edit.operation.origin == .Some(4u32) && edit.spans == [octet("bounds",473,0,1)]
     for i in 0..11 {
@@ -95,7 +125,7 @@ test "O1 rejects wrong coordinates operands framing CFG and hidden second edits"
         if i == 5 { other.push(0) }
         if i == 6 { let _ = other.pop()? }
         if i == 7 { other[30] = 2 }
-        if i == 8 { other[4] = 32 }
+        if i == 8 { other[4] = 31 }
         assert (try validate_edit(src,other.view_of(),p.platform,false,false,edit)) is .Err
     }
     let q = test_candidate(p,b)?
@@ -156,7 +186,7 @@ test "O1 checks later visits of a nested store even after earlier success" provi
     assert place_gap(q,t,3)
 }
 
-test "O1 derives v31 fields for wide slots register ids and origins" {
+test "O1 derives v32 fields for wide slots register ids and origins" {
     let place = compiler.BirPlace { root: 128, projections: [.Index { index: 129, elem_ty: 0, bounds: .Checked }] }
     let ty: Vec<compiler.BirTypeNode> = [.Scalar { scalar: .U8 }]
     let load = compiler.BirInst { ownership: .Some(.Copy { dst: 128, access: .Root { at: place.clone() } }),

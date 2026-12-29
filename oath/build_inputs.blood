@@ -52,7 +52,7 @@ fn BuildInputs.check_store(inputs: BuildInputs, dest: Option<std.sys.FileId>)
     // QueryStd.key is only the row key. Require the complete original
     // manifest identity and rehash all three tables under that seal.
     let key = blood.drive.k2_std_key(initial.image,initial.packages,initial.paths,initial.paths.len(),
-        initial.rows,initial.rows_digest,initial.pack_digest,initial.catalog,initial.sources,initial.key)
+        initial.rows,initial.rows_digest,initial.pack_digest,initial.catalog,initial.sources,initial.key,initial.source_tree)
     let m = (blood.drive.k2_std_manifest(mut disk,initial.dir) ?? fail bad) ?? fail bad
     if !blood.drive.k2_manifest_ok(m,initial.image) || m.key != key || m.dev_runtime != initial.dev_runtime { fail bad }
     disjoint(dest,"$root/${blood.drive.K2_MANIFEST_NAME}")?

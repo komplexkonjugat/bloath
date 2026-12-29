@@ -1,6 +1,6 @@
 import Oath.BIR.CFG
 
-/- Independent reader for a deliberately narrow BIR v31 profile. One
+/- Independent reader for a deliberately narrow BIR v32 profile. One
    Report entry, closed pure direct calls, integer words and i64 pairs.
    SliceDecode also uses the frame reader with the Library profile.
    The input is a list of octets so that the *wire decode itself* can be
@@ -614,6 +614,7 @@ def functionBody (types : List Ty) (id first stop : Nat) (library := false) : Re
   guard (id = 0 ∨ exported.isNone)
   expect 255
   zeros 2
+  expect 1 -- ForkRole.Ordinary
   expect 1 -- BirFrames
   guard ((← uint) = ns)
   zeros ns
@@ -685,7 +686,7 @@ def link (bodies : List Body) (name : List Nat) : Option Program := do
 -- entry and an empty ABI plan. Ordinary verification still requires Report.
 def scalarEnvelope (release : Bool) : Read (Annotated Program) := do
   let size := (← get).length
-  [66,73,82,1,31].forM expect
+  [66,73,82,1,32].forM expect
   let target ← text
   expect (if release then 2 else 1)
   zeros 5 -- capacity, bounds, entry, arena, process

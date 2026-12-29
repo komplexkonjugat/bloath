@@ -29,7 +29,7 @@ def program (name : List Nat) (b : Body) : Program :=
 
 def libraryEnvelope (release : Bool) : Read (Annotated Image) := do
   let size := (← get).length
-  [66,73,82,1,31].forM expect
+  [66,73,82,1,32].forM expect
   let target ← text
   expect 2 -- Library
   zeros 5 -- capacity, unchecked_bounds, selected entry 0, arena, process
