@@ -647,6 +647,16 @@ def operands (l : Layout) (own : Option Ownership) : Op → Read Decoded
   | .CarryArith => external (ids 1 *> skip (tag 11) *> flag *> ids 3)
   | .BufPushWithinCap => external (ids 2 *> place *> ids 1)
   | .VolatileLoad | .VolatileStore => external (ids 2 *> skip (tag 4))
+  | .Fork => external do
+    match ← tag 5 with
+    | 0 => ids 3; maybe -- Open
+    | 1 => ids 4 -- Seal
+    | 2 => ids 2 -- ReadToken
+    | 3 => -- Publish
+      ids 2
+      if (← tag 2) = 0 then ids 1
+      maybe
+    | _ => ids 2 -- DropBox
 
 -- Keep the source opcode and transfer until block decoding. Several
 -- distinct operations can resolve to the same pure action.
@@ -655,7 +665,7 @@ def instruction (l : Layout) : Read (Instruction × Op × Option Ownership) := d
   let first := l.stop - bytes.length
   let own ← opt (ownershipAt l.stop)
   let origin ← opt uint
-  let some code := nth table (← byte) | failure
+  let some code := nth wireTable (← byte) | failure
   let decoded ← operands l own code
   let stop ← position l.stop
   skip u64

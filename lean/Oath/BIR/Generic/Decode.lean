@@ -1,6 +1,6 @@
 import Oath.BIR.Generic.Operations
 
-/- A structural reader for the linked v31 envelope, independent of the
+/- A structural reader for the linked v32 envelope, independent of the
    producer's offsets. The input is a consumer-selected, verified BIR
    module. This reader checks framing and resolves operands for the
    operational model; Blood's typing and ownership verification remain
@@ -49,7 +49,7 @@ def reprKind : Read Nat := do
   return k
 
 -- A counted load can deep-copy recursive cells. Recover the type graph
--- and the v31 Box marker independently of the compiler's ownership walk.
+-- and the v32 Box marker independently of the compiler's ownership walk.
 def fields : Read (List Nat × Bool) := do
   let ts ← vector do
     string
@@ -153,6 +153,7 @@ def tailFields : Read Bool := do
   skip byte
   flag
   skip (uint 65535)
+  expect 1 -- ForkRole.Ordinary
   return arena == 0 && fails.isNone && services.isEmpty && needs.isEmpty &&
     caps.isEmpty && muts.all List.isEmpty
 
@@ -181,7 +182,7 @@ def counted : Read Dimensions := do
 inductive EnumRole where
   | borrowed | copied | body | invalid
 
--- v31 uses ParamValue (2) and Local (0) for a by-value scrutinee,
+-- v32 uses ParamValue (2) and Local (0) for a by-value scrutinee,
 -- and a Temp (1) for the borrowed form. Never copy a variant payload.
 def EnumRole.entry (layout : EnumLayout) (param saved : Nat) : EnumRole → Bool
   | .borrowed => saved == 1
@@ -212,7 +213,7 @@ def blockAt (l : Layout) (nb j : Nat) : Read Block := do
   return ⟨rows.map Prod.fst,term,role⟩
 
 -- Slot, nominal definition and all variant arities for a single
--- read-only parameter. Obtain these from the actual v31 tables.
+-- read-only parameter. Obtain these from the actual v32 tables.
 abbrev EnumInput := Nat × Nat × List Nat
 
 structure Function where
@@ -457,7 +458,7 @@ structure Image where
 
 def envelope : Read Image := do
   let size := (← get).length
-  [66,73,82,1,31].forM expect
+  [66,73,82,1,32].forM expect
   let platform ← vector byte
   let abi ← tag 3
   skip u64

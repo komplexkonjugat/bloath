@@ -9,7 +9,7 @@ namespace Checks.Direct
 open Oath Oath.BIR
 
 private def host := "x86_64-unknown-linux-gnu"
-private def pin := "59bb32e2fb6aa0a66638ca42ce5cbf89ab2c106a649ecd4e7b74bce170e08477"
+private def pin := "5c478744e0dd6130ab1ee13568a23fed4de592179c4a0b8c1659dead761295bb"
 private def original := "oath_input:probe.original"
 private def copy := "oath_input:probe.copy"
 private def extent := "oath_input:probe.extent"
@@ -103,7 +103,7 @@ private def marked (r : Runner) (lean blood : String) : IO Unit := do
 -- No claim interpretation for either algorithm. The request names just
 -- the two entries, the ABI, the domain, and a concrete admission witness.
 private def primes (r : Runner) (dir : System.FilePath) : IO Unit := do
-  let hash := "8c27ec38068cbce37c96eea91a39b1b130e30d1c37027bbba1acf65e6beb084e"
+  let hash := "858bd8de4bdb2c3201daf80298bcc9766a7682643f84ed885a0edd5597018421"
   let trial := "oath_input:direct.trial"
   let packed := "oath_input:demo.packed"
   let mask := "oath_input:demo.mask"

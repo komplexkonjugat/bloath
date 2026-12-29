@@ -1,6 +1,6 @@
 import Oath.BIR.Generic.Machine
 
-/- Blood 0.0.25, bind.Pack v31. Opaque operations still have to be
+/- Blood 0.0.26, bind.Pack v32. Opaque operations still have to be
    parsed: guessing their lengths would let a payload masquerade as an
    editable instruction. All field positions use the enclosing frame end. -/
 namespace Oath.BIR.Generic.V31
@@ -36,7 +36,7 @@ inductive Op where
   | RtCellAddr | CurrentTid | TargetOs | RtSlicePtr | Crc32Ieee | CryptoAesCtrXor
   | CryptoGhashBlocks | CryptoSha512Blocks | RtFreeGuarded | CryptoSha1Blocks
   | RtBindBorrow | CarryArith | InterruptTake | CpuHas | BufPushWithinCap
-  | VolatileLoad | VolatileStore
+  | VolatileLoad | VolatileStore | Fork
 
 def table : List Op :=
   [.Const,.LoadConstDef,.QuoteDef,.Copy,.Unary,.Binary,.Cast,.MathUnary,
@@ -63,6 +63,11 @@ def table : List Op :=
    .VolatileLoad,.VolatileStore]
 
 theorem inventory : table.map Op.ctorIdx = List.range 127 := by decide +kernel
+
+-- v32 appends Fork without renumbering the existing opcodes.
+def wireTable := table ++ [.Fork]
+
+theorem inventory32 : wireTable.map Op.ctorIdx = List.range 128 := by decide +kernel
 
 def u64 := uint 0xffffffffffffffff
 

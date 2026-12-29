@@ -226,7 +226,7 @@ theorem Body.Verified.guard_step {b : Body} {mode : Bounds} (v : b.Verified know
   refine ⟨t,m,?_⟩
   cases mode <;> simp [supported,resolveCall,guard,execute,checked,checked.resolve,ok] at localOp ⊢
 
--- Operand typing and ownership are prerequisites of the v31 reader.
+-- Operand typing and ownership are prerequisites of the v32 reader.
 -- In particular, a read-only function may store into its own array,
 -- never through a loan from the caller. No guard bound is assumed here.
 def interior (s : State) (m : Memory) : Action → Prop
@@ -323,7 +323,7 @@ theorem Framed.next {s t : State} {u z : World} {pkt : Packets.Op (.run s)}
     obtain ⟨rfl,rfl⟩ := step
     exact ⟨rfl,rfl,rfl⟩
 
--- Any finite prefix before return, with ordinary v31 operand typing.
+-- Any finite prefix before return, with ordinary v32 operand typing.
 -- The steps are those of the machine. Neither the saved caller nor the
 -- world is constrained in the step constructor.
 inductive Body.Prefix (b : Body) (known : Summaries) (args : Values)

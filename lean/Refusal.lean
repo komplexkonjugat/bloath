@@ -331,7 +331,7 @@ theorem entry_traps :
 -- No different guard, fallback, dispatch or ABI has this correspondence.
 def exportRead (b : List Nat) :=
   let header := (b.take 36 ++ [2,1,114] ++ (b.drop 37).take 83)
-  header ++ [206,1] ++ (b.drop 122).take 169 ++ [1,1,114] ++ b.drop 292
+  header ++ [207,1] ++ (b.drop 122).take 169 ++ [1,1,114] ++ b.drop 292
 
 def releaseRead := Opt.Release.pair Slice.annotated Opt.Release.view
   ⟨host,host,[114]⟩ readEdit readBIR readDst

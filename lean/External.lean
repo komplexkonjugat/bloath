@@ -151,7 +151,7 @@ def main (args : List String) : IO Unit := do
   let names := names ++ refusals
   let generic := names.filter fun n => n.startsWith "Oath.BIR.Generic." ||
     n.startsWith "Checks.Multisite." || n.startsWith "Refusal.batch_"
-  unless ["V31.inventory","Loans.bracket","Memory.frame","opaque_step","blame_rewrite",
+  unless ["V31.inventory","V31.inventory32","Loans.bracket","Memory.frame","opaque_step","blame_rewrite",
           "V31.floatCast_range","V31.floatCast_checked","V31.floatCast_frame",
           "V31.FloatOp.sound","V31.floatBits_adequate","V31.Lanes.adequate","V31.floatRead_sound",
           "V31.Layout.recordBuffer_sound","V31.recordLength_sound",
