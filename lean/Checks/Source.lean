@@ -146,6 +146,13 @@ def tests : IO Unit := do
     (match parseExpr (bytes "{ x\n.Self\n.Some }") with
     | some (.block [.field (.name x) k, .variant v]) => [x,k,v] == ["x","Self","Some"].map bytes
     | _ => false)
+  require "implicit .Self pattern retains its member" (Id.run do
+    let some (.module [_,.decl ⟨_,_,_,.function f⟩]) := parse (bytes
+      "enum E { r#Self }\nfn f(x: E) -> u64 { match x { .Self => 1u64 } }") | return false
+    let .block [.cases _ [(.variant [[],name] [],none,.literal _)]] := f.body | return false
+    return name == bytes "Self")
+  require "refuse an extra name after .Self"
+    (parse (bytes "fn f() { match x { .Self A => 1 } }")).isNone
   variantBodies
   require "move binds the comprehension source" (parseExpr (bytes "[x for x in move a.xs if x.ok]")
     matches some (.comprehension _ _ _ .move (.field ..) (some (.field ..))))

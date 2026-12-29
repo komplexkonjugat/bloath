@@ -123,6 +123,9 @@ theorem source_braces :
     (parseExpr (bytes "if { x } is 1 && Pair { a: 1 } == p { true } else { false }")).isNone =
       true := by decide +kernel
 
+theorem source_self_pattern :
+    (Source.parse (bytes "fn f() { match x { .Self A => 1 } }")).isNone = true := by decide +kernel
+
 end
 
 section
@@ -2040,6 +2043,7 @@ end Refusal
 #print axioms Refusal.source_default
 #print axioms Refusal.source_heads
 #print axioms Refusal.source_braces
+#print axioms Refusal.source_self_pattern
 
 open Lean in
 run_cmd
@@ -2058,6 +2062,7 @@ run_cmd
               ``Refusal.source_prefix, ``Refusal.source_defer,
               ``Refusal.source_statement, ``Refusal.source_default,
               ``Refusal.source_heads, ``Refusal.source_braces,
+              ``Refusal.source_self_pattern,
               ``Refusal.batch_spans, ``Refusal.batch_mirror, ``Refusal.batch_link,
               ``Refusal.batch_shared, ``Refusal.batch_project,
               ``Refusal.batch_release_links, ``Refusal.batch_release_covered, ``Refusal.batch_release_wide,

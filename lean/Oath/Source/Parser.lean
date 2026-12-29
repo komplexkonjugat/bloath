@@ -281,7 +281,7 @@ private def patAtom (sub : P Pattern) (mode : Mode) : P Pattern := do
     guard (!(← sees ".."))
     return .literal t.text
   let leading ← eat "."
-  let head ← if leading then member else if ← eat "Self" then pure t.text else identifier
+  let head ← if leading then member else do if ← eat "Self" then pure t.text else identifier
   let tail ← gather (do
     let a::_ ← get | return true
     if !a.is "." || !a.gap.isEmpty then return true
