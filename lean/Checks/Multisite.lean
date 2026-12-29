@@ -455,6 +455,22 @@ def laneLayout := {vecLayout with types := [.float 32,.floatLanes 32 8,.boolean,
 def selectRow := [0,0,105,1,1,1,4,3,3,1,1,0,1,0,0]
 def reduceRow := [0,0,105,1,0,1,10,1,1,0,1,0,0]
 
+-- v32 adds FromBitmask and Bitcast to LaneOpKind, and CompressBits,
+-- ExpandBits and Crc32cRawU64 to BirBinOp. Preserve the literal request
+-- without granting any editable fields. Reject the first unused tags.
+theorem subopcodes32 :
+    let lane := fun kind => [0,0,105,1,1,1,kind,1,1,0,1]
+    let binary := fun code op => [0,0,code,1,1,op,1,1]
+    let check := fun bytes layout => row (bytes ++ [9,3]) layout = some (.effect bytes,[])
+    check (lane 20) laneLayout ∧ check (lane 21) laneLayout ∧
+    check (binary 5 37) vecLayout ∧ check (binary 5 38) vecLayout ∧ check (binary 5 39) vecLayout ∧
+    check (binary 9 37) laneLayout ∧ check (binary 9 38) laneLayout ∧ check (binary 9 39) laneLayout ∧
+    row (lane 22 ++ [9,3]) laneLayout = none ∧
+    row (binary 5 40 ++ [9,3]) vecLayout = none ∧ row (binary 9 40 ++ [9,3]) laneLayout = none := by
+  dsimp only
+  repeat' apply And.intro
+  all_goals decide +kernel
+
 theorem lanes_decode :
     row [0,0,10,1,1,0,0,0] laneLayout = some (.pureOpaque 1 0,[]) ∧
     row [0,0,9,5,5,19,5,5,0,0] laneLayout = some (.pureOpaque 5 0,[]) ∧

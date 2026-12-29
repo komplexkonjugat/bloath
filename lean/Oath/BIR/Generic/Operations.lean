@@ -181,7 +181,7 @@ theorem Lanes.adequate (ok : Lanes.decode l d t op = some (a,fields))
 def laneOp (l : Layout) : Read Decoded := do
   let d ← opt uint
   let t ← uint
-  let kind ← tag 20
+  let kind ← tag 22
   let args ← vector uint
   let dest ← opt place
   let b ← bounds
@@ -190,11 +190,14 @@ def laneOp (l : Layout) : Read Decoded := do
   | some dst,10,[x],none,.proved => return Lanes.decode l dst t (.reduceAdd x)
   | _,_,_,_,_ => return none
 
+-- Binary and LaneBinary share the same BirBinOp discriminant.
+def binOpTag := tag 40
+
 def binaryOp (l : Layout) : Read Decoded := do
   let d ← uint
   let ty ← uint
   let first ← position l.stop
-  let op ← tag 37
+  let op ← binOpTag
   let stop ← position l.stop
   let x ← uint
   let y ← uint
@@ -507,7 +510,7 @@ def operands (l : Layout) (own : Option Ownership) : Op → Read Decoded
   | .MathUnary => do
     return FloatOp.decode l (← uint) (.math (← scalarKind) (← tag 5) (← uint))
   | .LaneBinary => do
-    return Lanes.decode l (← uint) (← uint) (.binary (← tag 37) (← uint) (← uint))
+    return Lanes.decode l (← uint) (← uint) (.binary (← binOpTag) (← uint) (← uint))
   | .LaneSplat => do return Lanes.decode l (← uint) (← uint) (.splat (← uint))
   | .LaneGet => external (ids 4 *> mode)
   | .ContractBegin | .ContractEnd => external (pure ())

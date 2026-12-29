@@ -172,7 +172,7 @@ def main (args : List String) : IO Unit := do
        "vec_decode","vec_refusal","record_decode","stale_buffer","data_decode","data_frames",
        "borrow_decode","borrow_refusal","window_refusal",
        "floatCast_decode","floatCast_refusal","float_decode","float_refusal",
-       "floatBits_decode","floatBits_refusal","lanes_decode","lanes_refusal",
+       "floatBits_decode","floatBits_refusal","subopcodes32","lanes_decode","lanes_refusal",
        "enum_decode","enum_refusal","inactive_payload",
        "copied_decode","copied_refusal",
        "string_decode","drop_decode","stale_drop","stale_string",

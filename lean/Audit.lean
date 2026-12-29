@@ -395,6 +395,7 @@ import Lean.Util.CollectAxioms
 #print axioms Checks.Multisite.float_refusal
 #print axioms Checks.Multisite.floatBits_decode
 #print axioms Checks.Multisite.floatBits_refusal
+#print axioms Checks.Multisite.subopcodes32
 #print axioms Checks.Multisite.lanes_decode
 #print axioms Checks.Multisite.lanes_refusal
 #print axioms Checks.Multisite.enum_decode
