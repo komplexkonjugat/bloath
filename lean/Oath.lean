@@ -27,6 +27,7 @@ import Oath.BIR.Generic.Project
 import Oath.BIR.CheckedRoots
 import Oath.BIR.Pin
 import Oath.Ground
+import Oath.Wasm
 
 namespace Oath
 

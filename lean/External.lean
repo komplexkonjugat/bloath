@@ -185,6 +185,7 @@ def main (args : List String) : IO Unit := do
   let base := #["Oath","Oath.Examples","Refusal","Checks.PrimeSpec","Checks.Multisite","Checks.Scalars",
     "Checks.Arrays","Checks.Storage","Checks.Aggregates","Checks.CallStack","Checks.Floats","Checks.Simd",
     "Checks.Certificates","Checks.LoopCertificates","Checks.CallCertificates","Checks.SafetyPlans",
+    "Checks.Wasm",
     "Oath.BIR.Validate","Checks.ReleaseCases"]
   let built ← IO.Process.output {cmd := "lake", args := #["--rehash","--no-build","build"] ++
     (base.filter (· != "Refusal"))}
@@ -196,6 +197,7 @@ def main (args : List String) : IO Unit := do
     "batch_sound"].map fun n => s!"Oath.BIR.Opt.Release.{n}") ++ ["Oath.BIR.Validate.bound_checked"]
   let generic := names.filter fun n => n.startsWith "Oath.BIR.Generic." ||
     n.startsWith "Oath.Ground." || n.startsWith "Refusal.ground_" ||
+    n.startsWith "Oath.Wasm." || n.startsWith "Checks.Wasm." || n.startsWith "Refusal.wasm_" ||
     release.contains n ||
     n.startsWith "Checks.Multisite." || n.startsWith "Checks.Scalars." || n.startsWith "Checks.Arrays." ||
     n.startsWith "Checks.Storage." || n.startsWith "Checks.Aggregates." || n.startsWith "Checks.CallStack." ||
@@ -511,6 +513,14 @@ def main (args : List String) : IO Unit := do
           "LoopExample.exits","LoopExample.spins"].all (fun n => generic.contains s!"Oath.Ground.{n}") &&
       ["stutter","prefix","payload","child"].all (fun n => generic.contains s!"Refusal.ground_{n}") do
     throw (IO.userError "incomplete ranked simulation, continuation or rotation proofs")
+  unless ["fixed_exact","frame_exact","u32_bound","signed_bound","lookup_bound","relaxed",
+          "body_exact","sections_exact","parse_exact","exact_bytes","checked","paired","body_scope",
+          "index_closure","function_index","calls","locals","lookup_mem","definition_scope","member",
+          "entry_closure","bound_entry","shifted"].all (fun n => generic.contains s!"Oath.Wasm.{n}") &&
+      ["cold","framed","floats","boundaries"].all (fun n => generic.contains s!"Checks.Wasm.{n}") &&
+      ["section","leb","shifted","call","indices","relaxed"].all
+        (fun n => generic.contains s!"Refusal.wasm_{n}") do
+    throw (IO.userError "incomplete Wasm framing, index closure or refusal proofs")
   check base generic "constructive"
   match args with
   | [] => check base names
