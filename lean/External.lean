@@ -196,6 +196,7 @@ def main (args : List String) : IO Unit := do
     "Checks.WasmLinear",
     "Checks.WasmHeap",
     "Checks.WasmFloat",
+    "Checks.WasmWrappers",
     "Checks.X64Elf",
     "Checks.X64Decode",
     "Checks.X64Machine",
@@ -644,6 +645,18 @@ def main (args : List String) : IO Unit := do
       ["signal","elisions","opcode","copy","cast","neg","abs","select","order","lane","mask","relaxed"].all
         (fun n => generic.contains s!"Refusal.wasm_float_{n}") do
     throw (IO.userError "incomplete structural Wasm float and SIMD correspondence or refusal controls")
+  unless ["Sealed.exact","save_arg","panic_record","shared","test_result","Located.accepted",
+          "Packed.domain","Packed.arguments","gate_pass","gate_fail","guards_result","latched",
+          "emitted","binding","compiled","assembled","preserved","indices","closure","checked",
+          "private_link","public_link","Chain.preserve","Chain.entry","routeTo","prepare","activate",
+          "Failed.caller","fault_transfer","resume","finish","call","command","advance","transfer",
+          "instantiate","invoke","launch","reentry","invalid","execution","returned","trapped",
+          "denied","exclusion","Aligned.isolated","correspondence"].all
+          (fun n => generic.contains s!"Oath.Wasm.Structural.Wrappers.{n}") &&
+      generic.contains "Checks.Wasm.Wrappers.exact_denial" &&
+      ["bypass","code","origin","function","export","write","handler","poison"].all
+        (fun n => generic.contains s!"Refusal.wasm_wrapper_{n}") do
+    throw (IO.userError "incomplete Wasm wrapper, trap record, linkage or isolation proofs")
   unless ["Codec.number_exact","Codec.number_emit","Bits.pack_split","Inst.prefixes",
           "readInst_exact","readInst_encode","decode_encode","decode_exact","decode_suffix",
           "decode_append","decodeAt_bound","decodeAt_window","Inst.end_pc","Stream.walk_sound",

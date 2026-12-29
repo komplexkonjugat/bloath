@@ -35,6 +35,7 @@ import Checks.WasmStructural
 import Checks.WasmLinear
 import Checks.WasmHeap
 import Checks.WasmFloat
+import Checks.WasmWrappers
 import Oath.Source
 
 /- Each refusal is universal in the candidate proof. The small closed
@@ -2028,6 +2029,15 @@ theorem wasm_float_lane : Checks.Wasm.Float.laneChanged = true := by decide +ker
 theorem wasm_float_mask : Checks.Wasm.Float.maskChanged = true := by decide +kernel
 theorem wasm_float_relaxed : Checks.Wasm.Float.relaxed = true := by decide +kernel
 
+theorem wasm_wrapper_bypass : Checks.Wasm.Wrappers.bypass = true := by decide +kernel
+theorem wasm_wrapper_code : Checks.Wasm.Wrappers.recordEdit 6 9 7 = true := by decide +kernel
+theorem wasm_wrapper_origin : Checks.Wasm.Wrappers.recordEdit 5 8 7 = true := by decide +kernel
+theorem wasm_wrapper_function : Checks.Wasm.Wrappers.recordEdit 5 9 6 = true := by decide +kernel
+theorem wasm_wrapper_export : Checks.Wasm.Wrappers.shifted = true := by decide +kernel
+theorem wasm_wrapper_write : Checks.Wasm.Wrappers.displaced = true := by decide +kernel
+theorem wasm_wrapper_handler : Checks.Wasm.Wrappers.handlerEdit = true := by decide +kernel
+theorem wasm_wrapper_poison : Checks.Wasm.Wrappers.poisonEdit = true := by decide +kernel
+
 end Refusal
 
 #print axioms Refusal.refuse_entry
@@ -2216,6 +2226,14 @@ end Refusal
 #print axioms Refusal.wasm_float_lane
 #print axioms Refusal.wasm_float_mask
 #print axioms Refusal.wasm_float_relaxed
+#print axioms Refusal.wasm_wrapper_bypass
+#print axioms Refusal.wasm_wrapper_code
+#print axioms Refusal.wasm_wrapper_origin
+#print axioms Refusal.wasm_wrapper_function
+#print axioms Refusal.wasm_wrapper_export
+#print axioms Refusal.wasm_wrapper_write
+#print axioms Refusal.wasm_wrapper_handler
+#print axioms Refusal.wasm_wrapper_poison
 #print axioms Refusal.cell_gap
 #print axioms Refusal.visits_run
 #print axioms Refusal.late_run
@@ -2407,6 +2425,9 @@ run_cmd
               ``Refusal.wasm_float_copy, ``Refusal.wasm_float_cast, ``Refusal.wasm_float_neg,
               ``Refusal.wasm_float_abs, ``Refusal.wasm_float_select, ``Refusal.wasm_float_order,
               ``Refusal.wasm_float_lane, ``Refusal.wasm_float_mask, ``Refusal.wasm_float_relaxed,
+              ``Refusal.wasm_wrapper_bypass, ``Refusal.wasm_wrapper_code, ``Refusal.wasm_wrapper_origin,
+              ``Refusal.wasm_wrapper_function, ``Refusal.wasm_wrapper_export, ``Refusal.wasm_wrapper_write,
+              ``Refusal.wasm_wrapper_handler, ``Refusal.wasm_wrapper_poison,
               ``Refusal.generic_safety_reentry] do
     for ax in ← collectAxioms thm do
       unless [``propext, ``Quot.sound].contains ax do
