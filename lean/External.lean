@@ -187,6 +187,7 @@ def main (args : List String) : IO Unit := do
     "Checks.Certificates","Checks.LoopCertificates","Checks.CallCertificates","Checks.SafetyPlans",
     "Checks.Wasm",
     "Checks.WasmExecution",
+    "Checks.WasmStructural",
     "Checks.X64Elf",
     "Checks.X64Decode",
     "Checks.X64Machine",
@@ -574,6 +575,19 @@ def main (args : List String) : IO Unit := do
         (fun n => generic.contains s!"Checks.Wasm.Execution.{n}") &&
       ["stack","bounds","choices","record","reuse"].all (fun n => generic.contains s!"Refusal.wasm_{n}") do
     throw (IO.userError "incomplete Wasm execution, memory, reply or trap proofs")
+  unless ["roundtrip","emitted","binding","compiled","tick_exact","segment_live","target_final",
+          "Boundaries.progress","Boundaries.exact_result","expr_value","loop_entry","dispatch_pc",
+          "restart_loop","Layout.separate","Layout.before_pc","Readable.write","Readable.pc",
+          "installed","handler_exact","linked","activate","call_step","call_transfer","return_step",
+          "jump_step","guard_step","statement_step","advance","launch","Eval.extend","Eval.binary_value",
+          "Eval.add_overflow","Eval.sub_overflow","Eval.neg_overflow","Eval.mul_overflow","Eval.divrem",
+          "arithmetic_value","bound_inputs","switch_select","guard_effect","direct_effect","lowered",
+          "Safe.defined","source_local","refinement","total_safe","nonstuttering","preserve",
+          "execution_total","returned","trapped"].all (fun n => generic.contains s!"Oath.Wasm.Structural.{n}") &&
+      ["recursive_result","overflow_result"].all (fun n => generic.contains s!"Checks.Wasm.Structural.{n}") &&
+      ["branch_destination","scalar_code","recursive_call","dispatch_pc"].all
+        (fun n => generic.contains s!"Refusal.wasm_{n}") do
+    throw (IO.userError "incomplete structural Wasm correspondence or refusal controls")
   unless ["Codec.number_exact","Codec.number_emit","Bits.pack_split","Inst.prefixes",
           "readInst_exact","readInst_encode","decode_encode","decode_exact","decode_suffix",
           "decode_append","decodeAt_bound","decodeAt_window","Inst.end_pc","Stream.walk_sound",

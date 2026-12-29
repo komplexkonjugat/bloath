@@ -27,6 +27,7 @@ import Oath.BIR.Generic.ImmutableRefusal
 import Oath.Ground
 import Checks.Wasm
 import Checks.WasmExecution
+import Checks.WasmStructural
 import Oath.Source
 
 /- Each refusal is universal in the candidate proof. The small closed
@@ -1839,6 +1840,10 @@ theorem wasm_bounds : Checks.Wasm.Execution.badMemory = true := by decide +kerne
 theorem wasm_choices : Checks.Wasm.Execution.badChoices = true := by decide +kernel
 theorem wasm_record : Checks.Wasm.Execution.badRecords = true := by decide +kernel
 theorem wasm_reuse : Checks.Wasm.Execution.noReuse = true := by decide +kernel
+theorem wasm_branch_destination : Checks.Wasm.Structural.wrongBranch = true := by decide +kernel
+theorem wasm_scalar_code : Checks.Wasm.Structural.wrongCode = true := by decide +kernel
+theorem wasm_recursive_call : Checks.Wasm.Structural.noCall = true := by decide +kernel
+theorem wasm_dispatch_pc : Checks.Wasm.Structural.wrongPC = true := by decide +kernel
 
 end Refusal
 
@@ -1994,6 +1999,10 @@ end Refusal
 #print axioms Refusal.wasm_choices
 #print axioms Refusal.wasm_record
 #print axioms Refusal.wasm_reuse
+#print axioms Refusal.wasm_branch_destination
+#print axioms Refusal.wasm_scalar_code
+#print axioms Refusal.wasm_recursive_call
+#print axioms Refusal.wasm_dispatch_pc
 #print axioms Refusal.cell_gap
 #print axioms Refusal.visits_run
 #print axioms Refusal.late_run
@@ -2130,6 +2139,8 @@ run_cmd
               ``Refusal.wasm_call, ``Refusal.wasm_indices, ``Refusal.wasm_relaxed,
               ``Refusal.wasm_stack, ``Refusal.wasm_bounds, ``Refusal.wasm_choices,
               ``Refusal.wasm_record, ``Refusal.wasm_reuse,
+              ``Refusal.wasm_branch_destination, ``Refusal.wasm_scalar_code,
+              ``Refusal.wasm_recursive_call, ``Refusal.wasm_dispatch_pc,
               ``Refusal.generic_safety_reentry] do
     for ax in ← collectAxioms thm do
       unless [``propext, ``Quot.sound].contains ax do

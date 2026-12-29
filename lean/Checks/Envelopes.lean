@@ -7,6 +7,7 @@ import Checks.X64VectorExec
 import Checks.X64ABIExec
 import Oath.BIR.Generic.Decode
 import Checks.WasmTests
+import Checks.WasmStructuralTests
 import Checks.Source
 
 /- Real linked v32 envelopes. The offsets below are in the fixtures,
@@ -73,6 +74,7 @@ def x64Tests : IO Unit := do
 def tests : IO Unit := do
   Source.tests
   Wasm.tests
+  Wasm.Structural.tests
   x64Tests
   X64Tests.tests
   X64Exec.tests
