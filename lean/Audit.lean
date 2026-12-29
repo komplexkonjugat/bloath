@@ -1674,6 +1674,25 @@ import Lean.Util.CollectAxioms
 #print axioms Checks.X64Vector.scalar_merge
 #print axioms Checks.X64Vector.quiet_replies
 #print axioms Checks.X64Vector.scalar_order
+#print axioms Oath.Source.lex_deterministic
+#print axioms Oath.Source.lex_exact
+#print axioms Oath.Source.token_split
+#print axioms Oath.Source.token_bounds
+#print axioms Oath.Source.token_slice
+#print axioms Oath.Source.complete_iff
+#print axioms Oath.Source.parseTokens_deterministic
+#print axioms Oath.Source.parse_deterministic
+#print axioms Oath.Source.parse_exact
+#print axioms Oath.Source.parseExpr_exact
+#print axioms Oath.Source.trailing_refused
+#print axioms Oath.Source.midpoint
+#print axioms Oath.Source.naive
+#print axioms Oath.Source.shift
+#print axioms Oath.Source.grouped_shift
+#print axioms Oath.Source.left_associative
+#print axioms Oath.Source.is_precedence
+#print axioms Oath.Source.view_precedence
+#print axioms Oath.Source.variant_blocks
 
 -- Specialize both sides of the parametric correspondence to the actual
 -- old transition functions, for arbitrary inputs. Their sparse matchers
@@ -1765,6 +1784,7 @@ run_cmd
       origin == `Checks.X64Decode ||
       origin == `Checks.X64Machine ||
       origin == `Checks.X64Vector ||
+      (`Oath.Source).isPrefixOf origin ||
       origin == `Oath.BIR.Release || origin == `Checks.ReleaseCases ||
       [``Oath.BIR.Validate.bound,``Oath.BIR.Validate.bound_checked].contains name ||
       origin == `Checks.Aggregates || origin == `Checks.CallStack || origin == `Checks.Floats ||

@@ -6,6 +6,7 @@ import Checks.X64Exec
 import Checks.X64VectorExec
 import Oath.BIR.Generic.Decode
 import Checks.WasmTests
+import Checks.Source
 
 /- Real linked v32 envelopes. The offsets below are in the fixtures,
    independent of the offsets computed by the reader. -/
@@ -69,6 +70,7 @@ def x64Tests : IO Unit := do
   IO.println "Checked ELF64 exports, immutable spans, relocations and branch boundaries"
 
 def tests : IO Unit := do
+  Source.tests
   Wasm.tests
   x64Tests
   X64Tests.tests

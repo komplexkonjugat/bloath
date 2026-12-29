@@ -26,6 +26,7 @@ import Oath.BIR.Generic.ImmutableRefusal
 import Oath.Ground
 import Checks.Wasm
 import Checks.WasmExecution
+import Oath.Source
 
 /- Each refusal is universal in the candidate proof. The small closed
    reductions fix the counterexample in the decoded BIR machine. The
@@ -40,6 +41,92 @@ elab "fixture% " name:str : term => do
   return Lean.toExpr (← faultBytes name.getString)
 
 namespace Refusal
+
+section
+open Oath.Source
+set_option backward.match.sparseCases false
+
+theorem source_grouping :
+    parseExpr (bytes "lo + (hi - lo) / 2") ≠ parseExpr (bytes "(lo + hi) / 2") ∧
+    parseExpr (bytes "lo + (hi - lo) >> 1") ≠ parseExpr (bytes "lo + ((hi - lo) >> 1)") := by
+  rw [Source.midpoint, Source.naive, Source.shift, Source.grouped_shift]
+  constructor <;> intro h <;> have op := (Source.Expr.binary.inj (Option.some.inj h)).1
+  · exact (by decide +kernel : bytes "+" ≠ bytes "/") op
+  · exact (by decide +kernel : bytes ">>" ≠ bytes "+") op
+
+private def clauses : Option Source.File → Option (List Bool)
+  | some (.module [.decl ⟨_,_,_,.function f⟩]) =>
+    some (f.contracts.map fun c => match c with | .requires _ => false | .ensures .. => true)
+  | _ => none
+
+-- Both files must parse. The single missing postcondition changes the
+-- function's clause list even though the same function body remains.
+theorem source_contract :
+    clauses (Source.parse (bytes "fn f() requires p ensures { r => q } { x }")) = some [false,true] ∧
+    clauses (Source.parse (bytes "fn f() requires p { x }")) = some [false] := by decide +kernel
+
+theorem source_token :
+    (Source.parse (bytes "fn f(){ # }")).isNone = true ∧
+    (Source.parse (bytes "fn f(){ 0b102 }")).isNone = true ∧
+    (Source.lex [47,47,0xed,0xa0,0x80]).isNone = true := by decide +kernel
+
+theorem source_escape :
+    (Source.parse (bytes "fn f(){ \"\\q\" }")).isNone = true ∧
+    (Source.parse (bytes "fn f(){ '\\u{D800}' }")).isNone = true := by decide +kernel
+
+theorem source_unclosed :
+    (Source.parse (bytes "fn f(){ if b { x }")).isNone = true ∧
+    (Source.parse (bytes "fn f(){ x[1) }")).isNone = true := by decide +kernel
+
+theorem source_trailing :
+    (Source.parse (bytes "fn f(){} extra")).isNone = true ∧
+    (Source.parse (bytes "Package {} extra")).isNone = true ∧
+    (parseExpr (bytes "x y")).isNone = true := by decide +kernel
+
+theorem source_syntax :
+    (Source.parse (bytes "/*x*/fn f(){}")).isNone = true ∧
+    (Source.parse (bytes "fn f(){let mut x = 1}")).isNone = true ∧
+    (Source.parse (bytes "fn f(){x as u64}")).isNone = true ∧
+    (Source.parse (bytes "import foo")).isNone = true := by decide +kernel
+
+theorem source_prefix :
+    (parseExpr (bytes "fail(MyErr { code: 7u64 })")).isNone = true ∧
+    (parseExpr (bytes "fail .Err(1)")).isNone = true ∧
+    (parseExpr (bytes "try(ok_fn())")).isNone = true ∧
+    (parseExpr (bytes "try -1")).isNone = true ∧
+    (parseExpr (bytes "try[0]")).isNone = true := by decide +kernel
+
+theorem source_defer :
+    (Source.parse (bytes "fn f(){ defer(v = 2u64) }")).isNone = true ∧
+    (Source.parse (bytes "fn f(){ errdefer(out = 77u64) }")).isNone = true ∧
+    (Source.parse (bytes "fn f(){ defer -1 }")).isNone = true := by decide +kernel
+
+theorem source_statement :
+    (Source.parse (bytes "fn f() -> i64 { let x = 1i64\n -2i64\n x }")).isNone = true ∧
+    (Source.parse (bytes "fn f(){ _ = x }")).isNone = true ∧
+    (parseExpr (bytes "[return]") matches some (.array [.ret none])) = true ∧
+    (parseExpr (bytes "[break]") matches some (.array [.exit none])) = true := by decide +kernel
+
+theorem source_default :
+    (Source.parse (bytes "fn f(@unused x: u8 = 1u8) {}")).isNone = true := by decide +kernel
+
+theorem source_heads :
+    (parseExpr (bytes "{ scope(max_concurrency = 4)\n{ 42 } }")).isNone = true ∧
+    (parseExpr (bytes "{ with_timeout(std.time.seconds(1))\n{ 42u64 } }")).isNone = true ∧
+    (parseExpr (bytes "scope(42)")).isNone = true ∧
+    (parseExpr (bytes "with_timeout(42)")).isNone = true ∧
+    (parseExpr (bytes "{ let v = assert? }")).isNone = true := by decide +kernel
+
+theorem source_braces :
+    (parseExpr (bytes "{ while x is .A { a: 1 } is true\n{ 42 } }")).isNone = true ∧
+    (parseExpr (bytes "{ if x is .A { a\n a }\n{ 42 } }")).isNone = true ∧
+    (parseExpr (bytes "if { x } is 1 && Pair { a: 1 } == p { true } else { false }")).isNone =
+      true := by decide +kernel
+
+theorem source_self_pattern :
+    (Source.parse (bytes "fn f() { match x { .Self A => 1 } }")).isNone = true := by decide +kernel
+
+end
 
 section
 open Oath.X64 Checks.X64Elf
@@ -1943,6 +2030,20 @@ end Refusal
 #print axioms Refusal.x64_neutral
 #print axioms Refusal.x64_mxcsr
 #print axioms Refusal.x64_mask
+#print axioms Refusal.source_grouping
+#print axioms Refusal.source_contract
+#print axioms Refusal.source_token
+#print axioms Refusal.source_escape
+#print axioms Refusal.source_unclosed
+#print axioms Refusal.source_trailing
+#print axioms Refusal.source_syntax
+#print axioms Refusal.source_prefix
+#print axioms Refusal.source_defer
+#print axioms Refusal.source_statement
+#print axioms Refusal.source_default
+#print axioms Refusal.source_heads
+#print axioms Refusal.source_braces
+#print axioms Refusal.source_self_pattern
 
 open Lean in
 run_cmd
@@ -1955,6 +2056,13 @@ run_cmd
               ``Refusal.x64_exceptions, ``Refusal.x64_clobber,
               ``Refusal.x64_swapped, ``Refusal.x64_indefinite, ``Refusal.x64_neutral,
               ``Refusal.x64_mxcsr, ``Refusal.x64_mask,
+              ``Refusal.source_grouping, ``Refusal.source_contract, ``Refusal.source_token,
+              ``Refusal.source_escape, ``Refusal.source_unclosed, ``Refusal.source_trailing,
+              ``Refusal.source_syntax,
+              ``Refusal.source_prefix, ``Refusal.source_defer,
+              ``Refusal.source_statement, ``Refusal.source_default,
+              ``Refusal.source_heads, ``Refusal.source_braces,
+              ``Refusal.source_self_pattern,
               ``Refusal.batch_spans, ``Refusal.batch_mirror, ``Refusal.batch_link,
               ``Refusal.batch_shared, ``Refusal.batch_project,
               ``Refusal.batch_release_links, ``Refusal.batch_release_covered, ``Refusal.batch_release_wide,
