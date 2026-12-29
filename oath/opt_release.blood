@@ -189,6 +189,7 @@ fn emission_problem(e: blood.emit.EmitFault) -> Problem {
 
 priv struct PreparedUnit {
     original: compiler.UnitInput
+    pruned: Option<blood.prove.VerifiedUnit>
     refs: Vec<blood.link.DefRef>
     portable: blood.emit.CcIdentity
     plan: blood.emit.ShardPlan
@@ -219,16 +220,14 @@ priv fn prepare_unit(prog: blood.query.ClosedBundle, i: u64, emitter: compiler.U
     })
     let root = prog.units[i]
     let u = for v in inp.fn_units.values_view() { if v.id == root.id { break v } } else { fail bad }
-    if u.source is .None || !u.content.eq(root.content) || !u.content_digest.eq(root.content_digest) ||
-       blood.codec.pack(u.unit) != blood.codec.pack(root.unit.unit) || u.unit_refs != root.unit.refs { fail bad }
-    let d = direct_input(u,inp.table)?
+    let (d,pruned) = selected_input(root,u,inp,prog.rt_mode,true)?
     let original = try { blood.prove.verify_direct_unit(move d.input)?.into_input() }
         catch { blood.prove.BirFault { block, inst } => {
             r.stock_original = "refused"
             fail Problem { why: "stock verification refused the original at $block.$inst" }
         } }
     r.stock_original = "accepted"
-    PreparedUnit { original, refs: move d.folded, portable, plan: move plan, input: move inp }
+    PreparedUnit { original, pruned, refs: move d.folded, portable, plan: move plan, input: move inp }
 }
 
 priv fn recheck_total(p: Program, all: ReleaseProof) needs { std.sys.Fs } fails { Problem } {
@@ -325,8 +324,14 @@ fn optimize_release(p: Program, opt: OptOptions, t: Transaction, all: ReleasePro
     let candidate = d.original.clone()
     promote(mut candidate.function.blocks[s.block].insts[s.instruction])?
     match_unit(b,candidate,d.refs)?
-    r.correspondence = true
     r.stock_candidate = stock_candidate(candidate,edit)?
+    if d.pruned.take() is .Some(stock) {
+        let (original,next,_) = pruned_pair(a,b,[s],move stock,d.refs,prog.rt_mode)?
+        d.original = move original
+        candidate = move next
+        r.stock_candidate = stock_candidate(candidate,edit)?
+    }
+    r.correspondence = true
     files.push(OptFile { name: "release.bir", bytes: move before })
     files.push(OptFile { name: "optimized.bir", bytes: move after })
     stage = "emission"

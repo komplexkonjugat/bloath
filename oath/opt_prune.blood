@@ -1,0 +1,121 @@
+/// Blood 0.0.26 prunes constant branches before Wasm release emission.
+/// Accept only the literal length check on a path to an empty bounds
+/// trap. No instruction, register, block, origin or entry guard moves.
+namespace oath
+
+priv fn fold_lengths(mut f: compiler.BirFunction, mut effects: compiler.BirFrames) fails { Problem } {
+    let bad = Problem { why: "unsupported Wasm release pruning" }
+    let own = f.counted.take() ?? fail bad
+    let n = f.blocks.len()
+    if own.blocks.len() != n || effects.blocks.len() != n { fail bad }
+    // Check *all* incoming edges against the original before changing any.
+    let dead = Set.new<u32>()
+    for i in 0..n {
+        let b = f.blocks[i]
+        if b.id.to_u64() != i { fail bad }
+        if b.term is .Trap { kind: .BoundsCheck, .. } && b.insts.len() == 0 && constant_length_trap(f,b.id) {
+            let _ = dead.insert(b.id)
+        }
+    }
+    if dead.len() == 0 { fail bad }
+    for i in 0..n {
+        if dead.contains(f.blocks[i].id) {
+            own.blocks[i].dead_on_entry = []
+            own.blocks[i].entry = Vec.filled(f.slots.len(),.Maybe)
+            effects.blocks[i] = compiler.BirBlockEffects { insts: [], result: .None, edges: [[]] }
+        } else if f.blocks[i].term is .Branch { then_bb, else_bb, .. } && dead.contains(else_bb) {
+            if effects.blocks[i].edges.len() != 2 { fail bad }
+            f.blocks[i].term = .Jump { target: then_bb }
+            effects.blocks[i].edges.truncate(1)
+        }
+    }
+    f.counted = .Some(move own)
+}
+
+// Reproduce the complete local frame, including the effect trailer, and
+// the solved identity used by the pinned linker's reencode_unit_body.
+priv fn pruned_unit(src: blood.Unit) -> blood.Unit fails { Problem } {
+    let bad = Problem { why: "cannot reconstruct the Wasm release unit" }
+    let pos = 0u64
+    let pf = compiler.unpack_function_checked(src.body.view_of(),mut pos,blood.link.probe_refs(src),src.types,true) ?? fail bad
+    if pos != src.body.len() || opt_frame(pf.function,pf.frames) != src.body { fail bad }
+    let effects = pf.frames.take() ?? fail bad
+    fold_lengths(mut pf.function,mut effects)?
+    let body = opt_frame(pf.function,.Some(move effects))
+    let group: Option<blood.link.SolvedGroupIdentity> = match src.group {
+        .None => .None
+        .Some(g) => .Some(blood.link.SolvedGroupIdentity { group_hash: g.group_hash, index: g.index, count: g.count })
+    }
+    let identity = blood.link.SolvedUnitIdentity { strings: src.strings.clone(), types: src.types.clone(),
+        refs: src.refs.clone(), body: body.clone(), args: src.type_args.clone(), group, forwarded_caps: src.forwarded_caps }
+    let hash = blood.digest(blood.SOLVED_UNIT_DOMAIN,blood.codec.pack(identity).view_of())
+    blood.Unit { hash, body, ..src.clone() }
+}
+
+// Retain the unpruned direct input for the existing proof and link checks.
+// The actual stock input must independently match the full reconstruction.
+priv fn selected_input(root: blood.query.FinalUnit, u: blood.emit.DirectFnUnit, inp: blood.emit.DirectEmitInput,
+                       runtime: compiler.RtMode, total: bool)
+    -> (blood.link.DirectUnitInputDefs,Option<blood.prove.VerifiedUnit>) fails { Problem }
+{
+    let bad = Problem { why: "the release unit differs from the selected build unit" }
+    if u.id != root.id || u.source_base is .Some || u.source is .None ||
+       !u.content.eq(root.content) || u.unit_refs != root.unit.refs { fail bad }
+    let src = root.unit.unit
+    if u.content_digest.eq(root.content_digest) {
+        if blood.codec.pack(u.unit) != blood.codec.pack(src) { fail bad }
+        return (direct_input(u,inp.table,runtime)?,.None)
+    }
+    if !total || inp.table.target != "wasm32-unknown-unknown" || !(inp.purpose is .Release) ||
+       !blood.query.raw_unit_content_digest(src).eq(root.content_digest) { fail bad }
+    let expected = pruned_unit(src)?
+    if !blood.query.raw_unit_content_digest(expected).eq(u.content_digest) ||
+       blood.codec.pack(expected) != blood.codec.pack(u.unit) { fail bad }
+    let original = blood.emit.DirectFnUnit { unit: src.clone(), content_digest: root.content_digest, ..u.clone() }
+    let d = direct_input(original,inp.table,runtime)?
+    let actual = direct_input(u,inp.table,runtime)?
+    if d.folded != actual.folded { fail bad }
+    actual.input.optimized = blood.emit.emit_backing_spec_from_cc(inp.cc,inp.purpose,false).opt_level > 0
+    let stock = blood.prove.verify_direct_unit(move actual.input) ??
+        fail Problem { why: "stock verification refused the pruned Wasm unit" }
+    (move d,.Some(move stock))
+}
+
+priv fn pruned_bytes(w: OptWire) -> Vec<u8> fails { Problem } {
+    let bad = Problem { why: "expected a single Wasm entry for release pruning" }
+    if w.wire.target != "wasm32-unknown-unknown" || w.wire.module.functions.len() != 1 { fail bad }
+    let image = w.clone()
+    let effects = image.effects[0].take() ?? fail bad
+    fold_lengths(mut image.wire.module.functions[0].function,mut effects)?
+    image.effects[0] = .Some(move effects)
+    image.encode()?
+}
+
+// Pruning must commute with the authorized edits. Recover the spans again
+// in the shorter image and require both literal and decoded equality.
+priv fn pruned_pair(before: OptWire, after: OptWire, sites: Vec<OptSite>, move actual: blood.prove.VerifiedUnit,
+                    refs: Vec<blood.link.DefRef>, runtime: compiler.RtMode)
+    -> (compiler.UnitInput,compiler.UnitInput,Vec<SafetyRequest>) fails { Problem }
+{
+    let bad = Problem { why: "the pruned Wasm unit differs from the checked edit" }
+    let src = pruned_bytes(before)?
+    let dst = pruned_bytes(after)?
+    let image = safety_image(src.view_of())?
+    let requests: Vec<SafetyRequest> = []
+    for s in sites {
+        let r = image.request(s)?
+        if s.definition != 0 || s.frame != 0 ||
+           r.instruction != blood.codec.pack(before.wire.module.functions[0].function.blocks[s.block].insts[s.instruction]) {
+            fail bad
+        }
+        requests.push(move r)
+    }
+    validate_batch(src.view_of(),dst.view_of(),requests)?
+    let stock = actual.into_input()
+    let library = before.wire.entry_abi == .Library
+    match_unit(opt_wire(src.view_of(),stock.target,library)?,stock,refs,runtime)?
+    let next = stock.clone()
+    for s in sites { promote(mut next.function.blocks[s.block].insts[s.instruction])? }
+    match_unit(opt_wire(dst.view_of(),stock.target,library)?,next,refs,runtime)?
+    (move stock,move next,move requests)
+}

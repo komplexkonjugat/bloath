@@ -120,9 +120,7 @@ priv fn project_substitution(prog: blood.query.ClosedBundle, id: blood.link.Unit
     let root = prog.units[i]
     let node = blood.query.CloseNode.Inst { memo: root.content }
     let u = inp.fn_units.get_view(node) ?? fail bad
-    if u.id != id || u.source_base is .Some || u.source is .None || !u.content.eq(root.content) ||
-       !u.content_digest.eq(root.content_digest) || u.unit_refs != root.unit.refs ||
-       blood.codec.pack(u.unit) != blood.codec.pack(root.unit.unit) { fail bad }
+    if u.id != id { fail bad }
     for other in inp.fn_units.values_view() {
         if other.source_base == .Some(id) { fail Problem { why: "additional specialized build unit" } }
     }
@@ -133,7 +131,7 @@ priv fn project_substitution(prog: blood.query.ClosedBundle, id: blood.link.Unit
         owner = j
     }
     if owner == plan.shards.len() { fail bad }
-    let d = direct_input(u,inp.table,prog.rt_mode)?
+    let (d,pruned) = selected_input(root,u,inp,prog.rt_mode,authority is .Total)?
     d.input.optimized = blood.emit.emit_backing_spec_from_cc(inp.cc,inp.purpose,false).opt_level > 0
     let verified = blood.prove.verify_direct_unit(move d.input) ?? fail Problem { why: "stock verification refused the original" }
     let stock = verified.into_input()
@@ -184,6 +182,13 @@ priv fn project_substitution(prog: blood.query.ClosedBundle, id: blood.link.Unit
                 corresponds(h,replacement.view_of(),after,stock.function.export_name ?? fail bad)?
             }
             match_unit(after,next,d.folded,prog.rt_mode)?
+            if pruned is .Some(actual) {
+                stock_annotations(next,requests)?
+                let (original,replacement,edits) = pruned_pair(before,after,sites,move actual,d.folded,prog.rt_mode)?
+                stock = move original
+                next = move replacement
+                requests = move edits
+            }
             move requests
         }
     }

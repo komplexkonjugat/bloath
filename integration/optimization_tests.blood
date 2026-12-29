@@ -303,6 +303,10 @@ priv fn emitted(dir: str, o: std.json.Value, target: str, ext: str, offset: u64,
         assert b.get("sha256")?.as_str() == .Some(file_sha256("$dir/$name.$ext")?)
         assert b.get("bytes")?.as_u64() == .Some(std.sys.Fs.read("$dir/$name.$ext")?.len())
         assert b.get("shard_sha256")?.as_str() == .Some(file_sha256("$dir/$name.ll")?)
+        if target == WEB_TARGET {
+            let key = if name == "baseline" { "exported_shard_sha256" } else { "replacement_shard_sha256" }
+            assert r.get(key)? == b.get("shard_sha256")?
+        }
         let ir = std.sys.Fs.read_text("$dir/$name.ll")?
         if search {
             let address = if target == WEB_TARGET { "getelementptr i32" } else { "getelementptr inbounds i32" }
@@ -314,7 +318,17 @@ priv fn emitted(dir: str, o: std.json.Value, target: str, ext: str, offset: u64,
             let cmp = if bounded { "ule" } else { "ugt" }
             assert ir.contains("icmp $cmp i32 %r_1, 10000000")
             assert ir.contains("call void @__blood_trap_requires_violation") == bounded
-            assert ir.contains("!prof !2") && ir.contains("!2 = !{!\"branch_weights\", i32 10000, i32 1}")
+            // Only the literal initializer branch folds in a Wasm release.
+            // The input guard or fallback must still branch on the caller's n.
+            let entry = if bounded { "label %bb_1, label %bb_21, !prof !2" } else { "label %bb_2, label %bb_3" }
+            assert ir.contains("br i1 %r_2, $entry\n")
+            let (reg,ok,trap) = if bounded { ("89","20","22") } else { ("92","23","24") }
+            let edge = if target == WEB_TARGET { "br label %bb_$ok" }
+                else { "br i1 %r_$reg, label %bb_$ok, label %bb_$trap, !prof !2" }
+            assert ir.contains("%r_$reg = icmp eq i64 625000, 625000\n  $edge\n")
+            let weights = (if bounded { 1u64 } else { 0u64 }) + (if target == WEB_TARGET { 0u64 } else { 1u64 })
+            assert std.text.count(ir,"!prof !2") == weights
+            assert ir.contains("!2 = !{!\"branch_weights\", i32 10000, i32 1}") == (weights > 0)
             let (left,right) = if bounded { ("22","54") } else { ("24","56") }
             assert ir.contains("icmp uge i64 %r_$left, 625000") == (name == "baseline" || !outer)
             assert ir.contains("icmp uge i64 %r_$right, 625000") == (name == "baseline" || outer)
