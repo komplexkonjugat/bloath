@@ -338,8 +338,8 @@ test "Blood workspace stores stay outside the checkout and separate from proof r
     // Blood can memoize the executable in v1/bin-id before refusing a
     // workspace store. No rejected path may hold a workspace database.
     assert !std.sys.Fs.exists("$root/cache/v1/ws")? && !std.sys.Fs.exists("$root/db")?
-    // Proof commands use a temporary checkout. Change both compiler paths
-    // between invocations; only the explicit evidence cache should be reused.
+    // Change both compiler paths between invocations. The evidence cache
+    // must still replay, and neither invocation may use the stock store.
     let cmd = std.sys.command(exe)
     std.sys.in_dir(mut cmd,root)
     cmd.env = .Some(["BLOOD_CACHE_DIR=$dir/first","BLOOD_DB=$dir/db1"])

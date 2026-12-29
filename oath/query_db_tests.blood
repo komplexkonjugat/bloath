@@ -1,0 +1,26 @@
+namespace oath
+
+// Assert an actual Blood seal hit, independently of CLI proof cache flags
+// and without timing assumptions. A workspace check would reject `sibling`.
+test "selected queries replay a warm seal from an independently admitted checkout" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let dir = blood.drive_core.scratch_work_dir("oath-queries")?
+    defer { std.os.remove_all(dir) ?? () }
+    let tool = test_compiler(dir)?
+    tool.queries = .Some("$dir/cache")
+    let input = standalone("@oath fn id(x: u8) -> u8 { x }\nfn sibling() -> bool { 7u8 }\n",dir)?
+    let expected: Option<blood.Hash> = .None
+    for pass in 0..2 {
+        let batch = tool.prepare(input,"$dir/db-$pass",input.select(.Verify)?)?
+        defer batch.read.cs.close()
+        let stats = batch.read.cs.result.stats
+        assert stats.install_failures == 0
+        assert stats.seal_hit == (pass == 1)
+        assert (stats.producers == 0) == (pass == 1)
+        let program = tool.link(mut batch,"id",LinkOptions { single_file: true })?
+        assert program.sources.len() == 1
+        if pass == 0 { expected = .Some(program.bir) }
+        assert expected == .Some(program.bir)
+    }
+}

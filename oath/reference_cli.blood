@@ -57,10 +57,11 @@ fn signed_entry(p: Program) -> bool {
 // Select an independent checkout for a reference or a side of equiv.
 // Only reference selection can default to a sole unmarked definition.
 fn Compiler.selected_source(mut tool: Compiler, path: str, target: Option<str>, dir: str, prefix: str = "",
-                            manifest: Option<str> = .None) -> (Program,Target,OathLock)
+                            manifest: Option<str> = .None, snapshot_lock: str = "") -> (Program,Target,OathLock)
     needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
 {
     let input = capture_path(path,dir,prefix)?
+    if snapshot_lock != "" { input.original = snapshot_lock.clone() }
     let lock = read_lock(lock_root(path)?)?
     let choices = input.select(if manifest is .Some { .Verify } else { .Pin },lock,target.clone() ?? "",path)?
     if choices.len() != 1 { fail Problem { why: "select one @oath reference or name its function" } }
@@ -112,7 +113,7 @@ fn Compiler.comparison_input(mut tool: Compiler, operand: str, name: Option<str>
     let (root,prefix) = project_paths(operand)?
     let path = if prefix == "" { operand.clone() } else { root.clone() }
     let (p,t,lock) = tool.selected_source(path,name,dir,prefix,manifest)?
-    (move p,move path,lock.baseline(mut tool,t,"$dir/locked")?)
+    (move p,move path,lock.baseline(mut tool,t,"$dir/locked",root)?)
 }
 
 // An explicit reference can constrain the restored baseline. The lock
@@ -120,7 +121,7 @@ fn Compiler.comparison_input(mut tool: Compiler, operand: str, name: Option<str>
 fn Compiler.baseline(mut tool: Compiler, t: Target, lock: OathLock, dir: str, opt: Options) -> Option<Baseline>
     needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
 {
-    let saved = lock.baseline(mut tool,t,"$dir/locked")?
+    let saved = lock.baseline(mut tool,t,"$dir/locked",opt.file)?
     let operand = opt.reference ?? return saved
     let (program,path,own) = tool.comparison_input(operand,opt.reference_fn,"$dir/reference")?
     if saved is .Some(b) && implementation(program) != implementation(b.program) {

@@ -1,5 +1,5 @@
 /// Build one ordinary package entry or ordered library export set. All
-/// compiler queries and intermediate objects belong to this invocation.
+/// source snapshots and intermediate objects belong to this invocation.
 namespace oath
 
 const BUILD_USAGE: str = "Usage: blood-oath build [ENTRY | DIR] [-o OUT | --compare NEW_DIR] [--dev | --release] [--explain]
@@ -230,7 +230,7 @@ priv fn executable_entry(pkg: blood.drive_core.PkgProgram, root: str, selector: 
     entry ?? fail bad
 }
 
-priv fn Project.check_entry(pr: Project, mut read: blood.drive.Qv2Read) needs { std.sys.Fs } fails { Problem } {
+priv fn Project.check_entry(pr: Project, mut read: QueryRead) needs { std.sys.Fs } fails { Problem } {
     let selector = pr.selection.selector
     let bad = Problem { why: "expected exactly one build entry: $selector" }
     let .Member(id) = read.roots[0].product.subject else { fail bad }
@@ -344,11 +344,11 @@ priv fn resolve_project(mut inv: blood.drive.CliInvocation, work: str, store: st
 }
 
 priv fn Project.checkout(pr: Project, inv: blood.drive.CliInvocation, mut tool: Compiler)
-    -> blood.drive.Qv2Read needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
+    -> QueryRead needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
 {
-    let prof = blood.drive_core.RunProfile.off()
     let lib = if pr.local_std { blood.drive.QueryStd {} } else { tool.lib.clone() }
-    let query = blood.drive.qv2_b2b_prepare_at(inv,pr.root,mut lib,tool.id,inv.cmd,pr.roots,.None,[],mut prof)
+    let input = QueryInput { root: pr.root.clone(), selection: pr.selection.manifest.clone() }
+    let query = tool.read_queries(inv,input,mut lib,pr.roots,"build")
         ?? fail Problem { why: "cannot read the build checkout" }
     let read = match query {
         .Ok(v) => v
@@ -360,10 +360,10 @@ priv fn Project.checkout(pr: Project, inv: blood.drive.CliInvocation, mut tool: 
         }
     }
     errdefer read.cs.close()
-    if !read.cs.is_clean() {
+    if read.error is .Some(error) {
         // A non-function marker can itself cause a resolver error.
         if read.roots.len() == 1 && (try check_package_markers(mut read)) is .Err(e) && e.misplaced_marker { fail e }
-        fail compiler_problem(blood.drive.qv2_b2b_verdict(mut read,.Compact,"build"),pr.entry)
+        fail compiler_problem(error,pr.entry)
     }
     if read.roots.len() != 1 || read.root != pr.root || read.target != pr.target.triple() ||
        !(read.program.purpose is .Ordinary) { fail Problem { why: "unexpected build selection" } }
@@ -373,7 +373,7 @@ priv fn Project.checkout(pr: Project, inv: blood.drive.CliInvocation, mut tool: 
     read
 }
 
-priv fn Project.symbols(pr: Project, mut read: blood.drive.Qv2Read, link: blood.query.LinkInputs)
+priv fn Project.symbols(pr: Project, mut read: QueryRead, link: blood.query.LinkInputs)
     -> Option<Vec<str>> needs { std.sys.Fs } fails { Problem }
 {
     let bad = Problem { why: "inconsistent build target or exports" }
@@ -394,7 +394,7 @@ priv fn Project.symbols(pr: Project, mut read: blood.drive.Qv2Read, link: blood.
 // optional dependency index built without those labels. For a fallible
 // main the entry shim already refers to unlabeled glue, so keep that
 // spelling consistently throughout the image.
-priv fn glue_labels(mut read: blood.drive.Qv2Read, prog: blood.query.ClosedBundle, mut inp: blood.emit.DirectEmitInput)
+priv fn glue_labels(mut read: QueryRead, prog: blood.query.ClosedBundle, mut inp: blood.emit.DirectEmitInput)
     needs { std.sys.Fs } fails { Problem }
 {
     if prog.nominal_order.len() == 0 { return }

@@ -1,5 +1,4 @@
-/// Use the same read-only K2 checkout and selected-root queries as Blood's
-/// own tools. All temporary state belongs to this invocation.
+/// Use Blood's selected-root queries. Each checkout owns its source snapshot.
 namespace oath
 
 struct Problem {
@@ -47,12 +46,13 @@ struct Compiler {
     id: blood.emit.BinaryIdentity
     lib: blood.drive.QueryStd
     base: str = "build/bin/bridge"
+    queries: Option<str> = .None
 }
 
 /// A batch can include the same dotted name from several packages. Keep
 /// only unique products eligible for linking, independently of load order.
 struct Checkout {
-    read: blood.drive.Qv2Read
+    read: QueryRead
     products: Map<str, Option<blood_core.Product>>
 }
 
@@ -80,7 +80,7 @@ fn Compiler.open(db: str) -> Compiler needs { std.os.Libc, std.sys.Env } fails {
     let dir = found ?? fail Problem { why: "missing std-store; run blood-oath build --std-store from the source checkout" }
     let lib = try { blood.drive.query_std(mut disk, dir, id.image)? }
         catch { _ => fail Problem { why: "invalid or mismatched std-store at $dir; rebuild it with this blood-oath binary" } }
-    Compiler { id, lib, base: bridge_path(exe)? }
+    Compiler { id, lib, base: bridge_path(exe)?, queries: blood.host.CacheEnv.from_env().root() }
 }
 
 fn compiler_problem(error: blood.diag.Rendered, target: str) -> Problem {
@@ -133,7 +133,6 @@ fn Compiler.prepare(mut tool: Compiler, input: Capture, db: str, targets: Vec<Ta
     }
     let inv = blood.drive.parse_args(["build", target.clone()], db, .Compact)
         ?? fail Problem { why: "invalid target: $target" }
-    let prof = blood.drive_core.RunProfile.off()
     let roots = if targets.len() == 1 {
         blood.drive.Qv2Roots.Entry { name: target.clone(), verb: "blood-oath" }
     } else {
@@ -142,9 +141,8 @@ fn Compiler.prepare(mut tool: Compiler, input: Capture, db: str, targets: Vec<Ta
     // As in project builds, a compiler workspace supplies its own std.
     // Check those source rows against the image-bound store below.
     let lib = if input.local_std { blood.drive.QueryStd {} } else { tool.lib.clone() }
-    let attempt = try {
-        blood.drive.qv2_b2b_prepare_at(inv, input.root, mut lib, tool.id, inv.cmd, roots, .None, [], mut prof)?
-    } catch { _ => fail Problem { why: "Blood could not load the checkout or standard library" } }
+    let query = input.query_input(targets.any(|t| input.private_names.contains(t.name)))
+    let attempt = tool.read_queries(inv,query,mut lib,roots)?
     let read = match attempt {
         .Ok(v) => v
         .Err(e) => fail compiler_problem(e,target)
@@ -152,13 +150,7 @@ fn Compiler.prepare(mut tool: Compiler, input: Capture, db: str, targets: Vec<Ta
     errdefer read.cs.close()
     if !input.matches(read.observed) { fail Problem { why: "source changed during verification" } }
     if input.local_std { check_local_std(mut tool.lib,read)? }
-    if !read.cs.is_clean() && targets.any(|t| input.private_names.contains(t.name)) {
-        inspect_functions(mut read,inv,mut lib,mut prof)?
-    }
-    if !read.cs.is_clean() {
-        let error = blood.drive.qv2_b2b_verdict(mut read, .Compact, "blood-oath")
-        fail compiler_problem(error,target)
-    }
+    if read.error is .Some(error) { fail compiler_problem(error,target) }
     let products = Map.new<str, Option<blood_core.Product>>()
     for r in read.roots {
         let entry: Option<blood_core.Product> = if products.contains(r.name) { .None } else { .Some(r.product) }

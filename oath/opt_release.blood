@@ -28,13 +28,13 @@ priv fn Compiler.release(mut tool: Compiler, p: Program, input: Capture, db: str
     input.check_toolchain()?
     let cmd: Vec<str> = ["build",".","--emit","cdylib","--opt","3","--target",opt.platform.clone()]
     let inv = blood.drive.parse_args(cmd,db,.Compact) ?? fail bad
-    let prof = blood.drive_core.RunProfile.off()
     let roots = blood.drive.Qv2Roots.Cdylib { target: "." }
-    let attempt = blood.drive.qv2_b2b_prepare_at(inv,input.root,mut tool.lib,tool.id,inv.cmd,roots,.None,[],mut prof) ?? fail bad
+    let lib = tool.lib.clone()
+    let attempt = tool.read_queries(inv,input.query_input(),mut lib,roots) ?? fail bad
     let read = match attempt { .Ok(v) => v, .Err(e) => fail compiler_problem(e,p.target) }
     defer read.cs.close()
     if !input.matches(read.observed) { fail Problem { why: "release sources changed during compilation" } }
-    if !read.cs.is_clean() { fail compiler_problem(blood.drive.qv2_b2b_verdict(mut read,.Compact,"blood-oath"),p.target) }
+    if read.error is .Some(error) { fail compiler_problem(error,p.target) }
     if read.roots.len() != 1 || blood.codec.pack(read.roots[0].native) != blood.codec.pack(blood.emit.NativeLinkSpec {}) {
         fail bad
     }

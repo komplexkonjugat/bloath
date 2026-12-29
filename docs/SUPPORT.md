@@ -98,6 +98,14 @@ and skips evidence cache reads. Otherwise a matching cache entry is
 checked before sibling lookup. `--budget 0` disables proof search and
 leaves all checking in place.
 
+Blood Oath can reuse [compiler queries](../oath/query_db.blood) under
+`v1/blood-oath` in `BLOOD_CACHE_DIR` or Blood's default user cache.
+Each invocation reads the current sources and dependencies into a private
+checkout. Missing, damaged or unavailable cache entries fall back to fresh
+compilation. The verifier still reconstructs or checks the pinned specification
+and checks each proof or counterexample. `--cache` and the JSON `cached`
+field refer only to the separate evidence cache.
+
 The [mixed package test](../integration/reference_tests.blood) exercises
 automatic proofs, loops, direct recursion, bitwise operations, local byte
 arrays and read-only slices in one batch. Support depends on the linked

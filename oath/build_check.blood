@@ -21,7 +21,7 @@ priv struct BuildFunction {
 
 // An unused generic or an unsupported declaration may have no unit in
 // the link. Check the selected package against the captured source rows.
-fn check_package_markers(mut read: blood.drive.Qv2Read) needs { std.sys.Fs } fails { Problem } {
+fn check_package_markers(mut read: QueryRead) needs { std.sys.Fs } fails { Problem } {
     let bad = Problem { why: "cannot identify the package for @oath discovery" }
     let .Member(id) = read.roots[0].product.subject else { fail bad }
     let owner = read.cs.binding(id) ?? fail bad
@@ -332,7 +332,7 @@ priv fn CheckedBuild.automatic(mut checked: CheckedBuild, pr: Project, row: Buil
     complete
 }
 
-fn Project.check_units(pr: Project, mut tool: Compiler, mut read: blood.drive.Qv2Read, link: blood.query.LinkInputs,
+fn Project.check_units(pr: Project, mut tool: Compiler, mut read: QueryRead, link: blood.query.LinkInputs,
                        prog: blood.query.ClosedBundle, plan: blood.emit.ShardPlan, mut inp: blood.emit.DirectEmitInput,
                         mut inputs: BuildInputs) -> CheckedBuild needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem, BuildRefuted }
 {
@@ -390,7 +390,7 @@ fn Project.check_units(pr: Project, mut tool: Compiler, mut read: blood.drive.Qv
                     // substituting an unrelated local safety result.
                     if required || !p.views && (try trace(p)) is .Ok(t) && (try t.contract_mode()) is .Ok {
                         let host: Option<Program> = .None
-                        let baseline = inputs.lock.baseline(mut tool,target,"${pr.work}/pin-${checked.checked}")?
+                        let baseline = inputs.lock.baseline(mut tool,target,"${pr.work}/pin-${checked.checked}",pr.root)?
                         if target.pin is .Some(i) && baseline is .Some(b) && p.platform != b.program.platform {
                             host = .Some(host_candidate(pr,mut tool,inputs,p,i)?)
                         }
