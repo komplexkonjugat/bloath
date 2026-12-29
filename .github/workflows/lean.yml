@@ -33,19 +33,19 @@ jobs:
           echo '4f5226680a15811444273975284fcb78cf7f8e6af7afa6312ab41a5b945b8542  leanexport' | sha256sum -c -
           echo '5c34d6124b19dfd23c7d0377b520893cf8adec5c23fa0c809dde9e38eb201ffe  nanoda_bin' | sha256sum -c -
           echo "$RUNNER_TEMP/lean-4.37.1-linux/bin" >> "$GITHUB_PATH"
-      - name: Generate the release pairs with Blood 0.0.25
+      - name: Generate the release pairs with Blood 0.0.26
         env:
           BLOOD_NO_VERDICT_CACHE: "1"
         run: |
           VERSION=$(sed -nE 's/^pub const VERSION: str = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' oath/version.blood)
           [[ $(grep -cE '^[[:space:]]*pub const VERSION' oath/version.blood) == 1 ]]
           [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
-          OATH_ARCHIVE="blood-oath-$VERSION-blood-0.0.25-x86_64-unknown-linux-gnu.tar.gz"
+          OATH_ARCHIVE="blood-oath-$VERSION-blood-0.0.26-x86_64-unknown-linux-gnu.tar.gz"
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends clang-21 lld-21 libclang-rt-21-dev
           curl --proto '=https' -fsSL --retry 3 --max-time 600 -o "$RUNNER_TEMP/blood.tar.gz" \
-            https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-linux-x86_64.tar.gz
-          echo "0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84  $RUNNER_TEMP/blood.tar.gz" | sha256sum -c -
+            https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-linux-x86_64.tar.gz
+          echo "48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6  $RUNNER_TEMP/blood.tar.gz" | sha256sum -c -
           mkdir "$RUNNER_TEMP/blood"
           tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP/blood"
           export PATH="$RUNNER_TEMP/blood:/usr/lib/llvm-21/bin:$PATH"
@@ -76,7 +76,7 @@ jobs:
           entry=oath_input:tiles.frame
           platform=x86_64-unknown-linux-gnu
           math=fa6050a48aa86791354f0aede82d360c835f16c840887bfa0ad8eb3406968c61
-          ref=bbfef583a7c369fb1bee10293eff218d1c54a84520d088ee3b7eaea3d3ec9236
+          ref=d20166a8289d4194c4fee8eb90ce597eaf74cb925243ee70978e29e8cac40619
           "$app" prove "$src/edges.blood" --budget 0
           "$app" prove "$src/frame.blood" tiles.frame --oath "$src/frame.oath" --expect-oath "$math" \
             --proof "$src/frame.proof" --budget 0 --out build/frame.ogp --emit-bir \
