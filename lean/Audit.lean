@@ -16,6 +16,7 @@ import Checks.CallCertificates
 import Checks.SafetyPlans
 import Checks.ReleaseCases
 import Checks.Wasm
+import Checks.WasmExecution
 import Checks.X64Elf
 import Checks.Envelopes
 import Lean.Elab.Command
@@ -1458,6 +1459,58 @@ import Lean.Util.CollectAxioms
 #print axioms Checks.Wasm.framed
 #print axioms Checks.Wasm.floats
 #print axioms Checks.Wasm.boundaries
+#print axioms Oath.Wasm.operands_typed
+#print axioms Oath.Wasm.underflow
+#print axioms Oath.Wasm.mismatch
+#print axioms Oath.Wasm.effect_preserves
+#print axioms Oath.Wasm.chosen_lane
+#print axioms Oath.Wasm.scalar_choice
+#print axioms Oath.Wasm.reply_choice
+#print axioms Oath.Wasm.Numeric.sign_transport
+#print axioms Oath.Wasm.Memory.read_bound
+#print axioms Oath.Wasm.Memory.load_bound
+#print axioms Oath.Wasm.Memory.replace_bound
+#print axioms Oath.Wasm.Memory.replace_inside
+#print axioms Oath.Wasm.Memory.replace_outside
+#print axioms Oath.Wasm.Memory.store_byte
+#print axioms Oath.Wasm.Memory.copy_bounds
+#print axioms Oath.Wasm.Memory.init_bounds
+#print axioms Oath.Wasm.Memory.growth
+#print axioms Oath.Wasm.validated_body
+#print axioms Oath.Wasm.invoke_typed
+#print axioms Oath.Wasm.start_typed
+#print axioms Oath.Wasm.poison_blocks
+#print axioms Oath.Wasm.abort_poison
+#print axioms Oath.Wasm.Cursor.emit_preserves
+#print axioms Oath.Wasm.Cursor.select_bits
+#print axioms Oath.Wasm.Cursor.write_fault
+#print axioms Oath.Wasm.Cursor.load_fault
+#print axioms Oath.Wasm.Plan.canonical_next
+#print axioms Oath.Wasm.Plan.resume_typed
+#print axioms Oath.Wasm.Plan.alternatives
+#print axioms Oath.Wasm.issued
+#print axioms Oath.Wasm.preservation
+#print axioms Oath.Wasm.invalid_stack
+#print axioms Oath.Wasm.returned_types
+#print axioms Oath.Wasm.step_sound
+#print axioms Oath.Wasm.produce_iff
+#print axioms Oath.Wasm.growth_iff
+#print axioms Oath.Wasm.permits_iff
+#print axioms Oath.Wasm.answer_step
+#print axioms Oath.Wasm.drive_path
+#print axioms Oath.Wasm.poisoned_terminal
+#print axioms Oath.Wasm.trap_final
+#print axioms Oath.Wasm.path_typed
+#print axioms Oath.Wasm.run_path
+#print axioms Oath.Wasm.execution
+#print axioms Oath.Wasm.code_range
+#print axioms Oath.Wasm.trap_record
+#print axioms Checks.Wasm.Execution.recursive_loop
+#print axioms Checks.Wasm.Execution.indirect_start
+#print axioms Checks.Wasm.Execution.little_endian
+#print axioms Checks.Wasm.Execution.grow_paths
+#print axioms Checks.Wasm.Execution.quiet_replies
+#print axioms Checks.Wasm.Execution.cold_abi
 #print axioms Checks.Primes.bounded_spec
 #print axioms Checks.Primes.loop_adequate
 #print axioms Checks.Primes.pairs_iff
@@ -1581,6 +1634,7 @@ run_cmd
     let constructive := origin == `Oath.BIR.Wire || (`Oath.BIR.Generic).isPrefixOf origin ||
       (`Oath.Ground).isPrefixOf origin ||
       (`Oath.Wasm).isPrefixOf origin || origin == `Checks.Wasm ||
+      origin == `Checks.WasmExecution ||
       (`Oath.X64).isPrefixOf origin || origin == `Checks.X64Elf ||
       origin == `Oath.BIR.Release || origin == `Checks.ReleaseCases ||
       [``Oath.BIR.Validate.bound,``Oath.BIR.Validate.bound_checked].contains name ||

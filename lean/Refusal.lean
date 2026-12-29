@@ -22,6 +22,7 @@ import Oath.BIR.Reference
 import Oath.BIR.Generic.ImmutableRefusal
 import Oath.Ground
 import Checks.Wasm
+import Checks.WasmExecution
 
 /- Each refusal is universal in the candidate proof. The small closed
    reductions fix the counterexample in the decoded BIR machine. The
@@ -1635,6 +1636,12 @@ theorem wasm_relaxed :
     (Oath.Wasm.decode ((vector.set 63 0x93).set 64 2)).isNone ∧
     (Oath.Wasm.decode (vector.set 100 4)).isNone := by decide +kernel
 
+theorem wasm_stack : Checks.Wasm.Execution.badStacks = true := by decide +kernel
+theorem wasm_bounds : Checks.Wasm.Execution.badMemory = true := by decide +kernel
+theorem wasm_choices : Checks.Wasm.Execution.badChoices = true := by decide +kernel
+theorem wasm_record : Checks.Wasm.Execution.badRecords = true := by decide +kernel
+theorem wasm_reuse : Checks.Wasm.Execution.noReuse = true := by decide +kernel
+
 end Refusal
 
 #print axioms Refusal.refuse_entry
@@ -1777,6 +1784,11 @@ end Refusal
 #print axioms Refusal.wasm_call
 #print axioms Refusal.wasm_indices
 #print axioms Refusal.wasm_relaxed
+#print axioms Refusal.wasm_stack
+#print axioms Refusal.wasm_bounds
+#print axioms Refusal.wasm_choices
+#print axioms Refusal.wasm_record
+#print axioms Refusal.wasm_reuse
 #print axioms Refusal.cell_gap
 #print axioms Refusal.visits_run
 #print axioms Refusal.late_run
@@ -1859,6 +1871,8 @@ run_cmd
               ``Refusal.ground_stutter, ``Refusal.ground_prefix, ``Refusal.ground_payload, ``Refusal.ground_child,
               ``Refusal.wasm_section, ``Refusal.wasm_leb, ``Refusal.wasm_shifted,
               ``Refusal.wasm_call, ``Refusal.wasm_indices, ``Refusal.wasm_relaxed,
+              ``Refusal.wasm_stack, ``Refusal.wasm_bounds, ``Refusal.wasm_choices,
+              ``Refusal.wasm_record, ``Refusal.wasm_reuse,
               ``Refusal.generic_safety_reentry] do
     for ax in ← collectAxioms thm do
       unless [``propext, ``Quot.sound].contains ax do
