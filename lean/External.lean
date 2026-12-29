@@ -190,6 +190,7 @@ def main (args : List String) : IO Unit := do
     "Checks.X64Elf",
     "Checks.X64Decode",
     "Checks.X64Machine",
+    "Checks.X64Vector",
     "Oath.BIR.Validate","Checks.ReleaseCases"]
   let built ← IO.Process.output {cmd := "lake", args := #["--rehash","--no-build","build"] ++
     (base.filter (· != "Refusal"))}
@@ -205,6 +206,7 @@ def main (args : List String) : IO Unit := do
     n.startsWith "Oath.X64." || n.startsWith "Checks.X64Elf." || n.startsWith "Refusal.x64_" ||
     n.startsWith "Checks.X64Decode." ||
     n.startsWith "Checks.X64Machine." ||
+    n.startsWith "Checks.X64Vector." ||
     release.contains n ||
     n.startsWith "Checks.Multisite." || n.startsWith "Checks.Scalars." || n.startsWith "Checks.Arrays." ||
     n.startsWith "Checks.Storage." || n.startsWith "Checks.Aggregates." || n.startsWith "Checks.CallStack." ||
@@ -579,6 +581,22 @@ def main (args : List String) : IO Unit := do
       ["undefined","permissions","fetch","exceptions","clobber"].all
         (fun n => generic.contains s!"Refusal.x64_{n}") do
     throw (IO.userError "incomplete x86-64 integer machine or refusal proofs")
+  unless ["Ymm.vex_upper","Ymm.legacy_upper","Ymm.low_write","Ymm.scalar_parts",
+          "ByteMap.chunks_code","MXCSR.controls","Machine.put_same","Machine.put_other",
+          "Neutral.reject","Neutral.no_elision","Neutral.required","GroundVector.second",
+          "GroundVector.orderMatters","GroundVector.zero_order","GroundVector.nan_order",
+          "SSE.indefinite","SSE.cvtt_invalid","Lane.bitcast","Lane.floatNeg","Lane.abs",
+          "Lane.select_exact","Lane.select_mask","Lane.singleton","Production.permits_iff",
+          "Production.usual_allowed","Production.quiet","Production.unchanged","Production.scalar_iff",
+          "Production.scalar_commit","Plan.usual_next","Plan.answer_iff","Machine.step_iff",
+          "Machine.step_sound","Machine.must_iff","Machine.produce_iff","Machine.bad_mxcsr",
+          "Machine.integer","Machine.sd_code","Machine.fetched","Machine.drive_path"].all
+            (fun n => generic.contains s!"Oath.X64.{n}") &&
+      ["scalar_merge","quiet_replies","scalar_order"].all
+        (fun n => generic.contains s!"Checks.X64Vector.{n}") &&
+      ["swapped","indefinite","neutral","mxcsr","mask"].all
+        (fun n => generic.contains s!"Refusal.x64_{n}") do
+    throw (IO.userError "incomplete x86-64 floating-point or vector proofs")
   check base generic "constructive"
   match args with
   | [] => check base names

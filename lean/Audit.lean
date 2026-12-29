@@ -20,6 +20,7 @@ import Checks.WasmExecution
 import Checks.X64Elf
 import Checks.X64Decode
 import Checks.X64Machine
+import Checks.X64Vector
 import Checks.Envelopes
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
@@ -1618,6 +1619,49 @@ import Lean.Util.CollectAxioms
 #print axioms Checks.X64Machine.flag_chain
 #print axioms Checks.X64Machine.little_endian
 #print axioms Checks.X64Machine.take_overflow
+#print axioms Oath.X64.Ymm.vex_upper
+#print axioms Oath.X64.Ymm.legacy_upper
+#print axioms Oath.X64.Ymm.low_write
+#print axioms Oath.X64.Ymm.scalar_parts
+#print axioms Oath.X64.ByteMap.chunks_code
+#print axioms Oath.X64.MXCSR.controls
+#print axioms Oath.X64.Machine.put_same
+#print axioms Oath.X64.Machine.put_other
+#print axioms Oath.X64.Neutral.reject
+#print axioms Oath.X64.Neutral.no_elision
+#print axioms Oath.X64.Neutral.required
+#print axioms Oath.X64.GroundVector.second
+#print axioms Oath.X64.GroundVector.orderMatters
+#print axioms Oath.X64.GroundVector.zero_order
+#print axioms Oath.X64.GroundVector.nan_order
+#print axioms Oath.X64.SSE.indefinite
+#print axioms Oath.X64.SSE.cvtt_invalid
+#print axioms Oath.X64.Lane.bitcast
+#print axioms Oath.X64.Lane.floatNeg
+#print axioms Oath.X64.Lane.abs
+#print axioms Oath.X64.Lane.select_exact
+#print axioms Oath.X64.Lane.select_mask
+#print axioms Oath.X64.Lane.singleton
+#print axioms Oath.X64.Production.permits_iff
+#print axioms Oath.X64.Production.usual_allowed
+#print axioms Oath.X64.Production.quiet
+#print axioms Oath.X64.Production.unchanged
+#print axioms Oath.X64.Production.scalar_iff
+#print axioms Oath.X64.Production.scalar_commit
+#print axioms Oath.X64.Plan.usual_next
+#print axioms Oath.X64.Plan.answer_iff
+#print axioms Oath.X64.Machine.step_iff
+#print axioms Oath.X64.Machine.step_sound
+#print axioms Oath.X64.Machine.must_iff
+#print axioms Oath.X64.Machine.produce_iff
+#print axioms Oath.X64.Machine.bad_mxcsr
+#print axioms Oath.X64.Machine.integer
+#print axioms Oath.X64.Machine.sd_code
+#print axioms Oath.X64.Machine.fetched
+#print axioms Oath.X64.Machine.drive_path
+#print axioms Checks.X64Vector.scalar_merge
+#print axioms Checks.X64Vector.quiet_replies
+#print axioms Checks.X64Vector.scalar_order
 
 -- Specialize both sides of the parametric correspondence to the actual
 -- old transition functions, for arbitrary inputs. Their sparse matchers
@@ -1708,6 +1752,7 @@ run_cmd
       (`Oath.X64).isPrefixOf origin || origin == `Checks.X64Elf ||
       origin == `Checks.X64Decode ||
       origin == `Checks.X64Machine ||
+      origin == `Checks.X64Vector ||
       origin == `Oath.BIR.Release || origin == `Checks.ReleaseCases ||
       [``Oath.BIR.Validate.bound,``Oath.BIR.Validate.bound_checked].contains name ||
       origin == `Checks.Aggregates || origin == `Checks.CallStack || origin == `Checks.Floats ||
