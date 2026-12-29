@@ -31,6 +31,7 @@ import Checks.Wasm
 import Checks.WasmExecution
 import Checks.WasmStructural
 import Checks.WasmLinear
+import Checks.WasmHeap
 import Oath.Source
 
 /- Each refusal is universal in the candidate proof. The small closed
@@ -1970,6 +1971,17 @@ theorem wasm_load_offset : Checks.Wasm.Linear.loadOffset = true := by decide +ke
 theorem wasm_store_offset : Checks.Wasm.Linear.storeOffset = true := by decide +kernel
 theorem wasm_memory_stride : Checks.Wasm.Linear.stride = true := by decide +kernel
 theorem wasm_load_width : Checks.Wasm.Linear.width = true := by decide +kernel
+theorem wasm_heap_invalidated : Checks.Wasm.Heap.invalidated = true := by decide +kernel
+theorem wasm_heap_services : Checks.Wasm.Heap.broken = true := by decide +kernel
+theorem wasm_heap_overlap : Checks.Wasm.Heap.overlaps = true := by decide +kernel
+theorem wasm_heap_denied : Checks.Wasm.Heap.denied = true := by decide +kernel
+theorem wasm_heap_get : Checks.Wasm.Heap.badGet = true := by decide +kernel
+theorem wasm_heap_set : Checks.Wasm.Heap.badSet = true := by decide +kernel
+theorem wasm_heap_pop : Checks.Wasm.Heap.badPop = true := by decide +kernel
+theorem wasm_heap_byte : Checks.Wasm.Heap.badByte = true := by decide +kernel
+theorem wasm_heap_load : Checks.Wasm.Heap.changedLoad = true := by decide +kernel
+theorem wasm_heap_store : Checks.Wasm.Heap.changedStore = true := by decide +kernel
+theorem wasm_heap_call : Checks.Wasm.Heap.changedService = true := by decide +kernel
 
 end Refusal
 
@@ -2136,6 +2148,17 @@ end Refusal
 #print axioms Refusal.wasm_store_offset
 #print axioms Refusal.wasm_memory_stride
 #print axioms Refusal.wasm_load_width
+#print axioms Refusal.wasm_heap_invalidated
+#print axioms Refusal.wasm_heap_services
+#print axioms Refusal.wasm_heap_overlap
+#print axioms Refusal.wasm_heap_denied
+#print axioms Refusal.wasm_heap_get
+#print axioms Refusal.wasm_heap_set
+#print axioms Refusal.wasm_heap_pop
+#print axioms Refusal.wasm_heap_byte
+#print axioms Refusal.wasm_heap_load
+#print axioms Refusal.wasm_heap_store
+#print axioms Refusal.wasm_heap_call
 #print axioms Refusal.cell_gap
 #print axioms Refusal.visits_run
 #print axioms Refusal.late_run
@@ -2295,6 +2318,10 @@ run_cmd
               ``Refusal.wasm_frame_overlap, ``Refusal.wasm_view_width, ``Refusal.wasm_descriptor,
               ``Refusal.wasm_load_offset, ``Refusal.wasm_store_offset,
               ``Refusal.wasm_memory_stride, ``Refusal.wasm_load_width,
+              ``Refusal.wasm_heap_invalidated, ``Refusal.wasm_heap_services, ``Refusal.wasm_heap_overlap,
+              ``Refusal.wasm_heap_denied, ``Refusal.wasm_heap_get, ``Refusal.wasm_heap_set,
+              ``Refusal.wasm_heap_pop, ``Refusal.wasm_heap_byte, ``Refusal.wasm_heap_load,
+              ``Refusal.wasm_heap_store, ``Refusal.wasm_heap_call,
               ``Refusal.generic_safety_reentry] do
     for ax in ← collectAxioms thm do
       unless [``propext, ``Quot.sound].contains ax do

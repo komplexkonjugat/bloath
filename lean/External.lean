@@ -194,6 +194,7 @@ def main (args : List String) : IO Unit := do
     "Checks.WasmExecution",
     "Checks.WasmStructural",
     "Checks.WasmLinear",
+    "Checks.WasmHeap",
     "Checks.X64Elf",
     "Checks.X64Decode",
     "Checks.X64Machine",
@@ -614,6 +615,19 @@ def main (args : List String) : IO Unit := do
       ["frame_overlap","view_width","descriptor","load_offset","store_offset","memory_stride","load_width"].all
         (fun n => generic.contains s!"Refusal.wasm_{n}") do
     throw (IO.userError "incomplete structural Wasm memory correspondence or refusal controls")
+  unless ["banks_contract","Region.disjoint","reallocated","missing","relocate_ok","run_path",
+          "exhausted_terminal","imported","adapter","service_step","Live.heap","Live.extend",
+          "static_bytes","Known.load","Known.store","fill_bytes","Content.move","Content.store",
+          "new_effect","filled_effect","truncate_effect","push_effect","drop_effect","passed","failed",
+          "get_effect","string_effect","set_effect","pop_effect","guard_effect","move_effect",
+          "constant_effect","row_effect","emitted","binding","compiled","command_step","advance",
+          "instantiate","invoke","launch","unique_owner","moved","dropped","Chain.path","Funded.granted",
+          "Final.protected","preserve","refinement","execution","exact_result","correspondence"].all
+          (fun n => generic.contains s!"Oath.Wasm.Structural.Heap.{n}") &&
+      generic.contains "Checks.Wasm.Heap.sample_result" &&
+      ["invalidated","services","overlap","denied","get","set","pop","byte","load","store","call"].all
+        (fun n => generic.contains s!"Refusal.wasm_heap_{n}") do
+    throw (IO.userError "incomplete structural Wasm heap correspondence or refusal controls")
   unless ["Codec.number_exact","Codec.number_emit","Bits.pack_split","Inst.prefixes",
           "readInst_exact","readInst_encode","decode_encode","decode_exact","decode_suffix",
           "decode_append","decodeAt_bound","decodeAt_window","Inst.end_pc","Stream.walk_sound",

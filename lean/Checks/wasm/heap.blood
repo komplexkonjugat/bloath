@@ -1,0 +1,22 @@
+namespace heap
+
+pub fn edit(x: u8) -> u8 {
+    let v: Vec<u8> = []
+    v.push(37u8)
+    v[0] = x
+    v[0]
+}
+
+pub fn size(n: u64) -> u64 {
+    let v = Vec.filled(n,3u8)
+    v.items.truncate(2)
+    v.push(39u8)
+    let x = v.items.pop()
+    v.len()
+}
+
+pub fn survive(x: u8) -> u8 {
+    let v = Vec.filled(3,x)
+    v.push(91u8)
+    v[2]
+}
