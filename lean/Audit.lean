@@ -17,6 +17,7 @@ import Checks.SafetyPlans
 import Checks.ReleaseCases
 import Checks.Wasm
 import Checks.WasmExecution
+import Checks.WasmStructural
 import Checks.X64Elf
 import Checks.X64Decode
 import Checks.X64Machine
@@ -1529,6 +1530,59 @@ import Lean.Util.CollectAxioms
 #print axioms Checks.Wasm.Execution.grow_paths
 #print axioms Checks.Wasm.Execution.quiet_replies
 #print axioms Checks.Wasm.Execution.cold_abi
+#print axioms Oath.Wasm.Structural.roundtrip
+#print axioms Oath.Wasm.Structural.emitted
+#print axioms Oath.Wasm.Structural.binding
+#print axioms Oath.Wasm.Structural.compiled
+#print axioms Oath.Wasm.Structural.tick_exact
+#print axioms Oath.Wasm.Structural.segment_live
+#print axioms Oath.Wasm.Structural.target_final
+#print axioms Oath.Wasm.Structural.Boundaries.progress
+#print axioms Oath.Wasm.Structural.Boundaries.exact_result
+#print axioms Oath.Wasm.Structural.expr_value
+#print axioms Oath.Wasm.Structural.loop_entry
+#print axioms Oath.Wasm.Structural.dispatch_pc
+#print axioms Oath.Wasm.Structural.restart_loop
+#print axioms Oath.Wasm.Structural.Layout.separate
+#print axioms Oath.Wasm.Structural.Layout.before_pc
+#print axioms Oath.Wasm.Structural.Readable.write
+#print axioms Oath.Wasm.Structural.Readable.pc
+#print axioms Oath.Wasm.Structural.installed
+#print axioms Oath.Wasm.Structural.handler_exact
+#print axioms Oath.Wasm.Structural.linked
+#print axioms Oath.Wasm.Structural.activate
+#print axioms Oath.Wasm.Structural.call_step
+#print axioms Oath.Wasm.Structural.call_transfer
+#print axioms Oath.Wasm.Structural.return_step
+#print axioms Oath.Wasm.Structural.jump_step
+#print axioms Oath.Wasm.Structural.guard_step
+#print axioms Oath.Wasm.Structural.statement_step
+#print axioms Oath.Wasm.Structural.advance
+#print axioms Oath.Wasm.Structural.launch
+#print axioms Oath.Wasm.Structural.Eval.extend
+#print axioms Oath.Wasm.Structural.Eval.binary_value
+#print axioms Oath.Wasm.Structural.Eval.add_overflow
+#print axioms Oath.Wasm.Structural.Eval.sub_overflow
+#print axioms Oath.Wasm.Structural.Eval.neg_overflow
+#print axioms Oath.Wasm.Structural.Eval.mul_overflow
+#print axioms Oath.Wasm.Structural.Eval.divrem
+#print axioms Oath.Wasm.Structural.arithmetic_value
+#print axioms Oath.Wasm.Structural.bound_inputs
+#print axioms Oath.Wasm.Structural.switch_select
+#print axioms Oath.Wasm.Structural.guard_effect
+#print axioms Oath.Wasm.Structural.direct_effect
+#print axioms Oath.Wasm.Structural.lowered
+#print axioms Oath.Wasm.Structural.Safe.defined
+#print axioms Oath.Wasm.Structural.source_local
+#print axioms Oath.Wasm.Structural.refinement
+#print axioms Oath.Wasm.Structural.total_safe
+#print axioms Oath.Wasm.Structural.nonstuttering
+#print axioms Oath.Wasm.Structural.preserve
+#print axioms Oath.Wasm.Structural.execution_total
+#print axioms Oath.Wasm.Structural.returned
+#print axioms Oath.Wasm.Structural.trapped
+#print axioms Checks.Wasm.Structural.recursive_result
+#print axioms Checks.Wasm.Structural.overflow_result
 #print axioms Checks.Primes.bounded_spec
 #print axioms Checks.Primes.loop_adequate
 #print axioms Checks.Primes.pairs_iff
@@ -1833,6 +1887,7 @@ run_cmd
       (`Oath.Ground).isPrefixOf origin ||
       (`Oath.Wasm).isPrefixOf origin || origin == `Checks.Wasm ||
       origin == `Checks.WasmExecution ||
+      origin == `Checks.WasmStructural ||
       (`Oath.X64).isPrefixOf origin || origin == `Checks.X64Elf ||
       origin == `Checks.X64Decode ||
       origin == `Checks.X64Machine ||
