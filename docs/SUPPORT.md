@@ -43,6 +43,12 @@ An exact function name takes precedence. You can omit the
 namespace for a unique function or method: `Meter.twice` can select
 `app.Meter.twice`. If two namespaces match, give the full name.
 
+Blood Oath reads the workspace to discover declarations and detect edits.
+It resolves each selected function's package, namespace and name before
+asking Blood to link that function with the helpers it calls. Changing
+any source file or the set of selected functions prevents reuse of the
+previous compiler query results, even if the linked code stays the same.
+
 You can select a private function directly, even in a file without a
 `main`. For example, save this as `bits.blood` and run `blood-oath prove
 bits.blood low` or `blood-oath check bits.blood`:
@@ -169,7 +175,9 @@ read-only inspection. The guarded blocks stay checked.
 
 In a multi-package program, a diagnostic can come directly from Blood's
 checked unit when the function contains unmodeled operations and has no
-candidate proof. This returns `UNKNOWN` with no linked BIR digest.
+candidate proof. For a function that needs a service provider, Blood Oath
+can also inspect a unique specialization called directly by the package's
+`main`. These diagnostics return `UNKNOWN` with no linked BIR digest.
 Every positive result still requires a linked program and a proof check.
 
 `safety.remaining` lists checks that still need proofs. A function can

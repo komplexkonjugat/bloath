@@ -226,8 +226,9 @@ test "verification and a build select the same outgoing calls and keep nested pi
     let prog = batch.read.cs.closed_with_link(product,link)?
     let linked = Capture { root: input.root.clone(), declared: input.declared.clone() }
     for t in mut linked.declared {
-        let .Some(i) = t.unique_unit(link) else { assert false; return }
-        t.unit = .Some(link.units[i].id)
+        let hits = [u.id for u in link.units if function_label(u.name) == t.name]
+        assert hits.len() == 1
+        t.unit = .Some(hits[0])
     }
     let scope = linked.build_scope(lock,prog)?
     assert scope.roots.len() == 2 && scope.members.len() == 3 && linked.declared.len() == 5

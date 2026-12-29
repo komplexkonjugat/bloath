@@ -79,7 +79,7 @@ priv fn host_candidate(pr: Project, mut tool: Compiler, inputs: BuildInputs, tar
     let dir = "${pr.work}/host-$index"
     let input = capture_path(pr.root,dir)?
     if !input.matches(inputs.observed) { fail bad }
-    let host = tool.checkout(input,dir,target.target)?
+    let host = tool.checkout(input,dir,target.target,.Report,target.sources[0].file)?
     if host.platform != "x86_64-unknown-linux-gnu" || host.sources.len() != 1 ||
        host.sources[0].definition != target.sources[0].definition || host.sources[0].file != target.sources[0].file ||
        host.sources[0].text != target.sources[0].text ||

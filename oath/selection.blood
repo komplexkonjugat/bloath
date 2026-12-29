@@ -23,18 +23,6 @@ fn function_label(def: blood_core.DefName) -> str {
     blood.ingest.vis_label(blood.declared_join(def.ns,def.label))
 }
 
-// A service-wired function may need a real binary as the compiler anchor.
-// The anchor does not select any of its other functions for verification.
-fn Target.unique_unit(t: Target, link: blood.query.LinkInputs) -> Option<u64> {
-    let found: Option<u64> = .None
-    for i in 0..link.units.len() {
-        if function_label(link.units[i].name) != t.name { continue }
-        if found is .Some { return .None }
-        found = .Some(i)
-    }
-    found
-}
-
 struct Capture {
     root: str
     original: str = ""
@@ -43,7 +31,6 @@ struct Capture {
     local_std: bool = false
     multi_package: bool = false
     declared: Vec<Target> = []
-    private_names: Set<str> = Set.new()
     needs_services: Set<str> = Set.new()
     generic_markers: Vec<Target> = []
     functions: Set<str> = Set.new()
@@ -73,14 +60,14 @@ fn Capture.select(input: Capture, workflow: Workflow, lock: OathLock = OathLock 
     let pins = lock.positions()
     if requested != "" {
         if workflow is .Optimize { fail Problem { why: "a name cannot select a build unit" } }
-        let name = function_name(input.declared,requested)
+        let name = function_name(input.declared,symbol_path(requested))
         let hits = [t.clone() for t in input.declared if t.name == name && t.file.starts_with(input.prefix)]
         if input.prefix != "" && hits.len() != 1 {
             fail Problem { why: "expected one definition of $name under ${input.prefix}" }
         }
         if hits.len() > 1 && pins.contains(name) { fail Problem { why: "ambiguous oath.lock target: $name" } }
-        // Let Blood resolve visibility for an explicitly named inspection.
-        // Bind a unique declaration to its path before linking.
+        // Bind a unique declaration to its path. The admitted catalog
+        // settles visibility before any compiler query runs.
         let t = if hits.len() == 1 { hits[0].clone() } else { Target { name: name.clone(), file: "" } }
         t.pin = pins.get_cloned(name)
         if workflow is .Edit && (!t.marked && t.pin is .None || hits.len() != 1) {
@@ -122,6 +109,49 @@ fn Capture.select(input: Capture, workflow: Workflow, lock: OathLock = OathLock 
         targets.push(Target { name: entry.function.clone(), file: "", pin: .Some(i) })
     }
     targets
+}
+
+// Rank the admitted declarations the way Blood ranks an entry: a unique
+// public definition wins over private namesakes. The winning path must
+// also be the one selected by discovery. Never evaluate a public namesake
+// as a substitute for a marker on a shadowed private function.
+fn function_roots(targets: Vec<Target>, decls: Vec<blood.drive.V2Decl>,
+                  sources: Map<str,blood_core.ContentDigest>) -> Vec<blood_core.DefName> fails { Problem } {
+    if targets.len() == 0 { fail Problem { why: "no verification roots" } }
+    let candidates = Map.new<str,Vec<u64>>()
+    for t in targets {
+        if candidates.contains(t.name) { fail Problem { why: "duplicate verification target: ${t.name}" } }
+        candidates.insert(t.name.clone(),[])
+    }
+    for i in 0..decls.len() {
+        let d = decls[i]
+        if d.is_test || !sources.contains(d.path) { continue }
+        let name = blood.declared_join(d.name.ns,d.name.label)
+        let hits = candidates.get_cloned(name) ?? continue
+        let private = blood.ingest.vis_is_private(d.store_name)
+        if hits.len() != 0 && private != blood.ingest.vis_is_private(decls[hits[0]].store_name) {
+            if private { continue }
+            hits = []
+        }
+        hits.push(i)
+        candidates.insert(move name,move hits)
+    }
+    let defs: Vec<blood_core.DefName> = []
+    for t in targets {
+        let hits = candidates.get_cloned(t.name) ?? []
+        if hits.len() == 0 { fail Problem { why: "no definition named `${t.name}`" } }
+        if hits.len() != 1 {
+            let paths = [decls[i].path.clone() for i in hits]
+            let ordered = [paths[i].clone() for i in blood.sort_order<str>(paths)]
+            fail Problem { why: "`${t.name}` is declared by more than one package: ${std.text.join(ordered,", ")}" }
+        }
+        let d = decls[hits[0]]
+        if t.file != "" && d.path != t.file {
+            fail Problem { why: "the selected definition is not ${t.name} in ${t.file}" }
+        }
+        defs.push(d.name.clone())
+    }
+    defs
 }
 
 // A closed bundle may also contain callers, other exports and runtime
@@ -239,7 +269,7 @@ fn check_marker_placement(tree: blood.Surface, item: blood.SurfaceItem, source: 
 }
 
 // Do not let a private generic in a different package shadow a concrete
-// public function. Leave ambiguous explicit names to Blood's resolver;
+// public function. Resolve ambiguous explicit names at admission;
 // describe checks the declaration of the actual linked definition.
 fn Capture.marked_generic(input: Capture, t: Target) -> bool {
     if !input.generic_markers.any(|g| g.name == t.name && (t.file == "" || g.file == t.file)) { return false }
@@ -262,7 +292,6 @@ fn Capture.include(mut capture: Capture, path: str, source: str, display: str = 
             continue
         }
         let _ = capture.functions.insert(name.clone())
-        if item.private_item { let _ = capture.private_names.insert(name.clone()) }
         if item.kind is .Fn { needs_row: .Some(services), .. } && services.len() != 0 {
             let _ = capture.needs_services.insert(name.clone())
         }
@@ -339,9 +368,13 @@ fn first_sibling(candidates: Vec<str>) -> Option<str> needs { std.sys.Fs } fails
 
 /// Do not select targets from one revision and prove another.
 fn Capture.matches(capture: Capture, observed: Map<str, blood_core.ContentDigest>) -> bool {
-    if capture.held.len() != observed.len() { return false }
-    for path in capture.held.keys_view() {
-        if capture.held.get_cloned(path) != observed.get_cloned(path) { return false }
+    same_sources(capture.held,observed)
+}
+
+fn same_sources(held: Map<str,blood_core.ContentDigest>, observed: Map<str,blood_core.ContentDigest>) -> bool {
+    if held.len() != observed.len() { return false }
+    for path in held.keys_view() {
+        if held.get_cloned(path) != observed.get_cloned(path) { return false }
     }
     true
 }

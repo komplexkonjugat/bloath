@@ -69,7 +69,7 @@ fn Compiler.selected_source(mut tool: Compiler, path: str, target: Option<str>, 
     let mode: CheckoutMode = if manifest is .Some(file) {
         if uses_views(file)? { .Views } else { .Report }
     } else { .Pin }
-    let p = tool.checkout(input,"$dir/db",t.name,mode)?
+    let p = tool.checkout(input,"$dir/db",t.name,mode,t.file)?
     if !t.matches(p.sources[0]) { fail Problem { why: "linked source differs from selected definition" } }
     (move p,t.clone(),move lock)
 }

@@ -191,7 +191,7 @@ fn Project.confirm_selection(pr: Project, mut disk: blood.drive_core.Disk)
     if root != pr.root || now != sel { fail bad }
 }
 
-priv fn symbol_path(entry: str) -> str {
+fn symbol_path(entry: str) -> str {
     if !entry.contains("r#") || entry.contains("/") || entry.contains("\\") { return entry.clone() }
     let parts = entry.split(".")
     for part in mut parts {

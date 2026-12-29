@@ -10,6 +10,33 @@ priv fn query_report(cmd: std.sys.Command, code: u8) -> std.json.Value
     std.json.Value.parse(out.stdout)?
 }
 
+test "exact roots refuse missing and ambiguous targets before checking any namesake or caller" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-misses")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let root = "$dir/src"
+    for sub in ["a","b"] {
+        std.sys.Fs.make_dir_all("$root/$sub")?
+        std.sys.Fs.write_atomic("$root/$sub/package.blood","Package { name: \"$sub\" }")?
+        std.sys.Fs.write_atomic("$root/$sub/lib.blood","namespace shared\npriv fn same() -> u8 { 1 }")?
+    }
+    std.sys.Fs.write_atomic("$root/workspace.blood","Workspace { members: [\"a\",\"b\"] }")?
+    std.sys.Fs.write_atomic("$root/a/main.blood","namespace a\npub fn main() -> u8 { 0 }")?
+    let cmd = std.sys.command(std.sys.Fs.resolve("build/bin/blood-oath")?)
+    std.sys.in_dir(mut cmd,root)
+    cmd.env = .Some(["TMPDIR=$dir","BLOOD_OFFLINE=1","BLOOD_CACHE_DIR=$dir/cache"])
+    for (name,why) in [("shared.same","a/lib.blood, b/lib.blood"),("shared.absent","no definition named")] {
+        cmd.args = ["prove",".",name.clone(),"--json"]
+        let r = query_report(cmd,2)?
+        assert r.get("verdict")?.as_str() == .Some("UNKNOWN") && r.get("bir")?.as_str() == .Some("")
+        assert (r.get("reason")?.as_str() ?? "").contains(why)
+    }
+    // Neither a namesake nor the unrelated executable may leave a seal.
+    assert !std.sys.Fs.exists("$dir/cache/v1/blood-oath")?
+}
+
 @timeout(secs: 120)
 test "compiler queries follow source and dependency edits independently of proof replay" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
