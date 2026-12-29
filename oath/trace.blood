@@ -232,10 +232,16 @@ fn Trace.instruction(mut t: Trace, m: compiler.BirModule, mut frame: Frame, inst
                 .Scalar { scalar, bits } => {
                     let signed = scalar is .I8 | .I16 | .I32 | .I64
                     if signed && !t.machine_words && bits > maximum(63) { fail Problem { why: "negative i64 literal" } }
-                    if !(signed || scalar is .U8 | .U16 | .U32 | .U64) || bits > maximum(compiler.bit_width(scalar)) {
-                        fail Problem { why: "invalid scalar literal" }
+                    let bad = Problem { why: "invalid scalar literal" }
+                    if !(signed || scalar is .U8 | .U16 | .U32 | .U64) { fail bad }
+                    let w = compiler.bit_width(scalar)
+                    let mask = maximum(w)
+                    // BIR may sign-extend a negative literal to 64 bits.
+                    // Validate the extension before taking the evaluator's word.
+                    if bits > mask && !(signed && t.machine_words && compiler.canonical_scalar_bits(scalar,bits) == bits) {
+                        fail bad
                     }
-                    Scalar { width: compiler.bit_width(scalar), signed, expr: .Literal(bits) }
+                    Scalar { width: w, signed, expr: .Literal(bits & mask) }
                 }
             }
             (dst,v)

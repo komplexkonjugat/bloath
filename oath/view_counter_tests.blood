@@ -43,6 +43,41 @@ test "automatic OCV3 discovery checks disagreement, assertion and exact caller a
     }
 }
 
+test "OCV3 finds the first late bounds failure before an oversized admission slice" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-late-views")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let path = "$dir/late.oath"
+    let m = view_manifest("$VIEW_FIXTURE/read.oath")?.manifest
+    m.target = "probe.late_oob_9"
+    let values: Vec<std.json.Value> = [slice_arg(Vec.filled(63,0u32)).json()]
+    m.witness = .List { items: move values.items }
+    std.sys.Fs.write_atomic(path,std.json.encode(m))?
+    // Every shorter input returns the approved answer.
+    let spec = std.sys.Fs.read_text("$VIEW_FIXTURE/spec.proof")?
+    std.sys.Fs.write_atomic("$dir/spec.proof",spec.replace("Ref(xs: List<Nat>) -> Nat { 1","Ref(xs: List<Nat>) -> Nat { 0"))?
+    let p = compile_view("namespace probe
+        fn late_oob_9(xs: [u32]) -> u32 {
+            let i = 0u64
+            let acc = 0u32
+            while i <= xs.len { if i >= 9 { acc = xs[i] }; i += 1 }
+            acc
+        }",m.target)?
+    let claim = approve_views(path,view_manifest(path)?,view_library(p.base)?)?.claim
+    let opt = Options { file: "$dir/late.blood", target: m.target.clone(), frozen: .Some(path.clone()),
+                        expected: .Some(claim), refute: true, output: .Some("$dir/late.ocv") }
+    let found = frozen_report(p,opt)?
+    assert found.counterexample is .Some(Violation { trap: "bounds_check" }) && found.evidence_format == "OCV3"
+    let (_,point,_) = decode_view_counter(load(found.evidence)?.view_of(),view_manifest(path)?)?
+    assert point.args[0].items.len() == 9 && point.expected is .None
+    opt.output = .None
+    opt.evidence = .Some(found.evidence.clone())
+    opt.budget = 0
+    assert frozen_report(p,opt)?.evidence_id == found.evidence_id
+}
+
 test "OCV3 preflights every length, word and type before decoding any graph" provide { std.sys.SystemFs } {
     let m = view_manifest("$VIEW_FIXTURE/read.oath")?.manifest
     m.inputs = ["[u32;2]","u32","[u32]","u64"]

@@ -5,6 +5,9 @@ namespace oath
 
 const VIEW_COUNTER: str = "OCV3"
 priv const VIEW_HEADER_LIMIT: u64 = 16384
+// Quoting each Link costs two levels. Reserve space for the surrounding
+// representation, domain and result terms in an automatic point proof.
+priv const VIEW_TRIAL_LENGTH: u64 = (oath.core.MAX_DEPTH-16)/2
 
 @derive(Eq)
 struct ViewPoint { args: Vec<ViewArg>, expected: Option<u64> = .None }
@@ -37,10 +40,12 @@ fn discover_views(p: Program, t: Trace, witness: Vec<ViewArg>, move search: Poin
 {
     let miss = Problem { why: "no confirmed counterexample in the search budget" }
     if limit == 0 { fail miss }
-    let lengths = Seeds { hi: 96 }
+    let lengths = Seeds { hi: VIEW_TRIAL_LENGTH }
     let values = Seeds { hi: maximum(32) }
+    let witness_len = 0u64
     for arg in witness {
         if arg.ty is .Array && arg.items.len() > lengths.hi { fail miss }
+        if arg.ty is .Slice { witness_len = std.num.max(witness_len,arg.items.len()) }
         if arg.ty.sequence() { lengths.add(arg.items.len()) }
     }
     for n in [0u64,1,2,3,4,8] { lengths.add(n); values.add(n) }
@@ -52,24 +57,27 @@ fn discover_views(p: Program, t: Trace, witness: Vec<ViewArg>, move search: Poin
     }
     for v in t.values { if v.expr is .Literal(n) { lengths.around(n); values.around(n) } }
     for n in search.literals.xs { lengths.around(n); values.around(n) }
-    for n in [16u64,32,64,96] { lengths.around(n) }
+    for n in [16u64,32,VIEW_TRIAL_LENGTH] { lengths.around(n) }
+    lengths.xs.sort()
     let plan = ViewTrials { remaining: limit, search, leaves: p.leaf_traces()? }
-    if plan.test(t,witness.clone()) is .Some(point) { return point }
-    // Also vary a single word against the admission sequences. This
-    // retains full-width indices and offsets recovered from index guards.
-    for i in 0..t.inputs {
-        if witness[i].ty.sequence() { continue }
-        for n in words[i].xs {
-            if plan.remaining == 0 || plan.work == 0 || plan.search.k.fuel == 0 { fail miss }
-            if n == witness[i].word { continue }
-            let args = witness.clone()
-            args[i].word = n
-            if plan.test(t,move args) is .Some(point) { return point }
-        }
-    }
     let rounds = values.xs.len()+6
-    for j in 0..rounds {
-        for n in lengths.xs {
+    for n in lengths.xs {
+        // Try the admission sequences and full-width index seeds at their
+        // own length. An oversized slice must not preempt a smaller point.
+        if n == witness_len {
+            if plan.test(t,witness.clone()) is .Some(point) { return point }
+            for i in 0..t.inputs {
+                if witness[i].ty.sequence() { continue }
+                for word in words[i].xs {
+                    if plan.remaining == 0 || plan.work == 0 || plan.search.k.fuel == 0 { fail miss }
+                    if word == witness[i].word { continue }
+                    let args = witness.clone()
+                    args[i].word = word
+                    if plan.test(t,move args) is .Some(point) { return point }
+                }
+            }
+        }
+        for j in 0..rounds {
             if plan.remaining == 0 || plan.work == 0 || plan.search.k.fuel == 0 { fail miss }
             let args: Vec<ViewArg> = []
             for i in 0..t.inputs {

@@ -19,12 +19,29 @@ test "refute and prove --counterexample discover and replay only the selected li
             while i < xs.len { assert i != 7; i += 1 }
             1
         }
+        @oath fn slice_assert(xs: [u32]) -> u32 {
+            let i = 0u64
+            while i < xs.len { assert i != 9; i += 1 }
+            0
+        }
+        @oath fn late_oob_9(xs: [u32]) -> u32 {
+            let i = 0u64
+            let acc = 0u32
+            while i <= xs.len { if i >= 9 { acc = xs[i] }; i += 1 }
+            acc
+        }
+        @oath fn pair_late_9(a: [u32], b: [u32]) -> u32 {
+            let i = 0u64
+            while i < a.len && i < b.len { assert i != 9; i += 1 }
+            0
+        }
         @oath fn safe(n: u32) -> u32 requires n != 0 { 42 / n }
         fn unrelated() -> bool { 7u8 }"
     std.sys.Fs.write_atomic("$dir/app.blood",source)?
     for (name,format,trap) in [("call","OCV1","requires_violation"),("neg","OCV1","integer_overflow"),
                                ("read","OCV3","bounds_check"),("fixed","OCV3","bounds_check"),
-                               ("late","OCV3","assertion_failed")] {
+                               ("late","OCV3","assertion_failed"),("slice_assert","OCV3","assertion_failed"),
+                               ("late_oob_9","OCV3","bounds_check"),("pair_late_9","OCV3","assertion_failed")] {
         let args: Vec<str> = ["refute","app.blood","app.$name"]
         if name == "neg" { args[0] = "prove"; args.push("--counterexample") }
         let result = report(exe,dir,move args,1)?
@@ -36,6 +53,12 @@ test "refute and prove --counterexample discover and replay only the selected li
             assert counter.get("at")?.get("function")?.as_str() == .Some("app.call")
             assert counter.get("requires_at")?.get("function")?.as_str() == .Some("app.helper")
             assert counter.get("input")?.at(0)?.get("value")?.as_u64() == .Some(987654321)
+        }
+        if name is "slice_assert" | "late_oob_9" | "pair_late_9" {
+            let values = result.get("structured")?.get("values")?
+            let len = if name == "late_oob_9" { 9u64 } else { 10u64 }
+            assert values.at(0)?.len() == len
+            if name == "pair_late_9" { assert values.at(1)?.len() == len }
         }
         let replay = report(exe,dir,["refute","app.blood","app.$name","--replay","app.$name.ocv"],1)?
         assert replay.get("counterexample")? == counter && replay.get("structured")? == result.get("structured")?

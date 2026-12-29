@@ -52,7 +52,7 @@ fn Trace.directions(t: Trace) -> Vec<Seeds> {
     let words: Vec<Seeds> = []
     for i in 0..t.inputs {
         let v = t.values[i]
-        let hi = if v.expr is .View { 127u64 } else { t.input_max(i) }
+        let hi = if v.expr is .View { VIEW_TRIAL_LENGTH } else { t.input_max(i) }
         let s = Seeds { hi }
         s.add(0)
         s.add(1)
