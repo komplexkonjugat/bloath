@@ -18,6 +18,7 @@ import Checks.ReleaseCases
 import Checks.Wasm
 import Checks.WasmExecution
 import Checks.X64Elf
+import Checks.X64Decode
 import Checks.Envelopes
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
@@ -1548,6 +1549,31 @@ import Lean.Util.CollectAxioms
 #print axioms Checks.X64Elf.bounds
 #print axioms Checks.X64Elf.controls
 #print axioms Checks.X64Elf.relr
+#print axioms Oath.X64.Codec.number_exact
+#print axioms Oath.X64.Codec.number_emit
+#print axioms Oath.X64.Bits.pack_split
+#print axioms Oath.X64.Inst.prefixes
+#print axioms Oath.X64.readInst_exact
+#print axioms Oath.X64.readInst_encode
+#print axioms Oath.X64.decode_encode
+#print axioms Oath.X64.decode_exact
+#print axioms Oath.X64.decode_suffix
+#print axioms Oath.X64.decode_append
+#print axioms Oath.X64.decodeAt_bound
+#print axioms Oath.X64.decodeAt_window
+#print axioms Oath.X64.Inst.end_pc
+#print axioms Oath.X64.Stream.walk_sound
+#print axioms Oath.X64.Stream.Partition.bytes
+#print axioms Oath.X64.Stream.Partition.member
+#print axioms Oath.X64.Stream.Partition.disjoint
+#print axioms Oath.X64.stream_sound
+#print axioms Oath.X64.stream_target
+#print axioms Oath.X64.agree_sound
+#print axioms Oath.X64.decodeEntry_sound
+#print axioms Checks.X64Decode.constructed
+#print axioms Checks.X64Decode.registers
+#print axioms Checks.X64Decode.targets
+#print axioms Checks.X64Decode.slices
 
 -- Specialize both sides of the parametric correspondence to the actual
 -- old transition functions, for arbitrary inputs. Their sparse matchers
@@ -1636,6 +1662,7 @@ run_cmd
       (`Oath.Wasm).isPrefixOf origin || origin == `Checks.Wasm ||
       origin == `Checks.WasmExecution ||
       (`Oath.X64).isPrefixOf origin || origin == `Checks.X64Elf ||
+      origin == `Checks.X64Decode ||
       origin == `Oath.BIR.Release || origin == `Checks.ReleaseCases ||
       [``Oath.BIR.Validate.bound,``Oath.BIR.Validate.bound_checked].contains name ||
       origin == `Checks.Aggregates || origin == `Checks.CallStack || origin == `Checks.Floats ||

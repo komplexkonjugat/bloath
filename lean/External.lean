@@ -188,6 +188,7 @@ def main (args : List String) : IO Unit := do
     "Checks.Wasm",
     "Checks.WasmExecution",
     "Checks.X64Elf",
+    "Checks.X64Decode",
     "Oath.BIR.Validate","Checks.ReleaseCases"]
   let built ← IO.Process.output {cmd := "lake", args := #["--rehash","--no-build","build"] ++
     (base.filter (· != "Refusal"))}
@@ -201,6 +202,7 @@ def main (args : List String) : IO Unit := do
     n.startsWith "Oath.Ground." || n.startsWith "Refusal.ground_" ||
     n.startsWith "Oath.Wasm." || n.startsWith "Checks.Wasm." || n.startsWith "Refusal.wasm_" ||
     n.startsWith "Oath.X64." || n.startsWith "Checks.X64Elf." || n.startsWith "Refusal.x64_" ||
+    n.startsWith "Checks.X64Decode." ||
     release.contains n ||
     n.startsWith "Checks.Multisite." || n.startsWith "Checks.Scalars." || n.startsWith "Checks.Arrays." ||
     n.startsWith "Checks.Storage." || n.startsWith "Checks.Aggregates." || n.startsWith "Checks.CallStack." ||
@@ -550,6 +552,17 @@ def main (args : List String) : IO Unit := do
         (fun n => generic.contains s!"Checks.Wasm.Execution.{n}") &&
       ["stack","bounds","choices","record","reuse"].all (fun n => generic.contains s!"Refusal.wasm_{n}") do
     throw (IO.userError "incomplete Wasm execution, memory, reply or trap proofs")
+  unless ["Codec.number_exact","Codec.number_emit","Bits.pack_split","Inst.prefixes",
+          "readInst_exact","readInst_encode","decode_encode","decode_exact","decode_suffix",
+          "decode_append","decodeAt_bound","decodeAt_window","Inst.end_pc","Stream.walk_sound",
+          "Stream.Partition.bytes","Stream.Partition.member","Stream.Partition.disjoint",
+          "stream_sound","stream_target","agree_sound","decodeEntry_sound"].all
+            (fun n => generic.contains s!"Oath.X64.{n}") &&
+      ["constructed","registers","targets","slices"].all
+        (fun n => generic.contains s!"Checks.X64Decode.{n}") &&
+      ["opcode","truncation","prefix","overlap","interior"].all
+        (fun n => generic.contains s!"Refusal.x64_{n}") do
+    throw (IO.userError "incomplete x86-64 instruction or stream proofs")
   check base generic "constructive"
   match args with
   | [] => check base names

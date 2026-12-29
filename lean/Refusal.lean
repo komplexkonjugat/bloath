@@ -16,6 +16,7 @@ import Checks.CallCertificates
 import Checks.SafetyPlans
 import Checks.ReleaseCases
 import Checks.X64Elf
+import Checks.X64Decode
 import Oath.BIR.CheckedRoots
 import Oath.BIR.Release
 import Oath.BIR.Reference
@@ -85,6 +86,41 @@ theorem x64_branch :
     (Boundary.walk #[0x75] 0x1290 0 [] 1).isNone = true ∧
     Boundary.valid layout text fn [] [⟨0x1290,2,.branch 0x1291⟩,⟨0x1292,1,.other⟩]
       ⟨0x1290,2,.branch 0x1291⟩ = false := by decide +kernel
+
+open Checks.X64Decode
+
+theorem x64_opcode :
+    invalid [[0x62,0,0,0,0],[0x0f,0xff,0xc0],[0xc7,0xc8,0,0,0,0],
+      [0xfe,0xd0],[0xfe,0xd8],[0xfe,0xe0],[0xfe,0xe8],[0xfe,0xf0],[0xfe,0xf8]] = true := by
+  decide +kernel
+
+theorem x64_truncation :
+    invalid [[],[0x0f],[0x48,0x89],[0x8b,4],[0x8b,0x84,0x81,1,2,3],
+      [0x81,0xc0,1,2,3],[0xc5],[0xc5,0xec],[0xc4,0x43],[0xc4,0x43,0x79],
+      [0xc4,0x43,0x79,4],[0xc4,0x43,0x79,4,0xd0]] = true ∧
+    (decodeAt #[0xcc,0x48,0x89,0xe5] 1 3).isNone = true ∧
+    (decodeAt #[0xc3] 0 2).isNone = true := by decide +kernel
+
+theorem x64_prefix :
+    invalid (overriddenTransfers.map Array.toList) = true ∧
+    invalid [0x66::pad,List.replicate 16 0x66 ++ [0x90],[0x66,0x66,0x89,0xd8],
+      [0xf3,0xf3,0x0f,0x10,0xc0],[0xf2,0xf3,0x0f,0x10,0xc0],[0x48,0x41,0x89,0xc0],
+      [0x48,0xc5,0xec,0x58,0xcb],[0x66,0xc5,0xec,0x58,0xcb],[0xc5,0xec,0x10,0xc0],
+      [0xc5,0xee,0x58,0xc0],[0xc4,0xe0,0x7d,0x58,0xc0]] = true := by decide +kernel
+
+-- Each proposed start is individually readable. They cannot both own
+-- the same two bytes of the entry.
+theorem x64_overlap :
+    (decodeAt #[0x48,0x89,0xd8] 0 3).isSome = true ∧
+    (decodeAt #[0x48,0x89,0xd8] 1 3).isSome = true ∧
+    (agree 0x1000 [0x48,0x89,0xd8] [⟨0x1000,3,.other⟩,⟨0x1001,2,.other⟩]).isNone = true := by
+  decide +kernel
+
+theorem x64_interior :
+    (decodeStream 0x1000 [0x75,1,0x48,0x89,0xc0,0xc3]).isNone = true ∧
+    (decodeStream 0x1000 [0xe8,1,0,0,0,0x48,0x89,0xc0,0xc3]).isNone = true ∧
+    (decodeStream 0x1000 [0xc3,0xeb,0xff]).isNone = true ∧
+    (decodeStream (2^64-1) [0xc3]).isNone = true := by decide +kernel
 
 end
 
@@ -1817,12 +1853,19 @@ end Refusal
 #print axioms Refusal.x64_exports
 #print axioms Refusal.x64_relocations
 #print axioms Refusal.x64_branch
+#print axioms Refusal.x64_opcode
+#print axioms Refusal.x64_truncation
+#print axioms Refusal.x64_prefix
+#print axioms Refusal.x64_overlap
+#print axioms Refusal.x64_interior
 
 open Lean in
 run_cmd
   for thm in [``Refusal.batch_envelopes, ``Refusal.batch_valid, ``Refusal.batch_hidden, ``Refusal.batch_wrong_site,
               ``Refusal.x64_header, ``Refusal.x64_segments, ``Refusal.x64_exports,
               ``Refusal.x64_relocations, ``Refusal.x64_branch,
+              ``Refusal.x64_opcode, ``Refusal.x64_truncation, ``Refusal.x64_prefix,
+              ``Refusal.x64_overlap, ``Refusal.x64_interior,
               ``Refusal.batch_spans, ``Refusal.batch_mirror, ``Refusal.batch_link,
               ``Refusal.batch_shared, ``Refusal.batch_project,
               ``Refusal.batch_release_links, ``Refusal.batch_release_covered, ``Refusal.batch_release_wide,
