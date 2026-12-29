@@ -19,6 +19,19 @@ def level (op : Token) : Nat :=
 private def compound (op : Token) (rest : List Token) :=
   level op ≥ 6 && rest.head?.any (fun t => t.is "=" && t.gap.isEmpty)
 
+-- Blood's `prefix_expr_head_is_name`: keep `fail` and `try` as names
+-- only where the following tokens rule out a prefix operand.
+private def prefixIsName : List Token → Bool
+  | [] => true
+  | t::rest =>
+    if t.line then true
+    else if t.is "." then t.gap.isEmpty
+    else if t.is "?" then t.gap.isEmpty && !rest.head?.any (fun u =>
+      !u.line && [Kind.integer,.float,.signedMin].contains u.kind)
+    else if t.oneOf ["-","|"] then compound t rest
+    else if t.is "||" then !rest.head?.any (·.is "->")
+    else level t != 0 || t.oneOf ["else","requires","ensures",",","]",")","}",";","=>","??","..","="]
+
 private def newStatement (op : Token) (rest : List Token) :=
   op.line && rest.head?.any (fun t =>
     t.gap.isEmpty && (op.is "-" || (op.is "is" && t.is "(")))
@@ -181,12 +194,23 @@ private def binding (sub : Sub) : P Expr := do
     fallback := some body
   return .binding p ty value asserted fallback
 
-def blockRest (sub : Sub) : P Expr := do
-  let stmts ← gather (eat "}") (do
+-- Only a statement head can introduce a deferred action. A tight
+-- line-leading minus after an unterminated statement must be the tail.
+private def blockItems (sub : Sub) : Nat → Bool → List Expr → P Expr
+  | 0, _, _ => failure
+  | n+1, previous, acc => do
+    if ← eat "}" then return .block acc.reverse
+    let t::rest ← get | failure
+    if t.oneOf ["defer","errdefer"] then
+      guard (!rest.head?.any (fun u => !u.line && !u.oneOf ["=",".",":","}",";"]))
+    let tightMinus := previous && t.is "-" && newStatement t rest
     let stmt ← if ← eat "let" then binding sub else sub true 0
-    unless ← eat ";" do guard ((← sees "}") || (← newline))
-    return stmt) scanSteps []
-  return .block stmts
+    let semi ← eat ";"
+    guard ((← sees "}") || (!tightMinus && (semi || (← newline))))
+    let hasElse := stmt matches .binding _ _ _ _ (some _)
+    blockItems sub n (!semi && !hasElse) (stmt::acc)
+
+def blockRest (sub : Sub) := blockItems sub scanSteps false []
 
 def block (sub : Sub) : P Expr := do
   expect "{"
@@ -241,7 +265,7 @@ private def control (sub : Sub) (ctors : Bool) : P Expr := do
     return .next []
   let t ← pop
   guard (t.oneOf ["break","return"])
-  let empty := (← get).head?.any (fun a => a.line || a.oneOf ["}",";",",",")","]"])
+  let empty := (← get).head?.any (fun a => a.line || a.oneOf ["}",";",",",")"])
   let value ← if empty then pure none else some <$> sub ctors 0
   return if t.is "break" then .exit value else .ret value
 
@@ -268,7 +292,8 @@ private def atom (sub : Sub) (ctors : Bool) : P Expr := do
   let _ ← pop
   if literal t then return .literal t.text
   guard (isName t || t.is "self" || (t.is "Self" && (← sees ".")))
-  guard (!(t.oneOf ["quote","try","provide","scope","fork","all","race","race_ok","with_timeout"] &&
+  if t.oneOf ["fail","try"] then guard (prefixIsName (← get))
+  guard (!(t.oneOf ["quote","provide","scope","fork","all","race","race_ok","with_timeout"] &&
     (← sees "{")))
   return applied (.name t.text) (← typeArgs)
 

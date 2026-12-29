@@ -552,9 +552,10 @@ def main (args : List String) : IO Unit := do
   unless ["lex_deterministic","lex_exact","token_split","token_bounds","token_slice","complete_iff",
           "parseTokens_deterministic","parse_deterministic","parse_exact","parseExpr_exact",
           "trailing_refused","midpoint","naive","shift","grouped_shift","left_associative",
-          "is_precedence"].all
+          "is_precedence","view_precedence","variant_blocks"].all
             (fun n => generic.contains s!"Oath.Source.{n}") &&
-      ["grouping","contract","token","escape","unclosed","trailing","syntax"].all
+      ["grouping","contract","token","escape","unclosed","trailing","syntax",
+        "prefix","defer","statement","default"].all
         (fun n => generic.contains s!"Refusal.source_{n}") do
     throw (IO.userError "incomplete constructive Blood source reader or refusal controls")
   unless ["operands_typed","underflow","mismatch","effect_preserves","chosen_lane","scalar_choice",

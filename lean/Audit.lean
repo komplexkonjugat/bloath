@@ -1691,6 +1691,8 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.Source.grouped_shift
 #print axioms Oath.Source.left_associative
 #print axioms Oath.Source.is_precedence
+#print axioms Oath.Source.view_precedence
+#print axioms Oath.Source.variant_blocks
 
 -- Specialize both sides of the parametric correspondence to the actual
 -- old transition functions, for arbitrary inputs. Their sparse matchers

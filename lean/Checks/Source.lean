@@ -81,18 +81,53 @@ private def controls : Bool := Id.run do
     parseExpr (bytes "xs[..=n].copy_to(mut ys, count: n)") | return false
   return true
 
+private def typeHeads : Bool := Id.run do
+  let some (.module [.decl ⟨_,_,_,.function f⟩]) := parse (bytes
+    "fn f(g: view A -> B, h: view (A -> B), k: view (A) -> B, x: buf.Foo<u8, u16>) {}")
+    | return false
+  let [.arrow (.view (.named [a] [])) (.named [b] []), .view (.arrow ..), .view (.arrow ..),
+      .named path [_,_]] := f.params.map Param.ty | return false
+  return a == bytes "A" && b == bytes "B" && path == [bytes "buf",bytes "Foo"]
+
+private def variantBodies : IO Unit := do
+  require "empty if body and unconditional block" (parseExpr (bytes "{ if x is .A {}\n{ 1u32 } }")
+    matches some (.block [.branch (.test _ (.variant _ [])) (.block []) none,.block [.literal _]]))
+  require "empty while body and unconditional block" (parseExpr (bytes "{ while x is .A {}\n{ 1u32 } }")
+    matches some (.block [.whileLoop (.test _ (.variant _ [])) (.block []),.block [.literal _]]))
+  require "newline opens the if body" (parseExpr (bytes "{ if x is .A\n{ a }\n{ 1u32 } }")
+    matches some (.block [.branch (.test _ (.variant _ [])) (.block [.name _]) none,.block [.literal _]]))
+  for fields in [" { a }", "\n{ a: x }", "\n{ a, }", "\n{ .. }"] do
+    let s := "if x is .A" ++ fields ++ "\n{ 1u32 }"
+    require s!"variant fields before the body: {s}" (parseExpr (bytes s)
+      matches some (.branch (.test _ (.record ..)) (.block [.literal _]) none))
+
 def tests : IO Unit := do
   require "source precedence and associativity" precedence
   require "source declaration structure" declarations
   require "source control flow, patterns, calls and slices" controls
+  require "view precedence and qualified buf path" typeHeads
+  variantBodies
+  require "documented package descriptor" (parse (bytes "/// doc\nPackage { name: \"example\" }")
+    matches some (.package (.construct _ [_] none)))
+  for s in ["fail(MyErr { code: 7u64 })", "fail .Err", "fail .Err(1)", "fail -1", "fail[0]",
+      "try(ok_fn())", "try -1", "try .Ok", "try[0]", "defer(v = 2u64)", "errdefer(out = 77u64)",
+      "defer -1"] do
+    require s!"unsupported control head: {s}" (parse (bytes ("fn f() { " ++ s ++ " }"))).isNone
   for s in ["// π\nfn var(use: u8) { let x = use // comment\n x += 1; x }",
       "/// Example\r\n@oath\nfn f(){ r#\"the \\ is literal\"# }",
+      "fn f(){ fail -= 1; try |= 1; fail.member; try?; defer = 2; errdefer.field; [fail,try] }",
+      "fn f(){ r#fail(x); r#try(x); r#defer(x); r#errdefer(x); let x = defer(y) }",
+      "fn f(){ let x = 1\n-2 }", "fn f(){ let x = 1;\n-2\nx }", "fn f(){ let x = 1\n- 2\nx }",
+      "fn f(@unused a: u8, b: u8 = 1u8) {}",
       "fn f() { (0b11u8, 0xFF, 1_000u64, -128i8, 3.14e-2f32, 1f64) }",
       "fn f() { ('λ', '\\n', '\\x41', '\\u{1f600}', \"\\\"\\\\\\t\", b\"\\xFF\") }",
       "fn f() { let .Some(x) = opt else { return }; assert x != 0; a[..] }"] do
     require s!"source syntax: {s}" (parse (bytes s)).isSome
   for s in ["import std.io", "use std.io", "fn f(){var x = 1}", "fn f(){let mut x = 1}",
       "/// no target", "fn f(){\n/// misplaced\nx }", "fn f(x: simd<f32,0>){}",
+      "fn r#fail() {}\nfn f(){fail()}", "fn f() -> i64 { let x = 1i64\n -2i64\n x }",
+      "fn f(){ x\n-y; z }", "fn f(){[return]}", "fn f(){[break]}",
+      "fn f(@unused x: u8 = 1u8) {}", "fn f(x: buf<u8, u16>) {}",
       "fn f(){ /* block */ }", "fn f(){x as u64}", "fn f(){x = 0 x}", "fn f(x: u8, x: u8){}",
       "fn f() requires { x }", "fn f() ensures { r => r }", "fn f(){x} junk", "fn f(){x]"] do
     require s!"source refusal: {s}" (parse (bytes s)).isNone

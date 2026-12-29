@@ -96,4 +96,22 @@ theorem is_precedence :
     testShape (parseExpr (bytes "a == b is _ && c")) =
       some (["&&","==","a","b","c"].map bytes) := by decide +kernel
 
+private def viewArrow : Option Ty → Option (Bytes × Bytes)
+  | some (.arrow (.view (.named [a] [])) (.named [b] [])) => some (a,b)
+  | _ => none
+
+theorem view_precedence :
+    viewArrow ((lex (bytes "view A -> B")).bind (complete Reader.ty)) =
+      some (bytes "A", bytes "B") := by decide +kernel
+
+-- The final block executes independently of the branch or loop.
+theorem variant_blocks :
+    (parseExpr (bytes "{ if x is .A {}\n{ 1u32 } }") matches
+      some (.block [.branch (.test _ (.variant _ [])) (.block []) none,.block [.literal _]])) = true ∧
+    (parseExpr (bytes "{ while x is .A {}\n{ 1u32 } }") matches
+      some (.block [.whileLoop (.test _ (.variant _ [])) (.block []),.block [.literal _]])) = true ∧
+    (parseExpr (bytes "{ if x is .A\n{ a }\n{ 1u32 } }") matches
+      some (.block [.branch (.test _ (.variant _ [])) (.block [.name _]) none,.block [.literal _]])) =
+        true := by decide +kernel
+
 end Oath.Source

@@ -89,6 +89,26 @@ theorem source_syntax :
     (Source.parse (bytes "fn f(){x as u64}")).isNone = true ∧
     (Source.parse (bytes "import foo")).isNone = true := by decide +kernel
 
+theorem source_prefix :
+    (parseExpr (bytes "fail(MyErr { code: 7u64 })")).isNone = true ∧
+    (parseExpr (bytes "fail .Err(1)")).isNone = true ∧
+    (parseExpr (bytes "try(ok_fn())")).isNone = true ∧
+    (parseExpr (bytes "try -1")).isNone = true ∧
+    (parseExpr (bytes "try[0]")).isNone = true := by decide +kernel
+
+theorem source_defer :
+    (Source.parse (bytes "fn f(){ defer(v = 2u64) }")).isNone = true ∧
+    (Source.parse (bytes "fn f(){ errdefer(out = 77u64) }")).isNone = true ∧
+    (Source.parse (bytes "fn f(){ defer -1 }")).isNone = true := by decide +kernel
+
+theorem source_statement :
+    (Source.parse (bytes "fn f() -> i64 { let x = 1i64\n -2i64\n x }")).isNone = true ∧
+    (parseExpr (bytes "[return]")).isNone = true ∧
+    (parseExpr (bytes "[break]")).isNone = true := by decide +kernel
+
+theorem source_default :
+    (Source.parse (bytes "fn f(@unused x: u8 = 1u8) {}")).isNone = true := by decide +kernel
+
 end
 
 section
@@ -2000,6 +2020,10 @@ end Refusal
 #print axioms Refusal.source_unclosed
 #print axioms Refusal.source_trailing
 #print axioms Refusal.source_syntax
+#print axioms Refusal.source_prefix
+#print axioms Refusal.source_defer
+#print axioms Refusal.source_statement
+#print axioms Refusal.source_default
 
 open Lean in
 run_cmd
@@ -2015,6 +2039,8 @@ run_cmd
               ``Refusal.source_grouping, ``Refusal.source_contract, ``Refusal.source_token,
               ``Refusal.source_escape, ``Refusal.source_unclosed, ``Refusal.source_trailing,
               ``Refusal.source_syntax,
+              ``Refusal.source_prefix, ``Refusal.source_defer,
+              ``Refusal.source_statement, ``Refusal.source_default,
               ``Refusal.batch_spans, ``Refusal.batch_mirror, ``Refusal.batch_link,
               ``Refusal.batch_shared, ``Refusal.batch_project,
               ``Refusal.batch_release_links, ``Refusal.batch_release_covered, ``Refusal.batch_release_wide,

@@ -79,7 +79,7 @@ private def param (defaults : Bool) : P Param := do
   expect ":"
   let typ ← ty
   let initial ← if ← eat "=" then do
-      guard (defaults && access != .mut)
+      guard (defaults && access != .mut && a.isEmpty)
       some <$> expr true 0
     else pure none
   return ⟨a,access,name,typ,initial⟩
@@ -176,6 +176,7 @@ def descriptor : P File := do
   return .package (← construct expr (.name (bytes "Package")))
 
 def file : P File := do
+  docs
   if ← sees "Package" then descriptor else unit
 
 end Reader

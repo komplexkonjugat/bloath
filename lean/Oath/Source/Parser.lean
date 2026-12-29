@@ -112,10 +112,10 @@ def tuple (item : P α) (pack : List α → α) (lineSep : Bool) : P α := do
   if lineSep then sep ")" else expect ","
   return pack (first :: (← separated ")" item))
 
-private def typeAtom (sub : P Ty) : P Ty := do
-  if ← eat "(" then return ← tuple sub Ty.tuple true
+private def typeAtom (sub : Bool → P Ty) : P Ty := do
+  if ← eat "(" then return ← tuple (sub true) Ty.tuple true
   if ← eat "[" then
-    let ty ← sub
+    let ty ← sub true
     let value ← if ← eat ";" then pure (Ty.array ty (← size)) else pure (Ty.slice ty)
     expect "]"
     return value
@@ -136,19 +136,23 @@ private def typeAtom (sub : P Ty) : P Ty := do
       if !u.line && (u.oneOf ["[","(","Self"] || (isName u &&
           !u.oneOf ["from","needs","fails","is","in","where","as","catch"])) then
         let _ ← pop
-        return .view (← sub)
+        -- `view A -> B` takes only the head A. An explicit callable
+        -- `(A) -> B` has its own arrow and stays inside the view.
+        return .view (← sub (u.is "("))
   let p ← path false
-  let args ← if ← eat "<" then nonempty ">" sub else pure []
-  if t.is "buf" && !args.isEmpty then guard (args.length == 1)
+  let args ← if ← eat "<" then nonempty ">" (sub true) else pure []
+  if p == [bytes "buf"] && !args.isEmpty then guard (args.length == 1)
   return .named p args
 
-def readTy : Nat → P Ty
-  | 0 => failure
-  | n+1 => do
-    let ty ← typeAtom (readTy n)
-    if ← eat "->" then return .arrow ty (← readTy n)
+private def readType : Nat → Bool → P Ty
+  | 0, _ => failure
+  | n+1, allowArrow => do
+    let ty ← typeAtom (readType n)
+    if !allowArrow then return ty
+    if ← eat "->" then return .arrow ty (← readType n true)
     return ty
 
+def readTy (n : Nat) := readType n true
 def ty := readTy maxDepth
 def annotation : P (Option Ty) := do
   if ← eat ":" then return some (← ty)
@@ -177,6 +181,18 @@ private def patRecord (sub : P Pattern) (p : Path) : P Pattern := do
   guard (distinct (fields.map Prod.fst))
   return .record p fields rest.isSome
 
+-- Called only after a successful field parse. Before a second brace on
+-- a new line, `{}` and newline-opened shorthand belong to the body.
+-- Skip shorthand names to find the first explicit field marker or `}`.
+private def patFieldsFollow (start : List Token) (after : Token) : Bool :=
+  if !after.is "{" then after.oneOf ["&&","||","|","is"]
+  else if !after.line then true
+  else match start with
+    | [] => false
+    | brace::fields =>
+      (!brace.line && !fields.head?.any (·.is "}")) ||
+        (fields.dropWhile isName).head?.any (·.oneOf [":",",",".."])
+
 private def patAtom (sub : P Pattern) (braces : Bool) : P Pattern := do
   if ← eat "_" then return .wild
   if ← eat "(" then return ← tuple sub Pattern.tuple true
@@ -203,7 +219,7 @@ private def patAtom (sub : P Pattern) (braces : Bool) : P Pattern := do
     -- when the pattern fields have an unambiguous continuation.
     let saved ← get
     if let some (pat,next) := (patRecord sub p).run saved then
-      if next.head?.any (·.oneOf ["{","&&","||","|","is"]) then
+      if next.head?.any (patFieldsFollow saved) then
         set next
         return pat
   if !(← newline) && (← sees "(") then
