@@ -1,5 +1,6 @@
 import Oath.X64.Alu
 import Oath.X64.BitOps
+import Oath.X64.VectorExec
 
 namespace Oath.X64.State
 set_option backward.match.sparseCases false
@@ -102,3 +103,48 @@ def exec (s : State) (i : Inst) : Effect State :=
   else .error .address
 
 end Oath.X64.State
+
+namespace Oath.X64.Machine
+set_option backward.match.sparseCases false
+
+-- Lift a completed integer transition unchanged. Only the integer
+-- dispatcher's unsupported case delegates to the vector operand view.
+def exec (s : Machine) (i : Inst) : Effect Plan :=
+  match s.core.exec i with
+  | .ok core => .ok (.exact {s with core})
+  | .error .unsupported =>
+    let next := {s with core := {s.core with pc := s.core.pc+i.length}}
+    next.vector i.fields.head.vex i.operation.name i.operation.operands
+  | .error e => .error e
+
+-- The original operand view has packed MINPS/MAXPS only. Use its same
+-- lossless field codec for the scalar F2 0F 5D/5F (MINSD/MAXSD) forms.
+def readSD (xs : Octets) : Option Fields := do
+  let (f,_) ← Fields.codec.read xs
+  let h := f.head
+  let n := (Fields.codec.write f).length
+  guard (h.clean && h.table == 1 && h.pp == 3 && !h.long &&
+    (h.op == 0x5d || h.op == 0x5f) && 1 ≤ n && n ≤ 15)
+  return f
+
+def execSD (s : Machine) (f : Fields) : Effect Plan := do
+  let h := f.head
+  let pc := s.core.pc + (Fields.codec.write f).length
+  if pc ≥ 2^64 then throw .address
+  let next := {s with core := {s.core with pc}}
+  let keep ← next.read (.vec (if h.vex then h.v else f.regIndex) 128)
+  let b ← next.read (f.vrm 64)
+  let z := SSE.minmax .f64 (h.op == 0x5f) (Lane.copy 64 keep) (Lane.copy 64 b)
+  return .exact (← (next.raise z.status).write h.vex (f.vec 128) (Ymm.merge 64 keep z.value))
+
+def issue (s : Machine) : Effect Plan :=
+  if MXCSR.valid s.mxcsr then
+    match s.core.mem.fetch s.core.pc with
+    | some i => s.exec i
+    | none =>
+      match readSD (s.core.mem.window s.core.pc 15) with
+      | some f => s.execSD f
+      | none => .error .fetch
+  else .error .unsupported
+
+end Oath.X64.Machine
