@@ -186,6 +186,7 @@ def main (args : List String) : IO Unit := do
     "Checks.Arrays","Checks.Storage","Checks.Aggregates","Checks.CallStack","Checks.Floats","Checks.Simd",
     "Checks.Certificates","Checks.LoopCertificates","Checks.CallCertificates","Checks.SafetyPlans",
     "Checks.Wasm",
+    "Checks.X64Elf",
     "Oath.BIR.Validate","Checks.ReleaseCases"]
   let built ← IO.Process.output {cmd := "lake", args := #["--rehash","--no-build","build"] ++
     (base.filter (· != "Refusal"))}
@@ -198,6 +199,7 @@ def main (args : List String) : IO Unit := do
   let generic := names.filter fun n => n.startsWith "Oath.BIR.Generic." ||
     n.startsWith "Oath.Ground." || n.startsWith "Refusal.ground_" ||
     n.startsWith "Oath.Wasm." || n.startsWith "Checks.Wasm." || n.startsWith "Refusal.wasm_" ||
+    n.startsWith "Oath.X64." || n.startsWith "Checks.X64Elf." || n.startsWith "Refusal.x64_" ||
     release.contains n ||
     n.startsWith "Checks.Multisite." || n.startsWith "Checks.Scalars." || n.startsWith "Checks.Arrays." ||
     n.startsWith "Checks.Storage." || n.startsWith "Checks.Aggregates." || n.startsWith "Checks.CallStack." ||
@@ -521,6 +523,18 @@ def main (args : List String) : IO Unit := do
       ["section","leb","shifted","call","indices","relaxed"].all
         (fun n => generic.contains s!"Refusal.wasm_{n}") do
     throw (IO.userError "incomplete Wasm framing, index closure or refusal proofs")
+  unless ["Bytes.extract_window","Bytes.slice_sound","Bytes.word_sound","Bytes.u8_sound",
+          "Bytes.u16_sound","Bytes.u32_sound","Bytes.u64_sound","Bytes.terminator_sound",
+          "Bytes.cstring_sound","pairs_sound","Segment.fileOffset_sound","Layout.fileOffset_sound",
+          "Layout.loads_sound","Layout.read_sound","mapM_origin","Layout.spans_sound",
+          "Layout.symbols_sound",
+          "Layout.relocations_sound","Boundary.branch_target","selectExport_sound","decodeElf_sound",
+          "Decoded.entry_bound","Decoded.branch_bound"].all
+            (fun n => generic.contains s!"Oath.X64.{n}") &&
+      ["reads","bounds","controls","relr"].all (fun n => generic.contains s!"Checks.X64Elf.{n}") &&
+      ["header","segments","exports","relocations","branch"].all
+        (fun n => generic.contains s!"Refusal.x64_{n}") do
+    throw (IO.userError "incomplete constructive ELF64 decoder or refusal controls")
   check base generic "constructive"
   match args with
   | [] => check base names

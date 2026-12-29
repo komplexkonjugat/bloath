@@ -1,5 +1,6 @@
 import Checks.Runner
 import Checks.Translator
+import Checks.X64Elf
 import Oath.BIR.Generic.Decode
 import Checks.WasmTests
 
@@ -57,8 +58,16 @@ private def constant (m : Module) : Bool := Id.run do
 private def refuse (name : String) (bytes : Bytes) : IO Unit := do
   require s!"v31: {name}" ((decodeModule bytes).isNone && (decode bytes).isNone)
 
+def x64Tests : IO Unit := do
+  require "ELF64: linked entry, segments, branch boundaries and relocation targets" X64Elf.sample
+  require "ELF64: malformed shared objects and missing exports" X64Elf.refused
+  if let some path ← IO.getEnv "OATH_X64_TWICE" then
+    require "ELF64: Blood cdylib twice" (X64Elf.bloodTwice (← IO.FS.readBinFile path).data)
+  IO.println "Checked ELF64 exports, immutable spans, relocations and branch boundaries"
+
 def tests : IO Unit := do
   Wasm.tests
+  x64Tests
   let a ← faultBytes "double"
   let b ← faultBytes "views/call"
   require "v31 Report: signature, places, ownership, arithmetic and return" ((decodeModule a).any report)

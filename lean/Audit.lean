@@ -16,6 +16,8 @@ import Checks.CallCertificates
 import Checks.SafetyPlans
 import Checks.ReleaseCases
 import Checks.Wasm
+import Checks.X64Elf
+import Checks.Envelopes
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
 
@@ -1466,6 +1468,33 @@ import Lean.Util.CollectAxioms
 #print axioms Checks.Primes.substitution
 #print axioms Checks.Primes.refuted
 #print axioms Checks.Primes.mask_refuted
+#print axioms Oath.X64.Bytes.extract_window
+#print axioms Oath.X64.Bytes.slice_sound
+#print axioms Oath.X64.Bytes.word_sound
+#print axioms Oath.X64.Bytes.u8_sound
+#print axioms Oath.X64.Bytes.u16_sound
+#print axioms Oath.X64.Bytes.u32_sound
+#print axioms Oath.X64.Bytes.u64_sound
+#print axioms Oath.X64.Bytes.terminator_sound
+#print axioms Oath.X64.Bytes.cstring_sound
+#print axioms Oath.X64.pairs_sound
+#print axioms Oath.X64.Segment.fileOffset_sound
+#print axioms Oath.X64.Layout.fileOffset_sound
+#print axioms Oath.X64.Layout.loads_sound
+#print axioms Oath.X64.Layout.read_sound
+#print axioms Oath.X64.mapM_origin
+#print axioms Oath.X64.Layout.spans_sound
+#print axioms Oath.X64.Layout.symbols_sound
+#print axioms Oath.X64.Layout.relocations_sound
+#print axioms Oath.X64.Boundary.branch_target
+#print axioms Oath.X64.selectExport_sound
+#print axioms Oath.X64.decodeElf_sound
+#print axioms Oath.X64.Decoded.entry_bound
+#print axioms Oath.X64.Decoded.branch_bound
+#print axioms Checks.X64Elf.reads
+#print axioms Checks.X64Elf.bounds
+#print axioms Checks.X64Elf.controls
+#print axioms Checks.X64Elf.relr
 
 -- Specialize both sides of the parametric correspondence to the actual
 -- old transition functions, for arbitrary inputs. Their sparse matchers
@@ -1552,6 +1581,7 @@ run_cmd
     let constructive := origin == `Oath.BIR.Wire || (`Oath.BIR.Generic).isPrefixOf origin ||
       (`Oath.Ground).isPrefixOf origin ||
       (`Oath.Wasm).isPrefixOf origin || origin == `Checks.Wasm ||
+      (`Oath.X64).isPrefixOf origin || origin == `Checks.X64Elf ||
       origin == `Oath.BIR.Release || origin == `Checks.ReleaseCases ||
       [``Oath.BIR.Validate.bound,``Oath.BIR.Validate.bound_checked].contains name ||
       origin == `Checks.Aggregates || origin == `Checks.CallStack || origin == `Checks.Floats ||
@@ -1591,3 +1621,7 @@ run_cmd
     count := count + 1
   unless count >= 9 && fuel ≤ 4608 do throwError "unexpected smoke budget: {fuel} for {count} cases"
   logInfo m!"Kernel smoke: {count} checker equations, aggregate allowance {fuel}"
+
+-- The audit above runs during elaboration. With --run, exercise the
+-- compiled full-file decoder separately from the kernel reductions.
+def main : IO Unit := Checks.Envelopes.x64Tests
