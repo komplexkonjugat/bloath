@@ -1,0 +1,21 @@
+namespace demo
+
+pub fn limits(i: u64) -> u64 {
+    let xs = Vec.filled(2, 513u16)
+    xs.push(1027u16)
+    xs.items.truncate(i)
+    let v = xs.items.pop()
+    if i == 1 { return v.to_u64() }
+    xs[i - 2].to_u64()
+}
+
+pub fn bytes(i: u64) -> u64 {
+    let s = "hélix"
+    s.byte(i).to_u64()
+}
+
+pub fn write(i: u64) -> u64 {
+    let xs = Vec.filled(2, 270544960u32)
+    xs[i] = 123456789u32
+    xs[0].to_u64()
+}

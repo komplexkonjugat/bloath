@@ -7,6 +7,7 @@ import Checks.X64VectorExec
 import Checks.X64ABIExec
 import Checks.X64StructuralExec
 import Checks.X64StorageExec
+import Checks.X64HeapExec
 import Oath.BIR.Generic.Decode
 import Checks.WasmTests
 import Checks.WasmStructuralTests
@@ -88,6 +89,7 @@ def tests : IO Unit := do
   X64ABIExec.tests
   X64StructuralExec.tests
   X64StorageExec.tests
+  X64HeapExec.tests
   let a ← faultBytes "double"
   let b ← faultBytes "views/call"
   require "v32 Report: signature, places, ownership, arithmetic and return" ((decodeModule a).any report)

@@ -27,6 +27,7 @@ import Checks.X64Vector
 import Checks.X64ABI
 import Checks.X64Structural
 import Checks.X64Storage
+import Checks.X64Heap
 import Checks.Envelopes
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
@@ -1957,6 +1958,50 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.X64.Structural.Storage.certified
 #print axioms Checks.X64Storage.long_view
 #print axioms Checks.X64Storage.element_layout
+#print axioms Oath.X64.Structural.Heap.disjoint
+#print axioms Oath.X64.Structural.Heap.released
+#print axioms Oath.X64.Structural.Heap.copied
+#print axioms Oath.X64.Structural.Heap.invalidated
+#print axioms Oath.X64.Structural.Heap.unchanged
+#print axioms Oath.X64.Structural.Heap.effects
+#print axioms Oath.X64.Structural.Heap.invoked
+#print axioms Oath.X64.Structural.Heap.abi
+#print axioms Oath.X64.Structural.Heap.reference_contract
+#print axioms Oath.X64.Structural.Heap.linked
+#print axioms Oath.X64.Structural.Heap.proved_row
+#print axioms Oath.X64.Structural.Heap.emitted
+#print axioms Oath.X64.Structural.Heap.bound_code
+#print axioms Oath.X64.Structural.Heap.row_image
+#print axioms Oath.X64.Structural.Heap.constant_byte
+#print axioms Oath.X64.Structural.Heap.prepared
+#print axioms Oath.X64.Structural.Heap.live_text
+#print axioms Oath.X64.Structural.Heap.live_buffer
+#print axioms Oath.X64.Structural.Heap.access
+#print axioms Oath.X64.Structural.Heap.location
+#print axioms Oath.X64.Structural.Heap.unique
+#print axioms Oath.X64.Structural.Heap.at_site
+#print axioms Oath.X64.Structural.Heap.step
+#print axioms Oath.X64.Structural.Heap.correspondence
+#print axioms Oath.X64.Structural.Heap.transition
+#print axioms Oath.X64.Structural.Heap.finished
+#print axioms Oath.X64.Structural.Heap.invariant
+#print axioms Oath.X64.Structural.Heap.Safe.after
+#print axioms Oath.X64.Structural.Heap.enabled
+#print axioms Oath.X64.Structural.Heap.rank_drop
+#print axioms Oath.X64.Structural.Heap.control
+#print axioms Oath.X64.Structural.Heap.stopped
+#print axioms Oath.X64.Structural.Heap.responds
+#print axioms Oath.X64.Structural.Heap.progress
+#print axioms Oath.X64.Structural.Heap.reflect
+#print axioms Oath.X64.Structural.Heap.total
+#print axioms Oath.X64.Structural.Heap.forward_step
+#print axioms Oath.X64.Structural.Heap.forward
+#print axioms Oath.X64.Structural.Heap.infinite
+#print axioms Oath.X64.Structural.Heap.checked
+#print axioms Oath.X64.Structural.Heap.refinement
+#print axioms Oath.X64.Structural.Heap.certified
+#print axioms Checks.X64Heap.allocated
+#print axioms Checks.X64Heap.descriptors
 open Lean in
 run_cmd
   -- Also check declarations outside the printed selection, including private
@@ -1982,6 +2027,7 @@ run_cmd
       origin == `Checks.X64ABI ||
       origin == `Checks.X64Structural ||
       origin == `Checks.X64Storage ||
+      origin == `Checks.X64Heap ||
       origin == `Oath.BIR.Release || origin == `Checks.ReleaseCases ||
       origin == `Oath.BIR.EntryDenial || origin == `Oath.BIR.Observations ||
       (origin == `Oath.BIR.Claims && (`Oath.BIR.Generic).isPrefixOf name) ||
