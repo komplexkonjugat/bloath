@@ -207,6 +207,7 @@ def main (args : List String) : IO Unit := do
     n.startsWith "Checks.X64Decode." ||
     n.startsWith "Checks.X64Machine." ||
     n.startsWith "Checks.X64Vector." ||
+    n.startsWith "Oath.Source." || n.startsWith "Refusal.source_" ||
     release.contains n ||
     n.startsWith "Checks.Multisite." || n.startsWith "Checks.Scalars." || n.startsWith "Checks.Arrays." ||
     n.startsWith "Checks.Storage." || n.startsWith "Checks.Aggregates." || n.startsWith "Checks.CallStack." ||
@@ -548,6 +549,14 @@ def main (args : List String) : IO Unit := do
       ["header","segments","exports","relocations","branch"].all
         (fun n => generic.contains s!"Refusal.x64_{n}") do
     throw (IO.userError "incomplete constructive ELF64 decoder or refusal controls")
+  unless ["lex_deterministic","lex_exact","token_split","token_bounds","token_slice","complete_iff",
+          "parseTokens_deterministic","parse_deterministic","parse_exact","parseExpr_exact",
+          "trailing_refused","midpoint","naive","shift","grouped_shift","left_associative",
+          "is_precedence"].all
+            (fun n => generic.contains s!"Oath.Source.{n}") &&
+      ["grouping","contract","token","escape","unclosed","trailing","syntax"].all
+        (fun n => generic.contains s!"Refusal.source_{n}") do
+    throw (IO.userError "incomplete constructive Blood source reader or refusal controls")
   unless ["operands_typed","underflow","mismatch","effect_preserves","chosen_lane","scalar_choice",
           "reply_choice","Numeric.sign_transport","Memory.read_bound","Memory.load_bound",
           "Memory.replace_bound","Memory.replace_inside","Memory.replace_outside","Memory.store_byte",

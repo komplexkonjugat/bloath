@@ -1,0 +1,5 @@
+import Oath.Source.Grouping
+
+/- Independent, bounded Blood source reader for the supported fragment.
+   `Oath.Source.parse` takes the original file bytes. A successful parse
+   establishes syntax only. Resolution, typing and lowering are separate. -/

@@ -26,6 +26,7 @@ import Oath.BIR.Generic.ImmutableRefusal
 import Oath.Ground
 import Checks.Wasm
 import Checks.WasmExecution
+import Oath.Source
 
 /- Each refusal is universal in the candidate proof. The small closed
    reductions fix the counterexample in the decoded BIR machine. The
@@ -40,6 +41,55 @@ elab "fixture% " name:str : term => do
   return Lean.toExpr (← faultBytes name.getString)
 
 namespace Refusal
+
+section
+open Oath.Source
+set_option backward.match.sparseCases false
+
+theorem source_grouping :
+    parseExpr (bytes "lo + (hi - lo) / 2") ≠ parseExpr (bytes "(lo + hi) / 2") ∧
+    parseExpr (bytes "lo + (hi - lo) >> 1") ≠ parseExpr (bytes "lo + ((hi - lo) >> 1)") := by
+  rw [Source.midpoint, Source.naive, Source.shift, Source.grouped_shift]
+  constructor <;> intro h <;> have op := (Source.Expr.binary.inj (Option.some.inj h)).1
+  · exact (by decide +kernel : bytes "+" ≠ bytes "/") op
+  · exact (by decide +kernel : bytes ">>" ≠ bytes "+") op
+
+private def clauses : Option Source.File → Option (List Bool)
+  | some (.module [.decl ⟨_,_,_,.function f⟩]) =>
+    some (f.contracts.map fun c => match c with | .requires _ => false | .ensures .. => true)
+  | _ => none
+
+-- Both files must parse. The single missing postcondition changes the
+-- function's clause list even though the same function body remains.
+theorem source_contract :
+    clauses (Source.parse (bytes "fn f() requires p ensures { r => q } { x }")) = some [false,true] ∧
+    clauses (Source.parse (bytes "fn f() requires p { x }")) = some [false] := by decide +kernel
+
+theorem source_token :
+    (Source.parse (bytes "fn f(){ # }")).isNone = true ∧
+    (Source.parse (bytes "fn f(){ 0b102 }")).isNone = true ∧
+    (Source.lex [47,47,0xed,0xa0,0x80]).isNone = true := by decide +kernel
+
+theorem source_escape :
+    (Source.parse (bytes "fn f(){ \"\\q\" }")).isNone = true ∧
+    (Source.parse (bytes "fn f(){ '\\u{D800}' }")).isNone = true := by decide +kernel
+
+theorem source_unclosed :
+    (Source.parse (bytes "fn f(){ if b { x }")).isNone = true ∧
+    (Source.parse (bytes "fn f(){ x[1) }")).isNone = true := by decide +kernel
+
+theorem source_trailing :
+    (Source.parse (bytes "fn f(){} extra")).isNone = true ∧
+    (Source.parse (bytes "Package {} extra")).isNone = true ∧
+    (parseExpr (bytes "x y")).isNone = true := by decide +kernel
+
+theorem source_syntax :
+    (Source.parse (bytes "/*x*/fn f(){}")).isNone = true ∧
+    (Source.parse (bytes "fn f(){let mut x = 1}")).isNone = true ∧
+    (Source.parse (bytes "fn f(){x as u64}")).isNone = true ∧
+    (Source.parse (bytes "import foo")).isNone = true := by decide +kernel
+
+end
 
 section
 open Oath.X64 Checks.X64Elf
@@ -1943,6 +1993,13 @@ end Refusal
 #print axioms Refusal.x64_neutral
 #print axioms Refusal.x64_mxcsr
 #print axioms Refusal.x64_mask
+#print axioms Refusal.source_grouping
+#print axioms Refusal.source_contract
+#print axioms Refusal.source_token
+#print axioms Refusal.source_escape
+#print axioms Refusal.source_unclosed
+#print axioms Refusal.source_trailing
+#print axioms Refusal.source_syntax
 
 open Lean in
 run_cmd
@@ -1955,6 +2012,9 @@ run_cmd
               ``Refusal.x64_exceptions, ``Refusal.x64_clobber,
               ``Refusal.x64_swapped, ``Refusal.x64_indefinite, ``Refusal.x64_neutral,
               ``Refusal.x64_mxcsr, ``Refusal.x64_mask,
+              ``Refusal.source_grouping, ``Refusal.source_contract, ``Refusal.source_token,
+              ``Refusal.source_escape, ``Refusal.source_unclosed, ``Refusal.source_trailing,
+              ``Refusal.source_syntax,
               ``Refusal.batch_spans, ``Refusal.batch_mirror, ``Refusal.batch_link,
               ``Refusal.batch_shared, ``Refusal.batch_project,
               ``Refusal.batch_release_links, ``Refusal.batch_release_covered, ``Refusal.batch_release_wide,
