@@ -20,8 +20,7 @@ struct Reference {
 fn reference_abi(p: Program, t: Trace) -> (Word,Word) fails { Problem } {
     // The existing scalar execution model represents Bool returns as
     // bit(b); normal_value independently checks the evaluator's Bool.
-    if p.views || t.inputs != 1 || t.values[0].width < 8 || t.result_width == 0 ||
-        !(p.contract_policy() is .Source) {
+    if p.views || t.inputs != 1 || t.values[0].width < 8 || t.result_width == 0 {
         fail Problem { why: "expected a unary word function for the Blood reference" }
     }
     require_total_operations(t)?

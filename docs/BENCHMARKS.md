@@ -49,8 +49,8 @@ For the other rows, use these files under `proofs/` and the corresponding
 |---|---|---|
 | `midpoint` | `midpoint.ocs midpoint.ocp` | `example.midpoint` in `examples` |
 | `first` | `first.ocs first.ocp` | `example.first` in `examples` |
-| `binary_search` | `--dag export-search.ogs export-search.ogp` | `--opt-site 0.3.6` |
-| `prime_count_reference` | `--dag prime-reference.ogs prime-reference.ogp` | `--opt-site 0.6.2` with the reviewed reference |
+| `binary_search` | `--dag export-search.ogs export-search.ogp` | `--opt 0.3.6` |
+| `prime_count_reference` | `--dag prime-reference.ogs prime-reference.ogp` | `--opt 0.6.2` with the reviewed reference |
 
 ## Proof-directed optimization
 

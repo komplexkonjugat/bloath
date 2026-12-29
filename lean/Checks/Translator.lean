@@ -1,5 +1,5 @@
+import Oath.BIR.Claims
 import Oath.GraphFrame
-import Checks.Oaths
 
 /- The native fault-injection test regenerates these two local frames
    with the sum guard removed from both roots. Reuse the real imports and
@@ -67,46 +67,32 @@ def squareBytes : List Nat → List Nat
 
 open Oath.BIR Oath.Term
 
-def squareClaim : Frozen :=
-  ⟨doubleClaim.name,lam N (glob 194 ⋆ ♯0),lam N (glob 127 ⋆ ♯0 ⋆ ♯0),5⟩
+def million := [false,false,false,false,false,false,true,false,false,true,
+                false,false,false,false,true,false,true,true,true,true]
 
-def zeroClaim : Frozen :=
-  ⟨repeatedClaim.name,lam N (glob 37 ⋆ ♯0 ⋆ numeral 1),lam N Z,1⟩
+def squareClaim : Generic.Scalar.Bounded :=
+  ⟨"oath_input:demo.double".toList.map Char.toNat,lam N (glob 194 ⋆ ♯0),lam N (glob 127 ⋆ ♯0 ⋆ ♯0),5⟩
 
-def pointClaim (name : String) (x answer : Nat) : Frozen :=
+def zeroClaim : Generic.Scalar.Bounded :=
+  ⟨"oath_input:demo.repeated".toList.map Char.toNat,lam N (glob 37 ⋆ ♯0 ⋆ numeral 1),lam N Z,1⟩
+
+def pointClaim (name : String) (x answer : Nat) : Generic.Scalar.Bounded :=
   ⟨("oath_input:demo." ++ name).toList.map Char.toNat,
     lam N (glob 37 ⋆ ♯0 ⋆ numeral x),lam N (numeral answer),x⟩
 
-def doubleRun (guarded : Bool) : Computation :=
-  let x := Expr.add (.input 0) (.input 0)
-  .scalar (if guarded then .guard (.fits .i64 x) (.returned x) else .returned x)
+open Generic Generic.Recursion
 
-def squareRun (guarded : Bool) : Computation :=
-  let v := Expr.mul (.input 0) (.input 0)
-  .scalar (if guarded then .guard (.fits .i64 v) (.returned v) else .returned v)
+def omitGuard : Side → Option Side
+  | .scalar l (.guard _ _ t) => some (.scalar l t)
+  | _ => none
 
-def repeatedRun (stale : Bool) : Computation :=
-  let i := Expr.add (.field 1) (.lit 1)
-  let a := Expr.add (.field 2) (.lit 2)
-  .loop ⟨[(1,.num),(2,.num)],.resume [(1,.num (.lit 0)),(2,.num (.lit 0))],
-    .branch (.lt (.field 1) (.input 0))
-      (.guard (.fits .i64 i) (.guard (.fits .i64 a)
-        (.resume [(1,.num i),(2,.num (if stale then .field 2 else a))])))
-      (.returned (.field 2))⟩
+def alteredRoots (c : Scalar.Bounded) (b : List Nat) (g : Graph)
+    (alter : Side → Option Side) (x fuel value : Nat) :=
+  (Side.recover b c.name 256).any fun a =>
+    (alter a).any fun bad =>
+      bad.mathematical c g (Graph.statements g) &&
+      bad.frozen.run (Scalar.Bounded.inputs x) fuel == .returned value
 
--- Verify exactly which reconstruction changed. In particular neither
--- refusal can be explained by an invalid envelope or a different D or S.
-def faultMatches (bytes : List Nat) (c : Frozen) (g : Graph) (real bad : Computation) :=
-  let m := Graph.statements g
-  (linkRun .frozen bytes).any fun (p,t) =>
-    t == real && bad.fueled == real.fueled &&
-    Frozen.libraries g t.fueled && pinned m && signedPins m && t.extensions m 204 &&
-    c.rootsAt g m (g.length-1) p bad
-
--- Swap the two targets of the actual midpoint entry terminator. Match
--- the whole branch including the weights and absent loop origin. The
--- injected translator reads those two targets in reverse, yielding the
--- original, well-typed certificate under the new subject in Blood.
 def flipBranch : List Nat → List Nat
   | 1::2::1::11::1::144::78::1::0::rest => 1::2::11::1::1::144::78::1::0::rest
   | x::xs => x :: flipBranch xs

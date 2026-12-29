@@ -348,6 +348,7 @@ fn reconstruct(p: Program, t: Trace, move base: oath.core.Module, mean_leaf: boo
     if t.inputs == 2 && t.values[0].width >= 8 && t.values[0].width == t.values[1].width {
         narrow = t.values[0].width
     }
+    if !mean_leaf { pol.mean = pol.mean_contract(mut g,t,narrow)? }
     // Only the independent mean policy asks for a theorem at every width.
     // Other functions may be safe only at their declared machine width.
     if pol.mean {

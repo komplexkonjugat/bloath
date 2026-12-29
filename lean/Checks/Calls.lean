@@ -35,7 +35,7 @@ private def recursiveContract (dir : System.FilePath) : IO Unit := do
     checkModule 2000000 m ps && valid 128 m && !valid 87 m && valid 88 m &&
     !Recursion.Contract.validate {recede with post := .predicate Certificates.zero} bytes 128 m &&
     !Recursion.Contract.validate {recede with witness := [2]} bytes 128 m &&
-    !countdownContract.validate bytes m)
+    !Loops.Contract.validate LoopCertificates.countdown bytes 128 m)
   for i in [:256] do
     let expected := if i == 0 then Scalars.Answer.denied else .word 1
     let run := p.body.run .contract (values [i])

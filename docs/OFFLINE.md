@@ -163,8 +163,8 @@ done
 The exported version uses `u32`. Review `release-examples/prime_count_reference.blood`
 and its `requires n <= 10_000_000` contract. Check the pin, then Replay
 the reference proof, the optimized algorithm's proof and the proof for
-binary search on every represented slice and key. `--opt-site` checks
-one proposed edit to the compiled program (O1). Each JSON report should
+binary search on every represented slice and key. Repeat `--opt` for each
+proposed edit in a batch (O1). Each JSON report below should
 match the bundled copy, with `optimization.o1` set to `validated` and
 `optimization.applied` set to `false`.
 
@@ -173,11 +173,11 @@ ref=release-examples/prime_count_reference.blood
 pin=7a5014d4ac45b97b1495b98ed2e946b4ba54ee03d5b3aafb7c89350d66064c45
 test "$(bin/blood-oath pin "$ref" --hash-only)" = "$pin" || exit 1
 bin/blood-oath replay "$ref" direct.prime_count_reference proofs/prime-reference.ogp \
-  --oath "$ref" --expect-oath "$pin" --opt-site 0.6.2 --json > prime-reference.check
+  --oath "$ref" --expect-oath "$pin" --opt 0.6.2 --json > prime-reference.check
 bin/blood-oath replay release-examples/prime example.prime_count_efficient proofs/prime-count.ogp \
-  --oath "$ref" --expect-oath "$pin" --opt-site 0.8.13 --json > prime-count.check
+  --oath "$ref" --expect-oath "$pin" --opt 0.8.13 --json > prime-count.check
 bin/blood-oath replay release-examples/search example.binary_search proofs/export-search.ogp \
-  --opt-site 0.3.6 --json > export-search.check
+  --opt 0.3.6 --json > export-search.check
 for name in prime-reference prime-count export-search; do cmp "$name.check" "$name.json" || exit 1; done
 ```
 
@@ -218,13 +218,13 @@ two functions that return zero above 10,000,000 on a full `u32` domain:
 ```sh
 guarded=270ad59ffcf06d8b51d5ed1e3e2e6056140634b012040b977ff8300a5ab4abdc
 bin/blood-oath replay examples example.binary_search proofs/total.ogp \
-  --opt-site 0.3.6 --json > total.check
+  --opt 0.3.6 --json > total.check
 bin/blood-oath replay "$p/guarded.blood" direct.guarded proofs/guarded-trial.ogp \
   --oath "$p/guarded.blood" --expect-oath "$guarded" --witness 9 \
-  --opt-site 0.9.2 --json > guarded-trial.check
+  --opt 0.9.2 --json > guarded-trial.check
 bin/blood-oath replay release-examples/guarded example.prime_count proofs/guarded-packed.ogp \
   --oath "$p/guarded.blood" --expect-oath "$guarded" --witness 9 \
-  --opt-site 0.18.17 --json > guarded-packed.check
+  --opt 0.18.17 --json > guarded-packed.check
 for name in total guarded-trial guarded-packed; do cmp "$name.check" "$name.json" || exit 1; done
 ```
 

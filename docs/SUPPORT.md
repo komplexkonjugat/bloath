@@ -22,7 +22,7 @@ to pin the specification outside the implementation.
 the current directory. If neither selects a function, `prove` reports
 `UNKNOWN`. Give a function name for read-only inspection of one entry.
 In batch mode, `--json` returns an array, even for one function.
-With `--oath REF.blood`, `--explain-opt` or `--opt-site`, omitting the
+With `--oath REF.blood`, `--explain-opt` or `--opt`, omitting the
 function name selects exactly one marked or pinned candidate and returns one
 report. An absent or ambiguous selection gives `UNKNOWN`. `replay`
 takes an explicit name.

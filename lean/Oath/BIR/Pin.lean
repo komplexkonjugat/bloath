@@ -1,4 +1,4 @@
-import Oath.BIR.Rewrite
+import Oath.BIR.Readout
 import Oath.BIR.ImmutableReadout
 import Oath.BIR.Generic.Binding
 import Oath.SHA256

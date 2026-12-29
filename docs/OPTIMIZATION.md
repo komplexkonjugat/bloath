@@ -226,7 +226,7 @@ Here are the relevant lines:
 ```text
 PROVED  example.prime_count_efficient
   proof       both return normally and agree on 0..10000000; admission at [0]
-  O1          available checks (select one with --opt-site)
+  O1          available checks (select with --opt)
   scope       u32 0..10000000 inclusive; same normal result, equal to direct.prime_count_reference
   outside     same entry requires violation
   0.8.13  LoadPlace.Checked -> LoadPlace.Proved: index < length (a[p.to_u64() / 16])
@@ -241,9 +241,9 @@ The coordinates are zero-based `definition.block.instruction`.
 load stays reachable. Its out-of-bounds failure is ruled out on every
 visit, including later iterations. The store has its own proof.
 
-`--explain-opt` lists proposals. `--opt-site` selects **one** and
-includes the inventory. Coordinates belong to the current linked
-program; inspect them again after editing the source.
+`--explain-opt` lists proposals. Each `--opt` selects a distinct
+site in the batch and includes the inventory. Coordinates belong to
+the current linked program; inspect them again after editing the source.
 
 ## 7. Emit the library
 
@@ -315,9 +315,9 @@ the outer-loop bounds check in isolation. Choose a new directory for
 each build. Both link at `-O3`:
 
 ```sh
-blood-oath prove prime --opt-site 0.8.13 --opt-out outer-native
+blood-oath prove prime --opt 0.8.13 --opt-out outer-native
 
-blood-oath prove prime --opt-site 0.8.13 \
+blood-oath prove prime --opt 0.8.13 \
   --target wasm32-unknown-unknown --opt-out outer-wasm
 ```
 
@@ -334,8 +334,10 @@ you supply a separate export package with `--release`.
 | `baseline.ll`, `optimized.ll` | LLVM IR for the shard containing the selected function, before Clang optimization. |
 | `baseline.so`, `optimized.so` or `baseline.wasm`, `optimized.wasm` | Linked libraries with the original and edited code. |
 
-**O1 checks one edit.** Starting with a proved program, the
-[validator](../oath/opt_wire.blood) reconstructs the literal edit and
+**O1 checks a batch.** Repeat `--opt` with distinct coordinates to
+select several checks in the same original program. The example above
+selects one. Starting with a proved program, the
+[validator](../oath/opt_wire.blood) reconstructs every literal edit and
 compares the complete decoded program too. For this load, the ownership
 record and the bounds field encode the same access. Both must change
 together. `--candidate FILE.bir` asks the validator to check supplied
@@ -366,7 +368,7 @@ the same search edit had different effects on native and WebAssembly runtime.
 
 ### Require an optimized build in CI
 
-For `build`, a zero exit means the program was built. For the single-site
+For `build`, a zero exit means the program was built. For the `prove --opt`
 comparison command, the exit code describes the proof. Save its report
 with `--json`. Run the following with `jq`, GNU `sha256sum`, a fresh
 output path and a separately protected `prime/oath.lock`:
@@ -374,11 +376,12 @@ output path and a separately protected `prime/oath.lock`:
 ```sh
 set -eu
 blood-oath check prime/oath.lock
-blood-oath prove prime --opt-site 0.8.13 --opt-out dist-ci --json > build.json
+blood-oath prove prime --opt 0.8.13 --opt-out dist-ci --json > build.json
 
 jq -e --arg pin "$(jq -er '.entries[] | select(.function == "example.prime_count_efficient") | .signature.oath_hash' prime/oath.lock)" '
   .verdict == "PROVED" and .oath_hash == $pin and
-  .optimization.version == 1 and .optimization.o1 == "validated" and
+  .optimization.version == 2 and .optimization.o1 == "validated" and
+  (.optimization.edits | length) == 1 and
   .optimization.stage == "complete" and .optimization.applied == true and
   .optimization.output == "dist-ci" and
   .optimization.release.target == "x86_64-unknown-linux-gnu" and
@@ -389,10 +392,10 @@ digest=$(jq -er '.optimization.release.optimized.sha256' build.json)
 printf '%s  dist-ci/optimized.so\n' "$digest" | sha256sum -c -
 ```
 
-`optimization.version` identifies the [version 1 report](../oath/opt_report.blood).
+`optimization.version` identifies the [version 2 report](../oath/opt_report.blood).
 `checks` includes inferred, unsupported, selected and retained operations.
-`edit` records the site, type, registers, origin and changed spans.
-`transaction` binds the proof subject and evidence identity to the edit
+`edits` records the site, type, registers, origin and changed spans for each edit.
+`transaction` binds the proof subject and evidence identity to the batch
 and both BIR digests. `release` adds the target, symbol, stock decisions,
 coverage recheck, correspondence, flags, source and plan identities,
 and hashes of the units, shards, object lists and binaries.
@@ -417,7 +420,7 @@ blood-oath build search --release --explain --compare dist-search
 The [sibling proof](../release-examples/search/binary_search.proof)
 covers the read of `xs[mid]` and the addition `mid + 1` for every
 represented slice and key. To isolate just the read, run
-`blood-oath prove search --opt-site 0.3.6 --opt-out search-read`.
+`blood-oath prove search --opt 0.3.6 --opt-out search-read`.
 Even for lengths above `u32.MAX`, the narrowed upper endpoint stays
 within `xs.len`. The edit preserves the returned value on unordered
 inputs too. The [insertion-position oath](SLICES.md#separate-safety-from-sortedness)
@@ -538,7 +541,7 @@ and select the outer read, now `0.7.13`. The inner read moves to `0.14.17`.
 
 ```sh
 blood-oath prove prime --explain-opt
-blood-oath prove prime --opt-site 0.7.13 --opt-out dist-bad
+blood-oath prove prime --opt 0.7.13 --opt-out dist-bad
 ```
 
 ```text

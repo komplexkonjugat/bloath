@@ -272,7 +272,7 @@ test "the prime reference pin binds the selected entry even when the body is unc
     assert changed.get("domain")? == pin.get("domain")? && changed.get("value")? == pin.get("value")?
     assert changed.get("bir")? != pin.get("bir")? && changed.get("oath_hash")? != pin.get("oath_hash")?
     let stale = report(exe,dir,["prove","prime","--oath",file,"--expect-oath",bootstrap.REFERENCE_OATH,
-                                "--opt-site","0.8.13","--opt-out","refused"],2)?
+                                "--opt","0.8.13","--opt-out","refused"],2)?
     assert stale.get("verdict")?.as_str() == .Some("UNKNOWN")
     assert (stale.get("reason")?.as_str() ?? "").contains("differs from --expect-oath")
     assert !std.sys.Fs.exists("$dir/refused")?

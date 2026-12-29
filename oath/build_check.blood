@@ -243,7 +243,7 @@ priv fn CheckedBuild.authorize(mut checked: CheckedBuild, pr: Project, move p: P
         return false
     }
     let inventory = report.optimization ?? fail Problem { why: "missing verified domain" }
-    inventory.inventory(p,.None)
+    inventory.inventory(p,[])
     let sites: Vec<OptSite> = []
     for check in inventory.checks {
         if !check.proposed { continue }

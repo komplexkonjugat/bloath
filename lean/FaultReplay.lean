@@ -64,48 +64,35 @@ theorem back_fault_checked : checkGraph 2000000 staleBack = true := by
   rw [checkGraph,ok,run]
   rfl
 
-private theorem square_interprets :
-    squareClaim.Interprets (fun n => decide (n < 2^63)) (fun n => n*n) := by
-  intro D l n
-  exact ⟨(Conv.root .beta).trans (l.base.bound l.supported (n := n) (.refl _) .i64),
-    (Conv.root .beta).trans (l.product (.refl _) (.refl _))⟩
+open Generic
 
-private theorem zero_interprets :
-    zeroClaim.Interprets (fun n => decide (n = 1)) (fun _ => 0) := by
-  intro D l n
-  exact ⟨(Conv.root .beta).trans (l.base.same (.refl _) (.refl _)),.root .beta⟩
+-- Reuse the reconstructed cut, guards and continuation. Change only the
+-- accumulator sent to the next iteration.
+private def stale : Loops.Path → Loops.Path
+  | .resume k e => .resume k {e with state := e.state.map fun (i,v) =>
+      (i,if i == 2 then .num .i64 (.field 2) else v)}
+  | .enter k e t => .enter k e (stale t)
+  | .guard k c t => .guard k c (stale t)
+  | .branch k c t f => .branch k c (stale t) (stale f)
+  | t => t
+
+private def staleAccumulator : Recursion.Side → Option Recursion.Side
+  | .loop l t => some (.loop l (stale t))
+  | _ => none
 
 theorem mul_fault_refused :
     checkGraph 2000000 missingMul = true ∧
-    faultMatches squareBIR squareClaim missingMul (squareRun true) (squareRun false) = true ∧
-    squareClaim.validate squareBIR missingMul = false ∧
-    ((squareRun false).check Frozen.representation).run (inputs (2^32) 0) 0 = .returned (2^64) ∧
-    (∃ p, decode squareBIR = some p ∧
-      Completes p .frozen (inputs (2^32) 0) (.trap .overflow (some 0))) ∧
-    ∀ gas g, checkGraph gas g = true → squareClaim.validate squareBIR g = false := by
-  have exec : (decode squareBIR).bind (fun p =>
-      runSteps p .frozen 0 3 (start p (inputs (2^32) 0))) = some (.trap .overflow (some 0)) :=
-    by decide +kernel
-  obtain ⟨p,h,r⟩ := Option.bind_eq_some_iff.mp exec
-  have fin := completes (runSteps_sound r)
-  exact ⟨mul_fault_checked,by decide +kernel,by decide +kernel,by decide +kernel,⟨p,h,fin⟩,
-    fun _ _ => squareClaim.refuse_mismatch square_interprets h (x := 2^32)
-      (by decide) fin.1 (by decide)⟩
+    alteredRoots squareClaim squareBIR missingMul omitGuard (2^32) 0 (2^64) = true ∧
+    squareClaim.verify squareBIR missingMul = false ∧
+    Refusal.Disagrees squareClaim squareBIR (2^32) (.trap .overflow (some 0)) :=
+  ⟨mul_fault_checked,by decide +kernel,by decide +kernel,Refusal.mul_refused⟩
 
 theorem back_fault_refused :
     checkGraph 2000000 staleBack = true ∧
-    faultMatches repeatedBIR zeroClaim staleBack (repeatedRun false) (repeatedRun true) = true ∧
-    zeroClaim.validate repeatedBIR staleBack = false ∧
-    ((repeatedRun true).check Frozen.representation).run (inputs 1 0) 2 = .returned 0 ∧
-    (∃ p, decode repeatedBIR = some p ∧ Completes p .frozen (inputs 1 0) (.normal 2)) ∧
-    ∀ gas g, checkGraph gas g = true → zeroClaim.validate repeatedBIR g = false := by
-  have exec : (decode repeatedBIR).bind (fun p =>
-      runSteps p .frozen 0 32 (start p (inputs 1 0))) = some (.normal 2) := by decide +kernel
-  obtain ⟨p,h,r⟩ := Option.bind_eq_some_iff.mp exec
-  have fin := completes (runSteps_sound r)
-  exact ⟨back_fault_checked,by decide +kernel,by decide +kernel,by decide +kernel,⟨p,h,fin⟩,
-    fun _ _ => zeroClaim.refuse_mismatch zero_interprets h (x := 1)
-      (by decide) fin.1 (by decide)⟩
+    alteredRoots zeroClaim repeatedBIR staleBack staleAccumulator 1 2 0 = true ∧
+    zeroClaim.verify repeatedBIR staleBack = false ∧
+    Refusal.Disagrees zeroClaim repeatedBIR 1 (.normal 2) :=
+  ⟨back_fault_checked,by decide +kernel,by decide +kernel,Refusal.back_refused⟩
 
 #print axioms mul_fault_checked
 #print axioms mul_fault_refused

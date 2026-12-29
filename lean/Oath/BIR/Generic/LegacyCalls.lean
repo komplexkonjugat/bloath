@@ -1,6 +1,6 @@
 import Oath.BIR.Generic.Calls
 import Oath.BIR.Generic.Legacy
-import Oath.BIR.Machine
+import Oath.BIR.Types
 
 /- Audit checks these equations against the linked Report stack. -/
 namespace Oath.BIR.Generic.Legacy

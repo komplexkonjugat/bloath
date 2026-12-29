@@ -28,6 +28,19 @@ def digest(*values):
     return hashlib.sha256(json.dumps(values, separators=(",", ":"), sort_keys=True).encode()).hexdigest()
 
 
+# Lean embeds the defining module in two hygienic helper names generated
+# by `deriving DecidableEq` for Ty. Keep the pre-move fingerprint spelling
+# only for these exact helpers. Check every body and dependency as usual;
+# reject the obsolete spelling in the input so the map stays injective.
+TY_HELPERS = {
+    ("Oath", "BIR", "Ty", "match_on_same_ctor", *kind, "_@", "Oath", "BIR", "Types",
+     324402063, "_hygCtx", "_hyg", 26):
+    ("Oath", "BIR", "Ty", "match_on_same_ctor", *kind, "_@", "Oath", "BIR", "Machine",
+     324402063, "_hygCtx", "_hyg", 26)
+    for kind in ((), ("het",))
+}
+
+
 def unique(names, label):
     require(names and len(set(names)) == len(names), f"empty or duplicate {label}")
     return set(names)
@@ -156,7 +169,9 @@ class Export:
             if "in" in d:
                 require(d.pop("in") == len(self.names), "bad name index")
                 (tag, v), = d.items()
-                self.names.append(self.names[v["pre"]] + (v["str" if tag == "str" else "i"],))
+                name = self.names[v["pre"]] + (v["str" if tag == "str" else "i"],)
+                require(name not in TY_HELPERS.values(), "obsolete Ty helper name")
+                self.names.append(TY_HELPERS.get(name, name))
             elif "il" in d:
                 require(d.pop("il") == len(self.levels), "bad level index")
                 (tag, v), = d.items()

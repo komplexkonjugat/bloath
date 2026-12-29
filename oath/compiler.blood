@@ -35,8 +35,7 @@ pub struct Program {
     // A Library link selected only to pin an entry. It carries no proof
     // that the operations or callers belong to the immutable fragment.
     entry_only: bool = false
-    // Project checks always use the source contract, even when a local
-    // declaration happens to share a name with a published example.
+    // Project checks get their evidence and attachments from the build.
     project: bool = false
     // Report envelopes re-linked from the actual selected Library units.
     leaves: Vec<ScalarLeaf> = []

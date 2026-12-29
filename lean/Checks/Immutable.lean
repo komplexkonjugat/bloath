@@ -39,7 +39,7 @@ def callFaultMatches (bytes good : List Nat) (g : Graph) :=
 
 private def wire (bytes : List Nat) (nr : Nat) (edits : List (Int × Nat)) : IO Nat := do
   let f ← frameStart bytes nr
-  require "Library is distinct from Report" ((BIR.decode bytes).isNone && (Generic.Immutable.decode bytes).isSome)
+  require "Library is distinct from Report" ((Generic.V31.decodeModule bytes).any (·.abi == .library) && (Generic.Immutable.decode bytes).isSome)
   for i in [:bytes.length] do
     require s!"truncated Library {nr}: {i}" (Generic.Immutable.decode (bytes.take i)).isNone
   for b in [bytes.set 4 30,bytes.set 4 31,bytes.set 4 33,bytes.set 30 1,bytes.set 32 1,bytes ++ [0],

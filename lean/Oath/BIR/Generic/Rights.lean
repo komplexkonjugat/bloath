@@ -1,4 +1,4 @@
-import Oath.BIR.Machine
+import Oath.BIR.Types
 
 /- A grant covers a half-open range of physical cells. A child suspends
    its parent, including the unused part of the range. Saved scopes contain

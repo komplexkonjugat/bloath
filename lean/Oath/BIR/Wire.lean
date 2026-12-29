@@ -1,4 +1,4 @@
-import Oath.BIR.Machine
+import Oath.BIR.Types
 
 /- Shared bind.Pack primitives. Literal envelopes reduce on lists of
    octets, including the checks for minimal encodings and exact frames. -/

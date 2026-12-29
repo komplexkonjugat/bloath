@@ -369,7 +369,7 @@ fn total_report(root: str, example: SearchExample, replay: bool) -> str needs { 
         ["prove","examples","example.binary_search","--budget","0","--proof","examples/slices/total.proof",
          "--callee-proof","proofs/midpoint_u32.ocp","--out","proofs/total.ogp","--emit-bir"]
     }
-    if example is .Exported { args.append_move(["--opt-site","0.3.6"]) }
+    if example is .Exported { args.append_move(["--opt","0.3.6"]) }
     args.push("--json")
     let text = checked(bundled_command(root,move args)?)?
     let ok = try {
@@ -416,7 +416,7 @@ fn direct_report(root: str, name: str, replay: bool) -> str needs { std.sys.Fs, 
         let file = "proofs/$name.ogp"
         let args: Vec<str> = if replay { ["replay",src,target,file] }
             else { ["prove",src,"--out",file,"--budget","0","--emit-bir"] }
-        args.append_move(["--oath",ref,"--expect-oath",REFERENCE_OATH,"--opt-site",site,"--json"])
+        args.append_move(["--oath",ref,"--expect-oath",REFERENCE_OATH,"--opt",site,"--json"])
         return graph_report(bundled_command(root,move args)?,name,REFERENCE_OATH,"OGS1/OGP1")?
     }
     if name == "guarded-trial" || name == "guarded-packed" {
@@ -428,7 +428,7 @@ fn direct_report(root: str, name: str, replay: bool) -> str needs { std.sys.Fs, 
             else { ["prove",src,target,"--out",file,"--budget","0","--emit-bir"] }
         if packed && !replay { args.append_move(["--proof","$dir/guarded_packed.proof"]) }
         args.append_move(["--reference","$dir/guarded.blood","--expect-oath",GUARDED_OATH,"--witness","9",
-                          "--explain-opt","--opt-site",site,"--json"])
+                          "--explain-opt","--opt",site,"--json"])
         return graph_report(bundled_command(root,move args)?,name,GUARDED_OATH,"OGS1/OGP1")?
     }
     let (src,target) = match name {

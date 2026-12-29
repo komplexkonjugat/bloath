@@ -1,5 +1,5 @@
 import Oath.BIR.Generic.ImmutableAdequacy
-import Oath.BIR.Counter
+import Oath.BIR.Types
 
 /- A point proof supplies the domain and, for a mismatch, the reference
    value. Only a closed trace of the decoded packet machine can supply

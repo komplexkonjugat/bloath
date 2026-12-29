@@ -132,9 +132,6 @@ fn require_interface(m: Manifest, p: Program, t: Trace) fails { Problem } {
 
 fn Manifest.interface(m: Manifest, p: Program, t: Trace) fails { Problem } {
     if p.target != m.target { fail Problem { why: "selected entry does not match manifest target" } }
-    if !(p.contract_policy() is .Source) {
-        fail Problem { why: "published targets require their independent contract policy" }
-    }
     let bad = Problem { why: "Oath word interface does not match the linked BIR" }
     if p.views || t.flags() || t.inputs != m.inputs.len() || word(m.result)? != t.certificate.result { fail bad }
     m.arguments(m.witness)?

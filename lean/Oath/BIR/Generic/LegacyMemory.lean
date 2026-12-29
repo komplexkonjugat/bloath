@@ -1,5 +1,5 @@
 import Oath.BIR.Generic.Arrays
-import Oath.BIR.Machine
+import Oath.BIR.Types
 
 /- The old machines use sparse matches and List's optional indexing.
    Quantify over their constructor equations so the proofs also apply

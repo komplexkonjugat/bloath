@@ -1,6 +1,5 @@
 import Oath.BIR.Support
-import Oath.BIR.Equiv
-import Oath.BIR.CheckedRoots
+import Oath.BIR.Claims
 import Oath.BIR.Generic.CallEdits
 
 /- The choice of a ground reading is a mathematical existence proof. No
@@ -37,45 +36,6 @@ theorem scalar_read (h : Derives [] m ps E) (ok : accepts m u scalarRoles = true
   exact ⟨move.transport ⟨(Bool.and_eq_true_iff.mp r).1,uses_number u x⟩ (uses_bit u _) (read x).1,
          move.transport ⟨(Bool.and_eq_true_iff.mp s).1,uses_number u x⟩ (uses_number u _) (read x).2⟩
 
-private theorem Scalar.bodies {c : Frozen} {t : Computation}
-    (read : Scalar (interpretation E) d f) (h : Derives [] m ps E)
-    (ok : c.rootsAt g m i p t = true) : c.ReadsAt (interpretation E) d f := by
-  obtain ⟨_,_,a,b,_⟩ := of_decide_eq_true (Bool.and_eq_true_iff.mp ok).2
-  exact fun x =>
-    ⟨((checked_def h a).conv.fn _).symm.trans (read x).1,
-     ((checked_def h b).conv.fn _).symm.trans (read x).2⟩
-
-theorem scalar {c : Frozen} (ok : checkGraph fuel g = true)
-    (selected : scalarReady g roles = true) (accepted : c.validate bytes g = true) :
-    ∃ p d f, decode bytes = some p ∧ Scalar (definitionAt (Graph.statements g)) d f ∧
-      c.Adequate d f p := by
-  obtain ⟨_,_,E,_,h⟩ := checkGraph_sound _ _ ok
-  obtain ⟨d,f,publicRead,read⟩ := scalar_read h (Bool.and_eq_true_iff.mp selected).2
-  obtain ⟨p,t,a,r,good⟩ := linked_run accepted
-  simp only [Bool.and_eq_true] at good
-  obtain ⟨⟨⟨⟨_,lib⟩,signed⟩,pins⟩,roots⟩ := good
-  have l := signed_of_checked h (library_of_checked h lib) signed
-  exact ⟨p,d,f,a,publicRead,
-    (c.rootsAt_sound (read.bodies h roots) h l (Computation.pins_of_checked h pins) r roots).2⟩
-
-theorem scalarPair {c : BIR.Equiv} (ok : checkGraph fuel g = true)
-    (selected : scalarReady g roles = true) (accepted : c.validate a b g = true) :
-    ∃ p q d f, decode a = some p ∧ decode b = some q ∧
-      Scalar (definitionAt (Graph.statements g)) d f ∧ c.Adequate p q d f := by
-  obtain ⟨_,_,E,_,h⟩ := checkGraph_sound _ _ ok
-  obtain ⟨d,f,pub,read⟩ := scalar_read h (Bool.and_eq_true_iff.mp selected).2
-  obtain ⟨p,u,da,ra,more⟩ := linked_run accepted
-  obtain ⟨q,v,db,rb,good⟩ := linked_run more
-  cases e : BIR.Equiv.pair g with
-  | none => simp [e] at good
-  | some ij =>
-    obtain ⟨i,j⟩ := ij
-    simp only [e,Option.any_some,Bool.and_eq_true,decide_eq_true_eq] at good
-    obtain ⟨⟨⟨⟨⟨⟨_,lib⟩,s⟩,loops⟩,first⟩,second⟩,root⟩ := good
-    have l := signed_of_checked h (library_of_checked h lib) s
-    exact ⟨p,q,d,f,da,db,pub,c.sound (read.bodies h first) h l (Loop.pins_of_checked h loops)
-      ra rb first second root⟩
-
 open Generic
 
 private theorem Scalar.recursiveBodies {c : Generic.Scalar.Bounded}
@@ -84,6 +44,20 @@ private theorem Scalar.recursiveBodies {c : Generic.Scalar.Bounded}
   exact fun x =>
     ⟨((h.body a).conv.fn _).symm.trans (read x).1,
      ((h.body b).conv.fn _).symm.trans (read x).2⟩
+
+theorem scalar {c : Generic.Scalar.Bounded} (ok : checkGraph fuel g = true)
+    (selected : scalarReady g roles = true) (accepted : c.verify src g budget = true) :
+    ∃ p l d f, V31.decodeModule src = some p ∧ Recursion.Side.signatureAt p c.name = some l ∧
+      Scalar (definitionAt (Graph.statements g)) d f ∧ c.Adequate d f p l := by
+  obtain ⟨_,_,_,_,h⟩ := checkGraph_sound _ _ ok
+  obtain ⟨d,f,pub,read⟩ := scalar_read h (Bool.and_eq_true_iff.mp selected).2
+  obtain ⟨a,link,valid⟩ := (Option.any_eq_true ..).mp accepted
+  obtain ⟨p,dec,sel⟩ := Option.bind_eq_some_iff.mp link
+  have checked := checked_interface h
+  obtain ⟨_,dom,fn⟩ := Recursion.Side.mathematical_pins checked valid
+  exact ⟨p,a.signature,d,f,dec,Recursion.Side.selected_signature sel,pub,
+    Recursion.Side.mathematical_sound checked (Recursion.Side.selected sel) valid
+      (read.recursiveBodies checked dom fn)⟩
 
 theorem recursive {c : Generic.Scalar.Bounded} (ok : checkGraph fuel g = true)
     (selected : scalarReady g roles = true) (accepted : validateRecursive c src budget g = true) :
@@ -119,11 +93,11 @@ theorem recursivePair {c : Recursion.Comparison} (ok : checkGraph fuel g = true)
 
 theorem recursiveEdit {c : Generic.Scalar.Bounded} (ok : checkGraph fuel g = true)
     (selected : scalarReady g roles = true) (accepted : validateRecursive c src budget g = true)
-    (edit : Batch.validate [r] src dst = true) :
+    (edit : Batch.validate rs src dst = true) :
     ∃ p plan d f, V31.decodeModule src = some p ∧ Recursion.layout p c.name = some plan ∧
       Scalar (definitionAt (Graph.statements g)) d f ∧ c.Adequate d f p plan.signature ∧
-      V31.decode dst = some (Batch.candidate p.image [r]) ∧ Batch.Exact p.image [r] src dst ∧
-      ∀ n, d n = true → Equivalent p.image.code (Batch.candidate p.image [r]).code
+      V31.decode dst = some (Batch.candidate p.image rs) ∧ Batch.Exact p.image rs src dst ∧
+      ∀ n, d n = true → Equivalent p.image.code (Batch.candidate p.image rs).code
         (Generic.Scalar.start plan.signature (Generic.Scalar.Bounded.inputs n) .frozen) := by
   obtain ⟨p,plan,d,f,dec,sig,pub,good⟩ := recursive ok selected accepted
   obtain ⟨candidate,exact,_⟩ := good.admitted.2.2.edited dec edit
@@ -132,12 +106,12 @@ theorem recursiveEdit {c : Generic.Scalar.Bounded} (ok : checkGraph fuel g = tru
 
 theorem recursiveReferenceEdit {c : Reference.Request} (ok : checkGraph fuel g = true)
     (accepted : validateRecursiveReference c ref src budget g = true)
-    (edit : Batch.validate [row] src dst = true) :
+    (edit : Batch.validate rows src dst = true) :
     ∃ p q l r, V31.decodeModule ref = some p ∧ V31.decodeModule src = some q ∧
       Recursion.Side.Linked p c.reference budget l ∧ Recursion.Side.Linked q c.implementation budget r ∧
       Recursion.Direct.Adequate c p q l.signature r.signature ∧
-      V31.decode dst = some (Batch.candidate q.image [row]) ∧ Batch.Exact q.image [row] src dst ∧
-      ∀ n, c.interval.inside n = true → Equivalent q.image.code (Batch.candidate q.image [row]).code
+      V31.decode dst = some (Batch.candidate q.image rows) ∧ Batch.Exact q.image rows src dst ∧
+      ∀ n, c.interval.inside n = true → Equivalent q.image.code (Batch.candidate q.image rows).code
         (Generic.Scalar.start r.signature (Generic.Scalar.Bounded.inputs n) .frozen) := by
   obtain ⟨p,q,l,r,da,db,la,lb,good⟩ := checked_recursive_reference ok accepted
   obtain ⟨_,_,fin⟩ := good.admitted.2

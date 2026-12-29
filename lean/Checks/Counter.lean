@@ -1,3 +1,4 @@
+import Oath.BIR.Claims
 import Checks.Graph
 import Oath.BIR.ImmutableRoots
 import Oath.BIR.Pin
@@ -95,7 +96,7 @@ def scalar (b : ByteArray) (claim : String) (x : Nat) (observed : Failure) : Opt
     Wire.expect 1
     observation observed
 
-def checkScalar (r : Runner) (dir : System.FilePath) (name claim : String) (spec : Frozen)
+def checkScalar (r : Runner) (dir : System.FilePath) (name claim : String) (spec : Generic.Scalar.Bounded)
     (x : Nat) (observed : Failure) (steps : Nat) : IO (List Nat × Graph) := do
   let record ← Frame.readFile (dir / s!"{name}.ocv") Frame.maxGraphBytes
   let bytes := (← Frame.readFile (dir / s!"{name}.bir") 65536).data.toList.map UInt8.toNat
@@ -112,7 +113,7 @@ def checkScalar (r : Runner) (dir : System.FilePath) (name claim : String) (spec
   for bad in [data.set! 3 51,data.set! (j+130) 0,data.set! (j+131) 32,data.set! (j+132) 0,
               data.push 0,data.extract 0 (data.size-1)] do
     require s!"{name}: malformed OCV2" ((scalar (bad ++ sha256 bad) claim x observed).isNone)
-  let c : Generic.Scalar.Bounded := ⟨spec.name,spec.domain,spec.function,spec.witness⟩
+  let c := spec
   let selected := Generic.Specification.counterexample (.mathematical c x observed)
   let point : Generic.Selection := {purpose := .point,arguments := .signed x}
   let link : Generic.Application := {wire := bytes,budget := 256,steps}
@@ -121,10 +122,10 @@ def checkScalar (r : Runner) (dir : System.FilePath) (name claim : String) (spec
       !Pin.verify selected {point with arguments := .signed (x+1)} claim link g &&
       !Pin.verify selected point claim {link with steps := 0} g)
   require s!"{name}: independent pointwise validation"
-    (spec.validateCounter x observed bytes g steps && !spec.validate bytes g &&
-      !spec.validateCounter x observed bytes g 0 && !spec.validateCounter x other bytes g steps &&
-      !spec.validateCounter (x+1) observed bytes g steps &&
-      !({spec with name := []} : Frozen).validateCounter x observed bytes g steps)
+    (spec.counter x observed bytes g steps && !spec.verify bytes g &&
+      !spec.counter x observed bytes g 0 && !spec.counter x other bytes g steps &&
+      !spec.counter (x+1) observed bytes g steps &&
+      !({spec with name := []} : Generic.Scalar.Bounded).counter x observed bytes g steps)
   let i := g.length-1
   for j in [:g[i]!.proofs.length] do
     let bad := g.set i {g[i]! with proofs := g[i]!.proofs.set j [.con .zero]}
