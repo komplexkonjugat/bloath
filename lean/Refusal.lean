@@ -15,6 +15,7 @@ import Checks.LoopCertificates
 import Checks.CallCertificates
 import Checks.SafetyPlans
 import Checks.ReleaseCases
+import Checks.X64Elf
 import Oath.BIR.CheckedRoots
 import Oath.BIR.Release
 import Oath.BIR.Reference
@@ -35,6 +36,54 @@ elab "fixture% " name:str : term => do
   return Lean.toExpr (← faultBytes name.getString)
 
 namespace Refusal
+
+section
+open Oath.X64 Checks.X64Elf
+
+theorem x64_header :
+    (ElfHeader.profile (header.set 0 0).toArray).isNone = true ∧
+    (ElfHeader.profile (header.set 4 1).toArray).isNone = true ∧
+    (ElfHeader.profile (header.set 5 2).toArray).isNone = true ∧
+    (ElfHeader.profile (header.set 6 2).toArray).isNone = true ∧
+    (ElfHeader.profile (header.set 16 2).toArray).isNone = true ∧
+    (ElfHeader.profile (header.set 18 3).toArray).isNone = true ∧
+    head.valid 2087 = false ∧ ({head with phoff := 2040}).valid 2088 = false := by decide +kernel
+
+theorem x64_segments :
+    ({text with offset := 2080}).valid head 2088 = false ∧
+    ({text with flags := 7}).valid head 2088 = false ∧
+    ({rx with offset := 0x1290}).valid 2088 0 = false ∧
+    ({rx with flags := 7}).valid 2088 0 = false ∧
+    ({rx with memsz := 63}).valid 2088 0 = false ∧
+    rx.separated {rw with addr := 0x1290} = false ∧
+    rx.separated {rw with offset := 0x2a0} = false ∧
+    rx.fileOffset 0x12cf 2 = none ∧ (layout.fileOffset 0x2280 1).isNone = true := by decide +kernel
+
+theorem x64_exports :
+    (selectExport [fn] [103]).isNone = true ∧ (selectExport [] [102]).isNone = true ∧
+    (selectExport [fn,fn] [102]).isNone = true ∧
+    ({fn with binding := 2}).inText text = false ∧ ({fn with visibility := 2}).inText text = false ∧
+    ({fn with shndx := 6}).inText text = false ∧ ({fn with size := 0}).inText text = false ∧
+    ({fn with size := 18}).inText text = false ∧
+    (layout.resolve #[] [{fn with visibility := 0}] false 0 0x2318 1 3 0).isNone = true := by
+  decide +kernel
+
+theorem x64_relocations :
+    (layout.resolve #[] [fn] false 0 0x2318 42 3 0).isNone = true ∧
+    (layout.resolve #[] [fn] false 0 0x2318 1 9 0).isNone = true ∧
+    (layout.resolve #[] [fn] false 0 0x2318 1 3 17).isNone = true ∧
+    (layout.resolve #[] [fn] false 0 0x1290 1 3 0).isNone = true ∧
+    (layout.resolve #[] [fn] false 0 0x2330 1 3 0).isNone = true ∧
+    (layout.relative 0x2300 0x2280).isNone = true ∧
+    pairs Relocation.separated [⟨0x2320,16,.tlsModule 0,none⟩,⟨0x2328,8,.image 0x1290,none⟩] =
+      false := by decide +kernel
+
+theorem x64_branch :
+    (Boundary.walk #[0x75] 0x1290 0 [] 1).isNone = true ∧
+    Boundary.valid layout text fn [] [⟨0x1290,2,.branch 0x1291⟩,⟨0x1292,1,.other⟩]
+      ⟨0x1290,2,.branch 0x1291⟩ = false := by decide +kernel
+
+end
 
 def doubleBIR : List Nat := fixture% "double"
 def branchBIR := flipBranch (fixture% "midpoint_u32")
@@ -1749,10 +1798,17 @@ end Refusal
 #print axioms Refusal.interval_refused
 #print axioms Refusal.total_refused
 #print axioms Refusal.budget
+#print axioms Refusal.x64_header
+#print axioms Refusal.x64_segments
+#print axioms Refusal.x64_exports
+#print axioms Refusal.x64_relocations
+#print axioms Refusal.x64_branch
 
 open Lean in
 run_cmd
   for thm in [``Refusal.batch_envelopes, ``Refusal.batch_valid, ``Refusal.batch_hidden, ``Refusal.batch_wrong_site,
+              ``Refusal.x64_header, ``Refusal.x64_segments, ``Refusal.x64_exports,
+              ``Refusal.x64_relocations, ``Refusal.x64_branch,
               ``Refusal.batch_spans, ``Refusal.batch_mirror, ``Refusal.batch_link,
               ``Refusal.batch_shared, ``Refusal.batch_project,
               ``Refusal.batch_release_links, ``Refusal.batch_release_covered, ``Refusal.batch_release_wide,
