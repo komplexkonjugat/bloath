@@ -1,0 +1,138 @@
+/// The installed command must capture each unit of the same selected
+/// build, including a pinned host proof and a separate safety edit.
+namespace integration
+
+priv fn check_translation_pair(dir: str, pair: std.json.Value, target: str, count: u64)
+    needs { std.sys.Fs } fails { std.sys.IoError, std.NotFound }
+{
+    assert pair.get("target")?.as_str() == .Some(target.clone())
+    let rows = pair.get("batch")?
+    assert rows.len() == count
+    let a = pair.get("original")?.as_str() ?? ""
+    let b = pair.get("candidate")?.as_str() ?? ""
+    assert a != b && pair.get("original_sha256")?.as_str() == .Some(file_sha256("$dir/$a")?)
+    assert pair.get("candidate_sha256")?.as_str() == .Some(file_sha256("$dir/$b")?)
+    let src = std.sys.Fs.read("$dir/$a")?
+    let dst = std.sys.Fs.read("$dir/$b")?
+    let changed = 0u64
+    for i in 0..rows.len() {
+        let fields = rows.at(i)?.get("spans")?
+        assert fields.len() != 0
+        for j in 0..fields.len() {
+            let f = fields.at(j)?
+            let pos = f.get("start")?.as_u64() ?? src.len()
+            assert pos < src.len() && f.get("before")?.as_u64() == .Some(src[pos].to_u64())
+            assert pos < dst.len() && f.get("after")?.as_u64() == .Some(dst[pos].to_u64())
+            changed += 1
+        }
+    }
+    assert src.len() == dst.len() && [i for i in 0..src.len() if src[i] != dst[i]].len() == changed
+}
+
+@timeout(secs: 240)
+test "translation captures every checked release leaf and batch on both targets" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-translation")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    bootstrap.copy_release_examples(dir)?
+    let pkg = "$dir/prime"
+    std.sys.Fs.write_atomic("$pkg/package.blood","Package { name: \"example\",
+        ffi: Ffi { symbols: [\"prime_count_efficient\",\"bump\",\"combine\"] } }")?
+    std.sys.Fs.write_atomic("$pkg/extra.blood","namespace example
+        @oath @export(\"bump\")
+        pub fn bump(x: u8) -> u64 { offset(x) ^ 1 }
+        @inline(never) fn offset(x: u8) -> u64 { x.to_u64()+9223372036854775807+1+1 }
+        @oath @export(\"combine\")
+        pub fn combine(x: u64, y: u64) -> u64 { (x ^ y) & 65535 }
+        fn unused(x: u64) -> u64 { x + 1 }
+    ")?
+    let _ = invoke(exe,dir,["pin","prime_count_reference.blood","--as","example.prime_count_efficient","--project","prime"],0)?
+    let last = ""
+    for (target,ext) in [(NATIVE_TARGET,"so"),(WEB_TARGET,"wasm")] {
+        let args: Vec<str> = ["build","prime","--release","--target",target.clone(),"--lto","off",
+                              "--compare",ext.clone(),"--translation","--explain"]
+        let built = invoke(exe,dir,move args,0)?
+        let base = "$dir/$ext"
+        let key = std.json.Value.parse(std.sys.Fs.read_text("$base/translation-key.json")?)?
+        let receipt = std.json.Value.parse(std.sys.Fs.read_text("$base/translation.json")?)?
+        let pin = file_sha256("$base/translation-key.json")?
+        let completion = file_sha256("$base/translation.json")?
+        assert built.stdout.contains("translation UNKNOWN (key $pin, completion $completion)")
+        assert receipt.get("translation")?.as_str() == .Some("UNKNOWN") && receipt.get("key_sha256")?.as_str() == .Some(pin)
+        assert key.get("target")?.as_str() == .Some(target.clone()) && key.get("target")? == receipt.get("target")?
+        assert key.get("profile")? == receipt.get("profile")? && key.get("bir_version")?.as_u64() == .Some(32u64)
+        assert key.get("sources")?.len() == 2 && key.get("exports")?.len() == 3
+        let leaves = key.get("leaves")?
+        assert leaves.len() == 4 && receipt.get("releases")?.len() == 4
+        let seen = Set.new<str>()
+        for i in 0..leaves.len() {
+            let leaf = leaves.at(i)?
+            let symbol = leaf.get("symbol")?.as_str() ?? ""
+            assert seen.insert(symbol.clone())
+            let count = match symbol {
+                "prime_count_efficient" => 3u64
+                "" => {
+                    assert leaf.get("function")?.as_str() == .Some("example.offset")
+                    assert leaf.get("authorization")?.as_str() == .Some("safety")
+                    1u64
+                }
+                "bump" | "combine" => 0u64
+                _ => { assert false; 0u64 }
+            }
+            let host = if symbol == "prime_count_efficient" { NATIVE_TARGET } else { target }
+            check_translation_pair(base,leaf.get("verified")?,host,count)?
+            let release = leaf.get("release")?
+            check_translation_pair(base,release,target,count)?
+            let row = receipt.get("releases")?.at(i)?
+            assert row.get("unit")? == leaf.get("unit")? && row.get("target")? == key.get("target")?
+            assert row.get("original_sha256")? == release.get("original_sha256")?
+            assert row.get("candidate_sha256")? == release.get("candidate_sha256")?
+            if symbol == "prime_count_efficient" {
+                let digest = row.get("candidate_sha256")?.as_str() ?? ""
+                assert digest != last && digest.len == 64
+                last = digest.clone()
+            }
+        }
+        for (field,role) in [("artifact","optimized"),("baseline","baseline")] {
+            let f = receipt.get(field)?
+            assert f.get("role")?.as_str() == .Some(role.clone())
+            assert f.get("sha256")?.as_str() == .Some(file_sha256("$base/$role.$ext")?)
+        }
+    }
+}
+
+@timeout(secs: 120)
+test "translation refuses unsupported profiles and mixed links without publication" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-translation-profile")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let pkg = "Package { name: \"api\", ffi: Ffi { symbols: [\"f\"] } }"
+    std.sys.Fs.write_atomic("$dir/package.blood",pkg)?
+    std.sys.Fs.write_atomic("$dir/f.blood","namespace api\n@oath @export(\"f\") pub fn f(x: u64) -> u64 { x ^ 1 }\n")?
+    let refused: Vec<Vec<str>> = [["--dev","--lto","off"],["--lto","thin"],["--lto","full"],
+        ["--emit","staticlib","--lto","off"],["--emit","exe","--lto","off"]]
+    for extra in refused {
+        let args: Vec<str> = ["build",".","--compare","pair","--translation"]
+        args.append_move(extra.clone())
+        let _ = invoke(exe,dir,move args,2)?
+        assert !std.sys.Fs.exists("$dir/pair")?
+    }
+    let capture: Vec<str> = ["build",".","--release","--lto","off","--compare","pair","--translation"]
+    std.sys.Fs.write_atomic("$dir/extra.c","int extra(void) { return 0; }\n")?
+    std.sys.Fs.write_atomic("$dir/package.blood",pkg.replace("symbols:","common: Link { c_sources: [\"extra.c\"] }, symbols:"))?
+    let native = invoke(exe,dir,capture.clone(),2)?
+    assert native.stderr.contains("mixed native links") && !std.sys.Fs.exists("$dir/pair")?
+    std.sys.Fs.write_atomic("$dir/package.blood",pkg.replace("[\"f\"]","[\"f\",\"g\"]"))?
+    std.sys.Fs.write_atomic("$dir/g.blood","namespace api\n@export(\"g\") pub fn g(x: u64) -> u64 { x + 1 }\n")?
+    let mixed = invoke(exe,dir,move capture,2)?
+    assert mixed.stderr.contains("closed selection") && !std.sys.Fs.exists("$dir/pair")?
+    let ordinary = invoke(exe,dir,["build",".","--explain","--compare","plain"],0)?
+    assert ordinary.stdout.contains("1 verified") && !ordinary.stdout.contains("translation")
+    assert std.sys.Fs.list("$dir/plain")?.len() == 2
+}

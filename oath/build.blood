@@ -6,6 +6,9 @@ const BUILD_USAGE: str = "Usage: blood-oath build [ENTRY | DIR] [-o OUT | --comp
   [--emit exe|cdylib|staticlib] [--target TRIPLE] [--opt 0|1|2|3|s|z] [--lto off|thin|full]
 Omit ENTRY to use package.blood. A package with FFI symbols and no entry defaults to --cdylib.
 --compare writes baseline and optimized binaries together in a new directory.
+Add --translation --lto off to capture the checked inputs and linked bytes of a closed
+release cdylib (wasm32-unknown-unknown or x86_64-unknown-linux-gnu). Includes source files.
+Translation remains UNKNOWN. The key and completion identify bytes only.
 Build verifies oath.lock and reachable @oath functions (and the functions they call). Unrelated functions remain untouched.
 --explain lists proved and retained checks, unmodeled operations and edits to compiler IR.
 The final binary may be unchanged. Exit: 0 built, 1 refuted, 2 unknown or build failure.
@@ -29,6 +32,7 @@ struct Project {
     cc: blood.emit.CcIdentity
     explain: bool
     compare: bool
+    translation: bool = false
 }
 
 struct BuildRefuted { report: str }
@@ -44,11 +48,13 @@ fn project_command(args: Vec<str>) -> Option<u8>
     let argv = args.clone()
     let count = 0u64
     let compare = 0u64
+    let translation = 0u64
     let output = false
     let explicit_emit = false
     for arg in mut argv {
         if arg == "--" { break }
         if arg == "--explain" { count += 1; arg = "--no-color" }
+        if arg == "--translation" { translation += 1; arg = "--no-color" }
         if arg == "--emit" || arg.starts_with("--emit=") { explicit_emit = true }
         if arg == "-o" || arg.starts_with("-o=") { output = true }
         if arg == "--compare" || arg.starts_with("--compare=") {
@@ -57,6 +63,19 @@ fn project_command(args: Vec<str>) -> Option<u8>
         }
     }
     let verb = blood.drive.scan_verb(argv)
+    // Stock Wasm release parsing requires LTO. The capture path owns
+    // --lto off and renders ordinary objects through the direct driver.
+    let off = 0u64
+    if translation != 0 && verb == "build" {
+        for i in 0..argv.len() {
+            if argv[i] == "--" { break }
+            if argv[i] == "--lto" && i+1 < argv.len() && argv[i+1] == "off" {
+                argv[i+1] = "--no-color"
+            } else if argv[i] != "--lto=off" { continue }
+            argv[i] = "--no-color"
+            off += 1
+        }
+    }
     let inv = try { blood.drive.parse_args(argv,"",.Compact)? } catch {
         e => {
             if e is .VerbHelpRequested { verb: "build" } || (verb == "build" && e is .HelpRequested) {
@@ -73,7 +92,7 @@ fn project_command(args: Vec<str>) -> Option<u8>
         }
     }
     if !(inv.cmd is .Build) {
-        if inv.cmd is .BuildStdStore && (count != 0 || compare != 0) {
+        if inv.cmd is .BuildStdStore && (count != 0 || compare != 0 || translation != 0) {
             std.sys.Stdio.write_err_bytes("UNKNOWN  --explain and --compare require a project build\n") ?? ()
             return .Some(2)
         }
@@ -82,6 +101,9 @@ fn project_command(args: Vec<str>) -> Option<u8>
     try {
         if count > 1 { fail Problem { why: "duplicate --explain" } }
         if compare > 1 || compare == 1 && output { fail Problem { why: "choose one -o OUT or --compare NEW_DIR" } }
+        if translation != 0 && (translation != 1 || compare != 1 || off != 1 || inv.cmd is .Build { lto: .Some, .. }) {
+            fail Problem { why: "use --translation once with --compare NEW_DIR --lto off" }
+        }
         // Refuse store overrides before opening the image identity cache.
         if inv.db_explicit || inv.slot is .Some || inv.branch_explicit || inv.frozen || inv.read_only_store ||
            !(inv.profile is .Off) || inv.format is .Json {
@@ -91,7 +113,7 @@ fn project_command(args: Vec<str>) -> Option<u8>
         defer { std.os.remove_all(dir) ?? () }
         inv.db = "$dir/db"
         let tool = Compiler.open(dir)?
-        let project = resolve_project(mut inv,dir,tool.lib.dir,count == 1,compare == 1,explicit_emit)?
+        let project = resolve_project(mut inv,dir,tool.lib.dir,count == 1,compare == 1,explicit_emit,translation == 1)?
         let text = project.build(inv,mut tool)?
         // The atomic rename has committed. Even a closed output stream
         // cannot turn publication into a reported failure.
@@ -257,7 +279,8 @@ fn project_output(entry: str, kind: blood.drive_core.LinkKind, target: blood.dri
     "$stem${profile.exe_ext()}"
 }
 
-priv fn resolve_project(mut inv: blood.drive.CliInvocation, work: str, store: str, explain: bool, compare: bool, explicit_emit: bool)
+priv fn resolve_project(mut inv: blood.drive.CliInvocation, work: str, store: str, explain: bool, compare: bool,
+                        explicit_emit: bool, translation: bool)
     -> Project needs { std.os.Libc, std.sys.Env, std.sys.Fs } fails { Problem }
 {
     let .Build { entry, out, target, dev, symbols, strip_blame, no_fallback, kind, state_type, emit_header,
@@ -292,6 +315,13 @@ priv fn resolve_project(mut inv: blood.drive.CliInvocation, work: str, store: st
     let destination = build_destination(dest,store,pkg.package_cache)?
     if compare && destination.existing is .Some { fail Problem { why: "--compare needs a new directory: $dest" } }
     let purpose: blood.drive_core.EmitPurpose = if dev { .Dev } else { .Release }
+    if translation {
+        let _ = translation_profile(pt.triple())?
+        if dev || !(kind is .CDylib) || rt_prefix != "" {
+            fail Problem { why: "--translation needs a release cdylib with the standard runtime interface" }
+        }
+        if !pt.is_wasm() { lto = .Some(.Off) }
+    }
     let knobs = blood.drive_core.BuildKnobs { opt, lto, pgo: pgo.clone() }
     let driver = blood.drive_core.cc_program_for_link(pt,kind,.None) ?? fail Problem { why: "missing compiler driver" }
     let cc_path = std.sys.which(driver,.BinaryOnly) ?? fail Problem { why: "cannot find $driver" }
@@ -306,10 +336,11 @@ priv fn resolve_project(mut inv: blood.drive.CliInvocation, work: str, store: st
     if !(cc.backend is .Clang) || !blood.drive_core.link_cc_is_clang(cc_path) || cc.target != pt.triple() {
         fail Problem { why: "expected a Clang driver for ${pt.triple()}" }
     }
+    if translation { translation_flags(mut cc,pt.is_wasm())? }
     inv.cmd = .Build { entry: name.clone(), out: dest.clone(), target: pt.triple(), dev, kind,
                        rt_prefix: rt_prefix.clone(), lto, pgo, opt }
     Project { root, work: work.clone(), entry: name, selection, roots, local_std, out: dest, destination, manifest, target: pt, kind, purpose,
-              rt_prefix, cc_path, cc, explain, compare }
+              rt_prefix, cc_path, cc, explain, compare, translation }
 }
 
 priv fn Project.checkout(pr: Project, inv: blood.drive.CliInvocation, mut tool: Compiler)
@@ -402,6 +433,9 @@ priv fn Project.build(pr: Project, inv: blood.drive.CliInvocation, mut tool: Com
     let disk = blood.drive_core.system_disk()
     let reached = blood.drive.qv2_reached_packages(link,read.program.pkgs,read.program.names)
     let spec = blood.drive.qv2_wasm_filter_native(mut disk,pr.root,reached,read.roots[0].native,read.target)
+    if pr.translation && blood.codec.pack(spec) != blood.codec.pack(blood.emit.NativeLinkSpec {}) {
+        fail Problem { why: "--translation excludes mixed native links" }
+    }
     let native = pr.native_inputs(move spec)?
     tool.lib.files = .None
     let inputs = BuildInputs { lock: read_lock(pr.root)?, observed: read.observed.clone(), cache: read.program.package_cache.clone(),
@@ -423,6 +457,9 @@ priv fn Project.build(pr: Project, inv: blood.drive.CliInvocation, mut tool: Com
     }
     glue_labels(mut read,prog,mut inp)?
     let checked = pr.check_units(mut tool,mut read,link,prog,plan,mut inp,mut inputs)?
+    let frozen: Option<FrozenTranslation> = if pr.translation {
+        .Some(checked.freeze(pr,prog,plan,inp,inputs,tool.id.image,native.link,symbols)?)
+    } else { .None }
     let cold = try { blood.emit.emit_direct_cold_shards(plan,mut inp,false)? }
         catch { e => fail emission_problem(e) }
     let edits = render_edits(checked.edits,cold)?
@@ -460,6 +497,8 @@ priv fn Project.build(pr: Project, inv: blood.drive.CliInvocation, mut tool: Com
         let path = if pr.compare { std.path.join(pr.out,leaf) } else { pr.out }
         result.push("built $path (${pr.target.triple()})\n")
     }
-    pr.publish(builds,native,symbols,inputs)?
+    if pr.publish(builds,native,symbols,inputs,move frozen)? is .Some((key,receipt)) {
+        result.push("translation UNKNOWN (key $key, completion $receipt)\n")
+    }
     result
 }

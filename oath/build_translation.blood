@@ -1,0 +1,238 @@
+/// Freeze the selected closure after authorization, before rendering any
+/// shard. Nothing in an output directory can select units or grant edits.
+namespace oath
+
+struct CheckedUnit {
+    id: blood.link.UnitId
+    name: str
+    target: str
+    subject: str
+    oath_hash: str = ""
+    original: Vec<u8>
+    total: bool = false
+    edit: Option<u64> = .None
+}
+
+@derive(std.Json)
+struct TranslationEdit {
+    site: OptSite
+    origin: Option<u32>
+    instruction_sha256: str
+    spans: Vec<OptSpan>
+}
+
+@derive(std.Json)
+struct TranslationPair {
+    target: str
+    original: str
+    original_sha256: str
+    candidate: str
+    candidate_sha256: str
+    batch: Vec<TranslationEdit>
+}
+
+@derive(std.Json)
+struct TranslationLeaf {
+    unit: str
+    function: str
+    symbol: str
+    subject: str
+    oath_hash: str
+    authorization: str
+    verified: TranslationPair
+    release: TranslationPair
+}
+
+@derive(std.Json)
+struct TranslationKey {
+    version: u64 = 1
+    bir_version: u8 = compiler.WIRE_VERSION
+    target: str
+    profile: str
+    flags: Vec<str>
+    compiler_image: str
+    std_store: str
+    runtime: Vec<str> = []
+    driver: str
+    linker: str
+    manifest: str
+    lock_checksum: str
+    exports: Vec<str>
+    sources: Vec<SnapshotFile> = []
+    leaves: Vec<TranslationLeaf> = []
+}
+
+struct FrozenTranslation {
+    key: TranslationKey
+    files: Vec<OptFile> = []
+}
+
+fn translation_profile(target: str) -> str fails { Problem } {
+    match target {
+        "wasm32-unknown-unknown" => "wasm32-module-release-no-lto"
+        "x86_64-unknown-linux-gnu" => "linux-x86-64-et-dyn-release-no-lto"
+        _ => fail Problem { why: "unsupported translation target: $target" }
+    }
+}
+
+// The compiler closes the implicit runtime even for a pure cdylib. Keep
+// these installed units separate from the checked functions. An unrelated
+// user export, helper or callback cannot claim this exemption.
+fn translation_runtime(prog: blood.query.ClosedBundle, link: blood.query.LinkInputs, scope: BuildScope, mounted: bool)
+    -> Vec<str> fails { Problem }
+{
+    let bad = Problem { why: "--translation needs a closed selection without unrelated units or native roots" }
+    if !mounted || prog.native_roots.len() != 0 || scope.members.len() == 0 { fail bad }
+    let installed = Set.new<blood.link.UnitId>()
+    for row in link.units {
+        if row.key.id.hi == blood.query.LIBRARY_WRITER && row.name.pkg == "std" {
+            let _ = installed.insert(row.id)
+        } else if !scope.members.contains(row.id) {
+            fail bad
+        }
+    }
+    let runtime: Vec<str> = []
+    for i in call_cone(prog,[r.unit_index for r in prog.runtime])? {
+        let u = prog.units[i]
+        if scope.members.contains(u.id) { fail bad }
+        if !installed.contains(u.id) {
+            // Target-dead runtime edges have no live link row. Require
+            // the compiler's exact ABI-preserving trap stub.
+            if u.unit.stub_marks is .None { fail bad }
+            let stub = blood.link.target_dead_stub_unit(u.unit.clone()) ?? fail bad
+            if stub.refs != u.unit.refs || blood.codec.pack(stub.unit) != blood.codec.pack(u.unit.unit) { fail bad }
+        }
+        runtime.push(u.content_digest.hex())
+    }
+    if runtime.len()+scope.members.len() != prog.units.len() { fail bad }
+    runtime
+}
+
+// Blood 0.0.26 always probes a Wasm release with ThinLTO. Keep its
+// driver fingerprint and target features but request ordinary objects
+// before making the cold plan. The effective identity includes the flags.
+fn translation_flags(mut cc: blood.emit.CcIdentity, wasm: bool) fails { Problem } {
+    let bad = Problem { why: "expected a release translation without LTO or debugging" }
+    if wasm {
+        let flags = [f.clone() for f in cc.flags if f != "-flto=thin"]
+        if flags.len()+1 != cc.flags.len() { fail bad }
+        cc.flags = move flags
+    }
+    let spec = blood.emit.emit_backing_spec_from_cc(cc,.Release,false)
+    // The driver pins this path for reproducibility even without -g.
+    if spec.lto != 0 || (spec.debug_info != "" && spec.debug_info != "-fdebug-compilation-dir=.") ||
+       spec.pgo != 0 || spec.sanitizer != 0 || spec.profile { fail bad }
+}
+
+// Offsets belong to one physical envelope. Recover all of them from
+// that original, including ownership mirrors. A shorter pruned Wasm
+// frame or a different entry ABI must never inherit host offsets.
+priv fn FrozenTranslation.pair(mut frozen: FrozenTranslation, i: u64, old: str, next: str,
+                               src: [u8], image: WireImage, edits: Vec<SafetyRequest>)
+    -> (TranslationPair,Vec<SafetyRequest>) fails { Problem }
+{
+    let requests: Vec<SafetyRequest> = []
+    let batch: Vec<TranslationEdit> = []
+    for edit in edits {
+        let r = image.request(edit.site)?
+        if r.site.frame != image.entry_frame || r.instruction != edit.instruction || r.origin != edit.origin {
+            fail Problem { why: "different checked instruction in the translation link" }
+        }
+        batch.push(TranslationEdit { site: r.site, origin: r.origin, instruction_sha256: sha(r.instruction.view_of()),
+                                     spans: r.spans.clone() })
+        requests.push(move r)
+    }
+    let dst = if requests.len() == 0 { [x for x in src] } else {
+        let bytes = batch_bytes(src,requests)?
+        validate_batch(src,bytes.view_of(),requests)?
+        bytes
+    }
+    let p = TranslationPair { target: image.wire.target.clone(), original: "$i-$old.bir", original_sha256: sha(src),
+        candidate: "$i-$next.bir", candidate_sha256: sha(dst.view_of()), batch }
+    frozen.files.push(OptFile { name: p.original.clone(), bytes: [x for x in src] })
+    frozen.files.push(OptFile { name: p.candidate.clone(), bytes: move dst })
+    (move p,move requests)
+}
+
+priv fn FrozenTranslation.leaf(mut frozen: FrozenTranslation, c: CheckedUnit, prog: blood.query.ClosedBundle,
+                               plan: blood.emit.ShardPlan, inp: blood.emit.DirectEmitInput, edits: Vec<UnitEdit>)
+    fails { Problem }
+{
+    let bad = Problem { why: "translation differs from the checked unit ${c.name}" }
+    let i = prog.unit_by_id.get_cloned(c.id) ?? fail bad
+    let stock = stock_unit(prog,c.id,plan,inp,c.total)?
+    let before = safety_link(prog,i)?
+    let original = if stock.pruned.take() is .Some(actual) {
+        before = pruned_bytes(wire_image(before.view_of())?)?
+        actual.into_input()
+    } else { move stock.original }
+    let symbol = original.function.export_name.clone() ?? ""
+    let requests: Vec<SafetyRequest> = []
+    let replacement = original.clone()
+    if c.edit is .Some(j) {
+        if j >= edits.len() { fail bad }
+        let pair = edits[j]
+        if pair.owner != stock.owner || pair.edits.len() == 0 ||
+           compiler.unit_sym_text(pair.original.self_sym.fn_sym) != compiler.unit_sym_text(original.self_sym.fn_sym) ||
+           blood.codec.pack(pair.original.function) != blood.codec.pack(original.function) { fail bad }
+        requests = pair.edits.clone()
+        replacement = pair.replacement.clone()
+    }
+    let v = wire_image(c.original.view_of())?
+    let b = safety_image(before.view_of())?
+    if v.wire.target != c.target || b.wire.target != prog.target || !(b.wire.entry_abi is .Library) { fail bad }
+    let index = frozen.key.leaves.len()
+    let (verified,_) = frozen.pair(index,"original","candidate",c.original.view_of(),v,requests)?
+    let (release,relocated) = frozen.pair(index,"release","optimized",before.view_of(),b,requests)?
+    let after = safety_image(frozen.files[frozen.files.len()-1].bytes.view_of())?
+    if c.total {
+        match_unit(b,original,stock.refs,prog.rt_mode)?
+        match_unit(after,replacement,stock.refs,prog.rt_mode)?
+    } else {
+        if before != c.original || requests != relocated { fail bad }
+        match_safety_unit(b,original,stock.refs,relocated)?
+        match_safety_unit(after,replacement,stock.refs,relocated)?
+    }
+    frozen.key.leaves.push(TranslationLeaf { unit: prog.units[i].content.hex(), function: c.name.clone(),
+        symbol, subject: c.subject.clone(), oath_hash: c.oath_hash.clone(),
+        authorization: if c.total { "total" } else { "safety" }, verified, release })
+}
+
+fn CheckedBuild.freeze(checked: CheckedBuild, pr: Project, prog: blood.query.ClosedBundle,
+                       plan: blood.emit.ShardPlan, inp: blood.emit.DirectEmitInput, inputs: BuildInputs,
+                       image: blood.Hash, link: blood.Hash, symbols: Option<Vec<str>>)
+    -> FrozenTranslation needs { std.sys.Fs } fails { Problem }
+{
+    let bad = Problem { why: "incomplete translation selection" }
+    let exports = symbols ?? fail bad
+    if exports.len() == 0 || checked.paths.len() == 0 ||
+       checked.captures.len()+checked.runtime.len() != prog.units.len() { fail bad }
+    let s = inputs.store
+    let k = blood.drive.k2_std_key(s.image,s.packages,s.paths,s.paths.len(),s.rows,s.rows_digest,
+        s.pack_digest,s.catalog,s.sources,s.key,s.source_tree)
+    let store = blood.Hash { a: k.a,b: k.b,c: k.c,d: k.d }
+    let key = TranslationKey { target: prog.target.clone(), profile: translation_profile(prog.target)?,
+        flags: pr.cc.flags.clone(), compiler_image: image.hex(), std_store: store.hex(), runtime: checked.runtime.clone(),
+        driver: blood.emit.cc_identity_digest(pr.cc).hex(), linker: link.hex(),
+        manifest: pr.manifest.hex(), lock_checksum: inputs.lock.checksum.clone(), exports: exports.clone() }
+    let remaining = 16u64*1024*1024
+    for path in checked.paths {
+        let bytes = std.sys.Fs.read_regular_bounded(project_path(pr.root,inputs.cache,path)?,remaining) ?? fail bad
+        let text = std.bytes.to_str(bytes.view_of()) ?? fail bad
+        if inputs.observed.get_cloned(path) != .Some(blood.query.as_digest(blood.ingest.source_digest(text))) { fail bad }
+        remaining -= bytes.len()
+        key.sources.push(SnapshotFile { path: path.clone(), text })
+    }
+    let frozen = FrozenTranslation { key }
+    let seen = Set.new<blood.link.UnitId>()
+    let selected = Set.new<u64>()
+    let public = Set.new<str>()
+    for c in checked.captures {
+        if !seen.insert(c.id) || c.edit is .Some(j) && !selected.insert(j) { fail bad }
+        frozen.leaf(c,prog,plan,inp,checked.edits)?
+        let symbol = frozen.key.leaves[frozen.key.leaves.len()-1].symbol
+        if symbol != "" && (!exports.contains(symbol) || !public.insert(symbol.clone())) { fail bad }
+    }
+    if selected.len() != checked.edits.len() || public.len() != exports.len() { fail bad }
+    frozen
+}
