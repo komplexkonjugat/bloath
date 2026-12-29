@@ -1,0 +1,24 @@
+namespace floats
+
+pub fn mul(x: u32) -> u32 { (std.f32.from_bits(x) * 1.0).to_bits() }
+pub fn add(x: u64) -> u64 { (std.f64.from_bits(x) + -0.0).to_bits() }
+pub fn sub(x: u32) -> u32 { (std.f32.from_bits(x) - 0.0).to_bits() }
+pub fn div(x: u64) -> u64 { (std.f64.from_bits(x) / 1.0).to_bits() }
+
+pub fn sat(x: u64) -> i8 { std.f64.from_bits(x).to_i8() }
+pub fn widen(x: i8) -> u32 { x.to_f32().to_bits() }
+pub fn sign(x: f64) -> u64 { (-x.abs()).to_bits() }
+pub fn rounded(x: f64) -> u32 { x.floor().to_f32().ceil().trunc().to_bits() }
+pub fn choose(a: f32, b: f32) -> f32 { if a < b { a } else { b } }
+
+pub fn ordered(a: u32, b: u32, c: u32, d: u32) -> u32 {
+    let xs = [std.f32.from_bits(a), std.f32.from_bits(b),
+              std.f32.from_bits(c), std.f32.from_bits(d)]
+    std.simd.f32x4.from_array(xs).reduce_add().to_bits()
+}
+
+pub fn scale_probe(a: f64, b: f64) -> u64 {
+    let xs = std.simd.f64x4.from_array([a, b, 1.0, -0.0])
+    let ys = xs * std.simd.f64x4.splat(2.0)
+    std.simd.f64x4.select(xs > std.simd.f64x4.splat(0.0), ys, xs).reduce_add().to_bits()
+}

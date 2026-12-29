@@ -3,3 +3,4 @@ import Oath.Wasm.Trap
 import Oath.Wasm.Sound
 import Oath.Wasm.Linear.Sound
 import Oath.Wasm.Heap.Sound
+import Oath.Wasm.Float.Sound

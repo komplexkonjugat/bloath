@@ -20,6 +20,7 @@ import Checks.WasmExecution
 import Checks.WasmStructural
 import Checks.WasmLinear
 import Checks.WasmHeap
+import Checks.WasmFloat
 import Checks.X64Elf
 import Checks.X64Decode
 import Checks.X64Machine
@@ -1654,6 +1655,50 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.Wasm.Structural.Heap.exact_result
 #print axioms Oath.Wasm.Structural.Heap.correspondence
 #print axioms Checks.Wasm.Heap.sample_result
+#print axioms Oath.Wasm.Structural.Float.Covers.bind
+#print axioms Oath.Wasm.Structural.Float.Runs.bind
+#print axioms Oath.Wasm.Structural.Float.produce
+#print axioms Oath.Wasm.Structural.Float.arithmetic1
+#print axioms Oath.Wasm.Structural.Float.arithmetic2
+#print axioms Oath.Wasm.Structural.Float.arithmetic
+#print axioms Oath.Wasm.Structural.Float.compare
+#print axioms Oath.Wasm.Structural.Float.neg
+#print axioms Oath.Wasm.Structural.Float.abs
+#print axioms Oath.Wasm.Structural.Float.math
+#print axioms Oath.Wasm.Structural.Float.conversion
+#print axioms Oath.Wasm.Structural.Float.select_bits
+#print axioms Oath.Wasm.Structural.Float.from_int
+#print axioms Oath.Wasm.Structural.Float.saturate
+#print axioms Oath.Wasm.Structural.Float.clamp_value
+#print axioms Oath.Wasm.Structural.Float.to_int
+#print axioms Oath.Wasm.Structural.Float.batch
+#print axioms Oath.Wasm.Structural.Float.binary_lanes
+#print axioms Oath.Wasm.Structural.Float.select_lanes
+#print axioms Oath.Wasm.Structural.Float.sum_cons
+#print axioms Oath.Wasm.Structural.Float.fold_run
+#print axioms Oath.Wasm.Structural.Float.reduction
+#print axioms Oath.Wasm.Structural.Float.Live.assign
+#print axioms Oath.Wasm.Structural.Float.Live.gather
+#print axioms Oath.Wasm.Structural.Float.lanes_ok
+#print axioms Oath.Wasm.Structural.Float.operation_ok
+#print axioms Oath.Wasm.Structural.Float.fp_ok
+#print axioms Oath.Wasm.Structural.Float.arithmetic_vector
+#print axioms Oath.Wasm.Structural.Float.simd_ok
+#print axioms Oath.Wasm.Structural.Float.pass_ok
+#print axioms Oath.Wasm.Structural.Float.row_step
+#print axioms Oath.Wasm.Structural.Float.arm_ok
+#print axioms Oath.Wasm.Structural.Float.branch_ok
+#print axioms Oath.Wasm.Structural.Float.simulate
+#print axioms Oath.Wasm.Structural.Float.emitted
+#print axioms Oath.Wasm.Structural.Float.binding
+#print axioms Oath.Wasm.Structural.Float.compiled
+#print axioms Oath.Wasm.Structural.Float.launch
+#print axioms Oath.Wasm.Structural.Float.refinement
+#print axioms Oath.Wasm.Structural.Float.reflect
+#print axioms Oath.Wasm.Structural.Float.exact_result
+#print axioms Oath.Wasm.Structural.Float.correspondence
+#print axioms Checks.Wasm.Float.reject_relaxed
+#print axioms Checks.Wasm.Float.payload
 #print axioms Oath.X64.Bytes.extract_window
 #print axioms Oath.X64.Bytes.slice_sound
 #print axioms Oath.X64.Bytes.word_sound
@@ -2019,6 +2064,7 @@ run_cmd
       origin == `Checks.WasmStructural ||
       origin == `Checks.WasmLinear ||
       origin == `Checks.WasmHeap ||
+      origin == `Checks.WasmFloat ||
       (`Oath.X64).isPrefixOf origin || origin == `Checks.X64Elf ||
       origin == `Checks.X64Decode ||
       origin == `Checks.X64Machine ||

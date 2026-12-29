@@ -33,6 +33,7 @@ import Checks.WasmExecution
 import Checks.WasmStructural
 import Checks.WasmLinear
 import Checks.WasmHeap
+import Checks.WasmFloat
 import Oath.Source
 
 /- Each refusal is universal in the candidate proof. The small closed
@@ -1998,6 +1999,26 @@ theorem wasm_heap_load : Checks.Wasm.Heap.changedLoad = true := by decide +kerne
 theorem wasm_heap_store : Checks.Wasm.Heap.changedStore = true := by decide +kernel
 theorem wasm_heap_call : Checks.Wasm.Heap.changedService = true := by decide +kernel
 
+-- Even a neutral right operand requires arithmetic on a signaling NaN.
+theorem wasm_float_signal (f : Oath.BIR.Generic.FP) {k a : Nat} (b : Nat)
+    (tag : 16 ≤ k ∧ k ≤ 19) (signal : f.infinity < f.mag a ∧ f.mag a < f.nan) :
+    ¬ Oath.BIR.Generic.Produced f (f.binary k a b) a := by
+  rw [Oath.BIR.Generic.Safety.nan_binary f (Nat.lt_of_le_of_lt tag.2 (by decide)) (.inl signal.1),
+    Oath.BIR.Generic.Produced.quiet]
+  exact fun h => Nat.not_le_of_lt signal.2 h.2
+
+theorem wasm_float_elisions : Checks.Wasm.Float.elisions = true := by decide +kernel
+theorem wasm_float_opcode : Checks.Wasm.Float.scalarChanged = true := by decide +kernel
+theorem wasm_float_copy : Checks.Wasm.Float.quietCopy = true := by decide +kernel
+theorem wasm_float_cast : Checks.Wasm.Float.quietCast = true := by decide +kernel
+theorem wasm_float_neg : Checks.Wasm.Float.quietNeg = true := by decide +kernel
+theorem wasm_float_abs : Checks.Wasm.Float.quietAbs = true := by decide +kernel
+theorem wasm_float_select : Checks.Wasm.Float.quietSelect = true := by decide +kernel
+theorem wasm_float_order : Checks.Wasm.Float.reassociated = true := by decide +kernel
+theorem wasm_float_lane : Checks.Wasm.Float.laneChanged = true := by decide +kernel
+theorem wasm_float_mask : Checks.Wasm.Float.maskChanged = true := by decide +kernel
+theorem wasm_float_relaxed : Checks.Wasm.Float.relaxed = true := by decide +kernel
+
 end Refusal
 
 #print axioms Refusal.refuse_entry
@@ -2174,6 +2195,18 @@ end Refusal
 #print axioms Refusal.wasm_heap_load
 #print axioms Refusal.wasm_heap_store
 #print axioms Refusal.wasm_heap_call
+#print axioms Refusal.wasm_float_signal
+#print axioms Refusal.wasm_float_elisions
+#print axioms Refusal.wasm_float_opcode
+#print axioms Refusal.wasm_float_copy
+#print axioms Refusal.wasm_float_cast
+#print axioms Refusal.wasm_float_neg
+#print axioms Refusal.wasm_float_abs
+#print axioms Refusal.wasm_float_select
+#print axioms Refusal.wasm_float_order
+#print axioms Refusal.wasm_float_lane
+#print axioms Refusal.wasm_float_mask
+#print axioms Refusal.wasm_float_relaxed
 #print axioms Refusal.cell_gap
 #print axioms Refusal.visits_run
 #print axioms Refusal.late_run
@@ -2351,6 +2384,10 @@ run_cmd
               ``Refusal.wasm_heap_denied, ``Refusal.wasm_heap_get, ``Refusal.wasm_heap_set,
               ``Refusal.wasm_heap_pop, ``Refusal.wasm_heap_byte, ``Refusal.wasm_heap_load,
               ``Refusal.wasm_heap_store, ``Refusal.wasm_heap_call,
+              ``Refusal.wasm_float_signal, ``Refusal.wasm_float_elisions, ``Refusal.wasm_float_opcode,
+              ``Refusal.wasm_float_copy, ``Refusal.wasm_float_cast, ``Refusal.wasm_float_neg,
+              ``Refusal.wasm_float_abs, ``Refusal.wasm_float_select, ``Refusal.wasm_float_order,
+              ``Refusal.wasm_float_lane, ``Refusal.wasm_float_mask, ``Refusal.wasm_float_relaxed,
               ``Refusal.generic_safety_reentry] do
     for ax in ← collectAxioms thm do
       unless [``propext, ``Quot.sound].contains ax do
