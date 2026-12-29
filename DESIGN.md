@@ -11,7 +11,7 @@
 | `prove`, `replay` with `--oath FILE.blood`, or `equiv` with a Blood reference | Two selected unary functions and a pinned [Direct Blood-Reference Oath](docs/OATHS.md#direct-blood-reference-oaths) | Recover the reference interval and both runs. Check normal termination and agreement on the entire interval, and run both functions at admission. |
 | `pin`, then `prove`, `check`, `build` or `replay` | A reviewed [lock](oath/lock.blood) and the current source | Recompile the saved reference and compare its full signature. Require the same two-run proof as an explicit reference. A matching Oath manifest in `check` adds a separate obligation. |
 | `goals`, `prove --safety`, `build --explain` | A function in a linked program | [Local safety](docs/SUPPORT.md#inspect-local-checks) establishes individual guard conditions. A build may remove proved checks and retain the rest. Total correctness requires a separate proof. |
-| `--explain-opt` or `--opt-site` on a single-target `prove` or `replay` | Original proof, optional single edit and optional release package | [Proof-directed optimization](docs/OPTIMIZATION.md) checks an edit on the proved domain. Export requires a separate match to the release unit and coverage of all represented calls. |
+| `--explain-opt` or repeatable `--opt` on a single-target `prove` or `replay` | Original proof, optional batch of edits and optional release package | [Proof-directed optimization](docs/OPTIMIZATION.md) checks the batch on the proved domain. Export requires a separate match to the release unit and coverage of all represented calls. |
 
 The [Lean project](lean/README.md) proves the soundness of the calculus and a separate checking algorithm, and connects checked statements to execution in its BIR machines. Compiled Lean independently checks the distributed programs against consumer-selected specifications. [Optional kernel reductions](lean/README.md#real-proofs-by-lean-kernel-reduction) also close the proofs for eight scalar programs and two comparisons. Source lowering and compiled native code remain outside those proofs.
 
@@ -404,7 +404,7 @@ Proof search may be arbitrarily complex. **Proof checking should remain small, d
 
 ### From source to machine code
 
-For [one checked instruction](lean/Oath/BIR/Rewrite.lean), a normally
+For [one checked instruction](lean/Oath/BIR/Preservation.lean), a normally
 terminating original run establishes the guard at every reachable visit.
 The rewritten run follows the same steps through the same states, including
 return through saved callers. The [release relation](lean/Oath/BIR/Release.lean)
