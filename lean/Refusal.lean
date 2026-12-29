@@ -79,6 +79,8 @@ theorem x64_relocations :
       false := by decide +kernel
 
 theorem x64_branch :
+    (overriddenTransfers.all fun bs => (Boundary.walk bs 0x1290 0 [] bs.size).isNone) = true ∧
+    (Boundary.walk #[0xfe,0xd0] 0x1290 0 [] 2).isNone = true ∧
     (Boundary.walk #[0x75] 0x1290 0 [] 1).isNone = true ∧
     Boundary.valid layout text fn [] [⟨0x1290,2,.branch 0x1291⟩,⟨0x1292,1,.other⟩]
       ⟨0x1290,2,.branch 0x1291⟩ = false := by decide +kernel

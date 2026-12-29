@@ -36,14 +36,19 @@ private def opcode (a : Bytes) (i : Nat) (p : Prefixes) :
       return (i+2,← a.u8 (i+1),{p with wide := b ≥ 0x48})
     else return (i+1,b,p)
 
-private def relative (a : Bytes) (base i n : Nat) (kind : Nat → Edge) : Option (Nat × Edge) := do
+-- Refuse operand-size overrides on transfers, even with a following
+-- REX prefix. Assuming rel32 here can change the next instruction start.
+private def relative (a : Bytes) (base : Nat) (p : Prefixes) (i n : Nat)
+    (kind : Nat → Edge) : Option (Nat × Edge) := do
+  guard (!p.narrow)
   let dest ← displacement (base+i+n) (← a.word i n) (8*n)
   return (i+n,kind dest)
 
-private def modrm (a : Bytes) (base i op imm : Nat) : Option (Nat × Edge) := do
+private def modrm (a : Bytes) (base : Nat) (p : Prefixes) (i op imm : Nat) : Option (Nat × Edge) := do
   let m ← a.u8 i
   let mode := m/64
   let reg := m/8%8
+  guard (op != 0xfe || reg ≤ 1)
   let rm := m%8
   let sib := mode != 3 && rm == 4
   let j := if sib then i+2 else i+1
@@ -53,7 +58,7 @@ private def modrm (a : Bytes) (base i op imm : Nat) : Option (Nat × Edge) := do
   let endPos := j+disp+imm
   if op == 0xff && (reg == 2 || reg == 4) then
     guard rip
-    relative a base j 4 Edge.indirect
+    relative a base p j 4 Edge.indirect
   else
     guard (op != 0xff || [0,1,6].contains reg)
     if rip && op != 0x11f then
@@ -64,32 +69,36 @@ private def modrm (a : Bytes) (base i op imm : Nat) : Option (Nat × Edge) := do
 private def shape (a : Bytes) (base start : Nat) : Option (Nat × Edge) := do
   let (i,op,p) ← opcode a start {} 15
   let imm := if p.narrow && !p.wide then 2 else 4
-  if (0x50 ≤ op && op ≤ 0x5f) || [0x90,0x98,0x99,0xc3,0xc9,0xcc].contains op then
+  if [0xc3,0xc9,0xcc].contains op then
+    guard (!p.narrow)
     return (i,.other)
-  if op == 0xe8 then return ← relative a base i 4 Edge.call
-  if op == 0xe9 then return ← relative a base i 4 Edge.branch
-  if op == 0xeb || (0x70 ≤ op && op ≤ 0x7f) then return ← relative a base i 1 Edge.branch
+  if (0x50 ≤ op && op ≤ 0x5f) || [0x90,0x98,0x99].contains op then return (i,.other)
+  if op == 0xe8 then return ← relative a base p i 4 Edge.call
+  if op == 0xe9 then return ← relative a base p i 4 Edge.branch
+  if op == 0xeb || (0x70 ≤ op && op ≤ 0x7f) then return ← relative a base p i 1 Edge.branch
   if op == 0x0f then
     let b ← a.u8 i
-    if 0x80 ≤ b && b ≤ 0x8f then return ← relative a base (i+1) 4 Edge.branch
-    if b == 0x0b then return (i+1,.other)
+    if 0x80 ≤ b && b ≤ 0x8f then return ← relative a base p (i+1) 4 Edge.branch
+    if b == 0x0b then
+      guard (!p.narrow)
+      return (i+1,.other)
     guard ((0x40 ≤ b && b ≤ 0x4f) || (0x90 ≤ b && b ≤ 0x9f) ||
       [0x10,0x11,0x1e,0x1f,0x28,0x29,0x2e,0x2f,0x57,0x6e,0x6f,0x7e,0x7f,0xa3,0xaf,
         0xb6,0xb7,0xba,0xbc,0xbd,0xbe,0xbf,0xef].contains b)
-    return ← modrm a base (i+1) (256+b) (if b == 0xba then 1 else 0)
+    return ← modrm a base p (i+1) (256+b) (if b == 0xba then 1 else 0)
   if 0xb8 ≤ op && op ≤ 0xbf then return (i+(if p.wide then 8 else imm),.other)
   if (0xb0 ≤ op && op ≤ 0xb7) || [4,12,20,28,36,44,52,60,0x6a,0xa8].contains op then
     return (i+1,.other)
   if [5,13,21,29,37,45,53,61,0x68,0xa9].contains op then return (i+imm,.other)
-  if [0x6b,0x80,0x83,0xc0,0xc1,0xc6].contains op then return ← modrm a base i op 1
-  if [0x69,0x81,0xc7].contains op then return ← modrm a base i op imm
+  if [0x6b,0x80,0x83,0xc0,0xc1,0xc6].contains op then return ← modrm a base p i op 1
+  if [0x69,0x81,0xc7].contains op then return ← modrm a base p i op imm
   if op == 0xf6 || op == 0xf7 then
     let reg := (← a.u8 i)/8%8
     guard (reg != 1)
-    return ← modrm a base i op (if reg != 0 then 0 else if op == 0xf6 then 1 else imm)
+    return ← modrm a base p i op (if reg != 0 then 0 else if op == 0xf6 then 1 else imm)
   guard ((op < 0x40 && op%8 < 4) || (op ≥ 0x84 && op ≤ 0x8b) ||
     [0x63,0x8d,0xd0,0xd1,0xd2,0xd3,0xfe,0xff].contains op)
-  modrm a base i op 0
+  modrm a base p i op 0
 
 def walk (a : Bytes) (base i : Nat) (acc : List Boundary) : Nat → Option (List Boundary)
   | 0 => if i == a.size then some acc.reverse else none

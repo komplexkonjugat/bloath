@@ -86,7 +86,20 @@ def mutations : List (Nat × Nat) :=
    (0x1a0+5,0),(0x1a0+4,34),(0x1a0+6,6),(0x1a0+16,0),(0x1a0+16,18),
    (0x1a0,1),(0x1b8+21,1),(0x1d0+24,0),(0x291,4)]
 
+-- Keep the full four displacement bytes in each near transfer. Short
+-- input alone would already make the old rel32 reader fail.
+def overriddenBody : Bytes :=
+  #[0x66,0x0f,0x84,0,0,0,0,0x66,0xe9,0,0,0,0,0x90,0x90,0x90,0xc3]
+
+def overriddenTransfers : List Bytes :=
+  [#[0x66,0xe8,0,0,0,0], #[0x66,0xe9,0,0,0,0], #[0x66,0x0f,0x84,0,0,0,0],
+   #[0x66,0x40,0xe8,0,0,0,0], #[0x66,0xeb,0], #[0x66,0x75,0],
+   #[0x66,0xff,0x15,0,0,0,0], #[0x66,0xff,0x25,0,0,0,0], #[0x66,0xc3], #[0x66,0xc9],
+   overriddenBody]
+
 def refused : Bool :=
+  let patched := fixture.extract 0 0x290 ++ overriddenBody ++ fixture.extract (0x290+body.length)
+  patched.size == fixture.size && (decodeElf patched (ascii "twice")).isNone &&
   (decodeElf fixture (ascii "missing")).isNone && (decodeElf fixture (ascii "_setjmp")).isNone &&
   (decodeElf fixture (ascii "twice") (2^64-4096)).isNone &&
   (decodeElf (fixture.extract 0 (fixture.size-1)) (ascii "twice")).isNone &&
@@ -146,6 +159,8 @@ theorem controls :
     layout.fileOffset 0x1290 17 = some 0x290 ∧
     (selectExport [fn] [102]).isSome = true ∧ fn.inText text = true ∧
     (layout.resolve #[] [fn] false 0 0x2318 1 3 0).isSome = true ∧
+    (Boundary.walk #[0x66,0xb8,1,0,0x66,0x0f,0xef,0xc0,0x66,0x90,0xfe,0xc0,0xfe,0xc8]
+      0x1290 0 [] 14).map (List.map Boundary.length) = some [4,4,2,2,2] ∧
     (Boundary.walk body.toArray 0x1290 0 [] 17).isSome = true := by decide +kernel
 
 theorem relr :
