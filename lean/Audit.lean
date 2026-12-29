@@ -1379,6 +1379,55 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Generic.Specification.wrong_bodies
 #print axioms Oath.BIR.Generic.Specification.wrong_roots
 #print axioms Oath.BIR.Generic.Specification.wrong_equality
+#print axioms Oath.Ground.join
+#print axioms Oath.Ground.first
+#print axioms Oath.Ground.track
+#print axioms Oath.Ground.progress
+#print axioms Oath.Ground.reflect
+#print axioms Oath.Ground.twoRanks
+#print axioms Oath.Ground.Steps.path
+#print axioms Oath.Ground.Steps.last
+#print axioms Oath.Ground.Steps.edge
+#print axioms Oath.Ground.Steps.extend
+#print axioms Oath.Ground.forever
+#print axioms Oath.Ground.block
+#print axioms Oath.Ground.transfer
+#print axioms Oath.Ground.noStall
+#print axioms Oath.Ground.branches
+#print axioms Oath.Ground.endpoints
+#print axioms Oath.Ground.vacuity
+#print axioms Oath.Ground.Replies.progressAt
+#print axioms Oath.Ground.Replies.allBranches
+#print axioms Oath.Ground.Replies.external
+#print axioms Oath.Ground.Replies.signs
+#print axioms Oath.Ground.Replies.agree
+#print axioms Oath.Ground.Replies.lost
+#print axioms Oath.Ground.Replies.controls
+#print axioms Oath.Ground.Replies.lostAtCut
+#print axioms Oath.Ground.compose
+#print axioms Oath.Ground.composeAll
+#print axioms Oath.Ground.mismatched
+#print axioms Oath.Ground.Refines.trans
+#print axioms Oath.Ground.stages
+#print axioms Oath.Ground.lostDomain
+#print axioms Oath.Ground.silence
+#print axioms Oath.Ground.prefixes
+#print axioms Oath.Ground.chainForever
+#print axioms Oath.Ground.hints
+#print axioms Oath.Ground.erasedSign
+#print axioms Oath.Ground.LoopExample.tick
+#print axioms Oath.Ground.LoopExample.header
+#print axioms Oath.Ground.LoopExample.written
+#print axioms Oath.Ground.LoopExample.choices
+#print axioms Oath.Ground.LoopExample.jump
+#print axioms Oath.Ground.LoopExample.repeated
+#print axioms Oath.Ground.LoopExample.returned
+#print axioms Oath.Ground.LoopExample.tested
+#print axioms Oath.Ground.LoopExample.advance
+#print axioms Oath.Ground.LoopExample.simulate
+#print axioms Oath.Ground.LoopExample.infinite
+#print axioms Oath.Ground.LoopExample.exits
+#print axioms Oath.Ground.LoopExample.spins
 #print axioms Checks.Primes.bounded_spec
 #print axioms Checks.Primes.loop_adequate
 #print axioms Checks.Primes.pairs_iff
@@ -1473,6 +1522,7 @@ run_cmd
     let some idx := env.getModuleIdxFor? name | continue
     let origin := env.header.moduleNames[idx.toNat]!
     let constructive := origin == `Oath.BIR.Wire || (`Oath.BIR.Generic).isPrefixOf origin ||
+      (`Oath.Ground).isPrefixOf origin ||
       origin == `Oath.BIR.Release || origin == `Checks.ReleaseCases ||
       [``Oath.BIR.Validate.bound,``Oath.BIR.Validate.bound_checked].contains name ||
       origin == `Checks.Aggregates || origin == `Checks.CallStack || origin == `Checks.Floats ||

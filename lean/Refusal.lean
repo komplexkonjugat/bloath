@@ -19,6 +19,7 @@ import Oath.BIR.CheckedRoots
 import Oath.BIR.Release
 import Oath.BIR.Reference
 import Oath.BIR.Generic.ImmutableRefusal
+import Oath.Ground
 
 /- Each refusal is universal in the candidate proof. The small closed
    reductions fix the counterexample in the decoded BIR machine. The
@@ -1511,6 +1512,39 @@ theorem budget :
       (WordCases.all.map Case.steps).sum + Multisite.guardSteps + Multisite.mixedSteps ≤ 512 ∧
       ((Multisite.mixedBytes :: cellsBIR :: nestBIR :: runs).map List.length).sum ≤ 8192 := by decide +kernel
 
+theorem ground_stutter (l : Ground.Link (fun _ _ : Unit => True) (fun _ _ : Unit => False)) :
+    ¬l.rel () () := by
+  intro h
+  obtain ⟨_,_,p,_,drop⟩ := l.next (y := ()) h trivial
+  cases p with
+  | nil => exact Nat.lt_irrefl _ (drop rfl)
+  | more _ e => exact e
+
+theorem ground_prefix :
+    ¬∀ n y, Ground.Path (fun x z : Nat => z = x+1) 0 n y → y = 0 ∨ y = 2 := by
+  intro safe
+  obtain ⟨_,p,left,right⟩ := Ground.endpoints
+  exact (safe _ _ p).elim left right
+
+open Ground Ground.LoopExample Ground.Replies in
+theorem ground_payload (w : Generic.World) :
+    Generic.Wide (code true) (atRow w 1 0 0) (atRow w 1 1 payload) ∧
+    ¬must (Generic.Wide (code true)) (atRow w 1 0 0)
+      (fun j => ∀ x, j = atRow w 1 1 x → ∃ c ∈ labels, hole c x = false) := by
+  have edge : Generic.Wide (code true) (atRow w 1 0 0) (atRow w 1 1 payload) :=
+    (choices true).mpr ⟨payload,lost.1,rfl⟩
+  refine ⟨edge,?_⟩
+  intro h
+  obtain ⟨_,_,e⟩ := h.2 _ edge payload rfl
+  exact Bool.false_ne_true e.symm
+
+open Ground.LoopExample Ground.Replies in
+theorem ground_child :
+    let bad : Mask := fun _ _ => false
+    let child := pick bad payload labels (controls.2.1 payload lost.1)
+    child.val = false ∧ ¬correct .f32 child.val payload ∧ ¬Checked bad :=
+  ⟨rfl,Bool.false_ne_true,fun h => controls.2.2 h.sound⟩
+
 end Refusal
 
 #print axioms Refusal.refuse_entry
@@ -1643,6 +1677,10 @@ end Refusal
 #print axioms Refusal.generic_safety_maximum
 #print axioms Refusal.generic_safety_consumer
 #print axioms Refusal.generic_safety_reentry
+#print axioms Refusal.ground_stutter
+#print axioms Refusal.ground_prefix
+#print axioms Refusal.ground_payload
+#print axioms Refusal.ground_child
 #print axioms Refusal.cell_gap
 #print axioms Refusal.visits_run
 #print axioms Refusal.late_run
@@ -1715,6 +1753,7 @@ run_cmd
               ``Refusal.generic_safety_effects, ``Refusal.generic_safety_third,
               ``Refusal.generic_safety_successive, ``Refusal.generic_safety_omission,
               ``Refusal.generic_safety_maximum, ``Refusal.generic_safety_consumer,
+              ``Refusal.ground_stutter, ``Refusal.ground_prefix, ``Refusal.ground_payload, ``Refusal.ground_child,
               ``Refusal.generic_safety_reentry] do
     for ax in ← collectAxioms thm do
       unless [``propext, ``Quot.sound].contains ax do
