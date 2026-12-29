@@ -2,7 +2,7 @@ import Checks.Scalar
 import Oath.BIR.Pin
 
 /- Exercise cut selection separately from the counted ownership walk,
-   then check both together on packed v31 frames. -/
+   then check both together on packed v32 frames. -/
 namespace Checks
 open Oath Oath.BIR
 

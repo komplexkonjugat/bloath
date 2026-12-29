@@ -10,7 +10,7 @@ fn safety_link(prog: blood.query.ClosedBundle, i: u64) -> Vec<u8> fails { Proble
     let units = cone_units(prog,i,true)?
     let linked = try {
         blood.link.link_bir_named(units,prog.sigs,linked_constants(prog,units),[],[],prog.target,.Library,.Some(entry),
-                                  .AllowWithProof,.Refuse)?
+                                  .AllowWithProof,.Refuse,.Require,prog.nominal_keys)?
     } catch {
         _ => {
             // Runtime roots, constants and nominal dependencies can live
@@ -20,7 +20,7 @@ fn safety_link(prog: blood.query.ClosedBundle, i: u64) -> Vec<u8> fails { Proble
             let consts = [k.baked.clone() for k in prog.consts]
             let rt = [blood.link.RtBinding { name: r.name.clone(), id: prog.units[r.unit_index].content } for r in prog.runtime]
             blood.link.link_bir_named(all,prog.sigs,consts,[],rt,prog.target,.Library,.Some(entry),
-                                      .AllowWithProof,.Refuse) ?? fail bad
+                                      .AllowWithProof,.Refuse,.Require,prog.nominal_keys) ?? fail bad
         }
     }
     let m = linked.wire.module

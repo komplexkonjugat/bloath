@@ -161,6 +161,6 @@ def tests (r : Runner) (dir : System.FilePath) : IO Unit := do
   moveParam r
   repeatedChecks dir
   sequence r
-  IO.println "Checked v31 cuts, transfers, first-hit exits, invariant and rank controls, exact roots and cached loop Replay"
+  IO.println "Checked v32 cuts, transfers, first-hit exits, invariant and rank controls, exact roots and cached loop Replay"
 
 end Checks.LoopCertificates

@@ -324,7 +324,7 @@ def simdBIR : List Nat := fixture% "simd"
 -- Both selections occur: for 4.0 the square wins, for 0.25 the square
 -- root wins. For negative zero, selecting the square would lose the sign.
 theorem generic_simd :
-    (simdBIR.drop 101).take 13 ++ (simdBIR.drop 124).take 494 = lanesBIR ∧
+    (simdBIR.drop 101).take 13 ++ (simdBIR.drop 124).take 495 = lanesBIR ∧
     Simd.fragment lanesBIR = true ∧
     Scalars.Executes simdBIR [0x40800000] .contract (.word 0x42000000) ∧
     Scalars.Executes simdBIR [0x3e800000] .contract (.word 0x40800000) ∧
@@ -522,8 +522,8 @@ theorem generic_recursive_blame (h : Generic.Checked m D) :
 
 theorem generic_recursive_target :
     (Generic.V31.decodeModule (recedeBIR.set 724 1)).isNone = true ∧
-    (recover (((bisectBIR.set 804 0).set 855 0).set 884 0) bisect.name 128).isNone = true ∧
-    (recover (splitBIR.set 1154 2) CallCertificates.split.name 128).isNone = true :=
+    (recover (((bisectBIR.set 805 0).set 856 0).set 885 0) bisect.name 128).isNone = true ∧
+    (recover (splitBIR.set 1155 2) CallCertificates.split.name 128).isNone = true :=
   ⟨by decide +kernel,by decide +kernel,by decide +kernel⟩
 
 -- Exercise the recursive branch at a positive input, beyond the
@@ -572,7 +572,7 @@ theorem generic_argument_refusal (b : Generic.Scalar.Pred) (n : Generic.Scalar.N
 -- Use the right sibling twice, or project the first field instead of
 -- the second. Both altered images still terminate and return a word.
 theorem generic_recursive_sibling (h : Generic.Checked m D) :
-    Bounded.validate bisect (bisectBIR.set 869 14) budget g m = false ∧
+    Bounded.validate bisect (bisectBIR.set 870 14) budget g m = false ∧
     Bounded.validate CallCertificates.split ((splitBIR.set 374 0).set 383 0) budget g m = false := by
   exact ⟨refuse (x := 3) (a := .word 8) Certificates.double_spec (by decide)
       (observed_stop (steps := 67) (by decide +kernel)) (by nofun) h,
@@ -796,7 +796,7 @@ theorem batch_envelopes :
     (Generic.V31.decodeModule doubleBIR).any (fun m => m.abi == .report && m.frames.length == 1) ∧
     (Generic.V31.decodeModule readBIR).any (fun m => m.abi == .library && m.library.isSome) ∧
     (Generic.V31.decode (doubleBIR.set 33 1)).isNone ∧
-    (Generic.V31.decode (readBIR.set 120 205)).isNone := by decide +kernel
+    (Generic.V31.decode (readBIR.set 120 206)).isNone := by decide +kernel
 
 theorem batch_valid :
     Generic.Batch.validate batch cellsBIR (edit cellsBIR) = true := by decide +kernel
@@ -831,7 +831,7 @@ set_option backward.match.sparseCases false
 -- Checks/safety.blood: demo.helper calls demo.bump. Restore checked tags
 -- for the division and addition and select checked rows in the v2 plan.
 def linkedDst := fixture% "helper"
-def linkedSrc := (linkedDst.set 282 3).set 454 0
+def linkedSrc := (linkedDst.set 282 3).set 455 0
 def localDst := linkedSrc.set 282 30
 def helperName := [111,97,116,104,95,105,110,112,117,116,58,100,101,109,111,46,104,101,108,112,101,114]
 def helperPlan : Safety.Plans := ⟨[
@@ -842,7 +842,7 @@ def helperPlan : Safety.Plans := ⟨[
 def quotient : Batch.Request :=
   ⟨⟨0,0,3⟩,0,.arithmetic 3 ⟨64,false⟩ .div 1 2,some 0,[⟨282,283,.arithmetic⟩]⟩
 def increment : Batch.Request :=
-  ⟨⟨1,0,3⟩,1,.arithmetic 3 ⟨64,false⟩ .add 1 2,some 0,[⟨454,455,.arithmetic⟩]⟩
+  ⟨⟨1,0,3⟩,1,.arithmetic 3 ⟨64,false⟩ .add 1 2,some 0,[⟨455,456,.arithmetic⟩]⟩
 
 def arg : Generic.Values := fun | .slot 0 => some (.word 5) | _ => none
 def invocation (id : Nat) : Config := (.run ⟨id,⟨0,0,arg⟩,[]⟩,Multisite.context)
@@ -904,13 +904,13 @@ def releaseRows := [quotient,increment]
 def releases := images linkedSrc linkedDst
 
 theorem batch_release_links :
-    Batch.offsets releaseRows = [282,454] ∧
+    Batch.offsets releaseRows = [282,455] ∧
     (∀ t, verify roster Platform.linux.name t releaseRows linkedSrc linkedDst
       (releases t).1 (releases t).2) ∧
     (V31.decode (releases .web).1).any (fun b =>
-      decide (Batch.offsets (releaseRows.map (relocate b)) = [283,460])) ∧
+      decide (Batch.offsets (releaseRows.map (relocate b)) = [283,461])) ∧
     (V31.decode (releases .linux).1).any (fun b =>
-      decide (Batch.offsets (releaseRows.map (relocate b)) = [287,464])) := by
+      decide (Batch.offsets (releaseRows.map (relocate b)) = [287,465])) := by
   exact ⟨rfl,fun t => by cases t <;> decide +kernel,by decide +kernel,by decide +kernel⟩
 
 -- Discharge the guard premise for *all* u8 inputs to the exported caller
@@ -987,7 +987,7 @@ theorem batch_release_pool :
     let before := withPool (releases .web).1 148 8
     let after := withPool (releases .web).2 148 8
     let rows := [{quotient with fields := [⟨285,286,.arithmetic⟩]},
-                 {increment with fields := [⟨457,458,.arithmetic⟩]}]
+                 {increment with fields := [⟨458,459,.arithmetic⟩]}]
     Batch.validate rows src dst ∧
     (V31.decode before).any (fun b => Batch.validate (rows.map (relocate b)) before after) ∧
     V31.decode before = V31.decode (withPool (releases .web).1 148 7) ∧
@@ -1139,7 +1139,7 @@ theorem entry_traps :
 -- No different guard, fallback, dispatch or ABI has this correspondence.
 def exportRead (b : List Nat) :=
   let header := (b.take 36 ++ [2,1,114] ++ (b.drop 37).take 83)
-  header ++ [206,1] ++ (b.drop 122).take 169 ++ [1,1,114] ++ b.drop 292
+  header ++ [207,1] ++ (b.drop 122).take 169 ++ [1,1,114] ++ b.drop 292
 
 def releaseRead := Opt.Release.libraryPair
   ⟨host,host,[114]⟩ readEdit readBIR readDst

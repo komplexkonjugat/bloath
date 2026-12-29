@@ -128,7 +128,7 @@ fn link_program(prog: blood.query.ClosedBundle, link: blood.query.LinkInputs, si
         fail Problem { why: "unexpected linked BIR profile" }
     }
     if views { validate_library(wire,entry,units,linked.row_hashes)? }
-    if entry_only { check_nominals(wire.module,prog.sigs,units,linked.row_hashes)? }
+    if entry_only { check_nominals(wire.module,prog,linked.row_hashes)? }
     let by_id = Map.new<blood.link.UnitId, blood_core.DefName>()
     for row in link.units { by_id.insert(row.id, row.name.clone()) }
     let sources: Vec<Source> = []
@@ -167,7 +167,7 @@ priv fn link_closure(prog: blood.query.ClosedBundle, i: u64, mut units: Vec<bloo
         let consts = linked_constants(prog,units)
         try {
             return blood.link.link_bir_named(units,prog.sigs,consts,[],runtime,prog.target,abi,
-                                              .Some(entry),.AllowWithProof,.Refuse)?
+                                              .Some(entry),.AllowWithProof,.Refuse,.Require,prog.nominal_keys)?
         } catch {
             blood.link.RtMissing { names, .. } if entry_only && names.len() != 0 => {
                 for name in names {

@@ -597,7 +597,7 @@ def instruction (l : Layout) (ids : Locals) : Read Row := do
   let first := l.stop - bytes.length
   let own ← opt (ownershipAt ids l.stop)
   let origin ← opt uint
-  let some code := nth table (← byte) | failure
+  let some code := nth wireTable (← byte) | failure
   let op ← operands ids l.stop code
   let stop ← position l.stop
   let some (action,fields) := rowAction l own op (bytes.take (stop-first)) | failure

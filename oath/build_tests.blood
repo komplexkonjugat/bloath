@@ -129,19 +129,19 @@ test "project placement refuses missing stale duplicate or mismatched code and m
     }
 }
 
-test "project branch metadata uses the shard base and preserves all other references" {
+test "project branch metadata uses interned shard ids and preserves all other references" {
     let header = "define hidden void @cut() {\n"
     let cold = "  br i1 %a, label %b, label %c, !prof !0\n"
     let guard = "  br i1 %b, label %d, label %e, !prof !2\n"
     let local = "$header$cold$guard  call void @check()\n  ret void\n}\n"
     let owner = local.replace("!prof !2","!prof !123")
     let other = "define internal void @other() {\n$guard}\n"
-    assert profile_base(local,3,"$other$owner")? == 121
-    assert profile_base(local,3,"$other$local")? == 0
+    assert profile_ids(local,3,"$other$owner")? == [0u64,1,123]
+    assert profile_ids(local,3,"$other$local")? == [0u64,1,2]
     for bad in ["!1","!999999","!42949672960000000000","!missing","!{i32 2}"] {
-        assert (try profile_base(local,3,owner.replace("!123",bad))) is .Err
+        assert (try profile_ids(local,3,owner.replace("!123",bad))) is .Err
     }
-    assert (try profile_base(local,3,owner.replace("%a","%x"))) is .Err
+    assert (try profile_ids(local,3,owner.replace("%a","%x"))) is .Err
     let weight = "!123 = !{!\"branch_weights\", i32 99, i32 1}\n"
     let before = Definition { text: owner.clone(), declaration: "declare void @cut()", support: [], weights: [weight.clone()] }
     let after = before.clone()

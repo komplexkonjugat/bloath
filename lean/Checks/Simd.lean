@@ -1,7 +1,7 @@
 import Checks.Floats
 import Oath.BIR.Generic.Simd
 
-/- Run register-only v31 rows through the reader and dispatcher. Expected
+/- Run register-only v32 rows through the reader and dispatcher. Expected
    words and masks are literals, independent of the scalar implementation.
    The complete Library link at the end uses the same function as lanes. -/
 namespace Checks.Simd
@@ -146,7 +146,7 @@ def badShapes : Bool :=
   [splat.set 5 0,(bin 18).set 3 3,(bin 25).set 3 2,choose.set 8 0,sum.set 4 2,
     Floats.copyReg.set 3 1,Floats.consume.set 5 0,Arrays.loadWhole.set 2 1,Arrays.takeWhole.set 4 1].all
       (Floats.deferred l) &&
-  [splat.set 5 6,choose.set 5 5,choose.set 6 20,(bin 16).set 5 37].all fun bytes =>
+  [splat.set 5 6,choose.set 5 5,choose.set 6 22,(bin 16).set 5 40].all fun bytes =>
     (Floats.code l [bytes]).isEmpty
 
 def badOps : Bool :=
@@ -230,16 +230,16 @@ theorem open_guard :
     request_refuses_next .start checked (.head _) rfl,request_refuses_next .start mask (.head _) rfl,
     request_refuses_next .start lane (.head _) rfl⟩
 
--- Blood 0.0.25 Library entry f(n: u32) -> u32 from the floating SIMD
+-- Blood 0.0.26 Library entry f(n: u32) -> u32 from the floating SIMD
 -- safety test. The complete link contains exactly the existing type
--- table and frame, separated by the intervening v31 tables.
+-- table and frame, separated by the intervening v32 tables.
 def fragment (bytes : List Nat) : Bool :=
   (laneBody bytes).any fun b =>
     let result := fun n => Scalars.run b.code (Arrays.start 0 [.word n]) 18
     decide (result 0x40800000 = some (.word 0x42000000) ∧ result 0xbf800000 = some (.word 0x7fc00000))
 
 def linked (bytes frame : List Nat) : Bool :=
-  decide ((bytes.drop 101).take 13 ++ (bytes.drop 124).take 494 = frame ∧
+  decide ((bytes.drop 101).take 13 ++ (bytes.drop 124).take 495 = frame ∧
     Scalars.linked bytes [0x40800000] 18 = some (.word 0x42000000) ∧
     Scalars.linked bytes [0x3e800000] 18 = some (.word 0x40800000) ∧
     Scalars.linked bytes [0x80000000] 18 = some (.word 0x80000000) ∧

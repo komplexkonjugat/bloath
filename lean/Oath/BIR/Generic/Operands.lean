@@ -1,6 +1,6 @@
 import Oath.BIR.Generic.Machine
 
-/- Blood 0.0.25, bind.Pack v31. Opaque operations still have to be
+/- Blood 0.0.26, bind.Pack v32. Opaque operations still have to be
    parsed: guessing their lengths would let a payload masquerade as an
    editable instruction. All field positions use the enclosing frame end. -/
 namespace Oath.BIR.Generic.V31
@@ -32,7 +32,7 @@ inductive Op where
   | RtCellAddr | CurrentTid | TargetOs | RtSlicePtr | Crc32Ieee | CryptoAesCtrXor
   | CryptoGhashBlocks | CryptoSha512Blocks | RtFreeGuarded | CryptoSha1Blocks
   | RtBindBorrow | CarryArith | InterruptTake | CpuHas | BufPushWithinCap
-  | VolatileLoad | VolatileStore
+  | VolatileLoad | VolatileStore | Fork
 
 def table : List Op :=
   [.Const,.LoadConstDef,.QuoteDef,.Copy,.Unary,.Binary,.Cast,.MathUnary,
@@ -59,6 +59,11 @@ def table : List Op :=
    .VolatileLoad,.VolatileStore]
 
 theorem inventory : table.map Op.ctorIdx = List.range 127 := by decide +kernel
+
+-- v32 appends Fork without renumbering the existing opcodes.
+def wireTable := table ++ [.Fork]
+
+theorem inventory32 : wireTable.map Op.ctorIdx = List.range 128 := by decide +kernel
 
 -- Every element read by vector takes at least one octet. Check the
 -- available suffix before constructing an iteration range.
@@ -196,7 +201,7 @@ def Layout.floatView (l : Layout) (slot ty : Nat) : Option (Nat × Storage) := d
   return (elem,.slice extent)
 
 def Layout.wordView (l : Layout) (slot ty : Nat) : Option (Nat × Storage) := do
-  -- v31 materializes an immutable view in a temporary before dereference.
+  -- v32 materializes an immutable view in a temporary before dereference.
   let role ← nth l.slotKinds slot
   guard (l.slot slot = some (.view ty) ∧ (role = 4 ∨ role = 1 ∨ role = 0))
   let (elem,extent) ← match ← nth l.types ty with

@@ -16,6 +16,27 @@ def readLiteral : Read Literal := do
   | 1 => return .boolean (← bit)
   | _ => return .scalar (← scalarKind) (← u64)
 
+-- Open and Publish also name an optional cleanup function. Check that
+-- reference when the entire function table is available.
+inductive ForkStep where
+  | openBox (dst ty token : Nat) (cleanup : Option Nat)
+  | seal (dst ty task ticket : Nat)
+  | readToken (dst cell : Nat)
+  | publish (cell ty : Nat) (value cleanup : Option Nat)
+  | dropBox (cell ty : Nat)
+
+def forkStep (ids : Locals) : Read ForkStep := do
+  match ← tag 5 with
+  | 0 => return .openBox (← ids.reg) (← ids.ty) (← ids.reg) (← opt uint)
+  | 1 => return .seal (← ids.reg) (← ids.ty) (← ids.reg) (← ids.reg)
+  | 2 => return .readToken (← ids.reg) (← ids.reg)
+  | 3 =>
+    let cell ← ids.reg
+    let ty ← ids.ty
+    let value ← if (← tag 2) = 0 then some <$> ids.reg else pure none
+    return .publish cell ty value (← opt uint)
+  | _ => return .dropBox (← ids.reg) (← ids.ty)
+
 inductive Operation where
   | Const (dst : Nat) (value : Literal)
   | LoadConstDef (dst id : Nat)
@@ -135,6 +156,10 @@ inductive Operation where
   | BufPushWithinCap (dst id : Nat) (p : Place) (elem : Nat)
   | VolatileLoad (dst addr width : Nat)
   | VolatileStore (addr value width : Nat)
+  | Fork (step : ForkStep)
+
+-- Binary and LaneBinary share the same BirBinOp discriminant.
+def binOpTag := tag 40
 
 -- Each arm states the wire order and the address space of every local.
 -- Module references are resolved together after reading forward definitions.
@@ -151,11 +176,11 @@ def operands (ids : Locals) (stop : Nat) (op : Op) : Read Operation := do
   | .QuoteDef => return .QuoteDef (← r) (← uint)
   | .Copy => return .Copy (← r) (← r)
   | .Unary => return .Unary (← r) (← t) (← spanned stop .arithmetic (tag 10)) (← r)
-  | .Binary => return .Binary (← r) (← t) (← spanned stop .arithmetic (tag 37)) (← r) (← r)
+  | .Binary => return .Binary (← r) (← t) (← spanned stop .arithmetic binOpTag) (← r) (← r)
   | .Cast => return .Cast (← r) (← t) (← t) (← tag 10) (← r)
   | .MathUnary => return .MathUnary (← r) (← scalarKind) (← tag 5) (← r)
   | .BlackBox => return .BlackBox (← r) (← t) (← r)
-  | .LaneBinary => return .LaneBinary (← r) (← t) (← tag 37) (← r) (← r)
+  | .LaneBinary => return .LaneBinary (← r) (← t) (← binOpTag) (← r) (← r)
   | .LaneSplat => return .LaneSplat (← r) (← t) (← r)
   | .LaneGet => return .LaneGet (← r) (← t) (← r) (← r) (← bounds)
   | .ContractBegin => return .ContractBegin
@@ -251,7 +276,7 @@ def operands (ids : Locals) (stop : Nat) (op : Op) : Read Operation := do
   | .BufIntoStr => return .BufIntoStr (← r) (← r) (← r) (← bounds)
   | .VolatileZero => return .VolatileZero (← p)
   | .RtSliceFromParts => return .RtSliceFromParts (← r) (← t) (← p) (← r) (← r)
-  | .LaneOp => return .LaneOp (← opt r) (← t) (← tag 20) (← vector r) (← opt p) (← bounds)
+  | .LaneOp => return .LaneOp (← opt r) (← t) (← tag 22) (← vector r) (← opt p) (← bounds)
   | .CryptoSha256Blocks => return .CryptoSha256Blocks (← p) (← r) (← bounds)
   | .RtJobParts => return .RtJobParts (← r) (← r)
   | .RtBufFromParts => return .RtBufFromParts (← r) (← t) (← u64) (← r) (← r) (← r)
@@ -273,6 +298,7 @@ def operands (ids : Locals) (stop : Nat) (op : Op) : Read Operation := do
   | .BufPushWithinCap => return .BufPushWithinCap (← r) (← uint) (← p) (← r)
   | .VolatileLoad => return .VolatileLoad (← r) (← r) (← tag 4)
   | .VolatileStore => return .VolatileStore (← r) (← r) (← tag 4)
+  | .Fork => return .Fork (← forkStep ids)
 
 inductive Terminator where
   | jump (target : Nat)

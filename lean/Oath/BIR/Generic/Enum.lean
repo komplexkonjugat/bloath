@@ -180,7 +180,7 @@ theorem Checked.keeps {d : EnumSwitch} {s : State} {w : World} (v : d.Checked p)
     exact .tick a.write rfl
   all_goals first | exact .assign | exact .tick a.write rfl | exact False.elim (Bool.false_ne_true ok) | exact False.elim live
 
--- As for Body.Prefix, v31 operand typing is required before each
+-- As for Body.Prefix, v32 operand typing is required before each
 -- non-return instruction. It supplies no active-variant premise.
 inductive Prefix (p : Code) : State → World → State → World → Prop where
   | here : Prefix p s w s w

@@ -232,7 +232,7 @@ fn opt_fields(inst: compiler.BirInst, start: u64) -> Vec<OptSpan> fails { Proble
 // The scalar and immutable profiles select logical entry zero. The wire
 // reader resolves its physical frame independently of the name table.
 fn opt_wire(bytes: [u8], target: str, library: bool) -> WireImage fails { Problem } {
-    let bad = Problem { why: "invalid v31 envelope, target, ABI or frame map" }
+    let bad = Problem { why: "invalid v32 envelope, target, ABI or frame map" }
     if !compact_size(bytes.len) { fail bad }
     let d = wire_image(bytes)?
     let m = d.wire.module

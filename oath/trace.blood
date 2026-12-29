@@ -101,6 +101,7 @@ priv fn width(m: compiler.BirModule, ty: u32) -> u64 fails { Problem } {
 }
 
 priv fn validate_subset(m: compiler.BirModule, f: compiler.BirFunction) fails { Problem } {
+    if !(f.fork_role is .Ordinary) { fail Problem { why: "unsupported fork role" } }
     if f.blocks.len() == 0 { fail Problem { why: "function has no entry block" } }
     if f.needs.len() != 0 || f.fails is .Some || f.wired.len() != 0 || f.uses_arena || f.budget is .Some {
         fail Problem { why: "effects, declared failures, arenas and function budgets are unsupported" }

@@ -70,13 +70,13 @@ def atTwo (bytes : List Nat) := bytes.set 228 2
 
 def bounded (bytes : List Nat) (max : Nat) :=
   let b := atTwo bytes
-  (b.take 240 ++ [2,max] ++ (b.drop 241).take 9 ++ [2,max] ++ b.drop 251).set 120 206
+  (b.take 240 ++ [2,max] ++ (b.drop 241).take 9 ++ [2,max] ++ b.drop 251).set 120 207
 
 def proved (bytes : List Nat) := ((atTwo bytes).set 240 1).set 250 1
 
 -- Change the following whole-slot assignment to xs[r0] = r1.
 def writeView (bytes : List Nat) :=
-  (bytes.take 257 ++ [0,1,2,0,1,0] ++ bytes.drop 259).set 120 208
+  (bytes.take 257 ++ [0,1,2,0,1,0] ++ bytes.drop 259).set 120 209
 
 def staticArgs (i : Nat) : List Datum := [.slice 32 [8,5],.word i,.slice 32 [9,5],.word 17]
 

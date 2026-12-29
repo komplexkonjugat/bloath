@@ -1,7 +1,6 @@
 import Oath.Chunks
 import Oath.GraphFrame
 import Lean.Elab.Deriving.ToExpr
-import Lean.Elab.Command
 import Lean.Util.CollectAxioms
 
 /- Reusable artifact reification and segmented kernel reductions.

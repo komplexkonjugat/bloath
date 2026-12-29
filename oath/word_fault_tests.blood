@@ -1,7 +1,7 @@
 namespace oath
 
 // The physical program remains fixed during each translation fault. Two
-// additional linked subjects model false inferences in v31 annotations.
+// additional linked subjects model false inferences in v32 annotations.
 priv fn right_inferred(mut p: Program) fails { std.Malformed } {
     let count = 0u64
     for b in mut p.module.functions[0].function.blocks {

@@ -2,7 +2,7 @@ import LoopReplay
 import ScalarReplay
 
 /- Reduce the independent reader and statement comparisons on literal
-   v31 octets. The final execution results have no checker premises. -/
+   v32 octets. The final execution results have no checker premises. -/
 open Oath Oath.BIR Checks
 set_option maxRecDepth 200000
 set_option maxHeartbeats 150000000

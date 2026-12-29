@@ -1,7 +1,7 @@
 diff --git a/compiler/drive/cli.blood b/compiler/drive/cli.blood
 --- a/compiler/drive/cli.blood
 +++ b/compiler/drive/cli.blood
-@@ -930,7 +930,13 @@
+@@ -976,7 +976,13 @@
  /// Process entrypoint for the new driver CLI.
  pub fn main() -> u8 {
 +    provide { std.os.Libc, std.sys.SystemEnv } {
@@ -11,7 +11,7 @@ diff --git a/compiler/drive/cli.blood b/compiler/drive/cli.blood
 +
 +/// Shared with the Oath driver, which handles only its own proof commands.
 +pub fn cli_entry(fast_args: Vec<str>) -> u8 needs { std.os.Libc } {
-     // Zero-store fast path: internal worker, daemon, and toolchain dispatch skip $BLOOD_DB, telemetry and color streams.
+     // Zero-store fast path: internal worker and toolchain dispatch skip $BLOOD_DB and telemetry.
 -    let fast_args = provide { std.sys.SystemEnv } { std.os.args() }
      if std.os.linux() && fast_args.len() > 0 {
          if fast_args[0] == blood.dev_x64.WORKER_FLAG { return blood.dev_x64.worker_main(fast_args) }
@@ -45,5 +45,5 @@ diff --git a/compiler/resolve/items.blood b/compiler/resolve/items.blood
      let it: blood.SurfaceItem = item_take_lang(mut c, move schema)?
 +    if oath_marked(it)? { it.attrs = [a.clone() for a in it.attrs if a.path != "oath"] }
      if !c.priv_self_ready {
-         let priv_self: bool = for i: u64 in 0..c.s.items.len() {
-             if c.s.items[i].private_item && c.s.items[i].name == c.name {
+         c.priv_self = surface_has_priv_item(c.s, c.ns, c.name)
+     }

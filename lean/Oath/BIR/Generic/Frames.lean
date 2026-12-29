@@ -148,7 +148,12 @@ def tailFields (l : Layout) : Read Tail := do
   let writes ← muts
   let first ← position l.stop
   let name ← opt string
-  return ⟨arena,fails,services,needs,calls,writes,name,first,← position l.stop,← byte,← bit,← uint 65535⟩
+  let last ← position l.stop
+  let mask ← byte
+  let safe ← bit
+  let features ← uint 65535
+  expect 1 -- ForkRole.Ordinary
+  return ⟨arena,fails,services,needs,calls,writes,name,first,last,mask,safe,features⟩
 
 def Tail.clean (t : Tail) :=
   !t.arena && t.fails.isNone && t.services.isEmpty && t.needs.isEmpty &&
@@ -157,7 +162,7 @@ def Tail.clean (t : Tail) :=
 inductive EnumRole where
   | borrowed | copied | body | invalid
 
--- v31 uses ParamValue (2) and Local (0) for a by-value scrutinee,
+-- v32 uses ParamValue (2) and Local (0) for a by-value scrutinee,
 -- and a Temp (1) for the borrowed form. Never copy a variant payload.
 def EnumRole.entry (layout : EnumLayout) (param saved : Nat) : EnumRole → Bool
   | .borrowed => saved == 1
@@ -378,7 +383,7 @@ def frameAt (size : Nat) (tables : Tables) (id frame : Nat) : Read FunctionFrame
     return ⟨⟨id,first,stop⟩,f,effects⟩
 
 -- Slot, nominal definition and all variant arities for a single
--- read-only parameter. Obtain these from the actual v31 tables.
+-- read-only parameter. Obtain these from the actual v32 tables.
 abbrev EnumInput := Nat × Nat × List Nat
 
 def Function.enumInput (f : Function) (tables : Tables) : Option EnumInput := do

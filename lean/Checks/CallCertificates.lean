@@ -34,10 +34,10 @@ def callRows (wire : List Nat) (id : Nat) (calls rows : List Nat) :=
     f.fn.id == id && Recursion.targets f.fn == calls && f.fn.tail.clean && f.fn.tail.muts.map Prod.fst == rows
 
 -- In split's second frame each empty row takes two bytes. Update both
--- the frame length (801 bytes before rows) and the vector count.
+-- the frame length (802 bytes without rows) and the vector count.
 def splitRows (wire ids : List Nat) (expected : Bool) :=
-  let head := (wire.take 1153).set 472 (161 + 2 * ids.length)
-  let edited := head ++ [ids.length] ++ ids.flatMap (fun i => [i,0]) ++ wire.drop 1158
+  let head := (wire.take 1154).set 473 (162 + 2 * ids.length)
+  let edited := head ++ [ids.length] ++ ids.flatMap (fun i => [i,0]) ++ wire.drop 1159
   callRows edited 1 [1,2] ids && (Recursion.recover edited split.name 128).isSome == expected
 
 -- A mistyped argument leaves a well-framed request at the original call.

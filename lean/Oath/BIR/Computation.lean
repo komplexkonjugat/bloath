@@ -3,7 +3,7 @@ import Oath.BIR.StructuredDenotation
 /- Shared consumer interface. A scalar claim uses Correct/OnDomain
    and Admitted directly. In an equality a scalar becomes a constant
    family; loops keep independent existential witnesses. Recursive
-   regions use Generic.Recursion with the original v31 saved callers. -/
+   regions use Generic.Recursion with the original v32 saved callers. -/
 namespace Oath.BIR
 open Term Model
 

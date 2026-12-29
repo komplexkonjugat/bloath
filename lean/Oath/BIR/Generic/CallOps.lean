@@ -1,6 +1,6 @@
 import Oath.BIR.Generic.CallFrame
 
-/- Direct calls are available only after v31 linking has checked the two
+/- Direct calls are available only after v32 linking has checked the two
    signatures. Keep the actual bindings and destination from that row.
    Scalar instructions use the same operations, casts, guards and machine
    arithmetic lemmas as a closed scalar certificate. -/

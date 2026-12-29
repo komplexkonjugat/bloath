@@ -75,7 +75,7 @@ test "direct counterexample and refute caches bind the reference sibling proof" 
     let frame = std.sys.Fs.read_text("$border/frame.blood")?
     std.sys.Fs.write_atomic("$dir/frame_bug.blood",frame.replace("side * side - n * n","side * side - n"))?
     let proof = std.sys.Fs.read_text("$border/edges.proof")?
-    let hash = "bbfef583a7c369fb1bee10293eff218d1c54a84520d088ee3b7eaea3d3ec9236"
+    let hash = "d20166a8289d4194c4fee8eb90ce597eaf74cb925243ee70978e29e8cac40619"
     for verb in ["prove","refute"] {
         let args: Vec<str> = [verb.clone(),"frame_bug.blood","tiles.frame","--reference","edges.blood",
                               "--expect-oath",hash.clone(),"--witness","0"]
@@ -111,9 +111,9 @@ test "prove and replay the example in independent processes" provide { std.sys.S
     let info = report(exe, dir, ["--version"], 0)?
     let .Some(release) = info.get("version")?.as_str() else { assert false; return }
     assert release == bootstrap.release_version()?
-    assert info.get("blood_version")?.as_str() == .Some("0.0.25")
-    assert info.get("blood_revision")?.as_str() == .Some("427981f4d5a53da52eaa1f70b75170bd23c2de46")
-    assert info.get("bir_version")?.as_u64() == .Some(31u64)
+    assert info.get("blood_version")?.as_str() == .Some("0.0.26")
+    assert info.get("blood_revision")?.as_str() == .Some("5e39bf1df33b6f948a10ad29dc8060682bf0233d")
+    assert info.get("bir_version")?.as_u64() == .Some(32u64)
     assert info.get("views_base")?.as_str() == .Some("707d5a09ca2173caae40573f6020cdf051a166c70c22ed5179bc1f64eb7f5c7a")
     assert invoke(exe, dir, ["-V"], 0)?.stdout.starts_with("blood-oath $release ")
     let batch = report(exe, dir, ["prove", "--cache", "cache"], 0)?

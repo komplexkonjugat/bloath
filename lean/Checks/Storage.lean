@@ -1,7 +1,7 @@
 import Checks.Arrays
 import Oath.BIR.Generic.Loans
 
-/- The Vec fixtures keep the v31 type prefix, the Vec declaration and
+/- The Vec fixtures keep the v32 type prefix, the Vec declaration and
    the linked entry frame, as for borrow and track. The mutable slice
    fixture is the entire link. All deterministic prefixes go through
    the ordinary packet dispatcher. -/

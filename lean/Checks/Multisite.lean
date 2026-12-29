@@ -3,7 +3,7 @@ import Oath.BIR.Generic.Project
 import Checks.Translator
 import Checks.Runner
 
-/- Run the packet machine itself on fixed v31 controls. This observer
+/- Run the packet machine itself on fixed v32 controls. This observer
    follows only deterministic ticks; stopping early, hitting an open
    request or exhausting the prefix cannot manufacture a visit. -/
 namespace Checks.Multisite
@@ -526,6 +526,22 @@ def laneLayout := {vecLayout with types := [.float 32,.floatLanes 32 8,.boolean,
 def selectRow := [0,0,105,1,1,1,4,3,3,1,1,0,1,0,0]
 def reduceRow := [0,0,105,1,0,1,10,1,1,0,1,0,0]
 
+-- v32 adds FromBitmask and Bitcast to LaneOpKind, and CompressBits,
+-- ExpandBits and Crc32cRawU64 to BirBinOp. Preserve the literal request
+-- without granting any editable fields. Reject the first unused tags.
+theorem subopcodes32 :
+    let lane := fun kind => [0,0,105,1,1,1,kind,1,1,0,1]
+    let binary := fun code op => [0,0,code,1,1,op,1,1]
+    let check := fun bytes layout => row (bytes ++ [9,3]) layout = some (.effect bytes,[])
+    check (lane 20) laneLayout ∧ check (lane 21) laneLayout ∧
+    check (binary 5 37) vecLayout ∧ check (binary 5 38) vecLayout ∧ check (binary 5 39) vecLayout ∧
+    check (binary 9 37) laneLayout ∧ check (binary 9 38) laneLayout ∧ check (binary 9 39) laneLayout ∧
+    row (lane 22 ++ [9,3]) laneLayout = none ∧
+    row (binary 5 40 ++ [9,3]) vecLayout = none ∧ row (binary 9 40 ++ [9,3]) laneLayout = none := by
+  dsimp only
+  repeat' apply And.intro
+  all_goals decide +kernel
+
 theorem lanes_decode :
     let f := Simd.mk .f32 8
     let splat := [0,0,10,1,1,0,0,0]
@@ -760,7 +776,7 @@ theorem unknown_return : ¬ Authorized afterCall [byteRequest] (.run textState,c
 
 -- The native fixture preserves the type prefix, enum declaration and
 -- entry frame. Decode Pair's separate struct declaration from the same
--- v31 link so both string projections have an independent field type.
+-- v32 link so both string projections have an independent field type.
 def pairDecl := [2,2,1,120,4,0,0,1,121,4,0,0,2,0,0,0,0,0,0,0]
 
 def enumImage (bytes : List Nat) (record : List Nat := pairDecl) : Option V31.Image :=
@@ -836,6 +852,10 @@ def laneFrame (bytes : List Nat) : Bool :=
 
 -- The compiled suite also exercises the controls on full linked frames.
 def tests : IO Unit := do
+  for step in [[0,1,2,3,0], [1,1,2,3,4], [2,1,2], [3,1,2,0,3,1,4], [3,1,2,1,0], [4,1,2]] do
+    require "fork protocol is opaque" (openRow ([0,0,127] ++ step ++ [0,0]))
+  require "malformed fork step" ((row [0,0,127,5,0,0]).isNone &&
+    (row [0,0,127,3,1,2,2,0,0,0]).isNone)
   let rows ← Checks.faultBytes "borrow"
   require "linked vector borrow: record declarations, ownership, index and both modes"
     (borrowFrame rows && !borrowFrame (rows.set 31 5) && !borrowFrame (rows.set 44 3) &&
@@ -865,16 +885,16 @@ def tests : IO Unit := do
   let byValue := enumFrame ⟨0,1,0,1,0,4,7,8,[0,0,0],[(0,4),(1,5),(2,6)],8⟩
   require "linked fieldless enum: Copy flag, alignment, parameter and local slot kinds"
     (byValue light && !byValue (light.set 35 0) && !byValue (light.set 33 4) &&
-      !byValue (light.set 199 4) && !byValue (light.set 213 1))
+      !byValue (light.set 197 4) && !byValue (light.set 211 1))
   require "copied switch: ownership root, tag source and default target"
-    (!byValue (light.set 271 0) && !byValue (light.set 287 0) && !byValue (light.set 300 4))
+    (!byValue (light.set 269 0) && !byValue (light.set 285 0) && !byValue (light.set 298 4))
   let src ← Checks.faultBytes "owned/cells"
   let dst := edit src
-  let some p := V31.decode src | throw (IO.userError "missing v31 cells")
-  let some q := V31.decode dst | throw (IO.userError "missing v31 candidate")
-  require "simultaneous v31 arithmetic and indexed store/load"
+  let some p := V31.decode src | throw (IO.userError "missing v32 cells")
+  let some q := V31.decode dst | throw (IO.userError "missing v32 candidate")
+  require "simultaneous v32 arithmetic and indexed store/load"
     (validate batch src dst && validate batch.reverse src dst)
-  require "exact v31 occurrence and byte set"
+  require "exact v32 occurrence and byte set"
     (!validate wrongSite src dst && !validate wrongRole src dst && !validate wrongEnd src dst &&
      !validate batch src (hidden dst) && !validate batch src (dst.set 540 0) &&
      !validate (load::batch) src dst)
@@ -885,7 +905,7 @@ def tests : IO Unit := do
      isGap p.code (input 2) 19 == some (false,some 13) &&
      isGap q.code (input 2) 19 == some (true,some 13))
   let nest ← Checks.faultBytes "owned/nest"
-  let some f := V31.decode nest | throw (IO.userError "missing v31 nested loop")
+  let some f := V31.decode nest | throw (IO.userError "missing v32 nested loop")
   require "third visit to the same loop instruction"
     (validate [loopStore] nest (nest.set 883 1) &&
      observe f.code (input 3) 24 loopStore == some (loopStore.site,true) &&

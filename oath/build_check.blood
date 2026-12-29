@@ -91,19 +91,18 @@ struct StockUnit {
     owner: u64
     original: compiler.UnitInput
     refs: Vec<blood.link.DefRef>
+    pruned: Option<blood.prove.VerifiedUnit>
 }
 
 fn stock_unit(prog: blood.query.ClosedBundle, id: blood.link.UnitId,
-              plan: blood.emit.ShardPlan, inp: blood.emit.DirectEmitInput) -> StockUnit fails { Problem }
+              plan: blood.emit.ShardPlan, inp: blood.emit.DirectEmitInput, total: bool) -> StockUnit fails { Problem }
 {
     let bad = Problem { why: "the proposed edit does not match the selected build unit" }
     let i = prog.unit_by_id.get_cloned(id) ?? fail bad
     let root = prog.units[i]
     let node = blood.query.CloseNode.Inst { memo: root.content }
     let u = inp.fn_units.get_view(node) ?? fail bad
-    if u.id != id || u.source_base is .Some || u.source is .None || !u.content.eq(root.content) ||
-       !u.content_digest.eq(root.content_digest) || u.unit_refs != root.unit.refs ||
-       blood.codec.pack(u.unit) != blood.codec.pack(root.unit.unit) { fail bad }
+    if u.id != id { fail bad }
     for other in inp.fn_units.values_view() {
         if other.source_base == .Some(id) { fail Problem { why: "additional specialized build unit" } }
     }
@@ -114,16 +113,16 @@ fn stock_unit(prog: blood.query.ClosedBundle, id: blood.link.UnitId,
         owner = j
     }
     if owner == plan.shards.len() { fail bad }
-    let d = direct_input(u,inp.table,prog.rt_mode)?
+    let (d,pruned) = selected_input(root,u,inp,prog.rt_mode,total)?
     d.input.optimized = blood.emit.emit_backing_spec_from_cc(inp.cc,inp.purpose,false).opt_level > 0
     let verified = blood.prove.verify_direct_unit(move d.input) ?? fail Problem { why: "stock verification refused the original" }
-    StockUnit { owner, original: verified.into_input(), refs: move d.folded }
+    StockUnit { owner, original: verified.into_input(), refs: move d.folded, pruned }
 }
 
 // Host offsets never authorize a target write. Match both originals and
 // both simultaneous candidates, and independently compare every selected
 // instruction before promoting the stock unit.
-fn StockUnit.total(u: StockUnit, src: [u8], before: WireImage, views: bool, sites: Vec<OptSite>,
+fn StockUnit.total(mut u: StockUnit, src: [u8], before: WireImage, views: bool, sites: Vec<OptSite>,
                    runtime: compiler.RtMode, host: Option<Program>, supplied: Option<Transaction> = .None)
     -> (UnitEdit,Transaction) fails { Problem }
 {
@@ -151,6 +150,11 @@ fn StockUnit.total(u: StockUnit, src: [u8], before: WireImage, views: bool, site
     }
     match_unit(after,next,u.refs,runtime)?
     stock_annotations(next,tx.requests)?
+    if u.pruned.take() is .Some(actual) {
+        let (original,replacement,edits) = pruned_pair(before,after,sites,views,move actual,u.refs,runtime)?
+        stock_annotations(replacement,edits)?
+        return (UnitEdit { owner: u.owner, original, replacement, edits },move tx)
+    }
     (UnitEdit { owner: u.owner, original: u.original.clone(), replacement: move next, edits: tx.requests.clone() },move tx)
 }
 
@@ -158,7 +162,7 @@ priv fn project_substitution(prog: blood.query.ClosedBundle, id: blood.link.Unit
                              plan: blood.emit.ShardPlan, inp: blood.emit.DirectEmitInput, move authority: Authority) -> UnitEdit
     needs { std.sys.Fs } fails { Problem }
 {
-    let unit = stock_unit(prog,id,plan,inp)?
+    let unit = stock_unit(prog,id,plan,inp,authority is .Total)?
     match move authority {
         .Safety { original, proof } => {
             let next = unit.original.clone()
