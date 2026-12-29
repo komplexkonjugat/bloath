@@ -29,6 +29,7 @@ import Oath.Ground
 import Checks.Wasm
 import Checks.WasmExecution
 import Checks.WasmStructural
+import Checks.WasmLinear
 import Oath.Source
 
 /- Each refusal is universal in the candidate proof. The small closed
@@ -1948,6 +1949,17 @@ theorem wasm_branch_destination : Checks.Wasm.Structural.wrongBranch = true := b
 theorem wasm_scalar_code : Checks.Wasm.Structural.wrongCode = true := by decide +kernel
 theorem wasm_recursive_call : Checks.Wasm.Structural.noCall = true := by decide +kernel
 theorem wasm_dispatch_pc : Checks.Wasm.Structural.wrongPC = true := by decide +kernel
+theorem wasm_frame_overlap : Checks.Wasm.Linear.overlap = true := by decide +kernel
+theorem wasm_view_width : Checks.Wasm.Linear.wrongShape = true := by decide +kernel
+theorem wasm_descriptor :
+    let s : Wasm.Structural.Linear.Space := ⟨65536,2^32⟩
+    let valid := Wasm.Structural.Linear.mapped s
+    valid 16 536870912 = false ∧ valid (2^32-4) 1 = false ∧ valid (2^32-3) 1 = false ∧
+      valid 0 1 = false ∧ valid 16 (2^32) = false ∧ valid 12 1 = false := by decide +kernel
+theorem wasm_load_offset : Checks.Wasm.Linear.loadOffset = true := by decide +kernel
+theorem wasm_store_offset : Checks.Wasm.Linear.storeOffset = true := by decide +kernel
+theorem wasm_memory_stride : Checks.Wasm.Linear.stride = true := by decide +kernel
+theorem wasm_load_width : Checks.Wasm.Linear.width = true := by decide +kernel
 
 end Refusal
 
@@ -2107,6 +2119,13 @@ end Refusal
 #print axioms Refusal.wasm_scalar_code
 #print axioms Refusal.wasm_recursive_call
 #print axioms Refusal.wasm_dispatch_pc
+#print axioms Refusal.wasm_frame_overlap
+#print axioms Refusal.wasm_view_width
+#print axioms Refusal.wasm_descriptor
+#print axioms Refusal.wasm_load_offset
+#print axioms Refusal.wasm_store_offset
+#print axioms Refusal.wasm_memory_stride
+#print axioms Refusal.wasm_load_width
 #print axioms Refusal.cell_gap
 #print axioms Refusal.visits_run
 #print axioms Refusal.late_run
@@ -2251,6 +2270,9 @@ run_cmd
               ``Refusal.wasm_record, ``Refusal.wasm_reuse,
               ``Refusal.wasm_branch_destination, ``Refusal.wasm_scalar_code,
               ``Refusal.wasm_recursive_call, ``Refusal.wasm_dispatch_pc,
+              ``Refusal.wasm_frame_overlap, ``Refusal.wasm_view_width, ``Refusal.wasm_descriptor,
+              ``Refusal.wasm_load_offset, ``Refusal.wasm_store_offset,
+              ``Refusal.wasm_memory_stride, ``Refusal.wasm_load_width,
               ``Refusal.generic_safety_reentry] do
     for ax in ← collectAxioms thm do
       unless [``propext, ``Quot.sound].contains ax do
