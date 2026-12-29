@@ -101,12 +101,33 @@ private def variantBodies : IO Unit := do
     require s!"variant fields before the body: {s}" (parseExpr (bytes s)
       matches some (.branch (.test _ (.record ..)) (.block [.literal _]) none))
 
+private def contextualIs : Bool := Id.run do
+  let some (.construct _ [(a,.literal one),(key,.literal two)] none) :=
+    parseExpr (bytes "S {\n a: 1\n is: 2\n }") | return false
+  let some (.construct _ [(_, .test ..),(other,_)] none) :=
+    parseExpr (bytes "S { a: x\n is .None\n is : 2 }") | return false
+  let some (.branch (.binary _ (.field _ member) (.test (.construct ..) (.record ..))) _ none) :=
+    parseExpr (bytes "if a.is && Pair { x } is Pair { .. } { 1 }") | return false
+  let some (.block [.branch (.field ..) (.block [.name _]) none, .call (.name call) []]) :=
+    parseExpr (bytes "{ if a.is { x }\n is() }") | return false
+  let some (.test _ (.tuple [_,_])) := parseExpr (bytes "x\n is (a, b)") | return false
+  return [a,one,key,two] == ["a","1","is","2"].map bytes && other == key && member == key && call == key
+
 def tests : IO Unit := do
   require "source precedence and associativity" precedence
   require "source declaration structure" declarations
   require "source control flow, patterns, calls and slices" controls
   require "view precedence and qualified buf path" typeHeads
+  require "is as a field name, infix test and dotted member" contextualIs
   variantBodies
+  require "move binds the comprehension source" (parseExpr (bytes "[x for x in move a.xs if x.ok]")
+    matches some (.comprehension _ _ _ .move (.field ..) (some (.field ..))))
+  require "parenthesized move stays in the source expression" (parseExpr (bytes "[x for x in (move xs)]")
+    matches some (.comprehension _ _ _ .view (.unary ..) none))
+  require "newline-separated bundle" (parse (bytes "bundle Both = {\n A.One\n B.Two\n}")
+    matches some (.module [.decl ⟨_,_,_,.bundle [_,_]⟩]))
+  require "bare control at EOF" ((parseExpr (bytes "return") matches some (.ret none)) &&
+    (parseExpr (bytes "break") matches some (.exit none)))
   require "documented package descriptor" (parse (bytes "/// doc\nPackage { name: \"example\" }")
     matches some (.package (.construct _ [_] none)))
   for s in ["fail(MyErr { code: 7u64 })", "fail .Err", "fail .Err(1)", "fail -1", "fail[0]",
@@ -119,6 +140,7 @@ def tests : IO Unit := do
       "fn f(){ r#fail(x); r#try(x); r#defer(x); r#errdefer(x); let x = defer(y) }",
       "fn f(){ let x = 1\n-2 }", "fn f(){ let x = 1;\n-2\nx }", "fn f(){ let x = 1\n- 2\nx }",
       "fn f(@unused a: u8, b: u8 = 1u8) {}",
+      "fn f(a: u64 = 1\n is: u64 = 2) { g(a: 1\n is: 2) }", "fn f(){ [return]; loop { [break] } }",
       "fn f() { (0b11u8, 0xFF, 1_000u64, -128i8, 3.14e-2f32, 1f64) }",
       "fn f() { ('λ', '\\n', '\\x41', '\\u{1f600}', \"\\\"\\\\\\t\", b\"\\xFF\") }",
       "fn f() { let .Some(x) = opt else { return }; assert x != 0; a[..] }"] do
@@ -126,14 +148,15 @@ def tests : IO Unit := do
   for s in ["import std.io", "use std.io", "fn f(){var x = 1}", "fn f(){let mut x = 1}",
       "/// no target", "fn f(){\n/// misplaced\nx }", "fn f(x: simd<f32,0>){}",
       "fn r#fail() {}\nfn f(){fail()}", "fn f() -> i64 { let x = 1i64\n -2i64\n x }",
-      "fn f(){ x\n-y; z }", "fn f(){[return]}", "fn f(){[break]}",
+      "fn f(){ x\n-y; z }", "fn f(){ _ = x }", "bundle Empty = {}",
       "fn f(@unused x: u8 = 1u8) {}", "fn f(x: buf<u8, u16>) {}",
       "fn f(){ /* block */ }", "fn f(){x as u64}", "fn f(){x = 0 x}", "fn f(x: u8, x: u8){}",
       "fn f() requires { x }", "fn f() ensures { r => r }", "fn f(){x} junk", "fn f(){x]"] do
     require s!"source refusal: {s}" (parse (bytes s)).isNone
   for s in ["0x", "0b102", "1e+", "1e_2", "1.2i8", "1z", "256u8", "128i8", "1 - 128i8",
       "'ab'", "''", "\"\\q\"", "'\\u{}'", "'\\u{D800}'", "'\\x80'", "\"open", "[a; 0]",
-      "xs[..=]", "a..b..c", "a +", "x y", "f(x: 1, 2)", "P { x, x }", "f() += 1"] do
+      "xs[..=]", "a..b..c", "a +", "x y", "f(x: 1, 2)", "P { x, x }", "f() += 1",
+      "S { a: 1 is: 2 }", "[x for x in mut xs]"] do
     require s!"source expression refusal: {s}" (parseExpr (bytes s)).isNone
   for b in [[0x80],[0xc0,0x80],[0xe2,0x82],[0xed,0xa0,0x80],[0xf4,0x90,0x80,0x80],[256]] do
     require "ill-formed bytes even in comments" (lex ([47,47] ++ b)).isNone

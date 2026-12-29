@@ -103,8 +103,9 @@ theorem source_defer :
 
 theorem source_statement :
     (Source.parse (bytes "fn f() -> i64 { let x = 1i64\n -2i64\n x }")).isNone = true ∧
-    (parseExpr (bytes "[return]")).isNone = true ∧
-    (parseExpr (bytes "[break]")).isNone = true := by decide +kernel
+    (Source.parse (bytes "fn f(){ _ = x }")).isNone = true ∧
+    (parseExpr (bytes "[return]") matches some (.array [.ret none])) = true ∧
+    (parseExpr (bytes "[break]") matches some (.array [.exit none])) = true := by decide +kernel
 
 theorem source_default :
     (Source.parse (bytes "fn f(@unused x: u8 = 1u8) {}")).isNone = true := by decide +kernel

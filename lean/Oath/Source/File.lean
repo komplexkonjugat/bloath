@@ -97,7 +97,7 @@ private def contract : P Contract := do
     guard promise
     let name ← if ← eat "_" then pure [] else identifier
     expect "=>"
-    let body ← blockRest expr
+    let body ← blockRest subExpr
     return .ensures (some name) body
   let cond ← expr false 0
   return if promise then .ensures none cond else .requires cond
@@ -117,7 +117,7 @@ private def function : P Function := do
   let needs ← row "needs"
   let fails ← row "fails"
   let cs ← gather (do return !(← peek).oneOf ["requires","ensures"]) contract scanSteps []
-  let body ← block expr
+  let body ← block subExpr
   return ⟨gs,ps,result,origins,needs,fails,cs,body⟩
 
 private def item (head : Token) : P Item := do
@@ -136,6 +136,12 @@ private def item (head : Token) : P Item := do
     endLine
     return .alias typ rule
   if head.is "struct" then return .record (← generics true) (← fields)
+  if head.oneOf ["bundle","layer"] then
+    expect "="
+    expect "{"
+    let providers ← nonempty "}" ty
+    endLine
+    return .bundle providers
   if head.is "enum" then
     let gs ← generics true
     expect "{"
@@ -148,7 +154,7 @@ private def item (head : Token) : P Item := do
       guard (head.is "prop")
       some <$> expr false 0
     else pure none
-  return .test (head.is "prop") ps condition (← block expr)
+  return .test (head.is "prop") ps condition (← block subExpr)
 
 def top : P Top := do
   docs
@@ -173,7 +179,7 @@ def unit : P File := do
 
 def descriptor : P File := do
   expect "Package"
-  return .package (← construct expr (.name (bytes "Package")))
+  return .package (← construct subExpr (.name (bytes "Package")))
 
 def file : P File := do
   docs

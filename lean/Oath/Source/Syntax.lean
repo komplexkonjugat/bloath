@@ -53,6 +53,8 @@ inductive Expr where
   | tuple (items : List Expr)
   | array (items : List Expr)
   | repeat (value : Expr) (size : Nat)
+  | comprehension (item : Expr) (pat : Pattern) (ty : Option Ty) (access : Binder)
+      (source : Expr) (filter : Option Expr)
   | block (items : List Expr)
   | binding (pat : Pattern) (ty : Option Ty) (value : Expr) (asserted : Bool) (fallback : Option Expr)
   | branch (cond yes : Expr) (no : Option Expr)
@@ -120,6 +122,7 @@ inductive Item where
   | alias (ty : Ty) (rule : Option Expr)
   | record (generics : List Generic) (fields : List Field)
   | enumeration (generics : List Generic) (variants : List Variant)
+  | bundle (providers : List Ty)
   | test (property : Bool) (params : List Param) (condition : Option Expr) (body : Expr)
 
 structure Decl where

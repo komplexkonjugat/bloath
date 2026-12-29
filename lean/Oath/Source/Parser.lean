@@ -181,17 +181,28 @@ private def patRecord (sub : P Pattern) (p : Path) : P Pattern := do
   guard (distinct (fields.map Prod.fst))
   return .record p fields rest.isSome
 
+-- At a newline `is:` starts a label even with space before `:`.
+-- `is(` starts a call only when the parenthesis touches the name.
+def isTest : List Token → Bool
+  | [] => false
+  | t::ts => t.is "is" && !(t.line && ts.head?.any (fun u =>
+      u.is ":" || (u.is "(" && u.gap.isEmpty)))
+
+def fieldMarker (fields : List Token) := (fields.dropWhile isName).head?
+
 -- Called only after a successful field parse. Before a second brace on
 -- a new line, `{}` and newline-opened shorthand belong to the body.
 -- Skip shorthand names to find the first explicit field marker or `}`.
-private def patFieldsFollow (start : List Token) (after : Token) : Bool :=
-  if !after.is "{" then after.oneOf ["&&","||","|","is"]
-  else if !after.line then true
-  else match start with
-    | [] => false
-    | brace::fields =>
-      (!brace.line && !fields.head?.any (·.is "}")) ||
-        (fields.dropWhile isName).head?.any (·.oneOf [":",",",".."])
+private def patFieldsFollow (start : List Token) : List Token → Bool
+  | [] => false
+  | next@(after::_) =>
+    if !after.is "{" then after.oneOf ["&&","||","|"] || isTest next
+    else if !after.line then true
+    else match start with
+      | [] => false
+      | brace::fields =>
+        (!brace.line && !fields.head?.any (·.is "}")) ||
+          (fieldMarker fields).any (·.oneOf [":",",",".."])
 
 private def patAtom (sub : P Pattern) (braces : Bool) : P Pattern := do
   if ← eat "_" then return .wild
@@ -219,7 +230,7 @@ private def patAtom (sub : P Pattern) (braces : Bool) : P Pattern := do
     -- when the pattern fields have an unambiguous continuation.
     let saved ← get
     if let some (pat,next) := (patRecord sub p).run saved then
-      if next.head?.any (patFieldsFollow saved) then
+      if patFieldsFollow saved next then
         set next
         return pat
   if !(← newline) && (← sees "(") then

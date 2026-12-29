@@ -3,11 +3,17 @@ import Oath.Source.Parser
 namespace Oath.Source.Reader
 set_option backward.match.sparseCases false
 
-/- A header stops before the body's `{`. Parentheses, arguments, and
-   indices reset this flag. The other argument is the binding threshold.
+/- A header stops before the body's `{`. Direct `if` conditions may
+   also test a constructor. Parentheses, arguments and indices reset
+   the mode. The other argument is the binding threshold.
    Thresholds 0, 1, 2 allow assignment, range, `??` respectively.
    Larger thresholds select the Blood Pratt levels below. -/
-abbrev Sub := Bool → Nat → P Expr
+inductive Mode where
+  | value
+  | header
+  | condition (preferFields : Bool)
+
+abbrev Sub := Mode → Nat → P Expr
 
 def level (op : Token) : Nat :=
   if op.is "||" then 1 else if op.is "&&" then 2 else if op.is "is" then 3
@@ -32,26 +38,26 @@ private def prefixIsName : List Token → Bool
     else if t.is "||" then !rest.head?.any (·.is "->")
     else level t != 0 || t.oneOf ["else","requires","ensures",",","]",")","}",";","=>","??","..","="]
 
-private def newStatement (op : Token) (rest : List Token) :=
-  op.line && rest.head?.any (fun t =>
-    t.gap.isEmpty && (op.is "-" || (op.is "is" && t.is "(")))
+private def lineMinus (op : Token) (rest : List Token) :=
+  op.line && op.is "-" && rest.head?.any (·.gap.isEmpty)
 
 -- A binary RHS must bind strictly tighter. `is` consumes a pattern
 -- instead of a right operand and may itself be followed by another test.
-private def infixes (sub : Sub) (ctors : Bool) (power : Nat) : Nat → Expr → P Expr
+private def infixes (sub : Sub) (mode : Mode) (power : Nat) : Nat → Expr → P Expr
   | 0, _ => failure
   | n+1, left => do
     let op::rest ← get | return left
     let k := level op
-    if k == 0 || k + 2 < power || compound op rest || newStatement op rest then return left
+    if k == 0 || k + 2 < power || compound op rest || lineMinus op rest then return left
+    if k == 3 && !isTest (op::rest) then return left
     set rest
     let e ← if k == 3 then do
-        let p ← pattern ctors
+        let p ← pattern (mode matches .value)
         pure (Expr.test left p)
       else do
-        let right ← sub ctors (k+3)
+        let right ← sub mode (k+3)
         pure (Expr.binary op.text left right)
-    infixes sub ctors power n e
+    infixes sub mode power n e
 
 def inclusive : P Bool := do
   expect ".."
@@ -63,27 +69,27 @@ private def place : Expr → Bool
   | .field e _ | .index e _ => place e
   | _ => false
 
-private def operators (sub : Sub) (ctors : Bool) (power : Nat) (head : Expr) : P Expr := do
-  let mut left ← infixes sub ctors power scanSteps head
+private def operators (sub : Sub) (mode : Mode) (power : Nat) (head : Expr) : P Expr := do
+  let mut left ← infixes sub mode power scanSteps head
   if power > 2 then return left
   if ← eat "??" then
     -- Coalescing associates right, below the entire operator chain.
-    left := .binary (bytes "??") left (← sub ctors 2)
+    left := .binary (bytes "??") left (← sub mode 2)
   if power > 1 then return left
   if !(← newline) && (← sees "..") then
     let inc ← inclusive
-    let right ← sub ctors 2
+    let right ← sub mode 2
     guard (!(← sees "..") || (← newline))
     return .range left right inc
   if power > 0 then return left
   let op::rest ← get | return left
   if op.is "=" then
     set rest
-    return .assign op.text left (← sub ctors 0)
+    return .assign op.text left (← sub mode 0)
   if compound op rest then
     guard (place left)
     set rest.tail
-    return .assign (op.text ++ [61]) left (← sub ctors 0)
+    return .assign (op.text ++ [61]) left (← sub mode 0)
   return left
 
 def label : P (Option Bytes) := do
@@ -98,7 +104,7 @@ private def arguments (sub : Sub) : P (List (Binder × Option Bytes × Expr)) :=
   let args ← separated ")" (do
     let key ← label
     let mode ← if key.isSome then pure Binder.view else binder
-    return (mode,key,← sub true 0))
+    return (mode,key,← sub .value 0))
   let named := args.dropWhile fun a => a.2.1.isNone
   guard (named.all (fun a => a.2.1.isSome) && distinct (named.filterMap (·.2.1)))
   return args
@@ -119,10 +125,10 @@ private def applied (base : Expr) (args : List Ty) :=
 
 private def index (sub : Sub) (base : Expr) : P Expr := do
   expect "["
-  let lo ← if ← sees ".." then pure none else some <$> sub true 2
+  let lo ← if ← sees ".." then pure none else some <$> sub .value 2
   if ← sees ".." then
     let inc ← inclusive
-    let hi ← if ← sees "]" then pure none else some <$> sub true 2
+    let hi ← if ← sees "]" then pure none else some <$> sub .value 2
     guard (!inc || hi.isSome)
     expect "]"
     return .slice base lo hi inc
@@ -133,12 +139,38 @@ private def index (sub : Sub) (base : Expr) : P Expr := do
 def construct (sub : Sub) (head : Expr) : P Expr := do
   let (fields,update) ← recordBody (do
     let key ← identifier
-    let value ← if ← eat ":" then sub true 0 else pure (Expr.name key)
-    return (key,value)) (sub true 0)
+    let value ← if ← eat ":" then sub .value 0 else pure (Expr.name key)
+    return (key,value)) (sub .value 0)
   guard (distinct (fields.map Prod.fst))
   return .construct head fields update
 
-private def suffixes (sub : Sub) (ctors : Bool) : Nat → Expr → P Expr
+-- Look through a balanced brace without consuming its contents.
+private def braceBeforeTest : List Token → Nat → Bool
+  | [], _ => false
+  | t::ts, depth =>
+    if t.is "}" && depth == 0 then isTest ts
+    else braceBeforeTest ts (if t.is "{" then depth+1 else if t.is "}" then depth-1 else depth)
+
+-- Only an undotted `is` ends the search for the first constructor
+-- tested by an `if`. In `a.is && Pair { x } is ...`, `is` is a member.
+private def ifFields : List Token → Nat → Bool → Bool
+  | [], _, _ => false
+  | t::ts, depth, dotted =>
+    if depth == 0 && (t.is ";" || (!dotted && t.is "is")) then false
+    else if depth == 0 && t.is "{" then braceBeforeTest ts 0
+    else if t.oneOf ["(","[","{"] then ifFields ts (depth+1) false
+    else if t.oneOf [")","]","}"] then depth != 0 && ifFields ts (depth-1) false
+    else ifFields ts depth (t.is ".")
+
+private def allowsFields (fields : List Token) : Mode → Bool
+  | .value => true
+  | .header => false
+  | .condition prefer =>
+    (fieldMarker fields).any fun t =>
+      if t.is "}" then prefer && braceBeforeTest fields 0
+      else t.oneOf [":",",",".."] && (prefer || braceBeforeTest fields 0)
+
+private def suffixes (sub : Sub) (mode : Mode) : Nat → Expr → P Expr
   | 0, _ => failure
   | n+1, e => do
     let t::rest ← get | return e
@@ -149,34 +181,50 @@ private def suffixes (sub : Sub) (ctors : Bool) : Nat → Expr → P Expr
       let k ← member
       let types ← typeArgs
       if !(← newline) && (← sees "(") then
-        return ← suffixes sub ctors n (.method e k types (← arguments sub))
-      return ← suffixes sub ctors n (applied (.field e k) types)
+        return ← suffixes sub mode n (.method e k types (← arguments sub))
+      return ← suffixes sub mode n (applied (.field e k) types)
     if t.is "?" then
       set rest
-      return ← suffixes sub ctors n (.propagate e)
+      return ← suffixes sub mode n (.propagate e)
     if t.line then return e
-    if t.is "[" then return ← suffixes sub ctors n (← index sub e)
+    if t.is "[" then return ← suffixes sub mode n (← index sub e)
     if t.is "(" then
       if let .propagate _ := e then failure
-      return ← suffixes sub ctors n (.call e (← arguments sub))
-    if ctors && t.is "{" then
+      return ← suffixes sub mode n (.call e (← arguments sub))
+    if t.is "{" && allowsFields rest mode then
       match e with
       | .name _ | .field .. | .applyTypes .. | .variant _ =>
-        return ← suffixes sub ctors n (← construct sub e)
+        return ← suffixes sub mode n (← construct sub e)
       | _ => return e
     return e
+
+private def iterationSource (sub : Sub) (mode : Mode) : P Expr := do
+  let src ← sub mode 2
+  if ← sees ".." then
+    let inc ← inclusive
+    return .range src (← sub mode 2) inc
+  return src
 
 private def array (sub : Sub) : P Expr := do
   expect "["
   if ← eat "]" then return .array []
-  let first ← sub true 0
+  let first ← sub .value 0
   if ← eat ";" then
     let n ← size
     guard (n > 0)
     expect "]"
     return .repeat first n
+  if ← eat "for" then
+    let p ← pattern true
+    let ty ← annotation
+    expect "in"
+    let access ← if ← eat "move" then pure Binder.move else pure Binder.view
+    let src ← iterationSource sub .value
+    let filter ← if ← eat "if" then some <$> sub .value 0 else pure none
+    expect "]"
+    return .comprehension first p ty access src filter
   sep "]"
-  return .array (first :: (← separated "]" (sub true 0)))
+  return .array (first :: (← separated "]" (sub .value 0)))
 
 private def binding (sub : Sub) : P Expr := do
   let asserted := (← sees "assert") && !(← nextIs "=") && !(← nextIs ":")
@@ -184,12 +232,12 @@ private def binding (sub : Sub) : P Expr := do
   let p ← pattern true
   let ty ← annotation
   expect "="
-  let value ← sub true 0
+  let value ← sub .value 0
   let mut fallback := none
   if ← eat "else" then
     guard (!asserted && (← sees "{"))
     if let .name _ := p then failure
-    let body ← sub true 14
+    let body ← sub .value 14
     guard (body matches .block _)
     fallback := some body
   return .binding p ty value asserted fallback
@@ -203,8 +251,8 @@ private def blockItems (sub : Sub) : Nat → Bool → List Expr → P Expr
     let t::rest ← get | failure
     if t.oneOf ["defer","errdefer"] then
       guard (!rest.head?.any (fun u => !u.line && !u.oneOf ["=",".",":","}",";"]))
-    let tightMinus := previous && t.is "-" && newStatement t rest
-    let stmt ← if ← eat "let" then binding sub else sub true 0
+    let tightMinus := previous && lineMinus t rest
+    let stmt ← if ← eat "let" then binding sub else sub .value 0
     let semi ← eat ";"
     guard ((← sees "}") || (!tightMinus && (semi || (← newline))))
     let hasElse := stmt matches .binding _ _ _ _ (some _)
@@ -220,67 +268,64 @@ private def ifExpr (sub : Sub) : Nat → P Expr
   | 0 => failure
   | n+1 => do
     expect "if"
-    let cond ← sub false 0
+    let cond ← sub (.condition (ifFields (← get) 0 false)) 0
     let yes ← block sub
     if ← eat "else" then
       let no ← if ← sees "if" then ifExpr sub n else block sub
       return .branch cond yes (some no)
     return .branch cond yes none
 
-private def control (sub : Sub) (ctors : Bool) : P Expr := do
+private def control (sub : Sub) (mode : Mode) : P Expr := do
   if ← sees "if" then return ← ifExpr sub maxDepth
-  if ← eat "while" then return .whileLoop (← sub false 0) (← block sub)
+  if ← eat "while" then return .whileLoop (← sub .header 0) (← block sub)
   if ← eat "for" then
     let p ← pattern true
     let ty ← annotation
     expect "in"
-    let mode ← binder
-    let mut src ← sub false 2
-    if ← sees ".." then
-      let inc ← inclusive
-      src := .range src (← sub false 2) inc
+    let access ← binder
+    let src ← iterationSource sub .header
     let body ← block sub
     let other ← if ← eat "else" then some <$> block sub else pure none
-    return .forLoop p ty mode src body other
+    return .forLoop p ty access src body other
   if ← eat "loop" then
     let state ← if ← eat "(" then separated ")" (do
         let name ← identifier
         let ty ← annotation
         expect "="
-        return (name,ty,← sub true 0))
+        return (name,ty,← sub .value 0))
       else pure []
     return .loop state (← block sub)
   if ← eat "match" then
-    let value ← sub false 0
+    let value ← sub .header 0
     expect "{"
     let arms ← nonempty "}" (do
       let p ← pattern true
-      let cond ← if ← eat "if" then some <$> sub true 0 else pure none
+      let cond ← if ← eat "if" then some <$> sub .value 0 else pure none
       expect "=>"
-      return (p,cond,← sub true 0))
+      return (p,cond,← sub .value 0))
     return .cases value arms
-  if ← eat "assert" then return .check (← sub ctors 0)
+  if ← eat "assert" then return .check (← sub mode 0)
   if ← eat "continue" then
-    if ← eat "(" then return .next (← separated ")" (sub true 0))
+    if ← eat "(" then return .next (← separated ")" (sub .value 0))
     return .next []
   let t ← pop
   guard (t.oneOf ["break","return"])
-  let empty := (← get).head?.any (fun a => a.line || a.oneOf ["}",";",",",")"])
-  let value ← if empty then pure none else some <$> sub ctors 0
+  let empty := (← get).head?.all (fun a => a.line || a.oneOf ["}",";",",",")","]"])
+  let value ← if empty then pure none else some <$> sub mode 0
   return if t.is "break" then .exit value else .ret value
 
-private def atom (sub : Sub) (ctors : Bool) : P Expr := do
+private def atom (sub : Sub) (mode : Mode) : P Expr := do
   let t ← peek
   if t.oneOf ["if","for","loop","match","while","continue","return","break"] then
-    return ← control sub ctors
+    return ← control sub mode
   if t.is "assert" then
     if let _::u::rest ← get then
       let operand := isName u || literal u || u.oneOf ["self","Self","if","match","loop","!","-","~","(","["] ||
         (u.is "." && !u.line && !u.gap.isEmpty)
-      if operand && !compound u rest then return ← control sub ctors
+      if operand && !compound u rest then return ← control sub mode
   if t.is "{" then return ← block sub
   if t.is "[" then return ← array sub
-  if ← eat "(" then return ← tuple (sub true 0) Expr.tuple false
+  if ← eat "(" then return ← tuple (sub .value 0) Expr.tuple false
   if ← eat "." then
     if ← sees "{" then return ← construct sub (.variant [])
     return .variant (← member)
@@ -297,23 +342,24 @@ private def atom (sub : Sub) (ctors : Bool) : P Expr := do
     (← sees "{")))
   return applied (.name t.text) (← typeArgs)
 
-private def operand (sub : Sub) (ctors : Bool) : P Expr := do
+private def operand (sub : Sub) (mode : Mode) : P Expr := do
   let ops ← gather (do
     let t::rest ← get | failure
     return !t.oneOf ["!","~","-"] || (t.is "-" &&
       rest.head?.any (fun u => [Kind.integer,.float,.signedMin].contains u.kind))) pop scanSteps []
   let moved ← eat "move"
-  let head ← atom sub ctors
-  let strong ← suffixes sub ctors scanSteps head
+  let head ← atom sub mode
+  let strong ← suffixes sub mode scanSteps head
   let arg := if moved then Expr.unary (bytes "move") strong else strong
   return ops.reverse.foldl (fun x op => Expr.unary op.text x) arg
 
 def readExpr : Nat → Sub
   | 0, _, _ => failure
-  | n+1, ctors, power => do
-    let head ← operand (readExpr n) ctors
-    operators (readExpr n) ctors power head
+  | n+1, mode, power => do
+    let head ← operand (readExpr n) mode
+    operators (readExpr n) mode power head
 
-def expr := readExpr maxDepth
+def subExpr := readExpr maxDepth
+def expr (ctors : Bool) := subExpr (if ctors then .value else .header)
 
 end Oath.Source.Reader
