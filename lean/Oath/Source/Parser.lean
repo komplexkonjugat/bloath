@@ -188,23 +188,87 @@ def isTest : List Token → Bool
   | t::ts => t.is "is" && !(t.line && ts.head?.any (fun u =>
       u.is ":" || (u.is "(" && u.gap.isEmpty)))
 
-def fieldMarker (fields : List Token) := (fields.dropWhile isName).head?
+-- Headers reserve a brace for the body. Only direct `if` conditions
+-- use the constructor preference, including in their `is` patterns.
+inductive Mode where
+  | value
+  | header
+  | condition (preferFields : Bool)
 
--- Called only after a successful field parse. Before a second brace on
--- a new line, `{}` and newline-opened shorthand belong to the body.
--- Skip shorthand names to find the first explicit field marker or `}`.
-private def patFieldsFollow (start : List Token) : List Token → Bool
-  | [] => false
-  | next@(after::_) =>
-    if !after.is "{" then after.oneOf ["&&","||","|"] || isTest next
-    else if !after.line then true
-    else match start with
-      | [] => false
-      | brace::fields =>
-        (!brace.line && !fields.head?.any (·.is "}")) ||
-          (fieldMarker fields).any (·.oneOf [":",",",".."])
+inductive BraceShape where
+  | fields
+  | shorthand
+  | other
 
-private def patAtom (sub : P Pattern) (braces : Bool) : P Pattern := do
+-- Look just past `{`. Only a newline can separate shorthand names
+-- without a comma. A range in a body, e.g. `lo..hi`, is not an update.
+def braceShape : List Token → BraceShape
+  | [] => .other
+  | t::ts =>
+    if t.is "}" then .shorthand
+    else if t.is ".." then
+      if ts.head?.any (·.is "=") then .other else .fields
+    else if !isName t then .other
+    else match ts with
+      | [] => .other
+      | u::rest =>
+        if u.is "," then .fields
+        else if u.is ":" then
+          if rest.head?.any (·.is ":") then .other else .fields
+        else if u.is "}" then .shorthand
+        else if u.line then braceShape ts else .other
+
+-- Starting after `{`, return the suffix after its matching `}`.
+-- An unclosed brace has no following tokens and fails at consumption.
+def afterBrace : List Token → Nat → List Token
+  | [], _ => []
+  | t::ts, depth =>
+    if t.is "}" && depth == 0 then ts
+    else afterBrace ts (if t.is "{" then depth+1 else if t.is "}" then depth-1 else depth)
+
+-- A tight newline-leading `|` may start a closure after the body.
+-- Probe the parameter list only; closures remain unsupported. A lone
+-- untyped parameter with a newline before the second pipe stays infix.
+private def pipeParams : Nat → Bool → P Unit
+  | 0, _ => failure
+  | n+1, first => do
+    let t ← pop
+    let hasBinder := t.oneOf ["mut","move"] || (t.is "view" &&
+      (← get).head?.any (fun u => !u.line && (isName u || u.is "_")))
+    let name ← if hasBinder then pop else pure t
+    guard (isName name || name.is "_")
+    let ty ← annotation
+    sep "|"
+    let bar::rest ← get | failure
+    if !bar.is "|" then return ← pipeParams n false
+    guard (!bar.line || !first || hasBinder || ty.isSome)
+    guard (!rest.head?.any (fun u => u.is "=" && u.gap.isEmpty))
+
+def linePipe (op : Token) (rest : List Token) :=
+  op.line && op.is "|" && rest.head?.any (·.gap.isEmpty) &&
+    ((pipeParams scanSteps true).run rest).isSome
+
+private def patFieldsFollow (mode : Mode) (brace : Token) (fields : List Token) : Bool := Id.run do
+  let next := afterBrace fields 0
+  let after::rest := next | return false
+  if after.oneOf ["&&","||"] then return true
+  if after.is "{" then
+    if !after.line then return true
+    return match braceShape fields with
+      | .fields => true
+      | .shorthand => !brace.line && !fields.head?.any (·.is "}")
+      | .other => false
+  let pipe := after.is "|"
+  let direct := mode matches .condition _
+  if !direct && !pipe then return false
+  let test := direct && isTest next
+  let prefer := mode matches .condition true
+  return match braceShape fields with
+    | .fields => test || pipe || prefer
+    | .shorthand => (prefer && test) || (pipe && !linePipe after rest)
+    | .other => false
+
+private def patAtom (sub : P Pattern) (mode : Mode) : P Pattern := do
   if ← eat "_" then return .wild
   if ← eat "(" then return ← tuple sub Pattern.tuple true
   if ← eat "-" then
@@ -224,25 +288,20 @@ private def patAtom (sub : P Pattern) (braces : Bool) : P Pattern := do
     let _ ← pop
     return false) member scanSteps []
   let p := (if leading then [[]] else []) ++ head::tail
-  if ← sees "{" then
-    if braces then return ← patRecord sub p
-    -- In a header the brace may instead be the body. Commit only
-    -- when the pattern fields have an unambiguous continuation.
-    let saved ← get
-    if let some (pat,next) := (patRecord sub p).run saved then
-      if patFieldsFollow saved next then
-        set next
-        return pat
+  -- Decide before parsing: malformed fields cannot fall back to a body.
+  if let brace::fields ← get then
+    if brace.is "{" && ((mode matches .value) || patFieldsFollow mode brace fields) then
+      return ← patRecord sub p
   if !(← newline) && (← sees "(") then
     expect "("
     return .variant p (← nonempty ")" sub)
   if leading || !tail.isEmpty then return .variant p []
   return .name head
 
-def readPattern : Nat → Bool → P Pattern
+def readPattern : Nat → Mode → P Pattern
   | 0, _ => failure
-  | n+1, braces => do
-    let choices ← series "|" (patAtom (readPattern n true) braces)
+  | n+1, mode => do
+    let choices ← series "|" (patAtom (readPattern n .value) mode)
     if let [p] := choices then return p
     return .alternatives choices
 

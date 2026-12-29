@@ -100,6 +100,29 @@ private def variantBodies : IO Unit := do
     let s := "if x is .A" ++ fields ++ "\n{ 1u32 }"
     require s!"variant fields before the body: {s}" (parseExpr (bytes s)
       matches some (.branch (.test _ (.record ..)) (.block [.literal _]) none))
+  for body in ["{ a }", "{}"] do
+    let tail := " x is .A " ++ body ++ " is _\n{ 42 } }"
+    require s!"test the completed if with body {body}" (parseExpr (bytes ("{ if" ++ tail))
+      matches some (.block [.test (.branch (.test _ (.variant _ [])) (.block _) none) .wild,
+        .block [.literal _]]))
+    require s!"test the completed while with body {body}" (parseExpr (bytes ("{ while" ++ tail))
+      matches some (.block [.test (.whileLoop (.test _ (.variant _ [])) (.block _)) .wild,
+        .block [.literal _]]))
+  require "explicit fields before a second if test"
+    (parseExpr (bytes "if x is .A { a: 1 } is true\n{ 42 }")
+      matches some (.branch (.test (.test _ (.record ..)) (.literal _)) (.block [.literal _]) none))
+  require "shorthand fields after a tested constructor"
+    (parseExpr (bytes "if E.V { a: 1 } is E.V { a } is true { 42 }")
+      matches some (.branch (.test (.test (.construct ..) (.record ..)) (.literal _)) _ none))
+  require "range in the branch body after a tested constructor"
+    (parseExpr (bytes "if E.V { x: 1 } is E.V { .. } && b { lo..hi; () }")
+      matches some (.branch (.binary _ (.test (.construct ..) (.record ..)) (.name _))
+        (.block [.range _ _ false, .tuple []]) none))
+  require "an inclusive range cannot mark a record update"
+    ((lex (bytes "{ ..=hi }")).any fun s => Reader.braceShape s.tokens.tail matches .other)
+  require "explicit fields before pipe alternatives"
+    (parseExpr (bytes "if x is .A { a, }\n|B| C { 2 }")
+      matches some (.branch (.test _ (.alternatives [.record ..,_,_])) _ none))
 
 private def contextualIs : Bool := Id.run do
   let some (.construct _ [(a,.literal one),(key,.literal two)] none) :=
@@ -119,6 +142,10 @@ def tests : IO Unit := do
   require "source control flow, patterns, calls and slices" controls
   require "view precedence and qualified buf path" typeHeads
   require "is as a field name, infix test and dotted member" contextualIs
+  require "newline .Self projects a field before a leading-dot variant"
+    (match parseExpr (bytes "{ x\n.Self\n.Some }") with
+    | some (.block [.field (.name x) k, .variant v]) => [x,k,v] == ["x","Self","Some"].map bytes
+    | _ => false)
   variantBodies
   require "move binds the comprehension source" (parseExpr (bytes "[x for x in move a.xs if x.ok]")
     matches some (.comprehension _ _ _ .move (.field ..) (some (.field ..))))
@@ -132,12 +159,14 @@ def tests : IO Unit := do
     matches some (.package (.construct _ [_] none)))
   for s in ["fail(MyErr { code: 7u64 })", "fail .Err", "fail .Err(1)", "fail -1", "fail[0]",
       "try(ok_fn())", "try -1", "try .Ok", "try[0]", "defer(v = 2u64)", "errdefer(out = 77u64)",
-      "defer -1"] do
+      "defer -1", "scope(max_concurrency = 4)\n{ 42 }", "with_timeout(std.time.seconds(1))\n{ 42u64 }",
+      "scope(42)", "with_timeout(42)", "scope { x }", "with_timeout { x }", "let v = assert?"] do
     require s!"unsupported control head: {s}" (parse (bytes ("fn f() { " ++ s ++ " }"))).isNone
   for s in ["// π\nfn var(use: u8) { let x = use // comment\n x += 1; x }",
       "/// Example\r\n@oath\nfn f(){ r#\"the \\ is literal\"# }",
       "fn f(){ fail -= 1; try |= 1; fail.member; try?; defer = 2; errdefer.field; [fail,try] }",
       "fn f(){ r#fail(x); r#try(x); r#defer(x); r#errdefer(x); let x = defer(y) }",
+      "fn f(){ r#scope(x); r#with_timeout(x); obj.scope(x); g(scope, with_timeout, assert) }",
       "fn f(){ let x = 1\n-2 }", "fn f(){ let x = 1;\n-2\nx }", "fn f(){ let x = 1\n- 2\nx }",
       "fn f(@unused a: u8, b: u8 = 1u8) {}",
       "fn f(a: u64 = 1\n is: u64 = 2) { g(a: 1\n is: 2) }", "fn f(){ [return]; loop { [break] } }",
@@ -149,6 +178,9 @@ def tests : IO Unit := do
       "/// no target", "fn f(){\n/// misplaced\nx }", "fn f(x: simd<f32,0>){}",
       "fn r#fail() {}\nfn f(){fail()}", "fn f() -> i64 { let x = 1i64\n -2i64\n x }",
       "fn f(){ x\n-y; z }", "fn f(){ _ = x }", "bundle Empty = {}",
+      "fn f(){ while x is .A { a: 1 } is true\n{ 42 } }", "fn f(){ if x is .A { a\n a }\n{ 42 } }",
+      "fn f(){ if { x } is 1 && Pair { a: 1 } == p { true } else { false } }",
+      "fn f(){ if x is .A { a }\n|y| y }",
       "fn f(@unused x: u8 = 1u8) {}", "fn f(x: buf<u8, u16>) {}",
       "fn f(){ /* block */ }", "fn f(){x as u64}", "fn f(){x = 0 x}", "fn f(x: u8, x: u8){}",
       "fn f() requires { x }", "fn f() ensures { r => r }", "fn f(){x} junk", "fn f(){x]"] do

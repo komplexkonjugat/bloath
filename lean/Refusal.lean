@@ -110,6 +110,19 @@ theorem source_statement :
 theorem source_default :
     (Source.parse (bytes "fn f(@unused x: u8 = 1u8) {}")).isNone = true := by decide +kernel
 
+theorem source_heads :
+    (parseExpr (bytes "{ scope(max_concurrency = 4)\n{ 42 } }")).isNone = true ∧
+    (parseExpr (bytes "{ with_timeout(std.time.seconds(1))\n{ 42u64 } }")).isNone = true ∧
+    (parseExpr (bytes "scope(42)")).isNone = true ∧
+    (parseExpr (bytes "with_timeout(42)")).isNone = true ∧
+    (parseExpr (bytes "{ let v = assert? }")).isNone = true := by decide +kernel
+
+theorem source_braces :
+    (parseExpr (bytes "{ while x is .A { a: 1 } is true\n{ 42 } }")).isNone = true ∧
+    (parseExpr (bytes "{ if x is .A { a\n a }\n{ 42 } }")).isNone = true ∧
+    (parseExpr (bytes "if { x } is 1 && Pair { a: 1 } == p { true } else { false }")).isNone =
+      true := by decide +kernel
+
 end
 
 section
@@ -2025,6 +2038,8 @@ end Refusal
 #print axioms Refusal.source_defer
 #print axioms Refusal.source_statement
 #print axioms Refusal.source_default
+#print axioms Refusal.source_heads
+#print axioms Refusal.source_braces
 
 open Lean in
 run_cmd
@@ -2042,6 +2057,7 @@ run_cmd
               ``Refusal.source_syntax,
               ``Refusal.source_prefix, ``Refusal.source_defer,
               ``Refusal.source_statement, ``Refusal.source_default,
+              ``Refusal.source_heads, ``Refusal.source_braces,
               ``Refusal.batch_spans, ``Refusal.batch_mirror, ``Refusal.batch_link,
               ``Refusal.batch_shared, ``Refusal.batch_project,
               ``Refusal.batch_release_links, ``Refusal.batch_release_covered, ``Refusal.batch_release_wide,

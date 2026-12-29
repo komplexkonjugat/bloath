@@ -3,16 +3,9 @@ import Oath.Source.Parser
 namespace Oath.Source.Reader
 set_option backward.match.sparseCases false
 
-/- A header stops before the body's `{`. Direct `if` conditions may
-   also test a constructor. Parentheses, arguments and indices reset
-   the mode. The other argument is the binding threshold.
+/- Parentheses, arguments and indices reset the header mode.
    Thresholds 0, 1, 2 allow assignment, range, `??` respectively.
    Larger thresholds select the Blood Pratt levels below. -/
-inductive Mode where
-  | value
-  | header
-  | condition (preferFields : Bool)
-
 abbrev Sub := Mode → Nat → P Expr
 
 def level (op : Token) : Nat :=
@@ -48,11 +41,12 @@ private def infixes (sub : Sub) (mode : Mode) (power : Nat) : Nat → Expr → P
   | n+1, left => do
     let op::rest ← get | return left
     let k := level op
-    if k == 0 || k + 2 < power || compound op rest || lineMinus op rest then return left
+    if k == 0 || k + 2 < power || compound op rest || lineMinus op rest || linePipe op rest then
+      return left
     if k == 3 && !isTest (op::rest) then return left
     set rest
     let e ← if k == 3 then do
-        let p ← pattern (mode matches .value)
+        let p ← pattern mode
         pure (Expr.test left p)
       else do
         let right ← sub mode (k+3)
@@ -144,31 +138,35 @@ def construct (sub : Sub) (head : Expr) : P Expr := do
   guard (distinct (fields.map Prod.fst))
   return .construct head fields update
 
--- Look through a balanced brace without consuming its contents.
-private def braceBeforeTest : List Token → Nat → Bool
-  | [], _ => false
-  | t::ts, depth =>
-    if t.is "}" && depth == 0 then isTest ts
-    else braceBeforeTest ts (if t.is "{" then depth+1 else if t.is "}" then depth-1 else depth)
+private def canHead (t : Token) (afterDot : Bool) : Bool :=
+  match t.kind with
+  | .string | .byteString | .character => false
+  | .integer | .float | .signedMin => afterDot
+  | _ => !t.oneOf ["]","?"] && (afterDot || !t.oneOf ["true","false"])
 
 -- Only an undotted `is` ends the search for the first constructor
 -- tested by an `if`. In `a.is && Pair { x } is ...`, `is` is a member.
-private def ifFields : List Token → Nat → Bool → Bool
-  | [], _, _ => false
-  | t::ts, depth, dotted =>
-    if depth == 0 && (t.is ";" || (!dotted && t.is "is")) then false
-    else if depth == 0 && t.is "{" then braceBeforeTest ts 0
-    else if t.oneOf ["(","[","{"] then ifFields ts (depth+1) false
-    else if t.oneOf [")","]","}"] then depth != 0 && ifFields ts (depth-1) false
-    else ifFields ts depth (t.is ".")
+private def ifFields (input : List Token) := scan input 0 none false
+where
+  scan : List Token → Nat → Option Token → Bool → Bool
+    | [], _, _, _ => false
+    | t::ts, depth, prev, afterDot =>
+      let dotted := prev.any (·.is ".")
+      if depth == 0 && (t.is ";" || (!dotted && t.is "is")) then false
+      else if depth == 0 && t.is "{" then
+        prev.any (fun u => canHead u afterDot) && isTest (afterBrace ts 0)
+      else if t.oneOf ["(","[","{"] then scan ts (depth+1) (some t) dotted
+      else if t.oneOf [")","]","}"] then depth != 0 && scan ts (depth-1) (some t) dotted
+      else scan ts depth (some t) dotted
 
 private def allowsFields (fields : List Token) : Mode → Bool
   | .value => true
   | .header => false
   | .condition prefer =>
-    (fieldMarker fields).any fun t =>
-      if t.is "}" then prefer && braceBeforeTest fields 0
-      else t.oneOf [":",",",".."] && (prefer || braceBeforeTest fields 0)
+    match braceShape fields with
+    | .fields => prefer || isTest (afterBrace fields 0)
+    | .shorthand => prefer && isTest (afterBrace fields 0)
+    | .other => false
 
 private def suffixes (sub : Sub) (mode : Mode) : Nat → Expr → P Expr
   | 0, _ => failure
@@ -176,7 +174,7 @@ private def suffixes (sub : Sub) (mode : Mode) : Nat → Expr → P Expr
     let t::rest ← get | return e
     if t.is "." then
       if t.line && rest.head?.any (fun u =>
-          u.is "{" || u.text.head?.any (fun c => c ≥ 65 && c ≤ 90)) then return e
+          u.is "{" || (isName u && u.text.head?.any (fun c => c ≥ 65 && c ≤ 90))) then return e
       set rest
       let k ← member
       let types ← typeArgs
@@ -215,7 +213,7 @@ private def array (sub : Sub) : P Expr := do
     expect "]"
     return .repeat first n
   if ← eat "for" then
-    let p ← pattern true
+    let p ← pattern .value
     let ty ← annotation
     expect "in"
     let access ← if ← eat "move" then pure Binder.move else pure Binder.view
@@ -229,7 +227,7 @@ private def array (sub : Sub) : P Expr := do
 private def binding (sub : Sub) : P Expr := do
   let asserted := (← sees "assert") && !(← nextIs "=") && !(← nextIs ":")
   if asserted then expect "assert"
-  let p ← pattern true
+  let p ← pattern .value
   let ty ← annotation
   expect "="
   let value ← sub .value 0
@@ -268,7 +266,7 @@ private def ifExpr (sub : Sub) : Nat → P Expr
   | 0 => failure
   | n+1 => do
     expect "if"
-    let cond ← sub (.condition (ifFields (← get) 0 false)) 0
+    let cond ← sub (.condition (ifFields (← get))) 0
     let yes ← block sub
     if ← eat "else" then
       let no ← if ← sees "if" then ifExpr sub n else block sub
@@ -279,7 +277,7 @@ private def control (sub : Sub) (mode : Mode) : P Expr := do
   if ← sees "if" then return ← ifExpr sub maxDepth
   if ← eat "while" then return .whileLoop (← sub .header 0) (← block sub)
   if ← eat "for" then
-    let p ← pattern true
+    let p ← pattern .value
     let ty ← annotation
     expect "in"
     let access ← binder
@@ -299,7 +297,7 @@ private def control (sub : Sub) (mode : Mode) : P Expr := do
     let value ← sub .header 0
     expect "{"
     let arms ← nonempty "}" (do
-      let p ← pattern true
+      let p ← pattern .value
       let cond ← if ← eat "if" then some <$> sub .value 0 else pure none
       expect "=>"
       return (p,cond,← sub .value 0))
@@ -320,7 +318,7 @@ private def atom (sub : Sub) (mode : Mode) : P Expr := do
     return ← control sub mode
   if t.is "assert" then
     if let _::u::rest ← get then
-      let operand := isName u || literal u || u.oneOf ["self","Self","if","match","loop","!","-","~","(","["] ||
+      let operand := isName u || literal u || u.oneOf ["self","Self","if","match","loop","!","-","~","(","[","?"] ||
         (u.is "." && !u.line && !u.gap.isEmpty)
       if operand && !compound u rest then return ← control sub mode
   if t.is "{" then return ← block sub
@@ -338,6 +336,7 @@ private def atom (sub : Sub) (mode : Mode) : P Expr := do
   if literal t then return .literal t.text
   guard (isName t || t.is "self" || (t.is "Self" && (← sees ".")))
   if t.oneOf ["fail","try"] then guard (prefixIsName (← get))
+  guard (!(t.oneOf ["scope","with_timeout"] && (← sees "(")))
   guard (!(t.oneOf ["quote","provide","scope","fork","all","race","race_ok","with_timeout"] &&
     (← sees "{")))
   return applied (.name t.text) (← typeArgs)

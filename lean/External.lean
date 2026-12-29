@@ -555,7 +555,7 @@ def main (args : List String) : IO Unit := do
           "is_precedence","view_precedence","variant_blocks"].all
             (fun n => generic.contains s!"Oath.Source.{n}") &&
       ["grouping","contract","token","escape","unclosed","trailing","syntax",
-        "prefix","defer","statement","default"].all
+        "prefix","defer","statement","default","heads","braces"].all
         (fun n => generic.contains s!"Refusal.source_{n}") do
     throw (IO.userError "incomplete constructive Blood source reader or refusal controls")
   unless ["operands_typed","underflow","mismatch","effect_preserves","chosen_lane","scalar_choice",
