@@ -1,6 +1,7 @@
 import Oath
 import Oath.GraphFrame
-import Lean
+import Lean.Elab.Deriving.ToExpr
+import Lean.Util.CollectAxioms
 
 /- Reusable artifact reification and segmented kernel reductions.
    The reader selects literal inputs. Every claimed intermediate value,
