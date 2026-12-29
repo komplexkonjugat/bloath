@@ -15,7 +15,7 @@ fn view_comparison(p: Program, q: Program, pair: PairSubject, opt: EquivOptions,
     let a = meter.approve_views(opt.left.manifest,view_manifest(opt.left.manifest)?,library)?
     meter.side = "right "
     let b = meter.approve_views(opt.right.manifest,view_manifest(opt.right.manifest)?,library)?
-    require_common_spec(a.prefix,b.prefix)?
+    require_common_spec(opt.expected,a.claim,b.claim,a.prefix,b.prefix)?
     let left = view_side(p,pair.left,move a,trace(p)?,.Some(opt.expected.clone()))?
     let right = view_side(q,pair.right,move b,trace(q)?,.Some(opt.expected.clone()))?
     // Both closures have one leaf. Normalize definition ids by their role

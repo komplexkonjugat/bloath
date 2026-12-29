@@ -5,9 +5,11 @@ namespace oath
 
 // Equal hashes can survive an unrelated edit to a specification module.
 // Composition also needs one common ordered declaration prefix.
-fn require_common_spec(a: Vec<oath.core.Segment>, b: Vec<oath.core.Segment>)
+fn require_common_spec(expected: str, left: str, right: str, a: Vec<oath.core.Segment>, b: Vec<oath.core.Segment>)
     fails { Problem }
 {
+    require_oath(expected,left)?
+    require_oath(expected,right)?
     let bad = Problem { why: "equiv requires a shared specification graph" }
     if a.len() != b.len() { fail bad }
     for i in 0..a.len() {
@@ -88,7 +90,7 @@ fn comparison(p: Program, q: Program, pair: PairSubject, opt: EquivOptions, grap
     let a = meter.specification(opt.left.manifest,machine)?
     meter.side = "right "
     let b = meter.specification(opt.right.manifest,machine)?
-    require_common_spec(a.prefix,b.prefix)?
+    require_common_spec(opt.expected,a.claim,b.claim,a.prefix,b.prefix)?
     let n = a.prefix.len()
     let extra = if graph.len() == 0 { loop_library(p.base)? } else {
         graph.get_cloned(n) ?? fail Problem { why: "missing loop library in equivalence graph" }
