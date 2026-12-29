@@ -281,7 +281,7 @@ fn Project.publish(pr: Project, builds: Vec<Objects>, native: NativeInputs, symb
         let tmp = stage.payload_path(names[i])
         let file = std.sys.Fs.lstat(tmp) ?? fail bad
         if !(file.kind is .File) || file.nlink != 1 || file.len == 0 ||
-           !blood.emit.verify_output_artifact(tmp,images[i],mut disk) ||
+           !(blood.emit.verify_output_artifact(tmp,images[i],mut disk) is .Hit) ||
            std.sys.stat_meta(payload.fstatat(names[i],std.os.AT_SYMLINK_NOFOLLOW) ?? fail bad) != file { fail bad }
     }
     let refused = Problem { why: "cannot publish ${d.path}" }
