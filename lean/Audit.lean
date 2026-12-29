@@ -25,6 +25,7 @@ import Checks.X64Machine
 import Checks.X64Vector
 import Checks.X64ABI
 import Checks.X64Structural
+import Checks.X64Storage
 import Checks.Envelopes
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
@@ -1854,6 +1855,54 @@ import Lean.Util.CollectAxioms
 #print axioms Checks.X64Structural.relative
 #print axioms Checks.X64Structural.return_channel
 #print axioms Checks.X64Structural.cycle
+#print axioms Oath.X64.Structural.Storage.projection
+#print axioms Oath.X64.Structural.Storage.parameter
+#print axioms Oath.X64.Structural.Storage.contained
+#print axioms Oath.X64.Structural.Storage.linked
+#print axioms Oath.X64.Structural.Storage.addressing
+#print axioms Oath.X64.Structural.Storage.effective
+#print axioms Oath.X64.Structural.Storage.element_fits
+#print axioms Oath.X64.Structural.Storage.eliminated
+#print axioms Oath.X64.Structural.Storage.proved_row
+#print axioms Oath.X64.Structural.Storage.emitted
+#print axioms Oath.X64.Structural.Storage.bound_code
+#print axioms Oath.X64.Structural.Storage.row_image
+#print axioms Oath.X64.Structural.Storage.prologues
+#print axioms Oath.X64.Structural.Storage.full_length
+#print axioms Oath.X64.Structural.Storage.input_view
+#print axioms Oath.X64.Structural.Storage.read_view
+#print axioms Oath.X64.Structural.Storage.separated
+#print axioms Oath.X64.Structural.Storage.probed
+#print axioms Oath.X64.Structural.Storage.probe_view
+#print axioms Oath.X64.Structural.Storage.prepared
+#print axioms Oath.X64.Structural.Storage.live_view
+#print axioms Oath.X64.Structural.Storage.live_owned
+#print axioms Oath.X64.Structural.Storage.owned_access
+#print axioms Oath.X64.Structural.Storage.view_access
+#print axioms Oath.X64.Structural.Storage.live_word
+#print axioms Oath.X64.Structural.Storage.live_product
+#print axioms Oath.X64.Structural.Storage.location
+#print axioms Oath.X64.Structural.Storage.continuation
+#print axioms Oath.X64.Structural.Storage.at_site
+#print axioms Oath.X64.Structural.Storage.dispatch_ok
+#print axioms Oath.X64.Structural.Storage.guard_error
+#print axioms Oath.X64.Structural.Storage.transition
+#print axioms Oath.X64.Structural.Storage.invariant
+#print axioms Oath.X64.Structural.Storage.Safe.after
+#print axioms Oath.X64.Structural.Storage.rank_drop
+#print axioms Oath.X64.Structural.Storage.control
+#print axioms Oath.X64.Structural.Storage.progress
+#print axioms Oath.X64.Structural.Storage.stopped
+#print axioms Oath.X64.Structural.Storage.reflect
+#print axioms Oath.X64.Structural.Storage.total
+#print axioms Oath.X64.Structural.Storage.forward_step
+#print axioms Oath.X64.Structural.Storage.forward
+#print axioms Oath.X64.Structural.Storage.infinite
+#print axioms Oath.X64.Structural.Storage.checked
+#print axioms Oath.X64.Structural.Storage.refinement
+#print axioms Oath.X64.Structural.Storage.certified
+#print axioms Checks.X64Storage.long_view
+#print axioms Checks.X64Storage.element_layout
 open Lean in
 run_cmd
   -- Also check declarations outside the printed selection, including private
@@ -1877,6 +1926,7 @@ run_cmd
       (`Oath.Source).isPrefixOf origin ||
       origin == `Checks.X64ABI ||
       origin == `Checks.X64Structural ||
+      origin == `Checks.X64Storage ||
       origin == `Oath.BIR.Release || origin == `Checks.ReleaseCases ||
       origin == `Oath.BIR.EntryDenial || origin == `Oath.BIR.Observations ||
       (origin == `Oath.BIR.Claims && (`Oath.BIR.Generic).isPrefixOf name) ||

@@ -1,4 +1,5 @@
 import Checks.Scalars
+import Checks.X64StorageExec
 import Oath.BIR.Generic.Arrays
 
 /- Run the linked code, including recursive callees. This observer can
@@ -245,6 +246,7 @@ def distribution (dir : System.FilePath) : IO Unit := do
     return b.data.toList.map UInt8.toNat
   let sieve ← load "sieve"
   let lower ← load "lower"
+  X64StorageExec.distribution sieve lower
   let diff ← load "first_diff"
   let split ← load "split"
   let bisect ← load "bisect"

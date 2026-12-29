@@ -200,6 +200,7 @@ def main (args : List String) : IO Unit := do
     "Checks.X64Vector",
     "Checks.X64ABI",
     "Checks.X64Structural",
+    "Checks.X64Storage",
     "Oath.BIR.Validate","Checks.ReleaseCases"]
   let built ← IO.Process.output {cmd := "lake", args := #["--rehash","--no-build","build"] ++
     (base.filter (· != "Refusal"))}
@@ -222,6 +223,7 @@ def main (args : List String) : IO Unit := do
     n.startsWith "Oath.Source." || n.startsWith "Refusal.source_" ||
     n.startsWith "Checks.X64ABI." ||
     n.startsWith "Checks.X64Structural." ||
+    n.startsWith "Checks.X64Storage." ||
     release.contains n ||
     n.startsWith "Checks.Multisite." || n.startsWith "Checks.Scalars." || n.startsWith "Checks.Arrays." ||
     n.startsWith "Checks.Storage." || n.startsWith "Checks.Aggregates." || n.startsWith "Checks.CallStack." ||
@@ -684,6 +686,18 @@ def main (args : List String) : IO Unit := do
       ["offset","wrong_code","call_removed","bad_frame"].all
         (fun n => generic.contains s!"Refusal.x64_{n}") do
     throw (IO.userError "incomplete structural x86-64 emission or correspondence proofs")
+  unless ["projection","parameter","contained","linked","addressing","effective","element_fits",
+          "eliminated","proved_row","emitted","bound_code","row_image","prologues","full_length",
+          "input_view","read_view","separated","probed","probe_view","prepared","live_view",
+          "live_owned","owned_access","view_access","live_word","live_product","location",
+          "continuation","at_site","dispatch_ok","guard_error","transition","invariant","Safe.after",
+          "rank_drop","control","progress","stopped","reflect","total","forward_step","forward",
+          "infinite","checked","refinement","certified"].all
+            (fun n => generic.contains s!"Oath.X64.Structural.Storage.{n}") &&
+      ["long_view","element_layout"].all (fun n => generic.contains s!"Checks.X64Storage.{n}") &&
+      ["regions","guard_page","descriptor","low_word","stride","width","displacement","proof_gap"].all
+        (fun n => generic.contains s!"Refusal.x64_{n}") do
+    throw (IO.userError "incomplete x86-64 frame, array, view or aggregate proofs")
   check base generic "constructive"
   match args with
   | [] => check base names

@@ -21,6 +21,7 @@ import Checks.X64Machine
 import Checks.X64Vector
 import Checks.X64ABI
 import Checks.X64Structural
+import Checks.X64Storage
 import Oath.BIR.CheckedRoots
 import Oath.BIR.Support
 import Oath.BIR.Release
@@ -237,6 +238,15 @@ theorem x64_offset : X64Structural.badOffset = true := by decide +kernel
 theorem x64_wrong_code : X64Structural.badCode = true := by decide +kernel
 theorem x64_call_removed : X64Structural.droppedCall = true := by decide +kernel
 theorem x64_bad_frame : X64Structural.brokenFrame = true := by decide +kernel
+
+theorem x64_regions : X64Storage.overlap = true := by decide +kernel
+theorem x64_guard_page : X64Storage.missingPage = true := by decide +kernel
+theorem x64_descriptor : X64Storage.invalid = true := by decide +kernel
+theorem x64_low_word : X64Storage.truncated = true := by decide +kernel
+theorem x64_stride : X64Storage.wrongStride = true := by decide +kernel
+theorem x64_width : X64Storage.wrongWidth = true := by decide +kernel
+theorem x64_displacement : X64Storage.displacement = true := by decide +kernel
+theorem x64_proof_gap : X64Storage.badProof = true := by decide +kernel
 
 end
 
@@ -2192,6 +2202,14 @@ end Refusal
 #print axioms Refusal.x64_wrong_code
 #print axioms Refusal.x64_call_removed
 #print axioms Refusal.x64_bad_frame
+#print axioms Refusal.x64_regions
+#print axioms Refusal.x64_guard_page
+#print axioms Refusal.x64_descriptor
+#print axioms Refusal.x64_low_word
+#print axioms Refusal.x64_stride
+#print axioms Refusal.x64_width
+#print axioms Refusal.x64_displacement
+#print axioms Refusal.x64_proof_gap
 
 open Lean in
 run_cmd
@@ -2215,6 +2233,10 @@ run_cmd
               ``Refusal.x64_unwind, ``Refusal.x64_probe,
               ``Refusal.x64_offset, ``Refusal.x64_wrong_code,
               ``Refusal.x64_call_removed, ``Refusal.x64_bad_frame,
+              ``Refusal.x64_regions, ``Refusal.x64_guard_page,
+              ``Refusal.x64_descriptor, ``Refusal.x64_low_word,
+              ``Refusal.x64_stride, ``Refusal.x64_width,
+              ``Refusal.x64_displacement, ``Refusal.x64_proof_gap,
               ``Refusal.batch_spans, ``Refusal.batch_mirror, ``Refusal.batch_link,
               ``Refusal.batch_shared, ``Refusal.batch_project,
               ``Refusal.batch_release_links, ``Refusal.batch_release_covered, ``Refusal.batch_release_wide,
