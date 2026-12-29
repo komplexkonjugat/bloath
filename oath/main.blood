@@ -30,7 +30,7 @@ Add --emit-bir to --out to write the linked .bir and, for a Blood reference, .re
 Exit: 0 proved or goals printed, 1 refuted, 2 unknown, conditional or invalid usage.
 "
 
-const OPT_USAGE: str = "Optimization:\n  blood-oath prove PATH [FUNCTION] --explain-opt [--json]\n  blood-oath prove PATH [FUNCTION] --opt-site 0.BLOCK.PC [--candidate FILE.bir] [--opt-out NEW_DIR]\n--opt-site selects one check and implies --explain-opt. Both options also work with replay.\n--opt-out writes the BIR pair. An @export also requests a native build from PATH using the selected export name.\nOverride with --release PATH, --symbol EXPORT or --target wasm32-unknown-unknown.\nThe exit code describes the proof. Check the optimization result separately with --json.\n"
+const OPT_USAGE: str = "Optimization:\n  blood-oath prove PATH [FUNCTION] --explain-opt [--json]\n  blood-oath prove PATH [FUNCTION] --opt-site 0.BLOCK.PC ... [--candidate FILE.bir] [--opt-out NEW_DIR]\nSelect an @oath or oath.lock target. Repeat --opt-site for distinct checks in the same batch.\n--opt-site implies --explain-opt. Both options also work with replay.\n--opt-out writes the BIR pair. An @export also requests a native build from PATH using the selected export name.\nOverride with --release PATH, --symbol EXPORT or --target wasm32-unknown-unknown.\nThe exit code describes the proof. Check the optimization result separately with --json.\n"
 
 struct Options {
     file: str
@@ -231,9 +231,42 @@ priv fn check_file(p: Program, opt: Options, path: str, mut report: Report) -> V
     verdict
 }
 
-fn run(p: Program, opt: Options, mut report: Report, marked: bool = false) -> Verdict needs { std.sys.Fs } fails { Problem } {
+// A sibling is part of the consumer's request. Resolve it before looking
+// for evidence. Explicit --proof still bypasses all reads; an explicit
+// Replay is independent of files next to the source.
+fn Options.bind_sibling(mut opt: Options, p: Program, path: str, graph: Option<ExecutionLibrary> = .None)
+    needs { std.sys.Fs } fails { Problem }
+{
+    if opt.cache is .None { return }
+    let bad = Problem { why: "cannot bind sibling proof at $path" }
+    let full = std.sys.Fs.resolve(path) ?? fail bad
+    let paths: Vec<str> = [full.clone()]
+    if graph is .Some(kind) {
+        let library = direct_library(p.base,[],kind)?
+        let sources = library.sources()
+        if (try sources.attach(path,library.name())) is .Err(d) { fail source_problem(d) }
+        paths = compiler.sorted_text(sources.files.keys_view())
+    }
+    let hashes: Vec<(str,str)> = []
+    let left = oath.proof.MAX_BYTES
+    for file in paths {
+        let bytes = std.sys.Fs.read_regular_bounded(file,left) ?? fail bad
+        left -= bytes.len()
+        hashes.push((file.clone(),sha(bytes.view_of())))
+    }
+    let key = sha(blood.codec.pack(("oath.sibling.v1",(path.clone(),full),hashes)).view_of())
+    if opt.cache is .Some(dir) { opt.cache = .Some("$dir/$key") }
+}
+
+fn run(p: Program, request: Options, mut report: Report, marked: bool = false) -> Verdict needs { std.sys.Fs } fails { Problem } {
+    let opt = request.clone()
     if opt.evidence is .Some(path) {
         return check_file(p, opt, path, mut report)?
+    }
+    let attachment = opt.attachment.clone()
+    if attachment is .None && marked {
+        attachment = sibling(opt.file,p)?
+        if attachment is .Some(file) { opt.bind_sibling(p,file)? }
     }
     if opt.attachment is .None && opt.cache is .Some(dir) {
         for ext in ["ocp","ocv"] {
@@ -249,8 +282,6 @@ fn run(p: Program, opt: Options, mut report: Report, marked: bool = false) -> Ve
         }
     }
     let meter = Meter { enabled: opt.costs }
-    let attachment = opt.attachment.clone()
-    if attachment is .None && marked { attachment = sibling(opt.file,p)? }
     let e = meter.generate(p,opt.budget,attachment)?
     let verdict = meter.replay(p,e)?
     if opt.refute && verdict is .Proved { fail Problem { why: "no confirmed counterexample" } }
@@ -499,7 +530,7 @@ fn verify(request: Options) -> Vec<Report> needs { std.os.Libc, std.sys.Env, std
         let dir = blood.drive_core.scratch_work_dir("blood-oath") ?? fail Problem { why: "cannot create scratch directory" }
         defer { std.os.remove_all(dir) ?? () }
         let input = capture_path(opt.file,dir,prefix)?
-        let targets = input.select(.Verify,lock,opt.target,opt.file)?
+        let targets = input.select(if opt.optimization.explain { .Edit } else { .Verify },lock,opt.target,opt.file)?
         verify_capture(opt,input,targets,lock,dir)?
     } catch {
         Problem { why } => [Report { file: opt.file.clone(), target: opt.target.clone(), reason: why }]
@@ -513,6 +544,9 @@ fn verify_capture(request: Options, input: Capture, targets: Vec<Target>, lock: 
 {
     let opt = request.clone()
     if targets.len() == 0 { fail Problem { why: "no @oath functions found" } }
+    if opt.optimization.explain && targets.any(|t| !t.marked && t.pin is .None) {
+        fail Problem { why: "optimization requires @oath or oath.lock" }
+    }
     if targets.len() > 1 && opt.single() { fail Problem { why: "select one @oath candidate or name its function" } }
     if targets.len() > 1 && opt.attachment is .Some { fail Problem { why: "--proof needs one selected function" } }
     if targets.len() == 1 { opt.counter_output(targets[0].name)? }

@@ -330,6 +330,17 @@ test "floating bitcasts and SIMD helpers require fresh guard-free proofs" provid
                 combine(0.0,std.f64.NAN).is_nan() && total(4.0) == 32.0f32 && total(-1.0).is_nan() { 0 } else { 1 }
         }"
     std.sys.Fs.write_atomic(file,src)?
+    // A floating or SIMD helper is outside the straight-line word
+    // summary. Its guard-free body cannot silently authorize its caller.
+    for name in ["combine","total"] {
+        let open = report(exe,dir,["prove",".",name.clone()],2)?
+        assert open.get("safety")?.get("unmodeled")?.at(0)?.as_str() == .Some("Call")
+    }
+    let _ = invoke(exe,dir,["build","-o","run"],2)?
+    assert !std.sys.Fs.exists("$dir/run")?
+    let inline = src.replace("x.is_nan() || y.is_nan()","x != x || y != y")
+        .replace("let a = roots(x)","let a = std.simd.f32x8.splat(x.sqrt())")
+    std.sys.Fs.write_atomic(file,inline)?
     for (verb,name) in [("prove","combine"),("goals","total"),("check","total")] {
         let r = report(exe,dir,[verb.clone(),".",name.clone()],0)?
         let s = r.get("safety")?
@@ -341,11 +352,12 @@ test "floating bitcasts and SIMD helpers require fresh guard-free proofs" provid
     assert built.stdout.contains("2 verified, 0 optimized in LLVM IR")
     let _ = invoke("$dir/run",dir,[],0)?
     let original = std.sys.Fs.read("$dir/run")?
-    std.sys.Fs.write_atomic(file,src.replace("x.to_bits() & y.to_bits()","x.to_bits() + y.to_bits()"))?
+    std.sys.Fs.write_atomic(file,inline.replace("x.to_bits() & y.to_bits()","x.to_bits() + y.to_bits()"))?
     let add = report(exe,dir,["prove",".","combine","--safety"],2)?
     assert add.get("verdict")?.as_str() == .Some("UNKNOWN")
     assert add.get("safety")?.get("remaining")?.at(0)?.get("operation")?.as_str() == .Some("IntAddChecked")
-    std.sys.Fs.write_atomic(file,src.replace("std.simd.f32x8.splat","assert x >= 0.0; std.simd.f32x8.splat"))?
+    std.sys.Fs.write_atomic(file,src.replace("x.is_nan() || y.is_nan()","x != x || y != y")
+        .replace("std.simd.f32x8.splat","assert x >= 0.0; std.simd.f32x8.splat"))?
     let bad = report(exe,dir,["prove",".","total","--safety"],2)?
     assert bad.get("verdict")?.as_str() == .Some("UNKNOWN")
     assert bad.get("safety")?.get("open_sites")?.at(0)?.get("at")?.get("expression")?.as_str() == .Some("roots(x)")
@@ -547,7 +559,7 @@ test "a string guard survives two direct calls and removes only the proved byte 
 }
 
 @timeout(secs: 120)
-test "guard-free refusals name partial operations and traps in mutable entries" provide {
+test "inferred arithmetic needs a proof and mutable assertion traps remain open" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
     let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
@@ -560,6 +572,16 @@ test "guard-free refusals name partial operations and traps in mutable entries" 
         std.sys.Fs.write_atomic("$dir/gf.blood","namespace gf
             @oath pub fn target(${mode}x: u64, y: u64) -> u64 { $body }
             pub fn main() -> u8 { let x = 1u64; target(${mode}x,2).to_u8() }")?
+        if mode == "" {
+            let r = report(exe,dir,["prove",".","target","--safety"],0)?
+            let s = r.get("safety")?
+            assert s.get("guard_free")?.as_bool() == .Some(false) && s.get("inferred")?.len() == 1
+            assert s.get("inferred")?.at(0)?.get("operation")?.as_str() == .Some(why.clone())
+            assert (s.get("fuel")?.as_u64() ?? 0) > 0
+            let build = invoke(exe,dir,["build","--explain"],0)?
+            assert build.stdout.contains("0 optimized in LLVM IR") && build.stdout.contains(why)
+            continue
+        }
         let r = report(exe,dir,["prove",".","target"],2)?
         assert r.get("verdict")?.as_str() == .Some("UNKNOWN")
         assert r.get("safety")?.get("unmodeled")?.at(0)?.as_str() == .Some(why.clone())
@@ -688,6 +710,23 @@ test "Vec indexing distinguishes inferred checks from executable read and write 
 }
 
 @timeout(secs: 120)
+test "build promotes the last guard of a straight-line pure function" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-pure")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"pure\", entry: \"pure.main\" }")?
+    std.sys.Fs.write_atomic("$dir/pure.blood","namespace pure
+        @oath @inline(never) fn bump(x: u8) -> (u64,u64) { (x.to_u64()+9223372036854775807+1+1,0) }
+        pub fn main() -> u8 { let (a,_) = bump(41); a.to_u8() }")?
+    let built = invoke(exe,dir,["build","--explain"],0)?
+    assert built.stdout.contains("pure.bump") && built.stdout.contains("1 optimized in LLVM IR")
+    let _ = invoke("$dir/pure",dir,[],42)?
+}
+
+@timeout(secs: 120)
 test "build removes a checked BufPop and reports an inferred pop separately" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
@@ -716,6 +755,8 @@ test "build removes a checked BufPop and reports an inferred pop separately" pro
             let checked = r.get("safety")?.get("checked")?
             assert r.get("verdict")?.as_str() == .Some("PROVED")
             assert checked.len() == 1 && checked.at(0)?.get("operation")?.as_str() == .Some("BufPop")
+            let pop = report(exe,dir,["prove",".","stack.guarded"],0)?.get("safety")?.get("inferred")?.at(0)?
+            assert pop.get("operation")?.as_str() == .Some("BufPop") && pop.get("obligation")?.as_str() == .Some("length > 0")
         }
         let name = if marked { "after" } else { "before" }
         let capture = "$dir/$name"
@@ -742,6 +783,24 @@ test "build removes a checked BufPop and reports an inferred pop separately" pro
             assert built.stdout.contains("proved length > 0 (already inferred by Blood)")
         } else { assert traps == bodies }
         let _ = invoke("$dir/$name.bin",dir,[],0)?
+    }
+    // The compiler's bounds flag survives the open call. It does not
+    // discharge the verifier's nonempty-buffer obligation.
+    let open = "namespace stack
+        @inline(never) fn size(n: u64) -> u64 { assert n > 0; n }
+        @oath pub fn guarded(n: u64) -> u8 {
+            let v = Vec.filled(size(n),3u8)
+            if v.len() > 0 { v.items.pop() } else { 0 }
+        }
+        pub fn main() -> u8 { guarded(2) }"
+    std.sys.Fs.write_atomic("$dir/stack.blood",open)?
+    let s = report(exe,dir,["goals",".","stack.guarded","--safety"],2)?.get("safety")?
+    let pop = s.get("stock_only")?.at(0)?
+    assert pop.get("operation")?.as_str() == .Some("BufPop") && pop.get("obligation")?.as_str() == .Some("length > 0")
+    let text = invoke(exe,dir,["goals",".","stack.guarded","--safety"],2)?.stdout
+    let refused = invoke(exe,dir,["build","--explain"],2)?.stderr
+    for msg in [text,refused] {
+        assert msg.contains("BufPop: length > 0 (inferred") && !msg.contains("index < length")
     }
 }
 

@@ -395,10 +395,32 @@ test "indexed call arguments keep their own checked and inferred bounds" provide
         let s = SafetyReview {}
         s.inventory(f,p.module.types,p.sources[0],.None,.Some(f.def),data)
         assert safety_action(f,p.module.types,inst,data).rule is .Opaque && !s.complete()
-        assert s.open_sites.len() == 1 && s.stock_only == [s.open_sites[0].site]
+        assert s.open_sites.len() == 1 && [g.site for g in s.stock_only] == [s.open_sites[0].site]
         assert s.remaining.len() == 1 && s.remaining[0].site == s.open_sites[0].site
         assert s.remaining[0].obligation == "argument 2: index < length"
         assert s.inferred.len() == 0 && s.checked.len() == 0
+    }
+}
+
+test "stock-only and checked inferred rows distinguish pop from indexing" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    for (body,op,goal) in [("v.items.pop()","BufPop","length > 0"),("v[0]","BufGet","index < length")] {
+        let (bytes,source) = local_entry("fn f(n: u64) -> u8 {
+            let v = Vec.filled(n,3u8)
+            if v.len() > 0 { $body } else { 0 }
+        }")?
+        let image = safety_image(bytes.view_of())?
+        let m = image.wire.module
+        let f = m.functions[image.entry_frame].function
+        let reviewed = review_safety(bytes.view_of(),image,source,.None)?
+        let open = SafetyReview {}
+        open.inventory(f,m.types,source,.None,.Some(m.entry),safety_data(m,f),image.entry_frame)
+        assert reviewed.inferred.len() == 1 && open.stock_only.len() == 1
+        for row in [reviewed.inferred[0].clone(),open.stock_only[0].clone()] {
+            assert row.operation == op && row.obligation == goal && std.json.encode(row).contains(goal)
+        }
+        assert reviewed.render("").contains("$op: $goal") && open.render("").contains("$op: $goal")
     }
 }
 

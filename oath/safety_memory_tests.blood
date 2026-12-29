@@ -73,7 +73,7 @@ test "linked view and owned buffer guards bind every bounds field" provide {
 test "a stock BufPop must be replayed and cannot become an edit or a guard-free entry" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let bytes = local_image("fn f(n: u64) -> u8 {
+    let (bytes,source) = local_entry("fn f(n: u64) -> u8 {
         let v = Vec.filled(n,3u8)
         if v.len() > 0 { v.items.pop() } else { 0 }
     }")?
@@ -84,7 +84,7 @@ test "a stock BufPop must be replayed and cannot become an edit or a guard-free 
     let k = stock.sites[0]
     assert image.wire.module.functions[k.frame].function.blocks[k.block].insts[k.instruction].op is .BufPop { bounds: .Proved, .. }
     assert (try image.request(k)) is .Err
-    assert export_safety_plan(image,.None,SafetyReview { inferred: [k] })?[0] == 2
+    assert export_safety_plan(image,.None,review_safety(src,image,source,.None)?)?[0] == 2
     assert (try export_safety_plan(image,.None,SafetyReview { guard_free: true })) is .Err
 }
 
@@ -116,7 +116,7 @@ test "IndexMax requires the absolute bound as well as a live length" provide {
 test "filled length comes from the live count and cannot survive replacement" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let bytes = local_image("fn f(n: u64) -> u8 {
+    let (bytes,source) = local_entry("fn f(n: u64) -> u8 {
         let v = Vec.filled(n,3u8)
         let i = 0u64
         let x = 0u8
@@ -127,13 +127,15 @@ test "filled length comes from the live count and cannot survive replacement" pr
     let image = safety_image(src)?
     let .Some(replayed) = inferred_indices(src,image)? else { assert false; return }
     assert replayed.sites.len() == 2 && replayed.usage.fuel > 0
-    let review = SafetyReview { inferred: replayed.sites.clone() }
+    let review = review_safety(src,image,source,.None)?
+    assert [g.site for g in review.inferred] == replayed.sites
+    review.premises = []
     assert (try export_safety_plan(image,.None,review)) is .Err
     let .Some(all) = inferred_guards(src,image)? else { assert false; return }
     assert all.sites.len() == 3 && all.sites[0] == replayed.sites[0] && all.sites[1] == replayed.sites[1]
     review.premises.push(all.sites[2])
     assert export_safety_plan(image,.None,review)?[0] == 2
-    review.inferred[0].instruction = 0
+    review.inferred[0].site.instruction = 0
     assert (try export_safety_plan(image,.None,review)) is .Err
     for body in [
         "let v = Vec.filled(0u64,3u8); v.items.pop()",

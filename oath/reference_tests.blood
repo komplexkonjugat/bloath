@@ -55,9 +55,10 @@ test "direct reference replay binds both closures, recomputes counterexamples an
         let changed = p.clone()
         changed.bir = q.bir
         assert (try admit_reference(changed,.Some(7))) is .Err
-        std.sys.Fs.write_atomic("$dir/id.proof","import loops\nattach entry := ?\n")?
         opt.budget = 0
         assert run_reference(p,q,opt,mut r)? is .Some((.Proved,.Absent)) && r.cached
+        std.sys.Fs.write_atomic("$dir/id.proof","import loops\nattach entry := ?\n")?
+        assert (try run_reference(p,q,opt,mut r)) is .Err
         opt.attachment = .Some("$dir/id.proof")
         assert (try run_reference(p,q,opt,mut r)) is .Err
         opt.attachment = .None

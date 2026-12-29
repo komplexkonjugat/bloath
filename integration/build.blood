@@ -358,7 +358,7 @@ fn slice_report(root: str, c: SliceCase, replay: bool) -> str needs { std.sys.Fs
 @derive(Copy)
 enum SearchExample { Plain, Exported }
 
-// Exercise the exact edit offline, including on Replay after unpacking.
+// Exercise the marked export's exact edit offline, including on Replay.
 // The optional external toolchain is only needed to request an executable.
 fn total_report(root: str, example: SearchExample, replay: bool) -> str needs { std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
     let args: Vec<str> = if example is .Exported {
@@ -368,14 +368,17 @@ fn total_report(root: str, example: SearchExample, replay: bool) -> str needs { 
         ["prove","examples","example.binary_search","--budget","0","--proof","examples/slices/total.proof",
          "--callee-proof","proofs/midpoint_u32.ocp","--out","proofs/total.ogp","--emit-bir"]
     }
-    args.append_move(["--opt-site","0.3.6","--json"])
+    if example is .Exported { args.append_move(["--opt-site","0.3.6"]) }
+    args.push("--json")
     let text = checked(bundled_command(root,move args)?)?
     let ok = try {
         let r = std.json.Value.parse(text)?
-        let o = r.get("optimization")?
-        r.get("verdict")?.as_str() == .Some("PROVED") && r.get("mode")?.as_str() == .Some("total") &&
+        let valid = if example is .Exported {
+            let o = r.get("optimization")?
             o.get("o1")?.as_str() == .Some("validated") && o.get("applied")?.as_bool() == .Some(false) &&
-            o.get("scope")?.get("coverage")?.as_str() == .Some("all represented inputs")
+                o.get("scope")?.get("coverage")?.as_str() == .Some("all represented inputs")
+        } else { (try r.get("optimization")) is .Err }
+        r.get("verdict")?.as_str() == .Some("PROVED") && r.get("mode")?.as_str() == .Some("total") && valid
     } catch { _ => fail Error { message: "malformed all-input search report: $text" } }
     if !ok { fail Error { message: "unexpected all-input search report: $text" } }
     text

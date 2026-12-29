@@ -2,6 +2,15 @@
 /// table. A frame's half-open range excludes its length prefix.
 namespace oath
 
+// Runtime-inclusive safety and descriptor links use the v31 envelope
+// limit. Compact contract, graph, candidate and release images must also
+// fit the independent Report and immutable Library readers.
+const MAX_BIR_BYTES: u64 = 536870912
+const MAX_COMPACT_BIR: u64 = 65536
+
+fn wire_size(n: u64) -> bool { n <= MAX_BIR_BYTES }
+fn compact_size(n: u64) -> bool { n <= MAX_COMPACT_BIR }
+
 struct WireFrame {
     start: u64
     stop: u64
@@ -51,7 +60,7 @@ priv fn linked_effects(raw: [u8]) -> compiler.BirFrames fails { Problem } {
 
 fn wire_image(bytes: [u8]) -> WireImage fails { Problem } {
     let bad = Problem { why: "invalid or noncanonical linked BIR v31 image" }
-    if compiler.WIRE_VERSION != 31 { fail bad }
+    if compiler.WIRE_VERSION != 31 || !wire_size(bytes.len) { fail bad }
     let d = compiler.read_envelope_with_frames(bytes,compiler.WIRE_VERSION) ?? fail bad
     let m = d.wire.module
     let n = d.frames.len()

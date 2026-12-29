@@ -86,7 +86,13 @@ fn TotalView.verify(a: TotalView, p: Program, l: DirectLibrary, t: Trace, graph:
     cost
 }
 
-fn run_total(p: Program, opt: Options, mut r: Report) -> Option<(Verdict,Vec<oath.core.Segment>)> needs { std.sys.Fs } fails { Problem } {
+fn run_total(p: Program, request: Options, mut r: Report) -> Option<(Verdict,Vec<oath.core.Segment>)> needs { std.sys.Fs } fails { Problem } {
+    let opt = request.clone()
+    let path = opt.attachment.clone()
+    if opt.evidence is .None && path is .None {
+        path = sibling(opt.file,p)?
+        if path is .Some(file) { opt.bind_sibling(p,file,.Some(.Views))? }
+    }
     r.mode = "total"
     r.evidence_format = LINKED_GRAPH
     r.implementation = implementation(p)
@@ -110,8 +116,6 @@ fn run_total(p: Program, opt: Options, mut r: Report) -> Option<(Verdict,Vec<oat
     if opt.obligations { return .None }
     let meter = Meter { enabled: opt.costs }
     if src is .None {
-        let path = opt.attachment.clone()
-        if path is .None { path = sibling(opt.file,p)? }
         let file = path ?? fail Problem { why: "a read-only view needs an attached proof; use --dump-obligations" }
         e = l.attach(file,roots,mut meter)?
         graph = e.decode()?

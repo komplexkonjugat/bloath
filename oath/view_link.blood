@@ -92,7 +92,7 @@ fn validate_library(w: compiler.BirWire, entry: blood.Hash, units: Vec<blood.lin
        plan.fns.len() != 0 || plan.prefix != "" || plan.handles.len() != 0 || plan.enums.len() != 0 ||
        m.uses_arena || m.uses_process || m.structs.len() != 0 || m.enums.len() != 0 || m.consts.len() != 0 ||
        m.baked.len() != 0 || m.runtime.len() != 0 || m.services.len() != 0 ||
-       m.bytes.len() > 65536 || m.types.len() > 8 || n == 0 || n > 32 || n != units.len() ||
+       !compact_size(m.bytes.len()) || m.types.len() > 8 || n == 0 || n > 32 || n != units.len() ||
        m.refs.len() != n || m.names.len() != n || ids.len() != n || m.entry != 0 ||
        m.functions[0].def != m.entry || !ids[0].eq(entry) { fail bad }
     let strings: Vec<str> = []

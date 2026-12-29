@@ -1,5 +1,6 @@
 namespace example
 
+@oath
 @export("prime_count")
 pub fn prime_count(n: u32) -> i64 {
     if n > 10_000_000 { return 0 }

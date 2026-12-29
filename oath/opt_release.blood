@@ -1,6 +1,5 @@
-/// O2 uses a separately closed, single-export Library. A Report envelope
-/// is never an emitter input. Reconstruct the direct unit and both linked
-/// images from the same cold close; compare them again after the edit.
+/// Close the requested Library separately. A Report envelope is never
+/// an emitter input. Use the same stock unit and batch as project builds.
 namespace oath
 
 priv fn release_sources(input: Capture) -> str needs { std.sys.Fs } fails { Problem } {
@@ -183,8 +182,7 @@ fn emission_problem(e: blood.emit.EmitFault) -> Problem {
 }
 
 priv struct PreparedUnit {
-    original: compiler.UnitInput
-    refs: Vec<blood.link.DefRef>
+    unit: StockUnit
     portable: blood.emit.CcIdentity
     plan: blood.emit.ShardPlan
     input: blood.emit.DirectEmitInput
@@ -212,18 +210,10 @@ priv fn prepare_unit(prog: blood.query.ClosedBundle, i: u64, emitter: compiler.U
     inp.fn_units.for_each_mut(|_node: blood.query.CloseNode, mut u: blood.emit.DirectFnUnit| -> () {
         u.source = locations.lookup(u.source_base ?? u.id)
     })
-    let root = prog.units[i]
-    let u = for v in inp.fn_units.values_view() { if v.id == root.id { break v } } else { fail bad }
-    if u.source is .None || !u.content.eq(root.content) || !u.content_digest.eq(root.content_digest) ||
-       blood.codec.pack(u.unit) != blood.codec.pack(root.unit.unit) || u.unit_refs != root.unit.refs { fail bad }
-    let d = direct_input(u,inp.table)?
-    let original = try { blood.prove.verify_direct_unit(move d.input)?.into_input() }
-        catch { blood.prove.BirFault { block, inst } => {
-            r.stock_original = "refused"
-            fail Problem { why: "stock verification refused the original at $block.$inst" }
-        } }
+    let unit = try { stock_unit(prog,prog.units[i].id,plan,inp)? }
+        catch { Problem { why } => { r.stock_original = "refused"; fail Problem { why } } }
     r.stock_original = "accepted"
-    PreparedUnit { original, refs: move d.folded, portable, plan: move plan, input: move inp }
+    PreparedUnit { unit, portable, plan: move plan, input: move inp }
 }
 
 priv fn recheck_total(p: Program, all: ReleaseProof) needs { std.sys.Fs } fails { Problem } {
@@ -251,27 +241,6 @@ priv fn recheck_total(p: Program, all: ReleaseProof) needs { std.sys.Fs } fails 
     }
 }
 
-// Stock proof inference has no import for the new justifying theorem.
-// Accept its refusal only at the newly justified site, after the complete
-// unedited input has passed. Never mint a VerifiedUnit for an edited body.
-priv fn stock_candidate(u: compiler.UnitInput, e: OptEdit, leaf: Option<u32> = .None) -> str fails { Problem } {
-    let bad = Problem { why: "unexpected stock verification result for the candidate" }
-    compiler.verify_unit_input(u) ?? fail bad
-    let .Err(f) = try blood.prove.verify_direct_unit(u.clone()) else { fail bad }
-    let .Proof { site } = f.kind else { fail bad }
-    let expected: blood.prove.ProofSite = match e.operation.before {
-        "LoadPlace.Checked" | "StorePlace.Checked" => .IndexBounds
-        "IntAddChecked" => .AddNoWrap
-        "IntSubChecked" => .SubNoWrap
-        "IntMulChecked" => .MulNoWrap
-        "IntRemChecked" => .DivByZero
-        _ => fail bad
-    }
-    if f.leaf != leaf || site != expected || f.block.to_u64() != e.site.block ||
-       f.inst.to_u64() != e.site.instruction || f.origin != e.operation.origin { fail bad }
-    "refused selected proof annotation"
-}
-
 fn optimize_release(p: Program, opt: OptOptions, t: Transaction, all: ReleaseProof, transaction: str,
                     mut r: OptRelease, mut files: Vec<OptFile>, mut stage: str)
     needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem }
@@ -281,6 +250,11 @@ fn optimize_release(p: Program, opt: OptOptions, t: Transaction, all: ReleasePro
     defer { std.os.remove_all(dir) ?? () }
     let tool = Compiler.open(dir)?
     let input = capture_path(opt.release,dir)?
+    let lock = read_lock(input.root)?
+    let targets = input.select(.Edit,lock,p.target)?
+    if !targets[0].marked && opt.release != opt.source {
+        fail Problem { why: "a separate release package requires its own @oath marker" }
+    }
     r.sources_sha256 = release_sources(input)?
     let locations = Map.new<blood.link.UnitId,compiler.UnitSource>()
     let (prog,i) = tool.release(p,input,"$dir/db",opt,mut locations)?
@@ -295,31 +269,24 @@ fn optimize_release(p: Program, opt: OptOptions, t: Transaction, all: ReleasePro
         r.symbol = a.wire.module.functions[a.entry_frame].function.export_name.clone() ?? fail Problem { why: "missing release export" }
     }
     corresponds(p,p.module.bytes.view_of(),a,r.symbol)?
-    match_unit(a,d.original,d.refs)?
+    match_unit(a,d.unit.original,d.unit.refs)?
     stage = "coverage"
     recheck_total(p,all)?
     r.rechecked = true
     stage = "validation"
-    validate_edit(p.module.bytes.view_of(),t.candidate.view_of(),p.platform,p.views,false,t.edit)?
-    let s = t.edit.site
-    let edit = a.edit(before.view_of(),p.views,s)?
-    if edit.operation != t.edit.operation { fail Problem { why: "different release operation" } }
-    let after = literal_edit(before.view_of(),edit.spans)?
-    validate_edit(before.view_of(),after.view_of(),opt.platform,p.views,true,edit)?
-    r.candidate_sha256 = sha(after.view_of())
-    r.edit = .Some(edit.clone())
-    let b = opt_wire(after.view_of(),opt.platform,true)?
-    corresponds(p,t.candidate.view_of(),b,r.symbol)?
-    let candidate = d.original.clone()
-    promote(mut candidate.function.blocks[s.block].insts[s.instruction])?
-    match_unit(b,candidate,d.refs)?
+    let sites = [row.site for row in t.requests]
+    let (pair,tx) = d.unit.total(before.view_of(),a,p.views,sites,.Library,.Some(p.clone()),.Some(t.clone()))?
+    r.candidate_sha256 = sha(tx.candidate.view_of())
+    r.edit = .Some(tx.edits[0].clone())
+    r.edits = move tx.edits
     r.correspondence = true
-    r.stock_candidate = stock_candidate(candidate,edit)?
+    r.stock_candidate = "refused selected proof annotation"
     files.push(OptFile { name: "release.bir", bytes: move before })
-    files.push(OptFile { name: "optimized.bir", bytes: move after })
+    files.push(OptFile { name: "optimized.bir", bytes: move tx.candidate })
     stage = "emission"
-    emit_release(dir,prog,emitter,move d,candidate,mut r,mut files,mut stage)?
-    if release_sources(capture_path(opt.release,"$dir/confirm")?)? != r.sources_sha256 {
+    emit_release(dir,prog,emitter,move d,pair,mut r,mut files,mut stage)?
+    if release_sources(capture_path(opt.release,"$dir/confirm")?)? != r.sources_sha256 ||
+       read_lock(input.root)?.checksum != lock.checksum {
         fail Problem { why: "release sources changed during emission" }
     }
     r.binding = sha(blood.codec.pack(("oath.release.v1",transaction.clone(),std.json.encode(r))).view_of())

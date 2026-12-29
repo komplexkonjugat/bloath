@@ -86,6 +86,68 @@ private def small := "78745bfe9442c28e1417a9d7f6e57cd5b08ee91e1b125de6bc498030ec
 private def double := "ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3"
 private def one := "9dbd8df31c3c8fa9be3ad86f102c88fb0f3c0d31e90eebd1f4b32bc30a6ee107"
 
+private def standalone (cmd : String) (args : Array String) (ok : Bool) : IO String := do
+  let out ← IO.Process.output {cmd,args,inheritEnv := false,env := #[("PATH",some "/nonexistent")]}
+  require s!"standalone {args}: {out.stdout} {out.stderr}"
+    (if ok then out.exitCode == 0 && out.stdout.startsWith "CHECKED BIR"
+     else out.exitCode == 1 && out.stderr.startsWith "REJECTED (BIR)" && out.stdout.isEmpty)
+  return out.stdout
+
+private def selections (r : Runner) (dir : System.FilePath) : IO Unit := do
+  let some (cmd,_) := r.executables | return
+  let path := fun (name : String) => (dir / name).toString
+  let file := r.dir / "contract.json"
+  let spec := "{\"inputs\":[\"u32\",\"u32\"],\"result\":\"u32\",\"witness\":[0,1],\"wide\":0," ++
+    "\"pre\":[[\"lt\",[\"input\",0],[\"input\",1]],\"true\"],\"post\":\"mean\"}"
+  let contract := #["--contract",path "midpoint_u32.ocs",path "midpoint_u32.ocp",path "midpoint_u32.bir",
+    file.toString,"--entry","example:example.midpoint_u32","--platform",host]
+  IO.FS.writeFile file spec
+  let _ ← standalone cmd contract true
+  let _ ← standalone cmd (contract ++ #["--fuel","0"]) false
+  for (old,new) in [("[0,1]","[0,2]"),("lt","le"),("mean","any"),("u32","u64")] do
+    IO.FS.writeFile file (spec.replace old new)
+    let _ ← standalone cmd contract false
+  let pair := #["--equiv",path "equiv.ogs",path "equiv.ogp",path "repeated.bir",path "double.bir",
+    "../examples/oaths/repeated.oath","../examples/oaths/double.oath","--expect-oath",double,
+    "--left-entry","oath_input:demo.repeated","--right-entry","oath_input:demo.double",
+    "--platform",host,"--spec-module","1"]
+  let swap := #["--swap",path "lower_swap.ogs",path "lower_swap.ogp",path "lower.bir",path "lower_alt.bir",
+    "../examples/slices/lower.oath","../examples/slices/lower_alt.oath","--expect-oath",lower,
+    "--left-entry","example:example.binary_search","--right-entry","example:example.binary_search_alt",
+    "--platform",host,"--spec-module","3","--left-leaf","example:example.midpoint_u32",
+    "--right-leaf","example:example.midpoint_alt"]
+  for args in [pair,swap] do
+    let _ ← standalone cmd args true
+    let views := args[0]! == "--swap"
+    let _ ← standalone cmd (args.set! 0 (if views then "--equiv" else "--swap")) false
+    -- Reverse the consumer's whole selection, keeping the checked graph.
+    let rev := ((args.swapIfInBounds 3 4).swapIfInBounds 5 6).swapIfInBounds 10 12
+    let _ ← standalone cmd (if views then rev.swapIfInBounds 18 20 else rev) false
+  let altered := r.dir / "admission.oath"
+  IO.FS.writeFile altered ((← IO.FS.readFile pair[6]!).replace "[5]" "[3]")
+  let _ ← standalone cmd (pair.set! 6 altered.toString) false
+  let _ ← standalone cmd (swap.set! 16 "1") false
+
+private def ceilings (r : Runner) (dir : System.FilePath) : IO Unit := do
+  let file := r.dir / "boundary.bir"
+  let src ← read dir "double"
+  let head := src.take (src.length - (bytes "oath_input:demo.double").length - 3)
+  require "independent v31 wire ceilings"
+    (Validate.compactLimit == 65536 && Generic.V31.maxWireBytes == 536870912)
+  for size in [65535,65536,65537] do
+    let n := size - head.length - 5
+    let wire := head ++ (uint ByteArray.empty n).data.toList.map UInt8.toNat ++
+      List.replicate n 120 ++ [0,0]
+    let b := ByteArray.mk (wire.map Nat.toUInt8).toArray
+    IO.FS.writeBinFile file b
+    let accepted ← try
+      pure ((← Frame.readFile file Validate.compactLimit) == b)
+    catch _ => pure false
+    require s!"complete BIR file of {size} bytes"
+      (b.size == size && accepted == (size ≤ 65536) &&
+       (← Frame.readFile file Generic.V31.maxWireBytes) == b &&
+       (Generic.V31.decodeModule wire).isSome && (Generic.V31.decodeModule (wire ++ [0])).isNone)
+
 private def roles (dir : System.FilePath) : IO Unit := do
   let g ← graph dir "lower"
   let a ← read dir "lower"
@@ -323,6 +385,30 @@ private def guarded (r : Runner) (dir : System.FilePath) : IO Unit := do
     let other := {q with interval := d}
     require "uncovered unsigned export" (!other.coversExport parsed.image && !other.validate b a g)
   let path := (dir / "guarded-packed").toString
+  if let some (cmd,_) := r.executables then
+    let write := fun (suffix : String) (data : List Nat) => do
+      let file := r.dir / s!"batch-{suffix}.bir"
+      IO.FS.writeBinFile file (ByteArray.mk (data.map Nat.toUInt8).toArray)
+      pure file.toString
+    let args := #["--direct",path ++ ".ogs",path ++ ".ogp",path ++ ".ref.bir",path ++ ".bir",
+      "--expect-oath",hash,"--reference-entry",ref,"--entry",entry,"--platform",host,
+      "--domain","0:4294967295","--witness","9","--opt","0.11.13","--opt","0.18.17"]
+    let single := (a.set 1713 1).set 1723 1
+    let both := (single.set 2212 1).set 2222 1
+    let dst ← write "checked" both
+    let _ ← standalone cmd (args.push (← write "partial" single)) false
+    let _ ← standalone cmd (args.set! 20 "0.11.13") false
+    let _ ← standalone cmd (args.push (← write "trailing" (both ++ [0]))) false
+    for platform in [host,wasm] do
+      let link := fun data => library data f "prime_count" platform true
+      let before ← write "before" (link a)
+      let after ← write "after" (link both)
+      let request := args ++ #[dst,"--release",platform,"prime_count",before,after]
+      let out ← standalone cmd request true
+      require "both sites and the complete release"
+        (out.contains "O1 0.11.13" && out.contains "O1 0.18.17" &&
+         out.contains s!"Library correspondence {platform} prime_count")
+      let _ ← standalone cmd (request.pop.push (← write "stale" (link single))) false
   for (j,atByte,native,web) in [
       (Opt.Site.mk 11 13,1713,"1023a76b211caf2142484399dc0e3072ed6c30671184a8cfc257762d0f8e52cc",
        "56d477f8665db972369026ef27054b91e0776f1417c1d9ddc00bb9954b4c59f2"),
@@ -503,6 +589,8 @@ private def linked (r : Runner) : IO Unit := do
   require "check the original proof again" (!(inspect selection text bad b).isOk)
 
 def tests (r : Runner) (dir : System.FilePath) : IO Unit := do
+  ceilings r dir
+  selections r dir
   support r
   wide
   roles dir
@@ -525,6 +613,6 @@ def tests (r : Runner) (dir : System.FilePath) : IO Unit := do
   positive r dir "first_diff" "../examples/slices/first_diff.oath"
     ⟨diff,host,"example:example.first_diff",none,3⟩ [(10,3)]
   linked r
-  IO.println "Checked public readout, single-site edits, later visits, caller blame and Library correspondence"
+  IO.println "Checked contracts, ordered comparisons, batch edits, caller blame and Library correspondence"
 
 end Checks.Optimization

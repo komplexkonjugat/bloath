@@ -34,7 +34,7 @@ priv fn check_owned(image: WireImage, size: u64) fails { Problem } {
     let bad = Problem { why: "expected one plain Report frame with local fixed arrays" }
     if m.functions.len() != 1 || m.entry != 0 || m.runtime.len() != 0 || m.services.len() != 0 ||
        m.uses_arena || m.uses_process || m.consts.len() != 0 || m.baked.len() != 0 || m.types.len() > 8 ||
-       m.structs.len() != 0 || m.enums.len() != 0 || size > 65536 { fail bad }
+       m.structs.len() != 0 || m.enums.len() != 0 || !compact_size(size) { fail bad }
     let f = m.functions[0].function
     let flags = f.slots.any(|s| flag_length(m,s.ty) is .Some)
     for i in 0..m.types.len() {

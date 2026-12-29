@@ -1,6 +1,4 @@
-/// Single-site translation validation on BIR v31. The producer names a
-/// coordinate. The consumer recovers the instruction and its wire fields
-/// from its own original, then checks the literal and decoded edits.
+/// Recover a logical selection and its physical fields on the original.
 namespace oath
 
 @derive(Copy, Eq, bind.Pack, std.Json)
@@ -235,7 +233,7 @@ fn opt_fields(inst: compiler.BirInst, start: u64) -> Vec<OptSpan> fails { Proble
 // reader resolves its physical frame independently of the name table.
 fn opt_wire(bytes: [u8], target: str, library: bool) -> WireImage fails { Problem } {
     let bad = Problem { why: "invalid v31 envelope, target, ABI or frame map" }
-    if bytes.len > 65536 { fail bad }
+    if !compact_size(bytes.len) { fail bad }
     let d = wire_image(bytes)?
     let m = d.wire.module
     let n = d.frames.len()
@@ -279,17 +277,28 @@ fn WireImage.edit(w: WireImage, src: [u8], views: bool, s: OptSite) -> OptEdit f
               site: s, operation: move op, frame_start: frame.start, frame_end: frame.stop, spans }
 }
 
-/// Both wire equality and equality of complete, canonical decoded images
-/// are mandatory. The caller supplies the approved profile and platform;
-/// a release Library may correspond to a scalar Report.
-priv fn validate_edit(src: [u8], dst: [u8], target: str, views: bool, release: bool, edit: OptEdit)
-    fails { Problem }
-{
-    let a = opt_wire(src,target,views || release)?
-    let s = edit.site
-    if a.edit(src,views,s)? != edit || !std.bytes.eq(literal_edit(src,edit.spans)?.view_of(),dst) {
-        fail Problem { why: "candidate differs from the exact selected wire edit" }
+struct Transaction {
+    edits: Vec<OptEdit>
+    requests: Vec<SafetyRequest>
+    candidate: Vec<u8>
+}
+
+// Project builds, proposals and relocated Library links all recover the
+// entire batch first. The same reader checks disjointness, every byte,
+// ownership mirrors and the independently promoted decoded functions.
+fn WireImage.transaction(a: WireImage, src: [u8], views: bool, sites: Vec<OptSite>,
+                         move supplied: Option<Vec<u8>> = .None) -> Transaction fails { Problem } {
+    let edits: Vec<OptEdit> = []
+    let requests: Vec<SafetyRequest> = []
+    for site in sites {
+        let edit = a.edit(src,views,site)?
+        let row = a.request(site)?
+        if edit.spans != row.spans { fail Problem { why: "different batch fields" } }
+        edits.push(move edit)
+        requests.push(move row)
     }
-    let _ = opt_wire(dst,target,views || release)?
-    check_promotions(move a,dst,[s])?
+    let candidate = move supplied ?? batch_bytes(src,requests)?
+    validate_batch(src,candidate.view_of(),requests)?
+    let _ = opt_wire(candidate.view_of(),a.wire.target,a.wire.entry_abi is .Library)?
+    Transaction { edits, requests, candidate }
 }

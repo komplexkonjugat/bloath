@@ -1,13 +1,15 @@
-/// V1 has one optional transaction on the original entry. An inventory,
+/// V1 displays the first edit alongside the complete transaction. An inventory,
 /// a validated BIR edit and a published executable are distinct results.
 namespace oath
 
 struct OptOptions {
     explain: bool = false
     site: Option<OptSite> = .None
+    more: Vec<OptSite> = []
     candidate: str = ""
     output: str = ""
     release: str = ""
+    source: str = ""
     platform: str = ""
     symbol: str = ""
 }
@@ -21,7 +23,11 @@ enum ReleaseProof {
 }
 
 fn OptOptions.option(mut o: OptOptions, flag: str, value: str) -> bool {
-    if flag == "--opt-site" && o.site is .None { o.site = .Some(opt_site(value) ?? return false) }
+    if flag == "--opt-site" {
+        let site = opt_site(value) ?? return false
+        if o.site == .Some(site) || o.more.contains(site) { return false }
+        if o.site is .None { o.site = .Some(site) } else { o.more.push(site) }
+    }
     else if flag == "--candidate" && o.candidate == "" && value.ends_with(".bir") { o.candidate = value.clone() }
     else if flag == "--opt-out" && o.output == "" { o.output = value.clone() }
     else if flag == "--release" && o.release == "" { o.release = value.clone() }
@@ -40,11 +46,13 @@ fn OptOptions.valid(o: OptOptions) -> bool {
 // A sibling's export or an FFI declaration cannot make this entry public.
 fn OptOptions.defaults(o: OptOptions, p: Program, path: str) -> OptOptions {
     let result = o.clone()
+    result.source = path.clone()
     // The CLI label contains a definition, block and instruction. Resolve
     // its frame once here; validation requires the full coordinate to match.
     let frame = (function_index(p.module,p.module.entry) ?? return result).to_u64()
     if result.site is .Some(s) {
         result.site = .Some(OptSite { definition: s.definition, frame, block: s.block, instruction: s.instruction })
+        for row in mut result.more { row.frame = frame }
     }
     if result.output == "" { return result }
     let symbol = p.module.functions[frame].function.export_name
@@ -97,6 +105,7 @@ struct OptRelease {
     original_sha256: str = ""
     candidate_sha256: str = ""
     edit: Option<OptEdit> = .None
+    edits: Vec<OptEdit> = []
     correspondence: bool = false
     rechecked: bool = false
     scan_hits: u64 = 0
@@ -130,6 +139,7 @@ struct Optimization {
     scope: Option<OptScope> = .None
     checks: Vec<OptCheck> = []
     edit: Option<OptEdit> = .None
+    edits: Vec<OptEdit> = []
     o1: str = "unassessed"
     transaction: str = ""
     stage: str = "proof"
@@ -140,7 +150,7 @@ struct Optimization {
 }
 
 fn Optimization.render(o: Optimization) -> str {
-    let status = if o.stage == "inventory" { "available checks (select one with --opt-site)" } else { o.o1.clone() }
+    let status = if o.stage == "inventory" { "available checks (select with --opt-site)" } else { o.o1.clone() }
     let text = "  O1          $status\n"
     if o.scope is .Some(s) {
         text.push("  scope       ${s.domain}; ${s.result}\n")
@@ -169,7 +179,7 @@ fn Optimization.render(o: Optimization) -> str {
     text
 }
 
-fn Optimization.inventory(mut o: Optimization, p: Program, selected: Option<OptSite>) {
+fn Optimization.inventory(mut o: Optimization, p: Program, selected: Option<OptSite>, more: Vec<OptSite> = []) {
     o.original_sha256 = sha(p.module.bytes.view_of())
     for row in p.module.names {
         if row.def == p.module.entry { o.entry = row.name.clone(); break }
@@ -186,8 +196,8 @@ fn Optimization.inventory(mut o: Optimization, p: Program, selected: Option<OptS
                 let why = if op.reason != "" { op.reason.clone() }
                     else if f.def != p.module.entry { "callee edits disabled" }
                     else if o.scope is .None { "no supported totality theorem" } else { "" }
-                let choose = selected == .Some(site)
-                let reason = if why != "" || choose { why.clone() } else { "requires a separate transaction" }
+                let choose = selected == .Some(site) || more.contains(site)
+                let reason = if why != "" || choose { why.clone() } else { "outside the selected batch" }
                 o.checks.push(OptCheck { site, at, proposed: why == "", selected: choose, reason,
                                          retained: op.before.ends_with("Checked"), operation: move op })
             }
@@ -195,20 +205,18 @@ fn Optimization.inventory(mut o: Optimization, p: Program, selected: Option<OptS
     }
 }
 
-struct Transaction { edit: OptEdit, candidate: Vec<u8> }
-
 fn opt_transaction(p: Program, opt: OptOptions, site: OptSite) -> Transaction needs { std.sys.Fs } fails { Problem } {
     let src = p.module.bytes.view_of()
     if blood.digest("oath.bir.v1",src) != p.bir { fail Problem { why: "original BIR identity changed" } }
     let w = opt_wire(src,p.platform,p.views)?
-    let edit = w.edit(src,p.views,site)?
-    let candidate = if opt.candidate == "" { literal_edit(src,edit.spans)? }
+    let sites: Vec<OptSite> = [site]
+    sites.append_move(opt.more.clone())
+    let candidate: Option<Vec<u8>> = if opt.candidate == "" { .None }
         else {
-            let file = std.sys.Fs.read_regular_bounded(opt.candidate,65536) ?? fail Problem { why: "cannot read candidate BIR" }
-            [byte for byte in file.view_of()]
+            let file = std.sys.Fs.read_regular_bounded(opt.candidate,MAX_COMPACT_BIR) ?? fail Problem { why: "cannot read candidate BIR" }
+            .Some(file.into_vec())
         }
-    validate_edit(src,candidate.view_of(),p.platform,p.views,false,edit)?
-    Transaction { edit, candidate }
+    w.transaction(src,p.views,sites,move candidate)?
 }
 
 // Publish only to a new directory. No existing source, evidence, output
@@ -234,7 +242,7 @@ fn optimize(p: Program, opt: OptOptions, r: Report, all: ReleaseProof) -> Optimi
     let o = r.optimization.clone() ?? Optimization {}
     o.original_verdict = r.verdict.clone()
     if opt.release != "" { o.release = .Some(OptRelease { target: opt.platform.clone(), symbol: opt.symbol.clone() }) }
-    o.inventory(p,opt.site)
+    o.inventory(p,opt.site,opt.more)
     if r.proof is .None || r.graph is .None || o.scope is .None {
         o.reason = "requires a checked graph proving normal termination on the selected domain"
         return o
@@ -245,11 +253,12 @@ fn optimize(p: Program, opt: OptOptions, r: Report, all: ReleaseProof) -> Optimi
     let t = try { opt_transaction(p,opt,site)? } catch {
         Problem { why } => { o.o1 = "refused"; o.reason = why; return o }
     }
-    o.edit = .Some(t.edit.clone())
+    o.edit = .Some(t.edits[0].clone())
+    o.edits = t.edits.clone()
     o.candidate_sha256 = sha(t.candidate.view_of())
     let proof = (r.subject.clone(),r.evidence_id.clone())
     let digests = (o.original_sha256.clone(),o.candidate_sha256.clone())
-    let key = ("oath.optimization.v1",move proof,(t.edit.clone(),move digests))
+    let key = ("oath.optimization.batch.v1",move proof,(t.requests.clone(),move digests))
     o.transaction = sha(blood.codec.pack(key).view_of())
     o.o1 = "validated"
     if opt.output == "" { return o }
