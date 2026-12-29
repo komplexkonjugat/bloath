@@ -193,6 +193,7 @@ def main (args : List String) : IO Unit := do
     "Checks.X64Machine",
     "Checks.X64Vector",
     "Checks.X64ABI",
+    "Checks.X64Structural",
     "Oath.BIR.Validate","Checks.ReleaseCases"]
   let built ← IO.Process.output {cmd := "lake", args := #["--rehash","--no-build","build"] ++
     (base.filter (· != "Refusal"))}
@@ -211,6 +212,7 @@ def main (args : List String) : IO Unit := do
     n.startsWith "Checks.X64Vector." ||
     n.startsWith "Oath.Source." || n.startsWith "Refusal.source_" ||
     n.startsWith "Checks.X64ABI." ||
+    n.startsWith "Checks.X64Structural." ||
     release.contains n ||
     n.startsWith "Checks.Multisite." || n.startsWith "Checks.Scalars." || n.startsWith "Checks.Arrays." ||
     n.startsWith "Checks.Storage." || n.startsWith "Checks.Aggregates." || n.startsWith "Checks.CallStack." ||
@@ -647,6 +649,19 @@ def main (args : List String) : IO Unit := do
       ["saved","sentinel","trap_code","unwind","probe"].all
         (fun n => generic.contains s!"Refusal.x64_{n}") do
     throw (IO.userError "incomplete System V AMD64 frame or trap channel proofs")
+  unless ["assembled","destination","fetch","encodes","Text.Encodes.slice","linked","room",
+          "alignment","emitted","row_image","bound","tick","terminal","instruction","compliant",
+          "live_word","continuation","at_site","opened","prepared","popped","pushed","current_line",
+          "finished","Exit.value","Exit.trap","transition","invariant","Image.Safe.here",
+          "Image.Safe.after","distance_stable","rank_drop","enabled","simulate","progress",
+          "stopped","reflect","total","checked","refinement","certified","blocks","control",
+          "forward_step","forward","infinite"].all
+            (fun n => generic.contains s!"Oath.X64.Structural.{n}") &&
+      ["relative","return_channel","cycle"].all
+        (fun n => generic.contains s!"Checks.X64Structural.{n}") &&
+      ["offset","wrong_code","call_removed","bad_frame"].all
+        (fun n => generic.contains s!"Refusal.x64_{n}") do
+    throw (IO.userError "incomplete structural x86-64 emission or correspondence proofs")
   check base generic "constructive"
   match args with
   | [] => check base names
