@@ -195,6 +195,7 @@ def main (args : List String) : IO Unit := do
     "wrong_digest","paired_checked","relative_wide","compose","Rejects.transport","Rejects.ordinary",
     "batch_sound"].map fun n => s!"Oath.BIR.Opt.Release.{n}") ++ ["Oath.BIR.Validate.bound_checked"]
   let generic := names.filter fun n => n.startsWith "Oath.BIR.Generic." ||
+    n.startsWith "Oath.Ground." || n.startsWith "Refusal.ground_" ||
     release.contains n ||
     n.startsWith "Checks.Multisite." || n.startsWith "Checks.Scalars." || n.startsWith "Checks.Arrays." ||
     n.startsWith "Checks.Storage." || n.startsWith "Checks.Aggregates." || n.startsWith "Checks.CallStack." ||
@@ -499,6 +500,17 @@ def main (args : List String) : IO Unit := do
       ["envelopes","valid","hidden","wrong_site","spans","mirror","link","shared","project"].all
         (fun n => generic.contains s!"Refusal.batch_{n}") do
     throw (IO.userError "incomplete generic BIR or simultaneous elimination proofs")
+  unless ["join","first","track","progress","reflect","twoRanks","Steps.path","Steps.last",
+          "Steps.edge","Steps.extend","forever","block","transfer","noStall","branches","endpoints",
+          "vacuity","Replies.progressAt","Replies.allBranches","Replies.external","Replies.signs",
+          "Replies.agree","Replies.lost","Replies.controls","Replies.lostAtCut","compose","composeAll",
+          "mismatched","Refines.trans","stages","lostDomain","silence","prefixes","chainForever",
+          "hints","erasedSign","LoopExample.tick","LoopExample.header","LoopExample.written",
+          "LoopExample.choices","LoopExample.jump","LoopExample.repeated","LoopExample.returned",
+          "LoopExample.tested","LoopExample.advance","LoopExample.simulate","LoopExample.infinite",
+          "LoopExample.exits","LoopExample.spins"].all (fun n => generic.contains s!"Oath.Ground.{n}") &&
+      ["stutter","prefix","payload","child"].all (fun n => generic.contains s!"Refusal.ground_{n}") do
+    throw (IO.userError "incomplete ranked simulation, continuation or rotation proofs")
   check base generic "constructive"
   match args with
   | [] => check base names
