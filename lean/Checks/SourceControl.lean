@@ -234,7 +234,7 @@ private def verify (s : Selection) (name : String) (wire : List Nat) (report : O
   require s!"control {name}: selected lowering" (check s wire)
   let some db := source s | throw (IO.userError "control resolution")
   let some f := db.lookup s.entry | throw (IO.userError "control entry")
-  let some m := Oath.BIR.Generic.V31.decodeModule wire | throw (IO.userError "control v32")
+  let some m := Oath.BIR.Generic.V31.decodeModule wire | throw (IO.userError "control v33")
   let some ls := tables s db m | throw (IO.userError "control layouts")
   let q : Context := ⟨m.image.code,db,ls⟩
   for (xs,want) in casesFor name do

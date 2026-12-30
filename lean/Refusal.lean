@@ -488,7 +488,7 @@ private def conditionSource : Source.Selection :=
 
 private def conditionWire : List Nat := fixture% "source/innerCondition"
 
--- In the v32 link, 8.2 breaks to block 18 and 12.10 continues to block 5.
+-- In the v33 link, 8.2 breaks to block 18 and 12.10 continues to block 5.
 -- Change just the destination byte to the outer exit (2) or header (1).
 theorem source_control_condition :
     Source.Control.check conditionSource conditionWire = true ∧
