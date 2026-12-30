@@ -1,0 +1,122 @@
+namespace example
+
+@inline(never)
+fn bits(x: u32, y: u32) -> u32 { (x ^ y) >> 3 }
+
+@export("helper")
+pub fn helper(x: u32, y: u32) -> u32 { bits(y, x) ^ x }
+
+@inline(never)
+fn divide(x: f64, y: f64) -> f64 { x / y }
+
+@export("fraction")
+pub fn fraction(x: f64, y: f64) -> f64 { divide(y, x) + x }
+
+@inline(never)
+fn small(x: u32) -> u32 requires x < 97 { x ^ 3 }
+
+@export("nested")
+pub fn nested(x: u32) -> u32 { small(x) }
+
+@inline(never)
+fn down(x: u32, n: u32) -> u32 {
+    if n == 0 { return x }
+    bits(down(x, n >> 1), n)
+}
+
+@export("recursive")
+pub fn recursive(x: u32, n: u32) -> u32 { down(x, n) }
+
+@export("int32")
+pub fn int32(x: f32) -> i32 { x.to_i32() }
+
+@export("int64")
+pub fn int64(x: f64) -> i64 { x.to_i64() }
+
+@export("root32")
+pub fn root32(x: f32) -> f32 { x.sqrt() }
+
+@export("root64")
+pub fn root64(x: f64) -> f64 { x.sqrt() }
+
+@export("down32")
+pub fn down32(x: f32) -> f32 { x.floor() }
+
+@export("down64")
+pub fn down64(x: f64) -> f64 { x.floor() }
+
+@export("less32")
+pub fn less32(a: f32, b: f32) -> u32 { if a > b { 1 } else { 0 } }
+
+@export("less64")
+pub fn less64(a: f64, b: f64) -> u32 { if a > b { 1 } else { 0 } }
+
+@export("v2")
+pub fn v2(a: f32, b: f32) -> f32 {
+    let xs = std.simd.f32x2.from_array([a,b])
+    xs.reduce_add()
+}
+
+@export("v4")
+pub fn v4(a: f32, b: f32, c: f32, d: f32, factor: f32) -> f32 {
+    let xs = std.simd.f32x4.from_array([a,b,c,d])
+    let ys = xs * std.simd.f32x4.splat(factor)
+    std.simd.f32x4.select(ys > xs, ys, xs).reduce_add()
+}
+
+@export("v8")
+pub fn v8(a: f32, b: f32) -> f32 {
+    let xs = std.simd.f32x8.splat(a)
+    let ys = std.simd.f32x8.splat(b)
+    std.simd.f32x8.select(xs < ys, xs, ys).reduce_add()
+}
+
+@export("d2")
+pub fn d2(a: f64, b: f64) -> f64 {
+    let xs = std.simd.f64x2.splat(a)
+    let ys = std.simd.f64x2.splat(b)
+    std.simd.f64x2.select(xs < ys, xs, ys).reduce_add()
+}
+
+@export("d4")
+pub fn d4(a: f64, b: f64) -> f64 {
+    let xs = std.simd.f64x4.splat(a)
+    let ys = std.simd.f64x4.splat(b)
+    std.simd.f64x4.select(xs > ys, xs, ys).reduce_add()
+}
+
+@export("larger")
+pub fn larger(a: f64, b: f64) -> f64 {
+    if a > b { return a }
+    b
+}
+
+@export("smaller")
+pub fn smaller(a: f64, b: f64) -> f64 {
+    if a < b { return a }
+    b
+}
+
+@export("plus_bits")
+pub fn plus_bits(x: u32, y: u32) -> u32 {
+    (std.f32.from_bits(x) + std.f32.from_bits(y)).to_bits()
+}
+
+@export("dproduct")
+pub fn dproduct(a: f64, b: f64) -> f64 {
+    let xs = std.simd.f64x4.splat(a)
+    let ys = std.simd.f64x4.splat(b)
+    let z = std.simd.f64x4.select(xs > ys, xs, ys)
+    (z * ys).reduce_add()
+}
+
+@export("scale_probe")
+pub fn scale_probe(a: f32, factor: f32, n: u32) -> f32 requires n <= 128 {
+    let xs = [a; 128]
+    let i = 0u32
+    while i < n {
+        xs[i.to_u64()] = xs[i.to_u64()] * factor
+        i = i.wrapping_add(1)
+    }
+    xs[0] + xs[127]
+}
