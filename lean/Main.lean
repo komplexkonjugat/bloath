@@ -1,6 +1,7 @@
 import Oath.BIR.Standalone
 import Oath.BIR.Generic.SafetyAuthorization
 import Oath.X64.Replay.Validate
+import Oath.Wasm.Replay.Validate
 
 open Oath
 
@@ -279,10 +280,226 @@ def run (args : List String) : IO UInt32 := do
 
 end NativeReplay
 
+/- The consumer and the delivery each contain selection, toolchain,
+   installation, source.0 ... source.N, original.bir, edited.bir, batch,
+   release.bir, optimized.bir, baseline.wasm, entry.wasm and optionally
+   declined.wasm. A reference adds oath.lock, oath.hash, reference.bir
+   and statements.ogs. The delivery alone supplies proof.ogp or safety.plan
+   (plus inferred.plan for a mixed inventory), and digests: concatenated
+   SHA-256 values in Pin.measure order. Cached replay reads the same data.
+   The optional sidecar contains "function-index:type-index:op-count\n". -/
+namespace WasmReplay
+open Oath.Wasm.Replay
+open Lean (Json)
+
+private def raw (xs : List Nat) : ByteArray := ⟨(xs.map Nat.toUInt8).toArray⟩
+
+private def graph : Reader where
+  referenceHash := BIR.Pin.referenceHash
+  decode statements proof := do
+    let .ok g := Frame.decodeGraph (raw statements) (raw proof) | none
+    if h : checkGraph Graph.maxFuel g then
+      return ⟨g,g.statements,by
+        obtain ⟨_,_,_,_,d⟩ := checkGraph_sound _ _ h
+        exact ⟨_,BIR.checked_interface d⟩⟩
+    else none
+
+private def regular (path : System.FilePath) (limit := Frame.maxBytes) : IO ByteArray := do
+  unless (← path.symlinkMetadata).type == .file do throw (IO.userError s!"expected file: {path}")
+  Frame.readFile path limit
+
+private def data (path : System.FilePath) (limit := Frame.maxBytes) : IO Wasm.Bytes := do
+  return (← regular path limit).data.toList.map UInt8.toNat
+
+private def text (path : System.FilePath) (limit := 16384) : IO String := do
+  let some s := String.fromUTF8? (← regular path limit) | throw (IO.userError "expected UTF-8")
+  return s
+
+private def pair (dir : System.FilePath) (before after : String) (sites : List BIR.Generic.Site) :
+    IO Ground.GroundGate.Pair := do
+  let a ← data (dir / before) Frame.maxGraphBytes
+  let b ← data (dir / after) Frame.maxGraphBytes
+  let some m := BIR.Generic.V31.decodeModule a | throw (IO.userError before)
+  let some rs := sites.mapM (fun k => do
+      let i ← BIR.Generic.fetch m.image.code k
+      let .guard c .checked := i.action | none
+      return BIR.Generic.Batch.Request.mk k i.frame c i.origin i.fields)
+    | throw (IO.userError "batch site")
+  return ⟨a,b,rs⟩
+
+private def word (t : BIR.Ty) := if t = .i64 then "i64" else s!"u{t.width}"
+
+private def signature (wire name : Wasm.Bytes) : Option (BIR.Ty × BIR.Ty) := do
+  let m ← BIR.Generic.V31.decodeModule wire
+  guard (BIR.Validate.plainEntry m && m.abi == .report && m.target == BIR.Opt.Release.Platform.linux.name)
+  let s ← BIR.Generic.Entry.select m name
+  let [⟨_,.number x⟩] := s.inputs | none
+  let .number y := s.result | none
+  return (← BIR.Generic.Scalar.integer x,← BIR.Generic.Scalar.integer y)
+
+-- Single-entry, standalone, canonical v1 references. Recheck the
+-- baseline against the reference BIR and the original admission value.
+-- The compiler's bir label is metadata. The independent oath hash covers
+-- the reference itself and is recomputed by the graph adapter above.
+private def lock (snapshot hash fn : String) (source : Source.Selection)
+    (reference original statements : Wasm.Bytes) : Except String Lock := do
+  let name := Source.Scalar.linkedName source.entry
+  let some (x,y) := signature reference name | throw "reference signature"
+  unless signature original name == some (x,y) do throw "implementation signature"
+  let [_,tail] := snapshot.splitOn "\"entries\":" | throw "lock entries"
+  let [body,_] := tail.splitOn ",\"checksum\":" | throw "lock checksum"
+  let checksum := BIR.Pin.hex (sha256 ("oath.lock.v1\n" ++ body).toUTF8)
+  unless snapshot == "{\"version\":1,\"entries\":" ++ body ++ ",\"checksum\":\"" ++ checksum ++ "\"}\n" do
+    throw "invalid oath.lock"
+  -- Bound the JSON nesting and numeric tokens before parsing the entry.
+  let _ ← BIR.Validate.manifestJson (body.replace "true" "1") 6
+  let [entry] := (← (← Json.parse body).getArr?).toList | throw "expected one locked function"
+  let sig ← entry.getObjVal? "signature"
+  let domain ← sig.getObjVal? "domain"
+  let lo ← domain.getObjValAs? Nat "lo"
+  let hi ← domain.getObjValAs? Nat "hi"
+  let [w] ← sig.getObjValAs? (List Nat) "witness" | throw "witness"
+  let value ← sig.getObjValAs? Nat "value"
+  let label ← sig.getObjValAs? String "bir"
+  let [file] ← entry.getObjValAs? (List Json) "baseline" | throw "standalone baseline"
+  let path ← file.getObjValAs? String "path"
+  let src ← file.getObjValAs? String "text"
+  let quoted := fun s => (Json.str s).compress
+  let expected := "[{\"function\":" ++ quoted fn ++ ",\"source\":" ++ quoted path ++
+    ",\"standalone\":true,\"signature\":{\"model\":\"oath-bir-v4\",\"mode\":\"reference\",\"target\":" ++
+    quoted fn ++ ",\"platform\":\"x86_64-unknown-linux-gnu\",\"inputs\":[" ++ quoted (word x) ++
+    "],\"result\":" ++ quoted (word y) ++ ",\"domain\":{\"lo\":" ++ toString lo ++
+    ",\"hi\":" ++ toString hi ++ "},\"witness\":[" ++ toString w ++ "],\"value\":" ++
+    toString value ++ ",\"bir\":" ++ quoted label ++ ",\"oath_hash\":" ++ quoted hash ++
+    ",\"claim\":" ++ quoted hash ++ "},\"baseline\":[{\"path\":" ++ quoted path ++
+    ",\"text\":" ++ quoted src ++ "}],\"proofs\":[],\"attachment\":\"\"}]"
+  unless body == expected && label.length == 64 && label.toList.all (fun c =>
+      c.isDigit || ('a' ≤ c && c ≤ 'f')) && source.entry.package.isEmpty do throw "lock signature"
+  let baseline := {source with sources := [(path,octets src)]}
+  unless scalar.check baseline reference [x.width] || control.check baseline reference [x.width] do
+    throw "baseline source"
+  let some m := BIR.Generic.V31.decodeModule reference | throw "baseline BIR"
+  let initial := Call.start ⟨[w],.contract⟩ m.entry
+  unless BIR.Generic.OCV.run m.image.code 512 initial == some (.normal value) do throw "baseline admission"
+  return ⟨octets snapshot,hash,statements,reference,x,y,⟨lo,hi⟩,w⟩
+
+-- selection: profile, source validator, [package:]namespace.function,
+-- export, comma-separated word widths, route, authority, descriptor
+-- names then source names. Each field occupies one newline-ended line.
+private def bundle (dir : System.FilePath) (delivery : Bool) : IO (String × Pin × Option Witness) := do
+  unless (← dir.symlinkMetadata).type == .dir do throw (IO.userError "bundle directory")
+  let files := (← dir.readDir).toList.map (·.fileName)
+  let header ← text (dir / "selection")
+  let "wasm-ground-v1"::kind::entry::symbol::bits::route::mode::names :=
+      (header.splitOn "\n").dropLast | throw (IO.userError "selection")
+  let (pkg,fn) ← match entry.splitOn ":" with
+    | [fn] => pure ("",fn)
+    | [pkg,fn] => pure (pkg,fn)
+    | _ => throw (IO.userError "entry")
+  let some widths := (if bits.isEmpty then [] else bits.splitOn ",").mapM fun token =>
+      if token.length ≤ 2 then token.toNat? else none | throw (IO.userError "argument widths")
+  unless (stage kind).isSome && widths.length ≤ 64 && widths.all ([1,8,16,32,64].contains ·) &&
+      !names.isEmpty && names.length ≤ 512 && names.eraseDups.length == names.length &&
+      names.all (fun n => n.endsWith ".blood" && (n.splitOn "/").all (fun t =>
+        !t.isEmpty && t != "." && t != ".." && !t.contains '\\')) do
+    throw (IO.userError "source closure or ABI")
+  let tag ← match route with
+    | "llvm" => pure Ground.GroundGate.Route.llvm
+    | "structural" => pure Ground.GroundGate.Route.structural
+    | _ => throw (IO.userError "Wasm route")
+  let paths := (List.range names.length).map fun i => s!"source.{i}"
+  let mut expected := ["selection","toolchain","original.bir","edited.bir","batch","release.bir",
+    "optimized.bir","installation","baseline.wasm","entry.wasm"] ++ paths
+  if delivery then expected := "digests" :: expected
+  let mut left := Frame.maxGraphBytes
+  let mut src := []
+  for (name,path) in names.zip paths do
+    let b ← data (dir / path) (min left Source.maxBytes)
+    left := left - b.length
+    src := (name,b) :: src
+  let (descs,sources) := src.reverse.partition fun (n,_) => n == "package.blood" || n.endsWith "/package.blood"
+  let source : Source.Selection := ⟨.linux64,⟨octets pkg,(fn.splitOn ".").map octets⟩,descs,sources⟩
+  let batch ← text (dir / "batch")
+  let some sites := (batch.splitOn "\n").dropLast.mapM safetySite | throw (IO.userError "batch")
+  let v ← pair dir "original.bir" "edited.bir" sites
+  let r ← pair dir "release.bir" "optimized.bir" sites
+  let mut claim := none
+  let mut w := none
+  match mode with
+  | "reference" =>
+    expected := ["oath.lock","oath.hash","reference.bir","statements.ogs"] ++ expected
+    let statements ← data (dir / "statements.ogs") Frame.maxGraphBytes
+    claim := some (← IO.ofExcept (lock (← text (dir / "oath.lock") 8388608)
+      (← text (dir / "oath.hash") 64) fn source (← data (dir / "reference.bir") BIR.Validate.compactLimit)
+      v.original statements))
+    if delivery then
+      expected := "proof.ogp" :: expected
+      w := some (Witness.graph (← data (dir / "proof.ogp") (Frame.maxGraphBytes - statements.length)))
+  | "safety" =>
+    if delivery then
+      expected := "safety.plan" :: expected
+      let mut inferred := none
+      if files.contains "inferred.plan" then
+        expected := "inferred.plan" :: expected
+        inferred := some (← data (dir / "inferred.plan"))
+      w := some (Witness.safety ⟨← data (dir / "safety.plan"),inferred⟩)
+  | _ => throw (IO.userError "authorization")
+  let mut declined := none
+  if files.contains "declined.wasm" then
+    expected := "declined.wasm" :: expected
+    declined := some (← data (dir / "declined.wasm") Frame.maxGraphBytes)
+  unless files.length == expected.length && expected.all files.contains do
+    throw (IO.userError "incomplete or unexpected file inventory")
+  let p : Pin := ⟨source,symbol,widths,← data (dir / "toolchain"),claim,⟨v,r⟩,
+    ← data (dir / "installation"),tag,← data (dir / "baseline.wasm") Frame.maxGraphBytes,
+    ← data (dir / "entry.wasm") Frame.maxGraphBytes,declined⟩
+  unless p.selection kind == octets header && p.batch == batch do
+    throw (IO.userError "noncanonical selection or batch")
+  return (kind,p,w)
+
+private def index (s : String) : Option Index := do
+  let [fn,ty,size] := s.trimAscii.toString.splitOn ":" | none
+  let f ← fn.toNat?
+  let t ← ty.toNat?
+  let n ← size.toNat?
+  guard (s == s!"{f}:{t}:{n}\n")
+  return (f,t,n)
+
+def run (args : List String) : IO UInt32 := do
+  try
+    let pin::candidate::opts := args | throw (IO.userError "expected PIN_DIR BUNDLE_DIR")
+    let (cached,rest) := match opts with
+      | "--cached"::more => (true,more)
+      | _ => (false,opts)
+    let hint ← match rest with
+      | [] => pure none
+      | ["--sidecar",file] => do
+        let some i := index (← text file 64) | throw (IO.userError "invalid sidecar")
+        pure (some i)
+      | _ => throw (IO.userError "expected [--cached] [--sidecar FILE]")
+    let (kind,p,_) ← bundle pin false
+    let (other,q,some w) ← bundle candidate true | throw (IO.userError "missing witness")
+    let hashes ← regular (System.FilePath.mk candidate / "digests") 32768
+    unless hashes.size % 32 == 0 do throw (IO.userError "digest length")
+    let receipt := (List.range (hashes.size / 32)).map fun i =>
+      (hashes.extract (32*i) (32*i+32)).data.toList.map UInt8.toNat
+    let digest := fun bytes => (sha256 (raw bytes)).data.toList.map UInt8.toNat
+    unless kind == other && Wasm.Replay.replay kind graph digest p q w receipt hint do
+      throw (IO.userError "subject, digest, witness, translation or installation mismatch")
+    let route := if p.route = .llvm then "llvm" else "structural"
+    IO.println s!"CHECKED wasm-ground {p.symbol} {route} {if cached then "cached" else "fresh"}"
+    return 0
+  catch e =>
+    IO.eprintln s!"REJECTED (wasm-ground): {e}"
+    return 1
+
+end WasmReplay
+
 def main (args : List String) : IO UInt32 := do
   try
     match args with
     | "--native-ground" :: rest => return ← NativeReplay.run rest
+    | "--wasm-ground" :: rest => return ← WasmReplay.run rest
     | "--ocv" :: rest =>
       let result ← BIR.Standalone.counter rest
       if result != 2 then return result
@@ -322,6 +539,7 @@ def main (args : List String) : IO UInt32 := do
     IO.eprintln "               --reference REF.bir --reference-entry PKG:NAME --reference-binding HASH --expect-oath HASH --domain L:H --witness N"
     IO.eprintln "       oath-replay --dag FILE.ogs FILE.ogp [--fuel N] (0 ≤ N ≤ 16000000)"
     IO.eprintln "       oath-replay --native-ground PIN_DIR BUNDLE_DIR [--cached] [--sidecar FILE]"
+    IO.eprintln "       oath-replay --wasm-ground PIN_DIR BUNDLE_DIR [--cached] [--sidecar FILE]"
     IO.eprintln "       oath-replay --safety-plan ORIGINAL.bir SAFETY.plan --entry PKG:NAME [--edited EDITED.bir] [--inferred INFERRED.plan] [DEFINITION.BLOCK.PC ...]"
     IO.eprintln "       oath-replay --bir FILE.ogs FILE.ogp FILE.bir FILE.oath --expect-oath HASH --entry PKG:NAME --platform TARGET --spec-module N [--leaf PKG:NAME]"
     IO.eprintln "       oath-replay --direct FILE.ogs FILE.ogp REF.bir FILE.bir --expect-oath HASH --reference-entry PKG:NAME --entry PKG:NAME --platform TARGET --domain L:H --witness N"
