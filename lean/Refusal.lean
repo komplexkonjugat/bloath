@@ -39,6 +39,7 @@ import Checks.WasmHeap
 import Checks.WasmFloat
 import Checks.WasmWrappers
 import Checks.WasmComplete
+import Checks.WasmLLVM
 import Oath.Source
 
 /- Each refusal is universal in the candidate proof. The small closed
@@ -2162,6 +2163,31 @@ theorem generic_ocv_literal :
 
 end
 
+theorem wasm_llvm_arithmetic : Checks.Wasm.LLVM.arithmetic = true := by decide +kernel
+theorem wasm_llvm_condition : Checks.Wasm.LLVM.condition = true := by decide +kernel
+theorem wasm_llvm_destination : Checks.Wasm.LLVM.destination = true := by decide +kernel
+theorem wasm_llvm_arms : Checks.Wasm.LLVM.arms = true := by decide +kernel
+theorem wasm_llvm_code : Checks.Wasm.LLVM.code = true := by decide +kernel
+theorem wasm_llvm_record : Checks.Wasm.LLVM.record = true := by decide +kernel
+theorem wasm_llvm_reserved : Checks.Wasm.LLVM.reserved = true := by decide +kernel
+theorem wasm_llvm_elisions : Checks.Wasm.LLVM.elisions = true := by decide +kernel
+
+theorem wasm_llvm_width :
+    Wasm.LLVM.valid [⟨0,8,.i32⟩] [.word 255] ∧
+    ¬ Wasm.LLVM.valid [⟨0,8,.i32⟩] [.word 256] ∧
+    ¬ Opt.Release.Platform.web.extent 4 536870912 ∧
+    ¬ Opt.Release.Platform.web.extent (2^32-4) 1 := by decide +kernel
+
+theorem wasm_llvm_sidecar {j : Wasm.LLVM.Job} {bs : Wasm.Bytes} {u : Wasm.LLVM.UnitSpec}
+    (mem : u ∈ j.units) (bad : (u.prove j.baseline bs).isSome = false) :
+    ∀ hint, j.check bs hint = false := Wasm.LLVM.Job.refuse mem bad
+
+theorem wasm_llvm_erasedSign (check : Nat → Wasm.LLVM.Sidecar → Bool)
+    (sound : ∀ a ∈ [(4,false),(4,true)], ∀ h, check a.1 h = true → Ground.nonnegative a)
+    (h : Wasm.LLVM.Sidecar) : check 4 h = false ∧
+    (Wasm.LLVM.binary ⟨32,true⟩ 23 (.param 32 0) (.num 0)).isNone := by
+  exact ⟨(Ground.erasedSign check sound h).2.2,by decide +kernel⟩
+
 end Refusal
 
 #print axioms Refusal.generic_ocv_binding
@@ -2383,6 +2409,17 @@ end Refusal
 #print axioms Refusal.wasm_complete_latch
 #print axioms Refusal.wasm_complete_export
 #print axioms Refusal.wasm_complete_sibling
+#print axioms Refusal.wasm_llvm_arithmetic
+#print axioms Refusal.wasm_llvm_condition
+#print axioms Refusal.wasm_llvm_destination
+#print axioms Refusal.wasm_llvm_arms
+#print axioms Refusal.wasm_llvm_code
+#print axioms Refusal.wasm_llvm_record
+#print axioms Refusal.wasm_llvm_reserved
+#print axioms Refusal.wasm_llvm_elisions
+#print axioms Refusal.wasm_llvm_width
+#print axioms Refusal.wasm_llvm_sidecar
+#print axioms Refusal.wasm_llvm_erasedSign
 #print axioms Refusal.cell_gap
 #print axioms Refusal.visits_run
 #print axioms Refusal.late_run

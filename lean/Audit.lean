@@ -23,6 +23,7 @@ import Checks.WasmHeap
 import Checks.WasmFloat
 import Checks.WasmWrappers
 import Checks.WasmComplete
+import Checks.WasmLLVM
 import Checks.X64Elf
 import Checks.X64Decode
 import Checks.X64Machine
@@ -1827,6 +1828,59 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.Wasm.Structural.Complete.guaranteed
 #print axioms Oath.Wasm.Structural.Complete.refuse_change
 #print axioms Checks.Wasm.Complete.quieting
+#print axioms Oath.Wasm.LLVM.bits_ext
+#print axioms Oath.Wasm.LLVM.xor_join
+#print axioms Oath.Wasm.LLVM.mask
+#print axioms Oath.Wasm.LLVM.sign_set
+#print axioms Oath.Wasm.LLVM.sign_flip
+#print axioms Oath.Wasm.LLVM.Op.bound
+#print axioms Oath.Wasm.LLVM.E.bound
+#print axioms Oath.Wasm.LLVM.E.stable
+#print axioms Oath.Wasm.LLVM.E.fold_eval
+#print axioms Oath.Wasm.LLVM.E.reassoc_eval
+#print axioms Oath.Wasm.LLVM.E.and_eval
+#print axioms Oath.Wasm.LLVM.E.make_eval
+#print axioms Oath.Wasm.LLVM.E.abs_eval
+#print axioms Oath.Wasm.LLVM.E.neg_eval
+#print axioms Oath.Wasm.LLVM.TrueAt.extend
+#print axioms Oath.Wasm.LLVM.Neutral.allowed
+#print axioms Oath.Wasm.LLVM.Neutral.reject
+#print axioms Oath.Wasm.LLVM.Neutral.required
+#print axioms Oath.Wasm.LLVM.B.write_eval
+#print axioms Oath.Wasm.LLVM.B.tick
+#print axioms Oath.Wasm.LLVM.W.uniform
+#print axioms Oath.Wasm.LLVM.W.stable
+#print axioms Oath.Wasm.LLVM.pop
+#print axioms Oath.Wasm.LLVM.positive_half
+#print axioms Oath.Wasm.LLVM.N.correct
+#print axioms Oath.Wasm.LLVM.Edge.split_plan
+#print axioms Oath.Wasm.LLVM.F.initial_eval
+#print axioms Oath.Wasm.LLVM.Trace.lift
+#print axioms Oath.Wasm.LLVM.sealed_exact
+#print axioms Oath.Wasm.LLVM.GroundProgress.agree
+#print axioms Oath.Wasm.LLVM.GroundProgress.total
+#print axioms Oath.Wasm.LLVM.Edge.ready_eval
+#print axioms Oath.Wasm.LLVM.Root.issue_step
+#print axioms Oath.Wasm.LLVM.Root.produced
+#print axioms Oath.Wasm.LLVM.fits
+#print axioms Oath.Wasm.LLVM.represent
+#print axioms Oath.Wasm.LLVM.view_limit
+#print axioms Oath.Wasm.LLVM.ABI.bound
+#print axioms Oath.Wasm.LLVM.ABI.start
+#print axioms Oath.Wasm.LLVM.ABI.invoked
+#print axioms Oath.Wasm.LLVM.registers_actual
+#print axioms Oath.Wasm.LLVM.Corresponds.agree
+#print axioms Oath.Wasm.LLVM.Corresponds.progress
+#print axioms Oath.Wasm.LLVM.preserved
+#print axioms Oath.Wasm.LLVM.isolated
+#print axioms Oath.Wasm.LLVM.batch_exact
+#print axioms Oath.Wasm.LLVM.unedited
+#print axioms Oath.Wasm.LLVM.Job.sound
+#print axioms Oath.Wasm.LLVM.Job.bound
+#print axioms Oath.Wasm.LLVM.Job.execution
+#print axioms Oath.Wasm.LLVM.Job.no_hint
+#print axioms Oath.Wasm.LLVM.Job.refuse
+#print axioms Checks.Wasm.LLVM.signaling
 #print axioms Oath.X64.Bytes.extract_window
 #print axioms Oath.X64.Bytes.slice_sound
 #print axioms Oath.X64.Bytes.word_sound
@@ -2349,6 +2403,7 @@ run_cmd
       origin == `Checks.WasmFloat ||
       origin == `Checks.WasmWrappers ||
       origin == `Checks.WasmComplete ||
+      origin == `Checks.WasmLLVM ||
       (`Oath.X64).isPrefixOf origin || origin == `Checks.X64Elf ||
       origin == `Checks.X64Decode ||
       origin == `Checks.X64Machine ||

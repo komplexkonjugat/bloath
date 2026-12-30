@@ -198,6 +198,7 @@ def main (args : List String) : IO Unit := do
     "Checks.WasmFloat",
     "Checks.WasmWrappers",
     "Checks.WasmComplete",
+    "Checks.WasmLLVM",
     "Checks.X64Elf",
     "Checks.X64Decode",
     "Checks.X64Machine",
@@ -686,6 +687,20 @@ def main (args : List String) : IO Unit := do
        "record","reserved","latch","export","sibling"].all
          (fun n => generic.contains s!"Refusal.wasm_complete_{n}") do
     throw (IO.userError "incomplete unified structural Wasm proofs or mutation controls")
+  unless ["bits_ext","xor_join","mask","sign_set","sign_flip","Op.bound","E.bound","E.stable",
+          "E.fold_eval","E.reassoc_eval","E.and_eval","E.make_eval","E.abs_eval","E.neg_eval",
+          "TrueAt.extend","Neutral.allowed","Neutral.reject","Neutral.required","B.write_eval",
+          "B.tick","W.uniform","W.stable","pop","positive_half","N.correct","Edge.split_plan",
+          "F.initial_eval","Trace.lift","sealed_exact","GroundProgress.agree","GroundProgress.total",
+          "Edge.ready_eval","Root.issue_step","Root.produced","fits","represent","view_limit",
+          "ABI.bound","ABI.start","ABI.invoked","registers_actual","Corresponds.agree",
+          "Corresponds.progress","preserved","isolated","batch_exact","unedited","Job.sound",
+          "Job.bound","Job.execution","Job.no_hint","Job.refuse"].all
+            (fun n => generic.contains s!"Oath.Wasm.LLVM.{n}") &&
+      generic.contains "Checks.Wasm.LLVM.signaling" &&
+      ["arithmetic","condition","destination","arms","code","record","reserved","elisions",
+       "width","sidecar","erasedSign"].all (fun n => generic.contains s!"Refusal.wasm_llvm_{n}") do
+    throw (IO.userError "incomplete LLVM scalar Wasm correspondence or refusal controls")
   unless ["Codec.number_exact","Codec.number_emit","Bits.pack_split","Inst.prefixes",
           "readInst_exact","readInst_encode","decode_encode","decode_exact","decode_suffix",
           "decode_append","decodeAt_bound","decodeAt_window","Inst.end_pc","Stream.walk_sound",
