@@ -2172,6 +2172,7 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.Wasm.Replay.target
 #print axioms Oath.Wasm.Replay.end_to_end
 #print axioms Oath.Wasm.Replay.replayed
+#print axioms Oath.Wasm.Replay.composed_sound
 #print axioms Checks.Wasm.Replay.substituted
 #print axioms Checks.Wasm.Replay.evidence
 #print axioms Checks.Wasm.Replay.hidden

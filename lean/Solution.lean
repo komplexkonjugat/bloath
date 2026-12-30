@@ -29,6 +29,13 @@ theorem wasm_fallback : type_of% (@publication) := @publication
 end
 
 section
+open Wasm.Replay
+theorem wasm_adapter : type_of% (@composed_sound) := @composed_sound
+theorem wasm_consumer : type_of% (@end_to_end) := @end_to_end
+theorem wasm_replay : type_of% (@replayed) := @replayed
+end
+
+section
 open X64.LLVM.Fallback X64.Replay
 theorem native_llvm : type_of% (@fast_sound) := @fast_sound
 theorem native_structural : type_of% (@structural_sound) := @structural_sound

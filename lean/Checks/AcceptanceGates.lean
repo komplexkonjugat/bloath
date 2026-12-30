@@ -1,0 +1,179 @@
+import Checks.X64FallbackExec
+import Oath.X64.Replay.Validate
+import Oath.Wasm.Replay.Validate
+import Lean.Data.Json
+
+/- Exercise the same consumer selection through the two installed CLIs.
+   The test produces offers from fresh links. Only the fallback drivers
+   choose the routes, before the pins and deliveries are written. -/
+namespace Checks.AcceptanceGates
+open Oath
+open Ground.GroundGate (Key Route Pair)
+open Oath.Source (bytes)
+open System (FilePath)
+
+private structure Sample where
+  name : String
+  code : String
+  args : List Nat
+  result : Nat
+  expected : Route
+
+-- The larger array and slice loops are exercised by Checks.Acceptance.
+-- Keep this SIMD probe inside the public word ABI on both targets.
+private def samples : List Sample := [
+  ⟨"lesser","(x: u32, y: u32) -> u32 { if x < y { return x }; y }",[27,19],19,.llvm⟩,
+  ⟨"neutral","(x: u32) -> u32 { (std.f32.from_bits(x) * 1.0).to_bits() }",
+    [X64LLVMExec.sn],BIR.Generic.FP.f32.nan,.structural⟩,
+  ⟨"scale_probe","(a: u32, b: u32) -> u32 {
+    let x = std.f32.from_bits(a)
+    let k = std.f32.from_bits(b)
+    let xs = std.simd.f32x4.from_array([x,1.0,2.0,3.0])
+    let ys = xs * std.simd.f32x4.splat(k)
+    std.simd.f32x4.select(ys > xs, ys, xs).reduce_add().to_bits()
+}",[0x40800000,0x40000000],0x41a00000,.structural⟩]
+
+private def read (path : FilePath) : IO (List Nat) := do
+  return (← IO.FS.readBinFile path).data.toList.map UInt8.toNat
+
+private def raw (b : List Nat) : ByteArray := ⟨(b.map Nat.toUInt8).toArray⟩
+private def digest (b : List Nat) := (sha256 (raw b)).data.toList.map UInt8.toNat
+
+private def selected {α : Type} [BEq α] (c : Sample) (k : Key) (offer : α)
+    (decision : Ground.GroundFallback.Decision α) : IO (α × Option α) := do
+  let some (route,out) := decision.output | throw (IO.userError s!"{c.name}: no validated image")
+  let retry := decide (route = .structural)
+  require s!"{c.name}: wrong route, retry key or image" (decision.source && decide (route = c.expected) &&
+    decide (decision.sent = if retry then some k else none) && ((out != offer) == retry))
+  return (out,if retry then some offer else none)
+
+private def writeBundle (dir : FilePath) (target : String) (s : Source.Selection)
+    (selection toolchain contract : List Nat) (v r : Pair) (plan : List Nat)
+    (images : List (String × ByteArray)) : IO Unit := do
+  let [(descriptor,manifest)] := s.descriptors | throw (IO.userError "manifest")
+  let [(_,src)] := s.sources | throw (IO.userError "source")
+  require "package descriptor" (descriptor == "package.blood")
+  for part in ["pin","bundle"] do
+    let path := dir / s!"{target}-{part}"
+    IO.FS.createDir path
+    for (name,data) in [("selection",selection),("toolchain",toolchain),("installation",contract),
+        ("source.0",manifest),("source.1",src),("batch",[]),("original.bir",v.original),
+        ("edited.bir",v.candidate),("release.bir",r.original),("optimized.bir",r.candidate)] do
+      IO.FS.writeBinFile (path / name) (raw data)
+    for (name,image) in images do IO.FS.writeBinFile (path / name) image
+    if part == "bundle" then IO.FS.writeBinFile (path / "safety.plan") (raw plan)
+
+private def native (dir : FilePath) (c : Sample) (s : Source.Selection) (ws : List Nat)
+    (v : Pair) (plan : List Nat) : IO X64.Replay.Pin := do
+  let offer := (← IO.FS.readBinFile (dir / "offer.so")).data
+  let pin : X64.Replay.Pin := ⟨s,[],c.name,ws,X64.Replay.compiler,none,⟨v,v⟩,X64.Replay.contract,
+    .llvm,offer,none⟩
+  let reader : X64.Replay.Reader := ⟨fun _ _ => none,fun _ _ => ""⟩
+  let gate := X64.Replay.sourceGate X64.Replay.composed reader pin (.safety ⟨plan,none⟩)
+  let result := X64.LLVM.Fallback.build (X64.Replay.consumer pin X64FallbackExec.digest gate).source
+    pin.key pin.offer
+  let (file,declined) ← selected c pin.key offer result
+  let route := if declined.isSome then "structural" else "llvm"
+  let bits := String.intercalate "," (ws.map toString)
+  let header := s!"native-ground-v1\ncompose\nexample:example.{c.name}\n{c.name}\n{bits}\n{route}\nsafety\npackage.blood\n{c.name}.blood\n"
+  let images := ("entry.so",ByteArray.mk file) :: declined.toList.map fun b => ("declined.so",ByteArray.mk b)
+  writeBundle dir "native" s (bytes header) pin.toolchain pin.installation v v plan images
+  return {pin with file,declined,route := c.expected}
+
+private def web (dir : FilePath) (c : Sample) (s : Source.Selection) (ws : List Nat)
+    (v : Pair) (plan : List Nat) : IO Wasm.Replay.Pin := do
+  let r : Pair := ⟨← read (dir / "web/0-release.bir"),← read (dir / "web/0-optimized.bir"),[]⟩
+  let offer ← read (dir / "web/optimized.wasm")
+  let pin : Wasm.Replay.Pin := ⟨s,c.name,ws,Wasm.Replay.compiler,none,⟨v,r⟩,Wasm.Replay.contract,
+    .llvm,← read (dir / "web/baseline.wasm"),offer,none⟩
+  let reader : Wasm.Replay.Reader := ⟨fun _ _ => none,fun _ _ => ""⟩
+  let gate := Wasm.Replay.sourceGate Wasm.Replay.composed reader pin (.safety ⟨plan,none⟩)
+  let result := Wasm.LLVM.Fallback.build (Wasm.Replay.consumer pin digest gate).source
+    pin.base pin.key pin.offer
+  let (file,declined) ← selected c pin.key offer result
+  let p := {pin with file,declined,route := c.expected}
+  let images := ("baseline.wasm",raw p.baseline) :: ("entry.wasm",raw file) ::
+    declined.toList.map fun b => ("declined.wasm",raw b)
+  writeBundle dir "wasm" s (p.selection "compose") p.toolchain p.installation v r plan images
+  IO.FS.writeBinFile (dir / "wasm-bundle/digests") (raw (p.measure "compose" digest).flatten)
+  return p
+
+-- Load only freshly built and independently replayed files. A signaling
+-- NaN must quiet, without fixing any of the permitted payload bits.
+private def execute (dir : FilePath) (c : Sample) (p : X64.Replay.Pin) : IO Unit := do
+  let call : X64LLVMExec.Case := ⟨c.name,c.args,.normal c.result⟩
+  X64FallbackExec.dlopen (← X64FallbackExec.probe dir) ⟨"",c.name,p.route,[call]⟩
+    p.key (dir / "out/entry.so") p.route
+  let script := "
+const [file,name,route,ns] = process.argv.slice(1);
+const m = new WebAssembly.Module(require('fs').readFileSync(file));
+const f = new WebAssembly.Instance(m).exports[name], args = JSON.parse(ns);
+console.log(Number(f(...(route === 'structural' ? args.map(BigInt) : args))) >>> 0);"
+  let modulePath := (dir / "out/entry.wasm").toString
+  discard <| IO.Process.run {cmd := "wasm-validate",args := #[modulePath]}
+  let run := fun file route =>
+    IO.Process.run {cmd := "node",args := #["-e",script,file,c.name,route,toString c.args]}
+  let route := if p.route = .structural then "structural" else "llvm"
+  let text ← run modulePath route
+  let some word := text.trimAscii.toString.toNat? | throw (IO.userError text)
+  if c.name == "neutral" then
+    let fast ← run (dir / "web/optimized.wasm").toString "llvm"
+    require "Wasm: skipped multiply versus quiet NaN"
+      (fast.trimAscii.toString.toNat? == some X64LLVMExec.sn && (word &&& 0x7fc00000) == 0x7fc00000)
+  else require s!"Wasm: {c.name} returned {word}" (word == c.result)
+
+private def exercise (cmd replay : String) (c : Sample) : IO Unit := IO.FS.withTempDir fun tmp => do
+  let dir ← IO.FS.realPath tmp
+  let manifest := "Package { name: \"example\", ffi: Ffi { symbols: [\"" ++ c.name ++ "\"] } }\n"
+  let file := c.name ++ ".blood"
+  let code := s!"namespace example\n@oath @export(\"{c.name}\")\npub fn {c.name}{c.code}\n"
+  let s : Source.Selection := ⟨.linux64,⟨bytes "example",[bytes "example",bytes c.name]⟩,
+    [("package.blood",bytes manifest)],[(file,bytes code)]⟩
+  IO.FS.writeFile (dir / "package.blood") manifest
+  IO.FS.writeFile (dir / file) code
+  let blood := fun args => IO.Process.run {cmd,args,cwd := some dir,env := #[("OATH_REPLAY",some replay)]}
+  discard <| blood #["goals",".",c.name,"--safety","--plan-out","plan"]
+  let host ← read (dir / "plan/original.bir")
+  let plan ← read (dir / "plan/safety.plan")
+  let ws := c.args.map fun _ => 32
+  let v : Pair := ⟨host,host,[]⟩
+  require s!"{c.name}: wrong ABI" (!Wasm.Replay.checkCompose s host [64] &&
+    !X64.Replay.checkCompose s host [64])
+  discard <| blood #["build",".","--release","--opt","3","-o","offer.so"]
+  discard <| blood #["build",".","--release","--opt","3","--target","wasm32-unknown-unknown",
+    "--translation","--compare","web","--lto","off"]
+  let a ← native dir c s ws v plan
+  let b ← web dir c s ws v plan
+  let text ← blood #["build",".","-o","out","--json","--require-translation","x86_64",
+    "native-pin","native-bundle","--require-translation","wasm32","wasm-pin","wasm-bundle"]
+  let report ← IO.ofExcept (Lean.Json.parse text)
+  let receipt ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile (dir / "out/translation.json")))
+  let targets ← IO.ofExcept (receipt.getObjValAs? (List Lean.Json) "targets")
+  let route := if a.route = .llvm then "llvm" else "structural"
+  require s!"{c.name}: both validated files installed"
+    ((report.getObjValAs? String "verdict").toOption == some "BUILT" &&
+     (report.getObjVal? "translation").toOption == some receipt && targets.length == 2 &&
+     (targets.all fun t => (t.getObjValAs? String "route").toOption == some route &&
+       (t.getObjValAs? String "status").toOption == some "VALIDATED") &&
+     (← IO.FS.readBinFile (dir / "out/entry.so")).data == a.file &&
+     (← read (dir / "out/entry.wasm")) == b.file && (← (dir / "out").readDir).size == 5)
+  for arch in ["native","wasm"] do
+    let args := #[s!"--{arch}-ground",s!"{arch}-pin",s!"{arch}-bundle","--cached"]
+    let text ← IO.Process.run {cmd := replay,args,cwd := some dir}
+    require "independent cached replay" (text == s!"CHECKED {arch}-ground {c.name} {route} cached\n")
+    if arch == "wasm" then
+      IO.FS.writeBinFile (dir / "wasm-bundle/digests") (raw (b.measure "numeric" digest).flatten)
+    else IO.FS.writeFile (dir / "native-bundle/safety.plan") ""
+    let bad ← IO.Process.output {cmd := replay,args,cwd := some dir}
+    require "changed plan or selection digest" (bad.exitCode == 1 && bad.stderr.startsWith "REJECTED")
+  execute dir c a
+  IO.println s!"Checked dual-target compose build, replay and execution: {c.name} {route}"
+
+def tests (cmd : Option String) (replay : FilePath) : IO Unit := do
+  unless (← IO.getEnv "OATH_X64_LLVM") == some "1" && (← IO.getEnv "OATH_WASM_TOOLS") == some "1" do
+    return
+  let path := (cmd.or (← IO.getEnv "OATH_BLOOD")).getD "../build/bin/blood-oath"
+  let blood ← IO.FS.realPath path
+  for c in samples do exercise blood.toString replay.toString c
+
+end Checks.AcceptanceGates
