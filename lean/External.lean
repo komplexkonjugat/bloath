@@ -651,6 +651,19 @@ def main (args : List String) : IO Unit := do
       ["wire","mask","order","cast","neutral","payload"].all
         (fun n => generic.contains s!"Refusal.source_numeric_{n}") do
     throw (IO.userError "incomplete constructive floating-point and SIMD source simulation or refusal controls")
+  unless ["spine_eval","apply_eval","checked_step","guarded","bits_word","operand_read",
+          "array_length","array_read","array_write","size_vec","vec_read","vec_write",
+          "text_read","byte_read","Reads.cons","Reads.nil","Reads.regs","scalar_step",
+          "length_step","access_step","update_step","operation","Holds.add","applied",
+          "below_sound","less_sound","bounded_sound","remember_sound","justified_sound",
+          "Fits.write","Fits.jump","Fits.remove","Fits.reads","Fits.transfer","bind_sound",
+          "After.before","perform_sound","jump_sound","number_word","branch_sound",
+          "dispatch_cases","switch_sound","return_sound","accept_sound","walk_sound",
+          "match_edge","forward","termination","cover","every_stop","start","refinement",
+          "offsets","checked"].all (fun n => generic.contains s!"Oath.Source.Aggregate.{n}") &&
+      ["fields","tag","address","bounds","cleanup","order","wire"].all
+        (fun n => generic.contains s!"Refusal.source_aggregate_{n}") do
+    throw (IO.userError "incomplete constructive aggregate source simulation or refusal controls")
   unless ["operands_typed","underflow","mismatch","effect_preserves","chosen_lane","scalar_choice",
           "ResultLane.produced","ResultLane.free","ResultLane.canonical",
           "reply_choice","Numeric.sign_transport","Memory.read_bound","Memory.load_bound",

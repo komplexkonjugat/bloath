@@ -590,6 +590,86 @@ theorem source_numeric_payload (m : Mode) (q : Generic.Quiet .f32 u) :
 end
 
 section
+open Oath.Source.Aggregate
+open Oath.BIR.Generic (Action)
+set_option backward.match.sparseCases false
+
+private def memoryBlock (rows : List Action) (t : Flow) : Bool :=
+  validates ⟨controlBlock 0 0 rows,fun _ j => some j⟩ 0 3 t
+
+private def projectField (decl j : Nat) : Bool :=
+  let op := Op.project [(.record 5,1)]
+  let vs := [Value.input 0]
+  memoryBlock [.extract 0 (.slot 0) [(.record decl,j)],.ret 0]
+    (.perform 0 op vs (fun _ => .ret (apply op vs)) (some 0))
+
+theorem source_aggregate_fields :
+    projectField 5 1 = true ∧ projectField 5 0 = false ∧ projectField 6 1 = false := by decide +kernel
+
+private def makeTag (id tag : Nat) : Bool :=
+  let op := Op.pack (.variant 4 2)
+  let vs := [Value.input 0]
+  memoryBlock [.copy (.reg 0) (.slot 0) false,.make 1 (.variant id tag) [0],.ret 1]
+    (.perform 1 op vs (fun _ => .ret (apply op vs)))
+
+theorem source_aggregate_tag :
+    makeTag 4 2 = true ∧ makeTag 4 1 = false ∧ makeTag 5 2 = false := by decide +kernel
+
+private def memoryWrite (slot index : Nat) (mode : Bounds) : Bool :=
+  let shape : Generic.Shape := ⟨8,.owned 8⟩
+  let op := Op.write (.array shape)
+  let vs := [Value.input 0,.word 7,.word 17]
+  memoryBlock [.literal 0 7,.literal 1 17,.guard (.store slot index 1 shape) mode,.ret 1]
+    (.perform 2 op vs (fun _ => .ret (.word 17)) (some 0))
+
+theorem source_aggregate_address :
+    memoryWrite 0 0 .checked = true ∧ memoryWrite 0 0 .proved = true ∧
+    memoryWrite 1 0 .checked = false ∧ memoryWrite 0 1 .checked = false := by decide +kernel
+
+private def sliceGuard (mode : Bounds) (swap : Bool) : Bool :=
+  let shape : Generic.Shape := ⟨8,.slice none⟩
+  let load := Action.guard (.load 2 0 0 shape) mode
+  let quotient := Action.guard (.arithmetic 3 ⟨8,false⟩ .div 1 1) .checked
+  let op := Op.read (.array shape)
+  let div := Op.calc (.checked ⟨8,false⟩ .div)
+  let vs := [Value.input 2,.input 2]
+  let ops := if swap then [quotient,load] else [load,quotient]
+  memoryBlock ([.copy (.reg 0) (.slot 1) false,.copy (.reg 1) (.slot 2) false] ++ ops ++ [.ret 3])
+    (.perform 2 op [.input 0,.input 1] (fun _ =>
+      .perform 3 div vs (fun _ => .ret (apply div vs))) (some 0))
+
+theorem source_aggregate_bounds :
+    sliceGuard .checked false = true ∧ sliceGuard .proved false = false := by decide +kernel
+
+theorem source_aggregate_order :
+    sliceGuard .checked true = false ∧ sliceGuard .proved true = false := by decide +kernel
+
+-- Only one arm returns early. Both still have to release each owner
+-- once, in the order selected by the source continuation.
+private def releaseOrder (early normal : List Nat) : Bool :=
+  let arm := fun b js => controlBlock 0 b (js.map Action.drop ++ [.ret 0])
+  let code := controlBlock 0 0 [.copy (.reg 0) (.slot 0) false,.branch 0 1 2] ++
+    arm 1 early ++ arm 2 normal
+  let exit := fun i j _ => Flow.drop i (.input i) fun _ => .drop j (.input j) fun _ => .ret (.input 0)
+  validates ⟨code,fun _ j => some j⟩ 0 3 (.test (.input 0) (exit 2 1) (exit 1 2))
+
+theorem source_aggregate_cleanup :
+    releaseOrder [2,1] [1,2] = true ∧ releaseOrder [2] [1,2] = false ∧
+    releaseOrder [1,2] [1,2] = false ∧ releaseOrder [2,1] [1,1] = false := by decide +kernel
+
+private def fixedView : Source.Selection :=
+  ⟨.linux64,⟨[],[Source.bytes "memory",Source.bytes "fixed"]⟩,[],
+   [("input.blood",Source.bytes "namespace memory\npub fn fixed(xs: [u8; 8], i: u64) -> u8 { xs[i] }")]⟩
+
+-- In the actual v33 LoadPlace, edit both copies of the bounds mode.
+private def fixedWire : List Nat := fixture% "source/memory/fixed"
+theorem source_aggregate_wire :
+    check fixedView fixedWire = true ∧
+    check fixedView ((fixedWire.set 239 1).set 249 1) = false := by decide +kernel
+
+end
+
+section
 open Oath.X64 Checks.X64Elf
 
 theorem x64_header :
@@ -3230,6 +3310,13 @@ end Refusal
 #print axioms Refusal.source_numeric_cast
 #print axioms Refusal.source_numeric_neutral
 #print axioms Refusal.source_numeric_payload
+#print axioms Refusal.source_aggregate_fields
+#print axioms Refusal.source_aggregate_tag
+#print axioms Refusal.source_aggregate_address
+#print axioms Refusal.source_aggregate_bounds
+#print axioms Refusal.source_aggregate_cleanup
+#print axioms Refusal.source_aggregate_order
+#print axioms Refusal.source_aggregate_wire
 #print axioms Refusal.x64_saved
 #print axioms Refusal.x64_sentinel
 #print axioms Refusal.x64_trap_code
@@ -3347,6 +3434,9 @@ run_cmd
               ``Refusal.source_control_ensures, ``Refusal.source_control_targets,
               ``Refusal.source_control_back_edge, ``Refusal.source_control_wire,
               ``Refusal.source_control_condition, ``Refusal.source_control_joins,
+              ``Refusal.source_aggregate_fields, ``Refusal.source_aggregate_tag,
+              ``Refusal.source_aggregate_address, ``Refusal.source_aggregate_bounds,
+              ``Refusal.source_aggregate_cleanup, ``Refusal.source_aggregate_order, ``Refusal.source_aggregate_wire,
               ``Refusal.x64_saved, ``Refusal.x64_sentinel, ``Refusal.x64_trap_code,
               ``Refusal.x64_unwind, ``Refusal.x64_probe,
               ``Refusal.x64_offset, ``Refusal.x64_wrong_code,
