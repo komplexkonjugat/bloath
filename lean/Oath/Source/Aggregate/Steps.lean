@@ -6,7 +6,7 @@ open Control (world tick)
 set_option backward.match.sparseCases false
 
 variable {q : Context} {w : World} {fn : Nat} {s : Store} {ss : Saved} {rs : Stack}
-  {hs : Option Header} {x : Inputs} {vs : BIR.Generic.Values} {fs : Facts} {b : State}
+  {hs : Heads} {x : Inputs} {vs : BIR.Generic.Values} {fs : Facts} {b : State}
   {i : BIR.Generic.Instruction} {k : Nat}
 
 theorem perform_sound (bound : Bound q hs) (fits : Fits x s vs) (stack : Suspended x ss rs)
@@ -49,31 +49,30 @@ theorem jump_sound (ih : Sound q w (walk q k)) (bound : Bound q hs) (fits : Fits
     simp only [jump] at ok
     split at ok <;> try contradiction
     next checks =>
-      obtain ⟨hn,sn,aligned⟩ := checks
-      cases hs <;> try contradiction
+      obtain ⟨sn,aligned⟩ := checks
       cases ss <;> try contradiction
       cases stack; cases edge
-      let head := Header.mk fn label j (env.map Prod.fst) (body ())
-      exact ⟨_,.one hop,.live (hs := some head) (s := head.store) (fs := []) ⟨k,ok⟩ (fits.transfer aligned j)
-        .nil (fun _ m => nomatch m) ok⟩
+      let head := Header.mk fn label j (env.map Prod.fst) (carry env fs) (body ())
+      exact ⟨_,.one hop,.live (hs := head::hs) (s := head.store) (.cons bound ok)
+        (fits.transfer aligned j) .nil (facts.carry env) ok⟩
   | again label env =>
-    cases hs <;> try contradiction
-    rename_i h
     simp only [jump] at ok
-    split at ok
-    · next eq =>
-      subst j
-      obtain ⟨checks,align⟩ := Bool.and_eq_true_iff.mp ok
-      obtain ⟨rfl,rfl,empty⟩ := of_decide_eq_true checks
-      cases ss <;> try contradiction
-      cases stack
-      obtain ⟨n,head⟩ := bound
-      simp only [Edge,step,loops,rewind,ite_true,List.map_nil,pure,
-        Option.some.injEq] at edge
-      subst b
-      exact ⟨_,.one hop,.live (hs := some h) (s := h.store) (fs := []) ⟨n,head⟩ (fits.transfer align _)
-        .nil (fun _ m => nomatch m) head⟩
-    · exact .before hop (ih bound (fits.jump j) stack facts ok edge)
+    split at ok <;> try contradiction
+    next h rest found =>
+      split at ok
+      · next eq =>
+        subst j
+        simp only [Bool.and_eq_true,List.all_eq_true,decide_eq_true_eq] at ok
+        obtain ⟨⟨⟨rfl,empty⟩,align⟩,keep⟩ := ok
+        cases ss <;> try contradiction
+        cases stack
+        obtain ⟨back,heads,n,head⟩ := bound.reenter found
+        simp only [Edge,step,back,List.map_nil,pure,Option.some.injEq] at edge
+        subst b
+        have valid : Holds (substitute x env) h.facts := fun f m => facts.carry env f (keep f m)
+        exact ⟨_,.one hop,.live (hs := h::rest) (s := h.store) heads (fits.transfer align _)
+          .nil valid head⟩
+      · exact .before hop (ih bound (fits.jump j) stack facts ok edge)
   | _ => exact .before hop (ih bound (fits.jump j) stack facts ok edge)
 
 theorem number_word (h : number v = some n) : v = .word n := by

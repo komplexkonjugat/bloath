@@ -132,9 +132,25 @@ def Post (q : Context) (w : World) (o : Outcome) (j : Config) :=
       ∃ i, fetch q.code (point st) = some i ∧ i.origin = site
     | .denied => e = .denied ∧ st.saved = [] ∧ w.mode = .contract
 
-def Bound (q : Context) : Option Header → Prop
-  | none => True
-  | some h => ∃ k, walk q k h.fn (some h) h.store [] [] h.body = true
+-- Every enclosing header has its own checked body. Rewinding an outer
+-- loop discards the inner headers and restores that precise suffix.
+inductive Bound (q : Context) : Heads → Prop where
+  | nil : Bound q []
+  | cons {h hs k} : Bound q hs →
+      walk q k h.fn (h::hs) h.store [] h.facts h.body = true → Bound q (h::hs)
+
+theorem Bound.reenter (b : Bound q hs) (ok : findHead j hs = some (h,rest)) :
+    rewind j (loops hs) = some ((h.label,h.body)::loops rest) ∧
+    Bound q (h::rest) ∧ ∃ k, walk q k h.fn (h::rest) h.store [] h.facts h.body = true := by
+  induction b with
+  | nil => contradiction
+  | @cons a xs k tail head ih =>
+    rw [findHead] at ok
+    change rewind j ((a.label,a.body)::loops xs) = _ ∧ _
+    rw [rewind]
+    split at ok
+    · next eq => cases ok; rw [ite_eq_left eq]; exact ⟨rfl,.cons tail head,k,head⟩
+    · next ne => rw [ite_eq_right ne]; exact ih ok
 
 inductive Related (q : Context) (w : World) : State → Config → Prop where
   | live {k fn hs s ss x vs rs fs t} :

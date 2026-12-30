@@ -1,8 +1,8 @@
 import Oath.Source.Aggregate.Bounds
 
-/- Walk each reachable branch in the decoded image. On a loop edge,
-   forget every equality except the values of the source locals. A
-   callee sees only the arguments supplied by the actual Call row. -/
+/- Walk each reachable branch in the decoded image. At a loop header
+   keep the live source locals and independently rechecked room facts.
+   A callee sees only the arguments supplied by the actual Call row. -/
 namespace Oath.Source.Aggregate
 open BIR (Loc)
 open BIR.Generic (Code Action Binding fetch)
@@ -21,11 +21,16 @@ structure Header where
   label : Nat
   block : Nat
   cells : List Nat
+  facts : Facts
   body : Flow
 
-def loops : Option Header → Loops
-  | none => []
-  | some h => [(h.label,h.body)]
+abbrev Heads := List Header
+
+def loops (hs : Heads) : Loops := hs.map fun h => (h.label,h.body)
+
+def findHead (label : Nat) : Heads → Option (Header × Heads)
+  | [] => none
+  | h::hs => if h.label = label then some (h,hs) else findHead label hs
 
 def seed : List Nat → Loc → Option Value
   | [],_ => none
@@ -51,21 +56,23 @@ def argStore (args : Args) : Store :=
     | .slot i => (byIndex args i).map Prod.snd
     | .reg _ => none⟩
 
-abbrev Go := Nat → Option Header → Store → Saved → Facts → Flow → Bool
+abbrev Go := Nat → Heads → Store → Saved → Facts → Flow → Bool
 
-def jump (go : Go) (fn : Nat) (hs : Option Header) (s : Store) (ss : Saved)
+def jump (go : Go) (fn : Nat) (hs : Heads) (s : Store) (ss : Saved)
     (fs : Facts) (t : Flow) (j : Nat) : Bool :=
   match t with
   | .loop label env body =>
-    let h : Header := ⟨fn,label,j,env.map Prod.fst,body ()⟩
-    if hs.isNone ∧ ss.isEmpty ∧ aligned s env h.cells = true then
-      go fn (some h) h.store [] [] h.body
+    let h : Header := ⟨fn,label,j,env.map Prod.fst,carry env fs,body ()⟩
+    if ss.isEmpty ∧ aligned s env h.cells = true then
+      go fn (h::hs) h.store [] h.facts h.body
     else false
   | .again l env =>
-    match hs with
+    match findHead l hs with
     | none => false
-    | some h =>
-      if j = h.block then decide (l = h.label ∧ fn = h.fn ∧ ss.isEmpty) && aligned s env h.cells
+    | some (h,_) =>
+      if j = h.block then
+        decide (fn = h.fn ∧ ss.isEmpty) && aligned s env h.cells &&
+          h.facts.all fun f => decide (f ∈ carry env fs)
       else go fn hs (s.goto j) ss fs t
   | .perform .. | .test .. | .switch .. | .borrow .. | .drop .. | .enter .. | .leave .. |
     .ret .. | .fail .. | .outside => go fn hs (s.goto j) ss fs t
@@ -117,7 +124,7 @@ def addressed (q : Context) (fn : Nat) (r : Wiring) : Option Nat → Bool
   | none => true
   | some l => decide (q.locals fn l = some r.slot ∧ r.base = .slot r.slot)
 
-def accept (q : Context) (go : Go) (fn : Nat) (hs : Option Header) (s : Store)
+def accept (q : Context) (go : Go) (fn : Nat) (hs : Heads) (s : Store)
     (ss : Saved) (fs : Facts) (t : Flow) (origin : BIR.Origin) : Candidate → Bool
   | .literal d n => go fn hs (s.write (.reg d) (.word n)) ss fs t
   | .copy d a take =>

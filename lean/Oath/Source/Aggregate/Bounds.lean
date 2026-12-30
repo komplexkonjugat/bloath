@@ -74,6 +74,7 @@ def bounded (fs : Facts) (seq : Sequence) (a i : Value) : Bool :=
   decide (Fact.test (less i (apply (.length seq) [a])) ∈ fs) ||
   match seq with
   | .array ⟨_,.owned n⟩ => below n i
+  | .array ⟨_,.slice (some n)⟩ => below n i || decide (Fact.test (less i (.word n)) ∈ fs)
   | .vec w => fs.any fun
     | .capacity v t n => decide (v = a ∧ t = w) && below n i
     | _ => false
@@ -95,6 +96,15 @@ theorem bounded_sound (hs : Holds x fs) (ok : bounded fs seq a i = true)
       obtain ⟨_,rfl,_⟩ := guarded g
       cases s
       exact below_sound static ev
+    · cases e : a.eval x <;> rw [e] at len <;> try contradiction
+      obtain ⟨_,g,s⟩ := Option.bind_eq_some_iff.mp len
+      obtain ⟨_,ext,_⟩ := guarded g
+      rcases ext with impossible|ext
+      · contradiction
+      cases ext; cases s
+      rcases Bool.or_eq_true_iff.mp static with small|test
+      · exact below_sound small ev
+      · exact less_sound (hs _ (of_decide_eq_true test)) ev rfl
     · obtain ⟨f,m,yes⟩ := List.any_eq_true.mp static
       cases f <;> try contradiction
       obtain ⟨same,lt⟩ := Bool.and_eq_true_iff.mp yes
@@ -166,12 +176,56 @@ theorem remember_sound (hs : Holds x fs) {op : Op} (run : op.run (vs.map (Value.
     · exact hs _ mem
   · exact hs
 
+-- A true unsigned comparison supplies the upper bound even when the
+-- right operand is an arbitrary value and no read has yet succeeded.
+def hasRoom (fs : Facts) (i : Value) : Bool :=
+  fs.any fun
+    | .room v | .test (.app (.calc (.binary ⟨64,false⟩ .lt)) (.cons v (.cons _ .nil))) =>
+      decide (i = v)
+    | _ => false
+
+theorem room_sound (hs : Holds x fs) (ok : hasRoom fs i = true) : TrueAt x (.room i) := by
+  obtain ⟨f,mem,h⟩ := List.any_eq_true.mp ok
+  have fact := hs f mem
+  split at h
+  · cases of_decide_eq_true h; exact fact
+  · next a b =>
+    cases of_decide_eq_true h
+    intro j ev
+    have cmp : (less i b).eval x = .word 1 := fact
+    have run := applied cmp (by intro e; contradiction)
+    obtain ⟨_,_,rest⟩ := Option.bind_eq_some_iff.mp run
+    obtain ⟨_,read,_⟩ := Option.bind_eq_some_iff.mp rest
+    obtain ⟨word,lt⟩ := bits_word read
+    exact Nat.lt_of_le_of_lt (less_sound cmp ev word) lt
+  · contradiction
+
+-- Only identity substitutions keep a room fact under the same name.
+-- Recompute this set both on entry and at every back edge.
+def carry (env : Env) (fs : Facts) : Facts :=
+  env.filterMap fun (i,_) =>
+    if env.lookup i = some (.input i) ∧ hasRoom fs (.input i) = true then
+      some (.room (.input i))
+    else none
+
+theorem Holds.carry (hs : Holds x fs) (env : Env) :
+    Holds (substitute x env) (Aggregate.carry env fs) := by
+  intro f m
+  obtain ⟨⟨i,_⟩,_,hit⟩ := List.mem_filterMap.mp m
+  dsimp only at hit
+  split at hit <;> try contradiction
+  next ok =>
+    cases hit
+    intro n val
+    simp only [Value.eval,substitute,ok.1] at val
+    exact room_sound hs ok.2 n val
+
 def justified (fs : Facts) : Op → List Value → Bool
   | .read seq,[a,i] | .write seq,[a,i,_] => bounded fs seq a i
   | .calc (.checked t .shl),[_,i] | .calc (.checked t .shr),[_,i] => below t.bits i
   | .calc (.checked t .div),[_,.word n] | .calc (.checked t .rem),[_,.word n] =>
     decide (0 < n ∧ n+1 < t.modulus)
-  | .calc (.checked t .add),[i,.word 1] => decide (t = ⟨64,false⟩ ∧ Fact.room i ∈ fs)
+  | .calc (.checked t .add),[i,.word 1] => decide (t = ⟨64,false⟩ ∧ hasRoom fs i = true)
   | _,_ => false
 
 private theorem room_add {width n k : Nat} (lt : n + 1 < 2 ^ width) :
@@ -219,7 +273,7 @@ theorem justified_sound (hs : Holds x fs) {op : Op} (ok : justified fs op vs = t
     obtain ⟨n,left,rest⟩ := Option.bind_eq_some_iff.mp bad
     obtain ⟨_,ix,done⟩ := Option.bind_eq_some_iff.mp rest
     cases (bits_word ix).1
-    have lt := hs _ mem n (bits_word left).1
+    have lt := room_sound hs mem n (bits_word left).1
     change some (Except.map Datum.word ((Scalar.Op.checked ⟨64,false⟩ .add).run n 1)) = _ at done
     cases e : (Scalar.Op.checked ⟨64,false⟩ .add).run n 1 with
     | ok => rw [e] at done; cases done

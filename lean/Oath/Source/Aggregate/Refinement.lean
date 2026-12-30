@@ -19,12 +19,12 @@ def entry (id arity : Nat) (x : Inputs) (w : World) : Config :=
   (.run ⟨id,⟨0,0,actuals arity x⟩,[]⟩,w)
 
 def validates (q : Context) (id arity : Nat) (t : Flow) : Bool :=
-  walk q (min 2048 (q.code.length+1)) id none (initial arity) [] [] t
+  walk q (min 2048 (q.code.length+1)) id [] (initial arity) [] [] t
 
 theorem start {id : Nat} (ok : validates q id arity t = true) (x w) :
     Related q w (.run id x [] [] t) (entry id arity x w) := by
-  refine .live (hs := none) (s := initial arity) (ss := []) (rs := []) (fs := [])
-    (vs := actuals arity x) trivial ?_ .nil (fun _ m => nomatch m) ok
+  refine .live (hs := []) (s := initial arity) (ss := []) (rs := []) (fs := [])
+    (vs := actuals arity x) .nil ?_ .nil (fun _ m => nomatch m) ok
   intro i v read
   cases i with
   | reg => contradiction

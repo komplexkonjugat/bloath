@@ -6,7 +6,7 @@ open Control (world tick)
 set_option backward.match.sparseCases false
 
 variable {q : Context} {w : World} {fn : Nat} {s : Store} {ss : Saved} {rs : Stack}
-  {hs : Option Header} {x : Inputs} {vs : BIR.Generic.Values} {fs : Facts} {b : State}
+  {hs : Heads} {x : Inputs} {vs : BIR.Generic.Values} {fs : Facts} {b : State}
   {i : BIR.Generic.Instruction} {k : Nat}
 
 theorem return_sound (bound : Bound q hs) (fits : Fits x s vs) (stack : Suspended x ss rs)
