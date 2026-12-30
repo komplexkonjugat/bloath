@@ -48,6 +48,19 @@ private structure Code where
 private structure Typed extends Code where
   ty : Idx
 
+private def Code.directRoot (a : Code) : Option Nat :=
+  match a.place with
+  | some (.localId i _) | some (.field i _) => some i
+  | _ => none
+
+-- A direct local or field path has no effects besides the read itself.
+-- Use.Value can move even a Copy aggregate; Use.View cannot. Never
+-- discard the effects of forming an index or evaluating a compound arg.
+private def Code.directRead (a : Code) (mayMove : Bool) : Code :=
+  match a.directRoot with
+  | none => a
+  | some i => {a with atId := fun o => {a.atId o with writes := if mayMove then [i] else []}}
+
 private def trivial : Code := ⟨1,fun _ => unit,none⟩
 
 private def series (vs : List Code) (o : Nat) : List Term := Id.run do
@@ -143,6 +156,10 @@ private def assign (a b : Typed) : Read Code := do
 -- A sequence between lets occupies one block node. A final let
 -- synthesizes a unit tail. A while body includes the recur expression.
 private def blockCode (forced : Bool) (items : List (Bool × Code)) : Code := Id.run do
+  -- A grouping block contributes neither a node nor a scope. Keep the
+  -- place and its pending loads, including when the block is an index.
+  if !forced then
+    if let [(false,a)] := items then return a
   let mut group := false
   let mut n := 0
   let mut make := fun (_ : Nat) => unit
@@ -310,7 +327,11 @@ private def recover (ts : Types) (ids : Names) : Nat → Expr → Bool → Bool 
       return ⟨c,← typed⟩
     | _ =>
       let c ← inner (recover ts ids fuel) e hint forced
-      return ⟨c,← typed⟩
+      let t ← typed
+      if e matches .name _ | .field .. then
+        let small := (← form ts t) matches .unit | .boolean | .int .. | .float _
+        return ⟨c.directRead (!small),t⟩
+      return ⟨c,t⟩
 where
   inner (recov : Expr → Bool → Bool → Read Typed) (e : Expr) (hint forced : Bool) : Read Code := do
     let sub := fun a h => recov a h false
@@ -329,12 +350,9 @@ where
       let b ← sub j true
       let (i,seq,staged) ← sequence ts a
       let atIndex := fun o => b.atId (o+1+a.size)
-      let leaf := match b.place with
-        | some (.localId j _) | some (.field j _) => some j
-        | _ => none
       -- Assignment evaluates atIndex eagerly. Only a value operand
       -- can carry the pending chain across its siblings.
-      return ⟨1+a.size+b.size,fun o => access o i seq staged (some (atIndex o)) leaf,
+      return ⟨1+a.size+b.size,fun o => access o i seq staged (some (atIndex o)) b.directRoot,
         some (.index i seq atIndex)⟩
     | .method a key [] [] =>
       let u ← sub a false
@@ -375,7 +393,7 @@ where
     | .call _ xs =>
       let vs ← xs.mapM fun (m,label,v) => do
         guard (m == .view && label.isNone)
-        return (← sub v true).toCode
+        return (← sub v true).directRead false
       let .call sig ← pop | failure
       return ⟨1+(vs.map Code.size).sum,fun o => invoke o sig.symbol (series vs (o+1)),none⟩
     | .test x (.variant ..) =>
@@ -398,6 +416,9 @@ where
         let a ← sub v (hint && j+1 == es.length)
         return (v matches .binding ..,a.toCode)
       return blockCode forced items
+    | .binding .wild ty v false none =>
+      let a ← sub v ty.isSome
+      return ⟨1+a.size,fun o => seq (a.atId (o+1)) unit,none⟩
     | .binding (.name k) ty v false none =>
       let a ← sub v ty.isSome
       let i ← bindName k

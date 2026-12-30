@@ -114,10 +114,49 @@ private def places : List Example := Id.run do
     ⟨"compound",nested ++ "a[idx[i] + 0] ^ (9u8 / d)",10,true,true⟩,
     ⟨"write_inner",nested ++ "a[idx[i]] ^ { idx[1] = 2; 9u8 / d }",10,true,true⟩,
     ⟨"write_outer",nested ++ "a[idx[i]] ^ { a[1] = 7; 9u8 / d }",10,true,true⟩,
-    ⟨"nested_store",nested ++ "a[idx[i]] = 9u8 / d; a[1]",3,true,true⟩]
+    ⟨"nested_store",nested ++ "a[idx[i]] = 9u8 / d; a[1]",3,true,true⟩,
+    -- Braces alone preserve both pending loads and the local supplying
+    -- their index. A statement before the tail creates a real scope.
+    ⟨"group_load",start ++ "{ a[i] } ^ (9u8 / d)",10,false,true⟩,
+    ⟨"group_chain",nested ++ "{ a[idx[i]] } ^ (9u8 / d)",10,false,true⟩,
+    ⟨"group_inner",nested ++ "a[{ idx[i] }] ^ (9u8 / d)",10,false,true⟩,
+    ⟨"group_tuple",start ++ "let t = ({ a[i] }, 9u8 / d); t.0 ^ t.1",10,false,false⟩,
+    ⟨"group_array",start ++ "let t = [{ a[i] }, 9u8 / d]; t[0] ^ t[1]",10,false,true⟩,
+    ⟨"group_record",start ++ "let t = Both { first: { a[i] }, second: 9u8 / d }; \
+      t.first ^ t.second",10,false,false⟩,
+    ⟨"group_local",start ++ "let j = i; a[{ j }] ^ { j = 2; 9u8 / d }",10,true,true⟩,
+    ⟨"group_leaf",nested ++ "let j = i; a[idx[{ j }]] ^ { j = 2; 9u8 / d }",10,true,true⟩,
+    ⟨"scoped",start ++ "{ let _ = 1u8; a[i] } ^ (9u8 / d)",10,true,true⟩,
+    -- Whole-value reads can invalidate an earlier operand even for
+    -- Copy types and even when the branch containing the read is untaken.
+    ⟨"copy_array",start ++ "a[i] ^ { let b = a; 9u8 / d }",10,true,true⟩,
+    ⟨"copy_inner",nested ++ "a[idx[i]] ^ { let b = idx; 9u8 / d }",10,true,true⟩,
+    ⟨"copy_outer",nested ++ "a[idx[i]] ^ { let b = a; 9u8 / d }",10,true,true⟩,
+    ⟨"copy_record",start ++ "let s = Pair64 {first:i, second:0}; \
+      a[s.first] ^ { let t = s; 9u8 / d }",10,true,false⟩,
+    ⟨"copy_tuple",start ++ "let s = (i, 0u64); a[s.0] ^ { let t = s; 9u8 / d }",10,true,false⟩,
+    ⟨"copy_branch",start ++ "a[i] ^ { if d == 99 { let b = a; return b[0] }; 9u8 / d }",10,true,true⟩,
+    ⟨"copy_assign",start ++ "let b = [0u8; 4]; a[i] ^ { b = a; 9u8 / d }",10,true,true⟩,
+    ⟨"into_tuple",start ++ "a[i] ^ { let t = (a, 1u8); 9u8 / d }",10,true,false⟩,
+    ⟨"into_record",start ++ "a[i] ^ { let w = Wrap { arr: a }; 9u8 / d }",10,true,false⟩,
+    ⟨"into_variant",start ++ "a[i] ^ { let w: Choice = .Items(a); 9u8 / d }",10,true,false⟩,
+    ⟨"tuple_copy",start ++ "let t = (a[i], { let b = a; 9u8 / d }); t.0 ^ t.1",10,true,false⟩,
+    ⟨"record_copy",start ++ "let t = Both { second: a[i], first: { let b = a; 9u8 / d } }; \
+      t.first ^ t.second",10,true,false⟩,
+    -- Reading a scalar or lending a sequence leaves the place pending.
+    ⟨"read_element",start ++ "a[i] ^ { let v = a[1]; 9u8 / d }",10,false,true⟩,
+    ⟨"read_scalar",start ++ "let j = i; a[j] ^ { let k = j; 9u8 / d }",10,false,true⟩,
+    ⟨"read_len",start ++ "a[i] ^ { let l = a.len; 9u8 / d }",10,false,true⟩,
+    ⟨"call_len",start ++ "a[i] ^ { let l = a.len(); 9u8 / d }",10,false,true⟩,
+    ⟨"vec_len","let a = Vec.filled(4,9u8); a[i] ^ { let l = a.len(); 9u8 / d }",10,false,false⟩,
+    ⟨"view_arg",start ++ "borrowed(i, d, a)",10,false,true⟩]
 
 private def program : String := Id.run do
   let mut text := "namespace sample\npub struct Both { first:u8, second:u8 }\n\
+    @derive(Copy)\nstruct Pair64 { first:u64, second:u64 }\nstruct Wrap { arr:[u8;4] }\n\
+    enum Choice { Empty, Items([u8;4]) }\n\
+    fn take_arr(a:[u8;4], x:u8)->u8 { a[0] ^ x }\n\
+    fn borrowed(i:u64, d:u8, a:[u8;4])->u8 { a[i] ^ take_arr(a, 9u8 / d) }\n\
     fn take_u8(x:u8,y:u8)->u8 { x ^ y }\nfn take3(x:u8,y:u8,z:u8)->u8 { x ^ y ^ z }\n"
   for (name,body,_) in floats do
     text := s!"{text}@export(\"{name}\")\npub fn {name}(x:f32)->f32 \{ {body} }\n"
@@ -131,20 +170,23 @@ private def observe : Nat → Aggregate.State → Option (Nat × Nat × Option N
   | n+1,s@(.run ..) => (Aggregate.step .contract s).bind (observe n)
   | _,_ => none
 
-private def runPlace (s : Selection) (mixed : Bool) (ts : List Trial) : IO Unit := do
+private def runPlace (s : Selection) (mixed : Bool) (ts : List Trial) (arrayParam : Bool) : IO Unit := do
   let r := if mixed then resolve s else Aggregate.elaborateSource s
   let some r := r | throw (IO.userError s!"place resolution {mixed} {repr ts.head?}")
   let ids := r.program.types.zipIdx.map fun (_,i) => (i,i)
   let read := if mixed then Aggregate.mixedSource else Aggregate.source
   let some db := read s r.program ids | throw (IO.userError s!"place recovery {mixed} {repr ts.head?}")
   let some f := db.lookup s.entry | throw (IO.userError "place entry")
-  -- The only helpers in this program take and return u8. Give them
-  -- separate frames so the successful cases exercise call and return.
+  -- The native wrapper supplies the fixed array by view. Start the same
+  -- function with its slice representation and check entry to take_arr.
   let callees : List (Symbol × Aggregate.Callee) := db.tail.zipIdx.map fun ((key,g),i) =>
-    (key,⟨i+1,List.replicate g.params (.leaf (.word 8)),8⟩)
+    let args : List Oath.BIR.Generic.Input := if arrayParam then [.slice 8 (some 4),.leaf (.word 8)]
+      else List.replicate g.params (.leaf (.word 8))
+    (key,⟨i+1,args,8⟩)
   let flow := Aggregate.startFlow db callees f
   for t in ts do
-    let x : Aggregate.Inputs := fun j => .word (if j == 0 then t.i else t.d)
+    let x : Aggregate.Inputs := fun j => if arrayParam && j == 2 then .slice 8 [0,9,0,0]
+      else .word (if j == 0 then t.i else t.d)
     let result := observe 128 (.run 0 x [] [] flow)
     require s!"place {repr t} mixed={mixed}: {result}" (result.any fun (v,code,origin) =>
       code == t.code && v == t.bits && (t.name != "ordered" ||
@@ -160,15 +202,21 @@ private def evaluate (text : String) : IO (List Trial) := do
     require s!"numeric {name}: {v}, expected {bits}" (v == bits)
     rows := ⟨name,0x40600000,0,bits,0,true⟩::rows
   for p in places do
-    let s := selection text p.name
+    let arrayParam := p.name == "view_arg"
+    let s := selection text (if arrayParam then "borrowed" else p.name)
     let ts : List Trial := [⟨p.name,4,0,0,if p.early then 4 else 2,false⟩,
       ⟨p.name,1,0,0,2,false⟩,⟨p.name,4,3,0,4,false⟩,⟨p.name,1,3,p.result,0,false⟩]
     let ts := if p.name == "index_first" then ⟨p.name,2^64-1,0,0,1,false⟩::ts else ts
     -- idx[0] succeeds, but its result is out of bounds for a.
-    let ts := if p.name == "nested" || p.name == "nested_vec" then
-      ⟨p.name,0,0,0,2,false⟩::⟨p.name,0,3,0,4,false⟩::ts else ts
-    runPlace s false ts
-    if p.mixed then runPlace s true ts
+    let chains := ["nested","nested_vec","group_chain","group_inner","group_leaf","copy_inner","copy_outer"]
+    let ts := if chains.contains p.name then
+      ⟨p.name,0,0,0,if p.early then 4 else 2,false⟩::⟨p.name,0,3,0,4,false⟩::ts else ts
+    -- In the direct form j = 0 names a valid element, unlike idx[0].
+    let ts := if p.name == "group_local" then ⟨p.name,0,0,0,2,false⟩::ts else ts
+    let ts := if p.name == "copy_branch" then
+      ⟨p.name,1,99,0,0,false⟩::⟨p.name,4,99,0,4,false⟩::ts else ts
+    runPlace s false ts arrayParam
+    if p.mixed then runPlace s true ts arrayParam
     rows := ts ++ rows
   return rows
 

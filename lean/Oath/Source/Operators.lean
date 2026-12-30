@@ -297,7 +297,7 @@ def intrinsicMethod (sub : Infer) (s : Scope) (base : Expr) (member : Bytes) (ar
     if let .lanes bits count false := f then
       guard (member == bytes "reduce_add" && floatShapes.contains (bits,count))
       return ← intern (.float bits)
-    if member == bytes "len" && (f matches .vec .. | .buffer _) then return ← indexType
+    if member == bytes "len" && (f matches .vec .. | .buffer _ | .array ..) then return ← indexType
     if member == bytes "pop" && (f matches .buffer _) then
       store s base
       return ← seqElem ty

@@ -27,6 +27,8 @@ structure Term where
   uses : List Nat
   run : Run
   stops : Bool := false
+  -- Roots invalidated while forming this term. Blood settles operands
+  -- before ownership analysis, so a possible move counts as a write.
   writes : List Nat := []
   place : Option IndexedPlace := none
 
@@ -81,7 +83,7 @@ def arguments (e : Exits) (after : List Nat) (k : Env → List Value → Flow) :
   | a::rest,s => a.run e s (rest.flatMap Term.uses ++ after) fun u v =>
     arguments e after (fun w vs => k w (v::vs)) rest u
 
--- A write to any root still read by a place forces the entire chain
+-- Invalidating any root still read by a place forces the entire chain
 -- in its own gap. Otherwise keep every owner live across the siblings.
 private def prepare (e : Exits) (after : List Nat) (k : Env → List Term → Flow) :
     List Term → Env → Flow
