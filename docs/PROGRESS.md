@@ -333,17 +333,17 @@ independent BIR execution theorems. See [reduction coverage](../lean/README.md#c
 
 ## Tested
 
-### Local 0.7.5 release verification
+### Local 0.7.6 release verification
 
-We used Blood 0.0.27, LLVM 21.1.8 and Lean 4.37.1 on Linux x86-64.
-The build started with a clean source tree and an empty Blood workspace
-cache. Verdict reuse was disabled. We [timed Standalone Check and Source Replay](BENCHMARKS.md)
+We used Blood 0.0.28, LLVM 21.1.8 and Lean 4.37.1 on Linux x86-64.
+Each build started with a separate clean checkout and an empty Blood
+workspace cache. Verdict reuse was disabled. We [timed Standalone Check and Source Replay](BENCHMARKS.md)
 on five programs in the extracted archive.
 
 | Check | Result |
 |---|---|
-| Local archive | 149,021,781 bytes, 465 files. The clean and incremental builds produced byte-identical archives. The [three checksum lists](#reproduction) passed, and the extracted proofs matched the installed copies. |
-| [Blood workflow](../integration/verify.blood) | Zero lint findings. All **111 VM** and **427 native** tests passed, including the installed command tests, with no cached, skipped, refused or omitted tests. All 56 proof benchmark and 56 Replay samples passed the work and size checks. |
+| Local archive | Both clean builds produced byte-identical archives: 149,023,096 bytes and 465 files each. The [three checksum lists](#reproduction) passed, and the extracted proofs matched the installed copies. |
+| [Blood workflow](../integration/verify.blood) | Zero lint findings across all six Blood Oath packages. All **111 VM** and **427 native** tests passed, including the installed command tests, with no cached, skipped, refused or omitted tests. All 56 proof benchmark and 56 Replay samples passed the work and size checks. |
 | [Standalone Check](../lean/Verify.lean) | The independent Lean reference checker accepted 24 modules and 35 graphs, refused each at zero fuel and rejected requests above the limits. The Blood and Lean CLIs agreed on **1,975 pairs**, including mutations with recomputed checksums. |
 | [Independent BIR checks](BRIDGE.md#independent-scalar-validation) | 38 files, 27 distinct envelopes. These include seven reference/candidate pairs and seven refuted cases. |
 | [Lean audit](../lean/Audit.lean) | 12,177 declarations. Nine small checker reductions share an allowance of 4,608 ticks. The [refusal suite](../lean/Refusal.lean) uses 512 of 512 steps and 7,764 of 8,192 literal bytes including the mixed instruction stream. |
@@ -360,8 +360,8 @@ uses `Classical.choice`.
 
 All 20 [kernel replay units](../lean/README.md#real-proofs-by-lean-kernel-reduction)
 stayed below the 3,670,016 KiB resident memory limit. `Refusal` peaked
-at 1,376,984 KiB. Of the 19 additional units in `--full-artifacts`,
-`CallContract` had the highest peak at 3,442,524 KiB.
+at 1,387,576 KiB. Of the 19 additional units in `--full-artifacts`,
+`CallContract` had the highest peak at 3,448,472 KiB.
 
 ### Installed commands
 
@@ -444,7 +444,7 @@ at 1,376,984 KiB. Of the 19 additional units in `--full-artifacts`,
 ## Reproduction
 
 Start from a clean checkout with the [native prerequisites](../README.md#get-started),
-Clang, LLD and `wasm-ld` on `PATH`. For an offline build put the pinned
+Clang, LLD and `wasm-ld` on `PATH`. For an offline build put the
 source archive for [the pinned revision](https://github.com/anomalyco/blood/archive/c3b7430d145ebedb7248e0b92a86780d14c8c211.tar.gz)
 at `build/blood-0.0.28.tar.gz`. The [bootstrap](../integration/build.blood)
 checks its SHA-256:
@@ -498,7 +498,7 @@ For [individual program proofs](#proofs-for-individual-programs), add
 `--full-artifacts` after `--external`. For a baseline and optimized binary, use
 the [comparison commands](BENCHMARKS.md#proof-directed-optimization) with a new
 output directory. The [offline guide](OFFLINE.md) reproduces the linked
-results from the archive. The three checksum lists for the local 0.7.5
+results from the archive. The three checksum lists for the local 0.7.6
 archive cover **163 files and 4,992,281 bytes** without overlap:
 
 | List under `proofs/` | Contents | Files | Bytes |
@@ -509,22 +509,22 @@ archive cover **163 files and 4,992,281 bytes** without overlap:
 
 ### Build history and Replay
 
-These identifiers belong to the local 0.7.5 build:
+These identifiers belong to the local 0.7.6 build:
 
 ```text
-archive SHA-256         ff2239c2d1db1e9874ac97b337fc56d9e8978643921866c6f4e1163615f5362a
-bin/blood-oath SHA-256  01b5dcb7a172ecd4014f561796082d3f3ba8956fb113e8ba2438e76372d68e7a
-compiler_image          e1df7105973933944652b4ef0b03a5a93c7ffed4595b74d4c085ed9a252f79f7
-std_store               39a876159ead904341b22ddbb962323accc7084926604f96d853eaac60f6050d
+archive SHA-256         c403c6c6b5aa3b74d8f33370b828b4f2eb9f3fca918f72e34f62f50e9da846f7
+bin/blood-oath SHA-256  3237e3746677d8011d66348c0c1e0fe88cc5268043eca50dffb66313c6e50492
+compiler_image          83ca7b201fc19d41c05a8fda6e8301df65247e587d992c55dd201da44528cec2
+std_store               1315322fa01b28cb736a6f9515a3cdaa82fb593e7b854668466426d454104df1
 ```
 
-Compared with 0.7.4, the 56 mathematical files were byte-identical.
-All 38 BIR files changed at the wire version byte. In 11 of those files,
-Blood also inferred `IntAddNoWrap` for one previously checked addition.
-The [verifier](../oath/trace.blood#L169-L196) still requires a proof
-that the sum fits. The 31 linked statement and Certificate pairs and
-all seven Counterexamples changed as well. The oath hashes for
-mathematical definitions stayed the same.
+Compared with the [published 0.7.5 archive](https://github.com/komplexkonjugat/blood-oath/releases/tag/v0.7.5),
+all 56 mathematical files and 38 BIR files were byte-identical. All nine
+distinct oath hashes stayed the same. The 31 linked statement and
+Certificate pairs and seven Counterexamples changed with the compiler
+image and standard library. Source Replay of `example.midpoint` returned
+`UNKNOWN` with the 0.7.5 Certificate and also with a standard library
+sealed to a different 0.7.6 executable.
 
 Keep the [executable and sealed standard library](../oath/compiler.blood#L59-L74)
 together. The verifier [checks the project's toolchain pin](../oath/selection.blood)
@@ -532,7 +532,7 @@ before proof reuse. Blood's workspace database under `BLOOD_CACHE_DIR`
 is separate from this store and from the Blood Oath evidence cache
 selected with `--cache`.
 
-In the local 0.7.5 run, all 38 Source Replay reports matched the
+In the local 0.7.6 run, all 38 Source Replay reports matched the
 packaged JSON byte for byte: 31 `PROVED` and seven `REFUTED`.
 A cache hit reuses the candidate proof
 or point. The consumer reconstructs the obligations and checks the
