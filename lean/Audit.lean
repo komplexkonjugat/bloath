@@ -27,6 +27,7 @@ import Checks.WasmLLVM
 import Checks.WasmLLVMLoops
 import Checks.WasmLLVMOptimized
 import Checks.WasmFallback
+import Checks.WasmReplay
 import Checks.X64Elf
 import Checks.X64Decode
 import Checks.X64Machine
@@ -2143,6 +2144,37 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.Wasm.LLVM.Fallback.published
 #print axioms Checks.Wasm.Fallback.changed
 #print axioms Checks.Wasm.Fallback.regenerated
+#print axioms Oath.Wasm.Replay.visited
+#print axioms Oath.Wasm.Replay.simulate
+#print axioms Oath.Wasm.Replay.Fits.slot
+#print axioms Oath.Wasm.Replay.slots
+#print axioms Oath.Wasm.Replay.numeric_slots
+#print axioms Oath.Wasm.Replay.aggregate_slots
+#print axioms Oath.Wasm.Replay.arguments
+#print axioms Oath.Wasm.Replay.permitted
+#print axioms Oath.Wasm.Replay.covered
+#print axioms Oath.Wasm.Replay.relocate
+#print axioms Oath.Wasm.Replay.square
+#print axioms Oath.Wasm.Replay.authorized
+#print axioms Oath.Wasm.Replay.validated
+#print axioms Oath.Wasm.Replay.arguments_eq
+#print axioms Oath.Wasm.Replay.valid
+#print axioms Oath.Wasm.Replay.strengthen
+#print axioms Oath.Wasm.Replay.direct
+#print axioms Oath.Wasm.Replay.loop
+#print axioms Oath.Wasm.Replay.optimized
+#print axioms Oath.Wasm.Replay.functions
+#print axioms Oath.Wasm.Replay.finalOut
+#print axioms Oath.Wasm.Replay.leaf
+#print axioms Oath.Wasm.Replay.lowered
+#print axioms Oath.Wasm.Replay.binding
+#print axioms Oath.Wasm.Replay.delivered
+#print axioms Oath.Wasm.Replay.target
+#print axioms Oath.Wasm.Replay.end_to_end
+#print axioms Oath.Wasm.Replay.replayed
+#print axioms Checks.Wasm.Replay.substituted
+#print axioms Checks.Wasm.Replay.evidence
+#print axioms Checks.Wasm.Replay.hidden
 #print axioms Oath.X64.Bytes.extract_window
 #print axioms Oath.X64.Bytes.slice_sound
 #print axioms Oath.X64.Bytes.word_sound
@@ -3248,6 +3280,7 @@ run_cmd
       origin == `Checks.WasmLLVMLoops ||
       origin == `Checks.WasmLLVMOptimized ||
       origin == `Checks.WasmFallback ||
+      origin == `Checks.WasmReplay ||
       (`Oath.X64).isPrefixOf origin || origin == `Checks.X64Elf ||
       origin == `Checks.X64Decode ||
       origin == `Checks.X64Machine ||

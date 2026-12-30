@@ -48,6 +48,7 @@ import Checks.WasmLLVM
 import Checks.WasmLLVMLoops
 import Checks.WasmLLVMOptimized
 import Checks.WasmFallback
+import Checks.WasmReplay
 import Oath.Source
 
 /- Each refusal is universal in the candidate proof. The small closed
@@ -3113,6 +3114,73 @@ theorem wasm_fallback_ledger {c : Consumer} {f s : Ground.Ledger.Batches}
 
 end
 
+section
+open Oath.Wasm.Replay
+variable {p q : Wasm.Replay.Pin} {reader : Reader} {kind : String} {w : Witness}
+  {digest : Ground.GroundGate.Digest} {receipt : List Wasm.Bytes} {hint : Option Index}
+
+theorem wasm_replay_source (bad : q.source ≠ p.source) :
+    replay kind reader digest p q w receipt hint = false :=
+  Checks.Wasm.Replay.substituted fun eq => bad (congrArg Wasm.Replay.Pin.source eq)
+
+theorem wasm_replay_lock (bad : q.lock ≠ p.lock) :
+    replay kind reader digest p q w receipt hint = false :=
+  Checks.Wasm.Replay.substituted fun eq => bad (congrArg Wasm.Replay.Pin.lock eq)
+
+theorem wasm_replay_original (bad : q.links.verified.original ≠ p.links.verified.original) :
+    replay kind reader digest p q w receipt hint = false :=
+  Checks.Wasm.Replay.substituted fun eq => bad (congrArg (fun x : Wasm.Replay.Pin => x.links.verified.original) eq)
+
+theorem wasm_replay_release (bad : q.links.release ≠ p.links.release) :
+    replay kind reader digest p q w receipt hint = false :=
+  Checks.Wasm.Replay.substituted fun eq => bad (congrArg (fun x : Wasm.Replay.Pin => x.links.release) eq)
+
+theorem wasm_replay_batch (bad : q.links.verified.requests ≠ p.links.verified.requests) :
+    replay kind reader digest p q w receipt hint = false :=
+  Checks.Wasm.Replay.substituted fun eq => bad (congrArg (fun x : Wasm.Replay.Pin => x.links.verified.requests) eq)
+
+theorem wasm_replay_shift : Checks.Wasm.Replay.shift = true := by decide +kernel
+
+theorem wasm_replay_unlinked (bad : p.links.valid p.source.target (octets p.symbol) p.widths = false) :
+    replay kind reader digest p q w receipt hint = false :=
+  Bool.eq_false_iff.mpr fun ok => Bool.false_ne_true (bad.symm.trans (Checks.Wasm.Replay.evidence ok).2)
+
+theorem wasm_replay_plan (bad : permits p.name p.widths p.links.verified plans = false) :
+    replay kind reader digest p q (.safety plans) receipt hint = false := by
+  apply Bool.eq_false_iff.mpr
+  intro ok
+  have proof := (Checks.Wasm.Replay.evidence ok).1
+  unfold Authorized at proof
+  cases h : p.lock <;> rw [h] at proof
+  · exact Bool.false_ne_true (bad.symm.trans proof.1)
+  · contradiction
+
+theorem wasm_replay_graph {l : Lock} (selected : p.lock = some l)
+    (bad : reader.decode l.statements proof = none) :
+    replay kind reader digest p q (.graph proof) receipt hint = false := by
+  apply Bool.eq_false_iff.mpr
+  intro ok
+  have auth := (Checks.Wasm.Replay.evidence ok).1
+  unfold Authorized at auth
+  rw [selected] at auth
+  obtain ⟨_,_,hit,_⟩ := auth
+  rw [bad] at hit
+  contradiction
+
+theorem wasm_replay_file (bad : q.file ≠ p.file) :
+    replay kind reader digest p q w receipt hint = false :=
+  Checks.Wasm.Replay.substituted fun eq => bad (congrArg Wasm.Replay.Pin.file eq)
+
+theorem wasm_replay_sidecar (bad : p.index ≠ some i) :
+    replay kind reader digest p q w receipt (some i) = false :=
+  Bool.eq_false_iff.mpr fun ok => bad ((replayed ok).2.2.1 i rfl)
+
+theorem wasm_replay_cache (bad : receipt ≠ p.measure kind digest) :
+    replay kind reader digest p q w receipt hint = false :=
+  Bool.eq_false_iff.mpr fun ok => bad (replayed ok).1
+
+end
+
 end Refusal
 
 #print axioms Refusal.generic_ocv_binding
@@ -3371,6 +3439,18 @@ end Refusal
 #print axioms Refusal.wasm_fallback_staging
 #print axioms Refusal.wasm_fallback_receipt
 #print axioms Refusal.wasm_fallback_ledger
+#print axioms Refusal.wasm_replay_source
+#print axioms Refusal.wasm_replay_lock
+#print axioms Refusal.wasm_replay_original
+#print axioms Refusal.wasm_replay_release
+#print axioms Refusal.wasm_replay_batch
+#print axioms Refusal.wasm_replay_shift
+#print axioms Refusal.wasm_replay_unlinked
+#print axioms Refusal.wasm_replay_plan
+#print axioms Refusal.wasm_replay_graph
+#print axioms Refusal.wasm_replay_file
+#print axioms Refusal.wasm_replay_sidecar
+#print axioms Refusal.wasm_replay_cache
 #print axioms Refusal.cell_gap
 #print axioms Refusal.visits_run
 #print axioms Refusal.late_run
@@ -3726,6 +3806,10 @@ run_cmd
               ``Refusal.wasm_optimized_pairs, ``Refusal.wasm_optimized_sidecar, ``Refusal.wasm_optimized_clobber,
               ``Refusal.wasm_fallback_failure, ``Refusal.wasm_fallback_staging,
               ``Refusal.wasm_fallback_receipt, ``Refusal.wasm_fallback_ledger,
+              ``Refusal.wasm_replay_source, ``Refusal.wasm_replay_lock, ``Refusal.wasm_replay_original,
+              ``Refusal.wasm_replay_release, ``Refusal.wasm_replay_batch, ``Refusal.wasm_replay_shift,
+              ``Refusal.wasm_replay_unlinked, ``Refusal.wasm_replay_plan, ``Refusal.wasm_replay_graph,
+              ``Refusal.wasm_replay_file, ``Refusal.wasm_replay_sidecar, ``Refusal.wasm_replay_cache,
               ``Refusal.generic_safety_reentry] do
     for ax in ← collectAxioms thm do
       unless [``propext, ``Quot.sound].contains ax do
