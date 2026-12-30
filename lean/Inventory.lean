@@ -237,9 +237,11 @@ private def Export.declaration (e : Export) (tag : String) (v : Json) : Except S
           normalized := normalized.push (Json.arr #[.arr ctor,← rule.getObjVal? "nfields",← e.exprHash rhs])
         item := item.insert "rules" (.arr normalized)
       if kind == "thm" then
+        unless tag == "thm" && statement.isNone do throw "unexpected theorem in declaration block"
         let some (.arr ps) := item.get? "levelParams" | throw "missing universe parameters"
         let some type := item.get? "type" | throw "missing theorem type"
         let us ← ps.toList.mapM fun p => dotted <$> p.getArr?
+        unless us.eraseDups == us do throw "duplicate theorem universe parameter"
         statement := some (digest #[.arr ps,type],if us.isEmpty then "" else ".{" ++ String.intercalate "," us ++ "}")
         -- Proof terms contribute references, definitions also contribute bodies.
         unless item.contains "value" do throw "missing proof"
@@ -319,6 +321,7 @@ private def Graph.coverage (g : Graph) (names : Array String) (order : Array Nat
     let some i := g.owner.get? (key name) | throw s!"missing theorem {name}"
     unless g.decls[i]!.name == key name && g.decls[i]!.statement.isSome do
       throw s!"expected theorem {name}"
+    if used.contains i then throw s!"duplicate export selection {name}"
     used := used.insert i
   -- The kernel extensions can be the only users of these declarations.
   for name in ["Quot.ind","Char.ofNat","String.ofList"] do
@@ -370,9 +373,27 @@ private def expected (mode text : String) : Except String Table := do
   if table.isEmpty then throw "empty expected roots"
   return table
 
-private def parity (table : Table) (names : Array String) : Except String Unit := do
-  unless (HashSet.ofArray names).size == names.size do throw "duplicate configured roots"
-  unless table.size == names.size && names.all table.contains do throw "configured roots mismatch"
+private def parity (table : Table) (names : Array String) (stage := "configured") :
+    Except String Unit := do
+  let mut seen : HashSet String := {}
+  for name in names do
+    if seen.contains name then throw s!"duplicate {stage} root {name}"
+    unless table.contains name do throw s!"unexpected {stage} root {name}"
+    seen := seen.insert name
+  unless seen.size == table.size do throw s!"missing {stage} roots"
+
+-- Count the actual theorem declarations separately from the request.
+-- Dependencies may be theorems too. A numeric component or a single
+-- component containing a dot must not impersonate a public root.
+private def Graph.exported (g : Graph) (table : Table) : Except String Unit := do
+  let mut names := #[]
+  for d in g.decls do
+    if d.statement.isNone then continue
+    let name := dotted d.name
+    if !table.contains name then continue
+    unless d.name == key name do throw s!"ambiguous exported root {name}"
+    names := names.push name
+  parity table names "exported"
 
 private def compareRow (name : String) (want got : Row) : Except String Unit := do
   unless want == got do
@@ -380,6 +401,7 @@ private def compareRow (name : String) (want got : Row) : Except String Unit := 
 
 private def headers (g : Graph) (names : Array String) (table : Table) :
     Except String (Array String) := do
+  g.exported table
   let order ← g.order
   g.coverage names order
   let all := g.closures order
@@ -397,6 +419,17 @@ private def controls (table : Table) (names : Array String) : Except String Unit
     throw "canonical JSON control failed"
   let some name := names[0]? | throw "empty configured roots"
   if let .ok _ := parity table (names.push name) then throw "duplicate root accepted"
+  if let .ok _ := expected "constructive" "C T x y -\nA T x y -" then
+    throw "duplicate expected root across groups accepted"
+  let two ← expected "constructive" "C T x y -\nC U x y -"
+  for bad in [#["T","T"],#["T"],#["T","V"]] do
+    if let .ok _ := parity two bad then throw "bad configured roots accepted"
+  let thm := fun (s : String) => Decl.mk (key s) "" #[] false (some ("",""))
+  let one ← Graph.add {} #[key "T"] (thm "T")
+  if let .ok _ := one.add #[key "T"] (thm "T") then throw "duplicate exported theorem accepted"
+  if let .ok _ := one.exported two then throw "missing exported theorem accepted"
+  let both ← one.add #[key "U"] (thm "U")
+  both.exported two
   let row := table[name]!
   if let .ok _ := compareRow name row {row with type := digest #["True"]} then
     throw "changed statement accepted"
@@ -407,6 +440,10 @@ private def controls (table : Table) (names : Array String) : Except String Unit
     if let .ok _ := g.coverage #[] (← g.order) then throw "missing kernel dependency accepted"
     g ← add g s
   g.coverage #[] (← g.order)
+  let selected ← g.add #[key "T"] (thm "T")
+  selected.coverage #["T"] (← selected.order)
+  if let .ok _ := selected.coverage #["T","T"] (← selected.order) then
+    throw "duplicate export selection accepted"
   if let .ok _ := add g "Quot.ind" then throw "duplicate declaration accepted"
   let extra ← add g "Extra"
   if let .ok _ := extra.coverage #[] (← extra.order) then throw "unrequested declaration accepted"
