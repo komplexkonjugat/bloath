@@ -41,6 +41,7 @@ import Checks.X64LLVM
 import Checks.X64Loops
 import Checks.X64Calls
 import Checks.X64Fallback
+import Checks.X64Replay
 import Checks.Envelopes
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
@@ -3010,6 +3011,30 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.X64.LLVM.Fallback.published
 #print axioms Checks.X64Fallback.changed
 #print axioms Checks.X64Fallback.regenerated
+#print axioms Oath.X64.Replay.arguments
+#print axioms Oath.X64.Replay.permitted
+#print axioms Oath.X64.Replay.relocate
+#print axioms Oath.X64.Replay.square
+#print axioms Oath.X64.Replay.progress
+#print axioms Oath.X64.Replay.through_release
+#print axioms Oath.X64.Replay.Invocation.produces
+#print axioms Oath.X64.Replay.drain
+#print axioms Oath.X64.Replay.covers
+#print axioms Oath.X64.Replay.scalar_entry
+#print axioms Oath.X64.Replay.loop_entry
+#print axioms Oath.X64.Replay.optimized
+#print axioms Oath.X64.Replay.shared
+#print axioms Oath.X64.Replay.authorized
+#print axioms Oath.X64.Replay.validated
+#print axioms Oath.X64.Replay.binding
+#print axioms Oath.X64.Replay.substituted
+#print axioms Oath.X64.Replay.bad_index
+#print axioms Oath.X64.Replay.native
+#print axioms Oath.X64.Replay.delivered
+#print axioms Oath.X64.Replay.end_to_end
+#print axioms Oath.X64.Replay.replayed
+#print axioms Checks.X64Replay.hidden
+#print axioms Checks.X64Replay.cached
 #print axioms Oath.X64.LLVM.valid_result
 #print axioms Oath.X64.LLVM.Target.edge_of_member
 #print axioms Oath.X64.LLVM.Arch.keep_rw
@@ -3175,6 +3200,7 @@ run_cmd
       origin == `Checks.X64Loops ||
       origin == `Checks.X64Calls ||
       origin == `Checks.X64Fallback ||
+      origin == `Checks.X64Replay ||
       origin == `Oath.BIR.Release || origin == `Checks.ReleaseCases ||
       origin == `Oath.BIR.EntryDenial || origin == `Oath.BIR.Observations ||
       (origin == `Oath.BIR.Claims && (`Oath.BIR.Generic).isPrefixOf name) ||

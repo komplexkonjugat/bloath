@@ -1,5 +1,6 @@
 import Oath.BIR.Standalone
 import Oath.BIR.Generic.SafetyAuthorization
+import Oath.X64.Replay.Validate
 
 open Oath
 
@@ -64,9 +65,224 @@ private def replayGraph (ogs ogp : String) (fuel : Nat) : IO UInt32 := do
     IO.eprintln "REJECTED (checker): ill-formed graph, type mismatch or exhausted budget"
     return 1
 
+/- Independently selected directories. Each contains selection, toolchain,
+   source.0 ... source.N, original.bir, edited.bir, batch, release.bir,
+   optimized.bir, installation and entry.so. A structural retry can retain
+   declined.so for replay. A reference also pins oath.lock, oath.hash,
+   reference.bir and statements.ogs. Only the second directory supplies
+   proof.ogp or safety.plan (and inferred.plan for a mixed inventory).
+   No file name is taken from the source closure or the proof. -/
+namespace NativeReplay
+open Oath.X64.Replay
+open Lean (Json)
+
+private def raw (xs : List Nat) : ByteArray := ⟨(xs.map Nat.toUInt8).toArray⟩
+
+private def graph : Reader where
+  referenceHash := BIR.Pin.referenceHash
+  decode statements proof := do
+    let .ok g := Frame.decodeGraph (raw statements) (raw proof) | none
+    if h : checkGraph Graph.maxFuel g = true then
+      return ⟨g,g.statements,by
+        obtain ⟨_,_,_,_,d⟩ := checkGraph_sound _ _ h
+        exact ⟨_,BIR.checked_interface d⟩⟩
+    else none
+
+private def regular (path : System.FilePath) (limit := Frame.maxBytes) : IO ByteArray := do
+  unless (← path.symlinkMetadata).type == .file do throw (IO.userError s!"expected file: {path}")
+  Frame.readFile path limit
+
+private def data (path : System.FilePath) (limit := Frame.maxBytes) : IO (List Nat) := do
+  return (← regular path limit).data.toList.map UInt8.toNat
+
+private def text (path : System.FilePath) (limit := 16384) : IO String := do
+  let some s := String.fromUTF8? (← regular path limit) | throw (IO.userError "expected UTF-8")
+  return s
+
+private def lines (path : System.FilePath) : IO (List String) := do
+  let s ← text path
+  if s.isEmpty then return []
+  unless s.endsWith "\n" do throw (IO.userError s!"missing newline: {path}")
+  return (s.splitOn "\n").dropLast
+
+private def pair (dir : System.FilePath) (before after : String) (sites : List BIR.Generic.Site) :
+    IO Ground.GroundGate.Pair := do
+  let a ← data (dir / before) Frame.maxGraphBytes
+  let b ← data (dir / after) Frame.maxGraphBytes
+  let some m := BIR.Generic.V31.decodeModule a | throw (IO.userError before)
+  let some rs := sites.mapM (fun k => do
+      let i ← BIR.Generic.fetch m.image.code k
+      let .guard c .checked := i.action | none
+      return BIR.Generic.Batch.Request.mk k i.frame c i.origin i.fields)
+    | throw (IO.userError "batch site")
+  return ⟨a,b,rs⟩
+
+private def word (t : BIR.Ty) := if t = .i64 then "i64" else s!"u{t.width}"
+
+private def signature (wire name : List Nat) : Option (BIR.Ty × BIR.Ty) := do
+  let m ← BIR.Generic.V31.decodeModule wire
+  guard (BIR.Validate.plainEntry m && m.abi == .report && m.target == BIR.Opt.Release.Platform.linux.name)
+  let s ← BIR.Generic.Entry.select m name
+  let [⟨_,.number x⟩] := s.inputs | none
+  let .number y := s.result | none
+  return (← BIR.Generic.Scalar.integer x,← BIR.Generic.Scalar.integer y)
+
+-- Canonical v1 single-entry standalone references. The compiler's bir
+-- label is opaque metadata. The independent oath hash covers the full
+-- reference image; additionally re-read the baseline and its admission.
+private def lock (snapshot hash fn : String) (source : Source.Selection)
+    (reference original statements : List Nat) : Except String Lock := do
+  let name := Source.Scalar.linkedName source.entry
+  let some (x,y) := signature reference name | throw "reference signature"
+  unless signature original name == some (x,y) do throw "implementation signature"
+  let [_,tail] := snapshot.splitOn "\"entries\":" | throw "lock entries"
+  let [body,_] := tail.splitOn ",\"checksum\":" | throw "lock checksum"
+  let checksum := BIR.Pin.hex (sha256 ("oath.lock.v1\n" ++ body).toUTF8)
+  unless snapshot == "{\"version\":1,\"entries\":" ++ body ++ ",\"checksum\":\"" ++ checksum ++ "\"}\n" do
+    throw "invalid oath.lock"
+  -- Bound the JSON nesting and numeric tokens before parsing the entry.
+  let _ ← BIR.Validate.manifestJson (body.replace "true" "1") 6
+  let [entry] := (← (← Json.parse body).getArr?).toList | throw "expected one locked function"
+  let sig ← entry.getObjVal? "signature"
+  let domain ← sig.getObjVal? "domain"
+  let lo ← domain.getObjValAs? Nat "lo"
+  let hi ← domain.getObjValAs? Nat "hi"
+  let [w] ← sig.getObjValAs? (List Nat) "witness" | throw "witness"
+  let value ← sig.getObjValAs? Nat "value"
+  let label ← sig.getObjValAs? String "bir"
+  let [file] ← entry.getObjValAs? (List Json) "baseline" | throw "standalone baseline"
+  let path ← file.getObjValAs? String "path"
+  let src ← file.getObjValAs? String "text"
+  let quoted := fun s => (Json.str s).compress
+  let expected := "[{\"function\":" ++ quoted fn ++ ",\"source\":" ++ quoted path ++
+    ",\"standalone\":true,\"signature\":{\"model\":\"oath-bir-v4\",\"mode\":\"reference\",\"target\":" ++
+    quoted fn ++ ",\"platform\":\"x86_64-unknown-linux-gnu\",\"inputs\":[" ++ quoted (word x) ++
+    "],\"result\":" ++ quoted (word y) ++ ",\"domain\":{\"lo\":" ++ toString lo ++
+    ",\"hi\":" ++ toString hi ++ "},\"witness\":[" ++ toString w ++ "],\"value\":" ++
+    toString value ++ ",\"bir\":" ++ quoted label ++ ",\"oath_hash\":" ++ quoted hash ++
+    ",\"claim\":" ++ quoted hash ++ "},\"baseline\":[{\"path\":" ++ quoted path ++
+    ",\"text\":" ++ quoted src ++ "}],\"proofs\":[],\"attachment\":\"\"}]"
+  unless body == expected && label.length == 64 && label.toList.all (fun c =>
+      c.isDigit || ('a' ≤ c && c ≤ 'f')) && source.entry.package.isEmpty do throw "lock signature"
+  let baseline := {source with sources := [(path,octets src)]}
+  unless scalar.check baseline reference [x.width] || control.check baseline reference [x.width] do
+    throw "baseline source"
+  let some m := BIR.Generic.V31.decodeModule reference | throw "baseline BIR"
+  unless BIR.Generic.OCV.run m.image.code 512 (start m.entry [x.width] (fun _ => w)) ==
+      some (.normal value) do throw "baseline admission"
+  return ⟨octets snapshot,hash,statements,reference,x,y,⟨lo,hi⟩,w⟩
+
+-- selection is newline-terminated, one field per line: profile, source
+-- validator, [package:]namespace.function, export, comma-separated bit
+-- widths, route, authority, then ordered logical source file names.
+private def bundle (dir : System.FilePath) (evidence : Bool) : IO (List String × Pin × Option Witness) := do
+  unless (← dir.symlinkMetadata).type == .dir do throw (IO.userError "bundle directory")
+  let files := (← dir.readDir).toList.map (·.fileName)
+  let selection ← lines (dir / "selection")
+  let "native-ground-v1"::kind::entry::symbol::bits::route::mode::names := selection
+    | throw (IO.userError "selection")
+  let (pkg,fn) ← match entry.splitOn ":" with
+    | [fn] => pure ("",fn)
+    | [p,fn] => pure (p,fn)
+    | _ => throw (IO.userError "entry")
+  let some widths := (if bits.isEmpty then [] else bits.splitOn ",").mapM String.toNat?
+    | throw (IO.userError "argument widths")
+  unless (stage kind).isSome && widths.length ≤ 64 && widths.all ([8,16,32,64].contains ·) &&
+      bits == String.intercalate "," (widths.map toString) && !names.isEmpty && names.length ≤ 512 &&
+      names.all (·.endsWith ".blood") && names.eraseDups.length == names.length do
+    throw (IO.userError "source closure or ABI")
+  let tag ← match route with
+    | "llvm" => pure Ground.GroundGate.Route.llvm
+    | "structural" => pure Ground.GroundGate.Route.structural
+    | _ => throw (IO.userError "native route")
+  let paths := (List.range names.length).map fun i => s!"source.{i}"
+  let mut expected := ["selection","toolchain","original.bir","edited.bir","batch","release.bir",
+    "optimized.bir","installation","entry.so"] ++ paths
+  let mut left := Frame.maxGraphBytes
+  let mut src := []
+  for (name,path) in names.zip paths do
+    let b ← data (dir / path) (min left 262144)
+    left := left - b.length
+    src := (name,b) :: src
+  let (descs,sources) := src.reverse.partition fun (n,_) => n == "package.blood" || n.endsWith "/package.blood"
+  let mut manifest := []
+  if pkg.isEmpty && !descs.isEmpty then
+    let [("package.blood",b)] := descs | throw (IO.userError "standalone manifest")
+    manifest := b
+  let source : Source.Selection := ⟨.linux64,⟨octets pkg,(fn.splitOn ".").map octets⟩,
+    if pkg.isEmpty then [] else descs,sources⟩
+  let some sites := (← lines (dir / "batch")).mapM safetySite | throw (IO.userError "batch")
+  let v ← pair dir "original.bir" "edited.bir" sites
+  let r ← pair dir "release.bir" "optimized.bir" sites
+  let mut claim := none
+  let mut w := none
+  match mode with
+  | "reference" =>
+    expected := ["oath.lock","oath.hash","reference.bir","statements.ogs"] ++ expected
+    let statements ← data (dir / "statements.ogs") Frame.maxGraphBytes
+    claim := some (← IO.ofExcept (lock (← text (dir / "oath.lock") 8388608)
+      (← text (dir / "oath.hash") 64) fn source (← data (dir / "reference.bir") BIR.Validate.compactLimit)
+      v.original statements))
+    if evidence then
+      expected := "proof.ogp" :: expected
+      w := some (Witness.graph (← data (dir / "proof.ogp") (Frame.maxGraphBytes - statements.length)))
+  | "safety" =>
+    if evidence then
+      expected := "safety.plan" :: expected
+      let mut inferred := none
+      if files.contains "inferred.plan" then
+        expected := "inferred.plan" :: expected
+        inferred := some (← data (dir / "inferred.plan"))
+      w := some (Witness.safety ⟨← data (dir / "safety.plan"),inferred⟩)
+  | _ => throw (IO.userError "authorization")
+  let mut declined := none
+  if files.contains "declined.so" then
+    expected := "declined.so" :: expected
+    declined := some (← regular (dir / "declined.so") 16777216).data
+  unless files.length == expected.length && expected.all files.contains do
+    throw (IO.userError "incomplete or unexpected file inventory")
+  let p : Pin := ⟨source,manifest,symbol,widths,← data (dir / "toolchain"),claim,⟨v,r⟩,
+    ← data (dir / "installation"),tag,(← regular (dir / "entry.so") 16777216).data,declined⟩
+  return (selection,p,w)
+
+private def row (line : String) : Option (Nat × Nat) := do
+  let [addr,len] := line.splitOn ":" | none
+  let a ← addr.toNat?
+  let n ← len.toNat?
+  guard (line == s!"{a}:{n}")
+  return (a,n)
+
+def run (args : List String) : IO UInt32 := do
+  try
+    let pin::candidate::opts := args | throw (IO.userError "expected PIN_DIR BUNDLE_DIR")
+    let (cached,rest) := match opts with
+      | "--cached"::more => (true,more)
+      | _ => (false,opts)
+    let idx ← match rest with
+      | [] => pure none
+      | ["--sidecar",file] => do
+        let some rows := (← lines file).mapM row | throw (IO.userError "invalid sidecar")
+        pure (some rows)
+      | _ => throw (IO.userError "expected [--cached] [--sidecar FILE]")
+    let (header,p,_) ← bundle pin false
+    let (other,q,some witness) ← bundle candidate true | throw (IO.userError "missing witness")
+    let some kind := header[1]? | throw (IO.userError "source validator")
+    let digest := fun bytes => (sha256 ⟨bytes⟩).data.toList.map UInt8.toNat
+    unless header == other && X64.Replay.replay kind graph digest p q witness idx do
+      throw (IO.userError "subject, witness, translation or installation mismatch")
+    let route := if p.route = .llvm then "llvm" else "structural"
+    IO.println s!"CHECKED native-ground {p.symbol} {route} {if cached then "cached" else "fresh"}"
+    return 0
+  catch e =>
+    IO.eprintln s!"REJECTED (native-ground): {e}"
+    return 1
+
+end NativeReplay
+
 def main (args : List String) : IO UInt32 := do
   try
     match args with
+    | "--native-ground" :: rest => return ← NativeReplay.run rest
     | "--ocv" :: rest =>
       let result ← BIR.Standalone.counter rest
       if result != 2 then return result
@@ -105,6 +321,7 @@ def main (args : List String) : IO UInt32 := do
     IO.eprintln "       POLICY: --contract | --total [--leaf PKG:NAME] | --oath FILE.oath --expect-oath HASH --spec-module N [--leaf PKG:NAME]"
     IO.eprintln "               --reference REF.bir --reference-entry PKG:NAME --reference-binding HASH --expect-oath HASH --domain L:H --witness N"
     IO.eprintln "       oath-replay --dag FILE.ogs FILE.ogp [--fuel N] (0 ≤ N ≤ 16000000)"
+    IO.eprintln "       oath-replay --native-ground PIN_DIR BUNDLE_DIR [--cached] [--sidecar FILE]"
     IO.eprintln "       oath-replay --safety-plan ORIGINAL.bir SAFETY.plan --entry PKG:NAME [--edited EDITED.bir] [--inferred INFERRED.plan] [DEFINITION.BLOCK.PC ...]"
     IO.eprintln "       oath-replay --bir FILE.ogs FILE.ogp FILE.bir FILE.oath --expect-oath HASH --entry PKG:NAME --platform TARGET --spec-module N [--leaf PKG:NAME]"
     IO.eprintln "       oath-replay --direct FILE.ogs FILE.ogp REF.bir FILE.bir --expect-oath HASH --reference-entry PKG:NAME --entry PKG:NAME --platform TARGET --domain L:H --witness N"

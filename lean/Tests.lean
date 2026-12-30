@@ -32,6 +32,7 @@ import Checks.WasmInstructions
 import Checks.X64TrapCodes
 import Checks.X64Instructions
 import Checks.WasmFallbackTests
+import Checks.X64ReplayExec
 import Checks.Direct
 import Oath.Examples
 
@@ -254,6 +255,7 @@ def main (args : List String) : IO Unit := IO.FS.withTempDir fun dir => do
   X64TrapCodes.tests
   X64Instructions.tests
   Checks.Wasm.Fallback.tests args[1]?
+  X64ReplayExec.tests
   Multisite.tests
   Scalars.tests
   Checks.Source.ScalarTests.tests

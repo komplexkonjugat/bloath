@@ -220,6 +220,7 @@ def main (args : List String) : IO Unit := do
     "Checks.X64Loops",
     "Checks.X64Calls",
     "Checks.X64Fallback",
+    "Checks.X64Replay",
     "Oath.BIR.Validate","Checks.ReleaseCases"]
   let built ← IO.Process.output {cmd := "lake", args := #["--rehash","--no-build","build","oath-inventory"] ++
     (base.filter (· != "Refusal"))}
@@ -250,6 +251,7 @@ def main (args : List String) : IO Unit := do
     n.startsWith "Checks.X64Loops." ||
     n.startsWith "Checks.X64Calls." ||
     n.startsWith "Checks.X64Fallback." ||
+    n.startsWith "Checks.X64Replay." ||
     release.contains n ||
     n.startsWith "Checks.Multisite." || n.startsWith "Checks.Scalars." || n.startsWith "Checks.Arrays." ||
     n.startsWith "Checks.Storage." || n.startsWith "Checks.Aggregates." || n.startsWith "Checks.CallStack." ||
@@ -1027,6 +1029,14 @@ def main (args : List String) : IO Unit := do
       ["failed","dirty","byte","sidecar"].all
             (fun n => generic.contains s!"Refusal.x64_fallback_{n}") do
     throw (IO.userError "incomplete x86-64 fallback refinement or staging controls")
+  unless ["arguments","permitted","relocate","square","progress","through_release","Invocation.produces",
+          "drain","covers","scalar_entry","loop_entry","optimized","shared","authorized","validated",
+          "binding","substituted","bad_index","native","delivered","end_to_end","replayed"].all
+            (fun n => generic.contains s!"Oath.X64.Replay.{n}") &&
+      ["hidden","cached"].all (fun n => generic.contains s!"Checks.X64Replay.{n}") &&
+      ["hidden","pin","batch","byte","witness"].all
+            (fun n => generic.contains s!"Refusal.x64_replay_{n}") do
+    throw (IO.userError "incomplete native consumer replay or binding controls")
   check base generic "constructive"
   match args with
   | [] => check base names

@@ -29,6 +29,7 @@ import Checks.X64LLVM
 import Checks.X64Loops
 import Checks.X64Calls
 import Checks.X64Fallback
+import Checks.X64Replay
 import Oath.BIR.CheckedRoots
 import Oath.BIR.Support
 import Oath.BIR.Release
@@ -1019,6 +1020,53 @@ theorem x64_fallback_sidecar (failed : fast k elf none = false) :
     | none => exact failed
     | some index => exact X64Fallback.regenerated failed index
   exact ⟨all _,all _⟩
+
+end
+
+section
+open Oath.X64.Replay
+variable {p q : X64.Replay.Pin} {s : SourceStage} {reader : Reader} {digest : Digest}
+  {w : Witness} {hint : Option Index}
+
+theorem x64_replay_hidden (same : q.file = p.file) (entry : q.entry = p.entry)
+    (different : q.source ≠ p.source) :
+    X64.Replay.check s reader digest p q w q.index = false :=
+  (X64Replay.hidden same entry different).2 _
+
+theorem x64_replay_pin (changed : q.lock ≠ p.lock ∨ q.toolchain ≠ p.toolchain ∨
+    q.widths ≠ p.widths ∨ q.installation ≠ p.installation) :
+    X64.Replay.check s reader digest p q w hint = false := by
+  apply substituted
+  rintro rfl
+  rcases changed with h|h|h|h <;> exact h rfl
+
+theorem x64_replay_batch (changed : q.links.verified.original ≠ p.links.verified.original ∨
+    q.links.verified.requests ≠ p.links.verified.requests ∨
+    q.links.verified.candidate ≠ p.links.verified.candidate ∨ q.links.release ≠ p.links.release) :
+    X64.Replay.check s reader digest p q w hint = false := by
+  apply substituted
+  rintro rfl
+  rcases changed with h|h|h|h <;> exact h rfl
+
+theorem x64_replay_byte (pos : i < p.file.size) (diff : byte ≠ p.file[i])
+    (edit : q.file = p.file.set i byte) : X64.Replay.check s reader digest p q w hint = false := by
+  apply substituted
+  intro same
+  have h := congrArg (fun b : X64.Bytes => b[i]?) (edit.symm.trans (congrArg Pin.file same))
+  apply diff
+  simpa only [Array.getElem?_set_self,getElem?_pos p.file i pos,Option.some.injEq] using h
+
+theorem x64_replay_witness (failed : authority reader p w = false ∨
+    permits p.name p.widths p.links.verified w.plans = false) :
+    X64.Replay.check s reader digest p q w hint = false := by
+  apply X64Replay.cached
+  apply Bool.eq_false_iff.mpr
+  intro ok
+  obtain ⟨tests,auth⟩ := Bool.and_eq_true_iff.mp ok
+  have flow := (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp tests).2).1
+  rcases failed with h|h
+  · exact Bool.false_ne_true (h.symm.trans auth)
+  · exact Bool.false_ne_true (h.symm.trans flow)
 
 end
 
@@ -3436,6 +3484,11 @@ end Refusal
 #print axioms Refusal.x64_fallback_dirty
 #print axioms Refusal.x64_fallback_byte
 #print axioms Refusal.x64_fallback_sidecar
+#print axioms Refusal.x64_replay_hidden
+#print axioms Refusal.x64_replay_pin
+#print axioms Refusal.x64_replay_batch
+#print axioms Refusal.x64_replay_byte
+#print axioms Refusal.x64_replay_witness
 #print axioms Refusal.x64_llvm_elision
 #print axioms Refusal.x64_llvm_hint
 #print axioms Refusal.x64_llvm_erased
@@ -3504,6 +3557,8 @@ run_cmd
               ``Refusal.ground_fallback_substitution, ``Refusal.ground_fallback_duplicate,
               ``Refusal.ground_fallback_eof, ``Refusal.x64_fallback_failed,
               ``Refusal.x64_fallback_dirty, ``Refusal.x64_fallback_byte, ``Refusal.x64_fallback_sidecar,
+              ``Refusal.x64_replay_hidden, ``Refusal.x64_replay_pin, ``Refusal.x64_replay_batch,
+              ``Refusal.x64_replay_byte, ``Refusal.x64_replay_witness,
               ``Refusal.batch_spans, ``Refusal.batch_mirror, ``Refusal.batch_link,
               ``Refusal.batch_shared, ``Refusal.batch_project,
               ``Refusal.batch_release_links, ``Refusal.batch_release_covered, ``Refusal.batch_release_wide,
