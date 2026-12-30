@@ -93,7 +93,6 @@ def simplify (g : Cuts) : (x : E) → {z : E // ∀ ρ, On g ρ → x.eval ρ = 
       ⟨z.val,by
         intro ρ _; rw [E.eval,Op.eval,h.1,xor_byte (E.small ρ h.2.1) (E.small ρ h.2.2)]
         exact z.property ρ⟩
-    else if w = 64 then ⟨.bin (.xor w) x y,fun _ _ => rfl⟩
     else
       let z := joinXor w x y
       ⟨z.val,fun ρ _ => z.property ρ⟩
@@ -145,11 +144,13 @@ def arithRule (g : Cuts) (t : Integer) (op : Arithmetic) (x y : E) :
     | .sub,.num n =>
       let r := range g x
       if h : n ≤ r.val.lo then
-        return ⟨.ok (E.make (.add t.bits) x (.num (t.modulus-n))),by
+        let z := simplify g (E.make (.add t.bits) x (.num (t.modulus-n)))
+        return ⟨.ok z.val,by
           intro ρ ok
           have le := Nat.le_trans h (r.property ρ ok).1
           have lt := E.small ρ raw.2.1
-          simp only [Except.map,E.eval,E.make_eval,Op.eval,Integer.modulus,minus (w := t.bits) lt le]
+          simp only [Except.map,← z.property ρ ok,E.eval,E.make_eval,Op.eval,Integer.modulus,
+            minus (w := t.bits) lt le]
           apply ((BIR.Generic.arithmetic_exact (t := t) raw.2.2 _ _).2.1.1 _).mpr
           refine ⟨Nat.lt_of_le_of_lt (Nat.sub_le ..) lt,?_⟩
           simp [Integer.value,raw.1,Int.ofNat_sub le]⟩

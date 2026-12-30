@@ -8,7 +8,8 @@ import Oath.BIR.Pin
        --release --opt 3 --lto thin
    release.hex starts with the entire stock module. The other lines are
    export name and v33 single-export release link (safety_link on the
-   release target program). The capture build produced the same Wasm.
+   release target program). The probes package uses the same format.
+   The capture builds produced the same Wasm as the stock compiler.
    In the separate wide package the second line is the proposed module.
    Each export has a checked link and a proposed link ('=' for equal).
    Promote the addition in promoted at direct emission and in the linked
@@ -28,19 +29,22 @@ private def raw (s : String) : IO Bytes := do
 
 private abbrev Units := List (String × Subject)
 
-private def fixture : IO (Bytes × Units) := do
-  let data ← IO.FS.readFile "Checks/wasm/optimized/release.hex"
-  require "LLVM call and SIMD capture" (Oath.BIR.Pin.hex (Oath.sha256 data.toUTF8) ==
-    "c35fe90af779650d92027861005267ac94ed34a8dc25191ce854377fc64cfc5d")
+private def fixture (dir hash : String) : IO (Bytes × Units) := do
+  let data ← IO.FS.readFile s!"Checks/wasm/optimized/{dir}release.hex"
+  require "LLVM call and SIMD capture" (Oath.BIR.Pin.hex (Oath.sha256 data.toUTF8) == hash)
   let first::rows := data.trimAscii.toString.splitOn "\n" | throw (IO.userError "empty release")
   let units ← rows.mapM fun row => do
     let [name,bytes] := row.splitOn " " | throw (IO.userError "release link")
     let b ← raw bytes
-    let t : Target := if name == "branch" then
-      ⟨key name,806706101,key "__blood_last_trap_ptr",1050312⟩ else {symbol := key name}
+    let t : Target := match name with
+      | "branch" => ⟨key name,806706101,key "__blood_last_trap_ptr",1050312⟩
+      | "bounded" => ⟨key name,1905719040,key "__blood_last_trap_ptr",1050312⟩
+      | _ => {symbol := key name}
     let policy : Option Policy := match name with
       | "branch" => some {owner := 1}
       | "bulk" => some {stack := ⟨1048064,1048576⟩}
+      | "leaf64" => some {stack := ⟨1048512,1048576⟩}
+      | "bounded" | "unseen_i64_call" | "unseen_rec_i64" => some {}
       | _ => none
     return (name,Subject.mk t ⟨b,b,[]⟩ policy)
   return (← raw first,units)
@@ -166,7 +170,14 @@ private def wideCases : List (String × List Nat) := [
   ("quotient",[one,one]),("quotient",[signaling,one]),("quotient",[0x40000000,0]),
   ("doublet",[one64,one64]),("doublet",[signaling64,one64]),("doublet",[0,0x8000000000000000])]
 
-private def i64 (name : String) := ["call_i64","doublet","absolute","sign"].contains name
+private def probeCases : List (String × List Nat) := [
+  ("leaf64",[68]),("leaf64",[255]),
+  ("bounded",[0]),("bounded",[2]),("bounded",[7]),("bounded",[8]),
+  ("unseen_i64_call",[0x8000000000000000,0x76543210]),("unseen_i64_call",[0xffffffffffffffff,1]),
+  ("unseen_rec_i64",[0,0x8000000000000000]),("unseen_rec_i64",[2,3]),
+  ("unseen_rec_i64",[0xffffffff,0xffffffffffffffff]),
+  ("doublet_zero",[one64,one64]),("doublet_zero",[one64,0xbff0000000000000]),
+  ("doublet_zero",[signaling64,one64])]
 
 private def node := r#"
 const [file, ...inputs] = process.argv.slice(1);
@@ -177,7 +188,10 @@ for (const input of inputs) {
   const view = new DataView(ex.memory.buffer);
   const boundary = view.getUint8(1048576);
   try {
-    const r = ex[name](...words.map(width === '64' ? BigInt : Number));
+    const r = ex[name](...words.map(arg => {
+      const [type, bits] = arg.split(':');
+      return type === 'i64' ? BigInt(bits) : Number(bits);
+    }));
     if (name === 'scale_probe' && !Object.is(r,0)) throw new Error('tail');
     console.log(width === '64' ? BigInt.asUintN(64,r).toString() : r >>> 0);
   } catch (e) {
@@ -206,11 +220,10 @@ private def compareEngine (engine name : String) (s : State) (expected actual : 
     require s!"{engine} scalar payload" (r.bits == v)
   else require s!"{engine} {name}: {actual}, expected {expected}" (actual == expected)
 
-private def wabt (path : System.FilePath) (name : String) (ns : List Nat) (s : State)
+private def wabt (path : System.FilePath) (name : String) (words : List String) (s : State)
     (expected : String) (u : Subject) : IO Unit := do
-  let ty := if i64 name then "i64" else "i32"
-  let args := if name == "scale_probe" then ["-a","i32:1048584","-a","i32:3","-a","f32:1"]
-    else ns.flatMap fun i => ["-a",s!"{ty}:{i}"]
+  let ty := if s.out == [.i64] then "i64" else "i32"
+  let args := words.flatMap fun arg => ["-a",arg]
   let trap := expected.startsWith "trap "
   let r ← IO.Process.output {cmd := "wasm-interp",args := #[path.toString,"-r",name] ++ args.toArray ++
     if trap then #["--trace"] else #[]}
@@ -262,9 +275,17 @@ private def differential (path : System.FilePath) (external : Bool) (bs : Bytes)
         | throw (IO.userError "f64x2 add")
       require "independent f64x2 choices before bitselect" ((drive [.payload bad] t).isNone &&
         ((drive [.payload b] t).bind (run 32) |>.bind (machine u s)) == some (toString 0x4000000000000000))
-    if external then wabt path name ns s got u
-    let width := if i64 name then 64 else 32
-    inputs := inputs.push (String.intercalate "," (name::(width::outside u::ns).map toString))
+    let .run frame [] := s.control | throw (IO.userError s!"entry {name}")
+    let sig := frame.fn.sig
+    require s!"argument count {name}" (sig.params.length == ns.length)
+    let words ← (sig.params.zip ns).mapM fun (ty,n) => match ty with
+      | .i32 => pure s!"i32:{n}"
+      | .i64 => pure s!"i64:{n}"
+      | .f32 => pure s!"f32:{n}"
+      | _ => throw (IO.userError s!"unexpected parameter of {name}")
+    if external then wabt path name words s got u
+    let width := if s.out == [.i64] then "64" else "32"
+    inputs := inputs.push (String.intercalate "," (name::width::toString (outside u)::words))
     answers := (name,s,got)::answers
   if external then
     let r ← IO.Process.output {cmd := "node",args := #["-e",node,path.toString] ++ inputs}
@@ -326,9 +347,15 @@ private def equivalent (dir : System.FilePath) (external : Bool) (bs : Bytes) (u
 
 def tests : IO Unit := IO.FS.withTempDir fun dir => do
   let external := (← IO.getEnv "OATH_WASM_TOOLS") == some "1"
-  let (bs,units) ← fixture
+  let (bs,units) ← fixture "" "c35fe90af779650d92027861005267ac94ed34a8dc25191ce854377fc64cfc5d"
   let selected ← ["branch","bulk","product","score"].mapM (find units)
   require "optimized controls" (controls.all id)
+  let q := Q.answers 0
+  let mask := 2^32-1
+  let some ⟨.exact ⟨.v128,blend⟩,_⟩ := calculate 0x52 .plain
+    [⟨.v128,.num mask⟩,⟨.v128,.num 0⟩,⟨.v128,q.raw⟩]
+    | throw (IO.userError "constant mask with f32x4 operands")
+  require "constant mask preserves f32x4 lanes" (decide (blend = (Q.mix (constant mask) q (constant 0)).raw))
   require "optimized release batch" (← recheck ⟨bs,selected⟩ bs)
   let scale ← find units "scale_probe"
   let some [(_,body)] := hints [scale.target] bs | throw (IO.userError "unrolled module")
@@ -352,8 +379,16 @@ def tests : IO Unit := IO.FS.withTempDir fun dir => do
   differential (dir / "wide.wasm") external old links wideCases
   differential (dir / "proposed.wasm") external new links wideCases
   mutate dir external new links wideEdits
+  let (code,probes) ← fixture "probes/" "3fdd71f6141cdae185f29a3e90218b045bc33ef6778e0b1f32e96a102b947967"
+  let leaf ← find probes "leaf64"
+  let some [(_,body)] := hints [leaf.target] code | throw (IO.userError "direct leaf")
+  require "direct private leaf stores" (!supported body.body.ops &&
+    (body.body.ops.filter fun op => op matches .simd 11 (.memory _)).length == 4 &&
+    (← recheck ⟨code,[leaf]⟩ code) && !(← recheck ⟨code,[{leaf with policy := some {}}]⟩ code))
+  require "mixed word and SIMD exports" (probes.length == 5 && (← recheck ⟨code,probes.map Prod.snd⟩ code))
+  differential (dir / "probes.wasm") external code probes probeCases
   let via := if external then " with WABT and V8" else ""
-  let count := cases.length + (cases.filter (·.1 == "bulk")).length + 2*wideCases.length
+  let count := cases.length + (cases.filter (·.1 == "bulk")).length + 2*wideCases.length + probeCases.length
   let changes := mutations.length+wideEdits.length
   IO.println s!"Checked optimized Wasm calls, bulk memory, FP and SIMD: {count} cases, {changes} byte edits, 2 declines{via}"
 

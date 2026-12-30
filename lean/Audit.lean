@@ -1986,6 +1986,9 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.Wasm.LLVM.Optimized.Scalar.calculation
 #print axioms Oath.Wasm.LLVM.Optimized.Scalar.memory
 #print axioms Oath.Wasm.LLVM.Optimized.Scalar.leave
+#print axioms Oath.Wasm.LLVM.Optimized.Scalar.branch
+#print axioms Oath.Wasm.LLVM.Optimized.Scalar.condition
+#print axioms Oath.Wasm.LLVM.Optimized.Scalar.controlMemory
 #print axioms Oath.Wasm.LLVM.Optimized.Scalar.unchanged
 #print axioms Oath.Wasm.LLVM.Optimized.Q.small
 #print axioms Oath.Wasm.LLVM.Optimized.Q.fit
@@ -2017,6 +2020,8 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.Wasm.LLVM.Optimized.D.arith_eval
 #print axioms Oath.Wasm.LLVM.Optimized.D.cmp_eval
 #print axioms Oath.Wasm.LLVM.Optimized.D.digit_lane
+#print axioms Oath.Wasm.LLVM.Optimized.D.band
+#print axioms Oath.Wasm.LLVM.Optimized.D.choose_eval
 #print axioms Oath.Wasm.LLVM.Optimized.D.mixed
 #print axioms Oath.Wasm.LLVM.Optimized.D.extend
 #print axioms Oath.Wasm.LLVM.Optimized.masks_eval

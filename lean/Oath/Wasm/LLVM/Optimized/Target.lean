@@ -115,29 +115,46 @@ def pair (g : Cuts) (m : Memory) (k : Nat) (t : Val) (x y : E) :
       refine ⟨v,ev,?_⟩
       rw [← z.property ρ ok]; exact eq⟩
 
-def numeric (c : Context) (s : T) (l : Layout) (k : Nat) : Build (c.Rule s l (.numeric k)) :=
-  match eff : Numeric.effect k,eq : s.frame.stack with
+-- Both word ABIs use the same cuts for comparisons, shifts and integer
+-- normalization. This rule depends only on the current operand stack.
+def binaryStack (c : Context) (k : Nat) (stack : List V) :
+    Build fun out : List V => ∀ (s : W), s.frame.stack = stack → ∀ ρ, On c.cuts ρ →
+      (s.cursor ρ).execute (.numeric k) = some (.tick ((s.stack out).eval ρ)) :=
+  match eff : Numeric.effect k,stack with
   | some ⟨[u,v],[t]⟩,y::x::xs => do
-    if h : u = y.ty ∧ v = x.ty ∧ x.e.hi < 2^x.ty.width ∧ y.e.hi < 2^y.ty.width ∧ s.stop = none then
+    if h : u = y.ty ∧ v = x.ty ∧ x.e.hi < 2^x.ty.width ∧ y.e.hi < 2^y.ty.width then
       let z ← pair c.cuts c.image.mem k t x.e y.e
-      return ⟨(s.stack (⟨t,z.val⟩::xs),l),by
-        intro ρ ok m live
-        refine ⟨m,live,?_⟩
-        let a := (s.machine c.image m).cursor ρ
+      return ⟨⟨t,z.val⟩::xs,by
+        intro s st ρ ok
+        let a := s.cursor ρ
+        have args : s.frame.stack = [y,x] ++ xs := st
         have q : operands [y.ty,x.ty] a.frame.stack =
-            some ([y.eval ρ,x.eval ρ],xs.map (V.eval ρ)) :=
-          popAt (s := s) c.image ρ m (args := [y,x]) eq
+            some ([y.eval ρ,x.eval ρ],xs.map (V.eval ρ)) := by
+          change operands _ (s.frame.stack.map _) = _
+          rw [args]; exact pop ρ [y,x] xs
         have hit : effect a.store.module a.frame.fn.sig a.frame.fn.body (.numeric k) =
             some ⟨[y.ty,x.ty],[t]⟩ := by rw [← h.1,← h.2.1]; exact eff
         change a.perform (.numeric k) = _
         delta Cursor.perform
         rw [bind_at hit,bind_at q]
         change a.calculate _ _ (Numeric.two k (x.eval ρ).bits (y.eval ρ).bits) = _
-        rw [V.bits _ h.2.2.1,V.bits _ h.2.2.2.1]
-        simp only [T.state,T.stack,h.2.2.2.2]
-        exact N.correct (s.machine c.image m) ρ [y,x] xs t eq (z.property ρ ok)⟩
+        rw [V.bits _ h.2.2.1,V.bits _ h.2.2.2]
+        exact N.correct s ρ [y,x] xs t args (z.property ρ ok)⟩
     else none
-  | _,_ => c.keep s l (.numeric k)
+  | _,_ => none
+
+def numeric (c : Context) (s : T) (l : Layout) (k : Nat) : Build (c.Rule s l (.numeric k)) :=
+  match Numeric.effect k with
+  | some ⟨[_,_],[_]⟩ => do
+    let z ← c.binaryStack k s.frame.stack
+    if h : s.stop = none then
+      return ⟨(s.stack z.val,l),by
+        intro ρ ok m live
+        refine ⟨m,live,?_⟩
+        simp only [T.state,T.stack,h]
+        exact z.property (s.machine c.image m) rfl ρ ok⟩
+    else none
+  | _ => c.keep s l (.numeric k)
 
 def test (g : Cuts) (x : E) : Build fun b => ∀ ρ, On g ρ → taken (x.eval ρ) = b :=
   match x with

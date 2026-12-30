@@ -65,8 +65,69 @@ theorem leave {explicit : Bool} (h : c.leave explicit = some (.tick t)) :
   obtain ⟨_,_,eq⟩ := Option.bind_eq_some_iff.mp h
   cases fs : c.callers <;> rw [fs] at eq <;> cases eq <;> rfl
 
+theorem branch {i : Nat} (h : c.branch i = some (.tick t)) :
+    t.store.memory = c.store.memory := by
+  unfold Cursor.branch at h
+  split at h
+  · exact leave h
+  · cases eq : c.frame.labels.drop i with
+    | nil => rw [eq] at h; contradiction
+    | cons l ls =>
+      rw [eq] at h
+      obtain ⟨⟨_,_⟩,_,hit⟩ := Option.bind_eq_some_iff.mp h
+      cases r : l.restart with
+      | none => rw [r] at hit; cases hit; rfl
+      | some p => cases p; rw [r] at hit; cases hit; rfl
+
+theorem condition {i : Nat} {k : Cursor} (h : c.condition = some (i,k)) :
+    k.store = c.store := by
+  unfold Cursor.condition at h
+  cases eq : c.frame.stack <;> rw [eq] at h
+  · contradiction
+  · obtain ⟨_,_,hit⟩ := Option.bind_eq_some_iff.mp h
+    cases hit; rfl
+
+def control : Instr → Bool
+  | .ret | .finish | .block _ | .br _ | .brIf _ | .select none => true
+  | _ => false
+
+theorem controlMemory {op : Instr} (ok : control op) (step : c.execute op = some (.tick t)) :
+    t.store.memory = c.store.memory := by
+  cases op with
+  | ret => exact leave step
+  | finish =>
+    obtain ⟨_,_,h⟩ := Option.bind_eq_some_iff.mp (show c.finish = some (.tick t) from step)
+    cases eq : c.frame.labels <;> rw [eq] at h
+    · exact leave h
+    · obtain ⟨_,_,hit⟩ := Option.bind_eq_some_iff.mp h
+      cases hit; rfl
+  | block bt =>
+    obtain ⟨_,_,h⟩ := Option.bind_eq_some_iff.mp (show c.enter bt false true = some (.tick t) from step)
+    obtain ⟨_,_,h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨⟨_,_⟩,_,hit⟩ := Option.bind_eq_some_iff.mp h
+    cases hit; rfl
+  | br => exact branch step
+  | brIf =>
+    obtain ⟨⟨i,k⟩,test,go⟩ := Option.bind_eq_some_iff.mp step
+    rw [← condition test]
+    dsimp only at go
+    split at go
+    · cases go; rfl
+    · exact branch go
+  | select ty =>
+    obtain ⟨⟨i,k⟩,test,go⟩ := Option.bind_eq_some_iff.mp (show c.select ty = some (.tick t) from step)
+    rw [← condition test]
+    dsimp only at go
+    match eq : k.frame.stack with
+    | [] | [_] => rw [eq] at go; contradiction
+    | _::_::_ =>
+      rw [eq] at go
+      obtain ⟨_,_,hit⟩ := Option.bind_eq_some_iff.mp go
+      cases hit; rfl
+  | _ => contradiction
+
 theorem unchanged {op : Instr} {s : W} {ρ : Env}
-    (ok : basic op ∨ op = .ret ∨ op = .finish)
+    (ok : basic op ∨ control op)
     (h : issue ((s.code (op::s.frame.code)).eval ρ) = some (.tick t)) :
     t.store.memory = s.store.memory := by
   have d := (issued h).2.1
@@ -74,19 +135,46 @@ theorem unchanged {op : Instr} {s : W} {ρ : Env}
   split at d
   · contradiction
   change (s.cursor ρ).execute op = _ at d
-  rcases ok with b|rfl|rfl
+  rcases ok with b|b
   · apply memory (c := s.cursor ρ) b
     cases op <;> first | exact d | contradiction
-  · exact leave d
-  · obtain ⟨_,_,h⟩ := Option.bind_eq_some_iff.mp
-      (show (s.cursor ρ).finish = some (.tick t) from d)
-    cases eq : (s.cursor ρ).frame.labels <;> rw [eq] at h
-    · exact leave h
-    · obtain ⟨_,_,hit⟩ := Option.bind_eq_some_iff.mp h
-      cases hit; rfl
+  · exact controlMemory b d
+
+def Issued (c : Context) (s : W) (op : Instr) (e : Edge) :=
+  ∀ ρ, On c.cuts ρ → issue ((s.code (op::s.frame.code)).eval ρ) = some (e.plan s ρ)
+
+def resolve (c : Context) (s : W) (op : Instr) : Build (Issued c s op) := do
+  let a ← s.issueAt op
+  match edge : a.val with
+  | .fork test yes no =>
+    let b ← Context.test c.cuts test
+    return ⟨.next (if b.val then yes else no),by
+      intro ρ ok
+      rw [a.property,edge,Edge.plan,Edge.plan,b.property ρ ok]
+      cases b.val <;> rfl⟩
+  | _ => return ⟨a.val,fun ρ _ => a.property ρ⟩
+
+def issueAt (c : Context) (s : W) (op : Instr) : Build (Issued c s op) :=
+  match op with
+  | .numeric k =>
+    match Numeric.effect k with
+    | some ⟨[_,_],[_]⟩ => do
+      let st ← c.binaryStack k s.frame.stack
+      let pre := s.code (.numeric k::s.frame.code)
+      let t := s.stack st.val
+      if h : s.store.poisoned = false ∧ (pre.eval blank).typed ∧ (t.eval blank).typed then
+        return ⟨.next t,by
+          intro ρ ok
+          apply Structural.issuing ((pre.uniform ρ blank).trans h.2.1)
+            ((t.uniform ρ blank).trans h.2.2) rfl
+          rw [dispatch,show (pre.eval ρ).store.poisoned = false from h.1]
+          exact st.property s rfl ρ ok⟩
+      else none
+    | _ => resolve c s (.numeric k)
+  | op => resolve c s op
 
 def Safe (c : Context) (x : Exit) (s : W) :=
-  ∀ ρ, s.store.memory = some c.image.mem → ∃ v, Route (s.eval ρ) v ∧ x.post c ρ v
+  ∀ ρ, On c.cuts ρ → s.store.memory = some c.image.mem → ∃ v, Route (s.eval ρ) v ∧ x.post c ρ v
 
 def run (c : Context) (x : Exit) : (n : Nat) → (s : W) → Check (Safe c x s)
   | 0,_ => none
@@ -95,25 +183,25 @@ def run (c : Context) (x : Exit) : (n : Nat) → (s : W) → Check (Safe c x s)
     | [] => none
     | op::ops =>
       let u := s.code ops
-      if ok : basic op ∨ op = .ret ∨ op = .finish then
-        let a ← u.issueAt op
+      if ok : basic op ∨ control op then
+        let a ← issueAt c u op
         have same : u.code (op::u.frame.code) = s := by simp [u,W.code,← eq]
         match edge : a.val with
         | .next t =>
           let next ← run c x n t
           return ⟨by
-            intro ρ mem
-            have step := a.property ρ
+            intro ρ cuts mem
+            have step := a.property ρ cuts
             rw [edge,Edge.plan] at step
-            obtain ⟨v,path,post⟩ := next.down ρ ((unchanged ok step).trans mem)
+            obtain ⟨v,path,post⟩ := next.down ρ cuts ((unchanged ok step).trans mem)
             rw [same] at step
             exact ⟨v,.tick step path,post⟩⟩
         | .returned v =>
           if h : x.returned c.spec v ∧ s.store.poisoned = false ∧
               s.store.globals = c.image.inst.globals ∧ s.store.stores = [] then
             return ⟨by
-              intro ρ mem
-              have step := a.property ρ
+              intro ρ cuts mem
+              have step := a.property ρ cuts
               rw [edge,Edge.plan,same] at step
               exact ⟨_,.tick step (.done rfl),x.ret h.1 mem (.refl ..) rfl h.2.1 h.2.2.1 h.2.2.2⟩⟩
           else none
@@ -160,8 +248,8 @@ def leaf (a : Start) (g : Cuts) (x : Exit) :
     else do
       let proof ← Scalar.run c x a.limit a.s
       return ⟨by
-        intro ρ _ mode
-        obtain ⟨v,path,post⟩ := proof.down ρ mem
+        intro ρ ok mode
+        obtain ⟨v,path,post⟩ := proof.down ρ ok mem
         have final := post mode
         rw [same] at final
         exact ⟨v,path,final⟩⟩

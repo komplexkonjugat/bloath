@@ -129,14 +129,25 @@ def simd64 (s : File) (g : Groups) (op : Simd.Op) :
     let m ← s.bits i
     let x ← s.doubles (.reg j)
     let y ← s.doubles (.reg k)
-    return ⟨(.doubles (D.mix m.val.masks x.val y.val),g),by
+    let result := if y.val = D.splat (.num 0) then m.val.masks.andLanes x.val
+      else D.mix m.val.masks x.val y.val
+    return ⟨(.doubles result,g),by
       intro ρ ok
       refine ⟨_,?_,.same,ok⟩
       have yes : f2.valid (.select i j k) = true := rfl
       obtain ⟨read,valid⟩ := m.property ρ
       have count : f2.count = 2 := rfl
+      have same : Simd.select (m.val.eval ρ) (x.val.eval ρ) (y.val.eval ρ) = result.eval ρ := by
+        unfold result
+        split
+        · next zero =>
+          simp only [D.eval,List.all_cons,Bool.and_eq_true_iff,decide_eq_true_eq] at valid
+          obtain ⟨a,b⟩ := D.small ρ x.property.1
+          simp only [zero,D.splat,D.eval,D.andLanes,D.masks,D.choose_eval ρ valid.1 a,
+            D.choose_eval ρ valid.2.1 b]; rfl
+        · exact choosePair ρ _ _ _ valid x.property.1 y.property.1
       simp only [Simd.eval,yes,guard,ite_true,bind,Option.bind,count,read,x.property.2,y.property.2,
-        choosePair ρ _ _ _ valid x.property.1 y.property.1]; rfl⟩
+        same]; rfl⟩
   | .reduceAdd j => do
     let x ← s.doubles (.reg j)
     let r ← scalar g .f64 16 x.val.a x.val.b

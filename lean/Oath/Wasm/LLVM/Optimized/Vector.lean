@@ -104,6 +104,8 @@ def D.binary (x y : D) (hx : x.ok) (hy : y.ok) (k : Nat) :
       congrArg Calculation.exact (D.cmp_eval ρ hx hy 24 (by decide))⟩
   | 0x4c => some ⟨.exact ⟨.v128,(x.arith y 26).masks.raw⟩,fun ρ =>
       congrArg Calculation.exact (D.cmp_eval ρ hx hy 26 (by decide))⟩
+  | 0x4e => some ⟨.exact ⟨.v128,(x.andLanes y).raw⟩,
+      fun ρ => congrArg Calculation.exact (D.band ρ hx hy)⟩
   | _ => none
 
 def constant (n : Nat) : Q := ⟨.num (laneBits 32 n 0),.num (laneBits 32 n 1),
@@ -158,17 +160,17 @@ def calculate (k : Nat) (arg : VectorArg) (args : List V) :
         rw [d.property.2,D.lane ρ d.property.1 i hi]; rfl⟩
     else none
   | 0x52,.plain,[⟨.v128,m⟩,⟨.v128,b⟩,⟨.v128,a⟩] => do
-    match D.parse m with
-    | some z =>
-      let x ← D.parse a
-      let y ← D.parse b
+    -- A raw constant can be parsed at either width. Commit to a lane
+    -- layout only when every operand admits the same decomposition.
+    match D.parse m,D.parse a,D.parse b with
+    | some z,some x,some y =>
       return ⟨.exact ⟨.v128,(D.mix z.val x.val y.val).raw⟩,by
         intro ρ
         change some (Calculation.exact (bits (· && ·) 128 (a.eval ρ % 2^128) (m.eval ρ % 2^128) +
           bits (fun v t => v && !t) 128 (b.eval ρ % 2^128) (m.eval ρ % 2^128))) = _
         rw [z.property.2,x.property.2,y.property.2,D.mixed ρ x.property.1 y.property.1 z.property.1]
         rfl⟩
-    | none =>
+    | _,_,_ =>
       let z ← quad m
       let x ← quad a
       let y ← quad b
@@ -179,15 +181,15 @@ def calculate (k : Nat) (arg : VectorArg) (args : List V) :
         rw [z.property.2,x.property.2,y.property.2,Q.mixed ρ x.property.1 y.property.1 z.property.1]
         rfl⟩
   | k,.plain,[⟨.v128,b⟩,⟨.v128,a⟩] => do
-    if k ≥ 0xf0 ∨ 0x47 ≤ k ∧ k ≤ 0x4c then
-      let x ← D.parse a
-      let y ← D.parse b
+    let doubles := decide (k ≥ 0xf0 ∨ 0x47 ≤ k ∧ k ≤ 0x4c ∨ k = 0x4e)
+    match doubles,D.parse a,D.parse b with
+    | true,some x,some y =>
       let r ← D.binary x.val y.val x.property.1 y.property.1 k
       return ⟨r.val,by
         intro ρ
         change some (V128.two k (a.eval ρ % 2^128) (b.eval ρ % 2^128)) = _
         rw [x.property.2,y.property.2,r.property]⟩
-    else
+    | _,_,_ =>
       let x ← quad a
       let y ← quad b
       let r ← binary x.val y.val x.property.1 y.property.1 k

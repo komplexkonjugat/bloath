@@ -19,6 +19,7 @@ def ok (x : D) := decide (x.a.hi < 2^64 ∧ x.b.hi < 2^64)
 def raw (x : D) := E.bin (.add 128) x.a (.bin (.mul 128) (.num (2^64)) x.b)
 def arith (x y : D) (k : Nat) := D.mk (.bin (.fp .f64 k) x.a y.a) (.bin (.fp .f64 k) x.b y.b)
 def masks (x : D) := D.mk (expand 64 x.a) (expand 64 x.b)
+def andLanes (x y : D) := D.mk (.bin (.band 64) x.a y.a) (.bin (.band 64) x.b y.b)
 def mix (m x y : D) := D.mk (blend 64 m.a x.a y.a) (blend 64 m.b x.b y.b)
 def constant (n : Nat) := D.mk (.num (laneBits 64 n 0)) (.num (laneBits 64 n 1))
 
@@ -93,6 +94,31 @@ theorem cmp_eval (ρ : Env) {x y : D} (hx : x.ok) (hy : y.ok) (k : Nat) (h : 21 
 theorem digit_lane (v i j : Nat) (h : j < 64) :
     digit (laneBits 64 v i) j = digit v (64*i+j) := by
   rw [laneBits,low_digit _ h,digit,digit,Nat.pow_add,Nat.div_div_eq_div_mul]
+
+theorem band (ρ : Env) {x y : D} (hx : x.ok) (hy : y.ok) :
+    bits (· && ·) 128 (x.raw.eval ρ) (y.raw.eval ρ) = (x.andLanes y).raw.eval ρ := by
+  have hz : (x.andLanes y).ok := by simp only [andLanes,ok,E.hi,Op.max]; decide
+  apply bits_ext _ _ _ _ (packed ρ hz).2
+  intro i hi
+  have j := Nat.mod_lt i (by decide : 0 < 64)
+  have k : i / 64 < 2 := (Nat.div_lt_iff_lt_mul (by decide)).mpr hi
+  have key (q : D) (ok : q.ok) : digit (q.raw.eval ρ) i =
+      digit ((q.atLane (i/64)).eval ρ) (i%64) := by
+    rw [← lane ρ ok _ k,digit_lane _ _ _ j,Nat.div_add_mod]
+  have point : ∀ u, u < 2 → (x.andLanes y).atLane u =
+      .bin (.band 64) (x.atLane u) (y.atLane u) := two rfl rfl
+  rw [key _ hx,key _ hy,key _ hz,point _ k,E.eval,Op.eval,BIR.Generic.bits_digit,
+    decide_eq_true j,Bool.true_and]
+
+theorem choose_eval (ρ : Env) {b x : E} (hb : b.eval ρ < 2) (hx : x.eval ρ < 2^64) :
+    (E.bin (.band 64) (expand 64 b) x).eval ρ = if b.eval ρ = 1 then x.eval ρ else 0 := by
+  refine Eq.trans ?_ (blend_eval ρ 64 hb hx (y := .num 0) (Nat.two_pow_pos 64))
+  change bits (· && ·) 64 ((expand 64 b).eval ρ) (x.eval ρ) = _
+  apply bits_ext _ _ _ _ (show (blend 64 (expand 64 b) x (.num 0)).eval ρ < 2^64 from
+    BIR.Generic.bits_range ..)
+  intro i hi
+  rw [blend_bit ρ _ _ _ hi]
+  cases digit ((expand 64 b).eval ρ) i <;> simp [E.eval,digit]
 
 theorem mixed (ρ : Env) {x y m : D} (hx : x.ok) (hy : y.ok) (hm : m.ok) :
     bits (· && ·) 128 (x.raw.eval ρ) (m.raw.eval ρ) +

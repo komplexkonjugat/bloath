@@ -86,9 +86,9 @@ structure Job where
 
 def Job.targets (j : Job) := j.units.map Subject.target
 
--- Decline vector loops, their tails, widened loads and overlap tests
--- before trying to bind a scalar ABI. Register code still has to replay
--- every arithmetic group against a single linked BIR instruction.
+-- The register path rejects vector loops, tails and widened loads. The
+-- memory path checks each access against its own policy, including the
+-- v128 stores that clear a leaf frame.
 def supported (ops : List Instr) :=
   !(ops.any fun op => op matches .simd ..) || ops.all fun
     | .simd _ arg => registerArg arg
@@ -96,7 +96,8 @@ def supported (ops : List Instr) :=
 
 def Job.check (j : Job) (wasm : Bytes) (h : Sidecar) :=
   decide (hints j.targets wasm = some h) && !j.units.isEmpty &&
-    (h.all (fun r => supported r.2.body.ops) && decide ((j.targets.map Target.symbol).Pairwise (· ≠ ·))) &&
+    ((j.units.zip h).all (fun (u,r) => u.policy.isSome || supported r.2.body.ops) &&
+      decide ((j.targets.map Target.symbol).Pairwise (· ≠ ·))) &&
     isolate j.targets j.baseline wasm && j.units.all (fun u => (u.prove j.baseline wasm).isSome)
 
 theorem Job.bound {j : Job} {wasm : Bytes} {h : Sidecar} (ok : j.check wasm h) :
