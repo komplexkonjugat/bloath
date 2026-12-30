@@ -1,4 +1,5 @@
 import Checks.Runner
+import Checks.SourceResolution
 import Oath.Source
 
 /- Run on the checkout's source bytes. Include descriptors and test
@@ -137,6 +138,7 @@ private def contextualIs : Bool := Id.run do
   return [a,one,key,two] == ["a","1","is","2"].map bytes && other == key && member == key && call == key
 
 def tests : IO Unit := do
+  ResolutionTests.tests
   require "source precedence and associativity" precedence
   require "source declaration structure" declarations
   require "source control flow, patterns, calls and slices" controls

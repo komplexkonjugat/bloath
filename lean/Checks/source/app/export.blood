@@ -1,0 +1,12 @@
+namespace api
+
+pub fn masked(x: u64) -> u64 {
+    let b = dep.keep<u8>(3u8)
+    let y = dep.keep(x)
+    local_mask(y ^ b.to_u64()) & dep.BITS
+}
+
+pub fn from_dep(x: u64) -> u64 { (local_mask(x) & dep.BITS) / 2 }
+
+// Parsing succeeds. Selecting this declaration must fail independently.
+pub fn broken(x: u64) -> u64 { x + false }

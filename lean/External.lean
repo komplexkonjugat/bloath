@@ -586,11 +586,17 @@ def main (args : List String) : IO Unit := do
         (fun n => generic.contains s!"Refusal.x64_{n}") do
     throw (IO.userError "incomplete constructive ELF64 decoder or refusal controls")
   unless ["lex_deterministic","lex_exact","token_split","token_bounds","token_slice","complete_iff",
+          "selected","resolve_unique","Demand.replay","layout_unique","layout_checked","layout_bounds",
+          "element_bounds","nearest","writable","consumed","drops_exact","join_live","resolved",
+          "confirmed","key_sources","typing_unique","reads_exact","siblings","closure_iff",
+          "exact_instances","type_order","body_checked","cleanup_exact","permissions",
           "parseTokens_deterministic","parse_deterministic","parse_exact","parseExpr_exact",
           "trailing_refused","midpoint","naive","shift","grouped_shift","left_associative",
           "is_precedence","view_precedence","variant_blocks"].all
             (fun n => generic.contains s!"Oath.Source.{n}") &&
       ["grouping","contract","token","escape","unclosed","trailing","syntax",
+        "binding","width","predicate","ownership","helpers","cycles","offsets","drops","authority",
+        "match_loan","binary_loan","match_payload","let_payload","mask","private_fields",
         "prefix","defer","statement","default","heads","braces","self_pattern"].all
         (fun n => generic.contains s!"Refusal.source_{n}") do
     throw (IO.userError "incomplete constructive Blood source reader or refusal controls")

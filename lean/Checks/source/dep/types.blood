@@ -1,0 +1,6 @@
+namespace dep
+
+pub const BITS: u64 = 7 + base.STEP
+
+@inline(never)
+pub fn keep<T>(move x: T) -> T { x }

@@ -1,0 +1,6 @@
+namespace api
+
+const MASK: u64 = 42
+
+@inline(never)
+fn local_mask(x: u64) -> u64 { x ^ MASK }

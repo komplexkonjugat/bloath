@@ -141,6 +141,121 @@ theorem source_braces :
 theorem source_self_pattern :
     (Source.parse (bytes "fn f() { match x { .Self A => 1 } }")).isNone = true := by decide +kernel
 
+private def selection (src : String) : Source.Selection :=
+  ⟨.linux64,⟨[],[bytes "f"]⟩,[],[("x.blood",bytes src)]⟩
+
+private def refused (src : String) : Bool :=
+  (Source.parse (bytes src)).isSome && (Source.resolve (selection src)).isNone
+
+theorem source_binding :
+    (Source.resolve (selection "fn f(x:u8)->u8{let x=x;x}")).isSome = true ∧
+    refused "fn f(x:u8)->u8{let x=false;x}" = true ∧
+    refused "fn f()->u8{let y=x;y}" = true := by decide +kernel
+
+theorem source_width :
+    refused "fn f(x:u8)->i8{x}" = true ∧ refused "fn f(x:i8)->i16{x}" = true ∧
+    refused "fn f(x:f32)->f64{x}" = true ∧ refused "fn f(x:u8)->u8{x+1i8}" = true := by
+  decide +kernel
+
+theorem source_predicate :
+    refused "fn f(x:u8) requires x {}" = true ∧
+    refused "fn f(x:u8){assert x}" = true ∧
+    refused "fn f(x:u8)->u8 ensures {r=>r==false}{x}" = true := by decide +kernel
+
+theorem source_ownership :
+    refused "fn f(move x:u8)->u8{let y=move x;x}" = true ∧
+    refused "fn f(x:u8){x=1}" = true ∧ refused "fn f(xs:[u8]){xs[0]=1}" = true ∧
+    refused "fn f(move v:Vec<u8>)->u64{let w=v;v.len()}" = true := by decide +kernel
+
+-- The empty arm returns in the move case so the join alone cannot
+-- reject the program. The borrowed payload needs the scrutinee alive.
+theorem source_match_loan :
+    refused "enum E{One(Vec<u8>),Empty}\nfn f(move e:E)->u64{match e{\
+      .One(v)=>{drop_box(move e);v.len()},.Empty=>{return 0}}}\nfn drop_box(move e:E){}" = true ∧
+    refused "enum E{One(Vec<u8>),Empty}\nfn f(move e:E)->u64{match e{\
+      .One(v)=>{clear(mut e);v.len()},.Empty=>0}}\nfn clear(mut e:E){}" = true := by decide +kernel
+
+theorem source_binary_loan :
+    (Source.resolve (selection "fn f(move s:str)->bool{s==s}")).isSome = true ∧
+    refused "fn f(move s:str)->bool{s==eat(move s)}\nfn eat(move s:str)->str{s}" = true := by
+  decide +kernel
+
+theorem source_match_payload :
+    refused "enum I{X(u8),Y}\nenum O{Wrap(I),Empty}\n\
+      fn f(o:O)->u8{match o{.Wrap(.X(n))=>n,.Empty=>0u8}}" = true ∧
+    refused "enum I{X{n:u8},Y}\nenum O{Wrap(I),Empty}\n\
+      fn f(o:O)->u8{match o{.Wrap(.X{n})=>n,.Empty=>0u8}}" = true := by decide +kernel
+
+theorem source_let_payload :
+    refused "enum E{A(u8),B}\nfn f(move p:(E,u8))->u8{let (.A(x),y)=p;x+y}" = true ∧
+    refused "enum E{A(u8),B}\nstruct W{e:E}\nfn f(move w:W)->u8{let W{e:.A(x)}=w;x}" = true ∧
+    refused "enum E{A{x:u8},B}\nfn f(move p:(E,u8))->u8{let (.A{x},y)=p;x+y}" = true := by
+  decide +kernel
+
+theorem source_mask :
+    let mask : Source.Plan := {size := 4,align := 1,stride := some (4,1)}
+    Source.layout .linux64 [] (.lanes 64 4 true) = some mask ∧
+    Source.layout .wasm32 [] (.lanes 32 4 true) = some mask ∧
+    validTypes .linux64 [⟨.mask 4,{size := 32,align := 16,stride := some (4,8)}⟩] = false ∧
+    refused "fn f(a:simd<f32,4>,b:simd<f32,4>)->simd<bool,2>{a>b}" = true := by decide +kernel
+
+private def foreignField (field : String) : Source.Selection :=
+  ⟨.linux64,⟨bytes "api",[bytes "f"]⟩,
+   [("a/package.blood",bytes "Package{name:\"api\",deps:[Dep{name:\"dep\"}]}"),
+    ("d/package.blood",bytes "Package{name:\"dep\"}")],
+   [("a/use.blood",bytes ("fn f(s:vault.Secret)->u32{s." ++ field ++ "}")),
+    ("d/secret.blood",bytes "namespace vault\npub struct Secret{priv val:u32,other:u32}")]⟩
+
+theorem source_private_fields :
+    (Source.resolve (foreignField "other")).isSome = true ∧
+    (Source.resolve (foreignField "val")).isNone = true ∧
+    (Source.resolve (selection "struct Secret{priv val:u32}\nfn f(mut s:Secret){s.val=7}")).isSome = true ∧
+    (Source.resolve (selection "fn f(s:vault.Secret)->u32{s.val}\n\
+      namespace vault\npub struct Secret{priv val:u32}")).isSome = true ∧
+    refused "fn f(mut s:vault.Secret){s.val=7}\nnamespace vault\npub struct Secret{priv val:u32}" = true := by
+  decide +kernel
+
+theorem source_helpers :
+    refused "fn f()->u8{g()}" = true ∧
+    refused "fn f()->u8{g()}\nfn g()->u8{true}" = true ∧
+    refused "fn f(x:u8)->u8{g<u16>(x)}\nfn g<T>(move x:T)->T{x}" = true := by decide +kernel
+
+theorem source_cycles :
+    refused "struct S{x:S}\nfn f(s:S){}" = true ∧
+    refused "type A=B\ntype B=A\nfn f(x:A){}" = true ∧
+    refused "const A:u8=A\nfn f()->u8{A}" = true := by decide +kernel
+
+private def recordLayout (off : Nat) : Source.Types :=
+  [⟨.int 8 false,{size := 1,align := 1}⟩,⟨.int 32 false,{size := 4,align := 4}⟩,
+   ⟨.record ⟨[],[bytes "S"]⟩ [] [⟨bytes "a",0,false⟩,⟨bytes "b",1,false⟩] false,
+    {size := 8,align := 4,fields := [⟨off,1,1⟩,⟨0,4,4⟩]}⟩]
+
+-- Byte 5 is in bounds and aligned but not the canonical field offset.
+theorem source_offsets :
+    validTypes .linux64 (recordLayout 4) = true ∧ validTypes .linux64 (recordLayout 5) = false ∧
+    (Source.layout .wasm32 (recordLayout 4) (.array 1 (2^29))).isNone = true ∧
+    (Source.layout .linux64 [] (.array 0 1)).isNone = true := by decide +kernel
+
+theorem source_drops :
+    let ts : Source.Types := [⟨.text,{size := 24,align := 8,drop := true}⟩]
+    let xs : Source.Locals := [⟨[97],0,0,true,true,true⟩,⟨[98],1,0,true,true,false⟩,
+      ⟨[99],2,0,false,false,true⟩]
+    checkDrops ts xs [0] = true ∧ checkDrops ts xs [] = false ∧
+      checkDrops ts xs [0,1] = false ∧ checkDrops ts xs [0,2] = false ∧
+      checkDrops ts xs [0,0] = false := by decide +kernel
+
+theorem source_authority (s : Source.Selection) (a : Source.Candidate)
+    (missing : Source.resolve s = none ∨ s ≠ a.subject ∨
+      ∀ r, Source.resolve s = some r → r.program ≠ a.program) : confirms s a = false := by
+  cases h : confirms s a with
+  | false => rfl
+  | true =>
+    obtain ⟨eq,r,ok,matchProgram⟩ := confirmed h
+    rcases missing with absent | wrong | changed
+    · rw [absent] at ok; contradiction
+    · exact False.elim (wrong eq)
+    · exact False.elim (changed r ok matchProgram)
+
 end
 
 section
@@ -2539,6 +2654,21 @@ end Refusal
 #print axioms Refusal.source_heads
 #print axioms Refusal.source_braces
 #print axioms Refusal.source_self_pattern
+#print axioms Refusal.source_binding
+#print axioms Refusal.source_width
+#print axioms Refusal.source_predicate
+#print axioms Refusal.source_ownership
+#print axioms Refusal.source_match_loan
+#print axioms Refusal.source_binary_loan
+#print axioms Refusal.source_match_payload
+#print axioms Refusal.source_let_payload
+#print axioms Refusal.source_mask
+#print axioms Refusal.source_private_fields
+#print axioms Refusal.source_helpers
+#print axioms Refusal.source_cycles
+#print axioms Refusal.source_offsets
+#print axioms Refusal.source_drops
+#print axioms Refusal.source_authority
 #print axioms Refusal.x64_saved
 #print axioms Refusal.x64_sentinel
 #print axioms Refusal.x64_trap_code
@@ -2615,6 +2745,11 @@ run_cmd
               ``Refusal.source_statement, ``Refusal.source_default,
               ``Refusal.source_heads, ``Refusal.source_braces,
               ``Refusal.source_self_pattern,
+              ``Refusal.source_binding, ``Refusal.source_width, ``Refusal.source_predicate,
+              ``Refusal.source_ownership, ``Refusal.source_helpers, ``Refusal.source_cycles,
+              ``Refusal.source_match_loan, ``Refusal.source_binary_loan, ``Refusal.source_match_payload,
+              ``Refusal.source_let_payload, ``Refusal.source_mask, ``Refusal.source_private_fields,
+              ``Refusal.source_offsets, ``Refusal.source_drops, ``Refusal.source_authority,
               ``Refusal.x64_saved, ``Refusal.x64_sentinel, ``Refusal.x64_trap_code,
               ``Refusal.x64_unwind, ``Refusal.x64_probe,
               ``Refusal.x64_offset, ``Refusal.x64_wrong_code,

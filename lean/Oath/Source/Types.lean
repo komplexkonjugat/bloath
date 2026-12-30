@@ -1,0 +1,251 @@
+import Oath.Source.Layout
+
+namespace Oath.Source
+set_option backward.match.sparseCases false
+
+deriving instance DecidableEq for Binder
+
+structure Input where
+  name : Bytes
+  mode : Binder
+  ty : Idx
+  deriving DecidableEq
+
+structure Signature where
+  symbol : Symbol
+  arguments : List Idx
+  inputs : List Input
+  result : Idx
+  constant : Bool
+  deriving DecidableEq
+
+abbrev Subst := List (Bytes × Idx)
+
+structure Scope where
+  origin : Origin
+  subst : Subst
+
+structure Job where
+  loc : Located
+  scope : Scope
+  sig : Signature
+
+-- Each scope allocates fresh slot numbers, even for shadowed names.
+structure Local where
+  name : Bytes
+  slot : Nat
+  ty : Idx
+  writable : Bool
+  owner : Bool
+  live : Bool := true
+  deriving DecidableEq
+
+abbrev Locals := List Local
+
+inductive Step where
+  | bind (x : Local)
+  | load (x : Local)
+  | take (x : Local)
+  | store (x : Local)
+  | cleanup (scope : Locals) (dropSlots : List Nat)
+  | field (parent field : Nat)
+  | arm (parent arm : Nat)
+  | call (sig : Signature)
+  | typed (ty : Idx)
+  | contract (pre : Bool)
+  | assertion
+  | fork | alternative | join | loopHead | backEdge
+  | leave
+  deriving DecidableEq
+
+structure Context where
+  target : Target
+  types : Types := []
+  jobs : List Job := []
+  locals : Locals := []
+  loans : List (Nat × Bool) := []
+  nextSlot : Nat := 0
+  steps : List Step := []
+  stopped : Bool := false
+  pureOnly : Bool := false
+  budget : Nat := 65536
+
+abbrev Check := StateT Context (OptionT Demand)
+
+def ask (q : Query) : Check Located := fun s =>
+  Demand.read q fun d => .done (some (d,s))
+
+def need (o : Option α) : Check α := do
+  let some x := o | failure
+  return x
+
+def spend : Check Unit := do
+  let s ← get
+  guard (s.budget > 0)
+  set {s with budget := s.budget-1}
+
+def emit (a : Step) : Check Unit := modify fun s => {s with steps := a::s.steps}
+def cell (i : Idx) : Check Cell := do need (byIndex (← get).types i)
+def form (i : Idx) : Check Form := do return (← cell i).form
+
+-- Visit each interned type at most once per query. Recursing through
+-- shared generic arguments would expand a small DAG into a large tree.
+private def property (ts : Types) (i : Idx) (test : (Idx → Bool) → Form → Bool) : Bool :=
+  let facts := (ts.take (i+1)).foldl (fun known c =>
+    known ++ [test (fun j => (byIndex known j).getD true) c.form]) []
+  (byIndex facts i).getD true
+
+-- This fragment has no return-origin annotations. Borrowed parameters
+-- may be read, but cannot escape even through an enclosing aggregate.
+def borrowed (ts : Types) (i : Idx) : Bool := property ts i fun prior f =>
+  match f with
+  | .view _ | .slice _ => true
+  | _ => f.children.any prior
+
+def affine (ts : Types) (i : Idx) : Bool := property ts i fun prior f =>
+  match f with
+  | .vec .. | .buffer .. | .text => true
+  | .record _ _ _ copy | .enumeration _ _ _ copy => !copy
+  | .tuple is => is.any prior
+  | .array j _ => prior j
+  | _ => false
+
+def intern (f : Form) : Check Idx := do
+  let s ← get
+  if let some (_,i) := s.types.zipIdx.find? (fun (c,_) => decide (c.form = f)) then return i
+  guard (s.types.length < 4096)
+  let plan ← need (layout s.target s.types f)
+  set {s with types := s.types ++ [Cell.mk f plan]}
+  return s.types.length
+
+def primitive (name : Bytes) : Option Form := do
+  if name == bytes "bool" then return .boolean
+  if name == bytes "str" then return .text
+  for (bits,k) in [(8,"8"),(16,"16"),(32,"32"),(64,"64")] do
+    if name == bytes ("i" ++ k) then return .int bits true
+    if name == bytes ("u" ++ k) then return .int bits false
+    if bits ≥ 32 && name == bytes ("f" ++ k) then return .float bits
+  none
+
+def instantiation (gs : List Generic) (args : List Idx) : Check Subst := do
+  guard (gs.length == args.length && gs.all fun g => g.bounds.isEmpty && g.initial.isNone)
+  return (gs.map (spelling ·.name)).zip args
+
+private def copyAttr (attrs : List Attribute) : Check Bool := do
+  if attrs.isEmpty then return false
+  let [⟨[k],args⟩] := attrs | failure
+  guard (k == bytes "derive" && !args.isEmpty)
+  let names ← args.mapM fun arg => do
+    let (none,.name n) := arg | failure
+    guard (["Eq","Copy"].any (bytes · == n))
+    return n
+  return names.contains (bytes "Copy")
+
+private def members (sub : Ty → Check Idx) (fs : List Field) : Check (List Member) :=
+  fs.mapM fun f => do
+    guard (f.attrs.isEmpty && f.initial.isNone)
+    return ⟨spelling f.name,← sub f.ty,f.vis == .priv⟩
+
+def vectorType (i : Idx) : Check Idx := do
+  guard ((← form i) matches .int .. | .float _ | .boolean)
+  intern (.vec i (← intern (.buffer i)))
+
+def namedType (sub : Scope → List Symbol → Ty → Check Idx) (s : Scope)
+    (active : List Symbol) (p : Path) (args : List Idx) : Check Idx := do
+  if let [x] := p then
+    if let some t := s.subst.lookup x then
+      guard args.isEmpty
+      return t
+    if let some f := primitive x then
+      guard args.isEmpty
+      return ← intern f
+    if x == bytes "buf" then
+      let [i] := args | failure
+      guard ((← form i) matches .int .. | .float _ | .boolean)
+      return ← intern (.buffer i)
+  if p == [bytes "Vec"] || p == [bytes "std",bytes "Vec"] then
+    let [i] := args | failure
+    return ← vectorType i
+  let d ← ask (.use s.origin p)
+  guard (!active.contains d.symbol)
+  let more := d.symbol :: active
+  match d.decl.item with
+  | .alias ty none =>
+    guard (args.isEmpty && d.decl.attrs.isEmpty)
+    sub ⟨d.origin,[]⟩ more ty
+  | .record gs fields =>
+    let env := Scope.mk d.origin (← instantiation gs args)
+    let copy ← copyAttr d.decl.attrs
+    let fs ← members (sub env more) fields
+    let ts := (← get).types
+    guard (!copy || !fs.any fun m => affine ts m.ty)
+    intern (.record d.symbol args fs copy)
+  | .enumeration gs variants =>
+    let env := Scope.mk d.origin (← instantiation gs args)
+    let copy ← copyAttr d.decl.attrs
+    let arms ← variants.mapM fun v => do
+      guard (v.attrs.isEmpty && v.vis != .priv)
+      let fs ← if v.positional.isEmpty then members (sub env more) v.fields
+        else v.positional.mapM fun t => do return Member.mk [] (← sub env more t) false
+      return Arm.mk (spelling v.name) fs (!v.positional.isEmpty)
+    let ts := (← get).types
+    guard (!copy || !arms.any fun a => a.fields.any fun m => affine ts m.ty)
+    intern (.enumeration d.symbol args arms copy)
+  | _ => failure
+
+def resolveTy : Nat → Scope → List Symbol → Ty → Check Idx
+  | 0,_,_,_ => failure
+  | n+1,s,active,ty => do
+    spend
+    let sub := resolveTy n s active
+    match ty with
+    | .named p args => namedType (resolveTy n) s active (pathOf p) (← args.mapM sub)
+    | .tuple [] => intern .unit
+    | .tuple items => intern (.tuple (← items.mapM sub))
+    | .slice elem => intern (.slice (← sub elem))
+    | .array elem len => intern (.array (← sub elem) len)
+    | .simd lane count =>
+      if lane == bytes "bool" then return ← intern (.mask count)
+      let some (.float bits) := primitive lane | failure
+      intern (.lanes bits count false)
+    | .view t => intern (.view (← sub t))
+    | .arrow .. => failure
+
+def Scope.typeOf (s : Scope) := resolveTy maxDepth s []
+
+private def validAttr (a : Attribute) : Bool :=
+  match a.path,a.args with
+  | [k],[] => ["oath","inline","cold"].any (bytes · == k)
+  | [k],[(none,.literal (34::_))] => k == bytes "export"
+  | [k],[(none,.name v)] => k == bytes "inline" && ["always","never"].any (bytes · == v)
+  | _,_ => false
+
+def specialize (d : Located) (args : List Idx) : Check Job := do
+  guard (d.decl.attrs.all validAttr)
+  match d.decl.item with
+  | .function f =>
+    guard (f.origins.isNone && f.needs.isNone && f.fails.isNone)
+    let env := Scope.mk d.origin (← instantiation f.generics args)
+    let ps ← f.params.mapM fun p => do
+      guard (p.initial.isNone && p.attrs.all fun a => a.path == [bytes "unused"] && a.args.isEmpty)
+      let i ← env.typeOf p.ty
+      guard (p.access == .view || !borrowed (← get).types i)
+      return Input.mk (spelling p.name) p.access i
+    let ret ← match f.result with
+      | some ty => env.typeOf ty
+      | none => intern .unit
+    guard (!borrowed (← get).types ret)
+    return ⟨d,env,⟨d.symbol,args,ps,ret,false⟩⟩
+  | .constant ty _ =>
+    guard args.isEmpty
+    let env := Scope.mk d.origin []
+    return ⟨d,env,⟨d.symbol,[],[],← env.typeOf ty,true⟩⟩
+  | _ => failure
+
+def schedule (job : Job) : Check Unit := do
+  let s ← get
+  if s.jobs.any (fun j => decide (j.sig = job.sig)) then return
+  guard (s.jobs.length < 2048)
+  set {s with jobs := s.jobs ++ [job]}
+
+end Oath.Source
