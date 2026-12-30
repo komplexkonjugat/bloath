@@ -36,6 +36,7 @@ import Checks.WasmFallbackTests
 import Checks.X64ReplayExec
 import Checks.WasmReplayTests
 import Checks.Acceptance
+import Checks.AcceptanceGates
 import Checks.Direct
 import Oath.Examples
 
@@ -261,6 +262,7 @@ def main (args : List String) : IO Unit := IO.FS.withTempDir fun dir => do
   X64ReplayExec.tests
   Checks.Wasm.Replay.tests args[1]?
   Checks.Acceptance.tests args[1]?
+  Checks.AcceptanceGates.tests args[1]? bin
   Multisite.tests
   Scalars.tests
   Checks.Source.ScalarTests.tests

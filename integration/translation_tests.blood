@@ -473,7 +473,7 @@ test "required structural builds install only the replayed native and Wasm entri
         "nFAKT5JlzUSbJh+qKymf+3Hsz2A59MPL+VWw/aLckcnQoIPichR0XrlorbLorsNRgPBJbtMtDCffIihsmqbp8OBbK2ye53lv",
         "OABB+c8hR98buFbD0qGIjsroqU79/UcsaGJOi8tNDDsGDcaTbw2xolZRaH715TdeMne+NdByn22Xca6Qz5DEOv/Y/JGbfcDP",
         "fAM="])?
-    let selection = std.sys.Fs.read_text("$dir/pin/selection")?.replace("llvm","structural")
+    let selection = std.sys.Fs.read_text("$dir/pin/selection")?.replace("llvm","structural").replace("scalar","compose")
     for path in ["pin","bundle"] {
         std.sys.Fs.write_atomic("$dir/$path/selection",selection)?
         std.sys.Fs.write_atomic("$dir/$path/entry.so",elf.view_of())?

@@ -1,0 +1,179 @@
+/// Live acceptance gates. The standalone replay checks use the same
+/// OATH_REPLAY opt-in as the translation suite.
+namespace integration
+
+@timeout(secs: 60)
+test "warm workspace safety linking stays inside the selected cone and below five seconds" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-cone")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    for sub in ["library","app","other"] { std.sys.Fs.make_dir_all("$dir/$sub")? }
+    std.sys.Fs.write_atomic("$dir/workspace.blood","Workspace { members: [\"library\",\"app\",\"other\"] }")?
+    std.sys.Fs.write_atomic("$dir/library/package.blood","Package { name: \"catalog\" }")?
+    std.sys.Fs.write_atomic("$dir/app/package.blood","Package { name: \"shop\", deps: [Dep { name: \"catalog\" }] }")?
+    std.sys.Fs.write_atomic("$dir/other/package.blood","Package { name: \"other\" }")?
+    let dep = "namespace shelf
+        pub fn divisor(n: u8) -> u64 { n.to_u64() + 1 }
+        pub fn broken() -> bool { 7u8 }"
+    std.sys.Fs.write_atomic("$dir/library/lib.blood",dep)?
+    std.sys.Fs.write_atomic("$dir/app/main.blood","namespace shop
+        @oath fn selected(n: u8) -> u64 { shelf.divisor(n) / 2 }
+        fn broken() -> bool { 8u8 }")?
+    std.sys.Fs.write_atomic("$dir/other/main.blood","namespace other\nfn broken() -> bool { 9u8 }")?
+    let cold = report(exe,dir,["goals","app","shop.selected","--safety","--plan-out","cold"],0)?
+    let timed = invoke(exe,dir,["goals","app","shop.selected","--safety","--plan-out","warm","--json"],0)?
+    assert 0 < timed.elapsed_ms && timed.elapsed_ms < 5000
+    let warm = std.json.Value.parse(timed.stdout)?
+    assert warm.get("verdict")?.as_str() == .Some("PROVED") && warm.get("bir")? == cold.get("bir")?
+    let wire = std.sys.Fs.read("$dir/warm/original.bir")?
+    assert wire == std.sys.Fs.read("$dir/cold/original.bir")?
+    let hex = std.enc.hex_str(wire.view_of())
+    assert hex.contains(std.enc.hex_str("shop:shop.selected")) && hex.contains(std.enc.hex_str("catalog:shelf.divisor"))
+    assert !hex.contains(std.enc.hex_str("broken"))
+    // The dependency really belongs to the cone. Moving a type error
+    // into the callee must invalidate the warm result.
+    std.sys.Fs.write_atomic("$dir/library/lib.blood",dep.replace("n.to_u64() + 1","true"))?
+    let bad = report(exe,dir,["goals","app","shop.selected","--safety","--plan-out","bad"],2)?
+    assert bad.get("verdict")?.as_str() == .Some("UNKNOWN") && !std.sys.Fs.exists("$dir/bad")?
+}
+
+@timeout(secs: 90)
+test "quiet NaN bitcasts justify 17 / b but the payload seam retains its checked division" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-seam")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/seam.blood",std.sys.Fs.read_text("lean/Checks/safety.blood")?)?
+    for bits in ["32","64"] {
+        let bad = report(exe,dir,["prove","seam.blood","demo.seam$bits","--safety"],2)?
+        let remaining = bad.get("safety")?.get("remaining")?
+        assert bad.get("verdict")?.as_str() == .Some("UNKNOWN") && remaining.len() == 1
+        assert remaining.at(0)?.get("operation")?.as_str() == .Some("IntDivChecked")
+        let path = "plan$bits"
+        let good = report(exe,dir,["goals","seam.blood","demo.quiet$bits","--safety","--plan-out",path.clone()],0)?
+        let safety = good.get("safety")?
+        assert good.get("verdict")?.as_str() == .Some("PROVED") && safety.get("remaining")?.len() == 0
+        assert safety.get("checked")?.at(0)?.get("at")?.get("expression")?.as_str() == .Some("17 / b")
+        if std.sys.Env.var("OATH_REPLAY") is .Some(replay) {
+            let checked = invoke(replay,dir,["--safety-plan","$path/original.bir","$path/safety.plan",
+                "--entry","oath_input:demo.quiet$bits","--edited","$path/edited.bir","0.0.12"],0)?
+            assert checked.stdout.starts_with("CHECKED safety plan")
+        }
+    }
+}
+
+// Each family fixes its own point and expected failure independently of
+// the generated OCV. Never pass a point or an attachment to discovery.
+priv const VIEW_CLAIM: str = "cb0e2f4bf52b8961c9cdfea850780ad2e17d4ff668848bd2d3e1bfc62f677523"
+
+@timeout(secs: 90)
+test "automatic refute shrinks deterministically and replays all five families within two seconds each" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-five")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/app.blood","namespace app
+        @oath fn divide(n: u32) -> u32 { 17 / n }
+        @oath fn access(xs: [u32], i: u64) -> u32 { if i <= xs.len { xs[i] } else { 0 } }
+        @oath fn check(n: u32) -> u32 { assert n < 37; n }
+        fn unrelated() -> bool { 7u8 }")?
+    copy_double(dir)?
+    std.sys.Fs.write_atomic("$dir/double.blood","namespace demo\npub fn double(n: i64) -> i64 { n + 1 }")?
+    std.sys.Fs.make_dir_all("$dir/views")?
+    for file in ["call.blood","call.oath","spec.proof"] {
+        std.sys.Fs.write_atomic("$dir/views/$file",std.sys.Fs.read_text("lean/Checks/views/$file")?)?
+    }
+    for (name,file,format,point,failure) in [
+        ("app.divide","app.blood","OCV1","[0]","division_by_zero"),
+        ("app.access","app.blood","OCV3","[[],0]","bounds_check"),
+        ("app.check","app.blood","OCV1","[37]","assertion_failed"),
+        ("demo.double","double.blood","OCV2","[0]","expected 0 observed 1"),
+        ("probe.call","views/call.blood","OCV3","[[0]]","expected 1 observed 0")] {
+        let extra: Vec<str> = match name {
+            "demo.double" => ["--oath","double.oath","--expect-oath",APPROVED_DOUBLE]
+            "probe.call" => ["--oath","views/call.oath","--expect-oath",VIEW_CLAIM]
+            _ => []
+        }
+        let policy: Vec<str> = match name {
+            "demo.double" => ["--spec-module","1"]
+            "probe.call" => ["--spec-module","3","--leaf","oath_input:probe.mid"]
+            "app.access" => ["--total"]
+            _ => ["--contract"]
+        }
+        for pass in ["first","again"] {
+            let args: Vec<str> = ["refute",file.clone(),name.clone(),"--emit-bir","--out","$pass.ocv","--json"]
+            args.append_move(extra.clone())
+            let found = invoke(exe,dir,move args,1)?
+            let elapsed = found.elapsed_ms
+            let r = std.json.Value.parse(found.stdout)?
+            assert r.get("verdict")?.as_str() == .Some("REFUTED") && r.get("cached")?.as_bool() == .Some(false)
+            assert r.get("evidence_format")?.as_str() == .Some(format.clone())
+            let counter = r.get("counterexample")?
+            if extra.len() == 0 { assert counter.get("trap")?.as_str() == .Some(failure.clone()) }
+            else { assert counter.get("kind")?.as_str() == .Some("mismatch") }
+            if format == "OCV3" {
+                assert r.get("structured")?.get("values")? == std.json.Value.parse(point)?
+            } else {
+                assert counter.get("input")?.at(0)?.get("value")? == std.json.Value.parse(point)?.at(0)?
+            }
+            if std.sys.Env.var("OATH_REPLAY") is .Some(replay) {
+                let key = if format == "OCV1" { "subject" } else { "implementation" }
+                let binding = r.get(key)?.as_str() ?? ""
+                let check: Vec<str> = ["--ocv","$pass.ocv","$pass.bir","--entry","oath_input:$name",
+                    "--platform",NATIVE_TARGET,"--binding",binding,"--point",point.clone()]
+                check.append_move(extra.clone())
+                check.append_move(policy.clone())
+                let out = invoke(replay,dir,move check,0)?
+                elapsed += out.elapsed_ms
+                assert out.stdout.starts_with("CHECKED BIR counterexample oath_input:$name $NATIVE_TARGET point $point ")
+                if extra.len() != 0 { assert out.stdout.contains(failure) }
+            }
+            assert 0 < elapsed && elapsed < 2000
+        }
+        for ext in ["ocv","bir"] {
+            assert std.sys.Fs.read("$dir/first.$ext")? == std.sys.Fs.read("$dir/again.$ext")?
+        }
+    }
+}
+
+@timeout(secs: 240)
+test "the four frozen release examples retain their proved scopes and replayable edits" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-cohort")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.symlink(std.sys.Fs.resolve("build/bin")?,"$dir/bin")?
+    std.sys.Fs.make_dir_all("$dir/proofs")?
+    bootstrap.copy_release_examples("$dir/release-examples")?
+    bootstrap.copy_prime_sources("$dir/examples/primes")?
+    for (name,file,hash) in [
+        ("prime-count","prime/prime_count_efficient","b48a7dbe8d96a9a9f8552e9cee87fd589919d5ce17fde1d172167bf5421ef59b"),
+        ("prime-reference","prime_count_reference","c8850ef1be1c80ba59e493b28754b76fa7b8dafe5d23d4fa267e9cf4f78d7401"),
+        ("export-search","search/export","61fa4d0ccc3d0936f821175fe65188d407125f1245b7b163cd8f16fea21d9ada"),
+        ("guarded-packed","guarded/packed","c1a671b9a84cbaec1013ffdd8ca8b6e925e4a36d99286c88ac01245f5ad1b148")] {
+        assert file_sha256("$dir/release-examples/$file.blood")? == hash
+        let reports: Vec<std.json.Value> = []
+        for replay in [false,true] {
+            let text = if name == "export-search" { bootstrap.total_report(dir,.Exported,replay)? }
+                       else { bootstrap.direct_report(dir,name,replay)? }
+            let r = std.json.Value.parse(text)?
+            let coverage = if name.starts_with("prime-") { "matching entry requires" } else { "all represented inputs" }
+            assert r.get("verdict")?.as_str() == .Some("PROVED") && r.get("checker")?.as_str() == .Some("oath.core")
+            let edit = r.get("optimization")?
+            assert edit.get("o1")?.as_str() == .Some("validated") && edit.get("applied")?.as_bool() == .Some(false)
+            assert edit.get("scope")?.get("coverage")?.as_str() == .Some(coverage)
+            reports.push(move r)
+        }
+        for key in ["subject","bir","evidence_id","graph"] {
+            assert reports[0].get(key)? == reports[1].get(key)?
+        }
+    }
+}
