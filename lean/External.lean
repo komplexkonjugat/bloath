@@ -113,6 +113,8 @@ private def check (modules names : Array String) (mode := "aggregate") : IO Unit
     if line.startsWith "Checked " || line.startsWith "axiom " then IO.println line
 
 private def checkWasmReplay (generic : Array String) : IO Unit := do
+  unless generic.contains "Oath.Wasm.Replay.composed_sound" && generic.contains "Refusal.wasm_replay_compose" do
+    throw (IO.userError "missing Wasm composed replay or refusal proof")
   unless ["visited","simulate","Fits.slot","slots","numeric_slots","aggregate_slots",
           "arguments","permitted","covered","relocate","square","authorized","validated",
           "arguments_eq","valid","strengthen","direct","loop","optimized","functions","finalOut",

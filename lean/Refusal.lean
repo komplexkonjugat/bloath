@@ -3189,6 +3189,20 @@ theorem wasm_replay_cache (bad : receipt ≠ p.measure kind digest) :
     replay kind reader digest p q w receipt hint = false :=
   Bool.eq_false_iff.mpr fun ok => bad (replayed ok).1
 
+theorem wasm_replay_compose
+    (failed : Oath.Source.Compose.stage p.source p.links.verified.original [] = false ∨
+      Oath.Source.Compose.stage p.web p.links.release.original [] = false) :
+    Wasm.Replay.check composed reader digest p q w hint = false := by
+  apply Bool.eq_false_iff.mpr
+  intro ok
+  obtain ⟨_,_,_,_,_,_,_,proof,_⟩ := end_to_end ok
+  have gate := (delivered (Bool.and_eq_true_iff.mp ok).2).1
+  simp only [sourceGate,Bool.and_eq_true_iff] at gate
+  obtain ⟨⟨⟨_,host⟩,web⟩,_⟩ := gate
+  rcases failed with bad|bad
+  · exact Bool.false_ne_true (bad.symm.trans (composed_sound host proof.square.original).1)
+  · exact Bool.false_ne_true (bad.symm.trans (composed_sound web proof.square.before).1)
+
 end
 
 end Refusal
@@ -3461,6 +3475,7 @@ end Refusal
 #print axioms Refusal.wasm_replay_file
 #print axioms Refusal.wasm_replay_sidecar
 #print axioms Refusal.wasm_replay_cache
+#print axioms Refusal.wasm_replay_compose
 #print axioms Refusal.cell_gap
 #print axioms Refusal.visits_run
 #print axioms Refusal.late_run
@@ -3822,6 +3837,7 @@ run_cmd
               ``Refusal.wasm_replay_release, ``Refusal.wasm_replay_batch, ``Refusal.wasm_replay_shift,
               ``Refusal.wasm_replay_unlinked, ``Refusal.wasm_replay_plan, ``Refusal.wasm_replay_graph,
               ``Refusal.wasm_replay_file, ``Refusal.wasm_replay_sidecar, ``Refusal.wasm_replay_cache,
+              ``Refusal.wasm_replay_compose,
               ``Refusal.generic_safety_reentry] do
     for ax in ← collectAxioms thm do
       unless [``propext, ``Quot.sound].contains ax do

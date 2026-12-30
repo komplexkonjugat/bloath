@@ -241,4 +241,64 @@ def stage : String → Option SourceStage
   | "aggregate" => some aggregate
   | _ => none
 
+open Oath.Source
+
+-- Use numbered control outcomes even for scalar plans. The word ABI
+-- supplies neither slice layouts nor a definedness proof for memory.
+private def wordPlan (ws : List Nat) : Compose.Plan → Bool
+  | .scalar _ _ d | .control d => decide (widths d.body.params = ws)
+  | .numeric f _ => f.params.all (·.ty.scalar) && decide (f.params.map (·.ty.width) = ws)
+  | _ => false
+
+def checkCompose (s : Selection) (wire ws : Bytes) :=
+  (BIR.Generic.V31.decodeModule wire).any fun m =>
+    Compose.routes.any fun r => (Compose.recover s m r).any fun p =>
+      wordPlan ws p && Compose.validates m p
+
+def Composed (s : Selection) (m : Image) (ws : List Nat) (a : Meaning) : Prop :=
+  ∃ plan, Compose.Binds s m plan ∧ Compose.Refines m plan m.image.code ∧
+    match plan with
+    | .scalar _ _ d | .control d =>
+      a = source ws fun c => (Compose.control m d c.get c.world).post
+    | .numeric f _ =>
+      a = source ws fun c => (Compose.numeric m.entry f c.lanes c.world).post
+    | _ => False
+
+theorem composed_sound (ok : checkCompose s wire ws = true)
+    (read : BIR.Generic.V31.decodeModule wire = some m) :
+    Compose.stage s wire [] = true ∧
+      ∃ a, Composed s m ws a ∧ Ground.Refines a (bir ws m.entry m.image.code) := by
+  unfold checkCompose at ok
+  rw [read,Option.any_some] at ok
+  obtain ⟨r,mem,hit⟩ := List.any_eq_true.mp ok
+  obtain ⟨p,found,pass⟩ := (Option.any_eq_true ..).mp hit
+  obtain ⟨abi,valid⟩ := Bool.and_eq_true_iff.mp pass
+  have binds : Compose.Binds s m p := ⟨r,found⟩
+  have refines : Compose.Refines m p m.image.code := Compose.refinement binds valid
+  constructor
+  · exact Bool.and_eq_true_iff.mpr ⟨rfl,(Option.any_eq_true ..).mpr ⟨m,read,
+      List.any_eq_true.mpr ⟨r,mem,(Option.any_eq_true ..).mpr ⟨p,found,valid⟩⟩⟩⟩
+  · cases p with
+    | scalar _ _ d | control d =>
+      cases of_decide_eq_true (show decide (widths d.body.params = ws) = true from abi)
+      refine ⟨_,⟨_,binds,refines,rfl⟩,simulate ?_⟩
+      intro c args _ n st e u path
+      rw [Call.start,slots _ _ args] at path
+      exact (refines (a := Compose.control m d c.get c.world) (by constructor) trivial).backward
+        trivial path
+    | numeric f l =>
+      obtain ⟨word,same⟩ := Bool.and_eq_true_iff.mp abi
+      cases of_decide_eq_true same
+      refine ⟨_,⟨_,binds,refines,rfl⟩,simulate ?_⟩
+      intro c args _ n st e u path
+      rw [Call.start,numeric_slots _ _ args word] at path
+      exact (refines (a := Compose.numeric m.entry f c.lanes c.world) .numeric trivial).backward
+        trivial path
+    | aggregate | indexed => contradiction
+
+def composed : SourceStage where
+  check := checkCompose
+  denotes := Composed
+  sound ok read := (composed_sound ok read).2
+
 end Oath.Wasm.Replay

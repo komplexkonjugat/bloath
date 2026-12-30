@@ -174,7 +174,7 @@ private def lock (snapshot hash fn : String) (source : Source.Selection)
   return ⟨octets snapshot,hash,statements,reference,x,y,⟨lo,hi⟩,w⟩
 
 -- selection is newline-terminated, one field per line: profile, source
--- validator, [package:]namespace.function, export, comma-separated bit
+-- validator (scalar/control/numeric/compose), [package:]namespace.function, export, comma-separated bit
 -- widths, route, authority, then ordered logical source file names.
 private def bundle (dir : System.FilePath) (evidence : Bool) : IO (List String × Pin × Option Witness) := do
   unless (← dir.symlinkMetadata).type == .dir do throw (IO.userError "bundle directory")
@@ -188,7 +188,7 @@ private def bundle (dir : System.FilePath) (evidence : Bool) : IO (List String �
     | _ => throw (IO.userError "entry")
   let some widths := (if bits.isEmpty then [] else bits.splitOn ",").mapM String.toNat?
     | throw (IO.userError "argument widths")
-  unless (stage kind).isSome && widths.length ≤ 64 && widths.all ([8,16,32,64].contains ·) &&
+  unless (kind == "compose" || (stage kind).isSome) && widths.length ≤ 64 && widths.all ([8,16,32,64].contains ·) &&
       bits == String.intercalate "," (widths.map toString) && !names.isEmpty && names.length ≤ 512 &&
       names.all (·.endsWith ".blood") && names.eraseDups.length == names.length do
     throw (IO.userError "source closure or ABI")
@@ -269,7 +269,9 @@ def run (args : List String) : IO UInt32 := do
     let (other,q,some witness) ← bundle candidate true | throw (IO.userError "missing witness")
     let some kind := header[1]? | throw (IO.userError "source validator")
     let digest := fun bytes => (sha256 ⟨bytes⟩).data.toList.map UInt8.toNat
-    unless header == other && X64.Replay.replay kind graph digest p q witness idx do
+    unless header == other && (if kind == "compose" then
+        X64.Replay.check composed graph digest p q witness idx
+      else X64.Replay.replay kind graph digest p q witness idx) do
       throw (IO.userError "subject, witness, translation or installation mismatch")
     let route := if p.route = .llvm then "llvm" else "structural"
     IO.println s!"CHECKED native-ground {p.symbol} {route} {if cached then "cached" else "fresh"}"
@@ -383,7 +385,7 @@ private def lock (snapshot hash fn : String) (source : Source.Selection)
   unless BIR.Generic.OCV.run m.image.code 512 initial == some (.normal value) do throw "baseline admission"
   return ⟨octets snapshot,hash,statements,reference,x,y,⟨lo,hi⟩,w⟩
 
--- selection: profile, source validator, [package:]namespace.function,
+-- selection: profile, source validator (including compose), [package:]namespace.function,
 -- export, comma-separated word widths, route, authority, descriptor
 -- names then source names. Each field occupies one newline-ended line.
 private def bundle (dir : System.FilePath) (delivery : Bool) : IO (String × Pin × Option Witness) := do
@@ -398,7 +400,7 @@ private def bundle (dir : System.FilePath) (delivery : Bool) : IO (String × Pin
     | _ => throw (IO.userError "entry")
   let some widths := (if bits.isEmpty then [] else bits.splitOn ",").mapM fun token =>
       if token.length ≤ 2 then token.toNat? else none | throw (IO.userError "argument widths")
-  unless (stage kind).isSome && widths.length ≤ 64 && widths.all ([1,8,16,32,64].contains ·) &&
+  unless (kind == "compose" || (stage kind).isSome) && widths.length ≤ 64 && widths.all ([1,8,16,32,64].contains ·) &&
       !names.isEmpty && names.length ≤ 512 && names.eraseDups.length == names.length &&
       names.all (fun n => n.endsWith ".blood" && (n.splitOn "/").all (fun t =>
         !t.isEmpty && t != "." && t != ".." && !t.contains '\\')) do
@@ -484,7 +486,9 @@ def run (args : List String) : IO UInt32 := do
     let receipt := (List.range (hashes.size / 32)).map fun i =>
       (hashes.extract (32*i) (32*i+32)).data.toList.map UInt8.toNat
     let digest := fun bytes => (sha256 (raw bytes)).data.toList.map UInt8.toNat
-    unless kind == other && Wasm.Replay.replay kind graph digest p q w receipt hint do
+    unless kind == other && (if kind == "compose" then
+        decide (receipt = p.measure kind digest) && Wasm.Replay.check composed graph digest p q w hint
+      else Wasm.Replay.replay kind graph digest p q w receipt hint) do
       throw (IO.userError "subject, digest, witness, translation or installation mismatch")
     let route := if p.route = .llvm then "llvm" else "structural"
     IO.println s!"CHECKED wasm-ground {p.symbol} {route} {if cached then "cached" else "fresh"}"
