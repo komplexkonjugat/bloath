@@ -11,6 +11,7 @@ import Checks.X64StorageExec
 import Checks.X64HeapExec
 import Checks.X64NumericExec
 import Checks.X64SharedExec
+import Checks.X64LLVMExec
 import Oath.BIR.Generic.Decode
 import Checks.WasmTests
 import Checks.WasmStructuralTests
@@ -103,6 +104,7 @@ def tests : IO Unit := do
   X64HeapExec.tests
   X64NumericExec.tests
   X64SharedExec.tests faultBytes
+  X64LLVMExec.tests
   let a ← faultBytes "double"
   let b ← faultBytes "views/call"
   Counter.contractTests a

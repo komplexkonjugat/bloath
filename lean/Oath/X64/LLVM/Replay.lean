@@ -175,16 +175,125 @@ structure Result where
   cpu : Machine
   answer : Outcome
 
+/- Keep the concrete replay independent of the source tree. At each PC
+   check the register projections that the symbolic file still knows,
+   including low lanes and partial registers. At RET read the actual
+   result register and TLS. No expected result is passed to the runner. -/
+open Oath.X64.LLVM.Target (File Value)
+open GroundProgress (Point)
+
+def represents (h : Host) (ρ : Inputs) (m : Machine) (raw : Option Nat) : Value → Bool
+  | .unknown | .upper | .shifted | .restored | .depth => true
+  | .word x => decide (raw = some (x.eval ρ))
+  | .input x w => raw.any fun v => v%2^w == x.eval ρ
+  | .saved i => (State.index i).toOption.any fun r => decide (m.core.regs.read r = raw)
+  | .stack i => (m.core.regs.read GP.rsp).any fun sp => decide (raw = some (Word.wrap 64 (sp+i)))
+  | .tls i => decide (raw = some (Word.wrap 64 (h.tls+i)))
+  | .image p => decide (raw = some p)
+  | .parent => (h.slots.read m.core.mem).any fun t => decide (raw = some t.jump)
+  | .stale => raw.any (· != 0)
+
+def synchronized (h : Host) (ρ : Inputs) (m : Machine) (f : File) (s : State) :=
+  let regs := s.cpu.core.regs
+  s.cpu.core.pc == f.pc && s.serial == f.serial &&
+  represents h ρ m (regs.read GP.rsp) (.stack f.sp) &&
+  (List.finRange 16).all fun i =>
+    represents h ρ m (regs.read i) (f.regs i.val) &&
+    represents h ρ m (some (s.cpu.vec i).low.val) (f.xmm i.val)
+
+def capture (h : Host) (a : ABI) (ρ : Inputs) (f : File) (u : Machine) : Option Outcome := do
+  let v ← (if a.vector then f.xmm 0 else f.regs 0).narrow a.width
+  let x ← File.bits v
+  let t ← h.slots.read u.core.mem
+  let b ← value a u
+  (t.observe b).filter fun _ => decide (t.inTrap = false ∧ f.code = .word (.lit t.code) ∧ x.eval ρ = b)
+
+theorem captured (ex : Target.Exit f a ρ o) (ok : capture h a ρ f u = some v) :
+    v = o ∧ ∃ t b, h.slots.read u.core.mem = some t ∧ value a u = some b ∧ t.observe b = some v := by
+  obtain ⟨x,n,read,code,seen⟩ := ex.result
+  simp only [capture,bind,Option.bind_eq_some_iff,Option.filter_eq_some_iff,decide_eq_true_eq,
+    read,Option.some.injEq] at ok
+  obtain ⟨_,rfl,_,bits,t,tls,_,reg,obs,idle,tag,rfl⟩ := ok
+  cases bits
+  cases code.symm.trans tag
+  have same := seen t.jump
+  rw [← idle] at same
+  exact ⟨Option.some.inj (obs.symm.trans same),t,_,tls,reg,obs⟩
+
+def walk (e : Image) (h : Host) (a : ABI) (ρ : Inputs) (m : Machine) :
+    Nat → File → State → Option Result
+  | 0,_,_ => none
+  | k+1,f,s => do
+    guard (synchronized h ρ m f s)
+    let mv ← Target.issue e a f
+    let t ← issue e h e.lines ρ s
+    match mv.pick ρ with
+    | .run g => walk e h a ρ m k g t
+    | .stop _ =>
+      guard t.done
+      return ⟨t.cpu,← capture h a ρ f t.cpu⟩
+
+def Paired (e : Image) (h : Host) (a : ABI) (ρ : Inputs) (m : Machine) (stale : Bool)
+    (x y : State × Point) : Prop :=
+  Edge e h e.lines x.1 y.1 ∧ GroundProgress.Edge e a ρ.word stale x.2 y.2 ∧
+    ∃ k f, x.2 = .live ρ.reply k (.run f) ∧ synchronized h ρ m f x.1 = true
+
+def Traced (e : Image) (h : Host) (a : ABI) (ρ : Inputs) (m : Machine) (stale : Bool)
+    (k : Nat) (f : File) (s : State) (r : Result) : Prop :=
+  ∃ n y, Path (Paired e h a ρ m stale) (s,.live ρ.reply k (.run f)) n y ∧
+    y.1.done = true ∧ y.1.cpu = r.cpu ∧ GroundProgress.out ρ.word y.2 r.answer
+
+theorem traced (ok : walk e h a ρ m k f s = some r) (stale : Bool) :
+    Traced e h a ρ m stale k f s r ∧
+    ∃ t b, h.slots.read r.cpu.core.mem = some t ∧ value a r.cpu = some b ∧
+      t.observe b = some r.answer := by
+  induction k generalizing f s with
+  | zero => contradiction
+  | succ k ih =>
+    rw [walk] at ok
+    simp only [guard] at ok
+    split at ok
+    · next sync =>
+      obtain ⟨_,_,ok⟩ := Option.bind_eq_some_iff.mp ok
+      obtain ⟨mv,hit,ok⟩ := Option.bind_eq_some_iff.mp ok
+      obtain ⟨t,run,ok⟩ := Option.bind_eq_some_iff.mp ok
+      have one : Path (Paired e h a ρ m stale) (s,.live ρ.reply (k+1) (.run f)) 1
+          (t,.live ρ.reply k (mv.pick ρ)) :=
+        .more .nil ⟨stepped run,.execute hit,_,_,rfl,sync⟩
+      split at ok
+      · next g next =>
+        rw [next] at one
+        obtain ⟨⟨_,_,path,post⟩,obs⟩ := ih ok
+        exact ⟨⟨_,_,Ground.join one path,post⟩,obs⟩
+      · next ans last =>
+        split at ok
+        · next done =>
+          obtain ⟨_,_,ok⟩ := Option.bind_eq_some_iff.mp ok
+          obtain ⟨o,seen,eq⟩ := Option.bind_eq_some_iff.mp ok
+          cases eq
+          obtain ⟨rfl,obs⟩ := captured (Target.return_only hit last).2 seen
+          rw [last] at one
+          exact ⟨⟨_,_,one,done,rfl,rfl⟩,obs⟩
+        · contradiction
+    · contradiction
+
+theorem project (path : Path (Paired e h a ρ m stale) x n y) :
+    Path (Edge e h e.lines) x.1 n y.1 ∧
+      Path (GroundProgress.Edge e a ρ.word stale) x.2 n y.2 := by
+  induction path with
+  | nil => exact ⟨.nil,.nil⟩
+  | more _ step ih => exact ⟨.more ih.1 step.1,.more ih.2 step.2.1⟩
+
+def initial (e : Image) (a : ABI) (stale : Bool) := Target.initial a e.elf.entry.value stale
+
 def replay (c : Certificate) (h : Host) (ρ : Inputs) (m : Machine) : Option Result := do
   let before ← (h.slots.read m.core.mem).filter fun t =>
     m.core.pc == c.image.elf.entry.value && registers c.abi ρ m && !t.inTrap
-  let out ← run c.image h c.image.lines ρ (Target.budget c.image) {cpu := m}
-  let last ← h.slots.read out.core.mem
-  let bits ← value c.abi out
-  let wire ← get c.image h out
-  let o ← last.observe bits
-  Option.guard (fun _ => SysV.returned m out && before.jump == last.jump && wire == last.code &&
-    decide (o = c.summary.eval ρ)) ⟨out,o⟩
+  let r ← walk c.image h c.abi ρ m (Target.budget c.image)
+    (initial c.image c.abi (before.code != 0)) {cpu := m}
+  let last ← h.slots.read r.cpu.core.mem
+  let wire ← get c.image h r.cpu
+  Option.guard (fun _ => SysV.returned m r.cpu && before.jump == last.jump && wire == last.code) r
 
 structure Invocation (c : Certificate) (h : Host) (ρ : Inputs) (m : Machine) (r : Result) : Prop where
   pc : m.core.pc = c.image.elf.entry.value
@@ -195,14 +304,18 @@ structure Invocation (c : Certificate) (h : Host) (ρ : Inputs) (m : Machine) (r
     h.slots.read r.cpu.core.mem = some last ∧ last.jump = before.jump ∧
     get c.image h r.cpu = some last.code ∧ value c.abi r.cpu = some bits ∧
     last.observe bits = some r.answer
-  agrees : r.answer = c.summary.eval ρ
+  trace : ∃ stale, Traced c.image h c.abi ρ m stale (Target.budget c.image)
+    (initial c.image c.abi stale) {cpu := m} r
 
 theorem invoked (ok : replay c h ρ m = some r) : Invocation c h ρ m r := by
   simp only [replay,bind,Option.bind_eq_some_iff,Option.filter_eq_some_iff,Option.guard_eq_some_iff,
-    Bool.and_eq_true,Bool.not_eq_true',Nat.beq_eq_true_eq,decide_eq_true_eq] at ok
-  obtain ⟨before,⟨entry,⟨pc,input⟩,idle⟩,out,path,last,tls,bits,reg,wire,getter,_,seen,
-    rfl,⟨⟨abi,jump⟩,rfl⟩,agree⟩ := ok
-  exact ⟨pc,input,ran path,abi,⟨before,last,bits,entry,idle,tls,jump.symm,getter,reg,seen⟩,agree⟩
+    Bool.and_eq_true,Bool.not_eq_true',Nat.beq_eq_true_eq] at ok
+  obtain ⟨before,⟨entry,⟨pc,input⟩,idle⟩,_,path,last,tls,wire,getter,rfl,⟨abi,jump⟩,rfl⟩ := ok
+  obtain ⟨trace,t,b,read,reg,seen⟩ := traced path (before.code != 0)
+  cases Option.some.inj (read.symm.trans tls)
+  refine ⟨pc,input,?_,abi,⟨before,_,b,entry,idle,tls,jump.symm,getter,reg,seen⟩,_,trace⟩
+  obtain ⟨_,_,steps,ret,eq,_⟩ := trace
+  exact ⟨_,_,(project steps).1,ret,eq⟩
 
 def invoke (bir : BIR.Generic.V31.Bytes) (elf : Bytes) (name : Octets) (h : Host) (ρ : Inputs)
     (m : Machine) (hint : Option Hint := none) : Option Result := do
@@ -216,8 +329,13 @@ theorem corresponds (ok : invoke bir elf name h ρ m sidecar = some r) :
   obtain ⟨c,ok,call⟩ := Option.bind_eq_some_iff.mp ok
   have run := invoked call
   refine ⟨c,no_authority ok,sound ok,run,fun mode => ?_⟩
-  rw [run.agrees,seeded]
-  exact Source.runs (sound ok).source rfl
+  obtain ⟨stale,_,_,steps,_,_,out⟩ := run.trace
+  have root : Path (GroundProgress.Edge c.image c.abi ρ.word stale) .enter 1
+      (.live ρ.reply (Target.budget c.image) (GroundProgress.start c.image c.abi stale)) :=
+    .more .nil (.schedule ρ.reply)
+  have path := Ground.join root (project steps).2
+  rw [seeded,← GroundProgress.fresh]
+  exact GroundProgress.reflects (sound ok).source ((sound ok).target stale) path out mode
 
 theorem sentinel (call : Invocation c h ρ m r) (fail : r.answer = .trap k) :
     value c.abi r.cpu = some 0 ∧ get c.image h r.cpu = some (k+1) ∧
