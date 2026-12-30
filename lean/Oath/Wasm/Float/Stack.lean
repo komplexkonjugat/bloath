@@ -112,7 +112,8 @@ def cursor (c : Site) (ls : Locals) (rest : List Instr) (xs : Stack) : Cursor :=
 theorem produce {op : Instr} (small : a < 2^f.width)
     (emit : ∀ rest, dispatch (c.atOps ls [] (op::rest) xs) =
       some (.produce (cursor c ls rest ys) f (floatType f) a)) :
-    Runs c ls xs [(op,types xs)] (Produced f a) (fun _ => ls) (fun b => bits f b::ys) := by
+    Runs c ls xs [(op,types xs)] (ResultLane f (requirements op xs f 0) a)
+      (fun _ => ls) (fun b => bits f b::ys) := by
   refine ⟨fun e _ _ => e,?_⟩
   intro rest e ok after
   have before : c.ready (op::rest) (types xs) := (Bool.and_eq_true_iff.mp ok).1
@@ -130,8 +131,11 @@ theorem produce {op : Instr} (small : a < 2^f.width)
 
 theorem arithmetic1 {op : Nat} (eff : Numeric.effect op = some (Numeric.unary v (floatType f)))
     (eq : Numeric.one op (word v a).bits = .arithmetic f b) (small : b < 2^f.width) :
-    Runs c ls (word v a::xs) [(.numeric op,v::types xs)] (Produced f b)
-      (fun _ => ls) (fun z => bits f z::xs) := by
+    Runs c ls (word v a::xs) [(.numeric op,v::types xs)]
+      (ResultLane f (scalarInput v (word v a).bits) b) (fun _ => ls) (fun z => bits f z::xs) := by
+  have rule : requirements (.numeric op) (word v a::xs) f 0 = scalarInput v (word v a).bits := by
+    delta requirements; dsimp only; rw [eff]; rfl
+  rw [← rule]
   apply produce small
   intro rest
   let cur := cursor c ls rest (word v a::xs)
@@ -145,9 +149,15 @@ theorem arithmetic1 {op : Nat} (eff : Numeric.effect op = some (Numeric.unary v 
 
 theorem arithmetic2 {op z : Nat}
     (eff : Numeric.effect op = some (Numeric.binary (floatType f) (floatType f)))
-    (eq : Numeric.two op (bits f a).bits (bits f b).bits = .arithmetic f z) (lt : z < 2^f.width) :
+    (eq : Numeric.two op (bits f a).bits (bits f b).bits = .arithmetic f z)
+    (lt : z < 2^f.width) :
     Runs c ls (bits f b::bits f a::xs) [(.numeric op,floatType f::floatType f::types xs)]
-      (Produced f z) (fun _ => ls) (fun v => bits f v::xs) := by
+      (ResultLane f (canonicalPair f (bits f a).bits (bits f b).bits) z)
+      (fun _ => ls) (fun v => bits f v::xs) := by
+  have rule : requirements (.numeric op) (bits f b::bits f a::xs) f 0 =
+      canonicalPair f (bits f a).bits (bits f b).bits := by
+    delta requirements; dsimp only; rw [eff]; rfl
+  rw [← rule]
   apply produce lt
   intro rest
   let cur := cursor c ls rest (bits f b::bits f a::xs)

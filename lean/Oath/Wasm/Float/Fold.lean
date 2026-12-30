@@ -53,24 +53,55 @@ theorem sum_cons : Sum f a (b::as) z ↔ ∃ y, Produced f (f.binary 16 a b) y �
         rw [later] at h
         exact h.imp_right (fun q => ⟨many,q.2⟩)
 
+-- Intermediate additions have Wasm's input-dependent result sets.
+-- Only the final arithmetic result becomes a BIR register.
+def Folded (f : FP) (a : Nat) : List Nat → Nat → Prop
+  | [],z => a = z
+  | b::bs,z => ∃ y, ResultLane f (canonicalPair f a b) (f.binary 16 a b) y ∧ Folded f y bs z
+
+def foldFormat (f : FP) : List Atom → Option FP
+  | [] => none
+  | _::_ => some f
+
+theorem folded (f : FP) (a : Nat) (as : List Nat) :
+    Folded f a as (as.foldl (f.binary 16) a) ∧ ∀ z, Folded f a as z → Sum f a as z := by
+  induction as generalizing a with
+  | nil => exact ⟨rfl,fun _ e => .inl e⟩
+  | cons b bs ih =>
+    refine ⟨⟨_,.inl rfl,(ih _).1⟩,?_⟩
+    rintro z ⟨y,h,tail⟩
+    exact sum_cons.mpr ⟨y,h.produced,(ih y).2 z tail⟩
+
 theorem fold_run (small : a < 2^f.width) (h : Data c ls n f.width xs as) :
-    Runs c ls [bits f a] (additions f xs) (Sum f a as) (fun _ => ls) (fun z => [bits f z]) := by
+    Runs c ls [bits f a] (additions f xs) (Folded f a as) (fun _ => ls) (fun z => [bits f z]) := by
   induction h generalizing a with
   | nil =>
     refine (Exact.nil (c := c) (ls := ls) (xs := [bits f a])).map
-      (fun _ _ => ⟨a,.inl rfl,rfl,rfl⟩) ?_
-    rintro z (eq|⟨bad,_⟩)
-    · change a = z at eq; subst z; exact ⟨(),trivial,rfl,rfl⟩
-    · contradiction
+      (fun _ _ => ⟨a,rfl,rfl,rfl⟩) ?_
+    intro z eq
+    change a = z at eq; subst z; exact ⟨(),trivial,rfl,rfl⟩
   | cons head _ ih =>
     exact ((read_float head.1 head.2).pre (calculate small head.2 (by decide : 16 ≤ 16 ∧ 16 ≤ 19))).bind
-      (fun _ h => ih (chosen (f.binary_lt ..) h)) (fun _ => sum_cons)
+      (fun _ h => ih (chosen (f.binary_lt ..) h.produced)) (fun _ => Iff.rfl)
 
 theorem reduction (head : Holds c ls n f.width x a) (tail : Data c ls n f.width xs as) :
-    Yields c ls (reduce f x xs) (Sum f a as) := by
-  refine ((read_float head.1 head.2).pre (fold_run head.2 tail)).post ?_
-  intro z h
-  apply Exact.pack
-  exact chosen (Simd.reduce_order f head.2 as).2 (h.imp_right And.right)
+    Outputs c ls (reduce f x xs) (foldFormat f xs) (Sum f a as) := by
+  have fits := (Simd.reduce_order f head.2 as).2
+  have proof := folded f a as
+  have run : Yields c ls (reduce f x xs) (Folded f a as) :=
+    ((read_float head.1 head.2).pre (fold_run head.2 tail)).post
+      (fun z h => .pack (chosen fits ((proof.2 z h).imp_right And.right)))
+  cases tail with
+  | nil =>
+    refine Outputs.exact (run.map (fun z h => ⟨z,proof.2 z h,rfl,rfl⟩) ?_)
+    rintro z (eq|⟨bad,_⟩)
+    · exact ⟨z,eq,rfl,rfl⟩
+    · contradiction
+  | cons =>
+    have out := Outputs.arithmetic (f := f) run fits proof.1
+      (fun z h => (proof.2 z h).imp_right And.right)
+    obtain ⟨q,r,small,eq⟩ := out
+    refine ⟨q,r,small,fun z => Iff.trans ?_ (eq z)⟩
+    exact ⟨fun h => h.imp_right And.right,fun h => h.imp_right fun h => ⟨Nat.le_add_left 2 _,h⟩⟩
 
 end Oath.Wasm.Structural.Float

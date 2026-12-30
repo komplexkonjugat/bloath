@@ -96,7 +96,7 @@ theorem Rel.ret (host : BoundHost b h) (r : Rel b c n f m) (exit : Exit f a b.ar
     | trap tag =>
       have same := code.symm.trans (Target.sentinel exit).2.1
       cases same
-      exact (TLS.trap_iff.mp (seen 0)).2.2.2
+      exact Trap.bound (TLS.trap_iff.mp (seen 0)).2.2.2
   obtain ⟨p,hp,tls⟩ := r.mem.slots r.layout host jump wire active bound
   change p = b.parent at hp
   subst p

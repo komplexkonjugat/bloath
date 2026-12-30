@@ -124,7 +124,7 @@ def argument (p : Program) (f g : Proc) (bs : List BIR.Generic.Binding) (slot i 
   | some r => return [load r.val off]
   | none => return [load 0 off,save 0 (8*(i-6))]
 
-def raise (fn tag : Nat) : Asm := [mov 0 0,mov 2 (tag+1),jump (.leave fn)]
+def raise (fn tag : Nat) : Asm := [mov 0 0,mov 2 (Trap.code tag),jump (.leave fn)]
 
 -- The internal SysV pair is (word, one-based code). R10 is the static
 -- chain register, carrying the address of this thread's 32-bit trap
@@ -194,7 +194,7 @@ def row (p : Program) (f : Proc) (k : Site) (a : Action) : Option Asm := do
   | .ret r =>
     guard (has (.reg r) f.result)
     return [loadReg 0 r,mov 2 0,jump (.leave f.id)]
-  | .trap tag => guard (tag < 21); return raise f.id tag
+  | .trap tag => guard (tag < 15); return raise f.id tag
   | _ => none
 
 def labelled (p : Program) (i : Site × Instruction) : Option Asm := do

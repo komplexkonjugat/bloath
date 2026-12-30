@@ -61,6 +61,12 @@ structure Root where
   owner : src.id = spec.id
   inputs : ∀ ρ i a, src.eval (E.extend ρ i a) = src.eval ρ
 
+-- The scalar and vector visitors prove their continuation for every
+-- quiet reply. Project each real step into that set when applying the
+-- continuation. This implication is one-way and local to LLVM proofs.
+scoped instance {p : Plan} {u : State} {rules : BIR.Generic.FP → Requirements} :
+    CoeOut (Plan.Resume rules p u) (p.Next u) := ⟨Plan.Resume.covered⟩
+
 namespace Root
 
 def Accept (p : Root) (n : Nat) (l : Log) (Γ : Facts) (s : W) :=
@@ -79,7 +85,7 @@ theorem issue_step {p : Root} {n : Nat} {l : Log} {Γ : Facts} {s : W} {op : Ins
   · exact ⟨_,_,h ρ,Plan.canonical_next (issued (h ρ)).2.2⟩
   · rintro u ⟨q,eq,next⟩
     cases Option.some.inj (eq.symm.trans (h ρ))
-    exact k ρ ok mode u next
+    exact k ρ ok mode u next.covered
 
 def finish (p : Root) (n : Nat) (l : Log) (Γ : Facts) (s : W) (v : V) :
     Check (p.Continue n l Γ s (.returned v)) := do

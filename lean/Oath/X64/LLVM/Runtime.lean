@@ -32,7 +32,7 @@ theorem Memory.slots (geo : Layout b) (host : BoundHost b h) (mem : Memory b f.c
   rfl
 
 theorem Memory.unwind (geo : Layout b) (host : BoundHost b h) (mem : Memory b cs m)
-    (tag : k < 21) (effects : Nat × Nat) :
+    (tag : k < 15) (effects : Nat × Nat) :
     ∃ u, Replay.unwind h m k effects = some u ∧ Memory b (Target.unwound cs k) u := by
   have step {cs : List Target.Cell} {m : ByteMap} (mem : Memory b cs m) (i w v d)
       (pos : 0 < i) (limit : i ≤ 0x5d8) (alloc : File.allocated i w) (width : Width w)
@@ -42,14 +42,14 @@ theorem Memory.unwind (geo : Layout b) (host : BoundHost b h) (mem : Memory b cs
     exact mem.store geo alloc width den
   obtain ⟨m₁,jump,a⟩ := step mem 0x488 64 0 .unknown (by decide) (by decide) (by decide)
     (.inr (.inr (.inr rfl))) trivial
-  obtain ⟨m₂,wire,a⟩ := step a 0x430 32 (k+1) (.word (.lit (k+1))) (by decide) (by decide)
-    (by decide) (.inr (.inr (.inl rfl))) (Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt tag (by decide)))
+  obtain ⟨m₂,wire,a⟩ := step a 0x430 32 (Trap.code k) (.word (.lit (Trap.code k))) (by decide) (by decide)
+    (by decide) (.inr (.inr (.inl rfl))) (Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt (Trap.bound tag) (by decide)))
   obtain ⟨m₃,depth,a⟩ := step a 0x5c8 32 effects.1 .unknown (by decide) (by decide) (by decide)
     (.inr (.inr (.inl rfl))) trivial
   obtain ⟨m₄,diag,a⟩ := step a 0x30 8 effects.2 .unknown (by decide) (by decide) (by decide)
     (.inl rfl) trivial
   change m.store (h.tls+0x488) 8 0 = some m₁ at jump
-  change m₁.store (h.tls+0x430) 4 (k+1) = some m₂ at wire
+  change m₁.store (h.tls+0x430) 4 (Trap.code k) = some m₂ at wire
   change m₂.store (h.tls+0x5c8) 4 effects.1 = some m₃ at depth
   refine ⟨m₄,?_,a⟩
   simp only [Replay.unwind,bind,Option.bind,jump,wire,depth]
@@ -120,7 +120,7 @@ theorem recover {s : Replay.State} (host : BoundHost b h) (geo : Layout b)
   cases rest
   obtain ⟨p,hp,tls⟩ := mem.slots geo host jump code idle (by decide)
   have same : p = q.buffer := (show p = _ from (hp : p = _)).trans buf.symm
-  have fire : q.fire ⟨p,false,0⟩ k = some ⟨0,true,k+1⟩ := ite_eq_left ⟨rfl,same,pos,tag⟩
+  have fire : q.fire ⟨p,false,0⟩ k = some ⟨0,true,Trap.code k⟩ := ite_eq_left ⟨rfl,same,pos,tag⟩
   obtain ⟨m,st,bytes⟩ := mem.unwind geo host tag (h.cleanup s.calls)
   simp only [Replies,Replay.recover,read,tls,fire,st,bind,pure,Option.bind,Option.some.injEq]
   rw [read] at saved

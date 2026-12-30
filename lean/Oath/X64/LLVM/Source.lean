@@ -32,7 +32,7 @@ def row (c : Cursor) : Action → Option (Move Cursor)
     let test ← read c.frame 1 r
     return .branch test (c.next (c.frame.goto y)) (c.next (c.frame.goto n))
   | .ret r => do return .go (.stop (.value (← c.frame.get (.reg r))))
-  | .trap k => some (.go (.stop (.fault k)))
+  | .trap k => if k < 15 then some (.go (.stop (.fault k))) else none
   | _ => none
 
 def issue (p : Code) (id : Nat) (c : Cursor) := do
@@ -172,6 +172,7 @@ theorem row_ok (hit : fetch p (point (state id ρ c.frame)) = some i)
       rw [execute,h]; simp only [state,hv,Option.map_some]
     exact ⟨_,tick hit ret,rfl⟩
   · next k h =>
+    split at ok <;> try contradiction
     cases ok
     have stop : execute p mode (state id ρ c.frame) .empty i =
         finish (state id ρ c.frame) .empty (terminalExit p mode (state id ρ c.frame) k i.origin) := by

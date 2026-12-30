@@ -171,12 +171,13 @@ def signaling (f : FP) (x : Nat) := f.infinity < f.mag x ∧ f.mag x < f.nan
 theorem no_elision {tag x : Nat} {f : FP} (op : 16 ≤ tag ∧ tag ≤ 19) (y : Nat)
     (signal : signaling f x) :
     Oath.Wasm.Numeric.two (Float.arithOp f tag) x y = .arithmetic f f.nan ∧
-      ¬Produced f (f.binary tag x y) x ∧ permits f (floatType f) f.nan x = false := by
+      ¬Produced f (f.binary tag x y) x ∧
+      permits f (floatType f) f.nan x (fun _ => canonicalPair f x y) = false := by
   have nan := BIR.Generic.Safety.nan_binary (x := x) (y := y) f
     (Nat.lt_of_le_of_lt op.2 (by decide : 19 < 21)) (.inl signal.1)
   have fail : ¬Produced f f.nan x := fun h => Nat.not_le_of_lt signal.2 (Produced.quiet.mp h).2
   rw [(Float.arithmetic_op f x y op).2,nan]
   exact ⟨rfl,fail,Bool.eq_false_iff.mpr fun ok =>
-    fail ((scalar_choice f f.nan_lt).mp (permits_iff.mp ok))⟩
+    fail ((scalar_choice f f.nan_lt).mp (permits_iff.mp ok)).produced⟩
 
 end Oath.Wasm.Structural.Complete

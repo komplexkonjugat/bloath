@@ -38,7 +38,7 @@ private def tools (label : String) (bs : Bytes) (cases : Cases) (arithmetic : Op
     let some got := str.toNat? | throw (IO.userError s!"V8 {label}: malformed result {str}")
     let ok := match arithmetic with
       | none => got == expected
-      | some f => permits f (floatType f) expected got
+      | some f => permits f (floatType f) expected got (fun _ => false)
     require s!"V8 {label} {ns}: got {got}, canonical {expected}" ok
 
 private def compareRuns (external : Bool) (label : String) (cases : Cases)

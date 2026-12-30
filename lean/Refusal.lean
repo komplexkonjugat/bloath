@@ -750,13 +750,16 @@ theorem x64_dso_shift (ok : emitElf m = some elf) :
 theorem x64_dso_zero (h : Invocation p t a r) (caught : r.answer = .trap k) :
     r.out.core.regs.read X64.GP.rax = some 0 ∧
       ∃ tls, a.thread.slots.read r.out.core.mem = some tls ∧
-        tls.code = k+1 ∧ tls.observe 0 ≠ some (.normal 0) := by
+        tls.code = X64.Trap.code k ∧ tls.observe 0 ≠ some (.normal 0) := by
   obtain ⟨_,_,_,tls,word,read,reg,seen,_⟩ := abi h
   rw [caught] at seen
   obtain ⟨rfl,code,ne⟩ := X64.TLS.sentinel seen
   exact ⟨reg,tls,read,code,ne⟩
 
 theorem x64_dso_bypass : X64Shared.bypass = true := by decide +kernel
+theorem x64_dso_reserved :
+    [14,15,16,17,18,19].all (fun i => (X64.Trap.ordinal i).isNone &&
+      (X64.TLS.observe ⟨0,false,i+1⟩ 0).isNone) = true := by decide +kernel
 theorem x64_dso_elision : X64Shared.elision = true := by decide +kernel
 theorem x64_dso_active : X64Shared.pending = true := by decide +kernel
 
@@ -2663,7 +2666,13 @@ theorem wasm_relaxed :
     (Oath.Wasm.decode ((vector.set 63 0x93).set 64 2)).isNone ∧
     (Oath.Wasm.decode (vector.set 100 4)).isNone := by decide +kernel
 
+theorem generic_switch_keys :
+    (BIR.Generic.V31.switchCases ⟨8,true⟩ [(0x1f9,1)]).isNone ∧
+    (BIR.Generic.V31.switchCases ⟨8,true⟩ [(249,1),(0xfffffffffffffff9,2)]).isNone ∧
+    (BIR.Generic.V31.switchCases ⟨8,false⟩ [(0xfffffffffffffff9,1)]).isNone := by decide +kernel
+
 theorem wasm_stack : Checks.Wasm.Execution.badStacks = true := by decide +kernel
+theorem wasm_payloads : Checks.Wasm.Execution.badPayloads = true := by decide +kernel
 theorem wasm_bounds : Checks.Wasm.Execution.badMemory = true := by decide +kernel
 theorem wasm_choices : Checks.Wasm.Execution.badChoices = true := by decide +kernel
 theorem wasm_record : Checks.Wasm.Execution.badRecords = true := by decide +kernel
@@ -2995,6 +3004,7 @@ end Refusal
 #print axioms Refusal.generic_safety_width
 #print axioms Refusal.generic_safety_signedness
 #print axioms Refusal.generic_safety_guard
+#print axioms Refusal.generic_switch_keys
 #print axioms Refusal.generic_safety_transfer
 #print axioms Refusal.generic_safety_stale
 #print axioms Refusal.generic_safety_gap
@@ -3033,6 +3043,7 @@ end Refusal
 #print axioms Refusal.wasm_stack
 #print axioms Refusal.wasm_bounds
 #print axioms Refusal.wasm_choices
+#print axioms Refusal.wasm_payloads
 #print axioms Refusal.wasm_record
 #print axioms Refusal.wasm_reuse
 #print axioms Refusal.wasm_branch_destination
@@ -3258,6 +3269,7 @@ end Refusal
 #print axioms Refusal.x64_dso_writable
 #print axioms Refusal.x64_dso_shift
 #print axioms Refusal.x64_dso_zero
+#print axioms Refusal.x64_dso_reserved
 #print axioms Refusal.x64_dso_bypass
 #print axioms Refusal.x64_dso_elision
 #print axioms Refusal.x64_dso_active
@@ -3351,7 +3363,7 @@ run_cmd
               ``Refusal.x64_reassociated, ``Refusal.x64_saturation,
               ``Refusal.x64_float_opcode, ``Refusal.x64_simd_opcode,
               ``Refusal.x64_dso_code, ``Refusal.x64_dso_type, ``Refusal.x64_dso_writable,
-              ``Refusal.x64_dso_shift, ``Refusal.x64_dso_zero, ``Refusal.x64_dso_bypass,
+              ``Refusal.x64_dso_shift, ``Refusal.x64_dso_zero, ``Refusal.x64_dso_bypass, ``Refusal.x64_dso_reserved,
               ``Refusal.x64_dso_elision, ``Refusal.x64_dso_active,
               ``Refusal.x64_calls_registers, ``Refusal.x64_calls_stack,
               ``Refusal.x64_calls_second, ``Refusal.x64_calls_controls,
@@ -3397,7 +3409,7 @@ run_cmd
               ``Refusal.generic_spec_conventions, ``Refusal.generic_spec_image, ``Refusal.generic_spec_roles,
               ``Refusal.generic_safety_predecessor, ``Refusal.generic_safety_difference,
               ``Refusal.generic_safety_width, ``Refusal.generic_safety_signedness,
-              ``Refusal.generic_safety_guard, ``Refusal.generic_safety_transfer,
+              ``Refusal.generic_safety_guard, ``Refusal.generic_safety_transfer, ``Refusal.generic_switch_keys,
               ``Refusal.generic_safety_stale, ``Refusal.generic_safety_gap,
               ``Refusal.generic_safety_alias, ``Refusal.generic_safety_extent,
               ``Refusal.generic_safety_boundary, ``Refusal.generic_safety_resize_rows,
@@ -3412,7 +3424,7 @@ run_cmd
               ``Refusal.ground_hidden_sidecar,
               ``Refusal.wasm_section, ``Refusal.wasm_leb, ``Refusal.wasm_shifted,
               ``Refusal.wasm_call, ``Refusal.wasm_indices, ``Refusal.wasm_relaxed,
-              ``Refusal.wasm_stack, ``Refusal.wasm_bounds, ``Refusal.wasm_choices,
+              ``Refusal.wasm_stack, ``Refusal.wasm_bounds, ``Refusal.wasm_choices, ``Refusal.wasm_payloads,
               ``Refusal.wasm_record, ``Refusal.wasm_reuse,
               ``Refusal.wasm_branch_destination, ``Refusal.wasm_scalar_code,
               ``Refusal.wasm_recursive_call, ``Refusal.wasm_dispatch_pc,

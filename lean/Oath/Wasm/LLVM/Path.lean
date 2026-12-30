@@ -102,11 +102,11 @@ def signaling (f : FP) (x : Nat) := f.infinity < f.mag x && f.mag x < f.nan
 def domain (f : FP) (x : Nat) := x < 2^f.width && !signaling f x
 
 def elide (f : FP) (k a b : Nat) :=
-  domain f a && permits f (floatType f) (f.binary k a b) a
+  domain f a && permits f (floatType f) (f.binary k a b) a (fun _ => canonicalPair f a b)
 
 theorem allowed (h : elide f k a b) : domain f a ∧ Produced f (f.binary k a b) a :=
-  ⟨(Bool.and_eq_true_iff.mp h).1,(scalar_choice f (f.binary_lt ..)).mp
-    (permits_iff.mp (Bool.and_eq_true_iff.mp h).2)⟩
+  ⟨(Bool.and_eq_true_iff.mp h).1,((scalar_choice f (f.binary_lt ..)).mp
+    (permits_iff.mp (Bool.and_eq_true_iff.mp h).2)).produced⟩
 
 theorem reject (h : signaling f a) (lt : k < 21) (b : Nat) :
     elide f k a b = false ∧ ¬Produced f (f.binary k a b) a := by

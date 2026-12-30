@@ -267,7 +267,8 @@ def main (args : List String) : IO Unit := do
       ["links","covered","wide","refused","pool","extent","denied"].all
         (fun n => generic.contains s!"Refusal.batch_release_{n}") do
     throw (IO.userError "incomplete constructive release correspondence or controls")
-  unless ["bits_range","digit_succ","bits_digit","Integer.positive","Integer.encode_range",
+  unless generic.contains "Refusal.generic_switch_keys" &&
+      ["bits_range","digit_succ","bits_digit","Integer.positive","Integer.encode_range",
           "Integer.encode_nat","Integer.encode_value","Integer.halves","Integer.fits_iff",
           "Integer.value_fits","Integer.encode_small","Integer.encode_negative","Integer.value_encode",
           "Integer.representable","Integer.extend_signed","Integer.extend_unsigned","Integer.truncate",
@@ -289,7 +290,8 @@ def main (args : List String) : IO Unit := do
           "slice_lookup","length_step","checked_index","load_iff","load_step","store_step",
           "store_frame","read_after_write","access_invalid","immutable_store","shape_invalid",
           "index_invalid","source_invalid","element_invalid","V31.immutable_refused","V31.borrowed_write",
-          "V31.instruction_action","V31.slice_binding","V31.inout_store","V31.inout_open",
+          "V31.instruction_action","V31.switchKey_iff","V31.switchCases_unique",
+          "V31.slice_binding","V31.inout_store","V31.inout_open",
           "V31.Layout.inout_shape","V31.fill_decode",
           "V31.length_decode","V31.load_decode","V31.store_decode","V31.Layout.wordView_sound","Legacy.index_step",
           "Legacy.fill","Legacy.load","Legacy.store"].all (fun n => generic.contains s!"Oath.BIR.Generic.{n}") &&
@@ -650,18 +652,19 @@ def main (args : List String) : IO Unit := do
         (fun n => generic.contains s!"Refusal.source_numeric_{n}") do
     throw (IO.userError "incomplete constructive floating-point and SIMD source simulation or refusal controls")
   unless ["operands_typed","underflow","mismatch","effect_preserves","chosen_lane","scalar_choice",
+          "ResultLane.produced","ResultLane.free","ResultLane.canonical",
           "reply_choice","Numeric.sign_transport","Memory.read_bound","Memory.load_bound",
           "Memory.replace_bound","Memory.replace_inside","Memory.replace_outside","Memory.store_byte",
           "Memory.copy_bounds","Memory.init_bounds","Memory.growth","validated_body","invoke_typed",
           "start_typed","poison_blocks","abort_poison","Cursor.emit_preserves","Cursor.select_bits",
-          "Cursor.write_fault","Cursor.load_fault","Plan.canonical_next","Plan.resume_typed",
+          "Cursor.write_fault","Cursor.load_fault","Plan.canonical_next","Plan.resume_typed","Plan.Resume.covered",
           "Plan.alternatives","issued","preservation","invalid_stack","returned_types","step_sound",
           "produce_iff","growth_iff","permits_iff","answer_step","drive_path","poisoned_terminal",
           "trap_final","path_typed","run_path","execution","code_range","trap_record"].all
           (fun n => generic.contains s!"Oath.Wasm.{n}") &&
       ["recursive_loop","indirect_start","little_endian","grow_paths","quiet_replies","cold_abi"].all
         (fun n => generic.contains s!"Checks.Wasm.Execution.{n}") &&
-      ["stack","bounds","choices","record","reuse"].all (fun n => generic.contains s!"Refusal.wasm_{n}") do
+      ["stack","bounds","choices","payloads","record","reuse"].all (fun n => generic.contains s!"Refusal.wasm_{n}") do
     throw (IO.userError "incomplete Wasm execution, memory, reply or trap proofs")
   unless ["roundtrip","emitted","binding","compiled","tick_exact","segment_live","target_final",
           "Boundaries.progress","Boundaries.exact_result","expr_value","loop_entry","dispatch_pc",
@@ -703,6 +706,7 @@ def main (args : List String) : IO Unit := do
         (fun n => generic.contains s!"Refusal.wasm_heap_{n}") do
     throw (IO.userError "incomplete structural Wasm heap correspondence or refusal controls")
   unless ["Covers.bind","Runs.bind","produce","arithmetic1","arithmetic2","arithmetic","compare","neg",
+          "Outputs.arithmetic","freshNaN_exact","publish_exact","Outputs.store","folded",
           "abs","math","conversion","select_bits","from_int","saturate","clamp_value","to_int",
           "batch","binary_lanes","select_lanes","sum_cons","fold_run","reduction","Live.assign",
           "Live.gather","lanes_ok","operation_ok","fp_ok","arithmetic_vector","simd_ok","pass_ok",
@@ -842,7 +846,7 @@ def main (args : List String) : IO Unit := do
           "SysV.callee_saved","SysV.read_sp","ByteMap.load_above","Frame.push_above",
           "Frame.push_below","Frame.restore","Frame.prologue_sound","Frame.locals_writable",
           "Frame.frame_unchanged","Frame.slice_unchanged","Frame.preservation","TLS.reset_idle",
-          "TLS.reset_active","TLS.normal_iff","TLS.trap_iff","TLS.sentinel","TLS.wrong_code",
+          "Trap.ordinal_iff","Trap.bound","TLS.reset_active","TLS.normal_iff","TLS.trap_iff","TLS.sentinel","TLS.wrong_code",
           "TLS.blocked","Wrapper.entry_sound","Wrapper.report_sound","Wrapper.clean_exit",
           "Wrapper.caught_exit","Wrapper.trap_stack","Continuation.setjmp_sound",
           "Continuation.returns_twice","Continuation.resumed_saved","Continuation.longjmp_sound",
@@ -916,7 +920,7 @@ def main (args : List String) : IO Unit := do
           "complete","wire"].all (fun n => generic.contains s!"Oath.X64.Structural.DSO.{n}") &&
       ["fields","first","replace","entry_and_getter"].all
         (fun n => generic.contains s!"Checks.X64Shared.{n}") &&
-      ["code","type","writable","shift","zero","bypass","elision","active"].all
+      ["code","type","writable","shift","zero","bypass","reserved","elision","active"].all
         (fun n => generic.contains s!"Refusal.x64_dso_{n}") do
     throw (IO.userError "incomplete x86-64 shared object, wrapper or completeness proofs")
   unless ["choice","all_replies","limited","Expr.bounded","Expr.lower","Expr.folded",

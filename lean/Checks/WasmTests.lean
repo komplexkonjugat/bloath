@@ -55,6 +55,7 @@ def tests : IO Unit := do
   require "Wasm: invalid operand and label types" Execution.badStacks
   require "Wasm: memory and indirect call traps" Execution.badMemory
   require "Wasm: signaling NaN, sign edit and bad lane" Execution.badChoices
+  require "Wasm: canonical results for 0/0 and canonical input lanes" Execution.badPayloads
   require "Wasm: wrong trap code, origin, function or reserved word" Execution.badRecords
   require "Wasm: poisoned instance" Execution.noReuse
   IO.println "Checked Wasm typed execution, recursion, memory, NaN choices, trap records and poisoning"

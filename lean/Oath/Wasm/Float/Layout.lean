@@ -140,9 +140,10 @@ structure Chunk where
   value : Item
 
 def alias (t : Item) : Chunk := ⟨[],0,t⟩
-def scalar (n w : Nat) (code : Seq) : Chunk := ⟨code ++ save n,1,.num w (.localAt n)⟩
-def lanes (n : Nat) (ty : List Atom → Item) (ss : List Seq) : Chunk :=
-  ⟨scatter n ss,ss.length,ty (indices n ss.length)⟩
+def scalar (n w : Nat) (code : Seq) (fmt : Option FP) : Chunk :=
+  ⟨commit code n fmt,1,.num w (.localAt n)⟩
+def lanes (n : Nat) (ty : List Atom → Item) (ss : List Seq) (fmt : Option FP) : Chunk :=
+  ⟨scatter fmt n ss,ss.length,ty (indices n ss.length)⟩
 
 -- A chunk produces exactly the specified set of source values. Keep
 -- both directions so continuation proofs need no selection principle.
@@ -157,25 +158,25 @@ theorem alias_ok {p : Datum → Prop} (h : Represents c ls n item v) (eq : ∀ u
   ⟨Unit,fun _ => True,fun _ => ls,fun _ => v,Exact.nil,fun _ _ => ⟨fun a => a,h⟩,
    fun u => (eq u).trans ⟨fun e => ⟨(),trivial,e⟩,fun ⟨_,_,e⟩ => e⟩⟩
 
-theorem scalar_ok {p : Datum → Prop} {rel : Nat → Prop} {code : Seq}
-    (types : slots c n 1) (run : Yields c ls code rel) (cap : w ≤ 64)
+theorem scalar_ok {p : Datum → Prop} {rel : Nat → Prop} {code : Seq} {fmt : Option FP}
+    (types : slots c n 1) (run : Outputs c ls code fmt rel) (cap : w ≤ 64)
     (small : ∀ a, rel a → a < 2^w)
     (eq : ∀ v, p v ↔ ∃ a, rel a ∧ v = .word a) :
-    Computes c ls n (scalar n w code) p := by
+    Computes c ls n (scalar n w code fmt) p := by
   have ty := of_decide_eq_true (Bool.and_eq_true_iff.mp types).1
-  refine ⟨Nat,rel,fun a => put ls n (raw a),Datum.word,run.post (fun _ _ => write ty),?_,eq⟩
+  refine ⟨Nat,rel,fun a => put ls n (raw a),Datum.word,run.store ty,?_,eq⟩
   intro a ha
   have lt := small a ha
   exact ⟨fun h => h.bump a,a,rfl,Heap.fresh ty (Nat.lt_of_lt_of_le lt
     (Nat.pow_le_pow_right (by decide) cap)),lt⟩
 
 theorem lanes_ok {p : Datum → Prop} {rel : Nat → Nat → Prop} {ss : List Seq}
-    {ty : List Atom → Item} {mk : List Nat → Datum}
-    (types : slots c n ss.length) (run : Paired (Ready c ls n rel) ss as)
+    {ty : List Atom → Item} {mk : List Nat → Datum} {fmt : Option FP}
+    (types : slots c n ss.length) (run : Paired (Ready c ls n fmt rel) ss as)
     (cap : w ≤ 64) (small : ∀ zs, Paired rel as zs → ∀ a ∈ zs, a < 2^w)
     (rep : ∀ zs xs ls m, Data c ls m w xs zs → Represents c ls m (ty xs) (mk zs))
     (eq : ∀ v, p v ↔ ∃ zs, Paired rel as zs ∧ v = mk zs) :
-    Computes c ls n (lanes n ty ss) p := by
+    Computes c ls n (lanes n ty ss fmt) p := by
   refine ⟨List Nat,Paired rel as,place ls n,mk,batch run types,?_,eq⟩
   intro zs h
   have len := run.length_eq.trans h.length_eq

@@ -284,7 +284,7 @@ theorem corresponds (ok : invoke bir elf name h ρ m sidecar = some r) :
   exact GroundProgress.reflects (sound ok).source ((sound ok).target stale) path out mode
 
 theorem sentinel (call : Invocation c h ρ m r) (fail : r.answer = .trap k) :
-    value c.abi r.cpu = some 0 ∧ get c.image h r.cpu = some (k+1) ∧
+    value c.abi r.cpu = some 0 ∧ get c.image h r.cpu = some (Trap.code k) ∧
       get c.image h r.cpu ≠ some 0 := by
   obtain ⟨_,_,_,_,_,_,_,wire,value,seen⟩ := call.observed
   rw [fail] at seen

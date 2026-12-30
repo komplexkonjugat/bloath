@@ -77,11 +77,24 @@ def growOK : Bool :=
   (execute pages [103] [word .i32 1] [.usual,.denyGrowth]).any fun s =>
     returned 0xffffffff s && (s.store.memory.any fun m => m.pages == 1)
 
+-- f32x4.div: 0/0, qNaN:7/0, -canonical/0, 0/sNaN:5.
+-- Only lanes one and three allow a freely chosen quiet payload.
+def mixedNaNs : Bytes :=
+  [0,97,115,109,1,0,0,0,1,5,1,96,0,1,127,3,2,1,0,7,5,1,1,109,0,0,10,47,1,45,0,
+   253,12,0,0,0,0,7,0,192,127,0,0,192,255,0,0,0,0,253,12,0,0,0,0,0,0,0,0,0,0,0,0,5,0,128,255,
+   253,231,1,253,31,1,188,11]
+
+def mixedReply (a c : Nat) := execute mixedNaNs [109] [] [.usual,.usual,
+  .payload (pack 32 [a,0xffc00002,c,0x7fc00123])]
+
 def choicesOK : Bool :=
   (execute arithmetic [102] []).any (returned 0x7fc00000) &&
-  (execute arithmetic [102] [] [.usual,.usual,.payload 0xffc00001]).any (returned 0x7fc00001) &&
+  (execute arithmetic [102] [] [.usual,.usual,.payload 0xffc00000]).any (returned 0x7fc00000) &&
+  (execute (((arithmetic.set 37 7).set 39 192).set 40 127) [102] []
+    [.usual,.usual,.payload 0xffc00001]).any (returned 0x7fc00001) &&
   (execute arithmetic [118] [] [.usual,.usual,.usual,.usual,
-    .payload (pack 32 [0x7fc00003,0xffc00002,0xffc00001,0x7fc00000])]).any (returned 0xffc00002) &&
+    .payload (pack 32 [0x7fc00000,0xffc00000,0xffc00000,0x7fc00000])]).any (returned 0xffc00000) &&
+  (mixedReply 0xffc00000 0x7fc00000).any (returned 0xffc00002) &&
   (execute vector [118] []).any (returned 0x803fffbf)
 
 def abiOK : Bool :=
@@ -109,6 +122,12 @@ def badChoices : Bool :=
   (execute arithmetic [102] [] [.usual,.usual,.usual,.payload 0xffc00001]).isNone &&
   (execute arithmetic [118] [] [.usual,.usual,.usual,.usual,
     .payload (pack 32 [0x7fc00003,0xffc00002,0,0x7fc00000])]).isNone
+
+def badPayloads : Bool :=
+  (execute arithmetic [102] [] [.usual,.usual,.payload 0xffc00001]).isNone &&
+  (execute arithmetic [118] [] [.usual,.usual,.usual,.usual,
+    .payload (pack 32 [0x7fc00000,0xffc00002,0xffc00000,0x7fc00000])]).isNone &&
+  (mixedReply 0xffc00001 0x7fc00000).isNone && (mixedReply 0xffc00000 0x7fc00001).isNone
 
 def badRecords : Bool :=
   [(48,8),(55,18),(62,2),(69,1)].all fun (i,x) =>

@@ -25,14 +25,14 @@ def operation (d : Map) : FP.Op → Option Seq
 
 def fp (d : Map) (op : FP.Op) : Option Chunk := do
   guard (width op.width)
-  return scalar d.top op.width (← operation d op)
+  return scalar d.top op.width (← operation d op) op.arithmetic
 
 variable {d : Map} {c : Site} {ls : Locals} {s : BIR.Generic.State} {op : FP.Op}
   {code : Seq} {q : Chunk}
 
 theorem operation_ok (h : Live d c ls s.frame.get) (w : width op.width)
     (low : operation d op = some code) :
-    ∃ a, op.eval s = some a ∧ Yields c ls code (op.Choice a) := by
+    ∃ a, op.eval s = some a ∧ Outputs c ls code op.arithmetic (op.Choice a) := by
   cases op with
   | move f src take =>
     obtain ⟨_,get,eq⟩ := Option.bind_eq_some_iff.mp low

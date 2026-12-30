@@ -83,8 +83,9 @@ private def machine (host : Oath.Wasm.Structural.Heap.Service) : Nat → State �
     if s.stopped then return s
     let next ← match issue s with
       | some plan@(.produce _ .f32 .f32 x) =>
-        plan.answer (if x == FP.f32.nan then .payload quietBits else .usual)
-      | some plan => plan.answer .usual
+        plan.answer s.control (if x == FP.f32.nan && !s.control.requirements .f32 0 then
+          .payload quietBits else .usual)
+      | some plan => plan.answer s.control .usual
       | none => Oath.Wasm.Structural.Heap.resume host s
     machine host n next
 

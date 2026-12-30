@@ -1,4 +1,4 @@
-import Oath.Wasm.Float.Stack
+import Oath.Wasm.Float.Publish
 
 /- Shared scalar and per-lane lowering. In particular there is no
    operand-dependent rewrite on the four arithmetic instructions. -/
@@ -7,9 +7,6 @@ open BIR.Generic (FP Produced)
 open Linear (Seq raw_bits flag_bits)
 open Heap (Atom Known)
 set_option backward.match.sparseCases false
-
-abbrev Yields (c : Site) (ls : Locals) (s : Seq) (p : Nat → Prop) :=
-  Runs c ls [] s p (fun _ => ls) (fun a => [raw a])
 
 def arithOp (f : FP) (k : Nat) := (if f = .f32 then 0x92 else 0xa0) + (k-16)
 def cmpOp (f : FP) (k : Nat) :=
@@ -34,8 +31,8 @@ def select (cond x y : Atom) :=
 
 variable {c : Site} {ls : Locals} {a b k n bit : Nat} {f g : FP} {x y mask : Atom} {s : Seq}
 
-theorem exact_word (e : Exact c ls [] s ls [raw a]) : Yields c ls s (Eq a) :=
-  (e.only (z := a)).map (fun i h => ⟨i,h,rfl,by cases h; rfl⟩)
+theorem exact_word (e : Exact c ls [] s ls [raw a]) : Outputs c ls s none (Eq a) :=
+  Outputs.exact <| (e.only (z := a)).map (fun i h => ⟨i,h,rfl,by cases h; rfl⟩)
     (fun j h => ⟨j,h,rfl,by cases h; rfl⟩)
 
 theorem arithmetic_op (f : FP) (a b : Nat) (h : 16 ≤ k ∧ k ≤ 19) :
@@ -75,10 +72,14 @@ theorem math_op (f : FP) (a : Nat) (h : k < 5) (ne : k ≠ 1) :
   rcases this with rfl|rfl|rfl|rfl <;> cases f <;> exact ⟨rfl,rfl⟩
 
 theorem calculate (ha : a < 2^f.width) (hb : b < 2^f.width) (h : 16 ≤ k ∧ k ≤ 19) :
-    Runs c ls [bits f b,bits f a] (arith f k) (Produced f (f.binary k a b))
+    Runs c ls [bits f b,bits f a] (arith f k) (ResultLane f (canonicalPair f a b) (f.binary k a b))
       (fun _ => ls) (fun v => [bits f v]) := by
   obtain ⟨eff,op⟩ := arithmetic_op f a b h
-  exact arithmetic2 eff (by rw [bit_value ha,bit_value hb]; exact op) (f.binary_lt ..)
+  have eq : Numeric.two (arithOp f k) (bits f a).bits (bits f b).bits =
+      .arithmetic f (f.binary k a b) := by rw [bit_value ha,bit_value hb]; exact op
+  have go := arithmetic2 (c := c) (ls := ls) (xs := []) eff eq (f.binary_lt ..)
+  rw [bit_value ha,bit_value hb] at go
+  exact go
 
 theorem comparison (ha : a < 2^f.width) (hb : b < 2^f.width) (h : 21 ≤ k ∧ k ≤ 26) :
     Exact c ls [bits f b,bits f a] [(.numeric (cmpOp f k),[floatType f,floatType f])]
@@ -98,10 +99,11 @@ theorem comparison (ha : a < 2^f.width) (hb : b < 2^f.width) (h : 21 ≤ k ∧ k
 
 theorem arithmetic (left : Known c ls n x a) (right : Known c ls n y b)
     (ha : a < 2^f.width) (hb : b < 2^f.width) (h : 16 ≤ k ∧ k ≤ 19) :
-    Yields c ls (binary f k x y) (Produced f (f.binary k a b)) := by
+    Outputs c ls (binary f k x y) (some f) (Produced f (f.binary k a b)) := by
   rw [binary,ite_eq_right (Nat.not_le.mpr (Nat.lt_of_le_of_lt h.2 (by decide : 19 < 21)))]
-  exact (((read_float left ha).seq (read_float right hb)).pre (calculate ha hb h)).post
-    (fun _ choice => .pack (chosen (f.binary_lt ..) choice))
+  exact Outputs.arithmetic ((((read_float left ha).seq (read_float right hb)).pre
+    (calculate ha hb h)).post (fun _ choice => .pack (chosen (f.binary_lt ..) choice.produced)))
+      (f.binary_lt ..) (.inl rfl) (fun _ choice => choice.produced)
 
 theorem compare (left : Known c ls n x a) (right : Known c ls n y b)
     (ha : a < 2^f.width) (hb : b < 2^f.width) (h : 21 ≤ k ∧ k ≤ 26) :
@@ -127,22 +129,24 @@ theorem abs (v : Known c ls n x a) (small : a < 2^f.width) :
   exact ((read_float v small).seq (unary op eq)).seq (.pack (f.math_lt ..))
 
 theorem math (v : Known c ls n x a) (small : a < 2^f.width) (h : k < 5) (ne : k ≠ 1) :
-    Yields c ls (monadic f (mathOp f k) x) (Produced f (f.math k a)) := by
+    Outputs c ls (monadic f (mathOp f k) x) (some f) (Produced f (f.math k a)) := by
   obtain ⟨eff,op⟩ := math_op f a h ne
   have eq : Numeric.one (mathOp f k) (bits f a).bits = .arithmetic f (f.math k a) := by
     rw [bit_value small]; exact op
-  exact ((read_float v small).pre (arithmetic1 eff eq (f.math_lt ..))).post
-    (fun _ choice => .pack (chosen (f.math_lt ..) choice))
+  exact Outputs.arithmetic (((read_float v small).pre (arithmetic1 eff eq (f.math_lt ..))).post
+    (fun _ choice => .pack (chosen (f.math_lt ..) choice.produced)))
+      (f.math_lt ..) (.inl rfl) (fun _ choice => choice.produced)
 
 theorem conversion (v : Known c ls n x a) (small : a < 2^f.width) (ne : f ≠ g) :
-    Yields c ls (convert f g x) (Produced g (f.convert g a)) := by
+    Outputs c ls (convert f g x) (some g) (Produced g (f.convert g a)) := by
   let op := if f = .f32 then 0xbb else 0xb6
   have eff : Numeric.effect op = some (Numeric.unary (floatType f) (floatType g)) := by
     cases f <;> cases g <;> first | contradiction | rfl
   have eq : Numeric.one op (bits f a).bits = .arithmetic g (f.convert g a) := by
     rw [bit_value small]; cases f <;> cases g <;> first | contradiction | rfl
-  exact ((read_float v small).pre (arithmetic1 eff eq (f.convert_lt ..))).post
-    (fun _ choice => .pack (chosen (f.convert_lt ..) choice))
+  exact Outputs.arithmetic (((read_float v small).pre (arithmetic1 eff eq (f.convert_lt ..))).post
+    (fun _ choice => .pack (chosen (f.convert_lt ..) choice.produced)))
+      (f.convert_lt ..) (.inl rfl) (fun _ choice => choice.produced)
 
 theorem select_bits (m : Known c ls n mask bit) (left : Known c ls n x a)
     (right : Known c ls n y b) (small : bit < 2) :

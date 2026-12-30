@@ -317,6 +317,8 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Generic.source_invalid
 #print axioms Oath.BIR.Generic.element_invalid
 #print axioms Oath.BIR.Generic.V31.instruction_action
+#print axioms Oath.BIR.Generic.V31.switchKey_iff
+#print axioms Oath.BIR.Generic.V31.switchCases_unique
 #print axioms Oath.BIR.Generic.V31.immutable_refused
 #print axioms Oath.BIR.Generic.V31.borrowed_write
 #print axioms Oath.BIR.Generic.V31.slice_binding
@@ -1423,6 +1425,9 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.Wasm.mismatch
 #print axioms Oath.Wasm.effect_preserves
 #print axioms Oath.Wasm.chosen_lane
+#print axioms Oath.Wasm.ResultLane.produced
+#print axioms Oath.Wasm.ResultLane.canonical
+#print axioms Oath.Wasm.ResultLane.free
 #print axioms Oath.Wasm.scalar_choice
 #print axioms Oath.Wasm.reply_choice
 #print axioms Oath.Wasm.Numeric.sign_transport
@@ -1445,6 +1450,7 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.Wasm.Cursor.write_fault
 #print axioms Oath.Wasm.Cursor.load_fault
 #print axioms Oath.Wasm.Plan.canonical_next
+#print axioms Oath.Wasm.Plan.Resume.covered
 #print axioms Oath.Wasm.Plan.resume_typed
 #print axioms Oath.Wasm.Plan.alternatives
 #print axioms Oath.Wasm.issued
@@ -1687,6 +1693,11 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.Wasm.Structural.Float.produce
 #print axioms Oath.Wasm.Structural.Float.arithmetic1
 #print axioms Oath.Wasm.Structural.Float.arithmetic2
+#print axioms Oath.Wasm.Structural.Float.Outputs.arithmetic
+#print axioms Oath.Wasm.Structural.Float.freshNaN_exact
+#print axioms Oath.Wasm.Structural.Float.publish_exact
+#print axioms Oath.Wasm.Structural.Float.Outputs.store
+#print axioms Oath.Wasm.Structural.Float.folded
 #print axioms Oath.Wasm.Structural.Float.arithmetic
 #print axioms Oath.Wasm.Structural.Float.compare
 #print axioms Oath.Wasm.Structural.Float.neg
@@ -2370,6 +2381,8 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.X64.Frame.slice_unchanged
 #print axioms Oath.X64.Frame.preservation
 #print axioms Oath.X64.TLS.reset_idle
+#print axioms Oath.X64.Trap.ordinal_iff
+#print axioms Oath.X64.Trap.bound
 #print axioms Oath.X64.TLS.reset_active
 #print axioms Oath.X64.TLS.normal_iff
 #print axioms Oath.X64.TLS.trap_iff

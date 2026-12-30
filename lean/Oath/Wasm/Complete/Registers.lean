@@ -217,6 +217,8 @@ theorem Pair.step (h : Bound a b f) (same : Pair a b f s t) (go : Step s u) :
     ∃ v, Step t v ∧ Pair a b f u v := by
   have plans := same.issues h
   obtain ⟨p,hit,next⟩ := go
+  have inputs : s.control = t.control := by cases same <;> rfl
+  rw [inputs] at next
   rw [hit] at plans
   generalize eq : issue t = dst at plans
   cases plans with

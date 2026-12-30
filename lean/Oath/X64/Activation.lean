@@ -172,7 +172,7 @@ structure Result where
 
 def codeOf : Outcome → Nat
   | .normal _ => 0
-  | .trap k => k+1
+  | .trap k => Trap.code k
 
 def finish (e : Image) (xs : Frames) (out : Machine) (i : Config) : Option Result := do
   guard (out.core.pc = e.stop ∧ xs.stack.isEmpty = true)
@@ -224,7 +224,7 @@ theorem Exit.value (ok : Exit e i r) (normal : r.answer = .normal word) :
 
 theorem Exit.trap {tag : Nat} (ok : Exit e i r) (caught : r.answer = .trap tag) :
     r.out.core.regs.read GP.rax = some 0 ∧
-    ∃ t, e.tls.read r.out.core.mem = some t ∧ t.inTrap = false ∧ t.code = tag+1 ∧
+    ∃ t, e.tls.read r.out.core.mem = some t ∧ t.inTrap = false ∧ t.code = Trap.code tag ∧
       t.observe 0 ≠ some (.normal 0) := by
   obtain ⟨_,_,_,_,_,_,report⟩ := ok.frame
   rw [caught] at report
