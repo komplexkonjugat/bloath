@@ -262,6 +262,25 @@ private def validAttr (a : Attribute) : Bool :=
   | [k],[(none,.name v)] => k == bytes "inline" && ["always","never"].any (bytes · == v)
   | _,_ => false
 
+private def exportScalar : Form → Bool
+  | .boolean | .int .. | .float .. => true
+  | _ => false
+
+-- Blood's C ABI admits fixed arrays and small numeric vectors inside
+-- a flat slice. The supported nominal types have no C representation.
+private def flatElement (ts : Types) : Nat → Idx → Bool
+  | 0,i => (byIndex ts i).any (fun c => exportScalar c.form)
+  | depth+1,i => (byIndex ts i).any fun c =>
+    match c.form with
+    | .array elem n => n != 0 && flatElement ts depth elem
+    | .lanes bits count false => [2,4,8,16].contains count && bits*count ≤ 128
+    | f => exportScalar f
+
+private def exportParam (ts : Types) (mode : Binder) (f : Form) : Bool :=
+  mode != .move && match f with
+    | .slice elem => flatElement ts 16 elem
+    | _ => exportScalar f
+
 def specialize (d : Located) (args : List Idx) : Check Job := do
   match d.decl.item with
   | .function f =>
@@ -269,17 +288,23 @@ def specialize (d : Located) (args : List Idx) : Check Job := do
     guard (attrs.all validAttr)
     let keys := attrs.filterMap fun a => a.path.head?
     guard (Reader.distinct keys && !(keys.contains (bytes "inline") && keys.contains (bytes "cold")))
+    let exported := keys.contains (bytes "export")
+    guard (!exported || f.generics.isEmpty)
     guard (f.origins.isNone && f.needs.isNone && f.fails.isNone)
     let env := Scope.mk d.origin (← instantiation f.generics args)
     let ps ← f.params.mapM fun p => do
       guard (p.initial.isNone && p.attrs.isEmpty)
       let i ← env.typeOf p.ty
-      guard (p.access == .view || !borrowed (← get).types i)
+      if exported then guard (exportParam (← get).types p.access (← form i))
+      else guard (p.access == .view || !borrowed (← get).types i)
       return Input.mk (spelling p.name) p.access i
     let ret ← match f.result with
       | some ty => env.typeOf ty
       | none => intern .unit
     guard (!borrowed (← get).types ret)
+    if exported then
+      let result ← form ret
+      guard (result == .unit || exportScalar result)
     return ⟨d,env,⟨d.symbol,args,ps,ret,false⟩⟩
   | .constant ty _ =>
     guard (args.isEmpty && d.decl.attrs.isEmpty)

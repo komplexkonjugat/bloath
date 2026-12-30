@@ -62,7 +62,7 @@ private def build (op : Op) (items : List Code) : Code :=
   ⟨1+(items.map Code.size).sum,fun o => combine o op (series items (o+1)),none⟩
 
 private def allocate (op : Nat → Op) (items : List Code) : Code :=
-  ⟨1+(items.map Code.size).sum,fun o => combine o (op o) (series items (o+1)),none⟩
+  ⟨1+(items.map Code.size).sum,fun o => intrinsic o (op o) (series items (o+1)),none⟩
 
 -- Resolution numbers field subtrees by name. Evaluation still follows
 -- the written order, and packing subsequently follows declaration order.
@@ -114,9 +114,7 @@ private def binary (ts : Types) (key : Bytes) (a b : Typed) : Read Code := do
     guard (key == bytes "==")
     return build .same [a.toCode,b.toCode]
   let some (.number t) := Scalar.scalarType ts a.ty | failure
-  let op ← match Scalar.wrapMethod key with
-    | some k => pure (Scalar.Op.binary t k)
-    | none => need (Scalar.operator key t)
+  let op ← need (Scalar.operator key t)
   let n := 1+a.size+b.size
   if a.ty == b.ty then return build (.calc op) [a.toCode,b.toCode]
   let some (.number u) := Scalar.scalarType ts b.ty | failure
@@ -331,7 +329,13 @@ where
       let b ← sub j true
       let (i,seq,staged) ← sequence ts a
       let atIndex := fun o => b.atId (o+1+a.size)
-      return ⟨1+a.size+b.size,fun o => access o i seq staged (some (atIndex o)),some (.index i seq atIndex)⟩
+      let leaf := match b.place with
+        | some (.localId j _) | some (.field j _) => some j
+        | _ => none
+      -- Assignment evaluates atIndex eagerly. Only a value operand
+      -- can carry the pending chain across its siblings.
+      return ⟨1+a.size+b.size,fun o => access o i seq staged (some (atIndex o)) leaf,
+        some (.index i seq atIndex)⟩
     | .method a key [] [] =>
       let u ← sub a false
       if key == bytes "len" then
@@ -344,10 +348,13 @@ where
     | .method a key [] [(.view,none,b)] =>
       let u ← sub a false
       let v ← sub b true
-      if (Scalar.wrapMethod key).isSome then return ← binary ts key u v
-      let (i,seq,staged) ← sequence ts u
       let arg := fun o => v.atId (o+1+u.size)
       let n := 1+u.size+v.size
+      if let some op := Scalar.wrapMethod key then
+        let some (.number t) := Scalar.scalarType ts u.ty | failure
+        guard (u.ty == v.ty)
+        return ⟨n,fun o => intrinsic o (.calc (.binary t op)) [u.atId (o+1),arg o],none⟩
+      let (i,seq,staged) ← sequence ts u
       if key == bytes "byte" then return ⟨n,fun o => access o i seq staged (some (arg o)),none⟩
       let .vec w := seq | failure
       let .store dst ← pop | failure

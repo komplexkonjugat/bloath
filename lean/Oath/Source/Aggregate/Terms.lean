@@ -16,10 +16,10 @@ structure Exits where
 
 abbrev Run := Exits → Env → List Nat → Cont → Flow
 
--- An indexed place has two effects. Forming it evaluates the index
--- exactly once. Consuming it borrows the buffer and checks the bounds.
+-- Compute the first non-place index once. Each enclosing indexed
+-- place contributes a root and a load to the pending chain.
 structure IndexedPlace where
-  root : Nat
+  roots : List Nat
   index : Run
   load : Value → Run
 
@@ -81,9 +81,8 @@ def arguments (e : Exits) (after : List Nat) (k : Env → List Value → Flow) :
   | a::rest,s => a.run e s (rest.flatMap Term.uses ++ after) fun u v =>
     arguments e after (fun w vs => k w (v::vs)) rest u
 
--- Settle operands in source order. A later write to the same resolved
--- slot makes the current load eager. Otherwise keep its owner live
--- through the sibling computations and consume pending loads in order.
+-- A write to any root still read by a place forces the entire chain
+-- in its own gap. Otherwise keep every owner live across the siblings.
 private def prepare (e : Exits) (after : List Nat) (k : Env → List Term → Flow) :
     List Term → Env → Flow
   | [],s => k s []
@@ -91,13 +90,13 @@ private def prepare (e : Exits) (after : List Nat) (k : Env → List Term → Fl
     let keep := rest.flatMap Term.uses ++ after
     match a.place with
     | some p =>
-      if rest.any (fun t => t.writes.contains p.root) then
+      if rest.any (fun t => p.roots.any t.writes.contains) then
         a.run e s keep fun u v =>
           prepare e after (fun w ts => k w (constant v::ts)) rest u
       else
-        p.index e s (p.root::keep) fun u v =>
-          let load : Term := {uses := [p.root],run := p.load v}
-          prepare e (p.root::after) (fun w ts => k w (load::ts)) rest u
+        p.index e s (p.roots ++ keep) fun u v =>
+          let load : Term := {uses := p.roots,run := p.load v}
+          prepare e (p.roots ++ after) (fun w ts => k w (load::ts)) rest u
     | none => a.run e s keep fun u v =>
       prepare e after (fun w ts => k w (constant v::ts)) rest u
 
@@ -112,9 +111,15 @@ def combine (o : Nat) (op : Op) (args : List Term) : Term :=
 def unary (o : Nat) (op : Scalar.Op) (a : Term) : Term :=
   ⟨a.uses,fun e s after k => a.run e s after fun u v => perform o (.calc op) [v,v] u k,false,a.writes,none⟩
 
+-- Calls consume the receiver and each argument in its own gap, including
+-- calls implemented directly by a scalar operation or allocation.
+def intrinsic (o : Nat) (op : Op) (args : List Term) : Term :=
+  ⟨args.flatMap Term.uses,fun e s after k =>
+    arguments e after (fun u vs => perform o op vs u k) args s,false,args.flatMap Term.writes,none⟩
+
 def invoke (o : Nat) (g : Symbol) (args : List Term) : Term :=
   ⟨args.flatMap Term.uses,fun e s after k =>
-    operands e after (fun u vs => e.call o g vs (k u)) args s,false,args.flatMap Term.writes,none⟩
+    arguments e after (fun u vs => e.call o g vs (k u)) args s,false,args.flatMap Term.writes,none⟩
 
 -- Blood checks the initialization extent before constructing the
 -- backing array. Both operands must be the source count.
@@ -132,7 +137,15 @@ def lastUse (e : Exits) (s : Env) (i : Nat) (after : List Nat) (k : Cont) (v : V
   if e.owners.contains i && !after.contains i then discharge s (fun w => k w v) [i]
   else k s v
 
-def access (o i : Nat) (seq : Sequence) (staged : Bool) (index : Option Term) : Term :=
+private def indexed (i : Nat) (ix : Term) (leaf : Option Nat) (load : Value → Run) : IndexedPlace :=
+  match ix.place with
+  | none => ⟨i::leaf.toList,ix.run,load⟩
+  | some inner =>
+    ⟨i::inner.roots,inner.index,fun v e s after k =>
+      inner.load v e s (i::after) fun u j => load j e u after k⟩
+
+def access (o i : Nat) (seq : Sequence) (staged : Bool) (index : Option Term)
+    (leaf : Option Nat := none) : Term :=
   let load : List Value → Run := fun vs e s after k =>
     match s.lookup i with
     | none => .outside
@@ -144,8 +157,8 @@ def access (o i : Nat) (seq : Sequence) (staged : Bool) (index : Option Term) : 
   match index with
   | none => {uses := [i],run := load []}
   | some ix =>
-    -- str.byte is a method call, not an indexed place.
-    let pending := if seq == .text then none else some (IndexedPlace.mk i ix.run (fun v => load [v]))
+    -- str.byte consumes its argument immediately.
+    let pending := if seq == .text then none else some (indexed i ix leaf (fun v => load [v]))
     ⟨i::ix.uses,fun e s after k =>
       ix.run e s (i::after) fun u v => load [v] e u after k,false,ix.writes,pending⟩
 

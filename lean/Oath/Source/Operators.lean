@@ -123,10 +123,20 @@ private structure CountType where
   unary : Bool
   fuel : Nat
 
+-- The checked divisor has the origin of its final value, even after
+-- statements. Inside a literal expression Blood only peels blocks
+-- containing a single expression. Peeling precedes the fold's visit count.
+private def blockValue (tail : Bool) : Nat → Expr → Expr
+  | n+1,e@(.block es) =>
+    match es.getLast? with
+    | some v => if tail || es.length == 1 then blockValue tail n v else e
+    | none => e
+  | _,e => e
+
 private def countType : Nat → Nat → Expr → Option CountType
   | 0,_,_ | _,0,_ => none
   | depth+1,fuel+1,e => do
-    match e with
+    match blockValue false maxDepth e with
     | .literal v =>
       let suffix := (numeral v).2
       if suffix.isEmpty then return ⟨none,false,fuel⟩
@@ -151,7 +161,7 @@ private def countType : Nat → Nat → Expr → Option CountType
 private def literalInteger (t : BIR.Generic.Integer) : Nat → Nat → Expr → Option (Nat × Nat)
   | 0,_,_ | _,0,_ => none
   | depth+1,fuel+1,e => do
-    match e with
+    match blockValue false maxDepth e with
     | .literal v =>
       let f := Form.int t.bits t.signed
       let (actual,n) ← checkedLiteral v (some f)
@@ -186,7 +196,8 @@ def binaryType (op : Bytes) (a b : Idx) (right : Expr) : Check Idx := do
   guard (a == b)
   if let .int w signed := f then
     if isOp op ["/","%"] then
-      guard (!(literalInteger ⟨w,signed⟩ 17 128 right).any (·.1 == 0))
+      let origin := blockValue true maxDepth right
+      guard (!(literalInteger ⟨w,signed⟩ 17 128 origin).any (·.1 == 0))
   if isOp op ["||","&&"] then
     guard (f matches .boolean)
     return a

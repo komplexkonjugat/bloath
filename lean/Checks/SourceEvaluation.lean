@@ -86,6 +86,7 @@ private def places : List Example := Id.run do
   let start := "let a = [0u8; 4]; a[1] = 9; let n = 9u8; "
   let ops : List Example := operators.map fun (name,op,bits) =>
     Example.mk name s!"{start}a[i] {op} (n / d)" bits false true
+  let nested := "let idx = [9u64, 1u64, 2u64, 3u64]; let a = [0u8; 4]; a[1] = 9; "
   return ops ++ [
     ⟨"vector","let a = Vec.filled(4,9u8); let n = 9u8; a[i] ^ (n / d)",10,false,false⟩,
     ⟨"pair",start ++ "let t = (a[i], n / d); t.0 ^ t.1",10,false,false⟩,
@@ -96,10 +97,28 @@ private def places : List Example := Id.run do
     ⟨"reversed",start ++ "(n / d) ^ a[i]",10,false,true⟩,
     ⟨"store",start ++ "a[i] = n / d; a[i]",3,false,true⟩,
     ⟨"string_byte","let a = \"abcd\"; a.byte(i) ^ (9u8 / d)",97,true,false⟩,
-    ⟨"index_first",start ++ "a[i + 1] ^ (n / d)",3,false,true⟩]
+    ⟨"index_first",start ++ "a[i + 1] ^ (n / d)",3,false,true⟩,
+    -- Calls load each argument before the next, including a dot receiver.
+    ⟨"call_array",start ++ "take_u8(a[i], 9u8 / d)",10,true,true⟩,
+    ⟨"call_vec","let a = Vec.filled(4, 9u8); take_u8(a[i], 9u8 / d)",10,true,false⟩,
+    ⟨"call_middle",start ++ "take3(1u8, a[i], 9u8 / d)",11,true,true⟩,
+    ⟨"wrap_add",start ++ "a[i].wrapping_add(n / d)",12,true,true⟩,
+    ⟨"wrap_sub",start ++ "a[i].wrapping_sub(n / d)",6,true,true⟩,
+    ⟨"wrap_mul",start ++ "a[i].wrapping_mul(n / d)",27,true,true⟩,
+    ⟨"fill_count","let a = [4u64; 4]; let v = Vec.filled(a[i], 9u8 / d); v[0]",3,true,false⟩,
+    -- Bare nested places stay pending. Computing an index, writing to
+    -- either owner or evaluating an assignment target forces a read.
+    ⟨"nested",nested ++ "a[idx[i]] ^ (9u8 / d)",10,false,true⟩,
+    ⟨"nested_vec","let idx = Vec.filled(4, 9u64); idx[1] = 1; let a = [0u8; 4]; \
+      a[1] = 9; a[idx[i]] ^ (9u8 / d)",10,false,false⟩,
+    ⟨"compound",nested ++ "a[idx[i] + 0] ^ (9u8 / d)",10,true,true⟩,
+    ⟨"write_inner",nested ++ "a[idx[i]] ^ { idx[1] = 2; 9u8 / d }",10,true,true⟩,
+    ⟨"write_outer",nested ++ "a[idx[i]] ^ { a[1] = 7; 9u8 / d }",10,true,true⟩,
+    ⟨"nested_store",nested ++ "a[idx[i]] = 9u8 / d; a[1]",3,true,true⟩]
 
 private def program : String := Id.run do
-  let mut text := "namespace sample\npub struct Both { first:u8, second:u8 }\n"
+  let mut text := "namespace sample\npub struct Both { first:u8, second:u8 }\n\
+    fn take_u8(x:u8,y:u8)->u8 { x ^ y }\nfn take3(x:u8,y:u8,z:u8)->u8 { x ^ y ^ z }\n"
   for (name,body,_) in floats do
     text := s!"{text}@export(\"{name}\")\npub fn {name}(x:f32)->f32 \{ {body} }\n"
   for p in places do
@@ -114,12 +133,16 @@ private def observe : Nat → Aggregate.State → Option (Nat × Nat × Option N
 
 private def runPlace (s : Selection) (mixed : Bool) (ts : List Trial) : IO Unit := do
   let r := if mixed then resolve s else Aggregate.elaborateSource s
-  let some r := r | throw (IO.userError "place resolution")
+  let some r := r | throw (IO.userError s!"place resolution {mixed} {repr ts.head?}")
   let ids := r.program.types.zipIdx.map fun (_,i) => (i,i)
   let read := if mixed then Aggregate.mixedSource else Aggregate.source
   let some db := read s r.program ids | throw (IO.userError s!"place recovery {mixed} {repr ts.head?}")
   let some f := db.lookup s.entry | throw (IO.userError "place entry")
-  let flow := Aggregate.startFlow db [] f
+  -- The only helpers in this program take and return u8. Give them
+  -- separate frames so the successful cases exercise call and return.
+  let callees : List (Symbol × Aggregate.Callee) := db.tail.zipIdx.map fun ((key,g),i) =>
+    (key,⟨i+1,List.replicate g.params (.leaf (.word 8)),8⟩)
+  let flow := Aggregate.startFlow db callees f
   for t in ts do
     let x : Aggregate.Inputs := fun j => .word (if j == 0 then t.i else t.d)
     let result := observe 128 (.run 0 x [] [] flow)
@@ -141,6 +164,9 @@ private def evaluate (text : String) : IO (List Trial) := do
     let ts : List Trial := [⟨p.name,4,0,0,if p.early then 4 else 2,false⟩,
       ⟨p.name,1,0,0,2,false⟩,⟨p.name,4,3,0,4,false⟩,⟨p.name,1,3,p.result,0,false⟩]
     let ts := if p.name == "index_first" then ⟨p.name,2^64-1,0,0,1,false⟩::ts else ts
+    -- idx[0] succeeds, but its result is out of bounds for a.
+    let ts := if p.name == "nested" || p.name == "nested_vec" then
+      ⟨p.name,0,0,0,2,false⟩::⟨p.name,0,3,0,4,false⟩::ts else ts
     runPlace s false ts
     if p.mixed then runPlace s true ts
     rows := ts ++ rows
