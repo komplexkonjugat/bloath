@@ -106,6 +106,31 @@ theorem wasm_fallback : ∀ {source : SourceGate} {k : Key} {offer : Offer} {r :
 end
 
 section
+open Wasm.Replay
+
+theorem wasm_adapter : ∀ {s : Source.Selection} {wire ws : Wasm.Bytes} {m : BIR.Generic.V31.Module},
+    checkCompose s wire ws = true → BIR.Generic.V31.decodeModule wire = some m →
+    Source.Compose.stage s wire [] = true ∧
+      ∃ a, Composed s m ws a ∧ Ground.Refines a (bir ws m.entry m.image.code) := @composed_sound
+
+theorem wasm_consumer : ∀ {p q : Pin} {s : SourceStage} {read : Reader}
+    {digest : GroundGate.Digest} {w : Witness} {hint : Option Index},
+    check s read digest p q w hint = true → q = p ∧ Delivered p digest (sourceGate s read p w) ∧
+    ∃ m b d src web, SourceProof s read p w m b d src web ∧
+      Refinement p d src ∧ Refinement p d web := @end_to_end
+
+theorem wasm_replay : ∀ {p q : Pin} {read : Reader} {digest : GroundGate.Digest}
+    {w : Witness} {hint : Option Index} {kind : String} {receipt : List Wasm.Bytes},
+    replay kind read digest p q w receipt hint = true →
+    receipt = p.measure kind digest ∧ q = p ∧
+      (∀ i, hint = some i → p.index = some i) ∧ replay kind read digest p q w receipt none = true ∧
+    ∃ s, stage kind = some s ∧ Delivered p digest (sourceGate s read p w) ∧
+    ∃ m b d src web, SourceProof s read p w m b d src web ∧
+      Refinement p d src ∧ Refinement p d web := @replayed
+
+end
+
+section
 open X64.LLVM.Fallback
 
 theorem native_llvm : ∀ (k : Key) (elf : X64.Bytes) (h : Option X64.LLVM.Hint),
