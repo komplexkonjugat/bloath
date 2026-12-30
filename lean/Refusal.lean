@@ -175,6 +175,34 @@ theorem source_match_loan :
     refused "enum E{One(Vec<u8>),Empty}\nfn f(move e:E)->u64{match e{\
       .One(v)=>{clear(mut e);v.len()},.Empty=>0}}\nfn clear(mut e:E){}" = true := by decide +kernel
 
+-- Both functions return a byte. The slice escapes the arm through
+-- either the match result or a record written before the join.
+theorem source_match_slice :
+    let box := "enum E{One(Vec<u8>),Empty}\nfn drop_box(move e:E){}\n"
+    (Source.resolve (selection "fn f(xs:view [u8])->u8{let s=xs[0..1];s[0]}")).isSome = true ∧
+    refused (box ++ "fn f(move e:E,xs:[u8])->u8{let s=match e{.One(v)=>v[0..1],.Empty=>xs[0..1]};\
+      drop_box(move e);s[0]}") = true ∧
+    refused (box ++ "struct Hold{s:[u8]}\nfn f(move e:E,xs:[u8])->u8{let h=Hold{s:xs[0..1]};\
+      match e{.One(v)=>{h=Hold{s:v[0..1]}},.Empty=>{}};drop_box(move e);h.s[0]}") = true := by
+  decide +kernel
+
+theorem source_match_copy :
+    let arm := "@derive(Copy)\nenum E{One(u8),Empty}\nfn f(move e:E)->u8{match e{.One(v)=>"
+    (Source.resolve (selection (arm ++ "{let n=v;let x=move v;n+x},.Empty=>0}}"))).isSome = true ∧
+    refused (arm ++ "{v=9;v},.Empty=>0}}") = true ∧
+    refused (arm ++ "{inc(mut v);v},.Empty=>0}}\nfn inc(mut a:u8){a+=1}") = true := by
+  decide +kernel
+
+theorem source_match_fields :
+    let pair := "enum E{One((u8,u8)),Empty}\n"
+    let record := "@derive(Copy)\nstruct S{a:u8}\nenum E{One(S),Empty}\n"
+    let arm := "fn f(e:E)->u8{match e{.One(v)=>"
+    let inc := "\nfn inc(mut a:u8){a+=1}"
+    refused (pair ++ arm ++ "{v.0=9;v.0},.Empty=>0}}") = true ∧
+    refused (pair ++ arm ++ "{inc(mut v.0);v.0},.Empty=>0}}" ++ inc) = true ∧
+    refused (record ++ arm ++ "{v.a=9;v.a},.Empty=>0}}") = true ∧
+    refused (record ++ arm ++ "{inc(mut v.a);v.a},.Empty=>0}}" ++ inc) = true := by decide +kernel
+
 theorem source_binary_loan :
     (Source.resolve (selection "fn f(move s:str)->bool{s==s}")).isSome = true ∧
     refused "fn f(move s:str)->bool{s==eat(move s)}\nfn eat(move s:str)->str{s}" = true := by
@@ -198,6 +226,24 @@ theorem source_mask :
     Source.layout .wasm32 [] (.lanes 32 4 true) = some mask ∧
     validTypes .linux64 [⟨.mask 4,{size := 32,align := 16,stride := some (4,8)}⟩] = false ∧
     refused "fn f(a:simd<f32,4>,b:simd<f32,4>)->simd<bool,2>{a>b}" = true := by decide +kernel
+
+theorem source_identity_cast :
+    (Source.resolve (selection "fn f(x:u8,y:f32)->(u16,f64){(x.to_u16(),y.to_f64())}")).isSome = true ∧
+    refused "fn f(x:u8)->u8{x.to_u8()}" = true ∧
+    refused "fn f(x:f32)->f32{x.to_f32()}" = true := by decide +kernel
+
+theorem source_reduce_add :
+    refused "fn f(x:simd<f32,16>)->f32{x.reduce_add()}" = true ∧
+    refused "fn f(x:simd<f64,8>)->f64{x.reduce_add()}" = true ∧
+    refused "fn f(x:simd<f32,3>)->f32{x.reduce_add()}" = true := by decide +kernel
+
+theorem source_simd_shape :
+    (Source.resolve (selection "fn f(x:f32)->(f32,f32,f32){(std.simd.f32x2.splat(x).reduce_add(),\
+      std.simd.f32x4.splat(x).reduce_add(),std.simd.f32x8.splat(x).reduce_add())}")).isSome = true ∧
+    (Source.resolve (selection "fn f(x:f64)->(f64,f64){(std.simd.f64x2.splat(x).reduce_add(),\
+      std.simd.f64x4.splat(x).reduce_add())}")).isSome = true ∧
+    refused "fn f(x:f32)->simd<f32,16>{std.simd.f32x16.splat(x)}" = true ∧
+    refused "fn f(x:f64)->simd<f64,8>{std.simd.f64x8.splat(x)}" = true := by decide +kernel
 
 private def foreignField (field : String) : Source.Selection :=
   ⟨.linux64,⟨bytes "api",[bytes "f"]⟩,
@@ -238,8 +284,8 @@ theorem source_offsets :
 
 theorem source_drops :
     let ts : Source.Types := [⟨.text,{size := 24,align := 8,drop := true}⟩]
-    let xs : Source.Locals := [⟨[97],0,0,true,true,true⟩,⟨[98],1,0,true,true,false⟩,
-      ⟨[99],2,0,false,false,true⟩]
+    let xs : Source.Locals := [⟨[97],0,0,true,true,true,false⟩,⟨[98],1,0,true,true,false,false⟩,
+      ⟨[99],2,0,false,false,true,true⟩]
     checkDrops ts xs [0] = true ∧ checkDrops ts xs [] = false ∧
       checkDrops ts xs [0,1] = false ∧ checkDrops ts xs [0,2] = false ∧
       checkDrops ts xs [0,0] = false := by decide +kernel
@@ -2659,10 +2705,16 @@ end Refusal
 #print axioms Refusal.source_predicate
 #print axioms Refusal.source_ownership
 #print axioms Refusal.source_match_loan
+#print axioms Refusal.source_match_slice
+#print axioms Refusal.source_match_copy
+#print axioms Refusal.source_match_fields
 #print axioms Refusal.source_binary_loan
 #print axioms Refusal.source_match_payload
 #print axioms Refusal.source_let_payload
 #print axioms Refusal.source_mask
+#print axioms Refusal.source_identity_cast
+#print axioms Refusal.source_reduce_add
+#print axioms Refusal.source_simd_shape
 #print axioms Refusal.source_private_fields
 #print axioms Refusal.source_helpers
 #print axioms Refusal.source_cycles
@@ -2748,6 +2800,8 @@ run_cmd
               ``Refusal.source_binding, ``Refusal.source_width, ``Refusal.source_predicate,
               ``Refusal.source_ownership, ``Refusal.source_helpers, ``Refusal.source_cycles,
               ``Refusal.source_match_loan, ``Refusal.source_binary_loan, ``Refusal.source_match_payload,
+              ``Refusal.source_match_slice, ``Refusal.source_match_copy, ``Refusal.source_match_fields,
+              ``Refusal.source_identity_cast, ``Refusal.source_reduce_add, ``Refusal.source_simd_shape,
               ``Refusal.source_let_payload, ``Refusal.source_mask, ``Refusal.source_private_fields,
               ``Refusal.source_offsets, ``Refusal.source_drops, ``Refusal.source_authority,
               ``Refusal.x64_saved, ``Refusal.x64_sentinel, ``Refusal.x64_trap_code,

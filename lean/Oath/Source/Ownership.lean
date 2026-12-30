@@ -28,9 +28,9 @@ def drops (ts : Types) (xs : Locals) : List Nat :=
 def checkDrops (ts : Types) (xs : Locals) (provided : List Nat) : Bool :=
   decide (provided = drops ts xs)
 
-def bindLocal (name : Bytes) (ty : Idx) (writable owner : Bool) : Check Unit := do
+def bindLocal (name : Bytes) (ty : Idx) (writable owner : Bool) (viewParam := false) : Check Unit := do
   let s ← get
-  let x : Local := ⟨spelling name,s.nextSlot,ty,writable,owner,true⟩
+  let x : Local := ⟨spelling name,s.nextSlot,ty,writable,owner,true,viewParam⟩
   set {s with locals := x::s.locals,nextSlot := s.nextSlot+1}
   emit (.bind x)
 

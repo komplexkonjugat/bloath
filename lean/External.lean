@@ -597,6 +597,7 @@ def main (args : List String) : IO Unit := do
       ["grouping","contract","token","escape","unclosed","trailing","syntax",
         "binding","width","predicate","ownership","helpers","cycles","offsets","drops","authority",
         "match_loan","binary_loan","match_payload","let_payload","mask","private_fields",
+        "match_slice","match_copy","match_fields","identity_cast","reduce_add","simd_shape",
         "prefix","defer","statement","default","heads","braces","self_pattern"].all
         (fun n => generic.contains s!"Refusal.source_{n}") do
     throw (IO.userError "incomplete constructive Blood source reader or refusal controls")

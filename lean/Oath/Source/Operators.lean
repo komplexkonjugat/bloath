@@ -154,6 +154,9 @@ def plainArgs (args : List Argument) : Check (List Expr) :=
     guard (mode == .view && label.isNone)
     return e
 
+-- Blood 0.0.26 defines the floating SIMD methods only for these shapes.
+private def floatShapes : List (Nat × Nat) := [(32,2),(32,4),(32,8),(64,2),(64,4)]
+
 def intrinsicMethod (sub : Infer) (s : Scope) (base : Expr) (member : Bytes) (args : List Argument) :
     Check Idx := do
   let xs ← plainArgs args
@@ -165,12 +168,12 @@ def intrinsicMethod (sub : Infer) (s : Scope) (base : Expr) (member : Bytes) (ar
         let .float w := f | failure
         return ← intern (.int w false)
       let dest ← need (primitive (member.drop 3))
-      guard (dest matches .int .. | .float _)
+      guard ((dest matches .int .. | .float _) && dest != f)
       return ← intern dest
     if isOp member ["abs","sqrt","floor","ceil","trunc","round"] && (f matches .float _) then
       return ty
-    if let .lanes bits _ false := f then
-      guard (member == bytes "reduce_add")
+    if let .lanes bits count false := f then
+      guard (member == bytes "reduce_add" && floatShapes.contains (bits,count))
       return ← intern (.float bits)
     if member == bytes "len" && (f matches .vec .. | .buffer _) then return ← indexType
     if member == bytes "pop" && (f matches .buffer _) then
@@ -201,7 +204,7 @@ def stdCall (sub : Infer) (p : Path) (args : List Argument) : Check Idx := do
     return ← intern (.float w)
   let [_,simd,lane,op] := p | failure
   guard (simd == bytes "simd")
-  let (w,n) ← need ([(32,4),(32,8),(32,16),(64,2),(64,4),(64,8)].find? fun (w,n) =>
+  let (w,n) ← need (floatShapes.find? fun (w,n) =>
     lane == bytes s!"f{w}x{n}")
   let elem ← intern (.float w)
   let t ← intern (.lanes w n false)

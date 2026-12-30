@@ -22,7 +22,8 @@ private def bindPattern (s : Scope) (mode : PatternMode) : Nat → Pattern → I
     | .wild => guard (!(← cell i).plan.drop)
     | .name k =>
       let copy := !affine (← get).types i
-      bindLocal k i (owner || copy) (owner || copy)
+      -- A copied match payload can be moved but remains read-only.
+      bindLocal k i owner (owner || copy)
     | .tuple ps =>
       let .tuple ts ← form i | failure
       guard (ps.length == ts.length)
@@ -198,7 +199,9 @@ private def expression (sub : Infer) (s : Scope) (ret : Idx) (e : Expr) (hint : 
   | .slice x lo hi _ =>
     let .name k := x | failure
     let slot ← need (readLocal (← get).locals k)
-    guard (!slot.writable && !slot.owner)
+    -- An arm borrow ends at the join, even if the slice was stored
+    -- inside a record in an enclosing scope.
+    guard slot.viewParam
     let i ← sub x none
     for j in lo.toList ++ hi.toList do
       let _ ← sub j (some (← indexType))
@@ -253,7 +256,7 @@ def elaborate (j : Job) : Check Body := do
     let _ ← sub e (some j.sig.result)
   | .function f =>
     for p in j.sig.inputs do
-      bindLocal p.name p.ty (p.mode != .view) (p.mode == .move)
+      bindLocal p.name p.ty (p.mode != .view) (p.mode == .move) (viewParam := p.mode == .view)
     for clause in f.contracts do
       let keep := (← get).locals.length
       match clause with

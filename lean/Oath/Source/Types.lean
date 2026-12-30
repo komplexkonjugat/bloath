@@ -38,6 +38,8 @@ structure Local where
   writable : Bool
   owner : Bool
   live : Bool := true
+  -- Only a view parameter's referent is known to outlive the whole call.
+  viewParam : Bool := false
   deriving DecidableEq
 
 abbrev Locals := List Local

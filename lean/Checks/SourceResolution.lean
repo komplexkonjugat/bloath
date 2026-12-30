@@ -78,6 +78,8 @@ private def releases : IO Unit := do
 
 private def controls : IO Unit := do
   let select := fun src => Selection.mk .linux64 (symbol "f") [] [("s.blood",bytes src)]
+  let reject := fun src => require s!"source semantic refusal {src}"
+    ((parse (bytes src)).isSome && (resolve (select src)).isNone)
   let _ ← checked (select "fn f(move x:u8)->u8{let y=x;{let x=false;assert !x};y}") 1
   let _ ← checked (select "fn f(x:u8)->u8{let y=x;inc(mut y);y}\nfn inc(mut a:u8){a+=1}") 2
   let _ ← checked (select "fn f(x:u32)->u32{let p=Pair<u32>{v:x};p.v}\nstruct Pair<T>{v:T}") 1
@@ -89,6 +91,27 @@ private def controls : IO Unit := do
   let box := "enum E{One(Vec<u8>),Empty}\n"
   let _ ← checked (select (box ++ "fn f(move e:E)->u64{let n=match e{.One(v)=>v.len(),.Empty=>0};\
     drop_box(move e);n}\nfn drop_box(move e:E){}")) 2
+  -- Only the slice base changes. Both uses outlive the scrutinee.
+  let owner := box ++ "fn drop_box(move e:E){}\n"
+  for src in [
+      owner ++ "fn f(move e:E,xs:Vec<u8>)->u8{let s=match e{.One(v)=>v[0..1],.Empty=>xs[0..1]};\
+        drop_box(move e);s[0]}",
+      owner ++ "struct Hold{s:[u8]}\nfn f(move e:E,xs:Vec<u8>)->u8{let h=Hold{s:xs[0..1]};\
+        match e{.One(v)=>{h=Hold{s:v[0..1]}},.Empty=>{}};drop_box(move e);h.s[0]}"] do
+    let _ ← checked (select (src.replace "v[" "xs[")) 2
+    reject src
+  let _ ← checked (select "fn f(xs:view [u8])->u8{let s=xs[0..1];s[0]}") 1
+  for (decl,ty,field) in [("","u8",""),("","(u8,u8)",".0"),("@derive(Copy)\nstruct S{a:u8}\n","S",".a")] do
+    let arm := decl ++ "enum E{One(" ++ ty ++ "),Empty}\nfn f(e:E)->u8{match e{.One(v)=>{"
+    let place := "v" ++ field
+    let tail := "},.Empty=>0}}"
+    let _ ← checked (select (arm ++ "let n=" ++ place ++ ";let x=move v;n+x" ++ field ++ tail)) 1
+    reject (arm ++ place ++ "=9;" ++ place ++ tail)
+    reject (arm ++ "inc(mut " ++ place ++ ");" ++ place ++ tail ++ "\nfn inc(mut a:u8){a+=1}")
+  let _ ← checked (select "fn f(x:u8,y:f32)->(u16,f64){(x.to_u16(),y.to_f64())}") 1
+  for (ty,lanes) in [("f32","2"),("f32","4"),("f32","8"),("f64","2"),("f64","4")] do
+    let op := "std.simd." ++ ty ++ "x" ++ lanes ++ ".splat(x).reduce_add()"
+    let _ ← checked (select ("fn f(x:" ++ ty ++ ")->" ++ ty ++ "{" ++ op ++ "}")) 1
   let nested := "enum I{X(u8),Y}\nenum O{Wrap(I),Empty}\n"
   let _ ← checked (select (nested ++ "fn f(o:O)->u8{match o{.Wrap(i)=>match i{.X(n)=>n,.Y=>1},.Empty=>0}}")) 1
   let asserted ← checked (select "enum E{A(u8),B}\nfn f(move p:(E,u8))->u8{let assert (.A(x),y)=p;x+y}") 1
@@ -101,6 +124,12 @@ private def controls : IO Unit := do
     require "one byte per Boolean lane across float widths"
       (masks.map Cell.plan == [{size := 4,align := 1,stride := some (4,1)}])
   for src in [
+      "fn f(x:u8)->u8{x.to_u8()}", "fn f(x:f32)->f32{x.to_f32()}",
+      "fn f(x:simd<f32,16>)->f32{x.reduce_add()}",
+      "fn f(x:simd<f64,8>)->f64{x.reduce_add()}",
+      "fn f(x:simd<f32,3>)->f32{x.reduce_add()}",
+      "fn f(x:f32)->simd<f32,16>{std.simd.f32x16.splat(x)}",
+      "fn f(x:f64)->simd<f64,8>{std.simd.f64x8.splat(x)}",
       box ++ "fn f(move e:E)->u64{match e{.One(v)=>{drop_box(move e);v.len()},.Empty=>{return 0}}}\nfn drop_box(move e:E){}",
       box ++ "fn f(move e:E)->u64{match e{.One(v)=>{clear(mut e);v.len()},.Empty=>0}}\nfn clear(mut e:E){}",
       "fn f(move s:str)->bool{s==eat(move s)}\nfn eat(move s:str)->str{s}",
@@ -128,7 +157,7 @@ private def controls : IO Unit := do
       "fn f(move x:u8){g(mut x,x+1)}\nfn g(mut x:u8,y:u8){x=y}",
       "fn f()->u8{A}\nconst A:u8=B\nconst B:u8=A",
       "fn f(x:A){}\nstruct A{b:B}\nenum B{Back(A)}"] do
-    require s!"source semantic refusal {src}" ((parse (bytes src)).isSome && (resolve (select src)).isNone)
+    reject src
 
 private def layouts (p : Program) : IO Unit := do
   let some packet := p.types.find? (fun c => c.form matches .record ..)
