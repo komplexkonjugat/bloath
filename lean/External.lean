@@ -7,6 +7,16 @@ open Lean
 
 private def inventoryBin : System.FilePath := ".lake/build/bin/oath-inventory"
 
+-- A universe suffix is part of the checked header, but two different
+-- suffixes still cannot count as two declarations of the same name.
+private def distinctRoots (names : Array String) : Bool := Id.run do
+  let mut seen : Std.HashSet String := {}
+  for header in names do
+    let name := (header.splitOn ".{").headD ""
+    if name.isEmpty || seen.contains name then return false
+    seen := seen.insert name
+  return !names.isEmpty
+
 private def roots (file : System.FilePath) : IO (Array String) := do
   let marker := "#print axioms "
   let lines := (← IO.FS.readFile file).splitOn "\n"
@@ -39,10 +49,23 @@ private def header (line : String) : Option String := do
 private def confirmed (names : Array String) (out : String) : Bool :=
   let lines := (out.splitOn "\n").filter (·.startsWith "theorem ")
   let parsed := lines.filterMap header
+  distinctRoots names && distinctRoots parsed.toArray &&
   lines.length == names.size && parsed.length == names.size &&
     parsed.eraseDups.length == names.size && names.all parsed.contains
 
+private def confirmationControls : Bool :=
+  !confirmed #["T","T"] "theorem T : True\ntheorem U : True" &&
+  !confirmed #["T","U"] "theorem T : True\ntheorem T : True" &&
+  !confirmed #["T","U"] "theorem T : True\ntheorem T.{u} : True" &&
+  !confirmed #["T","U"] "theorem T : True" &&
+  !confirmed #["T"] "theorem T : True\ntheorem U : True" &&
+  !confirmed #["T.{u,v}"] "theorem T.{v,u} : True"
+
 private def check (modules names : Array String) (mode := "aggregate") : IO Unit := IO.FS.withTempDir fun dir => do
+  unless confirmationControls do throw (IO.userError "theorem confirmation controls failed")
+  unless distinctRoots names do throw (IO.userError s!"{mode}: duplicate or empty combined roots")
+  unless names.contains "Oath.X64.Replay.composed_sound" && names.contains "Refusal.x64_replay_compose" do
+    throw (IO.userError "missing composed replay or refusal proof")
   let constructive := mode == "constructive"
   let bin := (← IO.appPath).parent.getD "."
   let path := dir / "proofs.ndjson"
@@ -74,6 +97,8 @@ private def check (modules names : Array String) (mode := "aggregate") : IO Unit
   unless inventory.exitCode == 0 do
     throw (IO.userError s!"{mode} theorem inventory: {inventory.stderr}")
   let headers := inventory.stdout.splitOn "\n" |>.filter (· != "") |>.toArray
+  unless distinctRoots headers && headers.map (fun h => (h.splitOn ".{").headD "") == names do
+    throw (IO.userError s!"{mode}: exported headers differ from selected roots")
   let restricted ← invoke allowed
   let result ← if constructive then pure restricted else do
     unless restricted.exitCode != 0 && restricted.stderr.contains "unpermitted axiom \"Classical.choice\"" do
