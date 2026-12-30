@@ -29,6 +29,7 @@ import Oath.BIR.CheckedRoots
 import Oath.BIR.Support
 import Oath.BIR.Release
 import Oath.BIR.Generic.ImmutableRefusal
+import Oath.BIR.Generic.Observation
 import Oath.Ground
 import Checks.Wasm
 import Checks.WasmExecution
@@ -2106,8 +2107,71 @@ theorem wasm_complete_latch : Checks.Wasm.Complete.latch = true := by decide +ke
 theorem wasm_complete_export : Checks.Wasm.Complete.exportIndex = true := by decide +kernel
 theorem wasm_complete_sibling : Checks.Wasm.Complete.sibling = true := by decide +kernel
 
+section
+open Oath.BIR.Generic.OCV
+
+theorem generic_ocv_binding (wrong : h ≠ d ∨ b ≠ a) : intact h d b a = false := by
+  apply Bool.eq_false_iff.mpr
+  intro ok
+  obtain ⟨digest,subject⟩ := intact_iff.mp ok
+  exact wrong.elim (· digest) (· subject)
+
+theorem generic_ocv_point {x : Point} (wrong : x.inputs ≠ xs) :
+    confirm p steps i xs x = false := by
+  simp [confirm,wrong]
+
+theorem generic_ocv_observation {x : Point} (wrong : run p steps i ≠ some x.observed) :
+    confirm p steps i xs x = false := by
+  simp [confirm,wrong]
+
+theorem generic_ocv_attribution {x : Point} (actual : run p steps i = some (.trap k site clause))
+    (reported : x.observed = .trap j loc failed)
+    (wrong : k ≠ j ∨ site ≠ loc ∨ clause ≠ failed) :
+    confirm p steps i xs x = false := by
+  apply generic_ocv_observation
+  rw [actual,reported]
+  intro eq
+  cases eq
+  simp at wrong
+
+theorem generic_ocv_entry (s : Generic.State) :
+    stopped p s .denied = none ∧ stopped p s (.trap 4 o none) = none ∧
+    stopped p s (.proofGap o) = none ∧ run p 0 (.run s,w) = none := by
+  simp [stopped,guard,run]
+
+theorem generic_ocv_outside {c : Words} {x : Point}
+    (h : Generic.Checked m D) (spec : c.Reads D x.inputs false value)
+    (valid : x.valid = true) : scalarRoots c x m = false := by
+  apply Bool.eq_false_iff.mpr
+  intro ok
+  have yes := (scalar_sound h spec ok valid).1
+  contradiction
+
+theorem generic_ocv_view_domain {c : Spec} {x : Point}
+    (h : Generic.Checked m D) (spec : c.Interprets s)
+    (outside : s.safe x.inputs = false) (valid : x.valid = true) : viewRoots c x m = false := by
+  apply Bool.eq_false_iff.mpr
+  intro ok
+  have yes := (view_sound h spec ok valid).1
+  rw [outside] at yes
+  contradiction
+
+theorem generic_ocv_literal :
+    narrow ⟨8,true⟩ (2^64-1) = some 255 ∧ narrow ⟨8,true⟩ (2^64-129) = none ∧
+    narrow ⟨8,false⟩ (2^64-1) = none ∧ narrow ⟨8,true⟩ 511 = none := by decide +kernel
+
+end
+
 end Refusal
 
+#print axioms Refusal.generic_ocv_binding
+#print axioms Refusal.generic_ocv_point
+#print axioms Refusal.generic_ocv_observation
+#print axioms Refusal.generic_ocv_attribution
+#print axioms Refusal.generic_ocv_entry
+#print axioms Refusal.generic_ocv_outside
+#print axioms Refusal.generic_ocv_view_domain
+#print axioms Refusal.generic_ocv_literal
 #print axioms Refusal.refuse_entry
 #print axioms Refusal.observation
 #print axioms Refusal.mismatch
@@ -2422,6 +2486,9 @@ end Refusal
 open Lean in
 run_cmd
   for thm in [``Refusal.batch_envelopes, ``Refusal.batch_valid, ``Refusal.batch_hidden, ``Refusal.batch_wrong_site,
+              ``Refusal.generic_ocv_binding, ``Refusal.generic_ocv_point, ``Refusal.generic_ocv_observation,
+              ``Refusal.generic_ocv_attribution, ``Refusal.generic_ocv_entry, ``Refusal.generic_ocv_outside,
+              ``Refusal.generic_ocv_view_domain, ``Refusal.generic_ocv_literal,
               ``Refusal.x64_header, ``Refusal.x64_segments, ``Refusal.x64_exports,
               ``Refusal.x64_relocations, ``Refusal.x64_branch,
               ``Refusal.x64_opcode, ``Refusal.x64_truncation, ``Refusal.x64_prefix,

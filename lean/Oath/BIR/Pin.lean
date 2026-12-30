@@ -94,6 +94,17 @@ private def wordName : Ty → String
   | .bool => "bool"
   | t => s!"u{t.width}"
 
+-- A scalar counterexample specializes both public roles at one typed
+-- point. The selected definitions may have several word arguments.
+def pointHash (m : Module) (params : List Ty) (result : Ty) (domain function : Nat) :
+    Option String := do
+  let ids ← identities m [(domain,Generic.Immutable.quantify params B),
+                          (function,Generic.Immutable.quantify params N)]
+  let header := ["oath.claim.v1","frozen","oath-bir-v4","Nat; unsigned full range; signed nonnegative",
+    "in-domain representability, normal return and value equality; admission"]
+  let inputs := uint (header.foldl put ByteArray.empty) params.length
+  return hex (sha256 ((params.map wordName ++ [wordName result] ++ ids).foldl put inputs))
+
 private def hashImage (header : String) (wire : List Nat) :=
   hex (sha256 (header.toUTF8 ++ ByteArray.mk (wire.map Nat.toUInt8).toArray))
 

@@ -242,6 +242,12 @@ def main (args : List String) : IO Unit := do
     n.startsWith "Checks.SafetyPlans." ||
     ["Oath.BIR.Counting.bounded_spec","Oath.BIR.Counting.factor_test","Oath.BIR.Counting.count_denotes"].contains n ||
     n.startsWith "Refusal.batch_" || n.startsWith "Refusal.generic_"
+  unless ["intact_iff","narrow_exact","run_sound","trap_excludes_return","requires_site","confirmed",
+          "excludes","reference_diff","scalar_sound","view_sound","scalar_refutes","view_refutes"].all
+            (fun n => generic.contains s!"Oath.BIR.Generic.OCV.{n}") &&
+      ["binding","point","observation","attribution","entry","outside","view_domain","literal"].all
+            (fun n => generic.contains s!"Refusal.generic_ocv_{n}") do
+    throw (IO.userError "incomplete counterexample execution or refusal proofs")
   unless release.all generic.contains &&
       ["links","covered","wide","refused","pool","extent","denied"].all
         (fun n => generic.contains s!"Refusal.batch_release_{n}") do

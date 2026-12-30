@@ -80,6 +80,32 @@ structure Bound where
   specification : Generic.Specification
   request : Generic.Selection
 
+def wordPoint (p : Selection) (j : Json) (g : Graph) (params : List Ty) (result : Ty) :
+    Except String (Nat × Nat) := do
+  let field := j.getObjValAs? String
+  let spec ← field "spec"
+  let mode ← field "mode"
+  let inputs ← j.getObjValAs? (List String) "inputs"
+  let witness ← j.getObjValAs? (List Nat) "witness"
+  let label := fun t : Ty => if t == .i64 then "i64" else s!"u{t.width}"
+  unless (← j.getObj?).size == 10 && (← j.getObjValAs? Nat "version") == 1 &&
+      (mode == "oath" || mode == "frozen") && (← field "model") == "oath-bir-v4" &&
+      qualified p.entry (← field "target") && p.leaf.isNone &&
+      spec.endsWith ".proof" && binder (spec.dropEnd 6).toString && !params.isEmpty &&
+      inputs == params.map label && (← field "result") == label result &&
+      witness.length == params.length && (params.zip witness).all (fun (t,n) => n < 2^t.bits) &&
+      g.getLast?.bind (fun s => s.deps.head?) == some p.segment do
+    throw "invalid word point manifest, witness or module"
+  let slot := fun name => do
+    let some r := Pin.occurrence g p.segment name | throw "absent or ambiguous role"
+    unless binder name do throw "invalid role"
+    pure (Graph.start g p.segment + r.localSlot)
+  let d ← slot (← field "domain")
+  let f ← slot (← field "function")
+  unless Pin.pointHash (Graph.statements g) params result d f == some p.hash do
+    throw "wrong point specification"
+  return (d,f)
+
 def select (p : Selection) (j : Json) (g : Graph) : Except String Bound := do
   let field := j.getObjValAs? String
   let name ← field "target"
