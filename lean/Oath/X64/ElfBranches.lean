@@ -133,5 +133,25 @@ theorem branch_target {l text entry rs bs b dest}
   obtain ⟨t,mem,addr⟩ := List.any_eq_true.mp h.2
   exact ⟨t,mem,Nat.eq_of_beq_eq_true addr⟩
 
+-- A separate walk keeps the integer profile fixed. VEX.0F scalar moves
+-- and arithmetic have a ModR/M and no immediate. The length calculation
+-- here is independent of the instruction decoder's Fields.
+private def scalarShape (a : Bytes) (base start : Nat) : Option (Nat × Edge) := do
+  let op ← a.u8 start
+  if op != 0xc5 && op != 0xc4 then return ← shape a base start
+  if op == 0xc4 then guard ((← a.u8 (start+1))%32 == 1)
+  let j := start + (if op == 0xc5 then 2 else 3)
+  let b ← a.u8 j
+  guard ([0x10,0x11,0x58,0x59,0x5c,0x5e,0x6e,0x7e].contains b)
+  modrm a base {} (j+1) (256+b) 0
+
+def scalarWalk (a : Bytes) (base i : Nat) (acc : List Boundary) : Nat → Option (List Boundary)
+  | 0 => if i == a.size then some acc.reverse else none
+  | fuel+1 => do
+    if i == a.size then return acc.reverse
+    let (j,e) ← scalarShape a base i
+    guard (i < j && j ≤ i+15 && j ≤ a.size && base+j < 2^64)
+    scalarWalk a base j (⟨base+i,j-i,e⟩ :: acc) fuel
+
 end Boundary
 end Oath.X64
