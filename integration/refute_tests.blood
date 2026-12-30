@@ -60,7 +60,7 @@ test "refute and prove --counterexample discover and replay only the selected li
             assert values.at(0)?.len() == len
             if name == "pair_late_9" { assert values.at(1)?.len() == len }
         }
-        let replay = report(exe,dir,["refute","app.blood","app.$name","--replay","app.$name.ocv"],1)?
+        let replay = report(exe,dir,["refute","app.blood","app.$name","--replay","app.$name.ocv","--budget","0"],1)?
         assert replay.get("counterexample")? == counter && replay.get("structured")? == result.get("structured")?
     }
     let misses: Vec<Vec<str>> = [["refute","app.blood","app.safe"],
@@ -81,9 +81,18 @@ test "automatic mathematical disagreement emits a replayable OCV2 without a poin
     let dir = temp.path()
     copy_double(dir)?
     std.sys.Fs.write_atomic("$dir/double.blood","namespace demo\npub fn double(n: i64) -> i64 { n + 1 }")?
-    let found = linked(exe,dir,["prove","double.blood","demo.double","--counterexample","--out","bad.ocv"],1)?
-    let replay = linked(exe,dir,["replay","double.blood","demo.double","bad.ocv"],1)?
+    let found = linked(exe,dir,["prove","double.blood","demo.double","--counterexample","--out","bad.ocv","--cache","cache"],1)?
+    let replay = linked(exe,dir,["replay","double.blood","demo.double","bad.ocv","--budget","0"],1)?
     assert found.get("evidence_format")?.as_str() == .Some("OCV2")
     assert found.get("counterexample")?.get("kind")?.as_str() == .Some("mismatch")
+    assert found.get("counterexample")?.get("input")?.at(0)?.get("value")?.as_u64() == .Some(0)
     assert replay.get("counterexample")? == found.get("counterexample")?
+    let hit = linked(exe,dir,["refute","double.blood","demo.double","--budget","0","--cache","cache"],1)?
+    assert hit.get("cached")?.as_bool() == .Some(true) && hit.get("counterexample")? == found.get("counterexample")?
+    let _ = linked(exe,dir,["refute","double.blood","demo.double","--out","again.ocv"],1)?
+    assert std.sys.Fs.read("$dir/again.ocv")? == std.sys.Fs.read("$dir/bad.ocv")?
+    let key = found.get("subject")?.as_str() ?? ""
+    std.sys.Fs.write_atomic("$dir/cache/$key.ocv","damaged")?
+    let bad = linked(exe,dir,["refute","double.blood","demo.double","--budget","0","--cache","cache"],2)?
+    assert bad.get("verdict")?.as_str() == .Some("UNKNOWN")
 }

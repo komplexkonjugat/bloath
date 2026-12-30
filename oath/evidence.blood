@@ -94,7 +94,10 @@ fn prefix(bytes: [u8], t: Trace) -> oath.core.Module fails { Problem } {
 
 /// A separate negative-only format. No tag in it can carry a proof.
 @derive(bind.Pack)
-enum Claim { Violation(Vec<u64>) }
+enum Claim {
+    Violation(Vec<u64>) // Original point-only records.
+    Attributed { input: Vec<u64>, fault: Observation }
+}
 
 fn encode(subject: blood.Hash, move claim: Claim) -> Vec<u8> {
     let bytes = std.bytes.of_str(VIOLATION)

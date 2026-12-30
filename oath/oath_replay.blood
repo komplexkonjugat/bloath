@@ -167,7 +167,8 @@ fn run_manifest(p: Program, opt: Options, mut report: Report) -> Option<Verdict>
     if opt.refute && request is .None {
         if src is .Some { fail Problem { why: "expected OCV2 evidence" } }
         require_interface(a.manifest,p,t)?
-        request = .Some(a.discover(t,opt.budget)?)
+        let found = a.discover(t,opt.budget)?
+        request = .Some(if opt.attachment is .None { a.shrink(p,t,move found,key)? } else { move found })
     }
     if request is .Some(x) {
         bind_spec(.Counterexample(.Mathematical { manifest: a.manifest.clone(), point: x.clone() }),p,t)?

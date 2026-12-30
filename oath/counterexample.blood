@@ -176,8 +176,7 @@ fn contract_counter(p: Program, limit: u64) -> Evidence fails { Problem } {
         let xs = plan.point(k)
         if trial(t,xs,mut plan.work) is .Some(.Fault { kind, site, .. }) {
             if kind is .None { gap = .Some(site); continue }
-            bind_spec(.Counterexample(.Contract(xs.clone())),p,t)?
-            return Evidence { body: encode(p.key,move Claim.Violation(move xs)) }
+            return shrink_contract(p,t,move xs)?
         }
     }
     if gap is .Some { fail Problem { why: "compiler-inferred guard is false", site: gap } }
@@ -239,6 +238,7 @@ struct TypedInput { word: Word, value: u64 }
 enum Observation {
     Mismatch { expected: u64, observed: u64 }
     Trap { kind: str, function: u32, origin: Option<u32> }
+    Requirement { caller: Site, clause: Site }
 }
 
 @derive(Eq, bind.Pack)
@@ -253,7 +253,7 @@ struct CounterHeader {
 fn CounterHeader.point(h: CounterHeader) -> Point {
     let expected: Option<u64> = match h.observation {
         .Mismatch { expected, .. } => .Some(expected)
-        .Trap { .. } => .None
+        .Trap { .. } | .Requirement { .. } => .None
     }
     Point { input: [x.value for x in h.input], expected }
 }
@@ -303,7 +303,7 @@ fn confirm_counter(p: Program, t: Trace, x: Point, claim: str, impl: str) -> (Co
         (Observation.Mismatch { expected, observed },move v)
     } else {
         let (v,at) = confirm_trap(p,t,x.input,true)?
-        (Observation.Trap { kind: v.trap.clone(), function: at.function, origin: at.origin },move v)
+        (attribution(t,x.input,v,at,true)?,move v)
     }
     v.result = .Some(result)
     let h = CounterHeader { claim: claim.clone(), implementation: impl.clone(), input, result, observation }

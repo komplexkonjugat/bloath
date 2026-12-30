@@ -48,7 +48,10 @@ fn run_views(p: Program, path: str, expected: str, opt: Options, src: Option<str
         bind_spec(.Mathematical(.Views(a.request.clone())),p,t)?
         let m = a.request.manifest
         let search = point_search(a.prefix,a.tree(),m.domain,m.function,m.condition)?
-        counter = .Some(discover_views(p,t,a.request.witness,move search,opt.budget)?)
+        let found = discover_views(p,t,a.request.witness,move search,opt.budget)?
+        counter = .Some(if opt.attachment is .None {
+            shrink_views(p,t,move found,key,.Approved(a.clone()))?
+        } else { move found })
     }
     let cost = oath.core.GraphUsage { declarations: 0, nodes: 0, fuel: 0, conversion_fuel: 0, peak_nodes: 0 }
     let inputs = a.request.witness.clone()

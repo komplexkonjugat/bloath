@@ -26,7 +26,7 @@ test "directed OCV1 trials cover signed extremes, divisors, shifts and contract 
         ("(x: u64) -> u64 { x + 1 }","integer_overflow",std.u64.MAX),
         ("(x: u32) -> u32 requires x >= 74189 { 77 / (x - 74189) }","division_by_zero",74189),
         ("(x: u16) -> u16 { 45 % x }","division_by_zero",0),
-        ("(x: i64) -> i64 requires x < 0 { 1 << x }","shift_out_of_bounds",1u64 << 63),
+        ("(x: i64) -> i64 requires x < 0 { 1 << x }","shift_out_of_bounds",std.u64.MAX),
         ("(x: u32) -> u32 { 3 >> x }","shift_out_of_bounds",32),
         ("(x: u64) -> u64 requires x <= 100000 ensures { r => r != 64537 } { x + 3 }","ensures_violation",64534),
         ("(x: u8) -> u8 { assert (x & 63) != 19; x }","assertion_failed",19)
@@ -37,6 +37,35 @@ test "directed OCV1 trials cover signed extremes, divisors, shifts and contract 
         let .Refuted(v) = replay(p,e)? else { assert false; return }
         assert v.trap == kind && v.input[0].value == value
         if v.input.len() == 2 { assert v.input[1].value == std.u64.MAX }
+    }
+}
+
+test "OCV1 shrink keeps the same caller and clause and checks them again on Replay" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let p = compile("fn smaller(n: u64) -> u64 requires n < 8 { n }
+        fn f(n: u64) -> u64 requires n > 0 { if n < 5 { smaller(n+8) } else { smaller(n) } }","f")?
+    let t = trace(p,true)?
+    let e = shrink_contract(p,t,[900])?
+    let .Attributed { input, fault: .Requirement { caller, clause } } = decode(p.key,e.body.view_of())?
+        else { assert false; return }
+    assert input == [8u64] && caller.function == 0 && clause.function == 1
+    assert shrink_contract(p,t,[900])?.body == e.body && replay(p,e)? is .Refuted
+    for i in 0..6 {
+        let at = caller
+        let site = clause
+        let xs = input.clone()
+        match i {
+            0 => at.function = 1
+            1 => at.origin = .None
+            2 => site.function = 0
+            3 => site.origin = .None
+            4 => xs[0] = 1 // The same failed clause at a different call.
+            _ => xs[0] = 0 // Entry denial.
+        }
+        let fault = Observation.Requirement { caller: at, clause: site }
+        let body = encode(p.key,move Claim.Attributed { input: move xs, fault })
+        assert (try replay(p,Evidence { body })) is .Err
     }
 }
 
@@ -258,7 +287,16 @@ test "a frozen trap needs a checked domain theorem, an actual fault and the exac
     assert (try frozen_report(q,opt)) is .Err(Problem { why: "counterexample fails the entry precondition" })
     let inner = "fn smaller(n: i64) -> i64 requires n < 5 { n }\n"
     let call = compile("$start { smaller(x) }\n$inner",opt.target)?
-    assert frozen_report(call,opt)?.counterexample is .Some(Violation { trap: "requires_violation", requires_at: .Some })
+    let nested = frozen_report(call,opt)?
+    assert nested.counterexample is .Some(Violation { trap: "requires_violation", requires_at: .Some })
+    let (header,proof) = read_counter(nested.evidence)?
+    let .Requirement { caller, clause } = header.observation else { assert false; return }
+    assert caller.function == 0 && clause.function == 1
+    for wrong in [Observation.Requirement { caller, clause: caller },Observation.Requirement { caller: clause, clause }] {
+        header.observation = wrong.clone()
+        std.sys.Fs.write_atomic(nested.evidence,counter_bytes(header,proof)?.view_of())?
+        assert (try frozen_report(call,hit)) is .Err(Problem { why: "OCV2 binding or typed observation differs from replay" })
+    }
 }
 
 test "representation failures, false inferred guards and two unproved outputs are inconclusive" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
