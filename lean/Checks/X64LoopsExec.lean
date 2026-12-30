@@ -1,7 +1,7 @@
 import Checks.X64Loops
 import Checks.X64LLVMExec
 
-/- Complete Blood 0.0.26 Library links and LLVM 21 shared objects. The
+/- Complete Blood 0.0.27 Library links and LLVM 21 shared objects. The
    ordinary tests consume ELF data only. The optional native comparison
    loads a fresh build after validating the selected exports.
 
@@ -9,7 +9,7 @@ import Checks.X64LLVMExec
    -x86-cmov-converter=false. `elided` is an untrusted codegen candidate:
    remove the slice bounds branch and its trap block in the emitted IR
    before compiling at -O3. Neither the transformation nor an @oath
-   verdict is assumed. The exact v32 edit and reachable preconditions
+   verdict is assumed. The exact v33 edit and reachable preconditions
    are checked by Loops.edited, for both checked and elided machine code. -/
 namespace Checks.X64LoopsExec
 open Oath.X64 Oath.X64.LLVM
@@ -65,7 +65,7 @@ def machine (p : Loops.Certificate) (args xs : List Nat) (deep : Bool) : Option 
   let start := {m with core := {m.core with mem}}
   let out ← run e 4096 {cpu := start}
   guard (SysV.returned start out && out.core.mem.load sp 8 == some 0x500000 &&
-    out.core.mem.load (host.tls+0x5b8) 8 == some 0x1234567887654321 &&
+    out.core.mem.load (host.tls+0x5c8) 8 == some 0x1234567887654321 &&
     xs.zipIdx.all fun (x,i) => out.core.mem.load (base+4*i) 4 == some x)
   let tls ← host.slots.read out.core.mem
   guard (Replay.get e host out == some tls.code)
@@ -244,12 +244,12 @@ def native (dir : System.FilePath) : IO Unit := do
   dlopen app obj (frames.flatMap fun f => frameCases f.1)
 
 def tests : IO Unit := do
-  corpus (← pinned "release" "2f69177b5a77bea696744c5c6a4b4b2e14580f135c1694c4ad6b964bafb89dc0")
-  boundaries (← pinned "frames/release" "c29b01c7945f569762ee64ba790d3f8a25887bfe4bc920b4b6ab0a982cad6442")
-  let moves ← pinned "cmov" "2877722fe64ab0a2547b1bb661c8a4f152a60d580c6774bcadae220c7e077ec9"
+  corpus (← pinned "release" "00acd106b37f1afbe68a20aa4f2a090d6c83e91406a56527bd9e1459fc50aaa5")
+  boundaries (← pinned "frames/release" "34a89c5bb5065868a3f0d6e39e3df38889270605eb3c5f6c7f1e5f699d2b895b")
+  let moves ← pinned "cmov" "d1c47ebd420dc9027776a408868b4dd72ddee8bf9abb72b4ab575fa55b976e50"
   checkedSearch moves
   mutation moves "interval update" "search" [0x0f,0x42,0xc1] 1 0x43
-  checkedSearch (← pinned "elided" "40f06798bb343f4108568c813fdf72e735b3e5cfa93308730ded7eb600ba4e81")
+  checkedSearch (← pinned "elided" "fd3794bcab26c128978362bc1a7262d8fb293f8ac63b3fce41e0e34a06453a13")
   IO.println "Checked CMOV and bounds-elided searches, including a changed interval update"
   if (← IO.getEnv "OATH_X64_LLVM") == some "1" then
     IO.FS.withTempDir fun dir => do native (← IO.FS.realPath dir)

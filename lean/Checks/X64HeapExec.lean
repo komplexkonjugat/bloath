@@ -2,7 +2,7 @@ import Checks.X64Heap
 import Checks.Runner
 import Checks.Translator
 
-/- Blood 0.0.26 Library links, one selected entry at a time, with
+/- Blood 0.0.27 Library links, one selected entry at a time, with
    AllowWithProof, Refuse and OmitImplicit. The structural emitter binds
    its own three imports, independently of Blood's native runtime. -/
 namespace Checks.X64HeapExec

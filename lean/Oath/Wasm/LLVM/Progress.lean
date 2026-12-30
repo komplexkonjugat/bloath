@@ -53,13 +53,20 @@ structure Spec where
 def Spec.record (p : Spec) (kind : Nat) (o : BIR.Origin) : Record :=
   ⟨kind,o.getD 0xffffffff,p.physical⟩
 
+-- Blood 0.0.27 retires the instance after storing the four public words.
+-- The observer retains just the last four i32 stores at each step.
+def retiredLog (base : Nat) (r : Record) :=
+  (base+16,2)::(r.stores base).reverse.take 3
+
 def recorded (x : Trace) (base : Nat) (r : Record) :=
   (r.stores base).reverse ∈ x.log.windows
 
 def sealed (x : Trace) (base : Nat) (r : Record) :=
   x.state.store.poisoned = true ∧ x.state.control = .trapped .unreachable ∧
   r.kind < 9 ∧ 0 < r.fnId ∧ recorded x base r ∧
-  ∃ mem, x.state.store.memory = some mem ∧ mem.record base = some r.words
+  x.state.store.stores = retiredLog base r ∧
+  ∃ mem, x.state.store.memory = some mem ∧ mem.record base = some r.words ∧
+    mem.load (base+16) 4 = some 2
 
 theorem sealed_exact {x : Trace} {base : Nat} {r : Record} (h : sealed x base r) :
     externalCode r.kind = some (r.kind+1) ∧ 0 < r.fnId ∧ x.state.store.poisoned = true ∧
@@ -67,7 +74,7 @@ theorem sealed_exact {x : Trace} {base : Nat} {r : Record} (h : sealed x base r)
     (∃ m, x.state.store.memory = some m ∧
       m.record base = some [r.kind+1,r.origin,r.fnId,0] ∧ base+16 ≤ m.size) ∧
     (∀ t, ¬Step x.state t) ∧ ∀ name args, x.state.reuse name args = none := by
-  obtain ⟨bad,trap,k,owner,stores,m,mem,bytes⟩ := h
+  obtain ⟨bad,trap,k,owner,stores,_,m,mem,bytes,_⟩ := h
   refine ⟨ite_eq_left k,owner,bad,trap,stores,⟨m,mem,bytes,?_⟩,fun _ => poisoned_terminal bad,?_⟩
   · obtain ⟨_,_,a⟩ := Option.bind_eq_some_iff.mp bytes
     obtain ⟨_,_,b⟩ := Option.bind_eq_some_iff.mp a

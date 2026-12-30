@@ -24,7 +24,7 @@ starts instead from the mathematical definition of a prime.
 Run from the [source build](../README.md#get-started) with `build/bin`
 on `PATH`. Review the reference and keep its lock under separate review.
 Use a temporary copy so the later mathematical examples use their own
-Oath manifests.
+oath manifests.
 
 ```sh
 p=$(mktemp -d)
@@ -41,7 +41,7 @@ the domain. `prove` and Replay give `PROVED` for **both** normal returns
 and their equality on every input. The [packed attachment](../examples/primes/demo.packed.proof)
 imports a [proof of agreement](../examples/primes/agreement.proof).
 The trial program itself supplies the answer for this
-[Direct Blood-Reference Oath](OATHS.md#direct-blood-reference-oaths).
+[direct Blood reference oath](OATHS.md#direct-blood-reference-oaths).
 
 Pin the same reference for the wrong mask. The last two commands give
 `REFUTED` (exit 1): **n = 9: expected 4, observed 5**.
@@ -60,7 +60,7 @@ for the changed line and the diagnostic.
 ## What counts as prime?
 
 For each `t`, try every ordered pair of factors from 2 through `t`,
-inclusive. The [Oath](../examples/primes/spec.proof), a specification
+inclusive. The [oath](../examples/primes/spec.proof), a specification
 pinned outside the programs, expresses this search with two Boolean
 folds. A third fold counts the candidates that are at least 2 and have
 no such factorization:
@@ -76,7 +76,7 @@ In the successor case `t = k+1`, the `k` indices `0..k−1` give exactly
 the factors `2..t` after adding two. The reference mentions no remainder,
 square cutoff, loop state or sieve. All five programs have the scalar
 interface `i64 → i64`, with nonnegative inputs and results. Each
-Oath manifest selects 6 as the admission witness.
+oath manifest selects 6 as the admission witness.
 
 | Program | Domain (inclusive) | Result |
 |---|---|---|
@@ -86,11 +86,11 @@ Oath manifest selects 6 as the admission witness.
 | [Byte sieve](../examples/primes/sieve.blood) | `0..1,000,000` | `PROVED`: returns `π(n)` |
 | [Sieve with a wrong stride](../examples/primes/stride.blood) | `0..1,000,000` | `REFUTED`: returns 4 at 6, expected 3 |
 
-The [restricted Oath](../examples/primes/million.proof) changes
+The [restricted oath](../examples/primes/million.proof) changes
 only `D`. Index `n` needs a byte, so the byte sieve allocates 1,000,001
-cells. Blood 0.0.26's evaluator allows at most 1,048,576 elements in a
+cells. Blood 0.0.27's evaluator allows at most 1,048,576 elements in a
 fixed array repeat. One byte per integer through 10,000,000 would exceed
-that limit. `equiv` requires the same Oath hash, including the domain.
+that limit. `equiv` requires the same oath hash, including the domain.
 The byte sieve cannot substitute for either full-domain solver.
 
 ## Prove and Replay
@@ -99,8 +99,8 @@ Run these commands from the [source build](../README.md#get-started)
 with `build/bin` on `PATH`. First review the definitions and the
 [trial](../examples/primes/trial.oath), [packed](../examples/primes/packed.oath),
 [mask](../examples/primes/mask.oath), [sieve](../examples/primes/sieve.oath)
-and [stride](../examples/primes/stride.oath) Oath manifests. `oath` prints
-a candidate Oath hash. In use, [pin the reviewed value](OATHS.md#review-the-oath)
+and [stride](../examples/primes/stride.oath) oath manifests. `oath` prints
+a candidate oath hash. In use, [pin the reviewed value](OATHS.md#review-the-oath)
 independently of the submission.
 
 ```sh
@@ -168,7 +168,7 @@ blood-oath equiv "$p/trial.blood" demo.trial "$p/packed.blood" demo.packed \
 ```
 
 Both commands return `PROVED`. Replay needs only the combined pair of
-files, both programs and their Oath inputs. It reconstructs both loops
+files, both programs and their oath inputs. It reconstructs both loops
 in each program, checks their proofs and the equality of the results,
 and runs both programs at 6. Reversing the arguments changes the subject;
 the same certificate then gives `UNKNOWN`.
@@ -242,7 +242,7 @@ The [outer loop](../examples/primes/candidates.proof) and the sieve's
 final pass share [the same counting invariant](../examples/primes/counting.proof):
 before testing `t`, `count = π(t−1)`. Its exit clause covers `n = 0`
 and `n = 1`, when the initial `t = 2` already exceeds `n`. The library's
-`prime_count` and the Oath's `pi` are definitionally equal; `reference`
+`prime_count` and the oath's `pi` are definitionally equal; `reference`
 proves this with `refl`.
 
 ## What each byte means

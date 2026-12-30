@@ -1,7 +1,7 @@
 import Checks.Floats
 import Oath.BIR.Generic.Simd
 
-/- Run register-only v32 rows through the reader and dispatcher. Expected
+/- Run register-only v33 rows through the reader and dispatcher. Expected
    words and masks are literals, independent of the scalar implementation.
    The complete Library link at the end uses the same function as lanes. -/
 namespace Checks.Simd
@@ -230,9 +230,9 @@ theorem open_guard :
     request_refuses_next .start checked (.head _) rfl,request_refuses_next .start mask (.head _) rfl,
     request_refuses_next .start lane (.head _) rfl⟩
 
--- Blood 0.0.26 Library entry f(n: u32) -> u32 from the floating SIMD
+-- Blood 0.0.27 Library entry f(n: u32) -> u32 from the floating SIMD
 -- safety test. The complete link contains exactly the existing type
--- table and frame, separated by the intervening v32 tables.
+-- table and frame, separated by the intervening v33 tables.
 def fragment (bytes : List Nat) : Bool :=
   (laneBody bytes).any fun b =>
     let result := fun n => Scalars.run b.code (Arrays.start 0 [.word n]) 18

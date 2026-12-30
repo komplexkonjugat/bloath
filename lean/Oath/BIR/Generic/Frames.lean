@@ -69,10 +69,14 @@ structure OwnershipClass where
   loan : Option Nat
   deriving DecidableEq
 
-def ownClass (borrowed : Nat) : Read OwnershipClass := do
-  let k ← tag 4
+private def ownClass (count borrowed : Nat) : Read OwnershipClass := do
+  let k ← tag count
   if k = borrowed then return ⟨k,some (← uint)⟩
   return ⟨k,none⟩
+
+-- v33 removes BirSlotOwn.CellDrop. BirRegOwn.Static still has tag 3.
+def slotOwn := ownClass 3 1
+def regOwn := ownClass 4 2
 
 structure Slot where
   id : Nat
@@ -85,7 +89,7 @@ structure Slot where
 
 def slotAt (nt j : Nat) : Read Slot := do
   guard ((← uint) = j)
-  return ⟨j,← string,← idBelow nt,← tag 6,← opt uint,← ownClass 1,← bit⟩
+  return ⟨j,← string,← idBelow nt,← tag 6,← opt uint,← slotOwn,← bit⟩
 
 structure WiredState where
   key : Nat
@@ -162,7 +166,7 @@ def Tail.clean (t : Tail) :=
 inductive EnumRole where
   | borrowed | copied | body | invalid
 
--- v32 uses ParamValue (2) and Local (0) for a by-value scrutinee,
+-- v33 uses ParamValue (2) and Local (0) for a by-value scrutinee,
 -- and a Temp (1) for the borrowed form. Never copy a variant payload.
 def EnumRole.entry (layout : EnumLayout) (param saved : Nat) : EnumRole → Bool
   | .borrowed => saved == 1
@@ -310,12 +314,12 @@ structure FrameEffects where
 def frameEffects (nt stop : Nat) (f : Function) : Read FrameEffects := do
   let ids := Locals.mk (idBelow f.regs.length) (idBelow f.slots.length) (idBelow nt)
   guard ((← count) = f.slots.length)
-  let slots ← many f.slots.length (ownClass 1)
+  let slots ← many f.slots.length slotOwn
   -- Blood restores ownership from BirFrames before lowering. The body
   -- used to classify DropSlot must agree with that table, including loans.
   guard (slots = f.slots.map Slot.ownership)
   guard ((← count) = f.regs.length)
-  let regs ← many f.regs.length (ownClass 2)
+  let regs ← many f.regs.length regOwn
   let loans ← uint
   guard ((slots ++ regs).all (fun c => c.loan.all (· < loans)))
   let flags ← vector (placeAt ids stop .ownership)
@@ -383,7 +387,7 @@ def frameAt (size : Nat) (tables : Tables) (id frame : Nat) : Read FunctionFrame
     return ⟨⟨id,first,stop⟩,f,effects⟩
 
 -- Slot, nominal definition and all variant arities for a single
--- read-only parameter. Obtain these from the actual v32 tables.
+-- read-only parameter. Obtain these from the actual v33 tables.
 abbrev EnumInput := Nat × Nat × List Nat
 
 def Function.enumInput (f : Function) (tables : Tables) : Option EnumInput := do

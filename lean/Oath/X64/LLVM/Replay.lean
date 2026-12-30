@@ -121,10 +121,10 @@ open GroundProgress (Point)
 
 def represents (h : Host) (ρ : Inputs) (m : Machine) (raw : Option Nat) : Value → Bool
   | .unknown => raw.isSome
-  | .depth => raw.any fun v => decide (m.core.mem.load (h.tls+0x5b8) 4 = some v)
-  | .upper => raw.any fun v => decide (m.core.mem.load (h.tls+0x5bc) 4 = some v)
-  | .shifted => (m.core.mem.load (h.tls+0x5bc) 4).any fun v => decide (raw = some (v*2^32))
-  | .restored => raw.any fun v => decide (m.core.mem.load (h.tls+0x5b8) 8 = some v)
+  | .depth => raw.any fun v => decide (m.core.mem.load (h.tls+0x5c8) 4 = some v)
+  | .upper => raw.any fun v => decide (m.core.mem.load (h.tls+0x5cc) 4 = some v)
+  | .shifted => (m.core.mem.load (h.tls+0x5cc) 4).any fun v => decide (raw = some (v*2^32))
+  | .restored => raw.any fun v => decide (m.core.mem.load (h.tls+0x5c8) 8 = some v)
   | .word x => decide (raw = some (x.eval ρ))
   | .input x w => raw.any fun v => v%2^w == x.eval ρ
   | .saved i => (State.index i).toOption.any fun r => decide (m.core.regs.read r = raw)

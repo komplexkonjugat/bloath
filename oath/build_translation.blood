@@ -75,11 +75,57 @@ fn translation_profile(target: str) -> str fails { Problem } {
     }
 }
 
+// Blood 0.0.27 hashes each solved unit before clearing type arguments and
+// unresolved reference payloads. Mirror clear_closed_unit_refs on the
+// rebuilt stub, retaining its original hash and all resolved references.
+priv fn closed_ref(r: blood.UnitRef) -> blood.UnitRef {
+    match r {
+        .Slot { slot, .. } => .Slot { slot: blood.SlotPath { slots: [], forwarded: slot.forwarded },
+                                      type_args: [], evidence: [] }
+        .Member { index, .. } => .Member { index, type_args: [], evidence: [] }
+        .Impl { slot, .. } => .Impl { slot: blood.SlotPath { slots: [], forwarded: slot.forwarded },
+                                      type_args: [], inner: [] }
+        _ => r.clone()
+    }
+}
+
+// Only a target-dead edge of an installed unit qualifies. Read the
+// original callee key at this selection's pin for each such edge.
+priv fn runtime_stubs(mut cs: blood.query.QuerySession, link: blood.query.LinkInputs, prog: blood.query.ClosedBundle)
+    -> Map<blood.Hash,blood.query.DevKey> needs { std.sys.Fs } fails { Problem }
+{
+    let bad = Problem { why: "cannot recover the selected runtime calls" }
+    let llvm = compiler.target_from_triple(prog.target) ?? fail bad
+    let bit = blood.target_os_bit(compiler.target_os_tag(llvm))
+    if bit == 0 || bit == 255 { fail bad }
+    let keys = Map.new<blood.Hash,blood.query.DevKey>()
+    let dead = Set.new<blood.Hash>()
+    for u in prog.units {
+        if u.unit.stub_marks is .Some { let _ = dead.insert(u.unit.id) }
+    }
+    for row in link.units {
+        if row.key.id.hi != blood.query.LIBRARY_WRITER || row.name.pkg != "std" { continue }
+        let i = prog.unit_by_id.get_cloned(row.id) ?? fail bad
+        if i >= prog.units.len() || prog.units[i].id != row.id { fail bad }
+        if !prog.units[i].unit.refs.any(|r| r is .Some(id) && dead.contains(id)) { continue }
+        let raw = (cs.output(row.key.instance(),.Calls) ?? fail bad) ?? fail bad
+        let calls = blood.query.decode_answer<Vec<blood.query.UnitCall>>(raw) ?? fail bad
+        for call in calls {
+            if (call.target_mask & bit) != 0 || call.key.id.hi != blood.query.LIBRARY_WRITER { continue }
+            if keys.get_cloned(call.id) is .Some(prev) {
+                if prev != call.key { fail bad }
+            } else { keys.insert(call.id,call.key) }
+        }
+    }
+    keys
+}
+
 // The compiler closes the implicit runtime even for a pure cdylib. Keep
 // these installed units separate from the checked functions. An unrelated
 // user export, helper or callback cannot claim this exemption.
-fn translation_runtime(prog: blood.query.ClosedBundle, link: blood.query.LinkInputs, scope: BuildScope, mounted: bool)
-    -> Vec<str> fails { Problem }
+fn translation_runtime(prog: blood.query.ClosedBundle, link: blood.query.LinkInputs, scope: BuildScope, mounted: bool,
+                       mut cs: blood.query.QuerySession)
+    -> Vec<str> needs { std.sys.Fs } fails { Problem }
 {
     let bad = Problem { why: "--translation needs a closed selection without unrelated units or native roots" }
     if !mounted || prog.native_roots.len() != 0 || scope.members.len() == 0 { fail bad }
@@ -92,6 +138,7 @@ fn translation_runtime(prog: blood.query.ClosedBundle, link: blood.query.LinkInp
         }
     }
     let runtime: Vec<str> = []
+    let stubs = runtime_stubs(mut cs,link,prog)?
     for i in call_cone(prog,[r.unit_index for r in prog.runtime])? {
         let u = prog.units[i]
         if scope.members.contains(u.id) { fail bad }
@@ -99,16 +146,26 @@ fn translation_runtime(prog: blood.query.ClosedBundle, link: blood.query.LinkInp
             // Target-dead runtime edges have no live link row. Require
             // the compiler's exact ABI-preserving trap stub.
             if u.unit.stub_marks is .None { fail bad }
-            let stub = blood.link.target_dead_stub_unit(u.unit.clone()) ?? fail bad
-            if stub.refs != u.unit.refs || blood.codec.pack(stub.unit) != blood.codec.pack(u.unit.unit) { fail bad }
+            let key = stubs.get_cloned(u.unit.id) ?? fail bad
+            let raw = (cs.output(key.instance(),.CheckedUnit) ?? fail bad) ?? fail bad
+            let body = blood.query.decode_instance_body(raw.view_of()) ?? fail bad
+            if body.id != u.unit.id || body.refs.len() != body.unit.refs.len() { fail bad }
+            let stub = blood.link.target_dead_stub_unit(blood.link.LinkUnit {
+                id: body.id, unit: move body.unit, refs: move body.refs, nominals: move body.nominals
+            }) ?? fail bad
+            stub.unit.type_args = []
+            stub.unit.refs = [closed_ref(r) for r in stub.unit.refs]
+            if stub.refs != u.unit.refs || blood.codec.pack(stub.unit) != blood.codec.pack(u.unit.unit) ||
+               blood.codec.pack(stub.stub_marks) != blood.codec.pack(u.unit.stub_marks) ||
+               blood.query.raw_unit_content_digest(stub.unit) != u.content_digest { fail bad }
         }
         runtime.push(u.content_digest.hex())
     }
-    if runtime.len()+scope.members.len() != prog.units.len() { fail bad }
+    if runtime.len()+scope.members.len() != prog.units.len() || !cs.complete_selection() { fail bad }
     runtime
 }
 
-// Blood 0.0.26 always probes a Wasm release with ThinLTO. Keep its
+// Blood 0.0.27 always probes a Wasm release with ThinLTO. Keep its
 // driver fingerprint and target features but request ordinary objects
 // before making the cold plan. The effective identity includes the flags.
 fn translation_flags(mut cc: blood.emit.CcIdentity, wasm: bool) fails { Problem } {

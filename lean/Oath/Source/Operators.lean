@@ -154,7 +154,7 @@ def plainArgs (args : List Argument) : Check (List Expr) :=
     guard (mode == .view && label.isNone)
     return e
 
--- Blood 0.0.26 defines the floating SIMD methods only for these shapes.
+-- Blood 0.0.27 defines the floating SIMD methods only for these shapes.
 private def floatShapes : List (Nat × Nat) := [(32,2),(32,4),(32,8),(64,2),(64,4)]
 
 def intrinsicMethod (sub : Infer) (s : Scope) (base : Expr) (member : Bytes) (args : List Argument) :

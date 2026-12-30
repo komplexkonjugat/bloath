@@ -25,7 +25,7 @@ import Checks.WasmLLVMTests
 import Checks.WasmLLVMLoopTests
 import Checks.Source
 
-/- Real linked v32 envelopes. The offsets below are in the fixtures,
+/- Real linked v33 envelopes. The offsets below are in the fixtures,
    independent of the offsets computed by the reader. -/
 namespace Checks.Envelopes
 open Oath.BIR.Generic.V31
@@ -77,7 +77,7 @@ private def constant (m : Module) : Bool := Id.run do
     (r.instruction.action matches .baked 2 ⟨0,[(0,.word 9)]⟩)
 
 private def refuse (name : String) (bytes : Bytes) : IO Unit := do
-  require s!"v32: {name}" ((decodeModule bytes).isNone && (decode bytes).isNone)
+  require s!"v33: {name}" ((decodeModule bytes).isNone && (decode bytes).isNone)
 
 def x64Tests : IO Unit := do
   require "ELF64: linked entry, segments, branch boundaries and relocation targets" X64Elf.sample
@@ -112,9 +112,12 @@ def tests : IO Unit := do
   let a ← faultBytes "double"
   let b ← faultBytes "views/call"
   Counter.contractTests a
-  require "v32 Report: signature, places, ownership, arithmetic and return" ((decodeModule a).any report)
-  require "v32 Library: slice, linked call, branch and trap" ((decodeModule b).any library)
-  refuse "BirFrames says CellDrop for an Ordinary slot" (a.set 249 3)
+  require "v33 Report: signature, places, ownership, arithmetic and return" ((decodeModule a).any report)
+  require "v33 Library: slice, linked call, branch and trap" ((decodeModule b).any library)
+  refuse "v32 Report" (a.set 4 32)
+  refuse "v32 Library" (b.set 4 32)
+  refuse "slot ownership disagrees with BirFrames" (a.set 249 2)
+  refuse "removed CellDrop in both the declaration and BirFrames" ((a.set 180 3).set 249 3)
   refuse "unknown fork role" (a.set 246 0)
   refuse "sink fork role" (b.set 482 4)
   -- Replace frame 0's BirFrames at [483,546) with None. Its payload
@@ -125,12 +128,12 @@ def tests : IO Unit := do
   let swapped := b.take 160 ++ (b.drop 546).take 264 ++ (b.drop 160).take 386 ++ b.drop 810
   refuse "mismatched frame ids" swapped
   let reordered := (swapped.set 157 1).set 158 0
-  require "v32 Library: physical order is independent of entry and call ids"
+  require "v33 Library: physical order is independent of entry and call ids"
     ((decodeModule reordered).any fun m =>
       m.entry == 0 && m.image.frames == [⟨1,162,424⟩,⟨0,426,810⟩] &&
       m.frames.any (fun f => f.fn.id == 0 && f.fn.blocks.any fun block =>
         block.rows.any fun row => row.instruction.frame == 1 && (row.op matches .Call 7 1 _)))
-  require "v32 baked constant and load" ((decodeModule (withConstant a 1 0)).any constant)
+  require "v33 baked constant and load" ((decodeModule (withConstant a 1 0)).any constant)
   refuse "load names the entry instead of a constant" (withConstant a 0 0)
   refuse "dangling baked root" (withConstant a 1 1)
   refuse "self reference in the constant pool" (a.take 107 ++ [1,5,1,0] ++ a.drop 108)

@@ -2,7 +2,7 @@ import Oath.X64.SharedBounds
 
 /- A link selects one BIR root. Follow only calls of selected frames
    before computing any layout, storage requirement or constant pool.
-   The v32 reader checks the container; typing, ownership, dominance
+   The v33 reader checks the container; typing, ownership, dominance
    and the authority for Proved annotations remain source obligations. -/
 namespace Oath.X64.Structural.DSO
 open Oath.BIR.Generic

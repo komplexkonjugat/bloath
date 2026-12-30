@@ -1918,6 +1918,7 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.Wasm.LLVM.Loops.narrow_or
 #print axioms Oath.Wasm.LLVM.Loops.column
 #print axioms Oath.Wasm.LLVM.Loops.recordSteps
+#print axioms Oath.Wasm.LLVM.Loops.retireSteps
 #print axioms Oath.Wasm.LLVM.Loops.Owned.pack_valid
 #print axioms Oath.Wasm.LLVM.Loops.Owned.write_valid
 #print axioms Oath.Wasm.LLVM.Loops.Owned.latch_valid

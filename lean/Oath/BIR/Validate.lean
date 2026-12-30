@@ -242,7 +242,7 @@ theorem bound_checked {hash : Opt.Release.Measure} (h : bound hash l p src = som
   simp [guard,lib] at views
   exact views
 
--- Scalar and loop paths retain the 128-step depth limit. The v32 traversal
+-- Scalar and loop paths retain the 128-step depth limit. The v33 traversal
 -- also charges both children and repeated joins to one work counter per
 -- image. Direct references can branch on domain checks before the body.
 private def walkBudget (recursive : Bool) (directReference := false) :=

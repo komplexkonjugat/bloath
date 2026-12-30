@@ -42,9 +42,9 @@ with the published dumps for both midpoints and `first`. The
    must observe that snapshot. Marked functions can share a read-only
    checkout. For each target, [link](../oath/link.blood) the actual reachable
    units without external bodies or gap stubs. Serialize and strictly decode
-   Blood 0.0.26's BIR v32 envelope, including its frames. Check the entry
+   Blood 0.0.27's BIR v33 envelope, including its frames. Check the entry
    and recover the source item and ordered contract sites of every linked
-   function. [Trap coordinates](https://github.com/anomalyco/blood/blob/v0.0.26/compiler/drive/qv2/import.blood#L930-L961)
+   function. [Trap coordinates](https://github.com/anomalyco/blood/blob/v0.0.27/compiler/drive/qv2/import.blood#L1113-L1143)
    come from the same import sites and definition name as the source text.
    For a single file the temporary package declares the export
    symbols found in parsed `@export` attributes. This leaves the source
@@ -58,7 +58,7 @@ with the published dumps for both midpoints and `first`. The
    empty axiom list, selected target, linked definition identities and text,
    and digest of the linked envelope. The goal includes the instructions'
    actual operands, branch conditions, failure edges and returned value.
-   For an Oath, [bind the approved Oath hash to the implementation](OATHS.md#what-identifies-the-result).
+   For an oath, [bind the approved oath hash to the implementation](OATHS.md#what-identifies-the-result).
 3. **Compare and check.** For a contract, recover the required number of declarations
    from the supplied OCS, re-encode that prefix and [verify its pin](../oath/evidence.blood).
    Append only the reconstructed suffix. [Compare the entire OCS](../oath/replay.blood#L126-L154)
@@ -66,7 +66,7 @@ with the published dumps for both midpoints and `first`. The
    [`check_module`](../kernel/core/module.blood) with empty globals. It
    checks all types, transparent definitions and opaque theorem proofs
    in order. Even a further *true* declaration changes the expected OCS.
-   For an Oath, [check the graph](../oath/oath_replay.blood)
+   For an oath, [check the graph](../oath/oath_replay.blood)
    with the pinned machine prefix, consumer-selected specification and
    reconstructed root. Private proof modules may appear between the
    specification and the root. For [substitution](OATHS.md#check-a-substitution)
@@ -87,18 +87,21 @@ proofs. Replay does not need them. The 32-bit
 dependency graph. Neither a diagram verdict nor a legacy `OATH1` file
 can authorize a proof.
 
-In v32 each function records a [fork role](https://github.com/anomalyco/blood/blob/v0.0.26/compiler/bir/types.blood#L888-L917).
-The readers require `Ordinary`. The [generic reader](../lean/Oath/BIR/Generic/Operations.lean)
+In v33 each function records a [fork role](https://github.com/anomalyco/blood/blob/v0.0.27/compiler/bir/types.blood#L881-L910).
+The readers require `Ordinary`. The [generic reader](../lean/Oath/BIR/Generic/Rows.lean)
 parses all five forms of `Fork` and treats them as opaque effects.
-Each [slot](https://github.com/anomalyco/blood/blob/v0.0.26/compiler/bir/types.blood#L96-L97)
-has an optional `pres_local` field. Blood uses [run-length encoding](https://github.com/anomalyco/blood/blob/v0.0.26/compiler/bir/types.blood#L999-L1069)
-for ownership states at block entry and [bounds their expansion](https://github.com/anomalyco/blood/blob/v0.0.26/compiler/bir/bir.blood#L270-L301)
+Each [slot](https://github.com/anomalyco/blood/blob/v0.0.27/compiler/bir/types.blood#L96-L97)
+has an optional `pres_local` field. The [ownership decoder](../lean/Oath/BIR/Generic/Frames.lean)
+reads the same three [slot tags](https://github.com/anomalyco/blood/blob/v0.0.27/compiler/bir/bir_ops_gen.blood#L490-L502)
+in declarations and frame plans. It rejects the removed `CellDrop` tag
+and still accepts `Static` in register ownership. Blood uses [run-length encoding](https://github.com/anomalyco/blood/blob/v0.0.27/compiler/bir/types.blood#L992-L1062)
+for ownership states at block entry and [bounds their expansion](https://github.com/anomalyco/blood/blob/v0.0.27/compiler/bir/bir.blood#L270-L301)
 when decoding. Blood Oath hashes the entire envelope and derives the program
 from the decoded functions. The [mutation fixtures](../oath/bridge_tests.blood)
 read each frame to its end, preserve the ownership annotations, update
 the return annotation when the register changes and decode the rebuilt
 envelope again. Unmodified controls reproduce the original bytes. The
-decoder rejects v29, v30 and v31 tags at byte offset 4.
+decoder rejects v29 through v32 tags at byte offset 4.
 
 | Prefix | Declarations | SHA-256 of the entire encoded prefix |
 |---|---:|---|
@@ -110,13 +113,13 @@ decoder rejects v29, v30 and v31 tags at byte offset 4.
 
 `machine` extends `bridge` with binary digits, multiplication, Euclidean
 division lemmas, polynomial identities and correctness on a pinned domain. The
-[prefix selection](../oath/evidence.blood) uses it for Oath graphs and
+[prefix selection](../oath/evidence.blood) uses it for oath graphs and
 for unsigned scalar contracts that need multiplication, left shift or compact numerals,
 including an admission witness just above 64. A scalar loop contract uses
-the entire `loops` prefix. A loop under an Oath or [substitution](OATHS.md#check-a-substitution)
+the entire `loops` prefix. A loop under an oath or [substitution](OATHS.md#check-a-substitution)
 shares `machine` and imports the 17 additional declarations as a separate
 module. A recursive contract uses the full `recursion` prefix. Recursive
-Oath graphs add the last 21 declarations as a module importing
+oath graphs add the last 21 declarations as a module importing
 `loops`. Scans keep `iteration`.
 
 The [immutable library](../oath/view_library.blood) uses three segments:
@@ -148,7 +151,7 @@ The [CLI](../oath/main.blood) writes `build/midpoint_u32.bir` beside the
 statement and certificate. The bytes are the complete envelope retained by
 the [linker](../oath/link.blood). The CLI checks their `oath.bir.v1` digest
 against the report's `bir` field before writing. This also works for
-[Oath proofs](OATHS.md#prove-and-replay) with `--out NAME.ogp` and for
+[oath proofs](OATHS.md#prove-and-replay) with `--out NAME.ogp` and for
 proved cache hits. For [scalar](PRIMES.md#the-wrong-mask) and
 [slice](SLICES.md#refute-a-slice-implementation) counterexamples, use
 `--counterexample` with `--out NAME.ocv --emit-bir` to export the failing
@@ -180,7 +183,7 @@ checks each against its packaged proof and separately selected
 | `sieve.bir` | 26 | Count the primes through `n` for `0 ≤ n ≤ 1000000` with a byte sieve. | `6 → 3` |
 | `stride.bir` | 26 | On the selected input, return 4 where the [specification](PRIMES.md) requires 3. | `6 → 4` |
 | `packed.bir` | 21 | Count the primes through `n` for `0 ≤ n ≤ 10000000` using one bit per odd number. | `6 → 3` |
-| `mask.bir` | 21 | On the selected input, return 5 where the [Oath](PRIMES.md#the-wrong-mask) requires 4. | `9 → 5` |
+| `mask.bir` | 21 | On the selected input, return 5 where the [oath](PRIMES.md#the-wrong-mask) requires 4. | `9 → 5` |
 
 Lean [decodes the octets](../lean/Oath/BIR/Generic/Decode.lean), follows both
 successors of every branch and reconstructs arithmetic guards even for
@@ -226,7 +229,7 @@ value. For a counterexample the checker instead requires the reference to
 agree with itself, then uses that reference at the proposed input.
 An expected value asserted by the candidate cannot replace this proof.
 The [direct tests](../lean/Checks/Direct.lean) change both program
-bindings, the interval, the witness, and the recorded observations.
+bindings, the interval, the admission witness and the recorded observations.
 
 For [proof-directed optimization](OPTIMIZATION.md), the consumer first
 checks the original program. It reconstructs the
@@ -332,10 +335,10 @@ also exercise changes that introduce a proof gap only on a later visit.
 
 ## Immutable Library entries
 
-The [slice Oath manifest](SLICES.md#separate-safety-from-sortedness) selects
+The [slice oath manifest](SLICES.md#separate-safety-from-sortedness) selects
 Blood's `Library` ABI. The [linker](../oath/link.blood) selects the
 entry explicitly, sorts reachable units by identity, refuses gaps and
-stubs, and serializes the actual v32 envelope with its frame plans.
+stubs, and serializes the actual v33 envelope with its frame plans.
 There is no synthetic argument parser. The [closure check](../oath/view_link.blood)
 matches each function, reference, name and linked unit by **definition
 ID**. A table row number is insufficient. It requires a plain frame
@@ -414,7 +417,7 @@ normal termination for [every represented slice and key](SLICES.md#prove-safety-
 ## Control flow and arithmetic
 
 The scalar `Report` translator accepts a pure fragment of `()`, `bool`, `u8`, `u16`,
-`u32`, `u64` and, under a pinned Oath, nonnegative `i64`, with at most
+`u32`, `u64` and, under a pinned oath, nonnegative `i64`, with at most
 **64 input bits** in total. Blood's reporting entry ABI further restricts
 parameter types. Scalars carry both width and signedness.
 Loads, stores, takes, copies, drops, register destinations, slot and block
@@ -423,10 +426,10 @@ reads fail. Word literals must be representable. Values above 64 use
 [compact binary notation](PROOFS.md#large-naturals); a signed literal
 with its high bit set is refused.
 
-Blood 0.0.26 permits [integer truncation in runtime contracts](https://github.com/anomalyco/blood/blob/v0.0.26/compiler/check/contracts/requires.blood#L119-L124).
+Blood 0.0.27 permits [integer truncation in runtime contracts](https://github.com/anomalyco/blood/blob/v0.0.27/compiler/check/contracts/requires.blood#L119-L124).
 The [scalar translator](../oath/trace.blood#L292-L321) accepts unsigned
 extension to a strictly wider integer, including widening to a nonnegative
-`i64` under an Oath. A bitcast from a nonnegative `i64` to `u64` preserves
+`i64` under an oath. A bitcast from a nonnegative `i64` to `u64` preserves
 the value. The reverse conversion requires the high bit to be clear.
 A set high bit leaves the profile without a runtime trap. A
 [regression test](../oath/bridge_tests.blood) links `u16` to `u8`
@@ -473,11 +476,11 @@ width `w` in the table is 63. Its interface width remains 64.
 | `IntRemChecked`, `IntRemNonZero` | `remainder(x,y)` | `0 < y` |
 | `IntAddWrap`, `IntSubWrap` | `wrap_add` subtracts the modulus on overflow; `wrap_sub` adds it before a borrow | represented unsigned operands in contract mode |
 
-Under a scalar Oath, `/` requires a positive constant divisor. `%` accepts
+Under a scalar oath, `/` requires a positive constant divisor. `%` accepts
 a variable divisor and refuses literal zero. Both `IntRemChecked` and
 `IntRemNonZero` produce the `0 < y` obligation, only on paths that reach
 the operation. Zero causes a trap for the checked opcode and a proof gap
-for the inferred opcode. Oath verification refuses wrapping operations.
+for the inferred opcode. The verifier refuses wrapping operations under an oath.
 A negative signed difference leaves the
 representation, even if Blood can return that value normally. It cannot
 establish a trap. `IntMulWrap`, arbitrary casts,
@@ -539,7 +542,7 @@ Admitted(d,t)   = (d = True) ∧ (normal(t) = True)
 `Admitted` theorem on a specific assignment prevents an empty domain.
 For runs without a visit parameter, ordinary contract verification
 requires `Correct`. The
-[Oath entry](../oath/oath.blood) requires `OnDomain` for **all**
+[oath entry](../oath/oath.blood) requires `OnDomain` for **all**
 natural arguments, with `P(r)` the equality `r == S(x)`. Its run starts
 by guarding the representability of every input and includes all linked
 contract checks. If `D(x)` holds, even entry exclusion violates this
@@ -604,8 +607,8 @@ unit vectors, small values, literal neighbors, representable corners and
 a bounded product of coordinates, in a fixed order. The first normal
 return determines the `live_` statement. This happens even with proof
 search disabled. For example, `x > 64` over a byte selects 65. Failure
-to find an admission witness gives `UNKNOWN`. An Oath specifies the
-admission witness in its Oath manifest and leaves all cardinalities unavailable.
+to find an admission witness gives `UNKNOWN`. An oath specifies the
+admission witness in its oath manifest and leaves all cardinalities unavailable.
 
 ### Ordered mean contract
 
@@ -733,7 +736,7 @@ Live(d,run)            = Σ k, Admitted(d,run(k))
 The `run` family includes the preheader and paths that return or trap
 before the first visit. A contract requires `Exact`, so an excluded input
 must be denied before entering the loop. Exhaustion is neither exclusion
-nor a normal result. An Oath requires `Terminates` with the result
+nor a normal result. An oath requires `Terminates` with the result
 predicate `r == S(x)`. Both modes require `Live` at a concrete input and
 an independent evaluator check there.
 
@@ -754,7 +757,7 @@ the initial measure as a visit bound. Its `Progress` premise lets the proof
 resume only after establishing the invariant and strict decrease; every
 exit must prove a normal result. Other derivations can supply different
 visit bounds. The verifier never reads an invariant or measure from an
-Oath manifest. See also [transfer](../math/transfer.proof) for the induction
+oath manifest. See also [transfer](../math/transfer.proof) for the induction
 and equality proofs without a Blood frontend.
 
 Visit bounds are mathematical naturals. They do not change the
@@ -806,7 +809,7 @@ or heap needed by a compiled executable.
 
 The [translator](../oath/recursion.blood) recognizes one function calling
 itself on a single integer. The result is an integer or, in the signed
-profile under an Oath, `(i64,i64)`. The external interface stays scalar. Tuple
+profile under an oath, `(i64,i64)`. The external interface stays scalar. Tuple
 construction checks the two elements; projection checks the slot, field
 number, field type and the matching ownership copy. Other direct calls
 are inlined. A cycle through another function, a second recursive body,
@@ -833,14 +836,14 @@ positive `entry` must supply a successful depth for **each** admitted
 input, and `live` supplies one for the admission witness. In contract
 mode, a failed outer `requires` must deny the input at depth allowance
 zero. A violation inside a call always traps, as does any violation in
-an Oath run. See [recede](../examples/recede.blood), where passing zero
+an oath run. See [recede](../examples/recede.blood), where passing zero
 to a recursive activation would invalidate the proof.
 
 The [library](../math/recursion.proof) proves `rec_total` by ordinary
 natural-number induction. Its user supplies a private invariant, result
 relation and one natural measure, proving strict decrease at every
 recursive call. Only the execution and existential depth occur in the
-obligations. There is no measure in the Oath manifest or BIR. The concrete
+obligations. There is no measure in the oath manifest or BIR. The concrete
 [observer](../oath/observe.blood) keeps an activation stack and charges
 all visits to the existing probe budget. Exhaustion is inconclusive.
 The admission witness and any reported trap still need evaluator confirmation.
@@ -868,7 +871,7 @@ function name does not select this obligation.
 
 Every indexed read requires a guard on the **actual index**, including
 `.Proved` bounds. The translator refuses `.IndexMax`: the
-[Blood evaluator](https://github.com/anomalyco/blood/blob/v0.0.26/compiler/eval/interp_place.blood#L178-L184)
+[Blood evaluator](https://github.com/anomalyco/blood/blob/v0.0.27/compiler/eval/interp_place.blood#L178-L184)
 also requires the index to respect the stated maximum. For example, a read
 at index 1 of an eight-element array with `max: 0` produces an evaluator
 gap. Such a gap cannot establish a counterexample.
@@ -901,7 +904,7 @@ steps. A failed callee precondition records caller blame and the failed
 clause separately. A gap, budget refusal, unsupported input or rejected
 proof alone gives `UNKNOWN`.
 
-For a [refutation under an Oath](OATHS.md#refute-a-wrong-result), `OCV2`
+For a [refutation under an oath](OATHS.md#refute-a-wrong-result), `OCV2`
 adds a checked proof that the point is in the domain. A disagreement
 also requires a proof of the expected result and a distinct, evaluator-
 confirmed normal return. A trap must agree in kind, function and origin,

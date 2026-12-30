@@ -1,4 +1,4 @@
-/// A structured pin identifies the whole v32 Library link and records one
+/// A structured pin identifies the whole v33 Library link and records one
 /// evaluator run. No statement about other inputs, or about the final
 /// contents of caller-owned storage, follows from that run.
 namespace oath
@@ -10,7 +10,7 @@ fn structured_entry(u: blood.link.LinkUnit) -> bool fails { Problem } {
     f.params.any(|p| u.unit.types.get_cloned(p.ty.to_u64()) is .Some(.Slice | .Array | .Struct))
 }
 
-// The v32 layout records fields, but the nominal origin is still in the
+// The v33 layout records fields, but the nominal origin is still in the
 // compiler's signature table. Closing collects the specialization keys
 // on the bundle and clears the individual units' nominal tables.
 fn check_nominals(m: compiler.BirModule, prog: blood.query.ClosedBundle, ids: Vec<blood.Hash>)

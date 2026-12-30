@@ -1338,6 +1338,21 @@ theorem projection_refused :
 section
 open Checks.Multisite
 
+theorem batch_slot_ownership :
+    Generic.V31.slotOwn.run [0] = some (⟨0,none⟩,[]) ∧
+    Generic.V31.slotOwn.run [1,7] = some (⟨1,some 7⟩,[]) ∧
+    Generic.V31.slotOwn.run [1] = none ∧
+    Generic.V31.slotOwn.run [2] = some (⟨2,none⟩,[]) ∧
+    Generic.V31.slotOwn.run [3] = none ∧
+    Generic.V31.regOwn.run [3] = some (⟨3,none⟩,[]) ∧
+    (Generic.V31.decodeModule ((doubleBIR.set 180 3).set 249 3)).isNone := by decide +kernel
+
+theorem batch_stale_wire :
+    (Generic.V31.decodeModule (doubleBIR.set 4 32)).isNone ∧
+    (Generic.V31.decodeModule (readBIR.set 4 32)).isNone ∧
+    Generic.Batch.validate batch (cellsBIR.set 4 32) ((edit cellsBIR).set 4 32) = false := by
+  decide +kernel
+
 theorem batch_envelopes :
     (Generic.V31.decodeModule doubleBIR).any (fun m => m.abi == .report && m.frames.length == 1) ∧
     (Generic.V31.decodeModule readBIR).any (fun m => m.abi == .library && m.library.isSome) ∧
@@ -2584,6 +2599,8 @@ end Refusal
 #print axioms Refusal.edit_refused
 #print axioms Refusal.projection_refused
 #print axioms Refusal.batch_envelopes
+#print axioms Refusal.batch_slot_ownership
+#print axioms Refusal.batch_stale_wire
 #print axioms Refusal.batch_valid
 #print axioms Refusal.batch_hidden
 #print axioms Refusal.batch_wrong_site
@@ -2942,7 +2959,8 @@ end Refusal
 
 open Lean in
 run_cmd
-  for thm in [``Refusal.batch_envelopes, ``Refusal.batch_valid, ``Refusal.batch_hidden, ``Refusal.batch_wrong_site,
+  for thm in [``Refusal.batch_slot_ownership, ``Refusal.batch_stale_wire,
+              ``Refusal.batch_envelopes, ``Refusal.batch_valid, ``Refusal.batch_hidden, ``Refusal.batch_wrong_site,
               ``Refusal.generic_ocv_binding, ``Refusal.generic_ocv_point, ``Refusal.generic_ocv_observation,
               ``Refusal.generic_ocv_attribution, ``Refusal.generic_ocv_entry, ``Refusal.generic_ocv_outside,
               ``Refusal.generic_ocv_view_domain, ``Refusal.generic_ocv_literal,

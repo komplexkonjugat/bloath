@@ -1,7 +1,7 @@
 import Oath.X64.LLVM.Source
 import Oath.BIR.Generic.ReleaseLink
 
-/- The consumer chooses the linked module and exact export. Its v32
+/- The consumer chooses the linked module and exact export. Its v33
    export field binds the ELF name. No other function's body is compiled
    or used to supply an input, expression or hypothesis. -/
 namespace Oath.X64.LLVM

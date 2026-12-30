@@ -381,7 +381,7 @@ def main (args : List String) : IO Unit := do
       ["certificate","move_certificate","inout_refusal","clause_refusal","branch_refusal",
        "frame_refusal","role_refusal"].all
         (fun n => generic.contains s!"Refusal.generic_{n}") do
-    throw (IO.userError "incomplete v32 execution certificates, contract adequacy or refusal proofs")
+    throw (IO.userError "incomplete v33 execution certificates, contract adequacy or refusal proofs")
   unless ["Cond.invert_eval","Word.rhs_eval","Item.lift_valid","Item.lift_datum","indexGuard_iff",
           "Word.sub_code","Bytes.sub_code","Cond.sub_code","Word.denotes","Bytes.denotes","Cond.denotes",
            "Agrees.goto","Agrees.write","Agrees.drop","initial_agrees","gather_schema","capture_read",
@@ -403,7 +403,7 @@ def main (args : List String) : IO Unit := do
       ["loop_certificate","backedge_refusal","stale_refusal","extent_refusal","store_refusal",
        "rank_refusal","invariant_refusal","scan_certificate","scan_refusal"].all
         (fun n => generic.contains s!"Refusal.generic_{n}") do
-    throw (IO.userError "incomplete v32 loop, ranking, owned array or refusal proofs")
+    throw (IO.userError "incomplete v33 loop, ranking, owned array or refusal proofs")
   unless ["Loops.equalRuns","Loops.quote_sound","Family.goal_sub","Family.contract_sound","Family.sub_args",
           "Family.Sound.finish","Family.bounded_sound","Execution.safe","Execution.edited"].all
             (fun n => generic.contains s!"Oath.BIR.Generic.{n}") &&
@@ -429,7 +429,7 @@ def main (args : List String) : IO Unit := do
        "call_order","call_rows","bool_helpers","argument_refusal",
        "recursive_sibling","recursive_faults","linked_helper","restricted"].all
         (fun n => generic.contains s!"Refusal.generic_{n}") do
-    throw (IO.userError "incomplete v32 recursive execution, substitution or call refusal proofs")
+    throw (IO.userError "incomplete v33 recursive execution, substitution or call refusal proofs")
   unless generic.contains "Oath.BIR.Generic.Execution.transport" &&
       ["decoded","narrow_iff","Borrowed.stable","Borrowed.write","initial_sound","lift_word","lift_cond",
        "bind_sound","snapshot_sound","uniform_of_recover","read_word","call_args","load_word","access_sound",
@@ -448,7 +448,7 @@ def main (args : List String) : IO Unit := do
         (fun n => generic.contains s!"Oath.BIR.Generic.Immutable.{n}") &&
       ["trace","refusal","runs","certificate","swap","extent","wire","total","faults","attribution","outside"].all
         (fun n => generic.contains s!"Refusal.generic_immutable_{n}") do
-    throw (IO.userError "incomplete v32 immutable execution, substitution, totality or refusal proofs")
+    throw (IO.userError "incomplete v33 immutable execution, substitution, totality or refusal proofs")
   unless ["Entry.Pin.bound","Entry.Pin.changed","Entry.Pin.wrong_signature","Entry.Pin.wrong_witness",
           "Entry.Pin.wrong_mutability","Entry.convention","Entry.wrong_convention","Entry.wrong_slot",
           "Recursion.Side.contract_sound","Recursion.Side.mathematical_sound","Recursion.Side.mathematical_pins",
@@ -460,7 +460,7 @@ def main (args : List String) : IO Unit := do
           "Specification.wrong_equality"].all (fun n => generic.contains s!"Oath.BIR.Generic.{n}") &&
        ["selection","reference","domain","pin","admission","conventions","image","roles"].all
          (fun n => generic.contains s!"Refusal.generic_spec_{n}") do
-    throw (IO.userError "incomplete v32 specification binding, entry pin or refusal proofs")
+    throw (IO.userError "incomplete v33 specification binding, entry pin or refusal proofs")
   unless ["Write.framed","Write.transport_sound","Write.alias_sound","Write.sound",
           "Satisfies.established","covers_state_sound","refine_sound","cover_edge_sound",
           "cast_sound","div_safe","neg_safe","predict_sound","mask_le","wrapping_sound",
@@ -552,7 +552,8 @@ def main (args : List String) : IO Unit := do
        "string_decode","drop_decode","stale_drop","stale_string",
        "call_decode","call_denied","unknown_return"].all
             (fun n => generic.contains s!"Checks.Multisite.{n}") &&
-      ["envelopes","valid","hidden","wrong_site","spans","mirror","link","shared","project"].all
+      ["envelopes","slot_ownership","stale_wire","valid","hidden","wrong_site","spans","mirror",
+       "link","shared","project"].all
         (fun n => generic.contains s!"Refusal.batch_{n}") do
     throw (IO.userError "incomplete generic BIR or simultaneous elimination proofs")
   unless ["join","first","track","progress","reflect","twoRanks","Steps.path","Steps.last",
@@ -730,7 +731,7 @@ def main (args : List String) : IO Unit := do
           "Ports.beginSrc","Ports.beginDst","rebound","verified","executeCase","Book.validated",
           "Setup.certify","Slice.access","viewGuard_valid","indexAddress","Rotation.stepLaws",
           "Rotation.sound","Search.middle","Search.sound","filled","truncate_store","update",
-          "index_bound","quotient","narrow_or","column","recordSteps","Owned.pack_valid",
+          "index_bound","quotient","narrow_or","column","recordSteps","retireSteps","Owned.pack_valid",
           "Owned.write_valid","Owned.latch_valid","Owned.cycle","Owned.refusal","Owned.start",
           "Owned.sound","slice","launch","rotate","search","owned","boundExport","loaded_invoke",
           "Job.sound","Job.bound","Job.no_hint","Job.refuse","Job.simulation","Job.execution",

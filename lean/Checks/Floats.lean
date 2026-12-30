@@ -1,8 +1,8 @@
 import Checks.Storage
 import Oath.BIR.Generic.FloatSteps
 
-/- Run the v32 reader and packet machine on the bit patterns used by
-   Blood 0.0.26's interpreter and on rounding boundaries. The expected
+/- Run the v33 reader and packet machine on the bit patterns used by
+   Blood 0.0.27's interpreter and on rounding boundaries. The expected
    words are literals, including for noncanonical NaNs and negative zero. -/
 namespace Checks.Floats
 open Oath.BIR.Generic Oath.BIR.Generic.Batch Multisite

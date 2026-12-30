@@ -2,7 +2,7 @@ import Checks.X64Numeric
 import Checks.Runner
 import Checks.Translator
 
-/- Blood 0.0.26 Library links of Checks/numeric/numeric.blood. Each
+/- Blood 0.0.27 Library links of Checks/numeric/numeric.blood. Each
    entry was linked separately with AllowWithProof, Refuse, OmitImplicit.
    The words below are encodings, including for XMM arguments. -/
 namespace Checks.X64NumericExec

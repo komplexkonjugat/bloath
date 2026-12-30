@@ -5,7 +5,7 @@ import Oath.BIR.Validate
 
 /- Exercise the compiled consumer on the unmodified distribution. Retain
    the original validators, sparse pins and occurrence selections. Byte
-   constants here refer only to these fixed independent v32 controls. -/
+   constants here refer only to these fixed independent v33 controls. -/
 namespace Checks.Optimization
 open Oath Oath.BIR
 
@@ -136,7 +136,7 @@ private def ceilings (r : Runner) (dir : System.FilePath) : IO Unit := do
   let file := r.dir / "boundary.bir"
   let src ← read dir "double"
   let head := src.take (src.length - (bytes "oath_input:demo.double").length - 3)
-  require "independent v32 wire ceilings"
+  require "independent v33 wire ceilings"
     (Validate.compactLimit == 65536 && Generic.V31.maxWireBytes == 536870912)
   for size in [65535,65536,65537] do
     let n := size - head.length - 5
@@ -349,10 +349,10 @@ private def unrestricted (r : Runner) (dir : System.FilePath) : IO Unit := do
   let short := #["--total",src ++ ".ogs",src ++ ".ogp",src ++ ".bir","--entry",entry,
     "--platform",host,"--leaf",leaf,"--opt","0.3.6"]
   for (target,old,new) in [
-      (host,"b3e5ed093d967b50a587ea6d515f282adf9bf38aa490d03e54b3e78efb04d229",
-            "c1ea320fa1c77426bbd3f88e0cd8b21be6f0f003670c68214db06f7df9d24076"),
-      (wasm,"661d0d215bb859d1d824edbe21e55465966a75a485385329baaa61fc49b84ac1",
-            "2598b3edf37afb39e30064f9e4576cf32f26633114ab262ccea69476cd384237")] do
+      (host,"01f46d633eff1136c1fa1f5e7308f3f8207d1bdd1f551b6f66c26aacd4a42ffe",
+            "65ba838ecd6ae32744d120cd1920ecad19f87ab66c5b643532c8f9a36c9a346b"),
+      (wasm,"ff775608e60ae8f100857c23d4f245b1e22ad8b390a1c3a438668144fc031ae1",
+            "ad0ece28558488a34977a31d701fe51536a0313770bc0fad15e51498c28ed5c3")] do
     releasePair r short automatic exported frame "binary_search" target old new
     releasePair r args p a f "binary_search" target old new
     if let some (cmd,_) := r.executables then
@@ -368,7 +368,7 @@ private def unrestricted (r : Runner) (dir : System.FilePath) : IO Unit := do
         (out.exitCode == 1 && out.stderr.contains "uncovered export")
 
 private def guarded (r : Runner) (dir : System.FilePath) : IO Unit := do
-  let hash := "270ad59ffcf06d8b51d5ed1e3e2e6056140634b012040b977ff8300a5ab4abdc"
+  let hash := "cf41551b1372925bf366a60aa5f76fd9daf0642292f6b295a571f2b153d7b63f"
   let ref := "oath_input:direct.guarded"
   let entry := "example:example.prime_count"
   let q : Reference.Request := ⟨bytes ref,bytes entry,.u32,.i64,⟨0,2^32-1⟩,9⟩
@@ -412,10 +412,10 @@ private def guarded (r : Runner) (dir : System.FilePath) : IO Unit := do
          out.contains s!"Library correspondence {platform} prime_count")
       let _ ← standalone cmd (request.pop.push (← write "stale" (link single))) false
   for (j,atByte,native,web) in [
-      (Generic.Site.mk 0 11 13,1713,"ffe4c60dbb2dc8a3b3452254f657a58b11df3b8c2adb374a3fc22da1dec272e5",
-       "75910f2dfc04682650070d847a8dac75cf435da0c34eac662a9716e9e6668a10"),
-      (⟨0,18,17⟩,2212,"efe576be12b693bcdcaa1e4c405d461ed8f21a6091fee968c909f56486ee373a",
-       "1f1fe46d2940ef6b0f293466aee5f1febe2f1e434cc25d41f60a10356314c2ea")] do
+      (Generic.Site.mk 0 11 13,1713,"2f9ddae04a3bb321ed2d3b807c99c1e0a3b7971b6731a9e6c3805ce7df8073fd",
+       "672ca5984009a1de9ed778a6f70beadd2ccfc8b896e4c1d6b5afed25da97cb3e"),
+      (⟨0,18,17⟩,2212,"45aa14a9504a95cab3c95da5cd39397b5e2f67e44537f31d2c939decce5abd50",
+       "5a4ad013d9010cac46688511862ec525100284dbabbc96e2347bf1ddcfd09f07")] do
     let .ok (some p) := Validate.direct hash host ref entry q.interval 9 g b a [j]
       | throw (IO.userError "guarded comparison")
     require "one guarded load" (p.bytes == (a.set atByte 1).set (atByte+10) 1)
@@ -428,14 +428,14 @@ private def guarded (r : Runner) (dir : System.FilePath) : IO Unit := do
       "--expect-oath",hash,"--reference-entry",ref,"--entry",entry,"--platform",host,
       "--domain","0:4294967295","--witness","9","--opt",s!"0.{j.block}.{j.pc}"]
     releasePair r args p a f "prime_count" host
-      "0a1a810ba4ad84cdce23d0eb851d0b7ab0121011eba08ce9875f63c5d5eb5afe" native [(1191,129),(1265,1)]
+      "a89023fa088c4cc1a8a746cd6a82c26558f5b915db4218c305fc9db2eb7328ad" native [(1191,129),(1265,1)]
     releasePair r args p a f "prime_count" wasm
-      "eb69fee5e665705f63d64b7b78d5fcf050715f2fc747b788f4e60ab45a6c233a" web [(1191,129),(1265,1)]
+      "435e1ac39b4354e24372fd065e5d09a971de503930c877440208c7169d121127" web [(1191,129),(1265,1)]
 
 -- A restricted direct comparison covers all callers here because the
 -- candidate itself denies every other word before either edited load.
 private def requiresEntry (r : Runner) (dir : System.FilePath) : IO Unit := do
-  let hash := "7a5014d4ac45b97b1495b98ed2e946b4ba54ee03d5b3aafb7c89350d66064c45"
+  let hash := "3a5cc25d8439c4da2da87cf6cd76056cbc633755e25e594c0d053cf16485b362"
   let ref := "oath_input:direct.prime_count_reference"
   let entry := "example:example.prime_count_efficient"
   let q : Reference.Request := ⟨bytes ref,bytes entry,.u32,.i64,⟨0,10000000⟩,0⟩
@@ -458,10 +458,10 @@ private def requiresEntry (r : Runner) (dir : System.FilePath) : IO Unit := do
     require "wrong interval or wrong trap" (!Validate.coversExport q wrong 512)
   let path := (dir / "prime-count").toString
   for (j,atByte,native,web) in [
-      (Generic.Site.mk 0 8 13,1616,"84eba3125da7937a33fc95eb87b70d848ca251ab6e5acd48cb9431fd1f1dbbd5",
-       "4fd00b3ffbedc2e5fbd94ef596942749f2b99e14ee9e17f8948c0925f1daa2e8"),
-      (⟨0,15,17⟩,2115,"c7c1772dd931525add2d44997a9ce697577b05e36ff83e099b6ae8da125a9774",
-       "a56c30dbb2f29f6f4145f52df15e4d6fb16d82a330159304a1bdef38e7c17f41")] do
+      (Generic.Site.mk 0 8 13,1616,"b9ab67547a30c702dd12225e3de72b8de8837078dc9a00c058b4ef4b3cd795ee",
+       "e33c4ea9167228c4c96de3aaa55922cc63a1e20d3d0a4590de564e9641ca5043"),
+      (⟨0,15,17⟩,2115,"a4d7ba6edcd67571def97bc1ff038592cc7e944309801e9ca6b927f29faab8ca",
+       "436ce9958db9de0204a03e26c6e2b38d19f093c67b62da4d28945ebe42109c61")] do
     let .ok (some p) := Validate.direct hash host ref entry q.interval 0 g b a [j]
       | throw (IO.userError "prime comparison")
     require "one load, exact caller origin" (p.bytes == (a.set atByte 1).set (atByte+10) 1 &&
@@ -478,9 +478,9 @@ private def requiresEntry (r : Runner) (dir : System.FilePath) : IO Unit := do
       "--domain","0:10000000","--witness","0","--opt",s!"0.{j.block}.{j.pc}"]
     let mutations := [(1151,129),(2466,5),(2468,1)]
     releasePair r args p a f "prime_count_efficient" host
-      "8a8123144b7c51aad483d71dcc650cbe63f4ce5d9a4117b678e30b8f5f7cec36" native mutations
+      "36d76395d4b7d13947649f6c5a9e1fcd4e92701051c7440fec3c9d9591de07b9" native mutations
     releasePair r args p a f "prime_count_efficient" wasm
-      "7024e49ca67daf32780ef6d368e2512551a83f7e1c819e0f421449326de04844" web mutations
+      "721d0fbe88c02bf413ff020ce48cf7e54b3507054f06e8fe7079c569b346062c" web mutations
 
 -- The original traps at zero, outside 1..9. An exact release link and
 -- a valid in-domain rewrite still cannot justify an unconditional export.
@@ -488,7 +488,7 @@ private def limited (r : Runner) : IO Unit := do
   let some (cmd,blood) := r.executables | return
   let ref := "oath_input:direct.limited"
   let entry := "example:example.apply"
-  let hash := "e5b667f8cdca5e3a45fcc5652d1819bc0766e9ea595e6ada4b32513885fc74d9"
+  let hash := "ac9157dbb6528ff5732368744fc4f379fa595394e3f3b8c553533b989aea4976"
   let path := (r.dir / "limited").toString
   let out ← IO.Process.output {cmd := blood, args := #["prove","Checks/direct/remainder","example.apply",
     "--reference","Checks/direct/limited.blood","--expect-oath",hash,"--witness","7","--proof",

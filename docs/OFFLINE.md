@@ -4,7 +4,7 @@ For Linux x86-64, verify the release archive against a checksum you trust
 before extracting it:
 
 ```sh
-archive=blood-oath-0.7.4-blood-0.0.26-x86_64-unknown-linux-gnu.tar.gz
+archive=blood-oath-0.7.5-blood-0.0.27-x86_64-unknown-linux-gnu.tar.gz
 sha256sum -c "$archive.sha256" || exit 1
 tar -xzf "$archive" || exit 1
 cd blood-oath
@@ -13,11 +13,11 @@ cd blood-oath
 Run the following checks from that directory. Keep the executable with
 `bin/std-store-oath` and unset `BLOOD_STD_STORE` so it uses the bundled
 library. The archive contains everything needed for offline Check and
-Replay. `--version --json` should report Blood Oath `0.7.4`, Blood
-`0.0.26` (revision `5e39bf1df33b6f948a10ad29dc8060682bf0233d`) and BIR
-version `32`. Regenerate linked Certificates, Counterexamples and caches
-when changing compiler images. When upgrading from 0.7.3, review and
-pin Blood references again: BIR v32 changes their oath hashes.
+Replay. `--version --json` should report Blood Oath `0.7.5`, Blood
+`0.0.27` (revision `635fdfc3b31d20361847ba01d5da6d3fd8193937`) and BIR
+version `33`. Regenerate linked Certificates, Counterexamples and caches
+when changing compiler images. When upgrading from 0.7.4, review and
+pin Blood references again: BIR v33 changes their oath hashes.
 
 Replay checks a Certificate against the Blood source or reproduces a
 Counterexample. Standalone Check (`proof replay` with a pair of binary
@@ -134,7 +134,7 @@ proof that the reference works on the whole interval.
 
 ```sh
 p=examples/primes
-trial=858bd8de4bdb2c3201daf80298bcc9766a7682643f84ed885a0edd5597018421
+trial=63e995392ccd1247ef783df76576b928d1bf0313f48c26460f114960c9e3e1f4
 bin/blood-oath pin "$p/reference.blood" --hash-only --witness 6
 bin/blood-oath equiv "$p/reference.blood" direct.trial "$p/reference.blood" direct.trial \
   --expect-oath "$trial" --witness 6 --replay proofs/direct-trial.ogp
@@ -170,7 +170,7 @@ match the bundled copy, with `optimization.o1` set to `validated` and
 
 ```sh
 ref=release-examples/prime_count_reference.blood
-pin=7a5014d4ac45b97b1495b98ed2e946b4ba54ee03d5b3aafb7c89350d66064c45
+pin=3a5cc25d8439c4da2da87cf6cd76056cbc633755e25e594c0d053cf16485b362
 test "$(bin/blood-oath pin "$ref" --hash-only)" = "$pin" || exit 1
 bin/blood-oath replay "$ref" direct.prime_count_reference proofs/prime-reference.ogp \
   --oath "$ref" --expect-oath "$pin" --opt 0.6.2 --json > prime-reference.check
@@ -216,7 +216,7 @@ Additional bundled checks cover the search function in `examples` and
 two functions that return zero above 10,000,000 on a full `u32` domain:
 
 ```sh
-guarded=270ad59ffcf06d8b51d5ed1e3e2e6056140634b012040b977ff8300a5ab4abdc
+guarded=cf41551b1372925bf366a60aa5f76fd9daf0642292f6b295a571f2b153d7b63f
 bin/blood-oath replay examples example.binary_search proofs/total.ogp \
   --opt 0.3.6 --json > total.check
 bin/blood-oath replay "$p/guarded.blood" direct.guarded proofs/guarded-trial.ogp \
@@ -422,7 +422,7 @@ done
 
 ## Independent checks
 
-`--emit-bir` writes the exact linked v32 envelope beside an `.ocp`, `.ogp`
+`--emit-bir` writes the exact linked v33 envelope beside an `.ocp`, `.ogp`
 or pinned oath's `.ocv`. Direct comparisons also save `.ref.bir`. Blood
 relinks the source on Replay. The separate Lean project checks the 38
 exported BIR files against independently selected specifications, including

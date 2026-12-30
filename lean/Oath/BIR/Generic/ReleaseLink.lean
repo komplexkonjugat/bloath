@@ -74,7 +74,7 @@ def tables (src : Bytes) (m : V31.Module) : Option Bytes := do
   let first ← m.frames.head?
   let stop := first.range.first - lengthBytes (first.range.stop - first.range.first)
   let header : Wire.Read Unit := do
-    [66,73,82,1,32].forM Wire.expect
+    V31.header
     let _ ← V31.string
     let _ ← V31.entryAbi
     let _ ← Wire.u64

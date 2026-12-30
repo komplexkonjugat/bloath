@@ -42,7 +42,7 @@ structure Geometry (b : World) (lo : Int) : Prop where
   distinct : ∀ i j, lo ≤ i → i ≤ 0 → lo ≤ j → j ≤ 0 → ptr b.sp i = ptr b.sp j → i = j
 
 def Outside (b : World) (lo : Int) (q : Nat) :=
-  (q < ptr b.sp lo ∨ b.sp ≤ q) ∧ (q < b.tls ∨ b.tls+0x5c8 ≤ q)
+  (q < ptr b.sp lo ∨ b.sp ≤ q) ∧ (q < b.tls ∨ b.tls+0x5d8 ≤ q)
 
 structure Safe (b : World) (lo : Int) (m : ByteMap) : Prop where
   geo : Geometry b lo
@@ -62,7 +62,7 @@ theorem Geometry.privateStack (g : Geometry b lo) (within : Within lo i n) :
   · exact Nat.not_lt_of_le (Nat.le_trans le l) x
   · exact Nat.not_lt_of_le (Nat.le_trans hi x) r
 
-theorem privateTLS (p n : Nat) (ok : p+n ≤ 0x5c8) : Private b lo (b.tls+p) n := by
+theorem privateTLS (p n : Nat) (ok : p+n ≤ 0x5d8) : Private b lo (b.tls+p) n := by
   rintro q ⟨_,tls⟩ ⟨l,r⟩
   rcases tls with x|x
   · exact Nat.not_lt_of_le (Nat.le_trans (Nat.le_add_right ..) l) x

@@ -88,7 +88,7 @@ private def mutations (name : String) (p : Code) (l : Layout) (f : Function) : I
 private def verify (s : Selection) (name : String) (data : List Nat) : IO Unit := do
   require s!"{name}: selected lowering" (check s data)
   let some f := source s | throw (IO.userError "scalar resolution")
-  let some m := V31.decodeModule data | throw (IO.userError "scalar v32")
+  let some m := V31.decodeModule data | throw (IO.userError "scalar v33")
   let some l := layout s f m | throw (IO.userError "scalar layout")
   for (xs,expected) in casesFor name do
     for mode in [Oath.BIR.Mode.contract,.frozen] do

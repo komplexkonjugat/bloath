@@ -3,7 +3,7 @@ import Oath.Ground.Composition
 
 /- Scalar translation validation. The compact sidecar can index the
    selected entry; neither its addresses nor its bytes drive execution.
-   The v32 signature, both TLS cases and the source and target trees
+   The v33 signature, both TLS cases and the source and target trees
    are always reconstructed by the consumer. -/
 namespace Oath.X64.LLVM
 open Oath.BIR.Generic

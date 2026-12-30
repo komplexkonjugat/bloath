@@ -35,7 +35,7 @@ theorem Memory.unwind (geo : Layout b) (host : BoundHost b h) (mem : Memory b cs
     (tag : k < 21) (effects : Nat × Nat) :
     ∃ u, Replay.unwind h m k effects = some u ∧ Memory b (Target.unwound cs k) u := by
   have step {cs : List Target.Cell} {m : ByteMap} (mem : Memory b cs m) (i w v d)
-      (pos : 0 < i) (limit : i ≤ 0x5c8) (alloc : File.allocated i w) (width : Width w)
+      (pos : 0 < i) (limit : i ≤ 0x5d8) (alloc : File.allocated i w) (width : Width w)
       (den : Holds b (v%2^w) d) :
       ∃ u, m.store (h.tls+i.toNat) (w/8) v = some u ∧ Memory b (Target.store cs ⟨i,w,d⟩) u := by
     rw [host.1,← geo.placed _ pos limit]
@@ -44,13 +44,13 @@ theorem Memory.unwind (geo : Layout b) (host : BoundHost b h) (mem : Memory b cs
     (.inr (.inr (.inr rfl))) trivial
   obtain ⟨m₂,wire,a⟩ := step a 0x430 32 (k+1) (.word (.lit (k+1))) (by decide) (by decide)
     (by decide) (.inr (.inr (.inl rfl))) (Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt tag (by decide)))
-  obtain ⟨m₃,depth,a⟩ := step a 0x5b8 32 effects.1 .unknown (by decide) (by decide) (by decide)
+  obtain ⟨m₃,depth,a⟩ := step a 0x5c8 32 effects.1 .unknown (by decide) (by decide) (by decide)
     (.inr (.inr (.inl rfl))) trivial
   obtain ⟨m₄,diag,a⟩ := step a 0x30 8 effects.2 .unknown (by decide) (by decide) (by decide)
     (.inl rfl) trivial
   change m.store (h.tls+0x488) 8 0 = some m₁ at jump
   change m₁.store (h.tls+0x430) 4 (k+1) = some m₂ at wire
-  change m₂.store (h.tls+0x5b8) 4 effects.1 = some m₃ at depth
+  change m₂.store (h.tls+0x5c8) 4 effects.1 = some m₃ at depth
   refine ⟨m₄,?_,a⟩
   simp only [Replay.unwind,bind,Option.bind,jump,wire,depth]
   exact diag

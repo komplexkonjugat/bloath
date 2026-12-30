@@ -3,7 +3,7 @@ import Oath.BIR.Generic.Constants
 import Oath.BIR.Generic.LegacyPair
 import Oath.BIR.Generic.Strings
 
-/- fields, payload and seeds are complete v32 links. The string links
+/- fields, payload and seeds are complete v33 links. The string links
    also pull in the runtime. text retains its type prefix and entry frame;
    baked retains the entry frame and its transitive tables (8 types, 13
    pool nodes, one record and 6 constants), with unused definitions removed.

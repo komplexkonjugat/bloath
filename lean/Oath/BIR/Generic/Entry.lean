@@ -1,6 +1,6 @@
 import Oath.BIR.Generic.Decode
 
-/- The pin reader deals only in linked v32 data. In particular a vector
+/- The pin reader deals only in linked v33 data. In particular a vector
    records its actual layout identity. Blood also checks the nominal origin
    while it still has the compiler signature table. A descriptor grants no
    execution or equality theorem. -/

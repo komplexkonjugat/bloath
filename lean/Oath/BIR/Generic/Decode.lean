@@ -1,6 +1,6 @@
 import Oath.BIR.Generic.Link
 
-/- The typed linked v32 reader. Resolve references by definition id,
+/- The typed linked v33 reader. Resolve references by definition id,
    independently of physical frame order. Blood's type, dominance and
    ownership verification remain prerequisites for lowering. The batch
    machine uses a projection of this same checked module. -/
@@ -200,9 +200,11 @@ def Module.linked (m : Module) : Bool :=
     (m.abi == .library) == m.library.isSome && m.library.all (AbiPlan.linked b) &&
     (m.consts.map (·.init.slotCount)).sum + (m.frames.map (·.fn.slotCount)).sum ≤ maxWireBytes
 
+def header : Read Unit := [66,73,82,1,33].forM expect
+
 def envelope : Read Module := do
   let size := (← get).length
-  [66,73,82,1,32].forM expect
+  header
   let platform ← string
   guard (!platform.isEmpty)
   let abi ← entryAbi

@@ -26,8 +26,8 @@ structure Installed (b : World) (h : Host) (a : ABI) : Prop where
   parent : b.start.core.mem.load (b.tls+0x488) 8 = some b.parent ∧ b.parent < 2^64
   active : b.start.core.mem.load (b.tls+0x434) 1 = some 0
   code : b.start.core.mem.load (b.tls+0x430) 4 = some b.wire
-  depth : b.start.core.mem.load (b.tls+0x5b8) 4 = some b.depth
-  upper : b.start.core.mem.load (b.tls+0x5bc) 4 = some b.upper
+  depth : b.start.core.mem.load (b.tls+0x5c8) 4 = some b.depth
+  upper : b.start.core.mem.load (b.tls+0x5cc) 4 = some b.upper
   message : ∃ v, b.start.core.mem.load (b.tls+0x30) 1 = some v ∧ v < 256 ∧ (b.wire = 0 → v = 0)
 
 theorem Installed.tape (init : Installed b h a) (u : Words) : Installed (b.tape u) h a := by

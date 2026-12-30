@@ -1,6 +1,6 @@
 import Checks.WasmFloat
 
-/- Complete Blood 0.0.26 Library links, BIR v32. Each float-*-bir.hex
+/- Complete Blood 0.0.27 Library links, BIR v33. Each float-*-bir.hex
    is the hex of original.bir from `goals wasm/floats.blood floats.NAME
    --safety --plan-out DIR`. Also run the existing linked f32x8 example.
    BigInt keeps signaling NaNs out of JavaScript Number conversions. -/
@@ -46,7 +46,7 @@ private def compareRuns (external : Bool) (label : String) (cases : Cases)
   let source ← faultBytes (if label == "simd" then label else "wasm/float-" ++ label)
   let some g := readProgram source | throw (IO.userError s!"reading {label}")
   let some bs := Oath.Wasm.Structural.Float.compile source | throw (IO.userError s!"emitting {label}")
-  require s!"{label}: v32 byte binding" (source[4]? == some 32 && check g bs && (validate bs).isSome)
+  require s!"{label}: v33 byte binding" (source[4]? == some 33 && check g bs && (validate bs).isSome)
   for (ns,expected) in cases do
     require s!"{label}: admissible inputs" (ns.length == g.widths.length &&
       (ns.zip g.widths).all fun (a,w) => a < 2^w)
@@ -85,6 +85,6 @@ def tests : IO Unit := do
     (alternative && elisions && scalarChanged && quietCopy && quietCast && quietNeg && quietAbs &&
      quietSelect && maskChanged && reassociated && laneChanged && relaxed)
   let via := if external then " with WABT and V8" else ""
-  IO.println s!"Checked Wasm floats: 12 v32 entries, exact bits, arithmetic choices, masks and ordered folds{via}"
+  IO.println s!"Checked Wasm floats: 12 v33 entries, exact bits, arithmetic choices, masks and ordered folds{via}"
 
 end Checks.Wasm.Float

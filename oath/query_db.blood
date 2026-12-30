@@ -98,7 +98,7 @@ priv fn QueryInput.binding(input: QueryInput, tool: Compiler, inv: blood.drive.C
     })
 }
 
-// Blood 0.0.26's first clean installation has a HEAD and local pack files.
+// Blood 0.0.27's first clean installation has a HEAD and local pack files.
 // A prefixed image reads its std packs from the mounted toolchain. Never
 // copy a borrowed base, a source catalog or a path supplied by the cache.
 priv const QUERY_BYTES: u64 = 256 * 1024 * 1024

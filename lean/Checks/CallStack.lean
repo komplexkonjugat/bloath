@@ -125,7 +125,7 @@ theorem open_replies :
   repeat' apply And.intro
   all_goals decide +kernel
 
--- Stock v32 demo.nested(x) requires 0 ≤ x ≤ 100 and returns middle(x);
+-- Stock v33 demo.nested(x) requires 0 ≤ x ≤ 100 and returns middle(x);
 -- middle calls leaf, which returns its i64 parameter. Both are guard-free.
 def outer := [0,1,10,69,11,1,1,0,10,0]
 def inner := [0,1,0,69,1,2,1,0,0,0]

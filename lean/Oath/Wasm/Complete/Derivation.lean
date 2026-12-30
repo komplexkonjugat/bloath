@@ -98,7 +98,7 @@ theorem Derivation.support (h : Derivation p d) : Supported p d := by
     · exact .inl (decide_eq_true found)
 
 -- Byte inputs are the consumer's originals. Values for fs, es and as
--- describe only the v32 ABI and layout of the selected roots and callees.
+-- describe only the v33 ABI and layout of the selected roots and callees.
 def FragmentOf (src : Bytes) (s : Selection) (p : Bundle) (d : Parts) :=
   ∃ m fs es leaves, BIR.Generic.V31.decodeModule src = some m ∧
     (s.roots.map Prod.fst).Nodup ∧

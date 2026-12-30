@@ -50,8 +50,9 @@ def Goal (spec : Spec) (m : BIR.Mode) (old : Memory) (globals : List Value) (a :
     ∃ kind o, let recd := spec.record kind o
       exit = (if kind = 4 ∧ m = .contract then .denied else .trap kind o) ∧
       kind < 9 ∧ 0 < spec.physical ∧ t.store.poisoned = true ∧ t.control = .trapped .unreachable ∧
-      t.store.stores = (recd.stores spec.base).reverse ∧ u.record spec.base = some recd.words ∧
-      t.store.globals = a.onTrap globals ∧ Patch old u spec.base 16)
+      t.store.stores = retiredLog spec.base recd ∧ u.record spec.base = some recd.words ∧
+      u.load (spec.base+16) 4 = some 2 ∧
+      t.store.globals = a.onTrap globals ∧ Patch old u spec.base 20)
 
 structure Setup where
   k : Graph
@@ -80,12 +81,13 @@ theorem ret {u : Setup} {r : Model} {v x t i}
     s,_,_,owner,exit,mem,.inl ⟨_,rfl,small,out,healthy,globals,patch⟩⟩)
 
 theorem fault {u : Setup} {r : Model} {v kind o t i}
-    (patch : Patch u.input.mem (r.mem v) u.k.spec.base 16)
+    (patch : Patch u.input.mem (r.mem v) u.k.spec.base 20)
     (words : (r.mem v).record u.k.spec.base = some (u.k.spec.record kind o).words)
+    (flag : (r.mem v).load (u.k.spec.base+16) 4 = some 2)
     (h : (End.fault kind o v (u.area.onTrap u.k.p.inst.globals)).post u.k r u.mode t i) : u.cut t i := by
   obtain ⟨⟨s,owner,exit⟩,out,bad,writes,mem,reg,small,pos⟩ := h
   exact .inr (.inr ⟨by rw [State.stopped,out],
-    s,_,_,owner,exit,mem,.inr ⟨kind,o,rfl,small,pos,bad,out,writes,words,reg,patch⟩⟩)
+    s,_,_,owner,exit,mem,.inr ⟨kind,o,rfl,small,pos,bad,out,writes,words,flag,reg,patch⟩⟩)
 
 def Certified (k : Graph) (q : Point) (d : Data) (m : BIR.Mode) (a : Area) :=
   ∃ link : Simulation k.spec.code (Goal k.spec m d.mem k.p.inst.globals a),

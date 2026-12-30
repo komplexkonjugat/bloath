@@ -75,7 +75,7 @@ test "direct counterexample and refute caches bind the reference sibling proof" 
     let frame = std.sys.Fs.read_text("$border/frame.blood")?
     std.sys.Fs.write_atomic("$dir/frame_bug.blood",frame.replace("side * side - n * n","side * side - n"))?
     let proof = std.sys.Fs.read_text("$border/edges.proof")?
-    let hash = "d20166a8289d4194c4fee8eb90ce597eaf74cb925243ee70978e29e8cac40619"
+    let hash = "14fdb33a10deff660628ffda990b817cc9d8d3aa2ec368ea46e27198027c474b"
     for verb in ["prove","refute"] {
         let args: Vec<str> = [verb.clone(),"frame_bug.blood","tiles.frame","--reference","edges.blood",
                               "--expect-oath",hash.clone(),"--witness","0"]
@@ -111,9 +111,9 @@ test "prove and replay the example in independent processes" provide { std.sys.S
     let info = report(exe, dir, ["--version"], 0)?
     let .Some(release) = info.get("version")?.as_str() else { assert false; return }
     assert release == bootstrap.release_version()?
-    assert info.get("blood_version")?.as_str() == .Some("0.0.26")
-    assert info.get("blood_revision")?.as_str() == .Some("5e39bf1df33b6f948a10ad29dc8060682bf0233d")
-    assert info.get("bir_version")?.as_u64() == .Some(32u64)
+    assert info.get("blood_version")?.as_str() == .Some("0.0.27")
+    assert info.get("blood_revision")?.as_str() == .Some("635fdfc3b31d20361847ba01d5da6d3fd8193937")
+    assert info.get("bir_version")?.as_u64() == .Some(33u64)
     assert info.get("views_base")?.as_str() == .Some("707d5a09ca2173caae40573f6020cdf051a166c70c22ed5179bc1f64eb7f5c7a")
     assert invoke(exe, dir, ["-V"], 0)?.stdout.starts_with("blood-oath $release ")
     let batch = report(exe, dir, ["prove", "--cache", "cache"], 0)?
@@ -374,9 +374,9 @@ test "both compilers pass Blood's unmodified core package suite" provide { std.s
         let _ = invoke(compiler, dir, ["check", "--all-errors"], 0)?
         let result = report(compiler, dir, ["test", "--engine", "native"], 0)?
         assert result.get("requested_engine")?.as_str() == .Some("native")
-        assert result.get("picked")?.as_u64() == .Some(26u64)
-        assert result.get("executed")?.as_u64() == .Some(26u64)
-        assert result.get("passed")?.as_u64() == .Some(26u64)
+        assert result.get("picked")?.as_u64() == .Some(27u64)
+        assert result.get("executed")?.as_u64() == .Some(27u64)
+        assert result.get("passed")?.as_u64() == .Some(27u64)
         for field in ["cached", "failed", "skipped", "refused", "omitted"] {
             assert result.get(field)?.as_u64() == .Some(0u64)
         }

@@ -1,6 +1,6 @@
 import Oath.BIR.Generic.Machine
 
-/- Blood 0.0.26, bind.Pack v32. Opaque operations still have to be
+/- Blood 0.0.27, bind.Pack v33. Opaque operations still have to be
    parsed: guessing their lengths would let a payload masquerade as an
    editable instruction. All field positions use the enclosing frame end. -/
 namespace Oath.BIR.Generic.V31
@@ -60,7 +60,7 @@ def table : List Op :=
 
 theorem inventory : table.map Op.ctorIdx = List.range 127 := by decide +kernel
 
--- v32 appends Fork without renumbering the existing opcodes.
+-- The Fork opcode follows the earlier operations in v33.
 def wireTable := table ++ [.Fork]
 
 theorem inventory32 : wireTable.map Op.ctorIdx = List.range 128 := by decide +kernel
@@ -201,7 +201,7 @@ def Layout.floatView (l : Layout) (slot ty : Nat) : Option (Nat × Storage) := d
   return (elem,.slice extent)
 
 def Layout.wordView (l : Layout) (slot ty : Nat) : Option (Nat × Storage) := do
-  -- v32 materializes an immutable view in a temporary before dereference.
+  -- v33 materializes an immutable view in a temporary before dereference.
   let role ← nth l.slotKinds slot
   guard (l.slot slot = some (.view ty) ∧ (role = 4 ∨ role = 1 ∨ role = 0))
   let (elem,extent) ← match ← nth l.types ty with

@@ -34,8 +34,8 @@ theorem refusal (ok : a.soundShape k) (checked : (a.book k.p k.spec).Checked k q
     (bad : ¬(v.n ≤ a.capacity ∧ v.atIx < a.size)) :
     Runs k q (v.input a k.p) mode (setup a k q v mode).cut := by
   obtain ⟨size,org,id,_⟩ := ok.2.2.2.2.2.2.2.2
-  have space : k.spec.base+16 ≤ v.mem.size := by unfold Memory.size; rw [fits.1]; exact size
-  obtain ⟨ms,initial,live,laws,patch,words⟩ := recordSteps (spec := k.spec) (o := a.origin)
+  have space : k.spec.base+20 ≤ v.mem.size := by unfold Memory.size; rw [fits.1]; exact size
+  obtain ⟨ms,initial,live,laws,patch,words,flag⟩ := retireSteps (spec := k.spec) (o := a.origin)
     fits space org id
   let good := decide (v.n ≤ a.capacity)
   let c := a.denied k.p k.spec good
@@ -53,8 +53,8 @@ theorem refusal (ok : a.soundShape k) (checked : (a.book k.p k.spec).Checked k q
       rw [ite_eq_left h]; exact no
     · rw [ite_eq_right h]; exact empty _
   · intro r s i post
-    exact Setup.fault (u := setup a k q v mode) (r := f r) (v := 4) (kind := 4)
-      (o := a.origin) patch words post
+    exact Setup.fault (u := setup a k q v mode) (r := f r) (v := 5) (kind := 4)
+      (o := a.origin) patch words flag post
 
 theorem start (ok : a.soundShape k) (checked : (a.book k.p k.spec).Checked k q)
     (v : Args) (fits : Fits k.p v.mem) (mode : BIR.Mode)

@@ -23,7 +23,7 @@ def capture (s : File) : Option File := do
 
 def unwound (cs : List Cell) (k : Nat) :=
   store (store (store (store cs ⟨0x488,64,.unknown⟩) ⟨0x430,32,.word (.lit (k+1))⟩)
-    ⟨0x5b8,32,.unknown⟩) ⟨0x30,8,.unknown⟩
+    ⟨0x5c8,32,.unknown⟩) ⟨0x30,8,.unknown⟩
 
 def recover (s : File) (k : Nat) : Option File := do
   let j ← s.jump

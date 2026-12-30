@@ -85,7 +85,7 @@ def checkScalar (r : Runner) (dir : System.FilePath) (name claim : String) (spec
   let selected := Generic.Specification.counterexample (.mathematical c x observed)
   let point : Generic.Selection := {purpose := .point,arguments := .signed x}
   let link : Generic.Application := {wire := bytes,budget := 256,steps}
-  require s!"{name}: v32 mathematical counterexample"
+  require s!"{name}: v33 mathematical counterexample"
     (Pin.verify selected point claim link g &&
       !Pin.verify selected {point with arguments := .signed (x+1)} claim link g &&
       !Pin.verify selected point claim {link with steps := 0} g)
@@ -123,7 +123,7 @@ def check (r : Runner) (dir : System.FilePath) (name claim : String) (spec : Spe
   let selected := Generic.Specification.counterexample (.immutable spec point observed)
   let request : Generic.Selection := {purpose := .viewPoint,arguments := .views point.witness}
   let link : Generic.Application := {wire := bytes,budget := 128,steps := 1024}
-  require s!"{name}: v32 immutable counterexample"
+  require s!"{name}: v33 immutable counterexample"
     (Pin.verify selected request claim link g && !Pin.verify selected request claim {link with steps := 0} g)
   let other := match observed with
     | .mismatch want got => Failure.mismatch (want+1) got
