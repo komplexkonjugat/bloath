@@ -667,6 +667,23 @@ def main (args : List String) : IO Unit := do
       ["fields","tag","address","bounds","cleanup","order","wire"].all
         (fun n => generic.contains s!"Refusal.source_aggregate_{n}") do
     throw (IO.userError "incomplete constructive aggregate source simulation or refusal controls")
+  unless ["Bounds.Sound.push","Bounds.known_sound","Bounds.interval_sound","Bounds.operands",
+          "Bounds.compare_sound","Bounds.tight_sound","Bounds.assume_sound","Bounds.ordered_sound",
+          "Bounds.estimate_sound","Bounds.sum_range","Bounds.record_sound","Bounds.midpoint_sound",
+          "Bounds.inferred_sound","Bounds.justified_sound","exclusive","Memory.reaches","Memory.total",
+          "Memory.cover","Memory.reverse","Memory.divergence","Memory.aggregate","Indexed.maintains_sound",
+          "Indexed.transfer","Indexed.forced_sound","Indexed.Bound.reenter","Indexed.After.before",
+          "Indexed.jump_sound","Indexed.perform_sound","Indexed.branch_sound","Indexed.exit_sound",
+          "Indexed.return_sound","Indexed.accept_sound","Indexed.walk_sound","Indexed.simulation",
+          "Indexed.start","hidden","accepted","checked","functions_entry","promote","scalar_agrees",
+          "numeric_agrees","control_agrees","memory_agrees","aggregate_divergence","refinement","sound",
+          "step_iff","paths","termination","transfer","compose","release_sound","key_sound","Coverage.fold",
+          "Coverage.leaf","Coverage.closure","Coverage.number","Coverage.heap","Coverage.mixed",
+          "Coverage.complete","coverage","release_coverage"].all
+            (fun n => generic.contains s!"Oath.Source.Compose.{n}") &&
+      ["sidecar","substitution","wire","order","cleanup","latch","back_edge","neutral"].all
+        (fun n => generic.contains s!"Refusal.source_compose_{n}") do
+    throw (IO.userError "incomplete constructive source composition or refusal controls")
   unless ["operands_typed","underflow","mismatch","effect_preserves","chosen_lane","scalar_choice",
           "ResultLane.produced","ResultLane.free","ResultLane.canonical",
           "reply_choice","Numeric.sign_transport","Memory.read_bound","Memory.load_bound",

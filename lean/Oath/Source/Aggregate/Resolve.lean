@@ -447,4 +447,121 @@ def source (s : Selection) (p : Source.Program) (ids : Names) : Option Program :
     let (a,[]) ← definition p.types ids b f events | none
     return (b.sig.symbol,a)
 
+/- The mixed integer/array fragment shares the same expression reader.
+   Extend the traversal at sequence points, preserving the original
+   preorder, including the implicit read and operator in a compound store.
+   A place in a bitwise operation is consumed after the RHS computation.
+   The caller must certify the intervening pure arithmetic, separately
+   from the flag on the eventual load. -/
+private def placeBinary (ts : Types) (op : Bytes) (a b : Typed) (stage : Flow → Flow) :
+    Read Code := do
+  let c ← binary ts op a b
+  if a.place matches some (.index ..) then
+    if isOp op ["&","|","^"] then
+      return {c with atId := fun o =>
+        let t := c.atId o
+        {t with run := fun e s after k => stage (t.run e s after k)}}
+  return c
+
+private def mixed (ts : Types) (ids : Names) (stage : Flow → Flow) :
+    Nat → Expr → Bool → Bool → Read Typed
+  | 0,_,_,_ => failure
+  | fuel+1,e,hint,forced => do
+    let sub := fun a h => mixed ts ids stage fuel a h false
+    match e with
+    | .binary op a b =>
+      let h := hint && !isOp op ["<",">","<=",">=","==","!="]
+      let (l,r) ← if !h && missingHint a then do
+          let r ← sub b false
+          pure (← sub a true,r)
+        else do
+          let l ← sub a h
+          pure (l,← sub b (!isOp op ["<<",">>"] || missingHint b))
+      if isOp op ["&&","||"] then
+        let either := op == bytes "||"
+        let skip := constant (.word either.toNat)
+        return ⟨⟨1+l.size+r.size,fun o =>
+          let y := branch (r.atId (o+1+l.size)) (constant (.word 1)) (constant (.word 0))
+          let x := l.atId (o+1)
+          if either then branch x skip y else branch x y skip,none⟩,← typed⟩
+      return ⟨← placeBinary ts op l r stage,← typed⟩
+    | .assign op a b =>
+      let l ← sub a false
+      let r ← sub b true
+      if op == bytes "=" then return ⟨← assign l r,← typed⟩
+      let some (.localId i _) := l.place | failure
+      let .store dst ← pop | failure
+      guard (dst.slot == i)
+      let v ← binary ts op.dropLast l r
+      return ⟨⟨2+v.size,fun o => bindLocal i (v.atId (o+2)),none⟩,← typed⟩
+    | .block es =>
+      let items ← es.zipIdx.mapM fun (v,j) => do
+        let a ← sub v (hint && j+1 == es.length)
+        return (v matches .binding ..,a.toCode)
+      return ⟨blockCode forced items,← typed⟩
+    | .binding (.name k) ty v false none =>
+      let a ← sub v ty.isSome
+      let i ← bindName k
+      return ⟨⟨1+a.size,fun o => bindLocal i (a.atId (o+1)),none⟩,← typed⟩
+    | .branch c y n =>
+      let cond ← sub c true
+      let yes ← sub y hint
+      let no ← match n with
+        | some a => do pure (← sub a hint).toCode
+        | none => pure trivial
+      return ⟨⟨1+cond.size+yes.size+no.size,fun o => branch (cond.atId (o+1))
+        (yes.atId (o+1+cond.size)) (no.atId (o+1+cond.size+yes.size)),none⟩,← typed⟩
+    | .whileLoop c body =>
+      let test ← sub c true
+      let v ← mixed ts ids stage fuel body true true
+      return ⟨⟨5+test.size+v.size,fun o =>
+        whileLoop o (test.atId (o+2)) (v.atId (o+2+test.size)),none⟩,← typed⟩
+    | _ => recover ts ids (fuel+1) e hint forced
+
+private def clause (o kind : Nat) (a : Code) :=
+  branch (a.atId o) unit ⟨[],fun _ _ _ _ => .fail kind (some o),true⟩
+
+private def contracted (ts : Types) (ids : Names) (stage : Flow → Flow)
+    (b : Body) (f : Source.Function) : Read Function := do
+  for (p,i) in b.sig.inputs.zipIdx do
+    guard (p.mode == .view && (← bindName p.name) == i)
+  let sub := fun v => mixed ts ids stage maxDepth v true false
+  let mut o := 0
+  let mut pre := []
+  let mut post := []
+  for c in f.contracts do
+    match c with
+    | .requires cond =>
+      let test ← sub cond
+      pre := clause o 4 test.toCode :: pre
+      o := o+test.size
+    | .ensures key cond =>
+      let slot ← key.mapM bindName
+      let test ← sub cond
+      post := (slot,clause o 5 test.toCode) :: post
+      o := o+test.size
+  let body := pre.reverse.foldr seq ((← sub f.body).atId o)
+  let term : Term := ⟨body.uses,fun e s after k =>
+    let finish : Cont := fun u v =>
+      post.reverse.foldr (fun (slot,check) rest w =>
+        let env := match slot with | none => w | some i => put w i v
+        check.run e env [] fun _ _ => rest w) (fun w => k w v) u
+    body.run {e with ret := finish} s after finish,false⟩
+  return ⟨b.sig.inputs.length,[],term⟩
+
+def mixedSource (s : Selection) (p : Source.Program) (ids : Names) (stage : Flow → Flow) :
+    Option Program := do
+  let c ← s.index
+  guard (p.types.all fun ty => !ty.plan.drop && (ty.form matches
+    .unit | .boolean | .int .. | .array .. | .slice ..))
+  p.bodies.mapM fun b => do
+    let d ← c.resolve (.root b.sig.symbol)
+    let .function f := d.decl.item | none
+    guard f.generics.isEmpty
+    let events := b.steps.filter fun
+      | .bind _ | .load _ | .store _ | .take _ | .typed _ | .call _ => true
+      | _ => false
+    let (a,[]) ← contracted p.types ids stage b f events | none
+    return (b.sig.symbol,a)
+
 end Oath.Source.Aggregate

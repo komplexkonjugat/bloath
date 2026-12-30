@@ -678,6 +678,75 @@ theorem source_aggregate_wire :
 end
 
 section
+open Oath.Source.Compose
+open Oath.BIR.Generic (Action)
+
+theorem source_compose_sidecar (s : Source.Selection) (p : Ground.GroundGate.Pair)
+    (middle : List Nat) (x : Nat) (xs : List Nat) :
+    Ground.link stage (edit p) s p.candidate (middle,x::xs,()) = false := rfl
+
+theorem source_compose_substitution (s : Source.Selection) (p : Ground.GroundGate.Pair)
+    (wrong : middle ≠ p.original) (hint : List Nat) :
+    Ground.link stage (edit p) s p.candidate (middle,hint,()) = false := by
+  simp [Ground.link,edit,wrong]
+
+-- A freshly reconstructed link for the wrong entry, or with both
+-- copies of a bounds guard erased, fails at the source stage.
+theorem source_compose_wire :
+    check fixedView fixedWire = true ∧
+    check {fixedView with entry := rootFn} fixedWire = false ∧
+    check fixedView ((fixedWire.set 239 1).set 249 1) = false := by decide +kernel
+
+private def firstFault (swap : Bool) (mode : BIR.Bounds) (index : Nat) : Bool :=
+  let shape : Generic.Shape := ⟨8,.slice none⟩
+  let load := Action.guard (.load 2 0 index shape) mode
+  let div := Action.guard (.arithmetic 3 byteTy .div 1 1) .checked
+  let rows : List Action := [.copy (.reg 0) (.slot 1) false,.copy (.reg 1) (.slot 2) false,
+    if swap then div else load,if swap then load else div,.ret 3]
+  let read := Source.Aggregate.Op.read (.array shape)
+  let op := Source.Aggregate.Op.calc (.checked byteTy .div)
+  let args := [Source.Aggregate.Value.input 2,.input 2]
+  let t := Source.Aggregate.Flow.perform 2 read [.input 0,.input 1] (fun _ =>
+    .perform 3 op args (fun _ => .ret (Source.Aggregate.apply op args))) (some 0)
+  Indexed.validates ⟨⟨controlBlock 0 0 rows,fun _ i => some i⟩,3⟩ 0 3 t
+
+theorem source_compose_order :
+    firstFault false .checked 0 = true ∧ firstFault true .checked 0 = false ∧
+    firstFault false .proved 0 = false ∧ firstFault false .checked 1 = false := by decide +kernel
+
+theorem source_compose_cleanup :
+    projectField 5 0 = false ∧ releaseOrder [2] [1,2] = false :=
+  ⟨source_aggregate_fields.2.1,source_aggregate_cleanup.2.1⟩
+
+private def latchRoom (op : Source.Scalar.Pure) (branch latch : Bool) : Bool :=
+  let i := Source.Aggregate.Value.input 0
+  let test := fun k => Bounds.expr (.binary byteTy k) i (.input 1)
+  let fs := Bounds.assumeTest [] (test op) branch
+  let fs := if latch then Bounds.assumeTest fs (test .eq) false else fs
+  Bounds.inferred fs byteTy .add i (.word 1)
+
+theorem source_compose_latch :
+    latchRoom .ge false false = true ∧ latchRoom .ge true false = false ∧
+    latchRoom .le true false = false ∧ latchRoom .le true true = true ∧
+    latchRoom .lt false true = false := by decide +kernel
+
+theorem source_compose_back_edge :
+    Indexed.maintains [(0,.word 254)] [] [(0,⟨0,254⟩)] = true ∧
+    Indexed.maintains [(0,.word 255)] [] [(0,⟨0,254⟩)] = false ∧
+    Indexed.maintains [(0,.input 1)] (Indexed.ledger [(0,⟨0,254⟩)]) [(0,⟨0,254⟩)] = false :=
+  by decide +kernel
+
+-- Every neutral arithmetic row quiets a signaling input, irrespective
+-- of the permitted quiet payload. A bit-preserving move cannot do so.
+theorem source_compose_neutral (k y : Nat) (op : 16 ≤ k ∧ k ≤ 19) :
+    ¬(Source.Numeric.Real.binary .f32 k).Allows
+      (Generic.FP.binary .f32 k 0x7f800001 y) 0x7f800001 := by
+  intro same
+  exact Source.Numeric.no_elision op same (by constructor <;> decide)
+
+end
+
+section
 open Oath.X64 Checks.X64Elf
 
 theorem x64_header :
@@ -3407,6 +3476,14 @@ end Refusal
 #print axioms Refusal.source_aggregate_cleanup
 #print axioms Refusal.source_aggregate_order
 #print axioms Refusal.source_aggregate_wire
+#print axioms Refusal.source_compose_sidecar
+#print axioms Refusal.source_compose_substitution
+#print axioms Refusal.source_compose_wire
+#print axioms Refusal.source_compose_order
+#print axioms Refusal.source_compose_cleanup
+#print axioms Refusal.source_compose_latch
+#print axioms Refusal.source_compose_back_edge
+#print axioms Refusal.source_compose_neutral
 #print axioms Refusal.x64_saved
 #print axioms Refusal.x64_sentinel
 #print axioms Refusal.x64_trap_code
@@ -3532,6 +3609,10 @@ run_cmd
               ``Refusal.source_aggregate_fields, ``Refusal.source_aggregate_tag,
               ``Refusal.source_aggregate_address, ``Refusal.source_aggregate_bounds,
               ``Refusal.source_aggregate_cleanup, ``Refusal.source_aggregate_order, ``Refusal.source_aggregate_wire,
+              ``Refusal.source_compose_sidecar, ``Refusal.source_compose_substitution,
+              ``Refusal.source_compose_wire, ``Refusal.source_compose_order,
+              ``Refusal.source_compose_cleanup, ``Refusal.source_compose_latch,
+              ``Refusal.source_compose_back_edge, ``Refusal.source_compose_neutral,
               ``Refusal.x64_saved, ``Refusal.x64_sentinel, ``Refusal.x64_trap_code,
               ``Refusal.x64_unwind, ``Refusal.x64_probe,
               ``Refusal.x64_offset, ``Refusal.x64_wrong_code,
