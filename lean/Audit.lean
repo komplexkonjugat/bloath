@@ -34,6 +34,7 @@ import Checks.X64Storage
 import Checks.X64Heap
 import Checks.X64Numeric
 import Checks.X64Shared
+import Checks.X64LLVM
 import Checks.Envelopes
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
@@ -2383,6 +2384,86 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Generic.OCV.view_sound
 #print axioms Oath.BIR.Generic.OCV.scalar_refutes
 #print axioms Oath.BIR.Generic.OCV.view_refutes
+#print axioms Oath.X64.LLVM.choice
+#print axioms Oath.X64.LLVM.all_replies
+#print axioms Oath.X64.LLVM.limited
+#print axioms Oath.X64.LLVM.Expr.bounded
+#print axioms Oath.X64.LLVM.Expr.lower
+#print axioms Oath.X64.LLVM.Expr.folded
+#print axioms Oath.X64.LLVM.Expr.binary_eval
+#print axioms Oath.X64.LLVM.Expr.overflow_eval
+#print axioms Oath.X64.LLVM.Expr.flipped
+#print axioms Oath.X64.LLVM.split_eval
+#print axioms Oath.X64.LLVM.branch_pick
+#print axioms Oath.X64.LLVM.explored
+#print axioms Oath.X64.LLVM.Source.small
+#print axioms Oath.X64.LLVM.Source.bin_ok
+#print axioms Oath.X64.LLVM.Source.arith_ok
+#print axioms Oath.X64.LLVM.Source.float_ok
+#print axioms Oath.X64.LLVM.Source.written
+#print axioms Oath.X64.LLVM.Source.tick
+#print axioms Oath.X64.LLVM.Source.advance
+#print axioms Oath.X64.LLVM.Source.guard_step
+#print axioms Oath.X64.LLVM.Source.row_ok
+#print axioms Oath.X64.LLVM.Source.runs
+#print axioms Oath.X64.LLVM.selected
+#print axioms Oath.X64.LLVM.admitted
+#print axioms Oath.X64.LLVM.seeded
+#print axioms Oath.X64.LLVM.split_low
+#print axioms Oath.X64.LLVM.low_mask
+#print axioms Oath.X64.LLVM.high_mask
+#print axioms Oath.X64.LLVM.mask_eval
+#print axioms Oath.X64.LLVM.Target.bound
+#print axioms Oath.X64.LLVM.Target.siblings
+#print axioms Oath.X64.LLVM.Target.overwritten
+#print axioms Oath.X64.LLVM.Target.File.splice
+#print axioms Oath.X64.LLVM.Target.File.bits_eq
+#print axioms Oath.X64.LLVM.Target.scaled_value
+#print axioms Oath.X64.LLVM.Target.fetched
+#print axioms Oath.X64.LLVM.Target.decoded
+#print axioms Oath.X64.LLVM.Target.observed
+#print axioms Oath.X64.LLVM.Target.sentinel
+#print axioms Oath.X64.LLVM.Target.branch_runs
+#print axioms Oath.X64.LLVM.Target.is_return
+#print axioms Oath.X64.LLVM.Target.return_only
+#print axioms Oath.X64.LLVM.Target.installed
+#print axioms Oath.X64.LLVM.signed_word
+#print axioms Oath.X64.LLVM.wrapped
+#print axioms Oath.X64.LLVM.signed_loss
+#print axioms Oath.X64.LLVM.unsigned_loss
+#print axioms Oath.X64.LLVM.loss_result
+#print axioms Oath.X64.LLVM.sum_flags
+#print axioms Oath.X64.LLVM.difference_flags
+#print axioms Oath.X64.LLVM.product_flags
+#print axioms Oath.X64.LLVM.alu
+#print axioms Oath.X64.LLVM.bitwise
+#print axioms Oath.X64.LLVM.scalar_replies
+#print axioms Oath.X64.LLVM.scalar_bits
+#print axioms Oath.X64.LLVM.elision_domain
+#print axioms Oath.X64.LLVM.GroundProgress.fresh
+#print axioms Oath.X64.LLVM.GroundProgress.reflects
+#print axioms Oath.X64.LLVM.GroundProgress.progress
+#print axioms Oath.X64.LLVM.GroundProgress.total
+#print axioms Oath.X64.LLVM.GroundProgress.returns
+#print axioms Oath.X64.LLVM.GroundProgress.agree
+#print axioms Oath.X64.LLVM.checked
+#print axioms Oath.X64.LLVM.no_authority
+#print axioms Oath.X64.LLVM.same_tree
+#print axioms Oath.X64.LLVM.disagreement
+#print axioms Oath.X64.LLVM.sound
+#print axioms Oath.X64.LLVM.validated
+#print axioms Oath.X64.LLVM.Replay.fetched
+#print axioms Oath.X64.LLVM.Replay.stepped
+#print axioms Oath.X64.LLVM.Replay.ran
+#print axioms Oath.X64.LLVM.Replay.getter
+#print axioms Oath.X64.LLVM.Replay.captured
+#print axioms Oath.X64.LLVM.Replay.traced
+#print axioms Oath.X64.LLVM.Replay.project
+#print axioms Oath.X64.LLVM.Replay.invoked
+#print axioms Oath.X64.LLVM.Replay.corresponds
+#print axioms Oath.X64.LLVM.Replay.sentinel
+#print axioms Checks.X64LLVM.changed
+#print axioms Checks.X64LLVM.elided
 open Lean in
 run_cmd
   -- Also check declarations outside the printed selection, including private
@@ -2415,6 +2496,7 @@ run_cmd
       origin == `Checks.X64Heap ||
       origin == `Checks.X64Numeric ||
       origin == `Checks.X64Shared || origin == `Checks.X64SharedExec ||
+      origin == `Checks.X64LLVM ||
       origin == `Oath.BIR.Release || origin == `Checks.ReleaseCases ||
       origin == `Oath.BIR.EntryDenial || origin == `Oath.BIR.Observations ||
       (origin == `Oath.BIR.Claims && (`Oath.BIR.Generic).isPrefixOf name) ||

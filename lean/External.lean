@@ -209,6 +209,7 @@ def main (args : List String) : IO Unit := do
     "Checks.X64Heap",
     "Checks.X64Numeric",
     "Checks.X64Shared",
+    "Checks.X64LLVM",
     "Oath.BIR.Validate","Checks.ReleaseCases"]
   let built ← IO.Process.output {cmd := "lake", args := #["--rehash","--no-build","build"] ++
     (base.filter (· != "Refusal"))}
@@ -235,6 +236,7 @@ def main (args : List String) : IO Unit := do
     n.startsWith "Checks.X64Heap." ||
     n.startsWith "Checks.X64Numeric." ||
     n.startsWith "Checks.X64Shared." ||
+    n.startsWith "Checks.X64LLVM." ||
     release.contains n ||
     n.startsWith "Checks.Multisite." || n.startsWith "Checks.Scalars." || n.startsWith "Checks.Arrays." ||
     n.startsWith "Checks.Storage." || n.startsWith "Checks.Aggregates." || n.startsWith "Checks.CallStack." ||
@@ -826,6 +828,27 @@ def main (args : List String) : IO Unit := do
       ["code","type","writable","shift","zero","bypass","elision","active"].all
         (fun n => generic.contains s!"Refusal.x64_dso_{n}") do
     throw (IO.userError "incomplete x86-64 shared object, wrapper or completeness proofs")
+  unless ["choice","all_replies","limited","Expr.bounded","Expr.lower","Expr.folded",
+          "Expr.binary_eval","Expr.overflow_eval","Expr.flipped","split_eval","branch_pick","explored",
+          "Source.small","Source.bin_ok","Source.arith_ok","Source.float_ok","Source.written",
+          "Source.tick","Source.advance","Source.guard_step","Source.row_ok","Source.runs",
+          "selected","admitted","seeded","split_low","low_mask","high_mask","mask_eval",
+          "Target.bound","Target.siblings","Target.overwritten","Target.File.splice",
+          "Target.File.bits_eq","Target.scaled_value","Target.fetched","Target.decoded",
+          "Target.observed","Target.sentinel","Target.branch_runs","Target.is_return",
+          "Target.return_only","Target.installed","signed_word","wrapped","signed_loss",
+          "unsigned_loss","loss_result","sum_flags","difference_flags","product_flags","alu",
+          "bitwise","scalar_replies","scalar_bits","elision_domain","GroundProgress.fresh",
+          "GroundProgress.reflects","GroundProgress.progress","GroundProgress.total",
+          "GroundProgress.returns","GroundProgress.agree","checked","no_authority","same_tree",
+          "disagreement","sound","validated","Replay.fetched","Replay.stepped","Replay.ran",
+          "Replay.getter","Replay.captured","Replay.traced","Replay.project","Replay.invoked",
+          "Replay.corresponds","Replay.sentinel"].all
+            (fun n => generic.contains s!"Oath.X64.LLVM.{n}") &&
+      ["changed","elided"].all (fun n => generic.contains s!"Checks.X64LLVM.{n}") &&
+      ["arithmetic","flags","partial","reset","sentinel","jump","elision","hint","erased"].all
+        (fun n => generic.contains s!"Refusal.x64_llvm_{n}") do
+    throw (IO.userError "incomplete LLVM scalar x86-64 correspondence or refusal proofs")
   check base generic "constructive"
   match args with
   | [] => check base names

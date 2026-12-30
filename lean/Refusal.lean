@@ -25,6 +25,7 @@ import Checks.X64Storage
 import Checks.X64Heap
 import Checks.X64Numeric
 import Checks.X64Shared
+import Checks.X64LLVM
 import Oath.BIR.CheckedRoots
 import Oath.BIR.Support
 import Oath.BIR.Release
@@ -312,6 +313,40 @@ theorem x64_dso_zero (h : Invocation p t a r) (caught : r.answer = .trap k) :
 theorem x64_dso_bypass : X64Shared.bypass = true := by decide +kernel
 theorem x64_dso_elision : X64Shared.elision = true := by decide +kernel
 theorem x64_dso_active : X64Shared.pending = true := by decide +kernel
+
+end
+
+section
+open Oath.X64.LLVM
+
+theorem x64_llvm_arithmetic : X64LLVM.arithmetic = true := by decide +kernel
+theorem x64_llvm_flags : X64LLVM.flags = true := by decide +kernel
+theorem x64_llvm_partial : X64LLVM.clobber = true := by decide +kernel
+theorem x64_llvm_reset : X64LLVM.reset = true := by decide +kernel
+theorem x64_llvm_sentinel : X64LLVM.sentinel = true := by decide +kernel
+
+theorem x64_llvm_jump (decode : Generic.V31.decodeModule bir = some m)
+    (sel : select m name = some a) (read : X64.LLVM.Target.read elf name = some e)
+    (src : sourceTree m a = some t) (target : X64.LLVM.Target.tree e a stale = some u)
+    (bad : t.eval ρ = .trap k) (skipped : u.eval ρ = .normal x) :
+    validate bir elf name (regenerate elf name) = false :=
+  X64LLVM.changed decode sel read src target (ρ := ρ) (by rw [bad,skipped]; intro eq; cases eq) _
+
+theorem x64_llvm_elision (op : X64.Neutral) (reply : Nat) :
+    choose .f32 (X64.Neutral.result .f32 0x7f800042 op) reply ≠ 0x7f800042 :=
+  X64LLVM.elided op (by decide) reply
+
+theorem x64_llvm_hint (wrong : regenerate elf name ≠ some h) :
+    validate bir elf name (some h) = false := by
+  apply Bool.eq_false_iff.mpr
+  intro ok
+  obtain ⟨_,hit⟩ := Option.isSome_iff_exists.mp ok
+  exact wrong ((checked hit).2 h rfl)
+
+theorem x64_llvm_erased (accept : Nat → Hint → Bool)
+    (ok : ∀ a ∈ [(4,false),(4,true)], ∀ h, accept a.1 h = true → Ground.nonnegative a)
+    (sidecar : Hint) : accept 4 sidecar = false :=
+  (Ground.erasedSign accept ok sidecar).2.2
 
 end
 
@@ -2519,6 +2554,15 @@ end Refusal
 #print axioms Refusal.x64_dso_bypass
 #print axioms Refusal.x64_dso_elision
 #print axioms Refusal.x64_dso_active
+#print axioms Refusal.x64_llvm_arithmetic
+#print axioms Refusal.x64_llvm_flags
+#print axioms Refusal.x64_llvm_partial
+#print axioms Refusal.x64_llvm_reset
+#print axioms Refusal.x64_llvm_sentinel
+#print axioms Refusal.x64_llvm_jump
+#print axioms Refusal.x64_llvm_elision
+#print axioms Refusal.x64_llvm_hint
+#print axioms Refusal.x64_llvm_erased
 
 open Lean in
 run_cmd
