@@ -1,4 +1,4 @@
-/// Batch correspondence for the consumer's original v32 envelope. The
+/// Batch correspondence for the consumer's original v33 envelope. The
 /// original comes from a strict Blood link. Replacements never pass
 /// through a second round of stock check inference.
 namespace oath
@@ -11,8 +11,8 @@ struct SafetyImage {
 }
 
 fn safety_image(bytes: [u8]) -> SafetyImage fails { Problem } {
-    let bad = Problem { why: "invalid or noncanonical v32 safety input" }
-    if compiler.WIRE_VERSION != 32 { fail bad }
+    let bad = Problem { why: "invalid or noncanonical v33 safety input" }
+    if compiler.WIRE_VERSION != 33 { fail bad }
     let d = compiler.read_envelope_with_frames(bytes,compiler.WIRE_VERSION) ?? fail bad
     let m = d.wire.module
     let n = d.frames.len()
@@ -57,7 +57,7 @@ struct SafetyRequest {
 }
 
 fn SafetyImage.request(image: SafetyImage, s: OptSite) -> SafetyRequest fails { Problem } {
-    let bad = Problem { why: "not a recoverable checked v32 site" }
+    let bad = Problem { why: "not a recoverable checked v33 site" }
     if s.frame >= image.frames.len() { fail bad }
     let m = image.wire.module
     let f = m.functions[s.frame].function

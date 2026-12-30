@@ -1,4 +1,4 @@
-/// Single-site translation validation on BIR v32. The producer names a
+/// Single-site translation validation on BIR v33. The producer names a
 /// coordinate. The consumer recovers the instruction and its wire fields
 /// from its own original, then checks the literal and decoded edits.
 namespace oath
@@ -167,7 +167,7 @@ priv fn promote(mut inst: compiler.BirInst) fails { Problem } {
     }
 }
 
-// Offsets are measured in the canonical v32 encoding. Serialize the typed
+// Offsets are measured in the canonical v33 encoding. Serialize the typed
 // prefix, including all earlier blocks and instructions. Check the prefix
 // and the complete selected instruction against the actual frame.
 priv fn inst_start(bytes: [u8], f: compiler.BirFunction, s: OptSite) -> u64 fails { Problem } {
@@ -278,8 +278,8 @@ fn OptWire.encode(w: OptWire) -> Vec<u8> fails { Problem } {
 }
 
 fn opt_wire(bytes: [u8], target: str, library: bool) -> OptWire fails { Problem } {
-    let bad = Problem { why: "invalid v32 envelope, target, ABI or frame map" }
-    if compiler.WIRE_VERSION != 32 || bytes.len > 65536 { fail bad }
+    let bad = Problem { why: "invalid v33 envelope, target, ABI or frame map" }
+    if compiler.WIRE_VERSION != 33 || bytes.len > 65536 { fail bad }
     let d = compiler.read_envelope_with_frames(bytes,compiler.WIRE_VERSION) ?? fail bad
     let m = d.wire.module
     let n = d.frames.len()
