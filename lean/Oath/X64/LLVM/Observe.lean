@@ -48,10 +48,10 @@ theorem observed {s : File} (ok : s.report a = some ans) (ρ : Inputs) :
 
 theorem sentinel {s : File} (ok : Exit s a ρ (.trap k)) :
     (∃ x, (if a.vector then s.xmm 0 else s.regs 0).narrow a.width = some (.word x) ∧
-      x.eval ρ = 0) ∧ s.code = .word (.lit (k+1)) ∧ s.code ≠ .word (.lit 0) := by
+      x.eval ρ = 0) ∧ s.code = .word (.lit (Trap.code k)) ∧ s.code ≠ .word (.lit 0) := by
   obtain ⟨x,n,read,code,h⟩ := ok.result
   obtain ⟨zero,eq,_⟩ := TLS.sentinel (h 0)
-  change n = k+1 at eq
+  change n = Trap.code k at eq
   rw [code,eq]
   exact ⟨⟨x,read,zero⟩,rfl,by intro bad; cases bad⟩
 

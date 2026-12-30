@@ -128,7 +128,7 @@ def row (m : V31.Module) (l : Log) (c : Cursor) (action : Action) : Option (Node
       let .leave f::fs := c.calls | none
       guard (outgoing (← abiAt m s.id) f x)
       return .run ⟨caller.resume rest (.bits x),fs⟩
-  | .trap k => return .stop (.fault k)
+  | .trap k => guard (k < 15); return .stop (.fault k)
   | _ => none
 
 def site (s : Stack) : Site := ⟨s.id,s.frame.block,s.frame.pc⟩
@@ -300,6 +300,7 @@ theorem row_ok (env : l.Valid ρ) (hit : fetch m.image.code (site c.stack) = som
       exact congrArg (fun z => Packets.Op.tick (s := state ρ c.stack) (.run z) mem.leave)
         (written (⟨a.id,a.frame,as⟩ : Stack) ρ (.reg a.dst) (.bits x) none).symm
   · next k h =>
+    obtain ⟨_,_,ok⟩ := Option.bind_eq_some_iff.mp ok
     cases ok
     have done : execute m.image.code mode (state ρ c.stack) mem i =
         finish (state ρ c.stack) mem (terminalExit m.image.code mode (state ρ c.stack) k i.origin) := by

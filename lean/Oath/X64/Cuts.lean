@@ -37,6 +37,8 @@ theorem tick (ok : sourceStep p i = some j) : Ground.must (Source p) i (· = j) 
 -- Origins remain in the full source configuration. Only these two
 -- terminal forms have a scalar ABI observation. A proof gap, denial or
 -- unsupported operation cannot be reclassified as a runtime trap.
+-- Keep the BIR ordinal here. The exit checks both RDX and the inverse
+-- mapping of the public TLS code against this same outcome.
 def observe : Config → Option Outcome
   | (.stop _ (.returned (.word v)),_) => some (.normal v)
   | (.stop _ (.trap k ..),_) => some (.trap k)

@@ -7,6 +7,40 @@ import Oath.X64.ABI
 namespace Oath.X64
 set_option backward.match.sparseCases false
 
+-- Blood 0.0.27 TRAPS: the first fourteen ordinals are consecutive.
+-- Six runtime-only slots precede Deadlock. Invalid ordinals map past
+-- the table; the inverse never assigns them or the reserved slots.
+namespace Trap
+
+def slot (k : Nat) := if k < 14 then k else k+6
+def code (k : Nat) := slot k + 1
+def ordinal (i : Nat) : Option Nat :=
+  if i < 14 then some i else if i = 20 then some 14 else none
+
+theorem ordinal_iff : ordinal i = some k ↔ i = slot k ∧ k < 15 := by
+  constructor
+  · unfold ordinal
+    split
+    · next small =>
+      intro h; cases h
+      exact ⟨(ite_eq_left small).symm,Nat.lt_succ_of_lt small⟩
+    · split
+      · next dead => intro h; cases h; exact ⟨dead,by decide⟩
+      · intro h; contradiction
+  · rintro ⟨rfl,h⟩
+    rcases Nat.eq_or_lt_of_le (Nat.le_of_lt_succ h) with rfl|small
+    · rfl
+    · rw [slot,ite_eq_left small,ordinal,ite_eq_left small]
+
+theorem bound (h : k < 15) : code k ≤ 21 := by
+  rcases Nat.eq_or_lt_of_le (Nat.le_of_lt_succ h) with rfl|small
+  · exact Nat.le_refl _
+  · rw [code,slot,ite_eq_left small]
+    exact Nat.le_trans small (by decide)
+
+end Trap
+
+-- Trap outcomes use BIR wire ordinals throughout, including LLVM.
 inductive Outcome where
   | normal (bits : Nat)
   | trap (tag : Nat)
@@ -14,7 +48,7 @@ inductive Outcome where
 
 /-- __blood_export_jmp, __blood_in_trap and the 32-bit value read by
     blood_last_trap_code() on the calling thread. Zero means no trap;
-    the 21 entries in the Blood trap table use wire tag + 1. -/
+    nonzero values are one-based indices in the 21-entry runtime table. -/
 structure TLS where
   jump : Nat := 0
   inTrap : Bool := false
@@ -35,35 +69,39 @@ def observe (t : TLS) (word : Nat) : Option Outcome :=
   if t.inTrap then none
   else match t.code with
     | 0 => some (.normal word)
-    | tag+1 => if word = 0 ∧ tag < 21 then some (.trap tag) else none
+    | slot+1 => if word = 0 then (Trap.ordinal slot).map Outcome.trap else none
 
 theorem normal_iff {t : TLS} :
     t.observe word = some (.normal v) ↔ t.inTrap = false ∧ t.code = 0 ∧ word = v := by
   unfold observe
   cases t.inTrap <;> cases t.code <;> simp only [Bool.false_eq_true,ite_true,ite_false,
     Option.some.injEq,Outcome.normal.injEq,reduceCtorEq,eq_self,true_and,false_and]
-  split <;> simp only [Option.some.injEq,reduceCtorEq]
+  split
+  · cases Trap.ordinal _ <;> simp only [Option.map_none,Option.map_some,Option.some.injEq,reduceCtorEq]
+  · simp only [reduceCtorEq]
 
 theorem trap_iff {t : TLS} :
     t.observe word = some (.trap tag) ↔
-      t.inTrap = false ∧ t.code = tag+1 ∧ word = 0 ∧ tag < 21 := by
+      t.inTrap = false ∧ t.code = Trap.code tag ∧ word = 0 ∧ tag < 15 := by
   unfold observe
   cases t.inTrap <;> cases t.code <;>
     simp only [Bool.false_eq_true,ite_true,ite_false,Option.some.injEq,reduceCtorEq,
-      eq_self,true_and,false_and,Nat.succ.injEq]
+      eq_self,true_and,false_and,Trap.code,Nat.succ.injEq]
+  rename_i i
   split
-  · next valid =>
-    exact ⟨fun h => by cases h; exact ⟨rfl,valid⟩,fun ⟨eq,_⟩ => by cases eq; rfl⟩
-  · next bad =>
-    exact ⟨fun h => by contradiction,fun ⟨eq,h⟩ => by cases eq; exact False.elim (bad h)⟩
+  · next zero =>
+    rw [zero, and_iff_right rfl, ← Trap.ordinal_iff]
+    cases Trap.ordinal i <;>
+      simp only [Option.map_none,Option.map_some,Option.some.injEq,Outcome.trap.injEq,reduceCtorEq]
+  · next ne => exact ⟨(fun h => nomatch h),fun h => False.elim (ne h.2.1)⟩
 
 theorem sentinel {t : TLS} (caught : t.observe word = some (.trap tag)) :
-    word = 0 ∧ t.code = tag+1 ∧ t.observe 0 ≠ some (.normal 0) := by
+    word = 0 ∧ t.code = Trap.code tag ∧ t.observe 0 ≠ some (.normal 0) := by
   obtain ⟨_,code,zero,_⟩ := trap_iff.mp caught
   exact ⟨zero,code,fun normal =>
-    Nat.succ_ne_zero tag (code.symm.trans (normal_iff.mp normal).2.1)⟩
+    Nat.succ_ne_zero (Trap.slot tag) (code.symm.trans (normal_iff.mp normal).2.1)⟩
 
-theorem wrong_code {t : TLS} (ne : t.code ≠ tag+1) : t.observe word ≠ some (.trap tag) :=
+theorem wrong_code {t : TLS} (ne : t.code ≠ Trap.code tag) : t.observe word ≠ some (.trap tag) :=
   fun caught => ne (trap_iff.mp caught).2.1
 
 theorem blocked {t : TLS} (busy : t.inTrap = true) : t.observe word = none :=
@@ -171,7 +209,7 @@ theorem clean_exit {w : Wrapper} (ok : w.report s out loc width = some (.normal 
 
 theorem caught_exit {w : Wrapper} (ok : w.report s out loc width = some (.trap tag)) :
     loc.read out width = some 0 ∧ ∃ t, w.slots.read out.core.mem = some t ∧
-      t.inTrap = false ∧ t.code = tag+1 ∧ t.observe 0 ≠ some (.normal 0) := by
+      t.inTrap = false ∧ t.code = Trap.code tag ∧ t.observe 0 ≠ some (.normal 0) := by
   obtain ⟨_,t,_,_,read,_,_,reg,seen⟩ := report_sound ok
   obtain ⟨rfl,code,ne⟩ := TLS.sentinel seen
   exact ⟨reg,t,read,(TLS.trap_iff.mp seen).1,code,ne⟩
@@ -262,8 +300,8 @@ theorem resumed_saved (c : Continuation) (s : Machine) (v : Volatile) (mem : i �
 def armed (c : Continuation) : TLS := ⟨c.buffer,false,0⟩
 
 def fire (c : Continuation) (t : TLS) (tag : Nat) : Option TLS :=
-  if t.inTrap = false ∧ t.jump = c.buffer ∧ 0 < c.buffer ∧ tag < 21
-  then some ⟨0,true,tag+1⟩ else none
+  if t.inTrap = false ∧ t.jump = c.buffer ∧ 0 < c.buffer ∧ tag < 15
+  then some ⟨0,true,Trap.code tag⟩ else none
 
 def unwind (t : TLS) : TLS := {t with inTrap := false}
 
@@ -291,8 +329,8 @@ def longjmp (c : Continuation) (l : TrapSlots) (s : Machine) (tag : Nat)
 
 theorem longjmp_sound {c : Continuation} (ok : c.longjmp l s tag v = some out) :
     out.core.pc = c.pc ∧ out.core.regs.read GP.rsp = c.saved.read GP.rsp ∧
-    out.core.regs.read GP.rax 32 = some 1 ∧ tag < 21 ∧
-    l.read out.core.mem = some ⟨0,false,tag+1⟩ := by
+    out.core.regs.read GP.rax 32 = some 1 ∧ tag < 15 ∧
+    l.read out.core.mem = some ⟨0,false,Trap.code tag⟩ := by
   obtain ⟨t,_,h⟩ := Option.bind_eq_some_iff.mp ok
   obtain ⟨active,raised,h⟩ := Option.bind_eq_some_iff.mp h
   obtain ⟨busy,_,h⟩ := Option.bind_eq_some_iff.mp h
@@ -332,8 +370,8 @@ theorem caught_reset {c : Continuation} (ok : c.fire t tag = some active) :
     cases ok
     have bound := valid.2.2.2
     refine ⟨rfl,rfl,ite_eq_right (fun h => Bool.false_ne_true h.1.symm),
-      ite_eq_right (fun h => Bool.false_ne_true h.1.symm),⟨c.outer,false,tag+1⟩,?_,rfl,rfl,?_⟩
-    · exact ite_eq_left ⟨rfl,rfl,Nat.succ_pos _,Nat.succ_le_succ (Nat.le_of_lt_succ bound)⟩
+      ite_eq_right (fun h => Bool.false_ne_true h.1.symm),⟨c.outer,false,Trap.code tag⟩,?_,rfl,rfl,?_⟩
+    · exact ite_eq_left ⟨rfl,rfl,Nat.succ_pos _,Trap.bound bound⟩
     · exact TLS.trap_iff.mpr ⟨rfl,rfl,rfl,bound⟩
   · contradiction
 

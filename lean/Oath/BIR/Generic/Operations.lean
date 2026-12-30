@@ -623,9 +623,44 @@ theorem instruction_action (ok : (instruction l ids).run bytes = some (r,rest)) 
     · contradiction
   · contradiction
 
+-- v33 permits both the width-sized pattern and its canonical u64
+-- extension. Every consumer of Action.switch compares register words.
+def switchKey (t : Integer) (v : Nat) : Option Nat :=
+  let word := v % t.modulus
+  if v = word ∨ v = Integer.encode ⟨64,true⟩ (t.value word) then some word else none
+
+theorem switchKey_iff {t : Integer} {v word : Nat} :
+    switchKey t v = some word ↔ word = v % t.modulus ∧
+      (v = word ∨ v = Integer.encode ⟨64,true⟩ (t.value word)) := by
+  unfold switchKey
+  dsimp only
+  split
+  · next valid => exact ⟨fun h => by cases h; exact ⟨rfl,valid⟩,fun h => congrArg some h.1.symm⟩
+  · next bad => exact ⟨(fun h => nomatch h),fun ⟨eq,h⟩ => False.elim (bad (eq ▸ h))⟩
+
+def switchCases (t : Integer) (arms : List (Nat × Nat)) : Option (List (Nat × Nat)) := do
+  let cases ← arms.mapM fun (v,b) => do return (← switchKey t v,b)
+  guard (cases.map Prod.fst).Nodup
+  return cases
+
+theorem switchCases_unique (ok : switchCases t arms = some cases) :
+    (cases.map Prod.fst).Nodup := by
+  obtain ⟨_,_,h⟩ := Option.bind_eq_some_iff.mp ok
+  obtain ⟨_,guarded,eq⟩ := Option.bind_eq_some_iff.mp h
+  cases eq
+  unfold guard at guarded
+  split at guarded
+  · assumption
+  · contradiction
+
 def endBlock (l : Layout) (blocks : Nat) : Read (Terminator × Instruction) := do
   let first ← position l.stop
   let term ← terminator l blocks
+  let term ← match term with
+    | .switch x t arms dest => do
+      let some cases := switchCases t arms | failure
+      pure (Terminator.switch x t cases dest)
+    | _ => pure term
   let (action,origin) : Action × Origin := match term with
     | .jump j => (.jump j,none)
     | .branch c y n _ => (.branch c y n,none)

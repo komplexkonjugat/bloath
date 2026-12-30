@@ -85,7 +85,7 @@ theorem trapGetter (ok : Replay.invoke bir elf name h ρ m sidecar = some r)
       selectExport c.image.elf.symbols (ascii "blood_last_trap_code") = some g ∧
       c.image.atVA g.value g.size = some bytes ∧ decodeStream g.value bytes.toList = some ls ∧
       Replay.Returned c.image h ls start out ∧ SysV.returned start out = true ∧
-      out.core.regs.read GP.rax 32 = some (k+1) := by
+      out.core.regs.read GP.rax 32 = some (Trap.code k) := by
   obtain ⟨c,checked,_,call,_⟩ := Replay.corresponds ok
   obtain ⟨zero,wire,_⟩ := Replay.sentinel call fail
   obtain ⟨g,bytes,ls,_,start,out,find,read,decode,_,_,steps,ret,code⟩ := Replay.getter wire

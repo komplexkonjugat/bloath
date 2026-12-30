@@ -260,7 +260,7 @@ def report (s : File) (a : ABI) : Option Answer := do
   let x ← bits (← (if a.vector then s.xmm 0 else s.regs 0).narrow a.width)
   match s.caught with
   | some k =>
-    guard (s.code = .word (.lit (k+1)) ∧ k < 21 ∧ x = .lit 0)
+    guard (s.code = .word (.lit (Trap.code k)) ∧ k < 15 ∧ x = .lit 0)
     return .fault k
   | none =>
     guard (s.code = .word (.lit 0))

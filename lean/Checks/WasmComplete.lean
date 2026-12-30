@@ -55,7 +55,8 @@ def controls := [arithmetic,branch,memory,view,byte,service,scalar,simd,elision,
 
 theorem quieting :
     signaling .f32 Float.s32 ∧ Oath.BIR.Generic.Produced .f32 0x7fc00000 0x7fc00123 ∧
-      permits .f32 .f32 0x7fc00000 0x7fc00123 ∧ ¬Oath.BIR.Generic.Produced .f32 0x7fc00000 Float.s32 := by
+      permits .f32 .f32 0x7fc00000 0x7fc00123 (fun _ => canonicalPair .f32 Float.s32 0x80000000) ∧
+      ¬Oath.BIR.Generic.Produced .f32 0x7fc00000 Float.s32 := by
   refine ⟨⟨by decide,by decide⟩,.inr ⟨rfl,by decide,by decide⟩,by decide +kernel,?_⟩
   exact (no_elision (tag := 16) (f := .f32) (by decide) 0x80000000
     (x := Float.s32) ⟨by decide,by decide⟩).2.1

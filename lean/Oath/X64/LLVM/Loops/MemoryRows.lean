@@ -206,7 +206,7 @@ def row (c : Cursor) : (a : Action) → Option (Rows c a)
       intro p id mode ρ h u i act r
       exact ⟨u,by rw [execute,act]; rfl,r.goto _⟩))
   | .ret x => ret c x
-  | .trap k => some (trap c k)
+  | .trap k => if k < 15 then some (trap c k) else none
   | _ => none
 
 end Oath.X64.LLVM.Loops

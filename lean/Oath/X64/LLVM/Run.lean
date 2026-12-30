@@ -22,19 +22,19 @@ def capture (s : File) : Option File := do
   return {s.clobber.set 0 (.word (.lit 0)) with jump := some j}
 
 def unwound (cs : List Cell) (k : Nat) :=
-  store (store (store (store cs ⟨0x488,64,.unknown⟩) ⟨0x430,32,.word (.lit (k+1))⟩)
+  store (store (store (store cs ⟨0x488,64,.unknown⟩) ⟨0x430,32,.word (.lit (Trap.code k))⟩)
     ⟨0x5c8,32,.unknown⟩) ⟨0x30,8,.unknown⟩
 
 def recover (s : File) (k : Nat) : Option File := do
   let j ← s.jump
-  guard (s.caught.isNone && decide (k < 21 ∧ s.code = .word (.lit 0) ∧
+  guard (s.caught.isNone && decide (k < 15 ∧ s.code = .word (.lit 0) ∧
     s.parent = .stack j.buffer ∧ s.sp = j.sp ∧ idle s (.stack j.buffer)))
   -- The runtime unpublishes the buffer and clears in_trap before
   -- _longjmp. The code survives. The resumed entry must restore depth.
   let r := {s.clobber with
     regs := j.regs,pc := j.pc,sp := j.sp,parent := .unknown,
     cells := unwound s.cells k,
-    code := .word (.lit (k+1)),caught := some k,depthOK := false}
+    code := .word (.lit (Trap.code k)),caught := some k,depthOK := false}
   return r.set 0 (.word (.lit 1))
 
 def service (e : Image) (s : File) (edge : Edge) : Option File := do

@@ -154,10 +154,11 @@ def trap (e : Image) (p : Nat) : Option Nat := do
   match code with
   | 1 => e.literal label "integer_overflow"
   | 5 => e.literal label "requires_violation"
+  | 21 => e.literal label "deadlock"
   | _ => none
   e.expect (q+18) [0x49,0x89,0xe8]
   e.dispatcher (← e.relative (q+21) [0xe8])
-  return code-1
+  Trap.ordinal (code-1)
 
 end Image
 end Oath.X64.LLVM.Target

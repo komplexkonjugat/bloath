@@ -8,9 +8,9 @@ open Linear (Seq)
 open Heap (Atom Known)
 set_option backward.match.sparseCases false
 
-def scatter (n : Nat) : List Seq → Seq
+def scatter (fmt : Option FP) (n : Nat) : List Seq → Seq
   | [] => []
-  | s::ss => (s ++ save n) ++ scatter (n+1) ss
+  | s::ss => commit s n fmt ++ scatter fmt (n+1) ss
 
 def place (ls : Locals) (n : Nat) : List Nat → Locals
   | [] => ls
@@ -34,7 +34,7 @@ def Kept (c : Site) (ls : Locals) (n : Nat) (ls' : Locals) (m : Nat) :=
 
 variable {c : Site} {ls ls' : Locals} {m n w k a b : Nat} {f : FP} {x : Atom}
   {xs ys ms : List Atom} {as bs zs : List Nat} {s : Seq} {ss : List Seq}
-  {r : Nat → Nat → Prop}
+  {r : Nat → Nat → Prop} {fmt : Option FP}
 
 theorem keep_place (ls : Locals) (n : Nat) (zs : List Nat) :
     Kept c ls n (place ls n zs) (n+zs.length) := by
@@ -73,15 +73,16 @@ theorem placed (types : slots c n zs.length) (cap : w ≤ 64)
       (Nat.lt_of_lt_of_le h (Nat.pow_le_pow_right (by decide) cap))),h⟩
       (ih rest (fun a mem => small a (.tail _ mem)))
 
-def Ready (c : Site) (ls : Locals) (n : Nat) (r : Nat → Nat → Prop) (s : Seq) (a : Nat) :=
-  ∀ {ls' m}, Kept c ls n ls' m → Yields c ls' s (r a)
+def Ready (c : Site) (ls : Locals) (n : Nat) (fmt : Option FP)
+    (r : Nat → Nat → Prop) (s : Seq) (a : Nat) :=
+  ∀ {ls' m}, Kept c ls n ls' m → Outputs c ls' s fmt (r a)
 
-theorem Ready.later (h : Ready c ls n r s a) (keep : Kept c ls n ls' m) :
-    Ready c ls' m r s a :=
+theorem Ready.later (h : Ready c ls n fmt r s a) (keep : Kept c ls n ls' m) :
+    Ready c ls' m fmt r s a :=
   fun next => h (fun ok => next (keep ok))
 
-theorem batch (h : Paired (Ready c ls n r) ss as) (types : slots c n ss.length) :
-    Runs c ls [] (scatter n ss) (Paired r as) (place ls n) (fun _ => []) := by
+theorem batch (h : Paired (Ready c ls n fmt r) ss as) (types : slots c n ss.length) :
+    Runs c ls [] (scatter fmt n ss) (Paired r as) (place ls n) (fun _ => []) := by
   induction ss generalizing as ls n with
   | nil =>
     cases h
@@ -91,12 +92,11 @@ theorem batch (h : Paired (Ready c ls n r) ss as) (types : slots c n ss.length) 
     cases h
     rename_i a as head tail
     obtain ⟨ty,rest⟩ := Bool.and_eq_true_iff.mp types
-    have run : Runs c ls [] (s ++ save n) (r a) (fun z => put ls n (raw z)) (fun _ => []) :=
-      (head (ls' := ls) (m := n) (fun h => h)).post (fun _ _ => write (of_decide_eq_true ty))
+    have run := (head (ls' := ls) (m := n) (fun h => h)).store (of_decide_eq_true ty)
     let rel := fun z zs => ∃ more, Paired r as more ∧ zs = z::more
     refine run.bind (r := rel) ?_ ?_
     · intro z _
-      have later : Paired (Ready c (put ls n (raw z)) (n+1) r) ss as := by
+      have later : Paired (Ready c (put ls n (raw z)) (n+1) fmt r) ss as := by
         clear ih rest types rel
         induction tail with
         | nil => exact .nil
@@ -113,9 +113,11 @@ theorem batch (h : Paired (Ready c ls n r) ss as) (types : slots c n ss.length) 
 def laneResult (f : FP) (k : Nat) : Nat → Nat → Prop :=
   if 21 ≤ k then Eq else Produced f
 
+def laneFormat (f : FP) (k : Nat) : Option FP := if 21 ≤ k then none else some f
+
 theorem binary_lanes (left : Data c ls n f.width xs as) (right : Data c ls n f.width ys bs)
     (tag : (16 ≤ k ∧ k ≤ 19) ∨ (21 ≤ k ∧ k ≤ 26)) :
-    Paired (Ready c ls n (laneResult f k)) (xs.zipWith (binary f k) ys)
+    Paired (Ready c ls n (laneFormat f k) (laneResult f k)) (xs.zipWith (binary f k) ys)
       (as.zipWith (f.binary k) bs) := by
   induction left generalizing ys bs with
   | nil => exact .nil
@@ -126,16 +128,17 @@ theorem binary_lanes (left : Data c ls n f.width xs as) (right : Data c ls n f.w
       refine .cons ?_ (ih t)
       intro ls' m keep
       rcases tag with ar|cmp
-      · rw [laneResult,ite_eq_right (Nat.not_le_of_lt (Nat.lt_of_le_of_lt ar.2 (by decide : 19 < 21)))]
+      · have lo := Nat.not_le_of_lt (Nat.lt_of_le_of_lt ar.2 (by decide : 19 < 21))
+        rw [laneResult,laneFormat,ite_eq_right lo,ite_eq_right lo]
         exact arithmetic (keep l.1) (keep h.1) l.2 h.2 ar
-      · rw [laneResult,ite_eq_left cmp.1]
+      · rw [laneResult,laneFormat,ite_eq_left cmp.1,ite_eq_left cmp.1]
         exact exact_word (compare (keep l.1) (keep h.1) l.2 h.2 cmp)
 
 def selects (ms xs ys : List Atom) := ms.zipWith (fun m p => select m p.1 p.2) (xs.zip ys)
 
 theorem select_lanes (mask : Data c ls n 1 ms zs) (left : Data c ls n w xs as)
     (right : Data c ls n w ys bs) :
-    Paired (Ready c ls n Eq) (selects ms xs ys) (Simd.select zs as bs) := by
+    Paired (Ready c ls n none Eq) (selects ms xs ys) (Simd.select zs as bs) := by
   induction mask generalizing xs as ys bs with
   | nil => exact .nil
   | cons bit _ ih =>

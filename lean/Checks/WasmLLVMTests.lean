@@ -124,7 +124,8 @@ private def differential (dir : System.FilePath) (external : Bool) (wasm : Bytes
     if declines.contains name then
       let f := if ns == [s32] then FP.f32 else FP.f64
       require s!"{name}: signaling input survived elision" (got == toString (ns.headD 0) &&
-        bir == toString f.nan && !permits f (floatType f) f.nan (ns.headD 0))
+        bir == toString f.nan && !permits f (floatType f) f.nan (ns.headD 0)
+          (fun _ => canonicalInput f (ns.headD 0)))
     else require s!"{name}: Wasm {got}, BIR {bir}" (got == bir)
     if name == "wide" then
       require "narrow argument rejected before conversion" ((a.invoke wasm [.word 256]).isNone &&

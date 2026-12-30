@@ -7,6 +7,36 @@ namespace Oath.Wasm
 open BIR.Generic (FP)
 set_option backward.match.sparseCases false
 
+-- Look at the original stack, before the plan has popped the operands.
+-- Use the decoded effect to distinguish a unary operation above other
+-- live words from a binary operation. Conversions use the input format.
+def scalarInput (v : Val) (x : Nat) : Bool :=
+  match v with
+  | .f32 => canonicalInput .f32 x
+  | .f64 => canonicalInput .f64 x
+  | _ => true
+
+def requirements (op : Instr) (xs : Stack) (f : FP) : Requirements :=
+  match op with
+  | .numeric k => fun _ =>
+    match Numeric.effect k,xs with
+    | some ⟨[v],_⟩,a::_ => scalarInput v a.bits
+    | some ⟨[_,_],_⟩,b::a::_ => canonicalPair f a.bits b.bits
+    | _,_ => true
+  | .simd k arg => fun i =>
+    match V128.effect k arg,xs with
+    | some ⟨[_],_⟩,a::_ =>
+      let src : FP := if k = 0x5e then .f64 else if k = 0x5f then .f32 else f
+      canonicalInput src (laneBits src.width a.bits i)
+    | some ⟨[_,_],_⟩,b::a::_ =>
+      canonicalPair f (laneBits f.width a.bits i) (laneBits f.width b.bits i)
+    | _,_ => true
+  | _ => fun _ => true
+
+def Control.requirements : Control → FP → Requirements
+  | .run ⟨_,op::_,_,xs,_⟩ _ => Oath.Wasm.requirements op xs
+  | _ => fun _ _ => true
+
 namespace Plan
 
 def canonical : Plan → State
@@ -14,11 +44,15 @@ def canonical : Plan → State
   | .produce c _ t x => c.push (word t x)
   | .growth yes _ => yes
 
-inductive Next : Plan → State → Prop where
-  | tick : Next (.tick s) s
-  | produced : Productions f t x y → Next (.produce c f t x) (c.push (word t y))
-  | success : Next (.growth yes no) yes
-  | failure : Next (.growth yes no) no
+inductive Resume (rules : FP → Requirements) : Plan → State → Prop where
+  | tick : Resume rules (.tick s) s
+  | produced : Admits f t x y (rules f) → Resume rules (.produce c f t x) (c.push (word t y))
+  | success : Resume rules (.growth yes no) yes
+  | failure : Resume rules (.growth yes no) no
+
+-- A symbolic continuation can cover every quiet reply. The actual
+-- steps below always instantiate Resume with the operand requirements.
+abbrev Next := Resume (fun _ _ => false)
 
 def fits (out : Types) (s : State) := decide (s.out = out) && s.typed
 
@@ -29,16 +63,23 @@ def ready (out : Types) : Plan → Bool
       Frame.callers c.store.module c.out [t] (c.frame::c.callers)))) && x < 2^t.width
   | .growth yes no => fits out yes && fits out no
 
-variable {p : Plan} {s : State} {out : Types}
+variable {p : Plan} {s : State} {out : Types} {rules : FP → Requirements}
 
-theorem canonical_next (ok : p.ready out = true) : p.Next p.canonical := by
+theorem Resume.covered (h : Resume rules p s) : p.Next s := by
+  cases h with
+  | tick => exact .tick
+  | success => exact .success
+  | failure => exact .failure
+  | produced a => exact .produced ⟨a.1,fun i hi => (chosen_lane a hi).produced⟩
+
+theorem canonical_next (ok : p.ready out = true) : Resume rules p p.canonical := by
   cases p with
   | tick => exact .tick
   | growth => exact .success
   | produce =>
     exact .produced ⟨of_decide_eq_true (Bool.and_eq_true_iff.mp ok).2,fun _ _ => .inl rfl⟩
 
-theorem resume_typed (ok : p.ready out = true) (next : p.Next s) :
+theorem resume_typed (ok : p.ready out = true) (next : Resume rules p s) :
     s.out = out ∧ s.typed = true := by
   have fits' : fits out s = true := by
     cases next with
@@ -49,10 +90,11 @@ theorem resume_typed (ok : p.ready out = true) (next : p.Next s) :
   obtain ⟨eq,h⟩ := Bool.and_eq_true_iff.mp fits'
   exact ⟨of_decide_eq_true eq,h⟩
 
-theorem alternatives {a b : State} (ha : p.Next a) (hb : p.Next b) :
+theorem alternatives {a b : State} (ha : Resume rules p a) (hb : Resume rules p b) :
     a = b ∨ (∃ yes no, p = .growth yes no ∧
       ((a = yes ∧ b = no) ∨ (a = no ∧ b = yes))) ∨
-    ∃ c f t x u v, p = .produce c f t x ∧ Productions f t x u ∧ Productions f t x v ∧
+    ∃ c f t x u v, p = .produce c f t x ∧
+      Admits f t x u (rules f) ∧ Admits f t x v (rules f) ∧
       a = c.push (word t u) ∧ b = c.push (word t v) := by
   cases ha with
   | tick => cases hb; exact .inl rfl
@@ -73,11 +115,11 @@ end Plan
 def issue (s : State) : Option Plan :=
   if s.typed then (dispatch s).filter (Plan.ready s.out) else none
 
-def Step (s t : State) : Prop := ∃ p, issue s = some p ∧ p.Next t
+def Step (s t : State) : Prop := ∃ p, issue s = some p ∧ Plan.Resume s.control.requirements p t
 
 -- Erasing the stack checks leaves the same instruction dispatch with
 -- all arithmetic and allocation outcomes. Neither relation consumes fuel.
-def RawStep (s t : State) : Prop := ∃ p, dispatch s = some p ∧ p.Next t
+def RawStep (s t : State) : Prop := ∃ p, dispatch s = some p ∧ Plan.Resume s.control.requirements p t
 
 variable {s t u : State} {p : Plan}
 
@@ -108,7 +150,7 @@ theorem step_sound (h : Step s t) (k : Step s u) :
     t = u ∨ (∃ a b, dispatch s = some (.growth a b) ∧
       ((t = a ∧ u = b) ∨ (t = b ∧ u = a))) ∨
     ∃ c f ty x y z, dispatch s = some (.produce c f ty x) ∧
-      Productions f ty x y ∧ Productions f ty x z ∧
+      Admits f ty x y (s.control.requirements f) ∧ Admits f ty x z (s.control.requirements f) ∧
       t = c.push (word ty y) ∧ u = c.push (word ty z) := by
   obtain ⟨p,ok,ht⟩ := h
   obtain ⟨q,ok',hu⟩ := k
@@ -121,7 +163,7 @@ theorem step_sound (h : Step s t) (k : Step s u) :
 
 theorem produce_iff {c : Cursor} {f : FP} {ty : Val} {x : Nat}
     (ok : issue s = some (.produce c f ty x)) :
-    Step s t ↔ ∃ y, Productions f ty x y ∧ t = c.push (word ty y) := by
+    Step s t ↔ ∃ y, Admits f ty x y (s.control.requirements f) ∧ t = c.push (word ty y) := by
   constructor
   · rintro ⟨p,eq,next⟩
     cases Option.some.inj (eq.symm.trans ok)
@@ -149,28 +191,29 @@ inductive Answer where
   | payload (bits : Nat)
   | denyGrowth
 
-def permits (f : FP) (t : Val) (x y : Nat) : Bool :=
+def permits (f : FP) (t : Val) (x y : Nat) (strict : Requirements) : Bool :=
   y < 2^t.width && (List.range (t.width/f.width)).all fun i =>
     let a := laneBits f.width x i
     let b := laneBits f.width y i
-    decide (a = b ∨ (a = f.nan ∧ b < 2^f.width ∧ f.nan ≤ f.mag b))
+    decide (a = b ∨ (a = f.nan ∧ if strict i then
+      (b < 2^f.width ∧ f.nan ≤ f.mag b) ∧ f.mag b = f.nan else b < 2^f.width ∧ f.nan ≤ f.mag b))
 
 theorem permits_iff {f : FP} {ty : Val} {x y : Nat} :
-    permits f ty x y = true ↔ Productions f ty x y := by
+    permits f ty x y strict = true ↔ Admits f ty x y strict := by
   rw [permits,Bool.and_eq_true_iff,List.all_eq_true]
-  unfold Productions BIR.Generic.Produced BIR.Generic.Quiet
+  unfold Admits ResultLane BIR.Generic.Quiet
   exact ⟨fun h => ⟨of_decide_eq_true h.1,fun i hi =>
     of_decide_eq_true (h.2 i (List.mem_range.mpr hi))⟩,
     fun h => ⟨decide_eq_true h.1,fun i hi => decide_eq_true (h.2 i (List.mem_range.mp hi))⟩⟩
 
-def Plan.answer : Plan → Answer → Option State
+def Plan.answer (input : Control) : Plan → Answer → Option State
   | p,.usual => some p.canonical
   | .produce c f ty x,.payload y =>
-    if permits f ty x y then some (c.push (word ty y)) else none
+    if permits f ty x y (input.requirements f) then some (c.push (word ty y)) else none
   | .growth _ no,.denyGrowth => some no
   | _,_ => none
 
-theorem answer_step {a : Answer} (ok : issue s = some p) (h : p.answer a = some t) : Step s t := by
+theorem answer_step {a : Answer} (ok : issue s = some p) (h : p.answer s.control a = some t) : Step s t := by
   refine ⟨p,ok,?_⟩
   cases a with
   | usual => cases h; exact Plan.canonical_next (issued ok).2.2
@@ -186,7 +229,7 @@ theorem answer_step {a : Answer} (ok : issue s = some p) (h : p.answer a = some 
 
 def drive : List Answer → State → Option State
   | [],s => some s
-  | a::as,s => do drive as (← (← issue s).answer a)
+  | a::as,s => do drive as (← (← issue s).answer s.control a)
 
 theorem drive_path {answers : List Answer} (ok : drive answers s = some t) :
     ∃ n, Ground.Path Step s n t := by

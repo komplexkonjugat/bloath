@@ -26,6 +26,10 @@ import Checks.LoopCertificateTests
 import Checks.SafetyTests
 import Checks.Envelopes
 import Checks.WasmLLVMOptimizedTests
+import Checks.ScalarExecution
+import Checks.WasmInstructions
+import Checks.X64TrapCodes
+import Checks.X64Instructions
 import Checks.Direct
 import Oath.Examples
 
@@ -243,6 +247,10 @@ def main (args : List String) : IO Unit := IO.FS.withTempDir fun dir => do
   graphTests r
   Envelopes.tests
   Checks.Wasm.Optimized.tests
+  ScalarExecution.tests
+  Checks.Wasm.Instructions.tests
+  X64TrapCodes.tests
+  X64Instructions.tests
   Multisite.tests
   Scalars.tests
   Checks.Source.ScalarTests.tests

@@ -258,7 +258,7 @@ private def differential (path : System.FilePath) (external : Bool) (bs : Bytes)
     let some got := (run bs.length s).bind (machine u s) | throw (IO.userError s!"Wasm {name}")
     if name == "neutral" then
       require "neutral retains signaling NaN" (got == toString signaling && bir == toString FP.f32.nan &&
-        !permits .f32 .f32 FP.f32.nan signaling)
+        !permits .f32 .f32 FP.f32.nan signaling (fun _ => canonicalInput .f32 signaling))
     else require s!"{name} {ns}: BIR {bir}, Wasm {got}" (bir == got)
     if name == "score" && ns == [signaling,one] then
       let a := Oath.Wasm.pack 32 [0x7fc00001,0xffc00002,0x7fc00003,0xffc00004]

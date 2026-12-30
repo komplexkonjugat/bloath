@@ -16,15 +16,15 @@ def vectorOp (d : Map) (t : Simd) : Simd.Op → Option Chunk
     let xs ← d.vector t (.reg x)
     let ys ← d.vector t (.reg y)
     return lanes d.top (if 21 ≤ k then Item.array 1 else Item.vec t.format)
-      (xs.zipWith (binary t.format k) ys)
+      (xs.zipWith (binary t.format k) ys) (laneFormat t.format k)
   | .select m x y => do
     let ms ← d.cells 1 t.count m
     let xs ← d.vector t (.reg x)
     let ys ← d.vector t (.reg y)
-    return lanes d.top (.vec t.format) (selects ms xs ys)
+    return lanes d.top (.vec t.format) (selects ms xs ys) none
   | .reduceAdd x => do
     let a::as ← d.vector t (.reg x) | none
-    return scalar d.top t.format.width (reduce t.format a as)
+    return scalar d.top t.format.width (reduce t.format a as) (foldFormat t.format as)
 
 def simd (d : Map) (t : Simd) (op : Simd.Op) : Option Chunk := do
   guard (t.valid op)
