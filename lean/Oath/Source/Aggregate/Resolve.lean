@@ -64,6 +64,13 @@ private def build (op : Op) (items : List Code) : Code :=
 private def allocate (op : Nat → Op) (items : List Code) : Code :=
   ⟨1+(items.map Code.size).sum,fun o => combine o (op o) (series items (o+1)),none⟩
 
+-- Resolution numbers field subtrees by name. Evaluation still follows
+-- the written order, and packing subsequently follows declaration order.
+private def initializers (xs : List (Bytes × Code)) (o : Nat) : List Term :=
+  let order := ordered (fun a b => decide (a.1.1 ≤ b.1.1)) xs.zipIdx
+  let terms := series (order.map (·.1.2)) o
+  (ordered (fun a b => a.1 ≤ b.1) ((order.map Prod.snd).zip terms)).map Prod.snd
+
 private def sequence (ts : Types) (a : Typed) : Read (Nat × Sequence × Bool) := do
   let some (.localId i param) := a.place | failure
   let base ← form ts a.ty
@@ -84,6 +91,8 @@ private def field (ts : Types) (ids : Names) (a : Typed) (k : Bytes) : Read Code
   let parent ← form ts a.ty
   if k == bytes "len" && (parent matches .slice .. | .text | .array .. | .view ..) then
     let (i,seq,staged) ← sequence ts a
+    if let .array ⟨_,.slice (some n)⟩ := seq then
+      return ⟨1+a.size,fun _ => constant (.word n),none⟩
     return ⟨1+a.size,fun o => access o i seq staged none,none⟩
   let .field t j ← pop | failure
   guard (a.ty == t)
@@ -129,6 +138,8 @@ private def assign (a b : Typed) : Read Code := do
     return ⟨n,fun o => mutate o i (.update path) [val o],none⟩
   | .index i seq sub =>
     guard (i == dst.slot)
+    if b.place.isSome then
+      return ⟨n,fun o => mutate o i (.write seq) [sub (o+1)] (some (val o)),none⟩
     return ⟨n,fun o => mutate o i (.write seq) [sub (o+1),val o],none⟩
 
 -- A sequence between lets occupies one block node. A final let
@@ -188,7 +199,7 @@ private def missingHint : Expr → Bool
   | _ => false
 
 -- Supply typing constraints only for demanded definitions. A variant
--- test types as a match with two Boolean arms. Wrapping methods use
+-- test types as a match. Only a value test needs Boolean arms. Wrapping methods use
 -- the integer binary constraints, as in Scalar. Recover the operation
 -- and expression numbers from the unmodified syntax below.
 private def shape : Nat → Expr → Option Expr
@@ -214,6 +225,9 @@ private def shape : Nat → Expr → Option Expr
     | .field x key => return .field (← sub x) key
     | .binary op a b => return .binary op (← sub a) (← sub b)
     | .assign op a b => return .assign op (← sub a) (← sub b)
+    | .branch (.test a (.variant path ps)) y z =>
+      guard (ps.all (· matches .wild))
+      return .cases (← sub a) [(.variant path ps,none,← sub y),(.wild,none,← sub (z.getD (.tuple [])))]
     | .test a (.variant path ps) =>
       guard (ps.all (· matches .wild))
       return .cases (← sub a) [(.variant path ps,none,.literal (bytes "true")),
@@ -279,7 +293,7 @@ private def recover (ts : Types) (ids : Names) : Nat → Expr → Bool → Bool 
       guard (fields.map Prod.fst == List.range fs.length)
       let items := vs.map (·.2.2)
       return ⟨⟨1+(items.map Code.size).sum,fun o =>
-        let terms := series items (o+1)
+        let terms := initializers ((fs.map fun p => spelling p.1).zip items) (o+1)
         ⟨terms.flatMap Term.uses,fun ex s after k =>
           arguments ex after (fun u values =>
             match fields.mapM (fun a => byIndex values a.2.1) with
@@ -385,6 +399,16 @@ where
       let a ← sub v ty.isSome
       let i ← bindName k
       return ⟨1+a.size,fun o => bindLocal i (a.atId (o+1)),none⟩
+    | .branch (.test x (.variant ..)) y n =>
+      let a ← sub x false
+      let .arm t j ← pop | failure
+      guard (t == a.ty)
+      let (d,w) ← tagInfo ts ids t
+      let yes ← sub y hint
+      let no ← sub (n.getD (.tuple [])) hint
+      return ⟨2+a.size+yes.size+no.size,fun o =>
+        let tag := combine (o+1) (.tag d w) [a.atId (o+2)]
+        branch tag (yes.atId (o+2+a.size)) (no.atId (o+2+a.size+yes.size)) (some j),none⟩
     | .branch c y n =>
       let cond ← sub c true
       let yes ← sub y hint

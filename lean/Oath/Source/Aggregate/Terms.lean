@@ -52,11 +52,14 @@ def scope (a : Term) : Term := ⟨a.uses,fun e s after k =>
 def returning (a : Term) : Term :=
   ⟨a.uses,fun e s _ _ => a.run e s [] e.ret,true⟩
 
-def branch (c yes no : Term) : Term :=
+def branch (c yes no : Term) (tag : Option Nat := none) : Term :=
   ⟨c.uses ++ yes.uses ++ no.uses,fun e s after k =>
     let arm := fun (t : Term) u => release e u (future t after) fun w => t.run e w after k
     c.run e s (future yes after ++ future no after) fun u v =>
-      .test v (fun _ => arm yes u) (fun _ => arm no u),yes.stops && no.stops⟩
+      match tag with
+      | none => .test v (fun _ => arm yes u) (fun _ => arm no u)
+      | some j => .switch v [j] fun choice => arm (if choice.isSome then yes else no) u,
+    yes.stops && no.stops⟩
 
 def perform (o : Nat) (op : Op) (args : List Value) (s : Env) (k : Cont)
     (root : Option Nat := none) : Flow :=
@@ -100,24 +103,28 @@ def access (o i : Nat) (seq : Sequence) (staged : Bool) (index : Option Term) : 
     | none => .outside
     | some a =>
       let root := if staged || seq == .text then none else some i
-      withBuffer o i a seq fun _ =>
-        arguments e (i::after) (fun u vs =>
+      arguments e (i::after) (fun u vs =>
+        withBuffer o i a seq fun _ =>
           perform o (if index.isSome then .read seq else .length seq) (a::vs) u
             (fun w => lastUse e w i after k) root) index.toList s,false⟩
 
-def mutate (o i : Nat) (op : Op) (args : List Term) : Term :=
-  ⟨i::args.flatMap Term.uses,fun e s after k =>
+-- Index and computed operands are evaluated before BufSet borrows the
+-- destination. A place operand is loaded when the intrinsic consumes it.
+def mutate (o i : Nat) (op : Op) (args : List Term) (place : Option Term := none) : Term :=
+  let pending := place.toList
+  ⟨i::(args ++ pending).flatMap Term.uses,fun e s after k =>
     match s.lookup i with
     | none => .outside
     | some a =>
-      let use := fun _ : Unit =>
-        arguments e (i::after) (fun u vs =>
-          if u.lookup i = some a then
-            perform o op (a::vs) u (fun w v => lastUse e (put w i v) i after k (.word 0)) (some i)
-          else .outside) args s
-      match op with
-      | .write seq => withBuffer (o+1) i a seq use
-      | _ => use (),false⟩
+      arguments e (i::pending.flatMap Term.uses ++ after) (fun u vs =>
+        let use := fun _ : Unit =>
+          arguments e (i::after) (fun w tail =>
+            if w.lookup i = some a then
+              perform o op (a::vs ++ tail) w (fun z v => lastUse e (put z i v) i after k (.word 0)) (some i)
+            else .outside) pending u
+        match op with
+        | .write seq => withBuffer (o+1) i a seq use
+        | _ => use ()) args s,false⟩
 
 def whileLoop (o : Nat) (c body : Term) : Term :=
   ⟨c.uses ++ body.uses,fun e s after k =>

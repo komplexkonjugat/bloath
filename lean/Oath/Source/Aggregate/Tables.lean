@@ -128,16 +128,38 @@ private def paramKind (ts : Types) (i : Idx) : Option Nat := do
   | .slice .. | .array .. | .view .. | .tuple .. | .record .. | .enumeration .. | .text => return 4
   | _ => none
 
--- Bind every source local to its concrete slot. A borrowed enum has
--- a lending temporary and one further temporary for each bound payload.
--- The intervening loan reads the discriminant.
+-- Match each enum fork to its own scrutinee. A view parameter lends
+-- the match temporary and its payloads; a local value is taken instead.
+private def enumLoans (ts : Types) (steps : List Step) : List (Idx × Bool) × List Nat := Id.run do
+  let mut temps := []
+  let mut payloads := []
+  let mut stack : List Bool := []
+  let mut prev : Option Step := none
+  let mut before : Option Step := none
+  for step in steps do
+    match step with
+    | .fork =>
+      let mut loan := false
+      if let some (.typed t) := prev then
+        if (byIndex ts t).any fun c => c.form matches .enumeration .. then
+          if let some (.load x) := before then loan := x.viewParam
+          temps := (t,loan)::temps
+      stack := loan::stack
+    | .join => stack := stack.tail
+    | .bind x =>
+      if !x.writable && stack.headD false then payloads := x.slot::payloads
+    | _ => pure ()
+    before := prev
+    prev := some step
+  return (temps.reverse,payloads)
+
 private def slots (m : Module) (ts : Types) (ls : Layouts) (b : Body)
     (f : BIR.Generic.V31.Function) : Option (List (Nat × Nat)) := do
   let locals := b.steps.filterMap fun
     | .bind x => some x
     | _ => none
-  let borrowed := b.sig.inputs.any fun p =>
-    (byIndex ts p.ty).any fun c => c.form matches .enumeration ..
+  let (matches',payloads) := enumLoans ts b.steps
+  let mut temps := matches'
   let mut mapping := []
   let mut next := 0
   for (s,j) in f.slots.zipIdx do
@@ -153,17 +175,22 @@ private def slots (m : Module) (ts : Types) (ls : Layouts) (b : Body)
         guard (p.mode == .view && a.convention == 0 && a.slot == l && j == l &&
           a.ty == s.ty && paramKind ts p.ty == some s.kind)
       else
-        loan := borrowed && !x.writable
+        loan := payloads.contains l
         guard (s.kind == (if loan then 1 else 0))
     else
-      loan := borrowed && (k matches .enumeration _)
+      if k matches .enumeration _ then
+        let (t,borrowed)::rest := temps | none
+        guard (byIndex ls.indices t == some s.ty)
+        temps := rest
+        loan := borrowed
       guard (s.kind == (if !loan && (k matches .enumeration _) then 0 else 1))
     if loan then
       guard (s.ownership == ⟨1,some next⟩)
-      next := next + (if next == 0 then 2 else 1)
+      -- Every borrowed scrutinee also consumes a discriminant loan.
+      next := next + (if s.localId.isNone then 2 else 1)
     else guard (s.ownership == plain)
     guard (byIndex f.counted.slots j == some (loan,false))
-  guard (mapping.reverse.map Prod.fst == List.range locals.length)
+  guard (temps.isEmpty && mapping.reverse.map Prod.fst == List.range locals.length)
   return mapping
 
 structure FrameInfo where
