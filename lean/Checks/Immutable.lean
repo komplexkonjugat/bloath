@@ -38,7 +38,7 @@ private def wire (bytes : List Nat) (nr : Nat) (edits : List (Int × Nat)) : IO 
   require "Library is distinct from Report" ((BIR.decode bytes).isNone && (Slice.decode bytes).isSome)
   for i in [:bytes.length] do
     require s!"truncated Library {nr}: {i}" (Slice.decode (bytes.take i)).isNone
-  for b in [bytes.set 4 30,bytes.set 4 31,bytes.set 4 33,bytes.set 30 1,bytes.set 32 1,bytes ++ [0],
+  for b in [bytes.set 4 30,bytes.set 4 31,bytes.set 4 32,bytes.set 4 34,bytes.set 30 1,bytes.set 32 1,bytes ++ [0],
             bytes.take 5 ++ [128+bytes[5]!,0] ++ bytes.drop 6,List.replicate 65537 0] do
     require "malformed immutable envelope" (Slice.decode b).isNone
   for (i,v) in edits do

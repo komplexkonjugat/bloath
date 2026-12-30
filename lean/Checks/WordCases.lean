@@ -1,7 +1,7 @@
 import Checks.Translator
 
 /- A refusal applies to every envelope decoding to the indicated program,
-   including the independently compiled v32 fixtures. Share the typed
+   including the independently compiled v33 fixtures. Share the typed
    blocks and the exact edit between kernel observations and CLI tests. -/
 namespace Checks.WordCases
 open Oath.BIR

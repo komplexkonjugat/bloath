@@ -2,7 +2,7 @@ import Oath.BIR.Generic.Enum
 import Checks.Translator
 import Checks.Runner
 
-/- Run the packet machine itself on fixed v32 controls. This observer
+/- Run the packet machine itself on fixed v33 controls. This observer
    follows only deterministic ticks; stopping early, hitting an open
    request or exhausting the prefix cannot manufacture a visit. -/
 namespace Checks.Multisite
@@ -698,7 +698,7 @@ theorem unknown_return : ¬ Authorized afterCall [byteRequest] (.run textState,c
   refine ⟨_,_,⟨reached,rfl⟩,iff_of_false ?_ Bool.false_ne_true⟩
   exact fun ok => Bool.false_ne_true ((passes_iff (w := context)).mpr ok)
 
--- Native tests compare these three v32 fields byte for byte with a
+-- Native tests compare these three v33 fields byte for byte with a
 -- fresh link: the type prefix, enum declaration and entry frame.
 def enumFrame (d : V31.EnumSwitch) (bytes : List Nat) : Bool :=
   let read : Oath.BIR.Wire.Read V31.Image := do
@@ -751,6 +751,10 @@ def laneFrame (bytes : List Nat) : Bool :=
 
 -- The compiled suite also exercises the controls on full linked frames.
 def tests : IO Unit := do
+  require "v33 slot ownership rejects CellDrop and preserves lending loans"
+    (V31.slotOwn.run [0] == some (0,[]) && V31.slotOwn.run [1,7] == some (1,[]) &&
+      V31.slotOwn.run [1] == none && V31.slotOwn.run [2] == some (2,[]) &&
+      (V31.slotOwn.run [3]).isNone && (V31.regOwn.run [3]).isSome)
   for step in [[0,1,2,3,0], [1,1,2,3,4], [2,1,2], [3,1,2,0,3,1,4], [3,1,2,1,0], [4,1,2]] do
     require "fork protocol is opaque" (openRow ([0,0,127] ++ step ++ [0,0]))
   require "malformed fork step" ((row [0,0,127,5,0,0]).isNone &&
@@ -789,11 +793,13 @@ def tests : IO Unit := do
     (!byValue (light.set 269 0) && !byValue (light.set 285 0) && !byValue (light.set 298 4))
   let src ← Checks.faultBytes "owned/cells"
   let dst := edit src
-  let some p := V31.decode src | throw (IO.userError "missing v32 cells")
-  let some q := V31.decode dst | throw (IO.userError "missing v32 candidate")
-  require "simultaneous v32 arithmetic and indexed store/load"
+  let some p := V31.decode src | throw (IO.userError "missing v33 cells")
+  let some q := V31.decode dst | throw (IO.userError "missing v33 candidate")
+  require "v32 batch refused" ((V31.decode (src.set 4 32)).isNone &&
+    !validate batch (src.set 4 32) (dst.set 4 32))
+  require "simultaneous v33 arithmetic and indexed store/load"
     (validate batch src dst && validate batch.reverse src dst)
-  require "exact v32 occurrence and byte set"
+  require "exact v33 occurrence and byte set"
     (!validate wrongSite src dst && !validate wrongRole src dst && !validate wrongEnd src dst &&
      !validate batch src (hidden dst) && !validate batch src (dst.set 540 0) &&
      !validate (load::batch) src dst)
@@ -804,7 +810,7 @@ def tests : IO Unit := do
      isGap p.code (input 2) 19 == some (false,some 13) &&
      isGap q.code (input 2) 19 == some (true,some 13))
   let nest ← Checks.faultBytes "owned/nest"
-  let some f := V31.decode nest | throw (IO.userError "missing v32 nested loop")
+  let some f := V31.decode nest | throw (IO.userError "missing v33 nested loop")
   require "third visit to the same loop instruction"
     (validate [loopStore] nest (nest.set 883 1) &&
      observe f.code (input 3) 24 loopStore == some (loopStore.site,true) &&

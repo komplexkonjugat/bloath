@@ -274,27 +274,27 @@ priv fn emitted(dir: str, o: std.json.Value, target: str, ext: str, offset: u64,
     // Checks.Optimization reconstructs these two envelopes independently
     // from the verification link and checks them in the standalone process.
     let (before,after) = if bounded && target == WEB_TARGET {
-        ("7024e49ca67daf32780ef6d368e2512551a83f7e1c819e0f421449326de04844",
-         if outer { "4fd00b3ffbedc2e5fbd94ef596942749f2b99e14ee9e17f8948c0925f1daa2e8" }
-         else { "a56c30dbb2f29f6f4145f52df15e4d6fb16d82a330159304a1bdef38e7c17f41" })
+        ("721d0fbe88c02bf413ff020ce48cf7e54b3507054f06e8fe7079c569b346062c",
+         if outer { "e33c4ea9167228c4c96de3aaa55922cc63a1e20d3d0a4590de564e9641ca5043" }
+         else { "436ce9958db9de0204a03e26c6e2b38d19f093c67b62da4d28945ebe42109c61" })
     } else if bounded {
-        ("8a8123144b7c51aad483d71dcc650cbe63f4ce5d9a4117b678e30b8f5f7cec36",
-         if outer { "84eba3125da7937a33fc95eb87b70d848ca251ab6e5acd48cb9431fd1f1dbbd5" }
-         else { "c7c1772dd931525add2d44997a9ce697577b05e36ff83e099b6ae8da125a9774" })
+        ("36d76395d4b7d13947649f6c5a9e1fcd4e92701051c7440fec3c9d9591de07b9",
+         if outer { "b9ab67547a30c702dd12225e3de72b8de8837078dc9a00c058b4ef4b3cd795ee" }
+         else { "a4d7ba6edcd67571def97bc1ff038592cc7e944309801e9ca6b927f29faab8ca" })
     } else if !search && target == WEB_TARGET {
-        ("eb69fee5e665705f63d64b7b78d5fcf050715f2fc747b788f4e60ab45a6c233a",
-         if outer { "75910f2dfc04682650070d847a8dac75cf435da0c34eac662a9716e9e6668a10" }
-         else { "1f1fe46d2940ef6b0f293466aee5f1febe2f1e434cc25d41f60a10356314c2ea" })
+        ("435e1ac39b4354e24372fd065e5d09a971de503930c877440208c7169d121127",
+         if outer { "672ca5984009a1de9ed778a6f70beadd2ccfc8b896e4c1d6b5afed25da97cb3e" }
+         else { "5a4ad013d9010cac46688511862ec525100284dbabbc96e2347bf1ddcfd09f07" })
     } else if !search {
-        ("0a1a810ba4ad84cdce23d0eb851d0b7ab0121011eba08ce9875f63c5d5eb5afe",
-         if outer { "ffe4c60dbb2dc8a3b3452254f657a58b11df3b8c2adb374a3fc22da1dec272e5" }
-         else { "efe576be12b693bcdcaa1e4c405d461ed8f21a6091fee968c909f56486ee373a" })
+        ("a89023fa088c4cc1a8a746cd6a82c26558f5b915db4218c305fc9db2eb7328ad",
+         if outer { "2f9ddae04a3bb321ed2d3b807c99c1e0a3b7971b6731a9e6c3805ce7df8073fd" }
+         else { "45aa14a9504a95cab3c95da5cd39397b5e2f67e44537f31d2c939decce5abd50" })
     } else if target == WEB_TARGET {
-        ("661d0d215bb859d1d824edbe21e55465966a75a485385329baaa61fc49b84ac1",
-         "2598b3edf37afb39e30064f9e4576cf32f26633114ab262ccea69476cd384237")
+        ("ff775608e60ae8f100857c23d4f245b1e22ad8b390a1c3a438668144fc031ae1",
+         "ad0ece28558488a34977a31d701fe51536a0313770bc0fad15e51498c28ed5c3")
     } else {
-        ("b3e5ed093d967b50a587ea6d515f282adf9bf38aa490d03e54b3e78efb04d229",
-         "c1ea320fa1c77426bbd3f88e0cd8b21be6f0f003670c68214db06f7df9d24076")
+        ("01f46d633eff1136c1fa1f5e7308f3f8207d1bdd1f551b6f66c26aacd4a42ffe",
+         "65ba838ecd6ae32744d120cd1920ecad19f87ab66c5b643532c8f9a36c9a346b")
     }
     assert r.get("original_sha256")?.as_str() == .Some(before) && r.get("candidate_sha256")?.as_str() == .Some(after)
     for name in ["baseline","optimized"] {
@@ -425,7 +425,7 @@ test "O2 refuses an unsigned export with only the upper guard proved" provide {
         std.sys.Fs.write("$dir/$file",std.sys.Fs.read("$fixed/$file")?)?
     }
     let args: Vec<str> = ["prove","release","example.apply","--reference","limited.blood","--witness","7","--expect-oath",
-                          "e5b667f8cdca5e3a45fcc5652d1819bc0766e9ea595e6ada4b32513885fc74d9",
+                          "ac9157dbb6528ff5732368744fc4f379fa595394e3f3b8c553533b989aea4976",
                           "--cache","cache","--budget","0","--explain-opt","--opt-site","0.2.3"]
     args.append_move(executable(WEB_TARGET,"refused","remainder"))
     for cached in [false,true] {

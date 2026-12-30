@@ -1,6 +1,6 @@
 import Oath.BIR.Generic.Machine
 
-/- Blood 0.0.26, bind.Pack v32. Opaque operations still have to be
+/- Blood 0.0.27, bind.Pack v33. Opaque operations still have to be
    parsed: guessing their lengths would let a payload masquerade as an
    editable instruction. All field positions use the enclosing frame end. -/
 namespace Oath.BIR.Generic.V31
