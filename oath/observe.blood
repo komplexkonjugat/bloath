@@ -61,7 +61,22 @@ fn Trace.observe(t: Trace, input: Vec<u64>, frozen: bool = false) -> Outcome fai
 fn Trace.check_words(t: Trace, input: Vec<u64>) fails { Problem } {
     if input.len() != t.inputs { fail Problem { why: "wrong witness arity" } }
     for i in 0..t.inputs {
-        if input[i] > t.values[i].maximum_value() { fail Problem { why: "witness out of range" } }
+        if input[i] > t.input_max(i) { fail Problem { why: "witness out of range" } }
+    }
+}
+
+fn Trace.input_max(t: Trace, i: u64) -> u64 {
+    if t.machine_words { maximum(t.values[i].width) } else { t.values[i].maximum_value() }
+}
+
+// Evaluate a signed operation on its actual bit pattern. A failed fold
+// is only a candidate: the guard and then eval_run must both confirm it.
+priv fn signed_fold(op: compiler.BirBinOp, a: u64, b: u64, w: u64) -> (u64,bool) {
+    let scalar: compiler.BirScalar = match w { 8 => .I8, 16 => .I16, 32 => .I32, _ => .I64 }
+    match blood.eval.scalar_fold_binary(.Scalar { scalar },op,.Bits { bits: a },.Bits { bits: b }) {
+        .Some(.Bits { bits }) => (bits,true)
+        .Some(.Bool { b: answer }) => (flag(answer),true)
+        _ => (0,false)
     }
 }
 
@@ -150,8 +165,10 @@ fn Trace.visit(t: Trace, input: Vec<u64>, frozen: bool, current: Activation, mut
             }
             .Literal(n) => (n,true)
             .Extend(x) => (vs[x],true)
-            .ToSigned(x) => if vs[x] <= maximum(63) { (vs[x],true) } else { (0u64,false) }
+            .ToSigned(x) => if t.machine_words || vs[x] <= maximum(63) { (vs[x],true) } else { (0u64,false) }
             .Not(x) => (1u64-vs[x],true)
+            .Binary { op, x, y } if t.machine_words && t.values[x].signed =>
+                signed_fold(op,vs[x],vs[y],t.values[x].width)
             .Binary { op, x, y } => compute(op,vs[x],vs[y],if t.values[x].signed { 63u64 } else { t.values[x].width })?
         }
         vs.push(v)
@@ -163,6 +180,10 @@ fn Trace.visit(t: Trace, input: Vec<u64>, frozen: bool, current: Activation, mut
         at += 1
         match event {
             .Guard { result, site, trap } => if !ok[result] {
+                if t.machine_words && trap is .Some(.DivisionByZero) &&
+                   t.values[result].expr is .Binary { x, y, .. } && t.values[x].signed && vs[y] != 0 {
+                    return .Fault { kind: .Some(.IntegerOverflow), site }
+                }
                 if t.values[result].expr is .Indexed { index, bounds: .IndexMax { max }, .. } && vs[index] > max {
                     return .Fault { kind: .None, site }
                 }

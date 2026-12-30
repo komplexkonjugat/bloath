@@ -1252,6 +1252,9 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Generic.Immutable.observe_sound
 #print axioms Oath.BIR.Generic.Immutable.Spec.counter_sound
 #print axioms Oath.BIR.Generic.Immutable.Spec.refutes
+#print axioms Oath.BIR.Generic.Immutable.AttributedTrap.exact_exit
+#print axioms Oath.BIR.Generic.Immutable.runTrap_sound
+#print axioms Oath.BIR.Generic.Immutable.Spec.trap_refutes
 #print axioms Oath.BIR.Generic.Immutable.Total.specialize
 #print axioms Oath.BIR.Generic.Immutable.Total.adequate
 #print axioms Oath.BIR.Generic.Immutable.Total.refuse

@@ -1,0 +1,89 @@
+namespace integration
+
+@timeout(secs: 180)
+test "refute and prove --counterexample discover and replay only the selected linked cone" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-directed")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let source = "namespace app
+        fn helper(n: u64) -> u64 requires n != 987654321 { n }
+        @oath fn call(n: u64) -> u64 { helper(n) }
+        @oath fn neg(n: i64) -> i64 { -n }
+        @oath fn read(xs: [u32], i: u64) -> u32 { if i <= xs.len { xs[i] } else { 0 } }
+        @oath fn fixed(xs: [u32; 3], i: u64) -> u32 { xs[i] }
+        @oath fn late(xs: [u32]) -> u32 {
+            let i = 0u64
+            while i < xs.len { assert i != 7; i += 1 }
+            1
+        }
+        @oath fn slice_assert(xs: [u32]) -> u32 {
+            let i = 0u64
+            while i < xs.len { assert i != 9; i += 1 }
+            0
+        }
+        @oath fn late_oob_9(xs: [u32]) -> u32 {
+            let i = 0u64
+            let acc = 0u32
+            while i <= xs.len { if i >= 9 { acc = xs[i] }; i += 1 }
+            acc
+        }
+        @oath fn pair_late_9(a: [u32], b: [u32]) -> u32 {
+            let i = 0u64
+            while i < a.len && i < b.len { assert i != 9; i += 1 }
+            0
+        }
+        @oath fn safe(n: u32) -> u32 requires n != 0 { 42 / n }
+        fn unrelated() -> bool { 7u8 }"
+    std.sys.Fs.write_atomic("$dir/app.blood",source)?
+    for (name,format,trap) in [("call","OCV1","requires_violation"),("neg","OCV1","integer_overflow"),
+                               ("read","OCV3","bounds_check"),("fixed","OCV3","bounds_check"),
+                               ("late","OCV3","assertion_failed"),("slice_assert","OCV3","assertion_failed"),
+                               ("late_oob_9","OCV3","bounds_check"),("pair_late_9","OCV3","assertion_failed")] {
+        let args: Vec<str> = ["refute","app.blood","app.$name"]
+        if name == "neg" { args[0] = "prove"; args.push("--counterexample") }
+        let result = report(exe,dir,move args,1)?
+        assert result.get("verdict")?.as_str() == .Some("REFUTED")
+        assert result.get("evidence_format")?.as_str() == .Some(format.clone())
+        let counter = result.get("counterexample")?
+        assert counter.get("trap")?.as_str() == .Some(trap.clone())
+        if name == "call" {
+            assert counter.get("at")?.get("function")?.as_str() == .Some("app.call")
+            assert counter.get("requires_at")?.get("function")?.as_str() == .Some("app.helper")
+            assert counter.get("input")?.at(0)?.get("value")?.as_u64() == .Some(987654321)
+        }
+        if name is "slice_assert" | "late_oob_9" | "pair_late_9" {
+            let values = result.get("structured")?.get("values")?
+            let len = if name == "late_oob_9" { 9u64 } else { 10u64 }
+            assert values.at(0)?.len() == len
+            if name == "pair_late_9" { assert values.at(1)?.len() == len }
+        }
+        let replay = report(exe,dir,["refute","app.blood","app.$name","--replay","app.$name.ocv"],1)?
+        assert replay.get("counterexample")? == counter && replay.get("structured")? == result.get("structured")?
+    }
+    let misses: Vec<Vec<str>> = [["refute","app.blood","app.safe"],
+                                  ["prove","app.blood","app.call","--counterexample","--budget","0"]]
+    for args in misses {
+        assert report(exe,dir,args.clone(),2)?.get("verdict")?.as_str() == .Some("UNKNOWN")
+    }
+    assert !std.sys.Fs.exists("$dir/app.safe.ocv")? && std.sys.Fs.read_text("$dir/app.blood")? == source
+}
+
+@timeout(secs: 120)
+test "automatic mathematical disagreement emits a replayable OCV2 without a point proof" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-directed-spec")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    copy_double(dir)?
+    std.sys.Fs.write_atomic("$dir/double.blood","namespace demo\npub fn double(n: i64) -> i64 { n + 1 }")?
+    let found = linked(exe,dir,["prove","double.blood","demo.double","--counterexample","--out","bad.ocv"],1)?
+    let replay = linked(exe,dir,["replay","double.blood","demo.double","bad.ocv"],1)?
+    assert found.get("evidence_format")?.as_str() == .Some("OCV2")
+    assert found.get("counterexample")?.get("kind")?.as_str() == .Some("mismatch")
+    assert replay.get("counterexample")? == found.get("counterexample")?
+}

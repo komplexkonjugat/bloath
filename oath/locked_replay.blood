@@ -7,17 +7,27 @@ namespace oath
 priv fn differing_input(a: Trace, b: Trace, d: Interval, witness: u64, budget: u64) -> Option<u64> {
     let work = OBSERVATION_WORK
     let points: Vec<u64> = [witness,d.lo]
-    for i in 1..64 {
-        if i > d.hi-d.lo { break }
-        points.push(d.lo+i)
+    // Keep the cheap interval prefix ahead of long loop executions.
+    // Several large endpoints can otherwise spend the entire visit budget.
+    if a.fueled() || b.fueled() {
+        for i in 1..64 {
+            if i > d.hi-d.lo { break }
+            if d.lo+i != witness { points.push(d.lo+i) }
+        }
     }
-    points.push(d.hi)
-    points.push(d.lo+(d.hi-d.lo)/2)
+    for words in [b.directions(),a.directions()] {
+        for x in words[0].xs { if d.contains(x) && !points.contains(x) { points.push(x) } }
+    }
+    for x in [d.hi,d.lo+(d.hi-d.lo)/2] { if !points.contains(x) { points.push(x) } }
+    for i in 1..256 {
+        if i > d.hi-d.lo { break }
+        if !points.contains(d.lo+i) { points.push(d.lo+i) }
+    }
     for i in 0..points.len() {
         if i >= budget || work <= a.values.len()+b.values.len()+a.certificate.path.len()+b.certificate.path.len() { break }
         let x = points[i]
-        let .Some(.Normal(expected)) = a.bounded([x],mut work,true) ?? continue else { continue }
-        let actual = b.bounded([x],mut work,true) ?? continue
+        let .Some(.Normal(expected)) = trial(a,[x],mut work) else { continue }
+        let actual = trial(b,[x],mut work)
         if actual is .Some(.Normal(got)) && got != expected || actual is .Some(.Fault { kind: .Some, .. }) {
             return .Some(x)
         }

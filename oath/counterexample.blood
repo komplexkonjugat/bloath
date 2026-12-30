@@ -6,11 +6,211 @@ namespace oath
 const COUNTEREXAMPLE: str = "OCV2"
 priv const HEADER_LIMIT: u64 = 1024
 
+// Proposals have no authority over the verdict. All five searches share
+// the same linked expressions, including inlined contracts and helpers.
+struct Seeds {
+    hi: u64
+    xs: Vec<u64> = []
+}
+
+fn Seeds.add(mut s: Seeds, n: u64) {
+    if n <= s.hi && s.xs.len() < 96 && !s.xs.contains(n) { s.xs.push(n) }
+}
+
+fn Seeds.around(mut s: Seeds, n: u64) {
+    s.add(n)
+    if n > 0 { s.add(n-1) }
+    if n < s.hi { s.add(n+1) }
+}
+
+// Push a boundary back through an offset or a cast. The trial execution
+// decides which side of a branch actually reaches the guarded instruction.
+priv fn Trace.seed(t: Trace, mut words: Vec<Seeds>, id: u64, n: u64) {
+    let i = id
+    let value = n
+    for _step in 0..8 {
+        match t.values[i].expr {
+            .Input => { words[i].around(value); return }
+            .Extend(x) | .Trunc(x) | .ToSigned(x) | .Length(x) => i = x
+            .View => { words[i].around(value); return }
+            .Binary { op, x, y } => {
+                let .Literal(k) = t.values[y].expr else { return }
+                value = match op {
+                    .IntAddChecked | .IntAddNoWrap if k <= value => value-k
+                    .IntSubChecked | .IntSubNoWrap if k <= std.u64.MAX-value => value+k
+                    .IntMulChecked | .IntMulNoWrap if k > 0 => value/k
+                    _ => return
+                }
+                i = x
+            }
+            _ => return
+        }
+    }
+}
+
+fn Trace.directions(t: Trace) -> Vec<Seeds> {
+    let words: Vec<Seeds> = []
+    for i in 0..t.inputs {
+        let v = t.values[i]
+        let hi = if v.expr is .View { VIEW_TRIAL_LENGTH } else { t.input_max(i) }
+        let s = Seeds { hi }
+        s.add(0)
+        s.add(1)
+        if t.machine_words && v.signed {
+            s.add(hi/2+1)
+            s.add(hi)
+            s.add(hi/2)
+        }
+        words.push(move s)
+    }
+    for v in t.values {
+        match v.expr {
+            .Binary { op, x, y } => {
+                if op is .ShlChecked | .ShrChecked | .ShlInRange | .ShrInRange {
+                    t.seed(mut words,y,t.values[x].width)
+                }
+                if op is .IntDivChecked | .IntDivNonZero | .IntRemChecked | .IntRemNonZero {
+                    t.seed(mut words,y,0)
+                }
+                if t.values[x].expr is .Literal(k) { t.seed(mut words,y,k) }
+                if t.values[y].expr is .Literal(k) {
+                    t.seed(mut words,x,k)
+                    let hi = maximum(if v.signed { v.width-1 } else { v.width })
+                    if op is .IntAddChecked && k <= hi { t.seed(mut words,x,hi-k) }
+                    if op is .IntMulChecked && k > 0 { t.seed(mut words,x,hi/k) }
+                }
+            }
+            .Byte { array, index, .. } => t.seed(mut words,index,t.values[array].bytes ?? 0)
+            .Indexed { input, index, .. } => {
+                if t.values[input].expr is .View(.Array(n)) { t.seed(mut words,index,n.to_u64()) }
+                if t.values[index].expr is .Literal(k) { words[input].around(k) }
+            }
+            _ => {}
+        }
+    }
+    let constants = Seeds { hi: std.u64.MAX }
+    for v in t.values { if v.expr is .Literal(n) { constants.add(n) } }
+    for s in mut words {
+        s.around(s.hi)
+        s.around(s.hi/2)
+        s.add(2)
+        s.add(3)
+        for n in constants.xs { s.around(n) }
+        if t.fueled() {
+            for n in [8u64,16,32,64,128,256,1024] { s.around(n) }
+        }
+    }
+    words
+}
+
+priv struct Trials {
+    words: Vec<Seeds>
+    total: u64
+    diagonal: u64
+    sweep: u64
+    product: u64
+    work: u64 = OBSERVATION_WORK
+}
+
+priv fn trials(t: Trace, limit: u64, move words: Vec<Seeds>) -> Trials {
+    let cap = OBSERVATION_WORK / (t.values.len()+t.certificate.path.len()+1)
+    let remaining = if limit > cap { cap } else { limit }
+    let product = 1u64
+    let diagonal = 0u64
+    let sweep = 0u64
+    for s in words {
+        let size = s.xs.len()
+        if t.inputs > 1 {
+            if size > diagonal { diagonal = size }
+            sweep += size-1
+        }
+        product *= size
+        if product > remaining { product = remaining }
+    }
+    let small = if t.bits <= 12 { 1u64 << t.bits } else { 0u64 }
+    let count = diagonal+sweep+product+small
+    Trials { words, diagonal, sweep, product, total: if count > remaining { remaining } else { count } }
+}
+
+priv fn Trials.point(p: Trials, k: u64) -> Vec<u64> {
+    if k < p.diagonal { return [s.xs[k%s.xs.len()] for s in p.words] }
+    let index = k-p.diagonal
+    if index < p.sweep {
+        let xs = Vec.filled(p.words.len(),0u64)
+        for i in 0..p.words.len() {
+            let row = p.words[i].xs
+            if index < row.len()-1 { xs[i] = row[index+1]; break }
+            index -= row.len()-1
+        }
+        return xs
+    }
+    index -= p.sweep
+    let finite = index >= p.product
+    if finite { index -= p.product }
+    let args: Vec<u64> = []
+    for s in p.words {
+        if finite { args.push(index & s.hi); index /= s.hi+1 }
+        else { args.push(s.xs[index%s.xs.len()]); index /= s.xs.len() }
+    }
+    args
+}
+
+fn trial(t: Trace, xs: Vec<u64>, mut work: u64) -> Option<Outcome> {
+    let cost = t.values.len()+t.certificate.path.len()+1
+    if work < cost { work = 0; return .None }
+    // Share fuel across trials. One divergent loop must not starve the
+    // next candidate, and an unfinished prefix never counts as a trap.
+    let share = if t.fueled() && work > OBSERVATION_WORK/4 { OBSERVATION_WORK/4 } else { work }
+    let left = if t.fueled() { share } else { share-cost }
+    let answer = t.bounded(xs,mut left) ?? .None
+    work -= share-left
+    answer
+}
+
+fn contract_counter(p: Program, limit: u64) -> Evidence fails { Problem } {
+    let t = trace(p,true)?
+    let plan = trials(t,limit,t.directions())
+    let gap: Option<Site> = .None
+    for k in 0..plan.total {
+        if plan.work == 0 { break }
+        let xs = plan.point(k)
+        if trial(t,xs,mut plan.work) is .Some(.Fault { kind, site, .. }) {
+            if kind is .None { gap = .Some(site); continue }
+            bind_spec(.Counterexample(.Contract(xs.clone())),p,t)?
+            return Evidence { body: encode(p.key,move Claim.Violation(move xs)) }
+        }
+    }
+    if gap is .Some { fail Problem { why: "compiler-inferred guard is false", site: gap } }
+    fail Problem { why: "no confirmed counterexample in the search budget" }
+}
+
 @derive(Eq)
 struct Point {
     input: Vec<u64>
     // None requests an actual trap. It never means "infer a result".
     expected: Option<u64> = .None
+}
+
+fn Approved.discover(a: Approved, t: Trace, limit: u64) -> Point fails { Problem } {
+    let m = a.manifest
+    let search = point_search(a.prefix,a.tree(),m.domain,m.function)?
+    let words = t.directions()
+    for i in 0..words.len() {
+        words[i].around(m.witness[i])
+        for n in search.literals.xs { words[i].around(n) }
+    }
+    let plan = trials(t,limit,move words)
+    for i in 0..plan.total+1 {
+        if i >= limit || plan.work == 0 || search.k.fuel == 0 { break }
+        let input = if i == 0 { m.witness.clone() } else { plan.point(i-1) }
+        if i > 0 && input == m.witness { continue }
+        let observation = trial(t,input,mut plan.work) ?? continue
+        let args = [ViewArg { ty: .U64, word: n } for n in input]
+        let expected = search.propose(args,observation) ?? continue
+        if expected is .Some(n) && !t.certificate.result.contains(n) { continue }
+        return Point { input, expected }
+    }
+    fail Problem { why: "no confirmed counterexample in the search budget" }
 }
 
 priv fn coordinate(s: str) -> u64 fails { Problem } {

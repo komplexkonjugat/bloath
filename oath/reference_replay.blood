@@ -137,7 +137,7 @@ fn AdmittedReference.compare(admitted: AdmittedReference, p: Program, q: Program
             path = implicit.clone()
         }
         if path is .Some(file) { artifact = l.attach(file,roots,mut meter)? }
-        else if locked && opt.budget >= a.certificate.path.len()+b.certificate.path.len()+1 &&
+        else if (locked || counter is .Some) && opt.budget >= a.certificate.path.len()+b.certificate.path.len()+1 &&
                 !a.fueled() && (counter is .Some || !b.fueled()) {
             let other = if counter is .Some { a } else { b }
             artifact = l.simple(c,a,other,roots,mut meter)?

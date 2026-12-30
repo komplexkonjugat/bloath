@@ -122,7 +122,8 @@ fn check_views(p: Program, m: compiler.BirModule) fails { Problem } {
         if k == 0 && !seen { fail Problem { why: "no immutable view parameter" } }
         for b in f.blocks {
             for inst in b.insts { validate_access(m,f,inst,k == 0)? }
-            if b.term is .Trap { kind, .. } && !(kind is .IntegerOverflow | .DivisionByZero | .RequiresViolation | .EnsuresViolation) {
+            if b.term is .Trap { kind, .. } && !(kind is .IntegerOverflow | .DivisionByZero | .RequiresViolation |
+               .EnsuresViolation | .AssertionFailed) {
                 fail Problem { why: "unsupported trap in immutable function $k" }
             }
         }

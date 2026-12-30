@@ -18,6 +18,7 @@ For an external Blood reference use --oath REF.blood or --reference PATH, with -
 For an oath manifest use --oath FILE.oath --expect-oath HASH. Independently approve the oath hash before use.
 For a counterexample add --counterexample N against a Blood reference, INPUT[,INPUT...]:EXPECTED or :trap with an oath manifest.
 Slice oath manifests use a JSON argument list, e.g. --counterexample '[[1,1],1]:0'.
+refute and prove --counterexample search automatically. An inconclusive search returns UNKNOWN.
 Use --dump-obligations for a proof template, --dump-callee for the selected scalar contract.
 Add --callee-proof FILE.proof or FILE.ocp to --proof to bypass scalar proof search.
 Plain prove PATH checks pinned and @oath functions. A Blood reference or optimization selects exactly one unless FUNCTION is given.
@@ -94,6 +95,11 @@ fn options(args: Vec<str>) -> Option<Options> {
         if flag == "--costs" && !opt.costs { opt.costs = true; continue }
         if flag == "--dump" && !opt.dump { opt.dump = true; continue }
         if flag == "--dump-callee" && !opt.dump_callee { opt.dump_callee = true; continue }
+        if flag == "--counterexample" && args[0] == "prove" && !opt.refute && opt.counter is .None &&
+           (i == args.len() || args[i].starts_with("--")) {
+            opt.refute = true
+            continue
+        }
         if flag == "--emit-bir" && !opt.emit_bir { opt.emit_bir = true; continue }
         if flag == "--explain-opt" && !opt.optimization.explain { opt.optimization.explain = true; continue }
         if flag == "--dump-obligations" && !opt.obligations && opt.evidence is .None {
@@ -121,7 +127,9 @@ fn options(args: Vec<str>) -> Option<Options> {
         else if opt.refute && flag == "--replay" && opt.evidence is .None && value.ends_with(".ocv") {
             opt.evidence = .Some(value.clone())
         } else if opt.evidence is .Some { return .None }
-        else if flag == "--counterexample" && opt.counter is .None { opt.counter = .Some(value.clone()) }
+        else if flag == "--counterexample" && opt.counter is .None && !(opt.refute && args[0] == "prove") {
+            opt.counter = .Some(value.clone())
+        }
         else if flag == "--callee-proof" && opt.callee_proof is .None && (value.ends_with(".proof") || value.ends_with(".ocp")) {
             opt.callee_proof = .Some(value.clone())
         }
@@ -162,7 +170,7 @@ fn options(args: Vec<str>) -> Option<Options> {
         opt.counter is .Some || has_budget) { return .None }
     if opt.emit_bir {
         let out = opt.output ?? return .None
-        if opt.counter is .Some {
+        if opt.counter is .Some || opt.refute {
             if !out.ends_with(".ocv") { return .None }
         } else if !out.ends_with(".ogp") && (!out.ends_with(".ocp") || opt.frozen is .Some || opt.reference is .Some) { return .None }
     }
@@ -263,7 +271,7 @@ fn run(p: Program, request: Options, mut report: Report, marked: bool = false) -
         return check_file(p, opt, path, mut report)?
     }
     let attachment = opt.attachment.clone()
-    if attachment is .None && marked {
+    if attachment is .None && marked && !opt.refute {
         attachment = sibling(opt.file,p)?
         if attachment is .Some(file) { opt.bind_sibling(p,file)? }
     }
@@ -281,7 +289,7 @@ fn run(p: Program, request: Options, mut report: Report, marked: bool = false) -
         }
     }
     let meter = Meter { enabled: opt.costs }
-    let e = meter.generate(p,opt.budget,attachment)?
+    let e = if opt.refute { contract_counter(p,opt.budget)? } else { meter.generate(p,opt.budget,attachment)? }
     let verdict = meter.replay(p,e)?
     if opt.refute && verdict is .Proved { fail Problem { why: "no confirmed counterexample" } }
     report.costs = cost_report(move meter)

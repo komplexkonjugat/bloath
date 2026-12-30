@@ -20,8 +20,8 @@ test "loop contract proves admission and exclusion with the original checked exi
         assert goals.contains(token)
     }
     assert t.observe([0])? is .Excluded
-    assert t.observe([0],true)? is .Fault { kind: .Some(.RequiresViolation), .. }
-    let _ = confirm_trap(p,t,[0],true)?
+    assert t.observe([0],true)? is .Fault { kind: .Some(.RequiresViolation), caller: .None, .. }
+    assert (try confirm_trap(p,t,[0],true)) is .Err(Problem { why: "counterexample fails the entry precondition" })
     for i in 1..256 { assert normal_value(p,t,[i],"countdown")? == 0 }
     for bad in [goals,text.replace("pair(2,pair","pair(0,pair"),text.replace("less))","le_refl(s)))"),
                 text.replace("let V = fn(s: Nat) => s","let V = fn(s: Nat) => 0"),

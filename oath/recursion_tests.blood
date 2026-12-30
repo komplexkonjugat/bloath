@@ -67,8 +67,9 @@ test "recursive contract checks the entry, every callee, and both roles under th
         assert goals.contains(token)
     }
     assert !goals.contains("Descends(") && !goals.contains("rec_total(")
-    assert t.observe([0])? is .Excluded && t.observe([0],true)? is .Fault { kind: .Some(.RequiresViolation), .. }
-    let _ = confirm_trap(p,t,[0],true)?
+    assert t.observe([0])? is .Excluded
+    assert t.observe([0],true)? is .Fault { kind: .Some(.RequiresViolation), caller: .None, .. }
+    assert (try confirm_trap(p,t,[0],true)) is .Err(Problem { why: "counterexample fails the entry precondition" })
     for i in 1..256 { assert normal_value(p,t,[i],"recursive byte")? == 1 }
     let key = p.key.hex()
     let text = std.sys.Fs.read_text("examples/recede.proof")?

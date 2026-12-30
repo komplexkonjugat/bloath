@@ -127,12 +127,20 @@ instructions and control flow, even for marked functions.
 | `build [ENTRY] --explain` | Select a package directory or entry, verify each pin and reachable `@oath` entry, follow calls recursively, report edits and retained checks, then publish the program. |
 | `build [ENTRY] --compare NEW_DIR` | Publish the baseline and optimized binaries together. Both use the same target and compilation flags. |
 | `check [PATH]` | Check `oath.lock`, marked functions and matching oath manifests without emitting a program. A selected `.oath` uses its sibling `.blood` and `.proof`. Ordinary projects without obligations use Blood's checker. |
-| `refute [PATH] [FUNCTION]` | Search for and confirm a violation. Write `FUNCTION.ocv` using the qualified name, or select `--out FILE.ocv`. `--replay FILE.ocv` rechecks a supplied point. |
+| `refute [PATH] [FUNCTION]` | Search for and confirm a violation. `prove [PATH] [FUNCTION] --counterexample` selects the same search. Write `FUNCTION.ocv` using the qualified name, or select `--out FILE.ocv`. `--replay FILE.ocv` rechecks a supplied point. |
 | `replay PATH FUNCTION FILE` | Reconstruct the consumer's obligations from source and check the supplied Evidence, either a Certificate or a Counterexample. |
 
 `PROVED` exits 0. An evaluator-confirmed `REFUTED` exits 1.
 `UNKNOWN`, `CONDITIONAL` and invalid verification requests exit 2.
 `goals` exits 0 when it prints a template.
+
+`refute` tries values near branch conditions, arithmetic limits and sequence
+bounds in the linked program. For an oath manifest it also tries to prove
+the domain and any expected result at the proposed input. A Blood reference
+still requires a proof of normal termination throughout its interval.
+The evaluator must reproduce the violation. A failed entry precondition,
+a proof gap or an exhausted search gives no counterexample. A failed
+precondition in a helper identifies both the call and the failed clause.
 
 `build` requires a complete proof for each reachable `@oath` function
 and each function pinned in `oath.lock`. A missing pin target stops the

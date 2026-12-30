@@ -5,9 +5,108 @@ namespace oath
 
 const VIEW_COUNTER: str = "OCV3"
 priv const VIEW_HEADER_LIMIT: u64 = 16384
+// Quoting each Link costs two levels. Reserve space for the surrounding
+// representation, domain and result terms in an automatic point proof.
+priv const VIEW_TRIAL_LENGTH: u64 = (oath.core.MAX_DEPTH-16)/2
 
 @derive(Eq)
 struct ViewPoint { args: Vec<ViewArg>, expected: Option<u64> = .None }
+
+// Keep the telescope fixed. Vary lengths independently of contents and
+// probe both sides of the last valid index. The final-element and unequal
+// length cases exercise loops that return early on an earlier difference.
+priv struct ViewTrials {
+    work: u64 = OBSERVATION_WORK
+    remaining: u64
+    search: PointSearch
+    leaves: Vec<LeafTrace>
+}
+
+priv fn ViewTrials.test(mut plan: ViewTrials, t: Trace, move args: Vec<ViewArg>) -> Option<ViewPoint> {
+    if plan.remaining == 0 || plan.work == 0 { return .None }
+    plan.remaining -= 1
+    let share = std.num.min(plan.work,OBSERVATION_WORK/4)
+    let left = share
+    let trial = try t.bounded_views(args,plan.leaves,mut left)
+    plan.work -= share-left
+    let .Ok(actual) = trial else { return .None }
+    let expected = plan.search.propose(args,actual) ?? return .None
+    if expected is .Some(n) && !t.certificate.result.contains(n) { return .None }
+    .Some(ViewPoint { args, expected })
+}
+
+fn discover_views(p: Program, t: Trace, witness: Vec<ViewArg>, move search: PointSearch, limit: u64)
+    -> ViewPoint fails { Problem }
+{
+    let miss = Problem { why: "no confirmed counterexample in the search budget" }
+    if limit == 0 { fail miss }
+    let lengths = Seeds { hi: VIEW_TRIAL_LENGTH }
+    let values = Seeds { hi: maximum(32) }
+    let witness_len = 0u64
+    for arg in witness {
+        if arg.ty is .Array && arg.items.len() > lengths.hi { fail miss }
+        if arg.ty is .Slice { witness_len = std.num.max(witness_len,arg.items.len()) }
+        if arg.ty.sequence() { lengths.add(arg.items.len()) }
+    }
+    for n in [0u64,1,2,3,4,8] { lengths.add(n); values.add(n) }
+    let words = t.directions()
+    for i in 0..t.inputs {
+        if t.certificate.types[i].sequence() {
+            for n in words[i].xs { lengths.add(n) }
+        }
+    }
+    for v in t.values { if v.expr is .Literal(n) { lengths.around(n); values.around(n) } }
+    for n in search.literals.xs { lengths.around(n); values.around(n) }
+    for n in [16u64,32,VIEW_TRIAL_LENGTH] { lengths.around(n) }
+    lengths.xs.sort()
+    let plan = ViewTrials { remaining: limit, search, leaves: p.leaf_traces()? }
+    let rounds = values.xs.len()+6
+    for n in lengths.xs {
+        // Try the admission sequences and full-width index seeds at their
+        // own length. An oversized slice must not preempt a smaller point.
+        if n == witness_len {
+            if plan.test(t,witness.clone()) is .Some(point) { return point }
+            for i in 0..t.inputs {
+                if witness[i].ty.sequence() { continue }
+                for word in words[i].xs {
+                    if plan.remaining == 0 || plan.work == 0 || plan.search.k.fuel == 0 { fail miss }
+                    if word == witness[i].word { continue }
+                    let args = witness.clone()
+                    args[i].word = word
+                    if plan.test(t,move args) is .Some(point) { return point }
+                }
+            }
+        }
+        for j in 0..rounds {
+            if plan.remaining == 0 || plan.work == 0 || plan.search.k.fuel == 0 { fail miss }
+            let args: Vec<ViewArg> = []
+            for i in 0..t.inputs {
+                let ty = t.certificate.types[i]
+                let arg = ViewArg { ty }
+                if ty.sequence() {
+                    let len = if ty is .Array(k) { k.to_u64() } else if j == 5 && i > 0 && n > 0 { n-1 } else { n }
+                    let value = if j >= 6 { values.xs[j-6].to_u32() } else if j == 2 { 1u32 } else { 0u32 }
+                    arg.items = Vec.filled(len,value)
+                    if j == 3 && i == 0 && len > 0 { arg.items[len-1] = 1 }
+                    if j == 4 { for k in 0..len { arg.items[k] = (k%2).to_u32() } }
+                } else {
+                    arg.word = match j {
+                        0 => n
+                        1 => if n == 0 { 0u64 } else { n-1 }
+                        2 => n+1
+                        3 => 0
+                        4 => 1
+                        5 => witness[i].word
+                        _ => values.xs[j-6]
+                    }
+                }
+                args.push(move arg)
+            }
+            if plan.test(t,move args) is .Some(point) { return point }
+        }
+    }
+    fail miss
+}
 
 fn ViewRequest.point(r: ViewRequest, text: str) -> ViewPoint fails { Problem } {
     let bad = Problem { why: "expected a JSON argument list followed by :EXPECTED or :trap" }
@@ -49,6 +148,10 @@ struct ViewHeader {
 }
 
 fn confirm_view_counter(p: Program, t: Trace, a: ViewSpec, x: ViewPoint) -> (ViewHeader,Violation) fails { Problem } {
+    view_observation(p,t,a.claim,a.request.result,x)?
+}
+
+fn view_observation(p: Program, t: Trace, claim: str, result: ViewType, x: ViewPoint) -> (ViewHeader,Violation) fails { Problem } {
     let observed = observe_library(p,t,x.args)?
     let at = locate(p,Site { function: 0, origin: .None })
     let v = Violation { input: [], trap: "", at, result: .Some(Word { width: t.result_width, signed: false }) }
@@ -62,6 +165,7 @@ fn confirm_view_counter(p: Program, t: Trace, a: ViewSpec, x: ViewPoint) -> (Vie
         Observation.Mismatch { expected, observed: n }
     } else {
         let .Fault { kind: .Some(k), site, caller } = observed else { fail Problem { why: "expected a real trap" } }
+        if k is .RequiresViolation && caller is .None { fail Problem { why: "counterexample fails the entry precondition" } }
         let blame = site
         if k is .RequiresViolation && caller is .Some(call) {
             blame = call
@@ -72,7 +176,7 @@ fn confirm_view_counter(p: Program, t: Trace, a: ViewSpec, x: ViewPoint) -> (Vie
         v.trap = compiler.trap_name(k)
         Observation.Trap { kind: v.trap.clone(), function: blame.function, origin: blame.origin }
     }
-    let h = ViewHeader { claim: a.claim.clone(), implementation: implementation(p), result: a.request.result,
+    let h = ViewHeader { claim: claim.clone(), implementation: implementation(p), result,
                          observation: obs, requires_site: clause }
     (move h,move v)
 }
@@ -127,6 +231,10 @@ priv fn scan_args(types: Vec<ViewType>, bytes: [u8], start: u64, build: bool) ->
 }
 
 fn decode_view_counter(bytes: [u8], request: ViewRequest) -> (ViewHeader,ViewPoint,Artifact) fails { Problem } {
+    decode_typed_counter(bytes,request.types,request.result)?
+}
+
+fn decode_typed_counter(bytes: [u8], types: Vec<ViewType>, result: ViewType) -> (ViewHeader,ViewPoint,Artifact) fails { Problem } {
     let bad = Problem { why: "invalid OCV3 length, type, value or framing" }
     if bytes.len < 39 || bytes.len > oath.proof.GRAPH_BYTES || !std.bytes.eq(bytes[0..4],VIEW_COUNTER) { fail bad }
     let end = bytes.len-32
@@ -138,18 +246,18 @@ fn decode_view_counter(bytes: [u8], request: ViewRequest) -> (ViewHeader,ViewPoi
         let header = data[start..r.at]
         let hr = bind.reader_with_budget(0,VIEW_HEADER_LIMIT,0)
         let h: ViewHeader = bind.Pack.unpack(header,mut hr)?
-        if h.claim.len != 64 || h.implementation.len != 64 || h.result != request.result { fail bad }
+        if h.claim.len != 64 || h.implementation.len != 64 || h.result != result { fail bad }
         let expected: Option<u64> = .None
         if h.observation is .Mismatch { expected: n, observed } {
             if h.requires_site is .Some || (h.result == .U32 && (n > maximum(32) || observed > maximum(32))) { fail bad }
             expected = .Some(n)
         }
-        let _ = scan_args(request.types,header,hr.at,false)?
+        let _ = scan_args(types,header,hr.at,false)?
         let a = counter_part(data,mut r,oath.proof.GRAPH_BYTES)?
         let statements = data[a..r.at]
         let b = counter_part(data,mut r,oath.proof.GRAPH_BYTES-statements.len)?
         bind.finished(data,r)?
-        let args = scan_args(request.types,header,hr.at,true)?
+        let args = scan_args(types,header,hr.at,true)?
         let frames = oath.proof.GraphFrames {
             statements: std.slice.to_vec(statements), evidence: std.slice.to_vec(data[b..r.at])
         }

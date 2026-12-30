@@ -51,7 +51,7 @@ fn pin_options(args: Vec<str>) -> Option<PinOptions> {
 
 fn signed_entry(p: Program) -> bool {
     let f = p.module.functions[0].function
-    f.params.len() == 1 && (is_signed(p.module,f.return_type) || is_signed(p.module,f.params[0].ty))
+    f.params.len() == 1 && (is_i64(p.module,f.return_type) || is_i64(p.module,f.params[0].ty))
 }
 
 // Select an independent checkout for a reference or a side of equiv.
