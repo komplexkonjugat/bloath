@@ -63,7 +63,7 @@ def main (args : List String) : IO Unit := do
       Lean.githash == "6be762c4573d467cf3159beda61a8e74cc269a36" do
     throw (IO.userError "use the pinned Lean 4.37.1 release")
   run "lake" #["clean"]
-  run "lake" #["build","Oath","Oath.Examples","Checks.Views","oath-replay","oath-tests"]
+  run "lake" #["build","Oath","Oath.Examples","Checks.Views","oath-replay","oath-tests","oath-inventory"]
   run "lake" #["env","lean","-DwarningAsError=true","-M","4096","Audit.lean"]
   kernelUnit "Refusal"
   if let some dir := args.head? then standalone dir
