@@ -3,7 +3,7 @@ import Checks.Runner
 import Checks.Translator
 import Oath.BIR.Pin
 
-/- Blood 0.0.26, LLVM 21, Linux x86-64. The v32 fixtures are the complete
+/- Blood 0.0.27, LLVM 21, Linux x86-64. The v33 fixtures are the complete
    Library links hashed by `goals FILE example.NAME --safety --json`.
    release-elf.gz is the complete shared object from the build below.
    The ordinary suite reads it as data only. OATH_X64_LLVM=1 repeats the
@@ -57,10 +57,10 @@ def install (e : LLVM.Target.Image) (a : ABI) (xs : List Nat) (stale : Nat)
       m.install r.site (Codec.emit host.setjmp 8).toArray true false false else m) mem
   let mem := mem.install (sp-4096) (Array.replicate 4096 0) true true false
   let mem := mem.install sp (Codec.emit 0x500000 8).toArray true false false
-  let mem := mem.install host.tls (Array.replicate 0x5c8 0) true true false
+  let mem := mem.install host.tls (Array.replicate 0x5d8 0) true true false
   let mem ← host.slots.write mem ⟨0x600000,active,stale⟩
   let mem ← mem.store (host.tls+0x30) 1 (if stale = 0 then 0 else 97)
-  let mem ← mem.store (host.tls+0x5b8) 8 0x1234567887654321
+  let mem ← mem.store (host.tls+0x5c8) 8 0x1234567887654321
   let regs : Regs := ⟨fun i => some ((2^63+i.val).toUInt64)⟩
   let start : Machine := {core := {pc := e.elf.entry.value,mem,regs := regs.write GP.rsp 64 sp}}
   return (a.inputs.zip xs).foldl (fun (m : Machine) (p,x) => match p.channel with
@@ -78,7 +78,7 @@ def checkCase (elf : Bytes) (c : Case) : IO Unit := do
     | throw (IO.userError s!"machine replay {c.name} {c.args}")
   require s!"{c.name} return, trap code and saved runtime state"
     (decide (out.answer = c.out ∧
-      out.cpu.core.mem.load (host.tls+0x5b8) 8 = some 0x1234567887654321))
+      out.cpu.core.mem.load (host.tls+0x5c8) 8 = some 0x1234567887654321))
   if c.name == "guarded" then
     let some busy := install proof.image proof.abi c.args 5 true | throw (IO.userError "busy TLS")
     require "active unwind" (Replay.replay proof host ρ busy).isNone
@@ -186,7 +186,7 @@ def tests : IO Unit := do
     stdout := .piped}
   let data ← proc.stdout.readBinToEnd
   require "pinned release ELF" ((← proc.wait) == 0 && Oath.BIR.Pin.hex (Oath.sha256 data) ==
-    "f87588713da6fe2c304c33236bcc0a9579d60bd4d9d198367155bbd295fe1dd2")
+    "8555ce7e5ee34ebb2c236a13c603b280ed1aa812c534bfd9a9d3268e02b2e049")
   corpus data.data
   if (← IO.getEnv "OATH_X64_LLVM") == some "1" then
     IO.FS.withTempDir fun dir => do native (← IO.FS.realPath dir)

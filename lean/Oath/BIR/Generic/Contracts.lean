@@ -1,7 +1,7 @@
 import Oath.BIR.Generic.FirstHit
 
 /- A consumer specifies typed clauses, never a path. Quantify all inputs
-   before their bounds, in the order of the v32 parameters. A precondition
+   before their bounds, in the order of the v33 parameters. A precondition
    that fails to evaluate is a fault, even on an excluded input. -/
 namespace Oath.BIR.Generic.Scalar
 open Term Model

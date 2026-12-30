@@ -117,7 +117,7 @@ theorem resize_rows :
     row ([0,0,58] ++ vecField ++ [1,0,0]) ownedLayout = some (.resize (.truncate 0 1 8),[]) := by
   decide +kernel
 
--- v32 CopyReg (Inspect r4) followed by Copy r5 r4. The destination
+-- v33 CopyReg (Inspect r4) followed by Copy r5 r4. The destination
 -- names a vector type, while MakeTuple produced a fixed-size array.
 def arrayLayout (w n : Nat) : V31.Layout :=
   {types := [.unit,.float w,.array 1 n,.floatLanes w 4],regs := [1,1,1,1,2,3,1],

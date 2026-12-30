@@ -72,7 +72,7 @@ priv fn validate_edit(src: [u8], dst: [u8], target: str, views: bool, release: b
     if tx.edits[0] != edit { fail Problem { why: "unexpected edit" } }
 }
 
-test "v32 envelope limit is independent of evidence sizes" {
+test "v33 envelope limit is independent of evidence sizes" {
     assert wire_size(MAX_BIR_BYTES-1) && wire_size(MAX_BIR_BYTES) && !wire_size(MAX_BIR_BYTES+1)
     assert compact_size(65535) && compact_size(65536) && !compact_size(65537)
 }
@@ -209,7 +209,7 @@ test "both readers refuse missing or contradictory linked effects and noncanonic
     extra.push(0)
     let absent = compiler.write_envelope(w.wire.clone(),[w.frames[0].raw.clone(),move missing],compiler.WIRE_VERSION)?
     let unequal = compiler.write_envelope(w.wire.clone(),[w.frames[0].raw.clone(),move conflict],compiler.WIRE_VERSION)?
-    // These are valid v32 roles, but neither a selected entry nor an
+    // These are valid v33 roles, but neither a selected entry nor an
     // unedited helper may carry one in an ordinary link.
     let other = w.clone()
     other.wire.module.functions[0].function.fork_role = .Unknown
@@ -291,7 +291,7 @@ test "O1 rejects wrong coordinates operands framing CFG and hidden second edits"
         if i == 5 { other.push(0) }
         if i == 6 { let _ = other.pop()? }
         if i == 7 { other[30] = 2 }
-        if i == 8 { other[4] = 31 }
+        if i == 8 { other[4] = 32 }
         assert (try validate_edit(src,other.view_of(),p.platform,false,false,edit)) is .Err
     }
     let q = test_candidate(p,b)?
@@ -369,7 +369,7 @@ test "O1 checks later visits of a nested store even after earlier success" provi
     assert place_gap(q,t,3)
 }
 
-test "O1 derives v32 fields for wide slots register ids and origins" {
+test "O1 derives v33 fields for wide slots register ids and origins" {
     let place = compiler.BirPlace { root: 128, projections: [.Index { index: 129, elem_ty: 0, bounds: .Checked }] }
     let ty: Vec<compiler.BirTypeNode> = [.Scalar { scalar: .U8 }]
     let load = compiler.BirInst { ownership: .Some(.Copy { dst: 128, access: .Root { at: place.clone() } }),

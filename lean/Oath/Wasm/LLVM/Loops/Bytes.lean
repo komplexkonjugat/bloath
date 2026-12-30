@@ -2,7 +2,8 @@ import Oath.Wasm.LLVM.Loops.Invariant
 
 /- The reservation can include alignment padding. Only bytes in the
    fill and the individual narrow stores may change. The four words on
-   a rejected precondition are proved separately, before any fill. -/
+   a rejected precondition and the retirement flag are proved separately,
+   before any fill. -/
 namespace Oath.Wasm.LLVM.Loops
 open Structural.Linear (Patch Cells replaced stored loaded can_store)
 open BIR.Generic (calculate bits bits_range)
@@ -137,5 +138,43 @@ theorem recordSteps {p : Image} {mem : Memory} {spec : Spec} {o : BIR.Origin}
     have a4 := stored se (by decide)
     change e.record b = _
     rw [Memory.record,a1,a2,a3,a4]; rfl
+
+def retireLaws (spec : Spec) (o : BIR.Origin) : Laws :=
+  recordLaws spec o ++ [.store 4 4 (.num (spec.base+16)) (.num 2) 5]
+
+theorem retireSteps {p : Image} {mem : Memory} {spec : Spec} {o : BIR.Origin}
+    (fits : Fits p mem) (size : spec.base+20 ≤ mem.size)
+    (org : o.getD 0xffffffff < 2^32) (id : spec.physical < 2^32) :
+    ∃ ms : Nat → Memory, ms 0 = mem ∧ (∀ j, Fits p (ms j)) ∧
+      (∀ r : Model, r.mem = ms → Valid (retireLaws spec o) r) ∧
+      Patch mem (ms 5) spec.base 20 ∧ (ms 5).record spec.base = some (spec.record 4 o).words ∧
+      (ms 5).load (spec.base+16) 4 = some 2 := by
+  have room := Nat.add_le_add_left (show 16 ≤ 20 by decide) spec.base
+  obtain ⟨ms,initial,live,laws,patch,words⟩ := recordSteps (spec := spec) (o := o)
+    fits (Nat.le_trans room size) org id
+  obtain ⟨u,put⟩ := can_store (m := ms 4) (a := spec.base+16) (n := 4)
+    (by unfold Memory.size; rw [patch.pages]; exact size) 2
+  have last := replaced put
+  let next := fun j => if j = 5 then u else ms j
+  refine ⟨next,initial,?_,?_,(patch.extend (Nat.le_refl _) room).trans
+    (last.extend (Nat.le_add_right ..) (Nat.le_refl _)),?_,stored put (by decide)⟩
+  · intro j
+    unfold next
+    split
+    · exact ⟨last.pages.trans (live 4).1,last.limit.trans (live 4).2⟩
+    · exact live j
+  · intro r hr
+    have first := laws {r with mem := ms} rfl
+    simp only [retireLaws,append,recordLaws,cons,Law.holds,hr,E.eval] at first ⊢
+    exact ⟨⟨first.1,first.2.1,first.2.2.1,first.2.2.2.1,empty _⟩,put,empty _⟩
+  · obtain ⟨_,a,w⟩ := Option.bind_eq_some_iff.mp words
+    obtain ⟨_,b,w⟩ := Option.bind_eq_some_iff.mp w
+    obtain ⟨_,c,w⟩ := Option.bind_eq_some_iff.mp w
+    obtain ⟨_,d,w⟩ := Option.bind_eq_some_iff.mp w
+    change u.record spec.base = _
+    have dis (n : Nat) (le : n ≤ 16) := Nat.add_le_add_left le spec.base
+    rw [Memory.record,last.load a (.inl (dis 4 (by decide))),last.load b (.inl (dis 8 (by decide))),
+      last.load c (.inl (dis 12 (by decide))),last.load d (.inl (Nat.le_refl _))]
+    exact w
 
 end Oath.Wasm.LLVM.Loops

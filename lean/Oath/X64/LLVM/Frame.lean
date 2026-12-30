@@ -78,10 +78,12 @@ structure File where
 
 -- Negative offsets are spills. Positive offsets are relative to the TLS
 -- block. Both use the same byte-overlap rule. Offset 0 is never writable.
+-- In the Blood 0.0.27 Linux cdylib the runtime array starts at 0x4b0.
+-- The two halves of the saved word are at 0x5c8 and 0x5cc.
 def reserved (stale : Bool) : List Cell :=
   [⟨0x430,32,if stale then .stale else .word (.lit 0)⟩,
    ⟨0x434,8,.word (.lit 0)⟩,⟨0x488,64,.parent⟩,
-   ⟨0x5b8,32,.depth⟩,⟨0x5bc,32,.upper⟩,
+   ⟨0x5c8,32,.depth⟩,⟨0x5cc,32,.upper⟩,
    ⟨0x30,8,if stale then .unknown else .word (.lit 0)⟩]
 
 def intArg (r : Bank) (p : Structural.Numeric.Input) : Bank :=
@@ -181,14 +183,14 @@ def update (s : File) (dst : Value) (w : Nat) (v : Value) : Option File := do
         return {s with parent := v,jump := none}
       guard (v = .stack j.buffer)
       return {s with parent := v}
-    if i = 0x5b8 ∧ w = 64 then
+    if i = 0x5c8 ∧ w = 64 then
       guard (v = .restored)
       return {s with depthOK := true}
     none
   | _ => none
 
 def allocated (i : Int) (w : Nat) : Prop :=
-  (-4096 ≤ i ∧ i < 0 ∧ i + (w/8 : Nat) ≤ 0) ∨ (0 < i ∧ i + (w/8 : Nat) ≤ 0x5c8)
+  (-4096 ≤ i ∧ i < 0 ∧ i + (w/8 : Nat) ≤ 0) ∨ (0 < i ∧ i + (w/8 : Nat) ≤ 0x5d8)
 
 instance (i w) : Decidable (allocated i w) := by unfold allocated; infer_instance
 
@@ -238,8 +240,8 @@ def pop (s : File) (i : Nat) : Option File := do
 def saved (s : File) := Regs.saved.all fun i => decide (s.regs i.val = .saved i.val)
 
 def intact (s : File) :=
-  (s.lookup 0x5b8 32 = some .depth ∧ s.lookup 0x5bc 32 = some .upper) ∨
-    s.lookup 0x5b8 64 = some .restored
+  (s.lookup 0x5c8 32 = some .depth ∧ s.lookup 0x5cc 32 = some .upper) ∨
+    s.lookup 0x5c8 64 = some .restored
 
 instance (s : File) : Decidable s.intact := by unfold intact; infer_instance
 

@@ -60,7 +60,7 @@ theorem linked_reached (h : linked bytes args n mode = some answer) : Executes b
   obtain ⟨image,decoded,observed⟩ := Option.bind_eq_some_iff.mp h
   exact ⟨image,decoded,reached observed⟩
 
--- Single v32 rows followed by a return. r0 and r1 are inputs; r2 is
+-- Single v33 rows followed by a return. r0 and r1 are inputs; r2 is
 -- the destination. Each guard or unary operation has physical origin 17.
 def row (types : List V31.Kind) (dst : Nat) (body : List Nat) (a b n : Nat) : Option Answer := do
   let bytes := [0,1,17] ++ body ++ [0,0]
@@ -169,14 +169,14 @@ theorem wrong_blame :
 
 def tests : IO Unit := do
   let mid ← faultBytes "midpoint_u32"
-  require "generic v32 midpoint: high operands, both ensures and returned u32"
+  require "generic v33 midpoint: high operands, both ensures and returned u32"
     (decide (linked mid [4294967290,4294967295] 44 = some (.word 4294967292)))
-  require "generic v32 midpoint: entry denial only in contract mode"
+  require "generic v33 midpoint: entry denial only in contract mode"
     (decide (linked mid [3,3] 5 = some .denied ∧ linked mid [3,3] 5 .frozen = some (.trap 4 (some 0))))
   let parity ← faultBytes "words/parity"
   let clip ← faultBytes "words/clip"
   let right ← faultBytes "words/right"
-  require "generic v32 bit operations, narrowing and excessive shift"
+  require "generic v33 bit operations, narrowing and excessive shift"
     (decide (linked parity [260] 12 = some (.word 1) ∧ linked clip [257] 7 = some (.word 256) ∧
       linked right [8] 4 = some (.trap 2 (some 2))))
   require "checked, wrapping and proved arithmetic" arithmeticCases

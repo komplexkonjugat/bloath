@@ -99,6 +99,6 @@ def tests : IO Unit := do
   require "Wasm: branch, trap code, recursive call and pc edits" (wrongBranch && wrongCode && noCall && wrongPC)
   let count := (examples.map (·.2.2.length)).sum + (linked.map (·.2.length)).sum
   let via := if external then " with WABT and V8" else ""
-  IO.println s!"Checked {examples.length + linked.length} Wasm modules ({linked.length} linked v32), {count} BIR outcomes{via}"
+  IO.println s!"Checked {examples.length + linked.length} Wasm modules ({linked.length} linked v33), {count} BIR outcomes{via}"
 
 end Checks.Wasm.Structural

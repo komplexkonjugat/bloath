@@ -63,7 +63,7 @@ test "translation captures every checked release leaf and batch on both targets"
         assert built.stdout.contains("translation UNKNOWN (key $pin, completion $completion)")
         assert receipt.get("translation")?.as_str() == .Some("UNKNOWN") && receipt.get("key_sha256")?.as_str() == .Some(pin)
         assert key.get("target")?.as_str() == .Some(target.clone()) && key.get("target")? == receipt.get("target")?
-        assert key.get("profile")? == receipt.get("profile")? && key.get("bir_version")?.as_u64() == .Some(32u64)
+        assert key.get("profile")? == receipt.get("profile")? && key.get("bir_version")?.as_u64() == .Some(33u64)
         assert key.get("sources")?.len() == 2 && key.get("exports")?.len() == 3
         let leaves = key.get("leaves")?
         assert leaves.len() == 4 && receipt.get("releases")?.len() == 4

@@ -25,7 +25,7 @@ private def positive (dir : System.FilePath) (name target : String) (solver : So
     (checkGraph Graph.maxFuel g && c.verify bytes g && !(claim target wrong).verify bytes g &&
      !({c with witness := 5} : Generic.Scalar.Bounded).verify bytes g &&
      !({c with function := .lam N Z} : Generic.Scalar.Bounded).verify bytes g)
-  let some a := Generic.Loops.recover bytes c.name 256 | throw (IO.userError s!"{name}: v32 cuts")
+  let some a := Generic.Loops.recover bytes c.name 256 | throw (IO.userError s!"{name}: v33 cuts")
   let m := Graph.statements g
   let cuts := a.plan.cuts
   let headers := cuts.map (·.header)

@@ -17,7 +17,7 @@ def intact (expected recorded binding requested : List Nat) :=
 theorem intact_iff : intact h d b a = true ↔ h = d ∧ b = a := by
   simp [intact]
 
--- v32 can encode a negative scalar literal sign extended to 64 bits.
+-- v33 can encode a negative scalar literal sign extended to 64 bits.
 -- Recover a narrow word only if it denotes the exact same signed integer.
 -- The ordinary projection already handles literals within the raw width.
 def narrow (t : Integer) (v : Nat) : Option Nat :=

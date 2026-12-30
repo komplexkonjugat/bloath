@@ -22,7 +22,7 @@ def Target.ready (t : Target) (m : Module) : Bool :=
   if t.physical = 0 then true else
     (m.exported t.pointer).any fun i => (m.definition i).any fun f =>
       decide (t.physical < 2^31 ∧ f.sig = ⟨[],[.i32]⟩ ∧ f.body.locals = [] ∧
-        f.body.ops = [.int32 t.base,.finish] ∧ t.base+16 ≤ 2^32) &&
+        f.body.ops = [.int32 t.base,.finish] ∧ t.base+20 ≤ 2^32) &&
       m.exports.any (fun x => decide (x.kind = .memory ∧ x.index = 0))
 
 def registers : List Lane → List Arg → Stack

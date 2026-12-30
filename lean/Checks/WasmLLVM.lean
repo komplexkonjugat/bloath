@@ -47,7 +47,8 @@ def destination := mutation splitCode (blocks 73 0) (blocks 73 1)
 def arms := accepts splitCode (file [32,0,34,0,65,5,73,4,127,65,4,5,65,3,11])
 
 def stores (kind owner last : Nat) : Bytes :=
-  [65,0,65,kind,54,2,0,65,0,65,2,54,2,4,65,0,65,owner,54,2,8,65,0,65,last,54,2,12,0]
+  [65,0,65,kind,54,2,0,65,0,65,2,54,2,4,65,0,65,owner,54,2,8,65,0,65,last,54,2,12,
+   65,0,65,2,54,2,16,0]
 
 def trap : Code := [(⟨0,0,0⟩,{action := .trap 4,origin := some 2})]
 def code := mutation trap (stores 5 7 0) (stores 4 7 0)

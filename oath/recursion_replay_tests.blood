@@ -6,7 +6,7 @@ priv fn recursive_candidate(name: str) -> Candidate {
 }
 
 // Keep the original argument and all guards, but use the right sibling
-// twice in the final addition. This is a valid, differently bound v32
+// twice in the final addition. This is a valid, differently bound v33
 // envelope and an observable change for odd inputs.
 priv fn lose_sibling(p: Program) -> Program fails { std.Malformed } {
     let q = p.clone()

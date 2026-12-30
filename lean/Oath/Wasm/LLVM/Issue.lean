@@ -105,7 +105,8 @@ def fault (p : Root) (n : Nat) (l : Log) (Γ : Facts) (s : W) :
     let a := p.spec.base
     let recd := p.spec.record k o
     if h : k < 9 ∧ (l.windows.any fun w => decide (w = (recd.stores a).reverse)) = true ∧
-        m.record a = some recd.words ∧ 0 < p.spec.physical then
+        0 < p.spec.physical ∧ s.store.stores = retiredLog a recd ∧
+        m.record a = some recd.words ∧ m.load (a+16) 4 = some 2 then
       return ⟨by
         intro ρ ok mode u next
         cases next
@@ -114,7 +115,7 @@ def fault (p : Root) (n : Nat) (l : Log) (Γ : Facts) (s : W) :
         obtain ⟨window,seen,w⟩ := List.any_eq_true.mp h.2.1
         rw [of_decide_eq_true w] at seen
         exact .stop rfl ⟨j,_,path,t.eval ρ,_,rfl,id.trans p.owner,
-          .inr ⟨k,o,rfl,rfl,rfl,h.1,h.2.2.2,seen,m,mem,h.2.2.1⟩⟩⟩
+          .inr ⟨k,o,rfl,rfl,rfl,h.1,h.2.2.1,seen,h.2.2.2.1,m,mem,h.2.2.2.2⟩⟩⟩
     else none
   | _,_ => none
 

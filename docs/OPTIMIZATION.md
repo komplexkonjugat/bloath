@@ -1,4 +1,4 @@
-# Pinned oaths and proof-directed optimization in Blood Oath 0.7.4
+# Pinned oaths and proof-directed optimization in Blood Oath 0.7.5
 
 Start with trial division, replace it with a bit-packed sieve, then
 remove both read bounds checks and a checked addition. The promise stays the same:
@@ -89,7 +89,7 @@ declare the package and the symbol callers will use:
 ```blood
 Package {
     name: "example"
-    toolchain: "0.0.26"
+    toolchain: "0.0.27"
     ffi: Ffi { symbols: ["prime_count_efficient"] }
 }
 ```
@@ -259,13 +259,17 @@ blood-oath build prime --target wasm32-unknown-unknown --release -o prime.wasm
 `prime/package.blood` declares FFI symbols and has no `entry`, so `build`
 selects `--cdylib` automatically. An explicit `--cdylib` or `--emit` takes
 precedence. Relative outputs go in the directory where you run the command.
+If a WebAssembly call traps, [discard the instance](https://github.com/anomalyco/blood/blob/v0.0.27/releases/pending/v0.0.27.upgrade.md#L66)
+and create a fresh one before calling the export again.
 
 The [project verifier](../oath/build_check.blood) finds the locked entry
 in the actual target closure. It rechecks the proof and entry guard,
 recovers each proposed change on the original program, then validates
 the entire edited BIR. The [emitter](../oath/build_emit.blood) matches
-the original LLVM definition and each inlining copy before replacing
-them. The build rechecks its inputs before publishing the new library.
+the original LLVM definition and any inlining copies before replacing
+them. With ThinLTO, Blood 0.0.27 emits only the owning definition, so
+`0 attached copies updated` is expected. The build rechecks its inputs
+before publishing the new library.
 An invalid lock, a refused mandatory proof or a failed build leaves an
 existing output intact.
 
@@ -359,7 +363,7 @@ The [emitter](../oath/opt_emit.blood) uses Blood's `emit_fn_unit_in_shard`
 to render both definitions. It requires a unique exact match in the
 stock IR export and the source-located release shards. It replaces that
 definition, compiles fresh objects and links both libraries. The
-[compiler patch](../integration/blood-0.0.26.patch) still changes only
+[compiler patch](../integration/blood-0.0.27.patch) still changes only
 the driver entry point and recognition of `@oath`.
 
 **Measure before choosing a site.** Removing a bounds check can change

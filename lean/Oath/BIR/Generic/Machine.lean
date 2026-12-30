@@ -501,7 +501,7 @@ def owner (s : State) (slot width : Nat) : Option (Nat × (Nat → Datum)) := do
   guard (w = width ∧ n < 2^64)
   return (n,a)
 
--- Clear is BufTruncate with a zero length register in v32. Truncation
+-- Clear is BufTruncate with a zero length register in v33. Truncation
 -- cannot grow a buffer. Inaccessible cells never witness a later read.
 def Resize.eval (s : State) : Resize → Option (Loc × Datum)
   | .filled d count src w => do

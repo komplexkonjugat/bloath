@@ -35,7 +35,7 @@ private def qualified (s : Symbol) : Bytes :=
   pkg ++ [58] ++ List.intercalate [46] s.path
 
 -- Require the entry ABI, target and actual parameter slots, even for
--- unused inputs. Scalar entry inputs occupy consecutive slots in v32.
+-- unused inputs. Scalar entry inputs occupy consecutive slots in v33.
 private def tables (s : Selection) (f : Function) (m : Module) :
     Option (List TypeOf × List TypeOf) := do
   let target := if s.target = .linux64 then "x86_64-unknown-linux-gnu" else "wasm32-unknown-unknown"

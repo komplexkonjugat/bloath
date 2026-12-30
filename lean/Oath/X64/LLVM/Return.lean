@@ -9,8 +9,8 @@ variable {b : World} {h : Host} {f : File} {m : Machine} {a : ABI}
 -- A wrapper may leave the two TLS words alone or reassemble them in
 -- a single 64-bit store after resuming from the trap handler.
 def Depth (b : World) (mem : ByteMap) :=
-  (mem.load (b.tls+0x5b8) 4 = some b.depth ∧ mem.load (b.tls+0x5bc) 4 = some b.upper) ∨
-    mem.load (b.tls+0x5b8) 8 = some (Word.bits (· || ·) 64 (b.upper * 2^32) b.depth)
+  (mem.load (b.tls+0x5c8) 4 = some b.depth ∧ mem.load (b.tls+0x5cc) 4 = some b.upper) ∨
+    mem.load (b.tls+0x5c8) 8 = some (Word.bits (· || ·) 64 (b.upper * 2^32) b.depth)
 
 structure Returned (b : World) (h : Host) (a : ABI) (m : Machine) (o : Outcome) : Prop where
   abi : SysV.returned b.start m = true

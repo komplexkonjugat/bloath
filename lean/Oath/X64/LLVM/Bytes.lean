@@ -115,11 +115,11 @@ structure Layout (b : World) : Prop where
   ready : SysV.ready b.start b.sp = true
   stack : b.start.core.regs.read GP.rsp = some b.sp
   ret : b.start.core.mem.load b.sp 8 = some b.resume
-  tls : (TrapSlots.mk ⟨b.tls,0x5c8⟩ 0x488 0x434 0x430).valid = true
+  tls : (TrapSlots.mk ⟨b.tls,0x5d8⟩ 0x488 0x434 0x430).valid = true
   wire : b.wire ≤ 21
   low : b.depth < 2^32
   high : b.upper < 2^32
-  placed : ∀ i : Int, 0 < i → i ≤ 0x5c8 → b.addr i = b.tls + i.toNat
+  placed : ∀ i : Int, 0 < i → i ≤ 0x5d8 → b.addr i = b.tls + i.toNat
   separate : ∀ i w j k, File.allocated i w → File.allocated j k →
     i + (w/8 : Nat) ≤ j ∨ j + (k/8 : Nat) ≤ i →
     b.addr i+w/8 ≤ b.addr j ∨ b.addr j+k/8 ≤ b.addr i

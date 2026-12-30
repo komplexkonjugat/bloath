@@ -3,7 +3,7 @@ import Oath.BIR.CheckedRoots
 
 /- Split the independent validation of a combined graph into reductions
    for the library, each role pair and the equality. Every reduction starts
-   from the actual v32 octets, without reifying a second program image. -/
+   from the actual v33 octets, without reifying a second program image. -/
 namespace Replay
 open Oath Oath.BIR Oath.BIR.Generic Oath.BIR.Generic.Recursion Oath.Segments
 

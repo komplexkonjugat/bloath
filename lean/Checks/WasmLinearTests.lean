@@ -1,6 +1,6 @@
 import Checks.WasmLinear
 
-/- The two wasm/ links are the unmodified Blood 0.0.26 v32 distribution
+/- The two wasm/ links are the unmodified Blood 0.0.27 v33 distribution
    inputs for sieve and lower, hex encoded like the other linked cases.
    Both interpreters run the actual decoded program. Optional external
    checks consume the very same byte strings in WABT and Node V8. -/
@@ -152,6 +152,6 @@ def tests : IO Unit := do
   require "linear memory mutation controls"
     (tiny && loadOffset && storeOffset && stride && width && wrongShape && overlap && descriptorCases)
   let via := if external then " with WABT and V8" else ""
-  IO.println s!"Checked Wasm linear memory: {linked.length} linked v32 inputs, array literal, nested frames and descriptor refusals{via}"
+  IO.println s!"Checked Wasm linear memory: {linked.length} linked v33 inputs, array literal, nested frames and descriptor refusals{via}"
 
 end Checks.Wasm.Linear

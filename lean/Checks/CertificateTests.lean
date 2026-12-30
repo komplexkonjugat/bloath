@@ -100,7 +100,7 @@ def tests (r : Runner) (dir : System.FilePath) : IO Unit := do
   for (label,c) in [("remaining",remaining),("midpoint_u32",midpoint)] do
     let b ← image dir label
     let (m,ps) ← contract dir label
-    require s!"{label}: v32 entry and live"
+    require s!"{label}: v33 entry and live"
       (checkModule 2000000 m ps && c.validate b 256 m && !c.validate b 0 m)
     require s!"{label}: changed precondition or promise"
       (!({c with pre := {value := .lit true}}).validate b 256 m &&
@@ -127,6 +127,6 @@ def tests (r : Runner) (dir : System.FilePath) : IO Unit := do
   fresh r
   moveParam r
   negation r
-  IO.println "Checked v32 scalar certificates, ordered clauses and independent entry and live roles"
+  IO.println "Checked v33 scalar certificates, ordered clauses and independent entry and live roles"
 
 end Checks.Certificates

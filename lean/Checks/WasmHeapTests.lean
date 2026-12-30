@@ -1,7 +1,7 @@
 import Checks.WasmHeap
 import Checks.Aggregates
 
-/- Blood 0.0.26, BIR v32. For heap.blood, keep the linked type table,
+/- Blood 0.0.27, BIR v33. For heap.blood, keep the linked type table,
    Vec declaration and entry frame from `goals --safety --plan-out` as
    in Checks.Multisite.recordFrame. Each edited frame differs from the
    original in exactly one bounds byte. The UTF-8 frame is shared with
@@ -128,7 +128,7 @@ def tests : IO Unit := do
   let sizes : Cases := [([0],"word 0"),([1],"word 1"),([9],"word 2"),([65537],"oom"),([2^64-1],"oom")]
   -- The offsets are the single 0 -> 1 differences in the exported
   -- original.bir and edited.bir frames for BufSet, BufPop and BufGet.
-  for (label,offset,cases) in [("edit",699,identity),("size",701,sizes),("survive",635,identity)] do
+  for (label,offset,cases) in [("edit",702,identity),("size",704,sizes),("survive",638,identity)] do
     let data ← faultBytes s!"wasm/heap-{label}"
     require s!"heap {label}: checked field" (data[offset]? == some 0)
     let g ← readFrame label data
@@ -150,6 +150,6 @@ def tests : IO Unit := do
     (result && badGet && badSet && badPop && badByte && invalidated && broken && overlaps &&
       denied && changedLoad && changedStore && changedService)
   let via := if external then " with WABT and V8" else ""
-  IO.println s!"Checked Wasm heap: 4 v32 entries, 3 edited frames, UTF-8, service failures and exact traps{via}"
+  IO.println s!"Checked Wasm heap: 4 v33 entries, 3 edited frames, UTF-8, service failures and exact traps{via}"
 
 end Checks.Wasm.Heap

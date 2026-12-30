@@ -38,10 +38,10 @@ do neither. [Correct](../math/bridge.proof) also constrains the actual
 returned value on admitted inputs. A separate `Admitted` theorem and
 agreement with Blood's evaluator on that admission witness guard against vacuity.
 
-For a [scalar Oath](../docs/OATHS.md), the consumer separately
+For a [scalar oath](../docs/OATHS.md), the consumer separately
 approves the typed domain and result function. It rejects every opaque
 dependency of these definitions, including dependencies in their types.
-The [Oath entry](../oath/oath.blood) quantifies over naturals with
+The [oath entry](../oath/oath.blood) quantifies over naturals with
 input representation checks inside the run. `OnDomain(d,P,t)` requires
 normal return and `P(value(t))` wherever `d` holds. Here `P(r)` is
 `r == S(x)`. There is no obligation outside the domain. `Admitted` and
@@ -82,7 +82,7 @@ requires some count giving a normal return and the requested result.
 Contract exclusion is checked at zero, before any visit. The admission
 theorem packages a count and `Admitted` for the chosen input. These
 are [definitions and theorems](../math/loops.proof) in the existing
-calculus. Contract replay pins 219 declarations. A loop root under an Oath
+calculus. Contract Replay pins 219 declarations. A loop root under an oath
 imports `spec` first and the 17-declaration extension of `machine` second.
 For nested or sequential loops the same initial count is available at
 each preheader. Each latch resumes its own continuation. A live local
@@ -96,19 +96,19 @@ bounds call depth. At zero a recursive call fails; at successor depth
 its body binds successive results using the same smaller depth for each
 sibling. The [library](../math/recursion.proof) uses ordinary induction
 and dependent pairs. The measure and decrease proof stay private.
-Contract replay pins 240 declarations. A recursive Oath root imports
+Contract Replay pins 240 declarations. A recursive oath root imports
 `spec`, `loops`, then the 21 additional declarations in `recursion`.
 
 An [equivalence graph](../docs/OATHS.md#check-a-substitution) has an
-additional root. Linked replay reconstructs both pairs of `entry` and
+additional root. Source Replay reconstructs both pairs of `entry` and
 `live` declarations, the ordered imports and the equality statement
 before checking the graph. The equality quantifies over the approved
 domain, with independent visit or call-depth bounds and both normality proofs.
-Both concrete admission points are replayed in the evaluator.
+The evaluator checks both admission witnesses.
 
-The bridge represents unsigned words by bounded naturals. A scalar Oath
+The bridge represents unsigned words by bounded naturals. A scalar oath
 also admits `i64` in `0..2^63-1`. Scalar division requires a positive
-constant under an Oath; scalar remainder permits a variable divisor.
+constant under an oath; scalar remainder permits a variable divisor.
 Checked and inferred addition, subtraction, multiplication, division and
 remainder impose the same [path-specific guards](../docs/BRIDGE.md#control-flow-and-arithmetic).
 For [unsigned word operations](../docs/BRIDGE.md#fixed-width-words),
@@ -152,7 +152,7 @@ including caller blame for failed preconditions. Evaluator gaps and the
 100,000-step limit leave the concrete input unconfirmed. Refusing
 a proof never establishes a counterexample.
 
-### Scalar Oath counterexamples
+### Scalar oath counterexamples
 
 The [OCV2 codec](../oath/counterexample.blood) accepts a single negative
 record, at most 4,194,304 bytes including framing. `L(x)` is the canonical
@@ -164,7 +164,7 @@ file = body || SHA256(body)
 ```
 
 `header` is at most 1,024 bytes. Its `bind.Pack` fields in order are
-the Oath hash and implementation digest (64 hexadecimal characters each),
+the oath hash and implementation digest (64 hexadecimal characters each),
 the vector of one to eight typed inputs, the result word type, and an
 observation. A word type contains its bit width and signedness. An input
 contains the type followed by its natural value. A mismatch records the
@@ -174,7 +174,7 @@ and optional BIR origin. No trailing bytes are accepted. The embedded
 
 The consumer reconstructs `domain : Holds(D(x))` at the recorded input.
 A mismatch also requires `expected : S(x) == v`. Each root label appends
-the full Oath and implementation binding in unpadded Base32. Only after
+the full oath and implementation binding in unpadded Base32. Only after
 checking the graph does the consumer compare the model's observation
 with Blood's evaluator and the entire reproduced header with the supplied
 one. A normal result must differ from the checked `v`. A trap must match
@@ -189,7 +189,7 @@ parts and trailing SHA-256 as OCV2, with magic `OCV3`, a 16,384-byte
 header limit and the same 4,194,304-byte record limit. The header contains,
 in order:
 
-1. Oath hash and implementation digest, result type, observation, then an
+1. The oath hash and implementation digest, result type, observation, then an
    optional `(function, optional origin)` for the failed callee requirement.
    The trap observation itself records the blame site.
 2. The argument count (1–64), followed by each type and value in order.
@@ -490,7 +490,7 @@ restricts conversion.** A theorem of type `Nat` can have witness `0` or
 `1`. A transparent function returning that theorem can reduce to the
 opaque slot; neither numeral is exposed. The graph digest identifies all
 the chosen syntax, including auxiliary declarations. The consumer uses
-a [separate Oath hash](../docs/OATHS.md#what-identifies-the-result)
+a [separate oath hash](../docs/OATHS.md#what-identifies-the-result)
 to authorize the domain and function independently of those auxiliaries.
 
 #### Graph limits
@@ -565,7 +565,7 @@ and slice comparisons receive compiled validation. Both
 checker result with its exact remaining fuel.
 
 For the [scalar BIR checks](../lean/README.md#scalar-bir-adequacy), Lean
-additionally reduces its own v32 decoder on literal envelopes. The
+additionally reduces its own v33 decoder on literal envelopes. The
 ordered derivation supplies the meaning of the pinned definitions and
 the two checked theorems. Agreement with the independently reconstructed
 statements gives finite, unique machine executions for the selected

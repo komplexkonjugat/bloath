@@ -1,8 +1,8 @@
 import Checks.WasmWrappers
 import Checks.WasmLinearTests
 
-/- Blood 0.0.26 v32. wrappers-bir.hex is the untouched implementation
-   link from --emit-bir on wrappers.query (BIR digest a9e03f7f).
+/- Blood 0.0.27 v33. wrappers-bir.hex is the untouched implementation
+   link from --emit-bir on wrappers.query (BIR digest c78cb184).
    The wrapper for prime has a different denial site from the private
    call to prime in query. The second fixture uses a raw slice and two
    scalar slots on separate exports of the same link. -/
@@ -109,7 +109,7 @@ private def compareRuns (external : Bool) (label first second : String)
     (cases : List (String × List Arg × String)) (invalid : List (String × List Nat)) : IO Unit := do
   let src ← faultBytes label
   let names := [(0,key first),(1,key second)]
-  let some image := Oath.BIR.Generic.V31.decodeModule src | throw (IO.userError s!"v32 {label}")
+  let some image := Oath.BIR.Generic.V31.decodeModule src | throw (IO.userError s!"v33 {label}")
   let some g := Oath.Wasm.Structural.Linear.readProgram src | throw (IO.userError s!"read {label}")
   let some es := names.mapM (Oath.BIR.Opt.Release.exportAt image) | throw (IO.userError s!"ABI {label}")
   let some bs := compile src names [sibling] | throw (IO.userError s!"compile {label}")
@@ -155,6 +155,6 @@ def tests : IO Unit := do
   require "Wasm wrapper refusals" (result && bypass && recordEdit 6 9 7 && recordEdit 5 8 7 &&
     recordEdit 5 9 6 && shifted && displaced && handlerEdit && poisonEdit)
   let via := if external then " with WABT and V8" else ""
-  IO.println s!"Checked Wasm wrappers: two v32 links, checked exports, sibling, exact records and poisoning{via}"
+  IO.println s!"Checked Wasm wrappers: two v33 links, checked exports, sibling, exact records and poisoning{via}"
 
 end Checks.Wasm.Wrappers

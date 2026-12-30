@@ -121,7 +121,7 @@ def End.post (k : Graph) (r : Model) (m : BIR.Mode) : End → Rel
       b = (.stop s ((Result.trap kind o).exit m r.env),
         {memory := BIR.Generic.Memory.empty.unwind,mode := m})) ∧
     t.control = .trapped .unreachable ∧ t.store.poisoned = true ∧
-    t.store.stores = ((k.spec.record kind o).stores k.spec.base).reverse ∧
+    t.store.stores = retiredLog k.spec.base (k.spec.record kind o) ∧
     t.store.memory = some (r.mem v) ∧ t.store.globals = globals ∧ kind < 9 ∧ 0 < k.spec.physical
 
 def point (s : S) (t : T) : Point :=
@@ -225,7 +225,7 @@ def Case.replay (k : Graph) (q : Point) (a : Ports) (c : Case) :
     else none
   | .fault kind o u globals =>
     if h : src.val.2 = some (.trap kind o) ∧ s.id = k.spec.id ∧ t.stop = some none ∧
-        t.log = ((k.spec.record kind o).stores k.spec.base).reverse ∧
+        t.log = retiredLog k.spec.base (k.spec.record kind o) ∧
         t.ver = u ∧ t.globals = globals ∧ kind < 9 ∧ 0 < k.spec.physical then
       return ⟨by
         intro r live ok v m

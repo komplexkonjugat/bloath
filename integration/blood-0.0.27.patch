@@ -1,7 +1,7 @@
 diff --git a/compiler/drive/cli.blood b/compiler/drive/cli.blood
 --- a/compiler/drive/cli.blood
 +++ b/compiler/drive/cli.blood
-@@ -976,7 +976,13 @@
+@@ -989,7 +989,13 @@
  /// Process entrypoint for the new driver CLI.
  pub fn main() -> u8 {
 +    provide { std.os.Libc, std.sys.SystemEnv } {

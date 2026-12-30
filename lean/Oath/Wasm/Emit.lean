@@ -10,7 +10,7 @@ structure Program where
   functions : List Layout
   code : Code
 
--- Unit temporaries occur in v32 control flow, but the external and
+-- Unit temporaries occur in v33 control flow, but the external and
 -- internal signatures here only carry scalar words.
 def scalarType (types : List BIR.Generic.V31.Kind) (localOnly : Bool) (i : Nat) :=
   (BIR.Generic.V31.nth types i).any fun

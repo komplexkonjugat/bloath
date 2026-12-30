@@ -3,7 +3,7 @@ import Checks.Arrays
 import Checks.Translator
 import Oath.BIR.Pin
 
-/- Blood 0.0.26, LLVM 21. Build copies of Checks/wasm/walk and its
+/- Blood 0.0.27, LLVM 21. Build copies of Checks/wasm/walk and its
    separate padded package with
      blood build --emit cdylib --target wasm32-unknown-unknown
        --release --opt 3 --lto thin
@@ -55,7 +55,7 @@ private def subjects (rows : List String) : IO (List (String × Subject)) := do
       | "mark200" => (1586795291,frame 200 208)
       | "pack625000" => (2115109497,frame 625000 625008)
       | _ => (0,clean)
-    let target : LLVM.Target := ⟨key name,owner,key "__blood_last_trap_ptr",1048840⟩
+    let target : LLVM.Target := ⟨key name,owner,key "__blood_last_trap_ptr",1050312⟩
     return (name,Subject.mk target ⟨orig,final,edits name⟩ area)
 
 private def get (units : List (String × Subject)) (name : String) : IO Subject := do
@@ -98,8 +98,9 @@ private def machine (u : Subject) (s t : State) : Option String := do
     guard (t.store.poisoned && t.store.globals == u.area.onTrap s.store.globals &&
       (t.reuse u.target.symbol []).isNone && (t.store.invoke u.target.symbol [] true).isNone)
     let [k,o,f,r] ← after.record u.target.base | none
-    guard (t.store.stores == [(u.target.base+12,r),(u.target.base+8,f),
-      (u.target.base+4,o),(u.target.base,k)])
+    guard (after.load (u.target.base+16) 4 == some 2 &&
+      t.store.stores == [(u.target.base+16,2),(u.target.base+12,r),
+        (u.target.base+8,f),(u.target.base+4,o)])
     return s!"trap {k} {o} {f} {r}"
   | _ => none
 
@@ -139,6 +140,7 @@ for (const input of inputs) {
   } catch (e) {
     if (!(e instanceof WebAssembly.RuntimeError && e.message === 'unreachable')) throw e;
     const view = new DataView(ex.memory.buffer), p = ex.__blood_last_trap_ptr();
+    if (view.getUint32(p+16,true) !== 2) throw new Error('instance still active');
     console.log('trap ' + [0,4,8,12].map(i => view.getUint32(p+i,true)).join(' '));
   }
   if (bytes[1048576] !== saved || !padding.every(b => b === 0xa5))
@@ -166,7 +168,7 @@ private def wabt (path : System.FilePath) (name : String) (args : List Nat)
       require s!"WABT trapped stack pointer {name}: {sets}" (sets == [s!"${g}, {sp}"])
     let stores := (output.splitOn "\n").filterMap fun line =>
       (line.splitOn " | i32.store ")[1]?
-    let want := ((expected.splitOn " ").drop 1).zipIdx.map fun (v,i) =>
+    let want := ((expected.splitOn " ").drop 1 ++ ["2"]).zipIdx.map fun (v,i) =>
       s!"$0:0+${u.target.base+4*i}, {v}"
     require s!"WABT trap {name}: {stores}" (output.endsWith "=> error: unreachable executed" && stores == want)
   else require s!"WABT {name}: {output}" (output.endsWith ("=> i32:" ++ expected))
@@ -201,16 +203,16 @@ private def differential (path : System.FilePath) (external : Bool) (bs : Bytes)
 -- changed handler as well as shifts, both bounds, both select arms,
 -- a one-byte caller overwrite, cleanup, the peeled IV and the stride.
 private def editsWasm : List (String × Nat × Nat × Nat) := [
-  ("lower",0xa39,0x71,0x72),("lower",0xa40,1,2),("lower",0xa49,3,1),("lower",0xa60,4,3),
-  ("lower",0xa4f,2,3),("lower",0xa66,0x49,0x4b),
-  ("mark",0xa9b,0x80,0x81),("mark",0xac5,0x80,0x81),("mark",0xaed,0x3a,0x36),
-  ("mark",0xaef,0,1),("mark",0xaf5,1,2),("mark",0xb08,0x80,0x81),("mark",0x9bc,0,1),
-  ("mix",0xb38,1,2),("mix",0xb47,0x7f,0x7e),("mix",0xb50,0x4f,0x49),
-  ("pack",0xbc3,3,2),("pack",0xbd2,7,6),("pack",0xbd4,0x74,0x76),("pack",0xbde,1,2),
-  ("scan",0xcdd,4,8)]
+  ("lower",0xf73,0x71,0x72),("lower",0xf7a,1,2),("lower",0xf83,3,1),("lower",0xf9a,4,3),
+  ("lower",0xf89,2,3),("lower",0xfa0,0x49,0x4b),
+  ("mark",0xfc9,0x80,0x81),("mark",0xfef,0x80,0x81),("mark",0x1017,0x3a,0x36),
+  ("mark",0x1019,0,1),("mark",0x101f,1,2),("mark",0x1032,0x80,0x81),("mark",0xeee,0,1),
+  ("mark",0xef7,2,1),("mix",0x105a,1,2),("mix",0x1069,0x7f,0x7e),("mix",0x1072,0x4f,0x49),
+  ("pack",0x10dd,3,2),("pack",0x10ec,7,6),("pack",0x10ee,0x74,0x76),("pack",0x10f8,1,2),
+  ("scan",0x11e3,4,8)]
 
 -- Shift the store's i32.const 8 to 9, so the final byte lands at top.
-private def paddedEdits : List (String × Nat × Nat × Nat) := [("mark200",0x9d1,8,9)]
+private def paddedEdits : List (String × Nat × Nat × Nat) := [("mark200",0xf01,8,9)]
 
 private def mutate (dir : System.FilePath) (external : Bool) (bs : Bytes)
     (units : List (String × Subject)) (changes : List (String × Nat × Nat × Nat)) : IO Unit := do
@@ -223,7 +225,7 @@ private def mutate (dir : System.FilePath) (external : Bool) (bs : Bytes)
       (Oath.Wasm.LLVM.Loops.compare other u.target e (u.spec m) u.area).isNone)
     require s!"{name} regenerated sidecar {i}" (!(← replay ⟨bs,[u]⟩ other))
     if external then validateFile (dir / s!"edit-{i}.wasm") other
-    if i == 0xaef || i == 0x9d1 then
+    if i == 0x1019 || i == 0xf01 then
       let some mem := (load other).bind Instance.memory | throw (IO.userError name)
       let some s := invoke other e [.word u.area.size,.word 0] mem | throw (IO.userError name)
       let some after := (run 12000 s).bind (·.store.memory) | throw (IO.userError name)
@@ -243,15 +245,15 @@ private def reject (dir : System.FilePath) (external : Bool) (bs unrolled : Byte
   let lower ← get units "lower"
   let partialEdit := {lower with release := {lower.release with requests := (edits "lower").take 2}}
   require "incomplete edit set" (!(← replay ⟨bs,[partialEdit]⟩ bs))
-  let sibling := bs.set 0xc4b 3
-  require "unselected peek changed" (bs[0xc4b]? == some 2 && (validate sibling).isSome &&
+  let sibling := bs.set 0x115d 3
+  require "unselected peek changed" (bs[0x115d]? == some 2 && (validate sibling).isSome &&
     (lower.prove bs sibling).isSome && !(← replay ⟨bs,[lower]⟩ sibling))
   if external then validateFile (dir / "sibling.wasm") sibling
 
 def tests : IO Unit := IO.FS.withTempDir fun dir => do
   let external := (← IO.getEnv "OATH_WASM_TOOLS") == some "1"
   let before::after::unroll::rows ← capture "release.hex"
-    "923310cb8188f6ecc08d5fe3ae1f101851e54963b4865bf20ab701b5a0aa845c" | throw (IO.userError "release")
+    "ce942ee7c5dcd8d094eca87f50fc68a3725effca6c065a6373491d090e49413e" | throw (IO.userError "release")
   let old ← raw before
   let new ← raw after
   let units ← subjects rows
@@ -262,7 +264,7 @@ def tests : IO Unit := IO.FS.withTempDir fun dir => do
   mutate dir external new units editsWasm
   reject dir external new (← raw unroll) units
   let stock::links ← capture "padded/release.hex"
-    "7fc76460175e7bfeb1e399dba80040defa595369dd04fd46e744c1885ba8a264" | throw (IO.userError "padded")
+    "b2b98cf35cc32df6db57ac08aaff0b777fcb94cd914faa367482407936e37bd2" | throw (IO.userError "padded")
   let padded ← raw stock
   let extra ← subjects links
   require "LLVM padded array links" (extra.length == 2 && (← replay ⟨padded,extra.map Prod.snd⟩ padded))

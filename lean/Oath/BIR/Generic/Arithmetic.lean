@@ -2,7 +2,7 @@ import Oath.BIR.Generic.Representation
 
 /- The result of checked arithmetic is characterized by decoded values.
    The wrapping opcodes instead preserve the low bits of the full result.
-   v32 has no wrapping division or remainder opcode. -/
+   v33 has no wrapping division or remainder opcode. -/
 namespace Oath.BIR.Generic
 
 set_option backward.match.sparseCases false

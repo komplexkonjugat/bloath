@@ -1,7 +1,7 @@
 import Oath.BIR.Generic.Entry
 import Oath.BIR.Generic.SafetySound
 
-/- The original v32 image and the bind.Pack plan are separate inputs.
+/- The original v33 image and the bind.Pack plan are separate inputs.
    The plan cannot provide instructions, edges, parameter bounds or
    comparison provenance. The layout echo is checked before use. -/
 namespace Oath.BIR.Generic.Safety

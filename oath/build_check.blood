@@ -365,7 +365,7 @@ fn Project.check_units(pr: Project, mut tool: Compiler, mut read: QueryRead, lin
     let k = tool.lib.key
     let library = blood.Hash { a: k.a,b: k.b,c: k.c,d: k.d }
     let checked = CheckedBuild {}
-    if pr.translation { checked.runtime = translation_runtime(prog,link,scope,read.mounted_std)? }
+    if pr.translation { checked.runtime = translation_runtime(prog,link,scope,read.mounted_std,mut read.cs)? }
     for row in functions {
         if !scope.members.contains(row.id) { continue }
         let root = scope.roots.get_view(row.id)

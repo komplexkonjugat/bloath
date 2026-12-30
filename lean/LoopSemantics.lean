@@ -3,7 +3,7 @@ import ScalarReplay
 import Checks.Loops
 
 /- Reduce the independent reader and statement comparisons on literal
-   v32 octets. The final execution results have no checker premises. -/
+   v33 octets. The final execution results have no checker premises. -/
 open Oath Oath.BIR Checks Generic LoopCertificates
 set_option maxRecDepth 200000
 set_option maxHeartbeats 150000000

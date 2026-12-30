@@ -106,30 +106,30 @@ def refused : Bool :=
   (decodeElf (fixture.extract 0 340) (ascii "twice")).isNone &&
   mutations.all (fun (i,b) => (decodeElf (fixture.setIfInBounds i b.toUInt8) (ascii "twice")).isNone)
 
-/- Real Blood 0.0.26, LLVM 21, Linux x86-64, --emit cdylib --opt 3.
-   The package exports just `@export("twice") pub fn twice(x: u32) -> u32 { x + x }`.
+/- Real Blood 0.0.27, LLVM 21, Linux x86-64, --release --emit cdylib --opt 3.
+   The example package exports just `@export("twice") pub fn twice(x: u32) -> u32 { x + x }`.
    Keep the independently measured coordinates here instead of shipping
    the runtime binary. Supply the complete file via OATH_X64_TWICE. -/
 def bloodTwice (a : Bytes) : Bool :=
   (decodeElf a (ascii "twice") 0x100000).any fun e =>
-    a.size == 84128 && e.layout.sections.length == 31 && e.layout.loads.length == 4 &&
-    e.executable.map (·.source.addr) == [0x33c4,0x33e0,0x3400,0x14b80] &&
-    e.constants.map (·.source.addr) == [0xf30,0x14e8,0x1ba4,0x2358,0x2378] &&
+    a.size == 84256 && e.layout.sections.length == 31 && e.layout.loads.length == 4 &&
+    e.executable.map (·.source.addr) == [0x3464,0x3480,0x34c0,0x14c00] &&
+    e.constants.map (·.source.addr) == [0xf30,0x14e8,0x1be8,0x23fc,0x2418] &&
     decide (e.exports.map Symbol.name = ["blood_thread_enter","blood_thread_leave","blood_last_trap_code",
       "blood_last_trap_msg","blood_cdylib_last_trap","twice"].map ascii) &&
     e.exports.map (fun y => (y.value,y.size)) ==
-      [(0x4770,13),(0x4780,15),(0x4790,24),(0x47b0,25),(0x47d0,32),(0x6fb0,267)] &&
+      [(0x4840,13),(0x4850,15),(0x4860,24),(0x4880,25),(0x48a0,32),(0x7080,267)] &&
     e.symbols.length == 49 && e.relocations.map (·.kind) ==
       [16] ++ List.replicate 36 6 ++ List.replicate 7 7 ++ [8,8,8] &&
-    e.relocations.map (·.site) == [0x15df8] ++ (List.range 36).map (fun i => 0x15e08+i*8) ++
-      (List.range 7).map (fun i => 0x15f40+i*8) ++ [0x15c18,0x15c20,0x16f78] &&
-    service e 0x15eb8 none "_setjmp" && service e 0x15f58 (some 0x14bc0) "memset" &&
-    service e 0x15f70 (some 0x14bf0) "__tls_get_addr" &&
+    e.relocations.map (·.site) == [0x15e78] ++ (List.range 36).map (fun i => 0x15e88+i*8) ++
+      (List.range 7).map (fun i => 0x15fc0+i*8) ++ [0x15c98,0x15ca0,0x16ff8] &&
+    service e 0x15f38 none "_setjmp" && service e 0x15fd8 (some 0x14c40) "memset" &&
+    service e 0x15ff0 (some 0x14c70) "__tls_get_addr" &&
     e.boundaries.length == 68 && e.branchTargets ==
-      [0x7074,0x704c,0x7062,0x7093,0x709f,0x7009,0x7009,0x7060,0x7060] &&
-    e.boundaries.any (fun b => b.addr == 0x7013 && (b.edge matches .indirect 0x15eb8)) &&
-    e.boundaries.any (fun b => b.addr == 0x7093 && (b.edge matches .reference 0x1ba4)) &&
-    e.boundaries.any (fun b => b.addr == 0x709a && (b.edge matches .call 0x3a10))
+      [0x7144,0x711c,0x7132,0x7163,0x716f,0x70d9,0x70d9,0x7130,0x7130] &&
+    e.boundaries.any (fun b => b.addr == 0x70e3 && (b.edge matches .indirect 0x15f38)) &&
+    e.boundaries.any (fun b => b.addr == 0x7163 && (b.edge matches .reference 0x1be8)) &&
+    e.boundaries.any (fun b => b.addr == 0x716a && (b.edge matches .call 0x3ad0))
 
 theorem reads :
     Bytes.u8 #[0x80] 0 = some 128 ∧ Bytes.u16 #[1,2] 0 = some 513 ∧

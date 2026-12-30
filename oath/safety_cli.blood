@@ -363,7 +363,7 @@ fn SafetyReview.inventory(mut s: SafetyReview, f: compiler.BirFunction, types: V
                                                 open.contains(root))]
     }
     for b in f.blocks {
-        // The terminator follows the last instruction in the v32 frame.
+        // The terminator follows the last instruction in the v33 frame.
         let end = OptSite { definition: f.def, frame, block: b.id.to_u64(), instruction: b.insts.len() }
         match b.term {
             .Trap { kind: .RequiresViolation, origin } if entry == .Some(f.def) && entry_requirement(f,source,b.id,origin) => {}

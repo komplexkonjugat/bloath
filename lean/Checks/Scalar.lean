@@ -27,13 +27,13 @@ def envelope (dir : System.FilePath) (name : String) (blocks : Nat) : IO (List N
   for i in [:bytes.length] do
     require s!"{name}: prefix {i}" (Generic.V31.decodeModule (bytes.take i)).isNone
   let padded := bytes.take 5 ++ [128+bytes[5]!,0] ++ bytes.drop 6
-  for bad in [bytes.set 0 0, bytes.set 3 2, bytes.set 4 30, bytes.set 4 31, bytes.set 4 33,
+  for bad in [bytes.set 0 0, bytes.set 3 2, bytes.set 4 30, bytes.set 4 31, bytes.set 4 32, bytes.set 4 34,
               bytes.set 6 256, padded, bytes ++ [0], List.replicate 65537 0] do
-    require s!"{name}: malformed v32 framing" (Generic.V31.decodeModule bad).isNone
+    require s!"{name}: malformed v33 framing" (Generic.V31.decodeModule bad).isNone
   return bytes
 
 -- Locate the packed frame after the variable-length target and reference
--- hashes. Mutation offsets below are local to the pinned v32 test functions.
+-- hashes. Mutation offsets below are local to the pinned v33 test functions.
 def frameStart (bytes : List Nat) (regs : Nat) : IO Nat := do
   let indices := bytes.zipIdx.filterMap fun (b,i) =>
     if b == 178 && (bytes.drop (i+1)).take 2 == [1,regs] then some i else none
@@ -215,6 +215,6 @@ def scalarTests (r : Runner) (dir : System.FilePath) : IO Unit := do
   doubleTests r dir
   remainingTests r dir
   midpointTests r dir
-  IO.println "Checked three v32 envelopes, 65536 remaining inputs, malformed frames, guard and branch faults"
+  IO.println "Checked three v33 envelopes, 65536 remaining inputs, malformed frames, guard and branch faults"
 
 end Checks

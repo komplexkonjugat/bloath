@@ -9,7 +9,7 @@ namespace Checks.Direct
 open Oath Oath.BIR
 
 private def host := "x86_64-unknown-linux-gnu"
-private def pin := "5c478744e0dd6130ab1ee13568a23fed4de592179c4a0b8c1659dead761295bb"
+private def pin := "38f421d541adaf2eff6f6e04f8907e095c5d11a3c3045ae546928a47efd9ca5e"
 private def original := "oath_input:probe.original"
 private def copy := "oath_input:probe.copy"
 private def extent := "oath_input:probe.extent"
@@ -163,7 +163,7 @@ private def marked (r : Runner) (lean blood : String) : IO Unit := do
 -- No claim interpretation for either algorithm. The request names just
 -- the two entries, the ABI, the domain, and a concrete admission witness.
 private def primes (r : Runner) (dir : System.FilePath) : IO Unit := do
-  let hash := "858bd8de4bdb2c3201daf80298bcc9766a7682643f84ed885a0edd5597018421"
+  let hash := "63e995392ccd1247ef783df76576b928d1bf0313f48c26460f114960c9e3e1f4"
   let trial := "oath_input:direct.trial"
   let packed := "oath_input:demo.packed"
   let mask := "oath_input:demo.mask"
@@ -190,7 +190,7 @@ private def primes (r : Runner) (dir : System.FilePath) : IO Unit := do
   let run : Generic.Application := {wire := u,other := a,budget := 512,steps := 512}
   let point : Generic.Selection := ⟨.difference,.signed 9,some (.signed 6),some q.interval⟩
   let verify := Pin.verify (.counterexample (.reference bad a 9 4 failure)) point hash
-  require "direct v32 counterexample: shared reconstruction work and independent execution steps"
+  require "direct v33 counterexample: shared reconstruction work and independent execution steps"
     (verify run g && !verify {run with budget := 256} g && !verify {run with steps := 0} g &&
       !verify {run with wire := b} g)
   require "direct prime OCV2 checks the reference theorem and re-evaluates both sides"

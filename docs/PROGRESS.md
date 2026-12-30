@@ -1,4 +1,4 @@
-# Blood Oath 0.7.4: verification report
+# Blood Oath 0.7.5: verification report
 
 The [worked example](OPTIMIZATION.md) starts with a reviewed trial
 division function in `oath.lock`. Its replacement uses a packed sieve.
@@ -6,9 +6,9 @@ The proof covers all 10,000,001 permitted inputs. A project build removes
 both bounds checks on reads and the overflow check on the count. The
 entry guard still rejects larger inputs. See the [emitted code](BENCHMARKS.md#proof-directed-optimization).
 
-Blood Oath targets [Blood 0.0.26](https://github.com/anomalyco/blood/tree/v0.0.26),
-revision `5e39bf1df33b6f948a10ad29dc8060682bf0233d`. The compiled Blood
-intermediate representation is [BIR v32](https://github.com/anomalyco/blood/blob/v0.0.26/compiler/bir/bir.blood#L1-L4).
+Blood Oath targets [Blood 0.0.27](https://github.com/anomalyco/blood/tree/v0.0.27),
+revision `635fdfc3b31d20361847ba01d5da6d3fd8193937`. The compiled Blood
+intermediate representation is [BIR v33](https://github.com/anomalyco/blood/blob/v0.0.27/compiler/bir/bir.blood#L1-L4).
 The verification model remains `oath-bir-v4`.
 
 **On upgrade, regenerate linked Certificates, Counterexamples and caches.**
@@ -18,13 +18,29 @@ oath hash. The hash includes the compiled BIR, which changed in this release.
 
 ## What changed since 0.7.0
 
-### 0.7.4: Blood 0.0.26 support
+### 0.7.5: Blood 0.0.27 support
 
-Set `toolchain: "0.0.26"` in `workspace.blood` or the standalone
+Set `toolchain: "0.0.27"` in `workspace.blood` or the standalone
 `package.blood`. [Proof commands](../oath/compiler_tests.blood) require
 an exact match, even with a cached Certificate and `--budget 0`.
-The [49-line compiler patch](../integration/blood-0.0.26.patch) keeps
-the same two changes: expose the driver and recognize `@oath`.
+The [49-line compiler patch](../integration/blood-0.0.27.patch) keeps
+the same two changes: expose the driver and recognize `@oath`. Only
+the starting line of the driver patch moved.
+
+Blood's [upgrade notes](https://github.com/anomalyco/blood/blob/v0.0.27/releases/pending/v0.0.27.upgrade.md#L43-L48)
+describe the compiler cache change from 43 to 47. `FORM_VERSION` and
+`SLOT_FORM_VERSION` remain at 5. BIR v33 removes `CellDrop` from slot ownership
+without changing the instruction tags. The [independent reader](../lean/Oath/BIR/Generic/Frames.lean)
+checks both slot declarations and frame plans. The [controls](../lean/Checks/Envelopes.lean)
+reject the removed tag and a pair of v32 envelopes. The Proof Kernel,
+checking limits and supported operations are unchanged.
+
+With link-time optimization (LTO), Blood now [inspects attached functions](https://github.com/anomalyco/blood/blob/v0.0.27/compiler/emit/direct/leaves/plan.blood#L637-L647)
+when checking exports and emits only the owning definitions. Native
+builds with `--lto off` can still emit copies for inlining. WebAssembly
+release builds require LTO.
+
+### 0.7.4: Blood 0.0.26 support
 
 The [BIR readers](BRIDGE.md) check the new function role. Only ordinary
 functions are supported. The [project builder](../oath/build_emit.blood)
@@ -123,7 +139,7 @@ return to the caller, and exactly which byte a bounds edit changes.
 The [ecosystem measurements](BENCHMARKS.md#ecosystem-hardening-and-optimization-071)
 show where the checker still leaves operations open.
 
-The separate `--opt` command still checks one proposed edit.
+Repeat `--opt` to check a batch of proposed edits.
 Its exit code describes the proof. [CI requiring a changed executable](OPTIMIZATION.md#require-an-optimized-build-in-ci)
 must also check the optimization report and file digest.
 
@@ -200,7 +216,7 @@ a hole or a proof that assumes a narrower domain gives `UNKNOWN`.
    images and require the same edits to produce the second from the first.
 4. **Emit and publish.** The [emitter](../oath/build_emit.blood) checks
    that stock proof inference stops at an authorized new annotation.
-   It replaces the matching LLVM definition and every attached copy.
+   It replaces the matching LLVM definition and every emitted copy.
    The build links privately and [rechecks the inputs](../oath/build_inputs.blood)
    before replacing the output.
 
@@ -236,7 +252,7 @@ Lean 4 checks the [independent soundness proofs](../lean/README.md).
   of steps. A validated disagreement excludes every accepted agreement
   proof for those programs and that oath.
 - **[Preservation](../lean/README.md#batch-preservation).** The
-  v32 decoder retains instruction locations for the whole batch. Normal termination of the original rules
+  v33 decoder retains instruction locations for the whole batch. Normal termination of the original rules
   out a failing guard on every reachable visit, including after a loop
   back edge or a return to a caller. The edited run reaches the same
   states and result. [Release correspondence](../lean/Oath/BIR/Release.lean)
@@ -248,7 +264,7 @@ Lean 4 checks the [independent soundness proofs](../lean/README.md).
   origin before visiting any edit.
   [Immutable.Total.adequate](../lean/Oath/BIR/Generic/ImmutableTotal.lean)
   covers the read-only export on every represented call.
-- **[Simultaneous edits](../lean/Oath/BIR/Generic/Batch.lean).** The v32
+- **[Simultaneous edits](../lean/Oath/BIR/Generic/Batch.lean).** The v33
   reader handles 128 operation tags and six terminators. The [machine](../lean/Oath/BIR/Generic/Machine.lean)
   tracks scoped memory and loans. Unmodeled instructions make open
   requests with arbitrary replies. `Batch.sound` requires a valid batch
@@ -265,7 +281,7 @@ Lean 4 checks the [independent soundness proofs](../lean/README.md).
   or a borrowed vector element, they relate the index check to the
   current length. [Decoder controls](../lean/Checks/Multisite.lean) reject
   mismatched ownership, layouts, operand widths and SIMD masks.
-  The new v32 lane tags 20 and 21 and binary tags 37 through 39
+  Lane tags 20 and 21 and binary tags 37 through 39
   remain opaque requests with no editable fields. The reader rejects
   lane tag 22 and binary tag 40, including in lane binary operations.
 
@@ -311,38 +327,40 @@ independent BIR execution theorems. See [reduction coverage](../lean/README.md#c
 
 ## Tested
 
-### Local 0.7.4 release verification
+### Local 0.7.5 release verification
 
-We used Blood 0.0.26, LLVM 21.1.8 and Lean 4.37.1 on Linux x86-64.
+We used Blood 0.0.27, LLVM 21.1.8 and Lean 4.37.1 on Linux x86-64.
 The build started with a clean source tree and an empty Blood workspace
-cache. Verdict reuse was disabled. The [paired timings](BENCHMARKS.md)
-for Standalone Check and Source Replay are from 0.7.3.
+cache. Verdict reuse was disabled. We [timed Standalone Check and Source Replay](BENCHMARKS.md)
+on five programs in the extracted archive.
 
 | Check | Result |
 |---|---|
-| Local archive | 144,097,911 bytes, 463 files. The archive SHA-256 and [three checksum lists](#reproduction) matched. The extracted proofs were byte-identical to the installed copies. |
+| Local archive | 149,021,781 bytes, 465 files. The clean and incremental builds produced byte-identical archives. The [three checksum lists](#reproduction) passed, and the extracted proofs matched the installed copies. |
 | [Blood workflow](../integration/verify.blood) | Zero lint findings. All **111 VM** and **427 native** tests passed, including the installed command tests, with no cached, skipped, refused or omitted tests. All 56 proof benchmark and 56 Replay samples passed the work and size checks. |
 | [Standalone Check](../lean/Verify.lean) | The independent Lean reference checker accepted 24 modules and 35 graphs, refused each at zero fuel and rejected requests above the limits. The Blood and Lean CLIs agreed on **1,975 pairs**, including mutations with recomputed checksums. |
 | [Independent BIR checks](BRIDGE.md#independent-scalar-validation) | 38 files, 27 distinct envelopes. These include seven reference/candidate pairs and seven refuted cases. |
 | [Lean audit](../lean/Audit.lean) | 12,177 declarations. Nine small checker reductions share an allowance of 4,608 ticks. The [refusal suite](../lean/Refusal.lean) uses 512 of 512 steps and 7,764 of 8,192 literal bytes including the mixed instruction stream. |
 
-Both Lean runs produced the same audit and CLI comparison counts.
-The [external checker](../lean/External.lean) reported zero errors in all
-four `nanoda` checks. The number of constructive theorem roots rose from
-117 in 0.7.3 to 119 in 0.7.4. These proofs use only `propext` and `Quot.sound`
-as axioms. The aggregate also uses `Classical.choice`.
+We checked the [default and full exports](../lean/External.lean) from the
+same clean Lean build. All four `nanoda` checks passed. The constructive
+proofs use only `propext` and `Quot.sound` as axioms. The aggregate also
+uses `Classical.choice`.
 
-| `Verify.lean` options | Constructive proofs | Aggregate |
+| Export | Constructive proofs | Aggregate |
 |---|---:|---:|
-| `--external` | 119 roots / 3,137 declarations | 460 roots / 10,816 declarations |
-| `--external --full-artifacts` | 119 roots / 3,137 declarations | 547 roots / 12,024 declarations |
+| Default | 119 roots / 3,137 declarations | 460 roots / 10,816 declarations |
+| `--full-artifacts` | 119 roots / 3,137 declarations | 547 roots / 12,024 declarations |
 
 All 20 [kernel replay units](../lean/README.md#real-proofs-by-lean-kernel-reduction)
-stayed below the 3,670,016 KiB resident memory limit. `CallContract` had
-the highest peak at 3,460,112 KiB.
+stayed below the 3,670,016 KiB resident memory limit. `Refusal` peaked
+at 1,376,984 KiB. Of the 19 additional units in `--full-artifacts`,
+`CallContract` had the highest peak at 3,442,524 KiB.
 
 ### Installed commands
 
+- Stock Blood and the embedded driver each ran all 27 tests from Blood's
+  unmodified `pkg/core` in separate temporary projects.
 - The [CLI test](../integration/cli_tests.blood#L130) checks that `prove`
   selects only the marked function beside a struct and a trait called
   `oath`. Both `check` and `prove` report `UNKNOWN` for `@oath` on the struct.
@@ -373,7 +391,8 @@ the highest peak at 3,460,112 KiB.
 - **Pinned sieve.** The native and WebAssembly project builds remove
   the two load checks and one addition check. `prime.so` and `prime.wasm`
   both returned 4 for 9 and 664,579 for 10,000,000. Both trapped at
-  10,000,001. The native library reported trap code 5.
+  10,000,001 with trap code 5. Blood 0.0.27 [retires the WebAssembly instance](https://github.com/anomalyco/blood/blob/v0.0.27/releases/pending/v0.0.27.upgrade.md#L66)
+  after a trap. Start a fresh instance for subsequent calls.
 - **Binary search.** The `search.wasm` build removed the load check and
   the addition check. On `[1, 4, 4, 9]`, the export returned positions
   0, 1, 3 and 4 for keys 0, 4, 7 and 10. Both WebAssembly examples passed
@@ -385,9 +404,10 @@ the highest peak at 3,460,112 KiB.
   and still traps at index 64. Marking `mix.run` makes its incomplete
   proof mandatory. The build returns `UNKNOWN` and preserves the binary.
 - **Copies in other shards.** The [project tests](../integration/project_tests.blood)
-  check the indexed load and addition in two search helpers, including
-  the copies available for inlining. They also check unchanged branch
-  weights, denial paths and division checks.
+  capture the LLVM IR sent to Clang. Native `--lto off` checks both
+  search helpers and their inlining copies. Native and WebAssembly
+  `--lto thin` check both owners and require zero emitted copies.
+  Separate guarded remainders exercise numbered and inline branch weights.
 - **Matched builds.** The [project tests](../integration/project_tests.blood)
   compare `build --compare` with independent stock and optimized builds on
   Linux x86-64 and WebAssembly. The [single-site tests](../integration/optimization_tests.blood)
@@ -407,7 +427,7 @@ the highest peak at 3,460,112 KiB.
    including translation of local bounds to arithmetic obligations.
    The differential tests leave implementation equivalence unproved.
 3. **Independent checks.** The BIR theorems use an independent decoder and
-   the formal v32 semantics. They rely on the interpretation of that
+   the formal v33 semantics. They rely on the interpretation of that
    machine, identification of the inputs, reification, export and the
    checking kernels. Compiled checks also rely on Lean's compiler and runtime.
 4. **Executables.** Wasm branch pruning, definition placement, LLVM and
@@ -419,8 +439,10 @@ the highest peak at 3,460,112 KiB.
 
 Start from a clean checkout with the [native prerequisites](../README.md#get-started),
 Clang, LLD and `wasm-ld` on `PATH`. For an offline build put the pinned
-source archive at `build/blood-0.0.26.tar.gz`. The [bootstrap](../integration/build.blood)
-checks its SHA-256. Use a new private Blood workspace cache outside the
+source archive at `build/blood-0.0.27.tar.gz`. The [bootstrap](../integration/build.blood)
+checks its SHA-256:
+`3ee75624f7cc9f10e8790c4fe3839314e252ad5e0d8a8aa97f00e43e10f960ba`.
+Use a new private Blood workspace cache outside the
 checkout, with an absolute path and no `.` or `..` segments.
 
 ```sh
@@ -443,7 +465,7 @@ Verify the archive as in the [Blood workflow](../.github/workflows/verify.yml):
   set -eu
   version=$(sed -nE 's/^pub const VERSION: str = "([0-9.]+)"$/\1/p' oath/version.blood)
   cd build
-  archive="blood-oath-$version-blood-0.0.26-x86_64-unknown-linux-gnu.tar.gz"
+  archive="blood-oath-$version-blood-0.0.27-x86_64-unknown-linux-gnu.tar.gz"
   sha256sum -c "$archive.sha256"
   tar -xzf "$archive" blood-oath/proofs
   cd blood-oath
@@ -469,7 +491,7 @@ For [individual program proofs](#proofs-for-individual-programs), add
 `--full-artifacts` after `--external`. For a baseline and optimized binary, use
 the [comparison commands](BENCHMARKS.md#proof-directed-optimization) with a new
 output directory. The [offline guide](OFFLINE.md) reproduces the linked
-results from the archive. The three checksum lists for the local 0.7.4
+results from the archive. The three checksum lists for the local 0.7.5
 archive cover **163 files and 4,992,281 bytes** without overlap:
 
 | List under `proofs/` | Contents | Files | Bytes |
@@ -480,27 +502,30 @@ archive cover **163 files and 4,992,281 bytes** without overlap:
 
 ### Build history and Replay
 
-These identifiers belong to the local 0.7.4 build:
+These identifiers belong to the local 0.7.5 build:
 
 ```text
-archive SHA-256         83237ce5bfa8139133652d1b711681c63ab0679aa611efb50f89cb277d7b75dc
-bin/blood-oath SHA-256  1956b1775aa9b399267bbca42057008666482f2d23cce140e375cb31d3e5b9c6
-compiler_image          2a8eb2b732d47e65f892c717cbd5e886bea733ff300cdff18353cbc18a56ce3c
-std_store               52de6562548ac6af771fb701985f13cbf424b5fe86c59105bb0bf425c0888bff
+archive SHA-256         ff2239c2d1db1e9874ac97b337fc56d9e8978643921866c6f4e1163615f5362a
+bin/blood-oath SHA-256  01b5dcb7a172ecd4014f561796082d3f3ba8956fb113e8ba2438e76372d68e7a
+compiler_image          e1df7105973933944652b4ef0b03a5a93c7ffed4595b74d4c085ed9a252f79f7
+std_store               39a876159ead904341b22ddbb962323accc7084926604f96d853eaac60f6050d
 ```
 
-Compared with 0.7.3, the 56 mathematical files were byte-identical.
-All 38 BIR files changed with the new wire format. The 31 linked
-statement and Certificate pairs and all seven Counterexamples changed
-as well. The oath hashes for mathematical definitions stayed the same.
+Compared with 0.7.4, the 56 mathematical files were byte-identical.
+All 38 BIR files changed at the wire version byte. In 11 of those files,
+Blood also inferred `IntAddNoWrap` for one previously checked addition.
+The [verifier](../oath/trace.blood#L176-L204) still requires a proof
+that the sum fits. The 31 linked statement and Certificate pairs and
+all seven Counterexamples changed as well. The oath hashes for
+mathematical definitions stayed the same.
 
-Keep the [executable and sealed standard library](../oath/compiler.blood#L59-L74)
+Keep the [executable and sealed standard library](../oath/compiler.blood#L71-L81)
 together. The verifier [checks the project's toolchain pin](../oath/selection.blood)
 before proof reuse. Blood's workspace database under `BLOOD_CACHE_DIR`
 is separate from this store and from the Blood Oath evidence cache
 selected with `--cache`.
 
-In the local 0.7.4 run, all 38 Source Replay reports matched the
+In the local 0.7.5 run, all 38 Source Replay reports matched the
 packaged JSON byte for byte: 31 `PROVED` and seven `REFUTED`.
 A cache hit reuses the candidate proof
 or point. The consumer reconstructs the obligations and checks the

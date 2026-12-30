@@ -1,7 +1,7 @@
 import Checks.WasmLLVM
 import Oath.BIR.Pin
 
-/- Blood 0.0.26, LLVM 21. From a copy of Checks/wasm/llvm run
+/- Blood 0.0.27, LLVM 21. From a copy of Checks/wasm/llvm run
    blood-oath build . --release --translation --compare OUT
      --target wasm32-unknown-unknown --lto off --opt 3
    release.hex starts with the entire optimized.wasm (byte-identical to
@@ -28,14 +28,14 @@ private def raw (s : String) : IO Bytes := do
 private def fixture : IO (Bytes × List (String × UnitSpec)) := do
   let data ← IO.FS.readFile "Checks/wasm/llvm/release.hex"
   require "LLVM scalar release capture" (Oath.BIR.Pin.hex (Oath.sha256 data.toUTF8) ==
-    "e54068bc7b480d5a4d1c10ee8b4771639f197e65787e6eb821eeef80928d6d90")
+    "e7ffea3e2a1eed3494b68611a055673f0665488b4385ea5e1a57314380f68b86")
   let first::rows := data.trimAscii.toString.splitOn "\n" | throw (IO.userError "empty release")
   let units ← rows.mapM fun row => do
     let [name,before,after] := row.splitOn " " | throw (IO.userError "release pair")
     let orig ← raw before
     let final ← if after == "=" then pure orig else raw after
     let t : Target := if name == "guarded" then
-        ⟨key name,480129314,key "__blood_last_trap_ptr",1048840⟩ else {symbol := key name}
+        ⟨key name,480129314,key "__blood_last_trap_ptr",1050312⟩ else {symbol := key name}
     return (name,UnitSpec.mk t ⟨orig,final,if name == "wide" then edits else []⟩)
   return (← raw first,units)
 
@@ -69,7 +69,9 @@ private def machine (u : UnitSpec) (s : State) : Option String := do
   | .trapped .unreachable =>
     guard (s.store.poisoned && (s.reuse u.target.symbol [word .i32 0]).isNone &&
       (s.store.invoke u.target.symbol [word .i32 0] true).isNone)
-    let [k,o,f,r] ← (← s.store.memory).record u.target.base | none
+    let m ← s.store.memory
+    let [k,o,f,r] ← m.record u.target.base | none
+    guard (m.load (u.target.base+16) 4 == some 2)
     return s!"trap {k} {o} {f} {r}"
   | _ => none
 
@@ -96,6 +98,7 @@ for (const input of inputs) {
   } catch (e) {
     if (!(e instanceof WebAssembly.RuntimeError && e.message === 'unreachable')) throw e;
     const view = new DataView(ex.memory.buffer), p = ex.__blood_last_trap_ptr();
+    if (view.getUint32(p+16,true) !== 2) throw new Error('instance still active');
     console.log('trap ' + [0,4,8,12].map(i => view.getUint32(p+i,true)).join(' '));
   }
 }
@@ -149,10 +152,11 @@ private def differential (dir : System.FilePath) (external : Bool) (wasm : Bytes
 -- In addition to the complete job, run semantic comparison directly.
 -- A changed handler can fail the sibling check before the walker runs.
 private def mutations : List (String × Nat × Nat × Nat) := [
-  ("wide",0xb47,0x7c,0x7d),("wide",0xb3d,0x82,0x83),("times",0xb31,0x74,0x76),
-  ("plus",0xb08,0x92,0x93),("select_word",0xb0e,2,1),("guarded",0xad1,0x49,0x4b),
-  ("guarded",0xad2,0x0d,0x0c),("guarded",0xadd,0x8b,0x88),("guarded",0xa9b,5,4),
-  ("guarded",0xadb,0,1),("guarded",0xad5,0xa2,0xa3),("guarded",0xa27,0,1)]
+  ("wide",0x1024,0x7c,0x7d),("wide",0x101a,0x82,0x83),("times",0x100e,0x74,0x76),
+  ("plus",0xfe5,0x92,0x93),("select_word",0xfeb,2,1),("guarded",0xfb2,0x49,0x4b),
+  ("guarded",0xfb3,0x0d,0x0c),("guarded",0xfbe,8,7),("guarded",0xf5d,5,4),
+  ("guarded",0xfbc,0,1),("guarded",0xfb6,0xa2,0xa3),("guarded",0xf78,0,1),
+  ("guarded",0xf81,2,1)]
 
 private def recheck (j : Job) (bs : Bytes) : IO Bool := do
   let some h := hints j.targets bs | throw (IO.userError "regenerating LLVM sidecar")
@@ -172,8 +176,8 @@ private def mutate (dir : System.FilePath) (external : Bool) (bs : Bytes)
   let w ← find units "wide"
   let one := {w with release := {w.release with requests := edits.take 1}}
   require "incomplete simultaneous edit" (!(← recheck ⟨bs,[one]⟩ bs))
-  let other := bs.set 0xac6 14
-  require "unselected sibling byte" (bs[0xac6]? == some 15 && (validate other).isSome &&
+  let other := bs.set 0xfa7 14
+  require "unselected sibling byte" (bs[0xfa7]? == some 15 && (validate other).isSome &&
     (w.prove bs other).isSome && !(← recheck ⟨bs,[w]⟩ other))
   if external then wabt (dir / "sibling.wasm") other
   let g ← find units "guarded"

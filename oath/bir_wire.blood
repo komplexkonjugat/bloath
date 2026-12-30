@@ -2,7 +2,7 @@
 /// table. A frame's half-open range excludes its length prefix.
 namespace oath
 
-// Runtime-inclusive safety and descriptor links use the v32 envelope
+// Runtime-inclusive safety and descriptor links use the v33 envelope
 // limit. Compact contract, graph, candidate and release images must also
 // fit the independent Report and immutable Library readers.
 const MAX_BIR_BYTES: u64 = 536870912
@@ -59,8 +59,8 @@ priv fn linked_effects(raw: [u8]) -> compiler.BirFrames fails { Problem } {
 }
 
 fn wire_image(bytes: [u8]) -> WireImage fails { Problem } {
-    let bad = Problem { why: "invalid or noncanonical linked BIR v32 image" }
-    if compiler.WIRE_VERSION != 32 || !wire_size(bytes.len) { fail bad }
+    let bad = Problem { why: "invalid or noncanonical linked BIR v33 image" }
+    if compiler.WIRE_VERSION != 33 || !wire_size(bytes.len) { fail bad }
     let d = compiler.read_envelope_with_frames(bytes,compiler.WIRE_VERSION) ?? fail bad
     let m = d.wire.module
     let n = d.frames.len()
@@ -109,7 +109,7 @@ fn linked_wire(move bytes: Vec<u8>) -> compiler.BirWire fails { Problem } {
 // Coordinates refer to physical frames and logical definition ids. The
 // terminator occupies pc = insts.len(); it never has editable fields.
 fn bir_site(m: compiler.BirModule, frame: u64, block: u64, pc: u64) -> OptSite fails { Problem } {
-    let bad = Problem { why: "invalid v32 execution coordinate" }
+    let bad = Problem { why: "invalid v33 execution coordinate" }
     if frame >= m.functions.len() { fail bad }
     let row = m.functions[frame]
     let f = row.function

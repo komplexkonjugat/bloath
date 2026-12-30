@@ -5,7 +5,7 @@ import Checks.X64StorageExec
 
 /- Load the RX and R pages from the file, supply the relocated GOT and
    thread state, and call both exports. Each case starts with a stale
-   code of five. x64prime-bir.hex is the Blood 0.0.26 v32 link of
+   code of five. x64prime-bir.hex is the Blood 0.0.27 v33 link of
    release-examples/prime_count_reference.blood (limit 10,000,000). -/
 namespace Checks.X64SharedExec
 open Oath.X64 Oath.X64.Structural Oath.X64.Structural.DSO
@@ -93,7 +93,7 @@ def tests (fixtureBytes : String → IO (List Nat)) : IO Unit := do
   require "x86-64: wrapper, active unwind, guard and sNaN" (ready && pending && bypass && elision)
   for (fixture,calls) in fixtures do
     let bir ← fixtureBytes fixture
-    let some m := V31.decodeModule bir | throw (IO.userError s!"v32: {fixture}")
+    let some m := V31.decodeModule bir | throw (IO.userError s!"v33: {fixture}")
     let some (p,t) := DSO.compile m | throw (IO.userError s!"x86-64 plan: {fixture}")
     let some elf := DSO.emit bir | throw (IO.userError s!"ELF64: {fixture}")
     require s!"ELF64: {fixture}" (decide (Supported m ∧ WellFormed m) && validate m elf &&

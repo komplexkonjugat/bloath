@@ -1,7 +1,6 @@
-# Blood Oath 0.7.4: benchmark history
+# Blood Oath 0.7.5: benchmark history
 
-Blood Oath 0.7.4 targets Blood 0.0.26 and BIR v32. The paired timings
-below are from 0.7.3 with Blood 0.0.25. We have no new timings for 0.7.4.
+We measured Blood Oath 0.7.5 with Blood 0.0.27 and BIR v33.
 See the [verification report](PROGRESS.md#tested) for current checks.
 
 <a id="repeatable-costs"></a>
@@ -13,13 +12,13 @@ the [pinned sieve](OPTIMIZATION.md), Replay includes both implementations.
 
 | Program | Certificate bytes | Standalone Check | Source Replay | Independent Lean reference checker |
 |---|---:|---:|---:|---|
-| [Byte midpoint](../examples/midpoint.blood) | 15,218 | 1.587 ms | 168.203 ms | Accepted |
-| [First true](../examples/first.blood) | 17,731 | 1.789 ms | 167.968 ms | Accepted |
-| [Binary search](../release-examples/search/export.blood) | 81,893 | 5.891 ms | 164.580 ms | Accepted |
-| [Trial division](../release-examples/prime_count_reference.blood) | 58,824 | 5.395 ms | 285.500 ms | Accepted |
-| [Packed sieve with `oath.lock`](../release-examples/prime/prime_count_efficient.blood) | 102,241 | 11.561 ms | 300.761 ms | Accepted |
+| [Byte midpoint](../examples/midpoint.blood) | 15,218 | 1.692 ms | 134.797 ms | Accepted |
+| [First true](../examples/first.blood) | 17,731 | 1.882 ms | 134.737 ms | Accepted |
+| [Binary search](../release-examples/search/export.blood) | 81,893 | 6.041 ms | 137.156 ms | Accepted |
+| [Trial division](../release-examples/prime_count_reference.blood) | 58,824 | 5.503 ms | 231.106 ms | Accepted |
+| [Packed sieve with `oath.lock`](../release-examples/prime/prime_count_efficient.blood) | 102,241 | 11.525 ms | 245.417 ms | Accepted |
 
-We timed the commands in the extracted **0.7.3** archive on logical CPU 10
+We timed the commands in the extracted **0.7.5** archive on logical CPU 10
 with `taskset -c 10`. Each time is the median wall time of seven fresh
 processes after one warm-up, with `env -i PATH=/nonexistent`, `--json` and
 no evidence cache. We reversed the order of the ten commands on alternate
@@ -198,16 +197,16 @@ Three rewrites return fallback values on inputs where the original can trap:
 
 <a id="kernel-replay"></a>
 
-Linux x86-64, AMD Ryzen 9 9950X3D, Blood 0.0.25
-(`427981f4d5a53da52eaa1f70b75170bd23c2de46`), Clang and LLD 21.1.8,
+Linux x86-64, AMD Ryzen 9 9950X3D, Blood 0.0.27
+(`635fdfc3b31d20361847ba01d5da6d3fd8193937`), Clang and LLD 21.1.8,
 Lean 4.37.1. The [verification report](PROGRESS.md#tested) describes
 the independent checks and [reproduction steps](PROGRESS.md#reproduction).
-The paired Check and Replay measurements used this local 0.7.3
+The paired Check and Replay measurements used this local 0.7.5
 executable and sealed standard library:
 
 ```text
-archive SHA-256         4bf7d0758f0f392f37ca71b4ddc85a3ac9dc2fc88641cfda9bc83301c2908766
-bin/blood-oath SHA-256  9a7e0e590651c0b6b8393e3edca0cc0cfd9141ba385054f3991cf22569202bc4
-compiler_image          675578304920c5fea83929b2dfd7ab4c8cdce39210f8579f182e59e71d353138
-std_store               3e35cd297fa0ab5f2fbdbb84b79163ffb927852137ce5ef4b89f36b29bd7c85b
+archive SHA-256         ff2239c2d1db1e9874ac97b337fc56d9e8978643921866c6f4e1163615f5362a
+bin/blood-oath SHA-256  01b5dcb7a172ecd4014f561796082d3f3ba8956fb113e8ba2438e76372d68e7a
+compiler_image          e1df7105973933944652b4ef0b03a5a93c7ffed4595b74d4c085ed9a252f79f7
+std_store               39a876159ead904341b22ddbb962323accc7084926604f96d853eaac60f6050d
 ```

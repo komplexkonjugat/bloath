@@ -4,7 +4,7 @@ import Oath.BIR.Generic.Decode
 import Oath.Source
 
 /- Differential checks only. The source elaborator receives no linked
-   types, indices, inferred layouts or names. A v32 link records ordered
+   types, indices, inferred layouts or names. A v33 link records ordered
    field types and representation constraints, not target byte offsets. -/
 namespace Checks.Source.Links
 open Oath.Source
@@ -90,7 +90,7 @@ private def frame (p : Program) (m : Module) (b : Body) : Bool := Id.run do
 
 private def checkLink (name : String) (p : Program) (data : Bytes) : IO Unit := do
   let some m := Oath.BIR.Generic.V31.decodeModule data
-    | throw (IO.userError s!"source: invalid v32 link {name}")
+    | throw (IO.userError s!"source: invalid v33 link {name}")
   let some root := p.bodies.head? | throw (IO.userError "empty closure")
   require s!"{name}: selected entry" (m.target == bytes "x86_64-unknown-linux-gnu" &&
     m.names.lookup m.entry == some (qualified root.sig.symbol))
@@ -150,9 +150,9 @@ def compareLinks (examples : List (String × String × String × Program)) : IO 
       let out := dir / name
       let result ← IO.Process.output {
         cmd := bin,args := #["goals",file,entry,"--safety","--json","--plan-out",out.toString]}
-      require s!"live v32 {entry}: {result.stdout} {result.stderr}" (result.exitCode == 0)
+      require s!"live v33 {entry}: {result.stdout} {result.stderr}" (result.exitCode == 0)
       let data ← IO.FS.readBinFile (out / "original.bir")
       checkLink name p (data.data.toList.map UInt8.toNat)
-  IO.println s!"Checked {examples.length} source/BIR v32 fixtures, live links: {cmd.isSome}"
+  IO.println s!"Checked {examples.length} source/BIR v33 fixtures, live links: {cmd.isSome}"
 
 end Checks.Source.Links

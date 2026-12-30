@@ -55,7 +55,7 @@ def soundShape (k : Graph) :=
   a.k ≤ 3 ∧ a.byte < 256 ∧ 0 < a.size ∧ a.pad+a.size ≤ a.reserve ∧
   a.bottom+a.reserve < 2^32 ∧ a.bottom+a.reserve ≤ k.p.mem.size ∧
   a.capacity < 2^32 ∧ equalityLatch a.stride ∧
-  k.spec.base+16 ≤ k.p.mem.size ∧ a.origin.getD 0xffffffff < 2^32 ∧
+  k.spec.base+20 ≤ k.p.mem.size ∧ a.origin.getD 0xffffffff < 2^32 ∧
   k.spec.physical < 2^32 ∧ a.bottom+a.reserve ≤ k.spec.base
 instance (k : Graph) : Decidable (a.soundShape k) := by unfold soundShape; infer_instance
 
@@ -74,8 +74,8 @@ def atIndex (good : Bool) : Laws :=
   [.test (lt pos (.num a.size)) good,.test (lt (.num (a.size-1)) pos) (!good)]
 
 def denied (p : Image) (spec : Spec) (good : Bool) : Case :=
-  ⟨a.pre good ++ (if good then a.atIndex false else []) ++ recordLaws spec a.origin,
-    .fault 4 a.origin 4 (a.reserved p)⟩
+  ⟨a.pre good ++ (if good then a.atIndex false else []) ++ retireLaws spec a.origin,
+    .fault 4 a.origin 5 (a.reserved p)⟩
 
 def peek (v : Nat) (x : E) : Laws :=
   [.read (.array a.size v) pos x,.load v 1 a.addr x]

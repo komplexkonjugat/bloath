@@ -17,7 +17,7 @@ structure Host where
   volatile : Nat → Volatile
   cleanup : Nat → Nat × Nat
 
-def Host.slots (h : Host) : TrapSlots := ⟨⟨h.tls,0x5c8⟩,0x488,0x434,0x430⟩
+def Host.slots (h : Host) : TrapSlots := ⟨⟨h.tls,0x5d8⟩,0x488,0x434,0x430⟩
 
 structure State where
   cpu : Machine
@@ -36,7 +36,7 @@ def value (a : ABI) (m : Machine) : Option Nat :=
 def unwind (h : Host) (m : ByteMap) (k : Nat) (effects : Nat × Nat) : Option ByteMap := do
   let m ← m.store (h.tls+0x488) 8 0
   let m ← m.store (h.tls+0x430) 4 (k+1)
-  let m ← m.store (h.tls+0x5b8) 4 effects.1
+  let m ← m.store (h.tls+0x5c8) 4 effects.1
   m.store (h.tls+0x30) 1 effects.2
 
 def recover (h : Host) (s : State) (tag : Nat) : Option State := do

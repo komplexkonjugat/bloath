@@ -2,7 +2,7 @@ import KernelReplay
 import Refusal
 import Checks.Translator
 
-/- Reify the entire linked envelopes, including v32 framing and ownership
+/- Reify the entire linked envelopes, including v33 framing and ownership
    metadata. The kernel itself decodes the octets, reconstructs the runs
    and compares the theorem statements and pinned definitions. -/
 open Oath Oath.BIR Checks Generic Certificates

@@ -5,7 +5,7 @@ import Oath.BIR.CheckedRoots
 import Checks.Arrays
 import Lean.Data.Json
 
-/- Exercise the full linked v32 envelopes. Offsets are relative to the
+/- Exercise the full linked v33 envelopes. Offsets are relative to the
    packed function, after variable-length hashes and the frame length. -/
 namespace Checks.CallCertificates
 open Oath Oath.BIR.Generic Oath.BIR.Generic.Scalar
@@ -285,6 +285,6 @@ def tests (r : Runner) (dir : System.FilePath) : IO Unit := do
   require "diamond and reordered blocks"
     (callRows (← faultBytes "top") 2 [4,3] [4,3] && callRows (← faultBytes "reordered") 0 [1,3,2] [1,2,3])
   require "Boolean argument types and conventions" (wrongArguments (← faultBytes "id_bool2") (← faultBytes "call_move_bool"))
-  IO.println "Checked v32 calls, sibling results, tuple ownership, substitution, translator faults and recursive Replay"
+  IO.println "Checked v33 calls, sibling results, tuple ownership, substitution, translator faults and recursive Replay"
 
 end Checks.CallCertificates

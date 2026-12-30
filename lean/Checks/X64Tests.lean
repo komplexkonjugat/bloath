@@ -77,12 +77,12 @@ private def recorded :=
 
 -- The complete 267-byte entry of the Blood library measured in X64Elf.
 private def twice :=
-  "554889e54157415641554154534881ec28010000897dcc488d3d2aee0000e81ddc00004889c34c8da888040000" ++
-  "4c8bb0880400004c8975b84989c78b80b8050000488945c0488d8b3004000048894dd083bb3004000000756b" ++
-  "4c8da5b0feffff4c89e7ff159fee00004d89650085c0742b498d87a0040000488b4db849894d00488b4dc08b" ++
+  "554889e54157415641554154534881ec28010000897dcc488d3ddaed0000e8cddb00004889c34c8da888040000" ++
+  "4c8bb0880400004c8975b84989c78b80c8050000488945c0488d8b3004000048894dd083bb3004000000756b" ++
+  "4c8da5b0feffff4c89e7ff154fee00004d89650085c0742b498d87b0040000488b4db849894d00488b4dc08b" ++
   "901c01000048c1e2204809ca4889901801000031c0eb168b4dcc01c972404d897500488b45d0833800753f89c8" ++
   "4881c4280100005b415c415d415e415f5dc380bb3404000000758c488b45d0c70000000000c6833000000000e9" ++
-  "76ffffff488d3d0aabffffe871c9ffff80bb340400000075b8488b45d0c70000000000c6833000000000eba5"
+  "76ffffff488d3d7eaaffffe861c9ffff80bb340400000075b8488b45d0c70000000000c6833000000000eba5"
 
 private def stream (label : String) (pc : Nat) (bs : Octets) : IO (List Line) := do
   let some ls := decodeStream pc bs | throw (IO.userError s!"{label}: stream refused")
@@ -148,7 +148,7 @@ def tests : IO Unit := do
   let some bs := octets recorded.toList | throw (IO.userError "bad assembly fixture")
   discard <| corpus "x86-64" bs
   let some body := octets twice.toList | throw (IO.userError "bad entry fixture")
-  let ls ← stream "twice" 0x6fb0 body
+  let ls ← stream "twice" 0x7080 body
   require "twice: full entry" (body.length == 267 && ls.length == 68)
   require "ELF and instruction readers agree"
     ((decodeEntry X64Elf.fixture (ascii "twice")).any (fun p => p.2.length == 6))

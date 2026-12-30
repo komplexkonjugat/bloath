@@ -1,12 +1,12 @@
-/// Run from the repository root with Blood 0.0.26. Only the initial source
+/// Run from the repository root with Blood 0.0.27. Only the initial source
 /// download needs a network connection. The executable and optional
 /// distribution archive go in build/.
 namespace bootstrap
 
-const RELEASE: str = "0.0.26"
-const REVISION: str = "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
+const RELEASE: str = "0.0.27"
+const REVISION: str = "635fdfc3b31d20361847ba01d5da6d3fd8193937"
 const SOURCE: str = "https://github.com/anomalyco/blood/archive/$REVISION.tar.gz"
-const SHA256: str = "36fb208d58bd6f8c749ca3d540fd16a3fa39a9d50f78456350c7fe72bf13f6ac"
+const SHA256: str = "3ee75624f7cc9f10e8790c4fe3839314e252ad5e0d8a8aa97f00e43e10f960ba"
 const PATCH: str = "integration/blood-$RELEASE.patch"
 const ARCHIVE: str = "build/blood-$RELEASE.tar.gz"
 const OUTPUT: str = "build/bin"
@@ -29,9 +29,9 @@ const GRAPHS: [str; 10] = ["unsigned", "mergesort", "index", "examples", "combin
 const PRIME_CASES: [str; 5] = ["trial","sieve","stride","packed","mask"]
 const DIRECT_CASES: [str; 7] = ["direct-trial","direct-packed","direct-mask","guarded-trial","guarded-packed",
                                 "prime-reference","prime-count"]
-const REFERENCE_OATH: str = "7a5014d4ac45b97b1495b98ed2e946b4ba54ee03d5b3aafb7c89350d66064c45"
-const TRIAL_OATH: str = "858bd8de4bdb2c3201daf80298bcc9766a7682643f84ed885a0edd5597018421"
-const GUARDED_OATH: str = "270ad59ffcf06d8b51d5ed1e3e2e6056140634b012040b977ff8300a5ab4abdc"
+const REFERENCE_OATH: str = "3a5cc25d8439c4da2da87cf6cd76056cbc633755e25e594c0d053cf16485b362"
+const TRIAL_OATH: str = "63e995392ccd1247ef783df76576b928d1bf0313f48c26460f114960c9e3e1f4"
+const GUARDED_OATH: str = "cf41551b1372925bf366a60aa5f76fd9daf0642292f6b295a571f2b153d7b63f"
 const PRIME_FULL: str = "50f2ff71d46ba4babba4d3de760abe4215d2a88dea2b18613197bac6ebc23430"
 const PRIME_MILLION: str = "78745bfe9442c28e1417a9d7f6e57cd5b08ee91e1b125de6bc498030ec08343b"
 const DOUBLE_CLAIM: str = "ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3"
@@ -188,7 +188,7 @@ fn archive_name(json: str, target: str, expected: str) -> str fails { Error } {
            report.get("target")?.as_str() != .Some("example.$target") ||
            report.get("blood_version")?.as_str() != .Some(RELEASE) ||
            report.get("blood_revision")?.as_str() != .Some(REVISION) ||
-           report.get("bir_version")?.as_u64() != .Some(32u64) ||
+           report.get("bir_version")?.as_u64() != .Some(33u64) ||
            report.get("checker")?.as_str() != .Some("oath.core") ||
            report.get("proof")?.get("admitted")?.as_str() != .Some(admitted) ||
            report.get("proof")?.get("excluded")?.as_str() != .Some(excluded) ||

@@ -47,7 +47,7 @@ After building the distribution and `oath-replay`, run from `lean/`:
 p=../build/bin/proofs
 check=.lake/build/bin/oath-replay
 host=x86_64-unknown-linux-gnu
-hash=7a5014d4ac45b97b1495b98ed2e946b4ba54ee03d5b3aafb7c89350d66064c45
+hash=3a5cc25d8439c4da2da87cf6cd76056cbc633755e25e594c0d053cf16485b362
 "$check" --direct "$p/prime-count.ogs" "$p/prime-count.ogp" \
   "$p/prime-count.ref.bir" "$p/prime-count.bir" --expect-oath "$hash" \
   --reference-entry oath_input:direct.prime_count_reference \
@@ -120,7 +120,7 @@ For an example outside the distributed graphs, run the
 at the repository root, then return to `lean/`:
 
 ```sh
-border=d20166a8289d4194c4fee8eb90ce597eaf74cb925243ee70978e29e8cac40619
+border=14fdb33a10deff660628ffda990b817cc9d8d3aa2ec368ea46e27198027c474b
 "$check" --direct ../build/border.ogs ../build/border.ogp \
   ../build/border.ref.bir ../build/border.bir --expect-oath "$border" \
   --reference-entry oath_input:tiles.edges --entry oath_input:tiles.frame \
@@ -188,12 +188,12 @@ unusable program search path. It checks 24 standalone module and 35 graph
 pairs, repeats them at zero fuel and refuses requests over the budget.
 Only the optional last argument starts a separate Blood checker
 for each differential test. The [workflow](../.github/workflows/lean.yml)
-uses Blood 0.0.26 to generate the 0.7.4 corpus, verifies the archive, compares
+uses Blood 0.0.27 to generate the proof corpus, verifies the archive, compares
 the mathematical pairs to the [standalone](../integration/proofs.sha256)
 and [graph](../integration/graphs.sha256) pins and checks the
 compiler-specific `proofs/LINKED.sha256` checksum list.
 
-The [local 0.7.4 release verification](../docs/PROGRESS.md#tested) passed
+The [local 0.7.5 release verification](../docs/PROGRESS.md#tested) passed
 all 111 VM tests and 427 native tests with zero lint findings. Both Lean
 runs compared **1,975** pairs with Blood, including
 13 false mathematical propositions with matching digests and repaired
@@ -243,7 +243,7 @@ The Oath modules themselves contain no axiom declaration.
 declaration of the imported `Oath` formalization,
 including private lemmas. It also checks the theorems in
 [`Checks.Multisite`](Checks/Multisite.lean). In `subopcodes32`, the
-kernel reduces the v32 decoder on lane tags 20 and 21 and binary tags
+kernel reduces the v33 decoder on lane tags 20 and 21 and binary tags
 37 through 39. Each yields the original bytes as an opaque effect with
 no editable fields. Lane tag 22 and binary tag 40 fail to decode, with
 the same binary limit for scalar and lane operations.
@@ -323,9 +323,9 @@ The following larger reductions run only with `--full-artifacts`.
 The verification driver enforces both Lean's `-M 4096` memory limit and
 a measured peak RSS **below 3,670,016 KiB** for each replay unit. A
 failure of either gate fails the run. All 20 units, including `Refusal`,
-passed in the local 0.7.4 run. [Replay](Replay.lean) imports just the Lean
+passed in the local 0.7.5 release run. [Replay](Replay.lean) imports just the Lean
 modules needed for reification and axiom checks. `MachineReplay` used
-3,050,032 KiB at peak and `CallContract` had the highest peak at 3,460,112 KiB.
+3,032,816 KiB at peak and `CallContract` had the highest peak at 3,442,524 KiB.
 
 [KernelReplay](KernelReplay.lean) uses [Replay](Replay.lean) to reify
 the decoded tables as literals. For each of
@@ -467,7 +467,7 @@ These closed theorems establish that an execution exists and that the
 checked proof applies to the decoded program. The reusable argument has
 four parts:
 
-1. The [v32 decoder](Oath/BIR/Generic/Decode.lean) reads the linked
+1. The [v33 decoder](Oath/BIR/Generic/Decode.lean) reads the linked
    module, checks framing and resolves indices against the tables in
    that module. Its image retains instruction spans, origins and frame
    identities. The [entry reader](Oath/BIR/Generic/Entry.lean) recovers
@@ -677,7 +677,7 @@ certificate profile.
 ### Immutable views and calls
 
 The [immutable reader](Oath/BIR/Generic/Immutable.lean) selects the
-v32 `Library` profile from the common decoder. It checks signatures,
+v33 `Library` profile from the common decoder. It checks signatures,
 frame effects, exports and supported instructions. A caller can use
 read-only `[u32]` and `[u32;N]` parameters, `u32` and `u64` words
 and local state. A positive proof can include a scalar helper.
@@ -769,7 +769,7 @@ inputs to the [search example](../docs/SLICES.md#prove-safety-for-every-represen
 ### Batch preservation
 
 1. Each `--opt` selects a checked operation by definition, block and
-   instruction in the original v32 image. [Batch validation](Oath/BIR/Generic/Batch.lean)
+   instruction in the original v33 image. [Batch validation](Oath/BIR/Generic/Batch.lean)
    recovers the frame, operands, type, origin and spans. All selected
    bytes must change as specified, including both fields of a projected
    load. Every other byte must match. The entire candidate must decode
@@ -968,6 +968,14 @@ dependencies and allowed axioms. The constructive export permits only
 restriction and pass when `Classical.choice` is also allowed.
 The optional artifact roots are checked against the same inventory.
 
+The inventory includes literal BIR bytes when they appear in a theorem
+statement. Moving from v32 to v33 changes byte 4 in nine such inputs:
+the [scalar assertion](Checks/source/check-bir.hex) and eight [word
+examples](Checks/words). This changes the statement fingerprints of
+`Refusal.source_scalar_wire`, eight [word refusals](Refusal.lean) and
+their eight [linked replays](WordReplay.lean). The input values and
+expected outcomes stay the same.
+
 Supplying a proof directory enables compiled artifact checks without
 changing the default export. This cross-check still depends on the
 exporter identifying the right terms and on the checking binaries.
@@ -1020,12 +1028,12 @@ conversion mismatch with fuel left, and checks rejection by both CLIs.
 | `check_tests` | All 25 signatures, universes through explicit `U 31`, scope, self-application, capture, depth, gas and dependent projections. Blood's arena rollback and peak live nodes are specific to its implementation. |
 | `graph_tests`, [graph budget tests](../integration/graph_budget_tests.blood) | [Graph](Checks/Graph.lean): independent writer, repaired nested frames, reversed imports, sibling slots, cross-module witness shifts, indirect opaque `Nat` witnesses `0` and `1`, and graph resource limits. |
 
-The Blood 0.0.26 conversion test and its Lean counterpart agree on all
+The Blood 0.0.27 conversion test and its Lean counterpart agree on all
 1,833 draws. Their byte sequence has SHA-256
 `77647ecc4353f95f68d2d41bc91a711df1204e5da42f35f3021f86f7b9a2263a`.
 The 18 mathematical pairs still match the 0.2.0 checksums byte for byte.
 All ten mathematical graphs match the [graph checksums](../integration/graphs.sha256).
-All 38 BIR files changed with the move to v32. The
+All 38 BIR files changed with the move to v33. The
 31 linked pairs carry new program identities in `entry_`, `live_` or
 `equiv_` labels. The [verification report](../docs/PROGRESS.md#build-history-and-replay)
 records which files changed with the compiler.
@@ -1124,7 +1132,7 @@ Neither count bounds the whole process's heap or resident memory.
 The checker theorems concern decoded tables. File identification,
 certificate framing, hashes and reification lie outside the proofs.
 The execution theorems include decoding the literal BIR octets and executing
-the resulting machine. They do not prove equivalence of this v32 model
+the resulting machine. They do not prove equivalence of this v33 model
 to Blood's codec, evaluator or runtime. Running the CLI also relies on
 the Lean compiler and runtime. The Lean algorithm uses its own gas
 counter and recursion bounds. Sound acceptance

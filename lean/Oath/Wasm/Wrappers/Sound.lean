@@ -1,6 +1,6 @@
 import Oath.Wasm.Wrappers.Launch
 
-/- The source program, ABI and export names come from a decoded v32
+/- The source program, ABI and export names come from a decoded v33
    link and a consumer-selected set of exports. The theorems quantify
    over the actual entry, input bytes and source execution, including
    denied starts. No target execution or step bound is assumed. -/
