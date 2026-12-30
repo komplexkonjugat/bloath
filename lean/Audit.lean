@@ -2377,6 +2377,8 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.Source.Aggregate.less_sound
 #print axioms Oath.Source.Aggregate.bounded_sound
 #print axioms Oath.Source.Aggregate.remember_sound
+#print axioms Oath.Source.Aggregate.room_sound
+#print axioms Oath.Source.Aggregate.Holds.carry
 #print axioms Oath.Source.Aggregate.justified_sound
 #print axioms Oath.Source.Aggregate.Fits.write
 #print axioms Oath.Source.Aggregate.Fits.jump
@@ -2384,6 +2386,7 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.Source.Aggregate.Fits.reads
 #print axioms Oath.Source.Aggregate.Fits.transfer
 #print axioms Oath.Source.Aggregate.bind_sound
+#print axioms Oath.Source.Aggregate.Bound.reenter
 #print axioms Oath.Source.Aggregate.After.before
 #print axioms Oath.Source.Aggregate.perform_sound
 #print axioms Oath.Source.Aggregate.jump_sound

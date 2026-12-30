@@ -655,9 +655,9 @@ def main (args : List String) : IO Unit := do
           "array_length","array_read","array_write","size_vec","vec_read","vec_write",
           "text_read","byte_read","Reads.cons","Reads.nil","Reads.regs","scalar_step",
           "length_step","access_step","update_step","operation","Holds.add","applied",
-          "below_sound","less_sound","bounded_sound","remember_sound","justified_sound",
+          "below_sound","less_sound","bounded_sound","remember_sound","room_sound","Holds.carry","justified_sound",
           "Fits.write","Fits.jump","Fits.remove","Fits.reads","Fits.transfer","bind_sound",
-          "After.before","perform_sound","jump_sound","number_word","branch_sound",
+          "Bound.reenter","After.before","perform_sound","jump_sound","number_word","branch_sound",
           "dispatch_cases","switch_sound","return_sound","accept_sound","walk_sound",
           "match_edge","forward","termination","cover","every_stop","start","refinement",
           "offsets","checked"].all (fun n => generic.contains s!"Oath.Source.Aggregate.{n}") &&
