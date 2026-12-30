@@ -48,6 +48,8 @@ struct GroundTarget {
     key_sha256: str = ""
     @std.Json(omit_empty: true)
     capture_key_sha256: str = ""
+    @std.Json(omit_empty: true)
+    capture_profile: str = ""
     artifact_sha256: str = ""
     leaves: Vec<GroundLeaf> = []
     reason: str = ""
@@ -177,7 +179,7 @@ fn GroundRequest.open(req: GroundRequest, mut row: GroundTarget) -> GroundOffer
     if h.len() < 8 || h.len() > 519 || h[0] != profile || !blood.export_name_ok(h[3]) ||
        !(h[5] is "llvm" | "structural") || !(h[6] is "reference" | "safety") { fail bad }
     let parts = h[2].split(":")
-    if parts.len() > 2 || parts[0] == "" { fail bad }
+    if parts.len() == 0 || parts.len() > 2 || parts.any(|part| part == "") { fail bad }
     let function = parts[parts.len()-1].clone()
     let symbol = h[3].clone()
     let route = h[5].clone()

@@ -124,6 +124,8 @@ struct Destination {
     leaf: str
     path: str
     existing: Option<std.sys.Stat>
+    // A required build publishes the entire missing subtree at once.
+    nested: Vec<str> = []
 }
 
 // A dependency's provenance receipts live next to its content-addressed
@@ -144,7 +146,9 @@ priv fn output_parent(path: str) -> str {
     if parent == "" { "." } else { parent }
 }
 
-fn build_destination(out: str, store: str, cache: Option<str>) -> Destination needs { std.os.Libc, std.sys.Fs } fails { Problem } {
+fn build_destination(out: str, store: str, cache: Option<str>, ground: bool = false) -> Destination
+    needs { std.os.Libc, std.sys.Fs } fails { Problem }
+{
     let bad = Problem { why: "invalid build output $out" }
     let leaf = std.path.file_name_in(std.path.host_flavor(),out) ?? fail bad
     let lower = std.text.lower(leaf)
@@ -155,18 +159,24 @@ fn build_destination(out: str, store: str, cache: Option<str>) -> Destination ne
     }
     let parent = output_parent(out)
     let probe = parent.clone()
+    let nested: Vec<str> = []
     let dir = loop {
         match try std.os.physical_path(probe) {
             .Ok(dir) => break dir
             .Err(std.os.Errno { code }) => {
                 if code != std.os.ENOENT || probe == "." { fail bad }
-                let _ = std.path.file_name_in(std.path.host_flavor(),probe) ?? fail bad
+                let part = std.path.file_name_in(std.path.host_flavor(),probe) ?? fail bad
+                if ground {
+                    if part == "" || part == "." || part == ".." { fail bad }
+                    nested.push(leaf.clone())
+                    leaf = part
+                }
                 probe = output_parent(probe)
             }
         }
     }
     check_build_parent(dir,store,cache)?
-    if probe != parent {
+    if probe != parent && !ground {
         std.sys.Fs.make_dir_all(parent) ?? fail bad
         dir = std.os.physical_path(parent) ?? fail bad
         check_build_parent(dir,store,cache)?
@@ -174,11 +184,12 @@ fn build_destination(out: str, store: str, cache: Option<str>) -> Destination ne
     let st = std.sys.Fs.lstat(dir) ?? fail bad
     if !(st.kind is .Dir) { fail bad }
     let path = std.path.join(dir,leaf)
-    let existing = destination_stat(path)?
-    Destination { parent: dir, directory: st.file_id() ?? fail bad, leaf, path, existing }
+    let existing = destination_stat(path,ground)?
+    nested.reverse()
+    Destination { parent: dir, directory: st.file_id() ?? fail bad, leaf, path, existing, nested }
 }
 
-priv fn destination_stat(dest: str) -> Option<std.sys.Stat> needs { std.os.Libc, std.sys.Fs } fails { Problem } {
+priv fn destination_stat(dest: str, ground: bool = false) -> Option<std.sys.Stat> needs { std.os.Libc, std.sys.Fs } fails { Problem } {
     let bad = Problem { why: "expected a single regular output at $dest" }
     let st = std.sys.zero_stat()
     if std.os.lstat_code("$dest.state-abi.json",mut st) != std.os.ENOENT {
@@ -187,6 +198,7 @@ priv fn destination_stat(dest: str) -> Option<std.sys.Stat> needs { std.os.Libc,
     let code = std.os.lstat_code(dest,mut st)
     if code == std.os.ENOENT { return .None }
     if code != 0 { fail bad }
+    if ground { fail Problem { why: "translation destination already exists: $dest" } }
     let file = std.sys.stat_meta(st)
     if !(file.kind is .File) || file.nlink != 1 { fail bad }
     let id = file.file_id() ?? fail bad
@@ -202,6 +214,7 @@ fn Destination.confirm(d: Destination, out: str) -> Option<std.sys.FileId>
 {
     let bad = Problem { why: "output changed during build: $out" }
     let parent = output_parent(out)
+    for _ in d.nested { parent = output_parent(parent) }
     if (std.os.physical_path(parent) ?? fail bad) != d.parent { fail bad }
     let st = std.sys.Fs.lstat(d.parent) ?? fail bad
     if !(st.kind is .Dir) || st.file_id() != .Some(d.directory) || destination_stat(d.path)? != d.existing {
@@ -217,8 +230,8 @@ priv fn Objects.confirm(objects: Objects, pr: Project) needs { std.sys.Fs } fail
     for i in 0..objects.files.len() {
         let raw = std.sys.Fs.read_regular_bounded(objects.files[i],64*1024*1024) ?? fail bad
         if sha(raw.view_of()) != objects.digests[i] { fail bad }
-        if pr.translation && !translation_object(pr.target.triple(),raw.view_of()) {
-            fail Problem { why: "expected a target object without bitcode" }
+        if pr.translation && !translation_object(pr.target.triple(),raw.view_of(),pr.cc.flags.contains("-flto=thin")) {
+            fail Problem { why: "linker input differs from the translation profile" }
         }
     }
     for (path,len,digest) in objects.sources {

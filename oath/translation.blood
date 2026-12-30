@@ -31,8 +31,12 @@ struct TranslationCompletion {
     translation: str = "UNKNOWN"
 }
 
-// Reject LLVM bitcode even if a driver ignored the resolved flags.
-fn translation_object(target: str, raw: [u8]) -> bool {
+// Only the checked native ThinLTO profile takes bitcode as linker input.
+// The final image must still be a Linux shared object.
+fn translation_object(target: str, raw: [u8], thin: bool = false) -> bool {
+    if thin {
+        return target == GROUND_NATIVE && raw.len > 4 && std.bytes.eq(raw[0..4],[66u8,67u8,192u8,222u8])
+    }
     if target == "wasm32-unknown-unknown" { return translation_image(target,raw) }
     target == "x86_64-unknown-linux-gnu" && raw.len >= 64 &&
         std.bytes.eq(raw[0..7],[127u8,69u8,76u8,70u8,2u8,1u8,1u8]) &&
@@ -95,7 +99,7 @@ fn TranslationKey.join(k: TranslationKey, baseline: TranslationArtifact, artifac
                        key: [u8], receipt: [u8]) fails { Problem } {
     let bad = Problem { why: "translation key or completion differs from the checked emission" }
     if k.leaves.len() == 0 || k.exports.len() == 0 || k.sources.len() == 0 ||
-       k.profile != translation_profile(k.target)? || baseline.role != "baseline" || artifact.role != "optimized" {
+       k.profile != translation_profile(k.target,k.flags)? || baseline.role != "baseline" || artifact.role != "optimized" {
         fail bad
     }
     let units = Set.new<str>()

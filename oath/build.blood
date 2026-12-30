@@ -10,7 +10,7 @@ Add --translation --lto off to capture the checked inputs and linked bytes of a 
 release cdylib (wasm32-unknown-unknown or x86_64-unknown-linux-gnu). Includes source files.
 Translation remains UNKNOWN. The key and completion identify bytes only.
 For independent validation use -o NEW_DIR --require-translation TARGET PIN_DIR BUNDLE_DIR.
-Repeat for both x86_64 and wasm32. Each request selects a release cdylib, -O3, no LTO.
+Repeat for both targets. Release cdylibs use -O3, ThinLTO for x86_64 and no LTO for wasm32.
 Use the public inputs and delivery accepted by oath-replay --native-ground or --wasm-ground.
 Each target selects the same single @oath or pinned export. Structural x86-64 uses blood_entry.
 Only checked entry.so or entry.wasm and their receipts are installed, together in one rename.
@@ -53,7 +53,7 @@ struct BuildReport {
     translation: Option<TranslationReport> = .None
 }
 
-fn BuildReport.print(r: BuildReport, json: bool) -> u8 needs { std.sys.Stdio } {
+priv fn BuildReport.print(r: BuildReport, json: bool, required: bool = false) -> u8 needs { std.sys.Stdio } {
     let built = r.verdict == "BUILT"
     if json { std.sys.Stdio.write_out("${std.json.encode(r)}\n") ?? () }
     else if built { std.sys.Stdio.write_out(r.details) ?? () }
@@ -62,7 +62,7 @@ fn BuildReport.print(r: BuildReport, json: bool) -> u8 needs { std.sys.Stdio } {
         if r.translation is .Some(t) { text.push(t.render()) }
         std.sys.Stdio.write_err_bytes(text) ?? ()
     }
-    if built { 0 } else if r.verdict == "REFUTED" { 1 } else { 2 }
+    if built { 0 } else if r.verdict == "REFUTED" && !required { 1 } else { 2 }
 }
 
 // Keep the bootstrap store command (and non-build verbs with an operand
@@ -150,9 +150,16 @@ fn project_command(args: Vec<str>) -> Option<u8>
         if translation != 0 && (translation != 1 || compare != 1 || off != 1 || inv.cmd is .Build { lto: .Some, .. }) {
             fail Problem { why: "use --translation once with --compare NEW_DIR --lto off" }
         }
-        if required.len() > 0 && (!output || compare != 0 || translation != 0 || off > 1 ||
-           inv.cmd is .Build { lto: .Some, .. }) {
-            fail Problem { why: "use --require-translation with -o NEW_DIR and no LTO" }
+        if required.len() > 0 {
+            if !output || compare != 0 || translation != 0 {
+                fail Problem { why: "use --require-translation with -o NEW_DIR" }
+            }
+            // A single explicit flag must agree with every requested target.
+            if off > 1 || off == 1 && (required.len() != 1 || required[0].target != GROUND_WEB) ||
+               inv.cmd is .Build { lto: .Some(mode), .. } &&
+               (required.len() != 1 || required[0].target != GROUND_NATIVE || !(mode is .Thin)) {
+                fail Problem { why: "required translations use ThinLTO for x86_64 and no LTO for wasm32; omit --lto for both" }
+            }
         }
         // Refuse store overrides before opening the image identity cache.
         if inv.db_explicit || inv.slot is .Some || inv.branch_explicit || inv.frozen || inv.read_only_store ||
@@ -179,7 +186,7 @@ fn project_command(args: Vec<str>) -> Option<u8>
         report.verdict = "BUILT"
     } catch {
         BuildRefuted { report: text } => {
-            if required.len() == 0 { report.verdict = "REFUTED" }
+            report.verdict = "REFUTED"
             report.reason = text
         }
         Problem { why } => { report.reason = why }
@@ -195,7 +202,7 @@ fn project_command(args: Vec<str>) -> Option<u8>
         }
     }
     // Nothing after the final rename can turn publication into failure.
-    .Some(report.print(json))
+    .Some(report.print(json,required.len() != 0))
 }
 
 // A directory operand can name a package outside the workspace member
@@ -392,7 +399,7 @@ priv fn resolve_project(mut inv: blood.drive.CliInvocation, work: str, store: st
     }
     let spelling: EntrySpelling = if selection.file { .File } else if library && pkg.member_dirs.contains(selector) { .Member } else { .Symbol }
     let dest = if out.trim() == "" { project_output(selector,kind,pt,spelling)? } else { out.clone() }
-    let destination = build_destination(dest,store,pkg.package_cache)?
+    let destination = build_destination(dest,store,pkg.package_cache,required != "")?
     if compare && destination.existing is .Some { fail Problem { why: "--compare needs a new directory: $dest" } }
     let purpose: blood.drive_core.EmitPurpose = if dev { .Dev } else { .Release }
     if translation {
@@ -400,7 +407,7 @@ priv fn resolve_project(mut inv: blood.drive.CliInvocation, work: str, store: st
         if dev || !(kind is .CDylib) || rt_prefix != "" {
             fail Problem { why: "--translation needs a release cdylib with the standard runtime interface" }
         }
-        if !pt.is_wasm() { lto = .Some(.Off) }
+        if !pt.is_wasm() { lto = if required == GROUND_NATIVE { .Some(.Thin) } else { .Some(.Off) } }
     }
     let knobs = blood.drive_core.BuildKnobs { opt, lto, pgo: pgo.clone() }
     let driver = blood.drive_core.cc_program_for_link(pt,kind,.None) ?? fail Problem { why: "missing compiler driver" }
@@ -416,7 +423,7 @@ priv fn resolve_project(mut inv: blood.drive.CliInvocation, work: str, store: st
     if !(cc.backend is .Clang) || !blood.drive_core.link_cc_is_clang(cc_path) || cc.target != pt.triple() {
         fail Problem { why: "expected a Clang driver for ${pt.triple()}" }
     }
-    if translation { translation_flags(mut cc,pt.is_wasm())? }
+    if translation { translation_flags(mut cc,required)? }
     inv.cmd = .Build { entry: name.clone(), out: dest.clone(), target: pt.triple(), dev, kind,
                        rt_prefix: rt_prefix.clone(), lto, pgo, opt }
     Project { root, work: work.clone(), entry: name, selection, roots, local_std, out: dest, destination, manifest, target: pt, kind, purpose,
