@@ -53,7 +53,9 @@ private def actual (sub : Infer) (s : Scope) (access : Binder) (arg : Argument)
 private def arguments (ps : List Param) (args : List Argument) : Check Unit := do
   guard (args.length == ps.length)
   for (p,(m,label,_)) in ps.zip args do
-    guard (label.all fun l => spelling l == spelling p.name)
+    -- Blood collects labels in a single inferred options record.
+    -- The positional reader cannot treat them as parameter names.
+    guard label.isNone
     guard (m == p.access || (m == .view && p.access == .move))
 
 def directCall (sub : Infer) (s : Scope) (path : Path) (written : List Ty)

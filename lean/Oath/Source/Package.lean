@@ -139,6 +139,9 @@ def catalog (graph : List Package) (files : Files) : Option Catalog := do
     guard (validPath path && (bytes ".blood").isSuffixOf path)
     let [p] := graph.filter (fun p => p.root.isPrefixOf path) | none
     let .module items ← parse b | none
+    -- Blood rejects an omitted refinement rule while loading the file,
+    -- even if the entry never mentions the declaration.
+    guard (!items.any fun item => item matches .decl ⟨_,_,_,.alias _ none⟩)
     rows := (declarations p.name file items).reverse ++ rows
   return ⟨graph,rows.reverse⟩
 

@@ -141,6 +141,7 @@ private def copyAttr (attrs : List Attribute) : Check Bool := do
     let (none,.name n) := arg | failure
     guard (["Eq","Copy"].any (bytes · == n))
     return n
+  guard (Reader.distinct names)
   return names.contains (bytes "Copy")
 
 private def members (sub : Ty → Check Idx) (fs : List Field) : Check (List Member) :=
@@ -172,9 +173,9 @@ def namedType (sub : Scope → List Symbol → Ty → Check Idx) (s : Scope)
   guard (!active.contains d.symbol)
   let more := d.symbol :: active
   match d.decl.item with
-  | .alias ty none =>
-    guard (args.isEmpty && d.decl.attrs.isEmpty)
-    sub ⟨d.origin,[]⟩ more ty
+  -- A named refinement requires its own rule semantics. In particular
+  -- there is no rule-free type synonym in the source language.
+  | .alias .. => failure
   | .record gs fields =>
     let env := Scope.mk d.origin (← instantiation gs args)
     let copy ← copyAttr d.decl.attrs
@@ -215,21 +216,63 @@ def resolveTy : Nat → Scope → List Symbol → Ty → Check Idx
 
 def Scope.typeOf (s : Scope) := resolveTy maxDepth s []
 
+-- Reserved by Blood 0.0.27 (ir/export_name and codegen/runtime_sigs).
+-- Runtime hooks are exact names; blood_rt_ itself is a legal prefix.
+private def reservedExports : List String := [
+  "main","environ","memory",
+  "blood_restore_abnormal_exit","blood_restore_abnormal_exit_async","blood_rt_det_entry",
+  "blood_rt_det_hook","blood_rt_lockdep_atfork_child","blood_rt_lockdep_atfork_parent",
+  "blood_rt_lockdep_atfork_prepare","blood_rt_lockdep_tls_dtor","blood_rt_pool_entry",
+  "blood_rt_pool_entry_win","blood_rt_pool_hook","blood_rt_preempt_poll","blood_rt_profile_exit",
+  "blood_rt_run_job","blood_rt_scope_unwind","blood_rt_thread_entry","blood_rt_thread_entry_win",
+  "blood_run_on_signal","blood_sys_linux_sig_tls_dtor","blood_term_on_sigcont",
+  "blood_term_on_signal","blood_term_on_winch","blood_term_wake","blood_term_win_ctrl_handler",
+  "blood_term_win_write_worker","blood_watch_darwin_fs_event","blood_watch_darwin_queue_nop",
+  "blood_win_console_ctrl_handler","blood_win_fls_dtor",
+  "CloseHandle","CreateFileW","FreeLibrary","GetCurrentProcess","GetCurrentThreadStackLimits",
+  "GetEnvironmentVariableW","GetLastError","GetModuleFileNameA","GetModuleFileNameW",
+  "GetModuleHandleExA","GetProcAddress","GetStdHandle","IsProcessorFeaturePresent",
+  "LoadLibraryExA","RtlCaptureStackBackTrace","RtlLookupFunctionEntry","SetEnvironmentVariableW",
+  "SetErrorMode","SetLastError","SetStdHandle","SetThreadStackGuarantee","SetUnhandledExceptionFilter",
+  "TerminateProcess","WaitOnAddress","WakeByAddressAll","WakeByAddressSingle","WriteFile",
+  "_NSGetEnviron","__errno","__errno_location","__error","__getdirentries64","__p__environ",
+  "_aligned_free","_aligned_malloc","_dup2","_errno","_exit","_longjmp","_putenv_s","_setjmp",
+  "_setjmpex","_setmode","atexit","calloc","cfmakeraw","clock_gettime","clock_gettime_nsec_np",
+  "close","dlopen","dlsym","dprintf","dup2","fclose","fflush","fopen","fprintf","free","fstat",
+  "getauxval","getdents64","getenv","getpagesize","getpid","isatty","kevent64","kill","kqueue",
+  "longjmp","madvise","malloc","memchr","memcmp","memcpy","memmove","memset","mkdir","mmap",
+  "mprotect","munmap","open","os_sync_wait_on_address","os_sync_wake_by_address_all",
+  "os_sync_wake_by_address_any","pipe","posix_memalign","pread","printf","pthread_attr_destroy",
+  "pthread_attr_init","pthread_attr_setstacksize","pthread_create","pthread_detach","pthread_join",
+  "pthread_mutex_destroy","pthread_mutex_init","pthread_mutex_lock","pthread_mutex_unlock",
+  "putchar","raise","read","realloc","rename","sched_getaffinity","sched_yield","sigaction",
+  "sigaltstack","sigprocmask","snprintf","strcmp","strlen","strtod","strtoll","strtoull",
+  "syscall","sysconf","tcgetattr","tcsetattr","unlink","unsetenv","waitpid","write"]
+
+private def exportName (quoted : Bytes) : Bool :=
+  let name := quoted.dropLast
+  let letter := fun c : Nat => c == 95 || (65 ≤ c && c ≤ 90) || (97 ≤ c && c ≤ 122)
+  quoted.getLast? == some 34 && name.head?.any letter && name.all (fun c => letter c || decimal c) &&
+    !(bytes "__blood_").isPrefixOf name && !reservedExports.any (fun s => bytes s == name)
+
 private def validAttr (a : Attribute) : Bool :=
   match a.path,a.args with
   | [k],[] => ["oath","inline","cold"].any (bytes · == k)
-  | [k],[(none,.literal (34::_))] => k == bytes "export"
+  | [k],[(none,.literal (34::tail))] => k == bytes "export" && exportName tail
   | [k],[(none,.name v)] => k == bytes "inline" && ["always","never"].any (bytes · == v)
   | _,_ => false
 
 def specialize (d : Located) (args : List Idx) : Check Job := do
-  guard (d.decl.attrs.all validAttr)
   match d.decl.item with
   | .function f =>
+    let attrs := d.decl.attrs
+    guard (attrs.all validAttr)
+    let keys := attrs.filterMap fun a => a.path.head?
+    guard (Reader.distinct keys && !(keys.contains (bytes "inline") && keys.contains (bytes "cold")))
     guard (f.origins.isNone && f.needs.isNone && f.fails.isNone)
     let env := Scope.mk d.origin (← instantiation f.generics args)
     let ps ← f.params.mapM fun p => do
-      guard (p.initial.isNone && p.attrs.all fun a => a.path == [bytes "unused"] && a.args.isEmpty)
+      guard (p.initial.isNone && p.attrs.isEmpty)
       let i ← env.typeOf p.ty
       guard (p.access == .view || !borrowed (← get).types i)
       return Input.mk (spelling p.name) p.access i
@@ -239,7 +282,7 @@ def specialize (d : Located) (args : List Idx) : Check Job := do
     guard (!borrowed (← get).types ret)
     return ⟨d,env,⟨d.symbol,args,ps,ret,false⟩⟩
   | .constant ty _ =>
-    guard args.isEmpty
+    guard (args.isEmpty && d.decl.attrs.isEmpty)
     let env := Scope.mk d.origin []
     return ⟨d,env,⟨d.symbol,[],[],← env.typeOf ty,true⟩⟩
   | _ => failure

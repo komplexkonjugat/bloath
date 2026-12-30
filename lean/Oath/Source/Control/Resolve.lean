@@ -32,13 +32,12 @@ private def shape (jump : Expr) : Nat → Bool → Expr → Option Expr
     | .unary op a => return .unary op (← sub a)
     | .binary op a b => return .binary op (← sub a) (← sub b)
     | .method a k [] [(.view,none,b)] =>
-      let (op,_) ← Scalar.wrapMethod k
-      guard (!missingHint a)
-      return .binary op (← sub a) (← sub b)
+      guard (Scalar.wrapMethod k).isSome
+      return .method (← sub a) k [] [(.view,none,← sub b)]
     | .method a k [] [] => return .method (← sub a) k [] []
     | .call head args =>
       return .call head (← args.mapM fun (m,l,a) => do
-        guard (m == .view)
+        guard (m == .view && l.isNone)
         return (m,l,← sub a))
     | .block es => return .block (← es.mapM sub)
     | .binding p t a false none => return .binding p t (← sub a) false none
@@ -186,8 +185,8 @@ where
       let some (.int w signed) := primitive (k.drop 3) | failure
       return ⟨u.size+1,fun o => unary o (.cast t ⟨w,signed⟩) (u.atId (o+1)),false⟩
     | .method a k [] [(.view,none,b)] =>
-      let some (_,op) := Scalar.wrapMethod k | failure
-      let u ← sub a hint
+      let some op := Scalar.wrapMethod k | failure
+      let u ← sub a false
       let .number t := u.ty | failure
       let v ← sub b true
       return ⟨1+u.size+v.size,fun o => binary o (.binary t op) (u.atId (o+1)) (v.atId (o+1+u.size)),false⟩
@@ -262,7 +261,7 @@ private def definition (ts : Types) (b : Body) (f : Source.Function) : Read Func
   let mut o := 0
   let mut pre := []
   let mut post := []
-  for clause in f.contracts do
+  for clause in f.orderedContracts do
     match clause with
     | .requires c =>
       let p ← sub c

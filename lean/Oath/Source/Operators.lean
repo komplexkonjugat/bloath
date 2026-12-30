@@ -1,4 +1,6 @@
 import Oath.Source.Ownership
+import Oath.Source.Scalar.Values
+import Oath.BIR.Generic.Floats
 
 namespace Oath.Source
 set_option backward.match.sparseCases false
@@ -45,29 +47,135 @@ private def numeral (bs : Bytes) : Nat × Bytes := Id.run do
   let body := digits.takeWhile fun x => x == 95 || digit x < radix
   return (body.foldl (fun n x => if x == 95 then n else radix*n + digit x) 0,digits.drop body.length)
 
+private def digits (xs : Bytes) := xs.foldl (fun n d => n*10 + (d-48)) 0
+
+-- Blood resolves an explicit f32 directly. An unsuffixed decimal is
+-- first stored as binary64, even if checking will narrow it to binary32.
+-- Only literal conversions reject infinity. Underflow retains its sign.
+private def decimalLiteral (neg : Bool) (text : Bytes) (hint : Option Form) :
+    Option (Form × Nat) := do
+  guard (text.length + neg.toNat ≤ 1024)
+  let direct := (bytes "f32").isSuffixOf text
+  let .float w ← if direct then some (.float 32)
+    else if (bytes "f64").isSuffixOf text then some (.float 64) else hint | none
+  let dst ← BIR.Generic.FP.ofWidth w
+  let src : BIR.Generic.FP := if direct then .f32 else .f64
+  let body := (text.filter (· != 95)).takeWhile (· != 102)
+  let sig := body.takeWhile fun d => d != 101 && d != 69
+  let exp := body.drop (sig.length+1)
+  let e := digits (exp.filter decimal)
+  guard (e ≤ 4096)
+  let a := digits (sig.filter decimal)
+  let n := sig.length - ((sig.takeWhile decimal).length+1)
+  let pos := exp.head? != some 45
+  let num := if pos then a * 10^e else a
+  let den := if pos then 10^n else 10^(n+e)
+  let parsed := src.round neg (num*src.scale) den
+  guard (src.mag parsed < src.infinity)
+  let value := if src = dst then parsed else src.convert dst parsed
+  guard (dst.mag value < dst.infinity)
+  return (.float w,value)
+
 -- Context may choose the width of an unsuffixed literal. A suffix is
 -- binding, even when the value fits in the expected representation.
-def literalForm (raw : Bytes) (hint : Option Form) : Option Form := do
-  if isOp raw ["true","false"] then return .boolean
+def checkedLiteral (raw : Bytes) (hint : Option Form) : Option (Form × Nat) := do
+  if isOp raw ["true","false"] then return (.boolean,(raw == bytes "true").toNat)
   let neg := raw.head? == some 45
   let text := if neg then raw.tail else raw
-  let [t] := (← lex text).tokens | none
+  -- The lexer permits the extra signed magnitude only directly after '-'.
+  let tokens := (← lex raw).tokens
+  let [t] := if neg then tokens.tail else tokens | none
+  guard (t.text == text)
   if t.kind == .string then
     guard (!neg && !raw.contains 36)
-    return .text
-  if t.kind == .float then
-    if (bytes "f32").isSuffixOf text then return .float 32
-    if (bytes "f64").isSuffixOf text then return .float 64
-    let some (.float w) := hint | none
-    return .float w
+    return (.text,0)
+  if t.kind == .float then return ← decimalLiteral neg text hint
   guard (t.kind == .integer || t.kind == .signedMin)
   let (value,suffix) := numeral text
   let .int w signed ← if suffix.isEmpty then hint else primitive suffix | none
   let bound := 2 ^ (if signed then w-1 else w)
   guard (if neg then signed && value ≤ bound else value < bound)
-  return .int w signed
+  return (.int w signed,if neg then (2^w-value) % 2^w else value)
 
-def binaryType (op : Bytes) (a b : Idx) : Check Idx := do
+def literalForm (raw : Bytes) (hint : Option Form) : Option Form :=
+  (checkedLiteral raw hint).map Prod.fst
+
+def Scalar.operator (op : Bytes) (t : BIR.Generic.Integer) : Option Scalar.Op := do
+  for (name,k) in [("+",BIR.Generic.Arithmetic.add),("-",.sub),("*",.mul),("/",.div),
+      ("%",.rem),("<<",.shl),(">>",.shr)] do
+    if op == bytes name then return .checked t k
+  for (name,k) in [("&",Scalar.Pure.land),("|",.lor),("^",.xor),("==",.eq),("!=",.ne),
+      ("<",.lt),("<=",.le),(">",.gt),(">=",.ge)] do
+    if op == bytes name then return .binary t k
+  none
+
+def Scalar.wrapMethod (k : Bytes) : Option Scalar.Pure := do
+  if k == bytes "wrapping_add" then return .wrapAdd
+  if k == bytes "wrapping_sub" then return .wrapSub
+  if k == bytes "wrapping_mul" then return .wrapMul
+  none
+
+-- Blood counts this suffix walk against the same visit limit as the
+-- fold. A narrower unsigned shift amount must be computed at its own
+-- width (including bitwise complement) before zero-extension.
+private structure CountType where
+  width : Option Nat
+  unary : Bool
+  fuel : Nat
+
+private def countType : Nat → Nat → Expr → Option CountType
+  | 0,_,_ | _,0,_ => none
+  | depth+1,fuel+1,e => do
+    match e with
+    | .literal v =>
+      let suffix := (numeral v).2
+      if suffix.isEmpty then return ⟨none,false,fuel⟩
+      let .int w false ← primitive suffix | none
+      return ⟨some w,false,fuel⟩
+    | .unary op a =>
+      guard (op == bytes "~")
+      return {← countType depth fuel a with unary := true}
+    | .binary op a b =>
+      let l ← countType depth fuel a
+      let r ← countType depth l.fuel b
+      let shift := isOp op ["<<",">>"]
+      if let some x := l.width then
+        guard (r.width.all fun y => y == x || (shift && y < x))
+      else if shift && r.width.isSome then guard (!l.unary)
+      return ⟨l.width <|> r.width,l.unary || r.unary,r.fuel⟩
+    | _ => none
+
+-- Only fold an already typed, closed integer literal expression. A local
+-- (even one initialized to zero), call or trapping computation remains
+-- dynamic. Use the same word operations as the source evaluator.
+private def literalInteger (t : BIR.Generic.Integer) : Nat → Nat → Expr → Option (Nat × Nat)
+  | 0,_,_ | _,0,_ => none
+  | depth+1,fuel+1,e => do
+    match e with
+    | .literal v =>
+      let f := Form.int t.bits t.signed
+      let (actual,n) ← checkedLiteral v (some f)
+      guard (actual == f)
+      return (n,fuel)
+    | .unary op a =>
+      let (v,left) ← literalInteger t depth fuel a
+      if op == bytes "~" then return (t.modulus-1-v,left)
+      guard (op == bytes "-" && t.signed)
+      return (← (Scalar.arithmetic t .neg v v).toOption,left)
+    | .binary op a b =>
+      let k ← Scalar.operator op t
+      let (rhs,fuel) ← if !t.signed && isOp op ["<<",">>"] then do
+        let c ← countType depth fuel b
+        let w := c.width.getD t.bits
+        guard (w ≤ t.bits)
+        pure ({t with bits := w},c.fuel)
+      else pure (t,fuel)
+      let (x,left) ← literalInteger t depth fuel a
+      let (y,rest) ← literalInteger rhs depth left b
+      return (← (k.run x y).toOption,rest)
+    | _ => none
+
+def binaryType (op : Bytes) (a b : Idx) (right : Expr) : Check Idx := do
   let f ← form a
   let g ← form b
   if isOp op ["<<",">>"] then
@@ -76,6 +184,9 @@ def binaryType (op : Bytes) (a b : Idx) : Check Idx := do
     guard (a == b || (!signed && !signedCount && v < w))
     return a
   guard (a == b)
+  if let .int w signed := f then
+    if isOp op ["/","%"] then
+      guard (!(literalInteger ⟨w,signed⟩ 17 128 right).any (·.1 == 0))
   if isOp op ["||","&&"] then
     guard (f matches .boolean)
     return a
@@ -95,7 +206,7 @@ def binary (sub : Infer) (op : Bytes) (left right : Expr) (expected : Option Idx
   if let .literal v := left then
     if (literalForm v none).isNone && hint.isNone then
       let b ← sub right none
-      return ← binaryType op (← sub left (some b)) b
+      return ← binaryType op (← sub left (some b)) b right
   let a ← sub left hint
   let before ← flow
   -- Only shifts allow an independently typed, narrower unsigned count.
@@ -106,7 +217,7 @@ def binary (sub : Infer) (op : Bytes) (left right : Expr) (expected : Option Idx
   let rhs := if isOp op ["<<",">>"] && !needsHint then none else some a
   let b ← withBorrow left a (sub right rhs)
   if isOp op ["||","&&"] then mergeFlow before (← flow)
-  binaryType op a b
+  binaryType op a b right
 
 def unary (sub : Infer) (op : Bytes) (e : Expr) (expected : Option Idx) : Check Idx := do
   if op == bytes "move" then
@@ -180,6 +291,12 @@ def intrinsicMethod (sub : Infer) (s : Scope) (base : Expr) (member : Bytes) (ar
       store s base
       return ← seqElem ty
   if let [v] := xs then
+    -- Keep the method node intact: a wrapping call in a divisor is
+    -- dynamic even when both arguments are integer literals.
+    if (Scalar.wrapMethod member).isSome then
+      guard (f matches .int ..)
+      let _ ← sub v (some ty)
+      return ty
     if member == bytes "byte" && (f matches .text) then
       let _ ← withReceiver base (sub v (some (← indexType)))
       return ← intern (.int 8 false)
@@ -220,9 +337,5 @@ def stdCall (sub : Infer) (p : Path) (args : List Argument) : Check Idx := do
     let _ ← sub y (some t)
   | _ => failure
   return t
-
--- Reuse the exact radix and separator rules after literalForm has
--- checked the token, suffix and contextual type.
-def magnitude (raw : Bytes) := (numeral (if raw.head? == some 45 then raw.tail else raw)).1
 
 end Oath.Source

@@ -13,44 +13,6 @@ private def scalar : Form → Option TypeOf
   | .int w s => some (.number ⟨w,s⟩)
   | _ => none
 
-private def wrapping (k : Bytes) : Option (Bytes × Pure) := do
-  if k == bytes "wrapping_add" then return (bytes "+",.wrapAdd)
-  if k == bytes "wrapping_sub" then return (bytes "-",.wrapSub)
-  if k == bytes "wrapping_mul" then return (bytes "*",.wrapMul)
-  none
-
--- These three intrinsic methods have precisely the integer operand
--- constraints of +, - and *. Use those constraints for typing only.
--- Revisit the original methods below, requiring integer receivers and
--- retaining their distinct wrapping semantics.
-private def constraints : Nat → Expr → Option Expr
-  | 0,_ => none
-  | n+1,e => do
-    let sub := constraints n
-    match e with
-    | .name _ | .literal _ | .tuple [] => return e
-    | .unary op a => return .unary op (← sub a)
-    | .binary op a b => return .binary op (← sub a) (← sub b)
-    | .method a k [] [(.view,none,b)] =>
-      let (op,_) ← wrapping k
-      if let .literal v := a then guard (literalForm v none).isSome
-      return .binary op (← sub a) (← sub b)
-    | .method a k [] [] => return .method (← sub a) k [] []
-    | .block es => return .block (← es.mapM sub)
-    | .binding p t a false none => return .binding p t (← sub a) false none
-    | .assign op (.name k) v => return .assign op (.name k) (← sub v)
-    | .branch c y z => return .branch (← sub c) (← sub y) (← z.mapM sub)
-    | .check c => return .check (← sub c)
-    | .ret a => return .ret (← a.mapM sub)
-    | _ => none
-
-private def constrained (f : Source.Function) : Option Source.Function := do
-  let sub := constraints maxDepth
-  let cs ← f.contracts.mapM fun
-    | .requires c => return Contract.requires (← sub c)
-    | .ensures k c => return Contract.ensures k (← sub c)
-  return {f with contracts := cs,body := ← sub f.body}
-
 private abbrev Read := StateT (List Step) Option
 
 private def pop : Read Step := do
@@ -71,25 +33,16 @@ private def literal (raw : Bytes) (t : TypeOf) : Read Expression := do
     return .literal t (raw == bytes "true").toNat
   | .number w =>
     let f := Form.int w.bits w.signed
-    guard (literalForm raw (some f) == some f)
-    let n := magnitude raw
-    return .literal t (if raw.head? == some 45 then w.encode (-(n : Int)) else n)
-
-private def binaryOp (op : Bytes) (t : Integer) : Option Op := do
-  for (name,k) in [("+",BIR.Generic.Arithmetic.add),("-",.sub),("*",.mul),("/",.div),
-      ("%",.rem),("<<",.shl),(">>",.shr)] do
-    if op == bytes name then return .checked t k
-  for (name,k) in [("&",Pure.land),("|",.lor),("^",.xor),("==",.eq),("!=",.ne),
-      ("<",.lt),("<=",.le),(">",.gt),(">=",.ge)] do
-    if op == bytes name then return .binary t k
-  none
+    let some (actual,n) := checkedLiteral raw (some f) | failure
+    guard (actual == f)
+    return .literal t n
 
 private abbrev Typed := Expression × TypeOf
 
 private def binary (op : Bytes) (l r : Typed) : Read Expression := do
   if isOp op ["||","&&"] then return .lazyBool (op == bytes "||") l.1 r.1
   let .number t := l.2 | failure
-  let some k := binaryOp op t | failure
+  let some k := operator op t | failure
   if l.2 != r.2 then
     let .number u := r.2 | failure
     guard (isOp op ["<<",">>"] && !t.signed && !u.signed && u.bits < t.bits)
@@ -147,8 +100,8 @@ where
       let some (.int w signed) := primitive (k.drop 3) | failure
       return .unary (.cast t ⟨w,signed⟩) v
     | .method a k [] [(.view,none,b)] =>
-      let some (_,op) := wrapping k | failure
-      let (v,.number t) ← sub a hint | failure
+      let some op := wrapMethod k | failure
+      let (v,.number t) ← sub a false | failure
       return .binary (.binary t op) v (← sub b true).1
     | .block es =>
       let some last := es.getLast? | return unit
@@ -186,7 +139,7 @@ private def recover (ts : Types) (b : Body) (f : Source.Function) : Read Functio
   let sub := fun e => annotate ts maxDepth e true
   let mut pre := []
   let mut post := []
-  for clause in f.contracts do
+  for clause in f.orderedContracts do
     match clause with
     | .requires c => pre := (← sub c).1 :: pre
     | .ensures k c =>
@@ -199,10 +152,7 @@ def source (s : Selection) : Option Function := do
   let c ← s.index
   let d ← c.resolve (.root s.entry)
   let .function f := d.decl.item | none
-  let shape ← constrained f
-  let row := {d with decl := {d.decl with item := .function shape}}
-  let db := {c with rows := c.rows.map fun a => if a.symbol = s.entry then row else a}
-  let r ← resolveCatalog s.target s.entry db
+  let r ← resolveCatalog s.target s.entry c
   let [b] := r.program.bodies | none
   let events := b.steps.filter fun
     | .bind _ | .load _ | .take _ | .store _ | .typed _ => true
@@ -212,8 +162,6 @@ def source (s : Selection) : Option Function := do
 
 -- Share the scalar table and literal decoder with structured control.
 def scalarType (ts : Types) (i : Idx) := (byIndex ts i).bind (scalar ·.form)
-def operator := binaryOp
-def wrapMethod := wrapping
 
 def constantBits (raw : Bytes) (t : TypeOf) : Option Nat := do
   let (.literal _ n,[]) ← literal raw t [] | none

@@ -18,26 +18,12 @@ def typeAt (ts : Types) (i : Idx) : Option Ty := do
     return .array ⟨← FP.ofWidth bits,n⟩
   | _ => none
 
-private def digits (xs : Bytes) := xs.foldl (fun n d => n*10 + (d-48)) 0
-
--- Interpret the checked decimal token as an exact ratio. Round once
--- at the contextual width, including a signed zero and subnormals.
+-- Reuse the same parse and contextual conversion as source admission.
 def floatBits (f : FP) (raw : Bytes) : Option Nat := do
   let ft := Form.float f.width
-  guard (raw.length ≤ 1024 && literalForm raw (some ft) == some ft)
-  let neg := raw.head? == some 45
-  let xs := (if neg then raw.tail else raw).filter (· != 95)
-  let body := xs.takeWhile (· != 102)
-  let sig := body.takeWhile fun d => d != 101 && d != 69
-  let exp := body.drop (sig.length+1)
-  let e := digits (exp.filter decimal)
-  guard (e ≤ 4096)
-  let a := digits (sig.filter decimal)
-  let n := sig.length - ((sig.takeWhile decimal).length+1)
-  let pos := exp.head? != some 45
-  let num := if pos then a * 10^e else a
-  let den := if pos then 10^n else 10^(n+e)
-  return f.round neg (num*f.scale) den
+  let (actual,bits) ← checkedLiteral raw (some ft)
+  guard (actual == ft)
+  return bits
 
 private def literal (t : Ty) (raw : Bytes) : Option Nat :=
   match t with
@@ -261,7 +247,7 @@ private def recover (ts : Types) (b : Body) (f : Source.Function) : Read Functio
   let mut o := 0
   let mut pre := []
   let mut post := []
-  for c in f.contracts do
+  for c in f.orderedContracts do
     match c with
     | .requires cond =>
       let p ← sub cond
