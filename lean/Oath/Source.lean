@@ -1,4 +1,5 @@
 import Oath.Source.Grouping
+import Oath.Source.Closure
 
 /- Independent, bounded Blood source reader for the supported fragment.
    `Oath.Source.parse` takes the original file bytes. A successful parse
