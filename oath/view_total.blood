@@ -114,14 +114,10 @@ priv fn total_counter(p: Program, opt: Options, src: Option<str>, mut r: Report)
     } else { discover_views(p,t,a.witness,PointSearch {},opt.budget)? }
     t.validate_args(x.args)?
     let l = direct_library(p.base,graph,.Views)?
-    let g = l.tree()
-    let xs = g.quote_args(x.args)?
-    let legal = g.legal(a.types,xs)
-    let holds = g.call("Holds",[legal])
-    let roots = Roots {}
-    roots.add(g,"domain",a.key,holds)?
+    if src is .None { x = shrink_views(p,t,move x,a.key,.Bare(l.clone()))? }
+    let roots = total_point_roots(l,a.key,x.args)?
     if src is .None {
-        e = point_artifact(l.parts,move g,roots,.None)?
+        e = point_artifact(l.parts,l.tree(),roots,.None)?
         graph = e.decode()?
     }
     l.check(graph,roots)?

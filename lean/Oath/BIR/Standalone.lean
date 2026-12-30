@@ -1,4 +1,5 @@
 import Oath.BIR.Validate
+import Oath.BIR.Counter
 
 /- File adapters for consumer-selected contracts, ordered comparisons
    and structured entry descriptors. Only the first two consume proofs.
@@ -179,5 +180,54 @@ def pair (kind : Purpose) (args : List String) : IO UInt32 := do
     unless Pin.verify spec request hash {wire := y,other := x,budget} g do
       throw "ordered images, oath hash, admission witnesses or roots"
     return s!"{if kind == .swap then "swap" else "equiv"} {l} {r} {platform} oath hash {hash}"
+
+private def policy (args : List String) : IO (Option OCV.Policy) := do
+  match args with
+  | ["--contract"] => return some .contract
+  | ["--total"] => return some (.total none)
+  | ["--total","--leaf",name] => return some (.total (some name))
+  | "--oath" :: file :: "--expect-oath" :: hash :: "--spec-module" :: idx :: rest =>
+    let some i := idx.toNat? | return none
+    let leaf ← match rest with
+      | [] => pure none
+      | ["--leaf",name] => pure (some name)
+      | _ => return none
+    let .ok j ← json file | return none
+    return some (.manifest hash j i leaf)
+  | ["--reference",file,"--reference-entry",name,"--reference-binding",left,
+     "--expect-oath",hash,"--domain",bounds,"--witness",v] =>
+    let [a,b] := bounds.splitOn ":" | return none
+    let (some lo,some hi,some w) := (a.toNat?,b.toNat?,v.toNat?) | return none
+    unless lo ≤ w && w ≤ hi && hi < 2^64 do return none
+    return some (.reference hash name left (← image file) ⟨lo,hi⟩ w)
+  | _ => return none
+
+private def pointArgs (text : String) (s : Entry.Signature) : Except String Immutable.Inputs := do
+  unless text.utf8ByteSize ≤ 16384 do throw "point size"
+  let args := (← (← Validate.manifestJson text).getArr?).toList
+  unless args.length == s.inputs.length do throw "point arity"
+  (args.zip s.inputs).mapM fun (j,t) => do
+    if s.abi == .report then return .u64 (← j.getNat?)
+    match t.shape,t.atom with
+    | .value,.number ⟨32,false⟩ => return .u32 (← j.getNat?)
+    | .value,.number ⟨64,false⟩ => return .u64 (← j.getNat?)
+    | .slice,.number ⟨32,false⟩ => return .view none (← (← j.getArr?).toList.mapM Json.getNat?)
+    | .array n,.number ⟨32,false⟩ => return .view (some n) (← (← j.getArr?).toList.mapM Json.getNat?)
+    | _,_ => throw "point type"
+
+def counter (args : List String) : IO UInt32 := do
+  let ocv :: bir :: "--entry" :: entry :: "--platform" :: platform :: "--binding" :: binding ::
+      "--point" :: point :: rest := args | return 2
+  let some chosen ← policy rest | return 2
+  let b ← Frame.readFile ocv Frame.maxGraphBytes
+  let wire ← image bir
+  report do
+    let xs ← pointArgs point (← signature wire entry platform)
+    let some x := OCV.verify ⟨entry,platform,binding,xs,chosen,100000⟩ wire b
+      | throw "counterexample point, domain, binding, proof or execution"
+    let detail := match x.observed with
+      | .normal n => s!"expected {x.expected.getD 0} observed {n}"
+      | .trap k site clause => s!"trap {k} site {repr site} clause {repr clause}"
+    return s!"counterexample {entry} {platform} point {point} {detail}"
 
 end Oath.BIR.Standalone

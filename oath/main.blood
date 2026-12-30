@@ -126,6 +126,9 @@ fn options(args: Vec<str>) -> Option<Options> {
         else if opt.optimization.option(flag,value) { continue }
         else if opt.refute && flag == "--replay" && opt.evidence is .None && value.ends_with(".ocv") {
             opt.evidence = .Some(value.clone())
+        } else if opt.evidence is .Some(path) && path.ends_with(".ocv") && flag == "--budget" && value == "0" && !has_budget {
+            has_budget = true
+            opt.budget = 0
         } else if opt.evidence is .Some { return .None }
         else if flag == "--counterexample" && opt.counter is .None && !(opt.refute && args[0] == "prove") {
             opt.counter = .Some(value.clone())
@@ -167,7 +170,7 @@ fn options(args: Vec<str>) -> Option<Options> {
     if opt.dump_callee && (!opt.obligations || opt.reference is .Some || opt.counter is .Some) { return .None }
     if opt.callee_proof is .Some && (opt.reference is .Some || opt.attachment is .None || opt.counter is .Some) { return .None }
     if opt.refute && opt.evidence is .Some && (opt.output is .Some || opt.cache is .Some || opt.attachment is .Some ||
-        opt.counter is .Some || has_budget) { return .None }
+        opt.counter is .Some || has_budget && opt.budget != 0) { return .None }
     if opt.emit_bir {
         let out = opt.output ?? return .None
         if opt.counter is .Some || opt.refute {
@@ -290,6 +293,12 @@ fn run(p: Program, request: Options, mut report: Report, marked: bool = false) -
     }
     let meter = Meter { enabled: opt.costs }
     let e = if opt.refute { contract_counter(p,opt.budget)? } else { meter.generate(p,opt.budget,attachment)? }
+    // Ordinary proof search can also propose a violating example. Promote
+    // it before publication, never on a cache hit or an explicit Replay.
+    if !opt.refute && e.spec.len() == 0 {
+        let .Violation(xs) = decode(p.key,e.body.view_of())? else { fail Problem { why: "expected a proposed point" } }
+        e = shrink_contract(p,trace(p,true)?,move xs)?
+    }
     let verdict = meter.replay(p,e)?
     if opt.refute && verdict is .Proved { fail Problem { why: "no confirmed counterexample" } }
     report.costs = cost_report(move meter)

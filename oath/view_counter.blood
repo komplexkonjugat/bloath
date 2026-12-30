@@ -15,14 +15,14 @@ struct ViewPoint { args: Vec<ViewArg>, expected: Option<u64> = .None }
 // Keep the telescope fixed. Vary lengths independently of contents and
 // probe both sides of the last valid index. The final-element and unequal
 // length cases exercise loops that return early on an earlier difference.
-priv struct ViewTrials {
+struct ViewTrials {
     work: u64 = OBSERVATION_WORK
     remaining: u64
     search: PointSearch
     leaves: Vec<LeafTrace>
 }
 
-priv fn ViewTrials.test(mut plan: ViewTrials, t: Trace, move args: Vec<ViewArg>) -> Option<ViewPoint> {
+fn ViewTrials.probe(mut plan: ViewTrials, t: Trace, move args: Vec<ViewArg>) -> Option<ViewPoint> {
     if plan.remaining == 0 || plan.work == 0 { return .None }
     plan.remaining -= 1
     let share = std.num.min(plan.work,OBSERVATION_WORK/4)
@@ -65,7 +65,7 @@ fn discover_views(p: Program, t: Trace, witness: Vec<ViewArg>, move search: Poin
         // Try the admission sequences and full-width index seeds at their
         // own length. An oversized slice must not preempt a smaller point.
         if n == witness_len {
-            if plan.test(t,witness.clone()) is .Some(point) { return point }
+            if plan.probe(t,witness.clone()) is .Some(point) { return point }
             for i in 0..t.inputs {
                 if witness[i].ty.sequence() { continue }
                 for word in words[i].xs {
@@ -73,7 +73,7 @@ fn discover_views(p: Program, t: Trace, witness: Vec<ViewArg>, move search: Poin
                     if word == witness[i].word { continue }
                     let args = witness.clone()
                     args[i].word = word
-                    if plan.test(t,move args) is .Some(point) { return point }
+                    if plan.probe(t,move args) is .Some(point) { return point }
                 }
             }
         }
@@ -102,7 +102,7 @@ fn discover_views(p: Program, t: Trace, witness: Vec<ViewArg>, move search: Poin
                 }
                 args.push(move arg)
             }
-            if plan.test(t,move args) is .Some(point) { return point }
+            if plan.probe(t,move args) is .Some(point) { return point }
         }
     }
     fail miss

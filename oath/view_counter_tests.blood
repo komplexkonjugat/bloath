@@ -43,6 +43,25 @@ test "automatic OCV3 discovery checks disagreement, assertion and exact caller a
     }
 }
 
+test "OCV3 shortens slices and clears elements without changing array dimensions" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let lib = direct_library("build/bin/bridge",[],.Views)?
+    for ty in [ViewType.Slice,ViewType.Array(4)] {
+        let p = compile_view("fn f(xs: ${ty.label()}) -> u32 { assert xs[0] == 1; 0 }","f")?
+        let t = trace(p)?
+        let key = std.enc.base32_str(total_key(implementation(p)),.StandardNoPad)
+        let large = ViewPoint { args: [ViewArg { ty, items: [7,8,9,10] }] }
+        let domain = ViewDomain.Bare(lib.clone())
+        let small = shrink_views(p,t,large.clone(),key,domain)?
+        assert small == shrink_views(p,t,large.clone(),key,domain)?
+        let n = if ty is .Slice { 1u64 } else { 4u64 }
+        assert small.args[0].ty == ty && small.args[0].items == Vec.filled(n,0u32)
+        let (_,v) = view_observation(p,t,key,.U32,small)?
+        assert v.trap == "assertion_failed"
+    }
+}
+
 test "OCV3 finds the first late bounds failure before an oversized admission slice" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {

@@ -134,9 +134,14 @@ fn confirm_trap(p: Program, t: Trace, input: Vec<u64>, frozen: bool) -> (Violati
 fn Meter.replay(mut meter: Meter, p: Program, e: Evidence) -> Verdict fails { Problem } {
     let t = trace(p,e.spec.len() == 0)?
     if e.spec.len() == 0 {
-        let .Violation(input) = decode(p.key,e.body.view_of())? else { fail Problem { why: "missing counterexample" } }
-        bind_spec(.Counterexample(.Contract(input.clone())),p,t)?
-        let (v,_) = confirm_trap(p,t,input,false)?
+        let claim = decode(p.key,e.body.view_of())?
+        let input = match claim {
+            .Violation(xs) | .Attributed { input: xs, .. } => xs.clone()
+        }
+        let (fault,v) = contract_fault(p,t,input)?
+        if claim is .Attributed { fault: recorded, .. } && recorded != fault {
+            fail Problem { why: "OCV1 trap or attribution differs from replay" }
+        }
         return .Refuted(move v)
     }
     let base = prefix(e.spec.view_of(),t)?

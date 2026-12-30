@@ -142,6 +142,15 @@ The evaluator must reproduce the violation. A failed entry precondition,
 a proof gap or an exhausted search gives no counterexample. A failed
 precondition in a helper identifies both the call and the failed clause.
 
+After discovery, `refute` tries up to 32 smaller inputs and up to four
+fresh confirmations. It reduces word magnitudes, shortens slices and
+reduces elements while preserving fixed array lengths. Each accepted
+change must reproduce the same trap and sites or another disagreement
+under the same specification. The result need not be globally minimal.
+Explicit inputs and attached point proofs keep their coordinates.
+`replay` and `refute --replay` accept `--budget 0` with a `.ocv` file:
+they skip discovery and still check the evidence and run `blood.eval`.
+
 `build` requires a complete proof for each reachable `@oath` function
 and each function pinned in `oath.lock`. A missing pin target stops the
 build. Only these entries and the helpers they call, directly or indirectly,
@@ -160,6 +169,38 @@ If a function has both a pin and an oath manifest, `check` requires
 both proofs. The [tile example](../release-examples/border/) uses
 `tiles.frame.proof` for agreement with the pinned Blood reference
 and `frame.proof` for the mathematical oath in `frame.oath`.
+
+## Replay a counterexample in Lean
+
+Use `refute --emit-bir --out failure.ocv` to save `failure.bir` alongside
+the counterexample. Select the linked image, entry, platform, binding and
+point independently. For a scalar contract (OCV1), for example:
+
+```sh
+oath-replay --ocv failure.ocv failure.bir \
+  --entry oath_input:demo.double --platform x86_64-unknown-linux-gnu \
+  --binding "$subject" --point '[4611686018427387904]' --contract
+```
+
+`--point` takes a JSON array in parameter order. Use unsigned bit patterns
+for scalar contract inputs and nested arrays for sequences. Use the
+`subject` from a trusted source check for OCV1 and `implementation` for
+OCV2 and OCV3. Replace `--contract` with the applicable policy:
+
+* Bare immutable entry (OCV3): `--total`.
+* Scalar or immutable oath manifest (OCV2 or OCV3):
+  `--oath FILE.oath --expect-oath HASH --spec-module N`, where `N` is
+  the zero-based graph segment containing the public definitions.
+  Add `--leaf PKG:NAME` for a linked helper in either immutable policy.
+* Blood reference (OCV2): `--reference failure.ref.bir --reference-entry PKG:NAME
+  --reference-binding HASH --expect-oath HASH --domain L:H --witness N`.
+  The first hash is `reference.implementation`. The admission witness
+  and the counterexample point can differ.
+
+Lean checks the record and any proof graph, then runs the linked BIR at
+the selected point. `CHECKED BIR counterexample` confirms that failure
+on the supplied image. Use `blood-oath replay` to recheck the link to
+current sources and reproduce the observation in Blood.
 
 ## Inspect local checks
 

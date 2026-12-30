@@ -20,6 +20,20 @@ test "directed reference search follows a distant branch only inside the approve
     assert v.expected == .Some(813) && v.observed == .Some(0)
     let (h,_) = read_counter(r.evidence)?
     assert h.input[0].value == 813
+    let wrong = compile("$head { n + 1 }","id")?
+    opt.witness = .Some(47)
+    let .Some((.Refuted(smaller),.Absent)) = run_reference(ref,wrong,opt,mut r)? else { assert false; return }
+    assert smaller.input[0].value == 0 && smaller.expected == .Some(0) && smaller.observed == .Some(1)
+    assert r.witness == [47u64]
+    // The first four proposals all agree with the reference. They must
+    // leave the confirmation budget available for the boundary at 10.
+    let threshold = compile("$head { if n >= 10 { n + 1 } else { n } }","id")?
+    opt.witness = .Some(50)
+    let .Some((.Refuted(diff),.Absent)) = run_reference(ref,threshold,opt,mut r)? else { assert false; return }
+    assert diff.input[0].value == 10 && diff.expected == .Some(10) && diff.observed == .Some(11)
+    assert r.witness == [50u64]
+    let (record,_) = read_counter(r.evidence)?
+    assert record.input[0].value == 10
     for source in ["$head { if n == 1001 { 0 } else { n } }","$head requires n != 813 { n }"] {
         let same = compile(source,"id")?
         assert (try run_reference(ref,same,opt,mut r)) is .Err(Problem { why: "no confirmed counterexample in the search budget" })

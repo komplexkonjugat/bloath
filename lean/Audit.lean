@@ -2317,6 +2317,18 @@ import Lean.Util.CollectAxioms
 #print axioms Checks.X64Shared.first
 #print axioms Checks.X64Shared.replace
 #print axioms Checks.X64Shared.entry_and_getter
+#print axioms Oath.BIR.Generic.OCV.intact_iff
+#print axioms Oath.BIR.Generic.OCV.narrow_exact
+#print axioms Oath.BIR.Generic.OCV.run_sound
+#print axioms Oath.BIR.Generic.OCV.trap_excludes_return
+#print axioms Oath.BIR.Generic.OCV.requires_site
+#print axioms Oath.BIR.Generic.OCV.confirmed
+#print axioms Oath.BIR.Generic.OCV.excludes
+#print axioms Oath.BIR.Generic.OCV.reference_diff
+#print axioms Oath.BIR.Generic.OCV.scalar_sound
+#print axioms Oath.BIR.Generic.OCV.view_sound
+#print axioms Oath.BIR.Generic.OCV.scalar_refutes
+#print axioms Oath.BIR.Generic.OCV.view_refutes
 open Lean in
 run_cmd
   -- Also check declarations outside the printed selection, including private

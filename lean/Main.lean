@@ -67,6 +67,9 @@ private def replayGraph (ogs ogp : String) (fuel : Nat) : IO UInt32 := do
 def main (args : List String) : IO UInt32 := do
   try
     match args with
+    | "--ocv" :: rest =>
+      let result ← BIR.Standalone.counter rest
+      if result != 2 then return result
     | "--contract" :: rest =>
       let result ← BIR.Standalone.contract rest
       if result != 2 then return result
@@ -98,6 +101,9 @@ def main (args : List String) : IO UInt32 := do
         if fuel ≤ 2000000 then return ← replay ocs ocp fuel
     | _ => pure ()
     IO.eprintln "Usage: oath-replay FILE.ocs FILE.ocp [--fuel N] (0 ≤ N ≤ 2000000)"
+    IO.eprintln "       oath-replay --ocv FILE.ocv FILE.bir --entry PKG:NAME --platform TARGET --binding HASH --point JSON POLICY"
+    IO.eprintln "       POLICY: --contract | --total [--leaf PKG:NAME] | --oath FILE.oath --expect-oath HASH --spec-module N [--leaf PKG:NAME]"
+    IO.eprintln "               --reference REF.bir --reference-entry PKG:NAME --reference-binding HASH --expect-oath HASH --domain L:H --witness N"
     IO.eprintln "       oath-replay --dag FILE.ogs FILE.ogp [--fuel N] (0 ≤ N ≤ 16000000)"
     IO.eprintln "       oath-replay --safety-plan ORIGINAL.bir SAFETY.plan --entry PKG:NAME [--edited EDITED.bir] [--inferred INFERRED.plan] [DEFINITION.BLOCK.PC ...]"
     IO.eprintln "       oath-replay --bir FILE.ogs FILE.ogp FILE.bir FILE.oath --expect-oath HASH --entry PKG:NAME --platform TARGET --spec-module N [--leaf PKG:NAME]"

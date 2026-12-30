@@ -1,4 +1,5 @@
 import Checks.Runner
+import Checks.Counter
 import Checks.Translator
 import Checks.X64Elf
 import Checks.X64Tests
@@ -102,6 +103,7 @@ def tests : IO Unit := do
   X64SharedExec.tests faultBytes
   let a ← faultBytes "double"
   let b ← faultBytes "views/call"
+  Counter.contractTests a
   require "v32 Report: signature, places, ownership, arithmetic and return" ((decodeModule a).any report)
   require "v32 Library: slice, linked call, branch and trap" ((decodeModule b).any library)
   refuse "BirFrames says CellDrop for an Ordinary slot" (a.set 249 3)

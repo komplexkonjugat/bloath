@@ -24,6 +24,7 @@ import Oath.BIR.Claims
 import Oath.BIR.Observations
 import Oath.BIR.Preservation
 import Oath.BIR.Pin
+import Oath.BIR.Counter
 import Oath.Ground
 import Oath.Wasm
 import Oath.X64

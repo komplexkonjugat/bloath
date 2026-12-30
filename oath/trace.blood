@@ -5,7 +5,7 @@
 /// A false edge points forward to the start of the other subtree.
 namespace oath
 
-@derive(Copy, bind.Pack)
+@derive(Copy, Eq, bind.Pack)
 struct Site { function: u32, origin: Option<u32> }
 
 @derive(Copy, bind.Pack)
