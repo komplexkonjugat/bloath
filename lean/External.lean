@@ -217,6 +217,7 @@ def main (args : List String) : IO Unit := do
     "Checks.X64LLVM",
     "Checks.X64Loops",
     "Checks.X64Calls",
+    "Checks.X64Fallback",
     "Oath.BIR.Validate","Checks.ReleaseCases"]
   let built ← IO.Process.output {cmd := "lake", args := #["--rehash","--no-build","build","oath-inventory"] ++
     (base.filter (· != "Refusal"))}
@@ -246,6 +247,7 @@ def main (args : List String) : IO Unit := do
     n.startsWith "Checks.X64LLVM." ||
     n.startsWith "Checks.X64Loops." ||
     n.startsWith "Checks.X64Calls." ||
+    n.startsWith "Checks.X64Fallback." ||
     release.contains n ||
     n.startsWith "Checks.Multisite." || n.startsWith "Checks.Scalars." || n.startsWith "Checks.Arrays." ||
     n.startsWith "Checks.Storage." || n.startsWith "Checks.Aggregates." || n.startsWith "Checks.CallStack." ||
@@ -575,6 +577,13 @@ def main (args : List String) : IO Unit := do
       ["profiles","substitution","missing","role","cross","hidden_lowering","hidden_sidecar"].all
             (fun n => generic.contains s!"Refusal.ground_{n}") do
     throw (IO.userError "incomplete grounding obligations or translation binding controls")
+  unless ["dispatch","blocked","fallback","noCarry","retried","failed","publication","coverage"].all
+            (fun n => generic.contains s!"Oath.Ground.GroundFallback.{n}") &&
+      ["exactInput","duplicate","required","installed","delivered"].all
+            (fun n => generic.contains s!"Oath.Ground.Ledger.{n}") &&
+      ["order","failure","substitution","duplicate","eof"].all
+            (fun n => generic.contains s!"Refusal.ground_fallback_{n}") do
+    throw (IO.userError "incomplete ordered fallback reconciliation or publication proofs")
   unless ["fixed_exact","frame_exact","u32_bound","signed_bound","lookup_bound","relaxed",
           "body_exact","sections_exact","parse_exact","exact_bytes","checked","paired","body_scope",
           "index_closure","function_index","calls","locals","lookup_mem","definition_scope","member",
@@ -945,6 +954,13 @@ def main (args : List String) : IO Unit := do
       ["registers","stack","second","controls","reductions","caller","mutation"].all
         (fun n => generic.contains s!"Refusal.x64_calls_{n}") do
     throw (IO.userError "incomplete LLVM x86-64 calls, floating-point or SIMD proofs")
+  unless ["resolved","Bound.preserved","automatic","coverage","prefixes","fast_sound",
+          "structural_sound","publication","published"].all
+            (fun n => generic.contains s!"Oath.X64.LLVM.Fallback.{n}") &&
+      ["changed","regenerated"].all (fun n => generic.contains s!"Checks.X64Fallback.{n}") &&
+      ["failed","dirty","byte","sidecar"].all
+            (fun n => generic.contains s!"Refusal.x64_fallback_{n}") do
+    throw (IO.userError "incomplete x86-64 fallback refinement or staging controls")
   check base generic "constructive"
   match args with
   | [] => check base names

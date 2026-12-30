@@ -38,6 +38,7 @@ import Checks.X64Shared
 import Checks.X64LLVM
 import Checks.X64Loops
 import Checks.X64Calls
+import Checks.X64Fallback
 import Checks.Envelopes
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
@@ -1376,6 +1377,19 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.Ground.GroundGate.HiddenLowering.erased
 #print axioms Oath.Ground.GroundGate.HiddenLowering.distinct
 #print axioms Oath.Ground.GroundGate.HiddenSidecar.uniform
+#print axioms Oath.Ground.GroundFallback.dispatch
+#print axioms Oath.Ground.GroundFallback.blocked
+#print axioms Oath.Ground.GroundFallback.fallback
+#print axioms Oath.Ground.GroundFallback.noCarry
+#print axioms Oath.Ground.GroundFallback.retried
+#print axioms Oath.Ground.GroundFallback.failed
+#print axioms Oath.Ground.GroundFallback.publication
+#print axioms Oath.Ground.GroundFallback.coverage
+#print axioms Oath.Ground.Ledger.exactInput
+#print axioms Oath.Ground.Ledger.duplicate
+#print axioms Oath.Ground.Ledger.required
+#print axioms Oath.Ground.Ledger.installed
+#print axioms Oath.Ground.Ledger.delivered
 #print axioms Oath.Wasm.fixed_exact
 #print axioms Oath.Wasm.frame_exact
 #print axioms Oath.Wasm.u32_bound
@@ -2710,6 +2724,17 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.X64.LLVM.Calls.driven
 #print axioms Oath.X64.LLVM.Calls.invoked
 #print axioms Oath.X64.LLVM.Calls.corresponds
+#print axioms Oath.X64.LLVM.Fallback.resolved
+#print axioms Oath.X64.LLVM.Fallback.Bound.preserved
+#print axioms Oath.X64.LLVM.Fallback.automatic
+#print axioms Oath.X64.LLVM.Fallback.coverage
+#print axioms Oath.X64.LLVM.Fallback.prefixes
+#print axioms Oath.X64.LLVM.Fallback.fast_sound
+#print axioms Oath.X64.LLVM.Fallback.structural_sound
+#print axioms Oath.X64.LLVM.Fallback.publication
+#print axioms Oath.X64.LLVM.Fallback.published
+#print axioms Checks.X64Fallback.changed
+#print axioms Checks.X64Fallback.regenerated
 #print axioms Oath.X64.LLVM.valid_result
 #print axioms Oath.X64.LLVM.Target.edge_of_member
 #print axioms Oath.X64.LLVM.Arch.keep_rw
@@ -2872,6 +2897,7 @@ run_cmd
       origin == `Checks.X64LLVM ||
       origin == `Checks.X64Loops ||
       origin == `Checks.X64Calls ||
+      origin == `Checks.X64Fallback ||
       origin == `Oath.BIR.Release || origin == `Checks.ReleaseCases ||
       origin == `Oath.BIR.EntryDenial || origin == `Oath.BIR.Observations ||
       (origin == `Oath.BIR.Claims && (`Oath.BIR.Generic).isPrefixOf name) ||
