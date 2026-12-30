@@ -3128,6 +3128,7 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.X64.Replay.delivered
 #print axioms Oath.X64.Replay.end_to_end
 #print axioms Oath.X64.Replay.replayed
+#print axioms Oath.X64.Replay.composed_sound
 #print axioms Checks.X64Replay.hidden
 #print axioms Checks.X64Replay.cached
 #print axioms Oath.X64.LLVM.valid_result

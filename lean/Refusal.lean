@@ -1103,6 +1103,16 @@ theorem x64_replay_hidden (same : q.file = p.file) (entry : q.entry = p.entry)
     X64.Replay.check s reader digest p q w q.index = false :=
   (X64Replay.hidden same entry different).2 _
 
+theorem x64_replay_compose
+    (failed : Oath.Source.Compose.stage p.source p.links.verified.original [] = false) :
+    X64.Replay.check composed reader digest p q w hint = false := by
+  apply Bool.eq_false_iff.mpr
+  intro ok
+  obtain ⟨_,_,_,_,_,proof,_⟩ := end_to_end ok
+  have gate := (delivered (Bool.and_eq_true_iff.mp ok).2).1
+  have source := (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp gate).1).1).2
+  exact Bool.false_ne_true (failed.symm.trans (composed_sound source proof.square.original).1)
+
 theorem x64_replay_pin (changed : q.lock ≠ p.lock ∨ q.toolchain ≠ p.toolchain ∨
     q.widths ≠ p.widths ∨ q.installation ≠ p.installation) :
     X64.Replay.check s reader digest p q w hint = false := by
@@ -3646,6 +3656,7 @@ end Refusal
 #print axioms Refusal.x64_replay_batch
 #print axioms Refusal.x64_replay_byte
 #print axioms Refusal.x64_replay_witness
+#print axioms Refusal.x64_replay_compose
 #print axioms Refusal.x64_llvm_elision
 #print axioms Refusal.x64_llvm_hint
 #print axioms Refusal.x64_llvm_erased
@@ -3720,6 +3731,7 @@ run_cmd
               ``Refusal.x64_fallback_dirty, ``Refusal.x64_fallback_byte, ``Refusal.x64_fallback_sidecar,
               ``Refusal.x64_replay_hidden, ``Refusal.x64_replay_pin, ``Refusal.x64_replay_batch,
               ``Refusal.x64_replay_byte, ``Refusal.x64_replay_witness,
+              ``Refusal.x64_replay_compose,
               ``Refusal.batch_spans, ``Refusal.batch_mirror, ``Refusal.batch_link,
               ``Refusal.batch_shared, ``Refusal.batch_project,
               ``Refusal.batch_release_links, ``Refusal.batch_release_covered, ``Refusal.batch_release_wide,
