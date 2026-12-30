@@ -5,36 +5,6 @@ open Aggregate
 open BIR.Generic.V31 (Module)
 set_option backward.match.sparseCases false
 
--- A place computes its index before the other operand and is read at
--- consumption. Restrict this scheduling rule to independent, total
--- integer operations. Reconstruct their safety from the empty ledger.
-private def separate (v : Value) : Value → Bool
-  | a@(.app _ vs) => decide (a ≠ v) && separate v vs
-  | .cons a b => separate v a && separate v b
-  | _ => true
-
-private def pending (read : Value) (load : Aggregate.Flow → Aggregate.Flow) :
-    Nat → Bounds.Ledger → Aggregate.Flow → Option Aggregate.Flow
-  | 0,_,_ => none
-  | n+1,fs,t => do
-    let .perform o (.calc op) [a,b] next none := t | none
-    if a = read then
-      guard (op matches .binary _ .land | .binary _ .lor | .binary _ .xor)
-      return load t
-    guard (separate read a && separate read b)
-    if op matches .checked .. then guard (Bounds.justified fs (.calc op) [a,b])
-    let tail ← pending read load n (Bounds.record fs (.calc op) [a,b]) (next ())
-    return .perform o (.calc op) [a,b] (fun _ => tail)
-
-private def place : Nat → Aggregate.Flow → Aggregate.Flow
-  | 0,_ => .outside
-  | n+1,.perform o (.calc op) args next root =>
-    .perform o (.calc op) args (fun _ => place n (next ())) root
-  | n+1,.perform o (.read seq) args next root =>
-    let load := fun t => Aggregate.Flow.perform o (.read seq) args (fun _ => t) root
-    (pending (apply (.read seq) args) load n [] (next ())).getD .outside
-  | _+1,_ => .outside
-
 -- Each ensures binder denotes the same returned value. Blood allocates
 -- one anonymous result slot for them all. Check the original slot, then
 -- present that shared binding to the ordinary frame/ownership checker.
@@ -78,7 +48,7 @@ def mixed (s : Selection) (m : Module) : Option Lowering := do
   guard ((m.abi = .library ∨ m.abi = .report) ∧ !m.usesProcess)
   let (bindings,frames) ← resultSlots s p m
   let ls ← tables s bindings {frames with abi := .library}
-  let db ← mixedSource s p ls.layouts.names (place maxDepth)
+  let db ← mixedSource s p ls.layouts.names
   let f ← db.lookup s.entry
   let [row] := m.frames.filter (·.fn.id == m.entry) | none
   return ⟨row.fn.slots.length,(ls.context m).locals,f.params,startFlow db ls.callees f⟩

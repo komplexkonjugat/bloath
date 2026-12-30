@@ -170,7 +170,7 @@ private def assign (sub : Infer) (s : Scope) (op : Bytes) (place e : Expr) : Che
   let i ← sub place none
   guard (!(← cell i).plan.drop)
   let j ← owned sub e (some i)
-  if op != bytes "=" then guard ((← binaryType op.dropLast i j) == i)
+  if op != bytes "=" then guard ((← binaryType op.dropLast i j e) == i)
   store s place
   intern .unit
 
@@ -248,6 +248,12 @@ structure Body where
   steps : List Step
   deriving DecidableEq
 
+-- Preserve the written syntax for source identity. The compiler allocates
+-- expression numbers and result bindings in two stable passes.
+def Function.orderedContracts (f : Function) : List Contract :=
+  let (pre,post) := f.contracts.partition (fun c => c matches .requires _)
+  pre ++ post
+
 def elaborate (j : Job) : Check Body := do
   modify fun c => {c with locals := [],nextSlot := 0,steps := [],stopped := false,pureOnly := true}
   let sub := infer j.scope j.sig.result maxDepth
@@ -257,13 +263,14 @@ def elaborate (j : Job) : Check Body := do
   | .function f =>
     for p in j.sig.inputs do
       bindLocal p.name p.ty (p.mode != .view) (p.mode == .move) (viewParam := p.mode == .view)
-    for clause in f.contracts do
+    for clause in f.orderedContracts do
       let keep := (← get).locals.length
       match clause with
       | .requires cond => emit (.contract true); boolean sub cond
-      | .ensures key cond =>
+      | .ensures none _ => failure
+      | .ensures (some k) cond =>
         emit (.contract false)
-        if let some k := key then bindLocal k j.sig.result false false
+        bindLocal k j.sig.result false false
         boolean sub cond
       closeLocals keep
     modify fun c => {c with pureOnly := false}

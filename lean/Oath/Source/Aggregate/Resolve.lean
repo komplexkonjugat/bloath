@@ -48,6 +48,19 @@ private structure Code where
 private structure Typed extends Code where
   ty : Idx
 
+private def Code.directRoot (a : Code) : Option Nat :=
+  match a.place with
+  | some (.localId i _) | some (.field i _) => some i
+  | _ => none
+
+-- A direct local or field path has no effects besides the read itself.
+-- Use.Value can move even a Copy aggregate; Use.View cannot. Never
+-- discard the effects of forming an index or evaluating a compound arg.
+private def Code.directRead (a : Code) (mayMove : Bool) : Code :=
+  match a.directRoot with
+  | none => a
+  | some i => {a with atId := fun o => {a.atId o with writes := if mayMove then [i] else []}}
+
 private def trivial : Code := ⟨1,fun _ => unit,none⟩
 
 private def series (vs : List Code) (o : Nat) : List Term := Id.run do
@@ -62,7 +75,7 @@ private def build (op : Op) (items : List Code) : Code :=
   ⟨1+(items.map Code.size).sum,fun o => combine o op (series items (o+1)),none⟩
 
 private def allocate (op : Nat → Op) (items : List Code) : Code :=
-  ⟨1+(items.map Code.size).sum,fun o => combine o (op o) (series items (o+1)),none⟩
+  ⟨1+(items.map Code.size).sum,fun o => intrinsic o (op o) (series items (o+1)),none⟩
 
 -- Resolution numbers field subtrees by name. Evaluation still follows
 -- the written order, and packing subsequently follows declaration order.
@@ -107,16 +120,14 @@ private def field (ts : Types) (ids : Names) (a : Typed) (k : Bytes) : Read Code
   let path := p ++ [(f,j)]
   return ⟨a.size+1,fun o =>
     ⟨[i],fun e s after k => (read i).run e s after fun u v =>
-      perform o (.project path) [v] u k (some i),false⟩,some (.field i path)⟩
+      perform o (.project path) [v] u k (some i),false,[],none⟩,some (.field i path)⟩
 
 private def binary (ts : Types) (key : Bytes) (a b : Typed) : Read Code := do
   if (← form ts a.ty) == .text then
     guard (key == bytes "==")
     return build .same [a.toCode,b.toCode]
   let some (.number t) := Scalar.scalarType ts a.ty | failure
-  let op ← match Scalar.wrapMethod key with
-    | some (_,k) => pure (Scalar.Op.binary t k)
-    | none => need (Scalar.operator key t)
+  let op ← need (Scalar.operator key t)
   let n := 1+a.size+b.size
   if a.ty == b.ty then return build (.calc op) [a.toCode,b.toCode]
   let some (.number u) := Scalar.scalarType ts b.ty | failure
@@ -145,6 +156,10 @@ private def assign (a b : Typed) : Read Code := do
 -- A sequence between lets occupies one block node. A final let
 -- synthesizes a unit tail. A while body includes the recur expression.
 private def blockCode (forced : Bool) (items : List (Bool × Code)) : Code := Id.run do
+  -- A grouping block contributes neither a node nor a scope. Keep the
+  -- place and its pending loads, including when the block is an index.
+  if !forced then
+    if let [(false,a)] := items then return a
   let mut group := false
   let mut n := 0
   let mut make := fun (_ : Nat) => unit
@@ -177,7 +192,7 @@ private def matchCode (ts : Types) (ids : Names) (a : Typed)
     (arms : List (Nat × List Nat × Code)) : Read Code := do
   let (decl,w) ← tagInfo ts ids a.ty
   let n := 1+a.size+(arms.map (·.2.2.size)).sum
-  let failureArm : Term := ⟨[],fun _ _ _ _ => .fail 8 none,true⟩
+  let failureArm : Term := {uses := [],run := fun _ _ _ _ => .fail 8 none,stops := true}
   return ⟨n,fun o =>
     let bs := series (arms.map (·.2.2)) (o+1+a.size)
     let rows := (arms.zip bs).map fun ((tag,slots,_),b) => Arm.mk tag slots b
@@ -199,8 +214,7 @@ private def missingHint : Expr → Bool
   | _ => false
 
 -- Supply typing constraints only for demanded definitions. A variant
--- test types as a match. Only a value test needs Boolean arms. Wrapping methods use
--- the integer binary constraints, as in Scalar. Recover the operation
+-- test types as a match. Only a value test needs Boolean arms. Recover the operation
 -- and expression numbers from the unmodified syntax below.
 private def shape : Nat → Expr → Option Expr
   | 0,_ => none
@@ -216,10 +230,6 @@ private def shape : Nat → Expr → Option Expr
       return .construct head (← fs.mapM fun (k,v) => do return (k,← sub v)) none
     | .call head xs => return .call head (← args xs)
     | .method a k gs xs =>
-      if let some (op,_) := Scalar.wrapMethod k then
-        let [(.view,none,b)] := xs | none
-        guard (gs.isEmpty && !missingHint a)
-        return .binary op (← sub a) (← sub b)
       return .method (← sub a) k gs (← args xs)
     | .index x i => return .index (← sub x) (← sub i)
     | .field x key => return .field (← sub x) key
@@ -295,10 +305,11 @@ private def recover (ts : Types) (ids : Names) : Nat → Expr → Bool → Bool 
       return ⟨⟨1+(items.map Code.size).sum,fun o =>
         let terms := initializers ((fs.map fun p => spelling p.1).zip items) (o+1)
         ⟨terms.flatMap Term.uses,fun ex s after k =>
-          arguments ex after (fun u values =>
+          operands ex after (fun u values =>
             match fields.mapM (fun a => byIndex values a.2.1) with
             | none => .outside
-            | some vals => perform o (.pack (.record d)) vals u k) terms s,false⟩,none⟩,t⟩
+            | some vals => perform o (.pack (.record d)) vals u k) terms s,
+            false,terms.flatMap Term.writes,none⟩,none⟩,t⟩
     | .call (.variant _) xs =>
       let .arm t j ← pop | failure
       return ⟨← variant ids t j (← args xs),← typed⟩
@@ -316,7 +327,11 @@ private def recover (ts : Types) (ids : Names) : Nat → Expr → Bool → Bool 
       return ⟨c,← typed⟩
     | _ =>
       let c ← inner (recover ts ids fuel) e hint forced
-      return ⟨c,← typed⟩
+      let t ← typed
+      if e matches .name _ | .field .. then
+        let small := (← form ts t) matches .unit | .boolean | .int .. | .float _
+        return ⟨c.directRead (!small),t⟩
+      return ⟨c,t⟩
 where
   inner (recov : Expr → Bool → Bool → Read Typed) (e : Expr) (hint forced : Bool) : Read Code := do
     let sub := fun a h => recov a h false
@@ -335,7 +350,10 @@ where
       let b ← sub j true
       let (i,seq,staged) ← sequence ts a
       let atIndex := fun o => b.atId (o+1+a.size)
-      return ⟨1+a.size+b.size,fun o => access o i seq staged (some (atIndex o)),some (.index i seq atIndex)⟩
+      -- Assignment evaluates atIndex eagerly. Only a value operand
+      -- can carry the pending chain across its siblings.
+      return ⟨1+a.size+b.size,fun o => access o i seq staged (some (atIndex o)) b.directRoot,
+        some (.index i seq atIndex)⟩
     | .method a key [] [] =>
       let u ← sub a false
       if key == bytes "len" then
@@ -348,10 +366,13 @@ where
     | .method a key [] [(.view,none,b)] =>
       let u ← sub a false
       let v ← sub b true
-      if (Scalar.wrapMethod key).isSome then return ← binary ts key u v
-      let (i,seq,staged) ← sequence ts u
       let arg := fun o => v.atId (o+1+u.size)
       let n := 1+u.size+v.size
+      if let some op := Scalar.wrapMethod key then
+        let some (.number t) := Scalar.scalarType ts u.ty | failure
+        guard (u.ty == v.ty)
+        return ⟨n,fun o => intrinsic o (.calc (.binary t op)) [u.atId (o+1),arg o],none⟩
+      let (i,seq,staged) ← sequence ts u
       if key == bytes "byte" then return ⟨n,fun o => access o i seq staged (some (arg o)),none⟩
       let .vec w := seq | failure
       let .store dst ← pop | failure
@@ -370,9 +391,9 @@ where
       let left ← sub a false
       assign left (← sub b true)
     | .call _ xs =>
-      let vs ← xs.mapM fun (m,_,v) => do
-        guard (m == .view)
-        return (← sub v true).toCode
+      let vs ← xs.mapM fun (m,label,v) => do
+        guard (m == .view && label.isNone)
+        return (← sub v true).directRead false
       let .call sig ← pop | failure
       return ⟨1+(vs.map Code.size).sum,fun o => invoke o sig.symbol (series vs (o+1)),none⟩
     | .test x (.variant ..) =>
@@ -395,6 +416,9 @@ where
         let a ← sub v (hint && j+1 == es.length)
         return (v matches .binding ..,a.toCode)
       return blockCode forced items
+    | .binding .wild ty v false none =>
+      let a ← sub v ty.isSome
+      return ⟨1+a.size,fun o => seq (a.atId (o+1)) unit,none⟩
     | .binding (.name k) ty v false none =>
       let a ← sub v ty.isSome
       let i ← bindName k
@@ -450,24 +474,13 @@ def source (s : Selection) (p : Source.Program) (ids : Names) : Option Program :
 /- The mixed integer/array fragment shares the same expression reader.
    Extend the traversal at sequence points, preserving the original
    preorder, including the implicit read and operator in a compound store.
-   A place in a bitwise operation is consumed after the RHS computation.
-   The caller must certify the intervening pure arithmetic, separately
-   from the flag on the eventual load. -/
-private def placeBinary (ts : Types) (op : Bytes) (a b : Typed) (stage : Flow → Flow) :
-    Read Code := do
-  let c ← binary ts op a b
-  if a.place matches some (.index ..) then
-    if isOp op ["&","|","^"] then
-      return {c with atId := fun o =>
-        let t := c.atId o
-        {t with run := fun e s after k => stage (t.run e s after k)}}
-  return c
-
-private def mixed (ts : Types) (ids : Names) (stage : Flow → Flow) :
+   The ordinary operand reader handles pending indexed places here too.
+   The linked validator checks each operation in that source order. -/
+private def mixed (ts : Types) (ids : Names) :
     Nat → Expr → Bool → Bool → Read Typed
   | 0,_,_,_ => failure
   | fuel+1,e,hint,forced => do
-    let sub := fun a h => mixed ts ids stage fuel a h false
+    let sub := fun a h => mixed ts ids fuel a h false
     match e with
     | .binary op a b =>
       let h := hint && !isOp op ["<",">","<=",">=","==","!="]
@@ -484,7 +497,7 @@ private def mixed (ts : Types) (ids : Names) (stage : Flow → Flow) :
           let y := branch (r.atId (o+1+l.size)) (constant (.word 1)) (constant (.word 0))
           let x := l.atId (o+1)
           if either then branch x skip y else branch x y skip,none⟩,← typed⟩
-      return ⟨← placeBinary ts op l r stage,← typed⟩
+      return ⟨← binary ts op l r,← typed⟩
     | .assign op a b =>
       let l ← sub a false
       let r ← sub b true
@@ -513,23 +526,23 @@ private def mixed (ts : Types) (ids : Names) (stage : Flow → Flow) :
         (yes.atId (o+1+cond.size)) (no.atId (o+1+cond.size+yes.size)),none⟩,← typed⟩
     | .whileLoop c body =>
       let test ← sub c true
-      let v ← mixed ts ids stage fuel body true true
+      let v ← mixed ts ids fuel body true true
       return ⟨⟨5+test.size+v.size,fun o =>
         whileLoop o (test.atId (o+2)) (v.atId (o+2+test.size)),none⟩,← typed⟩
     | _ => recover ts ids (fuel+1) e hint forced
 
 private def clause (o kind : Nat) (a : Code) :=
-  branch (a.atId o) unit ⟨[],fun _ _ _ _ => .fail kind (some o),true⟩
+  branch (a.atId o) unit {uses := [],run := fun _ _ _ _ => .fail kind (some o),stops := true}
 
-private def contracted (ts : Types) (ids : Names) (stage : Flow → Flow)
+private def contracted (ts : Types) (ids : Names)
     (b : Body) (f : Source.Function) : Read Function := do
   for (p,i) in b.sig.inputs.zipIdx do
     guard (p.mode == .view && (← bindName p.name) == i)
-  let sub := fun v => mixed ts ids stage maxDepth v true false
+  let sub := fun v => mixed ts ids maxDepth v true false
   let mut o := 0
   let mut pre := []
   let mut post := []
-  for c in f.contracts do
+  for c in f.orderedContracts do
     match c with
     | .requires cond =>
       let test ← sub cond
@@ -546,10 +559,10 @@ private def contracted (ts : Types) (ids : Names) (stage : Flow → Flow)
       post.reverse.foldr (fun (slot,check) rest w =>
         let env := match slot with | none => w | some i => put w i v
         check.run e env [] fun _ _ => rest w) (fun w => k w v) u
-    body.run {e with ret := finish} s after finish,false⟩
+    body.run {e with ret := finish} s after finish,false,body.writes,none⟩
   return ⟨b.sig.inputs.length,[],term⟩
 
-def mixedSource (s : Selection) (p : Source.Program) (ids : Names) (stage : Flow → Flow) :
+def mixedSource (s : Selection) (p : Source.Program) (ids : Names) :
     Option Program := do
   let c ← s.index
   guard (p.types.all fun ty => !ty.plan.drop && (ty.form matches
@@ -561,7 +574,7 @@ def mixedSource (s : Selection) (p : Source.Program) (ids : Names) (stage : Flow
     let events := b.steps.filter fun
       | .bind _ | .load _ | .store _ | .take _ | .typed _ | .call _ => true
       | _ => false
-    let (a,[]) ← contracted p.types ids stage b f events | none
+    let (a,[]) ← contracted p.types ids b f events | none
     return (b.sig.symbol,a)
 
 end Oath.Source.Aggregate

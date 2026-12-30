@@ -91,16 +91,15 @@ private def params (defaults : Bool) : P (List Param) := do
   return ps
 
 private def contract : P Contract := do
-  let promise ← eat "ensures"
-  unless promise do expect "requires"
-  if ← eat "{" then
-    guard promise
+  if ← eat "ensures" then
+    expect "{"
     let name ← if ← eat "_" then pure [] else identifier
     expect "=>"
     let body ← blockRest subExpr
     return .ensures (some name) body
-  let cond ← expr false 0
-  return if promise then .ensures none cond else .requires cond
+  expect "requires"
+  guard (!(← sees "{"))
+  return .requires (← expr false 0)
 
 private def row (keyword : String) : P (Option (List Path)) := do
   unless ← eat keyword do return none
@@ -132,6 +131,8 @@ private def item (head : Token) : P Item := do
   if head.is "type" then
     expect "="
     let typ ← ty
+    -- Keep the surface shape for diagnostics and cycle controls.
+    -- The catalog rejects a missing rule before name lookup.
     let rule ← if ← eat "where" then some <$> expr true 0 else pure none
     endLine
     return .alias typ rule
