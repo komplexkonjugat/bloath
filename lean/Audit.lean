@@ -2176,6 +2176,7 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.Source.Control.call_sound
 #print axioms Oath.Source.Control.return_sound
 #print axioms Oath.Source.Control.trap_sound
+#print axioms Oath.Source.Control.known_branch
 #print axioms Oath.Source.Control.branch_sound
 #print axioms Oath.Source.Control.calc_sound
 #print axioms Oath.Source.Control.accept_sound

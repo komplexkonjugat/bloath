@@ -479,12 +479,12 @@ theorem source_control_wire :
       [("x.blood",Source.bytes "namespace control\npub fn spin(x:u8)->u8 { while x > 0 { continue }\n1 / x }")]⟩
       (fixture% "source/spin") = true := by decide +kernel
 
-local elab "conditionText%" : term => do
-  return Lean.mkStrLit (← IO.FS.readFile "Checks/source/conditions.blood")
+local elab "controlText% " name:str : term => do
+  return Lean.mkStrLit (← IO.FS.readFile s!"Checks/source/{name.getString}.blood")
 
 private def conditionSource : Source.Selection :=
   ⟨.linux64,⟨[],[Source.bytes "control",Source.bytes "innerCondition"]⟩,[],
-   [("input.blood",Source.bytes conditionText%)]⟩
+   [("input.blood",Source.bytes (controlText% "conditions"))]⟩
 
 private def conditionWire : List Nat := fixture% "source/innerCondition"
 
@@ -494,6 +494,20 @@ theorem source_control_condition :
     Source.Control.check conditionSource conditionWire = true ∧
     Source.Control.check conditionSource (conditionWire.set 1197 2) = false ∧
     Source.Control.check conditionSource (conditionWire.set 1408 1) = false := by decide +kernel
+
+private def joinSource : Source.Selection :=
+  ⟨.linux64,⟨[],[Source.bytes "control",Source.bytes "forWhile"]⟩,[],
+   [("input.blood",Source.bytes (controlText% "loopJoins"))]⟩
+
+private def joinWire : List Nat := fixture% "source/forWhile"
+
+-- Skip the inner initialization, force the second && operand's false
+-- edge into the body, or redirect the inner back-edge to the outer latch.
+theorem source_control_joins :
+    Source.Control.check joinSource joinWire = true ∧
+    Source.Control.check joinSource (joinWire.set 1091 6) = false ∧
+    Source.Control.check joinSource (joinWire.set 1299 10) = false ∧
+    Source.Control.check joinSource (joinWire.set 1425 4) = false := by decide +kernel
 
 end
 
@@ -3032,6 +3046,7 @@ end Refusal
 #print axioms Refusal.source_control_back_edge
 #print axioms Refusal.source_control_wire
 #print axioms Refusal.source_control_condition
+#print axioms Refusal.source_control_joins
 #print axioms Refusal.x64_saved
 #print axioms Refusal.x64_sentinel
 #print axioms Refusal.x64_trap_code
@@ -3138,7 +3153,7 @@ run_cmd
               ``Refusal.source_control_arguments, ``Refusal.source_control_continuation,
               ``Refusal.source_control_ensures, ``Refusal.source_control_targets,
               ``Refusal.source_control_back_edge, ``Refusal.source_control_wire,
-              ``Refusal.source_control_condition,
+              ``Refusal.source_control_condition, ``Refusal.source_control_joins,
               ``Refusal.x64_saved, ``Refusal.x64_sentinel, ``Refusal.x64_trap_code,
               ``Refusal.x64_unwind, ``Refusal.x64_probe,
               ``Refusal.x64_offset, ``Refusal.x64_wrong_code,

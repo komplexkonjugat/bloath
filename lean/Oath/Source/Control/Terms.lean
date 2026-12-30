@@ -47,8 +47,15 @@ def unary (o : Nat) (op : Op) (a : Term) : Term := fun e s k =>
 def binary (o : Nat) (op : Op) (a b : Term) : Term := fun e s k =>
   a e s fun u v => b e u fun w z => perform o op v z w k
 
+-- A short-circuit arm already determines the Boolean passed to its
+-- continuation. Only a symbolic predicate needs another source step.
+def test (v : Value) (yes no : Unit → Flow) : Flow :=
+  match v with
+  | .lit .boolean n => if n % 2 = 1 then yes () else no ()
+  | _ => .test v yes no
+
 def branch (c yes no : Term) : Term := fun e s k =>
-  c e s fun u v => .test v.value (fun _ => yes e u k) (fun _ => no e u k)
+  c e s fun u v => test v.value (fun _ => yes e u k) (fun _ => no e u k)
 
 def lazyBool (either : Bool) (a b : Term) : Term :=
   let skip := constant (val .boolean either.toNat)
@@ -91,7 +98,7 @@ def iterate (arity label : Nat) (body : Jump → Jump → Term) : Term := fun e 
 def whileLoop (arity label : Nat) (cond body : Term) : Term :=
   iterate arity label fun again done => fun e s k =>
     let inner := {e with leave := done,repeatLoop := again}
-    cond inner s fun u c => .test c.value (fun _ => body inner u k) (fun _ => done u)
+    cond inner s fun u c => test c.value (fun _ => body inner u k) (fun _ => done u)
 
 -- The range bounds are evaluated once, outside the binding. Half-open
 -- ranges compute the successor on entry to the body. Inclusive ranges

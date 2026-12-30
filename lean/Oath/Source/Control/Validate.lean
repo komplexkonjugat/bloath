@@ -27,12 +27,21 @@ def propose (t : Flow) : Action → Option Candidate
       | .test .. | .loop .. | .again .. | .call .. | .ret .. | .fail .. | .outside => .outside
     (Scalar.propose hint a).map .simple
 
+-- Exit trampolines, local initialization and range setup can all
+-- precede the next header. Walk these instructions in the current
+-- store until a jump reaches the block that starts the loop test.
+def setup (p : Code) (id block : Nat) : Bool :=
+  let first := p.find? fun (k,i) => k.definition == id && k.block == block &&
+    !(i.action matches .copy .. | .literal ..)
+  first.any fun (_,i) => i.action matches .jump _
+
 def jump (q : Context) (d : Definition) (go : Go) (forks : Nat) (hs : Heads)
     (s : Store) (facts : Facts) (t : Flow) (j : Nat) : Bool :=
   let skip := fun _ : Unit => go forks hs (s.goto j) facts t
   match t with
   | .loop label ns vs body =>
-    match suggest q.code d hs label j ns vs with
+    if setup q.code d.id j then skip () else
+    match suggest q.code d hs s label j ns vs with
     | none => false
     | some ps =>
       let head := Header.mk label j ps (body ())
@@ -66,13 +75,18 @@ def accept (q : Context) (d : Definition) (go : Go) (forks : Nat) (hs : Heads)
       else false
     | .test .. | .loop .. | .again .. | .call .. | .ret .. | .fail .. | .outside => false
   | .simple (.branch c y n) =>
-    match t with
-    | .test v yes no =>
-      if s.get (.reg c) = some v ∧ v.ty = .boolean ∧ forks < 12 then
-        go (forks+1) hs (s.goto y) ((v,true)::facts) (yes ()) &&
-        go (forks+1) hs (s.goto n) ((v,false)::facts) (no ())
-      else false
-    | .perform .. | .loop .. | .again .. | .call .. | .ret .. | .fail .. | .outside => false
+    -- Some lowerings materialize the short-circuit result at a join.
+    -- Follow only a proven literal without consuming a source test.
+    match (s.get (.reg c)).bind Scalar.known with
+    | some a => go forks hs (s.goto (if a = 1 then y else n)) facts t
+    | none =>
+      match t with
+      | .test v yes no =>
+        if s.get (.reg c) = some v ∧ v.ty = .boolean ∧ forks < 12 then
+          go (forks+1) hs (s.goto y) ((v,true)::facts) (yes ()) &&
+          go (forks+1) hs (s.goto n) ((v,false)::facts) (no ())
+        else false
+      | .perform .. | .loop .. | .again .. | .call .. | .ret .. | .fail .. | .outside => false
   | .simple (.ret r) =>
     match t with
     | .ret v => decide (s.get (.reg r) = some v ∧ v.ty = d.f.result)

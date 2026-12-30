@@ -9,7 +9,10 @@ open Oath.Source (Selection Symbol bytes)
 open Oath.BIR.Generic (Action Code Config Instruction Site fetch point dispatch)
 set_option backward.match.sparseCases false
 
-private def symbol (name : String) : Symbol := ⟨[],[bytes "control",bytes name]⟩
+private def moduleFor (name : String) := if name == "choose" then "scalar" else "control"
+private def symbol (name : String) : Symbol := ⟨[],[bytes (moduleFor name),bytes name]⟩
+
+private def joins := ["bounded","seqWhile","seqFor","nestedFor","forWhile","forCondition"]
 
 private def sourceRun (db : Program) (mode : Oath.BIR.Mode) : Nat → State → Option State
   | 0,s => some s
@@ -62,6 +65,13 @@ private def casesFor (name : String) : List (List Nat × Outcome) :=
   | "exit" => [([0,0],fault 5 0),([4,3],.returned 3),([4,4],fault 5 0),([4,6],fault 5 0)]
   | "condition" => [([0],fault 5 0),([10],.returned 5)]
   | "innerCondition" => [([0],fault 5 0),([3],.returned 18)]
+  | "choose" => [([1,16,1],fault 2 11),([2,1,0],.returned 3),([0,16,1],.returned 1),([3,1,1],.returned 6)]
+  | "bounded" => [([0,0],fault 5 0),([4,2],.returned 2),([2,5],.returned 2)]
+  | "seqWhile" => [([0,0],fault 5 0),([2,3],.returned 5),([0,4],.returned 4)]
+  | "seqFor" => [([0,0],fault 5 0),([3,4],.returned 9),([0,3],.returned 3)]
+  | "nestedFor" => [([0,0],fault 5 0),([3,2],.returned 9),([2,0],fault 5 0)]
+  | "forWhile" => [([0,0],fault 5 0),([3,2],.returned 4),([4,2],.returned 7)]
+  | "forCondition" => [([0,0],fault 5 0),([3,3],.returned 7),([3,1],.returned 6)]
   | "spin" => [([0],fault 1 11)]
   | _ => []
 
@@ -76,9 +86,35 @@ private def compareRuns (q : Context) (fn : Symbol) (id : Nat) (f : Function)
 private def edit (q : Context) (site : Site) (change : Instruction → Instruction) : Context :=
   {q with code := q.code.map fun (k,i) => (k,if k == site then change i else i)}
 
+-- Change one jump or false destination in the linked bytes. Check the
+-- decoded instruction and, for runnable edits, the changed return value.
+private def reroute (q : Context) (s : Selection) (wire : List Nat) (block pc old dst : Nat)
+    (run : Option (List Nat × Nat)) : IO Unit := do
+  let site : Site := ⟨0,block,pc⟩
+  let label := s!"{block}.{pc}: {old} to {dst}"
+  let some i := fetch q.code site | throw (IO.userError s!"missing edge {label}")
+  let (offset,action) ← match i.action with
+    | .jump j => do
+      require label (j == old)
+      pure (1,Action.jump dst)
+    | .branch c y n => do
+      require label (n == old)
+      pure (3,Action.branch c y dst)
+    | _ => throw (IO.userError s!"expected edge {label}")
+  let changed := wire.set (i.first+offset) dst
+  let some m := Oath.BIR.Generic.V31.decodeModule changed | throw (IO.userError s!"edited link {label}")
+  let p := m.image.code
+  require s!"refuse {label}" ((fetch p site).any (·.action == action) && !check s changed)
+  if let some (xs,wrong) := run then
+    let some f := q.db.lookup s.entry | throw (IO.userError "missing entry")
+    let start := entry m.entry f (fun i => xs[i]?.getD 0) {memory := .empty,mode := .contract}
+    require s!"edited result {label}"
+      ((targetRun p 512 start).bind (observation {q with code := p}) == some (.returned wrong))
+
 private def mutations (name : String) (q : Context) (s : Selection) (wire : List Nat) : IO Unit := do
   let bad := fun label q' => require s!"{name}: {label}" (!validates q')
   let atSite := fun b pc a => edit q ⟨0,b,pc⟩ fun i => {i with action := a}
+  let move := reroute q s wire
   match name with
   | "caller" =>
     let some {action := .direct dst w g [a,b] data,..} := fetch q.code ⟨0,0,6⟩
@@ -113,20 +149,29 @@ private def mutations (name : String) (q : Context) (s : Selection) (wire : List
     bad "skipped return" (atSite 12 3 (.jump 1))
   | "condition" => bad "condition break restarts loop" (atSite 4 2 (.jump 1))
   | "innerCondition" =>
-    -- Both edits still decode and run. The inner break would leave the
-    -- outer loop, and the inner continue would restart the outer test.
-    let some f := q.db.lookup s.entry | throw (IO.userError "missing condition entry")
-    let start := entry 0 f (fun _ => 3) {memory := .empty,mode := .contract}
-    for (block,pc,inner,outer,wrong) in [(8,2,18,2,7),(12,10,5,1,4)] do
-      let site : Site := ⟨0,block,pc⟩
-      let some i := fetch q.code site | throw (IO.userError "missing condition jump")
-      require s!"condition target {block}.{pc}" (i.action == .jump inner && i.stop == i.first+2)
-      let changed := wire.set (i.first+1) outer
-      let some m := Oath.BIR.Generic.V31.decodeModule changed | throw (IO.userError "edited condition link")
-      let p := m.image.code
-      require s!"outer target {block}.{pc}" ((fetch p site).any (·.action == .jump outer) &&
-        (targetRun p 512 start).bind (observation {q with code := p}) == some (.returned wrong) &&
-        !check s changed)
+    move 8 2 18 2 (some ([3],7))
+    move 12 10 5 1 (some ([3],4))
+  | "choose" => move 0 3 3 2 (some ([2,1,0],4))
+  | "bounded" =>
+    move 1 3 4 3 (some ([2,5],5))
+    move 3 3 6 5 (some ([4,2],4))
+  | "seqWhile" =>
+    move 2 2 5 6 none
+    move 8 5 6 7 (some ([2,3],3))
+  | "seqFor" =>
+    move 3 2 6 7 none
+    move 6 7 7 9 (some ([3,4],3))
+  | "nestedFor" =>
+    move 2 8 5 6 none
+    move 9 2 6 4 (some ([3,2],3))
+    bad "lost outer successor" (atSite 2 3 (.copy (.slot 6) (.reg 8) false))
+  | "forWhile" =>
+    move 2 8 5 6 none
+    move 8 3 11 10 (some ([3,2],9))
+    move 10 10 6 4 (some ([3,2],2))
+  | "forCondition" =>
+    move 11 2 26 4 (some ([3,3],2))
+    move 23 1 25 24 (some ([3,1],7))
   | "sum" =>
     bad "missing increment" (atSite 4 1 (.copy (.slot 4) (.reg 8) false))
     bad "changed range back edge" (atSite 4 2 (.jump 3))
@@ -163,8 +208,9 @@ private def witness (name : String) (q : Context) (id : Nat) (f : Function) (rep
   let some (_,want) := (casesFor name).find? (·.1 == xs) | throw (IO.userError s!"new point {name} {xs}")
   let .trap k _ origin blame := want | throw (IO.userError "expected trap")
   let expr ← IO.ofExcept (loc.getObjValAs? String "expression")
-  let expected := match name with
+  let expected := if joins.contains name then "r > 0" else match name with
     | "early" | "exit" | "gcd" | "condition" | "innerCondition" => "r > 0"
+    | "choose" => "x << count"
     | "caller" => "diff(a, y)"
     | "orderedArgs" => "10 / y"
     | "fib" => "fib(n - 1) + fib(n - 2)"
@@ -176,7 +222,7 @@ private def witness (name : String) (q : Context) (id : Nat) (f : Function) (rep
     | _ => ""
   let tags := ["integer_overflow","division_by_zero","shift_out_of_bounds","bounds_check",
     "requires_violation","ensures_violation"]
-  require s!"blood.eval {name} {xs} {tag} at {expr}" (fn == "control." ++ name && expr == expected && tags[k]? == some tag &&
+  require s!"blood.eval {name} {xs} {tag} at {expr}" (fn == moduleFor name ++ "." ++ name && expr == expected && tags[k]? == some tag &&
     compareRuns q (symbol name) id f xs .contract want)
   if blame.isSome then
     let callee ← IO.ofExcept (req.getObjValAs? String "function")
@@ -209,16 +255,18 @@ def tests : IO Unit := IO.FS.withTempDir fun dir => do
     | some path => pure (some path)
     | none => pure (if ← bin.pathExists then some bin.toString else none)
   let examples := ["early","caller","orderedArgs","fib","fact","gcd","sum","inclusive","nested","exit","spin",
-    "condition","innerCondition"]
+    "condition","innerCondition","choose"] ++ joins
   for name in examples do
-    let file := if name == "condition" || name == "innerCondition" then "Checks/source/conditions.blood"
+    let file := if name == "choose" then "Checks/source/scalars.blood"
+      else if joins.contains name then "Checks/source/loopJoins.blood"
+      else if name == "condition" || name == "innerCondition" then "Checks/source/conditions.blood"
       else "Checks/source/control.blood"
     let b ← IO.FS.readBinFile file
     let s : Selection := ⟨.linux64,symbol name,[],[("input.blood",b.data.toList.map UInt8.toNat)]⟩
     verify s name (← faultBytes s!"source/{name}") none
     if let some tool := cmd then
       let out := (dir / name).toString
-      let result ← IO.Process.output {cmd := tool,args := #["refute",file,"control." ++ name,"--json",
+      let result ← IO.Process.output {cmd := tool,args := #["refute",file,moduleFor name ++ "." ++ name,"--json",
         "--emit-bir","--out",out ++ ".ocv"]}
       require s!"control {name}: {result.stderr} {result.stdout}" (result.exitCode == 1)
       let data ← IO.FS.readBinFile (out ++ ".bir")

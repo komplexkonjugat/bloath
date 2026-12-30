@@ -622,12 +622,12 @@ def main (args : List String) : IO Unit := do
   unless ["attribution","preserved","keep_sound","rewind_sound","count_sound","smaller_sound",
           "room","decrease","inferred_safe","operation","Fits.write","Fits.jump","Fits.resume",
           "Fits.transfer","bind_sound","entry_checked","Bound.reenter","restored","Fits.word","tick",
-          "Progress.before","jump_sound","call_sound","return_sound","trap_sound","branch_sound",
+          "Progress.before","jump_sound","call_sound","return_sound","trap_sound","known_branch","branch_sound",
           "calc_sound","accept_sound","walk_sound","progress","Segment.path","Segment.total",
           "match_edge","forward","termination","Segment.tail","cover","every_stop","divergent_runs",
           "divergence","start","refinement","checked"].all
             (fun n => generic.contains s!"Oath.Source.Control.{n}") &&
-      ["arguments","continuation","ensures","targets","back_edge","wire","condition"].all
+      ["arguments","continuation","ensures","targets","back_edge","wire","condition","joins"].all
         (fun n => generic.contains s!"Refusal.source_control_{n}") do
     throw (IO.userError "incomplete constructive source control simulation or refusal controls")
   unless ["operands_typed","underflow","mismatch","effect_preserves","chosen_lane","scalar_choice",

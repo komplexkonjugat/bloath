@@ -5,6 +5,27 @@ open Scalar (Value Inputs Store Facts Holds Row)
 open BIR.Generic (World Config fetch execute finish)
 set_option backward.match.sparseCases false
 
+theorem known_branch {q : Context} (h : Fits x s vs) (hit : fetch q.code (d.site s) = some i)
+    (act : i.action = .branch c y n) (lit : (s.get (.reg c)).bind Scalar.known = some b)
+    (w ss) : Hop q.code (config w d s vs ss)
+      (config w d (s.goto (if b = 1 then y else n)) vs ss) := by
+  obtain ⟨v,read,known⟩ := Option.bind_eq_some_iff.mp lit
+  have val : v.eval x = b ∧ v.ty = .boolean := by
+    cases v with
+    | lit t a => cases t <;> cases known; exact ⟨rfl,rfl⟩
+    | _ => contradiction
+  have word := h.word read d ss
+  have small := v.bound x
+  rw [val.1] at word small
+  rw [val.2] at small
+  apply tick (st := machine d s vs ss) (w := world w ss) (m := (world w ss).memory)
+    (c := .run ((machine d s vs ss).goto (if b = 1 then y else n))) hit (by rw [act]; rfl)
+  by_cases one : b = 1
+  · simp only [execute,act,word,ite_eq_left one]
+  · have zero := Nat.eq_zero_of_le_zero
+      (Nat.le_of_lt_succ (Nat.lt_of_le_of_ne (Nat.le_of_lt_succ small) one))
+    simp only [execute,act,word,ite_eq_right one,ite_eq_left zero]
+
 theorem branch_sound (a : Admitted q d) (heads : Bound q d hs)
     (stack : Stack q d.f.result cs ss) (h : Fits x s vs) (factsOk : Holds x facts)
     (hit : fetch q.code (d.site s) = some i) (act : i.action = .branch c y n)
@@ -108,9 +129,13 @@ theorem accept_sound (valid : validates q = true) (ih : Sound q w d hs x cs ss (
           exact calc_sound a heads stack h factsOk hit act left right tl tr origin just ⟨_,_,ok⟩ w
       | _ => contradiction
     | branch c y n =>
+      simp only [accept] at ok
+      split at ok
+      · next b lit =>
+          exact .before (known_branch h hit act lit w ss) (ih (h.jump _) factsOk ok)
       cases t with
       | test v yes no =>
-        simp only [accept] at ok
+        simp only at ok
         split at ok <;> try contradiction
         next checks =>
           obtain ⟨left,right⟩ := Bool.and_eq_true_iff.mp ok

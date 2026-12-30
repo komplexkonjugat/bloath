@@ -110,6 +110,8 @@ theorem jump_sound (ih : Sound q w d hs x cs ss (walk q d k))
   cases t with
   | loop label names args body =>
     simp only [jump] at ok
+    split at ok
+    · exact .before hop (ih (h.jump _) factsOk ok)
     split at ok <;> try contradiction
     next pins _ =>
       obtain ⟨aligned,pass⟩ := Bool.and_eq_true_iff.mp ok

@@ -88,11 +88,18 @@ private def home (p : Code) (d : Definition) (hs : Heads) (label block : Nat)
   | .cursor j => rangeSlot j 0
   | .limit j => rangeSlot j 1
 
-def suggest (p : Code) (d : Definition) (hs : Heads) (label block : Nat)
+def suggest (p : Code) (d : Definition) (hs : Heads) (s : Store) (label block : Nat)
     (names : List (Nat × LocalKey)) (vs : Transfer) : Option (List Pin) :=
   names.mapM fun (i,key) => do
     let v ← vs.lookup i
-    return ⟨← home p d hs label block key,i,v.ty⟩
+    let slot ← home p d hs label block key
+    -- In a half-open range the successor lives in a temporary until
+    -- the latch. A nested header must carry that pending value too.
+    if let .cursor outer := key then
+      if outer != label && s.get (.slot slot) != some v then
+        let next ← (List.range d.info.layout.slots.length).find? fun j => s.get (.slot j) == some v
+        return ⟨next,i,v.ty⟩
+    return ⟨slot,i,v.ty⟩
 
 -- Match the actual linked bindings in parameter order, including
 -- source register or slot, destination slot, width and path.
