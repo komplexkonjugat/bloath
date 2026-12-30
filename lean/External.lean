@@ -203,6 +203,7 @@ def main (args : List String) : IO Unit := do
     "Checks.WasmWrappers",
     "Checks.WasmComplete",
     "Checks.WasmLLVM",
+    "Checks.WasmLLVMLoops",
     "Checks.X64Elf",
     "Checks.X64Decode",
     "Checks.X64Machine",
@@ -714,6 +715,20 @@ def main (args : List String) : IO Unit := do
       ["arithmetic","condition","destination","arms","code","record","reserved","elisions",
        "width","sidecar","erasedSign"].all (fun n => generic.contains s!"Refusal.wasm_llvm_{n}") do
     throw (IO.userError "incomplete LLVM scalar Wasm correspondence or refusal controls")
+  unless ["tick_wide","wide_path","Simulation.execution","Simulation.progress","Simulation.divergence",
+          "unit_latch","reject_skip","split_sum","midpoint","S.wrote","T.typed","T.weight",
+          "Ports.beginSrc","Ports.beginDst","rebound","verified","executeCase","Book.validated",
+          "Setup.certify","Slice.access","viewGuard_valid","indexAddress","Rotation.stepLaws",
+          "Rotation.sound","Search.middle","Search.sound","filled","truncate_store","update",
+          "index_bound","quotient","narrow_or","column","recordSteps","Owned.pack_valid",
+          "Owned.write_valid","Owned.latch_valid","Owned.cycle","Owned.refusal","Owned.start",
+          "Owned.sound","slice","launch","rotate","search","owned","boundExport","loaded_invoke",
+          "Job.sound","Job.bound","Job.no_hint","Job.refuse","Job.simulation","Job.execution",
+          "Job.progress","Job.divergence","caller","poisoned"].all
+            (fun n => generic.contains s!"Oath.Wasm.LLVM.Loops.{n}") &&
+       ["stride","latch","footprint","midpoint","select","packed","clobber","sidecar","erasedSign"].all
+            (fun n => generic.contains s!"Refusal.wasm_loops_{n}") do
+    throw (IO.userError "incomplete LLVM Wasm loop correspondence or refusal controls")
   unless ["Codec.number_exact","Codec.number_emit","Bits.pack_split","Inst.prefixes",
           "readInst_exact","readInst_encode","decode_encode","decode_exact","decode_suffix",
           "decode_append","decodeAt_bound","decodeAt_window","Inst.end_pc","Stream.walk_sound",
