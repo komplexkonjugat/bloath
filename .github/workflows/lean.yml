@@ -33,19 +33,19 @@ jobs:
           echo '4f5226680a15811444273975284fcb78cf7f8e6af7afa6312ab41a5b945b8542  leanexport' | sha256sum -c -
           echo '5c34d6124b19dfd23c7d0377b520893cf8adec5c23fa0c809dde9e38eb201ffe  nanoda_bin' | sha256sum -c -
           echo "$RUNNER_TEMP/lean-4.37.1-linux/bin" >> "$GITHUB_PATH"
-      - name: Generate the release pairs with Blood 0.0.27
+      - name: Generate the release pairs with Blood 0.0.28
         env:
           BLOOD_NO_VERDICT_CACHE: "1"
         run: |
           VERSION=$(sed -nE 's/^pub const VERSION: str = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' oath/version.blood)
           [[ $(grep -cE '^[[:space:]]*pub const VERSION' oath/version.blood) == 1 ]]
           [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
-          OATH_ARCHIVE="blood-oath-$VERSION-blood-0.0.27-x86_64-unknown-linux-gnu.tar.gz"
+          OATH_ARCHIVE="blood-oath-$VERSION-blood-0.0.28-x86_64-unknown-linux-gnu.tar.gz"
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends clang-21 lld-21 libclang-rt-21-dev
           curl --proto '=https' -fsSL --retry 3 --max-time 600 -o "$RUNNER_TEMP/blood.tar.gz" \
-            https://github.com/anomalyco/blood/releases/download/v0.0.27/blood-0.0.27-linux-x86_64.tar.gz
-          echo "cf8ed8424b7a6bf28425c3464ba9f4d4c005bd0a3c424a14df612ece0e28878a  $RUNNER_TEMP/blood.tar.gz" | sha256sum -c -
+            https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-linux-x86_64.tar.gz
+          echo "6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b  $RUNNER_TEMP/blood.tar.gz" | sha256sum -c -
           mkdir "$RUNNER_TEMP/blood"
           tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP/blood"
           export PATH="$RUNNER_TEMP/blood:/usr/lib/llvm-21/bin:$PATH"
