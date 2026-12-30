@@ -1,6 +1,6 @@
 import Oath.Wasm.LLVM.Optimized.Source
 
-/- A vector choice extends the valuation four times. Each extension must
+/- A vector choice extends the valuation once per lane. Each extension must
    preserve the previous choices, the suspended frame and the entire
    canonical input. The resumed v128 is exactly the word chosen by Step. -/
 namespace Oath.Wasm.LLVM.Optimized
@@ -82,12 +82,19 @@ def Calc.ready (out : Types) (s : W) (r : Calc) :=
   (r.plan s blank).ready out && match r with
     | .exact _ => true
     | .produce q => q.ok
+    | .double d => d.ok
 
 theorem Calc.uniform {out : Types} {s : W} {r : Calc} (h : r.ready out s) (ρ : Env) :
     (r.plan s ρ).ready out := by
   obtain ⟨ok,small⟩ := Bool.and_eq_true_iff.mp h
   cases r with
   | exact v => exact (W.fits out (s.push v) ρ).trans ok
+  | double d =>
+    refine Bool.and_eq_true_iff.mpr ⟨?_,decide_eq_true (D.packed ρ (x := d) small).2⟩
+    have same := callers_uniform (s.frame::s.callers) ρ blank s.store.module s.out [.v128]
+    simp only [List.map_cons] at same
+    simp only [W.cursor,same]
+    exact (Bool.and_eq_true_iff.mp ok).1
   | produce q =>
     refine Bool.and_eq_true_iff.mpr ⟨?_,decide_eq_true (Q.packed ρ (x := q) small).2⟩
     have same := callers_uniform (s.frame::s.callers) ρ blank s.store.module s.out [.v128]

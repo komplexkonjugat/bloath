@@ -1,135 +1,149 @@
 import Oath.Wasm.LLVM.Optimized.Calls
+import Oath.Wasm.LLVM.Optimized.Target
 
+/- A path certificate for an integer leaf. Each validated tick is the
+   only possible Step. All source and target splits retain the valuation
+   of the original ABI, even across a return into a suspended caller. -/
 namespace Oath.Wasm.LLVM.Optimized
 open Ground (Path Eventually must)
 open BIR.Generic (Config Wide)
-open BIR.Opt.Release (Arg)
+open Structural.Linear (Patch)
+open Loops (T Image)
 set_option backward.match.sparseCases false
 set_option backward.do.legacy true
 
-structure Policy where
-  stack : Window := {}
-  -- The release link uses local definition numbers. Only the consumer
-  -- can bind one of them to the compact identity in the public record.
-  owner : Nat := 0
+inductive Route : State → State → Prop where
+  | done : t.stopped → Route t t
+  | tick : issue s = some (.tick t) → Route t u → Route s u
 
-def FaultAt (p : Spec) (policy : Policy) (events : List Event) (y : Trace)
-    (owner k : Nat) (o : BIR.Origin) :=
-  let r := p.record k o
-  policy.owner = owner ∧ sealed y p.base r ∧
-    events.filterMap Event.public = r.stores p.base ++ [(p.base+16,2)]
+theorem Route.path (r : Route s t) : (∃ n, Path Step s n t) ∧ t.stopped := by
+  induction r with
+  | done h => exact ⟨⟨0,.nil⟩,h⟩
+  | tick e _ ih =>
+    obtain ⟨⟨_,p⟩,h⟩ := ih
+    exact ⟨⟨_,Ground.join (.more .nil ⟨_,e,.tick⟩) p⟩,h⟩
 
-def fault (p : Spec) (policy : Policy) (events : List Event) (y : Trace)
-    (owner k : Nat) (o : BIR.Origin) : Check (FaultAt p policy events y owner k o) :=
-  let r := p.record k o
-  let a := p.base
-  match mem : y.state.store.memory,ctl : y.state.control with
-  | some m,.trapped .unreachable =>
-    if h : policy.owner = owner ∧ y.state.store.poisoned ∧ k < 9 ∧ 0 < p.physical ∧
-        (y.log.windows.any fun w => decide (w = (r.stores a).reverse)) ∧ y.state.store.stores = retiredLog a r ∧
-        m.record a = some r.words ∧ m.load (a+16) 4 = some 2 ∧
-        events.filterMap Event.public = r.stores a ++ [(a+16,2)] then
-      some ⟨by
-        obtain ⟨id,bad,kind,pos,log,stores,bytes,latch,exact⟩ := h
-        obtain ⟨_,seen,eq⟩ := List.any_eq_true.mp log
-        rw [of_decide_eq_true eq] at seen
-        exact ⟨id,⟨bad,ctl,kind,pos,seen,stores,m,mem,bytes,latch⟩,exact⟩⟩
-    else none
-  | _,_ => none
+theorem Route.total (r : Route s t) : Eventually (must Step) (· = t) s := by
+  induction r with
+  | done => exact .done _ rfl
+  | tick e _ ih =>
+    exact .step _ (fun u => u = _) ⟨⟨_,_,e,.tick⟩,fun _ => (Structural.tick_exact e _).mp⟩
+      fun _ h => h.symm ▸ ih
 
-def Matches (p : Spec) (policy : Policy) (initial : State) (events : List Event) (y : Trace) :
-    Config → Prop
-  | (.stop s (.returned (.word a)),_) =>
-    s.id = p.id ∧ s.saved = [] ∧ a < 2^p.result.width ∧
-      y.state.control = .returned [word p.result a] ∧ y.state.store.poisoned = false ∧
-      y.state.store.globals = initial.store.globals ∧ events.filterMap Event.public = []
-  | (.stop s (.trap k o caller),_) => FaultAt p policy events y (caller.getD s.id) k o
-  | (.stop s .denied,w) => ∃ i, w.mode = .contract ∧ s.saved = [] ∧
-      BIR.Generic.fetch p.code (BIR.Generic.point s) = some i ∧ i.action = .trap 4 ∧
-      FaultAt p policy events y s.id 4 i.origin
-  | _ => False
+def Matches (p : Spec) (w : Policy) (init : Instance) (v : State) (i : Config) :=
+  ∃ (s : BIR.Generic.State) (exit : BIR.Generic.Exit) (old mem : Memory),
+    i.1 = .stop s exit ∧ init.memory = some old ∧ v.store.memory = some mem ∧
+    ((∃ a, exit = .returned (.word a) ∧ s.id = p.id ∧ s.saved = [] ∧ a < 2^p.result.width ∧
+      v.control = .returned [word p.result a] ∧ v.store.poisoned = false ∧
+      v.store.globals = init.globals ∧ v.store.stores = [] ∧
+      Patch old mem w.stack.low w.stack.size) ∨
+    ∃ k o, let r := p.record k o
+      exit = (if k = 4 ∧ i.2.mode = .contract then .denied else .trap k o) ∧
+      (k = 4 → s.saved = [] ∧ ∃ inst, BIR.Generic.fetch p.code (BIR.Generic.point s) = some inst ∧
+        inst.action = .trap 4 ∧ inst.origin = o) ∧
+      s.id = w.owner ∧ k < 9 ∧ 0 < p.physical ∧ v.store.poisoned = true ∧
+      v.control = .trapped .unreachable ∧ v.store.globals = w.onTrap init.globals ∧
+      v.store.stores = retiredLog p.base r ∧ mem.record p.base = some r.words ∧
+      mem.load (p.base+16) 4 = some 2 ∧
+      ∃ shadow, Patch old shadow p.base 20 ∧ Patch shadow mem w.stack.low w.stack.size)
 
-def compareExit (p : Spec) (policy : Policy) (initial : State) (events : List Event) (y : Trace) :
-    (j : Config) → Check (Matches p policy initial events y j)
-  | (.stop s (.returned (.word a)),_) =>
-    match eq : y.state.control with
-    | .returned vs =>
-      if h : s.id = p.id ∧ s.saved.isEmpty ∧ a < 2^p.result.width ∧ vs = [word p.result a] ∧
-          y.state.store.poisoned = false ∧ y.state.store.globals = initial.store.globals ∧
-          events.filterMap Event.public = [] then
-        some ⟨by
-          obtain ⟨id,empty,small,rfl,post⟩ := h
-          exact ⟨id,List.isEmpty_iff.mp empty,small,eq,post⟩⟩
-      else none
-    | _ => none
-  | (.stop s (.trap k o caller),_) => fault p policy events y (caller.getD s.id) k o
-  | (.stop s .denied,w) => do
-    match hit : BIR.Generic.fetch p.code (BIR.Generic.point s) with
+structure Exit where
+  src : StackIR
+  mem : BIR.Generic.Memory
+  result : Result
+
+def Exit.config (x : Exit) (ρ : Env) (mode : BIR.Mode) :=
+  StackIR.after x.src x.mem ρ mode (.done x.result)
+
+def Exit.post (x : Exit) (c : Context) (ρ : Env) (v : State) :=
+  ∀ mode, Matches c.spec c.policy
+    {c.image.inst with memory := some c.image.mem} v (x.config ρ mode)
+
+def Exit.returned (x : Exit) (p : Spec) (v : V) :=
+  decide (x.src.id = p.id ∧ x.src.saved.isEmpty ∧ x.result = .word v.e ∧
+    v.ty = p.result ∧ v.e.hi < 2^v.ty.width)
+
+theorem Exit.ret {x : Exit} {c : Context} {v : V} {s : State} {m : Memory} {ρ : Env}
+    (h : x.returned c.spec v) (mem : s.store.memory = some m)
+    (patch : Patch c.image.mem m c.w.low c.w.size) (out : s.control = .returned [v.eval ρ])
+    (healthy : s.store.poisoned = false) (globals : s.store.globals = c.image.inst.globals)
+    (stores : s.store.stores = []) : x.post c ρ s := by
+  intro mode
+  obtain ⟨id,empty,eq,ty,small⟩ := of_decide_eq_true h
+  refine ⟨_,_,_,_,rfl,rfl,mem,.inl ⟨v.e.eval ρ,?_,id,?_,?_,?_,healthy,globals,stores,patch⟩⟩
+  · rw [eq]; rfl
+  · simp [StackIR.eval,List.isEmpty_iff.mp empty]
+  · rw [← ty]; exact E.small ρ small
+  · rw [← ty]; exact out
+
+def denial (p : Spec) (s : StackIR) (k : Nat) (o : BIR.Origin) :
+    Check (∀ ρ, k = 4 → (StackIR.eval s ρ).saved = [] ∧ ∃ inst,
+      BIR.Generic.fetch p.code (BIR.Generic.point (StackIR.eval s ρ)) = some inst ∧
+      inst.action = .trap 4 ∧ inst.origin = o) :=
+  if h : k = 4 then
+    match eq : BIR.Generic.fetch p.code ⟨s.id,s.frame.block,s.frame.pc⟩ with
     | none => none
     | some i =>
-      if h : w.mode = .contract ∧ s.saved.isEmpty ∧ i.action = .trap 4 then
-        let r ← fault p policy events y s.id 4 i.origin
-        return ⟨⟨i,h.1,List.isEmpty_iff.mp h.2.1,hit,h.2.2,r.down⟩⟩
+      if ok : s.saved.isEmpty ∧ i.action = .trap 4 ∧ i.origin = o then
+        some ⟨fun _ _ => ⟨by simp [StackIR.eval,List.isEmpty_iff.mp ok.1],i,eq,ok.2⟩⟩
       else none
-  | _ => none
+  else some ⟨fun _ e => False.elim (h e)⟩
 
-def Goal (p : Spec) (policy : Policy) (s t : State) (i : Config) (v : State) :=
-  ∃ n j events fuel fuel' x y, Path (Wide p.code) i n j ∧
-    Runs policy.stack p ⟨fuel,{},s⟩ events x ∧ Runs policy.stack p ⟨fuel',{},t⟩ events y ∧
-    Matches p policy s events x j ∧ Matches p policy t events y j ∧ y.state = v
+namespace Context
+def End (c : Context) (x : Exit) (s : T) (l : Layout) :=
+  ∀ ρ, On c.cuts ρ → ∀ m, Live c.image c.w c.spec l ρ m →
+    ∃ v, Route (s.state c.image m ρ) v ∧ x.post c ρ v
 
-def modeCheck (p : Spec) (policy : Policy) (s t : State) (i : Config)
-    {n m : Nat} {events : List Event} {x y : Trace}
-    (old : Runs policy.stack p ⟨n,{},s⟩ events x) (new : Runs policy.stack p ⟨m,{},t⟩ events y) :
-    Check (Eventually (must Step) (Goal p policy s t i) t) := do
-  let j ← source p.code n i
-  let a ← compareExit p policy s events x j.val
-  let b ← compareExit p policy t events y j.val
-  return ⟨new.total (by
-    obtain ⟨k,path⟩ := j.property
-    exact ⟨k,_,_,_,_,_,_,path,old,new,a.down,b.down,rfl⟩)⟩
+def close (c : Context) (x : Exit) (s : T) (l : Layout) : Check (c.End x s l) :=
+  match stop : s.stop with
+  | none => none
+  | some (some v) =>
+    if h : x.returned c.spec v ∧ s.globals = c.image.inst.globals ∧
+        c.image.inst.poisoned = false ∧ l.reports = [] ∧ s.log = [] ∧ l.ceilings = [] then
+      some ⟨by
+        intro ρ _ m live
+        rw [T.state,stop]
+        have patch := live.bytes
+        rw [live.clean h.2.2.2.1] at patch
+        exact ⟨_,.done rfl,x.ret h.1 rfl patch rfl h.2.2.1 h.2.1 h.2.2.2.2.1⟩⟩
+    else none
+  | some none => do
+    match eq : x.result with
+    | .word _ => none
+    | .trap k o =>
+      let a := c.spec.base
+      let r := c.spec.record k o
+      let denied ← denial c.spec x.src k o
+      if h : x.src.id = c.policy.owner ∧ k < 9 ∧ 0 < c.spec.physical ∧
+          s.globals = c.policy.onTrap c.image.inst.globals ∧ s.log = retiredLog a r ∧
+          l.reports.reverse = r.stores a ++ [(a+16,2)] ∧
+          (c.w.low+c.w.size ≤ a ∨ a+20 ≤ c.w.low) ∧
+          l.shadow.record a = some r.words ∧ l.shadow.load (a+16) 4 = some 2 then
+        return ⟨by
+          intro ρ _ m live
+          rw [T.state,stop]
+          obtain ⟨id,kind,pos,globals,stores,_,sep,bytes,flag⟩ := h
+          obtain ⟨record,latch⟩ := live.transfer (r := r) sep bytes flag
+          refine ⟨_,.done rfl,?_⟩
+          intro mode
+          refine ⟨_,_,_,_,rfl,rfl,rfl,.inr ⟨k,o,?_,denied.down ρ,id,kind,pos,rfl,rfl,
+            globals,stores,record,latch,_,live.publicBytes,live.bytes⟩⟩
+          rw [eq]; rfl⟩
+      else none
 
-def Agreement (p : Spec) (policy : Policy) (s t : State) (a : ABI) (args : List Arg) :=
-  ∀ mode, Eventually (must Step) (Goal p policy s t (a.entry.start args mode)) t
+def run (c : Context) (x : Exit) : (n : Nat) → (s : T) → (l : Layout) → Check (c.End x s l)
+  | 0,_,_ => none
+  | n+1,s,l =>
+    if s.stop.isSome then c.close x s l
+    else do
+      let a ← c.issueAt s l
+      let next ← run c x n a.val.1 a.val.2
+      return ⟨by
+        intro ρ ok m live
+        obtain ⟨u,h,e⟩ := a.property ρ ok m live
+        obtain ⟨v,tail,post⟩ := next.down ρ ok u h
+        exact ⟨_,.tick e tail,post⟩⟩
 
-def pair (p : Spec) (policy : Policy) (s t : State) (a : ABI) (args : List Arg) (fuel : Nat) :
-    Check (Agreement p policy s t a args) := do
-  let x ← follow policy.stack p fuel ⟨fuel,{},s⟩
-  let y ← follow policy.stack p fuel ⟨fuel,{},t⟩
-  if h : x.val.1 = y.val.1 ∧ policy.stack.ready p s.store ∧ policy.stack.ready p t.store then
-    have same : Runs policy.stack p ⟨fuel,{},t⟩ x.val.1 y.val.2 := h.1.symm ▸ y.property
-    let c ← modeCheck p policy s t (a.entry.start args .contract) x.property same
-    let f ← modeCheck p policy s t (a.entry.start args .frozen) x.property same
-    return ⟨by intro mode; cases mode; exact c.down; exact f.down⟩
-  else none
-
-def Examples (p : Spec) (policy : Policy) (old new : Bytes) (a : ABI) (args : List Arg) :=
-  ∃ s t, start old a.symbol (registers a.inputs args) = some s ∧
-    start new a.symbol (registers a.inputs args) = some t ∧ Agreement p policy s t a args
-
-def checkArgs (p : Spec) (policy : Policy) (old new : Bytes) (a : ABI)
-    (l : {w : W // ∀ ρ, start old a.symbol (a.args.map (V.eval ρ)) = some (w.eval ρ)})
-    (r : {w : W // ∀ ρ, start new a.symbol (a.args.map (V.eval ρ)) = some (w.eval ρ)})
-    (args : List Arg) : Check (Examples p policy old new a args) := do
-  let regs := registers a.inputs args
-  let ρ : Env := ⟨fun i => ((Wasm.lookup regs i).map Value.bits).getD 0,fun _ => 0⟩
-  if h : regs = a.args.map (V.eval ρ) then
-    let ok ← pair p policy (l.val.eval ρ) (r.val.eval ρ) a args (old.length+new.length)
-    return ⟨⟨_,_,(congrArg (start old a.symbol) h).trans (l.property ρ),
-      (congrArg (start new a.symbol) h).trans (r.property ρ),ok.down⟩⟩
-  else none
-
-def Exhaustive (p : Spec) (policy : Policy) (old new : Bytes) (a : ABI) :=
-  ∀ args, a.entry.valid .web args → Examples p policy old new a args
-
-def exhaust (p : Spec) (policy : Policy) (old new : Bytes) (a : ABI) (t : Target) :
-    Check (Exhaustive p policy old new a) := do
-  guard ((a.inputs.map Lane.width).sum ≤ 8 && p.code.all (fun r => !r.2.action.floating))
-  let l ← a.launch old t
-  let r ← a.launch new t
-  if h : (domain a.inputs).all fun args => (checkArgs p policy old new a l r args).isSome then
-    return ⟨fun args ok => checked (x := checkArgs p policy old new a l r args)
-      (List.all_eq_true.mp h args (complete (xs := a.inputs) ok))⟩
-  else none
+end Context
 
 end Oath.Wasm.LLVM.Optimized

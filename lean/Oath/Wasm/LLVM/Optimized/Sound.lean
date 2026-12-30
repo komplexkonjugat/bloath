@@ -1,5 +1,4 @@
-import Oath.Wasm.LLVM.Optimized.Replay
-import Oath.Wasm.LLVM.Optimized.Footprint
+import Oath.Wasm.LLVM.Optimized.Validate
 import Oath.Wasm.LLVM.Optimized.Walk
 
 /- The consumer chooses the exports, original links, allowed edits,
@@ -18,22 +17,38 @@ structure Subject where
   release : Ground.GroundGate.Pair
   policy : Option Policy := none
 
-def Subject.Valid (u : Subject) (old new : Bytes) (a : ABI) (m : BIR.Generic.V31.Module) :=
+def Subject.cyclic (u : Subject) := u.policy.any Policy.cyclic
+def Subject.area (u : Subject) := (u.policy.getD {}).area
+
+def Subject.Direct (u : Subject) (old new : Bytes) (a : ABI) (m : BIR.Generic.V31.Module) :=
   let p := specOf u.target a m
   match u.policy with
   | none => Corresponds old a p ∧ Corresponds new a p
-  | some policy => Exhaustive p policy old new a
+  | some policy => Symbolic p policy old a ∧ Symbolic p policy new a
+
+def Subject.Valid (u : Subject) (old new : Bytes) (a : ABI) (m : BIR.Generic.V31.Module) :=
+  if u.cyclic then
+    let p := specOf u.target a m
+    Loops.Corresponds old a.entry p u.area ∧ Loops.Corresponds new a.entry p u.area
+  else u.Direct old new a m
 
 def Subject.compare (u : Subject) (old new : Bytes) (a : ABI) (m : BIR.Generic.V31.Module) :
     Check (u.Valid old new a m) :=
-  match h : u.policy with
+  if loop : u.cyclic then do
+    guard (a.result = .i32 ∧ (u.policy.getD {}).owner = a.id)
+    let p := specOf u.target a m
+    let b ← Loops.compare old u.target a.entry p u.area
+    let c ← Loops.compare new u.target a.entry p u.area
+    return ⟨by rw [Valid,ite_eq_left loop]; exact ⟨b.down,c.down⟩⟩
+  else match h : u.policy with
   | none => do
     let b ← registersOnly u.target old a m
     let c ← registersOnly u.target new a m
-    return ⟨by rw [Valid,h]; exact ⟨b.down,c.down⟩⟩
+    return ⟨by rw [Valid,ite_eq_right loop,Direct,h]; exact ⟨b.down,c.down⟩⟩
   | some policy => do
-    let ok ← exhaust (specOf u.target a m) policy old new a u.target
-    return ⟨by rw [Valid,h]; exact ok.down⟩
+    let b ← validate (specOf u.target a m) policy old a u.target
+    let c ← validate (specOf u.target a m) policy new a u.target
+    return ⟨by rw [Valid,ite_eq_right loop,Direct,h]; exact ⟨b.down,c.down⟩⟩
 
 def Subject.Bound (u : Subject) (old new : Bytes) :=
   let r := u.release
@@ -112,19 +127,24 @@ theorem terminal {goal : State → Prop} (run : Eventually (must Step) goal s)
       exact False.elim (GroundProgress.stopped done edge)
     · exact ih _ (h.2 _ edge) rest
 
--- A concrete completion includes both monitored paths with the same
--- arguments, saved operand suffixes, calls, returns and memory events.
-def Completion (u : Subject) (p : Spec) (old : Bytes) (a : ABI) (args : List Arg)
-    (mode : BIR.Mode) (s v : State) (i : Config) : Prop :=
+def Completion (u : Subject) (p : Spec) (mode : BIR.Mode) (s v : State) (i : Config) : Prop :=
   match u.policy with
   | none => ∃ fuel n y, Path Trace.step ⟨fuel,{},s⟩ n y ∧ y.state = v ∧ p.matches mode y i
-  | some policy => ∃ t events fuel fuel' x y,
-    start old a.symbol (registers a.inputs args) = some t ∧
-    Runs policy.stack p ⟨fuel,{},t⟩ events x ∧ Runs policy.stack p ⟨fuel',{},s⟩ events y ∧
-    Matches p policy t events x i ∧ Matches p policy s events y i ∧ y.state = v ∧
-    Protected policy.stack p events t.store x.state.store ∧
-    Protected policy.stack p events s.store v.store ∧
-    (∃ n, Path Trace.step ⟨fuel,{},t⟩ n x) ∧ ∃ n, Path Trace.step ⟨fuel',{},s⟩ n y
+  | some policy => Matches p policy s.store v i
+
+theorem caller {p w initial v i} (ok : Matches p w initial v i) {vs}
+    (ret : v.control = .returned vs) (j : Nat) (outside : j < w.stack.low ∨ w.stack.top ≤ j) :
+    v.store.memory.bind (·.read j) = initial.memory.bind (·.read j) := by
+  obtain ⟨_,_,_,_,_,old,mem,exit⟩ := ok
+  rcases exit with ⟨_,_,_,_,_,_,_,_,_,patch⟩|⟨_,_,_,_,_,_,_,_,bad,_⟩
+  · rw [old,mem]; apply patch.outside
+    rcases outside with lo|hi
+    · exact .inl lo
+    · by_cases le : w.stack.low ≤ w.stack.top
+      · right; rw [Window.size,Nat.add_sub_of_le le]; exact hi
+      · rw [Window.size,Nat.sub_eq_zero_of_le (Nat.le_of_not_ge le),Nat.add_zero]
+        exact Nat.lt_or_ge ..
+  · rw [ret] at bad; contradiction
 
 theorem terminates {goal : State → Prop} (run : Eventually (must Step) goal s)
     (final : ∀ t, goal t → t.stopped) : Eventually (must Step) (fun t => t.stopped) s := by
@@ -137,36 +157,70 @@ variable {j : Job} {wasm : Bytes} {h : Sidecar} {u : Subject} {m : BIR.Generic.V
   {a : ABI} {args : List Arg} {s : State}
   (ok : j.check wasm h) (selected : u ∈ j.units)
   (src : BIR.Generic.V31.decodeModule u.release.original = some m)
-  (entry : ABI.bind m u.target.symbol = some a) (call : a.invoke wasm args = some s)
-include ok selected src entry call
+  (entry : ABI.bind m u.target.symbol = some a)
+include ok selected src entry
 
-theorem validated : u.Valid j.baseline wasm a m ∧ a.entry.valid .web args ∧
+variable (cycle : u.cyclic) (valid : a.entry.valid .web args)
+    {mem} (shape : Loops.Geometry wasm mem) (mapped : Loops.Mapped mem args)
+    (invoke : Loops.invoke wasm a.entry args mem = some s)
+section
+include cycle valid shape mapped invoke
+theorem loopSimulation (mode : BIR.Mode) :
+    ∃ link : Loops.Simulation m.image.code (Loops.Goal (specOf u.target a m)
+      mode mem s.store.globals u.area), link.cut s (a.entry.start args mode) := by
+  obtain ⟨_,_,_,pre,_,sym,_,_,_,_,proof,_⟩ := (bound ok).2.2.2 u selected
+  cases Option.some.inj (src.symm.trans pre)
+  cases Option.some.inj (entry.symm.trans sym)
+  rw [Subject.Valid,ite_eq_left cycle] at proof
+  obtain ⟨_,link,launch,_,cut⟩ := proof.2.2 args valid mem shape mapped mode
+  cases Option.some.inj (invoke.symm.trans launch)
+  exact ⟨link,cut⟩
+
+theorem loopExecution {v n} (steps : Path Step s n v) (done : v.stopped) (mode : BIR.Mode) :
+    ∃ k i, Path (Wide m.image.code) (a.entry.start args mode) k i ∧
+      Loops.Goal (specOf u.target a m) mode mem s.store.globals u.area v i := by
+  obtain ⟨link,cut⟩ := loopSimulation ok selected src entry cycle valid shape mapped invoke mode
+  exact link.execution cut steps done
+
+theorem loopProgress {v n} (steps : Path Step s n v) (live : v.stopped = false) :
+    ∃ t, Step v t := by
+  obtain ⟨link,cut⟩ := loopSimulation ok selected src entry cycle valid shape mapped invoke .contract
+  obtain ⟨_,_,_,r,_⟩ := Ground.track link.link (link.next cut) steps
+  rcases r with ⟨bad,_⟩|⟨_,_,_,seg,_⟩
+  · rw [live] at bad; contradiction
+  · cases seg with
+    | last eq | more eq _ _ => exact ⟨_,_,eq,.tick⟩
+
+end
+
+variable (direct : u.cyclic = false) (call : a.invoke wasm args = some s)
+include direct call
+
+theorem validated : u.Direct j.baseline wasm a m ∧ a.entry.valid .web args ∧
     start wasm a.symbol (registers a.inputs args) = some s := by
   obtain ⟨_,_,_,pre,_,sym,_,_,_,_,proof,_⟩ := (bound ok).2.2.2 u selected
   cases Option.some.inj (src.symm.trans pre)
   cases Option.some.inj (entry.symm.trans sym)
+  rw [Subject.Valid,direct,ite_eq_right Bool.false_ne_true] at proof
   exact ⟨proof,ABI.invoked.mp call⟩
 
 theorem execution {v n} (steps : Path Step s n v) (done : v.stopped) (mode : BIR.Mode) :
     ∃ k i, Path (Wide m.image.code) (a.entry.start args mode) k i ∧
-      Completion u (specOf u.target a m) j.baseline a args mode s v i := by
-  obtain ⟨proof,valid,beginCall⟩ := validated ok selected src entry call
-  unfold Subject.Valid at proof
+      Completion u (specOf u.target a m) mode s v i := by
+  obtain ⟨proof,valid,beginCall⟩ := validated ok selected src entry direct call
+  unfold Subject.Direct at proof
   unfold Completion
   cases e : u.policy <;> rw [e] at proof
   · obtain ⟨fuel,y,k,i,trace,eq,path,post⟩ := proof.2.agree (mode := mode) valid beginCall steps done
     exact ⟨k,i,path,fuel,n,y,trace,eq,post⟩
-  · obtain ⟨t,_,init,beginNew,run⟩ := proof args valid
+  · obtain ⟨_,k,i,t,beginNew,path,run,final⟩ := proof.2 args valid mode
     cases Option.some.inj (beginNew.symm.trans beginCall)
-    have final := terminal (run mode) (by
-      rintro _ ⟨_,_,_,_,_,_,_,_,_,runs,_,_,rfl⟩
-      exact runs.stopped) steps done
-    obtain ⟨k,i,events,l,r,x,y,path,old,new,b,c,eq⟩ := final
-    exact ⟨k,i,path,t,events,l,r,x,y,init,old,new,b,c,eq,old.frame,eq ▸ new.frame,old.path,new.path⟩
+    have same := terminal run.total (by rintro _ rfl; exact run.path.2) steps done
+    exact ⟨k,i,path,same.symm ▸ final⟩
 
 theorem progress : Eventually (must Step) (fun t => t.stopped) s := by
-  obtain ⟨proof,valid,beginCall⟩ := validated ok selected src entry call
-  unfold Subject.Valid at proof
+  obtain ⟨proof,valid,beginCall⟩ := validated ok selected src entry direct call
+  unfold Subject.Direct at proof
   cases e : u.policy <;> rw [e] at proof
   · obtain ⟨_,_,start,_,cover⟩ := proof.2 args valid .frozen
     cases Option.some.inj (beginCall.symm.trans start)
@@ -176,11 +230,9 @@ theorem progress : Eventually (must Step) (fun t => t.stopped) s := by
     induction h with
     | stop done => exact .done _ done
     | step _ _ enabled _ ih => exact .step _ _ ⟨enabled,fun _ e => e⟩ ih
-  · obtain ⟨_,_,_,beginNew,run⟩ := proof args valid
+  · obtain ⟨_,_,_,_,beginNew,_,run,_⟩ := proof.2 args valid .frozen
     cases Option.some.inj (beginNew.symm.trans beginCall)
-    apply terminates (run .frozen)
-    rintro _ ⟨_,_,_,_,_,_,_,_,_,runs,_,_,rfl⟩
-    exact runs.stopped
+    exact terminates run.total (by rintro _ rfl; exact run.path.2)
 
 end Job
 end Oath.Wasm.LLVM.Optimized

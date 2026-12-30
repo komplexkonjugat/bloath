@@ -1,4 +1,4 @@
-import Oath.Wasm.LLVM.Optimized.Registers
+import Oath.Wasm.LLVM.Optimized.DoubleSource
 
 namespace Oath.Wasm.LLVM.Optimized.File
 open BIR (Loc)
@@ -14,6 +14,20 @@ def floating (s : File) (g : Groups) (op : FP.Op) :
   | .bitcast f j => do
     let x ← s.operand j f.width
     return ⟨(x.val,g),fun ρ ok => ⟨_,x.property ρ,FP.Op.same ..,ok⟩⟩
+  | .neg f j => do
+    let a ← s.word (.reg j) f.width
+    return ⟨(E.neg f a.val,g),by
+      intro ρ ok
+      refine ⟨_,?_,FP.Op.same ..,ok⟩
+      have small := E.small ρ a.property.1
+      simp [FP.Op.eval,BIR.Generic.operand,BIR.Generic.word,a.property.2,Datum.asWord,guard,
+        small,E.neg_eval ρ f small]⟩
+  | .math f 1 j => do
+    let x ← s.operand j f.width
+    return ⟨(E.abs f x.val,g),by
+      intro ρ ok
+      refine ⟨_,?_,FP.Op.same ..,ok⟩
+      simp [FP.Op.eval,x.property,E.abs_eval,FP.math,guard]⟩
   | .move f j _ => do
     let x ← s.word j f.width
     return ⟨(x.val,g),by
@@ -69,6 +83,26 @@ def step (s : File) (g : Groups) (a : Action) : Build (s.Valid g a) :=
     intro mode p i hit act
     apply tick hit
     rw [BIR.Generic.execute,act,write_eval]; rfl⟩
+  | .array d (some 64) [i,j] => do
+    let x ← s.word (.reg i) 64
+    let y ← s.word (.reg j) 64
+    let q := D.mk x.val y.val
+    return ⟨(s.write (.reg d) (.pair q),g),rfl,by
+      intro ρ ok
+      refine ⟨ok,?_⟩
+      intro mode p inst hit act
+      have gathered : BIR.Generic.gather (s.eval ρ) [i,j] =
+          some ((q.eval ρ).map Datum.word) := by
+        simp [BIR.Generic.gather,x.property.2,y.property.2,q,D.eval]
+      have arr : BIR.Generic.arrayArgs (s.eval ρ) (some 64) [i,j] =
+          some ((Data.pair q).eval ρ) := by
+        rw [BIR.Generic.arrayArgs,gathered]
+        change (guard ((q.eval ρ).all (· < 2^64)) >>= fun _ =>
+          some ((Data.pair q).eval ρ)) = _
+        have fit : q.ok := decide_eq_true ⟨x.property.1,y.property.1⟩
+        rw [D.fit ρ fit]; rfl
+      apply tick hit
+      simp only [BIR.Generic.execute,act,arr,write_eval]⟩
   | .array d (some 32) [i,j,k,l] => do
     let x ← s.word (.reg i) 32
     let y ← s.word (.reg j) 32
@@ -102,6 +136,15 @@ def step (s : File) (g : Groups) (a : Action) : Build (s.Valid g a) :=
       exact .scalar hit act ev choice⟩
   | .simd d ⟨.f32,4⟩ op _ => do
     let z ← s.simd g op
+    return ⟨(s.write d z.val.1 op.kill,z.val.2),rfl,by
+      intro ρ ok
+      obtain ⟨_,ev,choice,tail⟩ := z.property ρ ok
+      refine ⟨tail,?_⟩
+      intro mode p i hit act
+      simp only [input,write_eval]
+      exact .lanes hit act ev choice⟩
+  | .simd d ⟨.f64,2⟩ op _ => do
+    let z ← s.simd64 g op
     return ⟨(s.write d z.val.1 op.kill,z.val.2),rfl,by
       intro ρ ok
       obtain ⟨_,ev,choice,tail⟩ := z.property ρ ok

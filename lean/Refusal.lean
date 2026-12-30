@@ -2854,19 +2854,20 @@ theorem wasm_optimized_shape : Checks.Wasm.Optimized.shape = true := by decide +
 theorem wasm_optimized_operands : Checks.Wasm.Optimized.operands = true := by decide +kernel
 theorem wasm_optimized_grouping : Checks.Wasm.Optimized.grouping = true := by decide +kernel
 theorem wasm_optimized_lanes : Checks.Wasm.Optimized.lanes = true := by decide +kernel
+theorem wasm_optimized_pairs : Checks.Wasm.Optimized.pairs = true := by decide +kernel
 
 theorem wasm_optimized_sidecar {j : Wasm.LLVM.Optimized.Job} {bs : Wasm.Bytes}
     {u : Wasm.LLVM.Optimized.Subject} (mem : u ∈ j.units)
     (bad : (u.prove j.baseline bs).isSome = false) :
     ∀ hint, j.check bs hint = false := Wasm.LLVM.Optimized.Job.refuse mem bad
 
-theorem wasm_optimized_clobber {w p x es y}
-    (outside : j < Wasm.LLVM.Optimized.Window.low w ∨ w.top ≤ j)
-    (clean : List.filterMap Wasm.LLVM.Optimized.Event.public es = [])
-    (changed : (Wasm.LLVM.Trace.state y).store.memory.bind (·.read j) ≠
-      (Wasm.LLVM.Trace.state x).store.memory.bind (·.read j)) :
-    ¬ Wasm.LLVM.Optimized.Runs w p x es y :=
-  fun r => changed (r.frame j outside (.inl clean))
+theorem wasm_optimized_clobber {w : Wasm.LLVM.Optimized.Policy} {p i}
+    {initial : Wasm.Instance} {v : Wasm.State} {vs}
+    (outside : j < w.stack.low ∨ w.stack.top ≤ j)
+    (ret : v.control = .returned vs)
+    (changed : v.store.memory.bind (·.read j) ≠ initial.memory.bind (·.read j)) :
+    ¬ Wasm.LLVM.Optimized.Matches p w initial v i :=
+  fun r => changed (Wasm.LLVM.Optimized.caller r ret j outside)
 
 end Refusal
 
@@ -3117,6 +3118,7 @@ end Refusal
 #print axioms Refusal.wasm_optimized_operands
 #print axioms Refusal.wasm_optimized_grouping
 #print axioms Refusal.wasm_optimized_lanes
+#print axioms Refusal.wasm_optimized_pairs
 #print axioms Refusal.wasm_optimized_sidecar
 #print axioms Refusal.wasm_optimized_clobber
 #print axioms Refusal.cell_gap
@@ -3441,7 +3443,7 @@ run_cmd
               ``Refusal.wasm_loops_clobber, ``Refusal.wasm_loops_sidecar, ``Refusal.wasm_loops_erasedSign,
               ``Refusal.wasm_optimized_bulk, ``Refusal.wasm_optimized_frames, ``Refusal.wasm_optimized_shape,
               ``Refusal.wasm_optimized_operands, ``Refusal.wasm_optimized_grouping, ``Refusal.wasm_optimized_lanes,
-              ``Refusal.wasm_optimized_sidecar, ``Refusal.wasm_optimized_clobber,
+              ``Refusal.wasm_optimized_pairs, ``Refusal.wasm_optimized_sidecar, ``Refusal.wasm_optimized_clobber,
               ``Refusal.generic_safety_reentry] do
     for ax in ← collectAxioms thm do
       unless [``propext, ``Quot.sound].contains ax do

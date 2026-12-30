@@ -27,6 +27,19 @@ def continueVector (p : Root) (a : ABI) (start : p.src = a.src) (n : Nat) (l : L
   | .exact v => do
     let tail ← visit g (u.push v)
     return ⟨by intro ρ ok mode t next; cases next; exact tail.down ρ ok mode⟩
+  | .double d => do
+    let i := g.flatten.length
+    if h : d.space u g.flatten i then
+      let tail ← visit (d.facts i::g) (u.push ⟨.v128,(D.answers i).raw⟩)
+      return ⟨by
+        intro ρ ok mode t next
+        cases next with
+        | produced choice =>
+          obtain ⟨σ,args,valid,resume⟩ := D.extend h ok choice
+          have rest := tail.down σ valid mode
+          rw [unchanged p args a start mode,resume] at rest
+          exact rest⟩
+    else none
   | .produce q => do
     let i := g.flatten.length
     if h : q.space u g.flatten i then

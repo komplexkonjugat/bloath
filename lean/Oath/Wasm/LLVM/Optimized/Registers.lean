@@ -1,7 +1,7 @@
 import Oath.Wasm.LLVM.Optimized.Replies
 
-/- Reconstruct the linked register file at every BIR PC. The four kinds
-   of cells are distinct even though Wasm transports all of them as bits.
+/- Reconstruct the linked register file at every BIR PC. The cell kinds
+   are distinct even though Wasm transports all of them as bits.
    No arithmetic reply is available for a move, bitcast or select. -/
 namespace Oath.Wasm.LLVM.Optimized
 open BIR (Loc)
@@ -15,13 +15,19 @@ inductive Data where
   | word (e : E)
   | vec (q : Q)
   | array (q : Q)
-  | mask (x y : Q)
+  | mask (q : Q)
+  | doubles (d : D)
+  | pair (d : D)
+  | bits (d : D)
 
 def Data.eval (ρ : Env) : Data → Datum
   | .word e => .word (e.eval ρ)
   | .vec q => .lanes .f32 (q.eval ρ)
   | .array q => .owned 32 4 (BIR.Generic.sliceWord (q.eval ρ))
-  | .mask x y => Simd.mask ((arith x y 25).eval ρ)
+  | .mask q => Simd.mask (q.eval ρ)
+  | .doubles d => .lanes .f64 (d.eval ρ)
+  | .pair d => .owned 64 2 (BIR.Generic.sliceWord (d.eval ρ))
+  | .bits d => Simd.mask (d.eval ρ)
 
 structure File where
   id : Nat
@@ -95,23 +101,30 @@ def array (s : File) (j : Nat) :
     else none
   | _ => none
 
-theorem bit (x y : E) (ρ : Env) : (E.bin (.fp .f32 25) x y).eval ρ < 2 := by
-  change (FP.f32.predicate 25 (x.eval ρ) (y.eval ρ)).toNat < 2
-  cases FP.f32.predicate 25 (x.eval ρ) (y.eval ρ) <;> decide
+def comparison : E → Bool
+  | .bin (.fp _ k) _ _ => decide (21 ≤ k)
+  | _ => false
+
+theorem bit (ρ : Env) {x : E} (h : comparison x) : x.eval ρ < 2 := by
+  unfold comparison at h
+  split at h
+  · exact cmp_bit ρ _ _ (of_decide_eq_true h) _ _
+  · contradiction
 
 def mask (s : File) (j : Nat) :
     Build fun q : Q => ∀ ρ, Simd.readMask 4 (s.eval ρ) j = some (q.eval ρ) ∧
       (q.eval ρ).all (· < 2) :=
   match h : s.get (.reg j) with
-  | some (.mask x y) =>
-    let q := arith x y 25
-    some ⟨q,by
+  | some (.mask q) =>
+    if b : comparison q.a ∧ comparison q.b ∧ comparison q.c ∧ comparison q.d then some ⟨q,by
       intro ρ
-      have ok : (q.eval ρ).all (· < 2) := by simp [q,arith,Q.zip,Q.eval,bit]
+      have ok : (q.eval ρ).all (· < 2) := by
+        simp [Q.eval,bit ρ b.1,bit ρ b.2.1,bit ρ b.2.2.1,bit ρ b.2.2.2]
       have get : (s.eval ρ).frame.get (.reg j) = some (Simd.mask (q.eval ρ)) := by
-        simp [eval,h,Data.eval,q]
+        simp [eval,h,Data.eval]
       have rebuilt : Simd.maskWords 4 (Simd.mask (q.eval ρ)) = some (q.eval ρ) := rfl
       exact ⟨by simp only [Simd.readMask,get,rebuilt,bind,Option.bind,guard,ok,ite_true]; rfl,ok⟩⟩
+    else none
   | _ => none
 
 theorem select (ρ : Env) (m x : Q) (ok : (m.eval ρ).all (· < 2)) (raw : x.ok) :
@@ -120,6 +133,15 @@ theorem select (ρ : Env) (m x : Q) (ok : (m.eval ρ).all (· < 2)) (raw : x.ok)
   obtain ⟨a,b,c,d⟩ := Q.small ρ raw
   simp only [Q.zip,Q.eval,Q.choose_eval ρ ok.1 a,Q.choose_eval ρ ok.2.1 b,
     Q.choose_eval ρ ok.2.2.1 c,Q.choose_eval ρ ok.2.2.2.1 d]
+  rfl
+
+theorem choose (ρ : Env) (m x y : Q) (ok : (m.eval ρ).all (· < 2)) (hx : x.ok) (hy : y.ok) :
+    Simd.select (m.eval ρ) (x.eval ρ) (y.eval ρ) = (Q.mix (m.map Q.mask) x y).eval ρ := by
+  simp only [Q.eval,List.all_cons,Bool.and_eq_true_iff,decide_eq_true_eq] at ok
+  obtain ⟨a,b,c,d⟩ := Q.small ρ hx
+  obtain ⟨e,f,g,h⟩ := Q.small ρ hy
+  simp only [Q.mix,Q.map,Q.eval,show Q.mask = expand 32 from rfl,blend_eval ρ _ ok.1 a e,
+    blend_eval ρ _ ok.2.1 b f,blend_eval ρ _ ok.2.2.1 c g,blend_eval ρ _ ok.2.2.2.1 d h]
   rfl
 
 def simd (s : File) (g : Groups) (op : Simd.Op) :
@@ -151,13 +173,13 @@ def simd (s : File) (g : Groups) (op : Simd.Op) :
   | .binary k i j => do
     let x ← s.lanes (.reg i)
     let y ← s.lanes (.reg j)
-    if cmp : k = 25 then
-      return ⟨(.mask x.val y.val,g),by
+    if cmp : 21 ≤ k ∧ k ≤ 26 then
+      return ⟨(.mask (arith x.val y.val k),g),by
         intro ρ h
-        subst k
         refine ⟨_,?_,.same,h⟩
-        have yes : f4.valid (.binary 25 i j) = true := rfl
-        simp only [Simd.eval,yes,guard,ite_true,bind,Option.bind,x.property.2,y.property.2]
+        have yes : f4.valid (.binary k i j) = true :=
+          Bool.and_eq_true_iff.mpr ⟨rfl,decide_eq_true (Or.inr cmp)⟩
+        simp only [Simd.eval,yes,guard,ite_true,bind,Option.bind,x.property.2,y.property.2,cmp.1]
         rfl⟩
     else if range : 16 ≤ k ∧ k ≤ 19 then
       let r ← vector g k x.val y.val
@@ -185,7 +207,15 @@ def simd (s : File) (g : Groups) (op : Simd.Op) :
         have ys : f4.read (s.eval ρ) (.reg k) = some [0,0,0,0] := by rw [y.property.2,zero]; rfl
         simp only [Simd.eval,yes,guard,ite_true,bind,Option.bind,count,read,x.property.2,ys,
           select ρ _ _ valid x.property.1]; rfl⟩
-    else none
+    else
+      return ⟨(.vec (Q.mix (m.val.map Q.mask) x.val y.val),g),by
+        intro ρ ok
+        refine ⟨_,?_,.same,ok⟩
+        have yes : f4.valid (.select i j k) = true := rfl
+        obtain ⟨read,valid⟩ := m.property ρ
+        have count : f4.count = 4 := rfl
+        simp only [Simd.eval,yes,guard,ite_true,bind,Option.bind,count,read,x.property.2,y.property.2,
+          choose ρ _ _ _ valid x.property.1 y.property.1]; rfl⟩
   | .reduceAdd j => do
     let x ← s.lanes (.reg j)
     let r ← reduce g x.val

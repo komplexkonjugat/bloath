@@ -1,294 +1,159 @@
-import Oath.Wasm.LLVM.Optimized.Calls
+import Oath.Wasm.LLVM.Optimized.Ranges
 
-/- Derive the frame condition from the same operand split and dispatch as
-   Step. Even a store that happens to leave a byte unchanged must fall in
-   the reservation or take its place in the public retirement sequence. -/
+/- The shadow image records only public stores. The real memory can differ
+   anywhere in the private window. A live block additionally relates each
+   byte of a particular reservation to a symbolic BIR array. -/
 namespace Oath.Wasm.LLVM.Optimized
+open Structural.Linear (Patch Cells replaced copied can_copy can_store)
+open Loops (Image Fits T)
 set_option backward.match.sparseCases false
 set_option backward.do.legacy true
 
-def Protected (w : Window) (p : Spec) (events : List Event) (s t : Instance) :=
-  ∀ j, (j < w.low ∨ w.top ≤ j) →
-    (events.filterMap Event.public = [] ∨ j < p.base ∨ p.base+20 ≤ j) →
-    (t.memory.bind (·.read j)) = (s.memory.bind (·.read j))
+structure Window where
+  low : Nat := 0
+  top : Nat := 0
 
-namespace Protected
-variable {w : Window} {p : Spec} {es : List Event} {c : Cursor} {t : State}
-  {e : Effect} {written : Option (Nat × Nat)} {m : Memory} {n a : Nat}
+def Window.size (w : Window) := w.top-w.low
 
-theorem same {s u : Instance} (eq : u.memory = s.memory) : Protected w p es s u := by
-  intro j _ _
-  rw [eq]
+structure Policy where
+  stack : Window := {}
+  owner : Nat := 0
+  trapSP : Option Nat := none
+  cyclic : Bool := false
 
-theorem emit {xs : Stack} (h : c.emit e xs = some (.tick t)) : t.store.memory = c.store.memory := by
-  obtain ⟨_,_,_,_,_,eq⟩ := Cursor.emit_preserves h
-  cases eq; rfl
+def Policy.area (w : Policy) : Loops.Area :=
+  ⟨w.stack.low,w.stack.size,w.trapSP.map (0,·)⟩
 
-theorem commit {data : Fin n → Octet} (mem : c.store.memory = some m)
-    (h : c.commit e (m.replace a n data) written = some (.tick t))
-    (legal : w.owns c a n ∨ (es.filterMap Event.public ≠ [] ∧ p.base ≤ a ∧ a+n ≤ p.base+20)) :
-    Protected w p es c.store t.store := by
-  unfold Cursor.commit at h
-  cases change : m.replace a n data with
-  | none => rw [change] at h; cases h; exact same rfl
-  | some next =>
-    rw [change] at h
-    have bytes : t.store.memory = some next := emit h
-    intro j outside clean
-    rw [bytes,mem]
-    apply Memory.replace_outside change
-    rintro ⟨lo,hi⟩
-    rcases legal with live|⟨reported,low,top⟩
-    · obtain ⟨_,_,ok⟩ := (Option.any_eq_true ..).mp (Bool.and_eq_true_iff.mp live).2
-      obtain ⟨_,low,base,top⟩ := of_decide_eq_true ok
-      rcases outside with l|r
-      · exact Nat.not_lt_of_ge (Nat.le_trans low (Nat.le_trans base lo)) l
-      · exact Nat.not_lt_of_ge (Nat.le_trans top r) hi
-    · rcases clean with no|l|r
-      · exact reported no
-      · exact Nat.not_lt_of_ge (Nat.le_trans low lo) l
-      · exact Nat.not_lt_of_ge (Nat.le_trans top r) hi
+def Policy.onTrap (w : Policy) (gs : List Value) :=
+  match w.trapSP with
+  | none => gs
+  | some sp => gs.set 0 (word .i32 sp)
 
-theorem bulk {op : Instr} (kind : op = .memoryCopy ∨ op = .memoryFill)
-    (ev : inspectOp w p c op = some es) (h : c.perform op = some (.tick t)) :
-    Protected w p es c.store t.store := by
-  obtain ⟨e,eff,h⟩ := Option.bind_eq_some_iff.mp h
-  obtain ⟨⟨args,xs⟩,pop,h⟩ := Option.bind_eq_some_iff.mp h
-  rcases kind with rfl|rfl <;>
-    delta inspectOp at ev <;>
-    dsimp only at ev <;>
-    rw [bind_at eff,bind_at pop] at ev <;>
-    change memoryEvents _ _ _ _ args = some es at ev <;>
-    cases args with
-    | nil => contradiction
-    | cons n args =>
-      cases args with
-      | nil => contradiction
-      | cons v args =>
-        cases args with
-        | nil => contradiction
-        | cons d args =>
-          cases args with
-          | cons => contradiction
-          | nil =>
-            delta memoryEvents at ev
-            dsimp only at ev
-            split at ev
-            · next ok =>
-              obtain ⟨m,mem,run⟩ := Option.bind_eq_some_iff.mp h
-              first
-              | exact commit mem run (.inl ok)
-              | change c.commit e (m.copy d.bits v.bits n.bits) = _ at run
-                unfold Memory.copy at run
-                split at run
-                · exact commit mem run (.inl ok.1)
-                · cases run; exact same rfl
-            · contradiction
+def Window.ready (w : Window) (p : Spec) (s : Instance) :=
+  decide (w.low = w.top ∨ (w.low < w.top ∧ s.globals.head? = some (word .i32 w.top) ∧
+    w.top < 2^32 ∧ (p.physical = 0 ∨ w.top ≤ p.base ∨ p.base+20 ≤ w.low)))
 
-theorem access {k : Nat} {arg : MemArg} (ev : inspectOp w p c (.access k arg) = some es)
-    (h : c.perform (.access k arg) = some (.tick t)) : Protected w p es c.store t.store := by
-  obtain ⟨e,eff,h⟩ := Option.bind_eq_some_iff.mp h
-  obtain ⟨⟨args,xs⟩,pop,h⟩ := Option.bind_eq_some_iff.mp h
-  delta inspectOp at ev
-  dsimp only at ev
-  rw [bind_at eff,bind_at pop] at ev
-  change memoryEvents _ _ _ _ args = some es at ev
-  obtain ⟨m,mem,run⟩ := Option.bind_eq_some_iff.mp h
-  change c.access e m k arg args = _ at run
-  match args with
-  | [base] =>
-    delta memoryEvents at ev
-    dsimp only at ev
-    split at ev
-    · next live =>
-      delta Cursor.access at run
-      rw [ite_eq_left live.1] at run
-      cases load : m.load (base.bits+arg.offset) (2^scalarAlign k) with
-      | none => simp only [load] at run; cases run; exact same rfl
-      | some v =>
-        simp only [load] at run
-        exact same (emit run)
-    · contradiction
-  | [v,base] =>
-    delta memoryEvents at ev
-    dsimp only at ev
-    by_cases load : k < 0x36
-    · simp [load] at ev
-    delta Cursor.access at run
-    rw [ite_eq_right load] at run
-    apply commit mem run
-    simp only [load,ite_false] at ev
-    split at ev
-    · exact .inl (by assumption)
-    · split at ev
-      · next report =>
-        cases ev
-        obtain ⟨rfl,_,lo,hi⟩ := report
-        exact .inr ⟨(fun h => nomatch h),lo,hi⟩
-      · contradiction
-  | [] | _::_::_::_ => contradiction
+def Window.contains (w : Window) (gs : List Value) (ceiling base n : Nat) :=
+  gs.head?.any fun sp => decide (sp.ty = .i32 ∧ w.low ≤ sp.bits ∧ sp.bits ≤ base ∧
+    base+n ≤ ceiling ∧ ceiling ≤ w.top)
 
-theorem calculation {v : Calculation} {xs : Stack}
-    (h : c.calculate e xs v = some (.tick t)) : t.store.memory = c.store.memory := by
-  unfold Cursor.calculate at h
-  match eq : e.push with
-  | [_] =>
-    rw [eq] at h
-    cases v with
-    | exact => exact emit h
-    | arithmetic => cases h
-    | trap => cases h; rfl
-  | [] | _::_::_ => rw [eq] at h; contradiction
+theorem Window.patch {w : Window} {m u : Memory} {a n cap gs}
+    (h : w.contains gs cap a n) (p : Patch m u a n) : Patch m u w.low w.size := by
+  obtain ⟨_,_,ok⟩ := (Option.any_eq_true ..).mp h
+  obtain ⟨_,l,b,t,c⟩ := of_decide_eq_true ok
+  have low := Nat.le_trans l b
+  have hi := Nat.le_trans t c
+  exact p.extend low (by rw [size,Nat.add_sub_of_le
+    (Nat.le_trans low (Nat.le_trans (Nat.le_add_right ..) hi))]; exact hi)
 
-def basic : Instr → Bool
-  | .nop | .call _ | .localGet _ | .localSet _ | .localTee _ | .globalGet _ | .globalSet _
-  | .int32 _ | .int64 _ | .numeric _ => true
-  | _ => false
+structure Region where
+  base : Nat
+  buf : Buffer
 
-theorem basic_memory {op : Instr} (ok : basic op) (step : c.perform op = some (.tick t)) :
-    t.store.memory = c.store.memory := by
-  obtain ⟨e,_,step⟩ := Option.bind_eq_some_iff.mp step
-  obtain ⟨⟨args,xs⟩,_,run⟩ := Option.bind_eq_some_iff.mp step
-  cases op with
-  | call =>
-    obtain ⟨_,_,eq⟩ := Option.bind_eq_some_iff.mp run
-    cases eq; rfl
-  | numeric =>
-    match args with
-    | [_] | [_,_] => exact calculation run
-    | [] | _::_::_::_ => contradiction
-  | globalSet =>
-    match args with
-    | [v] =>
-      obtain ⟨_,set,out⟩ := Option.bind_eq_some_iff.mp run
-      obtain ⟨_,_,set⟩ := Option.bind_eq_some_iff.mp set
-      obtain ⟨_,_,eq⟩ := Option.bind_eq_some_iff.mp set
-      cases eq
-      have result := emit out
-      exact result
-    | [] | _::_::_ => contradiction
-  | localSet | localTee =>
-    match args with
-    | [_] =>
-      obtain ⟨_,_,out⟩ := Option.bind_eq_some_iff.mp run
-      have result := emit out
-      exact result
-    | [] | _::_::_ => contradiction
-  | nop | localGet | globalGet | int32 | int64 =>
-    cases args with
-    | nil =>
-      first
-      | exact emit run
-      | obtain ⟨_,_,out⟩ := Option.bind_eq_some_iff.mp run
-        exact emit out
-    | cons => contradiction
-  | _ => contradiction
+def Region.live (ρ : Env) (m : Memory) (b : Region) :=
+  Cells m b.base .byte b.buf.len (b.buf.data ρ)
 
-theorem enter {ty : BlockType} {loop take : Bool} (h : c.enter ty loop take = some (.tick t)) :
-    t.store.memory = c.store.memory := by
-  obtain ⟨_,_,h⟩ := Option.bind_eq_some_iff.mp h
-  obtain ⟨_,_,h⟩ := Option.bind_eq_some_iff.mp h
-  obtain ⟨⟨_,_⟩,_,eq⟩ := Option.bind_eq_some_iff.mp h
-  cases eq; rfl
+def disjoint (a n b k : Nat) := decide (a+n ≤ b ∨ b+k ≤ a)
 
-theorem leave {explicit : Bool} (h : c.leave explicit = some (.tick t)) :
-    t.store.memory = c.store.memory := by
-  obtain ⟨⟨_,_⟩,_,h⟩ := Option.bind_eq_some_iff.mp h
-  obtain ⟨_,_,eq⟩ := Option.bind_eq_some_iff.mp h
-  cases fs : c.callers <;> rw [fs] at eq <;> cases eq <;> rfl
+structure Layout where
+  shadow : Memory
+  reports : List (Nat × Nat) := []
+  regions : List Region := []
+  ceilings : List Nat := []
+  redZone : Bool := false
 
-theorem branch {i : Nat} (h : c.branch i = some (.tick t)) : t.store.memory = c.store.memory := by
-  unfold Cursor.branch at h
-  split at h
-  · exact leave h
-  · cases hit : c.frame.labels.drop i with
-    | nil => rw [hit] at h; contradiction
-    | cons l ls =>
-      rw [hit] at h
-      obtain ⟨⟨_,_⟩,_,eq⟩ := Option.bind_eq_some_iff.mp h
-      dsimp only at eq
-      cases r : l.restart with
-      | none => rw [r] at eq; cases eq; rfl
-      | some a => cases a; rw [r] at eq; cases eq; rfl
+def Layout.ceiling (l : Layout) (w : Window) := l.ceilings.head?.getD w.top
 
-theorem condition {k : Cursor} (h : c.condition = some (n,k)) : k.store = c.store := by
-  unfold Cursor.condition at h
-  cases stack : c.frame.stack with
-  | nil => rw [stack] at h; contradiction
-  | cons =>
-    rw [stack] at h
-    obtain ⟨_,_,eq⟩ := Option.bind_eq_some_iff.mp h
-    cases eq; rfl
+structure Live (p : Image) (w : Window) (spec : Spec) (l : Layout) (ρ : Env) (m : Memory) : Prop where
+  bytes : Patch l.shadow m w.low w.size
+  publicBytes : Patch p.mem l.shadow spec.base 20
+  clean : l.reports = [] → l.shadow = p.mem
+  arrays : ∀ b ∈ l.regions, Region.live ρ m b
 
-theorem execute {op : Instr} (ev : inspectOp w p c op = some es)
-    (h : c.execute op = some (.tick t)) : Protected w p es c.store t.store := by
-  cases op with
-  | access => exact access ev h
-  | memoryFill => exact bulk (.inr rfl) ev h
-  | memoryCopy => exact bulk (.inl rfl) ev h
-  | block | loop => exact same (enter h)
-  | ret => exact same (leave h)
-  | br => exact same (branch h)
-  | finish =>
-    obtain ⟨_,_,run⟩ := Option.bind_eq_some_iff.mp h
-    cases labels : c.frame.labels with
-    | nil => rw [labels] at run; exact same (leave run)
-    | cons =>
-      rw [labels] at run
-      obtain ⟨_,_,eq⟩ := Option.bind_eq_some_iff.mp run
-      cases eq; exact same rfl
-  | branchIf | brIf | select =>
-    obtain ⟨⟨n,k⟩,cond,run⟩ := Option.bind_eq_some_iff.mp h
-    have eq := condition cond
-    apply same
-    rw [← eq]
-    dsimp only at run
-    first
-    | exact enter run
-    | split at run
-      · cases run; rfl
-      · exact branch run
-    | match stack : k.frame.stack with
-      | _::_::_ =>
-        rw [stack] at run
-        obtain ⟨_,_,result⟩ := Option.bind_eq_some_iff.mp run
-        cases result; rfl
-      | [] | [_] => rw [stack] at run; contradiction
-  | unreachable => cases h; exact same rfl
-  | drop =>
-    delta Cursor.execute at h
-    cases stack : c.frame.stack <;> rw [stack] at h
-    · contradiction
-    · cases h; exact same rfl
-  | nop | call | localGet | localSet | localTee | globalGet | globalSet | int32 | int64 | numeric =>
-    exact same (basic_memory (op := _) (by rfl) h)
-  | _ => contradiction
+namespace Live
+variable {p : Image} {w : Window} {spec : Spec} {l : Layout} {ρ : Env} {m u : Memory}
 
-theorem tick {s : State} (ev : observe w p s = some es) (h : issue s = some (.tick t)) :
-    Protected w p es s.store t.store := by
-  have hit := (issued h).2.1
-  unfold dispatch at hit
-  split at hit
-  · contradiction
-  unfold observe at ev
-  cases ctl : s.control with
-  | run f fs =>
-    cases code : f.code with
-    | nil => simp only [ctl,code] at hit; contradiction
-    | cons op ops =>
-      simp only [ctl,code] at hit ev
-      exact execute (c := ⟨s.store,s.out,{f with code := ops},fs⟩) ev hit
-  | _ => rw [ctl] at hit; contradiction
+theorem fits (h : Live p w spec l ρ m) : Fits p m :=
+  ⟨h.bytes.pages.trans h.publicBytes.pages,h.bytes.limit.trans h.publicBytes.limit⟩
 
-end Protected
+theorem room (h : Live p w spec l ρ m) : m.size = p.mem.size := by
+  rw [Memory.size,Memory.size,h.fits.1]
 
-theorem Runs.frame (r : Runs w p x es y) : Protected w p es x.state.store y.state.store := by
-  induction r with
-  | stop => exact Protected.same rfl
-  | tick ev hit _ ih =>
-    intro j other clean
-    rw [List.filterMap_append,List.append_eq_nil_iff] at clean
-    exact (ih j other (clean.imp_left And.right)).trans
-      (Protected.tick ev hit j other (clean.imp_left And.left))
+def insert (l : Layout) (b : Region) :=
+  {l with regions := b::l.regions.filter fun r => disjoint b.base b.buf.len r.base r.buf.len}
+
+theorem inserted (h : Live p w spec l ρ m) (b : Region)
+    (patch : Patch m u b.base b.buf.len) (area : Patch m u w.low w.size)
+    (cells : Region.live ρ u b) : Live p w spec (insert l b) ρ u := by
+  refine ⟨h.bytes.trans area,h.publicBytes,h.clean,?_⟩
+  intro r hit
+  rcases List.mem_cons.mp hit with rfl|hit
+  · exact cells
+  obtain ⟨mem,sep⟩ := List.mem_filter.mp hit
+  apply (h.arrays r mem).keep patch
+  rw [show Structural.Linear.Lane.byte.bytes = 1 from rfl,Nat.one_mul]
+  exact (of_decide_eq_true sep).symm
+
+theorem publicStore (h : Live p w spec l ρ m) {a v : Nat} {s : Memory}
+    (lo : spec.base ≤ a) (hi : a+4 ≤ spec.base+20)
+    (old : l.shadow.store a 4 v = some s) (new : m.store a 4 v = some u) :
+    Live p w spec {l with shadow := s,reports := (a,v)::l.reports,regions := []} ρ u := by
+  have x := replaced old
+  have y := replaced new
+  refine ⟨⟨y.pages.trans (h.bytes.pages.trans x.pages.symm),
+    y.limit.trans (h.bytes.limit.trans x.limit.symm),?_⟩,h.publicBytes.trans (x.extend lo hi),
+    (fun e => nomatch e),fun _ e => nomatch e⟩
+  intro i outside
+  by_cases hit : a ≤ i ∧ i < a+4
+  · let j : Fin 4 := ⟨i-a,Nat.sub_lt_left_of_lt_add hit.1 hit.2⟩
+    rw [← Nat.add_sub_of_le hit.1]
+    exact (Memory.store_byte new j).trans (Memory.store_byte old j).symm
+  · rw [Memory.replace_outside new hit,Memory.replace_outside old hit,h.bytes.outside i outside]
+
+theorem transfer (h : Live p w spec l ρ m) {a : Nat} {r : Record}
+    (sep : w.low+w.size ≤ a ∨ a+20 ≤ w.low)
+    (record : l.shadow.record a = some r.words) (flag : l.shadow.load (a+16) 4 = some 2) :
+    m.record a = some r.words ∧ m.load (a+16) 4 = some 2 := by
+  obtain ⟨_,a0,record⟩ := Option.bind_eq_some_iff.mp record
+  obtain ⟨_,a1,record⟩ := Option.bind_eq_some_iff.mp record
+  obtain ⟨_,a2,record⟩ := Option.bind_eq_some_iff.mp record
+  obtain ⟨_,a3,record⟩ := Option.bind_eq_some_iff.mp record
+  have miss (n : Nat) (small : n+4 ≤ 20) : a+n+4 ≤ w.low ∨ w.low+w.size ≤ a+n :=
+    sep.symm.imp (fun hi => by rw [Nat.add_assoc]; exact Nat.le_trans (Nat.add_le_add_left small _) hi)
+      fun lo => Nat.le_trans lo (Nat.le_add_right ..)
+  refine ⟨?_,h.bytes.load flag (miss 16 (by decide))⟩
+  rw [Memory.record,h.bytes.load a0 (miss 0 (by decide)),h.bytes.load a1 (miss 4 (by decide)),
+    h.bytes.load a2 (miss 8 (by decide)),h.bytes.load a3 (miss 12 (by decide))]
+  exact record
+end Live
+
+def atIndex (g : Cuts) (x : E) (off base n : Nat) :
+    Build fun i : E => ∀ ρ, On g ρ →
+      (word .i32 (x.eval ρ)).bits + off = base + i.eval ρ ∧ i.eval ρ < n :=
+  match x with
+  | .num a =>
+    let b := (word .i32 a).bits+off
+    if h : base ≤ b ∧ b-base < n then
+      some ⟨.num (b-base),fun _ _ => ⟨(Nat.add_sub_of_le h.1).symm,h.2⟩⟩
+    else none
+  | .bin (.add 32) (.num a) i => do
+    let ok ← limit g i n
+    if h : a+off = base ∧ a+n ≤ 2^32 then
+      return ⟨i,by
+        intro ρ e
+        have lt := ok.down ρ e
+        have small := Nat.lt_of_lt_of_le (Nat.add_lt_add_left lt a) h.2
+        refine ⟨?_,lt⟩
+        change ((a+i.eval ρ)%2^32)%2^32+off = _
+        rw [Nat.mod_eq_of_lt small,Nat.mod_eq_of_lt small,Nat.add_right_comm,h.1]⟩
+    else none
+  | _ => none
+
+def locate (g : Cuts) (l : Layout) (x : E) (off : Nat) :
+    Build fun z : Region × E => z.1 ∈ l.regions ∧ ∀ ρ, On g ρ →
+      (word .i32 (x.eval ρ)).bits + off = z.1.base + z.2.eval ρ ∧ z.2.eval ρ < z.1.buf.len := do
+  let r ← l.regions.attach.find? fun b => (atIndex g x off b.val.base b.val.buf.len).isSome
+  let i ← atIndex g x off r.val.base r.val.buf.len
+  return ⟨(r.val,i.val),r.property,i.property⟩
 
 end Oath.Wasm.LLVM.Optimized
