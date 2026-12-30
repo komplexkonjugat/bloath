@@ -15,6 +15,7 @@ import Checks.Scalars
 import Checks.SourceScalar
 import Checks.SourceControl
 import Checks.SourceNumeric
+import Checks.SourceAggregate
 import Checks.Arrays
 import Checks.Storage
 import Checks.Aggregates
@@ -256,6 +257,7 @@ def main (args : List String) : IO Unit := IO.FS.withTempDir fun dir => do
   Checks.Source.ScalarTests.tests
   Checks.Source.ControlTests.tests
   Checks.Source.NumericTests.tests
+  Checks.Source.AggregateTests.tests
   SafetyPlans.tests r
   Arrays.tests
   Storage.tests
