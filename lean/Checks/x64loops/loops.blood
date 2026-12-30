@@ -1,0 +1,51 @@
+namespace example
+
+@export("rotate")
+pub fn rotate(n: u32) -> u32 {
+    let a = 0u32
+    let i = 0u32
+    while i < n {
+        a += i
+        i += 1
+    }
+    a
+}
+
+@export("search")
+pub fn search(xs: [u32], key: u32) -> u32 {
+    let lo = 0u32
+    let hi = xs.len.to_u32()
+    while lo < hi {
+        let mid = (lo & hi).wrapping_add((lo ^ hi) >> 1)
+        if xs[mid.to_u64()] < key { lo = mid.wrapping_add(1) } else { hi = mid }
+    }
+    lo
+}
+
+@export("pages")
+pub fn pages(n: u32) -> u8 requires n < 65536 {
+    let a = [0u8; 65536]
+    let i = 0u32
+    let v = 1u8
+    while i < n {
+        v += i.to_u8()
+        a[i.to_u64()] = v
+        i += 1
+    }
+    a[(n >> 1).to_u64()]
+}
+
+@export("packed")
+pub fn packed(n: u32, start: i64) -> i64 {
+    let a = [0u8; 1024]
+    let count = start
+    let i = 0u32
+    while i < n {
+        let k = ((i >> 3) & 1023).to_u64()
+        if (a[k] & (1u8 << (i & 7).to_u8())) == 0 { count += 1 }
+        let j = ((i >> 4) & 1023).to_u64()
+        a[j] = a[j] | (1u8 << (i & 7).to_u8())
+        i += 1
+    }
+    count
+}

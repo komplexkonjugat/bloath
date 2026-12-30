@@ -36,6 +36,7 @@ import Checks.X64Heap
 import Checks.X64Numeric
 import Checks.X64Shared
 import Checks.X64LLVM
+import Checks.X64Loops
 import Checks.Envelopes
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
@@ -2576,6 +2577,46 @@ import Lean.Util.CollectAxioms
 #print axioms Checks.X64LLVM.changed
 #print axioms Checks.X64LLVM.elided
 #print axioms Checks.X64LLVM.trapGetter
+#print axioms Checks.X64Loops.outside
+#print axioms Checks.X64Loops.regenerated
+#print axioms Oath.X64.LLVM.Loops.midpoint
+#print axioms Oath.X64.LLVM.Loops.equalityLatch
+#print axioms Oath.X64.LLVM.Loops.column
+#print axioms Oath.X64.LLVM.Loops.norm_eval
+#print axioms Oath.X64.LLVM.Loops.selected
+#print axioms Oath.X64.LLVM.Loops.segment_ok
+#print axioms Oath.X64.LLVM.Loops.paint_ok
+#print axioms Oath.X64.LLVM.Loops.writeByte
+#print axioms Oath.X64.LLVM.Loops.sliceAddress
+#print axioms Oath.X64.LLVM.Loops.singleBit
+#print axioms Oath.X64.LLVM.Loops.shift8
+#print axioms Oath.X64.LLVM.Loops.fill_ok
+#print axioms Oath.X64.LLVM.Loops.request_ok
+#print axioms Oath.X64.LLVM.Loops.execute_ok
+#print axioms Oath.X64.LLVM.Loops.issue_ok
+#print axioms Oath.X64.LLVM.Loops.Next.enabled
+#print axioms Oath.X64.LLVM.Loops.Next.only
+#print axioms Oath.X64.LLVM.Loops.travel_ok
+#print axioms Oath.X64.LLVM.Loops.file_ok
+#print axioms Oath.X64.LLVM.Loops.accepts_ok
+#print axioms Oath.X64.LLVM.Loops.Linked.framed
+#print axioms Oath.X64.LLVM.Loops.Linked.exit
+#print axioms Oath.X64.LLVM.Loops.Verified.next
+#print axioms Oath.X64.LLVM.Loops.Verified.probes
+#print axioms Oath.X64.LLVM.Loops.Verified.terminates
+#print axioms Oath.X64.LLVM.Loops.Verified.diverges
+#print axioms Oath.X64.LLVM.Loops.Verified.authorized
+#print axioms Oath.X64.LLVM.Loops.elimination
+#print axioms Oath.X64.LLVM.Loops.signature_ok
+#print axioms Oath.X64.LLVM.Loops.Domain.valid
+#print axioms Oath.X64.LLVM.Loops.entry_ok
+#print axioms Oath.X64.LLVM.Loops.certified
+#print axioms Oath.X64.LLVM.Loops.checked
+#print axioms Oath.X64.LLVM.Loops.no_authority
+#print axioms Oath.X64.LLVM.Loops.refinement
+#print axioms Oath.X64.LLVM.Loops.sound
+#print axioms Oath.X64.LLVM.Loops.validated
+#print axioms Oath.X64.LLVM.Loops.edited_ok
 #print axioms Oath.X64.LLVM.valid_result
 #print axioms Oath.X64.LLVM.Target.edge_of_member
 #print axioms Oath.X64.LLVM.Arch.keep_rw
@@ -2736,6 +2777,7 @@ run_cmd
       origin == `Checks.X64Numeric ||
       origin == `Checks.X64Shared || origin == `Checks.X64SharedExec ||
       origin == `Checks.X64LLVM ||
+      origin == `Checks.X64Loops ||
       origin == `Oath.BIR.Release || origin == `Checks.ReleaseCases ||
       origin == `Oath.BIR.EntryDenial || origin == `Oath.BIR.Observations ||
       (origin == `Oath.BIR.Claims && (`Oath.BIR.Generic).isPrefixOf name) ||
