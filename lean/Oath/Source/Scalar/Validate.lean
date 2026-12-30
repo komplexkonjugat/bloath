@@ -57,6 +57,13 @@ private def tables (s : Selection) (f : Function) (m : Module) :
 def layout (s : Selection) (f : Function) (m : Module) : Option Layout :=
   (tables s f m).map fun (regs,slots) => ⟨m.entry,regs,slots,f.result⟩
 
+-- Reuse the same target, name, ABI, parameter and return checks for
+-- every definition in a closure. Only the signature enters this check.
+def signatureLayout (s : Selection) (m : Module) (id : Nat) (ps : List Parameter) (t : TypeOf) :=
+  layout s ⟨ps,t,[],unit,[]⟩ {m with entry := id}
+
+def linkedName := qualified
+
 def Pure.tag : Pure → Nat
   | .wrapAdd => 5 | .wrapSub => 6 | .wrapMul => 7
   | .land => 9 | .lor => 10 | .xor => 11

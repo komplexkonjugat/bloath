@@ -1,0 +1,95 @@
+namespace control
+
+pub fn nested(n: u8, m: u8) -> u8 {
+    let i = 0u8
+    let acc = 0u8
+    while i < n {
+        i += 1
+        let j = 0u8
+        while j < m {
+            j += 1
+            if j == i { break }
+            acc += j
+            continue
+        }
+        acc += i
+    }
+    acc + 1
+}
+
+pub fn early(x: u8) -> u8
+    ensures { r => r > 0 }
+    ensures { r => r != 1 }
+{
+    if x < 2 { return x } else { 1 + x }
+}
+
+fn diff(x: u8, y: u8) -> u8
+    requires x >= y
+    ensures { r => r < 100 }
+{
+    x - y
+}
+
+pub fn caller(x: u8, y: u8) -> u8 {
+    let a = x + 1
+    let r = diff(a, y)
+    r + x
+}
+
+pub fn fib(n: u8) -> u8 {
+    if n < 2 { return n }
+    fib(n - 1) + fib(n - 2)
+}
+
+pub fn sum(n: u8) -> u8 {
+    let acc = 0u8
+    for i in 0..n {
+        acc += i
+    }
+    acc
+}
+
+pub fn inclusive(n: u8) -> u8 {
+    let a = 0u8
+    for i in 0..=n { a += i }
+    a
+}
+
+pub fn spin(x: u8) -> u8 {
+    while x > 0 { continue }
+    1 / x
+}
+
+pub fn fact(n: u8) -> u8 {
+    if n < 2 { return 1 }
+    n * fact(n - 1)
+}
+
+// The recursive counterexample exporter accepts one integer input.
+// Pack the two operands into its high and low four bits.
+pub fn gcd(n: u8) -> u8
+    ensures { r => r > 0 }
+{
+    let x = n >> 4
+    let y = n & 15
+    if y == 0 { return x }
+    gcd((y << 4) | (x % y))
+}
+
+pub fn orderedArgs(x: u8, y: u8) -> u8 {
+    diff(x + 1, 10 / y)
+}
+
+pub fn exit(n: u8, k: u8) -> u8
+    ensures { r => r > 0 }
+{
+    let i = 0u8
+    while i < n {
+        i += 1
+        if i < k { continue }
+        if i == n { break }
+        return i
+    }
+    0
+}
