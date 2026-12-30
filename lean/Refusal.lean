@@ -633,8 +633,10 @@ private def sliceGuard (mode : Bounds) (swap : Bool) : Bool :=
   let op := Op.read (.array shape)
   let div := Op.calc (.checked ⟨8,false⟩ .div)
   let vs := [Value.input 2,.input 2]
-  let ops := if swap then [quotient,load] else [load,quotient]
-  memoryBlock ([.copy (.reg 0) (.slot 1) false,.copy (.reg 1) (.slot 2) false] ++ ops ++ [.ret 3])
+  let a := Action.copy (.reg 0) (.slot 1) false
+  let b := Action.copy (.reg 1) (.slot 2) false
+  let rows : List Action := if swap then [a,b,quotient,load,.ret 3] else [a,b,load,quotient,.ret 3]
+  memoryBlock rows
     (.perform 2 op [.input 0,.input 1] (fun _ =>
       .perform 3 div vs (fun _ => .ret (apply div vs))) (some 0))
 
@@ -644,10 +646,14 @@ theorem source_aggregate_bounds :
 theorem source_aggregate_order :
     sliceGuard .checked true = false ∧ sliceGuard .proved true = false := by decide +kernel
 
+private def dropArm : List Nat → List Action
+  | [] => [.ret 0]
+  | j::js => .drop j :: dropArm js
+
 -- Only one arm returns early. Both still have to release each owner
 -- once, in the order selected by the source continuation.
 private def releaseOrder (early normal : List Nat) : Bool :=
-  let arm := fun b js => controlBlock 0 b (js.map Action.drop ++ [.ret 0])
+  let arm := fun b js => controlBlock 0 b (dropArm js)
   let code := controlBlock 0 0 [.copy (.reg 0) (.slot 0) false,.branch 0 1 2] ++
     arm 1 early ++ arm 2 normal
   let exit := fun i j _ => Flow.drop i (.input i) fun _ => .drop j (.input j) fun _ => .ret (.input 0)
