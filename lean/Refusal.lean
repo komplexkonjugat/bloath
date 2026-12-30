@@ -513,6 +513,82 @@ theorem source_control_joins :
 end
 
 section
+open Oath.Source.Numeric
+open Oath.BIR.Generic (Action Code FP)
+set_option backward.match.sparseCases false
+
+private def laneSource : Source.Selection :=
+  ⟨.linux64,⟨[],[Source.bytes "numbers",Source.bytes "lanes"]⟩,[],[("input.blood",Source.bytes
+    "namespace numbers
+     pub fn lanes(a:f32,b:f32,c:f32,d:f32,k:f32)->f32{
+       let xs = std.simd.f32x4.from_array([a,b,c,d])
+       let ys = xs * std.simd.f32x4.splat(k)
+       let mask = ys > xs
+       std.simd.f32x4.select(mask,ys,xs).reduce_add()
+     }")]⟩
+
+private def laneWire : List Nat := fixture% "source/numeric/lanes"
+
+theorem source_numeric_wire : Source.Numeric.check laneSource laneWire = true := by decide +kernel
+
+-- Change just the comparison, the vector operation, or the two select arms.
+theorem source_numeric_mask :
+    Source.Numeric.check laneSource (laneWire.set 0x291 23) = false ∧
+    Source.Numeric.check laneSource (laneWire.set 0x261 16) = false ∧
+    Source.Numeric.check laneSource ((laneWire.set 0x2d3 15).set 0x2d4 14) = false := by decide +kernel
+
+-- Change [r0,r1,r2,r3] before the array-to-vector copy, or reduce
+-- another live vector in place of the selected one.
+theorem source_numeric_order :
+    Source.Numeric.check laneSource ((laneWire.set 0x21b 1).set 0x21c 0) = false ∧
+    Source.Numeric.check laneSource (laneWire.set 0x2e2 15) = false := by decide +kernel
+
+private def numericBlock (xs : List Action) : Code :=
+  xs.zipIdx.map fun (a,i) => (⟨0,0,i⟩,{action := a,origin := some i})
+
+private def numericCast (bits : Nat) (sign : Bool) : Bool :=
+  let t := Source.Numeric.Ty.float .f64
+  let u := Source.Numeric.Ty.word (.number ⟨32,false⟩)
+  let f : Source.Numeric.Function := ⟨[⟨t,false⟩],u,
+    .real 1 (.toInt .f64 ⟨32,false⟩) (.arg t 0) (.arg t 0) fun _ => .ret (.result u 1)⟩
+  let p := numericBlock [.fp (.reg 0) (.move .f64 (.slot 0) false),
+    .fp (.reg 1) (.toInt .f64 ⟨bits,sign⟩ 0),.ret 1]
+  validates p ⟨0,[t,u],[t],u⟩ f
+
+theorem source_numeric_cast :
+    numericCast 32 false = true ∧ numericCast 32 true = false ∧
+    numericCast 16 false = false := by decide +kernel
+
+private def neutral (tag rhs : Nat) (erase : Bool) : Bool :=
+  let t := Source.Numeric.Ty.float .f32
+  let f : Source.Numeric.Function := ⟨[⟨t,false⟩],t,
+    .real 2 (.binary .f32 tag) (.arg t 0) (.lit t rhs) fun _ => .ret (.result t 2)⟩
+  let op := if erase then Generic.FP.Op.move .f32 (.reg 0) false else .binary .f32 tag 0 1
+  let p := numericBlock [.fp (.reg 0) (.move .f32 (.slot 0) false),.literal 1 rhs,
+    .fp (.reg 2) op,.ret 2]
+  validates p ⟨0,[t,t,t],[t],t⟩ f
+
+theorem source_numeric_neutral :
+    [(18,0x3f800000),(16,0x80000000),(17,0),(19,0x3f800000)].all
+      (fun (op,y) => neutral op y false && !neutral op y true) = true := by decide +kernel
+
+-- The arithmetic result can carry either sign and a new payload. A
+-- subsequent bitcast must observe that exact choice.
+theorem source_numeric_payload (m : Mode) (q : Generic.Quiet .f32 u) :
+    let t := Source.Numeric.Ty.float .f32
+    let v := Source.Numeric.Value.result t 0
+    let tr := Tree.real 0 (.binary .f32 18) (.lit t 0x7f800001) (.lit t 0x3f800000) fun _ =>
+      .real 1 (.bits .f32 true) v v fun _ => .ret (.result (.word (.number ⟨32,false⟩)) 1)
+    tr.Runs m {inputs := fun _ _ => 0} (.returned (.word u)) ∧ u ≠ 0x7f800001 := by
+  constructor
+  · exact ⟨u,Generic.Produced.quiet.mpr q,u,rfl,rfl⟩
+  · rintro rfl
+    exact no_elision (f := .f32) (k := 18) (x := 0x7f800001) (y := 0x3f800000) (by decide)
+      (Generic.Produced.quiet.mpr q) (by constructor <;> decide)
+
+end
+
+section
 open Oath.X64 Checks.X64Elf
 
 theorem x64_header :
@@ -3106,6 +3182,12 @@ end Refusal
 #print axioms Refusal.source_control_wire
 #print axioms Refusal.source_control_condition
 #print axioms Refusal.source_control_joins
+#print axioms Refusal.source_numeric_wire
+#print axioms Refusal.source_numeric_mask
+#print axioms Refusal.source_numeric_order
+#print axioms Refusal.source_numeric_cast
+#print axioms Refusal.source_numeric_neutral
+#print axioms Refusal.source_numeric_payload
 #print axioms Refusal.x64_saved
 #print axioms Refusal.x64_sentinel
 #print axioms Refusal.x64_trap_code

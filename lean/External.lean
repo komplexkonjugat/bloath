@@ -639,6 +639,15 @@ def main (args : List String) : IO Unit := do
       ["arguments","continuation","ensures","targets","back_edge","wire","condition","joins"].all
         (fun n => generic.contains s!"Refusal.source_control_{n}") do
     throw (IO.userError "incomplete constructive source control simulation or refusal controls")
+  unless ["Ty.bounded","Ty.scalar_iff","start","Fits.write","Fits.resume","Fits.atReg",
+          "Fits.operand","Fits.array","Real.agrees","Real.choice","Real.typed","Lane.choice",
+          "Lane.typed","Lane.agrees","int_step","Sim.every_stop","Sim.before","Sim.choose",
+          "ordinary","terminal","Move.step","real_step","lane_step","checked_step","branch_step",
+          "accept_sound","walk_sound","no_elision","Tree.canonical_sound","refinement","layout_entry",
+          "checked"].all (fun n => generic.contains s!"Oath.Source.Numeric.{n}") &&
+      ["wire","mask","order","cast","neutral","payload"].all
+        (fun n => generic.contains s!"Refusal.source_numeric_{n}") do
+    throw (IO.userError "incomplete constructive floating-point and SIMD source simulation or refusal controls")
   unless ["operands_typed","underflow","mismatch","effect_preserves","chosen_lane","scalar_choice",
           "reply_choice","Numeric.sign_transport","Memory.read_bound","Memory.load_bound",
           "Memory.replace_bound","Memory.replace_inside","Memory.replace_outside","Memory.store_byte",
