@@ -306,6 +306,95 @@ theorem source_authority (s : Source.Selection) (a : Source.Candidate)
 end
 
 section
+open Oath.Source.Scalar
+open Oath.BIR.Generic (Action Code Integer)
+set_option backward.match.sparseCases false
+
+private def scalarBlock (id : Nat) (xs : List Action) : Code :=
+  xs.zipIdx.map fun (a,i) => (⟨0,id,i⟩,{action := a})
+
+private def byteTy : Integer := ⟨8,false⟩
+private def byteArg : TypeOf := .number byteTy
+private def checkedAdd : Action := .guard (.arithmetic 3 byteTy .add 0 2) .checked
+private def checkedDiv : Action := .guard (.arithmetic 4 byteTy .div 0 1) .checked
+
+private def orderedBody : Source.Scalar.Function :=
+  let x := Expression.localAt 0
+  let add := Op.checked byteTy .add
+  ⟨[⟨byteArg,false⟩,⟨byteArg,false⟩],byteArg,[],
+   .binary add (.binary add x (.literal byteArg 1))
+     (.binary (.checked byteTy .div) x (.localAt 1)),[]⟩
+
+private def scalarPair (a b : Action) (n := 1) : Bool :=
+  let p := scalarBlock 0 [.copy (.reg 0) (.slot 0) false,.copy (.reg 1) (.slot 1) false,
+    .literal 2 n,a,b,.guard (.arithmetic 5 byteTy .add 3 4) .checked,.ret 5]
+  validates p ⟨0,List.replicate 6 byteArg,[byteArg,byteArg],byteArg⟩ orderedBody
+
+theorem source_scalar_order :
+    scalarPair checkedAdd checkedDiv = true ∧ scalarPair checkedDiv checkedAdd = false ∧
+    orderedBody.eval .contract (fun i => if i = 0 then 255 else 0) = some (.trap 0) ∧
+    orderedBody.eval .contract (fun _ => 0) = some (.trap 1) := by decide +kernel
+
+theorem source_scalar_operator :
+    scalarPair (.guard (.arithmetic 3 ⟨8,true⟩ .add 0 2) .checked) checkedDiv = false ∧
+    scalarPair (.guard (.arithmetic 3 byteTy .add 0 2) .proved) checkedDiv = false ∧
+    scalarPair (.binary 3 byteTy 5 0 2) checkedDiv = false ∧
+    scalarPair checkedAdd checkedDiv 2 = false := by decide +kernel
+
+private def scalarCast (t u : Integer) : Bool :=
+  let f : Source.Scalar.Function := ⟨[⟨byteArg,false⟩],.number ⟨16,false⟩,[],
+    .unary (.cast byteTy ⟨16,false⟩) (.localAt 0),[]⟩
+  let p := scalarBlock 0 [.copy (.reg 0) (.slot 0) false,.cast 1 t u 0,.ret 1]
+  validates p ⟨0,[byteArg,f.result],[byteArg],f.result⟩ f
+
+theorem source_scalar_cast :
+    scalarCast byteTy ⟨16,false⟩ = true ∧ scalarCast byteTy ⟨32,false⟩ = false ∧
+    scalarCast ⟨8,true⟩ ⟨16,false⟩ = false := by decide +kernel
+
+private def guardedBody : Source.Scalar.Function :=
+  let z := Expression.literal byteArg 0
+  let div := Expression.binary (.checked byteTy .div) z z
+  ⟨[⟨.boolean,false⟩],.boolean,[],
+    .lazyBool false (.localAt 0) (.binary (.binary byteTy .eq) div z),[]⟩
+
+private def scalarLazy (gate : Action) : Bool :=
+  let p := scalarBlock 0 [.copy (.reg 0) (.slot 0) false,gate] ++
+    scalarBlock 1 [.literal 1 0,.guard (.arithmetic 2 byteTy .div 1 1) .checked,
+      .binary 3 byteTy 21 2 1,.branch 3 3 2] ++
+    scalarBlock 2 [.literal 4 0,.ret 4] ++ scalarBlock 3 [.literal 5 1,.ret 5]
+  validates p ⟨0,[.boolean,byteArg,byteArg,.boolean,.boolean,.boolean],[.boolean],.boolean⟩ guardedBody
+
+theorem source_scalar_lazy :
+    scalarLazy (.branch 0 1 2) = true ∧ scalarLazy (.jump 1) = false ∧
+    scalarLazy (.branch 0 2 1) = false ∧
+    guardedBody.eval .frozen (fun _ => 0) = some (.returned 0) ∧
+    guardedBody.eval .frozen (fun _ => 1) = some (.trap 1) := by decide +kernel
+
+private def clauseBody (k : Nat) : Source.Scalar.Function :=
+  let c := Expression.localAt 0
+  ⟨[⟨.boolean,false⟩],.unit,if k = 4 then [c] else [],
+    if k = 8 then .check 8 c else .literal .unit 0,if k = 5 then [(none,c)] else []⟩
+
+private def scalarClause (k trap : Nat) (gate : Action := .branch 0 1 2) : Bool :=
+  let p := scalarBlock 0 [.copy (.reg 0) (.slot 0) false,gate] ++
+    scalarBlock 1 [.literal 1 0,.ret 1] ++ scalarBlock 2 [.trap trap]
+  validates p ⟨0,[.boolean,.unit],[.boolean],.unit⟩ (clauseBody k)
+
+theorem source_scalar_contracts :
+    scalarClause 4 4 = true ∧ scalarClause 5 5 = true ∧ scalarClause 8 8 = true ∧
+    scalarClause 4 4 (.jump 1) = false ∧ scalarClause 5 5 (.jump 1) = false ∧
+    scalarClause 8 8 (.jump 1) = false ∧ scalarClause 4 5 = false ∧ scalarClause 8 5 = false ∧
+    scalarClause 5 8 = false ∧ scalarClause 8 3 = false ∧ scalarClause 8 6 = false ∧
+    scalarClause 8 7 = false := by decide +kernel
+
+theorem source_scalar_wire :
+    Source.Scalar.check ⟨.linux64,⟨[],[Source.bytes "scalar",Source.bytes "check"]⟩,[],
+      [("x.blood",Source.bytes "namespace scalar\npub fn check(x:bool){assert !x}")]⟩
+      (fixture% "source/check") = true := by decide +kernel
+
+end
+
+section
 open Oath.X64 Checks.X64Elf
 
 theorem x64_header :
@@ -2759,6 +2848,12 @@ end Refusal
 #print axioms Refusal.source_offsets
 #print axioms Refusal.source_drops
 #print axioms Refusal.source_authority
+#print axioms Refusal.source_scalar_order
+#print axioms Refusal.source_scalar_operator
+#print axioms Refusal.source_scalar_cast
+#print axioms Refusal.source_scalar_lazy
+#print axioms Refusal.source_scalar_contracts
+#print axioms Refusal.source_scalar_wire
 #print axioms Refusal.x64_saved
 #print axioms Refusal.x64_sentinel
 #print axioms Refusal.x64_trap_code
@@ -2842,6 +2937,9 @@ run_cmd
               ``Refusal.source_identity_cast, ``Refusal.source_reduce_add, ``Refusal.source_simd_shape,
               ``Refusal.source_let_payload, ``Refusal.source_mask, ``Refusal.source_private_fields,
               ``Refusal.source_offsets, ``Refusal.source_drops, ``Refusal.source_authority,
+              ``Refusal.source_scalar_order, ``Refusal.source_scalar_operator,
+              ``Refusal.source_scalar_cast, ``Refusal.source_scalar_lazy,
+              ``Refusal.source_scalar_contracts, ``Refusal.source_scalar_wire,
               ``Refusal.x64_saved, ``Refusal.x64_sentinel, ``Refusal.x64_trap_code,
               ``Refusal.x64_unwind, ``Refusal.x64_probe,
               ``Refusal.x64_offset, ``Refusal.x64_wrong_code,
