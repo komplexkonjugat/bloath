@@ -849,6 +849,29 @@ def main (args : List String) : IO Unit := do
       ["arithmetic","flags","partial","reset","sentinel","jump","elision","hint","erased"].all
         (fun n => generic.contains s!"Refusal.x64_llvm_{n}") do
     throw (IO.userError "incomplete LLVM scalar x86-64 correspondence or refusal proofs")
+  unless ["valid_result","Target.edge_of_member"].all
+            (fun n => generic.contains s!"Oath.X64.LLVM.{n}") &&
+      ["keep_rw","same_load","apart_load","gather_digits","write_bytes","Memory.lookup","Memory.store",
+       "full","ptr_lt","ptr_add","ptr_zero","narrow","Rel.atPC","Rel.withFlags","Rel.reg","Rel.sp",
+       "Rel.pointer","slot_addr","Rel.load","Rel.read","Rel.set","patch","Rel.put","Rel.save",
+       "Rel.write","Rel.adjust","Rel.push","Rel.pop","unknown","args_ok","Rel.src","Rel.loc","Rel.num",
+       "Rel.rhs","sum_ok","Rel.sum","signed_mod","adjust_value","Rel.adjustBy","product_ok","wrap_low",
+       "product_low","Rel.product","Rel.multiply","zero_ok","cmp_zero","cmp_ok","test_same",
+       "Rel.compare","select_branch","Logic.eq","logic_lt","same_read","Rel.logical","Shift.eq",
+       "Shift.run","Shift.upper","Rel.shifted","Rel.copy","Rel.component","addr_low","Rel.lea",
+       "Rel.addSub","Rel.cmov","vecIndex","read_vec","vec_low","low_word","Rel.readFP","Rel.lane",
+       "Rel.storeLane","Rel.transport","Rel.moveScalar","arithmetic_value","Rel.fp","scheduled",
+       "integer","Rel.single","Rel.pair","Rel.triple","Rel.compute","Memory.slots","Memory.unwind",
+       "keep_saved","preserve_twice","preserved","resumed","recover","replaceAX","answer","capture",
+       "direct_service","relative","indirect","callee","Rel.frame","Rel.call","Memory.depth",
+       "Layout.align","Rel.saved","Rel.returned","Rel.result","Rel.ret","Rel.branch","Rel.ordinary",
+       "Rel.route","Rel.transfer","Rel.execute","issue","Installed.tape","Installed.memory",
+       "assign","Installed.initial","Fetched.unique","initial","At.positive","At.run","Frontier.next",
+       "Enabled.must","Frontier.stop","Frontier.remaining","Frontier.total","track","refinement"].all
+            (fun n => generic.contains s!"Oath.X64.LLVM.Arch.{n}") &&
+      generic.contains "Checks.X64LLVM.trapGetter" &&
+      ["dirty_bool","boolean","zero_getter"].all (fun n => generic.contains s!"Refusal.x64_llvm_{n}") do
+    throw (IO.userError "incomplete LLVM architectural refinement or ABI refusal proofs")
   check base generic "constructive"
   match args with
   | [] => check base names
