@@ -5,6 +5,8 @@ import Lean.Data.Json
    of the compiler environment, which includes unused axiom declarations. -/
 open Lean
 
+private def inventoryBin : System.FilePath := ".lake/build/bin/oath-inventory"
+
 private def roots (file : System.FilePath) : IO (Array String) := do
   let marker := "#print axioms "
   let lines := (← IO.FS.readFile file).splitOn "\n"
@@ -67,8 +69,8 @@ private def check (modules names : Array String) (mode := "aggregate") : IO Unit
   -- to accept the generic BIR closure and to reject the aggregate.
   let allowed := ["propext","Quot.sound"]
   IO.FS.writeFile config (settings allowed).compress
-  let inventory ← IO.Process.output {cmd := "python3", args :=
-    #["-I","inventory.py",mode,config.toString,path.toString,bin.toString]}
+  let inventory ← IO.Process.output {cmd := inventoryBin.toString, args :=
+    #[mode,config.toString,path.toString,bin.toString]}
   unless inventory.exitCode == 0 do
     throw (IO.userError s!"{mode} theorem inventory: {inventory.stderr}")
   let headers := inventory.stdout.splitOn "\n" |>.filter (· != "") |>.toArray
@@ -86,6 +88,8 @@ private def check (modules names : Array String) (mode := "aggregate") : IO Unit
     if line.startsWith "Checked " || line.startsWith "axiom " then IO.println line
 
 def main (args : List String) : IO Unit := do
+  unless ← inventoryBin.pathExists do
+    throw (IO.userError "missing oath-inventory; run `lake build oath-inventory`")
   unless confirmed #["T","P.{u_1,u_2}"] "theorem T : True\ntheorem P.{u_1 u_2} :\n  True" &&
       header "theorem P.{u_1, u_2} (x : Nat) :" == some "P.{u_1,u_2}" &&
       !confirmed #["T.{u}"] "theorem T : True" &&
@@ -211,7 +215,7 @@ def main (args : List String) : IO Unit := do
     "Checks.X64Shared",
     "Checks.X64LLVM",
     "Oath.BIR.Validate","Checks.ReleaseCases"]
-  let built ← IO.Process.output {cmd := "lake", args := #["--rehash","--no-build","build"] ++
+  let built ← IO.Process.output {cmd := "lake", args := #["--rehash","--no-build","build","oath-inventory"] ++
     (base.filter (· != "Refusal"))}
   unless built.exitCode == 0 do
     throw (IO.userError s!"stale Lean build: {built.stdout} {built.stderr}")
