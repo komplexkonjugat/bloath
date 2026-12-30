@@ -1,0 +1,40 @@
+namespace example
+
+@export("frame3750")
+pub fn frame3750(n: u32) -> u8 requires n < 3750 {
+    let a = [0u8; 3750]
+    let i = 0u32
+    let v = 1u8
+    while i < n {
+        v += i.to_u8()
+        a[i.to_u64()] = v
+        i += 1
+    }
+    a[(n >> 1).to_u64()]
+}
+
+@export("frame3800")
+pub fn frame3800(n: u32) -> u8 requires n < 3800 {
+    let a = [0u8; 3800]
+    let i = 0u32
+    let v = 1u8
+    while i < n {
+        v += i.to_u8()
+        a[i.to_u64()] = v
+        i += 1
+    }
+    a[(n >> 1).to_u64()]
+}
+
+@export("frame12000")
+pub fn frame12000(n: u32) -> u8 requires n < 12000 {
+    let a = [0u8; 12000]
+    let i = 0u32
+    let v = 1u8
+    while i < n {
+        v += i.to_u8()
+        a[i.to_u64()] = v
+        i += 1
+    }
+    a[(n >> 1).to_u64()]
+}

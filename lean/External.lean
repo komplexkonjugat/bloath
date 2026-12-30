@@ -215,6 +215,7 @@ def main (args : List String) : IO Unit := do
     "Checks.X64Numeric",
     "Checks.X64Shared",
     "Checks.X64LLVM",
+    "Checks.X64Loops",
     "Oath.BIR.Validate","Checks.ReleaseCases"]
   let built ← IO.Process.output {cmd := "lake", args := #["--rehash","--no-build","build","oath-inventory"] ++
     (base.filter (· != "Refusal"))}
@@ -242,6 +243,7 @@ def main (args : List String) : IO Unit := do
     n.startsWith "Checks.X64Numeric." ||
     n.startsWith "Checks.X64Shared." ||
     n.startsWith "Checks.X64LLVM." ||
+    n.startsWith "Checks.X64Loops." ||
     release.contains n ||
     n.startsWith "Checks.Multisite." || n.startsWith "Checks.Scalars." || n.startsWith "Checks.Arrays." ||
     n.startsWith "Checks.Storage." || n.startsWith "Checks.Aggregates." || n.startsWith "Checks.CallStack." ||
@@ -906,6 +908,18 @@ def main (args : List String) : IO Unit := do
       generic.contains "Checks.X64LLVM.trapGetter" &&
       ["dirty_bool","boolean","zero_getter"].all (fun n => generic.contains s!"Refusal.x64_llvm_{n}") do
     throw (IO.userError "incomplete LLVM architectural refinement or ABI refusal proofs")
+  unless ["midpoint","equalityLatch","column","norm_eval","selected","segment_ok","paint_ok",
+          "writeByte","sliceAddress","singleBit","shift8","fill_ok","request_ok","execute_ok",
+          "issue_ok","Next.enabled","Next.only","travel_ok","file_ok","accepts_ok","Linked.framed",
+          "Linked.exit","Verified.next","Verified.probes","Verified.terminates","Verified.diverges",
+          "Verified.authorized",
+          "elimination","signature_ok","Domain.valid","entry_ok","certified","checked","no_authority",
+          "refinement","sound","validated","edited_ok"].all
+            (fun n => generic.contains s!"Oath.X64.LLVM.Loops.{n}") &&
+      ["outside","regenerated"].all (fun n => generic.contains s!"Checks.X64Loops.{n}") &&
+      ["stride","latch","overshoot","flags","subtractions","split","footprint","sidecar","erased"].all
+        (fun n => generic.contains s!"Refusal.x64_loop_{n}") do
+    throw (IO.userError "incomplete LLVM x86-64 loop correspondence or refusal proofs")
   check base generic "constructive"
   match args with
   | [] => check base names

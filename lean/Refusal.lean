@@ -26,6 +26,7 @@ import Checks.X64Heap
 import Checks.X64Numeric
 import Checks.X64Shared
 import Checks.X64LLVM
+import Checks.X64Loops
 import Oath.BIR.CheckedRoots
 import Oath.BIR.Support
 import Oath.BIR.Release
@@ -625,6 +626,27 @@ theorem x64_llvm_erased (accept : Nat → Hint → Bool)
     (ok : ∀ a ∈ [(4,false),(4,true)], ∀ h, accept a.1 h = true → Ground.nonnegative a)
     (sidecar : Hint) : accept 4 sidecar = false :=
   (Ground.erasedSign accept ok sidecar).2.2
+
+theorem x64_loop_stride : X64Loops.stride = true := by decide +kernel
+theorem x64_loop_latch : X64Loops.latch 1 = some true ∧ X64Loops.latch 2 = none := by decide +kernel
+theorem x64_loop_overshoot (d : Nat) (big : 2 ≤ d) :
+    0 < 1 ∧ 0+d ≠ 1 ∧ ¬ 0+d < 1 := by
+  rw [Nat.zero_add]
+  exact ⟨by decide,Nat.ne_of_gt big,Nat.not_lt_of_ge (Nat.le_of_lt big)⟩
+theorem x64_loop_flags : X64Loops.flags = true := by decide +kernel
+theorem x64_loop_subtractions : X64Loops.probes = true := by decide +kernel
+theorem x64_loop_split : X64Loops.splitProbe = true := by decide +kernel
+theorem x64_loop_footprint : X64Loops.footprint = true := by decide +kernel
+theorem x64_loop_sidecar (failed : Loops.validate bir elf name = false) :
+    Loops.validate bir elf name (regenerate elf name) = false := by
+  cases regenerate elf name with
+  | none => exact failed
+  | some h => exact X64Loops.regenerated failed h
+
+theorem x64_loop_erased (check : Nat → Option Hint → Bool)
+    (sound : ∀ a ∈ [(4,false),(4,true)], ∀ h, check a.1 h = true → Ground.nonnegative a)
+    (elf name) : check 4 (regenerate elf name) = false :=
+  (Ground.erasedSign check sound _).2.2
 
 end
 
@@ -2905,6 +2927,15 @@ end Refusal
 #print axioms Refusal.x64_llvm_boolean
 #print axioms Refusal.x64_llvm_zero_getter
 #print axioms Refusal.x64_llvm_jump
+#print axioms Refusal.x64_loop_stride
+#print axioms Refusal.x64_loop_latch
+#print axioms Refusal.x64_loop_overshoot
+#print axioms Refusal.x64_loop_flags
+#print axioms Refusal.x64_loop_subtractions
+#print axioms Refusal.x64_loop_split
+#print axioms Refusal.x64_loop_footprint
+#print axioms Refusal.x64_loop_sidecar
+#print axioms Refusal.x64_loop_erased
 #print axioms Refusal.x64_llvm_elision
 #print axioms Refusal.x64_llvm_hint
 #print axioms Refusal.x64_llvm_erased
