@@ -37,6 +37,7 @@ import Checks.WasmLinear
 import Checks.WasmHeap
 import Checks.WasmFloat
 import Checks.WasmWrappers
+import Checks.WasmComplete
 import Oath.Source
 
 /- Each refusal is universal in the candidate proof. The small closed
@@ -2089,6 +2090,22 @@ theorem wasm_wrapper_write : Checks.Wasm.Wrappers.displaced = true := by decide 
 theorem wasm_wrapper_handler : Checks.Wasm.Wrappers.handlerEdit = true := by decide +kernel
 theorem wasm_wrapper_poison : Checks.Wasm.Wrappers.poisonEdit = true := by decide +kernel
 
+theorem wasm_complete_arithmetic : Checks.Wasm.Complete.arithmetic = true := by decide +kernel
+theorem wasm_complete_branch : Checks.Wasm.Complete.branch = true := by decide +kernel
+theorem wasm_complete_memory : Checks.Wasm.Complete.memory = true := by decide +kernel
+theorem wasm_complete_view : Checks.Wasm.Complete.view = true := by decide +kernel
+theorem wasm_complete_byte : Checks.Wasm.Complete.byte = true := by decide +kernel
+theorem wasm_complete_service : Checks.Wasm.Complete.service = true := by decide +kernel
+theorem wasm_complete_scalar : Checks.Wasm.Complete.scalar = true := by decide +kernel
+theorem wasm_complete_simd : Checks.Wasm.Complete.simd = true := by decide +kernel
+theorem wasm_complete_elision : Checks.Wasm.Complete.elision = true := by decide +kernel
+theorem wasm_complete_wrapper : Checks.Wasm.Complete.wrapper = true := by decide +kernel
+theorem wasm_complete_record : Checks.Wasm.Complete.record = true := by decide +kernel
+theorem wasm_complete_reserved : Checks.Wasm.Complete.reserved = true := by decide +kernel
+theorem wasm_complete_latch : Checks.Wasm.Complete.latch = true := by decide +kernel
+theorem wasm_complete_export : Checks.Wasm.Complete.exportIndex = true := by decide +kernel
+theorem wasm_complete_sibling : Checks.Wasm.Complete.sibling = true := by decide +kernel
+
 end Refusal
 
 #print axioms Refusal.refuse_entry
@@ -2287,6 +2304,21 @@ end Refusal
 #print axioms Refusal.wasm_wrapper_write
 #print axioms Refusal.wasm_wrapper_handler
 #print axioms Refusal.wasm_wrapper_poison
+#print axioms Refusal.wasm_complete_arithmetic
+#print axioms Refusal.wasm_complete_branch
+#print axioms Refusal.wasm_complete_memory
+#print axioms Refusal.wasm_complete_view
+#print axioms Refusal.wasm_complete_byte
+#print axioms Refusal.wasm_complete_service
+#print axioms Refusal.wasm_complete_scalar
+#print axioms Refusal.wasm_complete_simd
+#print axioms Refusal.wasm_complete_elision
+#print axioms Refusal.wasm_complete_wrapper
+#print axioms Refusal.wasm_complete_record
+#print axioms Refusal.wasm_complete_reserved
+#print axioms Refusal.wasm_complete_latch
+#print axioms Refusal.wasm_complete_export
+#print axioms Refusal.wasm_complete_sibling
 #print axioms Refusal.cell_gap
 #print axioms Refusal.visits_run
 #print axioms Refusal.late_run
@@ -2493,6 +2525,14 @@ run_cmd
               ``Refusal.wasm_wrapper_bypass, ``Refusal.wasm_wrapper_code, ``Refusal.wasm_wrapper_origin,
               ``Refusal.wasm_wrapper_function, ``Refusal.wasm_wrapper_export, ``Refusal.wasm_wrapper_write,
               ``Refusal.wasm_wrapper_handler, ``Refusal.wasm_wrapper_poison,
+              ``Refusal.wasm_complete_arithmetic, ``Refusal.wasm_complete_branch,
+              ``Refusal.wasm_complete_memory, ``Refusal.wasm_complete_view,
+              ``Refusal.wasm_complete_byte, ``Refusal.wasm_complete_service,
+              ``Refusal.wasm_complete_scalar, ``Refusal.wasm_complete_simd,
+              ``Refusal.wasm_complete_elision, ``Refusal.wasm_complete_wrapper,
+              ``Refusal.wasm_complete_record, ``Refusal.wasm_complete_reserved,
+              ``Refusal.wasm_complete_latch, ``Refusal.wasm_complete_export,
+              ``Refusal.wasm_complete_sibling,
               ``Refusal.generic_safety_reentry] do
     for ax in ← collectAxioms thm do
       unless [``propext, ``Quot.sound].contains ax do

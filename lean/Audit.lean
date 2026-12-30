@@ -22,6 +22,7 @@ import Checks.WasmLinear
 import Checks.WasmHeap
 import Checks.WasmFloat
 import Checks.WasmWrappers
+import Checks.WasmComplete
 import Checks.X64Elf
 import Checks.X64Decode
 import Checks.X64Machine
@@ -1753,6 +1754,79 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.Wasm.Structural.Wrappers.Aligned.isolated
 #print axioms Oath.Wasm.Structural.Wrappers.correspondence
 #print axioms Checks.Wasm.Wrappers.exact_denial
+#print axioms Oath.Wasm.Structural.Complete.uleb_field
+#print axioms Oath.Wasm.Structural.Complete.sleb_field
+#print axioms Oath.Wasm.Structural.Complete.write32
+#print axioms Oath.Wasm.Structural.Complete.writeI32
+#print axioms Oath.Wasm.Structural.Complete.writeI64
+#print axioms Oath.Wasm.Structural.Complete.vector_fields
+#print axioms Oath.Wasm.Structural.Complete.name_field
+#print axioms Oath.Wasm.Structural.Complete.op_field
+#print axioms Oath.Wasm.Structural.Complete.scan_field
+#print axioms Oath.Wasm.Structural.Complete.expression_field
+#print axioms Oath.Wasm.Structural.Complete.body_field
+#print axioms Oath.Wasm.Structural.Complete.unsigned_suffix
+#print axioms Oath.Wasm.Structural.Complete.sibling_field
+#print axioms Oath.Wasm.Structural.Complete.siblings_field
+#print axioms Oath.Wasm.Structural.Complete.serialization
+#print axioms Oath.Wasm.Structural.Complete.inferred
+#print axioms Oath.Wasm.Structural.Complete.File.layout
+#print axioms Oath.Wasm.Structural.Complete.File.validation
+#print axioms Oath.Wasm.Structural.Complete.validator_complete
+#print axioms Oath.Wasm.Structural.Complete.Services.command
+#print axioms Oath.Wasm.Structural.Complete.Services.advance
+#print axioms Oath.Wasm.Structural.Complete.Services.preserve
+#print axioms Oath.Wasm.Structural.Complete.Registers.Pair.typed
+#print axioms Oath.Wasm.Structural.Complete.Registers.Pair.dispatches
+#print axioms Oath.Wasm.Structural.Complete.Registers.Pair.issues
+#print axioms Oath.Wasm.Structural.Complete.Registers.Pair.step
+#print axioms Oath.Wasm.Structural.Complete.Registers.Pair.all
+#print axioms Oath.Wasm.Structural.Complete.Registers.Pair.path
+#print axioms Oath.Wasm.Structural.Complete.Registers.transport
+#print axioms Oath.Wasm.Structural.Complete.completeness
+#print axioms Oath.Wasm.Structural.Complete.emitted
+#print axioms Oath.Wasm.Structural.Complete.exact_binding
+#print axioms Oath.Wasm.Structural.Complete.preserved
+#print axioms Oath.Wasm.Structural.Complete.poisoned
+#print axioms Oath.Wasm.Structural.Complete.Supported.create
+#print axioms Oath.Wasm.Structural.Complete.Supported.load
+#print axioms Oath.Wasm.Structural.Complete.Gate.entry
+#print axioms Oath.Wasm.Structural.Complete.Gate.reentry
+#print axioms Oath.Wasm.Structural.Complete.Gate.launch
+#print axioms Oath.Wasm.Structural.Complete.cfg_gate
+#print axioms Oath.Wasm.Structural.Complete.cfg_closed
+#print axioms Oath.Wasm.Structural.Complete.cfg_execution
+#print axioms Oath.Wasm.Structural.Complete.cfg_denied
+#print axioms Oath.Wasm.Structural.Complete.trace_gate
+#print axioms Oath.Wasm.Structural.Complete.protected_entry
+#print axioms Oath.Wasm.Structural.Complete.Linked.launch
+#print axioms Oath.Wasm.Structural.Complete.heap_execution
+#print axioms Oath.Wasm.Structural.Complete.register_execution
+#print axioms Oath.Wasm.Structural.Complete.register_exact
+#print axioms Oath.Wasm.Structural.Complete.Arm.build
+#print axioms Oath.Wasm.Structural.Complete.Function.build
+#print axioms Oath.Wasm.Structural.Complete.vector
+#print axioms Oath.Wasm.Structural.Complete.Allocation.build
+#print axioms Oath.Wasm.Structural.Complete.Numeric.build
+#print axioms Oath.Wasm.Structural.Complete.TracePlan.build
+#print axioms Oath.Wasm.Structural.Complete.no_elision
+#print axioms Oath.Wasm.Structural.Complete.selected
+#print axioms Oath.Wasm.Structural.Complete.Selection.bound
+#print axioms Oath.Wasm.Structural.Complete.Bound.leaf
+#print axioms Oath.Wasm.Structural.Complete.binding
+#print axioms Oath.Wasm.Structural.Complete.compiled
+#print axioms Oath.Wasm.Structural.Complete.StackAt.inference
+#print axioms Oath.Wasm.Structural.Complete.File.Layout.bounds
+#print axioms Oath.Wasm.Structural.Complete.File.Layout.typing
+#print axioms Oath.Wasm.Structural.Complete.Derivation.support
+#print axioms Oath.Wasm.Structural.Complete.FragmentOf.read
+#print axioms Oath.Wasm.Structural.Complete.automatic
+#print axioms Oath.Wasm.Structural.Complete.execution
+#print axioms Oath.Wasm.Structural.Complete.exclusion
+#print axioms Oath.Wasm.Structural.Complete.correspondence
+#print axioms Oath.Wasm.Structural.Complete.guaranteed
+#print axioms Oath.Wasm.Structural.Complete.refuse_change
+#print axioms Checks.Wasm.Complete.quieting
 #print axioms Oath.X64.Bytes.extract_window
 #print axioms Oath.X64.Bytes.slice_sound
 #print axioms Oath.X64.Bytes.word_sound
@@ -2262,6 +2336,7 @@ run_cmd
       origin == `Checks.WasmHeap ||
       origin == `Checks.WasmFloat ||
       origin == `Checks.WasmWrappers ||
+      origin == `Checks.WasmComplete ||
       (`Oath.X64).isPrefixOf origin || origin == `Checks.X64Elf ||
       origin == `Checks.X64Decode ||
       origin == `Checks.X64Machine ||
