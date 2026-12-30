@@ -397,6 +397,121 @@ theorem source_scalar_wire :
 end
 
 section
+open Oath.Source.Control
+open Oath.Source.Scalar (Value Parameter)
+open Oath.BIR.Generic (Action Code)
+set_option backward.match.sparseCases false
+
+private def controlBlock (fn block : Nat) (xs : List Action) : Code :=
+  xs.zipIdx.map fun (a,i) => (⟨fn,block,i⟩,{action := a,origin := some i})
+
+private def rootFn : Source.Symbol := ⟨[],[[102]]⟩
+private def otherFn : Source.Symbol := ⟨[],[[103]]⟩
+private def ctrlParams : List Parameter := [⟨byteArg,false⟩,⟨byteArg,false⟩]
+private def argAt (i : Nat) := Value.arg byteArg i
+private def actual (i j : Nat) : Generic.Binding := ⟨.slot i,[],j,.leaf (.word 8)⟩
+
+-- A genuine two-frame call. The continuation must add the saved
+-- first argument to the result of the helper, in the caller's frame.
+private def controlCall (target : Nat) (args : List Generic.Binding)
+    (afterCall : Action := .copy (.reg 1) (.slot 0) false) : Bool :=
+  let call := Flow.call 0 otherFn [argAt 0,argAt 1] byteArg fun _ =>
+    let op := Source.Scalar.Op.checked byteTy .add
+    let result := argAt (resultCell 2 0)
+    .perform 2 op result (argAt 0) fun _ => .ret (.app op result (argAt 0))
+  let p := controlBlock 0 0 [.direct 0 8 target args [],afterCall,
+    .guard (.arithmetic 2 byteTy .add 0 1) .checked,.ret 2] ++
+    controlBlock 1 0 [.copy (.reg 0) (.slot 1) false,.ret 0]
+  let layout := fun id => FrameInfo.mk ⟨id,List.replicate 3 byteArg,[byteArg,byteArg],byteArg⟩ []
+  validates ⟨p,[(rootFn,⟨ctrlParams,byteArg,call,0⟩),(otherFn,⟨ctrlParams,byteArg,.ret (argAt 1),0⟩)],
+    [(rootFn,layout 0),(otherFn,layout 1)]⟩
+
+theorem source_control_arguments :
+    controlCall 1 [actual 0 0,actual 1 1] = true ∧
+    controlCall 1 [actual 0 0] = false ∧
+    controlCall 1 [actual 1 0,actual 0 1] = false ∧
+    controlCall 1 [actual 0 1,actual 1 0] = false := by decide +kernel
+
+theorem source_control_continuation :
+    controlCall 0 [actual 0 0,actual 1 1] = false ∧
+    controlCall 1 [actual 0 0,actual 1 1] (.ret 0) = false ∧
+    controlCall 1 [actual 0 0,actual 1 1] (.copy (.reg 1) (.slot 1) false) = false := by decide +kernel
+
+private def controlPost (first second : Action) : Bool :=
+  let cond := Oath.Source.Control.read (.named 1)
+  let clause := checkClause 0 5 cond
+  let f := function [⟨.boolean,false⟩] .boolean [] (returning (Oath.Source.Control.read (.named 0)))
+    [(some 1,clause),(some 1,clause)]
+  let p := controlBlock 0 0 [.copy (.reg 0) (.slot 0) false,first] ++
+    controlBlock 0 1 [second] ++ controlBlock 0 2 [.ret 0] ++ controlBlock 0 3 [.trap 5]
+  validates ⟨p,[(rootFn,f)],[(rootFn,⟨⟨0,[.boolean],[.boolean],.boolean⟩,[]⟩)]⟩
+
+theorem source_control_ensures :
+    controlPost (.branch 0 1 3) (.branch 0 2 3) = true ∧
+    controlPost (.ret 0) (.branch 0 2 3) = false ∧
+    controlPost (.branch 0 1 3) (.ret 0) = false := by decide +kernel
+
+-- The inner condition can continue the inner loop or resume the
+-- enclosing one. The outer false edge alone reaches the return.
+private def controlLoops (outer inner back leave : Nat) : Bool :=
+  let test := Oath.Source.Control.read (.named 0)
+  let next := Oath.Source.Control.read (.named 1)
+  let body := whileLoop 2 1 test (whileLoop 2 2 next (constant unit))
+  let f := function [⟨.boolean,false⟩,⟨.boolean,false⟩] .boolean [] (Oath.Source.Control.seq body test) []
+  let p := controlBlock 0 0 [.jump 1] ++
+    controlBlock 0 1 [.copy (.reg 0) (.slot 0) false,.branch 0 2 leave] ++
+    controlBlock 0 2 [.jump 3] ++
+    controlBlock 0 3 [.copy (.reg 1) (.slot 1) false,.branch 1 4 inner] ++
+    controlBlock 0 4 [.jump back] ++ controlBlock 0 5 [.jump outer] ++ controlBlock 0 6 [.ret 0]
+  let l := FrameInfo.mk ⟨0,[.boolean,.boolean],[.boolean,.boolean],.boolean⟩ [(0,0),(1,1)]
+  validates ⟨p,[(rootFn,f)],[(rootFn,l)]⟩
+
+theorem source_control_targets :
+    controlLoops 1 5 3 6 = true ∧ controlLoops 1 6 3 6 = false ∧
+    controlLoops 1 5 1 6 = false ∧ controlLoops 3 5 3 6 = false := by decide +kernel
+
+theorem source_control_back_edge :
+    controlLoops 1 5 4 6 = false ∧ controlLoops 1 5 3 2 = false ∧
+    controlLoops 6 5 3 6 = false := by decide +kernel
+
+theorem source_control_wire :
+    Source.Control.check ⟨.linux64,⟨[],[Source.bytes "control",Source.bytes "spin"]⟩,[],
+      [("x.blood",Source.bytes "namespace control\npub fn spin(x:u8)->u8 { while x > 0 { continue }\n1 / x }")]⟩
+      (fixture% "source/spin") = true := by decide +kernel
+
+local elab "controlText% " name:str : term => do
+  return Lean.mkStrLit (← IO.FS.readFile s!"Checks/source/{name.getString}.blood")
+
+private def conditionSource : Source.Selection :=
+  ⟨.linux64,⟨[],[Source.bytes "control",Source.bytes "innerCondition"]⟩,[],
+   [("input.blood",Source.bytes (controlText% "conditions"))]⟩
+
+private def conditionWire : List Nat := fixture% "source/innerCondition"
+
+-- In the v33 link, 8.2 breaks to block 18 and 12.10 continues to block 5.
+-- Change just the destination byte to the outer exit (2) or header (1).
+theorem source_control_condition :
+    Source.Control.check conditionSource conditionWire = true ∧
+    Source.Control.check conditionSource (conditionWire.set 1197 2) = false ∧
+    Source.Control.check conditionSource (conditionWire.set 1408 1) = false := by decide +kernel
+
+private def joinSource : Source.Selection :=
+  ⟨.linux64,⟨[],[Source.bytes "control",Source.bytes "forWhile"]⟩,[],
+   [("input.blood",Source.bytes (controlText% "loopJoins"))]⟩
+
+private def joinWire : List Nat := fixture% "source/forWhile"
+
+-- Skip the inner initialization, force the second && operand's false
+-- edge into the body, or redirect the inner back-edge to the outer latch.
+theorem source_control_joins :
+    Source.Control.check joinSource joinWire = true ∧
+    Source.Control.check joinSource (joinWire.set 1091 6) = false ∧
+    Source.Control.check joinSource (joinWire.set 1299 10) = false ∧
+    Source.Control.check joinSource (joinWire.set 1425 4) = false := by decide +kernel
+
+end
+
+section
 open Oath.X64 Checks.X64Elf
 
 theorem x64_header :
@@ -2924,6 +3039,14 @@ end Refusal
 #print axioms Refusal.source_scalar_lazy
 #print axioms Refusal.source_scalar_contracts
 #print axioms Refusal.source_scalar_wire
+#print axioms Refusal.source_control_arguments
+#print axioms Refusal.source_control_continuation
+#print axioms Refusal.source_control_ensures
+#print axioms Refusal.source_control_targets
+#print axioms Refusal.source_control_back_edge
+#print axioms Refusal.source_control_wire
+#print axioms Refusal.source_control_condition
+#print axioms Refusal.source_control_joins
 #print axioms Refusal.x64_saved
 #print axioms Refusal.x64_sentinel
 #print axioms Refusal.x64_trap_code
@@ -3027,6 +3150,10 @@ run_cmd
               ``Refusal.source_scalar_order, ``Refusal.source_scalar_operator,
               ``Refusal.source_scalar_cast, ``Refusal.source_scalar_lazy,
               ``Refusal.source_scalar_contracts, ``Refusal.source_scalar_wire,
+              ``Refusal.source_control_arguments, ``Refusal.source_control_continuation,
+              ``Refusal.source_control_ensures, ``Refusal.source_control_targets,
+              ``Refusal.source_control_back_edge, ``Refusal.source_control_wire,
+              ``Refusal.source_control_condition, ``Refusal.source_control_joins,
               ``Refusal.x64_saved, ``Refusal.x64_sentinel, ``Refusal.x64_trap_code,
               ``Refusal.x64_unwind, ``Refusal.x64_probe,
               ``Refusal.x64_offset, ``Refusal.x64_wrong_code,

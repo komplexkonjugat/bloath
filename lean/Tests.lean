@@ -13,6 +13,7 @@ import Checks.Optimization
 import Checks.Multisite
 import Checks.Scalars
 import Checks.SourceScalar
+import Checks.SourceControl
 import Checks.Arrays
 import Checks.Storage
 import Checks.Aggregates
@@ -242,6 +243,7 @@ def main (args : List String) : IO Unit := IO.FS.withTempDir fun dir => do
   Multisite.tests
   Scalars.tests
   Checks.Source.ScalarTests.tests
+  Checks.Source.ControlTests.tests
   SafetyPlans.tests r
   Arrays.tests
   Storage.tests

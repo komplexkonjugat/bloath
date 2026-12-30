@@ -1,0 +1,71 @@
+namespace control
+
+pub fn bounded(n: u8, m: u8) -> u8
+    ensures { r => r > 0 }
+{
+    let i = 0u8
+    while i < n && i < m { i += 1 }
+    i
+}
+
+pub fn seqWhile(n: u8, m: u8) -> u8
+    ensures { r => r > 0 }
+{
+    let a = 0u8
+    while a < n { a += 1 }
+    let b = 0u8
+    while b < m { b += 1 }
+    a + b
+}
+
+pub fn seqFor(n: u8, m: u8) -> u8
+    ensures { r => r > 0 }
+{
+    let a = 0u8
+    for i in 0u8..n { a += i }
+    for j in 0u8..m { a += j }
+    a
+}
+
+pub fn nestedFor(n: u8, m: u8) -> u8
+    ensures { r => r > 0 }
+{
+    let acc = 0u8
+    for i in 0u8..n {
+        for j in 0u8..m { acc += j + i }
+    }
+    acc
+}
+
+pub fn forWhile(n: u8, m: u8) -> u8
+    ensures { r => r > 0 }
+{
+    let acc = 0u8
+    for i in 0u8..n {
+        let j = 0u8
+        while j < m && j < i {
+            j += 1
+            acc += j
+        }
+    }
+    acc
+}
+
+pub fn forCondition(n: u8, m: u8) -> u8
+    ensures { r => r > 0 }
+{
+    let acc = 0u8
+    for i in 0u8..=n {
+        let j = 0u8
+        while ({
+            if j == 2 { break }
+            if j < i { j += 1; continue }
+            j < m && j < 3
+        }) {
+            acc += j
+            break
+        }
+        acc += i
+    }
+    acc
+}

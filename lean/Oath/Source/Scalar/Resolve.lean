@@ -210,4 +210,13 @@ def source (s : Selection) : Option Function := do
   let (result,[]) ← recover r.program.types b f events | none
   return result
 
+-- Share the scalar table and literal decoder with structured control.
+def scalarType (ts : Types) (i : Idx) := (byIndex ts i).bind (scalar ·.form)
+def operator := binaryOp
+def wrapMethod := wrapping
+
+def constantBits (raw : Bytes) (t : TypeOf) : Option Nat := do
+  let (.literal _ n,[]) ← literal raw t [] | none
+  return n
+
 end Oath.Source.Scalar
