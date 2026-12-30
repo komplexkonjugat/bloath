@@ -28,6 +28,10 @@ Plain prove PATH checks pinned and @oath functions. A Blood reference or optimiz
 --budget bounds proof search (0 to 200000). --costs reports fuel, conversion, nodes and remaining budgets.
 Single-target prove accepts --out FILE.ocp (contract), FILE.ogp (graph) or FILE.ocv (counterexample). --dump prints linked goals.
 Add --emit-bir to --out to write the linked .bir and, for a Blood reference, .ref.bir.
+For prove or replay of one @oath or pinned function, add --require-translation TARGET PIN_DIR BUNDLE_DIR.
+TARGET is x86_64 or wasm32. Repeat once for both. Set OATH_REPLAY to select the independent checker.
+Supply the public inputs and delivery used by oath-replay --native-ground or --wasm-ground.
+The verdict describes the source. An unvalidated required translation is UNKNOWN and exits 2.
 Exit: 0 proved or goals printed, 1 refuted, 2 unknown, conditional or invalid usage.
 "
 
@@ -60,6 +64,7 @@ struct Options {
     dump: bool = false
     emit_bir: bool = false
     optimization: OptOptions = OptOptions {}
+    ground: Vec<GroundRequest> = []
 }
 
 // Each pinned comparison or edit batch needs one unambiguous entry.
@@ -90,6 +95,12 @@ fn options(args: Vec<str>) -> Option<Options> {
     while i < args.len() {
         let flag = args[i]
         i += 1
+        if flag == "--require-translation" {
+            let request = ground_request(args,i,opt.ground) ?? return .None
+            opt.ground.push(move request)
+            i += 3
+            continue
+        }
         if flag == "--json" && !opt.json { opt.json = true; continue }
         if flag == "--safety" && !opt.safety { opt.safety = true; continue }
         if flag == "--costs" && !opt.costs { opt.costs = true; continue }
@@ -148,6 +159,8 @@ fn options(args: Vec<str>) -> Option<Options> {
         } else { return .None }
     }
     if opt.optimization.sites.len() != 0 { opt.optimization.explain = true }
+    if opt.ground.len() != 0 && (opt.inspect || opt.refute || opt.obligations || opt.optimization.explain ||
+       opt.counter is .Some || opt.bounds.len() != 0 || opt.target == "") { return .None }
     if opt.plan_out is .Some && (!opt.inspect || !opt.safety || !opt.can_inspect() ||
        opt.dump_callee || opt.bounds.len() != 0 || opt.target == "") { return .None }
     if !opt.optimization.valid() || (opt.optimization.explain && opt.obligations) { return .None }
@@ -473,7 +486,11 @@ fn verify_batch(mut tool: Compiler, input: Capture, db: str, opt: Options, targe
                 continue
             }
         }
-        reports.push(verify_target(tool,mut batch,input,opt,t,move baseline))
+        let report = verify_target(tool,mut batch,input,opt,t,move baseline)
+        if opt.ground.len() != 0 && report.code() == 0 {
+            report.translation = .Some(audit_translation(opt,report,mut batch,input,t,lock,db))
+        }
+        reports.push(move report)
     }
     reports
 }
@@ -538,7 +555,8 @@ fn verify(request: Options) -> Vec<Report> needs { std.os.Libc, std.sys.Env, std
         let dir = blood.drive_core.scratch_work_dir("blood-oath") ?? fail Problem { why: "cannot create scratch directory" }
         defer { std.os.remove_all(dir) ?? () }
         let input = capture_path(opt.file,dir,prefix)?
-        let targets = input.select(if opt.optimization.explain { .Edit } else { .Verify },lock,opt.target,opt.file)?
+        let explicit = opt.optimization.explain || opt.ground.len() != 0
+        let targets = input.select(if explicit { .Edit } else { .Verify },lock,opt.target,opt.file)?
         verify_capture(opt,input,targets,lock,dir)?
     } catch {
         Problem { why } => [Report { file: opt.file.clone(), target: opt.target.clone(), reason: why }]
@@ -562,7 +580,7 @@ fn verify_capture(request: Options, input: Capture, targets: Vec<Target>, lock: 
         Problem { why } => return [Report { file: opt.file.clone(), target: t.name.clone(), reason: why.clone() } for t in targets]
     }
     let reports = verify_batch(mut tool,input,"$dir/db",opt,targets,lock)
-    if !input.single_file || lock.entries.len() != 0 || !opt.can_inspect() ||
+    if opt.ground.len() != 0 || !input.single_file || lock.entries.len() != 0 || !opt.can_inspect() ||
        !reports.any(|r| r.code() == 2 && r.bir == "" && r.goals == "") { return reports }
     // A file can use declarations from other files in its package.
     // Recover only the functions selected in that same file.
@@ -628,6 +646,13 @@ fn verification_command(opt: Options) -> u8 needs { std.os.Libc, std.sys.Env, st
 
 fn print_reports(opt: Options, move reports: Vec<Report>) -> u8 needs { std.sys.Stdio } {
     if reports.len() == 0 { return 2 }
+    if opt.ground.len() != 0 {
+        for r in mut reports {
+            if r.translation is .None {
+                r.translation = .Some(ground_report(opt.ground,"no proved source for translation"))
+            }
+        }
+    }
     if opt.optimization.explain && reports[0].proof is .None && reports[0].counterexample is .None {
         reports[0].optimization = .Some(Optimization { reason: "no proved original" })
     }

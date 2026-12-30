@@ -67,7 +67,8 @@ struct FrozenTranslation {
     files: Vec<OptFile> = []
 }
 
-fn translation_profile(target: str) -> str fails { Problem } {
+fn translation_profile(target: str, flags: Vec<str> = []) -> str fails { Problem } {
+    if target == GROUND_NATIVE && flags.contains("-flto=thin") { return "linux-x86-64-et-dyn-release-thin-lto" }
     match target {
         "wasm32-unknown-unknown" => "wasm32-module-release-no-lto"
         "x86_64-unknown-linux-gnu" => "linux-x86-64-et-dyn-release-no-lto"
@@ -168,16 +169,17 @@ fn translation_runtime(prog: blood.query.ClosedBundle, link: blood.query.LinkInp
 // Blood 0.0.27 always probes a Wasm release with ThinLTO. Keep its
 // driver fingerprint and target features but request ordinary objects
 // before making the cold plan. The effective identity includes the flags.
-fn translation_flags(mut cc: blood.emit.CcIdentity, wasm: bool) fails { Problem } {
-    let bad = Problem { why: "expected a release translation without LTO or debugging" }
-    if wasm {
+fn translation_flags(mut cc: blood.emit.CcIdentity, required: str) fails { Problem } {
+    let bad = Problem { why: "unexpected release translation flags" }
+    if cc.target == GROUND_WEB {
         let flags = [f.clone() for f in cc.flags if f != "-flto=thin"]
         if flags.len()+1 != cc.flags.len() { fail bad }
         cc.flags = move flags
     }
     let spec = blood.emit.emit_backing_spec_from_cc(cc,.Release,false)
     // The driver pins this path for reproducibility even without -g.
-    if spec.lto != 0 || (spec.debug_info != "" && spec.debug_info != "-fdebug-compilation-dir=.") ||
+    let expected = if required == GROUND_NATIVE { 1u8 } else { 0u8 }
+    if spec.lto != expected || (spec.debug_info != "" && spec.debug_info != "-fdebug-compilation-dir=.") ||
        spec.pgo != 0 || spec.sanitizer != 0 || spec.profile { fail bad }
 }
 
@@ -243,6 +245,17 @@ priv fn FrozenTranslation.leaf(mut frozen: FrozenTranslation, c: CheckedUnit, pr
     let (release,relocated) = frozen.pair(index,"release","optimized",before.view_of(),b,requests)?
     let after = safety_image(frozen.files[frozen.files.len()-1].bytes.view_of())?
     if c.total {
+        // Blood can retain a leading Unit in the Library link of a
+        // scalar identity, while the verified direct unit omits it.
+        // Give that row a distinct, out-of-range direct id for comparison
+        // only. Any use of it would differ from the verified frame. Keep
+        // the complete bijection and both packed-frame comparisons.
+        let types = b.wire.module.types
+        if requests.len() == 0 && types.len() == 2 && types[0] is .Unit &&
+           original.types.len() == 1 && original.types[0] is .Scalar {
+            original.types.push(.Unit)
+            replacement.types.push(.Unit)
+        }
         match_unit(b,original,stock.refs,prog.rt_mode)?
         match_unit(after,replacement,stock.refs,prog.rt_mode)?
     } else {
@@ -290,7 +303,7 @@ fn CheckedBuild.freeze(checked: CheckedBuild, pr: Project, prog: blood.query.Clo
     let k = blood.drive.k2_std_key(s.image,s.packages,s.paths,s.paths.len(),s.rows,s.rows_digest,
         s.pack_digest,s.catalog,s.sources,s.key,s.source_tree)
     let store = blood.Hash { a: k.a,b: k.b,c: k.c,d: k.d }
-    let key = TranslationKey { target: prog.target.clone(), profile: translation_profile(prog.target)?,
+    let key = TranslationKey { target: prog.target.clone(), profile: translation_profile(prog.target,pr.cc.flags)?,
         flags: pr.cc.flags.clone(), compiler_image: image.hex(), std_store: store.hex(), runtime: checked.runtime.clone(),
         driver: blood.emit.cc_identity_digest(pr.cc).hex(), linker: link.hex(),
         manifest: pr.manifest.hex(), lock_checksum: inputs.lock.checksum.clone(), exports: exports.clone() }

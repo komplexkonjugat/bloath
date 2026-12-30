@@ -1,0 +1,246 @@
+/// A required translation names a consumer pin and an independent delivery.
+/// Neither a capture receipt nor a successful source proof is a translation.
+namespace oath
+
+const GROUND_NATIVE: str = "x86_64-unknown-linux-gnu"
+const GROUND_WEB: str = "wasm32-unknown-unknown"
+
+struct GroundRequest {
+    target: str
+    pin: str
+    bundle: str
+}
+
+fn ground_request(args: Vec<str>, i: u64, previous: Vec<GroundRequest>) -> Option<GroundRequest> {
+    if i+3 > args.len() || previous.len() >= 2 { return .None }
+    let target = match args[i] {
+        "wasm32" | "wasm32-unknown-unknown" => GROUND_WEB
+        "x86_64" | "x86_64-unknown-linux-gnu" => GROUND_NATIVE
+        _ => args[i].clone()
+    }
+    if previous.any(|r| r.target == target) { return .None }
+    for j in i..i+3 {
+        if args[j] == "" || args[j].starts_with("-") { return .None }
+    }
+    .Some(GroundRequest { target, pin: args[i+1].clone(), bundle: args[i+2].clone() })
+}
+
+@derive(std.Json)
+struct GroundLeaf {
+    function: str
+    symbol: str
+    entry: str
+    authorization: str
+    original_sha256: str
+    candidate_sha256: str
+    release_sha256: str
+    optimized_sha256: str
+    edits: u64
+    status: str = "UNKNOWN"
+    reason: str = ""
+}
+
+@derive(std.Json)
+struct GroundTarget {
+    target: str
+    status: str = "UNKNOWN"
+    route: str = ""
+    key_sha256: str = ""
+    @std.Json(omit_empty: true)
+    capture_key_sha256: str = ""
+    @std.Json(omit_empty: true)
+    capture_profile: str = ""
+    artifact_sha256: str = ""
+    leaves: Vec<GroundLeaf> = []
+    reason: str = ""
+}
+
+@derive(std.Json)
+struct TranslationReport {
+    status: str = "UNKNOWN"
+    targets: Vec<GroundTarget> = []
+}
+
+fn GroundTarget.finish(mut row: GroundTarget, reason: str) {
+    row.status = if reason == "" { "VALIDATED" } else { "UNKNOWN" }
+    row.reason = reason.clone()
+    for leaf in mut row.leaves {
+        leaf.status = row.status.clone()
+        leaf.reason = reason.clone()
+    }
+}
+
+fn ground_report(requests: Vec<GroundRequest>, reason: str) -> TranslationReport {
+    TranslationReport { targets: [GroundTarget { target: r.target.clone(), reason: reason.clone() } for r in requests] }
+}
+
+fn TranslationReport.complete(mut report: TranslationReport) -> bool {
+    if report.targets.len() == 0 || report.targets.any(|row| row.status != "VALIDATED") { return false }
+    report.status = "VALIDATED"
+    true
+}
+
+fn TranslationReport.render(report: TranslationReport) -> str {
+    let text = ""
+    for row in report.targets {
+        text.push("translation ${row.status} ${row.target}")
+        if row.route != "" { text.push(" ${row.route}") }
+        if row.leaves.len() == 1 { text.push(" ${row.leaves[0].entry}") }
+        if row.key_sha256 != "" { text.push(" (key ${row.key_sha256}, artifact ${row.artifact_sha256})") }
+        if row.reason != "" { text.push(": ${row.reason}") }
+        text.push("\n")
+    }
+    text
+}
+
+// Keep the bytes that will be installed. The checker receives private
+// copies of both directories, including every extra file, so a change of
+// the delivery path cannot substitute a different image after replay.
+struct GroundFiles {
+    files: Vec<OptFile> = []
+}
+
+fn ground_files(dir: str) -> GroundFiles needs { std.sys.Fs } fails { Problem } {
+    let bad = Problem { why: "expected a bounded ground replay directory: $dir" }
+    if !((std.sys.Fs.lstat(dir) ?? fail bad).kind is .Dir) { fail bad }
+    let paths = std.sys.Fs.list(dir) ?? fail bad
+    if paths.len() == 0 || paths.len() > 532 { fail bad }
+    let names = [p.name.clone() for p in paths]
+    names.sort()
+    let result = GroundFiles {}
+    let left = 64u64*1024*1024
+    for file in names {
+        if !safe_snapshot_path(file) || file.contains("/") { fail bad }
+        let path = "$dir/$file"
+        let raw = std.sys.Fs.read_regular_bounded_nofollow(path,left) ?? fail Problem { why: "cannot read ground input $path" }
+        left -= raw.len()
+        result.files.push(OptFile { name: file.clone(), bytes: raw.into_vec() })
+    }
+    result
+}
+
+fn GroundFiles.get(g: GroundFiles, name: str) -> Vec<u8> fails { Problem } {
+    for f in g.files { if f.name == name { return f.bytes.clone() } }
+    fail Problem { why: "missing ground input: $name" }
+}
+
+fn GroundFiles.text(g: GroundFiles, name: str) -> str fails { Problem } {
+    std.bytes.to_str(g.get(name)?.view_of()) ?? fail Problem { why: "invalid ground input: $name" }
+}
+
+fn GroundFiles.confirm(g: GroundFiles, dir: str) needs { std.sys.Fs } fails { Problem } {
+    let bad = Problem { why: "changed ground input: $dir" }
+    if !((std.sys.Fs.lstat(dir) ?? fail bad).kind is .Dir) ||
+       (std.sys.Fs.list(dir) ?? fail bad).len() != g.files.len() { fail bad }
+    for f in g.files {
+        let bytes = std.sys.Fs.read_regular_bounded_nofollow("$dir/${f.name}",f.bytes.len()) ?? fail bad
+        if !std.bytes.eq(bytes.view_of(),f.bytes.view_of()) { fail bad }
+    }
+}
+
+// Bind the public selection, compiler, installation, specification, source
+// and both BIR pairs. Route and delivered bytes are reported separately.
+@derive(std.Json)
+struct GroundInput { file: str, sha256: str }
+
+@derive(std.Json)
+struct GroundKey {
+    version: u64 = 1
+    target: str
+    selection: Vec<str>
+    inputs: Vec<GroundInput> = []
+}
+
+struct GroundOffer {
+    request: GroundRequest
+    pin: GroundFiles
+    delivery: GroundFiles
+    header: Vec<str>
+    function: str
+    symbol: str
+    route: str
+    mode: str
+    key: str
+    artifact: OptFile
+}
+
+fn GroundRequest.open(req: GroundRequest, mut row: GroundTarget) -> GroundOffer
+    needs { std.sys.Fs } fails { Problem }
+{
+    let _ = translation_profile(req.target)?
+    let pin = ground_files(req.pin)?
+    let text = pin.text("selection")?
+    let bad = Problem { why: "invalid selection for ${req.target}" }
+    if text.len > 16384 || !text.ends_with("\n") { fail bad }
+    let h = text.split("\n")
+    if (h.pop() ?? fail bad) != "" { fail bad }
+    let web = req.target == GROUND_WEB
+    let profile = if web { "wasm-ground-v1" } else { "native-ground-v1" }
+    if h.len() < 8 || h.len() > 519 || h[0] != profile || !blood.export_name_ok(h[3]) ||
+       !(h[5] is "llvm" | "structural") || !(h[6] is "reference" | "safety") { fail bad }
+    let parts = h[2].split(":")
+    if parts.len() == 0 || parts.len() > 2 || parts.any(|part| part == "") { fail bad }
+    let function = parts[parts.len()-1].clone()
+    let symbol = h[3].clone()
+    let route = h[5].clone()
+    let mode = h[6].clone()
+    row.route = route.clone()
+    let file = if web { "entry.wasm" } else { "entry.so" }
+    let artifact = OptFile { name: file.clone(), bytes: pin.get(file)? }
+    row.artifact_sha256 = sha(artifact.bytes.view_of())
+    let key = GroundKey { target: req.target.clone(), selection: [h[i].clone() for i in 0..h.len() if i != 5] }
+    for f in pin.files {
+        if f.name == "selection" || f.name == file || f.name == "baseline.wasm" ||
+           f.name == "declined.so" || f.name == "declined.wasm" { continue }
+        key.inputs.push(GroundInput { file: f.name.clone(), sha256: sha(f.bytes.view_of()) })
+    }
+    let doc = "${std.json.encode(key)}\n"
+    row.key_sha256 = sha(doc)
+    let entry = if !web && route == "structural" { "blood_entry" } else { symbol.clone() }
+    row.leaves = [GroundLeaf { function: function.clone(), symbol: symbol.clone(), entry, authorization: mode.clone(),
+        original_sha256: sha(pin.get("original.bir")?.view_of()), candidate_sha256: sha(pin.get("edited.bir")?.view_of()),
+        release_sha256: sha(pin.get("release.bir")?.view_of()), optimized_sha256: sha(pin.get("optimized.bir")?.view_of()),
+        edits: std.text.count(pin.text("batch")?,"\n") }]
+    let delivery = ground_files(req.bundle)?
+    GroundOffer { request: req.clone(), pin, delivery, header: h, function, symbol, mode, route, key: doc, artifact }
+}
+
+fn GroundOffer.replay(g: GroundOffer, dir: str, cached: bool)
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem }
+{
+    let missing = Problem { why: "independent checker oath-replay unavailable" }
+    let program = std.sys.Env.var("OATH_REPLAY") ?? "oath-replay"
+    if program == "" { fail missing }
+    let exe = std.sys.which(program,.BinaryOnly) ?? fail missing
+    let profile = if g.request.target == GROUND_WEB { "wasm-ground" } else { "native-ground" }
+    let pin = "$dir/pin"
+    let bundle = "$dir/bundle"
+    publish_opt(pin,g.pin.files)?
+    publish_opt(bundle,g.delivery.files)?
+    let cmd = std.sys.command(exe)
+    cmd.args = ["--$profile",pin.clone(),bundle.clone()]
+    if cached { cmd.args.push("--cached") }
+    cmd.timeout_ns = 120000000000
+    let out = std.sys.Process.run_status(cmd) ?? fail Problem { why: "cannot run oath-replay --$profile" }
+    let mode = if cached { "cached" } else { "fresh" }
+    let expected = "CHECKED $profile ${g.symbol} ${g.route} $mode\n"
+    if !(out.status is .Code { code: 0 }) || out.stdout != expected || out.stderr != "" {
+        let why = if out.stderr.starts_with("REJECTED ($profile): ") && out.stderr.len <= 1024 {
+            out.stderr.trim()
+        } else { "oath-replay --$profile failed or returned an unexpected response" }
+        fail Problem { why }
+    }
+    // The checker compares decoded public inputs. Also require exact file
+    // equality, including bytes such as the spellings of the batch sites.
+    for f in g.pin.files {
+        if f.bytes != g.delivery.get(f.name)? { fail Problem { why: "different delivered ${f.name}" } }
+    }
+    g.pin.confirm(pin)?
+    g.delivery.confirm(bundle)?
+    g.confirm()?
+}
+
+fn GroundOffer.confirm(g: GroundOffer) needs { std.sys.Fs } fails { Problem } {
+    g.pin.confirm(g.request.pin)?
+    g.delivery.confirm(g.request.bundle)?
+}

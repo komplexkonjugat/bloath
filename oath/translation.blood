@@ -31,8 +31,12 @@ struct TranslationCompletion {
     translation: str = "UNKNOWN"
 }
 
-// Reject LLVM bitcode even if a driver ignored the resolved flags.
-fn translation_object(target: str, raw: [u8]) -> bool {
+// Only the checked native ThinLTO profile takes bitcode as linker input.
+// The final image must still be a Linux shared object.
+fn translation_object(target: str, raw: [u8], thin: bool = false) -> bool {
+    if thin {
+        return target == GROUND_NATIVE && raw.len > 4 && std.bytes.eq(raw[0..4],[66u8,67u8,192u8,222u8])
+    }
     if target == "wasm32-unknown-unknown" { return translation_image(target,raw) }
     target == "x86_64-unknown-linux-gnu" && raw.len >= 64 &&
         std.bytes.eq(raw[0..7],[127u8,69u8,76u8,70u8,2u8,1u8,1u8]) &&
@@ -95,7 +99,7 @@ fn TranslationKey.join(k: TranslationKey, baseline: TranslationArtifact, artifac
                        key: [u8], receipt: [u8]) fails { Problem } {
     let bad = Problem { why: "translation key or completion differs from the checked emission" }
     if k.leaves.len() == 0 || k.exports.len() == 0 || k.sources.len() == 0 ||
-       k.profile != translation_profile(k.target)? || baseline.role != "baseline" || artifact.role != "optimized" {
+       k.profile != translation_profile(k.target,k.flags)? || baseline.role != "baseline" || artifact.role != "optimized" {
         fail bad
     }
     let units = Set.new<str>()
@@ -115,8 +119,10 @@ priv fn staged_bytes(dir: str, file: str, len: u64) -> std.bytes.Bytes needs { s
     std.sys.Fs.read_regular_bounded(path,len) ?? fail bad
 }
 
+struct TranslationCapture { key: str, receipt: str, report: TranslationReport }
+
 fn FrozenTranslation.stage(frozen: FrozenTranslation, dir: str, images: Vec<blood.emit.OutputReceipt>)
-    -> (str,str) needs { std.sys.Fs } fails { Problem }
+    -> TranslationCapture needs { std.sys.Fs } fails { Problem }
 {
     let bad = Problem { why: "cannot stage translation inputs" }
     let k = frozen.key
@@ -137,5 +143,14 @@ fn FrozenTranslation.stage(frozen: FrozenTranslation, dir: str, images: Vec<bloo
     let actual = staged_bytes(dir,"translation-key.json",key.len)?
     let completion = staged_bytes(dir,"translation.json",receipt.len)?
     k.join(a,b,actual.view_of(),completion.view_of())?
-    (sha(key),sha(receipt))
+    let row = GroundTarget { target: k.target.clone(), route: "llvm", key_sha256: sha(key),
+                              artifact_sha256: b.sha256.clone() }
+    for leaf in k.leaves {
+        row.leaves.push(GroundLeaf { function: leaf.function.clone(), symbol: leaf.symbol.clone(), entry: leaf.symbol.clone(),
+            authorization: leaf.authorization.clone(), edits: leaf.release.batch.len(),
+            original_sha256: leaf.verified.original_sha256.clone(), candidate_sha256: leaf.verified.candidate_sha256.clone(),
+            release_sha256: leaf.release.original_sha256.clone(), optimized_sha256: leaf.release.candidate_sha256.clone() })
+    }
+    row.finish("capture only; independent replay was not requested")
+    TranslationCapture { key: row.key_sha256.clone(), receipt: sha(receipt), report: TranslationReport { targets: [move row] } }
 }
