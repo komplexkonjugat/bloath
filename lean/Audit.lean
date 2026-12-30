@@ -26,6 +26,7 @@ import Checks.WasmComplete
 import Checks.WasmLLVM
 import Checks.WasmLLVMLoops
 import Checks.WasmLLVMOptimized
+import Checks.WasmFallback
 import Checks.X64Elf
 import Checks.X64Decode
 import Checks.X64Machine
@@ -2066,6 +2067,81 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.Wasm.LLVM.Optimized.Job.validated
 #print axioms Oath.Wasm.LLVM.Optimized.Job.execution
 #print axioms Oath.Wasm.LLVM.Optimized.Job.progress
+#print axioms Oath.Wasm.Structural.Complete.Region.splice
+#print axioms Oath.Wasm.Structural.Complete.Region.ready
+#print axioms Oath.Wasm.Structural.Complete.Region.callers
+#print axioms Oath.Wasm.Structural.Complete.Region.typed
+#print axioms Oath.Wasm.Structural.Complete.Region.Moves.bind
+#print axioms Oath.Wasm.Structural.Complete.Region.emits
+#print axioms Oath.Wasm.Structural.Complete.Region.calculates
+#print axioms Oath.Wasm.Structural.Complete.Region.move
+#print axioms Oath.Wasm.Structural.Complete.Region.dead
+#print axioms Oath.Wasm.Structural.Complete.Region.boundary
+#print axioms Oath.Wasm.Structural.Complete.Region.transfer
+#print axioms Oath.Wasm.Structural.Complete.Region.run
+#print axioms Oath.Wasm.Structural.Complete.Fold.unchanged
+#print axioms Oath.Wasm.Structural.Complete.Fold.compute
+#print axioms Oath.Wasm.Structural.Complete.Fold.plain
+#print axioms Oath.Wasm.Structural.Complete.Fold.single
+#print axioms Oath.Wasm.Structural.Complete.Fold.simulate
+#print axioms Oath.Wasm.Structural.Complete.Fold.Visits.join
+#print axioms Oath.Wasm.Structural.Complete.Fold.tick
+#print axioms Oath.Wasm.Structural.Complete.Fold.view
+#print axioms Oath.Wasm.Structural.Complete.Fold.compare
+#print axioms Oath.Wasm.Structural.Complete.Fold.load
+#print axioms Oath.Wasm.Structural.Complete.Fold.plusOne
+#print axioms Oath.Wasm.Structural.Complete.Fold.checkedAdd
+#print axioms Oath.Wasm.Structural.Complete.Fold.increment
+#print axioms Oath.Wasm.Structural.Complete.Fold.lowered
+#print axioms Oath.Wasm.Structural.Complete.Fold.has_move
+#print axioms Oath.Wasm.Structural.Complete.Fold.keep_inputs
+#print axioms Oath.Wasm.Structural.Complete.Fold.data_move
+#print axioms Oath.Wasm.Structural.Complete.Fold.data_write
+#print axioms Oath.Wasm.Structural.Complete.Fold.copy_flow
+#print axioms Oath.Wasm.Structural.Complete.Fold.constant
+#print axioms Oath.Wasm.Structural.Complete.Fold.Fixed.keep
+#print axioms Oath.Wasm.Structural.Complete.Fold.live_insert
+#print axioms Oath.Wasm.Structural.Complete.Fold.gain_live
+#print axioms Oath.Wasm.Structural.Complete.Fold.Invariant.live
+#print axioms Oath.Wasm.Structural.Complete.Fold.loaded_live
+#print axioms Oath.Wasm.Structural.Complete.Fold.restore
+#print axioms Oath.Wasm.Structural.Complete.Fold.Part.startOK
+#print axioms Oath.Wasm.Structural.Complete.Fold.jump
+#print axioms Oath.Wasm.Structural.Complete.Fold.condition
+#print axioms Oath.Wasm.Structural.Complete.Fold.relocate
+#print axioms Oath.Wasm.Structural.Complete.Fold.fetch
+#print axioms Oath.Wasm.Structural.Complete.Fold.shuffle
+#print axioms Oath.Wasm.Structural.Complete.Fold.iterate
+#print axioms Oath.Wasm.Structural.Complete.Fold.exit
+#print axioms Oath.Wasm.Structural.Complete.Fold.step
+#print axioms Oath.Wasm.Structural.Complete.Fold.loop
+#print axioms Oath.Wasm.Structural.Complete.Fold.execute
+#print axioms Oath.Wasm.Structural.Complete.Fold.built
+#print axioms Oath.Wasm.Structural.Complete.Fold.decoded
+#print axioms Oath.Wasm.Structural.Complete.Fold.binding
+#print axioms Oath.Wasm.Structural.Complete.Fold.loadFile
+#print axioms Oath.Wasm.Structural.Complete.Fold.launch
+#print axioms Oath.Wasm.Structural.Complete.Fold.correspondence
+#print axioms Oath.Wasm.LLVM.Fallback.resolved
+#print axioms Oath.Wasm.LLVM.Fallback.Bound.preserved
+#print axioms Oath.Wasm.LLVM.Fallback.binding
+#print axioms Oath.Wasm.LLVM.Fallback.automatic
+#print axioms Oath.Wasm.LLVM.Fallback.chosen
+#print axioms Oath.Wasm.LLVM.Fallback.available
+#print axioms Oath.Wasm.LLVM.Fallback.support
+#print axioms Oath.Wasm.LLVM.Fallback.coverage
+#print axioms Oath.Wasm.LLVM.Fallback.scalar
+#print axioms Oath.Wasm.LLVM.Fallback.loops
+#print axioms Oath.Wasm.LLVM.Fallback.extended
+#print axioms Oath.Wasm.LLVM.Fallback.Baseline.paths
+#print axioms Oath.Wasm.LLVM.Fallback.services
+#print axioms Oath.Wasm.LLVM.Fallback.paths
+#print axioms Oath.Wasm.LLVM.Fallback.fast_sound
+#print axioms Oath.Wasm.LLVM.Fallback.structural_sound
+#print axioms Oath.Wasm.LLVM.Fallback.publication
+#print axioms Oath.Wasm.LLVM.Fallback.published
+#print axioms Checks.Wasm.Fallback.changed
+#print axioms Checks.Wasm.Fallback.regenerated
 #print axioms Oath.X64.Bytes.extract_window
 #print axioms Oath.X64.Bytes.slice_sound
 #print axioms Oath.X64.Bytes.word_sound
@@ -3083,6 +3159,7 @@ run_cmd
       origin == `Checks.WasmLLVM ||
       origin == `Checks.WasmLLVMLoops ||
       origin == `Checks.WasmLLVMOptimized ||
+      origin == `Checks.WasmFallback ||
       (`Oath.X64).isPrefixOf origin || origin == `Checks.X64Elf ||
       origin == `Checks.X64Decode ||
       origin == `Checks.X64Machine ||

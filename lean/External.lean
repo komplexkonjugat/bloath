@@ -205,6 +205,7 @@ def main (args : List String) : IO Unit := do
     "Checks.WasmLLVM",
     "Checks.WasmLLVMLoops",
     "Checks.WasmLLVMOptimized",
+    "Checks.WasmFallback",
     "Checks.X64Elf",
     "Checks.X64Decode",
     "Checks.X64Machine",
@@ -811,6 +812,22 @@ def main (args : List String) : IO Unit := do
        ["bulk","frames","shape","operands","grouping","lanes","pairs","sidecar","clobber"].all
             (fun n => generic.contains s!"Refusal.wasm_optimized_{n}") do
     throw (IO.userError "incomplete optimized Wasm call, bulk memory or SIMD proofs and controls")
+  unless ["splice","ready","callers","typed","Moves.bind","emits","calculates","move",
+          "dead","boundary","transfer","run"].all
+            (fun n => generic.contains s!"Oath.Wasm.Structural.Complete.Region.{n}") &&
+       ["unchanged","compute","plain","single","simulate","Visits.join","tick","view","compare",
+        "load","plusOne","checkedAdd","increment","lowered","has_move","keep_inputs","data_move",
+        "data_write","copy_flow","constant","Fixed.keep","live_insert","gain_live","Invariant.live",
+        "loaded_live","restore","Part.startOK","jump","condition","relocate","fetch","shuffle",
+        "iterate","exit","step","loop","execute","built","decoded","binding","loadFile","launch",
+        "correspondence"].all (fun n => generic.contains s!"Oath.Wasm.Structural.Complete.Fold.{n}") &&
+       ["resolved","Bound.preserved","binding","automatic","chosen","available","support","coverage",
+        "scalar","loops","extended","Baseline.paths","services","paths","fast_sound","structural_sound",
+        "publication","published"].all (fun n => generic.contains s!"Oath.Wasm.LLVM.Fallback.{n}") &&
+       ["changed","regenerated"].all (fun n => generic.contains s!"Checks.Wasm.Fallback.{n}") &&
+       ["failure","staging","receipt","ledger"].all
+            (fun n => generic.contains s!"Refusal.wasm_fallback_{n}") do
+    throw (IO.userError "incomplete Wasm fallback, slice fold or publication controls")
   unless ["Codec.number_exact","Codec.number_emit","Bits.pack_split","Inst.prefixes",
           "readInst_exact","readInst_encode","decode_encode","decode_exact","decode_suffix",
           "decode_append","decodeAt_bound","decodeAt_window","Inst.end_pc","Stream.walk_sound",

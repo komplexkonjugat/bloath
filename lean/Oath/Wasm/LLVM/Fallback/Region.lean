@@ -54,9 +54,10 @@ theorem splice {m m' : Module} {f : Definition} {st : Shape} {j k : List Types} 
     have same (l : Module) (goal : Types) (jumps : List Types) :
         (Validation.Context.mk st goal jumps []).advance l f.sig f.body op =
           (advance st).map (fun sh => ⟨sh,goal,jumps,[]⟩) := by
+      delta Validation.Context.advance
       cases op <;> try contradiction
-      case select ty => cases ty <;> first | contradiction | simp [advance,Validation.Context.advance,Option.map_eq_bind,Function.comp_def]
-      all_goals simp [advance,Validation.Context.advance,Option.map_eq_bind,Function.comp_def,Option.bind_assoc] <;> rfl
+      case select ty => cases ty <;> first | contradiction | simp [advance,Option.map_eq_bind,Function.comp_def]
+      all_goals simp [advance,Option.map_eq_bind,Function.comp_def,Option.bind_assoc] <;> rfl
     rw [same] at h ⊢
     obtain ⟨u,done,rfl⟩ := Option.map_eq_some_iff.mp h
     rw [done,Option.map_some]

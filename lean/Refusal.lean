@@ -46,6 +46,7 @@ import Checks.WasmComplete
 import Checks.WasmLLVM
 import Checks.WasmLLVMLoops
 import Checks.WasmLLVMOptimized
+import Checks.WasmFallback
 import Oath.Source
 
 /- Each refusal is universal in the candidate proof. The small closed
@@ -2964,6 +2965,37 @@ theorem wasm_optimized_clobber {w : Wasm.LLVM.Optimized.Policy} {p i}
     ¬ Wasm.LLVM.Optimized.Matches p w initial v i :=
   fun r => changed (Wasm.LLVM.Optimized.caller r ret j outside)
 
+section
+open Oath.Wasm.LLVM.Fallback
+
+theorem wasm_fallback_failure : Checks.Wasm.Fallback.failure = true := by decide +kernel
+
+theorem wasm_fallback_staging {st : Stage}
+    (dirty : st.entries ≠ [filename] ∨ st.hint ≠ none) : publish c k offer sent st = false := by
+  apply Bool.eq_false_iff.mpr
+  intro ok
+  obtain ⟨clean,empty,_⟩ := published ok
+  exact dirty.elim (· clean) (· empty)
+
+theorem wasm_fallback_receipt {st : Stage} {c : Consumer} {k : Ground.GroundGate.Key}
+    (bad : st.artifact.digest ≠ c.digest st.artifact.file ∨ st.artifact.installation ≠ k.installation) :
+    publish c k offer sent st = false := by
+  apply Bool.eq_false_iff.mpr
+  intro ok
+  obtain ⟨_,_,_,_,_,_,_,digest,contract⟩ := published ok
+  exact bad.elim (· digest) (· contract)
+
+theorem wasm_fallback_ledger {c : Consumer} {f s : Ground.Ledger.Batches}
+    (bad : s ≠ f.map (List.filter (Ground.Ledger.declines (policy c offer))) ∨
+      log ≠ f.flatten.map (Ground.Ledger.row (policy c offer))) :
+    Ground.Ledger.deliver (policy c offer) f s log = false := by
+  apply Bool.eq_false_iff.mpr
+  intro ok
+  obtain ⟨⟨_,sent,rows⟩,_⟩ := of_decide_eq_true (Bool.and_eq_true_iff.mp ok).2
+  exact bad.elim (· sent) (· rows)
+
+end
+
 end Refusal
 
 #print axioms Refusal.generic_ocv_binding
@@ -3218,6 +3250,10 @@ end Refusal
 #print axioms Refusal.wasm_optimized_pairs
 #print axioms Refusal.wasm_optimized_sidecar
 #print axioms Refusal.wasm_optimized_clobber
+#print axioms Refusal.wasm_fallback_failure
+#print axioms Refusal.wasm_fallback_staging
+#print axioms Refusal.wasm_fallback_receipt
+#print axioms Refusal.wasm_fallback_ledger
 #print axioms Refusal.cell_gap
 #print axioms Refusal.visits_run
 #print axioms Refusal.late_run
@@ -3552,6 +3588,8 @@ run_cmd
               ``Refusal.wasm_optimized_bulk, ``Refusal.wasm_optimized_frames, ``Refusal.wasm_optimized_shape,
               ``Refusal.wasm_optimized_operands, ``Refusal.wasm_optimized_grouping, ``Refusal.wasm_optimized_lanes,
               ``Refusal.wasm_optimized_pairs, ``Refusal.wasm_optimized_sidecar, ``Refusal.wasm_optimized_clobber,
+              ``Refusal.wasm_fallback_failure, ``Refusal.wasm_fallback_staging,
+              ``Refusal.wasm_fallback_receipt, ``Refusal.wasm_fallback_ledger,
               ``Refusal.generic_safety_reentry] do
     for ax in ← collectAxioms thm do
       unless [``propext, ``Quot.sound].contains ax do
