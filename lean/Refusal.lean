@@ -45,6 +45,7 @@ import Checks.WasmWrappers
 import Checks.WasmComplete
 import Checks.WasmLLVM
 import Checks.WasmLLVMLoops
+import Checks.WasmLLVMOptimized
 import Oath.Source
 
 /- Each refusal is universal in the candidate proof. The small closed
@@ -2847,6 +2848,26 @@ theorem wasm_loops_erasedSign (check : Nat → Wasm.LLVM.Sidecar → Bool)
     (Wasm.LLVM.Loops.predOp ⟨32,true⟩ 24 (.param 32 0) (.num 0)).isNone := by
   exact ⟨(Ground.erasedSign check sound h).2.2,by decide +kernel⟩
 
+theorem wasm_optimized_bulk : Checks.Wasm.Optimized.bulk = true := by decide +kernel
+theorem wasm_optimized_frames : Checks.Wasm.Optimized.frames = true := by decide +kernel
+theorem wasm_optimized_shape : Checks.Wasm.Optimized.shape = true := by decide +kernel
+theorem wasm_optimized_operands : Checks.Wasm.Optimized.operands = true := by decide +kernel
+theorem wasm_optimized_grouping : Checks.Wasm.Optimized.grouping = true := by decide +kernel
+theorem wasm_optimized_lanes : Checks.Wasm.Optimized.lanes = true := by decide +kernel
+
+theorem wasm_optimized_sidecar {j : Wasm.LLVM.Optimized.Job} {bs : Wasm.Bytes}
+    {u : Wasm.LLVM.Optimized.Subject} (mem : u ∈ j.units)
+    (bad : (u.prove j.baseline bs).isSome = false) :
+    ∀ hint, j.check bs hint = false := Wasm.LLVM.Optimized.Job.refuse mem bad
+
+theorem wasm_optimized_clobber {w p x es y}
+    (outside : j < Wasm.LLVM.Optimized.Window.low w ∨ w.top ≤ j)
+    (clean : List.filterMap Wasm.LLVM.Optimized.Event.public es = [])
+    (changed : (Wasm.LLVM.Trace.state y).store.memory.bind (·.read j) ≠
+      (Wasm.LLVM.Trace.state x).store.memory.bind (·.read j)) :
+    ¬ Wasm.LLVM.Optimized.Runs w p x es y :=
+  fun r => changed (r.frame j outside (.inl clean))
+
 end Refusal
 
 #print axioms Refusal.generic_ocv_binding
@@ -3090,6 +3111,14 @@ end Refusal
 #print axioms Refusal.wasm_loops_clobber
 #print axioms Refusal.wasm_loops_sidecar
 #print axioms Refusal.wasm_loops_erasedSign
+#print axioms Refusal.wasm_optimized_bulk
+#print axioms Refusal.wasm_optimized_frames
+#print axioms Refusal.wasm_optimized_shape
+#print axioms Refusal.wasm_optimized_operands
+#print axioms Refusal.wasm_optimized_grouping
+#print axioms Refusal.wasm_optimized_lanes
+#print axioms Refusal.wasm_optimized_sidecar
+#print axioms Refusal.wasm_optimized_clobber
 #print axioms Refusal.cell_gap
 #print axioms Refusal.visits_run
 #print axioms Refusal.late_run
@@ -3410,6 +3439,9 @@ run_cmd
               ``Refusal.wasm_loops_stride, ``Refusal.wasm_loops_latch, ``Refusal.wasm_loops_footprint,
               ``Refusal.wasm_loops_midpoint, ``Refusal.wasm_loops_select, ``Refusal.wasm_loops_packed,
               ``Refusal.wasm_loops_clobber, ``Refusal.wasm_loops_sidecar, ``Refusal.wasm_loops_erasedSign,
+              ``Refusal.wasm_optimized_bulk, ``Refusal.wasm_optimized_frames, ``Refusal.wasm_optimized_shape,
+              ``Refusal.wasm_optimized_operands, ``Refusal.wasm_optimized_grouping, ``Refusal.wasm_optimized_lanes,
+              ``Refusal.wasm_optimized_sidecar, ``Refusal.wasm_optimized_clobber,
               ``Refusal.generic_safety_reentry] do
     for ax in ← collectAxioms thm do
       unless [``propext, ``Quot.sound].contains ax do

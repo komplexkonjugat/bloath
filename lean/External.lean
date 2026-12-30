@@ -204,6 +204,7 @@ def main (args : List String) : IO Unit := do
     "Checks.WasmComplete",
     "Checks.WasmLLVM",
     "Checks.WasmLLVMLoops",
+    "Checks.WasmLLVMOptimized",
     "Checks.X64Elf",
     "Checks.X64Decode",
     "Checks.X64Machine",
@@ -771,6 +772,20 @@ def main (args : List String) : IO Unit := do
        ["stride","latch","footprint","midpoint","select","packed","clobber","sidecar","erasedSign"].all
             (fun n => generic.contains s!"Refusal.wasm_loops_{n}") do
     throw (IO.userError "incomplete LLVM Wasm loop correspondence or refusal controls")
+  unless ["complete","Runs.path","Runs.total","Runs.stopped","Protected.same","Protected.emit",
+          "Protected.commit","Protected.bulk","Protected.access","Protected.calculation",
+          "Protected.basic_memory","Protected.enter","Protected.leave","Protected.branch",
+          "Protected.condition","Protected.execute","Protected.tick","Runs.frame",
+          "Q.small","Q.fit","Q.combine","Q.pair_eval","Q.packed","Q.head","Q.tail","Q.four",
+          "Q.lane","Q.build","Q.digit_lane","Q.band","Q.choose_eval","arith_ok","arith_eval",
+          "gt_eval","Calc.correct","add_swap","swap","subtraction","carry","split","File.write_eval",
+          "File.bit","File.select","File.tick","File.beginCall","Q.assignOne","Q.reassemble",
+          "Q.extend","Calc.uniform","unchanged","reversed","terminal","terminates",
+          "Job.bound","Job.refuse","Job.validated","Job.execution","Job.progress"].all
+            (fun n => generic.contains s!"Oath.Wasm.LLVM.Optimized.{n}") &&
+       ["bulk","frames","shape","operands","grouping","lanes","sidecar","clobber"].all
+            (fun n => generic.contains s!"Refusal.wasm_optimized_{n}") do
+    throw (IO.userError "incomplete optimized Wasm call, bulk memory or SIMD proofs and controls")
   unless ["Codec.number_exact","Codec.number_emit","Bits.pack_split","Inst.prefixes",
           "readInst_exact","readInst_encode","decode_encode","decode_exact","decode_suffix",
           "decode_append","decodeAt_bound","decodeAt_window","Inst.end_pc","Stream.walk_sound",
