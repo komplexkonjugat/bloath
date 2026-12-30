@@ -31,6 +31,7 @@ import Checks.X64Structural
 import Checks.X64Storage
 import Checks.X64Heap
 import Checks.X64Numeric
+import Checks.X64Shared
 import Checks.Envelopes
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
@@ -2172,6 +2173,76 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.X64.Structural.Numeric.float_result
 #print axioms Checks.X64Numeric.replies
 #print axioms Checks.X64Numeric.forms
+#print axioms Oath.X64.Structural.DSO.pad_length
+#print axioms Oath.X64.Structural.DSO.fixed_sizes
+#print axioms Oath.X64.Structural.DSO.capacity
+#print axioms Oath.X64.Structural.DSO.extract
+#print axioms Oath.X64.Structural.DSO.slice_list
+#print axioms Oath.X64.Structural.DSO.indexed
+#print axioms Oath.X64.Structural.DSO.scanning
+#print axioms Oath.X64.Structural.DSO.seek_eq
+#print axioms Oath.X64.Structural.DSO.cursor
+#print axioms Oath.X64.Structural.DSO.spans
+#print axioms Oath.X64.Structural.DSO.entries
+#print axioms Oath.X64.Structural.DSO.read_header
+#print axioms Oath.X64.Structural.DSO.read_segments
+#print axioms Oath.X64.Structural.DSO.read_sections
+#print axioms Oath.X64.Structural.DSO.read_layout
+#print axioms Oath.X64.Structural.DSO.read_tags
+#print axioms Oath.X64.Structural.DSO.read_symbols
+#print axioms Oath.X64.Structural.DSO.read_rela
+#print axioms Oath.X64.Structural.DSO.read_relocations
+#print axioms Oath.X64.Structural.DSO.walks
+#print axioms Oath.X64.Structural.DSO.read_spans
+#print axioms Oath.X64.Structural.DSO.roundtrip
+#print axioms Oath.X64.Structural.DSO.immutable
+#print axioms Oath.X64.Structural.DSO.legal_bytes
+#print axioms Oath.X64.Structural.DSO.formed
+#print axioms Oath.X64.Structural.DSO.placed
+#print axioms Oath.X64.Structural.DSO.reparse
+#print axioms Oath.X64.Structural.DSO.linked
+#print axioms Oath.X64.Structural.DSO.limits_sound
+#print axioms Oath.X64.Structural.DSO.close_edges
+#print axioms Oath.X64.Structural.DSO.isolation
+#print axioms Oath.X64.Structural.DSO.assemble_total
+#print axioms Oath.X64.Structural.DSO.compile_total
+#print axioms Oath.X64.Structural.DSO.read_size
+#print axioms Oath.X64.Structural.DSO.read_unique
+#print axioms Oath.X64.Structural.DSO.stream_unique
+#print axioms Oath.X64.Structural.DSO.compiled
+#print axioms Oath.X64.Structural.DSO.accepts_output
+#print axioms Oath.X64.Structural.DSO.validation_iff
+#print axioms Oath.X64.Structural.DSO.exact_domain
+#print axioms Oath.X64.Structural.DSO.changed
+#print axioms Oath.X64.Structural.DSO.byte_change
+#print axioms Oath.X64.Structural.DSO.rows
+#print axioms Oath.X64.Structural.DSO.proved
+#print axioms Oath.X64.Structural.DSO.requires_row
+#print axioms Oath.X64.Structural.DSO.arithmetic
+#print axioms Oath.X64.Structural.DSO.literal_address
+#print axioms Oath.X64.Structural.DSO.siblings
+#print axioms Oath.X64.Structural.DSO.step
+#print axioms Oath.X64.Structural.DSO.stepped
+#print axioms Oath.X64.Structural.DSO.entered
+#print axioms Oath.X64.Structural.DSO.busy
+#print axioms Oath.X64.Structural.DSO.getter_sound
+#print axioms Oath.X64.Structural.DSO.ran
+#print axioms Oath.X64.Structural.DSO.body
+#print axioms Oath.X64.Structural.DSO.reflect
+#print axioms Oath.X64.Structural.DSO.denial
+#print axioms Oath.X64.Structural.DSO.trap_free
+#print axioms Oath.X64.Structural.DSO.invoked
+#print axioms Oath.X64.Structural.DSO.abi
+#print axioms Oath.X64.Structural.DSO.guarded
+#print axioms Oath.X64.Structural.DSO.fetch
+#print axioms Oath.X64.Structural.DSO.checked
+#print axioms Oath.X64.Structural.DSO.corresponds
+#print axioms Oath.X64.Structural.DSO.complete
+#print axioms Oath.X64.Structural.DSO.wire
+#print axioms Checks.X64Shared.fields
+#print axioms Checks.X64Shared.first
+#print axioms Checks.X64Shared.replace
+#print axioms Checks.X64Shared.entry_and_getter
 open Lean in
 run_cmd
   -- Also check declarations outside the printed selection, including private
@@ -2201,6 +2272,7 @@ run_cmd
       origin == `Checks.X64Storage ||
       origin == `Checks.X64Heap ||
       origin == `Checks.X64Numeric ||
+      origin == `Checks.X64Shared || origin == `Checks.X64SharedExec ||
       origin == `Oath.BIR.Release || origin == `Checks.ReleaseCases ||
       origin == `Oath.BIR.EntryDenial || origin == `Oath.BIR.Observations ||
       (origin == `Oath.BIR.Claims && (`Oath.BIR.Generic).isPrefixOf name) ||

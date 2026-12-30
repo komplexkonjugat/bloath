@@ -24,6 +24,7 @@ import Checks.X64Structural
 import Checks.X64Storage
 import Checks.X64Heap
 import Checks.X64Numeric
+import Checks.X64Shared
 import Oath.BIR.CheckedRoots
 import Oath.BIR.Support
 import Oath.BIR.Release
@@ -274,6 +275,40 @@ theorem x64_reassociated : X64Numeric.reassociated = true := by decide +kernel
 theorem x64_saturation : X64Numeric.invalidClamp = true := by decide +kernel
 theorem x64_float_opcode : X64Numeric.scalarMutation = true := by decide +kernel
 theorem x64_simd_opcode : X64Numeric.vectorMutation = true := by decide +kernel
+
+end
+
+section
+open Oath.X64.Structural.DSO
+
+theorem x64_dso_code (ok : emitElf m = some elf) :
+    ¬ ValidatorAccepts m (elf.setIfInBounds 0x1fe0 0x90) :=
+  X64Shared.replace ok (X64Shared.first ok) (by decide)
+
+theorem x64_dso_type (ok : emitElf m = some elf) :
+    ¬ ValidatorAccepts m (elf.setIfInBounds 16 2) :=
+  X64Shared.replace ok (X64Shared.fields ok).1 (by decide)
+
+theorem x64_dso_writable (ok : emitElf m = some elf) :
+    ¬ ValidatorAccepts m (elf.setIfInBounds 180 7) :=
+  X64Shared.replace ok (X64Shared.fields ok).2.1 (by decide)
+
+theorem x64_dso_shift (ok : emitElf m = some elf) :
+    ¬ ValidatorAccepts m (elf.setIfInBounds 0x268 0xe1) :=
+  X64Shared.replace ok (X64Shared.fields ok).2.2 (by decide)
+
+theorem x64_dso_zero (h : Invocation p t a r) (caught : r.answer = .trap k) :
+    r.out.core.regs.read X64.GP.rax = some 0 ∧
+      ∃ tls, a.thread.slots.read r.out.core.mem = some tls ∧
+        tls.code = k+1 ∧ tls.observe 0 ≠ some (.normal 0) := by
+  obtain ⟨_,_,_,tls,word,read,reg,seen,_⟩ := abi h
+  rw [caught] at seen
+  obtain ⟨rfl,code,ne⟩ := X64.TLS.sentinel seen
+  exact ⟨reg,tls,read,code,ne⟩
+
+theorem x64_dso_bypass : X64Shared.bypass = true := by decide +kernel
+theorem x64_dso_elision : X64Shared.elision = true := by decide +kernel
+theorem x64_dso_active : X64Shared.pending = true := by decide +kernel
 
 end
 
@@ -2343,6 +2378,14 @@ end Refusal
 #print axioms Refusal.x64_saturation
 #print axioms Refusal.x64_float_opcode
 #print axioms Refusal.x64_simd_opcode
+#print axioms Refusal.x64_dso_code
+#print axioms Refusal.x64_dso_type
+#print axioms Refusal.x64_dso_writable
+#print axioms Refusal.x64_dso_shift
+#print axioms Refusal.x64_dso_zero
+#print axioms Refusal.x64_dso_bypass
+#print axioms Refusal.x64_dso_elision
+#print axioms Refusal.x64_dso_active
 
 open Lean in
 run_cmd
@@ -2377,6 +2420,9 @@ run_cmd
               ``Refusal.x64_elided, ``Refusal.x64_quiet_copy, ``Refusal.x64_reversed,
               ``Refusal.x64_reassociated, ``Refusal.x64_saturation,
               ``Refusal.x64_float_opcode, ``Refusal.x64_simd_opcode,
+              ``Refusal.x64_dso_code, ``Refusal.x64_dso_type, ``Refusal.x64_dso_writable,
+              ``Refusal.x64_dso_shift, ``Refusal.x64_dso_zero, ``Refusal.x64_dso_bypass,
+              ``Refusal.x64_dso_elision, ``Refusal.x64_dso_active,
               ``Refusal.batch_spans, ``Refusal.batch_mirror, ``Refusal.batch_link,
               ``Refusal.batch_shared, ``Refusal.batch_project,
               ``Refusal.batch_release_links, ``Refusal.batch_release_covered, ``Refusal.batch_release_wide,

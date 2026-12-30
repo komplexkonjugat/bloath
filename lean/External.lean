@@ -206,6 +206,7 @@ def main (args : List String) : IO Unit := do
     "Checks.X64Storage",
     "Checks.X64Heap",
     "Checks.X64Numeric",
+    "Checks.X64Shared",
     "Oath.BIR.Validate","Checks.ReleaseCases"]
   let built ← IO.Process.output {cmd := "lake", args := #["--rehash","--no-build","build"] ++
     (base.filter (· != "Refusal"))}
@@ -231,6 +232,7 @@ def main (args : List String) : IO Unit := do
     n.startsWith "Checks.X64Storage." ||
     n.startsWith "Checks.X64Heap." ||
     n.startsWith "Checks.X64Numeric." ||
+    n.startsWith "Checks.X64Shared." ||
     release.contains n ||
     n.startsWith "Checks.Multisite." || n.startsWith "Checks.Scalars." || n.startsWith "Checks.Arrays." ||
     n.startsWith "Checks.Storage." || n.startsWith "Checks.Aggregates." || n.startsWith "Checks.CallStack." ||
@@ -768,6 +770,21 @@ def main (args : List String) : IO Unit := do
       ["elided","quiet_copy","reversed","reassociated","saturation","float_opcode","simd_opcode"].all
         (fun n => generic.contains s!"Refusal.x64_{n}") do
     throw (IO.userError "incomplete structural x86-64 floating-point and SIMD proofs")
+  unless ["pad_length","fixed_sizes","capacity","extract","slice_list","indexed","scanning",
+          "seek_eq","cursor","spans","entries","read_header","read_segments","read_sections",
+          "read_layout","read_tags","read_symbols","read_rela","read_relocations","walks",
+          "read_spans","roundtrip","immutable","legal_bytes","formed","placed","reparse","linked",
+          "limits_sound","close_edges","isolation","assemble_total","compile_total","read_size",
+          "read_unique","stream_unique","compiled","accepts_output","validation_iff","exact_domain",
+          "changed","byte_change","rows","proved","requires_row","arithmetic","literal_address",
+          "siblings","step","stepped","entered","busy","getter_sound","ran","body","reflect",
+          "denial","trap_free","invoked","abi","guarded","fetch","checked","corresponds",
+          "complete","wire"].all (fun n => generic.contains s!"Oath.X64.Structural.DSO.{n}") &&
+      ["fields","first","replace","entry_and_getter"].all
+        (fun n => generic.contains s!"Checks.X64Shared.{n}") &&
+      ["code","type","writable","shift","zero","bypass","elision","active"].all
+        (fun n => generic.contains s!"Refusal.x64_dso_{n}") do
+    throw (IO.userError "incomplete x86-64 shared object, wrapper or completeness proofs")
   check base generic "constructive"
   match args with
   | [] => check base names
