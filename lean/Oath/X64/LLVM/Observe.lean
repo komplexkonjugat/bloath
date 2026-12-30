@@ -7,12 +7,16 @@ namespace Oath.X64.LLVM.Target
 set_option backward.match.sparseCases false
 
 structure Exit (s : File) (a : ABI) (ρ : Inputs) (out : Outcome) : Prop where
+  valid : a.valid = true
   stack : s.sp = 0
   saved : ∀ i ∈ Regs.saved, s.regs i.val = .saved i.val
   parent : s.parent = .parent
   released : s.jump = none
   depth : s.depthOK = true
   reset : s.diagnostic = false
+  slots : s.lookup 0x430 32 = some s.code ∧ s.lookup 0x488 64 = some .parent ∧
+    s.lookup 0x434 8 = some (.word (.lit 0)) ∧
+    (s.caught.isSome = true ∨ s.lookup 0x30 8 = some (.word (.lit 0))) ∧ s.intact
   result : ∃ x n, (if a.vector then s.xmm 0 else s.regs 0).narrow a.width = some (.word x) ∧
     s.code = .word (.lit n) ∧ ∀ outer, TLS.observe ⟨outer,false,n⟩ (x.eval ρ) = some out
 
@@ -24,8 +28,8 @@ theorem observed {s : File} (ok : s.report a = some ans) (ρ : Inputs) :
   · next valid =>
     simp only [Bool.and_eq_true,decide_eq_true_eq,Bool.not_eq_true',Option.isNone_iff_eq_none,
       File.saved,List.all_eq_true] at valid
-    obtain ⟨⟨⟨⟨⟨sp,saved⟩,parent⟩,released⟩,depth⟩,reset⟩ := valid
-    refine ⟨sp,saved,parent,released,depth,reset,?_⟩
+    obtain ⟨⟨⟨⟨⟨⟨⟨width,sp⟩,saved⟩,parent⟩,released⟩,depth⟩,reset⟩,slots⟩ := valid
+    refine ⟨width,sp,saved,parent,released,depth,reset,slots,?_⟩
     obtain ⟨_,_,ok⟩ := Option.bind_eq_some_iff.mp ok
     obtain ⟨v,hv,ok⟩ := Option.bind_eq_some_iff.mp ok
     obtain ⟨x,bits,ok⟩ := Option.bind_eq_some_iff.mp ok
@@ -77,13 +81,25 @@ theorem return_only (ok : issue e a s = some mv) (h : mv.pick ρ = .stop ans) :
     cases eq
     exact False.elim (branch_runs t ρ (h ▸ trivial))
 
+theorem edge_of_member {ls : List Line} {pc xs} (h : Stream.Partition pc xs ls) :
+    ∀ u ∈ ls, u.inst.edge u.pc = some u.edge := by
+  induction h with
+  | nil => simp
+  | cons _ e _ ih =>
+    intro u mem
+    rcases List.mem_cons.mp mem with rfl|tail
+    · exact e
+    · exact ih _ tail
+
 theorem installed (file : read elf name = some e) (ok : issue e a s = some mv)
     {mem : ByteMap} (loaded : mem.Executable e.elf.entry.value e.elf.body.toList) :
-    ∃ i edge, mem.fetch s.pc = some i ∧ i.Resolved s.pc edge ∧
+    ∃ i edge, mem.fetch s.pc = some i ∧ i.Resolved s.pc edge ∧ s.pc+i.length < 2^64 ∧
+      i.edge s.pc = some edge ∧ ⟨s.pc,i,edge⟩ ∈ e.lines ∧
       execute e a s ⟨s.pc,i,edge⟩ = some mv := by
   obtain ⟨l,member,pc,step⟩ := fetched ok
   have part := (decoded file).2.2.1
   rw [← pc]
-  exact ⟨_,_,part.fetch loaded member,(part.member member).2.2.2,step⟩
+  exact ⟨_,_,part.fetch loaded member,(part.member member).2.2.2,(part.member member).2.2.1,
+    edge_of_member part _ member,member,step⟩
 
 end Oath.X64.LLVM.Target

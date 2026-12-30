@@ -44,7 +44,7 @@ def inputs (a : ABI) (xs : List Nat) (payload : Nat) : Inputs :=
   ⟨fun i => (kv.lookup i).getD 0,fun _ => payload⟩
 
 def host : Replay.Host := ⟨0x200000,0x300000,fun n =>
-  ⟨fun i => (0x12340000+n*16+i.val).toUInt64,fun _ => .zero⟩⟩
+  ⟨fun i => (0x12340000+n*16+i.val).toUInt64,fun _ => .zero⟩,fun n => (n+1,116)⟩
 
 def sp := 0x400008
 
@@ -180,6 +180,7 @@ def native (dir : System.FilePath) : IO Unit := do
   IO.println s!"Compared {calls.length} dlopen calls, TLS codes and SysV frames on fresh Blood -O3 output"
 
 def tests : IO Unit := do
+  require "refuse dirty AL transported by push/pop" X64LLVM.dirtyBool
   let proc ← IO.Process.spawn {
     cmd := "gzip",args := #["-dc",(directory / "release-elf.gz").toString],
     stdout := .piped}

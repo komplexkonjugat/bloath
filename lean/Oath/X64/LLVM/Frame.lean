@@ -22,7 +22,7 @@ def Value.narrow (w : Nat) (v : Value) : Option Value :=
   match v with
   | .word x => some (.word (x.low w))
   | .input x n => if w ≤ n then some (.word (x.low w)) else none
-  | .upper | .depth | .stale => if w == 32 || w == 64 then some v else none
+  | .upper | .depth | .stale => if w = 32 ∨ w = 64 then some v else none
   | _ => if w == 64 then some v else none
 
 abbrev Bank := Nat → Value
@@ -35,6 +35,7 @@ structure Cell where
   addr : Int
   width : Nat
   data : Value
+  deriving DecidableEq
 
 def Cell.endAt (c : Cell) := c.addr + (c.width/8 : Nat)
 
@@ -75,15 +76,30 @@ structure File where
   depthOK : Bool := true
   serial : Nat := 0
 
+-- Negative offsets are spills. Positive offsets are relative to the TLS
+-- block. Both use the same byte-overlap rule. Offset 0 is never writable.
+def reserved (stale : Bool) : List Cell :=
+  [⟨0x430,32,if stale then .stale else .word (.lit 0)⟩,
+   ⟨0x434,8,.word (.lit 0)⟩,⟨0x488,64,.parent⟩,
+   ⟨0x5b8,32,.depth⟩,⟨0x5bc,32,.upper⟩,
+   ⟨0x30,8,if stale then .unknown else .word (.lit 0)⟩]
+
+def intArg (r : Bank) (p : Structural.Numeric.Input) : Bank :=
+  match p.channel with
+  | .integer i => fun n => if n == i.val then .input (argument p) p.width else r n
+  | _ => r
+
+def vecArg (r : Bank) (p : Structural.Numeric.Input) : Bank :=
+  match p.channel with
+  | .vector _ i => fun n => if n == i.val then .input (argument p) p.width else r n
+  | _ => r
+
 def initial (abi : ABI) (pc : Nat) (stale : Bool) : File :=
   let base : Bank := fun n => if keep n then .saved n else .unknown
-  let regs := abi.inputs.foldl (fun (r : Bank) p => match p.channel with
-    | .integer i => fun n => if n == i.val then .input (argument p) p.width else r n
-    | _ => r) base
-  let vec := abi.inputs.foldl (fun (r : Bank) p => match p.channel with
-    | .vector _ i => fun n => if n == i.val then .input (argument p) p.width else r n
-    | _ => r) (fun _ => .unknown)
-  {pc,regs,xmm := vec,code := if stale then .stale else .word (.lit 0),diagnostic := stale}
+  let regs := abi.inputs.foldl intArg base
+  let vec := abi.inputs.foldl vecArg (fun _ => .unknown)
+  {pc,regs,xmm := vec,cells := reserved stale,
+    code := if stale then .stale else .word (.lit 0),diagnostic := stale}
 
 namespace File
 
@@ -92,20 +108,22 @@ def gp (s : File) (i : Nat) := if i == 4 then Value.stack s.sp else s.regs i
 def set (s : File) (i : Nat) (v : Value) :=
   {s with regs := fun j => if j == i then v else s.regs j}
 
-def put (s : File) (i w : Nat) (high : Bool) (v : Value) : Option File := do
-  guard (i != 4)
-  if w == 64 then return s.set i v
-  let v ← v.narrow w
-  if w == 32 then return s.set i v
+def patch (s : File) (i w : Nat) (high : Bool) (v : Value) : Option File := do
   let .word x := v | none
   let .word old := s.regs i | none
-  return s.set i (.word (.put w high old x))
+  return s.set i (.word (.put w high old (x.low w)))
+
+def put (s : File) (i w : Nat) (high : Bool) (v : Value) : Option File := do
+  guard (i ≠ 4 ∧ i < 16 ∧ (w = 64 ∨ w = 32 ∨ w = 16 ∨ w = 8) ∧ (high → w = 8))
+  if w == 64 then return s.set i v
+  if w == 32 then return s.set i (← v.narrow w)
+  s.patch i w high v
 
 theorem splice {s : File} (ok : s.put i w h (.word x) = some u) (small : w < 32)
     (old : s.regs i = .word a) :
     u.regs i = .word (.put w h a (x.low w)) := by
   have ne : w ≠ 64 := Nat.ne_of_lt (Nat.lt_trans small (by decide))
-  simp only [put,guard,Nat.beq_eq_true_eq,ne,Nat.ne_of_lt small,ite_false,Value.narrow,old] at ok
+  simp only [put,guard,Nat.beq_eq_true_eq,ne,Nat.ne_of_lt small,ite_false,patch,old] at ok
   split at ok
   · cases ok; exact ite_eq_left (Nat.beq_eq_true_eq _ _ |>.mpr rfl)
   · contradiction
@@ -123,32 +141,32 @@ def clobber (s : File) :=
 def pointer (s : File) (a : Address) : Option Value := do
   guard a.index.isNone
   if a.rip then return .image (Word.wrap 64 (s.pc + a.offset))
-  match s.gp (← a.base) with
+  let j ← a.base
+  guard (j < 16)
+  match s.gp j with
   | .stack i => return .stack (i+a.offset)
   | .tls i => return .tls (i+a.offset)
   | _ => none
 
-def load (s : File) (v : Value) (w : Nat) : Option Value := do
-  match v with
-  | .stack i =>
-    let c ← s.cells.find? fun c => decide (c.addr = i) && c.width == w
-    return c.data
-  | .tls i =>
-    if i = 0x430 ∧ w = 32 then return s.code
-    if i = 0x434 ∧ w = 8 then return .word (.lit 0)
-    if i = 0x488 ∧ w = 64 then return s.parent
-    if i = 0x5b8 ∧ w = 32 ∧ s.depthOK then return .depth
-    if i = 0x5bc ∧ w = 32 then return .upper
-    none
+def lookup (s : File) (i : Int) (w : Nat) : Option Value := do
+  let c ← s.cells.find? fun c => decide (c.addr = i) && c.width == w
+  return c.data
+
+def slot : Value → Option Int
+  | .stack i => if i < 0 then some i else none
+  | .tls i => if 0 < i then some i else none
   | _ => none
 
-def save (s : File) (dst : Value) (w : Nat) (v : Value) : Option File := do
+def load (s : File) (v : Value) (w : Nat) : Option Value := do
+  s.lookup (← slot v) w
+
+def update (s : File) (dst : Value) (w : Nat) (v : Value) : Option File := do
   match dst with
   | .stack i =>
     let cell : Cell := ⟨i,w,v⟩
-    guard (s.sp ≤ i && cell.endAt ≤ 0 && s.jump.all fun j =>
-      cell.endAt ≤ j.buffer || j.buffer+256 ≤ i)
-    return {s with cells := store s.cells cell}
+    guard (-4096 ≤ i ∧ s.sp ≤ i ∧ cell.endAt ≤ 0 ∧
+      (s.jump.all fun j => cell.endAt ≤ j.buffer || j.buffer+256 ≤ i) = true)
+    return s
   | .tls i =>
     if i = 0x430 ∧ w = 32 then
       guard (s.caught.isNone && decide (v = .word (.lit 0)))
@@ -169,13 +187,33 @@ def save (s : File) (dst : Value) (w : Nat) (v : Value) : Option File := do
     none
   | _ => none
 
+def allocated (i : Int) (w : Nat) : Prop :=
+  (-4096 ≤ i ∧ i < 0 ∧ i + (w/8 : Nat) ≤ 0) ∨ (0 < i ∧ i + (w/8 : Nat) ≤ 0x5c8)
+
+instance (i w) : Decidable (allocated i w) := by unfold allocated; infer_instance
+
+def save (s : File) (dst : Value) (w : Nat) (v : Value) : Option File := do
+  let i ← slot dst
+  guard (allocated i w ∧ (w = 8 ∨ w = 16 ∨ w = 32 ∨ w = 64))
+  let r ← s.update dst w v
+  return {s with
+    cells := store s.cells ⟨i,w,v⟩,code := r.code,diagnostic := r.diagnostic,parent := r.parent,
+    depthOK := r.depthOK,jump := if r.jump.isNone then none else s.jump}
+
+def narrow (s : File) (i w : Nat) : Option Value := do
+  guard (i < 16 ∧ w ≤ 64)
+  (s.gp i).narrow w
+
 def read (s : File) (w : Nat) : Operand → Option Value
   | .imm x n => some (.word (.lit (Word.sext n w x)))
-  | .reg i n false => (s.gp i).narrow n
-  | .reg i _ true => do
+  | .reg i n false => s.narrow i n
+  | .reg i n true => do
+    guard (i < 16 ∧ n = 8)
     let .word x := s.gp i | none
     return .word ((Expr.binary .shr 64 x (.lit 8)).low 8)
-  | .vec i _ => (s.xmm i).narrow w
+  | .vec i _ => do
+    guard (i < 16 ∧ w ≤ 64)
+    (s.xmm i).narrow w
   | .mem a n => do s.load (← s.pointer a) n
   | _ => none
 
@@ -199,6 +237,12 @@ def pop (s : File) (i : Nat) : Option File := do
 
 def saved (s : File) := Regs.saved.all fun i => decide (s.regs i.val = .saved i.val)
 
+def intact (s : File) :=
+  (s.lookup 0x5b8 32 = some .depth ∧ s.lookup 0x5bc 32 = some .upper) ∨
+    s.lookup 0x5b8 64 = some .restored
+
+instance (s : File) : Decidable s.intact := by unfold intact; infer_instance
+
 def bits : Value → Option Expr
   | .word x => some x
   | _ => none
@@ -207,8 +251,10 @@ theorem bits_eq {v : Value} (h : bits v = some x) : v = .word x := by
   cases v <;> cases h; rfl
 
 def report (s : File) (a : ABI) : Option Answer := do
-  guard (decide (s.sp = 0) && s.saved && decide (s.parent = .parent) && s.jump.isNone &&
-    s.depthOK && !s.diagnostic)
+  guard (a.valid && decide (s.sp = 0) && s.saved && decide (s.parent = .parent) && s.jump.isNone &&
+    s.depthOK && !s.diagnostic && decide (s.lookup 0x430 32 = some s.code ∧
+      s.lookup 0x488 64 = some .parent ∧ s.lookup 0x434 8 = some (.word (.lit 0)) ∧
+      (s.caught.isSome = true ∨ s.lookup 0x30 8 = some (.word (.lit 0))) ∧ s.intact))
   let x ← bits (← (if a.vector then s.xmm 0 else s.regs 0).narrow a.width)
   match s.caught with
   | some k =>

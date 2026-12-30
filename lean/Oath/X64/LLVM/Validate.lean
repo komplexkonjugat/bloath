@@ -1,4 +1,4 @@
-import Oath.X64.LLVM.Progress
+import Oath.X64.LLVM.Refinement
 import Oath.Ground.Composition
 
 /- Scalar translation validation. The compact sidecar can index the
@@ -90,8 +90,19 @@ structure Correspondence (bir : V31.Bytes) (elf : Bytes) (name : Octets) (c : Ce
     BIR.Opt.Release.exportAt c.source (c.source.entry,name.map UInt8.toNat) =
       some (entry c.source.entry name c.abi)
   bound : Target.Bound elf name c.image.elf
+  isolated : ∀ s ∈ c.image.elf.exports, s.name ≠ name →
+    apart c.image.elf.entry.value c.image.elf.entry.size s.value s.size = true
   complete : Stream.Partition c.image.elf.entry.value c.image.elf.body.toList c.image.lines
   getter : c.image.getter = some ()
+  valid : c.abi.valid = true
+  architectural : ∀ b h, b.image = c.image → Arch.Installed b h c.abi →
+    Arch.Refines c.source name b h c.abi
+  -- If an optimized entry returns the original bits in place of one
+  -- of the four neutral arithmetic results, that input must be quiet.
+  elision : ∀ stale t u ρ fmt x op reply, sourceTree c.source c.abi = some t →
+    Target.tree c.image c.abi stale = some u → x < 2^fmt.width →
+    t.eval ρ = .normal (choose fmt (Neutral.result fmt x op) reply) →
+    u.eval ρ = .normal x → Neutral.domain fmt x = true
   live : ∀ w stale, Ground.Eventually (Ground.must (GroundProgress.Edge c.image c.abi w stale))
     (fun y => GroundProgress.safe c.image c.abi stale y ∧ ∃ o, GroundProgress.out w y o) .enter
   paths : ∀ w stale n y o, Ground.Path (GroundProgress.Edge c.image c.abi w stale) .enter n y →
@@ -103,11 +114,20 @@ structure Correspondence (bir : V31.Bytes) (elf : Bytes) (name : Octets) (c : Ce
 theorem sound (ok : check bir elf name sidecar = some c) :
     Correspondence bir elf name c := by
   have h := (checked ok).1
-  obtain ⟨_,linux,f,mem,id,key,ex,_⟩ := selected h.selected
+  obtain ⟨_,linux,f,mem,id,key,ex,sg,_,params,res,vec⟩ := selected h.selected
+  have valid := valid_result res
+  rw [params,vec] at valid
   obtain ⟨_,file,part,_,getter⟩ := Target.decoded h.file
-  exact ⟨h,Option.map_eq_some_iff.mpr ⟨_,h.decoded,rfl⟩,linux,⟨f,mem,id,key,ex⟩,file,part,getter,
+  refine ⟨h,Option.map_eq_some_iff.mpr ⟨_,h.decoded,rfl⟩,linux,⟨f,mem,id,key,ex⟩,file,
+    fun _ => Target.siblings file,part,getter,valid,?_,?_,
     fun w stale => GroundProgress.total (h.target stale) w,
     fun _ stale _ _ _ path stop mode => GroundProgress.agree h.source (h.target stale) path stop mode name⟩
+  · intro b host image init
+    exact Arch.refinement (h.file.trans (congrArg some image.symm)) init h.source
+      (by rw [image]; exact h.target _)
+  · intro stale t u ρ fmt x op reply src dst small neutral copy
+    rw [same_tree h src dst,copy] at neutral
+    exact elision_domain small (Outcome.normal.inj neutral.symm)
 
 theorem validated (ok : validate bir elf name sidecar = true) :
     ∃ c, check bir elf name = some c ∧ Correspondence bir elf name c := by

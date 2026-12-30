@@ -1,4 +1,5 @@
 import Oath.X64.LLVM.Validate
+import Oath.X64.LLVM.Contract
 import Oath.X64.LLVM.ISA
 import Oath.X64.NumericFlow
 
@@ -12,63 +13,9 @@ open Oath.X64.LLVM.Target (Image)
 open Ground (Path)
 set_option backward.match.sparseCases false
 
-structure Host where
-  tls : Nat
-  setjmp : Nat
-  volatile : Nat → Volatile
-
-def Host.slots (h : Host) : TrapSlots := ⟨⟨h.tls,0x5c8⟩,0x488,0x434,0x430⟩
-
-structure State where
-  cpu : Machine
-  saved : Option Continuation := none
-  serial : Nat := 0
-  calls : Nat := 0
-  done : Bool := false
-
-def service (e : Image) (h : Host) (l : Line) (s : State) : Option State := do
-  let m := s.cpu
-  let v := h.volatile s.calls
-  let next ← (m.core.ret 0).toOption
-  let sp ← next.regs.read GP.rsp
-  guard (SysV.beforeCall sp && next.pc == l.pc+l.inst.length)
-  let arg ← next.regs.read GP.rdi
-  let t ← h.slots.read next.mem
-  let c : Continuation := ⟨arg,t.jump,next.pc,next.regs⟩
-  let r := {s with calls := s.calls+1,cpu := c.resume m false v}
-  match l.edge with
-  | .indirect p =>
-    guard (e.service p "_setjmp" && m.core.pc == h.setjmp &&
-      decide (m.core.mem.load p 8 = some h.setjmp))
-    guard (!t.inTrap && t.code == 0 && t.jump != arg && sp ≤ arg && arg%16 == 0 &&
-      arg+256 < 2^64 && s.saved.isNone)
-    return {r with saved := some c}
-  | .call p =>
-    guard (m.core.pc = p)
-    if e.service p "__tls_get_addr" true then
-      guard (e.moduleAt arg)
-      return {r with cpu := {r.cpu with core := r.cpu.core.put GP.rax h.tls}}
-    if (e.blame p).isSome then
-      let _ ← e.stringAt arg
-      let _ ← e.stringAt (← next.regs.read GP.rsi)
-      return {r with cpu := {r.cpu with core := r.cpu.core.put GP.rax (v.gp GP.rax).toNat}}
-    e.record arg
-    let tag ← e.trap p
-    let j ← s.saved
-    return {r with cpu := ← j.longjmp h.slots m tag v,saved := none}
-  | _ => none
-
-def finish (e : Image) (h : Host) (l : Line) (s : State) : Option State :=
-  if l.inst.calls then service e h l s
-  else some {s with done := Target.isReturn l.inst.operation.name}
-
 def reply (ρ : Inputs) (n : Nat) : Plan → Option Nat
   | .exact _ => none
   | .produce p => some (choose p.format p.usual (ρ.reply n))
-
-def count : Plan → Nat
-  | .exact _ => 0
-  | .produce _ => 1
 
 def code (ls : List Line) (s : State) : Option Line := do
   let l ← ls.find? (fun l => l.pc == s.cpu.core.pc)
@@ -82,15 +29,8 @@ def issue (e : Image) (h : Host) (ls : List Line) (ρ : Inputs) (s : State) : Op
   let m ← p.answer (reply ρ s.serial p)
   finish e h l {s with cpu := m,serial := s.serial+count p}
 
--- A transition records the executed instruction, the architectural step
--- and the post-call contract separately. A payload cannot invent a step.
-def Edge (e : Image) (h : Host) (ls : List Line) (s t : State) : Prop :=
-  ∃ l ∈ ls, s.cpu.core.pc = l.pc ∧ s.cpu.core.mem.fetch l.pc = some l.inst ∧
-    ∃ p m, s.cpu.issue = .ok p ∧ s.cpu.Step m ∧
-      finish e h l {s with cpu := m,serial := s.serial+count p} = some t
-
 theorem fetched (hit : code ls s = some l) :
-    l ∈ ls ∧ s.cpu.core.pc = l.pc ∧ s.cpu.core.mem.fetch l.pc = some l.inst := by
+    s.done = false ∧ l ∈ ls ∧ s.cpu.core.pc = l.pc ∧ s.cpu.core.mem.fetch l.pc = some l.inst := by
   obtain ⟨u,find,ok⟩ := Option.bind_eq_some_iff.mp hit
   simp only [guard] at ok
   split at ok
@@ -98,7 +38,8 @@ theorem fetched (hit : code ls s = some l) :
     cases ok
     have bytes := of_decide_eq_true (Bool.and_eq_true_iff.mp valid).2
     have here := List.find?_some find
-    refine ⟨List.mem_of_find?_eq_some find,(Nat.eq_of_beq_eq_true here).symm,
+    refine ⟨by simpa only [Bool.not_eq_true'] using (Bool.and_eq_true_iff.mp valid).1,
+      List.mem_of_find?_eq_some find,(Nat.eq_of_beq_eq_true here).symm,
       ByteMap.fetch_iff.mpr (ByteMap.window_exec (n := (encode l.inst).length) (rest := []) ?_)⟩
     rw [List.append_nil]
     exact bytes
@@ -108,10 +49,10 @@ theorem stepped (hit : issue e h ls ρ s = some t) : Edge e h ls s t := by
   obtain ⟨l,line,hit⟩ := Option.bind_eq_some_iff.mp hit
   obtain ⟨p,op,hit⟩ := Option.bind_eq_some_iff.mp hit
   obtain ⟨m,answer,post⟩ := Option.bind_eq_some_iff.mp hit
-  obtain ⟨mem,pc,read⟩ := fetched line
+  obtain ⟨live,mem,pc,read⟩ := fetched line
   have plan : s.cpu.issue = .ok p := by
     cases eq : s.cpu.issue <;> rw [eq] at op <;> cases op; rfl
-  exact ⟨l,mem,pc,read,p,m,plan,⟨p,plan,Plan.answer_iff.mpr ⟨_,answer⟩⟩,post⟩
+  exact ⟨live,l,mem,pc,read,p,m,plan,⟨p,plan,Plan.answer_iff.mpr ⟨_,answer⟩⟩,post⟩
 
 def run (e : Image) (h : Host) (ls : List Line) (ρ : Inputs) : Nat → State → Option Machine
   | 0,s => if s.done then some s.cpu else none
@@ -166,24 +107,24 @@ theorem getter (ok : get e h m = some n) :
   exact ⟨g,bs,ls,sp,_,out,found,read,lines,stack,rfl,ran path,by assumption,ok⟩
 
 def registers (a : ABI) (ρ : Inputs) (m : Machine) :=
-  Structural.Numeric.inputs m a.inputs (a.inputs.map fun p => (argument p).eval ρ)
-
-def value (a : ABI) (m : Machine) : Option Nat :=
-  if a.vector then SysV.Result.xmm0.read m a.width else m.core.regs.read GP.rax a.width
+  a.valid && Structural.Numeric.inputs m a.inputs (a.inputs.map fun p => (argument p).eval ρ)
 
 structure Result where
   cpu : Machine
   answer : Outcome
 
-/- Keep the concrete replay independent of the source tree. At each PC
-   check the register projections that the symbolic file still knows,
-   including low lanes and partial registers. At RET read the actual
+/- Keep the concrete replay independent of the source tree. Check every
+   live cell and known register and flag projection. At RET read the actual
    result register and TLS. No expected result is passed to the runner. -/
 open Oath.X64.LLVM.Target (File Value)
 open GroundProgress (Point)
 
 def represents (h : Host) (ρ : Inputs) (m : Machine) (raw : Option Nat) : Value → Bool
-  | .unknown | .upper | .shifted | .restored | .depth => true
+  | .unknown => raw.isSome
+  | .depth => raw.any fun v => decide (m.core.mem.load (h.tls+0x5b8) 4 = some v)
+  | .upper => raw.any fun v => decide (m.core.mem.load (h.tls+0x5bc) 4 = some v)
+  | .shifted => (m.core.mem.load (h.tls+0x5bc) 4).any fun v => decide (raw = some (v*2^32))
+  | .restored => raw.any fun v => decide (m.core.mem.load (h.tls+0x5b8) 8 = some v)
   | .word x => decide (raw = some (x.eval ρ))
   | .input x w => raw.any fun v => v%2^w == x.eval ρ
   | .saved i => (State.index i).toOption.any fun r => decide (m.core.regs.read r = raw)
@@ -191,11 +132,16 @@ def represents (h : Host) (ρ : Inputs) (m : Machine) (raw : Option Nat) : Value
   | .tls i => decide (raw = some (Word.wrap 64 (h.tls+i)))
   | .image p => decide (raw = some p)
   | .parent => (h.slots.read m.core.mem).any fun t => decide (raw = some t.jump)
-  | .stale => raw.any (· != 0)
+  | .stale => (h.slots.read m.core.mem).any fun t => t.code != 0 && decide (raw = some t.code)
 
 def synchronized (h : Host) (ρ : Inputs) (m : Machine) (f : File) (s : State) :=
   let regs := s.cpu.core.regs
-  s.cpu.core.pc == f.pc && s.serial == f.serial &&
+  s.cpu.core.pc == f.pc && s.serial == f.serial && MXCSR.valid s.cpu.mxcsr &&
+  ((List.range 8).all fun i => (f.flags.predicate i).all fun x =>
+    decide ((s.cpu.core.flags.test i).map Bool.toNat = some (x.eval ρ))) &&
+  ((m.core.regs.read GP.rsp).any fun sp => f.cells.all fun c =>
+    let p := Arch.ptr (if c.addr < 0 then sp else h.tls) c.addr
+    represents h ρ m (s.cpu.core.mem.load p (c.width/8)) c.data) &&
   represents h ρ m (regs.read GP.rsp) (.stack f.sp) &&
   (List.finRange 16).all fun i =>
     represents h ρ m (regs.read i) (f.regs i.val) &&

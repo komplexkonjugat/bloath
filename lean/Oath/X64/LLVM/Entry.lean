@@ -18,16 +18,28 @@ structure ABI where
 def param (p : Input) := (p.slot,Param.word p.width)
 def argument (p : Input) := Expr.arg p.slot p.width
 
-def result (m : V31.Module) (fn : V31.Function) (sg : Signature) : Option Nat := do
-  guard (sg.params.all fun p => [1,8,16,32,64].contains p.width &&
-    match p.channel with | .stack _ => false | _ => true)
-  let width ← match ← V31.nth m.types fn.result with
+-- A one-bit BIR word does not describe the required padding in AL or
+-- DIL. Keep booleans internal until the entire byte has an ABI rule.
+def ABI.valid (a : ABI) :=
+  (if a.vector then [32,64] else [8,16,32,64]).contains a.width &&
+    a.inputs.all fun p => [8,16,32,64].contains p.width &&
+      match p.channel with | .stack _ => false | _ => true
+
+def resultWidth (m : V31.Module) (fn : V31.Function) : Option Nat := do
+  match ← V31.nth m.types fn.result with
     | .number t => some t.bits
-    | .boolean => some 1
     | .float w => do guard (FP.ofWidth w).isSome; pure w
     | _ => none
-  guard ([1,8,16,32,64].contains width)
-  return width
+
+def result (m : V31.Module) (fn : V31.Function) (sg : Signature) : Option Nat := do
+  let width ← resultWidth m fn
+  Option.guard (fun w => ABI.valid ⟨sg.params,w,sg.result.isSome⟩) width
+
+theorem valid_result (ok : result m fn sg = some w) :
+    ABI.valid ⟨sg.params,w,sg.result.isSome⟩ = true := by
+  obtain ⟨_,_,ok⟩ := Option.bind_eq_some_iff.mp ok
+  obtain ⟨rfl,valid⟩ := Option.guard_eq_some_iff.mp ok
+  exact valid
 
 def entry (id : Nat) (name : Octets) (a : ABI) : Export :=
   ⟨id,name.map UInt8.toNat,a.inputs.map param⟩
