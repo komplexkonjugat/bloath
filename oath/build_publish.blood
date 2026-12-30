@@ -197,7 +197,7 @@ priv fn destination_stat(dest: str) -> Option<std.sys.Stat> needs { std.os.Libc,
 // Two builders can compile concurrently. Only the first may replace
 // the file both saw. Reject a changed parent, mode, inode or timestamp
 // as well as late ABI companions, including through a different spelling.
-priv fn Destination.confirm(d: Destination, out: str) -> Option<std.sys.FileId>
+fn Destination.confirm(d: Destination, out: str) -> Option<std.sys.FileId>
     needs { std.os.Libc, std.sys.Fs } fails { Problem }
 {
     let bad = Problem { why: "output changed during build: $out" }
@@ -251,8 +251,16 @@ priv fn Project.link_image(pr: Project, tmp: str, objects: Objects, native: Nati
     image
 }
 
-fn Project.publish(pr: Project, builds: Vec<Objects>, native: NativeInputs, symbols: Option<Vec<str>>, inputs: BuildInputs,
-                   move frozen: Option<FrozenTranslation>) -> Option<(str,str)>
+fn CompiledProject.confirm(c: CompiledProject, pr: Project, id: Option<std.sys.FileId>)
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs } fails { Problem }
+{
+    c.native.confirm(pr,c.native.objects,id)?
+    for objects in c.builds { objects.confirm(pr)? }
+    c.inputs.check_store(id)?
+    c.inputs.confirm(pr,id)?
+}
+
+fn CompiledProject.publish(c: CompiledProject, pr: Project) -> Option<TranslationCapture>
     needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem }
 {
     let d = pr.destination
@@ -264,26 +272,23 @@ fn Project.publish(pr: Project, builds: Vec<Objects>, native: NativeInputs, symb
     let stage = blood.drive_core.link_open_stage_dir(d.parent,.Proof) ?? fail Problem { why: "cannot stage ${pr.out}" }
     defer blood.drive_core.LinkStageDir.cleanup(move stage)
     let names = pr.outputs()
-    if names.len() != builds.len() { fail bad }
+    if names.len() != c.builds.len() { fail bad }
     let dir = std.path.parent_in(std.path.host_flavor(),stage.payload_path(names[0])) ?? fail bad
     let payload = std.os.DirFd.open_dir_nofollow(dir) ?? fail bad
     defer std.os.DirFd.close_quiet(move payload)
     let images: Vec<blood.emit.OutputReceipt> = []
     for i in 0..names.len() {
-        images.push(pr.link_image(stage.payload_path(names[i]),builds[i],native,symbols)?)
+        images.push(pr.link_image(stage.payload_path(names[i]),c.builds[i],c.native,c.symbols)?)
     }
-    native.check_headers(pr,native.objects)?
+    c.native.check_headers(pr,c.native.objects)?
     let lock = blood.drive_core.link_acquire_publish_lock(d.path) ?? fail Problem { why: "cannot lock ${d.path}" }
     defer std.os.close_quiet(move lock)
     let id = d.confirm(pr.out)?
-    native.confirm(pr,native.objects,id)?
-    for objects in builds { objects.confirm(pr)? }
-    inputs.check_store(id)?
-    inputs.confirm(pr,id)?
+    c.confirm(pr,id)?
     let count = names.len()
-    let receipt: Option<(str,str)> = .None
-    if pr.translation != (frozen is .Some) { fail bad }
-    if frozen is .Some(k) {
+    let receipt: Option<TranslationCapture> = .None
+    if pr.translation != (c.frozen is .Some) { fail bad }
+    if c.frozen is .Some(k) {
         if !pr.compare || k.key.target != pr.target.triple() { fail bad }
         count += k.files.len()+2
         receipt = .Some(k.stage(dir,images)?)
@@ -298,17 +303,25 @@ fn Project.publish(pr: Project, builds: Vec<Objects>, native: NativeInputs, symb
     }
     let refused = Problem { why: "cannot publish ${d.path}" }
     if pr.compare {
-        // Move only the verified payload, leaving stage metadata private.
-        let outer = std.os.DirFd.open_dir_nofollow(stage.path) ?? fail bad
-        defer std.os.DirFd.close_quiet(move outer)
-        let leaf = std.path.file_name_in(std.path.host_flavor(),dir) ?? fail bad
-        if (std.sys.Fs.list(dir) ?? fail bad).len() != count ||
-           std.sys.stat_meta(outer.fstatat(leaf,std.os.AT_SYMLINK_NOFOLLOW) ?? fail bad) !=
-           std.sys.stat_meta(payload.fstatat(".",0) ?? fail bad) || d.confirm(pr.out)? is .Some { fail bad }
-        outer.rename_at_bytes(leaf,parent,d.leaf) ?? fail refused
+        pr.commit_directory(stage.path,dir,parent,payload,count)?
     } else {
         if d.confirm(pr.out)? != id { fail bad }
         payload.rename_at_bytes(d.leaf,parent,d.leaf) ?? fail refused
     }
     receipt
+}
+
+// Move only the verified payload, leaving stage metadata private.
+fn Project.commit_directory(pr: Project, stage: str, dir: str, parent: view std.os.DirFd,
+                            payload: view std.os.DirFd, count: u64) needs { std.os.Libc, std.sys.Fs } fails { Problem }
+{
+    let d = pr.destination
+    let bad = Problem { why: "incomplete or changed build output" }
+    let outer = std.os.DirFd.open_dir_nofollow(stage) ?? fail bad
+    defer std.os.DirFd.close_quiet(move outer)
+    let leaf = std.path.file_name_in(std.path.host_flavor(),dir) ?? fail bad
+    if (std.sys.Fs.list(dir) ?? fail bad).len() != count ||
+       std.sys.stat_meta(outer.fstatat(leaf,std.os.AT_SYMLINK_NOFOLLOW) ?? fail bad) !=
+       std.sys.stat_meta(payload.fstatat(".",0) ?? fail bad) || d.confirm(pr.out)? is .Some { fail bad }
+    outer.rename_at_bytes(leaf,parent,d.leaf) ?? fail Problem { why: "cannot publish ${d.path}" }
 }

@@ -9,6 +9,7 @@ struct CheckedBuild {
     details: str = ""
     captures: Vec<CheckedUnit> = []
     runtime: Vec<str> = []
+    pinned: Option<Report> = .None
 }
 
 priv struct BuildFunction {
@@ -219,6 +220,7 @@ priv fn CheckedBuild.authorize(mut checked: CheckedBuild, pr: Project, move p: P
     checked.checked += 1
     if pr.translation {
         let verified = if host is .Some(h) { h } else { p }
+        if baseline is .Some { checked.pinned = .Some(report.clone()) }
         checked.captures.push(CheckedUnit {
             id, name: p.target.clone(), target: verified.platform.clone(), total: true,
             subject: verified.key.hex(), oath_hash: report.oath_hash.clone(),

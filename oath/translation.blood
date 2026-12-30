@@ -115,8 +115,10 @@ priv fn staged_bytes(dir: str, file: str, len: u64) -> std.bytes.Bytes needs { s
     std.sys.Fs.read_regular_bounded(path,len) ?? fail bad
 }
 
+struct TranslationCapture { key: str, receipt: str, report: TranslationReport }
+
 fn FrozenTranslation.stage(frozen: FrozenTranslation, dir: str, images: Vec<blood.emit.OutputReceipt>)
-    -> (str,str) needs { std.sys.Fs } fails { Problem }
+    -> TranslationCapture needs { std.sys.Fs } fails { Problem }
 {
     let bad = Problem { why: "cannot stage translation inputs" }
     let k = frozen.key
@@ -137,5 +139,14 @@ fn FrozenTranslation.stage(frozen: FrozenTranslation, dir: str, images: Vec<bloo
     let actual = staged_bytes(dir,"translation-key.json",key.len)?
     let completion = staged_bytes(dir,"translation.json",receipt.len)?
     k.join(a,b,actual.view_of(),completion.view_of())?
-    (sha(key),sha(receipt))
+    let row = GroundTarget { target: k.target.clone(), route: "llvm", key_sha256: sha(key),
+                              artifact_sha256: b.sha256.clone() }
+    for leaf in k.leaves {
+        row.leaves.push(GroundLeaf { function: leaf.function.clone(), symbol: leaf.symbol.clone(), entry: leaf.symbol.clone(),
+            authorization: leaf.authorization.clone(), edits: leaf.release.batch.len(),
+            original_sha256: leaf.verified.original_sha256.clone(), candidate_sha256: leaf.verified.candidate_sha256.clone(),
+            release_sha256: leaf.release.original_sha256.clone(), optimized_sha256: leaf.release.candidate_sha256.clone() })
+    }
+    row.finish("capture only; independent replay was not requested")
+    TranslationCapture { key: row.key_sha256.clone(), receipt: sha(receipt), report: TranslationReport { targets: [move row] } }
 }

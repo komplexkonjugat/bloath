@@ -1,0 +1,114 @@
+/// Establish the bridge from this invocation's selected checkout to the
+/// public input of the independent checker. A valid replay of another
+/// source tree, export or reference graph cannot discharge the request.
+namespace oath
+
+fn GroundOffer.sources(g: GroundOffer, input: Capture, target: Target, lock: OathLock)
+    needs { std.os.Libc, std.sys.Fs } fails { Problem }
+{
+    let bad = Problem { why: "ground selection differs from the selected source or oath.lock" }
+    if g.function != target.name || !target.marked && target.pin is .None ||
+       (target.pin is .Some) != (g.mode == "reference") { fail bad }
+    if target.pin is .Some(i) {
+        if i >= lock.entries.len() || lock.entries[i].function != target.name ||
+           g.pin.text("oath.lock")? != "${std.json.encode(lock)}\n" ||
+           g.pin.text("oath.hash")? != lock.entries[i].signature.oath_hash { fail bad }
+    }
+    if input.single_file {
+        let name = std.path.file_name_in(std.path.host_flavor(),input.original) ?? fail bad
+        let text = g.pin.text("source.0")?
+        if g.header.len() != 8 || g.header[7] != name || g.header[2] != target.name ||
+           input.held.get_cloned("main.blood") != .Some(blood.query.as_digest(blood.ingest.source_digest(text))) ||
+           read_source(input.original)? != text { fail bad }
+        return
+    }
+    // Both ground CLIs currently select one closed word entry. Do not
+    // project a workspace or silently omit files from its package graph.
+    if input.multi_package || input.local_std { fail bad }
+    let disk = blood.drive_core.system_disk()
+    let current = discover_sources(mut disk,input.root)?
+    if current.files.len() != input.held.len() || current.files.any(|f| !input.held.contains(f.path)) { fail bad }
+    let manifest = read_source("${input.root}/package.blood")?
+    let pkg = blood.drive_core.pkg_decode(manifest) ?? fail bad
+    let standalone = pkg.name == "oath_input" && g.header[2] == target.name && input.held.len() == 1
+    if !standalone && g.header[2] != "${pkg.name}:${target.name}" { fail bad }
+    let seen = Set.new<str>()
+    let descriptor = false
+    for i in 7..g.header.len() {
+        let path = g.header[i]
+        let text = g.pin.text("source.${i-7}")?
+        if path == "package.blood" {
+            if descriptor || text != manifest { fail bad }
+            descriptor = true
+            continue
+        }
+        if !safe_snapshot_path(path) || !seen.insert(path.clone()) ||
+           input.held.get_cloned(path) != .Some(blood.query.as_digest(blood.ingest.source_digest(text))) ||
+           read_source("${input.root}/$path")? != text { fail bad }
+    }
+    if seen.len() != input.held.len() || !descriptor && !standalone { fail bad }
+}
+
+fn GroundOffer.reference(g: GroundOffer, r: Report) fails { Problem } {
+    let bad = Problem { why: "ground reference differs from the checked source graph" }
+    let a = r.reference ?? fail bad
+    let graph = r.graph ?? fail bad
+    if r.mode != "reference" || a.file != "oath.lock" || r.oath_hash != g.pin.text("oath.hash")? ||
+       blood.digest("oath.bir.v1",g.pin.get("original.bir")?.view_of()).hex() != r.bir ||
+       blood.digest("oath.bir.v1",g.pin.get("reference.bir")?.view_of()).hex() != a.bir ||
+       sha(g.pin.get("statements.ogs")?.view_of()) != graph.ogs_sha256 ||
+       sha(g.delivery.get("proof.ogp")?.view_of()) != graph.ogp_sha256 { fail bad }
+}
+
+// Contract proofs use the Report ABI. Safety plans use a Library image.
+// Take the latter from the *same* selected closure, before any edits.
+fn ground_library(mut batch: Checkout, name: str) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
+    let bad = Problem { why: "missing selected host Library entry" }
+    let root = batch.entry(name) ?? fail bad
+    let link = batch.read.cs.selected_link(root) ?? fail bad
+    let prog = batch.read.cs.closed_with_link(root,link) ?? fail bad
+    let .Main { entry_unit, .. } = prog.entry else { fail bad }
+    safety_link(prog,entry_unit)?
+}
+
+fn audit_translation(opt: Options, report: Report, mut batch: Checkout, input: Capture,
+                     target: Target, lock: OathLock, db: str) -> TranslationReport
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process }
+{
+    let audit = ground_report(opt.ground,"not checked")
+    let offers: Vec<GroundOffer> = []
+    for i in 0..opt.ground.len() {
+        try {
+            let g = opt.ground[i].open(mut audit.targets[i])?
+            g.sources(input,target,lock)?
+            if g.mode == "reference" {
+                g.reference(report)?
+            } else if !(report.mode is "safety" | "contract") || report.oath_hash != "" ||
+                      ground_library(mut batch,target.name)? != g.pin.get("original.bir")? {
+                fail Problem { why: "ground safety plan differs from the selected host entry" }
+            }
+            let work = "$db-ground-$i"
+            std.sys.Fs.create_dir_mode(work,448) ?? fail Problem { why: "cannot stage independent replay" }
+            g.replay(work,report.cached || opt.evidence is .Some)?
+            offers.push(move g)
+            audit.targets[i].finish("")
+        } catch { Problem { why } => audit.targets[i].finish(why) }
+    }
+    // Do not report the first target as current if the source, lock or
+    // delivery changed during the second replay.
+    for g in offers {
+        try {
+            g.confirm()?
+            if read_lock(lock_root(opt.file)?)?.checksum != lock.checksum {
+                fail Problem { why: "oath.lock changed during translation replay" }
+            }
+            g.sources(input,target,lock)?
+        } catch {
+            Problem { why } => {
+                for row in mut audit.targets { if row.target == g.request.target { row.finish(why) } }
+            }
+        }
+    }
+    let _ = audit.complete()
+    audit
+}

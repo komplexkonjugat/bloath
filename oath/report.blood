@@ -79,6 +79,8 @@ struct Report {
     optimization: Option<Optimization> = .None
     @std.Json(omit_empty: true)
     safety: Option<SafetyReview> = .None
+    @std.Json(omit_empty: true)
+    translation: Option<TranslationReport> = .None
 }
 
 fn Report.identify(mut r: Report, p: Program) {
@@ -108,6 +110,7 @@ fn Report.accept(mut r: Report, move result: Verdict) {
 }
 
 fn Report.code(r: Report) -> u8 {
+    if r.translation is .Some(t) && t.status != "VALIDATED" { return 2 }
     if r.proof is .Some || r.safety is .Some && r.verdict == "PROVED" { 0 }
     else if r.counterexample is .Some { 1 } else { 2 }
 }
@@ -180,6 +183,7 @@ fn Report.render(r: Report) -> str {
     if r.evidence != "" { out = "$out  evidence    ${r.evidence}\n" }
     if r.costs is .Some(c) { out = "$out${c.render()}" }
     if r.optimization is .Some(o) { out.push(o.render()) }
+    if r.translation is .Some(t) { out.push(t.render()) }
     if r.goals != "" { out = "$out\n${r.goals}" }
     out
 }

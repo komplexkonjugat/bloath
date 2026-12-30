@@ -1,0 +1,157 @@
+/// Build each required target privately from the actual checked closure.
+/// Only after every replay has succeeded may the selected files move into
+/// the destination. A declined LLVM offer stays in the private work area.
+namespace oath
+
+struct GroundBuild {
+    project: Project
+    compiled: CompiledProject
+    offer: GroundOffer
+}
+
+fn GroundOffer.bind_build(g: GroundOffer, pr: Project, c: CompiledProject, mut tool: Compiler)
+    needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
+{
+    let bad = Problem { why: "ground selection differs from the frozen build or release batch" }
+    let frozen = c.frozen ?? fail bad
+    let k = frozen.key
+    if k.target != g.request.target || k.exports != [g.symbol.clone()] ||
+       k.leaves.len() != 1 || frozen.files.len() != 4 { fail bad }
+    let leaf = k.leaves[0]
+    if leaf.function != g.function || leaf.symbol != g.symbol ||
+       frozen.files[2].bytes != g.pin.get("release.bir")? || frozen.files[3].bytes != g.pin.get("optimized.bir")? ||
+       g.pin.text("batch")? != std.text.join(["${e.site.label()}\n" for e in leaf.release.batch],"") { fail bad }
+    let input = capture_path(pr.root,pr.work)?
+    if !input.matches(c.inputs.observed) { fail bad }
+    let targets = input.select(.Edit,c.inputs.lock,g.function)?
+    if targets.len() != 1 { fail bad }
+    g.sources(input,targets[0],c.inputs.lock)?
+    if g.mode == "reference" {
+        if frozen.files[0].bytes != g.pin.get("original.bir")? ||
+           frozen.files[1].bytes != g.pin.get("edited.bir")? { fail bad }
+        g.reference(c.pinned ?? fail bad)?
+    } else {
+        // The target build can have a Report proof or a target-specific
+        // safety link. Replay takes the host Library link of this entry.
+        let batch = tool.prepare(input,"${pr.work}/ground-host",targets)?
+        defer batch.read.cs.close()
+        if ground_library(mut batch,g.function)? != g.pin.get("original.bir")? { fail bad }
+    }
+}
+
+fn GroundOffer.bind_images(g: GroundOffer, dir: str) needs { std.sys.Fs } fails { Problem } {
+    let bad = Problem { why: "ground artifact differs from this build's linked bytes" }
+    let web = g.request.target == GROUND_WEB
+    let ext = if web { "wasm" } else { "so" }
+    let name = if g.route == "llvm" { "entry.$ext" } else { "declined.$ext" }
+    if g.route == "llvm" || g.pin.files.any(|f| f.name == name) {
+        let raw = std.sys.Fs.read_regular_bounded("$dir/optimized.$ext",64*1024*1024) ?? fail bad
+        if !std.bytes.eq(raw.view_of(),g.pin.get(name)?.view_of()) { fail bad }
+    }
+    if web {
+        let raw = std.sys.Fs.read_regular_bounded("$dir/baseline.wasm",64*1024*1024) ?? fail bad
+        if !std.bytes.eq(raw.view_of(),g.pin.get("baseline.wasm")?.view_of()) { fail bad }
+    }
+}
+
+priv fn ground_target(request: GroundRequest, args: blood.drive.CliInvocation, work: str,
+                      mut tool: Compiler, explain: bool, explicit_emit: bool, mut row: GroundTarget)
+    -> GroundBuild needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem, BuildRefuted }
+{
+    let bad = Problem { why: "cannot stage required translation" }
+    std.sys.Fs.create_dir_mode(work,448) ?? fail bad
+    let offer = request.open(mut row)?
+    let inv = args.clone()
+    inv.db = "$work/db"
+    let pr = resolve_project(mut inv,work,tool.lib.dir,explain,true,explicit_emit,true,request.target)?
+    let c = pr.compile_project(inv,mut tool)?
+    offer.bind_build(pr,c,mut tool)?
+    let private = pr.clone()
+    private.out = "$work/linked"
+    private.destination = build_destination(private.out,tool.lib.dir,c.inputs.cache)?
+    let receipt = c.publish(private)? ?? fail bad
+    row.capture_key_sha256 = receipt.key
+    offer.bind_images(private.out)?
+    offer.replay(work,false)?
+    GroundBuild { project: pr, compiled: c, offer }
+}
+
+priv fn install_ground(builds: Vec<GroundBuild>, files: Vec<OptFile>)
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs } fails { Problem }
+{
+    let pr = builds[0].project
+    let d = pr.destination
+    let bad = Problem { why: "incomplete or changed translation output" }
+    let parent = std.os.DirFd.open_dir_nofollow(d.parent) ?? fail bad
+    defer std.os.DirFd.close_quiet(move parent)
+    if std.sys.stat_meta(parent.fstatat(".",0) ?? fail bad).file_id() != .Some(d.directory) { fail bad }
+    let stage = blood.drive_core.link_open_stage_dir(d.parent,.Proof) ?? fail bad
+    defer blood.drive_core.LinkStageDir.cleanup(move stage)
+    let dir = std.path.parent_in(std.path.host_flavor(),stage.payload_path(files[0].name)) ?? fail bad
+    let payload = std.os.DirFd.open_dir_nofollow(dir) ?? fail bad
+    defer std.os.DirFd.close_quiet(move payload)
+    for f in files { std.sys.Fs.write_atomic(stage.payload_path(f.name),f.bytes.view_of()) ?? fail bad }
+    let lock = blood.drive_core.link_acquire_publish_lock(d.path) ?? fail bad
+    defer std.os.close_quiet(move lock)
+    for b in builds {
+        let p = b.project
+        if p.root != pr.root || p.selection != pr.selection || p.manifest != pr.manifest ||
+           p.destination.directory != d.directory || p.destination.path != d.path ||
+           p.destination.confirm(p.out)? is .Some { fail bad }
+        b.compiled.confirm(p,.None)?
+        b.offer.confirm()?
+    }
+    for f in files {
+        let raw = staged_bytes(dir,f.name,f.bytes.len())?
+        if !std.bytes.eq(raw.view_of(),f.bytes.view_of()) ||
+           std.sys.stat_meta(payload.fstatat(f.name,std.os.AT_SYMLINK_NOFOLLOW) ?? fail bad) !=
+           (std.sys.Fs.lstat(stage.payload_path(f.name)) ?? fail bad) { fail bad }
+    }
+    pr.commit_directory(stage.path,dir,parent,payload,files.len())?
+}
+
+priv fn ground_build(args: blood.drive.CliInvocation, dir: str, mut tool: Compiler, explain: bool,
+                     explicit_emit: bool, required: Vec<GroundRequest>, mut report: BuildReport)
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem }
+{
+    let audit = ground_report(required,"not checked")
+    let builds: Vec<GroundBuild> = []
+    for i in 0..required.len() {
+        try {
+            let b = ground_target(required[i],args,"$dir/target-$i",mut tool,explain,explicit_emit,mut audit.targets[i])?
+            if builds.len() != 0 && builds[0].offer.function != b.offer.function {
+                fail Problem { why: "different functions across required targets" }
+            }
+            builds.push(move b)
+            audit.targets[i].finish("")
+        } catch {
+            BuildRefuted { report: text } => audit.targets[i].finish(text)
+            Problem { why } => audit.targets[i].finish(why)
+        }
+    }
+    if !audit.complete() {
+        report.translation = .Some(move audit)
+        fail Problem { why: "one or more required translations are UNKNOWN" }
+    }
+    let files: Vec<OptFile> = []
+    for b in builds {
+        let g = b.offer
+        let arch = if g.request.target == GROUND_WEB { "wasm32" } else { "x86_64" }
+        files.push(g.artifact.clone())
+        files.push(OptFile { name: "$arch-key.json", bytes: std.bytes.of_str(g.key) })
+        let path = std.path.join(b.project.out,g.artifact.name)
+        report.outputs.push(path.clone())
+        report.details.push("${b.compiled.details}built $path (${g.request.target})\n")
+    }
+    files.push(OptFile { name: "translation.json", bytes: std.bytes.of_str("${std.json.encode(audit)}\n") })
+    report.details.push(audit.render())
+    try { install_ground(builds,files)? } catch {
+        Problem { why } => {
+            audit.status = "UNKNOWN"
+            for row in mut audit.targets { row.finish(why) }
+            report.translation = .Some(move audit)
+            fail Problem { why }
+        }
+    }
+    report.translation = .Some(move audit)
+}
