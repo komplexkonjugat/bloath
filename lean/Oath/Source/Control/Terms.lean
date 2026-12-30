@@ -90,8 +90,8 @@ def iterate (arity label : Nat) (body : Jump → Jump → Term) : Term := fun e 
 
 def whileLoop (arity label : Nat) (cond body : Term) : Term :=
   iterate arity label fun again done => fun e s k =>
-    cond e s fun u c => .test c.value
-      (fun _ => body {e with leave := done,repeatLoop := again} u k) (fun _ => done u)
+    let inner := {e with leave := done,repeatLoop := again}
+    cond inner s fun u c => .test c.value (fun _ => body inner u k) (fun _ => done u)
 
 -- The range bounds are evaluated once, outside the binding. Half-open
 -- ranges compute the successor on entry to the body. Inclusive ranges

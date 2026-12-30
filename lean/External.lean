@@ -627,7 +627,7 @@ def main (args : List String) : IO Unit := do
           "match_edge","forward","termination","Segment.tail","cover","every_stop","divergent_runs",
           "divergence","start","refinement","checked"].all
             (fun n => generic.contains s!"Oath.Source.Control.{n}") &&
-      ["arguments","continuation","ensures","targets","back_edge","wire"].all
+      ["arguments","continuation","ensures","targets","back_edge","wire","condition"].all
         (fun n => generic.contains s!"Refusal.source_control_{n}") do
     throw (IO.userError "incomplete constructive source control simulation or refusal controls")
   unless ["operands_typed","underflow","mismatch","effect_preserves","chosen_lane","scalar_choice",

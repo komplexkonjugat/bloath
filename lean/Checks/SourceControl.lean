@@ -60,6 +60,8 @@ private def casesFor (name : String) : List (List Nat × Outcome) :=
   | "nested" => [([0,2],.returned 1),([3,3],.returned 11),([3,1],.returned 9),
       ([12,255],fault 0 39),([25,0],fault 0 48)]
   | "exit" => [([0,0],fault 5 0),([4,3],.returned 3),([4,4],fault 5 0),([4,6],fault 5 0)]
+  | "condition" => [([0],fault 5 0),([10],.returned 5)]
+  | "innerCondition" => [([0],fault 5 0),([3],.returned 18)]
   | "spin" => [([0],fault 1 11)]
   | _ => []
 
@@ -74,7 +76,7 @@ private def compareRuns (q : Context) (fn : Symbol) (id : Nat) (f : Function)
 private def edit (q : Context) (site : Site) (change : Instruction → Instruction) : Context :=
   {q with code := q.code.map fun (k,i) => (k,if k == site then change i else i)}
 
-private def mutations (name : String) (q : Context) : IO Unit := do
+private def mutations (name : String) (q : Context) (s : Selection) (wire : List Nat) : IO Unit := do
   let bad := fun label q' => require s!"{name}: {label}" (!validates q')
   let atSite := fun b pc a => edit q ⟨0,b,pc⟩ fun i => {i with action := a}
   match name with
@@ -109,6 +111,22 @@ private def mutations (name : String) (q : Context) : IO Unit := do
   | "exit" =>
     bad "continue instead of break" (atSite 10 2 (.jump 1))
     bad "skipped return" (atSite 12 3 (.jump 1))
+  | "condition" => bad "condition break restarts loop" (atSite 4 2 (.jump 1))
+  | "innerCondition" =>
+    -- Both edits still decode and run. The inner break would leave the
+    -- outer loop, and the inner continue would restart the outer test.
+    let some f := q.db.lookup s.entry | throw (IO.userError "missing condition entry")
+    let start := entry 0 f (fun _ => 3) {memory := .empty,mode := .contract}
+    for (block,pc,inner,outer,wrong) in [(8,2,18,2,7),(12,10,5,1,4)] do
+      let site : Site := ⟨0,block,pc⟩
+      let some i := fetch q.code site | throw (IO.userError "missing condition jump")
+      require s!"condition target {block}.{pc}" (i.action == .jump inner && i.stop == i.first+2)
+      let changed := wire.set (i.first+1) outer
+      let some m := Oath.BIR.Generic.V31.decodeModule changed | throw (IO.userError "edited condition link")
+      let p := m.image.code
+      require s!"outer target {block}.{pc}" ((fetch p site).any (·.action == .jump outer) &&
+        (targetRun p 512 start).bind (observation {q with code := p}) == some (.returned wrong) &&
+        !check s changed)
   | "sum" =>
     bad "missing increment" (atSite 4 1 (.copy (.slot 4) (.reg 8) false))
     bad "changed range back edge" (atSite 4 2 (.jump 3))
@@ -146,7 +164,7 @@ private def witness (name : String) (q : Context) (id : Nat) (f : Function) (rep
   let .trap k _ origin blame := want | throw (IO.userError "expected trap")
   let expr ← IO.ofExcept (loc.getObjValAs? String "expression")
   let expected := match name with
-    | "early" | "exit" | "gcd" => "r > 0"
+    | "early" | "exit" | "gcd" | "condition" | "innerCondition" => "r > 0"
     | "caller" => "diff(a, y)"
     | "orderedArgs" => "10 / y"
     | "fib" => "fib(n - 1) + fib(n - 2)"
@@ -182,7 +200,7 @@ private def verify (s : Selection) (name : String) (wire : List Nat) (report : O
       | throw (IO.userError "source stopped spinning")
     let some (.run _,_) := targetRun q.code 512 (entry m.entry f x {memory := .empty,mode := .contract})
       | throw (IO.userError "BIR stopped spinning")
-  mutations name q
+  mutations name q s wire
   if let some text := report then witness name q m.entry f text
 
 def tests : IO Unit := IO.FS.withTempDir fun dir => do
@@ -190,10 +208,12 @@ def tests : IO Unit := IO.FS.withTempDir fun dir => do
   let cmd ← match ← IO.getEnv "OATH_BLOOD" with
     | some path => pure (some path)
     | none => pure (if ← bin.pathExists then some bin.toString else none)
-  let file := "Checks/source/control.blood"
-  let b ← IO.FS.readBinFile file
-  let examples := ["early","caller","orderedArgs","fib","fact","gcd","sum","inclusive","nested","exit","spin"]
+  let examples := ["early","caller","orderedArgs","fib","fact","gcd","sum","inclusive","nested","exit","spin",
+    "condition","innerCondition"]
   for name in examples do
+    let file := if name == "condition" || name == "innerCondition" then "Checks/source/conditions.blood"
+      else "Checks/source/control.blood"
+    let b ← IO.FS.readBinFile file
     let s : Selection := ⟨.linux64,symbol name,[],[("input.blood",b.data.toList.map UInt8.toNat)]⟩
     verify s name (← faultBytes s!"source/{name}") none
     if let some tool := cmd then

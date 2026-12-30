@@ -479,6 +479,22 @@ theorem source_control_wire :
       [("x.blood",Source.bytes "namespace control\npub fn spin(x:u8)->u8 { while x > 0 { continue }\n1 / x }")]⟩
       (fixture% "source/spin") = true := by decide +kernel
 
+local elab "conditionText%" : term => do
+  return Lean.mkStrLit (← IO.FS.readFile "Checks/source/conditions.blood")
+
+private def conditionSource : Source.Selection :=
+  ⟨.linux64,⟨[],[Source.bytes "control",Source.bytes "innerCondition"]⟩,[],
+   [("input.blood",Source.bytes conditionText%)]⟩
+
+private def conditionWire : List Nat := fixture% "source/innerCondition"
+
+-- In the v32 link, 8.2 breaks to block 18 and 12.10 continues to block 5.
+-- Change just the destination byte to the outer exit (2) or header (1).
+theorem source_control_condition :
+    Source.Control.check conditionSource conditionWire = true ∧
+    Source.Control.check conditionSource (conditionWire.set 1197 2) = false ∧
+    Source.Control.check conditionSource (conditionWire.set 1408 1) = false := by decide +kernel
+
 end
 
 section
@@ -3015,6 +3031,7 @@ end Refusal
 #print axioms Refusal.source_control_targets
 #print axioms Refusal.source_control_back_edge
 #print axioms Refusal.source_control_wire
+#print axioms Refusal.source_control_condition
 #print axioms Refusal.x64_saved
 #print axioms Refusal.x64_sentinel
 #print axioms Refusal.x64_trap_code
@@ -3121,6 +3138,7 @@ run_cmd
               ``Refusal.source_control_arguments, ``Refusal.source_control_continuation,
               ``Refusal.source_control_ensures, ``Refusal.source_control_targets,
               ``Refusal.source_control_back_edge, ``Refusal.source_control_wire,
+              ``Refusal.source_control_condition,
               ``Refusal.x64_saved, ``Refusal.x64_sentinel, ``Refusal.x64_trap_code,
               ``Refusal.x64_unwind, ``Refusal.x64_probe,
               ``Refusal.x64_offset, ``Refusal.x64_wrong_code,

@@ -46,7 +46,7 @@ private def shape (jump : Expr) : Nat → Bool → Expr → Option Expr
     | .branch c y z => return .branch (← sub c) (← sub y) (← z.mapM sub)
     | .check c => return .check (← sub c)
     | .ret a => return .ret (← a.mapM sub)
-    | .whileLoop c b => return .whileLoop (← sub c) (← shape jump n true b)
+    | .whileLoop c b => return .whileLoop (← shape jump n true c) (← shape jump n true b)
     | .next [] | .exit none => guard inside; return jump
     | .forLoop (.name k) ty .view (.range lo hi _) b none =>
       -- A pair of arms unifies the bounds before introducing the
