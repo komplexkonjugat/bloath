@@ -90,7 +90,25 @@ test "OCV1 discovery skips denied inputs, false compiler facts and unfinished vi
     let work = 1u64
     assert trace(late,true)?.bounded([73],mut work)? is .None
     let .Refuted(v) = replay(late,contract_counter(late,MAX_SEARCH)?)? else { assert false; return }
-    assert v.trap == "assertion_failed" && v.input[0].value >= 73
+    assert v.trap == "assertion_failed" && v.input[0].value == 73
+}
+
+test "OCV1 orders signed boundaries by magnitude and keeps halving after a confirmed step" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let signed = compile("fn f(x: i64) -> i64 {
+        if x == -50000 { assert false }
+        if x <= -20 { assert x > -20 }
+        x
+    }","f")?
+    let .Refuted(neg) = replay(signed,contract_counter(signed,MAX_SEARCH)?)? else { assert false; return }
+    assert neg.trap == "assertion_failed" && neg.input[0].value == std.u64.MAX-19
+    let square = compile("fn f(x: u64) -> u64 {
+        if x < 100000 && x * x >= 10000 { assert false }
+        0
+    }","f")?
+    let .Refuted(small) = replay(square,contract_counter(square,MAX_SEARCH)?)? else { assert false; return }
+    assert small.trap == "assertion_failed" && small.input[0].value == 1250
 }
 
 test "automatic OCV2 generation rechecks the approved function and refuses excluded points" provide {
@@ -105,6 +123,10 @@ test "automatic OCV2 generation rechecks the approved function and refuses exclu
     let found = frozen_report(p,opt)?
     assert found.witness == [17u64] && found.evidence_format == "OCV2"
     assert found.counterexample is .Some(Violation { expected: .Some(34), observed: .Some(35) })
+    let interval = compile("$head { if x <= 40 && x >= 10 { x + x + 1 } else { x + x } }",opt.target)?
+    let reduced = frozen_report(interval,opt)?
+    assert reduced.witness == [10u64]
+    assert reduced.counterexample is .Some(Violation { expected: .Some(20), observed: .Some(21) })
     for source in ["$head requires x > 0 { x + x }","$head { assert x != 1000001; x + x }"] {
         let q = compile(source,opt.target)?
         assert (try frozen_report(q,opt)) is .Err

@@ -22,10 +22,17 @@ priv fn simpler(n: u64, mask: u64, signed: bool, boundaries: Vec<u64>) -> Vec<u6
         s.add(k)
     }
     for x in boundaries { s.add(x) }
-    for k in [m/2,m-1] {
+    // Round the midpoint up without overflowing at u64::MAX.
+    for k in [m/2+m%2,m-1] {
         if k != 0 { s.add(if negative { mask-(k-1) } else { k }) }
     }
-    [x for x in s.xs if magnitude(x,mask,signed) < m]
+    let candidates = [x for x in s.xs if magnitude(x,mask,signed) < m]
+    candidates.sort_by(|x: u64, y: u64| -> Ordering {
+        let a = magnitude(x,mask,signed)
+        let b = magnitude(y,mask,signed)
+        if a == b { x.cmp(y) } else { a.cmp(b) }
+    })
+    candidates
 }
 
 // OCV1 has no external domain. Check that projecting each supplied word
@@ -75,6 +82,18 @@ fn contract_fault(p: Program, t: Trace, xs: Vec<u64>) -> (Observation,Violation)
     (attribution(t,xs,v,at,false)?,move v)
 }
 
+// A trial only selects candidates for fresh confirmation. For a normal
+// result the caller must also establish a disagreement at the new point.
+fn Observation.matches_trial(fault: Observation, actual: Outcome) -> bool {
+    if actual is .Normal { return fault is .Mismatch }
+    let .Fault { kind: .Some(k), site, caller } = actual else { return false }
+    if k is .RequiresViolation {
+        let call = caller ?? return false
+        return fault == (Observation.Requirement { caller: call, clause: site })
+    }
+    fault == (Observation.Trap { kind: compiler.trap_name(k), function: site.function, origin: site.origin })
+}
+
 fn shrink_contract(p: Program, t: Trace, move xs: Vec<u64>) -> Evidence fails { Problem } {
     let (fault,_) = contract_fault(p,t,xs)?
     let directions = t.directions()
@@ -82,24 +101,21 @@ fn shrink_contract(p: Program, t: Trace, move xs: Vec<u64>) -> Evidence fails { 
     let checks = SHRINK_CHECKS
     let work = OBSERVATION_WORK
     for i in 0..xs.len() {
-        if remaining == 0 || checks == 0 || work == 0 { break }
-        for n in simpler(xs[i],t.input_max(i),t.values[i].signed,directions[i].xs) {
-            if remaining == 0 || checks == 0 || work == 0 { break }
-            remaining -= 1
-            let candidate = xs.clone()
-            candidate[i] = n
-            let .Some(.Fault { kind: .Some(k), site, caller }) = trial(t,candidate,mut work) else { continue }
-            if k is .RequiresViolation {
-                let call = caller ?? continue
-                if fault != (Observation.Requirement { caller: call, clause: site }) { continue }
-            } else if fault != (Observation.Trap { kind: compiler.trap_name(k), function: site.function, origin: site.origin }) {
-                continue
-            }
-            checks -= 1
-            if (try contract_fault(p,t,candidate)) is .Ok((same,_)) && same == fault {
-                xs = move candidate
-                break
-            }
+        while checks != 0 && remaining != 0 && work != 0 {
+            let accepted = for n in simpler(xs[i],t.input_max(i),t.values[i].signed,directions[i].xs) {
+                if remaining == 0 || checks == 0 || work == 0 { break false }
+                remaining -= 1
+                let candidate = xs.clone()
+                candidate[i] = n
+                let actual = trial(t,candidate,mut work) ?? continue
+                if !fault.matches_trial(actual) { continue }
+                checks -= 1
+                if (try contract_fault(p,t,candidate)) is .Ok((same,_)) && same == fault {
+                    xs = move candidate
+                    break true
+                }
+            } else { false }
+            if !accepted { break }
         }
     }
     Evidence { body: encode(p.key,move Claim.Attributed { input: move xs, fault }) }
@@ -128,20 +144,23 @@ fn Approved.shrink(a: Approved, p: Program, t: Trace, move x: Point, key: str) -
     let checks = SHRINK_CHECKS
     let work = OBSERVATION_WORK
     for i in 0..x.input.len() {
-        for n in simpler(x.input[i],t.input_max(i),false,directions[i].xs) {
-            if remaining == 0 || checks == 0 || work == 0 { return x }
-            remaining -= 1
-            let candidate = x.clone()
-            candidate.input[i] = n
-            let observed = trial(t,candidate.input,mut work) ?? continue
-            let args = [ViewArg { ty: .U64, word: k } for k in candidate.input]
-            candidate.expected = search.propose(args,observed) ?? continue
-            if (candidate.expected is .Some) != (x.expected is .Some) { continue }
-            checks -= 1
-            if (try a.check_point(p,t,candidate,key)) is .Ok(other) && first.same(other) {
-                x = move candidate
-                break
-            }
+        while checks != 0 && remaining != 0 && work != 0 {
+            let accepted = for n in simpler(x.input[i],t.input_max(i),false,directions[i].xs) {
+                if remaining == 0 || checks == 0 || work == 0 { return x }
+                remaining -= 1
+                let candidate = x.clone()
+                candidate.input[i] = n
+                let observed = trial(t,candidate.input,mut work) ?? continue
+                if !first.matches_trial(observed) { continue }
+                let args = [ViewArg { ty: .U64, word: k } for k in candidate.input]
+                candidate.expected = search.propose(args,observed) ?? continue
+                checks -= 1
+                if (try a.check_point(p,t,candidate,key)) is .Ok(other) && first.same(other) {
+                    x = move candidate
+                    break true
+                }
+            } else { false }
+            if !accepted { break }
         }
     }
     x

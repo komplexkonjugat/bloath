@@ -152,21 +152,28 @@ fn AdmittedReference.compare(admitted: AdmittedReference, p: Program, q: Program
             // every point. Recheck it and both runs before accepting.
             let checks = SHRINK_CHECKS
             let remaining = SHRINK_TRIALS
+            let work = OBSERVATION_WORK
             let edges = Seeds { hi: b.input_max(0) }
             edges.around(c.domain.lo)
             for edge in b.directions()[0].xs { edges.add(edge) }
-            for x1 in simpler(n,b.input_max(0),false,edges.xs) {
-                if remaining == 0 || checks == 0 { break }
-                remaining -= 1
-                if !c.domain.contains(x1) { continue }
-                checks -= 1
-                let .Ok((other,changed)) = try direct_counter(p,a,q,b,x1,opt,r) else { continue }
-                if !h.observation.same(other.observation) { continue }
-                bind_spec(.Counterexample(.Reference { spec: c, input: x1 }),q,b)?
-                let _ = goal.verify(q,candidate,sig,graph)?
-                h = move other
-                v = move changed
-                break
+            while checks != 0 && remaining != 0 && work != 0 {
+                let accepted = for x1 in simpler(h.input[0].value,edges.hi,false,edges.xs) {
+                    if remaining == 0 || checks == 0 || work == 0 { break false }
+                    remaining -= 1
+                    if !c.domain.contains(x1) { continue }
+                    let .Some(.Normal(expected)) = trial(a,[x1],mut work) else { continue }
+                    let actual = trial(b,[x1],mut work) ?? continue
+                    if !h.observation.matches_trial(actual) || (actual is .Normal(got) && got == expected) { continue }
+                    checks -= 1
+                    let .Ok((other,changed)) = try direct_counter(p,a,q,b,x1,opt,r) else { continue }
+                    if !h.observation.same(other.observation) { continue }
+                    bind_spec(.Counterexample(.Reference { spec: c, input: x1 }),q,b)?
+                    let _ = goal.verify(q,candidate,sig,graph)?
+                    h = move other
+                    v = move changed
+                    break true
+                } else { false }
+                if !accepted { break }
             }
         }
         if supplied is .Some(record) {
