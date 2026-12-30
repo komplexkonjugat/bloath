@@ -8,3 +8,4 @@ import Oath.Wasm.Wrappers.Sound
 import Oath.Wasm.Complete.Sound
 import Oath.Wasm.LLVM.Sound
 import Oath.Wasm.LLVM.Loops.Sound
+import Oath.Wasm.LLVM.Optimized.Sound

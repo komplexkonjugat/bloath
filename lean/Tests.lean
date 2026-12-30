@@ -25,6 +25,7 @@ import Checks.CertificateTests
 import Checks.LoopCertificateTests
 import Checks.SafetyTests
 import Checks.Envelopes
+import Checks.WasmLLVMOptimizedTests
 import Checks.Direct
 import Oath.Examples
 
@@ -241,6 +242,7 @@ def main (args : List String) : IO Unit := IO.FS.withTempDir fun dir => do
   framing r
   graphTests r
   Envelopes.tests
+  Checks.Wasm.Optimized.tests
   Multisite.tests
   Scalars.tests
   Checks.Source.ScalarTests.tests

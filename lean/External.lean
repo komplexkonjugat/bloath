@@ -204,6 +204,7 @@ def main (args : List String) : IO Unit := do
     "Checks.WasmComplete",
     "Checks.WasmLLVM",
     "Checks.WasmLLVMLoops",
+    "Checks.WasmLLVMOptimized",
     "Checks.X64Elf",
     "Checks.X64Decode",
     "Checks.X64Machine",
@@ -771,6 +772,28 @@ def main (args : List String) : IO Unit := do
        ["stride","latch","footprint","midpoint","select","packed","clobber","sidecar","erasedSign"].all
             (fun n => generic.contains s!"Refusal.wasm_loops_{n}") do
     throw (IO.userError "incomplete LLVM Wasm loop correspondence or refusal controls")
+  unless ["On.cut","shifted","minus","xor_byte","xor_zero","xor_comm",
+          "StackIR.beginCall","StackIR.wrote","StackIR.write_eval","Window.patch",
+          "Live.fits","Live.room","Live.inserted","Live.publicStore","Live.transfer",
+          "Context.popAt","Context.writeAt","Context.bulkAt","Context.zeros","Context.clearAt",
+          "Route.path","Route.total","Exit.ret",
+          "Scalar.emit","Scalar.calculation","Scalar.memory","Scalar.leave","Scalar.branch",
+          "Scalar.condition","Scalar.controlMemory","Scalar.unchanged",
+          "Q.small","Q.fit","Q.combine","Q.pair_eval","Q.packed","Q.head","Q.tail","Q.four",
+          "Q.lane","Q.build","Q.digit_lane","Q.band","Q.choose_eval","arith_ok","arith_eval",
+          "blend_bit","blend_eval","bitselect","cmp_bit","cmp_mask","Q.mixed",
+          "D.small","D.fit","D.packed","D.two","D.lane","D.build","D.arith_eval","D.cmp_eval",
+          "D.digit_lane","D.band","D.choose_eval","D.mixed","D.extend","masks_eval",
+          "Calc.correct","add_swap","swap",
+          "subtraction","carry","split","File.write_eval","File.bit","File.select","File.choose",
+          "File.choosePair","File.tick","File.beginCall","Q.assignOne","Q.reassemble",
+          "Q.extend","Calc.uniform","unchanged","reversed","terminal","caller","terminates",
+          "Job.loopSimulation","Job.loopExecution","Job.loopProgress",
+          "Job.bound","Job.refuse","Job.validated","Job.execution","Job.progress"].all
+            (fun n => generic.contains s!"Oath.Wasm.LLVM.Optimized.{n}") &&
+       ["bulk","frames","shape","operands","grouping","lanes","pairs","sidecar","clobber"].all
+            (fun n => generic.contains s!"Refusal.wasm_optimized_{n}") do
+    throw (IO.userError "incomplete optimized Wasm call, bulk memory or SIMD proofs and controls")
   unless ["Codec.number_exact","Codec.number_emit","Bits.pack_split","Inst.prefixes",
           "readInst_exact","readInst_encode","decode_encode","decode_exact","decode_suffix",
           "decode_append","decodeAt_bound","decodeAt_window","Inst.end_pc","Stream.walk_sound",

@@ -1,4 +1,5 @@
 import Checks.WasmLLVMLoops
+import Oath.Wasm.LLVM.Optimized.Sound
 import Checks.Arrays
 import Checks.Translator
 import Oath.BIR.Pin
@@ -65,6 +66,19 @@ private def get (units : List (String × Subject)) (name : String) : IO Subject 
 private def replay (j : Job) (bs : Bytes) : IO Bool := do
   let some h := LLVM.hints j.targets bs | throw (IO.userError "LLVM loop sidecar")
   return j.check bs h
+
+-- Exercise the word ABI of the optimized batch with the same five
+-- scalar and owned-array loops as the dedicated loop validator.
+private def cyclic (bs : Bytes) (units : List (String × Subject)) (names : List String) : IO Unit := do
+  let selected ← names.mapM fun name => do
+    let u ← get units name
+    let r := u.area
+    let policy : LLVM.Optimized.Policy :=
+      {stack := ⟨r.base,r.base+r.size⟩,trapSP := r.stack.map Prod.snd,cyclic := true}
+    return LLVM.Optimized.Subject.mk u.target u.release (some policy)
+  let j : LLVM.Optimized.Job := ⟨bs,selected⟩
+  let some h := LLVM.hints j.targets bs | throw (IO.userError "optimized loop sidecar")
+  require s!"optimized loop batch {names}" (j.check bs h)
 
 private def source (u : Subject) (bs : Bytes) (args : List Arg) : Option (Exported × String) := do
   let m ← Oath.BIR.Generic.V31.decodeModule bs
@@ -259,6 +273,7 @@ def tests : IO Unit := IO.FS.withTempDir fun dir => do
   let units ← subjects rows
   let j : Job := ⟨old,units.map Prod.snd⟩
   require "LLVM loop release links" (controls.all id && units.length == 5 && (← replay j new))
+  cyclic old units ["mix","mark","pack"]
   differential (dir / "stock.wasm") external old units cases
   differential (dir / "proposed.wasm") external new units cases
   mutate dir external new units editsWasm
@@ -268,6 +283,7 @@ def tests : IO Unit := IO.FS.withTempDir fun dir => do
   let padded ← raw stock
   let extra ← subjects links
   require "LLVM padded array links" (extra.length == 2 && (← replay ⟨padded,extra.map Prod.snd⟩ padded))
+  cyclic padded extra ["mark200","pack625000"]
   differential (dir / "padded.wasm") external padded extra paddedCases
   mutate dir external padded extra paddedEdits
   let via := if external then " with WABT and V8" else ""

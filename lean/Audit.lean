@@ -25,6 +25,7 @@ import Checks.WasmWrappers
 import Checks.WasmComplete
 import Checks.WasmLLVM
 import Checks.WasmLLVMLoops
+import Checks.WasmLLVMOptimized
 import Checks.X64Elf
 import Checks.X64Decode
 import Checks.X64Machine
@@ -1958,6 +1959,102 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.Wasm.LLVM.Loops.Job.divergence
 #print axioms Oath.Wasm.LLVM.Loops.caller
 #print axioms Oath.Wasm.LLVM.Loops.poisoned
+#print axioms Oath.Wasm.LLVM.Optimized.On.cut
+#print axioms Oath.Wasm.LLVM.Optimized.shifted
+#print axioms Oath.Wasm.LLVM.Optimized.minus
+#print axioms Oath.Wasm.LLVM.Optimized.xor_byte
+#print axioms Oath.Wasm.LLVM.Optimized.xor_zero
+#print axioms Oath.Wasm.LLVM.Optimized.xor_comm
+#print axioms Oath.Wasm.LLVM.Optimized.StackIR.beginCall
+#print axioms Oath.Wasm.LLVM.Optimized.StackIR.wrote
+#print axioms Oath.Wasm.LLVM.Optimized.StackIR.write_eval
+#print axioms Oath.Wasm.LLVM.Optimized.Window.patch
+#print axioms Oath.Wasm.LLVM.Optimized.Live.fits
+#print axioms Oath.Wasm.LLVM.Optimized.Live.room
+#print axioms Oath.Wasm.LLVM.Optimized.Live.inserted
+#print axioms Oath.Wasm.LLVM.Optimized.Live.publicStore
+#print axioms Oath.Wasm.LLVM.Optimized.Live.transfer
+#print axioms Oath.Wasm.LLVM.Optimized.Context.popAt
+#print axioms Oath.Wasm.LLVM.Optimized.Context.writeAt
+#print axioms Oath.Wasm.LLVM.Optimized.Context.bulkAt
+#print axioms Oath.Wasm.LLVM.Optimized.Context.zeros
+#print axioms Oath.Wasm.LLVM.Optimized.Context.clearAt
+#print axioms Oath.Wasm.LLVM.Optimized.Route.path
+#print axioms Oath.Wasm.LLVM.Optimized.Route.total
+#print axioms Oath.Wasm.LLVM.Optimized.Exit.ret
+#print axioms Oath.Wasm.LLVM.Optimized.Scalar.emit
+#print axioms Oath.Wasm.LLVM.Optimized.Scalar.calculation
+#print axioms Oath.Wasm.LLVM.Optimized.Scalar.memory
+#print axioms Oath.Wasm.LLVM.Optimized.Scalar.leave
+#print axioms Oath.Wasm.LLVM.Optimized.Scalar.branch
+#print axioms Oath.Wasm.LLVM.Optimized.Scalar.condition
+#print axioms Oath.Wasm.LLVM.Optimized.Scalar.controlMemory
+#print axioms Oath.Wasm.LLVM.Optimized.Scalar.unchanged
+#print axioms Oath.Wasm.LLVM.Optimized.Q.small
+#print axioms Oath.Wasm.LLVM.Optimized.Q.fit
+#print axioms Oath.Wasm.LLVM.Optimized.Q.combine
+#print axioms Oath.Wasm.LLVM.Optimized.Q.pair_eval
+#print axioms Oath.Wasm.LLVM.Optimized.Q.packed
+#print axioms Oath.Wasm.LLVM.Optimized.Q.head
+#print axioms Oath.Wasm.LLVM.Optimized.Q.tail
+#print axioms Oath.Wasm.LLVM.Optimized.Q.four
+#print axioms Oath.Wasm.LLVM.Optimized.Q.lane
+#print axioms Oath.Wasm.LLVM.Optimized.Q.build
+#print axioms Oath.Wasm.LLVM.Optimized.Q.digit_lane
+#print axioms Oath.Wasm.LLVM.Optimized.Q.band
+#print axioms Oath.Wasm.LLVM.Optimized.Q.choose_eval
+#print axioms Oath.Wasm.LLVM.Optimized.arith_ok
+#print axioms Oath.Wasm.LLVM.Optimized.arith_eval
+#print axioms Oath.Wasm.LLVM.Optimized.blend_bit
+#print axioms Oath.Wasm.LLVM.Optimized.blend_eval
+#print axioms Oath.Wasm.LLVM.Optimized.bitselect
+#print axioms Oath.Wasm.LLVM.Optimized.cmp_bit
+#print axioms Oath.Wasm.LLVM.Optimized.cmp_mask
+#print axioms Oath.Wasm.LLVM.Optimized.Q.mixed
+#print axioms Oath.Wasm.LLVM.Optimized.D.small
+#print axioms Oath.Wasm.LLVM.Optimized.D.fit
+#print axioms Oath.Wasm.LLVM.Optimized.D.packed
+#print axioms Oath.Wasm.LLVM.Optimized.D.two
+#print axioms Oath.Wasm.LLVM.Optimized.D.lane
+#print axioms Oath.Wasm.LLVM.Optimized.D.build
+#print axioms Oath.Wasm.LLVM.Optimized.D.arith_eval
+#print axioms Oath.Wasm.LLVM.Optimized.D.cmp_eval
+#print axioms Oath.Wasm.LLVM.Optimized.D.digit_lane
+#print axioms Oath.Wasm.LLVM.Optimized.D.band
+#print axioms Oath.Wasm.LLVM.Optimized.D.choose_eval
+#print axioms Oath.Wasm.LLVM.Optimized.D.mixed
+#print axioms Oath.Wasm.LLVM.Optimized.D.extend
+#print axioms Oath.Wasm.LLVM.Optimized.masks_eval
+#print axioms Oath.Wasm.LLVM.Optimized.Calc.correct
+#print axioms Oath.Wasm.LLVM.Optimized.add_swap
+#print axioms Oath.Wasm.LLVM.Optimized.swap
+#print axioms Oath.Wasm.LLVM.Optimized.subtraction
+#print axioms Oath.Wasm.LLVM.Optimized.carry
+#print axioms Oath.Wasm.LLVM.Optimized.split
+#print axioms Oath.Wasm.LLVM.Optimized.File.write_eval
+#print axioms Oath.Wasm.LLVM.Optimized.File.bit
+#print axioms Oath.Wasm.LLVM.Optimized.File.select
+#print axioms Oath.Wasm.LLVM.Optimized.File.choose
+#print axioms Oath.Wasm.LLVM.Optimized.File.choosePair
+#print axioms Oath.Wasm.LLVM.Optimized.File.tick
+#print axioms Oath.Wasm.LLVM.Optimized.File.beginCall
+#print axioms Oath.Wasm.LLVM.Optimized.Q.assignOne
+#print axioms Oath.Wasm.LLVM.Optimized.Q.reassemble
+#print axioms Oath.Wasm.LLVM.Optimized.Q.extend
+#print axioms Oath.Wasm.LLVM.Optimized.Calc.uniform
+#print axioms Oath.Wasm.LLVM.Optimized.unchanged
+#print axioms Oath.Wasm.LLVM.Optimized.reversed
+#print axioms Oath.Wasm.LLVM.Optimized.terminal
+#print axioms Oath.Wasm.LLVM.Optimized.caller
+#print axioms Oath.Wasm.LLVM.Optimized.terminates
+#print axioms Oath.Wasm.LLVM.Optimized.Job.bound
+#print axioms Oath.Wasm.LLVM.Optimized.Job.refuse
+#print axioms Oath.Wasm.LLVM.Optimized.Job.loopSimulation
+#print axioms Oath.Wasm.LLVM.Optimized.Job.loopExecution
+#print axioms Oath.Wasm.LLVM.Optimized.Job.loopProgress
+#print axioms Oath.Wasm.LLVM.Optimized.Job.validated
+#print axioms Oath.Wasm.LLVM.Optimized.Job.execution
+#print axioms Oath.Wasm.LLVM.Optimized.Job.progress
 #print axioms Oath.X64.Bytes.extract_window
 #print axioms Oath.X64.Bytes.slice_sound
 #print axioms Oath.X64.Bytes.word_sound
@@ -2915,6 +3012,7 @@ run_cmd
       origin == `Checks.WasmComplete ||
       origin == `Checks.WasmLLVM ||
       origin == `Checks.WasmLLVMLoops ||
+      origin == `Checks.WasmLLVMOptimized ||
       (`Oath.X64).isPrefixOf origin || origin == `Checks.X64Elf ||
       origin == `Checks.X64Decode ||
       origin == `Checks.X64Machine ||
