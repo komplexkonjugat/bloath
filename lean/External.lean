@@ -197,6 +197,7 @@ def main (args : List String) : IO Unit := do
     "Checks.WasmHeap",
     "Checks.WasmFloat",
     "Checks.WasmWrappers",
+    "Checks.WasmComplete",
     "Checks.X64Elf",
     "Checks.X64Decode",
     "Checks.X64Machine",
@@ -660,6 +661,25 @@ def main (args : List String) : IO Unit := do
       ["bypass","code","origin","function","export","write","handler","poison"].all
         (fun n => generic.contains s!"Refusal.wasm_wrapper_{n}") do
     throw (IO.userError "incomplete Wasm wrapper, trap record, linkage or isolation proofs")
+  unless ["uleb_field","sleb_field","write32","writeI32","writeI64","vector_fields","name_field",
+          "op_field","scan_field","expression_field","body_field","unsigned_suffix","sibling_field",
+          "siblings_field","serialization","inferred","File.layout","File.validation","validator_complete",
+          "Services.command","Services.advance","Services.preserve","Registers.Pair.typed",
+          "Registers.Pair.dispatches","Registers.Pair.issues","Registers.Pair.step","Registers.Pair.all",
+          "Registers.Pair.path","Registers.transport","completeness","emitted","exact_binding","preserved",
+          "poisoned","Supported.create","Supported.load","Gate.entry","Gate.reentry","Gate.launch",
+          "cfg_gate","cfg_closed","cfg_execution","cfg_denied","trace_gate","protected_entry",
+          "Linked.launch","heap_execution","register_execution","register_exact","Arm.build",
+          "Function.build","vector","Allocation.build","Numeric.build","TracePlan.build","no_elision",
+          "selected","Selection.bound","Bound.leaf","binding","compiled","StackAt.inference",
+          "File.Layout.bounds","File.Layout.typing","Derivation.support","FragmentOf.read","automatic",
+          "execution","exclusion","correspondence","guaranteed","refuse_change"].all
+            (fun n => generic.contains s!"Oath.Wasm.Structural.Complete.{n}") &&
+      generic.contains "Checks.Wasm.Complete.quieting" &&
+      ["arithmetic","branch","memory","view","byte","service","scalar","simd","elision","wrapper",
+       "record","reserved","latch","export","sibling"].all
+         (fun n => generic.contains s!"Refusal.wasm_complete_{n}") do
+    throw (IO.userError "incomplete unified structural Wasm proofs or mutation controls")
   unless ["Codec.number_exact","Codec.number_emit","Bits.pack_split","Inst.prefixes",
           "readInst_exact","readInst_encode","decode_encode","decode_exact","decode_suffix",
           "decode_append","decodeAt_bound","decodeAt_window","Inst.end_pc","Stream.walk_sound",
