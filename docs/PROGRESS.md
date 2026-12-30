@@ -1,4 +1,4 @@
-# Blood Oath 0.7.5: verification report
+# Blood Oath 0.7.6: verification report
 
 The [worked example](OPTIMIZATION.md) starts with a reviewed trial
 division function in `oath.lock`. Its replacement uses a packed sieve.
@@ -6,26 +6,32 @@ The proof covers all 10,000,001 permitted inputs. A project build removes
 both bounds checks on reads and the overflow check on the count. The
 entry guard still rejects larger inputs. See the [emitted code](BENCHMARKS.md#proof-directed-optimization).
 
-Blood Oath targets [Blood 0.0.27](https://github.com/anomalyco/blood/tree/v0.0.27),
-revision `635fdfc3b31d20361847ba01d5da6d3fd8193937`. The compiled Blood
-intermediate representation is [BIR v33](https://github.com/anomalyco/blood/blob/v0.0.27/compiler/bir/bir.blood#L1-L4).
+Blood Oath targets [Blood 0.0.28](https://github.com/anomalyco/blood/tree/v0.0.28),
+revision `c3b7430d145ebedb7248e0b92a86780d14c8c211`. The compiled Blood
+intermediate representation is [BIR v33](https://github.com/anomalyco/blood/blob/v0.0.28/compiler/bir/bir.blood#L1-L4).
 The verification model remains `oath-bir-v4`.
 
 **On upgrade, regenerate linked Certificates, Counterexamples and caches.**
-Linked results bind the compiler image and standard library. If you pinned
-a Blood reference, review it again and run `blood-oath pin` to update its
-oath hash. The hash includes the compiled BIR, which changed in this release.
+Linked results bind the compiler image and standard library. A Blood
+reference's oath hash includes the compiled BIR. If it changes, review
+the reference again before updating the pin.
 
 ## What changed since 0.7.0
 
-### 0.7.5: Blood 0.0.27 support
+### 0.7.6: Blood 0.0.28 support
 
-Set `toolchain: "0.0.27"` in `workspace.blood` or the standalone
+Set `toolchain: "0.0.28"` in `workspace.blood` or the standalone
 `package.blood`. [Proof commands](../oath/compiler_tests.blood) require
 an exact match, even with a cached Certificate and `--budget 0`.
-The [49-line compiler patch](../integration/blood-0.0.27.patch) keeps
-the same two changes: expose the driver and recognize `@oath`. Only
-the starting line of the driver patch moved.
+The [49-line compiler patch](../integration/blood-0.0.28.patch) is
+byte-identical to the one in 0.7.5. It exposes the driver entry point
+and recognizes `@oath`.
+
+Blood [keeps the same formats](https://github.com/anomalyco/blood/blob/v0.0.28/releases/pending/v0.0.28.upgrade.md#L26):
+BIR v33, compiler cache format 47, `FORM_VERSION` 5 and `SLOT_FORM_VERSION` 5.
+The Proof Kernel, supported operations and checking limits are unchanged.
+
+### 0.7.5: Blood 0.0.27 support
 
 Blood's [upgrade notes](https://github.com/anomalyco/blood/blob/v0.0.27/releases/pending/v0.0.27.upgrade.md#L43-L48)
 describe the compiler cache change from 43 to 47. `FORM_VERSION` and
@@ -391,8 +397,8 @@ at 1,376,984 KiB. Of the 19 additional units in `--full-artifacts`,
 - **Pinned sieve.** The native and WebAssembly project builds remove
   the two load checks and one addition check. `prime.so` and `prime.wasm`
   both returned 4 for 9 and 664,579 for 10,000,000. Both trapped at
-  10,000,001 with trap code 5. Blood 0.0.27 [retires the WebAssembly instance](https://github.com/anomalyco/blood/blob/v0.0.27/releases/pending/v0.0.27.upgrade.md#L66)
-  after a trap. Start a fresh instance for subsequent calls.
+  10,000,001 with trap code 5. After a trap, [discard the WebAssembly instance](https://github.com/anomalyco/blood/blob/v0.0.28/docs/guide/ffi.md#L63)
+  and start a fresh one for subsequent calls.
 - **Binary search.** The `search.wasm` build removed the load check and
   the addition check. On `[1, 4, 4, 9]`, the export returned positions
   0, 1, 3 and 4 for keys 0, 4, 7 and 10. Both WebAssembly examples passed
@@ -439,9 +445,10 @@ at 1,376,984 KiB. Of the 19 additional units in `--full-artifacts`,
 
 Start from a clean checkout with the [native prerequisites](../README.md#get-started),
 Clang, LLD and `wasm-ld` on `PATH`. For an offline build put the pinned
-source archive at `build/blood-0.0.27.tar.gz`. The [bootstrap](../integration/build.blood)
+source archive for [the pinned revision](https://github.com/anomalyco/blood/archive/c3b7430d145ebedb7248e0b92a86780d14c8c211.tar.gz)
+at `build/blood-0.0.28.tar.gz`. The [bootstrap](../integration/build.blood)
 checks its SHA-256:
-`3ee75624f7cc9f10e8790c4fe3839314e252ad5e0d8a8aa97f00e43e10f960ba`.
+`b5b87eea7f4be87bf54194b66977b2acbd07c45679f7fc3d77572fec9adc9804`.
 Use a new private Blood workspace cache outside the
 checkout, with an absolute path and no `.` or `..` segments.
 
@@ -465,7 +472,7 @@ Verify the archive as in the [Blood workflow](../.github/workflows/verify.yml):
   set -eu
   version=$(sed -nE 's/^pub const VERSION: str = "([0-9.]+)"$/\1/p' oath/version.blood)
   cd build
-  archive="blood-oath-$version-blood-0.0.27-x86_64-unknown-linux-gnu.tar.gz"
+  archive="blood-oath-$version-blood-0.0.28-x86_64-unknown-linux-gnu.tar.gz"
   sha256sum -c "$archive.sha256"
   tar -xzf "$archive" blood-oath/proofs
   cd blood-oath
