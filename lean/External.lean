@@ -216,6 +216,7 @@ def main (args : List String) : IO Unit := do
     "Checks.X64Shared",
     "Checks.X64LLVM",
     "Checks.X64Loops",
+    "Checks.X64Calls",
     "Oath.BIR.Validate","Checks.ReleaseCases"]
   let built ← IO.Process.output {cmd := "lake", args := #["--rehash","--no-build","build","oath-inventory"] ++
     (base.filter (· != "Refusal"))}
@@ -244,6 +245,7 @@ def main (args : List String) : IO Unit := do
     n.startsWith "Checks.X64Shared." ||
     n.startsWith "Checks.X64LLVM." ||
     n.startsWith "Checks.X64Loops." ||
+    n.startsWith "Checks.X64Calls." ||
     release.contains n ||
     n.startsWith "Checks.Multisite." || n.startsWith "Checks.Scalars." || n.startsWith "Checks.Arrays." ||
     n.startsWith "Checks.Storage." || n.startsWith "Checks.Aggregates." || n.startsWith "Checks.CallStack." ||
@@ -921,6 +923,17 @@ def main (args : List String) : IO Unit := do
       ["stride","latch","overshoot","flags","subtractions","split","footprint","sidecar","erased"].all
         (fun n => generic.contains s!"Refusal.x64_loop_{n}") do
     throw (IO.userError "incomplete LLVM x86-64 loop correspondence or refusal proofs")
+  unless ["Log.read","Log.fold","scalar_ok","extreme","vector_step","bound","caller_blame","row_ok",
+          "eval_ok","original","image_ok","Loaded.window_eq","Loaded.constant_eq","Valid.put",
+          "Valid.emit","packed","first","prefix_load","addresses","threshold_order","clamp",
+          "flags_above","flags_below","moved","kept","push_ok","pop_ok","unwind_ok","nested_ok",
+          "request_ok","tail_ok","fetched_ok","advance_ok","agrees_ok","checked","no_authority",
+          "Frontier.next","Frontier.total","track","refinement","sound","validated","driven",
+          "invoked","corresponds"].all (fun n => generic.contains s!"Oath.X64.LLVM.Calls.{n}") &&
+      ["regenerated","mismatch"].all (fun n => generic.contains s!"Checks.X64Calls.{n}") &&
+      ["registers","stack","second","controls","reductions","caller","mutation"].all
+        (fun n => generic.contains s!"Refusal.x64_calls_{n}") do
+    throw (IO.userError "incomplete LLVM x86-64 calls, floating-point or SIMD proofs")
   check base generic "constructive"
   match args with
   | [] => check base names

@@ -37,6 +37,7 @@ import Checks.X64Numeric
 import Checks.X64Shared
 import Checks.X64LLVM
 import Checks.X64Loops
+import Checks.X64Calls
 import Checks.Envelopes
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
@@ -2618,6 +2619,53 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.X64.LLVM.Loops.sound
 #print axioms Oath.X64.LLVM.Loops.validated
 #print axioms Oath.X64.LLVM.Loops.edited_ok
+#print axioms Checks.X64Calls.regenerated
+#print axioms Checks.X64Calls.mismatch
+#print axioms Oath.X64.LLVM.Calls.Log.read
+#print axioms Oath.X64.LLVM.Calls.Log.fold
+#print axioms Oath.X64.LLVM.Calls.scalar_ok
+#print axioms Oath.X64.LLVM.Calls.extreme
+#print axioms Oath.X64.LLVM.Calls.vector_step
+#print axioms Oath.X64.LLVM.Calls.bound
+#print axioms Oath.X64.LLVM.Calls.caller_blame
+#print axioms Oath.X64.LLVM.Calls.row_ok
+#print axioms Oath.X64.LLVM.Calls.eval_ok
+#print axioms Oath.X64.LLVM.Calls.original
+#print axioms Oath.X64.LLVM.Calls.image_ok
+#print axioms Oath.X64.LLVM.Calls.Loaded.window_eq
+#print axioms Oath.X64.LLVM.Calls.Loaded.constant_eq
+#print axioms Oath.X64.LLVM.Calls.Valid.put
+#print axioms Oath.X64.LLVM.Calls.Valid.emit
+#print axioms Oath.X64.LLVM.Calls.packed
+#print axioms Oath.X64.LLVM.Calls.first
+#print axioms Oath.X64.LLVM.Calls.prefix_load
+#print axioms Oath.X64.LLVM.Calls.addresses
+#print axioms Oath.X64.LLVM.Calls.threshold_order
+#print axioms Oath.X64.LLVM.Calls.clamp
+#print axioms Oath.X64.LLVM.Calls.flags_above
+#print axioms Oath.X64.LLVM.Calls.flags_below
+#print axioms Oath.X64.LLVM.Calls.moved
+#print axioms Oath.X64.LLVM.Calls.kept
+#print axioms Oath.X64.LLVM.Calls.push_ok
+#print axioms Oath.X64.LLVM.Calls.pop_ok
+#print axioms Oath.X64.LLVM.Calls.unwind_ok
+#print axioms Oath.X64.LLVM.Calls.nested_ok
+#print axioms Oath.X64.LLVM.Calls.request_ok
+#print axioms Oath.X64.LLVM.Calls.tail_ok
+#print axioms Oath.X64.LLVM.Calls.fetched_ok
+#print axioms Oath.X64.LLVM.Calls.advance_ok
+#print axioms Oath.X64.LLVM.Calls.agrees_ok
+#print axioms Oath.X64.LLVM.Calls.checked
+#print axioms Oath.X64.LLVM.Calls.no_authority
+#print axioms Oath.X64.LLVM.Calls.Frontier.next
+#print axioms Oath.X64.LLVM.Calls.Frontier.total
+#print axioms Oath.X64.LLVM.Calls.track
+#print axioms Oath.X64.LLVM.Calls.refinement
+#print axioms Oath.X64.LLVM.Calls.sound
+#print axioms Oath.X64.LLVM.Calls.validated
+#print axioms Oath.X64.LLVM.Calls.driven
+#print axioms Oath.X64.LLVM.Calls.invoked
+#print axioms Oath.X64.LLVM.Calls.corresponds
 #print axioms Oath.X64.LLVM.valid_result
 #print axioms Oath.X64.LLVM.Target.edge_of_member
 #print axioms Oath.X64.LLVM.Arch.keep_rw
@@ -2779,6 +2827,7 @@ run_cmd
       origin == `Checks.X64Shared || origin == `Checks.X64SharedExec ||
       origin == `Checks.X64LLVM ||
       origin == `Checks.X64Loops ||
+      origin == `Checks.X64Calls ||
       origin == `Oath.BIR.Release || origin == `Checks.ReleaseCases ||
       origin == `Oath.BIR.EntryDenial || origin == `Oath.BIR.Observations ||
       (origin == `Oath.BIR.Claims && (`Oath.BIR.Generic).isPrefixOf name) ||

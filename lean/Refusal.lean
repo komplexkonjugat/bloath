@@ -27,6 +27,7 @@ import Checks.X64Numeric
 import Checks.X64Shared
 import Checks.X64LLVM
 import Checks.X64Loops
+import Checks.X64Calls
 import Oath.BIR.CheckedRoots
 import Oath.BIR.Support
 import Oath.BIR.Release
@@ -647,6 +648,36 @@ theorem x64_loop_erased (check : Nat → Option Hint → Bool)
     (sound : ∀ a ∈ [(4,false),(4,true)], ∀ h, check a.1 h = true → Ground.nonnegative a)
     (elf name) : check 4 (regenerate elf name) = false :=
   (Ground.erasedSign check sound _).2.2
+
+theorem x64_calls_registers : X64Calls.registers = true := by decide +kernel
+theorem x64_calls_stack : X64Calls.stack = true := by decide +kernel
+theorem x64_calls_second : X64Calls.second = true := by decide +kernel
+theorem x64_calls_controls : X64Calls.controls = true := by decide +kernel
+theorem x64_calls_reductions : X64Calls.reductions = true := by decide +kernel
+
+theorem x64_calls_caller {s : Generic.State} (stack : s.saved = c::cs)
+    (seen : Calls.Sees p .contract (.stop s reason,w) (.trap 4)) :
+    reason ≠ .denied ∧ ∀ other o, other ≠ c.id → reason ≠ .trap 4 o (some other) := by
+  rw [Calls.caller_blame stack seen]
+  constructor
+  · intro h; cases h
+  · intro other o ne h
+    cases h
+    exact ne rfl
+
+theorem x64_calls_mutation (elf : X64.Bytes) (offset : Nat) (replacement : UInt8)
+    {b : X64.LLVM.Arch.World}
+    (file : Calls.image (elf.setIfInBounds offset replacement) name = some b.image)
+    (decode : Generic.V31.decodeModule bir = some src)
+    (signature : select src name = some a)
+    (init : X64.LLVM.Arch.Installed b h a)
+    (safe : Loops.Safe b (-4096) b.start.core.mem) (loaded : Calls.Loaded b)
+    (path : Ground.Path (Calls.Step b.image h) {state := {cpu := b.start}} n t)
+    (done : t.state.done = true)
+    (bad : ¬ Calls.Agrees ⟨src,b.image,a⟩ b h t) :
+    let edited := elf.setIfInBounds offset replacement
+    Calls.validate bir edited name (Calls.regenerate edited name) = false :=
+  X64Calls.regenerated (X64Calls.mismatch file decode signature init safe loaded path done bad)
 
 end
 
@@ -2953,6 +2984,13 @@ end Refusal
 #print axioms Refusal.x64_loop_footprint
 #print axioms Refusal.x64_loop_sidecar
 #print axioms Refusal.x64_loop_erased
+#print axioms Refusal.x64_calls_registers
+#print axioms Refusal.x64_calls_stack
+#print axioms Refusal.x64_calls_second
+#print axioms Refusal.x64_calls_controls
+#print axioms Refusal.x64_calls_reductions
+#print axioms Refusal.x64_calls_caller
+#print axioms Refusal.x64_calls_mutation
 #print axioms Refusal.x64_llvm_elision
 #print axioms Refusal.x64_llvm_hint
 #print axioms Refusal.x64_llvm_erased
@@ -3007,6 +3045,9 @@ run_cmd
               ``Refusal.x64_dso_code, ``Refusal.x64_dso_type, ``Refusal.x64_dso_writable,
               ``Refusal.x64_dso_shift, ``Refusal.x64_dso_zero, ``Refusal.x64_dso_bypass,
               ``Refusal.x64_dso_elision, ``Refusal.x64_dso_active,
+              ``Refusal.x64_calls_registers, ``Refusal.x64_calls_stack,
+              ``Refusal.x64_calls_second, ``Refusal.x64_calls_controls,
+              ``Refusal.x64_calls_reductions, ``Refusal.x64_calls_caller, ``Refusal.x64_calls_mutation,
               ``Refusal.batch_spans, ``Refusal.batch_mirror, ``Refusal.batch_link,
               ``Refusal.batch_shared, ``Refusal.batch_project,
               ``Refusal.batch_release_links, ``Refusal.batch_release_covered, ``Refusal.batch_release_wide,
