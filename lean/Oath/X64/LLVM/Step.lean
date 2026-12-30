@@ -30,16 +30,19 @@ theorem Rel.branch (r : Rel b c n f m) (ok : Target.jump f edge os cc = some t) 
   | none =>
     cases go
     refine ⟨_,rfl,integer ⟨_,?_,r.atPC _⟩⟩
-    simp only [State.dispatch,State.single,State.target,r.pc,bind,pure,Except.bind,Except.pure]
+    unfold State.dispatch State.single State.target
+    simp only [r.pc,bind,pure,Except.bind,Except.pure]
   | some k =>
     obtain ⟨v,test,pick⟩ := select_branch r.flags go
     refine ⟨_,pick,integer ?_⟩
     cases v
-    · rw [State.dispatch,State.single,State.condition,test]
+    · unfold State.dispatch State.single
+      dsimp only
+      rw [State.condition,test]
       exact ⟨_,rfl,r⟩
     · refine ⟨_,?_,r.atPC _⟩
-      simp only [State.dispatch,State.single,State.condition,test,need,bind,Except.bind,ite_true,
-        State.target,pure,Except.pure,r.pc]
+      unfold State.dispatch State.single State.target
+      simp only [State.condition,test,need,bind,Except.bind,ite_true,pure,Except.pure,r.pc]
 
 theorem Rel.ordinary (r : Rel b c n f m) (ok : Transfer.go <$> f.compute op os = some t) :
     Routes b c n t (dispatched m vex op os) := by
@@ -70,10 +73,13 @@ theorem Rel.transfer (host : BoundHost b h) (live : s.done = false)
   · have call : l.inst.operation.name = .call := by
       unfold Inst.calls at calls
       cases eq : l.inst.operation.name <;> rw [eq] at calls <;> first | rfl | contradiction
-    rw [call,Target.route] at ok
+    rw [call] at ok
+    unfold Target.route at ok
+    dsimp only at ok
     obtain ⟨u,hit,rfl⟩ := Option.map_eq_some_iff.mp ok
     obtain ⟨z,run,reply⟩ := Rel.call (s := {s with cpu := m}) host live r l pc small hit
-    rw [call,dispatched,run]
+    unfold dispatched
+    rw [call,run]
     refine ⟨_,rfl,trivial,?_⟩
     simp only [Replay.finish,calls,ite_true,commit,Replay.count,Nat.add_zero]
     exact reply
@@ -101,7 +107,8 @@ theorem Rel.execute (host : BoundHost b h) (live : s.done = false)
   let m := {s.cpu with core := {s.cpu.core with pc := l.pc+l.inst.length}}
   have next : s.cpu.exec l.inst =
       dispatched m l.inst.fields.head.vex l.inst.operation.name l.inst.operation.operands := by
-    simp only [Machine.exec,State.exec,ite_eq_left small,r.pc,here,dispatched,m]
+    unfold Machine.exec dispatched
+    rw [State.exec,r.pc,here,ite_eq_left small]
     rfl
   rw [next]
   have step := r.atPC (l.pc+l.inst.length)
@@ -114,7 +121,10 @@ theorem Rel.execute (host : BoundHost b h) (live : s.done = false)
     obtain ⟨done,out⟩ := step.ret host (Target.observed (s := {f with pc := l.pc+l.inst.length})
       (a := a) (ans := ans) report b.arg)
     have calls : l.inst.calls = false := by rw [Inst.calls,Target.is_return ret]
-    rw [Target.is_return ret,List.isEmpty_iff.mp empty,dispatched,State.dispatch,done]
+    rw [Target.is_return ret,List.isEmpty_iff.mp empty]
+    unfold dispatched State.dispatch
+    dsimp only
+    rw [done]
     refine ⟨_,rfl,trivial,?_⟩
     rw [Replay.finish,ite_eq_right (by rw [calls]; decide),ret]
     exact ⟨_,rfl,rfl,rfl,out⟩

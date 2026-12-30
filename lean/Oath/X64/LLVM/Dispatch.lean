@@ -25,7 +25,8 @@ theorem Rel.single (r : Rel b c n f m) (ok : f.single op a = some u) :
   case imul => exact r.multiply (sign := true) ok
   all_goals
     cases a <;> try contradiction
-    simp only [File.single,guard,Bool.false_eq_true,ite_true,ite_false] at ok
+    unfold File.single at ok
+    simp only [guard,Bool.false_eq_true,ite_true,ite_false] at ok
     split at ok <;> try contradiction
     rename_i valid
     obtain ⟨lt,rfl,rfl⟩ := valid
@@ -57,7 +58,7 @@ theorem Rel.pair (r : Rel b c n f m) (ok : f.pair op d a = some u) :
   case movss => exact r.moveScalar (by decide : 32 ≤ 64) (a := d) (vex := vex) ok
   case movsd => exact r.moveScalar (by decide : 64 ≤ 64) (a := d) (vex := vex) ok
   all_goals
-    simp only [File.pair,File.fpOp] at ok
+    unfold File.pair File.fpOp at ok
     exact r.fp (vex := vex) ok
 
 set_option maxHeartbeats 800000 in
@@ -68,7 +69,7 @@ theorem Rel.triple (r : Rel b c n f m) (ok : f.compute op [d,a,z] = some u) :
   case movss => exact r.moveScalar (by decide : 32 ≤ 64) (vex := vex) ok
   case movsd => exact r.moveScalar (by decide : 64 ≤ 64) (vex := vex) ok
   all_goals
-    simp only [File.compute,File.fpOp] at ok
+    unfold File.compute File.fpOp at ok
     exact r.fp (vex := vex) ok
 
 theorem Rel.compute (r : Rel b c n f m) (ok : f.compute op args = some u) :

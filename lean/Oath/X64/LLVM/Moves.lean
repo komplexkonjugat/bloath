@@ -15,10 +15,14 @@ theorem Rel.copy (r : Rel b c n f m) (ok : f.copy zx d a = some u) :
     obtain ⟨_,_,next⟩ := Option.bind_eq_some_iff.mp ok
     obtain ⟨_,read,put⟩ := Option.bind_eq_some_iff.mp next
   · obtain ⟨x,hit,den,small⟩ := r.src valid read
-    rw [State.pair,hit]
+    unfold State.pair
+    dsimp only
+    rw [hit]
     exact r.write put (x := x) (by rw [Nat.mod_eq_of_lt small]; exact den)
   · obtain ⟨x,hit,den,small⟩ := r.loc valid.1 read
-    rw [State.pair,hit]
+    unfold State.pair
+    dsimp only
+    rw [hit]
     exact r.write put (x := x) (by
       rw [Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le small (Nat.pow_le_pow_right (by decide) valid.2))]
       exact den)
@@ -30,10 +34,12 @@ theorem Rel.component (r : Rel b c n f m) (ok : f.scalar w (.reg i w) = some x) 
   · obtain ⟨v,read,_⟩ := r.gp ⟨i,lt⟩
     refine ⟨v.toNat,by simp only [State.component,State.index,dite_eq_left lt,bind,Except.bind,
       State.gp,full read,need],?_⟩
-    simp only [State.read,State.gp,State.index,dite_eq_left lt,bind,Except.bind,Regs.read,read,
+    unfold State.read at hit
+    simp only [State.gp,State.index,dite_eq_left lt,bind,Except.bind,Regs.read,read,
       Option.map_some,Bool.false_eq_true,ite_false,Nat.div_one,need,Except.ok.injEq] at hit
     exact hit.symm
-  · simp only [State.read,State.index,dite_eq_right lt,bind,Except.bind] at hit
+  · unfold State.read at hit
+    simp only [State.index,dite_eq_right lt,bind,Except.bind] at hit
     contradiction
 
 theorem addr_low (le : w ≤ 64) (x y k : Nat) :
@@ -47,7 +53,8 @@ theorem addr_low (le : w ≤ 64) (x y k : Nat) :
 theorem Rel.lea (r : Rel b c n f m) (ok : f.lea d addr = some u) :
     Core b c n m u (m.core.pair .lea d (.mem addr size)) := by
   simp only [File.lea,guard] at ok
-  rw [State.pair]
+  unfold State.pair
+  dsimp only
   split at ok
   · split at ok <;> try contradiction
     rename_i width
@@ -81,7 +88,8 @@ theorem Rel.lea (r : Rel b c n f m) (ok : f.lea d addr = some u) :
 theorem Rel.addSub (r : Rel b c n f m) (ok : f.addSub sub d a = some u) :
     Core b c n m u (bin m.core sub d a) := by
   cases d <;> cases a <;> try exact r.sum ok
-  rw [File.addSub] at ok
+  unfold File.addSub at ok
+  dsimp only at ok
   split at ok
   · next valid => obtain ⟨rfl,rfl,rfl⟩ := valid; exact r.adjustBy ok
   · exact r.sum ok
@@ -98,7 +106,9 @@ theorem Rel.cmov (r : Rel b c n f m) (ok : f.cmov cc d a = some t) :
   obtain ⟨v,flag,edge⟩ := select_branch r.flags take
   obtain ⟨x,read,den,lt⟩ := r.loc valid.2.1 get
   refine ⟨_,edge,?_⟩
-  rw [State.pair,read,State.condition,flag]
+  unfold State.pair
+  dsimp only
+  rw [read,State.condition,flag]
   cases v
   · simp only [bind,Except.bind,need,Bool.false_eq_true,ite_false,Nat.beq_eq_true_eq]
     unfold File.untaken at other

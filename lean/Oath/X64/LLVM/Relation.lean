@@ -46,6 +46,8 @@ theorem ptr_zero (p : Nat) (lt : p < 2^64) : ptr p 0 = p := by
 
 theorem narrow {b : World} (geo : Layout b) (data : Holds b x v) (small : x < 2^64)
     (hit : v.narrow w = some y) : Holds b (x%2^w) y := by
+  -- Reduce concrete constructors directly. Asking for all equations of
+  -- an imported match also generates a private sparse splitter in Lean 4.37.
   have same (eq : w = 64) : x%2^w = x := by rw [eq,Nat.mod_eq_of_lt small]
   have mid (eq : w = 32 ∨ w = 64) (lt : x < 2^32) : x%2^w = x := by
     rcases eq with rfl|rfl
@@ -56,7 +58,8 @@ theorem narrow {b : World} (geo : Layout b) (data : Holds b x v) (small : x < 2^
     cases hit
     exact (congrArg (· % 2^w) (show x = a.eval b.arg from data)).trans (Expr.lower _).symm
   | input a k =>
-    rw [Value.narrow] at hit
+    unfold Value.narrow at hit
+    dsimp only at hit
     split at hit
     · next le =>
       cases hit
@@ -64,7 +67,8 @@ theorem narrow {b : World} (geo : Layout b) (data : Holds b x v) (small : x < 2^
       rw [Expr.lower,← show x%2^k = a.eval b.arg from data,Nat.mod_mod_of_dvd _ (Nat.pow_dvd_pow _ le)]
     · contradiction
   | upper | depth | stale =>
-    rw [Value.narrow] at hit
+    unfold Value.narrow at hit
+    dsimp only at hit
     split at hit <;> try contradiction
     all_goals
       rename_i width
@@ -76,7 +80,8 @@ theorem narrow {b : World} (geo : Layout b) (data : Holds b x v) (small : x < 2^
     | exact (show x = b.depth from data).symm ▸ geo.low
     | exact data.1.symm ▸ Nat.lt_of_le_of_lt geo.wire (by decide)
   | _ =>
-    simp only [Value.narrow,Nat.beq_eq_true_eq] at hit
+    unfold Value.narrow at hit
+    simp only [Nat.beq_eq_true_eq] at hit
     split at hit <;> try contradiction
     all_goals
       rename_i eq
@@ -111,21 +116,21 @@ theorem Rel.pointer (rel : Rel b c n f m) (hit : f.pointer a = some v) :
     simp only [guard] at idx
     split at idx <;> try contradiction
     exact Option.isNone_iff_eq_none.mp (by assumption)
-  split at h
-  · next rip =>
+  by_cases rip : a.rip = true
+  · rw [ite_eq_left rip] at h
     cases h
     refine ⟨_,?_,rfl,ptr_lt ..⟩
     simp only [State.address,rip,ite_true,no,State.component,bind,pure,Except.bind,Except.pure,
       Int.natCast_zero,Int.zero_mul,Int.add_zero,rel.pc]
-  · next base =>
+  · rw [ite_eq_right rip] at h
     obtain ⟨i,id,h⟩ := Option.bind_eq_some_iff.mp h
-    simp only [guard] at h
-    split at h <;> try contradiction
+    obtain ⟨_,bound,h⟩ := Option.bind_eq_some_iff.mp h
+    simp only [guard] at bound
+    split at bound <;> try contradiction
     rename_i lt
-    obtain ⟨_,_,h⟩ := Option.bind_eq_some_iff.mp h
     obtain ⟨x,read,val,_⟩ := rel.reg ⟨i,lt⟩
     have addr : m.core.address a = .ok (Word.wrap 64 (x+a.offset)) := by
-      simp only [State.address,ite_eq_right base,id,no,State.component,State.index,lt,dite_true,
+      simp only [State.address,ite_eq_right rip,id,no,State.component,State.index,lt,dite_true,
         State.gp,read,need,bind,pure,Except.bind,Except.pure,Int.natCast_zero,Int.zero_mul,Int.add_zero]
     change Holds b x (f.gp i) at val
     cases atReg : f.gp i <;> rw [atReg] at h <;> try contradiction
@@ -141,7 +146,8 @@ theorem Rel.pointer (rel : Rel b c n f m) (hit : f.pointer a = some v) :
 theorem slot_addr (data : Holds b x v) (hit : File.slot v = some i) : x = b.addr i := by
   cases v <;> try contradiction
   all_goals
-    rw [File.slot] at hit
+    unfold File.slot at hit
+    dsimp only at hit
     split at hit <;> try contradiction
     rename_i sign
     cases hit
@@ -169,24 +175,34 @@ theorem Rel.read (rel : Rel b c n f m) (hit : f.read w a = some v)
     obtain ⟨_,pointer,h⟩ := Option.bind_eq_some_iff.mp hit
     obtain ⟨_,addr,val,_⟩ := rel.pointer pointer
     obtain ⟨_,load,ok,small⟩ := rel.load val h
-    exact ⟨_,by simp only [State.source,State.read,addr,bind,Except.bind,load],ok,small⟩
+    refine ⟨_,?_,ok,small⟩
+    unfold State.source
+    dsimp only
+    unfold State.read
+    simp only [addr,bind,Except.bind,load]
   | reg i k high =>
     cases high
-    · rw [File.read,File.narrow] at hit
+    · unfold File.read at hit
+      dsimp only at hit
+      unfold File.narrow at hit
       simp only [guard] at hit
       split at hit <;> try contradiction
       rename_i size
       obtain ⟨_,_,ok⟩ := Option.bind_eq_some_iff.mp hit
       obtain ⟨x,read,den⟩ := rel.gp ⟨i,size.1⟩
       refine ⟨_,?_,narrow rel.layout den x.toNat_lt ok,Nat.mod_lt _ (Nat.two_pow_pos _)⟩
-      simp only [State.source,State.read,State.index,dite_eq_left size.1,State.gp,Regs.read,read,
+      unfold State.source
+      dsimp only
+      unfold State.read
+      simp only [State.index,dite_eq_left size.1,State.gp,Regs.read,read,
         Option.map_some,ite_false,Bool.false_eq_true,Nat.div_one,need,bind,Except.bind]
-    · rw [File.read] at hit
-      simp only [guard] at hit
-      split at hit <;> try contradiction
+    · unfold File.read at hit
+      dsimp only at hit
+      obtain ⟨_,bound,ok⟩ := Option.bind_eq_some_iff.mp hit
+      simp only [guard] at bound
+      split at bound <;> try contradiction
       rename_i size
       obtain ⟨lt,rfl⟩ := size
-      obtain ⟨_,_,ok⟩ := Option.bind_eq_some_iff.mp hit
       cases h : f.gp i <;> rw [h] at ok <;> try contradiction
       rename_i x
       cases ok
@@ -194,7 +210,10 @@ theorem Rel.read (rel : Rel b c n f m) (hit : f.read w a = some v)
       change Holds b u.toNat (f.gp i) at den
       rw [h] at den
       refine ⟨u.toNat/256%2^8,?_,?_,Nat.mod_lt _ (Nat.two_pow_pos _)⟩
-      · simp only [State.source,State.read,State.index,dite_eq_left lt,State.gp,Regs.read,read,
+      · unfold State.source
+        dsimp only
+        unfold State.read
+        simp only [State.index,dite_eq_left lt,State.gp,Regs.read,read,
           Option.map_some,ite_true,need,bind,Except.bind]
       · change _ = _
         rw [Expr.lower,Expr.binary_eval,Op.run,Expr.eval,show u.toNat = x.eval b.arg from den]

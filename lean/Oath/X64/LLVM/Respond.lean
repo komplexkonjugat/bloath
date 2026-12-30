@@ -58,7 +58,8 @@ theorem capture (host : BoundHost b h) (r : Rel b s.saved s.serial f {s.cpu with
   change h.slots.read next.mem = _ at read
   have guardOK : b.image.service site "_setjmp" = true ∧ s.cpu.core.pc = h.setjmp ∧
       s.cpu.core.mem.load site 8 = some h.setjmp := ⟨service,pc,got⟩
-  simp only [Replies,Replay.respond,guard,ite_eq_left guardOK,bind,pure,Option.bind,read,
+  unfold Replay.respond
+  simp only [Replies,guard,ite_eq_left guardOK,bind,pure,Option.bind,read,
     ne_eq,diff,le,mod,room,true_and]
   let k : Continuation := ⟨ptr b.sp buf,0,next.pc,next.regs⟩
   have bytes : Memory b f.cells s.cpu.core.mem := mem ▸ (show Memory b f.cells next.mem from r.mem)
@@ -76,8 +77,10 @@ theorem direct_service (host : BoundHost b h)
     Replies b s.serial u (Replay.respond b.image h (.call site) s next (ptr b.sp f.sp) x) := by
   have bytes : Memory b f.cells s.cpu.core.mem := mem ▸ (show Memory b f.cells next.mem from r.mem)
   let k : Continuation := ⟨x,0,next.pc,next.regs⟩
-  rw [Target.service] at ok
-  simp only [Replay.respond,guard,ite_eq_left pc,bind,pure,Option.bind]
+  unfold Target.service at ok
+  dsimp only at ok
+  unfold Replay.respond
+  simp only [guard,ite_eq_left pc,bind,pure,Option.bind]
   by_cases tls : b.image.service site "__tls_get_addr" true = true
   · rw [ite_eq_left tls] at ok ⊢
     cases reg : f.gp 7 <;> rw [reg] at ok <;> try contradiction

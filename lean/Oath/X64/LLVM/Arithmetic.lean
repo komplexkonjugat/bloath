@@ -18,8 +18,10 @@ theorem Rel.src (r : Rel b c n f m) (ok : source w a = true) (h : f.read w a = s
   obtain ⟨x,hit,den,small⟩ := r.read h (by rintro i k rfl; contradiction)
   refine ⟨x,hit,den,?_⟩
   cases a <;> try contradiction
-  · simp only [source,location,Bool.true_and,Nat.beq_eq_true_eq] at ok; subst w; exact small
-  · simp only [source,location,Bool.true_and,Nat.beq_eq_true_eq] at ok; subst w; exact small
+  · unfold source location at ok
+    simp only [Bool.true_and,Nat.beq_eq_true_eq] at ok; subst w; exact small
+  · unfold source location at ok
+    simp only [Bool.true_and,Nat.beq_eq_true_eq] at ok; subst w; exact small
   · exact small
 
 theorem Rel.loc (r : Rel b c n f m) (ok : location a = true) (h : f.read w a = some v) :

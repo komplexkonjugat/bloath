@@ -49,7 +49,8 @@ theorem Rel.put (rel : Rel b c n f m) (hit : f.put i w h v = some u)
   obtain ⟨ne,lt,width,hi⟩ := size
   let j : GP := ⟨i,lt⟩
   refine ⟨m.core.put j x w h,?_,?_⟩
-  · simp only [State.write,State.index,dite_eq_left lt,bind,Except.bind,pure,Except.pure]; rfl
+  · unfold State.write
+    simp only [State.index,dite_eq_left lt,bind,Except.bind,pure,Except.pure]; rfl
   obtain ⟨_,_,hit⟩ := Option.bind_eq_some_iff.mp hit
   split at hit
   · next big =>
@@ -115,7 +116,9 @@ theorem Rel.write (rel : Rel b c n f m) (hit : f.write dst d = some u)
   · exact rel.put hit den
   · obtain ⟨_,ptr,hit⟩ := Option.bind_eq_some_iff.mp hit
     obtain ⟨_,addr,ok,_⟩ := rel.pointer ptr
-    rw [State.write,addr]
+    unfold State.write
+    dsimp only
+    rw [addr]
     exact rel.save hit ok den
 
 theorem Rel.adjust (rel : Rel b c n f m) (hit : f.adjust k = some u)
@@ -151,7 +154,10 @@ theorem Rel.push (rel : Rel b c n f m) (i : GP) (hit : f.push i.val = some u) :
   have st := move.save save (y := p) rfl den
   have loc : Word.wrap 64 (↑(ptr b.sp f.sp) - 8) = p := by
     rw [Int.sub_eq_add_neg,ptr_add]
-  simp only [State.single,State.source,State.read,State.gp,State.index,dite_eq_left i.isLt,
+  unfold State.single
+  dsimp only
+  unfold State.source State.read
+  simp only [State.gp,State.index,dite_eq_left i.isLt,
     Fin.eta,read,need,bind,Except.bind,State.push,rel.sp,loc]
   exact st
 

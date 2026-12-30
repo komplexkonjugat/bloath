@@ -20,13 +20,15 @@ theorem indirect (ok : Target.slotPC m.core.pc os = some p)
   match os with
   | [a] =>
     cases a <;> try contradiction
-    rw [Target.slotPC] at ok
+    unfold Target.slotPC at ok
+    dsimp only at ok
     split at ok <;> try contradiction
     rename_i valid
     obtain ⟨rip,idx,rfl⟩ := valid
     cases ok
     refine ⟨_,rfl,?_⟩
-    simp only [State.target,State.read,State.address,rip,idx,ite_true,State.component,bind,pure,
+    unfold State.target State.read
+    simp only [State.address,rip,idx,ite_true,State.component,bind,pure,
       Except.bind,Except.pure,Int.natCast_zero,Int.zero_mul,Int.add_zero]
     exact congrArg (need .read) got
   | [] => contradiction
@@ -43,11 +45,12 @@ theorem callee (host : BoundHost b h) (r : Rel b c n f m)
   cases edge <;> try contradiction
   case call =>
     obtain ⟨_,_,rfl,rfl⟩ := relative (of_decide_eq_true ok)
-    exact ⟨_,rfl,by rw [State.target,r.pc]; rfl⟩
+    exact ⟨_,rfl,by unfold State.target; dsimp only; rw [r.pc]; rfl⟩
   case indirect p =>
     have slot := of_decide_eq_true (show decide (Target.slotPC f.pc os = some p) = true from ok)
     rw [← r.pc] at slot
-    simp only [Target.service,guard] at req
+    unfold Target.service at req
+    simp only [guard] at req
     split at req <;> try contradiction
     exact indirect (m := m) slot ((r.mem.got p (by assumption)).trans (congrArg some host.2.symm))
 
@@ -81,7 +84,8 @@ theorem Rel.frame (r : Rel b c n f m) (small : f.pc < 2^64)
   let z : State := {m.core.put GP.rsp p with pc := dst,mem}
   let next : State := {z.put GP.rsp (ptr b.sp f.sp) with pc := f.pc}
   refine ⟨z,next,?_,rfl,?_,rfl,{r with pc := rfl,mem := bytes,gp := ?_}⟩
-  · simp only [State.single,target,bind,pure,Except.bind,Except.pure,State.push,State.gp,r.sp,need,
+  · unfold State.single
+    simp only [target,bind,pure,Except.bind,Except.pure,State.push,State.gp,r.sp,need,
       loc,State.store,State.put,r.pc,st]
     rfl
   · have sp : z.regs.read GP.rsp = some p := SysV.read_sp _ (ptr_lt ..)
@@ -120,7 +124,8 @@ theorem Rel.call (host : BoundHost b h) (live : s.done = false)
   cases kind : l.edge <;> rw [kind] at req atSite <;> try contradiction
   case call => exact direct_service host rel mem live arg atSite req
   case indirect =>
-    simp only [Target.service,guard] at req
+    unfold Target.service at req
+    simp only [guard] at req
     split at req <;> try contradiction
     exact capture host rel mem live lo arg atSite (by assumption) req
 

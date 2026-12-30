@@ -23,14 +23,16 @@ def Plans (b : World) (c : Option Continuation) (n : Nat) (u : File) (e : Effect
 
 theorem vecIndex (ok : vectorIndex d = some i) : ∃ w, d = .vec i.val w := by
   cases d <;> try contradiction
-  rw [vectorIndex] at ok
+  unfold vectorIndex at ok
+  dsimp only at ok
   split at ok <;> try contradiction
   cases ok
   exact ⟨_,rfl⟩
 
 theorem read_vec (m : Machine) (i : GP) (w : Nat) :
     m.read (.vec i.val w) = .ok ((m.vec i).bits%2^w) := by
-  simp only [Machine.read,State.index,dite_eq_left i.isLt,Fin.eta,bind,pure,Except.bind,Except.pure]
+  unfold Machine.read
+  simp only [State.index,dite_eq_left i.isLt,Fin.eta,bind,pure,Except.bind,Except.pure]
 
 theorem vec_low (y : Ymm) (le : w ≤ k) (small : w ≤ 128) :
     (y.bits%2^k)%2^w = y.low.val%2^w := by
@@ -40,7 +42,7 @@ theorem vec_low (y : Ymm) (le : w ≤ k) (small : w ≤ 128) :
 
 theorem low_word (den : Holds b v a) (ok : a.narrow w = some (.word x)) :
     v%2^w = x.eval b.arg := by
-  cases a <;> simp only [Value.narrow] at ok
+  cases a <;> unfold Value.narrow at ok <;> dsimp only at ok
   case word =>
     cases ok
     rw [Expr.lower,show v = _ from (den : v = _)]
@@ -62,7 +64,8 @@ theorem Rel.readFP (r : Rel b c n f m) (small : w ≤ 64) (ok : f.readFP w a = s
     obtain ⟨v,h,eq⟩ := Option.bind_eq_some_iff.mp read
     cases v <;> try contradiction
     cases eq
-    simp only [File.read,guard] at h
+    unfold File.read at h
+    simp only [guard] at h
     split at h <;> try contradiction
     rename_i idx
     obtain ⟨_,_,narrow⟩ := Option.bind_eq_some_iff.mp h
@@ -70,13 +73,15 @@ theorem Rel.readFP (r : Rel b c n f m) (small : w ≤ 64) (ok : f.readFP w a = s
     exact ⟨_,read_vec m j k,(vec_low _ (of_decide_eq_true valid)
       (Nat.le_trans small (by decide))).trans (low_word (r.vec j) narrow)⟩
   | reg | mem =>
-    simp only [Target.vectorWidth,Bool.and_eq_true,Nat.beq_eq_true_eq] at valid
+    unfold Target.vectorWidth at valid
+    simp only [Bool.and_eq_true,Nat.beq_eq_true_eq] at valid
     obtain ⟨loc,size⟩ := valid
     obtain ⟨hit,lt⟩ := r.num loc read
     rw [size] at lt
     subst w
     rw [Operand.width] at small
-    exact ⟨_,by first | exact hit | rw [Machine.read,ite_eq_left small]; exact hit,Lane.bitcast lt⟩
+    refine ⟨_,?_,Lane.bitcast lt⟩
+    first | exact hit | unfold Machine.read; dsimp only; rw [ite_eq_left small]; exact hit
   | _ => contradiction
 
 theorem Rel.lane (r : Rel b c n f m) (i : GP) (vex : Bool) (k y : Nat)
@@ -108,10 +113,12 @@ theorem Rel.storeLane (r : Rel b c n f m) (small : w ≤ 64)
       rw [Machine.put_same]
       exact (Nat.mod_mod_of_dvd y (Nat.pow_dvd_pow _ (Nat.le_trans small
         (by decide : 64 ≤ 128)))).trans den
-    exact ⟨.exact (m.put j vex k y),by simp only [Arch.storeLane,Machine.write,State.index,dite_eq_left j.isLt,Fin.eta,
-      bind,pure,Except.bind,Except.pure],trivial,r.lane j vex k y lane⟩
+    refine ⟨.exact (m.put j vex k y),?_,trivial,r.lane j vex k y lane⟩
+    unfold Arch.storeLane Machine.write
+    simp only [State.index,dite_eq_left j.isLt,Fin.eta,bind,pure,Except.bind,Except.pure]
   | reg | mem =>
-    simp only [File.lane,guard] at hit
+    unfold File.lane at hit
+    simp only [guard] at hit
     split at hit <;> try contradiction
     rename_i width
     obtain ⟨_,_,put⟩ := Option.bind_eq_some_iff.mp hit
@@ -119,11 +126,13 @@ theorem Rel.storeLane (r : Rel b c n f m) (small : w ≤ 64)
     rw [Operand.width] at small
     obtain ⟨s,write,ok⟩ := r.write put den
     refine ⟨.exact {m with core := s},?_,trivial,ok⟩
-    first
-    | rw [Arch.storeLane,Machine.write,ite_eq_left small,write] <;> first | rfl | simp
-    | rw [Arch.storeLane,Machine.write,write] <;> first | rfl | simp
+    unfold Arch.storeLane Machine.write
+    dsimp only
+    first | rw [ite_eq_left small,write] | rw [write]
+    rfl
   | _ =>
-    simp only [File.lane,guard] at hit
+    unfold File.lane at hit
+    simp only [guard] at hit
     split at hit <;> contradiction
 
 def transport (m : Machine) (vex : Bool) (w : Nat) (d a : Operand) : Effect Plan := do
@@ -149,7 +158,7 @@ theorem Rel.moveScalar (r : Rel b c n f m) (small : w ≤ 64)
   | vec i k =>
     have keep : ∃ p, (if z matches .mem .. then pure 0 else m.read a) = .ok p ∧
         f.transport w (.vec i k) z = some u := by
-      cases z <;> simp only [File.moveScalar] at hit
+      cases z <;> unfold File.moveScalar at hit <;> dsimp only at hit
       case mem => exact ⟨0,rfl,hit⟩
       all_goals
         obtain ⟨j,idx,rest⟩ := Option.bind_eq_some_iff.mp hit

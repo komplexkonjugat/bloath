@@ -38,10 +38,12 @@ theorem same_read (r : Rel b c n f m) (eq : sameReg d a = true) :
     ∃ x, m.core.read d = .ok x ∧ m.core.source d.width a = .ok x := by
   cases d <;> try contradiction
   cases a <;> try contradiction
-  simp only [sameReg,decide_eq_true_eq] at eq
+  unfold sameReg at eq
+  simp only [decide_eq_true_eq] at eq
   obtain ⟨rfl,rfl,rfl,lt⟩ := eq
   obtain ⟨x,hit,_⟩ := r.gp ⟨_,lt⟩
-  simp only [State.source,State.read,State.gp,State.index,dite_eq_left lt,bind,Except.bind,
+  unfold State.source State.read
+  simp only [State.gp,State.index,dite_eq_left lt,bind,Except.bind,
     Regs.read,hit,Option.map_some,need]
   exact ⟨_,rfl,rfl⟩
 
@@ -109,20 +111,22 @@ theorem Shift.eq (k : Shift) (ρ : Inputs) (x : Expr) (lt : 0 < w) (small : x.ev
     let z := shift k.name g w (x.eval ρ) raw
     z.1 = (Expr.binary k.op w x (.lit (shiftCount w raw))).eval ρ ∧ z.1 < 2^w ∧
       z.2.zf = some (z.1 == 0) := by
-  simp only [shift,Nat.beq_eq_true_eq,Nat.ne_of_gt nz,ite_false,Expr.binary_eval,Expr.eval]
-  cases k
+  unfold shift
+  cases k <;> simp only [Shift.name,Nat.beq_eq_true_eq,Nat.ne_of_gt nz,ite_false,Expr.binary_eval,Expr.eval]
   · exact ⟨by rw [Shift.op,Op.run,Nat.shiftLeft_eq]; rfl,Nat.mod_lt _ (Nat.two_pow_pos _),rfl⟩
   · refine ⟨rfl,?_,rfl⟩
     exact (Nat.div_lt_iff_lt_mul (Nat.two_pow_pos _)).mpr
       (Nat.lt_of_lt_of_le small (Nat.le_mul_of_pos_right _ (Nat.two_pow_pos _)))
-  · simp only [Shift.name,Shift.op,ite_true,Op.run,wrapped,signed_word lt]
+  · simp only [Shift.op,ite_true,Op.run,wrapped,signed_word lt]
     exact ⟨rfl,BIR.Generic.Integer.encode_range ..,rfl⟩
 
 theorem Shift.run (k : Shift) (s : State) (read : s.read d = .ok p) (raw bits : Nat) :
     s.shiftOp k.name d (.imm raw bits) =
       let z := shift k.name s.flags d.width p raw
       State.write {s with flags := z.2} d z.1 := by
-  cases k <;> rw [Shift.name,State.shiftOp,read] <;> rfl
+  unfold State.shiftOp
+  rw [read]
+  cases k <;> rfl
 
 theorem Shift.upper (g : Flags) (width : w = 64) (count : shiftCount w raw = 32)
     (lt : x < 2^32) :
@@ -131,7 +135,8 @@ theorem Shift.upper (g : Flags) (width : w = 64) (count : shiftCount w raw = 32)
     rw [Nat.pow_add]; exact Nat.mul_lt_mul_of_pos_right h (Nat.two_pow_pos _)
   have digit (y : Nat) (h : 0 < shiftCount w raw) :
       (shift .shl g w y raw).1 = y * 2^(shiftCount w raw)%2^w := by
-    rw [shift,ite_eq_right (show ¬(shiftCount w raw == 0) = true by
+    unfold shift
+    rw [ite_eq_right (show ¬(shiftCount w raw == 0) = true by
       rw [Nat.beq_eq_true_eq]; exact Nat.ne_of_gt h)]
     rfl
   rw [digit x (by rw [count]; decide),count,width,Nat.mod_mod]
