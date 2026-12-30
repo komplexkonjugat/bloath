@@ -28,6 +28,7 @@ private def casesFor (name : String) : List Trial :=
   let search := fun k => [Datum.slice 32 [2,5,5,19,100],word k]
   let bytesAt := fun i => [Datum.slice 8 [12,248,63],word i]
   let fixed := fun i => [Datum.slice 8 [1,2,3,4,5,6,7,8],word i]
+  let color := fun tag => Datum.variant 1 tag []
   match name with
   | "fields" => [⟨pair 8 15,.word 8,[]⟩,⟨pair 172 256,.word 263,[]⟩]
   | "select" => [⟨[.variant 1 0 []],.word 0,[]⟩,⟨[.variant 1 1 [word 43]],.word 43,[]⟩,
@@ -48,6 +49,16 @@ private def casesFor (name : String) : List Trial :=
   | "equal" => [⟨[.text (bytes "blue")],.word 1,[]⟩,⟨[.text (bytes "bleu")],.word 0,[]⟩]
   | "buffers" => [⟨pair 0 78,.word 78,[3,2]⟩,⟨pair 1 81,.word 81,[2,3]⟩]
   | "cleanup" => [⟨pair 1 2,.word 5,[2]⟩,⟨pair 2 0,fault 1 8,[2]⟩,⟨pair 3 0,fault 3 5,[]⟩]
+  | "vec_u32_safe" => [⟨[word 65536],.word 65543,[1]⟩,⟨[word 255],.word 248,[1]⟩]
+  | "vec_write_self" => [⟨[word 1],.word 5,[1]⟩,⟨[word 244],.word 244,[1]⟩]
+  | "nested_struct" => [⟨pair 17 51,.word 43,[]⟩,⟨pair 7 7,.word 9,[]⟩]
+  | "enum_param_and_local_is" => [⟨[color 0],.word 1,[]⟩,⟨[color 2],.word 0,[]⟩]
+  | "enum_is_twice" => [⟨[color 0],.word 11,[]⟩,⟨[color 1],.word 22,[]⟩,⟨[color 2],.word 33,[]⟩]
+  | "enum_two_is" => [⟨[color 2,color 0],.word 9,[]⟩,⟨[color 1,color 0],.word 7,[]⟩,
+      ⟨[color 0,color 2],.word 5,[]⟩]
+  | "view_fixed" => [⟨fixed 7,.word 8,[]⟩,⟨fixed 8,.word 0,[]⟩]
+  | "mini_sieve" => [⟨pair 0 4,.word 0,[]⟩,⟨pair 5 4,.word 1,[]⟩,⟨pair 8 6,.word 1,[]⟩,
+      ⟨pair 8 7,.word 0,[]⟩]
   | _ => []
 
 -- Keep a trace of completed drops. In particular a trapping read
@@ -184,6 +195,27 @@ private def mutations (name : String) (s : Selection) (wire : List Nat) (m : Mod
       {a with effects := a.effects.map fun e => {e with regs := e.regs.set 0 ⟨1,none⟩}}
     require "owned instead of static" (!checkModule s {m with frames})
   | "equal" => bad "wrong string operand" (edit q 0 2 (.strEq 2 0 0))
+  | "vec_u32_safe" => bad "changed computed value" (edit q 0 6 (.literal 5 6))
+  | "vec_write_self" =>
+    let some borrow := fetch q.code ⟨0,0,10⟩ | throw (IO.userError "missing store loan")
+    let p := q.code.map fun (k,i) =>
+      (k,if k == ⟨0,0,7⟩ then borrow else if k.definition == 0 && k.block == 0 && 8 ≤ k.pc && k.pc ≤ 10 then
+        (fetch q.code {k with pc := k.pc-1}).getD i else i)
+    bad "destination borrowed before self-read" {q with code := p}
+  | "nested_struct" =>
+    bad "other inner field" (edit q 0 7 (.extract 6 (.slot 2) [(.record 2,1),(.record 1,1)]))
+  | "enum_param_and_local_is" => bad "local is tests wrong tag" (edit q 2 4 (.switch 14 [(0,7)] 8))
+  | "enum_is_twice" =>
+    let frames := m.frames.map fun a =>
+      let slots := a.fn.slots.map fun v => if v.id == 2 then {v with ownership := ⟨1,some 1⟩} else v
+      {a with fn := {a.fn with slots},effects := a.effects.map fun e => {e with slots := e.slots.set 2 ⟨1,some 1⟩}}
+    require "discriminant loan reused for second test" (!checkModule s {m with frames})
+  | "enum_two_is" => bad "test first parameter twice" (edit q 5 1 (.copy (.reg 5) (.slot 0) false))
+  | "view_fixed" => bad "wrong folded extent" (edit q 0 0 (.literal 0 9))
+  | "mini_sieve" =>
+    change 7 16 [(1168,1)] (.jump 1)
+    bad "wrong outer back edge" (edit q 9 6 (.jump 5))
+    bad "increment by two" (edit q 9 1 (.literal 28 2))
   | _ => throw (IO.userError "unknown source fixture")
 
 private def verify (s : Selection) (name : String) (data : ByteArray) (negative : Bool) : IO Unit := do
@@ -199,14 +231,14 @@ private def verify (s : Selection) (name : String) (data : ByteArray) (negative 
   compareRuns name m q f.params t
   if negative then mutations name s wire m q f.params t
 
-private def frozen (name : String) : IO ByteArray := do
-  if ["byte","equal","buffers","cleanup"].contains name then
+private def frozen (ns name : String) : IO ByteArray := do
+  if ["byte","equal","buffers","cleanup","vec_u32_safe","vec_write_self"].contains name then
     let p ← IO.Process.spawn {
-      cmd := "gzip",args := #["-dc",s!"Checks/source/memory/{name}.bir.gz"],stdout := .piped}
+      cmd := "gzip",args := #["-dc",s!"Checks/source/{ns}/{name}.bir.gz"],stdout := .piped}
     let data ← p.stdout.readBinToEnd
     require name ((← p.wait) == 0)
     return data
-  unhex (← IO.FS.readFile s!"Checks/source/memory/{name}-bir.hex").trimAscii.toString
+  unhex (← IO.FS.readFile s!"Checks/source/{ns}/{name}-bir.hex").trimAscii.toString
 
 -- refute emits a report entry, while the safety link has a library
 -- entry. Compare the decoded code and the evaluator's concrete fault.
@@ -230,7 +262,7 @@ private def orderedFault (bin file : String) (out : System.FilePath) (data : Byt
     fn == "memory.ordered" && expr == "n / d")
 
 -- Keep the full safety links, including unselected standard-library
--- frames. Request the original bytes on the five supported plan
+-- frames. Request the original bytes on the supported plan
 -- exports. For other entries, goals without --plan-out still emits
 -- the digest of the complete link, even for an incomplete review.
 def tests : IO Unit := IO.FS.withTempDir fun dir => do
@@ -238,19 +270,24 @@ def tests : IO Unit := IO.FS.withTempDir fun dir => do
   let cmd ← match ← IO.getEnv "OATH_BLOOD" with
     | some bin => pure (some bin)
     | none => pure (if ← path.pathExists then some path.toString else none)
-  let file := "Checks/source/memory.blood"
-  let bs := (← IO.FS.readBinFile file).data.toList.map UInt8.toNat
-  let examples := ["fields","select","tagged","present","mark","ordered","write","fixed","get",
+  let memory := ["fields","select","tagged","present","mark","ordered","write","fixed","get",
     "call","view_byte","view_word","binary_search","byte","equal","buffers","cleanup"]
+  let aggregate := ["vec_u32_safe","vec_write_self","nested_struct","enum_param_and_local_is",
+    "enum_is_twice","enum_two_is","view_fixed","mini_sieve"]
+  let inputs ← [("memory",memory),("aggregate",aggregate)].mapM fun (ns,names) => do
+    let file := s!"Checks/source/{ns}.blood"
+    let bs := (← IO.FS.readBinFile file).data.toList.map UInt8.toNat
+    return names.map fun name => (ns,file,bs,name)
   let mut plans := 0
-  for name in examples do
-    let s : Selection := ⟨.linux64,⟨[],[bytes "memory",bytes name]⟩,[],[("input.blood",bs)]⟩
-    let data ← frozen name
+  for (ns,file,bs,name) in inputs.flatten do
+    let s : Selection := ⟨.linux64,⟨[],[bytes ns,bytes name]⟩,[],[("input.blood",bs)]⟩
+    let data ← frozen ns name
     verify s name data true
     if let some bin := cmd then
       let out := dir / name
-      let plan := ["fields","present","get","view_byte","buffers"].contains name
-      let args := #["goals",file,"memory." ++ name,"--safety","--json"]
+      let plan := ["fields","present","get","view_byte","buffers"].contains name ||
+        (ns == "aggregate" && name != "mini_sieve")
+      let args := #["goals",file,ns ++ "." ++ name,"--safety","--json"]
       let result ← IO.Process.output {cmd := bin,args := if plan then args ++ #["--plan-out",out.toString] else args}
       let report ← IO.ofExcept (Lean.Json.parse result.stdout)
       let subject ← IO.ofExcept (report.getObjValAs? String "subject")
@@ -264,7 +301,7 @@ def tests : IO Unit := IO.FS.withTempDir fun dir => do
         require s!"{name}: live bytes" (live == data)
         verify s name live false
         plans := plans+1
-  if cmd.isSome then require "live aggregate plans" (plans == 5)
-  IO.println s!"Checked {examples.length} aggregate lowerings in both modes, live subjects: {cmd.isSome}, plans: {plans}"
+  if cmd.isSome then require "live aggregate plans" (plans == 12)
+  IO.println s!"Checked {inputs.flatten.length} aggregate lowerings in both modes, live subjects: {cmd.isSome}, plans: {plans}"
 
 end Checks.Source.AggregateTests
