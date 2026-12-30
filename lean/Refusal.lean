@@ -28,6 +28,7 @@ import Checks.X64Shared
 import Checks.X64LLVM
 import Checks.X64Loops
 import Checks.X64Calls
+import Checks.X64Fallback
 import Oath.BIR.CheckedRoots
 import Oath.BIR.Support
 import Oath.BIR.Release
@@ -793,6 +794,64 @@ theorem x64_calls_mutation (elf : X64.Bytes) (offset : Nat) (replacement : UInt8
     let edited := elf.setIfInBounds offset replacement
     Calls.validate bir edited name (Calls.regenerate edited name) = false :=
   X64Calls.regenerated (X64Calls.mismatch file decode signature init safe loaded path done bad)
+
+end
+
+section
+open Oath.Ground Oath.X64.LLVM.Fallback
+
+theorem ground_fallback_order : X64Fallback.ordering = true := by decide +kernel
+theorem ground_fallback_failure : X64Fallback.failures = true := by decide +kernel
+theorem ground_fallback_substitution : X64Fallback.substitutions = true := by decide +kernel
+
+theorem ground_fallback_duplicate {T H F : Type} {p : Ledger.Policy T H F} {s : Ledger.Batches}
+    {log : List (Ledger.Row T)} (twice : s.flatten = u ++ k :: (v ++ k :: w)) :
+    ¬Ledger.Audit p f s log :=
+  Ledger.duplicate twice
+
+theorem ground_fallback_eof {T H F : Type} {p : Ledger.Policy T H F} {f : Ledger.Batches}
+    {log : List (Ledger.Row T)} (wrong : log.map Ledger.Row.key ≠ f.flatten) :
+    ¬Ledger.Audit p f s log := fun ok => wrong (Ledger.exactInput ok).2.2
+
+theorem x64_fallback_failed {c : Consumer} (due : GroundFallback.due (driver c.source) k offer = true)
+    (failed : emit k = none) :
+    build c.source k offer = ⟨true,some k,none⟩ ∧ publish c k offer sent st = false := by
+  have miss : build c.source k offer = ⟨true,some k,none⟩ := by
+    apply GroundFallback.failed due
+    intro file proof hit
+    change emit k = some _ at hit
+    rw [failed] at hit
+    contradiction
+  refine ⟨miss,Bool.eq_false_iff.mpr fun ok => ?_⟩
+  have selected := (published ok).2.2.2.1
+  rw [miss] at selected
+  contradiction
+
+theorem x64_fallback_dirty {st : Stage} (dirty : st.entries ≠ [filename] ∨ st.hint ≠ none) :
+    publish c k offer sent st = false := by
+  apply Bool.eq_false_iff.mpr
+  intro ok
+  obtain ⟨files,hint,_⟩ := published ok
+  exact dirty.elim (· files) (· hint)
+
+theorem x64_fallback_byte {c : Consumer} {st : Stage} {elf : X64.Bytes}
+    (selected : (build c.source k offer).output = some (r,elf))
+    (pos : i < elf.size) (ne : byte ≠ elf[i])
+    (edit : st.artifact.file = elf.set i byte) : publish c k offer sent st = false := by
+  apply X64Fallback.changed selected
+  intro same
+  have h := congrArg (fun b : X64.Bytes => b[i]?) (edit.symm.trans same)
+  apply ne
+  simpa only [Array.getElem?_set_self,getElem?_pos elf i pos,Option.some.injEq] using h
+
+theorem x64_fallback_sidecar (failed : fast k elf none = false) :
+    fast k elf (X64.LLVM.regenerate elf name) = false ∧
+    fast k elf (X64.LLVM.Calls.regenerate elf name) = false := by
+  have all (h : Option X64.LLVM.Hint) : fast k elf h = false := by
+    cases h with
+    | none => exact failed
+    | some index => exact X64Fallback.regenerated failed index
+  exact ⟨all _,all _⟩
 
 end
 
@@ -3114,6 +3173,15 @@ end Refusal
 #print axioms Refusal.x64_calls_reductions
 #print axioms Refusal.x64_calls_caller
 #print axioms Refusal.x64_calls_mutation
+#print axioms Refusal.ground_fallback_order
+#print axioms Refusal.ground_fallback_failure
+#print axioms Refusal.ground_fallback_substitution
+#print axioms Refusal.ground_fallback_duplicate
+#print axioms Refusal.ground_fallback_eof
+#print axioms Refusal.x64_fallback_failed
+#print axioms Refusal.x64_fallback_dirty
+#print axioms Refusal.x64_fallback_byte
+#print axioms Refusal.x64_fallback_sidecar
 #print axioms Refusal.x64_llvm_elision
 #print axioms Refusal.x64_llvm_hint
 #print axioms Refusal.x64_llvm_erased
@@ -3175,6 +3243,10 @@ run_cmd
               ``Refusal.x64_calls_registers, ``Refusal.x64_calls_stack,
               ``Refusal.x64_calls_second, ``Refusal.x64_calls_controls,
               ``Refusal.x64_calls_reductions, ``Refusal.x64_calls_caller, ``Refusal.x64_calls_mutation,
+              ``Refusal.ground_fallback_order, ``Refusal.ground_fallback_failure,
+              ``Refusal.ground_fallback_substitution, ``Refusal.ground_fallback_duplicate,
+              ``Refusal.ground_fallback_eof, ``Refusal.x64_fallback_failed,
+              ``Refusal.x64_fallback_dirty, ``Refusal.x64_fallback_byte, ``Refusal.x64_fallback_sidecar,
               ``Refusal.batch_spans, ``Refusal.batch_mirror, ``Refusal.batch_link,
               ``Refusal.batch_shared, ``Refusal.batch_project,
               ``Refusal.batch_release_links, ``Refusal.batch_release_covered, ``Refusal.batch_release_wide,
