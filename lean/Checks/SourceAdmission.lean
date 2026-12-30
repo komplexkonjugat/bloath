@@ -63,6 +63,39 @@ private def exportSignatures (dir : System.FilePath) (live : Bool)
       "(mut x:u32) {}","(mut xs:[u8]) {}","(xs:[[u8;4]]) {}","(xs:[simd<f32,4>]) {}"] do
     check s!"@export(\"valid_sig\")\npub fn f{decl}" ""
 
+private def exportCalls (dir : System.FilePath) (live : Bool) : IO Unit := do
+  -- Keep just diff and caller: orderedArgs also calls diff in the full file.
+  let control ← IO.FS.readFile "Checks/source/control.blood"
+  let [_,tail] := control.splitOn "fn diff(" | throw (IO.userError "missing diff")
+  let [body,_] := tail.splitOn "pub fn fib(" | throw (IO.userError "missing fib")
+  let plain := s!"namespace control\nfn diff({body}"
+  let delta := plain.replace "fn diff(" "@export(\"delta\")\nfn diff("
+  let expose := fun (src : String) => src.replace "pub fn caller(" "@export(\"caller\")\npub fn caller("
+  let wire ← faultBytes "source/caller"
+  for (src,diagnostic) in [(plain,""),(delta,"service_wiring"),(expose plain,""),(expose delta,"")] do
+    expectAdmission dir live src "caller" "control" diagnostic
+    let s := selection src "caller" "control"
+    require s!"caller stage and release: {src}" (Compose.stage s wire [] == diagnostic.isEmpty &&
+      Compose.release s ⟨wire,wire,[]⟩ == diagnostic.isEmpty)
+  let indirect := (expose delta).replace "diff(a, y)" "relay(a, y)"
+  let relay := "fn relay(x:u8,y:u8)->u8 {diff(x,y)}"
+  expectAdmission dir live s!"{indirect}\n{relay}" "caller" "control" "service_wiring"
+  expectAdmission dir live (control.replace "pub fn fib(" "@export(\"fib\")\npub fn fib(")
+    "fib" "control" ""
+  let helper := "namespace control\n@export(\"delta\") fn diff(x:u8,y:u8)->u8{x-y}"
+  for (head,diagnostic) in [("pub fn main()",""),("priv fn main()","service_wiring"),
+      ("pub fn main(x:u8)","service_wiring")] do
+    expectAdmission dir live s!"{helper}\n{head}->u8 \{diff(5,2)}" "main" "control" diagnostic
+  -- An export in another package is off limits even to an exported caller.
+  let manifests : Files := [("app/package.blood",bytes "Package { name:\"app\", deps:[Dep { name:\"dep\" }] }"),
+    ("dep/package.blood",bytes "Package { name:\"dep\" }")]
+  let caller := bytes "namespace app\n@export(\"caller\") pub fn caller(x:u8)->u8 {dep.delta(x)}"
+  for attr in ["","@export(\"delta\")"] do
+    let callee := bytes s!"namespace dep\n{attr} pub fn delta(x:u8)->u8 \{x}"
+    let s : Selection := ⟨.linux64,⟨bytes "app",[bytes "app",bytes "caller"]⟩,manifests,
+      [("app/app.blood",caller),("dep/delta.blood",callee)]⟩
+    require s!"cross-package call: {attr}" ((resolve s).isSome == attr.isEmpty)
+
 private def admission (dir : System.FilePath) (live : Bool) : IO Unit := do
   IO.FS.createDir (dir / "check")
   IO.FS.writeFile (dir / "check/package.blood") "Package { name: \"sample\" }\n"
@@ -90,6 +123,7 @@ private def admission (dir : System.FilePath) (live : Bool) : IO Unit := do
   for attr in ["@cold","@inline","@inline(always)","@inline(never)","@export(\"blood_rt_custom\")"] do
     check s!"{attr}\n{id}" ""
   exportSignatures dir live check
+  exportCalls dir live
   require "oath frontend marker" (resolve (selection s!"namespace sample\n@oath\n{id}" "f")).isSome
   check "pub fn f(@unused x:u8)->u8{x}" "unbound_name"
   let record := "pub struct T { x:u8 }\npub fn f(t:T)->u8{t.x}"
