@@ -19,6 +19,7 @@ structure Owned where
   global : Nat
   bottom : Nat
   reserve : Nat
+  pad : Nat
   size : Nat
   byte : Nat
   k : Nat
@@ -42,16 +43,16 @@ def byteOr := E.make (.bor 8) old bit
 
 variable (a : Owned)
 def capacity := 2^a.k*a.size
-def area : Area := ⟨a.bottom,a.size,some a.global⟩
-def base := E.num a.bottom
+def area : Area := ⟨a.bottom+a.pad,a.size,some (a.global,a.bottom)⟩
+def base := E.num a.area.base
 def addr := add a.base pos
 def dest := if a.k = 0 then index else row
 def columnExpr := E.make (.band 32) index (.num (2^a.k-1))
 def updated := if a.k = 0 then new else byteOr
 def operand := if a.k = 0 then index else byteOr
-def reserved (p : Image) := p.inst.globals.set a.global (word .i32 a.bottom)
+def reserved (p : Image) := a.area.onTrap p.inst.globals
 def soundShape (k : Graph) :=
-  a.k ≤ 3 ∧ a.byte < 256 ∧ 0 < a.size ∧ a.size ≤ a.reserve ∧
+  a.k ≤ 3 ∧ a.byte < 256 ∧ 0 < a.size ∧ a.pad+a.size ≤ a.reserve ∧
   a.bottom+a.reserve < 2^32 ∧ a.bottom+a.reserve ≤ k.p.mem.size ∧
   a.capacity < 2^32 ∧ equalityLatch a.stride ∧
   k.spec.base+16 ≤ k.p.mem.size ∧ a.origin.getD 0xffffffff < 2^32 ∧
@@ -63,7 +64,7 @@ def inputs (p : Image) : Ports :=
 
 def ports (p : Image) (i : E) (v : Nat) : Ports :=
   ⟨(a.iv,.scalar i)::(a.array,.array a.size v)::(a.inputs p).slots,
-    [(a.targetIV,i),(a.targetBase,a.base),(a.targetAddr,a.addr),(0,count)],a.reserved p,v⟩
+    [(a.targetIV,i),(a.targetBase,.num a.bottom),(a.targetAddr,a.addr),(0,count)],a.reserved p,v⟩
 
 def pre (good : Bool) : Laws :=
   [.test (lt (.num a.capacity) count) (!good),
@@ -125,11 +126,11 @@ def Args.input (v : Args) (p : Image) : Data :=
 
 def Args.state (v : Args) (p : Image) (i : Nat) (mem : Memory) (f : Nat → Nat) : Data :=
   ⟨(a.iv,.word i)::(a.array,.owned 8 a.size f)::(v.input a p).slots,
-    [(a.targetIV,i),(a.targetBase,a.bottom),(a.targetAddr,a.bottom+v.atIx),(0,v.n)],a.reserved p,mem⟩
+    [(a.targetIV,i),(a.targetBase,a.bottom),(a.targetAddr,a.area.base+v.atIx),(0,v.n)],a.reserved p,mem⟩
 
 def Args.inv (v : Args) (p : Image) (d : Data) :=
   ∃ i mem f, v.n ≤ a.capacity ∧ v.atIx < a.size ∧ i < v.n ∧
-    Patch v.mem mem a.bottom a.size ∧ Cells mem a.bottom .byte a.size f ∧ d = v.state a p i mem f
+    Patch v.mem mem a.area.base a.size ∧ Cells mem a.area.base .byte a.size f ∧ d = v.state a p i mem f
 
 def slot (i : Nat) := if a.k = 0 then i else i/2^a.k
 def replacement (i : Nat) (f : Nat → Nat) :=
@@ -145,29 +146,40 @@ def Args.model (v : Args) (i : Nat) (f g : Nat → Nat) (mem : Nat → Memory)
 
 variable {a} {k : Graph}
 
+theorem extent (ok : a.soundShape k) : a.area.base+a.size ≤ a.bottom+a.reserve := by
+  change a.bottom+a.pad+a.size ≤ _
+  rw [Nat.add_assoc]
+  exact Nat.add_le_add_left ok.2.2.2.1 _
+
+theorem fitsMemory (ok : a.soundShape k) {m : Memory} (fits : Fits k.p m) :
+    a.area.base+a.size ≤ m.size := by
+  unfold Memory.size
+  rw [fits.1]
+  exact Nat.le_trans (extent ok) ok.2.2.2.2.2.1
+
 theorem bounds (ok : a.soundShape k) {i : Nat} (lt : i < a.size) :
-    a.bottom+i < 2^32 ∧ a.size < 2^64 :=
-  have size := Nat.lt_of_le_of_lt (Nat.le_trans ok.2.2.2.1 (Nat.le_add_left ..)) ok.2.2.2.2.1
-  ⟨Nat.lt_of_le_of_lt (Nat.add_le_add_left (Nat.le_trans (Nat.le_of_lt lt) ok.2.2.2.1) _)
-    ok.2.2.2.2.1,Nat.lt_trans size (by decide)⟩
+    a.area.base+i < 2^32 ∧ a.size < 2^64 :=
+  have stop := Nat.lt_of_le_of_lt (extent ok) ok.2.2.2.2.1
+  ⟨Nat.lt_trans (Nat.add_lt_add_left lt _) stop,
+    Nat.lt_trans (Nat.lt_of_le_of_lt (Nat.le_add_left ..) stop) (by decide)⟩
 
 theorem addressEq (ok : a.soundShape k) {e : E} {r : Model} {i : Nat}
     (eq : e.eval r.env = i) (lt : i < a.size) :
-    (add a.base e).eval r.env = a.bottom+i := by
+    (add a.base e).eval r.env = a.area.base+i := by
   rw [add,E.make_eval,Op.eval,base,E.eval,eq,Nat.mod_eq_of_lt (bounds ok lt).1]
 
 theorem access (ok : a.soundShape k) {r : Model} {e x : E} {i u : Nat}
-    (live : Cells (r.mem u) a.bottom .byte a.size (r.array u))
+    (live : Cells (r.mem u) a.area.base .byte a.size (r.array u))
     (idx : e.eval r.env = i) (lt : i < a.size) (data : x.eval r.env = r.array u i) :
     (Law.read (.array a.size u) e x).holds r ∧
       (Law.load u 1 (add a.base e) x).holds r := by
-  have h : (r.mem u).load (a.bottom+1*i) 1 = some (r.array u i) := (live i lt).1
+  have h : (r.mem u).load (a.area.base+1*i) 1 = some (r.array u i) := (live i lt).1
   rw [Nat.one_mul] at h
   rw [Law.holds,Law.holds,addressEq ok idx lt,idx,data]
   exact ⟨⟨lt,(bounds ok lt).2,rfl⟩,h⟩
 
 theorem peek_valid (ok : a.soundShape k) {r : Model} {x : E} {i u : Nat}
-    (live : Cells (r.mem u) a.bottom .byte a.size (r.array u))
+    (live : Cells (r.mem u) a.area.base .byte a.size (r.array u))
     (idx : pos.eval r.env = i) (lt : i < a.size) (data : x.eval r.env = r.array u i) :
     Valid (a.peek u x) r :=
   let h := access ok live idx lt data
@@ -182,7 +194,7 @@ theorem slot_lt {i : Nat} (h : i < a.capacity) : a.slot i < a.size := by
 
 theorem pack_valid (ok : a.soundShape k) {i : Nat} (raw : i < 2^32)
     (lt : i < a.capacity) (v : Args) {mem : Nat → Memory} {f g : Nat → Nat}
-    (live : Cells (mem 0) a.bottom .byte a.size f) (rest : Nat → Nat) :
+    (live : Cells (mem 0) a.area.base .byte a.size f) (rest : Nat → Nat) :
     let r := v.model a i f g mem rest
     Valid a.packed r ∧ row.eval r.env = i/2^a.k ∧
       byteOr.eval r.env = bits (· || ·) 8 (f (i/2^a.k)) (2^(i%2^a.k)) := by

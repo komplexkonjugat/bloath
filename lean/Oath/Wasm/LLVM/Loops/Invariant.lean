@@ -30,13 +30,14 @@ theorem Book.validated {b k q} (h : Book.accept b k q) : b.Checked k q :=
 structure Area where
   base : Nat
   size : Nat
-  stack : Option Nat
+  -- The trapped stack pointer can lie below the first writable byte.
+  stack : Option (Nat × Nat)
   deriving DecidableEq
 
 def Area.onTrap (a : Area) (globals : List Value) :=
   match a.stack with
   | none => globals
-  | some i => globals.set i (word .i32 a.base)
+  | some (i,sp) => globals.set i (word .i32 sp)
 
 def clean : Area := ⟨0,0,none⟩
 

@@ -3,13 +3,15 @@ import Checks.Arrays
 import Checks.Translator
 import Oath.BIR.Pin
 
-/- Blood 0.0.26, LLVM 21. Build Checks/wasm/walk with
+/- Blood 0.0.26, LLVM 21. Build copies of Checks/wasm/walk and its
+   separate padded package with
      blood build --emit cdylib --target wasm32-unknown-unknown
        --release --opt 3 --lto thin
    release.hex holds the stock module, the proposed module and a separate
    stock unrolled negative (pack without the early break). Each remaining
    line is a name, original release link and proposed link ('=' for equal).
-   Capture single-export links with link_bir_named from the release library.
+   padded/release.hex has just the stock module followed by link rows.
+   Capture single-export links with link_bir_named from each release library.
    The test driver proposes the four promotions below in the linked frames
    and at direct emission, including ownership on the two reads. This is
    independent of automatic proof discovery. The proposal has no authority:
@@ -34,23 +36,27 @@ private def edits : String → List Oath.BIR.Generic.Batch.Request
 private def raw (s : String) : IO Bytes := do
   return (← unhex s).data.toList.map UInt8.toNat
 
-private def corpus : IO (Bytes × Bytes × Bytes × List (String × Subject)) := do
-  let data ← IO.FS.readFile "Checks/wasm/walk/release.hex"
-  require "LLVM loop release capture" (Oath.BIR.Pin.hex (Oath.sha256 data.toUTF8) ==
-    "923310cb8188f6ecc08d5fe3ae1f101851e54963b4865bf20ab701b5a0aa845c")
-  let old::new::unrolled::rows := data.trimAscii.toString.splitOn "\n" | throw (IO.userError "release")
-  let entries ← rows.mapM fun row => do
+private def capture (file pin : String) : IO (List String) := do
+  let data ← IO.FS.readFile s!"Checks/wasm/walk/{file}"
+  require s!"LLVM loop capture {file}" (Oath.BIR.Pin.hex (Oath.sha256 data.toUTF8) == pin)
+  return data.trimAscii.toString.splitOn "\n"
+
+-- Fix the writable interval and trap-time stack pointer independently of
+-- discovery. The two padded exports both leave eight bytes below the array.
+private def subjects (rows : List String) : IO (List (String × Subject)) := do
+  let frame := fun (size reserve : Nat) => Area.mk (1048576-size) size (some (0,1048576-reserve))
+  rows.mapM fun row => do
     let [name,before,after] := row.splitOn " " | throw (IO.userError "release pair")
     let orig ← raw before
     let final ← if after == "=" then pure orig else raw after
-    let owner := match name with
-      | "mark" => 389137786
-      | "pack" => 887565410
-      | _ => 0
+    let (owner,area) := match name with
+      | "mark" => (389137786,frame 256 256)
+      | "pack" => (887565410,frame 256 256)
+      | "mark200" => (1586795291,frame 200 208)
+      | "pack625000" => (2115109497,frame 625000 625008)
+      | _ => (0,clean)
     let target : LLVM.Target := ⟨key name,owner,key "__blood_last_trap_ptr",1048840⟩
-    let area := if owner = 0 then clean else Area.mk 1048320 256 (some 0)
     return (name,Subject.mk target ⟨orig,final,edits name⟩ area)
-  return (← raw old,← raw new,← raw unrolled,entries)
 
 private def get (units : List (String × Subject)) (name : String) : IO Subject := do
   let some u := units.lookup name | throw (IO.userError name)
@@ -79,10 +85,13 @@ private def source (u : Subject) (bs : Bytes) (args : List Arg) : Option (Export
 private def machine (u : Subject) (s t : State) : Option String := do
   let before ← s.store.memory
   let after ← t.store.memory
+  if let some (_,sp) := u.area.stack then
+    for j in [sp:u.area.base] do
+      guard (before.read j == some 0xa5 && after.read j == before.read j)
   match t.control with
   | .returned [v] =>
     guard (!t.store.poisoned && t.store.globals == s.store.globals)
-    for j in [1048319,1048576,1048840] do
+    for j in [u.area.base-1,1048576,u.target.base] do
       guard (before.read j == after.read j)
     return toString v.bits
   | .trapped .unreachable =>
@@ -108,22 +117,32 @@ private def cases : List (String × List Arg) := [
   ("pack",[.word 0,.word 3]),("pack",[.word 8,.word 2]),("pack",[.word 17,.word 2]),
   ("pack",[.word 2048,.word 0]),("pack",[.word 2049,.word 0]),("pack",[.word 1,.word 256])]
 
+private def paddedCases : List (String × List Arg) := [
+  ("mark200",[.word 0,.word 199]),("mark200",[.word 200,.word 199]),
+  ("mark200",[.word 201,.word 0]),("mark200",[.word 1,.word 200]),
+  ("pack625000",[.word 0,.word 624999]),("pack625000",[.word 17,.word 2]),
+  ("pack625000",[.word 5000000,.word 0]),("pack625000",[.word 5000001,.word 0]),
+  ("pack625000",[.word 0,.word 625000])]
+
 private def node := r#"
 const [file, ...inputs] = process.argv.slice(1);
 const mod = new WebAssembly.Module(require('node:fs').readFileSync(file));
 for (const input of inputs) {
-  const [name, ...args] = input.split(',');
+  const [name, sp, base, ...args] = input.split(',');
   const ex = new WebAssembly.Instance(mod).exports;
   const bytes = new Uint8Array(ex.memory.buffer), saved = bytes[1048576];
+  const padding = bytes.subarray(+sp,+base);
+  padding.fill(0xa5);
   try {
     const r = ex[name](...args.map(Number));
-    if (bytes[1048576] !== saved) throw new Error('caller byte changed');
     console.log(r >>> 0);
   } catch (e) {
     if (!(e instanceof WebAssembly.RuntimeError && e.message === 'unreachable')) throw e;
     const view = new DataView(ex.memory.buffer), p = ex.__blood_last_trap_ptr();
     console.log('trap ' + [0,4,8,12].map(i => view.getUint32(p+i,true)).join(' '));
   }
+  if (bytes[1048576] !== saved || !padding.every(b => b === 0xa5))
+    throw new Error('caller byte or alignment padding changed');
 }
 "#
 
@@ -133,7 +152,7 @@ private def validateFile (path : System.FilePath) (bs : Bytes) : IO Unit := do
   require s!"WABT validation: {run.stderr}" (run.exitCode == 0)
 
 private def wabt (path : System.FilePath) (name : String) (args : List Nat)
-    (expected : String) (base : Nat) : IO Unit := do
+    (expected : String) (u : Subject) : IO Unit := do
   let xs := args.flatMap fun i => ["-a",s!"i32:{i}"]
   let trap := expected.startsWith "trap "
   let run ← IO.Process.output {cmd := "wasm-interp",args := #[path.toString,"-r",name] ++
@@ -141,21 +160,27 @@ private def wabt (path : System.FilePath) (name : String) (args : List Nat)
   let output := run.stdout.trimAscii.toString
   require s!"WABT {name}: {run.stderr}" (run.exitCode == 0)
   if trap then
+    if let some (g,sp) := u.area.stack then
+      let sets := (output.splitOn "\n").filterMap fun line =>
+        (line.splitOn " | global.set ")[1]?
+      require s!"WABT trapped stack pointer {name}: {sets}" (sets == [s!"${g}, {sp}"])
     let stores := (output.splitOn "\n").filterMap fun line =>
       (line.splitOn " | i32.store ")[1]?
     let want := ((expected.splitOn " ").drop 1).zipIdx.map fun (v,i) =>
-      s!"$0:0+${base+4*i}, {v}"
+      s!"$0:0+${u.target.base+4*i}, {v}"
     require s!"WABT trap {name}: {stores}" (output.endsWith "=> error: unreachable executed" && stores == want)
   else require s!"WABT {name}: {output}" (output.endsWith ("=> i32:" ++ expected))
 
 private def differential (path : System.FilePath) (external : Bool) (bs : Bytes)
-    (units : List (String × Subject)) : IO Unit := do
+    (units : List (String × Subject)) (inputsToCheck : List (String × List Arg)) : IO Unit := do
   if external then validateFile path bs
   let some memory := (load bs).bind Instance.memory | throw (IO.userError "initial memory")
   let mut inputs := #[]
   let mut expected := #[]
-  for (name,args) in cases do
+  for (name,args) in inputsToCheck do
     let u ← get units name
+    let sp := (u.area.stack.map Prod.snd).getD u.area.base
+    let some memory := memory.fill sp 0xa5 (u.area.base-sp) | throw (IO.userError "padding")
     for arg in args do
       if let .view b xs := arg then
         require s!"{name} memory mapping" (xs.zipIdx.all fun (x,i) => memory.load (b+4*i) 4 == some x)
@@ -164,8 +189,8 @@ private def differential (path : System.FilePath) (external : Bool) (bs : Bytes)
     let some s := invoke bs e args memory | throw (IO.userError s!"invoke {name}")
     let some c := (run 12000 s).bind (machine u s) | throw (IO.userError s!"Wasm {name}")
     require s!"{name}: checked {a}, edited {b}, Wasm {c}" (a == b && b == c)
-    if external then wabt path name (words args) a u.target.base
-    inputs := inputs.push (String.intercalate "," (name::(words args).map toString))
+    if external then wabt path name (words args) a u
+    inputs := inputs.push (String.intercalate "," (name::(sp::u.area.base::words args).map toString))
     expected := expected.push a
   if external then
     let result ← IO.Process.output {cmd := "node",args := #["-e",node,path.toString] ++ inputs}
@@ -184,9 +209,12 @@ private def editsWasm : List (String × Nat × Nat × Nat) := [
   ("pack",0xbc3,3,2),("pack",0xbd2,7,6),("pack",0xbd4,0x74,0x76),("pack",0xbde,1,2),
   ("scan",0xcdd,4,8)]
 
-private def mutate (dir : System.FilePath) (external : Bool) (bs unrolled : Bytes)
-    (units : List (String × Subject)) : IO Unit := do
-  for (name,i,x,y) in editsWasm do
+-- Shift the store's i32.const 8 to 9, so the final byte lands at top.
+private def paddedEdits : List (String × Nat × Nat × Nat) := [("mark200",0x9d1,8,9)]
+
+private def mutate (dir : System.FilePath) (external : Bool) (bs : Bytes)
+    (units : List (String × Subject)) (changes : List (String × Nat × Nat × Nat)) : IO Unit := do
+  for (name,i,x,y) in changes do
     let u ← get units name
     let other := bs.set i y
     let some m := Oath.BIR.Generic.V31.decodeModule u.release.original | throw (IO.userError name)
@@ -195,12 +223,15 @@ private def mutate (dir : System.FilePath) (external : Bool) (bs unrolled : Byte
       (Oath.Wasm.LLVM.Loops.compare other u.target e (u.spec m) u.area).isNone)
     require s!"{name} regenerated sidecar {i}" (!(← replay ⟨bs,[u]⟩ other))
     if external then validateFile (dir / s!"edit-{i}.wasm") other
-    if i == 0xaef then
+    if i == 0xaef || i == 0x9d1 then
       let some mem := (load other).bind Instance.memory | throw (IO.userError name)
-      let some s := invoke other e [.word 256,.word 0] mem | throw (IO.userError name)
+      let some s := invoke other e [.word u.area.size,.word 0] mem | throw (IO.userError name)
       let some after := (run 12000 s).bind (·.store.memory) | throw (IO.userError name)
       require "offset edit clobbers the first caller byte"
-        (mem.load 1048576 1 == some 0x3c && after.load 1048576 1 == some 255)
+        (mem.load 1048576 1 == some 0x3c && after.load 1048576 1 == some (u.area.size-1))
+
+private def reject (dir : System.FilePath) (external : Bool) (bs unrolled : Bytes)
+    (units : List (String × Subject)) : IO Unit := do
   let pack ← get units "pack"
   let some w := validate unrolled | throw (IO.userError "unrolled module")
   let some f := (w.exported pack.target.symbol).bind w.definition | throw (IO.userError "unrolled pack")
@@ -219,13 +250,27 @@ private def mutate (dir : System.FilePath) (external : Bool) (bs unrolled : Byte
 
 def tests : IO Unit := IO.FS.withTempDir fun dir => do
   let external := (← IO.getEnv "OATH_WASM_TOOLS") == some "1"
-  let (old,new,unrolled,units) ← corpus
+  let before::after::unroll::rows ← capture "release.hex"
+    "923310cb8188f6ecc08d5fe3ae1f101851e54963b4865bf20ab701b5a0aa845c" | throw (IO.userError "release")
+  let old ← raw before
+  let new ← raw after
+  let units ← subjects rows
   let j : Job := ⟨old,units.map Prod.snd⟩
   require "LLVM loop release links" (controls.all id && units.length == 5 && (← replay j new))
-  differential (dir / "stock.wasm") external old units
-  differential (dir / "proposed.wasm") external new units
-  mutate dir external new unrolled units
+  differential (dir / "stock.wasm") external old units cases
+  differential (dir / "proposed.wasm") external new units cases
+  mutate dir external new units editsWasm
+  reject dir external new (← raw unroll) units
+  let stock::links ← capture "padded/release.hex"
+    "7fc76460175e7bfeb1e399dba80040defa595369dd04fd46e744c1885ba8a264" | throw (IO.userError "padded")
+  let padded ← raw stock
+  let extra ← subjects links
+  require "LLVM padded array links" (extra.length == 2 && (← replay ⟨padded,extra.map Prod.snd⟩ padded))
+  differential (dir / "padded.wasm") external padded extra paddedCases
+  mutate dir external padded extra paddedEdits
   let via := if external then " with WABT and V8" else ""
-  IO.println s!"Checked LLVM Wasm loops: {units.length} exports, 4 promotions, {2*cases.length} calls, {editsWasm.length+1} byte edits{via}"
+  let calls := 2*cases.length+paddedCases.length
+  let changes := editsWasm.length+1+paddedEdits.length
+  IO.println s!"Checked LLVM Wasm loops: {units.length+extra.length} exports, 4 promotions, {calls} calls, {changes} byte edits{via}"
 
 end Checks.Wasm.Loops

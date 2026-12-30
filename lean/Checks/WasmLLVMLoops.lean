@@ -29,7 +29,7 @@ def backedge (d : Nat) :=
 
 def latch := backedge 1 && !backedge 2
 
-def fixture : Owned := ⟨0,1,3,2,1,2,3,0,64,16,12,0,3,1,some 0⟩
+def fixture : Owned := ⟨0,1,3,2,1,2,3,0,64,16,4,12,0,3,1,some 0⟩
 
 def store (opcode offset : Nat) :=
   (T.write image fixture.writes (state [Owned.byteOr,add fixture.base Owned.row])

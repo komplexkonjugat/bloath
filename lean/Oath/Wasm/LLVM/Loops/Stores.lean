@@ -19,7 +19,7 @@ theorem state_eq (ok : a.soundShape k) (v : Args) (hit : v.atIx < a.size)
     {i : Nat} {e : E} (r : Model) (u : Nat) (n : count.eval r.env = v.n)
     (ix : pos.eval r.env = v.atIx) (idx : e.eval r.env = i) :
     (a.ports k.p e u).eval r = v.state a k.p i (r.mem u) (r.array u) := by
-  have addrEq : a.addr.eval r.env = a.bottom+v.atIx := addressEq ok ix hit
+  have addrEq : a.addr.eval r.env = a.area.base+v.atIx := addressEq ok ix hit
   simp only [ports,Ports.eval,inputs,Args.state,Args.input,List.map_cons,List.map_nil,
     Prod.map_apply,id_eq,Cell.value,n,ix,idx,addrEq]; rfl
 
@@ -38,7 +38,7 @@ theorem versions_live {p : Image} {m u : Memory} {i n : Nat} (fits : Fits p m)
 
 theorem read_valid (ok : a.soundShape k) {v : Args} {i : Nat}
     (hit : v.atIx < a.size) (run : i < v.n) {ms : Nat → Memory} {f g : Nat → Nat}
-    (live : Cells (ms 0) a.bottom .byte a.size f) (rest : Nat → Nat) :
+    (live : Cells (ms 0) a.area.base .byte a.size f) (rest : Nat → Nat) :
     Valid (a.readTest (taken (f v.atIx))) (v.model a i f g ms rest) := by
   let r := v.model a i f g ms rest
   have idx : index.eval r.env = i := Nat.mod_eq_of_lt (Nat.lt_trans run v.len)
@@ -60,8 +60,8 @@ theorem replacement_raw (a : Owned) (i : Nat) (f : Nat → Nat) :
 
 theorem write_valid (ok : a.soundShape k) {v : Args} {i : Nat}
     (run : i < v.n) (le : v.n ≤ a.capacity) {m u : Memory} {f : Nat → Nat}
-    (live : Cells m a.bottom .byte a.size f)
-    (store : m.store (a.bottom+a.slot i) 1 (a.replacement i f) = some u) (rest : Nat → Nat) :
+    (live : Cells m a.area.base .byte a.size f)
+    (store : m.store (a.area.base+a.slot i) 1 (a.replacement i f) = some u) (rest : Nat → Nat) :
     Valid a.writes (v.model a i f (BIR.storeByte f (a.slot i) (a.replacement i f))
       (versions m u) rest) := by
   let g := BIR.storeByte f (a.slot i) (a.replacement i f)
@@ -74,7 +74,7 @@ theorem write_valid (ok : a.soundShape k) {v : Args} {i : Nat}
   have hit := slot_lt h
   have part : Valid (if a.k = 0 then [.narrow index 8 new] else a.packed) r ∧
       a.dest.eval r.env = a.slot i ∧ a.updated.eval r.env = a.replacement i f ∧
-      m.store (a.bottom+a.slot i) 1 (a.operand.eval r.env) = some u := by
+      m.store (a.area.base+a.slot i) 1 (a.operand.eval r.env) = some u := by
     by_cases zero : a.k = 0
     · have value : new.eval r.env = i%256 := Nat.mod_eq_of_lt (Nat.mod_lt _ (by decide))
       simp only [operand,dest,updated,slot,replacement,zero,ite_true,idx,value] at store ⊢
@@ -130,11 +130,9 @@ theorem cycle (ok : a.soundShape k) {q : Point} (checked : (a.book k.p k.spec).C
         (v := 0) (x := watch) patch post
     · exact state
   · have inRange := slot_lt (Nat.lt_of_lt_of_le run le)
-    have space : a.bottom+a.slot i+1 ≤ m.size := by
-      unfold Memory.size
-      rw [current.1,Nat.add_assoc]
-      exact Nat.le_trans (Nat.add_le_add_left (Nat.le_trans inRange ok.2.2.2.1) _)
-        ok.2.2.2.2.2.1
+    have space : a.area.base+a.slot i+1 ≤ m.size := by
+      rw [Nat.add_assoc]
+      exact Nat.le_trans (Nat.add_le_add_left inRange _) (fitsMemory ok current)
     obtain ⟨u,put⟩ := can_store space (a.replacement i f)
     obtain ⟨writes,after⟩ := update live inRange (replacement_raw ..) put
     let g := BIR.storeByte f (a.slot i) (a.replacement i f)

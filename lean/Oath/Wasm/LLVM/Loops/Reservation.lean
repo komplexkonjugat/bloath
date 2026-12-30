@@ -60,13 +60,9 @@ theorem start (ok : a.soundShape k) (checked : (a.book k.p k.spec).Checked k q)
     (v : Args) (fits : Fits k.p v.mem) (mode : BIR.Mode)
     (le : v.n ≤ a.capacity) (hit : v.atIx < a.size) :
     Runs k q (v.input a k.p) mode (setup a k q v mode).cut := by
-  have space : a.bottom+a.size ≤ v.mem.size := by
-    unfold Memory.size
-    rw [fits.1]
-    exact Nat.le_trans (Nat.add_le_add_left ok.2.2.2.1 _) ok.2.2.2.2.2.1
-  have can : ∃ u, v.mem.fill a.bottom a.byte a.size = some u := by
+  have can : ∃ u, v.mem.fill a.area.base a.byte a.size = some u := by
     unfold Memory.fill Memory.replace
-    rw [ite_eq_left space]
+    rw [ite_eq_left (fitsMemory ok fits)]
     exact ⟨_,rfl⟩
   obtain ⟨u,put⟩ := can
   obtain ⟨patch,live⟩ := filled ok.2.1 put
@@ -135,8 +131,11 @@ def owned (a : Plan) (len probe : Nat) : Option Owned := do
     a.entry.ops | none
   let top ← Wasm.lookup a.p.inst.globals g
   let reserve := (intWord .i32 n).bits
-  guard (g = g' ∧ reserve ≤ top.bits)
-  let r : Owned := ⟨len,probe,iv,array,0,targetBase,0,g,top.bits-reserve,reserve,size,byte,k,0,origin⟩
+  guard (g = g' ∧ size ≤ reserve ∧ reserve ≤ top.bits)
+  -- LLVM places the array at the high end of the aligned reservation.
+  -- The book checks the fill, probe and loop accesses against this proposal.
+  let pad := reserve-size
+  let r : Owned := ⟨len,probe,iv,array,0,targetBase,0,g,top.bits-reserve,reserve,pad,size,byte,k,0,origin⟩
   let (_,t) ← a.before (r.book a.p a.spec)
   let targetIV ← carried t (.num 0)
   let targetAddr ← t.frame.locals.findSome? fun (i,x) => if x.e = r.addr then some i else none
