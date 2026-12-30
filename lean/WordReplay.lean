@@ -1,6 +1,6 @@
 import Refusal
 
-/- Close the eight universal word refusals on the literal v32 fixtures.
+/- Close the eight universal word refusals on the literal v33 fixtures.
    The compiled suite separately checks the faulty graphs and bindings. -/
 open Oath.BIR Checks.WordCases Refusal
 set_option maxRecDepth 200000

@@ -11,7 +11,7 @@
 </div>
 
 > [!WARNING]
-> **Experimental, unaudited pre-alpha software.** Blood Oath `0.7.4` targets [Blood 0.0.26](https://github.com/anomalyco/blood/tree/v0.0.26). Proofs cover compiled Blood IR. Source lowering and LLVM/WebAssembly code generation remain [outside the proof](docs/PROGRESS.md#still-trusted).
+> **Experimental, unaudited pre-alpha software.** Blood Oath `0.7.5` targets [Blood 0.0.27](https://github.com/anomalyco/blood/tree/v0.0.27). Proofs cover compiled Blood IR. Source lowering and LLVM/WebAssembly code generation remain [outside the proof](docs/PROGRESS.md#still-trusted).
 
 Blood Oath is a formal verifier for [Blood](https://github.com/anomalyco/blood). Tests check examples. Blood Oath checks that a function finishes safely and returns the promised result **on every permitted input**.
 
@@ -25,10 +25,10 @@ The [Proof Kernel](kernel/core/) uses dependent type theory. It runs in pure Blo
 
 Blood gives a verifier strong foundations across both its source language and its compiler:
 
-- **[Ownership](https://github.com/anomalyco/blood/blob/v0.0.26/docs/guide/ownership.md#call-sites):** shared borrows, exclusive `mut` and `move` make aliasing and mutation explicit at every call site.
-- **[Typed effects](https://github.com/anomalyco/blood/blob/v0.0.26/docs/guide/effects.md#signatures):** `needs` and `fails` declare every side effect and error in function signatures.
-- **[Executable contracts](https://github.com/anomalyco/blood/blob/v0.0.26/docs/guide/language.md#functions-failures-closures):** `requires` and `ensures` clauses state preconditions and postconditions that callers can read and stock Blood enforces at runtime.
-- **[Typed intermediate representation (BIR)](https://github.com/anomalyco/blood/tree/v0.0.26/compiler/bir):** contracts, bounds checks and arithmetic checks stay explicit in the compiled IR for verification and optimization.
+- **[Ownership](https://github.com/anomalyco/blood/blob/v0.0.27/docs/guide/ownership.md#call-sites):** shared borrows, exclusive `mut` and `move` make aliasing and mutation explicit at every call site.
+- **[Typed effects](https://github.com/anomalyco/blood/blob/v0.0.27/docs/guide/effects.md#signatures):** `needs` and `fails` declare every side effect and error in function signatures.
+- **[Executable contracts](https://github.com/anomalyco/blood/blob/v0.0.27/docs/guide/language.md#functions-failures-closures):** `requires` and `ensures` clauses state preconditions and postconditions that callers can read and stock Blood enforces at runtime.
+- **[Typed intermediate representation (BIR)](https://github.com/anomalyco/blood/tree/v0.0.27/compiler/bir):** contracts, bounds checks and arithmetic checks stay explicit in the compiled IR for verification and optimization.
 
 ## Why Oath?
 
@@ -77,7 +77,7 @@ You or a coding agent write the package and proofs. Blood requires [`prime/packa
 ```blood
 Package {
     name: "example"
-    toolchain: "0.0.26"
+    toolchain: "0.0.27"
     ffi: Ffi { symbols: ["prime_count_efficient"] }
 }
 ```
@@ -217,7 +217,7 @@ Full methodology, standalone Check and source Replay timings, and per-function n
 
 ## Get started
 
-Use the Linux x86-64 tarball from [GitHub Releases](https://github.com/komplexkonjugat/blood-oath/releases) and put its `bin/` on `PATH` ([offline guide](docs/OFFLINE.md)). Or install [Blood 0.0.26](https://github.com/anomalyco/blood/tree/v0.0.26#get-started), its native build tools, Git, curl, tar and gzip. From the repository root:
+Use the Linux x86-64 tarball from [GitHub Releases](https://github.com/komplexkonjugat/blood-oath/releases) and put its `bin/` on `PATH` ([offline guide](docs/OFFLINE.md)). Or install [Blood 0.0.27](https://github.com/anomalyco/blood/tree/v0.0.27#get-started), its native build tools, Git, curl, tar and gzip. From the repository root:
 
 ```sh
 blood run integration/build.blood -- --release

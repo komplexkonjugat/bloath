@@ -1,6 +1,6 @@
 import Oath.BIR.Generic.Operations
 
-/- A structural reader for the linked v32 envelope, independent of the
+/- A structural reader for the linked v33 envelope, independent of the
    producer's offsets. The input is a consumer-selected, verified BIR
    module. This reader checks framing and resolves operands for the
    operational model; Blood's typing and ownership verification remain
@@ -49,7 +49,7 @@ def reprKind : Read Nat := do
   return k
 
 -- A counted load can deep-copy recursive cells. Recover the type graph
--- and the v32 Box marker independently of the compiler's ownership walk.
+-- and the Box marker independently of the compiler's ownership walk.
 def fields : Read (List Nat × Bool) := do
   let ts ← vector do
     string
@@ -115,8 +115,12 @@ def plainTypes (types : List Kind) (nominals : List Nominal) (drop : Bool := fal
       if next == seen then seen else close n next
   close types.length []
 
-def slotOwn : Read Unit := do
-  if (← tag 4) = 1 then ids 1
+-- BirSlotOwn occurs in both slot declarations and the frame plan.
+-- v33 removes CellDrop (3). BirRegOwn still has four constructors.
+def slotOwn : Read Nat := do
+  let k ← tag 3
+  if k = 1 then ids 1
+  return k
 
 def regOwn : Read Unit := do
   if (← tag 4) = 2 then ids 1
@@ -127,8 +131,7 @@ def slotType (nt j : Nat) : Read (Nat × Nat × Bool) := do
   let t ← idBelow nt
   let kind ← tag 6
   maybe
-  let own ← tag 4
-  if own = 1 then ids 1
+  let own ← slotOwn
   flag
   return (t,kind,kind < 2 && (own == 0 || own == 2))
 
@@ -182,7 +185,7 @@ def counted : Read Dimensions := do
 inductive EnumRole where
   | borrowed | copied | body | invalid
 
--- v32 uses ParamValue (2) and Local (0) for a by-value scrutinee,
+-- Blood uses ParamValue (2) and Local (0) for a by-value scrutinee,
 -- and a Temp (1) for the borrowed form. Never copy a variant payload.
 def EnumRole.entry (layout : EnumLayout) (param saved : Nat) : EnumRole → Bool
   | .borrowed => saved == 1
@@ -213,7 +216,7 @@ def blockAt (l : Layout) (nb j : Nat) : Read Block := do
   return ⟨rows.map Prod.fst,term,role⟩
 
 -- Slot, nominal definition and all variant arities for a single
--- read-only parameter. Obtain these from the actual v32 tables.
+-- read-only parameter. Obtain these from the actual v33 tables.
 abbrev EnumInput := Nat × Nat × List Nat
 
 structure Function where
@@ -458,7 +461,7 @@ structure Image where
 
 def envelope : Read Image := do
   let size := (← get).length
-  [66,73,82,1,32].forM expect
+  [66,73,82,1,33].forM expect
   let platform ← vector byte
   let abi ← tag 3
   skip u64

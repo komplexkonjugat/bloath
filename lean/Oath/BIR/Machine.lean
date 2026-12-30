@@ -1,6 +1,6 @@
 import Std
 
-/- The pure integer, pair and local array fragment of Blood 0.0.26's BIR v32. No Oath syntax or symbolic
+/- The pure integer, pair and local array fragment of Blood 0.0.27's BIR v33. No Oath syntax or symbolic
    expressions enter the transition function. Registers and slots inhabit
    separate address spaces. The decoder checks their types; in this fragment
    all stored values are nonnegative, with unit represented by zero and

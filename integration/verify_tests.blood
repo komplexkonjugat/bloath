@@ -12,8 +12,8 @@ test "verification requires clean lint and actual uncached tests" {
     assert summary("vm",row.replace("111","110")) is .None
     assert summary("native",row) is .None
     assert summary("native",row.replace("vm","native")) is .None
-    assert summary("native",row.replace("vm","native").replace("111","371")) is .None
-    assert summary("native",row.replace("vm","native").replace("111","372")) is .Some
+    assert summary("native",row.replace("vm","native").replace("111","426")) is .None
+    assert summary("native",row.replace("vm","native").replace("111","427")) is .Some
     let focused = row.replace("vm","native").replace("111","25")
     assert summary("native",focused,true) is .Some
     assert summary("native",focused.replace("25","24"),true) is .None

@@ -1,7 +1,7 @@
 import CallReplay
 import Checks.Translator
 
-/- The native tests regenerate both full v32 envelopes and both pairs
+/- The native tests regenerate both full v33 envelopes and both pairs
    of local tables. The faulty translator changes only a continuation.
    The independent transition system still sees the original program. -/
 open Oath Oath.Segments Oath.BIR Checks Replay
