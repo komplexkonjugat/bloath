@@ -169,8 +169,9 @@ private def reference (external : Bool) : IO Unit := do
   let snapshot ← IO.FS.readFile (dir / "copy.lock")
   let hash := "cc908b8c58b32d85dc6b9189a7054ab9b5c3296daf1de0c149d04ec8fce74c49"
   let lock : Lock := ⟨octets snapshot,hash,statements,report,.u32,.u32,⟨0,4294967295⟩,0⟩
+  let implementation ← load (dir / "identity.blood")
   let source : Oath.Source.Selection := ⟨.linux64,⟨[],[octets "example",octets "copy"]⟩,[],
-    [("identity.blood",← load (dir / "identity.blood"))]⟩
+    [("identity.blood",implementation)]⟩
   let p : Pin := ⟨source,"copy",[32],compiler,some lock,⟨⟨report,report,[]⟩,⟨release,release,[]⟩⟩,
     contract,.structural,[],[],none⟩
   let some (bs,_) := LLVM.Fallback.emit p.key | throw (IO.userError "copy export")
@@ -191,6 +192,17 @@ private def reference (external : Bool) : IO Unit := do
       !Oath.checkGraph Oath.Graph.maxFuel other &&
       !replay "scalar" reader digest p p (.graph (list b)) (p.measure "scalar" digest) p.index)
     change tmp p "proof.ogp" (list b)
+
+  -- Pin ref.blood and prove the same function in fast.blood. Only the
+  -- lock paths and checksum change; the oath hash, BIR and graph agree.
+  let [head,_] := (snapshot.replace "identity.blood" "ref.blood").splitOn ",\"checksum\":"
+    | throw (IO.userError "copy lock checksum")
+  let [_,entries] := head.splitOn "\"entries\":" | throw (IO.userError "copy lock entries")
+  let checksum := Oath.BIR.Pin.hex (Oath.sha256 ("oath.lock.v1\n" ++ entries).toUTF8)
+  let pinned := octets (head ++ ",\"checksum\":\"" ++ checksum ++ "\"}\n")
+  let fast := {source with sources := [("fast.blood",implementation)]}
+  let renamed := {p with source := fast,lock := some {lock with snapshot := pinned}}
+  exercise external "scalar" renamed (.graph proof) [42] 42 fun _ => pure ()
 
 private def pair (new : Bytes) (pos : Option Nat) : IO GroundGate.Pair := do
   let old := pos.elim new fun i => new.set i 13

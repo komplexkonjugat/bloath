@@ -374,8 +374,7 @@ private def lock (snapshot hash fn : String) (source : Source.Selection)
     ",\"claim\":" ++ quoted hash ++ "},\"baseline\":[{\"path\":" ++ quoted path ++
     ",\"text\":" ++ quoted src ++ "}],\"proofs\":[],\"attachment\":\"\"}]"
   unless body == expected && label.length == 64 && label.toList.all (fun c =>
-      c.isDigit || ('a' ≤ c && c ≤ 'f')) && source.entry.package.isEmpty &&
-      source.sources.map Prod.fst == [path] do throw "lock signature"
+      c.isDigit || ('a' ≤ c && c ≤ 'f')) && source.entry.package.isEmpty do throw "lock signature"
   let baseline := {source with sources := [(path,octets src)]}
   unless scalar.check baseline reference [x.width] || control.check baseline reference [x.width] do
     throw "baseline source"
