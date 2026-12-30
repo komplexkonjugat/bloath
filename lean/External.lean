@@ -87,6 +87,17 @@ private def check (modules names : Array String) (mode := "aggregate") : IO Unit
   for line in result.stdout.splitOn "\n" do
     if line.startsWith "Checked " || line.startsWith "axiom " then IO.println line
 
+private def checkWasmReplay (generic : Array String) : IO Unit := do
+  unless ["visited","simulate","Fits.slot","slots","numeric_slots","aggregate_slots",
+          "arguments","permitted","covered","relocate","square","authorized","validated",
+          "arguments_eq","valid","strengthen","direct","loop","optimized","functions","finalOut",
+          "leaf","lowered","binding","delivered","target","end_to_end","replayed"].all
+            (fun n => generic.contains s!"Oath.Wasm.Replay.{n}") &&
+       ["substituted","evidence","hidden"].all (fun n => generic.contains s!"Checks.Wasm.Replay.{n}") &&
+       ["source","lock","original","release","batch","shift","unlinked","plan","graph","file",
+        "sidecar","cache"].all (fun n => generic.contains s!"Refusal.wasm_replay_{n}") do
+    throw (IO.userError "incomplete Wasm consumer replay or substitution controls")
+
 def main (args : List String) : IO Unit := do
   unless ← inventoryBin.pathExists do
     throw (IO.userError "missing oath-inventory; run `lake build oath-inventory`")
@@ -848,15 +859,7 @@ def main (args : List String) : IO Unit := do
        ["failure","staging","receipt","ledger"].all
             (fun n => generic.contains s!"Refusal.wasm_fallback_{n}") do
     throw (IO.userError "incomplete Wasm fallback, slice fold or publication controls")
-  unless ["visited","simulate","Fits.slot","slots","numeric_slots","aggregate_slots",
-          "arguments","permitted","covered","relocate","square","authorized","validated",
-          "arguments_eq","valid","strengthen","direct","loop","optimized","functions","finalOut",
-          "leaf","lowered","binding","delivered","target","end_to_end","replayed"].all
-            (fun n => generic.contains s!"Oath.Wasm.Replay.{n}") &&
-       ["substituted","evidence","hidden"].all (fun n => generic.contains s!"Checks.Wasm.Replay.{n}") &&
-       ["source","lock","original","release","batch","shift","unlinked","plan","graph","file",
-        "sidecar","cache"].all (fun n => generic.contains s!"Refusal.wasm_replay_{n}") do
-    throw (IO.userError "incomplete Wasm consumer replay or substitution controls")
+  checkWasmReplay generic
   unless ["Codec.number_exact","Codec.number_emit","Bits.pack_split","Inst.prefixes",
           "readInst_exact","readInst_encode","decode_encode","decode_exact","decode_suffix",
           "decode_append","decodeAt_bound","decodeAt_window","Inst.end_pc","Stream.walk_sound",
