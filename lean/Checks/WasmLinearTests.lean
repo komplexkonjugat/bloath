@@ -1,6 +1,6 @@
 import Checks.WasmLinear
 
-/- The two wasm/ links are the unmodified Blood 0.0.27 v33 distribution
+/- The two wasm/ links are the unmodified Blood 0.0.28 v33 distribution
    inputs for sieve and lower, hex encoded like the other linked cases.
    Both interpreters run the actual decoded program. Optional external
    checks consume the very same byte strings in WABT and Node V8. -/

@@ -86,7 +86,7 @@ def contract := octets
   "Linux x86-64 ELF64 ET_DYN; SysV; MXCSR=1f80; executable text; disjoint stack and TLS; blood_last_trap_code; LLVM=_setjmp; structural=blood_entry; contracted services"
 
 def compiler := octets
-  "Blood 0.0.27 635fdfc3b31d20361847ba01d5da6d3fd8193937; BIR v33; x86_64-unknown-linux-gnu; cdylib; release -O3; no LTO"
+  "Blood 0.0.28 c3b7430d145ebedb7248e0b92a86780d14c8c211; BIR v33; x86_64-unknown-linux-gnu; cdylib; release -O3; no LTO"
 
 def authority (read : Reader) (p : Pin) (w : Witness) :=
   match p.lock,w with

@@ -1,6 +1,6 @@
 import Checks.WasmFloat
 
-/- Complete Blood 0.0.27 Library links, BIR v33. Each float-*-bir.hex
+/- Complete Blood 0.0.28 Library links, BIR v33. Each float-*-bir.hex
    is the hex of original.bir from `goals wasm/floats.blood floats.NAME
    --safety --plan-out DIR`. Also run the existing linked f32x8 example.
    BigInt keeps signaling NaNs out of JavaScript Number conversions. -/

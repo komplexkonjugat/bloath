@@ -15,7 +15,7 @@ fn function_index(m: compiler.BirModule, id: u32) -> u32 fails { Problem } {
     found ?? fail Problem { why: "direct call has no linked body" }
 }
 
-// Blood 0.0.27 keeps whole-unit relocation private. For the checked
+// Blood 0.0.28 keeps whole-unit relocation private. For the checked
 // infallible fragment, use its public operand maps on the decoded body
 // and relocate the signature and call metadata with the same tables.
 // Slot and register ids are local. Only names and byte offsets disappear.

@@ -78,7 +78,7 @@ structure File where
 
 -- Negative offsets are spills. Positive offsets are relative to the TLS
 -- block. Both use the same byte-overlap rule. Offset 0 is never writable.
--- In the Blood 0.0.27 Linux cdylib the runtime array starts at 0x4b0.
+-- In the Blood 0.0.28 Linux cdylib the runtime array starts at 0x4b0.
 -- The two halves of the saved word are at 0x5c8 and 0x5cc.
 def reserved (stale : Bool) : List Cell :=
   [⟨0x430,32,if stale then .stale else .word (.lit 0)⟩,

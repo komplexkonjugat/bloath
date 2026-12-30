@@ -106,7 +106,7 @@ def refused : Bool :=
   (decodeElf (fixture.extract 0 340) (ascii "twice")).isNone &&
   mutations.all (fun (i,b) => (decodeElf (fixture.setIfInBounds i b.toUInt8) (ascii "twice")).isNone)
 
-/- Real Blood 0.0.27, LLVM 21, Linux x86-64, --release --emit cdylib --opt 3.
+/- Real Blood 0.0.28, LLVM 21, Linux x86-64, --release --emit cdylib --opt 3.
    The example package exports just `@export("twice") pub fn twice(x: u32) -> u32 { x + x }`.
    Keep the independently measured coordinates here instead of shipping
    the runtime binary. Supply the complete file via OATH_X64_TWICE. -/

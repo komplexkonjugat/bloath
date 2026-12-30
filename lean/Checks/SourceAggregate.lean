@@ -174,7 +174,7 @@ private def mutations (name : String) (s : Selection) (wire : List Nat) (m : Mod
     bad "read at lo" (edit q 3 11 (.guard (.load 16 0 6 ⟨32,.slice none⟩) .checked))
     bad "wrong back edge" (edit q 8 1 (.jump 2))
   | "buffers" =>
-    change 2 0 [(70534,2),(70541,2)] (.drop 2)
+    change 2 0 [(70542,2),(70549,2)] (.drop 2)
     bad "early return omits cleanup" (edit q 2 4 (.ret 13))
     bad "early drop of accessed owner" (edit q 2 0 (.drop 2))
     bad "normal path drops other owner" (edit q 4 6 (.drop 3))

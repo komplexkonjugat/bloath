@@ -1,7 +1,7 @@
 import Checks.X64SharedExec
 import Checks.X64FallbackExec
 
-/- Blood 0.0.27 BirTrapKind order, with the public one-based code from
+/- Blood 0.0.28 BirTrapKind order, with the public one-based code from
    TRAPS. The last six non-BIR slots before Deadlock are deliberately
    absent. The native probe calls the getter on the same thread. -/
 namespace Checks.X64TrapCodes

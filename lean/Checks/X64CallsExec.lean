@@ -1,7 +1,7 @@
 import Checks.X64Calls
 import Checks.X64LoopsExec
 
-/- Complete v33 Library links and an ELF built by Blood 0.0.27, LLVM 21.
+/- Complete v33 Library links and an ELF built by Blood 0.0.28, LLVM 21.
    The offline suite treats the saved object as data. OATH_X64_LLVM=1
    validates a fresh --release --opt 3 build before loading it. -/
 namespace Checks.X64CallsExec

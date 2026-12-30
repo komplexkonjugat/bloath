@@ -53,7 +53,7 @@ structure Spec where
 def Spec.record (p : Spec) (kind : Nat) (o : BIR.Origin) : Record :=
   ⟨kind,o.getD 0xffffffff,p.physical⟩
 
--- Blood 0.0.27 retires the instance after storing the four public words.
+-- Blood 0.0.28 retires the instance after storing the four public words.
 -- The observer retains just the last four i32 stores at each step.
 def retiredLog (base : Nat) (r : Record) :=
   (base+16,2)::(r.stores base).reverse.take 3

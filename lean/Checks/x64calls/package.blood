@@ -1,1 +1,1 @@
-Package { name: "example", toolchain: "0.0.27", ffi: Ffi { symbols: ["helper","fraction","nested","recursive","int32","int64","root32","root64","down32","down64","less32","less64","v2","v4","v8","d2","d4","larger","smaller","plus_bits","dproduct","scale_probe"] } }
+Package { name: "example", toolchain: "0.0.28", ffi: Ffi { symbols: ["helper","fraction","nested","recursive","int32","int64","root32","root64","down32","down64","less32","less64","v2","v4","v8","d2","d4","larger","smaller","plus_bits","dproduct","scale_probe"] } }
