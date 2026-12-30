@@ -221,4 +221,8 @@ def stdCall (sub : Infer) (p : Path) (args : List Argument) : Check Idx := do
   | _ => failure
   return t
 
+-- Reuse the exact radix and separator rules after literalForm has
+-- checked the token, suffix and contextual type.
+def magnitude (raw : Bytes) := (numeral (if raw.head? == some 45 then raw.tail else raw)).1
+
 end Oath.Source

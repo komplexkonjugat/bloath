@@ -606,6 +606,14 @@ def main (args : List String) : IO Unit := do
         "prefix","defer","statement","default","heads","braces","self_pattern"].all
         (fun n => generic.contains s!"Refusal.source_{n}") do
     throw (IO.userError "incomplete constructive Blood source reader or refusal controls")
+  unless ["Value.bound","permutation","first_error","short_circuit","admission","arithmetic_agrees",
+          "Pure.agrees","Op.small","remembers","nonzero_sound","justified_sound","Op.ordinary",
+          "Op.step","state_write","state_read","state_word","tick","terminal","branch_step",
+          "accept_sound","walk_sound","stopped","reaches","every_stop","start","forward",
+          "layout_entry","checked"].all (fun n => generic.contains s!"Oath.Source.Scalar.{n}") &&
+      ["order","operator","cast","lazy","contracts","wire"].all
+        (fun n => generic.contains s!"Refusal.source_scalar_{n}") do
+    throw (IO.userError "incomplete constructive scalar source simulation or refusal controls")
   unless ["operands_typed","underflow","mismatch","effect_preserves","chosen_lane","scalar_choice",
           "reply_choice","Numeric.sign_transport","Memory.read_bound","Memory.load_bound",
           "Memory.replace_bound","Memory.replace_inside","Memory.replace_outside","Memory.store_byte",
