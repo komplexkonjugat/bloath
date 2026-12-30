@@ -139,9 +139,10 @@ def write (p : Image) (g : Laws) (s : T) (k : Nat) (arg : MemArg) :
         change c.commit _ ((r.mem s.ver).store (a.bits+arg.offset) n b.bits)
           (if k = 0x36 then some (a.bits+arg.offset,b.bits) else none) = _
         rw [da,db,put]
+        delta Cursor.commit
         simp only [eval,state,stack,h.2.2.2,log.property r.env]
         by_cases isWord : k = 0x36 <;>
-          simp only [isWord,ite_true,ite_false,Cursor.commit,Cursor.emit,Cursor.withStore,Effect.apply,q] <;> rfl⟩
+          simp only [isWord,ite_true,ite_false,Cursor.emit,Cursor.withStore,Effect.apply,q] <;> rfl⟩
     else none
   | _ => none
 
@@ -170,7 +171,8 @@ def fill (p : Image) (g : Laws) (s : T) : Build (Rule p g s .memoryFill) :=
         rw [bind_at eff,bind_at q]
         change c.commit _ ((r.mem s.ver).fill (val x).bits (val y).bits (val n).bits) = _
         rw [put]
-        simp only [eval,state,stack,h.2.2.2,Cursor.commit,Cursor.emit,Cursor.withStore,Effect.apply,q]; rfl⟩
+        delta Cursor.commit
+        simp only [eval,state,stack,h.2.2.2,Cursor.emit,Cursor.withStore,Effect.apply,q]; rfl⟩
     else none
   | _ => none
 

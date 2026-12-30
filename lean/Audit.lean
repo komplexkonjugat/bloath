@@ -24,6 +24,7 @@ import Checks.WasmFloat
 import Checks.WasmWrappers
 import Checks.WasmComplete
 import Checks.WasmLLVM
+import Checks.WasmLLVMLoops
 import Checks.X64Elf
 import Checks.X64Decode
 import Checks.X64Machine
@@ -1882,6 +1883,64 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.Wasm.LLVM.Job.no_hint
 #print axioms Oath.Wasm.LLVM.Job.refuse
 #print axioms Checks.Wasm.LLVM.signaling
+#print axioms Oath.Wasm.LLVM.Loops.tick_wide
+#print axioms Oath.Wasm.LLVM.Loops.wide_path
+#print axioms Oath.Wasm.LLVM.Loops.Simulation.execution
+#print axioms Oath.Wasm.LLVM.Loops.Simulation.progress
+#print axioms Oath.Wasm.LLVM.Loops.Simulation.divergence
+#print axioms Oath.Wasm.LLVM.Loops.unit_latch
+#print axioms Oath.Wasm.LLVM.Loops.reject_skip
+#print axioms Oath.Wasm.LLVM.Loops.split_sum
+#print axioms Oath.Wasm.LLVM.Loops.midpoint
+#print axioms Oath.Wasm.LLVM.Loops.S.wrote
+#print axioms Oath.Wasm.LLVM.Loops.T.typed
+#print axioms Oath.Wasm.LLVM.Loops.T.weight
+#print axioms Oath.Wasm.LLVM.Loops.Ports.beginSrc
+#print axioms Oath.Wasm.LLVM.Loops.Ports.beginDst
+#print axioms Oath.Wasm.LLVM.Loops.rebound
+#print axioms Oath.Wasm.LLVM.Loops.verified
+#print axioms Oath.Wasm.LLVM.Loops.executeCase
+#print axioms Oath.Wasm.LLVM.Loops.Book.validated
+#print axioms Oath.Wasm.LLVM.Loops.Setup.certify
+#print axioms Oath.Wasm.LLVM.Loops.Slice.access
+#print axioms Oath.Wasm.LLVM.Loops.viewGuard_valid
+#print axioms Oath.Wasm.LLVM.Loops.indexAddress
+#print axioms Oath.Wasm.LLVM.Loops.Rotation.stepLaws
+#print axioms Oath.Wasm.LLVM.Loops.Rotation.sound
+#print axioms Oath.Wasm.LLVM.Loops.Search.middle
+#print axioms Oath.Wasm.LLVM.Loops.Search.sound
+#print axioms Oath.Wasm.LLVM.Loops.filled
+#print axioms Oath.Wasm.LLVM.Loops.truncate_store
+#print axioms Oath.Wasm.LLVM.Loops.update
+#print axioms Oath.Wasm.LLVM.Loops.index_bound
+#print axioms Oath.Wasm.LLVM.Loops.quotient
+#print axioms Oath.Wasm.LLVM.Loops.narrow_or
+#print axioms Oath.Wasm.LLVM.Loops.column
+#print axioms Oath.Wasm.LLVM.Loops.recordSteps
+#print axioms Oath.Wasm.LLVM.Loops.Owned.pack_valid
+#print axioms Oath.Wasm.LLVM.Loops.Owned.write_valid
+#print axioms Oath.Wasm.LLVM.Loops.Owned.latch_valid
+#print axioms Oath.Wasm.LLVM.Loops.Owned.cycle
+#print axioms Oath.Wasm.LLVM.Loops.Owned.refusal
+#print axioms Oath.Wasm.LLVM.Loops.Owned.start
+#print axioms Oath.Wasm.LLVM.Loops.Owned.sound
+#print axioms Oath.Wasm.LLVM.Loops.slice
+#print axioms Oath.Wasm.LLVM.Loops.launch
+#print axioms Oath.Wasm.LLVM.Loops.rotate
+#print axioms Oath.Wasm.LLVM.Loops.search
+#print axioms Oath.Wasm.LLVM.Loops.owned
+#print axioms Oath.Wasm.LLVM.Loops.boundExport
+#print axioms Oath.Wasm.LLVM.Loops.loaded_invoke
+#print axioms Oath.Wasm.LLVM.Loops.Job.sound
+#print axioms Oath.Wasm.LLVM.Loops.Job.bound
+#print axioms Oath.Wasm.LLVM.Loops.Job.no_hint
+#print axioms Oath.Wasm.LLVM.Loops.Job.refuse
+#print axioms Oath.Wasm.LLVM.Loops.Job.simulation
+#print axioms Oath.Wasm.LLVM.Loops.Job.execution
+#print axioms Oath.Wasm.LLVM.Loops.Job.progress
+#print axioms Oath.Wasm.LLVM.Loops.Job.divergence
+#print axioms Oath.Wasm.LLVM.Loops.caller
+#print axioms Oath.Wasm.LLVM.Loops.poisoned
 #print axioms Oath.X64.Bytes.extract_window
 #print axioms Oath.X64.Bytes.slice_sound
 #print axioms Oath.X64.Bytes.word_sound
@@ -2636,6 +2695,7 @@ run_cmd
       origin == `Checks.WasmWrappers ||
       origin == `Checks.WasmComplete ||
       origin == `Checks.WasmLLVM ||
+      origin == `Checks.WasmLLVMLoops ||
       (`Oath.X64).isPrefixOf origin || origin == `Checks.X64Elf ||
       origin == `Checks.X64Decode ||
       origin == `Checks.X64Machine ||

@@ -255,8 +255,11 @@ def walk (p : Code) (g : Laws) (cut : Option Nat) :
       have e : ∀ r, Valid g r → ∀ v mode, Tick p (s.start r v mode) (s.after r v mode a.val) := by
         intro r ok v mode
         have atSite : fetch p (BIR.Generic.point (s.eval r v)) = some i := hit
-        rw [Tick,start,advance,BIR.Generic.dispatch,atSite]
-        simp only [a.property r ok v mode p i rfl rfl]
+        have step : BIR.Generic.dispatch p (.run (s.eval r v),{memory := .empty,mode}) =
+            .tick (s.after r v mode a.val).1 (s.after r v mode a.val).2.memory := by
+          rw [BIR.Generic.dispatch,atSite]
+          exact a.property r ok v mode p i rfl rfl
+        rw [Tick,start,advance,step]
         cases a.val <;> rfl
       match h : a.val with
       | .error x => return ⟨(s,some x),by

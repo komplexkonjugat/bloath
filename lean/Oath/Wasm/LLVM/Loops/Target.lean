@@ -47,10 +47,16 @@ def locals (s : T) (xs : List (Nat × V)) := {s with frame := {s.frame with loca
 theorem typed (s : T) (p : Image) (r : Model) (ok : p.live r) :
     (s.eval p r).typed = (s.sample p).typed := by
   have same : (s.machine p (r.mem s.ver)).store.typesOK = (s.machine p p.mem).store.typesOK := by
-    simp only [machine,Instance.typesOK]
+    let fits (m : Memory) (ls : List Limits) := match some m,ls with
+      | none,[] => true
+      | some a,[l] => decide (l.lower ≤ a.pages) && a.limit == l.upper.elim 65536 id
+      | _,_ => false
+    delta Instance.typesOK
+    apply congrArg (Bool.and _)
+    change fits (r.mem s.ver) p.inst.module.allMemories = fits p.mem p.inst.module.allMemories
     cases p.inst.module.allMemories with
     | nil => rfl
-    | cons _ l => cases l <;> first | rfl | simp only [(ok s.ver).1,(ok s.ver).2]
+    | cons _ l => cases l <;> first | rfl | simp only [fits,(ok s.ver).1,(ok s.ver).2]
   unfold eval sample state
   cases s.stop with
   | none =>
@@ -209,8 +215,9 @@ def enter (p : Image) (g : Laws) (s : T) (bt : BlockType) (loop : Bool) :
       let l : Label := ⟨[],a.after,[],if loop then some ([],a.yes) else none⟩
       some ⟨{s with frame := {s.frame with code := a.yes,labels := l::s.frame.labels}},by
         intro r _
+        delta Cursor.execute
         cases loop <;>
-          simp only [Cursor.execute,Cursor.enter,cursor,machine,W.cursor,F.eval,ty,cut,
+          simp only [Cursor.enter,cursor,machine,W.cursor,F.eval,ty,cut,
             List.length_eq_zero_iff.mp h.1,List.map_nil,bind,Option.bind,eval,state,h.2,l,
             Bool.false_eq_true,ite_true,ite_false] <;> rfl⟩
     else none

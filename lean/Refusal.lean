@@ -41,6 +41,7 @@ import Checks.WasmFloat
 import Checks.WasmWrappers
 import Checks.WasmComplete
 import Checks.WasmLLVM
+import Checks.WasmLLVMLoops
 import Oath.Source
 
 /- Each refusal is universal in the candidate proof. The small closed
@@ -2411,6 +2412,34 @@ theorem wasm_llvm_erasedSign (check : Nat → Wasm.LLVM.Sidecar → Bool)
     (Wasm.LLVM.binary ⟨32,true⟩ 23 (.param 32 0) (.num 0)).isNone := by
   exact ⟨(Ground.erasedSign check sound h).2.2,by decide +kernel⟩
 
+theorem wasm_loops_stride : Checks.Wasm.Loops.stride = true := by decide +kernel
+theorem wasm_loops_latch : Checks.Wasm.Loops.latch = true := by decide +kernel
+theorem wasm_loops_footprint : Checks.Wasm.Loops.footprint = true := by decide +kernel
+theorem wasm_loops_midpoint : Checks.Wasm.Loops.midpoint = true := by decide +kernel
+theorem wasm_loops_select : Checks.Wasm.Loops.select = true := by decide +kernel
+theorem wasm_loops_packed : Checks.Wasm.Loops.packed = true := by decide +kernel
+
+theorem wasm_loops_clobber {spec mode mem globals area t i}
+    (ret : Wasm.State.control t = .returned vs) (bytes : t.store.memory = some ram)
+    (outside : j < Wasm.LLVM.Loops.Area.base area ∨ area.base+area.size ≤ j)
+    (changed : ram.read j ≠ Wasm.Memory.read mem j) :
+    ¬ Wasm.LLVM.Loops.Goal spec mode mem globals area t i := by
+  intro out
+  obtain ⟨_,_,_,hit,same⟩ := Wasm.LLVM.Loops.caller out ret
+  cases Option.some.inj (bytes.symm.trans hit)
+  exact changed (same j outside)
+
+theorem wasm_loops_sidecar {j : Wasm.LLVM.Loops.Job} {bs : Wasm.Bytes}
+    {u : Wasm.LLVM.Loops.Subject} (mem : u ∈ j.units)
+    (bad : (u.prove j.baseline bs).isSome = false) :
+    ∀ hint, j.check bs hint = false := Wasm.LLVM.Loops.Job.refuse mem bad
+
+theorem wasm_loops_erasedSign (check : Nat → Wasm.LLVM.Sidecar → Bool)
+    (sound : ∀ a ∈ [(4,false),(4,true)], ∀ h, check a.1 h = true → Ground.nonnegative a)
+    (h : Wasm.LLVM.Sidecar) : check 4 h = false ∧
+    (Wasm.LLVM.Loops.predOp ⟨32,true⟩ 24 (.param 32 0) (.num 0)).isNone := by
+  exact ⟨(Ground.erasedSign check sound h).2.2,by decide +kernel⟩
+
 end Refusal
 
 #print axioms Refusal.generic_ocv_binding
@@ -2643,6 +2672,15 @@ end Refusal
 #print axioms Refusal.wasm_llvm_width
 #print axioms Refusal.wasm_llvm_sidecar
 #print axioms Refusal.wasm_llvm_erasedSign
+#print axioms Refusal.wasm_loops_stride
+#print axioms Refusal.wasm_loops_latch
+#print axioms Refusal.wasm_loops_footprint
+#print axioms Refusal.wasm_loops_midpoint
+#print axioms Refusal.wasm_loops_select
+#print axioms Refusal.wasm_loops_packed
+#print axioms Refusal.wasm_loops_clobber
+#print axioms Refusal.wasm_loops_sidecar
+#print axioms Refusal.wasm_loops_erasedSign
 #print axioms Refusal.cell_gap
 #print axioms Refusal.visits_run
 #print axioms Refusal.late_run
@@ -2900,6 +2938,9 @@ run_cmd
               ``Refusal.wasm_complete_record, ``Refusal.wasm_complete_reserved,
               ``Refusal.wasm_complete_latch, ``Refusal.wasm_complete_export,
               ``Refusal.wasm_complete_sibling,
+              ``Refusal.wasm_loops_stride, ``Refusal.wasm_loops_latch, ``Refusal.wasm_loops_footprint,
+              ``Refusal.wasm_loops_midpoint, ``Refusal.wasm_loops_select, ``Refusal.wasm_loops_packed,
+              ``Refusal.wasm_loops_clobber, ``Refusal.wasm_loops_sidecar, ``Refusal.wasm_loops_erasedSign,
               ``Refusal.generic_safety_reentry] do
     for ax in ← collectAxioms thm do
       unless [``propext, ``Quot.sound].contains ax do
