@@ -15,10 +15,19 @@ structure Symbol where
   path : Path
   deriving DecidableEq
 
+-- Part of each demanded declaration, so replay also pins the effect of
+-- incoming manifest edges from outside the selected source closure.
+structure Authority where
+  isRoot : Bool
+  isExternal : Bool
+  allowFfi : Bool
+  deriving DecidableEq
+
 structure Origin where
   package : Bytes
   file : String
   ns : Path
+  authority : Authority
   deriving DecidableEq
 
 structure Located where
@@ -30,6 +39,8 @@ structure Package where
   root : Bytes
   name : Bytes
   deps : List Bytes
+  -- The descriptor-free, standalone module is local with no FFI grant.
+  authority : optParam Authority ⟨true,false,false⟩
   deriving DecidableEq
 
 abbrev Files := List (String × Bytes)
@@ -60,11 +71,35 @@ private def quoted : Expr → Option Bytes
     return rest.dropLast
   | _ => none
 
-private def dependency : Expr → Option Bytes
+private def dependency : Expr → Option (Bytes × Bool)
   | .construct (.name id) fs none => do
-    guard (id == bytes "Dep" && fs.all fun f => ["name","version","path"].any (bytes · == f.1))
-    quoted (← fs.lookup (bytes "name"))
+    guard (id == bytes "Dep" && fs.all fun f => ["name","version","path","allow_ffi"].any (bytes · == f.1))
+    let grant ← match fs.lookup (bytes "allow_ffi") with
+      | none => pure false
+      | some (.literal b) => do
+        guard (b == bytes "true" || b == bytes "false")
+        pure (b == bytes "true")
+      | _ => none
+    return (← quoted (← fs.lookup (bytes "name")),grant)
   | _ => none
+
+-- Blood accepts a direct Ffi block or an explicit Some. Only the
+-- symbols form of the native link specification is supported here.
+private def ffiBlock (e : Expr) : Option Bool := do
+  let .construct (.name k) fs none := e | none
+  guard (k == bytes "Ffi")
+  for (field,v) in fs do
+    let .array xs := v | none
+    guard (field == bytes "symbols" && xs.all (fun x => (quoted x).isSome))
+  return true
+
+private def declaresFfi : Option Expr → Option Bool
+  | none => some false
+  | some (.variant k) => do guard (k == bytes "None"); return false
+  | some (.construct (.variant k) [(field,v)] none) => do
+    guard (k == bytes "Some" && field == bytes "value")
+    ffiBlock v
+  | some e => ffiBlock e
 
 private def validPath (p : Bytes) : Bool :=
   p.length ≤ 4096 && scan [] p
@@ -75,7 +110,19 @@ where
     | part,47::rest => good part && scan [] rest
     | part,x::rest => x != 92 && x != 0 && scan (x::part) rest
 
-def descriptor (path : String) (input : Bytes) : Option Package := do
+structure Descriptor where
+  root : Bytes
+  name : Bytes
+  deps : List Bytes
+  ffiDeps : List Bytes
+  hasFfi : Bool
+
+-- validPath already excludes backslashes, empty components, "." and "..".
+private def Descriptor.external (p : Descriptor) : Bool :=
+  let tag := bytes ".blood/pkgs/"
+  (p.root.take tag.length).map (fun c => if 65 ≤ c && c ≤ 90 then c+32 else c) == tag
+
+def descriptor (path : String) (input : Bytes) : Option Descriptor := do
   let p := bytes path
   let file := bytes "package.blood"
   guard (validPath p && (p == file || (47::file).isSuffixOf p))
@@ -84,30 +131,44 @@ def descriptor (path : String) (input : Bytes) : Option Package := do
     ["name","version","toolchain","deps","ffi","caps","description","license"].any (bytes · == f.1))
   if let some pin := fs.lookup (bytes "toolchain") then guard ((← quoted pin) == bytes "0.0.28")
   let name ← quoted (← fs.lookup (bytes "name"))
-  let deps ← match fs.lookup (bytes "deps") with
+  let edges ← match fs.lookup (bytes "deps") with
     | none => pure []
     | some (.array items) => items.mapM dependency
     | _ => none
+  let deps := edges.map Prod.fst
   guard (deps.eraseDups.length == deps.length && name != bytes "std")
-  return ⟨p.take (p.length-file.length),name,deps⟩
+  return ⟨p.take (p.length-file.length),name,deps,(edges.filter Prod.snd).map Prod.fst,
+    ← declaresFfi (fs.lookup (bytes "ffi"))⟩
+
+private def reachable (graph : List Descriptor) (starts : List Bytes)
+    (edges : Descriptor → List Bytes) : List Bytes := Id.run do
+  let mut seen := starts
+  for _ in graph do
+    let children := (graph.filter fun p => seen.contains p.name).flatMap edges
+    seen := (seen ++ children).eraseDups
+  return seen
 
 -- Only direct manifest edges authorize name lookup. Transitive edges
 -- determine the set of frozen source files, including constant-only files.
 def packages (descriptors : Files) (root : Bytes) : Option (List Package) := do
   let graph ← descriptors.mapM fun (file,b) => descriptor file b
-  let names := graph.map Package.name
+  let names := graph.map Descriptor.name
   guard (names.contains root && names.eraseDups.length == names.length &&
-    (graph.map Package.root).eraseDups.length == graph.length)
+    (graph.map Descriptor.root).eraseDups.length == graph.length)
   let mut done := []
   for _ in graph do
     let ready := graph.filter fun p => p.deps.all done.contains
-    done := ready.map Package.name
+    done := ready.map Descriptor.name
   guard (done.length == graph.length)
-  let mut reached := [root]
-  for _ in graph do
-    let children := (graph.filter fun p => reached.contains p.name).flatMap Package.deps
-    reached := (reached ++ children).eraseDups
-  return graph.filter fun p => reached.contains p.name
+  -- Compute Blood's program roots and FFI reachability on the *whole*
+  -- workspace. Selecting a library as the entry cannot promote its main.
+  let incoming := graph.flatMap Descriptor.deps
+  let roots := (graph.filter fun p =>
+    !p.external && (p.root.isEmpty || !incoming.contains p.name)).map Descriptor.name
+  let ffi := reachable graph roots Descriptor.ffiDeps
+  let reached := reachable graph [root] Descriptor.deps
+  return (graph.filter fun p => reached.contains p.name).map fun p =>
+    ⟨p.root,p.name,p.deps,⟨roots.contains p.name,p.external,p.hasFfi && ffi.contains p.name⟩⟩
 
 structure Catalog where
   graph : List Package
@@ -116,7 +177,7 @@ structure Catalog where
 def canonical (files : Files) : Files :=
   ordered (fun x y => pathLE (bytes x.1) (bytes y.1)) files
 
-def declarations (owner : Bytes) (file : String) (items : List Top) : List Located := Id.run do
+def declarations (owner : Package) (file : String) (items : List Top) : List Located := Id.run do
   let mut ns := []
   let mut rows := []
   for i in items do
@@ -126,7 +187,7 @@ def declarations (owner : Bytes) (file : String) (items : List Top) : List Locat
       if d.item matches .test .. then continue
       let written := pathOf d.name
       let full := if written.length == 1 then ns ++ written else written
-      rows := Located.mk ⟨owner,file,ns⟩ ⟨owner,full⟩ d :: rows
+      rows := Located.mk ⟨owner.name,file,ns,owner.authority⟩ ⟨owner.name,full⟩ d :: rows
   return rows.reverse
 
 def catalog (graph : List Package) (files : Files) : Option Catalog := do
@@ -142,7 +203,7 @@ def catalog (graph : List Package) (files : Files) : Option Catalog := do
     -- Blood rejects an omitted refinement rule while loading the file,
     -- even if the entry never mentions the declaration.
     guard (!items.any fun item => item matches .decl ⟨_,_,_,.alias _ none⟩)
-    rows := (declarations p.name file items).reverse ++ rows
+    rows := (declarations p file items).reverse ++ rows
   return ⟨graph,rows.reverse⟩
 
 inductive Query where

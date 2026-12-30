@@ -29,6 +29,17 @@ structure Scope where
   subst : Subst
   root : RootKind := .ordinary
 
+-- All admitted exports are needs-free. A local export can call a
+-- sibling export, but only an FFI-authorized one can call main.
+def Scope.localExport (s : Scope) : Bool :=
+  (s.root matches .exported) && !s.origin.authority.isExternal
+
+def Scope.primaryRoot (s : Scope) : Bool :=
+  match s.root with
+  | .main => s.origin.authority.isRoot
+  | .exported => s.localExport && s.origin.authority.allowFfi
+  | .ordinary => false
+
 structure Job where
   loc : Located
   scope : Scope

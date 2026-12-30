@@ -81,14 +81,13 @@ def directCall (sub : Infer) (s : Scope) (path : Path) (written : List Ty)
       env ← collect gs maxDepth env p.ty value
     types ← gs.mapM fun k => need (env.lookup k)
   let j ← specialize d types
-  -- All admitted exports are needs-free. Check the immediate caller,
-  -- even for a scheduled callee: a plain helper inherits no root status.
-  if j.scope.root matches .exported then
-    guard (s.origin.package == d.origin.package)
-    match s.root with
-    | .exported => pure ()
-    | .main => guard ((← get).jobs.head?.any fun entry => entry.sig.symbol.package == s.origin.package)
-    | .ordinary => failure
+  -- Blood's main_callee_guard checks the immediate caller even if the
+  -- callee is already scheduled. A plain helper inherits no root status.
+  let same := s.origin.package == d.origin.package
+  match j.scope.root with
+  | .ordinary => pure ()
+  | .main => guard (same && s.primaryRoot)
+  | .exported => guard (same && (s.primaryRoot || s.localExport))
   if infer then
     guard (values.reverse == j.sig.inputs.map Input.ty)
   else

@@ -13,11 +13,9 @@ set_option backward.match.sparseCases false
 def selection (text name : String) (ns := "sample") : Selection :=
   ⟨.linux64,⟨[],[bytes ns,bytes name]⟩,[],[("input.blood",bytes text)]⟩
 
-private def stock (dir : System.FilePath) (text diagnostic : String) : IO Unit := do
-  let pkg := dir / "check"
-  IO.FS.writeFile (pkg / "input.blood") text
+private def stockCheck (dir : System.FilePath) (target text diagnostic : String) : IO Unit := do
   let r ← IO.Process.output {
-    cmd := "blood",cwd := some pkg,args := #["check",".","--json"],
+    cmd := "blood",cwd := some (dir / "check"),args := #["check",target,"--json"],
     env := #[("BLOOD_DB",some (dir / "check-db").toString)]}
   let j ← IO.ofExcept (Lean.Json.parse r.stdout)
   let ok ← IO.ofExcept (j.getObjValAs? Bool "ok")
@@ -33,7 +31,9 @@ private def expectAdmission (dir : System.FilePath) (live : Bool) (text name ns 
   if !diagnostic.isEmpty then
     require s!"route bypass {ns}.{name}: {text}" ((Scalar.source s).isNone && (Control.source s).isNone &&
       (Numeric.source s).isNone && (Aggregate.elaborateSource s).isNone)
-  if live then stock dir text diagnostic
+  if live then
+    IO.FS.writeFile (dir / "check/input.blood") text
+    stockCheck dir "." text diagnostic
 
 private def exportSignatures (dir : System.FilePath) (live : Bool)
     (check : String → String → IO Unit) : IO Unit := do
@@ -86,15 +86,105 @@ private def exportCalls (dir : System.FilePath) (live : Bool) : IO Unit := do
   for (head,diagnostic) in [("pub fn main()",""),("priv fn main()","service_wiring"),
       ("pub fn main(x:u8)","service_wiring")] do
     expectAdmission dir live s!"{helper}\n{head}->u8 \{diff(5,2)}" "main" "control" diagnostic
-  -- An export in another package is off limits even to an exported caller.
-  let manifests : Files := [("app/package.blood",bytes "Package { name:\"app\", deps:[Dep { name:\"dep\" }] }"),
-    ("dep/package.blood",bytes "Package { name:\"dep\" }")]
-  let caller := bytes "namespace app\n@export(\"caller\") pub fn caller(x:u8)->u8 {dep.delta(x)}"
+
+-- Link a legal package once. Reuse that same link when a caller or
+-- manifest changes, so a failed compile cannot explain a refusal.
+private def rootLink (cmd : Option String) (entry manifest src : String) : IO (Option Bytes) := do
+  let some bin := cmd | return none
+  IO.FS.withTempDir fun tmp => do
+    let dir ← IO.FS.realPath tmp
+    let pkg := dir / "pkg"
+    IO.FS.createDir pkg
+    IO.FS.writeFile (pkg / "package.blood") manifest
+    IO.FS.writeFile (pkg / "input.blood") src
+    let r ← IO.Process.output {
+      cmd := (← IO.FS.realPath bin).toString,cwd := some pkg,
+      env := #[("BLOOD_DB",some (dir / "db").toString)],
+      args := #["refute",".",entry,"--json","--emit-bir","--out",(dir / "root.ocv").toString]}
+    require s!"root link {entry}: {r.stderr} {r.stdout}" (r.exitCode == 1)
+    return some ((← IO.FS.readBinFile (dir / "root.bir")).data.toList.map UInt8.toNat)
+
+private def rootCase (live : Bool) (pkg name : String) (ds fs : List (String × String))
+    (accept : Bool) (link : Option Bytes := none) : IO Unit := do
+  let files := fun (xs : List (String × String)) => xs.map fun (path,src) => (path,bytes src)
+  let s : Selection := ⟨.linux64,⟨bytes pkg,[bytes pkg,bytes name]⟩,files ds,files fs⟩
+  let label := s!"{pkg}.{name} {ds} {fs}"
+  require s!"root call: {label}" ((resolve s).isSome == accept)
+  -- The cross-package examples use qualified calls outside Control's
+  -- syntax. All local calls must also agree through Control recovery.
+  if fs.length == 1 || !accept then
+    require s!"root control: {label}" ((Control.source s).isSome == accept)
+  if let some wire := link then
+    require s!"root stage and release: {label}" (Compose.stage s wire [] == accept &&
+      Compose.release s ⟨wire,wire,[]⟩ == accept)
+  if live then IO.FS.withTempDir fun tmp => do
+    let dir ← IO.FS.realPath tmp
+    let root := dir / "check"
+    IO.FS.createDir root
+    let checkout := (ds.lookup "package.blood").isSome
+    if ds.length > 1 then
+      let member := if checkout then "." else "dep"
+      IO.FS.writeFile (root / "workspace.blood")
+        s!"Workspace \{ toolchain: \"0.0.28\", members: [\"app\", \"{member}\"] }\n"
+      IO.FS.createDir (root / "app")
+      if !checkout then IO.FS.createDir (root / "dep")
+      -- Stock Blood requires a source in each member. The selected dep
+      -- only reads the incoming edge in app's descriptor.
+      if pkg == "dep" then IO.FS.writeFile (root / "app/app.blood") "namespace app\nfn noop(){}\n"
+    for (path,text) in ds ++ fs do IO.FS.writeFile (root / path) text
+    stockCheck dir (if checkout then "." else pkg) label (if accept then "" else "service_wiring")
+
+private def rootCalls (live : Bool) (cmd : Option String) : IO Unit := do
+  let plain := "namespace app\n@export(\"delta\") fn diff()->u8 {2}\npub fn main()->u8 {diff()}\n\
+    pub fn caller(x:u8)->u8 {x+main()}\n"
+  let exported := plain.replace "pub fn caller" "@export(\"caller\") pub fn caller"
+  let ffi := "Package {name:\"app\", ffi: Ffi {symbols:[\"caller\",\"delta\"]}}"
+  let wire ← rootLink cmd "app.caller" ffi exported
+  let single := fun (manifest src : String) (ok : Bool) (link : Option Bytes) =>
+    rootCase live "app" "caller" [("package.blood",manifest)] [("input.blood",src)] ok link
+  let app := "Package {name:\"app\"}"
+  single ffi exported true wire
+  single app plain false wire
+  single app exported false wire
+  single "Package {name:\"app\", ffi: .None}" exported false wire
+  single "Package {name:\"app\", ffi: Ffi {}}" exported true wire
+  single "Package {name:\"app\", ffi: .Some {value: Ffi {}}}" exported true wire
+  let direct := "namespace app\npub fn main()->u8 {2}\npub fn caller(x:u8)->u8 {x+main()}\n"
+  single app direct false none
+  single app (direct.replace "pub fn main" "priv fn main") true none
+
+  let dep := "Package {name:\"dep\"}"
+  let incoming := "Package {name:\"app\", deps:[Dep {name:\"dep\"}]}"
+  let members := fun (a d : String) => [("app/package.blood",a),("dep/package.blood",d)]
+  let cross := fun (a d : String) => [("app/app.blood",a),("dep/dep.blood",d)]
+  let caller := "namespace app\n@export(\"caller\") pub fn caller(x:u8)->u8 {dep.delta(x)}"
   for attr in ["","@export(\"delta\")"] do
-    let callee := bytes s!"namespace dep\n{attr} pub fn delta(x:u8)->u8 \{x}"
-    let s : Selection := ⟨.linux64,⟨bytes "app",[bytes "app",bytes "caller"]⟩,manifests,
-      [("app/app.blood",caller),("dep/delta.blood",callee)]⟩
-    require s!"cross-package call: {attr}" ((resolve s).isSome == attr.isEmpty)
+    let callee := s!"namespace dep\n{attr} pub fn delta(x:u8)->u8 \{x}"
+    rootCase live "app" "caller" (members incoming dep) (cross caller callee) attr.isEmpty
+  let main := "namespace dep\npub fn main()->u8 {2}\n"
+  rootCase live "app" "main" (members incoming dep)
+    (cross "namespace app\npub fn main()->u8 {dep.main()}" main) false
+
+  let src := "namespace dep\n@export(\"delta\") fn diff()->u8 {2}\n\
+    pub fn main()->u8 ensures { r => r == 1 } {diff()}\n"
+  let lib := "Package {name:\"dep\", ffi: Ffi {symbols:[\"delta\"]}}"
+  let link ← rootLink cmd "dep.main" lib src
+  let file := [("dep/dep.blood",src)]
+  rootCase live "dep" "main" (members app lib) file true link
+  rootCase live "dep" "main" (members incoming lib) file false link
+  rootCase live "dep" "main" [("app/package.blood",incoming),("package.blood",lib)]
+    [("input.blood",src)] true link
+  let granted := "Package {name:\"app\", deps:[Dep {name:\"dep\",allow_ffi:true}]}"
+  let via := s!"{main}@export(\"caller\") pub fn caller()->u8 \{main()}\n"
+  for parent in [incoming,granted] do
+    rootCase live "dep" "caller" (members parent "Package {name:\"dep\", ffi: Ffi {}}")
+      [("dep/dep.blood",via)] (parent == granted)
+  -- The local workspace loader excludes fetched packages. Verify their
+  -- origin separately, including Blood's case folding for this prefix.
+  for path in [".blood/pkgs/key",".BLOOD/Pkgs/key"] do
+    let external := [(s!"{path}/package.blood",lib)]
+    rootCase false "dep" "main" external [(s!"{path}/input.blood",src)] false link
+    rootCase false "dep" "caller" external [(s!"{path}/input.blood",via)] false
 
 private def admission (dir : System.FilePath) (live : Bool) : IO Unit := do
   IO.FS.createDir (dir / "check")
@@ -204,6 +294,7 @@ private def contracts (dir : System.FilePath) (cmd : Option String) : IO Unit :=
 
 def tests (dir : System.FilePath) (live : Bool) (cmd : Option String) : IO Unit := do
   admission dir live
+  rootCalls live cmd
   contracts dir cmd
 
 end Checks.Source.Admission
