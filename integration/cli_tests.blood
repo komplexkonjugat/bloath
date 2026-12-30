@@ -298,9 +298,9 @@ test "both compilers pass Blood's unmodified core package suite" provide { std.s
         let _ = invoke(compiler, dir, ["check", "--all-errors"], 0)?
         let result = report(compiler, dir, ["test", "--engine", "native"], 0)?
         assert result.get("requested_engine")?.as_str() == .Some("native")
-        assert result.get("picked")?.as_u64() == .Some(26u64)
-        assert result.get("executed")?.as_u64() == .Some(26u64)
-        assert result.get("passed")?.as_u64() == .Some(26u64)
+        assert result.get("picked")?.as_u64() == .Some(27u64)
+        assert result.get("executed")?.as_u64() == .Some(27u64)
+        assert result.get("passed")?.as_u64() == .Some(27u64)
         for field in ["cached", "failed", "skipped", "refused", "omitted"] {
             assert result.get(field)?.as_u64() == .Some(0u64)
         }
