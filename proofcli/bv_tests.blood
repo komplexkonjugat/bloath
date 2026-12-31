@@ -143,6 +143,22 @@ test "masked products reduce to Mersenne digit sums including partial top fields
 }
 
 @timeout(secs: 120)
+test "periodic masks count complete and partial fields within the modulus"
+    provide { std.sys.SystemFs }
+{
+    let good = "theorem groups(x: Nat) ->
+        remainder(band(64,shr(x,7),0x0102040810204081),127) == stride_count(7,9,shr(x,7)) { by_bv }
+        theorem partial(x: Nat) ->
+        remainder(band(16,x,0x9249),7) == stride_count(3,6,x) { by_bv }
+        theorem wrapped(x: Nat) ->
+        remainder(band(8,x,0x55),3) == remainder(stride_count(2,4,x),3) { by_bv }"
+    let s = bv_sources("mersenne",good)?
+    check_bv(mut s,[good.replace("0x0102040810204081","0x0102040810204080"),
+        good.replace("),127)", "),63)"),good.replace("3,6,x","3,5,x"),
+        good.replace("remainder(stride_count(2,4,x),3)","stride_count(2,4,x)")])?
+}
+
+@timeout(secs: 120)
 test "disjoint product copies cover each source bit exactly once"
     provide { std.sys.SystemFs }
 {
