@@ -26,7 +26,7 @@ fn library_digest(name: str) -> Option<str> {
         "height" => "f1ba4f3f360f17805f49d1dd090d6f1044c220cad9cbe1d07bab3defcc22b327"
         "index" => "22e35a2f09f9aa53f321f3b6554090af619896328eadce95b54b240b4645a3f6"
         "insertion" => "fcbcec4b9e91a477e5824bd79aea99f935f814e45d2293a30dcd387ce718594b"
-        "invariants" => "fef48a9b764dde3500380754db472432405cee26b9bad5a77b019aff47caddef"
+        "invariants" => "25f3b4316a9cdfab6be965f73ccce6595a40f2efce855e848e2556319fe52ed3"
         "iteration" => "1e7024e927dbeb350b4a5308c69fdd409e2d4bfbbebbed6ff43376622ef3334b"
         "lanes" => "a290e51347e6703457c6be21916e548559d41c27d88c285df2a1b2d62e521743"
         "linear" => "57995b7eedfe92d23bf464a8498960cc15f4ca6193f6fe9834144ca363934edb"

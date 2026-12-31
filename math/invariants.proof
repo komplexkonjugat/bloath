@@ -9,9 +9,9 @@ theorem in_domain64(x: Nat, h: Holds(both(le(0,x),le(x,0xffffffffffffffff)))) ->
 }
 
 def exact(n: Nat, r: Nat) -> Type { r == n }
-theorem agree_runs(n: Nat, left: Nat -> Run, right: Nat -> Run,
-              a: Finite(exact(n),left), b: Returns(exact(n),right(0))) -> EqualRuns(left,right) {
-    substitute(n,left,right,a,pair(0,b))
+theorem agree_runs(n: Nat, left: Nat -> Run, right: Run,
+                   a: Finite(exact(n),left), b: Returns(exact(n),right)) -> EqualRuns(left,fn(_) => right) {
+    substitute(n,left,fn(_) => right,a,pair(0,b))
 }
 
 // A guarded back edge. The client supplies the invariant, arithmetic
@@ -180,6 +180,20 @@ theorem mask_le(w: Nat, x: Nat, m: Nat) -> Le(band(w,x,m),m) { snd(mask_bounds(w
 theorem return_eq(n: Nat, x: Nat, h: x == n) -> Returns(exact(n),returned(x)) { pair(refl,h) }
 theorem return_let(A: Type, P: Nat -> Type, f: A -> Run, a: A, b: A, h: a == b, rest: Returns(P,f(b))) ->
     Returns(P,f(a)) { rewrite(symm(h),fn(x) => Returns(P,f(x)),rest) }
+theorem return_beta(P: Nat -> Type, a: Run, b: Run, h: a == b, rest: Returns(P,b)) ->
+    Returns(P,a) { rewrite(symm(h),Returns(P),rest) }
+theorem return_at(P: Nat -> Type, a: Run, h: Returns(P,a)) -> Returns(P,a) { h }
+theorem share_word(P: Nat -> Type, f: Nat -> Run, a: Nat, b: Nat, h: a == b,
+                   rest: forall(t: Nat) -> t == b -> Returns(P,f(t))) ->
+    Returns(P,f(a)) { rest(a,h) }
+theorem share_input(w: Nat, f: Nat -> Run, a: Nat, b: Nat, h: a == b, fit: Fits(w,b),
+                    rest: forall(t: Nat) -> Fits(w,t) -> Returns(exact(bit_count(t,0,w)),f(t))) ->
+    Returns(exact(bit_count(b,0,w)),f(a)) { return_let(Nat,exact(bit_count(b,0,w)),f,a,b,h,rest(b,fit)) }
+theorem align(P: Nat -> Type, a: Nat, b: Nat, h: a == b, ok: P(b)) -> P(a) {
+    rewrite(symm(h),P,ok)
+}
+theorem align_field(P: Nat -> (Nat -> Nat) -> Type, f: Nat -> Nat, a: Nat, b: Nat, h: a == b, ok: P(b,f)) ->
+    P(a,f) { align(fn(x) => P(x,f),a,b,h,ok) }
 theorem return_fit(P: Nat -> Type, w: Nat, x: Nat, t: Run, h: Fits(w,x), rest: Returns(P,t)) ->
     Returns(P,guard(le(x,capacity(w)),t)) { visit_guard(P,le(x,capacity(w)),t,h,rest) }
 
