@@ -53,8 +53,8 @@ test "read all five ecosystem translations" provide {
                 assert (try decode_wasm(artifact, "missing")).is_err()
                 assert (try decode_wasm(artifact[..artifact.len() - 1], symbol)).is_err()
             } else {
-                let (img, entry) = elf(artifact, symbol)?
-                assert entry.size > 0 && img.relocations.len() > 0
+                let machine = decode_x64(artifact, symbol)?
+                assert machine.ops.len() > 0 && machine.image.relocations.len() > 0
                 assert (try elf(artifact, "missing")).is_err()
                 assert (try elf(artifact[..artifact.len() - 1], symbol)).is_err()
             }
