@@ -100,7 +100,7 @@ priv fn sample(b: Budget) -> str needs { std.sys.Process } fails { Problem, std.
 
 priv fn run() needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Problem, std.sys.IoError, std.json.Bad, std.NotFound } {
     let raw = ""
-    let table = "| Module | Elaborate ns | Check ns | Encode ns | Replay ns | Heap B | Peak RSS B | Nodes | Elab fuel | Check fuel | Elab peak | Check peak | OCS B | OCP B |\n"
+    let table = "| Module | Elaborate ns | Check ns | Encode ns | Replay ns | Heap B | Peak RSS B | Nodes | Elab fuel | Check fuel | Elab peak | Check peak | OKS1 B | OKP1 B |\n"
     table = "$table|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n"
     for b in workloads() {
         let warm = std.json.Value.parse(sample(b)?)?

@@ -13,8 +13,8 @@ test "graph CLI checks independent diamonds and replays exact statements without
         let bench = report(exe,dir,["proof","bench",path.clone(),"--dag"],0)?
         let graph = bench.get("graph")?
         assert bench.get("verdict")?.as_str() == .Some("CHECKED")
-        assert bench.get("evidence_format")?.as_str() == .Some("OGS1/OGP1")
-        assert bench.get("checker")?.as_str() == .Some("oath.core")
+        assert bench.get("evidence_format")?.as_str() == .Some("OKC1/D")
+        assert bench.get("checker")?.as_str() == .Some("oath_kernel")
         assert graph.get("modules")?.as_u64() == .Some(count)
         assert graph.get("root")?.len() == 64 && bench.get("subject")?.len() == 64
         assert graph.get("fuel")? == bench.get("benchmark")?.get("replay_fuel")?
@@ -35,29 +35,29 @@ test "graph CLI checks independent diamonds and replays exact statements without
             assert graph.get("fuel")?.as_u64() == .Some(fuel)
             assert graph.get("peak_nodes")?.as_u64() == .Some(peak)
         }
-        for (command,suffix) in [("export","ogs"),("certify","ogp")] {
+        for (command,suffix) in [("export","oks"),("certify","okp")] {
             let r = report(exe,dir,["proof",command.clone(),"--dag",path.clone(),"--out","$name.$suffix"],0)?
             assert r.get("subject")? == bench.get("subject")? && r.get("graph")? == graph
         }
-        for spec in [path.clone(),"$name.ogs"] {
-            let r = report(exe,dir,["proof","replay",spec.clone(),"$name.ogp","--dag"],0)?
+        for spec in [path.clone(),"$name.oks"] {
+            let r = report(exe,dir,["proof","replay",spec.clone(),"$name.okp","--dag"],0)?
             assert r.get("verdict")?.as_str() == .Some("REPLAYED")
             assert r.get("theorems")? == bench.get("theorems")?
             assert r.get("subject")? == bench.get("subject")? && r.get("graph")? == graph
         }
     }
-    let wrong = invoke(exe,dir,["proof","replay","examples.ogs","combined.ogp","--dag"],1)?
+    let wrong = invoke(exe,dir,["proof","replay","examples.oks","combined.okp","--dag"],1)?
     assert wrong.stdout.contains("graph digest mismatch")
-    let flat_mode = invoke(exe,dir,["proof","replay","combined.ogs","combined.ogp"],2)?
+    let flat_mode = invoke(exe,dir,["proof","replay","combined.oks","combined.okp"],2)?
     assert flat_mode.stdout.contains("use --dag")
-    let graph_mode = invoke(exe,dir,["proof","replay","index.ocs","index.ocp","--dag"],2)?
+    let graph_mode = invoke(exe,dir,["proof","replay","index.oks","index.okp","--dag"],2)?
     assert graph_mode.stdout.contains("omit --dag")
-    let _ = invoke(exe,dir,["proof","replay","combined.ogs","combined.ogp","--dag","--dag"],2)?
+    let _ = invoke(exe,dir,["proof","replay","combined.oks","combined.okp","--dag","--dag"],2)?
     let combined = std.sys.Fs.resolve("math/combined.proof")?
     let flat = invoke(exe,dir,["proof","check",combined.clone()],1)?
     assert flat.stdout.contains("duplicate declaration")
-    let _ = invoke(exe,dir,["proof","certify",combined,"--out","wrong.ocp","--dag"],2)?
-    assert !std.sys.Fs.exists("$dir/wrong.ocp")?
+    let _ = invoke(exe,dir,["proof","certify",combined,"--out","wrong.okp","--dag"],2)?
+    assert !std.sys.Fs.exists("$dir/wrong.okp")?
 }
 
 test "word proofs require exact widths, strict shift guards and preservation of other bits" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
@@ -69,7 +69,7 @@ test "word proofs require exact widths, strict shift guards and preservation of 
                  "bits","product","digits","euclidean","polynomial","machine","words"] {
         std.sys.Fs.write_atomic("$dir/$file.proof",std.sys.Fs.read_text("math/$file.proof")?)?
     }
-    let good = report(exe,dir,["proof","certify","words.proof","--dag","--costs","--out","ok.ogp"],0)?
+    let good = report(exe,dir,["proof","certify","words.proof","--dag","--costs","--out","ok.okp"],0)?
     let root = good.get("costs")?.get("checking")?.get("modules")?.at(14)?
     assert root.get("work")?.get("fuel")?.as_u64() == .Some(119209)
     assert root.get("work")?.get("nodes")?.as_u64() == .Some(3510)
@@ -93,7 +93,7 @@ test "word proofs require exact widths, strict shift guards and preservation of 
         std.sys.Fs.write_atomic("$dir/words.proof",text.replace(old,bad))?
         let r = report(exe,dir,["proof","check","words.proof","--dag"],1)?
         assert r.get("diagnostic")?.get("declaration")?.as_str() == .Some(lemma.clone())
-        let replay = report(exe,dir,["proof","replay","words.proof","ok.ogp","--dag"],1)?
+        let replay = report(exe,dir,["proof","replay","words.proof","ok.okp","--dag"],1)?
         assert replay.get("verdict")?.as_str() == .Some("REJECTED")
     }
 }
@@ -107,7 +107,7 @@ test "prime counting requires inclusive squares, exact factors and the correct s
                  "bits","product","digits","euclidean","polynomial","machine","primes"] {
         std.sys.Fs.write_atomic("$dir/$file.proof",std.sys.Fs.read_text("math/$file.proof")?)?
     }
-    let good = report(exe,dir,["proof","certify","primes.proof","--dag","--costs","--out","ok.ogp"],0)?
+    let good = report(exe,dir,["proof","certify","primes.proof","--dag","--costs","--out","ok.okp"],0)?
     let root = good.get("costs")?.get("checking")?.get("modules")?.at(14)?
     assert root.get("work")?.get("fuel")?.as_u64() == .Some(176523)
     assert root.get("work")?.get("nodes")?.as_u64() == .Some(3848)
@@ -131,7 +131,7 @@ test "prime counting requires inclusive squares, exact factors and the correct s
         // A change solely to a theorem body leaves the old proof valid
         // against the same statements. All other edits change the graph.
         let body = lemma == "factor_product"
-        let replay = report(exe,dir,["proof","replay","primes.proof","ok.ogp","--dag"],if body { 0 } else { 1 })?
+        let replay = report(exe,dir,["proof","replay","primes.proof","ok.okp","--dag"],if body { 0 } else { 1 })?
         assert replay.get("verdict")?.as_str() == .Some(if body { "REPLAYED" } else { "REJECTED" })
     }
 }
@@ -165,18 +165,18 @@ test "graph source replay skips only proof bodies and refuses sibling imports or
     std.sys.Fs.write_atomic("$dir/root.proof",root)?
     std.sys.Fs.write_atomic("$dir/a.proof","theorem n -> Nat { 0 }")?
     std.sys.Fs.write_atomic("$dir/b.proof","def n -> Bool { True }")?
-    let _ = invoke(exe,dir,["proof","certify","root.proof","--out","ok.ogp","--dag"],0)?
+    let _ = invoke(exe,dir,["proof","certify","root.proof","--out","ok.okp","--dag"],0)?
     std.sys.Fs.write_atomic("$dir/a.proof","theorem n -> Nat;")?
-    let _ = invoke(exe,dir,["proof","replay","root.proof","ok.ogp","--dag"],0)?
+    let _ = invoke(exe,dir,["proof","replay","root.proof","ok.okp","--dag"],0)?
     let _ = invoke(exe,dir,["proof","goals","root.proof","--dag"],1)?
     for bad in ["import b\nimport a\ntheorem claim -> Nat;", "import a\nimport b\ntheorem claim -> Bool;"] {
         std.sys.Fs.write_atomic("$dir/root.proof",bad)?
-        let _ = invoke(exe,dir,["proof","replay","root.proof","ok.ogp","--dag"],1)?
+        let _ = invoke(exe,dir,["proof","replay","root.proof","ok.okp","--dag"],1)?
     }
     std.sys.Fs.write_atomic("$dir/root.proof",root)?
     for source in ["def n -> Bool { False }","def n -> Nat { a.n }","theorem n -> Nat {"] {
         std.sys.Fs.write_atomic("$dir/b.proof",source)?
-        let _ = invoke(exe,dir,["proof","replay","root.proof","ok.ogp","--dag"],1)?
+        let _ = invoke(exe,dir,["proof","replay","root.proof","ok.okp","--dag"],1)?
     }
     for source in ["import a\nimport a\ndef n -> Nat { 0 }","import root\ndef n -> Nat { 0 }"] {
         std.sys.Fs.write_atomic("$dir/b.proof",source)?

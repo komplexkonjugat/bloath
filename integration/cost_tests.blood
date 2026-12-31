@@ -7,7 +7,7 @@ test "costs are opt-in and match standalone and graph checking, certification an
     defer std.r#test.TempDir.close_quiet(move temp)
     std.sys.Fs.write_atomic("$dir/a.proof","def z -> Nat { 0 }")?
     std.sys.Fs.write_atomic("$dir/b.proof","import a\ntheorem zero -> z == 0 { refl }")?
-    for (spec,body,dag) in [("b.ocs","b.ocp",false),("b.ogs","b.ogp",true)] {
+    for (spec,body,dag) in [("b.oks","b.okp",false),("b.oks","b.okp",true)] {
         let flags: Vec<str> = if dag { ["--dag"] } else { [] }
         let plain: Vec<str> = ["proof","check","b.proof"]
         plain.append_move(flags.clone())

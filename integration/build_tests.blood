@@ -89,7 +89,7 @@ test "distribution proof and replay require the bundled standard library" provid
             // extraction of the exact installation before removing files.
             copy_slice_sources(producer)?
             std.sys.Fs.make_dir_all("$producer/proofs")?
-            let prove = bundled_command(producer, ["prove","examples","example.midpoint","--out","proofs/midpoint.ocp","--json"])?
+            let prove = bundled_command(producer, ["prove","examples","example.midpoint","--out","proofs/midpoint.okp","--json"])?
             assert prove.env == .Some(["PATH=/nonexistent"])
             let fresh = checked(prove)?
             let name = archive_name(fresh,"midpoint",expected)?
@@ -99,7 +99,7 @@ test "distribution proof and replay require the bundled standard library" provid
             require_same_package("$root/bin",bin)?
             require_same_package("$root/proofs","$OUTPUT/proofs")?
             assert fresh == std.sys.Fs.read_text("$root/midpoint.json")?
-            let replay = bundled_command(root, ["replay","examples","example.midpoint","proofs/midpoint.ocp","--json"])?
+            let replay = bundled_command(root, ["replay","examples","example.midpoint","proofs/midpoint.okp","--json"])?
             assert replay.env == .Some(["PATH=/nonexistent"])
             assert checked(replay)? == fresh
         } else {
@@ -131,12 +131,12 @@ test "distribution proof and replay require the bundled standard library" provid
         }
     }
     assert std.sys.Fs.read_text("$root/math/index.proof")? == std.sys.Fs.read_text("math/index.proof")?
-    assert std.sys.Fs.read_text("$root/proofs/SHA256SUMS")?.contains("  proofs/index.ocp\n")
+    assert std.sys.Fs.read_text("$root/proofs/SHA256SUMS")?.contains("  proofs/index.okp\n")
     let linked = std.sys.Fs.read_text("$root/proofs/LINKED.sha256")?
     for name in ["double","repeated","equiv","bisect","split","bisect-split","trial","sieve","packed","trial-packed",
                  "direct-trial","direct-packed","total","guarded-trial","guarded-packed","prime-reference",
                  "prime-count","export-search"] {
-        for ext in ["ogs","ogp"] { assert linked.contains("  proofs/$name.$ext\n") }
+        for ext in ["oks","okp"] { assert linked.contains("  proofs/$name.$ext\n") }
     }
     let envelopes: Vec<str> = ["remaining","double","midpoint_u32","countdown","repeated","recede","bisect","split",
                                "total","export-search"]
@@ -175,7 +175,7 @@ test "distribution proof and replay require the bundled standard library" provid
     assert std.sys.Fs.read("$root/examples/primes/words.proof")? == std.sys.Fs.read("$root/math/words.proof")?
     for c in slice_cases() {
         if c.recipe is .Refute { assert linked.contains("  proofs/${c.name}.ocv\n") }
-        else { for ext in ["ogs","ogp"] { assert linked.contains("  proofs/${c.name}.$ext\n") } }
+        else { for ext in ["oks","okp"] { assert linked.contains("  proofs/${c.name}.$ext\n") } }
         if !(c.recipe is .Swap) { envelopes.push(c.name.clone()) }
     }
     for name in envelopes {
@@ -193,7 +193,7 @@ test "distribution proof and replay require the bundled standard library" provid
     // Replay reconstructs the base from the pinned prefix inside each
     // distributed pair. No access to the producer's library is needed.
     for file in ["bridge","bridge-scan","bridge-machine","bridge-loops","bridge-recursion"] {
-        for ext in ["ocs","ocp"] { std.sys.Fs.remove("$root/bin/$file.$ext")? }
+        for ext in ["oks","okp"] { std.sys.Fs.remove("$root/bin/$file.$ext")? }
     }
     for file in ["primes","bounds","counting","divisors","candidates","marks","crossing","row","scan","outer",
                  "trial","sieve","six","words","odds","coordinates","packed_bits","packed_rows","odd_count",
@@ -204,12 +204,12 @@ test "distribution proof and replay require the bundled standard library" provid
     for name in PRIME_CASES {
         assert prime_report(root,name,true)? == std.sys.Fs.read_text("$root/$name.json")?
         if name == "trial" || name == "packed" {
-            for ext in ["ogs","ogp"] { std.sys.Fs.remove("$root/proofs/$name.$ext")? }
+            for ext in ["oks","okp"] { std.sys.Fs.remove("$root/proofs/$name.$ext")? }
         }
     }
     for name in ["double","repeated","bisect","split"] {
         assert frozen_report(root,name,true)? == std.sys.Fs.read_text("$root/$name.json")?
-        for ext in ["ogs","ogp"] { std.sys.Fs.remove("$root/proofs/$name.$ext")? }
+        for ext in ["oks","okp"] { std.sys.Fs.remove("$root/proofs/$name.$ext")? }
     }
     for name in ["equiv","bisect-split","trial-packed"] {
         assert equiv_report(root,true,name)? == std.sys.Fs.read_text("$root/$name.json")?
@@ -229,8 +229,8 @@ test "distribution proof and replay require the bundled standard library" provid
         assert contract_report(root,entry,true)? == std.sys.Fs.read_text("$root/$entry.json")?
     }
     for t in LINKED {
-        for ext in ["ocs","ocp"] { assert linked.contains("  proofs/$t.$ext\n") }
-        let replay = bundled_command(root, ["replay","examples","example.$t","proofs/$t.ocp","--json"])?
+        for ext in ["oks","okp"] { assert linked.contains("  proofs/$t.$ext\n") }
+        let replay = bundled_command(root, ["replay","examples","example.$t","proofs/$t.okp","--json"])?
         assert checked(replay)? == std.sys.Fs.read_text("$root/$t.json")?
     }
     for name in ["ranges","replace","interval","midpoint_alt","lower","upper","tie","bounds","adjacent",
@@ -238,8 +238,8 @@ test "distribution proof and replay require the bundled standard library" provid
                  "count_inv","count_lt","count_lt_short","count_lt_bug"] {
         std.sys.Fs.remove("$root/examples/slices/$name.proof")?
     }
-    for ext in ["ogs","ogp"] { std.sys.Fs.remove("$root/bin/bridge-views.$ext")? }
-    for ext in ["ocs","ocp"] { std.sys.Fs.remove("$root/proofs/midpoint_u32.$ext")? }
+    for ext in ["oks","okp"] { std.sys.Fs.remove("$root/bin/bridge-views.$ext")? }
+    for ext in ["oks","okp"] { std.sys.Fs.remove("$root/proofs/midpoint_u32.$ext")? }
     assert total_report(root,.Plain,true)? == std.sys.Fs.read_text("$root/total.json")?
     assert total_report(root,.Exported,true)? == std.sys.Fs.read_text("$root/export-search.json")?
     // Drop the individual DAGs before replaying the substitutions. Each
@@ -247,26 +247,26 @@ test "distribution proof and replay require the bundled standard library" provid
     for c in slice_cases() {
         assert slice_report(root,c,true)? == std.sys.Fs.read_text("$root/${c.name}.json")?
         if c.recipe is .Prove {
-            for ext in ["ogs","ogp"] { std.sys.Fs.remove("$root/proofs/${c.name}.$ext")? }
+            for ext in ["oks","okp"] { std.sys.Fs.remove("$root/proofs/${c.name}.$ext")? }
         }
     }
-    // OCS replay needs neither a Blood compiler store nor proof sources.
+    // OKS1 replay needs neither a Blood compiler store nor proof sources.
     std.sys.Fs.remove_tree("$root/math")?
     std.sys.Fs.remove_tree("$root/bin/std-store-oath")?
-    let math = bundled_command(root, ["proof", "replay", "proofs/index.ocs", "proofs/index.ocp", "--json"])?
+    let math = bundled_command(root, ["proof", "replay", "proofs/index.oks", "proofs/index.okp", "--json"])?
     let result = std.json.Value.parse(checked(math)?)?
     assert result.get("verdict")?.as_str() == .Some("REPLAYED")
     assert result.get("axioms")?.len() == 0
     let names = result.get("theorems")?
     assert names.at(names.len() - 1)?.as_str() == .Some("index_substitution")
-    let dag = bundled_command(root, ["proof","replay","proofs/combined.ogs","proofs/combined.ogp","--dag","--json"])?
+    let dag = bundled_command(root, ["proof","replay","proofs/combined.oks","proofs/combined.okp","--dag","--json"])?
     let combined = std.json.Value.parse(checked(dag)?)?
     assert combined.get("verdict")?.as_str() == .Some("REPLAYED")
     assert combined.get("graph")?.get("nodes")?.as_u64() == .Some(33502u64)
     let external = std.sys.Fs.resolve("$OUTPUT/std-store-oath")?
     let valid = std.sys.Env.snapshot().set("BLOOD_STD_STORE", external)?
     let replay = provide { std.sys.Env.Fixed(move valid) } {
-        bundled_command(root, ["replay", "examples", "example.midpoint", "proofs/midpoint.ocp", "--json"])?
+        bundled_command(root, ["replay", "examples", "example.midpoint", "proofs/midpoint.okp", "--json"])?
     }
     assert replay.env == .Some(["PATH=/nonexistent"])
     let missing = std.sys.Process.run_status(replay)?

@@ -5,21 +5,21 @@ namespace playback
 const PROOFS: str = "build/bin/proofs"
 struct Error { reason: str }
 @derive(Copy, std.Json)
-struct Work { nodes: u64, fuel: u64, peak_nodes: u64, ocs: u64, ocp: u64 }
+struct Work { nodes: u64, fuel: u64, peak_nodes: u64, oks: u64, okp: u64 }
 @derive(std.Json)
 struct Sample { name: str, mode: str, ocs_sha256: str, work: Work, wall_ns: u64, peak_rss_bytes: u64 }
 
 fn gate(name: str, w: Work) fails { Error } {
     let b = match name {
-        "midpoint" | "midpoint_u32" => Work { nodes: 8400, fuel: 159000, peak_nodes: 3100, ocs: 8800, ocp: 16200 }
+        "midpoint" | "midpoint_u32" => Work { nodes: 8400, fuel: 159000, peak_nodes: 3100, oks: 8800, okp: 16200 }
         // The linked pair now includes the machine and ordinary loop library,
         // the first-hit lemmas and the two reconstructed contract roots.
-        "first" => Work { nodes: 18790, fuel: 373303, peak_nodes: 7889, ocs: 17988, ocp: 40790 }
-        "index" => Work { nodes: 30000, fuel: 905000, peak_nodes: 12200, ocs: 28500, ocp: 67700 }
+        "first" => Work { nodes: 18790, fuel: 373303, peak_nodes: 7889, oks: 17988, okp: 40790 }
+        "index" => Work { nodes: 30000, fuel: 905000, peak_nodes: 12200, oks: 28500, okp: 67700 }
         _ => fail Error { reason: "unexpected benchmark $name" }
     }
     if w.nodes == 0 || w.nodes > b.nodes || w.fuel == 0 || w.fuel > b.fuel || w.peak_nodes == 0 ||
-       w.peak_nodes > b.peak_nodes || w.ocs == 0 || w.ocs > b.ocs || w.ocp == 0 || w.ocp > b.ocp {
+       w.peak_nodes > b.peak_nodes || w.oks == 0 || w.oks > b.oks || w.okp == 0 || w.okp > b.okp {
         fail Error { reason: "$name: replay work outside budget: ${std.json.encode(w)}" }
     }
 }
@@ -39,8 +39,8 @@ priv fn checked(cmd: std.sys.Command, verdict: str) -> str needs { std.sys.Proce
     if !(out.status is .Code { code: 0 }) { fail Error { reason: "${out.stderr}${out.stdout}" } }
     let report = std.json.Value.parse(out.stdout)?
     let axioms = report.get("axioms")?
-    if report.get("verdict")?.as_str() != .Some(verdict.clone()) || report.get("checker")?.as_str() != .Some("oath.core") ||
-       !axioms.is_array() || axioms.len() != 0 || report.get("evidence_format")?.as_str() != .Some("OCS1/OCP1") {
+    if report.get("verdict")?.as_str() != .Some(verdict.clone()) || report.get("checker")?.as_str() != .Some("oath_kernel") ||
+       !axioms.is_array() || axioms.len() != 0 || report.get("evidence_format")?.as_str() != .Some("OKC1/D") {
         fail Error { reason: "unexpected result: ${out.stdout}" }
     }
     move out.stdout
@@ -52,7 +52,7 @@ priv fn number(v: std.json.Value, key: str) -> u64 fails { Error, std.NotFound }
 
 /// The two labels identify this particular compiler image and linked program.
 /// Check those against the current subject, every other line against the
-/// reference dump. The verifier itself has already compared the complete OCS.
+/// reference dump. The verifier itself has already compared the complete OKS1.
 fn same_goals(reference: str, actual: str, subject: str) -> bool {
     if subject.len != 64 { return false }
     let expected = std.text.lines(reference)
@@ -83,9 +83,9 @@ priv fn regenerate(name: str, dir: str, digest: str) -> Work needs { std.sys.Fs,
         if r.get("subject")?.as_str() != .Some(digest.clone()) { fail Error { reason: "index differs from archive" } }
         let b = r.get("benchmark")?
         return Work { nodes: number(b,"module_nodes")?, fuel: number(b,"replay_fuel")?,
-            peak_nodes: number(b,"replay_peak_nodes")?, ocs: number(r,"statements_bytes")?, ocp: number(r,"certificate_bytes")? }
+            peak_nodes: number(b,"replay_peak_nodes")?, oks: number(r,"statements_bytes")?, okp: number(r,"certificate_bytes")? }
     }
-    let cmd = command(["prove","examples","example.$name","--cache","$dir/cache","--out","$path.ocp","--dump"])
+    let cmd = command(["prove","examples","example.$name","--cache","$dir/cache","--out","$path.okp","--dump"])
     let report = std.json.Value.parse(checked(cmd,"PROVED")?)?
     let hit = command(["prove","examples","example.$name","--cache","$dir/cache","--budget","0","--dump"])
     let cached = std.json.Value.parse(checked(hit,"PROVED")?)?
@@ -94,7 +94,7 @@ priv fn regenerate(name: str, dir: str, digest: str) -> Work needs { std.sys.Fs,
        report.get("subject")? != cached.get("subject")? {
         fail Error { reason: "$name: fresh and cached checks disagree" }
     }
-    for ext in ["ocs","ocp"] {
+    for ext in ["oks","okp"] {
         if std.sys.Fs.read("$path.$ext")? != std.sys.Fs.read("$PROOFS/$name.$ext")? {
             fail Error { reason: "fresh $name.$ext differs from archive" }
         }
@@ -109,7 +109,7 @@ priv fn regenerate(name: str, dir: str, digest: str) -> Work needs { std.sys.Fs,
     std.sys.Fs.write_atomic("build/goals/$name.txt",goals)?
     let p = report.get("proof")?
     Work { nodes: number(p,"nodes")?, fuel: number(p,"fuel")?, peak_nodes: number(p,"peak_nodes")?,
-        ocs: number(p,"ocs")?, ocp: number(p,"ocp")? }
+        oks: number(p,"oks")?, okp: number(p,"okp")? }
 }
 
 /// Reap the specific child with wait4 so its high-water mark is independent
@@ -143,22 +143,22 @@ priv fn run() needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
     defer { std.sys.Fs.remove_tree(dir) ?? () }
     std.sys.Fs.make_dir_all("build/goals")?
     let raw = ""
-    let table = "| Module | Replay | Wall ns | Peak RSS B | Nodes | Fuel | Peak nodes | OCS B | OCP B |\n"
+    let table = "| Module | Replay | Wall ns | Peak RSS B | Nodes | Fuel | Peak nodes | OKS1 B | OKP1 B |\n"
     table = "$table|---|---|---:|---:|---:|---:|---:|---:|---:|\n"
     for name in ["midpoint","midpoint_u32","first","index"] {
-        let s = "$PROOFS/$name.ocs"
-        let p = "$PROOFS/$name.ocp"
+        let s = "$PROOFS/$name.oks"
+        let p = "$PROOFS/$name.okp"
         let spec = std.sys.Fs.read_regular_bounded(s,524288)?
         let digest = std.enc.hex_str(std.crypto.sha256(spec.view_of()))
         let w = regenerate(name,dir,digest)?
         gate(name,w)?
-        if w.ocs != spec.len() || w.ocp != std.sys.Fs.read_regular_bounded(p,524288)?.len() {
+        if w.oks != spec.len() || w.okp != std.sys.Fs.read_regular_bounded(p,524288)?.len() {
             fail Error { reason: "$name: file sizes differ" }
         }
-        for mode in ["OCS","source"] {
+        for mode in ["OKS1","source"] {
             let linked = name != "index" && mode == "source"
             let cmd = if linked { command(["replay","examples","example.$name",p.clone()]) }
-                else { command(["proof","replay",if mode == "OCS" { s.clone() } else { "math/index.proof" },p.clone()]) }
+                else { command(["proof","replay",if mode == "OKS1" { s.clone() } else { "math/index.proof" },p.clone()]) }
             let expected = checked(cmd,if linked { "PROVED" } else { "REPLAYED" })?
             let r = std.json.Value.parse(expected)?
             if linked {
@@ -182,7 +182,7 @@ priv fn run() needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
             }
             times.sort()
             peaks.sort()
-            table = "$table| $name | $mode | ${times[3]} | ${peaks[3]} | ${w.nodes} | ${w.fuel} | ${w.peak_nodes} | ${w.ocs} | ${w.ocp} |\n"
+            table = "$table| $name | $mode | ${times[3]} | ${peaks[3]} | ${w.nodes} | ${w.fuel} | ${w.peak_nodes} | ${w.oks} | ${w.okp} |\n"
         }
     }
     std.sys.Fs.write_atomic("build/replay.jsonl",raw)?

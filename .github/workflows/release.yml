@@ -82,10 +82,10 @@ jobs:
           offline() { env -i PATH=/nonexistent BLOOD_OFFLINE=1 bin/bloath "$@"; }
           offline --version --json | jq -e --arg tag "$GITHUB_REF_NAME" --arg blood "$BLOOD_VERSION" \
             '.ok and ("v" + .version == $tag) and .blood_version == $blood'
-          offline proof replay proofs/index.ocs proofs/index.ocp --json |
-            jq -e '.verdict == "REPLAYED" and .axioms == []'
-          offline proof replay proofs/combined.ogs proofs/combined.ogp --dag --json |
-            jq -e '.verdict == "REPLAYED" and .axioms == []'
+          offline proof replay proofs/index.pin proofs/index.okp --json |
+            jq -e '.verdict == "REPLAYED" and .checker == "oath_kernel" and .axioms == []'
+          offline proof replay proofs/combined.pin proofs/combined.okp --json |
+            jq -e '.verdict == "REPLAYED" and .checker == "oath_kernel" and .axioms == []'
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
           name: release

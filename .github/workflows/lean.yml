@@ -80,17 +80,17 @@ jobs:
           ref=14fdb33a10deff660628ffda990b817cc9d8d3aa2ec368ea46e27198027c474b
           "$app" prove "$src/edges.blood" --budget 0
           "$app" prove "$src/frame.blood" tiles.frame --oath "$src/frame.oath" --expect-oath "$math" \
-            --proof "$src/frame.proof" --budget 0 --out build/frame.ogp --emit-bir \
+            --proof "$src/frame.proof" --budget 0 --out build/frame.okp --emit-bir \
             --explain-opt --opt 0.0.10 --opt-out build/edit
           "$app" prove "$src/frame.blood" tiles.frame --reference "$src/edges.blood" --expect-oath "$ref" \
-            --witness 5 --budget 0 --out build/border.ogp --emit-bir \
+            --witness 5 --budget 0 --out build/border.okp --emit-bir \
             --explain-opt --opt 0.0.10 --opt-out build/direct-edit
           cmp build/edit/candidate.bir build/direct-edit/candidate.bir
           env -i PATH=/nonexistent lean/.lake/build/bin/oath-replay \
-            --bir build/frame.ogs build/frame.ogp build/frame.bir "$src/frame.oath" \
+            --bir build/frame.oks build/frame.okp build/frame.bir "$src/frame.oath" \
             --expect-oath "$math" --entry "$entry" --platform "$platform" --spec-module 1 \
             --opt 0.0.10 build/edit/candidate.bir
           env -i PATH=/nonexistent lean/.lake/build/bin/oath-replay \
-            --direct build/border.ogs build/border.ogp build/border.ref.bir build/border.bir \
+            --direct build/border.oks build/border.okp build/border.ref.bir build/border.bir \
             --expect-oath "$ref" --reference-entry oath_input:tiles.edges --entry "$entry" \
             --platform "$platform" --domain 0:1000000 --witness 5 --opt 0.0.10 build/direct-edit/candidate.bir

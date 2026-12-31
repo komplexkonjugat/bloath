@@ -13,35 +13,35 @@ test "mathematics checks and replays against source and standalone statements" p
         let file = std.sys.Fs.resolve("math/$name.proof")?
         let checked = report(exe,dir,["proof","check",file.clone()],0)?
         assert checked.get("verdict")?.as_str() == .Some("CHECKED")
-        assert checked.get("checker")?.as_str() == .Some("oath.core")
-        assert checked.get("evidence_format")?.as_str() == .Some("OCS1/OCP1")
+        assert checked.get("checker")?.as_str() == .Some("oath_kernel")
+        assert checked.get("evidence_format")?.as_str() == .Some("OKC1/D")
         assert checked.get("axioms")?.len() == 0
         let subject = checked.get("subject")?
         assert subject.len() == 64
         for stem in ["a","b"] {
-            let cert = report(exe,dir,["proof","certify",file.clone(),"--out","$stem.ocp"],0)?
-            let spec = report(exe,dir,["proof","export",file.clone(),"--out","$stem.ocs"],0)?
+            let cert = report(exe,dir,["proof","certify",file.clone(),"--out","$stem.okp"],0)?
+            let spec = report(exe,dir,["proof","export",file.clone(),"--out","$stem.oks"],0)?
             assert cert.get("subject")? == subject && spec.get("subject")? == subject
         }
-        for suffix in ["ocs","ocp"] {
+        for suffix in ["oks","okp"] {
             let a = std.sys.Fs.read("$dir/a.$suffix")?
             let b = std.sys.Fs.read("$dir/b.$suffix")?
             assert std.bytes.eq(a.view_of(),b.view_of())
         }
-        for spec in [file.clone(),"a.ocs"] {
-            let replay = report(exe,dir,["proof","replay",spec.clone(),"b.ocp"],0)?
+        for spec in [file.clone(),"a.oks"] {
+            let replay = report(exe,dir,["proof","replay",spec.clone(),"b.okp"],0)?
             assert replay.get("verdict")?.as_str() == .Some("REPLAYED")
             assert replay.get("subject")? == subject
             assert replay.get("theorems")? == checked.get("theorems")?
         }
     }
-    let proof = std.sys.Fs.read("$dir/b.ocp")?
-    std.sys.Fs.write_atomic("$dir/damaged.ocp",proof.view_of()[0..proof.view_of().len - 1])?
-    let err = report(exe,dir,["proof","replay","a.ocs","damaged.ocp"],1)?.get("diagnostic")?
+    let proof = std.sys.Fs.read("$dir/b.okp")?
+    std.sys.Fs.write_atomic("$dir/damaged.okp",proof.view_of()[0..proof.view_of().len - 1])?
+    let err = report(exe,dir,["proof","replay","a.oks","damaged.okp"],1)?.get("diagnostic")?
     assert err.get("code")?.as_str() == .Some("evidence")
-    assert err.get("file")?.as_str() == .Some("damaged.ocp")
+    assert err.get("file")?.as_str() == .Some("damaged.okp")
     let other = std.sys.Fs.resolve("math/paths.proof")?
-    let mismatch = invoke(exe,dir,["proof","replay",other,"b.ocp"],1)?
+    let mismatch = invoke(exe,dir,["proof","replay",other,"b.okp"],1)?
     assert mismatch.stdout.contains("different statements or definitions")
 }
 
@@ -52,19 +52,19 @@ test "imports end at file boundaries even when replay skips theorem bodies" prov
     let dir = temp.path()
     defer std.r#test.TempDir.close_quiet(move temp)
     std.sys.Fs.write_atomic("$dir/good.proof","theorem first -> 0 == 0 { refl } theorem last -> 1 == 1 { refl }")?
-    let _ = invoke(exe,dir,["proof","certify","good.proof","--out","good.ocp"],0)?
+    let _ = invoke(exe,dir,["proof","certify","good.proof","--out","good.okp"],0)?
     std.sys.Fs.write_atomic("$dir/root.proof","import left\nimport middle\nimport right\ntheorem last -> 1 == 1;")?
     std.sys.Fs.write_atomic("$dir/left.proof","theorem first -> 0 == 0 {")?
     std.sys.Fs.write_atomic("$dir/middle.proof","theorem required -> 0 == 1;")?
     std.sys.Fs.write_atomic("$dir/right.proof","}")?
-    let err = report(exe,dir,["proof","replay","root.proof","good.ocp"],1)?.get("diagnostic")?
+    let err = report(exe,dir,["proof","replay","root.proof","good.okp"],1)?.get("diagnostic")?
     assert err.get("code")?.as_str() == .Some("syntax")
     assert err.get("file")?.as_str() == .Some("$dir/left.proof")
     std.sys.Fs.write_atomic("$dir/left.proof","theorem first -> 0 == 0;")?
     std.sys.Fs.write_atomic("$dir/right.proof","// nothing here")?
-    let _ = invoke(exe,dir,["proof","replay","root.proof","good.ocp"],1)?
+    let _ = invoke(exe,dir,["proof","replay","root.proof","good.okp"],1)?
     std.sys.Fs.write_atomic("$dir/middle.proof","// empty")?
-    let _ = invoke(exe,dir,["proof","replay","root.proof","good.ocp"],0)?
+    let _ = invoke(exe,dir,["proof","replay","root.proof","good.okp"],0)?
     let _ = invoke(exe,dir,["proof","check","root.proof"],1)?
     std.sys.Fs.write_atomic("$dir/left.proof","import root")?
     let cycle = invoke(exe,dir,["proof","check","root.proof"],2)?
@@ -80,8 +80,8 @@ test "incomplete goals offer local evidence and cannot produce a certificate" pr
     let d = report(exe,dir,["proof","goals","hole.proof"],1)?.get("diagnostic")?
     assert d.get("expected")?.as_str() == .Some("n == n")
     assert d.get("assumptions")?.at(0)?.get("name")?.as_str() == .Some("n")
-    let _ = invoke(exe,dir,["proof","certify","hole.proof","--out","bad.ocp"],1)?
-    assert !std.sys.Fs.exists("$dir/bad.ocp")?
+    let _ = invoke(exe,dir,["proof","certify","hole.proof","--out","bad.okp"],1)?
+    assert !std.sys.Fs.exists("$dir/bad.okp")?
     let append = std.sys.Fs.resolve("math/rejected/append_length.proof")?
     let a = report(exe,dir,["proof","check",append],1)?.get("diagnostic")?
     assert a.get("declaration")?.as_str() == .Some("append")
@@ -137,8 +137,8 @@ test "duplicate and diamond imports share definitions and retain UTF-8 error loc
     std.sys.Fs.write_atomic("$dir/root.proof",root)?
     let ok = report(exe,dir,["proof","check","root.proof"],0)?
     assert ok.get("declarations")?.as_u64() == .Some(4u64)
-    let _ = invoke(exe,dir,["proof","certify","root.proof","--out","ok.ocp"],0)?
-    let _ = invoke(exe,dir,["proof","replay","root.proof","ok.ocp"],0)?
+    let _ = invoke(exe,dir,["proof","certify","root.proof","--out","ok.okp"],0)?
+    let _ = invoke(exe,dir,["proof","replay","root.proof","ok.okp"],0)?
     std.sys.Fs.write_atomic("$dir/a.proof","// π\r\nimport base\r\n\r\ndef left -> Nat { λ }")?
     let bad = report(exe,dir,["proof","check","root.proof"],1)?.get("diagnostic")?
     assert bad.get("file")?.as_str() == .Some("$dir/a.proof")

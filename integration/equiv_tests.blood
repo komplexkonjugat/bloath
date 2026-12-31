@@ -14,9 +14,9 @@ test "equiv cold and cached CLI relink both files even when their qualified name
     std.sys.Fs.write_atomic("$dir/loop.proof",std.sys.Fs.read_text("examples/oaths/repeated.proof")?.replace("3","5"))?
     let head: Vec<str> = ["equiv","loop.blood","demo.double","double.blood","demo.double","--dump","--costs"]
     let prove = head.clone()
-    prove.append_move(["--left-proof","loop.proof","--right-proof","double.proof","--out","pair.ogp","--cache","cache"])
+    prove.append_move(["--left-proof","loop.proof","--right-proof","double.proof","--out","pair.okp","--cache","cache"])
     let replay = head.clone()
-    replay.append_move(["--replay","pair.ogp"])
+    replay.append_move(["--replay","pair.okp"])
     let hit = head.clone()
     hit.append_move(["--cache","cache","--budget","0"])
     let missing = replay.clone()
@@ -28,13 +28,13 @@ test "equiv cold and cached CLI relink both files even when their qualified name
     assert fresh.get("verdict")?.as_str() == .Some("PROVED") && fresh.get("mode")?.as_str() == .Some("equiv")
     assert fresh.get("oath_hash")?.as_str() == .Some(APPROVED_DOUBLE)
     let both = report(exe,dir,["equiv","loop.blood","demo.double","double.blood","demo.double",
-        "--oath","double.oath","--right-oath","double.oath","--expect-oath",APPROVED_DOUBLE,"--replay","pair.ogp"],0)?
+        "--oath","double.oath","--right-oath","double.oath","--expect-oath",APPROVED_DOUBLE,"--replay","pair.okp"],0)?
     assert both.get("oath_hash")? == fresh.get("oath_hash")? && both.get("evidence_id")? == fresh.get("evidence_id")?
     assert fresh.get("left")?.get("implementation")? != fresh.get("right")?.get("implementation")?
     assert fresh.get("left")?.get("bir")? != fresh.get("right")?.get("bir")?
     assert fresh.get("graph")?.get("fuel")?.as_u64() == .Some(382775u64)
     assert (fresh.get("goals")?.as_str() ?? "").contains("loops.EqualRuns(")
-    let raw = report(exe,dir,["proof","replay","pair.ogs","pair.ogp","--dag"],0)?
+    let raw = report(exe,dir,["proof","replay","pair.oks","pair.okp","--dag"],0)?
     assert raw.get("verdict")?.as_str() == .Some("REPLAYED")
     let roles = raw.get("theorems")?
     assert (roles.at(roles.len()-1)?.as_str() ?? "").contains("equiv_")
@@ -70,7 +70,7 @@ test "equiv cold and cached CLI relink both files even when their qualified name
         let stale = linked(exe,dir,replay.clone(),2)?
         let other = stale.get("subject")?.as_str() ?? ""
         assert other.len == 64 && other != key
-        for suffix in ["ogs","ogp"] {
+        for suffix in ["oks","okp"] {
             let bytes = std.sys.Fs.read("$dir/pair.$suffix")?
             std.sys.Fs.write_atomic("$dir/cache/$other.$suffix",bytes.view_of())?
         }

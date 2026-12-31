@@ -13,8 +13,8 @@ test "loop and recursive attachments, envelopes and both replay paths work in a 
     // A colliding filename cannot supply the visit semantics.
     std.sys.Fs.write_atomic("$dir/loops.proof","not the library")?
     std.sys.Fs.write_atomic("$dir/recursion.proof","not the library")?
-    for (name,stem,ext) in [("countdown","examples/countdown","ocp"),("repeated","examples/oaths/repeated","ogp"),
-                            ("recede","examples/recede","ocp"),("split","examples/oaths/split","ogp")] {
+    for (name,stem,ext) in [("countdown","examples/countdown","okp"),("repeated","examples/oaths/repeated","okp"),
+                            ("recede","examples/recede","okp"),("split","examples/oaths/split","okp")] {
         let file = "$name.blood"
         let target = "demo.$name"
         let path = "$name.$ext"
@@ -23,7 +23,7 @@ test "loop and recursive attachments, envelopes and both replay paths work in a 
         let _ = invoke("blood",dir,["check","."],0)?
         let prove: Vec<str> = ["prove",file.clone(),target.clone()]
         let replay: Vec<str> = ["replay",file.clone(),target.clone(),path.clone()]
-        if ext == "ogp" {
+        if ext == "okp" {
             let policy: Vec<str> = ["--oath","$name.oath","--expect-oath",APPROVED_DOUBLE]
             prove.append_move(policy.clone())
             replay.append_move(move policy)
@@ -62,7 +62,7 @@ test "loop and recursive attachments, envelopes and both replay paths work in a 
             assert fresh.get(field)? == hit.get(field)? && fresh.get(field)? == cold.get(field)?
         }
         for r in [fresh,hit,cold] {
-            if ext == "ogp" { assert r.get("oath_hash")?.as_str() == .Some(APPROVED_DOUBLE) }
+            if ext == "okp" { assert r.get("oath_hash")?.as_str() == .Some(APPROVED_DOUBLE) }
             else { assert (try r.get("oath_hash")) is .Err }
         }
         let altered = source.replace("y -= 1","y -= 2").replace("total += 2","total += 3")
