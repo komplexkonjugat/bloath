@@ -36,7 +36,7 @@ priv fn test_sources(root: str, example: str, source: str, mut cmd: std.sys.Comm
             cmd.args = ["pin","edges.blood","--as","tiles.frame","--witness","5"]
         }
         run_producer(cmd)?
-    } else if example is "is_gif" | "packed_nibble" | "exit_code" {
+    } else if example is "is_gif" | "packed_nibble" | "exit_code" | "run_start" | "xorshift_next" {
         let manifest = "Package { name: \"example\", toolchain: \"0.0.28\", ffi: Ffi { symbols: [\"$symbol\"] } }\n"
         std.sys.Fs.write_atomic("$dir/package.blood",std.bytes.of_str(manifest))?
         std.sys.Fs.write_atomic("$dir/$symbol.blood",std.sys.Fs.read("fixtures/$symbol.blood.txt")?)?
@@ -73,19 +73,26 @@ priv fn compile_pair(root: str, example: str, ext: str) -> str
         if std.sys.Env.var(key) is .Some(value) { env.push("$key=$value") }
     }
     cmd.env = .Some(move env)
-    if ext == "so" { test_sources(root, example, source, mut cmd)? }
+    if ext == "so" || example == "run_start" { test_sources(root, example, source, mut cmd)? }
     if example == "packed_nibble" {
         // The producer cannot edit the adapter's call and enum extraction.
         // Check the whole compiled export against the original Option BIR.
-        std.sys.Fs.make_dir_all(output)?
-        std.sys.Fs.write_atomic("$output/0-optimized.bir",std.sys.Fs.read("$root/$example-plan/original.bir")?)?
         let lto = if ext == "wasm" { "thin" } else { "off" }
-        cmd.args = ["build",".","--release","--lto",lto,"--target",target.clone(),"-o","$output/optimized.$ext"]
+        cmd.args = ["build",".","--release","--lto",lto,"--target",target.clone(),"--compare",output.clone()]
     } else {
         cmd.args = ["build", ".", "--release", "--translation", "--lto", "off", "--target", target.clone(),
                     "--compare", output.clone()]
     }
     run_producer(cmd)?
+    if example == "packed_nibble" {
+        std.sys.Fs.write_atomic("$output/0-optimized.bir",std.sys.Fs.read("$root/$example-plan/original.bir")?)?
+    }
+    if example == "xorshift_next" {
+        // The native replay fixture needs the compiler's inlined TLS
+        // reset. Keep it separate from the no-LTO comparison images.
+        cmd.args = ["build",".","--release","--lto","thin","--target",LINUX,"-o","$output/inlined.so"]
+        run_producer(cmd)?
+    }
     output
 }
 
@@ -230,6 +237,7 @@ test "validate all five ecosystem translations on both targets" provide {
             let receipt = validate(bir, artifact, symbol, route)
             if receipt.verdict != .VALIDATED { let _ = dbg(receipt); assert false }
             assert receipt.stage == .Compare && receipt.route == route
+            differential_pair(temp.path(),example,ext,bir,artifact)?
             controls += refused(validate(bir[..bir.len() - 1], artifact, symbol, route), .Bir)
             controls += refused(validate(bir, artifact, "wrong_name", route), .Bir)
             controls += refused(validate(bir, artifact[..artifact.len() - 1], symbol, route),
@@ -340,6 +348,7 @@ test "rebuild and validate the packed sieve, signed frame, views, option and rec
             let d = std.sys.Fs.read("$dir/optimized.$ext")?
             let r = validate(bir,d,symbol,route)
             if r.verdict != .VALIDATED { let _ = dbg(r); assert false }
+            differential_pair(temp.path(),example,ext,bir,d)?
             count += additional_controls(bir,d,symbol,route)?
         }
     }

@@ -1,0 +1,212 @@
+/// Test-only producers and differential execution. Run the two real
+/// executables under an empty PATH. Their diagnostics may give different
+/// reasons, but a crash, missing input executable or malformed receipt
+/// can never count as a matching rejection.
+namespace e2ev
+
+priv struct Trial {
+    dir: str, symbol: str, web: bool, names: Vec<str> = []
+}
+
+priv fn Trial.write(t: Trial, name: str, data: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for sub in ["pin","bundle"] { std.sys.Fs.write_atomic("${t.dir}/$sub/$name",data)? }
+}
+
+priv fn Trial.add(mut t: Trial, name: str, data: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    t.write(name,data)?
+    t.names.push(name.clone())
+}
+
+priv fn Trial.measure(t: Trial) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !t.web { return }
+    let hashes: Vec<u8> = []
+    for name in t.names {
+        let data = std.sys.Fs.read("${t.dir}/pin/$name")?
+        for b in std.crypto.sha256(data) { hashes.push(b) }
+    }
+    std.sys.Fs.write_atomic("${t.dir}/bundle/digests",hashes)?
+}
+
+priv fn trial(root: str, example: str, ext: str, artifact: [u8]) -> Trial
+    needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed }
+{
+    let pair = "$root/$example-$ext"
+    let dir = "$pair/ground"
+    let web = ext == "wasm"
+    let profile = if web { "wasm-ground" } else { "native-ground" }
+    let package = if example == "border" { "tiles" } else { "example" }
+    let symbol = test_symbol(example)
+    let safety = example is "is_gif" | "packed_nibble" | "exit_code" | "run_start" | "xorshift_next"
+    let mode = if safety { "safety" } else { "reference" }
+    let widths = match example {
+        "prime" | "run_start" | "xorshift_next" => "32", "frame_samples" => "8",
+        "packed_nibble" => "8,8", "exit_code" => "64,8", _ => "64"
+    }
+    let sources: Vec<str> = ["package.blood"]
+    if example == "border" { sources.push("edges.blood") }
+    sources.push(if example is "prime" | "border" { "$symbol.blood" } else { "$example.blood" })
+    let header = "$profile-v1\ncompose\n$package:$package.$symbol\n$symbol\n$widths\nllvm\n$mode\n"
+    for file in sources { header.push("$file\n") }
+    let t = Trial { dir: dir.clone(), symbol: symbol.clone(), web }
+    std.sys.Fs.make_dir_all("$dir/pin")?
+    std.sys.Fs.make_dir_all("$dir/bundle")?
+    t.add("selection",header)?
+    t.add("toolchain",ground_compiler(web))?
+    t.add("installation",if web { WEB_INSTALL } else { NATIVE_INSTALL })?
+    for i in 0..sources.len() { t.add("source.$i",std.sys.Fs.read("$root/$example/${sources[i]}")?)? }
+    if !safety {
+        let lock = std.sys.Fs.read_text("$root/$example/oath.lock")?
+        let hashes = lock.split("\"oath_hash\":\"")
+        assert hashes.len() == 2 && hashes[1].byte(64) == 34
+        t.add("oath.lock",lock)?
+        t.add("oath.hash",hashes[1][..64])?
+        t.add("reference.bir",std.sys.Fs.read("$root/$example.ref.bir")?)?
+        t.add("statements.ogs",std.sys.Fs.read("$root/$example.ogs")?)?
+        std.sys.Fs.write_atomic("$dir/bundle/proof.ogp",std.sys.Fs.read("$root/$example.ogp")?)?
+    }
+    // Safety evidence describes the host Library entry. The compiler
+    // cannot emit a plan for the C-layout Report; preserve that absence.
+    if safety && example != "exit_code" {
+        let host = std.sys.Fs.read("$root/$example-plan/original.bir")?
+        t.add("original.bir",host)?
+        t.add("edited.bir",host)?
+        std.sys.Fs.write_atomic("$dir/bundle/safety.plan",std.sys.Fs.read("$root/$example-plan/safety.plan")?)?
+    } else {
+        t.add("original.bir",std.sys.Fs.read("$root/$example-so/0-original.bir")?)?
+        t.add("edited.bir",std.sys.Fs.read("$root/$example-so/0-candidate.bir")?)?
+    }
+    t.add("batch",if example == "prime" { "0.8.13\n0.11.2\n0.15.17\n" } else { "" })?
+    // The logical Option entry cannot itself be exported. Its only
+    // available subject is the original, unedited host Library image.
+    let release = if example == "packed_nibble" { "0-optimized.bir" } else { "0-release.bir" }
+    t.add("release.bir",std.sys.Fs.read("$pair/$release")?)?
+    t.add("optimized.bir",std.sys.Fs.read("$pair/0-optimized.bir")?)?
+    if web { t.add("baseline.wasm",std.sys.Fs.read("$pair/baseline.wasm")?)? }
+    t.add("entry.$ext",artifact)?
+    t.measure()?
+    t
+}
+
+priv fn Trial.agree(t: Trial, cached: bool, index: bool, checked: bool)
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError }
+{
+    let lean = std.sys.Env.var("E2EV_REPLAY") ?? std.sys.Fs.resolve("../lean/.lake/build/bin/oath-replay")?
+    let blood = std.sys.Env.var("E2EV_BIN") ?? std.sys.Fs.resolve("../build/bin/e2ev")?
+    assert lean != blood
+    let profile = if t.web { "wasm-ground" } else { "native-ground" }
+    let mode = if cached { "cached" } else { "fresh" }
+    for exe in [lean,blood] {
+        let cmd = std.sys.command(exe)
+        cmd.args = ["--$profile","${t.dir}/pin","${t.dir}/bundle"]
+        if cached { cmd.args.push("--cached") }
+        if index { cmd.args.push("--sidecar"); cmd.args.push("${t.dir}/index") }
+        cmd.env = .Some(["PATH="])
+        cmd.timeout_ns = 120000000000
+        let out = std.sys.Process.run_status(cmd)?
+        let ok = if checked {
+            (out.status is .Code { code: 0 }) && out.stdout == "CHECKED $profile ${t.symbol} llvm $mode\n" &&
+                out.stderr == ""
+        } else {
+            (out.status is .Code { code: 1 }) && out.stdout == "" && out.stderr.len() <= 1024 &&
+                out.stderr.starts_with("REJECTED ($profile): ") && out.stderr.ends_with("\n")
+        }
+        if !ok { let _ = dbg((exe.clone(),t.symbol.clone(),out)); assert false }
+    }
+}
+
+// Each pair first passed direct comparison. The twenty ground requests
+// have no successful Lean grounding, even before an edit. Also change
+// a decoded operation in BOTH copies and recompute the Wasm vector.
+priv fn differential_pair(root: str, example: str, ext: str, bir: [u8], data: [u8])
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError, std.Malformed, Refusal }
+{
+    let t = trial(root,example,ext,data)?
+    t.agree(false,false,false)?
+    t.agree(true,false,false)?
+    let offset = if t.web {
+        let w = decode_wasm(data,t.symbol)?
+        let ops = w.functions[w.entry].ops
+        match example {
+            "ilog" | "varint_len" | "value_size" => ops[1].at+1, "frame_samples" => ops[5].at+1,
+            "slots_of" => ops[3].at, "prime" => ops[8].at, "border" => ops[14].at,
+            "is_gif" => ops[24].at+1, "packed_nibble" => ops[169].at, _ => ops[8].at+2
+        }
+    } else {
+        let x = decode_x64(data,t.symbol)?
+        let ops = x.ops
+        match example {
+            "ilog" | "varint_len" => ops[8].at+3, "value_size" => ops[5].at+2,
+            "frame_samples" => ops[32].at+2, "slots_of" => ops[44].at+2,
+            "prime" => ops[76].at+3, "border" => ops[39].at,
+            "is_gif" => ops[50].at+3, "packed_nibble" => ops[71].at+2, _ => ops[41].at+3
+        }
+    }
+    let changed = replace_byte(data,offset,data[offset]^1)
+    let route = if t.web { Route.Wasm32 } else { Route.X86_64 }
+    assert validate(bir,changed,t.symbol,route).verdict == .REFUSED
+    t.write("entry.$ext",changed)?
+    t.measure()?
+    t.agree(true,false,false)?
+}
+
+@timeout(ms: 240000)
+test "compare fresh, cached, indexed and mutated ground receipts with Lean" provide {
+    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("e2ev-replay")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    for (example,ext) in [("xorshift_next","so"),("run_start","wasm")] {
+        let pair = compile_pair(temp.path(),example,ext)?
+        // Lean's fixed compiler string says "no LTO" even when its native
+        // rule accepts this ThinLTO image. Exercise exactly that wire format.
+        let file = if ext == "so" { "inlined.so" } else { "optimized.wasm" }
+        let data = std.sys.Fs.read("$pair/$file")?
+        let t = trial(temp.path(),example,ext,data)?
+        let dir = t.dir
+        t.agree(false,false,true)?
+        t.agree(true,false,true)?
+        let index = ""
+        let at = 0u64
+        if t.web {
+            index = "8:5:4\n"
+            let w = decode_wasm(data,example)?
+            at = w.functions[w.entry].ops[1].at+1
+        } else {
+            let x = decode_x64(data,example)?
+            let pc = x.entry.va
+            for size in [1u64,3,1,1,2,7,5,7,2,2,3,2,2,3,2,2,3,2,4,1,1,1,7,2,7,6,7,2] {
+                index.push("$pc:$size\n")
+                pc += size
+            }
+            at = x.ops[10].at+2
+        }
+        std.sys.Fs.write_atomic("$dir/index",std.bytes.of_str(index))?
+        t.agree(true,true,true)?
+        std.sys.Fs.write_atomic("$dir/index",std.bytes.of_str("0:0:0\n"))?
+        t.agree(true,true,false)?
+        for name in ["selection","source.1","installation","edited.bir","optimized.bir","entry.$ext"] {
+            let before = std.sys.Fs.read("$dir/pin/$name")?
+            let pos = if name == "entry.$ext" { at } else if name == "source.1" {
+                std.bytes.find(before,0,before.len(),if t.web { "&" } else { "^" })
+            } else { 0u64 }
+            assert pos < before.len()
+            let value = if name == "source.1" { if t.web { 124u8 } else { 38u8 } } else { before[pos]^1 }
+            t.write(name,replace_byte(before,pos,value))?
+            t.measure()?
+            t.agree(true,false,false)?
+            t.write(name,before)?
+        }
+        t.measure()?
+        let controls: Vec<str> = ["safety.plan","entry.$ext"]
+        if t.web { controls.push("digests") }
+        for name in controls {
+            let path = "$dir/bundle/$name"
+            let before = std.sys.Fs.read(path)?
+            std.sys.Fs.write_atomic(path,replace_byte(before,0,before[0]^1))?
+            t.agree(true,false,false)?
+            std.sys.Fs.write_atomic(path,before)?
+        }
+        std.sys.Fs.write_atomic("$dir/bundle/extra",data)?
+        t.agree(false,false,false)?
+    }
+}
