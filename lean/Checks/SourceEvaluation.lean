@@ -280,7 +280,7 @@ private def order (dir : System.FilePath) (cmd : Option String) : IO Unit := do
 def tests : IO Unit := IO.FS.withTempDir fun dir => do
   let dir ← IO.FS.realPath dir
   let live := (← IO.getEnv "OATH_X64_LLVM") == some "1"
-  let path : System.FilePath := "../build/bin/blood-oath"
+  let path : System.FilePath := "../build/bin/bloath"
   let cmd ← match ← IO.getEnv "OATH_BLOOD" with
     | some bin => pure (some bin)
     | none => pure (if ← path.pathExists then some path.toString else none)

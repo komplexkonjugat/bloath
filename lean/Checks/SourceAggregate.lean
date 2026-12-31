@@ -266,7 +266,7 @@ private def orderedFault (bin file : String) (out : System.FilePath) (data : Byt
 -- exports. For other entries, goals without --plan-out still emits
 -- the digest of the complete link, even for an incomplete review.
 def tests : IO Unit := IO.FS.withTempDir fun dir => do
-  let path : System.FilePath := "../build/bin/blood-oath"
+  let path : System.FilePath := "../build/bin/bloath"
   let cmd ← match ← IO.getEnv "OATH_BLOOD" with
     | some bin => pure (some bin)
     | none => pure (if ← path.pathExists then some path.toString else none)

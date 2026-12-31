@@ -116,7 +116,7 @@ private def witness (s : Selection) (data : List Nat) (report : String) : IO Uni
     f.eval .contract (input xs) == want && observe m.entry f m.image.code xs .contract == want)
 
 def tests : IO Unit := IO.FS.withTempDir fun dir => do
-  let bin : System.FilePath := "../build/bin/blood-oath"
+  let bin : System.FilePath := "../build/bin/bloath"
   let cmd ← match ← IO.getEnv "OATH_BLOOD" with
     | some path => pure (some path)
     | none => pure (if ← bin.pathExists then some bin.toString else none)

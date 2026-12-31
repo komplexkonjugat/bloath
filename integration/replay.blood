@@ -25,7 +25,7 @@ fn gate(name: str, w: Work) fails { Error } {
 }
 
 priv fn command(move args: Vec<str>) -> std.sys.Command {
-    let cmd = std.sys.command("build/bin/blood-oath")
+    let cmd = std.sys.command("build/bin/bloath")
     args.push("--json")
     cmd.args = move args
     cmd.env = .Some(["PATH=/nonexistent"])

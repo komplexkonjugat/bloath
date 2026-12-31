@@ -7,7 +7,7 @@ test "an explicit oath-replay selection never falls back to the sibling" provide
     let temp = std.r#test.TempDir.with_prefix("oath-checker")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
-    let image = Option.Some("$dir/blood-oath")
+    let image = Option.Some("$dir/bloath")
     std.sys.Fs.symlink("/bin/true","$dir/oath-replay")?
     std.sys.Fs.write_atomic("$dir/plain","not executable")?
     provide { std.sys.Env.Test } {
@@ -27,7 +27,7 @@ test "oath-replay discovery prefers the sibling and falls back to PATH" provide 
     let temp = std.r#test.TempDir.with_prefix("oath-discovery")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
-    let image = Option.Some("$dir/bin/blood-oath")
+    let image = Option.Some("$dir/bin/bloath")
     std.sys.Fs.make_dir_all("$dir/bin")?
     std.sys.Fs.symlink("/bin/true","$dir/bin/oath-replay")?
     std.sys.Fs.symlink("/bin/false","$dir/oath-replay")?

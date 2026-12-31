@@ -279,7 +279,7 @@ private def sharedNative (cmd replay : String) : IO Unit := do
 
 def tests (cmd : Option String) (replay : FilePath) : IO Unit := do
   unless (← IO.getEnv "OATH_X64_LLVM") == some "1" do return
-  let path := (cmd.or (← IO.getEnv "OATH_BLOOD")).getD "../build/bin/blood-oath"
+  let path := (cmd.or (← IO.getEnv "OATH_BLOOD")).getD "../build/bin/bloath"
   let blood ← IO.FS.realPath path
   sharedNative blood.toString replay.toString
   unless (← IO.getEnv "OATH_WASM_TOOLS") == some "1" do return

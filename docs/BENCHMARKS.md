@@ -1,6 +1,6 @@
-# Blood Oath 0.8.0: benchmark history
+# BlOath 0.8.0: benchmark history
 
-We measured Blood Oath 0.8.0 with Blood 0.0.28 and BIR v33.
+We measured BlOath 0.8.0 with Blood 0.0.28 and BIR v33.
 See the [verification report](PROGRESS.md#tested) for current checks.
 
 <a id="repeatable-costs"></a>
@@ -35,11 +35,11 @@ To repeat the sieve checks, start in a fresh [extracted archive](OFFLINE.md).
 Review the reference and pin it before timing either command:
 
 ```sh
-bin/blood-oath pin release-examples/prime_count_reference.blood \
+bin/bloath pin release-examples/prime_count_reference.blood \
   --as example.prime_count_efficient --project release-examples/prime
 p=proofs/prime-count
-taskset -c 10 env -i PATH="$PWD/bin" blood-oath proof replay --dag "$p.ogs" "$p.ogp" --json
-taskset -c 10 env -i PATH="$PWD/bin" blood-oath replay release-examples/prime \
+taskset -c 10 env -i PATH="$PWD/bin" bloath proof replay --dag "$p.ogs" "$p.ogp" --json
+taskset -c 10 env -i PATH="$PWD/bin" bloath replay release-examples/prime \
   example.prime_count_efficient "$p.ogp" --json
 ```
 
@@ -101,9 +101,9 @@ From `release-examples/` with the reviewed lock above, use a new directory
 for each [comparison](OPTIMIZATION.md#compare-the-whole-build):
 
 ```sh
-blood-oath build prime --release --compare dist-native --explain
-blood-oath build prime --target wasm32-unknown-unknown --release --compare dist-wasm
-blood-oath build search --release --compare dist-search --explain
+bloath build prime --release --compare dist-native --explain
+bloath build prime --target wasm32-unknown-unknown --release --compare dist-wasm
+bloath build search --release --compare dist-search --explain
 ```
 
 Compare `baseline.so` with `optimized.so`, or `baseline.wasm` with
@@ -141,15 +141,15 @@ The arrows show the change within each batch.
 
 | Pull request | `PROVED` out of 10 | Open operations | What changed |
 |---|---:|---:|---|
-| [#65](https://github.com/komplexkonjugat/blood-oath/pull/65) | 1 → 2 | First recorded: 44 | `Tool.output_path` gained a proof for a borrowed enum match. `build_http_request` listed all nine open calls. |
-| [#66](https://github.com/komplexkonjugat/blood-oath/pull/66) | 2 → 2 | 57 → 54 | The checker handled three integer-to-float conversions in `Profile.gun` and reported four SIMD spans in `pk_add_pair`. |
-| [#67](https://github.com/komplexkonjugat/blood-oath/pull/67) | 1 → 2 | 37 → 36 | `srv_state` gained a proof for a fieldless `Copy` match. Two other functions reported four bounds in `stock_only`. |
-| [#68](https://github.com/komplexkonjugat/blood-oath/pull/68) | 0 → 0 | 136 → 128 | Only `cos` stayed unmodeled in `goertzel_power`. A call in `build_response_object_json` exposed the bound on `b.completed_items[i]`. |
-| [#69](https://github.com/komplexkonjugat/blood-oath/pull/69) | 1 → 2 | 103 → 61 | `dart_max` gained a proof. `block_cost` went from 77 open operations to 40, including three SIMD loads. |
-| [#70](https://github.com/komplexkonjugat/blood-oath/pull/70) | 2 → 2 | 57 → 53 | `structs.total` gained a loop index proof but still needs two overflow proofs. `invoice.wrap` now reports the range of `text[para_start..i]`. |
+| [#65](https://github.com/komplexkonjugat/bloath/pull/65) | 1 → 2 | First recorded: 44 | `Tool.output_path` gained a proof for a borrowed enum match. `build_http_request` listed all nine open calls. |
+| [#66](https://github.com/komplexkonjugat/bloath/pull/66) | 2 → 2 | 57 → 54 | The checker handled three integer-to-float conversions in `Profile.gun` and reported four SIMD spans in `pk_add_pair`. |
+| [#67](https://github.com/komplexkonjugat/bloath/pull/67) | 1 → 2 | 37 → 36 | `srv_state` gained a proof for a fieldless `Copy` match. Two other functions reported four bounds in `stock_only`. |
+| [#68](https://github.com/komplexkonjugat/bloath/pull/68) | 0 → 0 | 136 → 128 | Only `cos` stayed unmodeled in `goertzel_power`. A call in `build_response_object_json` exposed the bound on `b.completed_items[i]`. |
+| [#69](https://github.com/komplexkonjugat/bloath/pull/69) | 1 → 2 | 103 → 61 | `dart_max` gained a proof. `block_cost` went from 77 open operations to 40, including three SIMD loads. |
+| [#70](https://github.com/komplexkonjugat/bloath/pull/70) | 2 → 2 | 57 → 53 | `structs.total` gained a loop index proof but still needs two overflow proofs. `invoice.wrap` now reports the range of `text[para_start..i]`. |
 
 **Seven functions had safety proofs before their batch and ten after.**
-Nine of the ten were guard-free. In `jxl.jxt_icc_is_cmyk`, Blood Oath
+Nine of the ten were guard-free. In `jxl.jxt_icc_is_cmyk`, BlOath
 independently proved four index bounds that Blood had already inferred.
 No additional executable checks were removed. The other 50 results were
 `UNKNOWN`, including six unsupported member declarations and one project
@@ -193,7 +193,7 @@ per function. See [local safety limits](SUPPORT.md#inspect-local-checks).
 ### Native execution on 20 selected workloads
 
 We compared stock `blood build --release` on each original with
-`blood-oath build --release` on the candidate. All 20 candidates received
+`bloath build --release` on the candidate. All 20 candidates received
 `PROVED` in safety mode. The verifier independently confirmed **84**
 reads already inferred by Blood and made **zero BIR edits**. These
 measurements include source changes and build differences. Three pairs

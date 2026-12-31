@@ -33,7 +33,7 @@ priv fn check_translation_pair(dir: str, pair: std.json.Value, target: str, coun
 test "translation captures every checked release leaf and batch on both targets" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-translation")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -108,7 +108,7 @@ test "translation captures every checked release leaf and batch on both targets"
 test "translation binds source files without functions across package dependencies" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-translation-sources")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -149,7 +149,7 @@ test "translation binds source files without functions across package dependenci
 test "translation refuses unsupported profiles and mixed links without publication" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-translation-profile")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -186,7 +186,7 @@ test "release packaging can omit the checker but a required executable must surv
     let temp = std.r#test.TempDir.with_prefix("oath-checker-archive")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let stage = temp.path()
-    let bin = "$stage/blood-oath/bin"
+    let bin = "$stage/bloath/bin"
     std.sys.Fs.make_dir_all(bin)?
     std.sys.Fs.write_atomic("$stage/plain","not executable")?
     let _ = std.sys.Fs.copy_file(std.sys.Fs.resolve("/bin/true")?,"$stage/checker")?
@@ -213,7 +213,7 @@ test "release packaging can omit the checker but a required executable must surv
     bootstrap.create_archive(stage,"$stage/test.tar.gz")?
     std.sys.Fs.make_dir_all("$stage/unpacked")?
     let _ = bootstrap.run("tar",["-xzf","$stage/test.tar.gz","-C","$stage/unpacked"])?
-    let file = "$stage/unpacked/blood-oath/bin/oath-replay"
+    let file = "$stage/unpacked/bloath/bin/oath-replay"
     assert std.sys.which(file,.BinaryOnly) == .Some(file.clone())
     assert std.sys.Fs.read(file)? == std.sys.Fs.read("$stage/checker")?
 }
@@ -261,7 +261,7 @@ fn unused(x: u32) -> u32 { 4 / x }
 test "required replay binds the source and artifact and never promotes the source verdict" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-ground")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -313,7 +313,7 @@ test "required replay binds the source and artifact and never promotes the sourc
         defer std.r#test.TempDir.close_quiet(move install)
         let bin = "${install.path()}/bin"
         std.sys.Fs.make_dir_all(bin)?
-        let _ = std.sys.Fs.copy_file(exe,"$bin/blood-oath")?
+        let _ = std.sys.Fs.copy_file(exe,"$bin/bloath")?
         std.sys.Fs.symlink(std.sys.Fs.resolve("build/bin/std-store-oath")?,"$bin/std-store-oath")?
         bootstrap.install_replay(bin,"--release")?
         let offline = bootstrap.bundled_command(install.path(),args.clone())?
@@ -349,7 +349,7 @@ test "required replay binds the source and artifact and never promotes the sourc
 test "build JSON distinguishes ordinary output, capture and refused required targets" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-ground-build")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -393,7 +393,7 @@ test "build JSON distinguishes ordinary output, capture and refused required tar
 test "a pinned scalar identity keeps its verified frame when the direct table omits Unit" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-ground-copy")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -447,7 +447,7 @@ priv fn ground_web(exe: str, dir: str, entry: str = "web/optimized.wasm")
 test "a validated target cannot publish ahead of a refused target" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-ground-dual")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -506,7 +506,7 @@ test "required structural builds install only the replayed native and Wasm entri
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
     if std.sys.Env.var("OATH_REPLAY") is .None { return }
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-ground-structural")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()

@@ -59,7 +59,7 @@ def main (args : List String) : IO Unit := do
   let full := opts.contains "--full-artifacts"
   unless opts.all (["--external","--full-artifacts","--comparator"].contains ·) && opts == opts.eraseDups &&
       args.length ≤ 2 && !(args.any (·.startsWith "-")) && (!full || !args.isEmpty) do
-    throw (IO.userError "usage: lean --run Verify.lean [--external] [--full-artifacts] [--comparator] [PROOFS_DIR [BLOOD_OATH]] (full replay requires PROOFS_DIR)")
+    throw (IO.userError "usage: lean --run Verify.lean [--external] [--full-artifacts] [--comparator] [PROOFS_DIR [BLOATH]] (full replay requires PROOFS_DIR)")
   unless Lean.versionString == "4.37.1" &&
       Lean.githash == "6be762c4573d467cf3159beda61a8e74cc269a36" do
     throw (IO.userError "use the pinned Lean 4.37.1 release")

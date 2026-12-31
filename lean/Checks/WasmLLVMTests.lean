@@ -2,7 +2,7 @@ import Checks.WasmLLVM
 import Oath.BIR.Pin
 
 /- Blood 0.0.28, LLVM 21. From a copy of Checks/wasm/llvm run
-   blood-oath build . --release --translation --compare OUT
+   bloath build . --release --translation --compare OUT
      --target wasm32-unknown-unknown --lto off --opt 3
    release.hex starts with the entire optimized.wasm (byte-identical to
    baseline.wasm in this build). In translation-key order each line then

@@ -54,11 +54,11 @@ termination on the whole interval.
 ```sh
 d=$(mktemp -d)
 cp release-examples/border/*.blood release-examples/border/*.proof "$d/"
-blood-oath prove "$d/edges.blood" --budget 0
-blood-oath pin "$d/edges.blood" --as tiles.frame --witness 5
-blood-oath goals "$d/frame.blood" tiles.frame
-blood-oath prove "$d/frame.blood" tiles.frame --budget 0 --out build/border.ogp --emit-bir
-blood-oath replay "$d/frame.blood" tiles.frame build/border.ogp
+bloath prove "$d/edges.blood" --budget 0
+bloath pin "$d/edges.blood" --as tiles.frame --witness 5
+bloath goals "$d/frame.blood" tiles.frame
+bloath prove "$d/frame.blood" tiles.frame --budget 0 --out build/border.ogp --emit-bir
+bloath replay "$d/frame.blood" tiles.frame build/border.ogp
 ```
 
 The first `prove` discovers `@oath` and checks [the reference proof](../release-examples/border/edges.proof).
@@ -81,8 +81,8 @@ for how to check these files without Blood.
 `pin` writes a versioned `oath.lock` at the project root or beside a
 standalone file. The default target is the reference name. `--as FUNCTION`
 chooses the replacement name and `--project DIR` chooses its project.
-If the function keeps its name, run `blood-oath pin . FUNCTION` once,
-then edit the source and run `blood-oath prove`. Use `pin` again only
+If the function keeps its name, run `bloath pin . FUNCTION` once,
+then edit the source and run `bloath prove`. Use `pin` again only
 when deliberately changing the approved baseline.
 
 The [lock reader](../oath/lock.blood) checks the canonical encoding and
@@ -95,7 +95,7 @@ change. A checksum cannot authenticate a replacement lock.
 
 You can run `prove` before pinning the reference and again after rewriting
 the function. Ordinary verification and `pin` leave the executable alone.
-When you run `build`, Blood Oath reopens the reviewed baseline, links the
+When you run `build`, BlOath reopens the reviewed baseline, links the
 current implementation and checks the proof for that pair. An earlier
 `PROVED` report gives the build no authority to remove a check. A damaged
 lock, a snapshot that disagrees with its pin or a rewrite without a valid
@@ -178,7 +178,7 @@ interface accepts one or more `u8`, `u16`, `u32`, `u64` or nonnegative
 types. The admission witness supplies one representable natural per input.
 
 ```sh
-blood-oath oath examples/oaths/double.oath --json
+bloath oath examples/oaths/double.oath --json
 ```
 
 This checks the definitions and prints a **candidate oath hash**.
@@ -196,12 +196,12 @@ oath hash. The following commands use Bash.
 src=examples/oaths/double.blood
 approved=ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3
 policy=(--oath examples/oaths/double.oath --expect-oath "$approved")
-blood-oath prove "$src" demo.double "${policy[@]}" --dump-obligations
-blood-oath prove "$src" demo.double "${policy[@]}" \
+bloath prove "$src" demo.double "${policy[@]}" --dump-obligations
+bloath prove "$src" demo.double "${policy[@]}" \
   --proof examples/oaths/double.proof --budget 0 \
   --out build/double.ogp --emit-bir --cache build/cache --json
-blood-oath replay "$src" demo.double build/double.ogp "${policy[@]}" --dump
-blood-oath prove "$src" demo.double "${policy[@]}" --cache build/cache --budget 0
+bloath replay "$src" demo.double build/double.ogp "${policy[@]}" --dump
+bloath prove "$src" demo.double "${policy[@]}" --cache build/cache --budget 0
 ```
 
 `--dump-obligations` gives a template with holes. For this function the
@@ -259,7 +259,7 @@ The [source and graph limits](PROOFS.md#modular-imports) still apply.
 Keep the two output files, `.ogs` and `.ogp`, together. Replay needs
 the Blood source, compiler and matching store, oath manifest, specification
 sources and approved oath hash. The producer's private sources can be
-removed. Standalone Check (`blood-oath proof replay build/double.ogs build/double.ogp --dag`)
+removed. Standalone Check (`bloath proof replay build/double.ogs build/double.ogp --dag`)
 checks the supplied mathematics. Use `replay` to verify its connection
 to the selected program.
 
@@ -285,10 +285,10 @@ mkdir -p build/flag
 cp math/words.proof "$w/flag.proof" "$w/flag_rule.proof" build/flag/
 pin=cc44a48152cce702d7da3ddc7319bb6f4afea9ae60ab93fce8f6ae363eac6719
 opts=(--oath "$w/flag.oath" --expect-oath "$pin")
-blood-oath prove "$w/flag.blood" demo.flag "${opts[@]}" --dump-obligations
-blood-oath prove "$w/flag.blood" demo.flag "${opts[@]}" \
+bloath prove "$w/flag.blood" demo.flag "${opts[@]}" --dump-obligations
+bloath prove "$w/flag.blood" demo.flag "${opts[@]}" \
   --proof build/flag/flag.proof --budget 0 --out build/flag.ogp
-blood-oath replay "$w/flag.blood" demo.flag build/flag.ogp "${opts[@]}"
+bloath replay "$w/flag.blood" demo.flag build/flag.ogp "${opts[@]}"
 ```
 
 The template spells out a width-dependent `NatElim` for each bitwise
@@ -317,10 +317,10 @@ f=examples/oaths
 approved=ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3
 loop=("$f/repeated.blood" demo.repeated)
 loop_policy=(--oath "$f/repeated.oath" --expect-oath "$approved")
-blood-oath prove "${loop[@]}" "${loop_policy[@]}" --dump-obligations
-blood-oath prove "${loop[@]}" "${loop_policy[@]}" --proof "$f/repeated.proof" \
+bloath prove "${loop[@]}" "${loop_policy[@]}" --dump-obligations
+bloath prove "${loop[@]}" "${loop_policy[@]}" --proof "$f/repeated.proof" \
   --budget 0 --out build/repeated.ogp --emit-bir
-blood-oath replay "${loop[@]}" build/repeated.ogp "${loop_policy[@]}" --dump
+bloath replay "${loop[@]}" build/repeated.ogp "${loop_policy[@]}" --dump
 ```
 
 The printed template starts with `import spec` and `import loops`.
@@ -369,16 +369,16 @@ approved=ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3
 for name in bisect split; do
   target=("$f/$name.blood" "demo.$name")
   recursive_policy=(--oath "$f/$name.oath" --expect-oath "$approved")
-  blood-oath prove "${target[@]}" "${recursive_policy[@]}" --dump-obligations
-  blood-oath prove "${target[@]}" "${recursive_policy[@]}" --proof "$f/$name.proof" \
+  bloath prove "${target[@]}" "${recursive_policy[@]}" --dump-obligations
+  bloath prove "${target[@]}" "${recursive_policy[@]}" --proof "$f/$name.proof" \
     --budget 0 --out "build/$name.ogp" --emit-bir
-  blood-oath replay "${target[@]}" "build/$name.ogp" "${recursive_policy[@]}"
+  bloath replay "${target[@]}" "build/$name.ogp" "${recursive_policy[@]}"
 done
 compare=(equiv "$f/bisect.blood" demo.bisect "$f/split.blood" demo.split
          --oath "$f/bisect.oath" --right-oath "$f/split.oath" --expect-oath "$approved")
-blood-oath "${compare[@]}" --left-proof build/bisect.ogp --right-proof build/split.ogp \
+bloath "${compare[@]}" --left-proof build/bisect.ogp --right-proof build/split.ogp \
   --budget 0 --out build/bisect-split.ogp
-blood-oath "${compare[@]}" --replay build/bisect-split.ogp
+bloath "${compare[@]}" --replay build/bisect-split.ogp
 ```
 
 In the [reconstructed obligations](BRIDGE.md#direct-recursion), `k`
@@ -408,11 +408,11 @@ f=examples/oaths
 approved=ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3
 compare=(equiv "$f/repeated.blood" demo.repeated "$f/double.blood" demo.double
          --oath "$f/repeated.oath" --right-oath "$f/double.oath" --expect-oath "$approved")
-blood-oath "${compare[@]}" --left-proof "$f/repeated.proof" --right-proof "$f/double.proof" \
+bloath "${compare[@]}" --left-proof "$f/repeated.proof" --right-proof "$f/double.proof" \
   --budget 0 --out build/equiv.ogp --cache build/cache --dump
-blood-oath "${compare[@]}" --replay build/equiv.ogp
-blood-oath "${compare[@]}" --cache build/cache --budget 0 --json
-blood-oath proof replay build/equiv.ogs build/equiv.ogp --dag
+bloath "${compare[@]}" --replay build/equiv.ogp
+bloath "${compare[@]}" --cache build/cache --budget 0 --json
+bloath proof replay build/equiv.ogs build/equiv.ogp --dag
 ```
 
 Each `--left-proof` or `--right-proof` may also name a linked `.ogp`
@@ -420,7 +420,7 @@ with its sibling `.ogs`. For example, after running both individual
 proofs above:
 
 ```bash
-blood-oath "${compare[@]}" --left-proof build/repeated.ogp --right-proof build/double.ogp \
+bloath "${compare[@]}" --left-proof build/repeated.ogp --right-proof build/double.ogp \
   --budget 0 --out build/composed.ogp
 cmp build/equiv.ogs build/composed.ogs
 cmp build/equiv.ogp build/composed.ogp
@@ -486,11 +486,11 @@ leave the original example unchanged:
 
 ```bash
 sed 's/x + x/x + 1/' "$src" > build/wrong.blood
-blood-oath prove build/wrong.blood demo.double "${policy[@]}" \
+bloath prove build/wrong.blood demo.double "${policy[@]}" \
   --counterexample 5:10 --dump-obligations
-blood-oath prove build/wrong.blood demo.double "${policy[@]}" \
+bloath prove build/wrong.blood demo.double "${policy[@]}" \
   --counterexample 5:10 --proof examples/oaths/five.proof --out build/wrong.ocv
-blood-oath replay build/wrong.blood demo.double build/wrong.ocv "${policy[@]}"
+bloath replay build/wrong.blood demo.double build/wrong.ocv "${policy[@]}"
 ```
 
 The last two commands return **exit 1**, `REFUTED`: the checked expectation
@@ -568,12 +568,12 @@ Different private lemmas can also change the `.ogs` digest.
 
 ### Formats for an oath manifest and a Certificate
 
-Blood Oath 0.8.0 retains `oath-bir-v4` and the mathematical oath hash
+BlOath 0.8.0 retains `oath-bir-v4` and the mathematical oath hash
 scheme. A Blood reference includes its compiled BIR. Review and pin it
 again if the reference image changes. Both 0.7.6 and 0.8.0 use Blood
 0.0.28 and BIR v33.
 
-Use `blood-oath oath FILE.oath --json` to inspect `oath_hash`. Select the
+Use `bloath oath FILE.oath --json` to inspect `oath_hash`. Select the
 oath manifest with `--oath` and supply the reviewed oath hash with `--expect-oath`.
 For `equiv`, use `--right-oath` when the right side has its own oath manifest.
 Version 1 accepts `"mode":"oath"` and the `"mode":"frozen"` found in the

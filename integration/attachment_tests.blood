@@ -4,7 +4,7 @@ namespace integration
 
 @timeout(secs: 180)
 test "external derivations prove two compound domains and replay with no search" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-attached")?
     let dir = temp.path()
     defer std.r#test.TempDir.close_quiet(move temp)
@@ -94,7 +94,7 @@ test "external derivations prove two compound domains and replay with no search"
 
 @timeout(secs: 120)
 test "no automatic fallback, evidence substitution or ambiguous attachment modes" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-attachment-controls")?
     let dir = temp.path()
     defer std.r#test.TempDir.close_quiet(move temp)
@@ -155,7 +155,7 @@ test "no automatic fallback, evidence substitution or ambiguous attachment modes
     ]
     for args in invalid {
         let out = invoke(exe,dir,args.clone(),2)?
-        assert out.stderr.contains("Blood Oath verification:") && !out.stdout.contains("PROVED")
+        assert out.stderr.contains("BlOath verification:") && !out.stdout.contains("PROVED")
     }
     std.sys.Fs.write_atomic("$dir/f.blood",source.replace("r == x","r <= x"))?
     let changed = invoke(exe,dir,["replay","f.blood","p.f","f.ocp"],2)?

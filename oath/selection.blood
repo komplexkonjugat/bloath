@@ -412,7 +412,7 @@ fn Capture.check_toolchain(input: Capture) needs { std.os.Libc } fails { Problem
         blood.drive_core.pkg_toolchain_extract_pin(text)?
     } catch { _ => fail Problem { why: "cannot read toolchain pin in $path" } }
     if pin is .Some(v) && v != blood.BLOOD_VERSION {
-        fail Problem { why: "$path pins Blood $v; Blood Oath $VERSION verifies Blood ${blood.BLOOD_VERSION}" }
+        fail Problem { why: "$path pins Blood $v; BlOath $VERSION verifies Blood ${blood.BLOOD_VERSION}" }
     }
 }
 

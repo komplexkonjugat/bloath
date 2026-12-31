@@ -2,7 +2,7 @@ namespace integration
 
 @timeout(secs: 120)
 test "graph CLI checks independent diamonds and replays exact statements without sources" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-graph")?
     let dir = temp.path()
     defer std.r#test.TempDir.close_quiet(move temp)
@@ -61,7 +61,7 @@ test "graph CLI checks independent diamonds and replays exact statements without
 }
 
 test "word proofs require exact widths, strict shift guards and preservation of other bits" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-words")?
     let dir = temp.path()
     defer std.r#test.TempDir.close_quiet(move temp)
@@ -99,7 +99,7 @@ test "word proofs require exact widths, strict shift guards and preservation of 
 }
 
 test "prime counting requires inclusive squares, exact factors and the correct stride" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-primes")?
     let dir = temp.path()
     defer std.r#test.TempDir.close_quiet(move temp)
@@ -137,7 +137,7 @@ test "prime counting requires inclusive squares, exact factors and the correct s
 }
 
 test "recursion needs a strict decrease and doubling needs the correct component" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-induction")?
     let dir = temp.path()
     defer std.r#test.TempDir.close_quiet(move temp)
@@ -157,7 +157,7 @@ test "recursion needs a strict decrease and doubling needs the correct component
 }
 
 test "graph source replay skips only proof bodies and refuses sibling imports or rebound roots" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-scopes")?
     let dir = temp.path()
     defer std.r#test.TempDir.close_quiet(move temp)

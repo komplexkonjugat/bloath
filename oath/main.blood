@@ -1,13 +1,13 @@
 namespace oath
 
-const USAGE: str = "Blood Oath verification:
-  blood-oath pin [PATH] [FUNCTION] [--as FUNCTION] [--project DIR] [--witness N] [--hash-only] [--json]
-  blood-oath goals [PATH] [FUNCTION] [--safety] [--assume PARAM:LO:HI | --plan-out NEW_DIR] [--json]
-  blood-oath prove [PATH] [FUNCTION] [--proof FILE.proof] [--cache DIR] [--budget N] [--costs] [--json]
-  blood-oath refute [PATH] [FUNCTION] [--counterexample N] [--out FILE.ocv | --replay FILE.ocv] [--json]
-  blood-oath check [PATH] [FUNCTION] [--json]
-  blood-oath replay PATH FUNCTION EVIDENCE [--dump] [--costs] [--json]
-  blood-oath oath FILE.oath [--costs] [--json]
+const USAGE: str = "BlOath verification:
+  bloath pin [PATH] [FUNCTION] [--as FUNCTION] [--project DIR] [--witness N] [--hash-only] [--json]
+  bloath goals [PATH] [FUNCTION] [--safety] [--assume PARAM:LO:HI | --plan-out NEW_DIR] [--json]
+  bloath prove [PATH] [FUNCTION] [--proof FILE.proof] [--cache DIR] [--budget N] [--costs] [--json]
+  bloath refute [PATH] [FUNCTION] [--counterexample N] [--out FILE.ocv | --replay FILE.ocv] [--json]
+  bloath check [PATH] [FUNCTION] [--json]
+  bloath replay PATH FUNCTION EVIDENCE [--dump] [--costs] [--json]
+  bloath oath FILE.oath [--costs] [--json]
 PATH is a Blood file, package or workspace (default: current directory).
 Member directories select local entries and use the enclosing workspace for dependencies.
 FUNCTION can be a unique short name or Type.method.
@@ -35,7 +35,7 @@ The verdict describes the source. An unvalidated required translation is UNKNOWN
 Exit: 0 proved or goals printed, 1 refuted, 2 unknown, conditional or invalid usage.
 "
 
-const OPT_USAGE: str = "Optimization:\n  blood-oath prove PATH [FUNCTION] --explain-opt [--json]\n  blood-oath prove PATH [FUNCTION] --opt 0.BLOCK.PC ... [--candidate FILE.bir] [--opt-out NEW_DIR]\nSelect an @oath or oath.lock target. Repeat --opt for distinct checks in the same batch.\n--opt implies --explain-opt. Both options also work with replay.\n--opt-out writes the BIR pair. An @export also requests a native build from PATH using the selected export name.\nOverride with --release PATH, --symbol EXPORT or --target wasm32-unknown-unknown.\nThe exit code describes the proof. Check the optimization result separately with --json.\n"
+const OPT_USAGE: str = "Optimization:\n  bloath prove PATH [FUNCTION] --explain-opt [--json]\n  bloath prove PATH [FUNCTION] --opt 0.BLOCK.PC ... [--candidate FILE.bir] [--opt-out NEW_DIR]\nSelect an @oath or oath.lock target. Repeat --opt for distinct checks in the same batch.\n--opt implies --explain-opt. Both options also work with replay.\n--opt-out writes the BIR pair. An @export also requests a native build from PATH using the selected export name.\nOverride with --release PATH, --symbol EXPORT or --target wasm32-unknown-unknown.\nThe exit code describes the proof. Check the optimization result separately with --json.\n"
 
 struct Options {
     file: str
@@ -552,7 +552,7 @@ fn verify(request: Options) -> Vec<Report> needs { std.os.Libc, std.sys.Env, std
         if prefix != "" { opt.file = root.clone() }
         let lock = read_lock(root)?
         if standalone_locks(opt,root,lock)? is .Some(list) { return list }
-        let dir = blood.drive_core.scratch_work_dir("blood-oath") ?? fail Problem { why: "cannot create scratch directory" }
+        let dir = blood.drive_core.scratch_work_dir("bloath") ?? fail Problem { why: "cannot create scratch directory" }
         defer { std.os.remove_all(dir) ?? () }
         let input = capture_path(opt.file,dir,prefix)?
         let explicit = opt.optimization.explain || opt.ground.len() != 0

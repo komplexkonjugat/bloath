@@ -2,7 +2,7 @@
 /// source snapshots and intermediate objects belong to this invocation.
 namespace oath
 
-const BUILD_USAGE: str = "Usage: blood-oath build [ENTRY | DIR] [-o OUT | --compare NEW_DIR] [--dev | --release] [--explain]
+const BUILD_USAGE: str = "Usage: bloath build [ENTRY | DIR] [-o OUT | --compare NEW_DIR] [--dev | --release] [--explain]
   [--emit exe|cdylib|staticlib] [--target TRIPLE] [--opt 0|1|2|3|s|z] [--lto off|thin|full] [--format json]
 Omit ENTRY to use package.blood. A package with FFI symbols and no entry defaults to --cdylib.
 --compare writes baseline and optimized binaries together in a new directory.
@@ -368,7 +368,7 @@ priv fn resolve_project(mut inv: blood.drive.CliInvocation, work: str, store: st
     if emit_header is .Some || state_type is .Some || emit_ir || symbols || strip_blame || no_fallback ||
        !(sanitizer is .None) || !(blood.drive_core.pgo_mode_or_env(pgo) is .Off) ||
        !(kind is .Executable | .CDylib | .StaticLib) {
-        fail Problem { why: "unsupported build options; see blood-oath build --help" }
+        fail Problem { why: "unsupported build options; see bloath build --help" }
     }
     if required != "" {
         if target != "" && target != required || opt is .Some(level) && !(level is .O3) {

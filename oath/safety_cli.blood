@@ -77,7 +77,7 @@ fn SafetyReview.render(s: SafetyReview, file: str) -> str {
     for row in s.inferred { text.push("  proved      ${row.site.label()} ${row.operation}: ${row.obligation} (already inferred by Blood)\n") }
     for site in s.premises { text.push("  premise     ${site.label()} arithmetic guard proved\n") }
     for site in s.open_arithmetic { text.push("  premise     ${site.label()} arithmetic guard unverified\n") }
-    for row in s.stock_only { text.push("  goal        ${row.site.label()} ${row.operation}: ${row.obligation} (inferred by Blood, unverified by Blood Oath)\n") }
+    for row in s.stock_only { text.push("  goal        ${row.site.label()} ${row.operation}: ${row.obligation} (inferred by Blood, unverified by BlOath)\n") }
     for row in s.checked {
         text.push("  proved      ${row.site.label()} ${row.operation}: ${row.obligation} at ${row.at.render(file)}\n")
     }

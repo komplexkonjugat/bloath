@@ -181,7 +181,7 @@ def tests (cmd : Option String) : IO Unit := do
   let live := (← IO.getEnv "OATH_X64_LLVM") == some "1"
   native live
   let app ← if (← IO.getEnv "OATH_WASM_TOOLS") == some "1" then do
-      let path := (cmd.or (← IO.getEnv "OATH_BLOOD")).getD "../build/bin/blood-oath"
+      let path := (cmd.or (← IO.getEnv "OATH_BLOOD")).getD "../build/bin/bloath"
       pure (some (← IO.FS.realPath path).toString)
     else pure none
   web app

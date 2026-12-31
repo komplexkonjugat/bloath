@@ -51,7 +51,7 @@ priv fn with_driver(exe: str, dir: str, move args: Vec<str>, move extra: Vec<str
 test "build follows the selected workspace closure through mutable callers and native dependencies" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-workspace")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -128,7 +128,7 @@ priv fn capture_driver(dir: str) needs { std.sys.Fs, std.sys.Process } fails { s
 test "guard-free builds check every operation and --explain changes only the report" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-guard-free")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -188,7 +188,7 @@ test "guard-free builds check every operation and --explain changes only the rep
 test "a guard-free enum match checks every arm without removing any code" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-enum")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -231,7 +231,7 @@ test "a guard-free enum match checks every arm without removing any code" provid
 test "a fieldless Copy match verifies by value and keeps the fallback in the program" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-light")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -270,7 +270,7 @@ test "a fieldless Copy match verifies by value and keeps the fallback in the pro
 test "integer conversions preserve rounding and leave checked input arithmetic open" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-cast")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -307,7 +307,7 @@ test "integer conversions preserve rounding and leave checked input arithmetic o
 test "floating bitcasts and SIMD helpers require fresh guard-free proofs" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-floats")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -369,7 +369,7 @@ test "floating bitcasts and SIMD helpers require fresh guard-free proofs" provid
 test "floating slice reads check bounds independently of widening and division" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-sample")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -421,7 +421,7 @@ test "floating slice reads check bounds independently of widening and division" 
 test "a nested vector length preserves the bound on a different sequence without supplying it" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-record")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -459,7 +459,7 @@ test "a nested vector length preserves the bound on a different sequence without
 test "wrapping shifts and both complements admit guard-free proofs without executable edits" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-wrapping")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -493,7 +493,7 @@ test "wrapping shifts and both complements admit guard-free proofs without execu
 test "a string guard survives two direct calls and removes only the proved byte check" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-string")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -562,7 +562,7 @@ test "a string guard survives two direct calls and removes only the proved byte 
 test "inferred arithmetic needs a proof and mutable assertion traps remain open" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-guard-free-refusal")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -598,7 +598,7 @@ test "inferred arithmetic needs a proof and mutable assertion traps remain open"
 test "a baked maximum refutes an unbounded shift and proves both guards under requires" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-baked")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -643,7 +643,7 @@ test "a baked maximum refutes an unbounded shift and proves both guards under re
 test "Vec indexing distinguishes inferred checks from executable read and write edits" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-vec")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -713,7 +713,7 @@ test "Vec indexing distinguishes inferred checks from executable read and write 
 test "build promotes the last guard of a straight-line pure function" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-pure")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -730,7 +730,7 @@ test "build promotes the last guard of a straight-line pure function" provide {
 test "build removes a checked BufPop and reports an inferred pop separately" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-pop")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -808,7 +808,7 @@ test "build removes a checked BufPop and reports an inferred pop separately" pro
 test "borrowed vector elements require independent bounds and give no field facts" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-borrow")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -905,7 +905,7 @@ priv fn check_copies(lto: str, out: str, before: TrapCalls, after: TrapCalls, re
 test "a package directory builds matched native and WebAssembly libraries from its parent" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-compare")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -949,7 +949,7 @@ test "a package directory builds matched native and WebAssembly libraries from i
 test "build replaces both owners and every emitted cross-shard copy in native and WebAssembly libraries" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-library")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -1016,7 +1016,7 @@ test "build replaces both owners and every emitted cross-shard copy in native an
 test "build preserves numbered and inline branch weights across guarded edits" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-weights")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -1078,7 +1078,7 @@ test "build preserves numbered and inline branch weights across guarded edits" p
 test "build checks local contracts by identity and preserves the previous image on refusal" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-project")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -1135,7 +1135,7 @@ test "build checks local contracts by identity and preserves the previous image 
 test "build keeps a checked entry guard for calls from outside its domain" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-guard")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -1160,7 +1160,7 @@ test "build keeps a checked entry guard for calls from outside its domain" provi
 test "build cannot replace or shadow an archive in the native library closure" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-native-input")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -1202,7 +1202,7 @@ test "build cannot replace or shadow an archive in the native library closure" p
 test "build cannot change native header lookup by publishing a new file" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-header")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = "${temp.path()}/package"
@@ -1243,7 +1243,7 @@ test "build cannot change native header lookup by publishing a new file" provide
 test "build rechecks project and proof inputs after compilation before replacing the output" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-build-change")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()

@@ -2,7 +2,7 @@
 
 This standalone project uses Lean 4.37.1 and its standard library. The
 [toolchain](lean-toolchain) and [CI archive](../.github/workflows/lean.yml)
-are pinned. There are no package dependencies. The ordinary Blood Oath
+are pinned. There are no package dependencies. The ordinary BlOath
 build, tests and verifier work without Lean. A required translation
 uses the compiled [final-binary Replay](#final-binary-replay) executable.
 
@@ -152,7 +152,7 @@ For `--bir`, `--direct` and `--total`, repeat `--opt` for distinct sites
 in the same original image. Supply the candidate and optional release
 pair after the complete list. A successful `--release` check ends at BIR.
 
-To check a scalar contract violation recorded by `blood-oath refute`
+To check a scalar contract violation recorded by `bloath refute`
 with `--out failure.ocv --emit-bir`:
 
 ```sh
@@ -248,13 +248,13 @@ After `blood run integration/verify.blood` at the repository root, run
 from `lean/`:
 
 ```sh
-lean --run Verify.lean --external ../build/bin/proofs ../build/bin/blood-oath
+lean --run Verify.lean --external ../build/bin/proofs ../build/bin/bloath
 ```
 
-For a distribution unpacked as `/path/to/blood-oath`, the equivalent is:
+For a distribution unpacked as `/path/to/bloath`, the equivalent is:
 
 ```sh
-lean --run Verify.lean --external /path/to/blood-oath/proofs /path/to/blood-oath/bin/blood-oath
+lean --run Verify.lean --external /path/to/bloath/proofs /path/to/bloath/bin/bloath
 ```
 
 For the optional per-artifact proofs and live target tests, put Clang,
@@ -262,13 +262,13 @@ LLD, `wasm-ld`, WABT and Node on `PATH` and run on Linux x86-64:
 
 ```sh
 export LEAN_NUM_THREADS=2 OATH_X64_LLVM=1 OATH_WASM_TOOLS=1
-export OATH_BLOOD="$(realpath ../build/bin/blood-oath)"
+export OATH_BLOOD="$(realpath ../build/bin/bloath)"
 lean --run Verify.lean --external --full-artifacts ../build/bin/proofs "$OATH_BLOOD"
 ```
 
 The manual [workflow](../.github/workflows/lean.yml) exposes this option
 as `full_artifacts`. The final executable argument enables CLI comparisons.
-Some live tests also look for `OATH_BLOOD` or `../build/bin/blood-oath`.
+Some live tests also look for `OATH_BLOOD` or `../build/bin/bloath`.
 For a run without Blood, omit the executable, unset the three `OATH_`
 variables above and use a checkout without that local binary. Omit `--external`
 to skip `nanoda`. Both modes need GNU `/usr/bin/time` for the
@@ -285,7 +285,7 @@ compiler-specific `proofs/LINKED.sha256` checksum list.
 
 The [local 0.8.0 release verification](../docs/PROGRESS.md#tested) passed
 all 111 VM tests and 492 native tests. Lint found no issues in the six
-Blood Oath packages. The Lean suite compared **1,975** pairs with Blood,
+BlOath packages. The Lean suite compared **1,975** pairs with Blood,
 including 13 false mathematical propositions with matching digests and repaired
 certificates for damaged imports. Without the Blood executable,
 `oath-tests` checks 1,940 pairs with the archive's `proofs/` directory
@@ -432,7 +432,7 @@ own axiom audit. To inspect the reductions individually after a default
 run (the driver also meters each process):
 
 ```sh
-export OATH_PROOFS=/path/to/blood-oath/proofs
+export OATH_PROOFS=/path/to/bloath/proofs
 for unit in Replay ChunkReplay LinkReplay MachineReplay KernelReplay ScalarReplay \
             LoopReplay LoopSemantics FaultReplay CallContract CallReplay PairReplay \
             CallSemantics CallFaults ViewPrefix ViewTrace ViewAccess ViewReplay WordReplay; do
@@ -1187,7 +1187,7 @@ for examples where the checkers exhaust fuel at different sizes.
 ### Graph replay
 
 The ten mathematical graphs and 25 linked graphs run through both
-compiled checkers. These are deterministic counts from `blood-oath proof
+compiled checkers. These are deterministic counts from `bloath proof
 bench math/NAME.proof --dag --json`, the [linked reports](../docs/OATHS.md#check-a-substitution)
 for the implementations and comparisons, and [graphCorpus](Checks/Graph.lean). Conversion is included
 in Blood fuel.

@@ -44,7 +44,7 @@ fn version(json: bool) -> str needs { std.os.Libc } {
     let hash = if image is .Some(id) { id.image.hex() } else { "" }
     if !json {
         let suffix = if hash == "" { "" } else { ", image #${hash[0..8]}" }
-        return "blood-oath $VERSION (Blood ${blood.BLOOD_VERSION}$suffix)\n"
+        return "bloath $VERSION (Blood ${blood.BLOOD_VERSION}$suffix)\n"
     }
     // Blood's compiler identity can be derived from its individual stages.
     // Oath also binds evidence to the entire image, including the checker.

@@ -3,7 +3,7 @@
 What would go wrong if `example.midpoint_u32` returned `lo` instead of
 the average? It would still return an index inside every nonempty range.
 Checking only that weaker promise would miss the bug. For the complete
-[ordered mean contract](#ordered-mean-contract), Blood Oath checks both
+[ordered mean contract](#ordered-mean-contract), BlOath checks both
 the linked contract branches and the mathematical `Mean` predicate.
 The consumer can also choose an external
 [oath that pins the domain and result function](OATHS.md). Both modes reconstruct
@@ -18,11 +18,11 @@ To print the goals for your own build, run from the repository root after
 `blood run integration/build.blood -- --dist` or [full verification](PROGRESS.md#reproduction):
 
 ```sh
-build/bin/blood-oath replay examples example.midpoint build/bin/proofs/midpoint.ocp --dump
-build/bin/blood-oath replay examples example.midpoint_u32 build/bin/proofs/midpoint_u32.ocp --dump
-build/bin/blood-oath replay examples/remaining.blood demo.remaining build/bin/proofs/remaining.ocp --dump
-build/bin/blood-oath prove examples example.singleton --dump
-build/bin/blood-oath replay examples example.first build/bin/proofs/first.ocp --dump
+build/bin/bloath replay examples example.midpoint build/bin/proofs/midpoint.ocp --dump
+build/bin/bloath replay examples example.midpoint_u32 build/bin/proofs/midpoint_u32.ocp --dump
+build/bin/bloath replay examples/remaining.blood demo.remaining build/bin/proofs/remaining.ocp --dump
+build/bin/bloath prove examples example.singleton --dump
+build/bin/bloath replay examples example.first build/bin/proofs/first.ocp --dump
 ```
 
 The [printer](../oath/dump.blood) expands the checked declaration tables
@@ -55,7 +55,7 @@ with the published dumps for both midpoints and `first`. The
    decoded program, select the [consumer policy](../oath/policy.blood),
    [translate ordinary entry clauses](../oath/contract.blood) and
    [construct the obligations](../oath/bridge.blood). In contract mode the `oath.subject.v2`
-   binding covers the Blood Oath and Blood versions, Blood revision, compiler
+   binding covers the BlOath and Blood versions, Blood revision, compiler
    image, model `oath-bir-v4`, checker, the five scalar library pins, standard store,
    empty axiom list, selected target, linked definition identities and text,
    and digest of the linked envelope. The goal includes the instructions'
@@ -98,7 +98,7 @@ reads the same three [slot tags](https://github.com/anomalyco/blood/blob/v0.0.28
 in declarations and frame plans. It rejects the removed `CellDrop` tag
 and still accepts `Static` in register ownership. Blood uses [run-length encoding](https://github.com/anomalyco/blood/blob/v0.0.28/compiler/bir/types.blood#L992-L1062)
 for ownership states at block entry and [bounds their expansion](https://github.com/anomalyco/blood/blob/v0.0.28/compiler/bir/bir.blood#L270-L301)
-when decoding. Blood Oath hashes the entire envelope and derives the program
+when decoding. BlOath hashes the entire envelope and derives the program
 from the decoded functions. The [mutation fixtures](../oath/bridge_tests.blood)
 read each frame to its end, preserve the ownership annotations, update
 the return annotation when the register changes and decode the rebuilt
@@ -147,7 +147,7 @@ The same distinction holds between `proof replay ... --dag` and
 Export the program together with a named proof:
 
 ```sh
-build/bin/blood-oath prove examples example.midpoint_u32 \
+build/bin/bloath prove examples example.midpoint_u32 \
   --out build/midpoint_u32.ocp --emit-bir --json
 ```
 

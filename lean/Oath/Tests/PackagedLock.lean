@@ -4,7 +4,7 @@ import Oath.X64.Replay.Validate
 import Oath.Wasm.Replay.Validate
 
 /- From lean/ after building oath-replay, with OATH_BLOOD pointing at
-   blood-oath: lake env lean --run Oath/Tests/PackagedLock.lean
+   bloath: lake env lean --run Oath/Tests/PackagedLock.lean
    Generate the proof and links in a copy of each real package. The
    replay process itself has no compiler or producer on PATH. -/
 open Oath
@@ -111,6 +111,6 @@ private def packageTest (app : String) (name symbol : String) : IO Unit := IO.FS
     exercise root arch symbol snapshot hash
 
 def main : IO Unit := do
-  let app ← IO.FS.realPath ((← IO.getEnv "OATH_BLOOD").getD "../build/bin/blood-oath")
+  let app ← IO.FS.realPath ((← IO.getEnv "OATH_BLOOD").getD "../build/bin/bloath")
   packageTest app.toString "varint_len" "pb_varint_len"
   packageTest app.toString "ilog" "ilog"

@@ -40,7 +40,7 @@ priv fn cases_for(w: u64) -> Vec<(u64,u64)> {
 
 @timeout(secs: 240)
 test "stock and marked native midpoints match widened arithmetic and trap on invalid inputs" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let src = std.sys.Fs.read_text("examples/midpoint.blood")?
     let plain = src.replace("@oath\n","")
     let digests: Vec<str> = []
@@ -89,7 +89,7 @@ fn main() -> u8 needs { std.sys.Env } {
 
 @timeout(secs: 240)
 test "native scan finds the first true flag in every array with marked and stock Blood" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let src = std.sys.Fs.read_text("examples/first.blood")?
     let plain = src.replace("@oath\n","")
     let digests: Vec<str> = []

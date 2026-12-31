@@ -29,7 +29,7 @@ fn report(exe: str, dir: str, move args: Vec<str>, code: u8) -> std.json.Value
 test "a scalar cache hit binds the selected sibling path and its current bytes" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-implicit")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -64,7 +64,7 @@ test "a scalar cache hit binds the selected sibling path and its current bytes" 
 test "direct counterexample and refute caches bind the reference sibling proof" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-reference-cache")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -98,7 +98,7 @@ test "direct counterexample and refute caches bind the reference sibling proof" 
 
 @timeout(secs: 120)
 test "prove and replay the example in independent processes" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-proof")?
     let dir = temp.path()
     defer std.r#test.TempDir.close_quiet(move temp)
@@ -115,7 +115,7 @@ test "prove and replay the example in independent processes" provide { std.sys.S
     assert info.get("blood_revision")?.as_str() == .Some("c3b7430d145ebedb7248e0b92a86780d14c8c211")
     assert info.get("bir_version")?.as_u64() == .Some(33u64)
     assert info.get("views_base")?.as_str() == .Some("707d5a09ca2173caae40573f6020cdf051a166c70c22ed5179bc1f64eb7f5c7a")
-    assert invoke(exe, dir, ["-V"], 0)?.stdout.starts_with("blood-oath $release ")
+    assert invoke(exe, dir, ["-V"], 0)?.stdout.starts_with("bloath $release ")
     let batch = report(exe, dir, ["prove", "--cache", "cache"], 0)?
     assert batch.len() == 3
     let mid = batch.at(0)?
@@ -204,7 +204,7 @@ test "prove and replay the example in independent processes" provide { std.sys.S
 }
 
 test "only functions can be verification targets or carry an oath marker" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-trait")?
     let dir = temp.path()
     defer std.r#test.TempDir.close_quiet(move temp)
@@ -228,7 +228,7 @@ test "only functions can be verification targets or carry an oath marker" provid
 
 @timeout(secs: 120)
 test "fresh and cached evidence cannot replace package.lock" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-lock")?
     let dir = temp.path()
     defer std.r#test.TempDir.close_quiet(move temp)
@@ -258,7 +258,7 @@ test "fresh and cached evidence cannot replace package.lock" provide { std.sys.S
 
 @timeout(secs: 120)
 test "an ordinary project runs unchanged with either compiler" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-ordinary")?
     let dir = temp.path()
     defer std.r#test.TempDir.close_quiet(move temp)
@@ -278,7 +278,7 @@ test "an ordinary project runs unchanged with either compiler" provide { std.sys
 }
 
 test "ordinary dot calls require a visible implementation with either compiler" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-dot")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -308,7 +308,7 @@ test "ordinary dot calls require a visible implementation with either compiler" 
 }
 
 test "Blood workspace stores stay outside the checkout and separate from proof replay" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let .Some(stock) = std.sys.which("blood", .BinaryOnly) else { assert false; return }
     let temp = std.r#test.TempDir.with_prefix("oath-cache")?
     defer std.r#test.TempDir.close_quiet(move temp)
@@ -359,7 +359,7 @@ test "Blood workspace stores stay outside the checkout and separate from proof r
 
 @timeout(secs: 120)
 test "both compilers pass Blood's unmodified core package suite" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     // Give each compiler a fresh project so no previous compiler state or
     // cached test verdicts can substitute for running the upstream package.
     for compiler in ["blood", exe.clone()] {
@@ -385,7 +385,7 @@ test "both compilers pass Blood's unmodified core package suite" provide { std.s
 
 @timeout(secs: 120)
 test "the compiler and verifier reject malformed markers at the same location" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-markers")?
     let dir = temp.path()
     defer std.r#test.TempDir.close_quiet(move temp)
@@ -430,7 +430,7 @@ test "the compiler and verifier reject malformed markers at the same location" p
 
 @timeout(secs: 120)
 test "marking a callee preserves the runtime check in both build profiles" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-runtime")?
     let dir = temp.path()
     defer std.r#test.TempDir.close_quiet(move temp)

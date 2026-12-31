@@ -126,7 +126,7 @@ fn Report.render(r: Report) -> str {
     let label = if r.target == "" { r.file } else { r.target }
     let out = "${r.verdict}  $label\n"
     let model = if r.platform == "" { r.model } else { "${r.model} ${r.platform}" }
-    out = "$out  verifier    Blood Oath ${r.oath_version}\n  compiler    Blood ${r.blood_version} (${r.blood_revision})\n  model       $model\n"
+    out = "$out  verifier    BlOath ${r.oath_version}\n  compiler    Blood ${r.blood_version} (${r.blood_revision})\n  model       $model\n"
     if r.counterexample is .Some { out = "$out  evaluator   blood.eval (${r.evidence_format})\n" }
     if r.counterexample is .None || r.graph is .Some {
         let format = if r.graph is .Some { LINKED_GRAPH } else { r.evidence_format }

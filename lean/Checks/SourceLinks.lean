@@ -141,7 +141,7 @@ def compareLinks (examples : List (String × String × String × Program)) : IO 
   let cmd ← match ← IO.getEnv "OATH_BLOOD" with
     | some path => pure (some path)
     | none => do
-      let bin : System.FilePath := "../build/bin/blood-oath"
+      let bin : System.FilePath := "../build/bin/bloath"
       pure (if ← bin.pathExists then some bin.toString else none)
   for (name,file,entry,p) in examples do
     let frozen ← faultBytes s!"source/{name}"

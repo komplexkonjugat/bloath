@@ -1,4 +1,4 @@
-name: Release Blood Oath
+name: Release BlOath
 
 on:
   push:
@@ -44,7 +44,7 @@ jobs:
             exit 1
           fi
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
-          echo "archive=blood-oath-$VERSION-blood-$BLOOD_VERSION-x86_64-unknown-linux-gnu.tar.gz" >> "$GITHUB_OUTPUT"
+          echo "archive=bloath-$VERSION-blood-$BLOOD_VERSION-x86_64-unknown-linux-gnu.tar.gz" >> "$GITHUB_OUTPUT"
       - name: Install pinned Lean
         run: |
           test "$(cat lean/lean-toolchain)" = leanprover/lean4:v4.37.1
@@ -79,14 +79,14 @@ jobs:
           cd build || exit 1
           sha256sum -c "$OATH_ARCHIVE.sha256"
           tar -xzf "$OATH_ARCHIVE"
-          cd blood-oath || exit 1
+          cd bloath || exit 1
           diff -u ../../integration/proofs.sha256 proofs/SHA256SUMS
           diff -u ../../integration/graphs.sha256 proofs/GRAPHS.sha256
           diff -r ../bin/proofs proofs
           sha256sum -c proofs/SHA256SUMS proofs/LINKED.sha256 proofs/GRAPHS.sha256
           test -x bin/oath-replay
           env -i PATH=/nonexistent bin/oath-replay --dag proofs/combined.ogs proofs/combined.ogp
-          offline() { env -i PATH=/nonexistent BLOOD_OFFLINE=1 bin/blood-oath "$@"; }
+          offline() { env -i PATH=/nonexistent BLOOD_OFFLINE=1 bin/bloath "$@"; }
           offline --version --json | jq -e --arg tag "$GITHUB_REF_NAME" --arg blood "$BLOOD_VERSION" \
             '.ok and ("v" + .version == $tag) and .blood_version == $blood'
           offline proof replay proofs/index.ocs proofs/index.ocp --json |
@@ -130,9 +130,9 @@ jobs:
             exit 1
           fi
           gh release create "$TAG" "$ARCHIVE" "$ARCHIVE.sha256" --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --title "Blood Oath $VERSION" --notes-file - <<EOF
+            --verify-tag --title "BlOath $VERSION" --notes-file - <<EOF
           > [!WARNING]
-          > Blood Oath is experimental pre-alpha software. Review the specification and trust boundaries before relying on a result.
+          > BlOath is experimental pre-alpha software. Review the specification and trust boundaries before relying on a result.
 
           Linux x86-64 build of [$COMMIT]($repo/commit/$COMMIT) with [Blood $BLOOD_VERSION](https://github.com/anomalyco/blood/releases/tag/v$BLOOD_VERSION).
           [Workflow run]($repo/actions/runs/$GITHUB_RUN_ID) · [Verification report]($repo/blob/$COMMIT/docs/PROGRESS.md) · [Offline checks]($repo/blob/$COMMIT/docs/OFFLINE.md)

@@ -19,7 +19,7 @@ priv fn stock_build(dir: str, file: str, target: str, ext: str)
 
 priv fn search_package(dir: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
     bootstrap.copy_slice_sources(dir)?
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let file = "$dir/examples/binary_search.blood"
     std.sys.Fs.write_atomic(file,std.sys.Fs.read_text(file)?.replace("fn binary_search(","@oath fn binary_search("))?
     std.sys.Fs.make_dir_all("$dir/release")?
@@ -84,7 +84,7 @@ priv fn decision(r: std.json.Value, proof: str, state: str, applied: bool = fals
 test "O1 validates each supplied candidate again on cold and zero-budget warm proofs" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-opt-cache")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -167,7 +167,7 @@ test "O1 validates each supplied candidate again on cold and zero-budget warm pr
 test "O1 keeps the two packed sites distinct and a refutation cannot authorize an edit" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-opt-primes")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -228,7 +228,7 @@ test "O1 keeps the two packed sites distinct and a refutation cannot authorize a
 test "O2 refuses uncovered exports, changed guards, helpers, bodies, ABI and target" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-opt-scope")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -393,7 +393,7 @@ priv fn emitted(dir: str, o: std.json.Value, target: str, ext: str, offset: u64,
 test "O2 matches stock O3 cdylibs and binds the fresh target, graph, shards and executable" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-opt-release")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -444,7 +444,7 @@ test "O2 matches stock O3 cdylibs and binds the fresh target, graph, shards and 
 test "O2 refuses an unsigned export with only the upper guard proved" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-limited")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -480,7 +480,7 @@ test "O2 refuses an unsigned export with only the upper guard proved" provide {
 test "O2 rechecks both guarded sieve sites on fresh links and preserves the verified fallback" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-guarded")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -580,7 +580,7 @@ priv fn compare_prime() -> Vec<str> {
 test "a marked export selects its own proof, symbol and host or requested target" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-exports")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -664,7 +664,7 @@ test "a marked export selects its own proof, symbol and host or requested target
 test "omitted functions require a unique marker and only the selected entry can request emission" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-select")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -723,7 +723,7 @@ test "omitted functions require a unique marker and only the selected entry can 
 test "the entry requires covers denied inputs and the direct reference supplies the counterexample" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-coverage")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()

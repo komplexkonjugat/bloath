@@ -1,7 +1,7 @@
 namespace integration
 
 test "costs are opt-in and match standalone and graph checking, certification and raw replay" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-costs")?
     let dir = temp.path()
     defer std.r#test.TempDir.close_quiet(move temp)
