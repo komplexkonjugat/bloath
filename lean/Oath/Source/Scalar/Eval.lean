@@ -40,7 +40,6 @@ def Operand.combine (op : Op) (a b : Operand) : Option Operand :=
 theorem Operand.combined (h : combine op a b = some v) :
     v.value = .app op a.value b.value ∧ v.size ≤ 4096 := by
   simp only [combine] at h
-  generalize ((Value.app op a.value b.value).collect []).length = distinct at h
   split at h
   · cases h; exact ⟨rfl,by assumption⟩
   · split at h <;> cases h

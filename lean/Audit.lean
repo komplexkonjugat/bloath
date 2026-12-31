@@ -2378,6 +2378,7 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.Source.Scalar.Value.same_eq
 #print axioms Oath.Source.Scalar.Value.shared_eq
 #print axioms Oath.Source.Scalar.Value.mark_shared
+#print axioms Oath.Source.Scalar.Value.collect_shared
 #print axioms Oath.Source.Scalar.Value.eval_shared
 #print axioms Oath.Source.Scalar.Tree.eval_shared
 #print axioms Oath.Source.Scalar.Intervals.below_shared

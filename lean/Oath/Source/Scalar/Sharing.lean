@@ -11,9 +11,10 @@ variable {α β : Type}
 -- One bucket per potential operand, rounded to a prime. Store the full
 -- keys so two addresses in the same bucket never trigger a tree walk.
 private abbrev Table (α : Type) := Array (List α)
-private def emptyTable : Table α := Array.replicate 4099 []
-private def bucket (t : Table α) (key : Nat) := t.getD (key % 4099) []
-private def put (t : Table α) (key : Nat) (item : α) := t.modify (key % 4099) (item :: ·)
+private def buckets := 4099
+private def emptyTable : Table α := Array.replicate buckets []
+private def bucket (t : Table α) (key : Nat) := t.getD (key % buckets) []
+private def put (t : Table α) (key : Nat) (item : α) := t.modify (key % buckets) (item :: ·)
 
 -- Pointers can affect the work, never the answer. Keep the table local
 -- to a continuation whose result is either an exact value or a decision.
@@ -137,8 +138,15 @@ theorem shared_eq (f : Value → α) (step : Op → Value → Value → α → �
   exact (visit (β := Exact (f v)) f step law v emptyTable fun t _ => t).property.symm
 
 -- The node budget counts structurally distinct operands, including
--- leaves. Compute a content key once per allocation, then use equality
--- only within a matching key. Equal subgraphs can be allocated separately.
+-- leaves. Keep the specification independent of keys and allocation.
+def collect (v : Value) (seen : List Value) : List Value :=
+  if seen.any (fun w => decide (v = w)) then seen else
+    match v with
+    | .app _ a b => v :: b.collect (a.collect seen)
+    | _ => v :: seen
+
+-- Compute a content key once per allocation, then use equality only
+-- within a matching key. Equal subgraphs can be allocated separately.
 private inductive Mark where
   | leaf (v : Value) (key : Nat)
   | branch (v : Value) (key : Nat) (left right : Mark)
@@ -177,9 +185,75 @@ private def gather (m : Mark) (t : Seen) (vs : List Value) : Seen × List Value 
       let (t,vs) := gather b t vs
       (put t h (h,v),v::vs)
 
-def collect (v : Value) (seen : List Value) : List Value :=
-  let t := seen.foldl (fun t w => let h := (mark w).key; put t h (h,w)) emptyTable
-  (gather (mark v) t seen).2
+private def insert (v : Value) (t : Seen) :=
+  let k := (mark v).key
+  put t k (k,v)
+
+-- The index must answer exactly the membership questions of the
+-- specification, including for collisions and nonempty initial lists.
+private def Covers (t : Seen) (vs : List Value) :=
+  t.size = buckets ∧ ∀ v, seenAt t (mark v).key v = vs.any (fun w => decide (v = w))
+
+private theorem indexed (t : Seen) (k : Nat) :
+    bucket t k = t[k % buckets]?.getD [] := Array.getD_getElem?.symm
+
+private theorem Covers.add (h : Covers t vs) (v : Value) : Covers (insert v t) (v::vs) := by
+  refine ⟨(Array.size_modify ..).trans h.1,fun w => ?_⟩
+  rw [List.any_cons,← h.2]
+  have size : (mark w).key % buckets < t.size := h.1.symm ▸ Nat.mod_lt _ (by decide)
+  simp only [seenAt,insert,put,indexed,Array.getElem?_modify,Array.getElem?_eq_getElem size]
+  cases decEq ((mark v).key % buckets) ((mark w).key % buckets) with
+  | isTrue same =>
+    rw [ite_eq_left same,Option.map_some,Option.getD_some,List.any_cons]
+    cases decEq w v with
+    | isTrue eq =>
+      subst w
+      rw [show ((v.mark.key,v).fst == v.mark.key) = true from Nat.beq_refl _,Bool.true_and,Option.getD_some]
+    | isFalse ne => rw [decide_eq_false ne,Bool.and_false,Option.getD_some]
+  | isFalse same =>
+    have ne : w ≠ v := fun eq => same (by rw [eq])
+    rw [ite_eq_right same,decide_eq_false ne,Bool.false_or]
+
+private theorem initialized (vs : List Value) : Covers (vs.foldr insert emptyTable) vs := by
+  induction vs with
+  | nil =>
+    refine ⟨Array.size_replicate ..,fun w => ?_⟩
+    simp only [List.foldr_nil,seenAt,indexed,emptyTable,Array.getElem?_replicate,
+      Nat.mod_lt _ (by decide : 0 < buckets),ite_true,Option.getD_some,List.any_nil]
+  | cons v _ ih => exact ih.add v
+
+private theorem gathered (v : Value) (h : Covers t vs) :
+    ∃ r, gather (mark v) t vs = (r,collect v vs) ∧ Covers r (collect v vs) := by
+  induction v generalizing t vs with
+  | arg ty i =>
+    rw [collect.eq_def,← h.2,mark,gather]
+    by_cases ok : seenAt t (2*i) (.arg ty i)
+    · simp only [Mark.key,ok,ite_true]; exact ⟨_,rfl,h⟩
+    · simp only [Mark.key,ok]; exact ⟨_,rfl,h.add (.arg ty i)⟩
+  | lit ty i =>
+    rw [collect.eq_def,← h.2,mark,gather]
+    by_cases ok : seenAt t (2*i+1) (.lit ty i)
+    · simp only [Mark.key,ok,ite_true]; exact ⟨_,rfl,h⟩
+    · simp only [Mark.key,ok]; exact ⟨_,rfl,h.add (.lit ty i)⟩
+  | app op a b ih jh =>
+    let k := (mark (.app op a b)).key
+    rw [collect,← h.2]
+    rw [show mark (.app op a b) = .branch (.app op a b) k (mark a) (mark b) from rfl, gather]
+    by_cases ok : seenAt t k (.app op a b)
+    · simp only [Mark.key,ok,ite_true]; exact ⟨_,rfl,h⟩
+    · simp only [Mark.key,ok]
+      obtain ⟨_,x,hx⟩ := ih h
+      obtain ⟨_,y,hy⟩ := jh hx
+      rw [x,y]
+      exact ⟨_,rfl,hy.add (.app op a b)⟩
+
+def collectShared (v : Value) (seen : List Value) :=
+  (gather (mark v) (seen.foldr insert emptyTable) seen).2
+
+@[csimp] theorem collect_shared : collect = collectShared := by
+  funext v seen
+  obtain ⟨_,eq,_⟩ := gathered v (initialized seen)
+  exact (congrArg Prod.snd eq).symm
 
 private def evaluate (op : Op) (_ _ : Value) (a b : Nat) :=
   ((op.run a b).toOption.getD 0) % 2^op.output.width
