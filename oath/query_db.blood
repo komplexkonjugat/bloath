@@ -357,7 +357,7 @@ fn Compiler.function_queries(tool: Compiler, inv: blood.drive.CliInvocation, cap
 {
     let input = capture.query_input()
     let plan = QueryPlan.Functions { targets: targets.clone(), sources: capture.held.clone(), mode }
-    let lib = if capture.local_std { blood.drive.QueryStd {} } else { tool.lib.clone() }
+    let lib = if capture.local_std { blood.drive.QueryStd { frozen: tool.lib.frozen } } else { tool.lib.clone() }
     if tool.cached_queries(inv,input,lib,plan)? is .Some(read) { return move read }
     tool.selected_queries(inv,input,mut lib,plan,.None)? ?? fail Problem { why: "Blood could not inspect the selected functions" }
 }

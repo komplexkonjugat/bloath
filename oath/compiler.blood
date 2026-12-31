@@ -111,6 +111,10 @@ fn Compiler.open(db: str, access: blood.host.CacheAccess = .ReadWrite) -> Compil
     let dir = found ?? fail Problem { why: "missing std-store; run bloath build --std-store from the source checkout" }
     let lib = try { blood.drive.query_std(mut disk, dir, id.image)? }
         catch { _ => fail Problem { why: "invalid or mismatched std-store at $dir; rebuild it with this bloath binary" } }
+    // The sealed library has a separate host memo for its K2 tables.
+    // Freeze only that library: the selected sources still need admission
+    // in the private, initially empty scratch database.
+    lib.frozen = access is .ReadOnly
     let queries = if access is .ReadWrite { blood.host.CacheEnv.from_env().root() } else { Option<str>.None }
     Compiler { id, lib, base: bridge_path(exe)?, queries }
 }
