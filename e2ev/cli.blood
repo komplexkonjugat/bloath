@@ -55,7 +55,7 @@ priv fn selection(data: [u8], profile: str, web: bool) -> Vec<str> fails { Refus
     let h = raw.split("\n")
     if (h.pop() ?? fail bad) != "" || h.len() < 8 || h.len() > 519 || h[0] != "$profile-v1" ||
         !(h[1] is "scalar" | "control" | "numeric" | "aggregate" | "compose") ||
-        !identifier(h[3]) || !(h[5] is "llvm" | "structural") ||
+        (!web && h[1] == "aggregate") || !ground_export(h[3]) || !(h[5] is "llvm" | "structural") ||
         !(h[6] is "reference" | "safety") { fail bad }
     let parts = h[2].split(":")
     if parts.len() > 2 || parts.any(|p| p == "") { fail bad }
@@ -69,7 +69,8 @@ priv fn selection(data: [u8], profile: str, web: bool) -> Vec<str> fails { Refus
     let names = Set.new<str>()
     for i in 7..h.len() {
         let name = h[i]
-        if !name.ends_with(".blood") || !names.insert(name.clone()) || name.contains("\\") ||
+        if name.len() > 4096 || name.contains("\0") || !name.ends_with(".blood") ||
+            !names.insert(name.clone()) || name.contains("\\") ||
             name.split("/").any(|part| part == "" || part == "." || part == "..") { fail bad }
     }
     h
@@ -146,12 +147,17 @@ priv fn ground_authority(d: Delivery, web: bool) -> BoundWord fails { Refusal } 
     // OGS1/OGP1 needs a fresh proof-kernel replay. Byte equality and a
     // successful translation cannot stand in for that authorization.
     if h[6] == "reference" { fail ground_error("reference graph replay unsupported") }
-    if h[5] != "llvm" || !(h[1] is "compose" | "scalar") { fail ground_error("unsupported ground route") }
+    // On the common single-block unsigned fragment, all supported source
+    // validators consume the same word operations and ABI.
+    if h[5] != "llvm" { fail ground_error("unsupported ground route") }
     let entry = h[2].split(":")
     let package = if entry.len() == 2 { entry[0].clone() } else { "oath_input" }
     let index = if h[7] == "package.blood" { 1u64 } else { 0u64 }
     let bad = ground_error("source closure or ABI")
-    if !identifier(package) || h.len() != 8+index || (entry.len() == 2 && index == 0) { fail bad }
+    // A package descriptor can never supply the body of the entry.
+    if !identifier(package) || package == "std" || h.len() != 8+index ||
+        (entry.len() == 2 && index == 0) || (web && entry.len() == 1 && index == 1) ||
+        h[7+index].ends_with("/package.blood") { fail bad }
     if index == 1 {
         let manifest = "Package { name: \"$package\", toolchain: \"0.0.28\", ffi: Ffi { symbols: [\"${h[3]}\"] } }\n"
         if d.string("source.0")? != manifest { fail bad }

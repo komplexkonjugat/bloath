@@ -21,6 +21,44 @@ priv fn identifier(name: str) -> bool {
     true
 }
 
+// Blood reserves these exact C and runtime symbols independently of the
+// source namespace. Keep the standalone reader free of compiler imports.
+priv fn ground_export(name: str) -> bool {
+    if !identifier(name) || name.starts_with("__blood_") { return false }
+    for reserved in [
+        "main","environ","memory",
+        "blood_restore_abnormal_exit","blood_restore_abnormal_exit_async","blood_rt_det_entry",
+        "blood_rt_det_hook","blood_rt_lockdep_atfork_child","blood_rt_lockdep_atfork_parent",
+        "blood_rt_lockdep_atfork_prepare","blood_rt_lockdep_tls_dtor","blood_rt_pool_entry",
+        "blood_rt_pool_entry_win","blood_rt_pool_hook","blood_rt_preempt_poll","blood_rt_profile_exit",
+        "blood_rt_run_job","blood_rt_scope_unwind","blood_rt_thread_entry","blood_rt_thread_entry_win",
+        "blood_run_on_signal","blood_sys_linux_sig_tls_dtor","blood_term_on_sigcont",
+        "blood_term_on_signal","blood_term_on_winch","blood_term_wake","blood_term_win_ctrl_handler",
+        "blood_term_win_write_worker","blood_watch_darwin_fs_event","blood_watch_darwin_queue_nop",
+        "blood_win_console_ctrl_handler","blood_win_fls_dtor",
+        "CloseHandle","CreateFileW","FreeLibrary","GetCurrentProcess","GetCurrentThreadStackLimits",
+        "GetEnvironmentVariableW","GetLastError","GetModuleFileNameA","GetModuleFileNameW",
+        "GetModuleHandleExA","GetProcAddress","GetStdHandle","IsProcessorFeaturePresent",
+        "LoadLibraryExA","RtlCaptureStackBackTrace","RtlLookupFunctionEntry","SetEnvironmentVariableW",
+        "SetErrorMode","SetLastError","SetStdHandle","SetThreadStackGuarantee","SetUnhandledExceptionFilter",
+        "TerminateProcess","WaitOnAddress","WakeByAddressAll","WakeByAddressSingle","WriteFile",
+        "_NSGetEnviron","__errno","__errno_location","__error","__getdirentries64","__p__environ",
+        "_aligned_free","_aligned_malloc","_dup2","_errno","_exit","_longjmp","_putenv_s","_setjmp",
+        "_setjmpex","_setmode","atexit","calloc","cfmakeraw","clock_gettime","clock_gettime_nsec_np",
+        "close","dlopen","dlsym","dprintf","dup2","fclose","fflush","fopen","fprintf","free","fstat",
+        "getauxval","getdents64","getenv","getpagesize","getpid","isatty","kevent64","kill","kqueue",
+        "longjmp","madvise","malloc","memchr","memcmp","memcpy","memmove","memset","mkdir","mmap",
+        "mprotect","munmap","open","os_sync_wait_on_address","os_sync_wake_by_address_all",
+        "os_sync_wake_by_address_any","pipe","posix_memalign","pread","printf","pthread_attr_destroy",
+        "pthread_attr_init","pthread_attr_setstacksize","pthread_create","pthread_detach","pthread_join",
+        "pthread_mutex_destroy","pthread_mutex_init","pthread_mutex_lock","pthread_mutex_unlock",
+        "putchar","raise","read","realloc","rename","sched_getaffinity","sched_yield","sigaction",
+        "sigaltstack","sigprocmask","snprintf","strcmp","strlen","strtod","strtoll","strtoull",
+        "syscall","sysconf","tcgetattr","tcsetattr","unlink","unsetenv","waitpid","write"
+    ] { if name == reserved { return false } }
+    true
+}
+
 priv struct Formula {
     width: u64, bindings: Map<str,str>, operations: Vec<str> = []
 }

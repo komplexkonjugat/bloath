@@ -182,6 +182,17 @@ test "compare fresh, cached, indexed and mutated ground receipts with Lean" prov
         }
         t.agree(false,false,true)?
         t.agree(true,false,true)?
+        let selection = std.sys.Fs.read_text("$dir/pin/selection")?
+        for stage in ["scalar","control","numeric","aggregate"] {
+            t.write("selection",selection.replace("compose",stage))?
+            t.measure()?
+            t.agree(false,false,t.web || stage != "aggregate")?
+        }
+        t.write("selection",selection.replace("$example.blood","sub/package.blood"))?
+        t.measure()?
+        t.agree(false,false,false)?
+        t.write("selection",selection)?
+        t.measure()?
         let index = ""
         let at = 0u64
         if t.web {
