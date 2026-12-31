@@ -1,0 +1,166 @@
+namespace oath_kernel
+
+// Read-only source fragment. All offsets are byte offsets. The ticket is
+// looked up in the live object on every access, including a repeated read.
+pub struct ByteObject {
+    pub id: u64
+    pub generation: u64
+    pub ticket: u64
+    pub live: bool
+    pub bytes: Vec<u8>
+}
+
+@derive(Copy, Eq)
+pub struct ByteView {
+    pub origin: u64
+    pub generation: u64
+    pub ticket: u64
+    pub start: u64
+    pub len: u64
+    pub stride: u64 = 1
+}
+
+/// Evaluate the first comparison before the subtraction, even at width 0.
+pub fn window(len: u64, cursor: u64, width: u64) -> bool {
+    cursor <= len && width <= len-cursor
+}
+
+pub fn ByteView.ready(v: ByteView, obj: ByteObject) -> bool {
+    obj.live && v.ticket != 0 && v.ticket == obj.ticket && v.origin == obj.id &&
+        v.generation == obj.generation && v.stride == 1 && window(obj.bytes.len(),v.start,v.len)
+}
+
+pub fn ByteView.read_at(v: ByteView, obj: ByteObject, index: u64) -> Option<u8> {
+    if !v.ready(obj) || index >= v.len { return .None }
+    .Some(obj.bytes[v.start+index])
+}
+
+@derive(Copy, Eq)
+pub enum ByteOrder { Little, Big }
+
+pub fn ByteView.load_pair(v: ByteView, obj: ByteObject, cursor: u64, order: ByteOrder,
+                          alignment: u64 = 1) -> Option<u16> {
+    if alignment != 1 || !window(v.len,cursor,2) { return .None }
+    let a = v.read_at(obj,cursor) ?? return .None
+    let b = v.read_at(obj,cursor+1) ?? return .None
+    if order == .Little { .Some(a.to_u16()+256*b.to_u16()) }
+    else { .Some(b.to_u16()+256*a.to_u16()) }
+}
+
+/// The outer option denotes successful decoding. There is no payload
+/// storage in the None arm of the nominal std.Option<u8>.
+pub fn decode_option_byte(tagged: [u8]) -> Option<Option<u8>> {
+    if tagged.len == 1 && tagged[0] == 0 { return .Some(.None) }
+    if tagged.len == 2 && tagged[0] == 1 { return .Some(.Some(tagged[1])) }
+    .None
+}
+
+pub fn active_byte(tagged: [u8]) -> Option<u8> {
+    decode_option_byte(tagged) ?? return .None
+}
+
+// Nominal nested fields survive as immutable values. No destruction or
+// ownership transfer is licensed by a projection.
+@derive(Eq)
+pub enum ReadField { Text(str), Flag(bool), Count(u64), Check(Vec<u8>), Checks(Vec<Vec<u8>>) }
+@derive(Eq)
+pub struct ReadRecord { pub nominal: str, pub fields: Vec<ReadField> }
+
+pub fn ReadRecord.count_at(r: ReadRecord, i: u64) -> Option<u64> {
+    if i >= r.fields.len() { return .None }
+    match r.fields[i] { .Count(n) => .Some(n), _ => .None }
+}
+
+@derive(Eq)
+pub struct Change { pub field: u64, pub value: ReadField }
+@derive(Copy, Eq)
+pub enum FrameFact { Base, Changed(u64) }
+
+priv fn kind(x: ReadField) -> u8 {
+    match x { .Text(_) => 0, .Flag(_) => 1, .Count(_) => 2, .Check(_) => 3, .Checks(_) => 4 }
+}
+
+/// Both sparse reconstructions extend the *same* immutable record.
+/// One base fact and one equality per distinct changed coordinate.
+pub fn frame_facts(base: ReadRecord, left: Vec<Change>, right: Vec<Change>) -> Option<Vec<FrameFact>> {
+    if left.len() != right.len() || left.len() > base.fields.len() { return .None }
+    let facts: Vec<FrameFact> = [.Base]
+    for i in 0..left.len() {
+        let k = left[i].field
+        if k >= base.fields.len() || (i != 0 && left[i-1].field >= k) || left[i] != right[i] ||
+            kind(base.fields[k]) != kind(left[i].value) { return .None }
+        facts.push(.Changed(k))
+    }
+    .Some(move facts)
+}
+
+@derive(Copy, Eq)
+pub enum ReadType { Bool, U8, U64, Bytes, Str, Report, OptionByte, OptionWord, U16, U32 }
+
+fn ReadType.code(t: ReadType) -> u8 {
+    match t {
+        .Bool => 0, .U8 => 1, .U64 => 2, .Bytes => 3, .Str => 4, .Report => 5,
+        .OptionByte => 6, .OptionWord => 7, .U16 => 8, .U32 => 9
+    }
+}
+
+pub struct Boundary {
+    pub inputs: Vec<ReadType>
+    pub result: ReadType
+    pub may_fail: bool = false
+}
+
+@derive(Eq)
+pub enum Exit { Normal(Vec<u8>), Fail(Vec<u8>), Trap { kind: u8, site: u64 } }
+@derive(Eq)
+pub struct Committed {
+    pub exit: Exit
+    pub state: Vec<u8> = []
+    pub rights: Vec<u8> = []
+    pub events: Vec<u8> = []
+}
+
+priv fn ReadType.valid_result(t: ReadType, b: [u8]) -> bool {
+    match t {
+        .Bool => b.len == 1 && b[0] <= 1
+        .U8 => b.len == 1
+        .U16 => b.len == 2
+        .U32 => b.len == 4
+        .U64 => b.len == 8
+        .OptionByte => decode_option_byte(b).is_some()
+        .OptionWord => (b.len == 1 && b[0] == 0) || (b.len == 9 && b[0] == 1)
+        _ => false
+    }
+}
+
+pub fn Boundary.equivalent(b: Boundary, x: Committed, y: Committed) -> bool {
+    if x != y { return false }
+    match x.exit {
+        .Normal(v) => b.result.valid_result(v.view_of())
+        .Fail(_) => b.may_fail
+        .Trap { .. } => false
+    }
+}
+
+/// A normalized source comparison, with the exact two operation sequences
+/// in distinct roles. This is not a target ABI or a linked-program claim.
+pub fn Boundary.bind(b: Boundary, entry: str, reference: Vec<u8>, candidate: Vec<u8>,
+                     witness: Vec<u8>, before: Committed, after: Committed) -> Option<Subject> {
+    if !b.equivalent(before,after) || b.inputs.len() > 255 || entry.len == 0 ||
+        reference.len() == 0 || candidate.len() == 0 { return .None }
+    let spec: Vec<u8> = [66,68,82,89,1,b.inputs.len().to_u8()]
+    for t in b.inputs { spec.push(t.code()) }
+    let policy: Vec<u8> = [b.result.code(),if b.may_fail { 1 } else { 0 }]
+    let observed: Vec<u8> = []
+    match before.exit {
+        .Normal(v) => { observed.push(0); observed.append_copy(v) }
+        .Fail(v) => { observed.push(1); observed.append_copy(v) }
+        .Trap { .. } => return .None
+    }
+    .Some(Subject {
+        target: .SourceFragment, entry: std.bytes.of_str(entry),
+        linked: [witness.clone(),move observed,before.state.clone(),before.rights.clone(),before.events.clone()],
+        original: reference.clone(), edits: [], candidate: candidate.clone(), released: candidate.clone(),
+        domain: move spec, observation: move policy, external_policy: [],
+    })
+}
