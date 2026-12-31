@@ -31,6 +31,7 @@ import Oath.X64
 import Oath.Source
 
 namespace Oath
+open BIR.Wire (itemAt)
 
 set_option maxRecDepth 8192 in
 set_option maxHeartbeats 10000000 in
@@ -54,9 +55,9 @@ theorem Valid.take (v : Valid E) (n : Nat) : Valid (E.take n) := by
   | start => simp; exact .start
   | @extend E b h c ih =>
     by_cases le : n ≤ E.length
-    · rw [List.take_append_of_le_length le]
+    · rw [Index.take_left le]
       exact ih
-    · rw [List.take_of_length_le (by simp; omega)]
+    · rw [List.take_of_length_le (by rw [List.length_append,List.length_singleton]; exact Nat.lt_of_not_ge le)]
       exact .extend h c
 
 /-- Every checked prefix is consistent. This includes the prefix seen by
@@ -77,9 +78,9 @@ theorem checkGraph_prefixes (ok : checkGraph fuel g = true) :
     for a definition, exactly the relocated body. -/
 theorem checkGraph_binding (ok : checkGraph fuel g = true) :
     ∃ E, Derives [] (Graph.statements g) (Graph.proofs g) E ∧
-      ∀ ⦃i j : Nat⦄ ⦃b : Graph.Block⦄ ⦃d⦄, (Graph.layout g)[i]? = some b →
-        b.part.spec[j]? = some d →
-        ∃ v, E[Graph.start g i + j]? = some v ∧ v.transparent = d.definition.isSome ∧
+      ∀ ⦃i j : Nat⦄ ⦃b : Graph.Block⦄ ⦃d⦄, itemAt (Graph.layout g) i = some b →
+        itemAt b.part.spec j = some d →
+        ∃ v, itemAt E (Graph.start g i + j) = some v ∧ v.transparent = d.definition.isSome ∧
           (table (b.slots.size+j) d.statement).map (Term.reloc b.slot) = some v.ty ∧
           ∀ body, d.definition = some body →
             (table (b.slots.size+j) body).map (Term.reloc b.slot) = some v.body := by
@@ -97,7 +98,7 @@ theorem checkGraph_binding (ok : checkGraph fuel g = true) :
 /-- Neither kind of checked slot can supply a contradiction, including
     through a type that computes to the contradictory identity. -/
 theorem Derives.no_contradiction (h : Derives [] m proofs E) {i : Nat} {b : Binding}
-    (get : E[i]? = some b) :
+    (get : itemAt E i = some b) :
     ¬ Conv (defs E) b.ty contradictionType := by
   intro eq
   have v := h.valid .start
@@ -105,7 +106,7 @@ theorem Derives.no_contradiction (h : Derives [] m proofs E) {i : Nat} {b : Bind
 
 /-- Conversion has no access to the witness used by the consistency model. -/
 theorem Red.opaqueSlot {E : Env} {i : Nat} {b : Binding}
-    (h : Red (defs E) (.glob i) t) (slot : E[i]? = some b) (hidden : b.transparent = false) :
+    (h : Red (defs E) (.glob i) t) (slot : itemAt E i = some b) (hidden : b.transparent = false) :
     t = .glob i := by
   induction h with
   | refl => rfl
@@ -117,7 +118,7 @@ theorem Red.opaqueSlot {E : Env} {i : Nat} {b : Binding}
 
 theorem checkGraph_opaque (ok : checkGraph fuel g = true) :
     ∃ E, Derives [] (Graph.statements g) (Graph.proofs g) E ∧
-      ∀ ⦃i : Nat⦄ ⦃d t⦄, (Graph.statements g)[i]? = some d → d.definition = none →
+      ∀ ⦃i : Nat⦄ ⦃d t⦄, itemAt (Graph.statements g) i = some d → d.definition = none →
         Red (defs E) (.glob i) t → t = .glob i := by
   obtain ⟨_,_,E,_,h⟩ := checkGraph_sound _ _ ok
   refine ⟨E,h,?_⟩
@@ -126,7 +127,7 @@ theorem checkGraph_opaque (ok : checkGraph fuel g = true) :
   exact red.opaqueSlot (b := b) (by simpa using e) (by simp [flag,hidden])
 
 theorem opaque_ne_rigid {E : Env} {i : Nat} {b : Binding}
-    (slot : E[i]? = some b) (hidden : b.transparent = false) (head : tag t = some k) :
+    (slot : itemAt E i = some b) (hidden : b.transparent = false) (head : tag t = some k) :
     ¬ Conv (defs E) (.glob i) t := by
   rintro ⟨u,left,right⟩
   have h := right.tag head
