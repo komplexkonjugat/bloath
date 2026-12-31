@@ -1,0 +1,41 @@
+namespace oath_kernel
+
+// Two immutable byte lanes in the shared endian-load projection.
+test "A shared load pair uses one fork, two projections and a closed conjunction" {
+    let steps: Vec<CutStep> = [.Project(false,2,3,2),.Project(true,2,3,3),.Join]
+    let b = Boundary { inputs: [.Bytes,.U64], result: .U16 }
+    let x = Committed { exit: .Normal([1,2]) }
+    let s = b.bind("LoadLe",[2,0],[0,1],[1,2],x,x) ?? fail std.Malformed { at: 1 }
+    let plan = CutPlan { subject: move s, goal: .Table { variables: 2, steps: steps.clone() } }
+    let c = compile_cut(plan,29) ?? fail std.Malformed { at: 0 }
+    assert c.rows == 16 && c.ticks == 29 && c.pin_d+c.proof_d == 65
+    assert inspect_cut(plan,c.certificate.view_of(),28).is_none()
+    steps[1] = .Project(true,2,3,2)
+    plan.goal = .Table { variables: 2, steps: steps.clone() }
+    assert compile_cut(plan).is_none()
+    steps[1] = .Select(true,2,4,4)
+    plan.goal = .Table { variables: 2, steps: steps.clone() }
+    assert synth(plan).is_none()
+    plan.goal = .Table { variables: 2, steps: [.Join] }
+    assert synth(plan).is_none()
+}
+
+test "Ordered and interned separator equations have distinct pins and share a single rank book" {
+    let rows: Vec<(u64,u64)> = [(0,0),(1,1),(0,0)]
+    let b = Boundary { inputs: [.U8], result: .Bool }
+    let x = Committed { exit: .Normal([1]) }
+    let s = b.bind("separator",[32,45],[45,32,45],[32],x,x) ?? fail std.Malformed { at: 2 }
+    let plan = CutPlan { subject: move s, goal: .Column { equations: rows.clone(), ordered: false } }
+    let c = compile_cut(plan,15) ?? fail std.Malformed { at: 0 }
+    assert c.rows == 8 && c.ticks == 15 && c.pin_d+c.proof_d == 39
+    plan.goal = .Column { equations: rows.clone(), ordered: true }
+    let d = compile_cut(plan,17) ?? fail std.Malformed { at: 1 }
+    assert d.rows == 9 && inspect_cut(plan,c.certificate.view_of(),17).is_none()
+    plan.goal = .Column { equations: [(32,45)], ordered: false }
+    assert compile_cut(plan).is_none()
+    plan.goal = .Column { equations: [], ordered: false }
+    assert synth(plan).is_none()
+    for i in 0..66 { rows.push((i,i)) }
+    plan.goal = .Column { equations: move rows, ordered: false }
+    assert synth(plan).is_none()
+}
