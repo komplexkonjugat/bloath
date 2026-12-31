@@ -4,7 +4,7 @@ For Linux x86-64, verify the release archive against a checksum you trust
 before extracting it:
 
 ```sh
-archive=blood-oath-0.7.6-blood-0.0.28-x86_64-unknown-linux-gnu.tar.gz
+archive=blood-oath-0.8.0-blood-0.0.28-x86_64-unknown-linux-gnu.tar.gz
 sha256sum -c "$archive.sha256" || exit 1
 tar -xzf "$archive" || exit 1
 cd blood-oath
@@ -12,12 +12,13 @@ cd blood-oath
 
 Run the following checks from that directory. Keep the executable with
 `bin/std-store-oath` and unset `BLOOD_STD_STORE` so it uses the bundled
-library. The archive contains everything needed for offline Check and
-Replay. `--version --json` should report Blood Oath `0.7.6`, Blood
+library. The archive contains everything needed for standalone Certificate
+Check and source Replay. `--version --json` should report Blood Oath `0.8.0`, Blood
 `0.0.28` (revision `c3b7430d145ebedb7248e0b92a86780d14c8c211`) and BIR
 version `33`. Regenerate linked Certificates, Counterexamples and caches
-when changing compiler images. When upgrading from 0.7.4, review and
-pin Blood references again: BIR v33 changes their oath hashes.
+when changing compiler images. When upgrading from a pre-v33 compiler,
+review and pin Blood references again. Use `oath`, `--oath`, `--right-oath`
+and `--expect-oath` for oath manifests and oath hashes.
 
 Replay checks a Certificate against the Blood source or reproduces a
 Counterexample. Standalone Check (`proof replay` with a pair of binary
@@ -26,7 +27,10 @@ review the Blood reference or the definitions and oath manifest first.
 Protect the reviewed `oath.lock` independently of
 the program and proof. The examples below use `--hash-only` and explicit
 oath hashes to reproduce the bundled reports without writing a lock.
-Run the shell examples in order. The examples create files in the
+Run the shell examples in order. File utilities such as `cmp` and
+`sha256sum` are used for comparisons. To isolate one source Replay
+from system tools, run `env -i PATH="$PWD/bin" blood-oath replay examples
+example.midpoint proofs/midpoint.ocp --json`. The examples create files in the
 extracted directory and leave the bundled copies in `proofs/` intact.
 
 ```sh
@@ -83,7 +87,7 @@ Use `--json` without `--dump` to reproduce the reports in `midpoint.json`,
 
 The pinned oath uses `examples/oaths/spec.proof`: for each natural
 `x ≤ 1000000`, `double`, `repeated`, `bisect` and `split` must return
-`2*x` normally using nonnegative `i64` values. Admission is checked
+`2*x` normally using nonnegative `i64` values. The admission witness is
 at 3 for `repeated` and at 5 for the other three. Behavior outside
 the domain is unconstrained. `equiv --replay` relinks both functions,
 checks both admissions and checks the equality proof in a single graph.
@@ -164,7 +168,8 @@ The exported version uses `u32`. Review `release-examples/prime_count_reference.
 and its `requires n <= 10_000_000` contract. Check the pin, then Replay
 the reference proof, the optimized algorithm's proof and the proof for
 binary search on every represented slice and key. Repeat `--opt` for each
-proposed edit in a batch (O1). Each JSON report below should
+distinct site in one batch (O1). The old `--opt-site` option is gone.
+Each JSON report below should
 match the bundled copy, with `optimization.o1` set to `validated` and
 `optimization.applied` set to `false`.
 
@@ -203,8 +208,9 @@ bin/blood-oath check release-examples/prime
 )
 ```
 
-The project build checks the pinned oath and removes the three proved
-checks together. Run it on a working copy after the bundled Replay steps.
+The project build needs an external compiler and linker. It checks the
+pinned oath and removes the three proved checks together. Run it on a
+working copy after the bundled Replay steps.
 To compare just one edit (O2), select a site and add `--opt-out NEW_DIR`.
 The selected `@export` supplies the symbol. This step requires Clang and
 LLD for Linux x86-64, plus `wasm-ld` for `--target wasm32-unknown-unknown`.
@@ -422,28 +428,56 @@ done
 
 ## Independent checks
 
-`--emit-bir` writes the exact linked v33 envelope beside an `.ocp`, `.ogp`
-or pinned oath's `.ocv`. Direct comparisons also save `.ref.bir`. Blood
+`--emit-bir` writes the linked v33 envelope beside an `.ocp`, `.ogp`
+or `.ocv`. Direct comparisons also save `.ref.bir`. Blood
 relinks the source on Replay. The separate Lean project checks the 38
 exported BIR files against independently selected specifications, including
 the ordered comparisons, both kinds of prime oath, the all-input search
-and all seven counterexamples. Use the matching
-source checkout and its pinned Lean toolchain. From `lean/`:
+and all seven Counterexamples. These optional checks need the matching
+source checkout and its pinned Lean toolchain, separate from the archive.
+From `lean/`:
 
 ```sh
 lean --run Verify.lean --external /path/to/blood-oath/proofs
 ```
 
-This runs standalone Checks in compiled Lean and validates BIR. Lean and
+This builds the independent Lean reference checker (`oath-replay`) and
+the pure Lean `oath-inventory`, runs standalone Checks and validates BIR. Lean and
 `nanoda` check the independent soundness proofs, translator refusals and
 small kernel examples.
 Add `--full-artifacts` before the proof directory for the slower kernel
 reductions of selected artifacts, including the eight scalar execution
 proofs, the immutable library and eight literal bitwise controls. The
-prime and slice programs receive compiled validation in both modes. File
-identity, source lowering, the Blood kernel implementation, correspondence
-of the model with Blood and native or WebAssembly code generation remain
-separate assumptions.
+prime and slice programs receive compiled validation in both modes.
+`lean --run Verify.lean --comparator` is a separate clean run. It needs
+Linux sandbox support and checks 32 selected constructive statements with
+six kernels. See `lean/README.md` in the source checkout for prerequisites.
+
+### Check a delivered binary
+
+Ordinary source Replay stops at BIR. To check a specific `.wasm` or Linux
+x86-64 `.so`, you also need an independently approved target directory
+(`PIN_DIR`) and a matching delivery (`BUNDLE_DIR`). These are separate
+inputs. The archive's `proofs/` and a `build --translation` capture alone
+cannot supply them. With the independent checker built, use the matching
+command from `lean/`:
+
+```sh
+.lake/build/bin/oath-replay --wasm-ground "$wasm_pin" "$wasm_bundle"
+.lake/build/bin/oath-replay --native-ground "$native_pin" "$native_bundle"
+```
+
+Inspect the entry, route and installation requirements before using the
+checked bytes. Each route checks the source closure, original BIR, authorized
+batch, target release BIR and delivered file together. A declined LLVM
+translation can use a separately checked structural result for the same
+inputs. Only the selected file is covered. For a required project build,
+set `OATH_REPLAY` to the absolute checker path and use `-o NEW_DIR` with
+`--require-translation wasm32 PIN_DIR BUNDLE_DIR` or
+`--require-translation x86_64 PIN_DIR BUNDLE_DIR`. Repeat once for both.
+A refused required translation exits 2 and publishes no output.
+See `docs/OPTIMIZATION.md` and the trust table in `docs/PROGRESS.md` in
+the source checkout for the calling convention, memory and runtime limits.
 
 ## Counterexamples and mathematics
 
@@ -452,9 +486,14 @@ should exit **1** and identify the overflowing addition in `example.naive`.
 Exit **2** means the result is inconclusive or the invocation was invalid.
 
 ```sh
-bin/blood-oath prove examples example.naive --out naive.ocv
+bin/blood-oath refute examples example.naive --out naive.ocv --emit-bir
 bin/blood-oath replay examples example.naive naive.ocv
 ```
+
+`refute` searches and deterministically shrinks a failing input. Blood's
+evaluator confirms the failure. No confirmed input gives `UNKNOWN`.
+The separate `oath-replay --ocv` mode checks the recorded point against
+an independently selected BIR file, binding and policy.
 
 In `math/index.proof`, `lookup_build_index` states that a binary range
 lookup on a stable sorted index recovers every matching original record
@@ -500,6 +539,8 @@ checks just the supplied core statements. Use `replay examples ...` above to
 also establish their binding to the selected function. Both routes check
 the whole module from scratch in `oath.core`. The same distinction applies
 to standalone `proof replay proofs/double.ogs proofs/double.ogp --dag` and
-Replay under a pinned oath. The source guarantee relies on faithful compilation and
-translation of the linked intermediate code. Native code generation remains
-outside the proof.
+Replay under a pinned oath. These source results depend on faithful lowering
+and translation of the linked intermediate code. A final-binary result
+requires the additional target check above. Both rely on the intended
+specification, faithful input capture, checker implementations and the
+correspondence of formal definitions with the system used.

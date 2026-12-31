@@ -1,6 +1,6 @@
-# Blood Oath 0.7.6: benchmark history
+# Blood Oath 0.8.0: benchmark history
 
-We measured Blood Oath 0.7.6 with Blood 0.0.28 and BIR v33.
+We measured Blood Oath 0.8.0 with Blood 0.0.28 and BIR v33.
 See the [verification report](PROGRESS.md#tested) for current checks.
 
 <a id="repeatable-costs"></a>
@@ -12,16 +12,17 @@ the [pinned sieve](OPTIMIZATION.md), Replay includes both implementations.
 
 | Program | Certificate bytes | Standalone Check | Source Replay | Independent Lean reference checker |
 |---|---:|---:|---:|---|
-| [Byte midpoint](../examples/midpoint.blood) | 15,218 | 1.839 ms | 156.869 ms | Accepted |
-| [First true](../examples/first.blood) | 17,731 | 2.037 ms | 150.263 ms | Accepted |
-| [Binary search](../release-examples/search/export.blood) | 81,893 | 6.521 ms | 154.949 ms | Accepted |
-| [Trial division](../release-examples/prime_count_reference.blood) | 58,824 | 5.976 ms | 258.114 ms | Accepted |
-| [Packed sieve with `oath.lock`](../release-examples/prime/prime_count_efficient.blood) | 102,241 | 12.170 ms | 277.537 ms | Accepted |
+| [Byte midpoint](../examples/midpoint.blood) | 15,218 | 1.918 ms | 132.171 ms | Accepted |
+| [First true](../examples/first.blood) | 40,790 | 3.453 ms | 129.817 ms | Accepted |
+| [Binary search](../release-examples/search/export.blood) | 81,893 | 6.857 ms | 133.374 ms | Accepted |
+| [Trial division](../release-examples/prime_count_reference.blood) | 58,824 | 6.799 ms | 216.400 ms | Accepted |
+| [Packed sieve with `oath.lock`](../release-examples/prime/prime_count_efficient.blood) | 102,241 | 13.088 ms | 221.507 ms | Accepted |
 
-We timed the commands in the extracted **0.7.6** archive on logical CPU 10
+We timed the commands in the extracted **0.8.0** archive on logical CPU 10
 with `taskset -c 10`. Other verification jobs ran on the same host.
 Each time is the median wall time of seven fresh
-processes after one warm-up, with `env -i PATH=/nonexistent`, `--json` and
+processes after one warm-up, with only the unpacked `bin/` on `PATH`,
+an otherwise empty environment, `--json` and
 no evidence cache. We reversed the order of the ten commands on alternate
 rounds. All 70 timed runs reproduced the JSON from their respective warm-ups.
 The search and trial division Replays also validate one proposed edit each.
@@ -37,8 +38,8 @@ Review the reference and pin it before timing either command:
 bin/blood-oath pin release-examples/prime_count_reference.blood \
   --as example.prime_count_efficient --project release-examples/prime
 p=proofs/prime-count
-env -i PATH=/nonexistent bin/blood-oath proof replay --dag "$p.ogs" "$p.ogp" --json
-env -i PATH=/nonexistent bin/blood-oath replay release-examples/prime \
+taskset -c 10 env -i PATH="$PWD/bin" blood-oath proof replay --dag "$p.ogs" "$p.ogp" --json
+taskset -c 10 env -i PATH="$PWD/bin" blood-oath replay release-examples/prime \
   example.prime_count_efficient "$p.ogp" --json
 ```
 
@@ -51,6 +52,45 @@ For the other rows, use these files under `proofs/` and the corresponding
 | `first` | `first.ocs first.ocp` | `example.first` in `examples` |
 | `binary_search` | `--dag export-search.ogs export-search.ogp` | `--opt 0.3.6` |
 | `prime_count_reference` | `--dag prime-reference.ogs prime-reference.ogp` | `--opt 0.6.2` with the reviewed reference |
+
+## Workspace linking, refutation and translation
+
+The following measurements also used CPU 10, one warm-up and seven
+fresh processes per command. The runs used a warm compiler query
+database, with no evidence cache. Every run repeated the warm-up's
+output byte for byte. Times include process startup.
+
+| Selected function and operation | Median | Slowest | Result |
+|---|---:|---:|---|
+| [bloodgate `is_ws`](https://github.com/adonm/bloodgate/blob/38ebc8b/setup.blood#L188), `prove . --json` | 2.041 s | 2.069 s | `PROVED` |
+| [Hemoglobin `is_accent`](https://github.com/G-man3207/Hemoglobin/blob/8b44978/engine/font/features.blood#L169), `prove engine --json` | 4.299 s | 4.400 s | Linked; `UNKNOWN` on the `ACCENTS` load |
+| [blood-hunt `bounty`](https://github.com/nearbycoder/blood-hunt/blob/843b6cb/game/legends.blood#L36), `refute` with `--emit-bir` | 152.116 ms | 199.647 ms | `REFUTED`: multiplication overflow at `act = 536870912` |
+| [blxl `tiny_min_u64`](https://github.com/Kyza/blxl/blob/429149e/jxl/encode/vardct.blood#L216), `oath-replay --wasm-ground` | 36.337 ms | 37.656 ms | `CHECKED`, LLVM `-O3`, WebAssembly |
+| Same export, `oath-replay --native-ground` | 29.511 ms | 30.421 ms | `CHECKED`, LLVM `-O3`, Linux x86-64 ELF `ET_DYN` |
+
+For the first two rows, we marked one function with `@oath` in each
+workspace and used local Blood 0.0.28 packages for its dependencies.
+The times include selecting and linking the function and its transitive
+callees, analysis and reporting. Both commands finished within five
+seconds on every timed run, including the inconclusive result.
+
+We copied the other two function bodies unchanged into separate packages
+and added `@oath`. For `bounty`, we ran `refute bounty.blood example.bounty
+--out bounty.ocv --emit-bir --json`. The time includes deterministic
+shrinking and writing the Counterexample and BIR. [Standalone `--ocv`](SUPPORT.md#replay-a-counterexample-in-lean)
+confirmed the same point separately. The [live acceptance tests](../integration/acceptance_tests.blood)
+also require warm linking below five seconds and automatic refutation
+below two seconds for each tested family.
+
+We made `tiny_min_u64` public and added `@export("tiny_min_u64")`.
+Following the [two-target producer](../lean/Checks/AcceptanceGates.lean),
+we used `compose`, two 64-bit arguments, `safety` and an empty edit
+batch. The two target timings cover [fresh final-binary Replay](../lean/README.md#final-binary-replay)
+of the pin and delivery. Compilation, installation and running the
+export are separate. A second candidate,
+[bzapfast `granted_fps`](https://github.com/Coobyk/bzapfast/blob/8101be4/blood/src/camera_capture.blood#L160),
+returned `UNKNOWN` during Wasm capture with an ambiguous release type or
+symbol relocation. It produced no checked Wasm delivery to time.
 
 ## Proof-directed optimization
 
@@ -202,12 +242,12 @@ Linux x86-64, AMD Ryzen 9 9950X3D, Blood 0.0.28
 (`c3b7430d145ebedb7248e0b92a86780d14c8c211`), Clang and LLD 21.1.8,
 Lean 4.37.1. The [verification report](PROGRESS.md#tested) describes
 the independent checks and [reproduction steps](PROGRESS.md#reproduction).
-The paired Check and Replay measurements used this local 0.7.6
+The paired Check and Replay measurements used this local 0.8.0
 executable and sealed standard library:
 
 ```text
-archive SHA-256         c403c6c6b5aa3b74d8f33370b828b4f2eb9f3fca918f72e34f62f50e9da846f7
-bin/blood-oath SHA-256  3237e3746677d8011d66348c0c1e0fe88cc5268043eca50dffb66313c6e50492
-compiler_image          83ca7b201fc19d41c05a8fda6e8301df65247e587d992c55dd201da44528cec2
-std_store               1315322fa01b28cb736a6f9515a3cdaa82fb593e7b854668466426d454104df1
+archive SHA-256         622e28b0e1ca81f8b84e13ea1d400a806bdd6a70259e0bdb2651ecba2cd81a49
+bin/blood-oath SHA-256  da278083afb3c856e2d90dafbf22b4cd90c784e67559bb5c6fd5e9b3350b9094
+compiler_image          b35107ea447267661616c6ca42fd73fe98b17db363cf24906401042ccdc987de
+std_store               93a71bb638c57845faca8c900d32955386e4bb83e98f18bd42f35e7129e6d4fe
 ```

@@ -1,4 +1,4 @@
-# Pinned oaths and proof-directed optimization in Blood Oath 0.7.6
+# Pinned oaths and proof-directed optimization in Blood Oath 0.8.0
 
 Start with trial division, replace it with a bit-packed sieve, then
 remove both read bounds checks and a checked addition. The promise stays the same:
@@ -10,6 +10,11 @@ normally and return the same count.
 | Human reviewer | Review the simple Blood reference and its domain. Protect the resulting [`oath.lock`](OATHS.md#direct-blood-reference-oaths) in version control or CI. |
 | Coding agent or human | Write the optimized Blood package and its `.proof` files. Run the verifier while developing the proofs. |
 | `blood-oath` | Reconstruct the obligations, check the proof terms in the Blood Proof Kernel, validate all selected edits together and build the requested library. |
+
+This example checks the edits to compiled Blood IR (BIR). To require
+independent Replay of the final `.wasm` or `.so` bytes for a supported
+single export, see [Require a checked translation](#require-a-checked-translation).
+That workflow has a narrower input format than the sieve project.
 
 The [built-in prover](SUPPORT.md#discover-functions-with-oath) handles
 specific patterns directly from `@oath`, including the straight-line
@@ -340,7 +345,9 @@ you supply a separate export package with `--release`.
 
 **O1 checks a batch.** Repeat `--opt` with distinct coordinates to
 select several checks in the same original program. The example above
-selects one. Starting with a proved program, the
+selects one. In 0.8.0, `--opt` replaces `--opt-site`. On `build`,
+`--opt` still selects a compiler optimization level. Starting with a proved
+program, the
 [validator](../oath/opt_wire.blood) reconstructs every literal edit and
 compares the complete decoded program too. For this load, the ownership
 record and the bounds field encode the same access. Both must change
@@ -453,9 +460,72 @@ gives a stronger result on its smaller domain.
 
 See the [independent Lean checks](../lean/README.md#checking-a-program-and-an-edit)
 for the graph, original and edited BIR and the corresponding library
-links. The [trust boundary](PROGRESS.md#still-trusted) includes source
-lowering, the Blood implementation, the evaluator and LLVM/WebAssembly
-code generation.
+links. These checks end at the release BIR.
+
+### Require a checked translation
+
+There are three distinct results to inspect:
+
+| Request | What success establishes |
+|---|---|
+| Ordinary `build` or `--compare` | Blood built the requested files after checking the required proofs and BIR edits. |
+| `build --release --compare NEW_DIR --translation --lto off` | A closed release library's inputs and linked bytes were captured. The capture includes source files. Keep them private as appropriate. Translation is `UNKNOWN`. |
+| `--require-translation TARGET PIN_DIR BUNDLE_DIR` | The independent Lean reference checker accepted the selected source, edits, target link, route and final bytes under the pinned installation contract. Require `translation.status == "VALIDATED"`. |
+
+Use the last form for one closed `@oath` or pinned word entry in a
+single package. Multi-package inputs and a local `std` are refused.
+Prepare
+the [consumer pin and delivery](../lean/README.md#final-binary-replay)
+separately for each target. The pin must be reviewed independently of the
+delivery. A capture does not create an approved pin or the required proof.
+Build `oath-replay` with `lake build oath-replay` in `lean/` and set
+`OATH_REPLAY` to the absolute path of that executable. For example, with
+the paths below set to those inputs, run from the project directory:
+
+```sh
+blood-oath build . -o checked --json \
+  --require-translation x86_64 "$native_pin" "$native_bundle" \
+  --require-translation wasm32 "$wasm_pin" "$wasm_bundle" > result.json
+```
+
+Omit either target for a single library. Use a new output directory.
+The [builder](../oath/ground_build.blood) uses release `-O3` with ThinLTO
+on Linux x86-64 and no LTO on Wasm32. Omit `--lto` when requesting both.
+It builds privately, checks the selected function, source files, lock,
+batch and release links against this build and runs each target check.
+It rechecks the inputs before publishing everything in one rename.
+A refused required target exits 2 and leaves the destination unchanged.
+
+The [Two-Path translation](PROGRESS.md#final-binary-replay) tries LLVM
+first. When the LLVM result cannot be validated, the fallback uses the
+same approved inputs to produce and check a structural translation.
+The delivery must include the selected output. An arbitrary rejected
+bundle will not be repaired by the CLI. Keep the route and entry name
+with the file: native structural code uses `blood_entry`, and structural
+WebAssembly takes `i64` words. Follow the [installation contract](PROGRESS.md#what-you-trust)
+even for inputs that will fail a precondition.
+
+For the two-target command, inspect `checked/translation.json`,
+`checked/x86_64-key.json` and `checked/wasm32-key.json`. Check each
+target's `route`, `leaves`, `key_sha256` and `artifact_sha256`.
+For example, after a successful build:
+
+```sh
+set -eu
+jq -e '.verdict == "BUILT" and .translation.status == "VALIDATED" and
+       (.translation.targets | length) == 2 and
+       all(.translation.targets[]; .status == "VALIDATED")' result.json
+for pair in x86_64-unknown-linux-gnu:entry.so wasm32-unknown-unknown:entry.wasm; do
+  digest=$(jq -er --arg t "${pair%:*}" \
+    '.translation.targets[] | select(.target == $t) | .artifact_sha256' result.json)
+  printf '%s  checked/%s\n' "$digest" "${pair#*:}" | sha256sum -c -
+done
+```
+
+For `prove` or `replay` of a single entry, the same required flags check
+the supplied delivery against current sources without installing files.
+The source verdict and the translation result are separate. A source
+`PROVED` with an `UNKNOWN` required translation exits 2.
 
 ## 8. When something goes wrong
 
