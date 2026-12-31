@@ -43,6 +43,7 @@ fn library_digest(name: str) -> Option<str> {
         "merge" => "24d9bf6400485501943dd4daa6c72459da38d5217916de25289595f4415680e0"
         "mergesort" => "28d06476b4f619e09cdd7eebefe9428893212222472616367875e3de6392bc48"
         "midpoint" => "0929e968f67c6fd75577095333065e7be5b9e7894a256c3c39c69ec0bf64baab"
+        "normalize" => "1b5f708ebeac9f691ae7c76a81ee982236dd65c0318b7160b7aec82787882309"
         "order" => "0232b0b573d91d1bd6da1789e6a8a0039a8ddd9131373336a9d1fd19a58ec1f0"
         "parity" => "1d303ff029018079b74a49c89ad291e670ac81225a65405c026c1c695c1a33e3"
         "paths" => "e932e09d49aa84c1e84b9136fa6e12d24cf1bec0a9d52dbbc4c59bced3419b3a"
