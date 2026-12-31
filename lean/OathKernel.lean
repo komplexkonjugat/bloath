@@ -13,3 +13,4 @@ import OathKernel.Share
 import OathKernel.Boundary
 import OathKernel.CutReadback
 import OathKernel.StructuredCuts
+import OathKernel.Normalized
