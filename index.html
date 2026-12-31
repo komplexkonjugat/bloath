@@ -68,7 +68,7 @@
     <p class="deck">review the simple version. optimize it beyond recognition. keep the original guarantee.</p>
 
     <p class="lead">
-      Bloath is a formal verifier for <a href="https://blood-lang.org">Blood</a>: tests check examples; Bloath checks that a function finishes safely and returns the promised result <b>on every permitted input</b>, from Blood source through compiled native and WebAssembly machine code.
+      Bloath brings <b>proof-backed rewriting</b>, <b>proof-directed optimization</b>, and <b>end-to-end verification</b> to <a href="https://blood-lang.org">Blood</a>. pin a simple reference in <code>oath.lock</code>, let a human or coding agent optimize it beyond recognition, and prove the rewrite matches <b>for every input the contract allows</b>, all the way to compiled <code>.wasm</code> and Linux x86-64 <code>.so</code> machine code.
     </p>
 
     <p class="links">
@@ -88,7 +88,7 @@
     <section id="why">
       <div>
         <span class="sec-num">01</span>
-        <h2>why blood &amp; why oath</h2>
+        <h2>why blood &amp; why bloath</h2>
         <p>review the simple version. optimize it beyond recognition. keep the original guarantee.</p>
       </div>
       <div>
@@ -101,9 +101,15 @@
           <li><b><a href="https://github.com/anomalyco/blood/tree/v0.0.28/compiler/bir">typed intermediate representation (BIR)</a>:</b> contracts, bounds checks and arithmetic checks stay explicit in the compiled IR for verification and optimization.</li>
         </ul>
 
-        <h3>why oath?</h3>
+        <h3>why bloath?</h3>
         <p>types, ownership and effects rule out whole classes of crashes and unmanaged side effects, while unit tests sample individual inputs. neither proves that an optimized implementation preserves the behavior of a simple reference across its entire input domain.</p>
-        <p>Bloath lets you review a simple reference once, pin it as an <a href="https://github.com/komplexkonjugat/bloath/blob/main/docs/OATHS.md">oath</a> in <code>oath.lock</code>, and let humans or coding agents optimize it beyond recognition. it checks a formal proof from scratch in pure Blood without a solver or Lean, automatically strips proven-redundant runtime checks, and validates the compiled native and WebAssembly machine code.</p>
+        <ul class="spec">
+          <li><b>proof-backed rewriting:</b> pin a clear reference once in <code>oath.lock</code>, then replace it with a radically different algorithm backed by a formal equivalence proof across the entire input domain; whoever rewrites the code cannot weaken what must be proved.</li>
+          <li><b>proof-directed optimization:</b> automatic safety proofs authorize the compiler to strip proven-redundant overflow, bounds, and divide-by-zero checks, delivering a <b>1.50x</b> geometric mean speedup across 20 real, randomly sampled ecosystem functions (up to <b>33.65x</b>) while leaving unmarked functions untouched.</li>
+          <li><b>zero trust in the rewrite or the proof:</b> a <b>704-line</b> pure-Blood <a href="https://github.com/komplexkonjugat/bloath/tree/main/kernel/core">Proof Kernel</a> built on dependent type theory checks Bloath's native portable proof certificates standalone in milliseconds, with no solver or Lean needed for proof checking.</li>
+          <li><b>robust verification of the Proof Kernel and verifier:</b> separate <a href="https://github.com/komplexkonjugat/bloath/blob/main/lean/README.md">Lean 4 soundness proofs</a> establish the Proof Kernel's logic, source lowering, and binary translation rules; the core grounding theorems are cross-checked by six independent proof checkers (<code>Lean</code>, <code>Lean paranoid</code>, <code>lean4lean</code>, <code>nanoda</code>, <code>con-leche</code>, <code>con-ron</code>).</li>
+          <li><b>verified to machine code (end-to-end verification):</b> checks the full chain from Blood source through compiled intermediate representation to final <code>.wasm</code> or Linux x86-64 <code>.so</code> bytes, validating LLVM <code>-O3</code> output automatically and falling back to a structurally certified emitter when LLVM applies an unvalidated transform.</li>
+        </ul>
       </div>
     </section>
 
