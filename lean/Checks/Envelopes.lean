@@ -1,4 +1,5 @@
 import Checks.Runner
+import Checks.DirectResults
 import Checks.Counter
 import Checks.Translator
 import Checks.X64Elf
@@ -89,6 +90,7 @@ def x64Tests : IO Unit := do
   IO.println "Checked ELF64 exports, immutable spans, relocations and branch boundaries"
 
 def tests : IO Unit := do
+  DirectResults.tests
   Source.tests
   Wasm.tests
   Wasm.Structural.tests

@@ -99,7 +99,7 @@ def literal (t : Ty) (v : Nat) : Item :=
   if t = .bool then .bit (.scalar (.lit (v == 1)) (.lit 0) (.lit 0)) else .num t (.lit v)
 
 def applyScalar (l : Layout) (f : Store) : Operation → Option Next
-  | .literal d v => do
+  | .literal d v _ => do
     let t ← V31.nth l.regs d
     if v < 2^t.bits then return .advance (f.write (.reg d) (literal t v)) else none
   | .copy d r take => do
@@ -264,7 +264,8 @@ theorem scalar_sound {op : Operation} (ok : applyScalar l f op = some next) (h :
     (p : Code) (w : World) (o : Origin) :
     Next.Sound p l x s u op.action w o (execute p w.mode u w.memory {action := op.action,origin := o}) next := by
   cases op with
-  | literal d v =>
+  | literal d v src =>
+    rw [Operation.action,src.execute_eq]
     obtain ⟨t,_,eq⟩ := Option.bind_eq_some_iff.mp ok
     split at eq
     · next bound =>

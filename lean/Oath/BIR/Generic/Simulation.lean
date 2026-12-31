@@ -114,7 +114,8 @@ theorem apply_sound {op : Operation} (ok : applyOp l s op = some next) (h : Vali
     Next.Sound p l x s w o
       (execute p w.mode (state l x s) w.memory {action := op.action,origin := o}) next := by
   cases op with
-  | literal d v =>
+  | literal d v src =>
+    rw [Operation.action,src.execute_eq]
     obtain ⟨t,_,eq⟩ := Option.bind_eq_some_iff.mp ok
     split at eq
     · next bound =>
