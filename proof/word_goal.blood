@@ -10,7 +10,7 @@ fn Elab.spine(e: Elab, id: u32) -> Spine fails { Diagnostic } {
     let args: Vec<u32> = []
     let bad = problem(e.at,"arithmetic","expected a word operation from the math library")
     while e.k.at(head) is .App { callee, argument } {
-        if args.len() == 3 { fail bad }
+        if args.len() == 4 { fail bad }
         args.push(argument)
         head = callee
     }
@@ -115,6 +115,10 @@ fn Elab.by_word(mut e: Elab, at: Position, goal: Option<u32>, width: u64 = 64) -
 fn Elab.by_finite(mut e: Elab, at: Position, goal: Option<u32>) -> Typed fails { Diagnostic, oath.core.Refusal } {
     let bad = problem(at,"goal","expected `forall(x: Nat) -> Lt(x,n) -> ...` or `Interval(lo,hi,fn(x) => ...)`")
     let ty = goal ?? fail bad
+    if e.range is .Some(range) && (try e.spine(ty)) is .Ok(op) {
+        if op.name == "rows0.cases_on" && op.args.len() == 1 { return e.finite_row(ty,range,e.bv_num(op.args[0])?)? }
+        if op.name == "loops.EqualRuns" { return e.finite_runs(range)? }
+    }
     let below = e.k.at(ty) is .Pi { .. }
     let (lo,hi,predicate,g) = if e.k.at(ty) is .Pi { domain, body } {
         if !(e.k.at(domain) is .Const(.Nat)) { fail bad }

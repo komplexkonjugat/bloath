@@ -1,0 +1,223 @@
+/// Evaluate one projected input. Every scalar gets an equality and each
+/// reachable test gets a proof of its Boolean value. Inactive branches
+/// remain arguments to the branch lemma, including their original guards.
+namespace oath.proof
+
+@derive(Copy)
+struct Point { value: u64, proof: u32 }
+
+struct Row {
+    d: Recipe
+    inputs: Vec<u32> = []
+    shift: u64
+    index: u64
+}
+
+priv fn Row.raw(mut row: Row, t: u32) -> u32 fails { Diagnostic } { row.d.input(mut row.inputs,t)? }
+
+priv fn Elab.power_width(e: Elab, value: u32) -> Option<u32> {
+    let .App { callee, argument } = e.k.at(value) else { return .None }
+    if !(e.k.at(callee) is .Const(.Succ)) { return .None }
+    let a = e.bv_op(argument,"capacity.capacity",1) ?? return .None
+    .Some(a[0])
+}
+
+priv fn Elab.row_mask(mut e: Elab, mut row: Row, args: Vec<u32>, depth: u64) -> Point
+    fails { Diagnostic, oath.core.Refusal } {
+    let bad = problem(e.at,"arithmetic","expected a mask over a projected input or low field")
+    let _ = e.bv_op(args[0],"machine.both",0)?
+    let w = e.bv_num(args[1])?
+    let x = args[2]
+    let m = e.bv_num(args[3])?
+    if w == 0 || w > 64 || m > mask(w) { fail bad }
+    let k = row.shift
+    if e.k.at(x) is .Var(1) && k > 0 {
+        if k >= w || m & mask(k) != 0 { fail bad }
+        let u = m >> k
+        let a = row.index
+        let (b,q) = row.d.zip("words.band",w-k,a,u)?
+        let (base,p) = row.d.radix(k,false)?
+        let h = row.d.use("finite.upper",[row.d.literal(w)?,row.d.literal(k)?,row.d.literal(w-k)?,row.d.num(base)?,
+            row.d.literal(m)?,row.d.num(u)?,row.raw(x)?,row.d.num(a)?,row.d.num(b)?,row.d.num(base*b)?,
+            row.d.exact(w)?,p,row.d.product(base,u)?,row.raw(e.k.emit(.Var(0))?)?,q,row.d.product(base,b)?])?
+        return Point { value: base*b, proof: h }
+    }
+    let len = (~m).trailing_zeros()
+    if m != mask(len) { fail bad }
+    let v = e.row_nat(mut row,x,depth)?
+    let (_,ones) = row.d.radix(len,true)?
+    let (b,q) = row.d.take_bits(len,v.value)?
+    let proof = row.d.use("finite.masked",[row.d.literal(w)?,row.d.literal(len)?,row.d.literal(w-len)?,
+        row.d.literal(m)?,row.raw(x)?,row.d.num(v.value)?,row.d.num(b)?,row.d.exact(w)?,ones,v.proof,q])?
+    Point { value: b, proof }
+}
+
+priv fn Elab.row_nat(mut e: Elab, mut row: Row, x: u32, depth: u64) -> Point fails { Diagnostic, oath.core.Refusal } {
+    e.walk(depth)?
+    if e.word_number(x) is .Some(value) { return Point { value, proof: row.d.exact(value)? } }
+    if row.shift == 0 && e.k.at(x) is .Var(1) {
+        let h = row.d.use("finite.input_at",[row.raw(x)?,row.d.literal(row.index)?,row.raw(e.k.emit(.Var(0))?)?])?
+        return Point { value: row.index, proof: h }
+    }
+    let op = e.spine(x) ?? fail e.issue(e.at,"arithmetic","expected a finite scalar",.None,.Some(x))
+    let args = op.args
+    if op.name == "words.bit_zip" && args.len() == 4 { return e.row_mask(mut row,args,depth+1)? }
+    let bad = problem(e.at,"arithmetic","unsupported finite word ${op.name}")
+    if args.len() != 2 { fail bad }
+    let left = args[0]
+    let right = args[1]
+    if op.name == "unsigned.quotient" && e.power_width(right) is .Some(bits) {
+        if e.k.at(left) is .Var(1) {
+            let s = e.bv_num(bits)?
+            let k = row.shift
+            if s >= 64 || s < k { fail bad }
+            let (y,p) = row.d.right(row.index,s-k)?
+            let proof = row.d.use("finite.project",[row.d.literal(k)?,row.d.literal(s-k)?,row.d.literal(s)?,
+                row.raw(left)?,row.d.num(row.index)?,row.d.num(y)?,row.d.exact(s)?,row.raw(e.k.emit(.Var(0))?)?,p])?
+            return Point { value: y, proof }
+        }
+        let a = e.row_nat(mut row,left,depth+1)?
+        let b = e.row_nat(mut row,bits,depth+1)?
+        if b.value >= 64 { fail bad }
+        let (y,h) = row.d.right(a.value,b.value)?
+        let proof = row.d.use("finite.shifted",[row.raw(left)?,row.raw(bits)?,row.d.num(a.value)?,
+            row.d.literal(b.value)?,row.d.num(y)?,a.proof,b.proof,h])?
+        return Point { value: y, proof }
+    }
+    if op.name == "unsigned.remainder" && e.power_width(right) is .Some(width) {
+        let w = e.bv_num(width)?
+        let m = e.bv_op(left,"product.mul",2)?
+        let v = e.bv_num(m[0])?
+        let shift = e.power_width(m[1]) ?? fail bad
+        let a = e.row_nat(mut row,shift,depth+1)?
+        if w > 64 || a.value >= w || v > mask(w) >> a.value { fail bad }
+        let (b,p) = row.d.radix(a.value,false)?
+        let proof = row.d.use("finite.scaled_shift",[row.d.literal(w)?,row.d.literal(v)?,row.raw(shift)?,
+            row.d.literal(a.value)?,row.d.num(b)?,row.d.num(v*b)?,a.proof,p,row.d.product(v,b)?,row.d.bound(v*b,w)?])?
+        return Point { value: v*b, proof }
+    }
+    let a = e.row_nat(mut row,left,depth+1)?
+    let b = e.row_nat(mut row,right,depth+1)?
+    let (v,p) = row.d.arithmetic(op.name,a.value,b.value)?
+    let proof = row.d.use("polynomial.combine",[row.d.use(op.name,[])?,row.raw(left)?,row.raw(right)?,
+        row.d.num(a.value)?,row.d.num(b.value)?,row.d.num(v)?,a.proof,b.proof,p])?
+    Point { value: v, proof }
+}
+
+priv fn Row.comparison(mut row: Row, op: str, a: u64, b: u64) -> (bool,u32) fails { Diagnostic } {
+    let x = row.d.num(a)?
+    let y = row.d.num(b)?
+    if op == "machine.same" {
+        if a == b { return (true,row.d.use("order.same_refl",[x])?) }
+        if a < b { return (false,row.d.use("finite.unequal_lt",[x,y,row.d.less(a,b)?])?) }
+        return (false,row.d.use("finite.unequal_gt",[x,y,row.d.less(b,a)?])?)
+    }
+    if op == "machine.le" {
+        if a <= b { return (true,row.d.prove("num_le",a,b)?) }
+        return (false,row.d.use("order.fail_le",[x,y,row.d.less(b,a)?])?)
+    }
+    if op != "machine.lt" { fail problem(row.d.at,"arithmetic","expected a finite comparison") }
+    if a < b { return (true,row.d.less(a,b)?) }
+    (false,row.d.use("order.fail_lt",[x,y,row.d.prove("num_le",b,a)?])?)
+}
+
+priv fn Elab.row_test(mut e: Elab, mut row: Row, id: u32, depth: u64) -> (bool,u32)
+    fails { Diagnostic, oath.core.Refusal } {
+    e.walk(depth)?
+    let op = e.spine(id) ?? fail e.issue(e.at,"arithmetic","expected a finite test",.None,.Some(id))
+    let args = op.args
+    if op.name == "machine.neg" && args.len() == 1 {
+        let (truth,p) = e.row_test(mut row,args[0],depth+1)?
+        let proof = row.d.use(if truth { "run.neg_false" } else { "run.neg_true" },[row.raw(args[0])?,p])?
+        return (!truth,proof)
+    }
+    if args.len() != 2 { fail problem(e.at,"arithmetic","unsupported finite test") }
+    let a = e.row_nat(mut row,args[0],depth+1)?
+    let b = e.row_nat(mut row,args[1],depth+1)?
+    let (v,p) = row.comparison(op.name,a.value,b.value)?
+    let h = row.d.use("finite.cmp",[row.d.use(op.name,[])?,row.raw(args[0])?,row.raw(args[1])?,
+        row.d.num(a.value)?,row.d.num(b.value)?,row.d.put(.Boolean(v))?,a.proof,b.proof,p])?
+    (v,h)
+}
+
+// Preserve the guard in all three cases. Its equality can serve the
+// immediately following use of the same expression as well.
+priv fn Elab.row_fit(mut e: Elab, mut row: Row, x: u32, width: u32, tail: u32, depth: u64) -> Point
+    fails { Diagnostic, oath.core.Refusal } {
+    let w = e.bv_num(width)?
+    let a = e.row_nat(mut row,x,depth)?
+    let b = row.d.num(a.value)?
+    let fit = row.d.bound(a.value,w)?
+    let word = row.raw(x)?
+    let bits = row.d.literal(w)?
+    if (try e.bv_op(tail,"machine.returned",1)) is .Ok(ret) && e.matches(ret[0],x,0,0,0)? {
+        let proof = row.d.use("finite.checked_result",[bits,word,b,a.proof,fit])?
+        return Point { value: a.value, proof }
+    }
+    if (try e.bv_op(tail,"machine.guard",2)) is .Ok(g) && (try e.bv_op(g[0],"machine.lt",2)) is .Ok(lt) &&
+        e.matches(lt[0],x,0,0,0)? && e.matches(lt[1],width,0,0,0)? {
+        let small = row.d.less(a.value,w)?
+        let rest = e.row_return(mut row,g[1],depth)?
+        let proof = row.d.use("finite.checked_count",[row.d.num(rest.value)?,bits,word,b,row.raw(g[1])?,
+            a.proof,fit,small,rest.proof])?
+        return Point { value: rest.value, proof }
+    }
+    let h = row.d.use("finite.safe",[bits,word,b,a.proof,fit])?
+    let rest = e.row_return(mut row,tail,depth)?
+    let pred = row.d.use("finite.result",[row.d.num(rest.value)?])?
+    let test_id = row.d.use("machine.le",[word,row.d.use("capacity.capacity",[bits])?])?
+    let proof = row.d.use("loops.visit_guard",[pred,test_id,row.raw(tail)?,h,rest.proof])?
+    Point { value: rest.value, proof }
+}
+
+fn Elab.row_return(mut e: Elab, mut row: Row, t: u32, depth: u64) -> Point fails { Diagnostic, oath.core.Refusal } {
+    e.walk(depth)?
+    let op = e.spine(t) ?? fail e.issue(e.at,"arithmetic","expected a finite run",.None,.Some(t))
+    let a = op.args
+    if op.name == "machine.returned" && a.len() == 1 {
+        let v = e.row_nat(mut row,a[0],depth+1)?
+        let proof = row.d.use("finite.finish",[row.d.num(v.value)?,row.raw(a[0])?,v.proof])?
+        return Point { value: v.value, proof }
+    }
+    let branch = op.name == "machine.branch" && a.len() == 3
+    if !branch && (op.name != "machine.guard" || a.len() != 2) { fail problem(e.at,"goal","expected a finite return") }
+    if !branch && (try e.bv_op(a[0],"machine.le",2)) is .Ok(le) &&
+        (try e.bv_op(le[1],"capacity.capacity",1)) is .Ok(width) {
+        return e.row_fit(mut row,le[0],width[0],a[1],depth+1)?
+    }
+    let (v,h) = e.row_test(mut row,a[0],depth+1)?
+    if !branch && !v { fail problem(e.at,"arithmetic","false guard in finite row ${row.index}") }
+    let next = e.row_return(mut row,if v { a[1] } else { a[2] },depth+1)?
+    let y = row.d.num(next.value)?
+    let proof = if branch {
+        row.d.use(if v { "finite.yes" } else { "finite.no" },[y,row.raw(a[0])?,row.raw(a[1])?,row.raw(a[2])?,h,next.proof])?
+    } else {
+        row.d.use("loops.visit_guard",[row.d.use("finite.result",[y])?,row.raw(a[0])?,row.raw(a[1])?,h,next.proof])?
+    }
+    Point { value: next.value, proof }
+}
+
+fn Elab.finite_row(mut e: Elab, ty: u32, r: FiniteRange, n: u64) -> Typed fails { Diagnostic, oath.core.Refusal } {
+    let bad = problem(e.at,"goal","expected a finite row")
+    if n < r.first || n >= r.end { fail bad }
+    let start = e.locals.len()
+    defer e.pop_to(start)
+    let x = e.function(e.at,ty)?
+    e.push(Token { text: "_", at: e.at },x.domain)?
+    let h = e.function(e.at,x.body)?
+    e.push(Token { text: "_", at: e.at },h.domain)?
+    let runs = e.bv_op(h.body,"loops.EqualRuns",2)?
+    let .Lam { body: a, .. } = e.k.at(runs[0]) else { fail bad }
+    let .Lam { body: b, .. } = e.k.at(runs[1]) else { fail bad }
+    let zero = e.k.emit(.Const(.Zero))?
+    let l = e.subst(a,zero)?
+    let t = e.subst(b,zero)?
+    let row = Row { d: Recipe { at: e.at, limit: oath.core.MAX_NODES }, index: n, shift: r.shift }
+    let left = e.row_return(mut row,l,0)?
+    let right = e.row_return(mut row,t,0)?
+    if left.value != right.value { fail problem(e.at,"arithmetic","unequal results in finite row $n") }
+    let proof = row.d.use("finite.same_runs",[row.d.num(left.value)?,row.raw(l)?,row.raw(t)?,left.proof,right.proof])?
+    let term = e.close(start,e.recipe_term(row.d,proof,row.inputs)?,true)?
+    e.pop_to(start)
+    Typed { term, ty: e.k.infer(term,0)? }
+}
