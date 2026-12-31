@@ -1,0 +1,213 @@
+namespace oath_kernel
+
+/// Proof graph rows use local addresses. Only descriptor assignments and grant
+/// sources cross frame boundaries. All fields are fixed width before packing.
+@derive(Copy, Eq)
+pub struct WireRow {
+    pub op: u8
+    pub a: u16 = 0
+    pub b: u16 = 0
+    pub c: u16 = 0
+    pub d: u16 = 0
+    pub e: u16 = 0
+    pub f: u16 = 0
+}
+
+@derive(Copy)
+pub struct Descriptor { pub row: WireRow, pub reuse: Option<u32> = .None }
+
+@derive(Copy)
+pub struct Permit { pub statement: u16, pub identity: u16, pub source: u16 = 0 }
+
+pub struct PublicFrame {
+    pub nodes: Vec<Descriptor>
+    pub grants: Vec<Permit> = []
+    pub domain: u16
+    pub observation: u16
+    pub subject: u16
+}
+
+pub struct PublicModule { pub deps: Vec<u16> = [], pub frames: Vec<PublicFrame> }
+
+priv fn WireRow.write(r: WireRow, mut b: Vec<u8>) {
+    b.push(r.op)
+    for v in [r.a, r.b, r.c, r.d, r.e, r.f] { b.push_u16_le(v) }
+}
+
+priv fn WireRow.local(r: WireRow) -> Row {
+    Row { op: r.op, a: r.a.to_u64(), b: r.b.to_u64(), c: r.c.to_u64(),
+          d: r.d.to_u64(), e: r.e.to_u64(), f: r.f.to_u64() }
+}
+
+// Keep this state separate from the pin bytes: a reuse must refer to the
+// same global descriptor, even when its local operands have different IDs.
+struct Encoder {
+    pin: Vec<u8> = [71, 3]
+    root: Vec<u8> = []
+    dict: Vec<Cell> = []
+    frames: u64 = 0
+    rows: u64 = 0
+    edges: u64 = 0
+    ticks: u64 = 0
+    orders: Vec<Vec<u64>> = []
+    depths: Vec<u64> = []
+    exports: Vec<Vertex> = []
+    keys: Vec<Vec<u8>> = []
+}
+
+priv fn global_cell(c: Cell, ids: [u64]) -> Cell {
+    let a = match c.op {
+        2 | 3 | 4 | 5 | 6 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 18 | 19 => ids[c.a]
+        _ => c.a
+    }
+    let b = match c.op { 2 | 5 | 6 | 9 | 10 | 11 | 12 => ids[c.b], _ => c.b }
+    let z = if c.op == 5 || c.op == 6 { ids[c.c] } else { c.c }
+    Cell { op: c.op, a, b, c: z, d: c.d, vars: c.vars, rels: c.rels }
+}
+
+priv fn Encoder.frame(mut s: Encoder, owner: u64, f: PublicFrame) -> bool {
+    let u = f.nodes.len()
+    let g = f.grants.len()
+    if u >= CAP || g > 64 { return false }
+    let p = u + g + 1
+    s.rows += p
+    s.ticks += 1 + p + owner * p + u + (36 + owner) * g
+    if p >= CAP || s.rows > ROW_CAP || s.ticks > WORK_CAP { return false }
+    s.pin.push_u16_le(p.to_u16())
+    s.pin.push_u16_le(u.to_u16())
+    s.pin.push_u16_le(g.to_u16())
+    s.pin.push_bytes([83, 2])
+    let start = s.pin.len()
+    let local = Table {}
+    let ids: Vec<u64> = []
+    let tags = Vec.with_capacity_u8((u + 7) / 8)
+    tags.resize_u8((u + 7) / 8, 0)
+    for i in 0..u {
+        let d = f.nodes[i]
+        if !local.define(d.row.local()) { return false }
+        let c = global_cell(local.nodes[i], ids.view_of())
+        match d.reuse {
+            .None => {
+                ids.push(s.dict.len())
+                s.dict.push(c)
+            }
+            .Some(k) => {
+                let id = k.to_u64()
+                if id >= s.dict.len() || s.dict[id] != c { return false }
+                tags[i / 8] |= (1u64 << (i % 8)).to_u8()
+                ids.push(id)
+            }
+        }
+        d.row.write(mut s.pin)
+    }
+    for permit in f.grants {
+        let a = permit.statement.to_u64()
+        let b = permit.identity.to_u64()
+        if !local.at(a).formula() || !local.at(b).identity() { return false }
+        if permit.source != 0 {
+            let j = permit.source.to_u64() - 1
+            if j >= s.exports.len() { return false }
+            let prev = s.exports[j]
+            if !s.orders[owner].contains(prev.owner) || !prev.top ||
+                prev.subject != ids[b] || prev.out != ids[a] { return false }
+        }
+        let r = WireRow { op: 16, a: permit.statement, b: permit.identity }
+        r.write(mut s.pin)
+    }
+    let pre = local.at(f.domain.to_u64())
+    if !pre.formula() || !local.at(f.observation.to_u64()).formula() ||
+        !local.at(f.subject.to_u64()).identity() { return false }
+    let goal = WireRow { op: 17, a: f.domain, b: f.observation, c: f.subject }
+    goal.write(mut s.pin)
+    s.exports.push(Vertex { owner, top: pre.op == 7, subject: ids[f.subject.to_u64()],
+                            out: ids[f.observation.to_u64()], used: 0 })
+    s.root = s.pin.view_of()[start..].to_vec()
+    s.pin.append_move(move tags)
+    for d in f.nodes { if d.reuse is .Some(k) { s.pin.push_u32_le(k) } }
+    for permit in f.grants { s.pin.push_u16_le(permit.source) }
+    s.pin.len() <= BYTE_CAP
+}
+
+priv fn Encoder.part(mut s: Encoder, m: PublicModule) -> bool {
+    let owner = s.orders.len()
+    let n = m.frames.len()
+    let e = m.deps.len()
+    if e > owner || n == 0 || n > FRAME_CAP { return false }
+    s.frames += n
+    s.edges += e
+    s.ticks += 1 + owner + 1056 * e
+    if s.frames > FRAME_CAP || s.edges > EDGE_CAP || s.ticks > WORK_CAP { return false }
+    let start = s.pin.len()
+    s.pin.push_u16_le(e.to_u16())
+    s.pin.push_u16_le(n.to_u16())
+    let order: Vec<u64> = []
+    let seen = 0u64
+    let depth = 1u64
+    for d in m.deps {
+        let j = d.to_u64()
+        if j >= owner || ((seen >> j) & 1) != 0 || s.depths[j] >= DEPTH_CAP { return false }
+        seen |= 1u64 << j
+        for k in s.orders[j] { if !order.contains(k) { order.push(k) } }
+        depth = std.num.max(depth, 1 + s.depths[j])
+        s.pin.push_u16_le(d)
+    }
+    s.depths.push(depth)
+    order.push(owner)
+    s.orders.push(move order)
+    // The dependency prefix identifies earlier absolute ports. Internal
+    // ports are relative to the start of this module; omit dictionary IDs.
+    let key = s.pin.view_of()[start..].to_vec()
+    let first = s.exports.len()
+    for f in m.frames {
+        if !s.frame(owner, f) { return false }
+        key.push_u32_le(s.root.len().to_u32())
+        key.push_bytes(s.root.view_of())
+        for g in f.grants {
+            let src = g.source.to_u64()
+            key.push_u16_le(if src <= first { g.source } else { (FRAME_CAP + src - first).to_u16() })
+        }
+    }
+    if s.keys.contains(key) { return false }
+    s.keys.push(move key)
+    true
+}
+
+/// Construct the consumer descriptor without receiving any proof bytes.
+/// The caller supplies the literal subject and ordered descriptor choices.
+pub fn encode_job(expected: Subject, modules: Vec<PublicModule>) -> Option<Job> {
+    if modules.len() == 0 || modules.len() > MODULE_CAP { return .None }
+    let s = Encoder {}
+    s.pin.push_u16_le(modules.len().to_u16())
+    for m in modules { if !s.part(m) { return .None } }
+    let order = s.orders[modules.len() - 1]
+    if order.len() != modules.len() { return .None }
+    for i in 0..modules.len() { if order[i] != i { return .None } }
+    .Some(Job { expected: expected.clone(), consumer_pin: move s.pin, root: move s.root })
+}
+
+/// Serialize one detached, nonempty row list per frame. The producer
+/// cannot replace any expression, import, grant or goal in the public pin.
+pub fn encode_payloads(proofs: Vec<Vec<WireRow>>) -> Option<Vec<u8>> {
+    if proofs.len() == 0 || proofs.len() > FRAME_CAP { return .None }
+    let bytes: Vec<u8> = []
+    let total = 0u64
+    for proof in proofs {
+        let q = proof.len()
+        if q < 2 || q >= CAP { return .None }
+        let last = proof[q - 1]
+        if last != (WireRow { op: 31, a: last.a }) { return .None }
+        total += q
+        if total > ROW_CAP { return .None }
+        bytes.push_u16_le(q.to_u16())
+        for r in proof { r.write(mut bytes) }
+    }
+    .Some(move bytes)
+}
+
+/// The checked convenience entry point refuses mismatched stream counts,
+/// malformed proof rows, invalid scopes and insufficient budget.
+pub fn encode_graph(budget: u64, job: Job, proofs: Vec<Vec<WireRow>>) -> Option<Streams> {
+    let .Some(proof) = encode_payloads(proofs) else { return .None }
+    if check_graph(budget, job.consumer_pin.view_of(), proof.view_of()) is .Refused { return .None }
+    .Some(Streams { pin: job.consumer_pin.clone(), proof: move proof })
+}
