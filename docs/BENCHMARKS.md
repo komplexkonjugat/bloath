@@ -242,12 +242,14 @@ Linux x86-64, AMD Ryzen 9 9950X3D, Blood 0.0.28
 (`c3b7430d145ebedb7248e0b92a86780d14c8c211`), Clang and LLD 21.1.8,
 Lean 4.37.1. The [verification report](PROGRESS.md#tested) describes
 the independent checks and [reproduction steps](PROGRESS.md#reproduction).
-The paired Check and Replay measurements used this local 0.8.0
-executable and sealed standard library:
+The paired Check and Replay measurements used a local 0.8.0 build
+from before the executable was renamed to `bin/bloath`. These hashes
+identify the measured build. Use the `.sha256` file shipped with each
+release to verify its archive.
 
 ```text
 archive SHA-256         622e28b0e1ca81f8b84e13ea1d400a806bdd6a70259e0bdb2651ecba2cd81a49
-bin/blood-oath SHA-256  da278083afb3c856e2d90dafbf22b4cd90c784e67559bb5c6fd5e9b3350b9094
+executable SHA-256      da278083afb3c856e2d90dafbf22b4cd90c784e67559bb5c6fd5e9b3350b9094
 compiler_image          b35107ea447267661616c6ca42fd73fe98b17db363cf24906401042ccdc987de
 std_store               93a71bb638c57845faca8c900d32955386e4bb83e98f18bd42f35e7129e6d4fe
 ```

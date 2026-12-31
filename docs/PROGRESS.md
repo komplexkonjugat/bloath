@@ -429,34 +429,34 @@ BIR. See [reduction coverage](../lean/README.md#certification-coverage).
 
 ### Local 0.8.0 release verification
 
-We used Blood 0.0.28, LLVM 21.1.8 and Lean 4.37.1 on Linux x86-64.
-Each build started with a separate clean checkout and an empty Blood
-workspace cache. Verdict reuse was disabled. We [timed Standalone Check and Source Replay](BENCHMARKS.md)
-on five programs in the extracted archive.
+The release workflow uses Blood 0.0.28, LLVM 21.1.8 and Lean 4.37.1 on
+Linux x86-64. The [Standalone Check and Source Replay measurements](BENCHMARKS.md)
+cover five programs from an earlier local 0.8.0 build. Its identifiers
+are recorded with the measurements.
 
 | Check | Result |
 |---|---|
-| Local archive | Both clean builds produced byte-identical archives: 149,204,707 bytes, 492 entries and 465 regular files each. The [three checksum lists](#reproduction) passed. The installed binaries, sealed stores and proofs matched across builds. |
-| [Blood workflow](../integration/verify.blood) | Zero lint findings across all six BlOath packages. All **111 VM** and **492 native** tests passed with no cached, skipped, refused or omitted tests. All 56 proof benchmark and 56 Replay samples passed the work and size checks. |
-| Live integration | With `OATH_REPLAY` set to the independent checker, all 128 integration tests passed. These include [8 translation tests](../integration/translation_tests.blood) and [4 acceptance tests](../integration/acceptance_tests.blood), also run separately. |
-| Offline source Replay | All 38 packaged JSON reports matched byte for byte with only the unpacked `bin/` on `PATH`: 31 `PROVED` and 7 `REFUTED`. |
+| Local archive | With `bin/oath-replay` bundled alongside `bin/bloath`, the archive contains 502 entries and 475 regular files. The [three checksum lists](#reproduction) cover the mathematical and linked proof files. |
+| [Blood workflow](../integration/verify.blood) | Six BlOath packages, **116 VM** tests and **514 native** tests. The workflow requires zero lint findings and rejects cached, skipped, refused or omitted tests. It checks work and size for 56 proof benchmark and 56 Replay samples. |
+| Live integration | Set `OATH_REPLAY` to the independent checker to exercise the live targets. The 129 integration tests include [9 translation tests](../integration/translation_tests.blood) and [4 acceptance tests](../integration/acceptance_tests.blood). |
+| Offline source Replay | All 38 packaged JSON reports matched byte for byte with `PATH=/nonexistent`: 31 `PROVED` and 7 `REFUTED`. |
 | [Standalone Check](../lean/Verify.lean) | The independent Lean reference checker accepted 24 modules and 35 graphs, refused each at zero fuel and rejected requests above the limits. The Blood and Lean CLIs agreed on **1,975 pairs**, including mutations with recomputed checksums. |
 | [Independent BIR checks](BRIDGE.md#independent-scalar-validation) | 38 files, 27 distinct envelopes. These include seven reference/candidate pairs and seven refuted cases. |
-| [Lean audit](../lean/Audit.lean) | 55,165 declarations. Nine small checker reductions share an allowance of 4,608 ticks. The [refusal suite](../lean/Refusal.lean) reports dependencies for 468 `Refusal` declarations and checks the bounded BIR examples against 512 steps and 8,192 literal bytes. |
+| [Lean audit](../lean/Audit.lean) | 56,268 declarations. Nine small checker reductions share an allowance of 4,608 ticks. The [refusal suite](../lean/Refusal.lean) reports dependencies for 469 `Refusal` declarations and checks the bounded BIR examples against 512 steps and 8,192 literal bytes. |
 | [Sandboxed comparison](../lean/Checks/AcceptanceComparator.lean) | `lake comparator --paranoid` accepted 32/32 selected constructive statements with all 6 kernels: Lean default, Lean paranoid, `lean4lean`, `nanoda`, `con-leche` and `con-ron`. Both the statement and axiom checks passed. The clean comparator run rebuilt `Refusal.olean` with a peak RSS of 2,946,976 KiB. |
 
-We checked the [default and full exports](../lean/External.lean) from
-separate clean Lean builds. The constructive proofs use only `propext`
+The [default and full exports](../lean/External.lean) are checked with
+`nanoda`. The constructive proofs use only `propext`
 and `Quot.sound` as axioms. The aggregate also uses `Classical.choice`.
 The pure Lean [inventory checker](../lean/Inventory.lean) compares
-the selected exports against 3,764 pinned statements in
+the selected exports against 3,814 pinned statements in
 [`lean/theorems.tsv`](../lean/theorems.tsv). The 87 additional entries
 in the full export concern individual programs and reductions.
 
 | Export | Constructive proofs | Aggregate |
 |---|---:|---:|
-| Default | 3,448 roots / 32,927 declarations | 3,677 roots / 36,342 declarations |
-| `--full-artifacts` | 3,448 roots / 32,927 declarations | 3,764 roots / 37,557 declarations |
+| Default | 3,497 roots / 33,456 declarations | 3,727 roots / 36,927 declarations |
+| `--full-artifacts` | 3,497 roots / 33,456 declarations | 3,814 roots |
 
 All 20 [kernel replay units](../lean/README.md#real-proofs-by-lean-kernel-reduction)
 stayed below the 3,670,016 KiB resident memory limit. In the full run
@@ -627,25 +627,30 @@ For a baseline and optimized binary, use
 the [comparison commands](BENCHMARKS.md#proof-directed-optimization) with a new
 output directory. The [offline guide](OFFLINE.md) reproduces the linked
 results from the archive. The three checksum lists for the local 0.8.0
-archive cover **163 files and 5,023,871 bytes** without overlap:
+archive cover **163 files and 5,030,343 bytes** without overlap:
 
 | List under `proofs/` | Contents | Files | Bytes |
 |---|---|---:|---:|
 | [SHA256SUMS](../integration/proofs.sha256) | 18 mathematical module pairs | 36 | 761,728 |
 | [GRAPHS.sha256](../integration/graphs.sha256) | 10 mathematical graph pairs | 20 | 688,345 |
-| `LINKED.sha256` | 6 contract pairs, 25 graph pairs, 3 OCV2 and 4 OCV3 Counterexamples, 38 BIR files | 107 | 3,573,798 |
+| `LINKED.sha256` | 6 contract pairs, 25 graph pairs, 3 OCV2 and 4 OCV3 Counterexamples, 38 BIR files | 107 | 3,580,270 |
 
 ### Build history and Replay
 
-These identifiers belong to the two local 0.8.0 builds of
-`blood-oath-0.8.0-blood-0.0.28-x86_64-unknown-linux-gnu.tar.gz`:
+The Linux archive is `bloath-0.8.0-blood-0.0.28-x86_64-unknown-linux-gnu.tar.gz`.
+Verify its `.sha256` file before extraction. To reproduce the bundle with
+both `bin/bloath` and the independent checker `bin/oath-replay`, run these
+commands from the repository root before the Blood workflow above:
 
-```text
-archive SHA-256         622e28b0e1ca81f8b84e13ea1d400a806bdd6a70259e0bdb2651ecba2cd81a49
-bin/blood-oath SHA-256  da278083afb3c856e2d90dafbf22b4cd90c784e67559bb5c6fd5e9b3350b9094
-compiler_image          b35107ea447267661616c6ca42fd73fe98b17db363cf24906401042ccdc987de
-std_store               93a71bb638c57845faca8c900d32955386e4bb83e98f18bd42f35e7129e6d4fe
+```sh
+(cd lean && lake build oath-replay)
+export OATH_REPLAY="$PWD/lean/.lake/build/bin/oath-replay"
+export OATH_REQUIRE_REPLAY=1
 ```
+
+By default, the build can omit the checker when it is unavailable. To
+identify a specific build, compare the archive and executable digests and
+the `compiler_image` and `std_store` fields in its JSON reports.
 
 All 56 mathematical files match the pinned checksums. The 31 linked
 statement and Certificate pairs and seven Counterexamples bind this
@@ -670,8 +675,17 @@ are unchanged: 32,768 table nodes and 2,000,000 ticks per module,
 
 ## Roadmap
 
-- **0.9.0:** Algebraic data types, byte views, `char` and three outcomes
-  for `fails`: return, failure or trap.
-- **0.10.0:** Full signed arithmetic and exclusive `mut` borrowing.
-- **0.11.0:** Collection contracts and concrete generics.
-- **0.12.0:** First-order algebraic effects.
+- **0.9.0:** A pure-Blood Proof Kernel in 620 lines of code with conditional
+  grant tracking, binary-native constant tactics and clearer diagnostics
+  for pinning, relocation and Replay.
+- **0.10.0:** Algebraic data types, byte views, `char` and three outcomes
+  for `fails` (return, failure or trap). Extend typed `pin` and equivalence
+  to multiple arguments and compound signatures, automate path-sensitive
+  guard and control-flow proofs, and add `bloath guide`.
+- **0.11.0:** Full signed arithmetic, IEEE-754 floats, SIMD, exclusive `mut`
+  borrowing, checked callee summaries and automatic equivalence tactics
+  that require no `.proof` file.
+- **0.12.0:** Contract summaries for `std`, collection contracts, concrete
+  generics and closures.
+- **0.13.0:** First-order algebraic effects (`needs`/`provide`) and scoped
+  `CONDITIONAL` verification at FFI and OS boundaries.
