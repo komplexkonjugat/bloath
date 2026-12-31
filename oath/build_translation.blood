@@ -177,6 +177,9 @@ fn translation_flags(mut cc: blood.emit.CcIdentity, required: str) fails { Probl
         cc.flags = move flags
     }
     let spec = blood.emit.emit_backing_spec_from_cc(cc,.Release,false)
+    if required != "" && (cc.target != required || spec.opt_level != 3) {
+        fail Problem { why: "compiler flags differ from the required --release --opt 3 target" }
+    }
     // The driver pins this path for reproducibility even without -g.
     let expected = if required == GROUND_NATIVE { 1u8 } else { 0u8 }
     if spec.lto != expected || (spec.debug_info != "" && spec.debug_info != "-fdebug-compilation-dir=.") ||

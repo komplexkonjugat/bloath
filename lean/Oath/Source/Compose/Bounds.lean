@@ -83,6 +83,68 @@ theorem compare_sound (h : Sound x fs) (ok : compared fs t a b op = true)
   cases u.symm.trans left; cases v.symm.trans right
   exact Except.ok.inj eq
 
+-- Only word-valued results participate in the inequalities. Every
+-- nontrivial edge below has a successful comparison as its witness.
+def number (x : Inputs) (v : Value) :=
+  match v.eval x with
+  | .word n => n
+  | _ => 0
+
+def edge : Claim → Option (Scalar.OrderFact Value)
+  | .test (.app (.calc (.binary t op)) (.cons a (.cons b .nil))) taken =>
+    if t.signed then none else Scalar.OrderFact.orient a b op taken
+  | _ => none
+
+theorem edge_sound (h : Sound x fs) :
+    ∀ e ∈ fs.filterMap edge, e.TrueAt (number x) := by
+  intro e mem
+  obtain ⟨f,member,hit⟩ := List.mem_filterMap.mp mem
+  have ev := h f member
+  unfold edge at hit
+  split at hit <;> try contradiction
+  next t op a b taken =>
+    split at hit <;> try contradiction
+    next sign =>
+      obtain ⟨_,_,u,_,v,_,run⟩ := operands (op := .binary t op) (a := a) (b := b) ev
+      refine Scalar.OrderFact.orient_sound (Bool.eq_false_iff.mpr sign) ?_ hit
+      simp only [number,u,v]
+      exact Except.ok.inj run
+
+def restrict (fs : Ledger) (t : Integer) (a b : Value) (op : Scalar.Pure) (taken : Bool) :=
+  let bound := interval fs t
+  match Scalar.OrderFact.orient a b op taken with
+  | none => fs
+  | some e => .range a (e.narrow a bound (bound a)) ::
+              .range b (e.narrow b bound (bound b)) :: fs
+
+theorem restrict_sound (h : Sound x fs) (sign : t.signed = false)
+    (ev : (expr (.binary t op) a b).eval x = .word taken.toNat) :
+    Sound x (restrict fs t a b op taken) := by
+  obtain ⟨j,k,u,l,v,r,run⟩ := operands ev
+  unfold restrict
+  dsimp only
+  split
+  · exact h
+  · next e hit =>
+    have order : e.TrueAt (number x) := by
+      refine Scalar.OrderFact.orient_sound sign ?_ hit
+      simp only [number,u,v]
+      exact Except.ok.inj run
+    have left := interval_sound (t := t) h u l
+    have right := interval_sound (t := t) h v r
+    have pair : (interval fs t e.lower).Mem (number x e.lower) ∧
+        (interval fs t e.upper).Mem (number x e.upper) := by
+      cases op <;> cases taken <;> cases hit <;> simp only [number,u,v] <;> constructor <;> assumption
+    refine (h.push ?_).push ?_
+    · intro n eq
+      cases v.symm.trans eq
+      simpa only [number,v] using Scalar.OrderFact.narrow_sound (v := b) order pair.1 pair.2
+        (by simpa only [number,v] using right)
+    · intro n eq
+      cases u.symm.trans eq
+      simpa only [number,u] using Scalar.OrderFact.narrow_sound (v := a) order pair.1 pair.2
+        (by simpa only [number,u] using left)
+
 -- Only compare words as naturals where both signs are known.
 def tight (fs : Ledger) (t : Integer) (a b : Value) (strict : Bool) :=
   if (interval fs t a).hi < limit t ∧ (interval fs t b).hi < limit t then
@@ -118,11 +180,14 @@ def refineTest (fs : Ledger) (v : Value) (taken : Bool) : Ledger :=
   | _ ,_ => fs
 
 def assumeTest (fs : Ledger) (v : Value) (taken : Bool) : Ledger :=
-  .test v taken :: refineTest fs v taken
+  .test v taken ::
+    match v with
+    | .app (.calc (.binary t op)) (.cons a (.cons b .nil)) =>
+      if t.signed then refineTest fs v taken else restrict (refineTest fs v taken) t a b op taken
+    | _ => refineTest fs v taken
 
-theorem assume_sound (h : Sound x fs) {taken : Bool} (ev : v.eval x = .word taken.toNat) :
-    Sound x (assumeTest fs v taken) := by
-  refine Sound.push ?_ ev
+private theorem refine_sound (h : Sound x fs) {taken : Bool} (ev : v.eval x = .word taken.toNat) :
+    Sound x (refineTest fs v taken) := by
   unfold refineTest
   split
   · next t a b =>
@@ -148,18 +213,59 @@ theorem assume_sound (h : Sound x fs) {taken : Bool} (ev : v.eval x = .word take
     · exact h
   · exact h
 
+theorem assume_sound (h : Sound x fs) {taken : Bool} (ev : v.eval x = .word taken.toNat) :
+    Sound x (assumeTest fs v taken) := by
+  refine Sound.push ?_ ev
+  have ok := refine_sound h ev
+  split
+  · split
+    · exact ok
+    · next sign => exact restrict_sound ok (Bool.eq_false_iff.mpr sign) ev
+  · exact ok
+
+def below (upper : List Value) (v : Value) : Bool :=
+  decide (v ∈ upper) ||
+    match v with
+    | .app (.calc (.binary _ .land)) (.cons a (.cons b .nil)) => below upper a || below upper b
+    | .app (.calc (.checked t .shr)) (.cons a (.cons _ .nil)) => !t.signed && below upper a
+    | _ => false
+
+theorem below_sound {upper : List Value} (h : ∀ a ∈ upper, number x a ≤ n)
+    (ev : v.eval x = .word j) (ok : below upper v = true) : j ≤ n := by
+  induction v using below.induct generalizing j
+  rename_i v ih
+  rw [below.eq_def] at ok
+  rcases Bool.or_eq_true_iff.mp ok with yes|yes
+  · simpa only [number,ev] using h _ (of_decide_eq_true yes)
+  split at yes
+  · rename_i t a b
+    obtain ⟨l,r,u,_,w,_,run⟩ := operands (op := .binary t .land) (a := a) (b := b) ev
+    cases run
+    have m := BIR.Generic.Safety.mask_le t.bits l r
+    rcases Bool.or_eq_true_iff.mp yes with first|second
+    · exact Nat.le_trans m.1 (ih.1 u first)
+    · exact Nat.le_trans m.2 (ih.2 w second)
+  · rename_i t a b
+    obtain ⟨_,_,u,_,_,_,run⟩ := operands (op := .checked t .shr) (a := a) (b := b) ev
+    obtain ⟨sign,smaller⟩ := Bool.and_eq_true_iff.mp yes
+    exact Nat.le_trans (Scalar.shr_le ((Bool.not_eq_true' _).mp sign) run) (ih u smaller)
+  · contradiction
+
 def orderedSub (fs : Ledger) (t : Integer) (a b : Value) :=
-  !t.signed && compared fs t b a .lt
+  let es := fs.filterMap edge
+  !t.signed && below (Scalar.OrderFact.predecessors es es.length [a]) b
 
 theorem ordered_sound (h : Sound x fs) (u : a.eval x = .word j) (v : b.eval x = .word k)
     (ok : orderedSub fs t a b = true) : k ≤ j := by
-  obtain ⟨s,c⟩ := Bool.and_eq_true_iff.mp ok
-  have lt := compare_sound h c v u
-  simp [Scalar.Pure.apply,Integer.value,(Bool.not_eq_true' _).mp s] at lt
-  exact Nat.le_of_lt lt
+  obtain ⟨_,c⟩ := Bool.and_eq_true_iff.mp ok
+  refine below_sound (Scalar.OrderFact.predecessors_sound (edge_sound h) _ ?_) v c
+  intro z mem
+  cases List.mem_singleton.mp mem
+  simp only [number,u,Nat.le_refl]
 
 def estimate (fs : Ledger) (t : Integer) (op : Arithmetic) (a b : Value) :=
-  if 0 < t.bits then predict t op (interval fs t a) (interval fs t b) (orderedSub fs t a b)
+  if 0 < t.bits then predict t op (interval fs t a) (interval fs t b)
+    (decide (op = .sub) && orderedSub fs t a b)
   else none
 
 theorem estimate_sound (h : Sound x fs) (u : a.eval x = .word j) (l : j < t.modulus)
@@ -169,7 +275,7 @@ theorem estimate_sound (h : Sound x fs) (u : a.eval x = .word j) (l : j < t.modu
   split at ok <;> try contradiction
   next width =>
     obtain ⟨n,run,good⟩ := predict_sound width (interval_sound h u l) (interval_sound h v r)
-      l (ordered_sound h u v) ok
+      l (fun p => ordered_sound h u v (Bool.and_eq_true_iff.mp p).2) ok
     exact ⟨n,by rw [Scalar.arithmetic_agrees,run],good.1⟩
 
 end Oath.Source.Compose.Bounds

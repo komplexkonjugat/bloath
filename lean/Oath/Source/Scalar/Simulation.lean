@@ -139,7 +139,7 @@ theorem accept_sound (ih : Sound p l w x go) (h : Holds x facts)
       split at ok <;> try contradiction
       next checks =>
         obtain ⟨rfl,left,right,tu,tv,_,just⟩ := checks
-        have step := Op.step h just (state_word left l x) (state_word right l x) tu tv p w act
+        have step := Op.guarded_step h just (state_word left l x) (state_word right l x) tu tv p w act
         have ordinary : i.action.floating = false := by rw [act]; exact Op.ordinary ..
         rw [Tree.eval]
         cases run : k.run (u.eval x) (v.eval x) with

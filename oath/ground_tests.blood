@@ -109,3 +109,49 @@ test "translation checks staged bytes against the original linker stamp" provide
     std.sys.Fs.write_atomic(path,raw.view_of())?
     assert (try translation_artifact(dir,wasm,"optimized",stamp)) is .Err
 }
+
+test "required translation binds both linked roles to the same capture" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-linked")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    for (target,ext) in [(GROUND_NATIVE,"so"),(GROUND_WEB,"wasm")] {
+        let k = sample_translation(target)?
+        if target == GROUND_NATIVE {
+            k.flags.push("-flto=thin")
+            k.profile = translation_profile(target,k.flags)?
+        }
+        let name = "entry.$ext"
+        let base = "baseline.$ext"
+        let image = "optimized.$ext"
+        let entry = OptFile { name, bytes: std.bytes.of_str("optimized") }
+        let pin = GroundFiles { files: [entry.clone(),OptFile { name: base.clone(), bytes: std.bytes.of_str("baseline") }] }
+        let g = GroundOffer { request: GroundRequest { target: target.clone(), pin: "", bundle: "" },
+            pin, delivery: GroundFiles {}, header: [], function: "", symbol: "", route: "llvm", mode: "safety",
+            key: "", artifact: entry }
+        std.sys.Fs.write_atomic("$dir/$base","baseline")?
+        std.sys.Fs.write_atomic("$dir/$image","optimized")?
+        let a = TranslationArtifact { role: "baseline", file: base.clone(), sha256: sha("baseline"),
+            mode: std.sys.Fs.lstat("$dir/$base")?.mode.to_u32() & 0xfff }
+        let b = TranslationArtifact { role: "optimized", file: image.clone(), sha256: sha("optimized"),
+            mode: std.sys.Fs.lstat("$dir/$image")?.mode.to_u32() & 0xfff }
+        let receipt = TranslationCapture { key: sha(k.document()), receipt: sha("${std.json.encode(k.complete(a,b))}\n"),
+            report: TranslationReport {} }
+        g.bind_images(dir,k,receipt)?
+        // A matching replacement of the file and pin still differs from
+        // the digest returned by the linker at publication.
+        std.sys.Fs.write_atomic("$dir/$image","optimizeD")?
+        assert (try g.bind_images(dir,k,receipt)) is .Err(e) && e.why.contains("linked bytes for $image")
+        g.pin.files[0].bytes = std.bytes.of_str("optimizeD")
+        assert (try g.bind_images(dir,k,receipt)) is .Err(e) && e.why.contains("translation receipt")
+        g.route = "structural"
+        g.pin.files[0].name = "declined.$ext"
+        std.sys.Fs.write_atomic("$dir/$image","optimized")?
+        assert (try g.bind_images(dir,k,receipt)) is .Err(e) && e.why.contains("declined.$ext")
+        g.pin.files[0].bytes = std.bytes.of_str("optimized")
+        g.bind_images(dir,k,receipt)?
+        std.sys.Fs.write_atomic("$dir/$base","baselinE")?
+        assert (try g.bind_images(dir,k,receipt)) is .Err
+    }
+}

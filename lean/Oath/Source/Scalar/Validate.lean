@@ -1,4 +1,5 @@
 import Oath.Source.Scalar.Resolve
+import Oath.Source.Scalar.Intervals
 import Oath.BIR.Generic.Decode
 import Oath.BIR.Generic.Link
 
@@ -112,7 +113,6 @@ def propose (tree : Tree) : Action → Option Row
     | _ => none
 
 abbrev Store := Frame Value
-abbrev Facts := List (Value × Bool)
 
 -- Proved is a claim requiring a proof on this path. In particular
 -- reaching the second operand of || can establish a nonzero divisor.
@@ -123,6 +123,9 @@ def nonzero (facts : Facts) (t : Integer) (v : Value) : Bool :=
 def justified (facts : Facts) (b : Value) : Op → Bool
   | .checked t .div | .checked t .rem => !t.signed && nonzero facts t b
   | _ => false
+
+def guarded (facts : Facts) (a b : Value) (op : Op) :=
+  justified facts b op || Intervals.allows facts a b op
 
 abbrev Go := Store → Facts → Tree → Bool
 
@@ -158,7 +161,7 @@ def accept (l : Layout) (go : Go) (s : Store) (facts : Facts) (tr : Tree) : Row 
     | .perform k a b next =>
       if k = op ∧ s.get (.reg x) = some a ∧ s.get (.reg y) = some b ∧
          a.ty = op.input ∧ b.ty = op.input ∧ l.get (.reg d) = some op.output ∧
-         (inf = false ∨ justified facts b op = true) then
+         (inf = false ∨ guarded facts a b op = true) then
         go (s.write (.reg d) (.app op a b)) facts (next ())
       else false
     | .branch .. | .ret .. | .fail .. | .outside => false
