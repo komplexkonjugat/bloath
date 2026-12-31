@@ -6,13 +6,17 @@ namespace oath
 fn GroundOffer.sources(g: GroundOffer, input: Capture, target: Target, lock: OathLock)
     needs { std.os.Libc, std.sys.Fs } fails { Problem }
 {
-    let bad = Problem { why: "ground selection differs from the selected source or oath.lock" }
+    let bad = ground_problem(.Source,"ground selection differs from the selected source or oath.lock")
     if g.function != target.name || !target.marked && target.pin is .None ||
-       (target.pin is .Some) != (g.mode == "reference") { fail bad }
+       (target.pin is .Some) != (g.mode == "reference") {
+        fail ground_problem(.Subject,"ground selection differs from the selected function or authority")
+    }
     if target.pin is .Some(i) {
         if i >= lock.entries.len() || lock.entries[i].function != target.name ||
            g.pin.text("oath.lock")? != "${std.json.encode(lock)}\n" ||
-           g.pin.text("oath.hash")? != lock.entries[i].signature.oath_hash { fail bad }
+            g.pin.text("oath.hash")? != lock.entries[i].signature.oath_hash {
+            fail ground_problem(.Subject,"ground selection differs from oath.lock")
+        }
     }
     if input.single_file {
         let name = std.path.file_name_in(std.path.host_flavor(),input.original) ?? fail bad
@@ -50,20 +54,22 @@ fn GroundOffer.sources(g: GroundOffer, input: Capture, target: Target, lock: Oat
 }
 
 fn GroundOffer.reference(g: GroundOffer, r: Report) fails { Problem } {
-    let bad = Problem { why: "ground reference differs from the checked source graph" }
+    let bad = ground_problem(.Subject,"ground reference differs from the checked source graph")
     let a = r.reference ?? fail bad
     let graph = r.graph ?? fail bad
     if r.mode != "reference" || a.file != "oath.lock" || r.oath_hash != g.pin.text("oath.hash")? ||
        blood.digest("oath.bir.v1",g.pin.get("original.bir")?.view_of()).hex() != r.bir ||
        blood.digest("oath.bir.v1",g.pin.get("reference.bir")?.view_of()).hex() != a.bir ||
-       sha(g.pin.get("statements.ogs")?.view_of()) != graph.ogs_sha256 ||
-       sha(g.delivery.get("proof.ogp")?.view_of()) != graph.ogp_sha256 { fail bad }
+       sha(g.pin.get("statements.ogs")?.view_of()) != graph.ogs_sha256 { fail bad }
+    if sha(g.delivery.get("proof.ogp")?.view_of()) != graph.ogp_sha256 {
+        fail ground_problem(.Witness,"delivered proof.ogp differs from the checked source graph")
+    }
 }
 
 // Contract proofs use the Report ABI. Safety plans use a Library image.
 // Take the latter from the *same* selected closure, before any edits.
 fn ground_library(mut batch: Checkout, name: str) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
-    let bad = Problem { why: "missing selected host Library entry" }
+    let bad = ground_problem(.Source,"missing selected host Library entry")
     let root = batch.entry(name) ?? fail bad
     let link = batch.read.cs.selected_link(root) ?? fail bad
     let prog = batch.read.cs.closed_with_link(root,link) ?? fail bad
@@ -75,7 +81,7 @@ fn audit_translation(opt: Options, report: Report, mut batch: Checkout, input: C
                      target: Target, lock: OathLock, db: str) -> TranslationReport
     needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process }
 {
-    let audit = ground_report(opt.ground,"not checked")
+    let audit = ground_report(opt.ground)
     let offers: Vec<GroundOffer> = []
     for i in 0..opt.ground.len() {
         try {
@@ -85,14 +91,14 @@ fn audit_translation(opt: Options, report: Report, mut batch: Checkout, input: C
                 g.reference(report)?
             } else if !(report.mode is "safety" | "contract") || report.oath_hash != "" ||
                       ground_library(mut batch,target.name)? != g.pin.get("original.bir")? {
-                fail Problem { why: "ground safety plan differs from the selected host entry" }
+                fail ground_problem(.Subject,"ground safety plan differs from the selected host entry")
             }
             let work = "$db-ground-$i"
-            std.sys.Fs.create_dir_mode(work,448) ?? fail Problem { why: "cannot stage independent replay" }
+            std.sys.Fs.create_dir_mode(work,448) ?? fail ground_problem(.Checker,"cannot stage independent replay")
             g.replay(work,report.cached || opt.evidence is .Some)?
             offers.push(move g)
             audit.targets[i].finish("")
-        } catch { Problem { why } => audit.targets[i].finish(why) }
+        } catch { Problem { why, ground } => audit.targets[i].finish(why,.Some(ground ?? .Translation)) }
     }
     // Do not report the first target as current if the source, lock or
     // delivery changed during the second replay.
@@ -104,8 +110,10 @@ fn audit_translation(opt: Options, report: Report, mut batch: Checkout, input: C
             }
             g.sources(input,target,lock)?
         } catch {
-            Problem { why } => {
-                for row in mut audit.targets { if row.target == g.request.target { row.finish(why) } }
+            Problem { why, ground } => {
+                for row in mut audit.targets {
+                    if row.target == g.request.target { row.finish(why,.Some(ground ?? .Source)) }
+                }
             }
         }
     }

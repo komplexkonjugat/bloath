@@ -257,6 +257,16 @@ fn unused(x: u32) -> u32 { 4 / x }
     std.sys.Fs.write_atomic("$dir/bundle/safety.plan",plan.view_of())?
 }
 
+priv fn ground_failure(row: std.json.Value, stage: str, detail: str) fails { std.NotFound } {
+    let why = row.get("reason")?.as_str() ?? ""
+    assert row.get("status")?.as_str() == .Some("UNKNOWN") && row.get("stage")?.as_str() == .Some(stage.clone())
+    assert why.starts_with("$stage: ") && why.contains(detail)
+    let leaves = row.get("leaves")?
+    for i in 0..leaves.len() {
+        assert leaves.at(i)?.get("reason")? == row.get("reason")? && leaves.at(i)?.get("status")? == row.get("status")?
+    }
+}
+
 @timeout(secs: 180)
 test "required replay binds the source and artifact and never promotes the source verdict" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
@@ -290,15 +300,16 @@ test "required replay binds the source and artifact and never promotes the sourc
         assert row.get("artifact_sha256")?.as_str() == .Some(file_sha256("$dir/offer.so")?)
         assert row.get("key_sha256")?.as_str() is .Some(hash) && hash.len == 64
         assert row.get("leaves")?.at(0)?.get("function")?.as_str() == .Some("example.lesser")
-        assert row.get("reason")?.as_str() is .Some(why) && why.contains("oath-replay")
+        ground_failure(row,"checker","oath-replay")?
     }
     let unmarked: Vec<str> = ["prove",".","unused"]
     unmarked.append_move(req.clone())
     let ignored = report(exe,dir,move unmarked,2)?
     assert ignored.get("verdict")?.as_str() == .Some("UNKNOWN") && ignored.get("bir")?.as_str() == .Some("")
+    ground_failure(ignored.get("translation")?.get("targets")?.at(0)?,"source","no proved source")?
     let unsupported = report(exe,dir,["prove",".","lesser","--require-translation","other","pin","bundle"],2)?
-    assert unsupported.get("verdict")?.as_str() == .Some("PROVED") &&
-        unsupported.get("translation")?.get("targets")?.at(0)?.get("reason")?.as_str() == .Some("unsupported translation target: other")
+    assert unsupported.get("verdict")?.as_str() == .Some("PROVED")
+    ground_failure(unsupported.get("translation")?.get("targets")?.at(0)?,"translation","unsupported translation target: other")?
     // The Blood-only workflow has no Lean dependency. With the compiled
     // checker selected, run both live entrypoints and a damaged delivery.
     if std.sys.Env.var("OATH_REPLAY") is .Some {
@@ -327,22 +338,30 @@ test "required replay binds the source and artifact and never promotes the sourc
         assert refused.status is .Code { code: 2 }
         let tr = std.json.Value.parse(refused.stdout)?.get("translation")?
         assert tr.get("status")?.as_str() == .Some("UNKNOWN")
-        assert tr.get("targets")?.at(0)?.get("reason")?.as_str() == .Some("independent checker oath-replay unavailable")
+        ground_failure(tr.get("targets")?.at(0)?,"checker","independent checker oath-replay unavailable")?
         let build = report(exe,dir,["build",".","-o","new/nested/out","--require-translation","x86_64","pin","bundle"],0)?
         let row = build.get("translation")?.get("targets")?.at(0)?
         assert build.get("verdict")?.as_str() == .Some("BUILT") && row.get("status")?.as_str() == .Some("VALIDATED")
+        assert (try row.get("stage")) is .Err && row.get("reason")?.as_str() == .Some("")
         assert row.get("capture_profile")?.as_str() == .Some("linux-x86-64-et-dyn-release-thin-lto")
         assert row.get("route")?.as_str() == .Some("llvm") && row.get("leaves")?.at(0)?.get("entry")?.as_str() == .Some("lesser")
         assert row.get("key_sha256")? == first.get("translation")?.get("targets")?.at(0)?.get("key_sha256")?
         assert std.sys.Fs.read("$dir/new/nested/out/entry.so")? == std.sys.Fs.read("$dir/offer.so")?
-        std.sys.Fs.write_atomic("$dir/bundle/entry.so","not the checked image")?
-        let bad = report(exe,dir,args.clone(),2)?
-        assert bad.get("verdict")?.as_str() == .Some("PROVED") && bad.get("translation")?.get("status")?.as_str() == .Some("UNKNOWN")
+        for (file,stage) in [("safety.plan","witness"),("release.bir","relocation"),("installation","installation"),
+                             ("entry.so","digest")] {
+            let path = "$dir/bundle/$file"
+            let bytes = std.sys.Fs.read(path)?
+            std.sys.Fs.write_atomic(path,"")?
+            let bad = report(exe,dir,args.clone(),2)?
+            assert bad.get("verdict")?.as_str() == .Some("PROVED") && bad.get("translation")?.get("status")?.as_str() == .Some("UNKNOWN")
+            ground_failure(bad.get("translation")?.get("targets")?.at(0)?,stage,file)?
+            std.sys.Fs.write_atomic(path,bytes.view_of())?
+        }
     }
     let original = std.sys.Fs.read_text("$dir/main.blood")?
     std.sys.Fs.write_atomic("$dir/pin/source.1",original.replace("x < y","x <= y"))?
     let other = report(exe,dir,move args,2)?
-    assert other.get("translation")?.get("targets")?.at(0)?.get("reason")?.as_str() is .Some(s) && s.contains("selected source")
+    ground_failure(other.get("translation")?.get("targets")?.at(0)?,"source","selected source")?
 }
 
 @timeout(secs: 180)
@@ -364,9 +383,11 @@ test "build JSON distinguishes ordinary output, capture and refused required tar
     assert row.get("key_sha256")?.as_str() == .Some(file_sha256("$dir/pair/translation-key.json")?)
     assert row.get("artifact_sha256")?.as_str() == .Some(file_sha256("$dir/pair/optimized.so")?)
     let existing = report(exe,dir,["build",".","-o","plain.so","--require-translation","x86_64","pin","bundle"],2)?
+    ground_failure(existing.get("translation")?.get("targets")?.at(0)?,"installation","destination already exists")?
     let reason = existing.get("translation")?.get("targets")?.at(0)?.get("reason")?.as_str() ?? ""
     assert reason.contains("destination already exists") && !reason.contains("--compare")
     let off = report(exe,dir,["build",".","-o","off","--lto","off","--require-translation","x86_64","pin","bundle"],2)?
+    ground_failure(off.get("translation")?.get("targets")?.at(0)?,"translation","ThinLTO")?
     assert off.get("reason")?.as_str() is .Some(why) && why.contains("ThinLTO") && !std.sys.Fs.exists("$dir/off")?
     // A real no-LTO image is not the selected native release.
     let other = std.sys.Fs.read("$dir/pair/optimized.so")?
@@ -376,18 +397,52 @@ test "build JSON distinguishes ordinary output, capture and refused required tar
                                  "--require-translation","wasm32","pin","bundle"],2)?
     let targets = failed.get("translation")?.get("targets")?
     assert failed.get("verdict")?.as_str() == .Some("UNKNOWN") && failed.get("outputs")?.len() == 0
-    assert targets.len() == 2 && targets.at(0)?.get("reason")?.as_str() is .Some(why) && why.contains("linked bytes")
+    assert targets.len() == 2
+    ground_failure(targets.at(0)?,"digest","linked bytes")?
     assert targets.at(1)?.get("target")?.as_str() == .Some(WEB_TARGET) && !std.sys.Fs.exists("$dir/both")?
     let bad = std.sys.Fs.read_text("$dir/pin/selection")?.replace("example:example.lesser","example:")
     std.sys.Fs.write_atomic("$dir/pin/selection",bad)?
     let empty = report(exe,dir,["prove",".","lesser","--require-translation","x86_64","pin","bundle"],2)?
-    assert empty.get("translation")?.get("targets")?.at(0)?.get("reason")?.as_str() is .Some(s) && s.contains("invalid selection")
+    ground_failure(empty.get("translation")?.get("targets")?.at(0)?,"subject","invalid selection")?
     std.sys.Fs.write_atomic("$dir/main.blood","namespace example
         @oath @export(\"lesser\") pub fn lesser(x: u8) -> u8 { x + 1 }\n")?
     let refuted = report(exe,dir,["build",".","-o","refuted/nested/out","--require-translation","x86_64","pin","bundle"],2)?
     assert refuted.get("verdict")?.as_str() == .Some("REFUTED") && refuted.get("outputs")?.len() == 0
+    ground_failure(refuted.get("translation")?.get("targets")?.at(0)?,"source","REFUTED")?
     assert refuted.get("translation")?.get("status")?.as_str() == .Some("UNKNOWN") && !std.sys.Fs.exists("$dir/refuted")?
     assert report(exe,dir,["build",".","-o","refuted.so"],1)?.get("verdict")? == refuted.get("verdict")?
+}
+
+test "a single export relocates its direct call while the link retains the transitive helper" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-release-helpers")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    // trellis 5e4273a, agent_byte_weight with the ASCII predicate
+    // factored through two same-signature helpers.
+    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"lab\", ffi: Ffi { symbols: [\"agent_byte_weight\"] } }\n")?
+    std.sys.Fs.write_atomic("$dir/lab.blood","namespace lab
+        @oath @export(\"agent_byte_weight\")
+        pub fn agent_byte_weight(b: u8) -> u64 { if ascii(b) { 1u64 } else { 2u64 } }
+        @inline(never) fn ascii(b: u8) -> bool { low(b) }
+        @inline(never) fn low(b: u8) -> bool { b < 128u8 }
+    ")?
+    let r = report(exe,dir,["build",".","--release","--compare","cap","--translation","--lto","off"],0)?
+    assert r.get("translation")?.get("status")?.as_str() == .Some("UNKNOWN")
+    let key = std.json.Value.parse(std.sys.Fs.read_text("$dir/cap/translation-key.json")?)?
+    let leaves = key.get("leaves")?
+    assert leaves.len() == 3 && key.get("exports")?.len() == 1
+    let names = Set.new<str>()
+    for i in 0..leaves.len() {
+        let leaf = leaves.at(i)?
+        let name = leaf.get("function")?.as_str() ?? ""
+        assert names.insert(name.clone())
+        if name == "lab.agent_byte_weight" { assert leaf.get("authorization")?.as_str() == .Some("total") }
+        check_translation_pair("$dir/cap",leaf.get("release")?,NATIVE_TARGET,0)?
+    }
+    assert names.contains("lab.agent_byte_weight") && names.contains("lab.ascii") && names.contains("lab.low")
 }
 
 test "a pinned scalar identity keeps its verified frame when the direct table omits Unit" provide {
@@ -485,10 +540,16 @@ test "a validated target cannot publish ahead of a refused target" provide {
     assert row.get("route")?.as_str() == .Some("llvm") && row.get("capture_profile")?.as_str() == .Some("wasm32-module-release-no-lto")
     assert row == targets.at(0)? && row.get("key_sha256")?.as_str() == .Some(file_sha256("$dir/accepted/wasm32-key.json")?)
     assert row.get("artifact_sha256")?.as_str() == .Some(file_sha256("$dir/accepted/entry.wasm")?)
+    let hashes = std.sys.Fs.read("$dir/web-bundle/digests")?
+    hashes[0] = hashes[0] ^ 1
+    std.sys.Fs.write_atomic("$dir/web-bundle/digests",hashes.view_of())?
+    let changed = report(exe,dir,replay.clone(),2)?
+    ground_failure(changed.get("translation")?.get("targets")?.at(0)?,"digest","selection")?
     std.sys.Fs.write_atomic("$dir/web-bundle/digests","")?
     let bad = report(exe,dir,move replay,2)?
     let rows = bad.get("translation")?.get("targets")?
     assert bad.get("verdict")?.as_str() == .Some("PROVED") && rows.at(0)?.get("status")?.as_str() == .Some("UNKNOWN")
+    ground_failure(rows.at(0)?,"digest","length")?
     assert rows.at(1)?.get("status")?.as_str() == .Some("VALIDATED")
 }
 

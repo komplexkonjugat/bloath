@@ -1,0 +1,90 @@
+/// Attribute failures at the check that observed them. The diagnostic
+/// language of an independent checker has no bearing on acceptance.
+namespace oath
+
+@derive(Copy, Eq)
+enum GroundStage { Checker, Subject, Digest, Relocation, Witness, Source, Translation, Installation }
+
+fn GroundStage.label(stage: GroundStage) -> str {
+    match stage {
+        .Checker => "checker"
+        .Subject => "subject"
+        .Digest => "digest"
+        .Relocation => "relocation"
+        .Witness => "witness"
+        .Source => "source"
+        .Translation => "translation"
+        .Installation => "installation"
+    }
+}
+
+fn ground_problem(stage: GroundStage, why: str) -> Problem {
+    Problem { why: why.clone(), ground: .Some(stage) }
+}
+
+fn ground_input_stage(name: str) -> GroundStage {
+    if name.starts_with("source.") { return .Source }
+    match name {
+        "selection" | "toolchain" | "oath.lock" | "oath.hash" | "reference.bir" | "statements.ogs" => .Subject
+        "safety.plan" | "inferred.plan" | "proof.ogp" => .Witness
+        "installation" => .Installation
+        "digests" | "entry.so" | "entry.wasm" | "baseline.wasm" | "declined.so" | "declined.wasm" => .Digest
+        "original.bir" => .Source
+        "release.bir" | "optimized.bir" => .Relocation
+        _ => .Translation
+    }
+}
+
+// Recognize only specific checker diagnostics. A combined rejection
+// does not identify which of its alternatives failed.
+fn checker_rejection(profile: str, stderr: str) -> Problem {
+    let prefix = "REJECTED ($profile): "
+    if !stderr.starts_with(prefix) || stderr.len > 1024 {
+        return ground_problem(.Checker,"oath-replay --$profile failed or returned an unexpected response")
+    }
+    let stage: GroundStage = match stderr[prefix.len..stderr.len].trim() {
+        "selection" | "entry" | "argument widths" | "authorization" | "reference signature" |
+        "implementation signature" | "lock signature" | "invalid oath.lock" => .Subject
+        "digest length" | "lock checksum" | "reference oath hash" => .Digest
+        "missing witness" | "witness" | "baseline admission" => .Witness
+        "source closure or ABI" | "source validator" | "standalone manifest" | "baseline source" |
+        "baseline BIR" | "original.bir" => .Source
+        "release.bir" | "batch" | "batch site" | "noncanonical selection or batch" |
+        "Wasm route" | "native route" => .Translation
+        _ => .Checker
+    }
+    ground_problem(stage,stderr.trim())
+}
+
+// The v1 Wasm receipt lists SHA-256 digests in selection order, including
+// optional reference and fallback files. Check it against the consumer's
+// snapshot so a bad receipt can be distinguished from an opaque rejection.
+priv fn GroundOffer.check_digests(g: GroundOffer) fails { Problem } {
+    let names: Vec<str> = ["selection","toolchain","installation"]
+    for i in 7..g.header.len() { names.push("source.${i-7}") }
+    if g.mode == "reference" { names.append_move(["oath.lock","oath.hash","reference.bir","statements.ogs"]) }
+    names.append_move(["original.bir","edited.bir","batch","release.bir","optimized.bir","baseline.wasm","entry.wasm"])
+    if g.pin.files.any(|f| f.name == "declined.wasm") { names.push("declined.wasm") }
+    let receipt = g.delivery.get("digests")?
+    if receipt.len() != 32*names.len() { fail ground_problem(.Digest,"wrong length for delivered Wasm digests") }
+    for i in 0..names.len() {
+        let name = names[i]
+        let digest = std.crypto.sha256(g.pin.get(name)?.view_of())
+        if !std.bytes.eq(receipt.view_of()[32*i..32*i+32],digest) {
+            fail ground_problem(.Digest,"different delivered digest for $name")
+        }
+    }
+}
+
+fn GroundOffer.check_delivery(g: GroundOffer) fails { Problem } {
+    // The checker compares decoded public inputs. Also require exact file
+    // equality, including bytes such as the spellings of the batch sites.
+    for f in g.pin.files {
+        if f.bytes != g.delivery.get(f.name)? {
+            fail ground_problem(ground_input_stage(f.name),"different delivered ${f.name}")
+        }
+    }
+    let witness = if g.mode == "reference" { "proof.ogp" } else { "safety.plan" }
+    if g.delivery.get(witness)?.len() == 0 { fail ground_problem(.Witness,"empty delivered $witness") }
+    if g.request.target == GROUND_WEB { g.check_digests()? }
+}

@@ -3,6 +3,7 @@ namespace oath
 
 struct Problem {
     why: str
+    ground: Option<GroundStage> = .None
     site: Option<Site> = .None
     diagnostic: Option<oath.proof.Diagnostic> = .None
     misplaced_marker: bool = false

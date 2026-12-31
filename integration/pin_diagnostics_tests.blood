@@ -1,0 +1,40 @@
+namespace integration
+
+test "pin identifies the first unsupported parameter or result before attempting admission" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-pin-diagnostics")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    // Sampled from trellis (5e4273a) and bzapfast (8101be4), with App
+    // reduced to the one field read by act_ram_gib.
+    std.sys.Fs.write_atomic("$dir/lab.blood","namespace lab
+        struct App { memory_total_bytes: u64 }
+        fn act_ram_gib(s: App) -> u64 { s.memory_total_bytes >> 30u64 }
+        fn gif_retry_offset(next_offset: Option<u64>) -> Option<u64> { next_offset }
+        fn profile_memory_saver(goal: str) -> bool { goal == \"battery\" }
+        fn compare_positive(v: f64) -> bool { v.is_finite() && v > 0.0 }
+        fn act_min(a: u64, b: u64) -> u64 { if a < b { a } else { b } }
+        fn img_size_label(size: u64) -> str { \"$${size} × $${size}\" }
+        fn update(mut n: u64) -> u64 { n += 1; n }
+        fn tick(n: u64) -> u64 { std.u64.saturating_add(n,1) }
+        fn rounded(n: u64) -> u64 { n.to_f64().to_u64() }
+    ")?
+    for (name,part,decl) in [("act_ram_gib","parameter 1","s: App"),
+                              ("gif_retry_offset","parameter 1","next_offset: Option<u64>"),
+                              ("profile_memory_saver","parameter 1","goal: str"),
+                              ("compare_positive","parameter 1","v: f64"),
+                              ("act_min","parameter 2","b: u64"),("img_size_label","result","str"),
+                              ("update","parameter 1","mut n: u64")] {
+        let r = report(exe,dir,["pin","lab.blood","lab.$name"],2)?
+        let why = r.get("reason")?.as_str() ?? ""
+        assert r.get("verdict")?.as_str() == .Some("UNKNOWN")
+        assert why.contains("unsupported pin $part") && why.contains(decl)
+    }
+    let missing = invoke(exe,dir,["pin","lab.blood","lab.tick"],2)?
+    assert missing.stderr.contains("missing source for std.u64.saturating_add")
+    let op = invoke(exe,dir,["pin","lab.blood","lab.rounded"],2)?
+    assert op.stderr.contains("lab.rounded") && op.stderr.contains("Cast") && op.stderr.contains("f64")
+    assert !std.sys.Fs.exists("$dir/oath.lock")?
+}

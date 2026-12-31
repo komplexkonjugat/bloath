@@ -36,7 +36,7 @@ fn safety_link(prog: blood.query.ClosedBundle, i: u64) -> Vec<u8> fails { Proble
 // then recover every edited instruction again in direct coordinates.
 fn match_safety_unit(image: WireImage, u: compiler.UnitInput, refs: Vec<blood.link.DefRef>,
                      requests: Vec<SafetyRequest>) fails { Problem } {
-    let bad = Problem { why: "linked safety obligations differ from the selected LLVM unit" }
+    let bad = ground_problem(.Relocation,"linked safety obligations differ from the selected LLVM unit")
     let m = image.wire.module
     let f = m.functions[image.entry_frame].function
     if u.target != image.wire.target || u.unchecked_bounds || u.leaves.len() != 0 ||

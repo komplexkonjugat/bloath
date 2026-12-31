@@ -649,7 +649,7 @@ fn print_reports(opt: Options, move reports: Vec<Report>) -> u8 needs { std.sys.
     if opt.ground.len() != 0 {
         for r in mut reports {
             if r.translation is .None {
-                r.translation = .Some(ground_report(opt.ground,"no proved source for translation"))
+                r.translation = .Some(ground_report(opt.ground,"no proved source for translation",.Source))
             }
         }
     }

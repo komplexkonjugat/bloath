@@ -56,6 +56,22 @@ fn run_reference(p: Program, q: Program, opt: Options, mut r: Report) -> Option<
     admitted.compare(p,q,opt,mut r)?
 }
 
+// A baseline self-comparison can supply only the universal graph. It
+// cannot supply an observation, a counterexample point or a pair verdict.
+priv fn cached_totality(cache: Option<str>, subject: PairSubject, hash: str)
+    -> Option<str> needs { std.sys.Fs } fails { Problem }
+{
+    let dir = cache ?? return .None
+    let key = std.enc.hex_str(subject.totality(hash))
+    let path = "$dir/$key.ogp"
+    if !(std.sys.Fs.exists(path) ?? fail Problem { why: "cannot inspect the evidence cache at $dir" }) { return .None }
+    .Some(path)
+}
+
+priv fn missing_totality() -> Problem {
+    Problem { why: "missing baseline totality proof: run bloath pin on the original reference with its sibling .proof so oath.lock embeds the proof at pin time" }
+}
+
 fn AdmittedReference.compare(admitted: AdmittedReference, p: Program, q: Program, request: Options, mut r: Report,
                              locked: bool = false, baseline_proof: Option<str> = .None) -> Option<(Verdict,ReleaseProof)>
     needs { std.sys.Fs } fails { Problem }
@@ -125,13 +141,21 @@ fn AdmittedReference.compare(admitted: AdmittedReference, p: Program, q: Program
     }
     if opt.refute && counter is .None { fail Problem { why: "no confirmed counterexample in the search budget" } }
     if counter is .Some(n) { bind_spec(.Counterexample(.Reference { spec: c, input: n }),q,b)? }
+    let needs_totality = locked && counter is .Some && baseline_proof is .None
+    let baseline: Option<str> = if src is .None && needs_totality {
+        cached_totality(request.cache,candidate.subject,sig.oath_hash)?
+    } else { .None }
+    if baseline is .Some(file) {
+        artifact = read_artifact(file)?
+        graph = artifact.decode()?
+    }
     let goal = admitted.goal(candidate,p.base,graph,counter is .Some)?
     let l = goal.library
     let roots = goal.roots
     if opt.obligations || opt.dump { r.goals = l.template(p,roots)? }
     if opt.obligations { return .None }
     let meter = Meter { enabled: opt.costs }
-    if src is .None {
+    if src is .None && baseline is .None {
         let path = if locked && counter is .Some { baseline_proof.clone() } else { opt.attachment.clone() }
         if path is .None && !q.project && !(locked && counter is .Some) {
             path = implicit.clone()
@@ -140,8 +164,9 @@ fn AdmittedReference.compare(admitted: AdmittedReference, p: Program, q: Program
         else if (locked || counter is .Some) && opt.budget >= a.certificate.path.len()+b.certificate.path.len()+1 &&
                 !a.fueled() && (counter is .Some || !b.fueled()) {
             let other = if counter is .Some { a } else { b }
-            artifact = l.simple(c,a,other,roots,mut meter)?
-        } else { fail Problem { why: "no direct proof; use a sibling .proof, --proof or checked cache entry" } }
+            artifact = l.simple(c,a,other,roots,mut meter,needs_totality)?
+        } else if needs_totality { fail missing_totality() }
+        else { fail Problem { why: "no direct proof; use a sibling .proof, --proof or checked cache entry" } }
         graph = artifact.decode()?
     }
     let cost = goal.verify(q,candidate,sig,graph)?

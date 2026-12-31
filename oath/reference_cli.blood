@@ -87,7 +87,10 @@ fn pin_command(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Env, std.sys.S
         let (root,prefix) = project_paths(opt.file)?
         if prefix != "" { opt.file = root }
         let (p,_,_) = tool.selected_source(opt.file,opt.target,"$dir/reference",prefix)?
-        let a = admit_pin(p,opt.witness)?
+        let a = try { admit_pin(p,opt.witness)? } catch {
+            Problem { why, site: .Some(at) } => fail Problem { why: "${locate(p,at).render(opt.file)}: $why" }
+            _ => ?
+        }
         if !opt.hash_only { save_pin(mut tool,opt,p,a,dir)? }
         a.signature()
     } catch {

@@ -222,7 +222,9 @@ fn save_pin(mut tool: Compiler, opt: PinOptions, p: Program, a: Admission, dir: 
         let paths = Set.new<str>()
         let exports: Vec<str> = []
         for s in p.sources {
-            if s.definition.pkg != pkg || !safe_snapshot_path(s.file) { fail bad }
+            if s.definition.pkg != pkg || !safe_snapshot_path(s.file) {
+                fail Problem { why: "cannot snapshot source for ${s.name} in the pinned package $pkg" }
+            }
             if paths.insert(s.file.clone()) {
                 entry.baseline.push(SnapshotFile { path: s.file.clone(), text: snapshot_text("$root/${s.file}")? })
             }

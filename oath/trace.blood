@@ -105,7 +105,7 @@ priv fn width(m: compiler.BirModule, ty: u32) -> u64 fails { Problem } {
         .Scalar { scalar: .U16 | .I16 } => 16
         .Scalar { scalar: .U32 | .I32 } => 32
         .Scalar { scalar: .U64 | .I64 } => 64
-        _ => fail Problem { why: "unsupported BIR type; expected (), bool, u8/u16/u32/u64 or i64" }
+        _ => fail Problem { why: "unsupported BIR type ${compiler.check_entry_ty_name(m,ty)}; expected (), bool, u8/u16/u32/u64 or i64" }
     }
 }
 
@@ -126,11 +126,22 @@ priv fn validate_subset(m: compiler.BirModule, f: compiler.BirFunction) fails { 
         }
         let _ = width(m,p.ty)?
     }
+    for i in 0..f.reg_types.len() {
+        let ty = f.reg_types[i]
+        if pair_type(m,ty) || array_length(m,ty) is .Some { continue }
+        let .Err(e) = try width(m,ty) else { continue }
+        for block in f.blocks {
+            for inst in block.insts {
+                let (a,b) = compiler.op_defs(inst.op)
+                if a == .Some(i.to_u32()) || b == .Some(i.to_u32()) {
+                    fail Problem { why: "${compiler.bir_op_name(inst.op)}: ${e.why}" }
+                }
+            }
+        }
+        fail e
+    }
     for slot in f.slots {
         if !pair_type(m,slot.ty) && array_length(m,slot.ty) is .None { let _ = width(m,slot.ty)? }
-    }
-    for ty in f.reg_types {
-        if !pair_type(m,ty) && array_length(m,ty) is .None { let _ = width(m,ty)? }
     }
     if !pair_type(m,f.return_type) { let _ = width(m,f.return_type)? }
 }

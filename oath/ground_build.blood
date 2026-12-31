@@ -12,17 +12,19 @@ struct GroundBuild {
 fn GroundOffer.bind_build(g: GroundOffer, pr: Project, c: CompiledProject, mut tool: Compiler)
     needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
 {
-    let bad = Problem { why: "ground selection differs from the frozen build or release batch" }
+    let bad = ground_problem(.Subject,"ground selection differs from the frozen build or release batch")
     let frozen = c.frozen ?? fail bad
     let k = frozen.key
     if k.target != g.request.target || k.exports != [g.symbol.clone()] ||
        k.leaves.len() != 1 || frozen.files.len() != 4 { fail bad }
     let leaf = k.leaves[0]
-    if leaf.function != g.function || leaf.symbol != g.symbol ||
-       frozen.files[2].bytes != g.pin.get("release.bir")? || frozen.files[3].bytes != g.pin.get("optimized.bir")? ||
-       g.pin.text("batch")? != std.text.join(["${e.site.label()}\n" for e in leaf.release.batch],"") { fail bad }
+    if leaf.function != g.function || leaf.symbol != g.symbol { fail bad }
+    if frozen.files[2].bytes != g.pin.get("release.bir")? || frozen.files[3].bytes != g.pin.get("optimized.bir")? ||
+       g.pin.text("batch")? != std.text.join(["${e.site.label()}\n" for e in leaf.release.batch],"") {
+        fail ground_problem(.Relocation,"release BIR or batch differs from the frozen build")
+    }
     let input = capture_path(pr.root,pr.work)?
-    if !input.matches(c.inputs.observed) { fail bad }
+    if !input.matches(c.inputs.observed) { fail ground_problem(.Source,"source differs from the frozen build") }
     let targets = input.select(.Edit,c.inputs.lock,g.function)?
     if targets.len() != 1 { fail bad }
     g.sources(input,targets[0],c.inputs.lock)?
@@ -48,7 +50,7 @@ priv fn GroundOffer.linked_image(g: GroundOffer, dir: str, role: str)
     let ext = if web { "wasm" } else { "so" }
     let file = "$role.$ext"
     let path = "$dir/$file"
-    let bad = Problem { why: "missing or changed linked bytes for $file" }
+    let bad = ground_problem(.Digest,"missing or changed linked bytes for $file")
     let st = std.sys.Fs.lstat(path) ?? fail bad
     if !(st.kind is .File) || st.nlink != 1 { fail bad }
     let raw = std.sys.Fs.read_regular_bounded_nofollow(path,64*1024*1024) ?? fail bad
@@ -58,7 +60,7 @@ priv fn GroundOffer.linked_image(g: GroundOffer, dir: str, role: str)
     if selected && !std.bytes.eq(raw.view_of(),g.pin.get(name)?.view_of()) {
         let flags = if web { "--target wasm32-unknown-unknown --translation --lto off" }
                     else { "--target x86_64-unknown-linux-gnu --lto thin" }
-        fail Problem { why: "$name differs from this build's linked bytes for $file; capture with --release --opt 3 --compare NEW_DIR $flags" }
+        fail ground_problem(.Digest,"$name differs from this build's linked bytes for $file; capture with --release --opt 3 --compare NEW_DIR $flags")
     }
     TranslationArtifact { role: role.clone(), file, sha256: sha(raw.view_of()), mode: st.mode.to_u32() & 0xfff }
 }
@@ -70,7 +72,7 @@ fn GroundOffer.bind_images(g: GroundOffer, dir: str, key: TranslationKey, captur
     let image = g.linked_image(dir,"optimized")?
     if key.target != g.request.target || capture.key != sha(key.document()) ||
        capture.receipt != sha("${std.json.encode(key.complete(base,image))}\n") {
-        fail Problem { why: "linked bytes differ from this build's translation receipt" }
+        fail ground_problem(.Digest,"linked bytes differ from this build's translation receipt")
     }
 }
 
@@ -156,23 +158,23 @@ priv fn ground_build(args: blood.drive.CliInvocation, dir: str, mut tool: Compil
                      explicit_emit: bool, required: Vec<GroundRequest>, mut report: BuildReport)
     needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem, BuildRefuted }
 {
-    let audit = ground_report(required,"not checked")
+    let audit = ground_report(required)
     let builds: Vec<GroundBuild> = []
     let refuted: Option<str> = .None
     for i in 0..required.len() {
         try {
             let b = ground_target(required[i],args,"$dir/target-$i",mut tool,explain,explicit_emit,mut audit.targets[i])?
             if builds.len() != 0 && builds[0].offer.function != b.offer.function {
-                fail Problem { why: "different functions across required targets" }
+                fail ground_problem(.Subject,"different functions across required targets")
             }
             builds.push(move b)
             audit.targets[i].finish("")
         } catch {
             BuildRefuted { report: text } => {
                 if refuted is .None { refuted = .Some(text.clone()) }
-                audit.targets[i].finish(text)
+                audit.targets[i].finish(text,.Some(.Source))
             }
-            Problem { why } => audit.targets[i].finish(why)
+            Problem { why, ground } => audit.targets[i].finish(why,.Some(ground ?? .Translation))
         }
     }
     if !audit.complete() {
@@ -195,9 +197,9 @@ priv fn ground_build(args: blood.drive.CliInvocation, dir: str, mut tool: Compil
     files.push(OptFile { name: "translation.json", bytes: std.bytes.of_str("${std.json.encode(audit)}\n") })
     report.details.push(audit.render())
     try { install_ground(builds,files)? } catch {
-        Problem { why } => {
+        Problem { why, ground } => {
             audit.status = "UNKNOWN"
-            for row in mut audit.targets { row.finish(why) }
+            for row in mut audit.targets { row.finish(why,.Some(ground ?? .Installation)) }
             report.translation = .Some(move audit)
             fail Problem { why }
         }
