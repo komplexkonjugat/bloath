@@ -51,12 +51,17 @@ private def standalone (r : Runner) (name claim : String) (record : ByteArray)
   test (args.set! 8 claim) 1
   let data := record.extract 0 (record.size-32)
   let some (n,j) := Frame.uintAt data 4 16384 | throw (IO.userError "missing header")
+  -- Preserve the typed point and both bindings. Recompute the outer
+  -- checksum even when deliberately damaging the inner proof frame.
+  let path := r.dir / "changed.ocv"
+  let put := fun (out value : ByteArray) => uint out value.size ++ value
+  checkChain cmd (args.set! 1 path.toString) (chainFrames h.graph) fun s p =>
+    IO.FS.writeBinFile path (checksummed (put (put (data.extract 0 (j+n)) s) p))
   -- The local scalar fixtures end their header with an observed value
   -- or origin. The view fixtures end it with the point; edit the header's
   -- call and failed clause separately for the nested requirement.
   let edits := if name == "denied" then [j+n-11,j+n-9,j+n-7,j+n-5]
     else if name == "mismatch" then [j+132,j+133,j+n-1] else [j+n-1]
-  let path := r.dir / "changed.ocv"
   for i in edits do
     IO.FS.writeBinFile path (checksummed (data.set! i (data[i]! ^^^ 1)))
     test (args.set! 1 path.toString) 1

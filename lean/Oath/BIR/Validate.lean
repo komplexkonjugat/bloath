@@ -248,9 +248,17 @@ theorem bound_checked {hash : Opt.Release.Measure} (h : bound hash l p src = som
 private def walkBudget (recursive : Bool) (directReference := false) :=
   if recursive then 128 else if directReference then 512 else 256
 
+-- Supply the same checked roots to each consumer, including ground
+-- Replay. The original graph is still used for selection and binding.
+def checkedGraph (g : Graph) : Except String (PLift (∃ D, Generic.Checked g.statements D)) := do
+  let receipt ← (ReplayCheck.runGraph Graph.maxFuel g).mapError fun d => s!"graph check: {d.render}"
+  return ⟨by
+    obtain ⟨_,_,_,_,derivation⟩ := receipt.sound
+    exact ⟨_,checked_interface derivation⟩⟩
+
 private def inspectReader (p : Selection) (manifest : String) (g : Graph) (src : List Nat) :
     Except String Reader := do
-  unless checkGraph Graph.maxFuel g do throw "graph check"
+  let _ ← checkedGraph g
   let target := octets p.platform
   let choice ← select p (← manifestJson manifest) g
   let some image := Generic.V31.decodeModule src | throw "BIR decode"
@@ -276,7 +284,7 @@ def coversExport (c : Reference.Request) (m : V31.Module) (budget : Nat) :=
 
 private def directReader (hash platform refName name : String) (d : Reference.Interval) (w : Nat)
     (g : Graph) (ref src : List Nat) : Except String Reader := do
-  unless checkGraph Graph.maxFuel g do throw "graph check"
+  let _ ← checkedGraph g
   let some a := Generic.V31.decodeModule ref | throw "reference decode"
   let some b := Generic.V31.decodeModule src | throw "implementation decode"
   unless plainEntry a && plainEntry b do throw "entry ownership"
@@ -312,7 +320,7 @@ private def zeroArg : Ty → Option Generic.Immutable.Arg
 
 private def totalReader (platform name : String) (leaf : Option String) (g : Graph) (src : List Nat) :
     Except String Reader := do
-  unless checkGraph Graph.maxFuel g do throw "graph check"
+  let _ ← checkedGraph g
   let some (a,p) := Immutable.source src | throw "Library decode"
   let ts := p.main.params
   unless (ts.map (fun t => match t with | .view (some n) => n | _ => 0)).sum ≤ 1048576 do
@@ -367,7 +375,7 @@ private def files (ogs ogp bir entry platform detail : String) (tail : List Stri
   let src ← read bir
   let dst ← candidate.mapM read
   let result := do
-    let g ← Oath.Frame.decodeGraph s p
+    let g ← (Oath.Frame.decodeGraph s p).mapError (ReplayCheck.frameError Graph.maxFuel)
     let p ← proposal (← verify g src) src sites dst
     let receipt ← link.mapM fun l => do
       let some batch := p | throw "release without edits"

@@ -58,6 +58,9 @@ def Runner.cli (r : Runner) (label : String) (expected : Bool)
     require s!"{label}, Lean CLI exit {cli.exitCode}: {cli.stdout} {cli.stderr}"
       (cli.exitCode == code && (if expected then cli.stdout.startsWith "CHECKED"
         else cli.stderr.startsWith s!"REJECTED ({stage})"))
+    if badFrame && !oversized then
+      require s!"{label}, frame diagnostic" (cli.stderr.contains "category=malformed stage=frame " &&
+        cli.stderr.contains " consumed=0 ")
     let out ← IO.Process.output { cmd := blood, args := #["proof","replay"] ++ args }
     let verdict := if expected then "REPLAYED" else "REJECTED"
     require s!"{label}, Blood exit {out.exitCode}: {out.stdout} {out.stderr}"

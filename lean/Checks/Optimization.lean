@@ -97,6 +97,20 @@ private def standalone (cmd : String) (args : Array String) (ok : Bool) : IO Str
      else out.exitCode == 1 && out.stderr.startsWith "REJECTED (BIR)" && out.stdout.isEmpty)
   return out.stdout
 
+private def replayChain (r : Runner) (cmd : String) (args : Array String) : IO Unit := do
+  let (s,p) ← Oath.Frame.graphFiles args[1]! args[2]!
+  let frames ← if args[0]! == "--contract" then do
+      let (m,ps) ← IO.ofExcept (Oath.Frame.decode s p)
+      pure fun arg => encode m (chainProof ps arg)
+    else do
+      let g ← IO.ofExcept (Oath.Frame.decodeGraph s p)
+      pure (chainFrames g)
+  let a := r.dir / "chain.statements"
+  let b := r.dir / "chain.proof"
+  checkChain cmd ((args.set! 1 a.toString).set! 2 b.toString) frames fun x y => do
+    IO.FS.writeBinFile a x
+    IO.FS.writeBinFile b y
+
 private def selections (r : Runner) (dir : System.FilePath) : IO Unit := do
   let some (cmd,_) := r.executables | return
   let path := fun (name : String) => (dir / name).toString
@@ -107,7 +121,12 @@ private def selections (r : Runner) (dir : System.FilePath) : IO Unit := do
     file.toString,"--entry","example:example.midpoint_u32","--platform",host]
   IO.FS.writeFile file spec
   let _ ← standalone cmd contract true
-  let _ ← standalone cmd (contract ++ #["--fuel","0"]) false
+  replayChain r cmd contract
+  let empty ← IO.Process.output {
+    cmd,args := contract ++ #["--fuel","0"],inheritEnv := false,env := #[("PATH",some "/nonexistent")]}
+  require s!"contract fuel: {empty.stderr}" (empty.exitCode == 1 && empty.stdout.isEmpty &&
+    empty.stderr.startsWith "REJECTED (BIR): category=fuel_exhausted " &&
+    empty.stderr.contains " consumed=0 remaining=0 ")
   for (old,new) in [("[0,1]","[0,2]"),("lt","le"),("mean","any"),("u32","u64")] do
     IO.FS.writeFile file (spec.replace old new)
     let _ ← standalone cmd contract false
@@ -122,6 +141,7 @@ private def selections (r : Runner) (dir : System.FilePath) : IO Unit := do
     "--right-leaf","example:example.midpoint_alt"]
   for args in [pair,swap] do
     let _ ← standalone cmd args true
+    replayChain r cmd args
     let views := args[0]! == "--swap"
     let _ ← standalone cmd (args.set! 0 (if views then "--equiv" else "--swap")) false
     -- Reverse the consumer's whole selection, keeping the checked graph.

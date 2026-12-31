@@ -62,8 +62,11 @@ private def equality (r : Runner) (lean blood : String) : IO Unit := do
      !check {use with interval := some ⟨1,1000⟩} pin link g &&
      !check use (pin ++ "0") link g && !check use pin {link with other := b} g)
   require "reference identity, application and admission" (Validate.referenceHash q a == pin &&
-    validateRecursiveReference q a b 512 g && !validateRecursiveReference q b a 512 g && !validateRecursiveReference q a u 512 g && !validateRecursiveReference q a b 512 g.dropLast &&
-    !(Validate.direct pin host original copy q.interval 6 bad a b []).isOk)
+    validateRecursiveReference q a b 512 g && !validateRecursiveReference q b a 512 g && !validateRecursiveReference q a u 512 g && !validateRecursiveReference q a b 512 g.dropLast)
+  let .error msg := Validate.direct pin host original copy q.interval 6 bad a b []
+    | throw (IO.userError "invalid direct proof accepted")
+  require s!"direct graph diagnostic: {msg}" (msg.startsWith "graph check: category=" &&
+    msg.contains s!" module={g.length-1} " && msg.contains " remaining=")
   for req in [{q with interval := ⟨0,999⟩},{q with interval := ⟨1,1000⟩},{q with input := .u64},
               {q with result := .u64},{q with witness := 1001},{q with reference := q.implementation},
               {q with implementation := q.reference}] do

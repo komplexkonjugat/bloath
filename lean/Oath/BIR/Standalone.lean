@@ -131,11 +131,11 @@ def contract (args : List String) : IO UInt32 := do
     let c ← contractSpec entry (← chosen)
     let sig ← signature wire entry platform
     unless sig.abi == .report do throw "contract ABI"
-    let (m,proofs) ← Frame.decode s p
+    let (m,proofs) ← (Frame.decode s p).mapError (ReplayCheck.frameError fuel)
+    let _ ← (ReplayCheck.runModule fuel m proofs).mapError ReplayCheck.Diagnostic.render
     let request : Selection := {purpose := .contract,arguments := .words c.params c.result c.witness}
-    unless checkModule fuel m proofs &&
-        (Specification.contract c).bind request "" "" {wire,budget := 256} [] m do
-      throw "contract, original roots or proof"
+    unless (Specification.contract c).bind request "" "" {wire,budget := 256} [] m do
+      throw "contract or original roots"
     return s!"contract {entry} {platform}"
 
 private def comparison (kind : Purpose) (a b : Validate.Bound) : Except String Specification := do
@@ -168,8 +168,8 @@ def pair (kind : Purpose) (args : List String) : IO UInt32 := do
   let a ← json lm
   let b ← json rm
   report do
-    let g ← Frame.decodeGraph s p
-    unless checkGraph Graph.maxFuel g do throw "comparison graph"
+    let g ← (Frame.decodeGraph s p).mapError (ReplayCheck.frameError Graph.maxFuel)
+    let _ ← Validate.checkedGraph g
     let _ ← signature x l platform
     let _ ← signature y r platform
     let first ← Validate.select ⟨hash,platform,l,ll,i⟩ (← a) g
@@ -223,8 +223,7 @@ def counter (args : List String) : IO UInt32 := do
   let wire ← image bir
   report do
     let xs ← pointArgs point (← signature wire entry platform)
-    let some x := OCV.verify ⟨entry,platform,binding,xs,chosen,100000⟩ wire b
-      | throw "counterexample point, domain, binding, proof or execution"
+    let x ← OCV.verifyDetailed ⟨entry,platform,binding,xs,chosen,100000⟩ wire b
     let detail := match x.observed with
       | .normal n => s!"expected {x.expected.getD 0} observed {n}"
       | .trap k site clause => s!"trap {k} site {repr site} clause {repr clause}"

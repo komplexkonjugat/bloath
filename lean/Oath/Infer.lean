@@ -96,4 +96,68 @@ def declareWith (E : Env) (v : Valid E) (A t : Term) (body : Run (Batch (Ty E []
 def declare (E : Env) (v : Valid E) (A t : Term) :=
   declareWith E v A t (synth E v maxDepth [] t)
 
+namespace ReplayCheck
+
+private def universeOf (E : Env) (v : Valid E) {Γ : Ctx} {t : Term}
+    (b : Batch (Ty E Γ t)) : Eval {i // Ty E Γ t (univ i)} := do
+  let a ← finish b
+  let w ← head E v a.val
+  match h : w.val with
+  | .univ i => return ⟨i,a.property.conv (h ▸ w.property.conv)⟩
+  | _ => refuse .mismatch "expected-type"
+
+private def callee (E : Env) (v : Valid E) {Γ : Ctx} {t : Term}
+    (b : Batch (Ty E Γ t)) : Eval (Batch (Ty E Γ t)) := do
+  if let .pi .. := b.term then
+    spend "weak"
+    return b
+  let a ← finish b
+  let w ← head E v a.val
+  return .ready w.val (a.property.conv w.property.conv)
+
+private def synthesize (E : Env) (v : Valid E) :
+    Nat → (Γ : Ctx) → (t : Term) → Eval (Batch (Ty E Γ t))
+  | 0, _, _ => refuse .depth "synthesis"
+  | d+1, Γ, t => do
+    spend "synthesis"
+    match (dependent := true) t with
+    | .univ i => return .ready (univ (i+1)) .univ
+    | .con c => return .ready (signature c) .con
+    | .glob i =>
+      match e : E[i]? with
+      | none => refuse .malformed "global"
+      | some b => return .ready b.ty (.glob e (v.closed e).1)
+    | .var i =>
+      match e : Γ[i]? with
+      | none => refuse .mismatch "unbound-variable"
+      | some A =>
+        let a ← edit (.lift (i+1)) A
+        return .ready a.val ((a.property.trans (action_lift _ _)).symm ▸ Ty.var (Lookup.get e))
+    | .pi A B =>
+      let a ← universeOf E v (← synthesize E v d Γ A)
+      let b ← universeOf E v (← synthesize E v d (A :: Γ) B)
+      return .ready (univ (max a.val b.val)) (.pi a.property b.property)
+    | .lam A b =>
+      let a ← universeOf E v (← synthesize E v d Γ A)
+      let u ← finish (← synthesize E v d (A :: Γ) b)
+      return .ready (pi A u.val) (.lam a.property u.property)
+    | .app f x =>
+      let w ← callee E v (← synthesize E v d Γ f)
+      match h : w.term with
+      | .pi A B =>
+        let dom ← substArgs A w.args
+        let arg ← finish (← synthesize E v d Γ x)
+        let .yes e ← convert E v maxDepth arg.val dom.val | refuse .mismatch "argument"
+        have p : Ty E Γ f (sub (pushMany w.args) (pi A B)) := h ▸ w.valid
+        have a : Ty E Γ x (sub (pushMany w.args) A) := dom.property ▸ arg.property.conv e
+        return ⟨B,x :: w.args,p.appMany a⟩
+      | _ => refuse .mismatch "expected-function"
+
+def declaration (E : Env) (v : Valid E) (A t : Term) : Eval (PLift (Checks E t A)) := do
+  let level ← universeOf E v (← synthesize E v maxDepth [] A)
+  let actual ← finish (← synthesize E v maxDepth [] t)
+  let .yes h ← convert E v maxDepth actual.val A | refuse .mismatch "result"
+  return ⟨⟨⟨level.val,level.property⟩,actual.property.conv h⟩⟩
+
+end ReplayCheck
 end Oath
