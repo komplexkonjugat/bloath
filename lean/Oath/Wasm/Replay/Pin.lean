@@ -25,8 +25,13 @@ structure Lock where
   witness : Nat
   deriving DecidableEq
 
-def Lock.request (l : Lock) (fn : Bytes) : BIR.Reference.Request :=
-  ⟨fn,fn,l.input,l.result,l.interval,l.witness⟩
+-- The key includes the complete reference image. Read its own entry,
+-- independently of the package that implements the locked function.
+def Lock.referenceName (l : Lock) : Bytes :=
+  ((V31.decodeModule l.reference).bind fun m => m.names.lookup m.entry).getD []
+
+def Lock.request (l : Lock) (name : Bytes) : BIR.Reference.Request :=
+  ⟨l.referenceName,name,l.input,l.result,l.interval,l.witness⟩
 
 def Lock.claim (l : Lock) (fn : Bytes) : Specification :=
   .reference (l.request fn) l.reference
