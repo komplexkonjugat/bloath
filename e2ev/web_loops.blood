@@ -43,14 +43,10 @@ priv fn web_checked(mut g: Dag, w: Wasm, k: u64) -> u64 fails { Refusal } {
     ops.len()
 }
 
-priv fn web_packed(mut g: Dag, w: Wasm, loop_info: PackedLoop) -> u64 fails { Refusal } {
-    let ops = w.functions[w.entry].ops
-    let sig = w.types[w.indices[w.entry]]
-    if sig.args != [32u64] || sig.result != 64 || ops.len() != 135 { fail stop(g, "packed ABI") }
+priv fn packed_steps(mut g: Dag, ops: [WasmOp], loop_info: PackedLoop) fails { Refusal } {
     let size = loop_info.size
     let frame = loop_info.frame
     let pad = frame-size
-    stack_frame(g, w, frame)?
     // Stack reserve, precondition and n<2 exit. The zero-length bypass
     // is infeasible. n=2 returns the initial count without entering p=3.
     let _ = sequence(mut g, ops, 0, [
@@ -77,6 +73,14 @@ priv fn web_packed(mut g: Dag, w: Wasm, loop_info: PackedLoop) -> u64 fails { Re
         32,4,66,2,124,34,4,32,3,88,13,48,11,11,
         32,1,65,frame,106,36,32,2,15,11
     ])?
+}
+
+priv fn web_packed(mut g: Dag, w: Wasm, loop_info: PackedLoop) -> u64 fails { Refusal } {
+    let ops = w.functions[w.entry].ops
+    let sig = w.types[w.indices[w.entry]]
+    if sig.args != [32u64] || sig.result != 64 || ops.len() != 135 { fail stop(g, "packed ABI") }
+    stack_frame(g, w, loop_info.frame)?
+    packed_steps(mut g, ops, loop_info)?
     diagnostic(mut g, w, 130, 5)?
     if ops[131].imm != 0 || ops[134].code != 11 { fail stop(g, "contract continuation") }
     ops.len()
