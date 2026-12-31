@@ -1,0 +1,170 @@
+namespace e2ev
+
+priv struct WebState {
+    pc: u64 = 0, path: u64 = 1
+    locals: Vec<Word>, stack: Vec<Word>
+}
+
+priv fn wasm_tag(g: Dag, code: u64) -> u64 fails { Refusal } {
+    if code >= 69 && code <= 90 {
+        return match (code - 69) % 11 {
+            1 => 21, 2 => 22, 4 => 23, 6 => 25, 8 => 24, 10 => 26,
+            _ => fail stop(g, "signed or unsupported comparison")
+        }
+    }
+    if code >= 106 && code <= 138 {
+        return match (code - 106) % 18 {
+            0 => 0, 1 => 1, 2 => 2, 4 => 3, 6 => 4, 7 => AND, 8 => OR, 9 => XOR,
+            10 => 12, 12 => 13, _ => fail stop(g, "signed or unsupported arithmetic")
+        }
+    }
+    fail stop(g, "unmodeled Wasm instruction")
+}
+
+priv fn web_value(mut g: Dag, mut state: WebState, i: WasmOp) fails { Refusal } {
+    let op = i.code
+    if op == 32 { state.stack.push(state.locals[i.imm].clone()) }
+    else if op is 33 | 34 {
+        let value = state.stack.pop() ?? fail stop(g, "missing local value")
+        if op == 34 { state.stack.push(value.clone()) }
+        state.locals[i.imm] = move value
+    } else if op is 65 | 66 { state.stack.push(literal(i.imm, if op == 65 { 32 } else { 64 })) }
+    else if op is 167 | 173 {
+        let value = state.stack.pop() ?? fail stop(g, "missing conversion value")
+        state.stack.push(resize(value, if op == 167 { 32 } else { 64 }))
+    } else if op == 26 { let _ = state.stack.pop() ?? fail stop(g, "missing drop value") }
+    else if op == 27 {
+        let condition = state.stack.pop() ?? fail stop(g, "missing selector")
+        let no = state.stack.pop() ?? fail stop(g, "missing alternative")
+        let yes = state.stack.pop() ?? fail stop(g, "missing alternative")
+        let cond = nonzero(mut g, condition)?
+        state.stack.push(choose(mut g, cond, yes, no)?)
+    } else if op is 69 | 80 {
+        let value = state.stack.pop() ?? fail stop(g, "missing test")
+        let any = nonzero(mut g, value)?
+        let zero = gate(mut g, XOR, any, 1)?
+        state.stack.push(resize(Word { bits: [zero] }, 32))
+    } else {
+        let tag = wasm_tag(g, op)?
+        let y = state.stack.pop() ?? fail stop(g, "missing right operand")
+        let x = state.stack.pop() ?? fail stop(g, "missing left operand")
+        let result = binary(mut g, tag, x, y, state.path, false)?
+        if tag >= 21 { state.stack.push(resize(result, 32)) }
+        else { state.stack.push(move result) }
+    }
+}
+
+/// The contract-failure helper writes the five diagnostic fields in
+/// order, within the exported trap area, then executes unreachable.
+/// The observable trap is code 5 (BIR tag 4); source text is diagnostic.
+priv fn contract_call(g: Dag, w: Wasm, id: u64, state: WebState) fails { Refusal } {
+    let sig = w.types[w.indices[id]]
+    if sig.args.len() != 2 || sig.args[0] != 32 || sig.args[1] != 32 || sig.result != 0 ||
+        w.trap_pointer >= w.functions.len() || state.stack.len() != 2 ||
+        constant(state.stack[0]).is_none() || constant(state.stack[1]) != .Some(0) {
+        fail stop(g, "unsupported call ABI")
+    }
+    let pointer = w.functions[w.trap_pointer].ops
+    let accessor = w.types[w.indices[w.trap_pointer]]
+    if accessor.args.len() != 0 || accessor.result != 32 || pointer.len() != 2 ||
+        pointer[0].code != 65 || !span(w.pages * 65536, pointer[0].imm, 20) {
+        fail stop(g, "trap area")
+    }
+    let ops = w.functions[id].ops
+    if ops.len() != 17 || ops[15].code != 0 || ops[16].code != 11 { fail stop(g, "unproved call target") }
+    let values = [5u64, 1, 0, 0, 2]
+    for j in 0..5 {
+        let a = ops[3 * j]
+        let v = ops[3 * j + 1]
+        let store = ops[3 * j + 2]
+        if a.code != 65 || a.imm != 0 || v.code != (if j is 1 | 2 { 32 } else { 65 }) ||
+            v.imm != values[j] || store.code != 54 || store.imm != pointer[0].imm + 4 * j {
+            fail stop(g, "trap record mismatch")
+        }
+    }
+}
+
+priv fn take_branch(g: Dag, mut state: WebState, i: WasmOp) fails { Refusal } {
+    state.pc = i.link
+    if i.code == 4 { return }
+    if i.result != 0 {
+        let result = state.stack.pop() ?? fail stop(g, "branch result")
+        if state.stack.len() < i.height { fail stop(g, "branch height") }
+        state.stack.truncate(i.height)
+        state.stack.push(move result)
+    } else {
+        if state.stack.len() < i.height { fail stop(g, "branch height") }
+        state.stack.truncate(i.height)
+    }
+}
+
+priv fn web_compare(mut g: Dag, source: Meaning, input: u64, output: u64, w: Wasm) -> u64 fails { Refusal } {
+    g.stage = .Compare
+    let body = w.functions[w.entry]
+    let sig = w.types[w.indices[w.entry]]
+    g.at = body.ops[0].at
+    g.op = body.ops[0].code
+    let width = if input == 64 { 64u64 } else { 32u64 }
+    if sig.args.len() != 1 || sig.args[0] != width || sig.result != output { fail stop(g, "Wasm signature mismatch") }
+    let start = WebState { locals: [], stack: [] }
+    start.locals.push(argument(mut g, width)?)
+    for j in 1..body.locals.len() { start.locals.push(literal(0, body.locals[j])) }
+    let work: Vec<WebState> = [move start]
+    let visits = Vec.filled(body.ops.len(), false)
+    let complete = 0u64
+    let steps = 0u64
+    while work.len() != 0 {
+        let state = work.pop() ?? fail stop(g, "Wasm worklist")
+        let trap = false
+        while state.pc < body.ops.len() {
+            let i = body.ops[state.pc]
+            g.at = i.at
+            g.op = i.code
+            visits[state.pc] = true
+            state.pc += 1
+            steps += 1
+            if steps > 16384 || work.len() > 32 { fail stop(g, "Wasm path limit") }
+            if i.code is 1 | 2 | 3 | 11 { continue }
+            if i.code == 5 { state.pc = i.link; continue }
+            if i.code is 12 | 15 { take_branch(g, mut state, i)?; continue }
+            if i.code is 4 | 13 {
+                let condition = state.stack.pop() ?? fail stop(g, "branch condition")
+                let predicate = nonzero(mut g, condition)?
+                let edge = split(mut g, state.path, predicate)?
+                check_edge(g, source, edge)?
+                let taken = if i.code == 4 { edge.no } else { edge.yes }
+                let fall = if i.code == 4 { edge.yes } else { edge.no }
+                if taken != 0 {
+                    if fall == 0 { take_branch(g, mut state, i)?; continue }
+                    let other = state.clone()
+                    other.path = taken
+                    take_branch(g, mut other, i)?
+                    work.push(move other)
+                }
+                state.path = fall
+            } else if i.code == 16 {
+                contract_call(g, w, i.imm, state)?
+                if state.pc >= body.ops.len() || body.ops[state.pc].code != 0 { fail stop(g, "missing unreachable") }
+                visits[state.pc] = true
+                trap = true
+                break
+            } else { web_value(mut g, mut state, i)? }
+        }
+        if trap { check_exit(mut g, source, state.path, Word { bits: [] }, true)? }
+        else {
+            if state.stack.len() != 1 { fail stop(g, "result arity") }
+            check_exit(mut g, source, state.path, state.stack[0], false)?
+        }
+        complete = gate(mut g, OR, complete, state.path)?
+    }
+    if complete != 1 { fail stop(g, "unaccounted input") }
+    for j in 0..visits.len() {
+        let i = body.ops[j]
+        if !visits[j] && !(i.code is 5 | 11) {
+            g.at = i.at
+            g.op = i.code
+            fail stop(g, "unvisited instruction")
+        }
+    }
+    body.ops.len()
+}

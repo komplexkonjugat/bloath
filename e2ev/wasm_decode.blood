@@ -11,7 +11,7 @@ priv struct WasmOp {
 priv struct WasmBody { locals: Vec<u64>, ops: Vec<WasmOp> }
 pub struct Wasm {
     types: Vec<Signature>, indices: Vec<u64>, functions: Vec<WasmBody>
-    entry: u64, pages: u64 = 0
+    entry: u64, pages: u64 = 0, trap_pointer: u64 = 256
 }
 
 priv fn wasm_type(mut r: Reader, d: [u8]) -> u64 fails { Refusal } {
@@ -65,6 +65,7 @@ priv fn exports(mut r: Reader, d: [u8], mut w: Wasm, symbol: str) fails { Refusa
         if kind == 0 {
             let id = bounded(mut r, d, w.indices.len())?
             if name == symbol && name != "" { w.entry = id }
+            if name == "__blood_last_trap_ptr" { w.trap_pointer = id }
         } else if kind == 2 && w.pages > 0 { count_is(mut r, d, 0)? }
         else { fail problem(d, .Wasm, at, "unsupported export") }
         names.push(move name)

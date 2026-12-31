@@ -59,3 +59,30 @@ test "value_size has total symbolic source semantics" {
     assert m.returned == 1 && m.trapped == 0
     assert m.value.bits.len() == 64 && m.value.bits[0] == 0 && m.value.bits[1] > 1
 }
+
+priv fn replay_value(bytes: [u8]) -> u64 fails { Refusal } {
+    let s = decode_bir(value_subject())?
+    let g = new_dag()
+    let source = source_meaning(mut g, s)?
+    let w = Wasm { types: [Signature { args: [64], result: 64 }], indices: [0], functions: [], entry: 0 }
+    let r = Reader { stage: .Wasm, end: bytes.len }
+    let body = wasm_body(mut r, bytes, w, w.types[0])?
+    w.functions.push(move body)
+    web_compare(mut g, source, s.input, s.output, w)?
+}
+
+@tag("pure")
+test "value_size real Wasm body and one-bit counterexamples" {
+    let bytes = fixture_hex(["00200042ff018342818490c080027e42a188c290842083421f824201860b"])
+    assert replay_value(bytes)? == 12
+    for index in [4u64, 8, 24] {
+        let changed = bytes.clone()
+        changed[index] ^= 1
+        assert (try replay_value(changed)).is_err()
+    }
+    let altered = bytes.clone()
+    altered[28] = 136
+    assert (try replay_value(altered)).is_err()
+    altered[28] = 255
+    assert (try replay_value(altered)).is_err()
+}

@@ -53,6 +53,7 @@ test "read all five ecosystem translations" provide {
             if ext == "wasm" {
                 let w = decode_wasm(artifact, symbol)?
                 assert w.functions[w.entry].ops.len() > 0
+                assert web_compare(mut g, source, s.input, s.output, w)? == w.functions[w.entry].ops.len()
                 assert (try decode_wasm(artifact, "missing")).is_err()
                 assert (try decode_wasm(artifact[..artifact.len() - 1], symbol)).is_err()
             } else {
