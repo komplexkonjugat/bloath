@@ -1,4 +1,4 @@
-# Which Blood programs can I verify with Bloath 0.8.0?
+# Which Blood programs can I verify with Bloath 0.9.0?
 
 Start with the row closest to your function. Each row describes a combination
 exercised by the linked verifier on Blood 0.0.28 (BIR v33, `oath-bir-v4`).
@@ -14,7 +14,7 @@ to pin the specification outside the implementation.
 | Slice oath | `Library` entry with at least one borrowed view; `[u32]`, `[u32; N]`, `u32` and `u64` parameters; word result | [Bounds, exactness and admission](SLICES.md#separate-safety-from-sortedness) |
 | Safety of a read-only function | Same view types, every represented argument, any normal result | [Search with unrestricted lengths](SLICES.md#prove-safety-for-every-represented-length) |
 | Local safety | Individual arithmetic and index checks in the linked program, including mixed code with I/O, calls, structures and enums | [Inspect local checks](#inspect-local-checks) |
-| Final binary | One closed word entry, a consumer pin and a matching WebAssembly module or Linux x86-64 shared library | [Require a checked translation](OPTIMIZATION.md#require-a-checked-translation) |
+| Final binary | Pure-Blood `bloath-e2ev` (default): single-argument `compose` entries (including the five ecosystem examples) and supported view, record and optional-byte shapes on `toolchain: "0.0.28"`, zero Lean. Optional `bloath-lean` (`OATH_REPLAY=.../bin/oath-replay`): multi-argument `scalar` grounding, independent Lean `--dag`/`--ocv` replay and cross-checking | [Require a checked translation](OPTIMIZATION.md#require-a-checked-translation) |
 
 ### Where verification stops
 

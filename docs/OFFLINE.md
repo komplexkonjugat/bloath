@@ -4,7 +4,7 @@ For Linux x86-64, verify the release archive against a checksum you trust
 before extracting it:
 
 ```sh
-archive=bloath-0.8.0-blood-0.0.28-x86_64-unknown-linux-gnu.tar.gz
+archive=bloath-0.9.0-blood-0.0.28-x86_64-unknown-linux-gnu.tar.gz
 sha256sum -c "$archive.sha256" || exit 1
 tar -xzf "$archive" || exit 1
 cd bloath
@@ -13,7 +13,7 @@ cd bloath
 Run the following checks from that directory. Keep the executable with
 `bin/std-store-oath` and unset `BLOOD_STD_STORE` so it uses the bundled
 library. The archive contains everything needed for standalone Certificate
-Check and source Replay. `--version --json` should report Bloath `0.8.0`, Blood
+Check and source Replay. `--version --json` should report Bloath `0.9.0`, Blood
 `0.0.28` (revision `c3b7430d145ebedb7248e0b92a86780d14c8c211`) and BIR
 version `33`. Regenerate linked Certificates, Counterexamples and caches
 when changing compiler images. When upgrading from a pre-v33 compiler,
@@ -428,12 +428,23 @@ done
 
 ## Independent checks
 
-Release archives include the independent Lean reference checker
-`bin/oath-replay` beside `bin/bloath`. Check the combined proof
-without installing Lean:
+The default release archive `bloath-0.9.0-blood-0.0.28-x86_64-unknown-linux-gnu.tar.gz`
+is pure Blood and ships `bin/bloath` and `bin/bloath-e2ev` with no Lean
+dependency. Verify `bin/bloath-e2ev` runs offline without host tools:
 
 ```sh
-env -i PATH=/nonexistent bin/oath-replay --dag proofs/combined.ogs proofs/combined.ogp
+env -i PATH=/nonexistent bin/bloath-e2ev
+```
+
+It prints `usage: e2ev ...` and exits 2. For optional independent Lean
+cross-checking, download the separate
+`bloath-lean-0.9.0-blood-0.0.28-x86_64-unknown-linux-gnu.tar.gz` archive
+(containing `bin/oath-replay`, `LICENSE` and `README.md`), verify its
+`.sha256` file and extract it beside `bloath/`. Then check the combined
+proof without installing Lean:
+
+```sh
+env -i PATH=/nonexistent ../bloath-lean/bin/oath-replay --dag proofs/combined.ogs proofs/combined.ogp
 ```
 
 `--emit-bir` writes the linked v33 envelope beside an `.ocp`, `.ogp`
@@ -467,11 +478,16 @@ Ordinary source Replay stops at BIR. To check a specific `.wasm` or Linux
 x86-64 `.so`, you also need an independently approved target directory
 (`PIN_DIR`) and a matching delivery (`BUNDLE_DIR`). These are separate
 inputs. The archive's `proofs/` and a `build --translation` capture alone
-cannot supply them. From the extracted archive, run the matching command:
+cannot supply them. From the extracted archive, run the matching command
+using the default pure-Blood `bin/bloath-e2ev` (for single-argument `compose`
+entries, including the ecosystem examples, and supported view/record/option
+shapes on `toolchain: "0.0.28"`), or substitute
+`../bloath-lean/bin/oath-replay` for multi-argument `scalar` grounding and
+optional independent Lean cross-checking:
 
 ```sh
-bin/oath-replay --wasm-ground "$wasm_pin" "$wasm_bundle"
-bin/oath-replay --native-ground "$native_pin" "$native_bundle"
+bin/bloath-e2ev --wasm-ground "$wasm_pin" "$wasm_bundle"
+bin/bloath-e2ev --native-ground "$native_pin" "$native_bundle"
 ```
 
 Inspect the entry, route and installation requirements before using the
@@ -482,8 +498,10 @@ inputs. Only the selected file is covered. For a required project build,
 use `-o NEW_DIR` with
 `--require-translation wasm32 PIN_DIR BUNDLE_DIR` or
 `--require-translation x86_64 PIN_DIR BUNDLE_DIR`. Repeat once for both.
-`--require-translation` looks for `oath-replay` beside `bloath` first,
-then on `PATH`. Setting `OATH_REPLAY` overrides both locations. An empty
+`--require-translation` looks for `bloath-e2ev` beside `bloath` first,
+then sibling `oath-replay`, then `bloath-e2ev` and `oath-replay` on `PATH`.
+Setting `OATH_REPLAY` overrides all default locations (for example,
+`OATH_REPLAY="$PWD/../bloath-lean/bin/oath-replay"`). An empty
 or unusable override fails the check.
 A refused required translation exits 2 and publishes no output.
 See `docs/OPTIMIZATION.md` and the trust table in `docs/PROGRESS.md` in
@@ -502,8 +520,9 @@ bin/bloath replay examples example.naive naive.ocv
 
 `refute` searches and deterministically shrinks a failing input. Blood's
 evaluator confirms the failure. No confirmed input gives `UNKNOWN`.
-The separate `oath-replay --ocv` mode checks the recorded point against
-an independently selected BIR file, binding and policy.
+The separate `oath-replay --ocv` mode (from the optional `bloath-lean` archive)
+checks the recorded point against an independently selected BIR file, binding
+and policy.
 
 In `math/index.proof`, `lookup_build_index` states that a binary range
 lookup on a stable sorted index recovers every matching original record
