@@ -7,6 +7,9 @@ defaultTargets = ["Oath", "Oath.Examples", "oath-replay", "oath-inventory"]
 name = "Oath"
 
 [[lean_lib]]
+name = "OathKernel"
+
+[[lean_lib]]
 name = "Challenge"
 
 [[lean_lib]]
