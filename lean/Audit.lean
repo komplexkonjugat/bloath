@@ -2372,6 +2372,9 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.Source.Scalar.Intervals.valid
 #print axioms Oath.Source.Scalar.Intervals.basic_sound
 #print axioms Oath.Source.Scalar.Intervals.refine_sound
+#print axioms Oath.Source.Linked.count_eq
+#print axioms Oath.Source.Linked.rows_eq
+#print axioms Oath.Source.Linked.decoded
 #print axioms Oath.Source.Scalar.Value.same_eq
 #print axioms Oath.Source.Scalar.Value.shared_eq
 #print axioms Oath.Source.Scalar.Value.mark_shared

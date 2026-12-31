@@ -1,6 +1,6 @@
 import Oath.Source.Scalar.Resolve
 import Oath.Source.Scalar.Intervals
-import Oath.BIR.Generic.Decode
+import Oath.Source.Linked
 import Oath.BIR.Generic.Link
 
 /- Walk each reachable branch of the original linked function. Source
