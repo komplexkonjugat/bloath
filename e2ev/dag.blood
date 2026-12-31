@@ -6,7 +6,8 @@ namespace e2ev
 
 @derive(Copy, Eq, Hash)
 priv struct Node { bit: u64, lo: u64, hi: u64 }
-priv struct Word { bits: Vec<u64> }
+// origin is diagnostic only. The semantic operations use bits exclusively.
+priv struct Word { bits: Vec<u64>, origin: u64 = 0 }
 priv struct Dag {
     nodes: Vec<Node>
     unique: Map<Node, u64>
@@ -85,7 +86,7 @@ priv fn argument(mut g: Dag, width: u64) -> Word fails { Refusal } {
 priv fn resize(x: Word, width: u64) -> Word {
     let bits: Vec<u64> = []
     for i in 0..width { bits.push(if i < x.bits.len() { x.bits[i] } else { 0 }) }
-    Word { bits: move bits }
+    Word { bits: move bits, origin: x.origin }
 }
 
 priv fn constant(x: Word) -> Option<u64> {

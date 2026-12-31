@@ -1,7 +1,7 @@
 namespace e2ev
 
 priv struct WebState {
-    pc: u64 = 0, path: u64 = 1
+    pc: u64 = 0, path: u64 = 1, branch: u64 = 0
     locals: Vec<Word>, stack: Vec<Word>
 }
 
@@ -21,8 +21,9 @@ priv fn wasm_tag(g: Dag, code: u64) -> u64 fails { Refusal } {
     fail stop(g, "unmodeled Wasm instruction")
 }
 
-priv fn web_value(mut g: Dag, mut state: WebState, i: WasmOp) fails { Refusal } {
+priv fn web_value(mut g: Dag, source: Meaning, mut state: WebState, i: WasmOp) fails { Refusal } {
     let op = i.code
+    let origin = i.at
     if op == 32 { state.stack.push(state.locals[i.imm].clone()) }
     else if op is 33 | 34 {
         let value = state.stack.pop() ?? fail stop(g, "missing local value")
@@ -31,6 +32,7 @@ priv fn web_value(mut g: Dag, mut state: WebState, i: WasmOp) fails { Refusal } 
     } else if op is 65 | 66 { state.stack.push(literal(i.imm, if op == 65 { 32 } else { 64 })) }
     else if op is 167 | 173 {
         let value = state.stack.pop() ?? fail stop(g, "missing conversion value")
+        origin = earlier(origin, value.origin)
         state.stack.push(resize(value, if op == 167 { 32 } else { 64 }))
     } else if op == 26 { let _ = state.stack.pop() ?? fail stop(g, "missing drop value") }
     else if op == 27 {
@@ -38,9 +40,11 @@ priv fn web_value(mut g: Dag, mut state: WebState, i: WasmOp) fails { Refusal } 
         let no = state.stack.pop() ?? fail stop(g, "missing alternative")
         let yes = state.stack.pop() ?? fail stop(g, "missing alternative")
         let cond = nonzero(mut g, condition)?
+        origin = earlier(origin, earlier(condition.origin, earlier(yes.origin, no.origin)))
         state.stack.push(choose(mut g, cond, yes, no)?)
     } else if op is 69 | 80 {
         let value = state.stack.pop() ?? fail stop(g, "missing test")
+        origin = earlier(origin, value.origin)
         let any = nonzero(mut g, value)?
         let zero = gate(mut g, XOR, any, 1)?
         state.stack.push(resize(Word { bits: [zero] }, 32))
@@ -48,9 +52,14 @@ priv fn web_value(mut g: Dag, mut state: WebState, i: WasmOp) fails { Refusal } 
         let tag = wasm_tag(g, op)?
         let y = state.stack.pop() ?? fail stop(g, "missing right operand")
         let x = state.stack.pop() ?? fail stop(g, "missing left operand")
+        origin = earlier(origin, earlier(x.origin, y.origin))
         let result = binary(mut g, tag, x, y, state.path, false)?
         if tag >= 21 { state.stack.push(resize(result, 32)) }
         else { state.stack.push(move result) }
+    }
+    if !(op is 26 | 32 | 33 | 34) {
+        let last = state.stack.len() - 1
+        observe(source, mut state.stack[last], origin)
     }
 }
 
@@ -98,7 +107,7 @@ priv fn take_branch(g: Dag, mut state: WebState, i: WasmOp) fails { Refusal } {
     }
 }
 
-priv fn web_compare(mut g: Dag, source: Meaning, input: u64, output: u64, w: Wasm) -> u64 fails { Refusal } {
+priv fn web_compare(mut g: Dag, source: Meaning, input: u64, output: u64, d: [u8], w: Wasm) -> u64 fails { Refusal } {
     g.stage = .Compare
     let body = w.functions[w.entry]
     let sig = w.types[w.indices[w.entry]]
@@ -132,6 +141,7 @@ priv fn web_compare(mut g: Dag, source: Meaning, input: u64, output: u64, w: Was
                 let predicate = nonzero(mut g, condition)?
                 let edge = split(mut g, state.path, predicate)?
                 check_edge(g, source, edge)?
+                if edge.yes != 0 && edge.no != 0 { state.branch = i.at }
                 let taken = if i.code == 4 { edge.no } else { edge.yes }
                 let fall = if i.code == 4 { edge.yes } else { edge.no }
                 if taken != 0 {
@@ -148,12 +158,12 @@ priv fn web_compare(mut g: Dag, source: Meaning, input: u64, output: u64, w: Was
                 visits[state.pc] = true
                 trap = true
                 break
-            } else { web_value(mut g, mut state, i)? }
+            } else { web_value(mut g, source, mut state, i)? }
         }
-        if trap { check_exit(mut g, source, state.path, Word { bits: [] }, true)? }
+        if trap { check_exit(mut g, source, state.path, Word { bits: [] }, true, d, state.branch)? }
         else {
             if state.stack.len() != 1 { fail stop(g, "result arity") }
-            check_exit(mut g, source, state.path, state.stack[0], false)?
+            check_exit(mut g, source, state.path, state.stack[0], false, d, state.branch)?
         }
         complete = gate(mut g, OR, complete, state.path)?
     }

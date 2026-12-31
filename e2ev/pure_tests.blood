@@ -68,7 +68,7 @@ priv fn replay_value(bytes: [u8]) -> u64 fails { Refusal } {
     let r = Reader { stage: .Wasm, end: bytes.len }
     let body = wasm_body(mut r, bytes, w, w.types[0])?
     w.functions.push(move body)
-    web_compare(mut g, source, s.input, s.output, w)?
+    web_compare(mut g, source, s.input, s.output, bytes, w)?
 }
 
 @tag("pure")
@@ -105,7 +105,7 @@ priv fn replay_scalar(bytes: [u8]) -> u64 fails { Refusal } {
         cpu.pc += 1
     }
     let value = reg(g, cpu, 3, 64)?
-    check_exit(mut g, source, 1, value, false)?
+    check_exit(mut g, source, 1, value, false, bytes, 0)?
     cpu.pc
 }
 

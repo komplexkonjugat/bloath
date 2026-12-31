@@ -7,7 +7,7 @@ priv enum Wrapper { Leaf, Reset, Guarded, Contract }
 priv struct Region { first: u64, end: u64, wrapper: Wrapper, trap: u64 = 0 }
 
 priv struct NativeState {
-    pc: u64, path: u64 = 1
+    pc: u64, path: u64 = 1, branch: u64 = 0
     regs: Vec<Word>
     equal: u64 = 0, below: u64 = 0, flags: bool = false
     saved_buffer: u64 = 16
@@ -160,6 +160,17 @@ priv fn native_step(mut g: Dag, mut cpu: NativeState, i: XOp, wrapper: Wrapper) 
     put(g, mut cpu, i.dst, result)?
 }
 
+priv fn operands(cpu: NativeState, i: XOp) -> u64 {
+    let at = i.at
+    if i.src < 16 { at = earlier(at, cpu.regs[i.src].origin) }
+    if i.kind == .Mulx { at = earlier(at, cpu.regs[2].origin) }
+    if (i.kind is .Lea | .Shrx | .Shlx) && i.aux < 16 { at = earlier(at, cpu.regs[i.aux].origin) }
+    if i.dst < 16 && (i.kind is .Add | .Sub | .And | .Or | .Xor | .Mul | .Shl | .Shr | .Inc | .Cmov) {
+        at = earlier(at, cpu.regs[i.dst].origin)
+    }
+    at
+}
+
 priv fn native_compare(mut g: Dag, source: Meaning, output: u64, d: [u8], x: Native, layout: Region) -> u64 fails { Refusal } {
     g.stage = .Compare
     g.at = x.entry.file
@@ -190,6 +201,7 @@ priv fn native_compare(mut g: Dag, source: Meaning, output: u64, d: [u8], x: Nat
                 let predicate = condition(mut g, cpu, i.aux)?
                 let edge = split(mut g, cpu.path, predicate)?
                 check_edge(g, source, edge)?
+                if edge.yes != 0 && edge.no != 0 { cpu.branch = i.at }
                 if edge.yes != 0 {
                     if edge.no == 0 { cpu.pc = i.imm; continue }
                     let other = cpu.clone()
@@ -202,15 +214,18 @@ priv fn native_compare(mut g: Dag, source: Meaning, output: u64, d: [u8], x: Nat
                 if layout.wrapper == .Leaf && (i.dst == 3 || (i.kind == .Mulx && i.aux == 3)) {
                     fail stop(g, "callee-save clobber")
                 }
+                let origin = operands(cpu, i)
                 native_step(mut g, mut cpu, i, layout.wrapper)?
+                if i.dst < 16 && !(i.kind is .Cmp | .Test) { observe(source, mut cpu.regs[i.dst], origin) }
+                if i.kind == .Mulx && i.aux != i.dst { observe(source, mut cpu.regs[i.aux], origin) }
             }
         }
         if cpu.pc == layout.end {
             if layout.wrapper == .Contract && cpu.saved_buffer != 7 { fail stop(g, "jump buffer not restored") }
             let value = reg(g, cpu, if layout.wrapper == .Leaf { 0 } else { 3 }, 64)?
-            check_exit(mut g, source, cpu.path, value, false)?
+            check_exit(mut g, source, cpu.path, value, false, d, cpu.branch)?
         } else {
-            check_exit(mut g, source, cpu.path, Word { bits: [] }, true)?
+            check_exit(mut g, source, cpu.path, Word { bits: [] }, true, d, cpu.branch)?
             caught = true
         }
         complete = gate(mut g, OR, complete, cpu.path)?

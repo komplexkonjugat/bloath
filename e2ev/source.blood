@@ -5,6 +5,7 @@ priv struct Split { incoming: u64, yes: u64, no: u64 }
 priv struct Meaning {
     returned: u64 = 0, trapped: u64 = 0
     value: Word, edges: Vec<Split>
+    values: Map<Vec<u64>, bool>
     steps: u64 = 0
 }
 
@@ -22,13 +23,30 @@ priv fn check_edge(g: Dag, source: Meaning, edge: Split) fails { Refusal } {
     fail stop(g, "branch partitions differ")
 }
 
-priv fn check_exit(mut g: Dag, source: Meaning, path: u64, value: Word, trap: bool) fails { Refusal } {
+/// Diagnostics follow only the operands used by a failing result. A
+/// machine expression that rejoins the BIR DAG resets the origin, even
+/// if its lowering took several instructions. This never grants a verdict.
+priv fn earlier(a: u64, b: u64) -> u64 {
+    if b == 0 || (a != 0 && a < b) { a } else { b }
+}
+
+priv fn observe(source: Meaning, mut word: Word, origin: u64) {
+    word.origin = if source.values.lookup(word.bits).is_some() { 0 } else { origin }
+}
+
+priv fn check_exit(mut g: Dag, source: Meaning, path: u64, value: Word, trap: bool,
+                   d: [u8], branch: u64) fails { Refusal } {
     let allowed = if trap { source.trapped } else { source.returned }
-    if gate(mut g, AND, path, allowed)? != path { fail stop(g, "return/trap edge mismatch") }
+    if gate(mut g, AND, path, allowed)? != path {
+        fail problem(d, .Compare, if branch == 0 { g.at } else { branch }, "return/trap edge mismatch")
+    }
     if !trap {
         if source.value.bits.len() != value.bits.len() { fail stop(g, "result width") }
         let diff = compare(mut g, 22, source.value, value)?
-        if gate(mut g, AND, path, diff)? != 0 { fail stop(g, "return expression mismatch") }
+        if gate(mut g, AND, path, diff)? != 0 {
+            let at = if value.origin != 0 { value.origin } else if branch != 0 { branch } else { g.at }
+            fail problem(d, .Compare, at, "return expression mismatch")
+        }
     }
 }
 
@@ -80,7 +98,7 @@ priv fn source_meaning(mut g: Dag, s: Subject) -> Meaning fails { Refusal } {
         regs: Vec.filled(s.regs.len(), Word { bits: [] }) }
     start.slots[0] = argument(mut g, s.input)?
     let work: Vec<SourceState> = [move start]
-    let result = Meaning { value: literal(0, s.output), edges: [] }
+    let result = Meaning { value: literal(0, s.output), edges: [], values: Map.new<Vec<u64>, bool>() }
     let visited = Vec.filled(s.blocks.len(), false)
     while work.len() > 0 {
         let state = work.pop() ?? fail stop(g, "source worklist")
@@ -88,7 +106,10 @@ priv fn source_meaning(mut g: Dag, s: Subject) -> Meaning fails { Refusal } {
         visited[state.pc] = true
         result.steps += b.rows.len() + 1
         if work.len() > 32 || result.steps > 8192 { fail stop(g, "source path limit") }
-        for row in b.rows { source_step(mut g, mut state, s, row)? }
+        for row in b.rows {
+            source_step(mut g, mut state, s, row)?
+            if row.op != 35 { result.values.insert(state.regs[row.dst].bits.clone(), true) }
+        }
         g.at = b.at
         g.op = b.exit
         if b.exit == 0 {

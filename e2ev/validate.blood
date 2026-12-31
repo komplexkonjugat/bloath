@@ -30,7 +30,7 @@ priv fn compare_pair(bir: [u8], artifact: [u8], symbol: str, route: Route) -> u6
     let source = source_meaning(mut g, s)?
     if route == .Wasm32 {
         let w = decode_wasm(artifact, symbol)?
-        return web_compare(mut g, source, s.input, s.output, w)?
+        return web_compare(mut g, source, s.input, s.output, artifact, w)?
     }
     let x = decode_x64(artifact, symbol)?
     let layout = native_layout(artifact, x)?
@@ -40,7 +40,8 @@ priv fn compare_pair(bir: [u8], artifact: [u8], symbol: str, route: Route) -> u6
 /// Count static instructions in the selected export, excluding callees.
 /// Failure identifies the first failed check. BIR/source offsets point
 /// into the subject; all others point into the artifact. A symbolic
-/// mismatch is reported at its comparison point.
+/// mismatch identifies the failing control edge or the first unmatched
+/// instruction feeding the result. Opcode is the first encoded byte.
 pub fn validate(bir: [u8], artifact: [u8], symbol: str, route: Route) -> Receipt {
     let instructions = compare_pair(bir, artifact, symbol, route) catch {
         Refusal { stage, offset, opcode, reason } => {
