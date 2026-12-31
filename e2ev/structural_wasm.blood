@@ -1,0 +1,156 @@
+/// Structural single-function module: private one-page memory, a trap
+/// record writer, a stack pointer and a dispatcher over BIR blocks.
+/// The selected function has the wide i64 ABI, even for narrow inputs.
+namespace e2ev
+
+priv fn ImageBytes.unsigned(mut w: ImageBytes, value: u64) {
+    let n = value
+    while n >= 128 {
+        w.data.push(((n & 127) | 128).to_u8())
+        n >>= 7
+    }
+    w.data.push(n.to_u8())
+}
+
+priv fn ImageBytes.i64const(mut w: ImageBytes, value: u64) {
+    w.data.push(0x42)
+    let sign = value >> 63
+    let n = value
+    while true {
+        let b = n & 127
+        n >>= 7
+        if sign != 0 { n |= 0xfe00_0000_0000_0000 }
+        if (n == 0 && b < 64) || (n == std.u64.MAX && b >= 64) {
+            w.data.push(b.to_u8())
+            return
+        }
+        w.data.push((b | 128).to_u8())
+    }
+}
+
+priv fn ImageBytes.sized(mut w: ImageBytes, data: [u8]) {
+    w.unsigned(data.len)
+    w.emit(data)
+}
+
+priv fn ImageBytes.local(mut w: ImageBytes, id: u64, save: bool = false) {
+    w.data.push(if save { 0x21 } else { 0x20 })
+    w.unsigned(id)
+}
+
+priv fn ImageBytes.report(mut w: ImageBytes, code: u64, pc: u64) {
+    w.i64const(code)
+    w.i64const(pc)
+    w.i64const(0)
+    w.emit([0x10,0,0])
+}
+
+priv fn ImageBytes.cut(mut w: ImageBytes, width: u64) {
+    if width < 64 { w.i64const(1u64 << width); w.data.push(0x82) }
+}
+
+priv fn ImageBytes.web_op(mut w: ImageBytes, i: Row, slots: u64, width: u64, pc: u64) fails { Refusal } {
+    let tag = plain_tag(i.tag)
+    let code = match tag {
+        0 => 0x7cu8, 1 => 0x7d, 2 => 0x7e, 3 => 0x80, 4 => 0x82,
+        9 => 0x83, 10 => 0x84, 11 => 0x85, 12 => 0x86, 13 => 0x88,
+        21 => 0x51, 22 => 0x52, 23 => 0x54, 24 => 0x58, 25 => 0x56, 26 => 0x5a,
+        _ => fail ground_error("structural Wasm arithmetic")
+    }
+    if i.tag is 12 | 13 {
+        w.local(slots+i.y)
+        w.i64const(width)
+        w.emit([0x5a,0xad,0xa7,4,0x40])
+        w.report(3,pc)
+        w.data.push(11)
+    } else if i.tag <= 4 { fail ground_error("unsupported structural checked arithmetic") }
+    w.local(slots+i.x)
+    w.local(slots+i.y)
+    w.data.push(code)
+    if tag >= 21 { w.data.push(0xad) }
+    else if !(tag is 9 | 10 | 11) { w.cut(width) }
+}
+
+priv fn structural_body(s: Subject) -> Vec<u8> fails { Refusal } {
+    let bad = ground_error("structural Wasm layout")
+    let slots = s.slots.len()
+    let label = slots+s.regs.len()
+    if s.platform != WEB || s.abi != 2 || s.args.len() != 1 || s.input > 64 || s.output > 64 ||
+        s.slots.any(|x| x > 64) || s.regs.any(|x| x > 64) { fail bad }
+    let w = ImageBytes {}
+    w.data.push(1)
+    w.unsigned(label)
+    w.emit([0x7e,0x23,0,0x42,0,0x51,4,0x40,0,11])
+    if s.input == 64 { w.emit([0x41,0]) }
+    else {
+        w.local(0)
+        w.i64const(1u64 << s.input)
+        w.data.push(0x5a)
+    }
+    w.emit([4,0x40])
+    w.report(5,0xffff_ffff)
+    w.emit([11,0x23,0,0x42,0,0x7d,0x24,0,3,0x40])
+    for k in 0..s.blocks.len() {
+        let b = s.blocks[k]
+        w.local(label)
+        w.i64const(k)
+        w.emit([0x51,4,0x40])
+        for pc in 0..b.rows.len() {
+            let i = b.rows[pc]
+            if i.projection != 0 { fail bad }
+            match i.op {
+                0 => w.i64const(i.x)
+                34 | 37 => w.local(i.x)
+                3 | 35 => w.local(slots+i.x)
+                6 if i.tag == 1 => { w.local(slots+i.x); w.cut(s.regs[i.dst]) }
+                5 => w.web_op(i,slots,s.regs[i.x],pc)?
+                _ => fail bad
+            }
+            w.local(if i.op == 35 { i.dst } else { slots+i.dst },true)
+            w.data.push(1)
+        }
+        if b.exit <= 1 {
+            w.i64const(b.yes)
+            if b.exit == 1 {
+                w.i64const(b.no)
+                w.local(slots+b.reg)
+                w.emit([0xa7,0x1b])
+            }
+            w.local(label,true)
+            w.emit([12,1])
+        } else if b.exit == 3 {
+            w.emit([0x23,0,0x42,0,0x7c,0x24,0])
+            w.local(slots+b.reg)
+            w.data.push(15)
+        } else if b.exit == 4 { w.report(b.reg+1,b.rows.len()) }
+        else { fail bad }
+        w.data.push(11)
+    }
+    w.emit([0,11,0,11])
+    move w.data
+}
+
+priv fn structural_wasm(s: Subject) -> Vec<u8> fails { Refusal } {
+    let file = ImageBytes {}
+    file.emit([0,0x61,0x73,0x6d,1,0,0,0])
+    // Three signatures, no imports, two definitions, fixed memory and
+    // the initial stack pointer. The first type is reserved for services.
+    file.emit([1,20,3,0x60,3,0x7e,0x7e,0x7e,1,0x7e,0x60,3,0x7e,0x7e,0x7e,1,0x7e,
+        0x60,1,0x7e,1,0x7e,2,1,0,3,3,2,1,2,5,4,1,1,1,1,6,8,1,0x7e,1,0x42,0x80,0x80,4,11])
+    let exports = ImageBytes {}
+    exports.data.push(2)
+    exports.sized(std.bytes.of_str(s.symbol))
+    exports.emit([0,1,6,109,101,109,111,114,121,2,0])
+    file.data.push(7)
+    file.sized(exports.data)
+    let code = ImageBytes {}
+    code.data.push(2)
+    // Poison this instance, write (code, pc, definition, reserved), trap.
+    code.sized([1,1,0x7e,0x42,0,0x24,0,0x41,0,0x20,0,0xa7,0x36,2,0,
+        0x41,4,0x20,1,0xa7,0x36,2,0,0x41,8,0x20,2,0xa7,0x36,2,0,
+        0x41,12,0x41,0,0x36,2,0,0,11])
+    code.sized(structural_body(s)?)
+    file.data.push(10)
+    file.sized(code.data)
+    move file.data
+}

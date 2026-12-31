@@ -207,10 +207,18 @@ priv fn siblings(old: [u8], new: [u8], entry: u64) fails { Refusal } {
 }
 
 priv fn ground_artifact(d: Delivery, web: bool, bound: BoundWord, hint: Option<str>) fails { Refusal } {
-    if d.header[5] != "llvm" { fail ground_error("unsupported ground route") }
     let symbol = d.header[3]
     let entry = d.bytes(if web { "entry.wasm" } else { "entry.so" })?
     let optimized = d.bytes("optimized.bir")?
+    if d.header[5] == "structural" {
+        if hint.is_some() || d.files.lookup(if web { "declined.wasm" } else { "declined.so" }).is_some() {
+            fail ground_error("unsupported structural retry or sidecar")
+        }
+        let s = decode_bir(optimized)?
+        let expected = if web { structural_wasm(s)? } else { structural_x64(s)? }
+        if expected != entry { fail ground_error("structural image mismatch") }
+        return
+    }
     let index = ""
     if web {
         let baseline = d.bytes("baseline.wasm")?
