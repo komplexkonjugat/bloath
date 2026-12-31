@@ -94,6 +94,43 @@ pub fn frame_facts(base: ReadRecord, left: Vec<Change>, right: Vec<Change>) -> O
     .Some(move facts)
 }
 
+/// One already established value equality per changed field. The fact
+/// number is local to this frame, in the same antecedent as the base.
+@derive(Copy)
+pub struct FieldPort { pub field: u64, pub lhs: u16, pub rhs: u16, pub fact: u16 }
+pub struct FrameExtension { pub nodes: Vec<Descriptor>, pub facts: Vec<WireRow> }
+
+/// Append a common base and a right-associated product of changed values.
+/// The returned rows precede the request and answer respectively. They
+/// carry no authority until replay of the entire frame, including ports.
+pub fn frame_extension(domain: u16, base: u16, nodes: u64, facts: u64,
+                       keys: Vec<FrameFact>, ports: Vec<FieldPort>) -> Option<FrameExtension> {
+    let k = ports.len()
+    if k > CAP || nodes > CAP || facts > CAP || nodes+facts+4*k+4 > CAP ||
+        base.to_u64() >= nodes || domain.to_u64() >= nodes ||
+        keys.len() != k+1 || keys[0] != .Base { return .None }
+    let terms: Vec<Descriptor> = [Descriptor { row: WireRow { op: 9, a: base, b: base } }]
+    let log: Vec<WireRow> = [WireRow { op: 36, a: domain, b: nodes.to_u16() }]
+    let l = base
+    let r = base
+    for i in 0..k {
+        let j = k-1-i
+        let p = ports[j]
+        if keys[j+1] != .Changed(p.field) || (j > 0 && ports[j-1].field >= p.field) ||
+            p.lhs.to_u64() >= nodes || p.rhs.to_u64() >= nodes || p.fact.to_u64() >= facts {
+            return .None
+        }
+        let n = (nodes+terms.len()).to_u16()
+        terms.push(Descriptor { row: WireRow { op: 2, a: p.lhs, b: l } })
+        terms.push(Descriptor { row: WireRow { op: 2, a: p.rhs, b: r } })
+        l = n
+        r = n+1
+        terms.push(Descriptor { row: WireRow { op: 9, a: l, b: r } })
+        log.push(WireRow { op: 71, a: domain, b: n+2, c: p.fact, d: (facts+i).to_u16() })
+    }
+    .Some(FrameExtension { nodes: move terms, facts: move log })
+}
+
 @derive(Copy, Eq)
 pub enum ReadType { Bool, U8, U64, Bytes, Str, Report, OptionByte, OptionWord, U16, U32 }
 

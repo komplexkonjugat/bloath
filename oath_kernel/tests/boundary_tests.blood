@@ -81,3 +81,44 @@ test "Report reconstruction needs one base and one fact for each changed field" 
     a[1].field = 8
     assert frame_facts(r,a,a).is_none()
 }
+
+// Project two count fields, then extend the already proved equalities.
+// The untouched Report tail is an arbitrary value in variable 2.
+fn framed_report(bad: bool) -> Option<Streams> {
+    let r = report_record(1,2,3)
+    let a: Vec<Change> = [Change { field: 3, value: .Count(4) },Change { field: 5, value: .Count(8) }]
+    let keys = frame_facts(r,a,a) ?? return .None
+    let ports: Vec<FieldPort> = [FieldPort { field: 3, lhs: 6, rhs: 1, fact: 0 },
+                                 FieldPort { field: 5, lhs: 8, rhs: 2, fact: 1 }]
+    let ext = frame_extension(4,3,10,2,keys,ports) ?? return .None
+    if ext.nodes.len() != 7 || ext.facts.len() != 3 { return .None }
+    let nodes: Vec<Descriptor> = []
+    let rows: Vec<WireRow> = [WireRow { op: 0 },WireRow { op: 1 },WireRow { op: 1, a: 1 },
+        WireRow { op: 1, a: 2 },WireRow { op: 7 },WireRow { op: 2, a: 1, b: 2 },
+        WireRow { op: 3, a: 5 },WireRow { op: 9, a: 6, b: 1 },
+        WireRow { op: 4, a: 5 },WireRow { op: 9, a: 8, b: 2 }]
+    for row in rows { nodes.push(Descriptor { row }) }
+    nodes.append_move(move ext.nodes)
+    let f = PublicFrame { nodes: move nodes, domain: 4, observation: 16, subject: 0 }
+    let s = Slice.Report.bind_slice() ?? return .None
+    s.linked.push(std.bytes.of_str("Report;frame(3,5)"))
+    let j = encode_job(s,[PublicModule { frames: [move f] }]) ?? return .None
+    let log: Vec<WireRow> = [WireRow { op: 38, a: 4, b: 7 },WireRow { op: 38, a: 4, b: 9 }]
+    log.append_move(move ext.facts)
+    log.push(WireRow { op: 31, a: 4 })
+    if bad { log[4].c = 1 }
+    let proof = encode_payloads([move log]) ?? return .None
+    .Some(Streams { pin: move j.consumer_pin, proof: move proof })
+}
+
+test "Report frame replays one base equality plus two fork congruences" {
+    let x = framed_report(false) ?? fail std.Malformed { at: 0 }
+    let y = framed_report(true) ?? fail std.Malformed { at: 1 }
+    assert check_graph(WORK_CAP,x.pin.view_of(),x.proof.view_of()) == .Accepted([])
+    assert check_graph(WORK_CAP,y.pin.view_of(),y.proof.view_of()) == .Refused
+    let none = frame_extension(4,3,10,0,[.Base],[]) ?? fail std.Malformed { at: 2 }
+    assert none.facts.len() == 1 && none.facts[0].op == 36
+    let ports: Vec<FieldPort> = [FieldPort { field: 5, lhs: 8, rhs: 2, fact: 1 }]
+    assert frame_extension(4,3,10,2,[.Base,.Changed(3)],ports).is_none()
+    assert frame_extension(4,3,10,1,[.Base,.Changed(5)],ports).is_none()
+}

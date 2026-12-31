@@ -108,6 +108,49 @@ theorem sparse {F : Nat → Type} (base x y : ∀ i, F i) (keys : List Nat)
     exact h ((of_decide_eq_true eq).symm ▸ mem)
   · rw [frameFacts,List.length_cons,List.length_map]
 
+structure FieldPort where
+  field : Nat
+  lhs : Nat
+  rhs : Nat
+  fact : Nat
+
+def frameNodes (base nodes : Nat) (ports : List FieldPort) : List Row :=
+  {op:=9,a:=base,b:=base} :: ports.reverse.zipIdx.flatMap fun (p,i) =>
+    let n := nodes+1+3*i
+    [{op:=2,a:=p.lhs,b:=if i = 0 then base else n-3},
+     {op:=2,a:=p.rhs,b:=if i = 0 then base else n-2},
+     {op:=9,a:=n,b:=n+1}]
+
+def frameProof (domain nodes facts : Nat) (ports : List FieldPort) : List Row :=
+  {op:=36,a:=domain,b:=nodes} :: ports.reverse.zipIdx.map fun (p,i) =>
+    {op:=71,a:=domain,b:=nodes+3*(i+1),c:=p.fact,d:=facts+i}
+
+def product (base : Tree) (value : Nat → Tree) (address : FieldPort → Nat) :
+    List FieldPort → Tree
+  | [] => base
+  | p::ps => .fork (value (address p)) (product base value address ps)
+
+-- This counts the added proof suffix only. Each referenced field equality
+-- must have been derived in the prefix, under the same antecedent.
+theorem frame_cost (domain base nodes facts : Nat) (ports : List FieldPort)
+    (value : Nat → Tree) (proved : ∀ p ∈ ports, value p.lhs = value p.rhs) :
+    product (value base) value FieldPort.lhs ports = product (value base) value FieldPort.rhs ports ∧
+    (frameProof domain nodes facts ports).length = ports.length + 1 ∧
+    (frameNodes base nodes ports).length = 3*ports.length + 1 := by
+  refine ⟨?_,?_,?_⟩
+  · induction ports with
+    | nil => rfl
+    | cons p ps ih =>
+      rw [product,product,proved p List.mem_cons_self,ih (fun _ m => proved _ (List.mem_cons_of_mem _ m))]
+  · rw [frameProof,List.length_cons,List.length_map,List.length_zipIdx,List.length_reverse]
+  · have triples {α : Type} (f : α → List Row) (three : ∀ a, (f a).length = 3) (xs : List α) :
+        (xs.flatMap f).length = 3*xs.length := by
+      induction xs with
+      | nil => rfl
+      | cons x xs ih =>
+        rw [List.flatMap_cons,List.length_append,three,ih,List.length_cons,Nat.mul_succ,Nat.add_comm]
+    rw [frameNodes,List.length_cons,triples _ (by intro; rfl),List.length_zipIdx,List.length_reverse]
+
 inductive Ty where
   | bool | u8 | u64 | bytes | str | report | optionByte | optionWord | u16 | u32
 

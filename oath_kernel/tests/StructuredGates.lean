@@ -34,6 +34,11 @@ fn actual(k: Example, x: u64) -> Option<(u64,u64)> {
 }
 
 fn fixtures() -> u8 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let frame = framed_report(false) ?? return 13
+    let changed = framed_report(true) ?? return 14
+    std.sys.Fs.write_atomic("frame.pin",frame.pin.view_of())?
+    std.sys.Fs.write_atomic("frame.ok",frame.proof.view_of())?
+    std.sys.Fs.write_atomic("frame.bad",changed.proof.view_of())?
     let id = 0u64
     for k in slices() {
         for compact in [false,true] {
@@ -154,6 +159,21 @@ private def structured (dir : System.FilePath) : IO Unit := do
         unless (Structured.inspect peer compact workCap raw).isNone do
           throw (IO.userError "different subject accepted an identical residual")
 
+private def framing (dir : System.FilePath) : IO Unit := do
+  let ports : List Boundary.FieldPort := [⟨3,6,1,0⟩,⟨5,8,2,1⟩]
+  let nodes : List Row := [{op:=0},{op:=1},{op:=1,a:=1},{op:=1,a:=2},{op:=7},
+    {op:=2,a:=1,b:=2},{op:=3,a:=5},{op:=9,a:=6,b:=1},{op:=4,a:=5},{op:=9,a:=8,b:=2}]
+  let facts : List Row := [{op:=38,a:=4,b:=7},{op:=38,a:=4,b:=9}]
+  let pin := Job.singlePin (nodes ++ Boundary.frameNodes 3 10 ports ++ [({op:=17,a:=4,b:=16} : Row)])
+  let suffix := Boundary.frameProof 4 10 2 ports
+  let proof := Job.singleProof (facts ++ suffix ++ [({op:=31,a:=4} : Row)])
+  let bad := (← IO.FS.readBinFile (dir / "frame.bad")).data.toList
+  unless suffix.length == 3 && pin == (← IO.FS.readBinFile (dir / "frame.pin")).data.toList &&
+      proof == (← IO.FS.readBinFile (dir / "frame.ok")).data.toList &&
+      verdict workCap pin proof == some [] && (checkGraph workCap pin bad).isNone do
+    throw (IO.userError "Report frame or changed proof dependency")
+  IO.println "Report sparse frame: 2 field equalities + 3 framing facts; wrong dependency refused"
+
 private def normalized (dir : System.FilePath) : IO Unit := do
   for (k,i) in Normalized.examples.zipIdx do
     let some s := Normalized.subject k | throw (IO.userError "normalized admission")
@@ -216,6 +236,7 @@ def main (args : List String) : IO Unit := IO.FS.withTempDir fun dir => do
     | [path] => pure (some (System.FilePath.mk path))
     | _ => throw (IO.userError "expected at most one slots_of source directory")
   fixtures dir slots
+  framing dir
   structured dir
   normalized dir
   distinguish dir
