@@ -8,6 +8,7 @@ fn library_digest(name: str) -> Option<str> {
         "access" => "9be352ef2fa794454b2ad779301426eff27a8ab991cde3a8251c8cc565c9dc15"
         "addition" => "619563cccff35703f37dafe9644c534b4b0fb632dfc775bd3c8e12196f228b7c"
         "binary" => "e1f7c1914d2ae2fa5f34303d7bb54c6f83a29e01603ccfbde24065da4f33419e"
+        "bitfold" => "533351d04f1bd37846abe38603ae3e9635922fd21ed01a3a0b4cb829548beb08"
         "bits" => "2759efa8676ea0c0c0c6375b4ff6d535bfcd4596f03a883ac74e56ca562ffebd"
         "boundary" => "75b081ff5e0f482d9700986367b78f277bffdafb043cdb5d5515b10bea0c2423"
         "bridge" => "38df57e06b27a60a77b59567a264b712c9264b5b02c5760df079c07b4dbc3bb7"
