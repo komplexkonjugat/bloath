@@ -110,6 +110,48 @@ private def sharedWord : IO Unit := do
   require "shared operand binding" (!Oath.Source.Scalar.check s bad && !Oath.Source.Control.check s bad &&
     !checkWords s bad [64])
 
+open Oath.Source.Scalar in
+private def lastValue : Tree → Option Value
+  | .perform _ _ _ k => lastValue (k ())
+  | .ret v => some v
+  | _ => none
+
+-- Each right hand side uses the previous version twice. The two
+-- prefixes are computed separately. In the unequal case the first
+-- difference is after the whole shared prefix.
+private def twins (cmd : String) (dir : System.FilePath) : IO Unit := do
+  for (name,n,extra,nodes,answer) in [("twin30",30,"",93,0),
+      ("ne_twin24",24,"a = a ^ 1\nb = b ^ 2\n",77,1)] do
+    let path := (dir / (name ++ ".blood")).toString
+    let steps := (List.range n).map fun i =>
+      s!"a = a ^ (a >> {i+1})\nb = b ^ (b >> {i+1})\n"
+    IO.FS.writeFile path (s!"namespace example\npub fn {name}(x: u64) -> u64 " ++
+      "{\nlet a = x\nlet b = x\n" ++ String.join steps ++ extra ++ "(a ^ b) >> 1\n}\n")
+    let s ← direct path "example" name
+    let wire ← link cmd path "example" name (dir / name) false
+    require s!"{name}: linked operands" (Oath.Source.Scalar.check s wire &&
+      Oath.Source.Control.check s wire && checkWords s wire [64])
+    let some f := Oath.Source.Scalar.source s | throw (IO.userError name)
+    let some v@(.app _ (.app _ a b) _) := lastValue f.tree | throw (IO.userError name)
+    require s!"{name}: equality, distinct nodes and result"
+      (decide (a = b) == extra.isEmpty && (v.collect []).length == nodes &&
+       f.eval .contract (fun _ => 5) == some (.returned answer))
+
+-- These are evaluator checks. The expanded straight-line BIR can exceed
+-- the separate step budgets of the validators.
+private def wide : IO Unit := do
+  for n in [800,2000] do
+    let steps := (List.range n).map fun i => s!"v = v ^ {i+1}\n"
+    let code := "namespace example\npub fn wide(x: u64) -> u64 {\nlet v = x\n" ++
+      String.join steps ++ "v\n}\n"
+    let s : Selection := ⟨.linux64,⟨[],[bytes "example",bytes "wide"]⟩,[],[("input.blood",bytes code)]⟩
+    let some f := Oath.Source.Scalar.source s | throw (IO.userError s!"wide{n}: source")
+    let some v := lastValue f.tree | throw (IO.userError s!"wide{n}: result")
+    let bounds := Oath.Source.Scalar.Intervals.interval [] v
+    require s!"wide{n}: evaluation, distinct nodes and interval"
+      (f.eval .contract (fun _ => 5) == some (.returned (5 ^^^ n)) &&
+       (v.collect []).length == 2*n+1 && bounds.lo == 0 && bounds.hi == 2^64-1)
+
 private def source (mode : Oath.BIR.Mode) : Nat → Oath.Source.Aggregate.State → Option Result
   | _,.stop (.returned (.word v)) => some (.word v)
   | _,.stop (.trap _ k o) => some (.trap k o)
@@ -342,6 +384,7 @@ private def fixtures (cmd : String) (dir : System.FilePath) : IO Unit := do
 def tests : IO Unit := IO.FS.withTempDir fun dir => do
   inequalities
   sharedWord
+  wide
   for (path,ns,name,r) in [("scalars","scalar","ordered",Route.scalar),
       ("control","control","caller",.control),("memory","memory","fixed",.aggregate),
       ("numeric/lanes","numbers","lanes",.numeric)] do
@@ -351,13 +394,14 @@ def tests : IO Unit := IO.FS.withTempDir fun dir => do
   let override ← IO.getEnv "OATH_BLOOD"
   let cmd := override.getD "../build/bin/blood-oath"
   if override.isSome || (← System.FilePath.pathExists cmd) then
+    twins cmd dir
     inferredGuards cmd dir
     forgedGuards cmd dir
     releases cmd dir
     latches cmd dir
     neutral cmd dir
     fixtures cmd dir
-    IO.println "Checked shared word composition, seven inferred links, nine forged guards, three release edits, three latches and ten live lowerings"
+    IO.println "Checked shared word composition, two twin links, two wide evaluations, seven inferred links, nine forged guards, three release edits, three latches and ten live lowerings"
   else IO.println "Checked source composition on five frozen links including shared word operands"
 
 end Checks.Source.ComposeTests
