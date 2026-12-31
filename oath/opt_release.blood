@@ -90,8 +90,8 @@ fn corresponds(p: Program, src: [u8], release: WireImage, symbol: str) fails { P
 priv fn release_map(m: compiler.BirModule, types: Vec<compiler.BirTypeNode>, refs: Vec<blood.link.DefRef>)
     -> compiler.BirIdMap fails { Problem }
 {
-    let bad = Problem { why: "ambiguous release type or symbol relocation" }
-    let missing = Problem { why: "missing release type or symbol relocation" }
+    let bad = ground_problem(.Relocation,"ambiguous release type or symbol relocation")
+    let missing = ground_problem(.Relocation,"missing release type or symbol relocation")
     if refs.len() == 0 || types.len() == 0 || refs.len() > m.refs.len() || types.len() > m.types.len() { fail missing }
     let map = compiler.BirIdMap { regs: [], slots: [], types: Vec.filled(m.types.len(),std.u32.MAX),
                                   defs: Vec.filled(m.refs.len(),std.u32.MAX) }
@@ -107,7 +107,7 @@ priv fn release_map(m: compiler.BirModule, types: Vec<compiler.BirTypeNode>, ref
             .Slice { elem } => .Slice { elem: ids.get_cloned(elem.to_u64()) ?? fail missing }
             .Array { elem, len } => .Array { elem: ids.get_cloned(elem.to_u64()) ?? fail missing, len }
             .Tuple { items } => .Tuple { items: [ids.get_cloned(t.to_u64()) ?? fail missing for t in items] }
-            _ => fail Problem { why: "unsupported release type relocation" }
+            _ => fail ground_problem(.Relocation,"unsupported release type relocation")
         }
         let id = linked.get_cloned(value) ?? fail missing
         if map.types[id.to_u64()] != std.u32.MAX { fail bad }
@@ -133,7 +133,7 @@ fn match_unit(release: WireImage, u: compiler.UnitInput, refs: Vec<blood.link.De
               runtime: compiler.RtMode = .Library) fails { Problem } {
     let m = release.wire.module
     let f = m.functions[release.entry_frame].function
-    let bad = Problem { why: "release frame differs from the direct unit" }
+    let bad = ground_problem(.Relocation,"release frame differs from the direct unit")
     if u.target != release.wire.target || blood.codec.pack(u.rt_mode) != blood.codec.pack(runtime) ||
        u.unchecked_bounds || counted_or_extended(u) || f.def != m.entry { fail bad }
     let map = release_map(m,u.types,refs)?

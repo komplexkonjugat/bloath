@@ -1,6 +1,23 @@
 /// Binding checks run independently of the installed compiler.
 namespace oath
 
+test "ground replay preserves combined rejections and only attributes specific diagnostics" {
+    let profile = "wasm-ground"
+    let prefix = "REJECTED ($profile): "
+    let why = "subject, digest, witness, translation or installation mismatch"
+    let combined = checker_rejection(profile,"$prefix$why\n")
+    assert combined.ground == .Some(.Checker) && combined.why == "$prefix$why"
+    assert checker_rejection(profile,"REJECTED (native-ground): missing witness").ground == .Some(.Checker)
+    assert checker_rejection(profile,"${prefix}missing witness\n").ground == .Some(.Witness)
+    assert checker_rejection(profile,"${prefix}digest length\n").ground == .Some(.Digest)
+    assert checker_rejection(profile,"${prefix}source closure or ABI\n").ground == .Some(.Source)
+    let row = GroundTarget { target: GROUND_WEB }
+    row.finish("",.Some(.Checker))
+    assert row.status == "UNKNOWN" && row.stage == "checker"
+    row.finish("")
+    assert row.status == "VALIDATED" && row.stage == "" && row.reason == ""
+}
+
 test "an explicit oath-replay selection never falls back to the sibling" provide {
     std.sys.SystemEnv, std.sys.SystemFs
 } {

@@ -19,10 +19,10 @@ test "release relocation distinguishes element identities and refuses duplicate 
     let map = release_map(m,direct,refs)?
     assert map.types[start] == 3 && map.types[start+1] == 2 && map.defs[m.entry.to_u64()] == 0
     m.refs.push(.Callee { sym })
-    assert (try release_map(m,direct,refs)) is .Err(e) && e.why.contains("ambiguous")
+    assert (try release_map(m,direct,refs)) is .Err(e) && e.ground == .Some(.Relocation) && e.why.contains("ambiguous")
     let _ = m.refs.pop()?
     m.types.push(.Array { elem: a, len: 2 })
-    assert (try release_map(m,direct,refs)) is .Err(e) && e.why.contains("ambiguous")
+    assert (try release_map(m,direct,refs)) is .Err(e) && e.ground == .Some(.Relocation) && e.why.contains("ambiguous")
 }
 
 test "scalar plan inspection needs one unconditional safety entry" {

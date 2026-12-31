@@ -92,7 +92,7 @@ fn project_command(args: Vec<str>) -> Option<u8>
         }
     }
     let report = BuildReport {}
-    if required.len() > 0 { report.translation = .Some(ground_report(required,"build did not reach independent replay")) }
+    let stage = GroundStage.Translation
     let output = false
     let explicit_emit = false
     for arg in mut argv {
@@ -132,12 +132,14 @@ fn project_command(args: Vec<str>) -> Option<u8>
                 blood.drive.cli_error_message(.MissingValue { flag: "--compare" })
             } else { blood.drive.cli_error_message(e) }
             report.reason = why
+            if required.len() > 0 { report.translation = .Some(ground_report(required,report.reason)) }
             return .Some(report.print(early_json))
         }
     }
     if !(inv.cmd is .Build) {
         if inv.cmd is .BuildStdStore && (count != 0 || compare != 0 || translation != 0 || required.len() != 0) {
             report.reason = "--explain, --compare, --translation and --require-translation require a project build"
+            if required.len() > 0 { report.translation = .Some(ground_report(required,report.reason)) }
             return .Some(report.print(early_json))
         }
         return .None
@@ -188,16 +190,20 @@ fn project_command(args: Vec<str>) -> Option<u8>
         BuildRefuted { report: text } => {
             report.verdict = "REFUTED"
             report.reason = text
+            stage = .Source
         }
-        Problem { why } => { report.reason = why }
+        Problem { why, ground } => { report.reason = why; stage = ground ?? .Translation }
     }
     if report.verdict != "BUILT" {
         report.outputs = []
         report.details = ""
-        if json && translation != 0 && report.translation is .None && inv.cmd is .Build { target, .. } {
+        if required.len() > 0 && report.translation is .None {
+            report.translation = .Some(ground_report(required,report.reason,stage))
+        } else if json && translation != 0 && report.translation is .None && inv.cmd is .Build { target, .. } {
             let name = blood.drive.resolve_cli_target(target)
             if (try blood.drive_core.Target.parse_or_host(name)) is .Ok(pt) { name = pt.triple() }
-            let row = GroundTarget { target: name, reason: report.reason.clone() }
+            let row = GroundTarget { target: name }
+            row.finish(report.reason,.Some(stage))
             report.translation = .Some(TranslationReport { targets: [move row] })
         }
     }
@@ -399,8 +405,9 @@ priv fn resolve_project(mut inv: blood.drive.CliInvocation, work: str, store: st
     }
     let spelling: EntrySpelling = if selection.file { .File } else if library && pkg.member_dirs.contains(selector) { .Member } else { .Symbol }
     let dest = if out.trim() == "" { project_output(selector,kind,pt,spelling)? } else { out.clone() }
-    let destination = build_destination(dest,store,pkg.package_cache,required != "")?
-    if compare && destination.existing is .Some { fail Problem { why: "--compare needs a new directory: $dest" } }
+    let destination = try { build_destination(dest,store,pkg.package_cache,required != "")? }
+        catch { Problem { why } => fail ground_problem(.Installation,why) }
+    if compare && destination.existing is .Some { fail ground_problem(.Installation,"--compare needs a new directory: $dest") }
     let purpose: blood.drive_core.EmitPurpose = if dev { .Dev } else { .Release }
     if translation {
         let _ = translation_profile(pt.triple())?
@@ -522,7 +529,8 @@ struct CompiledProject {
 fn Project.compile_project(pr: Project, inv: blood.drive.CliInvocation, mut tool: Compiler)
     -> CompiledProject needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem, BuildRefuted }
 {
-    let read = pr.checkout(inv,mut tool)?
+    let read = try { pr.checkout(inv,mut tool)? }
+        catch { Problem { why } => fail ground_problem(.Source,why) }
     defer read.cs.close()
     let anchor = read.roots[0].product
     let link = read.cs.selected_link(anchor) ?? fail Problem { why: "missing selected build closure" }
