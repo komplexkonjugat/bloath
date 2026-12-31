@@ -107,7 +107,7 @@ fn normalized(k: Example) -> Option<CutPlan> {
     let (a,b) = pairs[0]
     let (name,ref,candidate) = k.programs()
     let ty = Boundary { inputs: [if k is .Samples { .U8 } else { .U64 }], result: .U64 }
-    let witness: Vec<u8> = if k is .Samples { [0] } else { as_word(0) }
+    let witness: Vec<Argument> = if k is .Samples { [.U8(0)] } else { [.U64(0)] }
     let s = admission(ty,name,ref,candidate,witness,as_word(a),as_word(b)) ?? return .None
     .Some(CutPlan { subject: move s, goal: .Column { equations: move pairs, ordered: false } })
 }

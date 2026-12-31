@@ -153,6 +153,7 @@ theorem frame_cost (domain base nodes facts : Nat) (ports : List FieldPort)
 
 inductive Ty where
   | bool | u8 | u64 | bytes | str | report | optionByte | optionWord | u16 | u32
+  deriving DecidableEq
 
 def Ty.tag : Ty → UInt8
   | .bool => 0 | .u8 => 1 | .u64 => 2 | .bytes => 3 | .str => 4
@@ -162,6 +163,82 @@ structure Schema where
   inputs : List Ty
   result : Ty
   mayFail : Bool := false
+
+structure Report where
+  domain : String
+  resolver : String
+  ok : Bool
+  problems : Nat
+  warnings : Nat
+  errors : Nat
+  spf : Bytes
+  dmarc : Bytes
+  dkim : List Bytes
+
+def Report.atCount (r : Report) : Nat → Option Nat
+  | 3 => some r.problems
+  | 4 => some r.warnings
+  | 5 => some r.errors
+  | _ => none
+
+inductive Argument where
+  | bool (x : Bool)
+  | u8 (x : UInt8)
+  | u16 (x : UInt16)
+  | u32 (x : UInt32)
+  | u64 (x : UInt64)
+  | bytes (o : Object) (v : View)
+  | str (x : String)
+  | report (x : Report)
+  | optionByte (x : Option UInt8)
+  | optionWord (x : Option UInt64)
+
+def Argument.ty : Argument → Ty
+  | .bool _ => .bool | .u8 _ => .u8 | .u16 _ => .u16 | .u32 _ => .u32 | .u64 _ => .u64
+  | .bytes .. => .bytes | .str _ => .str | .report _ => .report
+  | .optionByte _ => .optionByte | .optionWord _ => .optionWord
+
+def Argument.valid : Argument → Bool
+  | .bytes o v => ready o v && [v.origin,v.generation,v.ticket,v.start,v.len,v.stride,o.bytes.length].all
+      (fun i => decide (i < 2^64))
+  | .report r => decide (r.problems < 2^64 ∧ r.warnings < 2^64 ∧ r.errors < 2^64)
+  | _ => true
+
+def text (s : String) := Cert.blob s.toUTF8.data.toList
+
+def Argument.encode : Argument → Bytes
+  | .bool b => [UInt8.ofNat b.toNat]
+  | .u8 x => [x]
+  | .u16 x => Cert.le 2 x.toNat
+  | .u32 x => Cert.le 4 x.toNat
+  | .u64 x => Cert.le 8 x.toNat
+  | .bytes o v => [v.origin,v.generation,v.ticket,v.start,v.len,v.stride].flatMap (Cert.le 8) ++
+      Cert.blob o.bytes
+  | .str s => text s
+  | .optionByte x => tagged x
+  | .optionWord none => [0]
+  | .optionWord (some x) => 1::Cert.le 8 x.toNat
+  | .report r =>
+    text r.domain ++ text r.resolver ++ [UInt8.ofNat r.ok.toNat] ++
+    [r.problems,r.warnings,r.errors].flatMap (Cert.le 8) ++ Cert.blob r.spf ++ Cert.blob r.dmarc ++
+    Cert.le 8 r.dkim.length ++ r.dkim.flatMap Cert.blob
+
+def capture (s : Schema) (args : List Argument) : Option Bytes :=
+  if args.map Argument.ty = s.inputs ∧ args.length ≤ 255 ∧ args.all Argument.valid then
+    let data := args.flatMap Argument.encode
+    if data.length ≤ GraphCheck.byteCap then some data else none
+  else none
+
+theorem captured {s : Schema} {args : List Argument} {w : Bytes} (h : capture s args = some w) :
+    args.map Argument.ty = s.inputs ∧ (∀ a ∈ args, a.valid) ∧ w = args.flatMap Argument.encode := by
+  unfold capture at h
+  split at h
+  next ok =>
+    dsimp only at h
+    split at h
+    · exact ⟨ok.1,List.all_eq_true.mp ok.2.2,(Option.some.inj h).symm⟩
+    contradiction
+  contradiction
 
 inductive Exit where
   | normal (bytes : Bytes)
@@ -191,24 +268,27 @@ def observe (s : Schema) : Exit → Option Bytes
   | .fail b => if s.mayFail then some (1::b) else none
   | .trap .. => none
 
-def bind (s : Schema) (name ref impl witness : Bytes) (x y : Committed) : Option Subject := do
+def bind (s : Schema) (name ref impl : Bytes) (args : List Argument) (x y : Committed) : Option Subject := do
   if x = y ∧ s.inputs.length ≤ 255 ∧ name ≠ [] ∧ ref ≠ [] ∧ impl ≠ [] then
+    let witness ← capture s args
     let b ← observe s x.exit
     let domain := [66,68,82,89,1,UInt8.ofNat s.inputs.length] ++ s.inputs.map Ty.tag
     return ⟨.sourceFragment,name,[witness,b,x.state,x.rights,x.events],ref,[],impl,impl,
       domain,[s.result.tag,if s.mayFail then 1 else 0],[]⟩
   else none
 
-theorem committed {s : Schema} {n a b w : Bytes} {x y : Committed} {j : Subject}
-    (h : bind s n a b w x y = some j) :
+theorem committed {s : Schema} {n a b : Bytes} {args : List Argument} {x y : Committed} {j : Subject}
+    (h : bind s n a b args x y = some j) :
     x = y ∧ j.original = a ∧ j.candidate = b ∧ j.released = b ∧
-    ∃ v, observe s x.exit = some v ∧ j.linked = [w,v,x.state,x.rights,x.events] := by
+    ∃ w v, capture s args = some w ∧ observe s x.exit = some v ∧
+      j.linked = [w,v,x.state,x.rights,x.events] := by
   unfold bind at h
   split at h
   next ok =>
+    obtain ⟨w,save,h⟩ := Option.bind_eq_some_iff.mp h
     obtain ⟨v,read,h⟩ := Option.bind_eq_some_iff.mp h
     cases h
-    exact ⟨ok.1,rfl,rfl,rfl,v,read,rfl⟩
+    exact ⟨ok.1,rfl,rfl,rfl,w,v,save,read,rfl⟩
   contradiction
 
 end OathKernel.Boundary

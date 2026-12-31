@@ -38,7 +38,8 @@ test "LoadLe and LoadBe preserve the read ticket, extent and origin" {
 test "The packed nibble boundary retains only the active payload and the committed exit" {
     let b = Boundary { inputs: [.U8,.U8], result: .OptionByte }
     let x = Committed { exit: .Normal([1,9]) }
-    assert b.bind("packed_nibble",[48,57],[251],[57,251],x,x).is_some()
+    assert b.bind("packed_nibble",[48,57],[251],[.U8(57),.U8(251)],x,x).is_some()
+    assert b.capture([.U16(57),.U8(251)]).is_none() && b.capture([.U8(57)]).is_none()
     assert decode_option_byte([0]) == .Some(.None)
     assert active_byte([0]).is_none() && active_byte([1,9]) == .Some(9)
     let malformed: Vec<Vec<u8>> = [[],[0,9],[1],[2,9],[1,9,0]]
@@ -60,6 +61,26 @@ test "The packed nibble boundary retains only the active payload and the committ
     changed = f.clone()
     changed.events.push(8)
     assert !b.equivalent(f,changed)
+}
+
+test "Admission preserves live byte origins and every nominal Report field" {
+    let b = Boundary { inputs: [.Bytes], result: .Bool }
+    let o = read_object([])
+    let v = view_of_bytes(o)
+    let base = b.capture([.Bytes(o.clone(),v)]) ?? fail std.Malformed { at: 1 }
+    v.ticket += 1
+    assert b.capture([.Bytes(o.clone(),v)]).is_none()
+    o.ticket = v.ticket
+    let fresh = b.capture([.Bytes(move o,v)]) ?? fail std.Malformed { at: 2 }
+    assert base != fresh
+    let r = report_record(0,1,0)
+    let schema = Boundary { inputs: [.Report,.Bool], result: .U8 }
+    let first = schema.capture([.Report(r.clone()),.Bool(true)]) ?? fail std.Malformed { at: 3 }
+    r.fields[8] = .Checks([[1],[1]])
+    let other = schema.capture([.Report(r.clone()),.Bool(true)]) ?? fail std.Malformed { at: 4 }
+    assert first != other
+    r.nominal = "other.Report"
+    assert schema.capture([.Report(move r),.Bool(true)]).is_none()
 }
 
 fn report_record(p: u64, w: u64, e: u64) -> ReadRecord {

@@ -27,7 +27,7 @@ fn as_index(x: Option<u64>) -> Vec<u8> {
     move out
 }
 
-fn admission(b: Boundary, name: str, original: str, candidate: str, witness: Vec<u8>,
+fn admission(b: Boundary, name: str, original: str, candidate: str, witness: Vec<Argument>,
              l: Vec<u8>, r: Vec<u8>) -> Option<Subject> {
     b.bind(name,std.bytes.of_str(original),std.bytes.of_str(candidate),witness,observed(l),observed(r))
 }
@@ -42,12 +42,12 @@ fn Slice.bind_slice(k: Slice) -> Option<Subject> {
             admission(Boundary { inputs: [.Bytes], result: .Bool },"is_gif",
                 "len>=6;0:71,1:73,2:70,3:56,(4:55|4:57),5:97",
                 "len>=6;b=4;0:71,1:73,2:70,3:56,(b:55|b:57),5:97",
-                std.bytes.of_str("live(8,3,5);view(0,0,1);[]"),[as_bit(a)],[as_bit(b)])
+                [.Bytes(move o,v)],[as_bit(a)],[as_bit(b)])
         }
         .Nibble => admission(Boundary { inputs: [.U8,.U8], result: .OptionByte },"packed_nibble",
             "mode=251?(48..57:-48;65..70:-65+10):(48..57:-48;45:10;46:11);none",
             "48..57:-48;mode=251?(65..70:-65+10):(45..46:-35);none",
-            [0,0],as_option(nibble_reference(0,0)),as_option(nibble_factored(0,0,57,251)))
+            [.U8(0),.U8(0)],as_option(nibble_reference(0,0)),as_option(nibble_factored(0,0,57,251)))
         .Report => {
             let r = report_record(0,0,0)
             let a = exit_reference(r,false) ?? return .None
@@ -55,19 +55,19 @@ fn Slice.bind_slice(k: Slice) -> Option<Subject> {
             admission(Boundary { inputs: [.Report,.Bool], result: .U8 },"exit_code",
                 "checks.Report;5?2:3?1:(strict&&4)?1:0",
                 "checks.Report;3,4,5;5?2:(3|(strict?4:0))?1:0",
-                std.bytes.of_str("sample.org,resolver,false,0,0,0,Check[1],Check[0],Checks[1;0];false"),[a],[b])
+                [.Report(move r),.Bool(false)],[a],[b])
         }
         .Pattern => admission(Boundary { inputs: [.Str,.U64,.Str], result: .OptionWord },"match_end",
             "space:skip(32|45);literal:equal;advance","space:once(x<=45&&(32|45));literal:window,equal;reset",
-            std.bytes.of_str("str(0),0,str(0)"),as_index(match_reference("",0,"")),as_index(match_window("",0,"",45,45)))
+            [.Str(""),.U64(0),.Str("")],as_index(match_reference("",0,"")),as_index(match_window("",0,"",45,45)))
         .Ascii => admission(Boundary { inputs: [.U8,.U8], result: .Bool },"eq_ignore_ascii_case",
             "lower(65..90:+32,x)=lower(65..90:+32,y)","x=y||((x^y)=32&&97<=(x|32)<=122)",
-            [65,97],[as_bit(ascii_reference(65,97))],[as_bit(ascii_mask(65,97,97,122))])
+            [.U8(65),.U8(97)],[as_bit(ascii_reference(65,97))],[as_bit(ascii_mask(65,97,97,122))])
         .Flag => {
             let x = 16u64
             let y = flag_bit(x,4) ?? return .None
             admission(Boundary { inputs: [.U64], result: .U64 },"JXT_FLAG_SPLINES",
-                "(flags&16)/16","ShrWrap(u64,flags,4:u64)&1",as_word(x),as_word((x&16)/16),as_word(y))
+                "(flags&16)/16","ShrWrap(u64,flags,4:u64)&1",[.U64(x)],as_word((x&16)/16),as_word(y))
         }
         .Le | .Be => {
             let little = k is .Le
@@ -79,7 +79,7 @@ fn Slice.bind_slice(k: Slice) -> Option<Subject> {
             admission(Boundary { inputs: [.Bytes,.U64], result: .U16 },if little { "LoadLe" } else { "LoadBe" },
                 if little { "a+256*b" } else { "b+256*a" },
                 if little { "window(i,2);le(0,1)" } else { "window(i,2);be(0,1)" },
-                std.bytes.of_str("live(8,3,5);view(0,2,1);[1,2];0"),if little { [1,2] } else { [2,1] },r)
+                [.Bytes(move o,v),.U64(0)],if little { [1,2] } else { [2,1] },r)
         }
     }
 }

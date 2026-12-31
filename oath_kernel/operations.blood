@@ -40,13 +40,6 @@ pub fn nibble_factored(byte: u8, mode: u8, last: u8, hex: u8) -> Option<u8> {
     .None
 }
 
-priv fn report_ok(r: ReadRecord) -> bool {
-    r.nominal == "checks.Report" && r.fields.len() == 9 &&
-        r.fields[0] is .Text && r.fields[1] is .Text && r.fields[2] is .Flag &&
-        r.fields[3] is .Count && r.fields[4] is .Count && r.fields[5] is .Count &&
-        r.fields[6] is .Check && r.fields[7] is .Check && r.fields[8] is .Checks
-}
-
 pub fn exit_reference(r: ReadRecord, strict: bool) -> Option<u8> {
     if !report_ok(r) { return .None }
     let e = r.count_at(5) ?? return .None

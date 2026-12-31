@@ -147,6 +147,78 @@ pub struct Boundary {
     pub may_fail: bool = false
 }
 
+/// Inputs are constructed by the consumer. Numeric payloads use the
+/// declared width. A Report has its declaration order, including the
+/// opaque Check fields, even when only three counts affect the result.
+pub enum Argument {
+    Bool(bool), U8(u8), U16(u16), U32(u32), U64(u64)
+    Bytes(ByteObject,ByteView), Str(str), Report(ReadRecord)
+    OptionByte(Option<u8>), OptionWord(Option<u64>)
+}
+
+fn report_ok(r: ReadRecord) -> bool {
+    r.nominal == "checks.Report" && r.fields.len() == 9 &&
+        r.fields[0] is .Text && r.fields[1] is .Text && r.fields[2] is .Flag &&
+        r.fields[3] is .Count && r.fields[4] is .Count && r.fields[5] is .Count &&
+        r.fields[6] is .Check && r.fields[7] is .Check && r.fields[8] is .Checks
+}
+
+priv fn payload(mut out: Vec<u8>, v: Vec<u8>) {
+    out.push_u64_le(v.len())
+    out.append_copy(v)
+}
+
+priv fn Argument.write_arg(arg: Argument, mut out: Vec<u8>) -> Option<ReadType> {
+    match arg {
+        .Bool(b) => { out.push(if b { 1 } else { 0 }); .Some(.Bool) }
+        .U8(x) => { out.push(x); .Some(.U8) }
+        .U16(x) => { out.push_u16_le(x); .Some(.U16) }
+        .U32(x) => { out.push_u32_le(x); .Some(.U32) }
+        .U64(x) => { out.push_u64_le(x); .Some(.U64) }
+        .Bytes(o,v) => {
+            if !v.ready(o) { return .None }
+            for x in [v.origin,v.generation,v.ticket,v.start,v.len,v.stride] { out.push_u64_le(x) }
+            payload(mut out,o.bytes)
+            .Some(.Bytes)
+        }
+        .Str(s) => { payload(mut out,std.bytes.of_str(s)); .Some(.Str) }
+        .OptionByte(x) => {
+            if x is .Some(b) { out.push(1); out.push(b) } else { out.push(0) }
+            .Some(.OptionByte)
+        }
+        .OptionWord(x) => {
+            if x is .Some(n) { out.push(1); out.push_u64_le(n) } else { out.push(0) }
+            .Some(.OptionWord)
+        }
+        .Report(r) => {
+            if !report_ok(r) { return .None }
+            for f in r.fields {
+                match f {
+                    .Text(s) => payload(mut out,std.bytes.of_str(s))
+                    .Flag(b) => out.push(if b { 1 } else { 0 })
+                    .Count(n) => out.push_u64_le(n)
+                    .Check(c) => payload(mut out,c)
+                    .Checks(cs) => {
+                        out.push_u64_le(cs.len())
+                        for c in cs { payload(mut out,c) }
+                    }
+                }
+            }
+            .Some(.Report)
+        }
+    }
+}
+
+pub fn Boundary.capture(b: Boundary, args: Vec<Argument>) -> Option<Vec<u8>> {
+    if b.inputs.len() != args.len() || args.len() > 255 { return .None }
+    let data: Vec<u8> = []
+    for i in 0..args.len() {
+        let t = args[i].write_arg(mut data) ?? return .None
+        if t != b.inputs[i] || data.len() > BYTE_CAP { return .None }
+    }
+    .Some(move data)
+}
+
 @derive(Eq)
 pub enum Exit { Normal(Vec<u8>), Fail(Vec<u8>), Trap { kind: u8, site: u64 } }
 @derive(Eq)
@@ -182,9 +254,10 @@ pub fn Boundary.equivalent(b: Boundary, x: Committed, y: Committed) -> bool {
 /// A normalized source comparison, with the exact two operation sequences
 /// in distinct roles. This is not a target ABI or a linked-program claim.
 pub fn Boundary.bind(b: Boundary, entry: str, reference: Vec<u8>, candidate: Vec<u8>,
-                     witness: Vec<u8>, before: Committed, after: Committed) -> Option<Subject> {
+                     args: Vec<Argument>, before: Committed, after: Committed) -> Option<Subject> {
     if !b.equivalent(before,after) || b.inputs.len() > 255 || entry.len == 0 ||
         reference.len() == 0 || candidate.len() == 0 { return .None }
+    let witness = b.capture(args) ?? return .None
     let spec: Vec<u8> = [66,68,82,89,1,b.inputs.len().to_u8()]
     for t in b.inputs { spec.push(t.code()) }
     let policy: Vec<u8> = [b.result.code(),if b.may_fail { 1 } else { 0 }]
@@ -196,7 +269,7 @@ pub fn Boundary.bind(b: Boundary, entry: str, reference: Vec<u8>, candidate: Vec
     }
     .Some(Subject {
         target: .SourceFragment, entry: std.bytes.of_str(entry),
-        linked: [witness.clone(),move observed,before.state.clone(),before.rights.clone(),before.events.clone()],
+        linked: [move witness,move observed,before.state.clone(),before.rights.clone(),before.events.clone()],
         original: reference.clone(), edits: [], candidate: candidate.clone(), released: candidate.clone(),
         domain: move spec, observation: move policy, external_policy: [],
     })

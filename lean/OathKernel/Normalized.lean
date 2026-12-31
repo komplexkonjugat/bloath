@@ -128,9 +128,9 @@ def programs : Example → String × String × String
 
 def subject (k : Example) :=
   let (name,ref,candidate) := programs k
-  let (arg,witness) : Boundary.Ty × Bytes := match k with
-    | .samples => (.u8,[0])
-    | _ => (.u64,Cert.le 8 0)
+  let (arg,witness) : Boundary.Ty × List Boundary.Argument := match k with
+    | .samples => (.u8,[.u8 0])
+    | _ => (.u64,[.u64 0])
   let pair := (row k 0).pair
   Structured.admission ⟨[arg],.u64,false⟩ name ref candidate witness (Cert.le 8 pair.1) (Cert.le 8 pair.2)
 

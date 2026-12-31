@@ -130,24 +130,6 @@ theorem packed_nibble (ok : (plan .nibble).valid) (b m : Nat) :
   · cases someX; decide
   contradiction
 
--- A Check is opaque to this operation, including the vector's elements.
-structure Report where
-  domain : String
-  resolver : String
-  ok : Bool
-  problems : Nat
-  warnings : Nat
-  errors : Nat
-  spf : Bytes
-  dmarc : Bytes
-  dkim : List Bytes
-
-def Report.atCount (r : Report) : Nat → Option Nat
-  | 3 => some r.problems
-  | 4 => some r.warnings
-  | 5 => some r.errors
-  | _ => none
-
 def nonzero (n : Nat) := decide (n ≠ 0)
 def exitRef (p w e : Nat) (s : Bool) :=
   if nonzero e then 2 else if nonzero p || (s && nonzero w) then 1 else 0
@@ -279,7 +261,7 @@ theorem endian (ok : (pair 2).valid) {o : Object} {v : View} {i : Nat}
   let f := fun i : Nat => if i = 2 then a else b
   exact ⟨a,b,l,r,law .little,law .big,congrArg f ok.1,congrArg f ok.2⟩
 
-def admission (s : Schema) (name ref impl : String) (w l r : Bytes) :=
+def admission (s : Schema) (name ref impl : String) (w : List Argument) (l r : Bytes) :=
   Boundary.bind s (bytes name) (bytes ref) (bytes impl) w {exit:=.normal l} {exit:=.normal r}
 
 def flagByte (b : Bool) : Bytes := [UInt8.ofNat b.toNat]
@@ -289,40 +271,44 @@ def index : Option Nat → Bytes
 
 def subject : Slice → Option Subject
   | .gif =>
-    let get := read ⟨8,3,5,true,[]⟩ ⟨8,3,5,0,0,1⟩
+    let o : Object := ⟨8,3,5,true,[]⟩
+    let v : View := ⟨8,3,5,0,0,1⟩
+    let get := read o v
     admission ⟨[.bytes],.bool,false⟩ "is_gif"
       "len>=6;0:71,1:73,2:70,3:56,(4:55|4:57),5:97"
       "len>=6;b=4;0:71,1:73,2:70,3:56,(b:55|b:57),5:97"
-      (bytes "live(8,3,5);view(0,0,1);[]") (flagByte (sigRef 0 get)) (flagByte (sigNew 0 get 57))
+      [.bytes o v] (flagByte (sigRef 0 get)) (flagByte (sigNew 0 get 57))
   | .nibble =>
     admission ⟨[.u8,.u8],.optionByte,false⟩ "packed_nibble"
       "mode=251?(48..57:-48;65..70:-65+10):(48..57:-48;45:10;46:11);none"
-      "48..57:-48;mode=251?(65..70:-65+10):(45..46:-35);none" [0,0]
+      "48..57:-48;mode=251?(65..70:-65+10):(45..46:-35);none" [.u8 0,.u8 0]
       (tagged ((packedRef 0 0).map UInt8.ofNat)) (tagged ((packedNew 0 0 57 251).map UInt8.ofNat))
   | .report =>
     admission ⟨[.report,.bool],.u8,false⟩ "exit_code"
       "checks.Report;5?2:3?1:(strict&&4)?1:0" "checks.Report;3,4,5;5?2:(3|(strict?4:0))?1:0"
-      (bytes "sample.org,resolver,false,0,0,0,Check[1],Check[0],Checks[1;0];false")
+      [.report ⟨"sample.org","resolver",false,0,0,0,[1],[0],[[1],[0]]⟩,.bool false]
       [UInt8.ofNat (exitRef 0 0 0 false)] [UInt8.ofNat (exitNew 0 0 0 false)]
   | .pattern =>
     admission ⟨[.str,.u64,.str],.optionWord,false⟩ "match_end"
       "space:skip(32|45);literal:equal;advance" "space:once(x<=45&&(32|45));literal:window,equal;reset"
-      (bytes "str(0),0,str(0)") (index (matchEnd false "" 0 "")) (index (matchEnd true "" 0 ""))
+      [.str "",.u64 0,.str ""] (index (matchEnd false "" 0 "")) (index (matchEnd true "" 0 ""))
   | .ascii =>
     admission ⟨[.u8,.u8],.bool,false⟩ "eq_ignore_ascii_case"
       "lower(65..90:+32,x)=lower(65..90:+32,y)" "x=y||((x^y)=32&&97<=(x|32)<=122)"
-      [65,97] (flagByte (decide (lower 65 = lower 97)))
+      [.u8 65,.u8 97] (flagByte (decide (lower 65 = lower 97)))
       (flagByte (decide (65 = 97 ∨ letter 65 ∧ bxor 8 65 97 = 32)))
   | .flag =>
     admission ⟨[.u64],.u64,false⟩ "JXT_FLAG_SPLINES" "(flags&16)/16" "ShrWrap(u64,flags,4:u64)&1"
-      (Cert.le 8 16) (Cert.le 8 (masked 16 / 16)) (Cert.le 8 (shift false 64 16 4 % 2))
+      [.u64 16] (Cert.le 8 (masked 16 / 16)) (Cert.le 8 (shift false 64 16 4 % 2))
   | k@.le | k@.be => do
     let little := match k with | .le => true | _ => false
-    let value ← loadPair ⟨8,3,5,true,[1,2]⟩ ⟨8,3,5,0,2,1⟩ 0 (if little then .little else .big)
+    let o : Object := ⟨8,3,5,true,[1,2]⟩
+    let v : View := ⟨8,3,5,0,2,1⟩
+    let value ← loadPair o v 0 (if little then .little else .big)
     admission ⟨[.bytes,.u64],.u16,false⟩ (if little then "LoadLe" else "LoadBe")
       (if little then "a+256*b" else "b+256*a")
       (if little then "window(i,2);le(0,1)" else "window(i,2);be(0,1)")
-      (bytes "live(8,3,5);view(0,2,1);[1,2];0") (if little then [1,2] else [2,1]) (Cert.le 2 value)
+      [.bytes o v,.u64 0] (if little then [1,2] else [2,1]) (Cert.le 2 value)
 
 def inspect (k : Slice) (compact : Bool) (budget : Nat) (raw : Bytes) := do
   let s ← subject k
