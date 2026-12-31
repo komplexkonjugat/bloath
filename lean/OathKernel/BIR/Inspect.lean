@@ -27,6 +27,15 @@ def assemble (r : Review) (p : Plan) (q : Quotation) (η : Relations) : Job Nat 
   represents := fun x ρ => ρ = env x
   correct := fun a x => Derived r a p ∧ ClaimAt r p x
 
+-- The structural check sees the same bytes for every interpretation.
+-- No interpretation is supplied by the proof or used to clear a leaf.
+def descriptor (r : Review) (p : Plan) (q : Quotation) :=
+  JobAdapter.describe (assemble r p q (fun _ _ => False))
+
+theorem assemble_exact (r : Review) (p : Plan) (q : Quotation) (η : Relations) :
+    JobAdapter.describe (assemble r p q η) = descriptor r p q ∧
+    descriptor r p q = ⟨r.subject,q.pin,body q.root⟩ := ⟨rfl,rfl⟩
+
 def admit (r : Review) (p : Plan) : Option Nat := do
   let k := r.key
   let v ← replay k p.reference k.witness
@@ -77,7 +86,7 @@ def inspect (r : Review) (c : Capture) (ds : Bytes) : Option Receipt := do
   let q := quote r p
   if c.roles = q.roles ∧ q.Valid ∧ pointCheck r.key p r.role then
     let v ← admit r p
-    let e ← JobAdapter.checkJob ⟨r.subject,q.pin,body q.root⟩ c.subject workCap c.pin ds (permit r.key)
+    let e ← JobAdapter.checkJob (descriptor r p q) c.subject workCap c.pin ds (permit r.key)
     return ⟨p,q,v,e⟩
   else none
 
@@ -121,6 +130,56 @@ theorem inspect_exact (ok : inspect r c ds = some t) : Inspected r c ds t := by
       fun _ => ⟨deriv.literal,pin,bound.root⟩,admit_sound deriv live,point_sound deriv good.2.2,
       uniq,support,allowed⟩
   contradiction
+
+theorem Inspected.frames (h : Inspected r c ds t) :
+    t.evidence.reg.net.toList.map Vertex.frame = t.quotation.frames := by
+  have d := graph_decode h.replay
+  obtain ⟨_,plan,read,frames,_⟩ := quote_exact h.layout
+  cases Option.some.inj (d.publicPlan.symm.trans read)
+  exact (checkPlan_sound d.accepted).publicFrames.trans frames
+
+-- Resolve the permitted port through the decoded first frame. The closed
+-- subject is the reference key at index 1, never the Pair key at index 6.
+theorem Inspected.law (h : Inspected r c ds t) {x : Vertex} {g : Grant}
+    (pos : t.evidence.reg.net[site.frame]? = some x)
+    (loaded : load x.frame.publicRows = some x.req)
+    (grant : x.req.grants[site.slot]? = some g) (η : Relations) (ρ : Env) :
+    (semantics x.frame.publicRows η g.statement ρ).2 ↔ η 0 (.fork .nil .nil) := by
+  have frame : t.quotation.frames.head? = some x.frame := by
+    rw [← h.frames]
+    generalize t.evidence.reg.net = n at pos ⊢
+    obtain ⟨xs⟩ := n
+    cases xs with
+    | nil => contradiction
+    | cons y ys =>
+      have eq : some y = some x := pos
+      cases eq
+      rfl
+  have first : x.frame.publicRows = t.quotation.base.rows := by
+    have rows := congrArg (Option.map GraphCheck.Frame.publicRows) frame
+    unfold Quotation.frames at rows
+    cases ep : t.quotation.pair <;> rw [ep] at rows <;> exact (Option.some.inj rows).symm
+  rw [first] at loaded ⊢
+  have port : (load t.quotation.base.rows).bind (fun s => s.grants[0]?) = some g := by
+    rw [loaded]; exact grant
+  generalize t.quotation.base = b at port ⊢
+  obtain ⟨total,ext⟩ := b
+  cases total <;> cases ext <;> cases port <;> exact Iff.rfl
+
+theorem Inspected.holds_iff (h : Inspected r c ds t) (η : Relations) :
+    Holds t.evidence.reg t.evidence.root η ↔
+      (site ∈ t.evidence.residual → η 0 (.fork .nil .nil)) := by
+  constructor
+  · intro world mem
+    obtain ⟨x,g,pos,loaded,grant,_,_,_,law⟩ := world site mem
+    exact (h.law pos loaded grant η (env r.key.witness)).mp (law _)
+  intro law l mem
+  have eq : l = site := of_decide_eq_true (Bool.and_eq_true_iff.mp (h.allowed l mem)).2
+  subst l
+  obtain ⟨x,g,_,pos,grant,_,src,id,stmt⟩ := (h.exactSupport site).mp mem
+  have cert := (checkPlan_sound (graph_decode h.replay).accepted).valid.good.replay.2 _ _ pos
+  have loaded := cert.good.loaded
+  exact ⟨x,g,pos,loaded,grant,src,id,stmt,fun ρ => (h.law pos loaded grant η ρ).mpr (law mem)⟩
 
 theorem Inspected.admission (h : Inspected r c ds t) (η : Relations) :
     Job.Admission (assemble r t.plan t.quotation η) := by
