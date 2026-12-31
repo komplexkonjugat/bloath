@@ -1,0 +1,101 @@
+/// Compare the bounded renderings in a proof diagnostic. This is a display
+/// operation only: it never unfolds a definition or retries conversion.
+namespace oath
+
+@derive(std.Json)
+struct GoalDifference {
+    path: str = "goal"
+    expected: str = ""
+    inferred: str = ""
+    truncated: bool = false
+}
+
+priv struct GoalShape { head: str, children: Vec<(str,str)> = [] }
+
+// Find a separator outside nested argument lists. The proof printer puts
+// spaces around infix operators and prints Vector with angle brackets.
+priv fn separator(text: str, token: str) -> Option<u64> {
+    let depth = 0u64
+    for i in 0..text.len {
+        let c = text.byte(i)
+        if depth == 0 && c == token.byte(0) && text[i..text.len].starts_with(token) { return .Some(i) }
+        if c == '(' || c == '<' { depth += 1 }
+        if c == ')' || c == '>' && (i == 0 || text.byte(i-1) != '-' && text.byte(i-1) != '=') {
+            if depth == 0 { return .None }
+            depth -= 1
+        }
+    }
+    .None
+}
+
+priv fn goal_shape(text: str) -> GoalShape {
+    for (intro,arrow) in [("forall (",") -> "),("fn (",") => ")] {
+        if !text.starts_with(intro) { continue }
+        let body = text[intro.len..text.len]
+        if separator(body,arrow) is .Some(i) && separator(body[0..i],": ") is .Some(j) {
+            return GoalShape { head: "${intro}${body[0..j]}",
+                children: [("domain",body[j+2..i].clone()),("body",body[i+arrow.len..body.len].clone())] }
+        }
+    }
+    if separator(text," == ") is .Some(i) {
+        return GoalShape { head: "==", children: [("left",text[0..i].clone()),("right",text[i+4..text.len].clone())] }
+    }
+    if text.starts_with("(") && text.ends_with(")") && text.len >= 2 {
+        let pair = text[1..text.len-1]
+        for op in [" + "," - "," * "] {
+            if separator(pair,op) is .Some(i) {
+                return GoalShape { head: op.clone(), children: [("left",pair[0..i].clone()),("right",pair[i+3..pair.len].clone())] }
+            }
+        }
+    }
+    for (open,close) in [("(",")"),("<",">")] {
+        if !text.ends_with(close) { continue }
+        let i = separator(text,open) ?? continue
+        if i == 0 || i+1 >= text.len { continue }
+        let shape = GoalShape { head: text[0..i].clone() }
+        let start = i+1
+        while start < text.len-1 && shape.children.len() < 48 {
+            let args = text[start..text.len-1]
+            let end = separator(args,", ") ?? args.len
+            shape.children.push(("arg[${shape.children.len()}]",args[0..end].clone()))
+            start += end+2
+        }
+        if start >= text.len-1 { return move shape }
+    }
+    GoalShape { head: text.clone() }
+}
+
+priv fn clipped(text: str) -> str {
+    if text.len <= 160 { return text.clone() }
+    let end = 157u64
+    while !std.text.is_char_boundary(text,end) { end -= 1 }
+    "${text[0..end]}…"
+}
+
+fn goal_difference(expected: str, inferred: str) -> GoalDifference {
+    let diff = GoalDifference {}
+    let a = expected.clone()
+    let b = inferred.clone()
+    // A hidden subtree could contain the first mismatch. Stop there even
+    // when the two truncated renderings have the same visible prefix.
+    for depth in 0..32 {
+        if a.len > 16384 || b.len > 16384 || depth == 31 || a == b {
+            diff.truncated = true
+            break
+        }
+        let x = goal_shape(a)
+        let y = goal_shape(b)
+        if x.head != y.head || x.children.len() != y.children.len() || x.children.len() == 0 { break }
+        let next = for i in 0..x.children.len() {
+            if x.children[i].1 != y.children[i].1 || x.children[i].1.contains("…") { break Option<u64>.Some(i) }
+        } else { Option<u64>.None }
+        let i = next ?? break
+        diff.path.push(".${x.children[i].0}")
+        a = x.children[i].1.clone()
+        b = y.children[i].1.clone()
+    }
+    diff.expected = clipped(a)
+    diff.inferred = clipped(b)
+    diff.truncated = diff.truncated || diff.expected.contains("…") || diff.inferred.contains("…")
+    diff
+}
