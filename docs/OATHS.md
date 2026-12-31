@@ -568,10 +568,10 @@ Different private lemmas can also change the `.ogs` digest.
 
 ### Manifest and certificate formats
 
-Blood Oath 0.7.5 keeps the existing mathematical oath hashes and
+Blood Oath 0.7.6 keeps the existing mathematical oath hashes and
 `oath-bir-v4`. A Blood reference includes the compiled BIR in its oath
 hash. When upgrading from 0.7.4, review the reference and pin it again
-with Blood 0.0.27.
+with Blood 0.0.28.
 
 Use `blood-oath oath FILE.oath --json` to inspect `oath_hash`. Select the
 manifest with `--oath` and supply the reviewed hash with `--expect-oath`.

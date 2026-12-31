@@ -1,7 +1,7 @@
-# Which Blood programs can I verify with Blood Oath 0.7.5?
+# Which Blood programs can I verify with Blood Oath 0.7.6?
 
 Start with the row closest to your function. Each row describes a combination
-exercised by the linked verifier on Blood 0.0.27 (BIR v33, `oath-bir-v4`).
+exercised by the linked verifier on Blood 0.0.28 (BIR v33, `oath-bir-v4`).
 Combining features from different rows may produce a different control-flow
 graph. Write a contract directly on the function, or use an [oath](OATHS.md)
 to pin the specification outside the implementation.
@@ -70,7 +70,7 @@ on other declarations and on members of an `impl`, `trait`, `layer`,
 `service` or `extern service`. The diagnostic names the declaration
 or the member and its container.
 
-Blood Oath's [embedded compiler](../integration/blood-0.0.27.patch)
+Blood Oath's [embedded compiler](../integration/blood-0.0.28.patch)
 recognizes `@oath`. For a package you also build with stock Blood, leave
 the function unmarked and give its qualified name after the path.
 

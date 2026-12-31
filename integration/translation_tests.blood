@@ -202,7 +202,7 @@ fn unused(x: u32) -> u32 { 4 / x }
     let selection = "native-ground-v1\nscalar\nexample:example.lesser\nlesser\n32,32\nllvm\nsafety\npackage.blood\nmain.blood\n"
     // This is the literal v1 replay token. The actual build flags belong
     // to the separate capture key and profile, checked below.
-    let compiler = "Blood 0.0.27 635fdfc3b31d20361847ba01d5da6d3fd8193937; BIR v33; x86_64-unknown-linux-gnu; cdylib; release -O3; no LTO"
+    let compiler = "Blood 0.0.28 c3b7430d145ebedb7248e0b92a86780d14c8c211; BIR v33; x86_64-unknown-linux-gnu; cdylib; release -O3; no LTO"
     let contract = "Linux x86-64 ELF64 ET_DYN; SysV; MXCSR=1f80; executable text; disjoint stack and TLS; blood_last_trap_code; LLVM=_setjmp; structural=blood_entry; contracted services"
     for path in ["$dir/pin","$dir/bundle"] {
         std.sys.Fs.make_dir_all(path)?

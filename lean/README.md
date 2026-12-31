@@ -188,17 +188,18 @@ unusable program search path. It checks 24 standalone module and 35 graph
 pairs, repeats them at zero fuel and refuses requests over the budget.
 Only the optional last argument starts a separate Blood checker
 for each differential test. The [workflow](../.github/workflows/lean.yml)
-uses Blood 0.0.27 to generate the proof corpus, verifies the archive, compares
+uses Blood 0.0.28 to generate the proof corpus, verifies the archive, compares
 the mathematical pairs to the [standalone](../integration/proofs.sha256)
 and [graph](../integration/graphs.sha256) pins and checks the
 compiler-specific `proofs/LINKED.sha256` checksum list.
 
-The [local 0.7.5 release verification](../docs/PROGRESS.md#tested) passed
-all 111 VM tests and 427 native tests with zero lint findings. Both Lean
-runs compared **1,975** pairs with Blood, including
-13 false mathematical propositions with matching digests and repaired
-certificates for damaged imports. With the generated inputs alone, Lean
-checked 1,940 pairs.
+The [local 0.7.6 release verification](../docs/PROGRESS.md#tested) passed
+all 111 VM tests and 427 native tests. Lint found no issues in the six
+Blood Oath packages. The Lean suite compared **1,975** pairs with Blood,
+including 13 false mathematical propositions with matching digests and repaired
+certificates for damaged imports. Without the Blood executable,
+`oath-tests` checks 1,940 pairs with the archive's `proofs/` directory
+and 1,569 pairs with no arguments.
 The current audit covers the imported `Oath` modules, including
 [bounded counting](Oath/BIR/Counting.lean), and the
 [multisite proofs](Checks/Multisite.lean). The [external audit](#independent-kernel-check)
@@ -323,9 +324,9 @@ The following larger reductions run only with `--full-artifacts`.
 The verification driver enforces both Lean's `-M 4096` memory limit and
 a measured peak RSS **below 3,670,016 KiB** for each replay unit. A
 failure of either gate fails the run. All 20 units, including `Refusal`,
-passed in the local 0.7.5 release run. [Replay](Replay.lean) imports just the Lean
+passed in the local 0.7.6 release run. [Replay](Replay.lean) imports just the Lean
 modules needed for reification and axiom checks. `MachineReplay` used
-3,032,816 KiB at peak and `CallContract` had the highest peak at 3,442,524 KiB.
+3,037,000 KiB at peak and `CallContract` had the highest peak at 3,448,472 KiB.
 
 [KernelReplay](KernelReplay.lean) uses [Replay](Replay.lean) to reify
 the decoded tables as literals. For each of
@@ -1028,14 +1029,15 @@ conversion mismatch with fuel left, and checks rejection by both CLIs.
 | `check_tests` | All 25 signatures, universes through explicit `U 31`, scope, self-application, capture, depth, gas and dependent projections. Blood's arena rollback and peak live nodes are specific to its implementation. |
 | `graph_tests`, [graph budget tests](../integration/graph_budget_tests.blood) | [Graph](Checks/Graph.lean): independent writer, repaired nested frames, reversed imports, sibling slots, cross-module witness shifts, indirect opaque `Nat` witnesses `0` and `1`, and graph resource limits. |
 
-The Blood 0.0.27 conversion test and its Lean counterpart agree on all
+The Blood 0.0.28 conversion test and its Lean counterpart agree on all
 1,833 draws. Their byte sequence has SHA-256
 `77647ecc4353f95f68d2d41bc91a711df1204e5da42f35f3021f86f7b9a2263a`.
 The 18 mathematical pairs still match the 0.2.0 checksums byte for byte.
 All ten mathematical graphs match the [graph checksums](../integration/graphs.sha256).
-All 38 BIR files changed with the move to v33. The
-31 linked pairs carry new program identities in `entry_`, `live_` or
-`equiv_` labels. The [verification report](../docs/PROGRESS.md#build-history-and-replay)
+The local 0.7.6 archive uses BIR v33. All 56 mathematical files and all 38
+BIR files matched their counterparts in the published 0.7.5 archive byte
+for byte. The 31 linked pairs carry new program identities in `entry_`,
+`live_` or `equiv_` labels. The [verification report](../docs/PROGRESS.md#build-history-and-replay)
 records which files changed with the compiler.
 
 The two midpoint modules each have 128 declarations with 83 proofs.

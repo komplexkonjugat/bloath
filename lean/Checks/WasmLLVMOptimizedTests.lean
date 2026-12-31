@@ -3,7 +3,7 @@ import Checks.Arrays
 import Checks.Translator
 import Oath.BIR.Pin
 
-/- Blood 0.0.27, LLVM 21. In a copy of Checks/wasm/optimized run
+/- Blood 0.0.28, LLVM 21. In a copy of Checks/wasm/optimized run
      blood build . --emit cdylib --target wasm32-unknown-unknown
        --release --opt 3 --lto thin
    release.hex starts with the entire stock module. The other lines are

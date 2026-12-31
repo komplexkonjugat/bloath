@@ -5,7 +5,7 @@ import Checks.X64StorageExec
 
 /- Load the RX and R pages from the file, supply the relocated GOT and
    thread state, and call both exports. Each case starts with a stale
-   code of five. x64prime-bir.hex is the Blood 0.0.27 v33 link of
+   code of five. x64prime-bir.hex is the Blood 0.0.28 v33 link of
    release-examples/prime_count_reference.blood (limit 10,000,000). -/
 namespace Checks.X64SharedExec
 open Oath.X64 Oath.X64.Structural Oath.X64.Structural.DSO

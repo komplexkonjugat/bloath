@@ -7,7 +7,7 @@ import Oath.X64.ABI
 namespace Oath.X64
 set_option backward.match.sparseCases false
 
--- Blood 0.0.27 TRAPS: the first fourteen ordinals are consecutive.
+-- Blood 0.0.28 TRAPS: the first fourteen ordinals are consecutive.
 -- Six runtime-only slots precede Deadlock. Invalid ordinals map past
 -- the table; the inverse never assigns them or the reserved slots.
 namespace Trap

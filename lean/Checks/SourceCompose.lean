@@ -158,7 +158,7 @@ private def latches (cmd : String) (dir : System.FilePath) : IO Unit := do
     let wire ← link cmd path "compose" name (dir / name) true
     let m ← validate name s .integer wire
     if name == "closed" then
-      -- 0.0.27 leaves this increment checked. Reconstruct the genuine
+      -- 0.0.28 leaves this increment checked. Reconstruct the genuine
       -- NoWrap form too, including the equality exit at UINT32_MAX.
       let pair ← patch m wire ⟨m.entry,6,2⟩
       let edited ← validate "inclusive latch" s .integer pair.candidate
@@ -212,7 +212,7 @@ private def fixtures (cmd : String) (dir : System.FilePath) : IO Unit := do
       changed "length as index" s m ((wire.set 509 1).set 522 1)
         2 3 (.guard (.load 6 4 1 ⟨8,.slice none⟩) .checked)
     | "buffers" =>
-      changed "skip owner 3 and drop 2 twice" s m ((wire.set 70534 2).set 70541 2)
+      changed "skip owner 3 and drop 2 twice" s m ((wire.set 70542 2).set 70549 2)
         2 0 (.drop 2)
     | "lanes" =>
       changed "from_array order" s m ((wire.set 0x21b 1).set 0x21c 0)

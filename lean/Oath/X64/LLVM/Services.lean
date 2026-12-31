@@ -1,7 +1,7 @@
 import Oath.X64.LLVM.Frame
 import Oath.X64.LLVM.Elf
 
-/- Bind the Linux Blood 0.0.27 service ABI to the selected object's
+/- Bind the Linux Blood 0.0.28 service ABI to the selected object's
    relocation records, immutable instructions and read-only data. All
    addresses, including hidden helpers, are resolved from this image.
    The loader, libc, diagnostic formatting and runtime cleanup still have

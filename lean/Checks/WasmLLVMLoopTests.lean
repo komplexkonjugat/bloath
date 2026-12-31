@@ -4,7 +4,7 @@ import Checks.Arrays
 import Checks.Translator
 import Oath.BIR.Pin
 
-/- Blood 0.0.27, LLVM 21. Build copies of Checks/wasm/walk and its
+/- Blood 0.0.28, LLVM 21. Build copies of Checks/wasm/walk and its
    separate padded package with
      blood build --emit cdylib --target wasm32-unknown-unknown
        --release --opt 3 --lto thin

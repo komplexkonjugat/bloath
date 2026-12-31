@@ -369,7 +369,7 @@ test "read the target project's toolchain pin before compiling or reusing a proo
         assert before.len() == 1 && before[0].code() == 0 && !before[0].cached
         // A previous compiler pin cannot authorize a cache hit.
         opt.budget = 0
-        for pin in ["0.0.20","0.0.21","0.0.22","0.0.23","0.0.24","0.0.25","0.0.26"] {
+        for pin in ["0.0.20","0.0.21","0.0.22","0.0.23","0.0.24","0.0.25","0.0.26","0.0.27"] {
             std.sys.Fs.write_atomic(path, "$prefix, toolchain: \"$pin\" }")?
             let after = verify_batch(mut tool, input, "$root/db2", opt, roots)
             assert after.len() == 1 && after[0].code() == 2 && !after[0].cached

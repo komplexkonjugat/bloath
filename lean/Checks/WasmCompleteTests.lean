@@ -2,7 +2,7 @@ import Checks.WasmComplete
 import Checks.WasmLinearTests
 import Oath.BIR.Pin
 
-/- Blood 0.0.27. complete.bir.gz contains the entire unmodified v33
+/- Blood 0.0.28. complete.bir.gz contains the entire unmodified v33
    Library link supplied to safety_image by `goals complete.blood
    complete.examples --safety`, including the runtime. The subject
    digest below pins that input. The open safety review is not evidence
@@ -24,7 +24,7 @@ private def plain : Oath.Wasm.Structural.Wrappers.Sibling :=
   ⟨some (key "plain"),Oath.Wasm.Structural.signatureOf 0,[4,0,0x42,42,11]⟩
 
 private def roots : Selection :=
-  {functions := [(1,key "report"),(937,key "countdown"),(2,key "bump"),(3,key "lane"),
+  {functions := [(1,key "report"),(932,key "countdown"),(2,key "bump"),(3,key "lane"),
                  (4,key "pair"),(9,key "sum")]
    traces := [(.heap,5,key "buffer"),(.heap,6,key "text"),
               (.registers,7,key "quiet"),(.registers,8,key "weight")]
@@ -36,7 +36,7 @@ private def fixture : IO Bytes := do
   let data ← proc.stdout.readBinToEnd
   let status ← proc.wait
   require "complete v33 subject" (status == 0 && Oath.BIR.Pin.hex (Oath.sha256 data) ==
-    "90081aa33dc7359ac6627a08e6a386c268540d13134359dd4f3be5d97b940352")
+    "b623334297f066c9756d6ee27cdaee9148802625664de6758d5a716488ce125b")
   return data.data.toList.map UInt8.toNat
 
 -- Fix the arithmetic reply in both machines for this particular input.
@@ -191,7 +191,7 @@ private def tools (bs : Bytes) (cases : List (String × String)) : IO Unit :=
 
 private def cases : List (String × List Arg × String) := [
   ("report",[.word 4],"word 7"),("report",[.word 0],"trap 5 3 1 0"),
-  ("report",[.word 93],"trap 5 0 1 0"),("countdown",[.word 0],"trap 5 0 937 0"),
+  ("report",[.word 93],"trap 5 0 1 0"),("countdown",[.word 0],"trap 5 0 932 0"),
   ("countdown",[.word 3],"word 7"),("sum",[.word 11,.word 12],"word 23"),
   ("sum",[.word 255,.word 1],"trap 1 0 9 0"),
   ("lane",[.view 17 [7,0xdeadbeef],.word 1],"word 3735928559"),

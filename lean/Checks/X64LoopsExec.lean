@@ -1,7 +1,7 @@
 import Checks.X64Loops
 import Checks.X64LLVMExec
 
-/- Complete Blood 0.0.27 Library links and LLVM 21 shared objects. The
+/- Complete Blood 0.0.28 Library links and LLVM 21 shared objects. The
    ordinary tests consume ELF data only. The optional native comparison
    loads a fresh build after validating the selected exports.
 

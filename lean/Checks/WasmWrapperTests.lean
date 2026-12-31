@@ -1,7 +1,7 @@
 import Checks.WasmWrappers
 import Checks.WasmLinearTests
 
-/- Blood 0.0.27 v33. wrappers-bir.hex is the untouched implementation
+/- Blood 0.0.28 v33. wrappers-bir.hex is the untouched implementation
    link from --emit-bir on wrappers.query (BIR digest c78cb184).
    The wrapper for prime has a different denial site from the private
    call to prime in query. The second fixture uses a raw slice and two

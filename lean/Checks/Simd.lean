@@ -230,7 +230,7 @@ theorem open_guard :
     request_refuses_next .start checked (.head _) rfl,request_refuses_next .start mask (.head _) rfl,
     request_refuses_next .start lane (.head _) rfl⟩
 
--- Blood 0.0.27 Library entry f(n: u32) -> u32 from the floating SIMD
+-- Blood 0.0.28 Library entry f(n: u32) -> u32 from the floating SIMD
 -- safety test. The complete link contains exactly the existing type
 -- table and frame, separated by the intervening v33 tables.
 def fragment (bytes : List Nat) : Bool :=

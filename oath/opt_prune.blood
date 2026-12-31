@@ -1,4 +1,4 @@
-/// Blood 0.0.27 prunes constant branches before Wasm release emission.
+/// Blood 0.0.28 prunes constant branches before Wasm release emission.
 /// Accept only the literal length check on a path to an empty bounds
 /// trap. No instruction, register, block, origin or entry guard moves.
 namespace oath

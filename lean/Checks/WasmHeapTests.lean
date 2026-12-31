@@ -1,7 +1,7 @@
 import Checks.WasmHeap
 import Checks.Aggregates
 
-/- Blood 0.0.27, BIR v33. For heap.blood, keep the linked type table,
+/- Blood 0.0.28, BIR v33. For heap.blood, keep the linked type table,
    Vec declaration and entry frame from `goals --safety --plan-out` as
    in Checks.Multisite.recordFrame. Each edited frame differs from the
    original in exactly one bounds byte. The UTF-8 frame is shared with

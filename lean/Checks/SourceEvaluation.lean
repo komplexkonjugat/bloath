@@ -27,7 +27,7 @@ private def native (dir : System.FilePath) (text : String) (ts : List Trial) : I
   let symbols := String.intercalate "," (names.map fun s => s!"\"{s}\"")
   IO.FS.createDir pkg
   IO.FS.writeFile (pkg / "package.blood")
-    s!"Package \{ name: \"sample\", toolchain: \"0.0.27\", ffi: Ffi \{ symbols: [{symbols}] } }\n"
+    s!"Package \{ name: \"sample\", toolchain: \"0.0.28\", ffi: Ffi \{ symbols: [{symbols}] } }\n"
   IO.FS.writeFile (pkg / "input.blood") text
   let file := dir / "sample.so"
   discard <| IO.Process.run {

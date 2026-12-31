@@ -3,7 +3,7 @@ import Checks.Runner
 import Checks.Translator
 import Oath.BIR.Pin
 
-/- Blood 0.0.27, LLVM 21, Linux x86-64. The v33 fixtures are the complete
+/- Blood 0.0.28, LLVM 21, Linux x86-64. The v33 fixtures are the complete
    Library links hashed by `goals FILE example.NAME --safety --json`.
    release-elf.gz is the complete shared object from the build below.
    The ordinary suite reads it as data only. OATH_X64_LLVM=1 repeats the

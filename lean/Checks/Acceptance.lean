@@ -122,7 +122,7 @@ private def freezeWeb (dir file name hash : String) : IO Frozen := do
   let leaf : GroundGate.Leaf := ⟨bytes name,bytes "identity",s!"{dir}.{name}",pair,pair⟩
   let files ← ["package.blood",file].mapM fun (n : String) => do
     return (n,(← IO.FS.readBinFile (path / n)).data.toList.map UInt8.toNat)
-  let key : Key := ⟨GroundGate.wasm,bytes "wasm32 library; private memory",bytes "Blood 0.0.27",
+  let key : Key := ⟨GroundGate.wasm,bytes "wasm32 library; private memory",bytes "Blood 0.0.28",
     files,[name],[leaf]⟩
   return ⟨key,{bytes := (← unhex first).data.toList.map UInt8.toNat}⟩
 
