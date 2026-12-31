@@ -116,10 +116,20 @@ theorem ids_suffix {tags : Array UInt8} {n : Nat} {s t : MapCursor}
     rw [eq]
     exact ih.trans ⟨[_,_,_,_],rfl⟩
 
+theorem word_read {a : Nat} (h : take16 bs = some (a,rest)) : bs = low a :: high a :: rest := by
+  cases bs with
+  | nil => contradiction
+  | cons l bs =>
+    cases bs with
+    | nil => contradiction
+    | cons r bs => cases h; rw [low_word,high_word]
+
+def counts (p u g : Nat) : Bytes := [low p,high p,low u,high u,low g,high g]
+
 def Span (pin : Bytes) (f : Frame) (rest : Bytes) :=
-  Small f.publicRows ∧ ∃ before tail : Bytes,
-    pin = before ++ statement f.publicRows ++ tail ∧
-    ∃ base u g ids links, readMap base u tail = some ids ∧ ids.ids = f.names ∧
+  Small f.publicRows ∧ ∃ before tail base u g ids links,
+    pin = before ++ (counts f.publicRows.length u g ++ statement f.publicRows ++ tail) ∧
+      readMap base u tail = some ids ∧ ids.ids = f.names ∧
       many take16 g ids.rest = some (links,rest) ∧ links.toArray = f.sources ∧
       f.publicRows.length = u + g + 1
 
@@ -156,10 +166,10 @@ theorem frame_read {s t : Cursor} {f : Frame} (h : takeFrame s = some (f,t)) :
       case neg => simp [hb] at header
       subst b
       cases header
-      obtain ⟨pre,preEq⟩ := ((word_suffix three).trans (word_suffix two)).trans (word_suffix one)
-      rw [← preEq,wire]
-      refine ⟨suffix.trans ⟨pre ++ statement rs,by rw [List.append_assoc]; rfl⟩,
-        sm,pre,tail,by rw [List.append_assoc]; rfl,_,_,_,_,_,map,rfl,endLinks,rfl,?_⟩
+      rw [word_read one,word_read two,word_read three,wire]
+      refine ⟨suffix.trans ⟨counts p u g ++ statement rs,by rw [List.append_assoc]; rfl⟩,
+        sm,[],tail,_,_,_,_,_,?_,map,rfl,endLinks,rfl,?_⟩
+      · dsimp only; rw [len]; rfl
       exact len.trans (Decidable.of_not_not (fun bad => good (.inl bad))).symm
 
 theorem part_read {s t : Cursor} {p : Part} (h : takePart s = some (p,t)) :
@@ -181,8 +191,8 @@ theorem part_read {s t : Cursor} {p : Part} (h : takePart s = some (p,t)) :
   intro f last
   obtain ⟨_,pos,h⟩ := last_read Prod.snd (fun h => (frame_read h).1) frames last
   obtain ⟨a,eq⟩ := pos.trans pre
-  obtain ⟨sm,b,tail,wire,after⟩ := (frame_read h).2
-  exact ⟨sm,a ++ b,tail,by rw [← eq,wire]; simp only [List.append_assoc],after⟩
+  obtain ⟨sm,b,tail,base,u,g,ids,links,wire,after⟩ := (frame_read h).2
+  exact ⟨sm,a ++ b,tail,base,u,g,ids,links,by rw [← eq,wire,List.append_assoc a b],after⟩
 
 theorem unsnoc {α : Type} {xs : List α} (ne : xs ≠ []) : ∃ ys x, xs = ys ++ [x] := by
   cases eq : xs.reverse with
@@ -243,7 +253,7 @@ theorem root_span (h : checkGraph budget pin proof = some e) : Span pin e.last.f
       eq,List.reverse_append] at frame
     have found := (part_read read).2 e.last.frame (by rw [eq,List.reverse_append]; exact frame)
     rw [List.isEmpty_iff.mp done] at found
-    obtain ⟨sm,b,tail,wire,after⟩ := found
+    obtain ⟨sm,b,tail,base,u,g,ids,links,wire,after⟩ := found
     have head : bs <:+ pin := by
       unfold pinHeader at header
       cases pin with
@@ -266,17 +276,18 @@ theorem root_span (h : checkGraph budget pin proof = some e) : Span pin e.last.f
         cases header
         exact (word_suffix r).trans ⟨[71,3],rfl⟩
     obtain ⟨a,eq⟩ := pos.trans head
-    exact ⟨sm,a ++ b,tail,by rw [← eq,wire]; simp only [List.append_assoc],after⟩
+    exact ⟨sm,a ++ b,tail,base,u,g,ids,links,by rw [← eq,wire,List.append_assoc a b],after⟩
   contradiction
 
 theorem Span.slice {f : Frame} (h : Span pin f []) :
-    ∃ start, (pin.drop start).take (13 * f.publicRows.length) = body f.publicRows ∧
-      (pin.drop (start-2)).take (2 + 13 * f.publicRows.length) = statement f.publicRows := by
-  obtain ⟨_,pre,tail,eq,_⟩ := h
-  refine ⟨pre.length+2,?_⟩
-  rw [eq,List.append_assoc,Nat.add_sub_cancel,← List.drop_drop,List.drop_left,
-    ← statement_length,← body_length]
-  exact ⟨List.take_left (l₂ := tail),List.take_left⟩
+    ∃ pp u g, (pin.drop pp).take 8 = counts f.publicRows.length u g ++ [83,2] ∧
+      (pin.drop (pp+8)).take (13 * f.publicRows.length) = body f.publicRows ∧
+      (pin.drop (pp+6)).take (2 + 13 * f.publicRows.length) = statement f.publicRows := by
+  obtain ⟨_,pre,tail,_,u,g,_,_,eq,_⟩ := h
+  refine ⟨pre.length,u,g,?_⟩
+  rw [eq,← List.drop_drop,← List.drop_drop,List.drop_left,← statement_length,← body_length]
+  exact ⟨rfl,List.take_left (l₁ := body f.publicRows) (l₂ := tail),
+    List.take_left (l₁ := statement f.publicRows) (l₂ := tail)⟩
 
 theorem body_injective {a b : List Row} (ha : Small a) (hb : Small b)
     (same : body a = body b) : a = b := by
@@ -298,6 +309,35 @@ def checkJob (b : ByteJob) (actual : Subject) (budget : Nat) (pin proof : Bytes)
   if byteCap < pin.length ∨ pin ≠ b.consumerPin ∨ actual ≠ b.expected then none else
     let e ← checkGraph budget pin proof
     if body e.last.frame.publicRows = b.root ∧ e.residual.all permit then some e else none
+
+-- At the final frame cursor pp, the Blood slice starts after the three
+-- counts and the S 02 envelope and ends before the descriptor bitmap.
+theorem check_job_offsets (checked : checkGraph budget pin proof = some e) :
+    ∃ pp u g, (pin.drop pp).take 8 = counts e.last.frame.publicRows.length u g ++ [83,2] ∧
+      ∀ b actual permit, checkJob b actual budget pin proof permit = some e ↔
+        pin = b.consumerPin ∧ actual = b.expected ∧
+        (pin.drop (pp+8)).take (13 * e.last.frame.publicRows.length) = b.root ∧
+        e.residual.all permit = true := by
+  obtain ⟨pp,u,g,header,rows,_⟩ := (root_span checked).slice
+  refine ⟨pp,u,g,header,?_⟩
+  intro b actual permit
+  have room := Nat.le_trans (Nat.le_add_right ..) (graph_decode checked).lengths
+  rw [rows,checkJob]
+  split
+  next bad =>
+    refine ⟨fun h => by contradiction,fun ⟨pinEq,subject,_⟩ => ?_⟩
+    rcases bad with huge|wrong|wrong
+    · exact (Nat.not_lt.mpr room huge).elim
+    · exact (wrong pinEq).elim
+    exact (wrong subject).elim
+  next good =>
+    rw [checked]
+    change (if body e.last.frame.publicRows = b.root ∧ e.residual.all permit then some e else none) = _ ↔ _
+    split
+    next ok =>
+      exact ⟨fun _ => ⟨Decidable.of_not_not (fun bad => good (.inr (.inl bad))),
+        Decidable.of_not_not (fun bad => good (.inr (.inr bad))),ok⟩,fun _ => rfl⟩
+    next fail => exact ⟨fun h => by contradiction,fun h => (fail h.2.2).elim⟩
 
 theorem check_job_correspondence {S : Type} {j : Job S} {actual : Subject}
     {permit : Leaf → Bool} (fit : Small j.root) (sites : ∀ l, permit l = true ↔ j.permitted l) :
