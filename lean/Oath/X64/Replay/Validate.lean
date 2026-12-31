@@ -1,6 +1,7 @@
 import Oath.X64.Replay.Pin
 import Oath.X64.Replay.Optimized
 import Oath.X64.Replay.Structural
+import Oath.X64.Replay.Sharing
 
 /- A replay reopens one selected publication. The accepted bytes, route,
    original offered object (if any), and installation are all consumer
@@ -52,11 +53,13 @@ def publication (s : SourceStage) (read : Reader) (digest : Digest) (p : Pin) (w
   let gate := sourceGate s read p w
   LLVM.Fallback.publish (consumer p digest gate) p.key p.offer p.sent (p.stage digest)
 
+private def matchesPin (pin supplied : Pin) (hint : Option Index) :=
+  decide (supplied = pin) && hint.all (fun i => decide (pin.index = some i)) &&
+    (decide (pin.route = .structural) || pin.declined.isNone)
+
 def check (s : SourceStage) (read : Reader) (digest : Digest)
     (pin supplied : Pin) (w : Witness) (hint : Option Index := none) :=
-  decide (supplied = pin) && hint.all (fun i => decide (pin.index = some i)) &&
-    (decide (pin.route = .structural) || pin.declined.isNone) && pin.interface &&
-    publication s read digest pin w
+  matchesPin pin supplied hint && pin.interface && publication s read digest pin w
 
 variable {read : Reader} {p q : Pin} {s : SourceStage} {digest : Digest}
   {w : Witness} {hint : Option Index} {id : Nat}
@@ -116,6 +119,30 @@ theorem delivered (h : publication s read digest p w = true) :
   obtain ⟨_,_,yes,selected,sound,ok,_⟩ := LLVM.Fallback.published h
   exact ⟨(Bool.and_eq_true_iff.mp yes).1,(Bool.and_eq_true_iff.mp h).2,selected,sound,
     (of_decide_eq_true ok).1,ok⟩
+
+-- Reach fast_shared in the staged file recheck and in the ledger's
+-- independent reconstruction, including the retry decision.
+private def publish : {f // f = LLVM.Fallback.publish} := by
+  delta LLVM.Fallback.publish LLVM.Fallback.recheck LLVM.Fallback.policy LLVM.Fallback.driver
+  exact ⟨_,rfl⟩
+
+-- A failed source walk already rules out delivery. In particular a
+-- link beyond the walk budget needs no further translation checks.
+def checkShared (s : SourceStage) (read : Reader) (digest : Digest)
+    (p q : Pin) (w : Witness) (hint : Option Index) :=
+  matchesPin p q hint &&
+    let gate := sourceGate s read p w
+    gate && p.interface && publish.val (consumer p digest gate) p.key p.offer p.sent (p.stage digest)
+
+@[csimp] theorem check_shared : @check = checkShared := by
+  funext s read digest p q w hint
+  cases h : sourceGate s read p w with
+  | false =>
+    have no : publication s read digest p w = false := Bool.eq_false_iff.mpr fun ok =>
+      Bool.false_ne_true (h.symm.trans (delivered ok).1)
+    simp only [check,checkShared,h,no,Bool.false_and,Bool.and_false]
+  | true =>
+    simp only [check,checkShared,publication,publish.property,h,Bool.true_and,Bool.and_assoc]
 
 structure Refinement (p : Pin) (m d : BIR.Generic.V31.Module) (a : Model) : Prop where
   paths : Ground.Refines a.source (calls m.entry p.widths d.image.code)

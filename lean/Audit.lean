@@ -3165,6 +3165,9 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.X64.Replay.shared
 #print axioms Oath.X64.Replay.authorized
 #print axioms Oath.X64.Replay.validated
+#print axioms Oath.X64.Replay.sameExpr_eq
+#print axioms Oath.X64.Replay.fast_shared
+#print axioms Oath.X64.Replay.check_shared
 #print axioms Oath.X64.Replay.binding
 #print axioms Oath.X64.Replay.substituted
 #print axioms Oath.X64.Replay.bad_index
