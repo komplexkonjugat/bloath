@@ -74,6 +74,10 @@ fn AdmittedReference.bind(a: AdmittedReference, p: Program, q: Program, expected
 
 struct DirectGoal { library: DirectLibrary, roots: Roots, counter: bool }
 
+fn PairSubject.totality(s: PairSubject, hash: str) -> [u8;32] {
+    pair_key(.Reference,hash,s.left,s.left)
+}
+
 // For a counterexample the universal obligation concerns the reference
 // alone. The point and both observations are checked separately.
 fn AdmittedReference.goal(a: AdmittedReference, b: DirectCandidate, base: str,
@@ -84,7 +88,7 @@ fn AdmittedReference.goal(a: AdmittedReference, b: DirectCandidate, base: str,
     let recursive = a.body.certificate.recursion is .Some || other.certificate.recursion is .Some
     let library = direct_library(base,graph,if recursive { .Recursion } else { .Loops })?
     let subject = b.subject
-    let key = if counter { pair_key(.Reference,a.signature.oath_hash,subject.left,subject.left) } else { subject.key }
+    let key = if counter { subject.totality(a.signature.oath_hash) } else { subject.key }
     let roots = a.spec.roots(library,a.body,other,key)?
     DirectGoal { library, roots, counter }
 }
