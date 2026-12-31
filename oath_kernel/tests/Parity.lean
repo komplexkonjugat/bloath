@@ -65,6 +65,24 @@ fn fields(s: Subject) -> Vec<u8> {
     move out
 }
 
+// Exercise the producer's three entry points against the separately
+// constructed job. Authorize the expanded payload again for each codec.
+fn produce_graph(j: Job, m: Vec<PublicModule>, budget: u64,
+                 permit: |Leaf| -> bool) -> Option<GraphInput> {
+    let x = emit_graph(budget,j,m) ?? return .None
+    let verdict = check_job(j,j.expected,budget,x.pin.view_of(),x.proof.view_of(),permit)
+    if verdict is .Refused { return .None }
+    for (mode,tag) in [(Transport.C,CODEC_C),(Transport.D,CODEC_D)] {
+        let packed = emit_graph(budget,j,m,mode) ?? return .None
+        if packed.pin[0] != tag { return .None }
+        let y = expand_graph(budget,packed.pin.view_of(),packed.proof.view_of()) ?? return .None
+        if y != x || check_job(j,j.expected,budget,y.pin.view_of(),y.proof.view_of(),permit) != verdict {
+            return .None
+        }
+    }
+    .Some(GraphInput { pin: move x.pin, proof: move x.proof })
+}
+
 fn bir(name: str, kind: u8, ext: bool, mismatch: bool = false) -> bool
     needs { std.sys.Fs } fails { std.sys.IoError }
 {
@@ -88,11 +106,18 @@ fn bir(name: str, kind: u8, ext: bool, mismatch: bool = false) -> bool
     let pair = kind == 1
     let c = BirCase { pair, external: ext, low: !mismatch, high: !mismatch }
     let .Some(j) = encode_job(s, c.modules()) else { return false }
-    let .Some(proof) = encode_payloads(c.logs()) else { return false }
-    let a = GraphInput { pin: j.consumer_pin.clone(), proof: move proof }
     let leaf = expected_leaf(0, 0, 1, 4)
     let expected: GraphVerdict = if mismatch { .Refused } else if ext { .Accepted([leaf]) } else { .Accepted([]) }
     let ticks = 19u64 + (if pair { 1165 } else { 0 }) + (if ext { 37 } else { 0 })
+    let a = if mismatch {
+        // The producer refuses, then both kernels must also refuse a
+        // valid Pair proof transplanted under the changed public columns.
+        if emit_graph(ticks,j,c.modules()) is .Some { return false }
+        let m = BirCase { pair, external: ext }.modules()
+        let other = encode_job(s,m) ?? return false
+        let x = emit_graph(ticks,other,m) ?? return false
+        GraphInput { pin: j.consumer_pin.clone(), proof: move x.proof }
+    } else { produce_graph(j,c.modules(),ticks,|l| ext && l == leaf) ?? return false }
     if check_job(j, s, ticks, a.pin.view_of(), a.proof.view_of(), |l| ext && l == leaf) != expected {
         return false
     }
@@ -121,8 +146,8 @@ fn bir(name: str, kind: u8, ext: bool, mismatch: bool = false) -> bool
 
 fn fixtures() -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let .Some(j) = encode_job(advance_subject(), locked_modules()) else { return false }
-    let .Some(g) = encode_graph(1164, j, [locked_log(), locked_log()]) else { return false }
-    if !compact("locked", GraphInput { pin: move g.pin, proof: move g.proof }, 1164)? { return false }
+    let g = produce_graph(j,locked_modules(),1164,|l| l == expected_leaf(0,0,1,2)) ?? return false
+    if !compact("locked", g, 1164)? { return false }
     if !bir("base", 0, false)? || !bir("pair", 1, false)? || !bir("point", 2, false)? ||
         !bir("conditional", 1, true)? || !bir("unequal", 1, false, true)? { return false }
     let a = sample_advance()?
@@ -184,7 +209,7 @@ private def produce (dir : System.FilePath) : IO Unit := do
     IO.FS.writeBinFile (dir / (name ++ ".bir")) (← fixture src)
   let base : System.FilePath := "../oath_kernel"
   for file in #["kernel/check","kernel/compute","kernel/data","kernel/graph","kernel/job",
-                "kernel/rules","kernel/substitution","codec","encode","tests/graph_samples_tests",
+                "kernel/rules","kernel/substitution","codec","encode","emit","tests/graph_samples_tests",
                 "tests/graph_cases_tests","tests/scale_tests","tests/codec_tests",
                 "tests/job_tests","tests/encode_tests","tests/bir_tests"] do
     let target := dir / (file.replace "/" "_" |>.replace "_tests" "" |>.append ".blood")
@@ -319,6 +344,13 @@ private def checkScalar (dir : System.FilePath) (name : String) (kind : Nat)
   unless t.evidence.residual == expected && t.admission == 0 &&
       t.evidence.inputs == x && t.evidence.last.frame.publicRows == q.root do
     throw (IO.userError s!"{name}: wrong support or admission")
+  let j := JobAdapter.describe (assemble r p q (fun _ _ => False))
+  for v in [Codec.Version.C,.D] do
+    let y ← streams dir s!"{name}.{Codec.tag v}"
+    let some z := Codec.expand v ticks y | throw (IO.userError "bad compact job")
+    let replay := JobAdapter.checkJob j c.subject ticks z.1 z.2 (permit k)
+    unless replay.map Evidence.residual == some expected do
+      throw (IO.userError s!"{name}: changed job support under transport")
   if ext then
     let j := assemble r p q (fun _ _ => False)
     unless (JobAdapter.checkJob (JobAdapter.describe j) c.subject workCap c.pin x.2

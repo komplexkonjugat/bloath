@@ -42,27 +42,55 @@ fn BirCase.modules(c: BirCase) -> Vec<PublicModule> {
     move modules
 }
 
-fn BirCase.logs(c: BirCase) -> Vec<Vec<WireRow>> {
-    let contract = if c.external { WireRow { op: 32, a: 2, b: 4 } } else { WireRow { op: 34, a: 2, b: 2 } }
-    let logs: Vec<Vec<WireRow>> = [[WireRow { op: 36, a: 2, b: 3 }, contract,
-        WireRow { op: 65, a: 2, b: 5, d: 1 }, WireRow { op: 31, a: 2 }]]
-    if c.pair {
-        logs.push([WireRow { op: 32, a: 2, b: 5 }, WireRow { op: 36, a: 2, b: 7 },
-                   WireRow { op: 36, a: 2, b: 12 }, WireRow { op: 36, a: 2, b: 13 },
-                   WireRow { op: 71, a: 2, b: 16, c: 2, d: 3 },
-                   WireRow { op: 65, a: 2, b: 17, c: 1, d: 4 },
-                   WireRow { op: 65, a: 2, b: 18, d: 5 }, WireRow { op: 31, a: 6 }])
-    }
-    move logs
-}
-
 test "A different low or high observation column invalidates the Pair congruence" {
     for low in [false, true] {
         for high in [false, true] {
             let c = BirCase { pair: true, external: false, low, high }
             let .Some(j) = encode_job(advance_subject(), c.modules())
                 else { fail std.Malformed { at: 0 } }
-            assert encode_graph(1184, j, c.logs()).is_some() == (low && high)
+            assert emit_graph(1184,j,c.modules()).is_some() == (low && high)
         }
     }
+}
+
+test "Emitted Base and Pair proofs preserve the exact provider leaf and both totality checks" {
+    let subject = advance_subject()
+    let leaf = expected_leaf(0,0,1,4)
+    for pair in [false,true] {
+        let c = BirCase { pair, external: true }
+        let modules = c.modules()
+        let ticks = if pair { 1221u64 } else { 56 }
+        let j = encode_job(subject,modules) ?? fail std.Malformed { at: 0 }
+        let x = emit_graph(ticks,j,modules) ?? fail std.Malformed { at: 1 }
+        assert check_graph(ticks,x.pin.view_of(),x.proof.view_of()) == .Accepted([leaf])
+        assert check_job(j,subject,ticks,x.pin.view_of(),x.proof.view_of(),|l| l == leaf) == .Accepted([leaf])
+        assert check_job(j,subject,ticks,x.pin.view_of(),x.proof.view_of(),|_l| false) == .Refused
+        assert emit_graph(ticks-1,j,modules) is .None
+        let owner = if pair { 1u64 } else { 0 }
+        let total = if pair { 7u64 } else { 3 }
+        modules[owner].frames[0].nodes[total].row.a = 1
+        let bad = encode_job(subject,modules) ?? fail std.Malformed { at: 2 }
+        assert emit_graph(ticks,bad,modules) is .None
+        assert check_graph(ticks,bad.consumer_pin.view_of(),x.proof.view_of()) == .Refused
+    }
+}
+
+test "Both arms of the locked advance branch must establish the same observation" {
+    let nodes: Vec<Descriptor> = []
+    for row in [WireRow { op: 0 },WireRow { op: 2 },WireRow { op: 1 },
+                WireRow { op: 5, a: 2, b: 1 },WireRow { op: 9, a: 3 },
+                WireRow { op: 1, a: 1 },WireRow { op: 9, a: 5 },WireRow { op: 9, a: 5, b: 1 },
+                WireRow { op: 10, a: 4, b: 6 },WireRow { op: 10, a: 7, b: 4 },
+                WireRow { op: 11, a: 8, b: 9 }] {
+        nodes.push(Descriptor { row })
+    }
+    let f = PublicFrame { nodes: move nodes, subject: 1, domain: 10, observation: 4 }
+    let m: Vec<PublicModule> = [PublicModule { frames: [move f] }]
+    let j = encode_job(advance_subject(),m) ?? fail std.Malformed { at: 0 }
+    let x = emit_graph(WORK_CAP,j,m) ?? fail std.Malformed { at: 1 }
+    assert check_job(j,j.expected,WORK_CAP,x.pin.view_of(),x.proof.view_of(),|_l| false) == .Accepted([])
+    m[0].frames[0].nodes[9].row.b = 6
+    let bad = encode_job(advance_subject(),m) ?? fail std.Malformed { at: 2 }
+    assert emit_graph(WORK_CAP,bad,m) is .None
+    assert check_graph(WORK_CAP,bad.consumer_pin.view_of(),x.proof.view_of()) == .Refused
 }
