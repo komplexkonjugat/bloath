@@ -9,13 +9,17 @@ test "the guide works with just the executable and an empty tool path" provide {
     std.sys.Fs.make_dir_all("$dir/bin")?
     let _ = std.sys.Fs.copy_file(std.sys.Fs.resolve("build/bin/bloath")?,"$dir/bin/bloath")?
     let usage = bootstrap.checked(bootstrap.bundled_command(dir,["--help"])?)?
-    assert usage.contains("bloath guide")
+    assert usage.contains("bloath guide") && usage.contains("bloath diagnose")
+    for verb in ["guide","diagnose"] {
+        let help = bootstrap.checked(bootstrap.bundled_command(dir,[verb.clone(),"--help"])?)?
+        assert help.starts_with("Usage: bloath $verb") && help.contains("--json")
+    }
     let topics: Vec<(str,Vec<str>)> = [
         ("overview",["grammar","tactics","math","workflow"]),
         ("grammar",["EBNF","derive","signature","attach","forall","induction","cases"]),
         ("tactics",["by_bv","by_word","by_finite","by_lanes","by_poly","rw(","derive double","derive scale","derive finite"]),
         ("math",["math/bits.proof","theorem zero_add(n: Nat) -> 0 + n == n","math/mersenne.proof","math/counter_index.proof"]),
-        ("workflow",["bloath pin","bloath goals","bloath prove","bloath check","bloath refute","bloath replay","bloath build","--require-translation"])
+        ("workflow",["bloath pin","bloath goals","bloath diagnose","bloath prove","bloath check","bloath refute","bloath replay","bloath build","--require-translation"])
     ]
     for (topic,words) in topics {
         let args: Vec<str> = ["guide",topic.clone()]
