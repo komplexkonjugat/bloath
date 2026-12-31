@@ -1,0 +1,106 @@
+/// Consumer quotation. These are closed trees of *syntax*, including
+/// de Bruijn indices and relocated global names. A term table address
+/// never denotes an expression address or a proof fact in a proof graph frame.
+namespace oath.proof
+
+struct GraphTerms {
+    nodes: Vec<oath_kernel.Descriptor> = [oath_kernel.Descriptor { row: oath_kernel.WireRow { op: 0 } }]
+    forks: Map<u32,u16> = Map.new()
+    // The two sides of each cut are built independently. Only the proof graph
+    // derivation may connect an operand to the corresponding demand.
+    have: Vec<u16> = []
+    need: Vec<u16> = []
+}
+
+fn GraphTerms.node(mut q: GraphTerms, op: u8, a: u16, b: u16) -> u16 fails { oath.core.Refusal } {
+    if q.nodes.len()+2 >= oath_kernel.CAP { fail oath.core.Refusal.Limit }
+    let id = q.nodes.len().to_u16()
+    q.nodes.push(oath_kernel.Descriptor { row: oath_kernel.WireRow { op, a, b } })
+    id
+}
+
+fn GraphTerms.pair(mut q: GraphTerms, a: u16, b: u16) -> u16 fails { oath.core.Refusal } {
+    let key = (a.to_u32() << 16) | b.to_u32()
+    if q.forks.get_cloned(key) is .Some(i) { return i }
+    let i = q.node(2,a,b)?
+    q.forks.insert(key,i)
+    i
+}
+
+// Little-endian, bijective base two: 0 is nil, positive n carries
+// digit (n-1)%2 and the encoding of (n-1)/2.
+fn GraphTerms.natural(mut q: GraphTerms, n: u64) -> u16 fails { oath.core.Refusal } {
+    if n == 0 { return 0 }
+    let digit = if n % 2 == 1 { 0u16 } else { q.pair(0,0)? }
+    let rest = q.natural((n-1)/2)?
+    q.pair(digit,rest)?
+}
+
+priv fn symbol(p: oath.core.Primitive) -> u64 {
+    match p {
+        .Nat => 0, .Zero => 1, .Succ => 2, .NatElim => 3
+        .Vector => 4, .Nil => 5, .Cons => 6, .VecElim => 7
+        .Id => 8, .Refl => 9, .IdElim => 10
+        .Sigma => 11, .Pair => 12, .First => 13, .Second => 14
+        .Bool => 15, .True => 16, .False => 17, .BoolElim => 18, .BoolElim1 => 19
+        .List => 20, .Empty => 21, .Link => 22, .ListElim => 23, .ListElim1 => 24
+    }
+}
+
+priv fn GraphTerms.tag(mut q: GraphTerms, tag: u64, arg: u16) -> u16 fails { oath.core.Refusal } {
+    let label = q.natural(tag)?
+    q.pair(label,arg)?
+}
+
+// A memo table belongs to a single live arena prefix. Discard it before
+// releasing any scratch nodes: independent reductions can reuse their slots.
+fn GraphTerms.quote(mut q: GraphTerms, k: oath.core.Kernel, id: u32, mut seen: Map<u32,u16>, depth: u64)
+    -> u16 fails { oath.core.Refusal }
+{
+    if depth >= oath.core.MAX_DEPTH { fail oath.core.Refusal.Limit }
+    if seen.get_cloned(id) is .Some(i) { return i }
+    let n = k.at(id)
+    let out = match n {
+        .Var(i) => q.tag(0,q.natural(i.to_u64())?)?
+        .Universe(i) => q.tag(1,q.natural(i.to_u64())?)?
+        .Const(p) => q.tag(2,q.natural(symbol(p))?)?
+        .Global(i) => q.tag(3,q.natural(i.to_u64())?)?
+        .App { callee: a, argument: b } | .Pi { domain: a, body: b } | .Lam { domain: a, body: b } => {
+            let x = q.quote(k,a,mut seen,depth+1)?
+            let y = q.quote(k,b,mut seen,depth+1)?
+            let z = q.pair(x,y)?
+            q.tag(if n is .App { .. } { 4 } else if n is .Pi { .. } { 5 } else { 6 },z)?
+        }
+    }
+    seen.insert(id,out)
+    out
+}
+
+fn GraphTerms.subject(mut q: GraphTerms, k: oath.core.Kernel, name: str, ty: u32, body: u32, transparent: bool)
+    -> u16 fails { oath.core.Refusal }
+{
+    let seen = Map.new<u32,u16>()
+    let a = q.quote(k,ty,mut seen,0)?
+    let b = q.quote(k,body,mut seen,0)?
+    let label = 0u16
+    for i in 0..name.len {
+        let c = q.natural(name.byte(name.len-1-i).to_u64())?
+        label = q.pair(c,label)?
+    }
+    let both = q.pair(a,b)?
+    let named = q.pair(label,both)?
+    q.tag(if transparent { 7 } else { 8 },named)?
+}
+
+fn GraphTerms.cut(mut q: GraphTerms, k: oath.core.Kernel, actual: u32, expected: u32)
+    fails { oath.core.Refusal }
+{
+    let seen = Map.new<u32,u16>()
+    let a = q.quote(k,actual,mut seen,0)?
+    let b = q.quote(k,expected,mut seen,0)?
+    let position = (q.have.len()+1).to_u16()
+    let left = q.node(15,a,position)?
+    let right = if a == b { left } else { q.node(15,b,position)? }
+    q.have.push(left)
+    q.need.push(right)
+}
