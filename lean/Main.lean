@@ -92,6 +92,29 @@ private def validPath (path : String) :=
   path.utf8ByteSize ≤ 1024 && !path.contains '\\' && !path.contains ':' && !path.contains '\x00' &&
     (path.splitOn "/").all fun p => !p.isEmpty && p != "." && p != ".." && p.utf8ByteSize ≤ 255
 
+-- The package reader takes an already selected source closure. Support
+-- one literal unloaded baseline in the root manifest. Keep the original
+-- descriptor in both pins and all measurements; only the source stage
+-- consumes the remaining fields, including the original FFI declaration.
+private def unloaded (s : Source.Selection) : Option (String × Source.Selection) := do
+  let [("package.blood",raw)] := s.descriptors | none
+  let stream ← Source.lex raw
+  let .package (.construct _ fields none) ← Source.parseTokens stream | none
+  let .array [.literal name] ← fields.lookup (bytes "unloaded") | none
+  let [key] := stream.tokens.filter (·.is "unloaded") | none
+  let _::colon::left::lit::right::rest := stream.tokens.dropWhile (·.start != key.start) | none
+  guard (colon.is ":" && left.is "[" && lit.text == name && right.is "]" && lit.kind == .string)
+  let path ← String.fromUTF8? ⟨(name.drop 1 |>.dropLast |>.map Nat.toUInt8).toArray⟩
+  guard (validPath path && path.endsWith ".blood" && path != "package.blood" &&
+    path.toList.all (fun c => c.isAlphanum || "._-/".contains c) &&
+    !s.sources.any (fun src => src.1 == path))
+  let stop := if rest.head?.any (·.is ",") then (rest.headD right).stop else right.stop
+  let manifest := raw.take key.start ++ raw.drop stop
+  return (path,{s with descriptors := [("package.blood",manifest)]})
+
+private def loaded (s : Source.Selection) :=
+  ((unloaded s).map Prod.snd).getD s
+
 -- These are snapshot data only. Neither paths nor text select files or
 -- supply evidence to the checker. Rebuild every object in wire order.
 private def metadata (entry : Json) : Except String String := do
@@ -151,6 +174,8 @@ private def locked (snapshot hash fn : String) (source : Source.Selection)
     ",\"claim\":" ++ quoted hash ++ "},\"baseline\":[" ++ file path src ++ "]" ++ (← metadata item) ++ "}]"
   unless body == expected && validPath path && path.endsWith ".blood" && label.length == 64 &&
       label.toList.all (fun c => c.isDigit || ('a' ≤ c && c ≤ 'f')) do throw "lock signature"
+  if let some (excluded,_) := unloaded source then
+    unless excluded == path do throw "unloaded baseline"
   let baseline : Source.Selection := ⟨.linux64,entry,[],[(path,bytes src)]⟩
   unless check baseline reference [x.width] do throw "baseline source"
   unless BIR.Generic.OCV.run m.image.code 512 (start m.entry x.width w) == some (.normal value) do
@@ -170,6 +195,11 @@ end GroundReplay
    No file name is taken from the source closure or the proof. -/
 namespace NativeReplay
 open Oath.X64.Replay
+
+private def packageStage (reader : SourceStage) : SourceStage where
+  check s := reader.check (GroundReplay.loaded s)
+  denotes s := reader.denotes (GroundReplay.loaded s)
+  sound ok read := reader.sound ok read
 
 private def raw (xs : List Nat) : ByteArray := ⟨(xs.map Nat.toUInt8).toArray⟩
 
@@ -312,7 +342,10 @@ def run (args : List String) : IO UInt32 := do
     let (other,q,some witness) ← bundle candidate true | throw (IO.userError "missing witness")
     let some kind := header[1]? | throw (IO.userError "source validator")
     let digest := fun bytes => (sha256 ⟨bytes⟩).data.toList.map UInt8.toNat
-    unless header == other && (if kind == "compose" then
+    unless header == other && (if p.lock.isSome && !p.source.entry.package.isEmpty then
+        (if kind == "compose" then some composed else stage kind).any fun reader =>
+          X64.Replay.check (packageStage reader) graph digest p q witness idx
+      else if kind == "compose" then
         X64.Replay.check composed graph digest p q witness idx
       else X64.Replay.replay kind graph digest p q witness idx) do
       throw (IO.userError "subject, witness, translation or installation mismatch")
@@ -335,6 +368,11 @@ end NativeReplay
    The optional sidecar contains "function-index:type-index:op-count\n". -/
 namespace WasmReplay
 open Oath.Wasm.Replay
+
+private def packageStage (reader : SourceStage) : SourceStage where
+  check s := reader.check (GroundReplay.loaded s)
+  denotes s := reader.denotes (GroundReplay.loaded s)
+  sound ok read := reader.sound ok read
 
 private def raw (xs : List Nat) : ByteArray := ⟨(xs.map Nat.toUInt8).toArray⟩
 
@@ -476,7 +514,11 @@ def run (args : List String) : IO UInt32 := do
     let receipt := (List.range (hashes.size / 32)).map fun i =>
       (hashes.extract (32*i) (32*i+32)).data.toList.map UInt8.toNat
     let digest := fun bytes => (sha256 (raw bytes)).data.toList.map UInt8.toNat
-    unless kind == other && (if kind == "compose" then
+    unless kind == other && (if p.lock.isSome && !p.source.entry.package.isEmpty then
+        decide (receipt = p.measure kind digest) &&
+          (if kind == "compose" then some composed else stage kind).any fun reader =>
+            Wasm.Replay.check (packageStage reader) graph digest p q w hint
+      else if kind == "compose" then
         decide (receipt = p.measure kind digest) && Wasm.Replay.check composed graph digest p q w hint
       else Wasm.Replay.replay kind graph digest p q w receipt hint) do
       throw (IO.userError "subject, digest, witness, translation or installation mismatch")
