@@ -40,10 +40,12 @@ priv fn compare_pair(bir: [u8], artifact: [u8], symbol: str, route: Route) -> u6
             let packed = packed_loop(mut g, s)?
             g.stage = .Compare
             if route == .Wasm32 { return web_packed(mut g, decode_wasm(artifact, symbol)?, packed)? }
+            return native_packed(artifact, decode_x64(artifact, symbol)?, packed)?
         } else {
             let increment = square_difference(mut g, s)?
             g.stage = .Compare
             if route == .Wasm32 { return web_checked(mut g, decode_wasm(artifact, symbol)?, increment)? }
+            return native_checked(artifact, decode_x64(artifact, symbol)?, s, increment)?
         }
     }
     let source = source_meaning(mut g, s)?
