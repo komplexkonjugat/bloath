@@ -1,0 +1,85 @@
+namespace oath_kernel
+
+// Each counterexample is evaluated before quotation. The first equation
+// compares lengths, so a change of active variant cannot disappear when
+// comparing only the common part of the output.
+struct Difference {
+    slice: Slice
+    edit: str
+    witness: str
+    left: Vec<u8>
+    right: Vec<u8>
+}
+
+fn differences() -> Option<Vec<Difference>> {
+    let o = read_object(std.bytes.of_str("GIF89a"))
+    let v = view_of_bytes(o)
+    let gif = gif_reference(o,v) ?? return .None
+    let wrong = gif_shared(o,v,56) ?? return .None
+    let r = report_record(0,1,0)
+    let w = exit_reference(r,true) ?? return .None
+    let inv = exit_merged(r,true,ReportPaths { enabled: false }) ?? return .None
+    let z = exit_reference(r,false) ?? return .None
+    let swap = exit_merged(r,false,ReportPaths { p: 4, w: 3 }) ?? return .None
+    let flag = (16u64&16)/16
+    let three = unsigned_bit(.ShrChecked,64,16,64,3) ?? return .None
+    let two = flag_bit(16,2) ?? return .None
+    let obj = read_object([1,2])
+    let view = view_of_bytes(obj)
+    let a = view.load_pair(obj,0,.Little) ?? return .None
+    let b = view.load_pair(obj,0,.Big) ?? return .None
+    let le: Vec<u8> = []
+    let be: Vec<u8> = []
+    le.push_u16_le(a)
+    be.push_u16_le(b)
+    .Some([
+        Difference { slice: .Gif, edit: "alternate=56", witness: "GIF89a",
+                     left: [as_bit(gif)], right: [as_bit(wrong)] },
+        Difference { slice: .Nibble, edit: "byte<57", witness: "57,251",
+                     left: as_option(nibble_reference(57,251)), right: as_option(nibble_factored(57,251,56,251)) },
+        Difference { slice: .Nibble, edit: "mode=250", witness: "65,251",
+                     left: as_option(nibble_reference(65,251)), right: as_option(nibble_factored(65,251,57,250)) },
+        Difference { slice: .Report, edit: "!strict", witness: "0,1,0,true", left: [w], right: [inv] },
+        Difference { slice: .Report, edit: "4,3,5", witness: "0,1,0,false", left: [z], right: [swap] },
+        Difference { slice: .Pattern, edit: "x>=45", witness: "-;0;space",
+                     left: as_index(match_reference("-",0," ")), right: as_index(match_window("-",0," ",44,45)) },
+        Difference { slice: .Pattern, edit: "literal=46", witness: "-;0;space",
+                     left: as_index(match_reference("-",0," ")), right: as_index(match_window("-",0," ",45,46)) },
+        Difference { slice: .Ascii, edit: "first=96", witness: "64,96",
+                     left: [as_bit(ascii_reference(64,96))], right: [as_bit(ascii_mask(64,96,96,122))] },
+        Difference { slice: .Ascii, edit: "last=121", witness: "90,122",
+                     left: [as_bit(ascii_reference(90,122))], right: [as_bit(ascii_mask(90,122,97,121))] },
+        Difference { slice: .Flag, edit: "divisor=8", witness: "16", left: as_word(flag), right: as_word((16&16)/8) },
+        Difference { slice: .Flag, edit: "checked=3", witness: "16", left: as_word(flag), right: as_word(three&1) },
+        Difference { slice: .Flag, edit: "wrap=2", witness: "16", left: as_word(flag), right: as_word(two) },
+        Difference { slice: .Le, edit: "be", witness: "1,2", left: le.clone(), right: be.clone() },
+        Difference { slice: .Be, edit: "le", witness: "1,2", left: move be, right: move le }
+    ])
+}
+
+fn Difference.counterexample(d: Difference) -> Option<CutPlan> {
+    let s = d.slice.bind_slice() ?? return .None
+    if d.left == d.right { return .None }
+    s.candidate = std.bytes.of_str(d.edit)
+    s.released = s.candidate.clone()
+    s.linked.push(std.bytes.of_str(d.witness))
+    let pairs: Vec<(u64,u64)> = [(d.left.len(),d.right.len())]
+    for i in 0..d.left.len() {
+        if i >= d.right.len() { break }
+        pairs.push((d.left[i].to_u64(),d.right[i].to_u64()))
+    }
+    .Some(CutPlan { subject: move s, goal: .Column { equations: move pairs, ordered: true } })
+}
+
+fn Difference.refused(d: Difference) -> bool {
+    let plan = d.counterexample() ?? return false
+    let p = synth(plan) ?? return false
+    check_graph(WORK_CAP,p.job.consumer_pin.view_of(),p.proof.view_of()) == .Refused &&
+        emit_proof_graph(p,WORK_CAP).is_none() && encode_cert(p.job,p.job.expected,WORK_CAP,p.proof.view_of(),[]).is_none()
+}
+
+test "Fourteen distinguishing source edits fail closed proof graph replay and certificate emission" {
+    let cases = differences() ?? fail std.Malformed { at: 0 }
+    assert cases.len() == 14
+    for d in cases { assert d.refused() }
+}

@@ -1,0 +1,144 @@
+namespace oath_kernel
+
+// Executable reductions for the read-only source fragment. Faults in a
+// view or a projection are outside the fragment, never a false result.
+pub fn gif_reference(o: ByteObject, v: ByteView) -> Option<bool> {
+    if !v.ready(o) { return .None }
+    if v.len < 6 { return .Some(false) }
+    .Some(v.read_at(o,0) == .Some(71) && v.read_at(o,1) == .Some(73) &&
+          v.read_at(o,2) == .Some(70) && v.read_at(o,3) == .Some(56) &&
+          (v.read_at(o,4) == .Some(55) || v.read_at(o,4) == .Some(57)) &&
+          v.read_at(o,5) == .Some(97))
+}
+
+pub fn gif_shared(o: ByteObject, v: ByteView, alternate: u8) -> Option<bool> {
+    if !v.ready(o) { return .None }
+    if v.len < 6 { return .Some(false) }
+    let b = v.read_at(o,4) ?? return .None
+    .Some(v.read_at(o,0) == .Some(71) && v.read_at(o,1) == .Some(73) &&
+          v.read_at(o,2) == .Some(70) && v.read_at(o,3) == .Some(56) &&
+          (b == 55 || b == alternate) && v.read_at(o,5) == .Some(97))
+}
+
+pub fn nibble_reference(byte: u8, mode: u8) -> Option<u8> {
+    if mode == 251 {
+        if byte >= 48 && byte <= 57 { return .Some(byte-48) }
+        if byte >= 65 && byte <= 70 { return .Some(byte-65+10) }
+    } else {
+        if byte >= 48 && byte <= 57 { return .Some(byte-48) }
+        if byte == 45 { return .Some(10) }
+        if byte == 46 { return .Some(11) }
+    }
+    .None
+}
+
+pub fn nibble_factored(byte: u8, mode: u8, last: u8, hex: u8) -> Option<u8> {
+    if byte >= 48 && byte <= last { return .Some(byte-48) }
+    if mode == hex {
+        if byte >= 65 && byte <= 70 { return .Some(byte-65+10) }
+    } else if byte == 45 || byte == 46 { return .Some(byte-35) }
+    .None
+}
+
+pub fn exit_reference(r: ReadRecord, strict: bool) -> Option<u8> {
+    if !report_ok(r) { return .None }
+    let e = r.count_at(5) ?? return .None
+    if e > 0 { return .Some(2) }
+    let p = r.count_at(3) ?? return .None
+    if p > 0 { return .Some(1) }
+    if strict {
+        let w = r.count_at(4) ?? return .None
+        if w > 0 { return .Some(1) }
+    }
+    .Some(0)
+}
+
+@derive(Copy, Eq)
+pub struct ReportPaths { pub p: u8 = 3, pub w: u8 = 4, pub e: u8 = 5, pub enabled: bool = true }
+
+pub fn exit_merged(r: ReadRecord, strict: bool, paths: ReportPaths) -> Option<u8> {
+    if !report_ok(r) { return .None }
+    let p = r.count_at(paths.p.to_u64()) ?? return .None
+    let w = r.count_at(paths.w.to_u64()) ?? return .None
+    let e = r.count_at(paths.e.to_u64()) ?? return .None
+    if e > 0 { return .Some(2) }
+    let mask = if strict == paths.enabled { w } else { 0 }
+    .Some(if (p | mask) != 0 { 1 } else { 0 })
+}
+
+pub fn match_reference(low: str, at: u64, hear: str) -> Option<u64> {
+    let i = at
+    for j in 0..hear.len {
+        let c = hear.byte(j)
+        if c == 32 {
+            while i < low.len && (low.byte(i) == 32 || low.byte(i) == 45) { i += 1 }
+        } else {
+            if i >= low.len || low.byte(i) != c { return .None }
+            i += 1
+        }
+    }
+    .Some(i)
+}
+
+pub fn match_window(low: str, at: u64, hear: str, cutoff: u8, separator: u8) -> Option<u64> {
+    let i = at
+    let clean = false
+    for j in 0..hear.len {
+        let c = hear.byte(j)
+        if c == 32 {
+            if clean { continue }
+            while window(low.len,i,1) {
+                let x = low.byte(i)
+                if x > cutoff || (x != 32 && x != separator) { break }
+                i += 1
+            }
+            clean = true
+        } else {
+            if !window(low.len,i,1) { return .None }
+            if low.byte(i) != c { return .None }
+            i += 1
+            clean = false
+        }
+    }
+    .Some(i)
+}
+
+@derive(Copy, Eq)
+pub enum BitOp { BitXor, BitNot, ShlWrap, ShrWrap, ShlChecked, ShrChecked }
+
+pub fn width_mask(w: u8) -> Option<u64> {
+    if !(w is 8 | 16 | 32 | 64) { return .None }
+    .Some(18446744073709551615u64 >> (64-w.to_u64()))
+}
+
+/// The count retains its own unsigned type. Checked shifts test the
+/// original count. Wrap masks the count before the host shift.
+pub fn unsigned_bit(op: BitOp, width: u8, x: u64, rhs_width: u8, y: u64) -> Option<u64> {
+    let mask = width_mask(width) ?? return .None
+    let upper = width_mask(rhs_width) ?? return .None
+    if x > mask || y > upper { return .None }
+    let w = width.to_u64()
+    match op {
+        .BitNot => if y == 0 && width == rhs_width { .Some(mask ^ x) } else { .None }
+        .BitXor => if width == rhs_width { .Some(x ^ y) } else { .None }
+        .ShlWrap | .ShrWrap | .ShlChecked | .ShrChecked => {
+            if (op is .ShlChecked | .ShrChecked) && y >= w { return .None }
+            let count = y & (w-1)
+            if op is .ShlWrap | .ShlChecked { .Some((x << count) & mask) }
+            else { .Some(x >> count) }
+        }
+    }
+}
+
+priv fn lower_ascii(x: u8) -> u8 { if x >= 65 && x <= 90 { x+32 } else { x } }
+pub fn ascii_reference(x: u8, y: u8) -> bool { lower_ascii(x) == lower_ascii(y) }
+
+pub fn ascii_mask(x: u8, y: u8, first: u8, last: u8) -> bool {
+    let folded = x | 32
+    x == y || ((x ^ y) == 32 && folded >= first && folded <= last)
+}
+
+pub fn flag_bit(flags: u64, count: u64) -> Option<u64> {
+    let shifted = unsigned_bit(.ShrWrap,64,flags,64,count) ?? return .None
+    .Some(shifted & 1)
+}
