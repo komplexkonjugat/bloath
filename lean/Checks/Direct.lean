@@ -96,6 +96,67 @@ private def equality (r : Runner) (lean blood : String) : IO Unit := do
     !Generic.Counter.reference q 9 9 mismatch a b 512 128 proof (Graph.statements proof) && !Generic.Counter.reference q 9 9 mismatch a u 512 128 g (Graph.statements g) &&
     !Generic.Counter.reference q 9 9 (.mismatch 9 11) a u 512 128 proof (Graph.statements proof))
 
+-- Change two adjacent stages without disturbing the prefix, dependencies,
+-- signature, or any of the indices outside the quoted computation.
+private def alterStages (nodes : Terms) : Option (Terms × Terms) := Id.run do
+  for i in [:nodes.length] do
+    let some (.app f inner) := nodes[i]? | continue
+    let some (.app g arg) := nodes[inner]? | continue
+    let some (.lam a _) := nodes[f]? | continue
+    let some (.lam b _) := nodes[g]? | continue
+    if f ≠ g && f < inner && nodes[a]? == some (.con .nat) && nodes[b]? == some (.con .nat) then
+      return some ((nodes.set i (.app g inner)).set inner (.app f arg),nodes.set i (.app f arg))
+  return none
+
+-- The duplicated operand is the shifted state under the continuation
+-- (index 1), or the shifted payload under the call result binder (index 0).
+private def doubles (index : Nat) : Term → Bool
+  | .app (.lam (.con .nat) (.app (.app (.glob 0) (.var 0)) (.var 0)))
+      (.app (.app (.glob 78) (.var i)) _) => i == index
+  | .app f a => doubles index f || doubles index a
+  | .lam _ b => doubles index b
+  | _ => false
+
+def sharing (r : Runner) (lean blood : String) : IO Unit := do
+  let file := (r.dir / "stages.blood").toString
+  let path := (r.dir / "stages").toString
+  let target := "stages.combine"
+  let entry := "oath_input:" ++ target
+  let steps := (List.range 16).map fun i => s!"    a = a | (a >> {1+i%7})\n"
+  IO.FS.writeFile file ("namespace stages\n@oath\npub fn combine(x: u8) -> u8 {\n    let a = x\n" ++
+    String.join steps ++ "    a\n}\n")
+  let hash ← produce blood #["pin",file,"--hash-only"]
+  let args := #[file,target,"--reference",file,"--expect-oath",hash,"--budget","0",
+    "--proof","Checks/direct/stages.proof"]
+  let _ ← produce blood (#["prove"] ++ args ++ #["--out",path ++ ".ogp","--emit-bir"])
+  let _ ← produce blood (#["check"] ++ args)
+  let g ← graph r.dir "stages"
+  let a ← bytes r "stages"
+  let q : Reference.Request := ⟨octets entry,octets entry,.u8,.u8,⟨0,255⟩,0⟩
+  let some last := g.getLast? | throw (IO.userError "missing shared run")
+  let [d] := last.spec | throw (IO.userError "expected one shared comparison")
+  let some (swapped,skipped) := alterStages d.statement | throw (IO.userError "missing distinct stages")
+  let bad := fun t => g.set (g.length-1) {last with spec := [{d with statement := t}]}
+  require "exact shared root and stage order"
+    (a == (← bytes r "stages.ref") && validateRecursiveReference q a a 512 g &&
+      !validateRecursiveReference q a a 512 (bad swapped) && !validateRecursiveReference q a a 512 (bad skipped))
+  standalone lean #["--direct",path ++ ".ogs",path ++ ".ogp",path ++ ".ref.bir",path ++ ".bir",
+    "--expect-oath",hash,"--reference-entry",entry,"--entry",entry,"--platform",host,
+    "--domain","0:255","--witness","0"] 0
+  let file := "Checks/direct/scopes.blood"
+  let path := (r.dir / "scopes").toString
+  let hash ← produce blood #["pin",file,"stages.iterate","--witness","1","--hash-only"]
+  let _ ← produce blood #["prove",file,"stages.descend","--reference",file,"--reference-fn","stages.iterate",
+    "--expect-oath",hash,"--witness","1","--proof","Checks/direct/scopes.proof","--budget","0",
+    "--emit-bir","--out",path ++ ".ogp"]
+  let m := Graph.statements (← graph r.dir "scopes")
+  let some (.pi _ (.pi _ (.app (.app _ left) right))) := Generic.rootAt m (m.length-1)
+    | throw (IO.userError "missing loop and recursive comparison")
+  require "sharing under the loop continuation and recursive payload" (doubles 1 left && doubles 0 right)
+  standalone lean #["--direct",path ++ ".ogs",path ++ ".ogp",path ++ ".ref.bir",path ++ ".bir",
+    "--expect-oath",hash,"--reference-entry","oath_input:stages.iterate","--entry","oath_input:stages.descend",
+    "--platform",host,"--domain","1:1","--witness","1"] 0
+
 private def recursive (r : Runner) (lean blood : String) : IO Unit := do
   let file := "Checks/direct/identity.blood"
   let path := (r.dir / "identity").toString
@@ -222,6 +283,7 @@ def tests (r : Runner) (dir : System.FilePath) : IO Unit := do
   primes r dir
   let some (lean,blood) := r.executables | return
   equality r lean blood
+  sharing r lean blood
   recursive r lean blood
   marked r lean blood
   IO.println "Checked Direct Blood-Reference Oaths, OCV2 disagreement, owned bytes and all-input slices"

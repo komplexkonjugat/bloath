@@ -162,6 +162,32 @@ def Bytes.code (enc : Encoding) (ρ : Vars) (φ : Bindings) : Bytes → Term
   | .put a i v => putTerm (a.code enc ρ φ) (i.code enc ρ φ) (v.code enc ρ φ)
 end
 
+deriving instance DecidableEq for Word, Bytes
+
+namespace Word
+open Quoted
+
+private def same (a b : Word) : Decidable (a = b) :=
+  withPtrEqDecEq withPtrEq (fun _ _ _ _ => rfl) a b (fun _ => inferInstance)
+
+private def build (enc : Encoding) (ρ : Vars) (φ : Bindings) (t : Word) (c : Cache (code enc ρ φ)) :
+    Quoted.Result (code enc ρ φ) t :=
+  save same t (match (motive := (v : Word) → Build (code enc ρ φ) v) t with
+    | .input i => fun s => (⟨ρ i,rfl⟩,s)
+    | .field i => fun s => (⟨(φ i).num,rfl⟩,s)
+    | .lit n => fun s => (⟨number enc n,rfl⟩,s)
+    | .scalar op a b => combine (fun x y => op.code enc (args x y)) (build enc ρ φ a) (build enc ρ φ b) rfl
+    | .load data i => unary (data.code enc ρ φ ⋆ ·) (build enc ρ φ i) rfl) c
+
+def cached (enc : Encoding) (ρ : Vars) (φ : Bindings) (v : Word) :=
+  (build enc ρ φ v (fun _ => none)).1.val
+
+@[csimp] theorem code_cached : code = cached := by
+  funext enc ρ φ v
+  exact (build enc ρ φ v (fun _ => none)).1.property.symm
+
+end Word
+
 def Cond.code (enc : Encoding) (ρ : Vars) (φ : Bindings) : Cond → Term
   | .clause op => op.code enc ρ
   | .field i => (φ i).bit

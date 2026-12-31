@@ -1,0 +1,6 @@
+import loops
+
+attach entry := fn(x,h) =>
+    let hi = both_right(le(0,x),le(x,255),h);
+    let ok: Holds(le(x,capacity(8))) = le_trans(x,255,capacity(8),hi,bound_fits(8,255,num_bound(255,8)));
+    rw(ok,pair(0,pair(0,pair(refl,pair(refl,refl)))))

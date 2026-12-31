@@ -1,4 +1,5 @@
 import Oath.BIR.Generic.Numerals
+import Oath.BIR.Generic.Quoted
 
 /- Quote the same certificate twice: once under the input binders and
    once at the independent admission witness. Coordinates are erased only
@@ -38,6 +39,39 @@ def Num.code (enc : Encoding) (ρ : Vars) : Num → Term
   | .zip op w a b => Words.fold op w ⋆ a.code enc ρ ⋆ b.code enc ρ
   | .shl w a b => Words.narrow (numeral w) (product enc ⋆ a.code enc ρ ⋆ Words.power (b.code enc ρ))
   | .shr a b => glob 78 ⋆ a.code enc ρ ⋆ Words.power (b.code enc ρ)
+
+deriving instance DecidableEq for Num
+
+namespace Num
+open Quoted
+
+private def same (a b : Num) : Decidable (a = b) :=
+  withPtrEqDecEq withPtrEq (fun _ _ _ _ => rfl) a b (fun _ => inferInstance)
+
+private def build (enc : Encoding) (ρ : Vars) (t : Num) (c : Cache (code enc ρ)) :
+    Quoted.Result (code enc ρ) t :=
+  save same t (match (motive := (v : Num) → Build (code enc ρ) v) t with
+    | .input i => fun s => (⟨ρ i,rfl⟩,s)
+    | .lit n => fun s => (⟨number enc n,rfl⟩,s)
+    | .add a b => combine plus (build enc ρ a) (build enc ρ b) rfl
+    | .sub a b => combine (fun x y => glob 62 ⋆ x ⋆ y) (build enc ρ a) (build enc ρ b) rfl
+    | .mul a b => combine (fun x y => product enc ⋆ x ⋆ y) (build enc ρ a) (build enc ρ b) rfl
+    | .half a => unary (glob 52 ⋆ ·) (build enc ρ a) rfl
+    | .div a b => combine (fun x y => glob 78 ⋆ x ⋆ y) (build enc ρ a) (build enc ρ b) rfl
+    | .rem a b => combine (fun x y => glob 79 ⋆ x ⋆ y) (build enc ρ a) (build enc ρ b) rfl
+    | .narrow w a => unary (Words.narrow (numeral w)) (build enc ρ a) rfl
+    | .zip op w a b => combine (fun x y => Words.fold op w ⋆ x ⋆ y) (build enc ρ a) (build enc ρ b) rfl
+    | .shl w a b => combine (fun x y => Words.narrow (numeral w) (product enc ⋆ x ⋆ Words.power y))
+        (build enc ρ a) (build enc ρ b) rfl
+    | .shr a b => combine (fun x y => glob 78 ⋆ x ⋆ Words.power y) (build enc ρ a) (build enc ρ b) rfl) c
+
+def cached (enc : Encoding) (ρ : Vars) (a : Num) := (build enc ρ a (fun _ => none)).1.val
+
+@[csimp] theorem code_cached : code = cached := by
+  funext enc ρ a
+  exact (build enc ρ a (fun _ => none)).1.property.symm
+
+end Num
 
 def Pred.code (enc : Encoding) (ρ : Vars) : Pred → Term
   | .lit b => boolean b

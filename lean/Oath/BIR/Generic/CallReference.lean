@@ -1,4 +1,5 @@
 import Oath.BIR.Generic.CallDomain
+import Oath.BIR.Generic.Sharing
 
 /- A direct comparison has no public specification slots. Instantiate
    EqualRuns on the consumer's interval and obtain both normal executions
@@ -23,15 +24,35 @@ instance (l r : Layout) : Decidable (shape c l r) := by unfold shape; infer_inst
 
 def family (a : Side) := a.quotePath 202 (.fits c.input (.input 0))
 
+def run (a : Family) := Sharing.compact maxDepth (ShareCommon.shareCommon' (a.code (Scalar.Bounded.args ♯1)))
+
 def equality (a b : Family) :=
-  N ⇒' holdsT (c.interval.code ♯0) ⇒'
-    (glob 216 ⋆ a.code (Scalar.Bounded.args ♯1) ⋆ b.code (Scalar.Bounded.args ♯1))
+  N ⇒' holdsT (c.interval.code ♯0) ⇒' (glob 216 ⋆ run a ⋆ run b)
+
+theorem expand (a b : Family) : Conv D (equality c a b)
+    (N ⇒' holdsT (c.interval.code ♯0) ⇒'
+      (glob 216 ⋆ a.code (Scalar.Bounded.args ♯1) ⋆ b.code (Scalar.Bounded.args ♯1))) :=
+  .pi (.refl _) (.pi (.refl _) ((Conv.arg _ (Sharing.compact_sound _ _)).app
+    (Sharing.compact_sound _ _)))
 
 def accepts (a b : Side) (g : Graph) (m : Module) :=
   libraries g (a.recursive || b.recursive) && extensions m 202 (a.recursive || b.recursive) &&
   decide (shape c a.signature b.signature) && Prefix.accepts c.interval c.input a.prefixOf &&
   c.interval.inside c.witness &&
   decide (rootAt m (m.length-1) = some (equality c (family c a) (family c b)))
+
+-- A different binding or stage order changes one of the two runs.
+-- Conversion is available only *after* exact reconstruction succeeds.
+theorem wrong_runs (root : rootAt m (m.length-1) = some
+    (N ⇒' holdsT (c.interval.code ♯0) ⇒' (glob 216 ⋆ x ⋆ y)))
+    (diff : x ≠ run (family c a) ∨ y ≠ run (family c b)) :
+    accepts c a b g m = false := by
+  apply Bool.eq_false_iff.mpr
+  intro ok
+  have eq := of_decide_eq_true (Bool.and_eq_true_iff.mp ok).2
+  rw [root] at eq
+  have same := Term.app.inj (Term.pi.inj (Term.pi.inj (Option.some.inj eq)).2).2
+  exact diff.elim (· (Term.app.inj same.1).2) (· same.2)
 
 def validate (first second : List Nat) (budget : Nat) (g : Graph) (m : Module) :=
   (Side.recover first c.reference budget).any fun a =>
@@ -56,7 +77,9 @@ private theorem specialize {a b : Family} (h : Checked m D) (lib : Signed D)
   have dom : Truth D (c.interval.code (numeral x)) (c.interval.inside x) :=
     lib.base.both (lib.base.le (lit _) (.refl _)) (lib.base.le (.refl _) (lit _))
   rw [yes] at dom
-  rw [← sub_var (equality c a b)] at proof
+  have proof := proof.cast (expand c a b)
+  rw [← sub_var (N ⇒' holdsT (c.interval.code ♯0) ⇒'
+    (glob 216 ⋆ a.code (Scalar.Bounded.args ♯1) ⋆ b.code (Scalar.Bounded.args ♯1)))] at proof
   have root := h.ap (h.ap proof (numeral_typed D x)) (x := con .refl ⋆ B ⋆ c.interval.code (numeral x))
     (by simp only [Interval.code,lessEq,sub,sub_compact,push]; exact lib.base.holds_intro dom)
   have arg : (fun i => sub (push (con .refl ⋆ B ⋆ c.interval.code (numeral x)) (push (numeral x) var))

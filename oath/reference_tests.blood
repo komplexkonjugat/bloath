@@ -3,6 +3,73 @@ namespace oath
 const ID_SOURCE: str = "@oath\npub fn original(x: i64) -> i64 requires 0 <= x && x <= 1_000 { x }\n"
 const ID_PROOF: str = "import loops\nattach entry := fn(x,h) =>\n    let hi = both_right(le(0,x),le(x,1000),h);\n    let ok: Holds(I64NatBool(x)) = i64_below(x,1000,hi,i64_bound(1000,num_bound(1000,63)));\n    rw(ok,hi,pair(0,pair(0,pair(refl,pair(refl,refl)))))\n"
 
+// Measure the fully traversed statement, including both applications
+// of the run. A small serialized table alone need not be cheap to check.
+priv fn quotation_size(t: oath.core.Terms) -> (u64,u64) {
+    let sizes: Vec<(u64,u64)> = []
+    for node in t.nodes {
+        let pair = match node {
+            .App { callee: a, argument: b } | .Lam { domain: a, body: b } | .Pi { domain: a, body: b } => {
+                let (n,d) = sizes[a.to_u64()]
+                let (m,e) = sizes[b.to_u64()]
+                (1+n+m,1+std.num.max(d,e))
+            }
+            _ => (1u64,1u64)
+        }
+        sizes.push(pair)
+    }
+    sizes[sizes.len()-1]
+}
+
+test "direct reference shares reused SSA results at fixed depth and fuel" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-sharing")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let file = "${temp.path()}/steps.proof"
+    std.sys.Fs.write_atomic(file,"import loops
+        attach entry := fn(x,h) =>
+          let hi = both_right(le(0,x),le(x,255),h);
+          let ok: Holds(le(x,capacity(8))) = le_trans(x,255,capacity(8),hi,bound_fits(8,255,num_bound(255,8)));
+          rw(ok,pair(0,pair(0,pair(refl,pair(refl,refl)))))
+        ")?
+    let prev = 0u64
+    for n in [8u64,16] {
+        let src = "@oath pub fn combine(x: u8) -> u8 {\nlet a = x\n"
+        for i in 0..n { src.push("a = a | (a >> ${1+i%7})\n") }
+        src.push("a\n}\n")
+        let p = compile(src,"combine")?
+        let a = trace(p)?
+        let c = reference(p,a)?
+        let l = direct_library(p.base,[],.Loops)?
+        let roots = c.roots(l,a,a,pair_subject(.Reference,c.hash(p),p,p)?.key)?
+        let meter = Meter { enabled: true }
+        let g = l.attach(file,roots,mut meter)?.decode()?
+        let cost = checked_graph(g)?
+        let last = g.len()-1
+        let t = g[last].spec.entries[0].statement
+        let (size,depth) = quotation_size(t)
+        assert depth < 64 && cost.fuel < 500000
+        if prev != 0 { assert prev < size && size < 2*prev }
+        prev = size
+        // Swap two adjacent, different Nat -> Nat stages. Both remain
+        // backward references of the right type, with the original label.
+        let swapped = false
+        for i in 0..t.nodes.len() {
+            let .App { callee: f, argument: inner } = t.nodes[i] else { continue }
+            let .App { callee: h, argument: arg } = t.nodes[inner.to_u64()] else { continue }
+            if f == h || f >= inner || !(t.nodes[f.to_u64()] is .Lam) || !(t.nodes[h.to_u64()] is .Lam) { continue }
+            let changed = g.clone()
+            changed[last].spec.entries[0].statement.nodes[i] = .App { callee: h, argument: inner }
+            changed[last].spec.entries[0].statement.nodes[inner.to_u64()] = .App { callee: f, argument: arg }
+            assert (try l.check(changed,roots)) is .Err
+            swapped = true
+            break
+        }
+        assert swapped
+    }
+}
+
 test "directed reference search follows a distant branch only inside the approved interval" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
