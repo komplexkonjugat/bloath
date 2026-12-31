@@ -70,6 +70,97 @@ private def replayGraph (ogs ogp : String) (fuel : Nat) : IO UInt32 := do
       IO.eprintln s!"REJECTED (checker): {d.render}"
       return 1
 
+namespace GroundReplay
+open Lean (Json)
+open Oath.Source (bytes)
+
+private def word (t : BIR.Ty) := if t = .i64 then "i64" else s!"u{t.width}"
+
+private def signature (m : BIR.Generic.V31.Module) (name : List Nat) : Option (BIR.Ty × BIR.Ty) := do
+  guard (BIR.Validate.plainEntry m && m.abi == .report && m.target == BIR.Opt.Release.Platform.linux.name)
+  let s ← BIR.Generic.Entry.select m name
+  let [⟨_,.number x⟩] := s.inputs | none
+  let .number y := s.result | none
+  return (← BIR.Generic.Scalar.integer x,← BIR.Generic.Scalar.integer y)
+
+private def quoted (s : String) := (Json.str s).compress
+
+private def file (path text : String) :=
+  "{\"path\":" ++ quoted path ++ ",\"text\":" ++ quoted text ++ "}"
+
+private def validPath (path : String) :=
+  path.utf8ByteSize ≤ 1024 && !path.contains '\\' && !path.contains ':' && !path.contains '\x00' &&
+    (path.splitOn "/").all fun p => !p.isEmpty && p != "." && p != ".." && p.utf8ByteSize ≤ 255
+
+-- These are snapshot data only. Neither paths nor text select files or
+-- supply evidence to the checker. Rebuild every object in wire order.
+private def metadata (entry : Json) : Except String String := do
+  let proofs ← entry.getObjValAs? (List Json) "proofs"
+  let attachment ← entry.getObjValAs? String "attachment"
+  unless proofs.length ≤ 32 do throw "too many locked proofs"
+  let mut seen := []
+  let mut files := []
+  for proof in proofs do
+    let path ← proof.getObjValAs? String "path"
+    let text ← proof.getObjValAs? String "text"
+    unless validPath path && !path.contains '/' && path.endsWith ".proof" && !seen.contains path do
+      throw "locked proof path"
+    seen := path :: seen
+    files := file path text :: files
+  unless (if seen.isEmpty then attachment.isEmpty else seen.contains attachment) do
+    throw "locked attachment"
+  return ",\"proofs\":[" ++ String.intercalate "," files.reverse ++ "],\"attachment\":" ++ quoted attachment
+
+-- A standalone v1 baseline has its own entry and no package descriptors,
+-- even when the implementing function belongs to a package.
+private def locked (snapshot hash fn : String) (source : Source.Selection)
+    (reference original : List Nat)
+    (check : Source.Selection → List Nat → List Nat → Bool)
+    (start : Nat → Nat → Nat → BIR.Generic.Config) : Except String BIR.Reference.Request := do
+  let entry : Source.Symbol := ⟨[],(fn.splitOn ".").map bytes⟩
+  let refName := Source.Scalar.linkedName entry
+  let name := Source.Scalar.linkedName source.entry
+  let some m := BIR.Generic.V31.decodeModule reference | throw "baseline BIR"
+  let some (x,y) := signature m refName | throw "reference signature"
+  unless ((BIR.Generic.V31.decodeModule original).bind (signature · name)) == some (x,y) do
+    throw "implementation signature"
+  let [_,tail] := snapshot.splitOn "\"entries\":" | throw "lock entries"
+  let [body,_] := tail.splitOn ",\"checksum\":" | throw "lock checksum"
+  let checksum := BIR.Pin.hex (sha256 ("oath.lock.v1\n" ++ body).toUTF8)
+  unless snapshot == "{\"version\":1,\"entries\":" ++ body ++ ",\"checksum\":\"" ++ checksum ++ "\"}\n" do
+    throw "invalid oath.lock"
+  -- Bound the JSON nesting and numeric tokens before parsing the entry.
+  let _ ← BIR.Validate.manifestJson (body.replace "true" "1") 6
+  let [item] := (← (← Json.parse body).getArr?).toList | throw "expected one locked function"
+  let sig ← item.getObjVal? "signature"
+  let domain ← sig.getObjVal? "domain"
+  let lo ← domain.getObjValAs? Nat "lo"
+  let hi ← domain.getObjValAs? Nat "hi"
+  let [w] ← sig.getObjValAs? (List Nat) "witness" | throw "witness"
+  let value ← sig.getObjValAs? Nat "value"
+  let label ← sig.getObjValAs? String "bir"
+  let [base] ← item.getObjValAs? (List Json) "baseline" | throw "standalone baseline"
+  let path ← base.getObjValAs? String "path"
+  let src ← base.getObjValAs? String "text"
+  let expected := "[{\"function\":" ++ quoted fn ++ ",\"source\":" ++ quoted path ++
+    ",\"standalone\":true,\"signature\":{\"model\":\"oath-bir-v4\",\"mode\":\"reference\",\"target\":" ++
+    quoted fn ++ ",\"platform\":\"x86_64-unknown-linux-gnu\",\"inputs\":[" ++ quoted (word x) ++
+    "],\"result\":" ++ quoted (word y) ++ ",\"domain\":{\"lo\":" ++ toString lo ++
+    ",\"hi\":" ++ toString hi ++ "},\"witness\":[" ++ toString w ++ "],\"value\":" ++
+    toString value ++ ",\"bir\":" ++ quoted label ++ ",\"oath_hash\":" ++ quoted hash ++
+    ",\"claim\":" ++ quoted hash ++ "},\"baseline\":[" ++ file path src ++ "]" ++ (← metadata item) ++ "}]"
+  unless body == expected && validPath path && path.endsWith ".blood" && label.length == 64 &&
+      label.toList.all (fun c => c.isDigit || ('a' ≤ c && c ≤ 'f')) do throw "lock signature"
+  let baseline : Source.Selection := ⟨.linux64,entry,[],[(path,bytes src)]⟩
+  unless check baseline reference [x.width] do throw "baseline source"
+  unless BIR.Generic.OCV.run m.image.code 512 (start m.entry x.width w) == some (.normal value) do
+    throw "baseline admission"
+  let request : BIR.Reference.Request := ⟨refName,name,x,y,⟨lo,hi⟩,w⟩
+  unless BIR.Pin.referenceHash request reference == hash do throw "reference oath hash"
+  return request
+
+end GroundReplay
+
 /- Independently selected directories. Each contains selection, toolchain,
    source.0 ... source.N, original.bir, edited.bir, batch, release.bir,
    optimized.bir, installation and entry.so. A structural retry can retain
@@ -79,7 +170,6 @@ private def replayGraph (ogs ogp : String) (fuel : Nat) : IO UInt32 := do
    No file name is taken from the source closure or the proof. -/
 namespace NativeReplay
 open Oath.X64.Replay
-open Lean (Json)
 
 private def raw (xs : List Nat) : ByteArray := ⟨(xs.map Nat.toUInt8).toArray⟩
 
@@ -119,60 +209,12 @@ private def pair (dir : System.FilePath) (before after : String) (sites : List B
     | throw (IO.userError "batch site")
   return ⟨a,b,rs⟩
 
-private def word (t : BIR.Ty) := if t = .i64 then "i64" else s!"u{t.width}"
-
-private def signature (wire name : List Nat) : Option (BIR.Ty × BIR.Ty) := do
-  let m ← BIR.Generic.V31.decodeModule wire
-  guard (BIR.Validate.plainEntry m && m.abi == .report && m.target == BIR.Opt.Release.Platform.linux.name)
-  let s ← BIR.Generic.Entry.select m name
-  let [⟨_,.number x⟩] := s.inputs | none
-  let .number y := s.result | none
-  return (← BIR.Generic.Scalar.integer x,← BIR.Generic.Scalar.integer y)
-
--- Canonical v1 single-entry standalone references. The compiler's bir
--- label is opaque metadata. The independent oath hash covers the full
--- reference image; additionally re-read the baseline and its admission.
 private def lock (snapshot hash fn : String) (source : Source.Selection)
     (reference original statements : List Nat) : Except String Lock := do
-  let name := Source.Scalar.linkedName source.entry
-  let some (x,y) := signature reference name | throw "reference signature"
-  unless signature original name == some (x,y) do throw "implementation signature"
-  let [_,tail] := snapshot.splitOn "\"entries\":" | throw "lock entries"
-  let [body,_] := tail.splitOn ",\"checksum\":" | throw "lock checksum"
-  let checksum := BIR.Pin.hex (sha256 ("oath.lock.v1\n" ++ body).toUTF8)
-  unless snapshot == "{\"version\":1,\"entries\":" ++ body ++ ",\"checksum\":\"" ++ checksum ++ "\"}\n" do
-    throw "invalid oath.lock"
-  -- Bound the JSON nesting and numeric tokens before parsing the entry.
-  let _ ← BIR.Validate.manifestJson (body.replace "true" "1") 6
-  let [entry] := (← (← Json.parse body).getArr?).toList | throw "expected one locked function"
-  let sig ← entry.getObjVal? "signature"
-  let domain ← sig.getObjVal? "domain"
-  let lo ← domain.getObjValAs? Nat "lo"
-  let hi ← domain.getObjValAs? Nat "hi"
-  let [w] ← sig.getObjValAs? (List Nat) "witness" | throw "witness"
-  let value ← sig.getObjValAs? Nat "value"
-  let label ← sig.getObjValAs? String "bir"
-  let [file] ← entry.getObjValAs? (List Json) "baseline" | throw "standalone baseline"
-  let path ← file.getObjValAs? String "path"
-  let src ← file.getObjValAs? String "text"
-  let quoted := fun s => (Json.str s).compress
-  let expected := "[{\"function\":" ++ quoted fn ++ ",\"source\":" ++ quoted path ++
-    ",\"standalone\":true,\"signature\":{\"model\":\"oath-bir-v4\",\"mode\":\"reference\",\"target\":" ++
-    quoted fn ++ ",\"platform\":\"x86_64-unknown-linux-gnu\",\"inputs\":[" ++ quoted (word x) ++
-    "],\"result\":" ++ quoted (word y) ++ ",\"domain\":{\"lo\":" ++ toString lo ++
-    ",\"hi\":" ++ toString hi ++ "},\"witness\":[" ++ toString w ++ "],\"value\":" ++
-    toString value ++ ",\"bir\":" ++ quoted label ++ ",\"oath_hash\":" ++ quoted hash ++
-    ",\"claim\":" ++ quoted hash ++ "},\"baseline\":[{\"path\":" ++ quoted path ++
-    ",\"text\":" ++ quoted src ++ "}],\"proofs\":[],\"attachment\":\"\"}]"
-  unless body == expected && label.length == 64 && label.toList.all (fun c =>
-      c.isDigit || ('a' ≤ c && c ≤ 'f')) && source.entry.package.isEmpty do throw "lock signature"
-  let baseline := {source with sources := [(path,octets src)]}
-  unless scalar.check baseline reference [x.width] || control.check baseline reference [x.width] do
-    throw "baseline source"
-  let some m := BIR.Generic.V31.decodeModule reference | throw "baseline BIR"
-  unless BIR.Generic.OCV.run m.image.code 512 (start m.entry [x.width] (fun _ => w)) ==
-      some (.normal value) do throw "baseline admission"
-  return ⟨octets snapshot,hash,statements,reference,x,y,⟨lo,hi⟩,w⟩
+  let r ← GroundReplay.locked snapshot hash fn source reference original
+    (fun s b ws => scalar.check s b ws || control.check s b ws)
+    (fun id width w => start id [width] (fun _ => w))
+  return ⟨octets snapshot,hash,statements,reference,r.input,r.result,r.interval,r.witness⟩
 
 -- selection is newline-terminated, one field per line: profile, source
 -- validator (scalar/control/numeric/compose), [package:]namespace.function, export, comma-separated bit
@@ -293,7 +335,6 @@ end NativeReplay
    The optional sidecar contains "function-index:type-index:op-count\n". -/
 namespace WasmReplay
 open Oath.Wasm.Replay
-open Lean (Json)
 
 private def raw (xs : List Nat) : ByteArray := ⟨(xs.map Nat.toUInt8).toArray⟩
 
@@ -327,61 +368,12 @@ private def pair (dir : System.FilePath) (before after : String) (sites : List B
     | throw (IO.userError "batch site")
   return ⟨a,b,rs⟩
 
-private def word (t : BIR.Ty) := if t = .i64 then "i64" else s!"u{t.width}"
-
-private def signature (wire name : Wasm.Bytes) : Option (BIR.Ty × BIR.Ty) := do
-  let m ← BIR.Generic.V31.decodeModule wire
-  guard (BIR.Validate.plainEntry m && m.abi == .report && m.target == BIR.Opt.Release.Platform.linux.name)
-  let s ← BIR.Generic.Entry.select m name
-  let [⟨_,.number x⟩] := s.inputs | none
-  let .number y := s.result | none
-  return (← BIR.Generic.Scalar.integer x,← BIR.Generic.Scalar.integer y)
-
--- Single-entry, standalone, canonical v1 references. Recheck the
--- baseline against the reference BIR and the original admission value.
--- The compiler's bir label is metadata. The independent oath hash covers
--- the reference itself and is recomputed by the graph adapter above.
 private def lock (snapshot hash fn : String) (source : Source.Selection)
     (reference original statements : Wasm.Bytes) : Except String Lock := do
-  let name := Source.Scalar.linkedName source.entry
-  let some (x,y) := signature reference name | throw "reference signature"
-  unless signature original name == some (x,y) do throw "implementation signature"
-  let [_,tail] := snapshot.splitOn "\"entries\":" | throw "lock entries"
-  let [body,_] := tail.splitOn ",\"checksum\":" | throw "lock checksum"
-  let checksum := BIR.Pin.hex (sha256 ("oath.lock.v1\n" ++ body).toUTF8)
-  unless snapshot == "{\"version\":1,\"entries\":" ++ body ++ ",\"checksum\":\"" ++ checksum ++ "\"}\n" do
-    throw "invalid oath.lock"
-  -- Bound the JSON nesting and numeric tokens before parsing the entry.
-  let _ ← BIR.Validate.manifestJson (body.replace "true" "1") 6
-  let [entry] := (← (← Json.parse body).getArr?).toList | throw "expected one locked function"
-  let sig ← entry.getObjVal? "signature"
-  let domain ← sig.getObjVal? "domain"
-  let lo ← domain.getObjValAs? Nat "lo"
-  let hi ← domain.getObjValAs? Nat "hi"
-  let [w] ← sig.getObjValAs? (List Nat) "witness" | throw "witness"
-  let value ← sig.getObjValAs? Nat "value"
-  let label ← sig.getObjValAs? String "bir"
-  let [file] ← entry.getObjValAs? (List Json) "baseline" | throw "standalone baseline"
-  let path ← file.getObjValAs? String "path"
-  let src ← file.getObjValAs? String "text"
-  let quoted := fun s => (Json.str s).compress
-  let expected := "[{\"function\":" ++ quoted fn ++ ",\"source\":" ++ quoted path ++
-    ",\"standalone\":true,\"signature\":{\"model\":\"oath-bir-v4\",\"mode\":\"reference\",\"target\":" ++
-    quoted fn ++ ",\"platform\":\"x86_64-unknown-linux-gnu\",\"inputs\":[" ++ quoted (word x) ++
-    "],\"result\":" ++ quoted (word y) ++ ",\"domain\":{\"lo\":" ++ toString lo ++
-    ",\"hi\":" ++ toString hi ++ "},\"witness\":[" ++ toString w ++ "],\"value\":" ++
-    toString value ++ ",\"bir\":" ++ quoted label ++ ",\"oath_hash\":" ++ quoted hash ++
-    ",\"claim\":" ++ quoted hash ++ "},\"baseline\":[{\"path\":" ++ quoted path ++
-    ",\"text\":" ++ quoted src ++ "}],\"proofs\":[],\"attachment\":\"\"}]"
-  unless body == expected && label.length == 64 && label.toList.all (fun c =>
-      c.isDigit || ('a' ≤ c && c ≤ 'f')) && source.entry.package.isEmpty do throw "lock signature"
-  let baseline := {source with sources := [(path,octets src)]}
-  unless scalar.check baseline reference [x.width] || control.check baseline reference [x.width] do
-    throw "baseline source"
-  let some m := BIR.Generic.V31.decodeModule reference | throw "baseline BIR"
-  let initial := Call.start ⟨[w],.contract⟩ m.entry
-  unless BIR.Generic.OCV.run m.image.code 512 initial == some (.normal value) do throw "baseline admission"
-  return ⟨octets snapshot,hash,statements,reference,x,y,⟨lo,hi⟩,w⟩
+  let r ← GroundReplay.locked snapshot hash fn source reference original
+    (fun s b ws => scalar.check s b ws || control.check s b ws)
+    (fun id _ w => Call.start ⟨[w],.contract⟩ id)
+  return ⟨octets snapshot,hash,statements,reference,r.input,r.result,r.interval,r.witness⟩
 
 -- selection: profile, source validator (including compose), [package:]namespace.function,
 -- export, comma-separated word widths, route, authority, descriptor
