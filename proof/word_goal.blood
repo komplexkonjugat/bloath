@@ -1,0 +1,113 @@
+/// Read a goal without reducing user definitions. Match resolved slots,
+/// including the aliases of a linked machine. The emitter infers the
+/// certificate's type; normal elaboration compares it with the original goal.
+namespace oath.proof
+
+priv struct Spine { name: str, args: Vec<u32> }
+
+priv fn Elab.spine(e: Elab, id: u32) -> Spine fails { Diagnostic } {
+    let head = id
+    let args: Vec<u32> = []
+    let bad = problem(e.at,"arithmetic","expected a word operation from the math library")
+    while e.k.at(head) is .App { callee, argument } {
+        if args.len() == 3 { fail bad }
+        args.push(argument)
+        head = callee
+    }
+    args.reverse()
+    if e.k.at(head) is .Const(.Id) { return Spine { name: "==", args } }
+    let .Global(slot) = e.k.at(head) else { fail bad }
+    let key = e.globals.get_cloned(slot.to_u64()) ?? fail bad
+    let name = match key {
+        "machine.Lt" => "order.Lt"
+        "machine.Le" => "order.Le"
+        "machine.Fits" => "unsigned.Fits"
+        "machine.add" => "addition.add"
+        "machine.mul" => "product.mul"
+        "machine.sub" => "unsigned.sub"
+        "machine.quotient" => "unsigned.quotient"
+        "machine.remainder" => "unsigned.remainder"
+        "machine.capacity" => "capacity.capacity"
+        "machine.pow2" => "capacity.pow2"
+        _ => key.clone()
+    }
+    Spine { name, args }
+}
+
+// Small source numerals are still unary. Only the exact checked digit
+// slots can be decoded as binary constructors. Never expand their values.
+priv fn Elab.word_number(e: Elab, id: u32) -> Option<u64> {
+    let slot = e.digits ?? return .None
+    let t = id
+    let n = 0u64
+    let count = 0u64
+    let unary = false
+    while e.k.at(t) is .App { callee, argument } {
+        if count == 64 { return .None }
+        if e.k.at(callee) is .Const(.Succ) {
+            if count > 0 && !unary { return .None }
+            unary = true
+            n += 1
+        } else {
+            let .Global(i) = e.k.at(callee) else { return .None }
+            if unary || (i != slot && i != slot+1) { return .None }
+            if i == slot+1 { n |= 1u64 << count }
+        }
+        count += 1
+        t = argument
+    }
+    if e.k.at(t) is .Const(.Zero) { .Some(n) } else { .None }
+}
+
+priv fn Elab.word_expr(mut e: Elab, mut g: WordGoal, id: u32, variable: Option<u32>, depth: u64) -> u64
+    fails { Diagnostic, oath.core.Refusal }
+{
+    e.walk(depth)?
+    if g.nodes.len() >= oath.core.MAX_SOURCE { fail problem(e.at,"limit","word expression too large") }
+    let node = if e.word_number(id) is .Some(n) { WordExpr { op: "literal", number: n } }
+    else if e.k.at(id) is .Var(i) && variable == .Some(i) { WordExpr { op: "index" } }
+    else {
+        let s = e.spine(id)?
+        let args: Vec<u64> = []
+        for arg in s.args { args.push(e.word_expr(mut g,arg,variable,depth+1)?) }
+        WordExpr { op: s.name.clone(), args }
+    }
+    g.nodes.push(move node)
+    g.nodes.len()-1
+}
+
+priv fn Elab.word_goal(mut e: Elab, ty: u32, width: u64, variable: Option<u32> = .None)
+    -> WordGoal fails { Diagnostic, oath.core.Refusal }
+{
+    if width == 0 || width > 64 { fail problem(e.at,"arithmetic","word width must be between 1 and 64") }
+    let head = e.spine(ty)?
+    let args = head.args
+    let bad = problem(e.at,"arithmetic","expected natural equality, Lt, Le or Fits")
+    let g = WordGoal { relation: "==", width }
+    if head.name == "==" && args.len() == 3 && e.k.at(args[0]) is .Const(.Nat) {
+        g.left = e.word_expr(mut g,args[1],variable,0)?
+        g.right = e.word_expr(mut g,args[2],variable,0)?
+    } else if args.len() == 2 && head.name == "unsigned.Fits" {
+        g.relation = "Fits"
+        g.left = e.word_expr(mut g,args[1],variable,0)?
+        g.right = e.word_expr(mut g,args[0],variable,0)?
+    } else if args.len() == 2 && (head.name == "order.Lt" || head.name == "order.Le") {
+        g.relation = if head.name == "order.Lt" { "Lt" } else { "Le" }
+        g.left = e.word_expr(mut g,args[0],variable,0)?
+        if g.relation == "Lt" && (try e.spine(args[1])) is .Ok(r) && r.name == "capacity.pow2" && r.args.len() == 1 {
+            g.relation = "bound"
+            g.right = e.word_expr(mut g,r.args[0],variable,0)?
+        } else { g.right = e.word_expr(mut g,args[1],variable,0)? }
+    } else { fail bad }
+    g
+}
+
+fn Elab.by_word(mut e: Elab, at: Position, goal: Option<u32>, width: u64 = 64) -> Typed
+    fails { Diagnostic, oath.core.Refusal }
+{
+    let ty = goal ?? fail problem(at,"goal","`by_word` needs an expected proposition")
+    let g = e.word_goal(ty,width)?
+    let d = Recipe { at, limit: oath.core.MAX_NODES }
+    let root = d.word(g)?
+    e.emit_recipe(d,root)?
+}

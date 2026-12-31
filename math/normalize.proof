@@ -5,6 +5,12 @@ import lanes
 def different(a: Bool, b: Bool) -> Bool { neg(equal_bool(a,b)) }
 def bxor(w: Nat, x: Nat, y: Nat) -> Nat { bit_zip(different,w,x,y) }
 def bnot(w: Nat, x: Nat) -> Nat { bxor(w,x,capacity(w)) }
+// Keep the full input and result of each step in canonical notation.
+// Converting digit(b,x) directly under shr would unfold the dividend.
+theorem zero_form -> 0 == digit(False,0) { refl }
+theorem even_form(x: Nat) -> bit0(x) == digit(False,x) { refl }
+theorem odd_form(x: Nat) -> bit1(x) == digit(True,x) { refl }
+theorem bit_value(b: Bool) -> b == b { refl }
 theorem zip_step(f: Bool -> Bool -> Bool, w: Nat, a: Bool, b: Bool, x: Nat, y: Nat, z: Nat,
                  h: bit_zip(f,w,x,y) == z) ->
     bit_zip(f,Succ(w),digit(a,x),digit(b,y)) == digit(f(a,b),z) {
@@ -16,6 +22,15 @@ theorem zip_step(f: Bool -> Bool -> Bool, w: Nat, a: Bool, b: Bool, x: Nat, y: N
     let r = combine(bit_zip(f,w),p,q,x,y,z,fst(s),fst(t),h);
     map2(Bool,Nat,Nat,digit,f(low(digit(a,x)),low(digit(b,y))),f(a,b),bit_zip(f,w,p,q),z,l,r)
 }
+theorem zip_at(f: Bool -> Bool -> Bool, w: Nat, a: Bool, b: Bool, c: Bool, x: Nat, y: Nat, z: Nat,
+               u: Nat, v: Nat, r: Nat, p: u == digit(a,x), q: v == digit(b,y), s: r == digit(c,z),
+               bit_ok: f(a,b) == c, h: bit_zip(f,w,x,y) == z) -> bit_zip(f,Succ(w),u,v) == r {
+    trans(map2(Nat,Nat,Nat,bit_zip(f,Succ(w)),u,digit(a,x),v,digit(b,y),p,q),
+        zip_step(f,w,a,b,x,y,z,h),cong(fn(t: Bool) => digit(t,z),bit_ok),symm(s))
+}
+theorem and_at(w: Nat, x: Nat, y: Nat, z: Nat, h: bit_zip(both,w,x,y) == z) -> band(w,x,y) == z { h }
+theorem or_at(w: Nat, x: Nat, y: Nat, z: Nat, h: bit_zip(either_bit,w,x,y) == z) -> bor(w,x,y) == z { h }
+theorem xor_at(w: Nat, x: Nat, y: Nat, z: Nat, h: bit_zip(different,w,x,y) == z) -> bxor(w,x,y) == z { h }
 theorem take_zero(x: Nat) -> narrow(0,x) == 0 { rem_exact(x,1,x,refl,one_mul(x)) }
 theorem take_step(w: Nat, b: Bool, x: Nat, y: Nat, h: narrow(w,x) == y) ->
     narrow(Succ(w),digit(b,x)) == digit(b,y) {
@@ -28,6 +43,14 @@ theorem right_step(k: Nat, b: Bool, x: Nat, y: Nat, h: shr(x,k) == y) ->
     shr(digit(b,x),Succ(k)) == y {
     trans(shr_add(digit(b,x),1,k),cong(fn(t: Nat) => shr(t,k),fst(split_digit(b,x))),h)
 }
+theorem take_at(w: Nat, b: Bool, x: Nat, y: Nat, u: Nat, v: Nat, p: u == digit(b,x),
+                q: v == digit(b,y), h: narrow(w,x) == y) -> narrow(Succ(w),u) == v {
+    trans(cong(narrow(Succ(w)),p),take_step(w,b,x,y,h),symm(q))
+}
+theorem right_at(k: Nat, b: Bool, x: Nat, y: Nat, u: Nat, p: u == digit(b,x), h: shr(x,k) == y) ->
+    shr(u,Succ(k)) == y {
+    trans(cong(fn(t: Nat) => shr(t,Succ(k)),p),right_step(k,b,x,y,h))
+}
 theorem left_zero(w: Nat, x: Nat, y: Nat, h: narrow(w,x) == y) -> shl(w,x,0) == y {
     trans(cong(narrow(w),mul_one(x)),h)
 }
@@ -37,6 +60,20 @@ theorem left_step(w: Nat, k: Nat, x: Nat, y: Nat, h: shl(w,x,k) == y) ->
     let e = trans(symm(capacity_power(Succ(k))),cong(bit0,capacity_power(k)));
     let t = trans(cong(mul(x),e),mul_add(x,d,d));
     trans(cong(narrow(Succ(w)),t),take_step(w,False,x*d,y,h))
+}
+// Factor out the unshifted word once. Otherwise a wide input occurs at
+// the bottom of a proof as deep as the shift count.
+theorem left_product(w: Nat, k: Nat, x: Nat) -> shl(k+w,x,k) == pow2(k)*narrow(w,x) {
+    induction k {
+        Zero => trans(left_zero(w,x,narrow(w,x),refl),symm(one_mul(narrow(w,x))))
+        Succ(j,ih) => trans(left_step(j+w,j,x,pow2(j)*narrow(w,x),ih),
+            symm(add_mul(pow2(j),pow2(j),narrow(w,x))))
+    }
+}
+theorem left_at(w: Nat, k: Nat, v: Nat, x: Nat, m: Nat, y: Nat, z: Nat, width: k+v == w,
+                power: pow2(k) == m, take: narrow(v,x) == y, p: m*y == z) -> shl(w,x,k) == z {
+    trans(cong(fn(t: Nat) => shl(t,x,k),symm(width)),left_product(v,k,x),
+        combine(mul,pow2(k),narrow(v,x),m,y,z,power,take,p))
 }
 theorem mask_step(k: Nat, x: Nat, h: capacity(k) == x) -> capacity(Succ(k)) == bit1(x) { cong(bit1,h) }
 theorem power_step(k: Nat, x: Nat, h: pow2(k) == x) -> pow2(Succ(k)) == bit0(x) { cong(bit0,h) }
@@ -59,8 +96,8 @@ theorem quotient_at(x: Nat, y: Nat, q: Nat, r: Nat, p: Nat, m: y*q == p, a: p+r 
     quotient(x,y) == q { fst(division(x,y,q,r,p,m,a,l)) }
 theorem residue_at(x: Nat, y: Nat, q: Nat, r: Nat, p: Nat, m: y*q == p, a: p+r == x, l: Lt(r,y)) ->
     remainder(x,y) == r { snd(division(x,y,q,r,p,m,a,l)) }
-theorem join_at(b: Nat, x: Nat, y: Nat, p: Nat, z: Nat, m: b*y == p, a: p+x == z) ->
-    join(b,x,y) == z { trans(cong(fn(t: Nat) => t+x,m),a) }
+theorem join_at(b: Nat, r: Nat, x: Nat, y: Nat, p: Nat, z: Nat, e: b == r, m: r*y == p, a: p+x == z) ->
+    join(b,x,y) == z { trans(cong(fn(t: Nat) => join(t,x,y),e),cong(fn(t: Nat) => t+x,m),a) }
 theorem unary_at(f: Nat -> Nat, a: Nat, x: Nat, z: Nat, p: a == x, q: f(x) == z) ->
     f(a) == z { trans(cong(f,p),q) }
 theorem le_at(a: Nat, b: Nat, x: Nat, y: Nat, p: a == x, q: b == y, h: Le(x,y)) -> Le(a,b) { rw(p,q,h) }
