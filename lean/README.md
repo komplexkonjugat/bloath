@@ -1,4 +1,4 @@
-# Independent soundness proofs for `oath.core`, BIR and final binaries
+# Independent soundness proofs for `OathKernel`, BIR and final binaries
 
 This standalone project uses Lean 4.37.1 and its standard library. The
 [toolchain](lean-toolchain) and [CI archive](../.github/workflows/lean.yml)
@@ -12,31 +12,26 @@ From `lean/`, run the clean build, axiom audit and standalone tests:
 lean --run Verify.lean
 ```
 
-For the independent Lean reference checker and a standalone Check, use
-the proof files from a [distribution build](../docs/PROGRESS.md#reproduction):
+For the independent Lean reference checker and standalone proof-graph replay:
 
 ```sh
 lake build oath-replay
-p=../build/bin/proofs
-.lake/build/bin/oath-replay "$p/midpoint_u32.ocs" "$p/midpoint_u32.ocp"
-.lake/build/bin/oath-replay --dag "$p/combined.ogs" "$p/combined.ogp"
+.lake/build/bin/oath-replay PIN.okp PROOF.okd [--fuel N]
+.lake/build/bin/oath-replay --compact PIN.okp COMPACT.1 COMPACT.2 [--fuel N]
+.lake/build/bin/oath-replay --okc CERT.okc
 ```
 
-The verifier takes an independently selected statement file and a certificate.
-Exit 0 means the decoded module passed `checkModule` or the decoded graph
-passed `checkGraph`; 1 means rejection; 2 means a usage or file error.
-`--fuel N` after the two paths can lower the budget of 2,000,000 for a
-module or 16,000,000 for a graph. The 2,000,000 limit on each module
-inside a graph still applies. Zero always refuses. These two forms
-check the supplied mathematics. [Program validation](#checking-a-program-and-an-edit)
-also takes linked BIR, an independently selected specification and,
-optionally, a proposed optimization. All modes run with the compiled
-`oath-replay` executable alone.
+Exit 0 means the proof graph passed `OathKernel.GraphCheck.checkGraph` with zero
+residual obligations (or `OathKernel.Cert.decode_cert` accepted the `OKC1` frame);
+1 means rejection; 2 means a usage or file error. `--fuel N` lowers the budget
+(0..16,000,000). Zero always refuses. Legacy standalone module/graph wire formats
+have been removed; the surface `.proof` semantics modules in `Oath/` are kept
+solely for `OathKernel.Dependent` and the BIR adequacy theorems.
 
 ## Checking a program and an edit
 
 The [independent validator](Oath/BIR/Validate.lean) reads the same
-statement graph and certificate as Blood, runs `checkGraph` and
+statement graph and certificate as Blood, uses `OathKernel` proof-graph checking and
 reconstructs the required entry from the linked bytes. Give it the
 package-qualified names, platform and approved oath hash directly.
 Digests in a producer's report are useful for comparing results.
@@ -323,12 +318,11 @@ The `Oath` modules themselves contain no axiom declaration.
   occurrence in context, starts with an empty environment and consumes
   exactly one proof per opaque declaration (`Derives.counts` also proves
   the resulting slot and proof counts). Successful operations carry
-  erased derivations. `checkModule_sound fuel m proofs` proves that a
-  `true` result implies `ModuleDerivable m proofs`. [The corollary](Oath.lean)
-  supplies a consistent environment for the exact module and every prefix.
-  `Derives.no_contradiction` excludes even a declaration whose type converts
-  to the contradictory identity. `Red.opaqueSlot` shows that an opaque global
-  stays stuck; `opaque_ne_rigid` separates it from rigid heads.
+  erased derivations. The surface `.proof` semantics preserve typing and
+  prefix consistency; checking is performed exclusively by `OathKernel`
+  (`OathKernel.Dependent.replay`). [The corollary](Oath.lean)
+  supplies `Valid.take`, `Derives.no_contradiction`, `Red.opaqueSlot` and
+  `opaque_ne_rigid`.
 
 [Audit.lean](Audit.lean) prints the headline dependencies and checks every
 declaration of the imported `Oath` formalization,
@@ -375,14 +369,11 @@ The [graph rules](../kernel/RULES.md#checked-imports) give a worked example.
   succeeds afterwards, with the translated result. `table_bound` covers
   globals even in unused nodes. `LocalTables.counts` gives the exact
   witness count per module.
-- `checkGraph_sound` yields `GraphDerivable`: graph admissibility,
+- `GraphDerivable` characterizes graph admissibility,
   successful local tables in each module's original numbering, and
   ordinary `Derives` from the empty prefix to a valid environment for
-  the relocated statements and proofs. [Corollaries](Oath.lean) identify
-  each checked binding's type, transparency and transparent body, establish
-  consistency of every prefix and keep opaque slots stuck in reduction.
-  This conclusion concerns the decoded syntax. The [graph decoder](Oath/GraphFrame.lean)
-  and the association between module IDs and that syntax are tested separately.
+  the relocated statements and proofs. [OathKernel.Dependent.replay](OathKernel/Dependent/Graph.lean)
+  discharges proof-graph obligations through `OathKernel.GraphCheck`.
 
 ### Simultaneous substitution
 
@@ -405,131 +396,15 @@ shared fuel counter. With no pending arguments it returns immediately.
   before reduction. Checks of arguments and eliminator scrutinees start
   separate traversals and spend fuel from the same run.
 
-Neither lemma adds a reduction or typing rule. Both feed the existing
-`checkModule_sound` derivation and are exported for independent checking.
+Neither lemma adds a reduction or typing rule. Both remain in the surface
+`.proof` semantics and are exported for independent checking.
 
 ## Real proofs by Lean kernel reduction
 
-The following larger reductions run only with `--full-artifacts`.
-The verification driver enforces both Lean's `-M 4096` memory limit and
-a measured peak RSS **below 3,670,016 KiB** for each replay unit. A
-failure of either gate fails the run. All 20 units, including `Refusal`,
-passed in the local 0.8.0 release run. [Replay](Replay.lean) imports just the Lean
-modules needed for reification and axiom checks. `Refusal` peaked at
-2,946,728 KiB and `MachineReplay` at 2,983,304 KiB. `CallContract`
-had the highest peak at 3,400,224 KiB.
-
-[KernelReplay](KernelReplay.lean) uses [Replay](Replay.lean) to reify
-the decoded tables as literals. For each of
-`paths`, `flags`, `halves`, `unsigned`, `execution`, `bridge`, `midpoint`,
-`midpoint_u32`, `remaining`, `iteration` and `first` (named `scan` here) it proves
-`checkModule … = true` and applies
-`checkModule_sound` to obtain `ModuleDerivable`. It also proves rejection
-of a bad reference in `flags`. [LoopReplay](LoopReplay.lean) checks a
-twelfth standalone module, `countdown`, and [CallContract](CallContract.lean)
-checks the thirteenth, `recede`. Each set of theorems has its
-own axiom audit. To inspect the reductions individually after a default
-run (the driver also meters each process):
-
-```sh
-export OATH_PROOFS=/path/to/bloath/proofs
-for unit in Replay ChunkReplay LinkReplay MachineReplay KernelReplay ScalarReplay \
-            LoopReplay LoopSemantics FaultReplay CallContract CallReplay PairReplay \
-            CallSemantics CallFaults ViewPrefix ViewTrace ViewAccess ViewReplay WordReplay; do
-  lake env lean -DwarningAsError=true -s 131072 -j 1 -M 4096 \
-    -o ".lake/build/lib/lean/$unit.olean" "$unit.lean" || exit 1
-done
-```
-
-An earlier unsegmented reduction of the u8 pair exceeded 8 GiB. [Segments](Oath/Segments.lean)
-proves that two consecutive runs compose, with the exact prefix environment
-and remaining fuel. Each `decide +kernel` checks a segment, and a final proof
-requires the bounds for the whole module. This also lets Lean share the
-first 126 declarations and their witnesses between the two widths by
-definitional equality. The scan shares `machine` through declaration 202,
-then checks the loop rules through 219, the relocated first-hit lemmas
-through 232, the entry theorem and an admission witness. The loop bound and the
-decreasing measure are part of the decoded object terms. None of these
-steps uses `native_decide`. The declaration boundaries and fuel values
-are checked claims in the proof
-script. If the corpus changes, examine the change before updating them.
-
-`remaining` shares the first 125 declarations, then checks the entry and
-admission theorems. Expanding the 574-node entry proof with `Array.push`
-can retain every array prefix during kernel reduction. `Segments.table_stack`
-proves that a stack of expanded terms gives exactly the same result for
-every input, including a forward reference in an unused node or an oversized
-table. `Segments.extend_bindings` proves that building the prefix in slot
-order gives the same environment, including opaque witnesses. `chainBindings`
-then resumes the original checker with that prefix and the exact fuel left.
-
-For the largest declarations in `remaining`, `midpoint`, `first` and the
-relocated `double` graph, `Segments.theoremStep` lets the kernel check each
-reified statement and proof against its table in separate reductions before
-running `declare`. The declaration tick, aggregate bounds and checker are
-unchanged. The `remaining` proof leaves 1,784,292 of 2,000,000 ticks.
-
-For larger proofs, [ChunkReplay](ChunkReplay.lean) proposes two kinds
-of intermediate results. The Lean kernel checks each by reduction:
-
-- `readPart` passes the complete stack of expanded terms between groups
-  of table nodes. The partition depends on lookup distances. `afterPart`
-  and `finishParts` recover the original `table` result, including the
-  size limit and checks on nodes unreachable from the root.
-- [Chunks](Oath/Chunks.lean) can split synthesis at a lambda or
-  application. Each cut fixes the environment, local context, recursion
-  depth, head term, pending substitutions and exact fuel before and after.
-  `Restricts` proves that every successful segmented run gives the same
-  result and fuel in the original checker. The ordinary declaration
-  comparison still runs. This machinery is confined to the reduction
-  proofs; the standalone CLI takes no hints or cached judgments.
-
-[MachineReplay](MachineReplay.lean) checks the first 202 declarations of
-the supplied `equiv` graph. To reuse a prefix in a different artifact,
-both its statements (including definitions) and its proof stream must
-match. The [verification driver](Verify.lean) runs each replay unit in
-a fresh process with the flags above. See [measurements](../docs/BENCHMARKS.md#reproduce-the-measurements)
-for local elapsed times and peak resident memory.
-
-The [small reversed diamond](Oath/Examples.lean) reduces by `decide +kernel`.
-It checks the imported map `[0,2,1]`, a valid derivation, and refusals for
-an unused sibling reference, an invalid dependency proof and an import
-permutation that changes a citation's type.
-
-The real `unsigned` graph has six modules. `capacity` and `halves`
-both import `order`. `unsigned_edges` checks the literal edge lists.
-After relocation, the six prefixes agree by definitional equality with
-the midpoint reduction at declarations 6, 21, 45, 50, 55 and 82, including
-every witness. `Segments.resume` and `Segments.afterBlock` recover
-the individual runs at those exact fuel boundaries. `unsigned_graph_run`
-proves that 1,881,624 of 2,000,000 ticks remain. The full graph also
-passes the admissibility check. Replacing the first shared addition
-proof by `Zero` preserves admissibility and fails `checkGraph`.
-
-The [`double` graph under a pinned oath](../docs/OATHS.md) checks four modules:
-the flattened machine library (202 declarations), the two specification
-definitions, four private lemmas and the two bound root theorems. The
-first 125 declarations and their proofs agree with `bridge` after
-relocation. The rest are checked in segments through declaration 210.
-`double_graph_run` leaves 1,666,005 of 2,000,000 ticks. With the
-admissibility check, `double_graph_derivable` establishes derivability
-of these actual tables. Blood separately checks their binding to the
-selected function, specification and admission input.
-
-`countdown` checks the flattened loop library followed by both entry
-and admission, leaving 1,681,012 ticks. The six-module `repeated` and
-eight-module `equiv` graphs leave 1,597,246 and 1,582,379 ticks. Each
-graph proof checks admissibility and recovers the original run at every
-module boundary, including the per-module allowance.
-
-[ViewPrefix](ViewPrefix.lean), [ViewTrace](ViewTrace.lean) and
-[ViewAccess](ViewAccess.lean) continue from the checked 219-declaration
-loop prefix through declaration 394. [ViewReplay](ViewReplay.lean)
-proves `checkGraph 2000000 viewPrefix = true`, with 1,076,825 ticks
-left. This graph groups the `views` declarations into the three segments
-used by linked callers: 202, 17 and 175 declarations. The compiled suite
-also checks the original 25-module DAG and mutations of each of the five
-proofs in its final module.
+Legacy standalone module/graph kernel-replay scripts (`KernelReplay`,
+`ScalarReplay`, `LoopReplay`, `ViewReplay`, etc.) were removed together with
+the legacy wire formats. Universal soundness proofs and the `Refusal` kernel
+smoke suite run on every `Verify.lean` invocation.
 
 ## Scalar BIR adequacy
 
@@ -580,7 +455,7 @@ four parts:
    the reachable instruction and operands in that case. Neither departure
    is evidence of a machine trap.
 
-3. `checkModule_sound` or `checkGraph_sound` supplies an ordered derivation
+3. `ModuleDerivable` or `GraphDerivable` supplies an ordered derivation
    from the empty prefix. [Library](Oath/BIR/Library.lean) uses the actual
    bindings and `Model.sound` to interpret each checked root. The validator
    compares the expanded transparent bodies it needs at their relocated
@@ -786,7 +661,7 @@ and local state. A positive proof can include a scalar helper.
    reconstructs the scalar run and checks the relocated roots.
 3. [Spec.Interprets](Oath/BIR/Generic/ImmutableSpec.lean) assigns
    meanings to the four transparent observations. With that premise,
-   `checkGraph` and `validate`, [adequacy](Oath/BIR/Generic/ImmutableAdequacy.lean)
+   `GraphDerivable` and `validate`, [adequacy](Oath/BIR/Generic/ImmutableAdequacy.lean)
    gives a decode, the verified leaf if present, a normal return for
    every represented input in the safety domain and an admission witness.
    Every result meets its bound; exactness is conditional.
@@ -910,7 +785,7 @@ for the remaining assumptions.
 For a scalar contract, supply `Generic.Scalar.Contract` with the
 linked name, parameter and result types, precondition, postcondition
 and admission witness. The two premises of `checked_contract` are
-`checkModule gas m ps = true` and `c.validate bytes fuel m = true`
+`ModuleDerivable m ps` and `c.validate bytes fuel m = true`
 for the same statement table `m`. The first checks the proofs; the
 second ties the statements to the consumer's choice and to the
 machine. The examples in [ScalarReplay](ScalarReplay.lean) discharge
@@ -933,9 +808,7 @@ put private lemmas in imports.
    `ChunkReplay` and `MachineReplay` into the consumer's build directory.
    The last unit reads the machine library from this comparison.
 3. Use `oathGraph% "equiv"` and `oathBir% "name"` in the consumer's
-   Lean modules. Prove `checkGraph` for the whole graph. The
-   [comparison replay](LoopReplay.lean) illustrates how to split the
-   computation into declarations and recover every module boundary.
+   Lean modules. Establish `GraphDerivable` via `OathKernel.Dependent.replay`.
 4. Choose `Oath.BIR.Generic.Recursion.Comparison` independently, including both names and
    admission witnesses. Prove `claim.left.Interprets D S` for the shared
    mathematical specification and reduce `validateRecursivePair claim left right budget graph`

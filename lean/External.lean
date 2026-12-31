@@ -149,22 +149,32 @@ def main (args : List String) : IO Unit := do
   let names ← roots "Audit.lean"
   unless names.size >= 293 &&
       ["Oath.action_replace","Oath.action_up","Oath.Red.betaMany","Oath.Ty.appMany",
-       "Oath.checkModule_sound","Oath.consistency","Oath.module_consistency",
-       "Oath.extension_consistency","Oath.checkModule_prefixes","Oath.Red.opaqueSlot",
-       "Oath.Segments.chain","Oath.Term.reloc_sub","Oath.Embedding.opaque","Oath.table_reloc",
-       "Oath.table_bound","Oath.Ty.relocate","Oath.Derives.relocate","Oath.Graph.imported_iff",
-       "Oath.Graph.imported_at","Oath.Graph.statement_at","Oath.Graph.root_reaches",
-       "Oath.Graph.slot_injective","Oath.LocalTables.counts","Oath.Segments.chainRelocated",
-       "Oath.Segments.chainGraph","Oath.Segments.afterBlock","Oath.checkGraph_sound",
-       "Oath.checkGraph_zero","Oath.checkGraph_prefixes","Oath.checkGraph_binding","Oath.checkGraph_opaque",
-        "Oath.Examples.checked","Oath.Examples.derivation","Oath.Examples.opaque_stuck",
-        "Oath.Examples.unused_cycle","Oath.Examples.wrong_index","Oath.Examples.ignored_branch",
-        "Oath.Examples.diamond_order","Oath.Examples.diamond_checked",
-        "Oath.Examples.diamond_derivable","Oath.Examples.diamond_sibling",
-       "Oath.Examples.diamond_dependency","Oath.Examples.diamond_reordered",
-       "Oath.Segments.table_stack","Oath.Segments.extend_bindings","Oath.Segments.chainBindings",
-       "Oath.Segments.theoremStep","Oath.Segments.afterPart","Oath.Segments.finishParts",
-       "Oath.Segments.Chunk.declareStep","Oath.Segments.splitStep","Oath.Model.sound","Oath.BIR.denied_iff",
+       "Oath.consistency","Oath.module_consistency","Oath.extension_consistency",
+       "Oath.Red.opaqueSlot","Oath.Term.reloc_sub","Oath.Embedding.opaque","Oath.table_reloc",
+       "Oath.table_bound","Oath.Ty.relocate","Oath.Derives.relocate","Oath.LocalTables.counts",
+       "Oath.Model.sound","Oath.BIR.denied_iff",
+       "OathKernel.GraphCheck.zero_refused","OathKernel.GraphCheck.remaining_ok",
+       "OathKernel.GraphCheck.preflight_ok","OathKernel.GraphCheck.graph_decode",
+       "OathKernel.GraphCheck.pin_plan","OathKernel.GraphCheck.literal_binding",
+       "OathKernel.GraphCheck.graph_sound","OathKernel.GraphCheck.graph_closed",
+       "OathKernel.Cert.mask_at","OathKernel.Cert.mask_width",
+       "OathKernel.Cert.decode_exact","OathKernel.Cert.check_cert_correspondence",
+       "OathKernel.Codec.expand_pack","OathKernel.Codec.pack_expand",
+       "OathKernel.Codec.reserve_bounded","OathKernel.Codec.expand_reserved",
+       "OathKernel.Codec.checked","OathKernel.Job.noResidual","OathKernel.Job.consumer_sound",
+       "OathKernel.GroundBridge.residual_refused","OathKernel.GroundBridge.authorize_sound",
+       "OathKernel.GroundBridge.refuse_pdo","OathKernel.BIR.inspect_exact",
+       "OathKernel.BIR.inspect_sound","OathKernel.BIR.closed","OathKernel.BIR.recheck_base",
+       "OathKernel.GroundBridge.X64.runs","OathKernel.GroundBridge.X64.terminates",
+       "OathKernel.GroundBridge.X64.reflects","OathKernel.GroundBridge.X64.square",
+       "OathKernel.GroundBridge.X64.residual","OathKernel.GroundBridge.X64.sound",
+       "OathKernel.GroundBridge.X64.replayed",
+       "OathKernel.GroundBridge.Wasm.runs","OathKernel.GroundBridge.Wasm.reflects",
+       "OathKernel.GroundBridge.Wasm.covered","OathKernel.GroundBridge.Wasm.residual",
+       "OathKernel.GroundBridge.Wasm.sound","OathKernel.GroundBridge.Wasm.replayed",
+       "OathKernel.Dependent.replay_sound","OathKernel.Dependent.Ty.toSurface",
+       "OathKernel.Dependent.Checks.toSurface","OathKernel.Dependent.PrefixOK.toValid",
+       "OathKernel.Dependent.replay_derives",
        "Oath.BIR.Generic.Execution.closed","Oath.BIR.Generic.Execution.deterministic",
        "Oath.BIR.Generic.Execution.terminates","Oath.BIR.Generic.Immutable.observe_sound",
        "Oath.BIR.Generic.Scalar.Contract.refuse_denied","Oath.BIR.Generic.Scalar.walk_sound",
@@ -241,7 +251,7 @@ def main (args : List String) : IO Unit := do
            "direct_refused","partial_refused","infinite_refused","interval_refused","total_refused",
            "budget"].all (fun n => refusals.contains s!"Refusal.{n}") do
     throw (IO.userError "incomplete universal refusal or kernel smoke suite")
-  let base := #["Oath","Oath.Examples","Refusal","Oath.BIR.Counting","Checks.Multisite","Checks.Scalars",
+  let base := #["Oath","OathKernel","OathKernel.Dependent.Bridge","Refusal","Oath.BIR.Counting","Checks.Multisite","Checks.Scalars",
     "Checks.Arrays","Checks.Storage","Checks.Aggregates","Checks.CallStack","Checks.Floats","Checks.Simd",
     "Checks.Certificates","Checks.LoopCertificates","Checks.CallCertificates","Checks.SafetyPlans",
     "Checks.Wasm",
@@ -1107,50 +1117,5 @@ def main (args : List String) : IO Unit := do
             (fun n => generic.contains s!"Refusal.x64_replay_{n}") do
     throw (IO.userError "incomplete native consumer replay or binding controls")
   check base names
-  match args with
-  | [] => pure ()
-  | ["--full-artifacts"] =>
-    let pairs ← roots "KernelReplay.lean"
-    unless pairs.size >= 32 && ["paths_derivable","flags_derivable","halves_derivable","unsigned_derivable",
-             "execution_derivable","bridge_derivable","midpoint_derivable",
-             "midpoint_u32_derivable","remaining_checked","remaining_derivable",
-             "iteration_derivable","scan_derivable","unsigned_graph_run",
-            "unsigned_graph_derivable","unsigned_graph_refused","double_graph_run",
-            "double_graph_checked","double_graph_derivable"].all pairs.contains do
-      throw (IO.userError "incomplete artifact theorem selection")
-    let scalar ← roots "ScalarReplay.lean"
-    unless ["remaining_validated","midpoint_validated","double_validated",
-            "remaining_adequate","midpoint_adequate","double_adequate",
-            "remaining_semantics","midpoint_semantics","double_semantics",
-            "guard_fault_checked","guard_fault_refused","branch_fault_refused"].all scalar.contains do
-      throw (IO.userError "incomplete scalar theorem selection")
-    let runs ← roots "LoopReplay.lean"
-    let loops ← roots "LoopSemantics.lean"
-    let controls ← roots "FaultReplay.lean"
-    unless ["countdown_checked","repeated_graph_run","repeated_graph_checked",
-            "equiv_graph_run","equiv_graph_checked"].all runs.contains &&
-           ["countdown_validated","repeated_validated","equiv_validated",
-            "countdown_adequate","repeated_adequate","equiv_adequate",
-            "countdown_semantics","repeated_semantics","equiv_semantics"].all loops.contains &&
-           ["mul_fault_checked","mul_fault_refused","back_fault_checked","back_fault_refused"].all
-             controls.contains do
-      throw (IO.userError "incomplete loop or fault theorem selection")
-    let recursion := #["CallContract","CallReplay","PairReplay","CallSemantics","CallFaults"]
-    let results := (← recursion.mapM fun name => roots s!"{name}.lean").flatten
-    unless ["recede_checked","bisect_graph_checked","split_graph_checked","recursive_equiv_checked",
-            "recede_validated","bisect_validated","split_validated","recursive_equiv_validated",
-            "recede_semantics","bisect_semantics","split_semantics","recursive_equiv_semantics",
-            "rise_fault_checked","rise_fault_refused","field_fault_checked","field_fault_refused"].all
-              results.contains do
-      throw (IO.userError "incomplete recursive theorem selection")
-    let views ← roots "ViewReplay.lean"
-    unless views.contains "views_graph_checked" do
-      throw (IO.userError "missing immutable library replay")
-    let words ← roots "WordReplay.lean"
-    unless ["width","mask","arithmetic","checked","inferred","andOr","neighbor","proved"].all
-        (fun n => words.contains s!"WordReplay.{n}_linked") do
-      throw (IO.userError "missing linked word refusal")
-    check (base ++ #["KernelReplay","ScalarReplay","LoopReplay","LoopSemantics",
-             "FaultReplay","ViewReplay","WordReplay"] ++ recursion)
-      (names ++ pairs ++ scalar ++ runs ++ loops ++ controls ++ results ++ views ++ words) "full"
-  | _ => throw (IO.userError "usage: lean --run External.lean [--full-artifacts]")
+  unless args.isEmpty do
+    throw (IO.userError "usage: lean --run External.lean")
