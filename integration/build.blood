@@ -780,7 +780,7 @@ fn bundle_lean(stage: str, version: str) -> str needs { std.sys.Env, std.sys.Fs,
     let replay = bundled_command(unpacked, [], "oath-replay")?
     let out = std.sys.Process.run_status(replay) ?? fail Error { message: "could not run the unpacked oath-replay" }
     let ok = !out.stderr.contains("error while loading shared libraries") &&
-        (out.status is .Code { code: 0 } || (out.status is .Code { code: 2 } && out.stderr.contains("Usage: oath-replay")))
+        (out.status is .Code { code: 2 }) && out.stderr.contains("Usage: oath-replay")
     if !ok { fail Error { message: "unexpected result from the unpacked oath-replay" } }
     let bytes = std.sys.Fs.read_regular_bounded(path, 512 * 1024 * 1024)?
     let sum = std.enc.hex_str(std.crypto.sha256(bytes.view_of()))

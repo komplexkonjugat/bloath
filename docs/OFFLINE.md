@@ -479,11 +479,24 @@ x86-64 `.so`, you also need an independently approved target directory
 (`PIN_DIR`) and a matching delivery (`BUNDLE_DIR`). These are separate
 inputs. The archive's `proofs/` and a `build --translation` capture alone
 cannot supply them. From the extracted archive, run the matching command
-using the default pure-Blood `bin/bloath-e2ev` (for single-argument `compose`
-entries, including the ecosystem examples, and supported view/record/option
-shapes on `toolchain: "0.0.28"`), or substitute
-`../bloath-lean/bin/oath-replay` for multi-argument `scalar` grounding and
-optional independent Lean cross-checking:
+using the default pure-Blood `bin/bloath-e2ev` or substitute
+`../bloath-lean/bin/oath-replay` for optional independent Lean
+cross-checking:
+
+- **Ground replay mode (`bloath-e2ev --native-ground|--wasm-ground`, invoked
+  by `bloath --require-translation`):** covers single-argument unsigned word
+  `compose` entries on `toolchain: "0.0.28"` (LLVM route for single-block
+  32-bit safety entries such as `xorshift_next` on x86-64 and `run_start` on
+  Wasm32; structural route for the three single-block-candidate reference
+  ecosystem examples `varint_len`, `ilog`, `frame_samples`). Entries for
+  `value_size`, `slots_of`, multi-argument `scalar`, and view/record/optional-byte
+  ground replay require optional `bloath-lean`'s `oath-replay` via
+  `OATH_REPLAY=...`.
+- **Direct BIR-to-artifact mode (`bloath-e2ev wasm32|x86_64 SYMBOL SUBJECT.bir
+  ARTIFACT`):** covers all five ecosystem examples (`varint_len`, `ilog`,
+  `value_size`, `frame_samples`, `slots_of`), `prime_count_efficient`,
+  `tiles.frame`, and supported view (`is_gif`), record (`exit_code`), and
+  optional-byte (`packed_nibble`) shapes on both x86-64 and Wasm32.
 
 ```sh
 bin/bloath-e2ev --wasm-ground "$wasm_pin" "$wasm_bundle"

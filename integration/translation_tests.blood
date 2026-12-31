@@ -189,7 +189,7 @@ test "bloath-lean packaging requires an executable checker and passes offline ve
     let bin = "$stage/bloath-lean/bin"
     std.sys.Fs.make_dir_all(bin)?
     std.sys.Fs.write_atomic("$stage/plain","not executable")?
-    let _ = std.sys.Fs.copy_file(std.sys.Fs.resolve("/bin/true")?,"$stage/checker")?
+    std.sys.Fs.write_atomic("$stage/checker","#!/bin/sh\necho \"Usage: oath-replay\" >&2\nexit 2\n")?
     let fd = std.sys.Fs.open("$stage/checker",.Read)?
     defer std.sys.Fs.close_quiet(move fd)
     std.sys.set_file_mode(fd,0o700)?
@@ -204,6 +204,12 @@ test "bloath-lean packaging requires an executable checker and passes offline ve
             }
             assert error.contains("oath-replay executable unavailable")
         }
+        std.sys.Env.Test.set("OATH_REPLAY","/bin/true")
+        let wrong = try { let _ = bootstrap.bundle_lean("$stage/bad-dist",version)?; "" } catch {
+            bootstrap.Error { message } => message
+            _ => ?
+        }
+        assert wrong.contains("unexpected result from the unpacked oath-replay")
         std.sys.Env.Test.set("OATH_REPLAY","$stage/checker")
         bootstrap.install_replay(bin)?
         archive = bootstrap.bundle_lean("$stage/dist",version)?

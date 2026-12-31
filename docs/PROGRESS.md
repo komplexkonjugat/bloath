@@ -29,16 +29,25 @@ the reference again before updating the pin.
 - **Pure-Blood `bloath-e2ev` default and two-tarball release split.**
   The default release archive (`bloath-0.9.0-blood-0.0.28-x86_64-unknown-linux-gnu.tar.gz`)
   is 100% pure Blood and ships `bin/bloath` and `bin/bloath-e2ev` with no Lean
-  runtime or library dependency. Pure-Blood `bloath-e2ev` validates
-  single-argument `compose` entries (including all five ecosystem examples) and
-  supported view, record and optional-byte shapes on `toolchain: "0.0.28"`.
+  runtime or library dependency. Pure-Blood `bloath-e2ev` separates two modes:
+  ground replay (`--native-ground|--wasm-ground`, invoked by
+  `bloath --require-translation`) covers single-argument unsigned word
+  `compose` entries on `toolchain: "0.0.28"` (LLVM route for single-block
+  32-bit safety entries such as `xorshift_next` on x86-64 and `run_start` on
+  Wasm32; structural route for `varint_len`, `ilog`, and `frame_samples`),
+  while direct BIR-to-artifact mode (`bloath-e2ev wasm32|x86_64 SYMBOL
+  SUBJECT.bir ARTIFACT`) covers all five ecosystem examples (`varint_len`,
+  `ilog`, `value_size`, `frame_samples`, `slots_of`), `prime_count_efficient`,
+  `tiles.frame`, and supported view (`is_gif`), record (`exit_code`), and
+  optional-byte (`packed_nibble`) shapes on both x86-64 and Wasm32.
   `--require-translation` resolves `OATH_REPLAY`
   first (binding, never falling back), then sibling `bloath-e2ev`, sibling
   `oath-replay`, `PATH` `bloath-e2ev`, and `PATH` `oath-replay`. The optional
   Lean reference checker ships separately as
   `bloath-lean-0.9.0-blood-0.0.28-x86_64-unknown-linux-gnu.tar.gz` containing
-  `bin/oath-replay`, `LICENSE` and `README.md`, for multi-argument `scalar`
-  grounding, independent Lean `--dag`/`--ocv` replay and cross-checking.
+  `bin/oath-replay`, `LICENSE` and `README.md`, for `value_size`, `slots_of`,
+  multi-argument `scalar`, and view/record/optional-byte ground replay,
+  independent Lean `--dag`/`--ocv` replay, and cross-checking.
 - **620-line pure-Blood `OathKernel` (`oath_kernel/kernel/`).** Ships alongside
   `oath.core` (`kernel/core/`) so existing `OCS1`/`OGS1` checks and
   `Verify.lean --external` remain intact. Adds `OKC1` (`oath_kernel/cert.blood`)

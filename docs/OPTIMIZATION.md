@@ -481,12 +481,25 @@ delivery. A capture does not create an approved pin or the required proof.
 
 Default release archives (`bloath-0.9.0-...tar.gz`) are pure Blood and include
 `bin/bloath-e2ev` beside `bin/bloath`, with no Lean dependency. `bloath-e2ev`
-validates single-argument `compose` entries (including all five ecosystem
-examples) plus supported view, record and optional-byte shapes on
-`toolchain: "0.0.28"`.
+has two distinct modes:
+
+- **Ground replay mode (`--native-ground|--wasm-ground`, invoked by
+  `bloath --require-translation`):** covers single-argument unsigned word
+  `compose` entries on `toolchain: "0.0.28"` (LLVM route for single-block
+  32-bit safety entries such as `xorshift_next` on x86-64 and `run_start` on
+  Wasm32; structural route for `varint_len`, `ilog`, and `frame_samples`).
+  `value_size`, `slots_of`, multi-argument `scalar`, and view/record/optional-byte
+  ground replay require optional `bloath-lean`'s `oath-replay` via `OATH_REPLAY`.
+- **Direct BIR-to-artifact mode (`bloath-e2ev wasm32|x86_64 SYMBOL SUBJECT.bir
+  ARTIFACT`):** covers all five ecosystem examples (`varint_len`, `ilog`,
+  `value_size`, `frame_samples`, `slots_of`), `prime_count_efficient`,
+  `tiles.frame`, and supported view (`is_gif`), record (`exit_code`), and
+  optional-byte (`packed_nibble`) shapes on both x86-64 and Wasm32.
+
 `--require-translation` looks for sibling `bloath-e2ev`, then sibling
 `oath-replay`, then `bloath-e2ev` and `oath-replay` on `PATH`.
-To validate multi-argument `scalar` profiles or cross-check with the optional
+To validate `value_size`, `slots_of`, multi-argument `scalar`, or
+view/record/optional-byte ground replay, or to cross-check with the optional
 independent Lean reference checker, download `bloath-lean-0.9.0-...tar.gz`
 (or run `lake build oath-replay` in `lean/`) and set `OATH_REPLAY` to its
 `bin/oath-replay` path. An empty or unusable override fails the check without
