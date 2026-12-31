@@ -442,7 +442,7 @@ are recorded with the measurements.
 | Offline source Replay | All 38 packaged JSON reports matched byte for byte with `PATH=/nonexistent`: 31 `PROVED` and 7 `REFUTED`. |
 | [Standalone Check](../lean/Verify.lean) | The independent Lean reference checker accepted 24 modules and 35 graphs, refused each at zero fuel and rejected requests above the limits. The Blood and Lean CLIs agreed on **1,975 pairs**, including mutations with recomputed checksums. |
 | [Independent BIR checks](BRIDGE.md#independent-scalar-validation) | 38 files, 27 distinct envelopes. These include seven reference/candidate pairs and seven refuted cases. |
-| [Lean audit](../lean/Audit.lean) | 56,268 declarations. Nine small checker reductions share an allowance of 4,608 ticks. The [refusal suite](../lean/Refusal.lean) reports dependencies for 468 `Refusal` declarations and checks the bounded BIR examples against 512 steps and 8,192 literal bytes. |
+| [Lean audit](../lean/Audit.lean) | 56,268 declarations. Nine small checker reductions share an allowance of 4,608 ticks. The [refusal suite](../lean/Refusal.lean) reports dependencies for 469 `Refusal` declarations and checks the bounded BIR examples against 512 steps and 8,192 literal bytes. |
 | [Sandboxed comparison](../lean/Checks/AcceptanceComparator.lean) | `lake comparator --paranoid` accepted 32/32 selected constructive statements with all 6 kernels: Lean default, Lean paranoid, `lean4lean`, `nanoda`, `con-leche` and `con-ron`. Both the statement and axiom checks passed. The clean comparator run rebuilt `Refusal.olean` with a peak RSS of 2,946,976 KiB. |
 
 The [default and full exports](../lean/External.lean) are checked with
