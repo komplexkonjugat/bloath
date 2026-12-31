@@ -54,7 +54,7 @@ fn library_digest(name: str) -> Option<str> {
         "slice" => "50ea96e8c19d9b42c359cb7018c859f02d2bf8d0db8a80038f245fa6712de364"
         "sorting" => "f3758a25ab101571615782d8dcb0f2d8f0694497578600fdfd6f32e5dcb47953"
         "squares" => "927866dd37f9b13e29e0eaf19208178b40c5432286807b81559dfa47582f8ca1"
-        "suffix" => "00dacbe099dff12a563dbb42a010dbc62cb06a82ab3b8ef4feffa677c78b299e"
+        "suffix" => "ca6fc3bdef4b5f53f67f95b3369f44edcd2c52926b7ca29c986080e60bc7e682"
         "ties" => "01a5fe61386a9a647f6bf54bc640d93a401fc3c6215b17daae9ef27801083d5b"
         "transfer" => "eb07a4f4a7c804416c1b4ce0ade6e9c90b50912bf14a3031ac28b947989b9544"
         "unique" => "0fd7ed160c7e89648955d1b973ff71fedc72a6742f666f2217252eb52a660cd8"
