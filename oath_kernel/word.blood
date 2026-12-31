@@ -1,0 +1,55 @@
+namespace oath_kernel
+
+/// A closed word claim: (input >> shift) & mask == result. Bits are
+/// nil or fork(nil,nil), words are 64 forks with the low bit first.
+/// The subject retains the complete input, shift and mask, including
+/// bits dropped by the shift. The consumer must pin this layout.
+@derive(Copy)
+pub struct ShiftMask {
+    pub input: u64
+    pub shift: u64
+    pub mask: u64
+    pub result: u64
+}
+
+priv fn digit(x: u64, i: u64) -> u16 {
+    if i >= 64 { 0 } else { ((x >> i) & 1).to_u16() }
+}
+
+priv fn fork(mut nodes: Vec<Descriptor>, a: u16, b: u16) -> u16 {
+    let id = nodes.len().to_u16()
+    nodes.push(Descriptor { row: WireRow { op: 2, a, b } })
+    id
+}
+
+priv fn constant(mut nodes: Vec<Descriptor>, x: u64) -> u16 {
+    let tail = 0u16
+    for j in 0..64 { tail = fork(mut nodes,digit(x,63-j),tail) }
+    tail
+}
+
+/// Shift by wiring, then select zero or the shifted input bit for each
+/// mask bit. The two sides are built separately. Replay must establish
+/// every select and reconstruct the equality by fork congruence.
+pub fn ShiftMask.frame(w: ShiftMask) -> Option<PublicFrame> {
+    if w.shift >= 64 { return .None }
+    let nodes: Vec<Descriptor> = [Descriptor { row: WireRow { op: 0 } },Descriptor { row: WireRow { op: 2 } },
+                                  Descriptor { row: WireRow { op: 7 } }]
+    let x = constant(mut nodes,w.input)
+    let k = constant(mut nodes,w.shift)
+    let mask = constant(mut nodes,w.mask)
+    let op = fork(mut nodes,k,mask)
+    let subject = fork(mut nodes,x,op)
+    let left = 0u16
+    let right = 0u16
+    for j in 0..64 {
+        let i = 63-j
+        let bit = nodes.len().to_u16()
+        nodes.push(Descriptor { row: WireRow { op: 5, a: digit(w.mask,i), c: digit(w.input,i+w.shift) } })
+        left = fork(mut nodes,bit,left)
+        right = fork(mut nodes,digit(w.result,i),right)
+    }
+    let observation = nodes.len().to_u16()
+    nodes.push(Descriptor { row: WireRow { op: 9, a: left, b: right } })
+    .Some(PublicFrame { nodes: move nodes, subject, domain: 2, observation })
+}

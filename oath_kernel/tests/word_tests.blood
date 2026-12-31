@@ -1,0 +1,69 @@
+namespace oath_kernel
+
+// The stride before % 127 in the pb_varint_len replacement, evaluated
+// at the saturated maximum. The consumer fixes the result separately.
+fn stride_claim() -> ShiftMask {
+    ShiftMask { input: std.u64.MAX, shift: 7, mask: 0x0102_0408_1020_4081, result: 0x0102_0408_1020_4081 }
+}
+
+fn stride_subject() -> Subject {
+    Subject {
+        target: .SourceFragment, entry: std.bytes.of_str("example.pb_varint_len"), linked: [],
+        original: std.bytes.of_str("(x >> 7) & 0x0102_0408_1020_4081"), edits: [],
+        candidate: std.bytes.of_str("0x0102_0408_1020_4081"), released: std.bytes.of_str("0x0102_0408_1020_4081"),
+        domain: std.bytes.of_str("x = 0xFFFF_FFFF_FFFF_FFFF"), observation: std.bytes.of_str("u64"),
+        external_policy: [],
+    }
+}
+
+fn word_modules(w: ShiftMask) -> Option<Vec<PublicModule>> {
+    let f = w.frame() ?? return .None
+    .Some([PublicModule { frames: [move f] }])
+}
+
+// 390 public expressions + request, 128 private equations, 129 facts
+// and one conclusion. Every bit needs a separate selection proof.
+const WORD_TICKS: u64 = 1041
+
+test "Emit all 64 shifted stride bits and recheck each compact transport" {
+    let w = stride_claim()
+    let m = word_modules(w) ?? fail std.Malformed { at: 0 }
+    let j = encode_job(stride_subject(),m) ?? fail std.Malformed { at: 1 }
+    let x = emit_graph(WORD_TICKS,j,m) ?? fail std.Malformed { at: 2 }
+    assert x.pin.view_of()[0..2] == [71,3] && x.pin.view_of()[14..16] == [83,2]
+    assert x.proof.len() == 2+13*258 && j.root.len() == 13*391
+    assert check_graph(WORD_TICKS,x.pin.view_of(),x.proof.view_of()) == .Accepted([])
+    assert check_job(j,stride_subject(),WORD_TICKS,x.pin.view_of(),x.proof.view_of(),|_l| false) == .Accepted([])
+    assert emit_graph(WORD_TICKS-1,j,m) is .None
+    for mode in [Transport.C,Transport.D] {
+        let y = emit_graph(WORD_TICKS,j,m,mode) ?? fail std.Malformed { at: 3 }
+        let bill = reserve_graph(WORD_TICKS,y.pin.view_of(),y.proof.view_of()) ?? fail std.Malformed { at: 4 }
+        assert bill.ticks == WORD_TICKS && bill.rows == 649
+        let z = expand_graph(WORD_TICKS,y.pin.view_of(),y.proof.view_of()) ?? fail std.Malformed { at: 5 }
+        assert z == x && y.proof.len() < x.proof.len()
+        assert check_job(j,j.expected,WORD_TICKS,z.pin.view_of(),z.proof.view_of(),|_l| false) == .Accepted([])
+    }
+}
+
+test "Changed stride operand, shift, mask or result cannot reuse the word certificate" {
+    let w = stride_claim()
+    let m = word_modules(w) ?? fail std.Malformed { at: 0 }
+    let j = encode_job(stride_subject(),m) ?? fail std.Malformed { at: 1 }
+    let x = emit_graph(WORD_TICKS,j,m) ?? fail std.Malformed { at: 2 }
+    for field in 0..4 {
+        let bad = w
+        match field {
+            0 => bad.input ^= 1u64 << 63
+            1 => bad.shift = 8
+            2 => bad.mask ^= 1
+            _ => bad.result ^= 1u64 << 56
+        }
+        let other = word_modules(bad) ?? fail std.Malformed { at: 3 }
+        let changed = encode_job(stride_subject(),other) ?? fail std.Malformed { at: 4 }
+        assert emit_graph(WORD_TICKS,j,other) is .None
+        assert emit_graph(WORD_TICKS,changed,other) is .None
+        assert check_graph(WORD_TICKS,changed.consumer_pin.view_of(),x.proof.view_of()) == .Refused
+    }
+    w.shift = 64
+    assert w.frame() is .None
+}

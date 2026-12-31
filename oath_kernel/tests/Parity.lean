@@ -50,9 +50,14 @@ fn role(tag: u8, bytes: Vec<u8>) -> Vec<u8> {
 }
 
 // Compare the two independently constructed subjects, field by field.
-// Only this Report fixture has no edits and exactly one Bir33 profile.
+// The closed stride claim has no linked bytes. Each Report fixture
+// has exactly one Bir33 profile. Neither supplies edit coordinates.
 fn fields(s: Subject) -> Vec<u8> {
-    let .Bir33(profile) = s.target else { return [] }
+    let profile: Vec<u8> = match s.target {
+        .Bir33(p) => p.clone()
+        .SourceFragment => [0]
+        _ => return []
+    }
     if s.edits.len() != 0 { return [] }
     let out: Vec<u8> = []
     out.push_u64_le(s.linked.len())
@@ -148,6 +153,19 @@ fn fixtures() -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.Malforme
     let .Some(j) = encode_job(advance_subject(), locked_modules()) else { return false }
     let g = produce_graph(j,locked_modules(),1164,|l| l == expected_leaf(0,0,1,2)) ?? return false
     if !compact("locked", g, 1164)? { return false }
+    let w = stride_claim()
+    let m = word_modules(w) ?? return false
+    let job = encode_job(stride_subject(),m) ?? return false
+    let stride = produce_graph(job,m,WORD_TICKS,|_l| false) ?? return false
+    let subject = fields(job.expected)
+    std.sys.Fs.write_atomic("stride.subject",subject.view_of())?
+    std.sys.Fs.write_atomic("stride.root",job.root.view_of())?
+    if !compact("stride",stride,WORD_TICKS)? { return false }
+    w.result ^= 1u64 << 56
+    let wrong = word_modules(w) ?? return false
+    let other = encode_job(job.expected,wrong) ?? return false
+    if emit_graph(WORD_TICKS,other,wrong) is .Some { return false }
+    emit("stride_off",GraphInput { pin: move other.consumer_pin, proof: move stride.proof },WORD_TICKS)?
     if !bir("base", 0, false)? || !bir("pair", 1, false)? || !bir("point", 2, false)? ||
         !bir("conditional", 1, true)? || !bir("unequal", 1, false, true)? { return false }
     let a = sample_advance()?
@@ -209,7 +227,8 @@ private def produce (dir : System.FilePath) : IO Unit := do
     IO.FS.writeBinFile (dir / (name ++ ".bir")) (← fixture src)
   let base : System.FilePath := "../oath_kernel"
   for file in #["kernel/check","kernel/compute","kernel/data","kernel/graph","kernel/job",
-                "kernel/rules","kernel/substitution","codec","encode","emit","tests/graph_samples_tests",
+                "kernel/rules","kernel/substitution","codec","encode","emit","word","tests/word_tests",
+                "tests/graph_samples_tests",
                 "tests/graph_cases_tests","tests/scale_tests","tests/codec_tests",
                 "tests/job_tests","tests/encode_tests","tests/bir_tests"] do
     let target := dir / (file.replace "/" "_" |>.replace "_tests" "" |>.append ".blood")
@@ -292,10 +311,67 @@ private def bytes (s : String) := s.toUTF8.data.toList
 
 private def fields (s : Subject) : Bytes :=
   match s.target,s.edits with
-  | .bir33 profile,[] => octets s.linked.length ++
+  | .sourceFragment,[] | .bir33 _,[] =>
+    let profile := match s.target with | .bir33 p => p | _ => [0]
+    octets s.linked.length ++
       (s.linked ++ [profile,s.entry,s.original,s.candidate,s.released,s.domain,
         s.observation,s.externalPolicy]).flatMap fun b => octets b.length ++ b
   | _,_ => []
+
+-- Independently quote the source fragment, including every bit of its
+-- subject. The claim is for this saturated word, before the final % 127.
+private def strideRows (answer : Nat) : List Row := Id.run do
+  let x := 2^64-1
+  let mask : Nat := 0x0102_0408_1020_4081
+  let mut rs : Array Row := #[{op:=0},{op:=2},{op:=7}]
+  let mut words := #[]
+  for w in [x,7,mask] do
+    let mut tail := 0
+    for j in [:64] do
+      rs := rs.push {op:=2,a:=(w.testBit (63-j)).toNat,b:=tail}
+      tail := rs.size-1
+    words := words.push tail
+  rs := rs.push {op:=2,a:=words[1]!,b:=words[2]!}
+  rs := rs.push {op:=2,a:=words[0]!,b:=rs.size-1}
+  let subject := rs.size-1
+  let mut l := 0
+  let mut r := 0
+  for j in [:64] do
+    let i := 63-j
+    rs := rs.push {op:=5,a:=(mask.testBit i).toNat,c:=((x >>> 7).testBit i).toNat}
+    rs := rs.push {op:=2,a:=rs.size-1,b:=l}
+    l := rs.size-1
+    rs := rs.push {op:=2,a:=(answer.testBit i).toNat,b:=r}
+    r := rs.size-1
+  rs := rs.push {op:=9,a:=l,b:=r}
+  return (rs.push {op:=17,a:=2,b:=rs.size-1,c:=subject}).toList
+
+private def checkStride (dir : System.FilePath) : IO Unit := do
+  let mask : Nat := 0x0102_0408_1020_4081
+  let result := ((2^64-1) >>> 7) &&& mask
+  let rows := strideRows result
+  let candidate := bytes "0x0102_0408_1020_4081"
+  let s : Subject := ⟨.sourceFragment,bytes "example.pb_varint_len",[],
+    bytes "(x >> 7) & 0x0102_0408_1020_4081",[],candidate,candidate,
+    bytes "x = 0xFFFF_FFFF_FFFF_FFFF",bytes "u64",[]⟩
+  let job : JobAdapter.ByteJob := ⟨s,Job.singlePin rows,body rows⟩
+  let x ← streams dir "stride"
+  let wrong ← streams dir "stride_off"
+  let ticks := 1041
+  unless result == mask && x.1 == job.consumerPin && job.root == (← loadBytes dir "stride.root") &&
+      fields s == (← loadBytes dir "stride.subject") &&
+      wrong == (Job.singlePin (strideRows (result ^^^ 2^56)),x.2) do
+    throw (IO.userError "wrong stride subject or word quotation")
+  compareGraph dir "stride" ticks true true
+  compareGraph dir "stride_off" ticks false
+  let checkBytes := fun (p : Codec.Streams) =>
+    JobAdapter.checkJob job s ticks p.1 p.2 (fun _ => false)
+  unless (checkBytes x).map Evidence.residual == some [] && (checkBytes wrong).isNone do
+    throw (IO.userError "wrong stride job verdict")
+  for v in [Codec.Version.C,.D] do
+    let y ← streams dir s!"stride.{Codec.tag v}"
+    unless ((Codec.expand v ticks y).bind checkBytes).map Evidence.residual == some [] do
+      throw (IO.userError "compact stride job failed")
 
 private def key (name : String) (wire : Bytes) (input result : B)
     (provider : Option Bytes := none) : BaseKey :=
@@ -409,6 +485,7 @@ end
 def main : IO Unit := IO.FS.withTempDir fun dir => do
   produce dir
   compareGraph dir "locked" 1164 true true
+  checkStride dir
   for (name,kind,ext,unequal) in [("base",0,false,false),("pair",1,false,false),
       ("point",2,false,false),("conditional",1,true,false),("unequal",1,false,true)] do
     checkScalar dir name kind ext unequal
