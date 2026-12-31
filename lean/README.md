@@ -2,7 +2,7 @@
 
 This standalone project uses Lean 4.37.1 and its standard library. The
 [toolchain](lean-toolchain) and [CI archive](../.github/workflows/lean.yml)
-are pinned. There are no package dependencies. The ordinary BlOath
+are pinned. There are no package dependencies. The ordinary Bloath
 build, tests and verifier work without Lean. A required translation
 uses the compiled [final-binary Replay](#final-binary-replay) executable.
 
@@ -285,7 +285,7 @@ compiler-specific `proofs/LINKED.sha256` checksum list.
 
 The [local 0.8.0 release verification](../docs/PROGRESS.md#tested) passed
 all 111 VM tests and 492 native tests. Lint found no issues in the six
-BlOath packages. The Lean suite compared **1,975** pairs with Blood,
+Bloath packages. The Lean suite compared **1,975** pairs with Blood,
 including 13 false mathematical propositions with matching digests and repaired
 certificates for damaged imports. Without the Blood executable,
 `oath-tests` checks 1,940 pairs with the archive's `proofs/` directory
