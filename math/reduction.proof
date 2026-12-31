@@ -1,0 +1,188 @@
+import bitfold
+
+// We only require a prefix of correct lanes. After adding a shifted
+// copy, high lanes outside the overlap can be discarded unconditionally.
+def Reads(k: Nat, n: Nat, x: Nat, f: Nat -> Nat) -> Type {
+    forall(i: Nat) -> Lt(i,n) -> lane(pow2(k),i,x) == f(i)
+}
+def slide(s: Nat, f: Nat -> Nat, i: Nat) -> Nat { f(i)+f(s+i) }
+theorem lane_offset(k: Nat, s: Nat) -> forall(i: Nat, x: Nat) ->
+    lane(pow2(k),i,shr(x,s*k)) == lane(pow2(k),s+i,x) {
+    induction s {
+        Zero => fn(i,x) => cong(lane(pow2(k),i),shr_zero(x))
+        Succ(j,ih) => fn(i,x) => trans(cong(lane(pow2(k),i),shr_add(x,k,j*k)),ih(i,shr(x,k)),next_lane(k,j+i,x))
+    }
+}
+theorem read_slide(k: Nat, n: Nat, s: Nat, x: Nat, f: Nat -> Nat,
+                   h: Reads(k,s+n,x,f), safe: Bounded(pow2(k),n,slide(s,f))) ->
+    Reads(k,n,x+shr(x,s*k),slide(s,f)) {
+    let r = pow2(k);
+    let y = shr(x,s*k);
+    let col = fn(i: Nat, p: Lt(i,n)) =>
+        let q = rewrite(add_succ(s,i),fn(t) => Le(t,s+n),add_mono(s,Succ(i),n,p));
+        map2(Nat,Nat,Nat,add,lane(r,i,x),f(i),lane(r,i,y),f(s+i),
+            h(i,le_trans(Succ(i),n,s+n,p,le_add_left(s,n))),trans(lane_offset(k,s,i,x),h(s+i,q)));
+    fn(i,p) => trans(lane_add(r,pow2_pos(k),i,x,y,fn(j,q) =>
+        let t = le_trans(Succ(j),Succ(i),n,q,p);
+        rewrite(symm(col(j,t)),fn(a) => Lt(a,r),safe(j,t))),col(i,p))
+}
+theorem low_read(k: Nat, m: Nat, extra: Nat, x: Nat, a: Nat,
+                 bits: m+extra == k, h: lane(pow2(k),0,x) == a, fit: Lt(a,pow2(m))) ->
+    narrow(m,x) == a {
+    let r = pow2(m);
+    let b = pow2(extra);
+    let q = quotient(x,pow2(k));
+    let e = trans(cong(pow2,symm(bits)),radix_add(m,extra));
+    let p = trans(symm(mul_assoc(r,b,q)),cong(fn(z: Nat) => z*q,symm(e)));
+    trans(narrow_power(m,x),snd(divmod_unique(x,r,b*q,a,pow2_pos(m),
+        trans(map2(Nat,Nat,Nat,add,r*(b*q),pow2(k)*q,a,remainder(x,pow2(k)),p,symm(h)),
+            divmod_eq(x,pow2(k),pow2_pos(k))),fit)))
+}
+theorem low_total(k: Nat, m: Nat, extra: Nat, n: Nat, x: Nat, f: Nat -> Nat, len: Nat, g: Nat -> Nat,
+                  bits: m+extra == k, h: Reads(k,Succ(n),x,f), total: f(0) == digit_sum(len,g),
+                  fit: Lt(digit_sum(len,g),pow2(m))) -> narrow(m,x) == digit_sum(len,g) {
+    low_read(k,m,extra,x,digit_sum(len,g),bits,trans(h(0,refl),total),fit)
+}
+
+// Fixed-stride windows. A compact, pointwise permutation certificate
+// allows the strides of a horizontal reduction to arrive in any order.
+def SameFields(f: Nat -> Nat, g: Nat -> Nat) -> Type { forall(i: Nat) -> f(i) == g(i) }
+theorem unchanged(f: Nat -> Nat) -> SameFields(f,f) { fn(_) => refl }
+theorem slide_insert(s: Nat, t: Nat, f: Nat -> Nat, g: Nat -> Nat, h: SameFields(slide(s,f),g)) ->
+    SameFields(slide(s,slide(t,f)),slide(t,g)) {
+    fn(i) => trans(add_four(f(i),f(t+i),f(s+i),f(t+(s+i))),
+        cong(fn(a: Nat) => (f(i)+f(s+i))+(f(t+i)+f(a)),add_swap(t,s,i)),
+        map2(Nat,Nat,Nat,add,slide(s,f,i),g(i),slide(s,f,t+i),g(t+i),h(i),h(t+i)))
+}
+def ranges(y: Nat, k: Nat, b: Nat, i: Nat) -> Nat { bit_count(y,i*k,b) }
+theorem slide_split(y: Nat, k: Nat, b: Nat, s: Nat, l: Nat, f: Nat -> Nat,
+                    stride: b == s*k, size: b+b == l, h: SameFields(f,ranges(y,k,b))) ->
+    SameFields(slide(s,f),ranges(y,k,l)) {
+    fn(i) =>
+        let offset = trans(add_mul(s,i,k),add_comm(s*k,i*k),cong(add(i*k),symm(stride)));
+        trans(map2(Nat,Nat,Nat,add,f(i),bit_count(y,i*k,b),f(s+i),bit_count(y,i*k+b,b),
+            h(i),trans(h(s+i),cong(fn(a: Nat) => bit_count(y,a,b),offset))),
+            symm(bit_count_split(y,i*k,b,b)),cong(bit_count(y,i*k),size))
+}
+def Packed(w: Nat, k: Nat, n: Nat, y: Nat, x: Nat) -> Type {
+    And(w == n*k,x == pack(pow2(k),n,ranges(y,k,k)))
+}
+theorem single_bits(w: Nat, y: Nat, fit: Fits(w,y)) -> Packed(w,1,w,y,y) {
+    let eq = trans(pack_bits(w,y),narrow_small(w,y,word_bound(w,y,fit)));
+    pair(symm(mul_one(w)),trans(symm(eq),pack_ext(2,w,weight(y),ranges(y,1,1),fn(i,_) =>
+        trans(cong(weight(y),symm(mul_one(i))),symm(add_zero(weight(y,i*1)))))))
+}
+theorem double_radix(k: Nat, n: Nat) -> (n*2)*k == n*(k+k) {
+    trans(mul_assoc(n,2,k),cong(mul(n),cong(add(k),add_zero(k))))
+}
+theorem packed_groups(y: Nat, k: Nat, n: Nat, a: Nat, f: Nat -> Nat,
+                      h: SameFields(f,ranges(y,k,k)), p: k+k == a) ->
+    pack(pow2(k)*pow2(k),n,pair_sum(f)) == pack(pow2(a),n,ranges(y,a,a)) {
+    let r = pow2(k);
+    let e = trans(symm(radix_add(k,k)),cong(pow2,p));
+    let o = slide_split(y,k,k,1,a,f,symm(one_mul(k)),p,h);
+    trans(cong(fn(b: Nat) => pack(b,n,pair_sum(f)),e),
+        pack_ext(pow2(a),n,pair_sum(f),ranges(y,a,a),fn(i,_) =>
+            trans(o(i*2),cong(fn(t: Nat) => bit_count(y,t,a),trans(double_radix(k,i),cong(mul(i),p))))))
+}
+theorem packed_difference(w: Nat, n: Nat, y: Nat, m: Nat, fit: Fits(w,y),
+                          size: w == n*2, mask: stripe(1,n) == m) ->
+    Packed(w,2,n,y,sub(y,band(w,shr(y,1),m))) {
+    let eq = weight_difference(n,y,rewrite(size,fn(t) => Fits(t,y),fit));
+    let h: SameFields(weight(y),ranges(y,1,1)) = fn(i) =>
+        trans(cong(weight(y),symm(mul_one(i))),symm(add_zero(weight(y,i*1))));
+    pair(size,trans(cong(fn(t: Nat) => sub(y,band(t,shr(y,1),m)),size),
+        cong(fn(t: Nat) => sub(y,band(n*2,shr(y,1),t)),symm(mask)),eq,packed_groups(y,1,n,2,weight(y),h,refl)))
+}
+theorem range_limit(y: Nat, k: Nat, n: Nat, safe: Lt(k,pow2(k))) -> Bounded(pow2(k),n,ranges(y,k,k)) {
+    fn(i,_) => le_trans(Succ(ranges(y,k,k,i)),Succ(k),pow2(k),count_bound(y,k,i*k),safe)
+}
+def PairStep(w: Nat, k: Nat, m: Nat, x: Nat, plus: Bool) -> Nat {
+    Choose(Nat,plus,band(w,x+shr(x,k),m),band(w,x,m)+band(w,shr(x,k),m))
+}
+theorem pair_step(w: Nat, k: Nat, a: Nat, n: Nat, len: Nat, y: Nat, m: Nat, x: Nat, plus: Bool,
+                  h: Packed(w,k,len,y,x), shape: n*2 == len, size: k+k == a,
+                  mask: stripe(k,n) == m, safe: Lt(Choose(Nat,plus,k+k,k),pow2(k))) ->
+    Packed(w,a,n,y,PairStep(w,k,m,x,plus)) {
+    let f = ranges(y,k,k);
+    let r = pow2(k);
+    let v = pack(r,n*2,f);
+    let t = pack(r*r,n,pair_sum(f));
+    let p = trans(fst(h),cong(fn(j: Nat) => j*k,symm(shape)),double_radix(k,n));
+    let e = trans(snd(h),cong(fn(j: Nat) => pack(r,j,f),symm(shape)));
+    let fold: PairStep(n*(k+k),k,stripe(k,n),v,plus) == t = cases plus {
+        True(b) =>
+            let ok: Lt(k+k,r) = rewrite(choose_yes(Nat,plus,k+k,k,b),fn(u) => Lt(u,r),safe);
+            let bound = range_limit(y,k,n*2,le_trans(Succ(k),Succ(k+k),r,le_add(k,k),ok));
+            rw(b,added_pairs(k,n,f,bound,fn(i,_) => le_trans(Succ(f(i)+f(Succ(i))),Succ(k+k),r,
+                plus_mono(f(i),f(Succ(i)),k,k,count_bound(y,k,i*k),count_bound(y,k,Succ(i)*k)),ok)))
+        False(b) => rw(b,masked_pairs(k,n,f,range_limit(y,k,n*2,
+            rewrite(choose_no(Nat,plus,k+k,k,b),fn(u) => Lt(u,r),safe))))
+    };
+    pair(trans(p,cong(mul(n),size)),trans(cong(fn(u: Nat) => PairStep(u,k,m,x,plus),p),
+        cong(fn(u: Nat) => PairStep(n*(k+k),k,u,x,plus),symm(mask)),
+        cong(fn(u: Nat) => PairStep(n*(k+k),k,stripe(k,n),u,plus),e),fold,packed_groups(y,k,n,a,f,unchanged(f),size)))
+}
+theorem pack_masked(w: Nat, k: Nat, a: Nat, n: Nat, len: Nat, y: Nat, m: Nat, x: Nat,
+                    shape: n*2 == len, size: k+k == a,
+                    mask: stripe(k,n) == m, safe: Lt(k,pow2(k)), h: Packed(w,k,len,y,x)) ->
+    Packed(w,a,n,y,band(w,x,m)+band(w,shr(x,k),m)) {
+    pair_step(w,k,a,n,len,y,m,x,False,h,shape,size,mask,safe)
+}
+theorem pack_added(w: Nat, k: Nat, a: Nat, n: Nat, len: Nat, y: Nat, m: Nat, x: Nat,
+                   shape: n*2 == len, size: k+k == a,
+                   mask: stripe(k,n) == m, safe: Lt(k+k,pow2(k)), h: Packed(w,k,len,y,x)) ->
+    Packed(w,a,n,y,band(w,x+shr(x,k),m)) {
+    pair_step(w,k,a,n,len,y,m,x,True,h,shape,size,mask,safe)
+}
+theorem packed_at(w: Nat, k: Nat, n: Nat, y: Nat, x: Nat, h: Packed(w,k,n,y,x)) ->
+    x == pack(pow2(k),n,ranges(y,k,k)) { snd(h) }
+theorem difference_at(w: Nat, n: Nat, y: Nat, m: Nat, fit: Fits(w,y),
+                      size: w == n*2, mask: stripe(1,n) == m) ->
+    sub(y,band(w,shr(y,1),m)) == pack(4,n,two_bit_count(y)) {
+    rw(size,symm(mask),weight_difference(n,y,rewrite(size,fn(t) => Fits(t,y),fit)))
+}
+
+def Partial(k: Nat, n: Nat, b: Nat, x: Nat, f: Nat -> Nat) -> Type {
+    And(Reads(k,n,x,f),forall(i: Nat) -> Le(f(i),b))
+}
+theorem start_sum(w: Nat, k: Nat, n: Nat, y: Nat, x: Nat, h: Packed(w,k,n,y,x), safe: Lt(k,pow2(k))) ->
+    Partial(k,n,k,x,ranges(y,k,k)) {
+    pair(fn(i,t) => trans(cong(lane(pow2(k),i),snd(h)),
+        read_lane(pow2(k),n,ranges(y,k,k),range_limit(y,k,n,safe),i,t)),fn(i) => count_bound(y,k,i*k))
+}
+theorem sum_step(k: Nat, len: Nat, n: Nat, b: Nat, c: Nat, s: Nat, bits: Nat,
+                 x: Nat, f: Nat -> Nat, g: Nat -> Nat,
+                 size: s+n == len, width: b+b == c, stride: s*k == bits, safe: Lt(c,pow2(k)),
+                 order: SameFields(slide(s,f),g), h: Partial(k,len,b,x,f)) -> Partial(k,n,c,x+shr(x,bits),g) {
+    let bound = fn(i: Nat) => rewrite(width,Le(slide(s,f,i)),plus_mono(f(i),f(s+i),b,b,snd(h)(i),snd(h)(s+i)));
+    let r = read_slide(k,n,s,x,f,rewrite(symm(size),fn(t) => Reads(k,t,x,f),fst(h)),
+        fn(i,_) => le_trans(Succ(slide(s,f,i)),Succ(c),pow2(k),bound(i),safe));
+    pair(fn(i,t) => trans(cong(fn(a: Nat) => lane(pow2(k),i,x+shr(x,a)),symm(stride)),r(i,t),order(i)),
+        fn(i) => rewrite(order(i),fn(a) => Le(a,c),bound(i)))
+}
+theorem finish_sum(k: Nat, m: Nat, extra: Nat, w: Nat, y: Nat, x: Nat, f: Nat -> Nat,
+                   order: SameFields(f,ranges(y,k,w)), bits: m+extra == k, safe: Lt(w,pow2(m)),
+                   h: Partial(k,1,w,x,f)) -> narrow(m,x) == bit_count(y,0,w) {
+    low_read(k,m,extra,x,bit_count(y,0,w),bits,trans(fst(h)(0,refl),order(0)),
+        le_trans(Succ(bit_count(y,0,w)),Succ(w),pow2(m),count_bound(y,w,0),safe))
+}
+theorem finish_mask(w: Nat, m: Nat, extra: Nat, x: Nat, c: Nat, z: Nat, size: m+extra == w,
+                    mask: capacity(m) == c, h: narrow(m,x) == z) -> band(w,x,c) == z {
+    trans(cong(fn(a: Nat) => band(a,x,c),symm(size)),cong(band(m+extra,x),symm(mask)),mask_low(m,extra,x),h)
+}
+
+// Each certificate step checks one more pair of alternating fields.
+theorem ones_more(k: Nat, x: Nat, h: capacity(k) == x) -> capacity(Succ(k)) == bit1(x) { cong(bit1,h) }
+theorem power_more(k: Nat, x: Nat, h: pow2(k) == x) -> pow2(Succ(k)) == bit0(x) { cong(bit0,h) }
+theorem stripe_step(k: Nat, n: Nat, r: Nat, a: Nat, u: Nat, v: Nat, t: Nat, z: Nat,
+                    radix: pow2(k) == r, ones: capacity(k) == a,
+                    p: r*u == v, q: r*v == t, e: t+a == z, prev: stripe(k,n) == u) -> stripe(k,Succ(n)) == z {
+    let eq = trans(add_zero(pow2(k)*stripe(k,n)),combine(mul,pow2(k),stripe(k,n),r,u,v,radix,prev,p));
+    combine(add,pow2(k)*join(pow2(k),0,stripe(k,n)),capacity(k),t,a,z,
+        combine(mul,pow2(k),join(pow2(k),0,stripe(k,n)),r,v,t,radix,eq,q),ones,e)
+}
+theorem saturate_step(w: Nat, x: Nat, s: Nat, v: Nat, k: Nat, h: v == saturate(w,x,s), d: pow2(s) == k) ->
+    bor(w,v,shr(v,k)) == saturate(w,x,Succ(s)) {
+    rw(h,symm(d),refl)
+}

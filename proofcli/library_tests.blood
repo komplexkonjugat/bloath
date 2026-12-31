@@ -74,7 +74,7 @@ test "offline imports keep project inputs separate and share the linked machine 
     std.sys.Fs.write_atomic(path,"import loops\nimport bits\nimport digits\nimport unsigned\nimport euclidean\nimport normalize
         theorem claim -> shr(18446744073709551615,63) == 1 { by_word }")?
     linked.attach(path,"loops")?
-    assert linked.files.len() == 1 && linked.installed.len() == 4
+    assert linked.files.len() == 1 && linked.installed.len() == 6
     let checked = oath.proof.elaborate_graph(linked.imports,linked.texts,false,.Some(parts[0].clone()),.Some(parts[1].clone()))?
     let _ = oath.core.check_graph(checked.graph)?
 }
