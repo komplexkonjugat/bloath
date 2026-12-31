@@ -157,7 +157,7 @@ priv fn structural_wasm(s: Subject) -> Vec<u8> fails { Refusal } {
 
 // Count the instructions in the regenerated body, including the final
 // end. No sidecar-provided length or offset is used for decoding.
-priv fn structural_web_index(s: Subject) -> str fails { Refusal } {
+priv fn structural_web_count(s: Subject) -> u64 fails { Refusal } {
     let data = structural_body(s)?
     let r = Reader { stage: .Wasm, end: data.len() }
     want(mut r,data,1)?
@@ -171,5 +171,9 @@ priv fn structural_web_index(s: Subject) -> str fails { Refusal } {
         else if op is 65 | 66 { let _ = leb(mut r,data,if op == 65 { 32 } else { 64 },true)? }
         count += 1
     }
-    "1:2:$count\n"
+    count
+}
+
+priv fn structural_web_index(s: Subject) -> str fails { Refusal } {
+    "1:2:${structural_web_count(s)?}\n"
 }

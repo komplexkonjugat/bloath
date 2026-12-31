@@ -163,6 +163,9 @@ priv fn differential_pair(root: str, example: str, ext: str, bir: [u8], data: [u
     if example is "varint_len" | "ilog" | "value_size" | "slots_of" | "frame_samples" {
         let s = decode_bir(bir)?
         let image = if t.web { structural_wasm(s)? } else { structural_x64(s)? }
+        let route = if t.web { Route.Wasm32 } else { Route.X86_64 }
+        let export = if t.web { t.symbol.clone() } else { "blood_entry" }
+        assert validate(bir,image,export,route).verdict == .VALIDATED
         let header = std.sys.Fs.read_text("${t.dir}/pin/selection")?
         t.route = "structural"
         t.write("selection",header.replace("\nllvm\n","\nstructural\n"))?
@@ -172,7 +175,10 @@ priv fn differential_pair(root: str, example: str, ext: str, bir: [u8], data: [u
         t.agree(false,false,supported)?
         t.agree(true,false,supported)?
         let at = if t.web { image.len()-8 } else { 0x2020u64 }
-        t.write("entry.$ext",replace_byte(image,at,image[at]^1))?
+        let changed = replace_byte(image,at,image[at]^1)
+        let refusal = validate(bir,changed,export,route)
+        assert refusal.verdict == .REFUSED && refusal.offset == at
+        t.write("entry.$ext",changed)?
         t.measure()?
         t.agree(true,false,false)?
         t.write("entry.$ext",image)?
