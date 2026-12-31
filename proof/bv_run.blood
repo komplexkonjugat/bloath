@@ -163,10 +163,23 @@ priv fn Elab.bv_returns(mut e: Elab, tree: Syntax, p: u32, n: u32, run: u32, dep
         }
         let next = e.subst(body,a.value)?
         let rest = e.bv_returns(tree,p,n,next,depth+1)?
-        // Even a scalar argument can contain a symbolic remainder. Check
-        // the beta step with a neutral input before comparing the guard.
-        let beta = e.bv_beta(callee,e.lemma("run.Run",[])?,a.value)?
-        rest = e.lemma("invariants.return_beta",[p,e.call(callee,a.value)?,next,beta,rest])?
+        if !scalar {
+            // Check the application while the operator is neutral. Carry
+            // Returns directly to avoid a separate equality of whole runs.
+            let h = e.lemma("loops.Returns",[e.lift(p,1)?,body])?
+            let app = e.call(e.lift(callee,2)?,e.k.emit(.Var(1))?)?
+            let result = e.lemma("invariants.return_at",[e.lift(p,2)?,app,e.k.emit(.Var(0))?])?
+            let step = e.k.emit(.Lam { domain: h, body: result })?
+            rest = e.call(e.call(e.k.emit(.Lam { domain, body: step })?,a.value)?,rest)?
+        } else {
+            // A guard can force a symbolic remainder, even under an offset.
+            let residue = a.value
+            if (try e.bv_op(residue,"addition.add",2)) is .Ok(sum) { residue = sum[1] }
+            if (try e.bv_op(residue,"unsigned.remainder",2)) is .Ok(r) && e.word_number(r[0]) is .None {
+                let beta = e.bv_beta(callee,e.lemma("run.Run",[])?,a.value)?
+                rest = e.lemma("invariants.return_beta",[p,e.call(callee,a.value)?,next,beta,rest])?
+            }
+        }
         let path = a.path ?? return rest
         return e.lemma("invariants.return_let",[domain,p,callee,argument,a.value,path,rest])?
     }
