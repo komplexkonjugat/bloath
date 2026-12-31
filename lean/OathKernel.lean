@@ -5,3 +5,4 @@ import OathKernel.WordReplay
 import OathKernel.JobAdapter
 import OathKernel.BIR.Inspect
 import OathKernel.BIR.Refusal
+import OathKernel.BIR.VisitRefusal
