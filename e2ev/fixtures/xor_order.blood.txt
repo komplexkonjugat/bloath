@@ -1,0 +1,8 @@
+namespace example
+@oath
+@export("xorshift_next")
+pub fn xorshift_next(state: u32) -> u32 {
+    let s1 = state ^ (state << 13u32)
+    let s2 = s1 ^ (s1 >> 17u32)
+    s2 ^ (s2 << 5u32)
+}

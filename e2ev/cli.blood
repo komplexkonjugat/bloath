@@ -137,7 +137,7 @@ priv fn delivery(pin: str, bundle: str, profile: str, web: bool) -> Delivery
     Delivery { header: move h, files: move files }
 }
 
-priv fn ground_authority(d: Delivery, web: bool) fails { Refusal } {
+priv fn ground_authority(d: Delivery, web: bool) -> BoundWord fails { Refusal } {
     let h = d.header
     if d.string("toolchain")? != ground_compiler(web) ||
         d.string("installation")? != (if web { WEB_INSTALL } else { NATIVE_INSTALL }) {
@@ -163,6 +163,7 @@ priv fn ground_authority(d: Delivery, web: bool) fails { Refusal } {
     authorize(s,guards,d.bytes("safety.plan")?,d.files.get_cloned("inferred.plan"))?
     word_links(host,d.bytes("edited.bir")?,d.bytes("release.bir")?,d.bytes("optimized.bir")?,
         s,web,guards.checked,d.string("batch")?)?
+    guards
 }
 
 // The two already decoded Wasm modules may differ only inside the
@@ -199,7 +200,7 @@ priv fn siblings(old: [u8], new: [u8], entry: u64) fails { Refusal } {
     fail bad
 }
 
-priv fn ground_artifact(d: Delivery, web: bool, hint: Option<str>) fails { Refusal } {
+priv fn ground_artifact(d: Delivery, web: bool, bound: BoundWord, hint: Option<str>) fails { Refusal } {
     let symbol = d.header[3]
     let entry = d.bytes(if web { "entry.wasm" } else { "entry.so" })?
     let optimized = d.bytes("optimized.bir")?
@@ -208,6 +209,7 @@ priv fn ground_artifact(d: Delivery, web: bool, hint: Option<str>) fails { Refus
         let baseline = d.bytes("baseline.wasm")?
         let w = decode_wasm(entry,symbol)?
         if !w.memory_export { fail ground_error("missing exported memory") }
+        ground_web_word(bound,w)?
         let id = w.entry
         index = "$id:${w.indices[id]}:${w.functions[id].ops.len()}\n"
         let _ = compare_pair(d.bytes("release.bir")?,baseline,symbol,.Wasm32)?
@@ -216,7 +218,7 @@ priv fn ground_artifact(d: Delivery, web: bool, hint: Option<str>) fails { Refus
     } else {
         let x = decode_x64(entry,symbol)?
         let layout = native_layout(entry,x)?
-        if layout.wrapper == .Leaf { fail ground_error("missing SysV thread reset") }
+        ground_native_word(bound,x,layout)?
         if hint.is_some() {
             for pc in 0..x.ops.len() {
                 let at = x.ops[pc].at
@@ -240,8 +242,8 @@ priv fn ground_check(args: [str], profile: str, web: bool) -> str needs { std.sy
         hint = .Some(std.bytes.to_str(bytes) ?? fail ground_error("invalid sidecar"))
     }
     let d = delivery(args[1],args[2],profile,web)?
-    ground_authority(d,web)?
-    ground_artifact(d,web,hint)?
+    let bound = ground_authority(d,web)?
+    ground_artifact(d,web,bound,hint)?
     let mode = if cached { "cached" } else { "fresh" }
     "CHECKED $profile ${d.header[3]} ${d.header[5]} $mode\n"
 }

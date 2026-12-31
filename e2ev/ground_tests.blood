@@ -36,15 +36,15 @@ priv fn trial(root: str, example: str, ext: str, artifact: [u8]) -> Trial
     let profile = if web { "wasm-ground" } else { "native-ground" }
     let package = if example == "border" { "tiles" } else { "example" }
     let symbol = test_symbol(example)
-    let safety = example is "is_gif" | "packed_nibble" | "exit_code" | "run_start" | "xorshift_next"
+    let safety = symbol is "is_gif" | "packed_nibble" | "exit_code" | "run_start" | "xorshift_next"
     let mode = if safety { "safety" } else { "reference" }
     let widths = match example {
-        "prime" | "run_start" | "xorshift_next" => "32", "frame_samples" => "8",
+        "prime" | "run_start" | "xorshift_next" | "xor_order" => "32", "frame_samples" => "8",
         "packed_nibble" => "8,8", "exit_code" => "64,8", _ => "64"
     }
     let sources: Vec<str> = ["package.blood"]
     if example == "border" { sources.push("edges.blood") }
-    sources.push(if example is "prime" | "border" { "$symbol.blood" } else { "$example.blood" })
+    sources.push(if example is "prime" | "border" | "xor_order" { "$symbol.blood" } else { "$example.blood" })
     let header = "$profile-v1\ncompose\n$package:$package.$symbol\n$symbol\n$widths\nllvm\n$mode\n"
     for file in sources { header.push("$file\n") }
     let t = Trial { dir: dir.clone(), symbol: symbol.clone(), web }
@@ -155,7 +155,8 @@ test "compare fresh, cached, indexed and mutated ground receipts with Lean" prov
 } {
     let temp = std.r#test.TempDir.with_prefix("e2ev-replay")?
     defer std.r#test.TempDir.close_quiet(move temp)
-    for (example,ext) in [("xorshift_next","so"),("run_start","wasm")] {
+    for (example,ext) in [("xorshift_next","so"),("xorshift_next","wasm"),("xor_order","so"),
+                          ("run_start","so"),("run_start","wasm")] {
         let pair = compile_pair(temp.path(),example,ext)?
         // Lean's fixed compiler string says "no LTO" even when its native
         // rule accepts this ThinLTO image. Exercise exactly that wire format.
@@ -163,6 +164,22 @@ test "compare fresh, cached, indexed and mutated ground receipts with Lean" prov
         let data = std.sys.Fs.read("$pair/$file")?
         let t = trial(temp.path(),example,ext,data)?
         let dir = t.dir
+        let bir = std.sys.Fs.read("$pair/0-optimized.bir")?
+        let route = if t.web { Route.Wasm32 } else { Route.X86_64 }
+        assert validate(bir,data,t.symbol,route).verdict == .VALIDATED
+        if !t.web {
+            let ordinary = std.sys.Fs.read("$pair/optimized.so")?
+            assert validate_x64(bir,ordinary,t.symbol).verdict == .VALIDATED
+            t.write("entry.so",ordinary)?
+            t.agree(false,false,false)?
+            t.write("entry.so",data)?
+        }
+        // The native mask became MOVZX, the original XOR order
+        // changed, and Wasm lacks a checked left-shift source rule.
+        if (t.web && example != "run_start") || (!t.web && example != "xorshift_next") {
+            t.agree(false,false,false)?
+            continue
+        }
         t.agree(false,false,true)?
         t.agree(true,false,true)?
         let index = ""

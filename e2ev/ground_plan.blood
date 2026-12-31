@@ -48,7 +48,7 @@ priv fn word_plan(s: Subject, data: [u8], sites: [u64], inferred: bool) fails { 
     finish(r,data)?
 }
 
-priv fn authorize(s: Subject, guards: Guards, primary: [u8], extra: Option<Vec<u8>>) fails { Refusal } {
+priv fn authorize(s: Subject, guards: BoundWord, primary: [u8], extra: Option<Vec<u8>>) fails { Refusal } {
     let inferred = guards.inferred.len() != 0
     if guards.checked.len() == 0 {
         word_plan(s,primary,guards.inferred,inferred)?

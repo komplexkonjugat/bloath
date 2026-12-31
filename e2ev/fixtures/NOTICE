@@ -45,9 +45,10 @@ Copyright (c) 2026 Corey Haines
 run_start: nicosuave/iceblood at 8d16cc6, pkg/bitmap/container.blood:85-87
 Copyright (c) 2026 Nico Ritschel
 
-xorshift_next: ks250206/blood-poc at 25cddc9,
+xorshift_next and xor_order: ks250206/blood-poc at 25cddc9,
 projects/lang-bench/langs/blood/native/main.blood:6-11
-Use checked shifts and commute the XOR operands to match LLVM evaluation order.
+Both use checked shifts. xor_order preserves the original operand order;
+xorshift_next commutes the XOR operands to match LLVM evaluation order.
 Copyright (c) 2026 ks250206
 
 MIT License

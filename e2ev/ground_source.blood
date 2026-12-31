@@ -130,9 +130,12 @@ priv fn word_source(s: Subject, package: str, path: str, file: str) -> (Vec<str>
     (move f.operations,move result)
 }
 
-priv struct Guards { checked: Vec<u64> = [], inferred: Vec<u64> = [] }
+priv struct BoundWord {
+    steps: Vec<str>, result: str
+    checked: Vec<u64> = [], inferred: Vec<u64> = []
+}
 
-priv fn bind_word(s: Subject, package: str, path: str, file: str) -> Guards fails { Refusal } {
+priv fn bind_word(s: Subject, package: str, path: str, file: str) -> BoundWord fails { Refusal } {
     let bad = ground_error("word source and BIR disagree")
     if s.abi != 2 || s.platform != LINUX || s.blocks.len() != 1 || s.blocks[0].exit != 3 ||
         !(s.input is 32 | 64) || s.output != s.input || s.args.len() != 1 ||
@@ -142,7 +145,7 @@ priv fn bind_word(s: Subject, package: str, path: str, file: str) -> Guards fail
     let slots = Vec.filled(s.slots.len(),"")
     let regs = Vec.filled(s.regs.len(),"")
     slots[0] = "arg"
-    let guards = Guards {}
+    let bound = BoundWord { steps: move steps, result: move result }
     let b = s.blocks[0]
     for pc in 0..b.rows.len() {
         let i = b.rows[pc]
@@ -158,9 +161,9 @@ priv fn bind_word(s: Subject, package: str, path: str, file: str) -> Guards fail
         else if i.op == 3 { regs[i.dst] = regs[i.x].clone() }
         else if i.op == 5 {
             let tag = i.tag
-            if tag <= 4 || (tag is 12 | 13) { guards.checked.push(pc) }
+            if tag <= 4 || (tag is 12 | 13) { bound.checked.push(pc) }
             else if tag >= 27 && tag <= 33 {
-                guards.inferred.push(pc)
+                bound.inferred.push(pc)
                 tag -= if tag < 32 { 27 } else { 20 }
             } else if !(tag is 9 | 10 | 11) { fail bad }
             if regs[i.x] == "" || regs[i.y] == "" { fail bad }
@@ -168,6 +171,6 @@ priv fn bind_word(s: Subject, package: str, path: str, file: str) -> Guards fail
         } else { fail bad }
         if regs[i.dst] == "" { fail bad }
     }
-    if ops != steps || result != regs[b.reg] { fail bad }
-    guards
+    if ops != bound.steps || bound.result != regs[b.reg] { fail bad }
+    bound
 }

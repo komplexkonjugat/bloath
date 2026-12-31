@@ -3,7 +3,7 @@ namespace e2ev
 priv fn test_symbol(example: str) -> str {
     match example {
         "varint_len" => "pb_varint_len", "prime" => "prime_count_efficient",
-        "border" => "frame", _ => example.clone()
+        "border" => "frame", "xor_order" => "xorshift_next", _ => example.clone()
     }
 }
 
@@ -36,10 +36,10 @@ priv fn test_sources(root: str, example: str, source: str, mut cmd: std.sys.Comm
             cmd.args = ["pin","edges.blood","--as","tiles.frame","--witness","5"]
         }
         run_producer(cmd)?
-    } else if example is "is_gif" | "packed_nibble" | "exit_code" | "run_start" | "xorshift_next" {
+    } else if symbol is "is_gif" | "packed_nibble" | "exit_code" | "run_start" | "xorshift_next" {
         let manifest = "Package { name: \"example\", toolchain: \"0.0.28\", ffi: Ffi { symbols: [\"$symbol\"] } }\n"
         std.sys.Fs.write_atomic("$dir/package.blood",std.bytes.of_str(manifest))?
-        std.sys.Fs.write_atomic("$dir/$symbol.blood",std.sys.Fs.read("fixtures/$symbol.blood.txt")?)?
+        std.sys.Fs.write_atomic("$dir/$symbol.blood",std.sys.Fs.read("fixtures/$example.blood.txt")?)?
         if example != "exit_code" {
             cmd.args = ["goals",".",symbol.clone(),"--safety","--plan-out","$root/$example-plan"]
             run_producer(cmd)?
@@ -73,7 +73,7 @@ priv fn compile_pair(root: str, example: str, ext: str) -> str
         if std.sys.Env.var(key) is .Some(value) { env.push("$key=$value") }
     }
     cmd.env = .Some(move env)
-    if ext == "so" || example == "run_start" { test_sources(root, example, source, mut cmd)? }
+    if ext == "so" { test_sources(root, example, source, mut cmd)? }
     if example == "packed_nibble" {
         // The producer cannot edit the adapter's call and enum extraction.
         // Check the whole compiled export against the original Option BIR.
@@ -87,7 +87,7 @@ priv fn compile_pair(root: str, example: str, ext: str) -> str
     if example == "packed_nibble" {
         std.sys.Fs.write_atomic("$output/0-optimized.bir",std.sys.Fs.read("$root/$example-plan/original.bir")?)?
     }
-    if example == "xorshift_next" {
+    if ext == "so" && (example is "xorshift_next" | "xor_order" | "run_start") {
         // The native replay fixture needs the compiler's inlined TLS
         // reset. Keep it separate from the no-LTO comparison images.
         cmd.args = ["build",".","--release","--lto","thin","--target",LINUX,"-o","$output/inlined.so"]
