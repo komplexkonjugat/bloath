@@ -1,7 +1,7 @@
 namespace e2ev
 
 @derive(Copy, Eq)
-priv enum Wrapper { Leaf, Reset, Guarded, Contract, Slice, Record, OptionByte }
+priv enum Wrapper { Leaf, Reset, Reset32, Inline32, Guarded, Contract, Slice, Record, OptionByte }
 
 @derive(Copy)
 priv struct Region { first: u64, end: u64, wrapper: Wrapper, trap: u64 = 0 }
@@ -129,9 +129,9 @@ priv fn native_step(mut g: Dag, mut cpu: NativeState, i: XOp, wrapper: Wrapper) 
         put(g, mut cpu, i.dst, address)?
         return
     }
-    if i.kind == .Zext {
-        let byte_value = reg(g, cpu, i.src, 8)?
-        put(g, mut cpu, i.dst, resize(byte_value, i.width))?
+    if i.kind is .Zext | .Zext16 {
+        let value = reg(g, cpu, i.src, if i.kind == .Zext { 8 } else { 16 })?
+        put(g, mut cpu, i.dst, resize(value, i.width))?
         return
     }
     if i.kind == .Xor && i.src == i.dst {
@@ -216,7 +216,10 @@ priv fn native_compare(mut g: Dag, source: Meaning, s: Subject, d: [u8], x: Nati
     g.op = d[g.at].to_u64()
     let borrowed = layout.wrapper is .Slice | .Record
     let narrow = borrowed || layout.wrapper == .OptionByte
-    if s.output != 64 && !narrow { fail stop(g, "SysV result width") }
+    let word32 = layout.wrapper is .Inline32 | .Reset32
+    if word32 {
+        if s.input != 32 || s.output != 32 { fail stop(g, "SysV u32 signature") }
+    } else if s.output != 64 && !narrow { fail stop(g, "SysV result width") }
     let start = NativeState { pc: layout.first, regs: Vec.filled(16, Word { bits: [] }) }
     if narrow {
         // Partial-register writes leave unrelated high bits unconstrained.
@@ -238,7 +241,7 @@ priv fn native_compare(mut g: Dag, source: Meaning, s: Subject, d: [u8], x: Nati
             start.regs[15] = resize(input_bits(mut g, 64, 32)?, 64)
         }
     } else if layout.wrapper == .Contract { start.saved_buffer = 3 }
-    else if layout.wrapper == .Guarded { start.regs[3] = resize(argument(mut g, 32)?, 64) }
+    else if layout.wrapper is .Guarded | .Inline32 { start.regs[3] = resize(argument(mut g, 32)?, 64) }
     else { start.regs[7] = argument(mut g, 64)? }
     let work: Vec<NativeState> = [move start]
     let visited = Vec.filled(x.ops.len(), false)
@@ -285,8 +288,9 @@ priv fn native_compare(mut g: Dag, source: Meaning, s: Subject, d: [u8], x: Nati
             if borrowed && cpu.saved_buffer != (if layout.wrapper == .Slice { 1 } else { 2 }) {
                 fail stop(g, "borrowed frame restoration")
             }
-            let width = if borrowed { 8u64 } else if narrow { 16u64 } else { 64u64 }
-            let value = reg(g, cpu, if layout.wrapper == .Leaf || narrow { 0 } else { 3 }, width)?
+            let width = if borrowed { 8u64 } else if narrow { 16u64 } else if word32 { 32u64 } else { 64u64 }
+            let in_rax = narrow || (layout.wrapper is .Leaf | .Inline32)
+            let value = reg(g, cpu, if in_rax { 0 } else { 3 }, width)?
             if s.output == 1 {
                 let invalid = compare(mut g, 25, value, literal(1, width))?
                 if gate(mut g, AND, cpu.path, invalid)? != 0 { fail stop(g, "non-boolean ABI result") }

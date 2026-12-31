@@ -42,20 +42,47 @@ priv fn tls_call(d: [u8], x: Native, p: u64) fails { Refusal } {
     plt_call(d, x, relative(d, p + 7, [0xe8])?, x.image.tls_got)?
 }
 
-priv fn trap_slot(d: [u8], x: Native) fails { Refusal } {
+priv fn trap_layout(d: [u8], x: Native, inlined: bool) fails { Refusal } {
     let getter = symbol_range(d, x.image, "blood_last_trap_code", true)?
     if getter.size != 24 { fail problem(d, .X64, getter.file, "trap getter size") }
     pattern(d, getter.file, [0x55, 0x48, 0x89, 0xe5])?
     tls_call(d, x, getter.file + 4)?
-    pattern(d, getter.file + 16, [0x8b, 0x80, 0x58, 6, 0, 0, 0x5d, 0xc3])?
+    if inlined { pattern(d, getter.file + 16, [0x8b,0x80,0x30,4,0,0,0x5d,0xc3])? }
+    else { pattern(d, getter.file + 16, [0x8b,0x80,0x58,6,0,0,0x5d,0xc3])? }
+    let extent = if inlined { 0x6b0u64 } else { 0x6c0u64 }
     let found = false
     for p in x.image.segments {
         if p.kind == 7 {
-            if found || p.memory < 0x6c0 || p.size > 0x30 { fail problem(d, .Elf, p.at, "TLS extent") }
+            if found || p.memory < extent || p.size > 0x30 { fail problem(d, .Elf, p.at, "TLS extent") }
             found = true
         }
     }
     if !found { fail problem(d, .Elf, 32, "missing TLS") }
+}
+
+priv fn trap_slot(d: [u8], x: Native) fails { Refusal } {
+    trap_layout(d, x, false)?
+}
+
+// The inlined reset saves the u32 parameter in EBX across __tls_get_addr.
+// Both stale-trap edges rejoin the clean path at the first user operation.
+// No value in RAX, RCX or the flags is available at that join.
+priv fn inline_reset(d: [u8], x: Native) -> Region fails { Refusal } {
+    let p = x.entry.file
+    let n = x.ops.len()
+    let end = n - 10
+    let q = x.ops[end].at
+    trap_layout(d, x, true)?
+    pattern(d, p, [0x55,0x48,0x89,0xe5,0x53,0x50,0x89,0xfb])?
+    tls_call(d, x, p+8)?
+    pattern(d, p+20, [0x83,0xb8,0x30,4,0,0,0,0x75])?
+    pattern(d, q, [0x48,0x83,0xc4,8,0x5b,0x5d,0xc3,0x80,0xb8,0x34,4,0,0,0,0x75])?
+    pattern(d, q+16, [0x48,0x8d,0x88,0x30,4,0,0,0xc7,1,0,0,0,0,0xc6,0x80,0x30,0,0,0,0,0xeb])?
+    if x.ops[8].imm != end+4 || x.ops[end+5].imm != 9 || x.ops[n-1].imm != 9 ||
+        x.ops[9].at != p+29 || q+38 != p+x.entry.size {
+        fail problem(d, .X64, p, "inlined reset edges")
+    }
+    Region { first: 9, end, wrapper: .Inline32 }
 }
 
 /// This hidden callee only clears a stale trap outside a nested unwind.
@@ -135,11 +162,16 @@ priv fn native_layout(d: [u8], x: Native) -> Region fails { Refusal } {
     if x.ops[0].kind != .Push && x.ops[n - 1].kind == .Ret {
         return Region { first: 0, end: n - 1, wrapper: .Leaf }
     }
+    if n > 19 && x.ops[n-1].kind == .Jump && x.ops[2].dst == 3 { return inline_reset(d, x)? }
     trap_slot(d, x)?
     if n > 10 && x.ops[2].kind == .Push && x.ops[2].dst == 3 {
         pattern(d, p, [0x55,0x48,0x89,0xe5,0x53,0x50])?
         let q = x.ops[n - 6].at
         reset_call(d, x, q)?
+        if d[q+5] == 0x89 {
+            pattern(d, q + 5, [0x89,0xd8,0x48,0x83,0xc4,8,0x5b,0x5d,0xc3])?
+            return Region { first: 4, end: n - 6, wrapper: .Reset32 }
+        }
         pattern(d, q + 5, [0x48,0x89,0xd8,0x48,0x83,0xc4,8,0x5b,0x5d,0xc3])?
         return Region { first: 4, end: n - 6, wrapper: .Reset }
     }

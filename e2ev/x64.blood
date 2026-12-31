@@ -8,7 +8,7 @@ priv enum XKind {
     Push, Pop, Mov, Zext, Load, Store, Lea, Add, Sub, And, Or, Xor,
     Shl, Shr, Sar, Mul, MulImm, Mulx, Shrx, Shlx, Inc, Cmp, Test, Cmov,
     Branch, Jump, Call, Indirect, Ret, Nop, BitTest, Set, WidenMul,
-    LoadByte, MemoryCmp, MemoryOr, StoreConstant, CompareSlot
+    LoadByte, MemoryCmp, MemoryOr, StoreConstant, CompareSlot, Zext16
 }
 
 /// Register numbers use the hardware encoding. For memory operands src
@@ -112,7 +112,7 @@ priv fn x_op(mut r: Reader, d: [u8]) -> XOp fails { Refusal } {
             287 if group == 0 => .Nop, 438 => .LoadByte,
             128 | 131 if group == 7 => .MemoryCmp, 57 => .CompareSlot,
             8 if rex != 0 || reg < 4 => .MemoryOr,
-            199 if group == 0 => .StoreConstant,
+            198 | 199 if group == 0 => .StoreConstant,
             _ => fail problem(d, .X64, at, "unsupported memory opcode")
         }
         let i = XOp { at, kind, width, dst: reg, src: rm }
@@ -126,9 +126,9 @@ priv fn x_op(mut r: Reader, d: [u8]) -> XOp fails { Refusal } {
         } else if mode == 0 && (rm & 7) == 5 { i.src = RIP }
         if mode == 1 { i.imm = immediate(mut r, d, 1, true)? }
         if mode == 2 || i.src >= IMM { i.imm = immediate(mut r, d, 4, true)? }
-        if op is 8 | 128 { i.width = 8 }
-        if op is 128 | 131 | 199 {
-            i.dst = immediate(mut r, d, if op == 199 { 4 } else { 1 }, op != 128)?
+        if op is 8 | 128 | 198 { i.width = 8 }
+        if op is 128 | 131 | 198 | 199 {
+            i.dst = immediate(mut r, d, if op == 199 { 4 } else { 1 }, op == 131 || op == 199)?
         }
         if i.src == RIP { i.imm = r.at.wrapping_add(i.imm) }
         return i
@@ -147,6 +147,7 @@ priv fn x_op(mut r: Reader, d: [u8]) -> XOp fails { Refusal } {
         return XOp { at, kind: .Mov, width, dst: if op == 137 { rm } else { reg }, src: if op == 137 { reg } else { rm } }
     }
     if op == 438 && (rex != 0 || rm < 4) { return XOp { at, kind: .Zext, width, dst: reg, src: rm } }
+    if op == 439 { return XOp { at, kind: .Zext16, width, dst: reg, src: rm } }
     if op == 431 { return XOp { at, kind: .Mul, width, dst: reg, src: rm } }
     if op >= 320 && op < 336 { return XOp { at, kind: .Cmov, width, dst: reg, src: rm, aux: op & 15 } }
     if op is 105 | 107 {
