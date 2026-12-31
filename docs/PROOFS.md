@@ -20,6 +20,9 @@ and its use in [trial division and a sieve](PRIMES.md).
 
 ## Proof grammar
 
+For optional `.proof` syntax highlighting, see [editors/vscode/](../editors/vscode/README.md)
+for VS Code and [editors/vim/](../editors/vim/README.md) for Vim and Neovim.
+
 Start with [a first theorem](#a-first-theorem) or look up a form here.
 In this EBNF, quotes mark literals, `?` means optional, `*` means zero or
 more, `+` means one or more, and `-` excludes exact spellings. Brackets
