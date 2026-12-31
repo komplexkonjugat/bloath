@@ -32,7 +32,7 @@ termination_by structural v
 -- subgraph. The caller only needs this traversal if the sum of the two
 -- operand bounds would exceed the limit.
 def collect (v : Value) (seen : List Value) : List Value :=
-  if v ∈ seen then seen else
+  if seen.any (fun w => decide (v = w)) then seen else
     match v with
     | .app _ a b => v :: b.collect (a.collect seen)
     | _ => v :: seen
