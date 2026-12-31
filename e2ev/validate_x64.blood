@@ -1,7 +1,7 @@
 namespace e2ev
 
 @derive(Copy, Eq)
-priv enum Wrapper { Leaf, Reset, Guarded, Contract }
+priv enum Wrapper { Leaf, Reset, Guarded, Contract, Slice, Record, OptionByte }
 
 @derive(Copy)
 priv struct Region { first: u64, end: u64, wrapper: Wrapper, trap: u64 = 0 }
@@ -11,6 +11,7 @@ priv struct NativeState {
     regs: Vec<Word>
     equal: u64 = 0, below: u64 = 0, flags: bool = false
     saved_buffer: u64 = 16
+    object: u64 = 16, fields: u64 = 0, optional: bool = false
 }
 
 priv fn reg(g: Dag, cpu: NativeState, id: u64, width: u64) -> Word fails { Refusal } {
@@ -19,7 +20,9 @@ priv fn reg(g: Dag, cpu: NativeState, id: u64, width: u64) -> Word fails { Refus
 }
 
 priv fn put(g: Dag, mut cpu: NativeState, dst: u64, word: Word) fails { Refusal } {
-    if dst >= 16 || dst == 4 || dst == 5 || dst >= 12 { fail stop(g, "write to reserved register") }
+    if dst >= 16 || dst == 4 || dst == 5 || (dst >= 12 && !(cpu.optional && dst == 14)) ||
+        (cpu.optional && dst == 3) { fail stop(g, "write to reserved register") }
+    if dst == cpu.object { cpu.object = IMM }
     if cpu.saved_buffer == dst { cpu.saved_buffer = IMM }
     if word.bits.len() == 8 {
         let prior = reg(g, cpu, dst, 64)?
@@ -85,6 +88,25 @@ priv fn effective_address(mut g: Dag, cpu: NativeState, i: XOp) -> Word fails { 
 
 priv fn native_step(mut g: Dag, mut cpu: NativeState, i: XOp, wrapper: Wrapper) fails { Refusal } {
     if i.kind == .Nop { return }
+    if i.kind is .MemoryCmp | .LoadByte {
+        if cpu.object >= IMM || i.src != cpu.object || i.aux != IMM { fail stop(g, "unproved memory base") }
+        let word = if wrapper == .Slice {
+            if i.kind == .MemoryCmp && i.width != 8 { fail stop(g, "wide slice comparison") }
+            let length = argument(mut g, 48)?
+            slice_byte(mut g, cpu.path, length, i.imm)?
+        } else {
+            if wrapper != .Record || i.width != 64 || i.kind != .MemoryCmp { fail stop(g, "record load width") }
+            record_word(mut g, cpu.fields, i.imm)?
+        }
+        if i.kind == .LoadByte { put(g, mut cpu, i.dst, resize(word, i.width))? }
+        else {
+            let rhs = literal(i.dst, i.width)
+            cpu.equal = compare(mut g, 21, word, rhs)?
+            cpu.below = compare(mut g, 23, word, rhs)?
+            cpu.flags = true
+        }
+        return
+    }
     if i.kind == .Set {
         let bit = condition(mut g, cpu, i.aux)?
         put(g, mut cpu, i.dst, resize(Word { bits: [bit] }, 8))?
@@ -96,9 +118,10 @@ priv fn native_step(mut g: Dag, mut cpu: NativeState, i: XOp, wrapper: Wrapper) 
         put(g, mut cpu, i.dst, input)?
         return
     }
-    if i.kind == .Mov && i.src == cpu.saved_buffer && i.src != IMM && i.width == 64 && i.dst == 7 {
-        cpu.saved_buffer = 7
-        cpu.regs[7] = Word { bits: [] }
+    let restore = if wrapper == .Slice { 1u64 } else if wrapper == .Record { 2u64 } else { 7u64 }
+    if i.kind == .Mov && i.src == cpu.saved_buffer && i.src != IMM && i.width == 64 && i.dst == restore {
+        cpu.saved_buffer = restore
+        cpu.regs[restore] = Word { bits: [] }
         return
     }
     if i.kind == .Lea {
@@ -187,13 +210,34 @@ priv fn operands(cpu: NativeState, i: XOp) -> u64 {
     at
 }
 
-priv fn native_compare(mut g: Dag, source: Meaning, output: u64, d: [u8], x: Native, layout: Region) -> u64 fails { Refusal } {
+priv fn native_compare(mut g: Dag, source: Meaning, s: Subject, d: [u8], x: Native, layout: Region) -> u64 fails { Refusal } {
     g.stage = .Compare
     g.at = x.entry.file
     g.op = d[g.at].to_u64()
-    if output != 64 { fail stop(g, "SysV result width") }
+    let borrowed = layout.wrapper is .Slice | .Record
+    let narrow = borrowed || layout.wrapper == .OptionByte
+    if s.output != 64 && !narrow { fail stop(g, "SysV result width") }
     let start = NativeState { pc: layout.first, regs: Vec.filled(16, Word { bits: [] }) }
-    if layout.wrapper == .Contract { start.saved_buffer = 3 }
+    if narrow {
+        // Partial-register writes leave unrelated high bits unconstrained.
+        start.regs[0] = input_bits(mut g, 640, 64)?
+        if borrowed {
+            start.saved_buffer = 3
+            start.fields = s.fields
+            if layout.wrapper == .Slice {
+                start.object = 7
+                start.regs[8] = resize(argument(mut g, 48)?, 64)
+            } else {
+                start.object = 1
+                start.regs[1] = input_bits(mut g, 704, 64)?
+                start.regs[6] = resize(argument(mut g, 1)?, 64)
+            }
+        } else {
+            start.optional = true
+            start.regs[14] = resize(argument(mut g, 32)?, 64)
+            start.regs[15] = resize(input_bits(mut g, 64, 32)?, 64)
+        }
+    } else if layout.wrapper == .Contract { start.saved_buffer = 3 }
     else if layout.wrapper == .Guarded { start.regs[3] = resize(argument(mut g, 32)?, 64) }
     else { start.regs[7] = argument(mut g, 64)? }
     let work: Vec<NativeState> = [move start]
@@ -216,7 +260,7 @@ priv fn native_compare(mut g: Dag, source: Meaning, output: u64, d: [u8], x: Nat
             else if i.kind == .Branch {
                 let predicate = condition(mut g, cpu, i.aux)?
                 let edge = split(mut g, cpu.path, predicate)?
-                check_edge(g, source, edge)?
+                if !narrow { check_edge(g, source, edge)? }
                 if edge.yes != 0 && edge.no != 0 { cpu.branch = i.at }
                 if edge.yes != 0 {
                     if edge.no == 0 { cpu.pc = i.imm; continue }
@@ -232,14 +276,22 @@ priv fn native_compare(mut g: Dag, source: Meaning, output: u64, d: [u8], x: Nat
                 }
                 let origin = operands(cpu, i)
                 native_step(mut g, mut cpu, i, layout.wrapper)?
-                if i.dst < 16 && !(i.kind is .Cmp | .Test) { observe(source, mut cpu.regs[i.dst], origin) }
+                if i.dst < 16 && !(i.kind is .Cmp | .Test | .MemoryCmp) { observe(source, mut cpu.regs[i.dst], origin) }
                 if i.kind == .Mulx && i.aux != i.dst { observe(source, mut cpu.regs[i.aux], origin) }
             }
         }
         if cpu.pc == layout.end {
             if layout.wrapper == .Contract && cpu.saved_buffer != 7 { fail stop(g, "jump buffer not restored") }
-            let value = reg(g, cpu, if layout.wrapper == .Leaf { 0 } else { 3 }, 64)?
-            check_exit(mut g, source, cpu.path, value, false, d, cpu.branch)?
+            if borrowed && cpu.saved_buffer != (if layout.wrapper == .Slice { 1 } else { 2 }) {
+                fail stop(g, "borrowed frame restoration")
+            }
+            let width = if borrowed { 8u64 } else if narrow { 16u64 } else { 64u64 }
+            let value = reg(g, cpu, if layout.wrapper == .Leaf || narrow { 0 } else { 3 }, width)?
+            if s.output == 1 {
+                let invalid = compare(mut g, 25, value, literal(1, width))?
+                if gate(mut g, AND, cpu.path, invalid)? != 0 { fail stop(g, "non-boolean ABI result") }
+            }
+            check_exit(mut g, source, cpu.path, resize(value, source.value.bits.len()), false, d, cpu.branch)?
         } else {
             check_exit(mut g, source, cpu.path, Word { bits: [] }, true, d, cpu.branch)?
             caught = true

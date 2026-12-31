@@ -41,8 +41,10 @@ priv fn compare_pair(bir: [u8], artifact: [u8], symbol: str, route: Route) -> u6
         return web_compare(mut g, source, s, artifact, w)?
     }
     let x = decode_x64(artifact, symbol)?
-    let layout = native_layout(artifact, x)?
-    native_compare(mut g, source, s.output, artifact, x, layout)?
+    let layout = if s.input == VIEW || s.input == RECORD { borrow_layout(artifact, x, s)? }
+        else if s.output == OPTIONAL { option_layout_x64(artifact, x)? }
+        else { native_layout(artifact, x)? }
+    native_compare(mut g, source, s, artifact, x, layout)?
 }
 
 /// Count static instructions in the selected export, excluding callees.
