@@ -181,6 +181,12 @@ priv fn stock_goal(inst: compiler.BirInst, source: Source, site: OptSite) -> Saf
 // Resolve the unproved premises against the very frame that produced the
 // inventory. These labels play no part in checking or selecting edits.
 priv fn SafetyReview.describe_arithmetic(mut s: SafetyReview, f: compiler.BirFunction, source: Source) {
+    for g in mut s.remaining {
+        let k = g.site
+        if f.blocks[k.block].insts[k.instruction].op is .Unary { op: .IntNegChecked, .. } {
+            g.operation = "IntNegChecked"
+        }
+    }
     for k in s.open_arithmetic {
         s.arithmetic_goals.push(stock_goal(f.blocks[k.block].insts[k.instruction],source,k))
     }
