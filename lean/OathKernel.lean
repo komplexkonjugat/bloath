@@ -4,3 +4,4 @@ import OathKernel.Codec
 import OathKernel.WordReplay
 import OathKernel.JobAdapter
 import OathKernel.BIR.Inspect
+import OathKernel.BIR.Refusal

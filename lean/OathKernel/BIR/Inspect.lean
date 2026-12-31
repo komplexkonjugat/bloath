@@ -82,6 +82,7 @@ def inspect (r : Review) (c : Capture) (ds : Bytes) : Option Receipt := do
   else none
 
 structure Inspected (r : Review) (c : Capture) (ds : Bytes) (t : Receipt) : Prop where
+  read : derive r c.subject = some t.plan
   derived : Derived r c.subject t.plan
   quoted : t.quotation = quote r t.plan
   layout : t.quotation.Valid = true
@@ -115,7 +116,7 @@ theorem inspect_exact (ok : inspect r c ds = some t) : Inspected r c ds t := by
       fit (fun _ => Iff.rfl)).mp check
     obtain ⟨d,_,_,_,uniq,support,_⟩ := graph_sound fresh
     have pin : c.pin = (quote r p).pin := bound.statement
-    exact ⟨deriv,rfl,good.2.1,good.1,pin,pin ▸ fresh,
+    exact ⟨read,deriv,rfl,good.2.1,good.1,pin,pin ▸ fresh,
       d.exactInputs.trans (congrArg (·,ds) pin),bound.root,
       fun _ => ⟨deriv.literal,pin,bound.root⟩,admit_sound deriv live,point_sound deriv good.2.2,
       uniq,support,allowed⟩
