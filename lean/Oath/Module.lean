@@ -130,4 +130,85 @@ theorem checkModule_zero (m : Module) (proofs : List Terms) : checkModule 0 m pr
     rw [Bool.and_eq_false_iff]
     exact Or.inr rfl
 
+namespace ReplayCheck
+
+/-- Indices are zero-based. `slot` includes preceding modules. Fuel is
+    local to the current module; `before` records the balance on entry
+    to the failing declaration. A rejected frame has no trusted location. -/
+structure Diagnostic where
+  stop : Stop
+  allowance : Nat
+  segment : Option Nat := none
+  index : Option Nat := none
+  slot : Option Nat := none
+  name : String := ""
+  before : Nat := allowance
+
+def Diagnostic.render (d : Diagnostic) : String :=
+  let number := fun (n : Option Nat) => (n.map toString).getD "-"
+  let reason := match d.stop.reason with
+    | .fuel => "fuel_exhausted"
+    | .depth => "depth_limit"
+    | .mismatch => "type_mismatch"
+    | .malformed => "malformed"
+  s!"category={reason} stage={d.stop.stage} module={number d.segment} " ++
+  s!"declaration={number d.index} name={if validLabel d.name then d.name else "-"} slot={number d.slot} " ++
+  s!"consumed={d.allowance-d.stop.remaining} remaining={d.stop.remaining} " ++
+  s!"declaration_start={d.before} declaration_consumed={d.before-d.stop.remaining}"
+
+def frameError (fuel : Nat) (msg : String) : String :=
+  let d : Diagnostic := {stop := ⟨.malformed,"frame",fuel⟩,allowance := fuel}
+  s!"{d.render}: {msg}"
+
+structure Receipt (P : Prop) where
+  remaining : Nat
+  sound : P
+
+private def one (E : Env) (v : Valid E) (d : Declaration) (ps : List Terms) :
+    Eval {p : Term × Term // table E.length d.statement = some p.1 ∧
+      table E.length (d.definition.getD (ps.headD [])) = some p.2 ∧ Checks E p.2 p.1} := do
+  spend "declaration"
+  match a : table E.length d.statement with
+  | none => refuse .malformed "statement"
+  | some A =>
+    if d.definition.isNone && ps.isEmpty then refuse .malformed "missing-proof"
+    match b : table E.length (d.definition.getD (ps.headD [])) with
+    | none => refuse .malformed (if d.definition.isSome then "definition" else "proof")
+    | some t =>
+      let c ← declaration E v A t
+      return ⟨(A,t),a,b,c.down⟩
+
+def declarations (segment allowance : Nat) (E : Env) (v : Valid E) :
+    Nat → (m : Module) → (ps : List Terms) → Nat →
+    Except Diagnostic ({F // Derives E m ps F} × Nat)
+  | _, [], [], gas => .ok (⟨E,.done⟩,gas)
+  | _, [], _::_, gas =>
+    .error {stop := ⟨.malformed,"surplus-proof",gas⟩,allowance,segment := some segment,before := gas}
+  | i, d :: ds, ps, gas => do
+    let (⟨⟨A,t⟩,a,b,c⟩,left) ← (one E v d ps gas).mapError fun stop =>
+      {stop,allowance,segment := some segment,index := some i,slot := some E.length,
+       name := d.name,before := gas}
+    let (⟨F,tail⟩,rest) ← declarations segment allowance (E ++ [⟨A,t,d.definition.isSome⟩])
+      (.extend v c) (i+1) ds (if d.definition.isSome then ps else ps.tail) left
+    return (⟨F,by
+      cases h : d.definition with
+      | some body =>
+        simp only [h,Option.getD_some,Option.isSome_some,↓reduceIte] at b tail
+        exact .defn h a b c tail
+      | none =>
+        cases ps with
+        | nil => rw [h] at b; contradiction
+        | cons p ps =>
+          simp only [h,Option.getD_none,List.headD_cons,Option.isSome_none,Bool.false_eq_true,
+            ↓reduceIte,List.tail_cons] at b tail
+          exact .thm h a b c tail⟩,rest)
+
+def runModule (fuel : Nat) (m : Module) (ps : List Terms) :
+    Except Diagnostic (Receipt (ModuleDerivable m ps)) := do
+  if h : bounded m ps then
+    let (⟨E,d⟩,left) ← declarations 0 fuel [] .start 0 m ps fuel
+    return ⟨left,h,E,d⟩
+  else throw {stop := ⟨.malformed,"module",fuel⟩,allowance := fuel,segment := some 0}
+
+end ReplayCheck
 end Oath

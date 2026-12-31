@@ -73,6 +73,7 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.action_replace
 #print axioms Oath.action_up
 #print axioms Oath.Red.betaMany
+#print axioms Oath.ReplayCheck.spine_sound
 #print axioms Oath.Ty.appMany
 #print axioms Oath.checkModule_sound
 #print axioms Oath.checkModule_zero
