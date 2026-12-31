@@ -1,0 +1,294 @@
+/// Linked BIR v33, single scalar function. There are no opaque rows,
+/// skipped ownership payloads or producer-supplied expression trees.
+namespace e2ev
+
+priv const LINUX: str = "x86_64-unknown-linux-gnu"
+priv const WEB: str = "wasm32-unknown-unknown"
+
+@derive(Copy)
+priv struct Row {
+    at: u64, op: u64, dst: u64
+    tag: u64 = 0, x: u64 = 0, y: u64 = 0
+}
+
+priv struct Block {
+    rows: Vec<Row>
+    at: u64, exit: u64
+    reg: u64 = 0, yes: u64 = 0, no: u64 = 0
+}
+
+pub struct Subject {
+    platform: str, symbol: str
+    input: u64, output: u64
+    slots: Vec<u64>, regs: Vec<u64>, blocks: Vec<Block>
+}
+
+priv fn optional_id(mut r: Reader, d: [u8]) fails { Refusal } {
+    if bounded(mut r, d, 2)? == 1 { let _ = uint(mut r, d)? }
+}
+
+priv fn dead_regs(mut r: Reader, d: [u8], nr: u64) fails { Refusal } {
+    let n = bounded(mut r, d, nr + 1)?
+    for _ in 0..n { let _ = bounded(mut r, d, nr)? }
+}
+
+priv fn counted(mut r: Reader, d: [u8], nr: u64, ns: u64) -> Vec<u64> fails { Refusal } {
+    let nb = bounded(mut r, d, 129)?
+    require(r, d, nb > 0 && ns > 0 && nr > 0, "empty body")?
+    let lengths: Vec<u64> = []
+    let total = 0u64
+    for _ in 0..nb {
+        dead_regs(mut r, d, nr)?
+        let runs = bounded(mut r, d, ns + 1)?
+        let size = 0u64
+        let prev = 3u64
+        for _ in 0..runs {
+            let code = bounded(mut r, d, ns * 4)?
+            require(r, d, code % 4 < 3 && code % 4 != prev, "invalid state run")?
+            size += code / 4 + 1
+            prev = code % 4
+        }
+        require(r, d, size == ns, "wrong slot count")?
+        let rows = bounded(mut r, d, 4097)?
+        total += rows
+        require(r, d, total <= 4096, "too many instructions")?
+        lengths.push(rows)
+        for _ in 0..rows {
+            dead_regs(mut r, d, nr)?
+            dead_regs(mut r, d, nr)?
+            if bounded(mut r, d, 2)? == 1 { let _ = bounded(mut r, d, nr)? }
+            let changes = bounded(mut r, d, ns + 1)?
+            let next = 0u64
+            for _ in 0..changes {
+                let slot = bounded(mut r, d, ns)?
+                require(r, d, slot >= next, "unordered changes")?
+                next = slot + 1
+                let _ = bounded(mut r, d, 3)?
+            }
+        }
+    }
+    lengths
+}
+
+priv fn read_row(mut r: Reader, d: [u8], types: [u64], regs: [u64], slots: [u64]) -> Row fails { Refusal } {
+    let owner = 0u64
+    let destination = 0u64
+    let source = 0u64
+    if bounded(mut r, d, 2)? == 1 {
+        owner = byte(mut r, d)?
+        require(r, d, owner >= 1 && owner <= 3, "unsupported ownership")?
+        destination = bounded(mut r, d, regs.len)?
+        want(mut r, d, 0)?
+        if owner == 3 { source = bounded(mut r, d, regs.len)? }
+        else {
+            source = bounded(mut r, d, slots.len)?
+            want(mut r, d, 0)?
+        }
+    }
+    optional_id(mut r, d)?
+    let at = r.at
+    let op = byte(mut r, d)?
+    let row = Row { at, op, dst: 0 }
+    if op == 35 {
+        row.dst = bounded(mut r, d, slots.len)?
+        want(mut r, d, 0)?
+        row.x = bounded(mut r, d, regs.len)?
+        require(r, d, owner == 0 && row.dst != 0 && slots[row.dst] == regs[row.x], "invalid store")?
+    } else {
+        if !(op is 0 | 3 | 5 | 6 | 34 | 37) { fail problem(d, .Bir, at, "unsupported BIR opcode") }
+        row.dst = bounded(mut r, d, regs.len)?
+        let width = regs[row.dst]
+        if op is 34 | 37 | 3 {
+            let expected = if op == 34 { 2u64 } else if op == 37 { 1u64 } else { 3u64 }
+            require(r, d, owner == expected && destination == row.dst, "ownership destination")?
+            row.x = uint(mut r, d)?
+            require(r, d, row.x == source, "ownership source")?
+            if op == 34 { want(mut r, d, 0)? }
+            let from = if op == 3 { regs[source] } else { slots[source] }
+            require(r, d, width == from && !(op == 37 && source == 0), "copy type")?
+        } else {
+            require(r, d, owner == 0, "unexpected ownership")?
+            if op == 0 {
+                if width == 0 { want(mut r, d, 0)? }
+                else if width == 1 {
+                    want(mut r, d, 1)?
+                    row.x = bounded(mut r, d, 2)?
+                } else {
+                    want(mut r, d, 2)?
+                    let scalar = bounded(mut r, d, 4)?
+                    require(r, d, (8u64 << scalar) == width, "literal type")?
+                    row.x = leb(mut r, d, 64, false)?
+                    require(r, d, row.x <= mask(width), "literal width")?
+                }
+            } else {
+                let ty = types[bounded(mut r, d, types.len)?]
+                require(r, d, ty >= 8, "expected unsigned integer")?
+                if op == 6 {
+                    let target = types[bounded(mut r, d, types.len)?]
+                    require(r, d, target == width, "cast result type")?
+                }
+                row.tag = byte(mut r, d)?
+                row.x = bounded(mut r, d, regs.len)?
+                require(r, d, regs[row.x] == ty, "operand width")?
+                if op == 6 {
+                    require(r, d, width >= 8 && ((row.tag == 1 && ty < width) ||
+                        (row.tag == 2 && ty > width) || (row.tag == 9 && ty == width)), "invalid cast")?
+                } else {
+                    row.y = bounded(mut r, d, regs.len)?
+                    let tag = row.tag
+                    if !(tag <= 7 || (tag >= 9 && tag <= 13) || (tag >= 21 && tag <= 35)) {
+                        fail problem(d, .Bir, at, "unsupported arithmetic")
+                    }
+                    let out = if tag >= 21 && tag <= 26 { 1u64 } else { ty }
+                    require(r, d, regs[row.y] == ty && width == out, "binary type")?
+                }
+            }
+        }
+    }
+    let _ = leb(mut r, d, 64, false)?
+    let _ = leb(mut r, d, 64, false)?
+    row
+}
+
+priv fn read_block(mut r: Reader, d: [u8], types: [u64], s: Subject, nb: u64, n: u64) -> Block fails { Refusal } {
+    let _ = text(mut r, d)?
+    count_is(mut r, d, n)?
+    let rows: Vec<Row> = []
+    for _ in 0..n { rows.push(read_row(mut r, d, types, s.regs, s.slots)?) }
+    let at = r.at
+    let exit = byte(mut r, d)?
+    let b = Block { rows: move rows, at, exit }
+    if exit == 0 { b.yes = bounded(mut r, d, nb)? }
+    else if exit == 1 {
+        b.reg = bounded(mut r, d, s.regs.len())?
+        require(r, d, s.regs[b.reg] == 1, "non-boolean branch")?
+        b.yes = bounded(mut r, d, nb)?
+        b.no = bounded(mut r, d, nb)?
+        if bounded(mut r, d, 2)? == 1 {
+            let _ = uint(mut r, d)?
+            let _ = uint(mut r, d)?
+        }
+    } else if exit == 3 {
+        b.reg = bounded(mut r, d, s.regs.len())?
+        require(r, d, s.regs[b.reg] == s.output, "return width")?
+        optional_id(mut r, d)?
+    } else if exit == 4 {
+        b.reg = bounded(mut r, d, 15)?
+        optional_id(mut r, d)?
+    } else { fail problem(d, .Bir, at, "unsupported terminator") }
+    optional_id(mut r, d)?
+    b
+}
+
+priv fn read_effects(mut r: Reader, d: [u8], s: Subject) fails { Refusal } {
+    zeros(mut r, d, 6)?
+    if s.symbol == "" { want(mut r, d, 0)? }
+    else {
+        want(mut r, d, 1)?
+        let name = text(mut r, d)?
+        require(r, d, name == s.symbol, "export mismatch")?
+    }
+    want(mut r, d, 255)?
+    zeros(mut r, d, 2)?
+    want(mut r, d, 1)?
+    want(mut r, d, 1)?
+    count_is(mut r, d, s.slots.len())?
+    zeros(mut r, d, s.slots.len())?
+    count_is(mut r, d, s.regs.len())?
+    zeros(mut r, d, s.regs.len() + 4)?
+    count_is(mut r, d, s.blocks.len())?
+    for b in s.blocks {
+        count_is(mut r, d, b.rows.len())?
+        zeros(mut r, d, b.rows.len() * 2)?
+        if b.exit == 3 {
+            want(mut r, d, 1)?
+            want(mut r, d, 0)?
+            count_is(mut r, d, b.reg)?
+        } else { want(mut r, d, 0)? }
+        let edges = if b.exit == 1 { 2u64 } else { 1u64 }
+        count_is(mut r, d, edges)?
+        zeros(mut r, d, edges)?
+    }
+    finish(r, d)?
+}
+
+priv fn body(mut r: Reader, d: [u8], types: [u64], mut s: Subject) fails { Refusal } {
+    want(mut r, d, 178)?
+    want(mut r, d, 1)?
+    let nr = bounded(mut r, d, 4097)?
+    zeros(mut r, d, nr * 2)?
+    let ns = bounded(mut r, d, 513)?
+    zeros(mut r, d, ns * 2)?
+    let lengths = counted(mut r, d, nr, ns)?
+    zeros(mut r, d, 7)?
+    want(mut r, d, 1)?
+    let _ = text(mut r, d)?
+    want(mut r, d, 0)?
+    s.input = types[bounded(mut r, d, types.len)?]
+    want(mut r, d, 0)?
+    s.output = types[bounded(mut r, d, types.len)?]
+    require(r, d, s.input >= 8 && s.output >= 8, "non-integer ABI")?
+    count_is(mut r, d, ns)?
+    for i in 0..ns {
+        count_is(mut r, d, i)?
+        let _ = text(mut r, d)?
+        let width = types[bounded(mut r, d, types.len)?]
+        let kind = bounded(mut r, d, 3)?
+        require(r, d, (i == 0 && kind == 2 && width == s.input) || (i != 0 && kind != 2), "slot kind")?
+        optional_id(mut r, d)?
+        zeros(mut r, d, 2)?
+        s.slots.push(width)
+    }
+    count_is(mut r, d, nr)?
+    for _ in 0..nr { s.regs.push(types[bounded(mut r, d, types.len)?]) }
+    count_is(mut r, d, lengths.len())?
+    for i in 0..lengths.len() {
+        count_is(mut r, d, i)?
+        let b = read_block(mut r, d, types, s, lengths.len(), lengths[i])?
+        s.blocks.push(move b)
+    }
+    read_effects(mut r, d, s)?
+}
+
+/// Read the exact binary subject emitted by prove or build --translation.
+/// A non-exported reference is readable, but has no artifact entry point.
+pub fn decode_bir(d: [u8]) -> Subject fails { Refusal } {
+    let r = Reader { stage: .Bir, end: d.len }
+    for v in [66u64, 73, 82, 1, 33] { want(mut r, d, v)? }
+    let platform = text(mut r, d)?
+    require(r, d, platform == LINUX || platform == WEB, "unsupported platform")?
+    let abi = byte(mut r, d)?
+    require(r, d, abi == 1 || abi == 2, "entry ABI")?
+    zeros(mut r, d, 5)?
+    let strings = bounded(mut r, d, 3)?
+    require(r, d, strings > 0, "missing platform")?
+    let symbol = if strings == 2 { text(mut r, d)? } else { "" }
+    let target = text(mut r, d)?
+    require(r, d, target == platform && (strings == 1 || symbol != ""), "inconsistent string table")?
+    want(mut r, d, 1)?
+    want(mut r, d, 0)?
+    for _ in 0..4 { let _ = leb(mut r, d, 64, false)? }
+    let n = bounded(mut r, d, 7)?
+    let types: Vec<u64> = []
+    for _ in 0..n {
+        let kind = bounded(mut r, d, 3)?
+        let width = if kind == 2 { 8u64 << bounded(mut r, d, 4)? } else { kind }
+        for t in types { require(r, d, t != width, "duplicate type")? }
+        types.push(width)
+    }
+    zeros(mut r, d, 7)?
+    for v in [1u64, 0, 1] { want(mut r, d, v)? }
+    let f = frame(mut r, d)?
+    let s = Subject { platform: move platform, symbol: move symbol, input: 0, output: 0, slots: [], regs: [], blocks: [] }
+    body(mut f, d, types, mut s)?
+    zeros(mut r, d, 1)?
+    want(mut r, d, 1)?
+    want(mut r, d, 0)?
+    let name = text(mut r, d)?
+    require(r, d, name != "", "empty function name")?
+    want(mut r, d, 0)?
+    want(mut r, d, abi - 1)?
+    if abi == 2 { zeros(mut r, d, 4)? }
+    finish(r, d)?
+    s
+}

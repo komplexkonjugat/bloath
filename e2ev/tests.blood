@@ -1,0 +1,51 @@
+namespace e2ev
+
+/// This producer runs only in the integration test. The checker receives
+/// two byte slices and an independently chosen symbol.
+priv fn compile_pair(root: str, example: str, ext: str) -> str
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError }
+{
+    let dir = "$root/$example"
+    let output = "$root/$example-$ext"
+    let source = std.sys.Env.var("E2EV_EXAMPLES") ?? "../release-examples/ecosystem"
+    std.sys.Fs.make_dir_all(dir)?
+    for file in ["package.blood", "$example.blood", "reference.blood", "$example.proof", "oath.lock"] {
+        std.sys.Fs.write_atomic("$dir/$file", std.sys.Fs.read("$source/$example/$file")?)?
+    }
+    let exe = std.sys.Env.var("E2EV_BLOATH") ?? std.sys.Fs.resolve("../build/bin/bloath")?
+    let cmd = std.sys.command(exe)
+    std.sys.in_dir(mut cmd, dir)
+    let target = if ext == "so" { LINUX } else { WEB }
+    let cpu = if ext == "so" { "x86-64-v3" } else { "generic" }
+    cmd.args = ["build", ".", "--release", "--translation", "--lto", "off", "--target", target.clone(),
+                "--compare", output.clone()]
+    let env: Vec<str> = ["BLOOD_DB=$root/$example-db", "BLOOD_CPU=$cpu", "BLOOD_OFFLINE=1", "TMPDIR=$root"]
+    for key in ["PATH", "HOME", "BLOOD_CACHE_DIR", "BLOOD_CC", "BLOOD_WASM_LD", "BLOOD_OBJ_CACHE"] {
+        if std.sys.Env.var(key) is .Some(value) { env.push("$key=$value") }
+    }
+    cmd.env = .Some(move env)
+    let result = std.sys.Process.run_status(cmd)?
+    if result.status != (std.sys.Exit.Code { code: 0 }) { let _ = dbg(result); assert false }
+    output
+}
+
+@timeout(ms: 180000)
+test "read all five ecosystem translations" provide {
+    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("e2ev")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    for example in ["ilog", "varint_len", "value_size", "frame_samples", "slots_of"] {
+        let symbol = if example == "varint_len" { "pb_varint_len" } else { example.clone() }
+        for ext in ["so", "wasm"] {
+            let dir = compile_pair(temp.path(), example, ext)?
+            let bir = std.sys.Fs.read("$dir/0-optimized.bir")?
+            let s = decode_bir(bir)?
+            assert s.symbol == symbol
+            assert s.platform == (if ext == "so" { LINUX } else { WEB })
+            assert s.output == 64
+            assert s.input == (if example == "frame_samples" { 8 } else { 64 })
+            assert (try decode_bir(bir[..bir.len() - 1])).is_err()
+        }
+    }
+}

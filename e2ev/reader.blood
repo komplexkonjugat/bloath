@@ -1,0 +1,107 @@
+/// All offsets are absolute file offsets. 256 denotes end of input.
+namespace e2ev
+
+@derive(Copy, Eq, Show)
+pub enum Stage { Bir, Wasm, Elf, X64, Source, Compare }
+
+@derive(Show)
+pub struct Refusal {
+    stage: Stage
+    offset: u64
+    opcode: u64
+    reason: str
+}
+
+@derive(Copy)
+priv struct Reader { stage: Stage, at: u64 = 0, end: u64 }
+
+priv fn problem(d: [u8], stage: Stage, offset: u64, reason: str) -> Refusal {
+    Refusal { stage, offset, opcode: if offset < d.len { d[offset].to_u64() } else { 256 }, reason: reason.clone() }
+}
+
+priv fn require(r: Reader, d: [u8], ok: bool, message: str) fails { Refusal } {
+    if !ok { fail problem(d, r.stage, r.at, message) }
+}
+
+priv fn span(size: u64, at: u64, n: u64) -> bool { at <= size && n <= size - at }
+
+priv fn advance(mut r: Reader, d: [u8], n: u64) -> u64 fails { Refusal } {
+    let start = r.at
+    if !span(r.end, start, n) || r.end > d.len { fail problem(d, r.stage, r.end, "truncated frame") }
+    r.at += n
+    start
+}
+
+priv fn byte(mut r: Reader, d: [u8]) -> u64 fails { Refusal } {
+    let pos = advance(mut r, d, 1)?
+    d[pos].to_u64()
+}
+
+priv fn want(mut r: Reader, d: [u8], value: u64) fails { Refusal } {
+    let pos = r.at
+    if byte(mut r, d)? != value { fail problem(d, r.stage, pos, "unexpected tag") }
+}
+
+priv fn zeros(mut r: Reader, d: [u8], n: u64) fails { Refusal } {
+    for _ in 0..n { want(mut r, d, 0)? }
+}
+
+priv fn mask(width: u64) -> u64 {
+    if width == 64 { 0xffff_ffff_ffff_ffff } else { (1u64 << width) - 1 }
+}
+
+/// BIR uses minimal unsigned encodings; Wasm allows padding, but all
+/// unused high bits of the final byte must match the width and sign.
+priv fn leb(mut r: Reader, d: [u8], width: u64, signed: bool) -> u64 fails { Refusal } {
+    let result = 0u64
+    let shift = 0u64
+    while shift < width {
+        let pos = r.at
+        let b = byte(mut r, d)?
+        let payload = b & 127
+        let n = if width - shift < 7 { width - shift } else { 7u64 }
+        let neg = signed && (payload & (1u64 << (n - 1))) != 0
+        let pad = 127 - mask(n)
+        if (payload & pad) != (if neg { pad } else { 0 }) || (shift + n == width && b >= 128) {
+            fail problem(d, r.stage, pos, "integer exceeds width")
+        }
+        result |= (payload & mask(n)) << shift
+        if b < 128 {
+            if r.stage == .Bir && shift != 0 && b == 0 { fail problem(d, r.stage, pos, "nonminimal integer") }
+            if neg { result |= mask(width) ^ mask(shift + n) }
+            return result
+        }
+        shift += 7
+    }
+    fail problem(d, r.stage, r.at, "unterminated integer")
+}
+
+priv fn uint(mut r: Reader, d: [u8]) -> u64 fails { Refusal } { leb(mut r, d, 32, false)? }
+
+priv fn bounded(mut r: Reader, d: [u8], limit: u64) -> u64 fails { Refusal } {
+    let pos = r.at
+    let n = uint(mut r, d)?
+    if n >= limit { fail problem(d, r.stage, pos, "index or count out of range") }
+    n
+}
+
+priv fn count_is(mut r: Reader, d: [u8], expected: u64) fails { Refusal } {
+    let pos = r.at
+    if uint(mut r, d)? != expected { fail problem(d, r.stage, pos, "inconsistent table") }
+}
+
+priv fn text(mut r: Reader, d: [u8]) -> str fails { Refusal } {
+    let n = bounded(mut r, d, 4097)?
+    let start = advance(mut r, d, n)?
+    std.text.from_utf8_slice(d[start..r.at]) ?? fail problem(d, r.stage, start, "invalid UTF-8")
+}
+
+priv fn frame(mut r: Reader, d: [u8]) -> Reader fails { Refusal } {
+    let n = uint(mut r, d)?
+    let at = advance(mut r, d, n)?
+    Reader { stage: r.stage, at, end: r.at }
+}
+
+priv fn finish(r: Reader, d: [u8]) fails { Refusal } {
+    require(r, d, r.at == r.end, "trailing bytes")?
+}
