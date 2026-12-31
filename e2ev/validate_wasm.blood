@@ -107,6 +107,43 @@ priv fn take_branch(g: Dag, mut state: WebState, i: WasmOp) fails { Refusal } {
     }
 }
 
+// br_table indexes are unsigned. The residual path includes every
+// out-of-range index; repeated destinations are joined before scheduling.
+priv fn table_branch(mut g: Dag, mut state: WebState, entries: [WasmOp], mut work: Vec<WebState>) fails { Refusal } {
+    let index = state.stack.pop() ?? fail stop(g, "missing switch index")
+    let paths = Vec.filled(entries.len, 0u64)
+    let rest = state.path
+    for j in 0..entries.len {
+        let path = rest
+        if j + 1 < entries.len {
+            let hit = compare(mut g, 21, index, literal(j, 32))?
+            let edge = split(mut g, rest, hit)?
+            path = edge.yes
+            rest = edge.no
+        }
+        let slot = j
+        for k in 0..j {
+            if entries[k].link == entries[j].link && entries[k].height == entries[j].height { slot = k; break }
+        }
+        paths[slot] = gate(mut g, OR, paths[slot], path)?
+    }
+    let first = entries.len
+    for j in 0..entries.len {
+        if paths[j] == 0 { continue }
+        if first == entries.len { first = j; continue }
+        if work.len() >= 32 { fail stop(g, "switch path limit") }
+        let other = state.clone()
+        other.path = paths[j]
+        other.branch = g.at
+        take_branch(g, mut other, entries[j])?
+        work.push(move other)
+    }
+    if first == entries.len { fail stop(g, "empty branch table") }
+    state.path = paths[first]
+    state.branch = g.at
+    take_branch(g, mut state, entries[first])?
+}
+
 priv fn web_compare(mut g: Dag, source: Meaning, input: u64, output: u64, d: [u8], w: Wasm) -> u64 fails { Refusal } {
     g.stage = .Compare
     let body = w.functions[w.entry]
@@ -136,6 +173,7 @@ priv fn web_compare(mut g: Dag, source: Meaning, input: u64, output: u64, d: [u8
             if i.code is 1 | 2 | 3 | 11 { continue }
             if i.code == 5 { state.pc = i.link; continue }
             if i.code is 12 | 15 { take_branch(g, mut state, i)?; continue }
+            if i.code == 14 { table_branch(mut g, mut state, body.tables[i.imm], mut work)?; continue }
             if i.code is 4 | 13 {
                 let condition = state.stack.pop() ?? fail stop(g, "branch condition")
                 let predicate = nonzero(mut g, condition)?

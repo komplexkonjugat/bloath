@@ -129,3 +129,31 @@ test "value_size x86 reciprocal and register widths" {
     }
     assert (try replay_scalar(bytes[..bytes.len() - 1])).is_err()
 }
+
+@tag("pure")
+test "is_gif switch joins the two version bytes and includes the default" {
+    let bytes = fixture_hex([
+        "01017f0240024020014100480d002000ad2001ad7c4280808080105a0d00024020000d0020010d020b41002102",
+        "024020014106490d0020002d000041c700470d00200041016a2d000041c900470d00200041026a2d000041c600",
+        "470d00200041036a2d00004138470d000240200041046a2d000041496a0e03000100010b200041056a2d000041",
+        "e1004621020b20020f0b41fca7b3e805417f1008000b41fca7b3e805417f1008000b"
+    ])
+    let w = Wasm { types: [Signature { args: [32,32], result: 32 }, Signature { args: [32,32], result: 0 }],
+        indices: Vec.filled(9, 1u64), functions: [], entry: 0, pages: 17 }
+    let r = Reader { stage: .Wasm, end: bytes.len() }
+    let body = wasm_body(mut r, bytes, w, w.types[0])?
+    let entries = body.tables[0]
+    assert entries.len() == 4 && entries[0].link == entries[2].link && entries[1].link == entries[3].link
+    let g = new_dag()
+    let index = argument(mut g, 32)?
+    let state = WebState { locals: [], stack: [index.clone()] }
+    let work: Vec<WebState> = []
+    table_branch(mut g, mut state, entries, mut work)?
+    let a = compare(mut g, 21, index, literal(0, 32))?
+    let b = compare(mut g, 21, index, literal(2, 32))?
+    assert state.path == gate(mut g, OR, a, b)?
+    assert work.len() == 1 && work[0].path == gate(mut g, XOR, 1, state.path)?
+    bytes[0xf6e - 0xef2] = 127
+    r.at = 0
+    assert (try wasm_body(mut r, bytes, w, w.types[0])).is_err()
+}
