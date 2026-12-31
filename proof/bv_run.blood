@@ -31,14 +31,22 @@ fn Elab.bv_stage(mut e: Elab, x: u32) -> Quoted fails { Diagnostic, oath.core.Re
     q
 }
 
+// Both a standalone remainder and a scaled remainder need positivity
+// for the original divisor, including when it is a radix expression.
+priv fn Recipe.positive_divisor(mut d: Recipe, n: u64, source: u32, eq: u32) -> u32 fails { Diagnostic } {
+    let zero = d.num(0)?
+    d.use("digits.digit_lt",[zero,source,zero,d.num(n)?,d.exact(0)?,eq,d.less(0,n)?])?
+}
+
 fn Elab.bv_safe(mut e: Elab, mut d: Recipe, mut inputs: Vec<u32>, x: u32, w: u64) -> u32
     fails { Diagnostic, oath.core.Refusal }
 {
     let bad = problem(e.at,"arithmetic","cannot establish the checked word bound")
     if w == 0 || w > 64 { fail bad }
     let width = d.literal(w)?
-    if e.word_number(x) is .Some(n) {
-        return d.use("digits.bound_fits",[width,d.literal(n)?,d.prove("num_bound",n,w)?])?
+    if e.word_number(x) is .Some {
+        let (source,h) = e.bv_limit(mut d,mut inputs,x,w)?
+        return d.use("digits.bound_fits",[width,source,h])?
     }
     if e.k.at(x) is .Var(_) {
         let q = e.bv_local(x)?
@@ -50,16 +58,17 @@ fn Elab.bv_safe(mut e: Elab, mut d: Recipe, mut inputs: Vec<u32>, x: u32, w: u64
     let op = e.spine(x)?
     let a = op.args
     if op.name == "words.band" && a.len() == 3 {
-        return d.use("invariants.mask_fits",[d.input(mut inputs,a[0])?,d.input(mut inputs,a[1])?,
-            d.input(mut inputs,a[2])?,width,d.prove("num_bound",e.bv_num(a[2])?,w)?])?
+        let (m,h) = e.bv_limit(mut d,mut inputs,a[2],w)?
+        return d.use("invariants.mask_fits",[d.input(mut inputs,a[0])?,d.input(mut inputs,a[1])?,m,width,h])?
     }
     if a.len() != 2 { fail bad }
     if op.name == "unsigned.remainder" {
-        let divisor = e.bv_num(a[1])?
-        let m = d.literal(divisor)?
+        let (divisor,m,eq) = e.bv_operand(mut d,mut inputs,a[1])?
+        let pos = d.positive_divisor(divisor,m,eq)?
+        let bound = d.use("digits.digit_bound_at",[m,d.num(divisor)?,width,eq,d.bound(divisor,w)?])?
         let r = d.input(mut inputs,x)?
-        let lt = d.use("unsigned.remainder_lt",[d.input(mut inputs,a[0])?,m,d.prove("num_lt",0,divisor)?])?
-        let fit = d.use("digits.bound_fits",[width,m,d.prove("num_bound",divisor,w)?])?
+        let lt = d.use("unsigned.remainder_lt",[d.input(mut inputs,a[0])?,m,pos])?
+        let fit = d.use("digits.bound_fits",[width,m,bound])?
         return d.use("order.le_trans",[r,m,d.use("capacity.capacity",[width])?,d.use("order.weaken",[r,m,lt])?,fit])?
     }
     if op.name == "product.mul" {
@@ -68,18 +77,20 @@ fn Elab.bv_safe(mut e: Elab, mut d: Recipe, mut inputs: Vec<u32>, x: u32, w: u64
         let b = e.spine(word)?
         let residue = b.name == "unsigned.remainder" && b.args.len() == 2
         if !residue && (b.name != "words.band" || b.args.len() != 3) { fail bad }
-        let hi = e.bv_num(if residue { b.args[1] } else { b.args[2] })?
-        let c = e.bv_num(factor)?
+        let bound = if residue { b.args[1] } else { b.args[2] }
+        let (hi,limit,limit_eq) = e.bv_operand(mut d,mut inputs,bound)?
+        let (c,scale,scale_eq) = e.bv_operand(mut d,mut inputs,factor)?
         if c != 0 && hi > mask(w)/c { fail bad }
         let v = d.input(mut inputs,word)?
-        let scale = d.literal(c)?
         let first = d.input(mut inputs,b.args[0])?
         let le = if residue {
-            let lt = d.use("unsigned.remainder_lt",[first,d.literal(hi)?,d.prove("num_lt",0,hi)?])?
-            d.use("order.weaken",[v,d.literal(hi)?,lt])?
-        } else { d.use("invariants.mask_le",[first,d.input(mut inputs,b.args[1])?,d.literal(hi)?])? }
-        let fit = d.use("invariants.scaled_bound",[width,v,d.literal(hi)?,scale,d.literal(hi*c)?,le,
-            d.prove("num_mul",hi,c)?,d.prove("num_bound",hi*c,w)?])?
+            let lt = d.use("unsigned.remainder_lt",[first,limit,d.positive_divisor(hi,limit,limit_eq)?])?
+            d.use("order.weaken",[v,limit,lt])?
+        } else { d.use("invariants.mask_le",[first,d.input(mut inputs,b.args[1])?,limit])? }
+        let z = d.num(hi*c)?
+        let product = d.use("digits.digit_eq",[d.use("product.mul",[])?,limit,scale,z,
+            d.num(hi)?,d.num(c)?,z,limit_eq,scale_eq,d.put(.Refl(z))?,d.product(hi,c)?])?
+        let fit = d.use("invariants.scaled_bound",[width,v,limit,scale,z,le,product,d.bound(hi*c,w)?])?
         if !rev { return fit }
         return d.use("invariants.align",[d.use("unsigned.Fits",[width])?,d.input(mut inputs,x)?,
             d.use("product.mul",[v,scale])?,d.use("product.mul_comm",[scale,v])?,fit])?
@@ -106,10 +117,10 @@ priv fn Elab.bv_guard(mut e: Elab, p: u32, test_id: u32, tail: u32, rest: u32) -
     let d = Recipe { at: e.at, limit: oath.core.MAX_NODES }
     let inputs: Vec<u32> = []
     if c.name is "machine.lt" | "order.lt" {
-        let a = e.bv_num(x)?
-        let b = e.bv_num(y)?
-        let lt = d.prove("num_lt",a,b)?
-        let h = e.recipe_term(d,lt)?
+        let (a,u,ax) = e.bv_operand(mut d,mut inputs,x)?
+        let (b,v,by) = e.bv_operand(mut d,mut inputs,y)?
+        let lt = d.use("digits.digit_lt",[u,v,d.num(a)?,d.num(b)?,ax,by,d.less(a,b)?])?
+        let h = e.recipe_term(d,lt,inputs)?
         return e.lemma("loops.visit_guard",[p,test_id,tail,h,rest])?
     }
     if !(c.name is "machine.le" | "order.le") { fail bad }
@@ -229,9 +240,13 @@ priv fn Elab.bv_returns(mut e: Elab, tree: Syntax, p: u32, n: u32, run: u32, dep
     }
     let x = op.args[0]
     let q = e.bv_quote(x,mut seen,0)?
-    let eq = e.bv_value(tree,at,q.value,n,[])?
-    let answer = e.bv_trans(x,q,Quoted { value: n, path: .Some(eq) })?
-    e.lemma("invariants.return_eq",[n,x,e.bv_path(answer)?])?
+    let target = e.bv_quote(n,mut seen,0)?
+    let eq = e.bv_value(tree,at,q.value,target.value,[])?
+    let answer = e.bv_trans(x,q,Quoted { value: target.value, path: .Some(eq) })?
+    let proof = if target.path is .Some(r) {
+        e.lemma("polynomial.agree",[x,n,target.value,e.bv_path(answer)?,r])?
+    } else { e.bv_path(answer)? }
+    e.lemma("invariants.return_eq",[n,x,proof])?
 }
 
 // A run lemma can leave a symbolic saturation in a branch. Fold only

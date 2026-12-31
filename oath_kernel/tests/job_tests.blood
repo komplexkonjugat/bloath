@@ -1,7 +1,7 @@
 namespace oath_kernel
 
 // Exact source fragment and early return from OathKernel.Job.Advance.
-priv fn advance_subject() -> Subject {
+fn advance_subject() -> Subject {
     let signature = "fn advance(phase: u8, locked: bool) -> Option<(u8, bool)> {\n"
     let branches = "    match phase {\n        0 => if locked { .None } else { .Some((2u8, true)) },\n        1 => .Some((2u8, true)),\n        _ => .Some((0u8, false)),\n    }\n}\n"
     let early = "    if phase == 0 && locked { return .None }\n"

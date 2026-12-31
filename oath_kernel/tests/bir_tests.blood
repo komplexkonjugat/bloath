@@ -1,0 +1,96 @@
+namespace oath_kernel
+
+// Independently spell the Base export and the Pair that imports it.
+// The producer knows only local row addresses. Parity checks these bytes
+// against the scalar consumer's quotation of the linked v33 inputs.
+priv fn bir_base(external: bool) -> PublicFrame {
+    let rows = [WireRow { op: 0 }, WireRow { op: 2 }, WireRow { op: 7 }, WireRow { op: 9 },
+        WireRow { op: 15, a: 1 }, WireRow { op: 10, a: 3, b: if external { 4 } else { 2 } }]
+    let nodes: Vec<Descriptor> = []
+    for r in rows { nodes.push(Descriptor { row: r }) }
+    let grants: Vec<Permit> = []
+    if external { grants.push(Permit { statement: 4, identity: 1 }) }
+    PublicFrame { nodes: move nodes, grants: move grants, domain: 2, observation: 5, subject: 1 }
+}
+
+priv fn bir_pair(external: bool, low: bool, high: bool) -> PublicFrame {
+    let base = bir_base(external)
+    let nodes: Vec<Descriptor> = []
+    for i in 0..base.nodes.len() {
+        nodes.push(Descriptor { row: base.nodes[i].row, reuse: .Some(i.to_u32()) })
+    }
+    let l = if low { 8u16 } else { 10u16 }
+    let h = if high { 9u16 } else { 11u16 }
+    for r in [
+        WireRow { op: 2, a: 1, b: 1 }, WireRow { op: 9 },
+        WireRow { op: 1 }, WireRow { op: 1, a: 1 }, WireRow { op: 1, a: 2 }, WireRow { op: 1, a: 3 },
+        WireRow { op: 9, a: 8, b: l }, WireRow { op: 9, a: 9, b: h },
+        WireRow { op: 2, a: 8, b: 9 }, WireRow { op: 2, a: l, b: h },
+        WireRow { op: 9, a: 14, b: 15 }, WireRow { op: 10, a: 7, b: 16 },
+        WireRow { op: 10, a: 5, b: 17 },
+    ] { nodes.push(Descriptor { row: r }) }
+    PublicFrame { nodes: move nodes, grants: [Permit { statement: 5, identity: 1, source: 1 }],
+                  domain: 2, observation: 18, subject: 6 }
+}
+
+@derive(Copy)
+struct BirCase { pair: bool, external: bool, low: bool = true, high: bool = true }
+
+fn BirCase.modules(c: BirCase) -> Vec<PublicModule> {
+    let modules: Vec<PublicModule> = [PublicModule { frames: [bir_base(c.external)] }]
+    if c.pair { modules.push(PublicModule { deps: [0], frames: [bir_pair(c.external, c.low, c.high)] }) }
+    move modules
+}
+
+test "A different low or high observation column invalidates the Pair congruence" {
+    for low in [false, true] {
+        for high in [false, true] {
+            let c = BirCase { pair: true, external: false, low, high }
+            let .Some(j) = encode_job(advance_subject(), c.modules())
+                else { fail std.Malformed { at: 0 } }
+            assert emit_graph(1184,j,c.modules()).is_some() == (low && high)
+        }
+    }
+}
+
+test "Emitted Base and Pair proofs preserve the exact provider leaf and both totality checks" {
+    let subject = advance_subject()
+    let leaf = expected_leaf(0,0,1,4)
+    for pair in [false,true] {
+        let c = BirCase { pair, external: true }
+        let modules = c.modules()
+        let ticks = if pair { 1221u64 } else { 56 }
+        let j = encode_job(subject,modules) ?? fail std.Malformed { at: 0 }
+        let x = emit_graph(ticks,j,modules) ?? fail std.Malformed { at: 1 }
+        assert check_graph(ticks,x.pin.view_of(),x.proof.view_of()) == .Accepted([leaf])
+        assert check_job(j,subject,ticks,x.pin.view_of(),x.proof.view_of(),|l| l == leaf) == .Accepted([leaf])
+        assert check_job(j,subject,ticks,x.pin.view_of(),x.proof.view_of(),|_l| false) == .Refused
+        assert emit_graph(ticks-1,j,modules) is .None
+        let owner = if pair { 1u64 } else { 0 }
+        let total = if pair { 7u64 } else { 3 }
+        modules[owner].frames[0].nodes[total].row.a = 1
+        let bad = encode_job(subject,modules) ?? fail std.Malformed { at: 2 }
+        assert emit_graph(ticks,bad,modules) is .None
+        assert check_graph(ticks,bad.consumer_pin.view_of(),x.proof.view_of()) == .Refused
+    }
+}
+
+test "Both arms of the locked advance branch must establish the same observation" {
+    let nodes: Vec<Descriptor> = []
+    for row in [WireRow { op: 0 },WireRow { op: 2 },WireRow { op: 1 },
+                WireRow { op: 5, a: 2, b: 1 },WireRow { op: 9, a: 3 },
+                WireRow { op: 1, a: 1 },WireRow { op: 9, a: 5 },WireRow { op: 9, a: 5, b: 1 },
+                WireRow { op: 10, a: 4, b: 6 },WireRow { op: 10, a: 7, b: 4 },
+                WireRow { op: 11, a: 8, b: 9 }] {
+        nodes.push(Descriptor { row })
+    }
+    let f = PublicFrame { nodes: move nodes, subject: 1, domain: 10, observation: 4 }
+    let m: Vec<PublicModule> = [PublicModule { frames: [move f] }]
+    let j = encode_job(advance_subject(),m) ?? fail std.Malformed { at: 0 }
+    let x = emit_graph(WORK_CAP,j,m) ?? fail std.Malformed { at: 1 }
+    assert check_job(j,j.expected,WORK_CAP,x.pin.view_of(),x.proof.view_of(),|_l| false) == .Accepted([])
+    m[0].frames[0].nodes[9].row.b = 6
+    let bad = encode_job(advance_subject(),m) ?? fail std.Malformed { at: 2 }
+    assert emit_graph(WORK_CAP,bad,m) is .None
+    assert check_graph(WORK_CAP,bad.consumer_pin.view_of(),x.proof.view_of()) == .Refused
+}

@@ -1,9 +1,9 @@
 namespace oath.proof
 
 test "hexadecimal naturals use the ordinary numeric elaborator" {
-    let c = elaborate("theorem exact -> 0x2a == 42 { refl } theorem top -> 0X40 == 64 { refl }")?
+    let c = elaborate("theorem exact -> 0x2_a == 4_2 { refl } theorem top -> 0X40 == 64 { refl }")?
     c.check()?
-    for bad in ["0x", "0xfg", "0x10000000000000000", "0x41"] {
+    for bad in ["0x", "0xfg", "0x10000000000000000", "0x41", "0x_1", "1__0", "1_", "0X4_", "6_5"] {
         assert (try elaborate("def n -> Nat { $bad }")) is .Err
     }
 }

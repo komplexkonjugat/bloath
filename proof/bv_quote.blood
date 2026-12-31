@@ -150,6 +150,11 @@ priv fn Elab.bv_node(mut e: Elab, id: u32, mut view: WordView, depth: u64) -> Qu
 {
     let same = Quoted { value: id }
     let .App { callee, argument } = e.k.at(id) else { return same }
+    if e.radix_form(id) is .Some(r) && r.number() is .Some &&
+        (e.slots.contains("suffix.ones_more") || e.slots.contains("normalize.mask_step")) {
+        let path = e.radix_path(id,r)?
+        return Quoted { value: path.right, path: .Some(path.proof) }
+    }
     if e.k.at(callee) is .Lam { domain, body } {
         let scalar = e.k.at(domain) is .Const(.Nat)
         let a = if scalar { e.bv_quote(argument,mut view,depth)? } else { e.bv_operator(argument)? }

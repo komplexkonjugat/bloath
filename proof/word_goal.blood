@@ -16,6 +16,7 @@ fn Elab.spine(e: Elab, id: u32) -> Spine fails { Diagnostic } {
     }
     args.reverse()
     if e.k.at(head) is .Const(.Id) { return Spine { name: "==", args } }
+    if e.k.at(head) is .Const(.Succ) { return Spine { name: "Succ", args } }
     let .Global(slot) = e.k.at(head) else { fail bad }
     let key = e.globals.get_cloned(slot.to_u64()) ?? fail bad
     let name = match key {
@@ -36,7 +37,7 @@ fn Elab.spine(e: Elab, id: u32) -> Spine fails { Diagnostic } {
 
 // Small source numerals are still unary. Only the exact checked digit
 // slots can be decoded as binary constructors. Never expand their values.
-fn Elab.word_number(e: Elab, id: u32) -> Option<u64> {
+fn Elab.word_literal(e: Elab, id: u32) -> Option<u64> {
     let slot = e.digits ?? return .None
     let t = id
     let n = 0u64
@@ -59,24 +60,98 @@ fn Elab.word_number(e: Elab, id: u32) -> Option<u64> {
     if e.k.at(t) is .Const(.Zero) { .Some(n) } else { .None }
 }
 
+// Recognize radix notation by resolved declaration, without evaluating
+// addition or the natural eliminator. Keep 2^64 as a width when it is
+// the strict upper bound or divisor; it is never a u64 data literal.
+@derive(Copy)
+struct RadixForm { width: u64, ones: bool, successor: bool }
+
+fn Elab.radix_form(e: Elab, id: u32) -> Option<RadixForm> {
+    let op = e.spine(id) ?? return .None
+    let successor = op.name == "Succ"
+    if successor && op.args.len() == 1 { op = e.spine(op.args[0]) ?? return .None }
+    if op.args.len() != 1 { return .None }
+    let ones = op.name == "capacity.capacity"
+    if !ones && (successor || op.name != "capacity.pow2") { return .None }
+    let width = e.word_literal(op.args[0]) ?? return .None
+    if width > 64 { return .None }
+    .Some(RadixForm { width, ones, successor })
+}
+
+fn RadixForm.number(r: RadixForm) -> Option<u64> {
+    if r.ones && !r.successor { return .Some(mask(r.width)) }
+    if r.width == 64 { return .None }
+    .Some(1u64 << r.width)
+}
+
+fn Elab.word_number(e: Elab, id: u32) -> Option<u64> {
+    if e.word_literal(id) is .Some(n) { return .Some(n) }
+    let r = e.radix_form(id) ?? return .None
+    r.number()
+}
+
+// A numeric hint alone cannot change a symbolic operand or an interval
+// endpoint. Produce a path from the actual term to its binary spelling.
+fn Elab.radix_path(mut e: Elab, id: u32, r: RadixForm) -> Path fails { Diagnostic, oath.core.Refusal } {
+    let d = Recipe { at: e.at, limit: oath.core.MAX_NODES }
+    let ones = r.ones && !r.successor
+    let (n,h) = if e.slots.contains("normalize.mask_step") { d.radix(r.width,ones)? }
+                else { d.bv_radix(r.width,ones)? }
+    let right = e.binary(e.digits ?? fail oath.core.Refusal.Malformed,n)?
+    let carrier = e.k.emit(.Const(.Nat))?
+    let proof = e.recipe_term(d,h)?
+    if r.successor {
+        let arg = e.spine(id)?.args[0]
+        let width = e.spine(arg)?.args[0]
+        let power = e.lemma("capacity.pow2",[width])?
+        let eq = e.lemma("capacity.capacity_power",[width])?
+        let back = e.symmetry(Path { carrier, left: power, right: id, proof: eq })?
+        proof = e.lemma("radix.word_eq",[id,power,right,back.term,proof])?
+    }
+    Path { carrier, left: id, right, proof }
+}
+
+// Recognize the source operations of Recipe.reduce_word before committing
+// by_bv to a word proof. Other globals may belong to a symbolic fold.
+priv fn Spine.word_operation(s: Spine) -> bool {
+    match s.name {
+        "Succ" | "capacity.capacity" | "capacity.pow2" => s.args.len() == 1
+        "addition.add" | "product.mul" | "unsigned.sub" | "unsigned.quotient" | "unsigned.remainder" |
+        "words.shr" | "words.narrow" | "normalize.bnot" => s.args.len() == 2
+        "words.band" | "words.bor" | "normalize.bxor" | "words.shl" | "lanes.join" | "radix.slice_bits" =>
+            s.args.len() == 3
+        _ => false
+    }
+}
+
 priv fn Elab.word_expr(mut e: Elab, mut g: WordGoal, id: u32, variable: Option<u32>, depth: u64) -> u64
     fails { Diagnostic, oath.core.Refusal }
 {
     e.walk(depth)?
     if g.nodes.len() >= oath.core.MAX_SOURCE { fail problem(e.at,"limit","word expression too large") }
-    let node = if e.word_number(id) is .Some(n) { WordExpr { op: "literal", number: n } }
+    let node = if e.word_literal(id) is .Some(n) {
+        let binary = if e.k.at(id) is .App { callee, .. } { e.k.at(callee) is .Global(_) } else { false }
+        WordExpr { op: if binary { "binary" } else { "literal" }, number: n }
+    }
     else if e.k.at(id) is .Var(i) && variable == .Some(i) { WordExpr { op: "index" } }
     else {
         let s = e.spine(id)?
+        if !s.word_operation() { fail problem(e.at,"arithmetic","unsupported word operation: ${s.name}") }
         let args: Vec<u64> = []
-        for arg in s.args { args.push(e.word_expr(mut g,arg,variable,depth+1)?) }
-        WordExpr { op: s.name.clone(), args }
+        if (s.name is "unsigned.quotient" | "unsigned.remainder") &&
+            e.radix_form(s.args[1]) is .Some(r) && (r.successor || !r.ones) {
+            args.push(e.word_expr(mut g,s.args[0],variable,depth+1)?)
+            WordExpr { op: s.name.clone(), args, number: r.width, power: !r.ones }
+        } else {
+            for arg in s.args { args.push(e.word_expr(mut g,arg,variable,depth+1)?) }
+            WordExpr { op: s.name.clone(), args }
+        }
     }
     g.nodes.push(move node)
     g.nodes.len()-1
 }
 
-priv fn Elab.word_goal(mut e: Elab, ty: u32, width: u64, variable: Option<u32> = .None)
+fn Elab.word_goal(mut e: Elab, ty: u32, width: u64, variable: Option<u32> = .None)
     -> WordGoal fails { Diagnostic, oath.core.Refusal }
 {
     if width == 0 || width > 64 { fail problem(e.at,"arithmetic","word width must be between 1 and 64") }
@@ -97,6 +172,10 @@ priv fn Elab.word_goal(mut e: Elab, ty: u32, width: u64, variable: Option<u32> =
         if g.relation == "Lt" && (try e.spine(args[1])) is .Ok(r) && r.name == "capacity.pow2" && r.args.len() == 1 {
             g.relation = "bound"
             g.right = e.word_expr(mut g,r.args[0],variable,0)?
+        } else if g.relation == "Lt" && e.radix_form(args[1]) is .Some(radix) && radix.successor {
+            g.relation = "modulus"
+            g.right = g.nodes.len()
+            g.nodes.push(WordExpr { op: "literal", number: radix.width })
         } else { g.right = e.word_expr(mut g,args[1],variable,0)? }
     } else { fail bad }
     g
@@ -112,6 +191,27 @@ fn Elab.by_word(mut e: Elab, at: Position, goal: Option<u32>, width: u64 = 64) -
     e.emit_recipe(d,root)?
 }
 
+// Bridge the binary radix proof to the literal used by Recipe.interval at
+// Nat, before transporting the whole interval under its dependent binders.
+priv fn Elab.endpoint(mut e: Elab, source: u32, n: u64) -> Option<Path> fails { Diagnostic, oath.core.Refusal } {
+    if e.radix_form(source) is .Some(r) {
+        let path = e.radix_path(source,r)?
+        let proof = e.symmetry(path)?.term
+        let left = path.right
+        if n <= 64 {
+            left = e.literal(n)?
+            proof = e.lemma("radix.word_eq",[left,path.right,source,e.same_nat(left)?,proof])?
+        }
+        return .Some(Path { carrier: path.carrier, left, right: source, proof })
+    }
+    // An explicit bit expression may spell even a small index in binary.
+    if n <= 64 && e.k.at(source) is .App { callee, .. } && e.k.at(callee) is .Global(_) {
+        let left = e.literal(n)?
+        return .Some(Path { carrier: e.k.emit(.Const(.Nat))?, left, right: source, proof: e.same_nat(left)? })
+    }
+    .None
+}
+
 fn Elab.by_finite(mut e: Elab, at: Position, goal: Option<u32>) -> Typed fails { Diagnostic, oath.core.Refusal } {
     let bad = problem(at,"goal","expected `forall(x: Nat) -> Lt(x,n) -> ...` or `Interval(lo,hi,fn(x) => ...)`")
     let ty = goal ?? fail bad
@@ -120,31 +220,42 @@ fn Elab.by_finite(mut e: Elab, at: Position, goal: Option<u32>) -> Typed fails {
         if op.name == "loops.EqualRuns" { return e.finite_runs(range)? }
     }
     let below = e.k.at(ty) is .Pi { .. }
-    let (lo,hi,predicate,g) = if e.k.at(ty) is .Pi { domain, body } {
+    let (start,end,predicate,g) = if e.k.at(ty) is .Pi { domain, body } {
         if !(e.k.at(domain) is .Const(.Nat)) { fail bad }
         let .Pi { domain: guard, body: result } = e.k.at(body) else { fail bad }
         let bound = e.spine(guard)?
         if bound.name != "order.Lt" || bound.args.len() != 2 || !(e.k.at(bound.args[0]) is .Var(0)) { fail bad }
-        let n = e.word_number(bound.args[1]) ?? fail bad
         // Only the index may occur in the closed arithmetic predicate.
         // Quotation rejects uses of the bound proof before dropping it.
         let formula = e.word_goal(result,64,.Some(1))?
         let z = e.k.emit(.Const(.Zero))?
         let p = e.k.emit(.Lam { domain, body: e.subst(result,z)? })?
-        (0u64,n,p,move formula)
+        (z,bound.args[1],p,move formula)
     } else {
         let range = e.spine(ty)?
         if range.name != "normalize.Interval" || range.args.len() != 3 { fail bad }
-        let a = e.word_number(range.args[0]) ?? fail bad
-        let b = e.word_number(range.args[1]) ?? fail bad
         let p = range.args[2]
         let .Lam { body, .. } = e.k.at(p) else { fail bad }
-        (a,b,p,e.word_goal(body,64,.Some(0))?)
+        (range.args[0],range.args[1],p,e.word_goal(body,64,.Some(0))?)
     }
+    let lo = e.word_number(start) ?? fail bad
+    let hi = e.word_number(end) ?? fail bad
     if hi > lo && hi-lo > oath.core.MAX_SOURCE { fail problem(at,"limit","too many finite cases") }
     let d = Recipe { at, limit: oath.core.MAX_NODES }
     let p = d.put(.Input(0))?
     let root = d.interval(g,p,lo,hi)?
-    if below { root = d.use("normalize.below",[d.num(hi)?,p,root])? }
-    e.emit_recipe(d,root,[predicate])?
+    let term = e.recipe_term(d,root,[predicate])?
+    // Transport only the changed endpoint. The original predicate (which
+    // may mention the same constant) stays fixed throughout the split.
+    let lower = e.endpoint(start,lo)?
+    let left = if lower is .Some(p) { p.left } else { start }
+    for upper in [true,false] {
+        let change = (if upper { e.endpoint(end,hi)? } else { lower }) ?? continue
+        let y = e.k.emit(.Var(0))?
+        let fiber = e.lemma("normalize.Interval",[if upper { e.lift(left,1)? } else { y },
+            if upper { y } else { e.lift(end,1)? },e.lift(predicate,1)?])?
+        term = e.transport(change,fiber,term)?.term
+    }
+    if below { term = e.lemma("normalize.below",[end,predicate,term])? }
+    Typed { term, ty: e.k.infer(term,0)? }
 }

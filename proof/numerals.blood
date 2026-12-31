@@ -17,13 +17,13 @@ fn Elab.machine(mut e: Elab, owner: str) fails { Diagnostic } {
 }
 
 fn Elab.binary(mut e: Elab, slot: u32, n: u64) -> u32 fails { oath.core.Refusal } {
-    let term = e.k.emit(.Const(.Zero))?
-    let bits = [e.k.emit(.Global(slot))?,e.k.emit(.Global(slot+1))?]
-    let v = n
-    let size = 0u64
-    while v > 0 { v /= 2; size += 1 }
-    for i in 0..size { term = e.call(bits[(n >> (size-1-i)) & 1],term)? }
-    term
+    let digits = Digits { slot }
+    digits.num(mut e,n)?
+}
+
+fn Elab.literal(mut e: Elab, n: u64) -> u32 fails { oath.core.Refusal } {
+    let digits = Digits { slot: e.digits ?? fail oath.core.Refusal.Malformed }
+    digits.literal(mut e,n)?
 }
 
 fn numerical(name: str) -> bool {
@@ -32,14 +32,24 @@ fn numerical(name: str) -> bool {
 
 // The only backend-dependent part of the numeric tactics. Recipe indices
 // refer strictly backwards. The result carries no producer-supplied type.
-priv struct Digits { slot: u32, cache: Map<u64,u32> = Map.new(), small: Vec<u32> = [] }
+priv struct Digits {
+    slot: u32
+    bits: Vec<u32> = []
+    cache: Map<u64,u32> = Map.new()
+    small: Vec<u32> = []
+}
 
+// One application per significant bit, with the same two global slots
+// for the entire certificate. Partial results share their high prefixes.
 priv fn Digits.num(mut d: Digits, mut e: Elab, n: u64) -> u32 fails { oath.core.Refusal } {
     if d.cache.get_cloned(n) is .Some(id) { return id }
     let result = if n == 0 { e.k.emit(.Const(.Zero))? } else {
         let a = d.num(mut e,n/2)?
-        let bit = e.k.emit(.Global(d.slot+(n%2).to_u32()))?
-        e.call(bit,a)?
+        if d.bits.len() == 0 {
+            d.bits.push(e.k.emit(.Global(d.slot))?)
+            d.bits.push(e.k.emit(.Global(d.slot+1))?)
+        }
+        e.call(d.bits[n%2],a)?
     }
     d.cache.insert(n,result)
     result
@@ -59,6 +69,7 @@ priv fn Digits.literal(mut d: Digits, mut e: Elab, n: u64) -> u32 fails { oath.c
 }
 
 fn Elab.lemma(mut e: Elab, name: str, args: Vec<u32>) -> u32 fails { Diagnostic, oath.core.Refusal } {
+    if name == "Succ" { return e.builtin(.Succ,args)? }
     let key = name.clone()
     if e.machine_owner is .Some(owner) {
         for i in 0..name.len {

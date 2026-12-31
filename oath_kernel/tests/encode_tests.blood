@@ -1,0 +1,63 @@
+namespace oath_kernel
+
+// The locked phase-zero clause from the sampled advance edit. Export
+// the external contract, then demand it by a dependency in a new module.
+fn locked_frame(importing: bool) -> PublicFrame {
+    let rows = [WireRow { op: 0 }, WireRow { op: 2 }, WireRow { op: 15, a: 1 }, WireRow { op: 7 }]
+    let nodes: Vec<Descriptor> = []
+    for i in 0..rows.len() {
+        nodes.push(Descriptor { row: rows[i], reuse: if importing { .Some(i.to_u32()) } else { .None } })
+    }
+    let grant = Permit { statement: 2, identity: 1, source: if importing { 1 } else { 0 } }
+    PublicFrame { nodes: move nodes, grants: [grant], domain: 3, observation: 2, subject: 1 }
+}
+
+fn locked_log() -> Vec<WireRow> { [WireRow { op: 32, a: 3, b: 2 }, WireRow { op: 31 }] }
+
+fn locked_modules() -> Vec<PublicModule> {
+    [PublicModule { frames: [locked_frame(false)] },
+     PublicModule { deps: [0], frames: [locked_frame(true)] }]
+}
+
+test "Encode the locked advance grant and demand it through an earlier module" {
+    let s = advance_subject()
+    s.external_policy = std.bytes.of_str("advance: locked phase zero")
+    let .Some(job) = encode_job(s, locked_modules()) else { fail std.Malformed { at: 0 } }
+    let .Some(a) = encode_graph(WORK_CAP, job, [locked_log(), locked_log()]) else { fail std.Malformed { at: 1 } }
+    let want = expected_leaf(0, 0, 1, 2)
+    assert a.pin.view_of()[0..4] == [71, 3, 2, 0]
+    assert a.pin.view_of()[14..16] == [83, 2]
+    assert a.pin[94] == 0 && a.pin[189] == 15
+    assert a.pin.view_of()[190..208] == [0,0,0,0, 1,0,0,0, 2,0,0,0, 3,0,0,0, 1,0]
+    assert job.root.view_of() == a.pin.view_of()[111..189]
+    assert a.proof.len() == 56 && a.proof[0] == 2 && a.proof[28] == 2
+    assert check_job(job, s, WORK_CAP, a.pin.view_of(), a.proof.view_of(), |l| l == want) == .Accepted([want])
+    assert check_job(job, s, WORK_CAP, a.pin.view_of(), a.proof.view_of(), |_l| false) == .Refused
+    let cert: Vec<u8> = [80, 2, 6, 0]
+    cert.push_bytes(a.pin.view_of()[14..94])
+    cert.push_bytes(a.proof.view_of()[2..28])
+    assert check_frame(a.pin.view_of()[14..94], cert.view_of(), 8) == .Conditional(1)
+    for version in [CODEC_C, CODEC_D] {
+        let .Some(b) = pack_graph(version, WORK_CAP, a.pin.view_of(), a.proof.view_of()) else { fail std.Malformed { at: 2 } }
+        assert expand_graph(WORK_CAP, b.pin.view_of(), b.proof.view_of()) == .Some(a.clone())
+    }
+    assert encode_graph(WORK_CAP, job, [locked_log()]).is_none()
+    assert encode_graph(0, job, [locked_log(), locked_log()]).is_none()
+}
+
+test "The public encoder refuses bad identities, descriptor aliases and ports" {
+    for i in 0..5 {
+        let m = locked_modules()
+        match i {
+            0 => m[1].frames[0].nodes[2].reuse = .Some(1)
+            1 => m[1].frames[0].grants[0].source = 2
+            2 => m[1].frames[0].subject = 3
+            3 => m[1].deps.clear()
+            _ => m[0].frames[0].nodes[0].reuse = .Some(0)
+        }
+        assert encode_job(advance_subject(), m).is_none()
+    }
+    let q = locked_log()
+    q[1].b = 1
+    assert encode_payloads([move q]).is_none()
+}
