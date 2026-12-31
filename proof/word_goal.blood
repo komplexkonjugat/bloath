@@ -90,6 +90,27 @@ fn Elab.word_number(e: Elab, id: u32) -> Option<u64> {
     r.number()
 }
 
+// A numeric hint alone cannot change a symbolic operand or an interval
+// endpoint. Produce a path from the actual term to its binary spelling.
+fn Elab.radix_path(mut e: Elab, id: u32, r: RadixForm) -> Path fails { Diagnostic, oath.core.Refusal } {
+    let d = Recipe { at: e.at, limit: oath.core.MAX_NODES }
+    let ones = r.ones && !r.successor
+    let (n,h) = if e.slots.contains("normalize.mask_step") { d.radix(r.width,ones)? }
+                else { d.bv_radix(r.width,ones)? }
+    let right = e.binary(e.digits ?? fail oath.core.Refusal.Malformed,n)?
+    let carrier = e.k.emit(.Const(.Nat))?
+    let proof = e.recipe_term(d,h)?
+    if r.successor {
+        let arg = e.spine(id)?.args[0]
+        let width = e.spine(arg)?.args[0]
+        let power = e.lemma("capacity.pow2",[width])?
+        let eq = e.lemma("capacity.capacity_power",[width])?
+        let back = e.symmetry(Path { carrier, left: power, right: id, proof: eq })?
+        proof = e.lemma("radix.word_eq",[id,power,right,back.term,proof])?
+    }
+    Path { carrier, left: id, right, proof }
+}
+
 priv fn Elab.word_expr(mut e: Elab, mut g: WordGoal, id: u32, variable: Option<u32>, depth: u64) -> u64
     fails { Diagnostic, oath.core.Refusal }
 {
@@ -104,9 +125,9 @@ priv fn Elab.word_expr(mut e: Elab, mut g: WordGoal, id: u32, variable: Option<u
         let s = e.spine(id)?
         let args: Vec<u64> = []
         if (s.name is "unsigned.quotient" | "unsigned.remainder") && s.args.len() == 2 &&
-            e.radix_form(s.args[1]) is .Some(r) && r.successor {
+            e.radix_form(s.args[1]) is .Some(r) && (r.successor || !r.ones) {
             args.push(e.word_expr(mut g,s.args[0],variable,depth+1)?)
-            WordExpr { op: s.name.clone(), args, number: r.width }
+            WordExpr { op: s.name.clone(), args, number: r.width, power: !r.ones }
         } else {
             for arg in s.args { args.push(e.word_expr(mut g,arg,variable,depth+1)?) }
             WordExpr { op: s.name.clone(), args }
@@ -116,7 +137,7 @@ priv fn Elab.word_expr(mut e: Elab, mut g: WordGoal, id: u32, variable: Option<u
     g.nodes.len()-1
 }
 
-priv fn Elab.word_goal(mut e: Elab, ty: u32, width: u64, variable: Option<u32> = .None)
+fn Elab.word_goal(mut e: Elab, ty: u32, width: u64, variable: Option<u32> = .None)
     -> WordGoal fails { Diagnostic, oath.core.Refusal }
 {
     if width == 0 || width > 64 { fail problem(e.at,"arithmetic","word width must be between 1 and 64") }
@@ -137,6 +158,10 @@ priv fn Elab.word_goal(mut e: Elab, ty: u32, width: u64, variable: Option<u32> =
         if g.relation == "Lt" && (try e.spine(args[1])) is .Ok(r) && r.name == "capacity.pow2" && r.args.len() == 1 {
             g.relation = "bound"
             g.right = e.word_expr(mut g,r.args[0],variable,0)?
+        } else if g.relation == "Lt" && e.radix_form(args[1]) is .Some(radix) && radix.successor {
+            g.relation = "modulus"
+            g.right = g.nodes.len()
+            g.nodes.push(WordExpr { op: "literal", number: radix.width })
         } else { g.right = e.word_expr(mut g,args[1],variable,0)? }
     } else { fail bad }
     g
@@ -160,31 +185,46 @@ fn Elab.by_finite(mut e: Elab, at: Position, goal: Option<u32>) -> Typed fails {
         if op.name == "loops.EqualRuns" { return e.finite_runs(range)? }
     }
     let below = e.k.at(ty) is .Pi { .. }
-    let (lo,hi,predicate,g) = if e.k.at(ty) is .Pi { domain, body } {
+    let (start,end,predicate,g) = if e.k.at(ty) is .Pi { domain, body } {
         if !(e.k.at(domain) is .Const(.Nat)) { fail bad }
         let .Pi { domain: guard, body: result } = e.k.at(body) else { fail bad }
         let bound = e.spine(guard)?
         if bound.name != "order.Lt" || bound.args.len() != 2 || !(e.k.at(bound.args[0]) is .Var(0)) { fail bad }
-        let n = e.word_number(bound.args[1]) ?? fail bad
         // Only the index may occur in the closed arithmetic predicate.
         // Quotation rejects uses of the bound proof before dropping it.
         let formula = e.word_goal(result,64,.Some(1))?
         let z = e.k.emit(.Const(.Zero))?
         let p = e.k.emit(.Lam { domain, body: e.subst(result,z)? })?
-        (0u64,n,p,move formula)
+        (z,bound.args[1],p,move formula)
     } else {
         let range = e.spine(ty)?
         if range.name != "normalize.Interval" || range.args.len() != 3 { fail bad }
-        let a = e.word_number(range.args[0]) ?? fail bad
-        let b = e.word_number(range.args[1]) ?? fail bad
         let p = range.args[2]
         let .Lam { body, .. } = e.k.at(p) else { fail bad }
-        (a,b,p,e.word_goal(body,64,.Some(0))?)
+        (range.args[0],range.args[1],p,e.word_goal(body,64,.Some(0))?)
     }
+    let lo = e.word_number(start) ?? fail bad
+    let hi = e.word_number(end) ?? fail bad
     if hi > lo && hi-lo > oath.core.MAX_SOURCE { fail problem(at,"limit","too many finite cases") }
     let d = Recipe { at, limit: oath.core.MAX_NODES }
     let p = d.put(.Input(0))?
     let root = d.interval(g,p,lo,hi)?
-    if below { root = d.use("normalize.below",[d.num(hi)?,p,root])? }
-    e.emit_recipe(d,root,[predicate])?
+    let term = e.recipe_term(d,root,[predicate])?
+    // Transport only the changed endpoint. The original predicate (which
+    // may mention the same constant) stays fixed throughout the split.
+    let left = start
+    if e.radix_form(start) is .Some { left = e.binary(e.digits ?? fail bad,lo)? }
+    for upper in [true,false] {
+        let source = if upper { end } else { start }
+        let r = e.radix_form(source) ?? continue
+        let path = e.radix_path(source,r)?
+        let back = e.symmetry(path)?
+        let change = Path { carrier: path.carrier, left: path.right, right: source, proof: back.term }
+        let y = e.k.emit(.Var(0))?
+        let fiber = e.lemma("normalize.Interval",[if upper { left } else { y },
+            if upper { y } else { end },e.lift(predicate,1)?])?
+        term = e.transport(change,fiber,term)?.term
+    }
+    if below { term = e.lemma("normalize.below",[end,predicate,term])? }
+    Typed { term, ty: e.k.infer(term,0)? }
 }
