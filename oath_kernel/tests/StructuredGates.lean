@@ -2,10 +2,9 @@ import OathKernel
 
 /- From lean/ after lake build OathKernel:
      lake env lean -s65536 --run ../oath_kernel/tests/StructuredGates.lean
-   On trees predating the slots_of release example, pass its source
-   directory as the sole argument to include those two source bodies in
-   the differential. All five normalized jobs always run. No attachments
-   are read. Only the temporary native driver has a filesystem capability. -/
+   Compare all five normalized jobs with the checked-in source pairs.
+   No proof attachments are read. Only the temporary native driver
+   has a filesystem capability. -/
 open OathKernel OathKernel.Synth OathKernel.GraphCheck
 
 private def driver := r#"
@@ -23,13 +22,13 @@ fn save(id: u64, p: CutPlan, price: (u64,u64,u64)) -> bool needs { std.sys.Fs } 
     true
 }
 
-fn actual(k: Example, x: u64) -> Option<(u64,u64)> {
+fn actual(k: Example, x: u64) -> (u64,u64) {
     match k {
-        .Ilog => .Some((old_ilog(x),new_ilog(x)))
-        .Varint => .Some((old_pb_varint_len(x),new_pb_varint_len(x)))
-        .Value => .Some((old_value_size(x),new_value_size(x)))
-        .Samples => .Some((old_frame_samples(x.to_u8()),new_frame_samples(x.to_u8())))
-        .Slots => SLOT_BODY
+        .Ilog => (old_ilog(x),new_ilog(x))
+        .Varint => (old_pb_varint_len(x),new_pb_varint_len(x))
+        .Value => (old_value_size(x),new_value_size(x))
+        .Samples => (old_frame_samples(x.to_u8()),new_frame_samples(x.to_u8()))
+        .Slots => (old_slots_of(x),new_slots_of(x))
     }
 }
 
@@ -58,18 +57,18 @@ fn fixtures() -> u8 needs { std.sys.Fs } fails { std.sys.IoError } {
             id += 1
         }
     }
+    let classes = 0u64
     for k in examples() {
         let p = normalized(k) ?? return 3
-        if HAS_SLOTS || !(k is .Slots) {
-            for i in 0..k.classes() {
-                let x = k.input(i)
-                let observed = actual(k,x) ?? return 4
-                if k.evaluate(x) != .Some(observed) { return 5 }
-            }
+        for i in 0..k.classes() {
+            let x = k.input(i)
+            if k.evaluate(x) != .Some(actual(k,x)) { return 4 }
+            classes += 1
         }
         if !save(id,p,k.price())? { return 6 }
         id += 1
     }
+    if classes != 475 { return 5 }
     let cases = differences() ?? return 7
     for d in cases {
         let plan = d.counterexample() ?? return 8
@@ -89,7 +88,7 @@ fn fixtures() -> u8 needs { std.sys.Fs } fails { std.sys.IoError } {
 pub fn main() -> u8 needs { std.sys.Fs } { fixtures() ?? 12 }
 "#
 
-private def fixtures (dir : System.FilePath) (slots : Option System.FilePath) : IO Unit := do
+private def fixtures (dir : System.FilePath) : IO Unit := do
   let base : System.FilePath := "../oath_kernel"
   for file in ["kernel/check","kernel/compute","kernel/data","kernel/graph","kernel/job",
                "kernel/rules","kernel/substitution","codec","cert","encode","boundary","synth",
@@ -98,11 +97,8 @@ private def fixtures (dir : System.FilePath) (slots : Option System.FilePath) : 
     let target := dir / ((file.replace "/" "_").replace "_tests" "" ++ ".blood")
     IO.FS.writeBinFile target (← IO.FS.readBinFile (base / (file ++ ".blood")))
   let ecosystem : System.FilePath := "../release-examples/ecosystem"
-  let slotsPath := slots.getD (ecosystem / "slots_of")
-  let hasSlots := slots.isSome || (← slotsPath.pathExists)
   for folder in ["ilog","varint_len","value_size","frame_samples","slots_of"] do
-    if folder == "slots_of" && !hasSlots then continue
-    let path := if folder == "slots_of" then slotsPath else ecosystem / folder
+    let path := ecosystem / folder
     let entry := if folder == "varint_len" then "pb_varint_len" else folder
     for (role,file) in [("old","reference"),("new",folder)] do
       let text ← IO.FS.readFile (path / (file ++ ".blood"))
@@ -113,16 +109,13 @@ private def fixtures (dir : System.FilePath) (slots : Option System.FilePath) : 
       IO.FS.writeFile (dir / s!"{role}_{entry}.blood") body
   IO.FS.writeFile (dir / "package.blood")
     "Package { name: \"structured_cuts\", version: \"0.9.0\", toolchain: \"0.0.28\", caps: [.Fs] }\n"
-  let slotBody := if hasSlots then ".Some((old_slots_of(x),new_slots_of(x)))" else ".None"
-  IO.FS.writeFile (dir / "main.blood")
-    ((driver.replace "SLOT_BODY" slotBody).replace "HAS_SLOTS" (toString hasSlots))
+  IO.FS.writeFile (dir / "main.blood") driver
   let r ← IO.FS.withTempDir fun db => IO.Process.output {
     cmd := "blood", args := #["run","oath_kernel.main"], cwd := some dir,
     env := #[("BLOOD_DB",some db.toString)]}
   unless r.exitCode == 0 do
     throw (IO.userError s!"Blood differential ({r.exitCode}): {r.stdout}{r.stderr}")
-  IO.println (if hasSlots then "Source comparisons: 475 classes across five source pairs"
-    else "Source comparisons: 418 classes across four source pairs; slots_of normalized only")
+  IO.println "Source comparisons: 475 classes across five source pairs"
 
 private def loadBytes (dir : System.FilePath) (id : Nat) (suffix : String) : IO Bytes := do
   return (← IO.FS.readBinFile (dir / s!"{id}.{suffix}")).data.toList
@@ -270,12 +263,8 @@ private def distinguish (dir : System.FilePath) : IO Unit := do
         (packD workCap s (.column true ps)).isNone do throw (IO.userError s!"mutation {i}")
   IO.println "Refused: 14 differing outcomes, 5 altered classes, 21 subject edits, 4 equal-pin swaps, 21 short budgets"
 
-def main (args : List String) : IO Unit := IO.FS.withTempDir fun dir => do
-  let slots ← match args with
-    | [] => pure none
-    | [path] => pure (some (System.FilePath.mk path))
-    | _ => throw (IO.userError "expected at most one slots_of source directory")
-  fixtures dir slots
+def main : IO Unit := IO.FS.withTempDir fun dir => do
+  fixtures dir
   boundary dir
   framing dir
   structured dir
