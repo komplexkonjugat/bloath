@@ -154,3 +154,22 @@ priv fn structural_wasm(s: Subject) -> Vec<u8> fails { Refusal } {
     file.sized(code.data)
     move file.data
 }
+
+// Count the instructions in the regenerated body, including the final
+// end. No sidecar-provided length or offset is used for decoding.
+priv fn structural_web_index(s: Subject) -> str fails { Refusal } {
+    let data = structural_body(s)?
+    let r = Reader { stage: .Wasm, end: data.len() }
+    want(mut r,data,1)?
+    let _ = uint(mut r,data)?
+    want(mut r,data,0x7e)?
+    let count = 0u64
+    while r.at < r.end {
+        let op = byte(mut r,data)?
+        if op is 3 | 4 { want(mut r,data,0x40)? }
+        else if op is 12 | 16 | 32 | 33 | 35 | 36 { let _ = uint(mut r,data)? }
+        else if op is 65 | 66 { let _ = leb(mut r,data,if op == 65 { 32 } else { 64 },true)? }
+        count += 1
+    }
+    "1:2:$count\n"
+}

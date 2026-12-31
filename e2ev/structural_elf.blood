@@ -143,3 +143,14 @@ priv fn structural_header() -> ImageBytes fails { Refusal } {
         0x74,10,0x31,0xc0,0x41,0x8b,0x12,0x66,0x0f,0xef,0xc0,0xc3,0x0f,0x1f,0x40,0])
     w
 }
+
+// Boundaries of the fixed public wrapper, after exact image comparison.
+priv fn structural_native_index() -> str {
+    let out = ""
+    let pc = 0x2fe0u64
+    for size in [4u64,1,5,1,5,2,2,3,4,1,4] {
+        out.push("$pc:$size\n")
+        pc += size
+    }
+    out
+}

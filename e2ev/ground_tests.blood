@@ -179,7 +179,19 @@ priv fn differential_pair(root: str, example: str, ext: str, bir: [u8], data: [u
         t.measure()?
         if supported { assert t.checked == 2 && t.rejected == 4 }
         else { assert t.checked == 0 && t.rejected == 6 }
-        if example == "varint_len" { reference_controls(mut t,ext)? }
+        if example == "varint_len" {
+            reference_controls(mut t,ext)?
+            let index = if t.web { "1:2:216\n" } else {
+                "12256:4\n12260:1\n12261:5\n12266:1\n12267:5\n12272:2\n12274:2\n12276:3\n12279:4\n12283:1\n12284:4\n"
+            }
+            std.sys.Fs.write_atomic("${t.dir}/index",std.bytes.of_str(index))?
+            t.agree(true,true,true)?
+            t.add("declined.$ext",data)?
+            t.measure()?
+            t.agree(false,true,true)?
+            std.sys.Fs.write_atomic("${t.dir}/index",std.bytes.of_str("1:2:1\n"))?
+            t.agree(true,true,false)?
+        }
     }
 }
 

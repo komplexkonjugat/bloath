@@ -209,19 +209,9 @@ priv fn siblings(old: [u8], new: [u8], entry: u64) fails { Refusal } {
     fail bad
 }
 
-priv fn ground_artifact(d: Delivery, web: bool, bound: BoundWord, hint: Option<str>) fails { Refusal } {
+priv fn ground_llvm(d: Delivery, web: bool, bound: BoundWord, entry: [u8], hint: Option<str>) fails { Refusal } {
     let symbol = d.header[3]
-    let entry = d.bytes(if web { "entry.wasm" } else { "entry.so" })?
     let optimized = d.bytes("optimized.bir")?
-    if d.header[5] == "structural" {
-        if hint.is_some() || d.files.lookup(if web { "declined.wasm" } else { "declined.so" }).is_some() {
-            fail ground_error("unsupported structural retry or sidecar")
-        }
-        let s = decode_bir(optimized)?
-        let expected = if web { structural_wasm(s)? } else { structural_x64(s)? }
-        if expected != entry { fail ground_error("structural image mismatch") }
-        return
-    }
     let index = ""
     if web {
         let baseline = d.bytes("baseline.wasm")?
@@ -247,6 +237,26 @@ priv fn ground_artifact(d: Delivery, web: bool, bound: BoundWord, hint: Option<s
         let _ = compare_pair(optimized,entry,symbol,.X86_64)?
     }
     if hint is .Some(claimed) { if claimed != index { fail ground_error("invalid sidecar") } }
+}
+
+priv fn ground_artifact(d: Delivery, web: bool, bound: BoundWord, hint: Option<str>) fails { Refusal } {
+    let entry = d.bytes(if web { "entry.wasm" } else { "entry.so" })?
+    if d.header[5] == "llvm" {
+        ground_llvm(d,web,bound,entry,hint)?
+        return
+    }
+    let s = decode_bir(d.bytes("optimized.bir")?)?
+    let expected = if web { structural_wasm(s)? } else { structural_x64(s)? }
+    if expected != entry { fail ground_error("structural image mismatch") }
+    if hint is .Some(index) {
+        let actual = if web { structural_web_index(s)? } else { structural_native_index() }
+        if index != actual { fail ground_error("invalid structural sidecar") }
+    }
+    // An offered LLVM object can only be retained when replay declines
+    // it. It is never the object authorized by this structural receipt.
+    if d.files.get_cloned(if web { "declined.wasm" } else { "declined.so" }) is .Some(first) {
+        if (try ground_llvm(d,web,bound,first,.None)).is_ok() { fail ground_error("unexpected retry") }
+    }
 }
 
 priv fn ground_check(args: [str], profile: str, web: bool) -> str needs { std.sys.Fs } fails { Refusal } {
