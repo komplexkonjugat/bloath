@@ -1,0 +1,290 @@
+/// Independent ground replay. The consumer's pin selects all public
+/// inputs, including the delivered image. Only the witness and the Wasm
+/// digest vector come from the delivery alone. Cached calls repeat every
+/// check, and an optional index is always compared with a fresh decode.
+namespace e2ev
+
+priv const NATIVE_INSTALL: str = "Linux x86-64 ELF64 ET_DYN; SysV; MXCSR=1f80; executable text; disjoint stack and TLS; blood_last_trap_code; LLVM=_setjmp; structural=blood_entry; contracted services"
+priv const WEB_INSTALL: str = "wasm32; fresh private memory; LLVM native words, no writable reservation or trap channel; structural i64 words, trap record [0,16), discard poisoned instance; allocator Heap.Contract, exhaustion observable"
+
+priv fn ground_compiler(web: bool) -> str {
+    let target = if web { WEB } else { LINUX }
+    "Blood 0.0.28 c3b7430d145ebedb7248e0b92a86780d14c8c211; BIR v33; $target; cdylib; release -O3; no LTO"
+}
+
+struct Delivery {
+    header: Vec<str>, files: Map<str,Vec<u8>>
+}
+
+fn Delivery.bytes(d: Delivery, name: str) -> Vec<u8> fails { Refusal } {
+    d.files.get_cloned(name) ?? fail ground_error("missing ground input")
+}
+
+fn Delivery.string(d: Delivery, name: str) -> str fails { Refusal } {
+    std.bytes.to_str(d.bytes(name)?) ?? fail ground_error("expected UTF-8")
+}
+
+priv fn directory(dir: str) -> Set<str> needs { std.sys.Fs } fails { Refusal } {
+    let bad = ground_error("bundle directory")
+    if dir == "" || !((std.sys.Fs.lstat(dir) ?? fail bad).kind is .Dir) { fail bad }
+    let paths = std.sys.Fs.list(dir) ?? fail bad
+    if paths.len() == 0 || paths.len() > 532 { fail bad }
+    let names = Set.new<str>()
+    for path in paths { if !names.insert(path.name.clone()) { fail bad } }
+    names
+}
+
+priv fn read_ground(path: str, limit: u64) -> Vec<u8> needs { std.sys.Fs } fails { Refusal } {
+    let data = std.sys.Fs.read_regular_bounded_nofollow(path,limit) ?? fail ground_error("expected bounded regular file")
+    data.into_vec()
+}
+
+priv fn ground_limit(name: str) -> u64 {
+    if name.starts_with("source.") { return 262144 }
+    if name.ends_with(".bir") || name.ends_with(".wasm") { return 4194304 }
+    if name.ends_with(".so") { return 16777216 }
+    match name {
+        "selection" | "batch" => 16384, "oath.hash" => 64, "oath.lock" => 8388608,
+        "statements.ogs" | "proof.ogp" => 4194304, "digests" => 32768, _ => 524288
+    }
+}
+
+priv fn selection(data: [u8], profile: str, web: bool) -> Vec<str> fails { Refusal } {
+    let bad = ground_error("selection")
+    let raw = std.bytes.to_str(data) ?? fail bad
+    let h = raw.split("\n")
+    if (h.pop() ?? fail bad) != "" || h.len() < 8 || h.len() > 519 || h[0] != "$profile-v1" ||
+        !(h[1] is "scalar" | "control" | "numeric" | "aggregate" | "compose") ||
+        (!web && h[1] == "aggregate") || !ground_export(h[3]) || !(h[5] is "llvm" | "structural") ||
+        !(h[6] is "reference" | "safety") { fail bad }
+    let parts = h[2].split(":")
+    if parts.len() > 2 || parts.any(|p| p == "") { fail bad }
+    if h[4] != "" {
+        let widths = h[4].split(",")
+        if widths.len() > 64 { fail bad }
+        for w in widths {
+            if !(w is "8" | "16" | "32" | "64") && !(web && w == "1") { fail bad }
+        }
+    }
+    let names = Set.new<str>()
+    for i in 7..h.len() {
+        let name = h[i]
+        if name.len() > 4096 || name.contains("\0") || !name.ends_with(".blood") ||
+            !names.insert(name.clone()) || name.contains("\\") ||
+            name.split("/").any(|part| part == "" || part == "." || part == "..") { fail bad }
+    }
+    h
+}
+
+// Pin.measure order is independent of the filesystem's directory order.
+// No logical source path from the selection is ever opened.
+priv fn inventory(h: [str], web: bool, declined: bool) -> Vec<str> {
+    let names: Vec<str> = ["selection","toolchain","installation"]
+    for i in 0..h.len-7 { names.push("source.$i") }
+    if h[6] == "reference" {
+        for name in ["oath.lock","oath.hash","reference.bir","statements.ogs"] { names.push(name.clone()) }
+    }
+    for name in ["original.bir","edited.bir","batch","release.bir","optimized.bir"] { names.push(name.clone()) }
+    if web { names.push("baseline.wasm"); names.push("entry.wasm") }
+    else { names.push("entry.so") }
+    if declined { names.push(if web { "declined.wasm" } else { "declined.so" }) }
+    names
+}
+
+priv fn delivery(pin: str, bundle: str, profile: str, web: bool) -> Delivery
+    needs { std.sys.Fs } fails { Refusal }
+{
+    let public = directory(pin)?
+    let supplied = directory(bundle)?
+    let header = read_ground("$pin/selection",16384)?
+    let h = selection(header,profile,web)?
+    let declined = public.contains(if web { "declined.wasm" } else { "declined.so" })
+    let names = inventory(h,web,declined)
+    let shared = names.len()
+    if h[6] == "reference" { names.push("proof.ogp") }
+    else {
+        names.push("safety.plan")
+        if supplied.contains("inferred.plan") { names.push("inferred.plan") }
+    }
+    if web { names.push("digests") }
+    let bad = ground_error("incomplete or unexpected file inventory")
+    if public.len() != shared || supplied.len() != names.len() { fail bad }
+    let left = 64u64*1024*1024
+    let source_left = 4194304u64
+    let graph_left = 4194304u64
+    let files = Map.new<str,Vec<u8>>()
+    let hashes: Vec<u8> = []
+    for i in 0..names.len() {
+        let name = names[i]
+        if !supplied.contains(name) || (i < shared && !public.contains(name)) { fail bad }
+        let limit = ground_limit(name)
+        if limit > left { limit = left }
+        if name.starts_with("source.") && limit > source_left { limit = source_left }
+        if name == "proof.ogp" && limit > graph_left { limit = graph_left }
+        let bytes = if i == 0 { header.clone() } else if i < shared { read_ground("$pin/$name",limit)? }
+            else { read_ground("$bundle/$name",limit)? }
+        if i < shared {
+            let other = read_ground("$bundle/$name",bytes.len())?
+            if other != bytes { fail ground_error("different delivered input") }
+            if web { for b in std.crypto.sha256(bytes.view_of()) { hashes.push(b) } }
+        }
+        if name.starts_with("source.") { source_left -= bytes.len() }
+        if name == "statements.ogs" { graph_left -= bytes.len() }
+        if name == "digests" && bytes != hashes { fail ground_error("digest mismatch") }
+        left -= bytes.len()
+        files.insert(name.clone(),move bytes)
+    }
+    if declined && h[5] == "llvm" { fail bad }
+    Delivery { header: move h, files: move files }
+}
+
+priv fn ground_authority(d: Delivery, web: bool) -> BoundWord fails { Refusal } {
+    let h = d.header
+    if d.string("toolchain")? != ground_compiler(web) ||
+        d.string("installation")? != (if web { WEB_INSTALL } else { NATIVE_INSTALL }) {
+        fail ground_error("toolchain or installation mismatch")
+    }
+    let entry = h[2].split(":")
+    let package = if entry.len() == 2 { entry[0].clone() } else { "oath_input" }
+    let index = if h[7] == "package.blood" { 1u64 } else { 0u64 }
+    let bad = ground_error("source closure or ABI")
+    // A package descriptor can never supply the body of the entry.
+    if !identifier(package) || package == "std" || h.len() != 8+index ||
+        (entry.len() == 2 && index == 0) || (web && entry.len() == 1 && index == 1) ||
+        h[7+index].ends_with("/package.blood") { fail bad }
+    if index == 1 && h[6] == "safety" {
+        let manifest = "Package { name: \"$package\", toolchain: \"0.0.28\", ffi: Ffi { symbols: [\"${h[3]}\"] } }\n"
+        if d.string("source.0")? != manifest { fail bad }
+    }
+    let host = d.bytes("original.bir")?
+    let s = decode_bir(host)?
+    if h[3] != s.symbol || h[4] != "${s.input}" { fail bad }
+    let guards = bind_word(s,package,entry[entry.len()-1],d.string("source.$index")?)?
+    if h[6] == "reference" {
+        if index != 1 || entry.len() != 2 { fail bad }
+        reference_authority(d,s,entry[1],package)?
+    } else {
+        if s.abi != 2 || s.input != s.output { fail bad }
+        authorize(s,guards,d.bytes("safety.plan")?,d.files.get_cloned("inferred.plan"))?
+    }
+    // Reference replay allows no physical edits. The checked guards
+    // in the original stay checked in the release image.
+    let edits: Vec<u64> = if h[6] == "reference" { [] } else { guards.checked.clone() }
+    word_links(host,d.bytes("edited.bir")?,d.bytes("release.bir")?,d.bytes("optimized.bir")?,
+        s,web,edits,d.string("batch")?)?
+    guards
+}
+
+// The two already decoded Wasm modules may differ only inside the
+// selected body and its enclosing lengths. Require identical siblings,
+// table, environment, exports, memory initialization and data.
+priv fn siblings(old: [u8], new: [u8], entry: u64) fails { Refusal } {
+    let a = Reader { stage: .Wasm, at: 8, end: old.len }
+    let b = Reader { stage: .Wasm, at: 8, end: new.len }
+    let bad = ground_error("Wasm baseline differs outside selected export")
+    while a.at < a.end {
+        let start = a.at
+        let id = byte(mut a,old)?
+        want(mut b,new,id)?
+        let x = frame(mut a,old)?
+        let y = frame(mut b,new)?
+        if id != 10 {
+            if a.at != b.at || !std.bytes.eq(old[start..a.at],new[start..b.at]) { fail bad }
+            continue
+        }
+        let n = uint(mut x,old)?
+        count_is(mut y,new,n)?
+        for i in 0..n {
+            let p = x.at
+            let q = y.at
+            let _ = frame(mut x,old)?
+            let _ = frame(mut y,new)?
+            if i != entry && !std.bytes.eq(old[p..x.at],new[q..y.at]) { fail bad }
+        }
+        finish(x,old)?
+        finish(y,new)?
+        if !std.bytes.eq(old[a.at..],new[b.at..]) { fail bad }
+        return
+    }
+    fail bad
+}
+
+priv fn ground_llvm(d: Delivery, web: bool, bound: BoundWord, entry: [u8], hint: Option<str>) fails { Refusal } {
+    let symbol = d.header[3]
+    let optimized = d.bytes("optimized.bir")?
+    let index = ""
+    if web {
+        let baseline = d.bytes("baseline.wasm")?
+        let w = decode_wasm(entry,symbol)?
+        if !w.memory_export { fail ground_error("missing exported memory") }
+        ground_web_word(bound,w)?
+        let id = w.entry
+        index = "$id:${w.indices[id]}:${w.functions[id].ops.len()}\n"
+        let _ = compare_pair(d.bytes("release.bir")?,baseline,symbol,.Wasm32)?
+        siblings(baseline,entry,id)?
+        let _ = compare_pair(optimized,entry,symbol,.Wasm32)?
+    } else {
+        let x = decode_x64(entry,symbol)?
+        let layout = native_layout(entry,x)?
+        ground_native_word(bound,x,layout)?
+        if hint.is_some() {
+            for pc in 0..x.ops.len() {
+                let at = x.ops[pc].at
+                let end = if pc+1 < x.ops.len() { x.ops[pc+1].at } else { x.entry.file+x.entry.size }
+                index.push("${address(x,at)}:${end-at}\n")
+            }
+        }
+        let _ = compare_pair(optimized,entry,symbol,.X86_64)?
+    }
+    if hint is .Some(claimed) { if claimed != index { fail ground_error("invalid sidecar") } }
+}
+
+priv fn ground_artifact(d: Delivery, web: bool, bound: BoundWord, hint: Option<str>) fails { Refusal } {
+    let entry = d.bytes(if web { "entry.wasm" } else { "entry.so" })?
+    if d.header[5] == "llvm" {
+        ground_llvm(d,web,bound,entry,hint)?
+        return
+    }
+    let s = decode_bir(d.bytes("optimized.bir")?)?
+    let expected = if web { structural_wasm(s)? } else { structural_x64(s)? }
+    if expected != entry { fail ground_error("structural image mismatch") }
+    if hint is .Some(index) {
+        let actual = if web { structural_web_index(s)? } else { structural_native_index() }
+        if index != actual { fail ground_error("invalid structural sidecar") }
+    }
+    // An offered LLVM object can only be retained when replay declines
+    // it. It is never the object authorized by this structural receipt.
+    if d.files.get_cloned(if web { "declined.wasm" } else { "declined.so" }) is .Some(first) {
+        if (try ground_llvm(d,web,bound,first,.None)).is_ok() { fail ground_error("unexpected retry") }
+    }
+}
+
+priv fn ground_check(args: [str], profile: str, web: bool) -> str needs { std.sys.Fs } fails { Refusal } {
+    if args.len < 3 { fail ground_error("expected PIN_DIR BUNDLE_DIR") }
+    let cached = args.len > 3 && args[3] == "--cached"
+    let at = if cached { 4u64 } else { 3u64 }
+    let hint: Option<str> = .None
+    if args.len != at {
+        if args.len != at+2 || args[at] != "--sidecar" { fail ground_error("expected [--cached] [--sidecar FILE]") }
+        let bytes = read_ground(args[at+1],if web { 64 } else { 16384 })?
+        hint = .Some(std.bytes.to_str(bytes) ?? fail ground_error("invalid sidecar"))
+    }
+    let d = delivery(args[1],args[2],profile,web)?
+    let bound = ground_authority(d,web)?
+    ground_artifact(d,web,bound,hint)?
+    let mode = if cached { "cached" } else { "fresh" }
+    "CHECKED $profile ${d.header[3]} ${d.header[5]} $mode\n"
+}
+
+priv fn ground_cli(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let web = args[0] == "--wasm-ground"
+    let profile = if web { "wasm-ground" } else { "native-ground" }
+    let line = ground_check(args,profile,web) catch {
+        Refusal { reason, .. } => {
+            std.sys.Stdio.eprintln("REJECTED ($profile): $reason")
+            return 1
+        }
+    }
+    std.sys.Stdio.write_out(line) ?? return 1
+    0
+}

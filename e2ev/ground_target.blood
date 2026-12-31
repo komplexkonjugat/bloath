@@ -1,0 +1,67 @@
+/// The LLVM ground profiles also compare ordered operations. A bare
+/// translation can establish more identities than these replay rules
+/// cover, e.g. commuted XORs and a mask lowered to a narrowing move.
+/// Check the profile first, then require the full symbolic comparison.
+namespace e2ev
+
+priv fn ground_native_word(bound: BoundWord, x: Native, layout: Region) fails { Refusal } {
+    // The pinned service contract reads the trap code at TLS+0x430.
+    // The out-of-line reset instead uses TLS+0x658.
+    if layout.wrapper != .Inline32 { fail ground_error("native ground TLS layout") }
+    let bad = ground_error("native ground word operations")
+    let regs = Vec.filled(16,"")
+    regs[3] = "arg"
+    let steps: Vec<str> = []
+    for pc in layout.first..layout.end {
+        let i = x.ops[pc]
+        if i.width != 32 || i.dst >= 16 || i.src > IMM { fail bad }
+        let rhs = if i.src == IMM { "c${i.imm & mask(32)}" } else { regs[i.src].clone() }
+        if rhs == "" { fail bad }
+        if i.kind == .Mov { regs[i.dst] = move rhs; continue }
+        let lhs = regs[i.dst]
+        if lhs == "" { fail bad }
+        let tag = match i.kind {
+            .And => 9u64, .Or => 10, .Xor => 11, .Shl => 12, .Shr => 13,
+            _ => fail bad
+        }
+        if tag >= 12 && (i.src != IMM || i.imm == 0 || i.imm >= 32) { fail bad }
+        let result = operation(mut steps,tag,lhs,rhs)
+        regs[i.dst] = move result
+    }
+    if steps != bound.steps || regs[0] != bound.result { fail bad }
+}
+
+priv fn ground_web_word(bound: BoundWord, w: Wasm) fails { Refusal } {
+    let bad = ground_error("Wasm ground word operations")
+    let body = w.functions[w.entry]
+    let sig = w.types[w.indices[w.entry]]
+    if sig.args.len() != 1 || sig.args[0] != sig.result { fail bad }
+    let locals = Vec.filled(body.locals.len(),"c0")
+    locals[0] = "arg"
+    let stack: Vec<str> = []
+    let steps: Vec<str> = []
+    for pc in 0..body.ops.len() {
+        let i = body.ops[pc]
+        if pc+1 == body.ops.len() && i.code == 11 { break }
+        if i.code == 32 { stack.push(locals[i.imm].clone()); continue }
+        if i.code is 33 | 34 {
+            let value = stack.pop() ?? fail bad
+            if i.code == 34 { stack.push(value.clone()) }
+            locals[i.imm] = move value
+            continue
+        }
+        if i.code is 65 | 66 { stack.push("c${i.imm}"); continue }
+        // The optimized source rule supports logical right shifts by
+        // literals. A Wasm shl on its own cannot justify a BIR guard.
+        let tag = match i.code {
+            106 | 124 => 0u64, 107 | 125 => 1, 108 | 126 => 2,
+            113 | 131 => 9, 114 | 132 => 10, 115 | 133 => 11,
+            118 => 13, _ => fail bad
+        }
+        let rhs = stack.pop() ?? fail bad
+        let lhs = stack.pop() ?? fail bad
+        if tag == 13 && !rhs.starts_with("c") { fail bad }
+        stack.push(operation(mut steps,tag,lhs,rhs))
+    }
+    if steps != bound.steps || stack.len() != 1 || stack[0] != bound.result { fail bad }
+}

@@ -1,0 +1,74 @@
+/// Run the actual consumer twice against the same selection and output
+/// path. Compare the complete JSON and inspect the installed bytes.
+namespace e2ev
+
+priv fn live_pair(root: str, ext: str) -> str
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError, std.Malformed, Refusal }
+{
+    let path = compile_pair(root,"varint_len",ext)?
+    let s = decode_bir(std.sys.Fs.read("$path/0-optimized.bir")?)?
+    let image = if ext == "so" { structural_x64(s)? } else { structural_wasm(s)? }
+    let t = trial(root,"varint_len",ext,image)?
+    let header = std.sys.Fs.read_text("${t.dir}/pin/selection")?
+    t.write("selection",header.replace("\nllvm\n","\nstructural\n"))?
+    t.measure()?
+    t.dir.clone()
+}
+
+priv fn live_compare(root: str, native: str, web: str, ok: bool)
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError }
+{
+    let exe = std.sys.Env.var("E2EV_BLOATH") ?? std.sys.Fs.resolve("${test_root()}/build/bin/bloath")?
+    let lean = std.sys.Env.var("E2EV_REPLAY") ?? std.sys.Fs.resolve("${test_root()}/lean/.lake/build/bin/oath-replay")?
+    let blood = std.sys.Env.var("E2EV_BIN") ?? std.sys.Fs.resolve("${test_root()}/build/bin/e2ev")?
+    assert lean != blood
+    let json = ""
+    let output = "$root/checked"
+    for checker in [lean,blood] {
+        let cmd = std.sys.command(exe)
+        std.sys.in_dir(mut cmd,"$root/varint_len")
+        cmd.args = ["build",".","-o",output.clone(),"--require-translation","x86_64","$native/pin",
+            "$native/bundle","--require-translation","wasm32","$web/pin","$web/bundle","--json"]
+        let env: Vec<str> = ["BLOOD_DB=$root/varint_len-db","BLOOD_CPU=x86-64-v3","BLOOD_OFFLINE=1",
+            "TMPDIR=$root","OATH_REPLAY=$checker"]
+        for key in ["PATH","HOME","BLOOD_CACHE_DIR","BLOOD_CC","BLOOD_WASM_LD","BLOOD_OBJ_CACHE"] {
+            if std.sys.Env.var(key) is .Some(value) { env.push("$key=$value") }
+        }
+        cmd.env = .Some(move env)
+        cmd.timeout_ns = 120000000000
+        let out = std.sys.Process.run_status(cmd)?
+        assert out.stderr == ""
+        if ok {
+            assert out.status is .Code { code: 0 }
+            assert out.stdout.contains("\"translation\":{\"status\":\"VALIDATED\"")
+            for (file,dir) in [("entry.so",native.clone()),("entry.wasm",web.clone())] {
+                assert std.sys.Fs.read("$output/$file")? == std.sys.Fs.read("$dir/pin/$file")?
+            }
+            std.sys.Fs.remove_tree(output)?
+        } else {
+            assert out.status is .Code { code: 2 }
+            assert out.stdout.contains("\"translation\":{\"status\":\"UNKNOWN\"")
+            assert (try std.sys.Fs.stat(output)).is_err()
+        }
+        if json == "" { json = out.stdout.clone() } else { assert json == out.stdout }
+    }
+}
+
+@timeout(ms: 240000)
+test "install both structural pb_varint_len targets through the live Bloath build" provide {
+    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("e2ev-live")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let root = temp.path()
+    let native = live_pair(root,"so")?
+    let web = live_pair(root,"wasm")?
+    live_compare(root,native,web,true)?
+    for path in ["$native/bundle/entry.so","$web/bundle/entry.wasm","$native/pin/oath.hash",
+                 "$web/pin/oath.hash","$web/bundle/digests"] {
+        let data = std.sys.Fs.read(path)?
+        std.sys.Fs.write_atomic(path,replace_byte(data,0,data[0]^1))?
+        live_compare(root,native,web,false)?
+        std.sys.Fs.write_atomic(path,data)?
+    }
+}
