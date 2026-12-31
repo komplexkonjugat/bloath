@@ -154,6 +154,32 @@ test "diagnosis separates pin failures from local safety and distinguishes decla
 }
 
 @timeout(secs: 120)
+test "diagnosis keeps a missing verification callee separate from a pin parameter refusal" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-diagnose-callee")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    // Expose the second operand of tick so pin admission stops before the callee.
+    std.sys.Fs.write_atomic("$dir/lab.blood","namespace lab
+        @oath fn tick(a: u64, b: u64) -> u64 { std.u64.saturating_add(a,b) }
+    ")?
+    std.sys.Fs.write_atomic("$dir/empty.proof","")?
+    let proof = report(exe,dir,["prove","lab.blood","tick","--proof","empty.proof"],2)?
+    let doc = report(exe,dir,["diagnose","lab.blood","tick","--proof","empty.proof"],2)?
+    let row = doc.get("targets")?.at(0)?
+    assert row.get("verdict")?.as_str() == .Some("UNKNOWN") && row.get("pinned")?.as_bool() == .Some(false)
+    let blocker = row.get("blocker")?
+    assert blocker.get("kind")?.as_str() == .Some("callee") && blocker.get("callee")?.as_str() == .Some("std.u64.saturating_add")
+    assert blocker.get("reason")? == proof.get("reason")?
+    assert blocker.get("reason")?.as_str() == .Some("missing source for std.u64.saturating_add")
+    let pin = row.get("pin")?.get("blocker")?
+    assert pin.get("kind")?.as_str() == .Some("parameter") && pin.get("parameter")?.as_u64() == .Some(2)
+    assert pin.get("spelling")?.as_str() == .Some("b: u64") && pin.get("reason")? != blocker.get("reason")?
+}
+
+@timeout(secs: 120)
 test "contract diagnosis follows the consumer attachment and reports its first different subtree" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {

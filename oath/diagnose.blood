@@ -95,17 +95,20 @@ fn Diagnosis.declaration(mut d: Diagnosis, ctx: blood.diag.StoreSpanContext) {
     }
 }
 
+priv fn Blocker.identify(mut b: Blocker, cause: Missing) {
+    match cause {
+        .Parameter(i,text) => { b.kind = "parameter"; b.parameter = .Some(i); b.spelling = text.clone() }
+        .Result(text) => { b.kind = "result"; b.spelling = text.clone() }
+        .Arity => b.kind = "arity"
+        .Failure => b.kind = "failure"
+        .Callee(name) => { b.kind = "callee"; b.callee = name.clone() }
+        .Operation(name) => { b.kind = "operation"; b.operation = name.clone() }
+    }
+}
+
 fn Diagnosis.refusal(d: Diagnosis, e: Problem, stage: str, at: Option<Location>) -> Blocker {
     let b = Blocker { kind: stage.clone(), reason: e.why.clone(), at: .Some(d.position(at ?? d.at.clone())) }
-    match e.missing {
-        .Some(.Parameter(i,text)) => { b.kind = "parameter"; b.parameter = .Some(i); b.spelling = text.clone() }
-        .Some(.Result(text)) => { b.kind = "result"; b.spelling = text.clone() }
-        .Some(.Arity) => b.kind = "arity"
-        .Some(.Failure) => b.kind = "failure"
-        .Some(.Callee(name)) => { b.kind = "callee"; b.callee = name.clone() }
-        .Some(.Operation(name)) => { b.kind = "operation"; b.operation = name.clone() }
-        .None => {}
-    }
+    if e.missing is .Some(cause) { b.identify(cause) }
     if at is .Some(loc) && loc.function != d.target { b.callee = loc.function.clone() }
     b
 }
@@ -187,7 +190,7 @@ fn Diagnosis.open_checks(mut d: Diagnosis, review: SafetyReview) {
     }
 }
 
-fn Diagnosis.result(mut d: Diagnosis, r: Report) {
+fn Diagnosis.result(mut d: Diagnosis, r: Report, missing: Option<Missing> = .None) {
     d.mode = r.mode.clone()
     d.subject = r.subject.clone()
     d.oath_hash = r.oath_hash.clone()
@@ -221,7 +224,8 @@ fn Diagnosis.result(mut d: Diagnosis, r: Report) {
             d.difference = .Some(goal_difference(err.expected,err.inferred))
             b.kind = "goal_mismatch"
         }
-    } else if d.outcome_basis == "declared" { b.kind = "failure" }
+    } else if missing is .Some(cause) { b.identify(cause) }
+    else if d.outcome_basis == "declared" { b.kind = "failure" }
     else if d.goals.len() > 0 {
         let first = d.goals[0]
         b.kind = first.kind.clone()
@@ -230,8 +234,6 @@ fn Diagnosis.result(mut d: Diagnosis, r: Report) {
     } else if r.safety is .Some(s) && s.unmodeled.len() > 0 {
         b.kind = "operation"
         b.operation = s.unmodeled[0].clone()
-    } else if d.pin is .Some(PinReview { blocker: .Some(missing), .. }) && r.bir == "" {
-        b = missing.clone()
     }
     d.blocker = .Some(move b)
 }

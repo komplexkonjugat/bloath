@@ -52,7 +52,7 @@ priv fn diagnose_entry(mut tool: Compiler, mut batch: Checkout, input: Capture, 
             return d
         }
     }
-    let r = verify_target(tool,mut batch,input,opt,t,move baseline)
+    let (r,missing) = verify_target(tool,mut batch,input,opt,t,move baseline)
     // A counterexample may need the proof saved in the lock. Name that
     // member consistently across runs, including the rendered error.
     if t.pin is .Some {
@@ -65,7 +65,7 @@ priv fn diagnose_entry(mut tool: Compiler, mut batch: Checkout, input: Capture, 
             r.diagnostic = .Some(move shown)
         }
     }
-    d.result(r)
+    d.result(r,missing)
     if r.draft is .Some(request) { d.attachments(request) }
     d
 }

@@ -365,8 +365,10 @@ priv fn finish(p: Program, opt: Options, move verdict: Verdict, mut report: Repo
     }
 }
 
+// Keep the typed cause paired with the refusal that produced it, outside
+// the public verification report. A separate pin review has its own cause.
 priv fn verify_contract(tool: Compiler, mut batch: Checkout, input: Capture, opt: Options, target: Target,
-                        move baseline: Option<Baseline>) -> Report
+                        move baseline: Option<Baseline>) -> (Report,Option<Missing>)
     needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process }
 {
     let report = Report { file: opt.file.clone(), target: target.name.clone() }
@@ -383,7 +385,7 @@ priv fn verify_contract(tool: Compiler, mut batch: Checkout, input: Capture, opt
         }
         if opt.frozen is .Some && baseline is .Some(b) {
             let pinned = b.check_pin(p,opt.file,opt.budget)?
-            if pinned.code() != 0 { return pinned }
+            if pinned.code() != 0 { return (move pinned,.None) }
             baseline = .None
         }
         if opt.emit_bir {
@@ -393,7 +395,7 @@ priv fn verify_contract(tool: Compiler, mut batch: Checkout, input: Capture, opt
         }
         let marked = target.marked || target.file == "" && input.declared.any(|d| d.marked && d.matches(p.sources[0]))
         let result = try { authorize_entry(p,opt,marked,baseline,mut report)? } catch {
-            Problem { why, site, diagnostic } => {
+            Problem { why, site, diagnostic, missing } => {
                 if site is .Some(at) { report.unknown_at = .Some(locate(p, at)) }
                 report.diagnostic = move diagnostic
                 report.reason = why
@@ -405,21 +407,22 @@ priv fn verify_contract(tool: Compiler, mut batch: Checkout, input: Capture, opt
                    opt.can_inspect() && p.sources[0].clauses.len() == 0 &&
                    (try trace(p)) is .Err && (try inspect_safety(tool,mut batch,input,opt,target)) is .Ok(local) {
                     if local.verdict == "PROVED" && (marked || local.safety is .Some(SafetyReview { guard_free: true, .. })) {
-                        return local
+                        return (move local,.None)
                     }
                     report.safety = move local.safety
                 }
-                return report
+                return (move report,move missing)
             }
         }
         if result is .Some((verdict,all)) { finish(p,opt,move verdict,mut report,all)? }
     } catch {
-        Problem { why, diagnostic } => {
+        Problem { why, diagnostic, missing } => {
             report.reason = why
             report.diagnostic = move diagnostic
+            return (move report,move missing)
         }
     }
-    report
+    (move report,.None)
 }
 
 fn Options.can_inspect(opt: Options) -> bool {
@@ -429,33 +432,39 @@ fn Options.can_inspect(opt: Options) -> bool {
 }
 
 priv fn verify_target(tool: Compiler, mut batch: Checkout, input: Capture, opt: Options, target: Target,
-                      move baseline: Option<Baseline>) -> Report
+                      move baseline: Option<Baseline>) -> (Report,Option<Missing>)
     needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process }
 {
     if baseline is .Some {
         if opt.plan_out is .Some {
-            return Report { file: opt.file.clone(), target: target.name.clone(),
-                            reason: "a pinned comparison cannot export a safety plan" }
+            return (Report { file: opt.file.clone(), target: target.name.clone(),
+                             reason: "a pinned comparison cannot export a safety plan" },.None)
         }
         return verify_contract(tool,mut batch,input,opt,target,move baseline)
     }
-    let r = if opt.safety { Report { file: opt.file.clone(), target: target.name.clone() } }
-        else { verify_contract(tool,mut batch,input,opt,target,.None) }
-    if !opt.can_inspect() || r.code() != 2 || r.goals != "" || r.diagnostic is .Some || r.safety is .Some { return r }
+    let (r,missing) = if opt.safety {
+        (Report { file: opt.file.clone(), target: target.name.clone() },Option<Missing>.None)
+    } else { verify_contract(tool,mut batch,input,opt,target,.None) }
+    if !opt.can_inspect() || r.code() != 2 || r.goals != "" || r.diagnostic is .Some || r.safety is .Some {
+        return (move r,move missing)
+    }
     let reviewed = try { inspect_safety(tool,mut batch,input,opt,target)? } catch {
-        Problem { why } => {
-            if opt.safety || r.reason.contains("self-contained BIR entry") { r.reason = why }
-            return r
+        Problem { why, missing: cause } => {
+            if opt.safety || r.reason.contains("self-contained BIR entry") {
+                r.reason = why
+                return (move r,move cause)
+            }
+            return (move r,move missing)
         }
     }
     if !opt.safety && r.bir != "" && !opt.inspect {
-        if input.sequences.contains(target.name) && reviewed.verdict == "PROVED" { return reviewed }
+        if input.sequences.contains(target.name) && reviewed.verdict == "PROVED" { return (move reviewed,.None) }
         // A failed contract or attachment is still a failure. Include
         // the independent review as diagnostics without changing that.
         r.safety = move reviewed.safety
-        return r
+        return (move r,move missing)
     }
-    reviewed
+    (move reviewed,.None)
 }
 
 // Verification and diagnosis inspect the same open units. An open unit
@@ -507,7 +516,7 @@ fn verify_batch(mut tool: Compiler, input: Capture, db: str, opt: Options, targe
                 continue
             }
         }
-        let report = verify_target(tool,mut batch,input,opt,t,move baseline)
+        let (report,_) = verify_target(tool,mut batch,input,opt,t,move baseline)
         if opt.ground.len() != 0 && report.code() == 0 {
             report.translation = .Some(audit_translation(opt,report,mut batch,input,t,lock,db))
         }
