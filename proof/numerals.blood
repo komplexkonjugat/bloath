@@ -21,6 +21,11 @@ fn Elab.binary(mut e: Elab, slot: u32, n: u64) -> u32 fails { oath.core.Refusal 
     digits.num(mut e,n)?
 }
 
+fn Elab.literal(mut e: Elab, n: u64) -> u32 fails { oath.core.Refusal } {
+    let digits = Digits { slot: e.digits ?? fail oath.core.Refusal.Malformed }
+    digits.literal(mut e,n)?
+}
+
 fn numerical(name: str) -> bool {
     name == "num_add" || name == "num_mul" || name == "num_lt" || name == "num_le" || name == "num_bound"
 }

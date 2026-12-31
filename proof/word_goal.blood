@@ -191,6 +191,27 @@ fn Elab.by_word(mut e: Elab, at: Position, goal: Option<u32>, width: u64 = 64) -
     e.emit_recipe(d,root)?
 }
 
+// Bridge the binary radix proof to the literal used by Recipe.interval at
+// Nat, before transporting the whole interval under its dependent binders.
+priv fn Elab.endpoint(mut e: Elab, source: u32, n: u64) -> Option<Path> fails { Diagnostic, oath.core.Refusal } {
+    if e.radix_form(source) is .Some(r) {
+        let path = e.radix_path(source,r)?
+        let proof = e.symmetry(path)?.term
+        let left = path.right
+        if n <= 64 {
+            left = e.literal(n)?
+            proof = e.lemma("radix.word_eq",[left,path.right,source,e.same_nat(left)?,proof])?
+        }
+        return .Some(Path { carrier: path.carrier, left, right: source, proof })
+    }
+    // An explicit bit expression may spell even a small index in binary.
+    if n <= 64 && e.k.at(source) is .App { callee, .. } && e.k.at(callee) is .Global(_) {
+        let left = e.literal(n)?
+        return .Some(Path { carrier: e.k.emit(.Const(.Nat))?, left, right: source, proof: e.same_nat(left)? })
+    }
+    .None
+}
+
 fn Elab.by_finite(mut e: Elab, at: Position, goal: Option<u32>) -> Typed fails { Diagnostic, oath.core.Refusal } {
     let bad = problem(at,"goal","expected `forall(x: Nat) -> Lt(x,n) -> ...` or `Interval(lo,hi,fn(x) => ...)`")
     let ty = goal ?? fail bad
@@ -226,17 +247,13 @@ fn Elab.by_finite(mut e: Elab, at: Position, goal: Option<u32>) -> Typed fails {
     let term = e.recipe_term(d,root,[predicate])?
     // Transport only the changed endpoint. The original predicate (which
     // may mention the same constant) stays fixed throughout the split.
-    let left = start
-    if e.radix_form(start) is .Some { left = e.binary(e.digits ?? fail bad,lo)? }
+    let lower = e.endpoint(start,lo)?
+    let left = if lower is .Some(p) { p.left } else { start }
     for upper in [true,false] {
-        let source = if upper { end } else { start }
-        let r = e.radix_form(source) ?? continue
-        let path = e.radix_path(source,r)?
-        let back = e.symmetry(path)?
-        let change = Path { carrier: path.carrier, left: path.right, right: source, proof: back.term }
+        let change = (if upper { e.endpoint(end,hi)? } else { lower }) ?? continue
         let y = e.k.emit(.Var(0))?
-        let fiber = e.lemma("normalize.Interval",[if upper { left } else { y },
-            if upper { y } else { end },e.lift(predicate,1)?])?
+        let fiber = e.lemma("normalize.Interval",[if upper { e.lift(left,1)? } else { y },
+            if upper { y } else { e.lift(end,1)? },e.lift(predicate,1)?])?
         term = e.transport(change,fiber,term)?.term
     }
     if below { term = e.lemma("normalize.below",[end,predicate,term])? }

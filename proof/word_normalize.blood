@@ -203,23 +203,22 @@ priv fn Recipe.at_most(mut d: Recipe, a: u64, b: u64) -> u32 fails { Diagnostic 
     d.use("order.weaken",[d.num(a)?,d.num(b)?,d.less(a,b)?])?
 }
 
-// Prove every leaf of the original predicate. Adjacent half-open intervals
-// share the exact same midpoint, even near the largest representable value.
+// The predicate uses source literals at its leaves, including for widths
+// and slice offsets. Use the same spelling at every split and endpoint so
+// conversion never needs to unfold Interval to compare two lower bounds.
 fn Recipe.interval(mut d: Recipe, goal: WordGoal, predicate: u32, lo: u64, hi: u64) -> u32 fails { Diagnostic } {
-    let l = d.num(lo)?
-    let r = d.num(hi)?
-    if hi <= lo { return d.use("normalize.empty_interval",[l,r,predicate,d.at_most(hi,lo)?])? }
+    let l = d.literal(lo)?
+    let r = d.literal(hi)?
+    if hi <= lo { return d.use("normalize.empty_interval",[l,r,predicate,d.prove("num_le",hi,lo)?])? }
     if hi-lo == 1 {
         let proof = try { d.word(goal,lo)? } catch {
             Diagnostic { at, code, message, .. } => fail problem(at,code,"case $lo: $message")
         }
-        // Instantiate the predicate with the same spelling as its leaf.
-        // Otherwise converting a binary index under a unary width or
-        // slice offset can force reduction of the entire dividend.
-        return d.use("normalize.single_case",[d.literal(lo)?,r,predicate,d.increment(lo)?,proof])?
+        let next = if hi <= 64 { d.put(.Refl(r))? } else { d.increment(lo)? }
+        return d.use("normalize.single_case",[l,r,predicate,next,proof])?
     }
     let m = lo+(hi-lo)/2
     let left = d.interval(goal,predicate,lo,m)?
     let right = d.interval(goal,predicate,m,hi)?
-    d.use("normalize.split_interval",[l,r,d.num(m)?,predicate,left,right])?
+    d.use("normalize.split_interval",[l,r,d.literal(m)?,predicate,left,right])?
 }

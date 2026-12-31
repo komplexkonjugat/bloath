@@ -57,6 +57,15 @@ theorem def_sat -> bor(16,c,shr(c,1)) == saturate(16,c,1) { by_bv }
 theorem closed_word -> bor(16,5,shr(5,1)) == 7 { by_bv }
 "#
 
+private def intervals := r#"import normalize
+theorem mask5 -> Interval(capacity(5),pow2(5),fn(i) => i == i) { by_finite }
+theorem power5 -> Interval(pow2(5),33,fn(i) => i == i) { by_finite }
+theorem mask6 -> Interval(capacity(6),pow2(6),fn(i) => i == i) { by_finite }
+theorem power6 -> Interval(pow2(6),65,fn(i) => i == i) { by_finite }
+theorem empty -> Interval(32,capacity(5),fn(i) => Lt(i,0)) { by_finite }
+theorem split -> Interval(capacity(5),33,fn(i) => Lt(i,33)) { by_finite }
+"#
+
 -- The guarded run uses the suffix lemmas without importing normalize.
 private def guarded := r#"import invariants
 theorem select_mask(x: Nat) ->
@@ -104,3 +113,7 @@ def main (cli : List String) : IO Unit := IO.FS.withTempDir fun dir => do
   let defs := (dir / "constants.proof").toString
   IO.FS.writeFile defs "import normalize\ndef c -> Nat { 5 }\ntheorem def_refl -> c == c { by_bv }\n"
   bench cli defs 2 2048 192000
+  let edges := (dir / "intervals.proof").toString
+  IO.FS.writeFile edges intervals
+  bench cli edges 6 2048 192000
+  reject cli edges intervals "Lt(i,33)" "Lt(i,32)"
