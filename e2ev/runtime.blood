@@ -64,7 +64,7 @@ priv fn trap_slot(d: [u8], x: Native) fails { Refusal } {
     trap_layout(d, x, false)?
 }
 
-// The inlined reset saves the u32 parameter in EBX across __tls_get_addr.
+// The inlined reset saves the parameter in EBX or RBX across __tls_get_addr.
 // Both stale-trap edges rejoin the clean path at the first user operation.
 // No value in RAX, RCX or the flags is available at that join.
 priv fn inline_reset(d: [u8], x: Native) -> Region fails { Refusal } {
@@ -73,16 +73,22 @@ priv fn inline_reset(d: [u8], x: Native) -> Region fails { Refusal } {
     let end = n - 10
     let q = x.ops[end].at
     trap_layout(d, x, true)?
-    pattern(d, p, [0x55,0x48,0x89,0xe5,0x53,0x50,0x89,0xfb])?
-    tls_call(d, x, p+8)?
-    pattern(d, p+20, [0x83,0xb8,0x30,4,0,0,0,0x75])?
+    let wide = x.ops[4].width == 64
+    let save = if wide { 9u64 } else { 8u64 }
+    pattern(d, p, [0x55,0x48,0x89,0xe5,0x53,0x50])?
+    if wide { pattern(d,p+6,[0x48,0x89,0xfb])? }
+    else { pattern(d,p+6,[0x89,0xfb])? }
+    tls_call(d, x, p+save)?
+    pattern(d, p+save+12, [0x83,0xb8,0x30,4,0,0,0,0x75])?
     pattern(d, q, [0x48,0x83,0xc4,8,0x5b,0x5d,0xc3,0x80,0xb8,0x34,4,0,0,0,0x75])?
-    pattern(d, q+16, [0x48,0x8d,0x88,0x30,4,0,0,0xc7,1,0,0,0,0,0xc6,0x80,0x30,0,0,0,0,0xeb])?
+    pattern(d, q+16, [0x48,0x8d,0x88,0x30,4,0,0,0xc7,1,0,0,0,0,0xc6,0x80,0x30,0,0,0,0])?
+    let near = d[q+36] == 0xe9
     if x.ops[8].imm != end+4 || x.ops[end+5].imm != 9 || x.ops[n-1].imm != 9 ||
-        x.ops[9].at != p+29 || q+38 != p+x.entry.size {
+        x.ops[9].at != p+save+21 || x.ops[n-1].at != q+36 || (!near && d[q+36] != 0xeb) ||
+        q+(if near { 41 } else { 38 }) != p+x.entry.size {
         fail problem(d, .X64, p, "inlined reset edges")
     }
-    Region { first: 9, end, wrapper: .Inline32 }
+    Region { first: 9, end, wrapper: if wide { .Inline64 } else { .Inline32 } }
 }
 
 /// This hidden callee only clears a stale trap outside a nested unwind.

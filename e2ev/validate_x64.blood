@@ -1,7 +1,7 @@
 namespace e2ev
 
 @derive(Copy, Eq)
-priv enum Wrapper { Leaf, Reset, Reset32, Inline32, Guarded, Contract, Slice, Record, OptionByte }
+priv enum Wrapper { Leaf, Reset, Reset32, Inline32, Inline64, Guarded, Contract, Slice, Record, OptionByte }
 
 @derive(Copy)
 priv struct Region { first: u64, end: u64, wrapper: Wrapper, trap: u64 = 0 }
@@ -242,6 +242,7 @@ priv fn native_compare(mut g: Dag, source: Meaning, s: Subject, d: [u8], x: Nati
         }
     } else if layout.wrapper == .Contract { start.saved_buffer = 3 }
     else if layout.wrapper is .Guarded | .Inline32 { start.regs[3] = resize(argument(mut g, 32)?, 64) }
+    else if layout.wrapper == .Inline64 { start.regs[3] = argument(mut g, 64)? }
     else { start.regs[7] = argument(mut g, 64)? }
     let work: Vec<NativeState> = [move start]
     let visited = Vec.filled(x.ops.len(), false)
@@ -289,7 +290,7 @@ priv fn native_compare(mut g: Dag, source: Meaning, s: Subject, d: [u8], x: Nati
                 fail stop(g, "borrowed frame restoration")
             }
             let width = if borrowed { 8u64 } else if narrow { 16u64 } else if word32 { 32u64 } else { 64u64 }
-            let in_rax = narrow || (layout.wrapper is .Leaf | .Inline32)
+            let in_rax = narrow || (layout.wrapper is .Leaf | .Inline32 | .Inline64)
             let value = reg(g, cpu, if in_rax { 0 } else { 3 }, width)?
             if s.output == 1 {
                 let invalid = compare(mut g, 25, value, literal(1, width))?
