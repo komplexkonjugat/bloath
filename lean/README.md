@@ -1,9 +1,10 @@
-# Independent soundness proofs for `oath.core` and BIR execution
+# Independent soundness proofs for `oath.core`, BIR and final binaries
 
 This standalone project uses Lean 4.37.1 and its standard library. The
 [toolchain](lean-toolchain) and [CI archive](../.github/workflows/lean.yml)
 are pinned. There are no package dependencies. The ordinary Blood Oath
-build, tests and verifier work without Lean.
+build, tests and verifier work without Lean. A required translation
+uses the compiled [final-binary Replay](#final-binary-replay) executable.
 
 From `lean/`, run the clean build, axiom audit and standalone tests:
 
@@ -89,7 +90,8 @@ represented calls. These links precede Blood's Wasm branch pruning.
 The [Blood implementation](../oath/opt_prune.blood) separately checks the
 folded array length test and recovers the edit offsets in the shorter
 frame. Pruning and [binary checks](../docs/BENCHMARKS.md#proof-directed-optimization)
-are outside the Lean theorem.
+are outside this release BIR theorem. Checking the delivered file takes
+a separate target pin and delivery.
 
 Two other modes use the same `--opt` and `--release` syntax:
 
@@ -108,8 +110,8 @@ lower=5d5303db771ba803f3838d6caf732a8b542292f74e4b81808c5a531a2ca32d8a
 - `--total` checks [normal termination for every represented argument](Oath/BIR/Generic/ImmutableTotal.lean).
   The all-zero arguments, empty slices and zero-filled fixed arrays
   provide the admission witness. The helper is part of the checked link.
-- `--bir` uses the named [Oath manifest](../docs/OATHS.md) and a zero-based
-  specification module index. The slice Oath selects the safety domain,
+- `--bir` uses the named [oath manifest](../docs/OATHS.md) and a zero-based
+  specification module index. The slice oath selects the safety domain,
   result bound, exactness condition and function. Here it also specifies
   the insertion position for sorted inputs. Its length limit restricts
   optimization to that domain. `--release` requires separate coverage
@@ -128,10 +130,93 @@ border=14fdb33a10deff660628ffda990b817cc9d8d3aa2ec368ea46e27198027c474b
 ```
 
 The [workflow](../.github/workflows/lean.yml) also checks the same
-subtraction against a mathematical Oath with `--bir` and `--spec-module 1`.
+subtraction against a mathematical oath with `--bir` and `--spec-module 1`.
 The supported scalar layout is unary `i64 → i64`, with the domain and
 value at slots 202 and 203 and a witness at most 64. Both routes use
 the general theorems below. The checker needs no Lean module for `tiles`.
+
+### Other standalone modes
+
+The [command parser](Main.lean) lists the exact arguments. Each mode
+requires the consumer to choose its own inputs.
+
+| Mode | Additional check |
+|---|---|
+| `--contract` | Bind an ordered module to a BIR entry and a consumer-supplied JSON contract. |
+| `--descriptor` | Match the entry, platform, expected oath hash and admission witness against a decoded image. |
+| `--equiv`, `--swap` | Check an ordered comparison with both images, both oath manifests, a common oath hash and the selected roots and helpers. |
+| `--safety-plan ORIGINAL.bir SAFETY.plan --entry PKG:NAME` | Check a local safety plan. Add `--edited EDITED.bir`, `--inferred INFERRED.plan` and the selected `DEFINITION.BLOCK.PC` coordinates as applicable. |
+| `--ocv` | Check one point against the supplied BIR and the selected policy, including the pointwise proof where required. |
+
+For `--bir`, `--direct` and `--total`, repeat `--opt` for distinct sites
+in the same original image. Supply the candidate and optional release
+pair after the complete list. A successful `--release` check ends at BIR.
+
+To check a scalar contract violation recorded by `blood-oath refute`
+with `--out failure.ocv --emit-bir`:
+
+```sh
+.lake/build/bin/oath-replay --ocv failure.ocv failure.bir \
+  --entry "$entry" --platform "$host" --binding "$subject" \
+  --point "$point_json" --contract
+```
+
+The point is a JSON array in parameter order. For OCV1 supply the
+consumer's subject digest. For OCV2 and OCV3 use the implementation
+digest and the appropriate `--reference`, `--oath` or `--total`
+[policy](../docs/SUPPORT.md#replay-a-counterexample-in-lean). The
+checker reconstructs a violation at the point. It neither searches for
+the point nor reopens the original Blood project.
+
+## Final-binary Replay
+
+For a single closed export, start with a separately approved `PIN_DIR`
+and an untrusted `BUNDLE_DIR` for each target:
+
+```sh
+check=.lake/build/bin/oath-replay
+"$check" --wasm-ground "$wasm_pin" "$wasm_bundle"
+"$check" --native-ground "$native_pin" "$native_bundle"
+```
+
+Both forms accept `[--cached] [--sidecar FILE]` in that order. Cached
+Replay performs the same checks. A supplied index must match the one
+recomputed from the file. The result remains valid without the hint.
+`CHECKED` identifies the target mode, symbol, selected route and whether
+the run was fresh or cached. To bind the files to a current checkout
+and install them together, use [a required build](../docs/OPTIMIZATION.md#require-a-checked-translation).
+
+The [readers](Main.lean) check the exact directory contents. See
+[AcceptanceGates](Checks/AcceptanceGates.lean) for a producer that builds
+both deliveries from fresh release links.
+
+| Files | Requirements |
+|---|---|
+| `selection`, `source.0`, `source.1`, … | In both directories. Newline-terminated selection: `wasm-ground-v1` or `native-ground-v1`, source validator, `[package:]namespace.function`, export, comma-separated argument widths, `llvm` or `structural`, `safety` or `reference`, then one relative Blood path per line. Each path names the corresponding numbered input, including package descriptors. |
+| `toolchain`, `installation` | The exact [Wasm32](Oath/Wasm/Replay/Pin.lean) or [x86-64](Oath/X64/Replay/Pin.lean) descriptors in both directories. The native checker descriptor includes `no LTO`; a required native build separately records its actual ThinLTO capture profile. |
+| `original.bir`, `edited.bir`, `batch`, `release.bir`, `optimized.bir` | In both directories. One `definition.block.pc` per line in the batch, empty for an unchanged pair. Reconstruct the sites on the original and the corresponding edits on the target link. |
+| `entry.so` or `baseline.wasm` and `entry.wasm` | In both directories. For a structural retry after a refused offer, include `declined.so` or `declined.wasm` in both. The Wasm delivery also carries `digests`, the concatenated SHA-256 values in [`Pin.measure` order](Oath/Wasm/Replay/Validate.lean). |
+| `safety` | The delivery adds `safety.plan` and, for mixed inventories, `inferred.plan`. |
+| `reference` | Both directories include `oath.lock`, `oath.hash`, `reference.bir` and `statements.ogs`. The delivery adds `proof.ogp`. The current profile takes a standalone unary baseline with the same name, a canonical single-entry lock and an empty batch. |
+
+Both source selectors accept `scalar`, `control`, `numeric` or `compose`.
+Wasm also accepts `aggregate`. The composed entry adapters take word
+arguments. Model-level results about memory and slices have separate
+entry premises. [Source composition](Oath/Source/Compose.lean) checks
+the original bytes before transport across the verified and release
+pairs. The [fallback decision](Oath/Ground/Fallback.lean) validates an
+LLVM `-O3` offer first. After source acceptance, a missing or declined
+offer triggers structural emission and validation under the same key.
+Grouped-turn and tail SIMD loops are outside LLVM validation.
+
+[`Wasm.Replay.end_to_end`](Oath/Wasm/Replay/Validate.lean) and
+[`X64.Replay.end_to_end`](Oath/X64/Replay/Validate.lean) relate the exact
+delivered image to the selected source under the route's installation
+and execution hypotheses. [Refinement](Oath/Ground/Composition.lean)
+preserves the input domain and reflects target observations into the
+source. Termination and progress use their own premises. See
+[what you trust](../docs/PROGRESS.md#what-you-trust) before loading a
+module or an ELF `ET_DYN` shared object.
 
 <a id="certification-coverage"></a>
 
@@ -145,7 +230,7 @@ binary search, we must still establish all three premises.
 
 | Check | Routine verification with `--external`, proofs and Blood |
 |---|---|
-| Universal proofs | Lean and `nanoda` check the core calculus, checker soundness, graph relocation, BIR adequacy, substitution, pointwise refutation, [reference agreement and optimization](#from-a-checked-graph-to-an-optimized-program) and [translator refusals](#fault-controls). |
+| Universal proofs | Lean and `nanoda` check the core calculus, checker soundness, graph relocation, BIR adequacy, substitution, pointwise refutation, [reference agreement and optimization](#from-a-checked-graph-to-an-optimized-program), [translator refusals](#fault-controls), source validation and the two final-binary checks. |
 | Individual certificates and counterexamples | Compiled `oath-replay` checks 24 modules and 35 graphs. Compiled tests check 38 BIR files, including direct comparisons, five manifest-based substitutions, three OCV2 and four OCV3 records. Both CLIs check genuine and mutated pairs. |
 | Kernel examples | Nine nonzero checker reductions at 512 ticks each, including refusals. Short BIR observations share a separate allowance. |
 
@@ -172,15 +257,20 @@ For a distribution unpacked as `/path/to/blood-oath`, the equivalent is:
 lean --run Verify.lean --external /path/to/blood-oath/proofs /path/to/blood-oath/bin/blood-oath
 ```
 
-For the optional per-artifact proofs, run:
+For the optional per-artifact proofs and live target tests, put Clang,
+LLD, `wasm-ld`, WABT and Node on `PATH` and run on Linux x86-64:
 
 ```sh
-lean --run Verify.lean --external --full-artifacts ../build/bin/proofs ../build/bin/blood-oath
+export LEAN_NUM_THREADS=2 OATH_X64_LLVM=1 OATH_WASM_TOOLS=1
+export OATH_BLOOD="$(realpath ../build/bin/blood-oath)"
+lean --run Verify.lean --external --full-artifacts ../build/bin/proofs "$OATH_BLOOD"
 ```
 
 The manual [workflow](../.github/workflows/lean.yml) exposes this option
-as `full_artifacts`. Omit the executable path to run without Blood;
-this also skips CLI comparisons and fresh Blood links. Omit `--external`
+as `full_artifacts`. The final executable argument enables CLI comparisons.
+Some live tests also look for `OATH_BLOOD` or `../build/bin/blood-oath`.
+For a run without Blood, omit the executable, unset the three `OATH_`
+variables above and use a checkout without that local binary. Omit `--external`
 to skip `nanoda`. Both modes need GNU `/usr/bin/time` for the
 resident-memory gate. The [driver](Verify.lean)
 starts each standalone Check with an empty inherited environment and an
@@ -193,8 +283,8 @@ the mathematical pairs to the [standalone](../integration/proofs.sha256)
 and [graph](../integration/graphs.sha256) pins and checks the
 compiler-specific `proofs/LINKED.sha256` checksum list.
 
-The [local 0.7.6 release verification](../docs/PROGRESS.md#tested) passed
-all 111 VM tests and 427 native tests. Lint found no issues in the six
+The [local 0.8.0 release verification](../docs/PROGRESS.md#tested) passed
+all 111 VM tests and 492 native tests. Lint found no issues in the six
 Blood Oath packages. The Lean suite compared **1,975** pairs with Blood,
 including 13 false mathematical propositions with matching digests and repaired
 certificates for damaged imports. Without the Blood executable,
@@ -205,7 +295,7 @@ The current audit covers the imported `Oath` modules, including
 [multisite proofs](Checks/Multisite.lean). The [external audit](#independent-kernel-check)
 also checks the selected execution, substitution and refusal theorems.
 Lean reported only `propext`, `Classical.choice` and `Quot.sound` as axioms.
-The Oath modules themselves contain no axiom declaration.
+The `Oath` modules themselves contain no axiom declaration.
 
 ## What is proved
 
@@ -324,9 +414,10 @@ The following larger reductions run only with `--full-artifacts`.
 The verification driver enforces both Lean's `-M 4096` memory limit and
 a measured peak RSS **below 3,670,016 KiB** for each replay unit. A
 failure of either gate fails the run. All 20 units, including `Refusal`,
-passed in the local 0.7.6 release run. [Replay](Replay.lean) imports just the Lean
-modules needed for reification and axiom checks. `MachineReplay` used
-3,037,000 KiB at peak and `CallContract` had the highest peak at 3,448,472 KiB.
+passed in the local 0.8.0 release run. [Replay](Replay.lean) imports just the Lean
+modules needed for reification and axiom checks. `Refusal` peaked at
+2,946,728 KiB and `MachineReplay` at 2,983,304 KiB. `CallContract`
+had the highest peak at 3,400,224 KiB.
 
 [KernelReplay](KernelReplay.lean) uses [Replay](Replay.lean) to reify
 the decoded tables as literals. For each of
@@ -355,9 +446,9 @@ proves that two consecutive runs compose, with the exact prefix environment
 and remaining fuel. Each `decide +kernel` checks a segment, and a final proof
 requires the bounds for the whole module. This also lets Lean share the
 first 126 declarations and their witnesses between the two widths by
-definitional equality. The scan shares the first 125, then checks the
-iteration rule, the linked `visit` definition, progress for an arbitrary
-flag array, the entry theorem and an admission witness. The loop bound and the
+definitional equality. The scan shares `machine` through declaration 202,
+then checks the loop rules through 219, the relocated first-hit lemmas
+through 232, the entry theorem and an admission witness. The loop bound and the
 decreasing measure are part of the decoded object terms. None of these
 steps uses `native_decide`. The declaration boundaries and fuel values
 are checked claims in the proof
@@ -415,7 +506,7 @@ proves that 1,881,624 of 2,000,000 ticks remain. The full graph also
 passes the admissibility check. Replacing the first shared addition
 proof by `Zero` preserves admissibility and fails `checkGraph`.
 
-The [`double` graph under a pinned Oath](../docs/OATHS.md) checks four modules:
+The [`double` graph under a pinned oath](../docs/OATHS.md) checks four modules:
 the flattened machine library (202 declarations), the two specification
 definitions, four private lemmas and the two bound root theorems. The
 first 125 declarations and their proofs agree with `bridge` after
@@ -769,6 +860,16 @@ inputs to the [search example](../docs/SLICES.md#prove-safety-for-every-represen
 
 ### Batch preservation
 
+[`Batch.sound`](Oath/BIR/Generic/WideEdits.lean) combines exact validation
+with guard coverage on all reachable original prefixes for each permitted
+root. `EquivalentWide` preserves visits, dispatch, available choices,
+blame and infinite paths under the chosen policy. The
+[safety authorization](Oath/BIR/Generic/SafetyAuthorization.lean) and
+[project proofs](Oath/BIR/Generic/Project.lean) supply coverage for
+supported plans. [`Release.batch_sound`](Oath/BIR/Release.lean) adds
+the target policy, digest receipt, complete export coverage and
+correspondence between both pairs of images.
+
 1. Each `--opt` selects a checked operation by definition, block and
    instruction in the original v33 image. [Batch validation](Oath/BIR/Generic/Batch.lean)
    recovers the frame, operands, type, origin and spans. All selected
@@ -962,9 +1063,14 @@ includes their types, proof bodies and transitive dependencies, including those
 from Lean's library. The checker starts without the project's imported
 environment.
 
-The driver requires `nanoda` to find every named theorem. The
-[inventory](theorems.tsv) binds each name to its statement, transitive
-dependencies and allowed axioms. The constructive export permits only
+The driver requires `nanoda` to find every named theorem. The pure Lean
+[`oath-inventory`](Inventory.lean) reads the export independently of
+`nanoda`'s printed output. It verifies the tool identities, selected
+names, statement and dependency digests, and exact axiom sets against
+[`theorems.tsv`](theorems.tsv). Its 3,764 pinned rows comprise
+3,448 constructive roots, 229 additional default roots and 87 further
+artifact roots. `External.lean` invokes `oath-inventory MODE CONFIG EXPORT BIN_DIR`
+with `constructive`, `aggregate` or `full`. The constructive export permits only
 `propext` and `Quot.sound`. The aggregate export must fail under this
 restriction and pass when `Classical.choice` is also allowed.
 The optional artifact roots are checked against the same inventory.
@@ -981,6 +1087,31 @@ Supplying a proof directory enables compiled artifact checks without
 changing the default export. This cross-check still depends on the
 exporter identifying the right terms and on the checking binaries.
 It adds no dependencies to the standalone replayer.
+
+### Six-kernel comparison
+
+On Linux with bubblewrap available, run from `lean/`:
+
+```sh
+LEAN_NUM_THREADS=2 lean --run Verify.lean --comparator
+```
+
+This starts a clean build. To run just the comparison and capture its
+JSON, use `lean --run Checks/AcceptanceComparator.lean > comparator-report.json`.
+The [driver](Checks/AcceptanceComparator.lean) compares the ordered list
+of 32 constructive statements in [Challenge](Challenge.lean) and
+[Solution](Solution.lean) with [comparator.json](comparator.json).
+It invokes `lake comparator --paranoid --json` in a disposable project.
+The installed `Init` uses choice for well-founded recursion. In the copy,
+the driver rebuilds `Init` using `Acc.rec`, checking `Init/WF.lean`
+against pinned hashes before and after the change. The installed
+toolchain and the ordinary project build remain unchanged.
+
+Acceptance requires a sandboxed result, matching statements, the axiom
+check with only `propext` and `Quot.sound` permitted, and successful
+reports from Lean default, Lean paranoid, `lean4lean`, `nanoda`,
+`con-leche` and `con-ron`. This covers the 32 named statements. The
+full inventory uses the separate `--external --full-artifacts` workflow.
 
 ## Test correspondence
 
@@ -1034,16 +1165,15 @@ The Blood 0.0.28 conversion test and its Lean counterpart agree on all
 `77647ecc4353f95f68d2d41bc91a711df1204e5da42f35f3021f86f7b9a2263a`.
 The 18 mathematical pairs still match the 0.2.0 checksums byte for byte.
 All ten mathematical graphs match the [graph checksums](../integration/graphs.sha256).
-The local 0.7.6 archive uses BIR v33. All 56 mathematical files and all 38
-BIR files matched their counterparts in the published 0.7.5 archive byte
-for byte. The 31 linked pairs carry new program identities in `entry_`,
-`live_` or `equiv_` labels. The [verification report](../docs/PROGRESS.md#build-history-and-replay)
-records which files changed with the compiler.
+The local 0.8.0 archive uses BIR v33. Its 56 mathematical files match
+the pinned digests. The 31 linked pairs carry program identities in
+`entry_`, `live_` or `equiv_` labels. The [verification report](../docs/PROGRESS.md#build-history-and-replay)
+records the build identities and Replay results.
 
 The two midpoint modules each have 128 declarations with 83 proofs.
 Their measured Lean costs are 159,716 and 162,836 ticks respectively.
 `remaining` has 127 declarations, 82 proofs and costs 215,708 ticks.
-The scan has 150 declarations, 95 proofs and costs 180,806 ticks.
+The scan has 234 declarations, 168 proofs and costs 400,667 ticks.
 The [scalar countdown](../examples/countdown.proof) has 221 declarations,
 158 proofs and costs 318,988 ticks. The [recursive contract](../examples/recede.proof)
 has 242 declarations, 166 proofs and costs 567,732 ticks.
@@ -1143,9 +1273,12 @@ operations and implementation equivalence open. A refusal alone gives no
 refutation. Blood source Replay additionally relies on lowering, contract
 matching and the BIR translator. The separate BIR theorems use their
 own reconstruction. The compiled checker compares oath hashes with
-consumer-supplied values. Approval of those values, source identity,
-source locations, Wasm branch pruning, LLVM IR emission, linking and
-native or WebAssembly execution remain outside the theorems.
+consumer-supplied values. Approval of those values, input capture and
+source locations remain external. [Final-binary Replay](#final-binary-replay)
+checks supported source lowering and the selected linked bytes directly.
+It proves no general correctness result for LLVM, the linker, execution
+engines, operating systems or hardware. The [installation and caller
+conditions](../docs/PROGRESS.md#what-you-trust) must hold on the actual platform.
 Checking the graph extracted from an OCV2 or OCV3 record establishes the
 mathematical pointwise statements. The [independent validation](Checks/Counter.lean)
 also checks the chosen point and failure against decoded `Report` or
