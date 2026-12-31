@@ -3,6 +3,7 @@ import Checks.Translator
 /- The common witness for the raw proof mutation and the machine trace. -/
 namespace Checks.WordCases
 open Oath.BIR
+set_option backward.match.sparseCases false
 
 structure Case where
   label : String
@@ -55,9 +56,9 @@ private def byteFault (skip : Bool) : Loops.Path → Option Loops.Path
 
 def Case.alter (c : Case) : Side → Option Side
   | .scalar l t =>
-    if c.label == "checked" || c.label == "inferred" then omitGuard (.scalar l t)
+    if decide (c.label = "checked") || decide (c.label = "inferred") then omitGuard (.scalar l t)
     else (scalarFault c.label t).map (.scalar l)
-  | .loop l t => (byteFault (c.label == "proved") t).map (.loop l)
+  | .loop l t => (byteFault (decide (c.label = "proved")) t).map (.loop l)
   | _ => none
 
 def Case.answer (c : Case) : Scalar.Answer :=

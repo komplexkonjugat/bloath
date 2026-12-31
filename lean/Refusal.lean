@@ -1819,7 +1819,7 @@ theorem support_refused :
 
 -- A well-formed edit alone is insufficient. Neither the original trap
 -- nor the resulting gap is authorized by a proof for a smaller domain.
-def host := "x86_64-unknown-linux-gnu".toList.map Char.toNat
+def host := "x86_64-unknown-linux-gnu".toUTF8.data.toList.map UInt8.toNat
 def cellEdit := Multisite.store
 def nestEdit : Generic.Batch.Request :=
   ⟨⟨0,7,3⟩,0,.store 1 12 13 ⟨8,.owned 2⟩,some 20,[⟨883,884,.bounds⟩]⟩
@@ -2135,6 +2135,7 @@ theorem cell_gap :
 section
 open Generic Generic.Recursion
 
+set_option backward.match.sparseCases false in
 def visits (p : Code) : Nat → Config → Nat → Option (Nat × Outcome)
   | _,(.stop _ e,_),n => (Immutable.outcome e).map (n,·)
   | 0,(.run _,_),_ => none
@@ -2252,6 +2253,7 @@ theorem release_refused :
 
 section
 open Checks.WordCases Generic Generic.Recursion
+set_option backward.match.sparseCases false
 
 -- Each witness rules out every proposed graph and reconstruction budget
 -- on any encoding with the same decoded module. The machine is observed
@@ -2315,7 +2317,7 @@ private theorem directAt {c : Reference.Request} {first second : List Nat} (ok :
 
 private theorem named {p : V31.Module} (sig : Side.signatureAt p name = some l) :
     p.names.filter (fun n => n.1 == p.entry) = [(p.entry,name)] := by
-  apply Classical.byContradiction
+  apply Decidable.byContradiction
   intro bad
   have deny : (guard False : Option Unit) = none := rfl
   unfold Side.signatureAt at sig
