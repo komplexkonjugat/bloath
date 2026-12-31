@@ -1,0 +1,150 @@
+namespace oath_kernel
+
+// Each subject identifies one normalized comparison. The paths in these
+// descriptors are source coordinates, not executable image addresses.
+@derive(Copy)
+enum Slice { Gif, Nibble, Report, Pattern, Ascii, Flag, Le, Be }
+
+fn slices() -> Vec<Slice> { [.Gif,.Nibble,.Report,.Pattern,.Ascii,.Flag,.Le,.Be] }
+
+fn observed(v: Vec<u8>) -> Committed { Committed { exit: .Normal(v.clone()) } }
+
+fn as_bit(b: bool) -> u8 { if b { 1 } else { 0 } }
+
+fn as_word(n: u64) -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    bytes.push_u64_le(n)
+    move bytes
+}
+
+fn as_option(x: Option<u8>) -> Vec<u8> {
+    match x { .None => [0], .Some(a) => [1,a] }
+}
+
+fn as_index(x: Option<u64>) -> Vec<u8> {
+    let out: Vec<u8> = [0]
+    if x is .Some(i) { out[0] = 1; out.push_u64_le(i) }
+    move out
+}
+
+fn admission(b: Boundary, name: str, original: str, candidate: str, witness: Vec<u8>,
+             l: Vec<u8>, r: Vec<u8>) -> Option<Subject> {
+    b.bind(name,std.bytes.of_str(original),std.bytes.of_str(candidate),witness,observed(l),observed(r))
+}
+
+fn Slice.bind_slice(k: Slice) -> Option<Subject> {
+    match k {
+        .Gif => {
+            let o = read_object([])
+            let v = view_of_bytes(o)
+            let a = gif_reference(o,v) ?? return .None
+            let b = gif_shared(o,v,57) ?? return .None
+            admission(Boundary { inputs: [.Bytes], result: .Bool },"is_gif",
+                "len>=6;0:71,1:73,2:70,3:56,(4:55|4:57),5:97",
+                "len>=6;b=4;0:71,1:73,2:70,3:56,(b:55|b:57),5:97",
+                std.bytes.of_str("live(8,3,5);view(0,0,1);[]"),[as_bit(a)],[as_bit(b)])
+        }
+        .Nibble => admission(Boundary { inputs: [.U8,.U8], result: .OptionByte },"packed_nibble",
+            "mode=251?(48..57:-48;65..70:-65+10):(48..57:-48;45:10;46:11);none",
+            "48..57:-48;mode=251?(65..70:-65+10):(45..46:-35);none",
+            [0,0],as_option(nibble_reference(0,0)),as_option(nibble_factored(0,0,57,251)))
+        .Report => {
+            let r = report_record(0,0,0)
+            let a = exit_reference(r,false) ?? return .None
+            let b = exit_merged(r,false,ReportPaths {}) ?? return .None
+            admission(Boundary { inputs: [.Report,.Bool], result: .U8 },"exit_code",
+                "checks.Report;5?2:3?1:(strict&&4)?1:0",
+                "checks.Report;3,4,5;5?2:(3|(strict?4:0))?1:0",
+                std.bytes.of_str("sample.org,resolver,false,0,0,0,Check[1],Check[0],Checks[1;0];false"),[a],[b])
+        }
+        .Pattern => admission(Boundary { inputs: [.Str,.U64,.Str], result: .OptionWord },"match_end",
+            "space:skip(32|45);literal:equal;advance","space:once(x<=45&&(32|45));literal:window,equal;reset",
+            std.bytes.of_str("str(0),0,str(0)"),as_index(match_reference("",0,"")),as_index(match_window("",0,"",45,45)))
+        .Ascii => admission(Boundary { inputs: [.U8,.U8], result: .Bool },"eq_ignore_ascii_case",
+            "lower(65..90:+32,x)=lower(65..90:+32,y)","x=y||((x^y)=32&&97<=(x|32)<=122)",
+            [65,97],[as_bit(ascii_reference(65,97))],[as_bit(ascii_mask(65,97,97,122))])
+        .Flag => {
+            let x = 16u64
+            let y = flag_bit(x,4) ?? return .None
+            admission(Boundary { inputs: [.U64], result: .U64 },"JXT_FLAG_SPLINES",
+                "(flags&16)/16","ShrWrap(u64,flags,4:u64)&1",as_word(x),as_word((x&16)/16),as_word(y))
+        }
+        .Le | .Be => {
+            let little = k is .Le
+            let o = read_object([1,2])
+            let v = view_of_bytes(o)
+            let y = v.load_pair(o,0,if little { .Little } else { .Big }) ?? return .None
+            let r: Vec<u8> = []
+            r.push_u16_le(y)
+            admission(Boundary { inputs: [.Bytes,.U64], result: .U16 },if little { "LoadLe" } else { "LoadBe" },
+                if little { "a+256*b" } else { "b+256*a" },
+                if little { "window(i,2);le(0,1)" } else { "window(i,2);be(0,1)" },
+                std.bytes.of_str("live(8,3,5);view(0,2,1);[1,2];0"),if little { [1,2] } else { [2,1] },r)
+        }
+    }
+}
+
+fn Slice.indexed(k: Slice) -> (u16,Vec<CutStep>) {
+    match k {
+        .Gif => (2,[.Project(false,2,3,2),.Select(false,0,1,0),.Select(false,1,1,1),
+                    .Select(true,0,1,1),.Join,.Join,.Join])
+        .Nibble => (2,[.Select(false,2,3,2),.Select(true,2,3,3),.Join,
+                       .Project(false,1,2,1),.Project(true,1,2,2),.Join,.Join])
+        .Report => (4,[.Project(false,2,3,2),.Project(false,3,4,3),.Join,.Project(false,4,5,4),
+                       .Select(false,0,0,0),.Select(false,0,1,0),.Join,
+                       .Select(true,0,0,0),.Select(true,0,1,1),.Join,.Join,.Join,.Join])
+        .Pattern => (0,[.Select(false,0,0,0),.Select(false,1,0,1),.Select(true,0,0,0),.Join,.Join])
+        .Ascii | .Flag => (0,[.Select(false,0,1,0),.Select(false,1,0,1),.Join,
+                              .Select(true,0,1,1),.Select(true,1,0,0),.Join,.Join])
+        .Le | .Be => (2,[.Project(false,2,3,2),.Project(true,2,3,3),.Join])
+    }
+}
+
+fn slice_plan(k: Slice, compact: bool) -> Option<CutPlan> {
+    let subject = k.bind_slice() ?? return .None
+    let (variables,steps) = k.indexed()
+    let g = if compact { independent(variables,steps) ?? return .None }
+            else { CutGoal.Table { variables, steps: steps.clone() } }
+    .Some(CutPlan { subject: move subject, goal: move g })
+}
+
+fn Slice.price(k: Slice, compact: bool) -> (u64,u64,u64) {
+    match k {
+        .Gif => if compact { (10,19,44) } else { (26,45,106) }
+        .Nibble => if compact { (10,19,44) } else { (26,45,104) }
+        .Report => if compact { (14,27,55) } else { (45,77,170) }
+        .Pattern => if compact { (8,15,39) } else { (18,31,81) }
+        .Ascii | .Flag => if compact { (8,15,39) } else { (23,39,100) }
+        .Le | .Be => if compact { (8,15,39) } else { (16,29,65) }
+    }
+}
+
+fn checked_cut(p: CutPlan, price: (u64,u64,u64)) -> Option<CutReceipt> {
+    let (rows,ticks,d) = price
+    let c = compile_cut(p,ticks) ?? return .None
+    if c.rows != rows || c.ticks != ticks || c.pin_d+c.proof_d != d ||
+        inspect_cut(p,c.certificate.view_of(),ticks-1).is_some() { return .None }
+    let swap = p.clone()
+    swap.subject.candidate.push(1)
+    if inspect_cut(swap,c.certificate.view_of(),ticks).is_some() { return .None }
+    .Some(move c)
+}
+
+test "Structured selector and shared column receipts are closed at the exact charge" {
+    let checked = 0u64
+    for k in slices() {
+        for compact in [false,true] {
+            let p = slice_plan(k,compact) ?? fail std.Malformed { at: 1 }
+            let c = checked_cut(p,k.price(compact)) ?? fail std.Malformed { at: 2 }
+            checked += 1
+            if k is .Ascii | .Le {
+                let other = slice_plan(if k is .Ascii { .Flag } else { .Be },compact) ?? fail std.Malformed { at: 3 }
+                let a = synth(p) ?? fail std.Malformed { at: 4 }
+                let b = synth(other) ?? fail std.Malformed { at: 5 }
+                assert a.job.consumer_pin == b.job.consumer_pin && a.proof == b.proof
+                assert inspect_cut(other,c.certificate.view_of(),c.ticks).is_none()
+            }
+        }
+    }
+    assert checked == 16
+}

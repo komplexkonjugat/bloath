@@ -26,6 +26,24 @@ pub struct CutReceipt {
     pub certificate: Vec<u8>
 }
 
+/// Flatten a conjunction only after validating its complete postfix tree.
+/// The two operand lists are zipped at construction, so there is no
+/// truncating zip or independent renumbering of unequal sequences.
+pub fn independent(variables: u16, steps: Vec<CutStep>) -> Option<CutGoal> {
+    if selectors(variables,steps).is_none() { return .None }
+    let pairs: Vec<(u64,u64)> = []
+    for step in steps {
+        match step {
+            .Select(s,x,y,w) | .Project(s,x,y,w) => {
+                let i = if s { y } else { x }
+                pairs.push((i.to_u64(),w.to_u64()))
+            }
+            .Join => {}
+        }
+    }
+    .Some(.Column { equations: move pairs, ordered: false })
+}
+
 priv struct BuildCut {
     nodes: Vec<Descriptor> = []
     log: Vec<WireRow> = []
