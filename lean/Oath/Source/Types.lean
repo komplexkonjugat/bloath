@@ -21,9 +21,24 @@ structure Signature where
 
 abbrev Subst := List (Bytes × Idx)
 
+inductive RootKind where
+  | ordinary | main | exported
+
 structure Scope where
   origin : Origin
   subst : Subst
+  root : RootKind := .ordinary
+
+-- All admitted exports are needs-free. A local export can call a
+-- sibling export, but only an FFI-authorized one can call main.
+def Scope.localExport (s : Scope) : Bool :=
+  (s.root matches .exported) && !s.origin.authority.isExternal
+
+def Scope.primaryRoot (s : Scope) : Bool :=
+  match s.root with
+  | .main => s.origin.authority.isRoot
+  | .exported => s.localExport && s.origin.authority.allowFfi
+  | .ordinary => false
 
 structure Job where
   loc : Located
@@ -177,14 +192,14 @@ def namedType (sub : Scope → List Symbol → Ty → Check Idx) (s : Scope)
   -- there is no rule-free type synonym in the source language.
   | .alias .. => failure
   | .record gs fields =>
-    let env := Scope.mk d.origin (← instantiation gs args)
+    let env : Scope := {origin := d.origin, subst := ← instantiation gs args}
     let copy ← copyAttr d.decl.attrs
     let fs ← members (sub env more) fields
     let ts := (← get).types
     guard (!copy || !fs.any fun m => affine ts m.ty)
     intern (.record d.symbol args fs copy)
   | .enumeration gs variants =>
-    let env := Scope.mk d.origin (← instantiation gs args)
+    let env : Scope := {origin := d.origin, subst := ← instantiation gs args}
     let copy ← copyAttr d.decl.attrs
     let arms ← variants.mapM fun v => do
       guard (v.attrs.isEmpty && v.vis != .priv)
@@ -281,6 +296,17 @@ private def exportParam (ts : Types) (mode : Binder) (f : Form) : Bool :=
     | .slice elem => flatElement ts 16 elem
     | _ => exportScalar f
 
+-- Blood's provide_fn_is_entry distinguishes a namespace's main from
+-- a member named main. Package descriptors with explicit entry overrides
+-- are outside this fragment.
+private def rootKind (d : Located) (f : Function) (exported : Bool) : RootKind :=
+  if exported then .exported
+  else if d.decl.vis != .priv && f.generics.isEmpty && f.params.isEmpty &&
+      d.symbol.path.getLast? == some (bytes "main") &&
+      d.symbol.path.dropLast.getLast?.all (fun ns => ns.head?.any fun c => 97 ≤ c && c ≤ 122)
+    then .main
+  else .ordinary
+
 def specialize (d : Located) (args : List Idx) : Check Job := do
   match d.decl.item with
   | .function f =>
@@ -291,7 +317,7 @@ def specialize (d : Located) (args : List Idx) : Check Job := do
     let exported := keys.contains (bytes "export")
     guard (!exported || f.generics.isEmpty)
     guard (f.origins.isNone && f.needs.isNone && f.fails.isNone)
-    let env := Scope.mk d.origin (← instantiation f.generics args)
+    let env := Scope.mk d.origin (← instantiation f.generics args) (rootKind d f exported)
     let ps ← f.params.mapM fun p => do
       guard (p.initial.isNone && p.attrs.isEmpty)
       let i ← env.typeOf p.ty
@@ -308,7 +334,7 @@ def specialize (d : Located) (args : List Idx) : Check Job := do
     return ⟨d,env,⟨d.symbol,args,ps,ret,false⟩⟩
   | .constant ty _ =>
     guard (args.isEmpty && d.decl.attrs.isEmpty)
-    let env := Scope.mk d.origin []
+    let env : Scope := {origin := d.origin, subst := []}
     return ⟨d,env,⟨d.symbol,[],[],← env.typeOf ty,true⟩⟩
   | _ => failure
 
