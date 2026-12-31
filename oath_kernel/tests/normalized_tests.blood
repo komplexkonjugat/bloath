@@ -1,0 +1,142 @@
+namespace oath_kernel
+
+// Each class is evaluated twice, before pair interning. The source
+// comparison driver also runs the ecosystem functions at these inputs.
+@derive(Copy)
+enum Example { Ilog, Varint, Value, Samples, Slots }
+
+fn examples() -> Vec<Example> { [.Ilog,.Varint,.Value,.Samples,.Slots] }
+
+fn Example.classes(k: Example) -> u64 {
+    match k { .Ilog | .Varint => 65, .Value => 256, .Samples => 32, .Slots => 57 }
+}
+
+fn Example.price(k: Example) -> (u64,u64,u64) {
+    match k {
+        .Ilog => (134,267,375)
+        .Varint => (24,47,81)
+        .Value => (22,43,76)
+        .Samples => (16,31,60)
+        .Slots => (118,235,328)
+    }
+}
+
+fn Example.input(k: Example, i: u64) -> u64 {
+    match k {
+        .Ilog | .Varint => if i == 0 { 0 } else { 1u64 << (i-1) }
+        .Value => i
+        .Samples => i*8
+        .Slots => if i == 0 { 0 } else { 3u64 << (4+i) }
+    }
+}
+
+fn spread_word(x: u64) -> u64 {
+    let v = x
+    for i in [1u64,2,4,8,16,32] { v |= v >> i }
+    v
+}
+
+fn packed_count(word: u64) -> u64 {
+    let a = word-((word >> 1) & 0x5555555555555555)
+    let b = (a & 0x3333333333333333) + ((a >> 2) & 0x3333333333333333)
+    let c = (b+(b >> 4)) & 0x0f0f0f0f0f0f0f0f
+    let d = c+(c >> 8)
+    let e = d+(d >> 16)
+    (e+(e >> 32)) & 127
+}
+
+fn Example.evaluate(k: Example, x: u64) -> Option<(u64,u64)> {
+    match k {
+        .Ilog | .Varint => {
+            let value = x
+            let n = 0u64
+            let filled = spread_word(x)
+            if k is .Ilog {
+                while value != 0 { n += 1; value >>= 1 }
+                .Some((n,packed_count(filled)))
+            } else {
+                while value >= 128 { n += 1; value >>= 7 }
+                .Some((1+n,1+(((filled >> 7) & 0x0102040810204081) % 127)))
+            }
+        }
+        .Value => {
+            let size = 0u64
+            for i in 0..8 { size += 2*((x >> i) & 1) }
+            let replicated = (x & 255)*0x1008040201
+            .Some((size,2*((replicated & 0x10042108421) % 31)))
+        }
+        .Samples => {
+            if x >= 256 { return .None }
+            let i = x/8
+            let c = i%4
+            let length = if i >= 16 { (48000u64 << c)/400 }
+                else if i >= 12 { if i%2 == 1 { 960 } else { 480 } }
+                else if c == 3 { 2880 } else { (48000u64 << c)/100 }
+            let base = (0x2444u64 >> ((i/4)*4)) & 15
+            let pos = 5*(base+c)
+            if pos >= 64 { return .None }
+            .Some((length,120*((0xc410441041u64 >> pos) & 31)))
+        }
+        .Slots => {
+            if x > 3458764513820540928 { return .None }
+            let size = 64u64
+            while 3*size < 4*x { size *= 2 }
+            if x <= 48 { return .Some((size,64)) }
+            let need = x+(x-1)/3
+            .Some((size,spread_word(need)+1))
+        }
+    }
+}
+
+fn Example.programs(k: Example) -> (str,str,str) {
+    match k {
+        .Ilog => ("ilog","while(x>0):x>>=1;n++","spread64;count(55,33,0f,8,16,32,127)")
+        .Varint => ("pb_varint_len","1+while(x>=128):x>>=7;n++","spread64;1+((x>>7)&0102040810204081)%127")
+        .Value => ("value_size","2*sum(bit[0..8])","2*((((x&255)*1008040201)&10042108421)%31)")
+        .Samples => ("frame_samples","i=x/8;16:400;12:960,480;3:2880;else:100","i=x/8;2444:4;c410441041:5;120")
+        .Slots => ("slots_of","x<=3*2^60;n=64;while(3*n<4*x):n*=2","x<=48?64:spread64(x+(x-1)/3)+1")
+    }
+}
+
+fn normalized(k: Example) -> Option<CutPlan> {
+    let pairs: Vec<(u64,u64)> = []
+    for i in 0..k.classes() {
+        let p = k.evaluate(k.input(i)) ?? return .None
+        pairs.push(p)
+    }
+    let (a,b) = pairs[0]
+    let (name,ref,candidate) = k.programs()
+    let ty = Boundary { inputs: [if k is .Samples { .U8 } else { .U64 }], result: .U64 }
+    let witness: Vec<u8> = if k is .Samples { [0] } else { as_word(0) }
+    let s = admission(ty,name,ref,candidate,witness,as_word(a),as_word(b)) ?? return .None
+    .Some(CutPlan { subject: move s, goal: .Column { equations: move pairs, ordered: false } })
+}
+
+test "Five normalized source jobs replay shared pairs with no attachments" {
+    let rows = 0u64
+    let ticks = 0u64
+    let d = 0u64
+    let classes = 0u64
+    for k in examples() {
+        let p = normalized(k) ?? fail std.Malformed { at: 1 }
+        let c = checked_cut(p,k.price()) ?? fail std.Malformed { at: 2 }
+        rows += c.rows
+        ticks += c.ticks
+        d += c.pin_d+c.proof_d
+        classes += k.classes()
+        let .Column { equations, .. } = p.goal else { fail std.Malformed { at: 3 } }
+        let bad = equations.clone()
+        let (x,_) = bad[0]
+        let (_,y) = bad[bad.len()-1]
+        assert x != y
+        bad[0] = (x,y)
+        p.goal = .Column { equations: move bad, ordered: false }
+        let proposal = synth(p) ?? fail std.Malformed { at: 4 }
+        assert emit_proof_graph(proposal,WORK_CAP).is_none()
+        assert inspect_cut(p,c.certificate.view_of(),WORK_CAP).is_none()
+    }
+    assert classes == 475 && rows == 314 && ticks == 623 && d == 920
+    assert Example.Slots.evaluate(3458764513820540929).is_none()
+    assert Example.Slots.evaluate(48) == .Some((64,64))
+    assert Example.Slots.evaluate(49) == .Some((128,128))
+}
