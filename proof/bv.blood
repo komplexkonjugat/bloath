@@ -239,10 +239,7 @@ fn Elab.by_bv(mut e: Elab, tree: Syntax, at: Position, goal: Option<u32>, args: 
         return Typed { term, ty: e.k.infer(term,0)? }
     }
     let eq = e.family(at,ty,.Id,3)?
-    let seen = WordView {}
-    if (try e.spine(eq[2])) is .Ok(target) && target.name == "suffix.saturate" {
-        seen.saturation = .Some(target.clone())
-    }
+    let seen = WordView { saturation: e.bv_window_target(eq[2]) }
     let left = e.bv_quote(eq[1],mut seen,0)?
     let right = e.bv_quote(eq[2],mut seen,0)?
     let root = e.bv_value(tree,at,left.value,right.value,args)?
@@ -258,8 +255,16 @@ fn Elab.bv_value(mut e: Elab, tree: Syntax, at: Position, left: u32, right: u32,
 {
     if args.len() == 0 && e.matches(left,right,0,0,0)? { return e.same_nat(left)? }
     let rhs = e.spine(right)?
-    if (try e.spine(left)) is .Ok(lhs) && lhs.name == "unsigned.remainder" {
-        return e.mersenne(tree,at,lhs,rhs,args)?
+    if (try e.spine(left)) is .Ok(lhs) {
+        if lhs.name == "unsigned.remainder" { return e.mersenne(tree,at,lhs,rhs,args)? }
+        if lhs.name == "addition.add" && rhs.name == "addition.add" && lhs.args.len() == 2 &&
+            rhs.args.len() == 2 && e.matches(lhs.args[0],rhs.args[0],0,0,0)? &&
+            (try e.spine(lhs.args[1])) is .Ok(sum) && sum.name == "unsigned.remainder" {
+            let h = e.mersenne(tree,at,sum,e.spine(rhs.args[1])?,args)?
+            let nat = e.k.emit(.Const(.Nat))?
+            let add = e.lemma("addition.add",[lhs.args[0]])?
+            return e.lemma("radix.map_arg",[nat,nat,add,lhs.args[1],rhs.args[1],h])?
+        }
     }
     if rhs.name == "suffix.saturate" && args.len() == 0 { return e.saturation(at,left,rhs.args)? }
     e.count_fold(tree,at,left,rhs,args)?
