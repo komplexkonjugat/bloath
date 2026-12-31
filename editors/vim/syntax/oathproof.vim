@@ -1,5 +1,5 @@
 " Vim syntax file
-" Language: BlOath Proof (.proof)
+" Language: Bloath Proof (.proof)
 
 if exists('b:current_syntax')
   finish
