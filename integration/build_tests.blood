@@ -80,6 +80,7 @@ test "distribution proof and replay require the bundled standard library" provid
 
     // Both verification processes must succeed despite an unusable host override.
     let root = "$stage/unpacked/bloath"
+    let expected = release_version()?
     let invalid = std.sys.Env.snapshot().set("BLOOD_STD_STORE", "$stage/missing")?
     provide { std.sys.Env.Fixed(move invalid) } {
         if std.sys.Fs.exists("$OUTPUT/proofs")? {
@@ -91,26 +92,25 @@ test "distribution proof and replay require the bundled standard library" provid
             let prove = bundled_command(producer, ["prove","examples","example.midpoint","--out","proofs/midpoint.ocp","--json"])?
             assert prove.env == .Some(["PATH=/nonexistent"])
             let fresh = checked(prove)?
-            let expected = release_version()?
             let name = archive_name(fresh,"midpoint",expected)?
             assert (try archive_name(fresh,"midpoint","$expected.1")) is .Err(_)
             std.sys.Fs.make_dir_all("$stage/unpacked")?
             let _ = run("tar", ["-xzf","build/$name","-C","$stage/unpacked"])?
             require_same_package("$root/bin",bin)?
             require_same_package("$root/proofs","$OUTPUT/proofs")?
-            let guide = std.sys.Fs.read_text("$root/README.md")?
-            assert guide.contains("archive=bloath-$expected-blood-$RELEASE-x86_64-unknown-linux-gnu.tar.gz\n")
-            assert guide.contains("BlOath `$expected`")
             assert fresh == std.sys.Fs.read_text("$root/midpoint.json")?
             let replay = bundled_command(root, ["replay","examples","example.midpoint","proofs/midpoint.ocp","--json"])?
             assert replay.env == .Some(["PATH=/nonexistent"])
             assert checked(replay)? == fresh
         } else {
             // A plain build has no distribution to unpack.
-            let _ = bundle(stage,release_version()?)?
+            let _ = bundle(stage,expected)?
         }
     }
 
+    let guide = std.sys.Fs.read_text("$root/README.md")?
+    assert guide.contains("archive=bloath-$expected-blood-$RELEASE-x86_64-unknown-linux-gnu.tar.gz\n")
+    assert guide.contains("Bloath `$expected`")
     let report = std.sys.Fs.read_text("$root/midpoint.json")?
     let mid = std.json.Value.parse(report)?
     let version = std.json.Value.parse(checked(bundled_command(root,["--version","--json"])?)?)?
