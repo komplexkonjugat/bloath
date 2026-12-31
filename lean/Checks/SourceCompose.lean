@@ -283,7 +283,7 @@ private def releases (cmd : String) (dir : System.FilePath) : IO Unit := do
         [("package.blood",← file (path ++ "/package.blood"))] [(filename,← file (path ++ "/" ++ filename))])
     let prime := pkg != "search"
     let extra := if prime then #["--budget","0","--oath",root ++ reference,"--expect-oath",pin] else #[]
-    let args := #["prove",path,"--emit-bir","--out",base ++ ".ogp","--opt",s!"0.{block}.{pc}","--json"] ++ extra
+    let args := #["prove",path,"--emit-bir","--out",base ++ ".okp","--opt",s!"0.{block}.{pc}","--json"] ++ extra
     let res ← IO.Process.output {cmd,args}
     require s!"{name}: {res.stderr} {res.stdout}" (res.exitCode == 0)
     let wire ← file (base ++ ".bir")

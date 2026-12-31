@@ -26,12 +26,19 @@ import Checks.Acceptance
 import Checks.AcceptanceGates
 import OathKernel.Cert
 import OathKernel.Codec
+import Oath.BIR.KernelWire
 
 /- Run standalone, or give the optional proof-graph directory and Blood
    executable. All proof-graph checks go through OathKernel. -/
 open Oath Checks
 
-private def kernelTests : IO Unit := do
+private def unzipFile (path : System.FilePath) : IO (List UInt8) := do
+  let proc ← IO.Process.spawn {cmd := "gzip", args := #["-dc", path.toString], stdout := .piped}
+  let data ← proc.stdout.readBinToEnd
+  require path.toString ((← proc.wait) == 0)
+  return data.data.toList
+
+private def kernelTests (bin : System.FilePath) (dir : System.FilePath) : IO Unit := do
   require "OathKernel zero-budget refusal"
     (OathKernel.GraphCheck.checkGraph 0 [] []).isNone
   require "OathKernel empty proof graph refusal"
@@ -42,13 +49,63 @@ private def kernelTests : IO Unit := do
     (OathKernel.Cert.decode_cert []).isNone
   require "OathKernel OKC1 digest empty matches SHA-256"
     (OathKernel.Cert.digest [] == (Oath.sha256 ByteArray.empty).data.toList)
-  IO.println "Checked OathKernel zero-budget, compact and OKC1 framing controls"
+  let stmt ← unzipFile "Checks/x64replay/copy.oks.gz"
+  let okp ← unzipFile "Checks/x64replay/copy.okp.gz"
+  let some expected := Oath.BIR.KernelWire.decodeOKS1 stmt
+    | throw (IO.userError "OKS1 decode failed")
+  require "OKS1 module count" (expected.length == 3)
+  require "OKS1 tampered header refused"
+    (Oath.BIR.KernelWire.decodeOKS1 (stmt.set 0 0)).isNone
+  let some (pin, proof) := (Oath.BIR.KernelWire.openOKP1 okp).bind
+      (Oath.BIR.KernelWire.expandStreams OathKernel.GraphCheck.workCap)
+    | throw (IO.userError "OKP1 Codec D expand failed")
+  require "OKP1 positive graph check and zero residual"
+    (match OathKernel.GraphCheck.checkGraph 99721 pin proof with
+     | some e => e.residual.isEmpty && e.state.batch.ticks == 99721
+     | none => false)
+  require "OKP1 exact fuel minus one refused"
+    (OathKernel.GraphCheck.checkGraph 99720 pin proof).isNone
+  require "OKP1 tampered checksum refused"
+    (Oath.BIR.KernelWire.openOKP1 (okp.set (okp.length - 1) ((okp.getLast! ) ^^^ 1))).isNone
+  require "OKP1 full replay against pinned OKS1"
+    (Oath.BIR.KernelWire.replayOKP1 99721 okp (some expected)).isSome
+  require "OKP1 wrong statement pin refused"
+    (Oath.BIR.KernelWire.replayOKP1 99721 okp (some expected.dropLast)).isNone
+  -- Validly framed OKC1 envelope with matching SHA-256 and pinDigest but forged Codec D stream.
+  let desc := "forged".toUTF8.data.toList
+  let badPin : OathKernel.Bytes := [29, 0xaa, 0xbb, 0xcc]
+  let badProof : OathKernel.Bytes := [0xdd, 0xee, 0xff]
+  let forged := OathKernel.Cert.wire
+    ⟨desc, OathKernel.Cert.digest badPin, 0, (badPin, badProof)⟩
+  require "OKC1 forged framing passes decode_cert only"
+    (OathKernel.Cert.decode_cert forged).isSome
+  require "OKC1 forged payload refused by checkOKC1"
+    (Oath.BIR.KernelWire.checkOKC1 OathKernel.GraphCheck.workCap forged).isNone
+  -- CLI checks against oath-replay.
+  let okpPath := dir / "copy.okp"
+  let forgedPath := dir / "forged.okc"
+  IO.FS.writeBinFile okpPath ⟨okp.toArray⟩
+  IO.FS.writeBinFile forgedPath ⟨forged.toArray⟩
+  let runCli := fun (args : Array String) => IO.Process.output {cmd := bin.toString, args}
+  let ok ← runCli #[okpPath.toString, "--fuel", "99721"]
+  require s!"CLI OKP1 exact fuel: {ok.exitCode} {ok.stdout} {ok.stderr}"
+    (ok.exitCode == 0 && ok.stdout.startsWith "CHECKED OKP1 ")
+  let low ← runCli #[okpPath.toString, "--fuel", "99720"]
+  require s!"CLI OKP1 fuel-1: {low.exitCode} {low.stderr}"
+    (low.exitCode == 1 && low.stderr.startsWith "REJECTED (OKP1)")
+  let bad ← runCli #["--okc", forgedPath.toString]
+  require s!"CLI forged OKC1: {bad.exitCode} {bad.stderr}"
+    (bad.exitCode == 1 && bad.stderr.startsWith "REJECTED (OKC1)")
+  let help ← runCli #["--help"]
+  require s!"CLI help exit 2: {help.exitCode} {help.stderr}"
+    (help.exitCode == 2 && help.stderr.startsWith "Usage: oath-replay ")
+  IO.println "Checked OathKernel positive, exact-fuel, OKS1/OKP1, forged-OKC1 and CLI controls"
 
 def main (args : List String) : IO Unit := IO.FS.withTempDir fun dir => do
   if args.length > 2 then throw (IO.userError "usage: oath-tests [PROOFS_DIR [BLOATH]]")
   let bin := (← IO.appPath).parent.getD "." / "oath-replay"
   let r : Runner := ⟨dir,args[1]?.map fun cmd => (bin.toString,cmd),← IO.mkRef 0⟩
-  kernelTests
+  kernelTests bin dir
   Envelopes.tests
   Checks.Wasm.Optimized.tests
   ScalarExecution.tests

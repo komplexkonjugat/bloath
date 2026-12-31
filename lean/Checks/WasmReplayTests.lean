@@ -3,6 +3,7 @@ import Checks.Arrays
 import Checks.Translator
 import Oath.BIR.Pin
 import Oath.BIR.CheckedRoots
+import Oath.BIR.KernelWire
 
 /- Reproduce the standalone boundary with no compiler or producer on
    PATH. The pin contains neither proofs nor plans. With the Wasm tools
@@ -20,7 +21,11 @@ private def digest (bs : Bytes) := list (Oath.sha256 (binary bs))
 private def load (path : System.FilePath) : IO Bytes := do return list (← IO.FS.readBinFile path)
 private def reader : Reader where
   referenceHash := Oath.BIR.Pin.referenceHash
-  decode _ _ := none
+  decode statements proof := do
+    let expected ← Oath.BIR.KernelWire.decodeOKS1 (statements.map Nat.toUInt8)
+    let (⟨g, hok⟩, _) ← Oath.BIR.KernelWire.replayOKP1Checked OathKernel.GraphCheck.workCap
+      (proof.map Nat.toUInt8) (some expected)
+    return ⟨g, Oath.Graph.statements g, Oath.BIR.KernelWire.checked_of_graphDerivable hok⟩
 
 private def frozen (key : String) : IO Bytes := do
   let text ← IO.FS.readFile (dir / "capture.hex")
@@ -54,11 +59,11 @@ private def write (root : System.FilePath) (kind : String) (p : Pin) (w : Option
     put "oath.lock" l.snapshot
     put "oath.hash" (octets l.hash)
     put "reference.bir" l.reference
-    put "statements.okp" l.statements
+    put "statements.oks" l.statements
   let some proof := w | return
   put "digests" (p.measure kind digest).flatten
   match proof with
-  | .graph b => put "proof.okd" b
+  | .graph b => put "proof.okp" b
   | .safety plans =>
     put "safety.plan" plans.primary
     if let some b := plans.inferred then put "inferred.plan" b
@@ -148,14 +153,14 @@ private def exercise (external : Bool) (kind : String) (p : Pin) (w : Witness)
   IO.FS.writeFile index "length=1\n"
   cli tmp p true false "hidden source fact"
 
--- Legacy graph payloads are rejected after removing the legacy graph decoder.
+-- Positive OKS1/OKP1 reference replay plus negative refusal of legacy OGS1/OGP1 payloads.
 private def reference (_ : Bool) : IO Unit := IO.FS.withTempDir fun tmp => do
   let report ← frozen "copy-report"
   let lib ← frozen "copy-library"
   let web := 22 :: octets "wasm32-unknown-unknown"
   let release := lib.take 5 ++ web ++ (lib.drop 30).take 12 ++ web ++ lib.drop 67
-  let statements ← unzip "copy.ogs.gz" "a257ee6e5cade14a5f7c044029f30eab11409c0ef8e7dbf76139ae757c4bf7dd"
-  let proof ← unzip "copy.ogp.gz" "f67d5607538505691bf2d322641b22f4b014933eb3013ee451132bfc808ed06e"
+  let statements ← unzip "copy.oks.gz" "22ca8b7de242df42756f15a7517a7fa2831feaceebf4d6c13615f5855cd3085e"
+  let proof ← unzip "copy.okp.gz" "6e2c1e1ec1a5cd41becda352182dca39d8f589ea17483f3b2f9f729cf303ca12"
   let snapshot ← IO.FS.readFile (dir / "copy.lock")
   let hash := "cc908b8c58b32d85dc6b9189a7054ab9b5c3296daf1de0c149d04ec8fce74c49"
   let lock : Lock := ⟨octets snapshot,hash,statements,report,.u32,.u32,⟨0,4294967295⟩,0⟩
@@ -168,14 +173,31 @@ private def reference (_ : Bool) : IO Unit := IO.FS.withTempDir fun tmp => do
   let p := {p with file := bs}
   let receipt := p.measure "scalar" digest
   let some (fn,ty,size) := p.index | throw (IO.userError "missing body")
-  require "legacy Wasm reference graph refused"
-    (!replay "scalar" reader digest p p (.graph proof) receipt none &&
-     !replay "scalar" reader digest p p (.graph proof) receipt p.index)
+  require "OKS1/OKP1 Wasm reference replay"
+    (replay "scalar" reader digest p p (.graph proof) receipt none &&
+     replay "scalar" reader digest p p (.graph proof) receipt p.index)
   write (tmp / "pin") "scalar" p none
   write (tmp / "bundle") "scalar" p (some (.graph proof))
   IO.FS.writeFile (tmp / "index") s!"{fn}:{ty}:{size}\n"
-  cli tmp p false false "legacy reference graph refused"
-  cli tmp p true false "legacy reference graph refused"
+  cli tmp p false true "OKS1/OKP1 reference graph"
+  cli tmp p true true "OKS1/OKP1 reference graph"
+  change tmp p "oath.hash" (octets (String.ofList (List.replicate 64 '0')))
+  change tmp p "oath.lock" (octets (snapshot.replace "copy" "nope"))
+  change tmp p "statements.oks" (statements.set 0 0)
+  change tmp p "reference.bir" (report.set 0 0)
+  change tmp p "proof.okp" (proof.set 0 0)
+  -- Legacy OGS1/OGP1 negative controls must be refused.
+  let legacyStmt ← unzip "copy.ogs.gz" "a257ee6e5cade14a5f7c044029f30eab11409c0ef8e7dbf76139ae757c4bf7dd"
+  let legacyProof ← unzip "copy.ogp.gz" "f67d5607538505691bf2d322641b22f4b014933eb3013ee451132bfc808ed06e"
+  let pl := {p with lock := some {lock with statements := legacyStmt}}
+  let lreceipt := pl.measure "scalar" digest
+  require "legacy Wasm reference graph refused"
+    (!replay "scalar" reader digest pl pl (.graph legacyProof) lreceipt none &&
+     !replay "scalar" reader digest pl pl (.graph legacyProof) lreceipt pl.index)
+  write (tmp / "pin") "scalar" pl none
+  write (tmp / "bundle") "scalar" pl (some (.graph legacyProof))
+  cli tmp pl false false "legacy reference graph refused"
+  cli tmp pl true false "legacy reference graph refused"
 
 private def pair (new : Bytes) (pos : Option Nat) : IO GroundGate.Pair := do
   let old := pos.elim new fun i => new.set i 13
@@ -313,7 +335,7 @@ def tests (cmd : Option String) : IO Unit := do
   safety external app "neutral" "numeric" [signaling] Oath.BIR.Generic.FP.f32.nan
   safety external app "mask" "aggregate" [15] 5
   safety external app "shift" "control" [64,3] 11
-  IO.println "Checked fresh and cached Wasm replay, legacy graph refusal, four source stages and relocated shift"
+  IO.println "Checked fresh and cached Wasm replay, OKS1/OKP1 reference replay, legacy graph refusal, four source stages and relocated shift"
   if app.isSome then IO.println "Compared live Wasm replay in WABT and V8, including structural sNaN quieting"
 
 end Checks.Wasm.Replay
