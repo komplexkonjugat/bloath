@@ -1,5 +1,7 @@
 import OathKernel.Codec
 import OathKernel.BIR.Refusal
+import OathKernel.BIR.VisitRefusal
+import OathKernel.GroundBridge
 
 /- From lean/: lake build OathKernel
                lake env lean --run ../oath_kernel/tests/Parity.lean
@@ -149,7 +151,76 @@ fn bir(name: str, kind: u8, ext: bool, mismatch: bool = false) -> bool
     compact(name, a, ticks)?
 }
 
+fn visit_link(mut links: Vec<Vec<u8>>, method: u8, entry: str, wire: Vec<u8>, helper: str) {
+    links.push(role(method,std.bytes.of_str(entry)))
+    links.push(wire.clone())
+    if helper == "" { links.push([]) } else { links.push(role(1,std.bytes.of_str(helper))) }
+}
+
+fn visits(c: VisitCase, file: str, entry: str, method: u8, helper: str = "",
+          other: str = "", target: str = "", kind: u8 = 0, leaf: str = "", accept: bool = true) -> bool
+    needs { std.sys.Fs } fails { std.sys.IoError }
+{
+    let name = c.name
+    let left = std.sys.Fs.read("$file.bir")?
+    let right = if other == "" { left.clone() } else { std.sys.Fs.read("$other.bir")? }
+    let links: Vec<Vec<u8>> = []
+    visit_link(mut links,method,entry,left,helper)
+    if other != "" { visit_link(mut links,kind,target,right,leaf) }
+    let s = Subject {
+        target: .Bir33(role(2,std.bytes.of_str("x86_64-unknown-linux-gnu"))),
+        entry: std.bytes.of_str(entry), linked: move links, original: move left, edits: [],
+        candidate: right.clone(), released: move right, domain: c.domain(),
+        observation: [c.width,if other == "" { 0u8 } else { 1u8 }], external_policy: [],
+    }
+    let m = c.modules() ?? return false
+    let j = encode_job(s,m) ?? return false
+    let ticks = c.ticks()
+    let subject = fields(s)
+    std.sys.Fs.write_atomic("$name.subject",subject.view_of())?
+    std.sys.Fs.write_atomic("$name.root",j.root.view_of())?
+    if !accept {
+        if emit_graph(ticks,j,m) is .Some { return false }
+        let rows = visit_proof(m[0].frames[0]) ?? return false
+        let proof = encode_payloads([move rows]) ?? return false
+        let wrong = GraphInput { pin: j.consumer_pin.clone(), proof: move proof }
+        if check_job(j,s,ticks,wrong.pin.view_of(),wrong.proof.view_of(),|_l| false) != .Refused {
+            return false
+        }
+        return compact(name,wrong,ticks)?
+    }
+    let x = produce_graph(j,m,ticks,|_l| false) ?? return false
+    if !compact(name,x,ticks)? { return false }
+    let changed = s.clone()
+    changed.domain[changed.domain.len()-8] ^= 1
+    if check_job(j,changed,ticks,x.pin.view_of(),x.proof.view_of(),|_l| false) != .Refused {
+        return false
+    }
+    // Replace the first selector computation with reflexivity. Repack
+    // this malformed proof independently, including the changed arity.
+    x.proof[15] = 36
+    if check_job(j,s,ticks,x.pin.view_of(),x.proof.view_of(),|_l| false) != .Refused { return false }
+    compact("${name}_bad",x,ticks)?
+}
+
+fn visit_fixtures() -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let n = "oath_input:example.pb_varint_len"
+    let search = "example:example.binary_search"
+    let mid = "example:example.midpoint_u32"
+    visits(varint_case("varint"),"varint_loop",n,1,"","varint_mask",n)? &&
+    visits(varint_case("off_loop"),"varint_loop",n,1,"","varint_off",n,1,"",false)? &&
+    visits(varint_case("short_loop"),"varint_loop",n,1,"","varint_mask",n,0,"",false)? &&
+    visits(search_case("search"),"binary_search",search,3,mid,"binary_search_alt",
+        "example:example.binary_search_alt",3,"example:example.midpoint_alt")? &&
+    visits(search_case("bounds"),"binary_search",search,3,mid,"missing_bounds",
+        "example:example.missing_bounds",3,mid,false)? &&
+    visits(diff_case(),"first_diff","example:example.first_diff",3)? &&
+    visits(midpoint_case(),"midpoint_u32",mid,0)? &&
+    visits(recursive_case(),"recede","example:demo.recede",2)?
+}
+
 fn fixtures() -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    if !visit_fixtures()? { return false }
     let .Some(j) = encode_job(advance_subject(), locked_modules()) else { return false }
     let g = produce_graph(j,locked_modules(),1164,|l| l == expected_leaf(0,0,1,2)) ?? return false
     if !compact("locked", g, 1164)? { return false }
@@ -208,7 +279,14 @@ pub fn main() -> u8 needs { std.sys.Fs } {
    jimmystridh/agent-fx-blood@0a6014a pkg/server/log.blood:59 can_be_repeated
    Coobyk/bzapfast@8101be4 blood/src/chat_export.blood:153 is_control
    Coobyk/bzapfast@8101be4 blood/src/app_p3.blood:819 home_asks_older
-   0xZKnw/trellis@5e4273a desktop/app/lab/activity_model.blood:29 act_pressure_from_level -/
+   0xZKnw/trellis@5e4273a desktop/app/lab/activity_model.blood:29 act_pressure_from_level
+
+   varint_loop and varint_mask are the reference and replacement from
+   release-examples/ecosystem/varint_len (adonm/bloodgate@38ebc8b,
+   cache_store.blood:37). varint_off starts the count at 2. The remaining
+   visit fixtures are complete Blood 0.0.28 links of the entries in
+   examples/{binary_search,first_diff,midpoint,recede}.blood. The Library
+   images carry the original helpers and their own slot and call tables. -/
 private def fixture (name : String) : IO ByteArray := do
   let path := s!"../oath_kernel/tests/v33/{name}.hex"
   let hex := (← IO.FS.readFile path).replace "\n" ""
@@ -225,10 +303,13 @@ private def produce (dir : System.FilePath) : IO Unit := do
   for name in ["base","pair","point","changed","conditional","unequal"] do
     let src := if name == "conditional" then "pair" else if name == "unequal" then "point" else name
     IO.FS.writeBinFile (dir / (name ++ ".bir")) (← fixture src)
+  for name in ["varint_loop","varint_mask","varint_off","binary_search","binary_search_alt",
+               "missing_bounds","first_diff","midpoint_u32","recede"] do
+    IO.FS.writeBinFile (dir / (name ++ ".bir")) (← fixture name)
   let base : System.FilePath := "../oath_kernel"
   for file in #["kernel/check","kernel/compute","kernel/data","kernel/graph","kernel/job",
                 "kernel/rules","kernel/substitution","codec","encode","emit","visits","word","tests/word_tests",
-                "tests/graph_samples_tests",
+                "tests/graph_samples_tests","tests/visit_tests",
                 "tests/graph_cases_tests","tests/scale_tests","tests/codec_tests",
                 "tests/job_tests","tests/encode_tests","tests/bir_tests"] do
     let target := dir / (file.replace "/" "_" |>.replace "_tests" "" |>.append ".blood")
@@ -420,6 +501,14 @@ private def checkScalar (dir : System.FilePath) (name : String) (kind : Nat)
   unless t.evidence.residual == expected && t.admission == 0 &&
       t.evidence.inputs == x && t.evidence.last.frame.publicRows == q.root do
     throw (IO.userError s!"{name}: wrong support or admission")
+  let packet : GroundBridge.Packet := ⟨r,c,x.2⟩
+  let original := raw r.other.bytes
+  let batch : Oath.Ground.GroundGate.Pair := ⟨original,original,[]⟩
+  let pdo := GroundBridge.authorizePDO packet (raw r.other.name) [64] batch
+  unless pdo == (!ext && kind != 2) &&
+      !(GroundBridge.authorizePDO packet (raw r.other.name) [32] batch) &&
+      !(GroundBridge.authorizePDO packet (raw r.other.name) [64] {batch with candidate := []}) do
+    throw (IO.userError s!"{name}: residual, point, ABI or PDO batch binding")
   let j := JobAdapter.describe (assemble r p q (fun _ _ => False))
   for v in [Codec.Version.C,.D] do
     let y ← streams dir s!"{name}.{Codec.tag v}"
@@ -460,6 +549,101 @@ private def checkScalar (dir : System.FilePath) (name : String) (kind : Nat)
       throw (IO.userError "false Point accepted")
   IO.println s!"{name}: admission={t.admission} named=2816 input=256 outputs=257/{(replay k p.implementation 256).getD 0}"
 
+-- A separate spelling of the producer's fixed derivation. The consumer
+-- accepts any proof of its own quotation, independently of this layout.
+private def visitPayload (count : Nat) : Bytes :=
+  let steps := (List.range count).flatMap fun i =>
+    [({op:=38,a:=2,b:=4+3*i} : Row),{op:=65,a:=2,b:=5+3*i,c:=2*i,d:=2*i+1}]
+  Job.singleProof ({op:=34,a:=2,b:=2} :: steps ++ [{op:=31,a:=2*count}])
+
+private def checkVisits (dir : System.FilePath) (name : String) (r : Visits.Request)
+    (accept := true) : IO Unit := do
+  let some p := Visits.prepare r | throw (IO.userError s!"{name}: cannot recover v33 programs")
+  let j := Visits.job r p
+  let count := (Visits.tests r p).length
+  let ticks := 11+8*count
+  let expected := visitPayload count
+  unless fields r.subject == (← loadBytes dir (name ++ ".subject")) &&
+      body j.root == (← loadBytes dir (name ++ ".root")) do
+    throw (IO.userError s!"{name}: changed visit domain, links or observation")
+  for bad in (if accept then [false,true] else [false]) do
+    let file := if bad then name ++ "_bad" else name
+    let x ← streams dir file
+    let proof := if bad then expected.set 15 36 else expected
+    let yes := accept && !bad
+    unless x == (j.consumerPin,proof) do throw (IO.userError s!"{file}: fixed bytes")
+    compareGraph dir file ticks yes
+    let check := fun (z : Codec.Streams) => Visits.inspect r r.subject z.1 z.2
+    let support := if yes then some ([] : List Leaf) else none
+    unless (check x).map (·.evidence.residual) == support &&
+        (JobAdapter.checkJob (JobAdapter.describe j) r.subject ticks x.1 x.2
+          (fun _ => false)).map Evidence.residual == support do
+      throw (IO.userError s!"{file}: wrong visit inspection")
+    for v in [Codec.Version.C,.D] do
+      let y ← streams dir s!"{file}.{Codec.tag v}"
+      unless Codec.pack v ticks x == some y && Codec.expand v ticks y == some x &&
+          (Codec.checkCompact v ticks j.consumerPin y).map Evidence.residual == support &&
+          ((Codec.expand v ticks y).bind check).map (·.evidence.residual) == support &&
+          (Codec.expand v (ticks-1) y).isNone do
+        throw (IO.userError s!"{file}: compact visit replay {Codec.tag v}")
+      IO.println s!"{file} tag={Codec.tag v} bytes={y.1.length}+{y.2.length}"
+  if accept then
+    let wrong := {r with answer := r.answer+1}
+    let absent := {r with fuel := none}
+    let outside := {r with witness := .views []}
+    let swapped := {r.subject with linked := r.subject.linked.reverse}
+    for changed in [wrong,absent,outside] do
+      unless (Visits.inspect changed changed.subject j.consumerPin expected).isNone &&
+          (Visits.inspect r changed.subject j.consumerPin expected).isNone do
+        throw (IO.userError s!"{name}: admitted wrong witness or missing bound")
+    unless (Visits.inspect r swapped j.consumerPin expected).isNone do
+      throw (IO.userError s!"{name}: swapped link roles")
+  if name == "bounds" || name == "short_loop" then
+    -- Both jobs admit their first point. Only a later access or visit fails.
+    let failed := if name == "bounds" then p.right else p.left
+    let input := if name == "bounds" then Visits.Input.views [.view none [],.u32 0]
+      else .word .u64 (2^64-1)
+    unless Visits.result r.result p.left p.fuel r.witness == some r.answer &&
+        Visits.result r.result p.right p.fuel r.witness == some r.answer &&
+        Visits.evaluate failed input p.fuel == .fault do
+      throw (IO.userError s!"{name}: did not exercise a late refusal")
+
+private def visitFixtures (dir : System.FilePath) : IO Unit := do
+  let src := fun (file name : String) (kind : Visits.Method) (leaf : Option String) => do
+    let wire ← loadBytes dir (file ++ ".bir")
+    pure (Visits.Source.mk ⟨bytes name,wire⟩ kind (leaf.map bytes))
+  let target := bytes "x86_64-unknown-linux-gnu"
+  let n := "oath_input:example.pb_varint_len"
+  let loop ← src "varint_loop" n .loop none
+  let mask ← src "varint_mask" n .scalar none
+  let off ← src "varint_off" n .loop none
+  let values := [0,127,128,16384,2^64-1].map (Visits.Input.word .u64)
+  let stride : Visits.Request := ⟨target,loop,some mask,.u64,some 10,values,.word .u64 0,1⟩
+  checkVisits dir "varint" stride
+  checkVisits dir "off_loop" {stride with candidate := some off} false
+  checkVisits dir "short_loop" {stride with fuel := some 9} false
+  let mid := "example:example.midpoint_u32"
+  let lower ← src "binary_search" "example:example.binary_search" .readonly (some mid)
+  let alt ← src "binary_search_alt" "example:example.binary_search_alt" .readonly
+    (some "example:example.midpoint_alt")
+  let bad ← src "missing_bounds" "example:example.missing_bounds" .readonly (some mid)
+  let search := fun xs key => Visits.Input.views [.view none xs,.u32 key]
+  let starts := [search [1,1] 1,search [] 0,search [0,1,2] 2,search [1,3,7,9] 10]
+  let binary : Visits.Request :=
+    ⟨target,lower,some alt,.u32,some 4,starts,search [1,1] 1,0⟩
+  checkVisits dir "search" binary
+  checkVisits dir "bounds" {binary with candidate := some bad} false
+  let diff ← src "first_diff" "example:example.first_diff" .readonly none
+  let compare := fun a b => Visits.Input.views [.view none a,.view none b]
+  let xs := [compare [3,4] [3,5],compare [3,4,5] [3,4],compare [] [1]]
+  checkVisits dir "diff" ⟨target,diff,none,.u32,some 3,xs,compare [3,4] [3,5],1⟩
+  let helper ← src "midpoint_u32" mid .scalar none
+  checkVisits dir "mid" ⟨target,helper,none,.u32,some 1,
+    [.pair32 0 1,.pair32 3 7,.pair32 (2^32-3) (2^32-1)],.pair32 0 1,0⟩
+  let recede ← src "recede" "example:demo.recede" .recursive none
+  checkVisits dir "recursive" ⟨target,recede,none,.u8,some 6,
+    [.word .u8 1,.word .u8 3,.word .u8 7],.word .u8 1,1⟩
+
 private def typed (dir : System.FilePath) : IO Unit := do
   let x ← streams dir "pair"
   let cases : List (String × String × B × Nat × Nat) :=
@@ -484,6 +668,7 @@ end
 
 def main : IO Unit := IO.FS.withTempDir fun dir => do
   produce dir
+  visitFixtures dir
   compareGraph dir "locked" 1164 true true
   checkStride dir
   for (name,kind,ext,unequal) in [("base",0,false,false),("pair",1,false,false),
