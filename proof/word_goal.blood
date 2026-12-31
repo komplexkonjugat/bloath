@@ -16,6 +16,7 @@ fn Elab.spine(e: Elab, id: u32) -> Spine fails { Diagnostic } {
     }
     args.reverse()
     if e.k.at(head) is .Const(.Id) { return Spine { name: "==", args } }
+    if e.k.at(head) is .Const(.Succ) { return Spine { name: "Succ", args } }
     let .Global(slot) = e.k.at(head) else { fail bad }
     let key = e.globals.get_cloned(slot.to_u64()) ?? fail bad
     let name = match key {
@@ -36,7 +37,7 @@ fn Elab.spine(e: Elab, id: u32) -> Spine fails { Diagnostic } {
 
 // Small source numerals are still unary. Only the exact checked digit
 // slots can be decoded as binary constructors. Never expand their values.
-fn Elab.word_number(e: Elab, id: u32) -> Option<u64> {
+fn Elab.word_literal(e: Elab, id: u32) -> Option<u64> {
     let slot = e.digits ?? return .None
     let t = id
     let n = 0u64
@@ -59,18 +60,57 @@ fn Elab.word_number(e: Elab, id: u32) -> Option<u64> {
     if e.k.at(t) is .Const(.Zero) { .Some(n) } else { .None }
 }
 
+// Recognize radix notation by resolved declaration, without evaluating
+// addition or the natural eliminator. Keep 2^64 as a width when it is
+// the strict upper bound or divisor; it is never a u64 data literal.
+@derive(Copy)
+struct RadixForm { width: u64, ones: bool, successor: bool }
+
+fn Elab.radix_form(e: Elab, id: u32) -> Option<RadixForm> {
+    let op = e.spine(id) ?? return .None
+    let successor = op.name == "Succ"
+    if successor && op.args.len() == 1 { op = e.spine(op.args[0]) ?? return .None }
+    if op.args.len() != 1 { return .None }
+    let ones = op.name == "capacity.capacity"
+    if !ones && (successor || op.name != "capacity.pow2") { return .None }
+    let width = e.word_literal(op.args[0]) ?? return .None
+    if width > 64 { return .None }
+    .Some(RadixForm { width, ones, successor })
+}
+
+fn RadixForm.number(r: RadixForm) -> Option<u64> {
+    if r.ones && !r.successor { return .Some(mask(r.width)) }
+    if r.width == 64 { return .None }
+    .Some(1u64 << r.width)
+}
+
+fn Elab.word_number(e: Elab, id: u32) -> Option<u64> {
+    if e.word_literal(id) is .Some(n) { return .Some(n) }
+    let r = e.radix_form(id) ?? return .None
+    r.number()
+}
+
 priv fn Elab.word_expr(mut e: Elab, mut g: WordGoal, id: u32, variable: Option<u32>, depth: u64) -> u64
     fails { Diagnostic, oath.core.Refusal }
 {
     e.walk(depth)?
     if g.nodes.len() >= oath.core.MAX_SOURCE { fail problem(e.at,"limit","word expression too large") }
-    let node = if e.word_number(id) is .Some(n) { WordExpr { op: "literal", number: n } }
+    let node = if e.word_literal(id) is .Some(n) {
+        let binary = if e.k.at(id) is .App { callee, .. } { e.k.at(callee) is .Global(_) } else { false }
+        WordExpr { op: if binary { "binary" } else { "literal" }, number: n }
+    }
     else if e.k.at(id) is .Var(i) && variable == .Some(i) { WordExpr { op: "index" } }
     else {
         let s = e.spine(id)?
         let args: Vec<u64> = []
-        for arg in s.args { args.push(e.word_expr(mut g,arg,variable,depth+1)?) }
-        WordExpr { op: s.name.clone(), args }
+        if (s.name is "unsigned.quotient" | "unsigned.remainder") && s.args.len() == 2 &&
+            e.radix_form(s.args[1]) is .Some(r) && r.successor {
+            args.push(e.word_expr(mut g,s.args[0],variable,depth+1)?)
+            WordExpr { op: s.name.clone(), args, number: r.width }
+        } else {
+            for arg in s.args { args.push(e.word_expr(mut g,arg,variable,depth+1)?) }
+            WordExpr { op: s.name.clone(), args }
+        }
     }
     g.nodes.push(move node)
     g.nodes.len()-1

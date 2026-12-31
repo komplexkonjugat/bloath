@@ -47,14 +47,39 @@ priv fn Recipe.binary_at(mut d: Recipe, op: str, prefix: Vec<u32>, a: Reduced, b
     Reduced { value: z, source, proof }
 }
 
+// A linked shift or truncation has a literal divisor Succ(capacity(k)).
+// Rewrite that operation directly, including k=64, without materializing
+// the divisor or asking conversion to compute a divmod.
+priv fn Recipe.divide_radix(mut d: Recipe, op: str, a: Reduced, k: u64) -> Reduced fails { Diagnostic } {
+    let div = op == "unsigned.quotient"
+    let width = d.literal(k)?
+    let x = d.num(a.value)?
+    let (z,h) = if k == 64 {
+        let bound = d.bound(a.value,k)?
+        if div {
+            let fit = d.use("digits.bound_fits",[width,x,bound])?
+            (0u64,d.use("radix.shr_empty",[width,x,width,fit,d.use("order.le_refl",[width])?])?)
+        } else { (a.value,d.use("words.narrow_small",[width,x,bound])?) }
+    } else if div { d.right(a.value,k)? } else { d.take_bits(k,a.value)? }
+    let step = if div {
+        let b = Reduced { value: k, source: width, proof: d.exact(k)?, literal: true }
+        d.binary_at("words.shr",[],a,b,z,h)?
+    } else { d.unary("words.narrow",[width],a,z,h)? }
+    let divisor = d.use("Succ",[d.use("capacity.capacity",[width])?])?
+    let source = d.use(op,[a.source,divisor])?
+    let eq = d.use(if div { "radix.shr_zip" } else { "radix.narrow_zip" },[a.source,width])?
+    let proof = d.use("radix.word_eq",[source,step.source,d.num(z)?,eq,step.proof])?
+    Reduced { value: z, source, proof }
+}
+
 priv fn Recipe.reduce_word(mut d: Recipe, node: WordExpr, values: Vec<Reduced>, width: u64, index: u64)
     -> Reduced fails { Diagnostic }
 {
     let op = node.op
     let args = node.args
-    if op == "literal" || op == "index" {
+    if op == "literal" || op == "binary" || op == "index" {
         let value = if op == "index" { index } else { node.number }
-        let source = if value == 0 { d.num(value)? } else { d.literal(value)? }
+        let source = if value == 0 || op == "binary" { d.num(value)? } else { d.literal(value)? }
         return Reduced { value, source, proof: d.put(.Refl(source))?, literal: true }
     }
     let bad = problem(d.at,"arithmetic","unsupported word expression or nonliteral width: $op")
@@ -62,6 +87,13 @@ priv fn Recipe.reduce_word(mut d: Recipe, node: WordExpr, values: Vec<Reduced>, 
     if args.len() == 0 { fail bad }
     let first = values[args[0]]
     let w = first.value
+    if args.len() == 1 && op == "Succ" {
+        if w == std.u64.MAX { fail guard }
+        return d.unary(op,[],first,w+1,d.increment(w)?)?
+    }
+    if args.len() == 1 && (op == "unsigned.quotient" || op == "unsigned.remainder") {
+        return d.divide_radix(op,first,node.number)?
+    }
     if args.len() == 1 && first.literal && (op == "capacity.capacity" || op == "capacity.pow2") {
         let (z,h) = d.radix(w,op == "capacity.capacity")?
         return Reduced { value: z, source: d.use(op,[d.literal(w)?])?, proof: h }
