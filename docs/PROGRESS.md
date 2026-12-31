@@ -40,14 +40,20 @@ the reference again before updating the pin.
   `ilog`, `value_size`, `frame_samples`, `slots_of`), `prime_count_efficient`,
   `tiles.frame`, and supported view (`is_gif`), record (`exit_code`), and
   optional-byte (`packed_nibble`) shapes on both x86-64 and Wasm32.
+  `value_size`, `slots_of`, and those view/record/optional-byte shapes are
+  validated in direct mode, not in `--native-ground`/`--wasm-ground` ground
+  replay.
   `--require-translation` resolves `OATH_REPLAY`
   first (binding, never falling back), then sibling `bloath-e2ev`, sibling
   `oath-replay`, `PATH` `bloath-e2ev`, and `PATH` `oath-replay`. The optional
   Lean reference checker ships separately as
   `bloath-lean-0.9.0-blood-0.0.28-x86_64-unknown-linux-gnu.tar.gz` containing
-  `bin/oath-replay`, `LICENSE` and `README.md`, for `value_size`, `slots_of`,
-  multi-argument `scalar`, and view/record/optional-byte ground replay,
-  independent Lean `--dag`/`--ocv` replay, and cross-checking.
+  `bin/oath-replay`, `LICENSE` and `README.md`, for multi-argument word-entry
+  ground replay (`scalar`, `control`, `numeric`, and Wasm `aggregate`
+  profiles), independent Lean cross-checking of
+  `--native-ground`/`--wasm-ground`, and standalone Lean verification modes
+  (`--dag`, `--ocv`, `--bir`, `--direct`, `--total`, `--contract`,
+  `--safety-plan`).
 - **620-line pure-Blood `OathKernel` (`oath_kernel/kernel/`).** Ships alongside
   `oath.core` (`kernel/core/`) so existing `OCS1`/`OGS1` checks and
   `Verify.lean --external` remain intact. Adds `OKC1` (`oath_kernel/cert.blood`)

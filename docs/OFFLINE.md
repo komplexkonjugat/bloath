@@ -488,15 +488,21 @@ cross-checking:
   `compose` entries on `toolchain: "0.0.28"` (LLVM route for single-block
   32-bit safety entries such as `xorshift_next` on x86-64 and `run_start` on
   Wasm32; structural route for the three single-block-candidate reference
-  ecosystem examples `varint_len`, `ilog`, `frame_samples`). Entries for
-  `value_size`, `slots_of`, multi-argument `scalar`, and view/record/optional-byte
-  ground replay require optional `bloath-lean`'s `oath-replay` via
-  `OATH_REPLAY=...`.
+  ecosystem examples `varint_len`, `ilog`, `frame_samples`).
 - **Direct BIR-to-artifact mode (`bloath-e2ev wasm32|x86_64 SYMBOL SUBJECT.bir
   ARTIFACT`):** covers all five ecosystem examples (`varint_len`, `ilog`,
   `value_size`, `frame_samples`, `slots_of`), `prime_count_efficient`,
   `tiles.frame`, and supported view (`is_gif`), record (`exit_code`), and
   optional-byte (`packed_nibble`) shapes on both x86-64 and Wasm32.
+  `value_size`, `slots_of`, and those view/record/optional-byte shapes are
+  validated in direct mode, not in `--native-ground`/`--wasm-ground` ground
+  replay.
+- **Optional `bloath-lean` (`OATH_REPLAY=.../bin/oath-replay`):** covers
+  multi-argument word-entry ground replay (`scalar`, `control`, `numeric`, and
+  Wasm `aggregate` profiles), independent Lean cross-checking of
+  `--native-ground`/`--wasm-ground`, and standalone Lean verification modes
+  (`--dag`, `--ocv`, `--bir`, `--direct`, `--total`, `--contract`,
+  `--safety-plan`).
 
 ```sh
 bin/bloath-e2ev --wasm-ground "$wasm_pin" "$wasm_bundle"

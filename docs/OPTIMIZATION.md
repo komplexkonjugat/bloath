@@ -488,20 +488,23 @@ has two distinct modes:
   `compose` entries on `toolchain: "0.0.28"` (LLVM route for single-block
   32-bit safety entries such as `xorshift_next` on x86-64 and `run_start` on
   Wasm32; structural route for `varint_len`, `ilog`, and `frame_samples`).
-  `value_size`, `slots_of`, multi-argument `scalar`, and view/record/optional-byte
-  ground replay require optional `bloath-lean`'s `oath-replay` via `OATH_REPLAY`.
 - **Direct BIR-to-artifact mode (`bloath-e2ev wasm32|x86_64 SYMBOL SUBJECT.bir
   ARTIFACT`):** covers all five ecosystem examples (`varint_len`, `ilog`,
   `value_size`, `frame_samples`, `slots_of`), `prime_count_efficient`,
   `tiles.frame`, and supported view (`is_gif`), record (`exit_code`), and
   optional-byte (`packed_nibble`) shapes on both x86-64 and Wasm32.
+  `value_size`, `slots_of`, and those view/record/optional-byte shapes are
+  validated in direct mode, not in `--native-ground`/`--wasm-ground` ground
+  replay.
 
 `--require-translation` looks for sibling `bloath-e2ev`, then sibling
 `oath-replay`, then `bloath-e2ev` and `oath-replay` on `PATH`.
-To validate `value_size`, `slots_of`, multi-argument `scalar`, or
-view/record/optional-byte ground replay, or to cross-check with the optional
-independent Lean reference checker, download `bloath-lean-0.9.0-...tar.gz`
-(or run `lake build oath-replay` in `lean/`) and set `OATH_REPLAY` to its
+To run multi-argument word-entry ground replay (`scalar`, `control`, `numeric`,
+and Wasm `aggregate` profiles), independently cross-check
+`--native-ground`/`--wasm-ground`, or use standalone Lean verification modes
+(`--dag`, `--ocv`, `--bir`, `--direct`, `--total`, `--contract`,
+`--safety-plan`), download `bloath-lean-0.9.0-...tar.gz` (or run
+`lake build oath-replay` in `lean/`) and set `OATH_REPLAY` to its
 `bin/oath-replay` path. An empty or unusable override fails the check without
 falling back.
 
