@@ -8,7 +8,6 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         std.sys.Stdio.eprintln("usage: e2ev wasm32|x86_64 SYMBOL SUBJECT.bir ARTIFACT")
         return 2
     }
-    let route = if args[0] == "wasm32" { Route.Wasm32 } else { Route.X86_64 }
     let bir = std.sys.Fs.read(args[2]) ?? {
         std.sys.Stdio.eprintln("REFUSED stage=read-subject")
         return 2
@@ -17,7 +16,8 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         std.sys.Stdio.eprintln("REFUSED stage=read-artifact")
         return 2
     }
-    let r = validate(bir, artifact, args[1], route)
+    let r = if args[0] == "wasm32" { validate_wasm(bir, artifact, args[1]) }
+        else { validate_x64(bir, artifact, args[1]) }
     if r.verdict == .VALIDATED {
         std.sys.Stdio.write_out("VALIDATED stage=${r.stage} route=${args[0]} instructions=${r.instructions}\n") ?? return 2
         return 0

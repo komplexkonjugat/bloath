@@ -86,3 +86,40 @@ test "value_size real Wasm body and one-bit counterexamples" {
     altered[28] = 255
     assert (try replay_value(altered)).is_err()
 }
+
+// From the first movzx to the final add, immediately before the TLS
+// reset call. The native test checks the surrounding ELF and ABI as well.
+priv fn replay_scalar(bytes: [u8]) -> u64 fails { Refusal } {
+    let s = decode_bir(value_subject())?
+    let g = new_dag()
+    let source = source_meaning(mut g, s)?
+    let r = Reader { stage: .X64, end: bytes.len }
+    let cpu = NativeState { pc: 0, regs: Vec.filled(16, Word { bits: [] }) }
+    cpu.regs[7] = argument(mut g, 64)?
+    g.stage = .Compare
+    while r.at < r.end {
+        let i = x_op(mut r, bytes)?
+        g.at = i.at
+        g.op = bytes[i.at].to_u64()
+        native_step(mut g, mut cpu, i, .Reset)?
+        cpu.pc += 1
+    }
+    let value = reg(g, cpu, 3, 64)?
+    check_exit(mut g, source, 1, value, false)?
+    cpu.pc
+}
+
+@tag("pure")
+test "value_size x86 reciprocal and register widths" {
+    let bytes = fixture_hex([
+        "400fb6c748b90102040810000000480fafc848bb21841042000100004821cb",
+        "48b811420821841042084889dac4e2fbf6c089c1c1e10529c801c301db"
+    ])
+    assert replay_scalar(bytes)? == 13
+    for index in [6u64, 20, 33, 53] {
+        let changed = bytes.clone()
+        changed[index] ^= 1
+        assert (try replay_scalar(changed)).is_err()
+    }
+    assert (try replay_scalar(bytes[..bytes.len() - 1])).is_err()
+}

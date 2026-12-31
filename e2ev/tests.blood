@@ -29,12 +29,117 @@ priv fn compile_pair(root: str, example: str, ext: str) -> str
     output
 }
 
+priv fn refused(r: Receipt, expected: Stage) -> u64 {
+    if r.verdict != .REFUSED || r.stage != expected || r.reason == "" {
+        let _ = dbg(r.clone())
+        assert false
+    }
+    assert r.instructions == 0
+    1
+}
+
+priv fn replace_byte(d: [u8], at: u64, value: u8) -> Vec<u8> {
+    assert at < d.len && d[at] != value
+    let copy = d.to_vec()
+    copy[at] = value
+    copy
+}
+
+priv fn wasm_controls(bir: [u8], d: [u8], w: Wasm) -> u64 {
+    let ops = w.functions[w.entry].ops
+    let count = 0u64
+    let name = std.bytes.find(d, 0, d.len, "ilog")
+    count += refused(validate_wasm(bir, replace_byte(d, name, 120), "ilog"), .Wasm)
+    count += refused(validate_wasm(bir, replace_byte(d, 0, 1), "ilog"), .Wasm)
+    let unknown = validate_wasm(bir, replace_byte(d, ops[0].at, 255), "ilog")
+    count += refused(unknown, .Wasm)
+    assert unknown.offset == ops[0].at && unknown.opcode == 255
+    assert ops[1].code == 66 && ops[1].imm == 1 && ops[2].code == 136
+    count += refused(validate_wasm(bir, replace_byte(d, ops[1].at + 1, 3), "ilog"), .Compare)
+    count += refused(validate_wasm(bir, replace_byte(d, ops[2].at, 134), "ilog"), .Compare)
+    let trailing = d.to_vec()
+    trailing.push(0)
+    count += refused(validate_wasm(bir, trailing, "ilog"), .Wasm)
+    for i in ops {
+        if i.code == 66 && i.imm == 0x5555_5555_5555_5555 {
+            count += refused(validate_wasm(bir, replace_byte(d, i.at + 10, 2), "ilog"), .Wasm)
+            break
+        }
+    }
+    assert count == 7
+    count
+}
+
+priv fn native_controls(bir: [u8], d: [u8], x: Native) -> u64 fails { Refusal } {
+    let count = 0u64
+    let strings = section(x.image, ".dynstr")?
+    let name = std.bytes.find(d, strings.file, strings.file + strings.size, "ilog")
+    count += refused(validate_x64(bir, replace_byte(d, name, 120), "ilog"), .Elf)
+    count += refused(validate_x64(bir, replace_byte(d, 0, 0), "ilog"), .Elf)
+    let unknown = validate_x64(bir, replace_byte(d, x.ops[0].at, 0x62), "ilog")
+    count += refused(unknown, .X64)
+    assert unknown.offset == x.ops[0].at && unknown.opcode == 0x62
+    let shifted = false
+    for i in x.ops {
+        if i.kind == .Mov && i.imm == 0x5555_5555_5555_5555 {
+            count += refused(validate_x64(bir, replace_byte(d, i.at + 2, 0x54), "ilog"), .Compare)
+        }
+        if !shifted && i.kind == .Shr {
+            assert d[i.at + 2] == 0xe8
+            count += refused(validate_x64(bir, replace_byte(d, i.at + 2, 0xe0), "ilog"), .Compare)
+            shifted = true
+        }
+        if i.kind == .Call {
+            count += refused(validate_x64(bir, replace_byte(d, i.at + 1, d[i.at + 1] ^ 1), "ilog"), .X64)
+        }
+    }
+    let rela = section(x.image, ".rela.dyn")?
+    count += refused(validate_x64(bir, replace_byte(d, rela.file + 8, 255), "ilog"), .Elf)
+    let overlap = d.to_vec()
+    for i in 0..8 { overlap[rela.file + 24 + i] = d[rela.file + i] }
+    count += refused(validate_x64(bir, overlap, "ilog"), .Elf)
+    assert count == 8
+    count
+}
+
+priv fn contract_wasm_controls(bir: [u8], d: [u8], w: Wasm) -> u64 {
+    let count = 0u64
+    for i in w.functions[w.entry].ops {
+        if i.code == 86 {
+            count += refused(validate_wasm(bir, replace_byte(d, i.at, 88), "slots_of"), .Compare)
+            count += refused(validate_wasm(bir, replace_byte(d, i.at, 85), "slots_of"), .Compare)
+        }
+        if i.code == 16 {
+            let value = w.functions[i.imm].ops[1]
+            count += refused(validate_wasm(bir, replace_byte(d, value.at + 1, 4), "slots_of"), .Compare)
+        }
+    }
+    assert count == 3
+    count
+}
+
+priv fn contract_native_controls(bir: [u8], d: [u8], x: Native) -> u64 {
+    let count = 0u64
+    for i in x.ops {
+        if i.kind == .Branch && i.aux == 7 {
+            assert d[i.at + 1] == 0x87
+            count += refused(validate_x64(bir, replace_byte(d, i.at + 1, 0x86), "slots_of"), .Compare)
+        }
+        if i.kind == .Branch && i.aux == 4 {
+            count += refused(validate_x64(bir, replace_byte(d, i.at, 0x75), "slots_of"), .X64)
+        }
+    }
+    assert count == 2
+    count
+}
+
 @timeout(ms: 180000)
 test "validate all five ecosystem translations on both targets" provide {
     std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess
 } {
     let temp = std.r#test.TempDir.with_prefix("e2ev")?
     defer std.r#test.TempDir.close_quiet(move temp)
+    let controls = 0u64
     for example in ["ilog", "varint_len", "value_size", "frame_samples", "slots_of"] {
         let symbol = if example == "varint_len" { "pb_varint_len" } else { example.clone() }
         for ext in ["so", "wasm"] {
@@ -45,24 +150,32 @@ test "validate all five ecosystem translations on both targets" provide {
             assert s.platform == (if ext == "so" { LINUX } else { WEB })
             assert s.output == 64
             assert s.input == (if example == "frame_samples" { 8 } else { 64 })
-            assert (try decode_bir(bir[..bir.len() - 1])).is_err()
             let artifact = std.sys.Fs.read("$dir/optimized.$ext")?
             let route = if ext == "wasm" { Route.Wasm32 } else { Route.X86_64 }
             let receipt = validate(bir, artifact, symbol, route)
             if receipt.verdict != .VALIDATED { let _ = dbg(receipt); assert false }
             assert receipt.stage == .Compare && receipt.route == route
+            controls += refused(validate(bir[..bir.len() - 1], artifact, symbol, route), .Bir)
+            controls += refused(validate(bir, artifact, "wrong_name", route), .Bir)
+            controls += refused(validate(bir, artifact[..artifact.len() - 1], symbol, route),
+                if route == .Wasm32 { .Wasm } else { .Elf })
             if ext == "wasm" {
                 let w = decode_wasm(artifact, symbol)?
                 assert receipt.instructions > 0 && receipt.instructions == w.functions[w.entry].ops.len()
-                assert (try decode_wasm(artifact, "missing")).is_err()
-                assert (try decode_wasm(artifact[..artifact.len() - 1], symbol)).is_err()
+                if example == "ilog" { controls += wasm_controls(bir, artifact, w) }
+                if example == "slots_of" { controls += contract_wasm_controls(bir, artifact, w) }
             } else {
                 let machine = decode_x64(artifact, symbol)?
                 assert machine.ops.len() > 0 && machine.image.relocations.len() > 0
                 assert receipt.instructions == machine.ops.len()
-                assert (try elf(artifact, "missing")).is_err()
-                assert (try elf(artifact[..artifact.len() - 1], symbol)).is_err()
+                if example == "ilog" { controls += native_controls(bir, artifact, machine)? }
+                if example == "slots_of" { controls += contract_native_controls(bir, artifact, machine) }
+                if example == "varint_len" {
+                    let other = std.sys.Fs.read(temp.join("ilog-so/optimized.so"))?
+                    controls += refused(validate_x64(bir, other, symbol), .Elf)
+                }
             }
         }
     }
+    assert controls == 51
 }
