@@ -5,7 +5,7 @@ namespace oath
 struct ViewSpec {
     request: ViewRequest
     sources: oath.math.Sources
-    prefix: Vec<oath.core.Segment>
+    prefix: Vec<oath.surface.Segment>
     claim: str
 }
 
@@ -24,8 +24,8 @@ priv struct ViewKey {
     reference: str
 }
 
-priv fn observation_id(m: oath.core.Module, ids: Vec<Option<[u8;32]>>, name: str, inputs: Vec<ViewType>,
-                       result: oath.core.Primitive) -> str fails { Problem } {
+priv fn observation_id(m: oath.surface.Module, ids: Vec<Option<[u8;32]>>, name: str, inputs: Vec<ViewType>,
+                       result: oath.surface.Primitive) -> str fails { Problem } {
     for i in 0..m.entries.len() {
         let d = m.entries[i]
         if d.name != name { continue }
@@ -46,15 +46,15 @@ priv fn observation_id(m: oath.core.Module, ids: Vec<Option<[u8;32]>>, name: str
     fail Problem { why: "no definition `$name` in the selected specification module" }
 }
 
-fn Meter.compile_views(mut meter: Meter, s: oath.math.Sources, library: Vec<oath.core.Segment>, template: bool = false,
-                 goals: oath.core.Module = oath.core.Module {})
-    -> Vec<oath.core.Segment> fails { Problem }
+fn Meter.compile_views(mut meter: Meter, s: oath.math.Sources, library: Vec<oath.surface.Segment>, template: bool = false,
+                 goals: oath.surface.Module = oath.surface.Module {})
+    -> Vec<oath.surface.Segment> fails { Problem }
 {
     require_views(library)?
     meter.compile_graph(s,library[0],template,.Some(library[1].clone()),.None,.Some(library[2].clone()),goals)?
 }
 
-fn Meter.approve_views(mut meter: Meter, path: str, move request: ViewRequest, library: Vec<oath.core.Segment>)
+fn Meter.approve_views(mut meter: Meter, path: str, move request: ViewRequest, library: Vec<oath.surface.Segment>)
     -> ViewSpec needs { std.sys.Fs } fails { Problem }
 {
     let m = request.manifest

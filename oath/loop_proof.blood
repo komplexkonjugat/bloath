@@ -112,7 +112,7 @@ priv fn exact_pair(mut g: Tree, o: Obligation, proof: u32, live: bool) -> u32 {
     g.app(applied,proof)
 }
 
-priv fn visit_proof(mut g: Tree, o: Obligation, limit: u64) -> oath.core.Terms fails { Problem } {
+priv fn visit_proof(mut g: Tree, o: Obligation, limit: u64) -> oath.surface.Terms fails { Problem } {
     let bad = Problem { why: "expected a single natural-index visit" }
     let .Lam { body: run, .. } = g.nodes[o.run.to_u64()] else { fail bad }
     let visit = g.args(run,"visits",4) ?? fail bad

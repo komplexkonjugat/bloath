@@ -16,7 +16,7 @@ fn Meter.record(mut m: Meter, phase: str, move pass: oath.proof.CostPass) {
     m.elaboration.push(move pass)
 }
 
-fn Meter.graph(mut m: Meter, graph: Vec<oath.core.Segment>, usage: oath.core.GraphUsage) fails { Problem } {
+fn Meter.graph(mut m: Meter, graph: Vec<oath.surface.Segment>, usage: oath.surface.GraphUsage) fails { Problem } {
     if !m.enabled { return }
     match (try oath.proof.graph_costs(graph,usage)) {
         .Ok(cost) => m.checking = .Some(move cost)
@@ -24,7 +24,7 @@ fn Meter.graph(mut m: Meter, graph: Vec<oath.core.Segment>, usage: oath.core.Gra
     }
 }
 
-fn Meter.module(mut m: Meter, spec: oath.core.Module, proofs: Vec<oath.core.Terms>, usage: oath.core.Usage)
+fn Meter.module(mut m: Meter, spec: oath.surface.Module, proofs: Vec<oath.surface.Terms>, usage: oath.surface.Usage)
     fails { Problem }
 {
     if !m.enabled { return }

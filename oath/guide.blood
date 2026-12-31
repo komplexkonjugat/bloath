@@ -124,7 +124,7 @@ Replace PATH and FUNCTION with your project and function name.
     Look for a counterexample. An inconclusive search returns UNKNOWN.
   bloath replay PATH FUNCTION case.ocv
     Replay the saved witness against the current sources. For a proof,
-    replay the .ocp or .ogp saved with prove --out instead.
+    replay the .okp saved with prove --out instead.
   bloath build PATH -o NEW_DIR --require-translation x86_64 PIN_DIR BUNDLE_DIR
     For a supported release cdylib export, supply the public inputs and
     delivery for independent translation validation. Also accepts wasm32.

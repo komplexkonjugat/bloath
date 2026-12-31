@@ -4,7 +4,7 @@
 namespace oath
 
 struct DirectLibrary {
-    parts: Vec<oath.core.Segment>
+    parts: Vec<oath.surface.Segment>
     recursion: bool = false
     views: bool = false
 }
@@ -12,13 +12,13 @@ struct DirectLibrary {
 @derive(Copy)
 enum ExecutionLibrary { Loops, Recursion, Views }
 
-fn direct_library(base: str, supplied: Vec<oath.core.Segment>, kind: ExecutionLibrary)
+fn direct_library(base: str, supplied: Vec<oath.surface.Segment>, kind: ExecutionLibrary)
     -> DirectLibrary needs { std.sys.Fs } fails { Problem }
 {
     let recursion = kind is .Recursion
     let views = kind is .Views
     let n = if recursion || views { 3u64 } else { 2u64 }
-    let parts: Vec<oath.core.Segment> = []
+    let parts: Vec<oath.surface.Segment> = []
     let bad = Problem { why: "missing or altered reference execution library" }
     if supplied.len() != 0 {
         if supplied.len() <= n { fail bad }
@@ -71,12 +71,12 @@ fn DirectLibrary.sources(l: DirectLibrary) -> oath.math.Sources {
     s
 }
 
-fn DirectLibrary.check(l: DirectLibrary, g: Vec<oath.core.Segment>, roots: Roots) fails { Problem } {
+fn DirectLibrary.check(l: DirectLibrary, g: Vec<oath.surface.Segment>, roots: Roots) fails { Problem } {
     if g.len() == 0 { fail Problem { why: "empty reference graph" } }
     l.check_at(g,roots,g.len()-1)?
 }
 
-fn DirectLibrary.check_at(l: DirectLibrary, g: Vec<oath.core.Segment>, roots: Roots, index: u64) fails { Problem } {
+fn DirectLibrary.check_at(l: DirectLibrary, g: Vec<oath.surface.Segment>, roots: Roots, index: u64) fails { Problem } {
     let n = l.parts.len()
     let bad = Problem { why: "expected the reconstructed reference runs and ordered imports" }
     if index < n || index >= g.len() { fail bad }
@@ -88,11 +88,11 @@ fn DirectLibrary.check_at(l: DirectLibrary, g: Vec<oath.core.Segment>, roots: Ro
 }
 
 fn DirectLibrary.compile(l: DirectLibrary, s: oath.math.Sources, roots: Roots, mut meter: Meter, template: bool)
-    -> Vec<oath.core.Segment> fails { Problem }
+    -> Vec<oath.surface.Segment> fails { Problem }
 {
-    let rec: Option<oath.core.Segment> = if l.recursion { .Some(l.parts[2].clone()) } else { .None }
-    let views: Option<oath.core.Segment> = if l.views { .Some(l.parts[2].clone()) } else { .None }
-    let goals = if template { oath.core.Module {} } else { roots.goals() }
+    let rec: Option<oath.surface.Segment> = if l.recursion { .Some(l.parts[2].clone()) } else { .None }
+    let views: Option<oath.surface.Segment> = if l.views { .Some(l.parts[2].clone()) } else { .None }
+    let goals = if template { oath.surface.Module {} } else { roots.goals() }
     let g = meter.compile_graph(s,l.parts[0],template,.Some(l.parts[1].clone()),rec,views,goals)?
     seal_roles(roots,mut g[g.len()-1])?
     l.check(g,roots)?

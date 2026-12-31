@@ -12,7 +12,7 @@ struct Obligation {
 
 struct Goals {
     tree: Tree
-    spec: oath.core.Module
+    spec: oath.surface.Module
     general: Option<Obligation>
     entry: Obligation
     live: Obligation
@@ -324,16 +324,16 @@ priv fn obligation(mut g: Tree, t: Trace, pol: Policy, narrow: u64, kind: Instan
     Obligation { domains, inputs: xs, domain, post, run }
 }
 
-priv fn declare(mut g: Tree, mut m: oath.core.Module, name: str, o: Obligation, witness: bool, fueled: bool = false)
+priv fn declare(mut g: Tree, mut m: oath.surface.Module, name: str, o: Obligation, witness: bool, fueled: bool = false)
     fails { Problem } {
     let claim = if witness { g.call(if fueled { "Live" } else { "Admitted" },[o.domain,o.run]) }
         else { g.call(if fueled { "Exact" } else { "Correct" },[o.domain,o.post,o.run]) }
     let root = g.bind_all(o.domains,claim,true)
-    m.entries.push(oath.core.Declaration { name: name.clone(), statement: g.close(root)? })
+    m.entries.push(oath.surface.Declaration { name: name.clone(), statement: g.close(root)? })
     g.register(name)
 }
 
-fn reconstruct(p: Program, t: Trace, move base: oath.core.Module, mean_leaf: bool = false) -> Goals fails { Problem } {
+fn reconstruct(p: Program, t: Trace, move base: oath.surface.Module, mean_leaf: bool = false) -> Goals fails { Problem } {
     bind_spec(.Contract,p,t)?
     require_base(base,t)?
     let pol = if mean_leaf {

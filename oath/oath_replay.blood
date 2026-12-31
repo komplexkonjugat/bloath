@@ -3,7 +3,7 @@
 /// modules can appear between them.
 namespace oath
 
-const LINKED_GRAPH: str = "OGS1/OGP1"
+const LINKED_GRAPH: str = "OKC1/D"
 
 @derive(std.Json)
 struct GraphStatistics {
@@ -13,10 +13,10 @@ struct GraphStatistics {
     fuel: u64
     conversion_fuel: u64
     peak_nodes: u64
-    ogs_bytes: u64
-    ogp_bytes: u64
-    ogs_sha256: str
-    ogp_sha256: str
+    oks_bytes: u64
+    okp_bytes: u64
+    oks_sha256: str
+    okp_sha256: str
 }
 
 @derive(bind.Pack)
@@ -26,8 +26,8 @@ priv struct EvidenceKey {
     implementation: str
     kind: str
     witness: Vec<u64>
-    ogs: str
-    ogp: str
+    oks: str
+    okp: str
 }
 
 struct Artifact {
@@ -36,25 +36,25 @@ struct Artifact {
     ocv: Vec<u8> = []
 }
 
-fn Artifact.decode(e: Artifact) -> Vec<oath.core.Segment> fails { Problem } {
+fn Artifact.decode(e: Artifact) -> Vec<oath.surface.Segment> fails { Problem } {
     try { oath.proof.decode_graph(e.frames.statements.view_of(),e.frames.evidence.view_of())? }
-    catch { oath.core.BadFrame { why } => fail Problem { why } }
+    catch { oath.surface.BadFrame { why } => fail Problem { why } }
 }
 
-fn Artifact.statistics(e: Artifact, count: u64, cost: oath.core.GraphUsage) -> GraphStatistics {
+fn Artifact.statistics(e: Artifact, count: u64, cost: oath.surface.GraphUsage) -> GraphStatistics {
     GraphStatistics {
         modules: count, declarations: cost.declarations, nodes: cost.nodes,
         fuel: cost.fuel, conversion_fuel: cost.conversion_fuel, peak_nodes: cost.peak_nodes,
-        ogs_bytes: e.frames.statements.len(), ogp_bytes: e.frames.evidence.len(),
-        ogs_sha256: sha(e.frames.statements.view_of()), ogp_sha256: sha(e.frames.evidence.view_of())
+        oks_bytes: e.frames.statements.len(), okp_bytes: e.frames.evidence.len(),
+        oks_sha256: sha(e.frames.statements.view_of()), okp_sha256: sha(e.frames.evidence.view_of())
     }
 }
 
-priv fn Artifact.describe(e: Artifact, mut report: Report, count: u64, cost: oath.core.GraphUsage) {
+priv fn Artifact.describe(e: Artifact, mut report: Report, count: u64, cost: oath.surface.GraphUsage) {
     let stats = e.statistics(count,cost)
     let key = EvidenceKey { claim: report.oath_hash.clone(), implementation: report.implementation.clone(),
                             kind: "entry", witness: report.witness.clone(),
-                            ogs: stats.ogs_sha256.clone(), ogp: stats.ogp_sha256.clone() }
+                            oks: stats.oks_sha256.clone(), okp: stats.okp_sha256.clone() }
     if e.ocv.len() == 0 { report.evidence_id = sha(blood.codec.pack(key).view_of()) }
     else {
         key.kind = COUNTEREXAMPLE
@@ -64,8 +64,8 @@ priv fn Artifact.describe(e: Artifact, mut report: Report, count: u64, cost: oat
 }
 
 priv fn graph_peer(path: str) -> str fails { Problem } {
-    if !path.ends_with(".ogp") { fail Problem { why: "expected a linked .ogp path with sibling .ogs" } }
-    "${path[0..path.len-4]}.ogs"
+    if !path.ends_with(".okp") { fail Problem { why: "expected a linked .okp path with sibling .oks" } }
+    "${path[0..path.len-4]}.oks"
 }
 
 fn read_artifact(path: str) -> Artifact needs { std.sys.Fs } fails { Problem } {
@@ -95,7 +95,7 @@ fn Artifact.store(e: Artifact, source: str, manifest: str, path: str) needs { st
 fn graph_input(opt: Options, key: str) -> Option<str> needs { std.sys.Fs } fails { Problem } {
     if opt.evidence is .Some || opt.attachment is .Some { return opt.evidence.clone() }
     let dir = opt.cache ?? return .None
-    for ext in ["ogp","ocv"] {
+    for ext in ["okp","ocv"] {
         if (opt.refute || opt.counter is .Some) && ext != "ocv" { continue }
         let path = "$dir/$key.$ext"
         let exists = std.sys.Fs.exists(path) ?? fail Problem { why: "cannot inspect the evidence cache at $dir" }
@@ -113,7 +113,7 @@ fn Artifact.publish(e: Artifact, opt: Options, src: Option<str>, mut r: Report)
     let dest = src.clone() ?? ""
     if src is .None && opt.cache is .Some(dir) {
         std.sys.Fs.make_dir_all(dir) ?? fail Problem { why: "cannot create the evidence cache at $dir" }
-        let suffix = if e.ocv.len() == 0 { "ogp" } else { "ocv" }
+        let suffix = if e.ocv.len() == 0 { "okp" } else { "ocv" }
         dest = "$dir/${r.subject}.$suffix"
         e.store(opt.file,file,dest)?
     }
@@ -141,7 +141,7 @@ fn run_manifest(p: Program, opt: Options, mut report: Report) -> Option<Verdict>
     let src = graph_input(opt,key)?
     if p.views { return run_views(p,path,expected,opt,src,mut report)? }
     let artifact = Artifact { frames: oath.proof.GraphFrames {} }
-    let graph: Vec<oath.core.Segment> = []
+    let graph: Vec<oath.surface.Segment> = []
     let request: Option<Point> = .None
     let supplied: Option<CounterHeader> = .None
     if opt.counter is .Some(text) { request = .Some(point(text)?) }

@@ -1,6 +1,6 @@
 namespace oath
 
-fn specification(path: str, machine: oath.core.Segment) -> Approved needs { std.sys.Fs } fails { Problem } {
+fn specification(path: str, machine: oath.surface.Segment) -> Approved needs { std.sys.Fs } fails { Problem } {
     let meter = Meter {}
     meter.specification(path,machine)?
 }

@@ -5,46 +5,40 @@ namespace oath
 struct Approved {
     manifest: Manifest
     sources: oath.math.Sources
-    prefix: Vec<oath.core.Segment>
+    prefix: Vec<oath.surface.Segment>
     claim: str
-    loops: Option<oath.core.Segment> = .None
-    recursion: Option<oath.core.Segment> = .None
+    loops: Option<oath.surface.Segment> = .None
+    recursion: Option<oath.surface.Segment> = .None
 }
 
-fn machine_library(base: str) -> oath.core.Segment needs { std.sys.Fs } fails { Problem } {
-    let bytes = load("$base-machine.ocs")?
-    let spec = parse_spec(bytes.view_of())?
-    let lib = load("$base-machine.ocp")?
-    let proofs = proof_tables(spec,lib.view_of())?
-    oath.core.Segment { spec, proofs }
+fn machine_library(base: str) -> oath.surface.Segment needs { std.sys.Fs } fails { Problem } {
+    load_bridge_segment("$base-machine",MACHINE_SIZE,MACHINE_SHA256)?
 }
 
 // In a graph the extra declarations form a separate module with a single
 // dependency. Their local addresses are precisely those of the flattened
 // contract library. Sharing machine leaves old scalar roots unchanged.
-fn loop_library(base: str) -> oath.core.Segment needs { std.sys.Fs } fails { Problem } {
+fn loop_library(base: str) -> oath.surface.Segment needs { std.sys.Fs } fails { Problem } {
     extension("$base-loops",MACHINE_SIZE,LOOPS_SIZE,LOOPS_SHA256,0)?
 }
 
-fn recursion_library(base: str, loops: u64) -> oath.core.Segment needs { std.sys.Fs } fails { Problem } {
+fn recursion_library(base: str, loops: u64) -> oath.surface.Segment needs { std.sys.Fs } fails { Problem } {
     extension("$base-recursion",LOOPS_SIZE,RECURSION_SIZE,RECURSION_SHA256,loops)?
 }
 
-priv fn extension(path: str, start: u64, size: u64, digest: str, dep: u64) -> oath.core.Segment
+priv fn extension(path: str, start: u64, size: u64, digest: str, dep: u64) -> oath.surface.Segment
     needs { std.sys.Fs } fails { Problem } {
-    let bytes = load("$path.ocs")?
-    let m = parse_spec(bytes.view_of())?
-    require_pin(m,size,digest)?
-    let lib = load("$path.ocp")?
-    let ps = proof_tables(m,lib.view_of())?
+    let seg = load_bridge_segment(path,size,digest)?
+    let m = seg.spec
+    let ps = seg.proofs
     let skip = 0u64
     for i in 0..start { if m.entries[i].definition is .None { skip += 1 } }
     if skip > ps.len() { fail Problem { why: "incomplete execution library" } }
-    let spec = oath.core.Module { entries: [m.entries[i].clone() for i in start..size] }
-    oath.core.Segment { deps: [dep], spec, proofs: [ps[i].clone() for i in skip..ps.len()] }
+    let spec = oath.surface.Module { entries: [m.entries[i].clone() for i in start..size] }
+    oath.surface.Segment { deps: [dep], spec, proofs: [ps[i].clone() for i in skip..ps.len()] }
 }
 
-fn require_loops(machine: oath.core.Segment, extra: oath.core.Segment) fails { Problem } {
+fn require_loops(machine: oath.surface.Segment, extra: oath.surface.Segment) fails { Problem } {
     if extra.deps != [0u64] || machine.deps.len() != 0 || machine.spec.entries.len() != MACHINE_SIZE ||
        extra.spec.entries.len() != LOOPS_SIZE-MACHINE_SIZE {
         fail Problem { why: "expected the pinned loop extension of machine" }
@@ -54,7 +48,7 @@ fn require_loops(machine: oath.core.Segment, extra: oath.core.Segment) fails { P
     require_pin(combined,LOOPS_SIZE,LOOPS_SHA256)?
 }
 
-fn Approved.add_loops(mut a: Approved, move extra: oath.core.Segment) fails { Problem } {
+fn Approved.add_loops(mut a: Approved, move extra: oath.surface.Segment) fails { Problem } {
     require_loops(a.prefix[0],extra)?
     if a.sources.edges == 0 || a.sources.imports.len() >= oath.proof.MAX_FILES ||
        a.sources.imports.any(|i| i.name == "loops") {
@@ -67,7 +61,7 @@ fn Approved.add_loops(mut a: Approved, move extra: oath.core.Segment) fails { Pr
     a.loops = .Some(move extra)
 }
 
-fn Approved.add_recursion(mut a: Approved, move extra: oath.core.Segment) fails { Problem } {
+fn Approved.add_recursion(mut a: Approved, move extra: oath.surface.Segment) fails { Problem } {
     let n = a.prefix.len()
     let bad = Problem { why: "expected the pinned recursion extension of loops" }
     let loops = a.loops ?? fail bad
@@ -91,10 +85,10 @@ fn source_problem(d: oath.proof.Diagnostic) -> Problem {
     Problem { why: d.describe(), diagnostic: .Some(d.clone()) }
 }
 
-fn Meter.compile_graph(mut meter: Meter, s: oath.math.Sources, machine: oath.core.Segment, template: bool = false,
-                 loops: Option<oath.core.Segment> = .None, recursion: Option<oath.core.Segment> = .None,
-                 views: Option<oath.core.Segment> = .None, goals: oath.core.Module = oath.core.Module {})
-    -> Vec<oath.core.Segment> fails { Problem }
+fn Meter.compile_graph(mut meter: Meter, s: oath.math.Sources, machine: oath.surface.Segment, template: bool = false,
+                 loops: Option<oath.surface.Segment> = .None, recursion: Option<oath.surface.Segment> = .None,
+                 views: Option<oath.surface.Segment> = .None, goals: oath.surface.Module = oath.surface.Module {})
+    -> Vec<oath.surface.Segment> fails { Problem }
 {
     let options = oath.proof.ElabOptions { costs: meter.enabled }
     let c = match (try oath.proof.elaborate_graph(s.imports,s.texts,template,.Some(machine.clone()),
@@ -111,7 +105,7 @@ fn Meter.compile_graph(mut meter: Meter, s: oath.math.Sources, machine: oath.cor
     move c.graph
 }
 
-fn Meter.specification(mut meter: Meter, path: str, machine: oath.core.Segment) -> Approved needs { std.sys.Fs } fails { Problem } {
+fn Meter.specification(mut meter: Meter, path: str, machine: oath.surface.Segment) -> Approved needs { std.sys.Fs } fails { Problem } {
     if machine.deps.len() != 0 { fail Problem { why: "unexpected imports in machine library" } }
     require_pin(machine.spec,MACHINE_SIZE,MACHINE_SHA256)?
     let m = manifest(path)?
@@ -174,13 +168,13 @@ fn Approved.tree(a: Approved) -> Tree {
 }
 
 struct Roots {
-    spec: oath.core.Module = oath.core.Module {}
+    spec: oath.surface.Module = oath.surface.Module {}
     roles: Vec<str> = []
 }
 
 // Only source-level role names are in scope while elaborating. The
 // consumer reapplies its own full labels and statement tables in seal_roles.
-fn Roots.goals(r: Roots) -> oath.core.Module {
+fn Roots.goals(r: Roots) -> oath.surface.Module {
     let goals = r.spec.clone()
     for i in 0..r.roles.len() { goals.entries[i].name = r.roles[i].clone() }
     goals
@@ -189,7 +183,7 @@ fn Roots.goals(r: Roots) -> oath.core.Module {
 fn Roots.add(mut roots: Roots, g: Tree, role: str, suffix: str, term: u32) fails { Problem } {
     let statement = g.close(term)?
     roots.roles.push(role.clone())
-    roots.spec.entries.push(oath.core.Declaration { name: "${role}_$suffix", statement })
+    roots.spec.entries.push(oath.surface.Declaration { name: "${role}_$suffix", statement })
 }
 
 /// All mathematical inputs are quantified. Representation is part of
@@ -244,7 +238,7 @@ fn frozen_roots(a: Approved, t: Trace, key: str) -> Roots fails { Problem } {
 /// must therefore begin with the exact prefix used to build the statements.
 /// All root globals point into that prefix. No producer-chosen offset is
 /// used here, even when private modules have different dependency orders.
-fn require_roots_at(a: Approved, roots: Roots, graph: Vec<oath.core.Segment>, index: u64) fails { Problem } {
+fn require_roots_at(a: Approved, roots: Roots, graph: Vec<oath.surface.Segment>, index: u64) fails { Problem } {
     let n = a.prefix.len()
     let bad = Problem { why: "graph differs from the consumer's specification or reconstructed goals" }
     if index < n || index >= graph.len() { fail bad }
@@ -263,14 +257,14 @@ fn require_roots_at(a: Approved, roots: Roots, graph: Vec<oath.core.Segment>, in
     }
 }
 
-fn require_roots(a: Approved, roots: Roots, graph: Vec<oath.core.Segment>) fails { Problem } {
+fn require_roots(a: Approved, roots: Roots, graph: Vec<oath.surface.Segment>) fails { Problem } {
     if graph.len() == 0 { fail Problem { why: "missing implementation graph" } }
     require_roots_at(a,roots,graph,graph.len()-1)?
 }
 
 /// Resolve source roles only in the final module. Retain the consumer's
 /// own statement tables and labels, never an interchangeable proposition.
-fn seal_roles(roots: Roots, mut part: oath.core.Segment) fails { Problem } {
+fn seal_roles(roots: Roots, mut part: oath.surface.Segment) fails { Problem } {
     if part.spec.entries.len() != roots.roles.len() { fail Problem { why: "wrong number of proof roles" } }
     for i in 0..roots.roles.len() {
         let d = part.spec.entries[i]
@@ -293,5 +287,5 @@ fn Meter.attachment_graph(mut meter: Meter, a: Approved, roots: Roots, path: str
     let last = graph.len()-1
     seal_roles(roots,mut graph[last])?
     require_roots(a,roots,graph)?
-    try { oath.proof.encode_graph(graph)? } catch { oath.core.BadFrame { why } => fail Problem { why } }
+    try { oath.proof.encode_graph(graph)? } catch { oath.surface.BadFrame { why } => fail Problem { why } }
 }

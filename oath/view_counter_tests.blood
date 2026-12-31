@@ -194,10 +194,10 @@ test "OCV3 replays mismatch, discarded read and caller blame with fresh pointwis
         explicit.cache = .None
         p.base = "$dir/absent"
         assert frozen_report(p,explicit)?.evidence_id == first.evidence_id && frozen_report(p,opt)?.cached
+        let pair = e.clone()
         for j in 0..8 {
             let edit = h.clone()
             let xs = x.args.clone()
-            let pair = e.clone()
             match j {
                 0 => edit.claim = h.implementation.clone()
                 1 => edit.implementation = h.claim.clone()
@@ -211,15 +211,16 @@ test "OCV3 replays mismatch, discarded read and caller blame with fresh pointwis
                 _ => {
                     let g = e.decode()?
                     let last = g.len()-1
-                    g[last].proofs[0] = oath.core.Terms { nodes: [.Const(.Zero)] }
-                    pair = artifact_of(g)?
+                    g[last].proofs[0] = oath.surface.Terms { nodes: [.Const(.Zero)] }
+                    assert (try artifact_of(g)) is .Err
+                    continue
                 }
             }
             std.sys.Fs.write_atomic(path,view_counter_bytes(edit,xs,pair)?.view_of())?
             for request in [explicit.clone(),opt.clone()] {
                 let .Err(error) = try frozen_report(p,request) else { assert false; return }
                 assert error.why.contains("OCV3") || error.why.contains("reconstructed goals") ||
-                       error.why.contains("core rejected graph declaration")
+                       error.why.contains("oath_kernel rejected graph")
             }
         }
     }

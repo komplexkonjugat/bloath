@@ -64,7 +64,7 @@ test "optimization options select one proof and distinct canonical entry coordin
         assert o.optimization.sites.len() == (if args.contains("0.6.2") { 2u64 } else { 1 })
     }
     assert options(["prove","p","demo.f","--explain-opt","--dump-obligations"]) is .None
-    assert options(["replay","p","demo.f","a.ogp","--explain-opt","--opt","0.3.6","--candidate","q.bir",
+    assert options(["replay","p","demo.f","a.okp","--explain-opt","--opt","0.3.6","--candidate","q.bir",
                     "--opt-out","dir","--release","pkg","--target","host","--symbol","f","--json"]) is .Some
 }
 

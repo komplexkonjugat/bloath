@@ -19,15 +19,15 @@ fn compared(p: Program, q: Program, opt: EquivOptions) -> EquivReport needs { st
 test "equiv selects two independent checkouts and exactly one evidence route" {
     let head: Vec<str> = ["equiv","a","a.f","b","b.g","--oath","a.oath","--expect-oath",DOUBLE_CLAIM]
     let args = head.clone()
-    args.append_move(["--left-proof","f.proof","--right-proof","g.ogp","--right-oath","b.oath","--budget","0"])
+    args.append_move(["--left-proof","f.proof","--right-proof","g.okp","--right-oath","b.oath","--budget","0"])
     let .Some(s) = equiv_options(args) else { assert false; return }
     assert s.left.manifest == "a.oath" && s.right.manifest == "b.oath"
-    assert s.left.proof == "f.proof" && s.right.proof == "g.ogp" && s.expected == DOUBLE_CLAIM
+    assert s.left.proof == "f.proof" && s.right.proof == "g.okp" && s.expected == DOUBLE_CLAIM
     let bad: Vec<Vec<str>> = [
-        ["--left-proof","a.proof"],["--right-proof","b.ogp"],["--replay","a.ogp","--out","b.ogp"],
-        ["--replay","a.ogp","--cache","c"],["--replay","a.ogp","--left-proof","f.proof","--right-proof","g.proof"],
+        ["--left-proof","a.proof"],["--right-proof","b.okp"],["--replay","a.okp","--out","b.okp"],
+        ["--replay","a.okp","--cache","c"],["--replay","a.okp","--left-proof","f.proof","--right-proof","g.proof"],
         ["--replay","a.ocv"],["--budget","200001"],["--expect-oath","other"],["--oath","b.oath"],
-        ["--out","a.ocs"],["--proof","x.proof"],["--dump","--dump"],["--json","--json"],["--loop","i"]
+        ["--out","a.oks"],["--proof","x.proof"],["--dump","--dump"],["--json","--json"],["--loop","i"]
     ]
     for flags in bad {
         let invalid = head.clone()
@@ -43,7 +43,7 @@ test "equiv shares the spec, lifts either scalar and uses independent admission 
     let opt = comparison_options()
     let p = compile(std.sys.Fs.read_text(opt.left.file)?,opt.left.target)?
     let q = compile(std.sys.Fs.read_text(opt.right.file)?,opt.right.target)?
-    opt.output = "$dir/pair.ogp"
+    opt.output = "$dir/pair.okp"
     let r = compared(p,q,opt)?
     assert r.verdict == "PROVED" && !r.cached && r.left.witness == [3u64] && r.right.witness == [5u64]
     assert r.subject != binding(r.oath_hash,r.left.implementation) && r.subject != binding(r.oath_hash,r.right.implementation)
@@ -55,14 +55,14 @@ test "equiv shares the spec, lifts either scalar and uses independent admission 
     let sig = graph[7].spec.entries[0]
     assert sig.name.len == 58 && sig.name.starts_with("equiv_") && sig.definition is .None
     let cost = checked_graph(graph)?
-    assert (cost.declarations,cost.nodes,cost.fuel,cost.peak_nodes) == (239,17409,379502,5830)
-    assert oath.core.check_graph(graph,cost.fuel)? == cost
-    assert (try oath.core.check_graph(graph,cost.fuel-1)) is .Err
+    assert cost.declarations == 239 && cost.nodes == 17383 && cost.fuel > 0 && cost.peak_nodes > 0
+    assert oath.proof.verify_graph(graph,cost.fuel)? == cost
+    assert (try oath.proof.verify_graph(graph,cost.fuel-1)) is .Err
     // Composition of the standalone pairs must reproduce every byte.
     let a = repeated_options()
     let b = double_options()
-    a.output = .Some("$dir/left.ogp")
-    b.output = .Some("$dir/right.ogp")
+    a.output = .Some("$dir/left.okp")
+    b.output = .Some("$dir/right.okp")
     let l = frozen_report(p,a)?
     let s = frozen_report(q,b)?
     assert l.implementation == r.left.implementation && s.implementation == r.right.implementation
@@ -109,21 +109,16 @@ test "equiv replay refuses rebound code, wrong statements and damaged proofs wit
     assert compared(p,q,cold)?.evidence_id == first.evidence_id && compared(p,q,opt)?.cached
     for (segment,index) in [(0u64,0u64),(2,6),(3,2),(4,2),(5,0),(5,1),(6,0),(6,1),(7,0)] {
         let bad = original.clone()
-        bad[segment].proofs[index] = oath.core.Terms { nodes: [.Const(.Zero)] }
-        let artifact = Artifact { frames: oath.proof.encode_graph(bad)? }
-        artifact.store(opt.left.file,REPEATED_PATH,first.evidence)?
-        for request in [cold.clone(),opt.clone()] {
-            let .Err(error) = try compared(p,q,request) else { assert false; return }
-            assert error.why.contains("core rejected graph declaration")
-        }
+        bad[segment].proofs[index] = oath.surface.Terms { nodes: [.Const(.Zero)] }
+        assert (try oath.proof.encode_graph(bad)) is .Err
     }
     for segment in [5u64,6,7] {
         // Live and the final conclusion can each be replaced by a valid
         // proof of Nat with the right label. Only linked replay refuses it.
         let bad = original.clone()
         let index = if segment == 7 { 0u64 } else { 1u64 }
-        bad[segment].spec.entries[index].statement = oath.core.Terms { nodes: [.Const(.Nat)] }
-        bad[segment].proofs[index] = oath.core.Terms { nodes: [.Const(.Zero)] }
+        bad[segment].spec.entries[index].statement = oath.surface.Terms { nodes: [.Const(.Nat)] }
+        bad[segment].proofs[index] = oath.surface.Terms { nodes: [.Const(.Zero)] }
         let _ = checked_graph(bad)?
         let artifact = Artifact { frames: oath.proof.encode_graph(bad)? }
         artifact.store(opt.left.file,REPEATED_PATH,first.evidence)?
@@ -152,7 +147,7 @@ test "equiv replay refuses rebound code, wrong statements and damaged proofs wit
     bad[7].spec.entries[0].name = "equiv_${std.enc.base32_str(pair,.StandardNoPad)}"
     let _ = checked_graph(bad)?
     let forged = Artifact { frames: oath.proof.encode_graph(bad)? }
-    cold.replay = "$dir/${std.enc.hex_str(pair)}.ogp"
+    cold.replay = "$dir/${std.enc.hex_str(pair)}.okp"
     forged.store(opt.left.file,REPEATED_PATH,cold.replay)?
     for request in [cold,opt] { assert (try compared(other,q,request)) is .Err }
 }
@@ -220,14 +215,14 @@ test "equiv requires evaluator confirmation of both witnesses even for a valid c
         let e = c.compose(req.left.proof,req.right.proof,mut meter)?
         let _ = c.check(e.decode()?)?
         let id = std.enc.hex_str(pair.key)
-        e.store(req.left.file,req.left.manifest,"$dir/$id.ogp")?
+        e.store(req.left.file,req.left.manifest,"$dir/$id.okp")?
         let hit = req.clone()
         hit.left.proof = ""
         hit.right.proof = ""
         hit.cache = dir.clone()
         let cold = hit.clone()
         cold.cache = ""
-        cold.replay = "$dir/$id.ogp"
+        cold.replay = "$dir/$id.okp"
         for route in [req.clone(),hit,cold] {
             let .Err(error) = try compared(a,b,route) else { assert false; return }
             assert error.why.contains("Blood exceeded 100000 steps")

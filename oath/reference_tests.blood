@@ -5,7 +5,7 @@ const ID_PROOF: str = "import loops\nattach entry := fn(x,h) =>\n    let hi = bo
 
 // Measure the fully traversed statement, including both applications
 // of the run. A small serialized table alone need not be cheap to check.
-priv fn quotation_size(t: oath.core.Terms) -> (u64,u64) {
+priv fn quotation_size(t: oath.surface.Terms) -> (u64,u64) {
     let sizes: Vec<(u64,u64)> = []
     for node in t.nodes {
         let pair = match node {
@@ -181,9 +181,8 @@ test "direct reference replay binds both closures, recomputes counterexamples an
         assert (try run_reference(p,q,opt,mut r)) is .Err
         opt.witness = .None
         let graph = read_artifact(good)?.decode()?
-        graph[graph.len()-1].proofs[0] = oath.core.Terms { nodes: [.Const(.Zero)] }
-        artifact_of(graph)?.store(opt.file,path,good)?
-        assert (try run_reference(p,q,opt,mut r)) is .Err
+        graph[graph.len()-1].proofs[0] = oath.surface.Terms { nodes: [.Const(.Zero)] }
+        assert (try artifact_of(graph)) is .Err
         opt.evidence = .None
         opt.counter = .Some("9")
         opt.output = .Some("$dir/counter.ocv")

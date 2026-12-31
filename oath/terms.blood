@@ -1,11 +1,11 @@
-/// Build open terms with de Bruijn levels. At the OCS/OCP boundary,
+/// Build open terms with de Bruijn levels. At the OMS1/OKP1 boundary,
 /// emit just the reachable graph with ordinary relative indices. No
 /// reduction or typing takes place here.
 namespace oath
 
 struct Tree {
-    nodes: Vec<oath.core.Node> = []
-    interned: Map<oath.core.Node,u32> = Map.new()
+    nodes: Vec<oath.surface.Node> = []
+    interned: Map<oath.surface.Node,u32> = Map.new()
     slots: Map<str,u32> = Map.new()
     names: Vec<str> = []
 }
@@ -15,7 +15,7 @@ fn Tree.register(mut g: Tree, name: str) {
     g.names.push(name.clone())
 }
 
-fn Tree.node(mut g: Tree, n: oath.core.Node) -> u32 {
+fn Tree.node(mut g: Tree, n: oath.surface.Node) -> u32 {
     if g.interned.get_cloned(n) is .Some(id) { return id }
     let id = g.nodes.len().to_u32()
     g.nodes.push(n)
@@ -28,7 +28,7 @@ fn Tree.var(mut g: Tree, level: u64) -> u32 { g.node(.Var(level.to_u32())) }
 // later array update). Reserve the top three levels for local indices.
 fn Tree.local_index(mut g: Tree, index: u32) -> u32 { g.node(.Var(std.u32.MAX-index)) }
 fn Tree.innermost(mut g: Tree) -> u32 { g.local_index(0) }
-fn Tree.prim(mut g: Tree, c: oath.core.Primitive) -> u32 { g.node(.Const(c)) }
+fn Tree.prim(mut g: Tree, c: oath.surface.Primitive) -> u32 { g.node(.Const(c)) }
 fn Tree.app(mut g: Tree, f: u32, x: u32) -> u32 { g.node(.App { callee: f, argument: x }) }
 
 fn Tree.num(mut g: Tree, n: u64) -> u32 {
@@ -55,7 +55,7 @@ fn Tree.call(mut g: Tree, name: str, args: Vec<u32>) -> u32 {
     f
 }
 
-fn Tree.builtin(mut g: Tree, op: oath.core.Primitive, args: Vec<u32>) -> u32 {
+fn Tree.builtin(mut g: Tree, op: oath.surface.Primitive, args: Vec<u32>) -> u32 {
     let f = g.prim(op)
     for arg in args { f = g.app(f,arg) }
     f
@@ -85,7 +85,7 @@ fn Tree.bind_all(mut g: Tree, domains: Vec<u32>, result: u32, pi: bool) -> u32 {
 }
 
 priv struct Table {
-    terms: oath.core.Terms = oath.core.Terms {}
+    terms: oath.surface.Terms = oath.surface.Terms {}
     seen: Map<(u32,u32),u32> = Map.new()
 }
 
@@ -94,21 +94,21 @@ priv fn Table.put(mut out: Table, g: Tree, id: u32, depth: u32, height: u64) -> 
     if out.seen.get_cloned((id,depth)) is .Some(old) { return old }
     let n = g.nodes[id.to_u64()]
     let node = match n {
-        .Var(i) if i >= std.u32.MAX-2 && std.u32.MAX-i < depth => oath.core.Node.Var(std.u32.MAX-i)
+        .Var(i) if i >= std.u32.MAX-2 && std.u32.MAX-i < depth => oath.surface.Node.Var(std.u32.MAX-i)
         .Var(i) => {
             if i >= depth { fail Problem { why: "unbound generated variable" } }
-            oath.core.Node.Var(depth - 1 - i)
+            oath.surface.Node.Var(depth - 1 - i)
         }
         .App { callee, argument } => {
             let f = out.put(g,callee,depth,height+1)?
             let x = out.put(g,argument,depth,height+1)?
-            oath.core.Node.App { callee: f, argument: x }
+            oath.surface.Node.App { callee: f, argument: x }
         }
         .Pi { domain, body } | .Lam { domain, body } => {
             let a = out.put(g,domain,depth,height+1)?
             let b = out.put(g,body,depth+1,height+1)?
-            if n is .Pi { oath.core.Node.Pi { domain: a, body: b } }
-            else { oath.core.Node.Lam { domain: a, body: b } }
+            if n is .Pi { oath.surface.Node.Pi { domain: a, body: b } }
+            else { oath.surface.Node.Lam { domain: a, body: b } }
         }
         _ => n
     }
@@ -118,7 +118,7 @@ priv fn Table.put(mut out: Table, g: Tree, id: u32, depth: u32, height: u64) -> 
     index
 }
 
-fn Tree.close(g: Tree, root: u32) -> oath.core.Terms fails { Problem } {
+fn Tree.close(g: Tree, root: u32) -> oath.surface.Terms fails { Problem } {
     let table = Table {}
     let _ = table.put(g,root,0,0)?
     table.terms

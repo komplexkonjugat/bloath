@@ -60,9 +60,9 @@ fn GroundOffer.reference(g: GroundOffer, r: Report) fails { Problem } {
     if r.mode != "reference" || a.file != "oath.lock" || r.oath_hash != g.pin.text("oath.hash")? ||
        blood.digest("oath.bir.v1",g.pin.get("original.bir")?.view_of()).hex() != r.bir ||
        blood.digest("oath.bir.v1",g.pin.get("reference.bir")?.view_of()).hex() != a.bir ||
-       sha(g.pin.get("statements.ogs")?.view_of()) != graph.ogs_sha256 { fail bad }
-    if sha(g.delivery.get("proof.ogp")?.view_of()) != graph.ogp_sha256 {
-        fail ground_problem(.Witness,"delivered proof.ogp differs from the checked source graph")
+       sha(g.pin.get("statements.oks")?.view_of()) != graph.oks_sha256 { fail bad }
+    if sha(g.delivery.get("proof.okp")?.view_of()) != graph.okp_sha256 {
+        fail ground_problem(.Witness,"delivered proof.okp differs from the checked source graph")
     }
 }
 

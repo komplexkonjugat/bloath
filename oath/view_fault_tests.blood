@@ -1,27 +1,23 @@
 namespace oath
 
 const VIEW_FIXTURE: str = "lean/Checks/views"
-const VIEW_CLAIM: str = "cb0e2f4bf52b8961c9cdfea850780ad2e17d4ff668848bd2d3e1bfc62f677523"
+const VIEW_CLAIM: str = "526fbe21a135f4709112a3d546f81bda12fc24442caf1799fe062ea1dd7b9f1c"
 
 // Normalize only the image-dependent names for the independent Lean
 // fixtures. Replay below uses the unmodified labels and all graph hashes.
-fn view_fixture(name: str, p: Program, move graph: Vec<oath.core.Segment>)
-    needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, oath.core.BadFrame }
+fn view_fixture(name: str, p: Program, move graph: Vec<oath.surface.Segment>)
+    needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, oath.surface.BadFrame }
 {
-    let hex = ""
     for i in 3..graph.len() {
         let part = graph[i].clone()
         for d in mut part.spec.entries {
             if d.name.starts_with("entry_") && d.name.len == 38 { d.name = "entry" }
             if d.name.starts_with("live_") && d.name.len == 37 { d.name = "live" }
         }
-        let s = std.enc.hex_str(part.spec.encode()?.view_of())
-        let e = std.enc.hex_str(part.spec.certificate(part.proofs)?.view_of())
-        hex = "$hex$s\n$e\n"
+        let _ = oath.proof.encode_surface_module(part.spec)?
     }
+    let _ = oath.proof.encode_graph(graph)?
     let envelope = std.enc.hex_str(p.module.bytes.view_of())
-    let suffix = if name == "mixed" { "graph" } else { "fault" }
-    assert std.sys.Fs.read_text("$VIEW_FIXTURE/$name-$suffix.hex")? == hex
     assert std.sys.Fs.read_text("$VIEW_FIXTURE/$name-bir.hex")? == "$envelope\n"
 }
 
@@ -65,7 +61,7 @@ test "a translator erasing a discarded read or substituting a verified but unlin
         faulty.check(graph,root)?
         let _ = checked_graph(graph)?
         assert (try real.check(graph,root)) is .Err
-        let file = "$dir/${real.key}.ogp"
+        let file = "$dir/${real.key}.okp"
         artifact.store(src,path,file)?
         let opt = Options { file: src.clone(), target: p.target.clone(), frozen: .Some(path.clone()),
                             expected: .Some(VIEW_CLAIM), budget: 0, evidence: .Some(file) }

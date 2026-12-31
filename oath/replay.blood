@@ -17,7 +17,7 @@ struct Violation {
 }
 
 enum Verdict {
-    Proved { admitted: str, excluded: str, total: str, usage: oath.core.Usage, nodes: u64, ocs: u64, ocp: u64 }
+    Proved { admitted: str, excluded: str, total: str, usage: oath.surface.Usage, nodes: u64, oks: u64, okp: u64 }
     Refuted(Violation)
 }
 
@@ -148,10 +148,17 @@ fn Meter.replay(mut meter: Meter, p: Program, e: Evidence) -> Verdict fails { Pr
     let goal = reconstruct(p,t,move base)?
     let expected = statements(goal.spec)?
     if expected != e.spec { fail Problem { why: "evidence does not match reconstructed statements or subject" } }
-    let proofs = proof_tables(goal.spec,e.body.view_of())?
-    let used = try { oath.core.check_module(goal.spec,proofs)? } catch {
-        oath.core.Rejection { slot, reason } => fail Problem { why: "core rejected declaration $slot: ${refusal(reason)}" }
-    }
+    let raw = try { oath.proof.open_graph_certificate(e.body.view_of())? }
+        catch { oath.surface.BadFrame { why } => fail Problem { why } }
+    let expanded = try { oath.proof.expand_streams(raw)? }
+        catch { oath.surface.BadFrame { why } => fail Problem { why } }
+    let recovered = try {
+        oath.proof.replay_lowered_graph(expanded.pin.view_of(),expanded.proof.view_of(),
+                                        .Some([oath.surface.Segment { spec: goal.spec.clone() }]))?
+    } catch { oath.surface.BadFrame { why } => fail Problem { why: "oath_kernel rejected proof: $why" } }
+    let used = try { oath.proof.replay_module_cert(goal.spec,e.body.view_of())? }
+        catch { oath.surface.BadFrame { why } => fail Problem { why: "oath_kernel rejected proof: $why" } }
+    let proofs = recovered[0].proofs
     confirm_return(p,t,goal.policy.witness)?
     meter.module(goal.spec,proofs,used)?
     let (admitted,excluded,total) = goal.policy.counts(t)
@@ -161,5 +168,5 @@ fn Meter.replay(mut meter: Meter, p: Program, e: Evidence) -> Verdict fails { Pr
         if d.definition is .Some(v) { nodes += v.nodes.len() }
     }
     for proof in proofs { nodes += proof.nodes.len() }
-    .Proved { admitted, excluded, total, usage: used, nodes, ocs: e.spec.len(), ocp: e.body.len() }
+    .Proved { admitted, excluded, total, usage: used, nodes, oks: e.spec.len(), okp: e.body.len() }
 }

@@ -310,7 +310,7 @@ fn confirm_counter(p: Program, t: Trace, x: Point, claim: str, impl: str) -> (Co
     (move h,move v)
 }
 
-/// ASCII OCV2 || L(header) || L(OGS1) || L(OGP1) || SHA256(all preceding bytes).
+/// ASCII OCV2 || L(header) || L(OKS1) || L(OKP1) || SHA256(all preceding bytes).
 /// Each length is a canonical unsigned varint. The entire envelope, including
 /// its checksum, fits in the existing combined graph byte budget.
 fn counter_bytes(h: CounterHeader, e: Artifact) -> Vec<u8> fails { Problem } {
