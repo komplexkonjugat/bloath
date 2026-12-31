@@ -38,7 +38,7 @@ priv fn compare_pair(bir: [u8], artifact: [u8], symbol: str, route: Route) -> u6
     let source = source_meaning(mut g, s)?
     if route == .Wasm32 {
         let w = decode_wasm(artifact, symbol)?
-        return web_compare(mut g, source, s.input, s.output, artifact, w)?
+        return web_compare(mut g, source, s, artifact, w)?
     }
     let x = decode_x64(artifact, symbol)?
     let layout = native_layout(artifact, x)?

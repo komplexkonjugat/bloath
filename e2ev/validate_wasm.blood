@@ -67,10 +67,16 @@ priv fn web_value(mut g: Dag, source: Meaning, mut state: WebState, i: WasmOp) f
 /// order, within the exported trap area, then executes unreachable.
 /// The observable trap is code 5 (BIR tag 4); source text is diagnostic.
 priv fn contract_call(g: Dag, w: Wasm, id: u64, state: WebState) fails { Refusal } {
+    if state.stack.len() != 2 || constant(state.stack[0]).is_none() || constant(state.stack[1]) != .Some(0) {
+        fail stop(g, "unsupported call arguments")
+    }
+    trap_helper(g, w, id, 5)?
+}
+
+priv fn trap_helper(g: Dag, w: Wasm, id: u64, code: u64) fails { Refusal } {
     let sig = w.types[w.indices[id]]
     if sig.args.len() != 2 || sig.args[0] != 32 || sig.args[1] != 32 || sig.result != 0 ||
-        w.trap_pointer >= w.functions.len() || state.stack.len() != 2 ||
-        constant(state.stack[0]).is_none() || constant(state.stack[1]) != .Some(0) {
+        w.trap_pointer >= w.functions.len() {
         fail stop(g, "unsupported call ABI")
     }
     let pointer = w.functions[w.trap_pointer].ops
@@ -81,7 +87,7 @@ priv fn contract_call(g: Dag, w: Wasm, id: u64, state: WebState) fails { Refusal
     }
     let ops = w.functions[id].ops
     if ops.len() != 17 || ops[15].code != 0 || ops[16].code != 11 { fail stop(g, "unproved call target") }
-    let values = [5u64, 1, 0, 0, 2]
+    let values = [code, 1, 0, 0, 2]
     for j in 0..5 {
         let a = ops[3 * j]
         let v = ops[3 * j + 1]
@@ -144,17 +150,21 @@ priv fn table_branch(mut g: Dag, mut state: WebState, entries: [WasmOp], mut wor
     take_branch(g, mut state, entries[first])?
 }
 
-priv fn web_compare(mut g: Dag, source: Meaning, input: u64, output: u64, d: [u8], w: Wasm) -> u64 fails { Refusal } {
+priv fn web_compare(mut g: Dag, source: Meaning, s: Subject, d: [u8], w: Wasm) -> u64 fails { Refusal } {
     g.stage = .Compare
     let body = w.functions[w.entry]
-    let sig = w.types[w.indices[w.entry]]
     g.at = body.ops[0].at
     g.op = body.ops[0].code
-    let width = if input == 64 { 64u64 } else { 32u64 }
-    if sig.args.len() != 1 || sig.args[0] != width || sig.result != output { fail stop(g, "Wasm signature mismatch") }
-    let start = WebState { locals: [], stack: [] }
-    start.locals.push(argument(mut g, width)?)
-    for j in 1..body.locals.len() { start.locals.push(literal(0, body.locals[j])) }
+    let layout = web_region(mut g, s, w)?
+    let borrowed = s.input == VIEW || s.input == RECORD
+    let start = WebState { pc: layout.first, locals: [], stack: [] }
+    for width in body.locals { start.locals.push(literal(0, width)) }
+    if borrowed {
+        start.locals[1] = resize(argument(mut g, if s.input == VIEW { 31 } else { 1 })?, 32)
+    } else {
+        start.locals[0] = argument(mut g, body.locals[0])?
+        if s.output == OPTIONAL { start.locals[1] = input_bits(mut g, 64, 32)? }
+    }
     let work: Vec<WebState> = [move start]
     let visits = Vec.filled(body.ops.len(), false)
     let complete = 0u64
@@ -163,6 +173,12 @@ priv fn web_compare(mut g: Dag, source: Meaning, input: u64, output: u64, d: [u8
         let state = work.pop() ?? fail stop(g, "Wasm worklist")
         let trap = false
         while state.pc < body.ops.len() {
+            if state.pc < layout.first || state.pc >= layout.end { fail stop(g, "branch leaves user code") }
+            if layout.resume != 0 && state.pc == layout.gap {
+                if state.stack.len() != 0 { fail stop(g, "nonempty cleanup stack") }
+                state.pc = layout.resume
+                continue
+            }
             let i = body.ops[state.pc]
             g.at = i.at
             g.op = i.code
@@ -170,6 +186,13 @@ priv fn web_compare(mut g: Dag, source: Meaning, input: u64, output: u64, d: [u8
             state.pc += 1
             steps += 1
             if steps > 16384 || work.len() > 32 { fail stop(g, "Wasm path limit") }
+            if borrowed && i.code == 32 && i.imm == 0 {
+                let begin = state.pc
+                web_load(mut g, s, body.ops, mut state)?
+                for k in begin..state.pc { visits[k] = true }
+                continue
+            }
+            if borrowed && (i.code is 33 | 34) && i.imm <= 1 { fail stop(g, "view parameter overwritten") }
             if i.code is 1 | 2 | 3 | 11 { continue }
             if i.code == 5 { state.pc = i.link; continue }
             if i.code is 12 | 15 { take_branch(g, mut state, i)?; continue }
@@ -178,7 +201,7 @@ priv fn web_compare(mut g: Dag, source: Meaning, input: u64, output: u64, d: [u8
                 let condition = state.stack.pop() ?? fail stop(g, "branch condition")
                 let predicate = nonzero(mut g, condition)?
                 let edge = split(mut g, state.path, predicate)?
-                check_edge(g, source, edge)?
+                if !borrowed && s.output != OPTIONAL { check_edge(g, source, edge)? }
                 if edge.yes != 0 && edge.no != 0 { state.branch = i.at }
                 let taken = if i.code == 4 { edge.no } else { edge.yes }
                 let fall = if i.code == 4 { edge.yes } else { edge.no }
@@ -201,12 +224,19 @@ priv fn web_compare(mut g: Dag, source: Meaning, input: u64, output: u64, d: [u8
         if trap { check_exit(mut g, source, state.path, Word { bits: [] }, true, d, state.branch)? }
         else {
             if state.stack.len() != 1 { fail stop(g, "result arity") }
-            check_exit(mut g, source, state.path, state.stack[0], false, d, state.branch)?
+            let value = state.stack[0]
+            if borrowed || s.output == OPTIONAL {
+                let canonical = resize(source.value, 32)
+                let different = compare(mut g, 22, canonical, value)?
+                if gate(mut g, AND, state.path, different)? != 0 { fail stop(g, "noncanonical ABI result") }
+            }
+            check_exit(mut g, source, state.path, resize(value, source.value.bits.len()), false, d, state.branch)?
         }
         complete = gate(mut g, OR, complete, state.path)?
     }
     if complete != 1 { fail stop(g, "unaccounted input") }
-    for j in 0..visits.len() {
+    for j in layout.first..layout.end {
+        if j >= layout.gap && j < layout.resume { continue }
         let i = body.ops[j]
         if !visits[j] && !(i.code is 5 | 11) {
             g.at = i.at
