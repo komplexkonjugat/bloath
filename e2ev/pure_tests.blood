@@ -40,6 +40,12 @@ test "value_size linked frame and ownership have exact bounds" {
     let changed = bytes.clone()
     changed[4] = 32
     assert (try decode_bir(changed)).is_err()
+    // The exported u64 type cannot turn into a signed or narrower type.
+    for kind in [7u8, 2] {
+        changed = bytes.clone()
+        changed[112] = kind
+        assert (try decode_bir(changed)).is_err()
+    }
     changed = bytes.clone()
     changed[268] = 2
     assert (try decode_bir(changed)).is_err()

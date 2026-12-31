@@ -98,14 +98,21 @@ priv fn source_meaning(mut g: Dag, s: Subject) -> Meaning fails { Refusal } {
         regs: Vec.filled(s.regs.len(), Word { bits: [] }) }
     start.slots[0] = argument(mut g, s.input)?
     let work: Vec<SourceState> = [move start]
+    let next: Vec<SourceState> = []
     let result = Meaning { value: literal(0, s.output), edges: [], values: Map.new<Vec<u64>, bool>() }
     let visited = Vec.filled(s.blocks.len(), false)
-    while work.len() > 0 {
+    // Breadth first: discharge short exit paths while following a loop,
+    // so the pending-state bound measures live alternatives.
+    while work.len() > 0 || next.len() > 0 {
+        if work.len() == 0 {
+            work = move next
+            next = []
+        }
         let state = work.pop() ?? fail stop(g, "source worklist")
         let b = s.blocks[state.pc]
         visited[state.pc] = true
         result.steps += b.rows.len() + 1
-        if work.len() > 32 || result.steps > 8192 { fail stop(g, "source path limit") }
+        if work.len() + next.len() > 32 || result.steps > 8192 { fail stop(g, "source path limit") }
         for row in b.rows {
             source_step(mut g, mut state, s, row)?
             if row.op != 35 { result.values.insert(state.regs[row.dst].bits.clone(), true) }
@@ -114,7 +121,7 @@ priv fn source_meaning(mut g: Dag, s: Subject) -> Meaning fails { Refusal } {
         g.op = b.exit
         if b.exit == 0 {
             state.pc = b.yes
-            work.push(move state)
+            next.push(move state)
         } else if b.exit == 1 {
             let condition = defined(g, state.regs[b.reg])?
             let edge = split(mut g, state.path, condition.bits[0])?
@@ -123,12 +130,12 @@ priv fn source_meaning(mut g: Dag, s: Subject) -> Meaning fails { Refusal } {
                 let other = state.clone()
                 other.path = edge.no
                 other.pc = b.no
-                work.push(move other)
+                next.push(move other)
             }
             if edge.yes != 0 {
                 state.path = edge.yes
                 state.pc = b.yes
-                work.push(move state)
+                next.push(move state)
             }
         } else if b.exit == 3 {
             let value = defined(g, state.regs[b.reg])?

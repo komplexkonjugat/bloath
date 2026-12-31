@@ -26,6 +26,11 @@ priv fn compile_pair(root: str, example: str, ext: str) -> str
     cmd.env = .Some(move env)
     let result = std.sys.Process.run_status(cmd)?
     if result.status != (std.sys.Exit.Code { code: 0 }) { let _ = dbg(result); assert false }
+    if example == "ilog" && ext == "so" {
+        cmd.args = ["prove", ".", "ilog", "--budget", "0", "--emit-bir", "--out", "$root/loop.ogp"]
+        let proof = std.sys.Process.run_status(cmd)?
+        if proof.status != (std.sys.Exit.Code { code: 0 }) { let _ = dbg(proof); assert false }
+    }
     output
 }
 
@@ -180,7 +185,17 @@ test "validate all five ecosystem translations on both targets" provide {
                 let machine = decode_x64(artifact, symbol)?
                 assert machine.ops.len() > 0 && machine.image.relocations.len() > 0
                 assert receipt.instructions == machine.ops.len()
-                if example == "ilog" { controls += native_controls(bir, artifact, machine)? }
+                if example == "ilog" {
+                    controls += native_controls(bir, artifact, machine)?
+                    // The pinned EC_ILOG reference has a genuine backedge.
+                    // Check each feasible exit against the straight-line rewrite.
+                    let reference = decode_bir(std.sys.Fs.read(temp.join("loop.ref.bir"))?)?
+                    let g = new_dag()
+                    let loop_result = source_meaning(mut g, reference)?
+                    let direct = source_meaning(mut g, s)?
+                    assert loop_result.edges.len() == 65 && loop_result.returned == 1
+                    assert loop_result.value.bits == direct.value.bits
+                }
                 if example == "slots_of" { controls += contract_native_controls(bir, artifact, machine) }
                 if example == "varint_len" {
                     let other = std.sys.Fs.read(temp.join("ilog-so/optimized.so"))?
