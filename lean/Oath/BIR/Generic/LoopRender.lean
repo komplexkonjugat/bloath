@@ -80,7 +80,7 @@ private def empty : Env Term := fun key => lam (Loop.stateTy key.2) (glob 97)
 
 def render (mode : Mode) (base : Nat) (enc : Encoding) (ρ : Vars) (k : Term)
     (φ : Bindings) (κ : Env Term) : Path → Term
-  | .returned _ v => glob 95 ⋆ v.code enc ρ φ
+  | .returned _ v => glob 95 ⋆ Output.code enc ρ φ v
   | .trap _ kind _ entry => if mode = .contract ∧ entry ∧ kind = 4 then glob 96 else glob 97
   | .guard _ c t => glob 99 ⋆ c.code enc ρ φ ⋆ render mode base enc ρ k φ κ t
   | .branch _ c t f =>
@@ -116,7 +116,7 @@ theorem sub_render (t : Path) :
     rfl
   | trap => simp only [render]; split <;> rfl
   | resume => simp only [render,sub,sub_tuple]
-  | _ => simp only [render,sub,Word.sub_code,Cond.sub_code, *]
+  | _ => simp only [render,sub,Output.sub_code,Cond.sub_code, *]
 
 theorem sub_family (t : Path) :
     sub σ (family mode base enc ρ t) = family mode base enc (fun i => sub σ (ρ i)) t := by
@@ -189,7 +189,7 @@ theorem render_denotes (t : Path) (L : Library D) (pins : Loop.Pins D base)
     (read : Reads D φ s) (r : Continues D κ env) (fuel : Nat) :
     Conv D (render mode base enc ρ (numeral fuel) φ κ t) (observe mode x fuel s env t).pack := by
   induction t generalizing φ s κ env with
-  | returned _ a => exact (Conv.arg _ (a.denotes L e input read)).trans (one (L .returned) _).conv
+  | returned _ a => exact (Conv.arg _ (Output.denotes L e input read a)).trans (one (L .returned) _).conv
   | trap =>
     simp only [render,observe]
     split

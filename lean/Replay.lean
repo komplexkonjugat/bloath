@@ -66,13 +66,23 @@ elab "oathTheorem% " file:str slot:num : term => do
 abbrev Through (d : Tables) (n gas : Nat) :=
   remaining .start (d.1.take n) (d.2.take (witnesses d n)) 2000000 = some gas
 
+private theorem takeMore {i j : Nat} {xs : List α} :
+    xs.take (i+j) = xs.take i ++ (xs.drop i).take j := by
+  induction i generalizing xs with
+  | zero => rw [Nat.zero_add]; rfl
+  | succ i ih =>
+    rw [Nat.succ_add]
+    cases xs with
+    | nil => simp only [List.take_nil,List.drop_nil,List.nil_append]
+    | cons x xs => exact congrArg (x :: ·) ih
+
 theorem nextStep {d : Tables} {i j gas left : Nat}
     (h : Through d i gas) (a : i ≤ j) (b : witnesses d i ≤ witnesses d j)
     (r : remaining (validBindings h) ((d.1.drop i).take (j-i))
       ((d.2.drop (witnesses d i)).take (witnesses d j - witnesses d i)) gas = some left) :
     Through d j left := by
   have c := chainBindings h r
-  rw [← List.take_add, ← List.take_add, Nat.add_sub_of_le a, Nat.add_sub_of_le b] at c
+  rw [← takeMore, ← takeMore, Nat.add_sub_of_le a, Nat.add_sub_of_le b] at c
   exact c
 
 theorem reusePrefix {a b : Tables} {i gas : Nat} (h : Through a i gas)

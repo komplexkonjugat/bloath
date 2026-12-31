@@ -81,7 +81,7 @@ private theorem halves (n : Nat) :
       (Conv.arg _ ih).trans (.root .snd)
     refine (unfold_succ _ _ halfStep n).conv.trans ?_
     refine (two (Red.refl (a := halfStep)) (numeral n) prev).conv.trans ?_
-    rw [show (n.succ+1)/2 = (n/2).succ by omega,numeral]
+    rw [show (n.succ+1)/2 = (n/2).succ from Nat.add_div_right n (by decide : 0 < 2),numeral]
     exact (Conv.arg _ (.arg S b)).app a
 
 namespace Library
@@ -117,6 +117,10 @@ theorem neg (a : Truth D p b) : Truth D (glob 82 ⋆ p) (!b) := by
   refine (one (L .neg) p).conv.trans ((L.choose B a F Y).trans ?_)
   cases b <;> exact .refl _
 
+theorem bit (a : Truth D p b) : Denotes D (glob 84 ⋆ p) b.toNat := by
+  refine (one (L .bit) p).conv.trans ((L.choose N a (S ⋆ Z) Z).trans ?_)
+  cases b <;> exact .refl _
+
 theorem both (a : Truth D p u) (b : Truth D q v) :
     Truth D (glob 16 ⋆ p ⋆ q) (u && v) := by
   refine (two (L .both) p q).conv.trans ((L.choose B a q F).trans ?_)
@@ -139,8 +143,14 @@ theorem capacity (a : Denotes D x n) : Denotes D (glob 45 ⋆ x) (2^n-1) := by
   induction n with
   | zero => exact .root .nz
   | succ n ih =>
-    have bound := Nat.two_pow_pos n
-    rw [show 2^n.succ-1 = ((2^n-1)+(2^n-1)).succ by rw [Nat.pow_succ]; omega]
+    have eq : 2^n.succ-1 = ((2^n-1)+(2^n-1)).succ := by
+      rw [Nat.pow_succ,Nat.mul_two]
+      have pos := Nat.two_pow_pos n
+      generalize 2^n = v at pos ⊢
+      cases v with
+      | zero => contradiction
+      | succ v => rw [Nat.succ_add]; rfl
+    rw [eq]
     refine (unfold_succ _ _ capStep n).conv.trans ?_
     exact (two (Red.refl (a := capStep)) _ _).conv.trans (.arg S (L.add ih ih))
 
@@ -189,15 +199,17 @@ private theorem division (d : Nat) (nz : 0 < d) (n : Nat) :
     refine (unfold_succ _ _ step n).conv.trans (e.trans ((two (L .advance) _ _).conv.trans ?_))
     have c := L.lt (m := n%d+1) (.arg S r) (y := numeral d) (n := d) (.refl _)
     refine (L.choose (andT N N) c _ _).trans ?_
-    have dec := Nat.mod_add_div n d
     by_cases small : n%d+1 < d
     · have h : (n+1)/d = n/d ∧ (n+1)%d = n%d+1 :=
-        (Nat.div_mod_unique nz).mpr ⟨by omega,small⟩
+        (Nat.div_mod_unique nz).mpr ⟨by rw [Nat.add_right_comm,Nat.mod_add_div],small⟩
       rw [ite_eq_left (decide_eq_true small),h.1,h.2]
       exact (Conv.arg _ q).app (.arg S r)
-    · have bound := Nat.mod_lt n nz
+    · have carry : n%d+1 = d := Nat.le_antisymm (Nat.mod_lt n nz) (Nat.le_of_not_gt small)
       have h : (n+1)/d = n/d+1 ∧ (n+1)%d = 0 :=
-        (Nat.div_mod_unique nz).mpr ⟨by rw [Nat.mul_succ]; omega,nz⟩
+        (Nat.div_mod_unique nz).mpr ⟨by
+          rw [Nat.zero_add,Nat.mul_succ]
+          exact (congrArg (d*(n/d) + ·) carry.symm).trans
+            ((Nat.add_assoc ..).symm.trans (congrArg Nat.succ (Nat.div_add_mod n d))),nz⟩
       rw [ite_eq_right (mt of_decide_eq_true small),h.1,h.2]
       exact (Conv.arg _ (.arg S q)).fn _
 
@@ -240,10 +252,8 @@ theorem guarded_rem (a : Denotes D x n) (b : Denotes D y d) :
 
 theorem fits (a : Denotes D x n) (w : Denotes D width bits) :
     Truth D (lessEq x (glob 45 ⋆ width)) (decide (n < 2 ^ bits)) := by
-  have e : (n ≤ 2 ^ bits - 1) = (n < 2 ^ bits) := by
-    have := Nat.two_pow_pos bits
-    apply propext
-    omega
+  have e : (n ≤ 2 ^ bits - 1) = (n < 2 ^ bits) :=
+    propext (Nat.le_sub_one_iff_lt (Nat.two_pow_pos bits))
   simpa only [e] using L.le a (L.capacity w)
 
 theorem fits_intro (h : n < 2^bits) :

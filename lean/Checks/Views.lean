@@ -65,6 +65,7 @@ def callRequest : Request :=
     some ("oath_input:probe.mid".toList.map Char.toNat),marked []⟩
 
 theorem interprets : claim.Interprets meaning := by
+  letI : LawfulBEq Nat := @LawfulBEq.mk Nat _ ⟨fun {a} => Nat.beq_refl a⟩ Nat.eq_of_beq_eq_true
   constructor
   intro D _ eq xs ts
   match xs, ts with

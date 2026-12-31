@@ -1,4 +1,5 @@
 import Oath.Conversion
+import Oath.Index
 
 /- Declarative typing, independent of any algorithm or resource limit.
    The type on the right of `Ty` is taken modulo conversion. At a public
@@ -7,6 +8,7 @@ import Oath.Conversion
    opposite direction and are absolute. -/
 namespace Oath
 open Term
+open BIR.Wire (itemAt)
 
 structure Binding where
   ty : Term
@@ -17,18 +19,18 @@ abbrev Env := List Binding
 abbrev Ctx := List Term
 
 def defs (E : Env) : Defs := fun i =>
-  E[i]?.bind fun b => if b.transparent then some b.body else none
+  (itemAt E i).bind fun b => if b.transparent then some b.body else none
 
 inductive Lookup : Ctx → Nat → Term → Prop where
   | here : Lookup (A :: Γ) 0 (shift 1 A)
   | there : Lookup Γ i A → Lookup (B :: Γ) (i+1) (shift 1 A)
 
-theorem Lookup.get (h : Γ[i]? = some A) : Lookup Γ i (shift (i+1) A) := by
+theorem Lookup.get (h : itemAt Γ i = some A) : Lookup Γ i (shift (i+1) A) := by
   induction Γ generalizing i with
-  | nil => simp at h
+  | nil => contradiction
   | cons B Γ ih =>
     cases i with
-    | zero => simp at h; subst B; exact .here
+    | zero => cases h; exact .here
     | succ i =>
       have e : shift (i+1+1) A = shift 1 (shift (i+1) A) := by
         unfold shift
@@ -41,7 +43,7 @@ theorem Lookup.get (h : Γ[i]? = some A) : Lookup Γ i (shift (i+1) A) := by
 inductive Ty (E : Env) : Ctx → Term → Term → Prop where
   | var : Lookup Γ i A → Ty E Γ (var i) A
   | con : Ty E Γ (con c) (signature c)
-  | glob : E[i]? = some b → Closed b.ty → Ty E Γ (glob i) b.ty
+  | glob : itemAt E i = some b → Closed b.ty → Ty E Γ (glob i) b.ty
   | univ : Ty E Γ (univ i) (univ (i+1))
   | pi : Ty E Γ A (univ i) → Ty E (A :: Γ) B (univ j) →
       Ty E Γ (pi A B) (univ (max i j))
@@ -64,32 +66,36 @@ variable {Γ Δ : Ctx} {E : Env}
 theorem Lookup.bound (h : Lookup Γ i A) : i < Γ.length := by
   induction h <;> simp [*]
 
+theorem index_bound {xs : List α} (get : itemAt xs i = some x) : i < xs.length := by
+  obtain ⟨lt,_⟩ := Index.found get
+  exact lt
+
 theorem Ty.scope (h : Ty E Γ t A) : inScope Γ.length E.length t = true := by
   induction h with
   | var e => simpa [inScope] using e.bound
-  | glob e _ => simp [inScope, List.getElem?_eq_some_iff.mp e |>.choose]
+  | glob e _ => simp [inScope, index_bound e]
   | _ => simp [inScope, *] at *
 
 theorem Ty.closed (h : Ty E [] t A) : Closed t := Term.closed h.scope
 
-theorem Valid.checked (v : Valid E) (get : E[i]? = some b) :
+theorem Valid.checked (v : Valid E) (get : itemAt E i = some b) :
     ∃ P, E.take i = P ∧ Valid P ∧ Checks P b.body b.ty := by
   induction v with
-  | start => simp at get
+  | start => contradiction
   | @extend E d _ hc ih =>
     by_cases h : i < E.length
-    · rw [List.getElem?_append_left h] at get
-      rw [List.take_append_of_le_length (Nat.le_of_lt h)]
+    · rw [Index.left h] at get
+      rw [Index.take_left (Nat.le_of_lt h)]
       exact ih get
-    · have lt := (List.getElem?_eq_some_iff.mp get).choose
-      simp at lt
-      have eq : i = E.length := by omega
+    · have lt := index_bound get
+      rw [List.length_append,List.length_singleton] at lt
+      have eq : i = E.length := Nat.le_antisymm (Nat.le_of_lt_succ lt) (Nat.le_of_not_lt h)
       subst i
-      simp at get
-      subst d
-      exact ⟨E, by simp, by assumption, hc⟩
+      rw [Index.last] at get
+      cases get
+      exact ⟨E, by rw [Index.take_left (Nat.le_refl _),List.take_length], by assumption, hc⟩
 
-theorem Valid.closed {i : Nat} {b : Binding} (v : Valid E) (get : E[i]? = some b) :
+theorem Valid.closed {i : Nat} {b : Binding} (v : Valid E) (get : itemAt E i = some b) :
     Closed b.ty ∧ Closed b.body := by
   obtain ⟨_,_,_,⟨_,h⟩,p⟩ := v.checked get
   exact ⟨h.closed, p.closed⟩

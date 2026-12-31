@@ -41,13 +41,15 @@ def table (slots : Nat) (nodes : Terms) : Option Term := do
 
 /- Wire identifiers are ASCII, with a byte limit. Keep the two ranges
    explicit so this rule is independent of library character classes. -/
-private def initial (c : Char) : Bool :=
-  c == '_' || ('a' ≤ c && c ≤ 'z') || ('A' ≤ c && c ≤ 'Z')
+private def initial (c : UInt8) : Bool :=
+  c.toNat == '_'.toNat || ('a'.toNat ≤ c.toNat && c.toNat ≤ 'z'.toNat) ||
+    ('A'.toNat ≤ c.toNat && c.toNat ≤ 'Z'.toNat)
 
 def validLabel (s : String) : Bool :=
-  s.utf8ByteSize ≤ 64 && match s.toList with
+  s.utf8ByteSize ≤ 64 && match s.toUTF8.data.toList with
     | [] => false
-    | c :: cs => initial c && cs.all (fun x => initial x || ('0' ≤ x && x ≤ '9'))
+    | c :: cs => initial c && cs.all (fun x =>
+        initial x || ('0'.toNat ≤ x.toNat && x.toNat ≤ '9'.toNat))
 
 def bounded (m : Module) (proofs : List Terms) : Bool :=
   !m.isEmpty && m.length ≤ 512 && proofs.length ≤ m.length &&

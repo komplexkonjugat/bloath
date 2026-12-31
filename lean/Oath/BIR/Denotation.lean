@@ -7,6 +7,7 @@ import Oath.BIR.Words
    the same reconstruction serves the open entry and the closed witness. -/
 namespace Oath.BIR
 open Term
+set_option backward.match.sparseCases false
 
 inductive Encoding where
   | unsigned (narrow : Nat)

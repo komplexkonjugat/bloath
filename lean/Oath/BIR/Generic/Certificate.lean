@@ -7,10 +7,16 @@ import Oath.BIR.Generic.Scalar
 namespace Oath.BIR.Generic
 set_option backward.match.sparseCases false
 
+-- Keep the predicate until quotation. A Boolean result is converted to
+-- a one-bit word only at the return boundary, never at a branch.
+inductive Return (Test Value : Type) where
+  | num (value : Value)
+  | bit (condition : Test)
+
 inductive Certificate (Test Value Next : Type) where
   | guard (site : Site) (condition : Test) (body : Certificate Test Value Next)
   | branch (site : Site) (condition : Test) (yes no : Certificate Test Value Next)
-  | returned (site : Site) (value : Value)
+  | returned (site : Site) (value : Return Test Value)
   | trap (site : Site) (kind : Nat) (origin : Origin) (entry : Bool)
   | enter (site : Site) (next : Next) (body : Certificate Test Value Next)
   | resume (site : Site) (next : Next)

@@ -8,15 +8,15 @@ import Oath.SHA256
    argument uses the actual declarations at the selected occurrences. -/
 namespace Oath.BIR.Pin
 open Public
+set_option backward.match.sparseCases false
 
 def hex (b : ByteArray) : String :=
-  let digits := "0123456789abcdef".toList
-  String.ofList (b.data.toList.flatMap fun x => [digits[x.toNat / 16]!,digits[x.toNat % 16]!])
+  String.ofList (b.data.toList.flatMap fun x => [(x.toNat / 16).digitChar,(x.toNat % 16).digitChar])
 
 private def uint (out : ByteArray) (i : Nat) : ByteArray := Id.run do
   let mut n := i
   let mut b := out
-  for _ in [:5] do
+  for _ in List.range 5 do
     if n < 128 then return b.push n.toUInt8
     b := b.push (128 + (n % 128).toUInt8)
     n := n / 128
@@ -75,8 +75,8 @@ def viewHash (m : Module) (c : Generic.Immutable.Spec) : Option String := do
   return hex (sha256 (ids.foldl put result))
 
 def occurrence (g : Graph) (segment : Nat) (name : String) : Option Occurrence := do
-  let m := (← g[segment]?).spec
-  let [(_,i)] := m.zipIdx.filter (fun (d,_) => d.name == name) | none
+  let m := (← Wire.itemAt g segment).spec
+  let [(_,i)] := m.zipIdx.filter (fun (d,_) => decide (d.name = name)) | none
   return ⟨segment,i,name⟩
 
 def selectView (g : Graph) (roles : List Occurrence) (params : List Ty) (result : Ty) :

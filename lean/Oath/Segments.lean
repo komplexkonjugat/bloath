@@ -5,6 +5,8 @@ import Oath.Module
    declarations and witnesses. The lemmas also apply inside each relocated
    graph segment. They supply no additional input to the executable. -/
 namespace Oath.Segments
+open BIR.Wire (itemAt)
+set_option backward.match.sparseCases false
 
 def remaining {E : Env} (v : Valid E) (m : Module) (ps : List Terms) (gas : Nat) :=
   ((checkDecls E v m ps).run gas).map Prod.snd
@@ -112,15 +114,26 @@ theorem derivesAfter {E : Env} {v : Valid E} (h : remaining v m ps f = some k) :
    of a large table. Cons onto a shared stack instead. Reject forward
    references before subtracting, including in unused nodes. -/
 private def lookup (size : Nat) (stack : List Term) (i : Nat) :=
-  if i < size then stack[size - 1 - i]? else none
+  if i < size then itemAt stack (size - 1 - i) else none
 
 private theorem lookup_eq (a : Array Term) (i : Nat) :
     lookup a.size a.toList.reverse i = a[i]? := by
   unfold lookup
-  split
-  · rw [List.getElem?_reverse' (j := i) (by rw [Array.length_toList]; omega),
-        Array.getElem?_toList]
-  · rw [Array.getElem?_eq_none (by omega)]
+  by_cases lt : i < a.size
+  · rw [ite_eq_left lt,← Index.array]
+    exact Index.reverse (xs := a.toList) lt
+  · rw [ite_eq_right lt,Array.getElem?_eq_none (Nat.le_of_not_lt lt)]
+
+private theorem top (a : Array Term) : a.toList.reverse.head? = a.back? := by
+  by_cases h : 0 < a.size
+  · have eq := lookup_eq a (a.size - 1)
+    rw [lookup,ite_eq_left (Nat.sub_lt h Nat.zero_lt_one),Nat.sub_self] at eq
+    rw [Array.back?,← eq]
+    cases a.toList.reverse <;> rfl
+  · cases a with
+    | mk xs => cases xs with
+      | nil => rfl
+      | cons => exact (h (Nat.succ_pos _)).elim
 
 private def readNode (slots size : Nat) (stack : List Term) : Node → Option Term
   | .app i j => Term.app <$> lookup size stack i <*> lookup size stack j
@@ -142,7 +155,7 @@ private theorem readNodes_eq (slots : Nat) (ns : Terms) (a : Array Term) :
     readNodes slots ns a.size a.toList.reverse =
       (ns.foldlM (fun acc n => acc.push <$> expand slots acc n) a).bind Array.back? := by
   induction ns generalizing a with
-  | nil => cases a; simp [readNodes]
+  | nil => exact top a
   | cons n ns ih =>
     rw [readNodes,readNode_eq,List.foldlM_cons]
     cases h : expand slots a n with

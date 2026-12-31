@@ -89,6 +89,7 @@ theorem rename (h : Conv D a b) (ρ : Nat → Nat) : Conv D (rename ρ a) (renam
 
 end Conv
 
+set_option backward.match.sparseCases false in
 /-- Inert heads. A product gets a tag distinct from every universe and
     primitive. No eliminator is classified as inert. -/
 def tag : Term → Option Term

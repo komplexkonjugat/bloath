@@ -10,7 +10,7 @@ namespace Recursion
 def close : Path → Option Scalar.Path
   | .guard k c t => do return .guard k c (← close t)
   | .branch k c t f => do return .branch k c (← close t) (← close f)
-  | .returned k v => some (.returned k v.1)
+  | .returned k v => some (.returned k (Output.first v))
   | .trap k i o top => some (.trap k i o top)
   | .enter .. | .resume .. => none
 

@@ -48,10 +48,10 @@ def app (a : Chunk v d Γ f) (b : Chunk v d Γ x) : Chunk v (d+1) Γ (f ⋆ x) :
     apply (Restricts.same tick).bind; intro
     apply a.sound.bind; intro
     apply (Restricts.same _).bind; intro w
-    split
-    · apply (Restricts.same _).bind; intro
-      exact b.sound.bind (fun _ => .same _)
-    · exact .same _⟩
+    obtain ⟨t,_,_⟩ := w
+    cases t <;> try exact .same _
+    apply (Restricts.same _).bind; intro
+    exact b.sound.bind (fun _ => .same _)⟩
 
 def observe (c : Chunk v d Γ t) (gas : Nat) :=
   (c.run.run gas).map fun (b,k) => (b.term,b.args,k)
@@ -65,13 +65,14 @@ private theorem extract {c : Chunk v d Γ t}
 
 def cut (c : Chunk v d Γ t) (gas : Nat) (u : Term) (xs : List Term) (k : Nat)
     (h : c.observe gas = some (u,xs,k)) : Chunk v d Γ t :=
-  ⟨fun n => if n = gas then some (⟨u,xs,(extract h).choose⟩,k) else none,by
+  ⟨fun n => if n = gas then some (⟨u,xs,by obtain ⟨p,_⟩ := extract h; exact p⟩,k) else none,by
     intro n out r
     change (if n = gas then some _ else none) = some out at r
     split at r
     · subst n
       cases r
-      exact (extract h).choose_spec
+      obtain ⟨_,result⟩ := extract h
+      exact result
     · contradiction⟩
 
 theorem declareStep {c : Chunk v maxDepth [] t}

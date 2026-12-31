@@ -44,6 +44,7 @@ import Checks.X64Calls
 import Checks.X64Fallback
 import Checks.X64Replay
 import Checks.Envelopes
+import Checks.AxiomAudit
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
 
@@ -3314,6 +3315,7 @@ run_cmd
   -- generated and private names need not begin with the Oath namespace.
   let env ← getEnv
   let mut count : Nat := 0
+  Checks.AxiomAudit.check "Audit.lean"
   for (name,decl) in env.constants do
     let some idx := env.getModuleIdxFor? name | continue
     let origin := env.header.moduleNames[idx.toNat]!
@@ -3364,9 +3366,12 @@ run_cmd
       ([`Checks.Multisite,`Checks.Scalars,`Checks.Arrays,`Checks.Storage].contains origin && decl.isTheorem)
     unless (`Oath).isPrefixOf origin || constructive do continue
     for ax in ← collectAxioms name do
-      if constructive && ax == ``Classical.choice then
-        throwError "{name} uses choice in the generic BIR proof"
-      unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
+      -- The separate sweep also sees unreferenced I/O and Repr definitions
+      -- using stock JSON and strings. Keep the existing axiom check there.
+      -- All theorems (including generated ones) and the entire selected
+      -- dependency graph above must pass the strict two-axiom check.
+      if !constructive && !decl.isTheorem && ax == ``Classical.choice then continue
+      unless [``propext, ``Quot.sound].contains ax do
         throwError "{name} depends on forbidden axiom {ax}"
     count := count + 1
   if count == 0 then throwError "expected imported Oath declarations"
@@ -3394,6 +3399,71 @@ run_cmd
     count := count + 1
   unless count >= 9 && fuel ≤ 4608 do throwError "unexpected smoke budget: {fuel} for {count} cases"
   logInfo m!"Kernel smoke: {count} checker equations, aggregate allowance {fuel}"
+
+-- Non-exported migration checks. Rewriting the old statements with
+-- these identities covers the 17 optional lookups, four defaulted
+-- lookups and three bit observations, including out-of-range indices.
+section
+open Oath.BIR
+
+private theorem lookup_eq (xs : List α) (i : Nat) : xs[i]? = Wire.itemAt xs i := by
+  by_cases h : i < xs.length
+  · rw [List.getElem?_eq_getElem h,Oath.Index.get h]
+  · rw [List.getElem?_eq_none (Nat.le_of_not_lt h),Oath.Index.miss (Nat.le_of_not_lt h)]
+
+example [Inhabited α] (xs : List α) (i : Nat) : xs[i]! = (Wire.itemAt xs i).getD default := by
+  rw [List.getElem!_eq_getElem?_getD,lookup_eq]
+
+private theorem digit_eq (n i : Nat) : n.testBit i = Generic.digit n i :=
+  Nat.testBit_eq_decide_div_mod_eq
+
+example (op : Bool) (w a b : Nat) :
+    Words.bits op w a b = (if op then a ||| b else a &&& b) % 2^w := by
+  apply Nat.eq_of_testBit_eq
+  intro i
+  rw [digit_eq,Words.bit,Nat.testBit_mod_two_pow,← digit_eq,← digit_eq]
+  cases op <;> simp only [Words.combine,ite_true,Bool.false_eq_true,ite_false,
+    Nat.testBit_and,Nat.testBit_or]
+end
+
+-- Compiler substitutions for framing only. These comparisons necessarily
+-- mention stock bitwise operators; no exported proof depends on them.
+section
+open Oath.SHA256 Oath.BIR.Generic
+
+private theorem word_eq (op : Bool → Bool → Bool) (x y z : UInt32)
+    (h : ∀ i, z.toNat.testBit i = op (x.toNat.testBit i) (y.toNat.testBit i)) :
+    word op x y = z := by
+  apply UInt32.toNat_inj.mp
+  rw [Oath.SHA256.word,UInt32.toNat_ofNatLT]
+  apply Nat.eq_of_testBit_eq
+  intro i
+  have d (a : Nat) : a.testBit i = digit a i := Nat.testBit_eq_decide_div_mod_eq
+  rw [d,bits_digit,← d,← d,← h,← Nat.testBit_mod_two_pow,Nat.mod_eq_of_lt z.toNat_lt]
+
+example : band = UInt32.land := by
+  funext x y
+  exact word_eq _ _ _ _ (Nat.testBit_and x.toNat y.toNat)
+
+example : bor = UInt32.lor := by
+  funext x y
+  exact word_eq _ _ _ _ (Nat.testBit_or x.toNat y.toNat)
+
+example : bxor = UInt32.xor := by
+  funext x y
+  exact word_eq _ _ _ _ (Nat.testBit_xor x.toNat y.toNat)
+
+example : bnot = UInt32.complement := by
+  funext x
+  rw [bnot,← UInt32.toNat_not,UInt32.ofNat_toNat]; rfl
+
+open Lean in
+run_cmd
+  for (spec,impl) in [(``band,``UInt32.land),(``bor,``UInt32.lor),
+      (``bxor,``UInt32.xor),(``bnot,``UInt32.complement)] do
+    unless Compiler.getImplementedBy? (← getEnv) spec == some impl do
+      throwError "unexpected implementation of {spec}"
+end
 
 -- The audit above runs during elaboration. With --run, exercise the
 -- compiled full-file decoder separately from the kernel reductions.

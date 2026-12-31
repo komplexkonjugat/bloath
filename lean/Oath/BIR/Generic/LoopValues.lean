@@ -290,6 +290,21 @@ theorem Cond.sub_code (c : Cond) :
     sub σ (c.code enc ρ φ) = c.code enc (fun i => sub σ (ρ i)) (substBindings σ φ) := by
   induction c <;> simp only [code,Pred.sub_code,sub_args,Word.sub_code,sub, *] <;> rfl
 
+-- Neither an array nor an entire loop state can be a scalar result.
+abbrev Output := Return Cond Word
+
+def Output.eval (x : Inputs) (s : BIR.Values) : Output → Nat
+  | .num a => a.eval x s
+  | .bit c => (c.eval x s).toNat
+
+def Output.code (enc : Encoding) (ρ : Vars) (φ : Bindings) : Output → Term
+  | .num a => a.code enc ρ φ
+  | .bit c => glob 84 ⋆ c.code enc ρ φ
+
+theorem Output.sub_code (v : Output) :
+    sub σ (v.code enc ρ φ) = v.code enc (fun i => sub σ (ρ i)) (substBindings σ φ) := by
+  cases v <;> simp only [code,Word.sub_code,Cond.sub_code,sub]
+
 variable {D : Defs} {enc : Encoding} {ρ : Vars} {x : Inputs} {s : BIR.Values}
 variable (L : Library D) (e : Support D enc) (input : ∀ i, Denotes D (ρ i) (x i)) (read : Reads D φ s)
 
@@ -325,5 +340,10 @@ theorem Cond.denotes (c : Cond) : Truth D (c.code enc ρ φ) (c.eval x s) := by
   | scalar op a b =>
     exact op.denotes L e (args_denote (a.denotes L e input read) (b.denotes L e input read))
   | neg _ ih => exact L.neg ih
+
+theorem Output.denotes (v : Output) : Denotes D (v.code enc ρ φ) (v.eval x s) := by
+  cases v with
+  | num a => exact a.denotes L e input read
+  | bit c => exact L.bit (c.denotes L e input read)
 
 end Oath.BIR.Generic.Loops

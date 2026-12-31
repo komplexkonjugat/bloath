@@ -180,19 +180,24 @@ def scalar (b : ByteArray) (claim : String) (x : Nat) (observed : Failure) : Opt
 
 /- Keep the authority separate from the record, including the choice
    between a totality claim and a mathematical specification. -/
-inductive Policy where
+-- Keep the generated constructor laws independent of the I/O adapter's
+-- JSON object ordering. The command-line consumer still uses Lean.Json.
+inductive PolicyFor (Manifest : Type) where
   | contract
   | total (leaf : Option String)
-  | manifest (hash : String) (file : Lean.Json) (segment : Nat) (leaf : Option String)
+  | manifest (hash : String) (file : Manifest) (segment : Nat) (leaf : Option String)
   | reference (hash name binding : String) (wire : List Nat) (domain : Reference.Interval) (witness : Nat)
 
-structure Request where
+structure RequestFor (Manifest : Type) where
   entry : String
   platform : String
   binding : String
   inputs : Inputs
-  policy : Policy
+  policy : PolicyFor Manifest
   steps : Nat := 100000
+
+abbrev Policy := PolicyFor Lean.Json
+abbrev Request := RequestFor Lean.Json
 
 private def linked (wire : List Nat) (entry platform : String) : Option (V31.Module × Entry.Signature) := do
   let m ← V31.decodeModule wire
@@ -229,7 +234,7 @@ private def scalarType (s : Entry.Signature) : Option Format := do
 -- Blood's locations use frame indices. The packet interpreter follows
 -- definition ids, which need not coincide with physical frame order.
 private def resolve (m : V31.Module) (l : Location) : Option Location := do
-  return ((← m.frames[l.1]?).fn.id,l.2)
+  return ((← Wire.itemAt m.frames l.1).fn.id,l.2)
 
 private def observed (m : V31.Module) (r : Record) (entry : Config) (q : Request) : Option Point := do
   let result ← match r.observation with
@@ -261,7 +266,7 @@ private def label (hash : ByteArray) : String := Id.run do
   for b in hash.data do
     bits := bits + 8
     acc := acc * 256 + b.toNat
-    for _ in [:2] do
+    for _ in List.range 2 do
       if bits < 5 then break
       bits := bits - 5
       out := out.push alphabet[acc / 2^bits]!

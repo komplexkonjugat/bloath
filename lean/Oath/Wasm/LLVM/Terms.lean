@@ -1,4 +1,5 @@
 import Oath.Wasm.LLVM.Bits
+import Oath.BIR.Memo
 
 /- Shared expressions. The inputs and the replies to individual floating
    operations are different variables. Rewrites here have no path premises. -/
@@ -76,6 +77,35 @@ theorem bound (ρ : Env) (x : E) : x.eval ρ ≤ x.hi := by
 
 theorem small (ρ : Env) {x : E} (h : x.hi < n) : x.eval ρ < n :=
   Nat.lt_of_le_of_lt (bound ..) h
+
+section
+open Oath.Sharing (emptyTable)
+open Oath.Sharing.Memo
+
+private def confirm (x y : E) : Decidable (x = y) :=
+  withPtrEqDecEq withPtrEq (fun _ _ _ _ => rfl) x y fun _ => inferInstance
+
+private def bounds {β : Type} [Subsingleton β] (v : E) (c : Cache hi)
+    (done : Finish hi v β) : β :=
+  visit confirm v c done fun save =>
+    match v with
+    | .bin op a b =>
+      bounds a c fun x c =>
+        bounds b c fun y c =>
+          save ⟨op.max x.val y.val,by rw [x.property,y.property]; rfl⟩ c
+    | .num x => done ⟨x,rfl⟩ c
+    | .param w _ => done ⟨2^w-1,rfl⟩ c
+    | .reply f _ => done ⟨2^f.width-1,rfl⟩ c
+termination_by structural v
+
+def sharedHi (v : E) :=
+  (bounds (β := Exact v.hi) v emptyTable fun t _ => t).val
+
+@[csimp] theorem sharedHi_eq : hi = sharedHi := by
+  funext v
+  exact (bounds (β := Exact v.hi) v emptyTable fun t _ => t).property.symm
+
+end
 
 def fresh (i : Nat) : E → Bool
   | .reply _ j => decide (i ≠ j)

@@ -89,7 +89,7 @@ inductive Next where
   | advance (f : Store) (guard : Option Cond := none)
   | jump (target : Nat)
   | fork (condition : Cond) (yes no : Nat)
-  | returned (v : Word)
+  | returned (v : Output)
   | trap (kind : Nat)
 
 def emit (f : Store) (d : Nat) (a b : Word) (v : Register × Option Pred) : Next :=
@@ -99,7 +99,7 @@ def literal (t : Ty) (v : Nat) : Item :=
   if t = .bool then .bit (.scalar (.lit (v == 1)) (.lit 0) (.lit 0)) else .num t (.lit v)
 
 def applyScalar (l : Layout) (f : Store) : Operation → Option Next
-  | .literal d v => do
+  | .literal d v _ => do
     let t ← V31.nth l.regs d
     if v < 2^t.bits then return .advance (f.write (.reg d) (literal t v)) else none
   | .copy d r take => do
@@ -116,7 +116,9 @@ def applyScalar (l : Layout) (f : Store) : Operation → Option Next
     return emit f d a b (binary t (.input 0) b.rhs op)
   | .jump j => some (.jump j)
   | .branch c y n => do return .fork (← bit f c) y n
-  | .ret r => do return .returned (← num f l.result r)
+  | .ret r => do
+    if l.result = .bool then return .returned (.bit (← bit f r))
+    return .returned (.num (← num f l.result r))
   | .trap k => some (.trap k)
 
 def applyOp (l : Layout) (f : Store) : Op → Option Next
@@ -264,7 +266,8 @@ theorem scalar_sound {op : Operation} (ok : applyScalar l f op = some next) (h :
     (p : Code) (w : World) (o : Origin) :
     Next.Sound p l x s u op.action w o (execute p w.mode u w.memory {action := op.action,origin := o}) next := by
   cases op with
-  | literal d v =>
+  | literal d v src =>
+    rw [Operation.action,src.execute_eq]
     obtain ⟨t,_,eq⟩ := Option.bind_eq_some_iff.mp ok
     split at eq
     · next bound =>
@@ -340,13 +343,21 @@ theorem scalar_sound {op : Operation} (ok : applyScalar l f op = some next) (h :
     simp only [Next.Sound,execute,Operation.action,h.bit read]
     cases b.eval x s <;> rfl
   | ret r =>
-    obtain ⟨a,read,eq⟩ := Option.bind_eq_some_iff.mp ok
-    cases eq
-    have src := (h.num read).2
-    unfold word at src
-    obtain ⟨v,live,eq⟩ := Option.bind_eq_some_iff.mp src
-    cases v <;> cases eq
-    simp only [Next.Sound,execute,Operation.action,h.top,live]
+    have finishWord (a : Output) (src : word u r = some (a.eval x s)) :
+        Next.Sound p l x s u (.ret r) w o
+          (execute p w.mode u w.memory {action := .ret r,origin := o}) (.returned a) := by
+      unfold word at src
+      obtain ⟨v,live,eq⟩ := Option.bind_eq_some_iff.mp src
+      cases v <;> cases eq
+      simp only [Next.Sound,execute,h.top,live]
+    rw [applyScalar] at ok
+    split at ok
+    · obtain ⟨a,read,eq⟩ := Option.bind_eq_some_iff.mp ok
+      cases eq
+      exact finishWord (.bit a) (h.bit read)
+    · obtain ⟨a,read,eq⟩ := Option.bind_eq_some_iff.mp ok
+      cases eq
+      exact finishWord (.num a) (h.num read).2
   | trap => cases ok; rfl
 
 theorem apply_sound {op : Op} (ok : applyOp l f op = some next) (h : Agrees l x s f u)

@@ -48,7 +48,7 @@ abbrev Path := Certificate Cond Word (Effect ⊕ Loops.Transfer)
 
 def observe (xs : Views) (call : Oracle) (x : Scalar.Inputs) (s : BIR.Values)
     (k : Loops.Resume) : Path → Answer
-  | .returned _ a => .returned (a.eval x s)
+  | .returned _ a => .returned (Loops.Output.eval x s a)
   | .resume _ (.inr ts) => k (Loops.transfer x s ts)
   | .guard _ c t => if c.eval x s then observe xs call x s k t else .fault
   | .branch _ c t f =>

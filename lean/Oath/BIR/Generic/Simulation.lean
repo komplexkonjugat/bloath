@@ -114,7 +114,8 @@ theorem apply_sound {op : Operation} (ok : applyOp l s op = some next) (h : Vali
     Next.Sound p l x s w o
       (execute p w.mode (state l x s) w.memory {action := op.action,origin := o}) next := by
   cases op with
-  | literal d v =>
+  | literal d v src =>
+    rw [Operation.action,src.execute_eq]
     obtain ⟨t,_,eq⟩ := Option.bind_eq_some_iff.mp ok
     split at eq
     · next bound =>
@@ -190,10 +191,16 @@ theorem apply_sound {op : Operation} (ok : applyOp l s op = some next) (h : Vali
     simp only [Next.Sound,execute,Operation.action,src]
     cases b.eval x <;> rfl
   | ret r =>
-    obtain ⟨a,read,eq⟩ := Option.bind_eq_some_iff.mp ok
-    cases eq
-    simp only [Next.Sound,execute,Operation.action,state,num_read read,Option.map_some]
-    rfl
+    rw [applyOp] at ok
+    split at ok
+    · obtain ⟨a,read,eq⟩ := Option.bind_eq_some_iff.mp ok
+      cases eq
+      simp only [Next.Sound,execute,Operation.action,state,bit_read read,Option.map_some]
+      rfl
+    · obtain ⟨a,read,eq⟩ := Option.bind_eq_some_iff.mp ok
+      cases eq
+      simp only [Next.Sound,execute,Operation.action,state,num_read read,Option.map_some]
+      rfl
   | trap => cases ok; rfl
 
 theorem step_sound (ok : step p l s = some (next,o)) (h : Valid x s) (w : World) :

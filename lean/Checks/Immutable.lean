@@ -16,9 +16,9 @@ def familyResult (l : Linked) (xs : Inputs) (k := 0) :=
   l.body.run (views xs) l.callee.run (scalars xs) k
 
 private def dropped (b : Body) (idx : Nat) (kind : Bounds) : Option Body := do
-  let .enter _ (.inl (.read 0 (.lit i) bounds)) (.returned k (.lit 1)) := b.initial | none
+  let .enter _ (.inl (.read 0 (.lit i) bounds)) (.returned k (.num (.lit 1))) := b.initial | none
   guard (idx = i ∧ kind = bounds)
-  return {b with initial := .returned k (.lit 1)}
+  return {b with initial := .returned k (.num (.lit 1))}
 
 def readFaultMatches (bytes : List Nat) (g : Graph) :=
   let m := Graph.statements g

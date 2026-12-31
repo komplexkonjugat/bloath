@@ -4,6 +4,7 @@ import Oath.Graph
    computation and then refers to an opaque proof by its absolute slot.
    The `unfoldOpaque` claim would be true if that proof could be unfolded. -/
 namespace Oath.Examples
+open BIR.Wire (itemAt)
 
 def spec : Module := [
   ⟨"one", [.con .nat], some [.con .zero, .con .succ, .app 1 0]⟩,
@@ -30,7 +31,8 @@ def unfoldOpaque : Declaration :=
 set_option maxRecDepth 8192 in
 set_option maxHeartbeats 2000000 in
 theorem opaque_stuck :
-    checkModule 512 (spec ++ [unfoldOpaque]) (evidence ++ [evidence[2]!]) = false := by decide +kernel
+    checkModule 512 (spec ++ [unfoldOpaque]) (evidence ++ [(itemAt evidence 2).getD default]) = false :=
+  by decide +kernel
 
 /- Framing and checksums play no role in these refusals. An inaccessible
    cycle still violates the table discipline. A constructor with the wrong
@@ -70,22 +72,22 @@ set_option maxRecDepth 8192
 set_option maxHeartbeats 2000000
 
 theorem diamond_order :
-    ((Graph.layout diamond)[4]?.map (·.slots.toList)) = some [0,2,1] := by decide +kernel
+    (itemAt (Graph.layout diamond) 4).map (·.slots.toList) = some [0,2,1] := by decide +kernel
 
 theorem diamond_checked : checkGraph 512 diamond = true := by decide +kernel
 
 theorem diamond_derivable : GraphDerivable diamond := checkGraph_sound _ _ diamond_checked
 
 theorem diamond_sibling :
-    checkGraph 512 (diamond.set 2 {diamond[2]! with proofs := [[.glob 1,.con .yes]]}) = false :=
+    checkGraph 512 (diamond.set 2 {(itemAt diamond 2).getD default with proofs := [[.glob 1,.con .yes]]}) = false :=
   by decide +kernel
 
 theorem diamond_dependency :
-    checkGraph 512 (diamond.set 1 {diamond[1]! with proofs := [[.con .yes]]}) = false :=
+    checkGraph 512 (diamond.set 1 {(itemAt diamond 1).getD default with proofs := [[.con .yes]]}) = false :=
   by decide +kernel
 
 theorem diamond_reordered :
-    checkGraph 512 (diamond.set 4 {diamond[4]! with deps := [1,2]}) = false :=
+    checkGraph 512 (diamond.set 4 {(itemAt diamond 4).getD default with deps := [1,2]}) = false :=
   by decide +kernel
 
 end Oath.Examples

@@ -6,6 +6,7 @@ import Oath.GraphFrame
    subject labels. The graph writer recomputes all integrity fields. -/
 namespace Checks
 open Oath
+set_option backward.match.sparseCases false
 
 def unhex (s : String) : IO ByteArray := do
   let bytes := s.toUTF8
@@ -71,13 +72,26 @@ def million := [false,false,false,false,false,false,true,false,false,true,
                 false,false,false,false,true,false,true,true,true,true]
 
 def squareClaim : Generic.Scalar.Bounded :=
-  ⟨"oath_input:demo.double".toList.map Char.toNat,lam N (glob 194 ⋆ ♯0),lam N (glob 127 ⋆ ♯0 ⋆ ♯0),5⟩
+  ⟨"oath_input:demo.double".toUTF8.data.toList.map UInt8.toNat,lam N (glob 194 ⋆ ♯0),lam N (glob 127 ⋆ ♯0 ⋆ ♯0),5⟩
 
 def zeroClaim : Generic.Scalar.Bounded :=
-  ⟨"oath_input:demo.repeated".toList.map Char.toNat,lam N (glob 37 ⋆ ♯0 ⋆ numeral 1),lam N Z,1⟩
+  ⟨"oath_input:demo.repeated".toUTF8.data.toList.map UInt8.toNat,lam N (glob 37 ⋆ ♯0 ⋆ numeral 1),lam N Z,1⟩
+
+-- A point claim quantifies over arbitrary strings. Preserve its list of
+-- code points even for non-ASCII names. String guarantees valid UTF-8.
+private def codePoints (s : String) : List Nat :=
+  let push (rev : List Nat) (byte : UInt8) :=
+    let b := byte.toNat
+    if b < 128 then b :: rev
+    else if b < 192 then
+      match rev with
+      | n :: rest => (64*n + b%64) :: rest
+      | [] => []
+    else (if b < 224 then b%32 else if b < 240 then b%16 else b%8) :: rev
+  (s.toUTF8.data.toList.foldl push []).reverse
 
 def pointClaim (name : String) (x answer : Nat) : Generic.Scalar.Bounded :=
-  ⟨("oath_input:demo." ++ name).toList.map Char.toNat,
+  ⟨codePoints ("oath_input:demo." ++ name),
     lam N (glob 37 ⋆ ♯0 ⋆ numeral x),lam N (numeral answer),x⟩
 
 open Generic Generic.Recursion

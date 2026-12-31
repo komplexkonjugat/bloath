@@ -69,9 +69,11 @@ theorem pairs_iff (k : Nat) : pairs k = true ↔ Composite (k+1) := by
   simp only [pairs,any_true,decide_eq_true_eq]
   constructor
   · rintro ⟨i,hi,j,hj,h⟩
-    exact ⟨i+2,j+2,by omega,by omega,by omega,by omega,h⟩
+    exact ⟨i+2,j+2,Nat.le_add_left ..,Nat.succ_le_succ hi,
+      Nat.le_add_left ..,Nat.succ_le_succ hj,h⟩
   · rintro ⟨a,b,ha,ua,hb,ub,h⟩
-    refine ⟨a-2,by omega,b-2,by omega,?_⟩
+    refine ⟨a-2,Nat.sub_lt_right_of_lt_add ha (Nat.lt_succ_of_le ua),
+      b-2,Nat.sub_lt_right_of_lt_add hb (Nat.lt_succ_of_le ub),?_⟩
     rw [Nat.sub_add_cancel ha,Nat.sub_add_cancel hb,h]
 
 def primeSucc (k : Nat) := decide (2 ≤ k+1) && !pairs k

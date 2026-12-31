@@ -2,6 +2,9 @@ import Oath.Rewrite
 
 namespace Oath
 open Term
+open BIR.Wire (itemAt)
+
+set_option backward.match.sparseCases false
 
 /- Only an eliminator at the right arity can demand its argument.
    The proof in each successful result rules out a wrong field, index,
@@ -57,7 +60,7 @@ private def weakSpine (E : Env) (v : Valid E) : Nat → (t : Term) → Run (Batc
   | 0, _ => failure
   | d+1, .glob i => do
     tick
-    match e : E[i]? with
+    match e : itemAt E i with
     | none => failure
     | some b =>
       if h : b.transparent then
@@ -100,7 +103,6 @@ def weak (E : Env) (v : Valid E) (d : Nat) (t : Term) : Checked (Red (defs E) t)
    tail step and a nested call. Keep the very same judgments and return
    their derivations on success. There is no retry with fresh fuel. -/
 namespace ReplayCheck
-set_option backward.match.sparseCases false
 
 inductive Reason where
   | fuel | depth | mismatch | malformed
@@ -250,7 +252,7 @@ theorem spine_sound {D : Defs} {rules : Rules D} {t : Term} {b left}
   | succ d => exact drive_sound (next := visit rules (spine rules d)) (h := Red.refl) ok
 
 private def lookup (E : Env) (v : Valid E) (i : Nat) : Eval (Head (defs E) (glob i)) := do
-  match e : E[i]? with
+  match e : itemAt E i with
   | none => refuse .malformed "global"
   | some b =>
     if h : b.transparent then

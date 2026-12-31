@@ -193,9 +193,14 @@ private def reference (external : Bool) : IO Unit := do
       !replay "scalar" reader digest p p (.graph (list b)) (p.measure "scalar" digest) p.index)
     change tmp p "proof.ogp" (list b)
 
-  -- Pin ref.blood and prove the same function in fast.blood. Only the
-  -- lock paths and checksum change; the oath hash, BIR and graph agree.
-  let [head,_] := (snapshot.replace "identity.blood" "ref.blood").splitOn ",\"checksum\":"
+  -- A tab followed by "rue" is serialized as \true in both text fields.
+  -- The baseline comment and proof metadata leave the BIR and graph intact.
+  let renamed := (snapshot.replace "identity.blood" "ref.blood").replace
+    "\"text\":\"namespace" "\"text\":\"//\\true\\nnamespace"
+  let escaped := renamed.replace "\"proofs\":[],\"attachment\":\"\""
+    "\"proofs\":[{\"path\":\"ref.proof\",\"text\":\"//\\true\\n\"}],\"attachment\":\"ref.proof\""
+  require "escaped tab in baseline and proof" ((escaped.splitOn "\\true").length == 3)
+  let [head,_] := escaped.splitOn ",\"checksum\":"
     | throw (IO.userError "copy lock checksum")
   let [_,entries] := head.splitOn "\"entries\":" | throw (IO.userError "copy lock entries")
   let checksum := Oath.BIR.Pin.hex (Oath.sha256 ("oath.lock.v1\n" ++ entries).toUTF8)

@@ -5,6 +5,9 @@ import Oath.Preservation
    is no order assumption on the images of two imported declarations. -/
 namespace Oath
 open Term
+open BIR.Wire (itemAt)
+
+set_option backward.match.sparseCases false
 
 namespace Term
 
@@ -56,12 +59,12 @@ def Binding.reloc (f : Nat → Nat) (b : Binding) : Binding :=
 /-- Every source binding is found at its translated slot, including its
     transparency flag. Other bindings may occur anywhere in the target. -/
 def Embedding (f : Nat → Nat) (E F : Env) :=
-  ∀ ⦃i : Nat⦄ ⦃b : Binding⦄, E[i]? = some b → F[f i]? = some (b.reloc f)
+  ∀ ⦃i : Nat⦄ ⦃b : Binding⦄, itemAt E i = some b → itemAt F (f i) = some (b.reloc f)
 
 variable {f : Nat → Nat} {E F : Env}
 
 theorem Embedding.bound (e : Embedding f E F) {i : Nat} (h : i < E.length) : f i < F.length :=
-  (List.getElem?_eq_some_iff.mp (e (List.getElem?_eq_getElem h))).choose
+  index_bound (e (Index.get h))
 
 theorem Embedding.widen (e : Embedding f E F) (p : Prefix F G) : Embedding f E G :=
   fun _ _ h => p (e h)
@@ -70,24 +73,25 @@ theorem Embedding.extend (e : Embedding f E F) (next : f E.length = F.length) (b
     Embedding f (E ++ [b]) (F ++ [b.reloc f]) := by
   intro i x h
   by_cases lt : i < E.length
-  · rw [List.getElem?_append_left lt] at h
-    rw [List.getElem?_append_left (e.bound lt)]
+  · rw [Index.left lt] at h
+    rw [Index.left (e.bound lt)]
     exact e h
-  · have bound := (List.getElem?_eq_some_iff.mp h).choose
-    simp at bound
-    have eq : i = E.length := by omega
+  · have bound := index_bound h
+    rw [List.length_append,List.length_singleton] at bound
+    have eq : i = E.length := Nat.le_antisymm (Nat.le_of_lt_succ bound) (Nat.le_of_not_lt lt)
     subst i
-    simp at h
-    simp [next,h]
+    rw [Index.last] at h
+    cases h
+    rw [next,Index.last]
 
 theorem Embedding.definition (e : Embedding f E F) {i : Nat} (h : i < E.length) :
     defs F (f i) = (defs E i).map (reloc f) := by
-  have get := List.getElem?_eq_getElem h
+  have get := Index.get h
   simp only [defs,e get,get,Option.bind_some,Binding.reloc]
   split <;> rfl
 
 theorem Embedding.opaque (e : Embedding f E F) {i : Nat} {b : Binding}
-    (get : E[i]? = some b) (hidden : b.transparent = false) : defs F (f i) = none := by
+    (get : itemAt E i = some b) (hidden : b.transparent = false) : defs F (f i) = none := by
   simp [defs,e get,Binding.reloc,hidden]
 
 theorem Root.relocate (h : Root a x r) (f : Nat → Nat) :
@@ -101,7 +105,7 @@ theorem Par.relocate (h : Par (defs E) a b) (e : Embedding f E F) :
     have lt : i < E.length := by
       apply Nat.lt_of_not_ge
       intro ng
-      simp [defs,List.getElem?_eq_none ng] at eq
+      simp [defs,Index.miss ng] at eq
     exact .delta (by rw [e.definition lt,eq]; rfl) (c.relocate f)
   | contract r _ _ s i j => exact .contract (r.relocate f) i j (s.relocate f)
   | app _ _ i j => exact .app i j
@@ -160,7 +164,7 @@ theorem expand_reloc (bounds : ∀ i, f i < dst ↔ i < src) (a : Array Term) (n
     split <;> rfl
   | con => rfl
   | pi i j | lam i j | app i j =>
-    simp only [expand,Node.reloc,Array.getElem?_map]
+    simp only [expand,Node.reloc,Index.array_map]
     cases a[i]? <;> cases a[j]? <;> rfl
 
 private def addNode (slots : Nat) (acc : Array Term) (n : Node) := acc.push <$> expand slots acc n
@@ -174,7 +178,10 @@ private theorem fold_reloc (bounds : ∀ i, f i < dst ↔ i < src) (a : Array Te
     simp only [List.map_cons,List.foldlM_cons,addNode,expand_reloc bounds]
     cases h : expand src a n with
     | none => rfl
-    | some t => simpa [addNode] using ih (a.push t)
+    | some t =>
+      have step := ih (a.push t)
+      rw [Index.push_map] at step
+      exact step
 
 theorem table_reloc (bounds : ∀ i, f i < dst ↔ i < src) (ns : Terms) :
     table dst (ns.map (Node.reloc f)) = (table src ns).map (reloc f) := by
@@ -184,7 +191,10 @@ theorem table_reloc (bounds : ∀ i, f i < dst ↔ i < src) (ns : Terms) :
   unfold table
   simp only [List.length_map,eq]
   by_cases len : ns.length ≤ 8192
-  · cases h : ns.foldlM (fun acc n => acc.push <$> expand src acc n) #[] <;> simp [len,guard]
+  · simp only [guard,ite_eq_left len]
+    cases ns.foldlM (fun acc n => acc.push <$> expand src acc n) #[] with
+    | none => rfl
+    | some a => exact Index.back_map _ a
   · simp only [guard,ite_eq_right len]; rfl
 
 private theorem fold_bound {ns : Terms} {a : Array Term}
@@ -277,7 +287,8 @@ theorem Embedding.bounds (e : Embedding f E F)
   intro ng
   have eq := tail (i-E.length)
   rw [Nat.add_sub_of_le ng] at eq
-  omega
+  rw [eq] at h
+  exact Nat.not_lt_of_ge (Nat.le_add_right ..) h
 
 theorem Derives.relocate (h : Derives E m ps G) (e : Embedding f E F)
     (tail : ∀ k, f (E.length+k) = F.length+k) :

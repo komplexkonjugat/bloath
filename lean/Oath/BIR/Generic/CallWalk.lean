@@ -77,6 +77,25 @@ def output (ty : Ty) : Item → Option (Num × Num)
   | .pair a b => if ty = .pair then some (a,b) else none
   | .scalar (.bit _) => none
 
+-- A scalar entry may finish in a helper or after resuming a call.
+-- Recursive cut payloads retain the existing numeric and pair rules.
+abbrev Output := Return Pred (Num × Num)
+
+def Output.first : Output → Scalar.Output
+  | .num (a,_) => .num a
+  | .bit b => .bit b
+
+def Output.second : Output → Num
+  | .num (_,b) => b
+  | .bit _ => .lit 0
+
+def returned (ty : Ty) (v : Item) : Option Output :=
+  if ty = .bool then
+    match v with
+    | .scalar (.bit b) => some (.bit b)
+    | _ => none
+  else Return.num <$> output ty v
+
 structure Edge where
   target : Nat
   dst : Nat
@@ -105,7 +124,7 @@ def walk (p : Code) (ls : Tables) (cut : Option Cut) (inner : Bool) (ty : Ty) :
       return (.branch k c yes no,rest)
     | .ret v =>
       match s.saved with
-      | [] => return (.returned k (← output ty v),budget)
+      | [] => return (.returned k (← returned ty v),budget)
       | f::rest => walk p ls cut inner ty depth budget (f.resume rest v)
     | .trap kind => return (.trap k kind o (!inner && s.saved.isEmpty),budget)
     | .direct d width g args =>
@@ -132,7 +151,7 @@ def Reply.observe : Reply → Scalar.Answer
   | .fault => .fault
 
 def observe (mode : Mode) (pair : Bool) (x : Inputs) (more : Nat → Reply) : Path → Reply
-  | .returned _ v => .ok (v.1.eval x) (v.2.eval x)
+  | .returned _ v => .ok ((Output.first v).eval x) ((Output.second v).eval x)
   | .trap _ k _ entry => if mode = .contract ∧ entry ∧ k = 4 then .denied else .fault
   | .guard _ c t => if c.eval x then observe mode pair x more t else .fault
   | .branch _ c t f => if c.eval x then observe mode pair x more t else observe mode pair x more f

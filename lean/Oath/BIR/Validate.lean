@@ -295,9 +295,13 @@ private def directReader (hash platform refName name : String) (d : Reference.In
   let recursive := Generic.Recursion.Direct.libraries g
   let budget := walkBudget recursive true
   let [⟨_,.number arg⟩] := l.inputs | throw "expected a unary reference"
-  let .number ret := l.result | throw "reference result"
   let some t := Generic.Scalar.integer arg | throw "reference input width"
-  let some u := Generic.Scalar.integer ret | throw "reference result width"
+  let u ← match l.result with
+    | .boolean => pure Ty.bool
+    | .number ret => do
+      let some u := Generic.Scalar.integer ret | throw "reference result width"
+      pure u
+    | _ => throw "reference result"
   let c : Reference.Request := ⟨octets refName,octets name,t,u,d,w⟩
   let request : Generic.Selection := ⟨.reference,.words [t] u [w],none,some d⟩
   unless Pin.verify (.reference c ref) request hash {wire := src, other := ref, budget} g do

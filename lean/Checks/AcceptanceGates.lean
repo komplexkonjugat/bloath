@@ -219,12 +219,26 @@ private def exercise (cmd replay : String) (c : Sample) : IO Unit := IO.FS.withT
 
 -- Delay the pure decisions too: constructing `require label verdict`
 -- before reading the clock would time only the final assertion.
-@[noinline] private def timed (label : String) (run : Unit → IO Unit) : IO Unit := do
+@[noinline] private def timed (label : String) (run : Unit → IO Unit)
+    (limit := 2_000_000_000) : IO Unit := do
   let start ← IO.monoNanosNow
   run ()
   let elapsed := (← IO.monoNanosNow) - start
-  require s!"{label} took {elapsed} ns" (elapsed < 2_000_000_000)
+  require s!"{label} took {elapsed} ns" (elapsed < limit)
   IO.println s!"Checked {label} in {elapsed} ns"
+
+-- The same shared subtraction chain as the linked LLVM check below.
+-- Exercise both pure traversals even on hosts without the target tools.
+private def sharedTerms : IO Unit := do
+  let steps := List.range 30
+  let wasm := steps.foldl (fun (a : Wasm.LLVM.E) i =>
+    .bin (.sub 64) a (.bin (.xor 64) a (.num (i+1)))) (.param 64 0)
+  let native := steps.foldl (fun (a : X64.LLVM.Expr) i =>
+    .bin .sub 64 a (.bin .xor 64 a (.lit (i+1)))) (.arg 0 64)
+  timed "dag_sub_30 Wasm E.hi" (fun _ =>
+    require "word bound" (wasm.hi == 2^64-1)) 1_000_000_000
+  timed "dag_sub_30 X64 norm" (fun _ =>
+    require "normalized subtraction" (decide (X64.LLVM.Loops.norm native = native))) 1_000_000_000
 
 -- Each side uses the preceding word twice. The unequal suffix forces a
 -- comparison of the entire independently allocated prefix before refusal.
@@ -278,6 +292,7 @@ private def sharedNative (cmd replay : String) : IO Unit := do
         else out.exitCode == 0 && out.stdout == s!"CHECKED native-ground {name} llvm fresh\n")
 
 def tests (cmd : Option String) (replay : FilePath) : IO Unit := do
+  sharedTerms
   unless (← IO.getEnv "OATH_X64_LLVM") == some "1" do return
   let path := (cmd.or (← IO.getEnv "OATH_BLOOD")).getD "../build/bin/bloath"
   let blood ← IO.FS.realPath path

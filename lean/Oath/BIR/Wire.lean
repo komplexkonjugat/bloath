@@ -1,4 +1,5 @@
 import Oath.BIR.Types
+import Oath.Index
 
 /- Shared bind.Pack primitives. Literal envelopes reduce on lists of
    octets, including the checks for minimal encodings and exact frames. -/
@@ -58,12 +59,6 @@ def text : Read (List Nat) := do
   let cs ← vec 128 byte
   guard (!cs.isEmpty && cs.all (fun c => 32 ≤ c && c < 127))
   return cs
-
--- Structural indexing also keeps the shared reader constructive.
-def itemAt : List α → Nat → Option α
-  | [],_ => none
-  | a::_,0 => some a
-  | _::xs,n+1 => itemAt xs n
 
 def index (xs : List α) : Read α := do
   let some x := itemAt xs (← uint) | failure
