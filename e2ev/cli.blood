@@ -161,14 +161,17 @@ priv fn ground_authority(d: Delivery, web: bool) -> BoundWord fails { Refusal } 
     if h[3] != s.symbol || h[4] != "${s.input}" { fail bad }
     let guards = bind_word(s,package,entry[entry.len()-1],d.string("source.$index")?)?
     if h[6] == "reference" {
-        if index != 1 || entry.len() != 2 || guards.checked.len() != 0 { fail bad }
+        if index != 1 || entry.len() != 2 { fail bad }
         reference_authority(d,s,entry[1],package)?
     } else {
-        if s.abi != 2 { fail bad }
+        if s.abi != 2 || s.input != s.output { fail bad }
         authorize(s,guards,d.bytes("safety.plan")?,d.files.get_cloned("inferred.plan"))?
     }
+    // Reference replay allows no physical edits. The checked guards
+    // in the original stay checked in the release image.
+    let edits: Vec<u64> = if h[6] == "reference" { [] } else { guards.checked.clone() }
     word_links(host,d.bytes("edited.bir")?,d.bytes("release.bir")?,d.bytes("optimized.bir")?,
-        s,web,guards.checked,d.string("batch")?)?
+        s,web,edits,d.string("batch")?)?
     guards
 }
 

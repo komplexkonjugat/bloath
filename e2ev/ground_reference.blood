@@ -151,7 +151,12 @@ priv fn loop_source(s: Subject, name: str, file: str) -> Vec<str> fails { Refusa
 priv fn baseline_source(s: Subject, name: str, file: str) fails { Refusal } {
     let bad = ground_error("baseline control flow")
     if s.name != "oath_input:$name" || s.platform != LINUX || s.abi != 1 || s.symbol != "" ||
-        s.args.len() != 1 || !(s.input is 32 | 64) || s.input != s.output || s.slots.len() < 3 ||
+        s.args.len() != 1 { fail bad }
+    if s.input == 8 && s.output == 64 {
+        byte_baseline(s,name,file)?
+        return
+    }
+    if !(s.input is 32 | 64) || s.input != s.output || s.slots.len() < 3 ||
         s.slots.len() > 10 || s.blocks.len() != 6 { fail bad }
     let unit = s.slots.len()-1
     if s.slots[unit] != 0 || s.blocks[0].exit != 0 || s.blocks[0].yes != 1 ||

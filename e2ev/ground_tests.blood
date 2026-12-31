@@ -7,6 +7,7 @@ namespace e2ev
 priv struct Trial {
     dir: str, symbol: str, web: bool, names: Vec<str> = []
     checked: u64 = 0, rejected: u64 = 0
+    route: str = "llvm"
 }
 
 priv fn Trial.write(t: Trial, name: str, data: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -105,7 +106,7 @@ priv fn Trial.agree(mut t: Trial, cached: bool, index: bool, checked: bool)
         cmd.timeout_ns = 120000000000
         let out = std.sys.Process.run_status(cmd)?
         let ok = if checked {
-            (out.status is .Code { code: 0 }) && out.stdout == "CHECKED $profile ${t.symbol} llvm $mode\n" &&
+            (out.status is .Code { code: 0 }) && out.stdout == "CHECKED $profile ${t.symbol} ${t.route} $mode\n" &&
                 out.stderr == ""
         } else {
             (out.status is .Code { code: 1 }) && out.stdout == "" && out.stderr.len() <= 1024 &&
@@ -130,9 +131,9 @@ priv fn Trial.changed_entry(mut t: Trial, bir: [u8], data: [u8], offset: u64)
     t.measure()?
 }
 
-// Each pair first passed direct comparison. The twenty ground requests
-// have no successful Lean grounding, even before an edit. Also change
-// a decoded operation in BOTH copies and recompute the Wasm vector.
+// The producer's LLVM output passed direct comparison. Test the stricter
+// publication profile separately, including a change in both copies and
+// a freshly measured Wasm vector.
 priv fn differential_pair(root: str, example: str, ext: str, bir: [u8], data: [u8])
     needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError, std.Malformed, Refusal }
 {
@@ -159,6 +160,53 @@ priv fn differential_pair(root: str, example: str, ext: str, bir: [u8], data: [u
     }
     t.changed_entry(bir,data,offset)?
     assert t.checked == 0 && t.rejected == 3
+    if example is "varint_len" | "ilog" | "value_size" | "slots_of" | "frame_samples" {
+        let s = decode_bir(bir)?
+        let image = if t.web { structural_wasm(s)? } else { structural_x64(s)? }
+        let header = std.sys.Fs.read_text("${t.dir}/pin/selection")?
+        t.route = "structural"
+        t.write("selection",header.replace("\nllvm\n","\nstructural\n"))?
+        t.write("entry.$ext",image)?
+        t.measure()?
+        let supported = example is "varint_len" | "ilog" | "frame_samples"
+        t.agree(false,false,supported)?
+        t.agree(true,false,supported)?
+        let at = if t.web { image.len()-8 } else { 0x2020u64 }
+        t.write("entry.$ext",replace_byte(image,at,image[at]^1))?
+        t.measure()?
+        t.agree(true,false,false)?
+        t.write("entry.$ext",image)?
+        t.measure()?
+        if supported { assert t.checked == 2 && t.rejected == 4 }
+        else { assert t.checked == 0 && t.rejected == 6 }
+        if example == "varint_len" { reference_controls(mut t,ext)? }
+    }
+}
+
+priv fn reference_controls(mut t: Trial, ext: str)
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError }
+{
+    for name in ["source.1","oath.hash","oath.lock","reference.bir","statements.ogs","optimized.bir"] {
+        let data = std.sys.Fs.read("${t.dir}/pin/$name")?
+        let pos = if name == "source.1" { std.bytes.find(data,0,data.len(),"|") } else { data.len()-1 }
+        assert pos < data.len()
+        t.write(name,replace_byte(data,pos,if name == "source.1" { 38u8 } else { data[pos]^1 }))?
+        t.measure()?
+        t.agree(true,false,false)?
+        t.write(name,data)?
+    }
+    t.measure()?
+    let names: Vec<str> = ["entry.$ext","proof.ogp"]
+    if t.web { names.push("digests") }
+    for name in names {
+        let path = "${t.dir}/bundle/$name"
+        let data = std.sys.Fs.read(path)?
+        std.sys.Fs.write_atomic(path,replace_byte(data,0,data[0]^1))?
+        t.agree(true,false,false)?
+        std.sys.Fs.write_atomic(path,data)?
+    }
+    t.agree(true,false,true)?
+    assert t.checked == 3 && t.rejected == (if t.web { 13 } else { 12 })
 }
 
 @timeout(ms: 240000)

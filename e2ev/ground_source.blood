@@ -61,6 +61,7 @@ priv fn ground_export(name: str) -> bool {
 
 priv struct Formula {
     width: u64, bindings: Map<str,str>, operations: Vec<str> = []
+    byte_arg: str = ""
 }
 
 priv fn operation(mut ops: Vec<str>, tag: u64, x: str, y: str) -> str {
@@ -131,6 +132,9 @@ priv fn expression(mut f: Formula, line: str, depth: u64) -> str fails { Refusal
     if line.starts_with("(") && line.ends_with(")") {
         return expression(mut f,line[1..line.len()-1].trim(),depth+1)?
     }
+    if f.byte_arg != "" && line == "${f.byte_arg}.to_u64()" {
+        return operation(mut f.operations,100,"arg","64")
+    }
     if f.bindings.get_cloned(line) is .Some(value) { return value.clone() }
     let n = word_literal(line,f.width)?
     "c$n"
@@ -146,7 +150,7 @@ priv fn word_source(s: Subject, package: str, path: str, file: str) -> (Vec<str>
         let c = file.byte(i)
         if c > 126 || (c < 32 && !(c is 9 | 10 | 13)) { fail bad }
     }
-    let lines = [line.trim() for line in file.split("\n") if line.trim() != ""]
+    let lines = [line.trim() for line in file.split("\n") if line.trim() != "" && !line.trim().starts_with("//")]
     let n = lines.len()
     if n < 6 || n > 262 || lines[0] != "namespace ${names[0]}" || lines[1] != "@oath" ||
         lines[2] != "@export(\"${s.symbol}\")" || lines[n-1] != "}" { fail bad }
@@ -156,8 +160,9 @@ priv fn word_source(s: Subject, package: str, path: str, file: str) -> (Vec<str>
         lines[3].len() <= prefix.len()+suffix.len() { fail bad }
     let arg = lines[3][prefix.len()..lines[3].len()-suffix.len()]
     if !identifier(arg) { fail bad }
-    let f = Formula { width: s.input, bindings: Map.new<str,str>() }
-    f.bindings.insert(arg.clone(),"arg")
+    let f = Formula { width: s.output, bindings: Map.new<str,str>() }
+    if s.input == 8 { f.byte_arg = arg.clone() }
+    else { f.bindings.insert(arg.clone(),"arg") }
     for i in 4..n-2 {
         let line = lines[i]
         let binding = line.starts_with("let ")
@@ -179,8 +184,9 @@ priv struct BoundWord {
 priv fn bind_word(s: Subject, package: str, path: str, file: str) -> BoundWord fails { Refusal } {
     let bad = ground_error("word source and BIR disagree")
     if s.platform != LINUX || s.blocks.len() != 1 || s.blocks[0].exit != 3 ||
-        !(s.input is 32 | 64) || s.output != s.input || s.args.len() != 1 ||
-        s.slots.any(|t| t != s.input) || s.regs.any(|t| t != s.input && t != 0) { fail bad }
+        !((s.input is 32 | 64) && s.output == s.input || (s.input == 8 && s.output == 64)) ||
+        s.args.len() != 1 || s.regs.any(|t| t != s.input && t != s.output && t != 0) { fail bad }
+    for k in 1..s.slots.len() { if s.slots[k] != s.output { fail bad } }
     let (steps,result) = word_source(s,package,path,file)?
     let ops: Vec<str> = []
     let slots = Vec.filled(s.slots.len(),"")
@@ -200,7 +206,11 @@ priv fn bind_word(s: Subject, package: str, path: str, file: str) -> BoundWord f
         if i.op == 0 { regs[i.dst] = "c${i.x}" }
         else if i.op == 34 { regs[i.dst] = slots[i.x].clone() }
         else if i.op == 3 { regs[i.dst] = regs[i.x].clone() }
+        else if i.op == 6 && i.tag == 1 && s.input == 8 && regs[i.x] == "arg" && s.regs[i.dst] == 64 {
+            regs[i.dst] = operation(mut ops,100,"arg","64")
+        }
         else if i.op == 5 {
+            if s.regs[i.x] != s.output { fail bad }
             let tag = i.tag
             if tag <= 4 || (tag is 12 | 13) { bound.checked.push(pc) }
             else if tag >= 27 && tag <= 33 {
