@@ -5,7 +5,7 @@ import OathKernel.BIR.VisitRefusal
 import OathKernel.GroundBridge
 
 /- From lean/: lake build OathKernel
-               lake env lean --run ../oath_kernel/tests/Parity.lean
+               lake env lean --run ../kernel/tests/Parity.lean
 
    Only the temporary native test driver has file capabilities. Run both
    checkers on the same literal streams and compare ordered residuals. -/
@@ -304,7 +304,7 @@ pub fn main() -> u8 needs { std.sys.Fs } {
    examples/{binary_search,first_diff,midpoint,recede}.blood. The Library
    images carry the original helpers and their own slot and call tables. -/
 private def fixture (name : String) : IO ByteArray := do
-  let path := s!"../oath_kernel/tests/v33/{name}.hex"
+  let path := s!"../kernel/tests/v33/{name}.hex"
   let hex := (← IO.FS.readFile path).replace "\n" ""
   unless !hex.isEmpty && hex.length % 2 == 0 &&
       hex.toList.all (fun c => c.isDigit || ('a' ≤ c && c ≤ 'f')) do

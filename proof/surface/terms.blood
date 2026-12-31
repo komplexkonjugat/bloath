@@ -1,7 +1,7 @@
 /// Every term edge points to an earlier node in the same table. Bound
 /// variables use de Bruijn indices: 0 is the nearest binder. Global slots
 /// index the module's dependency closure and earlier local declarations.
-namespace oath.core
+namespace oath.surface
 
 @derive(Copy, Eq, Hash, bind.Pack)
 pub enum Primitive {

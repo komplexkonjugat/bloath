@@ -1,7 +1,7 @@
 import OathKernel
 
 /- From lean/ after lake build OathKernel:
-     lake env lean -s65536 --run ../oath_kernel/tests/KernelGates.lean
+     lake env lean -s65536 --run ../kernel/tests/KernelGates.lean
 
    Parity exercises the v33 links and independent quotations, the scale
    cases, both transport reservations and the v33 job/certificate checks.
@@ -175,7 +175,7 @@ private def sharing (dir : System.FilePath) : IO Unit := do
 
 def main : IO Unit := do
   let child ← IO.Process.spawn {
-    cmd := "lean", args := #["-s65536","-DwarningAsError=true","--run","../oath_kernel/tests/Parity.lean"]}
+    cmd := "lean", args := #["-s65536","-DwarningAsError=true","--run","../kernel/tests/Parity.lean"]}
   unless (← child.wait) == 0 do throw (IO.userError "Proof graph differential replay failed")
   IO.FS.withTempDir fun dir => do
     produce dir

@@ -1,7 +1,7 @@
 import OathKernel
 
 /- From lean/ after lake build OathKernel:
-     lake env lean -s65536 --run ../oath_kernel/tests/StructuredGates.lean
+     lake env lean -s65536 --run ../kernel/tests/StructuredGates.lean
    Compare all five normalized jobs with the checked-in source pairs.
    No proof attachments are read. Only the temporary native driver
    has a filesystem capability. -/
