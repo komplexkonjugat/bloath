@@ -145,7 +145,15 @@ import Lean.Util.CollectAxioms
 #print axioms OathKernel.Dependent.Ty.toSurface
 #print axioms OathKernel.Dependent.Checks.toSurface
 #print axioms OathKernel.Dependent.PrefixOK.toValid
+#print axioms OathKernel.Dependent.graphDerivable_toSurface
 #print axioms OathKernel.Dependent.replay_derives
+
+-- Pin the exact target type so namespace shadowing can never weaken replay_derives.
+example {g : Oath.Graph} {pin proof : OathKernel.Bytes} {budget : Nat}
+    (h : (OathKernel.Dependent.replay g budget pin proof).isSome = true) :
+    ∃ e, OathKernel.GraphCheck.checkGraph budget pin proof = some e ∧ e.residual = [] ∧
+      _root_.Oath.GraphDerivable g ∧ e.state.batch.ticks ≤ budget :=
+  OathKernel.Dependent.replay_derives h
 #print axioms Oath.Model.sound
 #print axioms Oath.BIR.denied_iff
 #print axioms Oath.BIR.checked_def
@@ -3314,11 +3322,18 @@ run_cmd
   -- generated and private names need not begin with the Oath namespace.
   let env ← getEnv
   let mut count : Nat := 0
+  let mut kernelSplitters : Nat := 0
+  let mut kernelChoiceSplitters : Nat := 0
   Checks.AxiomAudit.check "Audit.lean"
   for (name,decl) in env.constants do
     let some idx := env.getModuleIdxFor? name | continue
     let origin := env.header.moduleNames[idx.toNat]!
-    let constructive := ((`OathKernel).isPrefixOf origin && decl.isTheorem) ||
+    let isOathKernel := (`OathKernel).isPrefixOf origin
+    let ns := name.toString
+    let kernelSplitter := isOathKernel && !decl.isTheorem && name.isInternal &&
+      ns.contains ".match_" && ns.contains ".splitter"
+    if kernelSplitter then kernelSplitters := kernelSplitters + 1
+    let constructive := (isOathKernel && !kernelSplitter) ||
       origin == `Oath.BIR.Wire || (`Oath.BIR.Generic).isPrefixOf origin ||
       (`Oath.Ground).isPrefixOf origin ||
       (`Oath.Wasm).isPrefixOf origin || origin == `Checks.Wasm ||
@@ -3364,18 +3379,23 @@ run_cmd
       [``Oath.BIR.Counting.bounded_spec,``Oath.BIR.Counting.count_denotes,``Oath.BIR.Counting.factor_test,
         ``Oath.BIR.Generic.Recursion.Side.selected_signature].contains name ||
       ([`Checks.Multisite,`Checks.Scalars,`Checks.Arrays,`Checks.Storage].contains origin && decl.isTheorem)
-    unless (`Oath).isPrefixOf origin || constructive do continue
+    unless (`Oath).isPrefixOf origin || isOathKernel || constructive do continue
     for ax in ← collectAxioms name do
       -- The separate sweep also sees unreferenced I/O and Repr definitions
       -- using stock JSON and strings. Keep the existing axiom check there.
-      -- All theorems (including generated ones) and the entire selected
-      -- dependency graph above must pass the strict two-axiom check.
-      if !constructive && !decl.isTheorem && ax == ``Classical.choice then continue
+      -- All OathKernel declarations (theorems and non-theorems) are audited;
+      -- Classical.choice is exempted only on unreferenced compiler-generated
+      -- internal match splitters (none of which are reachable from any root).
+      if ((!constructive && !decl.isTheorem) || kernelSplitter) && ax == ``Classical.choice then
+        if kernelSplitter then kernelChoiceSplitters := kernelChoiceSplitters + 1
+        continue
       unless [``propext, ``Quot.sound].contains ax do
         throwError "{name} depends on forbidden axiom {ax}"
     count := count + 1
   if count == 0 then throwError "expected imported Oath declarations"
-  logInfo m!"Audited {count} declarations in Oath and the generic BIR checks"
+  if kernelChoiceSplitters > 38 then
+    throwError "unexpected growth in OathKernel Classical.choice internal match splitters: {kernelChoiceSplitters}"
+  logInfo m!"Audited {count} declarations in Oath, OathKernel and the generic BIR checks ({kernelChoiceSplitters}/{kernelSplitters} internal splitters use Classical.choice)"
 
 -- Non-exported migration checks. Rewriting the old statements with
 -- these identities covers the 17 optional lookups, four defaulted

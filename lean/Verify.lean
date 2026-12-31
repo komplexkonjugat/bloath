@@ -35,11 +35,11 @@ def main (args : List String) : IO Unit := do
       Lean.githash == "6be762c4573d467cf3159beda61a8e74cc269a36" do
     throw (IO.userError "use the pinned Lean 4.37.1 release")
   run "lake" #["clean"]
-  run "lake" #["build","Oath","OathKernel","OathKernel.Dependent.Bridge","Oath.BIR.Counting",
+  run "lake" #["build","Oath","OathKernel","OathKernel.Dependent.Bridge","Oath.BIR.KernelWire","Oath.BIR.Counting",
     "Oath.BIR.Validate","Checks.Views","Checks.Multisite","Checks.Scalars","Checks.Arrays",
     "Checks.Storage","Checks.Aggregates","Checks.CallStack","Checks.Floats","Checks.Simd",
     "Checks.Certificates","Checks.LoopCertificates","Checks.CallCertificates","Checks.SafetyPlans",
-    "Checks.ReleaseCases","Checks.Wasm","Checks.WasmExecution","Checks.WasmStructural",
+    "Checks.ReleaseCases","Checks.WordCases","Checks.Wasm","Checks.WasmExecution","Checks.WasmStructural",
     "Checks.WasmLinear","Checks.WasmHeap","Checks.WasmFloat","Checks.WasmWrappers",
     "Checks.WasmComplete","Checks.WasmLLVM","Checks.WasmLLVMLoops","Checks.WasmLLVMOptimized",
     "Checks.WasmFallback","Checks.WasmReplay","Checks.X64Elf","Checks.X64Decode",

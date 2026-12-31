@@ -174,7 +174,7 @@ def main (args : List String) : IO Unit := do
        "OathKernel.GroundBridge.Wasm.sound","OathKernel.GroundBridge.Wasm.replayed",
        "OathKernel.Dependent.replay_sound","OathKernel.Dependent.Ty.toSurface",
        "OathKernel.Dependent.Checks.toSurface","OathKernel.Dependent.PrefixOK.toValid",
-       "OathKernel.Dependent.replay_derives",
+       "OathKernel.Dependent.graphDerivable_toSurface","OathKernel.Dependent.replay_derives",
        "Oath.BIR.Generic.Execution.closed","Oath.BIR.Generic.Execution.deterministic",
        "Oath.BIR.Generic.Execution.terminates","Oath.BIR.Generic.Immutable.observe_sound",
        "Oath.BIR.Generic.Scalar.Contract.refuse_denied","Oath.BIR.Generic.Scalar.walk_sound",
