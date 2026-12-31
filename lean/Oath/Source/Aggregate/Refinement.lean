@@ -60,14 +60,14 @@ theorem refinement {ls : Tables} {m : Module} (ok : validates (ls.context m) m.e
   cases r with
   | done post => exact ⟨termination rel p,k,u,path,post⟩
 
-def checkModule (s : Selection) (m : Module) : Bool := Id.run do
+def checkSourceModule (s : Selection) (m : Module) : Bool := Id.run do
   let some r := elaborateSource s | return false
   let some ls := tables s r.program m | return false
   let some db := source s r.program ls.layouts.names | return false
   let some f := db.lookup s.entry | return false
   return validates (ls.context m) m.entry f.params (startFlow db ls.callees f)
 
-def check (s : Selection) (wire : Bytes) := (decodeModule wire).any (checkModule s)
+def check (s : Selection) (wire : Bytes) := (decodeModule wire).any (checkSourceModule s)
 
 def LaidOut (s : Selection) (p : Source.Program) : Prop :=
   ∀ a ∈ p.types.zipIdx, layout s.target (p.types.take a.2) a.1.form = some a.1.plan
@@ -90,7 +90,7 @@ theorem checked (ok : check s wire = true) :
       validates (ls.context m) m.entry f.params (startFlow db ls.callees f) = true ∧
       Refines m ls f.params (startFlow db ls.callees f) := by
   obtain ⟨m,decode,pass⟩ := (Option.any_eq_true ..).mp ok
-  simp only [checkModule,Id.run] at pass
+  simp only [checkSourceModule,Id.run] at pass
   split at pass <;> try contradiction
   next r src =>
     split at pass <;> try contradiction
