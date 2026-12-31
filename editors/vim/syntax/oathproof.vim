@@ -10,8 +10,9 @@ syn case match
 " Comments
 syn match oathproofComment "//.*$"
 
-" Imports
+" Imports and linked proof derivations
 syn match oathproofImportKw "^\s*\zsimport\ze " nextgroup=oathproofNamespace skipwhite
+syn match oathproofDeriveKw "^derive\ze \s*\%(double\|scale\|finite\%( \s*[+]\?[0-9]\+\)\?\)\s*\r\?$" nextgroup=oathproofNamespace skipwhite
 syn match oathproofNamespace "[A-Za-z_][A-Za-z_0-9]*\>" contained
 
 " Declarations
@@ -57,6 +58,7 @@ syn match oathproofOperator "=>\|->\|==\|:=\|[+\-*=]"
 " Default highlight links
 hi def link oathproofComment     Comment
 hi def link oathproofImportKw    Include
+hi def link oathproofDeriveKw    Include
 hi def link oathproofNamespace   Include
 hi def link oathproofDeclKw      Keyword
 hi def link oathproofDeclName    Function

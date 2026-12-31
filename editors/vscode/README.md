@@ -17,6 +17,7 @@ Mappings in [syntaxes/proof.tmLanguage.json](syntaxes/proof.tmLanguage.json) (ty
 |---|---|---|---|
 | **Comments** | `// ...` | `comment.line.double-slash.oath-proof` | Green / muted |
 | **Imports & control keywords** | `import`, `fn`, `forall`, `let`, `cases`, `induction` | `keyword.control.import.oath-proof` / `keyword.control.oath-proof` | Purple / pink |
+| **Linked proof headers** | `derive double`, `derive scale`, `derive finite 3` | `keyword.control.derive.oath-proof` / `entity.name.namespace.oath-proof` | Purple / teal |
 | **Declaration keywords** | `def`, `theorem`, `attach`, `infix` | `keyword.declaration.oath-proof` | Blue |
 | **Attach roles** | `entry`, `live`, `domain`, `expected` | `support.variable.role.oath-proof` | Light blue |
 | **Built-in types & universes** | `Type`, `Nat`, `Vector`, `Id`, `Sigma`, `Bool`, `List` | `support.type.oath-proof` | Teal / cyan |

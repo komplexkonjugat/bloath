@@ -5,6 +5,7 @@
   "patterns": [
     { "include": "#comments" },
     { "include": "#imports" },
+    { "include": "#derivations" },
     { "include": "#declarations" },
     { "include": "#qualified" },
     { "include": "#keywords" },
@@ -35,6 +36,21 @@
           "captures": {
             "1": { "name": "keyword.control.import.oath-proof" },
             "2": { "name": "entity.name.namespace.oath-proof" }
+          }
+        }
+      ]
+    },
+    "derivations": {
+      "patterns": [
+        {
+          "name": "meta.derive.oath-proof",
+          "match": "^(derive) [ \\t]*(?:(double|scale)|(finite)(?: [ \\t]*([+])?([0-9]+))?)[ \\t]*\\r?$",
+          "captures": {
+            "1": { "name": "keyword.control.derive.oath-proof" },
+            "2": { "name": "entity.name.namespace.oath-proof" },
+            "3": { "name": "entity.name.namespace.oath-proof" },
+            "4": { "name": "keyword.operator.arithmetic.oath-proof" },
+            "5": { "name": "constant.numeric.decimal.oath-proof" }
           }
         }
       ]
