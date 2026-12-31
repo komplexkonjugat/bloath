@@ -38,6 +38,7 @@ structure BaseKey where
   result : B
   domain : Range
   witness : Nat
+  provider : Option Bytes := none
   deriving DecidableEq
 
 inductive Role where
@@ -78,7 +79,7 @@ def Review.subject (r : Review) : Subject :=
     [0 :: k.original.name,1 :: k.original.bytes] ++ extra,
     k.original.bytes,[],r.other.bytes,r.other.bytes,
     k.input.tag :: (octets k.domain.lo ++ octets k.domain.hi ++ octets k.witness),
-    k.result.tag :: obs,[]⟩
+    k.result.tag :: obs,k.provider.elim [] (1 :: ·)⟩
 
 -- Only canonical scalar pool nodes can be loaded. Recompile the named
 -- definitions with the same v33 pool and compare their raw words. A trap,
