@@ -46,6 +46,17 @@ private def reject (cli : List String) (file text old new : String) : IO Unit :=
   unless (report.getObjValD "diagnostic").getObjValD "code" == .str "arithmetic" do
     throw (IO.userError s!"expected arithmetic refusal: {old} to {new}")
 
+-- Importing normalize must leave symbolic folds and user definitions available
+-- to by_bv. A false equation in the word fragment still fails in arithmetic.
+private def dispatch := r#"import normalize
+import suffix
+theorem closed_sat -> bor(16,5,shr(5,1)) == saturate(16,5,1) { by_bv }
+theorem closed_refl -> bit_count(5,0,8) == bit_count(5,0,8) { by_bv }
+def c -> Nat { 5 }
+theorem def_sat -> bor(16,c,shr(c,1)) == saturate(16,c,1) { by_bv }
+theorem closed_word -> bor(16,5,shr(5,1)) == 7 { by_bv }
+"#
+
 -- The guarded run uses the suffix lemmas without importing normalize.
 private def guarded := r#"import invariants
 theorem select_mask(x: Nat) ->
@@ -86,3 +97,10 @@ def main (cli : List String) : IO Unit := IO.FS.withTempDir fun dir => do
   bench cli file 2 800 110000
   reject cli file guarded "le(capacity(64),capacity(64))" "le(capacity(64),capacity(63))"
   reject cli file guarded "returned(0xFFFF_FFFF_FFFF_FFFF)" "returned(0xFFFF_FFFF_FFFF_FFFE)"
+  let folds := (dir / "dispatch.proof").toString
+  IO.FS.writeFile folds dispatch
+  bench cli folds 5 2048 192000
+  reject cli folds dispatch "== 7 {" "== 6 {"
+  let defs := (dir / "constants.proof").toString
+  IO.FS.writeFile defs "import normalize\ndef c -> Nat { 5 }\ntheorem def_refl -> c == c { by_bv }\n"
+  bench cli defs 2 2048 192000

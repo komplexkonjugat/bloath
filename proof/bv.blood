@@ -261,9 +261,9 @@ fn Elab.by_bv(mut e: Elab, tree: Syntax, at: Position, goal: Option<u32>, args: 
         let term = e.bv_run(tree,at,run,args)?
         return Typed { term, ty: e.k.infer(term,0)? }
     }
-    // Closed scalar goals use exactly the word certificates. Do this
-    // before viewing a linked quotient as a shift: a 2^64 divisor is
-    // legal even though a shift count of 64 is outside the word.
+    // Only quotation may fall through to the symbolic rules. Once every
+    // operation is recognized, keep arithmetic errors from the word proof.
+    // A 2^64 divisor is legal even though a shift count of 64 is not.
     if args.len() == 0 && e.slots.contains("normalize.mask_step") {
         let closed: Option<WordGoal> = try { .Some(e.word_goal(ty,64)?) } catch {
             Diagnostic { code: "arithmetic" } => .None

@@ -111,6 +111,19 @@ fn Elab.radix_path(mut e: Elab, id: u32, r: RadixForm) -> Path fails { Diagnosti
     Path { carrier, left: id, right, proof }
 }
 
+// Recognize the source operations of Recipe.reduce_word before committing
+// by_bv to a word proof. Other globals may belong to a symbolic fold.
+priv fn Spine.word_operation(s: Spine) -> bool {
+    match s.name {
+        "Succ" | "capacity.capacity" | "capacity.pow2" => s.args.len() == 1
+        "addition.add" | "product.mul" | "unsigned.sub" | "unsigned.quotient" | "unsigned.remainder" |
+        "words.shr" | "words.narrow" | "normalize.bnot" => s.args.len() == 2
+        "words.band" | "words.bor" | "normalize.bxor" | "words.shl" | "lanes.join" | "radix.slice_bits" =>
+            s.args.len() == 3
+        _ => false
+    }
+}
+
 priv fn Elab.word_expr(mut e: Elab, mut g: WordGoal, id: u32, variable: Option<u32>, depth: u64) -> u64
     fails { Diagnostic, oath.core.Refusal }
 {
@@ -123,8 +136,9 @@ priv fn Elab.word_expr(mut e: Elab, mut g: WordGoal, id: u32, variable: Option<u
     else if e.k.at(id) is .Var(i) && variable == .Some(i) { WordExpr { op: "index" } }
     else {
         let s = e.spine(id)?
+        if !s.word_operation() { fail problem(e.at,"arithmetic","unsupported word operation: ${s.name}") }
         let args: Vec<u64> = []
-        if (s.name is "unsigned.quotient" | "unsigned.remainder") && s.args.len() == 2 &&
+        if (s.name is "unsigned.quotient" | "unsigned.remainder") &&
             e.radix_form(s.args[1]) is .Some(r) && (r.successor || !r.ones) {
             args.push(e.word_expr(mut g,s.args[0],variable,depth+1)?)
             WordExpr { op: s.name.clone(), args, number: r.width, power: !r.ones }
