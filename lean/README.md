@@ -16,13 +16,16 @@ For the independent Lean reference checker and standalone proof-graph replay:
 
 ```sh
 lake build oath-replay
-.lake/build/bin/oath-replay PIN.okp PROOF.okd [--fuel N]
-.lake/build/bin/oath-replay --compact PIN.okp COMPACT.1 COMPACT.2 [--fuel N]
+.lake/build/bin/oath-replay CERT.okp [--fuel N]
+.lake/build/bin/oath-replay PIN.pin PROOF.pay [--fuel N]
+.lake/build/bin/oath-replay --compact PIN.pin COMPACT.1 COMPACT.2 [--fuel N]
 .lake/build/bin/oath-replay --okc CERT.okc
 ```
 
-Exit 0 means the proof graph passed `OathKernel.GraphCheck.checkGraph` with zero
-residual obligations (or `OathKernel.Cert.decode_cert` accepted the `OKC1` frame);
+Exit 0 means the certificate expanded cleanly (for `OKP1`, Codec C/D, or `OKC1`)
+and passed `OathKernel.GraphCheck.checkGraph` with zero residual obligations
+(and, for `OKP1`, `OathKernel.Dependent.replay` establishing `Oath.GraphDerivable`;
+for `OKC1`, exact `pinDigest` match and zero grant mask);
 1 means rejection; 2 means a usage or file error. `--fuel N` lowers the budget
 (0..16,000,000). Zero always refuses. Legacy standalone module/graph wire formats
 have been removed; the surface `.proof` semantics modules in `Oath/` are kept
@@ -44,7 +47,7 @@ p=../build/bin/proofs
 check=.lake/build/bin/oath-replay
 host=x86_64-unknown-linux-gnu
 hash=3a5cc25d8439c4da2da87cf6cd76056cbc633755e25e594c0d053cf16485b362
-"$check" --direct "$p/prime-count.ogs" "$p/prime-count.ogp" \
+"$check" --direct "$p/prime-count.oks" "$p/prime-count.okp" \
   "$p/prime-count.ref.bir" "$p/prime-count.bir" --expect-oath "$hash" \
   --reference-entry oath_input:direct.prime_count_reference \
   --entry example:example.prime_count_efficient --platform "$host" \
@@ -68,7 +71,7 @@ To supply the actual candidate and release links, first run the
 ```sh
 d=../release-examples/dist-native
 cmp "$p/prime-count.bir" "$d/original.bir"
-"$check" --direct "$p/prime-count.ogs" "$p/prime-count.ogp" \
+"$check" --direct "$p/prime-count.oks" "$p/prime-count.okp" \
   "$p/prime-count.ref.bir" "$d/original.bir" --expect-oath "$hash" \
   --reference-entry oath_input:direct.prime_count_reference \
   --entry example:example.prime_count_efficient --platform "$host" \
@@ -91,12 +94,12 @@ a separate target pin and delivery.
 Two other modes use the same `--opt` and `--release` syntax:
 
 ```sh
-"$check" --total "$p/export-search.ogs" "$p/export-search.ogp" \
+"$check" --total "$p/export-search.oks" "$p/export-search.okp" \
   "$p/export-search.bir" --entry example:example.binary_search \
   --platform "$host" --leaf example:example.midpoint_u32 --opt 0.3.6
 
 lower=5d5303db771ba803f3838d6caf732a8b542292f74e4b81808c5a531a2ca32d8a
-"$check" --bir "$p/lower.ogs" "$p/lower.ogp" "$p/lower.bir" \
+"$check" --bir "$p/lower.oks" "$p/lower.okp" "$p/lower.bir" \
   ../examples/slices/lower.oath --expect-oath "$lower" \
   --entry example:example.binary_search --platform "$host" \
   --spec-module 3 --leaf example:example.midpoint_u32 --opt 0.3.6
@@ -118,7 +121,7 @@ at the repository root, then return to `lean/`:
 
 ```sh
 border=14fdb33a10deff660628ffda990b817cc9d8d3aa2ec368ea46e27198027c474b
-"$check" --direct ../build/border.ogs ../build/border.ogp \
+"$check" --direct ../build/border.oks ../build/border.okp \
   ../build/border.ref.bir ../build/border.bir --expect-oath "$border" \
   --reference-entry oath_input:tiles.edges --entry oath_input:tiles.frame \
   --platform "$host" --domain 0:1000000 --witness 5 --opt 0.0.10
@@ -137,17 +140,17 @@ requires the consumer to choose its own inputs.
 
 | Mode | Additional check |
 |---|---|
-| `--contract` | Bind an ordered module to a BIR entry and a consumer-supplied JSON contract. |
+| `--contract` | Bind a single-module `OKS1`/`OKP1` graph to a BIR entry and a consumer-supplied JSON contract. |
 | `--descriptor` | Match the entry, platform, expected oath hash and admission witness against a decoded image. |
-| `--equiv`, `--swap` | Check an ordered comparison with both images, both oath manifests, a common oath hash and the selected roots and helpers. |
+| `--equiv`, `--swap` | Check an ordered comparison with an `OKS1`/`OKP1` graph, both images, both oath manifests, a common oath hash and the selected roots and helpers. |
 | `--safety-plan ORIGINAL.bir SAFETY.plan --entry PKG:NAME` | Check a local safety plan. Add `--edited EDITED.bir`, `--inferred INFERRED.plan` and the selected `DEFINITION.BLOCK.PC` coordinates as applicable. |
-| `--ocv` | Check one point against the supplied BIR and the selected policy, including the pointwise proof where required. |
+| `--ocv` | Check one `OCV1` scalar contract violation against the supplied BIR. |
 
 For `--bir`, `--direct` and `--total`, repeat `--opt` for distinct sites
 in the same original image. Supply the candidate and optional release
 pair after the complete list. A successful `--release` check ends at BIR.
 
-To check a scalar contract violation recorded by `bloath refute`
+To check an `OCV1` scalar contract violation recorded by `bloath refute`
 with `--out failure.ocv --emit-bir`:
 
 ```sh
@@ -156,12 +159,9 @@ with `--out failure.ocv --emit-bir`:
   --point "$point_json" --contract
 ```
 
-The point is a JSON array in parameter order. For OCV1 supply the
-consumer's subject digest. For OCV2 and OCV3 use the implementation
-digest and the appropriate `--reference`, `--oath` or `--total`
-[policy](../docs/SUPPORT.md#replay-a-counterexample-in-lean). The
-checker reconstructs a violation at the point. It neither searches for
-the point nor reopens the original Blood project.
+The point is a JSON array in parameter order, with the consumer's subject
+digest. Legacy embedded-graph `OCV2`/`OCV3` formats were removed; the
+checker reconstructs the violation at the point without reopening Blood.
 
 ## Final-binary Replay
 
@@ -192,7 +192,7 @@ both deliveries from fresh release links.
 | `original.bir`, `edited.bir`, `batch`, `release.bir`, `optimized.bir` | In both directories. One `definition.block.pc` per line in the batch, empty for an unchanged pair. Reconstruct the sites on the original and the corresponding edits on the target link. |
 | `entry.so` or `baseline.wasm` and `entry.wasm` | In both directories. For a structural retry after a refused offer, include `declined.so` or `declined.wasm` in both. The Wasm delivery also carries `digests`, the concatenated SHA-256 values in [`Pin.measure` order](Oath/Wasm/Replay/Validate.lean). |
 | `safety` | The delivery adds `safety.plan` and, for mixed inventories, `inferred.plan`. |
-| `reference` | Both directories include `oath.lock`, `oath.hash`, `reference.bir` and `statements.ogs`. The delivery adds `proof.ogp`. The current profile takes a standalone unary baseline with the same name, a canonical single-entry lock and an empty batch. |
+| `reference` | Both directories include `oath.lock`, `oath.hash`, `reference.bir` and `statements.oks`. The delivery adds `proof.okp`. Replay verifies `OKS1`/`OKP1` through `OathKernel.Dependent.replay` and `OathKernel.GraphCheck.checkGraph`. |
 
 Both source selectors accept `scalar`, `control`, `numeric` or `compose`.
 Wasm also accepts `aggregate`. The composed entry adapters take word
@@ -225,72 +225,46 @@ binary search, we must still establish all three premises.
 
 | Check | Routine verification with `--external`, proofs and Blood |
 |---|---|
-| Universal proofs | Lean and `nanoda` check the core calculus, checker soundness, graph relocation, BIR adequacy, substitution, pointwise refutation, [reference agreement and optimization](#from-a-checked-graph-to-an-optimized-program), [translator refusals](#fault-controls), source validation and the two final-binary checks. |
-| Individual certificates and counterexamples | Compiled `oath-replay` checks 24 modules and 35 graphs. Compiled tests check 38 BIR files, including direct comparisons, five manifest-based substitutions, three OCV2 and four OCV3 records. Both CLIs check genuine and mutated pairs. |
-| Kernel examples | Nine nonzero checker reductions at 512 ticks each, including refusals. Short BIR observations share a separate allowance. |
+| Universal proofs | Lean and `nanoda` check `OathKernel` soundness, `OathKernel.Dependent.Bridge` (`replay_derives` into `_root_.Oath.GraphDerivable`), surface `.proof` semantics, BIR adequacy, substitution, pointwise refutation, [reference agreement and optimization](#from-a-checked-graph-to-an-optimized-program), [translator refusals](#fault-controls), source validation and the two final-binary checks. |
+| Individual certificates and counterexamples | Compiled `oath-replay` checks `OKP1`, raw `G 03`, Codec C/D, and `OKC1` certificates (expanding streams, checking `pinDigest`, and refusing nonzero residuals/masks), plus `OKS1`/`OKP1` ground replay bundles and `OCV1` counterexamples. |
+| Kernel smoke suite | `Refusal.lean` checks universal refusals and bounded BIR observations under a 3.5 GiB peak RSS gate. |
 
-`--full-artifacts` adds per-artifact kernel proofs and, with `--external`,
-their `nanoda` checks. It covers the [selected standalone modules and graphs](#real-proofs-by-lean-kernel-reduction),
-[eight scalar execution proofs and two comparisons](#scalar-bir-adequacy),
-six scalar fault controls, eight literal word decoder equations and
-the three-segment immutable library. The
-prime and slice programs and their counterexamples use compiled validation in both modes.
-The universal proofs do not depend on reducing the large example tables.
+All legacy per-artifact `OCS`/`OCP`/`OGS`/`OGP` replay scripts and the
+`--full-artifacts` flag have been removed. Universal soundness proofs do not
+depend on reducing large example tables.
 
 ## Reproduce the full comparison
 
-After `blood run integration/verify.blood` at the repository root, run
-from `lean/`:
+Run from `lean/`:
 
 ```sh
-lean --run Verify.lean --external ../build/bin/proofs ../build/bin/bloath
+lean --run Verify.lean --external
 ```
 
-For a distribution unpacked as `/path/to/bloath`, the equivalent is:
-
-```sh
-lean --run Verify.lean --external /path/to/bloath/proofs /path/to/bloath/bin/bloath
-```
-
-For the optional per-artifact proofs and live target tests, put Clang,
-LLD, `wasm-ld`, WABT and Node on `PATH` and run on Linux x86-64:
+With an optional proof directory and Blood executable:
 
 ```sh
 export LEAN_NUM_THREADS=2 OATH_X64_LLVM=1 OATH_WASM_TOOLS=1
 export OATH_BLOOD="$(realpath ../build/bin/bloath)"
-lean --run Verify.lean --external --full-artifacts ../build/bin/proofs "$OATH_BLOOD"
+lean --run Verify.lean --external ../build/bin/proofs "$OATH_BLOOD"
 ```
 
-The manual [workflow](../.github/workflows/lean.yml) exposes this option
-as `full_artifacts`. The final executable argument enables CLI comparisons.
-Some live tests also look for `OATH_BLOOD` or `../build/bin/bloath`.
-For a run without Blood, omit the executable, unset the three `OATH_`
-variables above and use a checkout without that local binary. Omit `--external`
-to skip `nanoda`. Both modes need GNU `/usr/bin/time` for the
-resident-memory gate. The [driver](Verify.lean)
-starts each standalone Check with an empty inherited environment and an
-unusable program search path. It checks 24 standalone module and 35 graph
-pairs, repeats them at zero fuel and refuses requests over the budget.
-Only the optional last argument starts a separate Blood checker
-for each differential test. The [workflow](../.github/workflows/lean.yml)
-uses Blood 0.0.28 to generate the proof corpus, verifies the archive, compares
-the mathematical pairs to the [standalone](../integration/proofs.sha256)
-and [graph](../integration/graphs.sha256) pins and checks the
-compiler-specific `proofs/LINKED.sha256` checksum list.
+Omit `--external` to skip `nanoda`. Both modes need GNU `/usr/bin/time` for the
+resident-memory gate. The [driver](Verify.lean) builds `Oath`, `OathKernel`,
+`OathKernel.Dependent.Bridge`, `Oath.BIR.KernelWire`, all `Audit.lean`/`Refusal.lean`
+imports, `oath-replay`, `oath-tests`, and `oath-inventory`, runs `Audit.lean`,
+rebuilds `Refusal.lean` under the memory gate, runs `oath-tests`, and optionally
+runs `External.lean` (`oath-inventory` + `nanoda_bin`) and the six-kernel comparator.
 
-The [local 0.8.0 release verification](../docs/PROGRESS.md#tested) passed
-all 111 VM tests and 492 native tests. Lint found no issues in the six
-Bloath packages. The Lean suite compared **1,975** pairs with Blood,
-including 13 false mathematical propositions with matching digests and repaired
-certificates for damaged imports. Without the Blood executable,
-`oath-tests` checks 1,940 pairs with the archive's `proofs/` directory
-and 1,569 pairs with no arguments.
-The current audit covers the imported `Oath` modules, including
-[bounded counting](Oath/BIR/Counting.lean), and the
-[multisite proofs](Checks/Multisite.lean). The [external audit](#independent-kernel-check)
-also checks the selected execution, substitution and refusal theorems.
-Lean reported only `propext`, `Classical.choice` and `Quot.sound` as axioms.
-The `Oath` modules themselves contain no axiom declaration.
+The `0.9.0` Lean verification checks all imported `Oath` and `OathKernel`
+declarations (including private lemmas and non-theorem `OathKernel` definitions,
+with `Classical.choice` exempted only on unreferenced compiler-generated internal
+`match_*.splitter` helpers unreachable from any root), plus the constructive
+theorem roots exported via `External.lean` (`theorems.tsv`). Every exported
+theorem root and its entire dependency closure depends only on `propext` and
+`Quot.sound` (zero `Classical.choice`, zero `WellFounded.fixF`, zero `sorryAx`,
+zero non-`Prop` `Acc.rec`). The `Oath` and `OathKernel` modules contain no axiom
+declarations.
 
 ## What is proved
 
@@ -325,38 +299,34 @@ The `Oath` modules themselves contain no axiom declaration.
   `opaque_ne_rigid`.
 
 [Audit.lean](Audit.lean) prints the headline dependencies and checks every
-declaration of the imported `Oath` formalization,
-including private lemmas. It also checks the theorems in
-[`Checks.Multisite`](Checks/Multisite.lean). In `subopcodes32`, the
-kernel reduces the v33 decoder on lane tags 20 and 21 and binary tags
-37 through 39. Each yields the original bytes as an opaque effect with
+declaration of the imported `Oath` and `OathKernel` formalizations,
+including private lemmas and non-theorem definitions. It also checks the theorems in
+[`Checks.Multisite`](Checks/Multisite.lean) and pins the exact non-shadowed
+type of `OathKernel.Dependent.replay_derives` (concluding `_root_.Oath.GraphDerivable g`).
+In `subopcodes32`, the kernel reduces the v33 decoder on lane tags 20 and 21 and
+binary tags 37 through 39. Each yields the original bytes as an opaque effect with
 no editable fields. Lane tag 22 and binary tag 40 fail to decode, with
 the same binary limit for scalar and lane operations.
-Only `propext`, `Classical.choice` and `Quot.sound` are allowed. The audit
-fails on `sorryAx`, `Lean.ofReduceBool`, `Lean.trustCompiler` or any other
-axiom. [Examples](Oath/Examples.lean) include kernel-computed acceptance,
-opaque unfolding refusal, an unused cyclic edge, a wrong vector index and
-an ill-typed unchosen Boolean branch. The audit sums the literal allowances
-in named checker equations, with a cap of 4,608 ticks. Separately,
-[`Refusal.budget`](Refusal.lean) caps the BIR observations at 512 steps
+Only `propext` and `Quot.sound` are allowed on all theorems and reachable
+dependencies (`Classical.choice` is exempted only on unreferenced compiler-generated
+internal `OathKernel` match splitters, none of which are reachable from any root).
+The audit fails on `sorryAx`, `Lean.ofReduceBool`, `Lean.trustCompiler`,
+`WellFounded.fixF`, non-`Prop` `Acc.rec`, or any other axiom.
+Separately, [`Refusal.budget`](Refusal.lean) caps the BIR observations at 512 steps
 and 8,192 literal bytes. The word refusal theorems quantify over any
 matching byte sequence. These limits apply to the small kernel examples
 only.
 
 ### Checked imports and relocation
 
-The [graph checker](Oath/Graph.lean) starts at `Valid.start`. Its input
-consists solely of local tables, witnesses and ordered edges. `history`
-builds the transitive import list of each module in depth-first postorder,
-keeping the first occurrence of shared dependencies. `layout` derives
-an array of imported slots and the base address for new declarations.
+The surface [graph semantics](Oath/Graph.lean) start at `Valid.start` and
+define `history` (depth-first postorder keeping the first occurrence of shared
+dependencies) and `layout`. The [bridge](OathKernel/Dependent/Bridge.lean)
+constructively proves `OathKernel.Dependent.GraphDerivable g → _root_.Oath.GraphDerivable g`
+under `{propext, Quot.sound}` only, connecting `OathKernel.Dependent.replay`
+(backed solely by `OathKernel.GraphCheck.checkGraph`) to `Oath.GraphDerivable`.
 The [graph rules](../kernel/RULES.md#checked-imports) give a worked example.
 
-- [Visibility](Oath/Visibility.lean) proves that the root reaches all
-  other modules and that the imported slots are exactly the declarations
-  of reachable dependencies (`root_reaches`, `imported_iff`). `imported_at`
-  identifies the physical address for a given module and declaration index.
-  `slot_injective` covers both imported slots and the local suffix.
 - [Relocation](Oath/Relocation.lean) commutes with local renaming,
   substitution and instantiation. An `Embedding` requires each source
   binding at its translated address, with relocated type and body and
@@ -401,21 +371,18 @@ Neither lemma adds a reduction or typing rule. Both remain in the surface
 
 ## Real proofs by Lean kernel reduction
 
-Legacy standalone module/graph kernel-replay scripts (`KernelReplay`,
-`ScalarReplay`, `LoopReplay`, `ViewReplay`, etc.) were removed together with
+Legacy standalone module/graph kernel-replay scripts were removed together with
 the legacy wire formats. Universal soundness proofs and the `Refusal` kernel
 smoke suite run on every `Verify.lean` invocation.
 
 ## Scalar BIR adequacy
 
-With `--full-artifacts`, [ScalarReplay](ScalarReplay.lean), [LoopSemantics](LoopSemantics.lean)
-and [CallSemantics](CallSemantics.lean) read eight complete `.bir` files
-in `OATH_PROOFS` as literal lists of
-octets. The kernel reduces the independent decoder and validator on those
-bytes and the checked statement tables. The consumer supplies the
-[specifications](Checks/Certificates.lean), including the exact domain,
-postcondition, interface and admission input. No instructions, successor
-lists or guard sites come from the certificate.
+All adequacy proofs below quantify universally over decoded bytes, checked
+`OathKernel` proof graphs (`OathKernel.Dependent.replay_derives` into
+`_root_.Oath.GraphDerivable`), and consumer-supplied
+[specifications](Checks/Certificates.lean) (domain, postcondition, interface,
+and admission input). No instructions, successor lists, or guard sites come
+from the certificate.
 
 | Theorem | Guarantee for the decoded entry | Admission witness |
 |---|---|---|
@@ -514,8 +481,7 @@ checks both pairs of relocated `entry` and `live` statements and the
 final `EqualRuns`. Independent witnesses permit different visit counts
 or call depths. The conclusion includes both decodes, both admissions
 and equal normal returns satisfying the specification on every input in
-the domain. The [concrete comparison](LoopSemantics.lean) uses `equiv.ogs`
-and `equiv.ogp` for `repeated` and `double`.
+the domain. The concrete comparison uses `OKS1` and `OKP1` graphs.
 
 ### Fixed-width operations
 
@@ -567,7 +533,7 @@ factor search with the existence of two factors in `2..t`.
 `bounded_spec` supplies the interpretation to `checked_claim` for a
 consumer-selected target, bound and admission witness.
 
-The [compiled checks](Checks/BoundedCases.lean) supply the remaining
+The compiled checks supply the remaining
 premises on the actual tables and bytes. They recover headers `1,5`
 for [trial division](../examples/primes/trial.blood) through 10,000,000
 and `15,1,8` for the [sieve](../examples/primes/sieve.blood) through
@@ -589,10 +555,9 @@ pointwise graph, the specification interpretation and a validated
 machine observation. A trap needs an in-domain input; a wrong return
 also needs a proof of the expected answer. `Counting.point_refusal`
 applies to the wrong stride at 6 (3 expected, 4 observed) and wrong
-mask at 9 (4 expected, 5 observed). No positive graph accepted by the
-checker can validate those bytes under the respective oath. The
-[OCV2 tests](Checks/Counter.lean) check the typed record, the proof and
-the observation separately.
+mask at 9 (4 expected, 5 observed). no positive graph accepted by the
+checker can validate those bytes under the respective oath. Legacy embedded-graph
+`OCV2`/`OCV3` formats were removed; `OCV1` contract counterexamples remain active.
 
 ### Direct calls and recursion
 
@@ -616,13 +581,8 @@ under each result binder and identifies the quoted family at every
 natural depth. The existential witness from `entry` or `live` therefore
 applies to the actual call stack.
 
-[CallReplay](CallReplay.lean) and [PairReplay](PairReplay.lean) check the
-two individual graphs and the combined graph with shared prefixes.
-[LinkReplay](LinkReplay.lean) splits validation into the two `linkRun`
-equalities, ordered dependencies, library checks, root pairs and final
-equality. The kernel checks the proposed program and paths against the
-literal bytes. `recursive_equiv_semantics` depends on the combined
-graph alone for its proof tables.
+The kernel checks the proposed program and paths against the
+literal bytes. `OathKernel.Dependent.replay` checks the combined graph.
 
 ### Supported scalar subset
 
@@ -675,19 +635,14 @@ and local state. A positive proof can include a scalar helper.
 The [search interpretation](Checks/Search.lean) proves that the sortedness
 test expresses `List.Pairwise (· ≤ ·)` starting at zero. It interprets
 the linear reference as the length of `takeWhile` with `< key` or `≤ key`.
-The [consumer tests](Checks/SearchTests.lean) check each actual caller,
-the original `midpoint_u32` proof tables after relocation, both substitutions
-and three refutations. They include unsorted inputs where the linear and
-binary answers differ.
+The search checks cover each actual caller, relocated `midpoint_u32` proof
+tables, both substitutions, and unsorted-input refutations.
 
 The [first-difference interpretation](Checks/Difference.lean) proves that
 the common-prefix length is the first unequal index or the shorter length.
-Only that shorter length must fit `u32`. The [tests](Checks/DifferenceTests.lean)
-check the two concrete programs, the OCV3 mismatch, and 121 pairs of
-lists, including exhaustion one visit before the correct result. These
-example-specific theorems are conditional on checker and validator success.
-The tests discharge those conditions by compiled execution. They are
-separate from the universal `nanoda` export.
+Only that shorter length must fit `u32`. These example-specific theorems are
+conditional on checker and validator success and are separate from the
+universal `nanoda` export.
 
 ## From a checked graph to an optimized program
 
@@ -786,10 +741,8 @@ For a scalar contract, supply `Generic.Scalar.Contract` with the
 linked name, parameter and result types, precondition, postcondition
 and admission witness. The two premises of `checked_contract` are
 `ModuleDerivable m ps` and `c.validate bytes fuel m = true`
-for the same statement table `m`. The first checks the proofs; the
-second ties the statements to the consumer's choice and to the
-machine. The examples in [ScalarReplay](ScalarReplay.lean) discharge
-both premises by kernel reduction.
+The second ties the statements to the consumer's choice and to the
+machine.
 
 To additionally derive a Lean theorem for a particular mathematical
 substitution, keep the example-specific files in the consumer project.
@@ -802,20 +755,13 @@ put private lemmas in imports.
 
 1. Use [`--emit-bir`](../docs/BRIDGE.md#independent-scalar-validation)
    for each implementation. Create the [ordered comparison](../docs/OATHS.md#check-a-substitution)
-   as `equiv.ogs` and `equiv.ogp`. Point `OATH_PROOFS` at the directory
-   containing these files and the two envelopes.
-2. With the built `Oath` library on `LEAN_PATH`, compile `Replay`,
-   `ChunkReplay` and `MachineReplay` into the consumer's build directory.
-   The last unit reads the machine library from this comparison.
-3. Use `oathGraph% "equiv"` and `oathBir% "name"` in the consumer's
-   Lean modules. Establish `GraphDerivable` via `OathKernel.Dependent.replay`.
-4. Choose `Oath.BIR.Generic.Recursion.Comparison` independently, including both names and
+   as `equiv.oks` and `equiv.okp`.
+2. Decode `equiv.oks` and replay `equiv.okp` with [KernelWire](Oath/BIR/KernelWire.lean),
+   which establishes `Oath.GraphDerivable` via `OathKernel.Dependent.replay_derives`.
+3. Choose `Oath.BIR.Generic.Recursion.Comparison` independently, including both names and
    admission witnesses. Prove `claim.left.Interprets D S` for the shared
    mathematical specification and reduce `validateRecursivePair claim left right budget graph`
-   to `true`. Apply `checked_recursive_equiv` as in
-   [equiv_adequate](LoopSemantics.lean). A changed proof may need new
-   reduction boundaries and fuel counts even when the specification
-   and programs stay fixed.
+   to `true`, then apply `checked_recursive_equiv`.
 
 ### Fault controls
 
@@ -829,82 +775,24 @@ universally in the candidate proof. It uses short machine observations
 and the general adequacy results, independently of any large reduction
 showing acceptance of a particular faulty proof.
 
-The optional scalar reductions go further for six concrete controls.
 The omitted guard case keeps the actual `double` graph dependencies and
 replaces just the root tables. The native test checks the [fixture](Checks/guard-fault.hex)
-with normalized labels. [Lean](Checks/Translator.lean) restores the
-labels from the current graph and the [test writer](Checks/Graph.lean)
-recomputes the identities and checksums for both standalone CLIs.
-`guard_fault_refused` proves standalone acceptance, the missing guard, independent
-rejection and the differing computation at `2^62`. That overflow lies
-outside the pinned domain. `branch_fault_refused` proves that swapping
-the entry successors denies the midpoint admission witness and rules out
-validation of **any** accepted module for the altered envelope.
+with normalized labels, and [Translator](Checks/Translator.lean) restores the
+labels from the current graph. `Refusal.guard_refused` and
+`Refusal.branch_refused` prove universal refusal across all accepted derivations
+without relying on legacy standalone replay scripts.
 
-Four more proofs in [FaultReplay](FaultReplay.lean) and
-[CallFaults](CallFaults.lean) demonstrate disagreements inside their
-selected domains. All four test graphs pass standalone Check with
-fresh integrity fields. Lean checks the exact altered roots and proves
-that **every** accepted graph must fail validation for the given
-specification and envelope:
-
-- `mul_fault_refused`: repack the checked addition as multiplication and
-  drop its product guard. At `2^32` the altered run returns `2^64`, while
-  the machine traps on overflow at origin 0.
-- `back_fault_refused`: keep both guards in `repeated` and pass the old
-  accumulator to the continuation. At 1 the altered run returns 0 after
-  two visits. The actual machine returns 2.
-- `rise_fault_refused`: omit the guard on addition to a recursive result.
-  At `2^63-1` the faulty run gives `2^63`; the machine traps at origin 8.
-- `field_fault_refused`: switch the projected component of a returned
-  pair. At 5 the faulty run gives 1; the machine returns 2.
-
-The two [immutable controls](Checks/Immutable.lean) erase a discarded
-load and substitute a different verified helper. On an empty input the
-real load traps at origin 1. On `[0]` the real caller returns 0. Both
-faulty computations predict 1 and both agree with the program at the
-admission witness. `Refusal.read_refused` and `Refusal.call_refused`
-exclude all accepted graphs for the respective bad bindings.
-
-The [six owned controls](Checks/Owned.lean) share two envelopes.
-For `cells`, removing the remainder, store or load guard hides a trap
-at 0, 4 or 2 respectively. Changing the write index at 1 predicts 1
-where the machine returns 0. Reading the old state at 3 predicts 0
-where it returns 1. For `nest`, resetting the array on inner-loop exit
-predicts 0 at 1, while the machine returns 1. The kernel checks these
-observations and universal refusals in both modes. Compiled tests also
-exercise the inferred opcodes and refuse to interpret an inferred gap
-as a checked trap.
-
+The immutable, owned, word, scalar, loop, call, direct-comparison, and
+optimization refusal theorems live in [Refusal](Refusal.lean), quantifying
+universally over matching byte sequences and accepted derivations.
 For the [eight word cases](Checks/WordCases.lean), `Refusal.WordRefusal`
 includes reconstruction of the actual run, the machine outcome, both
 symbolic observations, their disagreement and two universal refusals.
 Every envelope decoding to that program rules out validation of any
 accepted graph for the selected point. Every `faultMatches` success also
-implies validation failure by the changed entry. The [compiled suite](Checks/Words.lean)
-decodes the literal fixtures, checks the faulty pairs, tests one step
-short and exercises all 65,536 byte pairs at each opcode and shift mode.
-It also tests wider words, malformed type tags and guards at the first
-invalid count. [WordReplay](WordReplay.lean) adds kernel proofs of the
-eight literal decoder equations. The faulty graph checks stay compiled.
+implies validation failure by the changed entry.
 
-[Executable controls](Checks/Scalar.lean) check every truncated prefix of
-each envelope, malformed ownership and CFGs, changed specifications and
-definitions, checked traps versus inference gaps, and all 65,536 byte
-pairs for `remaining` (1,891 admitted). [Loop tests](Checks/Loops.lean)
-cover all 256 `countdown` inputs, malformed cuts, simultaneous mixed
-transfers, stale state, nonprogress, and standalone-accepted substitutions with
-unrelated admissions, a different equality or β-expanded library bodies.
-[Call tests](Checks/Calls.lean) cover every `recede` input, nested
-preconditions, signed differences, sibling values, tuple ownership,
-remainder, depth exhaustion, library bodies and substitution roles.
-These tests supplement the universal theorems.
-
-[Direct comparisons](Checks/Direct.lean) and [optimization tests](Checks/Optimization.lean)
-add independent controls. Five `Refusal` results cover two bodies
-that disagree at 3, a trapping reference, a nonterminating reference,
-an incorrect interval or denial branch, and an unsafe read on an empty
-slice. The optimization controls cover:
+The optimization controls cover:
 
 | Fault | Kernel checks in [Refusal](Refusal.lean) |
 |---|---|
@@ -924,37 +812,19 @@ standalone checker accepts the restricted edit and refuses the export.
 
 The Linux release of Lean 4.37.1 includes `leanexport` and the Rust
 checker [nanoda](https://github.com/ammkrn/nanoda_lib) 0.4.31. CI pins
-both binaries by SHA-256 inside the pinned toolchain. `--external` runs
-[External.lean](External.lean) after a clean build. It exports the theorems
-named in `Audit.lean` and `Refusal.lean`.
-`--full-artifacts` adds the 32 from
-`KernelReplay.lean`, 12 from `ScalarReplay.lean`, five from `LoopReplay.lean`,
-nine from `LoopSemantics.lean`, four from `FaultReplay.lean`, 16 from
-the five recursion units, `views_graph_checked` from `ViewReplay.lean`
-and eight byte-level checks from `WordReplay.lean`. The export
-includes their types, proof bodies and transitive dependencies, including those
-from Lean's library. The checker starts without the project's imported
-environment.
+both binaries by SHA-256 inside the pinned toolchain. `--external` runs [External.lean](External.lean) after a clean build. It
+exports the theorems named in `Audit.lean` and `Refusal.lean` together with
+their types, proof bodies and transitive dependencies, including those from
+Lean's library. The checker starts without the project's imported environment.
 
 The driver requires `nanoda` to find every named theorem. The pure Lean
 [`oath-inventory`](Inventory.lean) reads the export independently of
 `nanoda`'s printed output. It verifies the tool identities, selected
 names, statement and dependency digests, and exact axiom sets against
-[`theorems.tsv`](theorems.tsv). Its 3,764 pinned rows comprise
-3,448 constructive roots, 229 additional default roots and 87 further
-artifact roots. `External.lean` invokes `oath-inventory MODE CONFIG EXPORT BIN_DIR`
-with `constructive`, `aggregate` or `full`. The constructive export permits only
-`propext` and `Quot.sound`. The aggregate export must fail under this
-restriction and pass when `Classical.choice` is also allowed.
-The optional artifact roots are checked against the same inventory.
-
-The inventory includes literal BIR bytes when they appear in a theorem
-statement. Moving from v32 to v33 changes byte 4 in nine such inputs:
-the [scalar assertion](Checks/source/check-bir.hex) and eight [word
-examples](Checks/words). This changes the statement fingerprints of
-`Refusal.source_scalar_wire`, eight [word refusals](Refusal.lean) and
-their eight [linked replays](WordReplay.lean). The input values and
-expected outcomes stay the same.
+[`theorems.tsv`](theorems.tsv). All pinned rows are constructive (`C`),
+permitting strictly `propext` and `Quot.sound` (zero `Classical.choice`,
+zero `sorryAx`). The `External.lean` driver also verifies that `nanoda`
+rejects stock `Nat.strongRecOn` because it depends on `Classical.choice`.
 
 Supplying a proof directory enables compiled artifact checks without
 changing the default export. This cross-check still depends on the
@@ -984,7 +854,7 @@ Acceptance requires a sandboxed result, matching statements, the axiom
 check with only `propext` and `Quot.sound` permitted, and successful
 reports from Lean default, Lean paranoid, `lean4lean`, `nanoda`,
 `con-leche` and `con-ron`. This covers the 32 named statements. The
-full inventory uses the separate `--external --full-artifacts` workflow.
+full inventory uses the separate `--external` workflow.
 
 ## Test correspondence
 
@@ -999,138 +869,19 @@ changing a rule.
 | [rewrite](../kernel/core/convert.blood) | [Rewrite](Oath/Rewrite.lean) | Blood stores arguments in application order, Lean in reverse order. Protect locals, lift each selected replacement under crossed binders and lower outer indices by the batch length. Absolute globals never shift. |
 | [weak and reduce](../kernel/core/convert.blood) | [Weak](Oath/Weak.lean), [Reduction](Oath/Reduction.lean) | β and transparent δ, then constructor computation at exact arity. Use the `Cons` predecessor and tail, leave the eliminator's parameter intact, preserve the motive level. Constructor parameters ignored in computation are constrained during typing. |
 | [identical and equal](../kernel/core/convert.blood) | [Equal](Oath/Equal.lean) | Compare syntax, try common-callee congruence, fall back on head reduction after a mismatch. Exhaustion aborts even a speculative comparison. Neither function nor pair η is available. |
-| [module](../kernel/core/module.blood), [certificate](../kernel/core/certificate.blood) | [Module](Oath/Module.lean), [Frame](Oath/Frame.lean) | Aggregate budget includes statements, definitions and proofs. The proof stream is ordered. Expose a slot only after checking type formation and inhabitance in the preceding prefix. |
-| [graph](../kernel/core/graph.blood), [graph framing](../proof/graph.blood) | [Graph](Oath/Graph.lean), [GraphFrame](Oath/GraphFrame.lean) | Derive visibility from dependency order. Check every module once, verify nested identities, and return unused module allowance to the graph balance. |
+| [module](../kernel/core/module.blood), [graph framing](../proof/graph.blood) | [KernelWire](Oath/BIR/KernelWire.lean), [Bridge](OathKernel/Dependent/Bridge.lean) | `OKS1`/`OMS1` identities, `OKP1` header/SHA-256, Codec C/D expansion, `OKC1` `pinDigest`/mask check, and `OathKernel.Dependent.replay` into `_root_.Oath.GraphDerivable`. |
 
 Blood compares some arena indices directly and truncates scratch space.
 Lean represents the same syntax with immutable terms, ticks once per
 declaration as well as during traversal, and uses a separate recursion
 bound per operation. In particular a chain of head reductions consumes
 Lean recursion depth while Blood can iterate at one depth. Both can
-refuse a derivable input. The tests below compare outcomes on a fixed
-corpus; no implementation equivalence theorem is assumed.
+refuse a derivable input.
 
-The [test writer](Checks/Runner.lean) constructs OCS/OCP bytes independently
-of the reader. Both CLIs get the same files, including damaged checksums and
-freshly reframed mutations. The harness checks exit code, verdict and refusal
-stage, then requires byte-for-byte round trips for every decoded pair.
-The [suite](Tests.lean) checks exact Lean fuel and one less for each genuine
-pair, including `index`. For `counter_index` it also requires acceptance
-at 1,100,000 ticks and limits measured cost to 976,000. The three
-`counter_*` modules contain valid
-refutations. For each of the 13 mistaken claims the suite cites the earlier
-observation as its proposed proof, recomputes both digests, requires a
-conversion mismatch with fuel left, and checks rejection by both CLIs.
-
-| Blood tests in [`kernel/core`](../kernel/core) | Lean counterpart |
-| --- | --- |
-| `adversarial_tests` | `rawTests`: both Π maxima, Σ and Id formation, Boolean and list branches at both levels, based J, large Nat/Vec motives, sharing across domains and depths, all seven invalid edges plus index 128 in all three table roles. |
-| `computation_tests` | [Computation](Checks/Computation.lean): predecessor and recursive result, head/tail/recursive list fields, vector step indices and seventh application, large eliminations, projections and substitution across two dependent binders. |
-| `spine_tests` | [Computation](Checks/Computation.lean): open arguments at arities 1, 2, 6, 7, 8, 12, 16 and 17, lifting and cutoff, partial and extra applications, dependent arguments, intervening computation, opacity and exact fuel. A discarded `walk(capacity(16))` stays unevaluated but must type-check. |
-| `conversion_tests` | [Conversion](Checks/Conversion.lean): the same 128 generated pairs at seed 27483. Check the digest of all 1,833 draws, infer both types, compare optimized and uncached descent, then replay each as a closed equality. There are 65 matches and 63 mismatches. |
-| `framing_tests` | [Framing](Checks/Framing.lean): minimal encodings, overlong fields, truncations, malformed tags, checksums, all 256 byte values in both identifier positions, UTF-8, duplicates, maximum length and full transparent prefix with β/δ. |
-| `module_tests` | Ordered witnesses, transparent and opaque aliases, equivalent but changed goals, proof count, 512 declarations, mixed prefix with exactly 32,762 proof nodes and one more. |
-| `check_tests` | All 25 signatures, universes through explicit `U 31`, scope, self-application, capture, depth, gas and dependent projections. Blood's arena rollback and peak live nodes are specific to its implementation. |
-| `graph_tests`, [graph budget tests](../integration/graph_budget_tests.blood) | [Graph](Checks/Graph.lean): independent writer, repaired nested frames, reversed imports, sibling slots, cross-module witness shifts, indirect opaque `Nat` witnesses `0` and `1`, and graph resource limits. |
-
-The Blood 0.0.28 conversion test and its Lean counterpart agree on all
-1,833 draws. Their byte sequence has SHA-256
-`77647ecc4353f95f68d2d41bc91a711df1204e5da42f35f3021f86f7b9a2263a`.
-The 18 mathematical pairs still match the 0.2.0 checksums byte for byte.
-All ten mathematical graphs match the [graph checksums](../integration/graphs.sha256).
-The local 0.8.0 archive uses BIR v33. Its 56 mathematical files match
-the pinned digests. The 31 linked pairs carry program identities in
-`entry_`, `live_` or `equiv_` labels. The [verification report](../docs/PROGRESS.md#build-history-and-replay)
-records the build identities and Replay results.
-
-The two midpoint modules each have 128 declarations with 83 proofs.
-Their measured Lean costs are 159,716 and 162,836 ticks respectively.
-`remaining` has 127 declarations, 82 proofs and costs 215,708 ticks.
-The scan has 234 declarations, 168 proofs and costs 400,667 ticks.
-The [scalar countdown](../examples/countdown.proof) has 221 declarations,
-158 proofs and costs 318,988 ticks. The [recursive contract](../examples/recede.proof)
-has 242 declarations, 166 proofs and costs 567,732 ticks.
-`index` (282 declarations, 169 proofs, 895,940 ticks) and `counter_index`
-(289 declarations, 171 proofs, 928,867 ticks) are checked by the standalone
-executable and differential tests. Both are outside the 13 literal kernel
-reductions. See [measurements](../docs/BENCHMARKS.md) for Blood costs
-and the [optional circuit tests](../prover/README.md#measured-limits)
-for examples where the checkers exhaust fuel at different sizes.
-
-### Graph replay
-
-The ten mathematical graphs and 25 linked graphs run through both
-compiled checkers. These are deterministic counts from `bloath proof
-bench math/NAME.proof --dag --json`, the [linked reports](../docs/OATHS.md#check-a-substitution)
-for the implementations and comparisons, and [graphCorpus](Checks/Graph.lean). Conversion is included
-in Blood fuel.
-
-| Root | Modules | Declarations | Nodes | Blood fuel | Conversion | Peak Blood nodes | Lean fuel |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| `unsigned` | 6 | 82 | 4,846 | 109,121 | 97,899 | 2,250 | 118,376 |
-| `mergesort` | 8 | 107 | 9,137 | 214,233 | 190,901 | 4,839 | 219,544 |
-| `index` | 22 | 282 | 28,595 | 861,564 | 778,892 | 11,615 | 895,940 |
-| `examples` | 23 | 291 | 28,959 | 870,736 | 787,198 | 11,615 | 905,541 |
-| `combined` | 27 | 365 | 33,502 | 961,066 | 867,436 | 11,615 | 1,003,600 |
-| `compute` | 14 | 169 | 18,574 | 852,466 | 637,682 | 5,951 | 1,079,494 |
-| `transfer` | 16 | 230 | 15,524 | 299,053 | 262,483 | 5,265 | 320,650 |
-| `views` | 25 | 394 | 33,924 | 873,570 | 777,050 | 11,464 | 923,175 |
-| `primes` | 15 | 235 | 17,610 | 437,839 | 383,781 | 5,277 | 475,342 |
-| `words` | 15 | 235 | 17,272 | 380,525 | 337,593 | 5,552 | 407,692 |
-| `double` | 4 | 210 | 14,785 | 301,762 | 258,592 | 4,686 | 333,995 |
-| `repeated` | 6 | 236 | 16,867 | 366,407 | 317,431 | 5,830 | 402,754 |
-| `equiv` | 8 | 239 | 17,409 | 379,502 | 328,196 | 5,830 | 417,621 |
-| `bisect` | 8 | 265 | 18,633 | 406,394 | 356,232 | 6,644 | 444,367 |
-| `split` | 8 | 267 | 18,653 | 422,157 | 371,901 | 6,680 | 458,461 |
-| `bisect-split` | 11 | 280 | 20,317 | 498,173 | 443,591 | 7,421 | 539,899 |
-| `trial` | 9 | 303 | 25,350 | 913,695 | 794,333 | 8,976 | 1,026,501 |
-| `sieve` | 12 | 341 | 30,124 | 1,089,628 | 945,380 | 10,792 | 1,222,766 |
-| `packed` | 17 | 415 | 40,979 | 2,235,877 | 1,985,605 | 16,608 | 2,504,497 |
-| `trial-packed` | 21 | 442 | 45,252 | 2,583,224 | 2,311,000 | 17,766 | 2,873,547 |
-| `direct-trial` | 8 | 300 | 25,272 | 1,131,444 | 1,000,974 | 9,008 | 1,250,664 |
-| `direct-packed` | 19 | 441 | 42,841 | 2,482,550 | 2,225,868 | 16,993 | 2,761,830 |
-| `guarded-trial` | 9 | 302 | 25,962 | 1,033,616 | 905,272 | 8,938 | 1,160,175 |
-| `guarded-packed` | 21 | 447 | 44,158 | 2,486,418 | 2,227,672 | 17,539 | 2,765,716 |
-| `prime-reference` | 8 | 300 | 25,463 | 1,045,880 | 919,170 | 8,867 | 1,171,372 |
-| `prime-count` | 20 | 444 | 43,359 | 2,528,336 | 2,268,170 | 17,199 | 2,819,775 |
-| `lower` | 10 | 440 | 42,451 | 1,340,937 | 1,200,953 | 15,461 | 1,431,431 |
-| `lower_alt` | 10 | 440 | 42,275 | 1,334,933 | 1,196,387 | 15,461 | 1,425,064 |
-| `lower_swap` | 13 | 447 | 44,159 | 1,387,621 | 1,242,317 | 16,167 | 1,480,384 |
-| `upper` | 10 | 440 | 42,451 | 1,336,419 | 1,196,435 | 15,429 | 1,424,159 |
-| `upper_alt` | 10 | 440 | 42,275 | 1,330,415 | 1,191,869 | 15,429 | 1,417,792 |
-| `upper_swap` | 13 | 447 | 44,159 | 1,383,103 | 1,237,799 | 16,167 | 1,473,112 |
-| `first_diff` | 6 | 415 | 37,096 | 1,045,589 | 929,699 | 13,014 | 1,117,087 |
-| `total` | 8 | 418 | 38,188 | 1,010,297 | 895,285 | 12,630 | 1,073,612 |
-| `export-search` | 8 | 418 | 38,188 | 1,010,297 | 895,285 | 12,630 | 1,073,612 |
-
-For each pair the tests check exact Lean fuel, fail one tick below it and
-reject an ill-typed imported proof with all integrity fields recomputed.
-The tests also replace `squares_million`, the private bound `sum_ok`,
-the loop induction and substitution proofs, each linked entry and
-admission, and the final equality with `Zero`, recomputing every integrity
-field. Both checkers reject each mutation at the affected declaration.
-The prime and word tests target the mathematical graphs, the individual
-algorithms and their comparisons, including the direct, guarded and
-`requires` examples. They cover both write laws, the skip rule, bit positions,
-shift bounds, loop progress and both sides of the comparison. The
-three-module graph in `stride.ocv` costs 417,306 Lean ticks, and the
-five-module graph in `mask.ocv` costs 537,609. Each fails one tick below.
-`direct-mask.ocv` carries the eight-module `direct-trial` proof of
-reference totality. [Direct](Checks/Direct.lean) checks both observations
-at 9 and rejects altered inputs, results and proof bindings.
-With `--full-artifacts`, `unsigned` and `double` also have literal graph reductions in
-`KernelReplay.lean`, `repeated` and `equiv` in `LoopReplay.lean`, and
-`bisect`, `split` and `bisect-split` in `CallReplay.lean` and `PairReplay.lean`.
-The [million-input computation](../math/compute.proof) uses compiled replay.
-The separate reversed diamond is a synthetic example.
-
-Lean checks the 65,536-node limit for the serialized terms live at each
-declaration: start with 180 signature nodes, add each statement and body,
-then drop opaque bodies from the count. The formal environment retains
-their witnesses for the consistency proof. Lean uses immutable terms for
-synthesis and conversion; this count excludes their scratch allocations.
-Blood measures and limits its actual term arena, including scratch.
-Neither count bounds the whole process's heap or resident memory.
+The [test suite](Tests.lean) exercises `OathKernel.GraphCheck.checkGraph`,
+`OathKernel.Codec.checkCompact`, `OathKernel.Cert.decode_cert`, `OKS1`/`OKP1`,
+forged `OKC1` payload rejection, `OCV1` contract counterexamples, BIR, Source,
+Wasm, x86-64, and fresh/cached ground-replay suites.
 
 ## Boundary
 
@@ -1152,10 +903,5 @@ checks supported source lowering and the selected linked bytes directly.
 It proves no general correctness result for LLVM, the linker, execution
 engines, operating systems or hardware. The [installation and caller
 conditions](../docs/PROGRESS.md#what-you-trust) must hold on the actual platform.
-Checking the graph extracted from an OCV2 or OCV3 record establishes the
-mathematical pointwise statements. The [independent validation](Checks/Counter.lean)
-also checks the chosen point and failure against decoded `Report` or
-`Library` bytes respectively. A direct OCV2 instead carries the reference
-self-comparison and requires observing both linked programs.
-[Blood's counterexample Replay](../kernel/RULES.md#scalar-oath-counterexamples)
-remains responsible for the implementation digest and source locations.
+Legacy embedded-graph `OCV2`/`OCV3` formats were removed; `OCV1` contract
+counterexamples remain supported.
