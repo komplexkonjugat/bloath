@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Blood Oath: every promise has a proof, written in Blood</title>
+  <title>BlOath: every promise has a proof, written in Blood</title>
   <meta name="description" content="Formal verifier and 704-line zero-dependency dependent-type proof kernel written in Blood. Review the simple version, optimize it beyond recognition, keep the original guarantee.">
   <meta name="theme-color" content="#090909">
-  <meta property="og:title" content="Blood Oath: formal verifier for Blood">
+  <meta property="og:title" content="BlOath: formal verifier for Blood">
   <meta property="og:description" content="Every promise has a proof, written in Blood. 704-line proof kernel, millisecond portable certificates, verified algorithm substitution, proof-directed check removal, Lean 4 + nanoda soundness proofs.">
   <meta property="og:type" content="website">
-  <meta property="og:url" content="https://blood-oath.bloodpkgs.org/">
-  <meta property="og:image" content="https://blood-oath.bloodpkgs.org/card.png">
+  <meta property="og:url" content="https://www.bloath.dev/">
+  <meta property="og:image" content="https://www.bloath.dev/card.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta name="twitter:card" content="summary_large_image">
@@ -61,14 +61,14 @@
   </div>
 
   <header class="hero">
-    <a class="wordmark" href="./" aria-label="Blood Oath">
-      <span class="wordmark-text">Blood</span><span class="wordmark-gap" aria-hidden="true"></span><img class="wordmark-o" src="./logo.png?v=76c6334306" width="101" height="124" alt="O"><span class="wordmark-text">ath</span>
+    <a class="wordmark" href="./" aria-label="BlOath">
+      <span class="wordmark-text">Bl</span><img class="wordmark-o" src="./logo.png?v=76c6334306" width="101" height="124" alt="O"><span class="wordmark-text">ath</span>
     </a>
 
     <p class="deck">every promise has a proof, written in Blood.</p>
 
     <p class="lead">
-      review the simple version. optimize it beyond recognition. keep the original guarantee. Blood Oath is a formal verifier for <a href="https://blood-lang.org">Blood</a>: tests check examples; Blood Oath checks that a function finishes safely and returns the promised result <b>on every permitted input</b>.
+      review the simple version. optimize it beyond recognition. keep the original guarantee. BlOath is a formal verifier for <a href="https://blood-lang.org">Blood</a>: tests check examples; BlOath checks that a function finishes safely and returns the promised result <b>on every permitted input</b>.
     </p>
 
     <p class="links">
@@ -81,10 +81,6 @@
 
     <p class="caveat">
       <b>experimental, unaudited pre-alpha software.</b> version <code>0.7.6</code> targets <a href="https://github.com/anomalyco/blood/tree/v0.0.28">Blood 0.0.28</a>. proofs cover compiled Blood IR; source lowering and LLVM/WebAssembly code generation remain <a href="#trust">outside the formal proof</a>.
-    </p>
-
-    <p class="aside">
-      does all this dependent type theory talk confuse you because you just wanted an auth library? you're probably looking for <a href="https://oath.bloodpkgs.org">oath.bloodpkgs.org</a> (<a href="https://github.com/baronunread/blood-oath">baronunread/blood-oath</a>).
     </p>
   </header>
 
@@ -107,7 +103,7 @@
 
         <h3>why oath?</h3>
         <p>types, ownership and effects rule out whole classes of crashes and unmanaged side effects, while unit tests sample individual inputs. neither proves that an optimized implementation preserves the behavior of a simple reference across its entire input domain.</p>
-        <p>Blood Oath lets you review a simple reference once, pin it as an <a href="https://github.com/komplexkonjugat/blood-oath/blob/main/docs/OATHS.md">oath</a> in <code>oath.lock</code>, and let humans or coding agents optimize it beyond recognition. it checks a formal proof from scratch in pure Blood without a solver or Lean, and automatically strips proven-redundant runtime checks from native and WebAssembly builds.</p>
+        <p>BlOath lets you review a simple reference once, pin it as an <a href="https://github.com/komplexkonjugat/blood-oath/blob/main/docs/OATHS.md">oath</a> in <code>oath.lock</code>, and let humans or coding agents optimize it beyond recognition. it checks a formal proof from scratch in pure Blood without a solver or Lean, and automatically strips proven-redundant runtime checks from native and WebAssembly builds.</p>
       </div>
     </section>
 
@@ -167,7 +163,7 @@
 }</code></pre>
 
         <h3>3. write the untrusted proof</h3>
-        <p>ask Blood Oath for the exact goal with <code>blood-oath goals prime</code>. Blood Oath proves many bounds, overflow and contract checks automatically, while deeper algorithmic rewrites like this sieve take an explicit argument written by you or an agent in <a href="https://github.com/komplexkonjugat/blood-oath/blob/main/docs/PROOFS.md">Blood Oath's proof language</a>. write <a href="https://github.com/komplexkonjugat/blood-oath/blob/main/release-examples/prime/prime_count_efficient.proof"><code>prime/prime_count_efficient.proof</code></a> beside <code>prime_count_efficient.blood</code>; all proof files are untrusted and checked from scratch in <code>oath.core</code>:</p>
+        <p>ask BlOath for the exact goal with <code>blood-oath goals prime</code>. BlOath proves many bounds, overflow and contract checks automatically, while deeper algorithmic rewrites like this sieve take an explicit argument written by you or an agent in <a href="https://github.com/komplexkonjugat/blood-oath/blob/main/docs/PROOFS.md">BlOath's proof language</a>. write <a href="https://github.com/komplexkonjugat/blood-oath/blob/main/release-examples/prime/prime_count_efficient.proof"><code>prime/prime_count_efficient.proof</code></a> beside <code>prime_count_efficient.blood</code>; all proof files are untrusted and checked from scratch in <code>oath.core</code>:</p>
         <pre class="box"><code><span class="cm">$ blood-oath goals prime</span>
 
 import loops
@@ -198,7 +194,7 @@ attach entry := fn(n,h) =&gt;
         <p><code>blood-oath build</code> verifies reachable <code>@oath</code> and pinned functions (and the functions they call), strips every proven-redundant check from them automatically, and leaves unrelated functions untouched (requires Clang and LLD, plus <code>wasm-ld</code> for WebAssembly):</p>
         <pre class="box"><code>blood-oath build prime --release --explain -o prime.so
 blood-oath build prime --target wasm32-unknown-unknown --release --explain -o prime.wasm</code></pre>
-        <p>before emitting <code>prime.so</code> or <code>prime.wasm</code>, Blood Oath re-verifies the proof, confirms the entry <code>requires</code> clause still traps out-of-range callers, and validates all three removed checks together in compiled BIR: both sieve read bounds checks and the overflow check on <code>count += 1</code>. to compare a baseline and optimized build side by side, run <code>blood-oath build prime --release --compare dist-native --explain</code> (or <code>blood-oath prove prime --opt-site 0.8.13 --opt-out dist-native</code> for one edit at a time). always benchmark: removing a proven-redundant check shrinks the emitted code, yet can either speed up or slow down a native binary depending on code layout (see our <a href="https://github.com/komplexkonjugat/blood-oath/blob/main/docs/BENCHMARKS.md#proof-directed-optimization">local runs</a>).</p>
+        <p>before emitting <code>prime.so</code> or <code>prime.wasm</code>, BlOath re-verifies the proof, confirms the entry <code>requires</code> clause still traps out-of-range callers, and validates all three removed checks together in compiled BIR: both sieve read bounds checks and the overflow check on <code>count += 1</code>. to compare a baseline and optimized build side by side, run <code>blood-oath build prime --release --compare dist-native --explain</code> (or <code>blood-oath prove prime --opt-site 0.8.13 --opt-out dist-native</code> for one edit at a time). always benchmark: removing a proven-redundant check shrinks the emitted code, yet can either speed up or slow down a native binary depending on code layout (see our <a href="https://github.com/komplexkonjugat/blood-oath/blob/main/docs/BENCHMARKS.md#proof-directed-optimization">local runs</a>).</p>
       </div>
     </section>
 
@@ -206,7 +202,7 @@ blood-oath build prime --target wasm32-unknown-unknown --release --explain -o pr
       <div>
         <span class="sec-num">03</span>
         <h2>when something goes wrong</h2>
-        <p>Blood Oath catches several distinct categories of failure, from logic bugs in the implementation to invalid proofs, tampered locks and uncovered entry points.</p>
+        <p>BlOath catches several distinct categories of failure, from logic bugs in the implementation to invalid proofs, tampered locks and uncovered entry points.</p>
       </div>
       <div>
         <div class="box-head">
@@ -222,7 +218,7 @@ $ blood-oath replay prime example.prime_count_efficient mask.ocv</span>
   expected    4 (checked)
   observed    5
   at          prime/prime_count_efficient.blood in example.prime_count_efficient</code></pre>
-        <p>inputs through 8 still work. at 9 the sieve marks the bit for 3 after counting it, leaving 9 unmarked. using the reference termination proof saved by <code>pin</code>, Blood Oath finds and replays the counterexample automatically in Blood's evaluator.</p>
+        <p>inputs through 8 still work. at 9 the sieve marks the bit for 3 after counting it, leaving 9 unmarked. using the reference termination proof saved by <code>pin</code>, BlOath finds and replays the counterexample automatically in Blood's evaluator.</p>
 
         <div class="box-head">
           <span>missing entry check: drop requires n &lt;= 10_000_000</span>
