@@ -7,7 +7,8 @@ namespace oath
 // matching layout establishes the nominal identity of std.Vec.
 priv fn pin_problem(text: str, index: Option<u64>, why: str) -> Problem {
     let part = if index is .Some(i) { "parameter ${i+1}" } else { "result" }
-    let bad = Problem { why: "unsupported pin $part: $why" }
+    let missing: Missing = if index is .Some(i) { .Parameter(i+1,"") } else { .Result("") }
+    let bad = Problem { why: "unsupported pin $part: $why", missing: .Some(missing) }
     let tree = blood.parse(text) ?? return bad
     if tree.items.len() != 1 { return bad }
     let .Fn { params, ret, .. } = tree.items[0].kind else { return bad }
@@ -15,10 +16,12 @@ priv fn pin_problem(text: str, index: Option<u64>, why: str) -> Problem {
         if i >= params.len() { return bad }
         params[i].span
     } else {
-        if ret is .None { return Problem { why: "unsupported pin result (): $why" } }
+        if ret is .None { return Problem { why: "unsupported pin result (): $why", missing: .Some(.Result("()")) } }
         tree.types[(ret ?? return bad).index()].span
     }
-    Problem { why: "unsupported pin $part `${text[span.lo.to_u64()..span.hi.to_u64()]}`: $why" }
+    let spelling = text[span.lo.to_u64()..span.hi.to_u64()].clone()
+    let cause: Missing = if index is .Some(i) { .Parameter(i+1,spelling.clone()) } else { .Result(spelling.clone()) }
+    Problem { why: "unsupported pin $part `$spelling`: $why", missing: .Some(cause) }
 }
 
 priv fn pin_word(ty: compiler.BirTypeNode) -> bool {
@@ -32,14 +35,14 @@ fn structured_entry(u: blood.link.LinkUnit, text: str) -> bool fails { Problem }
     let f = blood.link.decode_unit_body(u) ?? fail Problem { why: "missing selected entry frame" }
     let types = u.unit.types
     if f.params.any(|p| types.get_cloned(p.ty.to_u64()) is .Some(.Slice | .Array | .Struct)) { return true }
-    if f.params.len() == 0 { fail Problem { why: "a scalar pin requires one word parameter; found none" } }
+    if f.params.len() == 0 { fail Problem { why: "a scalar pin requires one word parameter; found none", missing: .Some(.Arity) } }
     let p = f.params[0]
     if p.convention is .Inout { fail pin_problem(text,.Some(0),"mutable scalar parameters are unsupported") }
     if !(types.get_view(p.ty.to_u64()) is .Some(t) && pin_word(t)) {
         fail pin_problem(text,.Some(0),"expected u8, u16, u32, u64 or i64")
     }
     if f.params.len() > 1 { fail pin_problem(text,.Some(1),"a scalar pin requires one parameter; found ${f.params.len()}") }
-    if f.fails is .Some { fail Problem { why: "unsupported pin result: declared failures" } }
+    if f.fails is .Some { fail Problem { why: "unsupported pin result: declared failures", missing: .Some(.Failure) } }
     if !(types.get_view(f.return_type.to_u64()) is .Some(t) && (pin_word(t) || t is .Bool)) {
         fail pin_problem(text,.None,"expected bool, u8, u16, u32, u64 or i64")
     }

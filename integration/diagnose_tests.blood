@@ -1,0 +1,274 @@
+namespace integration
+
+// is_digit_byte from convesoft/zban (f9d4349), lens_pictures_bytes from
+// joshp123/reframe360 (3268767), be16 from Kyza/blxl (429149e). The last
+// declaration is an unselected, deliberately ill-typed control.
+priv const DIAGNOSIS_SOURCE: str = "namespace lab
+@oath
+priv fn is_digit_byte(b: u8) -> bool { b >= '0' && b <= '9' }
+@oath
+pub fn lens_pictures_bytes(lens_px: u64) -> u64 { lens_px * lens_px * 6 }
+@oath
+priv fn be16(data: [u8], at: u64) -> u32 {
+    data[at].to_u32() * 256 + data[at + 1].to_u32()
+}
+fn broken() -> bool { 7u8 }
+"
+
+@timeout(secs: 120)
+test "diagnosis is deterministic and leaves unselected functions, sources and caches alone" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-diagnose")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/lab.blood",DIAGNOSIS_SOURCE)?
+    let cmd = std.sys.command(exe)
+    std.sys.in_dir(mut cmd,dir)
+    cmd.args = ["diagnose","--json","lab.blood"]
+    cmd.env = .Some(["TMPDIR=$dir","BLOOD_OFFLINE=1","BLOOD_CACHE_DIR=$dir/cache","BLOOD_DB=$dir/db"])
+    let out = std.sys.Process.run_status(cmd)?
+    assert out.status is .Code { code: 2 } && out.stderr == ""
+    let again = std.sys.Process.run_status(cmd)?
+    assert again.status == out.status && again.stdout == out.stdout && again.stderr == out.stderr
+    let doc = std.json.Value.parse(out.stdout)?
+    assert doc.get("version")?.as_u64() == .Some(1) && doc.get("error")?.is_null()
+    let rows = doc.get("targets")?
+    assert rows.len() == 3 && !out.stdout.contains("broken")
+    let proved = rows.at(0)?
+    assert proved.get("target")?.as_str() == .Some("lab.is_digit_byte")
+    assert proved.get("verdict")?.as_str() == .Some("PROVED") && proved.get("outcome")?.as_str() == .Some("normal")
+    assert proved.get("pin")?.get("eligible")?.as_bool() == .Some(true)
+    let refuted = rows.at(1)?
+    assert refuted.get("verdict")?.as_str() == .Some("REFUTED") && refuted.get("outcome")?.as_str() == .Some("trap")
+    let v = refuted.get("counterexample")?
+    assert v.get("trap")?.as_str() == .Some("integer_overflow")
+    assert v.get("input")?.at(0)?.get("name")?.as_str() == .Some("lens_px")
+    assert v.get("input")?.at(0)?.get("value")?.as_u64() == .Some(1152921504606846976)
+    assert v.get("at")?.get("line")?.as_u64() == .Some(5) && v.get("at")?.get("column")?.as_u64() == .Some(51)
+    let open = rows.at(2)?
+    assert open.get("verdict")?.as_str() == .Some("UNKNOWN")
+    let goals = open.get("goals")?
+    assert goals.len() == 5
+    for i in 0..5 {
+        let g = goals.at(i)?
+        assert (g.get("id")?.as_str() ?? "").starts_with("lab.blood:8:")
+        assert g.get("at")?.get("expression")?.len() > 0
+        if i < 2 {
+            assert g.get("kind")?.as_str() == .Some("bounds") && g.get("operation")?.as_str() == .Some("LoadPlace")
+            assert g.get("obligation")?.as_str() == .Some("index < length")
+        } else {
+            assert g.get("kind")?.as_str() == .Some("arithmetic")
+            assert g.get("site")?.get("instruction")?.as_u64() == .Some(4+(i-2)*3)
+        }
+    }
+    let excluded = report(exe,dir,["diagnose","lab.blood","broken"],2)?
+    assert excluded.get("targets")?.len() == 0 && excluded.get("error")?.get("kind")?.as_str() == .Some("selection")
+    for flag in ["--cache","--out","--plan-out","--opt-out","--assume"] {
+        let invalid = report(exe,dir,["diagnose","lab.blood",flag.clone(),"dest"],2)?
+        assert invalid.get("error")?.get("kind")?.as_str() == .Some("usage")
+    }
+    assert std.sys.Fs.list(dir)?.len() == 1 && std.sys.Fs.read_text("$dir/lab.blood")? == DIAGNOSIS_SOURCE
+}
+
+@timeout(secs: 120)
+test "diagnosis retains bounds and checked negation in a service specialization" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-diagnose-service")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"lab\", entry: \"lab.main\", caps: [.Stdio] }\n")?
+    // Keep the byte index from be16 and add a service call and a signed result.
+    std.sys.Fs.write_atomic("$dir/lab.blood","namespace lab
+@oath
+fn read(xs: [u8], i: u64, n: i64) -> i64 needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out(\"input\") ?? ()
+    if xs[i] == 0 { return -n }
+    n
+}
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    let xs = [0u8, 1u8]
+    read(xs,0,1).to_u8()
+}
+")?
+    let review = report(exe,dir,["goals",".","read"],2)?
+    let remaining = review.get("safety")?.get("remaining")?
+    assert remaining.len() == 2
+    let row = report(exe,dir,["diagnose",".","read"],2)?.get("targets")?.at(0)?
+    assert row.get("verdict")?.as_str() == .Some("UNKNOWN") && row.get("mode")?.as_str() == .Some("safety")
+    assert row.get("at")?.get("line")?.as_u64() == .Some(3) && row.get("pin")?.is_null()
+    assert row.get("blocker")?.get("reason")? == review.get("reason")?
+    let goals = row.get("goals")?
+    for (i,kind,op,expr) in [(0u64,"bounds","LoadPlace","xs[i]"),(1u64,"arithmetic","IntNegChecked","-n")] {
+        let g = goals.at(i)?
+        assert g.get("kind")?.as_str() == .Some(kind.clone()) && g.get("operation")?.as_str() == .Some(op.clone())
+        assert g.get("at")?.get("expression")?.as_str() == .Some(expr.clone())
+        assert g.get("site")? == remaining.at(i)?.get("site")? && g.get("obligation")? == remaining.at(i)?.get("obligation")?
+    }
+}
+
+@timeout(secs: 120)
+test "diagnosis separates pin failures from local safety and distinguishes declared failures" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-diagnose-pins")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    // Same trellis and bzapfast entries and controls as pin diagnostics,
+    // plus the failing branch of agent-fx-blood (0a6014a).
+    std.sys.Fs.write_atomic("$dir/lab.blood","namespace lab
+        struct App { memory_total_bytes: u64 }
+        @oath fn act_ram_gib(s: App) -> u64 { s.memory_total_bytes >> 30u64 }
+        @oath fn gif_retry_offset(next_offset: Option<u64>) -> Option<u64> { next_offset }
+        @oath fn img_size_label(size: u64) -> str { \"$${size} × $${size}\" }
+        @oath fn tick(n: u64) -> u64 { std.u64.saturating_add(n,1) }
+        @oath fn rounded(n: u64) -> u64 { n.to_f64().to_u64() }
+        struct ToolError { why: str }
+        @oath fn call(name: str, args: str) -> str fails { ToolError } { fail ToolError { why: \"unknown tool $$name\" } }
+    ")?
+    let rows = report(exe,dir,["diagnose","lab.blood"],2)?.get("targets")?
+    assert rows.len() == 6
+    for i in 0..2 {
+        let row = rows.at(i)?
+        assert row.get("verdict")?.as_str() == .Some("PROVED") && row.get("mode")?.as_str() == .Some("safety")
+        assert row.get("outcome")?.as_str() == .Some("unknown") && row.get("blocker")?.is_null()
+        assert row.get("pin")?.get("eligible")?.as_bool() == .Some(false)
+        let b = row.get("pin")?.get("blocker")?
+        assert b.get("kind")?.as_str() == .Some("parameter") && b.get("parameter")?.as_u64() == .Some(1)
+        assert b.get("spelling")?.as_str() == .Some(if i == 0 { "s: App" } else { "next_offset: Option<u64>" })
+    }
+    let result = rows.at(2)?.get("pin")?.get("blocker")?
+    assert result.get("kind")?.as_str() == .Some("result") && result.get("spelling")?.as_str() == .Some("str")
+    let call = rows.at(3)?.get("pin")?.get("blocker")?
+    assert call.get("kind")?.as_str() == .Some("callee") && call.get("callee")?.as_str() == .Some("std.u64.saturating_add")
+    let op = rows.at(4)?.get("pin")?.get("blocker")?
+    assert op.get("kind")?.as_str() == .Some("operation") && op.get("operation")?.as_str() == .Some("Cast")
+    assert (op.get("reason")?.as_str() ?? "").contains("f64")
+    let failure = rows.at(5)?
+    assert failure.get("outcome")?.as_str() == .Some("failure") && failure.get("outcome_basis")?.as_str() == .Some("declared")
+    assert failure.get("counterexample")?.is_null()
+}
+
+@timeout(secs: 120)
+test "diagnosis keeps a missing verification callee separate from a pin parameter refusal" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-diagnose-callee")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    // Expose the second operand of tick so pin admission stops before the callee.
+    std.sys.Fs.write_atomic("$dir/lab.blood","namespace lab
+        @oath fn tick(a: u64, b: u64) -> u64 { std.u64.saturating_add(a,b) }
+    ")?
+    std.sys.Fs.write_atomic("$dir/empty.proof","")?
+    let proof = report(exe,dir,["prove","lab.blood","tick","--proof","empty.proof"],2)?
+    let doc = report(exe,dir,["diagnose","lab.blood","tick","--proof","empty.proof"],2)?
+    let row = doc.get("targets")?.at(0)?
+    assert row.get("verdict")?.as_str() == .Some("UNKNOWN") && row.get("pinned")?.as_bool() == .Some(false)
+    let blocker = row.get("blocker")?
+    assert blocker.get("kind")?.as_str() == .Some("callee") && blocker.get("callee")?.as_str() == .Some("std.u64.saturating_add")
+    assert blocker.get("reason")? == proof.get("reason")?
+    assert blocker.get("reason")?.as_str() == .Some("missing source for std.u64.saturating_add")
+    let pin = row.get("pin")?.get("blocker")?
+    assert pin.get("kind")?.as_str() == .Some("parameter") && pin.get("parameter")?.as_u64() == .Some(2)
+    assert pin.get("spelling")?.as_str() == .Some("b: u64") && pin.get("reason")? != blocker.get("reason")?
+}
+
+@timeout(secs: 120)
+test "contract diagnosis follows the consumer attachment and reports its first different subtree" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-diagnose-attachment")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/lab.blood",DIAGNOSIS_SOURCE)?
+    let ok = report(exe,dir,["diagnose","lab.blood","is_digit_byte"],0)?.get("targets")?.at(0)?
+    let template = report(exe,dir,["goals","lab.blood","is_digit_byte"],0)?
+    assert ok.get("subject")? == template.get("subject")?
+    let goals = ok.get("goals")?
+    assert goals.len() == 2
+    for (i,role) in [(0u64,"entry"),(1u64,"live")] {
+        assert goals.at(i)?.get("id")?.as_str() == .Some("lab.blood:3:1#$role")
+        let statement = goals.at(i)?.get("obligation")?.as_str() ?? ""
+        assert statement.starts_with("theorem ${role}_") && (template.get("goals")?.as_str() ?? "").contains(statement)
+    }
+    let skeleton = ok.get("skeleton")?.as_str() ?? ""
+    assert skeleton == "attach entry := ?\nattach live := ?\n"
+    std.sys.Fs.write_atomic("$dir/is_digit_byte.proof",skeleton)?
+    let hole = report(exe,dir,["prove","lab.blood","is_digit_byte"],2)?
+    assert hole.get("diagnostic")?.get("code")?.as_str() == .Some("hole")
+    let bad = skeleton.replace("entry := ?","entry := fn(b) => let z: b == Succ(b) = refl; ?")
+    std.sys.Fs.write_atomic("$dir/bad.proof",bad)?
+    let r = report(exe,dir,["diagnose","lab.blood","is_digit_byte","--proof","bad.proof"],2)?.get("targets")?.at(0)?
+    let check = report(exe,dir,["prove","lab.blood","is_digit_byte","--proof","bad.proof"],2)?
+    assert r.get("verdict")?.as_str() == .Some("UNKNOWN") && r.get("goals")? == goals
+    assert r.get("diagnostic")? == check.get("diagnostic")? && r.get("skeleton")? == ok.get("skeleton")?
+    assert r.get("blocker")?.get("kind")?.as_str() == .Some("goal_mismatch")
+    assert r.get("blocker")?.get("at")?.get("file")?.as_str() == .Some("bad.proof")
+    let diff = r.get("difference")?
+    assert diff.get("path")?.as_str() == .Some("goal.right") && diff.get("truncated")?.as_bool() == .Some(false)
+    assert diff.get("expected")?.as_str() == .Some("Succ(b)") && diff.get("inferred")?.as_str() == .Some("b")
+    assert std.sys.Fs.read_text("$dir/bad.proof")? == bad && std.sys.Fs.read_text("$dir/is_digit_byte.proof")? == skeleton
+    // The checker can also print two terms when it runs out of resources.
+    // That refusal establishes no mismatch.
+    std.sys.Fs.write_atomic("$dir/is_digit_byte.proof",bad.replace("b == Succ(b)","48 == 49"))?
+    let limit = report(exe,dir,["diagnose","lab.blood","is_digit_byte"],2)?.get("targets")?.at(0)?
+    assert limit.get("blocker")?.get("kind")?.as_str() == .Some("proof.limit") && limit.get("difference")?.is_null()
+}
+
+@timeout(secs: 180)
+test "diagnosis reconstructs the pinned ecosystem comparisons and keeps the reference separate from the candidate" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-diagnose-lock")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let root = std.sys.Fs.resolve("release-examples/ecosystem")?
+    for name in ["ilog","frame_samples","slots_of","value_size","varint_len"] {
+        let path = "$root/$name"
+        let lock = std.sys.Fs.read_text("$path/oath.lock")?
+        let entry = std.json.Value.parse(lock)?.get("entries")?.at(0)?
+        let rows = report(exe,dir,["diagnose",path.clone()],0)?.get("targets")?
+        assert rows.len() == 1
+        let r = rows.at(0)?
+        assert r.get("pinned")?.as_bool() == .Some(true) && r.get("mode")?.as_str() == .Some("reference")
+        assert r.get("target")? == entry.get("function")? && r.get("oath_hash")? == entry.get("signature")?.get("oath_hash")?
+        assert r.get("verdict")?.as_str() == .Some("PROVED") && r.get("goals")?.len() == 1
+        assert r.get("goals")?.at(0)?.get("id")?.as_str() == .Some("$name.blood:5:1#entry")
+        let draft = r.get("skeleton")?.as_str() ?? ""
+        assert draft == "import loops\nattach entry := ?\n"
+        if name != "varint_len" { continue }
+        for f in std.sys.Fs.list(path)? { let _ = std.sys.Fs.copy_file("$path/${f.name}","$dir/${f.name}")? }
+        std.sys.Fs.write_atomic("$dir/draft.proof",draft)?
+        let hole = report(exe,dir,["prove",".","pb_varint_len","--proof","draft.proof"],2)?
+        assert hole.get("diagnostic")?.get("code")?.as_str() == .Some("hole")
+        let src = std.sys.Fs.read_text("$dir/varint_len.blood")?.replace("@oath\n","")
+        std.sys.Fs.write_atomic("$dir/varint_len.blood",src.replace("1 + (((x","2 + (((x"))?
+        let next = report(exe,dir,["diagnose","."],1)?.get("targets")?.at(0)?
+        assert next.get("pinned")?.as_bool() == .Some(true) && next.get("marked")?.as_bool() == .Some(false)
+        assert next.get("verdict")?.as_str() == .Some("REFUTED") && next.get("outcome")?.as_str() == .Some("normal")
+        assert next.get("oath_hash")? == r.get("oath_hash")? && next.get("subject")? != r.get("subject")?
+        let v = next.get("counterexample")?
+        assert v.get("expected")?.as_u64() == .Some(1) && v.get("observed")?.as_u64() == .Some(2)
+        assert std.sys.Fs.read_text("$dir/oath.lock")? == lock && !std.sys.Fs.exists("$dir/example.pb_varint_len.ocv")?
+        // A pin admits one input, so it can retain an unfinished proof.
+        // Rechecking it for a point must refuse the hole at a stable path.
+        std.sys.Fs.write_atomic("$dir/varint_len.blood",src)?
+        std.sys.Fs.write_atomic("$dir/varint_len.proof",draft)?
+        let _ = report(exe,dir,["pin",".","pb_varint_len"],0)?
+        std.sys.Fs.write_atomic("$dir/varint_len.blood",src.replace("1 + (((x","2 + (((x"))?
+        let first = invoke(exe,dir,["diagnose",".","--json"],2)?.stdout
+        assert first == invoke(exe,dir,["diagnose",".","--json"],2)?.stdout
+        let broken = std.json.Value.parse(first)?.get("targets")?.at(0)?
+        assert broken.get("diagnostic")?.get("file")?.as_str() == .Some("oath.lock#proof/varint_len.proof")
+        assert broken.get("blocker")?.get("kind")?.as_str() == .Some("proof.hole")
+        assert broken.get("verdict")?.as_str() == .Some("UNKNOWN") && broken.get("counterexample")?.is_null()
+    }
+}

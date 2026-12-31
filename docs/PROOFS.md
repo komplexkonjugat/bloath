@@ -18,6 +18,24 @@ pinned outside the function, and a proof graph.
 For an example shared by two algorithms, see the [prime library](../math/primes.proof)
 and its use in [trial division and a sieve](PRIMES.md).
 
+## Offline guide
+
+`bloath guide` works with the executable alone, even outside a checkout.
+Use `bloath guide grammar` for the `.proof` grammar, `bloath guide tactics`
+for worked examples, and `bloath guide workflow` for the commands from
+pinning through Replay and build. To find a theorem by name:
+
+```sh
+bloath guide math | grep 'theorem zero_add('
+bloath guide math --json
+```
+
+Add `--json` to any topic for `version: 1`, `topic`, `text` and `modules`.
+The default topic is `overview`. Only `math` populates `modules`, in file
+name order. Each element gives the module `name` and its `theorems` in
+declaration order, including parameter and result types. A file with
+only definitions has an empty list. Unknown topics exit 2.
+
 ## Proof grammar
 
 For optional `.proof` syntax highlighting, see [editors/vscode/](../editors/vscode/README.md)
@@ -511,6 +529,19 @@ approved function and domain, see [oath attachments](OATHS.md#writing-an-attachm
 For a caller with read-only inputs, see [reuse a scalar proof](SLICES.md#reuse-a-scalar-proof)
 and [compare two slices](SLICES.md#compare-two-slices). Both use the same
 proof language and kernel.
+
+For a marked or pinned function, [diagnose](SUPPORT.md#diagnosis-json-v1)
+shows the proof roles with a `skeleton` you can paste into the attachment:
+
+```sh
+bloath diagnose release-examples/ecosystem/ilog ilog --json
+```
+
+The pinned comparison asks for `import loops` and `attach entry := ?`.
+Replace `?` with the whole term, including its lambdas. Compare the
+[completed proof](../release-examples/ecosystem/ilog/ilog.proof), which
+imports more lemmas. To try a draft without replacing that file, pass
+`--proof draft.proof` to `diagnose` or `prove`.
 
 For a named function, `--dump-obligations` prints the statements before
 proof search. The output is a `.proof` template with a `?` for each body.

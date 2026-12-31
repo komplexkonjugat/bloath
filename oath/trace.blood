@@ -109,7 +109,7 @@ priv fn width(m: compiler.BirModule, ty: u32) -> u64 fails { Problem } {
     }
 }
 
-priv fn validate_subset(m: compiler.BirModule, f: compiler.BirFunction) fails { Problem } {
+priv fn validate_subset(m: compiler.BirModule, f: compiler.BirFunction, index: u32) fails { Problem } {
     if !(f.fork_role is .Ordinary) { fail Problem { why: "unsupported fork role" } }
     if f.blocks.len() == 0 { fail Problem { why: "function has no entry block" } }
     if f.needs.len() != 0 || f.fails is .Some || f.wired.len() != 0 || f.uses_arena || f.budget is .Some {
@@ -134,7 +134,9 @@ priv fn validate_subset(m: compiler.BirModule, f: compiler.BirFunction) fails { 
             for inst in block.insts {
                 let (a,b) = compiler.op_defs(inst.op)
                 if a == .Some(i.to_u32()) || b == .Some(i.to_u32()) {
-                    fail Problem { why: "${compiler.bir_op_name(inst.op)}: ${e.why}" }
+                    let op = compiler.bir_op_name(inst.op)
+                    fail Problem { why: "$op: ${e.why}", missing: .Some(.Operation(op)),
+                                   site: .Some(Site { function: index, origin: inst.origin }) }
                 }
             }
         }
@@ -380,8 +382,9 @@ priv fn trace_link(p: Program, m: compiler.BirModule, machine_words: bool = fals
     if p.views { check_views(p,m)? }
     for i in 0..m.functions.len() {
         if p.views { continue }
-        try { validate_subset(m,m.functions[i].function)? } catch {
-            Problem { why } => fail Problem { why, site: .Some(Site { function: i.to_u32(), origin: .None }) }
+        try { validate_subset(m,m.functions[i].function,i.to_u32())? } catch {
+            Problem { why, site, missing } => fail Problem { why, missing,
+                site: .Some(site ?? Site { function: i.to_u32(), origin: .None }) }
         }
     }
     let entry = m.functions[0].function
@@ -463,7 +466,7 @@ priv fn trace_link(p: Program, m: compiler.BirModule, machine_words: bool = fals
                 frame = move next
             } else {
                 try { t.instruction(m,mut frame,inst,at)? } catch {
-                    Problem { why } => fail Problem { why, site: .Some(site) }
+                    Problem { why } => fail Problem { why, site: .Some(site), missing: .Some(.Operation(compiler.bir_op_name(inst.op))) }
                 }
                 if t.values.len() > 65536 { fail Problem { why: "symbolic expression budget exhausted" } }
             }

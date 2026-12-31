@@ -1,0 +1,19 @@
+namespace oath
+
+test "diagnosis locates the first different goal subtree and respects the proof printer limits" {
+    // Contract shape for is_digit_byte from convesoft/zban (f9d4349).
+    let goal = "forall (v0: Nat) -> Correct(True, AnyValue, branch(le(48, v0), returned(bit(True)), returned(bit(False))))"
+    let diff = goal_difference(goal,goal.replace("48","49").replace("False","True"))
+    assert diff.path == "goal.body.arg[2].arg[0].arg[0]"
+    assert diff.expected == "48" && diff.inferred == "49" && !diff.truncated
+    let product = "Vector<Nat, (lens_px * lens_px)> == result"
+    let left = goal_difference(product,product.replace("* lens_px","* result"))
+    assert left.path == "goal.left.arg[1].right" && left.expected == "lens_px" && left.inferred == "result"
+    let hidden = goal_difference("branch(…, True, False)","branch(…, False, False)")
+    assert hidden.truncated && hidden.path == "goal.arg[0]"
+    let long = goal_difference(std.text.repeat("…",100),"Nat")
+    assert long.truncated && long.expected.len <= 160
+    let deep = std.text.repeat("Succ(",40)
+    let end = std.text.repeat(")",40)
+    assert goal_difference("${deep}x$end","${deep}y$end").truncated
+}
