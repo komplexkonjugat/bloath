@@ -46,6 +46,13 @@ test "read all five ecosystem translations" provide {
             assert s.output == 64
             assert s.input == (if example == "frame_samples" { 8 } else { 64 })
             assert (try decode_bir(bir[..bir.len() - 1])).is_err()
+            let artifact = std.sys.Fs.read("$dir/optimized.$ext")?
+            if ext == "wasm" {
+                let w = decode_wasm(artifact, symbol)?
+                assert w.functions[w.entry].ops.len() > 0
+                assert (try decode_wasm(artifact, "missing")).is_err()
+                assert (try decode_wasm(artifact[..artifact.len() - 1], symbol)).is_err()
+            }
         }
     }
 }

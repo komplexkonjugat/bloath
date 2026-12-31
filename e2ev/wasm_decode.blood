@@ -1,0 +1,271 @@
+/// Integer Wasm32. Validate every function's stack, including the
+/// non-selected runtime functions. Retain the structured branch links.
+namespace e2ev
+
+priv struct Signature { args: Vec<u64>, result: u64 }
+@derive(Copy)
+priv struct WasmOp {
+    at: u64, code: u64, imm: u64 = 0
+    link: u64 = 0, height: u64 = 0, result: u64 = 0
+}
+priv struct WasmBody { locals: Vec<u64>, ops: Vec<WasmOp> }
+pub struct Wasm {
+    types: Vec<Signature>, indices: Vec<u64>, functions: Vec<WasmBody>
+    entry: u64, pages: u64 = 0
+}
+
+priv fn wasm_type(mut r: Reader, d: [u8]) -> u64 fails { Refusal } {
+    let at = r.at
+    let ty = byte(mut r, d)?
+    if ty == 127 { return 32 }
+    if ty == 126 { return 64 }
+    fail problem(d, .Wasm, at, "non-integer type")
+}
+
+priv fn read_types(mut r: Reader, d: [u8], mut w: Wasm) fails { Refusal } {
+    let n = bounded(mut r, d, 257)?
+    for _ in 0..n {
+        want(mut r, d, 96)?
+        let argc = bounded(mut r, d, 33)?
+        let args: Vec<u64> = []
+        for _ in 0..argc { args.push(wasm_type(mut r, d)?) }
+        let ret = bounded(mut r, d, 2)?
+        let result = if ret == 1 { wasm_type(mut r, d)? } else { 0u64 }
+        w.types.push(Signature { args: move args, result })
+    }
+}
+
+priv fn limits(mut r: Reader, d: [u8]) -> u64 fails { Refusal } {
+    let has_max = bounded(mut r, d, 2)?
+    let initial = bounded(mut r, d, 65537)?
+    if has_max != 0 {
+        let maximum = bounded(mut r, d, 65537)?
+        require(r, d, maximum >= initial, "reversed limits")?
+    }
+    initial
+}
+
+priv fn initializer(mut r: Reader, d: [u8]) -> u64 fails { Refusal } {
+    want(mut r, d, 65)?
+    let value = leb(mut r, d, 32, true)?
+    want(mut r, d, 11)?
+    value
+}
+
+priv fn exports(mut r: Reader, d: [u8], mut w: Wasm, symbol: str) fails { Refusal } {
+    let n = bounded(mut r, d, 257)?
+    let names: Vec<str> = []
+    for _ in 0..n {
+        let at = r.at
+        let name = text(mut r, d)?
+        for seen in names {
+            if seen == name { fail problem(d, .Wasm, at, "duplicate export") }
+        }
+        let kind = byte(mut r, d)?
+        if kind == 0 {
+            let id = bounded(mut r, d, w.indices.len())?
+            if name == symbol && name != "" { w.entry = id }
+        } else if kind == 2 && w.pages > 0 { count_is(mut r, d, 0)? }
+        else { fail problem(d, .Wasm, at, "unsupported export") }
+        names.push(move name)
+    }
+    require(r, d, w.entry < w.indices.len(), "missing function export")?
+}
+
+@derive(Copy)
+priv struct Label {
+    kind: u64, start: u64, height: u64, result: u64
+    dead: bool = false, alternate: u64 = 0
+}
+
+priv fn consume(mut stack: Vec<u64>, label: Label, width: u64, i: WasmOp) -> u64 fails { Refusal } {
+    if stack.len() == label.height && label.dead { return width }
+    if stack.len() <= label.height {
+        fail Refusal { stage: .Wasm, offset: i.at, opcode: i.code, reason: "stack underflow" }
+    }
+    let value = stack.pop() ?? 0
+    if width != 0 && value != 0 && value != width {
+        fail Refusal { stage: .Wasm, offset: i.at, opcode: i.code, reason: "stack type" }
+    }
+    if value == 0 { width } else { value }
+}
+
+priv fn wasm_value(mut r: Reader, d: [u8], w: Wasm, locals: [u64], l: Label,
+                   mut stack: Vec<u64>, mut i: WasmOp) fails { Refusal } {
+    let op = i.code
+    if op == 1 { return }
+    if op == 16 {
+        i.imm = bounded(mut r, d, w.indices.len())?
+        let sig = w.types[w.indices[i.imm]]
+        for j in 0..sig.args.len() {
+            let _ = consume(mut stack, l, sig.args[sig.args.len() - 1 - j], i)?
+        }
+        if sig.result != 0 { stack.push(sig.result) }
+    } else if op == 26 { let _ = consume(mut stack, l, 0, i)? }
+    else if op == 27 {
+        let _ = consume(mut stack, l, 32, i)?
+        let right = consume(mut stack, l, 0, i)?
+        let left = consume(mut stack, l, right, i)?
+        stack.push(left)
+    } else if op is 32 | 33 | 34 {
+        i.imm = bounded(mut r, d, locals.len)?
+        let width = locals[i.imm]
+        if op != 32 { let _ = consume(mut stack, l, width, i)? }
+        if op != 33 { stack.push(width) }
+    } else if op is 40 | 41 | 45 | 54 | 55 {
+        require(r, d, w.pages > 0, "missing memory")?
+        let width = if op is 41 | 55 { 64u64 } else { 32u64 }
+        let _ = bounded(mut r, d, if op == 45 { 1 } else if width == 64 { 4 } else { 3 })?
+        i.imm = uint(mut r, d)?
+        if op >= 54 { let _ = consume(mut stack, l, width, i)? }
+        let _ = consume(mut stack, l, 32, i)?
+        if op < 54 { stack.push(width) }
+    } else if op is 63 | 64 {
+        require(r, d, w.pages > 0, "missing memory")?
+        want(mut r, d, 0)?
+        if op == 64 { let _ = consume(mut stack, l, 32, i)? }
+        stack.push(32)
+    } else if op is 65 | 66 {
+        let width = if op == 65 { 32u64 } else { 64u64 }
+        i.imm = leb(mut r, d, width, true)?
+        stack.push(width)
+    } else if op >= 69 && op <= 90 {
+        let width = if op < 80 { 32u64 } else { 64u64 }
+        let _ = consume(mut stack, l, width, i)?
+        if op != 69 && op != 80 { let _ = consume(mut stack, l, width, i)? }
+        stack.push(32)
+    } else if op >= 103 && op <= 138 {
+        let width = if op < 121 { 32u64 } else { 64u64 }
+        let _ = consume(mut stack, l, width, i)?
+        if (op - 103) % 18 >= 3 { let _ = consume(mut stack, l, width, i)? }
+        stack.push(width)
+    } else if op is 167 | 172 | 173 {
+        let _ = consume(mut stack, l, if op == 167 { 64 } else { 32 }, i)?
+        stack.push(if op == 167 { 32 } else { 64 })
+    } else { fail problem(d, .Wasm, i.at, "unsupported opcode") }
+}
+
+priv fn wasm_body(mut r: Reader, d: [u8], w: Wasm, sig: Signature) -> WasmBody fails { Refusal } {
+    let locals = sig.args.clone()
+    let groups = bounded(mut r, d, 257)?
+    for _ in 0..groups {
+        let n = bounded(mut r, d, 513 - locals.len())?
+        let width = wasm_type(mut r, d)?
+        for _ in 0..n { locals.push(width) }
+    }
+    let labels: Vec<Label> = [Label { kind: 0, start: 0, height: 0, result: sig.result }]
+    let ops: Vec<WasmOp> = []
+    let stack: Vec<u64> = []
+    while labels.len() > 0 {
+        require(r, d, labels.len() <= 128 && ops.len() < 16384 && stack.len() <= 512, "body limit")?
+        let at = r.at
+        let op = byte(mut r, d)?
+        let i = WasmOp { at, code: op }
+        let top = labels.len() - 1
+        let l = labels[top]
+        if op is 2 | 3 | 4 {
+            if op == 4 { let _ = consume(mut stack, l, 32, i)? }
+            want(mut r, d, 64)?
+            labels.push(Label { kind: op, start: ops.len(), height: stack.len(), result: 0 })
+        } else if op is 5 | 11 {
+            if l.result != 0 { let _ = consume(mut stack, l, l.result, i)? }
+            require(r, d, stack.len() == l.height, "unbalanced block")?
+            if op == 5 {
+                require(r, d, l.kind == 4 && l.alternate == 0, "unmatched else")?
+                ops[l.start].link = ops.len() + 1
+                labels[top].alternate = ops.len()
+                labels[top].dead = false
+            } else {
+                if l.kind != 0 {
+                    let opener = if l.alternate == 0 { l.start } else { l.alternate }
+                    ops[opener].link = ops.len() + 1
+                }
+                labels.truncate(top)
+            }
+        } else if op is 0 | 12 | 13 | 15 {
+            if op != 0 {
+                let depth = if op == 15 { top } else { bounded(mut r, d, labels.len())? }
+                let target = labels[top - depth]
+                if op == 13 { let _ = consume(mut stack, l, 32, i)? }
+                if target.result != 0 {
+                    let _ = consume(mut stack, l, target.result, i)?
+                    if op == 13 { stack.push(target.result) }
+                }
+                i.imm = target.kind
+                i.link = target.start
+                i.height = target.height
+                i.result = target.result
+            }
+            if op != 13 {
+                stack.truncate(l.height)
+                labels[top].dead = true
+            }
+        } else { wasm_value(mut r, d, w, locals, l, mut stack, mut i)? }
+        ops.push(i)
+    }
+    finish(r, d)?
+    for i in 0..ops.len() {
+        let b = ops[i]
+        if b.code is 12 | 13 | 15 {
+            let dest = if b.imm == 0 { ops.len() } else if b.imm == 3 { b.link + 1 }
+                else {
+                    let end = ops[b.link].link
+                    if ops[end - 1].code == 5 { ops[end - 1].link } else { end }
+                }
+            ops[i].link = dest
+        }
+    }
+    WasmBody { locals: move locals, ops: move ops }
+}
+
+pub fn decode_wasm(d: [u8], symbol: str) -> Wasm fails { Refusal } {
+    let r = Reader { stage: .Wasm, end: d.len }
+    require(r, d, d.len <= 1048576, "module limit")?
+    for b in [0u64, 97, 115, 109, 1, 0, 0, 0] { want(mut r, d, b)? }
+    let w = Wasm { types: [], indices: [], functions: [], entry: 256 }
+    let previous = 0u64
+    while r.at < r.end {
+        let at = r.at
+        let id = byte(mut r, d)?
+        if id <= previous { fail problem(d, .Wasm, at, "invalid section order") }
+        previous = id
+        let part = frame(mut r, d)?
+        if id == 1 { read_types(mut part, d, mut w)? }
+        else if id == 3 {
+            let n = bounded(mut part, d, 257)?
+            for _ in 0..n { w.indices.push(bounded(mut part, d, w.types.len())?) }
+        } else if id == 4 {
+            count_is(mut part, d, 1)?
+            want(mut part, d, 112)?
+            let _ = limits(mut part, d)?
+        } else if id == 5 {
+            count_is(mut part, d, 1)?
+            w.pages = limits(mut part, d)?
+        } else if id == 6 {
+            count_is(mut part, d, 1)?
+            want(mut part, d, 127)?
+            want(mut part, d, 1)?
+            let _ = initializer(mut part, d)?
+        } else if id == 7 { exports(mut part, d, mut w, symbol)? }
+        else if id == 10 {
+            count_is(mut part, d, w.indices.len())?
+            for index in w.indices {
+                let f = frame(mut part, d)?
+                let body = wasm_body(mut f, d, w, w.types[index])?
+                w.functions.push(move body)
+            }
+        } else if id == 11 {
+            let n = bounded(mut part, d, 257)?
+            for _ in 0..n {
+                count_is(mut part, d, 0)?
+                let start = initializer(mut part, d)?
+                let size = uint(mut part, d)?
+                require(part, d, w.pages > 0 && span(w.pages * 65536, start, size), "data bounds")?
+                let _ = advance(mut part, d, size)?
+            }
+        } else { fail problem(d, .Wasm, at, "unsupported section") }
+        finish(part, d)?
+    }
+    require(r, d, w.entry < w.functions.len(), "missing code or export")?
+    w
+}
