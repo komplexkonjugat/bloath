@@ -3336,6 +3336,7 @@ run_cmd
       origin == `Checks.X64Decode ||
       origin == `Checks.X64Machine ||
       origin == `Checks.X64Vector ||
+      origin == `Oath.Sharing ||
       (`Oath.Source).isPrefixOf origin ||
       origin == `Checks.X64ABI ||
       origin == `Checks.X64Structural ||
