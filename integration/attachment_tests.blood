@@ -155,7 +155,7 @@ test "no automatic fallback, evidence substitution or ambiguous attachment modes
     ]
     for args in invalid {
         let out = invoke(exe,dir,args.clone(),2)?
-        assert out.stderr.contains("BlOath verification:") && !out.stdout.contains("PROVED")
+        assert out.stderr.contains("Bloath verification:") && !out.stdout.contains("PROVED")
     }
     std.sys.Fs.write_atomic("$dir/f.blood",source.replace("r == x","r <= x"))?
     let changed = invoke(exe,dir,["replay","f.blood","p.f","f.ocp"],2)?

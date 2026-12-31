@@ -119,7 +119,7 @@ test "prove and replay the example in independent processes" provide { std.sys.S
     let batch = report(exe, dir, ["prove", "--cache", "cache"], 0)?
     assert batch.len() == 3
     let mid = batch.at(0)?
-    assert mid.get("oath_version")?.as_str() == .Some(release)
+    assert mid.get("oath_version")?.as_str() == .Some(release.clone())
     for field in ["blood_version", "blood_revision", "compiler_image", "model", "checker", "evidence_format",
                    "bir_version", "arithmetic_base", "iteration_base", "machine_base", "loops_base", "recursion_base", "views_base"] {
         assert mid.get(field)? == info.get(field)?
@@ -191,6 +191,7 @@ test "prove and replay the example in independent processes" provide { std.sys.S
     assert example.get("at")?.get("line")?.as_u64() == .Some(16u64)
     assert example.get("at")?.get("column")?.as_u64() == .Some(5u64)
     let caller = invoke(exe, dir, ["prove", "midpoint.blood", "example.caller"], 1)?
+    assert caller.stdout.contains("Bloath $release\n")
     assert caller.stdout.contains("singleton(200u8, 250u8)") && caller.stdout.contains("lo < hi && hi - lo == 1")
     let exhausted = report(exe, dir, ["prove", ".", "example.naive", "--budget", "0", "--out", "missing.oath"], 2)?
     assert exhausted.get("reason")?.as_str() == .Some("proof search budget exhausted")
