@@ -22,19 +22,67 @@ def Symbol.eval (x : Nat) : Symbol → Nat
   | .input => x
   | .lit n => n
 
--- A symbolic comparison may only collapse when the whole represented
--- interval is on one side of the constant. Signed comparisons on singleton
--- intervals use plain, including the full two's complement representation.
+-- Two's complement is monotone on either side of the sign boundary.
+def ordered (t : Integer) (d : Range) :=
+  decide (t.signed = false ∨ d.hi < t.modulus / 2 ∨ t.modulus / 2 ≤ d.lo)
+
+theorem ordered_sound (mem : Covers d x) (ok : ordered t d = true) :
+    t.value d.lo ≤ t.value x ∧ t.value x ≤ t.value d.hi := by
+  have lo := Int.ofNat_le.mpr mem.1
+  have hi := Int.ofNat_le.mpr mem.2
+  rcases of_decide_eq_true ok with unsigned|positive|negative
+  · simp [Integer.value,unsigned,lo,hi]
+  · have a := Nat.lt_of_le_of_lt mem.2 positive
+    have b := Nat.lt_of_le_of_lt mem.1 a
+    simp [Integer.value,Nat.not_le.mpr positive,Nat.not_le.mpr a,Nat.not_le.mpr b,lo,hi]
+  have a := Nat.le_trans negative mem.1
+  have b := Nat.le_trans a mem.2
+  cases signed : t.signed
+  · simp [Integer.value,signed,lo,hi]
+  simp only [Integer.value,signed,negative,a,b,decide_true,Bool.and_self,ite_true]
+  exact ⟨Int.sub_le_sub_right lo _,Int.sub_le_sub_right hi _⟩
+
+-- The whole interval must lie strictly on one side of the literal.
+def comparison (tag : Nat) (below : Bool) : Option Nat :=
+  if tag = 21 then some 0 else if tag = 22 then some 1 else
+  if tag = 23 ∨ tag = 24 then some below.toNat else
+  if tag = 25 ∨ tag = 26 then some (!below).toNat else none
+
+theorem comparison_sound {below : Bool} (ha : a < t.modulus) (hb : b < t.modulus)
+    (lt : if below then t.value a < t.value b else t.value b < t.value a)
+    (ok : comparison tag below = some v) : Generic.plain t tag a b = some v := by
+  unfold comparison at ok
+  split at ok
+  · subst tag; cases ok
+    cases below <;> simp only [Bool.false_eq_true,ite_false,ite_true] at lt
+    · simp [Generic.plain,guard,ha,hb,Int.ne_of_gt lt]
+    simp [Generic.plain,guard,ha,hb,Int.ne_of_lt lt]
+  split at ok
+  · subst tag; cases ok
+    cases below <;> simp only [Bool.false_eq_true,ite_false,ite_true] at lt
+    · simp [Generic.plain,guard,ha,hb,Int.ne_of_gt lt]
+    simp [Generic.plain,guard,ha,hb,Int.ne_of_lt lt]
+  split at ok
+  next op =>
+    cases ok
+    rcases op with rfl|rfl <;> cases below <;>
+      simp only [Bool.false_eq_true,ite_false,ite_true] at lt <;>
+      simp [Generic.plain,guard,ha,hb,lt,Int.le_of_lt lt,Int.not_le.mpr lt,Int.not_lt.mpr (Int.le_of_lt lt)]
+  split at ok
+  next op =>
+    cases ok
+    rcases op with rfl|rfl <;> cases below <;>
+      simp only [Bool.false_eq_true,ite_false,ite_true] at lt <;>
+      simp [Generic.plain,guard,ha,hb,lt,Int.le_of_lt lt,Int.not_le.mpr lt,Int.not_lt.mpr (Int.le_of_lt lt)]
+  contradiction
+
 def compare (d : Range) (t : Integer) (tag : Nat) (a b : Symbol) : Option Nat :=
   match a,b with
   | .lit l,.lit r => Generic.plain t tag l r
   | .input,.lit r =>
-    if t.signed = false ∧ d.hi < t.modulus ∧ r < t.modulus then
-      if tag = 23 then
-        if d.hi < r then some 1 else if r ≤ d.lo then some 0 else none
-      else if tag = 26 then
-        if d.hi < r then some 0 else if r ≤ d.lo then some 1 else none
-      else none
+    if ordered t d ∧ d.hi < t.modulus ∧ r < t.modulus then
+      if t.value d.hi < t.value r then comparison tag true
+      else if t.value r < t.value d.lo then comparison tag false else none
     else none
   | _,_ => none
 
@@ -49,32 +97,11 @@ theorem compare_sound (inRange : Covers d x) (ok : compare d t tag a b = some v)
     split at ok
     next bounds =>
       have small := Nat.lt_of_le_of_lt inRange.2 bounds.2.1
-      have lt : d.hi < r → (x : Int) < (r : Int) :=
-        fun h => Int.ofNat_lt.mpr (Nat.lt_of_le_of_lt inRange.2 h)
-      have ge : r ≤ d.lo → (r : Int) ≤ (x : Int) :=
-        fun h => Int.ofNat_le.mpr (Nat.le_trans h inRange.1)
+      have order := ordered_sound inRange bounds.1
       split at ok
-      · subst tag
-        split at ok
-        next h =>
-          cases ok
-          simp [Generic.plain,guard,Symbol.eval,small,bounds.2.2,Integer.value,bounds.1,lt h]
-        split at ok
-        next h =>
-          cases ok
-          simp [Generic.plain,guard,Symbol.eval,small,bounds.2.2,Integer.value,bounds.1,Int.not_lt.mpr (ge h)]
-        contradiction
+      next lt => exact comparison_sound (below := true) small bounds.2.2 (Int.lt_of_le_of_lt order.2 lt) ok
       split at ok
-      · subst tag
-        split at ok
-        next h =>
-          cases ok
-          simp [Generic.plain,guard,Symbol.eval,small,bounds.2.2,Integer.value,bounds.1,Int.not_le.mpr (lt h)]
-        split at ok
-        next h =>
-          cases ok
-          simp [Generic.plain,guard,Symbol.eval,small,bounds.2.2,Integer.value,bounds.1,ge h]
-        contradiction
+      next gt => exact comparison_sound (below := false) small bounds.2.2 (Int.lt_of_lt_of_le gt order.1) ok
       contradiction
     contradiction
   · contradiction

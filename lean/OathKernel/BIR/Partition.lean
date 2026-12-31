@@ -1,7 +1,7 @@
 import OathKernel.BIR.Intake
 
-/- A bounded list of singleton ranges followed by one symbolic interval.
-   The last interval is mandatory for wider types. It must replay uniformly;
+/- A bounded list of singleton ranges followed by symbolic intervals.
+   Split signed words at the sign bit. Each interval must replay uniformly;
    the adapter has no success branch for an unexamined remainder. -/
 namespace OathKernel.BIR
 open Oath.BIR Oath.BIR.Generic
@@ -10,7 +10,8 @@ set_option backward.match.sparseCases false
 def cut (k : BaseKey) := min 4096 k.input.bound
 def lowRanges (k : BaseKey) : List Range := (List.range (cut k)).map (fun i => ⟨i,i⟩)
 def highRanges (k : BaseKey) : List Range :=
-  if cut k < k.input.bound then [⟨cut k,k.domain.hi⟩] else []
+  if k.input = .i64 then [⟨cut k,2^63-1⟩,⟨2^63,k.domain.hi⟩]
+  else if cut k < k.input.bound then [⟨cut k,k.domain.hi⟩] else []
 
 theorem partition (h : Derived r actual p) (req : Required r x) :
     ∃ d, (d ∈ lowRanges r.key ∨ d ∈ highRanges r.key) ∧ Covers d x := by
@@ -18,8 +19,13 @@ theorem partition (h : Derived r actual p) (req : Required r x) :
   · exact ⟨⟨x,x⟩,.inl (List.mem_map.mpr ⟨x,List.mem_range.mpr lt,rfl⟩),
       Nat.le_refl _,Nat.le_refl _⟩
   have le := Nat.le_of_not_lt lt
+  by_cases signed : r.key.input = .i64
+  · rw [highRanges,ite_eq_left signed]
+    by_cases small : x < 2^63
+    · exact ⟨_,.inr List.mem_cons_self,le,Nat.le_sub_one_of_lt small⟩
+    exact ⟨_,.inr (List.mem_cons_of_mem _ List.mem_cons_self),Nat.le_of_not_lt small,(h.domain.mp req).2⟩
   refine ⟨⟨cut r.key,r.key.domain.hi⟩,.inr ?_,le,(h.domain.mp req).2⟩
-  rw [highRanges,ite_eq_left (Nat.lt_of_le_of_lt le req)]
+  rw [highRanges,ite_eq_right signed,ite_eq_left (Nat.lt_of_le_of_lt le req)]
   exact List.mem_singleton_self _
 
 abbrev Column := List (Option Symbol)
