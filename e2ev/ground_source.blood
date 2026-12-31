@@ -71,7 +71,8 @@ priv fn operation(mut ops: Vec<str>, tag: u64, x: str, y: str) -> str {
 
 priv fn word_literal(token: str, width: u64) -> u64 fails { Refusal } {
     let bad = ground_error("unsigned literal")
-    let end = if token.ends_with("u$width") { token.len()-3 } else { token.len() }
+    let suffix = "u$width"
+    let end = if token.ends_with(suffix) { token.len()-suffix.len() } else { token.len() }
     let hex = token.starts_with("0x")
     let start = if hex { 2u64 } else { 0u64 }
     if start >= end { fail bad }
@@ -79,6 +80,7 @@ priv fn word_literal(token: str, width: u64) -> u64 fails { Refusal } {
     let n = 0u64
     for i in start..end {
         let c = token.byte(i)
+        if c == 95 && i > start && i+1 < end && token.byte(i-1) != 95 { continue }
         let k = if c >= 48 && c <= 57 { c-48 }
             else if c >= 65 && c <= 70 { c-55 }
             else if c >= 97 && c <= 102 { c-87 } else { fail bad }
@@ -158,9 +160,10 @@ priv fn word_source(s: Subject, package: str, path: str, file: str) -> (Vec<str>
     f.bindings.insert(arg.clone(),"arg")
     for i in 4..n-2 {
         let line = lines[i]
-        if !line.starts_with("let ") { fail bad }
-        let pair = std.text.split_once(line[4..]," = ") ?? fail bad
-        if !identifier(pair.before) || f.bindings.lookup(pair.before).is_some() { fail bad }
+        let binding = line.starts_with("let ")
+        let pair = std.text.split_once(if binding { line[4..] } else { line }," = ") ?? fail bad
+        if !identifier(pair.before) || pair.before == arg ||
+            binding == f.bindings.lookup(pair.before).is_some() { fail bad }
         let value = expression(mut f,pair.after,0)?
         f.bindings.insert(pair.before.clone(),move value)
     }
@@ -175,9 +178,9 @@ priv struct BoundWord {
 
 priv fn bind_word(s: Subject, package: str, path: str, file: str) -> BoundWord fails { Refusal } {
     let bad = ground_error("word source and BIR disagree")
-    if s.abi != 2 || s.platform != LINUX || s.blocks.len() != 1 || s.blocks[0].exit != 3 ||
+    if s.platform != LINUX || s.blocks.len() != 1 || s.blocks[0].exit != 3 ||
         !(s.input is 32 | 64) || s.output != s.input || s.args.len() != 1 ||
-        s.slots.any(|t| t != s.input) || s.regs.any(|t| t != s.input) { fail bad }
+        s.slots.any(|t| t != s.input) || s.regs.any(|t| t != s.input && t != 0) { fail bad }
     let (steps,result) = word_source(s,package,path,file)?
     let ops: Vec<str> = []
     let slots = Vec.filled(s.slots.len(),"")
@@ -189,7 +192,7 @@ priv fn bind_word(s: Subject, package: str, path: str, file: str) -> BoundWord f
         let i = b.rows[pc]
         if i.projection != 0 { fail bad }
         if i.op == 35 {
-            if slots[i.dst] != "" || regs[i.x] == "" { fail bad }
+            if regs[i.x] == "" { fail bad }
             slots[i.dst] = regs[i.x].clone()
             continue
         }

@@ -80,7 +80,9 @@ priv fn word_links(host: [u8], edited: [u8], release: [u8], optimized: [u8],
     if t.platform != (if web { WEB } else { LINUX }) || t.abi != 2 || t.symbol != s.symbol { fail bad }
     let a = declarations(host,s)?
     let b = declarations(release,t)?
-    if !std.bytes.eq(host[a..],release[b..]) { fail bad }
+    // A reference is checked in the host executable envelope, then
+    // rebuilt as a library. Both trailers were checked by decode_bir.
+    if !std.bytes.eq(host[a..host.len-(if s.abi == 1 { 1 } else { 5 })],release[b..release.len-5]) { fail bad }
     let candidate = host.to_vec()
     let target = release.to_vec()
     let expected = ""

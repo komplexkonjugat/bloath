@@ -1,0 +1,209 @@
+/// Standalone consumer snapshots. Paths in the lock are metadata only.
+/// Decode and re-encode before using any field, including the checksum.
+namespace e2ev
+
+@derive(Copy, std.Json)
+priv struct Limits { lo: u64, hi: u64 }
+@derive(std.Json)
+priv struct LockSignature {
+    model: str, mode: str, target: str, platform: str, inputs: Vec<str>, result: str
+    domain: Limits, witness: Vec<u64>, value: u64, bir: str, oath_hash: str, claim: str
+}
+@derive(std.Json)
+priv struct Snapshot { path: str, text: str }
+@derive(std.Json)
+priv struct Locked {
+    function: str, source: str, standalone: bool, signature: LockSignature
+    baseline: Vec<Snapshot>, proofs: Vec<Snapshot>, attachment: str
+}
+@derive(std.Json)
+priv struct Lock { version: u64, entries: Vec<Locked>, checksum: str }
+
+priv fn lock_path(path: str) -> bool {
+    path.len() > 0 && path.len() <= 1024 && !path.contains("\\") && !path.contains(":") &&
+        !path.contains("\0") && path.split("/").all(|x| x != "" && x != "." && x != ".." && x.len() <= 255)
+}
+
+priv fn snapshot(raw: str, name: str, hash: str, s: Subject, wire: [u8]) -> Locked fails { Refusal } {
+    let bad = ground_error("invalid reference lock")
+    let lock = std.json.decode<Lock>(raw) ?? fail bad
+    if lock.version != 1 || lock.entries.len() != 1 || "${std.json.encode(lock)}\n" != raw { fail bad }
+    let entries = std.json.encode(lock.entries)
+    if std.enc.hex_str(std.crypto.sha256("oath.lock.v1\n$entries")) != lock.checksum { fail bad }
+    let e = lock.entries[0]
+    let sig = e.signature
+    let input = "u${s.input}"
+    let output = "u${s.output}"
+    if e.function != name || !e.standalone || e.baseline.len() != 1 ||
+        !lock_path(e.source) || !e.source.ends_with(".blood") || e.baseline[0].path != e.source ||
+        e.proofs.len() > 32 || sig.model != "oath-bir-v4" || sig.mode != "reference" ||
+        sig.target != name || sig.platform != LINUX || sig.inputs != [input.clone()] || sig.result != output ||
+        sig.witness.len() != 1 || sig.witness[0] < sig.domain.lo || sig.witness[0] > sig.domain.hi ||
+        sig.domain.hi > mask(s.input) || sig.value > mask(s.output) || sig.bir.len() != 64 ||
+        sig.oath_hash != hash || sig.claim != hash { fail bad }
+    // The compiler's BIR label is metadata. The oath hash covers the
+    // complete wire, with its own signature and domain prefix.
+    for i in 0..64 {
+        let c = sig.bir.byte(i)
+        if !(c >= 48 && c <= 57) && !(c >= 97 && c <= 102) { fail bad }
+    }
+    let seen = Set.new<str>()
+    for file in e.proofs {
+        if !lock_path(file.path) || !file.path.ends_with(".proof") || file.path.contains("/") ||
+            !seen.insert(file.path.clone()) { fail bad }
+    }
+    if (if e.proofs.len() == 0 { e.attachment != "" } else { !seen.contains(e.attachment) }) { fail bad }
+    let digest = std.crypto.Sha256.new()
+    digest.update("oath.reference.v1\noath-bir-v4\n$input->$output\n${sig.domain.lo}:${sig.domain.hi}\n")
+    digest.update(wire)
+    if std.enc.hex_str(digest.finish()) != hash { fail ground_error("wrong oath hash") }
+    e.clone()
+}
+
+// Evaluate the admission witness independently of the graph and its
+// stated result. Count both operations and transfers against the limit.
+priv fn admission(s: Subject, x: u64, value: u64) fails { Refusal } {
+    let bad = ground_error("baseline admission")
+    let g = new_dag()
+    let state = SourceState { slots: Vec.filled(s.slots.len(),Word { bits: [] }),
+        regs: Vec.filled(s.regs.len(),Word { bits: [] }) }
+    state.slots[0] = literal(x,s.input)
+    let fuel = 512u64
+    while fuel > 0 {
+        let b = s.blocks[state.pc]
+        if b.rows.len() >= fuel { fail bad }
+        fuel -= b.rows.len()+1
+        for i in b.rows { source_step(mut g,mut state,s,i)? }
+        if b.exit == 0 { state.pc = b.yes }
+        else if b.exit == 1 {
+            let bit = constant(defined(g,state.regs[b.reg])?) ?? fail bad
+            state.pc = if bit == 1 { b.yes } else { b.no }
+        } else if b.exit == 3 && constant(defined(g,state.regs[b.reg])?) == .Some(value) { return }
+        else { fail bad }
+    }
+    fail bad
+}
+
+// Read the baseline as a sequence of initializers, a pre-test loop and
+// a return. Each loop head starts with independent names for all slots.
+// Consequently a single body comparison covers every iteration.
+priv fn loop_source(s: Subject, name: str, file: str) -> Vec<str> fails { Refusal } {
+    let bad = ground_error("baseline source")
+    let names = name.split(".")
+    if names.len() != 2 || !identifier(names[0]) || !identifier(names[1]) || file.len() > 65536 { fail bad }
+    let lines: Vec<str> = []
+    for line in file.split("\n") {
+        let item = line.trim()
+        if item == "" || item.starts_with("//") { continue }
+        for i in 0..item.len() { if item.byte(i) < 32 || item.byte(i) > 126 { fail bad } }
+        lines.push(item.clone())
+    }
+    let n = lines.len()
+    let count = s.slots.len()-2
+    let prefix = "pub fn ${names[1]}("
+    let suffix = ": u${s.input}) -> u${s.output} {"
+    if n < count+8 || n > 256 || lines[0] != "namespace ${names[0]}" || lines[1] != "@oath" ||
+        !lines[2].starts_with(prefix) || !lines[2].ends_with(suffix) ||
+        lines[2].len() <= prefix.len()+suffix.len() || lines[n-3] != "}" || lines[n-1] != "}" { fail bad }
+    let arg = lines[2][prefix.len()..lines[2].len()-suffix.len()]
+    if !identifier(arg) { fail bad }
+    let f = Formula { width: s.input, bindings: Map.new<str,str>() }
+    let locals = Map.new<str,u64>()
+    f.bindings.insert(arg.clone(),"arg")
+    for i in 1..count+1 {
+        let line = lines[i+2]
+        if !line.starts_with("let ") { fail bad }
+        let pair = std.text.split_once(line[4..]," = ") ?? fail bad
+        let ty = ": u${s.input}"
+        let id = if pair.before.ends_with(ty) {
+            pair.before[..pair.before.len()-ty.len()].clone()
+        } else { pair.before.clone() }
+        if !identifier(id) || f.bindings.lookup(id).is_some() { fail bad }
+        let value = expression(mut f,pair.after,0)?
+        f.operations.push("s$i=$value")
+        f.bindings.insert(id.clone(),"s$i")
+        locals.insert(id.clone(),i)
+    }
+    let guard = lines[count+3]
+    if !guard.starts_with("while ") || !guard.ends_with(" {") { fail bad }
+    let condition = guard[6..guard.len()-2].clone().split(" ")
+    if condition.len() != 3 { fail bad }
+    let tag = match condition[1] {
+        ">" => 25u64, ">=" => 26, "<" => 23, "<=" => 24, "==" => 21, "!=" => 22, _ => fail bad
+    }
+    let a = expression(mut f,condition[0],0)?
+    let b = expression(mut f,condition[2],0)?
+    let pred = operation(mut f.operations,tag,a,b)
+    f.operations.push("while $pred")
+    for i in count+4..n-3 {
+        let increment = lines[i].contains(" += ")
+        let pair = std.text.split_once(lines[i],if increment { " += " } else { " = " }) ?? fail bad
+        let k = locals.get_cloned(pair.before) ?? fail bad
+        let value = expression(mut f,pair.after,0)?
+        if increment { value = operation(mut f.operations,0,"s$k",value) }
+        f.operations.push("s$k=$value")
+    }
+    let result = expression(mut f,lines[n-2],0)?
+    f.operations.push("return $result")
+    move f.operations
+}
+
+priv fn baseline_source(s: Subject, name: str, file: str) fails { Refusal } {
+    let bad = ground_error("baseline control flow")
+    if s.name != "oath_input:$name" || s.platform != LINUX || s.abi != 1 || s.symbol != "" ||
+        s.args.len() != 1 || !(s.input is 32 | 64) || s.input != s.output || s.slots.len() < 3 ||
+        s.slots.len() > 10 || s.blocks.len() != 6 { fail bad }
+    let unit = s.slots.len()-1
+    if s.slots[unit] != 0 || s.blocks[0].exit != 0 || s.blocks[0].yes != 1 ||
+        s.blocks[1].exit != 1 || s.blocks[1].yes != 3 || s.blocks[1].no != 4 ||
+        s.blocks[3].exit != 0 || s.blocks[3].yes != 1 || s.blocks[4].exit != 0 ||
+        s.blocks[4].yes != 2 || s.blocks[2].exit != 0 || s.blocks[2].yes != 5 ||
+        s.blocks[5].exit != 3 { fail bad }
+    for i in 0..unit { if s.slots[i] != s.input { fail bad } }
+    let steps: Vec<str> = []
+    let slots = Vec.filled(s.slots.len(),"")
+    slots[0] = "arg"
+    for pc in [0u64,1,3,4,2,5] {
+        let b = s.blocks[pc]
+        let regs = Vec.filled(s.regs.len(),"")
+        for row in b.rows {
+            if row.projection != 0 { fail bad }
+            if row.op == 35 {
+                if regs[row.x] == "" { fail bad }
+                if row.dst != unit { steps.push("s${row.dst}=${regs[row.x]}") }
+                slots[row.dst] = "s${row.dst}"
+                continue
+            }
+            let v = match row.op {
+                0 => "c${row.x}"
+                34 => slots[row.x].clone()
+                37 if row.x == unit => slots[unit].clone()
+                5 if s.regs[row.x] == s.input => {
+                    if regs[row.x] == "" || regs[row.y] == "" { fail bad }
+                    operation(mut steps,plain_tag(row.tag),regs[row.x],regs[row.y])
+                }
+                _ => fail bad
+            }
+            if v == "" || regs[row.dst] != "" { fail bad }
+            regs[row.dst] = move v
+        }
+        if pc == 1 { steps.push("while ${regs[b.reg]}") }
+        if pc == 5 { steps.push("return ${regs[b.reg]}") }
+    }
+    if steps != loop_source(s,name,file)? { fail ground_error("baseline source and BIR disagree") }
+}
+
+priv fn reference_authority(d: Delivery, current: Subject, name: str, package: str) fails { Refusal } {
+    let wire = d.bytes("reference.bir")?
+    let baseline = decode_bir(wire)?
+    let e = snapshot(d.string("oath.lock")?,name,d.string("oath.hash")?,current,wire)?
+    let sig = e.signature
+    let manifest = "Package {\n    name: \"$package\"\n    toolchain: \"0.0.28\"\n    unloaded: [\"${e.source}\"]\n    ffi: Ffi { symbols: [\"${current.symbol}\"] }\n}\n"
+    if current.abi != 1 || e.source == d.header[8] || e.source == "package.blood" ||
+        !identifier(e.source[..e.source.len()-6]) || d.string("source.0")? != manifest {
+        fail ground_error("reference source closure")
+    }
+    baseline_source(baseline,name,e.baseline[0].text)?
+    admission(baseline,sig.witness[0],sig.value)?
+    check_runs(baseline,current,sig.domain.lo,sig.domain.hi,d.bytes("statements.ogs")?,d.bytes("proof.ogp")?)?
+}
