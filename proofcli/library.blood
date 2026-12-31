@@ -33,6 +33,7 @@ fn library_digest(name: str) -> Option<str> {
         "index" => "22e35a2f09f9aa53f321f3b6554090af619896328eadce95b54b240b4645a3f6"
         "insertion" => "fcbcec4b9e91a477e5824bd79aea99f935f814e45d2293a30dcd387ce718594b"
         "iteration" => "1e7024e927dbeb350b4a5308c69fdd409e2d4bfbbebbed6ff43376622ef3334b"
+        "lanes" => "b021886c7d986aaa331d5eab180e45d2c345e68af7e7e8e7e12aa4b21ce3064f"
         "linear" => "57995b7eedfe92d23bf464a8498960cc15f4ca6193f6fe9834144ca363934edb"
         "logic" => "7f177a3dd8d4920bf73164abbdb553e109bbb0ff01012a30fb32f7d2babd1be0"
         "loops" => "e645a7ecefa484b3083a75c0696cd2c1d3a359b22d2d2293801b99ac66f240d7"
