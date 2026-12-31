@@ -82,6 +82,27 @@ theorem checked_step {op : Scalar.Op} (ih : Sound p l w go) (h : Fits x s vs)
     have good : Ty.Fits (.word r) (.word op.output) := ⟨_,rfl,op.small (operand_iff.mp arg).2 run⟩
     exact Sim.before (ordinary hit plain step) (ih (h.resume d o good) ok)
 
+theorem shift_step {op : Scalar.Op} (ih : Sound p l w go) (h : Fits x s vs)
+    (hit : fetch p (site l s) = some i) (act : i.action = op.action d r q inf)
+    (left : s.get (.reg r) = some a) (right : s.get (.reg q) = some b)
+    (ta : a.ty = .word op.input) (tb : b.ty = .word op.input) (safe : shift op b = true)
+    (ok : go forks (resume s d (.word op.output) o) (k ()) = true) :
+    Sim p w ((Tree.int o op a b k).Runs w.mode x) (.run (machine l s vs),w) := by
+  obtain ⟨t,j,v,rfl,run⟩ := shift_safe safe x (number (a.read x))
+  obtain ⟨lft,ha⟩ := operand_iff.mp (h.operand left ta rfl l)
+  obtain ⟨rgt,hb⟩ := operand_iff.mp (h.operand right tb rfl l)
+  have agree := (Scalar.arithmetic_agrees ..).symm.trans run
+  have pass := arithmetic_success lft rgt ha hb agree w.memory d i.origin
+  have step : execute p w.mode (machine l s vs) w.memory i =
+      .tick (.run (BIR.Generic.write (machine l s vs) d v)) w.memory := by
+    cases inf <;> simp only [execute,act,Scalar.Op.action,ite_true,Bool.false_eq_true,ite_false,
+      pass.2.2.1,pass.2.2.2]
+  have eq : (Tree.int o (.checked t j) a b k).Runs w.mode x = (k ()).Runs w.mode (x.put o (.word v)) := by
+    funext e; rw [Tree.Runs,Scalar.Op.run,run]
+  rw [eq]
+  have good : Ty.Fits (.word v) (.word (.number t)) := ⟨_,rfl,calculate_range agree⟩
+  exact Sim.before (ordinary hit (by rw [act]; rfl) step) (ih (h.resume d o good) ok)
+
 private theorem literal_known (h : known v = some n) (x) : number (v.read x) = n := by
   cases v with
   | lit t a =>
@@ -180,15 +201,17 @@ theorem accept_sound (ih : Sound p l w go) (h : Fits x s vs)
         obtain ⟨rfl,rfl,good,_,ra,rb,rc,types,_⟩ := checks
         exact lane_step (go := go) ih h hit act good ra rb rc types ok
     | _ => contradiction
-  | int op d r q =>
+  | int op d r q inf =>
     cases tr with
     | int o k a b next =>
       unfold accept at ok
       dsimp only at ok
       split at ok <;> try contradiction
       next checks =>
-        obtain ⟨rfl,origin,u,v,ta,tb,_⟩ := checks
-        exact checked_step (go := go) ih h hit act origin u v ta tb ok
+        obtain ⟨rfl,origin,u,v,ta,tb,_,just⟩ := checks
+        rcases just with rfl|safe
+        · exact checked_step (go := go) ih h hit act origin u v ta tb ok
+        · exact shift_step (go := go) ih h hit act u v ta tb safe ok
     | _ => contradiction
   | array d width rs =>
     cases tr with

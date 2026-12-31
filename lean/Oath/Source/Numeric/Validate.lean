@@ -89,7 +89,7 @@ inductive Row where
   | real (op : Real) (d x y : Nat)
   | lanes (t : Simd) (op : Lane) (d x y z : Nat) (data : Bytes)
   | array (d w : Nat) (rs : List Nat)
-  | int (op : Scalar.Op) (d x y : Nat)
+  | int (op : Scalar.Op) (d x y : Nat) (inferred : Bool)
   | jump (target : Nat)
   | branch (cond yes no : Nat)
   | ret (reg : Nat)
@@ -101,7 +101,7 @@ def Row.action : Row → Action
   | .real op d x y => .fp (.reg d) (op.instruction x y)
   | .lanes t op d x y z data => .simd (.reg d) t (op.instruction x y z) data
   | .array d w rs => .array d (some w) rs
-  | .int op d x y => op.action d x y false
+  | .int op d x y inf => op.action d x y inf
   | .jump j => .jump j
   | .branch c y n => .branch c y n
   | .ret r => .ret r
@@ -134,8 +134,9 @@ def propose (tr : Tree) : Action → Option Row
   | a => do
     let .int _ op .. := tr | none
     match a with
-    | .binary d _ _ x y | .guard (.arithmetic d _ _ x y) .checked => return .int op d x y
-    | .cast d _ _ x | .complement d _ x => return .int op d x x
+    | .guard (.arithmetic d _ _ x y) mode => return .int op d x y (decide (mode = .proved))
+    | .binary d _ _ x y => return .int op d x y false
+    | .cast d _ _ x | .complement d _ x => return .int op d x x false
     | _ => none
 
 abbrev Store := BIR.Frame Value
@@ -159,6 +160,14 @@ def resume (s : Store) (d : Nat) (t : Ty) (o : Nat) : Store :=
 def known : Value → Option Nat
   | .lit (.word .boolean) n => some n
   | _ => none
+
+-- A literal, including a copied let binding, has the same bits in
+-- every numeric environment. A result name alone supplies no bound.
+def shift (op : Scalar.Op) (b : Value) : Bool :=
+  match op,b with
+  | .checked t .shl,.lit u n | .checked t .shr,.lit u n =>
+    decide (u = .word (.number t) ∧ t.signed = false ∧ n < t.bits)
+  | _,_ => false
 
 def branchAt (go : Go) (forks : Nat) (s : Store) (tr : Tree) (v : Value) (y n : Nat) : Bool :=
   match known v with
@@ -211,11 +220,12 @@ def accept (l : Layout) (go : Go) (forks : Nat) (s : Store) (tr : Tree)
         go forks (resume s d (.array t) o) (next ())
       else false
     | _ => false
-  | .int op d x y =>
+  | .int op d x y inf =>
     match tr with
     | .int o k a b next =>
       if k = op ∧ origin = some o ∧ s.get (.reg x) = some a ∧ s.get (.reg y) = some b ∧
-         a.ty = .word op.input ∧ b.ty = .word op.input ∧ l.get (.reg d) = some (.word op.output) then
+          a.ty = .word op.input ∧ b.ty = .word op.input ∧ l.get (.reg d) = some (.word op.output) ∧
+          (inf = false ∨ shift op b = true) then
         go forks (resume s d (.word op.output) o) (next ())
       else false
     | _ => false
