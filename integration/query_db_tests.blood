@@ -24,7 +24,7 @@ test "exact roots refuse missing and ambiguous targets before checking any names
     }
     std.sys.Fs.write_atomic("$root/workspace.blood","Workspace { members: [\"a\",\"b\"] }")?
     std.sys.Fs.write_atomic("$root/a/main.blood","namespace a\npub fn main() -> u8 { 0 }")?
-    let cmd = std.sys.command(std.sys.Fs.resolve("build/bin/blood-oath")?)
+    let cmd = std.sys.command(std.sys.Fs.resolve("build/bin/bloath")?)
     std.sys.in_dir(mut cmd,root)
     cmd.env = .Some(["TMPDIR=$dir","BLOOD_OFFLINE=1","BLOOD_CACHE_DIR=$dir/cache"])
     for (name,why) in [("shared.same","a/lib.blood, b/lib.blood"),("shared.absent","no definition named")] {
@@ -34,7 +34,7 @@ test "exact roots refuse missing and ambiguous targets before checking any names
         assert (r.get("reason")?.as_str() ?? "").contains(why)
     }
     // Neither a namesake nor the unrelated executable may leave a seal.
-    assert !std.sys.Fs.exists("$dir/cache/v1/blood-oath")?
+    assert !std.sys.Fs.exists("$dir/cache/v1/bloath")?
 }
 
 @timeout(secs: 120)
@@ -45,7 +45,7 @@ test "compiler queries follow source and dependency edits independently of proof
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
     let root = "$dir/project"
-    let slots = "$dir/cache/v1/blood-oath"
+    let slots = "$dir/cache/v1/bloath"
     for sub in ["client","lib"] { std.sys.Fs.make_dir_all("$root/$sub")? }
     std.sys.Fs.write_atomic("$root/workspace.blood","Workspace { members: [\"client\",\"lib\"] }")?
     std.sys.Fs.write_atomic("$root/lib/package.blood","Package { name: \"common\" }")?
@@ -56,7 +56,7 @@ test "compiler queries follow source and dependency edits independently of proof
         fn sibling() -> bool { 7u8 }"
     std.sys.Fs.write_atomic("$root/lib/one.blood",helper)?
     std.sys.Fs.write_atomic("$root/client/check.blood",source)?
-    let cmd = std.sys.command(std.sys.Fs.resolve("build/bin/blood-oath")?)
+    let cmd = std.sys.command(std.sys.Fs.resolve("build/bin/bloath")?)
     std.sys.in_dir(mut cmd,root)
     cmd.env = .Some(["TMPDIR=$dir","BLOOD_OFFLINE=1","BLOOD_CACHE_DIR=$dir/cache","BLOOD_DB=$dir/stock"])
     let prove: Vec<str> = ["prove",".","app.checked","--json"]
@@ -135,14 +135,14 @@ test "standalone compiler queries use the original path and survive unavailable 
     let root = "$dir/source"
     std.sys.Fs.create_dir_mode(root,0o700)?
     std.sys.Fs.write_atomic("$root/one.blood","@oath priv fn one() -> u8 { 1 }\n")?
-    let cmd = std.sys.command(std.sys.Fs.resolve("build/bin/blood-oath")?)
+    let cmd = std.sys.command(std.sys.Fs.resolve("build/bin/bloath")?)
     std.sys.in_dir(mut cmd,root)
     cmd.args = ["prove","one.blood","one","--json"]
     cmd.env = .Some(["TMPDIR=$dir","HOME=$dir/home","BLOOD_OFFLINE=1"])
     let cold = query_report(cmd,0)?
     let warm = query_report(cmd,0)?
     assert cold.get("verdict")?.as_str() == .Some("PROVED") && warm.get("bir")? == cold.get("bir")?
-    let slots = "$dir/home/.cache/blood/v1/blood-oath"
+    let slots = "$dir/home/.cache/blood/v1/bloath"
     let names = std.sys.Fs.list(slots)?
     assert names.len() == 1 && std.sys.Fs.exists("$slots/${names[0].name}/binding")?
     std.sys.Fs.create_dir_mode("$dir/read-only",0o500)?

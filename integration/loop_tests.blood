@@ -2,7 +2,7 @@ namespace integration
 
 @timeout(secs: 120)
 test "loop and recursive attachments, envelopes and both replay paths work in a standalone consumer project" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-loops")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()

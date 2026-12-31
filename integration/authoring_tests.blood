@@ -15,7 +15,7 @@ priv fn goal_cost(r: std.json.Value) -> std.json.Value fails { std.NotFound } {
 
 @timeout(secs: 180)
 test "paired slice attachments reduce authoring and elaboration work with identical checked graphs" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-authoring")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -74,7 +74,7 @@ test "paired slice attachments reduce authoring and elaboration work with identi
 
 @timeout(secs: 120)
 test "count_lt needs strict comparison and a checked point even on a cache hit" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-count")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()

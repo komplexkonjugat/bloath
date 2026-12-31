@@ -6,7 +6,7 @@ namespace integration
 test "warm workspace safety linking stays inside the selected cone and below five seconds" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-cone")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -44,7 +44,7 @@ test "warm workspace safety linking stays inside the selected cone and below fiv
 test "quiet NaN bitcasts justify 17 / b but the payload seam retains its checked division" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-seam")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -75,7 +75,7 @@ priv const VIEW_CLAIM: str = "cb0e2f4bf52b8961c9cdfea850780ad2e17d4ff668848bd2d3
 test "automatic refute shrinks deterministically and replays all five families within two seconds each" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-five")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()

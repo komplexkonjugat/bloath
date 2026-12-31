@@ -1,6 +1,6 @@
 namespace oath
 
-const EQUIV_USAGE: str = "  blood-oath equiv REFERENCE FUNCTION RIGHT FUNCTION --expect-oath HASH [--witness N] [--proof FILE.proof] [--counterexample N]\n  blood-oath equiv LEFT FUNCTION RIGHT FUNCTION --oath FILE.oath [--right-oath FILE.oath] --expect-oath HASH\n    [--left-proof FILE --right-proof FILE] [--out FILE.ogp] [--cache DIR] [--budget N] [--dump] [--costs] [--json]\n    or --replay FILE.ogp [--dump] [--costs] [--json]\nDirect equality uses one attachment for both runs. With a manifest each side accepts a .proof attachment or a linked .ogp pair.\n"
+const EQUIV_USAGE: str = "  bloath equiv REFERENCE FUNCTION RIGHT FUNCTION --expect-oath HASH [--witness N] [--proof FILE.proof] [--counterexample N]\n  bloath equiv LEFT FUNCTION RIGHT FUNCTION --oath FILE.oath [--right-oath FILE.oath] --expect-oath HASH\n    [--left-proof FILE --right-proof FILE] [--out FILE.ogp] [--cache DIR] [--budget N] [--dump] [--costs] [--json]\n    or --replay FILE.ogp [--dump] [--costs] [--json]\nDirect equality uses one attachment for both runs. With a manifest each side accepts a .proof attachment or a linked .ogp pair.\n"
 
 struct Candidate { file: str, target: str, manifest: str = "", proof: str = "" }
 struct EquivOptions {
@@ -277,7 +277,7 @@ fn equiv_command(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Env, std.sys
     }
     let report = equiv_report(opt)
     try {
-        let dir = blood.drive_core.scratch_work_dir("blood-oath") ?? fail Problem { why: "cannot create scratch directory" }
+        let dir = blood.drive_core.scratch_work_dir("bloath") ?? fail Problem { why: "cannot create scratch directory" }
         defer { std.os.remove_all(dir) ?? () }
         let tool = Compiler.open(dir)?
         let p = opt.left.link(mut tool,"$dir/left",opt.budget)?

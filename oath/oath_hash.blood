@@ -219,7 +219,7 @@ fn oath_command(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Fs, std.sys.S
     let json = args.contains("--json")
     let costs = args.contains("--costs")
     if args.len() != 2+(if json { 1u64 } else { 0u64 })+(if costs { 1u64 } else { 0u64 }) || args[1].starts_with("--") {
-        std.sys.Stdio.write_err_bytes("usage: blood-oath oath FILE.oath [--costs] [--json]\n") ?? ()
+        std.sys.Stdio.write_err_bytes("usage: bloath oath FILE.oath [--costs] [--json]\n") ?? ()
         return 2
     }
     let text = try {

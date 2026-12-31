@@ -12,7 +12,7 @@ fn copy_double(dir: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malfo
 
 @timeout(secs: 180)
 test "OCV2 CLI binds a checked expectation or domain-only trap and repeats the evaluator on replay" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-refute")?
     let dir = temp.path()
     defer std.r#test.TempDir.close_quiet(move temp)
@@ -104,7 +104,7 @@ fn linked(exe: str, dir: str, move args: Vec<str>, code: u8, approved: str = APP
 
 @timeout(secs: 180)
 test "a separately approved oath governs source, explicit and zero-budget replay" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-frozen")?
     let dir = temp.path()
     defer std.r#test.TempDir.close_quiet(move temp)

@@ -245,7 +245,7 @@ private def corpus (r : Runner) (dir : System.FilePath) : IO Unit := do
   IO.println "Rejected 13 mistaken claims with matching subject and checksum"
 
 def main (args : List String) : IO Unit := IO.FS.withTempDir fun dir => do
-  if args.length > 2 then throw (IO.userError "usage: oath-tests [PROOFS_DIR [BLOOD_OATH]]")
+  if args.length > 2 then throw (IO.userError "usage: oath-tests [PROOFS_DIR [BLOATH]]")
   let bin := (← IO.appPath).parent.getD "." / "oath-replay"
   let r : Runner := ⟨dir,args[1]?.map fun cmd => (bin.toString,cmd),← IO.mkRef 0⟩
   rawTests r

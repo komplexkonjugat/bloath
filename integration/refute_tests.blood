@@ -4,7 +4,7 @@ namespace integration
 test "refute and prove --counterexample discover and replay only the selected linked cone" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-directed")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -75,7 +75,7 @@ test "refute and prove --counterexample discover and replay only the selected li
 test "automatic mathematical disagreement emits a replayable OCV2 without a point proof" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-directed-spec")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()

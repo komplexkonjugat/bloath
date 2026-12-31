@@ -7,7 +7,7 @@ priv const BYTE_COUNT: str = "78745bfe9442c28e1417a9d7f6e57cd5b08ee91e1b125de6bc
 
 @timeout(secs: 180)
 test "prime solvers bind separate domains, both loop roots and checked stride and mask refutations" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-pi")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -117,7 +117,7 @@ test "prime solvers bind separate domains, both loop roots and checked stride an
 
 @timeout(secs: 240)
 test "prime certificates reject altered squares, writes, stride, capacity and reference" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-marks")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -185,7 +185,7 @@ test "prime certificates reject altered squares, writes, stride, capacity and re
 test "direct trial pins the entire domain, proves the packed loop and computes the mask counterexample" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-direct-primes")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -259,7 +259,7 @@ test "direct trial pins the entire domain, proves the packed loop and computes t
 test "the prime reference pin binds the selected entry even when the body is unchanged" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-prime-entry")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()

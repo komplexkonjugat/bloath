@@ -1,4 +1,4 @@
-# Pinned oaths and proof-directed optimization in Blood Oath 0.8.0
+# Pinned oaths and proof-directed optimization in BlOath 0.8.0
 
 Start with trial division, replace it with a bit-packed sieve, then
 remove both read bounds checks and a checked addition. The promise stays the same:
@@ -9,7 +9,7 @@ normally and return the same count.
 |---|---|
 | Human reviewer | Review the simple Blood reference and its domain. Protect the resulting [`oath.lock`](OATHS.md#direct-blood-reference-oaths) in version control or CI. |
 | Coding agent or human | Write the optimized Blood package and its `.proof` files. Run the verifier while developing the proofs. |
-| `blood-oath` | Reconstruct the obligations, check the proof terms in the Blood Proof Kernel, validate all selected edits together and build the requested library. |
+| `bloath` | Reconstruct the obligations, check the proof terms in the Blood Proof Kernel, validate all selected edits together and build the requested library. |
 
 This example checks the edits to compiled Blood IR (BIR). To require
 independent Replay of the final `.wasm` or `.so` bytes for a supported
@@ -22,9 +22,9 @@ specific patterns directly from `@oath`, including the straight-line
 [first-true scan](../examples/first.blood) over eight Booleans.
 Loops with input-dependent bounds and rewrites like this sieve use
 proofs written by a person or coding agent in
-[Blood Oath's proof language](PROOFS.md). All proof sources are untrusted.
+[BlOath's proof language](PROOFS.md). All proof sources are untrusted.
 
-Put `blood-oath` on `PATH` using the [build or archive](../README.md#get-started).
+Put `bloath` on `PATH` using the [build or archive](../README.md#get-started).
 Run the commands below from [`release-examples/`](../release-examples/).
 The distribution includes the finished files. To follow along by writing
 them, create `prime/` before pinning. Include the [reference proof and its
@@ -56,11 +56,11 @@ For each `t` starting at 2, try divisors through its square root. If
 `d * d > t`, the search exhausted the possible small divisors and `t`
 is prime. The order of the tests includes perfect squares.
 
-`@oath` marks the verification target. Blood Oath discovers the marker
+`@oath` marks the verification target. BlOath discovers the marker
 and supplies the function to Blood's front end. `requires` is Blood's
 native entry contract. The unsigned argument supplies the lower bound,
 and `n <= 10_000_000` supplies the upper bound. Blood checks the
-precondition at runtime. Blood Oath reads the written bounds and checks
+precondition at runtime. BlOath reads the written bounds and checks
 that the compiled entry enforces them.
 
 ## 2. Review and pin the oath
@@ -68,7 +68,7 @@ that the compiled entry enforces them.
 After reviewing the program and the interval, run:
 
 ```sh
-blood-oath pin prime_count_reference.blood \
+bloath pin prime_count_reference.blood \
   --as example.prime_count_efficient --project prime
 ```
 
@@ -140,10 +140,10 @@ caller passes a larger `u32`.
 ## 4. Generate the proof obligations
 
 ```sh
-blood-oath goals prime
+bloath goals prime
 ```
 
-Blood Oath links both functions, translates their control flow into
+BlOath links both functions, translates their control flow into
 dependent type theory and prints an `import loops` template of the form
 `theorem entry(...) -> ... { ? }`. The `?` marks the term to supply.
 The [generated goal](../oath/reference_graph.blood) requires **both**
@@ -152,8 +152,8 @@ every permitted input. Each computation can take its own number of loop
 iterations. The goal includes the entry checks, intermediate arithmetic,
 array initialization, reads, writes and shift counts.
 
-For a named entry, `blood-oath prove prime example.prime_count_efficient
---dump-obligations` also prints this template. Plain `blood-oath prove PATH`
+For a named entry, `bloath prove prime example.prime_count_efficient
+--dump-obligations` also prints this template. Plain `bloath prove PATH`
 checks pinned and marked functions as a batch. A printed template describes
 the proof required. It gives no verdict on the replacement.
 
@@ -206,8 +206,8 @@ per declaration, use [`--costs`](PROOFS.md#inspect-proof-costs).
 Run these commands as you develop the proof:
 
 ```sh
-blood-oath prove prime
-blood-oath check prime
+bloath prove prime
+bloath check prime
 ```
 
 Discovery first tries `prime/example.prime_count_efficient.proof`, then
@@ -220,10 +220,10 @@ entire graph from the fixed signature, including imported lemmas.
 ## 6. Check the proof and inspect the sites
 
 ```sh
-blood-oath prove prime --explain-opt
+bloath prove prime --explain-opt
 ```
 
-Blood Oath recompiles the snapshot and compares its signature and oath hash with the lock.
+BlOath recompiles the snapshot and compares its signature and oath hash with the lock.
 It checks the proof against both linked programs and uses `blood.eval`
 to confirm normal, equal returns on the admission witness, `n = 0`.
 Here are the relevant lines:
@@ -257,8 +257,8 @@ The [measurements](BENCHMARKS.md#proof-directed-optimization) use LLVM 21.
 From `release-examples/`, build the package with all three eligible edits:
 
 ```sh
-blood-oath build prime --release --explain -o prime.so
-blood-oath build prime --target wasm32-unknown-unknown --release -o prime.wasm
+bloath build prime --release --explain -o prime.so
+bloath build prime --target wasm32-unknown-unknown --release -o prime.wasm
 ```
 
 `prime/package.blood` declares FFI symbols and has no `entry`, so `build`
@@ -283,7 +283,7 @@ existing output intact.
 `build` starts at every function pinned in `oath.lock` and every `@oath`
 function reachable in the selected build. It follows calls from those
 entries through every level of helpers. Callers and siblings outside
-that set receive stock Blood compilation. Blood Oath skips safety analysis
+that set receive stock Blood compilation. BlOath skips safety analysis
 and BIR and LLVM edits for them, and `--explain` omits them.
 
 Each entry requires a complete proof. An unmarked, unpinned helper can
@@ -305,8 +305,8 @@ Use `--compare` in place of `-o` to build both versions in one invocation.
 Choose a new directory for each target:
 
 ```sh
-blood-oath build prime --release --compare dist-native
-blood-oath build prime --target wasm32-unknown-unknown --release --compare dist-wasm
+bloath build prime --release --compare dist-native
+bloath build prime --target wasm32-unknown-unknown --release --compare dist-wasm
 ```
 
 `dist-native/` contains `baseline.so` and `optimized.so`. `dist-wasm/`
@@ -324,9 +324,9 @@ the outer-loop bounds check in isolation. Choose a new directory for
 each build. Both link at `-O3`:
 
 ```sh
-blood-oath prove prime --opt 0.8.13 --opt-out outer-native
+bloath prove prime --opt 0.8.13 --opt-out outer-native
 
-blood-oath prove prime --opt 0.8.13 \
+bloath prove prime --opt 0.8.13 \
   --target wasm32-unknown-unknown --opt-out outer-wasm
 ```
 
@@ -363,7 +363,7 @@ unit against the linked program, reconstructs the reference, coverage
 and proof, reruns `oath.core` and admission, and validates the edit
 again at the target's offsets. Blood's stock verifier checks annotations
 using its own inference rules. It must accept the original and refuse
-the candidate at precisely the new annotation. Blood Oath checks the
+the candidate at precisely the new annotation. BlOath checks the
 kind, block, instruction and origin of that refusal.
 
 The [emitter](../oath/opt_emit.blood) uses Blood's `emit_fn_unit_in_shard`
@@ -386,8 +386,8 @@ output path and a separately protected `prime/oath.lock`:
 
 ```sh
 set -eu
-blood-oath check prime/oath.lock
-blood-oath prove prime --opt 0.8.13 --opt-out dist-ci --json > build.json
+bloath check prime/oath.lock
+bloath prove prime --opt 0.8.13 --opt-out dist-ci --json > build.json
 
 jq -e --arg pin "$(jq -er '.entries[] | select(.function == "example.prime_count_efficient") | .signature.oath_hash' prime/oath.lock)" '
   .verdict == "PROVED" and .oath_hash == $pin and
@@ -425,13 +425,13 @@ The [search package](../release-examples/search/) exports `binary_search`.
 From `release-examples/`, using a fresh output directory:
 
 ```sh
-blood-oath build search --release --explain --compare dist-search
+bloath build search --release --explain --compare dist-search
 ```
 
 The [sibling proof](../release-examples/search/binary_search.proof)
 covers the read of `xs[mid]` and the addition `mid + 1` for every
 represented slice and key. To isolate just the read, run
-`blood-oath prove search --opt 0.3.6 --opt-out search-read`.
+`bloath prove search --opt 0.3.6 --opt-out search-read`.
 Even for lengths above `u32.MAX`, the narrowed upper endpoint stays
 within `xs.len`. The edit preserves the returned value on unordered
 inputs too. The [insertion-position oath](SLICES.md#separate-safety-from-sortedness)
@@ -479,7 +479,7 @@ the [consumer pin and delivery](../lean/README.md#final-binary-replay)
 separately for each target. The pin must be reviewed independently of the
 delivery. A capture does not create an approved pin or the required proof.
 
-Release archives include `bin/oath-replay` beside `bin/blood-oath`.
+Release archives include `bin/oath-replay` beside `bin/bloath`.
 `--require-translation` automatically looks there before searching `PATH`.
 To select a different checker, set `OATH_REPLAY` to its absolute path.
 An empty or unusable override fails the check. For a source build, run
@@ -488,7 +488,7 @@ An empty or unusable override fails the check. For a source build, run
 With the paths below set to those inputs, run from the project directory:
 
 ```sh
-blood-oath build . -o checked --json \
+bloath build . -o checked --json \
   --require-translation x86_64 "$native_pin" "$native_bundle" \
   --require-translation wasm32 "$wasm_pin" "$wasm_bundle" > result.json
 ```
@@ -560,7 +560,7 @@ five regular files **in the same directory as the reference**:
 [`primes.proof`](../release-examples/primes.proof).
 
 ```sh
-blood-oath refute prime example.prime_count_efficient --out mask.ocv
+bloath refute prime example.prime_count_efficient --out mask.ocv
 ```
 
 `oath.core` checks the reference proof saved by `pin`. `blood.eval` executes both
@@ -578,7 +578,7 @@ The counterexample carries the reference proof. Replay reproduces the
 same result against the edited source:
 
 ```sh
-blood-oath replay prime example.prime_count_efficient mask.ocv
+bloath replay prime example.prime_count_efficient mask.ocv
 ```
 
 ### Faulty proof or assumptions
@@ -619,8 +619,8 @@ The export now admits larger inputs too. Inspect the new coordinates
 and select the outer read, now `0.7.13`. The inner read moves to `0.14.17`.
 
 ```sh
-blood-oath prove prime --explain-opt
-blood-oath prove prime --opt 0.7.13 --opt-out dist-bad
+bloath prove prime --explain-opt
+bloath prove prime --opt 0.7.13 --opt-out dist-bad
 ```
 
 ```text

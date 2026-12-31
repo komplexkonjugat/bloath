@@ -65,6 +65,32 @@ fn bridge_path(exe: Option<str>) -> str fails { Problem } {
     "$parent/bridge"
 }
 
+/// Probe a sibling `std-store-oath` beside `bloath` before falling back to
+/// Blood's default sysroot layout (`std-store.current` then `std-store`),
+/// preserving explicit `BLOOD_STD_STORE` overrides unchanged.
+priv fn resolve_oath_std_store(mut disk: blood.drive_core.Disk, db: str, env: Option<str>, exe: Option<str>)
+    -> Option<str> needs { std.os.Libc } fails { blood.drive_core.IoFailed }
+{
+    if env is .None && exe is .Some(exe_path) {
+        let resolved = std.os.physical_path(exe_path) ?? exe_path.clone()
+        let exes: Vec<str> = [resolved.clone()]
+        if resolved != exe_path { exes.push(exe_path.clone()) }
+        let local = std.os.physical_path(db) ?? db.clone()
+        let style = blood.drive_core.host_path_style()
+        let flavor = std.path.host_flavor()
+        for ep in exes {
+            let parent = std.path.parent_in(flavor, ep) ?? continue
+            let cand = std.path.join_in(flavor, parent, "std-store-oath")
+            match blood.drive_core.probe_std_store_dir(mut disk, cand, .Follow, style, .Some(local.clone())) {
+                .Found { path } => return .Some(path)
+                .Failed { path, code } => fail blood.drive_core.IoFailed { path, code }
+                .Absent | .SameAsLocal => ()
+            }
+        }
+    }
+    blood.drive.resolve_std_store_with(mut disk, db, env, exe)?
+}
+
 /// Read the same sysroot as ordinary commands, sealed by this executable.
 /// The working directory may be the compiler checkout even when the proof
 /// target is another project, so resolve relative to the image explicitly.
@@ -74,11 +100,11 @@ fn Compiler.open(db: str) -> Compiler needs { std.os.Libc, std.sys.Env } fails {
     let id = blood.emit.resolve_image_identity_cached(.ReadWrite) ?? fail Problem { why: "cannot identify checker executable" }
     let disk = blood.drive_core.system_disk()
     let env = std.sys.Env.var("BLOOD_STD_STORE")
-    let found = try { blood.drive.resolve_std_store_with(mut disk, db, env, exe)? }
+    let found = try { resolve_oath_std_store(mut disk, db, env, exe)? }
         catch { _ => fail Problem { why: "cannot open BLOOD_STD_STORE" } }
-    let dir = found ?? fail Problem { why: "missing std-store; run blood-oath build --std-store from the source checkout" }
+    let dir = found ?? fail Problem { why: "missing std-store; run bloath build --std-store from the source checkout" }
     let lib = try { blood.drive.query_std(mut disk, dir, id.image)? }
-        catch { _ => fail Problem { why: "invalid or mismatched std-store at $dir; rebuild it with this blood-oath binary" } }
+        catch { _ => fail Problem { why: "invalid or mismatched std-store at $dir; rebuild it with this bloath binary" } }
     Compiler { id, lib, base: bridge_path(exe)?, queries: blood.host.CacheEnv.from_env().root() }
 }
 

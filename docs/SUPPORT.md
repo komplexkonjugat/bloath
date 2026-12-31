@@ -1,4 +1,4 @@
-# Which Blood programs can I verify with Blood Oath 0.8.0?
+# Which Blood programs can I verify with BlOath 0.8.0?
 
 Start with the row closest to your function. Each row describes a combination
 exercised by the linked verifier on Blood 0.0.28 (BIR v33, `oath-bir-v4`).
@@ -38,7 +38,7 @@ accepts the same inputs. A failure of both routes leaves translation
 
 ## Discover functions with `@oath`
 
-`blood-oath prove PATH` selects functions marked `@oath` or pinned in
+`bloath prove PATH` selects functions marked `@oath` or pinned in
 `oath.lock` in a file, package or workspace. With no path it starts in
 the current directory. If neither selects a function, `prove` reports
 `UNKNOWN`. Give a function name for read-only inspection of one entry.
@@ -64,7 +64,7 @@ An exact function name takes precedence. You can omit the
 namespace for a unique function or method: `Meter.twice` can select
 `app.Meter.twice`. If two namespaces match, give the full name.
 
-Blood Oath reads the workspace to discover declarations and detect edits.
+BlOath reads the workspace to discover declarations and detect edits.
 It resolves each selected function's package, namespace and name before
 asking Blood to link that function with the helpers it calls. The compiler
 gets the selected definitions as roots (`Qv2Roots.Defs`) and links only
@@ -75,8 +75,8 @@ functions prevents reuse of the
 previous compiler query results, even if the linked code stays the same.
 
 You can select a private function directly, even in a file without a
-`main`. For example, save this as `bits.blood` and run `blood-oath prove
-bits.blood low` or `blood-oath check bits.blood`:
+`main`. For example, save this as `bits.blood` and run `bloath prove
+bits.blood low` or `bloath check bits.blood`:
 
 ```blood
 @oath priv fn low(x: u64) -> bool { x & 1 == 1 }
@@ -95,21 +95,21 @@ on other declarations and on members of an `impl`, `trait`, `layer`,
 `service` or `extern service`. The diagnostic names the declaration
 or the member and its container.
 
-Blood Oath's [embedded compiler](../integration/blood-0.0.28.patch)
+BlOath's [embedded compiler](../integration/blood-0.0.28.patch)
 recognizes `@oath`. For a package you also build with stock Blood, leave
 the function unmarked and give its qualified name after the path.
 
 The marker requests verification of the **current** code and contracts.
-To keep a promise fixed through rewrites, run `blood-oath pin PATH FUNCTION`
+To keep a promise fixed through rewrites, run `bloath pin PATH FUNCTION`
 on the reviewed version. Protect the resulting [`oath.lock`](OATHS.md#direct-blood-reference-oaths).
 The [prime example](OPTIMIZATION.md) shows how to rename the implementation,
 prove agreement and build a native or WebAssembly export.
 
 ```sh
-blood-oath prove examples/midpoint.blood --json
-blood-oath prove examples/primes/reference.blood --budget 0
-blood-oath prove lean/Checks/direct/paint.blood --budget 0
-blood-oath prove lean/Checks/direct/extent.blood --budget 0
+bloath prove examples/midpoint.blood --json
+bloath prove examples/primes/reference.blood --budget 0
+bloath prove lean/Checks/direct/paint.blood --budget 0
+bloath prove lean/Checks/direct/extent.blood --budget 0
 ```
 
 Unsigned scalar entries use the contract checker. Simple ones can use
@@ -130,9 +130,9 @@ binds it and its imports before consulting the evidence cache. Changing
 the proof cannot silently reuse the previous result. `--budget 0`
 disables proof search and leaves all checking in place.
 
-Blood Oath can reuse [compiler queries](../oath/query_db.blood) in an
+BlOath can reuse [compiler queries](../oath/query_db.blood) in an
 isolated database under
-`v1/blood-oath` in `BLOOD_CACHE_DIR` or Blood's default user cache.
+`v1/bloath` in `BLOOD_CACHE_DIR` or Blood's default user cache.
 Each invocation reads the current sources and dependencies into a private
 checkout. Missing, damaged or unavailable cache entries fall back to fresh
 compilation. The verifier still reconstructs or checks the pinned specification
@@ -190,12 +190,12 @@ for one batch. `build --opt 3` instead selects the compiler optimization level.
 `build` requires a complete proof for each reachable `@oath` function
 and each function pinned in `oath.lock`. A missing pin target stops the
 build. Only these entries and the helpers they call, directly or indirectly,
-qualify for proof-directed optimization. Blood Oath leaves all other
+qualify for proof-directed optimization. BlOath leaves all other
 functions to stock Blood, with no safety analysis, `--explain` lines or
 changes to BIR or LLVM IR. With no entries, `--explain` reports
 `0 verified, 0 optimized in LLVM IR`. The flag changes only the report.
 
-From `release-examples/`, `blood-oath build prime --release -o prime.so`
+From `release-examples/`, `bloath build prime --release -o prime.so`
 selects a shared library because the package declares FFI symbols without
 an `entry`. Explicit `--cdylib` and `--emit` options take precedence.
 Use `--target wasm32-unknown-unknown` for WebAssembly. Replace `-o prime.so`
@@ -235,7 +235,7 @@ OCV2 and OCV3. Replace `--contract` with the applicable policy:
 
 Lean checks the record and any proof graph, then runs the linked BIR at
 the selected point. `CHECKED BIR counterexample` confirms that failure
-on the supplied image. Use `blood-oath replay` to recheck the link to
+on the supplied image. Use `bloath replay` to recheck the link to
 current sources and reproduce the observation in Blood.
 
 ## Inspect local checks
@@ -247,8 +247,8 @@ from the package entry. Use `--safety` to request just this analysis.
 These commands inspect the source in place:
 
 ```sh
-blood-oath goals kernel/core/check.blood oath.core.Kernel.load
-blood-oath prove kernel/core/check.blood oath.core.Kernel.synth --json
+bloath goals kernel/core/check.blood oath.core.Kernel.load
+bloath prove kernel/core/check.blood oath.core.Kernel.synth --json
 ```
 
 Both exit 2. `load` reports `CONDITIONAL`: six arithmetic checks across
@@ -260,7 +260,7 @@ read-only inspection. The guarded blocks stay checked.
 
 In a multi-package program, a diagnostic can come directly from Blood's
 checked unit when the function contains unmodeled operations and has no
-candidate proof. For a function that needs a service provider, Blood Oath
+candidate proof. For a function that needs a service provider, BlOath
 can also inspect a unique specialization called directly by the package's
 `main`. These diagnostics return `UNKNOWN` with no linked BIR digest.
 Every positive result still requires a linked program and a proof check.
@@ -375,7 +375,7 @@ It checks the entry, every transfer and every incoming edge, including
 backedges. Blood already infers this simple bound. An independent proof
 is reported as `inferred` and counts as zero additional edits.
 `stock_only` lists element accesses whose bounds Blood inferred but
-Blood Oath could not independently prove. For example, an inferred read
+BlOath could not independently prove. For example, an inferred read
 of a `Vec<f32>` element appears in `stock_only` and in `open_sites` at
 the same coordinates. Its element type remains unsupported.
 Changing `<` to `<=` permits `i == xs.len` and leaves the access open.
@@ -416,7 +416,7 @@ An unsupported operation on a separate error path can leave the
 function `UNKNOWN` even when all eight reads have proofs.
 
 For `fn plus(x: u8, y: u8) -> u8 { x + y }`, try
-`blood-oath goals . plus --assume 0:0:100 --assume 1:0:155 --json`.
+`bloath goals . plus --assume 0:0:100 --assume 1:0:155 --json`.
 Parameters are zero-based and bounds are inclusive. `safety.support`
 records the input restrictions; `safety.conditional` names dependent
 sites. Repeated bounds must share an admission witness. Contradictory
@@ -514,9 +514,9 @@ in written contracts. Translation alone leaves the proof to the author.
 
 ## Try your own function
 
-1. Select the function by name and run `blood-oath goals PATH FUNCTION`.
+1. Select the function by name and run `bloath goals PATH FUNCTION`.
    A pinned Blood reference is discovered automatically. For a mathematical
-   oath, review the oath manifest and use `blood-oath check FILE.oath`.
+   oath, review the oath manifest and use `bloath check FILE.oath`.
 2. Provide the required [roles](PROOFS.md#short-attachments) and run `prove`
    with `--proof FILE.proof --budget 0 --costs`. A slice caller may also
    need `--callee-proof`. Keep the `.ocs`/`.ocp` or `.ogs`/`.ogp` pair together.

@@ -2,7 +2,7 @@ namespace integration
 
 @timeout(secs: 180)
 test "consumer-typed slice, scalar and point attachments preserve the explicit evidence bytes" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-roles")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -88,7 +88,7 @@ fn slice_replay(exe: str, dir: str, c: bootstrap.SliceCase) -> std.json.Value
 
 @timeout(secs: 180)
 test "binary search reuses the scalar proof and checks both caller substitutions and three counterexamples" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-search")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -158,7 +158,7 @@ test "binary search reuses the scalar proof and checks both caller substitutions
 
 @timeout(secs: 120)
 test "stock Blood runs the search source unchanged and emits the same linked BIR" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-stock-search")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -186,7 +186,7 @@ test "stock Blood runs the search source unchanged and emits the same linked BIR
 
 @timeout(secs: 120)
 test "first difference binds both views on positive, negative and cached replay" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-diff")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()

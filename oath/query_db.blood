@@ -19,7 +19,7 @@ struct QueryBinding {
 }
 
 fn QueryBinding.key(binding: QueryBinding) -> str {
-    sha(blood.codec.pack(("blood-oath.queries.v1",binding.clone())).view_of())
+    sha(blood.codec.pack(("bloath.queries.v1",binding.clone())).view_of())
 }
 
 // For generated packages, use the original file or the lock containing
@@ -114,12 +114,12 @@ priv fn query_copy(source: blood.host.StageDir, dest: blood.host.StageDir, key: 
         .Some(.Spare) => files.append_move(["intern.b","memo.b"])
         .None => ()
     }
-    let rows: Vec<(str,blood.Hash)> = [("HEAD",blood.digest("blood-oath.query-file.v1",head.view_of()))]
+    let rows: Vec<(str,blood.Hash)> = [("HEAD",blood.digest("bloath.query-file.v1",head.view_of()))]
     let remaining = QUERY_BYTES - head.len()
     for leaf in files {
         let bytes = source.read_bounded(leaf,remaining) ?? return .None
         remaining -= bytes.len()
-        rows.push((leaf.clone(),blood.digest("blood-oath.query-file.v1",bytes.view_of())))
+        rows.push((leaf.clone(),blood.digest("bloath.query-file.v1",bytes.view_of())))
         dest.write(leaf,bytes.view_of(),blood.host.StageDir.WriteOptions {}) ?? return .None
     }
     .Some("$key\n${sha(blood.codec.pack((key.clone(),rows)).view_of())}\n")
@@ -165,9 +165,9 @@ priv fn query_session(move owner: blood.store_v2.Session, move request: blood.qu
     needs { std.os.Libc, std.sys.Fs, std.sys.Process }
 {
     let key = binding.key()
-    let .Open { dir, .. } = blood.host.open_private_cache_dir("$cache/v1","blood-oath",.CreateMissing)
+    let .Open { dir, .. } = blood.host.open_private_cache_dir("$cache/v1","bloath",.CreateMissing)
         else { return .None }
-    let parent = blood.host.StageDir.from_pinned(move dir,"blood-oath") ?? return .None
+    let parent = blood.host.StageDir.from_pinned(move dir,"bloath") ?? return .None
     defer blood.host.StageDir.close(move parent)
     let slot = parent.open_child(key,blood.host.StageDir.OpenOptions { create: .CreateMissing, ownership: .Private })
         ?? return .None
@@ -233,11 +233,11 @@ priv fn QueryInput.cache(input: QueryInput, tool: Compiler) -> Option<str> needs
     let cache = tool.queries.clone() ?? return .None
     if blood.drive_core.env_is_one("BLOOD_QUERY_V2_COLD") ||
        !(blood.drive_core.VerifyMode.from_env() is .Remember) ||
-       !blood.drive_core.is_cache_dir_usable(cache,["v1","blood-oath"],.ReadWrite) { return .None }
+       !blood.drive_core.is_cache_dir_usable(cache,["v1","bloath"],.ReadWrite) { return .None }
     let checkout = if input.file == "" { input.root.clone() } else {
         std.path.parent_in(std.path.host_flavor(),input.file) ?? return .None
     }
-    blood.drive_core.check_cache_outside_checkout("$cache/v1/blood-oath",checkout,.Project) ?? return .None
+    blood.drive_core.check_cache_outside_checkout("$cache/v1/bloath",checkout,.Project) ?? return .None
     .Some(cache)
 }
 
@@ -364,7 +364,7 @@ fn Compiler.function_queries(tool: Compiler, inv: blood.drive.CliInvocation, cap
 
 // Only emission uses the driver's binary or library evaluation on a miss.
 fn Compiler.read_queries(tool: Compiler, inv: blood.drive.CliInvocation, input: QueryInput,
-                         mut lib: blood.drive.QueryStd, roots: blood.drive.Qv2Roots, verb: str = "blood-oath")
+                         mut lib: blood.drive.QueryStd, roots: blood.drive.Qv2Roots, verb: str = "bloath")
     -> Result<QueryRead,blood.diag.Rendered> needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
 {
     if tool.cached_queries(inv,input,lib,.Emit(roots.clone()))? is .Some(read) { return .Ok(move read) }

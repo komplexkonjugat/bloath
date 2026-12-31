@@ -178,7 +178,7 @@ priv fn direct_input(u: blood.emit.DirectFnUnit, tbl: blood.emit.EmitFrozenTable
 }
 
 fn emission_problem(e: blood.emit.EmitFault) -> Problem {
-    Problem { why: blood.diag.render_fault(blood.emit.emit_fault_to_fault(e,"blood-oath"),.Compact) }
+    Problem { why: blood.diag.render_fault(blood.emit.emit_fault_to_fault(e,"bloath"),.Compact) }
 }
 
 priv struct PreparedUnit {

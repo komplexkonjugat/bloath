@@ -4,7 +4,7 @@ namespace integration
 test "marked batches discover loop, recursion, bitwise, owned and read-only proofs alongside automatic contracts" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-marked")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -57,7 +57,7 @@ test "marked batches discover loop, recursion, bitwise, owned and read-only proo
 test "pin and source Replay bind both selected Blood definitions, the interval and a checked reference counterexample" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-pair")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()

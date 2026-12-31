@@ -89,7 +89,7 @@ fn validate(b: Budget, report: std.json.Value) fails { Problem, std.NotFound } {
 }
 
 priv fn sample(b: Budget) -> str needs { std.sys.Process } fails { Problem, std.sys.IoError } {
-    let cmd = std.sys.command("build/bin/blood-oath")
+    let cmd = std.sys.command("build/bin/bloath")
     cmd.args = ["proof", "bench", "math/${b.name}.proof", "--json"]
     let out = std.sys.Process.run_status(cmd)?
     if !(out.status is .Code { code: 0 }) {

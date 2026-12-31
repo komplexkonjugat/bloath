@@ -392,7 +392,7 @@ def tests : IO Unit := IO.FS.withTempDir fun dir => do
     let key := if r == .aggregate then "memory/" else if r == .numeric then "numeric/" else ""
     let _ ← validate name s r (← faultBytes s!"source/{key}{name}")
   let override ← IO.getEnv "OATH_BLOOD"
-  let cmd := override.getD "../build/bin/blood-oath"
+  let cmd := override.getD "../build/bin/bloath"
   if override.isSome || (← System.FilePath.pathExists cmd) then
     twins cmd dir
     inferredGuards cmd dir

@@ -1,6 +1,6 @@
-# Blood Oath design
+# BlOath design
 
-[Blood Oath](README.md) checks mathematical `.proof` modules and linked Blood programs with `oath.core`. This document distinguishes the [current implementation](docs/BRIDGE.md) from the long-term design for dependent types in Blood programs and verified compilation.
+[BlOath](README.md) checks mathematical `.proof` modules and linked Blood programs with `oath.core`. This document distinguishes the [current implementation](docs/BRIDGE.md) from the long-term design for dependent types in Blood programs and verified compilation.
 
 | Commands | Consumer supplies | Current guarantee |
 |---|---|---|
@@ -24,7 +24,7 @@ The separate target checks require their own inputs and entry conditions.
 
 ## Extending Blood
 
-**Every valid Blood program should remain valid unchanged.** Blood Oath 0.8.0 embeds [Blood 0.0.28](https://github.com/anomalyco/blood/tree/v0.0.28) with a [49-line patch](integration/blood-0.0.28.patch). The patch exposes the ordinary driver and recognizes a bare `@oath` on functions. A pin allows unmarked source to stay compatible with stock Blood. Dependent types currently live in separate `.proof` files.
+**Every valid Blood program should remain valid unchanged.** BlOath 0.8.0 embeds [Blood 0.0.28](https://github.com/anomalyco/blood/tree/v0.0.28) with a [49-line patch](integration/blood-0.0.28.patch). The patch exposes the ordinary driver and recognizes a bare `@oath` on functions. A pin allows unmarked source to stay compatible with stock Blood. Dependent types currently live in separate `.proof` files.
 
 The [compatibility tests](integration/cli_tests.blood) exercise ordinary packages with both compilers, including Blood's unmodified core tests and dot calls whose visibility changes with the [package dependencies](https://github.com/anomalyco/blood/blob/v0.0.28/docs/guide/packages.md). Verification respects the target's toolchain pin and the compiler's namespace rules for external packages.
 

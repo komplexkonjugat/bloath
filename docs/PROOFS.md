@@ -1,12 +1,12 @@
 # Writing and checking mathematical proofs
 
-Build [Blood Oath](../README.md#get-started) and put `build/bin` on `PATH`.
+Build [BlOath](../README.md#get-started) and put `build/bin` on `PATH`.
 From the repository root, try:
 
 ```sh
-blood-oath proof check math/foundations.proof
-blood-oath proof check math/paths.proof
-blood-oath proof check math/sorting.proof --json
+bloath proof check math/foundations.proof
+bloath proof check math/paths.proof
+bloath proof check math/sorting.proof --json
 ```
 
 Each command checks a complete ordered collection of definitions and theorems.
@@ -101,7 +101,7 @@ theorem next_right(n: Nat) -> n + 1 == Succ(n) {
 }
 ```
 
-Run `blood-oath proof goals math/successor.proof --json`. A hole stops the
+Run `bloath proof goals math/successor.proof --json`. A hole stops the
 check. Look at `diagnostic.expected`, `diagnostic.assumptions` and
 `diagnostic.at`. The induction hypothesis `ih` says `k + 1 == Succ(k)`.
 The successor branch must establish `Succ(k) + 1 == Succ(Succ(k))`. Since
@@ -112,7 +112,7 @@ addition recurses on its first argument, the left side computes to
         Succ(k, ih) => cong(Succ, ih)
 ```
 
-Run `blood-oath proof check math/successor.proof` after replacing the hole.
+Run `bloath proof check math/successor.proof` after replacing the hole.
 Alternatively the existing `add_succ` and `add_zero` give the whole proof
 as `trans(add_succ(n,0), cong(Succ, add_zero(n)))`.
 
@@ -122,7 +122,7 @@ no axiom or unchecked recursive declaration.
 
 ### Read a failed conversion
 
-Run `blood-oath proof check math/rejected/append_length.proof --json`.
+Run `bloath proof check math/rejected/append_length.proof --json`.
 This [deliberately incorrect append](../math/rejected/append_length.proof)
 promises one extra element. It exits 1. In `diagnostic`:
 
@@ -288,11 +288,11 @@ apply to the whole closure. Each file has its own module limits and
 the closure also has [graph limits](../kernel/RULES.md#graph-limits).
 
 ```sh
-blood-oath proof check math/combined.proof --dag
-blood-oath proof export math/combined.proof --dag --out build/combined.ogs
-blood-oath proof certify math/combined.proof --dag --out build/combined.ogp
-blood-oath proof replay math/combined.proof build/combined.ogp --dag
-blood-oath proof replay build/combined.ogs build/combined.ogp --dag --json
+bloath proof check math/combined.proof --dag
+bloath proof export math/combined.proof --dag --out build/combined.ogs
+bloath proof certify math/combined.proof --dag --out build/combined.ogp
+bloath proof replay math/combined.proof build/combined.ogp --dag
+bloath proof replay build/combined.ogs build/combined.ogp --dag --json
 ```
 
 With a `.proof` input, `proof replay` reconstructs all dependencies,
@@ -328,10 +328,10 @@ directly or transitively, or a linked proof with machine notation.
 Run this example with `--dag`:
 
 ```sh
-blood-oath proof check math/compute.proof --dag --json
-blood-oath proof export math/compute.proof --dag --out build/compute.ogs
-blood-oath proof certify math/compute.proof --dag --out build/compute.ogp
-blood-oath proof replay build/compute.ogs build/compute.ogp --dag
+bloath proof check math/compute.proof --dag --json
+bloath proof export math/compute.proof --dag --out build/compute.ogs
+bloath proof certify math/compute.proof --dag --out build/compute.ogp
+bloath proof replay build/compute.ogs build/compute.ogp --dag
 ```
 
 The [computation](../math/compute.proof) proves that the sum of the first
@@ -343,7 +343,7 @@ each factor and product at the endpoint and proves the numerator is
 strictly below `capacity(63)`. Cancellation identifies the answer.
 
 To try the arithmetic notation, save this as `math/large.proof` and run
-`blood-oath proof check math/large.proof --dag`:
+`bloath proof check math/large.proof --dag`:
 
 ```text
 import digits
@@ -523,7 +523,7 @@ For example, save this as `build/id.blood`:
 fn id(x: u8) -> u8 ensures { r => r == x } { x }
 ```
 
-Run `blood-oath prove build/id.blood id --dump-obligations > build/id.proof`.
+Run `bloath prove build/id.blood id --dump-obligations > build/id.proof`.
 In the `entry_` body, replace `?` with:
 
 ```text
@@ -535,7 +535,7 @@ take_yes(True,P,same(x,x),returned(x),fault,eq,done(True,P,x,refl,eq))
 `eq` establishes both the BIR branch condition and the written promise at
 the returned `x`. In the `live_` body, use `pair(refl,refl)`: at zero the
 domain and the normal-return test both reduce to `True`. Check the result
-with `blood-oath prove build/id.blood id --proof build/id.proof --budget 0`.
+with `bloath prove build/id.blood id --proof build/id.proof --budget 0`.
 
 ### Short attachments
 
@@ -554,9 +554,9 @@ attach live := pair(refl,refl)
 Save this as `build/id_short.proof` and run:
 
 ```sh
-blood-oath prove build/id.blood id --budget 0 --proof build/id_short.proof \
+bloath prove build/id.blood id --budget 0 --proof build/id_short.proof \
   --out build/id.ocp --costs --json
-blood-oath replay build/id.blood id build/id.ocp
+bloath replay build/id.blood id build/id.ocp
 ```
 
 `attach ROLE := TERM` supplies a **complete term**. Include lambdas for
@@ -589,7 +589,7 @@ review the obligations before writing a proof.
 ### A compound precondition
 
 ```sh
-blood-oath prove examples/remaining.blood demo.remaining --dump-obligations
+bloath prove examples/remaining.blood demo.remaining --dump-obligations
 ```
 
 The [Blood source](../examples/remaining.blood) subtracts two bytes from
@@ -616,20 +616,20 @@ root to copy the names from your build and check all four proofs:
     if [ "$stem" = restricted ]; then target=restricted.remaining; fi
     src=examples/$stem.blood
     out=build/$stem
-    blood-oath prove "$src" "$target" --dump-obligations > "$out.goals"
+    bloath prove "$src" "$target" --dump-obligations > "$out.goals"
     entry=$(sed -n 's/^theorem \(entry_[0-9a-f]*\).*/\1/p' "$out.goals")
     live=$(sed -n 's/^theorem \(live_[0-9a-f]*\).*/\1/p' "$out.goals")
     sed "s/entry_KEY/$entry/g; s/live_KEY/$live/g" "examples/$stem.proof" > "$out.proof"
-    blood-oath prove "$src" "$target" --proof "$out.proof" --budget 0 \
+    bloath prove "$src" "$target" --proof "$out.proof" --budget 0 \
       --out "$out.ocp" --cache build/cache
-    blood-oath replay "$src" "$target" "$out.ocp"
-    blood-oath prove "$src" "$target" --cache build/cache --budget 0
+    bloath replay "$src" "$target" "$out.ocp"
+    bloath prove "$src" "$target" --cache build/cache --budget 0
   done
 )
 ```
 
 `--proof` takes one UTF-8 `.proof` file for one selected `prove` target.
-You can name the target or let Blood Oath discover a single `@oath`
+You can name the target or let BlOath discover a single `@oath`
 function. The flag bypasses cache reads and automatic proof and
 counterexample search. A missing, unfinished or mismatched proof gives
 `UNKNOWN`. The verifier checks the attachment against the linked program
@@ -689,10 +689,10 @@ includes explicit attachments with the labels for its bundled executable.
 ## Checking a standalone certificate
 
 ```sh
-blood-oath proof certify math/sorting.proof --out build/sorting.ocp
-blood-oath proof export math/sorting.proof --out build/sorting.ocs
-blood-oath proof replay math/sorting.proof build/sorting.ocp
-blood-oath proof replay build/sorting.ocs build/sorting.ocp --json
+bloath proof certify math/sorting.proof --out build/sorting.ocp
+bloath proof export math/sorting.proof --out build/sorting.ocs
+bloath proof replay math/sorting.proof build/sorting.ocp
+bloath proof replay build/sorting.ocs build/sorting.ocp --json
 ```
 
 The consumer chooses the statements and definitions. Review the `.proof`
@@ -725,8 +725,8 @@ at the first unsolved obligation.
 ## Inspect proof costs
 
 ```sh
-blood-oath proof check math/addition.proof --costs
-blood-oath proof check math/combined.proof --dag --costs --json > build/costs.json
+bloath proof check math/addition.proof --costs
+bloath proof check math/combined.proof --dag --costs --json > build/costs.json
 ```
 
 Use `--costs` with `proof` commands, `oath`, `prove`, `replay` or `equiv`.
@@ -800,11 +800,11 @@ The following proofs work directly on mathematical lists. The linked search
 uses the same linear reference for its sorted-input guarantee.
 
 ```sh
-blood-oath proof check math/search.proof
-blood-oath proof check math/access.proof
-blood-oath proof check math/probes.proof
-blood-oath proof check math/index.proof
-blood-oath proof check math/examples.proof
+bloath proof check math/search.proof
+bloath proof check math/access.proof
+bloath proof check math/probes.proof
+bloath proof check math/index.proof
+bloath proof check math/examples.proof
 ```
 
 For `lower_bound` the passing prefix has keys `< target`; for `upper_bound`
@@ -867,7 +867,7 @@ or fuel refusal fails this test.
 
 ```sh
 blood test proofcli --engine native --timeout 120
-blood-oath proof check math/counter_index.proof
+bloath proof check math/counter_index.proof
 ```
 
 There are 14 constructive `refute_*` theorems for these 13 false

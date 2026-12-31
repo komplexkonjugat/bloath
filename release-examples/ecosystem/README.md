@@ -6,8 +6,8 @@ and agree on every input in the pinned domain. To try one, run these commands
 in its directory:
 
 ```sh
-blood-oath prove . --budget 0
-blood-oath check .
+bloath prove . --budget 0
+bloath check .
 ```
 
 ## What did the compiler already do?

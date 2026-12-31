@@ -2,7 +2,7 @@ namespace integration
 
 @timeout(secs: 180)
 test "equiv cold and cached CLI relink both files even when their qualified names coincide" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-equiv")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
