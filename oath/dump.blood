@@ -7,6 +7,8 @@ priv struct Display {
     names: Vec<str> = []
     linked_graph: bool = false
     result_name: str = "r"
+    abbreviate_runs: bool = false
+    aliases: Vec<str> = []
 }
 
 priv fn Display.name(out: Display, level: u64) -> str {
@@ -56,8 +58,12 @@ priv fn Display.show(mut out: Display, m: oath.core.Module, g: oath.core.Terms, 
         .Const(.Link) => "Link"
         .Lam { domain, body } => {
             let ty = out.show(m,g,domain,depth,pad)?
+            let start = out.aliases.len()
             let result = out.show(m,g,body,depth+1,pad)?
-            "fn (${out.name(depth)}: $ty) =>\n$pad$result"
+            let prefix = ""
+            for i in start..out.aliases.len() { prefix.push("${out.aliases[i]}\n$pad") }
+            out.aliases.truncate(start)
+            "fn (${out.name(depth)}: $ty) =>\n$pad$prefix$result"
         }
         .Pi { domain, body } => {
             let ty = out.show(m,g,domain,depth,pad)?
@@ -124,6 +130,16 @@ priv fn Display.show(mut out: Display, m: oath.core.Module, g: oath.core.Terms, 
                 parts.push(if split { "\n$inner$text" } else { text })
             }
             let values = std.text.join(parts,",")
+            // A loop entry or continuation can sit under many guards.
+            // Name it inside the same lambda, never across a binder. Proof
+            // lets expand back to the exact original application table.
+            if out.abbreviate_runs && depth > 2 &&
+               (name == "loops.visits" || (g.nodes[head.to_u64()] is .Var && args.len() == 1)) {
+                let alias = "run${depth}_${out.aliases.len()}"
+                while out.names.contains(alias) { alias.push("_") }
+                out.aliases.push("let $alias = $name($values);")
+                return alias
+            }
             "$name($values)"
         }
         _ => fail Problem { why: "unexpected syntax in linked goal" }
@@ -333,12 +349,12 @@ fn view_labels(g: Tree) -> oath.core.Module {
     m
 }
 
-fn direct_text(l: DirectLibrary, p: Program, roots: Roots) -> str fails { Problem } {
+fn direct_text(l: DirectLibrary, p: Program, roots: Roots, abbreviate_runs: bool) -> str fails { Problem } {
     let g = l.tree()
     let m = if l.views { view_labels(g) } else { graph_labels(g,true) }
     let text = ""
     for i in 0..roots.roles.len() {
-        let out = Display { linked_graph: true }
+        let out = Display { linked_graph: true, abbreviate_runs }
         if l.views && p.leaves.len() != 0 { out.bind(g,"f"); out.bind(g,"hf") }
         for param in p.sources[0].params { out.bind(g,param) }
         if !l.views { out.bind(g,"h") }

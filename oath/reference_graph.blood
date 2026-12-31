@@ -108,7 +108,15 @@ fn DirectLibrary.attach(l: DirectLibrary, file: str, roots: Roots, mut meter: Me
 }
 
 fn DirectLibrary.template(l: DirectLibrary, p: Program, roots: Roots) -> str fails { Problem } {
-    let text = direct_text(l,p,roots)?
+    try { l.render_template(p,roots,false)? } catch {
+        Problem { diagnostic: .Some(d) } if !l.views && !l.recursion && d.code == "limit" =>
+            l.render_template(p,roots,true)?
+        _ => ?
+    }
+}
+
+priv fn DirectLibrary.render_template(l: DirectLibrary, p: Program, roots: Roots, abbreviate_runs: bool) -> str fails { Problem } {
+    let text = direct_text(l,p,roots,abbreviate_runs)?
     let header = "import ${l.name()}\n"
     let s = l.sources()
     if header.len+text.len > s.remaining { fail Problem { why: "reference template exceeds import budget" } }

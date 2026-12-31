@@ -506,9 +506,9 @@ test "O2 rechecks both guarded sieve sites on fresh links and preserves the veri
     let checked = decision(first,"PROVED","validated")?
     assert first.get("cached")?.as_bool() == .Some(false)
     assert checked.get("scope")?.get("coverage")?.as_str() == .Some("all represented inputs")
-    assert costs.get("work")?.get("fuel")?.as_u64() == .Some(2486418)
-    assert costs.get("work")?.get("nodes")?.as_u64() == .Some(44158)
-    for (i,fuel,nodes) in [(18u64,49556u64,780u64),(19,84123,512),(20,531375,1336)] {
+    assert costs.get("work")?.get("fuel")?.as_u64() == .Some(2495890)
+    assert costs.get("work")?.get("nodes")?.as_u64() == .Some(44574)
+    for (i,fuel,nodes) in [(18u64,49556u64,780u64),(19,84123,512),(20,540847,1752)] {
         let w = costs.get("modules")?.at(i)?.get("work")?
         assert w.get("fuel")?.as_u64() == .Some(fuel) && w.get("nodes")?.as_u64() == .Some(nodes)
     }
@@ -616,9 +616,9 @@ test "a marked export selects its own proof, symbol and host or requested target
     let cold = report(exe,dir,graph.clone(),0)?
     assert cold.get("target")?.as_str() == .Some("example.prime_count_efficient") && cold.get("witness")?.at(0)?.as_u64() == .Some(0)
     let costs = checked_costs(cold,["attachment"])?
-    assert costs.get("work")?.get("fuel")?.as_u64() == .Some(2528336)
-    assert costs.get("work")?.get("nodes")?.as_u64() == .Some(43359)
-    for (i,fuel,nodes) in [(18u64,81963u64,370u64),(19,625009,1459)] {
+    assert costs.get("work")?.get("fuel")?.as_u64() == .Some(2513050)
+    assert costs.get("work")?.get("nodes")?.as_u64() == .Some(43773)
+    for (i,fuel,nodes) in [(18u64,81963u64,370u64),(19,609723,1873)] {
         let w = costs.get("modules")?.at(i)?.get("work")?
         assert w.get("fuel")?.as_u64() == .Some(fuel) && w.get("nodes")?.as_u64() == .Some(nodes)
     }
@@ -757,7 +757,7 @@ test "the entry requires covers denied inputs and the direct reference supplies 
     let wrong = report(exe,dir,counter.clone(),1)?
     let c = wrong.get("counterexample")?
     assert c.get("expected")?.as_u64() == .Some(4) && c.get("observed")?.as_u64() == .Some(5)
-    assert wrong.get("graph")?.get("fuel")?.as_u64() == .Some(1045880)
+    assert wrong.get("graph")?.get("fuel")?.as_u64() == .Some(1012898)
     std.sys.Fs.remove("$dir/prime_count_reference.proof")?
     assert report(exe,dir,move counter,2)?.get("verdict")?.as_str() == .Some("UNKNOWN")
     let replay: Vec<str> = ["replay","prime","example.prime_count_efficient","mask.ocv","--oath","prime_count_reference.blood",
