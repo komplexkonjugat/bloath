@@ -24,6 +24,15 @@ def either_bit(a: Bool, b: Bool) -> Bool { Choose(Bool,b,True,a) }
 def band(w: Nat, x: Nat, y: Nat) -> Nat { bit_zip(both,w,x,y) }
 def bor(w: Nat, x: Nat, y: Nat) -> Nat { bit_zip(either_bit,w,x,y) }
 
+// A domain endpoint is useful only with an independent width bound.
+theorem word_fit(w: Nat, hi: Nat, x: Nat, h: And(Le(0,x),Le(x,hi)), bound: Fits(w,hi)) -> Fits(w,x) {
+    le_trans(x,hi,capacity(w),snd(h),bound)
+}
+theorem domain_fit(w: Nat, hi: Nat, x: Nat, h: Holds(both(le(0,x),le(x,hi))), bound: Fits(w,hi)) ->
+    Holds(le(x,capacity(w))) {
+    le_trans(x,hi,capacity(w),both_right(le(0,x),le(x,hi),h),bound)
+}
+
 theorem narrow_small(w: Nat, x: Nat, h: Lt(x,pow2(w))) -> narrow(w,x) == x {
     let d = Succ(capacity(w));
     snd(divmod_unique(x,d,0,x,refl,cong(fn(z: Nat) => z+x,mul_zero(d)),rewrite(capacity_power(w),Lt(x),h)))

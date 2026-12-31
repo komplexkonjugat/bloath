@@ -1,4 +1,18 @@
 import loops
+import suffix
+
+theorem in_word64(x: Nat, h: And(Le(0,x),Le(x,0xffffffffffffffff))) -> Fits(64,x) {
+    word_fit(64,0xffffffffffffffff,x,h,bound_fits(64,0xffffffffffffffff,num_bound(0xffffffffffffffff,64)))
+}
+theorem in_domain64(x: Nat, h: Holds(both(le(0,x),le(x,0xffffffffffffffff)))) -> Holds(le(x,capacity(64))) {
+    domain_fit(64,0xffffffffffffffff,x,h,bound_fits(64,0xffffffffffffffff,num_bound(0xffffffffffffffff,64)))
+}
+
+def exact(n: Nat, r: Nat) -> Type { r == n }
+theorem agree(n: Nat, left: Nat -> Run, right: Nat -> Run,
+              a: Finite(exact(n),left), b: Returns(exact(n),right(0))) -> EqualRuns(left,right) {
+    substitute(n,left,right,a,pair(0,b))
+}
 
 // A guarded back edge. The client supplies the invariant, arithmetic
 // guards, transition and exit proof. The measure is erased from the run.
@@ -64,4 +78,52 @@ theorem dividing(n: Nat, d: Nat, pos: Lt(0,n), base: Lt(1,d)) -> Lt(quotient(n,d
             le_trans(Succ(q),d*q,n,more,upper)
         False(f) => le_trans(Succ(q),1,n,not_lt(0,q,f),pos)
     }
+}
+
+// The counter may start at any offset. Its final bound is also enough
+// for every earlier increment, including the last one before exit.
+def halve(w: Nat) -> Step(And(Nat,Nat)) {
+    guarded_step(And(Nat,Nat),fn(s) => lt(0,fst(s)),fn(s) => le(snd(s)+1,capacity(w)),
+        fn(s) => pair(shr(fst(s),1),snd(s)+1),fn(s) => returned(snd(s)))
+}
+def halve_run(w: Nat, k: Nat, v: Nat, i: Nat) -> Run {
+    visits(And(Nat,Nat),halve(w),Succ(k),pair(v,i))
+}
+theorem halving_accumulator(w: Nat, k: Nat) ->
+    forall(v: Nat, i: Nat) -> shr(v,k) == 0 -> Fits(w,i+halvings(k,v)) ->
+        Returns(exact(i+halvings(k,v)),halve_run(w,k,v,i)) {
+    induction k {
+        Zero => fn(v,i,z,_) => rw(trans(symm(shr_zero(v)),z),pair(refl,symm(add_zero(i))))
+        Succ(j,ih) => fn(v,i,z,b) =>
+            let q = shr(v,1);
+            let n = halvings(j,q);
+            let tail = halve_run(w,j,q,i+1);
+            let total = i+halvings(Succ(j),v);
+            let safe = le(i+1,capacity(w));
+            visit_branch(exact(total),lt(0,v),guard(safe,tail),returned(i),
+                fn(t) =>
+                    let f = both_false_left(le(v,0),le(0,v),fail_le(v,0,t));
+                    let e = trans(cong(add(i),choose_no(Nat,same(v,0),0,Succ(n),f)),symm(add_assoc(i,1,n)));
+                    let ok = rewrite(e,Fits(w),b);
+                    visit_guard(exact(total),safe,tail,le_trans(i+1,(i+1)+n,capacity(w),le_add(i+1,n),ok),
+                        rewrite(symm(e),fn(a) => Returns(exact(a),tail),ih(q,i+1,trans(symm(shr_add(v,1,j)),z),ok))),
+                fn(f) =>
+                    let zero = le_antisym(v,0,not_lt(0,v,f),refl);
+                    pair(refl,symm(trans(cong(add(i),choose_yes(Nat,same(v,0),0,Succ(n),eq_same(v,0,zero))),add_zero(i)))))
+    }
+}
+theorem width_fits(w: Nat) -> Fits(w,w) {
+    induction w {
+        Zero => refl
+        Succ(j,ih) => le_trans(j,capacity(j),capacity(j)+capacity(j),ih,le_add(capacity(j),capacity(j)))
+    }
+}
+theorem halving_count(w: Nat, x: Nat, steps: Nat, fit: Fits(w,x), covered: Le(w,pow2(steps))) ->
+    Finite(exact(bit_count(saturate(w,x,steps),0,w)),fn(k) => visits(And(Nat,Nat),halve(w),k,pair(x,0))) {
+    let y = saturate(w,x,steps);
+    let closed = suffix_closed(w,x,pow2(steps),y,fit,doubled_window(w,x,fit,steps),covered);
+    let p = suffix_count(w,x,y,fit,closed);
+    let b = le_trans(bit_count(y,0,w),w,capacity(w),count_bound(y,w,0),width_fits(w));
+    let run = halving_accumulator(w,w,x,0,fst(p),rewrite(symm(snd(p)),Fits(w),b));
+    pair(Succ(w),rewrite(snd(p),fn(n) => Returns(exact(n),halve_run(w,w,x,0)),run))
 }

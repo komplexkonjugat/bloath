@@ -26,7 +26,7 @@ fn library_digest(name: str) -> Option<str> {
         "height" => "f1ba4f3f360f17805f49d1dd090d6f1044c220cad9cbe1d07bab3defcc22b327"
         "index" => "22e35a2f09f9aa53f321f3b6554090af619896328eadce95b54b240b4645a3f6"
         "insertion" => "fcbcec4b9e91a477e5824bd79aea99f935f814e45d2293a30dcd387ce718594b"
-        "invariants" => "6fd7f46ebd2d6f65994272026c54a89d51b651a77688e2c9ddddcaa0894ae91f"
+        "invariants" => "1b2cab83bb5e2477d078499a7e1cf9205462a201134147132a3083038327a5c1"
         "iteration" => "1e7024e927dbeb350b4a5308c69fdd409e2d4bfbbebbed6ff43376622ef3334b"
         "lanes" => "a290e51347e6703457c6be21916e548559d41c27d88c285df2a1b2d62e521743"
         "linear" => "57995b7eedfe92d23bf464a8498960cc15f4ca6193f6fe9834144ca363934edb"
@@ -63,7 +63,7 @@ fn library_digest(name: str) -> Option<str> {
         "unique" => "0fd7ed160c7e89648955d1b973ff71fedc72a6742f666f2217252eb52a660cd8"
         "unsigned" => "47b4dffc19e500bb9d96e97be39a8bc1fffda0cc6a602b5382a67b2564d37eb3"
         "views" => "67219054cb256842a8e8c9d529b4155dc752bb816a4b86dbbfac82b74bb54357"
-        "words" => "dffbcdf918ac0b9e7103cb647632a03dcf3c7ad1a027941f930c3acd8f7cdc70"
+        "words" => "27d9e18ced9a1254c74e7d477eb1b5446ed410f4da23989c06c64a17dc22596e"
         _ => return .None
     }
     .Some(hash)
