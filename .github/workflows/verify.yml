@@ -1,4 +1,4 @@
-name: Verify BlOath
+name: Verify Bloath
 
 on:
   pull_request:
