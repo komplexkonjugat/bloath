@@ -3401,6 +3401,45 @@ run_cmd
   unless count >= 9 && fuel ≤ 4608 do throwError "unexpected smoke budget: {fuel} for {count} cases"
   logInfo m!"Kernel smoke: {count} checker equations, aggregate allowance {fuel}"
 
+-- Compiler substitutions for framing only. These comparisons necessarily
+-- mention stock bitwise operators; no exported proof depends on them.
+section
+open Oath.SHA256 Oath.BIR.Generic
+
+private theorem word_eq (op : Bool → Bool → Bool) (x y z : UInt32)
+    (h : ∀ i, z.toNat.testBit i = op (x.toNat.testBit i) (y.toNat.testBit i)) :
+    word op x y = z := by
+  apply UInt32.toNat_inj.mp
+  rw [word,UInt32.toNat_ofNatLT]
+  apply Nat.eq_of_testBit_eq
+  intro i
+  have d (a : Nat) : a.testBit i = digit a i := Nat.testBit_eq_decide_div_mod_eq
+  rw [d,bits_digit,← d,← d,← h,← Nat.testBit_mod_two_pow,Nat.mod_eq_of_lt z.toNat_lt]
+
+example : band = UInt32.land := by
+  funext x y
+  exact word_eq _ _ _ _ (Nat.testBit_and x.toNat y.toNat)
+
+example : bor = UInt32.lor := by
+  funext x y
+  exact word_eq _ _ _ _ (Nat.testBit_or x.toNat y.toNat)
+
+example : bxor = UInt32.xor := by
+  funext x y
+  exact word_eq _ _ _ _ (Nat.testBit_xor x.toNat y.toNat)
+
+example : bnot = UInt32.complement := by
+  funext x
+  rw [bnot,← UInt32.toNat_not,UInt32.ofNat_toNat]; rfl
+
+open Lean in
+run_cmd
+  for (spec,impl) in [(``band,``UInt32.land),(``bor,``UInt32.lor),
+      (``bxor,``UInt32.xor),(``bnot,``UInt32.complement)] do
+    unless Compiler.getImplementedBy? (← getEnv) spec == some impl do
+      throwError "unexpected implementation of {spec}"
+end
+
 -- The audit above runs during elaboration. With --run, exercise the
 -- compiled full-file decoder separately from the kernel reductions.
 def main : IO Unit := Checks.Envelopes.x64Tests
