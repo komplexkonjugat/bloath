@@ -1009,6 +1009,26 @@ test "build replaces both owners and every emitted cross-shard copy in native an
     let _ = invoke("$dir/call",dir,[],0)?
 }
 
+// State the inner run with the shared sum and difference applied. The
+// kernel checks conversion to the two lambda applications in the link.
+priv fn remainder_proof(value: u64) -> str {
+    "import loops
+        attach entry := fn(n,h) =>
+            let hi = both_right(le(0,n),le(n,9),h);
+            let fit: Holds(le(n,capacity(32))) = le_trans(n,9,capacity(32),hi,bound_fits(32,9,num_bound(9,32)));
+            let sum: Holds(I64NatBool(n+3)) = i64_below(n+3,12,plus_mono(n,3,9,3,hi,refl),i64_bound(12,num_bound(12,63)));
+            let sub_ok: Holds(le(n,n+3)) = le_add(n,3);
+            let k = sub(n+3,n);
+            let small: Le(k,n+3) = rewrite(restore(n,n+3,sub_ok),Le(k),le_add_left(n,k));
+            let val: Holds(I64NatBool(k)) = i64_below(k,n+3,small,sum);
+            let strict: Lt(n,n+3) = rewrite(add_one(n),fn(x: Nat) => Le(x,n+3),add_mono(n,1,3,refl));
+            let nz: Holds(lt(0,k)) = positive_difference(n,n+3,strict);
+            let run = fn(_: Nat) => guard(I64NatBool(n+3),
+                guard(both(le(n,n+3),I64NatBool(k)),guard(lt(0,k),returned(remainder($value,k)))));
+            let ok: EqualRuns(run,run) = rw(sum,sub_ok,val,nz,pair(0,pair(0,pair(refl,pair(refl,refl)))));
+            rw(fit,hi,ok)"
+}
+
 // The two guarded remainders use numbered !prof rows in their owners
 // and inline weights in emitted copies. The divisor is positive because
 // (i + 3) - i = 3 throughout.
@@ -1021,18 +1041,6 @@ test "build preserves numbered and inline branch weights across guarded edits" p
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
     capture_driver(dir)?
-    let proof = "import loops
-        attach entry := fn(n,h) =>
-            let hi = both_right(le(0,n),le(n,9),h);
-            let fit: Holds(le(n,capacity(32))) = le_trans(n,9,capacity(32),hi,bound_fits(32,9,num_bound(9,32)));
-            let sum: Holds(I64NatBool(n+3)) = i64_below(n+3,12,plus_mono(n,3,9,3,hi,refl),i64_bound(12,num_bound(12,63)));
-            let sub_ok: Holds(le(n,n+3)) = le_add(n,3);
-            let k = sub(n+3,n);
-            let small: Le(k,n+3) = rewrite(restore(n,n+3,sub_ok),Le(k),le_add_left(n,k));
-            let val: Holds(I64NatBool(k)) = i64_below(k,n+3,small,sum);
-            let strict: Lt(n,n+3) = rewrite(add_one(n),fn(x: Nat) => Le(x,n+3),add_mono(n,1,3,refl));
-            let nz: Holds(lt(0,k)) = positive_difference(n,n+3,strict);
-            rw(fit,hi,sum,sub_ok,val,nz,pair(0,pair(0,pair(refl,pair(refl,refl)))))"
     let names: Vec<str> = ["due"]
     std.sys.Fs.write_atomic("$dir/api.blood","namespace direct
         @export(\"due\")
@@ -1051,7 +1059,7 @@ test "build preserves numbered and inline branch weights across guarded edits" p
     std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"rates\", ffi: Ffi { symbols: ${std.json.encode(names)} } }")?
     for (target,lto) in SHARD_TARGETS {
         for (name,value) in [("low",7u64),("high",11)] {
-            std.sys.Fs.write_atomic("$dir/$name.proof",proof)?
+            std.sys.Fs.write_atomic("$dir/$name.proof",remainder_proof(value))?
             std.sys.Fs.write_atomic("$dir/$name.blood","namespace direct\n     \n
                 pub fn $name(n: u32) -> i64 requires n <= 9 { let i = n.to_i64(); $value % (i + 3 - i) }")?
         }

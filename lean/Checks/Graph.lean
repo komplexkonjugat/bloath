@@ -345,9 +345,9 @@ def graphCorpus (r : Runner) (dir : System.FilePath) : IO Unit := do
       ("examples",23,905541),("combined",27,1003600),("compute",14,1079494),
       ("transfer",16,320650),("views",25,923175),("primes",15,475342),("words",15,407692),
       ("trial",9,1026501),("sieve",12,1222766),("packed",17,2504497),("trial-packed",21,2873547),
-      ("direct-trial",8,1250664),("direct-packed",19,2761830),
-      ("guarded-trial",9,1160175),("guarded-packed",21,2765716),
-      ("prime-reference",8,1171372),("prime-count",20,2819775),("export-search",8,1073612),
+      ("direct-trial",8,1171890),("direct-packed",19,2712699),
+      ("guarded-trial",9,1153029),("guarded-packed",21,2774253),
+      ("prime-reference",8,1135202),("prime-count",20,2798184),("export-search",8,1073612),
       ("double",4,333995),("repeated",6,402754),("equiv",8,417621),
       ("bisect",8,444367),("split",8,458461),("bisect-split",11,539899),
       ("lower",10,1431431),("lower_alt",10,1425064),("lower_swap",13,1480384),
@@ -370,17 +370,17 @@ def graphCorpus (r : Runner) (dir : System.FilePath) : IO Unit := do
             (14,17,"skip_composite"),(14,19,"adjacent_multiples"),(14,20,"prime_step")])
         | "trial" => (25350,303,[(6,2,"found"),(6,5,"trial_progress"),(7,1,"trial_total"),
             (8,0,"entry_"),(8,1,"live_")])
-        | "direct-trial" => (25272,300,[(5,2,"found"),(5,5,"trial_progress"),(6,1,"trial_total"),
+        | "direct-trial" => (25359,300,[(5,2,"found"),(5,5,"trial_progress"),(6,1,"trial_total"),
             (7,0,"entry_")])
-        | "direct-packed" => (42841,441,[(6,1,"trial_total"),(7,21,"band_fold"),(7,22,"bor_fold"),
+        | "direct-packed" => (43255,441,[(6,1,"trial_total"),(7,21,"band_fold"),(7,22,"bor_fold"),
             (12,2,"paint_here"),(14,11,"write_bit"),(15,3,"strike_progress"),
             (16,2,"packed_total"),(17,0,"agreement"),(18,0,"entry_")])
-        | "guarded-trial" => (25962,302,[(6,1,"trial_total"),(7,0,"dispatch"),(8,0,"entry_")])
-        | "guarded-packed" => (44158,447,[(5,21,"band_fold"),(5,22,"bor_fold"),
+        | "guarded-trial" => (26034,302,[(6,1,"trial_total"),(7,0,"dispatch"),(8,0,"entry_")])
+        | "guarded-packed" => (44574,447,[(5,21,"band_fold"),(5,22,"bor_fold"),
             (12,11,"write_bit"),(13,3,"strike_progress"),(14,2,"packed_total"),(17,1,"trial_total"),
             (18,0,"dispatch"),(19,0,"guarded_agreement"),(20,0,"entry_")])
-        | "prime-reference" => (25463,300,[(5,5,"trial_progress"),(6,1,"trial_total"),(7,0,"entry_")])
-        | "prime-count" => (43359,444,[(5,21,"band_fold"),(5,22,"bor_fold"),
+        | "prime-reference" => (25547,300,[(5,5,"trial_progress"),(6,1,"trial_total"),(7,0,"entry_")])
+        | "prime-count" => (43773,444,[(5,21,"band_fold"),(5,22,"bor_fold"),
             (12,11,"write_bit"),(13,3,"strike_progress"),(14,2,"packed_total"),(17,1,"trial_total"),
             (18,0,"bounded_agreement"),(19,0,"entry_")])
         | "packed" => (40979,415,[(6,14,"set_bit"),(7,6,"distinct_parity"),(8,3,"advance_odd"),
