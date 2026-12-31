@@ -38,28 +38,35 @@ priv fn condition(mut g: Dag, cpu: NativeState, cc: u64) -> u64 fails { Refusal 
     gate(mut g, XOR, positive, 1)?
 }
 
-/// Exact high-half reciprocal lowering. If m*d = 2^64 + e and x*e
-/// fits a word, floor(x*m/2^64) = floor(x/d): the largest fractional
-/// part is (d-1)/d, and the added error is strictly less than 1/d.
+/// Infer d and s by long division, then prove m*d = 2^(64+s) + e
+/// and x*e < 2^64. Thus mulhi(x,m) = floor((x << s)/d): the error
+/// is less than 1/d. Split the quotient and remainder before scaling
+/// so the intermediate cannot wrap. A subsequent shr s yields x/d.
 priv fn high_product(mut g: Dag, x: Word, multiplier: Word) -> Word fails { Refusal } {
     let m = constant(multiplier) ?? fail stop(g, "variable high product")
-    if m == 0xaaaa_aaaa_aaaa_aaab {
-        // 3*m = 2*2^64+1. The same bound gives floor(2*x/3).
-        let (q, r) = divide(mut g, x, 3)?
-        let result = shift(mut g, q, literal(1, 64), true, 64)?
-        result.bits[0] = r.bits[1]
-        return result
-    }
     let max = mask(64)
     if m <= 1 { fail stop(g, "unsupported high product") }
-    let divisor = max / m + 1
-    if divisor > 0x7fff_ffff || m != max / divisor + 1 { fail stop(g, "invalid reciprocal") }
-    let error = divisor - 1 - max % divisor
-    if error != 0 && compare(mut g, 25, x, literal(max / error, 64))? != 0 {
-        fail stop(g, "reciprocal range")
+    let quotient = max / m
+    let rem = max % m + 1
+    if rem == m { quotient += 1; rem = 0 }
+    for scale in 0..31 {
+        if quotient >= 0x7fff_ffff { break }
+        let divisor = if rem == 0 { quotient } else { quotient + 1 }
+        let error = if rem == 0 { 0u64 } else { m - rem }
+        if error < divisor && (error == 0 || compare(mut g, 25, x, literal(max / error, 64))? == 0) {
+            let (q, r) = divide(mut g, x, divisor)?
+            if scale == 0 { return q }
+            let result = shift(mut g, q, literal(scale, 64), true, 64)?
+            let tail = shift(mut g, r, literal(scale, 64), true, 64)?
+            let (low, _) = divide(mut g, tail, divisor)?
+            for j in 0..scale { result.bits[j] = low.bits[j] }
+            return result
+        }
+        quotient *= 2
+        if rem >= m - rem { rem -= m - rem; quotient += 1 }
+        else { rem *= 2 }
     }
-    let (q, _) = divide(mut g, x, divisor)?
-    q
+    fail stop(g, "unproved reciprocal")
 }
 
 priv fn effective_address(mut g: Dag, cpu: NativeState, i: XOp) -> Word fails { Refusal } {
@@ -77,6 +84,12 @@ priv fn effective_address(mut g: Dag, cpu: NativeState, i: XOp) -> Word fails { 
 }
 
 priv fn native_step(mut g: Dag, mut cpu: NativeState, i: XOp, wrapper: Wrapper) fails { Refusal } {
+    if i.kind == .Nop { return }
+    if i.kind == .Set {
+        let bit = condition(mut g, cpu, i.aux)?
+        put(g, mut cpu, i.dst, resize(Word { bits: [bit] }, 8))?
+        return
+    }
     if i.kind == .Load && wrapper == .Contract && i.src == 5 && i.aux == IMM &&
         i.imm == 0xffff_ffff_ffff_ffd0 && i.width == 64 {
         let input = argument(mut g, 64)?
@@ -105,15 +118,18 @@ priv fn native_step(mut g: Dag, mut cpu: NativeState, i: XOp, wrapper: Wrapper) 
     }
     let src = if i.src == IMM { literal(i.imm, i.width) } else { reg(g, cpu, i.src, i.width)? }
     if i.kind == .Mov { put(g, mut cpu, i.dst, src)?; return }
-    if i.kind == .Mulx {
-        if i.width != 64 { fail stop(g, "MULX width") }
-        let x = reg(g, cpu, 2, 64)?
-        let high = high_product(mut g, x, src)?
+    if i.kind is .Mulx | .WidenMul {
+        if i.width != 64 { fail stop(g, "wide multiply width") }
+        let implicit = i.kind == .WidenMul
+        let x = reg(g, cpu, if implicit { 0 } else { 2 }, 64)?
+        let high = if constant(src).is_some() { high_product(mut g, x, src)? }
+            else { high_product(mut g, src, x)? }
         if i.aux != i.dst {
             let low = binary(mut g, 2, x, src, cpu.path, false)?
-            put(g, mut cpu, i.aux, low)?
+            put(g, mut cpu, if implicit { 0 } else { i.aux }, low)?
         }
-        put(g, mut cpu, i.dst, high)?
+        if implicit { cpu.flags = false }
+        put(g, mut cpu, if implicit { 2 } else { i.dst }, high)?
         return
     }
     if i.kind is .Shrx | .Shlx | .MulImm {

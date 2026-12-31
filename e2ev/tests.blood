@@ -136,6 +136,9 @@ priv fn contract_wasm_controls(bir: [u8], d: [u8], w: Wasm) -> u64 {
 priv fn contract_native_controls(bir: [u8], d: [u8], x: Native) -> u64 {
     let count = 0u64
     for i in x.ops {
+        if i.kind == .Mov && i.imm == 0xaaaa_aaaa_aaaa_aaab {
+            count += refused(validate_x64(bir, replace_byte(d, i.at + 2, 0xaa), "slots_of"), .Compare)
+        }
         if i.kind == .Branch && i.aux == 7 {
             assert d[i.at + 1] == 0x87
             let inverted = validate_x64(bir, replace_byte(d, i.at + 1, 0x86), "slots_of")
@@ -146,7 +149,7 @@ priv fn contract_native_controls(bir: [u8], d: [u8], x: Native) -> u64 {
             count += refused(validate_x64(bir, replace_byte(d, i.at, 0x75), "slots_of"), .X64)
         }
     }
-    assert count == 2
+    assert count == 3
     count
 }
 
@@ -204,5 +207,5 @@ test "validate all five ecosystem translations on both targets" provide {
             }
         }
     }
-    assert controls == 51
+    assert controls == 52
 }

@@ -7,11 +7,13 @@ priv const RIP: u64 = 17
 priv enum XKind {
     Push, Pop, Mov, Zext, Load, Store, Lea, Add, Sub, And, Or, Xor,
     Shl, Shr, Sar, Mul, MulImm, Mulx, Shrx, Shlx, Inc, Cmp, Test, Cmov,
-    Branch, Jump, Call, Indirect, Ret
+    Branch, Jump, Call, Indirect, Ret, Nop, BitTest, Set, WidenMul,
+    LoadByte, MemoryCmp, MemoryOr, StoreConstant, CompareSlot
 }
 
 /// Register numbers use the hardware encoding. For memory operands src
 /// is the base, aux is the index and imm is the sign-extended displacement.
+/// MemoryCmp and StoreConstant carry the immediate operand in dst.
 @derive(Copy)
 priv struct XOp {
     at: u64, kind: XKind, width: u64 = 64
@@ -55,6 +57,17 @@ priv fn x_op(mut r: Reader, d: [u8]) -> XOp fails { Refusal } {
     let at = r.at
     let op = byte(mut r, d)?
     if op == 196 { return vex(mut r, d, at)? }
+    if op == 144 { return XOp { at, kind: .Nop } }
+    if op == 102 {
+        // LLVM uses redundant segment/operand prefixes on alignment NOPs.
+        while op == 102 && r.at - at < 7 { op = byte(mut r, d)? }
+        if op == 46 { op = byte(mut r, d)? }
+        if op != 15 { fail problem(d, .X64, at, "operand prefix") }
+        want(mut r, d, 31)?
+        want(mut r, d, 132)?
+        zeros(mut r, d, 5)?
+        return XOp { at, kind: .Nop }
+    }
     let rex = 0u64
     if op >= 64 && op < 80 {
         rex = op
@@ -68,6 +81,9 @@ priv fn x_op(mut r: Reader, d: [u8]) -> XOp fails { Refusal } {
     if op >= 184 && op < 192 {
         return XOp { at, kind: .Mov, width, dst: (op & 7) + ext, imm: immediate(mut r, d, width / 8, false)? }
     }
+    if op >= 176 && op < 184 && (rex != 0 || op < 180) {
+        return XOp { at, kind: .Mov, width: 8, dst: (op & 7) + ext, imm: byte(mut r, d)? }
+    }
     if op == 195 { return XOp { at, kind: .Ret } }
     if op is 232 | 233 | 235 || (op >= 112 && op < 128) {
         let short = op == 235 || op < 128
@@ -76,6 +92,7 @@ priv fn x_op(mut r: Reader, d: [u8]) -> XOp fails { Refusal } {
         return XOp { at, kind, imm: r.at.wrapping_add(delta), aux: op & 15 }
     }
     if op == 36 { return XOp { at, kind: .And, width: 8, dst: 0, imm: byte(mut r, d)? } }
+    if op == 60 { return XOp { at, kind: .Cmp, width: 8, dst: 0, imm: byte(mut r, d)? } }
     if op == 15 {
         op = 256 + byte(mut r, d)?
         if op >= 384 && op < 400 {
@@ -83,6 +100,7 @@ priv fn x_op(mut r: Reader, d: [u8]) -> XOp fails { Refusal } {
             return XOp { at, kind: .Branch, aux: op & 15, imm: r.at.wrapping_add(delta) }
         }
     }
+    if r.at >= r.end { fail problem(d, .X64, at, "missing ModRM or unsupported opcode") }
     let modrm = byte(mut r, d)?
     let mode = modrm >> 6
     let group = (modrm >> 3) & 7
@@ -91,6 +109,10 @@ priv fn x_op(mut r: Reader, d: [u8]) -> XOp fails { Refusal } {
     if mode != 3 {
         let kind: XKind = match op {
             137 => XKind.Store, 139 => .Load, 141 => .Lea, 255 if group == 2 => .Indirect,
+            287 if group == 0 => .Nop, 438 => .LoadByte,
+            128 | 131 if group == 7 => .MemoryCmp, 57 => .CompareSlot,
+            8 if rex != 0 || reg < 4 => .MemoryOr,
+            199 if group == 0 => .StoreConstant,
             _ => fail problem(d, .X64, at, "unsupported memory opcode")
         }
         let i = XOp { at, kind, width, dst: reg, src: rm }
@@ -104,9 +126,23 @@ priv fn x_op(mut r: Reader, d: [u8]) -> XOp fails { Refusal } {
         } else if mode == 0 && (rm & 7) == 5 { i.src = RIP }
         if mode == 1 { i.imm = immediate(mut r, d, 1, true)? }
         if mode == 2 || i.src >= IMM { i.imm = immediate(mut r, d, 4, true)? }
+        if op is 8 | 128 { i.width = 8 }
+        if op is 128 | 131 | 199 {
+            i.dst = immediate(mut r, d, if op == 199 { 4 } else { 1 }, op != 128)?
+        }
         if i.src == RIP { i.imm = r.at.wrapping_add(i.imm) }
         return i
     }
+    if op is 8 | 32 | 136 {
+        if rex == 0 && (rm >= 4 || reg >= 4) { fail problem(d, .X64, at, "high byte operand") }
+        return XOp { at, kind: if op == 136 { .Mov } else if op == 32 { .And } else { .Or },
+            width: 8, dst: rm, src: reg }
+    }
+    if op >= 400 && op < 416 && (rex != 0 || rm < 4) {
+        return XOp { at, kind: .Set, width: 8, dst: rm, aux: op & 15 }
+    }
+    if op == 419 { return XOp { at, kind: .BitTest, width, dst: rm, src: reg } }
+    if op == 247 && group == 4 { return XOp { at, kind: .WidenMul, width, dst: 0, src: rm, aux: 2 } }
     if op is 137 | 139 {
         return XOp { at, kind: .Mov, width, dst: if op == 137 { rm } else { reg }, src: if op == 137 { reg } else { rm } }
     }
@@ -117,13 +153,17 @@ priv fn x_op(mut r: Reader, d: [u8]) -> XOp fails { Refusal } {
         return XOp { at, kind: .MulImm, width, dst: reg, src: rm, imm: immediate(mut r, d, if op == 107 { 1 } else { 4 }, true)? }
     }
     if op == 255 && group == 0 { return XOp { at, kind: .Inc, width, dst: rm } }
-    if op is 192 | 193 | 209 | 211 {
-        if op == 192 && rex == 0 && rm >= 4 { fail problem(d, .X64, at, "high byte register") }
+    if op is 192 | 193 | 208 | 209 | 210 | 211 {
+        let small = op % 2 == 0
+        if small && rex == 0 && rm >= 4 { fail problem(d, .X64, at, "high byte register") }
         let kind: XKind = match group {
             4 => XKind.Shl, 5 => .Shr, 7 => .Sar, _ => fail problem(d, .X64, at, "unsupported shift")
         }
         let n = if op is 192 | 193 { byte(mut r, d)? } else { 1u64 }
-        return XOp { at, kind, width: if op == 192 { 8 } else { width }, dst: rm, src: if op == 211 { 1 } else { IMM }, imm: n }
+        return XOp { at, kind, width: if small { 8 } else { width }, dst: rm, src: if op >= 210 { 1 } else { IMM }, imm: n }
+    }
+    if op == 128 && (rex != 0 || rm < 4) {
+        return XOp { at, kind: alu(d, at, group)?, width: 8, dst: rm, imm: byte(mut r, d)? }
     }
     if op is 129 | 131 {
         let n = immediate(mut r, d, if op == 131 { 1 } else { 4 }, true)?
