@@ -83,8 +83,8 @@ def main (cli : List String) : IO Unit := IO.FS.withTempDir fun dir => do
   let text ← IO.FS.readFile "proof/tests/word_constants.proof"
   IO.FS.writeFile source text
   bench cli source 14 (32*64) (3000*64)
-  let proof := (dir / "words.ogp").toString
-  let spec := (dir / "words.ogs").toString
+  let proof := (dir / "words.okp").toString
+  let spec := (dir / "words.oks").toString
   discard <| run cli ["certify",source,"--out",proof]
   discard <| run cli ["export",source,"--out",spec]
   for subject in [source,spec] do discard <| run cli ["replay",subject,proof]

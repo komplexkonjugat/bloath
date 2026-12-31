@@ -5,7 +5,7 @@ namespace oath.proof
 @derive(Copy)
 struct Path { carrier: u32, left: u32, right: u32, proof: u32 }
 
-fn Elab.path(mut e: Elab, tree: Syntax, id: u64) -> Path fails { Diagnostic, oath.core.Refusal } {
+fn Elab.path(mut e: Elab, tree: Syntax, id: u64) -> Path fails { Diagnostic, oath.surface.Refusal } {
     let p = e.lower(tree, id, .None)?
     let xs = e.family(tree.nodes[id].at, p.ty, .Id, 3)?
     Path { carrier: xs[0], left: xs[1], right: xs[2], proof: p.term }
@@ -13,7 +13,7 @@ fn Elab.path(mut e: Elab, tree: Syntax, id: u64) -> Path fails { Diagnostic, oat
 
 /// `fiber` is a type in the context extended with y:A. For p:x=y and
 /// base:fiber[x], use J with motive λ y. λ (_:x=y). fiber[y].
-fn Elab.transport(mut e: Elab, p: Path, fiber: u32, base: u32) -> Typed fails { oath.core.Refusal } {
+fn Elab.transport(mut e: Elab, p: Path, fiber: u32, base: u32) -> Typed fails { oath.surface.Refusal } {
     let a = e.lift(p.carrier, 1)?
     let x = e.lift(p.left, 1)?
     let y = e.k.emit(.Var(0))?
@@ -25,7 +25,7 @@ fn Elab.transport(mut e: Elab, p: Path, fiber: u32, base: u32) -> Typed fails { 
     Typed { term, ty: e.subst(fiber, p.right)? }
 }
 
-fn Elab.symmetry(mut e: Elab, p: Path) -> Typed fails { oath.core.Refusal } {
+fn Elab.symmetry(mut e: Elab, p: Path) -> Typed fails { oath.surface.Refusal } {
     let a = e.lift(p.carrier, 1)?
     let x = e.lift(p.left, 1)?
     let y = e.k.emit(.Var(0))?
@@ -34,7 +34,7 @@ fn Elab.symmetry(mut e: Elab, p: Path) -> Typed fails { oath.core.Refusal } {
     e.transport(p, fiber, base)?
 }
 
-priv fn Elab.congruence(mut e: Elab, at: Position, f: Typed, p: Path) -> Typed fails { Diagnostic, oath.core.Refusal } {
+priv fn Elab.congruence(mut e: Elab, at: Position, f: Typed, p: Path) -> Typed fails { Diagnostic, oath.surface.Refusal } {
     let pi = e.function(at, f.ty)?
     e.convert(at, pi.domain, p.carrier, "cong domain")?
     let output = e.subst(pi.body, p.left)?
@@ -42,7 +42,7 @@ priv fn Elab.congruence(mut e: Elab, at: Position, f: Typed, p: Path) -> Typed f
     let b = e.lift(output, 1)?
     // For a dependent result, the two images need explicit transport.
     try { e.k.equal(b, pi.body, 0)? } catch {
-        oath.core.Refusal.TypeMismatch => fail e.issue(at, "cong", "dependent codomain; use `rewrite` or `IdElim`", .None, .Some(f.ty))
+        oath.surface.Refusal.TypeMismatch => fail e.issue(at, "cong", "dependent codomain; use `rewrite` or `IdElim`", .None, .Some(f.ty))
         _ => ?
     }
     let fx = e.call(f.term, p.left)?
@@ -56,7 +56,7 @@ priv fn Elab.congruence(mut e: Elab, at: Position, f: Typed, p: Path) -> Typed f
 }
 
 fn Elab.path_form(mut e: Elab, tree: Syntax, at: Position, name: str, args: Vec<u64>) -> Typed
-    fails { Diagnostic, oath.core.Refusal }
+    fails { Diagnostic, oath.surface.Refusal }
 {
     let arity = if name == "symm" { 1u64 } else if name == "rewrite" { 3u64 } else { 2u64 }
     if args.len() != arity && !(name == "trans" && args.len() > 2) {
@@ -98,7 +98,7 @@ fn Elab.path_form(mut e: Elab, tree: Syntax, at: Position, name: str, args: Vec<
 }
 
 fn Elab.pair_form(mut e: Elab, tree: Syntax, at: Position, name: str, args: Vec<u64>, goal: Option<u32>) -> Typed
-    fails { Diagnostic, oath.core.Refusal }
+    fails { Diagnostic, oath.surface.Refusal }
 {
     let arity = if name == "pair" { 2u64 } else { 1u64 }
     if args.len() != arity { fail e.issue(at, "arity", "`$name` expects $arity arguments", goal, .None) }

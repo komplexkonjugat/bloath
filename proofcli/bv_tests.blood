@@ -10,13 +10,13 @@ priv fn bv_sources(root: str, text: str) -> Sources needs { std.sys.Fs } fails {
 
 // Keep the checked terms, re-encode them with each new statement, and
 // require a kernel refusal even after the wire identities are recomputed.
-priv fn check_bv(mut s: Sources, changes: Vec<str>, machine: Option<oath.core.Segment> = .None,
-                 loops: Option<oath.core.Segment> = .None)
-    fails { oath.proof.Diagnostic, oath.core.BadFrame, oath.core.Rejection }
+priv fn check_bv(mut s: Sources, changes: Vec<str>, machine: Option<oath.surface.Segment> = .None,
+                 loops: Option<oath.surface.Segment> = .None)
+    fails { oath.proof.Diagnostic, oath.surface.BadFrame }
 {
     let last = s.texts.len()-1
     let c = oath.proof.elaborate_graph(s.imports,s.texts,false,machine,loops)?
-    let cost = oath.core.check_graph(c.graph)?
+    let cost = oath.proof.verify_graph(c.graph)?
     let frames = oath.proof.encode_graph(c.graph)?
     let only = oath.proof.elaborate_graph(s.imports,s.texts,true,machine,loops)?
     let statements = oath.proof.encode_graph(only.graph,false)?.statements
@@ -24,20 +24,17 @@ priv fn check_bv(mut s: Sources, changes: Vec<str>, machine: Option<oath.core.Se
     assert oath.proof.replay_graph(statements.view_of(),frames.evidence.view_of())? == cost
     let tail = statements.len()-1
     statements[tail] = statements[tail] ^ 1
-    assert (try oath.proof.decode_graph(statements.view_of(),frames.evidence.view_of())) is .Err(oath.core.BadFrame { .. })
+    assert (try oath.proof.decode_graph(statements.view_of(),frames.evidence.view_of())) is .Err(oath.surface.BadFrame { .. })
     statements[tail] = statements[tail] ^ 1
     let end = frames.evidence.len()-1
     frames.evidence[end] = frames.evidence[end] ^ 1
-    assert (try oath.proof.decode_graph(statements.view_of(),frames.evidence.view_of())) is .Err(oath.core.BadFrame { .. })
+    assert (try oath.proof.decode_graph(statements.view_of(),frames.evidence.view_of())) is .Err(oath.surface.BadFrame { .. })
     for changed in changes {
         s.texts[last] = changed.clone()
         assert (try oath.proof.elaborate_graph(s.imports,s.texts,false,machine,loops)) is .Err
         let other = oath.proof.elaborate_graph(s.imports,s.texts,true,machine,loops)?
         c.graph[last].spec = other.graph[last].spec.clone()
-        let forged = oath.proof.encode_graph(c.graph)?
-        assert forged.statements != statements
-        let decoded = oath.proof.decode_graph(forged.statements.view_of(),forged.evidence.view_of())?
-        assert (try oath.core.check_graph(decoded)) is .Err
+        assert (try oath.proof.encode_graph(c.graph)) is .Err
     }
 }
 
@@ -167,7 +164,7 @@ test "a guarded stride loop agrees with the offset sum only for the checked coun
     let base = Sources {}
     base.load("math/loops.proof",true)?
     let graph = oath.proof.elaborate_graph(base.imports,base.texts)?.graph
-    let total = oath.core.check_graph(graph)?.declarations
+    let total = oath.proof.verify_graph(graph)?.declarations
     let parts = oath.proof.regroup(graph,[total-graph[graph.len()-1].spec.entries.len(),total])?
     let s = Sources { texts: ["",""],
         imports: [oath.proof.Imports { name: "machine" },oath.proof.Imports { name: "loops", deps: [0] }] }

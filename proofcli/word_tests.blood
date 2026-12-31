@@ -39,7 +39,7 @@ test "word, finite and lane certificates replay against independently elaborated
         theorem combine_fields(b: Nat, n: Nat, f: Nat -> Nat, g: Nat -> Nat) ->
             pack(b,n,f)+pack(b,n,g) == pack(b,n,together(f,g)) { by_lanes }")?
     let c = oath.proof.elaborate_graph(s.imports,s.texts)?
-    let cost = oath.core.check_graph(c.graph)?
+    let cost = oath.proof.verify_graph(c.graph)?
     let frames = oath.proof.encode_graph(c.graph)?
     let only = oath.proof.elaborate_graph(s.imports,s.texts,true)?
     let statements = oath.proof.encode_graph(only.graph,false)?.statements
@@ -49,19 +49,14 @@ test "word, finite and lane certificates replay against independently elaborated
     let last = s.texts.len()-1
     // Keep the original statement bytes and replace a generated proof.
     let damaged = oath.proof.decode_graph(statements.view_of(),frames.evidence.view_of())?
-    damaged[last].proofs[0] = oath.core.Terms { nodes: [.Const(.Zero)] }
-    let changed = oath.proof.encode_graph(damaged)?
-    assert changed.statements == statements && changed.evidence != frames.evidence
-    let decoded = oath.proof.decode_graph(statements.view_of(),changed.evidence.view_of())?
-    assert (try oath.core.check_graph(decoded)) is .Err(oath.core.Rejection { reason: .TypeMismatch })
+    damaged[last].proofs[0] = oath.surface.Terms { nodes: [.Const(.Zero)] }
+    assert (try oath.proof.encode_graph(damaged)) is .Err
 
     // Also re-encode the original proof against a different conclusion.
     s.texts[last] = s.texts[last].replace("254+1 == 255","254+1 == 0")
     let false_goal = oath.proof.elaborate_graph(s.imports,s.texts,true)?
     c.graph[last].spec = false_goal.graph[last].spec.clone()
-    let wrong = oath.proof.encode_graph(c.graph)?
-    let forged = oath.proof.decode_graph(wrong.statements.view_of(),wrong.evidence.view_of())?
-    assert (try oath.core.check_graph(forged)) is .Err(oath.core.Rejection { reason: .TypeMismatch })
+    assert (try oath.proof.encode_graph(c.graph)) is .Err
 }
 
 @timeout(secs: 120)

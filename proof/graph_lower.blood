@@ -16,9 +16,9 @@ struct GraphPlan {
     modules: Vec<oath_kernel.PublicModule>
 }
 
-priv fn GraphTerms.frame(mut q: GraphTerms, subject: u16) -> oath_kernel.PublicFrame fails { oath.core.Refusal } {
+priv fn GraphTerms.frame(mut q: GraphTerms, subject: u16) -> oath_kernel.PublicFrame fails { oath.surface.Refusal } {
     let n = q.have.len()
-    if n == 0 { fail oath.core.Refusal.Malformed }
+    if n == 0 { fail oath.surface.Refusal.Malformed }
     let conclusion = q.node(15,subject,0)?
     let demand = conclusion
     let supplied = q.have[n-1]
@@ -31,8 +31,8 @@ priv fn GraphTerms.frame(mut q: GraphTerms, subject: u16) -> oath_kernel.PublicF
     oath_kernel.PublicFrame { nodes: q.nodes.clone(), subject, domain, observation: conclusion }
 }
 
-priv fn GraphTerms.declaration(mut q: GraphTerms, mut k: oath.core.Kernel, d: oath.core.Declaration,
-                            witness: oath.core.Terms) -> oath_kernel.PublicFrame fails { oath.core.Refusal } {
+priv fn GraphTerms.declaration(mut q: GraphTerms, mut k: oath.surface.Kernel, d: oath.surface.Declaration,
+                            witness: oath.surface.Terms) -> oath_kernel.PublicFrame fails { oath.surface.Refusal } {
     let ty = k.load(d.statement)?
     let mark = k.sig.terms.nodes.len()
     let body = k.load(witness)?
@@ -41,23 +41,23 @@ priv fn GraphTerms.declaration(mut q: GraphTerms, mut k: oath.core.Kernel, d: oa
     let identity = q.subject(k,d.name,ty,body,visible)?
     q.obligations(mut k,ty,body)?
     k.truncate(end)
-    k.globals.push(oath.core.Binding { ty, value: if visible { .Some(body) } else { .None } })
+    k.globals.push(oath.surface.Binding { ty, value: if visible { .Some(body) } else { .None } })
     q.frame(identity)?
 }
 
 // Keep the full declarative prefix for the open derivation. The root
 // reaches every module in postorder. GraphCheck checks *all* frames;
 // this translation issues no grants, including in non-root frames.
-priv fn graph_modules(graph: Vec<oath.core.Segment>) -> Vec<oath_kernel.PublicModule> fails { oath.core.Refusal } {
+priv fn graph_modules(graph: Vec<oath.surface.Segment>) -> Vec<oath_kernel.PublicModule> fails { oath.surface.Refusal } {
     let modules: Vec<oath_kernel.PublicModule> = []
-    let scopes: Vec<oath.core.Scope> = []
+    let scopes: Vec<oath.surface.Scope> = []
     let starts: Vec<u64> = [0]
-    let k = oath.core.Kernel { sig: oath.core.signature() }
-    let left = oath.core.GRAPH_FUEL
+    let k = oath.surface.Kernel { sig: oath.surface.signature() }
+    let left = oath.surface.GRAPH_FUEL
     let rows = oath_kernel.ROW_CAP
-    let remaining = oath.core.GRAPH_NODES
+    let remaining = oath.surface.GRAPH_NODES
     for part in graph {
-        let scope = oath.core.import_scope(scopes,part.deps)?
+        let scope = oath.surface.import_scope(scopes,part.deps)?
         starts.push(k.globals.len()+part.spec.entries.len())
         let slots: Vec<u32> = []
         for owner in scope.order {
@@ -65,29 +65,29 @@ priv fn graph_modules(graph: Vec<oath.core.Segment>) -> Vec<oath_kernel.PublicMo
         }
         k.relocation = .Some(move slots)
         scopes.push(move scope)
-        let allowed = std.num.min(left,oath.core.MODULE_FUEL)
+        let allowed = std.num.min(left,oath.surface.MODULE_FUEL)
         k.fuel = allowed
         let frames: Vec<oath_kernel.PublicFrame> = []
         let next = 0u64
         let nodes = part.spec.size()?
-        if nodes > remaining { fail oath.core.Refusal.Limit }
+        if nodes > remaining { fail oath.surface.Refusal.Limit }
         for d in part.spec.entries {
             let body = if d.definition is .Some(value) { value } else {
-                if next >= part.proofs.len() { fail oath.core.Refusal.Malformed }
+                if next >= part.proofs.len() { fail oath.surface.Refusal.Malformed }
                 let p = part.proofs[next]
                 next += 1
                 nodes += p.nodes.len()
-                if nodes > oath.core.MAX_MODULE_NODES || nodes > remaining { fail oath.core.Refusal.Limit }
+                if nodes > oath.surface.MAX_MODULE_NODES || nodes > remaining { fail oath.surface.Refusal.Limit }
                 p
             }
             let q = GraphTerms {}
             let frame = q.declaration(mut k,d,body)?
             let p = frame.nodes.len()+1
-            if p > rows { fail oath.core.Refusal.Limit }
+            if p > rows { fail oath.surface.Refusal.Limit }
             rows -= p
             frames.push(move frame)
         }
-        if next != part.proofs.len() { fail oath.core.Refusal.Malformed }
+        if next != part.proofs.len() { fail oath.surface.Refusal.Malformed }
         remaining -= nodes
         left -= allowed-k.fuel
         modules.push(oath_kernel.PublicModule { deps: [i.to_u16() for i in part.deps], frames: move frames })
@@ -98,23 +98,23 @@ priv fn graph_modules(graph: Vec<oath.core.Segment>) -> Vec<oath_kernel.PublicMo
 /// Reconstruct the consumer job from the specification and proposed
 /// inhabitants. No evidence rows, success bit or prechecked environment
 /// participate. Opaque witnesses are not visible in later conversions.
-fn graph_plan(graph: Vec<oath.core.Segment>) -> GraphPlan fails { oath.core.BadFrame } {
-    let statements = encode_graph(graph,false)?.statements
+fn graph_plan(graph: Vec<oath.surface.Segment>) -> GraphPlan fails { oath.surface.BadFrame } {
+    let statements = encode_statements(graph)?
     let subject = oath_kernel.Subject {
         target: .SourceFragment, entry: std.bytes.of_str("dependent"), linked: [],
         original: move statements, edits: [], candidate: [], released: [], domain: [],
         observation: std.bytes.of_str("typing"), external_policy: []
     }
     let modules = try { graph_modules(graph)? } catch {
-        reason => fail oath.core.BadFrame { why: "proof graph quotation: ${refusal(reason)}" }
+        reason => fail oath.surface.BadFrame { why: "proof graph quotation: ${refusal(reason)}" }
     }
-    let job = oath_kernel.encode_job(subject,modules) ?? fail oath.core.BadFrame { why: "invalid public proof graph plan" }
+    let job = oath_kernel.encode_job(subject,modules) ?? fail oath.surface.BadFrame { why: "invalid public proof graph plan" }
     GraphPlan { job: move job, modules: move modules }
 }
 
 // The producer traverses the public sequent only. Project the next
 // operand from the context, then eliminate precisely one implication.
-priv fn discharge(f: oath_kernel.PublicFrame) -> Vec<oath_kernel.WireRow> fails { oath.core.BadFrame } {
+priv fn discharge(f: oath_kernel.PublicFrame) -> Vec<oath_kernel.WireRow> fails { oath.surface.BadFrame } {
     let a = f.domain
     let ctx = f.nodes[a.to_u64()].row
     let args = ctx.a
@@ -125,7 +125,7 @@ priv fn discharge(f: oath_kernel.PublicFrame) -> Vec<oath_kernel.WireRow> fails 
     let xs = 0u16
     let use = 1u16
     while fn_ty != f.observation {
-        if facts.len()+f.nodes.len()+7 > oath_kernel.CAP { fail oath.core.BadFrame { why: "proof graph frame too large" } }
+        if facts.len()+f.nodes.len()+7 > oath_kernel.CAP { fail oath.surface.BadFrame { why: "proof graph frame too large" } }
         let arrow = f.nodes[fn_ty.to_u64()].row
         let pair = f.nodes[args.to_u64()].row
         let arg = xs
@@ -148,32 +148,51 @@ priv fn discharge(f: oath_kernel.PublicFrame) -> Vec<oath_kernel.WireRow> fails 
 }
 
 fn GraphPlan.replay(p: GraphPlan, pin: [u8], proof: [u8], budget: u64 = oath_kernel.WORK_CAP)
-    fails { oath.core.BadFrame }
+    fails { oath.surface.BadFrame }
 {
     let checked = oath_kernel.check_job(p.job,p.job.expected,budget,pin,proof,|_| false)
-    if checked != oath_kernel.GraphVerdict.Accepted([]) { fail oath.core.BadFrame { why: "proof graph job refused" } }
+    if checked != oath_kernel.GraphVerdict.Accepted([]) { fail oath.surface.BadFrame { why: "proof graph job refused" } }
 }
 
-pub fn lower_graph(graph: Vec<oath.core.Segment>, mode: oath_kernel.Transport = .Fixed)
-    -> oath_kernel.Streams fails { oath.core.BadFrame }
+pub fn lower_graph_with_usage(graph: Vec<oath.surface.Segment>, mode: oath_kernel.Transport = .Fixed,
+                              budget: u64 = oath_kernel.WORK_CAP)
+    -> (oath_kernel.Streams, oath.surface.GraphUsage) fails { oath.surface.BadFrame }
 {
     let plan = graph_plan(graph)?
     let proofs: Vec<Vec<oath_kernel.WireRow>> = []
     let remaining = oath_kernel.ROW_CAP
-    for m in plan.modules {
-        for f in m.frames {
+    let decls = 0u64
+    let nodes = 0u64
+    for i in 0..plan.modules.len() {
+        decls += graph[i].spec.entries.len()
+        nodes += graph[i].spec.size() ?? fail oath.surface.BadFrame { why: "invalid module" }
+        for p in graph[i].proofs { nodes += p.nodes.len() }
+        for f in plan.modules[i].frames {
             let rows = discharge(f)?
             let size = f.nodes.len()+1+rows.len()
-            if size > remaining { fail oath.core.BadFrame { why: "proof graph row limit" } }
+            if size > remaining { fail oath.surface.BadFrame { why: "proof graph row limit" } }
             remaining -= size
             proofs.push(move rows)
         }
     }
-    let s = oath_kernel.encode_graph(oath_kernel.WORK_CAP,plan.job,proofs)
-        ?? fail oath.core.BadFrame { why: "proof graph derivation refused" }
-    plan.replay(s.pin.view_of(),s.proof.view_of())?
-    if mode is .Fixed { return move s }
-    let code = if mode is .C { oath_kernel.CODEC_C } else { oath_kernel.CODEC_D }
-    oath_kernel.pack_graph(code,oath_kernel.WORK_CAP,s.pin.view_of(),s.proof.view_of())
-        ?? fail oath.core.BadFrame { why: "proof graph compact encoding refused" }
+    let s = oath_kernel.encode_graph(budget,plan.job,proofs)
+        ?? fail oath.surface.BadFrame { why: "proof graph derivation refused" }
+    plan.replay(s.pin.view_of(),s.proof.view_of(),budget)?
+    let d = oath_kernel.pack_graph(oath_kernel.CODEC_D,budget,s.pin.view_of(),s.proof.view_of())
+        ?? fail oath.surface.BadFrame { why: "proof graph compact encoding refused" }
+    let bill = oath_kernel.reserve_graph(budget,d.pin.view_of(),d.proof.view_of())
+        ?? fail oath.surface.BadFrame { why: "invalid proof graph meter" }
+    let out = if mode is .Fixed { move s }
+        else if mode is .D { move d }
+        else { oath_kernel.pack_graph(oath_kernel.CODEC_C,budget,s.pin.view_of(),s.proof.view_of())
+            ?? fail oath.surface.BadFrame { why: "proof graph compact encoding refused" } }
+    (move out, oath.surface.GraphUsage {
+        declarations: decls, nodes, fuel: bill.ticks, conversion_fuel: 0, peak_nodes: bill.rows
+    })
+}
+
+pub fn lower_graph(graph: Vec<oath.surface.Segment>, mode: oath_kernel.Transport = .Fixed)
+    -> oath_kernel.Streams fails { oath.surface.BadFrame }
+{
+    lower_graph_with_usage(graph,mode)?.0
 }

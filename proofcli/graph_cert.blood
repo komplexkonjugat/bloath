@@ -1,34 +1,12 @@
 namespace oath.math
 
-// OKP1 carries a dependent proof graph: magic, little-endian u32 pin length, wire pair,
-// SHA-256 of everything preceding the checksum. The checksum detects
-// damage. Only a separate pin or consumer source authorizes replay.
-const GRAPH_CERT_LIMIT: u64 = oath_kernel.BYTE_CAP + 40
-const GRAPH_CERT_MAGIC: str = "OKP1"
-
+// OKP1 carries a proof graph certificate checked by the 620-line oath_kernel.
 fn graph_certificate(s: oath_kernel.Streams) -> Vec<u8> {
-    let bytes = std.bytes.of_str(GRAPH_CERT_MAGIC)
-    bytes.push_u32_le(s.pin.len().to_u32())
-    bytes.push_bytes(s.pin.view_of())
-    bytes.push_bytes(s.proof.view_of())
-    let sum = std.crypto.sha256(bytes.view_of())
-    bytes.push_bytes(sum)
-    move bytes
+    oath.proof.graph_certificate(s)
 }
 
-fn open_graph_certificate(bytes: [u8]) -> oath_kernel.Streams fails { oath.core.BadFrame } {
-    if bytes.len <= 40 || bytes.len > GRAPH_CERT_LIMIT || bytes[..4] != std.bytes.of_str(GRAPH_CERT_MAGIC).view_of() {
-        fail oath.core.BadFrame { why: "expected OKP1" }
-    }
-    let stop = bytes.len-32
-    let n = 0u64
-    for i in 0..4 { n += bytes[4+i].to_u64() << (8*i) }
-    if n == 0 || 8+n >= stop { fail oath.core.BadFrame { why: "invalid OKP1 length" } }
-    let sum = std.crypto.sha256(bytes[0..stop])
-    for i in 0..32 {
-        if bytes[stop+i] != sum[i] { fail oath.core.BadFrame { why: "OKP1 checksum mismatch" } }
-    }
-    oath_kernel.Streams { pin: bytes[8..8+n].to_vec(), proof: bytes[8+n..stop].to_vec() }
+fn open_graph_certificate(bytes: [u8]) -> oath_kernel.Streams fails { oath.surface.BadFrame } {
+    oath.proof.open_graph_certificate(bytes)?
 }
 
 @derive(std.Json)
@@ -36,7 +14,7 @@ struct GraphCertReport {
     verdict: str
     file: str
     action: str
-    checker: str = "oath_kernel"
+    checker: str = CHECKER
     evidence_format: str = "proof_graph"
     codec: str
     subject: str
@@ -64,7 +42,7 @@ fn GraphCertReport.show(g: GraphCertReport) -> str {
 }
 
 priv fn graph_input(r: Request, raw: bool) -> oath_kernel.Streams needs { std.sys.Fs }
-    fails { oath.proof.Diagnostic, oath.core.BadFrame }
+    fails { oath.proof.Diagnostic, oath.surface.BadFrame }
 {
     if r.path.ends_with(".payload") {
         if !raw { fail failure(r.file,"detached proof graph rows require an exported pin") }
@@ -72,40 +50,37 @@ priv fn graph_input(r: Request, raw: bool) -> oath_kernel.Streams needs { std.sy
         let rows = read(r.path,oath_kernel.BYTE_CAP-pin.view_of().len)?
         return oath_kernel.Streams { pin: pin.view_of().to_vec(), proof: rows.view_of().to_vec() }
     }
-    let bytes = read(r.path,GRAPH_CERT_LIMIT)?
+    let bytes = read(r.path,oath.proof.GRAPH_CERT_LIMIT)?
     let s = open_graph_certificate(bytes.view_of())?
     if raw {
         let pin = read(r.file,oath_kernel.BYTE_CAP)?
-        if pin.view_of() != s.pin.view_of() { fail oath.core.BadFrame { why: "proof graph consumer pin mismatch" } }
+        if pin.view_of() != s.pin.view_of() { fail oath.surface.BadFrame { why: "proof graph consumer pin mismatch" } }
     }
     move s
 }
 
 // Report fixed sizes and proof graph charges independently of the selected wire
 // transport. Obtain the charge by metering the actual Codec D byte pair.
-fn graph_cert_report(r: Request, s: oath_kernel.Streams, expected: Option<Vec<oath.core.Segment>>)
-    -> GraphCertReport fails { oath.core.BadFrame }
+fn graph_cert_report(r: Request, s: oath_kernel.Streams, expected: Option<Vec<oath.surface.Segment>>)
+    -> GraphCertReport fails { oath.surface.BadFrame }
 {
-    let code = s.pin.get_cloned(0) ?? fail oath.core.BadFrame { why: "empty proof graph pin" }
+    let code = s.pin.get_cloned(0) ?? fail oath.surface.BadFrame { why: "empty proof graph pin" }
     let codec = match code {
         71 => "fixed"
         oath_kernel.CODEC_C => "c"
         oath_kernel.CODEC_D => "d"
-        _ => fail oath.core.BadFrame { why: "unknown proof graph codec" }
+        _ => fail oath.surface.BadFrame { why: "unknown proof graph codec" }
     }
-    if r.codec != "" && codec != r.codec { fail oath.core.BadFrame { why: "proof graph codec mismatch" } }
+    if r.codec != "" && codec != r.codec { fail oath.surface.BadFrame { why: "proof graph codec mismatch" } }
     let budget = oath_kernel.WORK_CAP
-    let x = if code == 71 { s.clone() } else {
-        oath_kernel.expand_graph(budget,s.pin.view_of(),s.proof.view_of())
-            ?? fail oath.core.BadFrame { why: "invalid compact proof graph streams" }
-    }
+    let x = oath.proof.expand_streams(s,budget)?
     let g = oath.proof.replay_lowered_graph(x.pin.view_of(),x.proof.view_of(),expected)?
     let d = if code == oath_kernel.CODEC_D { s.clone() } else {
         oath_kernel.pack_graph(oath_kernel.CODEC_D,budget,x.pin.view_of(),x.proof.view_of())
-            ?? fail oath.core.BadFrame { why: "cannot pack proof graph with codec D" }
+            ?? fail oath.surface.BadFrame { why: "cannot pack proof graph with codec D" }
     }
     let b = oath_kernel.reserve_graph(budget,d.pin.view_of(),d.proof.view_of())
-        ?? fail oath.core.BadFrame { why: "invalid proof graph meter" }
+        ?? fail oath.surface.BadFrame { why: "invalid proof graph meter" }
     let report = GraphCertReport {
         verdict: verdict(r.action), file: r.file.clone(), action: r.action.clone(), codec
         subject: std.enc.hex_str(std.crypto.sha256(x.pin.view_of())), declarations: b.frames
@@ -122,11 +97,11 @@ fn graph_cert_report(r: Request, s: oath_kernel.Streams, expected: Option<Vec<oa
 }
 
 fn execute_graph_cert(r: Request, mut sources: Sources) -> GraphCertReport needs { std.sys.Fs }
-    fails { oath.proof.Diagnostic, oath.core.BadFrame }
+    fails { oath.proof.Diagnostic, oath.surface.BadFrame }
 {
     let replay = r.action == "replay"
     let raw = replay && r.file.ends_with(".pin")
-    let expected: Option<Vec<oath.core.Segment>> = .None
+    let expected: Option<Vec<oath.surface.Segment>> = .None
     let s = if replay {
         if !raw {
             sources.load(r.file,true)?

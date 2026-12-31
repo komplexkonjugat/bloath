@@ -5,7 +5,7 @@ namespace oath.proof
 /// Compare syntax while lifting the pattern over `extra` local binders.
 /// `inside` counts the binders within the pattern itself.
 fn Elab.matches(mut e: Elab, id: u32, pattern: u32, extra: u32, inside: u32, depth: u64) -> bool
-    fails { oath.core.Refusal }
+    fails { oath.surface.Refusal }
 {
     e.walk(depth)?
     if extra == 0 && id == pattern { return true }
@@ -23,7 +23,7 @@ fn Elab.matches(mut e: Elab, id: u32, pattern: u32, extra: u32, inside: u32, dep
 }
 
 priv fn Elab.abstract_term(mut e: Elab, id: u32, pattern: u32, cut: u32, depth: u64, mut found: bool) -> u32
-    fails { oath.core.Refusal }
+    fails { oath.surface.Refusal }
 {
     if e.matches(id, pattern, cut, 0, depth)? {
         found = true
@@ -50,7 +50,7 @@ priv fn Elab.abstract_term(mut e: Elab, id: u32, pattern: u32, cut: u32, depth: 
 /// rw(p, q, d) changes the goal left-to-right, then transports d back
 /// along the inverse paths in reverse order.
 fn Elab.rewrite_goal(mut e: Elab, tree: Syntax, at: Position, args: Vec<u64>, goal: Option<u32>) -> Typed
-    fails { Diagnostic, oath.core.Refusal }
+    fails { Diagnostic, oath.surface.Refusal }
 {
     let ty = goal ?? fail e.issue(at, "goal", "`rw` requires an expected type", .None, .None)
     if args.len() < 2 { fail e.issue(at, "arity", "expected `rw(path, ..., proof)`", goal, .None) }
@@ -70,7 +70,7 @@ fn Elab.rewrite_goal(mut e: Elab, tree: Syntax, at: Position, args: Vec<u64>, go
         let frontier = e.k.sig.terms.nodes.len()
         let motive = e.k.emit(.Lam { domain: p.carrier, body: fiber })?
         try { let _ = e.k.infer(motive, 0)? } catch {
-            oath.core.Refusal.Limit => fail oath.core.Refusal.Limit
+            oath.surface.Refusal.Limit => fail oath.surface.Refusal.Limit
             _ => fail e.issue(tree.nodes[args[i]].at, "motive",
                 "rewriting would invalidate a dependent type; give an explicit transport", .Some(ty), .None)
         }

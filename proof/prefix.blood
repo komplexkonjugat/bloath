@@ -3,27 +3,27 @@
 /// resulting statements and check the whole new graph from scratch.
 namespace oath.proof
 
-pub fn relocate(t: oath.core.Terms, slots: Vec<u32>) -> oath.core.Terms fails { oath.core.BadFrame } {
+pub fn relocate(t: oath.surface.Terms, slots: Vec<u32>) -> oath.surface.Terms fails { oath.surface.BadFrame } {
     let copy = t.clone()
     for n in mut copy.nodes {
         if n is .Global(i) {
-            let j = slots.get_cloned(i.to_u64()) ?? fail oath.core.BadFrame { why: "missing relocation" }
+            let j = slots.get_cloned(i.to_u64()) ?? fail oath.surface.BadFrame { why: "missing relocation" }
             n = .Global(j)
         }
     }
     copy
 }
 
-pub fn regroup(graph: Vec<oath.core.Segment>, ends: Vec<u64>) -> Vec<oath.core.Segment> fails { oath.core.BadFrame } {
-    let bad = oath.core.BadFrame { why: "invalid library graph or segment boundary" }
-    if ends.len() == 0 || ends.len() > oath.core.GRAPH_MODULES { fail bad }
-    let result: Vec<oath.core.Segment> = []
-    let scopes: Vec<oath.core.Scope> = []
+pub fn regroup(graph: Vec<oath.surface.Segment>, ends: Vec<u64>) -> Vec<oath.surface.Segment> fails { oath.surface.BadFrame } {
+    let bad = oath.surface.BadFrame { why: "invalid library graph or segment boundary" }
+    if ends.len() == 0 || ends.len() > oath.surface.GRAPH_MODULES { fail bad }
+    let result: Vec<oath.surface.Segment> = []
+    let scopes: Vec<oath.surface.Scope> = []
     let starts: Vec<u64> = [0]
     let next = 0u64
-    let group = oath.core.Segment { spec: oath.core.Module {} }
+    let group = oath.surface.Segment { spec: oath.surface.Module {} }
     for part in graph {
-        let scope = oath.core.import_scope(scopes,part.deps) ?? fail bad
+        let scope = oath.surface.import_scope(scopes,part.deps) ?? fail bad
         let slots: Vec<u32> = []
         for i in scope.order {
             if i == scopes.len() { break }
@@ -32,7 +32,7 @@ pub fn regroup(graph: Vec<oath.core.Segment>, ends: Vec<u64>) -> Vec<oath.core.S
         let p = 0u64
         for d in part.spec.entries {
             if result.len() >= ends.len() || next >= ends[result.len()] { fail bad }
-            let item = oath.core.Declaration { name: d.name.clone(), statement: relocate(d.statement,slots)? }
+            let item = oath.surface.Declaration { name: d.name.clone(), statement: relocate(d.statement,slots)? }
             if d.definition is .Some(body) {
                 item.definition = .Some(relocate(body,slots)?)
             } else {
@@ -46,7 +46,7 @@ pub fn regroup(graph: Vec<oath.core.Segment>, ends: Vec<u64>) -> Vec<oath.core.S
             if next == ends[result.len()] {
                 let i = result.len()
                 result.push(move group)
-                group = oath.core.Segment { deps: [i], spec: oath.core.Module {} }
+                group = oath.surface.Segment { deps: [i], spec: oath.surface.Module {} }
             }
         }
         if p != part.proofs.len() { fail bad }

@@ -3,17 +3,17 @@ namespace oath.proof
 /// Candidates are untrusted. A caller must use check or replay to obtain
 /// a verdict. The two inputs to the kernel are disjoint closed graphs.
 pub struct Candidate {
-    statements: oath.core.Module = oath.core.Module {}
-    proofs: Vec<oath.core.Terms> = []
+    statements: oath.surface.Module = oath.surface.Module {}
+    proofs: Vec<oath.surface.Terms> = []
     locations: Vec<Position> = []
     nodes: u64 = 0
-    elaboration: oath.core.Usage = oath.core.Usage {}
+    elaboration: oath.surface.Usage = oath.surface.Usage {}
     profile: ModuleCost = ModuleCost {}
 }
 
-priv fn Elab.item(mut e: Elab, tree: Syntax, item: Item, mut output: Candidate, limit: u64 = oath.core.MAX_MODULE_NODES,
-                  provided: Option<oath.core.Terms> = .None)
-    fails { Diagnostic, oath.core.Refusal }
+priv fn Elab.item(mut e: Elab, tree: Syntax, item: Item, mut output: Candidate, limit: u64 = oath.surface.MAX_MODULE_NODES,
+                  provided: Option<oath.surface.Terms> = .None)
+    fails { Diagnostic, oath.surface.Refusal }
 {
     if output.nodes >= limit { fail e.exhausted(e.at,"module node limit exceeded","export_nodes",.None,.Some(0)) }
     let before: Option<Snapshot> = if e.costs { .Some(begin_cost(mut e.k,e.traversal)) } else { .None }
@@ -34,7 +34,7 @@ priv fn Elab.item(mut e: Elab, tree: Syntax, item: Item, mut output: Candidate, 
     let ty = e.close(0, result, false)?
     let statement = e.export(ty,limit-output.nodes)?
     output.nodes += statement.nodes.len()
-    let d = oath.core.Declaration { name: item.name.text.clone(), statement }
+    let d = oath.surface.Declaration { name: item.name.text.clone(), statement }
     let proof_nodes = 0u64
     if item.body is .Some(id) {
         if output.nodes >= limit { fail e.exhausted(e.at,"module node limit exceeded","export_nodes",.None,.Some(0)) }
@@ -61,20 +61,20 @@ priv fn Elab.item(mut e: Elab, tree: Syntax, item: Item, mut output: Candidate, 
     output.statements.entries.push(move d)
 }
 
-fn Elab.install(mut e: Elab, d: oath.core.Declaration) fails { oath.core.Refusal } {
+fn Elab.install(mut e: Elab, d: oath.surface.Declaration) fails { oath.surface.Refusal } {
     let sig = e.k.load(d.statement)?
     let value: Option<u32> = if d.definition is .Some(def) { .Some(e.k.load(def)?) } else { .None }
     register(mut e.slots,e.owner,d.name,e.globals.len().to_u32())
     e.globals.push(qualified(e.owner,d.name))
-    e.k.globals.push(oath.core.Binding { ty: sig, value })
+    e.k.globals.push(oath.surface.Binding { ty: sig, value })
 }
 
 priv fn compile(tree: Syntax, costs: bool = false) -> Candidate fails { Diagnostic } {
-    let e = Elab { k: oath.core.Kernel { sig: oath.core.signature(), fuel: oath.core.MODULE_FUEL }, costs }
-    e.compile_items(tree,oath.core.MAX_MODULE_NODES)?
+    let e = Elab { k: oath.surface.Kernel { sig: oath.surface.signature(), fuel: oath.surface.MODULE_FUEL }, costs }
+    e.compile_items(tree,oath.surface.MAX_MODULE_NODES)?
 }
 
-fn Elab.compile_items(mut e: Elab, tree: Syntax, limit: u64, goals: oath.core.Module = oath.core.Module {})
+fn Elab.compile_items(mut e: Elab, tree: Syntax, limit: u64, goals: oath.surface.Module = oath.surface.Module {})
     -> Candidate fails { Diagnostic }
 {
     let start = e.k.fuel
@@ -86,7 +86,7 @@ fn Elab.compile_items(mut e: Elab, tree: Syntax, limit: u64, goals: oath.core.Mo
     for item in tree.items {
         e.current = item.name.text.clone()
         e.at = item.name.at
-        let provided: Option<oath.core.Terms> = .None
+        let provided: Option<oath.surface.Terms> = .None
         if item.result is .None {
             let i = result.statements.entries.len()
             if i >= goals.entries.len() || goals.entries[i].name != e.current || goals.entries[i].definition is .Some {
@@ -95,14 +95,14 @@ fn Elab.compile_items(mut e: Elab, tree: Syntax, limit: u64, goals: oath.core.Mo
             provided = .Some(goals.entries[i].statement.clone())
         }
         try { e.item(tree, item, mut result, limit, provided)? } catch {
-            oath.core.Refusal.Limit => fail e.exhausted(e.at,"elaboration resource limit exceeded")
-            oath.core.Refusal.Malformed | oath.core.Refusal.Unbound | oath.core.Refusal.ExpectedType |
-            oath.core.Refusal.ExpectedFunction | oath.core.Refusal.TypeMismatch =>
+            oath.surface.Refusal.Limit => fail e.exhausted(e.at,"elaboration resource limit exceeded")
+            oath.surface.Refusal.Malformed | oath.surface.Refusal.Unbound | oath.surface.Refusal.ExpectedType |
+            oath.surface.Refusal.ExpectedFunction | oath.surface.Refusal.TypeMismatch =>
                 fail e.issue(e.at, "type", "ill-typed dependent expression", .None, .None)
             _ => ?
         }
     }
-    result.elaboration = oath.core.Usage { fuel: start - e.k.fuel, peak_nodes: e.k.peak_nodes }
+    result.elaboration = oath.surface.Usage { fuel: start - e.k.fuel, peak_nodes: e.k.peak_nodes }
     result
 }
 
@@ -126,17 +126,17 @@ pub enum Notation { Standalone, Machine }
 /// Elaborate only the required theorem suffix in a scratch copy of the
 /// consumer's environment. Return proof tables, never a modified module.
 /// A template check compares the same signatures without accepting a proof.
-pub fn attachment(m: oath.core.Module, start: u64, source: str, template: bool = false, notation: Notation = .Standalone,
+pub fn attachment(m: oath.surface.Module, start: u64, source: str, template: bool = false, notation: Notation = .Standalone,
                   roles: Vec<str> = [])
-    -> Vec<oath.core.Terms> fails { Diagnostic }
+    -> Vec<oath.surface.Terms> fails { Diagnostic }
 {
     let result = elaborate_attachment(m,start,source,template,notation,roles,ElabOptions {})?
     move result.proofs
 }
 
-pub struct Attachment { proofs: Vec<oath.core.Terms>, profile: ModuleCost }
+pub struct Attachment { proofs: Vec<oath.surface.Terms>, profile: ModuleCost }
 
-pub fn elaborate_attachment(m: oath.core.Module, start: u64, source: str, template: bool,
+pub fn elaborate_attachment(m: oath.surface.Module, start: u64, source: str, template: bool,
                             notation: Notation, roles: Vec<str>, options: ElabOptions) -> Attachment fails { Diagnostic }
 {
     let costs = options.costs
@@ -144,12 +144,12 @@ pub fn elaborate_attachment(m: oath.core.Module, start: u64, source: str, templa
     let p = Parser { tokens: lex(source,Position {},MAX_TOKENS)?, compact_literals: notation is .Machine, attachment: true }
     p.file(template)?
     let tree = move p.tree
-    if start >= m.entries.len() || m.entries.len() > oath.core.MAX_DECLARATIONS ||
+    if start >= m.entries.len() || m.entries.len() > oath.surface.MAX_DECLARATIONS ||
        tree.items.len() != m.entries.len()-start || tree.operators.len() != 0 ||
        (roles.len() != 0 && roles.len() != tree.items.len()) {
         fail problem(Position {},"attachment","expected exactly the requested theorems")
     }
-    let e = Elab { k: oath.core.Kernel { sig: oath.core.signature(), fuel: oath.core.MODULE_FUEL }, costs }
+    let e = Elab { k: oath.surface.Kernel { sig: oath.surface.signature(), fuel: oath.surface.MODULE_FUEL }, costs }
     let result = Candidate {}
     try {
         for i in 0..start {
@@ -158,8 +158,8 @@ pub fn elaborate_attachment(m: oath.core.Module, start: u64, source: str, templa
             result.nodes += d.statement.nodes.len()
             if d.definition is .Some(v) { result.nodes += v.nodes.len() }
         }
-        if costs && result.nodes <= oath.core.MAX_MODULE_NODES {
-            result.profile = module_budget(e.k.fuel,oath.core.MAX_MODULE_NODES,result.nodes)
+        if costs && result.nodes <= oath.surface.MAX_MODULE_NODES {
+            result.profile = module_budget(e.k.fuel,oath.surface.MAX_MODULE_NODES,result.nodes)
         }
         if notation is .Machine { e.machine("")? }
         for i in 0..tree.items.len() {
@@ -172,8 +172,8 @@ pub fn elaborate_attachment(m: oath.core.Module, start: u64, source: str, templa
             }
             e.current = item.name.text.clone()
             e.at = item.name.at
-            let provided: Option<oath.core.Terms> = if short { .Some(expected.statement.clone()) } else { .None }
-            e.item(tree,item,mut result,oath.core.MAX_MODULE_NODES,provided)?
+            let provided: Option<oath.surface.Terms> = if short { .Some(expected.statement.clone()) } else { .None }
+            e.item(tree,item,mut result,oath.surface.MAX_MODULE_NODES,provided)?
             // Producers may share identical syntax differently. Compare
             // de Bruijn syntax after interning, without conversion or reduction.
             let ty = expected.statement
@@ -182,32 +182,31 @@ pub fn elaborate_attachment(m: oath.core.Module, start: u64, source: str, templa
             }
         }
     } catch {
-        oath.core.Refusal.Limit => fail e.exhausted(e.at,"attachment elaboration resource limit exceeded")
-        oath.core.Refusal.Malformed | oath.core.Refusal.Unbound | oath.core.Refusal.ExpectedType |
-        oath.core.Refusal.ExpectedFunction | oath.core.Refusal.TypeMismatch =>
+        oath.surface.Refusal.Limit => fail e.exhausted(e.at,"attachment elaboration resource limit exceeded")
+        oath.surface.Refusal.Malformed | oath.surface.Refusal.Unbound | oath.surface.Refusal.ExpectedType |
+        oath.surface.Refusal.ExpectedFunction | oath.surface.Refusal.TypeMismatch =>
             fail problem(e.at,"type","ill-typed attachment")
         _ => ?
     }
     Attachment { proofs: move result.proofs, profile: move result.profile }
 }
 
-pub fn Candidate.rejection(c: Candidate, slot: u64, reason: oath.core.Refusal) -> Diagnostic {
+pub fn Candidate.rejection(c: Candidate, slot: u64, reason: oath.surface.Refusal) -> Diagnostic {
     let at = if slot < c.locations.len() { c.locations[slot] } else { Position {} }
     let d = problem(at, "kernel", refusal(reason))
     if slot < c.statements.entries.len() { d.declaration = c.statements.entries[slot].name.clone() }
     d
 }
 
-pub fn Candidate.check_cost(c: Candidate) -> oath.core.Usage fails { Diagnostic } {
-    try { oath.core.check_module(c.statements, c.proofs)? } catch {
-        oath.core.Rejection { slot, reason } => fail c.rejection(slot, reason)
+pub fn Candidate.check_cost(c: Candidate) -> oath.surface.Usage fails { Diagnostic } {
+    try { verify_module(c.statements, c.proofs)? } catch {
+        oath.surface.BadFrame { why } => fail problem(Position {}, "kernel", why)
     }
 }
 
-pub fn Candidate.replay_cost(c: Candidate, bytes: [u8]) -> oath.core.Usage fails { Diagnostic } {
-    try { oath.core.replay_module(c.statements, bytes)? } catch {
-        oath.core.BadFrame { why } => fail problem(Position {}, "evidence", why)
-        oath.core.Rejection { slot, reason } => fail c.rejection(slot, reason)
+pub fn Candidate.replay_cost(c: Candidate, bytes: [u8]) -> oath.surface.Usage fails { Diagnostic } {
+    try { replay_module_cert(c.statements, bytes)? } catch {
+        oath.surface.BadFrame { why } => fail problem(Position {}, "evidence", why)
     }
 }
 
@@ -220,9 +219,10 @@ pub fn Candidate.certify(c: Candidate) -> Vec<u8> fails { Diagnostic } {
     bytes
 }
 
-pub fn Candidate.certify_cost(c: Candidate) -> (Vec<u8>,oath.core.Usage) fails { Diagnostic } {
-    let bytes = try { c.statements.certificate(c.proofs)? }
-        catch { oath.core.BadFrame { why } => fail problem(Position {}, "evidence", why) }
-    let usage = c.replay_cost(bytes.view_of())?
-    (move bytes,usage)
+pub fn Candidate.certify_cost(c: Candidate) -> (Vec<u8>,oath.surface.Usage) fails { Diagnostic } {
+    let (s,u) = try { lower_graph_with_usage([oath.surface.Segment { spec: c.statements.clone(), proofs: c.proofs.clone() }],.D)? }
+        catch { oath.surface.BadFrame { why } => fail problem(Position {}, "evidence", why) }
+    let bytes = graph_certificate(s)
+    let _usage = c.replay_cost(bytes.view_of())?
+    (move bytes,oath.surface.Usage { fuel: u.fuel, peak_nodes: u.peak_nodes })
 }

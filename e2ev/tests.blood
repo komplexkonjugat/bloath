@@ -54,7 +54,7 @@ priv fn test_sources(root: str, example: str, source: str, mut cmd: std.sys.Comm
             std.sys.Fs.write_atomic("$dir/$file", std.sys.Fs.read("$source/$example/$file")?)?
         }
     }
-    cmd.args = ["prove",".",symbol,"--budget","0","--emit-bir","--out","$root/$example.ogp"]
+    cmd.args = ["prove",".",symbol,"--budget","0","--emit-bir","--out","$root/$example.okp"]
     run_producer(cmd)?
 }
 
@@ -240,8 +240,8 @@ test "validate all five ecosystem translations on both targets" provide {
                 let path = "${temp.path()}/$example"
                 let baseline = decode_bir(std.sys.Fs.read("$path.ref.bir")?)?
                 let host = decode_bir(std.sys.Fs.read("$path.bir")?)?
-                let statements = std.sys.Fs.read("$path.ogs")?
-                let proof = std.sys.Fs.read("$path.ogp")?
+                let statements = std.sys.Fs.read("$path.oks")?
+                let proof = std.sys.Fs.read("$path.okp")?
                 let hi = if example == "slots_of" { 3458764513820540928u64 } else { mask(s.input) }
                 check_runs(baseline,host,0,hi,statements,proof)?
                 if example == "varint_len" {

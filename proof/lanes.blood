@@ -35,7 +35,7 @@ priv fn Elab.lane_rule(e: Elab, lhs: u32) -> LaneRule fails { Diagnostic } {
 }
 
 fn Elab.by_lanes(mut e: Elab, tree: Syntax, at: Position, goal: Option<u32>, args: Vec<u64>) -> Typed
-    fails { Diagnostic, oath.core.Refusal }
+    fails { Diagnostic, oath.surface.Refusal }
 {
     let ty = goal ?? fail problem(at,"goal","`by_lanes` needs an expected equality")
     let eq = e.family(at,ty,.Id,3)?
@@ -46,7 +46,7 @@ fn Elab.by_lanes(mut e: Elab, tree: Syntax, at: Position, goal: Option<u32>, arg
         if i == 1 && rule.index is .Some(index) { inputs.push(index) }
         inputs.push(e.lower(tree,args[i],.None)?.term)
     }
-    let d = Recipe { at, limit: oath.core.MAX_NODES }
+    let d = Recipe { at, limit: oath.surface.MAX_NODES }
     let refs: Vec<u32> = []
     for i in 0..inputs.len() { refs.push(d.put(.Input(i))?) }
     let root = d.use(rule.lemma,move refs)?

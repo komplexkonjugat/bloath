@@ -2,7 +2,7 @@
 /// the kernel's eliminators. Neither addition nor append is a kernel axiom.
 namespace oath.prover
 
-fn plus(mut g: oath.core.Terms, n: u32, m: u32) -> u32 {
+fn plus(mut g: oath.surface.Terms, n: u32, m: u32) -> u32 {
     let nat = g.add(.Const(.Nat))
     let succ = g.add(.Const(.Succ))
     let elim = g.add(.Const(.NatElim))
@@ -15,8 +15,8 @@ fn plus(mut g: oath.core.Terms, n: u32, m: u32) -> u32 {
 
 /// λ A n m xs ys. VecElim A (λ k _. Vector A (k + m)) ys
 ///                         (λ k x _ ih. Cons A (k + m) x ih) n xs
-pub fn append_term() -> oath.core.Terms {
-    let g = oath.core.Terms {}
+pub fn append_term() -> oath.surface.Terms {
+    let g = oath.surface.Terms {}
     let u = g.add(.Universe(0))
     let nat = g.add(.Const(.Nat))
     let vec = g.add(.Const(.Vector))

@@ -5,11 +5,11 @@
 namespace e2ev
 
 struct Shapes {
-    ids: Map<oath.core.Node,u32> = Map.new()
+    ids: Map<oath.surface.Node,u32> = Map.new()
     globals: Map<str,u32> = Map.new()
 }
 
-priv fn Shapes.intern(mut g: Shapes, n: oath.core.Node) -> u32 {
+priv fn Shapes.intern(mut g: Shapes, n: oath.surface.Node) -> u32 {
     if g.ids.get_cloned(n) is .Some(i) { return i }
     let id = (g.ids.len()+1).to_u32()
     g.ids.insert(n,id)
@@ -27,7 +27,7 @@ fn Shapes.call(mut g: Shapes, name: str, args: Vec<u32>) -> u32 {
     f
 }
 
-fn Shapes.prim(mut g: Shapes, c: oath.core.Primitive, args: Vec<u32> = []) -> u32 {
+fn Shapes.prim(mut g: Shapes, c: oath.surface.Primitive, args: Vec<u32> = []) -> u32 {
     let f = g.intern(.Const(c))
     for arg in args { f = g.app(f,arg) }
     f
@@ -56,7 +56,7 @@ fn Shapes.num(mut g: Shapes, n: u64) -> u32 {
 // Evaluation uses absolute levels for variables. Quoting converts back
 // to de Bruijn indices at the use site, including under nested binders.
 priv enum Value {
-    Atom(oath.core.Node)
+    Atom(oath.surface.Node)
     Level(u64)
     Apply(u64,u64)
     Binder { pi: bool, domain: u64, body: u32, env: Vec<u64> }
@@ -79,7 +79,7 @@ priv fn Expansion.charge(mut e: Expansion, depth: u64) fails { Refusal } {
     if depth > 384 || e.work > 65536 { fail ground_error("reference statement limit") }
 }
 
-priv fn Expansion.eval(mut e: Expansion, ns: [oath.core.Node], i: u32, env: Vec<u64>, depth: u64)
+priv fn Expansion.eval(mut e: Expansion, ns: [oath.surface.Node], i: u32, env: Vec<u64>, depth: u64)
     -> u64 fails { Refusal }
 {
     e.charge(depth)?
@@ -108,7 +108,7 @@ priv fn Expansion.eval(mut e: Expansion, ns: [oath.core.Node], i: u32, env: Vec<
     }
 }
 
-priv fn Expansion.quote(mut e: Expansion, mut g: Shapes, ns: [oath.core.Node], i: u64,
+priv fn Expansion.quote(mut e: Expansion, mut g: Shapes, ns: [oath.surface.Node], i: u64,
                         level: u64, depth: u64) -> u32 fails { Refusal } {
     e.charge(depth)?
     if e.quoted.get_cloned((i,level)) is .Some(v) { return v }
@@ -132,20 +132,20 @@ priv fn Expansion.quote(mut e: Expansion, mut g: Shapes, ns: [oath.core.Node], i
     result
 }
 
-priv fn reference_graph(ogs: [u8], ogp: [u8], mut g: Shapes) -> u32 fails { Refusal } {
+priv fn reference_graph(oks: [u8], okp: [u8], mut g: Shapes) -> u32 fails { Refusal } {
     let bad = ground_error("reference graph")
-    let parts = oath.proof.decode_graph(ogs,ogp) ?? fail bad
+    let parts = oath.proof.decode_graph(oks,okp) ?? fail bad
     if parts.len() < 3 || parts[0].deps.len() != 0 || parts[1].deps != [0u64] ||
         parts[0].spec.entries.len() != 202 || parts[1].spec.entries.len() != 17 { fail bad }
     let base = parts[0].spec.clone()
     base.entries.append_move(parts[1].spec.entries.clone())
-    if std.enc.hex_str(base.digest() ?? fail bad) !=
-        "2ff93deb03e9477514379a3786d21b27491ca851f0f997ad2173a9d9b8367649" { fail bad }
+    if std.enc.hex_str(oath.proof.module_digest(base) ?? fail bad) !=
+        "0e6556675a2cff628316a95787a7855d2d954c4be1ee14a9cb4677bcd8a3952e" { fail bad }
     for i in 0..base.entries.len() { g.globals.insert(base.entries[i].name.clone(),i.to_u32()) }
     let last = parts[parts.len()-1]
     if last.deps.get_cloned(0) != .Some(1) || last.spec.entries.len() != 1 ||
         last.spec.entries[0].definition.is_some() || !last.spec.entries[0].name.starts_with("entry_") { fail bad }
-    let _ = oath.core.check_graph(parts) ?? fail ground_error("reference proof")
+    let _ = oath.proof.verify_graph(parts) ?? fail ground_error("reference proof")
     let nodes = last.spec.entries[0].statement.nodes.view_of()
     if nodes.len == 0 { fail bad }
     let e = Expansion {}

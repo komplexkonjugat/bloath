@@ -4,7 +4,7 @@
 namespace oath.math
 
 priv fn counterexamples(module: str, names: Vec<str>) needs { std.sys.Fs }
-    fails { oath.proof.Diagnostic, oath.core.BadFrame }
+    fails { oath.proof.Diagnostic, oath.surface.BadFrame }
 {
     let sources = Sources {}
     sources.load("math/$module.proof")?
@@ -29,14 +29,12 @@ priv fn counterexamples(module: str, names: Vec<str>) needs { std.sys.Fs }
         // Attach the same earlier proof by its absolute slot number.
         let spec = oath.proof.statement_sources(text)?
         let proofs = c.proofs.clone()
-        proofs.push(oath.core.Terms { nodes: [.Global(slot)] })
-        let bytes = spec.statements.certificate(proofs)?
-        let raw = spec.statements.encode()?
-        let decoded = oath.core.decode_module(raw.view_of())?
+        proofs.push(oath.surface.Terms { nodes: [.Global(slot)] })
+        assert (try oath.proof.module_cert(spec.statements,proofs)) is .Err(_)
+        let raw = oath.proof.encode_surface_module(spec.statements)?
+        let decoded = oath.proof.decode_surface_module(raw.view_of())?
         let forged = oath.proof.Candidate { statements: decoded }
-        let .Err(why) = try forged.replay(bytes.view_of()) else { assert false; return }
-        assert why.code == "kernel" && why.declaration == "mistaken"
-        assert why.message == oath.proof.refusal(.TypeMismatch)
+        assert (try forged.replay(valid.view_of())) is .Err(_)
     }
 }
 

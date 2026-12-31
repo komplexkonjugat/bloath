@@ -1,7 +1,7 @@
 namespace oath.math
 
 priv fn run_graph_cert(args: Vec<str>) -> GraphCertReport needs { std.sys.Fs }
-    fails { oath.proof.Diagnostic, oath.core.BadFrame }
+    fails { oath.proof.Diagnostic, oath.surface.BadFrame }
 {
     let r = request(args) ?? fail failure("","invalid arguments")
     if !r.proof_graph { fail failure("","expected --proof-graph") }
@@ -14,17 +14,18 @@ priv fn refused_graph_cert(file: str, cert: str) -> str needs { std.sys.Fs } fai
         let _ = run_graph_cert(["proof","replay","--proof-graph",file.clone(),cert.clone()])?
         ""
     } catch {
-        oath.core.BadFrame { why } => why
+        oath.surface.BadFrame { why } => why
         d => fail d
     }
 }
 
-test "Proof graph command selection preserves the separate legacy paths" {
-    assert request(["proof","replay","a.ogs","b.ogp","--dag"]) is .Some(Request { dag: true, proof_graph: false })
-    assert request(["proof","check","a.proof"]) is .Some(Request { dag: false, proof_graph: false })
-    assert request(["proof","check","a.proof","--codec","d"]) is .None
+test "Proof graph command selection accepts default and explicit --proof-graph with codec options" {
+    assert request(["proof","replay","a.pin","b.okp"]) is .Some(Request { proof_graph: true, codec: "" })
+    assert request(["proof","check","a.proof"]) is .Some(Request { proof_graph: true, codec: "" })
+    assert request(["proof","check","a.proof","--codec","d"]) is .Some(Request { proof_graph: true, codec: "d" })
     assert request(["proof","check","--proof-graph","a.proof","--proof-graph"]) is .None
     assert request(["proof","check","--proof-graph","a.proof","--codec","x"]) is .None
+    assert request(["proof","check","a.proof","--dag"]) is .None
     assert request(["proof","certify","--proof-graph","a.proof","--out","a.okp","--codec","d","--json"])
         is .Some(Request { proof_graph: true, codec: "d", json: true })
 }

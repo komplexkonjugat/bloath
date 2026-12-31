@@ -10,7 +10,7 @@ struct Parser {
     compact_literals: bool = false
     attachment: bool = false
     base: u64 = 0
-    declarations: u64 = oath.core.MAX_DECLARATIONS
+    declarations: u64 = oath.surface.MAX_DECLARATIONS
 }
 
 priv fn Parser.at(p: Parser) -> Position { p.tokens[p.i].at }
