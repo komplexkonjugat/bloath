@@ -148,9 +148,14 @@ priv fn Parser.atom(mut p: Parser) -> u64 fails { Diagnostic } {
     let name = p.tokens[p.i].text.clone()
     if name.len == 0 { fail problem(at, "syntax", "expected an expression, found end of file") }
     if std.text.is_ascii_digit(name.byte(0)) {
-        let n = if name.starts_with("0x") || name.starts_with("0X") {
-            std.num.parse_u64_radix(name[2..name.len],16) ?? fail problem(at,"syntax","invalid hexadecimal natural literal")
-        } else { name.parse_u64() ?? fail problem(at, "limit", "natural literal too large") }
+        let hex = name.starts_with("0x") || name.starts_with("0X")
+        if name.starts_with("0x_") || name.starts_with("0X_") || name.ends_with("_") || name.contains("__") {
+            fail problem(at,"syntax","expected a digit on each side of `_`")
+        }
+        let text = name.replace("_","")
+        let n = if hex {
+            std.num.parse_u64_radix(text[2..text.len],16) ?? fail problem(at,"syntax","invalid hexadecimal natural literal")
+        } else { text.parse_u64() ?? fail problem(at, "limit", "natural literal too large") }
         if n > 64 && p.owner == "" && !p.compact_literals { fail problem(at, "limit", "larger literals require modular imports and bits") }
         p.i += 1
         return p.add(at, .Natural(n))
