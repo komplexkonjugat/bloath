@@ -1,0 +1,28 @@
+{
+  "name": "bloath-proof-language",
+  "displayName": "BlOath Proof",
+  "description": "Syntax highlighting and editor behavior for BlOath .proof scripts.",
+  "version": "0.1.0",
+  "publisher": "bloath-local",
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": ["Programming Languages"],
+  "contributes": {
+    "languages": [
+      {
+        "id": "oath-proof",
+        "aliases": ["BlOath Proof", "Oath Proof", "proof"],
+        "extensions": [".proof"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "oath-proof",
+        "scopeName": "source.oath-proof",
+        "path": "./syntaxes/proof.tmLanguage.json"
+      }
+    ]
+  }
+}
