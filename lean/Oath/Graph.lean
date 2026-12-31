@@ -5,6 +5,7 @@ import Oath.Segments
    of its own dependency closure first. The consumer fixes the whole graph;
    the last module must reach every module in the exact supplied order. -/
 namespace Oath
+set_option backward.match.sparseCases false
 
 structure Segment where
   deps : List Nat
@@ -94,6 +95,17 @@ def layout (g : Graph) : List Block :=
   g.mapIdx fun i p =>
     ⟨p,start g i,((scopes[i]?.getD default).imports.flatMap (addresses g)).toArray⟩
 
+-- Expose the indices without the classical proof of List.getElem?_mapIdx.
+theorem indexed (f : Nat → α → β) (xs : List α) :
+    xs.mapIdx f = xs.zipIdx.map (fun p => f p.2 p.1) := by
+  have go (acc : Array β) : List.mapIdx.go f xs acc =
+      acc.toList ++ (xs.zipIdx acc.size).map (fun p => f p.2 p.1) := by
+    induction xs generalizing acc with
+    | nil => simp [List.mapIdx.go]
+    | cons x xs ih => simp only [List.mapIdx.go,ih,Array.toList_push,Array.size_push,
+        List.zipIdx_cons,List.map_cons,List.append_assoc,List.singleton_append]
+  exact go #[]
+
 namespace Block
 
 /-- Before the local suffix, only imported addresses are reachable.
@@ -111,14 +123,15 @@ theorem suffix (b : Block) (k : Nat) : b.slot (b.slots.size+k) = b.base+k := by
 theorem bounds {b : Block} (h : b.ready n = true) (k i : Nat) :
     b.slot i < n+k ↔ i < b.slots.size+k := by
   obtain ⟨eq,ok⟩ := Bool.and_eq_true_iff.mp h
-  have base := eq_of_beq eq
+  have base := Nat.eq_of_beq_eq_true eq
   by_cases lt : i < b.slots.size
   · have below : b.slots[i] < n := of_decide_eq_true (Array.all_eq_true.mp ok _ lt)
     rw [slot,Array.getElem?_eq_getElem lt,Option.getD_some]
-    omega
+    exact iff_of_true (Nat.lt_add_right k below) (Nat.lt_add_right k lt)
   · have e := b.suffix (i-b.slots.size)
     rw [Nat.add_sub_of_le (Nat.le_of_not_lt lt)] at e
-    omega
+    rw [e,base,Nat.add_lt_add_iff_left]
+    rw [← Nat.add_lt_add_iff_left (k := b.slots.size),Nat.add_sub_of_le (Nat.le_of_not_lt lt)]
 
 end Block
 
@@ -233,7 +246,7 @@ theorem Derives.prefixOf (h : Derives E m ps F) : Prefix E F := by
   | defn _ _ _ _ _ ih | thm _ _ _ _ _ ih =>
     intro i b get
     apply ih
-    rw [List.getElem?_append_left (List.getElem?_eq_some_iff.mp get).choose,get]
+    rw [List.getElem?_append_left (index_bound get),get]
 
 private theorem Prefix.last (h : Prefix (E ++ [b]) F) : F[E.length]? = some b :=
   h (by simp)
@@ -285,7 +298,7 @@ theorem checkGraph_zero (g : Graph) : checkGraph 0 g = false := by
       | nil => simp [checkGraph,Graph.admissible,bounded]
       | cons =>
         refine Bool.and_eq_false_iff.mpr (.inr ?_)
-        simp only [Graph.layout,List.mapIdx_cons,Segments.remainingGraph]
+        simp only [Graph.layout,Graph.indexed,List.zipIdx_cons,List.map_cons,Segments.remainingGraph]
         split <;> rfl
 
 namespace ReplayCheck

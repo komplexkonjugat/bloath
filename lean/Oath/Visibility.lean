@@ -4,6 +4,27 @@ import Oath.Graph
    algorithm. A smaller physical address by itself never grants access. -/
 namespace Oath.Graph
 
+local instance : ReflBEq Nat where
+  rfl := Nat.beq_refl _
+local instance : LawfulBEq Nat where
+  eq_of_beq := Nat.eq_of_beq_eq_true
+
+private theorem indexed_at {xs : List α} {f : Nat → α → β} :
+    (xs.mapIdx f)[i]? = xs[i]?.map (f i) := by
+  rw [indexed,List.getElem?_map,List.getElem?_zipIdx,Nat.zero_add]
+  cases xs[i]? <;> rfl
+
+private theorem distinct_range (start count : Nat) : (List.range' start count).Nodup := by
+  induction count generalizing start with
+  | zero => exact .nil
+  | succ count ih =>
+    rw [List.range'_succ,List.nodup_cons]
+    exact ⟨fun mem => Nat.not_succ_le_self _ (List.mem_range'_1.mp mem).1,ih _⟩
+
+private theorem earlier_indices {p : Nat → Prop} (i : Nat)
+    (ind : ∀ i, (∀ j, j < i → p j) → p i) : p i :=
+  WellFounded.Nat.fix (motive := p) id ind i
+
 inductive Reaches (g : Graph) : Nat → Nat → Prop where
   | direct : g[i]? = some p → d ∈ p.deps → d < i → Reaches g i d
   | via : g[i]? = some p → d ∈ p.deps → d < i → Reaches g d j → Reaches g i j
@@ -36,7 +57,7 @@ private theorem prior {g : Graph} (hi : i ≤ g.length) (hd : d < i) :
 
 private theorem at_index {g : Graph} (get : g[i]? = some p) :
     (history g)[i]? = some (next (history (g.take i)) p.deps) := by
-  have lt := (List.getElem?_eq_some_iff.mp get).choose
+  have lt := index_bound get
   rw [← prior (Nat.succ_le_of_lt lt) (Nat.lt_succ_self _),List.take_add_one,get]
   have len : (history (g.take i)).length = i := by simp [length_history,Nat.le_of_lt lt]
   change (history (g.take i ++ [p]))[i]? = _
@@ -47,7 +68,7 @@ private theorem at_index {g : Graph} (get : g[i]? = some p) :
 
 theorem imports_iff {g : Graph} (hi : i < g.length) :
     j ∈ ((history g)[i]?.getD default).imports ↔ Reaches g i j := by
-  induction i using Nat.strongRecOn with
+  induction i using earlier_indices with
   | ind i ih =>
     have get := List.getElem?_eq_getElem hi
     have len : (history (g.take i)).length = i := by simp [length_history,Nat.le_of_lt hi]
@@ -88,9 +109,9 @@ theorem imported_iff {g : Graph} {b : Block} (get : (layout g)[i]? = some b) :
     exact exists_congr fun k => ⟨fun ⟨lt,e⟩ =>
       ⟨lt,by simpa [Block.slot,lt] using e⟩,fun ⟨lt,e⟩ => ⟨lt,by simp [Block.slot,lt,e]⟩⟩
   rw [mem]
-  simp only [layout,List.getElem?_mapIdx] at get
+  simp only [layout,indexed_at] at get
   obtain ⟨p,h,rfl⟩ := Option.map_eq_some_iff.mp get
-  have lt := (List.getElem?_eq_some_iff.mp h).choose
+  have lt := index_bound h
   simp only [List.mem_toArray,List.mem_flatMap,imports_iff lt,addresses,List.mem_range'_1]
 
 /-- Give each imported index a symbolic address: the module's index in
@@ -103,7 +124,7 @@ theorem imported_at {g : Graph} {b : Block} {i k : Nat} (get : (layout g)[i]? = 
     (atSlot : (owners g i)[k]? = some (j,n)) : b.slot k = start g j + n := by
   let addr := fun p : Nat × Nat => start g p.1 + p.2
   have eq : b.slots.toList = (owners g i).map addr := by
-    simp only [layout,List.getElem?_mapIdx] at get
+    simp only [layout,indexed_at] at get
     obtain ⟨_,_,rfl⟩ := Option.map_eq_some_iff.mp get
     simp only [owners,List.map_flatMap,List.map_map,Function.comp_def,addr]
     congr 1
@@ -124,13 +145,13 @@ theorem statement_at {g : Graph} {b : Block} {i j : Nat} (get : (layout g)[i]? =
     congr 2
     apply List.ext_getElem?
     intro k
-    simp only [layout,List.getElem?_map,List.getElem?_mapIdx]
+    simp only [layout,List.getElem?_map,indexed_at]
     cases g[k]? <;> simp [Block.statements]
   obtain ⟨lt,e⟩ := List.getElem?_eq_some_iff.mp get
   have cut : layout g = (layout g).take i ++ b :: (layout g).drop (i+1) := by
     rw [← e,← List.drop_eq_getElem_cons lt,List.take_append_drop]
   have bound : j < b.statements.length := by
-    simpa [Block.statements] using (List.getElem?_eq_some_iff.mp decl).choose
+    simpa [Block.statements] using index_bound decl
   rw [statements,cut,List.flatMap_append,List.flatMap_cons,
     List.getElem?_append_right (by omega),len,Nat.add_sub_cancel_left,
     List.getElem?_append_left bound,Block.statements,List.getElem?_map,decl]
@@ -169,10 +190,11 @@ private theorem before (g : Graph) (lt : i < j) :
     rw [List.take_add_one,List.map_append,List.sum_append]
     cases g[i]? <;> simp
   rw [← eq]
-  obtain ⟨rest,h⟩ := List.take_prefix_take_left (l := g) (show i+1 ≤ j from lt)
   unfold start
-  rw [← h,List.map_append,List.sum_append]
-  omega
+  have cut := List.take_append_drop (i+1) (g.take j)
+  rw [List.take_take,Nat.min_eq_left lt] at cut
+  rw [← cut,List.map_append,List.sum_append]
+  exact Nat.le_add_right _ _
 
 private theorem disjoint (g : Graph) (ne : i ≠ j) (x : Nat) (hx : x ∈ addresses g i)
     (y : Nat) (hy : y ∈ addresses g j) : x ≠ y := by
@@ -186,7 +208,7 @@ private theorem disjoint (g : Graph) (ne : i ≠ j) (x : Nat) (hx : x ∈ addres
 theorem ready_at {g : Graph} {b : Block} {i : Nat} (get : (layout g)[i]? = some b) :
     b.ready (start g i) = true := by
   refine Bool.and_eq_true_iff.mpr ⟨?_,Array.all_eq_true.mpr ?_⟩
-  · simp only [layout,List.getElem?_mapIdx] at get
+  · simp only [layout,indexed_at] at get
     obtain ⟨_,_,rfl⟩ := Option.map_eq_some_iff.mp get
     simp
   · intro k lt
@@ -205,11 +227,11 @@ theorem slot_injective {g : Graph} {b : Block} {i : Nat} (get : (layout g)[i]? =
     simp [Block.slot,Array.getElem?_eq_none (Nat.le_of_not_lt le)]
   by_cases hx : x < b.slots.size <;> by_cases hy : y < b.slots.size
   · have distinct : b.slots.toList.Nodup := by
-      simp only [layout,List.getElem?_mapIdx] at get
+      simp only [layout,indexed_at] at get
       obtain ⟨p,h,rfl⟩ := Option.map_eq_some_iff.mp get
       simp only [at_index h,Option.getD_some,next]
       apply List.pairwise_flatMap.mpr
-      refine ⟨fun _ _ => List.nodup_range' 1,?_⟩
+      refine ⟨fun _ _ => distinct_range _ _,?_⟩
       exact List.Pairwise.imp (fun ne => disjoint g ne) (unique _ [] (by simp))
     have eq' : b.slots[x] = b.slots[y] := by simpa [Block.slot,hx,hy] using eq
     exact distinct.eq_of_getElem_eq (by simpa using hx) (by simpa using hy) (by simpa using eq')
