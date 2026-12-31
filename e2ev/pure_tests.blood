@@ -1,0 +1,61 @@
+namespace e2ev
+
+// Exact value_size release subject and exported body, Blood 0.0.28.
+// The VM cannot spawn the compiler. Native tests rebuild the entire pair.
+priv fn fixture_hex(parts: [str]) -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    for part in parts {
+        let value = 0u8
+        for i in 0..part.len() {
+            let c = part.byte(i)
+            let digit = if c >= 97 { c - 87 } else { c - 48 }
+            if i % 2 == 0 { value = digit * 16 } else { bytes.push(value + digit) }
+        }
+    }
+    bytes
+}
+
+priv fn value_subject() -> Vec<u8> {
+    fixture_hex([
+        "4249520121167761736d33322d756e6b6e6f776e2d756e6b6e6f776e020000000000020a76616c75655f73697a651677",
+        "61736d33322d756e6b6e6f776e2d756e6b6e6f776e0100b9aaf2d686a4b3c4a70197a5f9c9d0d9f1d57fba90e0e484dc",
+        "8ff869b8f281ddc2aa80b9ab010200020300000000000000010001ce02b2010b00000000000000000000000000000000",
+        "000000000000010000010001010b00000000000000000000000000000000000000000000000000000000000000000000",
+        "000000000000000000000000000000000001066c6f63616c30000100010100066c6f63616c300102010000000b010101",
+        "010101010101010101000262300b00010600000203ff0100000102010000000105220100000000000104050201090100",
+        "000000010700030203818490c0800200000001030504011d0203000000010800050203a188c290842000000001020506",
+        "010904050000000109000702031f00000001010508011f0607000000010a00090203020000000100050a011d08090000",
+        "030a010000000000000000010a76616c75655f73697a65ff0000010101000b000000000000000000000000000000010b",
+        "0000000000000000000000000000000000000000000001000a01000001001a6578616d706c653a6578616d706c652e76",
+        "616c75655f73697a65000100000000"
+    ])
+}
+
+@tag("pure")
+test "value_size linked frame and ownership have exact bounds" {
+    let bytes = value_subject()
+    let s = decode_bir(bytes)?
+    assert s.symbol == "value_size" && s.blocks[0].rows.len() == 11
+    assert (try decode_bir(bytes[..bytes.len() - 1])).is_err()
+    let changed = bytes.clone()
+    changed[4] = 32
+    assert (try decode_bir(changed)).is_err()
+    changed = bytes.clone()
+    changed[268] = 2
+    assert (try decode_bir(changed)).is_err()
+    changed = bytes.clone()
+    changed[257] = 127
+    assert (try decode_bir(changed)).is_err()
+    changed = bytes.clone()
+    changed.push(0)
+    assert (try decode_bir(changed)).is_err()
+}
+
+@tag("pure")
+test "value_size has total symbolic source semantics" {
+    let s = decode_bir(value_subject())?
+    let g = new_dag()
+    let m = source_meaning(mut g, s)?
+    assert m.returned == 1 && m.trapped == 0
+    assert m.value.bits.len() == 64 && m.value.bits[0] == 0 && m.value.bits[1] > 1
+}

@@ -1,0 +1,131 @@
+namespace e2ev
+
+@derive(Copy)
+priv struct Split { incoming: u64, yes: u64, no: u64 }
+priv struct Meaning {
+    returned: u64 = 0, trapped: u64 = 0
+    value: Word, edges: Vec<Split>
+    steps: u64 = 0
+}
+
+priv fn split(mut g: Dag, path: u64, condition: u64) -> Split fails { Refusal } {
+    let yes = gate(mut g, AND, path, condition)?
+    let no = gate(mut g, XOR, path, yes)?
+    Split { incoming: path, yes, no }
+}
+
+priv fn check_edge(g: Dag, source: Meaning, edge: Split) fails { Refusal } {
+    if edge.yes == 0 || edge.no == 0 { return }
+    for candidate in source.edges {
+        if candidate.incoming == edge.incoming && (candidate.yes == edge.yes || candidate.no == edge.yes) { return }
+    }
+    fail stop(g, "branch partitions differ")
+}
+
+priv fn check_exit(mut g: Dag, source: Meaning, path: u64, value: Word, trap: bool) fails { Refusal } {
+    let allowed = if trap { source.trapped } else { source.returned }
+    if gate(mut g, AND, path, allowed)? != path { fail stop(g, "return/trap edge mismatch") }
+    if !trap {
+        if source.value.bits.len() != value.bits.len() { fail stop(g, "result width") }
+        let diff = compare(mut g, 22, source.value, value)?
+        if gate(mut g, AND, path, diff)? != 0 { fail stop(g, "return expression mismatch") }
+    }
+}
+
+priv struct SourceState {
+    pc: u64 = 0, path: u64 = 1
+    slots: Vec<Word>, regs: Vec<Word>
+}
+
+priv fn defined(g: Dag, value: Word) -> Word fails { Refusal } {
+    if value.bits.len() == 0 { fail stop(g, "uninitialized source") }
+    value.clone()
+}
+
+priv fn source_step(mut g: Dag, mut frame: SourceState, s: Subject, row: Row) fails { Refusal } {
+    g.at = row.at
+    g.op = row.op
+    let dst = row.dst
+    if row.op == 35 {
+        frame.slots[dst] = defined(g, frame.regs[row.x])?
+        return
+    }
+    if row.op == 0 {
+        let width = s.regs[dst]
+        frame.regs[dst] = literal(row.x, if width == 0 { 1 } else { width })
+    } else if row.op is 34 | 37 {
+        frame.regs[dst] = defined(g, frame.slots[row.x])?
+        if row.op == 37 { frame.slots[row.x] = Word { bits: [] } }
+    } else {
+        let left = defined(g, frame.regs[row.x])?
+        if row.op == 3 { frame.regs[dst] = move left }
+        else if row.op == 6 { frame.regs[dst] = resize(left, s.regs[dst]) }
+        else if row.op == 5 {
+            let right = defined(g, frame.regs[row.y])?
+            let tag = match row.tag {
+                5 | 6 | 7 => row.tag - 5, 27 | 28 | 29 | 30 | 31 => row.tag - 27,
+                32 | 33 => row.tag - 20, 34 | 35 => row.tag - 22,
+                _ => row.tag
+            }
+            let checked = !(row.tag is 5 | 6 | 7 | 34 | 35)
+            frame.regs[dst] = binary(mut g, tag, left, right, frame.path, checked)?
+        } else { fail stop(g, "unmodeled source instruction") }
+    }
+}
+
+/// Enumerate feasible symbolic paths, including backedges. Exhaustion is
+/// a refusal: no unknown or unfinished path can contribute a verdict.
+priv fn source_meaning(mut g: Dag, s: Subject) -> Meaning fails { Refusal } {
+    let start = SourceState { slots: Vec.filled(s.slots.len(), Word { bits: [] }),
+        regs: Vec.filled(s.regs.len(), Word { bits: [] }) }
+    start.slots[0] = argument(mut g, s.input)?
+    let work: Vec<SourceState> = [move start]
+    let result = Meaning { value: literal(0, s.output), edges: [] }
+    let visited = Vec.filled(s.blocks.len(), false)
+    while work.len() > 0 {
+        let state = work.pop() ?? fail stop(g, "source worklist")
+        let b = s.blocks[state.pc]
+        visited[state.pc] = true
+        result.steps += b.rows.len() + 1
+        if work.len() > 32 || result.steps > 8192 { fail stop(g, "source path limit") }
+        for row in b.rows { source_step(mut g, mut state, s, row)? }
+        g.at = b.at
+        g.op = b.exit
+        if b.exit == 0 {
+            state.pc = b.yes
+            work.push(move state)
+        } else if b.exit == 1 {
+            let condition = defined(g, state.regs[b.reg])?
+            let edge = split(mut g, state.path, condition.bits[0])?
+            result.edges.push(edge)
+            if edge.no != 0 {
+                let other = state.clone()
+                other.path = edge.no
+                other.pc = b.no
+                work.push(move other)
+            }
+            if edge.yes != 0 {
+                state.path = edge.yes
+                state.pc = b.yes
+                work.push(move state)
+            }
+        } else if b.exit == 3 {
+            let value = defined(g, state.regs[b.reg])?
+            result.value = choose(mut g, state.path, value, result.value)?
+            result.returned = gate(mut g, OR, result.returned, state.path)?
+        } else if b.exit == 4 && b.reg == 4 {
+            result.trapped = gate(mut g, OR, result.trapped, state.path)?
+        } else { fail stop(g, "unsupported source exit") }
+    }
+    for i in 0..visited.len() {
+        if !visited[i] {
+            g.at = s.blocks[i].at
+            g.op = s.blocks[i].exit
+            fail stop(g, "unvisited source block")
+        }
+    }
+    if result.returned == 0 || gate(mut g, OR, result.returned, result.trapped)? != 1 {
+        fail stop(g, "incomplete source paths")
+    }
+    result
+}
