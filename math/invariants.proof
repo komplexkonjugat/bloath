@@ -9,7 +9,7 @@ theorem in_domain64(x: Nat, h: Holds(both(le(0,x),le(x,0xffffffffffffffff)))) ->
 }
 
 def exact(n: Nat, r: Nat) -> Type { r == n }
-theorem agree(n: Nat, left: Nat -> Run, right: Nat -> Run,
+theorem agree_runs(n: Nat, left: Nat -> Run, right: Nat -> Run,
               a: Finite(exact(n),left), b: Returns(exact(n),right(0))) -> EqualRuns(left,right) {
     substitute(n,left,right,a,pair(0,b))
 }
@@ -118,6 +118,9 @@ theorem width_fits(w: Nat) -> Fits(w,w) {
         Succ(j,ih) => le_trans(j,capacity(j),capacity(j)+capacity(j),ih,le_add(capacity(j),capacity(j)))
     }
 }
+theorem saturated_fit(w: Nat, x: Nat, steps: Nat, fit: Fits(w,x)) -> Fits(w,saturate(w,x,steps)) {
+    fst(doubled_window(w,x,fit,steps))
+}
 theorem halving_count(w: Nat, x: Nat, steps: Nat, fit: Fits(w,x), covered: Le(w,pow2(steps))) ->
     Finite(exact(bit_count(saturate(w,x,steps),0,w)),fn(k) => visits(And(Nat,Nat),halve(w),k,pair(x,0))) {
     let y = saturate(w,x,steps);
@@ -127,3 +130,55 @@ theorem halving_count(w: Nat, x: Nat, steps: Nat, fit: Fits(w,x), covered: Le(w,
     let run = halving_accumulator(w,w,x,0,fst(p),rewrite(symm(snd(p)),Fits(w),b));
     pair(Succ(w),rewrite(snd(p),fn(n) => Returns(exact(n),halve_run(w,w,x,0)),run))
 }
+
+// Each masked digit is bounded by the corresponding input digit.
+theorem digit_below(b: Bool, x: Nat, y: Nat, h: Le(x,quotient(y,2)), bit_ok: Holds(b) -> Holds(low(y))) ->
+    Le(digit(b,x),y) {
+    let q = quotient(y,2);
+    let mono = plus_mono(x,x,q,q,h,h);
+    let split = trans(digit_value(y,q),divmod_eq(y,2,refl));
+    let small: Le(digit(b,x),digit(low(y),q)) = cases b {
+        True(t) => rw(t,bit_ok(t),mono)
+        False(f) => rw(f,cases low(y) {
+            True(t) => rw(t,raise(x+x,q+q,mono))
+            False(g) => rw(g,mono)
+        })
+    };
+    rewrite(split,Le(digit(b,x)),small)
+}
+theorem mask_bounds(w: Nat) -> forall(x: Nat, y: Nat) ->
+    And(Le(band(w,x,y),x),Le(band(w,x,y),y)) {
+    induction w {
+        Zero => fn(_,_) => pair(refl,refl)
+        Succ(j,ih) => fn(x,y) =>
+            let a = quotient(x,2);
+            let b = quotient(y,2);
+            let h = ih(a,b);
+            let t = band(j,a,b);
+            let c = both(low(x),low(y));
+            pair(digit_below(c,t,x,fst(h),both_left(low(x),low(y))),
+                 digit_below(c,t,y,snd(h),both_right(low(x),low(y))))
+    }
+}
+theorem masked_shift(w: Nat, x: Nat, k: Nat, m: Nat) -> Holds(le(band(w,shr(x,k),m),x)) {
+    le_trans(band(w,shr(x,k),m),shr(x,k),x,fst(mask_bounds(w,shr(x,k),m)),quotient_le(x,Succ(capacity(k))))
+}
+theorem mask_fits(w: Nat, x: Nat, m: Nat, k: Nat, h: Lt(m,pow2(k))) -> Fits(k,band(w,x,m)) {
+    le_trans(band(w,x,m),m,capacity(k),snd(mask_bounds(w,x,m)),bound_fits(k,m,h))
+}
+theorem shift_sum(k: Nat, x: Nat, j: Nat, h: Fits(k,x)) -> Fits(Succ(k),x+shr(x,j)) {
+    let bound = le_trans(shr(x,j),x,capacity(k),quotient_le(x,Succ(capacity(j))),h);
+    wide_sum(k,Succ(k),x,shr(x,j),h,bound,le_refl(Succ(k)))
+}
+theorem scaled_bound(w: Nat, x: Nat, hi: Nat, c: Nat, z: Nat, h: Le(x,hi), product: hi*c == z,
+                     small: Lt(z,pow2(w))) -> Fits(w,x*c) {
+    le_trans(x*c,hi*c,capacity(w),mul_mono(x,c,hi,c,h,le_refl(c)),rewrite(symm(product),Fits(w),bound_fits(w,z,small)))
+}
+theorem mask_le(w: Nat, x: Nat, m: Nat) -> Le(band(w,x,m),m) { snd(mask_bounds(w,x,m)) }
+
+// A continuation consumes a checked path for its shared argument once.
+theorem return_eq(n: Nat, x: Nat, h: x == n) -> Returns(exact(n),returned(x)) { pair(refl,h) }
+theorem return_let(A: Type, P: Nat -> Type, f: A -> Run, a: A, b: A, h: a == b, rest: Returns(P,f(b))) ->
+    Returns(P,f(a)) { rewrite(symm(h),fn(x) => Returns(P,f(x)),rest) }
+theorem return_fit(P: Nat -> Type, w: Nat, x: Nat, t: Run, h: Fits(w,x), rest: Returns(P,t)) ->
+    Returns(P,guard(le(x,capacity(w)),t)) { visit_guard(P,le(x,capacity(w)),t,h,rest) }
