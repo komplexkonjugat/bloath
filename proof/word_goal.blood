@@ -36,7 +36,7 @@ fn Elab.spine(e: Elab, id: u32) -> Spine fails { Diagnostic } {
 
 // Small source numerals are still unary. Only the exact checked digit
 // slots can be decoded as binary constructors. Never expand their values.
-priv fn Elab.word_number(e: Elab, id: u32) -> Option<u64> {
+fn Elab.word_number(e: Elab, id: u32) -> Option<u64> {
     let slot = e.digits ?? return .None
     let t = id
     let n = 0u64

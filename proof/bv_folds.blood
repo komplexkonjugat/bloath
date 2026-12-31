@@ -1,0 +1,128 @@
+/// Certificates for packed weights. All masks, dimensions, and bounds
+/// appear in the proof. Only the choice of derivation uses host arithmetic.
+namespace oath.proof
+
+priv fn Recipe.stripe(mut d: Recipe, k: u64, n: u64, expected: u64) -> u32 fails { Diagnostic } {
+    // Called with 2*k*n <= 64. Each multiplication shifts one more field.
+    let (r,p) = d.bv_radix(k,false)?
+    let (a,q) = d.bv_radix(k,true)?
+    let u = 0u64
+    let h = d.put(.Refl(d.num(0)?))?
+    for i in 0..n {
+        let v = r*u
+        let t = r*v
+        h = d.use("reduction.stripe_step",[d.literal(k)?,d.literal(i)?,d.num(r)?,d.num(a)?,
+            d.num(u)?,d.num(v)?,d.num(t)?,d.num(t+a)?,p,q,d.product(r,u)?,d.product(r,v)?,d.plus(t,a)?,h])?
+        u = t+a
+    }
+    if u != expected { fail problem(d.at,"arithmetic","expected alternating $k-bit fields (mask $u)") }
+    h
+}
+
+priv fn Recipe.exact(mut d: Recipe, n: u64) -> u32 fails { Diagnostic } { d.put(.Refl(d.literal(n)?))? }
+
+// Each insertion exchanges two strides via add_four. Folding a sorted
+// sequence then joins equal adjacent ranges using bit_count_split.
+@derive(Copy)
+priv struct Stride { shift: u64, fields: u32 }
+priv fn Recipe.insert_stride(mut d: Recipe, mut sorted: Vec<Stride>, s: u64) -> (u32,u32) fails { Diagnostic } {
+    let at = 1u64
+    while at < sorted.len() && sorted[at].shift < s { at += 1 }
+    if at < sorted.len() && sorted[at].shift == s { fail problem(d.at,"arithmetic","repeated reduction stride") }
+    let before = sorted[at-1].fields
+    let after = d.use("reduction.slide",[d.literal(s)?,before])?
+    let h = d.use("reduction.unchanged",[after])?
+    let more: Vec<Stride> = [Stride { shift: s, fields: after }]
+    for i in at..sorted.len() {
+        let t = sorted[i].shift
+        h = d.use("reduction.slide_insert",[d.literal(s)?,d.literal(t)?,sorted[i-1].fields,after,h])?
+        after = d.use("reduction.slide",[d.literal(t)?,after])?
+        more.push(Stride { shift: t, fields: after })
+    }
+    sorted.truncate(at)
+    sorted.append_move(move more)
+    (after,h)
+}
+
+priv fn Recipe.horizontal(mut d: Recipe, mut inputs: Vec<u32>, steps: Vec<Fold>, first: u64, w: u64, k: u64,
+                          m: u64, masked: bool, y: u32, x: u32, packed: u32) -> u32 fails { Diagnostic } {
+    let width = d.literal(w)?
+    let field = d.literal(k)?
+    let size = d.literal(m)?
+    let bad = problem(d.at,"arithmetic","incomplete or misaligned horizontal reduction")
+    let n = w/k
+    if m > k || m == 0 || w > mask(m) { fail problem(d.at,"arithmetic","total does not fit the selected low bits") }
+    let start = if first == steps.len() { x } else { d.input(mut inputs,steps[first].source)? }
+    let h = d.use("reduction.start_sum",[width,field,d.literal(n)?,y,start,packed,d.bound(k,k)?])?
+    let f = d.use("reduction.ranges",[y,field,field])?
+    let sorted: Vec<Stride> = [Stride { shift: 0, fields: f }]
+    let b = k
+    for i in first..steps.len() {
+        let st = steps[i]
+        let s = st.bits/k
+        if !(st.kind is .Shift) || st.bits%k != 0 || s == 0 || s >= n || (s & (s-1)) != 0 || b > w/2 {
+            fail bad
+        }
+        let (g,order) = d.insert_stride(mut sorted,s)?
+        h = d.use("reduction.sum_step",[field,d.literal(n)?,d.literal(n-s)?,d.literal(b)?,d.literal(b+b)?,
+            d.literal(s)?,d.literal(st.bits)?,d.input(mut inputs,st.source)?,f,g,d.exact(n)?,d.exact(b+b)?,
+            d.exact(st.bits)?,d.bound(b+b,k)?,order,h])?
+        f = g
+        n -= s
+        b += b
+    }
+    if n != 1 || b != w { fail bad }
+    let order = d.use("reduction.unchanged",[sorted[0].fields])?
+    b = k
+    for i in 1..sorted.len() {
+        if sorted[i].shift*k != b { fail bad }
+        order = d.use("reduction.slide_split",[y,field,d.literal(b)?,d.literal(sorted[i].shift)?,
+            d.literal(b+b)?,sorted[i-1].fields,d.exact(b)?,d.exact(b+b)?,order])?
+        b += b
+    }
+    let out = d.use("reduction.finish_sum",[field,size,d.literal(k-m)?,width,y,x,f,order,d.exact(k)?,d.bound(w,m)?,h])?
+    if !masked { return out }
+    let (c,ok) = d.bv_radix(m,true)?
+    let total = d.use("suffix.bit_count",[y,d.num(0)?,width])?
+    d.use("reduction.finish_mask",[width,size,d.literal(w-m)?,x,d.literal(c)?,total,d.exact(w)?,ok,out])?
+}
+
+fn Recipe.fold_count(mut d: Recipe, mut inputs: Vec<u32>, steps: Vec<Fold>, w: u64, m: u64, goal: u64,
+                     target: FoldTarget, source: u32, value: u32, fit: u32) -> u32 fails { Diagnostic } {
+    let width = d.literal(w)?
+    let y = d.input(mut inputs,source)?
+    let valid = d.input(mut inputs,fit)?
+    let h = d.use("reduction.single_bits",[width,y,valid])?
+    let k = 1u64
+    let n = w
+    let i = 0u64
+    let bad = problem(d.at,"arithmetic","expected adjacent fields of the current lane width")
+    while i < steps.len() {
+        let st = steps[i]
+        if st.kind is .Shift { break }
+        if n%2 != 0 || st.bits != k { fail bad }
+        let stripe = d.stripe(k,n/2,st.mask)?
+        let count = d.literal(n/2)?
+        let bits = d.literal(st.mask)?
+        if st.kind is .Difference {
+            if i != 0 { fail bad }
+            let pairs = target is .Pairs
+            let rule = if pairs { "reduction.difference_at" } else { "reduction.packed_difference" }
+            h = d.use(rule,[width,count,y,bits,valid,d.exact(w)?,stripe])?
+            if pairs { return h }
+        } else {
+            let added = st.kind is .Added
+            let safe = d.bound(if added { k+k } else { k },k)?
+            let rule = if added { "reduction.pack_added" } else { "reduction.pack_masked" }
+            h = d.use(rule,[width,d.literal(k)?,d.literal(k+k)?,count,d.literal(n)?,y,bits,
+                d.input(mut inputs,st.source)?,d.exact(n)?,d.exact(k+k)?,stripe,safe,h])?
+        }
+        k += k
+        n /= 2
+        i += 1
+    }
+    let x = d.input(mut inputs,value)?
+    if goal == 0 { return d.horizontal(mut inputs,steps,i,w,k,m,target is .Mask,y,x,h)? }
+    if k != goal || i != steps.len() { fail bad }
+    d.use("reduction.packed_at",[width,d.literal(k)?,d.literal(n)?,y,x,h])?
+}

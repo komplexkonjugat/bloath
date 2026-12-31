@@ -1,4 +1,4 @@
-import bitfold
+import lanes
 
 // Bridges used by closed word certificates. Each step consumes at most
 // one digit. The conversion checker never needs to reduce a long divmod.

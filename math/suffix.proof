@@ -58,6 +58,12 @@ theorem extend_window(w: Nat, x: Nat, k: Nat, j: Nat, y: Nat, fit: Fits(w,x),
 def saturate(w: Nat, x: Nat, steps: Nat) -> Nat {
     induction steps { Zero => x Succ(k,y) => shift_or(w,pow2(k),y) }
 }
+theorem ones_more(k: Nat, x: Nat, h: capacity(k) == x) -> capacity(Succ(k)) == bit1(x) { cong(bit1,h) }
+theorem power_more(k: Nat, x: Nat, h: pow2(k) == x) -> pow2(Succ(k)) == bit0(x) { cong(bit0,h) }
+theorem saturate_step(w: Nat, x: Nat, s: Nat, v: Nat, k: Nat, h: v == saturate(w,x,s), d: pow2(s) == k) ->
+    bor(w,v,shr(v,k)) == saturate(w,x,Succ(s)) {
+    rw(h,symm(d),refl)
+}
 theorem doubled_window(w: Nat, x: Nat, fit: Fits(w,x), steps: Nat) ->
     Window(w,x,pow2(steps),saturate(w,x,steps)) {
     induction steps {

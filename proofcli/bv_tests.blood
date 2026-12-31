@@ -1,0 +1,91 @@
+namespace oath.math
+
+priv fn bv_sources(root: str, text: str) -> Sources needs { std.sys.Fs } fails { oath.proof.Diagnostic } {
+    let s = Sources {}
+    s.load("math/$root.proof",true)?
+    s.imports.push(oath.proof.Imports { name: "claim", deps: [s.texts.len()-1] })
+    s.texts.push(text.clone())
+    s
+}
+
+// Keep the checked terms, re-encode them with each new statement, and
+// require a kernel refusal even after the wire identities are recomputed.
+priv fn check_bv(mut s: Sources, changes: Vec<str>)
+    fails { oath.proof.Diagnostic, oath.core.BadFrame, oath.core.Rejection }
+{
+    let last = s.texts.len()-1
+    let c = oath.proof.elaborate_graph(s.imports,s.texts)?
+    let cost = oath.core.check_graph(c.graph)?
+    let frames = oath.proof.encode_graph(c.graph)?
+    let only = oath.proof.elaborate_graph(s.imports,s.texts,true)?
+    let statements = oath.proof.encode_graph(only.graph,false)?.statements
+    assert statements == frames.statements
+    assert oath.proof.replay_graph(statements.view_of(),frames.evidence.view_of())? == cost
+    let end = frames.evidence.len()-1
+    frames.evidence[end] = frames.evidence[end] ^ 1
+    assert (try oath.proof.decode_graph(statements.view_of(),frames.evidence.view_of())) is .Err(oath.core.BadFrame { .. })
+    for changed in changes {
+        s.texts[last] = changed.clone()
+        assert (try oath.proof.elaborate_graph(s.imports,s.texts)) is .Err
+        let other = oath.proof.elaborate_graph(s.imports,s.texts,true)?
+        c.graph[last].spec = other.graph[last].spec.clone()
+        let forged = oath.proof.encode_graph(c.graph)?
+        assert forged.statements != statements
+        let decoded = oath.proof.decode_graph(forged.statements.view_of(),forged.evidence.view_of())?
+        assert (try oath.core.check_graph(decoded)) is .Err
+    }
+}
+
+@timeout(secs: 120)
+test "doubling and packed horizontal reductions replay across word widths"
+    provide { std.sys.SystemFs }
+{
+    for (w,steps,all,low) in [(16u64,4u64,65535u64,31u64),(32,5,4294967295,63),(64,6,std.u64.MAX,127)] {
+        let chain = "theorem diffuse(x: Nat) -> "
+        let sum = "theorem total(y: Nat, h: Fits($w,y)) ->
+            let a = sub(y,band($w,shr(y,1),${all/3}));
+            let b = band($w,a,${all/5}) + band($w,shr(a,2),${all/5});
+            let d = band($w,b+shr(b,4),${all/17}); "
+        let prev = "x"
+        let r = "d"
+        for i in 0..steps {
+            let shift = 1u64 << i
+            chain = "${chain}let a$i = bor($w,$prev,shr($prev,$shift)); "
+            prev = "a$i"
+            if i >= 3 {
+                sum = "${sum}let r$i = $r+shr($r,$shift); "
+                r = "r$i"
+            }
+        }
+        let good = "$chain $prev == saturate($w,x,$steps) { by_bv }\n$sum band($w,$r,$low) == bit_count(y,0,$w) { by_bv }"
+        let s = bv_sources("reduction",good)?
+        let changes: Vec<str> = []
+        if w == 64 {
+            changes.push(good.replace("${all/3}","${all/3-1}"))
+            changes.push(good.replace("r5,127","r5,0x3f"))
+            changes.push(good.replace("a4,shr(a4,32)","a3,shr(a3,32)"))
+            changes.push(good.replace("r5,127","r4,127"))
+        }
+        check_bv(mut s,changes)?
+    }
+}
+
+@timeout(secs: 120)
+test "packed cuts, reordered strides, narrow extraction and cross-pair carries"
+    provide { std.sys.SystemFs }
+{
+    let good = "theorem pairs(y: Nat, h: Fits(16,y)) ->
+        sub(y,band(16,shr(y,1),0x5555)) == pack(4,8,two_bit_count(y)) { by_bv(h) }
+        theorem fields_at(y: Nat, h: Fits(16,y)) ->
+        let a = sub(y,band(16,shr(y,1),0x5555));
+        band(16,a,0x3333)+band(16,shr(a,2),0x3333) == pack(pow2(4),4,ranges(y,4,4)) { by_bv }
+        theorem low_word(x: Nat) ->
+        let y = narrow(32,x);
+        let a = band(32,y,0x55555555)+band(32,shr(y,1),0x55555555);
+        let b = band(32,a,0x33333333)+band(32,shr(a,2),0x33333333);
+        let c = band(32,b+shr(b,4),0x0f0f0f0f);
+        let d = c+shr(c,16);
+        narrow(6,d+shr(d,8)) == bit_count(y,0,32) { by_bv }"
+    let s = bv_sources("reduction",good)?
+    check_bv(mut s,[good.replace("band(16,a,0x3333)+band(16,shr(a,2),0x3333)","band(16,a+shr(a,2),0x3333)")])?
+}

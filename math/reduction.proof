@@ -173,16 +173,10 @@ theorem finish_mask(w: Nat, m: Nat, extra: Nat, x: Nat, c: Nat, z: Nat, size: m+
 }
 
 // Each certificate step checks one more pair of alternating fields.
-theorem ones_more(k: Nat, x: Nat, h: capacity(k) == x) -> capacity(Succ(k)) == bit1(x) { cong(bit1,h) }
-theorem power_more(k: Nat, x: Nat, h: pow2(k) == x) -> pow2(Succ(k)) == bit0(x) { cong(bit0,h) }
 theorem stripe_step(k: Nat, n: Nat, r: Nat, a: Nat, u: Nat, v: Nat, t: Nat, z: Nat,
                     radix: pow2(k) == r, ones: capacity(k) == a,
                     p: r*u == v, q: r*v == t, e: t+a == z, prev: stripe(k,n) == u) -> stripe(k,Succ(n)) == z {
     let eq = trans(add_zero(pow2(k)*stripe(k,n)),combine(mul,pow2(k),stripe(k,n),r,u,v,radix,prev,p));
     combine(add,pow2(k)*join(pow2(k),0,stripe(k,n)),capacity(k),t,a,z,
         combine(mul,pow2(k),join(pow2(k),0,stripe(k,n)),r,v,t,radix,eq,q),ones,e)
-}
-theorem saturate_step(w: Nat, x: Nat, s: Nat, v: Nat, k: Nat, h: v == saturate(w,x,s), d: pow2(s) == k) ->
-    bor(w,v,shr(v,k)) == saturate(w,x,Succ(s)) {
-    rw(h,symm(d),refl)
 }
