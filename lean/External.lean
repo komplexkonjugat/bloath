@@ -61,37 +61,95 @@ private def confirmationControls : Bool :=
   !confirmed #["T"] "theorem T : True\ntheorem U : True" &&
   !confirmed #["T.{u,v}"] "theorem T.{v,u} : True"
 
-private def check (modules names : Array String) (mode := "aggregate") : IO Unit := IO.FS.withTempDir fun dir => do
+-- Compile a pinned Init unit in an empty directory. Both hashes include
+-- the entire source, including the signatures. Leave the installation and
+-- Lake objects intact. nanoda checks the new bodies and all their users.
+private def compileInit (bin dir : System.FilePath) (unit before after : String)
+    (rewrite : String → String) : IO Unit := do
+  let some root := bin.parent | throw (IO.userError "missing Lean sysroot")
+  let source := root / "src/lean" / (unit ++ ".lean")
+  let target := dir / (unit ++ ".lean")
+  let verify := fun (file : System.FilePath) (hash : String) => do
+    let line ← IO.Process.run {cmd := "sha256sum", args := #[file.toString]}
+    unless line.startsWith (hash ++ "  ") do throw (IO.userError s!"unexpected {file}: {line}")
+  verify source before
+  IO.FS.createDirAll (target.parent.getD dir)
+  IO.FS.writeFile target (rewrite (← IO.FS.readFile source))
+  verify target after
+  discard <| IO.Process.run {
+    cmd := (bin / "lean").toString, cwd := some dir, env := #[("LEAN_PATH",none)],
+    args := #["-j","1","-DwarningAsError=true","-o",unit ++ ".olean",unit ++ ".lean"]}
+
+private def structuralInit (bin dir : System.FilePath) (artifacts : Bool) : IO Unit := do
+  -- In Lean 4.37.1 even list indexing and testBit reach Nat.strongRecOn
+  -- via the proof of Nat.div_le_self. Derive strong induction by ordinary
+  -- recursion on a strict upper bound instead of WellFounded.fixF.
+  compileInit bin dir "Init/WF"
+    "411940d536227263420d1bd1ed1b98e12c4dcb7ad93b13abab29e19fc08abf16"
+    "8925ade9a97b154bdc194e58666e3093b26b127742626a6b70093ca9936bdf64"
+    (·.replace "Nat.lt_wfRel.wf.fix ind n" "Nat.rec (motive := fun k => ∀ i, i < k → motive i)
+    (fun i h => (Nat.not_lt_zero i h).elim)
+    (fun _ ih i hi => ind i (fun j hj => ih j (by exact Nat.lt_of_lt_of_le hj (Nat.le_of_lt_add_one hi))))
+    (n+1) n (Nat.lt_succ_self n)")
+  if artifacts then
+    -- The optional nextStep proof also uses List.take_add. Its stock
+    -- proof uses classical reasoning; induction suffices.
+    compileInit bin dir "Init/Data/List/Nat/TakeDrop"
+      "ebd45aab35c691689ea24b41bc45bd4e962c1a74d76def318db85b46840702b0"
+      "35d99f599cce5f47636e4ff3b0ac6718c8dc94e3f04bd797ab60f0b45d0ec5a0"
+      fun s =>
+        let before := (s.splitOn "  suffices take (i + j)").headD ""
+        let after := (s.splitOn "\ntheorem take_one").getLast?.getD ""
+        before ++ "  induction i generalizing l with
+  | zero => rw [Nat.zero_add, take_zero, drop_zero, nil_append]
+  | succ i ih =>
+    rw [Nat.succ_add]
+    cases l with
+    | nil => simp only [take_nil, drop_nil, nil_append]
+    | cons a l => exact congrArg (a :: ·) ih
+
+theorem take_one" ++ after
+  -- A search path owns the whole Init prefix. Link only untouched units.
+  let some root := bin.parent | throw (IO.userError "missing Lean sysroot")
+  let lib := root / "lib/lean"
+  let link := fun (subdir : String) (keep : String → Bool) => do
+    let links := (← (lib / subdir).readDir).filter fun f => keep f.fileName
+    discard <| IO.Process.run {
+      cmd := "ln",
+      args := #["-s"] ++ links.map (·.path.toString) ++ #[(dir / subdir).toString]}
+  link "" (·.startsWith "Init.")
+  link "Init" (fun n => !n.startsWith "WF." && (!artifacts || n != "Data"))
+  if artifacts then
+    link "Init/Data" (· != "List")
+    link "Init/Data/List" (· != "Nat")
+    link "Init/Data/List/Nat" (fun n => !n.startsWith "TakeDrop.")
+
+private def check (modules names : Array String) (mode := "constructive") : IO Unit := IO.FS.withTempDir fun dir => do
   unless confirmationControls do throw (IO.userError "theorem confirmation controls failed")
   unless distinctRoots names do throw (IO.userError s!"{mode}: duplicate or empty combined roots")
   unless names.contains "Oath.X64.Replay.composed_sound" && names.contains "Refusal.x64_replay_compose" do
     throw (IO.userError "missing composed replay or refusal proof")
-  let constructive := mode == "constructive"
   let bin := (← IO.appPath).parent.getD "."
   let path := dir / "proofs.ndjson"
   let config := dir / "nanoda.json"
+  structuralInit bin dir (mode == "full")
+  let search := System.SearchPath.toString [dir,".lake/build/lib/lean"]
   let data ← IO.Process.output {
-    cmd := "lake", args := #["env",(bin / "leanexport").toString] ++ modules ++ #["--"] ++ names,
-    env := #[("LEAN_ABORT_ON_PANIC",some "1")] }
+    cmd := (bin / "leanexport").toString, args := modules ++ #["--"] ++ names,
+    env := #[("LEAN_ABORT_ON_PANIC",some "1"),("LEAN_PATH",some search)] }
   unless data.exitCode == 0 && data.stderr.isEmpty && data.stdout.contains "\"thm\":" do
     throw (IO.userError s!"failed to export Lean proofs: {data.stderr}")
   IO.FS.writeFile path data.stdout
   -- nanoda verifies the dependency closure, including all imported proof
   -- bodies. Request every root explicitly: missing declarations are fatal.
-  let settings := fun (allowed : List String) => Json.mkObj [
-    ("export_file_path",toJson path.toString),
-    ("permitted_axioms",toJson allowed),
+  let settings := fun (exportPath : System.FilePath) (targets : Array String) => Json.mkObj [
+    ("export_file_path",toJson exportPath.toString),
+    ("permitted_axioms",toJson ["propext","Quot.sound"]),
     ("unpermitted_axiom_hard_error",true),
     ("num_threads",1), ("stack_size_bytes",268435456),
     ("nat_extension",true), ("string_extension",true),
-    ("pp_declars",toJson names), ("pp_to_stdout",true), ("print_success_message",true)]
-  let invoke := fun allowed => do
-    IO.FS.writeFile config (settings allowed).compress
-    IO.Process.output {cmd := (bin / "nanoda_bin").toString, args := #[config.toString]}
-  -- The existing aggregate uses choice. Require the smaller allowlist
-  -- to accept the generic BIR closure and to reject the aggregate.
-  let allowed := ["propext","Quot.sound"]
-  IO.FS.writeFile config (settings allowed).compress
+    ("pp_declars",toJson targets), ("pp_to_stdout",true), ("print_success_message",true)]
+  IO.FS.writeFile config (settings path names).compress
   let inventory ← IO.Process.output {cmd := inventoryBin.toString, args :=
     #[mode,config.toString,path.toString,bin.toString]}
   unless inventory.exitCode == 0 do
@@ -99,16 +157,27 @@ private def check (modules names : Array String) (mode := "aggregate") : IO Unit
   let headers := inventory.stdout.splitOn "\n" |>.filter (· != "") |>.toArray
   unless distinctRoots headers && headers.map (fun h => (h.splitOn ".{").headD "") == names do
     throw (IO.userError s!"{mode}: exported headers differ from selected roots")
-  let restricted ← invoke allowed
-  let result ← if constructive then pure restricted else do
-    unless restricted.exitCode != 0 && restricted.stderr.contains "unpermitted axiom \"Classical.choice\"" do
-      throw (IO.userError s!"unexpected result of nanoda axiom control: {restricted.stderr}")
-    invoke ["propext","Classical.choice","Quot.sound"]
+  let invoke := fun () =>
+    IO.Process.output {cmd := (bin / "nanoda_bin").toString, args := #[config.toString]}
+  let result ← invoke ()
   unless result.exitCode == 0 && result.stdout.contains "declarations with no errors" do
     throw (IO.userError s!"nanoda rejected export ({result.exitCode}): {result.stderr}")
   unless headers.size == names.size && confirmed headers result.stdout do
     throw (IO.userError s!"{mode}: missing, extra or duplicate theorem confirmation")
-  IO.println s!"nanoda: {names.size} theorems and their dependencies"
+  -- Negative control: the same policy must reject the installed recursor.
+  let stock ← IO.Process.output {
+    cmd := (bin / "leanexport").toString,
+    args := #["Init","--","Nat.strongRecOn"], env := #[("LEAN_PATH",none),("LEAN_ABORT_ON_PANIC",some "1")]}
+  unless stock.exitCode == 0 && stock.stderr.isEmpty do
+    throw (IO.userError s!"failed to export stock Nat.strongRecOn: {stock.stderr}")
+  let negative := dir / "stock.ndjson"
+  IO.FS.writeFile negative stock.stdout
+  IO.FS.writeFile config (settings negative #["Nat.strongRecOn"]).compress
+  let denied ← invoke ()
+  unless denied.exitCode != 0 && denied.stderr.contains "unpermitted axiom \"Classical.choice\"" do
+    throw (IO.userError s!"unexpected result of nanoda axiom control: {denied.stderr}")
+  let rebuilt := if mode == "full" then "Nat.strongRecOn, List.take_add" else "Nat.strongRecOn"
+  IO.println s!"nanoda: {names.size} theorems and their dependencies (structural {rebuilt})"
   for line in result.stdout.splitOn "\n" do
     if line.startsWith "Checked " || line.startsWith "axiom " then IO.println line
 
@@ -125,9 +194,17 @@ private def checkWasmReplay (generic : Array String) : IO Unit := do
         "sidecar","cache"].all (fun n => generic.contains s!"Refusal.wasm_replay_{n}") do
     throw (IO.userError "incomplete Wasm consumer replay or substitution controls")
 
-def main (args : List String) : IO Unit := do
+private def checkInventory : IO Unit := do
   unless ← inventoryBin.pathExists do
     throw (IO.userError "missing oath-inventory; run `lake build oath-inventory`")
+  -- The constructive inventory mode ignores legacy aggregate-only rows.
+  -- No regular root may be hidden there, even if removed from the selection.
+  for line in (← IO.FS.readFile "theorems.tsv").trimAscii.toString.splitOn "\n" do
+    unless line.startsWith "C\t" || line.startsWith "F\t" do
+      throw (IO.userError "expected only constructive and optional artifact roots")
+
+def main (args : List String) : IO Unit := do
+  checkInventory
   unless confirmed #["T","P.{u_1,u_2}"] "theorem T : True\ntheorem P.{u_1 u_2} :\n  True" &&
       header "theorem P.{u_1, u_2} (x : Nat) :" == some "P.{u_1,u_2}" &&
       !confirmed #["T.{u}"] "theorem T : True" &&
@@ -1094,9 +1171,9 @@ def main (args : List String) : IO Unit := do
       ["hidden","pin","batch","byte","witness"].all
             (fun n => generic.contains s!"Refusal.x64_replay_{n}") do
     throw (IO.userError "incomplete native consumer replay or binding controls")
-  check base generic "constructive"
+  check base names
   match args with
-  | [] => check base names
+  | [] => pure ()
   | ["--full-artifacts"] =>
     let pairs ← roots "KernelReplay.lean"
     unless pairs.size >= 32 && ["paths_derivable","flags_derivable","halves_derivable","unsigned_derivable",
