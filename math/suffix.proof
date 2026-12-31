@@ -98,15 +98,13 @@ theorem bit_count_split(y: Nat, i: Nat, a: Nat, b: Nat) ->
         };
     trans(split(a,i),cong(fn(t: Nat) => bit_count(y,i,a)+bit_count(y,t,b),add_comm(a,i)))
 }
+theorem bit_bound(b: Bool) -> Le(Choose(Nat,b,1,0),1) {
+    cases b { True(t) => rw(t,refl) False(f) => rw(f,refl) }
+}
 theorem count_bound(y: Nat, n: Nat) -> forall(i: Nat) -> Le(bit_count(y,i,n),n) {
     induction n {
         Zero => fn(_) => refl
-        Succ(k,ih) => fn(i) => cases bit_at(i,y) {
-            True(t) => rewrite(symm(choose_yes(Nat,bit_at(i,y),1,0,t)),
-                fn(a) => Le(a+bit_count(y,Succ(i),k),Succ(k)),ih(Succ(i)))
-            False(f) => rewrite(symm(choose_no(Nat,bit_at(i,y),1,0,f)),
-                fn(a) => Le(a+bit_count(y,Succ(i),k),Succ(k)),le_trans(bit_count(y,Succ(i),k),k,Succ(k),ih(Succ(i)),le_next(k)))
-        }
+        Succ(k,ih) => fn(i) => plus_mono(weight(y,i),bit_count(y,Succ(i),k),1,k,bit_bound(bit_at(i,y)),ih(Succ(i)))
     }
 }
 
@@ -152,4 +150,12 @@ theorem suffix_count(w: Nat, x: Nat, y: Nat, fit: Fits(w,x), h: ClosedBits(x,y))
                 }
         };
     pair(shr_empty(w,x,w,fit,le_refl(w)),trans(cong(halvings(w),symm(shr_zero(x))),run(w,0)))
+}
+
+// Sample the low bit of each of n consecutive k-bit fields.
+def stride_count(k: Nat, n: Nat) -> Nat -> Nat {
+    induction n {
+        Zero => fn(_) => 0
+        Succ(_,more) => fn(y) => weight(y,0)+more(shr(y,k))
+    }
 }
