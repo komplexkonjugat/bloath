@@ -47,11 +47,24 @@ priv fn diagnose_entry(mut tool: Compiler, mut batch: Checkout, input: Capture, 
     let baseline = match (try tool.baseline(t,lock,dir,opt)) {
         .Ok(value) => move value
         .Err(e) => {
+            e.why = e.why.replace("$dir/locked/","oath.lock#")
             d.blocker = .Some(d.refusal(e,"baseline",.None))
             return d
         }
     }
     let r = verify_target(tool,mut batch,input,opt,t,move baseline)
+    // A counterexample may need the proof saved in the lock. Name that
+    // member consistently across runs, including the rendered error.
+    if t.pin is .Some {
+        let prefix = "$dir/locked/"
+        r.reason = r.reason.replace(prefix,"oath.lock#")
+        if r.diagnostic is .Some(err) {
+            let shown = err.clone()
+            shown.file = shown.file.replace(prefix,"oath.lock#")
+            shown.message = shown.message.replace(prefix,"oath.lock#")
+            r.diagnostic = .Some(move shown)
+        }
+    }
     d.result(r)
     if r.draft is .Some(request) { d.attachments(request) }
     d
@@ -73,6 +86,7 @@ priv fn diagnose_batch(mut tool: Compiler, input: Capture, opt: Options, targets
                     continue
                 }
                 let d = diagnosis_target(opt,t)
+                if input.single_file { e.why = e.why.replace("${input.root}/main.blood",opt.file).replace(input.root,opt.file) }
                 d.blocker = .Some(d.refusal(e,"compiler",.None))
                 rows.push(move d)
             }

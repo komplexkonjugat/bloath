@@ -194,5 +194,17 @@ test "diagnosis reconstructs the pinned ecosystem comparisons and keeps the refe
         let v = next.get("counterexample")?
         assert v.get("expected")?.as_u64() == .Some(1) && v.get("observed")?.as_u64() == .Some(2)
         assert std.sys.Fs.read_text("$dir/oath.lock")? == lock && !std.sys.Fs.exists("$dir/example.pb_varint_len.ocv")?
+        // A pin admits one input, so it can retain an unfinished proof.
+        // Rechecking it for a point must refuse the hole at a stable path.
+        std.sys.Fs.write_atomic("$dir/varint_len.blood",src)?
+        std.sys.Fs.write_atomic("$dir/varint_len.proof",draft)?
+        let _ = report(exe,dir,["pin",".","pb_varint_len"],0)?
+        std.sys.Fs.write_atomic("$dir/varint_len.blood",src.replace("1 + (((x","2 + (((x"))?
+        let first = invoke(exe,dir,["diagnose",".","--json"],2)?.stdout
+        assert first == invoke(exe,dir,["diagnose",".","--json"],2)?.stdout
+        let broken = std.json.Value.parse(first)?.get("targets")?.at(0)?
+        assert broken.get("diagnostic")?.get("file")?.as_str() == .Some("oath.lock#proof/varint_len.proof")
+        assert broken.get("blocker")?.get("kind")?.as_str() == .Some("proof.hole")
+        assert broken.get("verdict")?.as_str() == .Some("UNKNOWN") && broken.get("counterexample")?.is_null()
     }
 }
