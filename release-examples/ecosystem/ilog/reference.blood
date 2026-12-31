@@ -1,0 +1,14 @@
+// RFC 6716 EC_ILOG from Coobyk/bzapfast (MIT), Copyright (c) 2026 Carmine Paolino.
+// https://github.com/Coobyk/bzapfast/blob/8101be430c57b367cc6e9d84683c1f6b1c4121e2/blood/src/opus_decode.blood#L268-L277
+namespace example
+
+@oath
+pub fn ilog(value: u64) -> u64 {
+    let v = value
+    let bits: u64 = 0
+    while v > 0 {
+        v = v >> 1
+        bits += 1
+    }
+    bits
+}
