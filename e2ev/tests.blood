@@ -307,6 +307,23 @@ priv fn additional_controls(bir: [u8], d: [u8], symbol: str, route: Route) -> u6
         let changed = replace_byte(d, offsets[pc]+delta, value)
         count += refused(validate(bir, changed, symbol, route), .Compare)
     }
+    if symbol == "is_gif" {
+        let native = route == .X86_64
+        let length = if native { offsets[50]+3 } else { offsets[24]+1 }
+        let fourth = if native { offsets[64]+3 } else { offsets[55]+1 }
+        let fifth = if native { offsets[69]+2 } else { offsets[63]+1 }
+        assert d[length] == 6 && d[fourth] == 4 && d[fifth] == 5
+        let swapped = replace_byte(d,fourth,5)
+        swapped[fifth] = 4
+        count += refused(validate(bir,swapped,symbol,route),.Compare)
+        let unchecked = validate(bir,replace_byte(d,length,0),symbol,route)
+        assert unchecked.reason == "unguarded byte read"
+        count += refused(unchecked,.Compare)
+        if !native {
+            let export = std.bytes.find(d,0,d.len,"memory")
+            count += refused(validate_wasm(bir,replace_byte(d,export,77),symbol),.Compare)
+        }
+    }
     if symbol == "packed_nibble" {
         let subject = decode_bir(bir)?
         for b in subject.blocks {
@@ -352,5 +369,5 @@ test "rebuild and validate the packed sieve, signed frame, views, option and rec
             count += additional_controls(bir,d,symbol,route)?
         }
     }
-    assert count == 44
+    assert count == 49
 }

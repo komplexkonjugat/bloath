@@ -59,8 +59,14 @@ priv fn web_option(mut g: Dag, w: Wasm) -> WebRegion fails { Refusal } {
     let body = w.functions[w.entry]
     let ops = body.ops
     if ops.len() < 90 || body.locals != [32u64,32,32,32,64,64,32] ||
-        w.data_end > 1050344 || w.pages * 65536 < 1050900 {
+        w.data_end > 1050344 || (w.stack_top ?? 0) > 1050344 || w.pages * 65536 < 1050900 ||
+        w.functions.len() <= 11 {
         fail stop(g, "optional result frame")
+    }
+    let enter = w.types[w.indices[10]]
+    let leave = w.types[w.indices[11]]
+    if enter.args != [32u64,32,64] || enter.result != 0 || leave.args != [32u64] || leave.result != 0 {
+        fail stop(g, "optional frame helper ABI")
     }
     let first = sequence(mut g, ops, 0, [
         35,65,112,107,34,2,36,32,2,65,16,106,65,0,40,1050344,34,3,69,65,0,41,1050352,34,4,
@@ -104,6 +110,7 @@ priv fn web_region(mut g: Dag, s: Subject, w: Wasm) -> WebRegion fails { Refusal
     }
     if sig.args != [32u64,32] || sig.result != 32 { fail stop(g, "Wasm aggregate ABI") }
     if s.output == OPTIONAL { return web_option(mut g, w)? }
+    if !w.memory_export { fail stop(g, "borrowed memory not exported") }
     let view = s.input == VIEW
     if ops.len() < 17 { fail stop(g, "short borrowed wrapper") }
     let end = ops.len() - (if view { 11u64 } else { 6u64 })
@@ -135,11 +142,11 @@ priv fn web_load(mut g: Dag, s: Subject, ops: [WasmOp], mut state: WebState) fai
     let load = ops[state.pc]
     g.at = load.at
     g.op = load.code
-    offset += load.imm
+    // Both operands are u32 only after confirming the load opcode.
     if s.input == VIEW && load.code == 45 {
-        state.stack.push(resize(slice_byte(mut g, state.path, state.locals[1], offset)?, 32))
+        state.stack.push(resize(slice_byte(mut g, state.path, state.locals[1], offset + load.imm)?, 32))
     } else if s.input == RECORD && load.code == 41 {
-        state.stack.push(record_word(mut g, s.fields, offset)?)
+        state.stack.push(record_word(mut g, s.fields, offset + load.imm)?)
     } else { fail stop(g, "unmodeled pointer use") }
     state.pc += 1
 }
