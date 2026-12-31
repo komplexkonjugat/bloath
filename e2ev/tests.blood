@@ -1,36 +1,91 @@
 namespace e2ev
 
+priv fn test_symbol(example: str) -> str {
+    match example {
+        "varint_len" => "pb_varint_len", "prime" => "prime_count_efficient",
+        "border" => "frame", _ => example.clone()
+    }
+}
+
+priv fn run_producer(cmd: std.sys.Command) needs { std.sys.Process } fails { std.sys.IoError } {
+    let result = std.sys.Process.run_status(cmd)?
+    if result.status != (std.sys.Exit.Code { code: 0 }) { let _ = dbg(result); assert false }
+}
+
+priv fn test_sources(root: str, example: str, source: str, mut cmd: std.sys.Command)
+    needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed }
+{
+    let dir = "$root/$example"
+    let symbol = test_symbol(example)
+    if example is "prime" | "border" {
+        let package = "$source/../$example"
+        for item in std.sys.Fs.list(package)? {
+            let file = item.name
+            if !(file.ends_with(".proof") || file.ends_with(".blood")) { continue }
+            let text = std.sys.Fs.read_text("$package/$file")?
+            if file == "frame.blood" { text = text.replace("@oath","@oath\n@export(\"frame\")") }
+            std.sys.Fs.write_atomic("$dir/$file",std.bytes.of_str(text))?
+        }
+        if example == "prime" {
+            let ref = "$root/prime_count_reference.blood"
+            std.sys.Fs.write_atomic(ref, std.sys.Fs.read("$source/../prime_count_reference.blood")?)?
+            cmd.args = ["pin",ref,"--as","example.$symbol","--project",dir.clone(),"--witness","5"]
+        } else {
+            let manifest = "Package { name: \"tiles\", toolchain: \"0.0.28\", ffi: Ffi { symbols: [\"frame\"] } }\n"
+            std.sys.Fs.write_atomic("$dir/package.blood",std.bytes.of_str(manifest))?
+            cmd.args = ["pin","edges.blood","--as","tiles.frame","--witness","5"]
+        }
+        run_producer(cmd)?
+    } else if example is "is_gif" | "packed_nibble" | "exit_code" {
+        let manifest = "Package { name: \"example\", toolchain: \"0.0.28\", ffi: Ffi { symbols: [\"$symbol\"] } }\n"
+        std.sys.Fs.write_atomic("$dir/package.blood",std.bytes.of_str(manifest))?
+        std.sys.Fs.write_atomic("$dir/$symbol.blood",std.sys.Fs.read("fixtures/$symbol.blood.txt")?)?
+        if example != "exit_code" {
+            cmd.args = ["goals",".",symbol.clone(),"--safety","--plan-out","$root/$example-plan"]
+            run_producer(cmd)?
+        }
+        return
+    } else {
+        for file in ["package.blood", "$example.blood", "reference.blood", "$example.proof", "oath.lock"] {
+            std.sys.Fs.write_atomic("$dir/$file", std.sys.Fs.read("$source/$example/$file")?)?
+        }
+    }
+    cmd.args = ["prove",".",symbol,"--budget","0","--emit-bir","--out","$root/$example.ogp"]
+    run_producer(cmd)?
+}
+
 /// This producer runs only in the integration test. The checker receives
 /// two byte slices and an independently chosen symbol.
 priv fn compile_pair(root: str, example: str, ext: str) -> str
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError }
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed }
 {
     let dir = "$root/$example"
     let output = "$root/$example-$ext"
     let source = std.sys.Env.var("E2EV_EXAMPLES") ?? "../release-examples/ecosystem"
     std.sys.Fs.make_dir_all(dir)?
-    for file in ["package.blood", "$example.blood", "reference.blood", "$example.proof", "oath.lock"] {
-        std.sys.Fs.write_atomic("$dir/$file", std.sys.Fs.read("$source/$example/$file")?)?
-    }
     let exe = std.sys.Env.var("E2EV_BLOATH") ?? std.sys.Fs.resolve("../build/bin/bloath")?
     let cmd = std.sys.command(exe)
     std.sys.in_dir(mut cmd, dir)
     let target = if ext == "so" { LINUX } else { WEB }
     let cpu = if ext == "so" { "x86-64-v3" } else { "generic" }
-    cmd.args = ["build", ".", "--release", "--translation", "--lto", "off", "--target", target.clone(),
-                "--compare", output.clone()]
     let env: Vec<str> = ["BLOOD_DB=$root/$example-db", "BLOOD_CPU=$cpu", "BLOOD_OFFLINE=1", "TMPDIR=$root"]
     for key in ["PATH", "HOME", "BLOOD_CACHE_DIR", "BLOOD_CC", "BLOOD_WASM_LD", "BLOOD_OBJ_CACHE"] {
         if std.sys.Env.var(key) is .Some(value) { env.push("$key=$value") }
     }
     cmd.env = .Some(move env)
-    let result = std.sys.Process.run_status(cmd)?
-    if result.status != (std.sys.Exit.Code { code: 0 }) { let _ = dbg(result); assert false }
-    if example == "ilog" && ext == "so" {
-        cmd.args = ["prove", ".", "ilog", "--budget", "0", "--emit-bir", "--out", "$root/loop.ogp"]
-        let proof = std.sys.Process.run_status(cmd)?
-        if proof.status != (std.sys.Exit.Code { code: 0 }) { let _ = dbg(proof); assert false }
+    if ext == "so" { test_sources(root, example, source, mut cmd)? }
+    if example == "packed_nibble" {
+        // The producer cannot edit the adapter's call and enum extraction.
+        // Check the whole compiled export against the original Option BIR.
+        std.sys.Fs.make_dir_all(output)?
+        std.sys.Fs.write_atomic("$output/0-optimized.bir",std.sys.Fs.read("$root/$example-plan/original.bir")?)?
+        let lto = if ext == "wasm" { "thin" } else { "off" }
+        cmd.args = ["build",".","--release","--lto",lto,"--target",target.clone(),"-o","$output/optimized.$ext"]
+    } else {
+        cmd.args = ["build", ".", "--release", "--translation", "--lto", "off", "--target", target.clone(),
+                    "--compare", output.clone()]
     }
+    run_producer(cmd)?
     output
 }
 
@@ -192,7 +247,7 @@ test "validate all five ecosystem translations on both targets" provide {
                     controls += native_controls(bir, artifact, machine)?
                     // The pinned EC_ILOG reference has a genuine backedge.
                     // Check each feasible exit against the straight-line rewrite.
-                    let reference = decode_bir(std.sys.Fs.read(temp.join("loop.ref.bir"))?)?
+                    let reference = decode_bir(std.sys.Fs.read(temp.join("ilog.ref.bir"))?)?
                     let g = new_dag()
                     let loop_result = source_meaning(mut g, reference)?
                     let direct = source_meaning(mut g, s)?
@@ -208,4 +263,85 @@ test "validate all five ecosystem translations on both targets" provide {
         }
     }
     assert controls == 52
+}
+
+// Each edit addresses a decoded operand in a freshly compiled export.
+// In particular the length, version offsets and option tag are changed
+// without breaking the container or invalidating the instruction stream.
+priv fn additional_controls(bir: [u8], d: [u8], symbol: str, route: Route) -> u64 fails { Refusal } {
+    let edits: Vec<(u64,u64,u8)> = []
+    let offsets: Vec<u64> = []
+    if route == .X86_64 {
+        let x = decode_x64(d, symbol)?
+        for i in x.ops { offsets.push(i.at) }
+        edits = match symbol {
+            "prime_count_efficient" => [(44,1,0x83),(76,3,1),(79,0,0x73),(107,0,0x72),(103,4,d[offsets[103]+4]^1)],
+            "frame" => [(39,0,0x71),(41,0,0x71),(44,0,0x71),(46,0,0x71)],
+            "is_gif" => [(50,3,5),(50,3,7),(51,0,0x72),(64,3,5),(69,2,4)],
+            "exit_code" => [(41,3,8),(47,3,16)],
+            "packed_nibble" => [(71,2,0x44),(74,2,0x44),(83,1,0x45)],
+            _ => []
+        }
+    } else {
+        let w = decode_wasm(d, symbol)?
+        for i in w.functions[w.entry].ops { offsets.push(i.at) }
+        edits = match symbol {
+            "prime_count_efficient" => [(8,0,79),(110,0,84),(119,0,84),(115,1,1),(104,2,1)],
+            "frame" => [(14,0,84),(34,0,81),(52,0,81),(63,0,70)],
+            "is_gif" => [(24,1,5),(24,1,7),(25,0,75),(55,1,5),(63,1,4),(60,2,1)],
+            "exit_code" => [(8,2,8),(21,2,16)],
+            "packed_nibble" => [(169,0,82),(168,1,0)],
+            _ => []
+        }
+    }
+    let count = 0u64
+    for (pc,delta,value) in edits {
+        let changed = replace_byte(d, offsets[pc]+delta, value)
+        count += refused(validate(bir, changed, symbol, route), .Compare)
+    }
+    if symbol == "packed_nibble" {
+        let subject = decode_bir(bir)?
+        for b in subject.blocks {
+            for i in b.rows {
+                if i.op == 28 && i.tag == 0 {
+                    // None must have arity zero. A payload read is illegal
+                    // even if an enclosing select later discards the byte.
+                    count += refused(validate(replace_byte(bir, i.at+4, 1), d, symbol, route), .Bir)
+                    return count
+                }
+            }
+        }
+        assert false
+    }
+    if symbol == "prime_count_efficient" {
+        let subject = decode_bir(bir)?
+        for block in [6u64,13] {
+            let i = subject.blocks[block].rows[3]
+            assert i.op == 5 && i.tag == 24
+            count += refused(validate(replace_byte(bir, i.at+3, 23), d, symbol, route), .Source)
+        }
+    }
+    count
+}
+
+@timeout(ms: 240000)
+test "rebuild and validate the packed sieve, signed frame, views, option and record on both targets" provide {
+    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("e2ev-shapes")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let count = 0u64
+    for example in ["prime","border","is_gif","packed_nibble","exit_code"] {
+        let symbol = test_symbol(example)
+        for ext in ["so","wasm"] {
+            let route = if ext == "wasm" { Route.Wasm32 } else { Route.X86_64 }
+            let dir = compile_pair(temp.path(),example,ext)?
+            let bir = std.sys.Fs.read("$dir/0-optimized.bir")?
+            let d = std.sys.Fs.read("$dir/optimized.$ext")?
+            let r = validate(bir,d,symbol,route)
+            if r.verdict != .VALIDATED { let _ = dbg(r); assert false }
+            count += additional_controls(bir,d,symbol,route)?
+        }
+    }
+    assert count == 44
 }
