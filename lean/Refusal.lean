@@ -2326,11 +2326,12 @@ private theorem named {p : V31.Module} (sig : Side.signatureAt p name = some l) 
   · simp [Recursion.layout,bad,deny] at sig
   · have no : Loops.layout p name = none := by
       unfold Loops.layout
-      split <;> simp [bad,deny]
+      rcases p.frames with _ | ⟨_,_ | _⟩ <;> simp [bad,deny]
     rw [no] at sig
     change Scalar.layout p name = some l at sig
     unfold Scalar.layout at sig
-    split at sig <;> simp [bad,deny] at sig
+    generalize p.frames.filter (fun f => f.fn.id == p.entry) = entries at sig
+    rcases entries with _ | ⟨_,_ | _⟩ <;> simp [bad,deny] at sig
 
 private theorem sameLayout {p : V31.Module}
     (a : Side.signatureAt p name = some l) (b : Side.signatureAt p other = some r) : l = r := by
@@ -3863,7 +3864,6 @@ run_cmd
     for ax in ← collectAxioms thm do
       unless [``propext, ``Quot.sound].contains ax do
         throwError "{thm} depends on forbidden axiom {ax}"
-  let mut stock := #[]
   for thm in [``Refusal.refuse_entry, ``Refusal.observation, ``Refusal.mismatch,
               ``Refusal.mismatchView, ``Refusal.guard_refused, ``Refusal.branch_refused,
               ``Refusal.mul_refused, ``Refusal.back_refused, ``Refusal.rise_refused,
@@ -3880,7 +3880,6 @@ run_cmd
               ``Refusal.infinite_refused, ``Refusal.interval_refused, ``Refusal.total_refused,
               ``Refusal.budget] do
     for ax in ← collectAxioms thm do
-      if ax == ``Classical.choice then stock := stock.push thm
-      else unless [``propext, ``Quot.sound].contains ax do
+      unless [``propext, ``Quot.sound].contains ax do
         throwError "{thm} depends on forbidden axiom {ax}"
-  Checks.AxiomAudit.check stock
+  Checks.AxiomAudit.check "Refusal.lean"

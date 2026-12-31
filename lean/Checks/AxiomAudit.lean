@@ -1,50 +1,57 @@
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
 
-/- The installed Init implements Nat.strongRecOn via choice. Keep Lean's
-   stock axiom reports, and trace every affected proof through actual
-   declaration bodies. The independently checked implementation in
-   External.lean may matter only below a theorem's proof, never to the
-   computation of a statement. Track these two paths separately. -/
+/- Walk both statements and proofs in the installed environment, including
+   private declarations and opaque bodies. Axiom reports alone do not
+   distinguish the sort of an accessibility recursor's motive. -/
 namespace Checks.AxiomAudit
 open Lean
 
-private abbrev Seen := Std.HashSet (Name × Bool)
+private def nonPropAcc (e : Expr) : Bool :=
+  (e.find? fun
+    | .const ``Acc.rec (u :: _) => !u.normalize.isZero
+    | _ => false).isSome
 
-private partial def visit (env : Environment) (n : Name) (proof : Bool) :
-    StateT Seen (Except String) Unit := do
-  if (← get).contains (n,proof) then return
-  modify (·.insert (n,proof))
+private partial def visit (env : Environment) (n : Name) :
+    StateT (Std.HashSet Name) (Except String) Unit := do
+  if (← get).contains n then return
+  modify (·.insert n)
   let some decl := env.find? n | throw s!"missing dependency {n}"
-  if n == ``Nat.strongRecOn then
-    let some idx := env.getModuleIdxFor? n | throw "expected imported Nat.strongRecOn"
-    unless proof && env.header.moduleNames[idx.toNat]! == `Init.WF do
-      throw "Nat.strongRecOn outside an imported proof body"
-    for dep in decl.type.getUsedConstants do visit env dep false
-    return
-  if n == ``Classical.choice || n == ``WellFounded.fixF then
+  if n == ``WellFounded.fixF || (decl.isAxiom && n != ``propext && n != ``Quot.sound) then
     throw s!"unexpected dependency on {n}"
-  if decl.isTheorem && !proof then
-    for dep in decl.type.getUsedConstants do visit env dep false
   for dep in decl.getUsedConstantsAsSet do
-    visit env dep (proof || decl.isTheorem)
+    if dep == ``Acc.rec && (nonPropAcc decl.type || (decl.value? true).any nonPropAcc) then
+      throw s!"{n} uses Acc.rec outside Prop"
+    visit env dep
 
-def check (roots : Array Name) : Elab.Command.CommandElabM Unit := do
+-- Use the very same printed selections as the export. External also
+-- requires exact parity with the checked-in inventory and nanoda headers.
+def check (file : System.FilePath) : Elab.Command.CommandElabM Unit := do
   let env := (← getEnv).setExporting false
-  let mut seen : Seen := {}
+  let marker := "#print axioms "
+  let roots := ((← IO.FS.readFile file).splitOn "\n").filterMap fun line =>
+    if line.startsWith marker then some (line.drop marker.length).toString.trimAscii.toString.toName
+    else none
+  unless !roots.isEmpty && roots.eraseDups.length == roots.length do
+    throwError "expected distinct theorem roots in {file}"
+  let mut seen := {}
   for root in roots do
-    match (visit env root false).run seen with
+    unless (env.find? root).any (·.isTheorem) do throwError "expected theorem {root}"
+    for ax in ← collectAxioms root do
+      unless [``propext,``Quot.sound].contains ax do
+        throwError "{root} depends on forbidden axiom {ax}"
+    match (visit env root).run seen with
     | .error msg => throwError "{root}: {msg}"
     | .ok (_,next) => seen := next
-  if !roots.isEmpty && !seen.contains (``Nat.strongRecOn,true) then
-    throwError "could not account for the reported use of choice"
-  logInfo m!"Stock Init: {roots.size} proofs reach choice only via Nat.strongRecOn; External checks structural recursion"
+  logInfo m!"Stock Lean: {roots.length} roots, {seen.size} declarations; no choice, fixF, sorryAx or non-Prop Acc.rec"
 
--- Exercise both rejection paths independently of the selected roots.
 run_cmd
   let env := (← getEnv).setExporting false
-  for bad in [``Classical.em,``Nat.strongRecOn] do
-    if let .ok _ := (visit env bad false).run {} then
+  for bad in [``Classical.em,``Nat.strongRecOn,``WellFounded.fixF,``sorryAx] do
+    if let .ok _ := (visit env bad).run {} then
       throwError "accepted forbidden dependency {bad}"
+  unless nonPropAcc (mkConst ``Acc.rec [.one,.one]) &&
+      !nonPropAcc (mkConst ``Acc.rec [.zero,.one]) do
+    throwError "failed Acc.rec motive controls"
 
 end Checks.AxiomAudit
