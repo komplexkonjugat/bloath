@@ -1,0 +1,70 @@
+namespace oath_kernel
+
+/// One required start, in the consumer's order. Missing fuel, a denied
+/// call, a failed read or a trap has no word. Even two such failures are
+/// unequal for this obligation. These are untrusted producer observations.
+@derive(Copy)
+pub struct Visit {
+    pub reference: Option<u64>
+    pub candidate: Option<u64>
+}
+
+priv fn compare_visit(mut nodes: Vec<Descriptor>, left: u16, right: u16) {
+    let k = nodes.len().to_u16()
+    nodes.push(Descriptor { row: WireRow { op: 5, a: left, c: 1 } })
+    nodes.push(Descriptor { row: WireRow { op: 9, a: k, b: right } })
+    nodes.push(Descriptor { row: WireRow { op: 10, a: k-1, b: k+1 } })
+}
+
+/// Match the public comparison columns reconstructed from both v33 links.
+/// The first comparison of each word requires two normal, in-range results.
+pub fn visit_frame(width: u64, starts: Vec<Visit>) -> Option<PublicFrame> {
+    if !(width is 1 | 8 | 16 | 32 | 64) || starts.len() == 0 || starts.len() > 512 { return .None }
+    let nodes: Vec<Descriptor> = [Descriptor { row: WireRow { op: 0 } },Descriptor { row: WireRow { op: 2 } },
+                                  Descriptor { row: WireRow { op: 7 } }]
+    for pair in starts {
+        if pair.reference is .Some(x) && pair.candidate is .Some(y) &&
+            (width == 64 || (x | y) < (1u64 << width)) {
+            if nodes.len() + 3*(width+1) + 1 >= CAP { return .None }
+            compare_visit(mut nodes,1,1)
+            for i in 0..width {
+                compare_visit(mut nodes,((x >> i) & 1).to_u16(),((y >> i) & 1).to_u16())
+            }
+        } else {
+            if nodes.len() + 4 >= CAP { return .None }
+            compare_visit(mut nodes,0,1)
+        }
+    }
+    let observation = (nodes.len()-1).to_u16()
+    .Some(PublicFrame { nodes: move nodes, subject: 1, domain: 2, observation })
+}
+
+// Each column appends a comparison and joins it to the prefix. Generate
+// the proof in that same order, without recursing down the conjunction
+// chain or increasing the general backward search's depth bound.
+fn visit_proof(f: PublicFrame) -> Option<Vec<WireRow>> {
+    let n = f.nodes.len()
+    if f.domain != 2 || f.subject != 1 || f.grants.len() != 0 || n < 6 || n % 3 != 0 ||
+        n-1 != f.observation.to_u64() || f.nodes[0].row != (WireRow { op: 0 }) ||
+        f.nodes[1].row != (WireRow { op: 2 }) || f.nodes[2].row != (WireRow { op: 7 }) {
+        return .None
+    }
+    let count = n/3-1
+    if n + 1 + 2*count + 2 > CAP { return .None }
+    let proof: Vec<WireRow> = [WireRow { op: 34, a: 2, b: 2 }]
+    for j in 0..count {
+        let k = 3 + 3*j
+        let left = f.nodes[k].row
+        let right = f.nodes[k+1].row
+        if left.a > 1 || right.b > 1 ||
+            left != (WireRow { op: 5, a: left.a, c: 1 }) ||
+            right != (WireRow { op: 9, a: k.to_u16(), b: right.b }) ||
+            f.nodes[k+2].row != (WireRow { op: 10, a: (k-1).to_u16(), b: (k+1).to_u16() }) {
+            return .None
+        }
+        proof.push(WireRow { op: 38, a: 2, b: (k+1).to_u16() })
+        proof.push(WireRow { op: 65, a: 2, b: (k+2).to_u16(), c: (2*j).to_u16(), d: (2*j+1).to_u16() })
+    }
+    proof.push(WireRow { op: 31, a: (2*count).to_u16() })
+    .Some(move proof)
+}

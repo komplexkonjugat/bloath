@@ -227,7 +227,7 @@ private def produce (dir : System.FilePath) : IO Unit := do
     IO.FS.writeBinFile (dir / (name ++ ".bir")) (← fixture src)
   let base : System.FilePath := "../oath_kernel"
   for file in #["kernel/check","kernel/compute","kernel/data","kernel/graph","kernel/job",
-                "kernel/rules","kernel/substitution","codec","encode","emit","word","tests/word_tests",
+                "kernel/rules","kernel/substitution","codec","encode","emit","visits","word","tests/word_tests",
                 "tests/graph_samples_tests",
                 "tests/graph_cases_tests","tests/scale_tests","tests/codec_tests",
                 "tests/job_tests","tests/encode_tests","tests/bir_tests"] do
