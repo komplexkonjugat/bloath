@@ -3,6 +3,8 @@ import Oath.Rewrite
 namespace Oath
 open Term
 
+set_option backward.match.sparseCases false
+
 /- Only an eliminator at the right arity can demand its argument.
    The proof in each successful result rules out a wrong field, index,
    argument order or recursive motive level. -/
@@ -100,7 +102,6 @@ def weak (E : Env) (v : Valid E) (d : Nat) (t : Term) : Checked (Red (defs E) t)
    tail step and a nested call. Keep the very same judgments and return
    their derivations on success. There is no retry with fresh fuel. -/
 namespace ReplayCheck
-set_option backward.match.sparseCases false
 
 inductive Reason where
   | fuel | depth | mismatch | malformed

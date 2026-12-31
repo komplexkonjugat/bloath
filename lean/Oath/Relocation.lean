@@ -6,6 +6,8 @@ import Oath.Preservation
 namespace Oath
 open Term
 
+set_option backward.match.sparseCases false
+
 namespace Term
 
 def reloc (f : Nat → Nat) : Term → Term
@@ -61,7 +63,7 @@ def Embedding (f : Nat → Nat) (E F : Env) :=
 variable {f : Nat → Nat} {E F : Env}
 
 theorem Embedding.bound (e : Embedding f E F) {i : Nat} (h : i < E.length) : f i < F.length :=
-  (List.getElem?_eq_some_iff.mp (e (List.getElem?_eq_getElem h))).choose
+  index_bound (e (List.getElem?_eq_getElem h))
 
 theorem Embedding.widen (e : Embedding f E F) (p : Prefix F G) : Embedding f E G :=
   fun _ _ h => p (e h)
@@ -73,9 +75,9 @@ theorem Embedding.extend (e : Embedding f E F) (next : f E.length = F.length) (b
   · rw [List.getElem?_append_left lt] at h
     rw [List.getElem?_append_left (e.bound lt)]
     exact e h
-  · have bound := (List.getElem?_eq_some_iff.mp h).choose
+  · have bound := index_bound h
     simp at bound
-    have eq : i = E.length := by omega
+    have eq : i = E.length := Nat.le_antisymm (Nat.le_of_lt_succ bound) (Nat.le_of_not_lt lt)
     subst i
     simp at h
     simp [next,h]

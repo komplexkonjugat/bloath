@@ -64,10 +64,14 @@ variable {Γ Δ : Ctx} {E : Env}
 theorem Lookup.bound (h : Lookup Γ i A) : i < Γ.length := by
   induction h <;> simp [*]
 
+theorem index_bound {xs : List α} (get : xs[i]? = some x) : i < xs.length := by
+  obtain ⟨lt,_⟩ := List.getElem?_eq_some_iff.mp get
+  exact lt
+
 theorem Ty.scope (h : Ty E Γ t A) : inScope Γ.length E.length t = true := by
   induction h with
   | var e => simpa [inScope] using e.bound
-  | glob e _ => simp [inScope, List.getElem?_eq_some_iff.mp e |>.choose]
+  | glob e _ => simp [inScope, index_bound e]
   | _ => simp [inScope, *] at *
 
 theorem Ty.closed (h : Ty E [] t A) : Closed t := Term.closed h.scope
@@ -81,9 +85,9 @@ theorem Valid.checked (v : Valid E) (get : E[i]? = some b) :
     · rw [List.getElem?_append_left h] at get
       rw [List.take_append_of_le_length (Nat.le_of_lt h)]
       exact ih get
-    · have lt := (List.getElem?_eq_some_iff.mp get).choose
+    · have lt := index_bound get
       simp at lt
-      have eq : i = E.length := by omega
+      have eq : i = E.length := Nat.le_antisymm (Nat.le_of_lt_succ lt) (Nat.le_of_not_lt h)
       subst i
       simp at get
       subst d

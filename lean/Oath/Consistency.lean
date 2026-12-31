@@ -76,16 +76,16 @@ theorem globals (v : Valid E) (p : Includes D E) : Globals D E := by
     have inc : Includes D E := by
       intro i d get
       apply p
-      rw [List.getElem?_append_left (List.getElem?_eq_some_iff.mp get).choose]
+      rw [List.getElem?_append_left (index_bound get)]
       exact get
     have g := ih inc
     intro i d get
     by_cases h : i < E.length
     · rw [List.getElem?_append_left h] at get
       exact g get
-    · have lt := (List.getElem?_eq_some_iff.mp get).choose
+    · have lt := index_bound get
       simp at lt
-      have eq : i = E.length := by omega
+      have eq : i = E.length := Nat.le_antisymm (Nat.le_of_lt_succ lt) (Nat.le_of_not_lt h)
       have body := p get
       subst i
       simp at get
