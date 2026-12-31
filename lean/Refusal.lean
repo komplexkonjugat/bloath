@@ -1,5 +1,6 @@
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
+import Checks.AxiomAudit
 import Checks.Views
 import Checks.WordCases
 import Checks.Multisite
@@ -3862,6 +3863,7 @@ run_cmd
     for ax in ← collectAxioms thm do
       unless [``propext, ``Quot.sound].contains ax do
         throwError "{thm} depends on forbidden axiom {ax}"
+  let mut stock := #[]
   for thm in [``Refusal.refuse_entry, ``Refusal.observation, ``Refusal.mismatch,
               ``Refusal.mismatchView, ``Refusal.guard_refused, ``Refusal.branch_refused,
               ``Refusal.mul_refused, ``Refusal.back_refused, ``Refusal.rise_refused,
@@ -3878,5 +3880,7 @@ run_cmd
               ``Refusal.infinite_refused, ``Refusal.interval_refused, ``Refusal.total_refused,
               ``Refusal.budget] do
     for ax in ← collectAxioms thm do
-      unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
+      if ax == ``Classical.choice then stock := stock.push thm
+      else unless [``propext, ``Quot.sound].contains ax do
         throwError "{thm} depends on forbidden axiom {ax}"
+  Checks.AxiomAudit.check stock

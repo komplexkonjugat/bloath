@@ -44,6 +44,7 @@ import Checks.X64Calls
 import Checks.X64Fallback
 import Checks.X64Replay
 import Checks.Envelopes
+import Checks.AxiomAudit
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
 
@@ -3314,6 +3315,7 @@ run_cmd
   -- generated and private names need not begin with the Oath namespace.
   let env ← getEnv
   let mut count : Nat := 0
+  let mut stock := #[]
   for (name,decl) in env.constants do
     let some idx := env.getModuleIdxFor? name | continue
     let origin := env.header.moduleNames[idx.toNat]!
@@ -3364,12 +3366,16 @@ run_cmd
       ([`Checks.Multisite,`Checks.Scalars,`Checks.Arrays,`Checks.Storage].contains origin && decl.isTheorem)
     unless (`Oath).isPrefixOf origin || constructive do continue
     for ax in ← collectAxioms name do
-      if constructive && ax == ``Classical.choice then
-        throwError "{name} uses choice in the generic BIR proof"
-      unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
+      if ax == ``Classical.choice then
+        if constructive then throwError "{name} uses choice in the generic BIR proof"
+        -- Include every theorem, even private and generated ones. This
+        -- traverses all definitions they use, excluding unrelated I/O.
+        if decl.isTheorem then stock := stock.push name
+      else unless [``propext, ``Quot.sound].contains ax do
         throwError "{name} depends on forbidden axiom {ax}"
     count := count + 1
   if count == 0 then throwError "expected imported Oath declarations"
+  Checks.AxiomAudit.check stock
   logInfo m!"Audited {count} declarations in Oath and the generic BIR checks"
 
 /- Charge the literal fuel of every closed checker equation in the

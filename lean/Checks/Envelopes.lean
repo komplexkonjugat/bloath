@@ -27,6 +27,8 @@ import Checks.WasmCompleteTests
 import Checks.WasmLLVMTests
 import Checks.WasmLLVMLoopTests
 import Checks.Source
+-- Build the shared stock-Init controls before Audit and Refusal.
+import Checks.AxiomAudit
 
 /- Real linked v33 envelopes. The offsets below are in the fixtures,
    independent of the offsets computed by the reader. -/
