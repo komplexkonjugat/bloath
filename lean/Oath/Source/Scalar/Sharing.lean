@@ -3,76 +3,243 @@ import Oath.Source.Scalar.Values
 /- A local holds an immutable value, including both references of an
    application. Reassigning the slot leaves earlier references intact.
    Keep that sharing when comparing, counting and interpreting values. -/
-namespace Oath.Source.Scalar.Value
+namespace Oath.Source.Sharing
 set_option backward.match.sparseCases false
 
--- A BIR write and a source continuation construct separate roots with
--- shared operands. Check identity at each child, with an exact decision
--- on the remaining structure even when neither pointer matches.
-def same (v w : Value) : Decidable (v = w) :=
-  withPtrEqDecEq withPtrEq (fun _ _ _ _ => rfl) v w fun _ =>
+variable {α β : Type}
+
+-- One bucket per potential operand, rounded to a prime. Store the full
+-- keys so two addresses in the same bucket never trigger a tree walk.
+private abbrev Table (α : Type) := Array (List α)
+private def emptyTable : Table α := Array.replicate 4099 []
+private def bucket (t : Table α) (key : Nat) := t.getD (key % 4099) []
+private def put (t : Table α) (key : Nat) (item : α) := t.modify (key % 4099) (item :: ·)
+
+-- Pointers can affect the work, never the answer. Keep the table local
+-- to a continuation whose result is either an exact value or a decision.
+private def address [Subsingleton β] (v : α) (k : Nat → β) : β :=
+  withPtrAddr v (fun i => k i.toNat) fun _ _ => Subsingleton.elim _ _
+
+structure Pair (α : Type) where
+  i : Nat
+  j : Nat
+  left : α
+  right : α
+  equal : left = right
+
+abbrev Pairs (α : Type) := Array (List (Pair α))
+def emptyPairs : Pairs α := emptyTable
+
+private def Pair.matchesAt (p : Pair α) (confirm : DecidableEq α) (i j : Nat)
+    (v w : α) : Option (PLift (v = w)) :=
+  if p.i == i && p.j == j then
+    match confirm v p.left, confirm w p.right with
+    | .isTrue l,.isTrue r => some ⟨l.trans (p.equal.trans r.symm)⟩
+    | _,_ => none
+  else none
+
+-- A comparison can revisit a pair even if the graphs have no common
+-- allocation. Keep both objects alive and check identity on matching
+-- full addresses. On a miss the caller descends with the same table.
+-- A negative decision ends the comparison, so only store successes.
+def reuse [Subsingleton β] (confirm : DecidableEq α) (v w : α) (c : Pairs α)
+    (done : Decidable (v = w) → Pairs α → β)
+    (miss : (Decidable (v = w) → Pairs α → β) → β) : β :=
+  address v fun i => address w fun j =>
+    if i == j then done (confirm v w) c else
+    let key := i + 257*j
+    match (bucket c key).findSome? (·.matchesAt confirm i j v w) with
+    | some eq => done (.isTrue eq.down) c
+    | none => miss fun d t =>
+      match d with
+      | .isTrue h => done d (put t key ⟨i,j,v,w,h⟩)
+      | .isFalse _ => done d t
+
+end Oath.Source.Sharing
+
+namespace Oath.Source.Scalar.Value
+open Sharing
+set_option backward.match.sparseCases false
+variable {α β : Type}
+
+private def confirm (v w : Value) : Decidable (v = w) :=
+  withPtrEqDecEq withPtrEq (fun _ _ _ _ => rfl) v w fun _ => inferInstance
+
+private def compare [Subsingleton β] (v w : Value) (c : Pairs Value)
+    (done : Decidable (v = w) → Pairs Value → β) : β :=
+  reuse confirm v w c done fun finish =>
     match v,w with
     | .app op a b,.app k x y =>
       if h : op = k then
-        match same a x with
-        | .isFalse ne => .isFalse fun eq => ne (app.inj eq).2.1
-        | .isTrue l =>
-          match same b y with
-          | .isFalse ne => .isFalse fun eq => ne (app.inj eq).2.2
-          | .isTrue r => .isTrue (by rw [h,l,r])
-      else .isFalse fun eq => h (app.inj eq).1
-    | _,_ => inferInstance
+        compare a x c fun l c =>
+          match l with
+          | .isFalse ne => finish (.isFalse fun eq => ne (app.inj eq).2.1) c
+          | .isTrue l => compare b y c fun r c =>
+            match r with
+            | .isFalse ne => finish (.isFalse fun eq => ne (app.inj eq).2.2) c
+            | .isTrue r => finish (.isTrue (by rw [h,l,r])) c
+      else finish (.isFalse fun eq => h (app.inj eq).1) c
+    | _,_ => done inferInstance c
 termination_by structural v
+
+def same (v w : Value) : Decidable (v = w) :=
+  withPtrEqDecEq withPtrEq (fun _ _ _ _ => rfl) v w fun _ =>
+    compare v w emptyPairs fun d _ => d
 
 @[csimp] theorem same_eq : instDecidableEqValue = same := by
   funext v w
   exact Subsingleton.elim _ _
 
--- Count a reachable node once, including leaves. A hit skips the entire
--- subgraph. The caller only needs this traversal if the sum of the two
--- operand bounds would exceed the limit.
-def collect (v : Value) (seen : List Value) : List Value :=
-  if seen.any (fun w => decide (v = w)) then seen else
-    match v with
-    | .app _ a b => v :: b.collect (a.collect seen)
-    | _ => v :: seen
+private abbrev Exact (a : α) := {y // y = a}
 
-variable {α : Type}
+private instance (a : α) : Subsingleton (Exact a) :=
+  ⟨fun x y => Subtype.ext (x.property.trans y.property.symm)⟩
 
-private abbrev Cache (f : Value → α) := (v : Value) → Option {a // a = f v}
+private structure Entry (f : Value → α) where
+  key : Nat
+  node : Value
+  result : Exact (f node)
 
--- Every cache entry carries its equation to the original tree reading.
--- A fresh traversal fixes the input environment and any path facts.
-private def visit (f : Value → α) (step : Op → Value → Value → α → α → α)
+private def Entry.read {f : Value → α} (e : Entry f) (key : Nat) (v : Value) :
+    Option (Exact (f v)) :=
+  if e.key == key then
+    match confirm v e.node with
+    | .isTrue eq => some (eq.symm ▸ e.result)
+    | .isFalse _ => none
+  else none
+
+-- Every entry carries its equation to the original reading. Thread the
+-- table through both subtrees with a fixed environment and path facts.
+private def visit [Subsingleton β] (f : Value → α) (step : Op → Value → Value → α → α → α)
     (law : ∀ op a b, step op a b (f a) (f b) = f (.app op a b))
-    (v : Value) (c : Cache f) : {a // a = f v} × Cache f :=
-  match c v with
-  | some t => (t,c)
-  | none =>
-    match v with
-    | .app op a b =>
-      let (x,c) := visit f step law a c
-      let (y,c) := visit f step law b c
-      let t : {z // z = f (.app op a b)} := ⟨step op a b x.val y.val,by rw [x.property,y.property,law]⟩
-      (t,fun w => if h : w = .app op a b then some (h.symm ▸ t) else c w)
-    | u => (⟨f u,rfl⟩,c)
+    (v : Value) (c : Table (Entry f)) (done : Exact (f v) → Table (Entry f) → β) : β :=
+  address v fun key =>
+    match (bucket c key).findSome? (·.read key v) with
+    | some t => done t c
+    | none =>
+      let save := fun (t : Exact (f v)) c => done t (put c key ⟨key,v,t⟩)
+      match hv : v with
+      | .app op a b =>
+        visit f step law a c fun x c =>
+          visit f step law b c fun y c =>
+            save ⟨step op a b x.val y.val,by rw [x.property,y.property,law,hv]⟩ c
+      | u => done ⟨f u,rfl⟩ c
 termination_by structural v
 
 def shared (f : Value → α) (step : Op → Value → Value → α → α → α)
     (law : ∀ op a b, step op a b (f a) (f b) = f (.app op a b)) (v : Value) :=
-  (visit f step law v (fun _ => none)).1.val
+  (visit (β := Exact (f v)) f step law v emptyTable fun t _ => t).val
 
 theorem shared_eq (f : Value → α) (step : Op → Value → Value → α → α → α)
     (law : ∀ op a b, step op a b (f a) (f b) = f (.app op a b)) :
     f = shared f step law := by
   funext v
-  exact (visit f step law v (fun _ => none)).1.property.symm
+  exact (visit (β := Exact (f v)) f step law v emptyTable fun t _ => t).property.symm
 
-def evalShared (x : Inputs) := shared (eval x)
-  (fun op _ _ a b => ((op.run a b).toOption.getD 0) % 2^op.output.width) (fun _ _ _ => rfl)
+-- The node budget counts structurally distinct operands, including
+-- leaves. Compute a content key once per allocation, then use equality
+-- only within a matching key. Equal subgraphs can be allocated separately.
+private inductive Mark where
+  | leaf (v : Value) (key : Nat)
+  | branch (v : Value) (key : Nat) (left right : Mark)
+
+private def Mark.key : Mark → Nat
+  | .leaf _ h | .branch _ h .. => h
+
+private def join (op : Op) (a b : Value) (x y : Mark) : Mark :=
+  let tag := match op with
+    | .checked _ k => k.ctorIdx
+    | .binary _ k => 16 + k.ctorIdx
+    | .complement .. => 32
+    | .cast .. => 33
+  .branch (.app op a b) ((257*x.key + 65537*y.key + tag) % 2147483647) x y
+
+private def mark : Value → Mark
+  | .arg t i => .leaf (.arg t i) (2*i)
+  | .lit t n => .leaf (.lit t n) (2*n+1)
+  | .app op a b => join op a b (mark a) (mark b)
+
+private def marked := shared mark join (fun _ _ _ => rfl)
+
+@[csimp] theorem mark_shared : mark = marked := shared_eq ..
+
+private abbrev Seen := Table (Nat × Value)
+
+private def seenAt (t : Seen) (key : Nat) (v : Value) :=
+  (bucket t key).any fun (h,w) => h == key && decide (v = w)
+
+private def gather (m : Mark) (t : Seen) (vs : List Value) : Seen × List Value :=
+  match m with
+  | .leaf v h => if seenAt t h v then (t,vs) else (put t h (h,v),v::vs)
+  | .branch v h a b =>
+    if seenAt t h v then (t,vs) else
+      let (t,vs) := gather a t vs
+      let (t,vs) := gather b t vs
+      (put t h (h,v),v::vs)
+
+def collect (v : Value) (seen : List Value) : List Value :=
+  let t := seen.foldl (fun t w => let h := (mark w).key; put t h (h,w)) emptyTable
+  (gather (mark v) t seen).2
+
+private def evaluate (op : Op) (_ _ : Value) (a b : Nat) :=
+  ((op.run a b).toOption.getD 0) % 2^op.output.width
+
+def evalShared (x : Inputs) := shared (eval x) evaluate (fun _ _ _ => rfl)
 
 @[csimp] theorem eval_shared : eval = evalShared := by
   funext x
   exact shared_eq ..
 
 end Oath.Source.Scalar.Value
+
+namespace Oath.Source.Scalar
+open Value Sharing
+set_option backward.match.sparseCases false
+
+def Tree.eval (mode : BIR.Mode) (x : Inputs) : Tree → Option Outcome
+  | .perform op a b k =>
+    match op.run (a.eval x) (b.eval x) with
+    | .error e => some (.trap e)
+    | .ok _ => (k ()).eval mode x
+  | .branch c y n => if c.eval x = 1 then (y ()).eval mode x else (n ()).eval mode x
+  | .ret v => some (.returned (v.eval x))
+  | .fail e => some (fault mode e)
+  | .outside => none
+
+-- A scalar invocation never changes x. Carry its operand table along
+-- the selected path, still running every operation in order, even a
+-- dead one that can trap.
+private def Tree.run (mode : BIR.Mode) (x : Inputs) (t : Tree) (c : Table (Entry (Value.eval x))) :
+    Exact (t.eval mode x) :=
+  match t with
+  | .perform op a b k =>
+    visit (Value.eval x) evaluate (fun _ _ _ => rfl) a c fun l c =>
+      visit (Value.eval x) evaluate (fun _ _ _ => rfl) b c fun r c =>
+        match h : op.run l.val r.val with
+        | .error e => ⟨some (.trap e),by rw [Tree.eval,← l.property,← r.property,h]⟩
+        | .ok _ =>
+          let u := (k ()).run mode x c
+          ⟨u.val,by rw [Tree.eval,← l.property,← r.property,h]; exact u.property⟩
+  | .branch a y n =>
+    visit (Value.eval x) evaluate (fun _ _ _ => rfl) a c fun l c =>
+      if h : l.val = 1 then
+        let u := (y ()).run mode x c
+        ⟨u.val,by rw [Tree.eval,← l.property,ite_eq_left h]; exact u.property⟩
+      else
+        let u := (n ()).run mode x c
+        ⟨u.val,by rw [Tree.eval,← l.property,ite_eq_right h]; exact u.property⟩
+  | .ret v =>
+    visit (Value.eval x) evaluate (fun _ _ _ => rfl) v c fun r _ =>
+      ⟨some (.returned r.val),by rw [Tree.eval,r.property]⟩
+  | .fail e => ⟨some (fault mode e),rfl⟩
+  | .outside => ⟨none,rfl⟩
+termination_by structural t
+
+def Tree.evalShared (mode : BIR.Mode) (x : Inputs) (t : Tree) :=
+  (t.run mode x emptyTable).val
+
+@[csimp] theorem Tree.eval_shared : Tree.eval = Tree.evalShared := by
+  funext mode x t
+  exact (t.run mode x emptyTable).property.symm
+
+end Oath.Source.Scalar

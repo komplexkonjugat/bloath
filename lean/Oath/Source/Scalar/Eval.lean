@@ -4,16 +4,6 @@ import Oath.Source.Package
 namespace Oath.Source.Scalar
 set_option backward.match.sparseCases false
 
-def Tree.eval (mode : BIR.Mode) (x : Inputs) : Tree → Option Outcome
-  | .perform op a b k =>
-    match op.run (a.eval x) (b.eval x) with
-    | .error e => some (.trap e)
-    | .ok _ => (k ()).eval mode x
-  | .branch c y n => if c.eval x = 1 then (y ()).eval mode x else (n ()).eval mode x
-  | .ret v => some (.returned (v.eval x))
-  | .fail e => some (fault mode e)
-  | .outside => none
-
 theorem first_error (h : op.run (a.eval x) (b.eval x) = .error e) (k : Unit → Tree) (m) :
     (Tree.perform op a b k).eval m x = some (.trap e) := by
   simp only [Tree.eval,h]
@@ -50,6 +40,7 @@ def Operand.combine (op : Op) (a b : Operand) : Option Operand :=
 theorem Operand.combined (h : combine op a b = some v) :
     v.value = .app op a.value b.value ∧ v.size ≤ 4096 := by
   simp only [combine] at h
+  generalize ((Value.app op a.value b.value).collect []).length = distinct at h
   split at h
   · cases h; exact ⟨rfl,by assumption⟩
   · split at h <;> cases h
