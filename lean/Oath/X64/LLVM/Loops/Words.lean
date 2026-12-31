@@ -1,4 +1,5 @@
 import Oath.X64.LLVM.Validate
+import Oath.BIR.Memo
 
 /- A cut is checked with fresh words. These identities use the finite
    bit recursion of the linked machine, including at the unsigned limit. -/
@@ -157,5 +158,42 @@ def normal : (x : Expr) → Form x
 
 def norm (x : Expr) := (normal x).term
 theorem norm_eval (ρ : Inputs) (x : Expr) : (norm x).eval ρ = x.eval ρ := (normal x).eq ρ
+
+section
+open Oath.Sharing (emptyTable)
+open Oath.Sharing.Memo
+
+private def confirm (x y : Expr) : Decidable (x = y) :=
+  withPtrEqDecEq withPtrEq (fun _ _ _ _ => rfl) x y fun _ => inferInstance
+
+-- Preserve the exact normal form, including the untouched old register
+-- of a partial write and the opaque floating-point operations.
+private def normalize {β : Type} [Subsingleton β] (v : Expr) (c : Cache norm)
+    (done : Finish norm v β) : β :=
+  visit confirm v c done fun save =>
+    match v with
+    | .cut w a =>
+      normalize a c fun x c =>
+        save ⟨(shorten w x.val).term,by rw [x.property]; rfl⟩ c
+    | .bin k w a b =>
+      normalize a c fun x c =>
+        normalize b c fun y c =>
+          save ⟨(reduce k w x.val y.val).term,by rw [x.property,y.property]; rfl⟩ c
+    | .put k high a b =>
+      normalize b c fun y c =>
+        save ⟨.put k high a y.val,by rw [y.property]; rfl⟩ c
+    | .lit n => done ⟨.lit n,rfl⟩ c
+    | .arg i w => done ⟨.arg i w,rfl⟩ c
+    | .fp f k i x y => done ⟨.fp f k i x y,rfl⟩ c
+termination_by structural v
+
+def sharedNorm (v : Expr) :=
+  (normalize (β := Exact (norm v)) v emptyTable fun t _ => t).val
+
+@[csimp] theorem sharedNorm_eq : norm = sharedNorm := by
+  funext v
+  exact (normalize (β := Exact (norm v)) v emptyTable fun t _ => t).property.symm
+
+end
 
 end Oath.X64.LLVM.Loops
