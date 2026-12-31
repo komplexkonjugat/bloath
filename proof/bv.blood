@@ -7,7 +7,7 @@ enum FoldKind { Difference, Masked, Added, Shift }
 @derive(Copy)
 enum FoldTarget { Pairs, Packed, Narrow, Mask }
 @derive(Copy)
-struct Fold { kind: FoldKind, source: u32, bits: u64, mask: u64 = 0 }
+struct Fold { kind: FoldKind, source: u32, bits: u64, mask: u64 = 0, link: Option<Path> = .None }
 
 fn Elab.bv_num(e: Elab, id: u32) -> u64 fails { Diagnostic } {
     e.word_number(id) ?? fail problem(e.at,"arithmetic","expected a literal width, shift or mask")
@@ -19,7 +19,7 @@ fn Elab.bv_op(e: Elab, id: u32, name: str, arity: u64) -> Vec<u32> fails { Diagn
     move op.args
 }
 
-priv fn Elab.bv_shift(mut e: Elab, id: u32, source: u32) -> u64 fails { Diagnostic, oath.core.Refusal } {
+fn Elab.bv_shift(mut e: Elab, id: u32, source: u32) -> u64 fails { Diagnostic, oath.core.Refusal } {
     let shift = e.bv_op(id,"words.shr",2)?
     if !e.matches(shift[0],source,0,0,0)? { fail problem(e.at,"arithmetic","shift of a different operand") }
     e.bv_num(shift[1])?
@@ -66,7 +66,7 @@ fn Recipe.bv_radix(mut d: Recipe, w: u64, ones: bool) -> (u64,u32) fails { Diagn
     d.digit_run(w,ones,if ones { "suffix.ones_more" } else { "suffix.power_more" })?
 }
 
-priv fn Elab.saturation(mut e: Elab, at: Position, lhs: u32, args: Vec<u32>) -> Typed
+fn Elab.saturation(mut e: Elab, at: Position, lhs: u32, args: Vec<u32>) -> u32
     fails { Diagnostic, oath.core.Refusal }
 {
     let bad = problem(at,"arithmetic","expected a doubling chain of shift-OR operations")
@@ -100,7 +100,7 @@ priv fn Elab.saturation(mut e: Elab, at: Position, lhs: u32, args: Vec<u32>) -> 
         let a = d.input(mut inputs,row[steps-1-i])?
         h = d.use("suffix.saturate_step",[w,x,d.literal(i)?,a,d.literal(k)?,h,p])?
     }
-    e.emit_recipe(d,h,inputs)?
+    e.recipe_term(d,h,inputs)?
 }
 
 // A raw interval is sufficient only if its actual upper endpoint fits.
@@ -124,15 +124,19 @@ priv fn Elab.bv_bound(mut e: Elab, domain: u32, proof: u32, y: u32, w: u64) -> O
     if hi.args.len() != 2 || !e.matches(y,hi.args[0],0,0,0)? { return .None }
     let n = e.word_number(hi.args[1]) ?? return .None
     if n > mask(w) { return .None }
+    if w == 64 && n == std.u64.MAX && e.slots.contains("invariants.in_word64") {
+        return .Some(e.lemma(if pair { "invariants.in_word64" } else { "invariants.in_domain64" },[y,proof])?)
+    }
     let d = Recipe { at: e.at, limit: oath.core.MAX_NODES }
     let width = d.literal(w)?
     let fits = d.use("digits.bound_fits",[width,d.literal(n)?,d.prove("num_bound",n,w)?])?
     let h = d.use(if pair { "words.word_fit" } else { "words.domain_fit" },
         [width,d.literal(n)?,d.put(.Input(0))?,d.put(.Input(1))?,fits])?
-    .Some(e.emit_recipe(d,h,[y,proof])?.term)
+    .Some(e.recipe_term(d,h,[y,proof])?)
 }
 
 fn Elab.bv_fit(mut e: Elab, y: u32, w: u64, supplied: Option<Typed> = .None) -> u32 fails { Diagnostic, oath.core.Refusal } {
+    if w == 0 || w > 64 { fail problem(e.at,"arithmetic","expected a word width from 1 to 64") }
     if supplied is .Some(v) { return e.bv_bound(v.ty,v.term,y,w)? ?? v.term }
     for i in 0..e.locals.len() {
         let domain = e.k.context[e.locals.len()-1-i]
@@ -140,6 +144,12 @@ fn Elab.bv_fit(mut e: Elab, y: u32, w: u64, supplied: Option<Typed> = .None) -> 
         if e.bv_bound(e.lift(domain,i.to_u32()+1)?,proof,y,w)? is .Some(h) { return h }
     }
     if (try e.spine(y)) is .Ok(op) {
+        if op.name == "words.band" && op.args.len() == 3 && e.slots.contains("invariants.mask_fits") {
+            let d = Recipe { at: e.at, limit: oath.core.MAX_NODES }
+            let ok = d.prove("num_bound",e.bv_num(op.args[2])?,w)?
+            let fit = d.use("invariants.mask_fits",[d.put(.Input(0))?,d.put(.Input(1))?,d.put(.Input(2))?,d.literal(w)?,ok])?
+            return e.recipe_term(d,fit,op.args)?
+        }
         if op.args.len() == 2 && op.name == "words.narrow" && e.word_number(op.args[0]) == .Some(w) {
             return e.lemma("words.narrow_fits",op.args)?
         }
@@ -157,7 +167,7 @@ fn Elab.bv_fit(mut e: Elab, y: u32, w: u64, supplied: Option<Typed> = .None) -> 
     fail problem(e.at,"arithmetic","expected Fits($w,input) or an explicit by_bv(bound)")
 }
 
-priv fn Elab.count_fold(mut e: Elab, tree: Syntax, at: Position, lhs: u32, rhs: Spine, args: Vec<u64>) -> Typed
+priv fn Elab.count_fold(mut e: Elab, tree: Syntax, at: Position, lhs: u32, rhs: Spine, args: Vec<u64>) -> u32
     fails { Diagnostic, oath.core.Refusal }
 {
     let bad = problem(at,"arithmetic","expected a full-range bit count or packed range weights")
@@ -201,41 +211,52 @@ priv fn Elab.count_fold(mut e: Elab, tree: Syntax, at: Position, lhs: u32, rhs: 
     let steps: Vec<Fold> = []
     while !e.matches(v,y,0,0,0)? {
         if steps.len() >= 6 { fail problem(at,"arithmetic","too many lane folds for a word") }
-        let step = e.fold(v,w)?
+        let shape = e.bv_stage(v)?
+        let step = e.fold(shape.value,w)?
+        if shape.path is .Some(proof) {
+            step.link = .Some(Path { carrier: e.k.emit(.Const(.Nat))?, left: v, right: shape.value, proof })
+        }
         steps.push(step)
         v = step.source
     }
     steps.reverse()
-    let fit = e.bv_fit(y,w,if args.len() == 0 { .None } else { .Some(e.lower(tree,args[0],.None)?) })?
+    let fit = if args.len() == 0 && (try e.spine(y)) is .Ok(op) && op.name == "suffix.saturate" &&
+        op.args.len() == 3 && e.word_number(op.args[0]) == .Some(w) {
+        e.lemma("invariants.saturated_fit",[op.args[0],op.args[1],op.args[2],e.bv_fit(op.args[1],w)?])?
+    } else { e.bv_fit(y,w,if args.len() == 0 { .None } else { .Some(e.lower(tree,args[0],.None)?) })? }
     let inputs: Vec<u32> = []
     let d = Recipe { at, limit: oath.core.MAX_NODES }
     let root = d.fold_count(mut inputs,steps,w,m,k,target,y,value,fit)?
-    e.emit_recipe(d,root,inputs)?
+    e.recipe_term(d,root,inputs)?
 }
 
 fn Elab.by_bv(mut e: Elab, tree: Syntax, at: Position, goal: Option<u32>, args: Vec<u64>) -> Typed
     fails { Diagnostic, oath.core.Refusal }
 {
-    let ty = goal ?? fail problem(at,"goal","`by_bv` needs an expected equality")
+    let ty = goal ?? fail problem(at,"goal","`by_bv` needs an expected equality or run")
+    if (try e.spine(ty)) is .Ok(run) && run.name is "loops.EqualRuns" | "loops.Returns" {
+        let term = e.bv_run(tree,at,run,args)?
+        return Typed { term, ty: e.k.infer(term,0)? }
+    }
     let eq = e.family(at,ty,.Id,3)?
-    let seen: Map<u32,Quoted> = Map.new()
+    let seen = WordView {}
+    if (try e.spine(eq[2])) is .Ok(target) && target.name == "suffix.saturate" {
+        seen.saturation = .Some(target.clone())
+    }
     let left = e.bv_quote(eq[1],mut seen,0)?
     let right = e.bv_quote(eq[2],mut seen,0)?
-    let root = if e.matches(left.value,right.value,0,0,0)? && args.len() == 0 {
-        let term = e.same_nat(left.value)?
-        Typed { term, ty: e.k.infer(term,0)? }
-    } else { e.bv_value(tree,at,left.value,right.value,args)? }
-    if left.path is .None && right.path is .None { return root }
-    let p = e.bv_trans(eq[1],left,Quoted { value: right.value, path: .Some(root.term) })?
+    let root = e.bv_value(tree,at,left.value,right.value,args)?
+    let p = e.bv_trans(eq[1],left,Quoted { value: right.value, path: .Some(root) })?
     let term = if right.path is .Some(r) {
         e.lemma("polynomial.agree",[eq[1],eq[2],right.value,e.bv_path(p)?,r])?
     } else { e.bv_path(p)? }
     Typed { term, ty: e.k.infer(term,0)? }
 }
 
-fn Elab.bv_value(mut e: Elab, tree: Syntax, at: Position, left: u32, right: u32, args: Vec<u64>) -> Typed
+fn Elab.bv_value(mut e: Elab, tree: Syntax, at: Position, left: u32, right: u32, args: Vec<u64>) -> u32
     fails { Diagnostic, oath.core.Refusal }
 {
+    if args.len() == 0 && e.matches(left,right,0,0,0)? { return e.same_nat(left)? }
     let rhs = e.spine(right)?
     if (try e.spine(left)) is .Ok(lhs) && lhs.name == "unsigned.remainder" {
         return e.mersenne(tree,at,lhs,rhs,args)?

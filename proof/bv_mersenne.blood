@@ -130,7 +130,7 @@ priv fn Recipe.gather(mut d: Recipe, c: DigitMask, src: Copies, product: u32, lo
     d.use("mersenne.exact_count",[masked,divisor,src.x,d.literal(lo)?,d.literal(len)?,d.less(len,c.modulus)?,out])?
 }
 
-fn Elab.mersenne(mut e: Elab, tree: Syntax, at: Position, lhs: Spine, rhs: Spine, args: Vec<u64>) -> Typed
+fn Elab.mersenne(mut e: Elab, tree: Syntax, at: Position, lhs: Spine, rhs: Spine, args: Vec<u64>) -> u32
     fails { Diagnostic, oath.core.Refusal }
 {
     let bad = problem(at,"arithmetic","expected a masked Mersenne digit sum or a disjoint product bit count")
@@ -151,7 +151,7 @@ fn Elab.mersenne(mut e: Elab, tree: Syntax, at: Position, lhs: Spine, rhs: Spine
         if n == 0 || n > (64+k-1)/k { fail bad }
         let c = DigitMask { width: w, bits: k, count: n, selection: m, modulus: divisor }
         let proof = d.masked_mod(c,d.input(mut inputs,op[1])?)?
-        return e.emit_recipe(d,proof,inputs)?
+        return e.recipe_term(d,proof,inputs)?
     }
     if goal.name != "suffix.bit_count" || goal.args.len() != 3 || m == 0 { fail bad }
     let lo = e.bv_num(goal.args[1])?
@@ -174,5 +174,5 @@ fn Elab.mersenne(mut e: Elab, tree: Syntax, at: Position, lhs: Spine, rhs: Spine
         let value = if reduced { d.use("unsigned.remainder",[count,d.literal(divisor)?])? } else { count }
         proof = d.use("mersenne.reverse_product",[d.literal(w)?,src.x,d.literal(by)?,d.literal(m)?,d.literal(divisor)?,value,proof])?
     }
-    e.emit_recipe(d,proof,inputs)?
+    e.recipe_term(d,proof,inputs)?
 }

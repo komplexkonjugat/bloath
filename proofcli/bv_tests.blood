@@ -55,6 +55,17 @@ test "shared word quotations require the original masks, shifts and input domain
     check_bv(mut quoted,[])?
 }
 
+test "a shared shift chain returns only inside its checked domain"
+    provide { std.sys.SystemFs }
+{
+    let good = "theorem spread(x: Nat, h: Holds(both(le(0,x),le(x,0xffffffffffffffff)))) ->
+        Returns(exact(saturate(64,x,2)),guard(le(x,capacity(64)),guard(lt(2,64),returned(
+            (fn(t: Nat) => bit_zip(either_bit,64,t,quotient(t,Succ(capacity(2)))))(
+                bit_zip(either_bit,64,x,quotient(x,Succ(capacity(1))))))))) { by_bv }"
+    let s = bv_sources("invariants",good)?
+    check_bv(mut s,[good.replace("lt(2,64)","lt(64,64)"),good.replace("capacity(2)","capacity(3)")])?
+}
+
 @timeout(secs: 120)
 test "doubling and packed horizontal reductions replay across word widths"
     provide { std.sys.SystemFs }

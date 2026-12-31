@@ -5,6 +5,11 @@ namespace oath.proof
 @derive(Copy)
 struct Quoted { value: u32, path: Option<u32> = .None }
 
+struct WordView {
+    seen: Map<u32,Quoted> = Map.new()
+    saturation: Option<Spine> = .None
+}
+
 fn Elab.bv_path(mut e: Elab, q: Quoted) -> u32 fails { oath.core.Refusal } {
     if q.path is .Some(p) { return p }
     e.same_nat(q.value)?
@@ -78,35 +83,69 @@ priv fn Elab.bv_alias(mut e: Elab, f: u32, a: u32, b: u32) -> Option<Quoted>
     .Some(Quoted { value, path: .Some(p) })
 }
 
-fn Elab.bv_quote(mut e: Elab, id: u32, mut seen: Map<u32,Quoted>, depth: u64) -> Quoted
+// Close a doubling step before substituting the shared result. The next
+// application then sees saturate(w,x,i), never two copies of the prefix.
+priv fn Elab.bv_window(mut e: Elab, id: u32, q: Quoted, target: Spine) -> Quoted
+    fails { Diagnostic, oath.core.Refusal }
+{
+    let .Ok(op) = try e.spine(q.value) else { return q }
+    if op.name != "words.bor" || op.args.len() != 3 || target.args.len() != 3 { return q }
+    let a = op.args
+    let w = target.args[0]
+    let x = target.args[1]
+    if !e.matches(w,a[0],0,0,0)? { return q }
+    let i = 0u64
+    if !e.matches(a[1],x,0,0,0)? {
+        let .Ok(prev) = try e.spine(a[1]) else { return q }
+        if prev.name != "suffix.saturate" || prev.args.len() != 3 ||
+            !e.matches(w,prev.args[0],0,0,0)? || !e.matches(x,prev.args[1],0,0,0)? { return q }
+        i = e.bv_num(prev.args[2])?
+    }
+    if i >= 64 || i >= e.bv_num(target.args[2])? || e.bv_shift(a[2],a[1])? != 1u64 << i {
+        fail problem(e.at,"arithmetic","expected a doubling shift")
+    }
+    let d = Recipe { at: e.at, limit: oath.core.MAX_NODES }
+    let (shift,p) = d.bv_radix(i,false)?
+    let t = d.put(.Input(2))?
+    let h = d.use("suffix.saturate_step",[d.put(.Input(0))?,d.put(.Input(1))?,d.literal(i)?,t,d.literal(shift)?,
+        d.put(.Refl(t))?,p])?
+    let proof = e.recipe_term(d,h,[w,x,a[1]])?
+    let count = e.k.emit(.Const(.Zero))?
+    for _i in 0..(i+1) { count = e.builtin(.Succ,[count])? }
+    let value = e.lemma("suffix.saturate",[w,x,count])?
+    e.bv_trans(id,q,Quoted { value, path: .Some(proof) })?
+}
+
+fn Elab.bv_quote(mut e: Elab, id: u32, mut view: WordView, depth: u64) -> Quoted
     fails { Diagnostic, oath.core.Refusal }
 {
     e.walk(depth)?
-    if seen.get_cloned(id) is .Some(q) { return q }
-    let q = e.bv_node(id,mut seen,depth+1)?
-    seen.insert(id,q)
+    if view.seen.get_cloned(id) is .Some(q) { return q }
+    let q = e.bv_node(id,mut view,depth+1)?
+    if view.saturation is .Some(target) { q = e.bv_window(id,q,target)? }
+    view.seen.insert(id,q)
     q
 }
 
-priv fn Elab.bv_node(mut e: Elab, id: u32, mut seen: Map<u32,Quoted>, depth: u64) -> Quoted
+priv fn Elab.bv_node(mut e: Elab, id: u32, mut view: WordView, depth: u64) -> Quoted
     fails { Diagnostic, oath.core.Refusal }
 {
     let same = Quoted { value: id }
     let .App { callee, argument } = e.k.at(id) else { return same }
     if e.k.at(callee) is .Lam { domain, body } {
         let scalar = e.k.at(domain) is .Const(.Nat)
-        let a = if scalar { e.bv_quote(argument,mut seen,depth)? } else { e.bv_operator(argument)? }
+        let a = if scalar { e.bv_quote(argument,mut view,depth)? } else { e.bv_operator(argument)? }
         let next = e.subst(body,a.value)?
-        let q = e.bv_quote(next,mut seen,depth)?
+        let q = e.bv_quote(next,mut view,depth)?
+        let nat = e.k.emit(.Const(.Nat))?
+        let beta = Quoted { value: next, path: .Some(e.bv_beta(callee,nat,a.value)?) }
+        let step = e.bv_trans(e.call(callee,a.value)?,beta,q)?
         if !scalar {
-            let nat = e.k.emit(.Const(.Nat))?
-            let beta = Quoted { value: next, path: .Some(e.bv_beta(callee,nat,a.value)?) }
-            let step = e.bv_trans(e.call(callee,a.value)?,beta,q)?
             let p = a.path ?? return step
             let eq = e.lemma("words.map_arg",[domain,nat,callee,argument,a.value,p])?
             return e.bv_trans(id,Quoted { value: e.call(callee,a.value)?, path: .Some(eq) },step)?
         }
-        let p = e.lemma("words.word_let",[callee,argument,a.value,q.value,e.bv_path(a)?,e.bv_path(q)?])?
+        let p = e.lemma("words.word_let",[callee,argument,a.value,q.value,e.bv_path(a)?,e.bv_path(step)?])?
         return Quoted { value: q.value, path: .Some(p) }
     }
     let .App { callee: f, argument: a } = e.k.at(callee) else { return same }
@@ -129,8 +168,8 @@ priv fn Elab.bv_node(mut e: Elab, id: u32, mut seen: Map<u32,Quoted>, depth: u64
     let step = if alias is .Some(v) { e.bv_trans(id,raw,v)? } else { raw }
     let .App { callee: fx, argument: y } = e.k.at(step.value) else { fail oath.core.Refusal.Malformed }
     let .App { callee: g, argument: x } = e.k.at(fx) else { fail oath.core.Refusal.Malformed }
-    let u = e.bv_quote(x,mut seen,depth)?
-    let v = e.bv_quote(y,mut seen,depth)?
+    let u = e.bv_quote(x,mut view,depth)?
+    let v = e.bv_quote(y,mut view,depth)?
     if u.path is .None && v.path is .None { return step }
     let nat = e.k.emit(.Const(.Nat))?
     let path = e.lemma("logic.map2",[nat,nat,nat,g,x,u.value,y,v.value,e.bv_path(u)?,e.bv_path(v)?])?
