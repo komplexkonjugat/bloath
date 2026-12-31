@@ -67,22 +67,46 @@ private def writeBundle (dir : FilePath) (target : String) (s : Source.Selection
     for (name,image) in images do IO.FS.writeBinFile (path / name) image
     if part == "bundle" then IO.FS.writeBinFile (path / "safety.plan") (raw plan)
 
-private def native (dir : FilePath) (c : Sample) (s : Source.Selection) (ws : List Nat)
-    (v : Pair) (plan : List Nat) : IO X64.Replay.Pin := do
+private def blood (cmd replay : String) (dir : FilePath) (args : Array String) :=
+  IO.Process.run {cmd,args,cwd := some dir,env := #[("OATH_REPLAY",some replay)]}
+
+private def proposal (cmd replay : String) (dir : FilePath) (name code : String) (ws : List Nat) :
+    IO (X64.Replay.Pin × List Nat) := do
+  let manifest := "Package { name: \"example\", ffi: Ffi { symbols: [\"" ++ name ++ "\"] } }\n"
+  let file := name ++ ".blood"
+  let s : Source.Selection := ⟨.linux64,⟨bytes "example",[bytes "example",bytes name]⟩,
+    [("package.blood",bytes manifest)],[(file,bytes code)]⟩
+  IO.FS.writeFile (dir / "package.blood") manifest
+  IO.FS.writeFile (dir / file) code
+  discard <| blood cmd replay dir #["goals",".",name,"--safety","--plan-out","plan"]
+  let host ← read (dir / "plan/original.bir")
+  let plan ← read (dir / "plan/safety.plan")
+  let v : Pair := ⟨host,host,[]⟩
+  discard <| blood cmd replay dir #["build",".","--release","--opt","3","-o","offer.so"]
   let offer := (← IO.FS.readBinFile (dir / "offer.so")).data
-  let pin : X64.Replay.Pin := ⟨s,[],c.name,ws,X64.Replay.compiler,none,⟨v,v⟩,X64.Replay.contract,
-    .llvm,offer,none⟩
+  return (⟨s,[],name,ws,X64.Replay.compiler,none,⟨v,v⟩,X64.Replay.contract,.llvm,offer,none⟩,plan)
+
+private def nativeGate (pin : X64.Replay.Pin) (plan : List Nat) :=
   let reader : X64.Replay.Reader := ⟨fun _ _ => none,fun _ _ => ""⟩
-  let gate := X64.Replay.sourceGate X64.Replay.composed reader pin (.safety ⟨plan,none⟩)
+  X64.Replay.sourceGate X64.Replay.composed reader pin (.safety ⟨plan,none⟩)
+
+private def nativeBundle (dir : FilePath) (p : X64.Replay.Pin) (plan : List Nat) : IO Unit := do
+  let route := if p.route = .llvm then "llvm" else "structural"
+  let bits := String.intercalate "," (p.widths.map toString)
+  let header := s!"native-ground-v1\ncompose\nexample:example.{p.symbol}\n{p.symbol}\n{bits}\n{route}\nsafety\npackage.blood\n{p.symbol}.blood\n"
+  let images := ("entry.so",ByteArray.mk p.file) :: p.declined.toList.map fun b => ("declined.so",ByteArray.mk b)
+  writeBundle dir "native" p.source (bytes header) p.toolchain p.installation
+    p.links.verified p.links.release plan images
+
+private def native (dir : FilePath) (c : Sample) (pin : X64.Replay.Pin) (plan : List Nat) :
+    IO X64.Replay.Pin := do
+  let gate := nativeGate pin plan
   let result := X64.LLVM.Fallback.build (X64.Replay.consumer pin X64FallbackExec.digest gate).source
     pin.key pin.offer
-  let (file,declined) ← selected c pin.key offer result
-  let route := if declined.isSome then "structural" else "llvm"
-  let bits := String.intercalate "," (ws.map toString)
-  let header := s!"native-ground-v1\ncompose\nexample:example.{c.name}\n{c.name}\n{bits}\n{route}\nsafety\npackage.blood\n{c.name}.blood\n"
-  let images := ("entry.so",ByteArray.mk file) :: declined.toList.map fun b => ("declined.so",ByteArray.mk b)
-  writeBundle dir "native" s (bytes header) pin.toolchain pin.installation v v plan images
-  return {pin with file,declined,route := c.expected}
+  let (file,declined) ← selected c pin.key pin.file result
+  let p := {pin with file,declined,route := c.expected}
+  nativeBundle dir p plan
+  return p
 
 private def web (dir : FilePath) (c : Sample) (s : Source.Selection) (ws : List Nat)
     (v : Pair) (plan : List Nat) : IO Wasm.Replay.Pin := do
@@ -155,28 +179,18 @@ private def changedShift (dir : FilePath) (replay : String) (a : X64.Replay.Pin)
 
 private def exercise (cmd replay : String) (c : Sample) : IO Unit := IO.FS.withTempDir fun tmp => do
   let dir ← IO.FS.realPath tmp
-  let manifest := "Package { name: \"example\", ffi: Ffi { symbols: [\"" ++ c.name ++ "\"] } }\n"
-  let file := c.name ++ ".blood"
-  let code := c.code
-  let s : Source.Selection := ⟨.linux64,⟨bytes "example",[bytes "example",bytes c.name]⟩,
-    [("package.blood",bytes manifest)],[(file,bytes code)]⟩
-  IO.FS.writeFile (dir / "package.blood") manifest
-  IO.FS.writeFile (dir / file) code
-  let blood := fun args => IO.Process.run {cmd,args,cwd := some dir,env := #[("OATH_REPLAY",some replay)]}
-  discard <| blood #["goals",".",c.name,"--safety","--plan-out","plan"]
-  let host ← read (dir / "plan/original.bir")
-  let plan ← read (dir / "plan/safety.plan")
   let ws := c.args.map fun _ => c.width
+  let (pin,plan) ← proposal cmd replay dir c.name c.code ws
+  let s := pin.source
+  let v := pin.links.verified
   let wrong := c.args.map fun _ => if c.width == 64 then 32 else 64
-  let v : Pair := ⟨host,host,[]⟩
-  require s!"{c.name}: wrong ABI" (!Wasm.Replay.checkCompose s host wrong &&
-    !X64.Replay.checkCompose s host wrong)
-  discard <| blood #["build",".","--release","--opt","3","-o","offer.so"]
-  discard <| blood #["build",".","--release","--opt","3","--target","wasm32-unknown-unknown",
+  require s!"{c.name}: wrong ABI" (!Wasm.Replay.checkCompose s v.original wrong &&
+    !X64.Replay.checkCompose s v.original wrong)
+  discard <| blood cmd replay dir #["build",".","--release","--opt","3","--target","wasm32-unknown-unknown",
     "--translation","--compare","web","--lto","off"]
-  let a ← native dir c s ws v plan
+  let a ← native dir c pin plan
   let b ← web dir c s ws v plan
-  let text ← blood #["build",".","-o","out","--json","--require-translation","x86_64",
+  let text ← blood cmd replay dir #["build",".","-o","out","--json","--require-translation","x86_64",
     "native-pin","native-bundle","--require-translation","wasm32","wasm-pin","wasm-bundle"]
   let report ← IO.ofExcept (Lean.Json.parse text)
   let receipt ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile (dir / "out/translation.json")))
