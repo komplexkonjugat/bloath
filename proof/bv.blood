@@ -130,7 +130,7 @@ priv fn Elab.bv_bound(mut e: Elab, domain: u32, proof: u32, y: u32, w: u64) -> O
     let d = Recipe { at: e.at, limit: oath.core.MAX_NODES }
     let width = d.literal(w)?
     let fits = d.use("digits.bound_fits",[width,d.literal(n)?,d.prove("num_bound",n,w)?])?
-    let h = d.use(if pair { "words.word_fit" } else { "words.domain_fit" },
+    let h = d.use(if pair { "radix.word_fit" } else { "radix.domain_fit" },
         [width,d.literal(n)?,d.put(.Input(0))?,d.put(.Input(1))?,fits])?
     .Some(e.recipe_term(d,h,[y,proof])?)
 }

@@ -20,7 +20,7 @@ fn Elab.bv_trans(mut e: Elab, source: u32, via: Quoted, last: Quoted) -> Quoted
 {
     let a = via.path ?? return last
     let b = last.path ?? return via
-    let path = e.lemma("words.word_eq",[source,via.value,last.value,a,b])?
+    let path = e.lemma("radix.word_eq",[source,via.value,last.value,a,b])?
     Quoted { value: last.value, path: .Some(path) }
 }
 
@@ -50,7 +50,7 @@ fn Elab.bv_beta(mut e: Elab, f: u32, result: u32, arg: u32) -> u32 fails { Diagn
     let .Lam { domain, body } = e.k.at(f) else { fail oath.core.Refusal.Malformed }
     let r = e.lift(result,1)?
     let p = e.builtin(.Refl,[r,body])?
-    let proof = e.lemma("words.beta_at",[e.lift(domain,1)?,r,e.lift(f,1)?,e.k.emit(.Var(0))?,body,p])?
+    let proof = e.lemma("radix.beta_at",[e.lift(domain,1)?,r,e.lift(f,1)?,e.k.emit(.Var(0))?,body,p])?
     e.call(e.k.emit(.Lam { domain, body: proof })?,arg)?
 }
 
@@ -62,8 +62,8 @@ priv fn Elab.bv_alias(mut e: Elab, f: u32, a: u32, b: u32) -> Option<Quoted>
         let .Ok(bit) = try e.spine(s.args[0]) else { return .None }
         if bit.args.len() != 0 { return .None }
         let (name,rule) = match bit.name {
-            "logic.both" | "machine.both" => ("words.band","words.and_zip")
-            "words.either_bit" => ("words.bor","words.or_zip")
+            "logic.both" | "machine.both" => ("words.band","radix.and_zip")
+            "words.either_bit" => ("words.bor","radix.or_zip")
             "normalize.diff_bit" => ("normalize.bxor","normalize.bxor_fold")
             "normalize.different" => ("normalize.bxor","normalize.xor_zip")
             _ => return .None
@@ -79,7 +79,7 @@ priv fn Elab.bv_alias(mut e: Elab, f: u32, a: u32, b: u32) -> Option<Quoted>
     let k = cap.args[0]
     let shift = s.name == "unsigned.quotient"
     let value = if shift { e.lemma("words.shr",[a,k])? } else { e.lemma("words.narrow",[k,a])? }
-    let p = e.lemma(if shift { "words.shr_zip" } else { "words.narrow_zip" },[a,k])?
+    let p = e.lemma(if shift { "radix.shr_zip" } else { "radix.narrow_zip" },[a,k])?
     .Some(Quoted { value, path: .Some(p) })
 }
 
@@ -142,10 +142,10 @@ priv fn Elab.bv_node(mut e: Elab, id: u32, mut view: WordView, depth: u64) -> Qu
         let step = e.bv_trans(e.call(callee,a.value)?,beta,q)?
         if !scalar {
             let p = a.path ?? return step
-            let eq = e.lemma("words.map_arg",[domain,nat,callee,argument,a.value,p])?
+            let eq = e.lemma("radix.map_arg",[domain,nat,callee,argument,a.value,p])?
             return e.bv_trans(id,Quoted { value: e.call(callee,a.value)?, path: .Some(eq) },step)?
         }
-        let p = e.lemma("words.word_let",[callee,argument,a.value,q.value,e.bv_path(a)?,e.bv_path(step)?])?
+        let p = e.lemma("radix.word_let",[callee,argument,a.value,q.value,e.bv_path(a)?,e.bv_path(step)?])?
         return Quoted { value: q.value, path: .Some(p) }
     }
     let .App { callee: f, argument: a } = e.k.at(callee) else { return same }
@@ -163,7 +163,7 @@ priv fn Elab.bv_node(mut e: Elab, id: u32, mut view: WordView, depth: u64) -> Qu
         let domain = e.k.infer(op.value,0)?
         let body = e.call(e.call(e.k.emit(.Var(0))?,e.lift(a,1)?)?,e.lift(b,1)?)?
         let apply = e.k.emit(.Lam { domain, body })?
-        raw.path = .Some(e.lemma("words.map_arg",[domain,e.k.emit(.Const(.Nat))?,apply,f,op.value,p])?)
+        raw.path = .Some(e.lemma("radix.map_arg",[domain,e.k.emit(.Const(.Nat))?,apply,f,op.value,p])?)
     }
     let step = if alias is .Some(v) { e.bv_trans(id,raw,v)? } else { raw }
     let .App { callee: fx, argument: y } = e.k.at(step.value) else { fail oath.core.Refusal.Malformed }

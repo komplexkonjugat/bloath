@@ -24,28 +24,6 @@ def either_bit(a: Bool, b: Bool) -> Bool { Choose(Bool,b,True,a) }
 def band(w: Nat, x: Nat, y: Nat) -> Nat { bit_zip(both,w,x,y) }
 def bor(w: Nat, x: Nat, y: Nat) -> Nat { bit_zip(either_bit,w,x,y) }
 
-// Convert with the width still abstract. This avoids unfolding the
-// bit fold when transporting an equality through a concrete word.
-theorem and_zip(w: Nat, a: Nat, b: Nat) -> bit_zip(both,w,a,b) == band(w,a,b) { refl }
-theorem or_zip(w: Nat, a: Nat, b: Nat) -> bit_zip(either_bit,w,a,b) == bor(w,a,b) { refl }
-theorem shr_zip(a: Nat, k: Nat) -> quotient(a,Succ(capacity(k))) == shr(a,k) { refl }
-theorem narrow_zip(a: Nat, k: Nat) -> remainder(a,Succ(capacity(k))) == narrow(k,a) { refl }
-theorem word_eq(a: Nat, b: Nat, c: Nat, p: a == b, q: b == c) -> a == c { trans(p,q) }
-theorem word_let(f: Nat -> Nat, a: Nat, b: Nat, c: Nat, p: a == b, q: f(b) == c) ->
-    f(a) == c { trans(cong(f,p),q) }
-theorem map_arg(A: Type, B: Type, f: A -> B, a: A, b: A, p: a == b) ->
-    f(a) == f(b) { cong(f,p) }
-theorem beta_at(A: Type, B: Type, f: A -> B, a: A, b: B, h: f(a) == b) -> f(a) == b { h }
-
-// A domain endpoint is useful only with an independent width bound.
-theorem word_fit(w: Nat, hi: Nat, x: Nat, h: And(Le(0,x),Le(x,hi)), bound: Fits(w,hi)) -> Fits(w,x) {
-    le_trans(x,hi,capacity(w),snd(h),bound)
-}
-theorem domain_fit(w: Nat, hi: Nat, x: Nat, h: Holds(both(le(0,x),le(x,hi))), bound: Fits(w,hi)) ->
-    Holds(le(x,capacity(w))) {
-    le_trans(x,hi,capacity(w),both_right(le(0,x),le(x,hi),h),bound)
-}
-
 theorem narrow_small(w: Nat, x: Nat, h: Lt(x,pow2(w))) -> narrow(w,x) == x {
     let d = Succ(capacity(w));
     snd(divmod_unique(x,d,0,x,refl,cong(fn(z: Nat) => z+x,mul_zero(d)),rewrite(capacity_power(w),Lt(x),h)))
