@@ -1,92 +1,9 @@
 import loops
+import normalize
 import invariants
 import mersenne
+derive scale
 
 attach entry := fn(x,h) =>
-    // The reference captures x and doubles the accumulator on exit.
-    let state = And(Nat,And(Nat,Nat));
-    let done = fn(w: Nat, b: Nat) => guard(le(b*2,capacity(w)),returned(b*2));
-    let step = fn(w: Nat, s: state, more: state -> Run) =>
-        let i = snd(snd(s));
-        let u = fst(s)+scan_bit(w,x,i);
-        branch(lt(i,fst(snd(s))),guard(le(i+1,capacity(w)),guard(lt(i,w),guard(le(u,capacity(w)),
-            more(pair(u,pair(fst(snd(s)),i+1)))))),done(w,fst(s)));
-    let loop = fn(w: Nat, k: Nat, i: Nat, b: Nat) => visits(state,step(w),k,pair(b,pair(8,i)));
-    let count = fn(w: Nat, y: Nat, k: Nat, i: Nat, b: Nat) =>
-        visits(scan_state,scan(w),k,pair(y,pair(b,pair(8,i))));
-    // Move the final multiplication past each guard of the library scan.
-    let scale = fn(w: Nat, t: Run) => guard(normal(t),done(w,value(t)));
-    let gate: forall(w: Nat, c: Bool, l: Run, r: Run) -> scale(w,l) == r -> scale(w,guard(c,l)) == guard(c,r) =
-        fn(w,c,l,r,p) => cases c { True(t) => rw(t,p) False(f) => rw(f,refl) };
-    let move: forall(w: Nat, y: Nat) -> (forall(i: Nat) -> Lt(i,8) -> scan_bit(w,y,i) == scan_bit(w,x,i)) ->
-        forall(k: Nat, i: Nat, b: Nat) -> scale(w,count(w,y,k,i,b)) == loop(w,k,i,b) =
-        fn(w,y,read,k) => induction k {
-            Zero => fn(_,_) => refl
-            Succ(j,ih) => fn(i,b) =>
-                let go = fn(u: Nat, t: Run) => guard(le(i+1,capacity(w)),guard(lt(i,w),guard(le(u,capacity(w)),t)));
-                let a = b+scan_bit(w,y,i);
-                let u = b+scan_bit(w,x,i);
-                let l = fn(v: Nat) => count(w,y,j,i+1,v);
-                let r = loop(w,j,i+1,u);
-                let pass: scale(w,branch(lt(i,8),go(a,l(a)),returned(b))) == branch(lt(i,8),go(u,r),done(w,b)) =
-                    cases lt(i,8) {
-                        True(t) => rw(t,read(i,t),
-                            gate(w,le(i+1,capacity(w)),guard(lt(i,w),guard(le(u,capacity(w)),l(u))),
-                                guard(lt(i,w),guard(le(u,capacity(w)),r)),
-                            gate(w,lt(i,w),guard(le(u,capacity(w)),l(u)),guard(le(u,capacity(w)),r),
-                            gate(w,le(u,capacity(w)),l(u),r,ih(i+1,u)))))
-                        False(f) => rw(f,refl)
-                    };
-                pass
-        };
-    let result = fn(w: Nat, y: Nat, n: Nat, ok: Fits(w,n*2),
-        read: forall(i: Nat) -> Lt(i,8) -> scan_bit(w,y,i) == scan_bit(w,x,i),
-        p: Finite(exact(n),fn(k) => count(w,y,k,0,0))) =>
-        let t = count(w,y,fst(p),0,0);
-        let on: normal(t) == True = fst(snd(p));
-        let val: value(t) == n = snd(snd(p));
-        let out: Returns(exact(n*2),guard(normal(t),done(w,value(t)))) =
-            rw(on,val,return_fit(exact(n*2),w,n*2,returned(n*2),ok,pair(refl,refl)));
-        return_beta(exact(n*2),loop(w,fst(p),0,0),scale(w,t),symm(move(w,y,read,fst(p),0,0)),out);
-    // The product fits even at 255. The doubled bit count is at most 16.
-    let m = fn(z: Nat) => z*0x1008040201;
-    let fast = fn(w: Nat, z: Nat) => guard(le(m(z),capacity(64)),
-        guard(lt(0,31),done(64,remainder(band(w,z*0x1008040201,0x10042108421),31))));
-    let right: forall(z: Nat) -> Le(z,255) ->
-        remainder(band(64,z*0x1008040201,0x10042108421),31) == bit_count(z,0,8) ->
-        Returns(exact(bit_count(z,0,8)*2),fast(64,z)) = fn(z,small,tally) =>
-        let safe = scaled_bound(64,z,255,0x1008040201,17557759065855,small,
-            num_mul(255,0x1008040201),num_bound(17557759065855,64));
-        let full = bit_count(z,0,8);
-        let twice_ok = scaled_bound(64,full,8,2,16,count_bound(z,8,0),refl,num_bound(16,64));
-        let ans = exact(full*2);
-        let c = remainder(band(64,z*0x1008040201,0x10042108421),31);
-        return_at(ans,fast(64,z),return_fit(ans,64,m(z),guard(lt(0,31),done(64,c)),safe,
-            visit_guard(ans,lt(0,31),done(64,c),refl,
-            align(fn(t) => Returns(ans,done(64,t)),c,full,tally,
-                return_fit(ans,64,full*2,returned(full*2),twice_ok,pair(refl,refl))))));
-    // The scan reads exactly the bits preserved by the low-byte mask.
-    let y = band(64,x,255);
-    let mask: 255 == capacity(8) = symm(ones_more(7,127,ones_more(6,63,ones_more(5,31,refl))));
-    let width = word_eq(64,64,8+56,refl,refl);
-    let low = trans(cong(band(64,x),mask),
-        cong(fn(w: Nat) => band(w,x,capacity(8)),width),mask_low(8,56,x));
-    let digit = fn(i: Nat, p: Lt(i,8)) => trans(scan_read(64,y,i,refl),
-        cong(fn(t: Bool) => Choose(Nat,t,1,0),trans(cong(bit_at(i),low),narrow_bit(8,x,i,p))),
-        symm(scan_read(64,x,i,refl)));
-    let scan_ok = scan_count(64,y,8,refl);
-    let finish = scaled_bound(64,bit_count(y,0,8),8,2,16,count_bound(y,8,0),refl,num_bound(16,64));
-    let rhs = fn(f: Nat -> Nat -> Nat) => (fn(p: Nat) => (fn(q: Nat) =>
-        guard(le(p,capacity(64)),guard(lt(0,31),guard(le(q,capacity(64)),returned(q)))))
-        (remainder(f(p,0x10042108421),31)*2))(f(x,255)*0x1008040201);
-    let bridge = fn(w: Nat) => beta_at(Nat -> Nat -> Nat,Run,rhs,bit_zip(both,w),fast(w,band(w,x,255)),refl);
-    let r = rhs(bit_zip(both,64));
-    let ans = exact(bit_count(y,0,8)*2);
     rw(in_domain64(x,h),band_fold(64),
-        (fn(bits: forall(z: Nat) -> Fits(8,z) ->
-            remainder(band(64,z*0x1008040201,0x10042108421),31) == bit_count(z,0,8)) =>
-            agree_runs(bit_count(y,0,8)*2,fn(k) => visits(state,step(64),k,pair(0,pair(8,0))),guard(True,r),
-                pair(fst(scan_ok),result(64,y,bit_count(y,0,8),finish,digit,scan_ok)),
-                visit_guard(ans,True,r,refl,return_beta(ans,r,fast(64,y),bridge(64),
-                    right(y,mask_le(64,x,255),bits(y,mask_fits(64,x,255,8,num_bound(255,8))))))))
-        (fn(z,fit) => by_bv))
+        by_bv(scaled_scan(64,x,8,56,255,2,refl,by_word,by_word)))
