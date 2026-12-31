@@ -1,0 +1,8 @@
+import loops
+import invariants
+
+attach entry := fn(x,h) =>
+    let fit = in_domain64(x,h);
+    let run = fn(k: Nat) => visits(And(Nat,Nat),halve(64),k,pair(x,0));
+    let ok = halving_count(64,x,6,fit,refl);
+    rw(fit,substitute(bit_count(saturate(64,x,6),0,64),run,run,ok,ok))
