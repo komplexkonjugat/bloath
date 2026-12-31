@@ -2,6 +2,7 @@ import Oath.Rewrite
 
 namespace Oath
 open Term
+open BIR.Wire (itemAt)
 
 set_option backward.match.sparseCases false
 
@@ -59,7 +60,7 @@ private def weakSpine (E : Env) (v : Valid E) : Nat → (t : Term) → Run (Batc
   | 0, _ => failure
   | d+1, .glob i => do
     tick
-    match e : E[i]? with
+    match e : itemAt E i with
     | none => failure
     | some b =>
       if h : b.transparent then
@@ -251,7 +252,7 @@ theorem spine_sound {D : Defs} {rules : Rules D} {t : Term} {b left}
   | succ d => exact drive_sound (next := visit rules (spine rules d)) (h := Red.refl) ok
 
 private def lookup (E : Env) (v : Valid E) (i : Nat) : Eval (Head (defs E) (glob i)) := do
-  match e : E[i]? with
+  match e : itemAt E i with
   | none => refuse .malformed "global"
   | some b =>
     if h : b.transparent then

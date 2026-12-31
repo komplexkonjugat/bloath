@@ -7,6 +7,7 @@ import Oath.Primitives
    induction over the ordered prefix, including all earlier conversions. -/
 namespace Oath
 open Term
+open BIR.Wire (itemAt)
 namespace Model
 variable {D : Defs} {E : Env} {Γ : Ctx}
 
@@ -14,10 +15,10 @@ def Locals (D : Defs) (Γ : Ctx) (σ : Nat → Term) :=
   ∀ ⦃i A⦄, Lookup Γ i A → Has D (σ i) (sub σ A)
 
 def Globals (D : Defs) (E : Env) :=
-  ∀ ⦃i : Nat⦄ ⦃b : Binding⦄, E[i]? = some b → Has D (glob i) b.ty
+  ∀ ⦃i : Nat⦄ ⦃b : Binding⦄, itemAt E i = some b → Has D (glob i) b.ty
 
 def Includes (D : Defs) (E : Env) :=
-  ∀ ⦃i : Nat⦄ ⦃b : Binding⦄, E[i]? = some b → D i = some b.body
+  ∀ ⦃i : Nat⦄ ⦃b : Binding⦄, itemAt E i = some b → D i = some b.body
 
 theorem Locals.push (s : Locals D Γ σ) (v : Has D x (sub σ A)) :
     Locals D (A :: Γ) (push x σ) := by
@@ -58,7 +59,7 @@ theorem fundamental (env : Globals D E) (ext : Extends (defs E) D) (s : Locals D
 
 theorem Includes.extend (p : Includes D E) : Extends (defs E) D := by
   intro i t h
-  cases e : E[i]? with
+  cases e : itemAt E i with
   | none => simp [defs, e] at h
   | some b =>
     simp [defs, e] at h
@@ -71,28 +72,28 @@ theorem inhabit (g : Globals D E) (e : Includes D E) (h : Ty E [] t A) : Has D t
 
 theorem globals (v : Valid E) (p : Includes D E) : Globals D E := by
   induction v with
-  | start => intro i b h; simp at h
+  | start => intro i b h; contradiction
   | @extend E b _ c ih =>
     have inc : Includes D E := by
       intro i d get
       apply p
-      rw [List.getElem?_append_left (index_bound get)]
+      rw [Index.left (index_bound get)]
       exact get
     have g := ih inc
     intro i d get
     by_cases h : i < E.length
-    · rw [List.getElem?_append_left h] at get
+    · rw [Index.left h] at get
       exact g get
     · have lt := index_bound get
-      simp at lt
+      rw [List.length_append,List.length_singleton] at lt
       have eq : i = E.length := Nat.le_antisymm (Nat.le_of_lt_succ lt) (Nat.le_of_not_lt h)
       have body := p get
       subst i
-      simp at get
-      subst d
+      rw [Index.last] at get
+      cases get
       exact (inhabit g inc c.2).change (Conv.ofPar (.delta body c.2.closed)).symm
 
-def interpretation (E : Env) : Defs := fun i => E[i]?.map Binding.body
+def interpretation (E : Env) : Defs := fun i => (itemAt E i).map Binding.body
 
 theorem sound (v : Valid E) (h : Ty E [] t A) : Has (interpretation E) t A := by
   have p : Includes (interpretation E) E := by
