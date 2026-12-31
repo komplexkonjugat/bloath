@@ -1,0 +1,35 @@
+namespace oath_kernel
+
+priv fn compare_cases(cases: Vec<GraphCase>) needs { std.r#test.Asserts } {
+    for c in cases {
+        let got = check_graph(c.budget, c.input.pin.view_of(), c.input.proof.view_of())
+        std.r#test.assert_eq(c.name, got, c.expected)
+    }
+}
+
+test "Graph sampled VCs, exact ticks, diamond and seventy qualified leaves" {
+    compare_cases(sample_cases()?)
+}
+
+test "Graph relative ports, scope, complete postorder and export binding" {
+    compare_cases(routing_cases()?)
+}
+
+test "Graph counts, malformed headers, truncation and exact stream ends" {
+    compare_cases(wire_cases()?)
+}
+
+test "Graph local masks, proof boundary and descriptor correspondence" {
+    compare_cases(dictionary_cases()?)
+}
+
+test "Graph depth, module and edge limits" {
+    compare_cases(scope_cases()?)
+}
+
+test "Graph local row cap" { compare_cases([size_case(0)?]) }
+test "Graph local row excess" { compare_cases([size_case(1)?]) }
+test "Graph full graph and high IDs" { compare_cases([size_case(2)?]) }
+test "Graph aggregate row excess" { compare_cases([size_case(3)?]) }
+test "Graph frame excess" { compare_cases([size_case(4)?]) }
+test "Graph combined byte excess" { compare_cases([size_case(5)?]) }

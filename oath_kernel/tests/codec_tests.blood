@@ -1,0 +1,93 @@
+namespace oath_kernel
+
+fn compact_sample(version: u8, a: GraphInput) -> Streams {
+    pack_graph(version, WORK_CAP, a.pin.view_of(), a.proof.view_of())
+        .unwrap_or(Streams { pin: [], proof: [] })
+}
+
+priv fn round_trip(version: u8, a: GraphInput, ticks: u64, expected: GraphVerdict) -> bool {
+    let b = compact_sample(version, a)
+    if b.pin.len() == 0 || b.pin[0] != version { return false }
+    let .Some(r) = reserve_graph(ticks, b.pin.view_of(), b.proof.view_of()) else { return false }
+    if r.ticks != ticks || r.pin_bytes != a.pin.len() || r.proof_bytes != a.proof.len() { return false }
+    let .Some(x) = expand_graph(ticks, b.pin.view_of(), b.proof.view_of()) else { return false }
+    x.pin == a.pin && x.proof == a.proof &&
+        pack_graph(version, ticks, x.pin.view_of(), x.proof.view_of()) == .Some(b.clone()) &&
+        check_compact(ticks, a.pin.view_of(), b.pin.view_of(), b.proof.view_of()) == expected &&
+        expand_graph(ticks - 1, b.pin.view_of(), b.proof.view_of()) == .None
+}
+
+test "C and D preserve the exact Advance and valid_id_step streams and prices" {
+    let a = sample_advance()?
+    let v = sample_valid_id_opt3()?
+    for version in [CODEC_C, CODEC_D] {
+        assert round_trip(version, a, 72, .Accepted([]))
+        assert round_trip(version, v, 5613, .Accepted([]))
+        let b = compact_sample(version, a)
+        assert check_compact(72, v.pin.view_of(), b.pin.view_of(), b.proof.view_of()) == .Refused
+    }
+}
+
+test "C and D preserve the grant mask, links and residual order" {
+    let a = advance_two_slots(sample_advance()?)
+    for version in [CODEC_C, CODEC_D] {
+        assert round_trip(version, a, 2408, .Accepted([expected_leaf(0, 0, 1, 13),
+            expected_leaf(0, 63, 1, 13)]))
+        assert round_trip(version, sample_diamond_3_leaves()?, 4682, .Accepted(diamond_leaves()))
+    }
+}
+
+test "D uses minimal groups at both width changes and the u16 limit" {
+    let a = sample_advance()?
+    a.proof = [1, 0, 69]
+    for x in [0u16, 127, 128, 16383, 16384, 65535] { a.proof.push_u16_le(x) }
+    let c = compact_sample(CODEC_C, a)
+    let d = compact_sample(CODEC_D, a)
+    assert c.proof == a.proof
+    assert d.proof == [1, 0, 69, 0, 127, 128, 1, 255, 127, 128, 128, 1, 255, 255, 3]
+    for b in [move c, move d] {
+        assert expand_graph(34, b.pin.view_of(), b.proof.view_of()) ==
+            .Some(Streams { pin: a.pin.clone(), proof: a.proof.clone() })
+        // A well-framed row is still not a valid proof of this goal.
+        assert check_compact(34, a.pin.view_of(), b.pin.view_of(), b.proof.view_of()) == .Refused
+    }
+}
+
+test "D rejects overflow, continuation after group three, truncation and overlong forms" {
+    let b = compact_sample(CODEC_D, sample_advance()?)
+    let bad: Vec<Vec<u8>> = [[128, 128, 4], [128, 128, 128, 1], [128], [255, 128],
+        [128, 0], [255, 0], [128, 129, 0]]
+    for value in bad {
+        let proof: Vec<u8> = [1, 0, 31]
+        proof.append_copy(value)
+        assert expand_graph(72, b.pin.view_of(), proof.view_of()) == .None
+    }
+}
+
+test "Both transports reject hidden fields, unknown tags and opcodes and extra data" {
+    let a = sample_advance()?
+    assert pack_graph(44, 72, a.pin.view_of(), a.proof.view_of()) == .None
+    for version in [CODEC_C, CODEC_D] {
+        let b = compact_sample(version, a)
+        let hidden = a.clone()
+        hidden.pin[17] = 1
+        assert pack_graph(version, 72, hidden.pin.view_of(), hidden.proof.view_of()) == .None
+        hidden = a.clone()
+        hidden.proof[508] = 1
+        assert pack_graph(version, 72, hidden.pin.view_of(), hidden.proof.view_of()) == .None
+        let tail = b.clone()
+        tail.proof.push(0)
+        assert expand_graph(72, tail.pin.view_of(), tail.proof.view_of()) == .None
+        tail = b.clone()
+        tail.pin.push(0)
+        assert expand_graph(72, tail.pin.view_of(), tail.proof.view_of()) == .None
+        tail = b.clone()
+        tail.pin[0] = 44
+        assert expand_graph(72, tail.pin.view_of(), tail.proof.view_of()) == .None
+        tail = b.clone()
+        tail.proof[2] = 42
+        assert expand_graph(72, tail.pin.view_of(), tail.proof.view_of()) == .None
+        assert expand_graph(0, b.pin.view_of(), b.proof.view_of()) == .None
+        assert expand_graph(WORK_CAP + 1, b.pin.view_of(), b.proof.view_of()) == .None
+    }
+}
