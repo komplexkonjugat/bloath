@@ -1,0 +1,102 @@
+/// Replay the word fragment of the v2 safety plan. The source reader
+/// fixes the layout, code and ordered sites. Evaluate every instruction
+/// over the full ABI domain; annotations never restrict an input.
+namespace e2ev
+
+priv fn word_plan(s: Subject, data: [u8], sites: [u64], inferred: bool) fails { Refusal } {
+    let r = Reader { stage: .Bir, end: data.len }
+    let cells = s.slots.len()+s.regs.len()
+    let width = s.input
+    want(mut r,data,2)?
+    count_is(mut r,data,s.slots.len())?
+    count_is(mut r,data,cells)?
+    for _ in 0..cells {
+        want(mut r,data,0)?
+        count_is(mut r,data,width)?
+        zeros(mut r,data,2)?
+    }
+    want(mut r,data,if inferred { 1 } else { 0 })?
+    count_is(mut r,data,1)?
+    count_is(mut r,data,cells)?
+    // Exactly one initialized parameter; no hidden difference facts.
+    want(mut r,data,1)?
+    want(mut r,data,0)?
+    require(r,data,leb(mut r,data,64,false)? == mask(width),"restricted parameter")?
+    zeros(mut r,data,(cells-1)*3+1)?
+    let b = s.blocks[0]
+    count_is(mut r,data,1)?
+    count_is(mut r,data,b.rows.len())?
+    let g = new_dag()
+    let state = SourceState { slots: Vec.filled(s.slots.len(),Word { bits: [] }),
+        regs: Vec.filled(s.regs.len(),Word { bits: [] }) }
+    abi_inputs(mut g,mut state,s)?
+    for i in b.rows {
+        want(mut r,data,1)?
+        let lo = leb(mut r,data,64,false)?
+        let hi = leb(mut r,data,64,false)?
+        source_step(mut g,mut state,s,i)?
+        let value = if i.op == 35 { state.slots[i.dst].clone() } else { state.regs[i.dst].clone() }
+        if lo > hi || hi > mask(width) || value.bits.len() != width ||
+            compare(mut g,23,value,literal(lo,width))? != 0 ||
+            compare(mut g,25,value,literal(hi,width))? != 0 { fail stop(g,"unsound plan interval") }
+    }
+    count_is(mut r,data,sites.len)?
+    for pc in sites {
+        count_is(mut r,data,0)?
+        count_is(mut r,data,pc)?
+    }
+    finish(r,data)?
+}
+
+priv fn authorize(s: Subject, guards: Guards, primary: [u8], extra: Option<Vec<u8>>) fails { Refusal } {
+    let inferred = guards.inferred.len() != 0
+    if guards.checked.len() == 0 {
+        word_plan(s,primary,guards.inferred,inferred)?
+    } else {
+        word_plan(s,primary,guards.checked,false)?
+        if inferred {
+            let plan = extra ?? fail ground_error("missing inferred plan")
+            word_plan(s,plan,guards.inferred,true)?
+            return
+        }
+    }
+    if extra.is_some() { fail ground_error("unexpected inferred plan") }
+}
+
+// For this fragment the two Linux/Web library envelopes differ only
+// in their two target strings. Compare every remaining byte, including
+// declaration identities, effects, ownership, locations and names.
+priv fn declarations(data: [u8], s: Subject) -> u64 fails { Refusal } {
+    let r = Reader { stage: .Bir, at: s.export_at, end: data.len }
+    let _ = text(mut r,data)?
+    let _ = text(mut r,data)?
+    r.at
+}
+
+priv fn word_links(host: [u8], edited: [u8], release: [u8], optimized: [u8],
+                   s: Subject, web: bool, sites: [u64], batch: str) fails { Refusal } {
+    let t = decode_bir(release)?
+    let bad = ground_error("release link or physical edits")
+    if t.platform != (if web { WEB } else { LINUX }) || t.abi != 2 || t.symbol != s.symbol { fail bad }
+    let a = declarations(host,s)?
+    let b = declarations(release,t)?
+    if !std.bytes.eq(host[a..],release[b..]) { fail bad }
+    let candidate = host.to_vec()
+    let target = release.to_vec()
+    let expected = ""
+    for pc in sites {
+        let i = s.blocks[0].rows[pc]
+        // Read past the variable-width register and type indices.
+        let r = Reader { stage: .Bir, at: i.at, end: host.len }
+        want(mut r,host,5)?
+        count_is(mut r,host,i.dst)?
+        let _ = uint(mut r,host)?
+        let pos = r.at
+        want(mut r,host,i.tag)?
+        let next = if i.tag <= 4 { i.tag+27 } else { i.tag+20 }
+        candidate[pos] = next.to_u8()
+        target[b+(pos-a)] = next.to_u8()
+        expected.push("0.0.$pc\n")
+    }
+    if expected != batch || !std.bytes.eq(candidate,edited) || !std.bytes.eq(target,optimized) { fail bad }
+}

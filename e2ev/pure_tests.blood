@@ -231,3 +231,33 @@ test "is_gif guards the last byte and packed_nibble reads only active payloads" 
     state.regs[0] = literal(11,8)
     assert constant(option_value(g, state, row)?) == .Some(267)
 }
+
+@tag("pure")
+test "run_start binds the original source, plan intervals and exact edit inventory" {
+    let bytes = fixture_hex([
+        "4249520121187838365f36342d756e6b6e6f776e2d6c696e75782d676e75020000000000020972756e5f737461727418",
+        "7838365f36342d756e6b6e6f776e2d6c696e75782d676e750100c4eebfa4c2e4caa1d101e2bc9deb989ccbcb93018ec4",
+        "a6dfdaccdbcaf101ec8c808bf8e8d4ef8d010200020200000000000000010001a001b201030000000000000100000100",
+        "0101030000000000000000000000000000000000000001066c6f63616c30000100010100066c6f63616c300102010000",
+        "000301010101000262300300010200000202ffff03000001020100000001012201000000000001000502010901000000",
+        "0302010000000000000000010972756e5f7374617274ff00000101010003000000000000000103000000000000010002",
+        "0100000100196578616d706c653a6578616d706c652e72756e5f7374617274000100000000"
+    ])
+    let plan = fixture_hex(["020104002000000020000000200000002000000001040100ffffffff0f00000000000000000000",
+        "010301ffff03ffff030100ffffffff0f0100ffff0300"])
+    let source = "namespace example\n@oath\n@export(\"run_start\")\npub fn run_start(r: u32) -> u32 {\n    r & 0xffffu32\n}\n"
+    let s = decode_bir(bytes)?
+    let guards = bind_word(s,"example","example.run_start",source)?
+    authorize(s,guards,plan,.None)?
+    word_links(bytes,bytes,bytes,bytes,s,false,guards.checked,"")?
+    assert (try bind_word(s,"example","example.run_start",source.replace("&","|"))).is_err()
+    assert (try bind_word(s,"example","example.run_start",source.replace("ffff","fffe"))).is_err()
+    assert (try authorize(s,guards,plan,.Some(plan.clone()))).is_err()
+    for at in [4u64,24,plan.len()-4,plan.len()-1] {
+        let changed = plan.clone()
+        changed[at] ^= 1
+        assert (try authorize(s,guards,changed,.None)).is_err()
+    }
+    assert (try word_links(bytes,bytes,bytes,bytes,s,true,guards.checked,"")).is_err()
+    assert (try word_links(bytes,bytes,bytes,bytes,s,false,guards.checked,"0.0.2\n")).is_err()
+}

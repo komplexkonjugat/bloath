@@ -42,6 +42,14 @@ exit_code: coreyhaines31/blood-email-auth at 95643d0, src/checks.blood:61-65
 The exported record has only the three fields observed by this function.
 Copyright (c) 2026 Corey Haines
 
+run_start: nicosuave/iceblood at 8d16cc6, pkg/bitmap/container.blood:85-87
+Copyright (c) 2026 Nico Ritschel
+
+xorshift_next: ks250206/blood-poc at 25cddc9,
+projects/lang-bench/langs/blood/native/main.blood:6-11
+Use checked shifts and commute the XOR operands to match LLVM evaluation order.
+Copyright (c) 2026 ks250206
+
 MIT License
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
