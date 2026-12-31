@@ -50,7 +50,7 @@ fn library_digest(name: str) -> Option<str> {
         "radix" => "6e378af1ade8655666d2ebfc0f8ee2f0dfe25ef9c8d6f8357b9baaf539727da2"
         "recurrence" => "f14c63c2042f7a50c6061220ae844ef89cbba76bad8eff9f0c5f17907f9fbe5d"
         "recursion" => "dab3d84729ada884f695d20f1426176056e21dc09bc789bd8b162361f3f18993"
-        "reduction" => "f147fc3418632f53194ac84257a9a515eb6205e0c9b6ff8602bf501371880a13"
+        "reduction" => "11cef5e0c039a90c6b299eca191b558d5ea525046329b4edbd824109e8726c04"
         "run" => "d4f630f8c5f15564ab2915e1d8bf65c84020a8fc2ffc3b2ee1b1d3480ae5ab55"
         "search" => "5847887a85ebdd31cd3517a83af5320660725ea9d81bc2bd6a01a568eeb0b1e3"
         "sequences" => "dfd29d0ee94571eb0f2cd536f733d2780fbb6dcf3035078f25a9a5fdd369f559"

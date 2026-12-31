@@ -3,17 +3,24 @@
 namespace oath.proof
 
 priv fn Recipe.stripe(mut d: Recipe, k: u64, n: u64, expected: u64) -> u32 fails { Diagnostic } {
-    // Called with 2*k*n <= 64. Each multiplication shifts one more field.
-    let (r,p) = d.bv_radix(k,false)?
-    let (a,q) = d.bv_radix(k,true)?
+    // Called with 2*k*n <= 64. The prefix always fits before appending
+    // one more zero or one digit.
     let u = 0u64
     let h = d.put(.Refl(d.num(0)?))?
     for i in 0..n {
-        let v = r*u
-        let t = r*v
-        h = d.use("reduction.stripe_step",[d.literal(k)?,d.literal(i)?,d.num(r)?,d.num(a)?,
-            d.num(u)?,d.num(v)?,d.num(t)?,d.num(t+a)?,p,q,d.product(r,u)?,d.product(r,v)?,d.plus(t,a)?,h])?
-        u = t+a
+        let x = d.num(u)?
+        let p = d.use("reduction.empty_field",[x])?
+        for j in 0..k {
+            p = d.use("reduction.zeros",[d.literal(j)?,x,d.num(u)?,p])?
+            u *= 2
+        }
+        let y = d.num(u)?
+        let q = d.use("reduction.empty_ones",[y])?
+        for j in 0..k {
+            q = d.use("reduction.ones",[d.literal(j)?,y,d.num(u)?,q])?
+            u = u*2+1
+        }
+        h = d.use("reduction.stripe_digits",[d.literal(k)?,d.literal(i)?,x,y,d.num(u)?,p,q,h])?
     }
     if u != expected { fail problem(d.at,"arithmetic","expected alternating $k-bit fields (mask $u)") }
     h
