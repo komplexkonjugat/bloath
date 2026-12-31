@@ -178,14 +178,6 @@ def numeric : SourceStage where
       rw [eq]
       exact eventually_map (by rintro _ ⟨_,_,_,rfl⟩; exact ⟨_,_,_,rfl⟩) (sim (lanes x) world).1
 
--- The word ABI requires a result relation on every bit pattern. Use
--- the numbered reading even for a scalar plan. Aggregate and indexed
--- readings need a separate Defined proof and cannot pass this adapter.
-private def wordPlan (ws : List Nat) : Compose.Plan → Bool
-  | .scalar _ _ d | .control d => decide (sizes d.body.params = ws)
-  | .numeric f _ => f.params.all (·.ty.scalar) && decide (f.params.map (·.ty.width) = ws)
-  | _ => false
-
 private def invocation {α : Type} (a : Words → Compose.Invocation α) : Model :=
   ⟨fun x => (a x).post,fun x => (a x).finite ∨ ∃ o, (a x).results o⟩
 
@@ -211,24 +203,13 @@ def Composed (s : Selection) (m : V31.Module) (a : Model) : Prop :=
     | .numeric f _ => a = invocation (fun x => Compose.numeric m.entry f (lanes x) world)
     | _ => False
 
-def checkCompose (s : Selection) (wire ws : List Nat) :=
-  (V31.decodeModule wire).any fun m =>
-    Compose.routes.any fun r => (Compose.recover s m r).any fun p =>
-      wordPlan ws p && Compose.validates m p
+def checkCompose (s : Selection) (wire ws : List Nat) := Compose.checkWords s wire ws
 
 theorem composed_sound (ok : checkCompose s wire ws = true) (read : V31.decodeModule wire = some m) :
     Compose.stage s wire [] = true ∧ ∃ a, Composed s m a ∧ Simulation m ws a := by
-  unfold checkCompose at ok
-  rw [read,Option.any_some] at ok
-  obtain ⟨r,mem,hit⟩ := List.any_eq_true.mp ok
-  obtain ⟨p,found,pass⟩ := (Option.any_eq_true ..).mp hit
-  obtain ⟨abi,valid⟩ := Bool.and_eq_true_iff.mp pass
-  have binds : Compose.Binds s m p := ⟨r,found⟩
-  have refines : Compose.Refines m p m.image.code := Compose.refinement binds valid
-  constructor
-  · exact Bool.and_eq_true_iff.mpr ⟨rfl,(Option.any_eq_true ..).mpr ⟨m,read,
-      List.any_eq_true.mpr ⟨r,mem,(Option.any_eq_true ..).mpr ⟨p,found,valid⟩⟩⟩⟩
-  · cases p with
+  obtain ⟨stage,p,binds,refines,abi⟩ := Compose.words_checked ok read
+  refine ⟨stage,?_⟩
+  cases p with
     | scalar _ _ d | control d =>
       cases of_decide_eq_true (show decide (sizes d.body.params = ws) = true from abi)
       refine ⟨_,⟨_,binds,refines,rfl⟩,simulate (a := fun x => Compose.control m d x world)
