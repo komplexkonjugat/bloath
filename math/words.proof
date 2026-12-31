@@ -33,6 +33,9 @@ theorem narrow_zip(a: Nat, k: Nat) -> remainder(a,Succ(capacity(k))) == narrow(k
 theorem word_eq(a: Nat, b: Nat, c: Nat, p: a == b, q: b == c) -> a == c { trans(p,q) }
 theorem word_let(f: Nat -> Nat, a: Nat, b: Nat, c: Nat, p: a == b, q: f(b) == c) ->
     f(a) == c { trans(cong(f,p),q) }
+theorem map_arg(A: Type, B: Type, f: A -> B, a: A, b: A, p: a == b) ->
+    f(a) == f(b) { cong(f,p) }
+theorem beta_at(A: Type, B: Type, f: A -> B, a: A, b: B, h: f(a) == b) -> f(a) == b { h }
 
 // A domain endpoint is useful only with an independent width bound.
 theorem word_fit(w: Nat, hi: Nat, x: Nat, h: And(Le(0,x),Le(x,hi)), bound: Fits(w,hi)) -> Fits(w,x) {

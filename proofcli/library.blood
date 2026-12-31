@@ -63,7 +63,7 @@ fn library_digest(name: str) -> Option<str> {
         "unique" => "0fd7ed160c7e89648955d1b973ff71fedc72a6742f666f2217252eb52a660cd8"
         "unsigned" => "47b4dffc19e500bb9d96e97be39a8bc1fffda0cc6a602b5382a67b2564d37eb3"
         "views" => "67219054cb256842a8e8c9d529b4155dc752bb816a4b86dbbfac82b74bb54357"
-        "words" => "5ad1c61a6682ea644f3ceaa74f072439ac7c914d409d963b8990e2820d2f8ab0"
+        "words" => "ec23f2f286f94672ab1cffa2ed5f950fdabaff25135cdb12e85657212c5bfac9"
         _ => return .None
     }
     .Some(hash)

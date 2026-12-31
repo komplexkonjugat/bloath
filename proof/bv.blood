@@ -103,13 +103,41 @@ priv fn Elab.saturation(mut e: Elab, at: Position, lhs: u32, args: Vec<u32>) -> 
     e.emit_recipe(d,h,inputs)?
 }
 
-fn Elab.bv_fit(mut e: Elab, y: u32, w: u64) -> u32 fails { Diagnostic, oath.core.Refusal } {
+// A raw interval is sufficient only if its actual upper endpoint fits.
+// The predicate in a linked goal uses Boolean conjunction, while math
+// theorems can pass the corresponding dependent pair.
+priv fn Elab.bv_bound(mut e: Elab, domain: u32, proof: u32, y: u32, w: u64) -> Option<u32>
+    fails { Diagnostic, oath.core.Refusal }
+{
+    let .Ok(op) = try e.spine(domain) else { return .None }
+    if op.name == "unsigned.Fits" && op.args.len() == 2 && e.word_number(op.args[0]) == .Some(w) &&
+        e.matches(y,op.args[1],0,0,0)? { return .Some(proof) }
+    let pair = op.name is "logic.And" | "machine.And"
+    let bounds = if pair { op.clone() } else {
+        if !(op.name is "logic.Holds" | "machine.Holds") || op.args.len() != 1 { return .None }
+        let .Ok(conj) = try e.spine(op.args[0]) else { return .None }
+        if !(conj.name is "logic.both" | "machine.both") { return .None }
+        conj.clone()
+    }
+    if bounds.args.len() != 2 { return .None }
+    let .Ok(hi) = try e.spine(bounds.args[1]) else { return .None }
+    if hi.args.len() != 2 || !e.matches(y,hi.args[0],0,0,0)? { return .None }
+    let n = e.word_number(hi.args[1]) ?? return .None
+    if n > mask(w) { return .None }
+    let d = Recipe { at: e.at, limit: oath.core.MAX_NODES }
+    let width = d.literal(w)?
+    let fits = d.use("digits.bound_fits",[width,d.literal(n)?,d.prove("num_bound",n,w)?])?
+    let h = d.use(if pair { "words.word_fit" } else { "words.domain_fit" },
+        [width,d.literal(n)?,d.put(.Input(0))?,d.put(.Input(1))?,fits])?
+    .Some(e.emit_recipe(d,h,[y,proof])?.term)
+}
+
+fn Elab.bv_fit(mut e: Elab, y: u32, w: u64, supplied: Option<Typed> = .None) -> u32 fails { Diagnostic, oath.core.Refusal } {
+    if supplied is .Some(v) { return e.bv_bound(v.ty,v.term,y,w)? ?? v.term }
     for i in 0..e.locals.len() {
         let domain = e.k.context[e.locals.len()-1-i]
-        if (try e.spine(domain)) is .Ok(op) && op.name == "unsigned.Fits" && op.args.len() == 2 &&
-            e.word_number(op.args[0]) == .Some(w) && e.matches(y,op.args[1],i.to_u32()+1,0,0)? {
-            return e.k.emit(.Var(i.to_u32()))?
-        }
+        let proof = e.k.emit(.Var(i.to_u32()))?
+        if e.bv_bound(e.lift(domain,i.to_u32()+1)?,proof,y,w)? is .Some(h) { return h }
     }
     if (try e.spine(y)) is .Ok(op) {
         if op.args.len() == 2 && op.name == "words.narrow" && e.word_number(op.args[0]) == .Some(w) {
@@ -178,7 +206,7 @@ priv fn Elab.count_fold(mut e: Elab, tree: Syntax, at: Position, lhs: u32, rhs: 
         v = step.source
     }
     steps.reverse()
-    let fit = if args.len() == 0 { e.bv_fit(y,w)? } else { e.lower(tree,args[0],.None)?.term }
+    let fit = e.bv_fit(y,w,if args.len() == 0 { .None } else { .Some(e.lower(tree,args[0],.None)?) })?
     let inputs: Vec<u32> = []
     let d = Recipe { at, limit: oath.core.MAX_NODES }
     let root = d.fold_count(mut inputs,steps,w,m,k,target,y,value,fit)?
@@ -190,10 +218,28 @@ fn Elab.by_bv(mut e: Elab, tree: Syntax, at: Position, goal: Option<u32>, args: 
 {
     let ty = goal ?? fail problem(at,"goal","`by_bv` needs an expected equality")
     let eq = e.family(at,ty,.Id,3)?
-    let rhs = e.spine(eq[2])?
-    if (try e.spine(eq[1])) is .Ok(lhs) && lhs.name == "unsigned.remainder" {
+    let seen: Map<u32,Quoted> = Map.new()
+    let left = e.bv_quote(eq[1],mut seen,0)?
+    let right = e.bv_quote(eq[2],mut seen,0)?
+    let root = if e.matches(left.value,right.value,0,0,0)? && args.len() == 0 {
+        let term = e.same_nat(left.value)?
+        Typed { term, ty: e.k.infer(term,0)? }
+    } else { e.bv_value(tree,at,left.value,right.value,args)? }
+    if left.path is .None && right.path is .None { return root }
+    let p = e.bv_trans(eq[1],left,Quoted { value: right.value, path: .Some(root.term) })?
+    let term = if right.path is .Some(r) {
+        e.lemma("polynomial.agree",[eq[1],eq[2],right.value,e.bv_path(p)?,r])?
+    } else { e.bv_path(p)? }
+    Typed { term, ty: e.k.infer(term,0)? }
+}
+
+fn Elab.bv_value(mut e: Elab, tree: Syntax, at: Position, left: u32, right: u32, args: Vec<u64>) -> Typed
+    fails { Diagnostic, oath.core.Refusal }
+{
+    let rhs = e.spine(right)?
+    if (try e.spine(left)) is .Ok(lhs) && lhs.name == "unsigned.remainder" {
         return e.mersenne(tree,at,lhs,rhs,args)?
     }
-    if rhs.name == "suffix.saturate" && args.len() == 0 { return e.saturation(at,eq[1],rhs.args)? }
-    e.count_fold(tree,at,eq[1],rhs,args)?
+    if rhs.name == "suffix.saturate" && args.len() == 0 { return e.saturation(at,left,rhs.args)? }
+    e.count_fold(tree,at,left,rhs,args)?
 }

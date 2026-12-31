@@ -1,0 +1,139 @@
+/// Read both the linked machine vocabulary and ordinary word notation.
+/// A changed subexpression always carries a path from the original term.
+namespace oath.proof
+
+@derive(Copy)
+struct Quoted { value: u32, path: Option<u32> = .None }
+
+fn Elab.bv_path(mut e: Elab, q: Quoted) -> u32 fails { oath.core.Refusal } {
+    if q.path is .Some(p) { return p }
+    e.same_nat(q.value)?
+}
+
+fn Elab.bv_trans(mut e: Elab, source: u32, via: Quoted, last: Quoted) -> Quoted
+    fails { Diagnostic, oath.core.Refusal }
+{
+    let a = via.path ?? return last
+    let b = last.path ?? return via
+    let path = e.lemma("words.word_eq",[source,via.value,last.value,a,b])?
+    Quoted { value: last.value, path: .Some(path) }
+}
+
+// Match the actual eliminator against the *statement* of the fold
+// theorem. In particular neither the step nor its Boolean operator is
+// inferred from the width, the use site or the expected answer.
+fn Elab.bv_operator(mut e: Elab, id: u32) -> Quoted fails { Diagnostic, oath.core.Refusal } {
+    let unchanged = Quoted { value: id }
+    let .App { callee, argument } = e.k.at(id) else { return unchanged }
+    let head = callee
+    for _i in 0..3 {
+        let .App { callee: f, .. } = e.k.at(head) else { return unchanged }
+        head = f
+    }
+    if !(e.k.at(head) is .Const(.NatElim)) { return unchanged }
+    for name in ["words.band_fold","words.bor_fold"] {
+        let proof = e.lemma(name,[argument])?
+        let eq = e.family(e.at,e.k.infer(proof,0)?,.Id,3)?
+        if e.matches(id,eq[1],0,0,0)? { return Quoted { value: eq[2], path: .Some(proof) } }
+    }
+    unchanged
+}
+
+// Check the beta step while the operator is neutral. Instantiating that
+// proof then exposes the body without reducing a 64-bit eliminator.
+fn Elab.bv_beta(mut e: Elab, f: u32, result: u32, arg: u32) -> u32 fails { Diagnostic, oath.core.Refusal } {
+    let .Lam { domain, body } = e.k.at(f) else { fail oath.core.Refusal.Malformed }
+    let r = e.lift(result,1)?
+    let p = e.builtin(.Refl,[r,body])?
+    let proof = e.lemma("words.beta_at",[e.lift(domain,1)?,r,e.lift(f,1)?,e.k.emit(.Var(0))?,body,p])?
+    e.call(e.k.emit(.Lam { domain, body: proof })?,arg)?
+}
+
+priv fn Elab.bv_alias(mut e: Elab, f: u32, a: u32, b: u32) -> Option<Quoted>
+    fails { Diagnostic, oath.core.Refusal }
+{
+    let .Ok(s) = try e.spine(f) else { return .None }
+    if s.name == "words.bit_zip" && s.args.len() == 2 {
+        let .Ok(bit) = try e.spine(s.args[0]) else { return .None }
+        if bit.args.len() != 0 { return .None }
+        let (name,rule) = match bit.name {
+            "logic.both" | "machine.both" => ("words.band","words.and_zip")
+            "words.either_bit" => ("words.bor","words.or_zip")
+            "normalize.diff_bit" => ("normalize.bxor","normalize.bxor_fold")
+            "normalize.different" => ("normalize.bxor","normalize.xor_zip")
+            _ => return .None
+        }
+        let args: Vec<u32> = [s.args[1],a,b]
+        return .Some(Quoted { value: e.lemma(name,args)?, path: .Some(e.lemma(rule,args)?) })
+    }
+    if s.args.len() != 0 || !(s.name is "unsigned.quotient" | "unsigned.remainder") { return .None }
+    let .App { callee, argument } = e.k.at(b) else { return .None }
+    if !(e.k.at(callee) is .Const(.Succ)) { return .None }
+    let .Ok(cap) = try e.spine(argument) else { return .None }
+    if cap.name != "capacity.capacity" || cap.args.len() != 1 { return .None }
+    let k = cap.args[0]
+    let shift = s.name == "unsigned.quotient"
+    let value = if shift { e.lemma("words.shr",[a,k])? } else { e.lemma("words.narrow",[k,a])? }
+    let p = e.lemma(if shift { "words.shr_zip" } else { "words.narrow_zip" },[a,k])?
+    .Some(Quoted { value, path: .Some(p) })
+}
+
+fn Elab.bv_quote(mut e: Elab, id: u32, mut seen: Map<u32,Quoted>, depth: u64) -> Quoted
+    fails { Diagnostic, oath.core.Refusal }
+{
+    e.walk(depth)?
+    if seen.get_cloned(id) is .Some(q) { return q }
+    let q = e.bv_node(id,mut seen,depth+1)?
+    seen.insert(id,q)
+    q
+}
+
+priv fn Elab.bv_node(mut e: Elab, id: u32, mut seen: Map<u32,Quoted>, depth: u64) -> Quoted
+    fails { Diagnostic, oath.core.Refusal }
+{
+    let same = Quoted { value: id }
+    let .App { callee, argument } = e.k.at(id) else { return same }
+    if e.k.at(callee) is .Lam { domain, body } {
+        let scalar = e.k.at(domain) is .Const(.Nat)
+        let a = if scalar { e.bv_quote(argument,mut seen,depth)? } else { e.bv_operator(argument)? }
+        let next = e.subst(body,a.value)?
+        let q = e.bv_quote(next,mut seen,depth)?
+        if !scalar {
+            let nat = e.k.emit(.Const(.Nat))?
+            let beta = Quoted { value: next, path: .Some(e.bv_beta(callee,nat,a.value)?) }
+            let step = e.bv_trans(e.call(callee,a.value)?,beta,q)?
+            let p = a.path ?? return step
+            let eq = e.lemma("words.map_arg",[domain,nat,callee,argument,a.value,p])?
+            return e.bv_trans(id,Quoted { value: e.call(callee,a.value)?, path: .Some(eq) },step)?
+        }
+        let p = e.lemma("words.word_let",[callee,argument,a.value,q.value,e.bv_path(a)?,e.bv_path(q)?])?
+        return Quoted { value: q.value, path: .Some(p) }
+    }
+    let .App { callee: f, argument: a } = e.k.at(callee) else { return same }
+    let b = argument
+    let op = e.bv_operator(f)?
+    let alias = e.bv_alias(op.value,a,b)?
+    if alias is .None {
+        let .Ok(s) = try e.spine(id) else { return same }
+        if !(s.name is "words.band" | "words.bor" | "normalize.bxor" | "words.shr" | "words.narrow" |
+            "addition.add" | "product.mul" | "unsigned.sub" | "unsigned.remainder") { return same }
+    }
+    let raw = same
+    if op.path is .Some(p) {
+        raw.value = e.call(e.call(op.value,a)?,b)?
+        let domain = e.k.infer(op.value,0)?
+        let body = e.call(e.call(e.k.emit(.Var(0))?,e.lift(a,1)?)?,e.lift(b,1)?)?
+        let apply = e.k.emit(.Lam { domain, body })?
+        raw.path = .Some(e.lemma("words.map_arg",[domain,e.k.emit(.Const(.Nat))?,apply,f,op.value,p])?)
+    }
+    let step = if alias is .Some(v) { e.bv_trans(id,raw,v)? } else { raw }
+    let .App { callee: fx, argument: y } = e.k.at(step.value) else { fail oath.core.Refusal.Malformed }
+    let .App { callee: g, argument: x } = e.k.at(fx) else { fail oath.core.Refusal.Malformed }
+    let u = e.bv_quote(x,mut seen,depth)?
+    let v = e.bv_quote(y,mut seen,depth)?
+    if u.path is .None && v.path is .None { return step }
+    let nat = e.k.emit(.Const(.Nat))?
+    let path = e.lemma("logic.map2",[nat,nat,nat,g,x,u.value,y,v.value,e.bv_path(u)?,e.bv_path(v)?])?
+    let value = e.call(e.call(g,u.value)?,v.value)?
+    e.bv_trans(id,step,Quoted { value, path: .Some(path) })?
+}
