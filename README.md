@@ -15,9 +15,9 @@ Bloath brings **proof-backed rewriting**, **proof-directed optimization**, and *
 
 - **Proof-backed rewriting.** Pin a clear reference implementation once in `oath.lock`, then replace it with a radically different algorithm backed by a formal equivalence proof across the entire input domain; whoever rewrites the code cannot weaken what must be proved.
 - **Proof-directed optimization.** Automatic safety proofs authorize the compiler to strip proven-redundant overflow, bounds, and divide-by-zero checks, delivering a **1.50x** geometric mean speedup across 20 real, randomly sampled ecosystem functions (up to **33.65x**) while leaving unmarked functions untouched.
-- **Zero trust in the rewrite or the proof.** A **704-line** pure-Blood [Proof Kernel](kernel/core/) built on dependent type theory checks Bloath's native portable proof certificates standalone [in milliseconds](docs/BENCHMARKS.md), with no solver or Lean needed for proof checking.
-- **Robust verification of the Proof Kernel and verifier.** Separate [Lean 4 soundness proofs](lean/README.md) establish the Proof Kernel's logic, source lowering, and binary translation rules; the core grounding theorems are cross-checked by six independent proof checkers (`Lean`, `Lean paranoid`, `lean4lean`, `nanoda`, `con-leche`, `con-ron`).
-- **Verified to machine code.** Checks the full chain from Blood source through compiled intermediate representation to final `.wasm` or Linux x86-64 `.so` bytes: validates LLVM `-O3` output automatically and falls back to a structurally certified emitter when LLVM applies an unvalidated transform.
+- **Zero trust in the rewrite or the proof.** A **620-line** pure-Blood [Proof Kernel](oath_kernel/kernel/) (with compact `OKC1`/`OKP1` proof-graph certificates, cross-goal DAG sharing, and structured cuts, alongside the 704-line [dependent core](kernel/core/)) checks Bloath's native portable proof certificates standalone [in milliseconds](docs/BENCHMARKS.md), with no solver or Lean needed for proof checking.
+- **Robust verification of the Proof Kernel and verifier.** Separate [Lean 4 soundness proofs](lean/README.md) establish the Proof Kernel's logic, source lowering, and binary translation rules using **0% `Classical.choice` repo-wide** (`{propext, Quot.sound}` only across all 3,727 regular Lean roots and 2,822 `OathKernel` roots), with core grounding theorems cross-checked by six independent proof checkers (`Lean`, `Lean paranoid`, `lean4lean`, `nanoda`, `con-leche`, `con-ron`).
+- **Verified to machine code.** Checks the full chain from Blood source through compiled intermediate representation to final `.wasm` or Linux x86-64 `.so` bytes using the bundled **955 KB pure-Blood `bloath-e2ev`** validator (zero Lean at runtime): validates LLVM `-O3` output automatically and falls back to a structurally certified emitter when LLVM applies an unvalidated transform, with optional `bloath-lean` (`oath-replay`) available for independent Lean cross-checking.
 
 ## A worked example
 
@@ -124,7 +124,7 @@ Check the proof against the pinned `oath.lock`:
 ```console
 $ bloath prove .
 PROVED  example.pb_varint_len
-  verifier    BlOath 0.8.0
+  verifier    Bloath 0.9.0
   compiler    Blood 0.0.28 (c3b7430d145ebedb7248e0b92a86780d14c8c211)
   model       oath-bir-v4 x86_64-unknown-linux-gnu
   checker     oath.core (OGS1/OGP1)
@@ -171,7 +171,7 @@ Bloath validates LLVM `-O3` output automatically (falling back to a structurally
 ```console
 $ bloath refute . example.pb_varint_len --out varint_bug.ocv
 REFUTED  example.pb_varint_len
-  verifier    BlOath 0.8.0
+  verifier    Bloath 0.9.0
   compiler    Blood 0.0.28 (c3b7430d145ebedb7248e0b92a86780d14c8c211)
   model       oath-bir-v4 x86_64-unknown-linux-gnu
   evaluator   blood.eval (OCV2)
@@ -214,12 +214,14 @@ Four additional third-party Blood functions are pinned, rewritten, proved, and a
 
 ## Get started
 
-Use the Linux x86-64 tarball from [GitHub Releases](https://github.com/komplexkonjugat/bloath/releases) and put its `bin/` on `PATH` ([offline guide](docs/OFFLINE.md)). Or install [Blood 0.0.28](https://github.com/anomalyco/blood/tree/v0.0.28#get-started), its native build tools, Git, curl, tar and gzip. From the repository root:
+Use the pure-Blood Linux x86-64 tarball (`bloath-0.9.0-...tar.gz`, bundling `bin/bloath`, `bin/bloath-e2ev`, and `bin/std-store-oath` with zero Lean) from [GitHub Releases](https://github.com/komplexkonjugat/bloath/releases) and put its `bin/` on `PATH` ([offline guide](docs/OFFLINE.md)). An optional companion archive (`bloath-lean-0.9.0-...tar.gz`) provides the independent Lean-compiled `oath-replay` cross-checker via `OATH_REPLAY`. Or install [Blood 0.0.28](https://github.com/anomalyco/blood/tree/v0.0.28#get-started), its native build tools, Git, curl, tar and gzip. From the repository root:
 
 ```sh
 blood run integration/build.blood -- --release
 export PATH="$PWD/build/bin:$PATH"
 bloath prove release-examples/ecosystem/varint_len
+bloath guide
+bloath diagnose release-examples/ecosystem/varint_len --json
 ```
 
 ## Guarantees and trust boundary
@@ -234,8 +236,7 @@ Binary translation validation is reported separately (`translation.status: "VALI
 
 ## Roadmap
 
-- **0.9.0:** Next-generation 620-line pure-Blood Proof Kernel with built-in conditional grant tracking, binary-native constant tactics, and clearer pin, relocation, and replay diagnostics.
-- **0.10.0:** Algebraic data types, byte views, `char`, three outcomes for `fails` (return, failure, or trap), unified typed `pin` and equivalence across multi-argument and compound signatures, path-sensitive guard and control-flow proof automation, and `bloath guide` CLI discovery.
+- **0.10.0:** Algebraic data types, byte views, `char`, three outcomes for `fails` (return, failure, or trap), unified typed `pin` and equivalence across multi-argument and compound signatures, and path-sensitive guard and control-flow proof automation.
 - **0.11.0:** Full signed arithmetic, IEEE-754 floats, SIMD, exclusive `mut` borrowing, checked callee summaries, and zero-`.proof` automatic equivalence tactics.
 - **0.12.0:** Contracted `std` library summaries, collection contracts, concrete generics, and closures.
 - **0.13.0:** First-order algebraic effects (`needs`/`provide`) and scoped `CONDITIONAL` verification around FFI and OS boundaries.
