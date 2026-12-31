@@ -9,25 +9,13 @@ import Oath.BIR.Generic.Binding
 namespace Oath.BIR
 open Model Generic
 
-private theorem index_eq (xs : List α) (i : Nat) : V31.nth xs i = xs[i]? := by
-  induction xs generalizing i with
-  | nil => simp [V31.nth,Wire.itemAt]
-  | cons a xs ih =>
-    cases i with
-    | zero => rfl
-    | succ i => rw [List.getElem?_cons_succ]; exact ih i
-
-theorem bodyAt_eq (m : Module) (i : Nat) : bodyAt m i = definitionAt m i := by
-  rw [bodyAt,index_eq]
-  rfl
+theorem bodyAt_eq (m : Module) (i : Nat) : bodyAt m i = definitionAt m i := rfl
 
 theorem checked_interface (d : Derives [] m ps E) : Generic.Checked m (interpretation E) := by
   refine ⟨?_,?_,Has.applyPi,?_,fun h => canonical_number h.number,path_bit,path_number⟩
   · intro i a eq
-    rw [bodyAt_eq] at eq
     exact checked_def d eq
   · intro i a eq
-    rw [rootAt,index_eq] at eq
     exact checked_root d eq
   · intro t A P h
     obtain ⟨x,y,hx,hy,_⟩ := canonical_pair h

@@ -16,7 +16,7 @@ def hex (b : ByteArray) : String :=
 private def uint (out : ByteArray) (i : Nat) : ByteArray := Id.run do
   let mut n := i
   let mut b := out
-  for _ in [:5] do
+  for _ in List.range 5 do
     if n < 128 then return b.push n.toUInt8
     b := b.push (128 + (n % 128).toUInt8)
     n := n / 128
@@ -75,7 +75,7 @@ def viewHash (m : Module) (c : Generic.Immutable.Spec) : Option String := do
   return hex (sha256 (ids.foldl put result))
 
 def occurrence (g : Graph) (segment : Nat) (name : String) : Option Occurrence := do
-  let m := (← g[segment]?).spec
+  let m := (← Wire.itemAt g segment).spec
   let [(_,i)] := m.zipIdx.filter (fun (d,_) => decide (d.name = name)) | none
   return ⟨segment,i,name⟩
 

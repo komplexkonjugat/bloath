@@ -18,7 +18,7 @@ private def follow (u : Mask) : Node → Mask
 def hull (m : Module) (roles : Roles) : Mask := Id.run do
   let ds := m.toArray
   let mut u := roles.foldl (fun u r => u.setIfInBounds r.1 true) (Array.replicate ds.size false)
-  for k in [:ds.size] do
+  for k in List.range ds.size do
     let i := ds.size - 1 - k
     if marked u i then
       let some d := ds[i]? | continue
@@ -37,7 +37,7 @@ def covers (m : Module) (u : Mask) :=
       raw u i d.statement && d.definition.any (raw u i)
 
 def role (m : Module) (u : Mask) (i : Nat) (A : Term) :=
-  marked u i && decide ((m[i]?.bind fun d => table i d.statement) = some A)
+  marked u i && decide (((Wire.itemAt m i).bind fun d => table i d.statement) = some A)
 
 def accepts (m : Module) (u : Mask) (roles : Roles) :=
   covers m u && roles.all (fun r => role m u r.1 r.2)
@@ -54,7 +54,8 @@ structure Occurrence where
 
 def Occurrence.matches (g : Graph) (r : Occurrence) (i : Nat) :=
   i == Graph.start g r.segment + r.localSlot &&
-    g[r.segment]?.any fun s => s.spec[r.localSlot]?.any fun d => decide (d.name = r.name)
+    (Wire.itemAt g r.segment).any fun s =>
+      (Wire.itemAt s.spec r.localSlot).any fun d => decide (d.name = r.name)
 
 def selectedAt (g : Graph) (selected : List Occurrence) (roles : Roles) :=
   selected.length == roles.length && (selected.zip roles).all fun (r,k) => r.matches g k.1
@@ -105,18 +106,18 @@ theorem table_uses (h : raw u i ns = true) (ok : table i ns = some t) : Uses u t
   simp only [Option.bind_eq_bind,Option.bind_eq_some_iff] at ok
   obtain ⟨_,_,a,fold,last⟩ := ok
   apply fold_uses (a := #[]) (by simp) h fold
-  exact Array.mem_of_back? last
+  exact Array.mem_of_getElem? (i := a.size - 1) last
 
 theorem covered (ok : covers m u = true) (mark : marked u i = true) :
-    ∃ d body, m[i]? = some d ∧ d.definition = some body ∧
+    ∃ d body, Wire.itemAt m i = some d ∧ d.definition = some body ∧
       raw u i d.statement = true ∧ raw u i body = true := by
   have lt : i < u.size := by
     apply Nat.lt_of_not_ge
     intro bad
     simp [marked,Array.getElem?_eq_none bad] at mark
   have test := List.all_eq_true.mp (Bool.and_eq_true_iff.mp ok).2 i (List.mem_range.mpr lt)
-  simp only [mark,Bool.not_true,Bool.false_or,List.getElem?_toArray] at test
-  cases e : m[i]? with
+  simp only [mark,Bool.not_true,Bool.false_or,← Index.array] at test
+  cases e : Wire.itemAt m i with
   | none => rw [e] at test; contradiction
   | some d =>
     rw [e] at test

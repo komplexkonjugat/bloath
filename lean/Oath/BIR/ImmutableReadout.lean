@@ -120,7 +120,7 @@ def enrich (m : Module) (u : Mask) (c : Spec) : Spec :=
 
 theorem enrich_pinned (c : Spec) (m : Module) (u : Mask) :
     (enrich m u c).pinned m = c.pinned m := by
-  have all : (extra m u).all (fun d => decide (definitionAt m d.1 = some d.2)) = true := by
+  have all : (extra m u).all (fun d => decide (Generic.bodyAt m d.1 = some d.2)) = true := by
     apply List.all_eq_true.mpr
     intro x hx
     obtain ⟨i,_,get⟩ := List.mem_filterMap.mp hx
@@ -128,7 +128,7 @@ theorem enrich_pinned (c : Spec) (m : Module) (u : Mask) :
     · obtain ⟨b,eq,rfl⟩ := Option.map_eq_some_iff.mp get
       exact decide_eq_true eq
     · contradiction
-  simp only [Spec.pinned,enrich,List.all_append,bodyAt_eq,all,Bool.and_true]
+  simp only [Spec.pinned,enrich,List.all_append,all,Bool.and_true]
 
 theorem synthesize {c : Spec} (h : Derives [] m ps E) (ok : accepts m u (viewRoles c) = true) :
     ∃ s, View (definitionAt m) c s ∧ (enrich m u c).Interprets s := by

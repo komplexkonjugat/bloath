@@ -9,11 +9,11 @@ namespace Oath.BIR
 open Term Model
 
 def definitionAt (m : Module) (i : Nat) : Option Term := do
-  let d ← m[i]?
+  let d ← Wire.itemAt m i
   table i (← d.definition)
 
 def theoremAt (m : Module) (i : Nat) : Option Term := do
-  let d ← m[i]?
+  let d ← Wire.itemAt m i
   guard d.definition.isNone
   table i d.statement
 
