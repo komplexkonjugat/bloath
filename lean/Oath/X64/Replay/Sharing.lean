@@ -1,12 +1,12 @@
 import Oath.X64.LLVM.Fallback.Build
-import Oath.Source.Scalar.Sharing
+import Oath.Sharing
 import Oath.Source.Linked
 
 /- The native validator builds a second DAG, independent of the source
    validator's operands. Its word simplifier compares the two inputs of
    a binary operation, including independently allocated shared trees. -/
 namespace Oath.X64.Replay
-open Oath.Source.Sharing
+open Oath.Sharing
 open LLVM (Expr)
 set_option backward.match.sparseCases false
 variable {β : Type} [Subsingleton β]
