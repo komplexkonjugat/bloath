@@ -2375,6 +2375,7 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.Source.Linked.count_eq
 #print axioms Oath.Source.Linked.rows_eq
 #print axioms Oath.Source.Linked.decoded
+#print axioms Oath.Source.Linked.batch_eq
 #print axioms Oath.Source.Scalar.Value.same_eq
 #print axioms Oath.Source.Scalar.Value.shared_eq
 #print axioms Oath.Source.Scalar.Value.mark_shared
@@ -3166,6 +3167,7 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.X64.Replay.shared
 #print axioms Oath.X64.Replay.authorized
 #print axioms Oath.X64.Replay.validated
+#print axioms Oath.X64.LLVM.sameExpr_eq
 #print axioms Oath.X64.Replay.sameExpr_eq
 #print axioms Oath.X64.Replay.fast_shared
 #print axioms Oath.X64.Replay.check_shared

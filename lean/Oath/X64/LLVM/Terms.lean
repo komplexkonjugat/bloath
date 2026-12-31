@@ -1,5 +1,6 @@
 import Oath.X64.NumericEmit
 import Oath.BIR.Generic.Arithmetic
+import Oath.Sharing
 
 /- Scalar observations are formulas in the incoming words and the actual
    sequence of floating replies. A reply is sampled once, at production.
@@ -73,6 +74,52 @@ inductive Expr where
   | bin (op : Op) (w : Nat) (x y : Expr)
   | fp (f : FP) (tag index : Nat) (x y : Expr)
   deriving DecidableEq
+
+-- Keep the audited replay equality at the declaration of Expr. Both
+-- the word simplifier and the derived decisions for answers and trees
+-- must be compiled with it, including in the loop and call validators.
+section
+open Oath.Sharing (Pairs emptyPairs reuse)
+variable {β : Type} [Subsingleton β]
+
+private def confirm (x y : Expr) : Decidable (x = y) :=
+  withPtrEqDecEq withPtrEq (fun _ _ _ _ => rfl) x y fun _ => inferInstance
+
+private abbrev Finish (p : Prop) (β : Type) := Decidable p → Pairs Expr → β
+
+private def both {p q r : Prop} (h : p ↔ q ∧ r) (finish : Finish p β)
+    (right : Pairs Expr → Finish r β → β) : Finish q β :=
+  fun d c => match d with
+  | .isFalse ne => finish (.isFalse fun e => ne (h.mp e).1) c
+  | .isTrue l => right c fun d t => match d with
+    | .isFalse ne => finish (.isFalse fun e => ne (h.mp e).2) t
+    | .isTrue r => finish (.isTrue (h.mpr ⟨l,r⟩)) t
+
+private def compare (v w : Expr) (c : Pairs Expr) (done : Finish (v = w) β) : β :=
+  reuse confirm v w c done fun finish =>
+    match v,w with
+    | .cut i a,.cut j x =>
+      both (by rw [Expr.cut.injEq]) finish (compare a x) (decEq i j) c
+    | .put i h a b,.put j k x y =>
+      both (by rw [Expr.put.injEq, and_assoc]) finish (fun t next =>
+        compare a x t (both Iff.rfl next (compare b y))) (inferInstance : Decidable (i = j ∧ h = k)) c
+    | .bin op i a b,.bin u j x y =>
+      both (by rw [Expr.bin.injEq, and_assoc]) finish (fun t next =>
+        compare a x t (both Iff.rfl next (compare b y))) (inferInstance : Decidable (op = u ∧ i = j)) c
+    | .fp f k i a b,.fp g l j x y =>
+      both (by rw [Expr.fp.injEq, and_assoc, and_assoc]) finish (fun t next =>
+        compare a x t (both Iff.rfl next (compare b y))) (inferInstance : Decidable (f = g ∧ k = l ∧ i = j)) c
+    | _,_ => done inferInstance c
+termination_by structural v
+
+def sameExpr (v w : Expr) : Decidable (v = w) :=
+  compare v w emptyPairs fun d _ => d
+
+@[csimp] theorem sameExpr_eq : instDecidableEqExpr = sameExpr := by
+  funext v w
+  exact Subsingleton.elim _ _
+
+end
 
 namespace Expr
 

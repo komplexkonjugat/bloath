@@ -1,7 +1,6 @@
 import Oath.X64.Replay.Pin
 import Oath.X64.Replay.Optimized
 import Oath.X64.Replay.Structural
-import Oath.X64.Replay.Sharing
 
 /- A replay reopens one selected publication. The accepted bytes, route,
    original offered object (if any), and installation are all consumer
@@ -12,6 +11,13 @@ open Oath.Ground
 open GroundGate (Key Route)
 open LLVM.Fallback (Subject)
 set_option backward.match.sparseCases false
+
+-- Preserve the replay names. The ordinary fallback driver now compiles
+-- with shared equality and indexed decoding, including before publication.
+abbrev sameExpr := LLVM.sameExpr
+theorem sameExpr_eq : LLVM.instDecidableEqExpr = sameExpr := LLVM.sameExpr_eq
+abbrev fastShared := LLVM.Fallback.fast
+theorem fast_shared : LLVM.Fallback.fast = fastShared := rfl
 
 abbrev Digest := Bytes → List Nat
 abbrev Index := List (Nat × Nat)
@@ -120,19 +126,13 @@ theorem delivered (h : publication s read digest p w = true) :
   exact ⟨(Bool.and_eq_true_iff.mp yes).1,(Bool.and_eq_true_iff.mp h).2,selected,sound,
     (of_decide_eq_true ok).1,ok⟩
 
--- Reach fast_shared in the staged file recheck and in the ledger's
--- independent reconstruction, including the retry decision.
-private def publish : {f // f = LLVM.Fallback.publish} := by
-  delta LLVM.Fallback.publish LLVM.Fallback.recheck LLVM.Fallback.policy LLVM.Fallback.driver
-  exact ⟨_,rfl⟩
-
 -- A failed source walk already rules out delivery. In particular a
 -- link beyond the walk budget needs no further translation checks.
 def checkShared (s : SourceStage) (read : Reader) (digest : Digest)
     (p q : Pin) (w : Witness) (hint : Option Index) :=
   matchesPin p q hint &&
     let gate := sourceGate s read p w
-    gate && p.interface && publish.val (consumer p digest gate) p.key p.offer p.sent (p.stage digest)
+    gate && p.interface && LLVM.Fallback.publish (consumer p digest gate) p.key p.offer p.sent (p.stage digest)
 
 @[csimp] theorem check_shared : @check = checkShared := by
   funext s read digest p q w hint
@@ -142,7 +142,7 @@ def checkShared (s : SourceStage) (read : Reader) (digest : Digest)
       Bool.false_ne_true (h.symm.trans (delivered ok).1)
     simp only [check,checkShared,h,no,Bool.false_and,Bool.and_false]
   | true =>
-    simp only [check,checkShared,publication,publish.property,h,Bool.true_and,Bool.and_assoc]
+    simp only [check,checkShared,publication,h,Bool.true_and,Bool.and_assoc]
 
 structure Refinement (p : Pin) (m d : BIR.Generic.V31.Module) (a : Model) : Prop where
   paths : Ground.Refines a.source (calls m.entry p.widths d.image.code)

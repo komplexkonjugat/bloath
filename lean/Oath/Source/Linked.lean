@@ -1,8 +1,8 @@
-import Oath.BIR.Generic.Decode
+import Oath.BIR.Generic.Batch
 
 /- Source checking and standalone replay read the consumer's full link.
    Avoid rescanning the rest of the frame at each vector count and at
-   both ends of each instruction and arithmetic field. All three compiler
+   both ends of each instruction and arithmetic field. The compiler
    equalities below are for the existing v33 reader, on arbitrary input. -/
 namespace Oath.Source.Linked
 open Oath.BIR Oath.BIR.Generic.V31 Wire
@@ -105,5 +105,15 @@ private def specialized : Exact decodeModule := by
 
 def decode := specialized.val
 @[csimp] theorem decoded : decodeModule = decode := specialized.property.symm
+
+-- A batch has two image reads. Compile this entry point with the same
+-- indexed module reader, independently of any consumer's call graph.
+private def batch : Exact Generic.Batch.validate := by
+  unfold Exact
+  delta Generic.Batch.validate Generic.V31.decode
+  exact ⟨_,rfl⟩
+
+def validateBatch := batch.val
+@[csimp] theorem batch_eq : Generic.Batch.validate = validateBatch := batch.property.symm
 
 end Oath.Source.Linked

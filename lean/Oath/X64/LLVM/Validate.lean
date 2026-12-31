@@ -1,5 +1,6 @@
 import Oath.X64.LLVM.Refinement
 import Oath.Ground.Composition
+import Oath.Source.Linked
 
 /- Scalar translation validation. The compact sidecar can index the
    selected entry; neither its addresses nor its bytes drive execution.
