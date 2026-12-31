@@ -87,22 +87,23 @@ theorem view_read {c : Spec} (h : Derives [] m ps E) (ok : accepts m u (viewRole
   simp only [accepts,viewRoles,List.all_cons,List.all_nil,Bool.and_true,Bool.and_eq_true] at ok
   obtain ⟨_,d,l,e,r⟩ := ok
   let D := interpretation E
-  have point (xs : Inputs) : ∃ y : Bool × Nat × Bool × Nat, xs.map Arg.ty = c.params →
+  let v := h.valid .start
+  let point (xs : Inputs) : {y : Bool × Nat × Bool × Nat // xs.map Arg.ty = c.params →
       Truth D (applied (glob c.domain) xs) y.1 ∧ Denotes D (applied (glob c.limit) xs) y.2.1 ∧
-      Truth D (applied (glob c.condition) xs) y.2.2.1 ∧ Denotes D (applied (glob c.reference) xs) y.2.2.2 := by
-    by_cases ty : xs.map Arg.ty = c.params
-    · have atRole {i A} (rule : role m u i (quantify c.params A) = true) (cl : Closed A) :=
+      Truth D (applied (glob c.condition) xs) y.2.2.1 ∧ Denotes D (applied (glob c.reference) xs) y.2.2.2} := by
+    if ty : xs.map Arg.ty = c.params then
+      have atRole {i A} (rule : role m u i (quantify c.params A) = true) (cl : Closed A) :=
         applied_has (D := D) (f := glob i) xs cl (by rw [ty]; exact has_role h rule)
-      obtain ⟨b,hb⟩ := canonical_bit (atRole d (fun _ => rfl)).bit
-      obtain ⟨n,hn⟩ := canonical_number (atRole l (fun _ => rfl)).number
-      obtain ⟨q,hq⟩ := canonical_bit (atRole e (fun _ => rfl)).bit
-      obtain ⟨x,hx⟩ := canonical_number (atRole r (fun _ => rfl)).number
+      obtain ⟨b,hb⟩ := Development.truth v (atRole d (fun _ => rfl)).bit
+      obtain ⟨n,hn⟩ := Development.value v (atRole l (fun _ => rfl)).number
+      obtain ⟨q,hq⟩ := Development.truth v (atRole e (fun _ => rfl)).bit
+      obtain ⟨x,hx⟩ := Development.value v (atRole r (fun _ => rfl)).number
       exact ⟨(b,n,q,x),fun _ => ⟨hb,hn,hq,hx⟩⟩
-    · exact ⟨default,fun h => False.elim (ty h)⟩
-  let y xs := Classical.choose (point xs)
+    else exact ⟨default,fun h => False.elim (ty h)⟩
+  let y xs := (point xs).val
   refine ⟨⟨fun xs => (y xs).1,fun xs => (y xs).2.1,fun xs => (y xs).2.2.1,fun xs => (y xs).2.2.2⟩,?_⟩
   intro F model xs ty
-  obtain ⟨a,b,q,z⟩ := Classical.choose_spec (point xs) ty
+  obtain ⟨a,b,q,z⟩ := (point xs).property ty
   have use {i t} (ok : role m u i t = true) : Uses u (applied (glob i) xs) :=
     applied_uses xs (Bool.and_eq_true_iff.mp ok).1
   exact ⟨model.transport (use d) (uses_bit _ _) a,model.transport (use l) (uses_number _ _) b,

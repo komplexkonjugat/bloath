@@ -2,9 +2,8 @@ import Oath.BIR.Support
 import Oath.BIR.Claims
 import Oath.BIR.Generic.CallEdits
 
-/- The choice of a ground reading is a mathematical existence proof. No
-   conversion test, sample evaluation or producer-supplied interpretation
-   replaces the checked graph, the selected bodies or either theorem root. -/
+/- Construct the ground reading by complete development in the checked
+   interpretation, then transport it to the selected public bodies. -/
 namespace Oath.BIR.Public
 open Term Model
 
@@ -24,12 +23,13 @@ theorem scalar_read (h : Derives [] m ps E) (ok : accepts m u scalarRoles = true
     ∃ d f, Scalar (definitionAt m) d f ∧ Scalar (interpretation E) d f := by
   simp only [accepts,scalarRoles,List.all_cons,List.all_nil,Bool.and_true,Bool.and_eq_true] at ok
   obtain ⟨cov,r,s⟩ := ok
-  have dom (x : Nat) := canonical_bit ((has_role h r).applyPi (numeral_has _ x)).bit
-  have val (x : Nat) := canonical_number ((has_role h s).applyPi (numeral_has _ x)).number
-  let d x := Classical.choose (dom x)
-  let f x := Classical.choose (val x)
+  let v := h.valid .start
+  let dom (x : Nat) := Development.truth v ((has_role h r).applyPi (numeral_has _ x)).bit
+  let val (x : Nat) := Development.value v ((has_role h s).applyPi (numeral_has _ x)).number
+  let d x := (dom x).val
+  let f x := (val x).val
   have read : Scalar (interpretation E) d f :=
-    fun x => ⟨Classical.choose_spec (dom x),Classical.choose_spec (val x)⟩
+    fun x => ⟨(dom x).property,(val x).property⟩
   refine ⟨d,f,?_,read⟩
   have move := statement h cov
   intro x

@@ -1,10 +1,11 @@
-import Oath.BIR.Canonical
+import Oath.BIR.Development
 
 /- A public observation may not depend on opaque witnesses, even through
    an unused node. Discover a finite set of slots in one descending pass
    over the relocated declarations. Check the result independently. -/
 namespace Oath.BIR.Public
 open Term Model
+set_option backward.match.sparseCases false
 
 abbrev Mask := Array Bool
 abbrev Roles := List (Nat × Term)
@@ -53,7 +54,7 @@ structure Occurrence where
 
 def Occurrence.matches (g : Graph) (r : Occurrence) (i : Nat) :=
   i == Graph.start g r.segment + r.localSlot &&
-    g[r.segment]?.any fun s => s.spec[r.localSlot]?.any (·.name == r.name)
+    g[r.segment]?.any fun s => s.spec[r.localSlot]?.any fun d => decide (d.name = r.name)
 
 def selectedAt (g : Graph) (selected : List Occurrence) (roles : Roles) :=
   selected.length == roles.length && (selected.zip roles).all fun (r,k) => r.matches g k.1
@@ -180,7 +181,15 @@ theorem Uses.root (r : Root f a b) (x : Uses u f) (y : Uses u a) : Uses u b := b
     apply Uses.sub x.2
     intro i
     cases i with | zero => exact y | succ => trivial
-  | _ => simp only [Uses] at *; grind
+  | nz | bt | bt1 | lz | lz1 => exact x.1.2
+  | ns => exact ⟨⟨x.2,y.2⟩,x,y.2⟩
+  | vz => exact x.1.1.2
+  | vs => exact ⟨⟨⟨⟨x.1.2,y.1.1.2⟩,y.1.2⟩,y.2⟩,⟨x.1,y.1.1.2⟩,y.2⟩
+  | j => exact x.1.2
+  | fst => exact y.1.2
+  | snd => exact y.2
+  | bf | bf1 => exact x.2
+  | ls | ls1 => exact ⟨⟨⟨x.2,y.1.2⟩,y.2⟩,x,y.2⟩
 
 theorem Realizes.step (model : Realizes u D F) (s : Par D a b) (ok : Uses u a) :
     Uses u b ∧ Conv F a b := by
