@@ -1,0 +1,382 @@
+namespace oath_kernel
+
+// The unit tests and the native differential driver use this one catalogue.
+// Expected answers are specified independently of either checker.
+struct GraphCase {
+    name: str
+    input: GraphInput
+    expected: GraphVerdict = .Refused
+    budget: u64 = WORK_CAP
+}
+
+priv fn trial(name: str, w: GraphInput, expected: GraphVerdict = .Refused,
+              budget: u64 = WORK_CAP) -> GraphCase {
+    GraphCase { name: name.clone(), input: w.clone(), expected: expected.clone(), budget }
+}
+
+priv fn GraphInput.patch_pin(w: GraphInput, index: u64, byte: u8) -> GraphInput {
+    let c = w.clone()
+    c.pin[index] = byte
+    c
+}
+
+priv fn GraphInput.prefix(w: GraphInput, modules: u8, p: u64, q: u64) -> GraphInput {
+    let s = w.pin.view_of()[..p].to_vec()
+    s[2] = modules
+    GraphInput { pin: move s, proof: w.proof.view_of()[..q].to_vec() }
+}
+
+fn expected_leaf(frame: u64, slot: u64, subject: u64, statement_ref: u64) -> Leaf {
+    Leaf { frame, slot, subject, statement_ref }
+}
+
+fn diamond_leaves() -> Vec<Leaf> {
+    [expected_leaf(0, 0, 0, 3), expected_leaf(0, 1, 0, 4), expected_leaf(0, 2, 0, 5)]
+}
+
+fn sample_cases() -> Vec<GraphCase> fails { std.Malformed } {
+    let a = sample_advance()?
+    let v = sample_valid_id_opt3()?
+    let d = sample_diamond_3_leaves()?
+    let wide_graph = sample_global_70_leaves()?
+    let large: Vec<Leaf> = []
+    for i in 0..35 { large.push(expected_leaf(1, i, 0, 73 + i)) }
+    for i in 0..35 { large.push(expected_leaf(0, i, 0, 3 + i)) }
+    [
+        trial("advance", a, .Accepted([]), 72),
+        trial("valid_id_opt3", v, .Accepted([])),
+        trial("diamond_3_leaves", d, .Accepted(diamond_leaves())),
+        trial("global_70_leaves", wide_graph, .Accepted(large.clone())),
+        trial("budget_zero", d, .Refused, 0),
+        trial("budget_short", d, .Refused, 100),
+        trial("valid_id_exact", v, .Accepted([]), 5613),
+        trial("diamond_exact", d, .Accepted(diamond_leaves()), 4682),
+        trial("global_70_exact", wide_graph, .Accepted(move large), 3393),
+        trial("diamond_short", d, .Refused, 4681),
+        trial("advance_short", a, .Refused, 71),
+        trial("valid_id_short", v, .Refused, 5612),
+        trial("work_cap", a, .Accepted([]), 16000000),
+        trial("over_work_cap", a, .Refused, 16000001),
+        trial("bad_bitmap_pad", v.patch_pin(186, 128)),
+        trial("external_helper", v.patch_pin(9870, 0), .Accepted([expected_leaf(3, 0, 282, 281)])),
+    ]
+}
+
+fn routing_cases() -> Vec<GraphCase> fails { std.Malformed } {
+    let d = sample_diamond_3_leaves()?
+    let two = d.prefix(2, 372, 108)
+    let dup = sample_bad_reloc_dup()?
+    let distinct = sample_good_reloc_nondup()?
+    let via_port: Vec<Leaf> = [expected_leaf(4, 0, 16, 7)]
+    via_port.append_move(diamond_leaves())
+    // The third module cites the second module's exact subject and formula.
+    // The final module still visits both branches in the canonical order.
+    let sibling = d.patch_pin(519, 3).patch_pin(580, 2)
+    let wrong = two.patch_pin(311, 4).patch_pin(326, 4)
+    wrong.proof[85] = 4
+    // Replace the first proof by identity on its conclusion. Local replay
+    // succeeds, but a consumer cannot import this non-top antecedent.
+    let identity = d.prefix(1, 179, 0).patch_pin(160, 7)
+    identity.proof.push_u16_le(2)
+    put(mut identity.proof, 33, 7, 7)
+    put(mut identity.proof, 31)
+    let non_top = two.patch_pin(160, 7)
+    non_top.proof = identity.proof.clone()
+    non_top.proof.push_bytes(two.proof.view_of()[80..])
+    let orphan = d.prefix(2, 179, 80)
+    let a = sample_advance()?
+    orphan.pin.push_bytes(a.pin.view_of()[4..])
+    orphan.proof.append_move(move a.proof)
+    [
+        trial("bad_reloc_dup", dup),
+        trial("good_reloc_nondup", distinct, .Accepted(diamond_leaves())),
+        trial("good_reloc_exact", distinct, .Accepted(diamond_leaves()), 5000),
+        trial("only_port_differs", dup.patch_pin(1495, 0), .Accepted(move via_port)),
+        trial("bad_out_of_scope", sample_bad_out_of_scope()?),
+        trial("sibling_out_of_scope", sibling),
+        trial("sibling_in_scope", sibling.patch_pin(376, 1), .Accepted(diamond_leaves())),
+        trial("transitive", d.patch_pin(376, 1), .Accepted(diamond_leaves())),
+        trial("incomplete", orphan),
+        trial("wrong_postorder", d.patch_pin(586, 2).patch_pin(588, 1)),
+        trial("duplicate_edge", d.patch_pin(588, 1)),
+        trial("module_self_edge", d.patch_pin(183, 1)),
+        trial("module_forward_edge", d.patch_pin(183, 2)),
+        trial("bad_subject_mismatch", two.patch_pin(313, 3)),
+        trial("bad_statement_mismatch", wrong),
+        trial("bad_dict_reuse", d.patch_pin(338, 1)),
+        trial("frame_self_edge", two.patch_pin(370, 2)),
+        trial("frame_forward_edge", d.patch_pin(370, 3)),
+        trial("non_top_local", identity, .Accepted([])),
+        trial("non_top_import", non_top),
+    ]
+}
+
+fn wire_cases() -> Vec<GraphCase> fails { std.Malformed } {
+    let a = sample_advance()?
+    let d = sample_diamond_3_leaves()?
+    let v: Vec<GraphCase> = []
+    // Cut each kind of field, including the first u32 reuse ID and a link.
+    for n in [0u64, 1, 3, 5, 7, 9, 11, 13, 15, 223, 225, 338, 341, 371, 838] {
+        let w = d.clone()
+        w.pin.truncate(n)
+        v.push(trial("pin_cut_$n", w))
+    }
+    for n in [0u64, 1, 2, 79, 81, 189] {
+        let w = d.clone()
+        w.proof.truncate(n)
+        v.push(trial("proof_cut_$n", w))
+    }
+    let extra_pin = a.clone()
+    extra_pin.pin.push(0)
+    let extra_proof = a.clone()
+    extra_proof.proof.push(0)
+    let no_rows = a.prefix(1, 16, 509).patch_pin(8, 0).patch_pin(10, 0)
+    let no_proof = a.prefix(1, 226, 2)
+    no_proof.proof[0] = 0
+    let too_many = a.clone()
+    too_many.proof[0] = 255
+    too_many.proof[1] = 255
+    let bad_answer = a.clone()
+    bad_answer.proof[508] = 1
+    // Both counts still sum to p - 1, but there is no public grant.
+    let lie = a.patch_pin(10, 14).patch_pin(12, 1)
+    lie.pin.push_u16_le(0)
+    v.append_move([
+        trial("bad_magic", a.patch_pin(0, 83)),
+        trial("bad_version", a.patch_pin(1, 2)),
+        trial("no_modules", a.patch_pin(2, 0)),
+        trial("too_many_modules", a.patch_pin(2, 33)),
+        trial("too_many_deps", a.patch_pin(4, 32)),
+        trial("empty_module", a.patch_pin(6, 0)),
+        trial("p_zero", no_rows),
+        trial("q_zero", no_proof),
+        trial("u16_sum", no_rows.patch_pin(10, 255).patch_pin(11, 255)),
+        trial("q_max", too_many),
+        trial("bad_local_magic", a.patch_pin(14, 71)),
+        trial("bad_local_version", a.patch_pin(15, 3)),
+        trial("grant_count_lie", lie),
+        trial("bad_answer", bad_answer),
+        trial("private_goal", a.patch_pin(214, 17)),
+        trial("pin_trailer", extra_pin),
+        trial("payload_trailer", extra_proof),
+    ])
+    v
+}
+
+priv fn put(mut b: Vec<u8>, op: u8, a: u16 = 0, pair: u16 = 0, c: u16 = 0,
+            d: u16 = 0, e: u16 = 0) {
+    b.push(op)
+    for x in [a, pair, c, d, e, 0u16] { b.push_u16_le(x) }
+}
+
+// Keep Advance's exact goal and local addresses. Supply it by a selected
+// external grant to exercise the local mask and the global ID translation.
+priv fn granted(a: GraphInput, g: u8) -> GraphInput {
+    let pin = a.pin.view_of()[..211].to_vec()
+    pin[8] = 16 + g
+    pin[12] = g
+    for _ in 0..g.to_u64() { put(mut pin, 16, 13, 1) }
+    pin.push_bytes(a.pin.view_of()[211..])
+    for _ in 0..g.to_u64() { pin.push_u16_le(0) }
+    let proof: Vec<u8> = [2, 0]
+    put(mut proof, 32, 14, 13, 0, 0, g.to_u16() - 1)
+    put(mut proof, 31)
+    GraphInput { pin: move pin, proof: move proof }
+}
+
+// Conjoin the two declarations, then project. Their subject and formula
+// agree but their distinct qualified slots must both reach the consumer.
+fn advance_two_slots(a: GraphInput) -> GraphInput {
+    let w = granted(a, 64)
+    w.proof.clear()
+    w.proof.push_u16_le(7)
+    put(mut w.proof, 10, 13, 13)
+    put(mut w.proof, 32, 14, 13)
+    put(mut w.proof, 32, 14, 13, 0, 0, 63)
+    put(mut w.proof, 65, 14, 15, 0, 1)
+    put(mut w.proof, 39, 15, 13)
+    put(mut w.proof, 64, 14, 13, 2, 3)
+    put(mut w.proof, 31, 4)
+    w
+}
+
+// Different first and last public rows, with all global IDs shifted by 15.
+fn advance_two_frames(a: GraphInput) -> GraphInput {
+    let w = a.patch_pin(2, 2)
+    add_part(mut w, advance_two_slots(a), [0])
+    w
+}
+
+priv fn aliased(a: GraphInput) -> GraphInput {
+    let g = granted(a, 1)
+    let pin = g.pin.view_of()[..211].to_vec()
+    pin[8] = 33
+    pin[10] = 31
+    for base in [15u16, 23u16] {
+        put(mut pin, 1, 63)
+        put(mut pin, 18, base, 63)
+        put(mut pin, 19, base + 1, 63)
+        put(mut pin, 13, base + 2, 63)
+        put(mut pin, 14, base + 3, 62)
+        put(mut pin, 15, base, 65535)
+        put(mut pin, 6, base, 0, base, 63)
+        put(mut pin, 4, base + 6)
+    }
+    pin.push_bytes(g.pin.view_of()[211..237])
+    pin.push_bytes([0, 0, 128, 127])
+    for i in 15..23 { pin.push_u32_le(i.to_u32()) }
+    pin.push_u16_le(0)
+    GraphInput { pin: move pin, proof: move g.proof }
+}
+
+fn dictionary_cases() -> Vec<GraphCase> fails { std.Malformed } {
+    let a = sample_advance()?
+    let x = aliased(a)
+    let last = granted(a, 64)
+    let with_private = granted(a, 1)
+    with_private.proof[0] = 3
+    with_private.proof.truncate(2)
+    put(mut with_private.proof, 0)
+    put(mut with_private.proof, 32, 14, 13)
+    put(mut with_private.proof, 31)
+    let late = with_private.clone()
+    late.proof.truncate(2)
+    put(mut late.proof, 32, 14, 13)
+    put(mut late.proof, 0)
+    put(mut late.proof, 31)
+    [
+        trial("slot_63", last, .Accepted([expected_leaf(0, 63, 1, 13)]), 2403),
+        trial("advance_two_slots", advance_two_slots(a),
+              .Accepted([expected_leaf(0, 0, 1, 13), expected_leaf(0, 63, 1, 13)]), 2408),
+        trial("advance_two_frames", advance_two_frames(a),
+              .Accepted([expected_leaf(1, 0, 16, 28), expected_leaf(1, 63, 16, 28)]), 3681),
+        trial("slot_64", granted(a, 65)),
+        trial("unused_bad_link", last.patch_pin(1058, 1)),
+        trial("private_prefix", with_private, .Accepted([expected_leaf(0, 0, 1, 13)])),
+        trial("late_definition", late),
+        trial("in_frame_reuse", x, .Accepted([expected_leaf(0, 0, 1, 13)])),
+        trial("reuse_next", x.patch_pin(449, 23)),
+        trial("reuse_high_half", x.patch_pin(451, 1)),
+        trial("variable_number", x.patch_pin(16 + 13 * 23 + 1, 62)),
+        trial("relation_number", x.patch_pin(16 + 13 * 24 + 3, 62)),
+        trial("hidden_number", x.patch_pin(16 + 13 * 25 + 3, 62)),
+        trial("provider_number", x.patch_pin(16 + 13 * 28 + 3, 254)),
+        trial("fold_binder", x.patch_pin(16 + 13 * 29 + 7, 62)),
+    ]
+}
+
+priv fn add_part(mut w: GraphInput, a: GraphInput, deps: Vec<u16>) {
+    w.pin.push_u16_le(deps.len().to_u16())
+    w.pin.push_u16_le(1)
+    for d in deps { w.pin.push_u16_le(d) }
+    w.pin.push_bytes(a.pin.view_of()[8..])
+    w.proof.append_copy(a.proof)
+}
+
+fn chain(a: GraphInput, count: u8) -> GraphInput {
+    let w = a.patch_pin(2, count)
+    for i in 1..count.to_u64() { add_part(mut w, a, [(i - 1).to_u16()]) }
+    w
+}
+
+// 11 modules in a chain, 20 siblings with distinct dependencies, one
+// root. Its postorder covers all 32 modules at depth below 16.
+priv fn wide(a: GraphInput, extra: bool) -> GraphInput {
+    let w = chain(a, 11)
+    w.pin[2] = 32
+    for i in 0..20 {
+        let deps: Vec<u16> = []
+        if i >= 3 || (extra && i == 2) { deps.push(0) }
+        deps.append_move([1, 2, (3 + i % 5).to_u16(), (8 + i / 5).to_u16()])
+        add_part(mut w, a, deps)
+    }
+    let deps: Vec<u16> = []
+    for i in 10..31 { deps.push(i.to_u16()) }
+    add_part(mut w, a, deps)
+    w
+}
+
+fn scope_cases() -> Vec<GraphCase> fails { std.Malformed } {
+    let a = sample_advance()?
+    [
+        trial("two_modules", chain(a, 2), .Accepted([])),
+        trial("depth_16", chain(a, 16), .Accepted([])),
+        trial("depth_17", chain(a, 17)),
+        trial("edges_128", wide(a, false), .Accepted([])),
+        trial("edges_129", wide(a, true)),
+    ]
+}
+
+// Fill a single Advance proof with valid, unused facts up to p + q = 65535.
+priv fn long_proof(a: GraphInput, extra: u16) -> GraphInput {
+    let q = 65519u16 + extra
+    let proof = Vec.with_capacity_u8(2 + q.to_u64() * 13)
+    proof.push_u16_le(q)
+    proof.push_bytes(a.proof.view_of()[2..496])
+    let fact: Vec<u8> = []
+    put(mut fact, 33, 14, 14)
+    for _ in 39..q.to_u64() { proof.append_copy(fact) }
+    proof.push_bytes(a.proof.view_of()[496..])
+    GraphInput { pin: a.pin.clone(), proof: move proof }
+}
+
+// Each 64-row frame keeps the granted Advance goal, adding fresh public
+// nil descriptors. The root reuses nil and fork from frame 2048, exercising
+// both halves of a u32 ID. Only the root's external leaf is demanded.
+priv fn full_graph(a: GraphInput, overflow: bool) -> GraphInput {
+    let g = granted(a, 1)
+    // Let Bytes grow in chunks. Reserving the entire pin up front exhausts
+    // the stock VM's byte allowance while constructing the fixture.
+    let pin = std.bytes.Bytes.new()
+    pin.push_bytes([71, 3, 1, 0, 0, 0, 0, 16])
+    let proof = Vec.with_capacity_u8(28 * 4096 + 13)
+    let frame: Vec<u8> = [62, 0, 60, 0, 1, 0, 83, 2]
+    frame.push_bytes(g.pin.view_of()[16..211])
+    frame.resize_u8(8 + 60 * 13, 0)
+    frame.push_bytes(g.pin.view_of()[211..237])
+    frame.push_u64_le(0)
+    frame.push_u16_le(0)
+    for _ in 0..4095 {
+        pin.push_bytes(frame.view_of())
+        proof.append_copy(g.proof)
+    }
+    pin.push_bytes(frame.view_of()[..814])
+    pin.push_u64_le(3)
+    pin.push_u32_le(122880)
+    pin.push_u32_le(122881)
+    pin.push_u16_le(0)
+    if overflow {
+        proof.push_u16_le(3)
+        put(mut proof, 32, 14, 13)
+        put(mut proof, 33, 14, 14)
+        put(mut proof, 31)
+    } else { proof.append_copy(g.proof) }
+    GraphInput { pin: pin.into_vec(), proof: move proof }
+}
+
+priv fn over_frames(a: GraphInput) -> GraphInput {
+    let frames = a.clone()
+    frames.pin[6] = 1
+    frames.pin[7] = 16
+    for _ in 0..4096 {
+        frames.pin.push_bytes(a.pin.view_of()[8..])
+        frames.proof.append_copy(a.proof)
+    }
+    frames
+}
+
+fn size_case(i: u64) -> GraphCase fails { std.Malformed } {
+    let a = sample_advance()?
+    match i {
+        0 => GraphCase { name: "local_65535", input: long_proof(a, 0), expected: .Accepted([]) }
+        1 => GraphCase { name: "local_65536", input: long_proof(a, 1) }
+        2 => GraphCase { name: "frames_4096_rows_262144", input: full_graph(a, false),
+                         expected: .Accepted([expected_leaf(4095, 0, 122881, 245711)]) }
+        3 => GraphCase { name: "rows_262145", input: full_graph(a, true) }
+        4 => GraphCase { name: "frames_4097", input: over_frames(a) }
+        _ => {
+            a.proof = std.bytes.Bytes.zeroed(8388609 - a.pin.len()).into_vec()
+            GraphCase { name: "combined_byte_cap", input: move a }
+        }
+    }
+}
