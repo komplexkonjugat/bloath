@@ -1,0 +1,12 @@
+namespace example
+
+@oath
+@export("frame_samples")
+pub fn frame_samples(toc: u8) -> u64 {
+    // The top three bits select a starting index: 4, 4, 4, 2, 0, 0, 0, 0.
+    // The three rows overlap in [1, 2, 4, 8, 4, 8, 16, 24] units of 120 samples.
+    let t = toc.to_u64()
+    let base = (0x2444u64 >> ((t >> 5) * 4)) & 15
+    let slot = (base + ((t >> 3) & 3)) * 5
+    ((0x00c4_1044_1041u64 >> slot) & 31) * 120
+}

@@ -1,0 +1,6 @@
+Package {
+    name: "example"
+    toolchain: "0.0.28"
+    unloaded: ["reference.blood"]
+    ffi: Ffi { symbols: ["value_size"] }
+}
