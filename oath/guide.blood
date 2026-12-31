@@ -13,6 +13,7 @@ A sibling FUNCTION.proof can supply the missing proof terms.
   bloath guide tactics    Checked tactics and linked derivations
   bloath guide math       Bundled modules and their theorem signatures
   bloath guide workflow   Pin, prove, check, refute, replay and build
+  bloath diagnose --json  Inspect selected functions and proof blockers
 
 Add --json to any topic. For a standalone theorem, try:
   bloath proof check FILE.proof --dag
@@ -112,6 +113,9 @@ Replace PATH and FUNCTION with your project and function name.
     Review the oath hash. An admission witness covers one input.
   bloath goals PATH FUNCTION
     Inspect the reconstructed goals. Fill the ? holes in FUNCTION.proof.
+  bloath diagnose PATH FUNCTION --json
+    Inspect the proof, open checks and pin eligibility without writing files.
+    Copy the skeleton into a .proof file and replace every ? with a proof.
   bloath prove PATH FUNCTION
     Check the current implementation and its proof against the reference.
   bloath check PATH
@@ -168,6 +172,10 @@ fn GuidePage.render(page: GuidePage) -> str {
 }
 
 fn guide_command(args: Vec<str>) -> u8 needs { std.sys.Stdio } {
+    if args.len() == 2 && args[1] is "--help" | "-h" {
+        std.sys.Stdio.write_out(GUIDE_USAGE) ?? return 2
+        return 0
+    }
     let json = args[args.len()-1] == "--json"
     let count = if json { args.len()-1 } else { args.len() }
     let topic = if count == 1 { "overview" } else if count == 2 { args[1].clone() } else { "" }

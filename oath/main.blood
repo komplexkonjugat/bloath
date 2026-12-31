@@ -2,6 +2,7 @@ namespace oath
 
 const USAGE: str = "BlOath verification:
   bloath guide [overview|grammar|tactics|math|workflow] [--json]
+  bloath diagnose [PATH] [FUNCTION] [--proof FILE.proof] [--json]
   bloath pin [PATH] [FUNCTION] [--as FUNCTION] [--project DIR] [--witness N] [--hash-only] [--json]
   bloath goals [PATH] [FUNCTION] [--safety] [--assume PARAM:LO:HI | --plan-out NEW_DIR] [--json]
   bloath prove [PATH] [FUNCTION] [--proof FILE.proof] [--cache DIR] [--budget N] [--costs] [--json]
@@ -12,6 +13,7 @@ const USAGE: str = "BlOath verification:
 PATH is a Blood file, package or workspace (default: current directory).
 Member directories select local entries and use the enclosing workspace for dependencies.
 FUNCTION can be a unique short name or Type.method.
+diagnose inspects only @oath and pinned functions. It writes no proof, lock or cache.
 pin writes a reviewed reference snapshot to oath.lock. --hash-only leaves the file alone.
 prove and build automatically use pinned entries. check also accepts oath.lock or an oath manifest and emits no binary.
 --expect-oath HASH can additionally constrain the selected pin.
@@ -40,6 +42,7 @@ const OPT_USAGE: str = "Optimization:\n  bloath prove PATH [FUNCTION] --explain-
 
 struct Options {
     file: str
+    diagnose: bool = false
     inspect: bool = false
     safety: bool = false
     plan_out: Option<str> = .None
@@ -521,8 +524,8 @@ priv fn standalone_target(root: str, entry: LockedOath) -> str needs { std.sys.F
     hits[0].clone()
 }
 
-priv fn standalone_locks(opt: Options, root: str, lock: OathLock) -> Option<Vec<Report>>
-    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem }
+fn standalone_requests(opt: Options, root: str, lock: OathLock) -> Option<Vec<Options>>
+    needs { std.os.Libc, std.sys.Fs } fails { Problem }
 {
     if lock.entries.len() == 0 { return .None }
     let bad = Problem { why: "select a Blood file or a single pinned function" }
@@ -532,7 +535,7 @@ priv fn standalone_locks(opt: Options, root: str, lock: OathLock) -> Option<Vec<
     let input = Capture { root: root.clone(), declared: [Target { name: e.function.clone(), file: "" } for e in lock.entries] }
     let targets = input.select(.Verify,lock,opt.target)?
     if targets.len() != 1 && (opt.single() || opt.attachment is .Some) { fail bad }
-    let reports: Vec<Report> = []
+    let requests: Vec<Options> = []
     for t in targets {
         let e = lock.entries[t.pin ?? fail bad]
         if !e.standalone { fail bad }
@@ -541,9 +544,9 @@ priv fn standalone_locks(opt: Options, root: str, lock: OathLock) -> Option<Vec<
         if !((std.sys.Fs.stat(selected.file) ?? fail bad).kind is .File) || lock_root(selected.file)? != root { fail bad }
         selected.target = e.function.clone()
         if selected.expected is .None { selected.expected = .Some(e.signature.oath_hash.clone()) }
-        reports.append_move(verify(selected))
+        requests.push(move selected)
     }
-    .Some(move reports)
+    .Some(move requests)
 }
 
 fn verify(request: Options) -> Vec<Report> needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } {
@@ -552,7 +555,11 @@ fn verify(request: Options) -> Vec<Report> needs { std.os.Libc, std.sys.Env, std
         let (root,prefix) = project_paths(opt.file)?
         if prefix != "" { opt.file = root.clone() }
         let lock = read_lock(root)?
-        if standalone_locks(opt,root,lock)? is .Some(list) { return list }
+        if standalone_requests(opt,root,lock)? is .Some(requests) {
+            let reports: Vec<Report> = []
+            for selected in requests { reports.append_move(verify(selected)) }
+            return reports
+        }
         let dir = blood.drive_core.scratch_work_dir("bloath") ?? fail Problem { why: "cannot create scratch directory" }
         defer { std.os.remove_all(dir) ?? () }
         let input = capture_path(opt.file,dir,prefix)?
@@ -607,6 +614,7 @@ fn verify_capture(request: Options, input: Capture, targets: Vec<Target>, lock: 
 pub fn main() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Process } {
     let args = std.os.args()
     if args.len() > 0 && args[0] == "guide" { return guide_command(args) }
+    if args.len() > 0 && args[0] == "diagnose" { return diagnose_command(args) }
     if args.len() > 0 && args[0] == "proof" { return oath.math.command(args) }
     if args.len() > 0 && args[0] == "oath" { return oath_command(args) }
     if args.len() > 0 && args[0] == "pin" { return pin_command(args) }
