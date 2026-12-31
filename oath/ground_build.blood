@@ -39,18 +39,38 @@ fn GroundOffer.bind_build(g: GroundOffer, pr: Project, c: CompiledProject, mut t
     }
 }
 
-fn GroundOffer.bind_images(g: GroundOffer, dir: str) needs { std.sys.Fs } fails { Problem } {
-    let bad = Problem { why: "ground artifact differs from this build's linked bytes" }
+// Use exactly the bytes measured here for both the pin comparison and
+// the completion. No staged JSON or delivery path selects the image.
+priv fn GroundOffer.linked_image(g: GroundOffer, dir: str, role: str)
+    -> TranslationArtifact needs { std.sys.Fs } fails { Problem }
+{
     let web = g.request.target == GROUND_WEB
     let ext = if web { "wasm" } else { "so" }
-    let name = if g.route == "llvm" { "entry.$ext" } else { "declined.$ext" }
-    if g.route == "llvm" || g.pin.files.any(|f| f.name == name) {
-        let raw = std.sys.Fs.read_regular_bounded("$dir/optimized.$ext",64*1024*1024) ?? fail bad
-        if !std.bytes.eq(raw.view_of(),g.pin.get(name)?.view_of()) { fail bad }
+    let file = "$role.$ext"
+    let path = "$dir/$file"
+    let bad = Problem { why: "missing or changed linked bytes for $file" }
+    let st = std.sys.Fs.lstat(path) ?? fail bad
+    if !(st.kind is .File) || st.nlink != 1 { fail bad }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(path,64*1024*1024) ?? fail bad
+    let name = if role == "baseline" { file.clone() }
+               else if g.route == "llvm" { "entry.$ext" } else { "declined.$ext" }
+    let selected = if role == "baseline" { web } else { g.route == "llvm" || g.pin.files.any(|f| f.name == name) }
+    if selected && !std.bytes.eq(raw.view_of(),g.pin.get(name)?.view_of()) {
+        let flags = if web { "--target wasm32-unknown-unknown --translation --lto off" }
+                    else { "--target x86_64-unknown-linux-gnu --lto thin" }
+        fail Problem { why: "$name differs from this build's linked bytes for $file; capture with --release --opt 3 --compare NEW_DIR $flags" }
     }
-    if web {
-        let raw = std.sys.Fs.read_regular_bounded("$dir/baseline.wasm",64*1024*1024) ?? fail bad
-        if !std.bytes.eq(raw.view_of(),g.pin.get("baseline.wasm")?.view_of()) { fail bad }
+    TranslationArtifact { role: role.clone(), file, sha256: sha(raw.view_of()), mode: st.mode.to_u32() & 0xfff }
+}
+
+fn GroundOffer.bind_images(g: GroundOffer, dir: str, key: TranslationKey, capture: TranslationCapture)
+    needs { std.sys.Fs } fails { Problem }
+{
+    let base = g.linked_image(dir,"baseline")?
+    let image = g.linked_image(dir,"optimized")?
+    if key.target != g.request.target || capture.key != sha(key.document()) ||
+       capture.receipt != sha("${std.json.encode(key.complete(base,image))}\n") {
+        fail Problem { why: "linked bytes differ from this build's translation receipt" }
     }
 }
 
@@ -70,13 +90,14 @@ priv fn ground_target(request: GroundRequest, args: blood.drive.CliInvocation, w
     let c = pr.compile_project(inv,mut tool)?
     let offer = match snapshot { .Ok(g) => g, .Err(e) => fail e }
     offer.bind_build(pr,c,mut tool)?
-    row.capture_profile = (c.frozen ?? fail bad).key.profile.clone()
+    let key = (c.frozen ?? fail bad).key
+    row.capture_profile = key.profile.clone()
     let private = pr.clone()
     private.out = "$work/linked"
     private.destination = build_destination(private.out,tool.lib.dir,c.inputs.cache)?
     let receipt = c.publish(private)? ?? fail bad
-    row.capture_key_sha256 = receipt.key
-    offer.bind_images(private.out)?
+    row.capture_key_sha256 = receipt.key.clone()
+    offer.bind_images(private.out,key,receipt)?
     offer.replay(work,false)?
     GroundBuild { project: pr, compiled: c, offer }
 }
