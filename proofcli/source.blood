@@ -94,7 +94,7 @@ priv fn Sources.dependency(mut s: Sources, parent: str, name: str, dag: bool, de
             .Err(err) => if !(err.kind is .NotFound) { fail failure(local,"cannot inspect proof import") }
         }
     }
-    if machine_part(name) && s.fixed.get_cloned("machine") is .Some(i) { return i }
+    if oath.proof.machine_part(name) && s.fixed.get_cloned("machine") is .Some(i) { return i }
     let digest = library_digest(name) ?? fail failure(local,"missing proof import `$name`")
     if s.library is .None { s.library = library_root() }
     let root = s.library ?? fail failure(local,"cannot locate the installed math library")
@@ -152,7 +152,7 @@ priv fn Sources.visit(mut s: Sources, path: str, dag: bool, depth: u64, role: st
         let d = s.dependency(parent,name,dag,depth+1,installed)?
         if dag {
             if !deps.contains(d) { deps.push(d) }
-            else if s.fixed.get_cloned("machine") != .Some(d) || !(machine_part(name) || name == "machine") {
+            else if s.fixed.get_cloned("machine") != .Some(d) || !(oath.proof.machine_part(name) || name == "machine") {
                 fail failure(path,"duplicate direct import `$name`")
             }
         }

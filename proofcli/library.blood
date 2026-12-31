@@ -3,13 +3,6 @@
 /// every installed source must still elaborate and pass ordinary checking.
 namespace oath.math
 
-// Linked proofs already see the flattened, consumer-supplied closure of
-// machine. Installing a second copy would give + and * different slots.
-fn machine_part(name: str) -> bool {
-    name is "addition" | "logic" | "order" | "capacity" | "halves" | "unsigned" |
-        "run" | "bridge" | "bits" | "product" | "digits" | "euclidean" | "polynomial"
-}
-
 fn library_digest(name: str) -> Option<str> {
     let hash = match name {
         "access" => "9be352ef2fa794454b2ad779301426eff27a8ab991cde3a8251c8cc565c9dc15"
