@@ -25,7 +25,13 @@ private def value : Term → Bool
 private def domain (t : Term) := if foldHead t then N ⇒' N ⇒' N else N
 
 private def same (a b : Term) : Decidable (a = b) :=
-  withPtrEqDecEq withPtrEq (fun _ _ _ _ => rfl) a b (fun _ => inferInstance)
+  withPtrEqDecEq withPtrEq (fun _ _ _ _ => rfl) a b fun _ =>
+    match a,b with
+    | .app f x, .app g y => Quoted.binaryEq app.inj (same f g) fun _ => same x y
+    | .pi x y, .pi u v => Quoted.binaryEq pi.inj (same x u) fun _ => same y v
+    | .lam x y, .lam u v => Quoted.binaryEq lam.inj (same x u) fun _ => same y v
+    | _, _ => inferInstance
+termination_by structural a
 
 private def index (t : Term) : List Term → Option Nat
   | [] => none
@@ -99,7 +105,7 @@ private theorem lookup (h : index t xs = some i) : pushMany xs i = t := by
     split at h
     · next eq =>
         cases h
-        exact (of_decide_eq_true eq).symm
+        exact (@of_decide_eq_true _ (same t u) eq).symm
     · obtain ⟨j,found,rfl⟩ := Option.map_eq_some_iff.mp h
       exact ih found
 

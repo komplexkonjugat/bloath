@@ -45,8 +45,28 @@ deriving instance DecidableEq for Num
 namespace Num
 open Quoted
 
-private def same (a b : Num) : Decidable (a = b) :=
-  withPtrEqDecEq withPtrEq (fun _ _ _ _ => rfl) a b (fun _ => inferInstance)
+-- Two different shifts can have the very same large left operand.
+-- Only leaves and mismatched constructors use the derived decision.
+def same (a b : Num) : Decidable (a = b) :=
+  withPtrEqDecEq withPtrEq (fun _ _ _ _ => rfl) a b fun _ =>
+    match a,b with
+    | .add x y, .add u v => binaryEq add.inj (same x u) fun _ => same y v
+    | .sub x y, .sub u v => binaryEq sub.inj (same x u) fun _ => same y v
+    | .mul x y, .mul u v => binaryEq mul.inj (same x u) fun _ => same y v
+    | .half x, .half y => @decidable_of_iff _ _ ⟨congrArg half,half.inj⟩ (same x y)
+    | .div x y, .div u v => binaryEq div.inj (same x u) fun _ => same y v
+    | .rem x y, .rem u v => binaryEq rem.inj (same x u) fun _ => same y v
+    | .narrow w x, .narrow k u => binaryEq narrow.inj (decEq w k) fun _ => same x u
+    | .zip o w x y, .zip p k u v =>
+      @decidable_of_iff _ _ ⟨by rintro ⟨rfl,rfl,rfl,rfl⟩; rfl,zip.inj⟩
+        (nextField (decEq o p) fun _ => nextField (decEq w k) fun _ =>
+          nextField (same x u) fun _ => same y v)
+    | .shl w x y, .shl k u v =>
+      @decidable_of_iff _ _ ⟨by rintro ⟨rfl,rfl,rfl⟩; rfl,shl.inj⟩
+        (nextField (decEq w k) fun _ => nextField (same x u) fun _ => same y v)
+    | .shr x y, .shr u v => binaryEq shr.inj (same x u) fun _ => same y v
+    | _, _ => inferInstance
+termination_by structural a
 
 private def build (enc : Encoding) (ρ : Vars) (t : Num) (c : Cache (code enc ρ)) :
     Quoted.Result (code enc ρ) t :=

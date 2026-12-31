@@ -6,6 +6,19 @@ import Oath.Syntax
 namespace Oath.BIR.Generic.Quoted
 variable {α : Type}
 
+-- A comparison can stop at an unequal field or a pointer-equal subtree.
+-- Delay the next comparison: evaluating both children eagerly would still
+-- unfold an entire diamond when the two left operands already differ.
+@[inline] def nextField {p q : Prop} (first : Decidable p) (next : Unit → Decidable q) : Decidable (p ∧ q) :=
+  match first with
+  | .isFalse h => .isFalse fun e => h e.1
+  | .isTrue h => @decidable_of_iff _ q ⟨And.intro h,And.right⟩ (next ())
+
+@[inline] def binaryEq {β γ : Type} {f : α → β → γ} {a c : α} {b d : β}
+    (inj : f a b = f c d → a = c ∧ b = d)
+    (left : Decidable (a = c)) (right : Unit → Decidable (b = d)) : Decidable (f a b = f c d) :=
+  @decidable_of_iff _ _ ⟨by rintro ⟨rfl,rfl⟩; rfl,inj⟩ (nextField left right)
+
 abbrev Cache (code : α → Term) := (a : α) → Option {t // t = code a}
 
 abbrev Result (code : α → Term) (a : α) := {t // t = code a} × Cache code

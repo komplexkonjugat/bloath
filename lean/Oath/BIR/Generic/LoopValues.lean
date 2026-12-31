@@ -167,8 +167,29 @@ deriving instance DecidableEq for Word, Bytes
 namespace Word
 open Quoted
 
+-- Follow loads and stores mutually so the pointer check also applies to
+-- shared indices, stored words, and earlier versions of a byte array.
+mutual
 private def same (a b : Word) : Decidable (a = b) :=
-  withPtrEqDecEq withPtrEq (fun _ _ _ _ => rfl) a b (fun _ => inferInstance)
+  withPtrEqDecEq withPtrEq (fun _ _ _ _ => rfl) a b fun _ =>
+    match a,b with
+    | .scalar o x y, .scalar p u v =>
+      @decidable_of_iff _ _ ⟨by rintro ⟨rfl,rfl,rfl⟩; rfl,scalar.inj⟩
+        (nextField (o.same p) fun _ => nextField (same x u) fun _ => same y v)
+    | .load x i, .load y j => binaryEq load.inj (sameBytes x y) fun _ => same i j
+    | _, _ => inferInstance
+termination_by structural a
+
+private def sameBytes (a b : Bytes) : Decidable (a = b) :=
+  withPtrEqDecEq withPtrEq (fun _ _ _ _ => rfl) a b fun _ =>
+    match a,b with
+    | .fill x, .fill y => @decidable_of_iff _ _ ⟨congrArg Bytes.fill,Bytes.fill.inj⟩ (same x y)
+    | .put x i y, .put u j v =>
+      @decidable_of_iff _ _ ⟨by rintro ⟨rfl,rfl,rfl⟩; rfl,Bytes.put.inj⟩
+        (nextField (sameBytes x u) fun _ => nextField (same i j) fun _ => same y v)
+    | _, _ => inferInstance
+termination_by structural a
+end
 
 private def build (enc : Encoding) (ρ : Vars) (φ : Bindings) (t : Word) (c : Cache (code enc ρ φ)) :
     Quoted.Result (code enc ρ φ) t :=
