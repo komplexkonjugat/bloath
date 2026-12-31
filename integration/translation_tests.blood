@@ -180,6 +180,44 @@ test "translation refuses unsupported profiles and mixed links without publicati
     assert std.sys.Fs.list("$dir/plain")?.len() == 2
 }
 
+test "release packaging can omit the checker but a required executable must survive extraction" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-checker-archive")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let stage = temp.path()
+    let bin = "$stage/blood-oath/bin"
+    std.sys.Fs.make_dir_all(bin)?
+    std.sys.Fs.write_atomic("$stage/plain","not executable")?
+    let _ = std.sys.Fs.copy_file(std.sys.Fs.resolve("/bin/true")?,"$stage/checker")?
+    let fd = std.sys.Fs.open("$stage/checker",.Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.set_file_mode(fd,0o700)?
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("OATH_REPLAY","$stage/missing")
+        bootstrap.install_replay(bin,"--release")?
+        assert !std.sys.Fs.exists("$bin/oath-replay")?
+        std.sys.Env.Test.set("OATH_REQUIRE_REPLAY","1")
+        for path in ["","$stage/missing","$stage/plain"] {
+            std.sys.Env.Test.set("OATH_REPLAY",path)
+            let error = try { bootstrap.install_replay(bin,"--release")?; "" } catch {
+                bootstrap.Error { message } => message
+                _ => ?
+            }
+            assert error.contains("OATH_REQUIRE_REPLAY=1")
+        }
+        std.sys.Env.Test.set("OATH_REPLAY","$stage/checker")
+        bootstrap.install_replay(bin,"--release")?
+    }
+    assert (std.sys.Fs.stat("$bin/oath-replay")?.mode & 0o777u16) == 0o755u16
+    bootstrap.create_archive(stage,"$stage/test.tar.gz")?
+    std.sys.Fs.make_dir_all("$stage/unpacked")?
+    let _ = bootstrap.run("tar",["-xzf","$stage/test.tar.gz","-C","$stage/unpacked"])?
+    let file = "$stage/unpacked/blood-oath/bin/oath-replay"
+    assert std.sys.which(file,.BinaryOnly) == .Some(file.clone())
+    assert std.sys.Fs.read(file)? == std.sys.Fs.read("$stage/checker")?
+}
+
 // Pin an ordinary Blood release, then require an independent build of
 // the same export to reproduce and validate that exact ThinLTO image.
 priv fn ground_example(exe: str, dir: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
@@ -270,6 +308,26 @@ test "required replay binds the source and artifact and never promotes the sourc
         let again = report(exe,dir,args.clone(),0)?
         assert first.get("translation")?.get("status")?.as_str() == .Some("VALIDATED")
         assert first.get("translation")? == again.get("translation")?
+        // Use a private installation so other tests can run against build/bin.
+        let install = std.r#test.TempDir.with_prefix("oath-sibling")?
+        defer std.r#test.TempDir.close_quiet(move install)
+        let bin = "${install.path()}/bin"
+        std.sys.Fs.make_dir_all(bin)?
+        let _ = std.sys.Fs.copy_file(exe,"$bin/blood-oath")?
+        std.sys.Fs.symlink(std.sys.Fs.resolve("build/bin/std-store-oath")?,"$bin/std-store-oath")?
+        bootstrap.install_replay(bin,"--release")?
+        let offline = bootstrap.bundled_command(install.path(),args.clone())?
+        std.sys.in_dir(mut offline,dir)
+        offline.args.push("--json")
+        assert offline.env == .Some(["PATH=/nonexistent"])
+        let found = std.json.Value.parse(bootstrap.checked(offline)?)?
+        assert found.get("translation")? == first.get("translation")?
+        offline.env = .Some(["PATH=/nonexistent","OATH_REPLAY="])
+        let refused = std.sys.Process.run_status(offline)?
+        assert refused.status is .Code { code: 2 }
+        let tr = std.json.Value.parse(refused.stdout)?.get("translation")?
+        assert tr.get("status")?.as_str() == .Some("UNKNOWN")
+        assert tr.get("targets")?.at(0)?.get("reason")?.as_str() == .Some("independent checker oath-replay unavailable")
         let build = report(exe,dir,["build",".","-o","new/nested/out","--require-translation","x86_64","pin","bundle"],0)?
         let row = build.get("translation")?.get("targets")?.at(0)?
         assert build.get("verdict")?.as_str() == .Some("BUILT") && row.get("status")?.as_str() == .Some("VALIDATED")

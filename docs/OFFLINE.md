@@ -428,12 +428,20 @@ done
 
 ## Independent checks
 
+Release archives include the independent Lean reference checker
+`bin/oath-replay` beside `bin/blood-oath`. Check the combined proof
+without installing Lean:
+
+```sh
+env -i PATH=/nonexistent bin/oath-replay --dag proofs/combined.ogs proofs/combined.ogp
+```
+
 `--emit-bir` writes the linked v33 envelope beside an `.ocp`, `.ogp`
 or `.ocv`. Direct comparisons also save `.ref.bir`. Blood
 relinks the source on Replay. The separate Lean project checks the 38
 exported BIR files against independently selected specifications, including
 the ordered comparisons, both kinds of prime oath, the all-input search
-and all seven Counterexamples. These optional checks need the matching
+and all seven Counterexamples. Running the full suite needs the matching
 source checkout and its pinned Lean toolchain, separate from the archive.
 From `lean/`:
 
@@ -459,12 +467,11 @@ Ordinary source Replay stops at BIR. To check a specific `.wasm` or Linux
 x86-64 `.so`, you also need an independently approved target directory
 (`PIN_DIR`) and a matching delivery (`BUNDLE_DIR`). These are separate
 inputs. The archive's `proofs/` and a `build --translation` capture alone
-cannot supply them. With the independent checker built, use the matching
-command from `lean/`:
+cannot supply them. From the extracted archive, run the matching command:
 
 ```sh
-.lake/build/bin/oath-replay --wasm-ground "$wasm_pin" "$wasm_bundle"
-.lake/build/bin/oath-replay --native-ground "$native_pin" "$native_bundle"
+bin/oath-replay --wasm-ground "$wasm_pin" "$wasm_bundle"
+bin/oath-replay --native-ground "$native_pin" "$native_bundle"
 ```
 
 Inspect the entry, route and installation requirements before using the
@@ -472,9 +479,12 @@ checked bytes. Each route checks the source closure, original BIR, authorized
 batch, target release BIR and delivered file together. A declined LLVM
 translation can use a separately checked structural result for the same
 inputs. Only the selected file is covered. For a required project build,
-set `OATH_REPLAY` to the absolute checker path and use `-o NEW_DIR` with
+use `-o NEW_DIR` with
 `--require-translation wasm32 PIN_DIR BUNDLE_DIR` or
 `--require-translation x86_64 PIN_DIR BUNDLE_DIR`. Repeat once for both.
+`--require-translation` looks for `oath-replay` beside `blood-oath` first,
+then on `PATH`. Setting `OATH_REPLAY` overrides both locations. An empty
+or unusable override fails the check.
 A refused required translation exits 2 and publishes no output.
 See `docs/OPTIMIZATION.md` and the trust table in `docs/PROGRESS.md` in
 the source checkout for the calling convention, memory and runtime limits.

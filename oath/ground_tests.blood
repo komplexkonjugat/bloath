@@ -1,6 +1,48 @@
 /// Binding checks run independently of the installed compiler.
 namespace oath
 
+test "an explicit oath-replay selection never falls back to the sibling" provide {
+    std.sys.SystemEnv, std.sys.SystemFs
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-checker")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let image = Option.Some("$dir/blood-oath")
+    std.sys.Fs.symlink("/bin/true","$dir/oath-replay")?
+    std.sys.Fs.write_atomic("$dir/plain","not executable")?
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("PATH",dir)
+        std.sys.Env.Test.set("OATH_REPLAY","/bin/false")
+        assert ground_checker(image)? == "/bin/false"
+        for choice in ["","$dir/plain","$dir/missing"] {
+            std.sys.Env.Test.set("OATH_REPLAY",choice)
+            assert (try ground_checker(image)) is .Err(err) && err.why == "independent checker oath-replay unavailable"
+        }
+    }
+}
+
+test "oath-replay discovery prefers the sibling and falls back to PATH" provide {
+    std.sys.SystemEnv, std.sys.SystemFs
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-discovery")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let image = Option.Some("$dir/bin/blood-oath")
+    std.sys.Fs.make_dir_all("$dir/bin")?
+    std.sys.Fs.symlink("/bin/true","$dir/bin/oath-replay")?
+    std.sys.Fs.symlink("/bin/false","$dir/oath-replay")?
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("PATH","/nonexistent")
+        assert ground_checker(image)? == "$dir/bin/oath-replay"
+        std.sys.Env.Test.set("PATH",dir)
+        assert ground_checker(image)? == "$dir/bin/oath-replay"
+        std.sys.Fs.remove("$dir/bin/oath-replay")?
+        assert ground_checker(image)? == "$dir/oath-replay"
+        std.sys.Env.Test.set("PATH","/nonexistent")
+        assert (try ground_checker(image)) is .Err(err) && err.why == "independent checker oath-replay unavailable"
+    }
+}
+
 priv fn sample_translation(target: str) -> TranslationKey fails { Problem } {
     let k = TranslationKey { target: target.clone(), profile: translation_profile(target)?, flags: ["-O3"],
         compiler_image: "compiler", std_store: "store", driver: "driver", linker: "linker",

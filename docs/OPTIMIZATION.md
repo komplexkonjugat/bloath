@@ -478,9 +478,14 @@ Prepare
 the [consumer pin and delivery](../lean/README.md#final-binary-replay)
 separately for each target. The pin must be reviewed independently of the
 delivery. A capture does not create an approved pin or the required proof.
-Build `oath-replay` with `lake build oath-replay` in `lean/` and set
-`OATH_REPLAY` to the absolute path of that executable. For example, with
-the paths below set to those inputs, run from the project directory:
+
+Release archives include `bin/oath-replay` beside `bin/blood-oath`.
+`--require-translation` automatically looks there before searching `PATH`.
+To select a different checker, set `OATH_REPLAY` to its absolute path.
+An empty or unusable override fails the check. For a source build, run
+`lake build oath-replay` in `lean/` to produce the checker.
+
+With the paths below set to those inputs, run from the project directory:
 
 ```sh
 blood-oath build . -o checked --json \

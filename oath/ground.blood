@@ -205,13 +205,23 @@ fn GroundRequest.open(req: GroundRequest, mut row: GroundTarget) -> GroundOffer
     GroundOffer { request: req.clone(), pin, delivery, header: h, function, symbol, mode, route, key: doc, artifact }
 }
 
+fn ground_checker(image: Option<str>) -> str needs { std.sys.Env, std.sys.Fs } fails { Problem } {
+    let missing = Problem { why: "independent checker oath-replay unavailable" }
+    // An explicit choice is binding, even when it is empty or unusable.
+    if std.sys.Env.var("OATH_REPLAY") is .Some(program) {
+        return std.sys.which(program,.BinaryOnly) ?? fail missing
+    }
+    if image is .Some(path) && (try std.path.parent_in(std.path.host_flavor(),path)) is .Ok(parent) &&
+       std.sys.which("$parent/oath-replay",.BinaryOnly) is .Some(sibling) {
+        return sibling
+    }
+    std.sys.which("oath-replay",.BinaryOnly) ?? fail missing
+}
+
 fn GroundOffer.replay(g: GroundOffer, dir: str, cached: bool)
     needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem }
 {
-    let missing = Problem { why: "independent checker oath-replay unavailable" }
-    let program = std.sys.Env.var("OATH_REPLAY") ?? "oath-replay"
-    if program == "" { fail missing }
-    let exe = std.sys.which(program,.BinaryOnly) ?? fail missing
+    let exe = ground_checker(blood.drive_core.self_image_path())?
     let profile = if g.request.target == GROUND_WEB { "wasm-ground" } else { "native-ground" }
     let pin = "$dir/pin"
     let bundle = "$dir/bundle"
