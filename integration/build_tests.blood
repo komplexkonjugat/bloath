@@ -111,6 +111,8 @@ test "distribution proof and replay require the bundled standard library" provid
     let guide = std.sys.Fs.read_text("$root/README.md")?
     assert guide.contains("archive=bloath-$expected-blood-$RELEASE-x86_64-unknown-linux-gnu.tar.gz\n")
     assert guide.contains("Bloath `$expected`")
+    assert std.sys.Fs.exists("$root/bin/bloath-e2ev")?
+    assert !std.sys.Fs.exists("$root/bin/oath-replay")?
     let report = std.sys.Fs.read_text("$root/midpoint.json")?
     let mid = std.json.Value.parse(report)?
     let version = std.json.Value.parse(checked(bundled_command(root,["--version","--json"])?)?)?

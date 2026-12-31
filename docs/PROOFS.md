@@ -36,6 +36,20 @@ name order. Each element gives the module `name` and its `theorems` in
 declaration order, including parameter and result types. A file with
 only definitions has an empty list. Unknown topics exit 2.
 
+## Proof graph kernel (`--proof-graph`)
+
+Alongside `oath.core` (`kernel/core/`), Bloath 0.9.0 includes the 620-line
+pure-Blood `OathKernel` (`oath_kernel/kernel/`), supporting `OKC1`/`OKP1`
+certificates, Compact Codecs C and D, cross-goal DAG sharing, and seven
+structured zero-`.proof` cuts. Pass `--proof-graph` to `bloath proof`:
+
+```sh
+bloath proof check --proof-graph FILE.proof [--json]
+bloath proof export --proof-graph FILE.proof --out FILE.pin [--json]
+bloath proof certify --proof-graph FILE.proof --out FILE.okp [--json]
+bloath proof replay --proof-graph FILE.proof|FILE.pin FILE.okp [--json]
+```
+
 ## Proof grammar
 
 For optional `.proof` syntax highlighting, see [editors/vscode/](../editors/vscode/README.md)

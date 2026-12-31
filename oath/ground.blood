@@ -214,15 +214,16 @@ fn GroundRequest.open(req: GroundRequest, mut row: GroundTarget) -> GroundOffer
 }
 
 fn ground_checker(image: Option<str>) -> str needs { std.sys.Env, std.sys.Fs } fails { Problem } {
-    let missing = ground_problem(.Checker,"independent checker oath-replay unavailable")
+    let missing = ground_problem(.Checker,"independent checker bloath-e2ev unavailable")
     // An explicit choice is binding, even when it is empty or unusable.
     if std.sys.Env.var("OATH_REPLAY") is .Some(program) {
         return std.sys.which(program,.BinaryOnly) ?? fail missing
     }
-    if image is .Some(path) && (try std.path.parent_in(std.path.host_flavor(),path)) is .Ok(parent) &&
-       std.sys.which("$parent/oath-replay",.BinaryOnly) is .Some(sibling) {
-        return sibling
+    if image is .Some(path) && (try std.path.parent_in(std.path.host_flavor(),path)) is .Ok(parent) {
+        if std.sys.which("$parent/bloath-e2ev",.BinaryOnly) is .Some(sibling) { return sibling }
+        if std.sys.which("$parent/oath-replay",.BinaryOnly) is .Some(sibling) { return sibling }
     }
+    if std.sys.which("bloath-e2ev",.BinaryOnly) is .Some(found) { return found }
     std.sys.which("oath-replay",.BinaryOnly) ?? fail missing
 }
 
@@ -242,7 +243,7 @@ fn GroundOffer.replay(g: GroundOffer, dir: str, cached: bool)
     cmd.args = ["--$profile",pin.clone(),bundle.clone()]
     if cached { cmd.args.push("--cached") }
     cmd.timeout_ns = 120000000000
-    let out = std.sys.Process.run_status(cmd) ?? fail ground_problem(.Checker,"cannot run oath-replay --$profile")
+    let out = std.sys.Process.run_status(cmd) ?? fail ground_problem(.Checker,"cannot run bloath-e2ev --$profile")
     let mode = if cached { "cached" } else { "fresh" }
     let expected = "CHECKED $profile ${g.symbol} ${g.route} $mode\n"
     if !(out.status is .Code { code: 0 }) || out.stdout != expected || out.stderr != "" {

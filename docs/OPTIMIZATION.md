@@ -1,4 +1,4 @@
-# Pinned oaths and proof-directed optimization in Bloath 0.8.0
+# Pinned oaths and proof-directed optimization in Bloath 0.9.0
 
 Start with trial division, replace it with a bit-packed sieve, then
 remove both read bounds checks and a checked addition. The promise stays the same:
@@ -470,7 +470,7 @@ There are three distinct results to inspect:
 |---|---|
 | Ordinary `build` or `--compare` | Blood built the requested files after checking the required proofs and BIR edits. |
 | `build --release --compare NEW_DIR --translation --lto off` | A closed release library's inputs and linked bytes were captured. The capture includes source files. Keep them private as appropriate. Translation is `UNKNOWN`. |
-| `--require-translation TARGET PIN_DIR BUNDLE_DIR` | The independent Lean reference checker accepted the selected source, edits, target link, route and final bytes under the pinned installation contract. Require `translation.status == "VALIDATED"`. |
+| `--require-translation TARGET PIN_DIR BUNDLE_DIR` | The default pure-Blood `bloath-e2ev` validator (or an alternate checker selected via `OATH_REPLAY`, such as `oath-replay` from `bloath-lean`) accepted the selected source, edits, target link, route and final bytes under the pinned installation contract. Require `translation.status == "VALIDATED"`. |
 
 Use the last form for one closed `@oath` or pinned word entry in a
 single package. Multi-package inputs and a local `std` are refused.
@@ -479,11 +479,34 @@ the [consumer pin and delivery](../lean/README.md#final-binary-replay)
 separately for each target. The pin must be reviewed independently of the
 delivery. A capture does not create an approved pin or the required proof.
 
-Release archives include `bin/oath-replay` beside `bin/bloath`.
-`--require-translation` automatically looks there before searching `PATH`.
-To select a different checker, set `OATH_REPLAY` to its absolute path.
-An empty or unusable override fails the check. For a source build, run
-`lake build oath-replay` in `lean/` to produce the checker.
+Default release archives (`bloath-0.9.0-...tar.gz`) are pure Blood and include
+`bin/bloath-e2ev` beside `bin/bloath`, with no Lean dependency. `bloath-e2ev`
+has two distinct modes:
+
+- **Ground replay mode (`--native-ground|--wasm-ground`, invoked by
+  `bloath --require-translation`):** covers single-argument unsigned word
+  `compose` entries on `toolchain: "0.0.28"` (LLVM route for single-block
+  32-bit safety entries such as `xorshift_next` on x86-64 and `run_start` on
+  Wasm32; structural route for `varint_len`, `ilog`, and `frame_samples`).
+- **Direct BIR-to-artifact mode (`bloath-e2ev wasm32|x86_64 SYMBOL SUBJECT.bir
+  ARTIFACT`):** covers all five ecosystem examples (`varint_len`, `ilog`,
+  `value_size`, `frame_samples`, `slots_of`), `prime_count_efficient`,
+  `tiles.frame`, and supported view (`is_gif`), record (`exit_code`), and
+  optional-byte (`packed_nibble`) shapes on both x86-64 and Wasm32.
+  `value_size`, `slots_of`, and those view/record/optional-byte shapes are
+  validated in direct mode, not in `--native-ground`/`--wasm-ground` ground
+  replay.
+
+`--require-translation` looks for sibling `bloath-e2ev`, then sibling
+`oath-replay`, then `bloath-e2ev` and `oath-replay` on `PATH`.
+To run multi-argument word-entry ground replay (`scalar`, `control`, `numeric`,
+and Wasm `aggregate` profiles), independently cross-check
+`--native-ground`/`--wasm-ground`, or use standalone Lean verification modes
+(`--dag`, `--ocv`, `--bir`, `--direct`, `--total`, `--contract`,
+`--safety-plan`), download `bloath-lean-0.9.0-...tar.gz` (or run
+`lake build oath-replay` in `lean/`) and set `OATH_REPLAY` to its
+`bin/oath-replay` path. An empty or unusable override fails the check without
+falling back.
 
 With the paths below set to those inputs, run from the project directory:
 

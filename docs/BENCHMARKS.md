@@ -1,7 +1,9 @@
-# Bloath 0.8.0: benchmark history
+# Bloath 0.9.0: benchmark history
 
-We measured Bloath 0.8.0 with Blood 0.0.28 and BIR v33.
-See the [verification report](PROGRESS.md#tested) for current checks.
+The paired Standalone Check and Source Replay measurements below were collected
+on Bloath 0.8.0 with Blood 0.0.28 and BIR v33 (retained here as historical
+baseline until fresh 0.9.0 release-archive timings are captured).
+See the [verification report](PROGRESS.md#tested) for current 0.9.0 checks.
 
 <a id="repeatable-costs"></a>
 

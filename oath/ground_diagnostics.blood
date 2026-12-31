@@ -40,7 +40,7 @@ fn ground_input_stage(name: str) -> GroundStage {
 fn checker_rejection(profile: str, stderr: str) -> Problem {
     let prefix = "REJECTED ($profile): "
     if !stderr.starts_with(prefix) || stderr.len > 1024 {
-        return ground_problem(.Checker,"oath-replay --$profile failed or returned an unexpected response")
+        return ground_problem(.Checker,"bloath-e2ev --$profile failed or returned an unexpected response")
     }
     let stage: GroundStage = match stderr[prefix.len..stderr.len].trim() {
         "selection" | "entry" | "argument widths" | "authorization" | "reference signature" |

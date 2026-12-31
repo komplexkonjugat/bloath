@@ -39,12 +39,14 @@ jobs:
           echo "$RUNNER_TEMP/blood-toolchain" >> "$GITHUB_PATH"
           echo /usr/lib/llvm-21/bin >> "$GITHUB_PATH"
           echo "BLOOD_CACHE_DIR=$RUNNER_TEMP/blood-cache" >> "$GITHUB_ENV"
-      - name: Build, replay, lint, test both engines and benchmark
+      - name: Build, replay, lint, test packages including oath_kernel and pure e2ev, and benchmark
         run: blood run integration/verify.blood
-      - name: Verify the archive and all three proof manifests
+      - name: Verify the pure-Blood archive and all three proof manifests
         run: |
           cd build
           sha256sum -c "$OATH_ARCHIVE.sha256"
+          tar -tzf "$OATH_ARCHIVE" | grep -Fx 'bloath/bin/bloath-e2ev'
+          ! tar -tzf "$OATH_ARCHIVE" | grep -Fx 'bloath/bin/oath-replay'
           tar -xzf "$OATH_ARCHIVE" bloath/proofs
           cd bloath
           diff -u ../../integration/proofs.sha256 proofs/SHA256SUMS

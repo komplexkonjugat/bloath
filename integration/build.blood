@@ -505,12 +505,12 @@ priv fn replay_math(root: str, expected: str) needs { std.sys.Fs, std.sys.Proces
 
 /// GNU tar can omit builder identity, filesystem order and build times.
 /// Preserve executable and read-only files, including the sealed store.
-fn create_archive(stage: str, path: str) needs { std.sys.Process } fails { Error } {
+fn create_archive(stage: str, path: str, top: str = "bloath") needs { std.sys.Process } fails { Error } {
     let args: Vec<str> = if (run("tar", ["--version"]) ?? "").contains("GNU tar") {
         ["--sort=name", "--format=gnu", "--mtime=@0", "--numeric-owner",
          "--owner=0", "--group=0", "--mode=go+rX,go-w", "-I", "gzip -n", "-cf"]
     } else { ["-czf"] }
-    args.append_move([path.clone(), "-C", stage.clone(), "bloath"])
+    args.append_move([path.clone(), "-C", stage.clone(), top.clone()])
     let _ = run("tar", move args)?
 }
 
@@ -696,10 +696,15 @@ fn bundle(stage: str, version: str) -> str needs { std.sys.Fs, std.sys.Process }
     }
     replay_math(unpacked,expected)?
     if std.sys.Fs.exists("$root/bin/oath-replay")? {
-        let replay = bundled_command(unpacked,["--dag","proofs/combined.ogs","proofs/combined.ogp"],"oath-replay")?
-        if !checked(replay)?.starts_with("CHECKED ") {
-            fail Error { message: "unexpected result from the unpacked oath-replay" }
-        }
+        fail Error { message: "pure-Blood bloath archive must not bundle bin/oath-replay" }
+    }
+    if !std.sys.Fs.exists("$root/bin/bloath-e2ev")? {
+        fail Error { message: "pure-Blood bloath archive is missing bin/bloath-e2ev" }
+    }
+    let e2ev_cmd = bundled_command(unpacked, [], "bloath-e2ev")?
+    let e2ev_out = std.sys.Process.run_status(e2ev_cmd) ?? fail Error { message: "could not run the unpacked bloath-e2ev" }
+    if !(e2ev_out.status is .Code { code: 2 }) || !e2ev_out.stderr.contains("usage: e2ev ") {
+        fail Error { message: "unexpected result from the unpacked bloath-e2ev" }
     }
     let bytes = std.sys.Fs.read_regular_bounded(path, 512 * 1024 * 1024)?
     let sum = std.enc.hex_str(std.crypto.sha256(bytes.view_of()))
@@ -714,15 +719,42 @@ fn pinned_compiler(output: str) -> bool {
     line == "blood $RELEASE" || line.starts_with("blood $RELEASE ")
 }
 
-fn install_replay(dest: str, profile: str) needs { std.sys.Env, std.sys.Fs } fails { Error, std.sys.IoError } {
-    let required = std.sys.Env.var("OATH_REQUIRE_REPLAY") == .Some("1")
-    if profile != "--release" && !required { return }
+fn lean_readme(version: str) -> str {
+    "# Bloath $version optional Lean reference checker
+
+This archive ships the optional independent Lean 4 reference checker
+`bin/oath-replay` for cross-checking results from the pure-Blood
+`bloath-$version-blood-$RELEASE-x86_64-unknown-linux-gnu.tar.gz` release
+(which ships `bin/bloath` and `bin/bloath-e2ev` with no Lean dependency).
+
+## Cross-check with Bloath
+
+Set `OATH_REPLAY` to override the default sibling `bloath-e2ev` validator:
+
+```sh
+export OATH_REPLAY=\"$$PWD/bin/oath-replay\"
+bloath build . -o checked --require-translation x86_64 \"$$native_pin\" \"$$native_bundle\"
+```
+
+## Run `oath-replay` offline
+
+```sh
+env -i PATH=/nonexistent bin/oath-replay --dag proofs/combined.ogs proofs/combined.ogp
+env -i PATH=/nonexistent bin/oath-replay --ocv failure.ocv failure.bir \\
+  --entry oath_input:PKG.FN --platform x86_64-unknown-linux-gnu \\
+  --binding \"$$subject\" --point '[0]' --contract
+env -i PATH=/nonexistent bin/oath-replay --native-ground \"$$native_pin\" \"$$native_bundle\"
+env -i PATH=/nonexistent bin/oath-replay --wasm-ground \"$$wasm_pin\" \"$$wasm_bundle\"
+```
+
+See `docs/OFFLINE.md` in the Bloath repository for full options and trust boundaries.
+"
+}
+
+fn install_replay(dest: str) needs { std.sys.Env, std.sys.Fs } fails { Error, std.sys.IoError } {
     let source = std.sys.Env.var("OATH_REPLAY") ?? "lean/.lake/build/bin/oath-replay"
     let .Some(exe) = std.sys.which(source,.BinaryOnly) else {
-        if required {
-            fail Error { message: "OATH_REQUIRE_REPLAY=1 requires an executable oath-replay; set OATH_REPLAY or build it in lean/" }
-        }
-        return
+        fail Error { message: "oath-replay executable unavailable; set OATH_REPLAY or build it in lean/" }
     }
     let path = "$dest/oath-replay"
     let _ = std.sys.Fs.copy_file(std.sys.Fs.resolve(exe)?,path)?
@@ -731,7 +763,48 @@ fn install_replay(dest: str, profile: str) needs { std.sys.Env, std.sys.Fs } fai
     std.sys.set_file_mode(fd,0o755)?
 }
 
-fn build(profile: str, dist: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Error, std.sys.IoError } {
+fn bundle_lean(stage: str, version: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
+    let root = "$stage/bloath-lean"
+    let dest = "$root/bin"
+    std.sys.Fs.make_dir_all(dest)?
+    install_replay(dest)?
+    std.sys.Fs.write("$root/LICENSE", std.sys.Fs.read("LICENSE")?)?
+    std.sys.Fs.write_atomic("$root/README.md", lean_readme(version))?
+    let name = "bloath-lean-$version-blood-$RELEASE-x86_64-unknown-linux-gnu.tar.gz"
+    let path = "$stage/$name"
+    create_archive(stage, path, "bloath-lean")?
+    let copy = "$stage/unpacked-lean"
+    std.sys.Fs.make_dir_all(copy)?
+    let _ = run("tar", ["-xzf", path.clone(), "-C", copy.clone()])?
+    let unpacked = "$copy/bloath-lean"
+    let replay = bundled_command(unpacked, [], "oath-replay")?
+    let out = std.sys.Process.run_status(replay) ?? fail Error { message: "could not run the unpacked oath-replay" }
+    let ok = !out.stderr.contains("error while loading shared libraries") &&
+        (out.status is .Code { code: 2 }) && out.stderr.contains("Usage: oath-replay")
+    if !ok { fail Error { message: "unexpected result from the unpacked oath-replay" } }
+    let bytes = std.sys.Fs.read_regular_bounded(path, 512 * 1024 * 1024)?
+    let sum = std.enc.hex_str(std.crypto.sha256(bytes.view_of()))
+    std.sys.Fs.write_atomic("$path.sha256", "$sum  $name\n")?
+    name
+}
+
+fn build_lean() needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    if !std.sys.Fs.exists("workspace.blood")? || !std.sys.Fs.exists("LICENSE")? {
+        fail Error { message: "run this script from the Bloath repository root" }
+    }
+    let version = release_version()?
+    std.sys.Fs.make_dir_all("build")?
+    let stage = "build/.stage-lean-${std.sys.Process.pid()}"
+    std.sys.Fs.create_dir_mode(stage, 448)?
+    defer { std.sys.Fs.remove_tree(stage) ?? () }
+    std.sys.Stdio.write_out("Packaging optional Lean reference checker bloath-lean…\n")?
+    let archive = bundle_lean(stage, version)?
+    std.sys.Fs.rename("$stage/$archive", "build/$archive")?
+    std.sys.Fs.rename("$stage/$archive.sha256", "build/$archive.sha256")?
+    std.sys.Stdio.write_out("Verified build/$archive\n")?
+}
+
+fn build(profile: str, dist: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Error, std.sys.IoError } {
     if !std.sys.Fs.exists(PATCH)? || !std.sys.Fs.exists("workspace.blood")? {
         fail Error { message: "run this script from the Bloath repository root" }
     }
@@ -749,7 +822,6 @@ fn build(profile: str, dist: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Proc
     }
     let dest = "$stage/bloath/bin"
     std.sys.Fs.make_dir_all(dest)?
-    install_replay(dest,profile)?
     prepare(stage)?
     let exe = "$dest/bloath"
     std.sys.Stdio.write_out("Building bloath $profile…\n")?
@@ -757,6 +829,8 @@ fn build(profile: str, dist: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Proc
     if !run(exe,["--version"])?.starts_with("bloath $version ") {
         fail Error { message: "built executable does not report Bloath $version" }
     }
+    std.sys.Stdio.write_out("Building bloath-e2ev $profile…\n")?
+    let _ = run("blood", ["build", profile.clone(), "e2ev.main", "-o", "$dest/bloath-e2ev", "--all-errors"])?
     std.sys.Stdio.write_out("Sealing the standard library…\n")?
     let _ = run(exe, ["build", "--std-store", "$dest/std-store-oath"])?
     std.sys.Fs.write_atomic("$dest/std-store.current", "std-store-oath\n")?
@@ -795,12 +869,14 @@ fn build(profile: str, dist: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Proc
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let args = std.os.args()
     let dist = args.len() == 1 && args[0] == "--dist"
-    if args.len() > 1 || (args.len() == 1 && args[0] != "--release" && !dist) {
-        std.sys.Stdio.write_err_bytes("usage: blood run integration/build.blood [-- --release|--dist]\n") ?? ()
+    let dist_lean = args.len() == 1 && args[0] == "--dist-lean"
+    if args.len() > 1 || (args.len() == 1 && args[0] != "--release" && !dist && !dist_lean) {
+        std.sys.Stdio.write_err_bytes("usage: blood run integration/build.blood [-- --release|--dist|--dist-lean]\n") ?? ()
         return 2
     }
     let message = try {
-        build(if args.len() == 0 { "--dev" } else { "--release" }, dist)?
+        if dist_lean { build_lean()? }
+        else { build(if args.len() == 0 { "--dev" } else { "--release" }, dist)? }
         return 0
     } catch {
         Error { message } => message
