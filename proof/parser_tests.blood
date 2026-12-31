@@ -1,5 +1,13 @@
 namespace oath.proof
 
+test "hexadecimal naturals use the ordinary numeric elaborator" {
+    let c = elaborate("theorem exact -> 0x2a == 42 { refl } theorem top -> 0X40 == 64 { refl }")?
+    c.check()?
+    for bad in ["0x", "0xfg", "0x10000000000000000", "0x41"] {
+        assert (try elaborate("def n -> Nat { $bad }")) is .Err
+    }
+}
+
 test "operators bind to earlier slots; arrows and equality have different precedence" {
     let s = "def combine(a: Nat, b: Nat) -> Nat { a }\ninfix + = combine\n// π\ntheorem law(a: Nat) -> a + 0 == a { refl }"
     let tree = parse(s, false)?
