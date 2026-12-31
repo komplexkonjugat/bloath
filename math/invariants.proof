@@ -1,0 +1,342 @@
+import loops
+import suffix
+
+theorem in_word64(x: Nat, h: And(Le(0,x),Le(x,0xffffffffffffffff))) -> Fits(64,x) {
+    word_fit(64,0xffffffffffffffff,x,h,bound_fits(64,0xffffffffffffffff,num_bound(0xffffffffffffffff,64)))
+}
+theorem in_domain64(x: Nat, h: Holds(both(le(0,x),le(x,0xffffffffffffffff)))) -> Holds(le(x,capacity(64))) {
+    domain_fit(64,0xffffffffffffffff,x,h,bound_fits(64,0xffffffffffffffff,num_bound(0xffffffffffffffff,64)))
+}
+
+def exact(n: Nat, r: Nat) -> Type { r == n }
+theorem agree_runs(n: Nat, left: Nat -> Run, right: Run,
+                   a: Finite(exact(n),left), b: Returns(exact(n),right)) -> EqualRuns(left,fn(_) => right) {
+    substitute(n,left,fn(_) => right,a,pair(0,b))
+}
+
+// A guarded back edge. The client supplies the invariant, arithmetic
+// guards, transition and exit proof. The measure is erased from the run.
+def guarded_step(A: Type, test: A -> Bool, safe: A -> Bool, next: A -> A, exit: A -> Run,
+                 s: A, more: A -> Run) -> Run {
+    branch(test(s),guard(safe(s),more(next(s))),exit(s))
+}
+theorem invariant(A: Type, I: A -> Type, V: A -> Nat, P: Nat -> Type,
+                  test: A -> Bool, safe: A -> Bool, next: A -> A, exit: A -> Run,
+                  keep: forall(s: A) -> I(s) -> Holds(test(s)) -> And(Holds(safe(s)),I(next(s))),
+                  drop: forall(s: A) -> I(s) -> Holds(test(s)) -> Lt(V(next(s)),V(s)),
+                  finish: forall(s: A) -> I(s) -> Fails(test(s)) -> Returns(P,exit(s))) ->
+    Progress(A,I,V,P,guarded_step(A,test,safe,next,exit)) {
+    fn(s,more,h,resume) => visit_branch(P,test(s),guard(safe(s),more(next(s))),exit(s),
+        fn(t) => let ok = keep(s,h,t);
+            visit_guard(P,safe(s),more(next(s)),fst(ok),resume(next(s),snd(ok),drop(s,h,t))),
+        finish(s,h))
+}
+
+// The distance to the limit also decreases on a final overshooting step.
+theorem sub_below(j: Nat) -> forall(n: Nat) -> Le(sub(n,j),n) {
+    induction j {
+        Zero => fn(n) => le_refl(n)
+        Succ(k,ih) => fn(n) => induction n {
+            Zero => refl
+            Succ(i,_) => raise(sub(i,k),i,ih(i))
+        }
+    }
+}
+theorem approach(i: Nat) -> forall(n: Nat, j: Nat) -> Lt(i,n) -> Lt(i,j) -> Lt(sub(n,j),sub(n,i)) {
+    induction i {
+        Zero => fn(n) => induction n {
+            Zero => fn(j,h,_) => void(Lt(sub(0,j),sub(0,0)),h)
+            Succ(a,_) => fn(j) => induction j {
+                Zero => fn(_,h) => void(Lt(sub(Succ(a),0),sub(Succ(a),0)),h)
+                Succ(b,_) => fn(_,_) => sub_below(b,a)
+            }
+        }
+        Succ(k,ih) => fn(n) => induction n {
+            Zero => fn(j,h,_) => void(Lt(sub(0,j),sub(0,Succ(k))),h)
+            Succ(a,_) => fn(j) => induction j {
+                Zero => fn(_,h) => void(Lt(sub(Succ(a),0),sub(Succ(a),Succ(k))),h)
+                Succ(b,_) => ih(a,b)
+            }
+        }
+    }
+}
+theorem counting(n: Nat, i: Nat, test: Lt(i,n)) -> Lt(sub(n,i+1),sub(n,i)) {
+    approach(i,n,i+1,test,rw(add_one(i),le_refl(Succ(i))))
+}
+theorem doubling(n: Nat, i: Nat, pos: Lt(0,i), test: Lt(i,n)) -> Lt(sub(n,i+i),sub(n,i)) {
+    approach(i,n,i+i,test,rewrite(add_one(i),fn(j) => Le(j,i+i),add_mono(i,1,i,pos)))
+}
+theorem dividing(n: Nat, d: Nat, pos: Lt(0,n), base: Lt(1,d)) -> Lt(quotient(n,d),n) {
+    let q = quotient(n,d);
+    let r = remainder(n,d);
+    let upper = rewrite(divmod_eq(n,d,weaken(1,d,base)),Le(d*q),le_add(d*q,r));
+    cases lt(0,q) {
+        True(t) =>
+            let strict = trans(mul_comm(q,1),one_mul(q));
+            let more: Lt(q,d*q) = rewrite(strict,fn(x) => Lt(x,d*q),
+                rewrite(mul_comm(q,d),Lt(q*1),times_strict(q,1,d,t,base)));
+            le_trans(Succ(q),d*q,n,more,upper)
+        False(f) => le_trans(Succ(q),1,n,not_lt(0,q,f),pos)
+    }
+}
+
+// The counter may start at any offset. Its final bound is also enough
+// for every earlier increment, including the last one before exit.
+def halve(w: Nat) -> Step(And(Nat,Nat)) {
+    guarded_step(And(Nat,Nat),fn(s) => lt(0,fst(s)),fn(s) => le(snd(s)+1,capacity(w)),
+        fn(s) => pair(shr(fst(s),1),snd(s)+1),fn(s) => returned(snd(s)))
+}
+def halve_run(w: Nat, k: Nat, v: Nat, i: Nat) -> Run {
+    visits(And(Nat,Nat),halve(w),Succ(k),pair(v,i))
+}
+theorem halving_accumulator(w: Nat, k: Nat) ->
+    forall(v: Nat, i: Nat) -> shr(v,k) == 0 -> Fits(w,i+halvings(k,v)) ->
+        Returns(exact(i+halvings(k,v)),halve_run(w,k,v,i)) {
+    induction k {
+        Zero => fn(v,i,z,_) => rw(trans(symm(shr_zero(v)),z),pair(refl,symm(add_zero(i))))
+        Succ(j,ih) => fn(v,i,z,b) =>
+            let q = shr(v,1);
+            let n = halvings(j,q);
+            let tail = halve_run(w,j,q,i+1);
+            let total = i+halvings(Succ(j),v);
+            let safe = le(i+1,capacity(w));
+            visit_branch(exact(total),lt(0,v),guard(safe,tail),returned(i),
+                fn(t) =>
+                    let f = both_false_left(le(v,0),le(0,v),fail_le(v,0,t));
+                    let e = trans(cong(add(i),choose_no(Nat,same(v,0),0,Succ(n),f)),symm(add_assoc(i,1,n)));
+                    let ok = rewrite(e,Fits(w),b);
+                    visit_guard(exact(total),safe,tail,le_trans(i+1,(i+1)+n,capacity(w),le_add(i+1,n),ok),
+                        rewrite(symm(e),fn(a) => Returns(exact(a),tail),ih(q,i+1,trans(symm(shr_add(v,1,j)),z),ok))),
+                fn(f) =>
+                    let zero = le_antisym(v,0,not_lt(0,v,f),refl);
+                    pair(refl,symm(trans(cong(add(i),choose_yes(Nat,same(v,0),0,Succ(n),eq_same(v,0,zero))),add_zero(i)))))
+    }
+}
+theorem width_fits(w: Nat) -> Fits(w,w) {
+    induction w {
+        Zero => refl
+        Succ(j,ih) => le_trans(j,capacity(j),capacity(j)+capacity(j),ih,le_add(capacity(j),capacity(j)))
+    }
+}
+theorem saturated_fit(w: Nat, x: Nat, steps: Nat, fit: Fits(w,x)) -> Fits(w,saturate(w,x,steps)) {
+    fst(doubled_window(w,x,fit,steps))
+}
+theorem halving_count(w: Nat, x: Nat, steps: Nat, fit: Fits(w,x), covered: Le(w,pow2(steps))) ->
+    Finite(exact(bit_count(saturate(w,x,steps),0,w)),fn(k) => visits(And(Nat,Nat),halve(w),k,pair(x,0))) {
+    let y = saturate(w,x,steps);
+    let closed = suffix_closed(w,x,pow2(steps),y,fit,doubled_window(w,x,fit,steps),covered);
+    let p = suffix_count(w,x,y,fit,closed);
+    let b = le_trans(bit_count(y,0,w),w,capacity(w),count_bound(y,w,0),width_fits(w));
+    let run = halving_accumulator(w,w,x,0,fst(p),rewrite(symm(snd(p)),Fits(w),b));
+    pair(Succ(w),rewrite(snd(p),fn(n) => Returns(exact(n),halve_run(w,w,x,0)),run))
+}
+
+// Shifting both words preserves the correspondence between clear bits
+// and zero quotients, including all the samples after an early exit.
+theorem closed_shift(x: Nat, y: Nat, k: Nat, h: ClosedBits(x,y)) -> ClosedBits(shr(x,k),shr(y,k)) {
+    fn(i) =>
+        let b = h(k+i);
+        let e = bit_shift(i,y,k);
+        let a = shr_add(x,k,i);
+        pair(fn(z) => trans(e,fst(b)(trans(a,z))),fn(f) => trans(symm(a),snd(b)(trans(symm(e),f))))
+}
+theorem stride_clear(k: Nat, n: Nat) -> forall(x: Nat, y: Nat) ->
+    ClosedBits(x,y) -> x == 0 -> stride_count(k,n,y) == 0 {
+    induction n {
+        Zero => fn(_,_,_,_) => refl
+        Succ(j,ih) => fn(x,y,h,z) =>
+            let off = fst(h(0))(trans(shr_zero(x),z));
+            trans(cong(fn(t: Nat) => t+stride_count(k,j,shr(y,k)),choose_no(Nat,bit_at(0,y),1,0,off)),
+                ih(shr(x,k),shr(y,k),closed_shift(x,y,k,h),cong(fn(t: Nat) => shr(t,k),z)))
+    }
+}
+theorem shift_below(k: Nat, x: Nat, z: shr(x,k) == 0) -> Lt(x,pow2(k)) {
+    let d = pow2(k);
+    let r = remainder(x,d);
+    let q = trans(symm(shr_power(x,k)),z);
+    let e = trans(symm(divmod_eq(x,d,pow2_pos(k))),cong(fn(t: Nat) => t+r,
+        trans(cong(mul(d),q),mul_zero(d))));
+    rewrite(symm(e),fn(t) => Lt(t,d),remainder_lt(x,d,pow2_pos(k)))
+}
+theorem stride_head(k: Nat, x: Nat, y: Nat, h: ClosedBits(x,y), go: Le(pow2(k),x)) ->
+    weight(shr(y,k),0) == 1 {
+    let on: Holds(bit_at(k,y)) = cases bit_at(k,y) {
+        True(t) => t
+        False(f) => void(Holds(bit_at(k,y)),impossible(x,pow2(k),shift_below(k,x,snd(h(k))(f)),go))
+    };
+    choose_yes(Nat,low(shr(y,k)),1,0,trans(low_shift(k,y),on))
+}
+
+// Consume one field whenever the quotient is nonzero. The accumulator
+// starts at i, so the first sample is at bit k, not bit zero.
+def stride_step(w: Nat, k: Nat, s: And(Nat,Nat), more: And(Nat,Nat) -> Run) -> Run {
+    let c = fst(s)+1;
+    branch(le(pow2(k),snd(s)),guard(lt(k,w),guard(le(c,capacity(w)),more(pair(c,shr(snd(s),k))))),
+        returned(fst(s)))
+}
+def stride_run(w: Nat, k: Nat, n: Nat, i: Nat, x: Nat) -> Run {
+    visits(And(Nat,Nat),stride_step(w,k),Succ(n),pair(i,x))
+}
+theorem stride_accumulator(w: Nat, k: Nat, shift: Lt(k,w), n: Nat) ->
+    forall(i: Nat, x: Nat, y: Nat) -> ClosedBits(x,y) -> shr(x,Succ(n)*k) == 0 -> Fits(w,i+n) ->
+        Returns(exact(i+stride_count(k,n,shr(y,k))),stride_run(w,k,n,i,x)) {
+    induction n {
+        Zero => fn(i,x,y,_,end,_) =>
+            let z = trans(cong(shr(x),symm(one_mul(k))),end);
+            let t = guard(lt(k,w),guard(le(i+1,capacity(w)),fault));
+            let stop = choose_no(Run,le(pow2(k),x),t,returned(i),fail_le(pow2(k),x,shift_below(k,x,z)));
+            rewrite(symm(stop),Returns(exact(i+0)),pair(refl,symm(add_zero(i))))
+        Succ(j,ih) => fn(i,x,y,h,end,bound) =>
+            let q = shr(x,k);
+            let u = shr(y,k);
+            let closed = closed_shift(x,y,k,h);
+            let rest = stride_count(k,j,shr(u,k));
+            let total = i+stride_count(k,Succ(j),u);
+            let tail = stride_run(w,k,j,i+1,q);
+            let safe = le(i+1,capacity(w));
+            visit_branch(exact(total),le(pow2(k),x),guard(lt(k,w),guard(safe,tail)),returned(i),
+                fn(go) =>
+                    let eq = trans(cong(fn(t: Nat) => i+(t+rest),stride_head(k,x,y,h,go)),symm(add_assoc(i,1,rest)));
+                    let z = trans(symm(shr_add(x,k,Succ(j)*k)),end);
+                    let fit = rewrite(symm(add_assoc(i,1,j)),Fits(w),bound);
+                    let ok = le_trans(i+1,(i+1)+j,capacity(w),le_add(i+1,j),fit);
+                    visit_guard(exact(total),lt(k,w),guard(safe,tail),shift,
+                        visit_guard(exact(total),safe,tail,ok,rewrite(symm(eq),fn(t) => Returns(exact(t),tail),
+                            ih(i+1,q,u,closed,z,fit)))),
+                fn(stop) =>
+                    let z = shr_empty(k,x,k,bound_fits(k,x,not_le(pow2(k),x,stop)),le_refl(k));
+                    pair(refl,symm(trans(cong(add(i),stride_clear(k,Succ(j),q,u,closed,z)),add_zero(i)))))
+    }
+}
+theorem stride_loop(w: Nat, x: Nat, steps: Nat, k: Nat, n: Nat, i: Nat, fit: Fits(w,x),
+                    covered: Le(w,pow2(steps)), shift: Lt(k,w), end: Le(w,Succ(n)*k), safe: Le(i+n,w)) ->
+    Finite(exact(i+stride_count(k,n,shr(saturate(w,x,steps),k))),
+        fn(fuel) => visits(And(Nat,Nat),stride_step(w,k),fuel,pair(i,x))) {
+    let y = saturate(w,x,steps);
+    let closed = suffix_closed(w,x,pow2(steps),y,fit,doubled_window(w,x,fit,steps),covered);
+    pair(Succ(n),stride_accumulator(w,k,shift,n,i,x,y,closed,shr_empty(w,x,Succ(n)*k,fit,end),
+        le_trans(i+n,w,capacity(w),safe,width_fits(w))))
+}
+
+// Each masked digit is bounded by the corresponding input digit.
+theorem digit_below(b: Bool, x: Nat, y: Nat, h: Le(x,quotient(y,2)), bit_ok: Holds(b) -> Holds(low(y))) ->
+    Le(digit(b,x),y) {
+    let q = quotient(y,2);
+    let mono = plus_mono(x,x,q,q,h,h);
+    let split = trans(digit_value(y,q),divmod_eq(y,2,refl));
+    let small: Le(digit(b,x),digit(low(y),q)) = cases b {
+        True(t) => rw(t,bit_ok(t),mono)
+        False(f) => rw(f,cases low(y) {
+            True(t) => rw(t,raise(x+x,q+q,mono))
+            False(g) => rw(g,mono)
+        })
+    };
+    rewrite(split,Le(digit(b,x)),small)
+}
+theorem mask_bounds(w: Nat) -> forall(x: Nat, y: Nat) ->
+    And(Le(band(w,x,y),x),Le(band(w,x,y),y)) {
+    induction w {
+        Zero => fn(_,_) => pair(refl,refl)
+        Succ(j,ih) => fn(x,y) =>
+            let a = quotient(x,2);
+            let b = quotient(y,2);
+            let h = ih(a,b);
+            let t = band(j,a,b);
+            let c = both(low(x),low(y));
+            pair(digit_below(c,t,x,fst(h),both_left(low(x),low(y))),
+                 digit_below(c,t,y,snd(h),both_right(low(x),low(y))))
+    }
+}
+theorem masked_shift(w: Nat, x: Nat, k: Nat, m: Nat) -> Holds(le(band(w,shr(x,k),m),x)) {
+    le_trans(band(w,shr(x,k),m),shr(x,k),x,fst(mask_bounds(w,shr(x,k),m)),quotient_le(x,Succ(capacity(k))))
+}
+theorem mask_fits(w: Nat, x: Nat, m: Nat, k: Nat, h: Lt(m,pow2(k))) -> Fits(k,band(w,x,m)) {
+    le_trans(band(w,x,m),m,capacity(k),snd(mask_bounds(w,x,m)),bound_fits(k,m,h))
+}
+theorem shift_sum(k: Nat, x: Nat, j: Nat, h: Fits(k,x)) -> Fits(Succ(k),x+shr(x,j)) {
+    let bound = le_trans(shr(x,j),x,capacity(k),quotient_le(x,Succ(capacity(j))),h);
+    wide_sum(k,Succ(k),x,shr(x,j),h,bound,le_refl(Succ(k)))
+}
+theorem scaled_bound(w: Nat, x: Nat, hi: Nat, c: Nat, z: Nat, h: Le(x,hi), product: hi*c == z,
+                     small: Lt(z,pow2(w))) -> Fits(w,x*c) {
+    le_trans(x*c,hi*c,capacity(w),mul_mono(x,c,hi,c,h,le_refl(c)),rewrite(symm(product),Fits(w),bound_fits(w,z,small)))
+}
+theorem mask_le(w: Nat, x: Nat, m: Nat) -> Le(band(w,x,m),m) { snd(mask_bounds(w,x,m)) }
+
+// A continuation consumes a checked path for its shared argument once.
+theorem return_eq(n: Nat, x: Nat, h: x == n) -> Returns(exact(n),returned(x)) { pair(refl,h) }
+theorem return_let(A: Type, P: Nat -> Type, f: A -> Run, a: A, b: A, h: a == b, rest: Returns(P,f(b))) ->
+    Returns(P,f(a)) { rewrite(symm(h),fn(x) => Returns(P,f(x)),rest) }
+theorem return_beta(P: Nat -> Type, a: Run, b: Run, h: a == b, rest: Returns(P,b)) ->
+    Returns(P,a) { rewrite(symm(h),Returns(P),rest) }
+theorem return_at(P: Nat -> Type, a: Run, h: Returns(P,a)) -> Returns(P,a) { h }
+theorem share_word(P: Nat -> Type, f: Nat -> Run, a: Nat, b: Nat, h: a == b,
+                   rest: forall(t: Nat) -> t == b -> Returns(P,f(t))) ->
+    Returns(P,f(a)) { rest(a,h) }
+theorem share_input(w: Nat, f: Nat -> Run, a: Nat, b: Nat, h: a == b, fit: Fits(w,b),
+                    rest: forall(t: Nat) -> Fits(w,t) -> Returns(exact(bit_count(t,0,w)),f(t))) ->
+    Returns(exact(bit_count(b,0,w)),f(a)) { return_let(Nat,exact(bit_count(b,0,w)),f,a,b,h,rest(b,fit)) }
+theorem align(P: Nat -> Type, a: Nat, b: Nat, h: a == b, ok: P(b)) -> P(a) {
+    rewrite(symm(h),P,ok)
+}
+theorem align_field(P: Nat -> (Nat -> Nat) -> Type, f: Nat -> Nat, a: Nat, b: Nat, h: a == b, ok: P(b,f)) ->
+    P(a,f) { align(fn(x) => P(x,f),a,b,h,ok) }
+theorem return_fit(P: Nat -> Type, w: Nat, x: Nat, t: Run, h: Fits(w,x), rest: Returns(P,t)) ->
+    Returns(P,guard(le(x,capacity(w)),t)) { visit_guard(P,le(x,capacity(w)),t,h,rest) }
+
+// Count a prefix of bits, retaining both the induction variable and the
+// upper endpoint in the loop state. The accumulator never exceeds i.
+def scan_state -> Type { And(Nat,And(Nat,And(Nat,Nat))) }
+def scan_bit(w: Nat, x: Nat, i: Nat) -> Nat { bit_zip(both,w,quotient(x,Succ(capacity(i))),1) }
+def scan(w: Nat, s: scan_state, more: scan_state -> Run) -> Run {
+    let b = fst(snd(s));
+    let n = fst(snd(snd(s)));
+    let i = snd(snd(snd(s)));
+    let c = b+scan_bit(w,fst(s),i);
+    branch(lt(i,n),guard(le(i+1,capacity(w)),guard(lt(i,w),guard(le(c,capacity(w)),
+        more(pair(fst(s),pair(c,pair(n,i+1))))))),returned(b))
+}
+theorem scan_read(w: Nat, x: Nat, i: Nat, nz: Lt(0,w)) -> scan_bit(w,x,i) == weight(x,i) {
+    trans(and_power(w,shr(x,i),0,nz),cong(fn(b: Bool) => Choose(Nat,b,1,0),low_shift(i,x)))
+}
+theorem scan_prefix(w: Nat, x: Nat, n: Nat, bound: Le(n,w), k: Nat) ->
+    forall(i: Nat, b: Nat) -> Le(b,i) -> i+k == n ->
+    Returns(exact(b+bit_count(x,i,k)),visits(scan_state,scan(w),Succ(k),pair(x,pair(b,pair(n,i))))) {
+    induction k {
+        Zero => fn(i,b,_,end) =>
+            let a = trans(symm(add_zero(i)),end);
+            let c = b+scan_bit(w,x,i);
+            let t = guard(le(i+1,capacity(w)),guard(lt(i,w),guard(le(c,capacity(w)),fault)));
+            visit_branch(exact(b+bit_count(x,i,0)),lt(i,n),t,returned(b),
+                fn(go) => void(Returns(exact(b+bit_count(x,i,0)),t),impossible(i,n,go,
+                    rewrite(a,fn(y) => Le(y,i),le_refl(i)))),
+                fn(_) => pair(refl,symm(add_zero(b))))
+        Succ(j,ih) => fn(i,b,hi,end) =>
+            let pos = rewrite(end,Le(i+1),add_mono(i,1,Succ(j),refl));
+            let up = le_trans(i+1,n,w,pos,bound);
+            let shift = rewrite(add_one(i),fn(z) => Le(z,w),up);
+            let kfit = le_trans(i+1,w,capacity(w),up,width_fits(w));
+            let c = b+scan_bit(w,x,i);
+            let cb = plus_mono(b,scan_bit(w,x,i),i,1,hi,mask_le(w,shr(x,i),1));
+            let cfit = le_trans(c,i+1,capacity(w),cb,kfit);
+            let run = visits(scan_state,scan(w),Succ(j),pair(x,pair(c,pair(n,i+1))));
+            let ok = ih(i+1,c,cb,trans(add_assoc(i,1,j),end));
+            let val = trans(cong(fn(z: Nat) => (b+z)+bit_count(x,i+1,j),
+                    scan_read(w,x,i,le_trans(1,Succ(i),w,refl,shift))),
+                add_assoc(b,weight(x,i),bit_count(x,i+1,j)),
+                cong(fn(z: Nat) => b+(weight(x,i)+bit_count(x,z,j)),add_one(i)));
+            let p = exact(b+bit_count(x,i,Succ(j)));
+            let z = rewrite(val,fn(t) => Returns(exact(t),run),ok);
+            let g = guard(le(c,capacity(w)),run);
+            let yes = guard(le(i+1,capacity(w)),guard(lt(i,w),g));
+            visit_branch(p,lt(i,n),yes,returned(b),
+                fn(_) => return_fit(p,w,i+1,guard(lt(i,w),g),kfit,
+                    visit_guard(p,lt(i,w),g,shift,return_fit(p,w,c,run,cfit,z))),
+                fn(no) => void(Returns(p,returned(b)),
+                    impossible(i,n,rewrite(add_one(i),fn(u) => Le(u,n),pos),not_lt(i,n,no))))
+    }
+}
+theorem scan_count(w: Nat, x: Nat, n: Nat, bound: Le(n,w)) ->
+    Finite(exact(bit_count(x,0,n)),fn(k) => visits(scan_state,scan(w),k,pair(x,pair(0,pair(n,0))))) {
+    pair(Succ(n),scan_prefix(w,x,n,bound,n,0,0,refl,refl))
+}

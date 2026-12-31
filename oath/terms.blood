@@ -123,3 +123,172 @@ fn Tree.close(g: Tree, root: u32) -> oath.core.Terms fails { Problem } {
     let _ = table.put(g,root,0,0)?
     table.terms
 }
+
+// Classify the saturated scalar operators in the pinned machine prefix.
+// The four-argument NatElim in word_zip is a closed Nat -> Nat -> Nat.
+// Its internal relative variables never enter the surrounding scope.
+@derive(Copy)
+priv enum SharedOp { Other, Word, Fold }
+
+priv fn Tree.shared_op(g: Tree, id: u32) -> SharedOp {
+    let head = id
+    for arity in 1..7 {
+        let .App { callee, .. } = g.nodes[head.to_u64()] else { break }
+        head = callee
+        match g.nodes[head.to_u64()] {
+            .Global(i) if i.to_u64() >= g.names.len() => return .Other
+            .Global(i) if arity == 1 && g.names[i.to_u64()] == "right_size" => return .Word
+            .Global(i) if arity == 2 && g.names[i.to_u64()] is "add" | "sub" | "mul" | "quotient" | "remainder" => return .Word
+            .Const(.NatElim) if arity == 4 => return .Fold
+            .Const(.NatElim) if arity == 6 => return .Word
+            _ => {}
+        }
+    }
+    .Other
+}
+
+priv struct Sharing {
+    ops: Vec<SharedOp> = []
+    contains_value: Vec<bool> = []
+}
+
+priv fn sharing(g: Tree) -> Sharing {
+    let s = Sharing {}
+    for i in 0..g.nodes.len() {
+        let op = g.shared_op(i.to_u32())
+        let has = !(op is .Other)
+        if g.nodes[i] is .App { callee, argument } {
+            has = has || s.contains_value[callee.to_u64()] || s.contains_value[argument.to_u64()]
+        }
+        s.ops.push(op)
+        s.contains_value.push(has)
+    }
+    s
+}
+
+// Postorder of first occurrence, function before argument. Stop at
+// repeated results so sharing a parent doesn't inflate its child counts.
+// Use a work list: the original spine can exceed the output depth limit.
+priv fn Sharing.shared(s: Sharing, g: Tree, root: u32) -> Vec<u32> {
+    let seen = Set.new<u32>()
+    let reused = Set.new<u32>()
+    let order: Vec<u32> = []
+    let work: Vec<(u32,bool)> = [(root,false)]
+    while work.len() != 0 {
+        let (id,done) = work.pop() ?? break
+        if done { order.push(id); continue }
+        let i = id.to_u64()
+        if !s.contains_value[i] { continue }
+        if !(s.ops[i] is .Other) {
+            if seen.contains(id) { let _ = reused.insert(id); continue }
+            let _ = seen.insert(id)
+            work.push((id,true))
+            if s.ops[i] is .Fold { continue }
+        }
+        if g.nodes[i] is .App { callee, argument } {
+            work.push((argument,false))
+            work.push((callee,false))
+        }
+    }
+    [id for id in order if reused.contains(id)]
+}
+
+// levels maps original absolute levels to the levels after insertion.
+// Every fuel, state, continuation and payload lambda starts a fresh
+// region: no operation can be pulled across a binder it depends on.
+priv fn Sharing.emit(s: Sharing, mut g: Tree, id: u32, levels: Vec<u64>, depth: u64,
+                     height: u64, bound: Map<u32,u32>, scan: bool) -> u32 fails { Problem } {
+    if height >= 128 { fail Problem { why: "generated term exceeds depth budget" } }
+    let i = id.to_u64()
+    match g.nodes[i] {
+        .Var(j) if j.to_u64() < levels.len() => g.var(levels[j.to_u64()])
+        .Var(j) if j >= std.u32.MAX-2 && (std.u32.MAX-j).to_u64() < levels.len() => {
+            g.var(levels[levels.len()-1-(std.u32.MAX-j).to_u64()])
+        }
+        .Lam { domain, body } => {
+            // Run, state and continuation domains are closed.
+            let under = levels.clone()
+            under.push(depth)
+            let b = s.emit(mut g,body,under,depth+1,height+1,Map.new(),true)?
+            g.node(.Lam { domain, body: b })
+        }
+        .App { callee, argument } => {
+            if bound.get_cloned(id) is .Some(v) { return v }
+            if scan && (!(s.ops[i] is .Other) || s.contains_value[callee.to_u64()]) {
+                return s.bind(mut g,id,levels,depth,height)?
+            }
+            if s.ops[i] is .Fold { return id }
+            let f = s.emit(mut g,callee,levels,depth,height+1,bound,scan)?
+            let x = s.emit(mut g,argument,levels,depth,height+1,bound,scan)?
+            g.app(f,x)
+        }
+        _ => id
+    }
+}
+
+// Drop a binder only when the function does not refer to it. Move
+// absolute levels of the function's own binders down with it.
+priv fn Tree.drop_level(mut g: Tree, id: u32, cut: u64, mut memo: Map<u32,u32>) -> Option<u32> {
+    if memo.get_cloned(id) is .Some(old) { return .Some(old) }
+    let node = g.nodes[id.to_u64()]
+    let out = match node {
+        .Var(j) if j.to_u64() == cut => return .None
+        .Var(j) if j.to_u64() > cut && j < std.u32.MAX-2 => g.var(j.to_u64()-1)
+        .App { callee, argument } => {
+            let f = g.drop_level(callee,cut,mut memo) ?? return .None
+            let x = g.drop_level(argument,cut,mut memo) ?? return .None
+            g.app(f,x)
+        }
+        .Lam { domain, body } | .Pi { domain, body } => {
+            let a = g.drop_level(domain,cut,mut memo) ?? return .None
+            let b = g.drop_level(body,cut,mut memo) ?? return .None
+            if node is .Lam { g.node(.Lam { domain: a, body: b }) }
+            else { g.node(.Pi { domain: a, body: b }) }
+        }
+        _ => id
+    }
+    memo.insert(id,out)
+    .Some(out)
+}
+
+// Keep independent stages on the application spine. A chain of
+// single-use stages needs one level per step instead of two.
+priv fn Tree.stage(mut g: Tree, domain: u32, value: u32, body: u32, level: u64) -> u32 {
+    if g.nodes[body.to_u64()] is .App { callee, argument } && g.nodes[callee.to_u64()] is .Lam {
+        let memo = Map.new<u32,u32>()
+        if g.drop_level(callee,level,mut memo) is .Some(f) {
+            let x = g.stage(domain,value,argument,level)
+            return g.app(f,x)
+        }
+    }
+    let f = g.node(.Lam { domain, body })
+    g.app(f,value)
+}
+
+priv fn Sharing.bind(s: Sharing, mut g: Tree, id: u32, levels: Vec<u64>, depth: u64, height: u64)
+    -> u32 fails { Problem }
+{
+    let xs = s.shared(g,id)
+    let bound = Map.new<u32,u32>()
+    let values: Vec<u32> = []
+    for i in 0..xs.len() {
+        let rhs = s.emit(mut g,xs[i],levels,depth+i,height+i+1,bound,false)?
+        values.push(rhs)
+        bound.insert(xs[i],g.var(depth+i))
+    }
+    let body = s.emit(mut g,id,levels,depth+xs.len(),height+xs.len(),bound,false)?
+    let nat = g.prim(.Nat)
+    for j in 0..xs.len() {
+        let i = xs.len()-1-j
+        let domain = if s.ops[xs[i].to_u64()] is .Fold { g.bind_all([nat,nat],nat,true) } else { nat }
+        body = g.stage(domain,values[i],body,depth+i)
+    }
+    body
+}
+
+fn Tree.direct_runs(mut g: Tree, first: u32, second: u32) -> u32 fails { Problem } {
+    let s = sharing(g)
+    let left = s.emit(mut g,first,[0,1],2,0,Map.new(),true)?
+    let right = s.emit(mut g,second,[0,1],2,0,Map.new(),true)?
+    g.call("EqualRuns",[left,right])
+}

@@ -1,0 +1,9 @@
+import loops
+import normalize
+import invariants
+import mersenne
+derive scale
+
+attach entry := fn(x,h) =>
+    rw(in_domain64(x,h),band_fold(64),
+        by_bv(scaled_scan(64,x,8,56,255,2,refl,by_word,by_word)))

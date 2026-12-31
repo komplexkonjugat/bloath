@@ -179,9 +179,10 @@ test "only unambiguous function attributes select targets" {
     let input = Capture { root: "." }
     let source = "namespace p\n// @oath\nfn oath() -> str { \"@oath\" }\n@oath @overflow(wrap) fn f() -> u8 { 1 }\nnamespace q\n@oath pub fn g() -> u8 { 2 }"
     input.include("a.blood", source)?
-    assert input.marked.len() == 2
-    assert input.marked[0].name == "p.f" && input.marked[1].name == "q.g"
-    assert input.marked[0].file == "a.blood"
+    let roots = input.select(.Verify)?
+    assert roots.len() == 2
+    assert roots[0].name == "p.f" && roots[1].name == "q.g"
+    assert roots[0].file == "a.blood"
     let other = Capture { root: "." }
     other.include("a.blood", source)?
     assert input.matches(other.held)
@@ -190,14 +191,68 @@ test "only unambiguous function attributes select targets" {
     let metadata = Capture { root: "." }
     let .Err(error) = try metadata.include("c.blood", "@oath struct UserData { oath: u8 }") else { assert false; return }
     assert error.misplaced_marker && error.why.contains("struct UserData")
-    assert metadata.marked.len() == 0
+    assert metadata.select(.Verify)?.len() == 0
+}
+
+test "verification and a build select the same outgoing calls and keep nested pins mandatory" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let dir = blood.drive_core.scratch_work_dir("oath-cone")?
+    defer { std.os.remove_all(dir) ?? () }
+    let file = "$dir/app.blood"
+    std.sys.Fs.write_atomic(file,"namespace cone
+        fn leaf(x: u8) -> u8 { x }
+        fn via(x: u8) -> u8 { leaf(x) }
+        @oath fn entry(x: u8) -> u8 { via(x) }
+        fn beside(x: u8) -> u8 { x + 1 }
+        pub fn main() -> u8 { entry(beside(6)) }")?
+    let tool = test_compiler(dir)?
+    let input = capture_path(file,dir)?
+    let roots = input.select(.Verify)?
+    assert roots.len() == 1 && roots[0].name == "cone.entry"
+    let p = tool.checkout(input,"$dir/entry",roots[0].name)?
+    assert p.sources.len() == 3 && p.sources.any(|s| s.name == "cone.via") && p.sources.any(|s| s.name == "cone.leaf")
+    let leaf = tool.checkout(input,"$dir/leaf","cone.leaf")?
+    let opt = PinOptions { file: file.clone(), target: .Some("cone.leaf") }
+    save_pin(mut tool,opt,leaf,admit_pin(leaf,.None)?,dir)?
+    let lock = read_lock(dir)?
+    let selected = input.select(.Verify,lock,"",file)?
+    assert selected.len() == 2 && selected.any(|t| t.name == "cone.leaf" && t.pin == .Some(0))
+    assert input.select(.Pin,lock,"leaf")?[0].pin == .Some(0)
+    let batch = tool.prepare(input,"$dir/program",[Target { name: "cone.main", file: "" }])?
+    defer batch.read.cs.close()
+    let .Some(product) = batch.entry("cone.main") else { assert false; return }
+    let link = batch.read.cs.selected_link(product)?
+    let prog = batch.read.cs.closed_with_link(product,link)?
+    let linked = Capture { root: input.root.clone(), declared: input.declared.clone() }
+    for t in mut linked.declared {
+        let hits = [u.id for u in link.units if function_label(u.name) == t.name]
+        assert hits.len() == 1
+        t.unit = .Some(hits[0])
+    }
+    let scope = linked.build_scope(lock,prog)?
+    assert scope.roots.len() == 2 && scope.members.len() == 3 && linked.declared.len() == 5
+    for t in linked.declared {
+        let .Some(id) = t.unit else { assert false; return }
+        assert scope.members.contains(id) == p.sources.any(|s| s.name == t.name)
+        assert scope.roots.contains(id) == selected.any(|r| r.name == t.name)
+    }
+    // A source selection cannot substitute for identities from this link.
+    assert (try input.build_scope(lock,prog)) is .Err
+    assert (try linked.select(.Optimize,lock,"cone.beside")) is .Err
+    let missing = Capture { root: input.root.clone(), declared: [t.clone() for t in linked.declared if t.name != "cone.leaf"] }
+    assert (try missing.build_scope(lock,prog)) is .Err
+    linked.declared.push(Target { name: "cone.leaf", file: "other.blood" })
+    assert (try linked.select(.Verify,lock)) is .Err
+    assert (try linked.build_scope(lock,prog)) is .Err
 }
 
 test "marker errors point to the source and preserve all parsed targets" {
     for attr in ["@oath @oath", "@oath(false)", "@oath()", "@ oath"] {
         let input = Capture { root: "." }
         input.include("b.blood", "namespace p\n$attr fn f() {}\n@oath fn g() {}")?
-        assert input.marked.len() == 2 && input.marked[0].name == "p.f" && input.marked[1].name == "p.g"
+        let roots = input.select(.Verify)?
+        assert roots.len() == 2 && roots[0].name == "p.f" && roots[1].name == "p.g"
         let expected = if attr == "@oath @oath" { "duplicate @oath" } else { "write @oath" }
         assert input.refusal.contains(expected) && input.refusal.contains("b.blood:2:")
     }
@@ -216,7 +271,7 @@ test "an unchanged package can use the std library outside the proof closure" pr
     std.sys.Fs.write_atomic("$dir/main.blood", body)?
     std.sys.Fs.write_atomic("$dir/other.blood", "namespace p\nfn id(x: u8) -> u8 { x }")?
     let input = capture_path(dir, dir)?
-    assert input.marked.len() == 0
+    assert input.select(.Verify)?.len() == 0
     let tool = test_compiler(dir)?
     let p = tool.checkout(input, "$dir/db", "p.call")?
     assert p.sources[0].file == "main.blood" && p.sources[1].file == "other.blood"
@@ -239,7 +294,8 @@ test "a workspace resolves imported predicates and invalidates their clients" pr
     std.sys.Fs.write_atomic("$dir/lib/check.blood", predicate)?
     let tool = test_compiler(dir)?
     let src = capture_path(dir, dir)?
-    assert src.marked.len() == 1 && src.marked[0].file == "app/main.blood"
+    let roots = src.select(.Verify)?
+    assert roots.len() == 1 && roots[0].file == "app/main.blood"
     // Calls in source clauses have no independent contract translation.
     // The same imported predicate in the body still has a linked proof.
     let call = tool.checkout(src, "$dir/call", "app.next")?
@@ -274,8 +330,8 @@ test "a batch cannot prove a namesake from another package" provide { std.os.Lib
     std.sys.Fs.write_atomic("$dir/a/lib.blood", first)?
     std.sys.Fs.write_atomic("$dir/b/lib.blood", second)?
     let input = capture_path(dir, dir)?
-    let opt = Options { file: dir.clone(), marked: true }
-    let reports = verify_batch(mut tool, input, "$dir/batch", opt, input.marked)
+    let opt = Options { file: dir.clone() }
+    let reports = verify_batch(mut tool, input, "$dir/batch", opt, input.select(.Verify)?)
     assert reports.len() == 3
     for r in reports {
         if r.target == "p.same" {
@@ -291,6 +347,8 @@ test "a batch cannot prove a namesake from another package" provide { std.os.Lib
 
 test "read the target project's toolchain pin before compiling or reusing a proof" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
     assert blood.drive_core.OLDEST_CHECKOUT_PIN == "0.0.26"
+    assert blood_core.CACHE_FORMAT == 47 && compiler.WIRE_VERSION == 33
+    assert blood.query.FORM_VERSION == 5 && blood.ingest.SLOT_FORM_VERSION == 5
     let dir = blood.drive_core.scratch_work_dir("oath-pinned")?
     defer { std.os.remove_all(dir) ?? () }
     let tool = test_compiler(dir)?
@@ -305,19 +363,20 @@ test "read the target project's toolchain pin before compiling or reusing a proo
         let prefix = if workspace { "Workspace { members: [\"lib\"]" } else { "Package { name: \"p\"" }
         std.sys.Fs.write_atomic(path, "$prefix, toolchain: \"${blood.BLOOD_VERSION}\" }")?
         let input = capture_path(root, dir)?
-        let opt = Options { file: root.clone(), marked: true, cache: .Some("$root/cache") }
-        let before = verify_batch(mut tool, input, "$root/db1", opt, input.marked)
+        let opt = Options { file: root.clone(), cache: .Some("$root/cache") }
+        let roots = input.select(.Verify)?
+        let before = verify_batch(mut tool, input, "$root/db1", opt, roots)
         assert before.len() == 1 && before[0].code() == 0 && !before[0].cached
         // A previous compiler pin cannot authorize a cache hit.
         opt.budget = 0
         for pin in ["0.0.20","0.0.21","0.0.22","0.0.23","0.0.24","0.0.25","0.0.26","0.0.27"] {
             std.sys.Fs.write_atomic(path, "$prefix, toolchain: \"$pin\" }")?
-            let after = verify_batch(mut tool, input, "$root/db2", opt, input.marked)
+            let after = verify_batch(mut tool, input, "$root/db2", opt, roots)
             assert after.len() == 1 && after[0].code() == 2 && !after[0].cached
             assert after[0].reason.contains("pins Blood $pin")
         }
         std.sys.Fs.write_atomic(path, "$prefix, toolchain: \"${blood.BLOOD_VERSION}\" }")?
-        let restored = verify_batch(mut tool, input, "$root/db3", opt, input.marked)
+        let restored = verify_batch(mut tool, input, "$root/db3", opt, roots)
         assert restored.len() == 1 && restored[0].code() == 0 && restored[0].cached
         assert restored[0].subject == before[0].subject
     }

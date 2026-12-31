@@ -1,0 +1,149 @@
+import radix
+
+// Each output bit sees an interval of k input bits starting at that
+// position. A zero beyond the interval makes its answer conclusive.
+def Window(w: Nat, x: Nat, k: Nat, y: Nat) -> Type {
+    And(Fits(w,y),forall(i: Nat) ->
+        And(shr(x,i) == 0 -> Fails(bit_at(i,y)),
+            shr(x,i+k) == 0 -> Fails(bit_at(i,y)) -> shr(x,i) == 0))
+}
+theorem low_clear(n: Nat, upper: shr(n,1) == 0, off: Fails(low(n))) -> n == 0 {
+    let split = trans(digit_value(n,quotient(n,2)),divmod_eq(n,2,refl));
+    trans(symm(split),cong(fn(b: Bool) => digit(b,quotient(n,2)),off),cong(bit0,upper))
+}
+theorem single_window(w: Nat, x: Nat, h: Fits(w,x)) -> Window(w,x,1,x) {
+    pair(h,fn(i) => pair(
+        fn(z) => trans(symm(low_shift(i,x)),cong(low,z)),
+        fn(t,f) => low_clear(shr(x,i),trans(symm(shr_add(x,i,1)),t),trans(low_shift(i,x),f))))
+}
+theorem shr_later(n: Nat, a: Nat, b: Nat, h: Le(a,b), z: shr(n,a) == 0) -> shr(n,b) == 0 {
+    let d = sub(b,a);
+    trans(cong(shr(n),symm(restore(a,b,h))),shr_add(n,a,d),cong(fn(t: Nat) => shr(t,d),z))
+}
+theorem or_clear(a: Bool, b: Bool, h: Fails(either_bit(a,b))) -> And(Fails(a),Fails(b)) {
+    cases b {
+        True(t) => void(And(Fails(a),Fails(b)),clash(either_bit(a,b),rw(t,refl),h))
+        False(f) => pair(trans(symm(cong(either_bit(a),f)),h),f)
+    }
+}
+def shift_or(w: Nat, j: Nat, y: Nat) -> Nat { bor(w,y,shr(y,j)) }
+theorem or_bit(w: Nat, i: Nat, j: Nat, y: Nat, h: Lt(i,w)) ->
+    bit_at(i,shift_or(w,j,y)) == either_bit(bit_at(i,y),bit_at(i+j,y)) {
+    trans(zip_bit(either_bit,w,y,shr(y,j),i,h),
+        cong(either_bit(bit_at(i,y)),trans(bit_shift(i,y,j),cong(fn(n: Nat) => bit_at(n,y),add_comm(j,i)))))
+}
+// Any step no wider than the current window leaves no gap.
+theorem extend_window(w: Nat, x: Nat, k: Nat, j: Nat, y: Nat, fit: Fits(w,x),
+                      h: Window(w,x,k,y), step: Le(j,k)) -> Window(w,x,k+j,shift_or(w,j,y)) {
+    let r = shift_or(w,j,y);
+    let bound = bound_fits(w,r,zip_bound(either_bit,w,y,shr(y,j)));
+    pair(bound,fn(i) => cases lt(i,w) {
+        True(t) =>
+            let a = snd(h)(i);
+            let b = snd(h)(i+j);
+            let eq = or_bit(w,i,j,y,t);
+            let end = trans(add_assoc(i,j,k),cong(add(i),add_comm(j,k)));
+            pair(fn(z) => trans(eq,cong(either_bit(bit_at(i,y)),
+                        fst(b)(shr_later(x,i,i+j,le_add(i,j),z))),fst(a)(z)),
+                fn(tail,off) =>
+                    let p = or_clear(bit_at(i,y),bit_at(i+j,y),trans(symm(eq),off));
+                    let zero = snd(b)(trans(cong(shr(x),end),tail),snd(p));
+                    snd(a)(shr_later(x,i+j,i+k,add_mono(i,j,k,step),zero),fst(p)))
+        False(f) =>
+            let wide = not_lt(i,w,f);
+            pair(fn(_) => trans(symm(low_shift(i,r)),cong(low,shr_empty(w,r,i,bound,wide))),
+                 fn(_,_) => shr_empty(w,x,i,fit,wide))
+    })
+}
+def saturate(w: Nat, x: Nat, steps: Nat) -> Nat {
+    induction steps { Zero => x Succ(k,y) => shift_or(w,pow2(k),y) }
+}
+theorem ones_more(k: Nat, x: Nat, h: capacity(k) == x) -> capacity(Succ(k)) == bit1(x) { cong(bit1,h) }
+theorem power_more(k: Nat, x: Nat, h: pow2(k) == x) -> pow2(Succ(k)) == bit0(x) { cong(bit0,h) }
+theorem saturate_step(w: Nat, x: Nat, s: Nat, v: Nat, k: Nat, h: v == saturate(w,x,s), d: pow2(s) == k) ->
+    bor(w,v,shr(v,k)) == saturate(w,x,Succ(s)) {
+    rw(h,symm(d),refl)
+}
+theorem doubled_window(w: Nat, x: Nat, fit: Fits(w,x), steps: Nat) ->
+    Window(w,x,pow2(steps),saturate(w,x,steps)) {
+    induction steps {
+        Zero => single_window(w,x,fit)
+        Succ(k,ih) => extend_window(w,x,pow2(k),pow2(k),saturate(w,x,k),fit,ih,le_refl(pow2(k)))
+    }
+}
+theorem suffix_closed(w: Nat, x: Nat, k: Nat, y: Nat, fit: Fits(w,x), h: Window(w,x,k,y), all: Le(w,k),
+                      i: Nat) -> And(shr(x,i) == 0 -> Fails(bit_at(i,y)),Fails(bit_at(i,y)) -> shr(x,i) == 0) {
+    let past = le_trans(w,k,i+k,all,le_add_left(i,k));
+    pair(fst(snd(h)(i)),snd(snd(h)(i))(shr_empty(w,x,i+k,fit,past)))
+}
+
+// Hamming weight on a half-open range, including zero extension past the word.
+def weight(y: Nat, i: Nat) -> Nat { Choose(Nat,bit_at(i,y),1,0) }
+def count_from(y: Nat, len: Nat) -> Nat -> Nat {
+    induction len {
+        Zero => fn(_) => 0
+        Succ(_,more) => fn(i) => weight(y,i)+more(Succ(i))
+    }
+}
+def bit_count(y: Nat, i: Nat, len: Nat) -> Nat { count_from(y,len,i) }
+theorem bit_bound(b: Bool) -> Le(Choose(Nat,b,1,0),1) {
+    cases b { True(t) => rw(t,refl) False(f) => rw(f,refl) }
+}
+theorem count_bound(y: Nat, n: Nat) -> forall(i: Nat) -> Le(bit_count(y,i,n),n) {
+    induction n {
+        Zero => fn(_) => refl
+        Succ(k,ih) => fn(i) => plus_mono(weight(y,i),bit_count(y,Succ(i),k),1,k,bit_bound(bit_at(i,y)),ih(Succ(i)))
+    }
+}
+
+// Width bounds the number of iterations: shr_empty gives the terminal
+// zero. Once zero is reached the loop stops, even if fuel remains.
+def halvings(w: Nat) -> Nat -> Nat {
+    induction w {
+        Zero => fn(_) => 0
+        Succ(_,more) => fn(v) => Choose(Nat,same(v,0),0,Succ(more(shr(v,1))))
+    }
+}
+def ClosedBits(x: Nat, y: Nat) -> Type {
+    forall(i: Nat) -> And(shr(x,i) == 0 -> Fails(bit_at(i,y)),Fails(bit_at(i,y)) -> shr(x,i) == 0)
+}
+theorem count_clear(x: Nat, y: Nat, h: ClosedBits(x,y), n: Nat) ->
+    forall(i: Nat) -> shr(x,i) == 0 -> bit_count(y,i,n) == 0 {
+    induction n {
+        Zero => fn(_,_) => refl
+        Succ(k,ih) => fn(i,z) => trans(
+            cong(fn(a: Nat) => a+bit_count(y,Succ(i),k),choose_no(Nat,bit_at(i,y),1,0,fst(h(i))(z))),
+            ih(Succ(i),shr_later(x,i,Succ(i),le_next(i),z)))
+    }
+}
+theorem suffix_count(w: Nat, x: Nat, y: Nat, fit: Fits(w,x), h: ClosedBits(x,y)) ->
+    And(shr(x,w) == 0,halvings(w,x) == bit_count(y,0,w)) {
+    let run: forall(n: Nat, i: Nat) -> halvings(n,shr(x,i)) == bit_count(y,i,n) =
+        fn(n) => induction n {
+            Zero => fn(_) => refl
+            Succ(k,ih) => fn(i) =>
+                let v = shr(x,i);
+                let next = Succ(halvings(k,shr(v,1)));
+                cases same(v,0) {
+                    True(t) => trans(choose_yes(Nat,same(v,0),0,next,t),
+                        symm(count_clear(x,y,h,Succ(k),i,same_eq(v,0,t))))
+                    False(f) =>
+                        let on: Holds(bit_at(i,y)) = cases bit_at(i,y) {
+                            True(t) => t
+                            False(b) => void(Holds(bit_at(i,y)),clash(same(v,0),eq_same(v,0,snd(h(i))(b)),f))
+                        };
+                        let step = trans(symm(shr_add(x,i,1)),cong(shr(x),add_one(i)));
+                        trans(choose_no(Nat,same(v,0),0,next,f),cong(Succ,trans(cong(halvings(k),step),ih(Succ(i)))),
+                            cong(fn(a: Nat) => a+bit_count(y,Succ(i),k),symm(choose_yes(Nat,bit_at(i,y),1,0,on))))
+                }
+        };
+    pair(shr_empty(w,x,w,fit,le_refl(w)),trans(cong(halvings(w),symm(shr_zero(x))),run(w,0)))
+}
+
+// Sample the low bit of each of n consecutive k-bit fields.
+def stride_count(k: Nat, n: Nat) -> Nat -> Nat {
+    induction n {
+        Zero => fn(_) => 0
+        Succ(_,more) => fn(y) => weight(y,0)+more(shr(y,k))
+    }
+}

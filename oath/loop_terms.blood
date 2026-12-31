@@ -12,7 +12,13 @@ struct LoopTerms {
     pairs: Vec<(u32,u32)> = []
 }
 
-priv fn loop_terms(mut g: Tree, s: Loop, depth: u64, outer: u64) -> LoopTerms {
+fn ExecutionCertificate.loop_terms(c: ExecutionCertificate, mut g: Tree, depth: u64) -> Vec<LoopTerms> {
+    let terms: Vec<LoopTerms> = []
+    for step in c.steps { terms.push(c.cuts[step.plan].terms(mut g,depth,step.outer.len())) }
+    terms
+}
+
+priv fn LoopCut.terms(s: LoopCut, mut g: Tree, depth: u64, outer: u64) -> LoopTerms {
     let nat = g.prim(.Nat)
     let level = depth + 2*outer
     let out = LoopTerms { fuel: g.var(depth), state: nat, more: g.var(level+2) }
@@ -54,9 +60,10 @@ fn LoopTerms.enter(v: LoopTerms, mut g: Tree, body: u32, initial: u32) -> u32 {
     g.call("visits",[v.state,step,v.fuel,initial])
 }
 
-fn Loop.comments(s: Loop) -> str {
+fn LoopCut.comments(s: LoopCut) -> str {
     let text = "// loop header ${s.header}, preheader ${s.preheader}, latch ${s.latch}\n"
     for (id,input) in s.captures { text = "${text}// slot $id captures input $input\n" }
+    for (id,n) in s.arrays { text = "${text}// slot $id captures [bool; $n] in input order\n" }
     for i in 0..s.slots.len() {
         let v = s.cells[i]
         let ty = if v.bytes is .Some(n) { "[u8; $n]" } else if v.signed { "i64" } else if v.width == 1 { "bool" }

@@ -12,7 +12,9 @@ struct Sample { name: str, mode: str, ocs_sha256: str, work: Work, wall_ns: u64,
 fn gate(name: str, w: Work) fails { Error } {
     let b = match name {
         "midpoint" | "midpoint_u32" => Work { nodes: 8400, fuel: 159000, peak_nodes: 3100, ocs: 8800, ocp: 16200 }
-        "first" => Work { nodes: 9600, fuel: 177000, peak_nodes: 3800, ocs: 10000, ocp: 18700 }
+        // The linked pair now includes the machine and ordinary loop library,
+        // the first-hit lemmas and the two reconstructed contract roots.
+        "first" => Work { nodes: 18790, fuel: 373303, peak_nodes: 7889, ocs: 17988, ocp: 40790 }
         "index" => Work { nodes: 30000, fuel: 905000, peak_nodes: 12200, ocs: 28500, ocp: 67700 }
         _ => fail Error { reason: "unexpected benchmark $name" }
     }
@@ -23,7 +25,7 @@ fn gate(name: str, w: Work) fails { Error } {
 }
 
 priv fn command(move args: Vec<str>) -> std.sys.Command {
-    let cmd = std.sys.command("build/bin/blood-oath")
+    let cmd = std.sys.command("build/bin/bloath")
     args.push("--json")
     cmd.args = move args
     cmd.env = .Some(["PATH=/nonexistent"])
@@ -50,7 +52,7 @@ priv fn number(v: std.json.Value, key: str) -> u64 fails { Error, std.NotFound }
 
 /// The two labels identify this particular compiler image and linked program.
 /// Check those against the current subject, every other line against the
-/// published dump. The verifier itself has already compared the complete OCS.
+/// reference dump. The verifier itself has already compared the complete OCS.
 fn same_goals(reference: str, actual: str, subject: str) -> bool {
     if subject.len != 64 { return false }
     let expected = std.text.lines(reference)
@@ -98,8 +100,10 @@ priv fn regenerate(name: str, dir: str, digest: str) -> Work needs { std.sys.Fs,
         }
     }
     let goals = report.get("goals")?.as_str() ?? ""
-    let reference = std.sys.Fs.read_text("docs/goals/$name.txt") ?? fail Error { reason: "missing $name dump" }
-    if !goals.contains("Admitted(") || goals.contains("…") || !same_goals(reference,goals,report.get("subject")?.as_str() ?? "") {
+    let file = if name == "first" { "integration/first-goals.txt" } else { "docs/goals/$name.txt" }
+    let reference = std.sys.Fs.read_text(file) ?? fail Error { reason: "missing $name dump" }
+    let live = if name == "first" { "Live(" } else { "Admitted(" }
+    if !goals.contains(live) || goals.contains("…") || !same_goals(reference,goals,report.get("subject")?.as_str() ?? "") {
         fail Error { reason: "missing, changed or abbreviated $name goal" }
     }
     std.sys.Fs.write_atomic("build/goals/$name.txt",goals)?

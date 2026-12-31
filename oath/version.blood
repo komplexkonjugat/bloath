@@ -2,7 +2,7 @@
 /// own versions; a release label alone never identifies an executable.
 namespace oath
 
-pub const VERSION: str = "0.7.6"
+pub const VERSION: str = "0.8.0"
 pub const BLOOD_REVISION: str = "c3b7430d145ebedb7248e0b92a86780d14c8c211"
 pub const MODEL: str = "oath-bir-v4"
 pub const CHECKER: str = oath.math.CHECKER
@@ -20,7 +20,7 @@ priv struct Version {
     checker: str = CHECKER
     evidence_format: str = FORMAT
     arithmetic_base: str = BASE_SHA256
-    iteration_base: str = SCAN_SHA256
+    iteration_base: str = ITERATION_SHA256
     machine_base: str = MACHINE_SHA256
     loops_base: str = LOOPS_SHA256
     recursion_base: str = RECURSION_SHA256
@@ -44,7 +44,7 @@ fn version(json: bool) -> str needs { std.os.Libc } {
     let hash = if image is .Some(id) { id.image.hex() } else { "" }
     if !json {
         let suffix = if hash == "" { "" } else { ", image #${hash[0..8]}" }
-        return "blood-oath $VERSION (Blood ${blood.BLOOD_VERSION}$suffix)\n"
+        return "bloath $VERSION (Blood ${blood.BLOOD_VERSION}$suffix)\n"
     }
     // Blood's compiler identity can be derived from its individual stages.
     // Oath also binds evidence to the entire image, including the checker.

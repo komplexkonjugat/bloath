@@ -1,0 +1,159 @@
+namespace integration
+
+// An explicit environment replaces the entire inherited one. In particular
+// the installed executable must find its own sealed store offline.
+priv fn query_report(cmd: std.sys.Command, code: u8) -> std.json.Value
+    needs { std.sys.Process } fails { std.sys.IoError, std.json.Bad }
+{
+    let out = std.sys.Process.run_status(cmd)?
+    if out.status != (std.sys.Exit.Code { code }) { let _ = dbg(out); assert false }
+    std.json.Value.parse(out.stdout)?
+}
+
+test "exact roots refuse missing and ambiguous targets before checking any namesake or caller" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-misses")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let root = "$dir/src"
+    for sub in ["a","b"] {
+        std.sys.Fs.make_dir_all("$root/$sub")?
+        std.sys.Fs.write_atomic("$root/$sub/package.blood","Package { name: \"$sub\" }")?
+        std.sys.Fs.write_atomic("$root/$sub/lib.blood","namespace shared\npriv fn same() -> u8 { 1 }")?
+    }
+    std.sys.Fs.write_atomic("$root/workspace.blood","Workspace { members: [\"a\",\"b\"] }")?
+    std.sys.Fs.write_atomic("$root/a/main.blood","namespace a\npub fn main() -> u8 { 0 }")?
+    let cmd = std.sys.command(std.sys.Fs.resolve("build/bin/bloath")?)
+    std.sys.in_dir(mut cmd,root)
+    cmd.env = .Some(["TMPDIR=$dir","BLOOD_OFFLINE=1","BLOOD_CACHE_DIR=$dir/cache"])
+    for (name,why) in [("shared.same","a/lib.blood, b/lib.blood"),("shared.absent","no definition named")] {
+        cmd.args = ["prove",".",name.clone(),"--json"]
+        let r = query_report(cmd,2)?
+        assert r.get("verdict")?.as_str() == .Some("UNKNOWN") && r.get("bir")?.as_str() == .Some("")
+        assert (r.get("reason")?.as_str() ?? "").contains(why)
+    }
+    // Neither a namesake nor the unrelated executable may leave a seal.
+    assert !std.sys.Fs.exists("$dir/cache/v1/bloath")?
+}
+
+@timeout(secs: 120)
+test "compiler queries follow source and dependency edits independently of proof replay" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-query")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let root = "$dir/project"
+    let slots = "$dir/cache/v1/bloath"
+    for sub in ["client","lib"] { std.sys.Fs.make_dir_all("$root/$sub")? }
+    std.sys.Fs.write_atomic("$root/workspace.blood","Workspace { members: [\"client\",\"lib\"] }")?
+    std.sys.Fs.write_atomic("$root/lib/package.blood","Package { name: \"common\" }")?
+    std.sys.Fs.write_atomic("$root/client/package.blood","Package { name: \"app\", deps: [Dep { name: \"common\" }] }")?
+    let helper = "namespace common\npub fn one() -> u8 { 1 }"
+    let source = "namespace app
+        @oath pub fn checked() -> u8 ensures { r => r == 1 } { common.one() }
+        fn sibling() -> bool { 7u8 }"
+    std.sys.Fs.write_atomic("$root/lib/one.blood",helper)?
+    std.sys.Fs.write_atomic("$root/client/check.blood",source)?
+    let cmd = std.sys.command(std.sys.Fs.resolve("build/bin/bloath")?)
+    std.sys.in_dir(mut cmd,root)
+    cmd.env = .Some(["TMPDIR=$dir","BLOOD_OFFLINE=1","BLOOD_CACHE_DIR=$dir/cache","BLOOD_DB=$dir/stock"])
+    let prove: Vec<str> = ["prove",".","app.checked","--json"]
+    cmd.args = prove.clone()
+    let cold = query_report(cmd,0)?
+    assert cold.get("verdict")?.as_str() == .Some("PROVED") && cold.get("cached")?.as_bool() == .Some(false)
+    let names = std.sys.Fs.list(slots)?
+    assert names.len() == 1
+    let first = "$slots/${names[0].name}"
+    let record = std.sys.Fs.read_text("$first/binding")?
+    assert record.starts_with("${names[0].name}\n")
+    let head = std.sys.Fs.read("$first/HEAD")?
+    let warm = query_report(cmd,0)?
+    assert warm.get("verdict")? == cold.get("verdict")? && warm.get("bir")? == cold.get("bir")?
+    assert warm.get("cached")?.as_bool() == .Some(false) && std.sys.Fs.list(slots)?.len() == 1
+    cmd.args.append_move(["--cache","evidence","--budget","0"])
+    assert query_report(cmd,2)?.get("verdict")?.as_str() == .Some("UNKNOWN")
+    cmd.args = prove.clone()
+    cmd.args.append_move(["--cache","evidence"])
+    assert query_report(cmd,0)?.get("cached")?.as_bool() == .Some(false)
+    cmd.args.append_move(["--budget","0"])
+    assert query_report(cmd,0)?.get("cached")?.as_bool() == .Some(true)
+
+    // Keep the old proof and all its compiler state in place for both edits.
+    std.sys.Fs.write_atomic("$root/lib/one.blood",helper.replace("{ 1 }","{ 0 }"))?
+    assert query_report(cmd,2)?.get("verdict")?.as_str() == .Some("UNKNOWN")
+    cmd.args = prove.clone()
+    let changed = query_report(cmd,1)?
+    assert changed.get("verdict")?.as_str() == .Some("REFUTED") && changed.get("bir")? != cold.get("bir")?
+    let other = [f.name.clone() for f in std.sys.Fs.list(slots)? if f.name != names[0].name]
+    assert other.len() == 1
+    std.sys.Fs.write_atomic("$root/lib/one.blood",helper)?
+    std.sys.Fs.write_atomic("$root/client/check.blood",source.replace("common.one()","0"))?
+    let edited = query_report(cmd,1)?
+    assert edited.get("verdict")?.as_str() == .Some("REFUTED") && edited.get("bir")? != cold.get("bir")?
+    assert std.sys.Fs.list(slots)?.len() == 3
+    std.sys.Fs.write_atomic("$root/client/check.blood",source)?
+
+    // Replace the index with a valid index for a different source, damage
+    // a pack, and finally replace just the binding. Each miss must repair
+    // the slot using a cold selection with the original BIR.
+    let memo = [f.name.clone() for f in std.sys.Fs.list(first)? if f.name.starts_with("memo.")]
+    assert memo.len() != 0
+    for leaf in ["HEAD",memo[0].clone(),"binding"] {
+        let path = "$first/$leaf"
+        let original = std.sys.Fs.read(path)?
+        if leaf == "HEAD" {
+            let foreign = std.sys.Fs.read("$slots/${other[0]}/HEAD")?
+            assert foreign != head
+            std.sys.Fs.write_atomic(path,foreign.view_of())?
+        } else if leaf == "binding" {
+            std.sys.Fs.write_atomic(path,record.replace(names[0].name,other[0]))?
+        } else { std.sys.Fs.write_atomic(path,"damaged")? }
+        let repaired = query_report(cmd,0)?
+        assert repaired.get("verdict")? == cold.get("verdict")? && repaired.get("bir")? == cold.get("bir")?
+        assert std.sys.Fs.read(path)? == original
+    }
+    // Neither change below alters this program's BIR, but both must select
+    // different compiler state even when all .blood source bytes match.
+    std.sys.Fs.write_atomic("$root/package.lock","Lock { deps: [] }\n")?
+    assert query_report(cmd,0)?.get("bir")? == cold.get("bir")?
+    assert std.sys.Fs.list(slots)?.len() == 4
+    cmd.env = .Some(["TMPDIR=$dir","BLOOD_OFFLINE=1","BLOOD_CACHE_DIR=$dir/cache","BLOOD_CPU=generic"])
+    assert query_report(cmd,0)?.get("bir")? == cold.get("bir")?
+    assert std.sys.Fs.list(slots)?.len() == 5
+    assert !std.sys.Fs.exists("$dir/stock")? && !std.sys.Fs.exists("$dir/cache/v1/ws")?
+    assert !std.sys.Fs.exists("$root/.blood")? && std.sys.Fs.read_text("$root/client/check.blood")? == source
+}
+
+test "standalone compiler queries use the original path and survive unavailable offline caches" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-offline")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let root = "$dir/source"
+    std.sys.Fs.create_dir_mode(root,0o700)?
+    std.sys.Fs.write_atomic("$root/one.blood","@oath priv fn one() -> u8 { 1 }\n")?
+    let cmd = std.sys.command(std.sys.Fs.resolve("build/bin/bloath")?)
+    std.sys.in_dir(mut cmd,root)
+    cmd.args = ["prove","one.blood","one","--json"]
+    cmd.env = .Some(["TMPDIR=$dir","HOME=$dir/home","BLOOD_OFFLINE=1"])
+    let cold = query_report(cmd,0)?
+    let warm = query_report(cmd,0)?
+    assert cold.get("verdict")?.as_str() == .Some("PROVED") && warm.get("bir")? == cold.get("bir")?
+    let slots = "$dir/home/.cache/blood/v1/bloath"
+    let names = std.sys.Fs.list(slots)?
+    assert names.len() == 1 && std.sys.Fs.exists("$slots/${names[0].name}/binding")?
+    std.sys.Fs.create_dir_mode("$dir/read-only",0o500)?
+    let environments: Vec<Vec<str>> = [
+        ["TMPDIR=$dir","BLOOD_OFFLINE=1","BLOOD_CACHE_DIR=$dir/read-only"],
+        ["TMPDIR=$dir","BLOOD_OFFLINE=1"]
+    ]
+    for env in environments {
+        cmd.env = .Some(env.clone())
+        let result = query_report(cmd,0)?
+        assert result.get("verdict")? == cold.get("verdict")? && result.get("bir")? == cold.get("bir")?
+    }
+    assert std.sys.Fs.list(root)?.len() == 1 && std.sys.Fs.list("$dir/read-only")?.len() == 0
+}

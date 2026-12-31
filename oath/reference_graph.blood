@@ -108,7 +108,15 @@ fn DirectLibrary.attach(l: DirectLibrary, file: str, roots: Roots, mut meter: Me
 }
 
 fn DirectLibrary.template(l: DirectLibrary, p: Program, roots: Roots) -> str fails { Problem } {
-    let text = direct_text(l,p,roots)?
+    try { l.render_template(p,roots,false)? } catch {
+        Problem { diagnostic: .Some(d) } if !l.views && !l.recursion && d.code == "limit" =>
+            l.render_template(p,roots,true)?
+        _ => ?
+    }
+}
+
+priv fn DirectLibrary.render_template(l: DirectLibrary, p: Program, roots: Roots, abbreviate_runs: bool) -> str fails { Problem } {
+    let text = direct_text(l,p,roots,abbreviate_runs)?
     let header = "import ${l.name()}\n"
     let s = l.sources()
     if header.len+text.len > s.remaining { fail Problem { why: "reference template exceeds import budget" } }
@@ -117,10 +125,6 @@ fn DirectLibrary.template(l: DirectLibrary, p: Program, roots: Roots) -> str fai
     let meter = Meter {}
     let _ = l.compile(s,roots,mut meter,true)?
     "$header$text"
-}
-
-fn direct_key(hash: str, ref_id: str, impl_id: str) -> [u8;32] {
-    std.crypto.sha256(blood.codec.pack(("oath.reference.pair.v1",hash.clone(),(ref_id.clone(),impl_id.clone()))).view_of())
 }
 
 fn Reference.roots(c: Reference, l: DirectLibrary, a: Trace, b: Trace, key: [u8;32]) -> Roots fails { Problem } {
@@ -135,7 +139,7 @@ fn Reference.roots(c: Reference, l: DirectLibrary, a: Trace, b: Trace, key: [u8;
     let h = g.call("Holds",[d])
     let first = family(mut g,a,[x])?
     let second = family(mut g,b,[x])?
-    let equal = g.call("EqualRuns",[first.run,second.run])
+    let equal = g.direct_runs(first.run,second.run)?
     let entry = g.bind_all([nat,h],equal,true)
     let roots = Roots {}
     roots.add(g,"entry",std.enc.base32_str(key,.StandardNoPad),entry)?

@@ -33,7 +33,7 @@ test "all inferred operations have real guard events and false guards remain inc
         assert edit
         repack(mut p)?
         let t = trace(p)?
-        assert t.events[0] is .Guard { trap: .None, .. }
+        assert t.certificate.path[0].event is .Guard { trap: .None, .. }
         assert t.observe([x,y])? is .Fault { kind: .None, .. }
         let bad = Evidence { body: encode(p.key,move Claim.Violation([x,y])) }
         let .Err(error) = try replay(p,bad) else { assert false; return }
@@ -109,6 +109,9 @@ test "a decoder bypass cannot inject wrong literals, operand types, destinations
             }
         }
         assert edited && (try trace(q)) is .Err(_)
+        // Exercise the typed interpreter even when the outer byte check
+        // already rejected the detached table.
+        assert (try trace_link(q,q.module)) is .Err
     }
 }
 

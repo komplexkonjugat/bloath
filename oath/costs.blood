@@ -5,7 +5,7 @@ namespace oath
 
 struct Meter {
     enabled: bool = false
-    claim_only: bool = false
+    hash_only: bool = false
     side: str = ""
     checking: Option<oath.proof.CostPass> = .None
     elaboration: Vec<oath.proof.CostPass> = []

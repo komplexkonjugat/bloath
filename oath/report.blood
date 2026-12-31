@@ -40,7 +40,7 @@ struct Report {
     checker: str = CHECKER
     evidence_format: str = FORMAT
     arithmetic_base: str = BASE_SHA256
-    iteration_base: str = SCAN_SHA256
+    iteration_base: str = ITERATION_SHA256
     machine_base: str = MACHINE_SHA256
     loops_base: str = LOOPS_SHA256
     recursion_base: str = RECURSION_SHA256
@@ -52,7 +52,6 @@ struct Report {
     axioms: Vec<str> = []
     contracts: Vec<Contract> = []
     mode: str = "contract"
-    claim: str = ""
     @std.Json(omit_empty: true)
     oath_hash: str = ""
     @std.Json(omit_empty: true)
@@ -80,6 +79,8 @@ struct Report {
     optimization: Option<Optimization> = .None
     @std.Json(omit_empty: true)
     safety: Option<SafetyReview> = .None
+    @std.Json(omit_empty: true)
+    translation: Option<TranslationReport> = .None
 }
 
 fn Report.identify(mut r: Report, p: Program) {
@@ -101,7 +102,7 @@ fn Report.accept(mut r: Report, move result: Verdict) {
         }
         .Refuted(v) => {
             r.verdict = "REFUTED"
-            r.evidence_format = if r.mode == "slices" { VIEW_COUNTER }
+            r.evidence_format = if r.mode == "slices" || r.mode == "total" { VIEW_COUNTER }
                 else if r.mode == "frozen" || r.mode == "reference" { COUNTEREXAMPLE } else { VIOLATION }
             r.counterexample = .Some(move v)
         }
@@ -109,6 +110,7 @@ fn Report.accept(mut r: Report, move result: Verdict) {
 }
 
 fn Report.code(r: Report) -> u8 {
+    if r.translation is .Some(t) && t.status != "VALIDATED" { return 2 }
     if r.proof is .Some || r.safety is .Some && r.verdict == "PROVED" { 0 }
     else if r.counterexample is .Some { 1 } else { 2 }
 }
@@ -124,7 +126,7 @@ fn Report.render(r: Report) -> str {
     let label = if r.target == "" { r.file } else { r.target }
     let out = "${r.verdict}  $label\n"
     let model = if r.platform == "" { r.model } else { "${r.model} ${r.platform}" }
-    out = "$out  verifier    Blood Oath ${r.oath_version}\n  compiler    Blood ${r.blood_version} (${r.blood_revision})\n  model       $model\n"
+    out = "$out  verifier    BlOath ${r.oath_version}\n  compiler    Blood ${r.blood_version} (${r.blood_revision})\n  model       $model\n"
     if r.counterexample is .Some { out = "$out  evaluator   blood.eval (${r.evidence_format})\n" }
     if r.counterexample is .None || r.graph is .Some {
         let format = if r.graph is .Some { LINKED_GRAPH } else { r.evidence_format }
@@ -132,7 +134,7 @@ fn Report.render(r: Report) -> str {
     }
     if r.bir != "" { out = "$out  BIR v${r.bir_version}     ${r.bir}\n" }
     if r.std_store != "" { out = "$out  std-store   ${r.std_store}\n" }
-    if r.claim != "" { out = "$out  Oath hash   ${r.claim}\n" }
+    if r.oath_hash != "" { out = "$out  oath hash   ${r.oath_hash}\n" }
     if r.reference is .Some(a) { out = "$out  reference   ${a.file}:${a.target}\n" }
     if r.implementation != "" { out = "$out  impl        ${r.implementation}\n" }
     if r.subject != "" { out = "$out  subject     ${r.subject}\n" }
@@ -181,6 +183,7 @@ fn Report.render(r: Report) -> str {
     if r.evidence != "" { out = "$out  evidence    ${r.evidence}\n" }
     if r.costs is .Some(c) { out = "$out${c.render()}" }
     if r.optimization is .Some(o) { out.push(o.render()) }
+    if r.translation is .Some(t) { out.push(t.render()) }
     if r.goals != "" { out = "$out\n${r.goals}" }
     out
 }

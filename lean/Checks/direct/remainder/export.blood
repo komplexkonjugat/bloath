@@ -1,6 +1,7 @@
 namespace example
 
 // The upper guard alone leaves n = 0 reachable through the export.
+@oath
 @export("remainder")
 pub fn apply(n: u32) -> i64 {
     if n <= 9 { return 7 % n.to_i64() }

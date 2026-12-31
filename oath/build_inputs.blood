@@ -16,7 +16,7 @@ struct BuildInputs {
 // A compiler workspace already contains the standard library. The
 // read-only driver cannot also mount it. Require every standard-library
 // input in this checkout to match the installed, image-bound source rows.
-fn check_local_std(mut lib: blood.drive.QueryStd, read: blood.drive.Qv2Read)
+fn check_local_std(mut lib: blood.drive.QueryStd, read: QueryRead)
     needs { std.os.Libc } fails { Problem }
 {
     let bad = Problem { why: "the checkout's standard library differs from the sealed store" }
@@ -42,6 +42,13 @@ fn check_local_std(mut lib: blood.drive.QueryStd, read: blood.drive.Qv2Read)
     if expected.len() != 0 { fail bad }
 }
 
+// QueryStd.key identifies the rows. Bind the complete sealed manifest,
+// including its pack, name table and source table, on both reads and builds.
+fn sealed_store_key(lib: blood.drive.QueryStd) -> blood_core.ContentDigest {
+    blood.drive.k2_std_key(lib.image,lib.packages,lib.paths,lib.paths.len(),lib.rows,lib.rows_digest,
+        lib.pack_digest,lib.catalog,lib.sources,lib.key,lib.source_tree)
+}
+
 fn BuildInputs.check_store(inputs: BuildInputs, dest: Option<std.sys.FileId>)
     needs { std.os.Libc, std.sys.Fs } fails { Problem }
 {
@@ -49,10 +56,7 @@ fn BuildInputs.check_store(inputs: BuildInputs, dest: Option<std.sys.FileId>)
     let initial = inputs.store
     let root = std.os.physical_path(initial.dir) ?? fail bad
     let disk = blood.drive_core.system_disk()
-    // QueryStd.key is only the row key. Require the complete original
-    // manifest identity and rehash all three tables under that seal.
-    let key = blood.drive.k2_std_key(initial.image,initial.packages,initial.paths,initial.paths.len(),
-        initial.rows,initial.rows_digest,initial.pack_digest,initial.catalog,initial.sources,initial.key,initial.source_tree)
+    let key = sealed_store_key(initial)
     let m = (blood.drive.k2_std_manifest(mut disk,initial.dir) ?? fail bad) ?? fail bad
     if !blood.drive.k2_manifest_ok(m,initial.image) || m.key != key || m.dev_runtime != initial.dev_runtime { fail bad }
     disjoint(dest,"$root/${blood.drive.K2_MANIFEST_NAME}")?
@@ -102,7 +106,7 @@ fn BuildInputs.attachment(mut inputs: BuildInputs, pr: Project, p: Program, dire
     let paths: Vec<str> = [file.clone()]
     if direct || p.views || signed_entry(p) {
         let kind: ExecutionLibrary = if p.views { .Views }
-            else if trace(p)?.recursion is .Some { .Recursion } else { .Loops }
+            else if trace(p)?.certificate.recursion is .Some { .Recursion } else { .Loops }
         let l = direct_library(p.base,[],kind)?
         let s = l.sources()
         if (try s.attach(file,l.name())) is .Err(d) { fail source_problem(d) }

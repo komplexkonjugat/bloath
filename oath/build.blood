@@ -1,11 +1,20 @@
 /// Build one ordinary package entry or ordered library export set. All
-/// compiler queries and intermediate objects belong to this invocation.
+/// source snapshots and intermediate objects belong to this invocation.
 namespace oath
 
-const BUILD_USAGE: str = "Usage: blood-oath build [ENTRY | DIR] [-o OUT | --compare NEW_DIR] [--dev | --release] [--explain]
-  [--emit exe|cdylib|staticlib] [--target TRIPLE] [--opt 0|1|2|3|s|z] [--lto off|thin|full]
+const BUILD_USAGE: str = "Usage: bloath build [ENTRY | DIR] [-o OUT | --compare NEW_DIR] [--dev | --release] [--explain]
+  [--emit exe|cdylib|staticlib] [--target TRIPLE] [--opt 0|1|2|3|s|z] [--lto off|thin|full] [--format json]
 Omit ENTRY to use package.blood. A package with FFI symbols and no entry defaults to --cdylib.
 --compare writes baseline and optimized binaries together in a new directory.
+Add --translation --lto off to capture the checked inputs and linked bytes of a closed
+release cdylib (wasm32-unknown-unknown or x86_64-unknown-linux-gnu). Includes source files.
+Translation remains UNKNOWN. The key and completion identify bytes only.
+For independent validation use -o NEW_DIR --require-translation TARGET PIN_DIR BUNDLE_DIR.
+Repeat for both targets. Release cdylibs use -O3, ThinLTO for x86_64 and no LTO for wasm32.
+Use the public inputs and delivery accepted by oath-replay --native-ground or --wasm-ground.
+Each target selects the same single @oath or pinned export. Structural x86-64 uses blood_entry.
+Only checked entry.so or entry.wasm and their receipts are installed, together in one rename.
+Set OATH_REPLAY to select the independent oath-replay executable. A refused target exits 2.
 Build verifies oath.lock and reachable @oath functions (and the functions they call). Unrelated functions remain untouched.
 --explain lists proved and retained checks, unmodeled operations and edits to compiler IR.
 The final binary may be unchanged. Exit: 0 built, 1 refuted, 2 unknown or build failure.
@@ -29,9 +38,32 @@ struct Project {
     cc: blood.emit.CcIdentity
     explain: bool
     compare: bool
+    translation: bool = false
 }
 
 struct BuildRefuted { report: str }
+
+@derive(std.Json)
+struct BuildReport {
+    verdict: str = "UNKNOWN"
+    outputs: Vec<str> = []
+    details: str = ""
+    reason: str = ""
+    @std.Json(omit_empty: true)
+    translation: Option<TranslationReport> = .None
+}
+
+priv fn BuildReport.print(r: BuildReport, json: bool, required: bool = false) -> u8 needs { std.sys.Stdio } {
+    let built = r.verdict == "BUILT"
+    if json { std.sys.Stdio.write_out("${std.json.encode(r)}\n") ?? () }
+    else if built { std.sys.Stdio.write_out(r.details) ?? () }
+    else {
+        let text = if r.verdict == "REFUTED" { r.reason.clone() } else { "UNKNOWN  ${r.reason}\n" }
+        if r.translation is .Some(t) { text.push(t.render()) }
+        std.sys.Stdio.write_err_bytes(text) ?? ()
+    }
+    if built { 0 } else if r.verdict == "REFUTED" && !required { 1 } else { 2 }
+}
 
 // Keep the bootstrap store command (and non-build verbs with an operand
 // named "build") on Blood's dispatcher. Never retry a failed project build
@@ -44,11 +76,29 @@ fn project_command(args: Vec<str>) -> Option<u8>
     let argv = args.clone()
     let count = 0u64
     let compare = 0u64
+    let translation = 0u64
+    let required: Vec<GroundRequest> = []
+    let early_json = blood.drive.scan_format_choice(args,.Compact) is .Json
+    if args.contains("--require-translation") && blood.drive.scan_verb(args) == "build" {
+        for i in 0..argv.len() {
+            if argv[i] == "--" { break }
+            if argv[i] != "--require-translation" { continue }
+            let request = ground_request(args,i+1,required) ?? {
+                let r = BuildReport { reason: "expected --require-translation x86_64|wasm32 PIN_DIR BUNDLE_DIR once per target" }
+                return .Some(r.print(early_json))
+            }
+            required.push(move request)
+            for j in i..i+4 { argv[j] = "--no-color" }
+        }
+    }
+    let report = BuildReport {}
+    if required.len() > 0 { report.translation = .Some(ground_report(required,"build did not reach independent replay")) }
     let output = false
     let explicit_emit = false
     for arg in mut argv {
         if arg == "--" { break }
         if arg == "--explain" { count += 1; arg = "--no-color" }
+        if arg == "--translation" { translation += 1; arg = "--no-color" }
         if arg == "--emit" || arg.starts_with("--emit=") { explicit_emit = true }
         if arg == "-o" || arg.starts_with("-o=") { output = true }
         if arg == "--compare" || arg.starts_with("--compare=") {
@@ -57,6 +107,19 @@ fn project_command(args: Vec<str>) -> Option<u8>
         }
     }
     let verb = blood.drive.scan_verb(argv)
+    // Stock Wasm release parsing requires LTO. The capture path owns
+    // --lto off and renders ordinary objects through the direct driver.
+    let off = 0u64
+    if (translation != 0 || required.len() != 0) && verb == "build" {
+        for i in 0..argv.len() {
+            if argv[i] == "--" { break }
+            if argv[i] == "--lto" && i+1 < argv.len() && argv[i+1] == "off" {
+                argv[i+1] = "--no-color"
+            } else if argv[i] != "--lto=off" { continue }
+            argv[i] = "--no-color"
+            off += 1
+        }
+    }
     let inv = try { blood.drive.parse_args(argv,"",.Compact)? } catch {
         e => {
             if e is .VerbHelpRequested { verb: "build" } || (verb == "build" && e is .HelpRequested) {
@@ -68,39 +131,78 @@ fn project_command(args: Vec<str>) -> Option<u8>
                 e is .BadOperand { want: "a non-empty path for -o", .. }) {
                 blood.drive.cli_error_message(.MissingValue { flag: "--compare" })
             } else { blood.drive.cli_error_message(e) }
-            std.sys.Stdio.write_err_bytes("UNKNOWN  $why\n") ?? ()
-            return .Some(2)
+            report.reason = why
+            return .Some(report.print(early_json))
         }
     }
     if !(inv.cmd is .Build) {
-        if inv.cmd is .BuildStdStore && (count != 0 || compare != 0) {
-            std.sys.Stdio.write_err_bytes("UNKNOWN  --explain and --compare require a project build\n") ?? ()
-            return .Some(2)
+        if inv.cmd is .BuildStdStore && (count != 0 || compare != 0 || translation != 0 || required.len() != 0) {
+            report.reason = "--explain, --compare, --translation and --require-translation require a project build"
+            return .Some(report.print(early_json))
         }
         return .None
     }
+    let json = inv.format is .Json
+    if json { inv.format = .Compact }
     try {
         if count > 1 { fail Problem { why: "duplicate --explain" } }
         if compare > 1 || compare == 1 && output { fail Problem { why: "choose one -o OUT or --compare NEW_DIR" } }
+        if translation != 0 && (translation != 1 || compare != 1 || off != 1 || inv.cmd is .Build { lto: .Some, .. }) {
+            fail Problem { why: "use --translation once with --compare NEW_DIR --lto off" }
+        }
+        if required.len() > 0 {
+            if !output || compare != 0 || translation != 0 {
+                fail Problem { why: "use --require-translation with -o NEW_DIR" }
+            }
+            // A single explicit flag must agree with every requested target.
+            if off > 1 || off == 1 && (required.len() != 1 || required[0].target != GROUND_WEB) ||
+               inv.cmd is .Build { lto: .Some(mode), .. } &&
+               (required.len() != 1 || required[0].target != GROUND_NATIVE || !(mode is .Thin)) {
+                fail Problem { why: "required translations use ThinLTO for x86_64 and no LTO for wasm32; omit --lto for both" }
+            }
+        }
         // Refuse store overrides before opening the image identity cache.
         if inv.db_explicit || inv.slot is .Some || inv.branch_explicit || inv.frozen || inv.read_only_store ||
-           !(inv.profile is .Off) || inv.format is .Json {
-            fail Problem { why: "this build requires a fresh checkout and text diagnostics" }
+           !(inv.profile is .Off) {
+            fail Problem { why: "this build requires a fresh checkout" }
         }
         let dir = blood.drive_core.scratch_work_dir("oath-build") ?? fail Problem { why: "cannot stage build" }
         defer { std.os.remove_all(dir) ?? () }
         inv.db = "$dir/db"
         let tool = Compiler.open(dir)?
-        let project = resolve_project(mut inv,dir,tool.lib.dir,count == 1,compare == 1,explicit_emit)?
-        let text = project.build(inv,mut tool)?
-        // The atomic rename has committed. Even a closed output stream
-        // cannot turn publication into a reported failure.
-        std.sys.Stdio.write_out(text) ?? ()
-        .Some(0)
+        if required.len() > 0 {
+            ground_build(inv,dir,mut tool,count == 1,explicit_emit,required,mut report)?
+        } else {
+            let pr = resolve_project(mut inv,dir,tool.lib.dir,count == 1,compare == 1,explicit_emit,translation == 1)?
+            let result = pr.compile_project(inv,mut tool)?
+            report.details = result.details.clone()
+            report.outputs = if pr.compare { [std.path.join(pr.out,file) for file in pr.outputs()] } else { [pr.out.clone()] }
+            for path in report.outputs { report.details.push("built $path (${pr.target.triple()})\n") }
+            if result.publish(pr)? is .Some(capture) {
+                report.details.push("translation UNKNOWN (key ${capture.key}, completion ${capture.receipt})\n")
+                report.translation = .Some(capture.report)
+            }
+        }
+        report.verdict = "BUILT"
     } catch {
-        BuildRefuted { report } => { std.sys.Stdio.write_err_bytes(report) ?? (); .Some(1) }
-        Problem { why } => { std.sys.Stdio.write_err_bytes("UNKNOWN  $why\n") ?? (); .Some(2) }
+        BuildRefuted { report: text } => {
+            report.verdict = "REFUTED"
+            report.reason = text
+        }
+        Problem { why } => { report.reason = why }
     }
+    if report.verdict != "BUILT" {
+        report.outputs = []
+        report.details = ""
+        if json && translation != 0 && report.translation is .None && inv.cmd is .Build { target, .. } {
+            let name = blood.drive.resolve_cli_target(target)
+            if (try blood.drive_core.Target.parse_or_host(name)) is .Ok(pt) { name = pt.triple() }
+            let row = GroundTarget { target: name, reason: report.reason.clone() }
+            report.translation = .Some(TranslationReport { targets: [move row] })
+        }
+    }
+    // Nothing after the final rename can turn publication into failure.
+    .Some(report.print(json,required.len() != 0))
 }
 
 // A directory operand can name a package outside the workspace member
@@ -169,7 +271,7 @@ fn Project.confirm_selection(pr: Project, mut disk: blood.drive_core.Disk)
     if root != pr.root || now != sel { fail bad }
 }
 
-priv fn symbol_path(entry: str) -> str {
+fn symbol_path(entry: str) -> str {
     if !entry.contains("r#") || entry.contains("/") || entry.contains("\\") { return entry.clone() }
     let parts = entry.split(".")
     for part in mut parts {
@@ -208,7 +310,7 @@ priv fn executable_entry(pkg: blood.drive_core.PkgProgram, root: str, selector: 
     entry ?? fail bad
 }
 
-priv fn Project.check_entry(pr: Project, mut read: blood.drive.Qv2Read) needs { std.sys.Fs } fails { Problem } {
+priv fn Project.check_entry(pr: Project, mut read: QueryRead) needs { std.sys.Fs } fails { Problem } {
     let selector = pr.selection.selector
     let bad = Problem { why: "expected exactly one build entry: $selector" }
     let .Member(id) = read.roots[0].product.subject else { fail bad }
@@ -257,7 +359,8 @@ fn project_output(entry: str, kind: blood.drive_core.LinkKind, target: blood.dri
     "$stem${profile.exe_ext()}"
 }
 
-priv fn resolve_project(mut inv: blood.drive.CliInvocation, work: str, store: str, explain: bool, compare: bool, explicit_emit: bool)
+priv fn resolve_project(mut inv: blood.drive.CliInvocation, work: str, store: str, explain: bool, compare: bool,
+                        explicit_emit: bool, translation: bool, required: str = "")
     -> Project needs { std.os.Libc, std.sys.Env, std.sys.Fs } fails { Problem }
 {
     let .Build { entry, out, target, dev, symbols, strip_blame, no_fallback, kind, state_type, emit_header,
@@ -265,7 +368,14 @@ priv fn resolve_project(mut inv: blood.drive.CliInvocation, work: str, store: st
     if emit_header is .Some || state_type is .Some || emit_ir || symbols || strip_blame || no_fallback ||
        !(sanitizer is .None) || !(blood.drive_core.pgo_mode_or_env(pgo) is .Off) ||
        !(kind is .Executable | .CDylib | .StaticLib) {
-        fail Problem { why: "unsupported build options; see blood-oath build --help" }
+        fail Problem { why: "unsupported build options; see bloath build --help" }
+    }
+    if required != "" {
+        if target != "" && target != required || opt is .Some(level) && !(level is .O3) {
+            fail Problem { why: "target or optimization differs from the required release profile" }
+        }
+        target = required.clone()
+        opt = .Some(.O3)
     }
     let pt = blood.drive_core.Target.parse_or_host(blood.drive.resolve_cli_target(target))
         ?? fail Problem { why: "unknown target $target" }
@@ -289,9 +399,16 @@ priv fn resolve_project(mut inv: blood.drive.CliInvocation, work: str, store: st
     }
     let spelling: EntrySpelling = if selection.file { .File } else if library && pkg.member_dirs.contains(selector) { .Member } else { .Symbol }
     let dest = if out.trim() == "" { project_output(selector,kind,pt,spelling)? } else { out.clone() }
-    let destination = build_destination(dest,store,pkg.package_cache)?
+    let destination = build_destination(dest,store,pkg.package_cache,required != "")?
     if compare && destination.existing is .Some { fail Problem { why: "--compare needs a new directory: $dest" } }
     let purpose: blood.drive_core.EmitPurpose = if dev { .Dev } else { .Release }
+    if translation {
+        let _ = translation_profile(pt.triple())?
+        if dev || !(kind is .CDylib) || rt_prefix != "" {
+            fail Problem { why: "--translation needs a release cdylib with the standard runtime interface" }
+        }
+        if !pt.is_wasm() { lto = if required == GROUND_NATIVE { .Some(.Thin) } else { .Some(.Off) } }
+    }
     let knobs = blood.drive_core.BuildKnobs { opt, lto, pgo: pgo.clone() }
     let driver = blood.drive_core.cc_program_for_link(pt,kind,.None) ?? fail Problem { why: "missing compiler driver" }
     let cc_path = std.sys.which(driver,.BinaryOnly) ?? fail Problem { why: "cannot find $driver" }
@@ -306,18 +423,19 @@ priv fn resolve_project(mut inv: blood.drive.CliInvocation, work: str, store: st
     if !(cc.backend is .Clang) || !blood.drive_core.link_cc_is_clang(cc_path) || cc.target != pt.triple() {
         fail Problem { why: "expected a Clang driver for ${pt.triple()}" }
     }
+    if translation { translation_flags(mut cc,required)? }
     inv.cmd = .Build { entry: name.clone(), out: dest.clone(), target: pt.triple(), dev, kind,
                        rt_prefix: rt_prefix.clone(), lto, pgo, opt }
     Project { root, work: work.clone(), entry: name, selection, roots, local_std, out: dest, destination, manifest, target: pt, kind, purpose,
-              rt_prefix, cc_path, cc, explain, compare }
+              rt_prefix, cc_path, cc, explain, compare, translation }
 }
 
 priv fn Project.checkout(pr: Project, inv: blood.drive.CliInvocation, mut tool: Compiler)
-    -> blood.drive.Qv2Read needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
+    -> QueryRead needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
 {
-    let prof = blood.drive_core.RunProfile.off()
     let lib = if pr.local_std { blood.drive.QueryStd {} } else { tool.lib.clone() }
-    let query = blood.drive.qv2_b2b_prepare_at(inv,pr.root,mut lib,tool.id,inv.cmd,pr.roots,.None,[],mut prof)
+    let input = QueryInput { root: pr.root.clone(), selection: pr.selection.manifest.clone() }
+    let query = tool.read_queries(inv,input,mut lib,pr.roots,"build")
         ?? fail Problem { why: "cannot read the build checkout" }
     let read = match query {
         .Ok(v) => v
@@ -329,10 +447,10 @@ priv fn Project.checkout(pr: Project, inv: blood.drive.CliInvocation, mut tool: 
         }
     }
     errdefer read.cs.close()
-    if !read.cs.is_clean() {
+    if read.error is .Some(error) {
         // A non-function marker can itself cause a resolver error.
         if read.roots.len() == 1 && (try check_package_markers(mut read)) is .Err(e) && e.misplaced_marker { fail e }
-        fail compiler_problem(blood.drive.qv2_b2b_verdict(mut read,.Compact,"build"),pr.entry)
+        fail compiler_problem(error,pr.entry)
     }
     if read.roots.len() != 1 || read.root != pr.root || read.target != pr.target.triple() ||
        !(read.program.purpose is .Ordinary) { fail Problem { why: "unexpected build selection" } }
@@ -342,7 +460,7 @@ priv fn Project.checkout(pr: Project, inv: blood.drive.CliInvocation, mut tool: 
     read
 }
 
-priv fn Project.symbols(pr: Project, mut read: blood.drive.Qv2Read, link: blood.query.LinkInputs)
+priv fn Project.symbols(pr: Project, mut read: QueryRead, link: blood.query.LinkInputs)
     -> Option<Vec<str>> needs { std.sys.Fs } fails { Problem }
 {
     let bad = Problem { why: "inconsistent build target or exports" }
@@ -363,7 +481,7 @@ priv fn Project.symbols(pr: Project, mut read: blood.drive.Qv2Read, link: blood.
 // optional dependency index built without those labels. For a fallible
 // main the entry shim already refers to unlabeled glue, so keep that
 // spelling consistently throughout the image.
-priv fn glue_labels(mut read: blood.drive.Qv2Read, prog: blood.query.ClosedBundle, mut inp: blood.emit.DirectEmitInput)
+priv fn glue_labels(mut read: QueryRead, prog: blood.query.ClosedBundle, mut inp: blood.emit.DirectEmitInput)
     needs { std.sys.Fs } fails { Problem }
 {
     if prog.nominal_order.len() == 0 { return }
@@ -391,8 +509,18 @@ fn Project.outputs(pr: Project) -> Vec<str> {
     ["baseline$ext","optimized$ext"]
 }
 
-priv fn Project.build(pr: Project, inv: blood.drive.CliInvocation, mut tool: Compiler)
-    -> str needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem, BuildRefuted }
+struct CompiledProject {
+    details: str
+    builds: Vec<Objects>
+    native: NativeInputs
+    symbols: Option<Vec<str>>
+    inputs: BuildInputs
+    frozen: Option<FrozenTranslation>
+    pinned: Option<Report>
+}
+
+fn Project.compile_project(pr: Project, inv: blood.drive.CliInvocation, mut tool: Compiler)
+    -> CompiledProject needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem, BuildRefuted }
 {
     let read = pr.checkout(inv,mut tool)?
     defer read.cs.close()
@@ -402,6 +530,9 @@ priv fn Project.build(pr: Project, inv: blood.drive.CliInvocation, mut tool: Com
     let disk = blood.drive_core.system_disk()
     let reached = blood.drive.qv2_reached_packages(link,read.program.pkgs,read.program.names)
     let spec = blood.drive.qv2_wasm_filter_native(mut disk,pr.root,reached,read.roots[0].native,read.target)
+    if pr.translation && blood.codec.pack(spec) != blood.codec.pack(blood.emit.NativeLinkSpec {}) {
+        fail Problem { why: "--translation excludes mixed native links" }
+    }
     let native = pr.native_inputs(move spec)?
     tool.lib.files = .None
     let inputs = BuildInputs { lock: read_lock(pr.root)?, observed: read.observed.clone(), cache: read.program.package_cache.clone(),
@@ -423,6 +554,10 @@ priv fn Project.build(pr: Project, inv: blood.drive.CliInvocation, mut tool: Com
     }
     glue_labels(mut read,prog,mut inp)?
     let checked = pr.check_units(mut tool,mut read,link,prog,plan,mut inp,mut inputs)?
+    let frozen: Option<FrozenTranslation> = if pr.translation {
+        let paths = translation_paths(read.program,reached)
+        .Some(checked.freeze(pr,prog,plan,inp,inputs,tool.id.image,native.link,symbols,paths)?)
+    } else { .None }
     let cold = try { blood.emit.emit_direct_cold_shards(plan,mut inp,false)? }
         catch { e => fail emission_problem(e) }
     let edits = render_edits(checked.edits,cold)?
@@ -456,10 +591,5 @@ priv fn Project.build(pr: Project, inv: blood.drive.CliInvocation, mut tool: Com
     if pr.explain {
         result.push("${checked.checked} verified, ${edits.len()} optimized in LLVM IR, $copies attached copies updated\n")
     }
-    for leaf in pr.outputs() {
-        let path = if pr.compare { std.path.join(pr.out,leaf) } else { pr.out }
-        result.push("built $path (${pr.target.triple()})\n")
-    }
-    pr.publish(builds,native,symbols,inputs)?
-    result
+    CompiledProject { details: result, builds, native, symbols, inputs, frozen, pinned: move checked.pinned }
 }

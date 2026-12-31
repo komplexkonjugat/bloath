@@ -1,0 +1,56 @@
+namespace numbers
+
+pub fn arithmetic(x: f32, y: f32) -> f32 { (x + y) * (x - y) / y }
+
+pub fn math(x: f64) -> f64 {
+    let a = (-x).abs().sqrt()
+    (a.floor() - x.ceil()) / (a.trunc() + x) * x
+}
+
+pub fn casts(x: i32, y: u64) -> i16 {
+    (x.to_f32().to_f64() + y.to_f64()).to_f32().to_i16()
+}
+
+pub fn unsigned(x: f64) -> u32 { x.to_u32() }
+
+pub fn signs(x: u64) -> u64 { (-std.f64.from_bits(x).abs()).to_bits() }
+
+pub fn clamp(x: f32, lo: f32, hi: f32) -> f32 requires lo <= hi {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+pub fn lesser(x: f32, y: f32) -> f32 {
+    if x < y { return x }
+    if y != y { return x }
+    if x == y { return std.f32.from_bits(x.to_bits() | y.to_bits()) }
+    y
+}
+
+pub fn greater(x: f64, y: f64) -> f64 {
+    if x > y { return x }
+    if y != y { return x }
+    if x == y { return std.f64.from_bits(x.to_bits() & y.to_bits()) }
+    y
+}
+
+pub fn nearest(x: f32) -> f32 {
+    let w = x.trunc()
+    let f = x - w
+    if f >= 0.5 { w + 1.0 } else if f <= -0.5 { w - 1.0 } else { w }
+}
+
+pub fn compare(x: f64, y: f64) -> bool {
+    if x == y { return x >= y }
+    if x != y { return x <= y }
+    false
+}
+
+pub fn neutral(word: u32, kind: u32) -> u32 {
+    let x = std.f32.from_bits(word)
+    if kind == 0 { return (x * 1.0).to_bits() }
+    if kind == 1 { return (x + -0.0).to_bits() }
+    if kind == 2 { return (x - 0.0).to_bits() }
+    (x / 1.0).to_bits()
+}
+
+pub fn admit(x: f32) -> f32 requires x > 0.0 { x.sqrt() }

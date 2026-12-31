@@ -1,0 +1,99 @@
+namespace oath
+
+test "linked array conversions retain lane order and require the Inspect mirror" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    for (width,expected) in [("32",0x40600000u64),("64",0x400c000000000000u64)] {
+        let bytes = local_image("fn f() -> f$width {
+            std.simd.f${width}x4.from_array([0.0,0.5,1.0,2.0]).reduce_add()
+        }")?
+        let image = safety_image(bytes.view_of())?
+        let m = image.wire.module
+        let f = m.functions[image.entry_frame].function
+        let ops = f.blocks[0].insts
+        assert ops.len() == 7 && ops[4].op is .MakeTuple && ops[6].op is .LaneOp { kind: .ReduceAdd, .. }
+        let .Copy { dst, src } = ops[5].op else { assert false; return }
+        assert std.enc.hex_str(blood.codec.pack(ops[5].ownership).view_of()) == "0103050004"
+        assert safety_action(f,m.types,ops[5]).rule is .Copy
+        let bad = ops[5].clone()
+        bad.ownership = .Some(.CopyReg { dst, src: .Consume { reg: src } })
+        assert safety_action(f,m.types,bad).rule is .Opaque
+        let types = m.types.clone()
+        let t = f.reg_types[src.to_u64()].to_u64()
+        let .Array { elem, len: 4 } = types[t] else { assert false; return }
+        types[t] = .Array { elem, len: 3 }
+        assert safety_action(f,types,ops[5]).rule is .Opaque
+        types[t] = .Array { elem: f.reg_types[dst.to_u64()], len: 4 }
+        assert safety_action(f,types,ops[5]).rule is .Opaque
+        assert guard_free_flow(bytes.view_of(),image,[])? is .Ok
+        let heap = blood.eval.heap_new()
+        let how = blood.eval.EvalRun { budget: blood.eval.Budget { max_steps: 128 } }
+        let out = blood.eval.eval_run(m,m.entry,[],mut heap,move how)?
+        assert blood.eval.eval_bits(out.value)? == expected
+    }
+}
+
+test "a quiet result is nonzero but neither branch nor replay can fix its payload" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    for (w,signal,quiet,hi) in [
+        ("32","0x7f800001",0x7fc00000u64,0xffffffffu64),
+        ("64","0x7ff0000000000001",0x7ff8000000000000u64,std.u64.MAX)
+    ] {
+        let body = "let b = std.simd.f${w}x4.from_array([std.f$w.from_bits($signal),1.0,2.0,3.0]).reduce_add().to_bits()"
+        let bytes = local_image("fn f() -> u$w { $body; 17 / b }")?
+        let src = bytes.view_of()
+        let image = safety_image(src)?
+        let .Some(p) = propose_safety(src,image,0)? else { assert false; return }
+        let dst = batch_bytes(src,p.requests)?
+        assert authorize_safety(src,dst.view_of(),0,p)?.verdict == "PROVED"
+        assert p.requests.len() == 1 && p.requests[0].site.instruction == 12
+        for i in [7u64,8u64,9u64,11u64] { assert p.plan.results[0][i] == oath.prover.word(quiet,hi) }
+        p.plan.results[0][7] = oath.prover.word(quiet,quiet)
+        p.certificate = safety_spec(src,image,p)?.certificate(oath.prover.safety_proofs(1)?)?
+        let .Err(problem) = try replay_safety(src,0,p) else { assert false; return }
+        assert problem.why.contains("core rejected safety declaration 1")
+        let seam = local_image("fn f() -> u$w {
+            $body
+            if b == $quiet { 17 } else { 17 / (b ^ ${quiet+1}) }
+        }")?
+        let bad = safety_image(seam.view_of())?
+        assert propose_safety(seam.view_of(),bad,0)? is .None
+        assert guard_free_flow(seam.view_of(),bad,[])? is .Err
+    }
+}
+
+test "verified scalar helpers return a type bound and never a guessed value" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let helper = "@inline(never) fn g(x: u8) -> u64 { x.to_u64()+1 }"
+    let (bytes,source) = local_entry("$helper\nfn f(x: u8) -> u64 { g(x) / 2 }")?
+    let image = safety_image(bytes.view_of())?
+    assert image.calls.len() == 1
+    let .Some(proof) = inferred_guards(bytes.view_of(),image)? else { assert false; return }
+    assert proof.sites.len() == 1 && proof.usage.fuel > 0
+    assert export_safety_plan(image,.None,review_safety(bytes.view_of(),image,source,.None)?)?[0] == 2
+    let bad = local_image("$helper\nfn f(x: u8) -> u64 { 17 / g(x) }")?
+    assert propose_safety(bad.view_of(),safety_image(bad.view_of())?,0)? is .None
+}
+
+test "entry rejection needs the matching source requirement and its unique rejecting edge" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let p = compile("fn f(x: u32) -> u32 requires x != 0 { 17 / x }","f")?
+    let f = p.module.functions[0].function
+    let source = p.sources[0]
+    let .Branch { then_bb, else_bb, .. } = f.blocks[0].term else { assert false; return }
+    let .Trap { kind: .RequiresViolation, origin } = f.blocks[else_bb.to_u64()].term else { assert false; return }
+    assert entry_requirement(f,source,else_bb,origin)
+    assert !entry_requirement(f,source,else_bb,.None)
+    let bad = f.clone()
+    bad.blocks[then_bb.to_u64()].term = .Jump { target: else_bb }
+    assert !entry_requirement(bad,source,else_bb,origin)
+    let wrong = source.clone()
+    wrong.checks[0].promise = true
+    assert !entry_requirement(f,wrong,else_bb,origin)
+    let s = SafetyReview {}
+    s.inventory(f,p.module.types,source,.None,.None)
+    assert s.unmodeled.contains("Trap (requires_violation)")
+}

@@ -7,17 +7,27 @@ namespace oath
 priv fn differing_input(a: Trace, b: Trace, d: Interval, witness: u64, budget: u64) -> Option<u64> {
     let work = OBSERVATION_WORK
     let points: Vec<u64> = [witness,d.lo]
-    for i in 1..64 {
-        if i > d.hi-d.lo { break }
-        points.push(d.lo+i)
+    // Keep the cheap interval prefix ahead of long loop executions.
+    // Several large endpoints can otherwise spend the entire visit budget.
+    if a.fueled() || b.fueled() {
+        for i in 1..64 {
+            if i > d.hi-d.lo { break }
+            if d.lo+i != witness { points.push(d.lo+i) }
+        }
     }
-    points.push(d.hi)
-    points.push(d.lo+(d.hi-d.lo)/2)
+    for words in [b.directions(),a.directions()] {
+        for x in words[0].xs { if d.contains(x) && !points.contains(x) { points.push(x) } }
+    }
+    for x in [d.hi,d.lo+(d.hi-d.lo)/2] { if !points.contains(x) { points.push(x) } }
+    for i in 1..256 {
+        if i > d.hi-d.lo { break }
+        if !points.contains(d.lo+i) { points.push(d.lo+i) }
+    }
     for i in 0..points.len() {
-        if i >= budget || work <= a.values.len()+b.values.len()+a.events.len()+b.events.len() { break }
+        if i >= budget || work <= a.values.len()+b.values.len()+a.certificate.path.len()+b.certificate.path.len() { break }
         let x = points[i]
-        let .Some(.Normal(expected)) = a.bounded([x],mut work,true) ?? continue else { continue }
-        let actual = b.bounded([x],mut work,true) ?? continue
+        let .Some(.Normal(expected)) = trial(a,[x],mut work) else { continue }
+        let actual = trial(b,[x],mut work)
         if actual is .Some(.Normal(got)) && got != expected || actual is .Some(.Fault { kind: .Some, .. }) {
             return .Some(x)
         }
@@ -30,7 +40,6 @@ priv fn differing_input(a: Trace, b: Trace, d: Interval, witness: u64, budget: u
 // num_mul and num_bound in the ordinary attachment language.
 priv struct SimpleProof {
     text: str
-    guards: Vec<str>
     tests: Vec<str> = []
 }
 
@@ -40,10 +49,11 @@ priv fn simple_atom(t: Trace, i: u64, hi: u64) -> Option<(str,u64,str)> {
     .None
 }
 
-priv fn SimpleProof.result(mut proof: SimpleProof, t: Trace, hi: u64) -> Option<str> {
-    for event in t.events {
-        let .Return(i) = event else { continue }
-        if simple_atom(t,i,hi) is .Some((text,_,_)) { return .Some(text.clone()) }
+// Return the expression for by_poly and its guarded run for rw.
+priv fn SimpleProof.result(mut proof: SimpleProof, t: Trace, hi: u64) -> Option<(str,str)> {
+    for step in t.certificate.path {
+        let .Return(i) = step.event else { continue }
+        if simple_atom(t,i,hi) is .Some((text,_,_)) { return .Some((text.clone(),"returned($text)")) }
         let value = t.values[i]
         let .Binary { op, x, y } = value.expr else { return .None }
         let (a,m,ha) = simple_atom(t,x,hi) ?? return .None
@@ -58,15 +68,15 @@ priv fn SimpleProof.result(mut proof: SimpleProof, t: Trace, hi: u64) -> Option<
         }
         let expr = "$a$symbol$b"
         let condition = if value.signed { "I64NatBool($expr)" } else { "le($expr,capacity($w))" }
+        let run = "guard($condition,returned($expr))"
         // The totality goal also guards arithmetic already inferred by Blood.
         if !proof.tests.contains(condition) {
             let j = proof.tests.len()
             proof.text.push("let small$j: Le($expr,$bound) = rewrite($calc($m,$n),Le($expr),$mono($a,$b,$m,$n,$ha,$hb));\n")
             proof.text.push("let fit$j: Holds($condition) = le_trans($expr,$bound,capacity($w),small$j,bound_fits($w,$bound,num_bound($bound,$w)));\n")
-            proof.guards.push("fit$j")
             proof.tests.push(move condition)
         }
-        return .Some(move expr)
+        return .Some((move expr,move run))
     }
     .None
 }
@@ -82,60 +92,33 @@ fn DirectLibrary.simple(l: DirectLibrary, c: Reference, a: Trace, b: Trace, root
     let text = "attach entry := fn(x,h) =>
         let hi = both_right(le($lo,x),le(x,$hi),h);
         let ok: Holds($rep) = le_trans(x,$hi,capacity($w),hi,bound_fits($w,$hi,num_bound($hi,$w)));\n"
-    let proof = SimpleProof { text, guards: ["ok"] }
+    let proof = SimpleProof { text }
+    let guards: Vec<str> = ["ok"]
     if lo > 0 {
         proof.text.push("let low = both_left(le($lo,x),le(x,$hi),h);\n")
-        proof.guards.push("low")
+        guards.push("low")
     }
-    if hi < maximum(w) { proof.guards.push("hi") }
+    if hi < maximum(w) { guards.push("hi") }
     let left = proof.result(a,hi)
     let right = proof.result(b,hi)
     let same = "refl"
-    if left is .Some(x) && right is .Some(y) && x != y {
+    if left is .Some((x,_)) && right is .Some((y,_)) && x != y {
         proof.text.push("let answer: $x == $y = by_poly;\n")
         same = "answer"
     }
-    let guards = std.text.join(proof.guards,",")
-    proof.text.push("rw($guards,pair(0,pair(0,pair(refl,pair(refl,$same)))))\n")
+    let finish = "pair(0,pair(0,pair(refl,pair(refl,$same))))"
+    if proof.tests.len() > 0 && left is .Some((_,first)) && right is .Some((_,second)) {
+        // The shared run guards a bound variable. Rewrite the substituted
+        // expressions here, then let conversion check the original lambdas.
+        let fits = std.text.join(["fit$i" for i in 0..proof.tests.len()],",")
+        proof.text.push("let runs: EqualRuns(fn(_) => $first,fn(_) => $second) = rw($fits,$finish);\n")
+        finish = "runs"
+    }
+    let inputs = std.text.join(guards,",")
+    proof.text.push("rw($inputs,$finish)\n")
     s.imports.push(oath.proof.Imports { name: "goal", deps: [l.parts.len()-1] })
     s.texts.push(move proof.text)
     let graph = l.compile(s,roots,mut meter,false) ?? fail Problem {
         why: "automatic equality proof incomplete; use goals and a sibling .proof" }
     artifact_of(graph)?
-}
-
-fn run_locked(entry: LockedOath, baseline: Baseline, q: Program, options: Options, mut r: Report)
-    -> Option<(Verdict,ReleaseProof)> needs { std.sys.Fs } fails { Problem }
-{
-    let opt = options.clone()
-    let sig = entry.signature
-    if q.target != entry.function || opt.frozen is .Some || opt.safety || opt.callee_proof is .Some ||
-       opt.dump_callee || opt.expected is .Some(hash) && hash != sig.oath_hash {
-        fail Problem { why: "selected obligation conflicts with oath.lock or --expect-oath" }
-    }
-    opt.expected = .Some(sig.oath_hash.clone())
-    opt.witness = .Some(sig.witness[0])
-    opt.reference = .Some(baseline.path.clone())
-    opt.pinned = true
-    opt.baseline_proof = baseline.attachment.clone()
-    run_reference(baseline.program,q,opt,mut r)?
-}
-
-fn verify_locked(mut tool: Compiler, mut batch: Checkout, input: Capture, opt: Options, t: Target,
-                 entry: LockedOath, dir: str) -> Report
-    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process }
-{
-    let r = Report { file: opt.file.clone(), target: t.name.clone(), mode: "reference" }
-    try {
-        let baseline = entry.reopen(mut tool,dir)?
-        let q = tool.link(mut batch,t.name,LinkOptions { single_file: input.single_file })?
-        if t.file != "" && q.sources[0].file != t.file { fail Problem { why: "different pinned definition" } }
-        r.identify(q)
-        if run_locked(entry,baseline,q,opt,mut r)? is .Some((verdict,all)) {
-            finish(q,opt,move verdict,mut r,all)?
-        }
-    } catch {
-        Problem { why, diagnostic } => { r.reason = why; r.diagnostic = move diagnostic }
-    }
-    r
 }

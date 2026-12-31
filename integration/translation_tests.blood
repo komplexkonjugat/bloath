@@ -1,0 +1,555 @@
+/// The installed command must capture each unit of the same selected
+/// build, including a pinned host proof and a separate safety edit.
+namespace integration
+
+priv fn check_translation_pair(dir: str, pair: std.json.Value, target: str, count: u64)
+    needs { std.sys.Fs } fails { std.sys.IoError, std.NotFound }
+{
+    assert pair.get("target")?.as_str() == .Some(target.clone())
+    let rows = pair.get("batch")?
+    assert rows.len() == count
+    let a = pair.get("original")?.as_str() ?? ""
+    let b = pair.get("candidate")?.as_str() ?? ""
+    assert a != b && pair.get("original_sha256")?.as_str() == .Some(file_sha256("$dir/$a")?)
+    assert pair.get("candidate_sha256")?.as_str() == .Some(file_sha256("$dir/$b")?)
+    let src = std.sys.Fs.read("$dir/$a")?
+    let dst = std.sys.Fs.read("$dir/$b")?
+    let changed = 0u64
+    for i in 0..rows.len() {
+        let fields = rows.at(i)?.get("spans")?
+        assert fields.len() != 0
+        for j in 0..fields.len() {
+            let f = fields.at(j)?
+            let pos = f.get("start")?.as_u64() ?? src.len()
+            assert pos < src.len() && f.get("before")?.as_u64() == .Some(src[pos].to_u64())
+            assert pos < dst.len() && f.get("after")?.as_u64() == .Some(dst[pos].to_u64())
+            changed += 1
+        }
+    }
+    assert src.len() == dst.len() && [i for i in 0..src.len() if src[i] != dst[i]].len() == changed
+}
+
+@timeout(secs: 240)
+test "translation captures every checked release leaf and batch on both targets" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-translation")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    bootstrap.copy_release_examples(dir)?
+    let pkg = "$dir/prime"
+    std.sys.Fs.write_atomic("$pkg/package.blood","Package { name: \"example\",
+        ffi: Ffi { symbols: [\"prime_count_efficient\",\"bump\",\"combine\"] } }")?
+    std.sys.Fs.write_atomic("$pkg/extra.blood","namespace example
+        @oath @export(\"bump\")
+        pub fn bump(x: u8) -> u64 { offset(x) ^ 1 }
+        @inline(never) fn offset(x: u8) -> u64 { x.to_u64()+9223372036854775807+1+1 }
+        @oath @export(\"combine\")
+        pub fn combine(x: u64, y: u64) -> u64 { (x ^ y) & 65535 }
+        fn unused(x: u64) -> u64 { x + 1 }
+    ")?
+    let _ = invoke(exe,dir,["pin","prime_count_reference.blood","--as","example.prime_count_efficient","--project","prime"],0)?
+    let last = ""
+    for (target,ext) in [(NATIVE_TARGET,"so"),(WEB_TARGET,"wasm")] {
+        let args: Vec<str> = ["build","prime","--release","--target",target.clone(),"--lto","off",
+                              "--compare",ext.clone(),"--translation","--explain"]
+        let built = invoke(exe,dir,move args,0)?
+        let base = "$dir/$ext"
+        let key = std.json.Value.parse(std.sys.Fs.read_text("$base/translation-key.json")?)?
+        let receipt = std.json.Value.parse(std.sys.Fs.read_text("$base/translation.json")?)?
+        let pin = file_sha256("$base/translation-key.json")?
+        let completion = file_sha256("$base/translation.json")?
+        assert built.stdout.contains("translation UNKNOWN (key $pin, completion $completion)")
+        assert receipt.get("translation")?.as_str() == .Some("UNKNOWN") && receipt.get("key_sha256")?.as_str() == .Some(pin)
+        assert key.get("target")?.as_str() == .Some(target.clone()) && key.get("target")? == receipt.get("target")?
+        assert key.get("profile")? == receipt.get("profile")? && key.get("bir_version")?.as_u64() == .Some(33u64)
+        assert key.get("sources")?.len() == 2 && key.get("exports")?.len() == 3
+        let leaves = key.get("leaves")?
+        assert leaves.len() == 4 && receipt.get("releases")?.len() == 4
+        let seen = Set.new<str>()
+        for i in 0..leaves.len() {
+            let leaf = leaves.at(i)?
+            let symbol = leaf.get("symbol")?.as_str() ?? ""
+            assert seen.insert(symbol.clone())
+            let count = match symbol {
+                "prime_count_efficient" => 3u64
+                "" => {
+                    assert leaf.get("function")?.as_str() == .Some("example.offset")
+                    assert leaf.get("authorization")?.as_str() == .Some("safety")
+                    1u64
+                }
+                "bump" | "combine" => 0u64
+                _ => { assert false; 0u64 }
+            }
+            let host = if symbol == "prime_count_efficient" { NATIVE_TARGET } else { target }
+            check_translation_pair(base,leaf.get("verified")?,host,count)?
+            let release = leaf.get("release")?
+            check_translation_pair(base,release,target,count)?
+            let row = receipt.get("releases")?.at(i)?
+            assert row.get("unit")? == leaf.get("unit")? && row.get("target")? == key.get("target")?
+            assert row.get("original_sha256")? == release.get("original_sha256")?
+            assert row.get("candidate_sha256")? == release.get("candidate_sha256")?
+            if symbol == "prime_count_efficient" {
+                let digest = row.get("candidate_sha256")?.as_str() ?? ""
+                assert digest != last && digest.len == 64
+                last = digest.clone()
+            }
+        }
+        for (field,role) in [("artifact","optimized"),("baseline","baseline")] {
+            let f = receipt.get(field)?
+            assert f.get("role")?.as_str() == .Some(role.clone())
+            assert f.get("sha256")?.as_str() == .Some(file_sha256("$base/$role.$ext")?)
+        }
+    }
+}
+
+@timeout(secs: 120)
+test "translation binds source files without functions across package dependencies" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-translation-sources")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/workspace.blood","Workspace { members: [\"dep\",\"other\",\"app\",\"base\"] }")?
+    for name in ["dep","other","app","base"] { std.sys.Fs.make_dir_all("$dir/$name")? }
+    std.sys.Fs.write_atomic("$dir/other/package.blood","Package { name: \"other\" }")?
+    std.sys.Fs.write_atomic("$dir/other/unused.blood","namespace other\nconst UNUSED: u64 = 7\n")?
+    std.sys.Fs.write_atomic("$dir/base/package.blood","Package { name: \"base\" }")?
+    std.sys.Fs.write_atomic("$dir/base/defs.blood","namespace base\npub const STEP: u64 = 1\n")?
+    std.sys.Fs.write_atomic("$dir/dep/package.blood","Package { name: \"dep\", deps: [Dep { name: \"base\" }] }")?
+    std.sys.Fs.write_atomic("$dir/app/package.blood","Package { name: \"api\", deps: [Dep { name: \"dep\" }],
+        ffi: Ffi { symbols: [\"masked\"] } }")?
+    std.sys.Fs.write_atomic("$dir/app/export.blood","namespace api
+        @oath @export(\"masked\") pub fn masked(x: u64) -> u64 { (x ^ MASK) & dep.BITS }\n")?
+    let paths = ["app/export.blood","app/types.blood","base/defs.blood","dep/types.blood"]
+    let digests = Set.new<str>()
+    // Change one spelling at a time without changing either constant.
+    for (out,mask,bits) in [("initial","42","15"),("local","21 + 21","15"),("dependency","42","7 + 8")] {
+        std.sys.Fs.write_atomic("$dir/app/types.blood","namespace api\nconst MASK: u64 = $mask\n")?
+        std.sys.Fs.write_atomic("$dir/dep/types.blood","namespace dep\npub const BITS: u64 = $bits + base.STEP\n")?
+        let _ = invoke(exe,dir,["build","app","--release","--translation","--lto","off","--compare",out.clone()],0)?
+        let key = "$dir/$out/translation-key.json"
+        let sources = std.json.Value.parse(std.sys.Fs.read_text(key)?)?.get("sources")?
+        assert sources.len() == paths.len()
+        for i in 0..paths.len() {
+            let path = paths[i]
+            assert sources.at(i)?.get("path")?.as_str() == .Some(path.clone())
+            assert sources.at(i)?.get("text")?.as_str() == .Some(std.sys.Fs.read_text("$dir/$path")?)
+        }
+        let digest = file_sha256(key)?
+        assert digests.insert(digest.clone())
+        let receipt = std.json.Value.parse(std.sys.Fs.read_text("$dir/$out/translation.json")?)?
+        assert receipt.get("key_sha256")?.as_str() == .Some(digest)
+    }
+}
+
+@timeout(secs: 120)
+test "translation refuses unsupported profiles and mixed links without publication" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-translation-profile")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let store = invoke(exe,dir,["build","--std-store","store","--translation"],2)?
+    assert store.stderr.contains("--translation") && !std.sys.Fs.exists("$dir/store")?
+    let pkg = "Package { name: \"api\", ffi: Ffi { symbols: [\"f\"] } }"
+    std.sys.Fs.write_atomic("$dir/package.blood",pkg)?
+    std.sys.Fs.write_atomic("$dir/f.blood","namespace api\n@oath @export(\"f\") pub fn f(x: u64) -> u64 { x ^ 1 }\n")?
+    let refused: Vec<Vec<str>> = [["--dev","--lto","off"],["--lto","thin"],["--lto","full"],
+        ["--emit","staticlib","--lto","off"],["--emit","exe","--lto","off"]]
+    for extra in refused {
+        let args: Vec<str> = ["build",".","--compare","pair","--translation"]
+        args.append_move(extra.clone())
+        let _ = invoke(exe,dir,move args,2)?
+        assert !std.sys.Fs.exists("$dir/pair")?
+    }
+    let capture: Vec<str> = ["build",".","--release","--lto","off","--compare","pair","--translation"]
+    std.sys.Fs.write_atomic("$dir/extra.c","int extra(void) { return 0; }\n")?
+    std.sys.Fs.write_atomic("$dir/package.blood",pkg.replace("symbols:","common: Link { c_sources: [\"extra.c\"] }, symbols:"))?
+    let native = invoke(exe,dir,capture.clone(),2)?
+    assert native.stderr.contains("mixed native links") && !std.sys.Fs.exists("$dir/pair")?
+    std.sys.Fs.write_atomic("$dir/package.blood",pkg.replace("[\"f\"]","[\"f\",\"g\"]"))?
+    std.sys.Fs.write_atomic("$dir/g.blood","namespace api\n@export(\"g\") pub fn g(x: u64) -> u64 { x + 1 }\n")?
+    let mixed = invoke(exe,dir,move capture,2)?
+    assert mixed.stderr.contains("closed selection") && !std.sys.Fs.exists("$dir/pair")?
+    let ordinary = invoke(exe,dir,["build",".","--explain","--compare","plain"],0)?
+    assert ordinary.stdout.contains("1 verified") && !ordinary.stdout.contains("translation")
+    assert std.sys.Fs.list("$dir/plain")?.len() == 2
+}
+
+test "release packaging can omit the checker but a required executable must survive extraction" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-checker-archive")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let stage = temp.path()
+    let bin = "$stage/bloath/bin"
+    std.sys.Fs.make_dir_all(bin)?
+    std.sys.Fs.write_atomic("$stage/plain","not executable")?
+    let _ = std.sys.Fs.copy_file(std.sys.Fs.resolve("/bin/true")?,"$stage/checker")?
+    let fd = std.sys.Fs.open("$stage/checker",.Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.set_file_mode(fd,0o700)?
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("OATH_REPLAY","$stage/missing")
+        bootstrap.install_replay(bin,"--release")?
+        assert !std.sys.Fs.exists("$bin/oath-replay")?
+        std.sys.Env.Test.set("OATH_REQUIRE_REPLAY","1")
+        for path in ["","$stage/missing","$stage/plain"] {
+            std.sys.Env.Test.set("OATH_REPLAY",path)
+            let error = try { bootstrap.install_replay(bin,"--release")?; "" } catch {
+                bootstrap.Error { message } => message
+                _ => ?
+            }
+            assert error.contains("OATH_REQUIRE_REPLAY=1")
+        }
+        std.sys.Env.Test.set("OATH_REPLAY","$stage/checker")
+        bootstrap.install_replay(bin,"--release")?
+    }
+    assert (std.sys.Fs.stat("$bin/oath-replay")?.mode & 0o777u16) == 0o755u16
+    bootstrap.create_archive(stage,"$stage/test.tar.gz")?
+    std.sys.Fs.make_dir_all("$stage/unpacked")?
+    let _ = bootstrap.run("tar",["-xzf","$stage/test.tar.gz","-C","$stage/unpacked"])?
+    let file = "$stage/unpacked/bloath/bin/oath-replay"
+    assert std.sys.which(file,.BinaryOnly) == .Some(file.clone())
+    assert std.sys.Fs.read(file)? == std.sys.Fs.read("$stage/checker")?
+}
+
+// Pin an ordinary Blood release, then require an independent build of
+// the same export to reproduce and validate that exact ThinLTO image.
+priv fn ground_example(exe: str, dir: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let src = "namespace example
+@oath @export(\"lesser\")
+pub fn lesser(x: u32, y: u32) -> u32 {
+    if x < y { return x }
+    y
+}
+fn unused(x: u32) -> u32 { 4 / x }
+"
+    let manifest = "Package { name: \"example\", ffi: Ffi { symbols: [\"lesser\"] } }\n"
+    std.sys.Fs.write_atomic("$dir/package.blood",manifest)?
+    std.sys.Fs.write_atomic("$dir/main.blood",src)?
+    std.sys.Fs.write_atomic("$dir/unused.proof","not a proof\n")?
+    let _ = invoke(exe,dir,["goals",".","lesser","--safety","--plan-out","plan"],0)?
+    let raw = std.sys.Fs.read("$dir/plan/original.bir")?
+    let _ = invoke(exe,dir,["build",".","--release","--opt","3","-o","offer.so"],0)?
+    let offered = std.sys.Fs.read("$dir/offer.so")?
+    let selection = "native-ground-v1\nscalar\nexample:example.lesser\nlesser\n32,32\nllvm\nsafety\npackage.blood\nmain.blood\n"
+    // This is the literal v1 replay token. The actual build flags belong
+    // to the separate capture key and profile, checked below.
+    let compiler = "Blood 0.0.28 c3b7430d145ebedb7248e0b92a86780d14c8c211; BIR v33; x86_64-unknown-linux-gnu; cdylib; release -O3; no LTO"
+    let contract = "Linux x86-64 ELF64 ET_DYN; SysV; MXCSR=1f80; executable text; disjoint stack and TLS; blood_last_trap_code; LLVM=_setjmp; structural=blood_entry; contracted services"
+    for path in ["$dir/pin","$dir/bundle"] {
+        std.sys.Fs.make_dir_all(path)?
+        for (name,data) in [("selection",selection.clone()),("toolchain",compiler.clone()),("installation",contract.clone()),
+                            ("source.0",manifest.clone()),("source.1",src.clone()),("batch","")] {
+            std.sys.Fs.write_atomic("$path/$name",data)?
+        }
+        for name in ["original","edited","release","optimized"] {
+            std.sys.Fs.write_atomic("$path/$name.bir",raw.view_of())?
+        }
+        std.sys.Fs.write_atomic("$path/entry.so",offered.view_of())?
+    }
+    let plan = std.sys.Fs.read("$dir/plan/safety.plan")?
+    std.sys.Fs.write_atomic("$dir/bundle/safety.plan",plan.view_of())?
+}
+
+@timeout(secs: 180)
+test "required replay binds the source and artifact and never promotes the source verdict" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-ground")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    ground_example(exe,dir)?
+    let proof = report(exe,dir,["prove",".","lesser","--out","test.ocp"],0)?
+    assert proof.get("verdict")?.as_str() == .Some("PROVED") && (try proof.get("translation")) is .Err
+    let req: Vec<str> = ["--require-translation","x86_64","pin","bundle"]
+    let args: Vec<str> = ["replay",".","lesser","test.ocp"]
+    args.append_move(req.clone())
+    for checker in ["$dir/no-checker","/bin/true","/bin/false"] {
+        let cmd = std.sys.command(exe)
+        std.sys.in_dir(mut cmd,dir)
+        cmd.args = args.clone()
+        cmd.args.push("--json")
+        let env = ["$k=$v" for (k,v) in std.sys.Env.vars() if k != "OATH_REPLAY"]
+        env.push("OATH_REPLAY=$checker")
+        cmd.env = .Some(move env)
+        let out = std.sys.Process.run_status(cmd)?
+        assert out.status is .Code { code: 2 }
+        let r = std.json.Value.parse(out.stdout)?
+        assert r.get("verdict")? == proof.get("verdict")? && r.get("subject")? == proof.get("subject")?
+        let tr = r.get("translation")?
+        assert tr.get("status")?.as_str() == .Some("UNKNOWN") && tr.get("targets")?.len() == 1
+        let row = tr.get("targets")?.at(0)?
+        assert row.get("target")?.as_str() == .Some(NATIVE_TARGET) && row.get("route")?.as_str() == .Some("llvm")
+        assert row.get("artifact_sha256")?.as_str() == .Some(file_sha256("$dir/offer.so")?)
+        assert row.get("key_sha256")?.as_str() is .Some(hash) && hash.len == 64
+        assert row.get("leaves")?.at(0)?.get("function")?.as_str() == .Some("example.lesser")
+        assert row.get("reason")?.as_str() is .Some(why) && why.contains("oath-replay")
+    }
+    let unmarked: Vec<str> = ["prove",".","unused"]
+    unmarked.append_move(req.clone())
+    let ignored = report(exe,dir,move unmarked,2)?
+    assert ignored.get("verdict")?.as_str() == .Some("UNKNOWN") && ignored.get("bir")?.as_str() == .Some("")
+    let unsupported = report(exe,dir,["prove",".","lesser","--require-translation","other","pin","bundle"],2)?
+    assert unsupported.get("verdict")?.as_str() == .Some("PROVED") &&
+        unsupported.get("translation")?.get("targets")?.at(0)?.get("reason")?.as_str() == .Some("unsupported translation target: other")
+    // The Blood-only workflow has no Lean dependency. With the compiled
+    // checker selected, run both live entrypoints and a damaged delivery.
+    if std.sys.Env.var("OATH_REPLAY") is .Some {
+        let create: Vec<str> = ["prove",".","lesser"]
+        create.append_move(req.clone())
+        let first = report(exe,dir,move create,0)?
+        let again = report(exe,dir,args.clone(),0)?
+        assert first.get("translation")?.get("status")?.as_str() == .Some("VALIDATED")
+        assert first.get("translation")? == again.get("translation")?
+        // Use a private installation so other tests can run against build/bin.
+        let install = std.r#test.TempDir.with_prefix("oath-sibling")?
+        defer std.r#test.TempDir.close_quiet(move install)
+        let bin = "${install.path()}/bin"
+        std.sys.Fs.make_dir_all(bin)?
+        let _ = std.sys.Fs.copy_file(exe,"$bin/bloath")?
+        std.sys.Fs.symlink(std.sys.Fs.resolve("build/bin/std-store-oath")?,"$bin/std-store-oath")?
+        bootstrap.install_replay(bin,"--release")?
+        let offline = bootstrap.bundled_command(install.path(),args.clone())?
+        std.sys.in_dir(mut offline,dir)
+        offline.args.push("--json")
+        assert offline.env == .Some(["PATH=/nonexistent"])
+        let found = std.json.Value.parse(bootstrap.checked(offline)?)?
+        assert found.get("translation")? == first.get("translation")?
+        offline.env = .Some(["PATH=/nonexistent","OATH_REPLAY="])
+        let refused = std.sys.Process.run_status(offline)?
+        assert refused.status is .Code { code: 2 }
+        let tr = std.json.Value.parse(refused.stdout)?.get("translation")?
+        assert tr.get("status")?.as_str() == .Some("UNKNOWN")
+        assert tr.get("targets")?.at(0)?.get("reason")?.as_str() == .Some("independent checker oath-replay unavailable")
+        let build = report(exe,dir,["build",".","-o","new/nested/out","--require-translation","x86_64","pin","bundle"],0)?
+        let row = build.get("translation")?.get("targets")?.at(0)?
+        assert build.get("verdict")?.as_str() == .Some("BUILT") && row.get("status")?.as_str() == .Some("VALIDATED")
+        assert row.get("capture_profile")?.as_str() == .Some("linux-x86-64-et-dyn-release-thin-lto")
+        assert row.get("route")?.as_str() == .Some("llvm") && row.get("leaves")?.at(0)?.get("entry")?.as_str() == .Some("lesser")
+        assert row.get("key_sha256")? == first.get("translation")?.get("targets")?.at(0)?.get("key_sha256")?
+        assert std.sys.Fs.read("$dir/new/nested/out/entry.so")? == std.sys.Fs.read("$dir/offer.so")?
+        std.sys.Fs.write_atomic("$dir/bundle/entry.so","not the checked image")?
+        let bad = report(exe,dir,args.clone(),2)?
+        assert bad.get("verdict")?.as_str() == .Some("PROVED") && bad.get("translation")?.get("status")?.as_str() == .Some("UNKNOWN")
+    }
+    let original = std.sys.Fs.read_text("$dir/main.blood")?
+    std.sys.Fs.write_atomic("$dir/pin/source.1",original.replace("x < y","x <= y"))?
+    let other = report(exe,dir,move args,2)?
+    assert other.get("translation")?.get("targets")?.at(0)?.get("reason")?.as_str() is .Some(s) && s.contains("selected source")
+}
+
+@timeout(secs: 180)
+test "build JSON distinguishes ordinary output, capture and refused required targets" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-ground-build")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    ground_example(exe,dir)?
+    let plain = invoke(exe,dir,["build",".","--format","json","-o","plain.so","--explain"],0)?
+    let r = std.json.Value.parse(plain.stdout)?
+    assert r.get("verdict")?.as_str() == .Some("BUILT") && (try r.get("translation")) is .Err
+    assert r.get("details")?.as_str() is .Some(d) && d.contains("1 verified") && !d.contains("unused")
+    let capture = report(exe,dir,["build",".","--translation","--compare","pair","--lto","off","--release","--opt","3"],0)?
+    let row = capture.get("translation")?.get("targets")?.at(0)?
+    assert row.get("status")?.as_str() == .Some("UNKNOWN") && row.get("leaves")?.len() == 1
+    assert row.get("key_sha256")?.as_str() == .Some(file_sha256("$dir/pair/translation-key.json")?)
+    assert row.get("artifact_sha256")?.as_str() == .Some(file_sha256("$dir/pair/optimized.so")?)
+    let existing = report(exe,dir,["build",".","-o","plain.so","--require-translation","x86_64","pin","bundle"],2)?
+    let reason = existing.get("translation")?.get("targets")?.at(0)?.get("reason")?.as_str() ?? ""
+    assert reason.contains("destination already exists") && !reason.contains("--compare")
+    let off = report(exe,dir,["build",".","-o","off","--lto","off","--require-translation","x86_64","pin","bundle"],2)?
+    assert off.get("reason")?.as_str() is .Some(why) && why.contains("ThinLTO") && !std.sys.Fs.exists("$dir/off")?
+    // A real no-LTO image is not the selected native release.
+    let other = std.sys.Fs.read("$dir/pair/optimized.so")?
+    assert other != std.sys.Fs.read("$dir/offer.so")?
+    std.sys.Fs.write_atomic("$dir/pin/entry.so",other.view_of())?
+    let failed = report(exe,dir,["build",".","-o","both/nested/out","--require-translation","x86_64","pin","bundle",
+                                 "--require-translation","wasm32","pin","bundle"],2)?
+    let targets = failed.get("translation")?.get("targets")?
+    assert failed.get("verdict")?.as_str() == .Some("UNKNOWN") && failed.get("outputs")?.len() == 0
+    assert targets.len() == 2 && targets.at(0)?.get("reason")?.as_str() is .Some(why) && why.contains("linked bytes")
+    assert targets.at(1)?.get("target")?.as_str() == .Some(WEB_TARGET) && !std.sys.Fs.exists("$dir/both")?
+    let bad = std.sys.Fs.read_text("$dir/pin/selection")?.replace("example:example.lesser","example:")
+    std.sys.Fs.write_atomic("$dir/pin/selection",bad)?
+    let empty = report(exe,dir,["prove",".","lesser","--require-translation","x86_64","pin","bundle"],2)?
+    assert empty.get("translation")?.get("targets")?.at(0)?.get("reason")?.as_str() is .Some(s) && s.contains("invalid selection")
+    std.sys.Fs.write_atomic("$dir/main.blood","namespace example
+        @oath @export(\"lesser\") pub fn lesser(x: u8) -> u8 { x + 1 }\n")?
+    let refuted = report(exe,dir,["build",".","-o","refuted/nested/out","--require-translation","x86_64","pin","bundle"],2)?
+    assert refuted.get("verdict")?.as_str() == .Some("REFUTED") && refuted.get("outputs")?.len() == 0
+    assert refuted.get("translation")?.get("status")?.as_str() == .Some("UNKNOWN") && !std.sys.Fs.exists("$dir/refuted")?
+    assert report(exe,dir,["build",".","-o","refuted.so"],1)?.get("verdict")? == refuted.get("verdict")?
+}
+
+test "a pinned scalar identity keeps its verified frame when the direct table omits Unit" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-ground-copy")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let source = std.sys.Fs.read_text("lean/Checks/x64replay/identity.blood")?
+    std.sys.Fs.write_atomic("$dir/identity.blood",source)?
+    std.sys.Fs.write_atomic("$dir/oath.lock",std.sys.Fs.read_text("lean/Checks/x64replay/copy.lock")?)?
+    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"oath_input\", ffi: Ffi { symbols: [\"copy\"] } }\n")?
+    let r = report(exe,dir,["build",".","--compare","pair","--translation","--lto","off","--release","--opt","3"],0)?
+    let leaf = r.get("translation")?.get("targets")?.at(0)?.get("leaves")?.at(0)?
+    assert leaf.get("function")?.as_str() == .Some("example.copy") && leaf.get("edits")?.as_u64() == .Some(0u64)
+    for (name,file) in [("original","copy-bir"),("release","copy-release-bir")] {
+        let bytes = std.sys.Fs.read("$dir/pair/0-$name.bir")?
+        assert std.enc.hex_str(bytes.view_of()) == std.sys.Fs.read_text("lean/Checks/x64replay/$file.hex")?.trim()
+    }
+}
+
+// The Wasm consumer measures the host verification pair first and the
+// separately linked release pair second, then both actual Wasm images.
+priv fn ground_web(exe: str, dir: str, entry: str = "web/optimized.wasm")
+    needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed }
+{
+    let _ = invoke(exe,dir,["build",".","--target",WEB_TARGET,"--translation","--compare","web",
+                            "--release","--opt","3","--lto","off"],0)?
+    let selection = std.sys.Fs.read_text("$dir/pin/selection")?.replace("native-ground","wasm-ground")
+    let compiler = std.sys.Fs.read_text("$dir/pin/toolchain")?.replace(NATIVE_TARGET,WEB_TARGET)
+    let contract = "wasm32; fresh private memory; LLVM native words, no writable reservation or trap channel; structural i64 words, trap record [0,16), discard poisoned instance; allocator Heap.Contract, exhaustion observable"
+    let receipt: Vec<u8> = []
+    let files: Vec<(str,str)> = [("selection",""),("toolchain",""),("installation",""),
+        ("source.0","package.blood"),("source.1","main.blood"),("original.bir","plan/original.bir"),
+        ("edited.bir","plan/original.bir"),("batch","pin/batch"),("release.bir","web/0-release.bir"),
+        ("optimized.bir","web/0-optimized.bir"),("baseline.wasm","web/baseline.wasm"),("entry.wasm",entry.clone())]
+    for (name,file) in files {
+        let bytes = match name {
+            "selection" => std.bytes.of_str(selection)
+            "toolchain" => std.bytes.of_str(compiler)
+            "installation" => std.bytes.of_str(contract)
+            _ => std.sys.Fs.read("$dir/$file")?
+        }
+        for b in std.crypto.sha256(bytes.view_of()) { receipt.push(b) }
+        for sub in ["web-pin","web-bundle"] {
+            std.sys.Fs.make_dir_all("$dir/$sub")?
+            std.sys.Fs.write_atomic("$dir/$sub/$name",bytes.view_of())?
+        }
+    }
+    std.sys.Fs.write_atomic("$dir/web-bundle/digests",receipt.view_of())?
+    let plan = std.sys.Fs.read("$dir/plan/safety.plan")?
+    std.sys.Fs.write_atomic("$dir/web-bundle/safety.plan",plan.view_of())?
+}
+
+@timeout(secs: 180)
+test "a validated target cannot publish ahead of a refused target" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-ground-dual")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    ground_example(exe,dir)?
+    ground_web(exe,dir)?
+    let web: Vec<str> = ["--require-translation","wasm32","web-pin","web-bundle"]
+    let both = web.clone()
+    both.append_move(["--require-translation","x86_64","pin","bundle"])
+    let build: Vec<str> = ["build",".","-o","declined/nested/out"]
+    build.append_move(both.clone())
+    std.sys.Fs.write_atomic("$dir/pin/entry.so","different native offer")?
+    let rejected = report(exe,dir,move build,2)?
+    let targets = rejected.get("translation")?.get("targets")?
+    assert targets.at(0)?.get("target")?.as_str() == .Some(WEB_TARGET)
+    assert targets.at(1)?.get("reason")?.as_str() is .Some(why) && why.contains("linked bytes")
+    assert !std.sys.Fs.exists("$dir/declined")? && rejected.get("outputs")?.len() == 0
+    // OATH_REPLAY opts the Blood-only suite into live cross-target checks.
+    if std.sys.Env.var("OATH_REPLAY") is .None { return }
+    assert targets.at(0)?.get("status")?.as_str() == .Some("VALIDATED")
+    let original = std.sys.Fs.read("$dir/offer.so")?
+    std.sys.Fs.write_atomic("$dir/pin/entry.so",original.view_of())?
+    let proof: Vec<str> = ["prove",".","lesser","--out","lesser.ocp"]
+    proof.append_move(both.clone())
+    let first = report(exe,dir,move proof,0)?
+    let replay: Vec<str> = ["replay",".","lesser","lesser.ocp"]
+    replay.append_move(move both)
+    let again = report(exe,dir,replay.clone(),0)?
+    assert first.get("translation")? == again.get("translation")?
+    let single: Vec<str> = ["build",".","-o","accepted"]
+    single.append_move(move web)
+    let success = report(exe,dir,move single,0)?
+    let receipt = std.json.Value.parse(std.sys.Fs.read_text("$dir/accepted/translation.json")?)?
+    assert receipt == success.get("translation")? && std.sys.Fs.list("$dir/accepted")?.len() == 3
+    let row = receipt.get("targets")?.at(0)?
+    assert row.get("route")?.as_str() == .Some("llvm") && row.get("capture_profile")?.as_str() == .Some("wasm32-module-release-no-lto")
+    assert row == targets.at(0)? && row.get("key_sha256")?.as_str() == .Some(file_sha256("$dir/accepted/wasm32-key.json")?)
+    assert row.get("artifact_sha256")?.as_str() == .Some(file_sha256("$dir/accepted/entry.wasm")?)
+    std.sys.Fs.write_atomic("$dir/web-bundle/digests","")?
+    let bad = report(exe,dir,move replay,2)?
+    let rows = bad.get("translation")?.get("targets")?
+    assert bad.get("verdict")?.as_str() == .Some("PROVED") && rows.at(0)?.get("status")?.as_str() == .Some("UNKNOWN")
+    assert rows.at(1)?.get("status")?.as_str() == .Some("VALIDATED")
+}
+
+// Canonical outputs of X64.LLVM.Fallback.emit and Wasm.LLVM.Fallback.emit
+// on the two unedited lesser release links, stored as raw DEFLATE/base64.
+// Neither file is executed. The independent checker regenerates both
+// images from the fresh links, with no LLVM offer in the structural pin.
+priv fn structural_image(parts: Vec<str>) -> Vec<u8> fails { std.Malformed, std.compress.deflate.Error } {
+    let packed = std.enc.base64_decode_vec(std.text.join(parts,""),.Standard)?
+    std.compress.deflate.inflate(packed.view_of(),std.compress.deflate.Options { max_out: 24576 })?
+}
+
+@timeout(secs: 180)
+test "required structural builds install only the replayed native and Wasm entries" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    if std.sys.Env.var("OATH_REPLAY") is .None { return }
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-ground-structural")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    ground_example(exe,dir)?
+    let elf = structural_image([
+        "7ZxBiBNXGMe/JLvZcfeQdHFLStHmYCFQGN0WZXtpk4PywC1dI8JikXQ2E92FbEaSKWy86IJ7GCIFPYggiEfx5KmIFwMqevDi",
+        "xWPtRdiUQheKTVHwyZuZl33zdtJtPXjQ/++wX97/ve+bl/fe9ybzBvbswdlDyUSCJCn6hjZLRMXQnhtRtRkyqEgTNO63Vaq2",
+        "Ymg2Gxjhl1b1nGb/xW9UKVNes0XNKn5+P+dC/UfNZuNtMuxnMexHMRe1tyhqZXfHwusVQqGQi9phX7f83LVH/se4yLk68ty1",
+        "0/TfyW5TL+JODpnOOD0zRN8p9NQo/bZ363QJ/Xp+01+wn4g+ThmDNZXQA1atet2p0nJtuXq6TSebtRot1B3HrtQabrMdfq5b",
+        "LbfiNq3Tlapj16hSCeSlhi9SfWmharYc88D24yTXjVx3RUoYRMaq0NJnrlxeuTr/7Gz654sDh3Ce0lrfDUVPqvOg6ClFz4W6",
+        "Pqb5XHQZDNbv22La7UarvRxYt0nmqcZP5qLVWiSzWatbQibTra24ZDYd23ItMk85Lplu8NluN6zlpSqZrcWW23StBXq3iDGe",
+        "UMc0GbU3lGIiJq12hOMu3W4lo/b7mOupfEREf3PuSP98KmoLmp+h+X8ari/pP5eK2pUh/rL/n6t7qZpgWW0fHJL3X4T+SX09",
+        "zcU76P5fhf4pit+nCtvcDmak/4i2TxrRcDRk/L7VcmewPxvRfTkZfzshpuXdgLA/5W3m/0NHjsdB2tzH1AGf0JbFqJZn4xTN",
+        "szEtD+R8rSj5qsZ78Zo7ar7tpvh1AwAAAIBNSmXmPb0r7uJ8aqPPeen4vccqpfLRY8x7xbwX608452yt6+5i3kPm/cq83/nU",
+        "gz7nzHvAvGfr4kmFeesnfoiEKJX51I0+59NdPXLAbGfqYp9zeza1U/yUpdnOLq/P+Xfe8azf/K/M7pdz60855/OlTjIuAgAA",
+        "AAAAAAAAAILn58sb4vn53JkRcsenu6XO5MnMn917mc+KxFb/mBfHAA/983jm/eN1mXd+T1DYCAriDL7nKx1Zc35PThWNUMyr",
+        "Ys63F3zx60eZS93ML364gtpIFNhaN7Mm3sX2TojSbXk2IRrPqI1nQjErxd601qt9anNRYHdktN5N8eeaOMToBCGEQzHuazBV",
+        "ZNEodrSLd+SL6t5hrUK+Gel9qVXIV1G9T7QK+R7Kv3TJm2Sr98Xc4NADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwGP8",
+        "BwQAAAAAAAAAAOD95w0="])?
+    let wasm = structural_image([
+        "dY29TsNAEIRn9s4/yUVKJERFsydc8ASp7X2DSFRUULjDQoorJDj5bVLxJDwQpeGMTIdW2pFmv5nF0zgQAK/do0spMa0ieQvh",
+        "nFAKT5JlzUSbJh+qKymf+3Hsz2A59MPL+VWw/aLckcnQoIPichR0XrlorbLorsNRgPBJbtMtDCffIihsmqbp8OBbK2ye53lv",
+        "OABB+c8hR98buFbD0qGIjsroqU79/UcsaGJOi8tNDDsGDcaTbw2xolZRaH715TdeMne+NdByn22Xca6Qz5DEOv/Y/JGbfcDP",
+        "fAM="])?
+    let selection = std.sys.Fs.read_text("$dir/pin/selection")?.replace("llvm","structural").replace("scalar","compose")
+    for path in ["pin","bundle"] {
+        std.sys.Fs.write_atomic("$dir/$path/selection",selection)?
+        std.sys.Fs.write_atomic("$dir/$path/entry.so",elf.view_of())?
+    }
+    std.sys.Fs.write_atomic("$dir/structural.wasm",wasm.view_of())?
+    ground_web(exe,dir,"structural.wasm")?
+    let single = report(exe,dir,["build",".","-o","native","--lto","thin","--require-translation","x86_64","pin","bundle"],0)?
+    let row = single.get("translation")?.get("targets")?.at(0)?
+    assert row.get("status")?.as_str() == .Some("VALIDATED") && row.get("route")?.as_str() == .Some("structural")
+    assert row.get("leaves")?.at(0)?.get("entry")?.as_str() == .Some("blood_entry")
+    assert std.sys.Fs.read("$dir/native/entry.so")? == elf && std.sys.Fs.read("$dir/offer.so")? != elf
+    let dual = report(exe,dir,["build",".","-o","both","--require-translation","x86_64","pin","bundle",
+                               "--require-translation","wasm32","web-pin","web-bundle"],0)?
+    let receipt = std.json.Value.parse(std.sys.Fs.read_text("$dir/both/translation.json")?)?
+    assert receipt == dual.get("translation")? && receipt.get("status")?.as_str() == .Some("VALIDATED")
+    let targets = receipt.get("targets")?
+    assert targets.at(0)? == row && targets.at(1)?.get("route")?.as_str() == .Some("structural")
+    assert targets.at(1)?.get("leaves")?.at(0)?.get("entry")?.as_str() == .Some("lesser")
+    assert std.sys.Fs.list("$dir/both")?.len() == 5 && std.sys.Fs.read("$dir/both/entry.so")? == elf
+    assert std.sys.Fs.read("$dir/both/entry.wasm")? == wasm && std.sys.Fs.read("$dir/web/optimized.wasm")? != wasm
+}

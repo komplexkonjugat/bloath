@@ -1,0 +1,66 @@
+import radix
+
+// Little-endian lanes at any radix b. Algebraic identities need no
+// bounds. Reading a lane back requires its value to be strictly below b.
+def join(b: Nat, x: Nat, y: Nat) -> Nat { b*y+x }
+def tail(f: Nat -> Nat, i: Nat) -> Nat { f(Succ(i)) }
+def pack(b: Nat, n: Nat) -> (Nat -> Nat) -> Nat {
+    induction n {
+        Zero => fn(_) => 0
+        Succ(_,more) => fn(f) => join(b,f(0),more(tail(f)))
+    }
+}
+def lane(b: Nat, i: Nat) -> Nat -> Nat {
+    induction i {
+        Zero => fn(x) => remainder(x,b)
+        Succ(_,more) => fn(x) => more(quotient(x,b))
+    }
+}
+def Bounded(b: Nat, n: Nat, f: Nat -> Nat) -> Type { forall(i: Nat) -> Lt(i,n) -> Lt(f(i),b) }
+theorem unpack(b: Nat, x: Nat, y: Nat, h: Lt(x,b)) ->
+    And(quotient(join(b,x,y),b) == y,remainder(join(b,x,y),b) == x) {
+    divmod_unique(join(b,x,y),b,y,x,le_trans(1,Succ(x),b,refl,h),refl,h)
+}
+theorem read_lane(b: Nat, n: Nat) ->
+    forall(f: Nat -> Nat) -> Bounded(b,n,f) -> forall(i: Nat) -> Lt(i,n) -> lane(b,i,pack(b,n,f)) == f(i) {
+    induction n {
+        Zero => fn(f,_,i,h) => void(lane(b,i,pack(b,0,f)) == f(i),h)
+        Succ(k,ih) => fn(f,h,i) =>
+            let d = unpack(b,f(0),pack(b,k,tail(f)),h(0,refl));
+            induction i {
+                Zero => fn(_) => snd(d)
+                Succ(j,_) => fn(p) => trans(cong(lane(b,j),fst(d)),
+                    ih(tail(f),fn(a) => h(Succ(a)),j,p))
+            }
+    }
+}
+theorem join_add(b: Nat, x: Nat, y: Nat, u: Nat, v: Nat) ->
+    join(b,x,y)+join(b,u,v) == join(b,x+u,y+v) {
+    trans(add_four(b*y,x,b*v,u),cong(fn(t: Nat) => t+(x+u),symm(mul_add(b,y,v))))
+}
+theorem slice_join(i: Nat, k: Nat, x: Nat, y: Nat, low_ok: Lt(x,pow2(i)), high_ok: Fits(k,y)) ->
+    slice_bits(i,k,join(pow2(i),x,y)) == y {
+    let t = join(pow2(i),x,y);
+    let high = trans(shr_power(t,i),fst(unpack(pow2(i),x,y,low_ok)));
+    trans(cong(narrow(k),high),narrow_small(k,y,word_bound(k,y,high_ok)))
+}
+theorem slice_sum(i: Nat, k: Nat, x: Nat, y: Nat, u: Nat, v: Nat, low_ok: Lt(x+u,pow2(i)), high_ok: Fits(k,y+v)) ->
+    slice_bits(i,k,join(pow2(i),x,y)+join(pow2(i),u,v)) == y+v {
+    trans(cong(slice_bits(i,k),join_add(pow2(i),x,y,u,v)),slice_join(i,k,x+u,y+v,low_ok,high_ok))
+}
+def together(f: Nat -> Nat, g: Nat -> Nat, i: Nat) -> Nat { f(i)+g(i) }
+theorem packed_add(b: Nat, n: Nat) -> forall(f: Nat -> Nat, g: Nat -> Nat) ->
+    pack(b,n,f)+pack(b,n,g) == pack(b,n,together(f,g)) {
+    induction n {
+        Zero => fn(_,_) => refl
+        Succ(k,ih) => fn(f,g) => trans(join_add(b,f(0),pack(b,k,tail(f)),g(0),pack(b,k,tail(g))),
+            cong(join(b,f(0)+g(0)),ih(tail(f),tail(g))))
+    }
+}
+theorem carry_free(b: Nat, n: Nat, f: Nat -> Nat, g: Nat -> Nat, h: Bounded(b,n,together(f,g)),
+                   i: Nat, hi: Lt(i,n)) -> lane(b,i,pack(b,n,f)+pack(b,n,g)) == f(i)+g(i) {
+    trans(cong(lane(b,i),packed_add(b,n,f,g)),read_lane(b,n,together(f,g),h,i,hi))
+}
+def digit_sum(n: Nat) -> (Nat -> Nat) -> Nat {
+    induction n { Zero => fn(_) => 0 Succ(_,more) => fn(f) => more(tail(f))+f(0) }
+}

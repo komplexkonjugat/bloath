@@ -3,46 +3,50 @@ import Checks.Loops
 import Checks.Counter
 
 namespace Checks.Views
-open Oath Oath.BIR Oath.BIR.Slice
+open Oath Oath.BIR Oath.BIR.Generic.Immutable
 
 def image (bytes : List Nat) : IO Image := do
-  let some p := Slice.decode bytes | throw (IO.userError "expected well-formed Library BIR")
+  let some p := Generic.Immutable.decode bytes | throw (IO.userError "expected well-formed Library BIR")
   return p
 
 def outcome (p : Image) (xs : Inputs) (n := 128) :=
-  Slice.observe p (views xs) n (start p.main (scalars xs))
+  Generic.Immutable.runSteps p.code n (Generic.Immutable.start xs)
 
 def familyResult (l : Linked) (xs : Inputs) (k := 0) :=
   l.body.run (views xs) l.callee.run (scalars xs) k
 
-def omitted : Body := ⟨[],.returned (.lit 1),.fault⟩
+private def dropped (b : Body) (idx : Nat) (kind : Bounds) : Option Body := do
+  let .enter _ (.inl (.read 0 (.lit i) bounds)) (.returned k (.lit 1)) := b.initial | none
+  guard (idx = i ∧ kind = bounds)
+  return {b with initial := .returned k (.lit 1)}
 
 def readFaultMatches (bytes : List Nat) (g : Graph) :=
   let m := Graph.statements g
   let i := g.length-1
-  (Slice.linkRun bytes g i).any fun l =>
-    l.body == ⟨[],.bind (.read 0 (.lit 0) .checked) omitted.initial,.fault⟩ &&
-    Slice.pinned m && claim.pinned m && claim.roots readRequest g m i {l with body := omitted}
+  (Generic.Immutable.linkRun bytes g i).any fun l =>
+    (dropped l.body 0 .checked).any fun omitted =>
+    Generic.Immutable.pinned m && claim.pinned m && claim.roots readRequest g m i {l with body := omitted}
 
 def callFaultMatches (bytes good : List Nat) (g : Graph) :=
   let m := Graph.statements g
   let i := g.length-1
-  (Slice.linkRun bytes g i).any fun l =>
-    (Slice.linkRun good g i).any fun k =>
-      l.image.main == k.image.main && l.body == k.body && l.image.leaves != k.image.leaves &&
-      l.callee.id == k.callee.id && !l.callee.validate l.image m &&
-      Slice.pinned m && claim.pinned m && claim.roots callRequest g m i k
+  (Generic.Immutable.linkRun bytes g i).any fun l =>
+    (Generic.Immutable.linkRun good g i).any fun k =>
+      l.image.main == k.image.main && context l.image == context k.image &&
+      l.image.code != k.image.code &&
+      l.callee.id == k.callee.id && !l.callee.validate m &&
+      Generic.Immutable.pinned m && claim.pinned m && claim.roots callRequest g m i k
 
 private def wire (bytes : List Nat) (nr : Nat) (edits : List (Int × Nat)) : IO Nat := do
   let f ← frameStart bytes nr
-  require "Library is distinct from Report" ((BIR.decode bytes).isNone && (Slice.decode bytes).isSome)
+  require "Library is distinct from Report" ((Generic.V31.decodeModule bytes).any (·.abi == .library) && (Generic.Immutable.decode bytes).isSome)
   for i in [:bytes.length] do
-    require s!"truncated Library {nr}: {i}" (Slice.decode (bytes.take i)).isNone
+    require s!"truncated Library {nr}: {i}" (Generic.Immutable.decode (bytes.take i)).isNone
   for b in [bytes.set 4 30,bytes.set 4 31,bytes.set 4 32,bytes.set 4 34,bytes.set 30 1,bytes.set 32 1,bytes ++ [0],
             bytes.take 5 ++ [128+bytes[5]!,0] ++ bytes.drop 6,List.replicate 65537 0] do
-    require "malformed immutable envelope" (Slice.decode b).isNone
+    require "malformed immutable envelope" (Generic.Immutable.decode b).isNone
   for (i,v) in edits do
-    require s!"malformed Library {nr}: {i}" (Slice.decode (bytes.set (f+i).toNat v)).isNone
+    require s!"malformed Library {nr}: {i}" (Generic.Immutable.decode (bytes.set (f+i).toNat v)).isNone
   return f
 
 private def bounds (bytes : List Nat) : IO Unit := do
@@ -56,16 +60,16 @@ private def bounds (bytes : List Nat) : IO Unit := do
   let proved := (atTwo.set (f+118) 1).set (f+128) 1
   for (kind,b) in [(Bounds.checked,atTwo),(.proved,proved),(.indexMax 1,bounded 1),(.indexMax 2,bounded 2)] do
     let p ← image b
-    let some body := recover p.main none | throw (IO.userError "lost Index")
+    let some body := recover p none | throw (IO.userError "lost Index")
     require "preserve discarded read"
-      (body == ⟨[],.bind (.read 0 (.lit 2) kind) omitted.initial,.fault⟩)
+      ((dropped body 2 kind).isSome)
     for words in [[],[4,5],[4,5,6]] do
       let xs := marked words
       let expected := if kind == .indexMax 1 then Outcome.proofGap (some 1)
         else if words.length > 2 then .normal 1
         else if kind == .proved then .proofGap (some 1) else .trap .bounds (some 1)
       require "bounds precedence and simulated reads" (outcome p xs == some expected &&
-        familyResult ⟨p,.absent,body⟩ xs == expected.observe)
+        familyResult ⟨p,.absent,body⟩ xs == (match expected with | .normal n => .returned n | _ => .fault))
 
 -- Mixed scalars, arrays and slices: pin both the comparison and its two
 -- selected values. The large indices exercise truncation past 2^32.
@@ -73,7 +77,7 @@ private def mixed (r : Runner) (lib : Graph) : IO Unit := do
   let bytes ← faultBytes "views/mixed"
   let graph ← viewFixture lib "mixed"
   raw r "mixed arrays and slices" graph true
-  let some l := Slice.linkRun bytes graph (graph.length-1)
+  let some l := Generic.Immutable.linkRun bytes graph (graph.length-1)
     | throw (IO.userError "missing heterogeneous entry")
   let point := fun i => [Arg.view (some 2) [8,5],.u64 i,.view none [9,5],.u32 17]
   let request : Request := ⟨"oath_input:probe.pick".toList.map Char.toNat,none,point 1⟩
@@ -86,6 +90,13 @@ private def mixed (r : Runner) (lib : Graph) : IO Unit := do
   let c : Spec := ⟨[.view (some 2),.u64,.view none,.u32],.u32,394,395,394,395,
     [(394,bind Y),(395,bind ref)]⟩
   require "mixed validation" (c.validate request bytes graph)
+  let some sig := Generic.Entry.recover bytes request.name | throw (IO.userError "mixed signature")
+  let desc : Generic.Entry.Pin := ⟨request.name,bytes,sig,[0,0,0,0]⟩
+  let changed := {sig with inputs := sig.inputs.drop 1}
+  require "linked array extent, slice shape and admission arity"
+    (sig.inputs.map (·.shape) == [.array 2,.value,.slice,.value] && desc.check bytes &&
+      !({desc with signature := changed} : Generic.Entry.Pin).check bytes &&
+      !desc.check (bytes.set 109 3) && !desc.check ((bytes.set 668 2).set 678 2))
   for d in [{c with params := [.view (some 3),.u64,.view none,.u32]},
             {c with params := [.view none,.u64,.view none,.u32]},
             {c with definitions := [(394,bind Y),(395,bind Z)]}] do
@@ -106,7 +117,7 @@ private def substitution (r : Runner) (good call changed : List Nat) : IO Unit :
   let full := (r.dir / "guarded.blood").toString
   IO.FS.writeFile full ((← IO.FS.readFile src).replace "requires a < b"
     "requires a < b\n    ensures { result => a <= result && result < b }\n    ensures { result => result.to_u64() == (a.to_u64() + b.to_u64()) / 2 }\n")
-  let args := #["--frozen","Checks/views/call.oath","--expect-claim",pin]
+  let args := #["--oath","Checks/views/call.oath","--expect-oath",pin]
   let path := fun name => (r.dir / s!"{name}.ogp").toString
   let mut sides := []
   for (name,file) in [("plain",src),("guarded",full)] do
@@ -128,6 +139,12 @@ private def substitution (r : Runner) (good call changed : List Nat) : IO Unit :
   let g ← graph r.dir "ordered"
   raw r "ordered substitution" g true
   let ok := claim.validateSwap callRequest callRequest
+  let selected := Generic.Specification.swap claim callRequest callRequest
+  let args := Generic.Arguments.views callRequest.witness
+  let req : Generic.Selection := ⟨.swap,args,some args,none⟩
+  require "pinned immutable comparison"
+    (Pin.verify selected req pin {wire := b,other := a,budget := 128} g &&
+     !Pin.verify selected req pin {wire := a,other := b,budget := 128} g)
   require "ordered caller and leaf" (ok a b g && !ok b a g && !ok a a g &&
     !ok call b g && !ok a call g && !ok changed b g && !ok a changed g &&
     !claim.validateSwap callRequest readRequest a b g)
@@ -154,7 +171,7 @@ private def points (r : Runner) (read call : List Nat) : IO Unit := do
       IO.FS.writeFile source (code.replace "mid(0,2)" "mid(2,2)")
     let path := (r.dir / s!"{name}.ocv").toString
     let out ← IO.Process.output {cmd := blood, args := #["prove",source,s!"probe.{target}",
-      "--frozen",s!"Checks/views/{target}.oath","--expect-claim",pin,"--counterexample",text,
+      "--oath",s!"Checks/views/{target}.oath","--expect-oath",pin,"--counterexample",text,
       "--proof",s!"Checks/views/{name}.proof","--budget","0","--emit-bir","--out",path]}
     require s!"{name}: Blood counterexample {out.stdout} {out.stderr}"
       (out.exitCode == 1 && out.stdout.startsWith "REFUTED")
@@ -163,6 +180,17 @@ private def points (r : Runner) (read call : List Nat) : IO Unit := do
       (if denied then some (1,some 0) else none)
     if !denied then require name (bytes == (if target == "read" then read else call))
     require s!"{name}: wrong point" (!claim.validateCounter request fault bytes g 128)
+    if denied then
+      let clause := AttributedTrap.requiresClause 0 (some 6) 1 (some 0)
+      let test := fun input failure witness =>
+        claim.trapWith {request with witness} failure input (Graph.statements g) 128
+      require "OCV3 checked domain and both ends of a call"
+        (test bytes clause xs && !test bytes clause (marked [1]) &&
+          !test bytes (.requiresClause 0 (some 6) 1 (some 1)) xs &&
+          !test bytes (.assertionFailed 1 (some 0)) xs)
+      let tag8 := ((call.set 393 6).set 396 5).set 755 8
+      require "OCV3 assertion at the linked leaf"
+        (test tag8 (.assertionFailed 1 (some 0)) xs && !test tag8 clause xs)
 
 def immutableTests (r : Runner) (dir : System.FilePath) : IO Unit := do
   let prefixGraph := viewLibrary (← graph dir "views")
@@ -186,9 +214,10 @@ def immutableTests (r : Runner) (dir : System.FilePath) : IO Unit := do
   let callGraph ← viewFixture prefixGraph "call"
   raw r "translator: discarded read" readGraph true
   raw r "translator: wrong verified callee" callGraph true
-  let some a := Slice.linkRun read readGraph (readGraph.length-1) | throw (IO.userError "lost read")
-  let some b := Slice.linkRun call callGraph (callGraph.length-1) | throw (IO.userError "lost call")
-  let some c := Slice.linkRun good callGraph (callGraph.length-1) | throw (IO.userError "lost leaf")
+  let some a := Generic.Immutable.linkRun read readGraph (readGraph.length-1) | throw (IO.userError "lost read")
+  let some b := Generic.Immutable.linkRun call callGraph (callGraph.length-1) | throw (IO.userError "lost call")
+  let some c := Generic.Immutable.linkRun good callGraph (callGraph.length-1) | throw (IO.userError "lost leaf")
+  let some omitted := dropped a.body 0 .checked | throw (IO.userError "missing read effect")
   require "erased read: matches the wrong computation only"
     (readFaultMatches read readGraph && !claim.validate readRequest read readGraph &&
      outcome a.image readRequest.witness == some (.normal 1) &&

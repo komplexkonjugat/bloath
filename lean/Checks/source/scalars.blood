@@ -1,0 +1,49 @@
+namespace scalar
+
+pub fn ordered(x: u8, d: u8) -> u8 {
+    let a = x + 1
+    let b = x / d
+    a + b
+}
+
+pub fn choose(x: u16, count: u8, on: bool) -> u16 {
+    let v = x
+    if on && x != 0 {
+        v = x << count
+    } else {
+        v = x | 1
+    }
+    v
+}
+
+pub fn signed(x: i8, y: i8) -> i8 {
+    let z = -x
+    z % y
+}
+
+pub fn narrow(x: i8) -> u32 {
+    let t = (~x).to_i16()
+    t.to_i32().to_u32()
+}
+
+pub fn mix(x: u64, y: u64) -> u64 {
+    let a = x.wrapping_add(y)
+    let b = a.wrapping_sub(1)
+    b.wrapping_mul(3) ^ (x & y)
+}
+
+pub fn gate(x: u8) -> u8
+    requires x != 0
+    ensures { r => r < 100 }
+{
+    assert x != 2
+    x
+}
+
+pub fn check(x: bool) {
+    assert !x
+}
+
+pub fn guarded(x: u8) -> u8 {
+    if x == 0 || 12 / x > 2 { 7 } else { 9 }
+}

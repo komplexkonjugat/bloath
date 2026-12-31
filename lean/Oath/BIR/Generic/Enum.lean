@@ -67,12 +67,13 @@ theorem member [BEq α] [LawfulBEq α] {xs : List (α × β)} (h : xs.lookup k =
 -- Check the other predecessors, including jumps from ignored arms.
 -- The only permitted variant read names the first pc of its own arm.
 def allowed (d : EnumSwitch) (b pc : Nat) : Action → Bool
-  | .variantRead _ _ decl slot k field _ =>
+  | .variantRead _ decl (.slot slot) k field _ =>
     decide (pc = 0 ∧ decl = d.decl ∧ slot = d.temp ∧ d.cases.lookup k = some b) &&
       (nth d.arities k).any (fun n => decide (field < n))
   | .jump t => decide (t ≠ 0 ∧ t ≠ d.fallback) && d.cases.all (fun c => c.2 != t)
-  | .ret .. | .literal .. | .copy .. | .drop .. | .cast .. | .binary .. | .complement ..
-  | .empty .. | .fill .. | .length .. | .strLen .. | .pureOpaque .. | .pureStore .. | .enumTag .. => true
+  | .ret .. | .literal .. | .baked .. | .copy .. | .fp .. | .simd .. | .drop .. | .cast .. | .binary .. | .complement .. | .negWrap ..
+  | .empty .. | .fill .. | .length .. | .bufLen .. | .bufField .. | .strLen .. | .pureOpaque ..
+  | .pureStore .. | .enumTag .. | .make .. | .array .. | .extract .. | .update .. | .strConst .. | .strEq .. => true
   | _ => false
 
 structure Checked (d : EnumSwitch) (p : Code) : Prop where
@@ -136,15 +137,25 @@ inductive Keeps (d : EnumSwitch) (s : State) (m : Memory) : Packets.Op (.run s) 
   | tick {t : State} (after : d.After t) (same : t.saved = s.saved) : Keeps d s m (.tick (.run t) m)
   | assign {dst : Loc} {width : Nat} : Keeps d s m (.assign dst width)
 
-theorem binding {d : EnumSwitch} {s : State} {width decl : Nat} (a : d.After s)
-    (ok : d.allowed s.frame.block s.frame.pc (.variantRead dst width decl slot k field bytes)) :
-    activeField s decl slot k field = true := by
+theorem field_exists {α : Type} {xs : List α} (lt : i < xs.length) : ∃ v, nth xs i = some v := by
+  induction xs generalizing i with
+  | nil => exact False.elim (Nat.not_lt_zero _ lt)
+  | cons x xs ih =>
+    cases i with
+    | zero => exact ⟨x,rfl⟩
+    | succ i => exact ih (Nat.lt_of_succ_lt_succ lt)
+
+theorem binding {d : EnumSwitch} {s : State} {decl : Nat} (a : d.After s)
+    (ok : d.allowed s.frame.block s.frame.pc (.variantRead dst decl src k field bytes)) :
+    ∃ v, projectField s src [(.variant decl k,field)] = some v := by
+  cases src <;> try contradiction
   obtain ⟨coordinates,valid⟩ := Bool.and_eq_true_iff.mp ok
   obtain ⟨pc,rfl,rfl,edge⟩ := of_decide_eq_true coordinates
   obtain ⟨n,size,lt⟩ := (Option.any_eq_true ..).mp valid
   obtain ⟨fields,live,arity⟩ := a.active k pc edge
   cases size.symm.trans arity
-  simp [activeField,live,of_decide_eq_true lt]
+  obtain ⟨v,h⟩ := field_exists (xs := fields) (of_decide_eq_true lt)
+  exact ⟨v,by simp [projectField,live,Datum.readPath,Form.unpack,show Wire.itemAt fields field = some v from h]⟩
 
 theorem Checked.keeps {d : EnumSwitch} {s : State} {w : World} (v : d.Checked p) (a : d.After s)
     (hit : fetch p (point s) = some i) (live : interior s w.memory i.action) :
@@ -152,21 +163,18 @@ theorem Checked.keeps {d : EnumSwitch} {s : State} {w : World} (v : d.Checked p)
   have ok := v.body _ _ i a.outside a.safe (by simpa only [point,a.id] using hit)
   simp only [dispatch,hit]
   cases h : i.action <;> rw [h] at ok live <;> simp only [execute,h]
-  case variantRead => rw [ite_eq_left (binding a ok)]; exact .assign
+  case variantRead =>
+    obtain ⟨v,h⟩ := binding a ok
+    rw [h]
+    exact .tick a.write rfl
   case jump =>
     obtain ⟨good,away⟩ := Bool.and_eq_true_iff.mp ok
     obtain ⟨nz,ne⟩ := of_decide_eq_true good
     refine .tick ⟨a.id,nz,ne,fun k _ edge => ?_⟩ rfl
     exact False.elim (bne_iff_ne.mp (List.all_eq_true.mp away (k,_) (member edge)) rfl)
-  case enumTag =>
-    split
-    · exact .tick a.write rfl
-    · exact .assign
-  case strLen =>
-    obtain ⟨_,_,eq⟩ := live
-    rw [eq]
-    exact .tick a.write rfl
-  case copy | complement | cast | fill | length | binary =>
+  case drop => exact .tick ⟨a.id,a.outside,a.safe,fun _ bad => nomatch bad⟩ rfl
+  case copy | fp | simd | complement | negWrap | cast | fill | length | bufLen | bufField | binary
+    | make | array | extract | update | enumTag | strLen | strEq | baked =>
     obtain ⟨_,eq⟩ := live
     rw [eq]
     exact .tick a.write rfl
@@ -233,7 +241,7 @@ theorem copy_step {s : State} {w : World} (op : At p (point s) (.copy dst src fa
   simp only [dispatch,hit,execute,act,get]
   rfl
 
-theorem Checked.sound {d : EnumSwitch} {args : Values} {fields : List Nat} (v : d.Checked p)
+theorem Checked.sound {d : EnumSwitch} {args : Values} {fields : List Datum} (v : d.Checked p)
     (input : args (.slot d.param) = some (.variant d.decl k fields))
     (typed : nth d.arities k = some fields.length) (w : World) :
     d.SafeFrom p ⟨d.id,⟨0,0,args⟩,[]⟩ w := by
@@ -270,7 +278,7 @@ theorem Checked.sound {d : EnumSwitch} {args : Values} {fields : List Nat} (v : 
 
 def check (d : EnumSwitch) (src : List Nat) : Bool := (decode src).any d.validate
 
-theorem sound {d : EnumSwitch} {args : Values} {fields : List Nat}
+theorem sound {d : EnumSwitch} {args : Values} {fields : List Datum}
     (ok : d.check src = true) (input : args (.slot d.param) = some (.variant d.decl k fields))
     (typed : nth d.arities k = some fields.length) (w : World) :
     ∃ p, decode src = some p ∧ p.enumInput = some (d.param,d.decl,d.arities) ∧

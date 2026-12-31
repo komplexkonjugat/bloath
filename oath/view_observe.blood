@@ -10,7 +10,7 @@ fn Program.leaf_traces(p: Program) -> Vec<LeafTrace> fails { Problem } {
     for leaf in p.leaves {
         let q = p.leaf(leaf.id)?
         let body = trace(q)?
-        if body.fueled() || body.scan is .Some || body.inputs != 2 || body.result_width != 32 ||
+        if body.fueled() || body.inputs != 2 || body.result_width != 32 ||
            body.values[0].width != 32 || body.values[1].width != 32 { fail Problem { why: "unsupported scalar leaf" } }
         leaves.push(LeafTrace { id: leaf.id, index: function_index(p.module,leaf.id)?, body })
     }
@@ -33,24 +33,28 @@ fn Trace.validate_args(t: Trace, args: Vec<ViewArg>) fails { Problem } {
 }
 
 fn Trace.observe_views(t: Trace, args: Vec<ViewArg>, leaves: Vec<LeafTrace>) -> Outcome fails { Problem } {
+    let work = OBSERVATION_WORK
+    t.bounded_views(args,leaves,mut work)?
+}
+
+fn Trace.bounded_views(t: Trace, args: Vec<ViewArg>, leaves: Vec<LeafTrace>, mut work: u64) -> Outcome fails { Problem } {
     t.validate_args(args)?
     let input: Vec<u64> = [a.word for a in args]
     let state: Vec<u64> = []
     let current = Activation {}
-    let cost = t.values.len()+t.events.len()+1
+    let cost = t.values.len()+t.certificate.path.len()+1
     for v in t.values {
         if v.expr is .Invoke { callee, .. } {
             for l in leaves {
-                if l.id == callee { cost += l.body.values.len()+l.body.events.len()+1 }
+                if l.id == callee { cost += l.body.values.len()+l.body.certificate.path.len()+1 }
             }
         }
     }
-    let work = OBSERVATION_WORK
     let arrays = ByteHistory {}
     for _i in 0..REPLAY_STEPS {
         if work < cost { break }
         work -= cost
-        let result = t.visit(input,0,true,current,mut state,mut arrays,mut work,args,leaves)?
+        let result = t.visit(input,true,current,mut state,mut arrays,mut work,args,leaves)?
         let .Repeat(start) = result else { return result }
         current.resume = start
     }

@@ -1,0 +1,97 @@
+/// Certificates for finite run comparisons. The interval is split on
+/// high bits; every row is universal in the remaining low bits.
+namespace oath.proof
+
+fn finite_lemmas() -> str {
+    """
+    def result(v: Nat, y: Nat) -> Type { y == v }
+    theorem finish(v: Nat, y: Nat, h: y == v) -> Returns(result(v),returned(y)) { pair(refl,h) }
+    theorem yes(v: Nat, t: Bool, a: Run, b: Run, h: Holds(t), r: Returns(result(v),a)) ->
+        Returns(result(v),branch(t,a,b)) { rw(h,r) }
+    theorem no(v: Nat, t: Bool, a: Run, b: Run, h: Fails(t), r: Returns(result(v),b)) ->
+        Returns(result(v),branch(t,a,b)) { rw(h,r) }
+    theorem same_runs(v: Nat, a: Run, b: Run, p: Returns(result(v),a), q: Returns(result(v),b)) ->
+        EqualRuns(fn(_) => a,fn(_) => b) { substitute(v,fn(_) => a,fn(_) => b,pair(0,p),pair(0,q)) }
+    theorem cmp(f: Nat -> Nat -> Bool, x: Nat, y: Nat, a: Nat, b: Nat, t: Bool,
+                p: x == a, q: y == b, h: f(a,b) == t) -> f(x,y) == t {
+        trans(map2(Nat,Nat,Bool,f,x,a,y,b,p,q),h)
+    }
+    theorem input_at(x: Nat, a: Nat, p: shr(x,0) == a) -> x == a {
+        trans(symm(shr_zero(x)),p)
+    }
+    theorem unequal_lt(x: Nat, y: Nat, h: Lt(x,y)) -> Fails(same(x,y)) {
+        both_false_right(le(x,y),le(y,x),fail_le(y,x,h))
+    }
+    theorem unequal_gt(x: Nat, y: Nat, h: Lt(y,x)) -> Fails(same(x,y)) {
+        both_false_left(le(x,y),le(y,x),fail_le(x,y,h))
+    }
+    theorem safe(w: Nat, x: Nat, y: Nat, p: x == y, h: Lt(y,pow2(w))) -> Holds(le(x,capacity(w))) {
+        rw(p,bound_fits(w,y,h))
+    }
+    // Share an evaluation across a checked result or a checked shift count.
+    theorem checked_result(w: Nat, x: Nat, y: Nat, p: x == y, h: Lt(y,pow2(w))) ->
+        Returns(result(y),guard(le(x,capacity(w)),returned(x))) {
+        visit_guard(result(y),le(x,capacity(w)),returned(x),safe(w,x,y,p,h),finish(y,x,p))
+    }
+    theorem checked_count(v: Nat, w: Nat, x: Nat, y: Nat, t: Run, p: x == y, h: Lt(y,pow2(w)),
+                          small: Lt(y,w), r: Returns(result(v),t)) ->
+        Returns(result(v),guard(le(x,capacity(w)),guard(lt(x,w),t))) {
+        visit_guard(result(v),le(x,capacity(w)),guard(lt(x,w),t),safe(w,x,y,p,h),
+            visit_guard(result(v),lt(x,w),t,rewrite(symm(p),fn(z) => Lt(z,w),small),r))
+    }
+    theorem project(k: Nat, j: Nat, s: Nat, x: Nat, a: Nat, y: Nat,
+                    len: k+j == s, h: shr(x,k) == a, q: shr(a,j) == y) ->
+        quotient(x,Succ(capacity(s))) == y {
+        trans(shr_zip(x,s),cong(shr(x),symm(len)),shr_add(x,k,j),cong(fn(z: Nat) => shr(z,j),h),q)
+    }
+    theorem shifted(x: Nat, s: Nat, a: Nat, k: Nat, y: Nat, p: x == a, q: s == k, h: shr(a,k) == y) ->
+        quotient(x,Succ(capacity(s))) == y {
+        trans(shr_zip(x,s),combine(shr,x,s,a,k,y,p,q,h))
+    }
+    theorem masked(w: Nat, k: Nat, extra: Nat, m: Nat, x: Nat, a: Nat, y: Nat,
+                   width: w == k+extra, mask: capacity(k) == m, h: x == a, q: narrow(k,a) == y) ->
+        bit_zip(both,w,x,m) == y {
+        trans(and_zip(w,x,m),cong(band(w,x),symm(mask)),cong(fn(z: Nat) => band(z,x,capacity(k)),width),
+            mask_low(k,extra,x),cong(narrow(k),h),q)
+    }
+    theorem upper(w: Nat, k: Nat, extra: Nat, d: Nat, m: Nat, u: Nat, x: Nat, a: Nat, b: Nat, y: Nat,
+                  width: w == k+extra, radix: pow2(k) == d, mask: d*u == m, h: shr(x,k) == a,
+                  q: band(extra,a,u) == b, out: d*b == y) -> bit_zip(both,w,x,m) == y {
+        let eq = trans(cong(fn(z: Nat) => z*u+0,radix),add_zero(d*u),mask);
+        trans(and_zip(w,x,m),cong(fn(z: Nat) => band(z,x,m),width),cong(band(k+extra,x),symm(eq)),
+            band_chunk(k,extra,x,0,u,pow2_pos(k)),cong(fn(z: Nat) => join(pow2(k),z,band(extra,shr(x,k),u)),and_zero(k,x)),
+            add_zero(pow2(k)*band(extra,shr(x,k),u)),combine(mul,pow2(k),band(extra,shr(x,k),u),d,b,y,radix,
+                trans(cong(fn(z: Nat) => band(extra,z,u),h),q),out))
+    }
+    theorem scaled_shift(w: Nat, x: Nat, k: Nat, a: Nat, b: Nat, y: Nat,
+                         h: k == a, p: pow2(a) == b, q: x*b == y, small: Lt(y,pow2(w))) ->
+        remainder(x*Succ(capacity(k)),Succ(capacity(w))) == y {
+        trans(narrow_zip(x*Succ(capacity(k)),w),cong(narrow(w),trans(cong(mul(x),
+            trans(symm(capacity_power(k)),cong(pow2,h),p)),q)),narrow_small(w,y,small))
+    }
+    theorem above(k: Nat, x: Nat, lo: Nat, hi: Nat, a: Nat, b: Nat, d: Nat,
+                  h: Holds(both(le(lo,x),le(x,hi))), p: pow2(k) == d,
+                  left: Le(d*a,lo), right: Lt(hi,d*b)) -> And(Le(a,shr(x,k)),Lt(shr(x,k),b)) {
+        let y = quotient(x,d);
+        let pos = rewrite(p,Lt(0),pow2_pos(k));
+        let z = trans(shr_power(x,k),cong(quotient(x),p));
+        let s = divmod_eq(x,d,pos);
+        let l = le_trans(d*a,lo,x,left,both_left(le(lo,x),le(x,hi),h));
+        let r = le_trans(Succ(x),Succ(hi),d*b,both_right(le(lo,x),le(x,hi),h),right);
+        let small = add_strict(d*y,remainder(x,d),d,remainder_lt(x,d,pos));
+        let step = trans(add_comm(d*y,d),symm(mul_succ(d,y)));
+        let past = rewrite(s,fn(z0) => Lt(z0,d*Succ(y)),rewrite(step,Lt(d*y+remainder(x,d)),small));
+        let less: Le(a,y) = cases le(a,y) {
+            True(t) => t
+            False(f) => void(Le(a,y),impossible(x,d*Succ(y),past,
+                le_trans(d*Succ(y),d*a,x,times_mono(d,Succ(y),a,not_le(a,y,f)),l)))
+        };
+        let up: Lt(y,b) = cases lt(y,b) {
+            True(t) => t
+            False(f) => void(Lt(y,b),impossible(x,d*b,r,le_trans(d*b,d*y,x,
+                times_mono(d,b,y,not_lt(y,b,f)),rewrite(s,Le(d*y),le_add(d*y,remainder(x,d))))))
+        };
+        rw(z,pair(less,up))
+    }
+    """
+}

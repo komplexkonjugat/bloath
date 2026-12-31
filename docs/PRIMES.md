@@ -29,10 +29,10 @@ oath manifests.
 ```sh
 p=$(mktemp -d)
 cp examples/primes/*.blood examples/primes/*.proof "$p/"
-blood-oath prove "$p/reference.blood" --budget 0
-blood-oath pin "$p/reference.blood" --as demo.packed --witness 6
-blood-oath prove "$p/packed.blood" demo.packed --budget 0 --out build/direct-packed.ogp --emit-bir
-blood-oath replay "$p/packed.blood" demo.packed build/direct-packed.ogp
+bloath prove "$p/reference.blood" --budget 0
+bloath pin "$p/reference.blood" --as demo.packed --witness 6
+bloath prove "$p/packed.blood" demo.packed --budget 0 --out build/direct-packed.ogp --emit-bir
+bloath replay "$p/packed.blood" demo.packed build/direct-packed.ogp
 ```
 
 `pin` checks the admission witness, `6 → 3`. The marked proof checks
@@ -47,9 +47,9 @@ Pin the same reference for the wrong mask. The last two commands give
 `REFUTED` (exit 1): **n = 9: expected 4, observed 5**.
 
 ```sh
-blood-oath pin "$p/reference.blood" --as demo.mask --witness 6
-blood-oath refute "$p/mask.blood" demo.mask --out build/direct-mask.ocv
-blood-oath replay "$p/mask.blood" demo.mask build/direct-mask.ocv
+bloath pin "$p/reference.blood" --as demo.mask --witness 6
+bloath refute "$p/mask.blood" demo.mask --out build/direct-mask.ocv
+bloath replay "$p/mask.blood" demo.mask build/direct-mask.ocv
 ```
 
 Blood derives the expected value from the reference. The `.ocv` includes
@@ -107,23 +107,23 @@ independently of the submission.
 p=examples/primes
 full=50f2ff71d46ba4babba4d3de760abe4215d2a88dea2b18613197bac6ebc23430
 million=78745bfe9442c28e1417a9d7f6e57cd5b08ee91e1b125de6bc498030ec08343b
-blood-oath oath "$p/trial.oath" --json
-blood-oath oath "$p/packed.oath" --json
-blood-oath oath "$p/sieve.oath" --json
-blood-oath prove "$p/trial.blood" demo.trial --oath "$p/trial.oath" \
+bloath oath "$p/trial.oath" --json
+bloath oath "$p/packed.oath" --json
+bloath oath "$p/sieve.oath" --json
+bloath prove "$p/trial.blood" demo.trial --oath "$p/trial.oath" \
   --expect-oath "$full" --proof "$p/trial.proof" --budget 0 \
   --out build/trial.ogp --emit-bir
-blood-oath prove "$p/packed.blood" demo.packed --oath "$p/packed.oath" \
+bloath prove "$p/packed.blood" demo.packed --oath "$p/packed.oath" \
   --expect-oath "$full" --proof "$p/packed.proof" --budget 0 \
   --out build/packed.ogp --emit-bir
-blood-oath prove "$p/sieve.blood" demo.sieve --oath "$p/sieve.oath" \
+bloath prove "$p/sieve.blood" demo.sieve --oath "$p/sieve.oath" \
   --expect-oath "$million" --proof "$p/sieve.proof" --budget 0 \
   --out build/sieve.ogp --emit-bir
-blood-oath replay "$p/trial.blood" demo.trial build/trial.ogp \
+bloath replay "$p/trial.blood" demo.trial build/trial.ogp \
   --oath "$p/trial.oath" --expect-oath "$full"
-blood-oath replay "$p/packed.blood" demo.packed build/packed.ogp \
+bloath replay "$p/packed.blood" demo.packed build/packed.ogp \
   --oath "$p/packed.oath" --expect-oath "$full"
-blood-oath replay "$p/sieve.blood" demo.sieve build/sieve.ogp \
+bloath replay "$p/sieve.blood" demo.sieve build/sieve.ogp \
   --oath "$p/sieve.oath" --expect-oath "$million"
 ```
 
@@ -137,7 +137,7 @@ The verifier derives the guarded loops from the linked program. To see
 the obligations before writing a proof:
 
 ```sh
-blood-oath prove "$p/sieve.blood" demo.sieve --oath "$p/sieve.oath" \
+bloath prove "$p/sieve.blood" demo.sieve --oath "$p/sieve.oath" \
   --expect-oath "$million" --dump-obligations
 ```
 
@@ -158,11 +158,11 @@ and [words](../examples/primes/words.proof) against the library byte for byte.
 Use the two individual certificates above to make one ordered certificate:
 
 ```sh
-blood-oath equiv "$p/trial.blood" demo.trial "$p/packed.blood" demo.packed \
+bloath equiv "$p/trial.blood" demo.trial "$p/packed.blood" demo.packed \
   --oath "$p/trial.oath" --right-oath "$p/packed.oath" --expect-oath "$full" \
   --left-proof build/trial.ogp --right-proof build/packed.ogp \
   --budget 0 --out build/trial-packed.ogp
-blood-oath equiv "$p/trial.blood" demo.trial "$p/packed.blood" demo.packed \
+bloath equiv "$p/trial.blood" demo.trial "$p/packed.blood" demo.packed \
   --oath "$p/trial.oath" --right-oath "$p/packed.oath" --expect-oath "$full" \
   --replay build/trial-packed.ogp
 ```
@@ -216,10 +216,10 @@ that 9 is permitted and that the answer is 4. Blood's evaluator must
 reproduce 5. Both commands return `REFUTED` (exit 1).
 
 ```sh
-blood-oath prove "$p/mask.blood" demo.mask --oath "$p/mask.oath" \
+bloath prove "$p/mask.blood" demo.mask --oath "$p/mask.oath" \
   --expect-oath "$full" --counterexample 9:4 --proof "$p/nine.proof" \
   --budget 0 --out build/mask.ocv --emit-bir
-blood-oath replay "$p/mask.blood" demo.mask build/mask.ocv \
+bloath replay "$p/mask.blood" demo.mask build/mask.ocv \
   --oath "$p/mask.oath" --expect-oath "$full"
 ```
 
@@ -290,10 +290,10 @@ the domain and reduces `pi(6)` to 3. Blood's evaluator must independently
 return 4. Both commands below return `REFUTED` (exit 1).
 
 ```sh
-blood-oath prove "$p/stride.blood" demo.stride --oath "$p/stride.oath" \
+bloath prove "$p/stride.blood" demo.stride --oath "$p/stride.oath" \
   --expect-oath "$million" --counterexample 6:3 --proof "$p/six.proof" \
   --budget 0 --out build/stride.ocv --emit-bir
-blood-oath replay "$p/stride.blood" demo.stride build/stride.ocv \
+bloath replay "$p/stride.blood" demo.stride build/stride.ocv \
   --oath "$p/stride.oath" --expect-oath "$million"
 ```
 
@@ -301,9 +301,9 @@ Changing the proposed answer to 2 fails the `expected` proof. Submitting
 `6:3` against the correct sieve produces no disagreement. In both cases
 the [verdict is `UNKNOWN`](../integration/prime_tests.blood).
 
-The [Lean interpretation](../lean/Checks/PrimeSpec.lean) proves that the
+The [Lean interpretation](../lean/Oath/BIR/Counting.lean) proves that the
 two factor folds implement the bounded existential above. Compiled Lean
-[checks all five programs and the substitution](../lean/Checks/PrimeTests.lean)
+[checks all five programs and the substitution](../lean/Checks/BoundedCases.lean)
 against that interpretation, including both recorded counterexamples
 and their failing machine executions. See [coverage](../lean/README.md#certification-coverage)
 for the distinction between those runs and the universal kernel theorems.

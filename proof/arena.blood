@@ -25,6 +25,7 @@ struct Elab {
     depth: u64 = 0
     costs: bool = false
     traversal: u64 = 0
+    range: Option<FiniteRange> = .None
 }
 
 // Charge exactly the same ticks as before. Source traversals (motive

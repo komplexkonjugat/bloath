@@ -1,0 +1,114 @@
+namespace oath
+
+// Assert an actual Blood seal hit, independently of CLI proof cache flags
+// and without timing assumptions. A workspace check would reject `sibling`.
+test "selected queries replay a warm seal from an independently admitted checkout" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let dir = blood.drive_core.scratch_work_dir("oath-queries")?
+    defer { std.os.remove_all(dir) ?? () }
+    let tool = test_compiler(dir)?
+    tool.queries = .Some("$dir/cache")
+    let input = standalone("@oath fn id(x: u8) -> u8 { x }\nfn sibling() -> bool { 7u8 }\n",dir)?
+    let expected: Option<blood.Hash> = .None
+    for pass in 0..2 {
+        let batch = tool.prepare(input,"$dir/db-$pass",input.select(.Verify)?)?
+        defer batch.read.cs.close()
+        let stats = batch.read.cs.result.stats
+        assert stats.install_failures == 0
+        assert stats.seal_hit == (pass == 1)
+        assert (stats.producers == 0) == (pass == 1)
+        let program = tool.link(mut batch,"id",LinkOptions { single_file: true })?
+        assert program.sources.len() == 1
+        if pass == 0 { expected = .Some(program.bir) }
+        assert expected == .Some(program.bir)
+    }
+}
+
+// Inspect Blood's own products and LinkInputs before Oath extracts any
+// frames. A filter on the final Program would be too late to pass this.
+test "exact function cones share a seal only for the same roots and source snapshot" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let dir = blood.drive_core.scratch_work_dir("oath-roots")?
+    defer { std.os.remove_all(dir) ?? () }
+    let root = "$dir/src"
+    for sub in ["client","lib","other"] { std.sys.Fs.make_dir_all("$root/$sub")? }
+    std.sys.Fs.write_atomic("$root/workspace.blood","Workspace { members: [\"client\",\"lib\",\"other\"] }")?
+    std.sys.Fs.write_atomic("$root/client/package.blood","Package {
+        name: \"app\", deps: [Dep { name: \"lib\" }],
+        ffi: Ffi { symbols: [\"callback\"], common: Link { c_sources: [\"native.c\"] } }
+    }")?
+    std.sys.Fs.write_atomic("$root/client/native.c","extern unsigned callback(void);\nunsigned run(void) { return callback(); }")?
+    std.sys.Fs.write_atomic("$root/lib/package.blood","Package { name: \"lib\" }")?
+    std.sys.Fs.write_atomic("$root/other/package.blood","Package { name: \"other\" }")?
+    let source = "namespace app
+        @oath pub fn total() -> u8 ensures { r => r == 1 } { via() }
+        priv fn via() -> u8 { lib.one() }
+        @c_fn(\"callback\") priv fn callback() -> u32 { 4 }
+        pub fn sibling() -> bool { 7u8 }
+        pub fn main() -> u8 { total() + 1 }"
+    std.sys.Fs.write_atomic("$root/client/main.blood",source)?
+    std.sys.Fs.write_atomic("$root/client/limit.blood","namespace app\npriv fn limit(x: u8) -> u8 { x }")?
+    std.sys.Fs.write_atomic("$root/lib/one.blood","namespace lib\npub fn one() -> u8 { 1 }")?
+    std.sys.Fs.write_atomic("$root/other/other.blood","namespace app\npriv fn total() -> u8 { false }")?
+    let tool = test_compiler(dir)?
+    let initial = capture_path(root,dir)?
+    let ref = tool.checkout(initial,"$dir/pin","app.limit",.Pin)?
+    save_pin(mut tool,PinOptions { file: root.clone() },ref,admit_pin(ref,.None)?,dir)?
+    let lock = read_lock(root)?
+    let expected: Option<blood.Hash> = .None
+    for pass in 0..7 {
+        if pass == 1 { tool.queries = .Some("$dir/cache") }
+        if pass == 4 { std.sys.Fs.write_atomic("$root/client/main.blood",source.replace("7u8","8u8"))? }
+        if pass == 5 { std.sys.Fs.write_atomic("$root/other/new.blood","namespace extra\npub fn unused() -> u8 { false }")? }
+        if pass == 6 { std.sys.Fs.write_atomic("$root/lib/one.blood","namespace lib\npub fn one() -> u8 { 0 }")? }
+        let input = capture_path(root,dir)?
+        let targets = if pass < 2 { input.select(.Verify,lock,"app.total")? }
+            else if pass == 2 { input.select(.Verify)? } else { input.select(.Verify,lock)? }
+        let batch = tool.prepare(input,"$dir/db-$pass",targets)?
+        defer batch.read.cs.close()
+        assert batch.read.cs.result.stats.seal_hit == (pass == 2)
+        assert (batch.read.cs.result.stats.producers == 0) == (pass == 2)
+        let .Some(mode) = batch.read.request.parameters.get_cloned(blood.query.close_root_mode_key()) else { assert false; return }
+        assert blood_core.unpacked<blood.query.LinkRootMode>(mode)? is .FunctionCone
+        let .Roots(products) = batch.read.request.scope else { assert false; return }
+        assert products.len() == (if pass < 3 { 1u64 } else { 2u64 })
+        assert products == [r.product for r in batch.read.roots]
+        for r in batch.read.roots {
+            let link = batch.read.cs.selected_link(r.product)?
+            let names = [function_label(u.name) for u in link.units if u.key.id.hi != blood.query.LIBRARY_WRITER]
+            assert link.native_roots.len() == 0 && !link.units.any(|u| u.name.pkg == "other")
+            if r.name == "app.total" {
+                assert names.len() == 3 && names.contains("app.total") && names.contains("app.via") && names.contains("lib.one")
+            } else {
+                assert r.name == "app.limit" && names == ["app.limit"]
+                assert targets.any(|t| t.name == r.name && t.pin is .Some && !t.marked)
+            }
+        }
+        if pass != 0 {
+            // The importer's lineages are not the IDs assigned by K2.
+            // Resolve the actual slots at this evaluation's published pin.
+            let backing: Option<str> = if tool.lib.k2 { .Some(blood.drive.std_bundle(tool.lib.dir,tool.lib.key)) } else { .None }
+            let owner = blood.query.QuerySession.open("$dir/db-$pass-queries/k2",blood.store_v2.StdBacking.new(backing))?
+            assert blood.query.CacheStamp.of(owner) == batch.read.cs.result.evaluated
+            let examined = 0u64
+            for d in batch.read.decls {
+                if d.name.pkg != "other" && !(d.name.label is "sibling" | "main" | "callback") { continue }
+                let id = blood.drive.qv2_id(mut owner,d.name)?
+                assert batch.read.cs.binding(id) == .Some(d.name.clone())
+                assert batch.read.cs.output(blood.query.member_product(id,.Access),.CheckedUnit)? is .None
+                assert batch.read.cs.output(blood.query.member_product(id,.Instance),.CheckedUnit)? is .None
+                examined += 1
+            }
+            assert examined == (if pass < 5 { 4u64 } else { 5u64 })
+        }
+        let p = tool.link(mut batch,"app.total",LinkOptions { single_file: false })?
+        if pass == 0 {
+            expected = .Some(p.bir)
+            assert verified(p)? is .Proved
+        }
+        assert (expected == .Some(p.bir)) == (pass != 6)
+        if pass == 6 { assert refutation(p)?.trap == "ensures_violation" }
+    }
+}

@@ -1,0 +1,8 @@
+namespace demo
+
+pub fn text(i: u64) -> u64 {
+    let s = if i == 0 { "apple" } else { "amber" }
+    if s == "apple" { return s.len }
+    if i < s.len { return s.byte(i).to_u64() }
+    0
+}

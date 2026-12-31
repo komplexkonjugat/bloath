@@ -1,0 +1,12 @@
+import loops
+import normalize
+import invariants
+derive double
+
+attach entry := fn(n,h) =>
+    let hi = 3458764513820540928;
+    let bound = both_right(le(0,n),le(n,hi),h);
+    let fit = domain_fit(64,hi,n,h,bound_fits(64,hi,num_bound(3458764513820540928,64)));
+    rw(fit,bound,by_bv(double_threshold(64,n,3,4,64,48,hi,6,62,bound,refl,refl,
+        by_word,by_word,by_word,refl,by_word,by_word,refl,refl),
+        saturate(64,n+quotient(sub(n,1),3),6)))

@@ -66,7 +66,7 @@ test "a wrapping BIR edit cannot erase checked arithmetic in either source predi
         }
         repack(mut p)?
         let t = trace(p)?
-        assert changed && !t.events.any(|e| e is .Guard)
+        assert changed && !t.certificate.path.any(|s| s.event is .Guard)
         confirm_return(p,t,[255])?
         let text = template(p)?
         assert text.contains("branch(le(0,wrap_add(8,x,1))")
@@ -117,7 +117,7 @@ test "unsupported source syntax and ambiguous binders cannot supply positive goa
     let g = Tree {}
     let x = g.var(0)
     let ws = Widths { narrow: 0, w: 0, double: 0 }
-    assert (try pol.predicates(mut g,trace(id)?,ws,[x],1)) is .Err(Problem { why: "ambiguous or inconsistent contract widths" })
+    assert (try pol.predicates(mut g,trace(id)?.certificate,ws,[x],1)) is .Err(Problem { why: "ambiguous or inconsistent contract widths" })
 }
 
 test "compact contracts bind every large literal and checked multiplication" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
@@ -139,7 +139,7 @@ test "ordinary scans retain first-hit progress and their written result bound" p
     let source = std.sys.Fs.read_text("examples/first.blood")?.replace("namespace example","namespace other")
     let p = compile(source,"other.first")?
     let text = template(p)?
-    assert text.contains("// provided definition visit") && text.contains("theorem progress(")
+    assert text.contains("Exact(True,") && text.contains("visits(Nat,") && text.contains("Live(True,")
     assert text.contains("And(FirstHit(") && text.contains("Holds(le(r,8))")
     assert verified(p)? is .Proved { admitted: "256", .. }
     let broken = compile(source.replace("i < 8","i < 7"),"other.first")?

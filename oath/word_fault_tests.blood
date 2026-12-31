@@ -25,8 +25,8 @@ priv fn word_change(mut t: Trace, fault: str) {
             return
         }
         if fault == "proved" && value.expr is .Byte { bounds: .Proved, write: .Some, .. } {
-            for j in 0..t.events.len() {
-                if t.events[j] is .Guard { result, trap: .None, .. } && result == i {
+            for j in 0..t.certificate.path.len() {
+                if t.certificate.path[j].event is .Guard { result, trap: .None, .. } && result == i {
                     return omit_check(mut t,j)
                 }
             }
@@ -38,11 +38,11 @@ priv fn word_change(mut t: Trace, fault: str) {
             let factor = t.values.len()
             t.values.push(Scalar { width: 64, expr: .Literal(16) })
             t.values.push(Scalar { width: 64, expr: .Binary { op: .IntMulNoWrap, x, y: factor } })
-            for j in 0..t.events.len() {
-                if t.events[j] is .Branch { condition, other } &&
+            for j in 0..t.certificate.path.len() {
+                if t.certificate.path[j].event is .Branch { condition, other } &&
                     t.values[condition].expr is .Binary { op: .Eq, x: left, y: right } && left == i {
                     let eq = Expression.Binary { op: .Eq, x: factor+1, y: right }
-                    t.events[j] = .Branch { condition: factor+2, other }
+                    t.certificate.path[j].event = .Branch { condition: factor+2, other }
                     t.values.push(Scalar { width: 1, expr: eq })
                     return
                 }
@@ -60,7 +60,7 @@ priv fn word_change(mut t: Trace, fault: str) {
                 }
             } else {
                 assert (fault == "checked" && op is .ShrChecked) || (fault == "inferred" && op is .ShrInRange)
-                assert t.events[0] is .Guard { result, .. } && result == i
+                assert t.certificate.path[0].event is .Guard { result, .. } && result == i
                 return omit_check(mut t,0)
             }
         }

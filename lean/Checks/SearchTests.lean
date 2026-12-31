@@ -5,7 +5,7 @@ import Checks.Search
    distribution. All four callers, both ordered swaps and the three OCV3
    points must agree with the independent interpretation in Search. -/
 namespace Checks.Search
-open Oath Oath.BIR Oath.BIR.Slice
+open Oath Oath.BIR Oath.BIR.Generic.Immutable
 
 private def lowerPin := "5d5303db771ba803f3838d6caf732a8b542292f74e4b81808c5a531a2ca32d8a"
 
@@ -22,14 +22,17 @@ private def reused (dir : System.FilePath) (g : Graph) : IO Unit := do
     leaf.spec.dropLast == (m.drop base).map (Declaration.reloc slot) &&
     leaf.proofs == (ps.drop (ps.length-3)).map (List.map (Node.reloc slot)))
 
+private def leafResult (p : Image) (id : Nat) (q : Helper) (a b : Nat) :=
+  Generic.Immutable.runSteps p.code 128 (Generic.Scalar.start (q.layout id) (pair a b 0) .contract)
+
 private def side (dir : System.FilePath) (upper alt : Bool) (name : String) : IO (List Nat × Linked) := do
   let bytes := (← Frame.readFile (dir / s!"{name}.bir") 65536).data.toList.map UInt8.toNat
   let g ← graph dir name
-  let some l := Slice.linkRun bytes g (g.length-1) | throw (IO.userError s!"{name}: no linked search")
+  let some l := Generic.Immutable.linkRun bytes g (g.length-1) | throw (IO.userError s!"{name}: no linked search")
   let c := claim upper
   let w := request upper alt
   require s!"{name}: independent search validation" (c.validate w bytes g &&
-    l.image.main.loop == some ⟨0,1,8,[0,1],[(2,.num),(3,.num)]⟩ &&
+    l.image.main.cut == some ⟨0,1,8,[(1,1,.u32)],[],[(2,.num .u32),(3,.num .u32)]⟩ &&
     g.map (·.spec.length) == [202,17,175,6,6,9,16,3,4,2] &&
     (g.map Graph.nodes).sum == (if alt then 42275 else 42451))
   unless alt do reused dir g
@@ -41,7 +44,7 @@ private def side (dir : System.FilePath) (upper alt : Bool) (name : String) : IO
   for (a,b) in [(0,1),(0,2),(0,2^32-1),(2^31,2^32-1),(2^32-2,2^32-1)] do
     let [(id,q)] := l.image.leaves | throw (IO.userError "expected one scalar leaf")
     require s!"{name}: widened mean" (l.callee.id == some id &&
-      runSteps q .contract 0 128 (start q (inputs a b)) == some (.normal ((a+b)/2)) &&
+      leafResult l.image id q a b == some (.normal ((a+b)/2)) &&
       l.callee.run a b == .returned ((a+b)/2))
   return (bytes,l)
 
@@ -80,10 +83,10 @@ private def points (r : Runner) (dir : System.FilePath) : IO Unit := do
   let (bytes,_) ← Counter.check r dir "adjacent" lowerPin c denied (.trap .requiresClause (some 13))
     (some (1,some 0)) (some 928605)
   let image ← Views.image bytes
-  let [(_,leaf)] := image.leaves | throw (IO.userError "missing adjacent")
+  let [(id,helper)] := image.leaves | throw (IO.userError "missing adjacent")
   require "adjacent accepts (0,1) and refuses (0,2)"
-    (runSteps leaf .contract 0 128 (start leaf (inputs 0 1)) == some (.normal 0) &&
-     runSteps leaf .contract 0 128 (start leaf (inputs 0 2)) == some .denied &&
+    (leafResult image id helper 0 1 == some (.normal 0) &&
+     leafResult image id helper 0 2 == some .denied &&
      !c.validate denied bytes (← graph dir "lower"))
 
 def tests (r : Runner) (dir : System.FilePath) : IO Unit := do

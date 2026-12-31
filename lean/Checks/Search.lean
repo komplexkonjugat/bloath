@@ -1,10 +1,10 @@
-import Oath.BIR.SliceEquiv
+import Oath.BIR.ImmutableRoots
 
 /- A consumer-side interpretation of the sortedness test and the
    independent linear reference. The definition of linear is an explicit
    pin, even though its slot is inside the mathematical library. -/
 namespace Checks.Search
-open Oath Oath.Term Oath.BIR Oath.BIR.Slice
+open Oath Oath.Term Oath.BIR Oath.BIR.Generic.Immutable
 
 def orderedStep :=
   lam N (lam lists (lam (N ⇒' B) (lam N (conjunction (lessEq ♯0 ♯3) (♯1 ⋆ ♯3)))))
@@ -51,7 +51,7 @@ theorem ordered_denotes (l : Pins D) (defn : Red D f orderedCode) (xs : List Nat
     intro t
     have step : Conv D (run (x::ys)) (orderedStep ⋆ numeral x ⋆ quoteList ys ⋆ run ys) := .root .ls
     refine (step.fn _).trans ((four (Red.refl (a := orderedStep)) _ _ _ _).conv.trans ?_)
-    exact l.words.base.both (l.words.base.le (m := t) (n := x) (.refl _) (.refl _)) (ih x)
+    exact l.base.both (l.base.le (m := t) (n := x) (.refl _) (.refl _)) (ih x)
 
 def linearStep (p : Term) :=
   lam N (lam lists (lam N (glob 11 ⋆ N ⋆ (p ⋆ ♯2) ⋆ (S ⋆ ♯0) ⋆ Z)))
@@ -68,7 +68,7 @@ theorem linear_denotes (l : Pins D) (defn : Red D f linearCode) (xs : List Nat)
     refine (Conv.root .ls).trans ((three (Red.refl (a := linearStep p)) _ _ _).conv.trans ?_)
     simp only [sub,pushMany,push]
     rw [closed _]
-    refine (l.words.base.choose N (den x) _ _).trans ?_
+    refine (l.base.choose N (den x) _ _).trans ?_
     simp only [List.takeWhile_cons]
     split
     · exact .arg S ih
@@ -104,9 +104,9 @@ theorem reference_denotes (l : Pins D) (defn : Red D (glob 319) linearCode) (upp
     refine (Conv.root .beta).trans ?_
     cases upper
     · simp only [inst,cmp,pass,Bool.false_eq_true,ite_false,below,sub,push,sub_compact]
-      exact l.words.base.lt (m := x) (.refl _) (l.number key)
+      exact l.base.lt (m := x) (.refl _) (l.number key)
     · simp only [inst,cmp,pass,ite_true,lessEq,sub,push,sub_compact]
-      exact l.words.base.le (m := x) (.refl _) (l.number key)
+      exact l.base.le (m := x) (.refl _) (l.number key)
   have e : Closed (compact key) := fun _ => sub_compact key
   refine (two eq _ _).conv.trans ?_
   have red := linear_denotes l defn xs cl den
@@ -129,7 +129,7 @@ theorem interprets (upper : Bool) : (claim upper).Interprets (meaning upper) := 
       (ordered_denotes l (eq (394,orderedCode) (by simp [claim])) ys),
     reference_denotes l (eq (319,linearCode) (by simp [claim])) upper
       (eq (if upper then 399 else 398,reference upper) (by cases upper <;> simp [claim])) ys k⟩
-  exact l.words.base.fits (bits := 32) len (.refl _)
+  exact l.base.fits (bits := 32) len (.refl _)
 
 def input (xs : List Nat) (key : Nat) : Inputs := [.view none xs,.u32 key]
 
@@ -159,10 +159,10 @@ theorem post (ok : (meaning upper).post (input xs key) n) : Post upper xs key n 
 
 theorem search (upper : Bool) (ok : checkGraph fuel g = true)
     (valid : (claim upper).validate req bytes g = true) :
-    ∃ p, Slice.decode bytes = some p ∧ ∀ xs key, represented xs = true →
+    ∃ p, Generic.Immutable.decode bytes = some p ∧ ∀ xs key, represented xs = true →
       xs.length < 2^32 → key < 2^32 →
       ∃ n, returns p (input xs key) n ∧ Post upper xs key n := by
-  obtain ⟨p,h,a⟩ := (claim upper).checkGraph_adequate (interprets upper) ok valid
+  obtain ⟨p,h,a⟩ := checked_immutable (interprets upper) ok valid
   refine ⟨p,h,?_⟩
   intro xs key words len hk
   obtain ⟨n,done,hp⟩ := a.point _ rfl (safe upper xs key words len hk)
@@ -170,10 +170,10 @@ theorem search (upper : Bool) (ok : checkGraph fuel g = true)
 
 theorem swap (upper : Bool) (ok : checkGraph fuel g = true)
     (valid : (claim upper).validateSwap a b left right g = true) :
-    ∃ p q, Slice.decode left = some p ∧ Slice.decode right = some q ∧
+    ∃ p q, Generic.Immutable.decode left = some p ∧ Generic.Immutable.decode right = some q ∧
       ∀ xs key, represented xs = true → xs.length < 2^32 → key < 2^32 →
       ∃ n, returns p (input xs key) n ∧ returns q (input xs key) n ∧ Post upper xs key n := by
-  obtain ⟨p,q,h,k,u⟩ := (claim upper).checkGraph_substitution (interprets upper) ok valid
+  obtain ⟨p,q,h,k,u⟩ := checked_immutable_pair (interprets upper) ok valid
   refine ⟨p,q,h,k,?_⟩
   intro xs key words len hk
   obtain ⟨n,hp,hq,hpost⟩ := u.substitute _ rfl (safe upper xs key words len hk)

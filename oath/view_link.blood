@@ -15,7 +15,7 @@ fn function_index(m: compiler.BirModule, id: u32) -> u32 fails { Problem } {
     found ?? fail Problem { why: "direct call has no linked body" }
 }
 
-// Blood 0.0.27 keeps whole-unit relocation private. For the checked
+// Blood 0.0.28 keeps whole-unit relocation private. For the checked
 // infallible fragment, use its public operand maps on the decoded body
 // and relocate the signature and call metadata with the same tables.
 // Slot and register ids are local. Only names and byte offsets disappear.
@@ -92,7 +92,7 @@ fn validate_library(w: compiler.BirWire, entry: blood.Hash, units: Vec<blood.lin
        plan.fns.len() != 0 || plan.prefix != "" || plan.handles.len() != 0 || plan.enums.len() != 0 ||
        m.uses_arena || m.uses_process || m.structs.len() != 0 || m.enums.len() != 0 || m.consts.len() != 0 ||
        m.baked.len() != 0 || m.runtime.len() != 0 || m.services.len() != 0 ||
-       m.bytes.len() > 65536 || m.types.len() > 8 || n == 0 || n > 32 || n != units.len() ||
+       !compact_size(m.bytes.len()) || m.types.len() > 8 || n == 0 || n > 32 || n != units.len() ||
        m.refs.len() != n || m.names.len() != n || ids.len() != n || m.entry != 0 ||
        m.functions[0].def != m.entry || !ids[0].eq(entry) { fail bad }
     let strings: Vec<str> = []
@@ -102,8 +102,8 @@ fn validate_library(w: compiler.BirWire, entry: blood.Hash, units: Vec<blood.lin
     }
     strings.push(w.target.clone())
     if m.strings != strings { fail bad }
-    let frames = compiler.read_envelope_with_frames(m.bytes.view_of(),compiler.WIRE_VERSION) ?? fail bad
-    if frames.frames.len() != n { fail bad }
+    let image = wire_image(m.bytes.view_of())?
+    if image.frames.len() != n { fail bad }
     let seen = Set.new<compiler.BirRef>()
     for i in 0..n {
         let row = m.functions[i]
@@ -114,10 +114,7 @@ fn validate_library(w: compiler.BirWire, entry: blood.Hash, units: Vec<blood.lin
         let sym = unit.symbol ?? fail bad
         if m.names[i].name != compiler.symbol_wire_name(sym) ||
            m.refs[j] != (compiler.BirRef.Callee { sym: compiler.symbol_hash(sym) }) { fail bad }
-        let raw = frames.frames[i]
-        let at = 0u64
-        let decoded = compiler.unpack_function_checked(raw.view_of(),mut at,m.refs,m.types,true) ?? fail bad
-        if at != raw.len() || !plain_effects(row.function,decoded.frames ?? fail bad) { fail bad }
+        if !plain_effects(row.function,image.frames[i].effects) { fail bad }
     }
 }
 
@@ -128,10 +125,10 @@ fn relink_leaf(prog: blood.query.ClosedBundle, u: blood.link.LinkUnit, caller: c
 {
     let bad = Problem { why: "cannot isolate the selected scalar leaf" }
     let result = blood.link.link_bir_named([u.clone()],prog.sigs,[],[],[],prog.target,.Report,.Some(u.id),
-                                            .AllowWithProof,.Refuse) ?? fail bad
+                                            .AllowWithProof,.Refuse,.Require,prog.nominal_keys) ?? fail bad
     if result.gaps.len() != 0 || result.row_hashes.len() != 1 || !result.row_hashes[0].eq(u.id) { fail bad }
     let raw = compiler.write_envelope(move result.wire,move result.frames,compiler.WIRE_VERSION) ?? fail bad
-    let w = compiler.decode_version(raw.view_of(),compiler.WIRE_VERSION) ?? fail bad
+    let w = linked_wire(move raw)?
     let m = w.module
     if w.entry_abi != .Report || w.unchecked_bounds || w.target != prog.target || m.functions.len() != 1 ||
        m.entry != 0 || m.functions[0].def != m.entry || m.refs.len() != 1 || m.refs[0] != caller.refs[id.to_u64()] {

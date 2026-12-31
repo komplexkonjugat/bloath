@@ -5,7 +5,7 @@ namespace oath
 
 struct ViewComparison { left: ViewSide, right: ViewSide, subject: [u8;32] }
 
-fn view_comparison(p: Program, q: Program, opt: EquivOptions, graph: Vec<oath.core.Segment>, mut meter: Meter)
+fn view_comparison(p: Program, q: Program, pair: PairSubject, opt: EquivOptions, graph: Vec<oath.core.Segment>, mut meter: Meter)
     -> ViewComparison needs { std.sys.Fs } fails { Problem }
 {
     let bad = Problem { why: "expected the same immutable caller with one selected scalar definition on each side" }
@@ -15,20 +15,15 @@ fn view_comparison(p: Program, q: Program, opt: EquivOptions, graph: Vec<oath.co
     let a = meter.approve_views(opt.left.manifest,view_manifest(opt.left.manifest)?,library)?
     meter.side = "right "
     let b = meter.approve_views(opt.right.manifest,view_manifest(opt.right.manifest)?,library)?
-    if opt.expected != a.claim || opt.expected != b.claim { fail Problem { why: "Oath hash differs from --expect-oath" } }
-    if a.prefix.len() != b.prefix.len() { fail bad }
-    for i in 0..a.prefix.len() {
-        if a.prefix[i].deps != b.prefix[i].deps || a.prefix[i].spec != b.prefix[i].spec { fail bad }
-    }
-    let left = view_side(p,move a,trace(p)?)?
-    let right = view_side(q,move b,trace(q)?)?
+    require_common_spec(opt.expected,a.claim,b.claim,a.prefix,b.prefix)?
+    let left = view_side(p,pair.left,move a,trace(p)?,.Some(opt.expected.clone()))?
+    let right = view_side(q,pair.right,move b,trace(q)?,.Some(opt.expected.clone()))?
     // Both closures have one leaf. Normalize definition ids by their role
     // and relocate scalar types before comparing the actual caller frames.
     let u = view_frame(p.module,0,p.module.types,[0,1])?
     let v = view_frame(q.module,0,p.module.types,[0,1])?
     if u != v || left.key == right.key { fail bad }
-    let subject = equiv_key(opt.expected,implementation(p),implementation(q))
-    ViewComparison { left, right, subject }
+    ViewComparison { left, right, subject: pair.key }
 }
 
 fn ViewSide.evidence(s: ViewSide, p: Program, file: str, budget: u64, mut meter: Meter) -> Vec<oath.core.Segment>

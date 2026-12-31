@@ -1,0 +1,25 @@
+namespace shapes
+
+pub struct Packet { first: u8, amount: i64, valid: bool, lanes: [u16; 3] }
+pub enum Event { Empty, Value(u32), Full(Packet) }
+
+pub fn amount(p: Packet) -> i64 { p.amount / 2 }
+
+pub fn read(p: Packet, e: Event, xs: [u32], i: u64) -> u32 {
+    let a = match e {
+        .Empty => p.first.to_u32()
+        .Value(x) => x
+        .Full(q) => q.lanes[1].to_u32()
+    }
+    if i < xs.len { return xs[i] ^ a }
+    a
+}
+
+pub fn count(move v: Vec<u8>, s: str) -> u64 {
+    v.push(17u8)
+    v.len() ^ s.len
+}
+
+pub fn scale(x: simd<f32, 4>) -> f32 {
+    (x * std.simd.f32x4.splat(0.5)).reduce_add()
+}

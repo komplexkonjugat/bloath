@@ -98,8 +98,8 @@ test "both real linked widths produce the same general theorem and cold replay t
         let t = trace(p)?
         check_graph(p.module.functions[0].function)
         let guards = 0u64
-        for event in t.events {
-            if event is .Guard { trap: .None, .. } { guards += 1 }
+        for step in t.certificate.path {
+            if step.event is .Guard { trap: .None, .. } { guards += 1 }
         }
         // The DFS also walks the literal false arms before run construction.
         assert guards >= 5
@@ -133,7 +133,7 @@ priv fn check_contract_or_body_changes(wide: bool)
         ("requires lo < hi","","ensures_violation")
         ("requires lo < hi","requires lo <= hi","ensures_violation")
         ("requires lo < hi","requires false","")
-        ("requires lo < hi","requires lo < hi && hi - lo == 1","")
+        ("requires lo < hi","requires lo < hi && hi - lo == 1","adjacent")
         ("result < hi","result > hi","ensures_violation")
         ("result < hi","result <= hi","weaker")
     ]
@@ -143,6 +143,12 @@ priv fn check_contract_or_body_changes(wide: bool)
         assert (try replay(q,e)) is .Err(_)
         let forged = relabel(q,e)?
         assert (try replay(q,forged)) is .Err(_)
+        if new == "requires false" {
+            let rebound: Option<Evidence> = try rebind(q,e)
+            assert rebound is .None
+            assert (try verified(q)) is .Err(Problem { why: "vacuous domain or no representable normal-return witness found" })
+            continue
+        }
         let full = rebind(q,e)?
         let .Err(error) = try replay(q,full) else { assert false; return }
         assert error.why.contains("core rejected")
@@ -152,8 +158,9 @@ priv fn check_contract_or_body_changes(wide: bool)
         }
         if expected == "weaker" {
             assert verified(q)? is .Proved
-        } else if expected == "" {
-            assert (try verified(q)) is .Err(_)
+        } else if expected == "adjacent" {
+            let admitted = if wide { "4294967295" } else { "255" }
+            assert verified(q)? is .Proved { admitted: count, .. } && count == admitted
         } else {
             let v = refutation(q)?
             assert v.trap == expected

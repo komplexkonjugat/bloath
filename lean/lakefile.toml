@@ -1,10 +1,16 @@
 name = "oath"
 version = "0.5.0"
 leanOptions = { warningAsError = true }
-defaultTargets = ["Oath", "Oath.Examples", "oath-replay"]
+defaultTargets = ["Oath", "Oath.Examples", "oath-replay", "oath-inventory"]
 
 [[lean_lib]]
 name = "Oath"
+
+[[lean_lib]]
+name = "Challenge"
+
+[[lean_lib]]
+name = "Solution"
 
 [[lean_lib]]
 name = "Checks"
@@ -16,3 +22,7 @@ root = "Main"
 [[lean_exe]]
 name = "oath-tests"
 root = "Tests"
+
+[[lean_exe]]
+name = "oath-inventory"
+root = "Inventory"

@@ -1,0 +1,199 @@
+/// Binding checks run independently of the installed compiler.
+namespace oath
+
+test "an explicit oath-replay selection never falls back to the sibling" provide {
+    std.sys.SystemEnv, std.sys.SystemFs
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-checker")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let image = Option.Some("$dir/bloath")
+    std.sys.Fs.symlink("/bin/true","$dir/oath-replay")?
+    std.sys.Fs.write_atomic("$dir/plain","not executable")?
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("PATH",dir)
+        std.sys.Env.Test.set("OATH_REPLAY","/bin/false")
+        assert ground_checker(image)? == "/bin/false"
+        for choice in ["","$dir/plain","$dir/missing"] {
+            std.sys.Env.Test.set("OATH_REPLAY",choice)
+            assert (try ground_checker(image)) is .Err(err) && err.why == "independent checker oath-replay unavailable"
+        }
+    }
+}
+
+test "oath-replay discovery prefers the sibling and falls back to PATH" provide {
+    std.sys.SystemEnv, std.sys.SystemFs
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-discovery")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let image = Option.Some("$dir/bin/bloath")
+    std.sys.Fs.make_dir_all("$dir/bin")?
+    std.sys.Fs.symlink("/bin/true","$dir/bin/oath-replay")?
+    std.sys.Fs.symlink("/bin/false","$dir/oath-replay")?
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("PATH","/nonexistent")
+        assert ground_checker(image)? == "$dir/bin/oath-replay"
+        std.sys.Env.Test.set("PATH",dir)
+        assert ground_checker(image)? == "$dir/bin/oath-replay"
+        std.sys.Fs.remove("$dir/bin/oath-replay")?
+        assert ground_checker(image)? == "$dir/oath-replay"
+        std.sys.Env.Test.set("PATH","/nonexistent")
+        assert (try ground_checker(image)) is .Err(err) && err.why == "independent checker oath-replay unavailable"
+    }
+}
+
+priv fn sample_translation(target: str) -> TranslationKey fails { Problem } {
+    let k = TranslationKey { target: target.clone(), profile: translation_profile(target)?, flags: ["-O3"],
+        compiler_image: "compiler", std_store: "store", driver: "driver", linker: "linker",
+        manifest: "pkg", lock_checksum: "", exports: ["f","g"],
+        sources: [SnapshotFile { path: "f.blood", text: "bound = 0" }] }
+    for name in k.exports {
+        let pair = TranslationPair { target: target.clone(), original: "$name-original.bir",
+            candidate: "$name-candidate.bir", original_sha256: sha("original-$name"),
+            candidate_sha256: sha("candidate-$name"), batch: [] }
+        let release = TranslationPair { target: target.clone(), original: "$name-release.bir",
+            candidate: "$name-optimized.bir", original_sha256: sha("$target-before-$name"),
+            candidate_sha256: sha("$target-after-$name"), batch: [] }
+        k.leaves.push(TranslationLeaf { unit: name.clone(), function: name.clone(), symbol: name.clone(),
+            subject: "checked", oath_hash: "", authorization: "safety", verified: pair, release })
+    }
+    k
+}
+
+test "translation joins only the consumer selection and actual artifact roles" {
+    let k = sample_translation("wasm32-unknown-unknown")?
+    let other = sample_translation("x86_64-unknown-linux-gnu")?
+    // Equal output bytes still have different roles.
+    let base = TranslationArtifact { role: "baseline", file: "baseline.wasm", sha256: sha("same"), mode: 420 }
+    let image = TranslationArtifact { role: "optimized", file: "optimized.wasm", sha256: sha("same"), mode: 420 }
+    let good = k.complete(base,image)
+    let receipt = "${std.json.encode(good)}\n"
+    k.join(base,image,k.document(),receipt)?
+    let replaced = image.clone()
+    replaced.sha256 = sha("substituted")
+    assert (try k.join(base,replaced,k.document(),receipt)) is .Err
+    assert (try k.join(image,base,k.document(),receipt)) is .Err
+    let wrong = good.clone()
+    wrong.artifact.role = "baseline"
+    assert (try k.join(base,image,k.document(),"${std.json.encode(wrong)}\n")) is .Err
+    let swap = good.clone()
+    swap.releases[1].candidate_sha256 = other.leaves[1].release.candidate_sha256.clone()
+    assert (try k.join(base,image,k.document(),"${std.json.encode(swap)}\n")) is .Err
+    for i in 0..4 {
+        let foreign = k.clone()
+        if i == 0 { foreign.leaves.truncate(1) }
+        if i == 1 { foreign.sources[0].text = "bound = 1" }
+        if i == 2 { foreign.leaves[0].verified.original_sha256 = sha("different original") }
+        if i == 3 { foreign.leaves[1].release = other.leaves[1].release.clone() }
+        let regenerated = "${std.json.encode(foreign.complete(base,image))}\n"
+        assert (try k.join(base,image,foreign.document(),regenerated)) is .Err
+    }
+    // Even matching documents cannot make an incomplete key ready.
+    for i in 0..4 {
+        let invalid = k.clone()
+        if i == 0 { invalid.exports.clear() }
+        if i == 1 { invalid.sources.clear() }
+        if i == 2 { invalid.leaves[1].unit = k.leaves[0].unit.clone() }
+        if i == 3 { invalid.leaves[1].release.target = other.target.clone() }
+        let regenerated = "${std.json.encode(invalid.complete(base,image))}\n"
+        assert (try invalid.join(base,image,invalid.document(),regenerated)) is .Err
+    }
+}
+
+test "translation distinguishes module and shared image headers from executables and archives" {
+    let wasm = "wasm32-unknown-unknown"
+    let linux = "x86_64-unknown-linux-gnu"
+    let header: Vec<u8> = [0,97,115,109,1,0,0,0]
+    assert translation_image(wasm,header.view_of()) && !translation_image(linux,header.view_of())
+    assert !translation_image(linux,"!<arch>\n") && !translation_image(wasm,"!<arch>\n")
+    let bitcode: Vec<u8> = [66,67,192,222]
+    assert !translation_object(wasm,bitcode.view_of()) && !translation_object(linux,bitcode.view_of())
+    let elf = Vec.filled<u8>(120,0)
+    elf[0] = 127
+    elf[1] = 69
+    elf[2] = 76
+    elf[3] = 70
+    elf[4] = 2
+    elf[5] = 1
+    elf[6] = 1
+    elf[16] = 3
+    elf[18] = 62
+    elf[20] = 1
+    elf[32] = 64
+    elf[54] = 56
+    elf[56] = 1
+    elf[64] = 2
+    assert translation_image(linux,elf.view_of()) && !translation_image(wasm,elf.view_of())
+    elf[24] = 1
+    assert !translation_image(linux,elf.view_of())
+    elf[24] = 0
+    elf[16] = 2
+    assert !translation_image(linux,elf.view_of())
+    elf[16] = 1
+    assert translation_object(linux,elf.view_of()) && !translation_image(linux,elf.view_of())
+}
+
+test "translation checks staged bytes against the original linker stamp" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-staged")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let path = "$dir/optimized.wasm"
+    let wasm = "wasm32-unknown-unknown"
+    let raw: Vec<u8> = [0,97,115,109,1,0,0,0,0,1,0]
+    let stamp = blood.emit.OutputFileStamp { path: path.clone(), mode: 420,
+        digest: blood.digest(blood.emit.dev_output_file_domain(),raw.view_of()) }
+    std.sys.Fs.write_atomic(path,raw.view_of())?
+    assert translation_artifact(dir,wasm,"optimized",stamp)?.sha256 == sha(raw.view_of())
+    raw.push(0)
+    std.sys.Fs.write_atomic(path,raw.view_of())?
+    assert (try translation_artifact(dir,wasm,"optimized",stamp)) is .Err
+}
+
+test "required translation binds both linked roles to the same capture" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-linked")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    for (target,ext) in [(GROUND_NATIVE,"so"),(GROUND_WEB,"wasm")] {
+        let k = sample_translation(target)?
+        if target == GROUND_NATIVE {
+            k.flags.push("-flto=thin")
+            k.profile = translation_profile(target,k.flags)?
+        }
+        let name = "entry.$ext"
+        let base = "baseline.$ext"
+        let image = "optimized.$ext"
+        let entry = OptFile { name, bytes: std.bytes.of_str("optimized") }
+        let pin = GroundFiles { files: [entry.clone(),OptFile { name: base.clone(), bytes: std.bytes.of_str("baseline") }] }
+        let g = GroundOffer { request: GroundRequest { target: target.clone(), pin: "", bundle: "" },
+            pin, delivery: GroundFiles {}, header: [], function: "", symbol: "", route: "llvm", mode: "safety",
+            key: "", artifact: entry }
+        std.sys.Fs.write_atomic("$dir/$base","baseline")?
+        std.sys.Fs.write_atomic("$dir/$image","optimized")?
+        let a = TranslationArtifact { role: "baseline", file: base.clone(), sha256: sha("baseline"),
+            mode: std.sys.Fs.lstat("$dir/$base")?.mode.to_u32() & 0xfff }
+        let b = TranslationArtifact { role: "optimized", file: image.clone(), sha256: sha("optimized"),
+            mode: std.sys.Fs.lstat("$dir/$image")?.mode.to_u32() & 0xfff }
+        let receipt = TranslationCapture { key: sha(k.document()), receipt: sha("${std.json.encode(k.complete(a,b))}\n"),
+            report: TranslationReport {} }
+        g.bind_images(dir,k,receipt)?
+        // A matching replacement of the file and pin still differs from
+        // the digest returned by the linker at publication.
+        std.sys.Fs.write_atomic("$dir/$image","optimizeD")?
+        assert (try g.bind_images(dir,k,receipt)) is .Err(e) && e.why.contains("linked bytes for $image")
+        g.pin.files[0].bytes = std.bytes.of_str("optimizeD")
+        assert (try g.bind_images(dir,k,receipt)) is .Err(e) && e.why.contains("translation receipt")
+        g.route = "structural"
+        g.pin.files[0].name = "declined.$ext"
+        std.sys.Fs.write_atomic("$dir/$image","optimized")?
+        assert (try g.bind_images(dir,k,receipt)) is .Err(e) && e.why.contains("declined.$ext")
+        g.pin.files[0].bytes = std.bytes.of_str("optimized")
+        g.bind_images(dir,k,receipt)?
+        std.sys.Fs.write_atomic("$dir/$base","baselinE")?
+        assert (try g.bind_images(dir,k,receipt)) is .Err
+    }
+}

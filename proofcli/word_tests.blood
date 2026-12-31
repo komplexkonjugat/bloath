@@ -1,0 +1,92 @@
+namespace oath.math
+
+priv fn word_sources(text: str) -> Sources needs { std.sys.Fs } fails { oath.proof.Diagnostic } {
+    let s = Sources {}
+    s.load("math/normalize.proof",true)?
+    s.imports.push(oath.proof.Imports { name: "claim", deps: [s.texts.len()-1] })
+    s.texts.push(text.clone())
+    s
+}
+
+@timeout(secs: 120)
+test "word, finite and lane certificates replay against independently elaborated statements"
+    provide { std.sys.SystemFs }
+{
+    let s = word_sources("theorem exact -> 254+1 == 255 { by_word(8) }
+        theorem borrow -> sub(18446744073709551615,1) == 18446744073709551614 { by_word }
+        theorem wide -> 65535*65535 == 4294836225 { by_word(32) }
+        theorem div -> quotient(18364758544493064720,65537) == 280219701000855 { by_word }
+        theorem rem -> remainder(18364758544493064720,65537) == 30585 { by_word }
+        theorem bit_and -> band(64,18364758544493064720,6148914691236517205) == 6076499459549958160 { by_word }
+        theorem bit_or -> bor(16,32768,32767) == 65535 { by_word(16) }
+        theorem bit_xor -> bxor(32,4294967295,1) == 4294967294 { by_word(32) }
+        theorem flip -> bnot(64,18364758544493064720) == 81985529216486895 { by_word }
+        theorem high -> shl(64,18446744073709551615,63) == pow2(63) { by_word }
+        theorem top_bit -> shr(18446744073709551615,63) == 1 { by_word }
+        theorem small -> Le(narrow(8,65535),255) { by_word }
+        theorem all -> Fits(64,capacity(64)) { by_word }
+        theorem below_top -> Lt(18446744073709551615,pow2(64)) { by_word }
+        theorem field -> slice_bits(8,8,join(256,255,90)+join(256,0,20)) == 110 { by_word(16) }
+        theorem square -> forall(x: Nat) -> Lt(x,8) -> Lt(x*x,64) { by_finite }
+        theorem low_run -> forall(i: Nat) -> Lt(i,8) -> narrow(i,255) == capacity(i) { by_finite }
+        theorem windows -> forall(i: Nat) -> Lt(i,8) -> slice_bits(i,i,65535) == capacity(i) { by_finite }
+        theorem ends -> Interval(18446744073709551612,18446744073709551615,
+            fn(x) => Lt(x,18446744073709551615)) { by_finite }
+        theorem extract(i: Nat, k: Nat, x: Nat, y: Nat, u: Nat, v: Nat, l: Lt(x+u,pow2(i)), r: Fits(k,y+v)) ->
+            slice_bits(i,k,join(pow2(i),x,y)+join(pow2(i),u,v)) == y+v { by_lanes(l,r) }
+        theorem field_sum(b: Nat, n: Nat, f: Nat -> Nat, g: Nat -> Nat, h: Bounded(b,n,together(f,g)), i: Nat, hi: Lt(i,n)) ->
+            lane(b,i,pack(b,n,f)+pack(b,n,g)) == f(i)+g(i) { by_lanes(h,hi) }
+        theorem combine_fields(b: Nat, n: Nat, f: Nat -> Nat, g: Nat -> Nat) ->
+            pack(b,n,f)+pack(b,n,g) == pack(b,n,together(f,g)) { by_lanes }")?
+    let c = oath.proof.elaborate_graph(s.imports,s.texts)?
+    let cost = oath.core.check_graph(c.graph)?
+    let frames = oath.proof.encode_graph(c.graph)?
+    let only = oath.proof.elaborate_graph(s.imports,s.texts,true)?
+    let statements = oath.proof.encode_graph(only.graph,false)?.statements
+    assert statements == frames.statements
+    assert oath.proof.replay_graph(statements.view_of(),frames.evidence.view_of())? == cost
+
+    let last = s.texts.len()-1
+    // Keep the original statement bytes and replace a generated proof.
+    let damaged = oath.proof.decode_graph(statements.view_of(),frames.evidence.view_of())?
+    damaged[last].proofs[0] = oath.core.Terms { nodes: [.Const(.Zero)] }
+    let changed = oath.proof.encode_graph(damaged)?
+    assert changed.statements == statements && changed.evidence != frames.evidence
+    let decoded = oath.proof.decode_graph(statements.view_of(),changed.evidence.view_of())?
+    assert (try oath.core.check_graph(decoded)) is .Err(oath.core.Rejection { reason: .TypeMismatch })
+
+    // Also re-encode the original proof against a different conclusion.
+    s.texts[last] = s.texts[last].replace("254+1 == 255","254+1 == 0")
+    let false_goal = oath.proof.elaborate_graph(s.imports,s.texts,true)?
+    c.graph[last].spec = false_goal.graph[last].spec.clone()
+    let wrong = oath.proof.encode_graph(c.graph)?
+    let forged = oath.proof.decode_graph(wrong.statements.view_of(),wrong.evidence.view_of())?
+    assert (try oath.core.check_graph(forged)) is .Err(oath.core.Rejection { reason: .TypeMismatch })
+}
+
+@timeout(secs: 120)
+test "word normalization refuses false endpoints, invalid arithmetic and omitted finite cases"
+    provide { std.sys.SystemFs }
+{
+    let s = word_sources("")?
+    let last = s.texts.len()-1
+    for goal in ["band(64,18446744073709551615,1) == 0", "bnot(16,65535) == 65535",
+            "Lt(18446744073709551615,18446744073709551615)", "Le(65536,65535)",
+            "Fits(32,4294967296)", "quotient(9,0) == 0", "remainder(9,0) == 9", "sub(0,1) == 0",
+            "shl(32,1,32) == 0", "shr(1,64) == 0", "join(16,16,0) == 16",
+            "slice_bits(63,2,0) == 0", "18446744073709551615+1 == 0", "9223372036854775808*2 == 0"] {
+        s.texts[last] = "theorem bad -> $goal { by_word }"
+        assert (try oath.proof.elaborate_graph(s.imports,s.texts)) is .Err(oath.proof.Diagnostic { code: "arithmetic" })
+    }
+    for term in ["255+1 == 256 { by_word(8) }", "shr(1,16) == 0 { by_word(16) }",
+        "1 == 1 { by_word(0) }", "1 == 1 { by_word(65) }",
+        "forall(x: Nat) -> Lt(x,8) -> Lt(x*x,49) { by_finite }",
+        "Interval(10,15,fn(x) => Le(x,13)) { by_finite }",
+        "lane(2,0,pack(2,1,fn(_) => 1)+pack(2,1,fn(_) => 1)) == 2 { by_lanes }"] {
+        s.texts[last] = "theorem bad -> $term"
+        assert (try oath.proof.elaborate_graph(s.imports,s.texts)) is .Err
+    }
+    s.texts[last] = "theorem bad(i: Nat, k: Nat, x: Nat, y: Nat, h: Le(x,pow2(i)), f: Fits(k,y)) ->
+        slice_bits(i,k,join(pow2(i),x,y)) == y { by_lanes(h,f) }"
+    assert (try oath.proof.elaborate_graph(s.imports,s.texts)) is .Err
+}

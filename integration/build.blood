@@ -18,11 +18,12 @@ const ROOTS: [str; 18] = [
     "examples", "counter_sorts", "counter_search", "counter_index",
     "halves", "unsigned", "execution", "bridge", "flags", "iteration"
 ]
-const LIBRARY: [str; 35] = [
+const LIBRARY: [str; 43] = [
     "addition", "binary", "boundary", "capacity", "carry", "height", "insertion", "linear", "logic", "merge",
     "mergesort", "midpoint", "order", "permutation", "run", "sequences", "slice", "unique",
     "bits", "product", "digits", "polynomial", "euclidean", "squares", "machine_bounds", "compute", "machine",
-    "loops", "transfer", "recursion", "parity", "recurrence", "views", "primes", "words"
+    "loops", "transfer", "recursion", "parity", "recurrence", "views", "primes", "words",
+    "invariants", "lanes", "normalize", "radix", "suffix", "bitfold", "reduction", "mersenne"
 ]
 const LINKED: [str; 3] = ["midpoint", "midpoint_u32", "first"]
 const GRAPHS: [str; 10] = ["unsigned", "mergesort", "index", "examples", "combined", "compute", "transfer", "views", "primes", "words"]
@@ -177,7 +178,7 @@ fn archive_name(json: str, target: str, expected: str) -> str fails { Error } {
         let report = std.json.Value.parse(json)?
         let version = report.get("oath_version")?.as_str() ?? ""
         let platform = report.get("platform")?.as_str() ?? ""
-        let name = "blood-oath-$version-blood-$RELEASE-$platform.tar.gz"
+        let name = "bloath-$version-blood-$RELEASE-$platform.tar.gz"
         let (admitted,excluded,total) = match target {
             "midpoint" => ("32640","32896","65536")
             "midpoint_u32" => ("9223372034707292160","9223372039002259456","18446744073709551616")
@@ -200,12 +201,11 @@ fn archive_name(json: str, target: str, expected: str) -> str fails { Error } {
     } catch { _ => fail Error { message: "unexpected $target verification report" } }
 }
 
-/// Exercise the store beside this copy of the verifier. Leave no other
-/// compiler or proof tool on PATH and omit the host store override.
-fn bundled_command(root: str, move args: Vec<str>) -> std.sys.Command
+/// Exercise the installed binaries without host tools or store overrides.
+fn bundled_command(root: str, move args: Vec<str>, program: str = "bloath") -> std.sys.Command
     needs { std.sys.Fs } fails { std.sys.IoError }
 {
-    let cmd = std.sys.command(std.sys.Fs.resolve("$root/bin/blood-oath")?)
+    let cmd = std.sys.command(std.sys.Fs.resolve("$root/bin/$program")?)
     std.sys.in_dir(mut cmd, root)
     cmd.args = move args
     cmd.env = .Some(["PATH=/nonexistent"])
@@ -343,7 +343,7 @@ priv fn graph_report(cmd: std.sys.Command, name: str, claim: str, format: str) -
     let ok = try {
         let r = std.json.Value.parse(out.stdout)?
         out.status == std.sys.Exit.Code { code } && r.get("verdict")?.as_str() == .Some(verdict) &&
-            r.get("oath_hash")?.as_str() == .Some(claim.clone()) && r.get("claim")? == r.get("oath_hash")? &&
+            r.get("oath_hash")?.as_str() == .Some(claim.clone()) &&
             r.get("evidence_format")?.as_str() == .Some(format.clone()) &&
             r.get("checker")?.as_str() == .Some("oath.core") && r.get("axioms")?.len() == 0
     } catch { _ => fail Error { message: "malformed $name report: ${out.stderr}${out.stdout}" } }
@@ -359,7 +359,7 @@ fn slice_report(root: str, c: SliceCase, replay: bool) -> str needs { std.sys.Fs
 @derive(Copy)
 enum SearchExample { Plain, Exported }
 
-// Exercise the exact edit offline, including on Replay after unpacking.
+// Exercise the marked export's exact edit offline, including on Replay.
 // The optional external toolchain is only needed to request an executable.
 fn total_report(root: str, example: SearchExample, replay: bool) -> str needs { std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
     let args: Vec<str> = if example is .Exported {
@@ -369,14 +369,17 @@ fn total_report(root: str, example: SearchExample, replay: bool) -> str needs { 
         ["prove","examples","example.binary_search","--budget","0","--proof","examples/slices/total.proof",
          "--callee-proof","proofs/midpoint_u32.ocp","--out","proofs/total.ogp","--emit-bir"]
     }
-    args.append_move(["--opt-site","0.3.6","--json"])
+    if example is .Exported { args.append_move(["--opt","0.3.6"]) }
+    args.push("--json")
     let text = checked(bundled_command(root,move args)?)?
     let ok = try {
         let r = std.json.Value.parse(text)?
-        let o = r.get("optimization")?
-        r.get("verdict")?.as_str() == .Some("PROVED") && r.get("mode")?.as_str() == .Some("total") &&
+        let valid = if example is .Exported {
+            let o = r.get("optimization")?
             o.get("o1")?.as_str() == .Some("validated") && o.get("applied")?.as_bool() == .Some(false) &&
-            o.get("scope")?.get("coverage")?.as_str() == .Some("all represented inputs")
+                o.get("scope")?.get("coverage")?.as_str() == .Some("all represented inputs")
+        } else { (try r.get("optimization")) is .Err }
+        r.get("verdict")?.as_str() == .Some("PROVED") && r.get("mode")?.as_str() == .Some("total") && valid
     } catch { _ => fail Error { message: "malformed all-input search report: $text" } }
     if !ok { fail Error { message: "unexpected all-input search report: $text" } }
     text
@@ -413,7 +416,7 @@ fn direct_report(root: str, name: str, replay: bool) -> str needs { std.sys.Fs, 
         let file = "proofs/$name.ogp"
         let args: Vec<str> = if replay { ["replay",src,target,file] }
             else { ["prove",src,"--out",file,"--budget","0","--emit-bir"] }
-        args.append_move(["--oath",ref,"--expect-oath",REFERENCE_OATH,"--opt-site",site,"--json"])
+        args.append_move(["--oath",ref,"--expect-oath",REFERENCE_OATH,"--opt",site,"--json"])
         return graph_report(bundled_command(root,move args)?,name,REFERENCE_OATH,"OGS1/OGP1")?
     }
     if name == "guarded-trial" || name == "guarded-packed" {
@@ -425,7 +428,7 @@ fn direct_report(root: str, name: str, replay: bool) -> str needs { std.sys.Fs, 
             else { ["prove",src,target,"--out",file,"--budget","0","--emit-bir"] }
         if packed && !replay { args.append_move(["--proof","$dir/guarded_packed.proof"]) }
         args.append_move(["--reference","$dir/guarded.blood","--expect-oath",GUARDED_OATH,"--witness","9",
-                          "--explain-opt","--opt-site",site,"--json"])
+                          "--explain-opt","--opt",site,"--json"])
         return graph_report(bundled_command(root,move args)?,name,GUARDED_OATH,"OGS1/OGP1")?
     }
     let (src,target) = match name {
@@ -507,7 +510,7 @@ fn create_archive(stage: str, path: str) needs { std.sys.Process } fails { Error
         ["--sort=name", "--format=gnu", "--mtime=@0", "--numeric-owner",
          "--owner=0", "--group=0", "--mode=go+rX,go-w", "-I", "gzip -n", "-cf"]
     } else { ["-czf"] }
-    args.append_move([path.clone(), "-C", stage.clone(), "blood-oath"])
+    args.append_move([path.clone(), "-C", stage.clone(), "bloath"])
     let _ = run("tar", move args)?
 }
 
@@ -583,7 +586,7 @@ fn copy_release_examples(dest: str) needs { std.sys.Fs } fails { Error, std.sys.
 /// Ship the source and a proof that a recipient can check offline. Replay
 /// from the extracted archive to catch missing files and location dependence.
 fn bundle(stage: str, version: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
-    let root = "$stage/blood-oath"
+    let root = "$stage/bloath"
     std.sys.Fs.make_dir_all("$root/examples/oaths")?
     copy_slice_sources(root)?
     copy_prime_sources("$root/examples/primes")?
@@ -645,7 +648,7 @@ fn bundle(stage: str, version: str) -> str needs { std.sys.Fs, std.sys.Process }
     let copy = "$stage/unpacked"
     std.sys.Fs.make_dir_all(copy)?
     let _ = run("tar", ["-xzf", path.clone(), "-C", copy.clone()])?
-    let unpacked = "$copy/blood-oath"
+    let unpacked = "$copy/bloath"
     let sums = std.sys.Fs.read_regular_bounded("$unpacked/proofs/LINKED.sha256",linked.len)?
     if linked_sums(unpacked)? != linked || !std.bytes.eq(sums.view_of(),linked) {
         fail Error { message: "unpacked linked proof files differ from original" }
@@ -692,6 +695,12 @@ fn bundle(stage: str, version: str) -> str needs { std.sys.Fs, std.sys.Process }
         fail Error { message: "generated mathematical pairs differ from integration/proofs.sha256" }
     }
     replay_math(unpacked,expected)?
+    if std.sys.Fs.exists("$root/bin/oath-replay")? {
+        let replay = bundled_command(unpacked,["--dag","proofs/combined.ogs","proofs/combined.ogp"],"oath-replay")?
+        if !checked(replay)?.starts_with("CHECKED ") {
+            fail Error { message: "unexpected result from the unpacked oath-replay" }
+        }
+    }
     let bytes = std.sys.Fs.read_regular_bounded(path, 512 * 1024 * 1024)?
     let sum = std.enc.hex_str(std.crypto.sha256(bytes.view_of()))
     std.sys.Fs.write_atomic("$path.sha256", "$sum  $name\n")?
@@ -705,9 +714,26 @@ fn pinned_compiler(output: str) -> bool {
     line == "blood $RELEASE" || line.starts_with("blood $RELEASE ")
 }
 
-fn build(profile: str, dist: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Error, std.sys.IoError } {
+fn install_replay(dest: str, profile: str) needs { std.sys.Env, std.sys.Fs } fails { Error, std.sys.IoError } {
+    let required = std.sys.Env.var("OATH_REQUIRE_REPLAY") == .Some("1")
+    if profile != "--release" && !required { return }
+    let source = std.sys.Env.var("OATH_REPLAY") ?? "lean/.lake/build/bin/oath-replay"
+    let .Some(exe) = std.sys.which(source,.BinaryOnly) else {
+        if required {
+            fail Error { message: "OATH_REQUIRE_REPLAY=1 requires an executable oath-replay; set OATH_REPLAY or build it in lean/" }
+        }
+        return
+    }
+    let path = "$dest/oath-replay"
+    let _ = std.sys.Fs.copy_file(std.sys.Fs.resolve(exe)?,path)?
+    let fd = std.sys.Fs.open(path,.ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.set_file_mode(fd,0o755)?
+}
+
+fn build(profile: str, dist: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Error, std.sys.IoError } {
     if !std.sys.Fs.exists(PATCH)? || !std.sys.Fs.exists("workspace.blood")? {
-        fail Error { message: "run this script from the Blood Oath repository root" }
+        fail Error { message: "run this script from the BlOath repository root" }
     }
     let version = release_version()?
     if !pinned_compiler(run("blood", ["--version"])?) {
@@ -721,17 +747,19 @@ fn build(profile: str, dist: bool) needs { std.sys.Fs, std.sys.Process, std.sys.
     if replacing && !std.sys.Fs.exists("$OUTPUT/.oath-build")? {
         fail Error { message: "refusing to replace an unmanaged $OUTPUT" }
     }
-    prepare(stage)?
-    let dest = "$stage/blood-oath/bin"
+    let dest = "$stage/bloath/bin"
     std.sys.Fs.make_dir_all(dest)?
-    let exe = "$dest/blood-oath"
-    std.sys.Stdio.write_out("Building blood-oath $profile…\n")?
+    install_replay(dest,profile)?
+    prepare(stage)?
+    let exe = "$dest/bloath"
+    std.sys.Stdio.write_out("Building bloath $profile…\n")?
     let _ = run("blood", ["build", profile.clone(), "oath.main", "-o", exe.clone(), "--all-errors"])?
-    if !run(exe,["--version"])?.starts_with("blood-oath $version ") {
-        fail Error { message: "built executable does not report Blood Oath $version" }
+    if !run(exe,["--version"])?.starts_with("bloath $version ") {
+        fail Error { message: "built executable does not report BlOath $version" }
     }
     std.sys.Stdio.write_out("Sealing the standard library…\n")?
     let _ = run(exe, ["build", "--std-store", "$dest/std-store-oath"])?
+    std.sys.Fs.write_atomic("$dest/std-store.current", "std-store-oath\n")?
     // Install the untrusted library proofs beside the compiler. Replay of
     // linked pairs needs only the base digest compiled into the consumer.
     for (source,file) in [("bridge","bridge"),("iteration","bridge-scan"),("machine","bridge-machine"),
@@ -750,13 +778,13 @@ fn build(profile: str, dist: bool) needs { std.sys.Fs, std.sys.Process, std.sys.
         let name = bundle(stage,version)?
         // Keep the exact, replayed pairs for the local comparison suites.
         // The archive itself has just one proofs/ directory at its root.
-        std.sys.Fs.rename("$stage/unpacked/blood-oath/proofs", "$dest/proofs")?
+        std.sys.Fs.rename("$stage/unpacked/bloath/proofs", "$dest/proofs")?
         name
     } else { "" }
     std.sys.Fs.write_atomic("$dest/.oath-build", RELEASE)?
     // A sysroot is sealed to one compiler image. Publish the pair together.
     if replacing { std.sys.Fs.exchange(dest, OUTPUT)? } else { std.sys.Fs.rename(dest, OUTPUT)? }
-    std.sys.Stdio.write_out("Built $OUTPUT/blood-oath\n")?
+    std.sys.Stdio.write_out("Built $OUTPUT/bloath\n")?
     if dist {
         std.sys.Fs.rename("$stage/$archive", "build/$archive")?
         std.sys.Fs.rename("$stage/$archive.sha256", "build/$archive.sha256")?

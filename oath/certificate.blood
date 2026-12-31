@@ -1,0 +1,283 @@
+/// Consumer-owned execution data. The producer supplies proof terms only.
+/// The function table used for diagnostics and evaluator replay must encode
+/// back to the same image as the independently decoded symbolic execution.
+namespace oath
+
+fn report_image(p: Program) -> WireImage fails { Problem } {
+    p.check_identity()?
+    let bytes = p.module.bytes.view_of()
+    let image = wire_image(bytes)?
+    let bad = Problem { why: "execution frame differs from the selected link" }
+    if p.views && p.entry_only ||
+       image.wire.entry_abi != (if p.views || p.entry_only { .Library } else { .Report }) || image.wire.target != p.platform ||
+       image.entry_frame != 0 || p.module.functions.len() != image.frames.len() { fail bad }
+    // write_envelope packs the outer ids separately from the function frames.
+    // Check both copies, including callees never visited on the witness path.
+    let seen = Set.new<u32>()
+    for row in p.module.functions {
+        if row.def != row.function.def || seen.contains(row.def) { fail bad }
+        let _ = seen.insert(row.def)
+    }
+    let wire = image.wire.clone()
+    wire.module = p.module.clone()
+    let bound = WireImage { wire, frames: image.frames.clone(), entry_frame: image.entry_frame }
+    if !std.bytes.eq(bound.encode()?.view_of(),bytes) { fail bad }
+    if p.views {
+        for i in 0..image.frames.len() {
+            if !plain_effects(image.wire.module.functions[i].function,image.frames[i].effects) { fail bad }
+        }
+    }
+    image
+}
+
+// Each visit owns its coordinate, even when two predecessors reach the
+// same instruction. Event operands index the trace's typed expression graph.
+@derive(bind.Pack)
+struct ExecutionStep { at: OptSite, event: Event }
+
+// Inputs stay in parameter order, regardless of the physical slot chosen
+// for each one. All consumers use the same forward DFS edges.
+struct ExecutionCertificate {
+    subject: blood.Hash
+    entry: OptSite
+    params: Vec<Word> = []
+    // Library inputs include the exact borrowed extent, in parameter order.
+    types: Vec<ViewType> = []
+    result: Word
+    path: Vec<ExecutionStep> = []
+    owned: bool = false
+    cuts: Vec<LoopCut> = []
+    steps: Vec<LoopStep> = []
+    edges: Vec<CutEdge> = []
+    calls: Vec<Invocation> = []
+    recursion: Option<Recursion> = .None
+    step_start: u64 = 0
+}
+
+fn ExecutionCertificate.visits(c: ExecutionCertificate) -> bool { c.owned || c.cuts.len() != 0 }
+
+fn Trace.fueled(t: Trace) -> bool { t.certificate.visits() || t.certificate.recursion is .Some }
+
+fn Trace.scalar_path(t: Trace) -> bool { !t.views && !t.fueled() }
+
+fn Trace.flags(t: Trace) -> bool { t.certificate.owned && t.values.any(|v| v.expr is .Flags) }
+
+fn Trace.record(mut t: Trace, at: OptSite, event: Event) {
+    t.certificate.path.push(ExecutionStep { at, event })
+}
+
+fn ExecutionCertificate.event(c: ExecutionCertificate, i: u64) -> Option<Event> {
+    let step = c.path.get_cloned(i) ?? return .None
+    .Some(step.event)
+}
+
+// A step is emitted after its entry. Its body can start a new visit
+// or resume an enclosing visit, including on an inner loop's exit.
+// Check coverage from the actual events, independently of step creation.
+fn ExecutionCertificate.complete(c: ExecutionCertificate) fails { Problem } {
+    let bad = Problem { why: "missing or out-of-scope loop continuation" }
+    let selected = Vec.filled(c.cuts.len(),false)
+    let entered = Vec.filled(c.steps.len(),false)
+    let resumed = Vec.filled(c.steps.len(),false)
+    let active: Vec<u64> = []
+    let body = 0u64
+    let edge = 0u64
+    for i in 0..c.path.len() {
+        if body < c.steps.len() && c.steps[body].start == i {
+            if !entered[body] { fail bad }
+            active = c.steps[body].outer.clone()
+            active.push(body)
+            body += 1
+        }
+        let visit = c.path[i]
+        let (j,first) = match visit.event {
+            .Enter(j) => (j,true)
+            .Back(j) => (j,false)
+            _ => continue
+        }
+        if j != edge || j >= c.edges.len() || visit.at.frame != c.entry.frame { fail bad }
+        edge += 1
+        let e = c.edges[j]
+        if e.step >= c.steps.len() { fail bad }
+        let step = c.steps[e.step]
+        if step.plan >= c.cuts.len() { fail bad }
+        let cut = c.cuts[step.plan]
+        if e.state.len() != cut.cells.len() || cut.cells.len() != cut.slots.len() { fail bad }
+        if first {
+            if visit.at.block != cut.preheader.to_u64() || step.outer != active || step.start <= i { fail bad }
+            selected[step.plan] = true
+            entered[e.step] = true
+        } else {
+            if visit.at.block != cut.latch.to_u64() || !active.contains(e.step) { fail bad }
+            resumed[e.step] = true
+        }
+    }
+    if body != c.steps.len() || edge != c.edges.len() || selected.contains(false) ||
+       resumed.contains(false) { fail bad }
+}
+
+// Rebind the live expression graph before quoting a loop, call or owned array
+// for a consumer. Equal widths alone cannot distinguish a stale slot from
+// the value just written to it. Compare the entire ordered reconstruction,
+// including the operands of each update and both successors of every test.
+fn Trace.bind_report(t: Trace, p: Program) fails { Problem } {
+    t.check_report(p)?
+    let c = t.certificate
+    if t.scalar_path() && p.module.functions.len() == 1 && c.calls.len() == 0 {
+        // Deleting every visit must not turn a loop into a scalar path.
+        if recover_cuts(p,p.module)?.len() != 0 { fail Problem { why: "missing loop cuts" } }
+        return
+    }
+    let fresh = trace(p,t.machine_words)?
+    let expected = fresh.certificate
+    if c.recursion != expected.recursion || c.step_start != expected.step_start ||
+       blood.codec.pack(c.calls) != blood.codec.pack(expected.calls) ||
+       c.owned != expected.owned || c.steps != expected.steps || c.edges != expected.edges ||
+       blood.codec.pack(c.cuts) != blood.codec.pack(expected.cuts) ||
+       blood.codec.pack(c.path) != blood.codec.pack(expected.path) ||
+       blood.codec.pack(t.values) != blood.codec.pack(fresh.values) {
+        fail Problem { why: "execution path or value differs from the selected link" }
+    }
+}
+
+fn Trace.check_report(t: Trace, p: Program) fails { Problem } {
+    let c = t.certificate
+    let m = p.module
+    let bad = Problem { why: "execution certificate differs from the selected contract" }
+    if p.views != t.views || c.subject != p.key || c.entry != bir_site(m,0,0,0)? || c.entry.definition != m.entry ||
+        c.params.len() != t.inputs || t.values.len() < t.inputs ||
+        c.result.width != t.result_width || c.result.signed != t.result_signed { fail bad }
+    let f = m.functions[c.entry.frame].function
+    if f.params.len() != t.inputs || c.result.width != width(m,f.return_type)? ||
+       c.result.signed != is_signed(m,f.return_type) { fail bad }
+    if c.types.len() != (if p.views { t.inputs } else { 0 }) { fail bad }
+    for i in 0..t.inputs {
+        if p.views {
+            let ty = parameter(m,f.params[i].ty)?
+            if c.types[i] != ty { fail bad }
+            if ty.sequence() {
+                if !(t.values[i].expr is .View(v) && v == ty) || t.values[i].width != 0 ||
+                   t.values[i].signed || c.params[i].width != 0 || c.params[i].signed { fail bad }
+                continue
+            }
+        }
+        if !(t.values[i].expr is .Input) || !t.values[i].has_type(m,f.params[i].ty)? ||
+           c.params[i].width != t.values[i].width || c.params[i].signed != t.values[i].signed { fail bad }
+    }
+    if c.owned != (!p.views && owns_arrays(m)) || c.recursion != direct_recursion(m)? { fail bad }
+    if p.views { t.check_calls(p)? }
+    if c.recursion is .Some {
+        if c.visits() || c.step_start == 0 || c.step_start >= c.path.len() { fail bad }
+    } else if c.step_start != 0 { fail bad }
+    c.complete()?
+    // Bind the independent first-hit claim to a complete input array
+    // and a single u64 index. The ordinary cut supplies both edges.
+    if t.flags() {
+        if c.cuts.len() != 1 || c.steps.len() != 1 || c.result.width != 64 || c.result.signed ||
+           c.params.any(|v| v.width != 1) || c.cuts[0].required != 0 || c.cuts[0].captures.len() != 0 ||
+           c.cuts[0].arrays.len() != 1 || c.cuts[0].arrays[0].1 != t.inputs ||
+           c.cuts[0].cells.len() != 1 || c.cuts[0].cells[0].width != 64 || c.cuts[0].cells[0].signed ||
+           !(c.event(0) is .Some(.Enter(0))) || c.edges[0].state[0] >= t.values.len() ||
+           !(t.values[c.edges[0].state[0]].expr is .Literal(0)) ||
+           !t.values.any(|v| v.width == 1 && v.expr is .Byte) { fail bad }
+    }
+    // Each pending false edge must start immediately after the entire
+    // true subtree. Reject crossed edges, omitted leaves and trailing runs.
+    let ends: Vec<u64> = [c.path.len()]
+    if c.recursion is .Some { ends.push(c.step_start) }
+    for i in 0..c.steps.len() { ends.push(c.steps[c.steps.len()-1-i].start) }
+    let levels: Vec<u64> = []
+    let level = 0u64
+    let root = c.entry.frame
+    let leaf = 0u64
+    for i in 0..c.path.len() {
+        if c.recursion is .Some(rec) && i == c.step_start {
+            if ends.len() != 1 || levels.len() != 0 { fail bad }
+            root = rec.function.to_u64()
+            level = 0
+        }
+        let s = c.path[i].at
+        if bir_site(m,s.frame,s.block,s.instruction)? != s { fail bad }
+        let b = m.functions[s.frame].function.blocks[s.block]
+        let end = s.instruction == b.insts.len()
+        if ends.len() == 0 { fail bad }
+        let limit = ends[ends.len()-1]
+        match c.path[i].event {
+            .Guard { site, result, .. } => {
+                if end || result >= t.values.len() || i+1 >= limit ||
+                   site.function.to_u64() != s.frame || site.origin != b.insts[s.instruction].origin { fail bad }
+                match (b.insts[s.instruction].op,t.values[result].expr) {
+                    (.Binary { op, .. },.Binary { op: actual, .. })
+                        if blood.codec.pack(op) == blood.codec.pack(actual) => ()
+                    (.Unary { op: .IntNegChecked, .. },.Binary { op: .IntSubChecked, x, .. })
+                        if t.machine_words && x < result && t.values[x].expr is .Literal(0) => ()
+                    (.Cast { kind: .Bitcast, .. },.ToSigned(_)) => ()
+                    (.LoadPlace { place, .. },.Indexed { input, index, bounds }) => {
+                        if !p.views || input >= t.inputs || index >= result || t.values[index].width != 64 ||
+                           !c.types[input].sequence() || place.root != f.params[input].slot ||
+                           place.projections.len() != 1 || t.values[result].width != 32 { fail bad }
+                        let .Index { bounds: mode, .. } = place.projections[0] else { fail bad }
+                        if blood.codec.pack(bounds) != blood.codec.pack(mode) { fail bad }
+                    }
+                    (.Call { dst, callee, .. },.Invoke { callee: target, x, y }) => {
+                        if !p.views || leaf >= c.calls.len() || x >= result || y >= result ||
+                           target != callee || t.values[result].width != 32 { fail bad }
+                        let call = c.calls[leaf]
+                        if call.at != s || call.target != bir_site(m,function_index(m,callee)?.to_u64(),0,0)? ||
+                           call.resume != bir_site(m,s.frame,s.block,s.instruction+1)? ||
+                           call.dst != dst || call.inputs != [x,y] { fail bad }
+                        leaf += 1
+                    }
+                    (.LoadPlace { place, .. },.Byte { array, bounds, write: .None, .. }) |
+                    (.StorePlace { place, .. },.Byte { array, bounds, write: .Some, .. }) => {
+                        if !c.owned || array >= result || place.projections.len() != 1 { fail bad }
+                        let .Index { bounds: mode, .. } = place.projections[0] else { fail bad }
+                        let slot = f.slots.get_cloned(place.root.to_u64()) ?? fail bad
+                        let size = array_length(m,slot.ty) ?? fail bad
+                        if !t.values[array].has_type(m,slot.ty)? || t.values[array].bytes != .Some(size) ||
+                           blood.codec.pack(bounds) != blood.codec.pack(mode) { fail bad }
+                    }
+                    _ => fail bad
+                }
+            }
+            .Branch { condition, other } => {
+                if !end || !(b.term is .Branch) || condition >= t.values.len() ||
+                   t.values[condition].width != 1 || other <= i+1 || other >= limit { fail bad }
+                ends.push(other)
+                levels.push(level)
+            }
+            .Call { edge, level: binding } => {
+                let rec = c.recursion ?? fail bad
+                if end || edge >= c.calls.len() || binding != level || i+1 >= limit { fail bad }
+                let call = c.calls[edge]
+                let inst = b.insts[s.instruction]
+                if call.at != s || call.target != bir_site(m,rec.function.to_u64(),0,0)? ||
+                   call.resume != bir_site(m,s.frame,s.block,s.instruction+1)? ||
+                   call.site.function.to_u64() != s.frame || call.site.origin != inst.origin ||
+                   !(inst.op is .Call { dst, callee, .. } && dst == call.dst && callee == call.target.definition) ||
+                   call.inputs.len() != 1 || call.inputs[0] >= t.values.len() ||
+                   !t.values[call.inputs[0]].has_type(m,m.functions[call.target.frame].function.params[0].ty)? { fail bad }
+                level += 1
+            }
+            .Return(x) => {
+                if !end || !(b.term is .Return) || s.frame != root || x >= t.values.len() ||
+                   !t.values[x].has_type(m,m.functions[root].function.return_type)? ||
+                   i+1 != limit { fail bad }
+                let _ = ends.pop() ?? fail bad
+            }
+            .Enter(j) | .Back(j) => {
+                let cut = c.cuts[c.steps[c.edges[j].step].plan]
+                if !end || !(b.term is .Jump { target } && target == cut.header) || i+1 != limit { fail bad }
+                let _ = ends.pop() ?? fail bad
+            }
+            .Trap { kind, site, caller } => {
+                if !end || !(b.term is .Trap { kind: k, origin } && k == kind && origin == site.origin) ||
+                    site.function.to_u64() != s.frame || (caller is .None) != (s.frame == root) ||
+                   i+1 != limit { fail bad }
+                let _ = ends.pop() ?? fail bad
+            }
+        }
+        if i+1 == limit && levels.len() > 0 { level = levels.pop() ?? fail bad }
+    }
+    if ends.len() != 0 || (p.views && leaf != c.calls.len()) { fail bad }
+}

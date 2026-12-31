@@ -1,392 +1,282 @@
-import Oath.BIR.Generic.Operations
+import Oath.BIR.Generic.Link
 
-/- A structural reader for the linked v33 envelope, independent of the
-   producer's offsets. The input is a consumer-selected, verified BIR
-   module. This reader checks framing and resolves operands for the
-   operational model; Blood's typing and ownership verification remain
-   prerequisites for lowering. Non-executable tables are immutable bytes. -/
+/- The typed linked v33 reader. Resolve references by definition id,
+   independently of physical frame order. Blood's type, dominance and
+   ownership verification remain prerequisites for lowering. The batch
+   machine uses a projection of this same checked module. -/
 namespace Oath.BIR.Generic.V31
 open Wire
 set_option backward.match.sparseCases false
 
-def reference : Read Bool := do
-  let k ← tag 4
-  match k with
-  | 0 | 1 => skip (many 4 u64)
-  | 2 => skip (many 4 u64); ids 1
-  | _ => skip (many 2 u64)
-  return k == 0
-
-def baked : Read Baked := do
-  match ← tag 12 with
-  | 0 => return .literal .unit 0
-  | 1 => return .literal .boolean (← tag 2)
-  | 2 => return .literal (← scalarKind) (← u64)
-  | 3 =>
-    let id ← uint
-    skip (vector (string *> ids 1))
-    return .data (.record id)
-  | 4 =>
-    let id ← uint
-    string
-    skip (vector (string *> ids 1))
-    return .data (.enumeration id)
-  | 5 => return .product (← vector uint).length
-  | 6 => return .items (← vector uint).length
-  | 7 | 8 => skip u64
-  | 10 => string; return .data .text
-  | 11 => string
-  | _ => pure ()
-  return .unsupported
-
-def reprKind : Read Nat := do
-  let k ← tag 6
-  match k with
-  | 1 => flag
-  | 3 => skip (tag 11)
-  | 4 => skip (tag 4); flag
-  | _ => pure ()
-  return k
-
--- A counted load can deep-copy recursive cells. Recover the type graph
--- and the Box marker independently of the compiler's ownership walk.
-def fields : Read (List Nat × Bool) := do
-  let ts ← vector do
-    string
-    let ty ← uint
-    ids 1
-    flag
-    return ty
-  let ranges ← vector (opt do return (← u64,← u64))
-  return (ts,ranges == [some (16,0xffffffffffffffff)])
-
-abbrev Nominal := Nat × Option (List Nat)
-
--- Compact C handles may narrow on 32-bit targets, including in an
--- array. Exclude a potentially narrowing constructor or field store.
-def compactFields (types : List Kind) (ts : List Nat) :=
-  ts.any (fun t => (nth types t).any (fun k => k matches .array .. | .record _))
-
-def structDef (types : List Kind) : Read ((Nominal × Bool) × Option (Nat × List Nat)) := do
-  let id ← uint
-  let (ts,marker) ← fields
-  let repr ← reprKind
-  ids 1
-  let linear ← tag 2
-  let interior ← tag 2
-  flag
-  let box := marker && ts.length == 1 && ts.any (fun t => (nth types t).any (fun k => k matches .buffer _))
-  let compact := repr == 5 || repr == 1 && compactFields types ts
-  let plain := !box && linear == 0 && interior == 0 && repr != 5
-  let layout := if plain && repr == 0 then some (id,ts) else none
-  return (((id,if plain then some ts else none),compact),layout)
-
-def enumDef (types : List Kind) : Read ((Nominal × Bool) × Option (Nat × EnumLayout)) := do
-  let id ← uint
-  let variants ← vector (string *> fields)
-  let group ← vector uint
-  let repr ← reprKind
-  let alignment ← uint
-  let linear ← tag 2
-  let copy ← tag 2
-  let ts := variants.flatMap Prod.fst
-  let compact := (repr == 1 || repr == 3) && compactFields types ts
-  let plain := group.isEmpty && linear == 0
-  let layout := if plain && repr == 0 then some (id,EnumLayout.mk (variants.map Prod.fst) (copy == 1) alignment) else none
-  return (((id,if plain then some ts else none),compact),layout)
-
--- Only add aggregates after their owned fields have been admitted.
--- Cycles and missing layouts cannot enter this least fixed point.
-def plainTypes (types : List Kind) (nominals : List Nominal) (drop : Bool := false) : List Bool :=
-  let step := fun (known : List Bool) =>
-    let ok := fun i => (nth known i).getD false
-    types.map fun k => match k with
-      | .number _ | .boolean | .unit | .float _ | .text => true
-      | .slice _ => !drop
-      | .array t n => (!drop && n == 0) || ok t
-      | .buffer t => ok t
-      | .tuple ts => ts.all ok
-      | .record d | .enumeration d => (nominals.lookup d).join.any (fun ts => ts.all ok)
-      | .floatLanes .. | .other => false
-  let rec close : Nat → List Bool → List Bool
-    | 0,seen => seen
-    | n+1,seen =>
-      let next := step seen
-      if next == seen then seen else close n next
-  close types.length []
-
--- BirSlotOwn occurs in both slot declarations and the frame plan.
--- v33 removes CellDrop (3). BirRegOwn still has four constructors.
-def slotOwn : Read Nat := do
-  let k ← tag 3
-  if k = 1 then ids 1
-  return k
-
-def regOwn : Read Unit := do
-  if (← tag 4) = 2 then ids 1
-
-def slotType (nt j : Nat) : Read (Nat × Nat × Bool) := do
-  guard ((← uint) = j)
-  string
-  let t ← idBelow nt
-  let kind ← tag 6
-  maybe
-  let own ← slotOwn
-  flag
-  return (t,kind,kind < 2 && (own == 0 || own == 2))
-
-def wired : Read Unit := do
-  ids 2
-  skip (vector do
-    skip (vector (ids 2))
-    skip (vector (ids 3 *> skip (tag 3) *> place)))
-
-def mutStep : Read Unit := do
-  if (← tag 2) = 1 then ids 1
-  skip u64
-
-def tailFields : Read Bool := do
-  let arena ← tag 2
-  let fails ← opt (enumDef [])
-  let services ← vector wired
-  let needs ← vector uint
-  let caps ← vector (u64 *> numbers *> maybe)
-  let muts ← vector (ids 1 *> vector (vector (vector mutStep)))
-  skip (opt string)
-  skip byte
-  flag
-  skip (uint 65535)
-  expect 1 -- ForkRole.Ordinary
-  return arena == 0 && fails.isNone && services.isEmpty && needs.isEmpty &&
-    caps.isEmpty && muts.all List.isEmpty
-
-structure Dimensions where
-  regs : Nat
-  slots : Nat
-  counts : List Nat
+inductive EntryAbi where
+  | program | report | library
   deriving DecidableEq
 
--- Check RLE dimensions arithmetically, without materializing a run.
-def counted : Read Dimensions := do
-  let regs ← vector (flag *> flag)
-  let slots ← vector (flag *> flag)
-  let counts ← vector do
-    numbers
-    let runs ← vector u64
-    let (size,_) ← runs.foldlM (fun (n,prev) code => do
-      let state := code%4
-      guard (state < 3 ∧ state ≠ prev)
-      return (n + code/4 + 1,state)) (0,3)
-    guard (size = slots.length)
-    let ops ← vector (numbers *> numbers *> maybe *> vector (ids 1 *> tag 3))
-    return ops.length
-  return ⟨regs.length,slots.length,counts⟩
+def entryAbi : Read EntryAbi := do
+  match ← tag 3 with
+  | 0 => return .program
+  | 1 => return .report
+  | _ => return .library
 
-inductive EnumRole where
-  | borrowed | copied | body | invalid
+inductive ConstValue where
+  | value (root : Nat)
+  | trap (kind id : Nat) (origin : Origin)
+  | failed (message : Bytes)
 
--- Blood uses ParamValue (2) and Local (0) for a by-value scrutinee,
--- and a Temp (1) for the borrowed form. Never copy a variant payload.
-def EnumRole.entry (layout : EnumLayout) (param saved : Nat) : EnumRole → Bool
-  | .borrowed => saved == 1
-  | .copied => param == 2 && saved == 0 && layout.copy && layout.alignment == 0 &&
-      !layout.variants.isEmpty && layout.variants.all List.isEmpty
-  | _ => false
-
-structure Block where
-  body : List Instruction
-  term : Instruction
-  enumRole : EnumRole
-
-def blockAt (l : Layout) (nb j : Nat) : Read Block := do
-  guard ((← uint) = j)
-  string
-  let rows ← vector (instruction l)
-  let term ← endBlock l nb
-  maybe
-  -- The two loads must agree before erasure to the same copy action.
-  let role : EnumRole := if j = 0 then
-    match rows with
-    | [(_, .LoadPlace, some (.read ..)), (_, .StorePlace, none),
-       (_, .LoadPlace, some (.read ..)), (_, .ExtractEnumTag, none)] => .borrowed
-    | [(_, .LoadPlace, some (.copy ..)), (_, .StorePlace, none),
-       (_, .LoadPlace, some (.copy ..)), (_, .ExtractEnumTag, none)] => .copied
-    | _ => .invalid
-  else if rows.any fun (_,op,_) => op matches .Call | .ExtractEnumField then .invalid else .body
-  return ⟨rows.map Prod.fst,term,role⟩
-
--- Slot, nominal definition and all variant arities for a single
--- read-only parameter. Obtain these from the actual v33 tables.
-abbrev EnumInput := Nat × Nat × List Nat
-
-structure Function where
+structure ConstDef where
   id : Nat
-  dims : Dimensions
-  blocks : List Block
-  readArity : Option Nat
-  enumInput : Option EnumInput
+  ty : Nat
+  init : Function
+  root : Option Nat
+  blob : Option Digest
+  baked : Option ConstValue
 
-def function (types : List Kind) (frame stop : Nat) (consts : List Constant := [])
-    (compact : List Nat := []) (droppable : List Bool := []) (enums : EnumLayouts := [])
-    (records : RecordLayouts := []) : Read Function := do
-  let dims ← opt counted
-  let id ← uint
-  skip (many 4 flag)
-  let budget ← opt (many 3 (opt u64) *> flag)
-  skip (opt flag)
-  let params ← vector do
-    string
-    return (← uint,← idBelow types.length,← tag 3)
-  skip (idBelow types.length)
-  let slots ← (List.range (← count)).mapM (slotType types.length)
-  let regs ← vector (idBelow types.length)
-  let drops := slots.zipIdx.filterMap fun ((t,_,localSlot),j) =>
-    if localSlot && (nth droppable t).getD false then some j else none
-  let l := Layout.mk types (slots.map Prod.fst) regs frame stop consts compact drops enums records
-  let nb ← count
-  let blocks ← (List.range nb).mapM (blockAt l nb)
-  let actual := Dimensions.mk regs.length slots.length (blocks.map (·.body.length))
-  guard (dims.all (· == actual))
-  let clean ← tailFields
-  let arity := if clean && budget.isNone && params.all (·.2.2 == 0) then some params.length else none
-  let input : Option EnumInput := do
-    guard (arity = some 1)
-    let [(slot,ty,_)] := params | none
-    let (paramTy,param,_) ← nth slots slot
-    guard (paramTy = ty)
-    let .enumeration decl ← l.slot slot | none
-    let layout ← enums.lookup decl
-    let b::rest := blocks | none
-    guard (rest.all (fun r => r.enumRole matches .body) && blocks.any fun r => r.term.action matches .ret _)
-    let [a,u,r,_] := b.body | none
-    let .copy (.reg x) .. := a.action | none
-    let .copy (.slot tmp) .. := u.action | none
-    let .copy (.reg y) .. := r.action | none
-    let (t,saved,_) ← nth slots tmp
-    guard (b.enumRole.entry layout param saved)
-    guard (t = ty ∧ nth regs x = some ty ∧ nth regs y = some ty)
-    return (slot,decl,layout.variants.map List.length)
-  return ⟨id,actual,blocks,arity,input⟩
-
--- Only ghost loan markers can inhabit BirFrames effects. The inline
--- ownership transfer of a LoadPlace is read separately, with its span.
-def ghosts := skip (vector do
-  let k ← tag 14
-  match k with
-  | 4 => ids 1; skip (access 0); flag; maybe
-  | 5 => ids 2; maybe
-  | 6 => ids 1
-  | _ => failure)
-
-def frameEffects (f : Function) : Read Unit := do
-  guard ((← count) = f.dims.slots)
-  skip (many f.dims.slots slotOwn)
-  guard ((← count) = f.dims.regs)
-  skip (many f.dims.regs regOwn)
-  ids 1
-  skip (vector place)
-  ids 2
-  guard ((← count) = f.blocks.length)
-  f.blocks.forM fun b => do
-    guard ((← count) = b.body.length)
-    skip (many b.body.length (ghosts *> ghosts))
-    match b.term.action with
-    | .ret r => expect 1; skip (tag 2); guard ((← uint) = r)
-    | _ => expect 0
-    let edges := match b.term.action with
-      | .branch .. => 2
-      | .switch _ cases _ => cases.length+1
-      | _ => 1
-    guard ((← count) = edges)
-    skip (many edges ghosts)
-
-structure Body where
-  id : Nat
-  readArity : Option Nat
-  code : Code
-  enumInput : Option EnumInput := none
-
-def packedFunction (types : List Kind) (consts : List Constant) (compact : List Nat)
-    (droppable : List Bool) (enums : EnumLayouts) (records : RecordLayouts) (id frame stop : Nat) : Read Body := do
-  expect 178
-  let f ← function types frame stop consts compact droppable enums records
-  guard (f.id = id)
-  skip (opt (frameEffects f))
-  let code : Code := f.blocks.zipIdx.flatMap fun (b,j) =>
-    (b.body ++ [b.term]).zipIdx.map fun (i,pc) => (⟨id,j,pc⟩,i)
-  return ⟨id,f.readArity,code,f.enumInput⟩
-
-def constDef (types : List Kind) (plain : List Bool) (pool : List Baked) (size : Nat) : Read Constant := do
-  let id ← uint
-  let ty ← uint
-  skip (function types 0 size)
-  let root ← opt uint
-  let blob ← opt (many 4 u64)
-  let row ← opt do
+def constDef (types : List Kind) (nr np size : Nat) : Read ConstDef := do
+  let id ← idBelow nr
+  let ty ← idBelow types.length
+  let init ← function {types} 0 size
+  guard (init.id = id ∧ init.result = ty ∧ init.solved none)
+  let root ← opt (idBelow np)
+  let blob ← opt digest
+  let baked ← opt do
     match ← tag 3 with
     | 0 =>
-      let n ← uint
-      if blob.isNone && root.all (· == n) && (nth plain ty).getD false then
-        return (nth pool n).getD Baked.unsupported
-    | 1 => skip (tag 15); ids 1; maybe
-    | _ => string
-    return Baked.unsupported
-  return ⟨id,ty,row.getD .unsupported⟩
+      let n ← idBelow np
+      guard (root.all (· == n))
+      return ConstValue.value n
+    | 1 => return .trap (← tag 15) (← idBelow nr) (← opt uint)
+    | _ => return .failed (← string)
+  return ⟨id,ty,init,root,blob,baked⟩
 
-def names := skip (vector (ids 1 *> string))
+def ConstDef.summary (pool : Pool) (c : ConstDef) : Constant :=
+  ⟨c.id,c.ty,do
+    let some (.value root) := c.baked | none
+    guard (c.blob.isNone && c.root.all (· == root))
+    pool.compile root c.ty⟩
 
-def abiParam : Read Unit := do
-  string
-  match ← tag 5 with
-  | 0 | 3 => skip (tag 11)
-  | 2 => ids 1
-  | 4 => ids 1; flag
-  | _ => pure ()
+structure Module where
+  target : Bytes
+  abi : EntryAbi
+  arenaCapacity : Nat
+  entry : Nat
+  usesArena : Bool
+  usesProcess : Bool
+  strings : List Bytes
+  refs : List Reference
+  types : List Kind
+  pool : List ConstNode
+  structs : List StructDef
+  structOrder : List Nat
+  enums : List EnumDef
+  enumOrder : List Nat
+  consts : List ConstDef
+  constOrder : List Nat
+  frames : List FunctionFrame
+  services : List (Nat × Nat)
+  names : List Named
+  runtime : List Named
+  library : Option AbiPlan
 
-def abiOut : Read Unit := do
-  match ← tag 7 with
-  | 1 | 5 => skip (tag 11)
-  | 3 | 4 => ids 1
-  | _ => pure ()
+-- A layout digest, symbol hash and quoted lineage have different roles.
+-- Even an in-range id must denote the right kind of declaration.
+structure Bindings where
+  refs : List Reference
+  functions : List (Nat × Nat)
+  constants : List Nat
+  records : List Nat
+  enums : List (Nat × EnumDef)
 
-def abiPlan : Read Unit := do
-  string
-  skip (vector (ids 1 *> string *> string *> vector abiParam *> abiOut *> string *> string))
-  names
-  names
+def Module.bindings (m : Module) : Bindings :=
+  ⟨m.refs,m.frames.map (fun f => (f.fn.id,f.fn.params.length)),m.consts.map ConstDef.id,
+    m.structs.map StructDef.id,m.enums.map (fun e => (e.id,e))⟩
 
-structure Range where
-  id : Nat
-  first : Nat
-  stop : Nat
-  deriving DecidableEq
+def Bindings.hasFn (b : Bindings) (i : Nat) := (b.functions.lookup i).isSome
+def Bindings.hasEnum (b : Bindings) (i : Nat) := (b.enums.lookup i).isSome
+def Bindings.nominal (b : Bindings) (i : Nat) := b.records.contains i || b.hasEnum i
+def Bindings.hasRef (b : Bindings) (i : Nat) := decide (i < b.refs.length)
 
-def frameAt (size : Nat) (types : List Kind) (consts : List Constant) (compact : List Nat)
-    (droppable : List Bool) (enums : EnumLayouts) (records : RecordLayouts) (id frame : Nat) : Read (Range × Body) := do
-  let n ← count
-  let bytes ← get
-  let first := size - bytes.length
-  let stop := first+n
-  let some (p,[]) := (packedFunction types consts compact droppable enums records id frame stop).run (bytes.take n) | failure
-  set (bytes.drop n)
-  return (⟨id,first,stop⟩,p)
+def Bindings.covered (b : Bindings) (r : Reference) (i : Nat) : Bool :=
+  match r with
+  | .callee _ => b.hasFn i || b.constants.contains i
+  | .closure .. => b.hasFn i
+  | .layout _ => b.nominal i
+  | .lineage .. => true
 
--- A raw direct instruction has the full open-request semantics. Resolve
--- it only against a smaller, already closed layer of the same image.
+def Bindings.declarations (b : Bindings) : Bool :=
+  let fns := b.functions.map Prod.fst
+  let layouts := b.records ++ b.enums.map Prod.fst
+  decide ((fns ++ b.constants ++ layouts).Pairwise (· ≠ ·)) &&
+  fns.all (fun i => (nth b.refs i).any (· matches .callee _ | .closure ..)) &&
+  b.constants.all (fun i => (nth b.refs i).any (· matches .callee _)) &&
+  layouts.all (fun i => (nth b.refs i).any (· matches .layout _)) &&
+  b.refs.zipIdx.all (fun (r,i) => b.covered r i)
+
+def Kind.linked (b : Bindings) : Kind → Bool
+  | .record id => b.records.contains id
+  | .enumeration id => b.hasEnum id
+  | _ => true
+
+def ConstNode.linked (b : Bindings) : ConstNode → Bool
+  | .record id _ => b.records.contains id
+  | .enumeration id name _ => (b.enums.lookup id).any (fun e => e.variants.any (·.1 == name))
+  | _ => true
+
+def CParam.linked (b : Bindings) (nc : Nat) : CParam → Bool
+  | .structVal id => b.records.contains id
+  | .callback i | .block i _ => i < nc
+  | _ => true
+
+def CRet.linked (b : Bindings) : CRet → Bool
+  | .structVal id => b.records.contains id
+  | _ => true
+
+def CSignature.linked (b : Bindings) (s : CSignature) : Bool :=
+  s.params.all (CParam.linked b s.callbacks.length) && s.result.linked b &&
+    s.callbacks.all fun c => c.params.all (CParam.linked b 0) && c.result.linked b && c.target.all b.hasFn
+
+def Bindings.variant (b : Bindings) (id k : Nat) : Option Fields := do
+  let e ← b.enums.lookup id
+  return (← nth e.variants k).2
+
+def Operation.linked (b : Bindings) : Operation → Bool
+  | .LoadConstDef _ id | .BufLen _ (.constant id _) | .BufGet _ (.constant id _) .. =>
+    b.constants.contains id
+  | .QuoteDef _ id => (nth b.refs id).any (· matches .lineage ..)
+  | .MakeStruct _ id _ => b.records.contains id
+  | .MakeEnum _ id k _ | .ConstructRec _ id k _ => (b.variant id k).isSome
+  | .ExtractEnumTag _ id _ | .ReadRecTag _ id _ | .BufPushWithinCap _ id .. => b.hasEnum id
+  | .ExtractEnumField _ id k field _ | .TakeRec _ _ id k field =>
+    (b.variant id k).any (fun fs => field < fs.items.length)
+  -- A dangling id is malformed. A known target with a mismatched
+  -- signature is an open request, never a concrete or summarized call.
+  | .Call _ id _ => b.hasFn id
+  | .MakeFn _ id _ | .MakeStackFn _ id _ => b.hasFn id
+  | .CCall _ _ sig _ => sig.linked b
+  | .Fork (.openBox _ _ _ cleanup) | .Fork (.publish _ _ _ cleanup) => cleanup.all b.hasFn
+  | _ => true
+
+def Wired.linked (b : Bindings) (w : Wired) : Bool :=
+  b.hasRef w.key && b.hasFn w.callee && w.levels.all fun l =>
+    l.slots.all (fun (a,c) => b.hasRef a && b.hasRef c) &&
+      l.states.all (fun s => b.hasRef s.key && b.hasRef s.carrier)
+
+def Function.linked (b : Bindings) (f : Function) : Bool :=
+  f.tail.fails.all (fun e => b.hasEnum e.id && e.group.all b.hasEnum) &&
+  f.tail.services.all (Wired.linked b) && f.tail.needs.all b.hasRef &&
+  f.tail.caps.all (fun c => c.provides.all b.hasRef && c.implements.all b.hasRef) &&
+  f.tail.muts.all (fun m => b.hasFn m.1) &&
+  f.blocks.all (fun block => block.rows.all fun row => row.op.linked b)
+
+def AbiParam.linked (b : Bindings) : AbiParam → Bool
+  | .enumeration id => b.hasEnum id
+  | .handle id _ => b.nominal id
+  | _ => true
+
+def AbiOut.linked (b : Bindings) : AbiOut → Bool
+  | .enumeration id => b.hasEnum id
+  | .handle id => b.nominal id
+  | _ => true
+
+def AbiPlan.linked (b : Bindings) (p : AbiPlan) : Bool :=
+  p.handles.all (fun n => b.nominal n.1) && p.enums.all (fun n => b.hasEnum n.1) &&
+    p.exports.all fun e => b.hasFn e.key && e.params.all (fun p => p.2.linked b) && e.result.linked b
+
+def orderedIds (decls order : List Nat) : Bool :=
+  decls.length == order.length && decide (order.Pairwise (· ≠ ·)) && order.all decls.contains
+
+def Function.slotCount (f : Function) := f.slots.length * f.blocks.length
+
+def Module.linked (m : Module) : Bool :=
+  let b := m.bindings
+  b.declarations && b.hasFn m.entry && (nth m.refs m.entry).any (· matches .callee _) &&
+    orderedIds b.records m.structOrder && orderedIds (b.enums.map Prod.fst) m.enumOrder &&
+    orderedIds b.constants m.constOrder &&
+    m.types.all (Kind.linked b) && m.pool.all (ConstNode.linked b) &&
+    m.enums.all (fun e => e.group.all b.hasEnum) &&
+    m.consts.all (fun c => c.init.linked b) &&
+    m.frames.all (fun f => f.effects.isSome && f.fn.linked b) &&
+    m.services.all (fun (s,i) => b.hasRef s && b.hasRef i) &&
+    m.names.all (fun n => b.hasRef n.1) && m.runtime.all (fun n => b.hasFn n.1) &&
+    (m.abi == .library) == m.library.isSome && m.library.all (AbiPlan.linked b) &&
+    (m.consts.map (·.init.slotCount)).sum + (m.frames.map (·.fn.slotCount)).sum ≤ maxWireBytes
+
+def header : Read Unit := [66,73,82,1,33].forM expect
+
+def envelope : Read Module := do
+  let size := (← get).length
+  header
+  let platform ← string
+  guard (!platform.isEmpty)
+  let abi ← entryAbi
+  let capacity ← u64
+  expect 0 -- unchecked_bounds cannot supply its own authorization
+  let entry ← uint
+  let arena ← bit
+  let process ← bit
+  let strings ← vector string
+  let refs ← vector reference
+  let types ← typeTable
+  let pool ← (List.range (← count)).mapM constNode
+  let structs ← vector (structDef types.length)
+  let structOrder ← vector uint
+  let enums ← vector (enumDef types.length)
+  let enumOrder ← vector uint
+  let consts ← vector (constDef types refs.length pool.length size)
+  let constOrder ← vector uint
+  let defs ← vector (idBelow refs.length)
+  guard ((← count) = defs.length)
+  let decls := nominals types structs enums
+  let plain := if pool.isEmpty then [] else plainTypes types decls
+  let tables : Tables := {
+    types, consts := consts.map (ConstDef.summary ⟨types,structs,plain,pool⟩)
+    compact := compactIds types structs enums, droppable := plainTypes types decls true
+    enums := enums.filterMap EnumDef.layout, records := structs.filterMap (StructDef.layout types) }
+  let frames ← defs.zipIdx.mapM fun (id,j) => frameAt size tables id j
+  let services ← vector do return (← uint,← uint)
+  return ⟨platform,abi,capacity,entry,arena,process,strings,refs,types,pool,structs,structOrder,
+    enums,enumOrder,consts,constOrder,frames,services,← names,← names,← opt abiPlan⟩
+
+def decodeModule (bytes : Bytes) : Option Module := do
+  let m ← readExact maxWireBytes envelope bytes
+  if m.linked then some m else none
+
+def Module.linkCall (m : Module) (l : Layout) (dst g : Nat) (args : List Argument) (bytes : Bytes) :
+    Option Action := do
+  let some (.callee _) := nth m.refs g | none
+  let f ← m.frames.find? (fun frame => frame.fn.id == g)
+  f.fn.call l dst args bytes
+
+def Module.lower (m : Module) (l : Layout) (row : Row) : Instruction :=
+  let i := row.instruction
+  match row.op,row.ownership,i.action with
+  | .Call dst g args,none,.effect bytes =>
+    {i with action := (m.linkCall l dst g args bytes).getD i.action}
+  | _,_,_ => i
+
+def Module.bodies (m : Module) : List Body :=
+  let t : Tables := {
+    types := m.types, enums := m.enums.filterMap EnumDef.layout
+    records := m.structs.filterMap (StructDef.layout m.types), compact := compactIds m.types m.structs m.enums }
+  m.frames.map fun f => f.fn.body t (m.lower (f.fn.layout t))
+
+-- Summary projection is separate from the concrete machine. Resolve
+-- a linked call only against a smaller, already closed layer.
 -- In the absence of independent guard proofs only guard-free bodies can
 -- enter that layer. In particular a stock Proved tag is insufficient.
 abbrev Summaries := List (Nat × Nat)
 
 def resolveCall (known : Summaries) (i : Instruction) : Instruction :=
   match i.action with
-  | .direct d width g n _ =>
-    if known.lookup g = some n then {i with action := .pureOpaque d width} else i
+  | .direct d width g args _ =>
+    if known.lookup g = some args.length then {i with action := .pureOpaque d width} else i
   | _ => i
 
 def supported (known : Summaries) (i : Instruction) : Bool :=
   match i.action with
-  | .direct _ _ g n _ => decide (known.lookup g = some n)
-  | .effect .. | .variantRead .. | .borrow .. | .trap .. | .interrupt | .guard _ (.indexMax _) => false
+  | .direct _ _ g args _ => decide (known.lookup g = some args.length)
+  | .simd _ t op _ => t.valid op && i.fields.isEmpty
+  | .effect .. | .variantRead .. | .borrow .. | .resize .. | .trap .. | .interrupt
+  | .guard _ (.indexMax _) => false
   | _ => true
 
 def Body.closed (b : Body) (known : Summaries) : Bool :=
@@ -407,8 +297,8 @@ def closeCalls (bodies : List Body) : Nat → Summaries
 theorem call_layer (mem : (g,n) ∈ closeCalls bodies (fuel+1)) :
     ∃ b ∈ bodies, b.id = g ∧ b.readArity = some n ∧ b.closed (closeCalls bodies fuel) ∧
       (∀ k i, (k,i) ∈ b.code → ∀ c mode, i.action ≠ .guard c mode) ∧
-      (∀ k i, (k,i) ∈ b.code → ∀ d w id arity bytes, i.action = .direct d w id arity bytes →
-        (closeCalls bodies fuel).lookup id = some arity) := by
+      (∀ k i, (k,i) ∈ b.code → ∀ d w id args bytes, i.action = .direct d w id args bytes →
+        (closeCalls bodies fuel).lookup id = some args.length) := by
   obtain ⟨b,hb,eq⟩ := List.mem_filterMap.mp mem
   unfold Body.summary at eq
   split at eq
@@ -422,15 +312,15 @@ theorem call_layer (mem : (g,n) ∈ closeCalls bodies (fuel+1)) :
           List.any_eq_true.mpr ⟨(k,i),hi,by simp [guard]⟩
         rw [h] at noGuard
         contradiction
-      · intro k i hi d w id arity bytes call
+      · intro k i hi d w id args bytes call
         have h := List.all_eq_true.mp (Bool.and_eq_true_iff.mp ok).2 (k,i) hi
         change supported _ i = true at h
         simp only [supported,call] at h
         exact of_decide_eq_true h
   · contradiction
 
-theorem call_refused (absent : known.lookup g ≠ some n) :
-    (resolveCall known {action := .direct d w g n bytes}).action = .direct d w g n bytes := by
+theorem call_refused {args : List Binding} (absent : known.lookup g ≠ some args.length) :
+    (resolveCall known {action := .direct d w g args bytes}).action = .direct d w g args bytes := by
   simp [resolveCall,absent]
 
 -- Only walk edges reachable from the selected root. A missing body
@@ -459,52 +349,23 @@ structure Image where
   enumInput : Option EnumInput
   deriving DecidableEq
 
-def envelope : Read Image := do
-  let size := (← get).length
-  [66,73,82,1,33].forM expect
-  let platform ← vector byte
-  let abi ← tag 3
-  skip u64
-  expect 0 -- unchecked_bounds cannot supply its own authorization
-  let entry ← uint
-  flag
-  flag
-  skip (vector string)
-  let refs ← vector reference
-  let types ← vector typeNode
-  let pool ← vector baked
-  let structs ← vector (structDef types)
-  numbers
-  let enums ← vector (enumDef types)
-  numbers
-  let rows := structs.map Prod.fst ++ enums.map Prod.fst
-  let records := structs.filterMap Prod.snd
-  let layouts := enums.filterMap Prod.snd
-  let compact := (rows.filter Prod.snd).map (fun r => r.1.1)
-  let plain := if pool.isEmpty then [] else plainTypes types (rows.map Prod.fst)
-  let droppable := plainTypes types (rows.map Prod.fst) true
-  let consts ← vector (constDef types plain pool size)
-  numbers
-  let defs ← vector (idBelow refs.length)
-  guard (defs.Pairwise (· ≠ ·))
-  guard ((← count) = defs.length)
-  let frames ← defs.zipIdx.mapM fun (id,j) => frameAt size types consts compact droppable layouts records id j
-  skip (vector (ids 2))
-  names
-  names
-  skip (opt abiPlan)
-  let bodies := frames.map Prod.snd
-  let eligible := (descendants bodies entry).filter (fun b => (nth refs b.id).getD false)
-  let known := closeCalls eligible eligible.length
-  let code := bodies.flatMap fun b =>
-    if b.id = entry || eligible.any (fun x => x.id == b.id) then
-      b.code.map fun (k,i) => (k,resolveCall known i)
-    else b.code
-  let input := (bodies.find? (fun b => b.id == entry)).bind Body.enumInput
-  return ⟨platform,abi,entry,frames.map Prod.fst,code,input⟩
+def Module.eligible (m : Module) : List Body :=
+  (descendants m.bodies m.entry).filter (fun b => (nth m.refs b.id).any (· matches .callee _))
 
-def decode (bytes : List Nat) : Option Image := do
-  let (p,[]) ← envelope.run bytes | none
-  return p
+def Module.image (m : Module) : Image :=
+  let bodies := m.bodies
+  let input := (bodies.find? (fun b => b.id == m.entry)).bind Body.enumInput
+  ⟨m.target,m.abi.ctorIdx,m.entry,m.frames.map FunctionFrame.range,bodies.flatMap Body.code,input⟩
+
+def decode (bytes : Bytes) : Option Image := (decodeModule bytes).map Module.image
+
+theorem decode_linked (ok : decode bytes = some image) :
+    ∃ m, readExact maxWireBytes envelope bytes = some m ∧ m.linked ∧ m.image = image := by
+  obtain ⟨m,h,rfl⟩ := Option.map_eq_some_iff.mp ok
+  unfold decodeModule at h
+  obtain ⟨a,ha,eq⟩ := Option.bind_eq_some_iff.mp h
+  split at eq
+  · next valid => exact ⟨a,ha,valid,congrArg Module.image (Option.some.inj eq)⟩
+  · contradiction
 
 end Oath.BIR.Generic.V31

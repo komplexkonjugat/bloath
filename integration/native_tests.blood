@@ -40,7 +40,7 @@ priv fn cases_for(w: u64) -> Vec<(u64,u64)> {
 
 @timeout(secs: 240)
 test "stock and marked native midpoints match widened arithmetic and trap on invalid inputs" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let src = std.sys.Fs.read_text("examples/midpoint.blood")?
     let plain = src.replace("@oath\n","")
     let digests: Vec<str> = []
@@ -89,7 +89,7 @@ fn main() -> u8 needs { std.sys.Env } {
 
 @timeout(secs: 240)
 test "native scan finds the first true flag in every array with marked and stock Blood" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let src = std.sys.Fs.read_text("examples/first.blood")?
     let plain = src.replace("@oath\n","")
     let digests: Vec<str> = []
@@ -110,7 +110,9 @@ test "native scan finds the first true flag in every array with marked and stock
         assert digest.len == 64
         digests.push(digest.clone())
         let cold = report(exe,dir,["replay",".","example.first","first.ocp","--dump"],0)?
-        assert cold.get("proof")? == r.get("proof")? && (cold.get("goals")?.as_str() ?? "").contains("Progress(")
+        let goals = cold.get("goals")?.as_str() ?? ""
+        assert cold.get("proof")? == r.get("proof")? && goals.contains("visits(Nat,")
+        assert goals.contains("FirstHit(8,") && goals.contains("Exact(True,") && goals.contains("Live(True,")
         if tool != "blood" {
             let batch = report(exe,dir,["prove",".","--cache","cache","--budget","0"],0)?
             assert batch.len() == 1 && batch.at(0)?.get("cached")?.as_bool() == .Some(true)

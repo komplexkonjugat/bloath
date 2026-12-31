@@ -1,0 +1,156 @@
+/// A completion names the frozen key and both linked images. Even an
+/// exact match carries no claim about source or machine-code semantics.
+namespace oath
+
+@derive(std.Json)
+struct TranslationArtifact {
+    role: str
+    file: str
+    sha256: str
+    mode: u32
+}
+
+@derive(std.Json)
+struct ReleaseDigest {
+    unit: str
+    target: str
+    original_sha256: str
+    candidate_sha256: str
+}
+
+@derive(std.Json)
+struct TranslationCompletion {
+    version: u64 = 1
+    key_sha256: str
+    target: str
+    profile: str
+    releases: Vec<ReleaseDigest>
+    route: str = "LLVM"
+    baseline: TranslationArtifact
+    artifact: TranslationArtifact
+    translation: str = "UNKNOWN"
+}
+
+// Only the checked native ThinLTO profile takes bitcode as linker input.
+// The final image must still be a Linux shared object.
+fn translation_object(target: str, raw: [u8], thin: bool = false) -> bool {
+    if thin {
+        return target == GROUND_NATIVE && raw.len > 4 && std.bytes.eq(raw[0..4],[66u8,67u8,192u8,222u8])
+    }
+    if target == "wasm32-unknown-unknown" { return translation_image(target,raw) }
+    target == "x86_64-unknown-linux-gnu" && raw.len >= 64 &&
+        std.bytes.eq(raw[0..7],[127u8,69u8,76u8,70u8,2u8,1u8,1u8]) &&
+        std.bytes.eq(raw[16..20],[1u8,0u8,62u8,0u8])
+}
+
+// Profile discrimination only. The stock link kind, flags and input
+// closure are checked separately. Do not treat a PIE as a shared library.
+fn translation_image(target: str, raw: [u8]) -> bool {
+    if target == "wasm32-unknown-unknown" {
+        return raw.len >= 8 && std.bytes.eq(raw[0..8],[0u8,97u8,115u8,109u8,1u8,0u8,0u8,0u8])
+    }
+    if target != "x86_64-unknown-linux-gnu" || raw.len < 64 ||
+       !std.bytes.eq(raw[0..7],[127u8,69u8,76u8,70u8,2u8,1u8,1u8]) ||
+       !std.bytes.eq(raw[16..24],[3u8,0u8,62u8,0u8,1u8,0u8,0u8,0u8]) ||
+       raw[32] != 64 || raw[54] != 56 || raw[55] != 0 { return false }
+    for i in 24..40 { if i != 32 && raw[i] != 0 { return false } }
+    let n = raw[56].to_u64()+256*raw[57].to_u64()
+    if n == 0 || 64+56*n > raw.len { return false }
+    let dynamic = false
+    for i in 0..n {
+        let p = 64+56*i
+        if std.bytes.eq(raw[p..p+4],[3u8,0u8,0u8,0u8]) { return false }
+        if std.bytes.eq(raw[p..p+4],[2u8,0u8,0u8,0u8]) { dynamic = true }
+    }
+    dynamic
+}
+
+priv fn translation_artifact(dir: str, target: str, role: str, stamp: blood.emit.OutputFileStamp)
+    -> TranslationArtifact needs { std.sys.Fs } fails { Problem }
+{
+    let ext = if target == "wasm32-unknown-unknown" { "wasm" } else { "so" }
+    let file = "$role.$ext"
+    let path = "$dir/$file"
+    let bad = Problem { why: "missing, changed or wrong-profile $role translation image" }
+    let raw = std.sys.Fs.read_regular_bounded(path,64*1024*1024) ?? fail bad
+    if stamp.path != path || !stamp.digest.eq(blood.digest(blood.emit.dev_output_file_domain(),raw.view_of())) ||
+       !translation_image(target,raw.view_of()) { fail bad }
+    TranslationArtifact { role: role.clone(), file, sha256: sha(raw.view_of()), mode: stamp.mode }
+}
+
+fn TranslationKey.document(k: TranslationKey) -> str { "${std.json.encode(k)}\n" }
+
+fn TranslationKey.complete(k: TranslationKey, baseline: TranslationArtifact, artifact: TranslationArtifact)
+    -> TranslationCompletion
+{
+    let releases: Vec<ReleaseDigest> = []
+    for l in k.leaves {
+        releases.push(ReleaseDigest { unit: l.unit.clone(), target: l.release.target.clone(),
+            original_sha256: l.release.original_sha256.clone(), candidate_sha256: l.release.candidate_sha256.clone() })
+    }
+    TranslationCompletion { key_sha256: sha(k.document()), target: k.target.clone(), profile: k.profile.clone(),
+        releases, baseline: baseline.clone(), artifact: artifact.clone() }
+}
+
+// The consumer supplies k and observed artifacts independently. Compare
+// the complete canonical documents. No path, role, digest or exemption
+// is taken from a staged sidecar.
+fn TranslationKey.join(k: TranslationKey, baseline: TranslationArtifact, artifact: TranslationArtifact,
+                       key: [u8], receipt: [u8]) fails { Problem } {
+    let bad = Problem { why: "translation key or completion differs from the checked emission" }
+    if k.leaves.len() == 0 || k.exports.len() == 0 || k.sources.len() == 0 ||
+       k.profile != translation_profile(k.target,k.flags)? || baseline.role != "baseline" || artifact.role != "optimized" {
+        fail bad
+    }
+    let units = Set.new<str>()
+    for leaf in k.leaves {
+        if leaf.release.target != k.target || !units.insert(leaf.unit.clone()) { fail bad }
+    }
+    if !std.bytes.eq(key,k.document()) || !std.bytes.eq(receipt,"${std.json.encode(k.complete(baseline,artifact))}\n") {
+        fail bad
+    }
+}
+
+priv fn staged_bytes(dir: str, file: str, len: u64) -> std.bytes.Bytes needs { std.sys.Fs } fails { Problem } {
+    let path = "$dir/$file"
+    let bad = Problem { why: "missing or changed translation file: $file" }
+    let st = std.sys.Fs.lstat(path) ?? fail bad
+    if !(st.kind is .File) || st.nlink != 1 || st.len != len { fail bad }
+    std.sys.Fs.read_regular_bounded(path,len) ?? fail bad
+}
+
+struct TranslationCapture { key: str, receipt: str, report: TranslationReport }
+
+fn FrozenTranslation.stage(frozen: FrozenTranslation, dir: str, images: Vec<blood.emit.OutputReceipt>)
+    -> TranslationCapture needs { std.sys.Fs } fails { Problem }
+{
+    let bad = Problem { why: "cannot stage translation inputs" }
+    let k = frozen.key
+    if images.len() != 2 || frozen.files.len() != 4*k.leaves.len() { fail bad }
+    let a = translation_artifact(dir,k.target,"baseline",images[0].primary)?
+    let b = translation_artifact(dir,k.target,"optimized",images[1].primary)?
+    let key = k.document()
+    let receipt = "${std.json.encode(k.complete(a,b))}\n"
+    for f in frozen.files {
+        std.sys.Fs.write_atomic("$dir/${f.name}",f.bytes.view_of()) ?? fail bad
+    }
+    std.sys.Fs.write_atomic("$dir/translation-key.json",key) ?? fail bad
+    std.sys.Fs.write_atomic("$dir/translation.json",receipt) ?? fail bad
+    for f in frozen.files {
+        let bytes = staged_bytes(dir,f.name,f.bytes.len())?
+        if !std.bytes.eq(bytes.view_of(),f.bytes.view_of()) { fail bad }
+    }
+    let actual = staged_bytes(dir,"translation-key.json",key.len)?
+    let completion = staged_bytes(dir,"translation.json",receipt.len)?
+    k.join(a,b,actual.view_of(),completion.view_of())?
+    let row = GroundTarget { target: k.target.clone(), route: "llvm", key_sha256: sha(key),
+                              artifact_sha256: b.sha256.clone() }
+    for leaf in k.leaves {
+        row.leaves.push(GroundLeaf { function: leaf.function.clone(), symbol: leaf.symbol.clone(), entry: leaf.symbol.clone(),
+            authorization: leaf.authorization.clone(), edits: leaf.release.batch.len(),
+            original_sha256: leaf.verified.original_sha256.clone(), candidate_sha256: leaf.verified.candidate_sha256.clone(),
+            release_sha256: leaf.release.original_sha256.clone(), optimized_sha256: leaf.release.candidate_sha256.clone() })
+    }
+    row.finish("capture only; independent replay was not requested")
+    TranslationCapture { key: row.key_sha256.clone(), receipt: sha(receipt), report: TranslationReport { targets: [move row] } }
+}

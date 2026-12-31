@@ -5,12 +5,39 @@ import Checks.Graph
 import Checks.Calls
 import Checks.Owned
 import Checks.Words
-import Checks.PrimeTests
+import Checks.BoundedCases
 import Checks.Immutable
 import Checks.SearchTests
 import Checks.DifferenceTests
 import Checks.Optimization
 import Checks.Multisite
+import Checks.Scalars
+import Checks.SourceScalar
+import Checks.SourceControl
+import Checks.SourceNumeric
+import Checks.SourceAggregate
+import Checks.SourceCompose
+import Checks.SourceEvaluation
+import Checks.Arrays
+import Checks.Storage
+import Checks.Aggregates
+import Checks.CallStack
+import Checks.Floats
+import Checks.Simd
+import Checks.CertificateTests
+import Checks.LoopCertificateTests
+import Checks.SafetyTests
+import Checks.Envelopes
+import Checks.WasmLLVMOptimizedTests
+import Checks.ScalarExecution
+import Checks.WasmInstructions
+import Checks.X64TrapCodes
+import Checks.X64Instructions
+import Checks.WasmFallbackTests
+import Checks.X64ReplayExec
+import Checks.WasmReplayTests
+import Checks.Acceptance
+import Checks.AcceptanceGates
 import Checks.Direct
 import Oath.Examples
 
@@ -172,10 +199,12 @@ private def corpus (r : Runner) (dir : System.FilePath) : IO Unit := do
           "term does not inhabit the declared type"
       r.raw s!"{name}: missing witness" false m ps.dropLast
     if name == "first" then
-      require name (m.length == 150 && ps.length == 95 &&
-        m[146]?.any (fun d => d.name == "visit" && d.definition.isSome) &&
-        m[147]?.any (fun d => d.name == "progress" && d.definition.isNone))
-      for i in [91,92,93,94] do
+      require name (m.length == 234 && ps.length == 168 && cost == 400667 &&
+        m[203]?.any (fun d => d.name == "visits" && d.definition.isSome) &&
+        m[220]?.any (fun d => d.name == "FirstHit" && d.definition.isSome) &&
+        m[232]?.any (fun d => d.name.startsWith "entry_" && d.definition.isNone) &&
+        m[233]?.any (fun d => d.name.startsWith "live_" && d.definition.isNone))
+      for i in [153,165,166,167] do
         r.raw s!"scan: invalid proof {i}" false m (ps.set i [.con .zero]) false
           "term does not inhabit the declared type"
       r.raw "scan: missing witness" false m ps.dropLast
@@ -216,7 +245,7 @@ private def corpus (r : Runner) (dir : System.FilePath) : IO Unit := do
   IO.println "Rejected 13 mistaken claims with matching subject and checksum"
 
 def main (args : List String) : IO Unit := IO.FS.withTempDir fun dir => do
-  if args.length > 2 then throw (IO.userError "usage: oath-tests [PROOFS_DIR [BLOOD_OATH]]")
+  if args.length > 2 then throw (IO.userError "usage: oath-tests [PROOFS_DIR [BLOATH]]")
   let bin := (← IO.appPath).parent.getD "." / "oath-replay"
   let r : Runner := ⟨dir,args[1]?.map fun cmd => (bin.toString,cmd),← IO.mkRef 0⟩
   rawTests r
@@ -224,16 +253,44 @@ def main (args : List String) : IO Unit := IO.FS.withTempDir fun dir => do
   conversion r
   framing r
   graphTests r
+  Envelopes.tests
+  Checks.Wasm.Optimized.tests
+  ScalarExecution.tests
+  Checks.Wasm.Instructions.tests
+  X64TrapCodes.tests
+  X64Instructions.tests
+  Checks.Wasm.Fallback.tests args[1]?
+  X64ReplayExec.tests
+  Checks.Wasm.Replay.tests args[1]?
+  Checks.Acceptance.tests args[1]?
+  Checks.AcceptanceGates.tests args[1]? bin
   Multisite.tests
+  Scalars.tests
+  Checks.Source.ScalarTests.tests
+  Checks.Source.ControlTests.tests
+  Checks.Source.NumericTests.tests
+  Checks.Source.AggregateTests.tests
+  Checks.Source.ComposeTests.tests
+  Checks.Source.Evaluation.tests
+  SafetyPlans.tests r
+  Arrays.tests
+  Storage.tests
+  Aggregates.tests faultBytes
+  CallStack.tests faultBytes
+  Floats.tests faultBytes
+  Simd.tests faultBytes
   if let some path := args.head? then
+    Arrays.distribution path
     corpus r path
     graphCorpus r path
     scalarTests r path
+    Certificates.tests r path
+    LoopCertificates.tests r path
     loopTests r path
-    callTests r path
+    CallCertificates.tests r path
     Owned.tests r path
     WordCases.tests r path
-    Primes.tests r path
+    BoundedCases.tests r path
     Views.immutableTests r path
     Search.tests r path
     Difference.tests r path

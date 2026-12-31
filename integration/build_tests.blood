@@ -43,7 +43,7 @@ test "distribution round trips and GNU tar reproduces bytes after timestamps cha
     let temp = std.r#test.TempDir.with_prefix("oath-tar")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let stage = temp.path()
-    let root = "$stage/blood-oath"
+    let root = "$stage/bloath"
     std.sys.Fs.make_dir_all(root)?
     std.sys.Fs.write_atomic("$root/example", "same contents")?
     create_archive(stage, "$stage/a.tar.gz")?
@@ -67,7 +67,7 @@ test "distribution proof and replay require the bundled standard library" provid
     let temp = std.r#test.TempDir.with_prefix("oath-dist")?
     let stage = temp.path()
     defer std.r#test.TempDir.close_quiet(move temp)
-    let producer = "$stage/blood-oath"
+    let producer = "$stage/bloath"
     let bin = "$producer/bin"
     std.sys.Fs.make_dir_all(bin)?
     for entry in std.fs_ops.walk_dir(OUTPUT)? {
@@ -79,7 +79,7 @@ test "distribution proof and replay require the bundled standard library" provid
     }
 
     // Both verification processes must succeed despite an unusable host override.
-    let root = "$stage/unpacked/blood-oath"
+    let root = "$stage/unpacked/bloath"
     let invalid = std.sys.Env.snapshot().set("BLOOD_STD_STORE", "$stage/missing")?
     provide { std.sys.Env.Fixed(move invalid) } {
         if std.sys.Fs.exists("$OUTPUT/proofs")? {
@@ -99,8 +99,8 @@ test "distribution proof and replay require the bundled standard library" provid
             require_same_package("$root/bin",bin)?
             require_same_package("$root/proofs","$OUTPUT/proofs")?
             let guide = std.sys.Fs.read_text("$root/README.md")?
-            assert guide.contains("archive=blood-oath-$expected-blood-$RELEASE-x86_64-unknown-linux-gnu.tar.gz\n")
-            assert guide.contains("Blood Oath `$expected`")
+            assert guide.contains("archive=bloath-$expected-blood-$RELEASE-x86_64-unknown-linux-gnu.tar.gz\n")
+            assert guide.contains("BlOath `$expected`")
             assert fresh == std.sys.Fs.read_text("$root/midpoint.json")?
             let replay = bundled_command(root, ["replay","examples","example.midpoint","proofs/midpoint.ocp","--json"])?
             assert replay.env == .Some(["PATH=/nonexistent"])
@@ -184,7 +184,7 @@ test "distribution proof and replay require the bundled standard library" provid
         assert json.get("bir")?.as_str() == .Some(digest)
     }
     let accepted = std.sys.Fs.read_text("$root/double.json")?
-    assert std.json.Value.parse(accepted)?.get("claim")?.as_str() == .Some(DOUBLE_CLAIM)
+    assert std.json.Value.parse(accepted)?.get("oath_hash")?.as_str() == .Some(DOUBLE_CLAIM)
     for file in ["bounds","double","induction","repeated","divide","bisection","parts","bisect","split"] {
         std.sys.Fs.remove("$root/examples/oaths/$file.proof")?
     }

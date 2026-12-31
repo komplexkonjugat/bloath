@@ -1,0 +1,65 @@
+namespace walk
+
+@export("peek")
+pub fn peek(xs: [u32], i: u32) -> u32 {
+    xs[i.to_u64()]
+}
+
+@export("mix")
+pub fn mix(n: u32) -> u32 {
+    let i = 0u32
+    let a = 0u32
+    while i < n {
+        if a == 101u32 { break }
+        a = a.wrapping_mul(5u32) ^ i
+        i += 1
+    }
+    a
+}
+
+@export("lower")
+pub fn lower(xs: [u32], key: u32) -> u32 {
+    let lo = 0u32
+    let hi = xs.len.to_u32()
+    while lo < hi {
+        let mid = (lo & hi) + ((lo ^ hi) >> 1u32)
+        if xs[mid.to_u64()] < key { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+@export("mark")
+pub fn mark(n: u32, at: u32) -> u8 requires n <= 256 && at < 256 {
+    let a = [0u8; 256]
+    let i = 0u32
+    while i < n {
+        if a[at.to_u64()] > 0 { break }
+        a[i.to_u64()] = i.to_u8()
+        i += 1
+    }
+    a[at.to_u64()]
+}
+
+@export("pack")
+pub fn pack(n: u32, at: u32) -> u8 requires n <= 2048 && at < 256 {
+    let a = [0u8; 256]
+    let i = 0u32
+    while i < n {
+        if a[at.to_u64()] > 0 { break }
+        a[i.to_u64() / 8] = a[i.to_u64() / 8] | (1u8 << (i.to_u64() % 8).to_u8())
+        i += 1
+    }
+    a[at.to_u64()]
+}
+
+@export("scan")
+pub fn scan(xs: [u32]) -> u32 {
+    let i = 0u32
+    let a = 0u32
+    while i < xs.len.to_u32() {
+        if a == 101u32 { break }
+        a = a.wrapping_mul(5u32) ^ xs[i.to_u64()]
+        i += 1
+    }
+    a
+}

@@ -5,7 +5,7 @@ namespace integration
 test "a private Boolean function has the same verification root alone, in a batch and through its pin" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-private")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let src = "namespace bits
@@ -57,7 +57,7 @@ test "a private Boolean function has the same verification root alone, in a batc
 test "misplaced markers name the member and container even when Blood refuses the import" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-placement")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -88,7 +88,7 @@ test "misplaced markers name the member and container even when Blood refuses th
 test "a multi-package diagnostic uses the selected unit and a proof still needs the full link" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-unit")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -133,7 +133,7 @@ test "a multi-package diagnostic uses the selected unit and a proof still needs 
 test "unchecked helpers never close a caller or preserve a stale Vec index" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-callees")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -182,7 +182,7 @@ test "unchecked helpers never close a caller or preserve a stale Vec index" prov
 test "SIMD memory checks report the full span in bytes or elements at the open site" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-lanes")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -217,7 +217,7 @@ test "SIMD memory checks report the full span in bytes or elements at the open s
 test "stock bounds on unsupported elements retain the open read and write sites" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-elements")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -236,7 +236,8 @@ test "stock bounds on unsupported elements retain the open read and write sites"
         assert s.get("checked")?.len() == 0 && s.get("inferred")?.len() == 0
         for (i,op) in [(0u64,"BufGet"),(1u64,"BufSet")] {
             assert open.at(i)?.get("operation")?.as_str() == .Some(op.clone())
-            assert open.at(i)?.get("site")? == stock.at(i)?
+            assert open.at(i)?.get("site")? == stock.at(i)?.get("site")?
+            assert stock.at(i)?.get("obligation")?.as_str() == .Some("index < length")
         }
         assert goals.at(0)?.get("site")? == open.at(2)?.get("site")?
         assert goals.at(0)?.get("at")?.get("expression")?.as_str() == .Some("v[v.len()]")
@@ -247,7 +248,7 @@ test "stock bounds on unsupported elements retain the open read and write sites"
 test "slice goals keep the source range and string boundary checks" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-windows")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -277,7 +278,7 @@ test "slice goals keep the source range and string boundary checks" provide {
 test "a checked index inside a call stays visible at the argument use" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-argument")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -306,14 +307,14 @@ test "a checked index inside a call stays visible at the argument use" provide {
     assert s.get("inferred")?.len() == 0 && s.get("remaining")?.len() == 0
     let open = s.get("open_sites")?
     assert open.len() == 1 && open.at(0)?.get("operation")?.as_str() == .Some("Call")
-    assert s.get("stock_only")?.len() == 1 && s.get("stock_only")?.at(0)? == open.at(0)?.get("site")?
+    assert s.get("stock_only")?.len() == 1 && s.get("stock_only")?.at(0)?.get("site")? == open.at(0)?.get("site")?
 }
 
 @timeout(secs: 120)
 test "safety reports distinguish mutable sequences and list a repeated trap once" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-inout")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -338,7 +339,7 @@ test "safety reports distinguish mutable sequences and list a repeated trap once
 test "the false edge of a length mismatch proves exactly the first eight slice reads" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-length")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -368,7 +369,7 @@ test "the false edge of a length mismatch proves exactly the first eight slice r
 test "generic markers are refused before specialization and compiler errors retain diagnostics" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-generic")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -404,7 +405,7 @@ test "generic markers are refused before specialization and compiler errors reta
 test "a pinned project checks a rewrite, replays both outcomes and preserves the last good binary" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-pinned")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -415,10 +416,16 @@ test "a pinned project checks a rewrite, replays both outcomes and preserves the
     std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"work\", entry: \"work.main\" }")?
     std.sys.Fs.write_atomic(file,src)?
     let pin = report(exe,dir,["pin",".","work.twice"],0)?
+    assert report(exe,dir,["pin",".","--hash-only"],0)? == pin
     let lock = std.sys.Fs.read_text("$dir/oath.lock")?
     let entry = std.json.Value.parse(lock)?.get("entries")?.at(0)?
     assert entry.get("function")?.as_str() == .Some("work.twice")
     assert entry.get("signature")? == pin && entry.get("baseline")?.at(0)?.get("text")?.as_str() == .Some(src.clone())
+    let hash = pin.get("oath_hash")?.as_str() ?? ""
+    let same = report(exe,dir,["equiv",".","twice",".","twice","--expect-oath",hash.clone()],0)?
+    assert same.get("reference")?.get("file")?.as_str() == .Some("oath.lock")
+    let _ = invoke(exe,dir,["equiv",".","twice",".","twice","--expect-oath",hash.clone(),"--witness","1"],2)?
+    assert std.sys.Fs.read_text(file)? == src && !std.sys.Fs.exists("$dir/work")?
     let improved = src.replace("x + x","2 * x")
     std.sys.Fs.write_atomic(file,improved)?
     assert invoke(exe,dir,["goals"],0)?.stdout.contains("EqualRuns")
@@ -428,7 +435,14 @@ test "a pinned project checks a rewrite, replays both outcomes and preserves the
     assert hit.get("cached")?.as_bool() == .Some(true) && hit.get("graph")? == fresh.get("graph")?
     let replay = report(exe,dir,["replay",".","work.twice","ok.ogp"],0)?
     assert replay.get("evidence_id")? == fresh.get("evidence_id")?
-    let _ = invoke(exe,dir,["check","oath.lock"],0)?
+    let checked = report(exe,dir,["check","oath.lock"],0)?.at(0)?
+    assert fresh.get("subject")? != same.get("subject")?
+    for r in [hit,replay,checked] {
+        for field in ["subject","implementation","reference","oath_hash","witness"] {
+            assert r.get(field)? == fresh.get(field)?
+        }
+    }
+    assert std.sys.Fs.read_text(file)? == improved && std.sys.Fs.read_text("$dir/oath.lock")? == lock
     assert !std.sys.Fs.exists("$dir/work")?
     let built = invoke(exe,dir,["build","--explain"],0)?
     assert built.stdout.contains("pinned by oath.lock") && built.stdout.contains("work.twice")
@@ -436,7 +450,6 @@ test "a pinned project checks a rewrite, replays both outcomes and preserves the
     let binary = std.sys.Fs.read("$dir/work")?
     let _ = invoke(exe,dir,["refute",".","work.twice"],2)?
     assert !std.sys.Fs.exists("$dir/work.twice.ocv")?
-    let hash = pin.get("oath_hash")?.as_str() ?? ""
     let _ = invoke(exe,dir,["prove",".","work.twice","--expect-oath",hash.clone()],0)?
     let wrong = if hash.starts_with("0") { "1${hash[1..64]}" } else { "0${hash[1..64]}" }
     let _ = invoke(exe,dir,["prove",".","work.twice","--expect-oath",wrong],2)?
@@ -448,7 +461,26 @@ test "a pinned project checks a rewrite, replays both outcomes and preserves the
         let _ = invoke(exe,dir,["check"],2)?
         assert std.sys.Fs.read("$dir/work")? == binary
     }
+    // Even a canonical checksum cannot make an edited snapshot match
+    // the reviewed interface, linked bytes and admission witness.
+    let altered = lock.replace("x + x","x + 1")
+    let rows = std.text.split_once(std.text.split_once(altered,"\"entries\":")?.after,",\"checksum\":")?.before
+    let checksum = std.json.Value.parse(lock)?.get("checksum")?.as_str() ?? ""
+    let resealed = altered.replace(checksum,std.enc.hex_str(std.crypto.sha256("oath.lock.v1\n$rows")))
+    std.sys.Fs.write_atomic("$dir/oath.lock",resealed)?
+    let stale = invoke(exe,dir,["build"],2)?
+    assert stale.stderr.contains("oath.lock source, signature or oath hash changed")
+    let _ = invoke(exe,dir,["replay",".","twice","ok.ogp"],2)?
+    assert std.sys.Fs.read("$dir/work")? == binary
     std.sys.Fs.write_atomic("$dir/oath.lock",lock)?
+    // Equal answers on the admission input and the old proof are
+    // insufficient for a new loop with no proof of termination.
+    std.sys.Fs.write_atomic(file,improved.replace("2 * x","let i = 0u32; while i < x { i += 1 }; i + i"))?
+    let unproved = report(exe,dir,["prove",".","twice","--cache","cache","--budget","0"],2)?
+    assert unproved.get("subject")? != fresh.get("subject")? && unproved.get("cached")?.as_bool() == .Some(false)
+    let _ = invoke(exe,dir,["replay",".","twice","ok.ogp"],2)?
+    assert invoke(exe,dir,["build"],2)?.stderr.contains("UNKNOWN")
+    assert std.sys.Fs.read("$dir/work")? == binary
     for changed in [improved.replace("twice","renamed"),improved.replace("u32","u64")] {
         std.sys.Fs.write_atomic(file,changed)?
         let _ = invoke(exe,dir,["prove","--cache","cache","--budget","0"],2)?
@@ -485,7 +517,7 @@ test "a pinned project checks a rewrite, replays both outcomes and preserves the
 test "standalone pins survive a second entry and only pin updates a baseline" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-files")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -510,17 +542,22 @@ test "standalone pins survive a second entry and only pin updates a baseline" pr
 test "a renamed pinned sieve uses all three sites, retains its entry guard and refutes the wrong bit" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-locked-prime")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
     bootstrap.copy_release_examples(dir)?
     let target = "example.prime_count_efficient"
-    let _ = invoke(exe,dir,["pin","prime_count_reference.blood","--as",target.clone(),"--project","prime"],0)?
+    let project = "$dir/prime"
+    let original = report(exe,dir,["prove","prime_count_reference.blood","--budget","0"],0)?.at(0)?
+    assert original.get("verdict")?.as_str() == .Some("PROVED") && !std.sys.Fs.exists("$project/oath.lock")?
+    let pin = report(exe,dir,["pin","prime_count_reference.blood","--as",target.clone(),"--project","prime"],0)?
+    assert pin.get("oath_hash")? == original.get("oath_hash")?
     std.sys.Fs.remove("$dir/prime_count_reference.blood")?
     std.sys.Fs.remove("$dir/prime_count_reference.proof")?
-    let project = "$dir/prime"
-    let _ = invoke(exe,dir,["prove","prime"],0)?
+    let rewrite = report(exe,dir,["prove","prime"],0)?.at(0)?
+    assert rewrite.get("oath_hash")? == pin.get("oath_hash")? && rewrite.get("subject")? != original.get("subject")?
+    assert !std.sys.Fs.exists("$project/libexample.so")? && !std.sys.Fs.exists("$project/example.wasm")?
     capture_driver(project)?
     let (built,traps) = library_calls(exe,project,"example","x86_64-unknown-linux-gnu","$project/captured")?
     assert built.contains("1 verified, 1 optimized in LLVM IR") && built.contains("pinned by oath.lock")
@@ -554,7 +591,7 @@ test "a renamed pinned sieve uses all three sites, retains its entry guard and r
 test "a member uses the workspace dependencies and resolves a unique Type.method before looking up its pin" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-member")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -577,6 +614,7 @@ test "a member uses the workspace dependencies and resolves a unique Type.method
     let goals = report(exe,"$dir/client",["goals",".","checked"],0)?
     assert goals.get("subject")? == r.get("subject")? && (goals.get("goals")?.as_str() ?? "") != ""
     let pin = report(exe,dir,["pin",".","app.Meter.twice"],0)?
+    assert report(exe,dir,["pin","client","Meter.twice","--hash-only"],0)? == pin
     let short = report(exe,dir,["prove","client","Meter.twice"],0)?
     assert short.get("target")?.as_str() == .Some("app.Meter.twice") && short.get("oath_hash")? == pin.get("oath_hash")?
     assert invoke(exe,dir,["goals","client","Meter.twice"],0)?.stdout.contains("EqualRuns")
@@ -596,7 +634,7 @@ test "a member uses the workspace dependencies and resolves a unique Type.method
 test "a member batch links sibling helpers but leaves sibling markers and pins to their own member" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-member-batch")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -615,7 +653,11 @@ test "a member batch links sibling helpers but leaves sibling markers and pins t
     std.sys.Fs.write_atomic("$dir/review.blood","namespace review\nfn id(x: u8) -> u8 { x }")?
     let pin = report(exe,dir,["pin","review.blood","--as","pkgb.pinned_b","--project","pkg_b"],0)?
     std.sys.Fs.write_atomic("$dir/pkg_b/unrelated.oath","invalid")?
+    let local = report(exe,dir,["pin","pkg_a","--hash-only"],0)?
+    assert local.get("target")?.as_str() == .Some("pkga.clean_a")
+    let _ = invoke(exe,dir,["pin","pkg_a","pkgb.pinned_b","--hash-only"],2)?
     for verb in ["prove","check"] {
+        let _ = invoke(exe,dir,[verb.clone(),"pkg_a","pkgb.pinned_b"],2)?
         let batch = report(exe,dir,[verb.clone(),"pkg_a"],0)?
         assert batch.len() == 1 && batch.at(0)?.get("target")?.as_str() == .Some("pkga.clean_a")
         assert batch.at(0)?.get("verdict")?.as_str() == .Some("PROVED")
@@ -641,7 +683,7 @@ test "a member batch links sibling helpers but leaves sibling markers and pins t
 test "check rebuilds an oath manifest and checks the sibling proof without emitting a program" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-check")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -649,7 +691,13 @@ test "check rebuilds an oath manifest and checks the sibling proof without emitt
         std.sys.Fs.write("$dir/$file",std.sys.Fs.read("examples/oaths/$file")?)?
     }
     let _ = invoke(exe,dir,["check","double.oath"],0)?
+    let conflict = report(exe,dir,["check","double.oath","other.name"],2)?
+    assert (conflict.get("reason")?.as_str() ?? "").contains("conflicts")
+    std.sys.Fs.write_atomic("$dir/unrelated.oath","{")?
+    let source = std.sys.Fs.read_text("$dir/double.blood")?
+    std.sys.Fs.write_atomic("$dir/double.blood",source.replace("pub fn","@oath pub fn"))?
     let _ = invoke(exe,dir,["check"],0)?
+    std.sys.Fs.write_atomic("$dir/double.blood",source)?
     std.sys.Fs.write_atomic("$dir/double.proof","import spec\nattach entry := ?")?
     let _ = invoke(exe,dir,["check","double.oath"],2)?
     assert !std.sys.Fs.exists("$dir/double")?
@@ -664,6 +712,10 @@ test "check rebuilds an oath manifest and checks the sibling proof without emitt
     }
     let _ = invoke(exe,border,["pin","edges.blood","--as","tiles.frame","--witness","5"],0)?
     let _ = invoke(exe,border,["check","frame.oath"],0)?
+    std.sys.Fs.write_atomic("$border/stray.oath","malformed")?
+    for file in ["double.blood","double.oath","double.proof"] {
+        std.sys.Fs.write("$border/$file",std.sys.Fs.read("$dir/$file")?)?
+    }
     assert report(exe,border,["check","oath.lock"],0)?.len() == 2
     std.sys.Fs.write_atomic("$border/tiles.frame.proof","attach entry := ?")?
     let _ = invoke(exe,border,["check","frame.oath"],2)?
@@ -673,7 +725,7 @@ test "check rebuilds an oath manifest and checks the sibling proof without emitt
 test "build follows @oath calls, leaves siblings untouched and refuses incomplete roots" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-mixed")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -734,6 +786,33 @@ test "build follows @oath calls, leaves siblings untouched and refuses incomplet
     let plain = scoped.replace("@oath","     ")
     for (driver,out) in [("blood","stock"),(exe.clone(),"ordinary"),(exe.clone(),"scoped")] {
         std.sys.Fs.write_atomic(file,if out == "scoped" { scoped } else { plain })?
+        if out == "ordinary" {
+            let empty = invoke(exe,dir,["prove","app.blood"],2)?
+            assert empty.stdout.contains("no @oath functions found") && !empty.stdout.contains("mix.")
+        } else if out == "scoped" {
+            // Discovery must never open the unrelated sibling's attachment.
+            std.sys.Fs.write_atomic("$dir/mix.run.proof","invalid proof")?
+            for verb in ["prove","check","goals"] {
+                let rows = report(exe,dir,[verb.clone(),"."],0)?
+                assert rows.len() == 2
+                assert rows.at(0)?.get("target")?.as_str() == .Some("mix.fill")
+                assert rows.at(0)?.get("mode")?.as_str() == .Some("safety")
+                assert rows.at(0)?.get("safety")?.get("checked")?.len() == 3
+                assert rows.at(1)?.get("target")?.as_str() == .Some("mix.root")
+                if verb != "goals" {
+                    for i in 0..2 { assert rows.at(i)?.get("verdict")?.as_str() == .Some("PROVED") }
+                    let calls = rows.at(1)?.get("contracts")?
+                    assert calls.len() == 3 && calls.at(2)?.get("function")?.as_str() == .Some("mix.leaf")
+                }
+            }
+            // A complete local safety proof cannot replace an attachment.
+            std.sys.Fs.write_atomic("$dir/mix.fill.proof","invalid proof")?
+            let refused = report(exe,dir,["check",".","mix.fill"],2)?
+            assert refused.get("verdict")?.as_str() == .Some("UNKNOWN")
+            std.sys.Fs.remove("$dir/mix.fill.proof")?
+            assert std.sys.Fs.read_text(file)? == scoped && !std.sys.Fs.exists("$dir/mix")?
+            assert !std.sys.Fs.exists("$dir/scoped")? && !std.sys.Fs.exists("$dir/oath.lock")?
+        }
         let capture = "$dir/$out-ir"
         std.sys.Fs.make_dir_all(capture)?
         let args: Vec<str> = ["build","--release","-o",out.clone()]
@@ -775,14 +854,25 @@ test "build follows @oath calls, leaves siblings untouched and refuses incomplet
         let bad = invoke("$dir/$out",dir,["64"],101)?
         assert bad.stderr.contains("bounds_check") && bad.stderr.contains("index 64 out of bounds")
     }
+    let saved = std.sys.Fs.read("$dir/scoped")?
+    let collision = report(exe,dir,["prove",".","mix.root","--out","scoped"],2)?
+    assert (collision.get("reason")?.as_str() ?? "").contains("refusing to replace an executable")
+    assert std.sys.Fs.read("$dir/scoped")? == saved && !std.sys.Fs.exists("$dir/scoped.ocs")?
+    // A previous success cannot authorize the same root after a leaf changes.
+    std.sys.Fs.write_atomic(file,scoped.replace("} else { y }","} else { y + 1 }"))?
+    let stale = invoke(exe,dir,["build","--explain","-o","scoped"],1)?
+    assert stale.stderr.contains("REFUTED  mix.root") && std.sys.Fs.read("$dir/scoped")? == saved
+    std.sys.Fs.remove("$dir/mix.run.proof")?
     // Explicit, read-only inspection can still select an unrelated function.
     std.sys.Fs.write_atomic(file,plain)?
     let review = report(exe,dir,["goals",".","mix.run"],2)?.get("safety")?
-    assert review.get("checked")?.len() == 3 && review.get("remaining")?.len() == 1
-    assert review.get("remaining")?.at(0)?.get("at")?.get("expression")?.as_str() == .Some("a[y]")
+    // The effectful call prevents establishing the entry facts for the loop.
+    assert review.get("checked")?.len() == 0 && review.get("remaining")?.len() == 4
+    assert review.get("unmodeled")?.at(0)?.as_str() == .Some("Call")
+    assert review.get("remaining")?.at(3)?.get("at")?.get("expression")?.as_str() == .Some("a[y]")
     let private = invoke(exe,dir,["prove","app.blood","first"],2)?
     assert private.stdout.contains("UNKNOWN  mix.first") && private.stdout.contains("s.len() + size(s)")
-    assert private.stdout.contains("unmodeled   StrSlice") && !private.stdout.contains("Call") && !private.stdout.contains("StrLen")
+    assert private.stdout.contains("unmodeled   Call, StrSlice") && !private.stdout.contains("StrLen")
 
     let src = plain.replace("fn run(","@oath fn run(")
     std.sys.Fs.write_atomic(file,src)?
@@ -799,10 +889,10 @@ test "build follows @oath calls, leaves siblings untouched and refuses incomplet
     }
     assert !std.sys.Fs.exists("$dir/marked")? && std.sys.Fs.read("$dir/ordinary")? == before
 
-    // Even when every remaining guard is proved, the call stays unmodeled.
+    // Removing the final read still leaves the loop behind an open call.
     std.sys.Fs.write_atomic(file,src.replace("a[y].to_u64()","y"))?
     let opaque = invoke(exe,dir,["build","--explain","-o","marked"],2)?
-    assert opaque.stderr.contains("3 proved, 0 remaining") && opaque.stderr.contains("Call")
+    assert opaque.stderr.contains("0 proved, 8 remaining") && opaque.stderr.contains("Call")
     assert !std.sys.Fs.exists("$dir/marked")?
 }
 
@@ -810,7 +900,7 @@ test "build follows @oath calls, leaves siblings untouched and refuses incomplet
 test "slice and conditional safety goals distinguish a strict edge, an assumption and a real overflow" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-slice")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -837,8 +927,9 @@ test "slice and conditional safety goals distinguish a strict edge, an assumptio
     let adjacent = src.replace("i < xs.len","i + 1 < xs.len").replace("n = xs[i]","n = xs[i] ^ xs[i + 1]")
     std.sys.Fs.write_atomic("$dir/scan.blood",adjacent)?
     let inferred = invoke(exe,dir,["goals",".","scan.last","--safety"],2)?
-    assert inferred.stdout.contains("0 proved, 2 remaining")
-    assert std.text.count(inferred.stdout,"inferred by Blood, unverified by Blood Oath") == 2
+    assert inferred.stdout.contains("0 proved, 5 remaining")
+    assert std.text.count(inferred.stdout,"arithmetic guard unverified") == 3
+    assert std.text.count(inferred.stdout,"inferred by Blood, unverified by BlOath") == 2
     let bounds: Vec<str> = ["--assume","0:0:100","--assume","1:0:155"]
     for verb in ["goals","prove"] {
         let args: Vec<str> = [verb.clone(),".","scan.plus"]
@@ -859,7 +950,7 @@ test "slice and conditional safety goals distinguish a strict edge, an assumptio
 test "read-only inspection reaches real kernel buffers and reports per-visit conditions" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let file = "kernel/core/check.blood"
     let original = std.sys.Fs.read(file)?
     let goals = report(exe,".",["goals",file.clone(),"oath.core.Kernel.load"],2)?
@@ -867,10 +958,11 @@ test "read-only inspection reaches real kernel buffers and reports per-visit con
     let s = goals.get("safety")?
     assert s.get("conditional")?.len() == 6 && s.get("guards")?.len() == 3
     let proof = invoke(exe,".",["prove",file.clone(),"oath.core.Kernel.synth"],2)?
-    assert proof.stdout.contains("UNKNOWN  oath.core.Kernel.synth") && proof.stdout.contains("0 proved, 8 remaining")
+    assert proof.stdout.contains("UNKNOWN  oath.core.Kernel.synth") && proof.stdout.contains("0 proved, 17 remaining")
+    assert std.text.count(proof.stdout,"arithmetic guard unverified") == 9
     assert std.text.count(proof.stdout,"  goal        ") == 8
-    assert std.text.count(proof.stdout,"inferred by Blood, unverified by Blood Oath") == 1
-    assert proof.stdout.contains("0.12.6 index < length (inferred") && proof.stdout.contains("0.12.6 BufGet at")
+    assert std.text.count(proof.stdout,"inferred by Blood, unverified by BlOath") == 1
+    assert proof.stdout.contains("0.12.6 BufGet: index < length (inferred") && proof.stdout.contains("0.12.6 BufGet at")
     assert proof.stdout.contains("LoadPlace: index < length") && proof.stdout.contains("k.globals[slot.to_u64()].ty")
     assert proof.stdout.contains("k.context[k.context.len() - skip]") && proof.stdout.contains("BufPush")
     assert std.sys.Fs.read(file)? == original

@@ -1,4 +1,4 @@
-/// Blood 0.0.27 prunes constant branches before Wasm release emission.
+/// Blood 0.0.28 prunes constant branches before Wasm release emission.
 /// Accept only the literal length check on a path to an empty bounds
 /// trap. No instruction, register, block, origin or entry guard moves.
 namespace oath
@@ -38,10 +38,10 @@ priv fn pruned_unit(src: blood.Unit) -> blood.Unit fails { Problem } {
     let bad = Problem { why: "cannot reconstruct the Wasm release unit" }
     let pos = 0u64
     let pf = compiler.unpack_function_checked(src.body.view_of(),mut pos,blood.link.probe_refs(src),src.types,true) ?? fail bad
-    if pos != src.body.len() || opt_frame(pf.function,pf.frames) != src.body { fail bad }
     let effects = pf.frames.take() ?? fail bad
+    if pos != src.body.len() || !(pf.function.fork_role is .Ordinary) || opt_frame(pf.function,effects) != src.body { fail bad }
     fold_lengths(mut pf.function,mut effects)?
-    let body = opt_frame(pf.function,.Some(move effects))
+    let body = opt_frame(pf.function,effects)
     let group: Option<blood.link.SolvedGroupIdentity> = match src.group {
         .None => .None
         .Some(g) => .Some(blood.link.SolvedGroupIdentity { group_hash: g.group_hash, index: g.index, count: g.count })
@@ -81,41 +81,37 @@ priv fn selected_input(root: blood.query.FinalUnit, u: blood.emit.DirectFnUnit, 
     (move d,.Some(move stock))
 }
 
-priv fn pruned_bytes(w: OptWire) -> Vec<u8> fails { Problem } {
+priv fn pruned_bytes(w: WireImage) -> Vec<u8> fails { Problem } {
     let bad = Problem { why: "expected a single Wasm entry for release pruning" }
     if w.wire.target != "wasm32-unknown-unknown" || w.wire.module.functions.len() != 1 { fail bad }
     let image = w.clone()
-    let effects = image.effects[0].take() ?? fail bad
-    fold_lengths(mut image.wire.module.functions[0].function,mut effects)?
-    image.effects[0] = .Some(move effects)
+    fold_lengths(mut image.wire.module.functions[0].function,mut image.frames[0].effects)?
     image.encode()?
 }
 
 // Pruning must commute with the authorized edits. Recover the spans again
 // in the shorter image and require both literal and decoded equality.
-priv fn pruned_pair(before: OptWire, after: OptWire, sites: Vec<OptSite>, move actual: blood.prove.VerifiedUnit,
+priv fn pruned_pair(before: WireImage, after: WireImage, sites: Vec<OptSite>, views: bool, move actual: blood.prove.VerifiedUnit,
                     refs: Vec<blood.link.DefRef>, runtime: compiler.RtMode)
     -> (compiler.UnitInput,compiler.UnitInput,Vec<SafetyRequest>) fails { Problem }
 {
     let bad = Problem { why: "the pruned Wasm unit differs from the checked edit" }
     let src = pruned_bytes(before)?
     let dst = pruned_bytes(after)?
-    let image = safety_image(src.view_of())?
-    let requests: Vec<SafetyRequest> = []
-    for s in sites {
-        let r = image.request(s)?
+    let stock = actual.into_input()
+    let library = before.wire.entry_abi == .Library
+    let image = opt_wire(src.view_of(),stock.target,library)?
+    match_unit(image,stock,refs,runtime)?
+    let tx = image.transaction(src.view_of(),views,sites,.Some(move dst))?
+    for r in tx.requests {
+        let s = r.site
         if s.definition != 0 || s.frame != 0 ||
            r.instruction != blood.codec.pack(before.wire.module.functions[0].function.blocks[s.block].insts[s.instruction]) {
             fail bad
         }
-        requests.push(move r)
     }
-    validate_batch(src.view_of(),dst.view_of(),requests)?
-    let stock = actual.into_input()
-    let library = before.wire.entry_abi == .Library
-    match_unit(opt_wire(src.view_of(),stock.target,library)?,stock,refs,runtime)?
     let next = stock.clone()
     for s in sites { promote(mut next.function.blocks[s.block].insts[s.instruction])? }
-    match_unit(opt_wire(dst.view_of(),stock.target,library)?,next,refs,runtime)?
-    (move stock,move next,move requests)
+    match_unit(opt_wire(tx.candidate.view_of(),stock.target,library)?,next,refs,runtime)?
+    (move stock,move next,move tx.requests)
 }

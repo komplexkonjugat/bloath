@@ -1,6 +1,5 @@
-/// The published targets have an independent minimum claim. Ordinary
-/// scalar claims come from the complete source contract, never from a
-/// prefix of the executable branch conditions.
+/// Scalar claims come from the complete source contract, independent
+/// of package, target name and instruction order.
 namespace oath
 
 @derive(Copy)
@@ -12,39 +11,14 @@ struct Policy {
     witness: Vec<u64>
 }
 
-// Named example policies belong to the standalone proof commands.
-// Project builds always check the selected declaration's own clauses.
-@derive(Copy)
-enum ContractPolicy { Source, First, Midpoint(u64) }
-
-fn Program.contract_policy(p: Program) -> ContractPolicy {
-    if p.project { return .Source }
-    match p.target {
-        "example.first" => .First
-        "example.midpoint" => .Midpoint(8)
-        "example.midpoint_u32" => .Midpoint(32)
-        _ => .Source
-    }
-}
-
 fn policy(p: Program, t: Trace) -> Policy fails { Problem } {
-    let contract = p.contract_policy()
-    if contract is .First && (t.scan is .None || t.inputs != 8) {
-        fail Problem { why: "expected the published eight-flag scan" }
+    let source = p.sources[0]
+    let tree = try { blood.parse(source.text)? } catch { _ => fail Problem { why: "cannot parse entry contract" } }
+    if tree.items.len() != 1 || !(clause_sites(tree,0) is .Some(sites) && sites == source.checks) {
+        fail Problem { why: "inconsistent entry clauses" }
     }
-    let pol = Policy { mean: contract is .Midpoint, witness: Vec.filled(t.inputs,0u64) }
-    if contract is .Midpoint(w) {
-        if t.inputs != 2 || t.values[0].width != w || t.values[1].width != w || t.result_width != w {
-            fail Problem { why: "expected the published midpoint signature" }
-        }
-    } else if contract is .Source {
-        let source = p.sources[0]
-        let tree = try { blood.parse(source.text)? } catch { _ => fail Problem { why: "cannot parse entry contract" } }
-        if tree.items.len() != 1 || !(clause_sites(tree,0) is .Some(sites) && sites == source.checks) {
-            fail Problem { why: "inconsistent entry clauses" }
-        }
-        if tree.items[0].contracts.len() != 0 { pol.clauses = .Some(move tree) }
-    }
+    let pol = Policy { mean: false, witness: Vec.filled(t.inputs,0u64) }
+    if tree.items[0].contracts.len() != 0 { pol.clauses = .Some(move tree) }
     pol
 }
 

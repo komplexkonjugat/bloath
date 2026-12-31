@@ -1,0 +1,196 @@
+/// The physical order of packed functions is independent of the definition
+/// table. A frame's half-open range excludes its length prefix.
+namespace oath
+
+// Runtime-inclusive safety and descriptor links use the v33 envelope
+// limit. Compact contract, graph, candidate and release images must also
+// fit the independent Report and immutable Library readers.
+const MAX_BIR_BYTES: u64 = 536870912
+const MAX_COMPACT_BIR: u64 = 65536
+
+fn wire_size(n: u64) -> bool { n <= MAX_BIR_BYTES }
+fn compact_size(n: u64) -> bool { n <= MAX_COMPACT_BIR }
+
+struct WireFrame {
+    start: u64
+    stop: u64
+    raw: Vec<u8>
+    effects: compiler.BirFrames
+}
+
+struct WireImage {
+    wire: compiler.BirWire
+    frames: Vec<WireFrame>
+    entry_frame: u64
+    // Only safety_image fills in independently verified call summaries.
+    calls: Vec<u32> = []
+}
+
+fn opt_frame(f: compiler.BirFunction, effects: compiler.BirFrames) -> Vec<u8> {
+    let raw: Vec<u8> = [compiler.FRAME_PACK_TAG]
+    bind.Pack.pack(f,mut raw.items)
+    raw.push(1) // Linked functions always carry Some(BirFrames).
+    bind.Pack.pack(effects,mut raw.items)
+    raw
+}
+
+// Rebuild every frame from the typed function and effects, including
+// frames with no selected edits. The original slices are never reused.
+fn WireImage.encode(image: WireImage) -> Vec<u8> fails { Problem } {
+    let fs = image.wire.module.functions
+    let bad = Problem { why: "cannot reconstruct complete BIR image" }
+    if image.frames.len() != fs.len() || image.wire.module.callee_effects.len() != 0 { fail bad }
+    let frames = [opt_frame(fs[i].function,image.frames[i].effects) for i in 0..fs.len()]
+    compiler.write_envelope(image.wire.clone(),move frames,compiler.WIRE_VERSION) ?? fail bad
+}
+
+// read_envelope_with_frames has already validated the frame, but the
+// decoder replaces slot ownership from BirFrames. Read the
+// original pair before normalization to check both copies, including loan ids.
+priv fn linked_effects(raw: [u8]) -> compiler.BirFrames fails { Problem } {
+    let bad = Problem { why: "missing or inconsistent linked BIR ownership" }
+    if raw.len == 0 || raw[0] != compiler.FRAME_PACK_TAG { fail bad }
+    let pos = 1u64
+    let packed: compiler.BirPackedFunction = compiler.unpack_at(raw,mut pos) ?? fail bad
+    let .Some(effects) = move packed.frames else { fail bad }
+    if pos != raw.len || blood.codec.pack([s.ownership for s in packed.function.slots]) !=
+                         blood.codec.pack(effects.slots) { fail bad }
+    move effects
+}
+
+fn wire_image(bytes: [u8]) -> WireImage fails { Problem } {
+    let bad = Problem { why: "invalid or noncanonical linked BIR v33 image" }
+    if compiler.WIRE_VERSION != 33 || !wire_size(bytes.len) { fail bad }
+    let d = compiler.read_envelope_with_frames(bytes,compiler.WIRE_VERSION) ?? fail bad
+    let m = d.wire.module
+    let n = d.frames.len()
+    if d.wire.unchecked_bounds || n == 0 || n != m.functions.len() ||
+       (d.wire.entry_abi is .Library) != (d.wire.library is .Some) { fail bad }
+    // Both compact and runtime-inclusive links require ordinary functions,
+    // including constant initializers and helpers with no selected edits.
+    for row in m.consts { if !(row.init_fn.fork_role is .Ordinary) { fail bad } }
+    for row in m.functions { if !(row.function.fork_role is .Ordinary) { fail bad } }
+    let entry_frame = function_index(m,m.entry)?.to_u64()
+    // Walk back from the typed suffix. Check both the canonical length
+    // and the complete payload at each physical position.
+    let tail: Vec<u8> = []
+    bind.Pack.pack(m.services,mut tail.items)
+    bind.Pack.pack(m.names,mut tail.items)
+    bind.Pack.pack(m.runtime,mut tail.items)
+    bind.Pack.pack(d.wire.library,mut tail.items)
+    if tail.len() > bytes.len { fail bad }
+    let stop = bytes.len-tail.len()
+    let frames: Vec<WireFrame> = []
+    for _ in 0..n {
+        let raw = d.frames.pop() ?? fail bad
+        let prefix = blood.codec.pack(raw.len())
+        if raw.len()+prefix.len() > stop { fail bad }
+        let start = stop-raw.len()
+        if !std.bytes.eq(bytes[start-prefix.len()..start],prefix.view_of()) ||
+           !std.bytes.eq(bytes[start..stop],raw.view_of()) { fail bad }
+        let effects = linked_effects(raw.view_of())?
+        frames.push(WireFrame { start, stop, raw, effects })
+        stop = start-prefix.len()
+    }
+    frames.reverse()
+    let image = WireImage { wire: move d.wire, frames, entry_frame }
+    if !std.bytes.eq(image.encode()?.view_of(),bytes) { fail bad }
+    image
+}
+
+// read_envelope_with_frames leaves module.bytes empty. Retain the exact
+// input of the canonical reader for subject binding and evaluator Replay.
+fn linked_wire(move bytes: Vec<u8>) -> compiler.BirWire fails { Problem } {
+    let wire = wire_image(bytes.view_of())?.wire
+    wire.module.bytes = move bytes.items
+    wire
+}
+
+// Coordinates refer to physical frames and logical definition ids. The
+// terminator occupies pc = insts.len(); it never has editable fields.
+fn bir_site(m: compiler.BirModule, frame: u64, block: u64, pc: u64) -> OptSite fails { Problem } {
+    let bad = Problem { why: "invalid v33 execution coordinate" }
+    if frame >= m.functions.len() { fail bad }
+    let row = m.functions[frame]
+    let f = row.function
+    if row.def != f.def || block >= f.blocks.len() || f.blocks[block].id.to_u64() != block ||
+       pc > f.blocks[block].insts.len() { fail bad }
+    OptSite { definition: row.def, frame, block, instruction: pc }
+}
+
+// Serialize the typed prefix through the selected instruction and match it
+// against the actual frame, including all earlier blocks and instructions.
+priv fn inst_start(bytes: [u8], f: compiler.BirFunction, s: OptSite) -> u64 fails { Problem } {
+    let bad = Problem { why: "wrong instruction or noncanonical frame prefix" }
+    if f.def != s.definition || s.block >= f.blocks.len() { fail bad }
+    let b = f.blocks[s.block]
+    if b.id.to_u64() != s.block || s.instruction >= b.insts.len() { fail bad }
+    let prefix: Vec<u8> = [compiler.FRAME_PACK_TAG]
+    bind.Pack.pack(f.counted,mut prefix.items)
+    bind.Pack.pack(f.def,mut prefix.items)
+    bind.Pack.pack(f.always_inline,mut prefix.items)
+    bind.Pack.pack(f.inline_hint,mut prefix.items)
+    bind.Pack.pack(f.cold,mut prefix.items)
+    bind.Pack.pack(f.inline_never,mut prefix.items)
+    bind.Pack.pack(f.budget,mut prefix.items)
+    bind.Pack.pack(f.overflow,mut prefix.items)
+    bind.Pack.pack(f.params,mut prefix.items)
+    bind.Pack.pack(f.return_type,mut prefix.items)
+    bind.Pack.pack(f.slots,mut prefix.items)
+    bind.Pack.pack(f.reg_types,mut prefix.items)
+    bind.Pack.pack(f.blocks.len(),mut prefix.items)
+    for i in 0..s.block { bind.Pack.pack(f.blocks[i],mut prefix.items) }
+    bind.Pack.pack(b.id,mut prefix.items)
+    bind.Pack.pack(b.label,mut prefix.items)
+    bind.Pack.pack(b.insts.len(),mut prefix.items)
+    for i in 0..s.instruction { bind.Pack.pack(b.insts[i],mut prefix.items) }
+    let start = prefix.len()
+    bind.Pack.pack(b.insts[s.instruction],mut prefix.items)
+    if prefix.len() > bytes.len || !std.bytes.eq(prefix.view_of(),bytes[0..prefix.len()]) { fail bad }
+    start
+}
+
+// Absolute positions in [start,stop), read from a slice beginning at base.
+priv fn check_spans(bytes: [u8], base: u64, start: u64, stop: u64, spans: Vec<OptSpan>) fails { Problem } {
+    let bad = Problem { why: "invalid, repeated or overlapping BIR field" }
+    if spans.len() == 0 || start < base || stop <= start || stop-base > bytes.len { fail bad }
+    let last = start
+    for span in spans {
+        if span.start < last || span.start >= stop || span.end != span.start+1 ||
+           bytes[span.start-base] != span.before || span.before == span.after { fail bad }
+        last = span.end
+    }
+}
+
+fn WireImage.fields(image: WireImage, s: OptSite) -> (Vec<u8>,Vec<OptSpan>) fails { Problem } {
+    let bad = Problem { why: "invalid BIR frame coordinate" }
+    if s.frame >= image.frames.len() ||
+       bir_site(image.wire.module,s.frame,s.block,s.instruction)? != s { fail bad }
+    let frame = image.frames[s.frame]
+    if frame.start >= frame.stop || frame.stop-frame.start != frame.raw.len() { fail bad }
+    let f = image.wire.module.functions[s.frame].function
+    let start = frame.start + inst_start(frame.raw.view_of(),f,s)?
+    let inst = f.blocks[s.block].insts[s.instruction]
+    let spans = opt_fields(inst,start)?
+    let bytes = blood.codec.pack(inst)
+    // body_start and body_len are source metadata, never editable operands.
+    let stop = start+bytes.len()-blood.codec.pack(inst.body_start).len()-blood.codec.pack(inst.body_len).len()
+    check_spans(frame.raw.view_of(),frame.start,start,stop,spans)?
+    (move bytes,move spans)
+}
+
+fn literal_edit(src: [u8], spans: Vec<OptSpan>) -> Vec<u8> fails { Problem } {
+    check_spans(src,0,0,src.len,spans)?
+    let out = [x for x in src]
+    for span in spans { out[span.start] = span.after }
+    out
+}
+
+// Both callers recover all sites against the unchanged original first.
+// Compare the typed edit independently of the literal byte replacements.
+priv fn check_promotions(move original: WireImage, dst: [u8], sites: Vec<OptSite>) fails { Problem } {
+    for s in sites {
+        promote(mut original.wire.module.functions[s.frame].function.blocks[s.block].insts[s.instruction])?
+    }
+    if !std.bytes.eq(original.encode()?.view_of(),dst) { fail Problem { why: "candidate differs from the decoded program edit" } }
+}

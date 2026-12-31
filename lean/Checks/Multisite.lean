@@ -1,4 +1,5 @@
 import Oath.BIR.Generic.Enum
+import Oath.BIR.Generic.Project
 import Checks.Translator
 import Checks.Runner
 
@@ -12,10 +13,12 @@ set_option backward.match.sparseCases false
 def remainder : Request :=
   ⟨⟨0,1,4⟩,0,.arithmetic 5 ⟨64,true⟩ .rem 3 4,some 8,[⟨438,439,.arithmetic⟩]⟩
 
-def store : Request := ⟨⟨0,1,7⟩,0,.store 1 6 7,some 4,[⟨473,474,.bounds⟩]⟩
+def bytes2 : Shape := ⟨8,.owned 2⟩
+
+def store : Request := ⟨⟨0,1,7⟩,0,.store 1 6 7 bytes2,some 4,[⟨473,474,.bounds⟩]⟩
 
 def load : Request :=
-  ⟨⟨0,1,13⟩,0,.load 13 1 12,some 13,[⟨540,541,.ownership⟩,⟨550,551,.bounds⟩]⟩
+  ⟨⟨0,1,13⟩,0,.load 13 1 12 bytes2,some 13,[⟨540,541,.ownership⟩,⟨550,551,.bounds⟩]⟩
 
 def batch := [remainder,store,load]
 
@@ -30,7 +33,7 @@ def wrongRole := [remainder,store,{load with fields := [⟨540,541,.bounds⟩,�
 def wrongEnd := [remainder,store,{load with fields := [⟨540,542,.ownership⟩,⟨550,551,.bounds⟩]}]
 
 def input (x : Nat) : Config :=
-  (.run ⟨0,⟨0,0,fun | .slot 0 => some (.word x) | _ => none⟩,[]⟩,⟨.empty,[]⟩)
+  (.run ⟨0,⟨0,0,fun | .slot 0 => some (.word x) | _ => none⟩,[]⟩,{memory := .empty})
 
 def tick (p : Code) : Config → Option Config
   | (.stop ..,_) => none
@@ -97,7 +100,7 @@ theorem refused (bad : Visited p entry r false) (mem : r ∈ rs) : ¬ Authorized
 def isGap (p : Code) (entry : Config) (n : Nat) : Option (Bool × Oath.BIR.Origin) := do
   let (.stop _ e,_) ← walk p entry n | none
   match e with
-  | .trap 3 o => return (false,o)
+  | .trap 3 o none => return (false,o)
   | .proofGap o => return (true,o)
   | _ => none
 
@@ -108,12 +111,13 @@ theorem exit_reached (h : isGap p entry n = some (gap,o)) :
   | run => contradiction
   | stop s reason =>
     cases reason with
-    | trap k orig =>
+    | trap k orig caller =>
       have key : k = 3 := by
         by_cases hit : k = 3
         · exact hit
         · simp [hit] at e
       subst k
+      cases caller <;> try contradiction
       cases e
       exact ⟨s,w,walk_reachable run⟩
     | proofGap orig =>
@@ -121,21 +125,22 @@ theorem exit_reached (h : isGap p entry n = some (gap,o)) :
       exact ⟨s,w,walk_reachable run⟩
     | _ => contradiction
 
-def loopStore : Request := ⟨⟨0,7,3⟩,0,.store 1 12 13,some 20,[⟨883,884,.bounds⟩]⟩
+def loopStore : Request := ⟨⟨0,7,3⟩,0,.store 1 12 13 bytes2,some 20,[⟨883,884,.bounds⟩]⟩
 
-def context : World := ⟨.empty,[]⟩
+def context : World := {memory := .empty}
 
 -- Two successful integer guards compute an out-of-bounds index. The
 -- competing runs have the same prefixes up to and including that visit.
 def plus : Request := ⟨⟨0,0,0⟩,0,.arithmetic 2 ⟨64,false⟩ .add 0 1,none,[]⟩
 def times : Request := ⟨⟨0,0,1⟩,0,.arithmetic 3 ⟨64,false⟩ .mul 2 2,none,[]⟩
-def access : Request := ⟨⟨0,0,2⟩,0,.load 4 0 3,some 9,[]⟩
+def access : Request := ⟨⟨0,0,2⟩,0,.load 4 1 3 bytes2,some 9,[]⟩
 def requests := [plus,times,access]
 def guards : Code := requests.map fun r => (r.site,{action := .guard r.check .checked,origin := r.origin})
 def guardState : State :=
   ⟨0,⟨0,0,fun
     | .reg 0 | .reg 1 => some (.word 1)
-    | .slot 0 => some (.array 2 (fun _ => 42))
+    | .slot 0 => some (.buffer (.word 8) 2 (fun _ => .word 42))
+    | .slot 1 => some (.owned 8 2 (fun _ => 42))
     | _ => none⟩,[]⟩
 
 def initial : Config := (.run guardState,context)
@@ -168,20 +173,21 @@ def volatileRow := [0,0,125,0,2,3,0,0]
 def indexRow := [1,2,1,0,0,1,2,0,0,0,0,34,1,0,1,2,0,0,0,0,0]
 def mixedBytes := volatileRow ++ indexRow ++ [0,0]
 def mixedLayout : V31.Layout :=
-  ⟨[.number ⟨8,false⟩,.number ⟨64,false⟩,.array 0 2],[2],[1,0,1],0,mixedBytes.length,[],[],[],[],[]⟩
+  {types := [.number ⟨8,false⟩,.number ⟨64,false⟩,.array 0 2],slots := [2],regs := [1,0,1],
+    frame := 0,stop := mixedBytes.length}
 def mixed : Code :=
   let read := do
-    let rows ← Oath.BIR.Wire.many 2 (V31.instruction mixedLayout)
-    return rows.map Prod.fst ++ [← V31.endBlock mixedLayout 1]
+    let rows ← Oath.BIR.Wire.many 2 (V31.instruction mixedLayout mixedLayout.locals)
+    return rows.map V31.Row.instruction ++ [(← V31.endBlock mixedLayout 1).2]
   match read.run mixedBytes with
   | some (rows,[]) => rows.zipIdx.map fun (op,j) => (⟨0,0,j⟩,op)
   | _ => []
 
 def indexRequest : Request :=
-  ⟨⟨0,0,1⟩,0,.load 1 0 0,none,[⟨17,18,.ownership⟩,⟨26,27,.bounds⟩]⟩
+  ⟨⟨0,0,1⟩,0,.load 1 0 0 bytes2,none,[⟨17,18,.ownership⟩,⟨26,27,.bounds⟩]⟩
 
 def mixedValues (index : Option Nat) : Values
-  | .slot 0 => some (.array 2 (fun _ => 42))
+  | .slot 0 => some (.owned 8 2 (fun _ => 42))
   | .reg 0 => index.map Datum.word
   | .reg 2 => some (.word 8)
   | _ => none
@@ -194,13 +200,19 @@ theorem opaque_reply (n : Nat) :
     Visited mixed mixedEntry indexRequest (decide (n < 2)) := by
   have seen : Reachable mixed mixedEntry
       ((reply n).transfer.next before,
-        ⟨(reply n).update context.memory,[.interaction (point before) (volatileRow.take 6) [n]]⟩) :=
+        ⟨(reply n).update context.memory,[.interaction (point before) (volatileRow.take 6) [n]],context.mode⟩) :=
     .step .start (request_step (payload := volatileRow.take 6) (s := before) (w := context)
       rfl (reply n))
   refine ⟨_,_,⟨seen,rfl⟩,?_⟩
-  change (∃ result, some (if n < 2 then Except.ok _ else Except.error 3) =
-    some (.ok result)) ↔ decide (n < 2) = true
-  by_cases small : n < 2 <;> simp [small]
+  change Precondition (.load 1 0 0 bytes2) ⟨0,⟨0,1,mixedValues (some n)⟩,[]⟩ context.memory ↔ _
+  by_cases small : n < 2
+  · have raw := Nat.lt_trans small (by decide : 2 < 2^64)
+    simp [Precondition,Check.eval,view,bytes2,operand,word,mixedValues,readAt,guard,small,raw]
+  · by_cases raw : n < 2^64
+    · simp [Precondition,Check.eval,view,bytes2,operand,word,mixedValues,readAt,guard,small,raw]
+    · have invalid : operand ⟨0,⟨0,1,mixedValues (some n)⟩,[]⟩ 64 0 = none := by
+        simp [operand,word,mixedValues,guard,raw]
+      simp [Precondition,Check.eval,invalid,view,bytes2,mixedValues,guard,small]
 
 theorem opaque_index :
     (fetch mixed indexRequest.site).any (fun i =>
@@ -211,8 +223,8 @@ theorem opaque_index :
 
 def interaction (n : Nat) := Event.interaction (point before) (volatileRow.take 6) [n]
 def after (n : Nat) : State := ⟨0,⟨0,1,mixedValues (some n)⟩,[]⟩
-def first : World := ⟨.empty,[interaction 1]⟩
-def later : World := ⟨.empty,[interaction 2,interaction 1]⟩
+def first : World := {memory := .empty,history := [interaction 1]}
+def later : World := {memory := .empty,history := [interaction 2,interaction 1]}
 def mixedSteps := 4
 
 theorem late_visit :
@@ -232,16 +244,60 @@ theorem late_visit :
   intro ok
   exact Bool.false_ne_true ((passes_iff (w := later)).mpr ok)
 
+-- A single legal reply reaches the same failing load in both programs.
+-- Inspect the history and both stopping packets, including the origin.
+theorem open_gap :
+    let edited := rewrite mixed [indexRequest.site]
+    let w : World := {memory := .empty,history := [interaction 2]}
+    WideReachable mixed mixedEntry (.stop (after 2) (.trap 3 none),w) ∧
+    WideReachable edited mixedEntry (.stop (after 2) (.proofGap none),w) ∧
+    ¬ EquivalentWide mixed edited mixedEntry := by
+  intro edited w
+  have old : WideReachable mixed mixedEntry (.run (after 2),w) :=
+    .step .start (.canonical ⟨reply 2,rfl⟩)
+  have new : WideReachable edited mixedEntry (.run (after 2),w) :=
+    .step .start (.canonical ⟨reply 2,rfl⟩)
+  refine ⟨old.step (.canonical ⟨(),rfl⟩),new.step (.canonical ⟨(),rfl⟩),?_⟩
+  intro eq
+  have bad := eq.packets _ old
+  change finish (after 2) w.memory (.proofGap none) = finish (after 2) w.memory (.trap 3 none) at bad
+  cases bad
+
+-- Two independent instruction substitutions can preserve every projected
+-- prefix separately. The second exposes the cell written by the first.
+def hiddenRun (storeBit expose : Bool) : Code :=
+  [(⟨0,0,0⟩,{action := .literal 0 storeBit.toNat}),
+   (⟨0,0,1⟩,{action := if expose then .copy (.reg 1) (.reg 0) false else .literal 1 0}),
+   (⟨0,0,2⟩,{action := .ret 1})]
+
+def visible (storeBit expose : Bool) (n : Nat) : Option Nat := do
+  let (.stop _ (.returned (.word v)),_) ← walk (hiddenRun storeBit expose) initial n | none
+  return v
+
+theorem hidden_cell :
+    (∀ n, visible true false n = visible false false n) ∧
+    (∀ n, visible false true n = visible false false n) ∧
+    visible true true 3 ≠ visible false false 3 := by
+  have ended (a b : Bool) (n) : walk (hiddenRun a b) initial (4+n) = none := by
+    induction n with
+    | zero => cases a <;> cases b <;> rfl
+    | succ n ih => rw [Nat.add_succ,walk,ih]; rfl
+  refine ⟨?_,?_,by decide +kernel⟩ <;> intro n <;>
+    match n with
+    | 0 | 1 | 2 | 3 => rfl
+    | k+4 => simp only [visible,Nat.add_comm k 4,ended,Option.bind_eq_bind,Option.bind_none]
+
 -- A Vec projects its buffer through field zero. Include the last
 -- take/taken byte and both source offsets in each instruction.
 def vecTypes : List V31.Kind :=
   [.number ⟨8,false⟩,.number ⟨64,false⟩,.buffer 0,.record 7,.boolean,.float 32]
 
-def vecLayout : V31.Layout := ⟨vecTypes,[3],[2,1,0,1,4,5],0,0,[],[],[],[],[]⟩
+def vecLayout : V31.Layout :=
+  {types := vecTypes,slots := [3],regs := [2,1,0,1,4,5],records := [(7,[2])],frame := 0,stop := 0}
 
 def row (bytes : List Nat) (l : V31.Layout := vecLayout) : Option (Action × List Oath.BIR.Wire.Span) := do
-  let ((i,_,_),[]) ← (V31.instruction {l with stop := bytes.length}).run bytes | none
-  return (i.action,i.fields)
+  let (r,[]) ← (V31.instruction {l with stop := bytes.length} {}).run bytes | none
+  return (r.instruction.action,r.instruction.fields)
 
 def vecField := [0,1,1,0,2]
 def vecRead := [1,0,0,0] ++ vecField ++ [1,0,34,0] ++ vecField ++ [0,0]
@@ -251,13 +307,13 @@ def openRow (bytes : List Nat) (l : V31.Layout := vecLayout) :=
   (row bytes l).any (fun (op,fields) => (op matches .effect _) && fields.isEmpty)
 
 theorem vec_decode :
-    row vecRead = some (.pureOpaque 0 0,[]) ∧
-    row ([0,0,53,3,0] ++ vecField ++ [0,0]) = some (.length 3 0,[]) ∧
-    row [0,0,51,0,0,0,0] = some (.empty 0,[]) ∧
-    row vecGet = some (.guard (.bufGet 2 0 1) .checked,[⟨12,13,.bounds⟩]) ∧
-    row (vecGet.set 12 1) = some (.guard (.bufGet 2 0 1) .proved,[⟨12,13,.bounds⟩]) ∧
-    row vecSet = some (.guard (.bufSet 0 1 2) .checked,[⟨11,12,.bounds⟩]) ∧
-    row (vecSet.set 11 1) = some (.guard (.bufSet 0 1 2) .proved,[⟨11,12,.bounds⟩]) := by
+    row vecRead = some (.bufField 0 0 (.word 8),[]) ∧
+    row ([0,0,53,3,0] ++ vecField ++ [0,0]) = some (.bufLen 3 0 (.word 8),[]) ∧
+    row [0,0,51,0,0,0,0] = some (.empty 0 (.word 8),[]) ∧
+    row vecGet = some (.guard (.bufGet 2 0 1 8) .checked,[⟨12,13,.bounds⟩]) ∧
+    row (vecGet.set 12 1) = some (.guard (.bufGet 2 0 1 8) .proved,[⟨12,13,.bounds⟩]) ∧
+    row vecSet = some (.guard (.bufSet 0 1 2 8) .checked,[⟨11,12,.bounds⟩]) ∧
+    row (vecSet.set 11 1) = some (.guard (.bufSet 0 1 2 8) .proved,[⟨11,12,.bounds⟩]) := by
   decide +kernel
 
 theorem vec_refusal :
@@ -273,16 +329,22 @@ def rowsLayout : V31.Layout :=
   {borrowLayout with types := vecTypes.set 0 (.record 8), records := [(7,[2]),(8,[1,4,5])]}
 def borrowPlace := [0,2,1,0,2,2,1,0,1]
 def borrowRow := [1,0,2,0] ++ borrowPlace ++ [3,0,34,2] ++ borrowPlace ++ [0,0]
+def rowType := BorrowType.record 0 8 [.word 64,.word 1,.word 32]
+def namedType := BorrowType.record 1 1 [.text,.word 64]
 
 theorem borrow_decode :
-    row borrowRow borrowLayout = some (.borrow 2 0 1,[]) ∧
-    row borrowRow rowsLayout = some (.borrow 2 0 1,[]) ∧
-    V31.supported [] {action := .borrow 2 0 1} = false ∧
-    promote {action := .borrow 2 0 1} = {action := .borrow 2 0 1} ∧
-    execute guardState context.memory {action := .borrow 2 0 1} = .assign (.reg 2) 0 ∧
-    execute guardState context.memory {action := .borrow 2 0 3} = .request [] ∧
-    (let s := guardState.write (.slot 0) (.array 1 (fun _ => 0))
-     execute s context.memory {action := .borrow 2 0 1,origin := some 9} =
+    row borrowRow borrowLayout = some (.borrow 2 0 1 (.text 0),[]) ∧
+    row borrowRow rowsLayout = some (.borrow 2 0 1 rowType,[]) ∧
+    V31.supported [] {action := .borrow 2 0 1 (.text 0)} = false ∧
+    promote {action := .borrow 2 0 1 (.text 0)} = {action := .borrow 2 0 1 (.text 0)} ∧
+    (let data := fun i => Datum.record 8 [.word i,.word 1,.word 6]
+     let s := guardState.write (.slot 0) (.buffer (.object rowType) 2 data)
+     execute [] context.mode s context.memory {action := .borrow 2 0 1 rowType} =
+       .tick (.run (s.write (.reg 2) (data 1))) context.memory) ∧
+    execute [] context.mode guardState context.memory {action := .borrow 2 0 3 (.text 0)} =
+      finish guardState context.memory .unsupported ∧
+    (let s := guardState.write (.slot 0) (.buffer (.object (.text 0)) 1 (fun _ => .text []))
+     execute [] context.mode s context.memory {action := .borrow 2 0 1 (.text 0),origin := some 9} =
        finish s context.memory (.proofGap (some 9))) := by
   exact ⟨by decide +kernel,by decide +kernel,rfl,rfl,rfl,rfl,rfl⟩
 
@@ -330,41 +392,45 @@ theorem record_decode :
   all_goals decide +kernel
 
 def changed : Code :=
-  [(⟨0,0,0⟩,{action := .length 3 0}), (⟨0,0,1⟩,{action := .pureStore 0}),
-   (⟨0,0,2⟩,{action := .guard (.bufGet 2 0 1) .checked})]
+  [(⟨0,0,0⟩,{action := .bufLen 3 0 (.word 8)}), (⟨0,0,1⟩,{action := .pureStore 0}),
+   (⟨0,0,2⟩,{action := .guard (.bufGet 2 0 1 8) .checked})]
 
 -- A legal reply to a field write can replace the whole buffer. The
 -- saved length stays two even though index one is now out of bounds.
 theorem stale_buffer :
     let s := write guardState 3 2
-    let t := s.write (.slot 0) (.array 0 (fun _ => 0))
+    let t := s.write (.slot 0) (.buffer (.word 8) 0 (fun _ => .word 0))
     ReachableAt changed initial ⟨0,0,2⟩ t context ∧ word t 3 = some 2 ∧
-    ¬ Precondition (.bufGet 2 0 1) t context.memory := by
+    ¬ Precondition (.bufGet 2 0 1 8) t context.memory := by
   intro s t
   have seen : Reachable changed initial (.run s,context) := .step .start ⟨(),rfl⟩
   have next : Reachable changed initial (.run t,context) :=
-    .step seen (pure_slot (i := {action := .pureStore 0}) rfl rfl context (.array 0 (fun _ => 0)))
+    .step seen (pure_slot (i := {action := .pureStore 0}) rfl rfl context
+      (.buffer (.word 8) 0 (fun _ => .word 0)))
   exact ⟨⟨next,rfl⟩,rfl,fun ok => Bool.false_ne_true ((passes_iff (w := context)).mpr ok)⟩
 
-def constRow (v : V31.Baked) : V31.Constant := ⟨9,0,v⟩
-def bakedRow (v : V31.Baked) := row [0,0,1,2,9,0,0] {vecLayout with consts := [constRow v]}
+def constRow (v : V31.ConstNode) : V31.Constant :=
+  let pool : V31.Pool := ⟨vecTypes,[],[true],[v]⟩
+  ⟨9,0,pool.compile 0 0⟩
+def bakedRow (v : V31.ConstNode) := row [0,0,1,2,9,0,0] {vecLayout with consts := [constRow v]}
 
 theorem data_decode :
-    bakedRow (.literal (.number ⟨8,false⟩) 255) = some (.literal 2 255,[]) ∧
-    (bakedRow (.literal (.number ⟨8,false⟩) 256)).any (fun p => p.1 matches .effect _) ∧
-    (bakedRow (.literal (.number ⟨8,true⟩) 1)).any (fun p => p.1 matches .effect _) ∧
-    (bakedRow .unsupported).any (fun p => p.1 matches .effect _) ∧
+    bakedRow (.scalar (.number ⟨8,false⟩) 255) = some (.baked 2 ⟨0,[(0,.word 255)]⟩,[]) ∧
+    (bakedRow (.scalar (.number ⟨8,false⟩) 256)).any (fun p => p.1 matches .effect _) ∧
+    (bakedRow (.scalar (.number ⟨8,true⟩) 1)).any (fun p => p.1 matches .effect _) ∧
+    (bakedRow .fnSummary).any (fun p => p.1 matches .effect _) ∧
     row ([0,0,35] ++ vecField ++ [0,0,0]) = some (.pureStore 0,[]) ∧
     row [0,0,4,4,4,3,4,0,0] = some (.complement 4 1 4,[]) ∧
     row [0,0,4,2,0,4,2,0,0] = some (.complement 2 8 2,[]) ∧
-    row [0,0,5,5,5,16,5,5,0,0] = some (.pureOpaque 5 0,[]) ∧
-    row [0,0,5,5,5,19,5,5,0,0] = some (.pureOpaque 5 0,[]) ∧
+    row [0,0,5,5,5,16,5,5,0,0] = some (.fp (.reg 5) (.binary .f32 16 5 5),[]) ∧
+    row [0,0,5,5,5,19,5,5,0,0] = some (.fp (.reg 5) (.binary .f32 19 5 5),[]) ∧
     openRow [0,0,5,5,5,20,5,5,0,0] ∧
     plain ⟨8,false⟩ 34 3 9 = some 6 ∧ plain ⟨8,true⟩ 35 128 9 = some 192 := by
   decide +kernel
 
 def dataLayout : V31.Layout :=
   {vecLayout with types := vecTypes ++ [.record 10,.tuple [0,0],.enumeration 11,.text],
+                   records := [(7,[2]),(10,[0])], enums := [(11,⟨[[0],[0]],false,0⟩)],
                    regs := vecLayout.regs ++ [6,7,8,9]}
 
 def castLayout : V31.Layout :=
@@ -374,17 +440,18 @@ def castLayout : V31.Layout :=
 def sampleLayout (w : Nat) := {mixedLayout with types := [.float w,.number ⟨64,false⟩,.slice 0]}
 
 theorem float_decode :
-    row [0,0,6,3,2,3,7,2,0,0] castLayout = some (.pureOpaque 3 0,[]) ∧
-    row [0,0,5,3,3,19,3,3,0,0] castLayout = some (.pureOpaque 3 0,[]) ∧
-    row indexRow (sampleLayout 32) = some (.guard (.load 1 0 0) .checked,
+    row [0,0,6,3,2,3,7,2,0,0] castLayout = some (.fp (.reg 3) (.convert .f32 .f64 2),[]) ∧
+    row [0,0,6,2,3,2,8,3,0,0] castLayout = some (.fp (.reg 2) (.convert .f64 .f32 3),[]) ∧
+    row [0,0,5,3,3,19,3,3,0,0] castLayout = some (.fp (.reg 3) (.binary .f64 19 3 3),[]) ∧
+    row indexRow (sampleLayout 32) = some (.guard (.load 1 0 0 ⟨32,.slice none⟩) .checked,
       [⟨9,10,.ownership⟩,⟨18,19,.bounds⟩]) ∧
-    row ((indexRow.set 9 1).set 18 1) (sampleLayout 64) = some (.guard (.load 1 0 0) .proved,
+    row ((indexRow.set 9 1).set 18 1) (sampleLayout 64) = some (.guard (.load 1 0 0 ⟨64,.slice none⟩) .proved,
       [⟨9,10,.ownership⟩,⟨18,19,.bounds⟩]) := by decide +kernel
 
 theorem float_refusal :
     openRow [0,0,6,3,2,3,7,3,0,0] castLayout ∧
     openRow [0,0,6,2,3,2,7,3,0,0] castLayout ∧
-    openRow [0,0,6,2,3,2,8,3,0,0] castLayout ∧
+    openRow [0,0,6,3,2,3,8,2,0,0] castLayout ∧
     openRow [0,0,5,3,3,19,3,2,0,0] castLayout ∧
     openRow [0,0,5,2,3,19,3,3,0,0] castLayout ∧
     openRow [0,0,5,4,4,19,4,4,0,0] castLayout ∧
@@ -395,20 +462,22 @@ theorem float_refusal :
     openRow [1,2,1,0,0,1,2,0,0,2,3,0,34,1,0,1,2,0,0,2,3,0,0] (sampleLayout 32) ∧
     openRow (indexRow.set 9 1) (sampleLayout 32) ∧
     openRow (indexRow.set 7 2) (sampleLayout 64) ∧
-    openRow [0,0,35,0,1,2,0,0,0,1,0,0] (sampleLayout 32) := by
+    row [0,0,35,0,1,2,0,0,0,1,0,0] (sampleLayout 32) = none := by
   repeat' apply And.intro
   all_goals decide +kernel
 
 theorem floatCast_decode :
-    row [0,0,6,2,1,2,4,1,0,0] castLayout = some (.pureOpaque 2 0,[]) ∧
-    row [0,0,6,3,0,3,3,0,0,0] castLayout = some (.pureOpaque 3 0,[]) ∧
-    row [0,0,6,3,1,3,4,1,0,0] castLayout = some (.pureOpaque 3 0,[]) ∧
-    row [0,0,6,2,0,2,3,0,0,0] castLayout = some (.pureOpaque 2 0,[]) ∧
+    row [0,0,6,2,1,2,4,1,0,0] castLayout = some (.fp (.reg 2) (.fromInt .f32 ⟨64,false⟩ 1),[]) ∧
+    row [0,0,6,3,0,3,3,0,0,0] castLayout = some (.fp (.reg 3) (.fromInt .f64 ⟨64,true⟩ 0),[]) ∧
+    row [0,0,6,3,1,3,4,1,0,0] castLayout = some (.fp (.reg 3) (.fromInt .f64 ⟨64,false⟩ 1),[]) ∧
+    row [0,0,6,2,0,2,3,0,0,0] castLayout = some (.fp (.reg 2) (.fromInt .f32 ⟨64,true⟩ 0),[]) ∧
+    row [0,0,6,1,2,1,6,2,0,0] castLayout = some (.fp (.reg 1) (.toInt .f32 ⟨64,false⟩ 2),[]) ∧
+    row [0,0,6,0,3,0,5,3,0,0] castLayout = some (.fp (.reg 0) (.toInt .f64 ⟨64,true⟩ 3),[]) ∧
     row [0,0,6,1,0,1,9,0,0,0] castLayout = some (.cast 1 ⟨64,true⟩ ⟨64,false⟩ 0,[]) := by
   decide +kernel
 
 -- Wrong signedness, register declarations, ownership, narrowing to f16,
--- saturating reverse conversion and width-changing bitcasts stay open.
+-- wrong saturation tags and width-changing bitcasts stay open.
 theorem floatCast_refusal :
     openRow [0,0,6,2,1,2,3,1,0,0] castLayout ∧
     openRow [0,0,6,3,0,3,4,0,0,0] castLayout ∧
@@ -416,7 +485,8 @@ theorem floatCast_refusal :
     openRow [0,0,6,3,1,2,4,1,0,0] castLayout ∧
     openRow [1,3,2,0,1,0,6,2,1,2,4,1,0,0] castLayout ∧
     openRow [0,0,6,4,1,4,4,1,0,0] castLayout ∧
-    openRow [0,0,6,1,2,1,6,2,0,0] castLayout ∧
+    openRow [0,0,6,1,2,1,5,2,0,0] castLayout ∧
+    openRow [0,0,6,0,3,0,6,3,0,0] castLayout ∧
     openRow [0,0,6,2,1,2,9,1,0,0] castLayout := by
   decide +kernel
 
@@ -425,16 +495,17 @@ def bitsLayout : V31.Layout :=
                    regs := [0,1,2,3,4,5,6]}
 
 theorem floatBits_decode :
-    row [0,0,6,3,1,3,9,1,0,0] bitsLayout = some (.pureOpaque 3 0,[]) ∧
-    row [0,0,6,1,3,1,9,3,0,0] bitsLayout = some (.pureOpaque 1 64,[]) ∧
-    row [0,0,6,2,5,2,9,5,0,0] bitsLayout = some (.pureOpaque 2 0,[]) ∧
-    row [0,0,6,5,2,5,9,2,0,0] bitsLayout = some (.pureOpaque 5 32,[]) ∧
-    row [0,0,7,2,8,0,2,0,0] bitsLayout = some (.pureOpaque 2 0,[]) ∧
-    row [0,0,7,3,9,4,3,0,0] bitsLayout = some (.pureOpaque 3 0,[]) := by
+    row [0,0,6,3,1,3,9,1,0,0] bitsLayout = some (.fp (.reg 3) (.bitcast .f64 1),[]) ∧
+    row [0,0,6,1,3,1,9,3,0,0] bitsLayout = some (.fp (.reg 1) (.bitcast .f64 3),[]) ∧
+    row [0,0,6,0,3,0,9,3,0,0] bitsLayout = some (.fp (.reg 0) (.bitcast .f64 3),[]) ∧
+    row [0,0,6,2,5,2,9,5,0,0] bitsLayout = some (.fp (.reg 2) (.bitcast .f32 5),[]) ∧
+    row [0,0,6,5,2,5,9,2,0,0] bitsLayout = some (.fp (.reg 5) (.bitcast .f32 2),[]) ∧
+    row [0,0,7,2,8,0,2,0,0] bitsLayout = some (.fp (.reg 2) (.math .f32 0 2),[]) ∧
+    row [0,0,7,3,9,4,3,0,0] bitsLayout = some (.fp (.reg 3) (.math .f64 4 3),[]) := by
   decide +kernel
 
 theorem floatBits_refusal :
-    openRow [0,0,6,0,3,0,9,3,0,0] bitsLayout ∧
+    openRow [0,0,6,0,2,0,9,2,0,0] bitsLayout ∧
     openRow [0,0,6,4,6,4,9,6,0,0] bitsLayout ∧
     openRow [0,0,6,1,2,1,9,2,0,0] bitsLayout ∧
     openRow [0,0,6,1,3,1,9,2,0,0] bitsLayout ∧
@@ -455,8 +526,8 @@ def laneLayout := {vecLayout with types := [.float 32,.floatLanes 32 8,.boolean,
 def selectRow := [0,0,105,1,1,1,4,3,3,1,1,0,1,0,0]
 def reduceRow := [0,0,105,1,0,1,10,1,1,0,1,0,0]
 
--- v32 adds FromBitmask and Bitcast to LaneOpKind, and CompressBits,
--- ExpandBits and Crc32cRawU64 to BirBinOp. Preserve the literal request
+-- v33 includes FromBitmask and Bitcast in LaneOpKind, and CompressBits,
+-- ExpandBits and Crc32cRawU64 in BirBinOp. Preserve the literal request
 -- without granting any editable fields. Reject the first unused tags.
 theorem subopcodes32 :
     let lane := fun kind => [0,0,105,1,1,1,kind,1,1,0,1]
@@ -472,11 +543,15 @@ theorem subopcodes32 :
   all_goals decide +kernel
 
 theorem lanes_decode :
-    row [0,0,10,1,1,0,0,0] laneLayout = some (.pureOpaque 1 0,[]) ∧
-    row [0,0,9,5,5,19,5,5,0,0] laneLayout = some (.pureOpaque 5 0,[]) ∧
-    row [0,0,9,3,1,25,1,1,0,0] laneLayout = some (.pureOpaque 3 0,[]) ∧
-    row selectRow laneLayout = some (.pureOpaque 1 0,[]) ∧
-    row reduceRow laneLayout = some (.pureOpaque 0 0,[]) := by
+    let f := Simd.mk .f32 8
+    let splat := [0,0,10,1,1,0,0,0]
+    let div := [0,0,9,5,5,19,5,5,0,0]
+    let gt := [0,0,9,3,1,25,1,1,0,0]
+    row splat laneLayout = some (.simd (.reg 1) f (.splat 0) (splat.take 6),[]) ∧
+    row div laneLayout = some (.simd (.reg 5) ⟨.f64,2⟩ (.binary 19 5 5) (div.take 8),[]) ∧
+    row gt laneLayout = some (.simd (.reg 3) f (.binary 25 1 1) (gt.take 8),[]) ∧
+    row selectRow laneLayout = some (.simd (.reg 1) f (.select 3 1 1) (selectRow.take 13),[]) ∧
+    row reduceRow laneLayout = some (.simd (.reg 0) f (.reduceAdd 1) (reduceRow.take 11),[]) := by
   decide +kernel
 
 theorem lanes_refusal :
@@ -507,7 +582,7 @@ def enumLayout := {dataLayout with slots := [8,8], enums := [(11,⟨[[0],[0]],fa
 def armBytes (k : Nat) :=
   let path := [0,1,0,k,0,0]
   [1,0,2,0] ++ path ++ [1,0,34,2] ++ path ++ [0,0]
-def armRead (k : Nat) := Action.variantRead 2 8 11 0 k 0 ((armBytes k).take 20)
+def armRead (k : Nat) := Action.variantRead 2 11 (.slot 0) k 0 ((armBytes k).take 20)
 
 theorem enum_decode :
     row (armBytes 0) enumLayout = some (armRead 0,[]) ∧
@@ -573,29 +648,30 @@ theorem enum_refusal :
   all_goals decide +kernel
 
 theorem inactive_payload :
-    let s : State := ⟨0,⟨1,0,fun _ => some (.variant 11 1 [7])⟩,[]⟩
-    execute s context.memory {action := armRead 0} = .request ((armBytes 0).take 20) ∧
-    execute s context.memory {action := armRead 1} = .assign (.reg 2) 8 := ⟨rfl,rfl⟩
+    let s : State := ⟨0,⟨1,0,fun _ => some (.variant 11 1 [.word 7])⟩,[]⟩
+    execute [] context.mode s context.memory {action := armRead 0} = .request ((armBytes 0).take 20) ∧
+    execute [] context.mode s context.memory {action := armRead 1} =
+      .tick (.run (write s 2 7)) context.memory := ⟨rfl,rfl⟩
 
 theorem data_frames :
     V31.plainTypes [.number ⟨8,false⟩,.record 2,.tuple [0,1],.buffer 2,.enumeration 4,
                      .record 5,.array 5 1,.record 6]
       [(2,some [0]),(4,some [4]),(5,none)] =
         [true,true,true,true,false,false,false,false] ∧
-    row [0,0,1,0,9,0,0] {vecLayout with consts := [⟨9,2,.items 3⟩]} = some (.pureOpaque 0 0,[]) ∧
-    (row [0,0,1,2,9,0,0] {vecLayout with consts := [constRow .unsupported,
-      constRow (.literal (.number ⟨8,false⟩) 3)]}).any (fun p => p.1 matches .effect _) ∧
-    row [0,0,24,6,10,1,2,0,0] dataLayout = some (.pureOpaque 6 0,[]) ∧
-    row [0,0,25,7,7,2,2,2,0,0] dataLayout = some (.pureOpaque 7 0,[]) ∧
-    row [0,0,27,2,6,6,0,0,0] dataLayout = some (.pureOpaque 2 8,[]) ∧
-    row [0,0,28,8,11,1,1,2,0,0] dataLayout = some (.pureOpaque 8 0,[]) ∧
+    openRow [0,0,1,0,9,0,0] {vecLayout with consts := [⟨9,2,none⟩]} ∧
+    (row [0,0,1,2,9,0,0] {vecLayout with consts := [constRow .fnSummary,
+      constRow (.scalar (.number ⟨8,false⟩) 3)]}).any (fun p => p.1 matches .effect _) ∧
+    row [0,0,24,6,10,1,2,0,0] dataLayout = some (.make 6 (.record 10) [2],[]) ∧
+    row [0,0,25,7,7,2,2,2,0,0] dataLayout = some (.make 7 .tuple [2,2],[]) ∧
+    row [0,0,27,2,6,6,0,0,0] dataLayout = some (.extract 2 (.reg 6) [(.record 10,0)],[]) ∧
+    row [0,0,28,8,11,1,1,2,0,0] dataLayout = some (.make 8 (.variant 11 1) [2],[]) ∧
     row [0,0,29,2,11,8,0,0] dataLayout = some (.enumTag 2 8 11 8,[]) ∧
-    row [0,0,30,2,11,1,0,8,0,0] dataLayout = some (.pureOpaque 2 8,[]) ∧
-    row [0,0,39,9,1,97,0,0] dataLayout = some (.pureOpaque 9 0,[]) ∧
+    row [0,0,30,2,11,1,0,8,0,0] dataLayout = some (.variantRead 2 11 (.reg 8) 1 0 [0,0,30,2,11,1,0,8],[]) ∧
+    row [0,0,39,9,1,97,0,0] dataLayout = some (.strConst 9 [97],[]) ∧
     row [0,0,40,1,9,0,0] dataLayout = some (.strLen 1 9,[]) ∧
-    row [0,0,42,4,9,9,0,0] dataLayout = some (.pureOpaque 4 1,[]) ∧
-    row [0,0,0,5,2,8,0,0,0] = some (.pureOpaque 5 0,[]) ∧
-    row [0,0,4,5,5,2,5,0,0] = some (.pureOpaque 5 0,[]) ∧
+    row [0,0,42,4,9,9,0,0] dataLayout = some (.strEq 4 9 9,[]) ∧
+    row [0,0,0,5,2,8,0,0,0] = some (.literal 5 0,[]) ∧
+    row [0,0,4,5,5,2,5,0,0] = some (.fp (.reg 5) (.neg .f32 5),[]) ∧
     openRow [0,0,5,5,5,20,5,5,0,0] ∧
     openRow [0,0,6,2,5,0,4,5,0,0] ∧
     openRow [0,0,35,0,2,1,0,2,3,2,0,0,0,0] ∧
@@ -614,7 +690,7 @@ theorem string_decode :
     row (byteRow.set 7 1) dataLayout = some (.guard (.strByte 2 9 1) .proved,[⟨7,8,.bounds⟩]) ∧
     openRow (byteRow.set 4 1) dataLayout ∧ openRow (byteRow.set 5 0) dataLayout ∧
     openRow (byteRow.set 6 2) dataLayout ∧ row (byteRow.set 7 3) dataLayout = none ∧
-    openRow [0,0,43,2,9,1,2,7,0,0] dataLayout ∧
+    row [0,0,43,2,9,1,2,7,0,0] dataLayout = none ∧
     openRow [0,0,41,9,9,1,3,0,0,0] dataLayout ∧
     openRow [0,0,41,9,9,1,3,1,0,0] dataLayout ∧
     openRow [0,0,45,0,0,9,0,0] localLayout := by decide +kernel
@@ -630,19 +706,19 @@ theorem drop_decode :
   decide +kernel
 
 def dropped : Code :=
-  [(⟨0,0,0⟩,{action := .length 3 0}), (⟨0,0,1⟩,{action := .drop 0}),
-   (⟨0,0,2⟩,{action := .guard (.bufGet 2 0 1) .checked})]
+  [(⟨0,0,0⟩,{action := .bufLen 3 0 (.word 8)}), (⟨0,0,1⟩,{action := .drop 0}),
+   (⟨0,0,2⟩,{action := .guard (.bufGet 2 0 1 8) .checked})]
 
 theorem stale_drop :
-    let t := (write guardState 3 2).write (.slot 0) (.other [])
+    let t := release (write guardState 3 2) 0
     ReachableAt dropped initial ⟨0,0,2⟩ t context ∧ word t 3 = some 2 ∧
-      ¬ Precondition (.bufGet 2 0 1) t context.memory := by
+      ¬ Precondition (.bufGet 2 0 1 8) t context.memory := by
   exact ⟨⟨walk_reachable (n := 2) rfl,rfl⟩,rfl,
     fun ok => Bool.false_ne_true ((passes_iff (w := context)).mpr ok)⟩
 
 def textState : State :=
   ⟨0,⟨0,0,fun
-    | .reg 9 => some (.array 2 (fun j => if j = 0 then 195 else 169))
+    | .reg 9 => some (.text [195,169])
     | .reg 1 => some (.word 1)
     | _ => none⟩,[]⟩
 
@@ -650,22 +726,22 @@ def textState : State :=
 -- string, the old length does not justify that same byte index.
 theorem stale_string :
     let s := write textState 3 2
-    let t := s.write (.reg 9) (.array 0 (fun _ => 0))
-    execute textState context.memory {action := .strLen 3 9} = .tick (.run s) context.memory ∧
+    let t := s.write (.reg 9) (.text [])
+    execute [] context.mode textState context.memory {action := .strLen 3 9} = .tick (.run s) context.memory ∧
       (Check.strByte 2 9 1).eval s context.memory = some (.ok (write s 2 169,context.memory)) ∧
       word t 3 = some 2 ∧ (Check.strByte 2 9 1).eval t context.memory = some (.error 3) ∧
       ¬ Precondition (.strByte 2 9 1) t context.memory := by
   exact ⟨rfl,rfl,rfl,rfl,fun ok => Bool.false_ne_true ((passes_iff (w := context)).mpr ok)⟩
 
 def callRow := [0,0,69,1,5,1,0,3,0,0,0]
-def direct (g : Nat) := Action.direct 1 64 g 1 (callRow.take 9)
+def direct (g : Nat) := Action.direct 1 64 g [⟨.reg 3,[],0,.leaf (.word 64)⟩] (callRow.take 9)
 def helper (g : Nat) (a : Action) : V31.Body :=
   ⟨g,some 1,[(⟨g,0,0⟩,{action := a}), (⟨g,0,1⟩,{action := .ret 1})],none⟩
 def leaf := helper 5 (.literal 1 0)
 def nested := helper 4 (direct 5)
 
 theorem call_decode :
-    row callRow = some (direct 5,[]) ∧ openRow (callRow.set 8 1) ∧
+    row callRow = some (.effect (callRow.take 9),[]) ∧ openRow (callRow.set 8 1) ∧
     openRow (callRow.set 8 2) ∧ openRow (callRow.set 2 72) ∧
     (V31.resolveCall [(5,1)] {action := direct 5}).action = .pureOpaque 1 64 ∧
     (V31.resolveCall [(5,2)] {action := direct 5}).action = direct 5 ∧
@@ -698,24 +774,39 @@ theorem unknown_return : ¬ Authorized afterCall [byteRequest] (.run textState,c
   refine ⟨_,_,⟨reached,rfl⟩,iff_of_false ?_ Bool.false_ne_true⟩
   exact fun ok => Bool.false_ne_true ((passes_iff (w := context)).mpr ok)
 
--- Native tests compare these three v33 fields byte for byte with a
--- fresh link: the type prefix, enum declaration and entry frame.
-def enumFrame (d : V31.EnumSwitch) (bytes : List Nat) : Bool :=
+-- The native fixture preserves the type prefix, enum declaration and
+-- entry frame. Decode Pair's separate struct declaration from the same
+-- v33 link so both string projections have an independent field type.
+def pairDecl := [2,2,1,120,4,0,0,1,121,4,0,0,2,0,0,0,0,0,0,0]
+
+def enumImage (bytes : List Nat) (record : List Nat := pairDecl) : Option V31.Image :=
   let read : Oath.BIR.Wire.Read V31.Image := do
-    let types ← V31.vector V31.typeNode
-    let (_,some layout) ← V31.enumDef types | failure
-    let (span,b) ← V31.frameAt bytes.length types [] [] [] [layout] [] 0 0
-    return ⟨[],2,0,[span],b.code,b.enumInput⟩
+    let types ← V31.typeTable
+    let some layout := (← V31.enumDef types.length).layout | failure
+    let records ← if types.contains (.record 2) then do
+      let some (decl,[]) := (V31.structDef types.length).run record | failure
+      let some fields := decl.layout types | failure
+      pure [fields]
+    else pure []
+    let tables : V31.Tables := {types,enums := [layout],records}
+    let frame ← V31.frameAt bytes.length tables 0 0
+    let b := frame.fn.body tables
+    return ⟨[],2,0,[frame.range],b.code,b.enumInput⟩
   match read.run bytes with
-  | some (p,[]) => d.validate p
-  | _ => false
+  | some (p,[]) => some p
+  | _ => none
+
+def enumFrame (d : V31.EnumSwitch) (bytes : List Nat) : Bool :=
+  (enumImage bytes).any d.validate
 
 def recordFrame (bytes : List Nat) : Option V31.Body :=
   let read : Oath.BIR.Wire.Read V31.Body := do
-    let types ← V31.vector V31.typeNode
-    let structs ← V31.vector (V31.structDef types)
-    let (_,b) ← V31.frameAt bytes.length types [] [] [] [] (structs.filterMap Prod.snd) 0 0
-    return b
+    let types ← V31.typeTable
+    let structs ← V31.vector (V31.structDef types.length)
+    let tables : V31.Tables := {
+      types,records := structs.filterMap (V31.StructDef.layout types),
+      droppable := V31.plainTypes types (V31.nominals types structs []) true}
+    return (← V31.frameAt bytes.length tables 0 0).fn.body tables
   match read.run bytes with
   | some (b,[]) => some b
   | _ => none
@@ -723,38 +814,44 @@ def recordFrame (bytes : List Nat) : Option V31.Body :=
 def borrowFrame (bytes : List Nat) : Bool :=
   (recordFrame bytes).any fun b =>
     let atPc := fun k pc => (fetch b.code ⟨0,k,pc⟩).map fun i => (i.action,i.fields)
-    decide (atPc 0 3 = some (.length 2 1,[]) ∧ atPc 2 6 = some (.borrow 13 1 11,[]))
+    decide (atPc 0 3 = some (.bufLen 2 1 (.object namedType),[]) ∧
+      atPc 2 6 = some (.borrow 13 1 11 namedType,[]))
 
 -- Track.weights.len() supplies a divisor. The read of xs[i] still has
 -- its own guard and two distinct bounds fields in the linked frame.
 def trackFrame (bytes : List Nat) : Bool :=
   (recordFrame bytes).any fun b =>
     let atPc := fun pc => (fetch b.code ⟨0,2,pc⟩).map fun i => (i.action,i.fields)
-    decide (atPc 1 = some (.guard (.load 5 1 4) .proved,[⟨403,404,.ownership⟩,⟨413,414,.bounds⟩]) ∧
-      atPc 2 = some (.pureOpaque 6 0,[]) ∧ atPc 4 = some (.pureOpaque 8 64,[]) ∧
-      atPc 6 = some (.pureOpaque 10 0,[]))
+    decide (atPc 1 = some (.guard (.load 5 1 4 ⟨32,.slice none⟩) .proved,
+        [⟨403,404,.ownership⟩,⟨413,414,.bounds⟩]) ∧
+      atPc 2 = some (.fp (.reg 6) (.convert .f32 .f64 5),[]) ∧ atPc 4 = some (.pureOpaque 8 64,[]) ∧
+      atPc 5 = some (.fp (.reg 9) (.fromInt .f64 ⟨64,false⟩ 8),[]) ∧
+      atPc 6 = some (.fp (.reg 10) (.binary .f64 19 6 9),[]))
 
--- The linked function converts an unsigned word to f32, takes its square
+-- The linked function bitcasts an unsigned word to f32, takes its square
 -- root, splats, multiplies, compares, selects and sums, then reads the bits.
-def laneFrame (bytes : List Nat) : Bool :=
+def laneBody (bytes : List Nat) : Option V31.Body :=
   let read : Oath.BIR.Wire.Read V31.Body := do
-    let types ← V31.vector V31.typeNode
-    let (_,b) ← V31.frameAt bytes.length types [] [] [] [] [] 0 0
-    return b
+    let tables : V31.Tables := {types := ← V31.typeTable}
+    return (← V31.frameAt bytes.length tables 0 0).fn.body tables
   match read.run bytes with
-  | some (b,[]) =>
-    let expected := [(1,1),(2,2),(3,3),(7,6),(11,9),(14,12),(15,13),(16,14)]
-    expected.all fun (pc,d) =>
-      let action := (fetch b.code ⟨0,0,pc⟩).map fun i => (i.action,i.fields)
-      decide (action = some (.pureOpaque d (if pc = 16 then 32 else 0),[]))
-  | _ => false
+  | some (b,[]) => some b
+  | _ => none
+
+def laneFrame (bytes : List Nat) : Bool :=
+  (laneBody bytes).any fun b =>
+    let atPc := fun pc => (fetch b.code ⟨0,0,pc⟩).map fun i => (i.action,i.fields)
+    let lanes := fun pc dst op => (fetch b.code ⟨0,0,pc⟩).any fun i =>
+      let raw := (bytes.drop i.first).take (i.stop-i.first)
+      decide (i.action = .simd (.reg dst) ⟨.f32,8⟩ op raw ∧ i.fields = [])
+    decide (atPc 1 = some (.fp (.reg 1) (.bitcast .f32 0),[]) ∧
+      atPc 2 = some (.fp (.reg 2) (.math .f32 0 1),[]) ∧
+      atPc 16 = some (.fp (.reg 14) (.bitcast .f32 13),[])) &&
+      lanes 3 3 (.splat 2) && lanes 7 6 (.binary 18 4 5) && lanes 11 9 (.binary 25 7 8) &&
+      lanes 14 12 (.select 9 10 11) && lanes 15 13 (.reduceAdd 12)
 
 -- The compiled suite also exercises the controls on full linked frames.
 def tests : IO Unit := do
-  require "v33 slot ownership rejects CellDrop and preserves lending loans"
-    (V31.slotOwn.run [0] == some (0,[]) && V31.slotOwn.run [1,7] == some (1,[]) &&
-      V31.slotOwn.run [1] == none && V31.slotOwn.run [2] == some (2,[]) &&
-      (V31.slotOwn.run [3]).isNone && (V31.regOwn.run [3]).isSome)
   for step in [[0,1,2,3,0], [1,1,2,3,4], [2,1,2], [3,1,2,0,3,1,4], [3,1,2,1,0], [4,1,2]] do
     require "fork protocol is opaque" (openRow ([0,0,127] ++ step ++ [0,0]))
   require "malformed fork step" ((row [0,0,127,5,0,0]).isNone &&

@@ -7,16 +7,21 @@ test "linked scan proves progress and agrees with Blood on every eight-flag arra
     repack(mut p)?
     assert p.bir == bir
     let t = trace(p)?
-    assert t.inputs == 8 && t.scan is .Some && t.result_width == 64
+    let c = t.certificate
+    assert t.inputs == 8 && t.flags() && t.result_width == 64 && c.owned
+    assert c.cuts.len() == 1 && c.steps.len() == 1 && c.edges.len() == 2
+    assert c.cuts[0].arrays == [(8u32,8u64)] && c.cuts[0].slots == [9u32]
+    assert c.event(0) is .Some(.Enter(0)) && c.path.any(|p| p.event is .Back(1))
     let e = generate(p,MAX_SEARCH)?
     assert replay(p,e)? is .Proved { admitted: "256", total: "256", excluded: "0", .. }
     let m = parse_spec(e.spec.view_of())?
     let _ = oath.core.replay_module(m,e.body.view_of())?
     let text = dump(e.spec.view_of())?
-    for required in [SCAN_SHA256,"visit:","progress:","Progress(Skipped(8,","sub(8)","FirstHit(8,",
-                     "guard(lt(v1,8)","guard(le(add(v1,1),capacity(u64_bits))","v2(add(v1,1))","Admitted("] {
+    for required in [FLAGS_SHA256,"Exact(True,","Live(True,","visits(Nat,","FirstHit(8,","Fits(1,v7)",
+                     "guard(lt(v1,8)","guard(le(add(v1,1),capacity(64))","v2(add(v1,1))","neg(lt(0,"] {
         assert text.contains(required)
     }
+    assert !text.contains("visit:") && !text.contains("progress:")
     for mask in 0..256 {
         let flags: Vec<u64> = [(mask >> j) & 1 for j in 0..8]
         let first = for i in 0..8 { if flags[i] == 1 { break i } } else { 8u64 }
@@ -72,7 +77,7 @@ test "linked scan reconstructs array, read order, exits, postconditions and the 
         assert (try trace(q)) is .Err(_) && (try replay(q,relabel(q,e)?)) is .Err(_)
     }
     let removed = compile("namespace example\nfn first(x: bool) -> u64 { 0 }","example.first")?
-    assert (try verified(removed)) is .Err(Problem { why: "expected the published eight-flag scan" })
+    assert (try replay(removed,e)) is .Err && verified(removed)? is .Proved { admitted: "2", .. }
 }
 
 test "linked scan requires strict descent, preservation, and safety even at a proved projection" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
@@ -92,7 +97,7 @@ test "linked scan requires strict descent, preservation, and safety even at a pr
         assert error.why.contains("core rejected")
         assert (try verified(q)) is .Err(_)
         if bits == 0 {
-            assert (try t.observe(empty)) is .Err(Problem { why: "scan exceeded its visit bound" })
+            assert (try t.observe(empty)) is .Err(Problem { why: "loop observation budget exhausted" })
         } else if bits == 2 {
             assert t.observe([0,1,0,0,0,0,0,0])? is .Normal(8)
         } else {
@@ -116,9 +121,9 @@ test "linked scan search continues after a nonterminating input and confirms the
     let p = compile(src.replace("i += 1","i += 0").replace("result <= 8","result == 8"),"example.first")?
     let t = trace(p)?
     let empty = Vec.filled(8,0u64)
-    assert (try t.observe(empty)) is .Err(Problem { why: "scan exceeded its visit bound" })
+    assert (try t.observe(empty)) is .Err(Problem { why: "loop observation budget exhausted" })
     let stuck = Evidence { body: encode(p.key,move Claim.Violation(empty.clone())) }
-    assert (try replay(p,stuck)) is .Err(Problem { why: "scan exceeded its visit bound" })
+    assert (try replay(p,stuck)) is .Err(Problem { why: "loop observation budget exhausted" })
     assert examples(t,1)? is .None
     let .Some(input) = examples(t,2)? else { assert false; return }
     assert input == [1u64,0,0,0,0,0,0,0]
@@ -143,7 +148,9 @@ test "linked scan cannot drop or mutate the array or depend on a second carried 
     let src = std.sys.Fs.read_text("examples/first.blood")?
     let p = compile(src,"example.first")?
     let e = generate(p,MAX_SEARCH)?
-    let .Some(s) = trace(p)?.scan else { assert false; return }
+    let s = trace(p)?.certificate.cuts[0]
+    let (array,_) = s.arrays[0]
+    let elem = p.module.functions[0].function.params[0].ty
     let write = src.replace("i += 1","xs[i] = true; i += 1")
     let extra = src.replace("let i = 0u64","let i = 0u64; let acc = 0u64")
         .replace("i += 1","acc += 1; i += 1").replace("\n    i\n}","\n    acc\n}")
@@ -156,20 +163,20 @@ test "linked scan cannot drop or mutate the array or depend on a second carried 
     // Replace the unused unit constant before the back edge. Retain the
     // instruction count and give DropSlot its matching ownership row.
     let dropped = p.clone()
-    let place = compiler.BirPlace { root: s.array, projections: [] }
+    let place = compiler.BirPlace { root: array, projections: [] }
     assert dropped.module.functions[0].function.blocks[5].insts[4].op is .Const { value: .Unit, .. }
-    dropped.module.functions[0].function.blocks[5].insts[4].op = .DropSlot { slot: s.array }
+    dropped.module.functions[0].function.blocks[5].insts[4].op = .DropSlot { slot: array }
     dropped.module.functions[0].function.blocks[5].insts[4].ownership =
         .Some(.Drop { access: .Root { at: place }, flag: .None, reuse: .None })
     repack(mut dropped)?
-    assert (try trace(dropped)) is .Err(Problem { why: "scan array must remain live" })
+    assert (try trace(dropped)) is .Err(Problem { why: "immutable array must remain live" })
 
     // The evaluator uses a projected ownership row for a partial drop.
     // Changing only the instruction's slot cannot hide an array write.
     let partial = dropped.clone()
     // v33 permits Field in a solved drop. MakeTuple is a Cell.Record in
     // the evaluator, so field zero aliases the first array element.
-    let item = compiler.BirPlace { root: s.array, projections: [.Field { field_idx: 0, field_ty: s.elem }] }
+    let item = compiler.BirPlace { root: array, projections: [.Field { field_idx: 0, field_ty: elem }] }
     partial.module.functions[0].function.blocks[5].insts[4].op = .DropSlot { slot: 0 }
     partial.module.functions[0].function.blocks[5].insts[4].ownership =
         .Some(.Drop { access: .Root { at: item }, flag: .None, reuse: .None })
@@ -181,7 +188,7 @@ test "linked scan cannot drop or mutate the array or depend on a second carried 
     let .Branch { cond, then_bb, weights, .. } = branch.module.functions[0].function.blocks[3].term else { assert false; return }
     branch.module.functions[0].function.blocks[3].term = .Branch { cond, then_bb, else_bb: s.header, weights }
     repack(mut branch)?
-    assert (try trace(branch)) is .Err(Problem { why: "loops are unsupported" })
+    assert (try trace(branch)) is .Err(Problem { why: "unreachable blocks in loop graph" })
 
     let bypass = p.clone()
     let .Branch { cond: promise, then_bb: ok, weights: hint, .. } = bypass.module.functions[0].function.blocks[8].term
@@ -189,7 +196,7 @@ test "linked scan cannot drop or mutate the array or depend on a second carried 
     bypass.module.functions[0].function.blocks[8].term = .Branch { cond: promise, then_bb: ok, else_bb: ok, weights: hint }
     assert (try repack(mut bypass)) is .Ok(_)
     assert bypass.module.functions[0].function.blocks[10].term is .Trap { kind: .EnsuresViolation, .. }
-    assert (try trace(bypass)) is .Err(Problem { why: "return bypasses a contract check" })
+    assert (try trace(bypass)) is .Err(Problem { why: "unreachable blocks in loop graph" })
 
     // A Boolean load from the old parameter slot would read the preheader
     // state, which is deliberately absent in the one-visit frame.
@@ -199,7 +206,7 @@ test "linked scan cannot drop or mutate the array or depend on a second carried 
     stale.module.functions[0].function.blocks[3].insts[1].op = .LoadPlace { dst, place: param.clone() }
     stale.module.functions[0].function.blocks[3].insts[1].ownership = .Some(.Copy { dst, access: .Root { at: param } })
     repack(mut stale)?
-    assert (try trace(stale)) is .Err(Problem { why: "read of an uninitialized register or slot" })
+    assert (try trace(stale)) is .Err(Problem { why: "execution certificate differs from the selected contract" })
     for q in [dropped,partial,branch,bypass,stale] {
         assert q.bir != p.bir && q.key != p.key
         assert (try replay(q,relabel(q,e)?)) is .Err(_)
@@ -230,9 +237,9 @@ test "linked scan guards the actual index with checked and inferred bounds" prov
         } else if j <= 2 {
             let forged = rebind(q,e)?
             let text = dump(forged.spec.view_of())?
-            assert text.contains("guard(lt(8,8)") && text.contains("neg(v0(8))")
+            assert text.contains("guard(lt(8,8)") && text.contains("neg(lt(0,") && text.contains(")(8)))")
             let .Err(error) = try replay(q,forged) else { assert false; return }
-            assert error.why.contains("core rejected declaration ${SCAN_SIZE+1}")
+            assert error.why.contains("core rejected declaration $FLAGS_SIZE")
             if j == 1 {
                 let v = refutation(q)?
                 assert v.trap == "bounds_check" && v.at.expression == "xs[i]"
@@ -240,7 +247,7 @@ test "linked scan guards the actual index with checked and inferred bounds" prov
                 assert (try verified(q)) is .Err(Problem { why: "compiler-inferred guard is false" })
             }
         } else {
-            assert (try trace(q)) is .Err(Problem { why: "unsupported place projection" })
+            assert (try trace(q)) is .Err(Problem { why: "invalid fixed-array initializer or indexed place" })
         }
     }
 }
@@ -272,7 +279,7 @@ test "a false IndexMax on an in-bounds scan read is an evaluator gap" provide { 
     assert gap
     let violation = Evidence { body: encode(q.key,move Claim.Violation(second)) }
     for claim in [relabel(q,e)?,violation] {
-        assert (try replay(q,claim)) is .Err(Problem { why: "unsupported place projection" })
+        assert (try replay(q,claim)) is .Err(Problem { why: "invalid fixed-array initializer or indexed place" })
     }
 }
 
@@ -291,7 +298,7 @@ test "linked scan stopping at seven meets the written bound but fails FirstHit o
     assert examples(t,MAX_SEARCH)? is .None && (try verified(q)) is .Err(_)
     assert (try replay(q,relabel(q,e)?)) is .Err(Problem { why: "evidence does not match reconstructed statements or subject" })
     let .Err(error) = try replay(q,rebind(q,e)?) else { assert false; return }
-    assert error.why.contains("core rejected declaration ${SCAN_SIZE+1}")
+    assert error.why.contains("core rejected declaration $FLAGS_SIZE")
 }
 
 test "linked scan pins every definition and checks the invariant and decreasing measure proofs" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
@@ -299,26 +306,34 @@ test "linked scan pins every definition and checks the invariant and decreasing 
     let e = generate(p,MAX_SEARCH)?
     let m = parse_spec(e.spec.view_of())?
     let proofs = proof_tables(m,e.body.view_of())?
-    assert m.entries[SCAN_SIZE].name == "visit" && m.entries[SCAN_SIZE+1].name == "progress"
+    assert m.entries.len() == FLAGS_SIZE+2 && m.entries[FLAGS_SIZE].name.starts_with("entry_")
+    assert m.entries[FLAGS_SIZE+1].name.starts_with("live_")
+    assert !m.entries.any(|d| d.name == "visit" || d.name == "progress" || d.name == "scan_total")
     let t = trace(p)?
     let goal = obligations(p,t)?
     let template = contract_template(p,t,goal)?
-    assert template.contains("theorem progress") && template.contains("theorem entry_") && template.contains("theorem live_")
+    assert template.contains("visits(Nat,") && template.contains("theorem entry_") && template.contains("theorem live_")
     let meter = Meter { enabled: true }
     assert (try meter.attached(goal,t,"attach progress := refl\nattach entry := refl\nattach live := refl",false)) is .Err
-    for name in ["visits","Skipped","FirstHit","Resume","Progress","prepend","u64_bits","visit"] {
+    for name in ["visits","Skipped","FirstHit","Resume","Progress","Returns","u64_bits","Exact","Live"] {
         let changed = m.clone()
+        let found = false
         for d in mut changed.entries {
-            if d.name == name { d.definition = .Some(oath.core.Terms { nodes: [.Const(.Nat)] }) }
+            if d.name == name {
+                assert d.definition is .Some
+                d.definition = .Some(oath.core.Terms { nodes: [.Const(.Nat)] })
+                found = true
+            }
         }
+        assert found
         let fake = Evidence { spec: changed.encode()?, body: changed.certificate(proofs)? }
         let .Err(error) = try replay(p,fake) else { assert false; return }
-        assert error.why.contains(if name == "visit" { "reconstructed" } else { "pinned" })
-        if name != "visit" { assert (try dump(fake.spec.view_of())) is .Err(_) }
+        assert error.why.contains("pinned")
+        assert (try dump(fake.spec.view_of())) is .Err(_)
     }
-    for name in ["skip_more","decrease","index_increment","scan_end","scan_hit"] {
+    for name in ["loop_total","visit_guard","visit_branch","skip_more","decrease","index_increment","scan_end","scan_hit","sub"] {
         let bad = proofs.clone()
-        let slot = proofs.len()-3
+        let slot = proofs.len()-2
         let found = false
         for node in mut bad[slot].nodes {
             if node is .Global(i) && m.entries[i.to_u64()].name == name {
@@ -329,7 +344,7 @@ test "linked scan pins every definition and checks the invariant and decreasing 
         assert found
         let fake = Evidence { spec: e.spec.clone(), body: m.certificate(bad)? }
         let .Err(error) = try replay(p,fake) else { assert false; return }
-        assert error.why.contains("core rejected declaration ${SCAN_SIZE+1}")
+        assert error.why.contains("core rejected declaration $FLAGS_SIZE")
     }
 }
 
@@ -346,6 +361,6 @@ test "a long scalar goal dump still shows its verified arithmetic prefix" provid
     }
     let _ = oath.core.check_module(m,proofs)?
     let text = dump(m.encode()?.view_of())?
-    assert text.contains(BASE_SHA256) && !text.contains(SCAN_SHA256)
+    assert text.contains(BASE_SHA256) && !text.contains(FLAGS_SHA256)
     assert text.contains("entry_") && text.contains("extra_23:")
 }

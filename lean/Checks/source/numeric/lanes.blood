@@ -1,0 +1,28 @@
+namespace numbers
+
+pub fn lanes(a: f32, b: f32, c: f32, d: f32, k: f32) -> f32 {
+    let xs = std.simd.f32x4.from_array([a,b,c,d])
+    let ys = xs * std.simd.f32x4.splat(k)
+    let mask = ys > xs
+    std.simd.f32x4.select(mask, ys, xs).reduce_add()
+}
+
+pub fn pairs(a: f64, b: f64) -> f64 {
+    let xs = std.simd.f64x2.from_array([a,b])
+    let ys = std.simd.f64x2.splat(b)
+    std.simd.f64x2.select(xs <= ys, xs + ys, xs - ys).reduce_add()
+}
+
+pub fn wide(a: f32, b: f32) -> f32 {
+    let xs = std.simd.f32x8.splat(a)
+    let ys = std.simd.f32x8.splat(b)
+    std.simd.f32x8.select(xs != ys, xs / ys, xs).reduce_add()
+}
+
+pub fn total(xs: simd<f64, 4>) -> f64 { xs.reduce_add() }
+
+pub fn small(a: f32, b: f32) -> f32 {
+    let xs = std.simd.f32x2.from_array([a,b])
+    let ys = std.simd.f32x2.splat(b)
+    std.simd.f32x2.select(xs == ys, xs, ys).reduce_add()
+}

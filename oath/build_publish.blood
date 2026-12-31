@@ -124,6 +124,8 @@ struct Destination {
     leaf: str
     path: str
     existing: Option<std.sys.Stat>
+    // A required build publishes the entire missing subtree at once.
+    nested: Vec<str> = []
 }
 
 // A dependency's provenance receipts live next to its content-addressed
@@ -144,7 +146,9 @@ priv fn output_parent(path: str) -> str {
     if parent == "" { "." } else { parent }
 }
 
-fn build_destination(out: str, store: str, cache: Option<str>) -> Destination needs { std.os.Libc, std.sys.Fs } fails { Problem } {
+fn build_destination(out: str, store: str, cache: Option<str>, ground: bool = false) -> Destination
+    needs { std.os.Libc, std.sys.Fs } fails { Problem }
+{
     let bad = Problem { why: "invalid build output $out" }
     let leaf = std.path.file_name_in(std.path.host_flavor(),out) ?? fail bad
     let lower = std.text.lower(leaf)
@@ -155,18 +159,24 @@ fn build_destination(out: str, store: str, cache: Option<str>) -> Destination ne
     }
     let parent = output_parent(out)
     let probe = parent.clone()
+    let nested: Vec<str> = []
     let dir = loop {
         match try std.os.physical_path(probe) {
             .Ok(dir) => break dir
             .Err(std.os.Errno { code }) => {
                 if code != std.os.ENOENT || probe == "." { fail bad }
-                let _ = std.path.file_name_in(std.path.host_flavor(),probe) ?? fail bad
+                let part = std.path.file_name_in(std.path.host_flavor(),probe) ?? fail bad
+                if ground {
+                    if part == "" || part == "." || part == ".." { fail bad }
+                    nested.push(leaf.clone())
+                    leaf = part
+                }
                 probe = output_parent(probe)
             }
         }
     }
     check_build_parent(dir,store,cache)?
-    if probe != parent {
+    if probe != parent && !ground {
         std.sys.Fs.make_dir_all(parent) ?? fail bad
         dir = std.os.physical_path(parent) ?? fail bad
         check_build_parent(dir,store,cache)?
@@ -174,11 +184,12 @@ fn build_destination(out: str, store: str, cache: Option<str>) -> Destination ne
     let st = std.sys.Fs.lstat(dir) ?? fail bad
     if !(st.kind is .Dir) { fail bad }
     let path = std.path.join(dir,leaf)
-    let existing = destination_stat(path)?
-    Destination { parent: dir, directory: st.file_id() ?? fail bad, leaf, path, existing }
+    let existing = destination_stat(path,ground)?
+    nested.reverse()
+    Destination { parent: dir, directory: st.file_id() ?? fail bad, leaf, path, existing, nested }
 }
 
-priv fn destination_stat(dest: str) -> Option<std.sys.Stat> needs { std.os.Libc, std.sys.Fs } fails { Problem } {
+priv fn destination_stat(dest: str, ground: bool = false) -> Option<std.sys.Stat> needs { std.os.Libc, std.sys.Fs } fails { Problem } {
     let bad = Problem { why: "expected a single regular output at $dest" }
     let st = std.sys.zero_stat()
     if std.os.lstat_code("$dest.state-abi.json",mut st) != std.os.ENOENT {
@@ -187,6 +198,7 @@ priv fn destination_stat(dest: str) -> Option<std.sys.Stat> needs { std.os.Libc,
     let code = std.os.lstat_code(dest,mut st)
     if code == std.os.ENOENT { return .None }
     if code != 0 { fail bad }
+    if ground { fail Problem { why: "translation destination already exists: $dest" } }
     let file = std.sys.stat_meta(st)
     if !(file.kind is .File) || file.nlink != 1 { fail bad }
     let id = file.file_id() ?? fail bad
@@ -197,11 +209,12 @@ priv fn destination_stat(dest: str) -> Option<std.sys.Stat> needs { std.os.Libc,
 // Two builders can compile concurrently. Only the first may replace
 // the file both saw. Reject a changed parent, mode, inode or timestamp
 // as well as late ABI companions, including through a different spelling.
-priv fn Destination.confirm(d: Destination, out: str) -> Option<std.sys.FileId>
+fn Destination.confirm(d: Destination, out: str) -> Option<std.sys.FileId>
     needs { std.os.Libc, std.sys.Fs } fails { Problem }
 {
     let bad = Problem { why: "output changed during build: $out" }
     let parent = output_parent(out)
+    for _ in d.nested { parent = output_parent(parent) }
     if (std.os.physical_path(parent) ?? fail bad) != d.parent { fail bad }
     let st = std.sys.Fs.lstat(d.parent) ?? fail bad
     if !(st.kind is .Dir) || st.file_id() != .Some(d.directory) || destination_stat(d.path)? != d.existing {
@@ -211,12 +224,15 @@ priv fn Destination.confirm(d: Destination, out: str) -> Option<std.sys.FileId>
     .None
 }
 
-priv fn Objects.confirm(objects: Objects) needs { std.sys.Fs } fails { Problem } {
+priv fn Objects.confirm(objects: Objects, pr: Project) needs { std.sys.Fs } fails { Problem } {
     let bad = Problem { why: "compiled object changed before publication" }
     if objects.files.len() == 0 || objects.files.len() != objects.digests.len() { fail bad }
     for i in 0..objects.files.len() {
         let raw = std.sys.Fs.read_regular_bounded(objects.files[i],64*1024*1024) ?? fail bad
         if sha(raw.view_of()) != objects.digests[i] { fail bad }
+        if pr.translation && !translation_object(pr.target.triple(),raw.view_of(),pr.cc.flags.contains("-flto=thin")) {
+            fail Problem { why: "linker input differs from the translation profile" }
+        }
     }
     for (path,len,digest) in objects.sources {
         let changed = Problem { why: "LLVM input changed during build" }
@@ -248,7 +264,16 @@ priv fn Project.link_image(pr: Project, tmp: str, objects: Objects, native: Nati
     image
 }
 
-fn Project.publish(pr: Project, builds: Vec<Objects>, native: NativeInputs, symbols: Option<Vec<str>>, inputs: BuildInputs)
+fn CompiledProject.confirm(c: CompiledProject, pr: Project, id: Option<std.sys.FileId>)
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs } fails { Problem }
+{
+    c.native.confirm(pr,c.native.objects,id)?
+    for objects in c.builds { objects.confirm(pr)? }
+    c.inputs.check_store(id)?
+    c.inputs.confirm(pr,id)?
+}
+
+fn CompiledProject.publish(c: CompiledProject, pr: Project) -> Option<TranslationCapture>
     needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem }
 {
     let d = pr.destination
@@ -260,22 +285,27 @@ fn Project.publish(pr: Project, builds: Vec<Objects>, native: NativeInputs, symb
     let stage = blood.drive_core.link_open_stage_dir(d.parent,.Proof) ?? fail Problem { why: "cannot stage ${pr.out}" }
     defer blood.drive_core.LinkStageDir.cleanup(move stage)
     let names = pr.outputs()
-    if names.len() != builds.len() { fail bad }
+    if names.len() != c.builds.len() { fail bad }
     let dir = std.path.parent_in(std.path.host_flavor(),stage.payload_path(names[0])) ?? fail bad
     let payload = std.os.DirFd.open_dir_nofollow(dir) ?? fail bad
     defer std.os.DirFd.close_quiet(move payload)
     let images: Vec<blood.emit.OutputReceipt> = []
     for i in 0..names.len() {
-        images.push(pr.link_image(stage.payload_path(names[i]),builds[i],native,symbols)?)
+        images.push(pr.link_image(stage.payload_path(names[i]),c.builds[i],c.native,c.symbols)?)
     }
-    native.check_headers(pr,native.objects)?
+    c.native.check_headers(pr,c.native.objects)?
     let lock = blood.drive_core.link_acquire_publish_lock(d.path) ?? fail Problem { why: "cannot lock ${d.path}" }
     defer std.os.close_quiet(move lock)
     let id = d.confirm(pr.out)?
-    native.confirm(pr,native.objects,id)?
-    for objects in builds { objects.confirm()? }
-    inputs.check_store(id)?
-    inputs.confirm(pr,id)?
+    c.confirm(pr,id)?
+    let count = names.len()
+    let receipt: Option<TranslationCapture> = .None
+    if pr.translation != (c.frozen is .Some) { fail bad }
+    if c.frozen is .Some(k) {
+        if !pr.compare || k.key.target != pr.target.triple() { fail bad }
+        count += k.files.len()+2
+        receipt = .Some(k.stage(dir,images)?)
+    }
     let disk = blood.drive_core.system_disk()
     for i in 0..names.len() {
         let tmp = stage.payload_path(names[i])
@@ -286,16 +316,25 @@ fn Project.publish(pr: Project, builds: Vec<Objects>, native: NativeInputs, symb
     }
     let refused = Problem { why: "cannot publish ${d.path}" }
     if pr.compare {
-        // Move only the verified payload, leaving stage metadata private.
-        let outer = std.os.DirFd.open_dir_nofollow(stage.path) ?? fail bad
-        defer std.os.DirFd.close_quiet(move outer)
-        let leaf = std.path.file_name_in(std.path.host_flavor(),dir) ?? fail bad
-        if (std.sys.Fs.list(dir) ?? fail bad).len() != names.len() ||
-           std.sys.stat_meta(outer.fstatat(leaf,std.os.AT_SYMLINK_NOFOLLOW) ?? fail bad) !=
-           std.sys.stat_meta(payload.fstatat(".",0) ?? fail bad) || d.confirm(pr.out)? is .Some { fail bad }
-        outer.rename_at_bytes(leaf,parent,d.leaf) ?? fail refused
+        pr.commit_directory(stage.path,dir,parent,payload,count)?
     } else {
         if d.confirm(pr.out)? != id { fail bad }
         payload.rename_at_bytes(d.leaf,parent,d.leaf) ?? fail refused
     }
+    receipt
+}
+
+// Move only the verified payload, leaving stage metadata private.
+fn Project.commit_directory(pr: Project, stage: str, dir: str, parent: view std.os.DirFd,
+                            payload: view std.os.DirFd, count: u64) needs { std.os.Libc, std.sys.Fs } fails { Problem }
+{
+    let d = pr.destination
+    let bad = Problem { why: "incomplete or changed build output" }
+    let outer = std.os.DirFd.open_dir_nofollow(stage) ?? fail bad
+    defer std.os.DirFd.close_quiet(move outer)
+    let leaf = std.path.file_name_in(std.path.host_flavor(),dir) ?? fail bad
+    if (std.sys.Fs.list(dir) ?? fail bad).len() != count ||
+       std.sys.stat_meta(outer.fstatat(leaf,std.os.AT_SYMLINK_NOFOLLOW) ?? fail bad) !=
+       std.sys.stat_meta(payload.fstatat(".",0) ?? fail bad) || d.confirm(pr.out)? is .Some { fail bad }
+    outer.rename_at_bytes(leaf,parent,d.leaf) ?? fail Problem { why: "cannot publish ${d.path}" }
 }

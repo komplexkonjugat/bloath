@@ -1,4 +1,4 @@
-# Which Blood programs can I verify with Blood Oath 0.7.6?
+# Which Blood programs can I verify with BlOath 0.8.0?
 
 Start with the row closest to your function. Each row describes a combination
 exercised by the linked verifier on Blood 0.0.28 (BIR v33, `oath-bir-v4`).
@@ -14,31 +14,69 @@ to pin the specification outside the implementation.
 | Slice oath | `Library` entry with at least one borrowed view; `[u32]`, `[u32; N]`, `u32` and `u64` parameters; word result | [Bounds, exactness and admission](SLICES.md#separate-safety-from-sortedness) |
 | Safety of a read-only function | Same view types, every represented argument, any normal result | [Search with unrestricted lengths](SLICES.md#prove-safety-for-every-represented-length) |
 | Local safety | Individual arithmetic and index checks in the linked program, including mixed code with I/O, calls, structures and enums | [Inspect local checks](#inspect-local-checks) |
+| Final binary | One closed word entry, a consumer pin and a matching WebAssembly module or Linux x86-64 shared library | [Require a checked translation](OPTIMIZATION.md#require-a-checked-translation) |
+
+### Where verification stops
+
+`PROVED` describes the selected source obligation. A local safety result
+can establish an index bound without specifying the returned element.
+`equiv` supports the documented scalar and immutable comparisons. General
+algebraic data types (ADTs) and `mut` parameters in `equiv`, `fails`
+as a separate outcome, private-field invariants, contracted `std`
+collections, generic proofs, closures and effects are unsupported.
+Inspecting a field, tracking a `Vec` length or selecting a concrete
+wrapper does not establish those properties.
+
+The [binary checks](PROGRESS.md#final-binary-replay) cover a smaller set
+of programs than the BIR checks. Both public target modes take word
+arguments. A slice proof, a multi-package build, or an arbitrary library
+with several exports cannot be passed through these modes as one entry.
+LLVM validation does not cover grouped-turn or tail SIMD loops. A refused
+LLVM translation can use the structural route if that route independently
+accepts the same inputs. A failure of both routes leaves translation
+`UNKNOWN`. See [caller and runtime requirements](PROGRESS.md#what-you-trust).
 
 ## Discover functions with `@oath`
 
-`blood-oath prove PATH` selects pinned functions and functions marked
-`@oath` in a file, package or workspace. With no path it starts in the
-current directory. A file without either selection also supports
-read-only inspection of its functions. Specify `FUNCTION` for one entry.
-In this batch mode, `--json` returns an array, even for one function.
-With `--oath REF.blood`, `--explain-opt` or `--opt-site`, omitting the
-function name selects exactly one marked candidate and returns one
+`bloath prove PATH` selects functions marked `@oath` or pinned in
+`oath.lock` in a file, package or workspace. With no path it starts in
+the current directory. If neither selects a function, `prove` reports
+`UNKNOWN`. Give a function name for read-only inspection of one entry.
+In batch mode, `--json` returns an array, even for one function.
+With `--oath REF.blood`, `--explain-opt` or `--opt`, omitting the
+function name selects exactly one marked or pinned candidate and returns one
 report. An absent or ambiguous selection gives `UNKNOWN`. `replay`
 takes an explicit name.
 
-For a workspace member directory, `prove`, `goals`, `refute` and `check`
+Plain `prove`, `check`, `goals` and `pin` leave the program unchanged.
+Only `pin` updates `oath.lock`. A later [build](OPTIMIZATION.md#which-functions-can-the-build-change)
+checks the current code and proofs again before removing any checks.
+Only the selected functions and the helpers they call, directly or
+indirectly, are eligible for those changes.
+
+For a workspace member directory, `prove`, `goals`, `refute`, `pin` and `check`
 load the enclosing `workspace.blood`, its `package.lock` and its `oath.lock`.
 `prove pkg_a` discovers marked and pinned functions under `pkg_a/` and
-links any sibling helpers they call. Run `prove .` at the workspace root
-to select all members. A standalone file still selects just that file.
+links any sibling helpers they call. A function named on the command
+line must also belong to the selected member. Run `prove .` at the
+workspace root to select all members. A file selects just that file.
 An exact function name takes precedence. You can omit the
 namespace for a unique function or method: `Meter.twice` can select
 `app.Meter.twice`. If two namespaces match, give the full name.
 
+BlOath reads the workspace to discover declarations and detect edits.
+It resolves each selected function's package, namespace and name before
+asking Blood to link that function with the helpers it calls. The compiler
+gets the selected definitions as roots (`Qv2Roots.Defs`) and links only
+their call graph (`FunctionCone`). Discovery and dependency resolution
+still need a readable workspace. An unrelated sibling does not acquire
+proof obligations. Changing any source file or the set of selected
+functions prevents reuse of the
+previous compiler query results, even if the linked code stays the same.
+
 You can select a private function directly, even in a file without a
-`main`. For example, save this as `bits.blood` and run `blood-oath prove
-bits.blood low` or `blood-oath check bits.blood`:
+`main`. For example, save this as `bits.blood` and run `bloath prove
+bits.blood low` or `bloath check bits.blood`:
 
 ```blood
 @oath priv fn low(x: u64) -> bool { x & 1 == 1 }
@@ -57,21 +95,21 @@ on other declarations and on members of an `impl`, `trait`, `layer`,
 `service` or `extern service`. The diagnostic names the declaration
 or the member and its container.
 
-Blood Oath's [embedded compiler](../integration/blood-0.0.28.patch)
+BlOath's [embedded compiler](../integration/blood-0.0.28.patch)
 recognizes `@oath`. For a package you also build with stock Blood, leave
 the function unmarked and give its qualified name after the path.
 
 The marker requests verification of the **current** code and contracts.
-To keep a promise fixed through rewrites, run `blood-oath pin PATH FUNCTION`
+To keep a promise fixed through rewrites, run `bloath pin PATH FUNCTION`
 on the reviewed version. Protect the resulting [`oath.lock`](OATHS.md#direct-blood-reference-oaths).
 The [prime example](OPTIMIZATION.md) shows how to rename the implementation,
 prove agreement and build a native or WebAssembly export.
 
 ```sh
-blood-oath prove examples/midpoint.blood --json
-blood-oath prove examples/primes/reference.blood --budget 0
-blood-oath prove lean/Checks/direct/paint.blood --budget 0
-blood-oath prove lean/Checks/direct/extent.blood --budget 0
+bloath prove examples/midpoint.blood --json
+bloath prove examples/primes/reference.blood --budget 0
+bloath prove lean/Checks/direct/paint.blood --budget 0
+bloath prove lean/Checks/direct/extent.blood --budget 0
 ```
 
 Unsigned scalar entries use the contract checker. Simple ones can use
@@ -87,9 +125,19 @@ For `probe.flag` in `bits.blood`, [discovery](../oath/selection.blood)
 looks beside the defining source for `probe.flag.proof`, `flag.proof`,
 then `bits.proof`. The first existing file wins. An invalid attachment
 gives `UNKNOWN`. With one target `--proof FILE.proof` overrides discovery
-and skips evidence cache reads. Otherwise a matching cache entry is
-checked before sibling lookup. `--budget 0` disables proof search and
-leaves all checking in place.
+and skips evidence cache reads. When a sibling proof applies, the verifier
+binds it and its imports before consulting the evidence cache. Changing
+the proof cannot silently reuse the previous result. `--budget 0`
+disables proof search and leaves all checking in place.
+
+BlOath can reuse [compiler queries](../oath/query_db.blood) in an
+isolated database under
+`v1/bloath` in `BLOOD_CACHE_DIR` or Blood's default user cache.
+Each invocation reads the current sources and dependencies into a private
+checkout. Missing, damaged or unavailable cache entries fall back to fresh
+compilation. The verifier still reconstructs or checks the pinned specification
+and checks each proof or counterexample. `--cache` and the JSON `cached`
+field refer only to the separate evidence cache.
 
 The [mixed package test](../integration/reference_tests.blood) exercises
 automatic proofs, loops, direct recursion, bitwise operations, local byte
@@ -105,23 +153,49 @@ instructions and control flow, even for marked functions.
 | `prove [PATH] [FUNCTION]` | Rebuild the obligations and check the proof. A successful local safety report has `mode: "safety"` and covers just the reported checks. |
 | `build [ENTRY] --explain` | Select a package directory or entry, verify each pin and reachable `@oath` entry, follow calls recursively, report edits and retained checks, then publish the program. |
 | `build [ENTRY] --compare NEW_DIR` | Publish the baseline and optimized binaries together. Both use the same target and compilation flags. |
+| `build DIR --release --compare NEW_DIR --translation --lto off` | Capture the source and build inputs, edits and linked bytes for a closed release library. Translation stays `UNKNOWN`. |
+| `build DIR -o NEW_DIR --require-translation TARGET PIN_DIR BUNDLE_DIR` | Require independent final-binary Replay. Use `wasm32` or `x86_64`, once per target. Publish only after every requested target validates. |
 | `check [PATH]` | Check `oath.lock`, marked functions and matching oath manifests without emitting a program. A selected `.oath` uses its sibling `.blood` and `.proof`. Ordinary projects without obligations use Blood's checker. |
-| `refute [PATH] [FUNCTION]` | Search for and confirm a violation. Write `FUNCTION.ocv` using the qualified name, or select `--out FILE.ocv`. `--replay FILE.ocv` rechecks a supplied point. |
+| `refute [PATH] [FUNCTION]` | Search for and confirm a violation. `prove [PATH] [FUNCTION] --counterexample` selects the same search. Write `FUNCTION.ocv` using the qualified name, or select `--out FILE.ocv`. `--replay FILE.ocv` rechecks a supplied point. |
 | `replay PATH FUNCTION FILE` | Reconstruct the consumer's obligations from source and check the supplied Evidence, either a Certificate or a Counterexample. |
 
 `PROVED` exits 0. An evaluator-confirmed `REFUTED` exits 1.
 `UNKNOWN`, `CONDITIONAL` and invalid verification requests exit 2.
 `goals` exits 0 when it prints a template.
 
+`refute` tries values near branch conditions, arithmetic limits and sequence
+bounds in the linked program. For an oath manifest it also tries to prove
+the domain and any expected result at the proposed input. A Blood reference
+still requires a proof of normal termination throughout its interval.
+The evaluator must reproduce the violation. A failed entry precondition,
+a proof gap or an exhausted search gives no counterexample. A failed
+precondition in a helper identifies both the call and the failed clause.
+
+After discovery, `refute` deterministically tries up to 32 smaller inputs and up to four
+fresh confirmations. It reduces word magnitudes, shortens slices and
+reduces elements while preserving fixed array lengths. Each accepted
+change must reproduce the same trap and sites or another disagreement
+under the same specification. The result need not be globally minimal.
+Explicit inputs and attached point proofs keep their coordinates.
+`replay` and `refute --replay` accept `--budget 0` with a `.ocv` file:
+they skip discovery and still check the Counterexample and run `blood.eval`.
+
+On `prove` and `replay` of one marked or pinned function,
+`--require-translation` adds the same independent target checks without
+installing files. Inspect `translation.status` and each target in `--json`.
+An unvalidated required translation exits 2, even if the source proof
+succeeded. With `prove` and `replay`, `--opt 0.BLOCK.PC` is repeatable
+for one batch. `build --opt 3` instead selects the compiler optimization level.
+
 `build` requires a complete proof for each reachable `@oath` function
 and each function pinned in `oath.lock`. A missing pin target stops the
 build. Only these entries and the helpers they call, directly or indirectly,
-qualify for proof-directed optimization. Blood Oath leaves all other
+qualify for proof-directed optimization. BlOath leaves all other
 functions to stock Blood, with no safety analysis, `--explain` lines or
 changes to BIR or LLVM IR. With no entries, `--explain` reports
 `0 verified, 0 optimized in LLVM IR`. The flag changes only the report.
 
-From `release-examples/`, `blood-oath build prime --release -o prime.so`
+From `release-examples/`, `bloath build prime --release -o prime.so`
 selects a shared library because the package declares FFI symbols without
 an `entry`. Explicit `--cdylib` and `--emit` options take precedence.
 Use `--target wasm32-unknown-unknown` for WebAssembly. Replace `-o prime.so`
@@ -132,6 +206,38 @@ both proofs. The [tile example](../release-examples/border/) uses
 `tiles.frame.proof` for agreement with the pinned Blood reference
 and `frame.proof` for the mathematical oath in `frame.oath`.
 
+## Replay a counterexample in Lean
+
+Use `refute --emit-bir --out failure.ocv` to save `failure.bir` alongside
+the counterexample. Select the linked image, entry, platform, binding and
+point independently. For a scalar contract (OCV1), for example:
+
+```sh
+oath-replay --ocv failure.ocv failure.bir \
+  --entry oath_input:demo.double --platform x86_64-unknown-linux-gnu \
+  --binding "$subject" --point '[4611686018427387904]' --contract
+```
+
+`--point` takes a JSON array in parameter order. Use unsigned bit patterns
+for scalar contract inputs and nested arrays for sequences. Use the
+`subject` from a trusted source check for OCV1 and `implementation` for
+OCV2 and OCV3. Replace `--contract` with the applicable policy:
+
+* Bare immutable entry (OCV3): `--total`.
+* Scalar or immutable oath manifest (OCV2 or OCV3):
+  `--oath FILE.oath --expect-oath HASH --spec-module N`, where `N` is
+  the zero-based graph segment containing the public definitions.
+  Add `--leaf PKG:NAME` for a linked helper in either immutable policy.
+* Blood reference (OCV2): `--reference failure.ref.bir --reference-entry PKG:NAME
+  --reference-binding HASH --expect-oath HASH --domain L:H --witness N`.
+  The first hash is `reference.implementation`. The admission witness
+  and the counterexample point can differ.
+
+Lean checks the record and any proof graph, then runs the linked BIR at
+the selected point. `CHECKED BIR counterexample` confirms that failure
+on the supplied image. Use `bloath replay` to recheck the link to
+current sources and reproduce the observation in Blood.
+
 ## Inspect local checks
 
 `goals` and `prove` can use the actual program link when a signature
@@ -141,8 +247,8 @@ from the package entry. Use `--safety` to request just this analysis.
 These commands inspect the source in place:
 
 ```sh
-blood-oath goals kernel/core/check.blood oath.core.Kernel.load
-blood-oath prove kernel/core/check.blood oath.core.Kernel.synth --json
+bloath goals kernel/core/check.blood oath.core.Kernel.load
+bloath prove kernel/core/check.blood oath.core.Kernel.synth --json
 ```
 
 Both exit 2. `load` reports `CONDITIONAL`: six arithmetic checks across
@@ -154,7 +260,9 @@ read-only inspection. The guarded blocks stay checked.
 
 In a multi-package program, a diagnostic can come directly from Blood's
 checked unit when the function contains unmodeled operations and has no
-candidate proof. This returns `UNKNOWN` with no linked BIR digest.
+candidate proof. For a function that needs a service provider, BlOath
+can also inspect a unique specialization called directly by the package's
+`main`. These diagnostics return `UNKNOWN` with no linked BIR digest.
 Every positive result still requires a linked program and a proof check.
 
 `safety.remaining` lists checks that still need proofs. A function can
@@ -267,7 +375,7 @@ It checks the entry, every transfer and every incoming edge, including
 backedges. Blood already infers this simple bound. An independent proof
 is reported as `inferred` and counts as zero additional edits.
 `stock_only` lists element accesses whose bounds Blood inferred but
-Blood Oath could not independently prove. For example, an inferred read
+BlOath could not independently prove. For example, an inferred read
 of a `Vec<f32>` element appears in `stock_only` and in `open_sites` at
 the same coordinates. Its element type remains unsupported.
 Changing `<` to `<=` permits `i == xs.len` and leaves the access open.
@@ -308,7 +416,7 @@ An unsupported operation on a separate error path can leave the
 function `UNKNOWN` even when all eight reads have proofs.
 
 For `fn plus(x: u8, y: u8) -> u8 { x + y }`, try
-`blood-oath goals . plus --assume 0:0:100 --assume 1:0:155 --json`.
+`bloath goals . plus --assume 0:0:100 --assume 1:0:155 --json`.
 Parameters are zero-based and bounds are inclusive. `safety.support`
 records the input restrictions; `safety.conditional` names dependent
 sites. Repeated bounds must share an admission witness. Contradictory
@@ -406,9 +514,9 @@ in written contracts. Translation alone leaves the proof to the author.
 
 ## Try your own function
 
-1. Select the function by name and run `blood-oath goals PATH FUNCTION`.
+1. Select the function by name and run `bloath goals PATH FUNCTION`.
    A pinned Blood reference is discovered automatically. For a mathematical
-   oath, review the oath manifest and use `blood-oath check FILE.oath`.
+   oath, review the oath manifest and use `bloath check FILE.oath`.
 2. Provide the required [roles](PROOFS.md#short-attachments) and run `prove`
    with `--proof FILE.proof --budget 0 --costs`. A slice caller may also
    need `--callee-proof`. Keep the `.ocs`/`.ocp` or `.ogs`/`.ogp` pair together.
@@ -418,5 +526,7 @@ in written contracts. Translation alone leaves the proof to the author.
 
 See the [BIR bridge](BRIDGE.md) for precise restrictions and the
 [verification report](PROGRESS.md#proved-in-lean) for independent Lean
-coverage. Source lowering, the Blood kernel implementation, code generation and actual runtime resource
-limits remain [outside the proof](PROGRESS.md#still-trusted).
+coverage. Ordinary source Replay relies on faithful lowering. Only a
+separate final-binary check connects the supported source and machine
+semantics. The Blood implementation and actual runtime resources remain
+[trusted](PROGRESS.md#what-you-trust).

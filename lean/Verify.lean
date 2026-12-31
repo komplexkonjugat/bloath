@@ -3,7 +3,8 @@ import Std
 /- Run from lean/ with the pinned toolchain. Always check the universal
    results and bounded kernel examples. A proof directory adds compiled
    replays and independent BIR validation. The last argument enables CLI
-   comparisons with Blood. Concrete kernel replays are opt-in. -/
+   comparisons with Blood. Concrete kernel replays and the sandboxed
+   six-kernel comparator are independently opt-in. -/
 
 private def run (cmd : String) (args : Array String)
     (env : Array (String × Option String) := #[]) : IO Unit := do
@@ -56,14 +57,14 @@ def main (args : List String) : IO Unit := do
   let opts := args.takeWhile (·.startsWith "--")
   let args := args.drop opts.length
   let full := opts.contains "--full-artifacts"
-  unless opts.all (["--external","--full-artifacts"].contains ·) && opts == opts.eraseDups &&
+  unless opts.all (["--external","--full-artifacts","--comparator"].contains ·) && opts == opts.eraseDups &&
       args.length ≤ 2 && !(args.any (·.startsWith "-")) && (!full || !args.isEmpty) do
-    throw (IO.userError "usage: lean --run Verify.lean [--external] [--full-artifacts] [PROOFS_DIR [BLOOD_OATH]] (full replay requires PROOFS_DIR)")
+    throw (IO.userError "usage: lean --run Verify.lean [--external] [--full-artifacts] [--comparator] [PROOFS_DIR [BLOATH]] (full replay requires PROOFS_DIR)")
   unless Lean.versionString == "4.37.1" &&
       Lean.githash == "6be762c4573d467cf3159beda61a8e74cc269a36" do
     throw (IO.userError "use the pinned Lean 4.37.1 release")
   run "lake" #["clean"]
-  run "lake" #["build","Oath","Oath.Examples","Checks.Views","oath-replay","oath-tests"]
+  run "lake" #["build","Oath","Oath.Examples","Checks.Views","oath-replay","oath-tests","oath-inventory"]
   run "lake" #["env","lean","-DwarningAsError=true","-M","4096","Audit.lean"]
   kernelUnit "Refusal"
   if let some dir := args.head? then standalone dir
@@ -77,3 +78,6 @@ def main (args : List String) : IO Unit := do
   if opts.contains "--external" then
     let mode := if full then #["--full-artifacts"] else #[]
     run "lean" (#["-DwarningAsError=true","--run","External.lean"] ++ mode)
+      #[("OATH_PROOFS",args.head?)]
+  if opts.contains "--comparator" then
+    run "lean" #["-DwarningAsError=true","--run","Checks/AcceptanceComparator.lean"]

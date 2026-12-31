@@ -95,8 +95,15 @@ priv fn Elab.apply(mut e: Elab, tree: Syntax, callee: u64, args: Vec<u64>, goal:
 {
     let at = tree.nodes[callee].at
     if tree.nodes[callee].form is .Name(name) {
-        if e.digits is .Some && numerical(name) && !e.slots.contains(name) && !e.locals.contains(name) &&
+        if e.digits is .Some && (numerical(name) || name == "by_word" || name == "by_lanes" || name == "by_bv") &&
+            !e.slots.contains(name) && !e.locals.contains(name) &&
             !e.aliases.any(|v| v.name == name) {
+            if name == "by_lanes" { return e.by_lanes(tree,at,goal,args)? }
+            if name == "by_bv" { return e.by_bv(tree,at,goal,args)? }
+            if name == "by_word" {
+                if args.len() == 1 && tree.nodes[args[0]].form is .Natural(w) { return e.by_word(at,goal,w)? }
+                fail problem(at,"arithmetic","expected `by_word` or `by_word(width)`")
+            }
             return e.calculate(tree,at,name,args)?
         }
         match name {
@@ -154,9 +161,15 @@ priv fn Elab.expression(mut e: Elab, tree: Syntax, id: u64, goal: Option<u32>, s
             Typed { term, ty: e.builtin(.Id, [path[0], path[1], path[1]])? }
         }
         .Name(name) => {
-            if name == "by_poly" && e.digits is .Some && !e.slots.contains(name) &&
+            if (name is "by_poly" | "by_word" | "by_finite" | "by_lanes" | "by_bv") && e.digits is .Some && !e.slots.contains(name) &&
                 !e.locals.contains(name) && !e.aliases.any(|v| v.name == name) {
-                e.polynomial(at,goal)?
+                match name {
+                    "by_word" => e.by_word(at,goal)?
+                    "by_finite" => e.by_finite(at,goal)?
+                    "by_lanes" => e.by_lanes(tree,at,goal,[])?
+                    "by_bv" => e.by_bv(tree,at,goal,[])?
+                    _ => e.polynomial(at,goal)?
+                }
             } else { e.lookup(at, name, goal)? }
         }
         .Operator(slot) => e.global(slot)?

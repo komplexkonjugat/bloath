@@ -4,7 +4,7 @@ namespace integration
 test "marked batches discover loop, recursion, bitwise, owned and read-only proofs alongside automatic contracts" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-marked")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -57,7 +57,7 @@ test "marked batches discover loop, recursion, bitwise, owned and read-only proo
 test "pin and source Replay bind both selected Blood definitions, the interval and a checked reference counterexample" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-pair")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -85,6 +85,13 @@ test "pin and source Replay bind both selected Blood definitions, the interval a
             assert c.get("expected")?.as_u64() == .Some(9) && c.get("observed")?.as_u64() == .Some(10)
         }
         let hit: Vec<str> = ["prove","$name.blood","probe.copy","--oath","original.blood","--cache","cache","--budget","0"]
+        if status == 1 {
+            // Without the point, the request selects copy.proof instead of original.proof.
+            let other = hit.clone()
+            other.append_move(["--expect-oath",hash.clone(),"--witness","6"])
+            assert report(exe,dir,move other,2)?.get("cached")?.as_bool() == .Some(false)
+            hit.append_move(["--counterexample","9"])
+        }
         let replay: Vec<str> = ["replay","$name.blood","probe.copy","$name.$ext","--reference","original.blood"]
         for (request,cached) in [(hit,true),(replay,false)] {
             let cmd = request.clone()
@@ -105,7 +112,7 @@ test "pin and source Replay bind both selected Blood definitions, the interval a
     }
     let _ = report(exe,dir,["prove","copy.blood","probe.copy","--reference","original.blood"],2)?
     let _ = report(exe,dir,["equiv","original.blood","probe.original","copy.blood","probe.copy",
-                           "--expect-claim",hash.clone(),"--replay","copy.ogp"],0)?
+                           "--expect-oath",hash.clone(),"--replay","copy.ogp"],0)?
     for src in ["1 % x","while x > 0 { }; x"] {
         let text = std.sys.Fs.read_text("$dir/original.blood")?
         std.sys.Fs.write_atomic("$dir/partial.blood",text.replace("    x\n","    $src\n"))?

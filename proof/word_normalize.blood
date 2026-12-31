@@ -1,0 +1,181 @@
+/// Postorder expressions for closed word goals. The only possible free
+/// variable is a finite interval's index. All evaluation here is a guess:
+/// return an equation for every subexpression, including intermediate sums.
+namespace oath.proof
+
+struct WordExpr { op: str, args: Vec<u64> = [], number: u64 = 0 }
+struct WordGoal {
+    relation: str
+    width: u64
+    nodes: Vec<WordExpr> = []
+    left: u64 = 0
+    right: u64 = 0
+}
+
+@derive(Copy)
+priv struct Reduced { value: u64, source: u32, proof: u32, literal: bool = false }
+
+priv fn Recipe.unary(mut d: Recipe, op: str, prefix: Vec<u32>, a: Reduced, z: u64, h: u32)
+    -> Reduced fails { Diagnostic }
+{
+    let args = prefix.clone()
+    args.push(a.source)
+    let source = d.use(op,move args)?
+    if a.source == d.num(a.value)? { return Reduced { value: z, source, proof: h } }
+    let f = d.use(op,prefix.clone())?
+    let proof = d.use("normalize.unary_at",[f,a.source,d.num(a.value)?,d.num(z)?,a.proof,h])?
+    Reduced { value: z, source, proof }
+}
+
+priv fn Recipe.binary_at(mut d: Recipe, op: str, prefix: Vec<u32>, a: Reduced, b: Reduced, z: u64, h: u32)
+    -> Reduced fails { Diagnostic }
+{
+    let args = prefix.clone()
+    args.push(a.source)
+    args.push(b.source)
+    let source = d.use(op,move args)?
+    // The width and shift count in a step are small source numerals.
+    // Match those exactly, even when the data operands are binary.
+    let shift = op == "words.shr" || op == "words.shl"
+    let y = if shift { d.literal(b.value)? } else { d.num(b.value)? }
+    if a.source == d.num(a.value)? && (if shift { b.literal } else { b.source == y }) {
+        return Reduced { value: z, source, proof: h }
+    }
+    let f = d.use(op,prefix.clone())?
+    let proof = d.use("polynomial.combine",[f,a.source,b.source,d.num(a.value)?,y,
+        d.num(z)?,a.proof,b.proof,h])?
+    Reduced { value: z, source, proof }
+}
+
+priv fn Recipe.reduce_word(mut d: Recipe, node: WordExpr, values: Vec<Reduced>, width: u64, index: u64)
+    -> Reduced fails { Diagnostic }
+{
+    let op = node.op
+    let args = node.args
+    if op == "literal" || op == "index" {
+        let value = if op == "index" { index } else { node.number }
+        let source = if value == 0 { d.num(value)? } else { d.literal(value)? }
+        return Reduced { value, source, proof: d.put(.Refl(source))?, literal: true }
+    }
+    let bad = problem(d.at,"arithmetic","unsupported word expression or nonliteral width: $op")
+    let guard = problem(d.at,"arithmetic","word or shift outside its width")
+    if args.len() == 0 { fail bad }
+    let first = values[args[0]]
+    let w = first.value
+    if args.len() == 1 && first.literal && (op == "capacity.capacity" || op == "capacity.pow2") {
+        let (z,h) = d.radix(w,op == "capacity.capacity")?
+        return Reduced { value: z, source: d.use(op,[d.literal(w)?])?, proof: h }
+    }
+    if args.len() == 2 {
+        let b = values[args[1]]
+        if op == "words.shr" {
+            if b.value >= width { fail guard }
+            let (z,h) = d.right(w,b.value)?
+            return d.binary_at(op,[],first,b,z,h)?
+        }
+        if op == "words.narrow" || op == "normalize.bnot" {
+            if !first.literal || w > 64 { fail guard }
+            let k = d.literal(w)?
+            if op == "words.narrow" {
+                let (z,h) = d.take_bits(w,b.value)?
+                return d.unary(op,[k],b,z,h)?
+            }
+            if b.value > mask(w) { fail guard }
+            let (m,p) = d.radix(w,true)?
+            let (z,h) = d.zip("normalize.bxor",w,b.value,m)?
+            let proof = d.use("normalize.complement",[k,d.num(b.value)?,d.num(m)?,d.num(z)?,p,h])?
+            return d.unary(op,[k],b,z,proof)?
+        }
+        let (z,h) = d.arithmetic(op,w,b.value)?
+        return d.binary_at(op,[],first,b,z,h)?
+    }
+    if args.len() != 3 || !first.literal { fail bad }
+    let a = values[args[1]]
+    let b = values[args[2]]
+    if op == "lanes.join" {
+        if a.value >= w || b.value > (std.u64.MAX-a.value)/w {
+            fail problem(d.at,"arithmetic","lane carry or packed value out of range")
+        }
+        let p = w*b.value
+        let z = p+a.value
+        let h = d.use("normalize.join_at",[first.source,d.num(w)?,d.num(a.value)?,d.num(b.value)?,
+            d.num(p)?,d.num(z)?,first.proof,d.product(w,b.value)?,d.plus(p,a.value)?])?
+        return d.binary_at(op,[first.source],a,b,z,h)?
+    }
+    if op == "radix.slice_bits" {
+        if !a.literal || w >= width || a.value > width-w { fail guard }
+        let (v,p) = d.right(b.value,w)?
+        let (z,q) = d.take_bits(a.value,v)?
+        let i = d.literal(w)?
+        let k = d.literal(a.value)?
+        let h = d.use("normalize.sliced",[i,k,d.num(b.value)?,d.num(v)?,d.num(z)?,p,q])?
+        return d.unary(op,[i,k],b,z,h)?
+    }
+    if w == 0 || w > 64 || a.value > mask(w) { fail guard }
+    if op == "words.shl" {
+        if b.value >= w { fail guard }
+        let (z,h) = d.left(w,a.value,b.value)?
+        return d.binary_at(op,[d.literal(w)?],a,b,z,h)?
+    }
+    if b.value > mask(w) { fail guard }
+    let (z,h) = d.zip(op,w,a.value,b.value)?
+    d.binary_at(op,[d.literal(w)?],a,b,z,h)?
+}
+
+fn Recipe.word(mut d: Recipe, goal: WordGoal, index: u64 = 0) -> u32 fails { Diagnostic } {
+    let values: Vec<Reduced> = []
+    for node in goal.nodes {
+        let result = d.reduce_word(node,values,goal.width,index)?
+        if result.value > mask(goal.width) { fail problem(d.at,"arithmetic","unsigned word overflow") }
+        values.push(result)
+    }
+    let a = values[goal.left]
+    let b = values[goal.right]
+    let x = d.num(a.value)?
+    let y = d.num(b.value)?
+    if goal.relation == "==" {
+        if a.value != b.value { fail problem(d.at,"arithmetic","unequal word values ${a.value} and ${b.value}") }
+        return d.use("polynomial.agree",[a.source,b.source,x,a.proof,b.proof])?
+    }
+    if goal.relation == "Fits" || goal.relation == "bound" {
+        if !b.literal { fail problem(d.at,"arithmetic","expected a literal bit width") }
+        let h = d.bound(a.value,b.value)?
+        let w = d.literal(b.value)?
+        let p = d.use("digits.digit_bound_at",[a.source,x,w,a.proof,h])?
+        if goal.relation == "bound" { return p }
+        return d.use("digits.bound_fits",[w,a.source,p])?
+    }
+    if goal.relation == "Lt" {
+        let p = d.less(a.value,b.value)?
+        return d.use("digits.digit_lt",[a.source,b.source,x,y,a.proof,b.proof,p])?
+    }
+    if goal.relation != "Le" { fail problem(d.at,"arithmetic","unsupported comparison") }
+    let p = d.at_most(a.value,b.value)?
+    d.use("normalize.le_at",[a.source,b.source,x,y,a.proof,b.proof,p])?
+}
+
+priv fn Recipe.at_most(mut d: Recipe, a: u64, b: u64) -> u32 fails { Diagnostic } {
+    if a == b { return d.use("order.le_refl",[d.num(a)?])? }
+    d.use("order.weaken",[d.num(a)?,d.num(b)?,d.less(a,b)?])?
+}
+
+// Prove every leaf of the original predicate. Adjacent half-open intervals
+// share the exact same midpoint, even near the largest representable value.
+fn Recipe.interval(mut d: Recipe, goal: WordGoal, predicate: u32, lo: u64, hi: u64) -> u32 fails { Diagnostic } {
+    let l = d.num(lo)?
+    let r = d.num(hi)?
+    if hi <= lo { return d.use("normalize.empty_interval",[l,r,predicate,d.at_most(hi,lo)?])? }
+    if hi-lo == 1 {
+        let proof = try { d.word(goal,lo)? } catch {
+            Diagnostic { at, code, message, .. } => fail problem(at,code,"case $lo: $message")
+        }
+        // Instantiate the predicate with the same spelling as its leaf.
+        // Otherwise converting a binary index under a unary width or
+        // slice offset can force reduction of the entire dividend.
+        return d.use("normalize.single_case",[d.literal(lo)?,r,predicate,d.increment(lo)?,proof])?
+    }
+    let m = lo+(hi-lo)/2
+    let left = d.interval(goal,predicate,lo,m)?
+    let right = d.interval(goal,predicate,m,hi)?
+    d.use("normalize.split_interval",[l,r,d.num(m)?,predicate,left,right])?
+}

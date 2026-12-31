@@ -1,0 +1,7 @@
+import loops
+import invariants
+import reduction
+
+attach entry := fn(x,h) =>
+    let fit = in_domain64(x,h);
+    rw(fit,by_bv(halving_count(64,x,6,fit,refl)))

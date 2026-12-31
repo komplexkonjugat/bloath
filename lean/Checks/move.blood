@@ -1,0 +1,16 @@
+namespace demo
+
+pub fn scalar_move(move x: u8) -> u8
+    requires x > 0
+    ensures { r => r == x }
+{
+    x
+}
+
+pub fn mut_move_param(move x: u8) -> u8
+    requires x > 0
+    ensures { r => r == 0 }
+{
+    while x > 0 { x -= 1 }
+    x
+}

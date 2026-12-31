@@ -2,10 +2,10 @@
 
 What would go wrong if `example.midpoint_u32` returned `lo` instead of
 the average? It would still return an index inside every nonempty range.
-Checking only that weaker promise would miss the bug. Blood Oath
-checks the actual contract branches **and** an independent specification
-of the returned value and input domain for each published midpoint.
-For other scalar functions, the consumer can also choose an external
+Checking only that weaker promise would miss the bug. For the complete
+[ordered mean contract](#ordered-mean-contract), BlOath checks both
+the linked contract branches and the mathematical `Mean` predicate.
+The consumer can also choose an external
 [oath that pins the domain and result function](OATHS.md). Both modes reconstruct
 the same linked instructions and arithmetic guards. For [read-only
 slices](SLICES.md), the caller must justify the precondition of that
@@ -18,11 +18,11 @@ To print the goals for your own build, run from the repository root after
 `blood run integration/build.blood -- --dist` or [full verification](PROGRESS.md#reproduction):
 
 ```sh
-build/bin/blood-oath replay examples example.midpoint build/bin/proofs/midpoint.ocp --dump
-build/bin/blood-oath replay examples example.midpoint_u32 build/bin/proofs/midpoint_u32.ocp --dump
-build/bin/blood-oath replay examples/remaining.blood demo.remaining build/bin/proofs/remaining.ocp --dump
-build/bin/blood-oath prove examples example.singleton --dump
-build/bin/blood-oath replay examples example.first build/bin/proofs/first.ocp --dump
+build/bin/bloath replay examples example.midpoint build/bin/proofs/midpoint.ocp --dump
+build/bin/bloath replay examples example.midpoint_u32 build/bin/proofs/midpoint_u32.ocp --dump
+build/bin/bloath replay examples/remaining.blood demo.remaining build/bin/proofs/remaining.ocp --dump
+build/bin/bloath prove examples example.singleton --dump
+build/bin/bloath replay examples example.first build/bin/proofs/first.ocp --dump
 ```
 
 The [printer](../oath/dump.blood) expands the checked declaration tables
@@ -40,7 +40,9 @@ with the published dumps for both midpoints and `first`. The
 1. **Identify the program.** [Capture](../oath/selection.blood) and
    [prepare](../oath/compiler.blood) the selected Blood source. The compiler
    must observe that snapshot. Marked functions can share a read-only
-   checkout. For each target, [link](../oath/link.blood) the actual reachable
+   checkout. The [isolated query database](../oath/query_db.blood) reuses
+   compiler work. `Qv2Roots.Defs` selects the roots before linking their
+   call graph with `FunctionCone`. For each target, [link](../oath/link.blood) the actual reachable
    units without external bodies or gap stubs. Serialize and strictly decode
    Blood 0.0.28's BIR v33 envelope, including its frames. Check the entry
    and recover the source item and ordered contract sites of every linked
@@ -53,7 +55,7 @@ with the published dumps for both midpoints and `first`. The
    decoded program, select the [consumer policy](../oath/policy.blood),
    [translate ordinary entry clauses](../oath/contract.blood) and
    [construct the obligations](../oath/bridge.blood). In contract mode the `oath.subject.v2`
-   binding covers the Blood Oath and Blood versions, Blood revision, compiler
+   binding covers the BlOath and Blood versions, Blood revision, compiler
    image, model `oath-bir-v4`, checker, the five scalar library pins, standard store,
    empty axiom list, selected target, linked definition identities and text,
    and digest of the linked envelope. The goal includes the instructions'
@@ -88,15 +90,15 @@ dependency graph. Neither a diagram verdict nor a legacy `OATH1` file
 can authorize a proof.
 
 In v33 each function records a [fork role](https://github.com/anomalyco/blood/blob/v0.0.28/compiler/bir/types.blood#L881-L910).
-The readers require `Ordinary`. The [generic reader](../lean/Oath/BIR/Generic/Operations.lean)
+The readers require `Ordinary`. The [generic reader](../lean/Oath/BIR/Generic/Rows.lean)
 parses all five forms of `Fork` and treats them as opaque effects.
 Each [slot](https://github.com/anomalyco/blood/blob/v0.0.28/compiler/bir/types.blood#L96-L97)
-has an optional `pres_local` field. The [ownership decoder](../lean/Oath/BIR/Generic/Decode.lean)
+has an optional `pres_local` field. The [ownership decoder](../lean/Oath/BIR/Generic/Frames.lean)
 reads the same three [slot tags](https://github.com/anomalyco/blood/blob/v0.0.28/compiler/bir/bir_ops_gen.blood#L490-L502)
 in declarations and frame plans. It rejects the removed `CellDrop` tag
 and still accepts `Static` in register ownership. Blood uses [run-length encoding](https://github.com/anomalyco/blood/blob/v0.0.28/compiler/bir/types.blood#L992-L1062)
 for ownership states at block entry and [bounds their expansion](https://github.com/anomalyco/blood/blob/v0.0.28/compiler/bir/bir.blood#L270-L301)
-when decoding. Blood Oath hashes the entire envelope and derives the program
+when decoding. BlOath hashes the entire envelope and derives the program
 from the decoded functions. The [mutation fixtures](../oath/bridge_tests.blood)
 read each frame to its end, preserve the ownership annotations, update
 the return annotation when the register changes and decode the rebuilt
@@ -120,7 +122,9 @@ the entire `loops` prefix. A loop under an oath or [substitution](OATHS.md#check
 shares `machine` and imports the 17 additional declarations as a separate
 module. A recursive contract uses the full `recursion` prefix. Recursive
 oath graphs add the last 21 declarations as a module importing
-`loops`. Scans keep `iteration`.
+`loops`. A flag scan uses `loops` and the 13 first-hit declarations
+[relocated from `iteration`](../oath/evidence.blood). The standalone
+iteration example has its own step and visits.
 
 The [immutable library](../oath/view_library.blood) uses three segments:
 `machine`, the 17 additional declarations of `loops`, then 175 more from
@@ -143,7 +147,7 @@ The same distinction holds between `proof replay ... --dag` and
 Export the program together with a named proof:
 
 ```sh
-build/bin/blood-oath prove examples example.midpoint_u32 \
+build/bin/bloath prove examples example.midpoint_u32 \
   --out build/midpoint_u32.ocp --emit-bir --json
 ```
 
@@ -167,7 +171,7 @@ search and the insertion-position proof also use identical BIR under
 different obligations. The 38 files contain 27 distinct envelopes.
 The [Lean verification run](../lean/README.md#reproduce-the-full-comparison)
 checks each against its packaged proof and separately selected
-[contract or oath](../lean/Checks/Oaths.lean):
+[contract or oath](../lean/Checks/Certificates.lean):
 
 | Envelope | Blocks | Result in the Lean machine | Admission witness or counterexample |
 |---|---:|---|---|
@@ -185,7 +189,7 @@ checks each against its packaged proof and separately selected
 | `packed.bir` | 21 | Count the primes through `n` for `0 ≤ n ≤ 10000000` using one bit per odd number. | `6 → 3` |
 | `mask.bir` | 21 | On the selected input, return 5 where the [oath](PRIMES.md#the-wrong-mask) requires 4. | `9 → 5` |
 
-Lean [decodes the octets](../lean/Oath/BIR/Decode.lean), follows both
+Lean [decodes the octets](../lean/Oath/BIR/Generic/Decode.lean), follows both
 successors of every branch and reconstructs arithmetic guards even for
 inferred operations. It compares expanded transparent bodies and the
 required theorem statements after relocation. The [adequacy proofs](../lean/README.md#scalar-bir-adequacy)
@@ -198,9 +202,10 @@ a visit count extracted from the checked mathematics to prove termination.
 The `equiv` graph together with `repeated.bir` and `double.bir` proves
 equal normal returns and both admissions. The [call proofs](../lean/README.md#direct-calls-and-recursion)
 do the same for `bisect-split` using a call-depth bound on each side.
-The [prime comparison](../lean/Checks/PrimeTests.lean) checks `trial-packed`
+The [bounded comparison](../lean/Checks/BoundedCases.lean) checks `trial-packed`
 against both linked programs and the full prime-counting domain.
-The [scan](#one-bounded-loop) has no independent execution theorem here. Source lowering,
+The [scan](#one-bounded-loop) uses a separate
+[first-hit proof](../lean/Oath/BIR/Generic/FirstHit.lean). Source lowering,
 matching trap origins to written clauses, file and subject identity,
 agreement of the model with Blood's implementation, and code generation
 remain separate obligations.
@@ -216,9 +221,9 @@ The [reference reader](../oath/reference_domain.blood) requires the
 written `requires` bounds to match entry comparisons and their denial
 branches. A single decimal bound or a lower and upper bound in order
 determine an inclusive interval. In the independent
-[Lean model](../lean/Oath/BIR/ReferenceDomain.lean), excluded
+[Lean model](../lean/Oath/BIR/Generic/CallDomain.lean), excluded
 arguments reach the reference's precondition failure. For arguments
-inside the interval, the [comparison](../lean/Oath/BIR/Reference.lean)
+inside the interval, the [comparison](../lean/Oath/BIR/Generic/CallReference.lean)
 requires normal execution on **both** sides. In particular a candidate
 cannot use a stronger precondition to skip a hard input.
 
@@ -231,14 +236,15 @@ The [direct tests](../lean/Checks/Direct.lean) change both program
 bindings, the interval, the admission witness and the recorded observations.
 
 For [proof-directed optimization](OPTIMIZATION.md), the consumer first
-checks the original program. It separately reconstructs a one-instruction
-edit, including its exact bytes. An export must cover every represented
+checks the original program. It reconstructs the
+[batch of edits](../lean/Oath/BIR/Generic/Batch.lean), including the exact
+bytes for every selected instruction. An export must cover every represented
 argument. For an unsigned scalar entry the proof can cover the full word
 range, or the candidate can enforce the reference interval at entry.
-In the latter case the [entry proof](../lean/Oath/BIR/ReferenceEntry.lean)
+In the latter case the [entry proof](../lean/Oath/BIR/EntryDenial.lean)
 follows each excluded input to the same `RequiresViolation` origin before
-either version can reach the edited instruction. Inside the interval,
-normal termination rules out failure at **every** visit to that instruction.
+either version can reach any selected instruction. Inside the interval,
+normal termination rules out failure at **every** visit to each selected guard.
 
 ### Translator faults
 
@@ -608,14 +614,20 @@ search disabled. For example, `x > 64` over a byte selects 65. Failure
 to find an admission witness gives `UNKNOWN`. An oath specifies the
 admission witness in its oath manifest and leaves all cardinalities unavailable.
 
-### Published policies
+### Ordered mean contract
 
-The two published midpoint targets require their declared widths, the
-ordered domain **and** `Mean`. These names set a minimum requirement in the
-consumer. They never select a proof. [Proof production](../oath/automation.blood)
-uses the expressions actually present. Changing the contract to admit
-only adjacent inputs cannot discharge the original obligations. The separate
-[`example.singleton`](goals/singleton.txt) proves its smaller domain.
+The [contract reader](../oath/contract.blood) compares the full translated
+clauses on distinct symbolic inputs and a symbolic result. It requires
+`lo < hi`, both result bounds and equality with the widened floor mean,
+including the definedness checks and short-circuit order. This selects
+`Mean` and the proof over all widths for either linked midpoint and for
+any other entry matching the same contract. The function name plays no
+part in this choice. [Proof production](../oath/automation.blood) uses
+the expressions in the reconstructed obligations.
+
+Restricting admission to adjacent inputs changes the statement. For
+example, [`example.singleton`](goals/singleton.txt) proves its smaller domain.
+
 Its 20 blocks and 42 instructions include a short-circuited precondition:
 block 2 computes `hi - lo` only after `lo < hi` succeeds. Block 6 tests
 the joined Boolean, with a precondition trap at 17. The body returns
@@ -787,7 +799,7 @@ if that inference fails the result is a gap, even if `i ≥ N` as well.
 When the maximum holds the ordinary length check can still trap.
 
 For a write at `i`, a read at `i` returns `v` and a read at any `j ≠ i`
-still returns `A(j)`. These [pointwise laws](../lean/Oath/BIR/Machine.lean)
+still returns `A(j)`. These [pointwise laws](../lean/Oath/BIR/Types.lean)
 let the [marking proof](../examples/primes/crossing.proof) re-establish
 its invariant one index at a time, without function extensionality.
 Earlier reads and sibling branches retain the earlier value. For a
@@ -855,12 +867,12 @@ to zero and jumps to block 1. Its bound test guards the `.Proved` read
 in block 3. Block 5 increments the cursor with `IntAddNoWrap` and jumps
 back to 1. Block 8 checks the result before returning in 9 or trapping in 10.
 
-The [scan translator](../oath/scan.blood) recognizes a single function
-with one to eight flags, no preconditions and a fixed preheader. It
-checks array construction in parameter order and initialization of the
-cursor to zero. At header entry it erases the other registers and slots.
-The array stays separate and immutable: projected writes, array drops,
-projected ownership drops and extra loop-carried state are refused.
+The [loop translator](../oath/loops.blood) recovers the live slots and
+the back edge from the linked function. For a flag array the
+[entry obligation](../oath/bridge.blood) uses `FirstHit` on the original
+inputs in parameter order. It also checks the written promises. The
+function name does not select this obligation.
+
 Every indexed read requires a guard on the **actual index**, including
 `.Proved` bounds. The translator refuses `.IndexMax`: the
 [Blood evaluator](https://github.com/anomalyco/blood/blob/v0.0.28/compiler/eval/interp_place.blood#L178-L184)
@@ -870,9 +882,8 @@ gap. Such a gap cannot establish a counterexample.
 An explicit jump back to the header calls a continuation
 on the stored cursor; a branch directly to the header is unsupported.
 
-The consumer reconstructs the transparent `visit` function. `progress`
-must hold for arbitrary `xs : Nat → Bool` with the following invariant
-and measure:
+The reconstructed `visits` term binds the loop continuation.
+The proof uses the following invariant and measure:
 
 ```text
 Skipped(n,xs,i) = i ≤ n ∧ (∀ j < i, xs(j) = False)
@@ -883,17 +894,17 @@ The continuation is available only for states satisfying the invariant
 and having strictly smaller measure. Each exit must establish `FirstHit`.
 `loop_total` proves termination by induction on a bound for the measure:
 `n + 1` visits suffice starting at zero, including the final exit. Running
-out of visits faults. `scan_total` instantiates this proof for the actual
-array. With all eight inputs false, the scan returns 8. This induction
-uses the existing core and its ordinary limits. For other recognized scans
-the entry goal conjoins `FirstHit` with any written promises. The
-`progress` theorem remains mandatory.
+out of visits faults. With all eight inputs false, the scan returns 8.
+This induction uses the existing core and its ordinary limits. The
+[tests](../oath/scan_tests.blood) compare all 256 inputs with the evaluator.
 
 ## Failure and trust
 
 The [diagnostic search](../oath/observe.blood) probes concrete inputs.
 It can keep looking after an inconclusive scan visit or inferred guard.
-`OCV1` contains only a subject-bound input. To report `REFUTED`, Blood
+New `OCV1` records bind a scalar input and its attributed failure to the
+subject. The [reader](../oath/evidence.blood) also recognizes the older
+point-only encoding. To report `REFUTED`, Blood
 must reproduce the predicted trap kind, function and site within 100,000
 steps. A failed callee precondition records caller blame and the failed
 clause separately. A gap, budget refusal, unsupported input or rejected
@@ -908,11 +919,21 @@ outside the approved domain cannot refute `OnDomain`. [OCV3](../kernel/RULES.md#
 also keeps the boundaries and types of each sequence. A mismatch needs
 the exactness condition in addition to the safety domain.
 
-The core judgment concerns the reconstructed terms. The Blood CLI trusts
+`refute` tries arithmetic, memory and contract or assertion failures,
+scalar disagreements and immutable sequence disagreements. The
+[shrinker](../oath/shrink.blood) reduces a confirmed point deterministically
+and preserves the required failure. [Standalone `--ocv`](SUPPORT.md#replay-a-counterexample-in-lean)
+uses the independent Lean reference checker to reconstruct that observation
+on the selected BIR. Source Replay relinks the program and runs `blood.eval`.
+
+The core judgment concerns the reconstructed terms. Ordinary source Replay trusts
 source lowering, identity, contract parsing and translation, BIR path
 coverage, the scalar loop cut and live state, recursive call bindings, the word representation
 and arithmetic rules, the scan's preheader and index guards, and the
 immutable frame, projections and callee selection. The [independent checks](../lean/README.md)
-relate reconstructed terms to their own machines for the supported
-profiles. See the [trust boundaries](../DESIGN.md#trust-boundaries),
+use a common [v33 decoder](../lean/Oath/BIR/Generic/Decode.lean) and
+[operational semantics](../lean/Oath/BIR/Generic/Machine.lean).
+For a supported entry, [final-binary Replay](PROGRESS.md#final-binary-replay)
+also checks source lowering, all edits together and the translation of
+the target release BIR to the selected file. See the [trust boundaries](../DESIGN.md#trust-boundaries),
 [verification report](PROGRESS.md) and [measured costs](BENCHMARKS.md).

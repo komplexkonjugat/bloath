@@ -2,16 +2,35 @@
 /// The compiler always receives the original source.
 namespace oath
 
-struct Target { name: str, file: str }
+// Selection identifies work, never evidence. Only an optimizing build
+// has unit identities from the actual target and can authorize edits.
+@derive(Copy)
+enum Workflow { Verify, Pin, Edit, Optimize }
+
+struct Target {
+    name: str
+    file: str
+    marked: bool = false
+    pin: Option<u64> = .None
+    unit: Option<blood.link.UnitId> = .None
+}
+
+fn Target.matches(t: Target, source: Source) -> bool {
+    t.name == source.name && (t.file == "" || t.file == source.file)
+}
+
+fn function_label(def: blood_core.DefName) -> str {
+    blood.ingest.vis_label(blood.declared_join(def.ns,def.label))
+}
+
 struct Capture {
     root: str
+    original: str = ""
     prefix: str = ""
     single_file: bool = false
     local_std: bool = false
     multi_package: bool = false
-    marked: Vec<Target> = []
     declared: Vec<Target> = []
-    private_names: Set<str> = Set.new()
     needs_services: Set<str> = Set.new()
     generic_markers: Vec<Target> = []
     functions: Set<str> = Set.new()
@@ -24,41 +43,178 @@ struct Capture {
 
 // A leaf or Type.method may omit its namespace. Prefer an exact name
 // and expand only a unique suffix before looking up the obligation.
-fn short_function(name: str) -> bool {
-    std.text.count(name,".") <= 1 && !name.starts_with(".") && !name.ends_with(".")
-}
-
-fn Capture.function_name(input: Capture, name: str) -> str {
-    if !input.functions.contains(name) && short_function(name) {
-        let hits = [t.name.clone() for t in input.declared if t.name.ends_with(".$name")]
+priv fn function_name(declared: Vec<Target>, name: str) -> str {
+    if std.text.count(name,".") <= 1 && !name.starts_with(".") && !name.ends_with(".") &&
+       !declared.any(|t| t.name == name) {
+        let hits = [t.name.clone() for t in declared if t.name.ends_with(".$name")]
         if hits.len() == 1 { return hits[0].clone() }
     }
     name.clone()
 }
 
-// A pin names the current implementation. Its baseline may come from
-// a different file or even a different package (pin --as). Retain the
-// selected source path so verify_locked can check the linked definition.
-fn Capture.batch_targets(input: Capture, lock: OathLock, file: str) -> Vec<Target> {
-    let targets = input.marked.clone()
-    for entry in lock.entries {
-        if targets.any(|t| t.name == entry.function) { continue }
-        if input.single_file && !input.functions.contains(entry.function) &&
-           (std.path.file_name_in(std.path.host_flavor(),file) ?? "") !=
-           (std.path.file_name_in(std.path.host_flavor(),entry.source) ?? "") { continue }
-        if input.prefix != "" {
-            if input.functions.contains(entry.function) {
-                for t in input.declared {
-                    if t.name == entry.function && t.file.starts_with(input.prefix) { targets.push(t.clone()) }
-                }
-                continue
-            }
-            // A missing implementation must still fail in its original member.
-            if !entry.source.starts_with(input.prefix) { continue }
+// The same rule applies to captured declarations and to the functions
+// in a target-specific link. Resolve a pin against the implementation,
+// which can be in a different file or package from its reference (--as).
+fn Capture.select(input: Capture, workflow: Workflow, lock: OathLock = OathLock {},
+                  requested: str = "", file: str = "") -> Vec<Target> fails { Problem } {
+    let pins = lock.positions()
+    if requested != "" {
+        if workflow is .Optimize { fail Problem { why: "a name cannot select a build unit" } }
+        let name = function_name(input.declared,symbol_path(requested))
+        let hits = [t.clone() for t in input.declared if t.name == name && t.file.starts_with(input.prefix)]
+        if input.prefix != "" && hits.len() != 1 {
+            fail Problem { why: "expected one definition of $name under ${input.prefix}" }
         }
-        targets.push(Target { name: entry.function.clone(), file: "" })
+        if hits.len() > 1 && pins.contains(name) { fail Problem { why: "ambiguous oath.lock target: $name" } }
+        // Bind a unique declaration to its path. The admitted catalog
+        // settles visibility before any compiler query runs.
+        let t = if hits.len() == 1 { hits[0].clone() } else { Target { name: name.clone(), file: "" } }
+        t.pin = pins.get_cloned(name)
+        if workflow is .Edit && (!t.marked && t.pin is .None || hits.len() != 1) {
+            fail Problem { why: "optimization requires one @oath or oath.lock target: $name" }
+        }
+        return [move t]
+    }
+    let targets: Vec<Target> = []
+    let bound = Set.new<u64>()
+    for d in input.declared {
+        if !d.file.starts_with(input.prefix) { continue }
+        let pin = pins.get_cloned(d.name)
+        if !d.marked && pin is .None { continue }
+        if pin is .Some(i) && !bound.insert(i) {
+            fail Problem { why: "ambiguous oath.lock target: ${d.name}" }
+        }
+        let t = d.clone()
+        t.pin = pin
+        targets.push(move t)
+    }
+    // Pin can create the first obligation for a sole unmarked reference.
+    // It never turns an unnamed verification into a scan of all functions.
+    if workflow is .Pin {
+        if targets.len() == 0 { return [t.clone() for t in input.declared if t.file.starts_with(input.prefix)] }
+        return targets
+    }
+    for i in 0..lock.entries.len() {
+        if bound.contains(i) { continue }
+        let entry = lock.entries[i]
+        if workflow is .Optimize {
+            fail Problem { why: "oath.lock target outside the selected build: ${entry.function}" }
+        }
+        if input.single_file && (std.path.file_name_in(std.path.host_flavor(),file) ?? "") !=
+           (std.path.file_name_in(std.path.host_flavor(),entry.source) ?? "") { continue }
+        if input.prefix != "" && (input.functions.contains(entry.function) || !entry.source.starts_with(input.prefix)) {
+            continue
+        }
+        // Keep a missing implementation visible even when its marker is gone.
+        targets.push(Target { name: entry.function.clone(), file: "", pin: .Some(i) })
     }
     targets
+}
+
+// Rank the admitted declarations the way Blood ranks an entry: a unique
+// public definition wins over private namesakes. The winning path must
+// also be the one selected by discovery. Never evaluate a public namesake
+// as a substitute for a marker on a shadowed private function.
+fn function_roots(targets: Vec<Target>, decls: Vec<blood.drive.V2Decl>,
+                  sources: Map<str,blood_core.ContentDigest>) -> Vec<blood_core.DefName> fails { Problem } {
+    if targets.len() == 0 { fail Problem { why: "no verification roots" } }
+    let candidates = Map.new<str,Vec<u64>>()
+    for t in targets {
+        if candidates.contains(t.name) { fail Problem { why: "duplicate verification target: ${t.name}" } }
+        candidates.insert(t.name.clone(),[])
+    }
+    for i in 0..decls.len() {
+        let d = decls[i]
+        if d.is_test || !sources.contains(d.path) { continue }
+        let name = blood.declared_join(d.name.ns,d.name.label)
+        let hits = candidates.get_cloned(name) ?? continue
+        let private = blood.ingest.vis_is_private(d.store_name)
+        if hits.len() != 0 && private != blood.ingest.vis_is_private(decls[hits[0]].store_name) {
+            if private { continue }
+            hits = []
+        }
+        hits.push(i)
+        candidates.insert(move name,move hits)
+    }
+    let defs: Vec<blood_core.DefName> = []
+    for t in targets {
+        let hits = candidates.get_cloned(t.name) ?? []
+        if hits.len() == 0 { fail Problem { why: "no definition named `${t.name}`" } }
+        if hits.len() != 1 {
+            let paths = [decls[i].path.clone() for i in hits]
+            let ordered = [paths[i].clone() for i in blood.sort_order<str>(paths)]
+            fail Problem { why: "`${t.name}` is declared by more than one package: ${std.text.join(ordered,", ")}" }
+        }
+        let d = decls[hits[0]]
+        if t.file != "" && d.path != t.file {
+            fail Problem { why: "the selected definition is not ${t.name} in ${t.file}" }
+        }
+        defs.push(d.name.clone())
+    }
+    defs
+}
+
+// A closed bundle may also contain callers, other exports and runtime
+// roots. Walk only outgoing unit references. Keep indices so a build uses
+// the exact UnitId, while the strict BIR linker gets the same rows in
+// entry-first order. Non-unit references are resolved by Blood's linker.
+fn call_cone(prog: blood.query.ClosedBundle, roots: Vec<u64>) -> Vec<u64> fails { Problem } {
+    let bad = Problem { why: "inconsistent unit in the selected call closure" }
+    let seen = Set.new<u64>()
+    let queue: Vec<u64> = []
+    for i in roots { if seen.insert(i) { queue.push(i) } }
+    let next = 0u64
+    while next < queue.len() {
+        let i = queue[next]
+        next += 1
+        if i >= prog.units.len() { fail bad }
+        let row = prog.units[i]
+        if prog.unit_by_id.get_cloned(row.id) != .Some(i) ||
+           prog.unit_by_hash.get_cloned(row.unit.id) != .Some(i) { fail bad }
+        for ref in row.unit.refs {
+            let .Some(hash) = ref else { continue }
+            let j = prog.unit_by_hash.get_cloned(hash) ?? continue
+            if j >= prog.units.len() || prog.units[j].unit.id != hash { fail bad }
+            if seen.insert(j) { queue.push(j) }
+        }
+    }
+    queue
+}
+
+fn cone_units(prog: blood.query.ClosedBundle, entry: u64, ordered: bool) -> Vec<blood.link.LinkUnit> fails { Problem } {
+    let indices = call_cone(prog,[entry])?
+    let units = [prog.units[i].unit.clone() for i in indices]
+    if ordered { order_units(mut units) }
+    units
+}
+
+// Overlapping cones share work. Keep every root mandatory even if it is
+// also a callee of another root. No earlier verification report enters
+// this decision.
+struct BuildScope {
+    roots: Map<blood.link.UnitId,Target> = Map.new()
+    members: Set<blood.link.UnitId> = Set.new()
+}
+
+fn Capture.build_scope(input: Capture, lock: OathLock, prog: blood.query.ClosedBundle) -> BuildScope fails { Problem } {
+    let scope = BuildScope {}
+    let seeds: Vec<u64> = []
+    for t in input.select(.Optimize,lock)? {
+        let bad = Problem { why: "inconsistent build closure for ${t.name}" }
+        let id = t.unit ?? fail bad
+        let i = prog.unit_by_id.get_cloned(id) ?? fail bad
+        if i >= prog.units.len() || prog.units[i].id != id || scope.roots.contains(id) { fail bad }
+        scope.roots.insert(id,t.clone())
+        seeds.push(i)
+    }
+    for i in call_cone(prog,seeds)? { let _ = scope.members.insert(prog.units[i].id) }
+    scope
+}
+
+priv fn order_units(mut units: Vec<blood.link.LinkUnit>) {
+    units.sort_by(|x: blood.link.LinkUnit, y: blood.link.LinkUnit| -> Ordering {
+        if blood.hash_before(x.id,y.id) { .Less } else if x.id.eq(y.id) { .Equal } else { .Greater }
+    })
 }
 
 priv fn rejected(path: str, source: str, diags: Vec<blood.Diag>) -> str {
@@ -113,7 +269,7 @@ fn check_marker_placement(tree: blood.Surface, item: blood.SurfaceItem, source: 
 }
 
 // Do not let a private generic in a different package shadow a concrete
-// public function. Leave ambiguous explicit names to Blood's resolver;
+// public function. Resolve ambiguous explicit names at admission;
 // describe checks the declaration of the actual linked definition.
 fn Capture.marked_generic(input: Capture, t: Target) -> bool {
     if !input.generic_markers.any(|g| g.name == t.name && (t.file == "" || g.file == t.file)) { return false }
@@ -136,11 +292,9 @@ fn Capture.include(mut capture: Capture, path: str, source: str, display: str = 
             continue
         }
         let _ = capture.functions.insert(name.clone())
-        if item.private_item { let _ = capture.private_names.insert(name.clone()) }
         if item.kind is .Fn { needs_row: .Some(services), .. } && services.len() != 0 {
             let _ = capture.needs_services.insert(name.clone())
         }
-        capture.declared.push(Target { name: name.clone(), file: if capture.single_file { "" } else { path.clone() } })
         if sequence_parameters(tree,item) { let _ = capture.sequences.insert(name.clone()) }
         // A standalone @export needs the same symbol declaration as a
         // checked-in package. Never grant a wildcard or enable foreign calls.
@@ -160,13 +314,9 @@ fn Capture.include(mut capture: Capture, path: str, source: str, display: str = 
                 true
             }
         }
-        if marked && generic_function(item) {
-            capture.generic_markers.push(Target { name: name.clone(), file: if capture.single_file { "" } else { path.clone() } })
-        }
-        if marked && path.starts_with(capture.prefix) {
-            let file = if capture.single_file { "" } else { path.clone() }
-            capture.marked.push(Target { name, file })
-        }
+        let t = Target { name, file: if capture.single_file { "" } else { path.clone() }, marked }
+        if marked && generic_function(item) { capture.generic_markers.push(t.clone()) }
+        capture.declared.push(move t)
     }
 }
 
@@ -218,9 +368,13 @@ fn first_sibling(candidates: Vec<str>) -> Option<str> needs { std.sys.Fs } fails
 
 /// Do not select targets from one revision and prove another.
 fn Capture.matches(capture: Capture, observed: Map<str, blood_core.ContentDigest>) -> bool {
-    if capture.held.len() != observed.len() { return false }
-    for path in capture.held.keys_view() {
-        if capture.held.get_cloned(path) != observed.get_cloned(path) { return false }
+    same_sources(capture.held,observed)
+}
+
+fn same_sources(held: Map<str,blood_core.ContentDigest>, observed: Map<str,blood_core.ContentDigest>) -> bool {
+    if held.len() != observed.len() { return false }
+    for path in held.keys_view() {
+        if held.get_cloned(path) != observed.get_cloned(path) { return false }
     }
     true
 }
@@ -258,7 +412,7 @@ fn Capture.check_toolchain(input: Capture) needs { std.os.Libc } fails { Problem
         blood.drive_core.pkg_toolchain_extract_pin(text)?
     } catch { _ => fail Problem { why: "cannot read toolchain pin in $path" } }
     if pin is .Some(v) && v != blood.BLOOD_VERSION {
-        fail Problem { why: "$path pins Blood $v; Blood Oath $VERSION verifies Blood ${blood.BLOOD_VERSION}" }
+        fail Problem { why: "$path pins Blood $v; BlOath $VERSION verifies Blood ${blood.BLOOD_VERSION}" }
     }
 }
 
@@ -276,7 +430,11 @@ fn discover_sources(mut disk: blood.drive_core.Disk, root: str)
 fn capture_path(path: str, dir: str, prefix: str = "") -> Capture needs { std.os.Libc, std.sys.Fs } fails { Problem } {
     let root = std.sys.Fs.resolve(path) ?? fail Problem { why: "cannot resolve $path" }
     let info = std.sys.Fs.stat(root) ?? fail Problem { why: "cannot read $path" }
-    if info.kind is .File { return standalone(read_source(root)?, dir, path)? }
+    if info.kind is .File {
+        let input = standalone(read_source(root)?, dir, path)?
+        input.original = root
+        return input
+    }
     if !(info.kind is .Dir) { fail Problem { why: "expected a file or directory at $path" } }
     let disk = blood.drive_core.system_disk()
     let program = discover_sources(mut disk,root)?
@@ -293,6 +451,8 @@ fn capture_path(path: str, dir: str, prefix: str = "") -> Capture needs { std.os
             Problem { why } => if input.refusal == "" { input.refusal = why }
         }
     }
-    if input.refusal != "" && input.marked.len() == 0 { fail Problem { why: input.refusal } }
+    if input.refusal != "" && !input.declared.any(|t| t.marked && t.file.starts_with(prefix)) {
+        fail Problem { why: input.refusal }
+    }
     input
 }

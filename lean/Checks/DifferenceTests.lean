@@ -2,20 +2,20 @@ import Checks.Difference
 import Checks.Immutable
 
 namespace Checks.Difference
-open Oath Oath.BIR Oath.BIR.Slice
+open Oath Oath.BIR Oath.BIR.Generic.Immutable
 
 private def pin := "a5df3ecd1c829b67dc0471a4427461602297671c116db162a6e53caca0abc10a"
 
 def tests (r : Runner) (dir : System.FilePath) : IO Unit := do
   let bytes := (← Frame.readFile (dir / "first_diff.bir") 65536).data.toList.map UInt8.toNat
   let g ← graph dir "first_diff"
-  let some l := Slice.linkRun bytes g (g.length-1)
+  let some l := Generic.Immutable.linkRun bytes g (g.length-1)
     | throw (IO.userError "missing two-slice loop")
   let good := request false
   let bug := request true
   require "first_diff: both captures, one counter, no leaf"
     (claim.validate good bytes g && l.image.leaves.isEmpty &&
-      l.image.main.loop == some ⟨0,1,10,[0,1],[(2,.num)]⟩ &&
+      l.image.main.cut == some ⟨0,1,10,[],[],[(2,.num .u32)]⟩ &&
       g.map (·.spec.length) == [202,17,175,5,14,2] && (g.map Graph.nodes).sum == 37096)
   let failAt := Failure.mismatch 1 2
   let (broken,point) ← Counter.check r dir "first_diff_bug" pin claim bug failAt none (some 934870)

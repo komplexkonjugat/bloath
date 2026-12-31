@@ -1,0 +1,5 @@
+Package {
+    name: "example"
+    toolchain: "0.0.28"
+    ffi: Ffi { symbols: ["frame3750", "frame3800", "frame12000"] }
+}

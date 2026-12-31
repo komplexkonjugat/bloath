@@ -288,4 +288,60 @@ theorem checkGraph_zero (g : Graph) : checkGraph 0 g = false := by
         simp only [Graph.layout,List.mapIdx_cons,Segments.remainingGraph]
         split <;> rfl
 
+namespace ReplayCheck
+open Graph
+
+-- Admission precedes any kernel work. When an individual proof stream
+-- or live frontier is malformed, identify its first invalid boundary.
+private def invalid (g : Graph) (fuel : Nat) : Diagnostic := Id.run do
+  let gas := allowance fuel
+  let bad : Diagnostic := {stop := ⟨.malformed,"graph",gas⟩,allowance := gas}
+  if !topology g then return bad
+  let mut n := 180
+  for (p,i) in g.zipIdx do
+    let part := {bad with segment := some i}
+    let mut ps := p.proofs
+    for (d,j) in p.spec.zipIdx do
+      let k := if d.definition.isSome then 0 else 1
+      let some next := Graph.live n [d] (ps.take k) |
+        return {part with
+          index := some j,slot := some (start g i + j),name := d.name
+          stop := ⟨.malformed,if ps.length < k then "missing-proof" else "live-nodes",gas⟩}
+      n := next
+      ps := ps.drop k
+    if !ps.isEmpty then return {part with stop := ⟨.malformed,"surplus-proof",gas⟩}
+    if !bounded p.spec p.proofs then return part
+  return bad
+
+private def blocks (E : Env) (v : Valid E) :
+    Nat → (bs : List Block) → Nat → Except Diagnostic (Receipt
+      ((∀ b ∈ bs, LocalTables b.slots.size b.part.spec b.part.proofs) ∧
+       ∃ F, Derives E (bs.flatMap Block.statements) (bs.flatMap Block.proofs) F))
+  | _, [], gas => .ok ⟨gas,by simp,E,.done⟩
+  | i, b :: bs, gas => do
+    let cap := allowance gas
+    let bad : Diagnostic := {stop := ⟨.malformed,"layout",cap⟩,allowance := cap,segment := some i}
+    if ready : b.ready E.length then
+      let (⟨F,d⟩,left) ← declarations i cap E v 0 b.statements b.proofs cap
+      if left > cap then throw bad
+      let tail ← blocks F (d.valid v) (i+1) bs (gas - cap + left)
+      return ⟨tail.remaining,by
+        obtain ⟨scope,G,t⟩ := tail.sound
+        have first := LocalTables.reflect (Block.bounds ready) d.tables
+        exact ⟨List.forall_mem_cons.mpr ⟨first,scope⟩,G,Segments.append d t⟩⟩
+    else throw bad
+
+/-- Success supplies the full relocated derivation, including the scope
+    of each original table. No diagnostic is consumed as evidence. -/
+def runGraph (fuel : Nat) (g : Graph) : Except Diagnostic (Receipt (GraphDerivable g)) := do
+  if fuel > Graph.maxFuel then
+    throw {stop := ⟨.malformed,"budget",fuel⟩,allowance := fuel}
+  if h : Graph.admissible g then
+    let result ← blocks [] .start 0 (Graph.layout g) fuel
+    return ⟨result.remaining,by
+      obtain ⟨scope,F,d⟩ := result.sound
+      exact ⟨h,scope,F,d.valid .start,d⟩⟩
+  else throw (invalid g fuel)
+
+end ReplayCheck
 end Oath

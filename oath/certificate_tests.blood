@@ -1,0 +1,137 @@
+namespace oath
+
+test "each loop transfer is bound to the current frame, enclosing continuations and owned extent" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let p = compile(std.sys.Fs.read_text("lean/Checks/owned/sequence.blood")?,"demo.sequence")?
+    let t = trace(p)?
+    let c = t.certificate
+    assert c.owned && c.cuts.len() == 3 && c.steps.len() == 3
+    assert c.edges.len() == 6 && c.cuts.all(|cut| cut.cells[0].bytes == .Some(2))
+    for n in 0..3 { assert normal_value(p,t,[n],"sequential access",true)? == n }
+    let (bad,_) = confirm_trap(p,t,[3],true)?
+    assert bad.trap == "bounds_check"
+    t.bind_report(p)?
+    let latch = for i in 0..c.path.len() {
+        if c.path[i].event is .Back(j) && c.edges[j].step == 0 { break i }
+    } else { assert false; return }
+    let .Back(j) = c.path[latch].event else { assert false; return }
+    let old = c.edges[0].state[0]
+    assert t.values[old].expr is .Filled && c.edges[j].state[0] != old
+    for edit in 0..7 {
+        let u = t.clone()
+        match edit {
+            0 => u.certificate.path[latch].event = .Return(0)
+            1 => u.certificate.path[latch].at.instruction += 1
+            2 => u.certificate.edges[j].state[0] = old
+            3 => u.certificate.edges[j].step = 2
+            4 => u.certificate.cuts[0].cells[0].bytes = .Some(3)
+            5 => u.certificate.steps[1].outer = []
+            _ => u.values[old].bytes = .Some(3)
+        }
+        assert (try u.bind_report(p)) is .Err
+    }
+    let q = compile(COUNTDOWN,"f")?
+    let u = trace(q)?
+    u.certificate.cuts = []
+    u.certificate.steps = []
+    u.certificate.edges = []
+    u.certificate.path = [s.clone() for s in u.certificate.path if s.event is .Return]
+    assert u.scalar_path() && u.certificate.path.len() == 1
+    assert (try u.bind_report(q)) is .Err(Problem { why: "missing loop cuts" })
+}
+
+test "Report certificates retain the linked frame, interface and complete branch subtrees" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let p = compile(std.sys.Fs.read_text("lean/Checks/guarded.blood")?,"demo.guarded")?
+    let t = trace(p)?
+    assert t.scalar_path() && t.certificate.subject == p.key
+    assert t.certificate.params.len() == 1 && !t.certificate.params[0].signed
+    assert t.certificate.params[0].width == 8 && t.certificate.result.width == 8
+    assert t.observe([0])? is .Excluded && normal_value(p,t,[1],"guarded")? == 1
+    let .Branch { condition, other } = t.certificate.path[0].event else { assert false; return }
+    assert other > 1 && t.certificate.path[1].event is .Guard
+    let goals = obligations(p,t)?
+    assert goals.policy.witness == [1u64]
+    for edit in 0..6 {
+        let u = t.clone()
+        match edit {
+            0 => u.certificate.entry.definition += 1
+            1 => u.certificate.params[0].signed = true
+            2 => u.certificate.path[1].at.instruction = std.u64.MAX
+            3 => u.certificate.path[0].event = .Branch { condition, other: other-1 }
+            4 => u.certificate.path[1].at = t.certificate.path[0].at
+            _ => { let _ = u.certificate.path.pop()? }
+        }
+        assert (try obligations(p,u)) is .Err
+    }
+    let image = report_image(p)?
+    let raw = image.encode()?
+    let start = image.frames[image.entry_frame].start
+    assert raw[start] == compiler.FRAME_PACK_TAG
+    raw[start] -= 1
+    let q = p.clone()
+    q.bir = blood.digest("oath.bir.v1",raw.view_of())
+    q.key = subject_key(q.target,q.image,q.library,q.sources,q.bir)
+    q.module.bytes = move raw.items
+    q.check_identity()?
+    assert (try trace(q)) is .Err
+    let e = generate(p,MAX_SEARCH)?
+    assert (try replay(q,relabel(q,e)?)) is .Err
+}
+
+test "Replay reconstructs both scalar roles and rechecks every cached proof at zero budget" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-roles")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let opt = Options { file: "lean/Checks/guarded.blood", target: "demo.guarded", cache: .Some(temp.path()) }
+    let src = std.sys.Fs.read_text(opt.file)?
+    let p = compile(src,opt.target)?
+    let first = Report { file: opt.file.clone(), target: opt.target.clone() }
+    assert run(p,opt,mut first)? is .Proved && !first.cached
+    let file = first.evidence
+    let spec = load(peer(file))?
+    let body = load(file)?
+    let e = Evidence { spec: [b for b in spec.view_of()], body: [b for b in body.view_of()] }
+    let m = parse_spec(e.spec.view_of())?
+    let proofs = proof_tables(m,e.body.view_of())?
+    let early = compile(src.replace("x > 0 && 1 / x <= 1","1 / x <= 1 && x > 0"),opt.target)?
+    let wrong = compile(src.replace("1 / r <= 1","1 / r <  1"),opt.target)?
+    assert refutation(early)?.trap == "division_by_zero"
+    assert refutation(wrong)?.trap == "ensures_violation"
+    for q in [early,wrong] {
+        assert (try replay(q,relabel(q,e)?)) is .Err
+    }
+    p.base = "absent"
+    opt.budget = 0
+    let hit = Report { file: opt.file.clone(), target: opt.target.clone() }
+    assert run(p,opt,mut hit)? is .Proved && hit.cached
+    for role in [m.entries.len()-2,m.entries.len()-1] {
+        // Beta-expand just one closed statement. The same proof still
+        // checks with recomputed bindings, but the consumer expects the
+        // original statement at that exact position.
+        let changed = m.clone()
+        let s = m.entries[role].statement.clone()
+        let n = s.add(.Const(.Nat))
+        let f = s.add(.Lam { domain: n, body: n-1 })
+        let x = s.add(.Const(.Zero))
+        let _ = s.add(.App { callee: f, argument: x })
+        changed.entries[role].statement = move s
+        let bad = Evidence { spec: changed.encode()?, body: changed.certificate(proofs)? }
+        let _ = oath.core.replay_module(changed,bad.body.view_of())?
+        assert (try replay(p,bad)) is .Err(Problem { why: "evidence does not match reconstructed statements or subject" })
+        std.sys.Fs.write_atomic(peer(file),bad.spec.view_of())?
+        std.sys.Fs.write_atomic(file,bad.body.view_of())?
+        let r = Report { file: opt.file.clone(), target: opt.target.clone() }
+        let .Err(error) = try run(p,opt,mut r) else { assert false; return }
+        assert !r.cached && error.why.contains("does not match reconstructed statements")
+    }
+    std.sys.Fs.write_atomic(peer(file),e.spec.view_of())?
+    proofs[proofs.len()-1] = oath.core.Terms { nodes: [.Const(.Zero)] }
+    std.sys.Fs.write_atomic(file,m.certificate(proofs)?.view_of())?
+    let r = Report { file: opt.file.clone(), target: opt.target.clone() }
+    let .Err(error) = try run(p,opt,mut r) else { assert false; return }
+    assert !r.cached && error.why.contains("core rejected")
+}

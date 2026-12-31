@@ -1,7 +1,5 @@
 import Oath.BIR.Pin
 import Oath.BIR.Release
-import Oath.BIR.Reference
-import Oath.BIR.ViewTotal
 import Oath.GraphFrame
 import Lean.Data.Json
 
@@ -17,7 +15,7 @@ private def octets (s : String) := s.toUTF8.data.toList.map UInt8.toNat
 -- Only unsigned integer tokens occur outside the strings of a manifest.
 -- In particular, do not normalize an exponent to a witness, or spend time
 -- computing its (possibly very large) power in the general JSON parser.
-def manifestJson (text : String) : Except String Json := do
+def manifestJson (text : String) (maxDepth := 3) : Except String Json := do
   let mut quoted := false
   let mut escaped := false
   let mut depth := 0
@@ -30,7 +28,7 @@ def manifestJson (text : String) : Except String Json := do
       if c == '[' || c == '{' then depth := depth + 1
       if c == ']' || c == '}' then depth := depth - 1
       digits := if c.isDigit then digits + 1 else 0
-      if depth > 3 || digits > 20 || (!c.isDigit && !" \r\n\t{}[],:".contains c) then
+      if depth > maxDepth || digits > 20 || (!c.isDigit && !" \r\n\t{}[],:".contains c) then
         throw "expected a manifest with unsigned integer fields"
   Json.parse text
 
@@ -62,9 +60,9 @@ private def viewTy (s : String) : Except String Ty := do
       throw "invalid array length"
     return .view (some n)
 
-private def argument (t : Ty) (v : Json) : Except String Slice.Arg := do
+private def argument (t : Ty) (v : Json) : Except String Generic.Immutable.Arg := do
   let x ← match t with
-    | .u32 => pure (Slice.Arg.u32 (← v.getNat?))
+    | .u32 => pure (Generic.Immutable.Arg.u32 (← v.getNat?))
     | .u64 => pure (.u64 (← v.getNat?))
     | .view n => pure (.view n (← (← v.getArr?).toList.mapM Json.getNat?))
     | _ => throw "invalid argument type"
@@ -78,9 +76,35 @@ structure Selection where
   leaf : Option String
   segment : Nat
 
-inductive Bound where
-  | report (c : Frozen) (roles : List Public.Occurrence)
-  | library (c : Slice.Spec) (req : Slice.Request) (roles : List Public.Occurrence)
+structure Bound where
+  specification : Generic.Specification
+  request : Generic.Selection
+
+def wordPoint (p : Selection) (j : Json) (g : Graph) (params : List Ty) (result : Ty) :
+    Except String (Nat × Nat) := do
+  let field := j.getObjValAs? String
+  let spec ← field "spec"
+  let mode ← field "mode"
+  let inputs ← j.getObjValAs? (List String) "inputs"
+  let witness ← j.getObjValAs? (List Nat) "witness"
+  let label := fun t : Ty => if t == .i64 then "i64" else s!"u{t.width}"
+  unless (← j.getObj?).size == 10 && (← j.getObjValAs? Nat "version") == 1 &&
+      (mode == "oath" || mode == "frozen") && (← field "model") == "oath-bir-v4" &&
+      qualified p.entry (← field "target") && p.leaf.isNone &&
+      spec.endsWith ".proof" && binder (spec.dropEnd 6).toString && !params.isEmpty &&
+      inputs == params.map label && (← field "result") == label result &&
+      witness.length == params.length && (params.zip witness).all (fun (t,n) => n < 2^t.bits) &&
+      g.getLast?.bind (fun s => s.deps.head?) == some p.segment do
+    throw "invalid word point manifest, witness or module"
+  let slot := fun name => do
+    let some r := Pin.occurrence g p.segment name | throw "absent or ambiguous role"
+    unless binder name do throw "invalid role"
+    pure (Graph.start g p.segment + r.localSlot)
+  let d ← slot (← field "domain")
+  let f ← slot (← field "function")
+  unless Pin.pointHash (Graph.statements g) params result d f == some p.hash do
+    throw "wrong point specification"
+  return (d,f)
 
 def select (p : Selection) (j : Json) (g : Graph) : Except String Bound := do
   let field := j.getObjValAs? String
@@ -109,11 +133,10 @@ def select (p : Selection) (j : Json) (g : Graph) : Except String Bound := do
     let [x] := witness | throw "expected a single admission witness"
     let w ← x.getNat?
     let selected ← roles [dom,val]
-    unless w ≤ 64 && Public.scalarReady g selected && Pin.scalarHash m == some p.hash do
-      throw "scalar roles, admission witness or Oath hash"
+    unless w ≤ 64 && Public.scalarReady g selected do throw "scalar roles or admission witness"
     let some d := definitionAt m 202 | throw "missing domain"
     let some f := definitionAt m 203 | throw "missing function"
-    return .report ⟨octets p.entry,d,f,w⟩ selected
+    return ⟨.mathematical ⟨octets p.entry,d,f,w⟩,{purpose := .mathematical,arguments := .signed w}⟩
   | 2,"slices" =>
     let leaf ← field "callee"
     let ts ← params.mapM viewTy
@@ -124,24 +147,65 @@ def select (p : Selection) (j : Json) (g : Graph) : Except String Bound := do
     let xs ← (ts.zip witness).mapM fun (t,v) => argument t v
     let selected ← roles [dom,← field "limit",← field "condition",val]
     let some c := Pin.selectView g selected ts ret | throw "invalid view roles or support"
-    unless Pin.viewHash m c == some p.hash do throw "slice Oath hash"
-    return .library c ⟨octets p.entry,p.leaf.map octets,xs⟩ selected
+    return ⟨.immutable c ⟨octets p.entry,p.leaf.map octets,xs⟩,{purpose := .immutable,arguments := .views xs}⟩
   | _,_ => throw "unsupported Oath manifest version or mode"
 
--- A target and an explicit logical coordinate are required even when
--- the candidate is provided. Derive the operation and spans afresh.
+-- Every coordinate is resolved against the same, consumer-checked image.
+-- No input can supply a replacement instruction, a frame or a byte span.
+open Generic
+
+-- A report used for a mathematical or contract claim has plain value
+-- parameters. Counted frame metadata must agree with the initial slots.
+def plainEntry (m : V31.Module) : Bool :=
+  m.abi != .report || m.frames.all fun frame =>
+    let f := frame.fn
+    let slots := f.params.map (·.slot)
+    (f.counted.regs ++ f.counted.slots).all (· == (false,false)) &&
+      f.counted.blocks.head?.any fun b =>
+        b.runs.flatMap (fun (n,v) => List.replicate n v) ==
+          (List.range f.slots.length).map (fun i => if slots.contains i then 1 else 0)
+
+structure Reader where
+  image : V31.Module
+  coversExport : Bool
+
+set_option backward.match.sparseCases false in
+def enabled : V31.EntryAbi → Check → Bool
+  | .report, .arithmetic _ ⟨64,true⟩ op .. => [.add,.sub,.mul,.rem].contains op
+  | .report, .load _ _ _ ⟨8,.owned _⟩ | .report, .store _ _ _ ⟨8,.owned _⟩ => true
+  | .library, .arithmetic _ ⟨32,false⟩ .add .. | .library, .load _ _ _ ⟨32,.slice _⟩ => true
+  | _, _ => false
+
+set_option backward.match.sparseCases false in
+def request (m : V31.Module) (k : Site) : Option Batch.Request := do
+  guard (k.definition = m.entry)
+  let some i := fetch m.image.code k | none
+  let .guard check .checked := i.action | none
+  guard (enabled m.abi check)
+  return ⟨k,i.frame,check,i.origin,i.fields⟩
+
 structure Proposal where
-  request : Opt.Request
-  fields : List Wire.Span
+  rows : List Batch.Request
   bytes : List Nat
   coversExport : Bool
 
-def proposal (a : Wire.Annotated α) (profile : Opt.Profile) (target : List Nat)
-    (src : List Nat) (site : Opt.Site) : Option Proposal := do
-  let f ← a.frames.head?
-  let op ← (← f.blocks[site.block]?)[site.pc]?
-  let r : Opt.Request := ⟨target,profile,0,0,site,← Opt.suggest op.op⟩
-  return ⟨r,op.fields,← r.apply a src,false⟩
+-- The immutable interpretation includes the parameter layout and helper
+-- signatures. Reconstruct these on the actual candidate, too.
+def viewInterface (src dst : List Nat) :=
+  (Immutable.decode src).any fun p => (Immutable.decode dst).any fun q =>
+    decide (q.main = p.main ∧ q.leaves = p.leaves)
+
+def proposal (r : Reader) (src : List Nat) (sites : List Site)
+    (candidate : Option (List Nat)) : Except String (Option Proposal) := do
+  if sites.isEmpty then
+    unless candidate.isNone do throw "candidate without edits"
+    return none
+  let some rows := sites.mapM (request r.image) | throw "unsupported edit"
+  let dst := candidate.getD (rows.foldl (fun bs row =>
+    row.fields.foldl (fun b f => b.set f.first row.check.tags.2) bs) src)
+  unless Batch.validate rows src dst do throw "candidate BIR"
+  unless r.image.abi != .library || viewInterface src dst do throw "candidate Library interface"
+  return some ⟨rows,dst,r.coversExport⟩
 
 structure Link where
   platform : String
@@ -149,55 +213,103 @@ structure Link where
   original : List Nat
   candidate : List Nat
 
-def bound (l : Link) (p : Proposal) (src : List Nat) :=
-  let t := Opt.Release.Target.mk p.request.target (octets l.platform) (octets l.symbol)
-  match p.request.profile with
-  | .report => Opt.Release.pair annotated Opt.Release.scalar t p.request src p.bytes l.original l.candidate
-  | .library => Opt.Release.pair Slice.annotated Opt.Release.view t p.request src p.bytes l.original l.candidate
+def viewLink (src dst before after : List Nat) :=
+  (Immutable.decode src).any fun p => (Immutable.decode dst).any fun q =>
+    (Immutable.decode before).any fun a => (Immutable.decode after).any fun b =>
+      decide (p.key = a.key ∧ q.key = b.key ∧ b.main = a.main ∧ b.leaves = a.leaves)
 
-def inspectEdit (target src : List Nat) (a : Wire.Annotated α) (profile : Opt.Profile) (valid : Bool)
-    (opt : Option (Opt.Site × Option (List Nat))) (coversExport := false) : Except String (Option Proposal) := do
-  unless valid && a.target == target do throw "BIR, platform or original roots"
-  let some (site,bytes) := opt | return none
-  let some t := proposal a profile target src site | throw "unsupported edit"
-  let dst := bytes.getD t.bytes
-  unless (match profile with
-    | .report => Opt.validate t.request src dst
-    | .library => Opt.validateView t.request src dst) do throw "candidate BIR"
-  return some {t with coversExport}
+-- Relocate the entire transaction and check both release links.
+def bound (hash : Opt.Release.Measure) (l : Link) (p : Proposal) (src : List Nat) :
+    Option Opt.Release.Receipt := do
+  let arch ← [Opt.Release.Platform.web,.linux].find? (fun t => decide (t.name = octets l.platform))
+  let m ← V31.decodeModule src
+  let roster ← Opt.Release.inventory m [(m.entry,octets l.symbol)]
+  guard (m.abi != .library || viewLink src p.bytes l.original l.candidate)
+  Opt.Release.replay hash roster m.target arch p.rows src p.bytes l.original l.candidate
+
+theorem bound_checked {hash : Opt.Release.Measure} (h : bound hash l p src = some pin) :
+    ∃ arch m roster, arch.name = octets l.platform ∧ Generic.V31.decodeModule src = some m ∧
+      Opt.Release.inventory m [(m.entry,octets l.symbol)] = some roster ∧
+      Opt.Release.check hash pin roster m.target arch p.rows src p.bytes l.original l.candidate ∧
+      (m.abi = .library → viewLink src p.bytes l.original l.candidate = true) := by
+  obtain ⟨arch,target,rest⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨m,wire,rest⟩ := Option.bind_eq_some_iff.mp rest
+  obtain ⟨roster,selected,rest⟩ := Option.bind_eq_some_iff.mp rest
+  obtain ⟨_,views,pass⟩ := Option.bind_eq_some_iff.mp rest
+  have hit := List.find?_some target
+  refine ⟨arch,m,roster,of_decide_eq_true hit,wire,selected,decide_eq_true pass,?_⟩
+  intro lib
+  simp [guard,lib] at views
+  exact views
+
+-- Scalar and loop paths retain the 128-step depth limit. The v33 traversal
+-- also charges both children and repeated joins to one work counter per
+-- image. Direct references can branch on domain checks before the body.
+private def walkBudget (recursive : Bool) (directReference := false) :=
+  if recursive then 128 else if directReference then 512 else 256
+
+-- Supply the same checked roots to each consumer, including ground
+-- Replay. The original graph is still used for selection and binding.
+def checkedGraph (g : Graph) : Except String (PLift (∃ D, Generic.Checked g.statements D)) := do
+  let receipt ← (ReplayCheck.runGraph Graph.maxFuel g).mapError fun d => s!"graph check: {d.render}"
+  return ⟨by
+    obtain ⟨_,_,_,_,derivation⟩ := receipt.sound
+    exact ⟨_,checked_interface derivation⟩⟩
+
+private def inspectReader (p : Selection) (manifest : String) (g : Graph) (src : List Nat) :
+    Except String Reader := do
+  let _ ← checkedGraph g
+  let target := octets p.platform
+  let choice ← select p (← manifestJson manifest) g
+  let some image := Generic.V31.decodeModule src | throw "BIR decode"
+  unless plainEntry image do throw "entry ownership"
+  let some sig := Generic.Entry.select image (octets p.entry) | throw "entry signature"
+  let recursive := Generic.Recursion.libraries g
+  unless sig.target == target &&
+      Pin.verify choice.specification choice.request p.hash {wire := src,budget := walkBudget recursive} g do
+    throw "oath hash, BIR, platform or original roots"
+  unless sig.abi == .report || sig.abi == .library do throw "unexpected program entry"
+  return ⟨image,false⟩
 
 def inspect (p : Selection) (manifest : String) (g : Graph) (src : List Nat)
-    (opt : Option (Opt.Site × Option (List Nat))) : Except String (Option Proposal) := do
-  unless checkGraph Graph.maxFuel g do throw "graph check"
-  let target := octets p.platform
-  match ← select p (← manifestJson manifest) g with
-  | .report c selected =>
-    let some a := annotated src | throw "Report decode"
-    inspectEdit target src a .report (Public.scalarReady g selected && c.validate src g) opt
-  | .library c req selected =>
-    let some a := Slice.annotated src | throw "Library decode"
-    inspectEdit target src a .library (Public.viewReady g selected c && c.validate req src g) opt
+    (sites : List Site) (candidate : Option (List Nat) := none) : Except String (Option Proposal) := do
+  proposal (← inspectReader p manifest g src) src sites candidate
 
-private def wordName (t : Ty) := if t = .i64 then "i64" else s!"u{t.width}"
+abbrev referenceHash := Pin.referenceHash
 
-def referenceHash (c : Reference.Request) (bytes : List Nat) :=
-  let abi := s!"{wordName c.input}->{wordName c.result}"
-  let tag := s!"oath.reference.v1\noath-bir-v4\n{abi}\n{c.interval.lo}:{c.interval.hi}\n"
-  Pin.hex (sha256 (tag.toUTF8 ++ ByteArray.mk (bytes.map Nat.toUInt8).toArray))
+def coversExport (c : Reference.Request) (m : V31.Module) (budget : Nat) :=
+  m.frames.length == 1 && c.input.width >= 8 && c.input != .i64 &&
+    (Recursion.Side.select m c.implementation budget).any fun a =>
+      Recursion.Prefix.accepts c.interval c.input a.prefixOf
+
+private def directReader (hash platform refName name : String) (d : Reference.Interval) (w : Nat)
+    (g : Graph) (ref src : List Nat) : Except String Reader := do
+  let _ ← checkedGraph g
+  let some a := Generic.V31.decodeModule ref | throw "reference decode"
+  let some b := Generic.V31.decodeModule src | throw "implementation decode"
+  unless plainEntry a && plainEntry b do throw "entry ownership"
+  let some l := Generic.Entry.select a (octets refName) | throw "reference signature"
+  let some r := Generic.Entry.select b (octets name) | throw "implementation signature"
+  unless l.abi == .report && r.abi == .report && l.target == octets platform && l.target == r.target do
+    throw "reference ABI or platform"
+  let recursive := Generic.Recursion.Direct.libraries g
+  let budget := walkBudget recursive true
+  let [⟨_,.number arg⟩] := l.inputs | throw "expected a unary reference"
+  let .number ret := l.result | throw "reference result"
+  let some t := Generic.Scalar.integer arg | throw "reference input width"
+  let some u := Generic.Scalar.integer ret | throw "reference result width"
+  let c : Reference.Request := ⟨octets refName,octets name,t,u,d,w⟩
+  let request : Generic.Selection := ⟨.reference,.words [t] u [w],none,some d⟩
+  unless Pin.verify (.reference c ref) request hash {wire := src, other := ref, budget} g do
+    throw "reference oath hash, BIR or original roots"
+  return ⟨b,coversExport c b budget⟩
 
 def direct (hash platform refName name : String) (d : Reference.Interval) (w : Nat)
-    (g : Graph) (ref src : List Nat) (opt : Option (Opt.Site × Option (List Nat))) :
+    (g : Graph) (ref src : List Nat) (sites : List Site) (candidate : Option (List Nat) := none) :
     Except String (Option Proposal) := do
-  unless checkGraph Graph.maxFuel g do throw "graph check"
-  let some a := annotated ref | throw "reference decode"
-  let some b := annotated src | throw "implementation decode"
-  let [t] := a.image.params | throw "expected a unary reference"
-  let c : Reference.Request := ⟨octets refName,octets name,t,a.image.result,d,w⟩
-  unless a.target == octets platform && referenceHash c ref == hash do throw "reference Oath hash or platform"
-  inspectEdit (octets platform) src b .report (c.validate ref src g) opt
-    (c.coversExport b.image && b.frames.length == 1)
+  proposal (← directReader hash platform refName name d w g ref src) src sites candidate
 
-private def zeroArg : Ty → Option Slice.Arg
+private def zeroArg : Ty → Option Generic.Immutable.Arg
   | .u32 => some (.u32 0)
   | .u64 => some (.u64 0)
   | .view size => do
@@ -206,64 +318,84 @@ private def zeroArg : Ty → Option Slice.Arg
     some (.view size (List.replicate n 0))
   | _ => none
 
-def total (platform name : String) (leaf : Option String) (g : Graph) (src : List Nat)
-    (opt : Option (Opt.Site × Option (List Nat))) : Except String (Option Proposal) := do
-  unless checkGraph Graph.maxFuel g do throw "graph check"
-  let some a := Slice.annotated src | throw "Library decode"
-  let ts := a.image.main.params
+private def totalReader (platform name : String) (leaf : Option String) (g : Graph) (src : List Nat) :
+    Except String Reader := do
+  let _ ← checkedGraph g
+  let some (a,p) := Immutable.source src | throw "Library decode"
+  let ts := p.main.params
   unless (ts.map (fun t => match t with | .view (some n) => n | _ => 0)).sum ≤ 1048576 do
     throw "oversized fixed array admission"
   let some xs := ts.mapM zeroArg | throw "expected read-only arguments"
-  let req := Slice.Request.mk (octets name) (leaf.map octets) xs
-  inspectEdit (octets platform) src a .library (Slice.Total.validate req src g) opt true
+  let req := Generic.Immutable.Request.mk (octets name) (leaf.map octets) xs
+  let request : Generic.Selection := {purpose := .total,arguments := .views xs}
+  unless a.target == octets platform && Pin.verify (.total req) request "" {wire := src,budget := 128} g do
+    throw "BIR, platform or original roots"
+  return ⟨a,true⟩
+
+def total (platform name : String) (leaf : Option String) (g : Graph) (src : List Nat)
+    (sites : List Site) (candidate : Option (List Nat) := none) : Except String (Option Proposal) := do
+  proposal (← totalReader platform name leaf g src) src sites candidate
+
+-- Compact proof-bearing images (including each side of a release)
+-- must fit both the Report and immutable Library readers. A safety or
+-- descriptor image can contain the runtime and uses V31.maxWireBytes.
+def compactLimit : Nat := 65536
 
 private def read (path : String) : IO (List Nat) := do
-  return (← Oath.Frame.readFile path 65536).data.toList.map UInt8.toNat
+  return (← Oath.Frame.readFile path compactLimit).data.toList.map UInt8.toNat
 
-private def digest (bytes : List Nat) :=
-  Pin.hex (sha256 (ByteArray.mk (bytes.map Nat.toUInt8).toArray))
+def measurement (bytes : List Nat) :=
+  (sha256 (ByteArray.mk (bytes.map Nat.toUInt8).toArray)).data.toList.map UInt8.toNat
+
+private def hex (bytes : List Nat) := Pin.hex (ByteArray.mk (bytes.map Nat.toUInt8).toArray)
+
+private def digest (bytes : List Nat) := hex (measurement bytes)
+
+private def coordinates : List String → Option (List Site × List String)
+  | "--opt" :: coord :: more => do
+    let ["0",b,j] := coord.splitOn "." | none
+    let site := Site.mk 0 (← b.toNat?) (← j.toNat?)
+    guard (coord = s!"0.{site.block}.{site.pc}")
+    let (sites,rest) ← coordinates more
+    return (site::sites,rest)
+  | rest => some ([],rest)
 
 private def files (ogs ogp bir entry platform detail : String) (tail : List String)
-    (verify : Graph → List Nat → Option (Opt.Site × Option (List Nat)) → Except String (Option Proposal)) :
-    IO UInt32 := do
-  let mut opt := none
+    (verify : Graph → List Nat → Except String Reader) : IO UInt32 := do
+  let some (sites,rest) := coordinates tail | return 2
+  if sites.isEmpty && !rest.isEmpty then return 2
+  let (candidate,rest) := match rest with
+    | [] | "--release" :: _ => (none,rest)
+    | name :: more => (some name,more)
   let mut link := none
-  if !tail.isEmpty then
-    let "--opt" :: coord :: files := tail | return 2
-    let ["0",b,j] := coord.splitOn "." | return 2
-    let some block := b.toNat? | return 2
-    let some pc := j.toNat? | return 2
-    if coord != s!"0.{block}.{pc}" then return 2
-    let (candidate,rest) := match files with
-      | [] | "--release" :: _ => (none,files)
-      | name :: more => (some name,more)
-    if !rest.isEmpty then
-      let ["--release",arch,symbol,before,after] := rest | return 2
-      link := some (Link.mk arch symbol (← read before) (← read after))
-    opt := some (Opt.Site.mk block pc,← candidate.mapM read)
+  if !rest.isEmpty then
+    let ["--release",arch,symbol,before,after] := rest | return 2
+    link := some (Link.mk arch symbol (← read before) (← read after))
   let (s,p) ← Oath.Frame.graphFiles ogs ogp
   let src ← read bir
+  let dst ← candidate.mapM read
   let result := do
-    let g ← Oath.Frame.decodeGraph s p
-    let proposal ← verify g src opt
-    if let some l := link then
-      -- Equal Library links alone do not extend a restricted theorem.
-      let some t := proposal | throw "missing edit"
-      unless t.coversExport do throw "uncovered export"
-      unless ["x86_64-unknown-linux-gnu","wasm32-unknown-unknown"].contains l.platform &&
-          bound l t src do throw "release link correspondence"
-    pure proposal
+    let g ← (Oath.Frame.decodeGraph s p).mapError (ReplayCheck.frameError Graph.maxFuel)
+    let p ← proposal (← verify g src) src sites dst
+    let receipt ← link.mapM fun l => do
+      let some batch := p | throw "release without edits"
+      unless batch.coversExport do throw "uncovered export"
+      let some pin := bound measurement l batch src | throw "release link correspondence"
+      pure (l,pin)
+    pure (p,receipt)
   match result with
   | .error msg =>
     IO.eprintln s!"REJECTED (BIR): {msg}"
     return 1
-  | .ok edit =>
+  | .ok (p,receipt) =>
     IO.println s!"CHECKED BIR {entry} {platform} {detail} original SHA-256 {digest src}"
-    if let some t := edit then
-      let site := t.request.site
-      IO.println s!"O1 0.{site.block}.{site.pc} bytes {t.fields.map (·.first)} candidate SHA-256 {digest t.bytes}"
-    if let some l := link then
-      IO.println s!"Library correspondence {l.platform} {l.symbol} {digest l.original} {digest l.candidate} (all represented inputs)"
+    if let some batch := p then
+      let hash := digest batch.bytes
+      for row in batch.rows do
+        let k := row.site
+        IO.println s!"O1 {k.definition}.{k.block}.{k.pc} bytes {row.fields.map (·.first)} candidate SHA-256 {hash}"
+    if let some (l,pin) := receipt then
+      IO.println s!"Library correspondence {l.platform} {l.symbol} {hex pin.original} {hex pin.candidate} (all represented inputs)"
     return 0
 
 private def withLeaf (tail : List String) :=
@@ -274,29 +406,29 @@ private def withLeaf (tail : List String) :=
 def run (args : List String) : IO UInt32 := do
   let ogs :: ogp :: bir :: manifest :: expect :: hash :: "--entry" :: entry ::
       "--platform" :: platform :: "--spec-module" :: segment :: tail := args | return 2
-  unless expect == "--expect-oath" || expect == "--expect-claim" do return 2
+  unless expect == "--expect-oath" do return 2
   let some i := segment.toNat? | return 2
   let (leaf,tail) := withLeaf tail
   let some text := String.fromUTF8? (← Oath.Frame.readFile manifest 16384)
     | throw (IO.userError "expected UTF-8 manifest")
-  files ogs ogp bir entry platform s!"Oath hash {hash}" tail (inspect ⟨hash,platform,entry,leaf,i⟩ text)
+  files ogs ogp bir entry platform s!"oath hash {hash}" tail (inspectReader ⟨hash,platform,entry,leaf,i⟩ text)
 
 def runDirect (args : List String) : IO UInt32 := do
   let ogs :: ogp :: ref :: bir :: expect :: hash :: "--reference-entry" :: left :: "--entry" :: entry ::
       "--platform" :: platform :: "--domain" :: bounds :: "--witness" :: w :: tail := args | return 2
-  unless expect == "--expect-oath" || expect == "--expect-claim" do return 2
+  unless expect == "--expect-oath" do return 2
   let [lo,hi] := bounds.splitOn ":" | return 2
   let some a := lo.toNat? | return 2
   let some b := hi.toNat? | return 2
   let some x := w.toNat? | return 2
   unless a ≤ x && x ≤ b && b < 2^64 do return 2
   let original ← read ref
-  files ogs ogp bir entry platform s!"reference {left} Oath hash {hash}" tail
-    (fun g => direct hash platform left entry ⟨a,b⟩ x g original)
+  files ogs ogp bir entry platform s!"reference {left} oath hash {hash}" tail
+    (fun g => directReader hash platform left entry ⟨a,b⟩ x g original)
 
 def runTotal (args : List String) : IO UInt32 := do
   let ogs :: ogp :: bir :: "--entry" :: entry :: "--platform" :: platform :: tail := args | return 2
   let (leaf,tail) := withLeaf tail
-  files ogs ogp bir entry platform "all represented inputs" tail (total platform entry leaf)
+  files ogs ogp bir entry platform "all represented inputs" tail (totalReader platform entry leaf)
 
 end Oath.BIR.Validate

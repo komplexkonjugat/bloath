@@ -8,7 +8,7 @@
 
 .blood/
 .blood-db/
-/blood-oath
+/bloath
 /build/
 *.oath
 !/examples/oaths/*.oath

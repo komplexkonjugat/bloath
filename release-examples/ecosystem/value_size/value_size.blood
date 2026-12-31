@@ -1,0 +1,8 @@
+namespace example
+
+@oath
+@export("value_size")
+pub fn value_size(format: u64) -> u64 {
+    // Copy the low byte five times. Each selected power of 32 is 1 modulo 31.
+    ((((format & 0xff) * 0x1008040201) & 0x10042108421) % 31) * 2
+}

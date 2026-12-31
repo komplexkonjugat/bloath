@@ -1,0 +1,8 @@
+import loops
+import normalize
+import bitfold
+derive finite 3
+
+attach entry := fn(x,h) =>
+    let fit = domain_fit(8,255,x,h,bound_fits(8,255,num_bound(255,8)));
+    rw(fit,band_fold(8),band_fold(64),by_finite)

@@ -1,5 +1,102 @@
 namespace oath
 
+@timeout(secs: 180)
+test "automatic OCV3 discovery checks disagreement, assertion and exact caller attribution" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-refute-views")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let file = "${temp.path()}/point.ocv"
+    let request = view_manifest("$VIEW_FIXTURE/call.oath")?
+    for i in 0..3 {
+        let opt = fixture_options("call")
+        opt.attachment = .None
+        opt.refute = true
+        opt.output = .Some(file.clone())
+        let src = std.sys.Fs.read_text(opt.file)?
+        if i == 1 { src = src.replace("{ a }","{ assert b != 2; a }") }
+        if i == 2 { src = src.replace("mid(0,2)","mid(2,2)") }
+        let p = compile_view(src,opt.target)?
+        let first = frozen_report(p,opt)?
+        let .Some(v) = first.counterexample else { assert false; return }
+        let (h,x,e) = decode_view_counter(load(file)?.view_of(),request)?
+        assert x.args[0].items.len() > 0 && first.evidence_format == "OCV3"
+        if i == 0 { assert v.expected == .Some(1u64) && v.observed == .Some(0u64) }
+        if i == 1 { assert v.trap == "assertion_failed" && v.at.function == "probe.mid" && v.requires_at is .None }
+        if i == 2 {
+            assert v.trap == "requires_violation" && v.at.function == "probe.call"
+            assert v.requires_at is .Some(at) && at.function == "probe.mid"
+        }
+        opt.output = .None
+        opt.evidence = .Some(file.clone())
+        opt.budget = 0
+        assert frozen_report(p,opt)?.evidence_id == first.evidence_id
+        if h.observation is .Trap { kind, function, origin } {
+            for wrong in [Observation.Trap { kind: "division_by_zero", function, origin },
+                          Observation.Trap { kind: kind.clone(), function: 1-function, origin }] {
+                let changed = h.clone()
+                changed.observation = wrong.clone()
+                std.sys.Fs.write_atomic(file,view_counter_bytes(changed,x.args,e)?.view_of())?
+                assert (try frozen_report(p,opt)) is .Err(Problem { why: "OCV3 binding or observation differs from replay" })
+            }
+        }
+    }
+}
+
+test "OCV3 shortens slices and clears elements without changing array dimensions" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let lib = direct_library("build/bin/bridge",[],.Views)?
+    for ty in [ViewType.Slice,ViewType.Array(4)] {
+        let p = compile_view("fn f(xs: ${ty.label()}) -> u32 { assert xs[0] == 1; 0 }","f")?
+        let t = trace(p)?
+        let key = std.enc.base32_str(total_key(implementation(p)),.StandardNoPad)
+        let large = ViewPoint { args: [ViewArg { ty, items: [7,8,9,10] }] }
+        let domain = ViewDomain.Bare(lib.clone())
+        let small = shrink_views(p,t,large.clone(),key,domain)?
+        assert small == shrink_views(p,t,large.clone(),key,domain)?
+        let n = if ty is .Slice { 1u64 } else { 4u64 }
+        assert small.args[0].ty == ty && small.args[0].items == Vec.filled(n,0u32)
+        let (_,v) = view_observation(p,t,key,.U32,small)?
+        assert v.trap == "assertion_failed"
+    }
+}
+
+test "OCV3 finds the first late bounds failure before an oversized admission slice" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-late-views")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let path = "$dir/late.oath"
+    let m = view_manifest("$VIEW_FIXTURE/read.oath")?.manifest
+    m.target = "probe.late_oob_9"
+    let values: Vec<std.json.Value> = [slice_arg(Vec.filled(63,0u32)).json()]
+    m.witness = .List { items: move values.items }
+    std.sys.Fs.write_atomic(path,std.json.encode(m))?
+    // Every shorter input returns the approved answer.
+    let spec = std.sys.Fs.read_text("$VIEW_FIXTURE/spec.proof")?
+    std.sys.Fs.write_atomic("$dir/spec.proof",spec.replace("Ref(xs: List<Nat>) -> Nat { 1","Ref(xs: List<Nat>) -> Nat { 0"))?
+    let p = compile_view("namespace probe
+        fn late_oob_9(xs: [u32]) -> u32 {
+            let i = 0u64
+            let acc = 0u32
+            while i <= xs.len { if i >= 9 { acc = xs[i] }; i += 1 }
+            acc
+        }",m.target)?
+    let claim = approve_views(path,view_manifest(path)?,view_library(p.base)?)?.claim
+    let opt = Options { file: "$dir/late.blood", target: m.target.clone(), frozen: .Some(path.clone()),
+                        expected: .Some(claim), refute: true, output: .Some("$dir/late.ocv") }
+    let found = frozen_report(p,opt)?
+    assert found.counterexample is .Some(Violation { trap: "bounds_check" }) && found.evidence_format == "OCV3"
+    let (_,point,_) = decode_view_counter(load(found.evidence)?.view_of(),view_manifest(path)?)?
+    assert point.args[0].items.len() == 9 && point.expected is .None
+    opt.output = .None
+    opt.evidence = .Some(found.evidence.clone())
+    opt.budget = 0
+    assert frozen_report(p,opt)?.evidence_id == found.evidence_id
+}
+
 test "OCV3 preflights every length, word and type before decoding any graph" provide { std.sys.SystemFs } {
     let m = view_manifest("$VIEW_FIXTURE/read.oath")?.manifest
     m.inputs = ["[u32;2]","u32","[u32]","u64"]

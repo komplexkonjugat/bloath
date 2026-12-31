@@ -1,5 +1,4 @@
-/// Use the same read-only K2 checkout and selected-root queries as Blood's
-/// own tools. All temporary state belongs to this invocation.
+/// Use Blood's selected-root queries. Each checkout owns its source snapshot.
 namespace oath
 
 struct Problem {
@@ -32,8 +31,10 @@ pub struct Program {
     sources: Vec<Source>
     base: str = "build/bin/bridge"
     views: bool = false
-    // Project checks always use the source contract, even when a local
-    // declaration happens to share a name with a published example.
+    // A Library link selected only to pin an entry. It carries no proof
+    // that the operations or callers belong to the immutable fragment.
+    entry_only: bool = false
+    // Project checks get their evidence and attachments from the build.
     project: bool = false
     // Report envelopes re-linked from the actual selected Library units.
     leaves: Vec<ScalarLeaf> = []
@@ -45,23 +46,49 @@ struct Compiler {
     id: blood.emit.BinaryIdentity
     lib: blood.drive.QueryStd
     base: str = "build/bin/bridge"
+    queries: Option<str> = .None
 }
 
-/// A batch can include the same dotted name from several packages. Keep
-/// only unique products eligible for linking, independently of load order.
+/// Each name has exactly one selected product at this checkout.
 struct Checkout {
-    read: blood.drive.Qv2Read
-    products: Map<str, Option<blood_core.Product>>
+    read: QueryRead
+    products: Map<str,blood_core.Product>
 }
 
 fn Checkout.entry(batch: Checkout, name: str) -> Option<blood_core.Product> {
-    batch.products.get_cloned(name) ?? .None
+    batch.products.get_cloned(name)
 }
 
 fn bridge_path(exe: Option<str>) -> str fails { Problem } {
     let path = exe ?? fail Problem { why: "missing verifier path" }
     let parent = std.path.parent_in(std.path.host_flavor(),path) ?? fail Problem { why: "missing verifier directory" }
     "$parent/bridge"
+}
+
+/// Probe a sibling `std-store-oath` beside `bloath` before falling back to
+/// Blood's default sysroot layout (`std-store.current` then `std-store`),
+/// preserving explicit `BLOOD_STD_STORE` overrides unchanged.
+priv fn resolve_oath_std_store(mut disk: blood.drive_core.Disk, db: str, env: Option<str>, exe: Option<str>)
+    -> Option<str> needs { std.os.Libc } fails { blood.drive_core.IoFailed }
+{
+    if env is .None && exe is .Some(exe_path) {
+        let resolved = std.os.physical_path(exe_path) ?? exe_path.clone()
+        let exes: Vec<str> = [resolved.clone()]
+        if resolved != exe_path { exes.push(exe_path.clone()) }
+        let local = std.os.physical_path(db) ?? db.clone()
+        let style = blood.drive_core.host_path_style()
+        let flavor = std.path.host_flavor()
+        for ep in exes {
+            let parent = std.path.parent_in(flavor, ep) ?? continue
+            let cand = std.path.join_in(flavor, parent, "std-store-oath")
+            match blood.drive_core.probe_std_store_dir(mut disk, cand, .Follow, style, .Some(local.clone())) {
+                .Found { path } => return .Some(path)
+                .Failed { path, code } => fail blood.drive_core.IoFailed { path, code }
+                .Absent | .SameAsLocal => ()
+            }
+        }
+    }
+    blood.drive.resolve_std_store_with(mut disk, db, env, exe)?
 }
 
 /// Read the same sysroot as ordinary commands, sealed by this executable.
@@ -73,45 +100,18 @@ fn Compiler.open(db: str) -> Compiler needs { std.os.Libc, std.sys.Env } fails {
     let id = blood.emit.resolve_image_identity_cached(.ReadWrite) ?? fail Problem { why: "cannot identify checker executable" }
     let disk = blood.drive_core.system_disk()
     let env = std.sys.Env.var("BLOOD_STD_STORE")
-    let found = try { blood.drive.resolve_std_store_with(mut disk, db, env, exe)? }
+    let found = try { resolve_oath_std_store(mut disk, db, env, exe)? }
         catch { _ => fail Problem { why: "cannot open BLOOD_STD_STORE" } }
-    let dir = found ?? fail Problem { why: "missing std-store; run blood-oath build --std-store from the source checkout" }
+    let dir = found ?? fail Problem { why: "missing std-store; run bloath build --std-store from the source checkout" }
     let lib = try { blood.drive.query_std(mut disk, dir, id.image)? }
-        catch { _ => fail Problem { why: "invalid or mismatched std-store at $dir; rebuild it with this blood-oath binary" } }
-    Compiler { id, lib, base: bridge_path(exe)? }
+        catch { _ => fail Problem { why: "invalid or mismatched std-store at $dir; rebuild it with this bloath binary" } }
+    Compiler { id, lib, base: bridge_path(exe)?, queries: blood.host.CacheEnv.from_env().root() }
 }
 
 fn compiler_problem(error: blood.diag.Rendered, target: str) -> Problem {
     if error.text.trim() != "" { return Problem { why: error.text.clone() } }
     if error.compact_text is .Some(text) && text.trim() != "" { return Problem { why: text.clone() } }
     Problem { why: "Blood refused to compile or wire $target without a diagnostic" }
-}
-
-// Named and Entry both select Link products in BinaryEntry mode. For a
-// private root use the FunctionCone mode of Blood's profile --prove. The
-// driver returns an already evaluated session, so re-admit into the same
-// scratch store and require the identical snapshot before changing modes.
-priv fn inspect_functions(mut read: blood.drive.Qv2Read, inv: blood.drive.CliInvocation,
-                          mut lib: blood.drive.QueryStd, mut prof: blood.drive_core.RunProfile)
-    needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
-{
-    let disk = blood.drive_core.system_disk()
-    let owner = blood.query.QuerySession.open("${inv.db}/k2") ??
-        fail Problem { why: "cannot reopen the compiler store for private function verification" }
-    let phase = blood.drive_core.start_span(mut prof,.Discover)
-    defer { let _ = blood.drive_core.finish_span(mut prof,phase) }
-    let request = read.request.clone()
-    let admitted = blood.drive.qv2_admit_checkout(mut disk,inv,read.root,mut lib,mut owner,mut request,mut prof,mut phase) ??
-        fail Problem { why: "cannot reload the checkout for private function verification" }
-    let changed = Problem { why: "source changed during private function verification" }
-    let digests = [read.observed.get_cloned(f.path) ?? fail changed for f in read.program.files]
-    if blood.drive.qv2_sources_digest(read.program,digests) != admitted.sources ||
-       blood.query.CacheStamp.of(owner) != read.cs.result.evaluated { fail changed }
-    read.request.parameters.insert(blood.query.close_root_mode_key(),blood_core.packed<blood.query.LinkRootMode>(.FunctionCone))
-    let cs = blood.query.QuerySession.inspect(move owner,read.request) ??
-        fail Problem { why: "Blood could not inspect the selected private functions" }
-    read.cs.close()
-    read.cs = move cs
 }
 
 /// Resolve the marked definitions together so they share a single source
@@ -124,44 +124,19 @@ fn Compiler.prepare(mut tool: Compiler, input: Capture, db: str, targets: Vec<Ta
     input.check_toolchain()?
     for t in targets {
         if input.marked_generic(t) { fail generic_marker_problem(t.name) }
+        if !input.functions.contains(t.name) {
+            if input.other.contains(t.name) { fail Problem { why: "verification target must be a function: ${t.name}" } }
+            fail Problem { why: "no definition named `${t.name}`" }
+        }
     }
     let target = targets[0].name
-    if targets.len() == 1 && input.other.contains(target) && !input.functions.contains(target) {
-        fail Problem { why: "verification target must be a function: $target" }
-    }
     let inv = blood.drive.parse_args(["build", target.clone()], db, .Compact)
         ?? fail Problem { why: "invalid target: $target" }
-    let prof = blood.drive_core.RunProfile.off()
-    let roots = if targets.len() == 1 {
-        blood.drive.Qv2Roots.Entry { name: target.clone(), verb: "blood-oath" }
-    } else {
-        blood.drive.Qv2Roots.Named([t.name.clone() for t in targets])
-    }
-    // As in project builds, a compiler workspace supplies its own std.
-    // Check those source rows against the image-bound store below.
-    let lib = if input.local_std { blood.drive.QueryStd {} } else { tool.lib.clone() }
-    let attempt = try {
-        blood.drive.qv2_b2b_prepare_at(inv, input.root, mut lib, tool.id, inv.cmd, roots, .None, [], mut prof)?
-    } catch { _ => fail Problem { why: "Blood could not load the checkout or standard library" } }
-    let read = match attempt {
-        .Ok(v) => v
-        .Err(e) => fail compiler_problem(e,target)
-    }
+    let read = tool.function_queries(inv,input,targets)?
     errdefer read.cs.close()
-    if !input.matches(read.observed) { fail Problem { why: "source changed during verification" } }
     if input.local_std { check_local_std(mut tool.lib,read)? }
-    if !read.cs.is_clean() && targets.any(|t| input.private_names.contains(t.name)) {
-        inspect_functions(mut read,inv,mut lib,mut prof)?
-    }
-    if !read.cs.is_clean() {
-        let error = blood.drive.qv2_b2b_verdict(mut read, .Compact, "blood-oath")
-        fail compiler_problem(error,target)
-    }
-    let products = Map.new<str, Option<blood_core.Product>>()
-    for r in read.roots {
-        let entry: Option<blood_core.Product> = if products.contains(r.name) { .None } else { .Some(r.product) }
-        products.insert(r.name.clone(), entry)
-    }
+    let products = Map.new<str,blood_core.Product>()
+    for r in read.roots { products.insert(r.name.clone(),r.product) }
     Checkout { read: move read, products }
 }
 
@@ -169,6 +144,7 @@ fn Compiler.prepare(mut tool: Compiler, input: Capture, db: str, targets: Vec<Ta
 struct LinkOptions {
     single_file: bool
     views: bool = false
+    pin: bool = false
     unit: Option<blood.link.UnitId> = .None
 }
 
@@ -185,10 +161,14 @@ fn Compiler.link(tool: Compiler, mut batch: Checkout, target: str, opts: LinkOpt
     p
 }
 
-fn Compiler.checkout(mut tool: Compiler, input: Capture, db: str, target: str, views: bool = false) -> Program
+@derive(Copy)
+enum CheckoutMode { Report, Views, Pin }
+
+fn Compiler.checkout(mut tool: Compiler, input: Capture, db: str, target: str, mode: CheckoutMode = .Report,
+                     file: str = "") -> Program
     needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
 {
-    let batch = tool.prepare(input, db, [Target { name: target.clone(), file: "" }])?
+    let batch = tool.prepare(input, db, [Target { name: target.clone(), file: file.clone() }])?
     defer batch.read.cs.close()
-    tool.link(mut batch, target, LinkOptions { single_file: input.single_file, views })?
+    tool.link(mut batch, target, LinkOptions { single_file: input.single_file, views: mode is .Views, pin: mode is .Pin })?
 }

@@ -35,8 +35,8 @@ test "recursive replay reconstructs sibling calls, pins the body and checks ever
                         cache: .Some(dir.clone()), dump: true, budget: 0 }
     let p = compile(std.sys.Fs.read_text(c.file)?,c.target)?
     let t = trace(p)?
-    assert t.recursion is .Some(Recursion { function: 1, pair: false })
-    let levels = [level for e in t.events if e is .Call { level, .. }]
+    assert t.certificate.recursion is .Some(Recursion { function: 1, pair: false })
+    let levels = [level for step in t.certificate.path if step.event is .Call { level, .. }]
     assert levels == [0u64,0,1]
     for n in [0u64,1,2,3,7,128,255] { assert normal_value(p,t,[n],"sibling calls",true)? == n+n }
     let first = frozen_report(p,opt)?
@@ -76,7 +76,7 @@ test "recursive replay reconstructs sibling calls, pins the body and checks ever
     }
     let q = lose_sibling(p)?
     assert normal_value(q,trace(q)?,[3],"stale result",true)? == 8
-    let key = binding(first.claim,implementation(q))
+    let key = binding(first.oath_hash,implementation(q))
     graph[7].spec.entries[0].name = "entry_${key[0..32]}"
     graph[7].spec.entries[1].name = "live_${key[32..64]}"
     let _ = checked_graph(graph)?
@@ -93,7 +93,7 @@ test "recursive pairs keep ordered fields, call targets and matching ownership" 
     let c = recursive_candidate("split")
     let p = compile(std.sys.Fs.read_text(c.file)?,c.target)?
     let t = trace(p)?
-    assert t.recursion is .Some(Recursion { function: 1, pair: true })
+    assert t.certificate.recursion is .Some(Recursion { function: 1, pair: true })
     assert p.sources.len() == 3 && p.sources[2].name == "demo.twice"
     for n in [0u64,1,2,3,5,92,1000000,maximum(62)] {
         assert normal_value(p,t,[n],"returned pair",true)? == n+n
@@ -123,6 +123,7 @@ test "recursive pairs keep ordered fields, call targets and matching ownership" 
             }
         }
         assert changed == 1 && (try trace(q)) is .Err
+        assert (try trace_link(q,q.module)) is .Err
     }
 }
 

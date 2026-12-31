@@ -1,151 +1,161 @@
-import Oath.BIR.Rewrite
+import Oath.BIR.Generic.ReleaseLink
+import Oath.BIR.Generic.ImmutableEdits
 
-/- Correspondence with a strict, single-export Library link. Keep this
-   separate from permission to call it, compiler acceptance and lowering
-   to an executable. A solved local unit is not a linked envelope. -/
+/- Release correspondence for a complete linked batch. A platform selects
+   the entry domain and restricts floating writes. The consumer must still
+   establish safety on every prefix, including the path to rejection.
+   These claims concern BIR, before lowering or installation. -/
 namespace Oath.BIR.Opt.Release
-open Wire
+open Generic
+set_option backward.match.sparseCases false
 
-structure Target where
-  verification : List Nat
-  platform : List Nat
-  symbol : List Nat
-  deriving DecidableEq, Repr
+variable {p q z : Code} {i : Config} {allow : Policy} {policy : Option Policy}
+  {r : Roster} {rs : List Batch.Request} {domain : Domain} {hash : Measure}
 
-def scalar := exactRead (scalarEnvelope true)
-def view := exactRead (Slice.libraryEnvelope true)
+theorem relative_wide (same : Immutable.relative p = Immutable.relative q) :
+    EquivalentWide p q i policy := by
+  apply equivalentWide_of_packets
+  · intro j _
+    rw [← Immutable.dispatch_relative q,← same,Immutable.dispatch_relative]
+  · have outlet_eq (code : Code) (s : Generic.State) :
+        outlet (Immutable.relative code) s = outlet code s := by
+      simp only [outlet,Immutable.fetch_relative]
+      cases fetch code (point s) <;> rfl
+    intro s
+    rw [← outlet_eq q,← same,outlet_eq]
+  · intro s k o
+    rw [← Immutable.blame_relative q,← same,Immutable.blame_relative]
 
--- Everything from the start of the function to the export field
--- (including origin annotations and ownership), then the entire tail.
--- The parser checks minimal lengths and both export representations.
-def frameKey (src : List Nat) (f : Region) :=
-  (f.id, (src.drop f.first).take (f.exportStart-f.first),
-         (src.drop f.exportStop).take (f.stop-f.exportStop))
+theorem compose (left : EquivalentWide p q i policy) (right : EquivalentWide q z i policy) :
+    EquivalentWide p z i policy :=
+  equivalentWide_of_packets (fun j v =>
+    (right.packets j ((left.visits j).mpr v)).trans (left.packets j v))
+    (fun s => (right.outlets s).trans (left.outlets s))
+    (fun s k o => (right.attribution s k o).trans (left.attribution s k o))
 
-def link [DecidableEq α] (t : Target) (src dst : List Nat) (a b : Annotated α) :=
-  decide (a.target = t.verification ∧ b.target = t.platform ∧
-    a.frames.filterMap Region.exported ∈ [[],[t.symbol]] ∧
-    b.frames.filterMap Region.exported = [t.symbol] ∧
-    a.symbols = b.symbols ∧ a.names = b.names ∧ a.types = b.types ∧
-    a.frames.map (frameKey src) = b.frames.map (frameKey dst) ∧ a.image = b.image)
+theorem Rejects.transport (h : Rejects p i v allow) (eq : EquivalentWide p q i (some allow)) :
+    Rejects q i v allow :=
+  ⟨h.run.transport (fun j visit => eq.packets j (Visits.packet visit _)),
+    fun _ _ _ visit => h.exits _ _ _ ((eq.visits _).mp visit),
+    fun path run => h.finite path ((eq.infinite path).mp run)⟩
 
-def corresponds [DecidableEq α] (reader release : List Nat → Option (Annotated α))
-    (t : Target) (src dst : List Nat) :=
-  (reader src).any fun a => (release dst).any fun b => link t src dst a b
+theorem Rejects.ordinary (run : Execution p i v)
+    (plain : p.all fun row => !row.2.action.floating) : Rejects p i v allow := by
+  have packet {j k} (move : Policy.moves (some allow) p j k) : Step (dispatch p) j k := by
+    rcases move with step|⟨_,_,_,⟨s,w,t,rfl,out,_⟩,_⟩
+    · exact step
+    obtain ⟨ins,hit,h⟩ := Option.bind_eq_some_iff.mp out
+    obtain ⟨xs,_,eq,_⟩ := List.lookup_eq_some_iff.mp hit
+    have flag := List.all_eq_true.mp plain (point s,ins) (by rw [eq]; exact List.mem_append_right xs (.head _))
+    simp at flag
+    rw [flag] at h
+    contradiction
+  refine ⟨run,?_,fun path stream => run.terminates path ⟨stream.1,fun n => packet (stream.2 n)⟩⟩
+  intro s w result seen
+  exact run.unique (Visits.fixed (seen.lift fun h => Policy.packet _ (packet h)))
 
-theorem same [DecidableEq α] {reader release : List Nat → Option (Annotated α)}
-    (ok : corresponds reader release t src dst = true) :
-    ∃ a b, reader src = some a ∧ release dst = some b ∧
-      a.target = t.verification ∧ b.target = t.platform ∧
-      b.frames.filterMap Region.exported = [t.symbol] ∧
-      a.frames.map (frameKey src) = b.frames.map (frameKey dst) ∧ a.image = b.image := by
-  obtain ⟨a,hs,h⟩ := Slice.any_ok ok
-  obtain ⟨b,hd,k⟩ := Slice.any_ok h
-  obtain ⟨u,v,_,w,_,_,_,z,e⟩ := of_decide_eq_true k
-  exact ⟨a,b,hs,hd,u,v,w,z,e⟩
+-- The original evidence is reusable across physical relocations.
+-- Batch.flow and Batch.total produce this coverage for local plans and
+-- total executions, respectively. Neither a roster nor an interval is
+-- evidence about an execution.
+structure Coverage (domain : Domain) (allow : Policy) (entries : List Export)
+    (rs : List Batch.Request) (p : Code) : Prop where
+  starts : Batch.Covers p rs (domain.starts entries)
+  outside : domain.denies entries p allow
 
-theorem scalar_link (ok : corresponds annotated scalar t src dst = true)
-    (accepted : decode src = some p) :
-    ∃ a, scalar dst = some a ∧ a.target = t.platform ∧ a.image = p := by
-  obtain ⟨a,b,h,k,_,v,_,_,eq⟩ := same ok
-  rw [← erase_decode,h] at accepted
-  exact ⟨b,k,v,eq.symm.trans (Option.some.inj accepted)⟩
+structure Correspondence (domain : Domain) (allow : Policy) (r : Roster)
+    (rs : List Batch.Request) (host src dst before after : Bytes)
+    (a b : V31.Module) (c d : V31.Image) : Prop where
+  target : Uses domain.arch allow
+  bound : Bound r host domain.arch rs src dst before after a b
+  sourceCandidate : V31.decode dst = some c
+  releaseCandidate : V31.decode after = some d
+  sourceBytes : Batch.Exact a.image rs src dst
+  releaseBytes : Batch.Exact b.image (rs.map (relocate b.image)) before after
+  sourceEdit : c = Batch.candidate a.image rs
+  releaseEdit : d = Batch.candidate b.image (rs.map (relocate b.image))
+  entries : ∀ i, domain.starts r.exports i →
+    EquivalentWide a.image.code c.code i (some allow) ∧
+    EquivalentWide a.image.code b.image.code i (some allow) ∧
+    EquivalentWide c.code d.code i (some allow) ∧
+    EquivalentWide b.image.code d.code i (some allow)
+  denial : ∀ e ∈ r.exports, ∀ args, e.valid domain.arch args → domain.inside e args = false →
+    ∃ o, ∀ mode, Rejects b.image.code (e.start args mode) (rejection mode o) allow ∧
+      Rejects d.code (e.start args mode) (rejection mode o) allow
 
-theorem view_link (ok : corresponds Slice.annotated view t src dst = true)
-    (accepted : Slice.decode src = some p) :
-    ∃ a, view dst = some a ∧ a.target = t.platform ∧ a.image = p := by
-  obtain ⟨a,b,h,k,_,v,_,_,eq⟩ := same ok
-  rw [← Slice.erase_decode,h] at accepted
-  exact ⟨b,k,v,eq.symm.trans (Option.some.inj accepted)⟩
+-- One independently measured pair per target. The two sides of each
+-- square use the same policy, including on all external continuations.
+theorem batch_sound (target : Uses domain.arch allow)
+    (ok : check hash pin r host domain.arch rs src dst before after)
+    (auth : ∀ p, V31.decode src = some p → Batch.Exact p rs src dst →
+      Coverage domain allow r.exports rs p.code) :
+    measure hash domain.arch before after = pin ∧ pin.valid ∧
+    ∃ a b c d, Correspondence domain allow r rs host src dst before after a b c d := by
+  obtain ⟨digest,valid,pass⟩ := checked ok
+  obtain ⟨a,b,link⟩ := verified pass
+  obtain ⟨p,c,hp,hc,exactSrc,edit,eq⟩ := Batch.sound link.checked
+    (fun p read bytes => (auth p read bytes).starts)
+  obtain ⟨q,hq,hd,exactDst⟩ := Batch.validated link.relocated
+  have old : V31.decode src = some a.image := by rw [V31.decode,link.source]; rfl
+  have rel : V31.decode before = some b.image := by rw [V31.decode,link.release]; rfl
+  cases Option.some.inj (hp.symm.trans old)
+  cases Option.some.inj (hq.symm.trans rel)
+  obtain ⟨u,v,hu,hv,changed⟩ := link.candidates
+  have srcEq := hc
+  rw [V31.decode,hu,Option.map_some] at srcEq
+  have dstEq := hd
+  rw [V31.decode,hv,Option.map_some] at dstEq
+  let d := Batch.candidate b.image (rs.map (relocate b.image))
+  have same : Immutable.relative c.code = Immutable.relative d.code := by
+    rw [← Option.some.inj srcEq,show d = v.image from (Option.some.inj dstEq).symm]
+    exact changed.relative
+  refine ⟨digest,valid,a,b,c,d,target,link,hc,hd,exactSrc,exactDst,edit,rfl,?_,?_⟩
+  · intro entry start
+    have hostEdit := (eq entry start).2.restrict allow
+    have next : EquivalentWide c.code d.code entry (some allow) := relative_wide same
+    exact ⟨hostEdit,relative_wide link.linked.relative,next,
+      compose (relative_wide link.linked.relative.symm) (compose hostEdit next)⟩
+  · intro e mem args fits outside
+    obtain ⟨o,denied⟩ := (auth _ old exactSrc).outside e mem args fits outside
+    refine ⟨o,fun mode => ⟨(denied mode).transport (relative_wide link.linked.relative),?_⟩⟩
+    have start : domain.starts r.exports (e.start args mode) := ⟨e,mem,args,fits,mode,rfl⟩
+    exact (denied mode).transport (compose ((eq _ start).2.restrict allow) (relative_wide same))
 
--- Compare both links. Reconstruct the second edit with offsets from
--- the *release* frame. Neither export nor platform is a wildcard.
-def pair [DecidableEq α] (reader release : List Nat → Option (Annotated α))
-    (t : Target) (r : Request) (src dst before after : List Nat) :=
-  r.target == t.verification && corresponds reader release t src before &&
-    corresponds reader release t dst after &&
-    (release before).any fun a => decide ({r with target := t.platform}.apply a before = some after)
+private theorem ext_bytes {xs ys : Bytes} (same : ∀ i, V31.nth xs i = V31.nth ys i) :
+    xs = ys := by
+  induction xs generalizing ys with
+  | nil =>
+    cases ys with
+    | nil => rfl
+    | cons => have h := same 0; contradiction
+  | cons x xs ih =>
+    cases ys with
+    | nil => have h := same 0; contradiction
+    | cons y ys =>
+      have h : some x = some y := same 0
+      rw [Option.some.inj h,ih (ys := ys) (fun i => same (i+1))]
 
--- A fresh dispatch, a changed fallback and missing helper frames are all
--- changes to this particular input. V1 admits exactly one byte string.
-theorem exact_candidate [DecidableEq α] {reader release : List Nat → Option (Annotated α)}
-    (ok : pair reader release t r src dst before after = true)
-    (different : other ≠ after) :
-    pair reader release t r src dst before other = false := by
-  apply Bool.eq_false_iff.mpr
-  intro also
-  obtain ⟨a,h,w⟩ := Slice.any_ok (Bool.and_eq_true_iff.mp ok).2
-  obtain ⟨b,h',w'⟩ := Slice.any_ok (Bool.and_eq_true_iff.mp also).2
-  cases Option.some.inj (h.symm.trans h')
-  exact different (Option.some.inj ((of_decide_eq_true w').symm.trans (of_decide_eq_true w)))
+theorem exact_candidate (left : Batch.validate rs src a) (right : Batch.validate rs src b) :
+    a = b := by
+  obtain ⟨_,_,_,x⟩ := Batch.validated left
+  obtain ⟨_,_,_,y⟩ := Batch.validated right
+  apply ext_bytes
+  intro i
+  let law : LawfulBEq Nat := @LawfulBEq.mk Nat _ ⟨fun {a} => Nat.beq_refl a⟩ Nat.eq_of_beq_eq_true
+  cases @List.instDecidableMemOfLawfulBEq Nat _ law i (Batch.offsets rs) with
+  | isFalse mem => exact (x.elsewhere i mem).symm.trans (y.elsewhere i mem)
+  | isTrue mem =>
+    obtain ⟨r,h,fields⟩ := List.mem_flatMap.mp mem
+    obtain ⟨s,hs,rfl⟩ := List.mem_map.mp fields
+    obtain ⟨_,_,_,_,_,l⟩ := x.located r h
+    obtain ⟨_,_,_,_,_,r⟩ := y.located r h
+    exact (l s hs).2.2.2.2.trans (r s hs).2.2.2.2.symm
 
-theorem bound_scalar {c : Frozen} (ok : checkGraph fuel g = true)
-    (roles : Public.scalarReady g selected = true) (accepted : c.validate src g = true)
-    (edit : validate r src dst = true)
-    (bound : pair annotated scalar t r src dst before after = true) :
-    ∃ a b d f, scalar before = some a ∧ scalar after = some b ∧
-      a.target = t.platform ∧ b.target = t.platform ∧
-      {r with target := t.platform}.apply a before = some after ∧
-      Public.Scalar (definitionAt (Graph.statements g)) d f ∧ c.Adequate d f a.image ∧
-      ScalarResult r a.image b.image d f := by
-  obtain ⟨_,_,_,_,old,new,pub,adequate,result⟩ := checked ok roles accepted edit
-  simp only [pair,Bool.and_eq_true] at bound
-  obtain ⟨⟨⟨_,first⟩,second⟩,wire⟩ := bound
-  obtain ⟨a,x,u,h⟩ := scalar_link first old
-  obtain ⟨b,y,v,k⟩ := scalar_link second new
-  rw [x] at wire
-  exact ⟨a,b,_,_,x,y,u,v,of_decide_eq_true wire,pub,h.symm ▸ adequate,by rw [h,k]; exact result⟩
-
-theorem bound_view {c : Slice.Spec} (ok : checkGraph fuel g = true)
-    (roles : Public.viewReady g selected c = true) (accepted : c.validate req src g = true)
-    (edit : validateView r src dst = true)
-    (bound : pair Slice.annotated view t r src dst before after = true) :
-    ∃ a b s, view before = some a ∧ view after = some b ∧
-      a.target = t.platform ∧ b.target = t.platform ∧
-      {r with target := t.platform}.apply a before = some after ∧
-      Public.View (definitionAt (Graph.statements g)) c s ∧ c.Adequate req s a.image ∧
-      ViewResult r a.image b.image c s := by
-  obtain ⟨_,_,_,old,new,pub,adequate,result⟩ := checkedView ok roles accepted edit
-  simp only [pair,Bool.and_eq_true] at bound
-  obtain ⟨⟨⟨_,first⟩,second⟩,wire⟩ := bound
-  obtain ⟨a,x,u,h⟩ := view_link first old
-  obtain ⟨b,y,v,k⟩ := view_link second new
-  rw [x] at wire
-  exact ⟨a,b,_,x,y,u,v,of_decide_eq_true wire,pub,h.symm ▸ adequate,by rw [h,k]; exact result⟩
-
--- The caller set is an independent premise. An unchecked assertion about
--- a guard, a fallback or a set of incoming edges cannot supply this proof.
-def Covers {α : Type} (entry : α → Prop) (safe : α → Bool) := ∀ x, entry x → safe x = true
-
-theorem direct (result : ScalarResult r p q d f) (covered : Covers entry d) (actual : entry x) :
-    Completes p .frozen (inputs x 0) (.normal (f x)) ∧
-    Completes q .frozen (inputs x 0) (.normal (f x)) :=
-  ⟨(result.2 x (covered x actual)).1,(result.2 x (covered x actual)).2.1⟩
-
-theorem direct_view (result : ViewResult r p q c s) (covered : Covers entry s.safe)
-    (actual : entry xs) (ty : xs.map Slice.Arg.ty = c.params) :
-    ∃ n, Slice.returns p xs n ∧ Slice.returns q xs n ∧ s.post xs n := by
-  obtain ⟨n,h,k,z,_⟩ := result.2.2 xs ty (covered xs actual)
-  exact ⟨n,h,k,z⟩
-
-theorem uncovered (actual : entry x) (bad : safe x = false) : ¬ Covers entry safe :=
-  fun h => Bool.noConfusion (bad.symm.trans (h x actual))
-
-theorem gap_excludes (result : ScalarResult r p q d f)
-    (gap : Executes q .frozen (inputs x 0) (.proofGap site)) : d x = false := by
-  apply Bool.eq_false_iff.mpr
-  intro inside
-  have wrong := (result.2 x inside).2.1.2.2 _ gap
-  contradiction
-
-theorem view_gap_excludes (result : ViewResult r p q c s)
-    (ty : xs.map Slice.Arg.ty = c.params)
-    (gap : Slice.Executes q (Slice.views xs) (Slice.scalars xs) (.proofGap site)) :
-    s.safe xs = false := by
-  apply Bool.eq_false_iff.mpr
-  intro inside
-  obtain ⟨_,_,fin,_⟩ := result.2.2 xs ty inside
-  have wrong := fin.2.2 _ gap
-  contradiction
+theorem exact_link (left : verify r host arch rs src dst before a)
+    (right : verify r host arch rs src dst before b) : a = b := by
+  obtain ⟨_,_,l⟩ := verified left
+  obtain ⟨_,_,h⟩ := verified right
+  cases Option.some.inj (h.release.symm.trans l.release)
+  exact exact_candidate l.relocated h.relocated
 
 end Oath.BIR.Opt.Release

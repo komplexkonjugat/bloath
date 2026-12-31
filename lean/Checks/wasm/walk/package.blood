@@ -1,0 +1,4 @@
+Package {
+    name: "walk"
+    ffi: Ffi { symbols: ["mix", "lower", "mark", "pack", "scan", "peek"] }
+}

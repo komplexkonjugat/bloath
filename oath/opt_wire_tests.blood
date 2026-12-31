@@ -1,6 +1,15 @@
 namespace oath
 
-test "optimization options select one proof and one canonical entry coordinate" {
+test "scalar plan inspection needs one unconditional safety entry" {
+    assert options(["goals","p","f","--safety","--plan-out","out"]) is .Some
+    assert options(["goals","p","--safety","--plan-out","out"]) is .None
+    assert options(["prove","p","f","--safety","--plan-out","out"]) is .None
+    assert options(["goals","p","f","--plan-out","out"]) is .None
+    assert options(["goals","p","f","--assume","0:0:1","--plan-out","out"]) is .None
+    assert options(["goals","p","f","--safety","--dump-callee","--plan-out","out"]) is .None
+}
+
+test "optimization options select one proof and distinct canonical entry coordinates" {
     let head: Vec<str> = ["prove","p","demo.f","--explain-opt"]
     assert options(head) is .Some
     for bad in ["","3.6","1.3.6","0.3.6.1","0.-1.6","0.3.06","0.3.18446744073709551616"] {
@@ -8,27 +17,29 @@ test "optimization options select one proof and one canonical entry coordinate" 
     }
     let invalid: Vec<Vec<str>> = [["--candidate","q.bir"],["--opt-out","dir"],["--explain-opt"],
                    ["--out","optimized.wasm"],["--out","baseline.so"],["--out","original.bir"],
-                   ["--opt-site","0.3.6","--candidate","q.ll"],["--release","pkg","--opt-site","0.3.6"],
-                   ["--opt-site","0.3.6","--opt-site","0.6.2"],["--opt-site","0.3.6","--symbol","f"],
-                   ["--opt-site","0.3.6","--opt-out","dir","--target","host","--target","other"]]
+                   ["--opt","0.3.6","--candidate","q.ll"],["--release","pkg","--opt","0.3.6"],
+                   ["--opt","0.3.6","--opt","0.3.6"],["--opt","0.3.6","--symbol","f"],
+                   ["--opt","0.3.6","--opt-out","dir","--target","host","--target","other"]]
     for suffix in invalid {
         let args = head.clone()
         args.append_move(suffix.clone())
         assert options(args) is .None
     }
-    assert options(["prove","p","--explain-opt"]) is .Some(Options { marked: true })
+    assert options(["prove","p","--explain-opt"]) is .Some(Options { target: "" })
     let valid: Vec<Vec<str>> = [
-        ["prove","p","demo.f","--opt-site","0.3.6"],
-        ["prove","p","--opt-site","0.3.6","--opt-out","dir"],
-        ["prove","p","--opt-site","0.3.6","--explain-opt","--opt-out","dir","--target","wasm32-unknown-unknown"],
-        ["prove","p","--oath","ref.blood","--expect-oath","hash","--opt-site","0.3.6","--opt-out","dir"],
-        ["prove","p","demo.f","--opt-site","0.3.6","--opt-out","dir","--release","pkg"]]
+        ["prove","p","demo.f","--opt","0.3.6"],
+        ["prove","p","demo.f","--opt","0.3.6","--opt","0.6.2"],
+        ["prove","p","--opt","0.3.6","--opt-out","dir"],
+        ["prove","p","--opt","0.3.6","--explain-opt","--opt-out","dir","--target","wasm32-unknown-unknown"],
+        ["prove","p","--oath","ref.blood","--expect-oath","hash","--opt","0.3.6","--opt-out","dir"],
+        ["prove","p","demo.f","--opt","0.3.6","--opt-out","dir","--release","pkg"]]
     for args in valid {
         let .Some(o) = options(args) else { assert false; return }
-        assert o.single() && o.optimization.explain && o.optimization.site == opt_site("0.3.6")
+        assert o.single() && o.optimization.explain && opt_site("0.3.6") == .Some(o.optimization.sites[0])
+        assert o.optimization.sites.len() == (if args.contains("0.6.2") { 2u64 } else { 1 })
     }
     assert options(["prove","p","demo.f","--explain-opt","--dump-obligations"]) is .None
-    assert options(["replay","p","demo.f","a.ogp","--explain-opt","--opt-site","0.3.6","--candidate","q.bir",
+    assert options(["replay","p","demo.f","a.ogp","--explain-opt","--opt","0.3.6","--candidate","q.bir",
                     "--opt-out","dir","--release","pkg","--target","host","--symbol","f","--json"]) is .Some
 }
 
@@ -36,13 +47,51 @@ test "O2 requires one whole definition and leaves surrounding LLVM rows intact" 
     let old = "define i32 @f() {\n  ret i32 1\n}\n"
     let next = old.replace("1","2")
     let row = "declare i32 @g()\n"
-    let a = splice([row.clone(),"$row$old$row"],old,next)?
-    assert a.index == 1 && a.replacement == "$row$next$row" && a.units[1] == "$row$old$row"
+    let symbols = Map.new<str,u64>()
+    symbols.insert("@f",0)
+    let edit = Substitution { owner: 1, symbol: "@f",
+        forms: [Placement { original: old.clone(), replacement: next.clone(), weights: [], copy: false }] }
+    let edits: Vec<Substitution> = [edit.clone()]
+    assert place_shard("$row$old$row",1,symbols,mut edits)? == "$row$next$row" && edits[0].placed
     let invalid: Vec<Vec<str>> = [[row.clone()],["x$old"],["$old$old"],[old.clone(),old.clone()],["$old$next"]]
     for shards in invalid {
-        assert (try splice(shards.clone(),old,next)) is .Err
+        let changes: Vec<Substitution> = [edit.clone()]
+        let result = try {
+            for i in 0..shards.len() { let _ = place_shard(shards[i],i,symbols,mut changes)? }
+            changes[0].placed
+        } catch { Problem { .. } => false }
+        assert !result
     }
-    assert (try splice([old.clone()],old,old)) is .Err
+    let same = Definition { text: old.clone(), declaration: "declare i32 @f()", support: [], weights: [] }
+    assert (try edit.add_form(same.clone(),move same,.Hidden)) is .Err
+}
+
+priv fn validate_edit(src: [u8], dst: [u8], target: str, views: bool, release: bool, edit: OptEdit) fails { Problem } {
+    let w = opt_wire(src,target,views || release)?
+    let tx = w.transaction(src,views,[edit.site],.Some([x for x in dst]))?
+    if tx.edits[0] != edit { fail Problem { why: "unexpected edit" } }
+}
+
+test "v33 envelope limit is independent of evidence sizes" {
+    assert wire_size(MAX_BIR_BYTES-1) && wire_size(MAX_BIR_BYTES) && !wire_size(MAX_BIR_BYTES+1)
+    assert compact_size(65535) && compact_size(65536) && !compact_size(65537)
+}
+
+test "compact BIR includes the complete name table and rejects trailing bytes" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let p = compile("fn f(x: i64) -> i64 { x + x }","f")?
+    let w = opt_wire(p.module.bytes.view_of(),p.platform,false)?
+    // A three-byte length replaces the one-byte length of the name.
+    let overhead = p.module.bytes.len()-w.wire.module.names[0].name.len+2
+    for size in [65535u64,65536u64,65537u64] {
+        w.wire.module.names[0].name = std.text.repeat("x",size-overhead)
+        let b = w.encode()?
+        assert b.len() == size && wire_image(b.view_of())?.encode()? == b
+        assert (try opt_wire(b.view_of(),p.platform,false)) is .Ok == (size <= MAX_COMPACT_BIR)
+        b.push(0)
+        assert (try wire_image(b.view_of())) is .Err
+    }
 }
 
 fn test_edit(p: Program, label: str) -> (OptEdit,Vec<u8>) fails { Problem } {
@@ -60,6 +109,123 @@ fn test_candidate(p: Program, dst: Vec<u8>) -> Program fails { std.Malformed } {
     q.bir = blood.digest("oath.bir.v1",dst.view_of())
     q.key = subject_key(q.target,q.image,q.library,q.sources,q.bir)
     q
+}
+
+test "Report and Library recover single and simultaneous edits after moving the entry behind its callee" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    for library in [false,true] {
+        let p = if library {
+            compile_view("@inline(never) fn g(x: u32) -> u32 { x + x }
+                fn f(xs: [u32], i: u64) -> u32 { g(xs[i]) }","f")?
+        } else {
+            compile("@inline(never) fn g(x: i64) -> i64 { x + x }
+                fn f(x: i64) -> i64 { g(x) + x }","f")?
+        }
+        let original = p.module.bytes.view_of()
+        let w = opt_wire(original,p.platform,library)?
+        assert w.entry_frame == 0 && w.frames.len() == 2 && std.bytes.eq(w.encode()?.view_of(),original)
+        // Move only the physical rows and their effects. Keep the definition
+        // ids, references, names and call operands exactly as linked.
+        w.wire.module.functions.swap(0,1)
+        w.frames.swap(0,1)
+        let bytes = w.encode()?
+        let src = bytes.view_of()
+        let a = opt_wire(src,p.platform,library)?
+        let b = safety_image(src)?
+        assert a.entry_frame == 1 && b.entry_frame == 1 && a.encode()? == bytes && b.encode()? == bytes
+        assert a.frames[0].stop+blood.codec.pack(w.frames[1].raw.len()).len() == a.frames[1].start
+        let requests: Vec<SafetyRequest> = []
+        for i in 0..2 {
+            let frame = a.frames[i]
+            assert frame.start == b.frames[i].start && frame.stop == b.frames[i].stop
+            assert std.bytes.eq(src[frame.start..frame.stop],w.frames[i].raw.view_of())
+            let f = a.wire.module.functions[i].function
+            for block in f.blocks {
+                for j in 0..block.insts.len() {
+                    if !safety_action(f,a.wire.module.types,block.insts[j]).checked { continue }
+                    let s = OptSite { definition: f.def, frame: i, block: block.id.to_u64(), instruction: j }
+                    let r = b.request(s)?
+                    assert r.instruction == blood.codec.pack(block.insts[j]) && r == a.request(s)?
+                    assert r.spans.all(|span| span.start >= frame.start && span.end <= frame.stop)
+                    requests.push(move r)
+                }
+            }
+        }
+        assert requests.len() == 2
+        let leaf = requests[0].site
+        let entry = requests[1].site
+        assert leaf.definition == 1 && leaf.frame == 0 && entry.definition == 0 && entry.frame == 1
+        assert (try a.edit(src,library,leaf)) is .Err
+        let .Some(wrong) = opt_site(entry.label()) else { assert false; return }
+        assert (try a.edit(src,library,wrong)) is .Err && (try b.request(wrong)) is .Err
+        let q = test_candidate(p,bytes)?
+        q.sources.swap(0,1)
+        let options = (OptOptions { sites: [wrong] }).defaults(q,"")
+        assert options.sites == [entry]
+        let tx = opt_transaction(q,options)?
+        assert tx.edits[0].frame_start == a.frames[1].start && tx.edits[0].frame_end == a.frames[1].stop
+        assert tx.edits[0].spans == requests[1].spans && tx.edits[0].spans.len() == (if library { 2u64 } else { 1u64 })
+        validate_batch(src,tx.candidate.view_of(),[requests[1].clone()])?
+        let dst = batch_bytes(src,requests)?
+        requests.reverse()
+        validate_batch(src,dst.view_of(),requests)?
+        assert (try validate_batch(src,tx.candidate.view_of(),requests)) is .Err
+        assert (try validate_edit(src,dst.view_of(),p.platform,library,false,tx.edits[0])) is .Err
+        // Even a literal edit that matches the candidate cannot borrow the
+        // other instruction's offset or the other frame's coordinates.
+        let forged = requests[1].clone()
+        forged.spans = requests[0].spans.clone()
+        assert (try validate_batch(src,tx.candidate.view_of(),[forged.clone()])) is .Err
+        forged.site.frame = 2
+        assert (try b.request(forged.site)) is .Err
+        forged.site = entry
+        forged.site.instruction = std.u64.MAX
+        assert (try b.request(forged.site)) is .Err
+    }
+}
+
+test "both readers refuse missing or contradictory linked effects and noncanonical framing" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let p = compile("@inline(never) fn g(x: i64) -> i64 { x }
+        fn f(x: i64) -> i64 { g(x) + x }","f")?
+    let src = p.module.bytes.view_of()
+    let w = opt_wire(src,p.platform,false)?
+    assert w.frames.len() == 2
+    let leaf = w.wire.module.functions[1].function
+    let missing: Vec<u8> = [compiler.FRAME_PACK_TAG]
+    bind.Pack.pack(leaf,mut missing.items)
+    missing.push(0)
+    let bad = leaf.clone()
+    bad.slots[0].ownership = .Lexical
+    let conflict = opt_frame(bad,w.frames[1].effects)
+    let start = w.frames[1].start
+    let overlong = [x for x in src[0..start-1]]
+    overlong.push(src[start-1]+128)
+    overlong.push(0)
+    overlong.push_bytes(src[start..src.len])
+    let extra = w.encode()?
+    extra.push(0)
+    let absent = compiler.write_envelope(w.wire.clone(),[w.frames[0].raw.clone(),move missing],compiler.WIRE_VERSION)?
+    let unequal = compiler.write_envelope(w.wire.clone(),[w.frames[0].raw.clone(),move conflict],compiler.WIRE_VERSION)?
+    // These are valid v33 roles, but neither a selected entry nor an
+    // unedited helper may carry one in an ordinary link.
+    let other = w.clone()
+    other.wire.module.functions[0].function.fork_role = .Unknown
+    let unknown = other.encode()?
+    other.wire.module.functions[0].function.fork_role = .Ordinary
+    other.wire.module.functions[1].function.fork_role = .Sink
+    let sink = other.encode()?
+    w.wire.unchecked_bounds = true
+    for bytes in [move absent,move unequal,move overlong,move extra,move unknown,move sink,w.encode()?] {
+        assert (try opt_wire(bytes.view_of(),p.platform,false)) is .Err
+        assert (try safety_image(bytes.view_of())) is .Err
+    }
+    let effects = w.frames[1].effects.clone()
+    bad.slots[0].ownership = .LendingTemp { loan: 0 }
+    effects.slots[0] = .LendingTemp { loan: 1 }
+    assert (try linked_effects(opt_frame(bad,effects).view_of())) is .Err
 }
 
 // Exercise the fold independently of the emitter with the small array
@@ -151,10 +317,27 @@ test "O1 pairs ownership with the operation and preserves saved caller blame" pr
     defer { std.os.remove_all(dir) ?? () }
     let tool = test_compiler(dir)?
     let a = capture_path("examples",dir)?
-    let p = tool.checkout(a,"$dir/db","example.binary_search_adjacent",true)?
+    let p = tool.checkout(a,"$dir/db","example.binary_search_adjacent",.Views)?
     let (e,b) = test_edit(p,"0.3.6")?
     assert e.spans == [octet("ownership",810,0,1),octet("bounds",820,0,1)]
     let src = p.module.bytes.view_of()
+    let r = safety_image(src)?.request(e.site)?
+    assert r.spans == e.spans
+    let reversed = r.spans.clone()
+    reversed.reverse()
+    let invalid: Vec<Vec<OptSpan>> = [[],move reversed,[r.spans[0].clone(),r.spans[0].clone()],
+        [octet("bounds",src.len,0,1)],[octet("bounds",820,1,0)],[octet("bounds",820,0,0)]]
+    for spans in invalid {
+        assert (try literal_edit(src,spans)) is .Err
+        let wrong = r.clone()
+        wrong.spans = spans.clone()
+        assert (try batch_bytes(src,[move wrong])) is .Err
+    }
+    assert (try validate_batch(src,src,[])) is .Err
+    assert (try batch_bytes(src,[r.clone(),r.clone()])) is .Err
+    let altered = e.clone()
+    altered.frame_start += 1
+    assert (try validate_edit(src,b.view_of(),p.platform,true,false,altered)) is .Err
     for s in e.spans {
         let other = b.clone()
         other[s.start] = 0

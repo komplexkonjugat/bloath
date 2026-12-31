@@ -3,7 +3,7 @@ namespace oath
 test "a vector loop uses the live temporary and discards the borrowed payload" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
-    let bytes = local_image("struct Row { name: str, n: u64 }
+    let (bytes,source) = local_entry("struct Row { name: str, n: u64 }
     fn f(v: Vec<Row>) -> u64 {
         for item in v { if item.name == \"first\" { return item.n } }
         0
@@ -17,16 +17,26 @@ test "a vector loop uses the live temporary and discards the borrowed payload" p
     let records = [s.clone() for s in m.structs if types.any(|t| t is .Struct { def } && def == s.def)]
     let fragment = blood.codec.pack(types)
     bind.Pack.pack(records,mut fragment.items)
-    bind.Pack.pack(image.frames[0],mut fragment.items)
+    bind.Pack.pack(image.frames[0].raw,mut fragment.items)
     assert std.sys.Fs.read_text("lean/Checks/borrow-bir.hex")? == "${std.enc.hex_str(fragment.view_of())}\n"
     let .Some(v) = inferred_indices(src,image)? else { assert false; return }
     let site = OptSite { definition: f.def, frame: 0, block: 2, instruction: 6 }
-    assert v.sites == [site] && v.usage.fuel > 0
+    let review = review_safety(src,image,source,.None)?
+    assert review.complete() && [g.site for g in review.inferred] == [site] && review.premises.len() == 1
+    let step = review.premises[0]
+    assert f.blocks[step.block].insts[step.instruction].op is .Binary { op: .IntAddNoWrap, .. }
+    assert v.sites.len() == 2 && v.sites.contains(site) && v.sites.contains(step) && v.usage.fuel > 0
+    // Reconstruct the old index-only selection. The omitted increment
+    // must keep the review open and appear in the remaining count.
+    let partial = SafetyReview { inferred: review.inferred.clone() }
+    partial.inventory(f,m.types,source,.None,.Some(m.entry),data)
+    assert !partial.complete() && partial.open_arithmetic == [step] && partial.render("").contains("1 proved, 1 remaining")
     assert propose_safety(src,image,0)? is .None && (try image.request(site)) is .Err
     assert guard_free_flow(src,image,[])? is .Err
     let (flow,positions) = inferred_flow(image)?
     let .Some(plan) = propose_ranges(flow) else { assert false; return }
-    assert plan.sites == [(2u64,6u64)] && positions[2][6] == 6 && positions[2][7] == 6
+    assert plan.sites.len() == 2 && plan.sites.contains((2u64,6u64)) && positions[2][6] == 6 && positions[2][7] == 6
+    assert [OptSite { definition: f.def, frame: 0, block: i, instruction: positions[i][j] } for (i,j) in plan.sites] == v.sites
     assert plan.results[2][7].shape is .Data
     let inst = f.blocks[2].insts[6]
     let .Some(a) = borrowed_index(f,m.types,inst,data) else { assert false; return }
@@ -35,7 +45,7 @@ test "a vector loop uses the live temporary and discards the borrowed payload" p
     // index. Even a fresh proof of the resulting statement must fail.
     flow.blocks[2].ops[6].y = f.slots.len()+2
     let wrong = safety_module(sha(src),conditions(flow,plan)?,v.sites)?
-    let cert = safety_certificate(wrong,1)?
+    let cert = safety_certificate(wrong,v.sites.len())?
     let .Err(reason) = try check_safety_module(wrong,cert.view_of()) else { assert false; return }
     assert reason.why.contains("core rejected safety declaration")
 
@@ -65,6 +75,26 @@ test "a vector loop uses the live temporary and discards the borrowed payload" p
         changed.structs[row.to_u64()].interior_mut = true
         assert borrowed_index(f,m.types,inst,safety_data(changed,f)) is .None
     }
+}
+
+test "borrowed string iteration proves the original read and the loop increment together" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let (bytes,source) = local_entry("fn f(v: Vec<str>) -> u64 {
+        for item in v { if item == \"first\" { return 1 } }
+        0
+    }")?
+    let src = bytes.view_of()
+    let image = safety_image(src)?
+    let review = review_safety(src,image,source,propose_safety(src,image,image.entry_frame)?)?
+    assert review.complete() && review.checked.len() == 0 && !review.guard_free
+    assert review.inferred.len() == 1 && review.premises.len() == 1 && review.open_arithmetic.len() == 0
+    let f = image.wire.module.functions[image.entry_frame].function
+    let read = review.inferred[0].site
+    let step = review.premises[0]
+    assert f.blocks[read.block].insts[read.instruction].op is .LoadPlace
+    assert f.blocks[step.block].insts[step.instruction].op is .Binary { op: .IntAddNoWrap, .. }
+    assert (try export_safety_plan(image,.None,review)) is .Err
 }
 
 test "string borrows retain original site numbers and reject stale bounds and copies" provide {

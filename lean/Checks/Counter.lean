@@ -1,104 +1,79 @@
+import Oath.BIR.Counter
 import Checks.Graph
-import Oath.BIR.SliceCounter
 
 /- The consumer chooses the point and the expected failure independently.
    Read the OCV2/OCV3 envelope, compare the typed header, replay its raw graph
    and validate the pointwise statements against the actual linked BIR.
    Source/image identity is checked by Blood on linked replay. -/
 namespace Checks.Counter
-open Oath Oath.BIR Oath.BIR.Slice
+open Oath Oath.BIR Oath.BIR.Generic.Immutable
 
-private def trapName : Trap → String
-  | .bounds => "bounds_check"
-  | .requiresClause => "requires_violation"
-  | .ensuresClause => "ensures_violation"
-  | .overflow => "integer_overflow"
-  | .divisionByZero => "division_by_zero"
-  | .shiftOutOfBounds => "shift_out_of_bounds"
+export Oath.BIR.Generic.OCV (decode scalar)
 
-private def word (n : Nat) : Wire.Read Unit := do
-  guard ((← Wire.uint (2^64-1)) = n)
+private def host := "x86_64-unknown-linux-gnu"
+private def checksummed (b : ByteArray) := b ++ sha256 b
 
-private def argument (a : Arg) : Wire.Read Unit := do
-  guard a.valid
-  match a with
-  | .u32 n => Wire.expect 0; word n
-  | .u64 n => Wire.expect 1; word n
-  | .view size xs =>
-    match size with
-    | none => Wire.expect 2
-    | some n => Wire.expect 3; word n
-    word xs.length
-    xs.forM word
+-- The linked fixture computes x + x. Both 2^62 and 2^62+1 overflow;
+-- selecting the former must still rule out a record naming the latter.
+def contractTests (wire : List Nat) : IO Unit := do
+  let subject := ByteArray.mk (Array.replicate 32 7)
+  let q : Generic.OCV.Request := ⟨"oath_input:demo.double",host,Pin.hex subject,[.u64 (2^62)],.contract,16⟩
+  let head := "OCV1".toUTF8 ++ subject
+  let args := fun tag n => uint ((head.push tag).push 1) n
+  let data := args 1 (2^62) ++ ByteArray.mk #[1,16] ++ "integer_overflow".toUTF8 ++ ByteArray.mk #[0,1,0]
+  let good := checksummed data
+  let check := fun b => (Generic.OCV.verify q wire b).isSome
+  require "OCV1: linked overflow, attributed and original point-only form"
+    (check good && check (checksummed (args 0 (2^62))) && !check (checksummed (args 0 0)) &&
+      (Generic.OCV.verify {q with steps := 0} wire good).isNone &&
+      (Generic.OCV.verify {q with inputs := [.u64 (2^62+1)]} wire good).isNone)
+  for bad in [data.set! 4 0,data.set! 38 129,data.set! (data.size-3) 1,
+              data.set! (data.size-1) 1,data.push 0,data.extract 0 (data.size-1)] do
+    require "OCV1: repaired binding, coordinate, function, origin or framing" (!check (checksummed bad))
+  require "OCV1: checksum" (!check (good.set! data.size (good[data.size]! ^^^ 1)))
 
-private def binding (claim : String) : Wire.Read Unit := do
-  guard ((← Wire.text) = claim.toList.map Char.toNat)
-  let impl ← Wire.text
-  guard (impl.length = 64 && impl.all fun c => (48 ≤ c && c ≤ 57) || (97 ≤ c && c ≤ 102))
+-- The local CLI fixtures already have an independent oath hash and
+-- coordinate. Reuse Blood's image-specific binding only for this fixture.
+private def standalone (r : Runner) (name claim : String) (record : ByteArray)
+    (entry point manifest : String) (segment : Nat) (leaf : Option String := none) : IO Unit := do
+  let some (cmd,_) := r.executables | return
+  let some h := Generic.OCV.read record | throw (IO.userError s!"{name}: invalid record")
+  let args := #["--ocv",(r.dir / s!"{name}.ocv").toString,(r.dir / s!"{name}.bir").toString,
+    "--entry",entry,"--platform",host,"--binding",h.binding,"--point",point,
+    "--oath",manifest,"--expect-oath",claim,"--spec-module",toString segment] ++
+    (match leaf with | some f => #["--leaf",f] | none => #[])
+  let test := fun argv expected => do
+    let out ← IO.Process.output {cmd,args := argv,inheritEnv := false,env := #[("PATH",some "/nonexistent")]}
+    require s!"{name}: standalone {out.stdout} {out.stderr}" (out.exitCode == expected &&
+      (if expected == 0 then out.stdout.startsWith "CHECKED BIR counterexample" else
+        out.stderr.startsWith "REJECTED (BIR)"))
+  test args 0
+  test (args.set! 8 claim) 1
+  let data := record.extract 0 (record.size-32)
+  let some (n,j) := Frame.uintAt data 4 16384 | throw (IO.userError "missing header")
+  -- Preserve the typed point and both bindings. Recompute the outer
+  -- checksum even when deliberately damaging the inner proof frame.
+  let path := r.dir / "changed.ocv"
+  let put := fun (out value : ByteArray) => uint out value.size ++ value
+  checkChain cmd (args.set! 1 path.toString) (chainFrames h.graph) fun s p =>
+    IO.FS.writeBinFile path (checksummed (put (put (data.extract 0 (j+n)) s) p))
+  -- The local scalar fixtures end their header with an observed value
+  -- or origin. The view fixtures end it with the point; edit the header's
+  -- call and failed clause separately for the nested requirement.
+  let edits := if name == "denied" then [j+n-11,j+n-9,j+n-7,j+n-5]
+    else if name == "mismatch" then [j+132,j+133,j+n-1] else [j+n-1]
+  for i in edits do
+    IO.FS.writeBinFile path (checksummed (data.set! i (data[i]! ^^^ 1)))
+    test (args.set! 1 path.toString) 1
 
-private def observation (observed : Failure) : Wire.Read Unit := do
-  match observed with
-  | .mismatch expected actual =>
-    Wire.expect 0
-    word expected
-    word actual
-  | .trap k i =>
-    Wire.expect 1
-    guard ((← Wire.text) = (trapName k).toList.map Char.toNat)
-    Wire.expect 0 -- entry, including calls blamed on the caller
-    guard ((← Wire.opt Wire.uint) = i)
-
-private def header (claim : String) (result : Ty) (xs : Inputs) (observed : Failure)
-    (clause : Option (Nat × Origin)) : Wire.Read Unit := do
-  binding claim
-  match result with
-  | .u32 => Wire.expect 0
-  | .u64 => Wire.expect 1
-  | _ => failure
-  observation observed
-  guard ((← Wire.opt (do pure (← Wire.uint,← Wire.opt Wire.uint))) = clause)
-  word xs.length
-  xs.forM argument
-
-private def field (b : ByteArray) (i cap : Nat) : Option (ByteArray × Nat) := do
-  let (n,j) ← Frame.uintAt b i cap
-  guard (n > 0 ∧ j+n ≤ b.size)
-  return (b.extract j (j+n),j+n)
-
-private def envelope (b : ByteArray) (magic : String) (cap : Nat) (read : Wire.Read Unit) :
-    Option Graph := do
-  guard (39 ≤ b.size ∧ b.size ≤ Frame.maxGraphBytes)
-  let data := b.extract 0 (b.size-32)
-  guard (data.extract 0 4 == magic.toUTF8 && sha256 data == b.extract data.size b.size)
-  let (h,j) ← field data 4 cap
-  let ((),[]) ← read.run (h.data.toList.map UInt8.toNat) | none
-  let (s,k) ← field data j Frame.maxGraphBytes
-  let (p,l) ← field data k Frame.maxGraphBytes
-  guard (l = data.size)
-  let .ok g := Frame.decodeGraph s p | none
-  guard (encodeGraph g == (s,p))
-  return g
-
-def decode (b : ByteArray) (claim : String) (result : Ty) (xs : Inputs) (observed : Failure)
-    (clause : Option (Nat × Origin) := none) : Option Graph :=
-  envelope b "OCV3" 16384 (header claim result xs observed clause)
-
-def scalar (b : ByteArray) (claim : String) (x : Nat) (observed : Failure) : Option Graph :=
-  envelope b "OCV2" 1024 do
-    binding claim
-    word 1 -- a single signed 64-bit argument and the same result type
-    word 64
-    Wire.expect 1
-    word x
-    word 64
-    Wire.expect 1
-    observation observed
-
-def checkScalar (r : Runner) (dir : System.FilePath) (name claim : String) (spec : Frozen)
+def checkScalar (r : Runner) (dir : System.FilePath) (name claim : String) (spec : Generic.Scalar.Bounded)
     (x : Nat) (observed : Failure) (steps : Nat) : IO (List Nat × Graph) := do
   let record ← Frame.readFile (dir / s!"{name}.ocv") Frame.maxGraphBytes
   let bytes := (← Frame.readFile (dir / s!"{name}.bir") 65536).data.toList.map UInt8.toNat
   let some g := scalar record claim x observed | throw (IO.userError s!"{name}: invalid OCV2 envelope")
+  if dir == r.dir then
+    let path := if name == "shift" then "Checks/words/count.oath" else "Checks/owned/cells.oath"
+    standalone r name claim record (String.ofList (spec.name.map Char.ofNat)) s!"[{x}]" path 1
   raw r s!"{name}: pointwise proof" g true
   let other := match observed with
     | .mismatch want got => Failure.mismatch want (got+1)
@@ -111,11 +86,19 @@ def checkScalar (r : Runner) (dir : System.FilePath) (name claim : String) (spec
   for bad in [data.set! 3 51,data.set! (j+130) 0,data.set! (j+131) 32,data.set! (j+132) 0,
               data.push 0,data.extract 0 (data.size-1)] do
     require s!"{name}: malformed OCV2" ((scalar (bad ++ sha256 bad) claim x observed).isNone)
+  let c := spec
+  let selected := Generic.Specification.counterexample (.mathematical c x observed)
+  let point : Generic.Selection := {purpose := .point,arguments := .signed x}
+  let link : Generic.Application := {wire := bytes,budget := 256,steps}
+  require s!"{name}: v33 mathematical counterexample"
+    (Pin.verify selected point claim link g &&
+      !Pin.verify selected {point with arguments := .signed (x+1)} claim link g &&
+      !Pin.verify selected point claim {link with steps := 0} g)
   require s!"{name}: independent pointwise validation"
-    (spec.validateCounter x observed bytes g steps && !spec.validate bytes g &&
-      !spec.validateCounter x observed bytes g 0 && !spec.validateCounter x other bytes g steps &&
-      !spec.validateCounter (x+1) observed bytes g steps &&
-      !({spec with name := []} : Frozen).validateCounter x observed bytes g steps)
+    (spec.counter x observed bytes g steps && !spec.verify bytes g &&
+      !spec.counter x observed bytes g 0 && !spec.counter x other bytes g steps &&
+      !spec.counter (x+1) observed bytes g steps &&
+      !({spec with name := []} : Generic.Scalar.Bounded).counter x observed bytes g steps)
   let i := g.length-1
   for j in [:g[i]!.proofs.length] do
     let bad := g.set i {g[i]! with proofs := g[i]!.proofs.set j [.con .zero]}
@@ -130,6 +113,10 @@ def check (r : Runner) (dir : System.FilePath) (name claim : String) (spec : Spe
   let bytes := (← Frame.readFile (dir / s!"{name}.bir") 65536).data.toList.map UInt8.toNat
   let some g := decode record claim spec.result point.witness observed clause
     | throw (IO.userError s!"{name}: invalid OCV3 envelope")
+  if dir == r.dir then
+    let target := if name == "empty" then "read" else "call"
+    standalone r name claim record s!"oath_input:probe.{target}" (if name == "empty" then "[[]]" else "[[0]]")
+      s!"Checks/views/{target}.oath" 3 (point.leaf.map fun s => String.ofList (s.map Char.ofNat))
   raw r s!"{name}: pointwise proof" g true
   if let some cost := fuel then
     let s := r.dir / "point.ogs"
@@ -138,6 +125,11 @@ def check (r : Runner) (dir : System.FilePath) (name claim : String) (spec : Spe
     IO.FS.writeBinFile s frames.1
     IO.FS.writeBinFile p frames.2
     graphFuel r name g cost s p
+  let selected := Generic.Specification.counterexample (.immutable spec point observed)
+  let request : Generic.Selection := {purpose := .viewPoint,arguments := .views point.witness}
+  let link : Generic.Application := {wire := bytes,budget := 128,steps := 1024}
+  require s!"{name}: v33 immutable counterexample"
+    (Pin.verify selected request claim link g && !Pin.verify selected request claim {link with steps := 0} g)
   let other := match observed with
     | .mismatch want got => Failure.mismatch (want+1) got
     | .trap k i => .trap k (some (i.getD 0 + 1))

@@ -1,0 +1,25 @@
+namespace padded
+
+@export("mark200")
+pub fn mark200(n: u32, at: u32) -> u8 requires n <= 200 && at < 200 {
+    let a = [0u8; 200]
+    let i = 0u32
+    while i < n {
+        if a[at.to_u64()] > 0 { break }
+        a[i.to_u64()] = i.to_u8()
+        i += 1
+    }
+    a[at.to_u64()]
+}
+
+@export("pack625000")
+pub fn pack625000(n: u32, at: u32) -> u8 requires n <= 5000000 && at < 625000 {
+    let a = [0u8; 625000]
+    let i = 0u32
+    while i < n {
+        if a[at.to_u64()] > 0 { break }
+        a[i.to_u64() / 8] = a[i.to_u64() / 8] | (1u8 << (i.to_u64() % 8).to_u8())
+        i += 1
+    }
+    a[at.to_u64()]
+}

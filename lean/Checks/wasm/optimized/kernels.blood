@@ -1,0 +1,62 @@
+namespace kernels
+
+@cold
+fn tree(n: u8) -> u32 {
+    if n < 2 { return n.to_u32() }
+    let a = tree(n - 1)
+    let b = tree(n - 2)
+    a.wrapping_mul(3) ^ b
+}
+
+@cold
+fn guarded(n: u8) -> u32 {
+    if n > 6 { return (n + 250).to_u32() }
+    tree(n) ^ 13
+}
+
+@export("branch")
+pub fn branch(n: u8) -> u32 {
+    let a = guarded(n)
+    a ^ n.to_u32()
+}
+
+@export("bulk")
+pub fn bulk(i: u8) -> u8 {
+    let a = [0u8; 256]
+    a[i.to_u64()] = 37
+    let b = a
+    b[3] = 9
+    b[i.to_u64()] ^ a[3] ^ b[7]
+}
+
+@export("score")
+pub fn score(bits: u32, factor: u32) -> u32 {
+    let v = std.simd.f32x4.splat(std.f32.from_bits(bits))
+    let gains = std.simd.f32x4.splat(std.f32.from_bits(factor))
+    let bias = std.simd.f32x4.from_array([0.25, 0.5, 1.0, 2.0])
+    let zero = std.simd.f32x4.splat(0.0)
+    let scaled = gains * (v - bias)
+    std.simd.f32x4.select(scaled > zero, scaled, zero).reduce_add().to_bits()
+}
+
+@export("scale_probe")
+pub fn scale_probe(xs: [f32], gain: f32) -> f32 {
+    let levels = std.simd.f32x4.from_array([0.0, 0.5, 1.0, 2.0])
+    let zero = std.simd.f32x4.splat(0.0)
+    let sums = zero
+    let at = 0u64
+    while at < xs.len {
+        let diff = std.simd.f32x4.splat(xs[at] * gain) - levels
+        sums = sums + std.simd.f32x4.select(diff > zero, diff, zero)
+        at += 1
+    }
+    sums.reduce_add()
+}
+
+@export("product")
+pub fn product(x: u32, y: u32) -> u32 {
+    (std.f32.from_bits(x) * std.f32.from_bits(y)).to_bits()
+}
+
+@export("neutral")
+pub fn neutral(x: u32) -> u32 { (std.f32.from_bits(x) * 1.0).to_bits() }

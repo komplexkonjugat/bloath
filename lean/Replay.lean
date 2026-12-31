@@ -1,4 +1,4 @@
-import Oath
+import Oath.Chunks
 import Oath.GraphFrame
 import Lean.Elab.Deriving.ToExpr
 import Lean.Util.CollectAxioms

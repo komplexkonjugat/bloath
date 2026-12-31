@@ -1,0 +1,198 @@
+/// Read both the linked machine vocabulary and ordinary word notation.
+/// A changed subexpression always carries a path from the original term.
+namespace oath.proof
+
+@derive(Copy)
+struct Quoted { value: u32, path: Option<u32> = .None }
+
+struct WordView {
+    seen: Map<u32,Quoted> = Map.new()
+    saturation: Option<Spine> = .None
+}
+
+// A count can sample the saturated word directly or start after a
+// shift. Only use this as a folding hint; the result must still match.
+fn Elab.bv_window_target(e: Elab, value: u32) -> Option<Spine> {
+    let target = e.spine(value) ?? return .None
+    if target.name == "addition.add" && target.args.len() == 2 {
+        target = e.spine(target.args[1]) ?? return .None
+    }
+    if target.args.len() != 3 { return .None }
+    if target.name == "suffix.bit_count" { target = e.spine(target.args[0]) ?? return .None }
+    else if target.name == "suffix.stride_count" {
+        target = e.spine(target.args[2]) ?? return .None
+        if target.name == "words.shr" && target.args.len() == 2 {
+            target = e.spine(target.args[0]) ?? return .None
+        }
+    }
+    if target.name == "suffix.saturate" && target.args.len() == 3 { .Some(move target) } else { .None }
+}
+
+fn Elab.bv_path(mut e: Elab, q: Quoted) -> u32 fails { oath.core.Refusal } {
+    if q.path is .Some(p) { return p }
+    e.same_nat(q.value)?
+}
+
+fn Elab.bv_trans(mut e: Elab, source: u32, via: Quoted, last: Quoted) -> Quoted
+    fails { Diagnostic, oath.core.Refusal }
+{
+    let a = via.path ?? return last
+    let b = last.path ?? return via
+    let path = e.lemma("radix.word_eq",[source,via.value,last.value,a,b])?
+    Quoted { value: last.value, path: .Some(path) }
+}
+
+// Match the actual eliminator against the *statement* of the fold
+// theorem. In particular neither the step nor its Boolean operator is
+// inferred from the width, the use site or the expected answer.
+fn Elab.bv_operator(mut e: Elab, id: u32) -> Quoted fails { Diagnostic, oath.core.Refusal } {
+    let unchanged = Quoted { value: id }
+    let .App { callee, argument } = e.k.at(id) else { return unchanged }
+    let head = callee
+    for _i in 0..3 {
+        let .App { callee: f, .. } = e.k.at(head) else { return unchanged }
+        head = f
+    }
+    if !(e.k.at(head) is .Const(.NatElim)) { return unchanged }
+    for name in ["words.band_fold","words.bor_fold"] {
+        let proof = e.lemma(name,[argument])?
+        let eq = e.family(e.at,e.k.infer(proof,0)?,.Id,3)?
+        if e.matches(id,eq[1],0,0,0)? { return Quoted { value: eq[2], path: .Some(proof) } }
+    }
+    unchanged
+}
+
+// Check the beta step while the operator is neutral. Instantiating that
+// proof then exposes the body without reducing a 64-bit eliminator.
+fn Elab.bv_beta(mut e: Elab, f: u32, result: u32, arg: u32) -> u32 fails { Diagnostic, oath.core.Refusal } {
+    let .Lam { domain, body } = e.k.at(f) else { fail oath.core.Refusal.Malformed }
+    let r = e.lift(result,1)?
+    let p = e.builtin(.Refl,[r,body])?
+    let proof = e.lemma("radix.beta_at",[e.lift(domain,1)?,r,e.lift(f,1)?,e.k.emit(.Var(0))?,body,p])?
+    e.call(e.k.emit(.Lam { domain, body: proof })?,arg)?
+}
+
+priv fn Elab.bv_alias(mut e: Elab, f: u32, a: u32, b: u32) -> Option<Quoted>
+    fails { Diagnostic, oath.core.Refusal }
+{
+    let .Ok(s) = try e.spine(f) else { return .None }
+    if s.name == "words.bit_zip" && s.args.len() == 2 {
+        let .Ok(bit) = try e.spine(s.args[0]) else { return .None }
+        if bit.args.len() != 0 { return .None }
+        let (name,rule) = match bit.name {
+            "logic.both" | "machine.both" => ("words.band","radix.and_zip")
+            "words.either_bit" => ("words.bor","radix.or_zip")
+            "normalize.diff_bit" => ("normalize.bxor","normalize.bxor_fold")
+            "normalize.different" => ("normalize.bxor","normalize.xor_zip")
+            _ => return .None
+        }
+        let args: Vec<u32> = [s.args[1],a,b]
+        return .Some(Quoted { value: e.lemma(name,args)?, path: .Some(e.lemma(rule,args)?) })
+    }
+    if s.args.len() != 0 || !(s.name is "unsigned.quotient" | "unsigned.remainder") { return .None }
+    let .App { callee, argument } = e.k.at(b) else { return .None }
+    if !(e.k.at(callee) is .Const(.Succ)) { return .None }
+    let .Ok(cap) = try e.spine(argument) else { return .None }
+    if cap.name != "capacity.capacity" || cap.args.len() != 1 { return .None }
+    let k = cap.args[0]
+    let shift = s.name == "unsigned.quotient"
+    let value = if shift { e.lemma("words.shr",[a,k])? } else { e.lemma("words.narrow",[k,a])? }
+    let p = e.lemma(if shift { "radix.shr_zip" } else { "radix.narrow_zip" },[a,k])?
+    .Some(Quoted { value, path: .Some(p) })
+}
+
+// Close a doubling step before substituting the shared result. The next
+// application then sees saturate(w,x,i), never two copies of the prefix.
+priv fn Elab.bv_window(mut e: Elab, id: u32, q: Quoted, target: Spine) -> Quoted
+    fails { Diagnostic, oath.core.Refusal }
+{
+    let .Ok(op) = try e.spine(q.value) else { return q }
+    if op.name != "words.bor" || op.args.len() != 3 || target.args.len() != 3 { return q }
+    let a = op.args
+    let w = target.args[0]
+    let x = target.args[1]
+    if !e.matches(w,a[0],0,0,0)? { return q }
+    let i = 0u64
+    if !e.matches(a[1],x,0,0,0)? {
+        let .Ok(prev) = try e.spine(a[1]) else { return q }
+        if prev.name != "suffix.saturate" || prev.args.len() != 3 ||
+            !e.matches(w,prev.args[0],0,0,0)? || !e.matches(x,prev.args[1],0,0,0)? { return q }
+        i = e.bv_num(prev.args[2])?
+    }
+    if i >= 64 || i >= e.bv_num(target.args[2])? || e.bv_shift(a[2],a[1])? != 1u64 << i {
+        fail problem(e.at,"arithmetic","expected a doubling shift")
+    }
+    let d = Recipe { at: e.at, limit: oath.core.MAX_NODES }
+    let (shift,p) = d.bv_radix(i,false)?
+    let t = d.put(.Input(2))?
+    let h = d.use("suffix.saturate_step",[d.put(.Input(0))?,d.put(.Input(1))?,d.literal(i)?,t,d.literal(shift)?,
+        d.put(.Refl(t))?,p])?
+    let proof = e.recipe_term(d,h,[w,x,a[1]])?
+    let count = e.k.emit(.Const(.Zero))?
+    for _i in 0..(i+1) { count = e.builtin(.Succ,[count])? }
+    let value = e.lemma("suffix.saturate",[w,x,count])?
+    e.bv_trans(id,q,Quoted { value, path: .Some(proof) })?
+}
+
+fn Elab.bv_quote(mut e: Elab, id: u32, mut view: WordView, depth: u64) -> Quoted
+    fails { Diagnostic, oath.core.Refusal }
+{
+    e.walk(depth)?
+    if view.seen.get_cloned(id) is .Some(q) { return q }
+    let q = e.bv_node(id,mut view,depth+1)?
+    if view.saturation is .Some(target) { q = e.bv_window(id,q,target)? }
+    view.seen.insert(id,q)
+    q
+}
+
+priv fn Elab.bv_node(mut e: Elab, id: u32, mut view: WordView, depth: u64) -> Quoted
+    fails { Diagnostic, oath.core.Refusal }
+{
+    let same = Quoted { value: id }
+    let .App { callee, argument } = e.k.at(id) else { return same }
+    if e.k.at(callee) is .Lam { domain, body } {
+        let scalar = e.k.at(domain) is .Const(.Nat)
+        let a = if scalar { e.bv_quote(argument,mut view,depth)? } else { e.bv_operator(argument)? }
+        let next = e.subst(body,a.value)?
+        let q = e.bv_quote(next,mut view,depth)?
+        let nat = e.k.emit(.Const(.Nat))?
+        let beta = Quoted { value: next, path: .Some(e.bv_beta(callee,nat,a.value)?) }
+        let step = e.bv_trans(e.call(callee,a.value)?,beta,q)?
+        if !scalar {
+            let p = a.path ?? return step
+            let eq = e.lemma("radix.map_arg",[domain,nat,callee,argument,a.value,p])?
+            return e.bv_trans(id,Quoted { value: e.call(callee,a.value)?, path: .Some(eq) },step)?
+        }
+        let p = e.lemma("radix.word_let",[callee,argument,a.value,q.value,e.bv_path(a)?,e.bv_path(step)?])?
+        return Quoted { value: q.value, path: .Some(p) }
+    }
+    let .App { callee: f, argument: a } = e.k.at(callee) else { return same }
+    let b = argument
+    let op = e.bv_operator(f)?
+    let alias = e.bv_alias(op.value,a,b)?
+    if alias is .None {
+        let .Ok(s) = try e.spine(id) else { return same }
+        if !(s.name is "words.band" | "words.bor" | "normalize.bxor" | "words.shr" | "words.narrow" |
+            "addition.add" | "product.mul" | "unsigned.sub" | "unsigned.remainder") { return same }
+    }
+    let raw = same
+    if op.path is .Some(p) {
+        raw.value = e.call(e.call(op.value,a)?,b)?
+        // Keep both applications syntactically intact. A beta redex
+        // around either endpoint can force an entire concrete bit fold.
+        let path = Path { carrier: e.k.infer(op.value,0)?, left: f, right: op.value, proof: p }
+        let body = e.call(e.call(e.k.emit(.Var(0))?,e.lift(a,1)?)?,e.lift(b,1)?)?
+        let fiber = e.builtin(.Id,[e.k.emit(.Const(.Nat))?,e.lift(id,1)?,body])?
+        raw.path = .Some(e.transport(path,fiber,e.same_nat(id)?)?.term)
+    }
+    let step = if alias is .Some(v) { e.bv_trans(id,raw,v)? } else { raw }
+    let .App { callee: fx, argument: y } = e.k.at(step.value) else { fail oath.core.Refusal.Malformed }
+    let .App { callee: g, argument: x } = e.k.at(fx) else { fail oath.core.Refusal.Malformed }
+    let u = e.bv_quote(x,mut view,depth)?
+    let v = e.bv_quote(y,mut view,depth)?
+    if u.path is .None && v.path is .None { return step }
+    let nat = e.k.emit(.Const(.Nat))?
+    let path = e.lemma("logic.map2",[nat,nat,nat,g,x,u.value,y,v.value,e.bv_path(u)?,e.bv_path(v)?])?
+    let value = e.call(e.call(g,u.value)?,v.value)?
+    e.bv_trans(id,step,Quoted { value, path: .Some(path) })?
+}

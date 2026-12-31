@@ -1,0 +1,42 @@
+namespace probes
+
+@export("leaf64")
+pub fn leaf64(x: u8) -> u8 {
+    let a = [0u8; 64]
+    let j = (x & 63).to_u64()
+    a[j] = 23
+    a[4] ^ a[j]
+}
+
+@cold
+fn countdown(n: u32) -> u32 {
+    if n < 2 { return n }
+    let a = countdown(n - 1)
+    a.wrapping_mul(3) ^ n
+}
+@export("bounded")
+pub fn bounded(n: u32) -> u32 requires n < 8 { countdown(n) ^ 17 }
+
+@cold
+fn mix64(a: i64, b: i64) -> i64 { (a ^ b).wrapping_mul(13) }
+@export("unseen_i64_call")
+pub fn unseen_i64_call(a: i64, b: i64) -> i64 { mix64(a,b).wrapping_add(11) }
+
+@cold
+fn chain64(n: u32, seed: u64) -> u64 {
+    if n < 2 { return seed }
+    let a = chain64(n >> 1u32, seed)
+    a.wrapping_mul(3) ^ seed
+}
+@export("unseen_rec_i64")
+pub fn unseen_rec_i64(n: u32, seed: u64) -> u64 { chain64(n, seed) ^ 17 }
+
+@export("doublet_zero")
+pub fn doublet_zero(bits: u64, factor: u64) -> u64 {
+    let x = std.simd.f64x2.splat(std.f64.from_bits(bits))
+    let y = std.simd.f64x2.splat(std.f64.from_bits(factor))
+    let bias = std.simd.f64x2.from_array([0.25, 2.0])
+    let zero = std.simd.f64x2.splat(0.0)
+    let v = (x - bias) * y
+    std.simd.f64x2.select(v > zero, v, zero).reduce_add().to_bits()
+}

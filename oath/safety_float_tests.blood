@@ -1,6 +1,6 @@
 namespace oath
 
-test "floating bitcasts keep only the destination type and preserve every encoding" provide {
+test "floating bitcasts copy the chosen word and preserve every encoding" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
     for (width,small) in [("32",true),("64",false)] {
@@ -14,8 +14,8 @@ test "floating bitcasts keep only the destination type and preserve every encodi
             let .Cast { dst, src, src_ty, dst_ty, kind: .Bitcast } = inst.op else { continue }
             let a = safety_action(f,m.types,inst)
             let bits = if small { 32u64 } else { 64u64 }
-            assert a.rule is .PureOpaque && a.dst == f.slots.len()+dst.to_u64() && !a.checked
-            assert a.value == (if seen == 0 { 0 } else { bits }) && (a.value == 0 || a.width == bits)
+            assert a.rule is .Copy && a.dst == f.slots.len()+dst.to_u64() && !a.checked
+            assert a.x == f.slots.len()+src.to_u64() && a.width == bits
             let word = if seen == 0 { src_ty } else { dst_ty }
             let types = m.types.clone()
             types[word.to_u64()] = .Scalar { scalar: if small { .I32 } else { .I64 } }
@@ -50,7 +50,7 @@ test "scalar math admits exceptional results without transferring an index bound
     for inst in f.blocks[0].insts {
         let .MathUnary { dst, scalar, op, src } = inst.op else { continue }
         let a = safety_action(f,m.types,inst)
-        assert a.rule is .PureOpaque && a.value == 0 && !a.checked
+        assert a.rule is .PureOpaque && a.width == compiler.bit_width(scalar) && a.value == a.width && !a.checked
         let bad = inst.clone()
         bad.op = .MathUnary { dst, scalar: .F16, op, src }
         assert safety_action(f,m.types,bad).rule is .Opaque
@@ -85,7 +85,7 @@ test "floating SIMD validates lanes and masks without admitting memory or intege
     let m = image.wire.module
     let f = m.functions[0].function
     let fragment = blood.codec.pack(m.types)
-    bind.Pack.pack(image.frames[0],mut fragment.items)
+    bind.Pack.pack(image.frames[0].raw,mut fragment.items)
     assert std.sys.Fs.read_text("lean/Checks/lanes-bir.hex")? == "${std.enc.hex_str(fragment.view_of())}\n"
     assert guard_free_flow(bytes.view_of(),image,[])? is .Ok
     assert mixed_result(m,4.0f32.to_bits().to_u64())? == ("returned",32.0f32.to_bits().to_u64())
@@ -120,7 +120,8 @@ test "floating SIMD validates lanes and masks without admitting memory or intege
             _ => continue
         }
         let a = safety_action(f,m.types,inst)
-        assert a.rule is .PureOpaque && !a.checked && a.value == 0
+        assert a.rule is .PureOpaque && !a.checked
+        assert a.value == (if inst.op is .LaneOp { kind: .ReduceAdd, .. } { 32 } else { 0 })
         assert safety_action(f,m.types,bad).rule is .Opaque
         bad.op = inst.op.clone()
         bad.ownership = .Some(.CopyReg { dst: 0, src: .Inspect(0) })

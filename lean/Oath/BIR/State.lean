@@ -1,5 +1,5 @@
 import Oath.BIR.Canonical
-import Oath.BIR.Symbolic
+import Oath.BIR.Types
 
 /- A loop state is a right-nested product, a single component, or zero.
    The environment gives a meaning even to the unused sorts of a slot.
@@ -57,11 +57,6 @@ def bindings : Fields → Term → Bindings
 
 -- Each component is quoted in the same environment. No update
 -- changes the interpretation of a subsequent component.
-def tuple (emit : Cell → Term) : Transfer → Term
-  | [] => Z
-  | (_,c)::t => if t.isEmpty then emit c else
-      mkPair (sortOf c.field) (stateTy (schema t)) (emit c) (tuple emit t)
-
 theorem sub_sort (b : FieldTy) : sub σ (sortOf b) = sortOf b := by cases b <;> rfl
 
 theorem sub_stateTy (fs : Fields) : sub σ (stateTy fs) = stateTy fs := by
@@ -85,54 +80,6 @@ theorem sub_bindings (fs : Fields) (z : Term) :
     split
     · split <;> cases b <;> simp only [single,proj,sub,sub_sort,sub_stateTy,Z,F,N]
     · exact h
-
-theorem sub_tuple (h : ∀ c, sub σ (emit c) = emit' c) (xs : Transfer) :
-    sub σ (tuple emit xs) = tuple emit' xs := by
-  induction xs with
-  | nil => rfl
-  | cons field xs ih =>
-    obtain ⟨i,c⟩ := field
-    rw [tuple,tuple]
-    split <;> simp only [mkPair,sub,sub_sort,sub_stateTy,h,ih]
-
-def Component (D : Defs) (x : Nat → Nat) (w : Values) (z : Term) : Cell → Prop
-  | .num a => Denotes D z (a.atState x w)
-  | .bit b => Truth D z (b.atState x w)
-  | .bytes _ a => ReadsBytes D z (a.atState x w)
-
-private theorem component {emit : Cell → Term} {c : Cell} (h : Conv D z (emit c))
-    (meaning : ∀ a : Cell, Component D x w (emit a) a) :
-    ReadsAt D (single c.field z) (c.value x w) := by
-  have val := meaning c
-  cases c with
-  | num => exact ⟨h.trans val,.refl _,fun _ => .root .beta⟩
-  | bit => exact ⟨.refl _,h.trans val,fun _ => .root .beta⟩
-  | bytes => exact ⟨.refl _,.refl _,fun i => (h.fn _).trans (val i)⟩
-
-theorem tuple_reads (meaning : ∀ a : Cell, Component D x w (emit a) a)
-    (h : Conv D z (tuple emit xs)) :
-    Reads D (bindings (schema xs) z) (transfer x w xs) := by
-  induction xs generalizing z with
-  | nil => exact empty_reads D
-  | cons field xs ih =>
-    obtain ⟨i,c⟩ := field
-    intro j
-    cases xs with
-    | nil =>
-      simp only [schema,List.map_cons,List.map_nil,bindings,transfer,List.isEmpty_nil,ite_true]
-      split
-      · exact component h meaning
-      · exact empty_reads D j
-    | cons hd tail =>
-      let a := sortOf c.field
-      let b := stateTy (schema (hd::tail))
-      have left : Conv D (proj .first a b z) (emit c) := (Conv.arg _ h).trans (.root .fst)
-      have right : Conv D (proj .second a b z) (tuple emit (hd::tail)) :=
-        (Conv.arg _ h).trans (.root .snd)
-      simp only [schema,List.map_cons,bindings,transfer,List.isEmpty_cons,Bool.false_eq_true,ite_false]
-      split
-      · exact component left meaning
-      · exact ih right j
 
 end Loop
 end Oath.BIR

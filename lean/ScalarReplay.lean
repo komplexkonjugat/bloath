@@ -1,11 +1,11 @@
 import KernelReplay
-import Checks.Oaths
+import Refusal
 import Checks.Translator
 
 /- Reify the entire linked envelopes, including v33 framing and ownership
    metadata. The kernel itself decodes the octets, reconstructs the runs
-   and compares both theorem statements and the pinned definitions. -/
-open Oath Oath.BIR Checks
+   and compares the theorem statements and pinned definitions. -/
+open Oath Oath.BIR Checks Generic Certificates
 
 def remainingBIR : List Nat := oathBir% "remaining"
 def midpointBIR : List Nat := oathBir% "midpoint_u32"
@@ -15,53 +15,88 @@ set_option maxRecDepth 200000
 set_option maxHeartbeats 150000000
 set_option Elab.async false
 
-theorem remaining_validated : remainingContract.validate remainingBIR remainingTables.1 = true :=
+theorem remaining_validated : remaining.validate remainingBIR 256 remainingTables.1 = true :=
   by decide +kernel
-theorem midpoint_validated : midpointContract.validate midpointBIR midpoint_u32.1 = true :=
+theorem midpoint_validated : midpoint.validate midpointBIR 256 midpoint_u32.1 = true :=
   by decide +kernel
-theorem double_validated : doubleClaim.validate doubleBIR frozenDouble = true :=
+theorem double_validated : double.verify doubleBIR frozenDouble = true :=
   by decide +kernel
 
 theorem remaining_adequate :
-    ∃ p, decode remainingBIR = some p ∧ remainingContract.Adequate p :=
-  remainingContract.checkModule_adequate remaining_checked remaining_validated
+    ∃ p l, V31.decodeModule remainingBIR = some p ∧ Scalar.layout p remaining.name = some l ∧
+      remaining.Adequate p l :=
+  checked_contract remaining_checked remaining_validated
 
 theorem midpoint_adequate :
-    ∃ p, decode midpointBIR = some p ∧ midpointContract.Adequate p :=
-  midpointContract.checkModule_adequate midpoint_u32_checked midpoint_validated
+    ∃ p l, V31.decodeModule midpointBIR = some p ∧ Scalar.layout p midpoint.name = some l ∧
+      midpoint.Adequate p l :=
+  checked_contract midpoint_u32_checked midpoint_validated
 
 theorem double_adequate :
-    ∃ p, decode doubleBIR = some p ∧
-      doubleClaim.Adequate (fun n => decide (n ≤ 1000000)) (fun n => 2*n) p :=
-  doubleClaim.checkGraph_adequate double_interprets double_graph_checked double_validated
+    ∃ p l, V31.decodeModule doubleBIR = some p ∧ Recursion.Side.signatureAt p double.name = some l ∧
+      double.Adequate (fun n => decide (n ≤ 1000000)) (fun n => 2*n) p l :=
+  checked_claim double_spec double_graph_checked double_validated
 
--- State the selected postconditions and actual machine outcomes without
--- leaving any validation, typing or execution premises for the caller.
+abbrev contractExit (p : V31.Module) (l : Scalar.Layout) (xs : List Nat) (e : Generic.Exit) :=
+  Execution p.image.code (Scalar.start l (Scalar.values xs) .contract) e
+
+private theorem remaining_value (h : remaining.Adequate p l) (a b : Nat)
+    (ha : a < 256) (hb : b < 256) :
+    (a+b ≤ 60 → contractExit p l [a,b] (.returned (.word (60-a-b)))) ∧
+      (60 < a+b ↔ contractExit p l [a,b] .denied) := by
+  have fits : Scalar.witnessOk remaining.params [a,b] = true :=
+    Bool.and_eq_true_iff.mpr ⟨decide_eq_true ha,Bool.and_eq_true_iff.mpr ⟨decide_eq_true hb,rfl⟩⟩
+  obtain ⟨ok,ret,exc⟩ := h.point _ (Scalar.witness_represents fits)
+  unfold Scalar.Clause.eval at ret exc
+  rw [ite_eq_left ok] at ret exc
+  change (some (decide (a+b ≤ 60)) = some false ↔ _) at exc
+  refine ⟨fun d => ?_,by simpa only [Option.some.injEq,decide_eq_false_iff_not,Nat.not_le] using exc⟩
+  obtain ⟨n,fin,post⟩ := ret (congrArg some (decide_eq_true d))
+  change (if _ then some (decide (n+a+b = 60)) else none) = some true at post
+  split at post
+  · have eq := of_decide_eq_true (Option.some.inj post)
+    rw [show 60-a-b = n by omega]
+    exact fin
+  · contradiction
+
+private theorem midpoint_value (h : midpoint.Adequate p l) (lo hi : Nat)
+    (a : lo < 2^32) (b : hi < 2^32) :
+    (lo < hi → contractExit p l [lo,hi] (.returned (.word ((lo+hi)/2))) ∧
+      Mean lo hi ((lo+hi)/2)) ∧ (hi ≤ lo ↔ contractExit p l [lo,hi] .denied) := by
+  have fits : Scalar.witnessOk midpoint.params [lo,hi] = true :=
+    Bool.and_eq_true_iff.mpr ⟨decide_eq_true a,Bool.and_eq_true_iff.mpr ⟨decide_eq_true b,rfl⟩⟩
+  obtain ⟨_,ret,exc⟩ := h.point _ (Scalar.witness_represents fits)
+  change (some (decide (lo < hi)) = some false ↔ _) at exc
+  refine ⟨fun d => ?_,by simpa only [Option.some.injEq,decide_eq_false_iff_not,Nat.not_lt] using exc⟩
+  obtain ⟨n,fin,post⟩ := ret (congrArg some (decide_eq_true d))
+  change Mean lo hi n at post
+  rw [← post.2.2.1]
+  exact ⟨fin,post⟩
+
 theorem remaining_semantics :
-    ∃ p, decode remainingBIR = some p ∧
-      Completes p .contract (inputs 0 0) (.normal 60) ∧
+    ∃ p l, V31.decodeModule remainingBIR = some p ∧ Scalar.layout p remaining.name = some l ∧
+      contractExit p l [0,0] (.returned (.word 60)) ∧
       ∀ a b, a < 256 → b < 256 →
-        (a+b ≤ 60 → Completes p .contract (inputs a b) (.normal (60-a-b))) ∧
-        (60 < a+b ↔ Completes p .contract (inputs a b) .denied) := by
-  obtain ⟨p,h,ok⟩ := remaining_adequate
-  exact ⟨p,h,(remaining_value ok 0 0 (by decide) (by decide)).1 (by decide),remaining_value ok⟩
+        (a+b ≤ 60 → contractExit p l [a,b] (.returned (.word (60-a-b)))) ∧
+        (60 < a+b ↔ contractExit p l [a,b] .denied) := by
+  obtain ⟨p,l,h,sig,ok⟩ := remaining_adequate
+  exact ⟨p,l,h,sig,(remaining_value ok 0 0 (by decide) (by decide)).1 (by decide),remaining_value ok⟩
 
 theorem midpoint_semantics :
-    ∃ p, decode midpointBIR = some p ∧
-      Completes p .contract (inputs 0 1) (.normal 0) ∧
+    ∃ p l, V31.decodeModule midpointBIR = some p ∧ Scalar.layout p midpoint.name = some l ∧
+      contractExit p l [0,1] (.returned (.word 0)) ∧
       ∀ lo hi, lo < 2^32 → hi < 2^32 →
-        (lo < hi → Completes p .contract (inputs lo hi) (.normal ((lo+hi)/2)) ∧
-          Mean lo hi ((lo+hi)/2)) ∧
-        (hi ≤ lo ↔ Completes p .contract (inputs lo hi) .denied) := by
-  obtain ⟨p,h,ok⟩ := midpoint_adequate
-  exact ⟨p,h,((midpoint_value ok 0 1 (by decide) (by decide)).1 (by decide)).1,midpoint_value ok⟩
+        (lo < hi → contractExit p l [lo,hi] (.returned (.word ((lo+hi)/2))) ∧
+          Mean lo hi ((lo+hi)/2)) ∧ (hi ≤ lo ↔ contractExit p l [lo,hi] .denied) := by
+  obtain ⟨p,l,h,sig,ok⟩ := midpoint_adequate
+  exact ⟨p,l,h,sig,((midpoint_value ok 0 1 (by decide) (by decide)).1 (by decide)).1,midpoint_value ok⟩
 
 theorem double_semantics :
-    ∃ p, decode doubleBIR = some p ∧
-      Completes p .frozen (inputs 5 0) (.normal 10) ∧
-      ∀ n, n ≤ 1000000 → n < 2^63 ∧ Completes p .frozen (inputs n 0) (.normal (2*n)) := by
-  obtain ⟨p,h,ok⟩ := double_adequate
-  exact ⟨p,h,ok.admitted.2.2,fun n d => ok.point n (decide_eq_true d)⟩
+    ∃ p l, V31.decodeModule doubleBIR = some p ∧ Recursion.Side.signatureAt p double.name = some l ∧
+      Scalar.Bounded.Returns p l 5 10 ∧
+      ∀ n, n ≤ 1000000 → Scalar.Bounded.Returns p l n (2*n) := by
+  obtain ⟨p,l,h,sig,ok⟩ := double_adequate
+  exact ⟨p,l,h,sig,ok.admitted.2,fun n d => ok.point n (decide_eq_true d)⟩
 
 /- Certify the corrupted translator controls too. The altered graph reuses
    the real library, specification, private lemmas, dependencies and labels.
@@ -88,39 +123,20 @@ theorem guard_fault_checked : checkGraph 2000000 missingGuard = true := by
   rfl
 
 theorem guard_fault_refused :
-    let bad := Tree.returned (.add (.input 0) (.input 0))
     checkGraph 2000000 missingGuard = true ∧
-    matchesRoots (Graph.statements missingGuard) (Frozen.entry (.scalar bad))
-      (doubleClaim.live (.scalar bad)) = true ∧
-    doubleClaim.validate doubleBIR missingGuard = false ∧
-    (Frozen.represented bad).eval (inputs (2^62) 0) = .returned (2^63) ∧
-    ∃ p, decode doubleBIR = some p ∧
-      Completes p .frozen (inputs (2^62) 0) (.trap .overflow (some 0)) := by
-  -- Outside the approved domain the missing guard still changes the
-  -- meaning of the translated run, without falsifying the specification.
-  have h : (decode doubleBIR).bind (fun p =>
-      runSteps p .frozen 0 3 (start p (inputs (2^62) 0))) = some (.trap .overflow (some 0)) :=
-    by decide +kernel
-  obtain ⟨p,dec,run⟩ := Option.bind_eq_some_iff.mp h
-  exact ⟨guard_fault_checked,by decide +kernel,by decide +kernel,by decide +kernel,
-    p,dec,completes (runSteps_sound run)⟩
+    alteredRoots double doubleBIR missingGuard omitGuard (2^62) 0 (2^63) = true ∧
+    double.verify doubleBIR missingGuard = false ∧
+    Refusal.Trace doubleBIR double.name (2^62) (.trap .overflow (some 0)) :=
+  ⟨guard_fault_checked,by decide +kernel,by decide +kernel,Refusal.guard_refused.1⟩
 
--- Reversing the altered envelope's entry branch yields the original
--- well-typed goals. The actual machine denies the admission witness.
--- The final clause covers every reissued certificate and subject label.
 theorem branch_fault_refused :
     checkModule 2000000 midpoint_u32.1 midpoint_u32.2 = true ∧
-    midpointContract.validate (flipBranch midpointBIR) midpoint_u32.1 = false ∧
-    (∃ p, decode (flipBranch midpointBIR) = some p ∧
-      Completes p .contract (inputs 0 1) .denied) ∧
-    ∀ fuel m ps, checkModule fuel m ps = true →
-      midpointContract.validate (flipBranch midpointBIR) m = false := by
-  have denied : (link .contract (flipBranch midpointBIR)).any
-      (fun l => (l.tree.eval (inputs 0 1)).excluded) = true := by decide +kernel
-  obtain ⟨p,t,h,r,v⟩ := linked denied
-  have fin := denied_execution (c := none) r v
-  exact ⟨midpoint_u32_checked,by decide +kernel,⟨p,h,fin⟩,
-    fun _ _ _ ok => midpointContract.refuse_denied h fin.1 ok⟩
+    midpoint.validate (flipBranch midpointBIR) 256 midpoint_u32.1 = false ∧
+    (∃ p l, V31.decodeModule (flipBranch midpointBIR) = some p ∧ Scalar.layout p midpoint.name = some l ∧
+      contractExit p l [0,1] .denied) ∧
+    ∀ fuel m ps budget, checkModule fuel m ps = true →
+      midpoint.validate (flipBranch midpointBIR) budget m = false :=
+  ⟨midpoint_u32_checked,by decide +kernel,Refusal.branch_refused⟩
 
 #print axioms remaining_validated
 #print axioms midpoint_validated

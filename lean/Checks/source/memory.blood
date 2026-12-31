@@ -1,0 +1,91 @@
+namespace memory
+
+pub struct Packet { a: u8, b: u32, c: u32 }
+pub enum Event { Empty, Value(u32), Pair(u32, u32) }
+
+pub fn fields(x: u32, y: u32) -> u32 {
+    let p = Packet { a: 1, b: x, c: y }
+    p.b = 7
+    let t = (p.b, p.c)
+    t.0 ^ t.1
+}
+
+pub fn select(e: Event) -> u32 {
+    match e { .Empty => 0, .Value(x) => x, .Pair(a, b) => a ^ b }
+}
+
+pub fn tagged(x: u32) -> u32 {
+    let e: Event = .Value(x)
+    match e { .Empty => 0, .Value(y) => y, .Pair(a, b) => a ^ b }
+}
+
+pub fn present(e: Event) -> bool { e is .Empty }
+
+pub fn mark(i: u64, mask: u8) -> u8 {
+    let a = [0u8; 64]
+    let k = i & 63
+    a[k] = a[k] | mask
+    a[k]
+}
+
+pub fn ordered(i: u64, d: u8) -> u8 {
+    let a = [0u8; 4]
+    a[1] = 9
+    let n = a[i]
+    n / d
+}
+
+pub fn get(xs: [u8], i: u64) -> u8 {
+    if i < xs.len { return xs[i] }
+    0
+}
+
+pub fn call(xs: [u8], i: u64) -> u8 { get(xs, i) }
+
+pub fn binary_search(xs: [u32], key: u32) -> u64 {
+    let lo = 0u64
+    let hi = xs.len
+    while lo < hi {
+        let mid = (lo & hi).wrapping_add((lo ^ hi) >> 1)
+        if xs[mid] < key { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+pub fn byte(i: u64) -> u8 {
+    let s = "cèdre"
+    if i < s.len { return s.byte(i) }
+    0
+}
+
+pub fn buffers(i: u64, x: u8) -> u8 {
+    let a: Vec<u8> = []
+    a.push(x)
+    let b = Vec.filled(3, 5u8)
+    if i < a.len() { return a[i] }
+    b[1] = a[0]
+    b[1]
+}
+
+pub fn write(i: u64, x: u32) -> u32 {
+    let a = [0u32; 8]
+    a[i] = x
+    a[0]
+}
+
+pub fn fixed(xs: [u8; 8], i: u64) -> u8 { xs[i] }
+
+pub fn cleanup(i: u64, d: u8) -> u8 {
+    let a = Vec.filled(3, 10u8)
+    let x = a[i]
+    x / d
+}
+
+pub fn view_byte(xs: view [u8], i: u64) -> u8 {
+    if i < xs.len { return xs[i] }
+    0
+}
+
+pub fn view_word(xs: view [u32], i: u64) -> u32 { xs[i] }
+
+pub fn equal(s: str) -> bool { s == "blue" }

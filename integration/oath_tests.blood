@@ -12,7 +12,7 @@ fn copy_double(dir: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malfo
 
 @timeout(secs: 180)
 test "OCV2 CLI binds a checked expectation or domain-only trap and repeats the evaluator on replay" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-refute")?
     let dir = temp.path()
     defer std.r#test.TempDir.close_quiet(move temp)
@@ -54,7 +54,7 @@ test "OCV2 CLI binds a checked expectation or domain-only trap and repeats the e
     hit.push("--costs")
     for result in [linked(exe,dir,replay.clone(),1)?,linked(exe,dir,hit.clone(),1)?] {
         assert checked_costs(result,["specification"])? == measured
-        for field in ["verdict","claim","implementation","subject","witness","evidence_id","graph","goals","counterexample"] {
+        for field in ["verdict","oath_hash","implementation","subject","witness","evidence_id","graph","goals","counterexample"] {
             assert result.get(field)? == v.get(field)?
         }
     }
@@ -88,7 +88,7 @@ test "OCV2 CLI binds a checked expectation or domain-only trap and repeats the e
     let c2 = trap.get("counterexample")?
     assert c2.get("trap")?.as_str() == .Some("integer_overflow") && c2.get("kind")?.as_str() == .Some("trap")
     assert !(trap.get("goals")?.as_str() ?? "").contains("theorem expected")
-    assert trap.get("claim")? == v.get("claim")? && trap.get("implementation")? != v.get("implementation")?
+    assert trap.get("oath_hash")? == v.get("oath_hash")? && trap.get("implementation")? != v.get("implementation")?
     for request in [replay.clone(),hit.clone()] {
         let again = linked(exe,dir,request.clone(),1)?
         assert again.get("counterexample")? == c2 && again.get("evidence_id")? == trap.get("evidence_id")?
@@ -98,34 +98,33 @@ test "OCV2 CLI binds a checked expectation or domain-only trap and repeats the e
 fn linked(exe: str, dir: str, move args: Vec<str>, code: u8, approved: str = APPROVED_DOUBLE)
     -> std.json.Value needs { std.sys.Process } fails { std.sys.IoError, std.json.Bad }
 {
-    args.append_move(["--frozen","double.oath","--expect-claim",approved.clone()])
+    args.append_move(["--oath","double.oath","--expect-oath",approved.clone()])
     report(exe,dir,move args,code)?
 }
 
 @timeout(secs: 180)
-test "a separately approved frozen claim governs source, explicit and zero-budget replay" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+test "a separately approved oath governs source, explicit and zero-budget replay" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-frozen")?
     let dir = temp.path()
     defer std.r#test.TempDir.close_quiet(move temp)
     copy_double(dir)?
     std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"ordinary\" }")?
     let _ = invoke("blood",dir,["check","."],0)?
-    let claim = report(exe,dir,["claim","double.oath"],0)?
-    assert claim.get("claim")?.as_str() == .Some(APPROVED_DOUBLE)
-    assert claim.get("oath_hash")? == claim.get("claim")?
-    assert report(exe,dir,["oath","double.oath"],0)? == claim
-    let inspected = report(exe,dir,["claim","double.oath","--costs"],0)?
-    assert inspected.get("claim")? == claim.get("claim")?
+    let digest = report(exe,dir,["oath","double.oath"],0)?
+    assert digest.get("oath_hash")?.as_str() == .Some(APPROVED_DOUBLE)
+    assert invoke(exe,dir,["oath","double.oath"],0)?.stdout == "$APPROVED_DOUBLE\n"
+    let inspected = report(exe,dir,["oath","double.oath","--costs"],0)?
+    assert inspected.get("oath_hash")? == digest.get("oath_hash")?
     assert inspected.get("costs")?.get("elaboration")?.at(0)?.get("phase")?.as_str() == .Some("specification")
     // A manifest has no required suffix. Reject a colliding companion
     // before replacing either of the two graph files.
     let manifest = std.sys.Fs.read_text("$dir/double.oath")?
     std.sys.Fs.write_atomic("$dir/current.oath",manifest.replace("\"frozen\"","\"oath\""))?
-    assert report(exe,dir,["oath","current.oath"],0)? == claim
+    assert report(exe,dir,["oath","current.oath"],0)? == digest
     std.sys.Fs.write_atomic("$dir/clash.bir",manifest)?
     let clash = report(exe,dir,["prove","double.blood","demo.double","--proof","double.proof",
-        "--frozen","clash.bir","--expect-claim",APPROVED_DOUBLE,"--out","clash.ogp","--emit-bir"],2)?
+        "--oath","clash.bir","--expect-oath",APPROVED_DOUBLE,"--out","clash.ogp","--emit-bir"],2)?
     assert (clash.get("reason")?.as_str() ?? "").contains("overwrite")
     assert std.sys.Fs.read_text("$dir/clash.bir")? == manifest
     assert !std.sys.Fs.exists("$dir/clash.ogs")? && !std.sys.Fs.exists("$dir/clash.ogp")?
@@ -143,11 +142,11 @@ test "a separately approved frozen claim governs source, explicit and zero-budge
     assert fresh.get("verdict")?.as_str() == .Some("PROVED") && fresh.get("cached")?.as_bool() == .Some(false)
     let modern = report(exe,dir,["replay","double.blood","demo.double","accepted.ogp",
                                  "--oath","current.oath","--expect-oath",APPROVED_DOUBLE],0)?
-    for key in ["verdict","subject","claim","oath_hash","evidence_id","graph"] {
+    for key in ["verdict","subject","oath_hash","evidence_id","graph"] {
         assert modern.get(key)? == fresh.get(key)?
     }
     assert fresh.get("graph")?.get("fuel")?.as_u64() == .Some(301762u64)
-    for field in ["claim","implementation","subject","witness"] { assert fresh.get(field)? == goals.get(field)? }
+    for field in ["oath_hash","implementation","subject","witness"] { assert fresh.get(field)? == goals.get(field)? }
     let key = fresh.get("subject")?.as_str() ?? ""
     assert key.len == 64 && fresh.get("evidence_id")?.len() == 64
     let _ = invoke(exe,dir,["proof","replay","accepted.ogs","accepted.ogp","--dag"],0)?
@@ -181,7 +180,7 @@ test "a separately approved frozen claim governs source, explicit and zero-budge
     std.sys.Fs.remove("$dir/short.proof")?
     for name in ["double.proof","bounds.proof"] { std.sys.Fs.remove("$dir/$name")? }
     for result in [linked(exe,dir,replay.clone(),0)?,linked(exe,dir,hit.clone(),0)?] {
-        for field in ["verdict","claim","implementation","subject","evidence_id","graph","proof","witness"] {
+        for field in ["verdict","oath_hash","implementation","subject","evidence_id","graph","proof","witness"] {
             assert result.get(field)? == fresh.get(field)?
         }
     }
@@ -196,7 +195,7 @@ test "a separately approved frozen claim governs source, explicit and zero-budge
         let bad = linked(exe,dir,["prove","double.blood","demo.double","--cache","cache","--proof",proof.clone()],2)?
         assert bad.get("cached")?.as_bool() == .Some(false) && bad.get("verdict")?.as_str() == .Some("UNKNOWN")
     }
-    let unauthorized = report(exe,dir,["replay","double.blood","demo.double","accepted.ogp","--frozen","double.oath"],2)?
+    let unauthorized = report(exe,dir,["replay","double.blood","demo.double","accepted.ogp","--oath","double.oath"],2)?
     assert (unauthorized.get("reason")?.as_str() ?? "").contains("--expect-oath")
     let _ = report(exe,dir,replay.clone(),2)?
     let _ = report(exe,dir,["prove","double.blood","demo.double","--cache","cache"],2)?
@@ -205,11 +204,11 @@ test "a separately approved frozen claim governs source, explicit and zero-budge
     // to use an opaque value as part of the mathematical specification.
     copy_double(dir)?
     let spec = std.sys.Fs.read_text("$dir/spec.proof")?
-    // Computing a candidate Claim can itself fail during elaboration.
+    // Computing a candidate oath hash can itself fail during elaboration.
     // Preserve the source diagnostic without emitting a digest or costs.
     std.sys.Fs.write_atomic("$dir/spec.proof",spec.replace("2*x","True"))?
-    let invalid = report(exe,dir,["claim","double.oath","--costs"],2)?
-    assert (try invalid.get("claim")) is .Err && (try invalid.get("costs")) is .Err
+    let invalid = report(exe,dir,["oath","double.oath","--costs"],2)?
+    assert (try invalid.get("oath_hash")) is .Err && (try invalid.get("costs")) is .Err
     let d = invalid.get("diagnostic")?
     assert d.get("code")?.as_str() == .Some("E_GOAL_MISMATCH") && d.get("declaration")?.as_str() == .Some("S")
     assert (d.get("file")?.as_str() ?? "").ends_with("/spec.proof") && d.get("at")?.get("line")?.as_u64() == .Some(4u64)
@@ -220,7 +219,7 @@ test "a separately approved frozen claim governs source, explicit and zero-budge
     for bad in [spec.replace("def S","theorem S"),
                 spec.replace("def D","import hidden\ndef D").replace("2*x","hidden.scale*x")] {
         std.sys.Fs.write_atomic("$dir/spec.proof",bad)?
-        let _ = invoke(exe,dir,["claim","double.oath"],2)?
+        let _ = invoke(exe,dir,["oath","double.oath"],2)?
         for request in [prove.clone(),replay.clone(),hit.clone()] {
             let refused = linked(exe,dir,request.clone(),2)?
             assert (refused.get("reason")?.as_str() ?? "").contains("opaque dependency")
@@ -233,7 +232,7 @@ test "a separately approved frozen claim governs source, explicit and zero-budge
         let original = std.sys.Fs.read_text("examples/oaths/$file")?
         std.sys.Fs.write_atomic("$dir/$file",original.replace("1000000","999999").replace("2000000","1999998"))?
     }
-    let narrow = report(exe,dir,["claim","double.oath"],0)?.get("claim")?.as_str() ?? ""
+    let narrow = report(exe,dir,["oath","double.oath"],0)?.get("oath_hash")?.as_str() ?? ""
     assert narrow.len == 64 && narrow != APPROVED_DOUBLE
     let other = linked(exe,dir,prove.clone(),0,narrow)?
     assert other.get("implementation")? == fresh.get("implementation")?

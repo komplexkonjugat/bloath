@@ -1,0 +1,216 @@
+namespace oath.math
+
+priv fn bv_sources(root: str, text: str) -> Sources needs { std.sys.Fs } fails { oath.proof.Diagnostic } {
+    let s = Sources {}
+    s.load("math/$root.proof",true)?
+    s.imports.push(oath.proof.Imports { name: "claim", deps: [s.texts.len()-1] })
+    s.texts.push(text.clone())
+    s
+}
+
+// Keep the checked terms, re-encode them with each new statement, and
+// require a kernel refusal even after the wire identities are recomputed.
+priv fn check_bv(mut s: Sources, changes: Vec<str>, machine: Option<oath.core.Segment> = .None,
+                 loops: Option<oath.core.Segment> = .None)
+    fails { oath.proof.Diagnostic, oath.core.BadFrame, oath.core.Rejection }
+{
+    let last = s.texts.len()-1
+    let c = oath.proof.elaborate_graph(s.imports,s.texts,false,machine,loops)?
+    let cost = oath.core.check_graph(c.graph)?
+    let frames = oath.proof.encode_graph(c.graph)?
+    let only = oath.proof.elaborate_graph(s.imports,s.texts,true,machine,loops)?
+    let statements = oath.proof.encode_graph(only.graph,false)?.statements
+    assert statements == frames.statements
+    assert oath.proof.replay_graph(statements.view_of(),frames.evidence.view_of())? == cost
+    let tail = statements.len()-1
+    statements[tail] = statements[tail] ^ 1
+    assert (try oath.proof.decode_graph(statements.view_of(),frames.evidence.view_of())) is .Err(oath.core.BadFrame { .. })
+    statements[tail] = statements[tail] ^ 1
+    let end = frames.evidence.len()-1
+    frames.evidence[end] = frames.evidence[end] ^ 1
+    assert (try oath.proof.decode_graph(statements.view_of(),frames.evidence.view_of())) is .Err(oath.core.BadFrame { .. })
+    for changed in changes {
+        s.texts[last] = changed.clone()
+        assert (try oath.proof.elaborate_graph(s.imports,s.texts,false,machine,loops)) is .Err
+        let other = oath.proof.elaborate_graph(s.imports,s.texts,true,machine,loops)?
+        c.graph[last].spec = other.graph[last].spec.clone()
+        let forged = oath.proof.encode_graph(c.graph)?
+        assert forged.statements != statements
+        let decoded = oath.proof.decode_graph(forged.statements.view_of(),forged.evidence.view_of())?
+        assert (try oath.core.check_graph(decoded)) is .Err
+    }
+}
+
+test "shared word quotations require the original masks, shifts and input domain"
+    provide { std.sys.SystemFs }
+{
+    let good = "theorem reduce(x: Nat, h: And(Le(0,x),Le(x,65535))) ->
+        (fn(t: Nat) => sub(x,t))(bit_zip(both,16,quotient(x,Succ(capacity(1))),0x5555)) ==
+            pack(4,8,two_bit_count(x)) { by_bv }"
+    let s = bv_sources("reduction",good)?
+    check_bv(mut s,[good.replace("0x5555","0x5554"),good.replace("capacity(1)","capacity(2)"),
+        good.replace("65535","65536"),good.replace(", h: And(Le(0,x),Le(x,65535))","")])?
+    let quoted = bv_sources("normalize","theorem fields(x: Nat) ->
+        bit_zip(diff_bit,64,quotient(x,Succ(capacity(3))),remainder(x,Succ(capacity(8)))) ==
+            bxor(64,shr(x,3),narrow(8,x)) { by_bv }")?
+    check_bv(mut quoted,[])?
+}
+
+test "a shared shift chain returns only inside its checked domain"
+    provide { std.sys.SystemFs }
+{
+    let good = "theorem spread(x: Nat, h: Holds(both(le(0,x),le(x,0xffffffffffffffff)))) ->
+        Returns(exact(saturate(64,x,2)),guard(le(x,capacity(64)),guard(lt(2,64),returned(
+            (fn(t: Nat) => bit_zip(either_bit,64,t,quotient(t,Succ(capacity(2)))))(
+                bit_zip(either_bit,64,x,quotient(x,Succ(capacity(1))))))))) { by_bv }"
+    let s = bv_sources("invariants",good)?
+    check_bv(mut s,[good.replace("lt(2,64)","lt(64,64)"),good.replace("capacity(2)","capacity(3)")])?
+    let scaled = "theorem scale(x: Nat) ->
+        let v = 0x1001001001001*band(64,x,0xff);
+        Returns(exact(v),guard(le(v,capacity(64)),returned(v))) { by_bv }"
+    let product = bv_sources("invariants",scaled)?
+    check_bv(mut product,[scaled.replace("0xff","0xffff")])?
+}
+
+@timeout(secs: 120)
+test "doubling and packed horizontal reductions replay across word widths"
+    provide { std.sys.SystemFs }
+{
+    for (w,steps,all,low) in [(16u64,4u64,65535u64,31u64),(32,5,4294967295,63),(64,6,std.u64.MAX,127)] {
+        let chain = "theorem diffuse(x: Nat) -> "
+        let sum = "theorem total(y: Nat, h: Fits($w,y)) ->
+            let a = sub(y,band($w,shr(y,1),${all/3}));
+            let b = band($w,a,${all/5}) + band($w,shr(a,2),${all/5});
+            let d = band($w,b+shr(b,4),${all/17}); "
+        let prev = "x"
+        let r = "d"
+        for i in 0..steps {
+            let shift = 1u64 << i
+            chain = "${chain}let a$i = bor($w,$prev,shr($prev,$shift)); "
+            prev = "a$i"
+            if i >= 3 {
+                sum = "${sum}let r$i = $r+shr($r,$shift); "
+                r = "r$i"
+            }
+        }
+        let good = "$chain $prev == saturate($w,x,$steps) { by_bv }\n$sum band($w,$r,$low) == bit_count(y,0,$w) { by_bv }"
+        let s = bv_sources("reduction",good)?
+        let changes: Vec<str> = []
+        if w == 64 {
+            changes.push(good.replace("${all/3}","${all/3-1}"))
+            changes.push(good.replace("r5,127","r5,0x3f"))
+            changes.push(good.replace("a4,shr(a4,32)","a3,shr(a3,32)"))
+            changes.push(good.replace("r5,127","r4,127"))
+        }
+        check_bv(mut s,changes)?
+    }
+}
+
+@timeout(secs: 120)
+test "packed cuts, reordered strides, narrow extraction and cross-pair carries"
+    provide { std.sys.SystemFs }
+{
+    let good = "theorem pairs(y: Nat, h: Fits(16,y)) ->
+        sub(y,band(16,shr(y,1),0x5555)) == pack(4,8,two_bit_count(y)) { by_bv(h) }
+        theorem fields_at(y: Nat, h: Fits(16,y)) ->
+        let a = sub(y,band(16,shr(y,1),0x5555));
+        band(16,a,0x3333)+band(16,shr(a,2),0x3333) == pack(pow2(4),4,ranges(y,4,4)) { by_bv }
+        theorem low_word(x: Nat) ->
+        let y = narrow(32,x);
+        let a = band(32,y,0x55555555)+band(32,shr(y,1),0x55555555);
+        let b = band(32,a,0x33333333)+band(32,shr(a,2),0x33333333);
+        let c = band(32,b+shr(b,4),0x0f0f0f0f);
+        let d = c+shr(c,16);
+        narrow(6,d+shr(d,8)) == bit_count(y,0,32) { by_bv }"
+    let s = bv_sources("reduction",good)?
+    check_bv(mut s,[good.replace("band(16,a,0x3333)+band(16,shr(a,2),0x3333)","band(16,a+shr(a,2),0x3333)")])?
+}
+
+@timeout(secs: 120)
+test "masked products reduce to Mersenne digit sums including partial top fields"
+    provide { std.sys.SystemFs }
+{
+    for (w,by,bits) in [(8u64,17u64,181u64),(16,257,22197)] {
+        let text = ""
+        for (k,d) in [(4u64,15u64),(5,31),(7,127)] {
+            let n = (w+k-1)/k
+            text = "$text theorem columns$k(x: Nat) ->
+                let z = x*$by;
+                remainder(band($w,z,$bits),$d) == remainder(digit_sum($n,masked_digits($k,z,$bits)),$d) { by_bv }\n"
+        }
+        let s = bv_sources("mersenne",text)?
+        check_bv(mut s,[text.replace(",31)",",30)")])?
+    }
+}
+
+@timeout(secs: 120)
+test "periodic masks count complete and partial fields within the modulus"
+    provide { std.sys.SystemFs }
+{
+    let good = "theorem groups(x: Nat) ->
+        remainder(band(64,shr(x,7),0x0102040810204081),127) == stride_count(7,9,shr(x,7)) { by_bv }
+        theorem partial(x: Nat) ->
+        remainder(band(16,x,0x9249),7) == stride_count(3,6,x) { by_bv }
+        theorem wrapped(x: Nat) ->
+        remainder(band(8,x,0x55),3) == remainder(stride_count(2,4,x),3) { by_bv }"
+    let s = bv_sources("mersenne",good)?
+    check_bv(mut s,[good.replace("0x0102040810204081","0x0102040810204080"),
+        good.replace("),127)", "),63)"),good.replace("3,6,x","3,5,x"),
+        good.replace("remainder(stride_count(2,4,x),3)","stride_count(2,4,x)")])?
+}
+
+@timeout(secs: 120)
+test "a guarded stride loop agrees with the offset sum only for the checked count and guards"
+    provide { std.sys.SystemFs }
+{
+    // Supply the machine and loop segments as in a linked comparison.
+    let base = Sources {}
+    base.load("math/loops.proof",true)?
+    let graph = oath.proof.elaborate_graph(base.imports,base.texts)?.graph
+    let total = oath.core.check_graph(graph)?.declarations
+    let parts = oath.proof.regroup(graph,[total-graph[graph.len()-1].spec.entries.len(),total])?
+    let s = Sources { texts: ["",""],
+        imports: [oath.proof.Imports { name: "machine" },oath.proof.Imports { name: "loops", deps: [0] }] }
+    s.fixed.insert("machine",0)
+    s.fixed.insert("loops",1)
+    s.load("math/invariants.proof",true)?
+    let inv = s.imports.len()-1
+    s.load("math/mersenne.proof",true)?
+    let last = s.imports.len()-1
+    s.imports.push(oath.proof.Imports { name: "claim", deps: [inv,last] })
+    let good = "theorem groups(x: Nat, fit: Fits(64,x)) ->
+        EqualRuns(fn(f) => visits(And(Nat,Nat),stride_step(64,7),f,pair(1,x)),
+            fn(_) => guard(lt(0,127),
+                (fn(r: Nat) => guard(le(r,capacity(64)),returned(r)))(
+                    let a = bor(64,x,shr(x,1));
+                    let b = bor(64,a,shr(a,2));
+                    let c = bor(64,b,shr(b,4));
+                    let d = bor(64,c,shr(c,8));
+                    let e = bor(64,d,shr(d,16));
+                    let y = bor(64,e,shr(e,32));
+                    1+remainder(band(64,shr(y,7),0x0102040810204081),127)))) {
+        by_bv(stride_loop(64,x,6,7,9,1,fit,refl,refl,refl,refl)) }"
+    s.texts.push(good.clone())
+    check_bv(mut s,[good.replace("pair(1,x)","pair(0,x)"),good.replace("1+remainder","2+remainder"),
+        good.replace("lt(0,127)","lt(0,0)"),good.replace("le(r,capacity(64))","le(r,capacity(3))")],
+        .Some(parts[0].clone()),.Some(parts[1].clone()))?
+}
+
+@timeout(secs: 120)
+test "disjoint product copies cover each source bit exactly once"
+    provide { std.sys.SystemFs }
+{
+    for (by,bits,d) in [("0x8040201","0x111111011",15u64),("0x1008040201","0x10042108421",31),
+                        ("0x1010101010101","0x2040810204081",127)] {
+        let good = "theorem collect(x: Nat, h: Fits(8,x)) ->
+            remainder(band(64,x*$by,$bits),$d) == bit_count(x,0,8) { by_bv }"
+        let s = bv_sources("mersenne",good)?
+        let changes: Vec<str> = []
+        if d == 31 {
+            changes.push(good.replace(",31)",",15)"))
+            changes.push(good.replace(bits,"0x10042108420"))
+            changes.push(good.replace(by,"0x1008040281"))
+        }
+        check_bv(mut s,changes)?
+    }
+}

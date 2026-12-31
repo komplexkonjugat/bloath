@@ -31,8 +31,8 @@ fn view_type(s: str) -> ViewType fails { Problem } {
 
 // Inspect the linked convention before trying to decode the read-only
 // fragment. Even an unsupported element or result type can hide an inout.
-fn mutable_sequence(m: compiler.BirModule) -> Option<str> {
-    for p in m.functions[0].function.params {
+fn mutable_sequence(m: compiler.BirModule, frame: u64 = 0) -> Option<str> {
+    for p in m.functions[frame].function.params {
         if !(p.convention is .Inout) { continue }
         match m.types.get_cloned(p.ty.to_u64()) {
             .Some(.Slice) => return .Some("mutable slice parameters are unsupported")

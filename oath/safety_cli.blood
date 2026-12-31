@@ -21,9 +21,15 @@ struct OpenSite {
 struct SafetyReview {
     guard_free: bool = false
     checked: Vec<SafetyGoal> = []
-    inferred: Vec<OptSite> = []
+    inferred: Vec<SafetyGoal> = []
+    // Keep inferred access counts stable when a loop also has arithmetic
+    // premises. Both lists are read-only and replayed in original order.
     @std.Json(omit_empty: true)
-    stock_only: Vec<OptSite> = []
+    premises: Vec<OptSite> = []
+    @std.Json(omit_empty: true)
+    open_arithmetic: Vec<OptSite> = []
+    @std.Json(omit_empty: true)
+    stock_only: Vec<SafetyGoal> = []
     remaining: Vec<SafetyGoal> = []
     unmodeled: Vec<str> = []
     @std.Json(omit_empty: true)
@@ -58,17 +64,20 @@ fn SafetyReview.render_open(s: SafetyReview, file: str) -> str {
 // Inspection and project builds must agree on when local safety is complete.
 fn SafetyReview.complete(s: SafetyReview) -> bool {
     (s.guard_free || s.checked.len()+s.inferred.len() != 0) && s.remaining.len() == 0 &&
-        s.unmodeled.len() == 0 && s.conditional.len() == 0 && s.stock_only.len() == 0
+        s.unmodeled.len() == 0 && s.conditional.len() == 0 && s.stock_only.len() == 0 && s.open_arithmetic.len() == 0
 }
 
 fn SafetyReview.render(s: SafetyReview, file: str) -> str {
     let open = if s.open_sites.len() == 0 { "" }
         else if s.open_sites.len() == 1 { ", 1 unmodeled site" }
         else { ", ${s.open_sites.len()} unmodeled sites" }
-    let text = "  safety      ${s.checked.len()+s.inferred.len()} proved, ${s.remaining.len()+s.stock_only.len()} remaining$open (read-only)\n"
+    let left = s.remaining.len()+s.stock_only.len()+s.open_arithmetic.len()
+    let text = "  safety      ${s.checked.len()+s.inferred.len()} proved, $left remaining$open (read-only)\n"
     if s.guard_free { text = "  safety      guard-free function, all operations checked (read-only)\n" }
-    for site in s.inferred { text.push("  proved      ${site.label()} index < length (already inferred by Blood)\n") }
-    for site in s.stock_only { text.push("  goal        ${site.label()} index < length (inferred by Blood, unverified by Blood Oath)\n") }
+    for row in s.inferred { text.push("  proved      ${row.site.label()} ${row.operation}: ${row.obligation} (already inferred by Blood)\n") }
+    for site in s.premises { text.push("  premise     ${site.label()} arithmetic guard proved\n") }
+    for site in s.open_arithmetic { text.push("  premise     ${site.label()} arithmetic guard unverified\n") }
+    for row in s.stock_only { text.push("  goal        ${row.site.label()} ${row.operation}: ${row.obligation} (inferred by Blood, unverified by BlOath)\n") }
     for row in s.checked {
         text.push("  proved      ${row.site.label()} ${row.operation}: ${row.obligation} at ${row.at.render(file)}\n")
     }
@@ -103,6 +112,7 @@ priv fn safety_goal(inst: compiler.BirInst, types: Vec<compiler.BirTypeNode>, so
             }
         }
         .Unary { op: .IntNegChecked, .. } => "negation fits"
+        .BufPop { bounds: .Checked, .. } => "length > 0"
         .LoadPlace { place, .. } | .StorePlace { place, .. } => {
             if !place.projections.any(|p| p is .Index { bounds: .Checked, .. }) { return .None }
             "index < length"
@@ -143,16 +153,48 @@ priv fn safety_goal(inst: compiler.BirInst, types: Vec<compiler.BirTypeNode>, so
     .Some(SafetyGoal { site, operation: op, at: source.location(inst.origin), obligation: goal })
 }
 
-// Inventory the bounds mode even if the element or its ownership
-// transfer is unsupported. Only a modeled load/store can enter replay.
-priv fn stock_index(f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>, inst: compiler.BirInst,
-                    a: oath.prover.Action) -> bool {
-    match inst.op {
-        .StrByte { bounds: .Proved, .. } | .BufGet { bounds: .Proved, .. } | .BufSet { bounds: .Proved, .. } => true
-        .LoadPlace { place, .. } | .StorePlace { place, .. } if a.rule is .Opaque =>
-            place.projections.any(|q| q is .Index { bounds: .Proved, .. })
-        _ => !a.checked && a.rule is .Load && a.x < f.slots.len() && types[f.slots[a.x].ty.to_u64()] is .Slice
+fn stock_arithmetic(inst: compiler.BirInst) -> bool {
+    inst.op is .Unary { op: .IntNegNoWrap, .. } |
+        .Binary { op: .IntAddNoWrap | .IntSubNoWrap | .IntMulNoWrap | .IntDivNonZero |
+                      .IntRemNonZero | .ShlInRange | .ShrInRange, .. }
+}
+
+priv fn stock_goal(inst: compiler.BirInst, source: Source, site: OptSite) -> SafetyGoal {
+    let operation = compiler.bir_op_name(inst.op)
+    if inst.op is .Binary { op, .. } && binary_rule(op) is .Some((name,_,_)) { operation = name.clone() }
+    let obligation = match inst.op {
+        .BufPop => "length > 0"
+        .Unary { op: .IntNegNoWrap, .. } => { operation = "IntNegNoWrap"; "negation fits" }
+        .Binary { op: .IntAddNoWrap, .. } => "sum fits"
+        .Binary { op: .IntSubNoWrap, .. } => "rhs <= lhs and difference fits"
+        .Binary { op: .IntMulNoWrap, .. } => "product fits"
+        .Binary { op: .IntDivNonZero, .. } => "nonzero divisor and quotient fits"
+        .Binary { op: .IntRemNonZero, .. } => "divisor is nonzero"
+        .Binary { op: .ShlInRange | .ShrInRange, .. } => "shift in range"
+        _ => "index < length"
     }
+    SafetyGoal { site, operation, at: source.location(inst.origin), obligation }
+}
+
+// Inventory the bounds mode even if the element or its ownership
+// transfer is unsupported. Only a modeled operation can enter replay.
+priv fn stock_index(inst: compiler.BirInst) -> bool {
+    match inst.op {
+        .StrByte { bounds, .. } | .BufGet { bounds, .. } |
+        .BufSet { bounds, .. } | .BufPop { bounds, .. } => !(bounds is .Checked)
+        .LoadPlace { place, .. } | .StorePlace { place, .. } =>
+            place.projections.any(|q| q is .Index { bounds: .Proved | .IndexMax, .. })
+        _ => false
+    }
+}
+
+priv fn index_max(inst: compiler.BirInst) -> Option<u64> {
+    if inst.op is .LoadPlace { place, .. } | .StorePlace { place, .. } {
+        for q in place.projections {
+            if q is .Index { bounds: .IndexMax { max }, .. } { return .Some(max) }
+        }
+    }
+    .None
 }
 
 // A by-place argument can evaluate an index inside the call instruction,
@@ -164,14 +206,14 @@ priv fn SafetyReview.argument_bounds(mut s: SafetyReview, args: Vec<compiler.Bir
         let .ByPlace { place, .. } = args[i] else { continue }
         for q in place.projections {
             let .Index { bounds, .. } = q else { continue }
-            if bounds is .Proved { stock = true }
+            if !(bounds is .Checked) { stock = true }
             if bounds is .Checked {
                 s.remaining.push(SafetyGoal { site, operation: compiler.bir_op_name(inst.op),
                     at: source.location(inst.origin), obligation: "argument ${i+1}: index < length" })
             }
         }
     }
-    if stock { s.stock_only.push(site) }
+    if stock { s.stock_only.push(stock_goal(inst,source,site)) }
 }
 
 // Blood lowers [value; N] to a comparison of the written length with
@@ -205,8 +247,8 @@ priv fn constant_length_trap(f: compiler.BirFunction, trap: u32) -> bool {
 // Only the rejecting edge of an actual source requirement at the entry
 // restricts its domain. The trap stays in the executable. No other edge
 // (including a later jump into the same trap) can use this exception.
-priv fn entry_requirement(f: compiler.BirFunction, source: Source, trap: u32, origin: Option<u32>) -> bool {
-    if trap == 0 || f.blocks[trap.to_u64()].insts.len() != 0 { return false }
+fn entry_requirement(f: compiler.BirFunction, source: Source, trap: u32, origin: Option<u32>) -> bool {
+    if trap == 0 || trap.to_u64() >= f.blocks.len() || f.blocks[trap.to_u64()].insts.len() != 0 { return false }
     let found = false
     for b in f.blocks {
         match b.term {
@@ -224,19 +266,38 @@ priv fn entry_requirement(f: compiler.BirFunction, source: Source, trap: u32, or
     found
 }
 
-fn review_safety(src: [u8], image: SafetyImage, source: Source, proof: Option<SafetyProof>,
+// A local safety verdict is conditional on entry admission. It cannot
+// establish an ensures clause or reinterpret a callee's failed contract.
+priv fn safety_admission(f: compiler.BirFunction, source: Source) -> bool {
+    if source.clauses.len() == 0 { return true }
+    if source.clauses.len() != 1 || source.checks.len() != 1 || source.checks[0].promise { return false }
+    f.blocks.any(|b| b.term is .Trap { kind: .RequiresViolation, origin } && entry_requirement(f,source,b.id,origin))
+}
+
+fn review_safety(src: [u8], image: WireImage, source: Source, proof: Option<SafetyProof>,
                  bounds: Vec<InputBound> = []) -> SafetyReview fails { Problem } {
     let s = SafetyReview {}
     let m = image.wire.module
-    let f = m.functions[0].function
-    if mutable_sequence(m) is .Some(why) { s.unmodeled_once(why) }
-    if bounds.len() == 0 && inferred_indices(src,image)? is .Some(v) {
-        s.inferred = v.sites.clone()
-        s.nodes += v.nodes
-        s.fuel += v.usage.fuel
+    let frame = image.entry_frame
+    let f = m.functions[frame].function
+    if mutable_sequence(m,frame) is .Some(why) { s.unmodeled_once(why) }
+    if bounds.len() == 0 {
+        let inferred = inferred_guards(src,image)?
+        // Prefix-only inspection remains available for borrowed reads.
+        // Any omitted stock or arithmetic premise prevents export.
+        if inferred is .None { inferred = inferred_indices(src,image)? }
+        if inferred is .Some(v) {
+            let indexed = v.sites.any(|k| stock_index(f.blocks[k.block].insts[k.instruction]))
+            for k in v.sites {
+                if indexed && stock_arithmetic(f.blocks[k.block].insts[k.instruction]) { s.premises.push(k) }
+                else { s.inferred.push(stock_goal(f.blocks[k.block].insts[k.instruction],source,k)) }
+            }
+            s.nodes += v.nodes
+            s.fuel += v.usage.fuel
+        }
     }
     if proof is .Some(batch) {
-        let verdict = replay_safety(src,0,batch,bounds)?
+        let verdict = replay_safety(src,frame,batch,bounds)?
         s.nodes += verdict.nodes
         s.fuel += verdict.usage.fuel
         if verdict.remaining.len() > 0 {
@@ -245,19 +306,19 @@ fn review_safety(src: [u8], image: SafetyImage, source: Source, proof: Option<Sa
         }
     }
     let eligible = s.unmodeled.len() == 0
-    s.inventory(f,m.types,source,proof,.Some(m.entry),safety_data(m,f,image.calls))
-    if bounds.len() == 0 && proof is .None && source.clauses.len() == 0 && s.inferred.len() == 0 &&
-       s.remaining.len() == 0 && s.stock_only.len() == 0 && eligible &&
+    s.inventory(f,m.types,source,proof,.Some(m.entry),safety_data(m,f,image.calls),frame)
+    if bounds.len() == 0 && proof is .None && safety_admission(f,source) && s.inferred.len() == 0 &&
+       s.remaining.len() == 0 && s.stock_only.len() == 0 && s.open_arithmetic.len() == 0 && eligible &&
        (s.unmodeled.len() == 0 || f.blocks.len() != 0 && f.blocks[0].term is .Switch) {
         // An exhaustive entry switch can discharge its fallback trap
         // and matching reads together. On refusal keep the raw inventory.
-        match guard_free_flow(src,image,source.params)? {
+        match guard_free_flow(src,image,source.params,.Some(source.clone()))? {
             .Err(why) => if s.unmodeled.len() == 0 { s.unmodeled_once(why) }
             .Ok((usage,nodes)) => return SafetyReview { guard_free: true, nodes, fuel: usage.fuel }
         }
     }
-    if bounds.len() == 0 && s.remaining.len() != 0 && suggest_versions(src,image,0)? is .Some(p) {
-        let version = check_versions(src,0,p)?
+    if bounds.len() == 0 && s.remaining.len() != 0 && suggest_versions(src,image,frame)? is .Some(p) {
+        let version = check_versions(src,frame,p)?
         s.guards = move version.blocks
         s.conditional = move version.sites
         s.nodes += version.nodes
@@ -266,15 +327,47 @@ fn review_safety(src: [u8], image: SafetyImage, source: Source, proof: Option<Sa
     s
 }
 
+priv fn shared_buffer(f: compiler.BirFunction, inst: compiler.BirInst) -> Option<u32> {
+    let root = match inst.op {
+        .BufGet { source: .Place { place }, .. } | .BufSet { place, .. } => place.root
+        _ => return .None
+    }
+    if f.slots.get_view(root.to_u64()) is .Some(slot) && slot.kind is .ParamInout { .Some(root) } else { .None }
+}
+
+// For a caller-owned buffer, report the read and write sites together.
+// A partial selection cannot close the buffer's obligations if another
+// access to that same incoming slot still needs its checked guard.
+priv fn open_buffers(f: compiler.BirFunction, proof: Option<SafetyProof>) -> Set<u32> {
+    let open = Set.new<u32>()
+    if !f.params.any(|p| p.convention is .Inout) { return move open }
+    for b in f.blocks {
+        for j in 0..b.insts.len() {
+            let inst = b.insts[j]
+            let root = shared_buffer(f,inst) ?? continue
+            if stock_index(inst) { continue }
+            if proof is .Some(p) && p.support.len() == 0 && p.plan.sites.contains((b.id.to_u64(),j)) { continue }
+            open.insert(root)
+        }
+    }
+    move open
+}
+
 fn SafetyReview.inventory(mut s: SafetyReview, f: compiler.BirFunction, types: Vec<compiler.BirTypeNode>,
                           source: Source, proof: Option<SafetyProof>, entry: Option<u32> = .None,
-                          data: SafetyData = SafetyData {}) {
+                          data: SafetyData = SafetyData {}, frame: u64 = 0) {
     if f.budget is .Some { s.unmodeled_once("function budget") }
+    let open = open_buffers(f,proof)
+    if open.len() != 0 {
+        s.inferred = [k.clone() for k in s.inferred if !(shared_buffer(f,f.blocks[k.site.block].insts[k.site.instruction]) is .Some(root) &&
+                                                open.contains(root))]
+    }
     for b in f.blocks {
         // The terminator follows the last instruction in the v33 frame.
-        let end = OptSite { definition: f.def, frame: 0, block: b.id.to_u64(), instruction: b.insts.len() }
+        let end = OptSite { definition: f.def, frame, block: b.id.to_u64(), instruction: b.insts.len() }
         match b.term {
             .Trap { kind: .RequiresViolation, origin } if entry == .Some(f.def) && entry_requirement(f,source,b.id,origin) => {}
+            .Trap { kind: .AssertionFailed, origin: .None } if data.dispatch is .Some(d) && b.id == d.fallback => {}
             .Trap { kind: .BoundsCheck, .. } if proof is .Some && constant_length_trap(f,b.id) => {}
             .Trap { kind, origin } => s.record_open(end,"Trap (${compiler.trap_name(kind)})",source.location(origin))
             .Interrupt { origin } => s.record_open(end,"Interrupt",source.location(origin))
@@ -283,16 +376,22 @@ fn SafetyReview.inventory(mut s: SafetyReview, f: compiler.BirFunction, types: V
         for j in 0..b.insts.len() {
             let inst = b.insts[j]
             let a = safety_action(f,types,inst,data)
-            let site = OptSite { definition: f.def, frame: 0, block: b.id.to_u64(), instruction: j }
-            if a.rule is .Opaque && borrowed_index(f,types,inst,data) is .None {
+            if j == 0 && data.dispatch is .Some(d) {
+                for (block,read) in d.reads { if block == b.id.to_u64() { a = read } }
+            }
+            let site = OptSite { definition: f.def, frame, block: b.id.to_u64(), instruction: j }
+            if a.rule is .Opaque && borrowed_index(f,types,inst,data) is .None ||
+               open.len() != 0 && shared_buffer(f,inst) is .Some(root) && open.contains(root) {
                 s.record_open(site,compiler.bir_op_name(inst.op),source.location(inst.origin))
             }
             if inst.op is .Call { args, .. } | .CallFn { args, .. } | .CCall { args, .. } {
                 s.argument_bounds(args,inst,source,site)
                 continue
             }
-            if stock_index(f,types,inst,a) && !s.inferred.contains(site) {
-                s.stock_only.push(site)
+            let proved = s.inferred.any(|g| g.site == site)
+            if stock_index(inst) && !proved { s.stock_only.push(stock_goal(inst,source,site)) }
+            if stock_arithmetic(inst) && !proved && !s.premises.contains(site) {
+                s.open_arithmetic.push(site)
             }
             let row = safety_goal(inst,types,source,site) ?? continue
             if proof is .Some(p) && p.support.len() == 0 && p.plan.sites.contains((site.block,j)) {
@@ -302,29 +401,43 @@ fn SafetyReview.inventory(mut s: SafetyReview, f: compiler.BirFunction, types: V
     }
 }
 
-// For service-dependent code the instance key comes from the real
-// program link. An ordinary unspecialized request would lose its wiring.
-fn inspect_open_unit(mut tool: Compiler, input: Capture, db: str, opt: Options, target: Target)
-    -> Option<Report> needs { std.os.Libc, std.sys.Fs, std.sys.Process }
+// An open service call needs the specialization Blood actually produced.
+// Only inspect the package entry if its admitted slots reference this
+// function directly. Read its call edge, never link its other callees.
+fn service_instance(mut owner: blood.store_v2.Session, mut pin: blood.query.PinnedCheckout,
+                    admitted: blood.drive.K2PreparedCheckout, mut request: blood.query.QueryRequest,
+                    id: blood_core.DefId) -> Option<blood_core.Product> needs { std.sys.Fs, std.sys.Process }
 {
-    if !input.multi_package || input.local_std || input.refusal != "" || input.marked_generic(target) ||
-       !opt.can_inspect() || opt.bounds.len() != 0 || opt.dump || opt.dump_callee || opt.emit_bir ||
-       opt.callee_proof is .Some || input.private_names.contains(target.name) { return .None }
-    if blood.check.provide_entry_name(target.name) { return inspect_entry_unit(tool,input,db,opt,target) }
-    if !input.needs_services.contains(target.name) { return .None }
-    let roots = program_roots(input,target) ?? return .None
-    if roots.len() != 1 || input.private_names.contains(roots[0].name) { return .None }
-    let batch = tool.prepare(input,db,roots) ?? return .None
-    defer batch.read.cs.close()
-    let root = batch.entry(roots[0].name) ?? return .None
-    let link = batch.read.cs.selected_link(root) ?? return .None
-    let hits = [i for i in 0..link.units.len() if
-        blood.ingest.vis_label(blood.declared_join(link.units[i].name.ns,link.units[i].name.label)) == target.name]
-    if hits.len() != 1 { return .None }
-    let row = link.units[hits[0]]
-    let unit = checked_unit(mut batch.read.cs,row.key.instance()) ?? return .None
-    if unit.id != row.memo { return .None }
-    open_unit_report(tool,input,opt,target,batch.read.sites,row.name,unit,batch.read.target)
+    let name = pin.name(id) ?? return .None
+    let entry = for p in admitted.program.pkgs {
+        if admitted.program.names.get_cloned(p.id) == .Some(name.pkg.clone()) { break p.entry.trim() }
+    } else { return .None }
+    let mains = [d.name.clone() for d in admitted.decls if !d.is_test && d.name.pkg == name.pkg &&
+                 !blood.ingest.vis_is_private(d.store_name) && blood.check.provide_entry_name(function_label(d.name)) &&
+                 (entry == "" || entry == function_label(d.name))]
+    if mains.len() != 1 || mains[0] == name { return .None }
+    let entry_id = blood.drive.qv2_id(mut owner,mains[0]) ?? return .None
+    let main = pin.member(entry_id) ?? return .None
+    if !main.targets.any(|t| t is .Follow { lineage } && blood.query.as_id(lineage) == id) { return .None }
+    let caller = blood.query.member_product(entry_id,.Instance)
+    let request_main = blood.query.QueryRequest { scope: .Roots([caller]), ..request.clone() }
+    let cs = blood.query.QuerySession.inspect(owner.clone(),request_main) ?? return .None
+    defer cs.close()
+    if !cs.is_clean() || cs.result.evaluated != pin.stamp() { return .None }
+    let edges = (cs.output(caller,.Calls) ?? return .None) ?? return .None
+    let calls = blood.query.decode_answer<Vec<blood.query.UnitCall>>(edges) ?? return .None
+    let hits = [c.key.instance() for c in calls if c.key.id == id]
+    if hits.len() != 1 || hits[0].specialization is .None { return .None }
+    let raw = (cs.output(caller,.Parameters) ?? return .None) ?? return .None
+    if !cs.complete_selection() { return .None }
+    let params = blood.query.decode_answer<Vec<(blood_core.InputKey,Vec<u8>)>>(raw) ?? return .None
+    for (key,value) in params {
+        if key.kind is .Parameter && key.subject == hits[0].subject && key.argument == hits[0].specialization {
+            request.parameters.insert(key,value.clone())
+            return .Some(hits[0])
+        }
+    }
+    .None
 }
 
 priv fn checked_unit(mut cs: blood.query.QuerySession, product: blood_core.Product) -> Option<blood.link.LinkUnit>
@@ -336,123 +449,87 @@ priv fn checked_unit(mut cs: blood.query.QuerySession, product: blood_core.Produ
     .Some(blood.link.LinkUnit { id: body.id, unit: move body.unit, refs: move body.refs })
 }
 
-// For a program entry, request the checked instance before asking Blood
-// to instantiate the entire executable. Reopen only this invocation's
-// private checkout and require the same K2 pin and captured source bytes.
-priv fn inspect_entry_unit(tool: Compiler, input: Capture, db: str, opt: Options, target: Target)
-    -> Option<Report> needs { std.os.Libc, std.sys.Fs, std.sys.Process }
-{
-    input.check_toolchain() ?? return .None
-    let inv = blood.drive.parse_args(["build",target.name.clone()],db,.Compact) ?? return .None
-    let lib = tool.lib.clone()
-    let .Ok(prep) = blood.drive.qv2_prepare(inv,input.root,mut lib,tool.id) else { return .None }
-    let disk = blood.drive_core.system_disk()
-    let owner = blood.query.QuerySession.open("$db/k2") ?? return .None
-    let prof = blood.drive_core.RunProfile.off()
-    let phase = blood.drive_core.start_span(mut prof,.Discover)
-    defer { let _ = blood.drive_core.finish_span(mut prof,phase) }
-    let request = prep.request.clone()
-    let admitted = blood.drive.qv2_admit_checkout(mut disk,inv,input.root,mut lib,mut owner,mut request,mut prof,mut phase) ?? return .None
-    if admitted.program.files.len() != input.held.len() || blood.query.CacheStamp.of(owner) != prep.pin.stamp() { return .None }
-    let digests = [input.held.get_cloned(f.path) ?? return .None for f in admitted.program.files]
-    if blood.drive.qv2_sources_digest(admitted.program,digests) != admitted.sources { return .None }
-    let roots = blood.drive.Qv2Roots.Entry { name: target.name.clone(), verb: "blood-oath" }
-    let .Ok(rows) = blood.drive.qv2_b2b_roots(mut disk,input.root,mut owner,mut request,roots,
-        admitted.decls.view_of(),"",.Compact,false) else { return .None }
-    if rows.len() != 1 { return .None }
-    let .Member(id) = rows[0].product.subject else { return .None }
-    let product = blood.query.member_product(id,.Instance)
-    request.scope = .Roots([product])
-    if admitted.sites.library.catalog is .Some {
-        lib.proofs(disk,lib.pack_path(request.mode),admitted.sites.library.prefetch.clone(),mut request)
-    }
-    let cs = blood.query.QuerySession.inspect(move owner,request) ?? return .None
-    defer cs.close()
-    if !cs.is_clean() { return .None }
-    let name = cs.binding(id) ?? return .None
-    let unit = checked_unit(mut cs,product) ?? return .None
-    let close = request.parameters.get_cloned(blood.query.close_target_key()) ?? return .None
-    let platform = blood_core.unpacked<blood.query.CloseTarget>(close) ?? return .None
-    open_unit_report(tool,input,opt,target,admitted.sites,name,unit,platform.triple)
-}
-
 // A diagnostic about an open frame needs no whole-program envelope.
 // Any candidate proof, even a partial one, still takes the strict link.
-priv fn open_unit_report(tool: Compiler, input: Capture, opt: Options, target: Target,
-                         sites: blood.drive.ImportSites, name: blood_core.DefName, unit: blood.link.LinkUnit,
-                         platform: str) -> Option<Report> needs { std.sys.Fs } {
+fn inspect_open_unit(tool: Compiler, input: Capture, db: str, opt: Options, target: Target, mode: FunctionQuery)
+    -> Option<Report> needs { std.os.Libc, std.sys.Fs, std.sys.Process }
+{
+    if input.local_std || input.refusal != "" || input.marked_generic(target) || !input.functions.contains(target.name) ||
+       !opt.can_inspect() || opt.bounds.len() != 0 || opt.plan_out is .Some || opt.dump || opt.dump_callee || opt.emit_bir ||
+       opt.callee_proof is .Some { return .None }
+    input.check_toolchain() ?? return .None
+    let inv = blood.drive.parse_args(["build",target.name.clone()],db,.Compact) ?? return .None
+    let read = tool.function_queries(inv,input,[target.clone()],mode) ?? return .None
+    defer read.cs.close()
+    let product = read.roots[0].product
+    let .Member(id) = product.subject else { return .None }
+    let name = read.cs.binding(id) ?? return .None
+    let unit = checked_unit(mut read.cs,product) ?? return .None
     let f = blood.link.decode_unit_body(unit) ?? return .None
     let types = unit.unit.types
-    // The unit-only inventory lacks the linked nominal declarations.
-    // Defer projected vector operations to the same full link used by build.
-    if needs_record_layouts(f) { return .None }
-    if !f.reg_types.any(|ty| types.get_cloned(ty.to_u64()) is .Some(.Struct | .Enum | .Str)) ||
-       f.params.any(|p| p.convention is .Inout) { return .None }
-    let source = describe(sites,name,false,f) ?? return .None
-    if source.name != target.name || target.file != "" && target.file != source.file ||
+    let source = describe(read.sites,name,input.single_file,f) ?? return .None
+    let file = if input.single_file { opt.file.clone() } else { "${input.root}/${source.file}" }
+    if !target.matches(source) ||
        blood.drive_core.pkg_external_split(source.file) is .Some ||
-       source.clauses.len() != 0 || (first_sibling(sibling_paths("${input.root}/${source.file}",source)) ?? return .None) is .Some {
+       source.clauses.len() != 0 || (first_sibling(sibling_paths(file,source)) ?? return .None) is .Some {
         return .None
     }
     let s = SafetyReview {}
     s.inventory(f,types,source,.None)
-    if s.unmodeled.all(|op| op == "Call" || op == "DropSlot" || op == "LoadConstDef") { return .None }
-    if s.stock_only.len() != 0 { return .None }
-    if s.remaining.len() != 0 {
-        let flow = frame_flow(f,types,f.def,false) ?? return .None
-        let plan = propose_ranges(flow) ?? return .None
-        if plan.sites.len() != 0 || oath.prover.windows(flow,f.slots.len()).len() != 0 { return .None }
+    if mode is .EntryUnit {
+        // Defer projected vector operations and potential proofs to the
+        // same full link used by build.
+        if needs_record_layouts(f) || !f.reg_types.any(|ty| types.get_cloned(ty.to_u64()) is .Some(.Struct | .Enum | .Str)) ||
+           f.params.any(|p| p.convention is .Inout) { return .None }
+        if s.unmodeled.all(|op| op == "Call" || op == "DropSlot" || op == "LoadConstDef") { return .None }
+        if s.stock_only.len() != 0 { return .None }
+        if s.remaining.len() != 0 {
+            let flow = frame_flow(f,types,f.def,false) ?? return .None
+            let plan = propose_ranges(flow) ?? return .None
+            if plan.sites.len() != 0 || oath.prover.windows(flow,f.slots.len()).len() != 0 { return .None }
+        }
+    } else if s.unmodeled.len() == 0 {
+        return .None
     }
     let k = tool.lib.key
     let library = blood.Hash { a: k.a,b: k.b,c: k.c,d: k.d }
     .Some(Report { file: opt.file.clone(), target: target.name.clone(), mode: "safety",
-        platform: platform.clone(), std_store: library.hex(), compiler_image: tool.id.image.hex(),
+        platform: read.target.clone(), std_store: library.hex(), compiler_image: tool.id.image.hex(),
         reason: "unmodeled operations in the selected Blood unit; no complete proof", safety: .Some(move s) })
 }
 
-priv fn inspect_safety(tool: Compiler, mut batch: Checkout, input: Capture, opt: Options, target: Target,
-                       anchor: str = "")
-    -> Report needs { std.sys.Fs } fails { Problem }
+priv fn inspect_safety(tool: Compiler, mut batch: Checkout, input: Capture, opt: Options, target: Target)
+    -> Report needs { std.os.Libc, std.sys.Fs } fails { Problem }
 {
     let bad = Problem { why: "cannot identify the selected safety frame" }
-    let root = batch.entry(if anchor == "" { target.name } else { anchor }) ?? fail bad
+    let root = batch.entry(target.name) ?? fail bad
     let link = batch.read.cs.selected_link(root) ?? fail bad
     let prog = batch.read.cs.closed_with_link(root,link) ?? fail bad
     let .Main { entry_unit, .. } = prog.entry else { fail bad }
     let i = entry_unit
-    if anchor != "" {
-        let found = false
-        for row in link.units {
-            if blood.ingest.vis_label(blood.declared_join(row.name.ns,row.name.label)) != target.name { continue }
-            if found { fail bad }
-            i = prog.unit_by_id.get_cloned(row.id) ?? fail bad
-            found = true
-        }
-        if !found { fail bad }
-    }
     let def = for row in link.units {
         if row.id == prog.units[i].id { break row.name.clone() }
     } else { fail bad }
     let bytes = safety_link(prog,i)?
     let src = bytes.view_of()
     let image = safety_image(src)?
-    let source = describe(batch.read.sites,def,input.single_file,image.wire.module.functions[0].function)?
-    if source.name != target.name || target.file != "" && target.file != source.file { fail bad }
-    let proof = propose_safety(src,image,0,opt.bounds)?
+    let source = describe(batch.read.sites,def,input.single_file,image.wire.module.functions[image.entry_frame].function)?
+    if !target.matches(source) { fail bad }
+    let proof = propose_safety(src,image,image.entry_frame,opt.bounds)?
     let s = review_safety(src,image,source,proof,opt.bounds)?
     let k = tool.lib.key
     let library = blood.Hash { a: k.a,b: k.b,c: k.c,d: k.d }
     let r = Report { file: opt.file.clone(), target: target.name.clone(), mode: "safety",
         platform: prog.target.clone(), std_store: library.hex(), compiler_image: tool.id.image.hex(),
         bir: blood.digest("oath.bir.v1",src).hex(), subject: sha(src) }
-    if mutable_sequence(image.wire.module) is .Some(why) {
+    if mutable_sequence(image.wire.module,image.entry_frame) is .Some(why) {
         r.reason = why
     } else if s.conditional.len() != 0 {
         r.verdict = "CONDITIONAL"
         r.reason = "the listed bounds remain obligations; other checks are unchanged"
-    } else if s.complete() && source.clauses.len() == 0 {
-        // This path is also reachable when the ordinary entry cannot
-        // link. A local bound cannot stand in for a sibling attachment.
+    } else if s.complete() && (source.clauses.len() == 0 || opt.safety &&
+               safety_admission(image.wire.module.functions[image.entry_frame].function,source)) {
+        // A local bound cannot stand in for a sibling attachment.
         let file = if input.single_file { opt.file.clone() } else { "${input.root}/${source.file}" }
         if first_sibling(sibling_paths(file,source))? is .Some {
             r.reason = "the sibling proof still requires verification"
@@ -460,37 +537,62 @@ priv fn inspect_safety(tool: Compiler, mut batch: Checkout, input: Capture, opt:
     } else {
         r.reason = "no complete proof; open operations and remaining checks are retained"
     }
+    if opt.plan_out is .Some(path) {
+        if r.verdict != "PROVED" { fail Problem { why: "incomplete safety review" } }
+        let files: Vec<OptFile> = [OptFile { name: "original.bir", bytes: [b for b in src] },
+                                   OptFile { name: "safety.plan", bytes: export_safety_plan(image,proof,s)? }]
+        if proof is .Some(p) {
+            let dst = batch_bytes(src,p.requests)?
+            validate_batch(src,dst.view_of(),p.requests)?
+            files.push(OptFile { name: "edited.bir", bytes: move dst })
+            if s.inferred.len() != 0 {
+                files.push(OptFile { name: "inferred.plan", bytes: export_safety_plan(image,.None,s)? })
+            }
+        }
+        publish_opt(path,files)?
+    }
     r.safety = .Some(move s)
     r
 }
 
-// Service wiring can require a real binary root.
-// Select the unique definition in that closure, never a synthesized caller.
-priv fn program_roots(input: Capture, target: Target) -> Vec<Target> needs { std.sys.Fs } fails { Problem } {
-    let bad = Problem { why: "no unambiguous program root for ${target.name}" }
-    let matches = [t.file.clone() for t in input.declared if t.name == target.name]
-    if matches.len() != 1 || target.file != "" && target.file != matches[0] { fail bad }
-    let package = std.sys.Fs.read_text("${input.root}/package.blood") ?? ""
-    let name = if package == "" { "" } else { (blood.drive_core.pkg_decode(package) ?? fail bad).entry.trim().clone() }
-    let roots = [t.clone() for t in input.declared if t.name != target.name &&
-                 (if name != "" { t.name == name } else { t.name == "main" || t.name.ends_with(".main") })]
-    // A library need not have a main. Its private helpers can still be
-    // reached from the actual externally selectable functions in the file.
-    if roots.len() == 0 && input.private_names.contains(target.name) {
-        roots = [t.clone() for t in input.declared if t.file == matches[0] && !input.private_names.contains(t.name)]
-    }
-    if roots.len() == 0 { fail bad }
-    roots
-}
-
-priv fn program_safety(mut tool: Compiler, input: Capture, db: str, opt: Options, target: Target)
-    -> Report needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
+// Keep checked rewrites separate from read-only observations. For inferred
+// guards, use the exact positions from the independent review and the full
+// original CFG. Never export a shortened or expanded prefix.
+fn export_safety_plan(image: WireImage, proof: Option<SafetyProof>, review: SafetyReview)
+    -> Vec<u8> fails { Problem }
 {
-    let roots = program_roots(input,target)?
-    let batch = tool.prepare(input,"$db-program",roots)?
-    defer batch.read.cs.close()
-    for root in roots {
-        if (try inspect_safety(tool,mut batch,input,opt,target,root.name)) is .Ok(r) { return r }
+    let m = image.wire.module
+    let frame = image.entry_frame
+    let bad = Problem { why: "no closed safety plan to export" }
+    if !review.complete() || !scalar_calls(image,frame) { fail bad }
+    let f = m.functions[frame].function
+    let required: Vec<OptSite> = []
+    for b in f.blocks {
+        for j in 0..b.insts.len() {
+            if stock_index(b.insts[j]) || stock_arithmetic(b.insts[j]) {
+                required.push(OptSite { definition: f.def, frame, block: b.id.to_u64(), instruction: j })
+            }
+        }
     }
-    fail Problem { why: "no unambiguous program root for ${target.name}" }
+    if required.len() != review.inferred.len()+review.premises.len() ||
+       required.any(|k| !review.inferred.any(|g| g.site == k) && !review.premises.contains(k)) { fail bad }
+    if proof is .Some(p) {
+        if p.support.len() != 0 { fail Problem { why: "conditional safety plan" } }
+        if [r.site for r in p.requests] != [g.site for g in review.checked] { fail bad }
+        return safety_plan_bytes(m,frame,p.plan,false)?
+    }
+    if review.inferred.len() == 0 && !review.guard_free { fail bad }
+    let flow = safety_flow(m,frame,true,image.calls)?
+    let plan = propose_ranges(flow) ?? fail bad
+    if plan.results.any(|row| row.any(|r| r.shape is .Unknown)) { fail bad }
+    plan.sites = []
+    for k in required {
+        if k.definition != m.entry || k.frame != frame || k.block >= flow.blocks.len() ||
+           k.instruction >= flow.blocks[k.block].ops.len() { fail bad }
+        let a = flow.blocks[k.block].ops[k.instruction]
+        let inst = m.functions[frame].function.blocks[k.block].insts[k.instruction]
+        if a.checked || !(a.rule is .Load | .Store | .Pop || stock_arithmetic(inst)) { fail bad }
+        plan.sites.push((k.block,k.instruction))
+    }
+    safety_plan_bytes(m,frame,plan,!review.guard_free)?
 }

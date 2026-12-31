@@ -1,4 +1,4 @@
-import Oath.BIR.Adequacy
+import Oath.BIR.Oaths
 
 /- The contract library starts at 202. In frozen graphs the two
    specification definitions come first, so the same bodies start at

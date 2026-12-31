@@ -24,7 +24,13 @@ priv fn stock_annotations(u: compiler.UnitInput, requests: Vec<SafetyRequest>, l
         if f.leaf != leaf || f.block.to_u64() != r.site.block || f.inst.to_u64() != r.site.instruction ||
            f.origin != r.origin { continue }
         let field = r.spans[0]
-        let expected: blood.prove.ProofSite = if field.role != "arithmetic" { .IndexBounds } else {
+        let expected: blood.prove.ProofSite = if field.role != "arithmetic" {
+            // Pop shares the bounds byte with indexing, but stock checks
+            // nonemptiness at a distinct proof site in the promoted body.
+            let body = if leaf is .Some(l) { u.leaves[l.to_u64()].function } else { u.function }
+            let inst = body.blocks[r.site.block].insts[r.site.instruction]
+            if inst.op is .BufPop { bounds: .Proved, .. } { .BufPop } else { .IndexBounds }
+        } else {
             match field.after {
                 27 => .AddNoWrap
                 9 | 28 => .SubNoWrap
@@ -143,7 +149,7 @@ priv fn Substitution.owner_form(mut edit: Substitution, old: compiler.UnitInput,
                                linkage: compiler.IrLinkage, ir: str) fails { Problem } {
     let a = render_definition(old,linkage)?
     let ids = profile_ids(a.text,a.weights.len(),ir)?
-    let b = render_definition(next,linkage)?
+    let b = render_definition(next,linkage,.Some(a.attrs.clone()))?
     place_profiles(mut a,ids)?
     place_profiles(mut b,ids)?
     edit.add_form(move a,move b,linkage)?
@@ -184,7 +190,7 @@ priv fn substitution(pair: UnitEdit, ir: str) -> Substitution fails { Problem } 
         let a = render_definition(host,.AvailableExternally)?
         host.leaves[0].function = next.function.clone()
         stock_annotations(host,pair.edits,.Some(0))?
-        let b = render_definition(host,.AvailableExternally)?
+        let b = render_definition(host,.AvailableExternally,.Some(a.attrs.clone()))?
         edit.add_form(move a,move b,.AvailableExternally)?
     }
     edit
@@ -198,7 +204,7 @@ fn Substitution.add_form(mut edit: Substitution, move a: Definition, move b: Def
        !b.text.ends_with("}\n") || a.declaration != b.declaration || a.weights != b.weights ||
        b.support.any(|row| !a.support.contains(row)) { fail bad }
     let end = std.text.find_byte_in(a.text,0,a.text.len,'\n')
-    if !b.text.starts_with(a.text[0..end+1]) { fail bad }
+    if end == a.text.len || a.attrs != b.attrs || !b.text.starts_with(a.text[0..end+1]) { fail bad }
     // The local weights in the leaf rendering belong to its enclosing
     // unit. Only the two shared cold branches use numbered nodes here.
     let copy = linkage is .AvailableExternally

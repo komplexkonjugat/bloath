@@ -1,5 +1,7 @@
 import CallReplay
+import Oath.BIR.CheckedRoots
 import Checks.Translator
+import Checks.CallCertificates
 
 /- The native tests regenerate both full v33 envelopes and both pairs
    of local tables. The faulty translator changes only a continuation.
@@ -85,48 +87,33 @@ theorem field_fault_checked : checkGraph 2000000 wrongField = true := by
   rw [checkGraph,ok,run]
   rfl
 
-private theorem rise_interprets :
-    riseClaim.Interprets (fun n => decide (n < 2^63)) (fun n => 1+n) := by
-  intro D l n
-  exact ⟨(Conv.root .beta).trans (l.base.bound l.supported (n := n) (.refl _) .i64),
-    (Conv.root .beta).trans (l.base.add (.refl _) (.refl _))⟩
-
-private theorem field_interprets :
-    fieldClaim.Interprets (fun n => decide (n < 2^63)) (fun _ => 1) := by
-  intro D l n
-  exact ⟨(Conv.root .beta).trans (l.base.bound l.supported (n := n) (.refl _) .i64),.root .beta⟩
+open Checks.CallCertificates
 
 theorem rise_fault_refused :
     checkGraph 2000000 missingAdd = true ∧
-    faultMatches riseBIR riseClaim missingAdd (riseRun true) (riseRun false) = true ∧
-    riseClaim.validate riseBIR missingAdd = false ∧
-    ((riseRun false).check Frozen.representation).run (inputs (2^63-1) 0) 2 = .returned (2^63) ∧
-    (∃ p, decode riseBIR = some p ∧
-      Completes p .frozen (inputs (2^63-1) 0) (.trap .overflow (some 8))) ∧
-    ∀ gas g, checkGraph gas g = true → riseClaim.validate riseBIR g = false := by
-  have exec : (decode riseBIR).bind (fun p =>
-      runSteps p .frozen 0 64 (start p (inputs (2^63-1) 0))) = some (.trap .overflow (some 8)) :=
-    by decide +kernel
-  obtain ⟨p,h,r⟩ := Option.bind_eq_some_iff.mp exec
-  have fin := completes (runSteps_sound r)
-  exact ⟨rise_fault_checked,by decide +kernel,by decide +kernel,by decide +kernel,⟨p,h,fin⟩,
-    fun _ _ => riseClaim.refuse_mismatch rise_interprets h (x := 2^63-1)
-      (by decide) fin.1 (by decide)⟩
+    matchesFault riseBIR rise missingAdd (Graph.statements missingAdd) (2^63-1) (2^63) .fault = true ∧
+    validateRecursive rise riseBIR 128 missingAdd = false ∧
+    Stopped riseBIR rise.name (2^63-1) .frozen (.trap 0 (some 8)) ∧
+    ∀ gas g budget, checkGraph gas g = true → validateRecursive rise riseBIR budget g = false := by
+  have seen : Stopped riseBIR rise.name (2^63-1) .frozen (.trap 0 (some 8)) :=
+    observed_stop (steps := 21) (by decide +kernel)
+  refine ⟨rise_fault_checked,by decide +kernel,by decide +kernel,seen,?_⟩
+  intro gas g budget ok
+  obtain ⟨_,_,_,_,d⟩ := checkGraph_sound _ _ ok
+  exact refuse rise_spec (by decide) seen (by nofun) (checked_interface d)
 
 theorem field_fault_refused :
     checkGraph 2000000 wrongField = true ∧
-    faultMatches fieldBIR fieldClaim wrongField (fieldRun true) (fieldRun false) = true ∧
-    fieldClaim.validate fieldBIR wrongField = false ∧
-    ((fieldRun false).check Frozen.representation).run (inputs 5 0) 2 = .returned 1 ∧
-    (∃ p, decode fieldBIR = some p ∧ Completes p .frozen (inputs 5 0) (.normal 2)) ∧
-    ∀ gas g, checkGraph gas g = true → fieldClaim.validate fieldBIR g = false := by
-  have exec : (decode fieldBIR).bind (fun p =>
-      runSteps p .frozen 0 64 (start p (inputs 5 0))) = some (.normal 2) := by decide +kernel
-  obtain ⟨p,h,r⟩ := Option.bind_eq_some_iff.mp exec
-  have fin := completes (runSteps_sound r)
-  exact ⟨field_fault_checked,by decide +kernel,by decide +kernel,by decide +kernel,⟨p,h,fin⟩,
-    fun _ _ => fieldClaim.refuse_mismatch field_interprets h (x := 5)
-      (by decide) fin.1 (by decide)⟩
+    matchesFault fieldBIR field wrongField (Graph.statements wrongField) 5 1 (.returned 2) = true ∧
+    validateRecursive field fieldBIR 128 wrongField = false ∧
+    Stopped fieldBIR field.name 5 .frozen (.word 2) ∧
+    ∀ gas g budget, checkGraph gas g = true → validateRecursive field fieldBIR budget g = false := by
+  have seen : Stopped fieldBIR field.name 5 .frozen (.word 2) :=
+    observed_stop (steps := 28) (by decide +kernel)
+  refine ⟨field_fault_checked,by decide +kernel,by decide +kernel,seen,?_⟩
+  intro gas g budget ok
+  obtain ⟨_,_,_,_,d⟩ := checkGraph_sound _ _ ok
+  exact refuse field_spec (by decide) seen (by nofun) (checked_interface d)
 
 #print axioms rise_fault_checked
 #print axioms rise_fault_refused

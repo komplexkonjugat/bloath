@@ -7,9 +7,27 @@ priv struct Definition {
     declaration: str
     support: Vec<(str,str)>
     weights: Vec<str>
+    attrs: str = ""
 }
 
-priv fn render_definition(unit: compiler.UnitInput, linkage: compiler.IrLinkage = .Hidden)
+// Removing a final trap can strengthen Blood's effect summary. Keep the
+// original attributes on the typed row. No text from an external module
+// is an input here. All other attributes, including inline policy and
+// declaration attributes, still have to match when rendered.
+priv fn retain_effects(mut f: compiler.IrFnDef, stock: str) fails { Problem } {
+    if f.attrs == stock { return }
+    for kind in [compiler.FnMemory.None,.ArgRead,.Reads] {
+        let memory = compiler.render_memory_attrs(kind)
+        if f.attrs == "$stock$memory" || f.attrs == "$stock${memory}willreturn mustprogress " {
+            f.attrs = stock.clone()
+            return
+        }
+    }
+    fail Problem { why: "unexpected LLVM effect attributes" }
+}
+
+priv fn render_definition(unit: compiler.UnitInput, linkage: compiler.IrLinkage = .Hidden,
+                          original: Option<str> = .None)
     -> Definition fails { Problem }
 {
     let bad = Problem { why: "expected a single placed definition with only branch weights" }
@@ -26,6 +44,7 @@ priv fn render_definition(unit: compiler.UnitInput, linkage: compiler.IrLinkage 
     let shard = compiler.ShardAssembly {}
     let header = compiler.shard_finish(shard,cfg) ?? fail bad
     let found = false
+    let attrs = ""
     let support: Vec<(str,str)> = []
     let weights: Vec<str> = []
     for row in mut result.rows {
@@ -34,6 +53,13 @@ priv fn render_definition(unit: compiler.UnitInput, linkage: compiler.IrLinkage 
                !(if leaf { f.linkage is .AvailableExternally }
                  else if unit.internal_call_sites > 0 { linkage is .Internal && f.linkage is .Internal }
                  else { f.linkage is .Hidden }) { fail bad }
+            attrs = f.attrs.clone()
+            if original is .Some(stock) {
+                let conservative = f.clone()
+                retain_effects(mut conservative,stock)?
+                row.def = .Fn { def: move conservative }
+                attrs = stock.clone()
+            }
             if linkage is .Internal && unit.internal_call_sites == 0 { compiler.shard_internal_row(mut row,name) }
             compiler.shard_add_row(mut shard,row) ?? fail bad
             found = true
@@ -54,7 +80,7 @@ priv fn render_definition(unit: compiler.UnitInput, linkage: compiler.IrLinkage 
     let s = compiler.shard_finish(shard,cfg) ?? fail bad
     if !found || !s.starts_with(header) || s.len <= header.len || weights.len() != result.metadata_count+2 { fail bad }
     let declaration = compiler.shard_fn_decl(shard,name) ?? fail bad
-    Definition { text: s[header.len..s.len].clone(), declaration, support, weights }
+    Definition { text: s[header.len..s.len].clone(), declaration, support, weights, attrs }
 }
 
 // A metadata reference must resolve to one complete row in this shard.
@@ -65,27 +91,6 @@ priv fn placed_weight(ir: str, row: str) -> bool {
     let key = row[0..end+3]
     let at = std.text.find(ir,key) ?? return false
     (at == 0 || ir.byte(at-1) == '\n') && ir[at..ir.len].starts_with(row) && std.text.count(ir,key) == 1
-}
-
-priv struct Shards { units: Vec<str>, index: u64, replacement: str }
-
-fn splice(move units: Vec<str>, old: str, next: str) -> Shards fails { Problem } {
-    let bad = Problem { why: "original LLVM definition must match exactly once" }
-    if old == "" || next == "" || old == next { fail bad }
-    let index = units.len()
-    for i in 0..units.len() {
-        let hits = std.text.count(units[i],old)
-        if hits == 0 { continue }
-        if hits != 1 || index != units.len() { fail bad }
-        index = i
-    }
-    if index == units.len() { fail bad }
-    let before = units[index]
-    let start = std.text.find(before,old) ?? fail bad
-    if start != 0 && before.byte(start-1) != '\n' { fail bad }
-    let replacement = before.replace(old,next)
-    if std.text.count(replacement,next) != 1 || replacement.replace(next,old) != before { fail bad }
-    Shards { units: move units, index, replacement }
 }
 
 priv fn ir_text(mut disk: blood.drive_core.Disk, path: str) -> str fails { Problem } {
@@ -175,7 +180,7 @@ priv fn compile_objects(dir: str, units: Vec<str>, cc_path: str, cc: blood.emit.
     let seen = Set.new<str>()
     if !(cc.backend is .Clang) { fail bad }
     let level = blood.emit.emit_backing_spec_from_cc(cc,purpose,false).opt_level
-    // Blood 0.0.27's size tiers key the original shard with the version
+    // Blood 0.0.28's size tiers key the original shard with the version
     // of emit_ir_with_size_attr. This changes ordering in ThinLTO.
     let identity = cc.clone()
     if blood.emit.libllvm_level_is_size(level) { identity.version.push(" s6") }
@@ -235,33 +240,39 @@ priv fn link_release(dir: str, label: str, unit: compiler.UnitInput, ir: str, ob
     b
 }
 
-priv fn replace_definition(move units: Vec<str>, original: compiler.UnitInput, candidate: compiler.UnitInput)
-    -> Shards fails { Problem }
-{
-    let old = render_definition(original)?
-    let next = render_definition(candidate)?
-    if old.declaration != next.declaration || next.support.any(|row| !old.support.contains(row)) {
-        fail Problem { why: "replacement changed the LLVM declaration or needs additional support rows" }
+// The portable export drops locations and has its own file order.
+// Resolve its owner by the complete stock header, then use the project
+// renderer and placement checks for the owner and every attached copy.
+priv fn portable_owner(units: Vec<str>, move pair: UnitEdit) -> (str,str) fails { Problem } {
+    let bad = Problem { why: "missing or ambiguous portable LLVM owner" }
+    pair.original.source = .None
+    pair.replacement.source = .None
+    let text = render_definition(pair.original)?.text
+    let end = std.text.find_byte_in(text,0,text.len,'\n')
+    if end == text.len { fail bad }
+    let header = text[0..end+1]
+    let i = for j in 0..units.len() { if units[j].contains(header) { break j } } else { fail bad }
+    pair.owner = i
+    let edits: Vec<Substitution> = [substitution(pair,units[i])?]
+    let symbols = Map.new<str,u64>()
+    symbols.insert(edits[0].symbol.clone(),0)
+    let after = ""
+    for j in 0..units.len() {
+        let placed = place_shard(units[j],j,symbols,mut edits)?
+        if j == i { after = move placed }
     }
-    let pair = splice(move units,old.text,next.text)?
-    if old.weights != next.weights || old.weights.any(|row| !placed_weight(pair.units[pair.index],row)) {
-        fail Problem { why: "missing or changed LLVM branch weights" }
-    }
-    pair
+    if !edits[0].placed || after == units[i] { fail bad }
+    (units[i].clone(),after)
 }
 
 fn emit_release(dir: str, prog: blood.query.ClosedBundle, emitter: compiler.UnitEmitterId, move d: PreparedUnit,
-                candidate: compiler.UnitInput, mut r: OptRelease, mut files: Vec<OptFile>, mut stage: str)
+                pair: UnitEdit, mut r: OptRelease, mut files: Vec<OptFile>, mut stage: str)
     needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
 {
     let units = baseline(prog,emitter,d,mut r)?
-    let unlocated = d.original.clone()
-    let replacement = candidate.clone()
-    unlocated.source = .None
-    replacement.source = .None
-    let exported = replace_definition(move units,unlocated,replacement)?
-    r.exported_shard_sha256 = sha(exported.units[exported.index])
-    r.replacement_shard_sha256 = sha(exported.replacement)
+    let (old,next) = portable_owner(units,pair.clone())?
+    r.exported_shard_sha256 = sha(old)
+    r.replacement_shard_sha256 = sha(next)
     // Reproduce the release driver's shard order, move specializations
     // and located traps, without a receipt bank. Require a second exact
     // placement of the very same edit in that stock rendering.
@@ -269,33 +280,26 @@ fn emit_release(dir: str, prog: blood.query.ClosedBundle, emitter: compiler.Unit
     let cc_path = d.input.cc_path.clone()
     let cold = try { blood.emit.emit_direct_cold_shards(d.plan,mut d.input,false)? }
         catch { e => fail emission_problem(e) }
-    let ordered: Vec<str> = []
-    let seen = Set.new<str>()
-    for unit in move cold.units {
-        // Stock links each identical empty glue bucket only once.
-        if unit.name.starts_with("glue_shard_") && !seen.insert(unit.ir.clone()) { continue }
-        ordered.push(move unit.ir)
-    }
-    let shards = replace_definition(move ordered,d.original,candidate)?
-    if prog.target == "wasm32-unknown-unknown" {
-        if shards.units[shards.index] != exported.units[exported.index] || shards.replacement != exported.replacement {
-            fail Problem { why: "WASM release definition shard differs from the portable export" }
-        }
-        shards.replacement = move exported.replacement
+    let edits = render_edits([pair.clone()],cold)?
+    let owner = cold.units[pair.owner].ir
+    let unchanged: Vec<Substitution> = []
+    let original = place_definitions(d.plan,cold.clone(),mut unchanged)?
+    let i = for j in 0..original.len() { if original[j] == owner { break j } }
+        else { fail Problem { why: "missing release owner" } }
+    let replacement = place_definitions(d.plan,move cold,mut edits)?
+    if prog.target == "wasm32-unknown-unknown" && (original[i] != old || replacement[i] != next) {
+        fail Problem { why: "WASM release definition shard differs from the portable export" }
     }
     stage = "compile"
     r.cc = cc.version.clone()
     r.flags = cc.flags.clone()
-    shards.units.push(shards.replacement.clone())
-    let objects = compile_objects(dir,shards.units,cc_path,cc)?
-    let extra = objects.files.pop() ?? fail Problem { why: "missing replacement object" }
-    let digest = objects.digests.pop() ?? fail Problem { why: "missing object digest" }
+    let base = "$dir/baseline"
+    std.sys.Fs.create_dir_mode(base,448) ?? fail Problem { why: "cannot stage the baseline" }
+    let objects = compile_objects(base,original,cc_path,cc)?
+    let edited = compile_objects(dir,replacement,cc_path,cc)?
     stage = "link"
-    let i = shards.index
-    let a = link_release(dir,"baseline",d.original,shards.units[i],objects,r.symbol,cc_path,cc,mut files)?
-    objects.files[i] = extra
-    objects.digests[i] = digest
-    let b = link_release(dir,"optimized",candidate,shards.replacement,objects,r.symbol,cc_path,cc,mut files)?
+    let a = link_release(dir,"baseline",pair.original,original[i],objects,r.symbol,cc_path,cc,mut files)?
+    let b = link_release(dir,"optimized",pair.replacement,replacement[i],edited,r.symbol,cc_path,cc,mut files)?
     r.binary_changed = .Some(a.sha256 != b.sha256)
     r.size_delta_bytes = .Some(b.bytes.to_i64()-a.bytes.to_i64())
     r.baseline = .Some(move a)

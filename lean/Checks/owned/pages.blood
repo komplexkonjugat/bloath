@@ -1,0 +1,8 @@
+namespace demo
+
+// Two rounded arrays force the emitted frame across two probe pages.
+pub fn cells(n: i64) -> i64 {
+    let a = [3u8; 4097]
+    a[n.to_u64()] = 42u8
+    a[4096].to_i64()
+}

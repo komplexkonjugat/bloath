@@ -1,0 +1,4 @@
+Package {
+    name: "padded"
+    ffi: Ffi { symbols: ["mark200", "pack625000"] }
+}

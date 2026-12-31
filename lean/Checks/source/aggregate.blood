@@ -1,0 +1,60 @@
+namespace aggregate
+
+pub struct Inner { x: u32, y: u32 }
+pub struct Outer { tag: u8, inner: Inner, z: u32 }
+pub enum Color { Red, Green, Blue }
+
+pub fn vec_u32_safe(x: u32) -> u32 {
+    let a = Vec.filled(4, 0u32)
+    a[2] = x ^ 7u32
+    a[2]
+}
+
+pub fn vec_write_self(x: u8) -> u8 {
+    let a = Vec.filled(2, x)
+    a[1] = a[0] | 4u8
+    a[1]
+}
+
+pub fn nested_struct(a: u32, b: u32) -> u32 {
+    let o = Outer { tag: 1, inner: Inner { x: a, y: b }, z: 9 }
+    o.inner.x ^ o.inner.y ^ o.z
+}
+
+pub fn enum_param_and_local_is(e: Color) -> bool {
+    let local: Color = .Blue
+    if e is .Red { return local is .Blue }
+    false
+}
+
+pub fn enum_is_twice(e: Color) -> u32 {
+    if e is .Red { return 11 }
+    if e is .Green { return 22 }
+    33
+}
+
+pub fn enum_two_is(a: Color, b: Color) -> u32 {
+    if a is .Blue { return 9 }
+    if b is .Red { return 7 }
+    5
+}
+
+pub fn view_fixed(xs: view [u8; 8], i: u64) -> u8 {
+    if i < xs.len { return xs[i] }
+    0
+}
+
+pub fn mini_sieve(n: u64, i: u64) -> u8 {
+    let a = [0u8; 64]
+    let p = 2u64
+    while p < n {
+        let j = p.wrapping_add(p)
+        while j < n {
+            let k = j & 63
+            a[k] = a[k] | 1u8
+            j = j.wrapping_add(p)
+        }
+        p = p + 1
+    }
+    a[i & 63]
+}

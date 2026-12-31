@@ -11,11 +11,8 @@ struct TotalView {
     leaf: Option<LeafGoals> = .None
 }
 
-fn total_view(p: Program, t: Trace, l: DirectLibrary, key: str) -> TotalView fails { Problem } {
-    if !p.views || p.leaves.len() > 1 || p.sources.len() != p.leaves.len()+1 ||
-        !(p.contract_policy() is .Source) {
-        fail Problem { why: "expected a read-only entry with at most one scalar leaf" }
-    }
+priv fn total_inputs(p: Program, t: Trace, key: str) -> TotalView fails { Problem } {
+    bind_spec(.Total,p,t)?
     let types: Vec<ViewType> = []
     let witness: Vec<ViewArg> = []
     let remaining = compiler.MAX_SEQUENCE_ITEMS
@@ -31,9 +28,13 @@ fn total_view(p: Program, t: Trace, l: DirectLibrary, key: str) -> TotalView fai
         witness.push(move arg)
     }
     t.validate_args(witness)?
-    let leaf: Option<LeafGoals> = .None
-    if p.leaves.len() == 1 { leaf = .Some(leaf_goals(p.leaf(p.leaves[0].id)?,l.parts[0])?) }
-    TotalView { types, witness, key: key.clone(), leaf }
+    TotalView { types, witness, key: key.clone() }
+}
+
+fn total_view(p: Program, t: Trace, l: DirectLibrary, key: str) -> TotalView fails { Problem } {
+    let a = total_inputs(p,t,key)?
+    if p.leaves.len() == 1 { a.leaf = .Some(leaf_goals(p.leaf(p.leaves[0].id)?,l.parts[0])?) }
+    a
 }
 
 fn TotalView.roots(a: TotalView, l: DirectLibrary, t: Trace, code: Option<u32> = .None) -> Roots fails { Problem } {
@@ -80,27 +81,73 @@ fn TotalView.check(a: TotalView, l: DirectLibrary, t: Trace, graph: Vec<oath.cor
     } else { l.check(graph,roots)? }
 }
 
-fn total_key(p: Program) -> [u8;32] {
-    std.crypto.sha256(blood.codec.pack(("oath.views.total.v1",implementation(p))).view_of())
-}
-
 fn TotalView.verify(a: TotalView, p: Program, l: DirectLibrary, t: Trace, graph: Vec<oath.core.Segment>)
     -> oath.core.GraphUsage fails { Problem }
 {
     a.check(l,t,graph)?
     let cost = checked_graph(graph)?
-    if a.leaf is .Some(leaf) { confirm_return(p.leaf(p.leaves[0].id)?,leaf.body,[0,1])? }
-    if !(observe_library(p,t,a.witness)? is .Normal) { fail Problem { why: "invalid view admission witness" } }
+    confirm_view(p,t,a.witness,a.leaf)?
     cost
 }
 
-fn run_total(p: Program, opt: Options, mut r: Report) -> Option<(Verdict,Vec<oath.core.Segment>)> needs { std.sys.Fs } fails { Problem } {
+// A bare totality claim has only a representation premise. The OCV3
+// point must prove that premise and reproduce a trap. It cannot supply
+// an expected answer in place of a mathematical specification.
+priv fn total_counter(p: Program, opt: Options, src: Option<str>, mut r: Report)
+    -> (Verdict,Vec<oath.core.Segment>) needs { std.sys.Fs } fails { Problem }
+{
+    let t = trace(p)?
+    let a = total_inputs(p,t,std.enc.base32_str(total_key(r.implementation),.StandardNoPad))?
+    let result = if t.result_width == 32 { ViewType.U32 } else { ViewType.U64 }
+    let supplied: Option<ViewHeader> = .None
+    let e = Artifact { frames: oath.proof.GraphFrames {} }
+    let graph: Vec<oath.core.Segment> = []
+    let x = if src is .Some(path) {
+        let bytes = std.sys.Fs.read_regular_bounded(path,oath.proof.GRAPH_BYTES)
+            ?? fail Problem { why: "cannot read bounded OCV3 evidence at $path" }
+        let (h,point,artifact) = decode_typed_counter(bytes.view_of(),a.types,result)?
+        if point.expected is .Some { fail Problem { why: "expected a totality trap" } }
+        supplied = .Some(move h)
+        e = move artifact
+        graph = e.decode()?
+        move point
+    } else { discover_views(p,t,a.witness,PointSearch {},opt.budget)? }
+    t.validate_args(x.args)?
+    let l = direct_library(p.base,graph,.Views)?
+    if src is .None { x = shrink_views(p,t,move x,a.key,.Bare(l.clone()))? }
+    let roots = total_point_roots(l,a.key,x.args)?
+    if src is .None {
+        e = point_artifact(l.parts,l.tree(),roots,.None)?
+        graph = e.decode()?
+    }
+    l.check(graph,roots)?
+    let cost = checked_graph(graph)?
+    let (h,v) = view_observation(p,t,r.subject,result,x)?
+    if supplied is .Some(record) && record != h { fail Problem { why: "OCV3 binding or observation differs from replay" } }
+    e.ocv = view_counter_bytes(h,x.args,e)?
+    r.structured = .Some(view_witness(x.args))
+    let meter = Meter { enabled: opt.costs }
+    record_graph(e,graph,cost,opt,src,mut r,mut meter)?
+    r.costs = cost_report(move meter)
+    (.Refuted(move v),move graph)
+}
+
+fn run_total(p: Program, request: Options, mut r: Report) -> Option<(Verdict,Vec<oath.core.Segment>)> needs { std.sys.Fs } fails { Problem } {
+    let opt = request.clone()
+    let path = opt.attachment.clone()
+    if opt.evidence is .None && !opt.refute && path is .None {
+        path = sibling(opt.file,p)?
+        if path is .Some(file) { opt.bind_sibling(p,file,.Some(.Views))? }
+    }
     r.mode = "total"
     r.evidence_format = LINKED_GRAPH
     r.implementation = implementation(p)
-    let key = total_key(p)
+    let key = total_key(r.implementation)
     r.subject = std.enc.hex_str(key)
-    let src = frozen_input(opt,r.subject)?
+    let src = graph_input(opt,r.subject)?
+    if opt.refute || src is .Some(file) && file.ends_with(".ocv") {
+        return .Some(total_counter(p,opt,src,mut r)?)
+    }
     let e = Artifact { frames: oath.proof.GraphFrames {} }
     let graph: Vec<oath.core.Segment> = []
     if src is .Some(file) { e = read_artifact(file)?; graph = e.decode()? }
@@ -118,8 +165,6 @@ fn run_total(p: Program, opt: Options, mut r: Report) -> Option<(Verdict,Vec<oat
     if opt.obligations { return .None }
     let meter = Meter { enabled: opt.costs }
     if src is .None {
-        let path = opt.attachment.clone()
-        if path is .None { path = sibling(opt.file,p)? }
         let file = path ?? fail Problem { why: "a read-only view needs an attached proof; use --dump-obligations" }
         e = l.attach(file,roots,mut meter)?
         graph = e.decode()?

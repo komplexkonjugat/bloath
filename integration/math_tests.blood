@@ -4,7 +4,7 @@ namespace integration
 
 @timeout(secs: 120)
 test "mathematics checks and replays against source and standalone statements" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-math")?
     let dir = temp.path()
     defer std.r#test.TempDir.close_quiet(move temp)
@@ -47,7 +47,7 @@ test "mathematics checks and replays against source and standalone statements" p
 
 @timeout(secs: 120)
 test "imports end at file boundaries even when replay skips theorem bodies" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-import")?
     let dir = temp.path()
     defer std.r#test.TempDir.close_quiet(move temp)
@@ -72,7 +72,7 @@ test "imports end at file boundaries even when replay skips theorem bodies" prov
 }
 
 test "incomplete goals offer local evidence and cannot produce a certificate" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-goals")?
     let dir = temp.path()
     defer std.r#test.TempDir.close_quiet(move temp)
@@ -93,7 +93,7 @@ test "incomplete goals offer local evidence and cannot produce a certificate" pr
 priv struct GoalCase { source: str, expected: str, assumptions: Vec<(str,str)> }
 
 test "goals JSON reports exact branch, aliases, induction hypothesis and rewritten goal" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-context")?
     let dir = temp.path()
     defer std.r#test.TempDir.close_quiet(move temp)
@@ -126,7 +126,7 @@ test "goals JSON reports exact branch, aliases, induction hypothesis and rewritt
 }
 
 test "duplicate and diamond imports share definitions and retain UTF-8 error locations" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
     let temp = std.r#test.TempDir.with_prefix("oath-diamond")?
     let dir = temp.path()
     defer std.r#test.TempDir.close_quiet(move temp)

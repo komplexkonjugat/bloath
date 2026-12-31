@@ -72,5 +72,6 @@ test "word decoding rejects signed or wrapping shifts and malformed narrowing" p
             }
         }
         assert edited && (try trace(q)) is .Err
+        assert (try trace_link(q,q.module)) is .Err
     }
 }

@@ -147,12 +147,14 @@ test "project branch metadata uses interned shard ids and preserves all other re
     let after = before.clone()
     after.text = owner.replace("  call void @check()\n","")
     let edit = Substitution { symbol: "@cut", owner: 0 }
-    for i in 0..4 {
+    for i in 0..6 {
         let changed = after.clone()
         if i == 0 { changed.weights[0] = weight.replace("99","98") }
         if i == 1 { changed.text = changed.text.replace("hidden","internal") }
         if i == 2 { changed.declaration.push(" nounwind") }
         if i == 3 { changed.support.push(("@new","declare void @new()\n")) }
+        if i == 4 { changed.text = changed.text.replace("@cut() {","@cut() nofree nosync memory(argmem: read) willreturn mustprogress {") }
+        if i == 5 { changed.declaration.push(" memory(none) willreturn mustprogress") }
         assert (try edit.add_form(before.clone(),move changed,.Hidden)) is .Err
     }
     assert edit.forms.len() == 0

@@ -9,7 +9,7 @@ struct Context {
     facts: Vec<Fact> = []
     depth: u64
     wide: Option<(u32,u32)> = .None
-    scan: Option<ScanFacts> = .None
+    visit: Option<VisitFacts> = .None
 }
 
 fn Context.get(c: Context, condition: u32, yes: bool) -> Option<u32> {
@@ -21,7 +21,7 @@ fn Context.get(c: Context, condition: u32, yes: bool) -> Option<u32> {
 
 fn Context.add(mut c: Context, mut g: Tree, condition: u32, yes: bool, proof: u32) {
     c.facts.push(Fact { condition, yes, proof })
-    if c.scan is .Some(s) && yes && condition == s.inside {
+    if c.visit is .Some(s) && yes && condition == s.inside {
         let small = reflexive(mut g,true)
         let fits = g.call("index_increment",[s.n,s.i,proof,small])
         c.facts.push(Fact { condition: s.fits, yes, proof: fits })
@@ -402,7 +402,6 @@ priv fn contract_proof(mut g: Tree, c: Context, body: u32, n: u32, mut budget: u
 }
 
 priv fn result_proof(mut g: Tree, c: Context, post: u32, n: u32, mut budget: u64) -> u32 fails { Problem } {
-    if c.scan is .Some(s) { return s.finish(mut g,c,n)? }
     if g.nodes[post.to_u64()] is .Lam { body, .. } { return contract_proof(mut g,c,body,n,mut budget)? }
     if g.args(post,"AnyValue",0) is .Some { return g.call("any_value",[n]) }
     let a = g.args(post,"Mean",2) ?? fail Problem { why: "unsupported result predicate" }
@@ -422,24 +421,27 @@ priv fn solve(mut g: Tree, c: Context, d: u32, post: u32, run: u32, mut budget: 
 {
     if depth >= 128 || budget == 0 { fail Problem { why: "proof search budget exhausted" } }
     budget -= 1
-    if c.scan is .Some(s) && g.nodes[run.to_u64()] is .App { callee, argument } && callee == s.k {
+    if c.visit is .Some(s) && g.nodes[run.to_u64()] is .App { callee, argument } && callee == s.k {
         return s.resume(mut g,c,argument)?
     }
     if g.args(run,"returned",1) is .Some(a) {
+        if c.visit is .Some(s) { return s.finish(mut g,c,post,a[0],mut budget)? }
         let h = establish(mut g,c,d,true,mut budget) ?? fail Problem { why: "unproved return domain" }
         let p = result_proof(mut g,c,post,a[0],mut budget)?
         return g.call("done",[d,post,a[0],h,p])
     }
-    if g.args(run,"denied",0) is .Some {
+    if c.visit is .None && g.args(run,"denied",0) is .Some {
         let h = establish(mut g,c,d,false,mut budget) ?? fail Problem { why: "unproved exclusion or vacuous precondition" }
         return g.call("rejected",[d,post,h])
     }
     if g.args(run,"guard",2) is .Some(a) {
         let h = establish(mut g,c,a[0],true,mut budget) ?? fail Problem { why: "unproved arithmetic or bounds guard" }
         let p = solve(mut g,c,d,post,a[1],mut budget,depth+1)?
+        if c.visit is .Some { return g.call("visit_guard",[post,a[0],a[1],h,p]) }
         return g.call("safe_guard",[d,post,a[0],a[1],h,p])
     }
     let a = g.args(run,"branch",3) ?? fail Problem { why: "unproved fault path" }
+    if c.visit is .Some { return visit_split(mut g,c,d,post,a,mut budget,depth)? }
     for yes in [true,false] {
         if establish(mut g,c,a[0],yes,mut budget) is .Some(h) {
             let arm = if yes { a[1] } else { a[2] }
@@ -482,8 +484,8 @@ priv fn derive(mut g: Tree, o: Obligation, limit: u64) -> oath.core.Terms fails 
 fn produce(goals: Goals, t: Trace, mut proofs: Vec<oath.core.Terms>, limit: u64) fails { Problem } {
     let g = goals.tree.clone()
     let truth = reflexive(mut g,true)
-    if goals.step is .Some(body) {
-        scan_proofs(mut g,goals.entry,body,mut proofs,limit)?
+    if t.flags() {
+        proofs.push(visit_proof(mut g,goals.entry,limit)?)
     } else if goals.general is .Some(o) {
         proofs.push(derive(mut g,o,limit)?)
         let w = g.num(t.values[0].width)
@@ -495,7 +497,7 @@ fn produce(goals: Goals, t: Trace, mut proofs: Vec<oath.core.Terms>, limit: u64)
     let live = goals.live
     let args: Vec<u32> = [live.inputs[i] for i in 0..t.inputs if t.values[i].width != 0]
     for i in 0..t.inputs {
-        if t.values[i].width < 8 { continue }
+        if t.values[i].width < 8 && !t.flags() { continue }
         let w = g.num(t.values[i].width)
         let n = goals.policy.witness[i]
         if n == 0 { args.push(g.call("zero_fits",[w])) }
@@ -509,6 +511,7 @@ fn produce(goals: Goals, t: Trace, mut proofs: Vec<oath.core.Terms>, limit: u64)
     }
     let label = goals.spec.entries[goals.spec.entries.len()-2].name
     let ok = g.call(label,args)
-    let admission = g.call("admission",[live.domain,live.post,live.run,ok,truth])
+    let admission = if t.fueled() { exact_pair(mut g,live,ok,true) }
+        else { g.call("admission",[live.domain,live.post,live.run,ok,truth]) }
     proofs.push(g.close(admission)?)
 }
