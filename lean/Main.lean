@@ -43,28 +43,32 @@ private def replay (ocs ocp : String) (fuel : Nat) : IO UInt32 := do
   let evidence ← Frame.readFile ocp
   match Frame.decode spec evidence with
   | .error msg =>
-    IO.eprintln s!"REJECTED (frame): {msg}"
+    IO.eprintln s!"REJECTED (frame): {ReplayCheck.frameError fuel msg}"
     return 1
   | .ok (m,ps) =>
-    if checkModule fuel m ps then
+    match ReplayCheck.runModule fuel m ps with
+    | .ok _ =>
       IO.println s!"CHECKED {ocs}: {m.length} declarations, {ps.length} opaque proofs"
       return 0
-    IO.eprintln "REJECTED (checker): ill-formed, type mismatch or exhausted budget"
-    return 1
+    | .error d =>
+      IO.eprintln s!"REJECTED (checker): {d.render}"
+      return 1
 
 private def replayGraph (ogs ogp : String) (fuel : Nat) : IO UInt32 := do
   let (s,p) ← Frame.graphFiles ogs ogp
   match Frame.decodeGraph s p with
   | .error msg =>
-    IO.eprintln s!"REJECTED (frame): {msg}"
+    IO.eprintln s!"REJECTED (frame): {ReplayCheck.frameError fuel msg}"
     return 1
   | .ok g =>
-    if checkGraph fuel g then
+    match ReplayCheck.runGraph fuel g with
+    | .ok _ =>
       let count := (g.map (·.spec.length)).sum
       IO.println s!"CHECKED {ogs}: {g.length} modules, {count} declarations"
       return 0
-    IO.eprintln "REJECTED (checker): ill-formed graph, type mismatch or exhausted budget"
-    return 1
+    | .error d =>
+      IO.eprintln s!"REJECTED (checker): {d.render}"
+      return 1
 
 /- Independently selected directories. Each contains selection, toolchain,
    source.0 ... source.N, original.bir, edited.bir, batch, release.bir,
@@ -83,11 +87,8 @@ private def graph : Reader where
   referenceHash := BIR.Pin.referenceHash
   decode statements proof := do
     let .ok g := Frame.decodeGraph (raw statements) (raw proof) | none
-    if h : checkGraph Graph.maxFuel g = true then
-      return ⟨g,g.statements,by
-        obtain ⟨_,_,_,_,d⟩ := checkGraph_sound _ _ h
-        exact ⟨_,BIR.checked_interface d⟩⟩
-    else none
+    let .ok checked := BIR.Validate.checkedGraph g | none
+    return ⟨g,g.statements,checked.down⟩
 
 private def regular (path : System.FilePath) (limit := Frame.maxBytes) : IO ByteArray := do
   unless (← path.symlinkMetadata).type == .file do throw (IO.userError s!"expected file: {path}")
@@ -300,11 +301,8 @@ private def graph : Reader where
   referenceHash := BIR.Pin.referenceHash
   decode statements proof := do
     let .ok g := Frame.decodeGraph (raw statements) (raw proof) | none
-    if h : checkGraph Graph.maxFuel g then
-      return ⟨g,g.statements,by
-        obtain ⟨_,_,_,_,d⟩ := checkGraph_sound _ _ h
-        exact ⟨_,BIR.checked_interface d⟩⟩
-    else none
+    let .ok checked := BIR.Validate.checkedGraph g | none
+    return ⟨g,g.statements,checked.down⟩
 
 private def regular (path : System.FilePath) (limit := Frame.maxBytes) : IO ByteArray := do
   unless (← path.symlinkMetadata).type == .file do throw (IO.userError s!"expected file: {path}")

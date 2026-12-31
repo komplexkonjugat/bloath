@@ -220,6 +220,54 @@ private def fuelLimits : IO Unit := do
   require "Lean 16000001 aggregate" (Graph.admissible over && !checkGraph Graph.maxFuel over)
   require "Lean oversized graph fuel" (!checkGraph 16000001 [leaf "n"])
 
+-- Each transparent definition performs a beta step and a primitive
+-- reduction. Returning the previous definition is sequential; demanding
+-- it as a scrutinee instead nests the same number of head traversals.
+private def headChain (nested : Bool) (proof : Node) : Graph :=
+  let b := con .bool
+  let elim := con .boolElim ⋆ lam b b
+  let branch := if nested then elim ⋆ con .yes ⋆ con .no ⋆ ♯0
+                else elim ⋆ ♯0 ⋆ con .no ⋆ con .yes
+  let ds := (List.range (maxDepth+1)).map fun i =>
+    let arg := if i == 0 then con .yes else glob i
+    Declaration.mk s!"d{i}" [.con .bool] (some (emit (lam b branch ⋆ arg) #[]).toList)
+  let A := con .boolElim1 ⋆ lam b (univ 0) ⋆ con .nat ⋆ b ⋆ glob ds.length
+  let goal := Declaration.mk "use" (emit A #[]).toList none
+  [leaf "n",⟨[0],ds ++ [goal],[[proof]]⟩]
+
+private def diagnostics (r : Runner) : IO Unit := do
+  let flat := headChain false (.con .zero)
+  let .ok receipt := ReplayCheck.runGraph Graph.maxFuel flat | throw (IO.userError "head chain")
+  let cost := Graph.maxFuel - receipt.remaining
+  let .ok tight := ReplayCheck.runGraph cost flat | throw (IO.userError "exact head fuel")
+  require "exact head fuel" (tight.remaining == 0)
+  let write := fun g => do
+    let (a,b) := encodeGraph g
+    let s := r.dir / "chain.ogs"
+    let p := r.dir / "chain.ogp"
+    IO.FS.writeBinFile s a
+    IO.FS.writeBinFile p b
+    return #["--dag",s.toString,p.toString]
+  if let some (lean,blood) := r.executables then
+    let args ← write flat
+    let a ← IO.Process.output {cmd := lean,args := args ++ #["--fuel",toString cost]}
+    let b ← IO.Process.output {cmd := blood,args := #["proof","replay"] ++ args}
+    require s!"sequential heads: {a.stderr} {b.stdout}" (a.exitCode == 0 && b.exitCode == 0)
+  for (g,fuel,reason,stage) in [(flat,cost-1,"fuel_exhausted","weak"),
+      (headChain true (.con .zero),Graph.maxFuel,"depth_limit","weak"),
+      (headChain false (.con .yes),Graph.maxFuel,"type_mismatch","result"),
+      (headChain false (.glob (maxDepth+2)),Graph.maxFuel,"malformed","proof")] do
+    let .error d := ReplayCheck.runGraph fuel g | throw (IO.userError s!"expected {reason}")
+    let location := s!"module=1 declaration={maxDepth+1} name=use slot={maxDepth+2}"
+    require s!"{reason}: {d.render}" (d.render.startsWith s!"category={reason} stage={stage} {location} " &&
+      d.before < d.allowance && d.stop.remaining < d.before &&
+      (d.stop.remaining == 0) == (reason == "fuel_exhausted"))
+    if let some (lean,_) := r.executables then
+      let args ← write g
+      let out ← IO.Process.output {cmd := lean,args := args ++ #["--fuel",toString fuel]}
+      require s!"{reason}: {out.stderr}" (out.exitCode == 1 &&
+        out.stderr == s!"REJECTED (checker): {d.render}\n")
+
 -- Exercise the same cases with the independent module and graph writers.
 -- A well-framed false claim must reach the checker on both paths.
 private def frameVerdicts (r : Runner) : IO Unit := do
@@ -249,6 +297,7 @@ def graphTests (r : Runner) : IO Unit := do
   opacity r
   limits r
   fuelLimits
+  diagnostics r
   IO.println "Checked modular framing, reachability, slot permutations, opaque replacement and graph limits"
 
 def graphFuel (r : Runner) (name : String) (g : Graph) (cost : Nat)
@@ -260,7 +309,9 @@ def graphFuel (r : Runner) (name : String) (g : Graph) (cost : Nat)
     for (fuel,code) in [(cost,0),(cost-1,1)] do
       let out ← IO.Process.output {cmd := lean, args := #["--dag",s.toString,p.toString,"--fuel",toString fuel]}
       require s!"{name}: CLI fuel {fuel}" (out.exitCode == code &&
-        (if code == 0 then out.stdout.startsWith "CHECKED" else out.stderr.startsWith "REJECTED (checker)"))
+        (if code == 0 then out.stdout.startsWith "CHECKED"
+         else out.stderr.startsWith "REJECTED (checker): category=fuel_exhausted " &&
+           out.stderr.contains " remaining=0 "))
 
 def graphCorpus (r : Runner) (dir : System.FilePath) : IO Unit := do
   for (name,count,cost) in [("unsigned",6,118376),("mergesort",8,219544),("index",22,895940),
