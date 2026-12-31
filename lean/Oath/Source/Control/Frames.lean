@@ -115,6 +115,13 @@ def independent (cell : Nat) : Value → Bool
   | .arg _ i => decide (i ≠ cell)
   | .app _ a b => independent cell a && independent cell b
 
+def independentShared (cell : Nat) := Value.shared (independent cell)
+  (fun _ _ _ a b => a && b) (fun _ _ _ => rfl)
+
+@[csimp] theorem independent_shared : independent = independentShared := by
+  funext cell
+  exact Value.shared_eq ..
+
 -- On return never reuse an equality mentioning the old result cell.
 def resume (s : Store) (dst cell : Nat) (ty : TypeOf) : Store :=
   let forget := fun j => (s.get j).filter (independent cell)

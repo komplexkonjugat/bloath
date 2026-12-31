@@ -115,6 +115,15 @@ theorem Lane.agrees {op : Lane} {s : State} {t : Simd} (valid : op.valid t = tru
     | cons h tail =>
       exact Simd.reduce_iff.mpr ⟨valid,h,tail,Simd.read_iff.mpr ⟨aRead,shape⟩,rfl⟩
 
+theorem shift_safe (ok : shift op b = true) (x : Env) (a : Nat) :
+    ∃ t k v, op = Scalar.Op.checked t k ∧
+      Scalar.arithmetic t k a (number (b.read x)) = .ok v := by
+  cases op with
+  | checked t k =>
+    cases k <;> cases b <;> try contradiction
+    all_goals exact ⟨_,_,_,rfl,ite_eq_left (of_decide_eq_true ok).2.2⟩
+  | _ => contradiction
+
 -- Use the checked scalar operation theorem, with both operands read
 -- from the current environment. No compiler proof annotation is assumed.
 theorem int_step {op : Scalar.Op} (left : operand s op.input.width i = some a)

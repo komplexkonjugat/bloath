@@ -2372,14 +2372,27 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.Source.Scalar.Intervals.valid
 #print axioms Oath.Source.Scalar.Intervals.basic_sound
 #print axioms Oath.Source.Scalar.Intervals.refine_sound
+#print axioms Oath.Source.Linked.count_eq
+#print axioms Oath.Source.Linked.rows_eq
+#print axioms Oath.Source.Linked.decoded
+#print axioms Oath.Source.Linked.batch_eq
+#print axioms Oath.Source.Scalar.Value.same_eq
+#print axioms Oath.Source.Scalar.Value.shared_eq
+#print axioms Oath.Source.Scalar.Value.mark_shared
+#print axioms Oath.Source.Scalar.Value.collect_shared
+#print axioms Oath.Source.Scalar.Value.eval_shared
+#print axioms Oath.Source.Scalar.Tree.eval_shared
+#print axioms Oath.Source.Scalar.Intervals.below_shared
 #print axioms Oath.Source.Scalar.Intervals.below_sound
 #print axioms Oath.Source.Scalar.Intervals.ordered_sound
 #print axioms Oath.Source.Scalar.Intervals.estimate_sound
 #print axioms Oath.Source.Scalar.Intervals.result_sound
+#print axioms Oath.Source.Scalar.Intervals.interval_shared
 #print axioms Oath.Source.Scalar.Intervals.interval_sound
 #print axioms Oath.Source.Scalar.Intervals.allows_sound
 #print axioms Oath.Source.Scalar.permutation
 #print axioms Oath.Source.Scalar.first_error
+#print axioms Oath.Source.Scalar.Operand.combined
 #print axioms Oath.Source.Scalar.short_circuit
 #print axioms Oath.Source.Scalar.admission
 #print axioms Oath.Source.Scalar.arithmetic_agrees
@@ -2408,6 +2421,7 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.Source.Scalar.layout_entry
 #print axioms Oath.Source.Scalar.checked
 #print axioms Oath.Source.Control.attribution
+#print axioms Oath.Source.Control.independent_shared
 #print axioms Oath.Source.Control.preserved
 #print axioms Oath.Source.Control.keep_sound
 #print axioms Oath.Source.Control.rewind_sound
@@ -2466,6 +2480,8 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.Source.Numeric.Lane.typed
 #print axioms Oath.Source.Numeric.Lane.agrees
 #print axioms Oath.Source.Numeric.int_step
+#print axioms Oath.Source.Numeric.shift_safe
+#print axioms Oath.Source.Numeric.shift_step
 #print axioms Oath.Source.Numeric.Sim.every_stop
 #print axioms Oath.Source.Numeric.Sim.before
 #print axioms Oath.Source.Numeric.Sim.choose
@@ -2564,6 +2580,7 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.Source.Compose.Memory.reverse
 #print axioms Oath.Source.Compose.Memory.divergence
 #print axioms Oath.Source.Compose.Memory.aggregate
+#print axioms Oath.Source.Compose.Indexed.value_shared
 #print axioms Oath.Source.Compose.Indexed.maintains_sound
 #print axioms Oath.Source.Compose.Indexed.transfer
 #print axioms Oath.Source.Compose.Indexed.forced_sound
@@ -2590,6 +2607,7 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.Source.Compose.aggregate_divergence
 #print axioms Oath.Source.Compose.refinement
 #print axioms Oath.Source.Compose.sound
+#print axioms Oath.Source.Compose.words_checked
 #print axioms Oath.Source.Compose.step_iff
 #print axioms Oath.Source.Compose.paths
 #print axioms Oath.Source.Compose.termination
@@ -3149,6 +3167,10 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.X64.Replay.shared
 #print axioms Oath.X64.Replay.authorized
 #print axioms Oath.X64.Replay.validated
+#print axioms Oath.X64.LLVM.sameExpr_eq
+#print axioms Oath.X64.Replay.sameExpr_eq
+#print axioms Oath.X64.Replay.fast_shared
+#print axioms Oath.X64.Replay.check_shared
 #print axioms Oath.X64.Replay.binding
 #print axioms Oath.X64.Replay.substituted
 #print axioms Oath.X64.Replay.bad_index
@@ -3314,6 +3336,7 @@ run_cmd
       origin == `Checks.X64Decode ||
       origin == `Checks.X64Machine ||
       origin == `Checks.X64Vector ||
+      origin == `Oath.Sharing ||
       (`Oath.Source).isPrefixOf origin ||
       origin == `Checks.X64ABI ||
       origin == `Checks.X64Structural ||

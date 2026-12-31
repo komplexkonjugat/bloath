@@ -190,4 +190,30 @@ theorem sound : Ground.Upon (Ground.Accepted stage) Original := by
   obtain ⟨m,plan,decode,binds,yes⟩ := checked (accepted.mp ok)
   exact ⟨m,plan,decode,binds,refinement binds yes⟩
 
+-- Both standalone consumers use the numbered reading for scalar plans.
+-- A list of word widths supplies no Defined premise for aggregate memory.
+def wordPlan (ws : List Nat) : Plan → Bool
+  | .scalar _ _ d | .control d => decide (d.body.params.map (·.ty.width) = ws)
+  | .numeric f _ => f.params.all (·.ty.scalar) && decide (f.params.map (·.ty.width) = ws)
+  | .aggregate .. | .indexed .. => false
+
+def checkWords (s : Selection) (wire : Bytes) (ws : List Nat) : Bool :=
+  (decodeModule wire).any fun m =>
+    routes.any fun r => (r matches .scalar | .control | .numeric) &&
+      (recover s m r).any fun p => wordPlan ws p && validates m p
+
+-- Select the ABI and prove refinement with the very same recovered plan.
+theorem words_checked (ok : checkWords s wire ws = true) (read : decodeModule wire = some m) :
+    stage s wire [] = true ∧
+      ∃ p, Binds s m p ∧ Refines m p m.image.code ∧ wordPlan ws p = true := by
+  unfold checkWords at ok
+  rw [read,Option.any_some] at ok
+  obtain ⟨r,mem,hit⟩ := List.any_eq_true.mp ok
+  obtain ⟨p,found,pass⟩ := (Option.any_eq_true ..).mp (Bool.and_eq_true_iff.mp hit).2
+  obtain ⟨abi,valid⟩ := Bool.and_eq_true_iff.mp pass
+  have binds : Binds s m p := ⟨r,found⟩
+  refine ⟨?_,p,binds,refinement binds valid,abi⟩
+  exact Bool.and_eq_true_iff.mpr ⟨rfl,(Option.any_eq_true ..).mpr ⟨m,read,
+    List.any_eq_true.mpr ⟨r,mem,(Option.any_eq_true ..).mpr ⟨p,found,valid⟩⟩⟩⟩
+
 end Oath.Source.Compose

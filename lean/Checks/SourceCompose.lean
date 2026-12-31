@@ -81,6 +81,77 @@ private def target (p : Code) : Nat → Config → Option Result
   | n+1,i@(.run ..,_) => target p n (Oath.Source.Control.advance p i)
   | _,_ => none
 
+-- Twelve consecutive assignments reuse the preceding word on both sides.
+-- Exercise the two source readings and the exact operand of the last add.
+private def sharedWord : IO Unit := do
+  let s ← direct "Checks/source/fold_bits.blood" "example" "fold_bits"
+  let wire ← faultBytes "source/fold_bits"
+  let m ← validate "shared word" s .scalar wire
+  let some (.scalar f _ d) := recover s m .scalar | throw (IO.userError "shared source")
+  require "shared word entry" (Oath.Source.Scalar.check s wire && Oath.Source.Control.check s wire &&
+    (recover s m .control).any (validates m) && checkWords s wire [64] && !checkWords s wire [32])
+  let x := fun (_ : Nat) => 0x8200071900021203
+  let expected := 0x080e161e0000001e
+  for mode in [Oath.BIR.Mode.contract,.frozen] do
+    let mut state := Oath.Source.Control.State.run d.fn x [] [] d.body.body
+    for _ in [:128] do
+      let some next := Oath.Source.Control.step d.db mode state | break
+      state := next
+    let .stop (.returned word) := state | throw (IO.userError "shared control result")
+    let start := Oath.Source.Scalar.entry m.entry f x {memory := .empty,mode}
+    require "shared word observations" (word == expected && f.eval mode x == some (.returned expected) &&
+      target m.image.code 128 start == some (.word expected))
+  -- r87 is the shifted result, r86 its unshifted input. Both are live u64s.
+  let some i := fetch m.image.code ⟨m.entry,0,101⟩ | throw (IO.userError "missing add")
+  let .guard (.arithmetic dst t .add a 87) .proved := i.action | throw (IO.userError "expected r87")
+  require "encoded add operand" (wire[i.stop-1]? == some 87)
+  let bad := wire.set (i.stop-1) (87 ^^^ 1)
+  changed "shared operand" s m bad 0 101 (.guard (.arithmetic dst t .add a 86) .proved)
+  require "shared operand binding" (!Oath.Source.Scalar.check s bad && !Oath.Source.Control.check s bad &&
+    !checkWords s bad [64])
+
+open Oath.Source.Scalar in
+private def lastValue : Tree → Option Value
+  | .perform _ _ _ k => lastValue (k ())
+  | .ret v => some v
+  | _ => none
+
+-- Each right hand side uses the previous version twice. The two
+-- prefixes are computed separately. In the unequal case the first
+-- difference is after the whole shared prefix.
+private def twins (cmd : String) (dir : System.FilePath) : IO Unit := do
+  for (name,n,extra,nodes,answer) in [("twin30",30,"",93,0),
+      ("ne_twin24",24,"a = a ^ 1\nb = b ^ 2\n",77,1)] do
+    let path := (dir / (name ++ ".blood")).toString
+    let steps := (List.range n).map fun i =>
+      s!"a = a ^ (a >> {i+1})\nb = b ^ (b >> {i+1})\n"
+    IO.FS.writeFile path (s!"namespace example\npub fn {name}(x: u64) -> u64 " ++
+      "{\nlet a = x\nlet b = x\n" ++ String.join steps ++ extra ++ "(a ^ b) >> 1\n}\n")
+    let s ← direct path "example" name
+    let wire ← link cmd path "example" name (dir / name) false
+    require s!"{name}: linked operands" (Oath.Source.Scalar.check s wire &&
+      Oath.Source.Control.check s wire && checkWords s wire [64])
+    let some f := Oath.Source.Scalar.source s | throw (IO.userError name)
+    let some v@(.app _ (.app _ a b) _) := lastValue f.tree | throw (IO.userError name)
+    require s!"{name}: equality, distinct nodes and result"
+      (decide (a = b) == extra.isEmpty && (v.collect []).length == nodes &&
+       f.eval .contract (fun _ => 5) == some (.returned answer))
+
+-- These are evaluator checks. The expanded straight-line BIR can exceed
+-- the separate step budgets of the validators.
+private def wide : IO Unit := do
+  for n in [800,2000] do
+    let steps := (List.range n).map fun i => s!"v = v ^ {i+1}\n"
+    let code := "namespace example\npub fn wide(x: u64) -> u64 {\nlet v = x\n" ++
+      String.join steps ++ "v\n}\n"
+    let s : Selection := ⟨.linux64,⟨[],[bytes "example",bytes "wide"]⟩,[],[("input.blood",bytes code)]⟩
+    let some f := Oath.Source.Scalar.source s | throw (IO.userError s!"wide{n}: source")
+    let some v := lastValue f.tree | throw (IO.userError s!"wide{n}: result")
+    let bounds := Oath.Source.Scalar.Intervals.interval [] v
+    require s!"wide{n}: evaluation, distinct nodes and interval"
+      (f.eval .contract (fun _ => 5) == some (.returned (5 ^^^ n)) &&
+       (v.collect []).length == 2*n+1 && bounds.lo == 0 && bounds.hi == 2^64-1)
+
 private def source (mode : Oath.BIR.Mode) : Nat → Oath.Source.Aggregate.State → Option Result
   | _,.stop (.returned (.word v)) => some (.word v)
   | _,.stop (.trap _ k o) => some (.trap k o)
@@ -153,6 +224,10 @@ private def unsignedLink (cmd : String) (dir : System.FilePath) (label : String)
 -- unrelated failed postcondition exposes the original link even where
 -- the separate safety-plan producer cannot yet prove the subtraction.
 private def inferredGuards (cmd : String) (dir : System.FilePath) : IO Unit := do
+  let (s,wire) ← unsignedLink cmd dir "shifts" 64 "{ let k = 63u64; (x >> k) ^ (y << 1) }" false
+  let m ← validate "copied and immediate shift counts" s .numeric wire
+  require "two inferred unsigned shifts" (Oath.Source.Numeric.check s wire &&
+    (m.image.code.filter (fun (_,i) => i.action matches .guard _ .proved)).length == 2)
   let w := 32
   let cases : List (String × List Arithmetic × Route × Bool) := [
     (s!"\{ (x % {w}) ^ (y / {w}) }",[.rem,.div],.scalar,false),
@@ -175,11 +250,14 @@ private def inferredGuards (cmd : String) (dir : System.FilePath) : IO Unit := d
 -- Use the compiler's checked instruction and its own field coordinates.
 -- Re-decode the forged link and verify that the tag changed in isolation.
 private def forgedGuards (cmd : String) (dir : System.FilePath) : IO Unit := do
-  for (token,op) in [("+",Arithmetic.add),("-",.sub),("*",.mul),
-      ("/",.div),("%",.rem),("<<",.shl),(">>",.shr)] do
-    let label := s!"guard{op.tags.1}"
-    let (s,wire) ← unsignedLink cmd dir label 8 s!"\{ x {token} y }" true
+  let ops := [("+",Arithmetic.add),("-",.sub),("*",.mul),
+       ("/",.div),("%",.rem),("<<",.shl),(">>",.shr)]
+  for (token,op,width,rhs) in (ops.map fun (t,k) => (t,k,8,"y")) ++
+      [("<<",.shl,64,"64"),(">>",.shr,64,"65")] do
+    let label := s!"guard{op.tags.1}_{width}"
+    let (s,wire) ← unsignedLink cmd dir label width s!"\{ x {token} {rhs} }" true
     let m ← validate token s .scalar wire
+    require s!"{label}: checked arithmetic" (Oath.Source.Numeric.check s wire)
     let [(site,i)] := m.image.code.filter (fun (_,i) => i.action matches .guard ..)
       | throw (IO.userError s!"{token}: expected one checked guard")
     let .guard c@(.arithmetic _ _ k ..) .checked := i.action | throw (IO.userError token)
@@ -189,7 +267,8 @@ private def forgedGuards (cmd : String) (dir : System.FilePath) : IO Unit := do
     let other ← refuse token s pair.candidate
     require s!"{token}: unjustified proved tag"
       ((fetch other.image.code site).any (·.action == .guard c .proved) &&
-        !Oath.Source.Scalar.check s pair.candidate && !Oath.Source.Control.check s pair.candidate)
+        !Oath.Source.Scalar.check s pair.candidate && !Oath.Source.Control.check s pair.candidate &&
+        !Oath.Source.Numeric.check s pair.candidate && !checkWords s pair.candidate [width,width])
 
 private def releases (cmd : String) (dir : System.FilePath) : IO Unit := do
   let root := "../release-examples/"
@@ -304,6 +383,8 @@ private def fixtures (cmd : String) (dir : System.FilePath) : IO Unit := do
 
 def tests : IO Unit := IO.FS.withTempDir fun dir => do
   inequalities
+  sharedWord
+  wide
   for (path,ns,name,r) in [("scalars","scalar","ordered",Route.scalar),
       ("control","control","caller",.control),("memory","memory","fixed",.aggregate),
       ("numeric/lanes","numbers","lanes",.numeric)] do
@@ -313,13 +394,14 @@ def tests : IO Unit := IO.FS.withTempDir fun dir => do
   let override ← IO.getEnv "OATH_BLOOD"
   let cmd := override.getD "../build/bin/blood-oath"
   if override.isSome || (← System.FilePath.pathExists cmd) then
+    twins cmd dir
     inferredGuards cmd dir
     forgedGuards cmd dir
     releases cmd dir
     latches cmd dir
     neutral cmd dir
     fixtures cmd dir
-    IO.println "Checked source composition on six inferred links, seven forged guards, three release edits, three latches and ten live lowerings"
-  else IO.println "Checked source composition on four frozen links"
+    IO.println "Checked shared word composition, two twin links, two wide evaluations, seven inferred links, nine forged guards, three release edits, three latches and ten live lowerings"
+  else IO.println "Checked source composition on five frozen links including shared word operands"
 
 end Checks.Source.ComposeTests

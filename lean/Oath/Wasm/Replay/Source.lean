@@ -243,17 +243,7 @@ def stage : String → Option SourceStage
 
 open Oath.Source
 
--- Use numbered control outcomes even for scalar plans. The word ABI
--- supplies neither slice layouts nor a definedness proof for memory.
-private def wordPlan (ws : List Nat) : Compose.Plan → Bool
-  | .scalar _ _ d | .control d => decide (widths d.body.params = ws)
-  | .numeric f _ => f.params.all (·.ty.scalar) && decide (f.params.map (·.ty.width) = ws)
-  | _ => false
-
-def checkCompose (s : Selection) (wire ws : Bytes) :=
-  (BIR.Generic.V31.decodeModule wire).any fun m =>
-    Compose.routes.any fun r => (Compose.recover s m r).any fun p =>
-      wordPlan ws p && Compose.validates m p
+def checkCompose (s : Selection) (wire ws : Bytes) := Compose.checkWords s wire ws
 
 def Composed (s : Selection) (m : Image) (ws : List Nat) (a : Meaning) : Prop :=
   ∃ plan, Compose.Binds s m plan ∧ Compose.Refines m plan m.image.code ∧
@@ -268,17 +258,9 @@ theorem composed_sound (ok : checkCompose s wire ws = true)
     (read : BIR.Generic.V31.decodeModule wire = some m) :
     Compose.stage s wire [] = true ∧
       ∃ a, Composed s m ws a ∧ Ground.Refines a (bir ws m.entry m.image.code) := by
-  unfold checkCompose at ok
-  rw [read,Option.any_some] at ok
-  obtain ⟨r,mem,hit⟩ := List.any_eq_true.mp ok
-  obtain ⟨p,found,pass⟩ := (Option.any_eq_true ..).mp hit
-  obtain ⟨abi,valid⟩ := Bool.and_eq_true_iff.mp pass
-  have binds : Compose.Binds s m p := ⟨r,found⟩
-  have refines : Compose.Refines m p m.image.code := Compose.refinement binds valid
-  constructor
-  · exact Bool.and_eq_true_iff.mpr ⟨rfl,(Option.any_eq_true ..).mpr ⟨m,read,
-      List.any_eq_true.mpr ⟨r,mem,(Option.any_eq_true ..).mpr ⟨p,found,valid⟩⟩⟩⟩
-  · cases p with
+  obtain ⟨stage,p,binds,refines,abi⟩ := Compose.words_checked ok read
+  refine ⟨stage,?_⟩
+  cases p with
     | scalar _ _ d | control d =>
       cases of_decide_eq_true (show decide (widths d.body.params = ws) = true from abi)
       refine ⟨_,⟨_,binds,refines,rfl⟩,simulate ?_⟩

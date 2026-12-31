@@ -550,6 +550,23 @@ theorem source_numeric_order :
 private def numericBlock (xs : List Action) : Code :=
   xs.zipIdx.map fun (a,i) => (⟨0,0,i⟩,{action := a,origin := some i})
 
+private def numericShift (k : Generic.Arithmetic) (n : Nat) (signed : Bool) : Bool :=
+  let t : Generic.Integer := ⟨64,signed⟩
+  let u := Source.Numeric.Ty.word (.number t)
+  let f : Source.Numeric.Function := ⟨[⟨u,false⟩],u,
+    .int 2 (.checked t k) (.arg u 0) (.lit u n) fun _ => .ret (.result u 2)⟩
+  let p := numericBlock [.copy (.reg 0) (.slot 0) false,.literal 1 n,
+    .guard (.arithmetic 2 t k 0 1) .proved,.ret 2]
+  validates p ⟨0,[u,u,u],[u],u⟩ f
+
+theorem source_numeric_shift :
+    numericShift .shr 63 false = true ∧ numericShift .shl 63 false = true ∧
+    numericShift .shr 64 false = false ∧ numericShift .shl 65 false = false ∧
+    numericShift .shr 1 true = false ∧ numericShift .add 1 false = false ∧
+    Source.Numeric.shift (.checked ⟨64,false⟩ .shr) (.lit (.word (.number ⟨32,false⟩)) 1) = false ∧
+    Source.Numeric.shift (.checked ⟨64,false⟩ .shr) (.result (.word (.number ⟨64,false⟩)) 1) = false :=
+  by decide +kernel
+
 private def numericCast (bits : Nat) (sign : Bool) : Bool :=
   let t := Source.Numeric.Ty.float .f64
   let u := Source.Numeric.Ty.word (.number ⟨32,false⟩)
@@ -3571,6 +3588,7 @@ end Refusal
 #print axioms Refusal.source_numeric_wire
 #print axioms Refusal.source_numeric_mask
 #print axioms Refusal.source_numeric_order
+#print axioms Refusal.source_numeric_shift
 #print axioms Refusal.source_numeric_cast
 #print axioms Refusal.source_numeric_neutral
 #print axioms Refusal.source_numeric_payload
