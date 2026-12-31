@@ -3,9 +3,9 @@
 /// certificate's type; normal elaboration compares it with the original goal.
 namespace oath.proof
 
-priv struct Spine { name: str, args: Vec<u32> }
+struct Spine { name: str, args: Vec<u32> }
 
-priv fn Elab.spine(e: Elab, id: u32) -> Spine fails { Diagnostic } {
+fn Elab.spine(e: Elab, id: u32) -> Spine fails { Diagnostic } {
     let head = id
     let args: Vec<u32> = []
     let bad = problem(e.at,"arithmetic","expected a word operation from the math library")

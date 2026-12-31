@@ -38,6 +38,16 @@ theorem join_add(b: Nat, x: Nat, y: Nat, u: Nat, v: Nat) ->
     join(b,x,y)+join(b,u,v) == join(b,x+u,y+v) {
     trans(add_four(b*y,x,b*v,u),cong(fn(t: Nat) => t+(x+u),symm(mul_add(b,y,v))))
 }
+theorem slice_join(i: Nat, k: Nat, x: Nat, y: Nat, low_ok: Lt(x,pow2(i)), high_ok: Fits(k,y)) ->
+    slice_bits(i,k,join(pow2(i),x,y)) == y {
+    let t = join(pow2(i),x,y);
+    let high = trans(shr_power(t,i),fst(unpack(pow2(i),x,y,low_ok)));
+    trans(cong(narrow(k),high),narrow_small(k,y,word_bound(k,y,high_ok)))
+}
+theorem slice_sum(i: Nat, k: Nat, x: Nat, y: Nat, u: Nat, v: Nat, low_ok: Lt(x+u,pow2(i)), high_ok: Fits(k,y+v)) ->
+    slice_bits(i,k,join(pow2(i),x,y)+join(pow2(i),u,v)) == y+v {
+    trans(cong(slice_bits(i,k),join_add(pow2(i),x,y,u,v)),slice_join(i,k,x+u,y+v,low_ok,high_ok))
+}
 def together(f: Nat -> Nat, g: Nat -> Nat, i: Nat) -> Nat { f(i)+g(i) }
 theorem packed_add(b: Nat, n: Nat) -> forall(f: Nat -> Nat, g: Nat -> Nat) ->
     pack(b,n,f)+pack(b,n,g) == pack(b,n,together(f,g)) {
