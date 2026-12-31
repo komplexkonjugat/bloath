@@ -2,4 +2,5 @@ Package {
     name: "e2ev"
     version: "0.10.0"
     toolchain: "0.0.28"
+    entry: "e2ev.main"
 }

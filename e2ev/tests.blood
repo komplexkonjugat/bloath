@@ -30,7 +30,7 @@ priv fn compile_pair(root: str, example: str, ext: str) -> str
 }
 
 @timeout(ms: 180000)
-test "read all five ecosystem translations" provide {
+test "validate all five ecosystem translations on both targets" provide {
     std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess
 } {
     let temp = std.r#test.TempDir.with_prefix("e2ev")?
@@ -45,22 +45,21 @@ test "read all five ecosystem translations" provide {
             assert s.platform == (if ext == "so" { LINUX } else { WEB })
             assert s.output == 64
             assert s.input == (if example == "frame_samples" { 8 } else { 64 })
-            let g = new_dag()
-            let source = source_meaning(mut g, s)?
-            assert source.returned != 0 && source.steps > 0
             assert (try decode_bir(bir[..bir.len() - 1])).is_err()
             let artifact = std.sys.Fs.read("$dir/optimized.$ext")?
+            let route = if ext == "wasm" { Route.Wasm32 } else { Route.X86_64 }
+            let receipt = validate(bir, artifact, symbol, route)
+            if receipt.verdict != .VALIDATED { let _ = dbg(receipt); assert false }
+            assert receipt.stage == .Compare && receipt.route == route
             if ext == "wasm" {
                 let w = decode_wasm(artifact, symbol)?
-                assert w.functions[w.entry].ops.len() > 0
-                assert web_compare(mut g, source, s.input, s.output, w)? == w.functions[w.entry].ops.len()
+                assert receipt.instructions > 0 && receipt.instructions == w.functions[w.entry].ops.len()
                 assert (try decode_wasm(artifact, "missing")).is_err()
                 assert (try decode_wasm(artifact[..artifact.len() - 1], symbol)).is_err()
             } else {
                 let machine = decode_x64(artifact, symbol)?
                 assert machine.ops.len() > 0 && machine.image.relocations.len() > 0
-                let layout = native_layout(artifact, machine)?
-                assert native_compare(mut g, source, s.output, artifact, machine, layout)? == machine.ops.len()
+                assert receipt.instructions == machine.ops.len()
                 assert (try elf(artifact, "missing")).is_err()
                 assert (try elf(artifact[..artifact.len() - 1], symbol)).is_err()
             }

@@ -19,6 +19,7 @@ priv struct Block {
 
 pub struct Subject {
     platform: str, symbol: str
+    export_at: u64
     input: u64, output: u64
     slots: Vec<u64>, regs: Vec<u64>, blocks: Vec<Block>
 }
@@ -262,6 +263,7 @@ pub fn decode_bir(d: [u8]) -> Subject fails { Refusal } {
     zeros(mut r, d, 5)?
     let strings = bounded(mut r, d, 3)?
     require(r, d, strings > 0, "missing platform")?
+    let export_at = r.at
     let symbol = if strings == 2 { text(mut r, d)? } else { "" }
     let target = text(mut r, d)?
     require(r, d, target == platform && (strings == 1 || symbol != ""), "inconsistent string table")?
@@ -279,7 +281,7 @@ pub fn decode_bir(d: [u8]) -> Subject fails { Refusal } {
     zeros(mut r, d, 7)?
     for v in [1u64, 0, 1] { want(mut r, d, v)? }
     let f = frame(mut r, d)?
-    let s = Subject { platform: move platform, symbol: move symbol, input: 0, output: 0, slots: [], regs: [], blocks: [] }
+    let s = Subject { platform: move platform, symbol: move symbol, export_at, input: 0, output: 0, slots: [], regs: [], blocks: [] }
     body(mut f, d, types, mut s)?
     zeros(mut r, d, 1)?
     want(mut r, d, 1)?

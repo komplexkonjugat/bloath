@@ -1,0 +1,27 @@
+/// File I/O is confined to this adapter. No compiler, interpreter,
+/// subprocess, reference executable or runtime plug-in is consulted.
+namespace e2ev
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() != 4 || !(args[0] == "wasm32" || args[0] == "x86_64") {
+        std.sys.Stdio.eprintln("usage: e2ev wasm32|x86_64 SYMBOL SUBJECT.bir ARTIFACT")
+        return 2
+    }
+    let route = if args[0] == "wasm32" { Route.Wasm32 } else { Route.X86_64 }
+    let bir = std.sys.Fs.read(args[2]) ?? {
+        std.sys.Stdio.eprintln("REFUSED stage=read-subject")
+        return 2
+    }
+    let artifact = std.sys.Fs.read(args[3]) ?? {
+        std.sys.Stdio.eprintln("REFUSED stage=read-artifact")
+        return 2
+    }
+    let r = validate(bir, artifact, args[1], route)
+    if r.verdict == .VALIDATED {
+        std.sys.Stdio.write_out("VALIDATED stage=${r.stage} route=${args[0]} instructions=${r.instructions}\n") ?? return 2
+        return 0
+    }
+    std.sys.Stdio.write_out("REFUSED stage=${r.stage} route=${args[0]} offset=${r.offset} opcode=${r.opcode} reason=${r.reason}\n") ?? return 2
+    1
+}
