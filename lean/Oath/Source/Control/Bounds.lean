@@ -32,7 +32,7 @@ theorem count_sound {bits : Nat} (ok : smallCount bits v = true) (x) : v.eval x 
   | _ => contradiction
 
 def inferred (facts : Facts) (a b : Value) (op : Op) : Bool :=
-  Scalar.justified facts b op ||
+  Scalar.guarded facts a b op ||
     match op with
     | .checked t .add => !t.signed && facts.any (reason t false a b)
     | .checked t .sub => !t.signed && facts.any (reason t true a b)
@@ -96,7 +96,7 @@ theorem decrease (h : Holds x facts) (u : t.signed = false)
 theorem inferred_safe (h : Holds x facts) (ta : a.ty = op.input)
     (ok : inferred facts a b op = true) : ∃ v, op.run (a.eval x) (b.eval x) = .ok v := by
   rcases Bool.or_eq_true_iff.mp ok with old|why
-  · exact Scalar.justified_sound h old _
+  · exact Scalar.guarded_sound h old
   cases op with
   | checked t k =>
     cases k <;> try contradiction

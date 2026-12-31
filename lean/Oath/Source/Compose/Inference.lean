@@ -15,6 +15,8 @@ def record (fs : Ledger) (op : Op) (vs : List Value) : Ledger :=
   match op,vs with
   | .read s,[a,i] => .access s a i :: fs
   | .calc (.cast t u),[a,_] => .range v (castRange t u (interval fs t a)) :: fs
+  | .calc (.binary t .land),[a,b] =>
+    .range v ⟨0,min (interval fs t a).hi (interval fs t b).hi⟩ :: fs
   | .calc (.checked t k),[a,b] =>
     match estimate fs t k a b with
     | some e => .range v e.range :: fs
@@ -64,6 +66,14 @@ theorem record_sound (h : Sound x fs) {op : Op}
     obtain ⟨_,_,p,l,_,_,ok⟩ := operands (op := .cast t u) (a := a) (b := b) ev
     cases ok
     exact cast_sound (interval_sound h p l) l u
+  · next t a b =>
+    apply h.push
+    intro n ev
+    obtain ⟨j,k,p,l,q,r,ok⟩ := operands (op := .binary t .land) (a := a) (b := b) ev
+    cases ok
+    have m := BIR.Generic.Safety.mask_le t.bits j k
+    exact ⟨Nat.zero_le _,Nat.le_min.mpr ⟨Nat.le_trans m.1 (interval_sound (t := t) h p l).2,
+      Nat.le_trans m.2 (interval_sound (t := t) h q r).2⟩⟩
   · next t k a b =>
     split
     · next e est =>

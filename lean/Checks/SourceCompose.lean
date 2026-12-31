@@ -7,7 +7,7 @@ import Lean.Data.Json
 namespace Checks.Source.ComposeTests
 open Oath.Source (Selection bytes)
 open Oath.Source.Compose
-open Oath.BIR.Generic (Action Code Config Datum Site fetch)
+open Oath.BIR.Generic (Action Arithmetic Code Config Datum Site fetch)
 open Oath.BIR.Generic.Batch (Request)
 open Oath.BIR.Generic.V31 (Module decodeModule)
 open Oath.Ground.GroundGate (Pair)
@@ -107,6 +107,89 @@ private def patch (m : Module) (wire : List Nat) (site : Site) : IO Pair := do
   let request : Request := ⟨site,i.frame,c,i.origin,i.fields⟩
   let dst := i.fields.foldl (fun w f => w.set f.first c.tags.2) wire
   return ⟨wire,dst,[request]⟩
+
+-- A comparison can bound a subtrahend through another variable. Check
+-- both branch polarities and keep signed comparisons out of this order.
+private def inequalities : IO Unit := do
+  for w in [8,16,32,64] do
+    let t := Oath.BIR.Generic.Integer.mk w false
+    let arg := Oath.Source.Scalar.Value.arg (.number t)
+    let lit := Oath.Source.Scalar.Value.lit (.number t)
+    let app := Oath.Source.Scalar.Value.app
+    let shr := app (.checked t .shr) (arg 0) (lit 1)
+    let mask := app (.binary t .land)
+    for (a,b) in [(arg 0,mask (arg 0) (arg 1)),(arg 0,shr),(arg 0,mask shr (arg 1))] do
+      require s!"u{w} monotone subtraction"
+        (Oath.Source.Scalar.guarded [] a b (.checked t .sub) &&
+          !Oath.Source.Scalar.guarded [] b a (.checked t .sub))
+    for signed in [false,true] do
+      let u := {t with signed}
+      let x := arg 0
+      let y := arg 1
+      let z := arg 2
+      let facts := [(app (.binary u .le) x y,true),(app (.binary u .lt) z y,false)]
+      let fs := Bounds.assumeTest [] (Bounds.expr (.binary u .le) (.input 0) (.input 1)) true
+      let fs := Bounds.assumeTest fs (Bounds.expr (.binary u .lt) (.input 2) (.input 1)) false
+      require s!"u{w} transitive comparison, signed={signed}"
+        (Oath.Source.Scalar.guarded facts z x (.checked t .sub) == !signed &&
+          Oath.Source.Control.inferred facts z x (.checked t .sub) == !signed &&
+          Bounds.inferred fs t .sub (.input 2) (.input 0) == !signed &&
+          !Bounds.inferred fs t .sub (.input 0) (.input 2))
+    for (op,a,b) in [(Arithmetic.div,1,0),(.rem,1,0),(.shl,1,w),(.shr,1,w+1),
+        (.mul,t.modulus/2,2),(.add,t.modulus-1,1),(.sub,0,1)] do
+      require s!"u{w} guard boundary {op.tags.1}"
+        (!Oath.Source.Scalar.guarded [] (lit a) (lit b) (.checked t op) &&
+         !Oath.Source.Control.inferred [] (lit a) (lit b) (.checked t op) &&
+         !Bounds.inferred [] t op (.word a) (.word b))
+
+private def unsignedLink (cmd : String) (dir : System.FilePath) (label : String)
+    (width : Nat) (body : String) (report : Bool) : IO (Selection × List Nat) := do
+  let path := (dir / (label ++ ".blood")).toString
+  let ty := s!"u{width}"
+  IO.FS.writeFile path s!"namespace unsigned\npub fn apply(x: {ty}, y: {ty}) -> {ty} {body}\n"
+  return (← direct path "unsigned" "apply",← link cmd path "unsigned" "apply" (dir / label) report)
+
+-- Check the actual inferred rows, including the loop's back edge. An
+-- unrelated failed postcondition exposes the original link even where
+-- the separate safety-plan producer cannot yet prove the subtraction.
+private def inferredGuards (cmd : String) (dir : System.FilePath) : IO Unit := do
+  let w := 32
+  let cases : List (String × List Arithmetic × Route × Bool) := [
+    (s!"\{ (x % {w}) ^ (y / {w}) }",[.rem,.div],.scalar,false),
+    (s!"\{ (x << (y & {w-1})) ^ (y >> (x >> {w-w.log2})) }",[.shl,.shr,.shr],.scalar,false),
+    (s!"\{ (x & {w-1}) * (y & {w-1}) + {w} }",[.mul,.add],.scalar,false),
+    ("{ if y <= x { x - y } else { 0 } }",[.sub],.scalar,false),
+    ("ensures { r => r != 0 } { x - ((x >> 1) & y) }",[.shr,.sub],.scalar,true),
+    (s!"\{ let i = 0u{w}; let r = y; while i < {w} \{ r = r ^ (x >> i); i += 1 }; r }",
+      [.shr,.add],.control,false)]
+  for ((body,ops,r,report),i) in cases.zipIdx do
+    let (s,wire) ← unsignedLink cmd dir s!"inferred{i}" w body report
+    let m ← validate body s r wire
+    let actual := m.image.code.filterMap fun (_,j) => do
+      let .guard (.arithmetic _ _ op ..) .proved := j.action | none
+      return op
+    require s!"{body}: inferred arithmetic" (actual == ops)
+    for route in [Route.integer,.mixed] do
+      require s!"{body}: {repr route}" ((recover s m route).any (validates m))
+
+-- Use the compiler's checked instruction and its own field coordinates.
+-- Re-decode the forged link and verify that the tag changed in isolation.
+private def forgedGuards (cmd : String) (dir : System.FilePath) : IO Unit := do
+  for (token,op) in [("+",Arithmetic.add),("-",.sub),("*",.mul),
+      ("/",.div),("%",.rem),("<<",.shl),(">>",.shr)] do
+    let label := s!"guard{op.tags.1}"
+    let (s,wire) ← unsignedLink cmd dir label 8 s!"\{ x {token} y }" true
+    let m ← validate token s .scalar wire
+    let [(site,i)] := m.image.code.filter (fun (_,i) => i.action matches .guard ..)
+      | throw (IO.userError s!"{token}: expected one checked guard")
+    let .guard c@(.arithmetic _ _ k ..) .checked := i.action | throw (IO.userError token)
+    let pair ← patch m wire site
+    require s!"{token}: exact guard edit" (op == k &&
+      Oath.BIR.Generic.Batch.validate pair.requests wire pair.candidate)
+    let other ← refuse token s pair.candidate
+    require s!"{token}: unjustified proved tag"
+      ((fetch other.image.code site).any (·.action == .guard c .proved) &&
+        !Oath.Source.Scalar.check s pair.candidate && !Oath.Source.Control.check s pair.candidate)
 
 private def releases (cmd : String) (dir : System.FilePath) : IO Unit := do
   let root := "../release-examples/"
@@ -220,6 +303,7 @@ private def fixtures (cmd : String) (dir : System.FilePath) : IO Unit := do
     | _ => pure ()
 
 def tests : IO Unit := IO.FS.withTempDir fun dir => do
+  inequalities
   for (path,ns,name,r) in [("scalars","scalar","ordered",Route.scalar),
       ("control","control","caller",.control),("memory","memory","fixed",.aggregate),
       ("numeric/lanes","numbers","lanes",.numeric)] do
@@ -229,11 +313,13 @@ def tests : IO Unit := IO.FS.withTempDir fun dir => do
   let override ← IO.getEnv "OATH_BLOOD"
   let cmd := override.getD "../build/bin/blood-oath"
   if override.isSome || (← System.FilePath.pathExists cmd) then
+    inferredGuards cmd dir
+    forgedGuards cmd dir
     releases cmd dir
     latches cmd dir
     neutral cmd dir
     fixtures cmd dir
-    IO.println "Checked source composition on three live release edits, three latches and ten live lowerings"
+    IO.println "Checked source composition on six inferred links, seven forged guards, three release edits, three latches and ten live lowerings"
   else IO.println "Checked source composition on four frozen links"
 
 end Checks.Source.ComposeTests
