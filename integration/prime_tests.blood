@@ -202,7 +202,7 @@ test "direct trial pins the entire domain, proves the packed loop and computes t
     let marked = report(exe,dir,["prove","reference.blood","--budget","0"],0)?.at(0)?
     assert marked.get("oath_hash")? == pin.get("oath_hash")? && marked.get("verdict")?.as_str() == .Some("PROVED")
     for (name,code,ext,nodes,fuel,peak) in [
-        ("packed",0u8,"ogp",42841u64,2482550u64,16993u64),("mask",1,"ocv",25272,1131444,9008)
+        ("packed",0u8,"ogp",43255u64,2440059u64,18805u64),("mask",1,"ocv",25359,1054830,9709)
     ] {
         let args: Vec<str> = ["equiv","reference.blood","direct.trial","$name.blood","demo.$name",
                               "--expect-oath",hash.clone(),"--witness","6","--costs"]
@@ -211,6 +211,7 @@ test "direct trial pins the entire domain, proves the packed loop and computes t
         if code == 1 { prove.append_move(["--counterexample","9"]) }
         let r = report(exe,dir,move prove,code)?
         assert r.get("oath_hash")? == pin.get("oath_hash")? && r.get("reference")?.get("bir")? == pin.get("bir")?
+        assert r.get("axioms")?.len() == 0
         let g = r.get("graph")?
         assert g.get("nodes")?.as_u64() == .Some(nodes) && g.get("fuel")?.as_u64() == .Some(fuel)
         assert g.get("peak_nodes")?.as_u64() == .Some(peak)
