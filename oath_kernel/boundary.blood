@@ -35,14 +35,27 @@ pub fn ByteView.read_at(v: ByteView, obj: ByteObject, index: u64) -> Option<u8> 
     .Some(obj.bytes[v.start+index])
 }
 
+/// Consume a prefix of a guarded window. Check both subtractions on
+/// their own true edges. An empty span still needs a valid start.
+pub fn ByteView.remaining(v: ByteView, obj: ByteObject, cursor: u64, look: u64, used: u64)
+    -> Option<ByteView>
+{
+    if !v.ready(obj) || !window(v.len,cursor,look) || used > look { return .None }
+    let tail = v
+    tail.start = v.start+cursor+used
+    tail.len = look-used
+    .Some(tail)
+}
+
 @derive(Copy, Eq)
 pub enum ByteOrder { Little, Big }
 
 pub fn ByteView.load_pair(v: ByteView, obj: ByteObject, cursor: u64, order: ByteOrder,
                           alignment: u64 = 1) -> Option<u16> {
-    if alignment != 1 || !window(v.len,cursor,2) { return .None }
-    let a = v.read_at(obj,cursor) ?? return .None
-    let b = v.read_at(obj,cursor+1) ?? return .None
+    if alignment != 1 { return .None }
+    let pair = v.remaining(obj,cursor,2,0) ?? return .None
+    let a = pair.read_at(obj,0) ?? return .None
+    let b = pair.read_at(obj,1) ?? return .None
     if order == .Little { .Some(a.to_u16()+256*b.to_u16()) }
     else { .Some(b.to_u16()+256*a.to_u16()) }
 }

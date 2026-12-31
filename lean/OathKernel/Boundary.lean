@@ -47,6 +47,40 @@ theorem no_access {o : Object} {v : View} {i : Nat}
   rintro ⟨a,b⟩
   exact h.elim (fun f => Bool.false_ne_true (f.symm.trans a)) (Nat.not_le_of_lt b)
 
+def remaining (o : Object) (v : View) (cursor look used : Nat) : Option View :=
+  if ready o v ∧ window v.len cursor look ∧ used ≤ look then
+    some {v with start := v.start+cursor+used, len := look-used}
+  else none
+
+theorem advance {o : Object} {v : View} {i n k : Nat} (live : ready o v)
+    (room : window v.len i n) (take : k ≤ n) :
+    ∃ tail, remaining o v i n k = some tail ∧ ready o tail ∧ tail.len = n-k ∧
+      i+k ≤ v.len ∧ tail.len ≤ v.len-(i+k) ∧
+      (0 < k → v.len-(i+k) < v.len-i) ∧
+      ∀ j, j < tail.len → read o tail j = read o v (i+k+j) := by
+  have limit := (window_iff ..).mp room
+  have atEnd : i+k+(n-k) ≤ v.len := by
+    rw [Nat.add_assoc,Nat.add_sub_of_le take]
+    exact limit
+  have atStart := Nat.le_trans (Nat.le_add_right ..) atEnd
+  let t := {v with start := v.start+i+k, len := n-k}
+  have valid : ready o t := by
+    obtain ⟨prior,extent⟩ := Bool.and_eq_true_iff.mp live
+    refine Bool.and_eq_true_iff.mpr ⟨prior,(window_iff ..).mpr ?_⟩
+    change v.start+i+k+(n-k) ≤ o.bytes.length
+    rw [Nat.add_assoc v.start i k,Nat.add_assoc]
+    exact Nat.le_trans (Nat.add_le_add_left atEnd v.start) ((window_iff ..).mp extent)
+  refine ⟨t,ite_eq_left ⟨live,room,take⟩,valid,rfl,atStart,?_,?_,?_⟩
+  · exact Nat.le_sub_of_add_le ((Nat.add_comm (i+k) (n-k)) ▸ atEnd)
+  · intro step
+    have forward := Nat.lt_add_of_pos_right (n:=i) step
+    exact Nat.sub_lt_sub_left (Nat.lt_of_lt_of_le forward atStart) forward
+  intro j hj
+  have safe := Nat.lt_of_lt_of_le (Nat.add_lt_add_left hj (i+k)) atEnd
+  rw [read,read,ite_eq_left ⟨valid,hj⟩,ite_eq_left ⟨live,safe⟩]
+  change position o.bytes (v.start+i+k+j) = _
+  rw [Nat.add_assoc v.start i k,Nat.add_assoc]
+
 inductive Endian where | little | big
 
 def word16 (order : Endian) (a b : UInt8) : Nat :=
@@ -56,8 +90,9 @@ def word16 (order : Endian) (a b : UInt8) : Nat :=
 
 def loadPair (o : Object) (v : View) (i : Nat) (order : Endian) (alignment := 1) :
     Option Nat := do
-  if alignment = 1 ∧ window v.len i 2 then
-    return word16 order (← read o v i) (← read o v (i+1))
+  if alignment = 1 then
+    let pair ← remaining o v i 2 0
+    return word16 order (← read o pair 0) (← read o pair 1)
   else none
 
 theorem load_pair {o : Object} {v : View} {i : Nat} (ok : ready o v) (inRange : window v.len i 2) :
@@ -65,10 +100,13 @@ theorem load_pair {o : Object} {v : View} {i : Nat} (ok : ready o v) (inRange : 
       ∀ order, loadPair o v i order = some (word16 order a b) := by
   obtain ⟨a,l,_⟩ := stable ok (inside inRange (by decide : 0 < 2))
   obtain ⟨b,r,_⟩ := stable ok (inside inRange (by decide : 1 < 2))
+  obtain ⟨pair,span,_,len,_,_,_,same⟩ := advance ok inRange (Nat.zero_le _)
+  have lo : read o pair 0 = some a := (same 0 (by rw [len]; decide)).trans l
+  have hi : read o pair 1 = some b := (same 1 (by rw [len]; decide)).trans r
   refine ⟨a,b,l,r,fun order => ?_⟩
-  change read o v i = some a at l
-  rw [loadPair,ite_eq_left ⟨rfl,inRange⟩,l,r]
-  rfl
+  rw [loadPair,ite_eq_left rfl]
+  exact Option.bind_eq_some_iff.mpr ⟨pair,span,Option.bind_eq_some_iff.mpr
+    ⟨a,lo,Option.bind_eq_some_iff.mpr ⟨b,hi,rfl⟩⟩⟩
 
 def optionByte : Bytes → Option (Option UInt8)
   | [0] => some none

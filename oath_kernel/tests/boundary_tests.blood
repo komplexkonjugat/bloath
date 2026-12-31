@@ -18,6 +18,11 @@ test "LoadLe and LoadBe preserve the read ticket, extent and origin" {
     assert v.load_pair(o,0,.Big,2).is_none()
     assert v.load_pair(o,1,.Little).is_none()
     assert v.load_pair(o,18446744073709551615,.Little).is_none()
+    let suffix = v.remaining(o,0,2,1) ?? fail std.Malformed { at: 0 }
+    assert suffix.len == 1 && suffix.read_at(o,0) == v.read_at(o,1)
+    assert suffix.read_at(o,1).is_none()
+    assert v.remaining(o,2,0,0).is_some() && v.remaining(o,3,0,0).is_none()
+    assert v.remaining(o,0,2,3).is_none() && v.remaining(o,18446744073709551615,0,0).is_none()
     for i in 0..7 {
         let w = v
         match i {
@@ -33,6 +38,7 @@ test "LoadLe and LoadBe preserve the read ticket, extent and origin" {
     }
     o.live = false
     assert v.read_at(o,0).is_none()
+    assert suffix.read_at(o,0).is_none()
 }
 
 test "The packed nibble boundary retains only the active payload and the committed exit" {
