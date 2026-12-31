@@ -64,6 +64,11 @@ test "a shared shift chain returns only inside its checked domain"
                 bit_zip(either_bit,64,x,quotient(x,Succ(capacity(1))))))))) { by_bv }"
     let s = bv_sources("invariants",good)?
     check_bv(mut s,[good.replace("lt(2,64)","lt(64,64)"),good.replace("capacity(2)","capacity(3)")])?
+    let scaled = "theorem scale(x: Nat) ->
+        let v = 0x1001001001001*band(64,x,0xff);
+        Returns(exact(v),guard(le(v,capacity(64)),returned(v))) { by_bv }"
+    let product = bv_sources("invariants",scaled)?
+    check_bv(mut product,[scaled.replace("0xff","0xffff")])?
 }
 
 @timeout(secs: 120)

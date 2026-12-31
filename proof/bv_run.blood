@@ -51,17 +51,24 @@ priv fn Elab.bv_safe(mut e: Elab, mut d: Recipe, mut inputs: Vec<u32>, x: u32, w
             d.input(mut inputs,a[2])?,width,d.prove("num_bound",e.bv_num(a[2])?,w)?])?
     }
     if a.len() != 2 { fail bad }
-    let left = d.input(mut inputs,a[0])?
     if op.name == "product.mul" {
-        let b = e.bv_op(a[0],"words.band",3)?
+        let rev = e.word_number(a[0]) is .Some
+        let (word,factor) = if rev { (a[1],a[0]) } else { (a[0],a[1]) }
+        let b = e.bv_op(word,"words.band",3)?
         let hi = e.bv_num(b[2])?
-        let c = e.bv_num(a[1])?
+        let c = e.bv_num(factor)?
         if c != 0 && hi > mask(w)/c { fail bad }
+        let v = d.input(mut inputs,word)?
+        let scale = d.literal(c)?
         let le = d.use("invariants.mask_le",[d.input(mut inputs,b[0])?,d.input(mut inputs,b[1])?,d.literal(hi)?])?
-        return d.use("invariants.scaled_bound",[width,left,d.literal(hi)?,d.literal(c)?,d.literal(hi*c)?,le,
+        let fit = d.use("invariants.scaled_bound",[width,v,d.literal(hi)?,scale,d.literal(hi*c)?,le,
             d.prove("num_mul",hi,c)?,d.prove("num_bound",hi*c,w)?])?
+        if !rev { return fit }
+        return d.use("invariants.align",[d.use("unsigned.Fits",[width])?,d.input(mut inputs,x)?,
+            d.use("product.mul",[v,scale])?,d.use("product.mul_comm",[scale,v])?,fit])?
     }
     if op.name != "addition.add" { fail bad }
+    let left = d.input(mut inputs,a[0])?
     let h = e.bv_safe(mut d,mut inputs,a[0],w-1)?
     if (try e.spine(a[1])) is .Ok(s) && s.name == "words.shr" && s.args.len() == 2 &&
         e.matches(s.args[0],a[0],0,0,0)? {
