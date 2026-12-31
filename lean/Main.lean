@@ -83,7 +83,10 @@ private def signature (m : BIR.Generic.V31.Module) (name : List Nat) : Option (B
   let .number y := s.result | none
   return (← BIR.Generic.Scalar.integer x,← BIR.Generic.Scalar.integer y)
 
-private def quoted (s : String) := (Json.str s).compress
+-- Blood writes a tab as \t; Lean's JSON printer uses \u0009. Split the
+-- decoded text so that literal backslashes are still escaped exactly once.
+private def quoted (s : String) :=
+  "\"" ++ String.intercalate "\\t" ((s.splitOn "\t").map fun part => Json.escape part) ++ "\""
 
 private def file (path text : String) :=
   "{\"path\":" ++ quoted path ++ ",\"text\":" ++ quoted text ++ "}"
@@ -152,8 +155,9 @@ private def locked (snapshot hash fn : String) (source : Source.Selection)
   let checksum := BIR.Pin.hex (sha256 ("oath.lock.v1\n" ++ body).toUTF8)
   unless snapshot == "{\"version\":1,\"entries\":" ++ body ++ ",\"checksum\":\"" ++ checksum ++ "\"}\n" do
     throw "invalid oath.lock"
-  -- Bound the JSON nesting and numeric tokens before parsing the entry.
-  let _ ← BIR.Validate.manifestJson (body.replace "true" "1") 6
+  -- Bound nesting and numeric tokens, admitting the one Boolean field.
+  -- A global replacement would corrupt an escaped tab followed by "rue".
+  let _ ← BIR.Validate.manifestJson (body.replace "\"standalone\":true" "\"standalone\":1") 6
   let [item] := (← (← Json.parse body).getArr?).toList | throw "expected one locked function"
   let sig ← item.getObjVal? "signature"
   let domain ← sig.getObjVal? "domain"
