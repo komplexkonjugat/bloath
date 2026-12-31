@@ -122,29 +122,37 @@ private def exact (b : ByteArray) (r : Wire.Read Record) : Option Record := do
 
 private def octets (s : String) := s.toUTF8.data.toList.map UInt8.toNat
 
-def read (b : ByteArray) (requested : Option String := none) : Option Record := do
-  guard (39 ≤ b.size ∧ b.size ≤ Frame.maxGraphBytes)
+private def readFrame (b : ByteArray) (requested : Option String) : Except String Record := do
+  let bad := ReplayCheck.frameError Graph.maxFuel
+  unless 39 ≤ b.size ∧ b.size ≤ Frame.maxGraphBytes do throw (bad "counterexample size")
   let data := b.extract 0 (b.size-32)
   let magic := data.extract 0 4
-  let valid := fun (binding : String) =>
-    intact ((sha256 data).data.toList.map UInt8.toNat)
-      ((b.extract data.size b.size).data.toList.map UInt8.toNat)
-      (octets binding) (octets (requested.getD binding))
+  let check := fun (binding : String) => do
+    let expected := requested.getD binding
+    unless intact ((sha256 data).data.toList.map UInt8.toNat)
+        ((b.extract data.size b.size).data.toList.map UInt8.toNat)
+        (octets binding) (octets expected) do
+      if binding != expected then throw "counterexample binding"
+      throw (bad "counterexample checksum")
   if magic == "OCV1".toUTF8 then
-    guard (70 ≤ b.size ∧ b.size ≤ 16384)
+    unless 70 ≤ b.size ∧ b.size ≤ 16384 do throw (bad "OCV1 size")
     let subject := BIR.Pin.hex (data.extract 4 36)
-    guard (valid subject)
-    return ← exact (data.extract 36 data.size) (contract subject)
+    check subject
+    let some r := exact (data.extract 36 data.size) (contract subject) | throw (bad "OCV1 record")
+    return r
   let views := magic == "OCV3".toUTF8
-  guard (views || magic == "OCV2".toUTF8)
-  let (h,j) ← field data 4 (if views then 16384 else 1024)
-  let record ← exact h (header views)
-  guard (valid record.binding)
-  let (s,k) ← field data j Frame.maxGraphBytes
-  let (p,l) ← field data k Frame.maxGraphBytes
-  guard (l = data.size)
-  let .ok g := Frame.decodeGraph s p | none
+  unless views || magic == "OCV2".toUTF8 do throw (bad "counterexample format")
+  let some (h,j) := field data 4 (if views then 16384 else 1024) | throw (bad "header length")
+  let some record := exact h (header views) | throw (bad "counterexample header")
+  check record.binding
+  let some (s,k) := field data j Frame.maxGraphBytes | throw (bad "statement length")
+  let some (p,l) := field data k Frame.maxGraphBytes | throw (bad "proof length")
+  unless l = data.size do throw (bad "trailing counterexample bytes")
+  let g ← (Frame.decodeGraph s p).mapError bad
   return {record with graph := g}
+
+def read (b : ByteArray) (requested : Option String := none) : Option Record :=
+  (readFrame b requested).toOption
 
 private def trapNumber : Trap → Nat
   | .overflow => 0
@@ -285,18 +293,9 @@ private def direct (q : Request) (r : Record) (s : Entry.Signature) (x : Point)
 -- Reconstruct the public roles from the consumer's selected occurrence.
 -- A bare OCV3 has only the representation root. It cannot certify a
 -- mismatch, even with a perfectly well-typed extra equality.
-def verify (q : Request) (wire : List Nat) (b : ByteArray) : Option Point := do
-  let subject ← match q.policy with
-    | .reference hash _ left .. => do
-      for s in [hash,left,q.binding] do
-        guard (s.length == 64 && s.toList.all fun c => c.isDigit || ('a' ≤ c && c ≤ 'f'))
-      pure (BIR.Pin.hex (pair hash left q.binding))
-    | _ => pure q.binding
-  let r ← read b (some subject)
-  guard (q.steps ≤ 100000 ∧ q.inputs = r.inputs)
-  let (m,s) ← linked wire q.entry q.platform
+private def verifyPoint (q : Request) (wire : List Nat) (r : Record)
+    (m : V31.Module) (s : Entry.Signature) : Option Point := do
   let g := r.graph
-  if r.format != .contract then guard (checkGraph Graph.maxFuel g)
   let root := Graph.statements g
   match r.format,q.policy with
   | .contract,.contract =>
@@ -337,5 +336,26 @@ def verify (q : Request) (wire : List Nat) (b : ByteArray) : Option Point := do
       return x
     | .contract => none
   | _,_ => none
+
+-- OCV1 has no proof graph. For OCV2 and OCV3 propagate the first frame
+-- or checker refusal before interpreting any of the public roots.
+def verifyDetailed (q : Request) (wire : List Nat) (b : ByteArray) : Except String Point := do
+  let subject ← match q.policy with
+    | .reference hash _ left .. => do
+      for s in [hash,left,q.binding] do
+        unless s.length == 64 && s.toList.all (fun c => c.isDigit || ('a' ≤ c && c ≤ 'f')) do
+          throw "counterexample binding"
+      pure (BIR.Pin.hex (pair hash left q.binding))
+    | _ => pure q.binding
+  let r ← readFrame b (some subject)
+  unless q.steps ≤ 100000 ∧ q.inputs = r.inputs do throw "counterexample point or step limit"
+  let some (m,s) := linked wire q.entry q.platform | throw "counterexample entry or platform"
+  if r.format != .contract then
+    let _ ← (ReplayCheck.runGraph Graph.maxFuel r.graph).mapError ReplayCheck.Diagnostic.render
+  let some x := verifyPoint q wire r m s | throw "counterexample domain, roots or execution"
+  return x
+
+def verify (q : Request) (wire : List Nat) (b : ByteArray) : Option Point :=
+  (verifyDetailed q wire b).toOption
 
 end Oath.BIR.Generic.OCV

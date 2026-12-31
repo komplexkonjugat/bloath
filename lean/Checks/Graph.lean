@@ -235,6 +235,33 @@ private def headChain (nested : Bool) (proof : Node) : Graph :=
   let goal := Declaration.mk "use" (emit A #[]).toList none
   [leaf "n",⟨[0],ds ++ [goal],[[proof]]⟩]
 
+-- Wrap a closed witness in a constant function. Its domain reduces to
+-- Nat after two sequential head steps per successor (iota then beta).
+-- Every public statement, definition, slot and binding remains intact.
+def chainProof (ps : List Terms) (arg : Prim) := ps.modify 0 fun proof =>
+  let n := con .nat
+  let b := con .bool
+  let count := (List.range (maxDepth/2 + 1)).foldl (fun x _ => con .succ ⋆ x) (con .zero)
+  let fold := con .natElim ⋆ lam n b ⋆ con .yes ⋆ lam n (lam b ♯0) ⋆ count
+  let dom := con .boolElim1 ⋆ lam b (univ 0) ⋆ n ⋆ b ⋆ fold
+  let a := emit dom proof.toArray
+  a.toList ++ [.lam (a.size-1) (proof.length-1),.con arg,.app a.size (a.size+1)]
+
+def chainFrames (g : Graph) (arg : Prim) :=
+  encodeGraph (g.modify 0 fun p => {p with proofs := chainProof p.proofs arg})
+
+def checkChain (cmd : String) (args : Array String) (frames : Prim → ByteArray × ByteArray)
+    (write : ByteArray → ByteArray → IO Unit) : IO Unit := do
+  for (arg,damage,reason) in [(Prim.zero,false,""),(.yes,false,"type_mismatch stage=argument module=0"),
+      (.zero,true,"malformed stage=frame")] do
+    let (s,p) := frames arg
+    write s (if damage then p.push 0 else p)
+    let out ← IO.Process.output {cmd,args,inheritEnv := false,env := #[("PATH",some "/nonexistent")]}
+    require s!"{args[0]!} head chain {reason}: {out.stdout} {out.stderr}"
+      (if reason.isEmpty then out.exitCode == 0 && out.stdout.startsWith "CHECKED BIR"
+       else out.exitCode == 1 && out.stderr.startsWith "REJECTED (BIR)" &&
+         out.stderr.contains s!"category={reason} " && out.stderr.contains " remaining=")
+
 private def diagnostics (r : Runner) : IO Unit := do
   let flat := headChain false (.con .zero)
   let .ok receipt := ReplayCheck.runGraph Graph.maxFuel flat | throw (IO.userError "head chain")
