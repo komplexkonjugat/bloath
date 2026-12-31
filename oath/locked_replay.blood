@@ -40,7 +40,6 @@ priv fn differing_input(a: Trace, b: Trace, d: Interval, witness: u64, budget: u
 // num_mul and num_bound in the ordinary attachment language.
 priv struct SimpleProof {
     text: str
-    guards: Vec<str>
     tests: Vec<str> = []
 }
 
@@ -50,10 +49,11 @@ priv fn simple_atom(t: Trace, i: u64, hi: u64) -> Option<(str,u64,str)> {
     .None
 }
 
-priv fn SimpleProof.result(mut proof: SimpleProof, t: Trace, hi: u64) -> Option<str> {
+// Return the expression for by_poly and its guarded run for rw.
+priv fn SimpleProof.result(mut proof: SimpleProof, t: Trace, hi: u64) -> Option<(str,str)> {
     for step in t.certificate.path {
         let .Return(i) = step.event else { continue }
-        if simple_atom(t,i,hi) is .Some((text,_,_)) { return .Some(text.clone()) }
+        if simple_atom(t,i,hi) is .Some((text,_,_)) { return .Some((text.clone(),"returned($text)")) }
         let value = t.values[i]
         let .Binary { op, x, y } = value.expr else { return .None }
         let (a,m,ha) = simple_atom(t,x,hi) ?? return .None
@@ -68,15 +68,15 @@ priv fn SimpleProof.result(mut proof: SimpleProof, t: Trace, hi: u64) -> Option<
         }
         let expr = "$a$symbol$b"
         let condition = if value.signed { "I64NatBool($expr)" } else { "le($expr,capacity($w))" }
+        let run = "guard($condition,returned($expr))"
         // The totality goal also guards arithmetic already inferred by Blood.
         if !proof.tests.contains(condition) {
             let j = proof.tests.len()
             proof.text.push("let small$j: Le($expr,$bound) = rewrite($calc($m,$n),Le($expr),$mono($a,$b,$m,$n,$ha,$hb));\n")
             proof.text.push("let fit$j: Holds($condition) = le_trans($expr,$bound,capacity($w),small$j,bound_fits($w,$bound,num_bound($bound,$w)));\n")
-            proof.guards.push("fit$j")
             proof.tests.push(move condition)
         }
-        return .Some(move expr)
+        return .Some((move expr,move run))
     }
     .None
 }
@@ -92,21 +92,30 @@ fn DirectLibrary.simple(l: DirectLibrary, c: Reference, a: Trace, b: Trace, root
     let text = "attach entry := fn(x,h) =>
         let hi = both_right(le($lo,x),le(x,$hi),h);
         let ok: Holds($rep) = le_trans(x,$hi,capacity($w),hi,bound_fits($w,$hi,num_bound($hi,$w)));\n"
-    let proof = SimpleProof { text, guards: ["ok"] }
+    let proof = SimpleProof { text }
+    let guards: Vec<str> = ["ok"]
     if lo > 0 {
         proof.text.push("let low = both_left(le($lo,x),le(x,$hi),h);\n")
-        proof.guards.push("low")
+        guards.push("low")
     }
-    if hi < maximum(w) { proof.guards.push("hi") }
+    if hi < maximum(w) { guards.push("hi") }
     let left = proof.result(a,hi)
     let right = proof.result(b,hi)
     let same = "refl"
-    if left is .Some(x) && right is .Some(y) && x != y {
+    if left is .Some((x,_)) && right is .Some((y,_)) && x != y {
         proof.text.push("let answer: $x == $y = by_poly;\n")
         same = "answer"
     }
-    let guards = std.text.join(proof.guards,",")
-    proof.text.push("rw($guards,pair(0,pair(0,pair(refl,pair(refl,$same)))))\n")
+    let finish = "pair(0,pair(0,pair(refl,pair(refl,$same))))"
+    if proof.tests.len() > 0 && left is .Some((_,first)) && right is .Some((_,second)) {
+        // The shared run guards a bound variable. Rewrite the substituted
+        // expressions here, then let conversion check the original lambdas.
+        let fits = std.text.join(["fit$i" for i in 0..proof.tests.len()],",")
+        proof.text.push("let runs: EqualRuns(fn(_) => $first,fn(_) => $second) = rw($fits,$finish);\n")
+        finish = "runs"
+    }
+    let inputs = std.text.join(guards,",")
+    proof.text.push("rw($inputs,$finish)\n")
     s.imports.push(oath.proof.Imports { name: "goal", deps: [l.parts.len()-1] })
     s.texts.push(move proof.text)
     let graph = l.compile(s,roots,mut meter,false) ?? fail Problem {
