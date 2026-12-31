@@ -1,0 +1,94 @@
+namespace oath_kernel
+
+/// One reference per proof graph frame. Module headers stay on the path, including
+/// the proof graph envelope on the first step. A stored frame includes its entire
+/// public section (bitmap, descriptor assignments and grant sources) and
+/// detached proof. Sharing never interns a verdict, book or interpretation.
+pub struct FrameRef { pub header: Vec<u8>, pub index: u64 }
+pub struct SharedRoute { pub subject: Subject, pub steps: Vec<FrameRef> = [] }
+pub struct SharedDAG { pub pool: Vec<Streams>, pub left: SharedRoute, pub right: SharedRoute }
+
+priv struct Builder {
+    frames: Vec<Streams> = []
+    seen: Map<Vec<u8>,u64> = Map.new()
+}
+
+priv fn Builder.intern(mut b: Builder, pin: [u8], proof: [u8]) -> u64 {
+    let key: Vec<u8> = []
+    key.push_u32_le(pin.len.to_u32())
+    key.push_bytes(pin)
+    key.push_bytes(proof)
+    if b.seen.get_cloned(key) is .Some(i) { return i }
+    let index = b.frames.len()
+    b.frames.push(Streams { pin: pin.to_vec(), proof: proof.to_vec() })
+    b.seen.insert(move key,index)
+    index
+}
+
+// Producer only. An accepted fixed-width layout bounds the two cursors.
+// The consumer below treats the entire result as untrusted.
+priv fn Builder.route(mut b: Builder, s: Subject, x: Streams) -> Option<SharedRoute> {
+    let pin = x.pin.view_of()
+    let proof = x.proof.view_of()
+    if check_graph(WORK_CAP,pin,proof) is .Refused { return .None }
+    let out = SharedRoute { subject: s.clone() }
+    let start = 0u64
+    let pp = 4u64
+    let qp = 0u64
+    for _ in 0..word(pin,2) {
+        let n = word(pin,pp+2)
+        pp += 4+2*word(pin,pp)
+        for _ in 0..n {
+            let u = word(pin,pp+2)
+            let bitmap = pp+8+13*word(pin,pp)
+            let end = bitmap+(u+7)/8+2*word(pin,pp+4)
+            for i in 0..u { end += 4*((pin[bitmap+i/8].to_u64() >> (i%8)) & 1) }
+            let next = qp+2+13*word(proof,qp)
+            let index = b.intern(pin[pp..end],proof[qp..next])
+            out.steps.push(FrameRef { header: pin[start..pp].to_vec(), index })
+            start = end
+            pp = end
+            qp = next
+        }
+    }
+    if pp != pin.len || qp != proof.len { return .None }
+    .Some(move out)
+}
+
+pub fn share_graphs(first: Subject, x: Streams, second: Subject, y: Streams) -> Option<SharedDAG> {
+    let b = Builder {}
+    let left = b.route(first,x) ?? return .None
+    let right = b.route(second,y) ?? return .None
+    .Some(SharedDAG { pool: move b.frames, left: move left, right: move right })
+}
+
+/// Reserve the full duplicated size before copying. The consumer must
+/// still pay for every frame on this route, even on a repeated reference.
+pub fn expand_shared(pool: Vec<Streams>, route: SharedRoute) -> Option<Streams> {
+    if pool.len() > 2*FRAME_CAP || route.steps.len() > FRAME_CAP { return .None }
+    let p = 0u64
+    let q = 0u64
+    for step in route.steps {
+        if step.index >= pool.len() || step.header.len() > BYTE_CAP-p-q { return .None }
+        p += step.header.len()
+        if pool[step.index].pin.len() > BYTE_CAP-p-q { return .None }
+        p += pool[step.index].pin.len()
+        if pool[step.index].proof.len() > BYTE_CAP-p-q { return .None }
+        q += pool[step.index].proof.len()
+    }
+    let x = Streams { pin: Vec.with_capacity_u8(p), proof: Vec.with_capacity_u8(q) }
+    for step in route.steps {
+        x.pin.append_copy(step.header)
+        x.pin.append_copy(pool[step.index].pin)
+        x.proof.append_copy(pool[step.index].proof)
+    }
+    .Some(move x)
+}
+
+pub fn check_shared(job: Job, budget: u64, pool: Vec<Streams>, route: SharedRoute, book: Vec<Leaf>)
+    -> Option<CertReport>
+{
+    if route.subject != job.expected || cert_descriptor(route.subject,book).is_none() { return .None }
+    let x = expand_shared(pool,route) ?? return .None
+    cert_replay(job,route.subject,budget,x.pin.view_of(),x.proof.view_of(),book)
+}

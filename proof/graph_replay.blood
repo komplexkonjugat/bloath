@@ -1,0 +1,167 @@
+/// Recover *untrusted* local syntax from the subjects in a fixed proof graph pin.
+/// The consumer rebuilds every public row, including all the cuts, before
+/// calling check_job. A locally valid sequent alone is insufficient.
+namespace oath.proof
+
+priv fn invalid_subject() -> oath.core.BadFrame {
+    oath.core.BadFrame { why: "invalid proof graph declaration subject" }
+}
+
+priv fn short(bytes: [u8], i: u64) -> u64 {
+    bytes[i].to_u64() + 256*bytes[i+1].to_u64()
+}
+
+priv fn fork(rows: [u8], i: u64) -> (u64,u64) fails { oath.core.BadFrame } {
+    let p = 13*i
+    if p+13 > rows.len || rows[p] != 2 { fail invalid_subject() }
+    (short(rows,p+1),short(rows,p+3))
+}
+
+// All serialized indices are bounded by 65535, including global slots.
+priv fn number(rows: [u8], index: u64) -> u64 fails { oath.core.BadFrame } {
+    let i = index
+    let out = 0u64
+    for bit in 0..16 {
+        if i == 0 { return out }
+        let (digit,rest) = fork(rows,i)?
+        if digit != 0 {
+            let (a,b) = fork(rows,digit)?
+            if a != 0 || b != 0 { fail invalid_subject() }
+        }
+        out += (if digit == 0 { 1u64 } else { 2u64 }) << bit
+        i = rest
+    }
+    if i != 0 || out > 65535 { fail invalid_subject() }
+    out
+}
+
+priv fn graph_primitive(i: u64) -> oath.core.Primitive fails { oath.core.BadFrame } {
+    match i {
+        0 => .Nat, 1 => .Zero, 2 => .Succ, 3 => .NatElim
+        4 => .Vector, 5 => .Nil, 6 => .Cons, 7 => .VecElim
+        8 => .Id, 9 => .Refl, 10 => .IdElim
+        11 => .Sigma, 12 => .Pair, 13 => .First, 14 => .Second
+        15 => .Bool, 16 => .True, 17 => .False, 18 => .BoolElim, 19 => .BoolElim1
+        20 => .List, 21 => .Empty, 22 => .Link, 23 => .ListElim, 24 => .ListElim1
+        _ => fail invalid_subject()
+    }
+}
+
+priv struct LocalTerms {
+    seen: Map<u64,u32> = Map.new()
+    terms: oath.core.Terms = oath.core.Terms {}
+}
+
+priv fn LocalTerms.term(mut t: LocalTerms, rows: [u8], slots: Map<u64,u32>, i: u64, depth: u64)
+    -> u32 fails { oath.core.BadFrame }
+{
+    if depth >= oath.core.MAX_DEPTH { fail invalid_subject() }
+    if t.seen.get_cloned(i) is .Some(j) { return j }
+    let (tag,arg) = fork(rows,i)?
+    let kind = number(rows,tag)?
+    let n: oath.core.Node = match kind {
+        0 => .Var(number(rows,arg)?.to_u32())
+        1 => .Universe(number(rows,arg)?.to_u32())
+        2 => .Const(graph_primitive(number(rows,arg)?)?)
+        3 => .Global(slots.get_cloned(number(rows,arg)?) ?? fail invalid_subject())
+        4 | 5 | 6 => {
+            let (a,b) = fork(rows,arg)?
+            let x = t.term(rows,slots,a,depth+1)?
+            let y = t.term(rows,slots,b,depth+1)?
+            if kind == 4 { oath.core.Node.App { callee: x, argument: y } }
+            else if kind == 5 { oath.core.Node.Pi { domain: x, body: y } }
+            else { oath.core.Node.Lam { domain: x, body: y } }
+        }
+        _ => fail invalid_subject()
+    }
+    if t.terms.nodes.len() >= oath.core.MAX_SOURCE { fail invalid_subject() }
+    let j = t.terms.add(n)
+    t.seen.insert(i,j)
+    j
+}
+
+priv fn recover(mut m: oath.core.Segment, rows: [u8], slots: Map<u64,u32>, subject: u64)
+    fails { oath.core.BadFrame }
+{
+    let (tag,named) = fork(rows,subject)?
+    let role = number(rows,tag)?
+    if role != 7 && role != 8 { fail invalid_subject() }
+    let (label,args) = fork(rows,named)?
+    let bytes: Vec<u8> = []
+    while label != 0 {
+        let (c,rest) = fork(rows,label)?
+        let v = number(rows,c)?
+        if bytes.len() == oath.core.MAX_LABEL || v > 127 { fail invalid_subject() }
+        bytes.push(v.to_u8())
+        label = rest
+    }
+    let name = std.bytes.to_str(bytes.view_of()) ?? fail invalid_subject()
+    let (ty,body) = fork(rows,args)?
+    let a = LocalTerms {}
+    let b = LocalTerms {}
+    let _ = a.term(rows,slots,ty,0)?
+    let _ = b.term(rows,slots,body,0)?
+    let d = oath.core.Declaration { name: name.clone(), statement: move a.terms }
+    if role == 7 { d.definition = .Some(move b.terms) }
+    else { m.proofs.push(move b.terms) }
+    m.spec.entries.push(move d)
+}
+
+// check_graph has already verified the full wire layout and closure.
+// Only the quotation's grant-free, fresh dictionary format is eligible.
+priv fn subjects(pin: [u8]) -> Vec<oath.core.Segment> fails { oath.core.BadFrame } {
+    let graph: Vec<oath.core.Segment> = []
+    let scopes: Vec<oath.core.Scope> = []
+    let starts: Vec<u64> = [0]
+    let p = 4u64
+    for owner in 0..short(pin,2) {
+        let e = short(pin,p)
+        let n = short(pin,p+2)
+        if n > oath.core.MAX_DECLARATIONS { fail invalid_subject() }
+        p += 4
+        let m = oath.core.Segment { spec: oath.core.Module {} }
+        for _ in 0..e { m.deps.push(short(pin,p)); p += 2 }
+        let scope = oath.core.import_scope(scopes,m.deps) ?? fail invalid_subject()
+        starts.push(starts[owner]+n)
+        let slots = Map.new<u64,u32>()
+        for i in scope.order {
+            for j in starts[i]..starts[i+1] { slots.insert(j,slots.len().to_u32()) }
+        }
+        scopes.push(move scope)
+        for _ in 0..n {
+            let u = short(pin,p+2)
+            if short(pin,p+4) != 0 { fail invalid_subject() }
+            p += 8
+            let end = p+13*u
+            recover(mut m,pin[p..end],slots,short(pin,end+5))?
+            p = end+13
+            for _ in 0..(u+7)/8 {
+                if pin[p] != 0 { fail invalid_subject() }
+                p += 1
+            }
+        }
+        graph.push(move m)
+    }
+    move graph
+}
+
+/// Standalone replay pins the complete public stream. Source replay uses
+/// the same path but replaces all statements and definitions with the
+/// consumer's import closure, retaining only the proposed theorem terms.
+pub fn replay_lowered_graph(pin: [u8], proof: [u8], source: Option<Vec<oath.core.Segment>> = .None,
+                 budget: u64 = oath_kernel.WORK_CAP) -> Vec<oath.core.Segment> fails { oath.core.BadFrame } {
+    if oath_kernel.check_graph(budget,pin,proof) != oath_kernel.GraphVerdict.Accepted([]) {
+        fail oath.core.BadFrame { why: "proof graph refused or residual leaves present" }
+    }
+    let graph = subjects(pin)?
+    if source is .Some(expected) {
+        if expected.len() != graph.len() { fail invalid_subject() }
+        for i in 0..expected.len() {
+            if expected[i].deps != graph[i].deps { fail invalid_subject() }
+            graph[i].spec = expected[i].spec.clone()
+        }
+    }
+    let plan = graph_plan(graph)?
+    plan.replay(pin,proof,budget)?
+    move graph
+}

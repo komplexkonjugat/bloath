@@ -1,0 +1,60 @@
+namespace oath_kernel
+
+// Recompute the outer checksum after changing a field. In particular a
+// fresh checksum cannot authorize a different conditional verdict.
+fn reseal(mut bytes: Vec<u8>) {
+    bytes.truncate(bytes.len()-32)
+    let hash = std.crypto.sha256(bytes.view_of())
+    bytes.push_bytes(hash)
+}
+
+test "OKC1 binds the locked Advance dependency and every envelope field" {
+    let s = advance_subject()
+    let .Some(j) = encode_job(s,locked_modules()) else { fail std.Malformed { at: 0 } }
+    let .Some(p) = encode_payloads([locked_log(),locked_log()]) else { fail std.Malformed { at: 1 } }
+    let leaf = expected_leaf(0,0,1,2)
+    let book: Vec<Leaf> = [leaf]
+    let .Some(bytes) = encode_cert(j,s,1164,p.view_of(),book) else { fail std.Malformed { at: 2 } }
+    assert bytes.view_of()[..5] == [79u8,75,67,49,1]
+    let .Some(c) = decode_cert(bytes.view_of()) else { fail std.Malformed { at: 3 } }
+    assert c.wire() == .Some(bytes.clone())
+    assert c.compact.pin[0] == CODEC_D && c.mask == 1
+    assert check_cert_standalone(j,s,1164,bytes.view_of(),book) ==
+        .Some(CertReport { mask: 1, residual: [leaf] })
+    assert check_cert_standalone(j,s,1163,bytes.view_of(),book).is_none()
+    assert check_cert_standalone(j,s,1164,bytes.view_of(),[]).is_none()
+    assert encode_cert(j,s,1164,p.view_of(),[]).is_none()
+    assert encode_cert(j,s,1164,p.view_of(),[leaf,leaf]).is_none()
+    let start = 85+c.descriptor.len()
+    for i in [0u64,4,5,9,13,21,53,85,start,bytes.len()-33] {
+        let bad = bytes.clone()
+        bad[i] ^= 1
+        assert check_cert_standalone(j,s,1164,bad.view_of(),book).is_none()
+        reseal(mut bad)
+        assert check_cert_standalone(j,s,1164,bad.view_of(),book).is_none()
+    }
+    c.descriptor[0] ^= 1
+    let .Some(other) = c.wire() else { fail std.Malformed { at: 4 } }
+    assert decode_cert(other.view_of()).is_some()
+    assert check_cert_standalone(j,s,1164,other.view_of(),book).is_none()
+    assert decode_cert(bytes.view_of()[..117]).is_none()
+    assert decode_cert(bytes.view_of()[..bytes.len()-1]).is_none()
+    j.root[0] ^= 1
+    assert check_cert_standalone(j,s,1164,bytes.view_of(),book).is_none()
+}
+
+test "OKC1 replays a closed Advance job and refuses a different consumer pin" {
+    let a = sample_advance()?
+    let s = advance_subject()
+    let j = Job { expected: s.clone(), consumer_pin: a.pin.clone(), root: a.pin.view_of()[16..224].to_vec() }
+    let .Some(b) = encode_cert(j,s,72,a.proof.view_of(),[]) else { fail std.Malformed { at: 0 } }
+    assert check_cert_standalone(j,s,72,b.view_of(),[]) == .Some(CertReport { mask: 0, residual: [] })
+    j.consumer_pin[16] ^= 1
+    // Even a new matching pin digest cannot substitute the embedded pin.
+    let .Some(c) = decode_cert(b.view_of()) else { fail std.Malformed { at: 1 } }
+    let hash = std.crypto.sha256(j.consumer_pin.view_of())
+    c.pin_digest.clear()
+    c.pin_digest.push_bytes(hash)
+    let .Some(rebound) = c.wire() else { fail std.Malformed { at: 2 } }
+    assert check_cert_standalone(j,s,72,rebound.view_of(),[]).is_none()
+}

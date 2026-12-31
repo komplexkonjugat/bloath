@@ -1,0 +1,227 @@
+namespace oath_kernel
+
+// Producer calculations for the linked v33 fixtures in Parity.lean.
+// The consumer reconstructs each body separately, including the callee.
+struct VisitCase {
+    name: str
+    width: u8
+    fuel: u64
+    starts: Vec<Vec<u8>> = []
+    pairs: Vec<Visit> = []
+}
+
+fn VisitCase.add(mut c: VisitCase, move input: Vec<u8>, left: Option<u64>, right: Option<u64>) {
+    c.starts.push(move input)
+    c.pairs.push(Visit { reference: left, candidate: right })
+}
+
+fn VisitCase.modules(c: VisitCase) -> Option<Vec<PublicModule>> {
+    let f = visit_frame(c.width.to_u64(),c.pairs) ?? return .None
+    .Some([PublicModule { frames: [move f] }])
+}
+
+fn VisitCase.ticks(c: VisitCase) -> u64 {
+    let columns = 0u64
+    for pair in c.pairs {
+        columns += 1
+        if pair.reference is .Some && pair.candidate is .Some { columns += c.width.to_u64() }
+    }
+    11 + 8*columns
+}
+
+fn VisitCase.domain(c: VisitCase) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_u64_le(c.fuel)
+    out.push_u64_le(c.starts.len())
+    for start in c.starts { out.push_bytes(start.view_of()) }
+    out.push_bytes(c.starts[0].view_of())
+    out.push_u64_le(c.pairs[0].reference.unwrap_or(0))
+    move out
+}
+
+priv fn scalar_start(width: u8, value: u64) -> Vec<u8> {
+    let input: Vec<u8> = [0,width]
+    input.push_u64_le(value)
+    move input
+}
+
+// adonm/bloodgate@38ebc8b, cache_store.blood:37 and the stride-mask
+// replacement. The last, non-taken test is itself a visit.
+priv fn varint_loop(value: u64, fuel: u64, initial: u64) -> Option<u64> {
+    let x = value
+    let n = initial
+    for _ in 0..fuel {
+        if x < 128 { return .Some(n) }
+        x >>= 7
+        n += 1
+    }
+    .None
+}
+
+priv fn varint_mask(value: u64) -> u64 {
+    let x = value
+    for k in [1u64,2,4,8,16,32] { x |= x >> k }
+    1 + (((x >> 7) & 0x0102_0408_1020_4081) % 127)
+}
+
+fn varint_case(name: str) -> VisitCase {
+    let fuel = if name == "short_loop" { 9u64 } else { 10u64 }
+    let c = VisitCase { name: name.clone(), width: 64, fuel }
+    for x in [0u64,127,128,16384,std.u64.MAX] {
+        let candidate = if name == "off_loop" { varint_loop(x,fuel,2) } else { Option.Some(varint_mask(x)) }
+        c.add(scalar_start(64,x),varint_loop(x,fuel,1),candidate)
+    }
+    move c
+}
+
+priv fn push_view(mut input: Vec<u8>, xs: [u32]) {
+    input.push(1)
+    input.push_u64_le(xs.len)
+    for x in xs { input.push_u64_le(x.to_u64()) }
+}
+
+priv fn lower(xs: [u32], key: u32, fuel: u64, alt: bool, early: bool) -> Option<u64> {
+    let lo = 0u32
+    let hi = xs.len.to_u32()
+    if early {
+        if xs.len == 0 { return .None }
+        if key <= xs[0] { return .Some(0) }
+        lo = 1
+    }
+    for _ in 0..fuel {
+        if lo >= hi { return .Some(lo.to_u64()) }
+        let mid = if alt { (hi-lo)/2 + lo } else { lo + (hi-lo)/2 }
+        if mid.to_u64() >= xs.len { return .None }
+        if xs[mid.to_u64()] < key { lo = mid + 1 } else { hi = mid }
+    }
+    .None
+}
+
+priv fn search_start(mut c: VisitCase, xs: [u32], key: u32) {
+    let input: Vec<u8> = [1]
+    input.push_u64_le(2)
+    push_view(mut input,xs)
+    input.push(32)
+    input.push_u64_le(key.to_u64())
+    let bad = c.name == "bounds"
+    let left = lower(xs,key,c.fuel,false,false)
+    let right = lower(xs,key,c.fuel,!bad,bad)
+    c.add(move input,left,right)
+}
+
+fn search_case(name: str) -> VisitCase {
+    let c = VisitCase { name: name.clone(), width: 32, fuel: 4 }
+    search_start(mut c,[1,1],1)
+    search_start(mut c,[],0)
+    search_start(mut c,[0,1,2],2)
+    search_start(mut c,[1,3,7,9],10)
+    move c
+}
+
+priv fn diff_start(mut c: VisitCase, a: [u32], b: [u32]) {
+    let input: Vec<u8> = [1]
+    input.push_u64_le(2)
+    push_view(mut input,a)
+    push_view(mut input,b)
+    let n: Option<u64> = .None
+    for i in 0..c.fuel {
+        if i >= a.len || i >= b.len || a[i] != b[i] { n = .Some(i); break }
+    }
+    c.add(move input,n,n)
+}
+
+fn diff_case() -> VisitCase {
+    let c = VisitCase { name: "diff", width: 32, fuel: 3 }
+    diff_start(mut c,[3,4],[3,5])
+    diff_start(mut c,[3,4,5],[3,4])
+    diff_start(mut c,[],[1])
+    move c
+}
+
+fn midpoint_case() -> VisitCase {
+    let c = VisitCase { name: "mid", width: 32, fuel: 1 }
+    for (lo,hi) in [(0u64,1u64),(3,7),(4294967293,4294967295)] {
+        let input: Vec<u8> = [2]
+        input.push_u64_le(lo)
+        input.push_u64_le(hi)
+        c.add(move input,.Some(lo+(hi-lo)/2),.Some((lo+hi)/2))
+    }
+    move c
+}
+
+priv fn recede(x: u64, fuel: u64) -> Option<u64> {
+    if x == 1 { return .Some(1) }
+    if x == 0 || fuel == 0 { return .None }
+    recede(x-1,fuel-1)
+}
+
+fn recursive_case() -> VisitCase {
+    let c = VisitCase { name: "recursive", width: 8, fuel: 6 }
+    for x in [1u64,3,7] {
+        let n = recede(x,c.fuel)
+        c.add(scalar_start(8,x),n,n)
+    }
+    move c
+}
+
+// Pure tests cover the producer and kernel. The differential binds these
+// same starts to the independently read, complete linked programs.
+priv fn visit_job(c: VisitCase, m: Vec<PublicModule>) -> Option<Job> {
+    let s = Subject {
+        target: .SourceFragment, entry: std.bytes.of_str(c.name), linked: [], original: [], edits: [],
+        candidate: [], released: [], domain: c.domain(), observation: [c.width], external_policy: [],
+    }
+    encode_job(s,m)
+}
+
+priv fn verify_visits(c: VisitCase) -> bool {
+    let m = c.modules() ?? return false
+    let j = visit_job(c,m) ?? return false
+    let ticks = c.ticks()
+    let x = emit_graph(ticks,j,m) ?? return false
+    if check_job(j,j.expected,ticks,x.pin.view_of(),x.proof.view_of(),|_l| false) != .Accepted([]) ||
+        emit_graph(ticks-1,j,m) is .Some { return false }
+    let wrong = x.proof.clone()
+    wrong[15] = 36
+    for tag in [CODEC_C,CODEC_D] {
+        let y = pack_graph(tag,ticks,x.pin.view_of(),x.proof.view_of()) ?? return false
+        let bad = pack_graph(tag,ticks,x.pin.view_of(),wrong.view_of()) ?? return false
+        if check_compact(ticks,x.pin.view_of(),y.pin.view_of(),y.proof.view_of()) != .Accepted([]) ||
+            check_compact(ticks,x.pin.view_of(),bad.pin.view_of(),bad.proof.view_of()) != .Refused {
+            return false
+        }
+    }
+    true
+}
+
+priv fn refuse_visits(c: VisitCase) -> bool {
+    let m = c.modules() ?? return false
+    let j = visit_job(c,m) ?? return false
+    let proof = visit_proof(m[0].frames[0]) ?? return false
+    let log = encode_payloads([move proof]) ?? return false
+    emit_graph(c.ticks(),j,m) is .None &&
+        check_graph(c.ticks(),j.consumer_pin.view_of(),log.view_of()) == .Refused
+}
+
+test "Compare the stride-shift loop and mask through the tenth visit" {
+    assert verify_visits(varint_case("varint"))
+    assert refuse_visits(varint_case("off_loop"))
+    assert refuse_visits(varint_case("short_loop"))
+}
+
+test "Compare both midpoint helpers, slice searches and two-view termination" {
+    assert verify_visits(midpoint_case())
+    assert verify_visits(search_case("search"))
+    assert verify_visits(diff_case())
+    assert refuse_visits(search_case("bounds"))
+}
+
+test "Closing a recursive call requires a normal word on both sides" {
+    let c = recursive_case()
+    assert verify_visits(c)
+    let missing = recede(7,5)
+    c.pairs[2] = Visit { reference: missing, candidate: missing }
+    assert refuse_visits(c)
+    c.pairs[2] = Visit { reference: .Some(257), candidate: .Some(1) }
+    assert refuse_visits(c)
+}

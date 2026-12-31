@@ -109,7 +109,7 @@ pub fn emit_graph(budget: u64, job: Job, modules: Vec<PublicModule>, format: Tra
     let total = 0u64
     for m in modules {
         for f in m.frames {
-            let rows = scalar_proof(f) ?? return .None
+            let rows = visit_proof(f) ?? scalar_proof(f) ?? return .None
             total += f.nodes.len()+f.grants.len()+1+rows.len()
             if total > ROW_CAP { return .None }
             logs.push(move rows)

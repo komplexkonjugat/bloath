@@ -1,0 +1,168 @@
+/// OKC1 (Oath Kernel Certificate v1). All integers are little endian. Offsets: magic 0, version 4,
+/// descriptor length (u32) 5, compact pin length (u32) 9, mask (u64) 13,
+/// SHA-256 of the fixed pin 21, SHA-256 of the descriptor 53, descriptor
+/// 85, then the Codec D pin and detached rows. A final SHA-256 covers all
+/// preceding bytes. Digests detect damage; authority requires literal
+/// comparison with the consumer's descriptor, fixed pin and root.
+namespace oath_kernel
+
+pub const CERT_CAP: u64 = 117 + 2 * BYTE_CAP
+const CERT_MAGIC: str = "OKC1"
+
+@derive(Eq)
+pub struct Certificate {
+    pub descriptor: Vec<u8>
+    pub pin_digest: Vec<u8>
+    pub mask: u64
+    pub compact: Streams
+}
+
+/// A conditional result still owes every listed law in the consumer's
+/// world. Bit i names the ith qualified site in the consumer's book.
+@derive(Eq)
+pub struct CertReport {
+    pub mask: u64
+    pub residual: Vec<Leaf>
+}
+
+priv fn blob(mut out: Vec<u8>, bytes: [u8]) -> bool {
+    if out.len()+8 > BYTE_CAP || bytes.len > BYTE_CAP-out.len()-8 { return false }
+    out.push_u64_le(bytes.len)
+    out.push_bytes(bytes)
+    true
+}
+
+// Keep target tags, role-tagged links, edit order, observation and policy.
+// In particular no concatenation of two fields can impersonate one field.
+fn cert_descriptor(s: Subject, book: Vec<Leaf>) -> Option<Vec<u8>> {
+    if book.len() > 64 { return .None }
+    let b: Vec<u8> = []
+    match s.target {
+        .SourceFragment => { b.push(0); b.push_u64_le(0) }
+        .Bir33(p) => { b.push(1); if !blob(mut b,p.view_of()) { return .None } }
+        .Wasm(p) => { b.push(2); if !blob(mut b,p.view_of()) { return .None } }
+        .X64(p) => { b.push(3); if !blob(mut b,p.view_of()) { return .None } }
+    }
+    if !blob(mut b,s.entry.view_of()) { return .None }
+    b.push_u64_le(s.linked.len())
+    for link in s.linked { if !blob(mut b,link.view_of()) { return .None } }
+    if !blob(mut b,s.original.view_of()) { return .None }
+    b.push_u64_le(s.edits.len())
+    for e in s.edits {
+        if b.len()+24 > BYTE_CAP { return .None }
+        b.push_u64_le(e.function)
+        b.push_u64_le(e.block)
+        b.push_u64_le(e.instruction)
+    }
+    if !blob(mut b,s.candidate.view_of()) || !blob(mut b,s.released.view_of()) ||
+       !blob(mut b,s.domain.view_of()) || !blob(mut b,s.observation.view_of()) ||
+       !blob(mut b,s.external_policy.view_of()) { return .None }
+    if b.len()+8+32*book.len() > BYTE_CAP { return .None }
+    b.push_u64_le(book.len())
+    for i in 0..book.len() {
+        let l = book[i]
+        for j in 0..i { if book[j] == l { return .None } }
+        b.push_u64_le(l.frame)
+        b.push_u64_le(l.slot)
+        b.push_u64_le(l.subject)
+        b.push_u64_le(l.statement_ref)
+    }
+    .Some(move b)
+}
+
+// A local grant slot is not a global bit number. Check every full key,
+// retain the kernel's order, and refuse rather than truncate a wide book.
+fn cert_replay(job: Job, actual: Subject, budget: u64, pin: [u8], proof: [u8], book: Vec<Leaf>)
+    -> Option<CertReport>
+{
+    if book.len() > 64 { return .None }
+    let .Accepted(leaves) = check_job(job,actual,budget,pin,proof,|l| book.contains(l)) else { return .None }
+    let mask = 0u64
+    for i in 0..book.len() {
+        if leaves.contains(book[i]) { mask |= 1u64 << i }
+    }
+    .Some(CertReport { mask, residual: move leaves })
+}
+
+priv fn digest(bytes: [u8]) -> Vec<u8> {
+    let hash = std.crypto.sha256(bytes)
+    let v: Vec<u8> = []
+    v.push_bytes(hash)
+    move v
+}
+
+// Serialization alone makes no proof claim.
+fn Certificate.wire(c: Certificate) -> Option<Vec<u8>> {
+    let n = c.compact.pin.len()
+    if c.descriptor.len() > BYTE_CAP || c.pin_digest.len() != 32 || n == 0 || n > BYTE_CAP ||
+        c.compact.proof.len() == 0 || c.compact.proof.len() > BYTE_CAP-n ||
+        c.compact.pin[0] != CODEC_D { return .None }
+    let out = std.bytes.of_str(CERT_MAGIC)
+    out.push(1)
+    out.push_u32_le(c.descriptor.len().to_u32())
+    out.push_u32_le(n.to_u32())
+    out.push_u64_le(c.mask)
+    out.push_bytes(c.pin_digest.view_of())
+    let subject = std.crypto.sha256(c.descriptor.view_of())
+    out.push_bytes(subject)
+    out.push_bytes(c.descriptor.view_of())
+    out.push_bytes(c.compact.pin.view_of())
+    out.push_bytes(c.compact.proof.view_of())
+    let checksum = std.crypto.sha256(out.view_of())
+    out.push_bytes(checksum)
+    .Some(move out)
+}
+
+pub fn encode_cert(job: Job, actual: Subject, budget: u64, proof: [u8], book: Vec<Leaf>)
+    -> Option<Vec<u8>>
+{
+    let desc = cert_descriptor(actual,book) ?? return .None
+    let pin = job.consumer_pin.view_of()
+    let report = cert_replay(job,actual,budget,pin,proof,book) ?? return .None
+    let compact = pack_graph(CODEC_D,budget,pin,proof) ?? return .None
+    Certificate { descriptor: move desc, pin_digest: digest(pin), mask: report.mask, compact: move compact }.wire()
+}
+
+priv fn uint(bytes: [u8], start: u64, count: u64) -> u64 {
+    let v = 0u64
+    for i in 0..count { v |= bytes[start+i].to_u64() << (8*i) }
+    v
+}
+
+/// Read only bounded transport data. The descriptor is opaque until a
+/// consumer independently supplies the subject and ordered permission book.
+pub fn decode_cert(bytes: [u8]) -> Option<Certificate> {
+    if bytes.len <= 117 || bytes.len > CERT_CAP || bytes[..4] != std.bytes.of_str(CERT_MAGIC).view_of() ||
+        bytes[4] != 1 { return .None }
+    let d = uint(bytes,5,4)
+    let n = uint(bytes,9,4)
+    let start = 85+d
+    let stop = bytes.len-32
+    if d > BYTE_CAP || n == 0 || start+n >= stop || stop-start > BYTE_CAP ||
+        bytes[start] != CODEC_D { return .None }
+    if bytes[stop..] != digest(bytes[..stop]).view_of() ||
+        bytes[53..85] != digest(bytes[85..start]).view_of() { return .None }
+    let compact = Streams { pin: bytes[start..start+n].to_vec(), proof: bytes[start+n..stop].to_vec() }
+    .Some(Certificate { descriptor: bytes[85..start].to_vec(), pin_digest: bytes[21..53].to_vec(),
+                        mask: uint(bytes,13,8), compact: move compact })
+}
+
+pub fn check_cert(job: Job, actual: Subject, budget: u64, cert: Certificate, book: Vec<Leaf>)
+    -> Option<CertReport>
+{
+    if actual != job.expected || job.consumer_pin.len() > BYTE_CAP ||
+        cert.compact.pin.get_cloned(0) != .Some(CODEC_D) { return .None }
+    let desc = cert_descriptor(actual,book) ?? return .None
+    if desc != cert.descriptor || digest(job.consumer_pin.view_of()) != cert.pin_digest { return .None }
+    let x = expand_graph(budget,cert.compact.pin.view_of(),cert.compact.proof.view_of()) ?? return .None
+    let report = cert_replay(job,actual,budget,x.pin.view_of(),x.proof.view_of(),book) ?? return .None
+    if report.mask != cert.mask { return .None }
+    .Some(move report)
+}
+
+pub fn check_cert_standalone(job: Job, actual: Subject, budget: u64, bytes: [u8], book: Vec<Leaf>)
+    -> Option<CertReport>
+{
+    let cert = decode_cert(bytes) ?? return .None
+    check_cert(job,actual,budget,cert,book)
+}
