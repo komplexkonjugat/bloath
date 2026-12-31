@@ -1,0 +1,93 @@
+import words
+
+// Two Euclidean splits can be joined without evaluating the dividend.
+theorem field_bound(a: Nat, b: Nat, x: Nat, y: Nat, hx: Lt(x,a), hy: Lt(y,b)) ->
+    Lt(a*y+x,a*b) {
+    let e = trans(add_comm(a*y,a),symm(mul_succ(a,y)));
+    le_trans(Succ(a*y+x),a*Succ(y),a*b,
+        rewrite(e,Le(Succ(a*y+x)),add_strict(a*y,x,a,hx)),times_mono(a,Succ(y),b,hy))
+}
+theorem split_twice(n: Nat, a: Nat, b: Nat, ha: Lt(0,a), hb: Lt(0,b)) ->
+    And(quotient(n,a*b) == quotient(quotient(n,a),b),
+        remainder(n,a*b) == a*remainder(quotient(n,a),b)+remainder(n,a)) {
+    let m = quotient(n,a);
+    let r = remainder(n,a);
+    let q = quotient(m,b);
+    let s = remainder(m,b);
+    let e = trans(symm(add_assoc(a*b*q,a*s,r)),
+        cong(fn(t: Nat) => t+r,trans(cong(fn(t: Nat) => t+a*s,mul_assoc(a,b,q)),
+            symm(mul_add(a,b*q,s)),cong(mul(a),divmod_eq(m,b,hb)))),divmod_eq(n,a,ha));
+    divmod_unique(n,a*b,q,a*s+r,mul_mono(1,1,a,b,ha,hb),e,
+        field_bound(a,b,r,s,remainder_lt(n,a,ha),remainder_lt(m,b,hb)))
+}
+theorem radix_add(i: Nat, j: Nat) -> pow2(i+j) == pow2(i)*pow2(j) {
+    induction i {
+        Zero => symm(one_mul(pow2(j)))
+        Succ(k,ih) => trans(cong(bit0,ih),symm(add_mul(pow2(k),pow2(k),pow2(j))))
+    }
+}
+theorem shr_power(x: Nat, k: Nat) -> shr(x,k) == quotient(x,pow2(k)) {
+    cong(quotient(x),symm(capacity_power(k)))
+}
+theorem shr_add(x: Nat, i: Nat, j: Nat) -> shr(x,i+j) == shr(shr(x,i),j) {
+    trans(shr_power(x,i+j),cong(quotient(x),radix_add(i,j)),
+        fst(split_twice(x,pow2(i),pow2(j),pow2_pos(i),pow2_pos(j))),
+        cong(fn(t: Nat) => quotient(t,pow2(j)),symm(shr_power(x,i))),symm(shr_power(shr(x,i),j)))
+}
+theorem shr_zero(x: Nat) -> shr(x,0) == x { div_exact(x,1,x,refl,one_mul(x)) }
+theorem shr_empty(w: Nat, x: Nat, k: Nat, h: Fits(w,x), wide: Le(w,k)) -> shr(x,k) == 0 {
+    let d = Succ(capacity(k));
+    fst(divmod_unique(x,d,0,x,refl,cong(fn(z: Nat) => z+x,mul_zero(d)),wider(w,k,x,h,wide)))
+}
+theorem low_shift(k: Nat) -> forall(x: Nat) -> low(shr(x,k)) == bit_at(k,x) {
+    induction k {
+        Zero => fn(x) => cong(low,shr_zero(x))
+        Succ(t,ih) => fn(x) => trans(cong(low,shr_add(x,1,t)),ih(shr(x,1)))
+    }
+}
+theorem bit_shift(i: Nat, x: Nat, k: Nat) -> bit_at(i,shr(x,k)) == bit_at(k+i,x) {
+    trans(symm(low_shift(i,shr(x,k))),cong(low,symm(shr_add(x,k,i))),low_shift(k+i,x))
+}
+
+// A slice starts at bit i and contains at most k bits. The modulus stays
+// symbolic, including when k is the whole machine width.
+def slice_bits(i: Nat, k: Nat, x: Nat) -> Nat { narrow(k,shr(x,i)) }
+theorem narrow_power(k: Nat, x: Nat) -> narrow(k,x) == remainder(x,pow2(k)) {
+    cong(remainder(x),symm(capacity_power(k)))
+}
+theorem digit_value(x: Nat, y: Nat) -> digit(low(x),y) == 2*y+remainder(x,2) {
+    let r = remainder(x,2);
+    let twice_y = cong(add(y),add_zero(y));
+    cases lt(0,r) {
+        True(t) =>
+            let e: r == 1 = le_antisym(r,1,remainder_lt(x,2,refl),t);
+            trans(cong(fn(v: Nat) => digit(same(v,1),y),e),
+                symm(trans(cong(add(2*y),e),add_one(2*y),cong(Succ,twice_y))))
+        False(f) =>
+            let e = le_antisym(r,0,not_lt(0,r,f),refl);
+            trans(cong(fn(t: Nat) => digit(same(t,1),y),e),
+                symm(trans(cong(add(2*y),e),add_zero(2*y),twice_y)))
+    }
+}
+theorem narrow_digit(k: Nat, x: Nat) ->
+    narrow(Succ(k),x) == digit(low(x),narrow(k,quotient(x,2))) {
+    let e: pow2(Succ(k)) == 2*pow2(k) = symm(cong(add(pow2(k)),add_zero(pow2(k))));
+    trans(narrow_power(Succ(k),x),cong(remainder(x),e),
+        snd(split_twice(x,2,pow2(k),refl,pow2_pos(k))),
+        cong(fn(t: Nat) => 2*t+remainder(x,2),symm(narrow_power(k,quotient(x,2)))),
+        symm(digit_value(x,narrow(k,quotient(x,2)))))
+}
+theorem mask_low(k: Nat) -> forall(extra: Nat, x: Nat) ->
+    band(k+extra,x,capacity(k)) == narrow(k,x) {
+    induction k {
+        Zero => fn(extra,x) => trans(and_zero(extra,x),symm(rem_exact(x,1,x,refl,one_mul(x))))
+        Succ(j,ih) => fn(extra,x) =>
+            let q = quotient(x,2);
+            let m = capacity(j);
+            let d = odd_digit(m);
+            let b = trans(cong(both(low(x)),snd(d)),and_low(low(x)));
+            let t = trans(cong(band(j+extra,q),fst(d)),ih(extra,q));
+            trans(map2(Bool,Nat,Nat,digit,both(low(x),low(bit1(m))),low(x),
+                band(j+extra,q,quotient(bit1(m),2)),narrow(j,q),b,t),symm(narrow_digit(j,x)))
+    }
+}
