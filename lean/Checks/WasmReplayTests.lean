@@ -1,5 +1,4 @@
 import Checks.WasmReplay
-import Checks.Graph
 import Checks.Arrays
 import Checks.Translator
 import Oath.BIR.Pin
@@ -21,13 +20,7 @@ private def digest (bs : Bytes) := list (Oath.sha256 (binary bs))
 private def load (path : System.FilePath) : IO Bytes := do return list (← IO.FS.readBinFile path)
 private def reader : Reader where
   referenceHash := Oath.BIR.Pin.referenceHash
-  decode statements proof := do
-    let .ok g := Oath.Frame.decodeGraph (binary statements) (binary proof) | none
-    if h : Oath.checkGraph Oath.Graph.maxFuel g then
-      return ⟨g,g.statements,by
-        obtain ⟨_,_,_,_,d⟩ := Oath.checkGraph_sound _ _ h
-        exact ⟨_,Oath.BIR.checked_interface d⟩⟩
-    else none
+  decode _ _ := none
 
 private def frozen (key : String) : IO Bytes := do
   let text ← IO.FS.readFile (dir / "capture.hex")
@@ -61,11 +54,11 @@ private def write (root : System.FilePath) (kind : String) (p : Pin) (w : Option
     put "oath.lock" l.snapshot
     put "oath.hash" (octets l.hash)
     put "reference.bir" l.reference
-    put "statements.ogs" l.statements
+    put "statements.okp" l.statements
   let some proof := w | return
   put "digests" (p.measure kind digest).flatten
   match proof with
-  | .graph b => put "proof.ogp" b
+  | .graph b => put "proof.okd" b
   | .safety plans =>
     put "safety.plan" plans.primary
     if let some b := plans.inferred then put "inferred.plan" b
@@ -155,11 +148,8 @@ private def exercise (external : Bool) (kind : String) (p : Pin) (w : Witness)
   IO.FS.writeFile index "length=1\n"
   cli tmp p true false "hidden source fact"
 
--- Capture the standalone pin and reference graph with pin followed by
--- prove --emit-bir. Use the independent Library frame from goals --safety
--- --plan-out for the structural test. Retarget its two length-prefixed
--- platform strings; the verifier compares every table and function body.
-private def reference (external : Bool) : IO Unit := do
+-- Legacy graph payloads are rejected after removing the legacy graph decoder.
+private def reference (_ : Bool) : IO Unit := IO.FS.withTempDir fun tmp => do
   let report ← frozen "copy-report"
   let lib ← frozen "copy-library"
   let web := 22 :: octets "wasm32-unknown-unknown"
@@ -176,38 +166,16 @@ private def reference (external : Bool) : IO Unit := do
     contract,.structural,[],[],none⟩
   let some (bs,_) := LLVM.Fallback.emit p.key | throw (IO.userError "copy export")
   let p := {p with file := bs}
-  exercise external "scalar" p (.graph proof) [0xffffffff] 0xffffffff fun tmp => do
-    change tmp p "oath.lock" (octets (snapshot.replace "\"witness\":[0]" "\"witness\":[1]"))
-    change tmp p "oath.hash" (octets ("0" ++ (hash.drop 1).toString))
-    change tmp p "reference.bir" release
-    change tmp p "statements.ogs" (statements.set 0 0)
-    -- Retain the statements and recompute every proof-frame checksum.
-    -- The bad root must reach a fresh graph check even on a cache hit.
-    let .ok g := Oath.Frame.decodeGraph (binary statements) (binary proof)
-      | throw (IO.userError "copy graph")
-    let some last := g.getLast? | throw (IO.userError "root module")
-    let (a,b) := encodeGraph (g.dropLast ++ [{last with proofs := last.proofs.set 0 [.con .zero]}])
-    let .ok other := Oath.Frame.decodeGraph a b | throw (IO.userError "reframed copy")
-    require "intact statements, invalid root" (a == binary statements &&
-      !Oath.checkGraph Oath.Graph.maxFuel other &&
-      !replay "scalar" reader digest p p (.graph (list b)) (p.measure "scalar" digest) p.index)
-    change tmp p "proof.ogp" (list b)
-
-  -- A tab followed by "rue" is serialized as \true in both text fields.
-  -- The baseline comment and proof metadata leave the BIR and graph intact.
-  let renamed := (snapshot.replace "identity.blood" "ref.blood").replace
-    "\"text\":\"namespace" "\"text\":\"//\\true\\nnamespace"
-  let escaped := renamed.replace "\"proofs\":[],\"attachment\":\"\""
-    "\"proofs\":[{\"path\":\"ref.proof\",\"text\":\"//\\true\\n\"}],\"attachment\":\"ref.proof\""
-  require "escaped tab in baseline and proof" ((escaped.splitOn "\\true").length == 3)
-  let [head,_] := escaped.splitOn ",\"checksum\":"
-    | throw (IO.userError "copy lock checksum")
-  let [_,entries] := head.splitOn "\"entries\":" | throw (IO.userError "copy lock entries")
-  let checksum := Oath.BIR.Pin.hex (Oath.sha256 ("oath.lock.v1\n" ++ entries).toUTF8)
-  let pinned := octets (head ++ ",\"checksum\":\"" ++ checksum ++ "\"}\n")
-  let fast := {source with sources := [("fast.blood",implementation)]}
-  let renamed := {p with source := fast,lock := some {lock with snapshot := pinned}}
-  exercise external "scalar" renamed (.graph proof) [42] 42 fun _ => pure ()
+  let receipt := p.measure "scalar" digest
+  let some (fn,ty,size) := p.index | throw (IO.userError "missing body")
+  require "legacy Wasm reference graph refused"
+    (!replay "scalar" reader digest p p (.graph proof) receipt none &&
+     !replay "scalar" reader digest p p (.graph proof) receipt p.index)
+  write (tmp / "pin") "scalar" p none
+  write (tmp / "bundle") "scalar" p (some (.graph proof))
+  IO.FS.writeFile (tmp / "index") s!"{fn}:{ty}:{size}\n"
+  cli tmp p false false "legacy reference graph refused"
+  cli tmp p true false "legacy reference graph refused"
 
 private def pair (new : Bytes) (pos : Option Nat) : IO GroundGate.Pair := do
   let old := pos.elim new fun i => new.set i 13
@@ -345,7 +313,7 @@ def tests (cmd : Option String) : IO Unit := do
   safety external app "neutral" "numeric" [signaling] Oath.BIR.Generic.FP.f32.nan
   safety external app "mask" "aggregate" [15] 5
   safety external app "shift" "control" [64,3] 11
-  IO.println "Checked fresh and cached Wasm replay, reference graph, four source stages and relocated shift"
+  IO.println "Checked fresh and cached Wasm replay, legacy graph refusal, four source stages and relocated shift"
   if app.isSome then IO.println "Compared live Wasm replay in WABT and V8, including structural sNaN quieting"
 
 end Checks.Wasm.Replay

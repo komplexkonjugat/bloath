@@ -139,7 +139,7 @@ theorem bounded_spec (name : List Nat) (limit witness : Nat) :
     exact l.base.le (.refl _) (Generic.Scalar.compact_denotes l.base l.bit0 l.bit1 limit)
   · exact (Conv.root .beta).trans (count_denotes factor_test l n)
 
-theorem substitution (a b : List Nat) (limit left right : Nat) (ok : checkGraph fuel g = true)
+theorem substitution (a b : List Nat) (limit left right : Nat) (ok : GraphDerivable g)
     (valid : validateRecursivePair ⟨bounded a limit left,b,right⟩ first second budget g = true) :
     ∃ p q l r, Generic.V31.decodeModule first = some p ∧ Generic.V31.decodeModule second = some q ∧
       Generic.Recursion.Side.Linked p a budget l ∧ Generic.Recursion.Side.Linked q b budget r ∧
@@ -147,20 +147,20 @@ theorem substitution (a b : List Nat) (limit left right : Nat) (ok : checkGraph 
         p q l.signature r.signature (fun n => decide (n ≤ limit)) (count primeSucc) :=
   checked_recursive_equiv (c := ⟨bounded a limit left,b,right⟩) (bounded_spec a limit left) ok valid
 
-theorem point_refusal (name : List Nat) (limit witness : Nat) (ok : checkGraph fuel g = true)
+theorem point_refusal (name : List Nat) (limit witness : Nat) (ok : GraphDerivable g)
     (valid : (bounded name limit witness).counter x (.mismatch expected got) bytes g steps budget = true) :
     (∃ p l, Generic.V31.decodeModule bytes = some p ∧ Generic.Recursion.Side.signatureAt p name = some l ∧
       decide (x ≤ limit) = true ∧ Generic.Counter.Observed p l (Generic.Scalar.Bounded.inputs x) .frozen (.normal got) ∧
       Outcome.normal got ≠ .normal (count primeSucc x) ∧
       ¬ (bounded name limit witness).Adequate (fun n => decide (n ≤ limit)) (count primeSucc) p l) ∧
-    ∀ k candidate b, checkGraph k candidate = true → (bounded name limit witness).verify bytes candidate b = false := by
-  obtain ⟨_,_,_,_,d⟩ := checkGraph_sound _ _ ok
+    ∀ candidate b, GraphDerivable candidate → (bounded name limit witness).verify bytes candidate b = false := by
+  obtain ⟨_,_,E,_,d⟩ := ok
   obtain ⟨bad,reject⟩ := (bounded name limit witness).refuted (bounded_spec name limit witness)
     (g := g) (budget := budget) (x := x) (bad := .mismatch expected got) (steps := steps)
     (checked_interface d) valid
   refine ⟨bad,?_⟩
-  intro k candidate b pass
-  obtain ⟨_,_,_,_,e⟩ := checkGraph_sound _ _ pass
+  intro candidate b pass
+  obtain ⟨_,_,F,_,e⟩ := pass
   exact reject _ _ candidate b (checked_interface e)
 
 theorem small_counts : count primeSucc 6 = 3 ∧ count primeSucc 9 = 4 := by decide +kernel

@@ -164,7 +164,7 @@ theorem wrong_digest {s : Specification} (wrong : digest (Graph.statements g) s 
   obtain ⟨_,read,accept⟩ := (Option.any_eq_true ..).mp ok
   exact wrong (read.trans (congrArg some (Specification.bound accept).2.1.symm))
 
-theorem verified {s : Specification} (checked : checkGraph fuel g = true)
+theorem verified {s : Specification} (checked : GraphDerivable g)
     (ok : verify s request expected a g = true) :
     request = s.selection ∧ digest (Graph.statements g) s = some expected ∧ s.Adequate a := by
   obtain ⟨_,read,accept⟩ := (Option.any_eq_true ..).mp ok

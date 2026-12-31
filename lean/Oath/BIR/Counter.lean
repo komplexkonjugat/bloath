@@ -112,7 +112,7 @@ private def header (views : Bool) : Wire.Read Record := do
   return ⟨fmt,claim,impl,xs,want,some got,[]⟩
 
 private def field (b : ByteArray) (i cap : Nat) : Option (ByteArray × Nat) := do
-  let (n,j) ← Frame.uintAt b i cap
+  let (n,j) ← Files.uintAt b i cap
   guard (n > 0 ∧ j+n ≤ b.size)
   return (b.extract j (j+n),j+n)
 
@@ -124,7 +124,7 @@ private def octets (s : String) := s.toUTF8.data.toList.map UInt8.toNat
 
 private def readFrame (b : ByteArray) (requested : Option String) : Except String Record := do
   let bad := ReplayCheck.frameError Graph.maxFuel
-  unless 39 ≤ b.size ∧ b.size ≤ Frame.maxGraphBytes do throw (bad "counterexample size")
+  unless 39 ≤ b.size ∧ b.size ≤ Files.maxGraphBytes do throw (bad "counterexample size")
   let data := b.extract 0 (b.size-32)
   let magic := data.extract 0 4
   let check := fun (binding : String) => do
@@ -140,16 +140,7 @@ private def readFrame (b : ByteArray) (requested : Option String) : Except Strin
     check subject
     let some r := exact (data.extract 36 data.size) (contract subject) | throw (bad "OCV1 record")
     return r
-  let views := magic == "OCV3".toUTF8
-  unless views || magic == "OCV2".toUTF8 do throw (bad "counterexample format")
-  let some (h,j) := field data 4 (if views then 16384 else 1024) | throw (bad "header length")
-  let some record := exact h (header views) | throw (bad "counterexample header")
-  check record.binding
-  let some (s,k) := field data j Frame.maxGraphBytes | throw (bad "statement length")
-  let some (p,l) := field data k Frame.maxGraphBytes | throw (bad "proof length")
-  unless l = data.size do throw (bad "trailing counterexample bytes")
-  let g ← (Frame.decodeGraph s p).mapError bad
-  return {record with graph := g}
+  throw (bad "legacy OCV2/OCV3 embedded graph format removed; use OathKernel proof-graph replay")
 
 def read (b : ByteArray) (requested : Option String := none) : Option Record :=
   (readFrame b requested).toOption
@@ -356,7 +347,7 @@ def verifyDetailed (q : Request) (wire : List Nat) (b : ByteArray) : Except Stri
   unless q.steps ≤ 100000 ∧ q.inputs = r.inputs do throw "counterexample point or step limit"
   let some (m,s) := linked wire q.entry q.platform | throw "counterexample entry or platform"
   if r.format != .contract then
-    let _ ← (ReplayCheck.runGraph Graph.maxFuel r.graph).mapError ReplayCheck.Diagnostic.render
+    throw "legacy OCV2/OCV3 embedded graph format removed; use OathKernel proof-graph replay"
   let some x := verifyPoint q wire r m s | throw "counterexample domain, roots or execution"
   return x
 

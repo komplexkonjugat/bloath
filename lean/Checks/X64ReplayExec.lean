@@ -1,6 +1,5 @@
 import Checks.X64Replay
 import Checks.X64FallbackExec
-import Checks.Graph
 
 /- The CLI runs with no producer on PATH. The pin has no proof files.
    The offline suite treats saved LLVM bytes as data. Only freshly built
@@ -39,10 +38,10 @@ private def write (dir : System.FilePath) (kind : String) (p : Pin) (w : Option 
     put "oath.lock" l.snapshot
     IO.FS.writeFile (dir / "oath.hash") l.hash
     put "reference.bir" l.reference
-    put "statements.ogs" l.statements
+    put "statements.okp" l.statements
   match w with
   | none => pure ()
-  | some (.graph proof) => put "proof.ogp" proof
+  | some (.graph proof) => put "proof.okd" proof
   | some (.safety plans) => put "safety.plan" plans.primary
 
 private def run (dir : System.FilePath) (cached accept : Bool) (label : String) : IO Unit := do
@@ -82,10 +81,8 @@ private def exercise (app : Option String) (s : Sample) (kind : String) (p : Pin
   IO.FS.writeFile idx "0:1\n"
   run dir true false "substituted instruction index"
 
--- This graph and checksum are the single-entry standalone output of
--- pin / prove --emit-bir. The baseline and implementation coincide. The
--- release link is the separate v33 Library image of the same function.
-private def reference (app : Option String) : IO Unit := do
+-- Legacy graph payloads are rejected after removing the legacy graph decoder.
+private def reference (_ : Option String) : IO Unit := IO.FS.withTempDir fun dir => do
   let src ← IO.FS.readBinFile "Checks/x64replay/identity.blood"
   let snapshot ← IO.FS.readFile "Checks/x64replay/copy.lock"
   let report ← fixture "copy-bir"
@@ -97,22 +94,14 @@ private def reference (app : Option String) : IO Unit := do
   let p : Pin := ⟨source,[],"copy",[32],compiler,some l,⟨⟨report,report,[]⟩,⟨lib,lib,[]⟩⟩,
     contract,.structural,#[],none⟩
   let some (elf,_) := LLVM.Fallback.emit p.key | throw (IO.userError "identity emission")
-  let s : Sample := ⟨"x64replay","copy",.structural,[⟨"copy",[0xffffffff],.normal 0xffffffff⟩]⟩
   let proof ← fixture "copy-ogp"
-  exercise app s "scalar" {p with file := elf} (.graph proof) fun dir => do
-    change dir "oath.hash" (("0" ++ (l.hash.drop 1).toString).toUTF8)
-    change dir "oath.lock" ((snapshot.replace "\"witness\":[0]" "\"witness\":[1]").toUTF8)
-    change dir "statements.ogs" (bytes (l.statements.set 0 0))
-    -- Replace a root proof, retaining the exact public graph. Refresh all
-    -- integrity fields so the refusal requires a fresh core check.
-    let .ok g := Oath.Frame.decodeGraph (bytes l.statements) (bytes proof)
-      | throw (IO.userError "copy graph")
-    let some last := g.getLast? | throw (IO.userError "copy root")
-    let (a,b) := encodeGraph (g.dropLast ++ [{last with proofs := last.proofs.set 0 [.con .zero]}])
-    let .ok other := Oath.Frame.decodeGraph a b | throw (IO.userError "reframed copy")
-    require "intact statements, invalid root" (a == bytes l.statements && !Oath.checkGraph Oath.Graph.maxFuel other)
-    change dir "proof.ogp" b
-    change dir "reference.bir" (bytes lib)
+  let p := {p with file := elf}
+  let some rows := p.index | throw (IO.userError "missing instruction boundaries")
+  write (dir / "pin") "scalar" p none
+  write (dir / "bundle") "scalar" p (some (.graph proof))
+  IO.FS.writeFile (dir / "index") (String.join (rows.map fun (a,n) => s!"{a}:{n}\n"))
+  run dir false false "legacy reference graph refused"
+  run dir true false "legacy reference graph refused"
 
 private def reader : Reader := ⟨fun _ _ => none,fun _ _ => ""⟩
 
@@ -188,7 +177,7 @@ def tests : IO Unit := IO.FS.withTempDir fun dir => do
   require "unrolled SIMD fallback cannot supply a missing source refinement"
     ((LLVM.Fallback.emit k).isSome && [scalar,Oath.X64.Replay.control,numeric].all fun s =>
       !s.check src sub.bir [32,32,32])
-  IO.println "Checked fresh and cached native replay, reference graph, safety edit and structural retry"
+  IO.println "Checked fresh and cached native replay, legacy graph refusal, safety edit and structural retry"
   if app.isSome then IO.println "Compared 8 native replay dlopen results and identical ELF for two source tests"
 
 end Checks.X64ReplayExec

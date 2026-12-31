@@ -28,7 +28,7 @@ private def validate (name : String) (s : Selection) (r : Route) (wire : List Na
   let m ← decode name wire
   require s!"{name}: {repr r}" ((recover s m r).any (validates m))
   require s!"{name}: original" (stage s wire [] && !stage s wire [1])
-  require s!"{name}: substituted entry" (!checkModule {s with entry := ⟨[],[bytes "other"]⟩} m)
+  require s!"{name}: substituted entry" (!checkSourceModule {s with entry := ⟨[],[bytes "other"]⟩} m)
   return m
 
 -- Regenerate the middle link and candidate from the changed bytes. Even
