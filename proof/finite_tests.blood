@@ -1,0 +1,58 @@
+namespace oath.proof
+
+test "finite batches cover every high-bit row of the libopus packet byte" {
+    let at = Position {}
+    let r = finite_bounds(at,0,255,3)?
+    assert r.first == 0 && r.end == 32
+    let modules: Vec<Imports> = [Imports { name: "finite" }]
+    let parts: Vec<str> = [""]
+    let root = Imports { name: "goal", deps: [0] }
+    r.modules(mut modules,mut parts,mut root)?
+    let seen = 0u64
+    for i in 1..modules.len() {
+        assert root.deps[i] == i
+        let tree = parse(parts[i],false)?
+        for item in tree.items {
+            if item.theorem {
+                assert item.name.text == "row$seen"
+                seen += 1
+            }
+        }
+    }
+    assert seen == r.end
+    assert finite_bounds(at,0,255,0)?.end == 256
+    assert finite_bounds(at,1,257,0)?.end == 258
+    assert (try finite_bounds(at,0,257,0)) is .Err
+    assert (try finite_bounds(at,0,255,64)) is .Err
+    assert (try finite_bounds(at,0,std.u64.MAX,3)) is .Err
+}
+
+test "projected packet rows must establish the actual branch, output and shift bound" {
+    // The second libopus mode alternates 480 and 960 according to bit 3.
+    let e = Elab { k: oath.core.Kernel { sig: oath.core.signature() }, digits: .Some(0),
+        globals: ["machine.bit0","machine.bit1","machine.both","words.bit_zip","machine.same",
+                  "machine.returned","machine.branch","machine.lt","machine.guard"] }
+    let x = e.k.emit(.Var(1))?
+    let eight = e.binary(0,8)?
+    let band = e.call(e.call(e.k.emit(.Global(3))?,e.k.emit(.Global(2))?)?,eight)?
+    let masked = e.call(e.call(band,x)?,eight)?
+    let zero = e.call(e.call(e.k.emit(.Global(4))?,masked)?,e.binary(0,0)?)?
+    let ret = e.k.emit(.Global(5))?
+    let yes = e.call(ret,e.binary(0,480)?)?
+    let no = e.call(ret,e.binary(0,960)?)?
+    let mode = e.call(e.call(e.call(e.k.emit(.Global(6))?,zero)?,yes)?,no)?
+    for i in 12u64..16 {
+        let row = Row { d: Recipe { at: Position {}, limit: oath.core.MAX_NODES }, index: i, shift: 3 }
+        let out = e.row_return(mut row,mode,0)?
+        assert out.value == (if i%2 == 0 { 480u64 } else { 960 })
+        assert row.d.steps.any(|s| s is .Use { name: "finite.upper" })
+    }
+    let wide = Row { d: Recipe { at: Position {}, limit: oath.core.MAX_NODES }, index: 6, shift: 4 }
+    let lost_bit: Option<Point> = try e.row_return(mut wide,mode,0)
+    assert lost_bit is .None
+    let width = e.binary(0,64)?
+    let bad = e.call(e.call(e.k.emit(.Global(7))?,width)?,width)?
+    let guard = e.call(e.call(e.k.emit(.Global(8))?,bad)?,yes)?
+    let invalid: Option<Point> = try e.row_return(mut wide,guard,0)
+    assert invalid is .None
+}

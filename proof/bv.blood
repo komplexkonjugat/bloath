@@ -256,6 +256,15 @@ fn Elab.bv_value(mut e: Elab, tree: Syntax, at: Position, left: u32, right: u32,
     if args.len() == 0 && e.matches(left,right,0,0,0)? { return e.same_nat(left)? }
     let rhs = e.spine(right)?
     if (try e.spine(left)) is .Ok(lhs) {
+        if lhs.name == "product.mul" && rhs.name == "product.mul" && lhs.args.len() == 2 &&
+            rhs.args.len() == 2 && e.matches(lhs.args[1],rhs.args[1],0,0,0)? {
+            let h = if (try e.spine(lhs.args[0])) is .Ok(sum) && sum.name == "unsigned.remainder" {
+                e.mersenne(tree,at,sum,e.spine(rhs.args[0])?,args)?
+            } else { e.count_fold(tree,at,lhs.args[0],e.spine(rhs.args[0])?,args)? }
+            let nat = e.k.emit(.Const(.Nat))?
+            return e.lemma("logic.map2",[nat,nat,nat,e.lemma("product.mul",[])?,
+                lhs.args[0],rhs.args[0],lhs.args[1],rhs.args[1],h,e.same_nat(lhs.args[1])?])?
+        }
         if lhs.name == "unsigned.remainder" { return e.mersenne(tree,at,lhs,rhs,args)? }
         if lhs.name == "addition.add" && rhs.name == "addition.add" && lhs.args.len() == 2 &&
             rhs.args.len() == 2 && e.matches(lhs.args[0],rhs.args[0],0,0,0)? &&
