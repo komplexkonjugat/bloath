@@ -1,4 +1,6 @@
 Package {
     name: "example"
     toolchain: "0.0.28"
+    unloaded: ["reference.blood"]
+    ffi: Ffi { symbols: ["pb_varint_len"] }
 }
