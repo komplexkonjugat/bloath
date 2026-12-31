@@ -1,4 +1,5 @@
 import OathKernel.Codec
+import OathKernel.BIR.Refusal
 
 /- From lean/: lake build OathKernel
                lake env lean --run ../oath_kernel/tests/Parity.lean
@@ -42,7 +43,88 @@ fn compact(name: str, a: GraphInput, budget: u64) -> bool
     true
 }
 
+fn role(tag: u8, bytes: Vec<u8>) -> Vec<u8> {
+    let v: Vec<u8> = [tag]
+    v.push_bytes(bytes.view_of())
+    move v
+}
+
+// Compare the two independently constructed subjects, field by field.
+// Only this Report fixture has no edits and exactly one Bir33 profile.
+fn fields(s: Subject) -> Vec<u8> {
+    let .Bir33(profile) = s.target else { return [] }
+    if s.edits.len() != 0 { return [] }
+    let out: Vec<u8> = []
+    out.push_u64_le(s.linked.len())
+    for v in s.linked { out.push_u64_le(v.len()); out.push_bytes(v.view_of()) }
+    for v in [profile.clone(), s.entry.clone(), s.original.clone(), s.candidate.clone(), s.released.clone(),
+              s.domain.clone(), s.observation.clone(), s.external_policy.clone()] {
+        out.push_u64_le(v.len())
+        out.push_bytes(v.view_of())
+    }
+    move out
+}
+
+fn bir(name: str, kind: u8, ext: bool, mismatch: bool = false) -> bool
+    needs { std.sys.Fs } fails { std.sys.IoError }
+{
+    let n = std.bytes.of_str("oath_input:hdr.bucket_upper_us")
+    let original = std.sys.Fs.read("base.bir")?
+    let candidate = std.sys.Fs.read("$name.bir")?
+    let linked: Vec<Vec<u8>> = [role(0, n), role(1, original)]
+    if kind != 0 { linked.push(role(2, n)); linked.push(role(3, candidate)) }
+    let domain: Vec<u8> = [64]
+    domain.push_u64_le(0)
+    domain.push_u64_le(18446744073709551615)
+    domain.push_u64_le(0)
+    let observation: Vec<u8> = [64u8, kind]
+    if kind == 2 { for v in [256u64, 257, 255] { observation.push_u64_le(v) } }
+    let s = Subject {
+        target: .Bir33(role(1, std.bytes.of_str("x86_64-unknown-linux-gnu"))), entry: move n,
+        linked: move linked, original: move original, edits: [], candidate: candidate.clone(),
+        released: move candidate, domain: move domain, observation: move observation,
+        external_policy: if ext { [1, 7] } else { [] },
+    }
+    let pair = kind == 1
+    let c = BirCase { pair, external: ext, low: !mismatch, high: !mismatch }
+    let .Some(j) = encode_job(s, c.modules()) else { return false }
+    let .Some(proof) = encode_payloads(c.logs()) else { return false }
+    let a = GraphInput { pin: j.consumer_pin.clone(), proof: move proof }
+    let leaf = expected_leaf(0, 0, 1, 4)
+    let expected: GraphVerdict = if mismatch { .Refused } else if ext { .Accepted([leaf]) } else { .Accepted([]) }
+    let ticks = 19u64 + (if pair { 1165 } else { 0 }) + (if ext { 37 } else { 0 })
+    if check_job(j, s, ticks, a.pin.view_of(), a.proof.view_of(), |l| ext && l == leaf) != expected {
+        return false
+    }
+    if check_job(j, s, ticks, a.pin.view_of(), a.proof.view_of(), |_l| false) !=
+        (if ext { GraphVerdict.Refused } else { expected.clone() }) { return false }
+    if pair {
+        let swap = s.clone()
+        swap.linked[1] = s.linked[3].clone()
+        swap.linked[3] = s.linked[1].clone()
+        if check_job(j, swap, ticks, a.pin.view_of(), a.proof.view_of(), |_l| true) != .Refused { return false }
+    }
+    let changed = s.clone()
+    changed.original = std.sys.Fs.read("changed.bir")?
+    if check_job(j, changed, ticks, a.pin.view_of(), a.proof.view_of(), |_l| true) != .Refused { return false }
+    let narrow = s.clone()
+    narrow.domain[9] = 0
+    if check_job(j, narrow, ticks, a.pin.view_of(), a.proof.view_of(), |_l| true) != .Refused { return false }
+    let subject = fields(j.expected)
+    std.sys.Fs.write_atomic("$name.subject", subject.view_of())?
+    std.sys.Fs.write_atomic("$name.root", j.root.view_of())?
+    j.root[0] = 1
+    if check_job(j, s, ticks, a.pin.view_of(), a.proof.view_of(), |_l| true) != .Refused { return false }
+    if mismatch { emit(name, a, ticks)?; return true }
+    compact(name, a, ticks)?
+}
+
 fn fixtures() -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let .Some(j) = encode_job(advance_subject(), locked_modules()) else { return false }
+    let .Some(g) = encode_graph(1164, j, [locked_log(), locked_log()]) else { return false }
+    if !compact("locked", GraphInput { pin: move g.pin, proof: move g.proof }, 1164)? { return false }
+    if !bir("base", 0, false)? || !bir("pair", 1, false)? || !bir("point", 2, false)? ||
+        !bir("conditional", 1, true)? || !bir("unequal", 1, false, true)? { return false }
     let a = sample_advance()?
     let grants = advance_two_slots(a)
     let local = grants.pin.view_of()[14..16 + 13 * 80]
@@ -72,11 +154,39 @@ pub fn main() -> u8 needs { std.sys.Fs } {
 }
 "#
 
+/- The hex files contain complete standalone Report links from Blood 0.0.28
+   using the same single-file checkout as the compiler tests. Each extracted
+   function has public visibility and namespace hdr or token.
+
+   mcroydon/bloodwrk@753c173 pkg/stats/hdr.blood:66 bucket_upper_us
+     base keeps TOTAL_BUCKETS = 2816. pair folds the increment into 129,
+     point drops it, and changed sets the named constant to 2815.
+   joshp123/reframe360@3268767 src/complaints.blood:334 is_digit
+   jimmystridh/agent-fx-blood@0a6014a pkg/server/log.blood:59 can_be_repeated
+   Coobyk/bzapfast@8101be4 blood/src/chat_export.blood:153 is_control
+   Coobyk/bzapfast@8101be4 blood/src/app_p3.blood:819 home_asks_older
+   0xZKnw/trellis@5e4273a desktop/app/lab/activity_model.blood:29 act_pressure_from_level -/
+private def fixture (name : String) : IO ByteArray := do
+  let path := s!"../oath_kernel/tests/v33/{name}.hex"
+  let hex := (← IO.FS.readFile path).replace "\n" ""
+  unless !hex.isEmpty && hex.length % 2 == 0 &&
+      hex.toList.all (fun c => c.isDigit || ('a' ≤ c && c ≤ 'f')) do
+    throw (IO.userError s!"bad fixture {path}")
+  let digit := fun (c : UInt8) => if c ≤ 57 then c-48 else c-87
+  let h := hex.toUTF8
+  let mut result := ByteArray.empty
+  for i in [:h.size:2] do result := result.push (16 * digit h[i]! + digit h[i+1]!)
+  return result
+
 private def produce (dir : System.FilePath) : IO Unit := do
+  for name in ["base","pair","point","changed","conditional","unequal"] do
+    let src := if name == "conditional" then "pair" else if name == "unequal" then "point" else name
+    IO.FS.writeBinFile (dir / (name ++ ".bir")) (← fixture src)
   let base : System.FilePath := "../oath_kernel"
   for file in #["kernel/check","kernel/compute","kernel/data","kernel/graph","kernel/job",
-                "kernel/rules","kernel/substitution","codec","tests/graph_samples_tests",
-                "tests/graph_cases_tests","tests/scale_tests","tests/codec_tests"] do
+                "kernel/rules","kernel/substitution","codec","encode","tests/graph_samples_tests",
+                "tests/graph_cases_tests","tests/scale_tests","tests/codec_tests",
+                "tests/job_tests","tests/encode_tests","tests/bir_tests"] do
     let target := dir / (file.replace "/" "_" |>.replace "_tests" "" |>.append ".blood")
     IO.FS.writeBinFile target (← IO.FS.readBinFile (base / (file ++ ".blood")))
   IO.FS.writeFile (dir / "package.blood")
@@ -150,8 +260,127 @@ private def compareGraph (dir : System.FilePath) (name : String) (budget : Nat)
       throw (IO.userError s!"{name}: demand or charge")
   IO.println s!"{name}: frames={frames}/{e.reg.net.size} rows={count}/{bill.rows} ticks={bill.ticks} leaves={e.residual.length}"
 
+section
+open OathKernel.BIR
+
+private def bytes (s : String) := s.toUTF8.data.toList
+
+private def fields (s : Subject) : Bytes :=
+  match s.target,s.edits with
+  | .bir33 profile,[] => octets s.linked.length ++
+      (s.linked ++ [profile,s.entry,s.original,s.candidate,s.released,s.domain,
+        s.observation,s.externalPolicy]).flatMap fun b => octets b.length ++ b
+  | _,_ => []
+
+private def key (name : String) (wire : Bytes) (input result : B)
+    (provider : Option Bytes := none) : BaseKey :=
+  ⟨bytes "x86_64-unknown-linux-gnu",⟨bytes ("oath_input:" ++ name),wire⟩,
+    input,result,⟨0,input.bound-1⟩,0,provider⟩
+
+-- A byte-level fixture for this producer. The consumer can check any valid
+-- derivation of the public statements; it never consults this test log.
+private def payload (paired ext : Bool) : Bytes :=
+  let law : Row := if ext then {op:=32,a:=2,b:=4} else {op:=34,a:=2,b:=2}
+  let base := Job.singleProof [{op:=36,a:=2,b:=3},law,{op:=65,a:=2,b:=5,d:=1},{op:=31,a:=2}]
+  if !paired then base else base ++ Job.singleProof [
+    {op:=32,a:=2,b:=5},{op:=36,a:=2,b:=7},{op:=36,a:=2,b:=12},{op:=36,a:=2,b:=13},
+    {op:=71,a:=2,b:=16,c:=2,d:=3},{op:=65,a:=2,b:=17,c:=1,d:=4},
+    {op:=65,a:=2,b:=18,d:=5},{op:=31,a:=6}]
+
+private def checkScalar (dir : System.FilePath) (name : String) (kind : Nat)
+    (ext unequal : Bool) : IO Unit := do
+  let wire ← loadBytes dir "base.bir"
+  let candidate ← loadBytes dir (name ++ ".bir")
+  let k := key "hdr.bucket_upper_us" wire .u64 .u64 (if ext then some [7] else none)
+  let other := { k.original with bytes := candidate }
+  let role := match kind with
+    | 0 => Role.base
+    | 1 => .pair other
+    | _ => .point other 256 257 255
+  let r : Review := ⟨k,role⟩
+  let x ← streams dir name
+  let c : Capture := ⟨r.subject,bindings r,x.1⟩
+  let some p := derive r c.subject | throw (IO.userError s!"{name}: derive")
+  let q := quote r p
+  unless x.2 == payload r.role.paired ext && fields c.subject == (← loadBytes dir (name ++ ".subject")) &&
+      q.Valid && q.pin == x.1 && body q.root == (← loadBytes dir (name ++ ".root")) &&
+      p.reference.image.consts.map (named p.reference.image) == [some 2816] &&
+      replay k p.reference 256 == some 257 &&
+      replay k p.implementation 256 == some (if kind == 2 || unequal then 255 else 257) do
+    throw (IO.userError s!"{name}: wrong role, constant, public bytes or execution")
+  let ticks := 19 + (if kind == 1 then 1165 else 0) + (if ext then 37 else 0)
+  compareGraph dir name ticks (!unequal) (!unequal)
+  let checked := inspect r c x.2
+  if unequal then
+    unless checked.isNone do throw (IO.userError "inequivalent Pair accepted")
+    return
+  let some t := checked | throw (IO.userError s!"{name}: inspect")
+  let expected := if ext then [site] else []
+  unless t.evidence.residual == expected && t.admission == 0 &&
+      t.evidence.inputs == x && t.evidence.last.frame.publicRows == q.root do
+    throw (IO.userError s!"{name}: wrong support or admission")
+  if ext then
+    let j := assemble r p q (fun _ _ => False)
+    unless (JobAdapter.checkJob (JobAdapter.describe j) c.subject workCap c.pin x.2
+        (fun _ => false)).isNone do throw (IO.userError "unpermitted residual")
+    let first := (x.1.drop 14).take (2 + 13*8)
+    let cert := [80,2,8,0] ++ first ++ ((x.2.drop 2).take (13*4))
+    unless check 12 first cert == .conditional 1 do throw (IO.userError "conditional Base mask")
+  if name == "pair" then
+    let s := c.subject
+    let changed ← loadBytes dir "changed.bir"
+    let some probe := select k {k.original with bytes := changed} | throw (IO.userError "changed link")
+    unless probe.image.consts.map (named probe.image) == [some 2815] do
+      throw (IO.userError "wrong changed constant")
+    let bad := {s with linked := [0::k.original.name,1::candidate,2::other.name,3::wire]}
+    let narrow := {r with key := {k with domain := ⟨0,k.input.bound-2⟩}}
+    for badCapture in [{c with subject := bad},{c with subject := {s with original := changed}},
+        {c with subject := {s with domain := narrow.subject.domain}},{c with roles := c.roles.reverse},
+        {c with pin := c.pin.set 16 1}] do
+      unless (inspect r badCapture x.2).isNone do throw (IO.userError "accepted altered binding")
+    unless (inspect narrow ⟨narrow.subject,bindings narrow,c.pin⟩ x.2).isNone &&
+        (inspect r c (x.2 ++ [0])).isNone &&
+        (inspect r c (x.2.set 2 35)).isNone do throw (IO.userError "accepted changed proof or interval")
+    let b := JobAdapter.describe (assemble r p q (fun _ _ => False))
+    for wrong in [b.root.set 0 1,83::2::b.root] do
+      unless (JobAdapter.checkJob {b with root := wrong} s workCap x.1 x.2 (permit k)).isNone do
+        throw (IO.userError "accepted altered or enveloped root")
+  if kind == 2 then
+    unless (← streams dir "base") == x do throw (IO.userError "Point did not reuse Base")
+    let wrong : Review := ⟨k,.point other 256 257 257⟩
+    unless (inspect wrong ⟨wrong.subject,bindings wrong,c.pin⟩ x.2).isNone do
+      throw (IO.userError "false Point accepted")
+  IO.println s!"{name}: admission={t.admission} named=2816 input=256 outputs=257/{(replay k p.implementation 256).getD 0}"
+
+private def typed (dir : System.FilePath) : IO Unit := do
+  let x ← streams dir "pair"
+  let cases : List (String × String × B × Nat × Nat) :=
+    [("digit","is_digit",.u8,49,47),("can_be_repeated","can_be_repeated",.u16,503,505),
+     ("is_control","is_control",.u32,159,160),
+     ("act_pressure_from_level","act_pressure_from_level",.i64,2,2^64-1),
+     ("home_asks_older","home_asks_older",.bool,1,0)]
+  for (file,name,input,positive,negative) in cases do
+    let k := key ("token." ++ name) (← fixture file).data.toList input .bool
+    let r : Review := ⟨k,.pair k.original⟩
+    let c : Capture := ⟨r.subject,bindings r,x.1⟩
+    let some t := inspect r c x.2 | throw (IO.userError s!"{name}: typed inspection")
+    let s := t.plan.reference
+    unless replay k s positive == some 1 && replay k s negative == some 0 &&
+        t.evidence.residual.isEmpty do throw (IO.userError s!"{name}: Boolean observations")
+    if input == .bool then
+      let bad : Review := ⟨{k with witness := 2},.base⟩
+      unless (derive bad bad.subject).isNone do throw (IO.userError "Boolean 2 admitted")
+    IO.println s!"{name}: {input.tag} -> bool, true/false"
+
+end
+
 def main : IO Unit := IO.FS.withTempDir fun dir => do
   produce dir
+  compareGraph dir "locked" 1164 true true
+  for (name,kind,ext,unequal) in [("base",0,false,false),("pair",1,false,false),
+      ("point",2,false,false),("conditional",1,true,false),("unequal",1,false,true)] do
+    checkScalar dir name kind ext unequal
+  typed dir
   for (name,ticks) in [("advance",72),("valid",5613),("grants",2408),("diamond",4682)] do
     compareGraph dir name ticks true true
   compareGraph dir "short" 71 false
