@@ -15,23 +15,27 @@ open System (FilePath)
 private structure Sample where
   name : String
   code : String
+  width : Nat
   args : List Nat
   result : Nat
   expected : Route
 
+private def word32 (name body : String) (args : List Nat) (result : Nat) (route : Route) : Sample :=
+  ⟨name,s!"namespace example\n@oath @export(\"{name}\")\npub fn {name}{body}\n",32,args,result,route⟩
+
 -- The larger array and slice loops are exercised by Checks.Acceptance.
 -- Keep this SIMD probe inside the public word ABI on both targets.
 private def samples : List Sample := [
-  ⟨"lesser","(x: u32, y: u32) -> u32 { if x < y { return x }; y }",[27,19],19,.llvm⟩,
-  ⟨"neutral","(x: u32) -> u32 { (std.f32.from_bits(x) * 1.0).to_bits() }",
-    [X64LLVMExec.sn],BIR.Generic.FP.f32.nan,.structural⟩,
-  ⟨"scale_probe","(a: u32, b: u32) -> u32 {
+  word32 "lesser" "(x: u32, y: u32) -> u32 { if x < y { return x }; y }" [27,19] 19 .llvm,
+  word32 "neutral" "(x: u32) -> u32 { (std.f32.from_bits(x) * 1.0).to_bits() }"
+    [X64LLVMExec.sn] BIR.Generic.FP.f32.nan .structural,
+  word32 "scale_probe" "(a: u32, b: u32) -> u32 {
     let x = std.f32.from_bits(a)
     let k = std.f32.from_bits(b)
     let xs = std.simd.f32x4.from_array([x,1.0,2.0,3.0])
     let ys = xs * std.simd.f32x4.splat(k)
     std.simd.f32x4.select(ys > xs, ys, xs).reduce_add().to_bits()
-}",[0x40800000,0x40000000],0x41a00000,.structural⟩]
+}" [0x40800000,0x40000000] 0x41a00000 .structural]
 
 private def read (path : FilePath) : IO (List Nat) := do
   return (← IO.FS.readBinFile path).data.toList.map UInt8.toNat
@@ -105,14 +109,16 @@ private def execute (dir : FilePath) (c : Sample) (p : X64.Replay.Pin) : IO Unit
   X64FallbackExec.dlopen (← X64FallbackExec.probe dir) ⟨"",c.name,p.route,[call]⟩
     p.key (dir / "out/entry.so") p.route
   let script := "
-const [file,name,route,ns] = process.argv.slice(1);
+const [file,name,route,width,...ns] = process.argv.slice(1);
 const m = new WebAssembly.Module(require('fs').readFileSync(file));
-const f = new WebAssembly.Instance(m).exports[name], args = JSON.parse(ns);
-console.log(Number(f(...(route === 'structural' ? args.map(BigInt) : args))) >>> 0);"
+const f = new WebAssembly.Instance(m).exports[name];
+const args = route === 'structural' || width === '64' ? ns.map(BigInt) : ns.map(Number);
+console.log(BigInt.asUintN(Number(width), BigInt(f(...args))).toString());"
   let modulePath := (dir / "out/entry.wasm").toString
   discard <| IO.Process.run {cmd := "wasm-validate",args := #[modulePath]}
   let run := fun file route =>
-    IO.Process.run {cmd := "node",args := #["-e",script,file,c.name,route,toString c.args]}
+    IO.Process.run {cmd := "node",args := #["-e",script,file,c.name,route,toString c.width] ++
+      (c.args.map toString).toArray}
   let route := if p.route = .structural then "structural" else "llvm"
   let text ← run modulePath route
   let some word := text.trimAscii.toString.toNat? | throw (IO.userError text)
@@ -122,11 +128,36 @@ console.log(Number(f(...(route === 'structural' ? args.map(BigInt) : args))) >>>
       (fast.trimAscii.toString.toNat? == some X64LLVMExec.sn && (word &&& 0x7fc00000) == 0x7fc00000)
   else require s!"Wasm: {c.name} returned {word}" (word == c.result)
 
+-- Replace the first unsigned right shift with a left shift. Match the
+-- supplied file and pin and refresh measurements, so replay must check
+-- the changed instructions against the selected link.
+private def changedShift (dir : FilePath) (replay : String) (a : X64.Replay.Pin)
+    (b : Wasm.Replay.Pin) : IO Unit := do
+  require "expected structural shifts" (a.file.extract 0x2087 0x208a == #[0x48,0xd3,0xe8] &&
+    b.file[0xc3]? == some 0x88)
+  let x := {a with file := a.file.setIfInBounds 0x2089 0xe0}
+  let w := {b with file := b.file.set 0xc3 0x86}
+  require "preserved instruction and body indices" (a.index.isSome && x.index == a.index &&
+    b.index.isSome && w.index == b.index)
+  for (arch,file,old,new) in [("native","entry.so",ByteArray.mk a.file,ByteArray.mk x.file),
+      ("wasm","entry.wasm",raw b.file,raw w.file)] do
+    for part in ["pin","bundle"] do
+      IO.FS.writeBinFile (dir / s!"{arch}-{part}" / file) new
+    if arch == "wasm" then
+      IO.FS.writeBinFile (dir / "wasm-bundle/digests") (raw (w.measure "compose" digest).flatten)
+    for extra in [#[],#["--cached"]] do
+      let args := #[s!"--{arch}-ground",s!"{arch}-pin",s!"{arch}-bundle"] ++ extra
+      let bad ← IO.Process.output {cmd := replay,args,cwd := some dir}
+      require s!"altered {file}" (bad.exitCode == 1 && bad.stderr.startsWith "REJECTED")
+    for part in ["pin","bundle"] do
+      IO.FS.writeBinFile (dir / s!"{arch}-{part}" / file) old
+  IO.FS.writeBinFile (dir / "wasm-bundle/digests") (raw (b.measure "compose" digest).flatten)
+
 private def exercise (cmd replay : String) (c : Sample) : IO Unit := IO.FS.withTempDir fun tmp => do
   let dir ← IO.FS.realPath tmp
   let manifest := "Package { name: \"example\", ffi: Ffi { symbols: [\"" ++ c.name ++ "\"] } }\n"
   let file := c.name ++ ".blood"
-  let code := s!"namespace example\n@oath @export(\"{c.name}\")\npub fn {c.name}{c.code}\n"
+  let code := c.code
   let s : Source.Selection := ⟨.linux64,⟨bytes "example",[bytes "example",bytes c.name]⟩,
     [("package.blood",bytes manifest)],[(file,bytes code)]⟩
   IO.FS.writeFile (dir / "package.blood") manifest
@@ -135,10 +166,11 @@ private def exercise (cmd replay : String) (c : Sample) : IO Unit := IO.FS.withT
   discard <| blood #["goals",".",c.name,"--safety","--plan-out","plan"]
   let host ← read (dir / "plan/original.bir")
   let plan ← read (dir / "plan/safety.plan")
-  let ws := c.args.map fun _ => 32
+  let ws := c.args.map fun _ => c.width
+  let wrong := c.args.map fun _ => if c.width == 64 then 32 else 64
   let v : Pair := ⟨host,host,[]⟩
-  require s!"{c.name}: wrong ABI" (!Wasm.Replay.checkCompose s host [64] &&
-    !X64.Replay.checkCompose s host [64])
+  require s!"{c.name}: wrong ABI" (!Wasm.Replay.checkCompose s host wrong &&
+    !X64.Replay.checkCompose s host wrong)
   discard <| blood #["build",".","--release","--opt","3","-o","offer.so"]
   discard <| blood #["build",".","--release","--opt","3","--target","wasm32-unknown-unknown",
     "--translation","--compare","web","--lto","off"]
@@ -157,14 +189,16 @@ private def exercise (cmd replay : String) (c : Sample) : IO Unit := IO.FS.withT
        (t.getObjValAs? String "status").toOption == some "VALIDATED") &&
      (← IO.FS.readBinFile (dir / "out/entry.so")).data == a.file &&
      (← read (dir / "out/entry.wasm")) == b.file && (← (dir / "out").readDir).size == 5)
+  if c.name == "fold_bits" then changedShift dir replay a b
   for arch in ["native","wasm"] do
-    let args := #[s!"--{arch}-ground",s!"{arch}-pin",s!"{arch}-bundle","--cached"]
-    let text ← IO.Process.run {cmd := replay,args,cwd := some dir}
-    require "independent cached replay" (text == s!"CHECKED {arch}-ground {c.name} {route} cached\n")
+    let args := #[s!"--{arch}-ground",s!"{arch}-pin",s!"{arch}-bundle"]
+    for (mode,extra) in [("fresh",#[]),("cached",#["--cached"])] do
+      let text ← IO.Process.run {cmd := replay,args := args ++ extra,cwd := some dir}
+      require s!"independent {mode} replay" (text == s!"CHECKED {arch}-ground {c.name} {route} {mode}\n")
     if arch == "wasm" then
       IO.FS.writeBinFile (dir / "wasm-bundle/digests") (raw (b.measure "numeric" digest).flatten)
     else IO.FS.writeFile (dir / "native-bundle/safety.plan") ""
-    let bad ← IO.Process.output {cmd := replay,args,cwd := some dir}
+    let bad ← IO.Process.output {cmd := replay,args := args.push "--cached",cwd := some dir}
     require "changed plan or selection digest" (bad.exitCode == 1 && bad.stderr.startsWith "REJECTED")
   execute dir c a
   IO.println s!"Checked dual-target compose build, replay and execution: {c.name} {route}"
@@ -175,5 +209,7 @@ def tests (cmd : Option String) (replay : FilePath) : IO Unit := do
   let path := (cmd.or (← IO.getEnv "OATH_BLOOD")).getD "../build/bin/blood-oath"
   let blood ← IO.FS.realPath path
   for c in samples do exercise blood.toString replay.toString c
+  exercise blood.toString replay.toString ⟨"fold_bits",← IO.FS.readFile "Checks/source/fold_bits.blood",
+    64,[0x8200071900021203],0x080e161e0000001e,.structural⟩
 
 end Checks.AcceptanceGates
