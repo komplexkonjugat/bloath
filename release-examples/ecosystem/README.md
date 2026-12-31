@@ -19,7 +19,7 @@ Speedup is the reference time divided by the rewrite time. A value below
 
 | Function | Project | Reference | Rewrite | Speedup |
 | --- | --- | ---: | ---: | ---: |
-| `pb_varint_len` | `adonm/bloodgate` | 5.99 ns | 1.47 ns | 4.08x |
+| [`pb_varint_len`](varint_len/) | `adonm/bloodgate` | 5.99 ns | 1.47 ns | 4.08x |
 | `slots_of` | `nicosuave/iceblood` | 8.23 ns | 2.84 ns | 2.89x |
 | [`frame_samples`](frame_samples/) | `gustavominions/libopus-blood` | 4.56 ns | 3.32 ns | 1.38x |
 | [`value_size`](value_size/) | `mattmartinez/Murmur` | 1.30 ns | 1.23 ns | 1.06x |
@@ -43,7 +43,7 @@ Speedup is the reference time divided by the rewrite time. A value below
 - **`ilog`** counts significant bits. LLVM reduced `while v > 0 { v >>= 1; bits += 1 }`
   to a single `lzcnt` for the count. The shift-and-mask rewrite took longer.
 
-`varint_len` and `slots_of` are timing comparisons only in this set.
+`slots_of` is a timing comparison only in this set.
 The `ilog` result illustrates why we checked the generated instructions:
 equivalence guarantees the same answer, while the timings tell us which
 version to keep on this target.
