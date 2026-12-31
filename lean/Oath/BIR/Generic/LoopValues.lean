@@ -164,6 +164,22 @@ end
 
 deriving instance DecidableEq for Word, Bytes
 
+private theorem sub_args (σ : Vars) (a b : Term) :
+    (fun i => sub σ (args a b i)) = args (sub σ a) (sub σ b) := by
+  funext i; cases i <;> rfl
+
+theorem Word.sub_code (a : Word) :
+    sub σ (a.code enc ρ φ) = a.code enc (fun i => sub σ (ρ i)) (substBindings σ φ) := by
+  induction a using Word.rec (motive_2 := fun t =>
+    sub σ (t.code enc ρ φ) = t.code enc (fun i => sub σ (ρ i)) (substBindings σ φ)) with
+  | lit n => cases enc <;> first | exact sub_numeral n σ | exact sub_compact n
+  | _ => simp only [code,Bytes.code,Num.sub_code,sub_args,putTerm,N,sub,sub_shift_one, *] <;> rfl
+
+theorem Bytes.sub_code (a : Bytes) :
+    sub σ (a.code enc ρ φ) = a.code enc (fun i => sub σ (ρ i)) (substBindings σ φ) := by
+  have h := Word.sub_code (σ := σ) (enc := enc) (ρ := ρ) (φ := φ) (.load a (.lit 0))
+  exact (Term.app.inj h).1
+
 namespace Word
 open Quoted
 
@@ -191,45 +207,84 @@ private def sameBytes (a b : Bytes) : Decidable (a = b) :=
 termination_by structural a
 end
 
-private def build (enc : Encoding) (ρ : Vars) (φ : Bindings) (t : Word) (c : Cache (code enc ρ φ)) :
-    Quoted.Result (code enc ρ φ) t :=
-  save same t (match (motive := (v : Word) → Build (code enc ρ φ) v) t with
-    | .input i => fun s => (⟨ρ i,rfl⟩,s)
-    | .field i => fun s => (⟨(φ i).num,rfl⟩,s)
+-- Each fill or store binds an index. A read of an earlier array and the
+-- fallback of a store can reuse that array at the same binder depth.
+-- Different depths must keep distinct entries, even for the same input.
+private abbrev Key := Nat × (Word ⊕ Bytes)
+
+private def sameKey : DecidableEq Key :=
+  @instDecidableEqProd _ _ inferInstance (@instDecidableEqSum _ _ same sameBytes)
+
+private def scope (ρ : Vars) (φ : Bindings) : Nat → Vars × Bindings
+  | 0 => (ρ,φ)
+  | d+1 =>
+    let s := scope ρ φ d
+    (fun i => shift 1 (s.1 i),substBindings (shift 1 ∘ var) s.2)
+
+def quoteAt (enc : Encoding) (ρ : Vars) (φ : Bindings) (k : Key) : Term :=
+  let s := scope ρ φ k.1
+  Sum.elim (code enc s.1 s.2) (Bytes.code enc s.1 s.2) k.2
+
+-- Only shift the free inputs and bindings. Shifting a fully quoted
+-- operand would traverse every path through its shared arithmetic.
+private theorem lifted (v : Word ⊕ Bytes) :
+    quoteAt enc ρ φ (d+1,v) = shift 1 (quoteAt enc ρ φ (d,v)) := by
+  cases v <;> simp only [quoteAt,scope,Sum.elim,shift,rename_as_sub,sub_code,Bytes.sub_code] <;> rfl
+
+variable (enc : Encoding) (ρ : Vars) (φ : Bindings)
+
+mutual
+private def build (d : Nat) (t : Word) (c : Cache (quoteAt enc ρ φ)) :
+    Quoted.Result (quoteAt enc ρ φ) (d,.inl t) :=
+  save sameKey (d,.inl t) (match (motive := (v : Word) → Build (quoteAt enc ρ φ) (d,.inl v)) t with
+    | .input i => fun s => (⟨(scope ρ φ d).1 i,rfl⟩,s)
+    | .field i => fun s => (⟨((scope ρ φ d).2 i).num,rfl⟩,s)
     | .lit n => fun s => (⟨number enc n,rfl⟩,s)
-    | .scalar op a b => combine (fun x y => op.code enc (args x y)) (build enc ρ φ a) (build enc ρ φ b) rfl
-    | .load data i => unary (data.code enc ρ φ ⋆ ·) (build enc ρ φ i) rfl) c
+    | .scalar op a b => combine (fun x y => op.code enc (args x y)) (build d a) (build d b) rfl
+    | .load data i => combine app (buildBytes d data) (build d i) rfl) c
+termination_by structural t
 
-def cached (enc : Encoding) (ρ : Vars) (φ : Bindings) (v : Word) :=
-  (build enc ρ φ v (fun _ => none)).1.val
+private def buildBytes (d : Nat) (t : Bytes) (c : Cache (quoteAt enc ρ φ)) :
+    Quoted.Result (quoteAt enc ρ φ) (d,.inr t) :=
+  save sameKey (d,.inr t) (match (motive := (v : Bytes) → Build (quoteAt enc ρ φ) (d,.inr v)) t with
+    | .buffer i => fun s => (⟨((scope ρ φ d).2 i).bytes,rfl⟩,s)
+    | .fill v => unary (lam N) (build (d+1) v) (congrArg (lam N) (lifted (.inl v)))
+    | .put a i v => fun s =>
+      let (x,s) := buildBytes (d+1) a s
+      let (j,s) := build (d+1) i s
+      let (y,s) := build (d+1) v s
+      (⟨lam N (glob 11 ⋆ N ⋆ (glob 37 ⋆ ♯0 ⋆ j.val) ⋆ y.val ⋆ (x.val ⋆ ♯0)),by
+        rw [j.property,y.property,x.property,lifted,lifted,lifted]
+        rfl⟩,s)) c
+termination_by structural t
+end
 
-@[csimp] theorem code_cached : code = cached := by
-  funext enc ρ φ v
-  exact (build enc ρ φ v (fun _ => none)).1.property.symm
+def memoized : Key → Term
+  | (d,.inl v) => (build enc ρ φ d v (fun _ => none)).1.val
+  | (d,.inr a) => (buildBytes enc ρ φ d a (fun _ => none)).1.val
+
+@[csimp] theorem quoteAt_cached : quoteAt = memoized := by
+  funext enc ρ φ ⟨d,v⟩
+  cases v with
+  | inl v => exact (build enc ρ φ d v (fun _ => none)).1.property.symm
+  | inr a => exact (buildBytes enc ρ φ d a (fun _ => none)).1.property.symm
+
+def cached (v : Word) := quoteAt enc ρ φ (0,.inl v)
+
+@[csimp] theorem code_cached : code = cached := by funext enc ρ φ v; rfl
 
 end Word
+
+def Bytes.cached (enc : Encoding) (ρ : Vars) (φ : Bindings) (a : Bytes) :=
+  Word.quoteAt enc ρ φ (0,.inr a)
+
+@[csimp] theorem Bytes.code_cached : Bytes.code = Bytes.cached := by funext enc ρ φ a; rfl
 
 def Cond.code (enc : Encoding) (ρ : Vars) (φ : Bindings) : Cond → Term
   | .clause op => op.code enc ρ
   | .field i => (φ i).bit
   | .scalar op a b => op.code enc (args (a.code enc ρ φ) (b.code enc ρ φ))
   | .neg c => glob 82 ⋆ c.code enc ρ φ
-
-private theorem sub_args (σ : Vars) (a b : Term) :
-    (fun i => sub σ (args a b i)) = args (sub σ a) (sub σ b) := by
-  funext i; cases i <;> rfl
-
-theorem Word.sub_code (a : Word) :
-    sub σ (a.code enc ρ φ) = a.code enc (fun i => sub σ (ρ i)) (substBindings σ φ) := by
-  induction a using Word.rec (motive_2 := fun t =>
-    sub σ (t.code enc ρ φ) = t.code enc (fun i => sub σ (ρ i)) (substBindings σ φ)) with
-  | lit n => cases enc <;> first | exact sub_numeral n σ | exact sub_compact n
-  | _ => simp only [code,Bytes.code,Num.sub_code,sub_args,putTerm,N,sub,sub_shift_one, *] <;> rfl
-
-theorem Bytes.sub_code (a : Bytes) :
-    sub σ (a.code enc ρ φ) = a.code enc (fun i => sub σ (ρ i)) (substBindings σ φ) := by
-  have h := Word.sub_code (σ := σ) (enc := enc) (ρ := ρ) (φ := φ) (.load a (.lit 0))
-  exact (Term.app.inj h).1
 
 theorem Cond.sub_code (c : Cond) :
     sub σ (c.code enc ρ φ) = c.code enc (fun i => sub σ (ρ i)) (substBindings σ φ) := by
