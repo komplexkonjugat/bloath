@@ -63,6 +63,26 @@ def constant (t : Scalar.Path) : Family :=
       intro σ ρ
       simp only [sub,N,sub_shift_one,Scalar.sub_render]⟩
 
+-- Weaken the inputs before quotation. Traversing the rendered tree to
+-- shift it afterwards would expand every shared arithmetic operand.
+def lifted (t : Scalar.Path) : Family :=
+  ⟨fun ρ => lam N (Scalar.render .frozen .signed (liftArgs ρ) t),
+    fun x _ => Scalar.observe .frozen x t,by
+      intro σ ρ
+      unfold liftArgs
+      simp only [sub,N,Scalar.sub_render,sub_shift_one]⟩
+
+@[csimp] theorem constant_lifted : constant = lifted := by
+  funext t
+  have eq (ρ) : shift 1 (Scalar.render .frozen .signed ρ t) =
+      Scalar.render .frozen .signed (liftArgs ρ) t := by
+    unfold liftArgs
+    simp only [shift,rename_as_sub,Scalar.sub_render]
+  unfold constant lifted
+  congr 1
+  funext ρ
+  rw [eq]
+
 theorem constant_sound (ok : Scalar.reconstruct p l budget = some t) (k : Site) (d : Pred) :
     (constant (.guard k d t)).Sound D .signed p l .frozen d := by
   constructor

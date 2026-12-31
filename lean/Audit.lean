@@ -1187,6 +1187,14 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Generic.Recursion.Prefix.loop
 #print axioms Oath.BIR.Generic.Recursion.Prefix.calls
 #print axioms Oath.BIR.Generic.Recursion.Side.denies
+#print axioms Oath.BIR.Generic.Scalar.Num.code_cached
+#print axioms Oath.BIR.Generic.Loops.Word.quoteAt_cached
+#print axioms Oath.BIR.Generic.Loops.Word.code_cached
+#print axioms Oath.BIR.Generic.Loops.Bytes.code_cached
+#print axioms Oath.BIR.Generic.Recursion.Side.constant_lifted
+#print axioms Oath.BIR.Generic.Sharing.compact_sound
+#print axioms Oath.BIR.Generic.Recursion.Direct.expand
+#print axioms Oath.BIR.Generic.Recursion.Direct.wrong_runs
 #print axioms Oath.BIR.Generic.Recursion.Direct.sound
 #print axioms Oath.BIR.Generic.Recursion.Direct.adequate
 #print axioms Oath.BIR.Generic.Recursion.demanded

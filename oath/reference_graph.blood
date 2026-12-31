@@ -131,7 +131,7 @@ fn Reference.roots(c: Reference, l: DirectLibrary, a: Trace, b: Trace, key: [u8;
     let h = g.call("Holds",[d])
     let first = family(mut g,a,[x])?
     let second = family(mut g,b,[x])?
-    let equal = g.call("EqualRuns",[first.run,second.run])
+    let equal = g.direct_runs(first.run,second.run)?
     let entry = g.bind_all([nat,h],equal,true)
     let roots = Roots {}
     roots.add(g,"entry",std.enc.base32_str(key,.StandardNoPad),entry)?

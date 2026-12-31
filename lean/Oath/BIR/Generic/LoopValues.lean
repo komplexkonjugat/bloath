@@ -162,11 +162,7 @@ def Bytes.code (enc : Encoding) (ρ : Vars) (φ : Bindings) : Bytes → Term
   | .put a i v => putTerm (a.code enc ρ φ) (i.code enc ρ φ) (v.code enc ρ φ)
 end
 
-def Cond.code (enc : Encoding) (ρ : Vars) (φ : Bindings) : Cond → Term
-  | .clause op => op.code enc ρ
-  | .field i => (φ i).bit
-  | .scalar op a b => op.code enc (args (a.code enc ρ φ) (b.code enc ρ φ))
-  | .neg c => glob 82 ⋆ c.code enc ρ φ
+deriving instance DecidableEq for Word, Bytes
 
 private theorem sub_args (σ : Vars) (a b : Term) :
     (fun i => sub σ (args a b i)) = args (sub σ a) (sub σ b) := by
@@ -183,6 +179,112 @@ theorem Bytes.sub_code (a : Bytes) :
     sub σ (a.code enc ρ φ) = a.code enc (fun i => sub σ (ρ i)) (substBindings σ φ) := by
   have h := Word.sub_code (σ := σ) (enc := enc) (ρ := ρ) (φ := φ) (.load a (.lit 0))
   exact (Term.app.inj h).1
+
+namespace Word
+open Quoted
+
+-- Follow loads and stores mutually so the pointer check also applies to
+-- shared indices, stored words, and earlier versions of a byte array.
+mutual
+private def same (a b : Word) : Decidable (a = b) :=
+  withPtrEqDecEq withPtrEq (fun _ _ _ _ => rfl) a b fun _ =>
+    match a,b with
+    | .scalar o x y, .scalar p u v =>
+      @decidable_of_iff _ _ ⟨by rintro ⟨rfl,rfl,rfl⟩; rfl,scalar.inj⟩
+        (nextField (o.same p) fun _ => nextField (same x u) fun _ => same y v)
+    | .load x i, .load y j => binaryEq load.inj (sameBytes x y) fun _ => same i j
+    | _, _ => inferInstance
+termination_by structural a
+
+private def sameBytes (a b : Bytes) : Decidable (a = b) :=
+  withPtrEqDecEq withPtrEq (fun _ _ _ _ => rfl) a b fun _ =>
+    match a,b with
+    | .fill x, .fill y => @decidable_of_iff _ _ ⟨congrArg Bytes.fill,Bytes.fill.inj⟩ (same x y)
+    | .put x i y, .put u j v =>
+      @decidable_of_iff _ _ ⟨by rintro ⟨rfl,rfl,rfl⟩; rfl,Bytes.put.inj⟩
+        (nextField (sameBytes x u) fun _ => nextField (same i j) fun _ => same y v)
+    | _, _ => inferInstance
+termination_by structural a
+end
+
+-- Each fill or store binds an index. A read of an earlier array and the
+-- fallback of a store can reuse that array at the same binder depth.
+-- Different depths must keep distinct entries, even for the same input.
+private abbrev Key := Nat × (Word ⊕ Bytes)
+
+private def sameKey : DecidableEq Key :=
+  @instDecidableEqProd _ _ inferInstance (@instDecidableEqSum _ _ same sameBytes)
+
+private def scope (ρ : Vars) (φ : Bindings) : Nat → Vars × Bindings
+  | 0 => (ρ,φ)
+  | d+1 =>
+    let s := scope ρ φ d
+    (fun i => shift 1 (s.1 i),substBindings (shift 1 ∘ var) s.2)
+
+def quoteAt (enc : Encoding) (ρ : Vars) (φ : Bindings) (k : Key) : Term :=
+  let s := scope ρ φ k.1
+  Sum.elim (code enc s.1 s.2) (Bytes.code enc s.1 s.2) k.2
+
+-- Only shift the free inputs and bindings. Shifting a fully quoted
+-- operand would traverse every path through its shared arithmetic.
+private theorem lifted (v : Word ⊕ Bytes) :
+    quoteAt enc ρ φ (d+1,v) = shift 1 (quoteAt enc ρ φ (d,v)) := by
+  cases v <;> simp only [quoteAt,scope,Sum.elim,shift,rename_as_sub,sub_code,Bytes.sub_code] <;> rfl
+
+variable (enc : Encoding) (ρ : Vars) (φ : Bindings)
+
+mutual
+private def build (d : Nat) (t : Word) (c : Cache (quoteAt enc ρ φ)) :
+    Quoted.Result (quoteAt enc ρ φ) (d,.inl t) :=
+  save sameKey (d,.inl t) (match (motive := (v : Word) → Build (quoteAt enc ρ φ) (d,.inl v)) t with
+    | .input i => fun s => (⟨(scope ρ φ d).1 i,rfl⟩,s)
+    | .field i => fun s => (⟨((scope ρ φ d).2 i).num,rfl⟩,s)
+    | .lit n => fun s => (⟨number enc n,rfl⟩,s)
+    | .scalar op a b => combine (fun x y => op.code enc (args x y)) (build d a) (build d b) rfl
+    | .load data i => combine app (buildBytes d data) (build d i) rfl) c
+termination_by structural t
+
+private def buildBytes (d : Nat) (t : Bytes) (c : Cache (quoteAt enc ρ φ)) :
+    Quoted.Result (quoteAt enc ρ φ) (d,.inr t) :=
+  save sameKey (d,.inr t) (match (motive := (v : Bytes) → Build (quoteAt enc ρ φ) (d,.inr v)) t with
+    | .buffer i => fun s => (⟨((scope ρ φ d).2 i).bytes,rfl⟩,s)
+    | .fill v => unary (lam N) (build (d+1) v) (congrArg (lam N) (lifted (.inl v)))
+    | .put a i v => fun s =>
+      let (x,s) := buildBytes (d+1) a s
+      let (j,s) := build (d+1) i s
+      let (y,s) := build (d+1) v s
+      (⟨lam N (glob 11 ⋆ N ⋆ (glob 37 ⋆ ♯0 ⋆ j.val) ⋆ y.val ⋆ (x.val ⋆ ♯0)),by
+        rw [j.property,y.property,x.property,lifted,lifted,lifted]
+        rfl⟩,s)) c
+termination_by structural t
+end
+
+def memoized : Key → Term
+  | (d,.inl v) => (build enc ρ φ d v (fun _ => none)).1.val
+  | (d,.inr a) => (buildBytes enc ρ φ d a (fun _ => none)).1.val
+
+@[csimp] theorem quoteAt_cached : quoteAt = memoized := by
+  funext enc ρ φ ⟨d,v⟩
+  cases v with
+  | inl v => exact (build enc ρ φ d v (fun _ => none)).1.property.symm
+  | inr a => exact (buildBytes enc ρ φ d a (fun _ => none)).1.property.symm
+
+def cached (v : Word) := quoteAt enc ρ φ (0,.inl v)
+
+@[csimp] theorem code_cached : code = cached := by funext enc ρ φ v; rfl
+
+end Word
+
+def Bytes.cached (enc : Encoding) (ρ : Vars) (φ : Bindings) (a : Bytes) :=
+  Word.quoteAt enc ρ φ (0,.inr a)
+
+@[csimp] theorem Bytes.code_cached : Bytes.code = Bytes.cached := by funext enc ρ φ a; rfl
+
+def Cond.code (enc : Encoding) (ρ : Vars) (φ : Bindings) : Cond → Term
+  | .clause op => op.code enc ρ
+  | .field i => (φ i).bit
+  | .scalar op a b => op.code enc (args (a.code enc ρ φ) (b.code enc ρ φ))
+  | .neg c => glob 82 ⋆ c.code enc ρ φ
 
 theorem Cond.sub_code (c : Cond) :
     sub σ (c.code enc ρ φ) = c.code enc (fun i => sub σ (ρ i)) (substBindings σ φ) := by

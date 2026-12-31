@@ -1,0 +1,19 @@
+namespace stages
+
+@oath
+pub fn iterate(x: u8) -> u8 requires 1 <= x && x <= 1 {
+    let a = x
+    while a > 0 {
+        let b = a >> 1
+        a = b + b
+    }
+    a
+}
+
+@oath
+pub fn descend(x: u8) -> u8 {
+    if x == 0 { return x }
+    let a = descend(x - 1)
+    let b = a >> 1
+    b + b
+}
