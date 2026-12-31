@@ -1,0 +1,228 @@
+import lanes
+import suffix
+
+// Concatenation and masking commute at any bit boundary.
+theorem digit_join(b: Bool, r: Nat, a: Nat, t: Nat) ->
+    digit(b,join(r,a,t)) == join(r+r,digit(b,a),t) {
+    let e = trans(add_four(r*t,a,r*t,a),cong(fn(z: Nat) => z+(a+a),symm(add_mul(r,r,t))));
+    cases b {
+        True(h) => rw(h,trans(cong(Succ,e),symm(add_succ((r+r)*t,a+a))))
+        False(f) => rw(f,e)
+    }
+}
+theorem band_split(k: Nat, w: Nat) -> forall(x: Nat, m: Nat) ->
+    band(k+w,x,m) == join(pow2(k),band(k,x,m),band(w,shr(x,k),shr(m,k))) {
+    induction k {
+        Zero => fn(x,m) => rw(shr_zero(x),shr_zero(m),symm(trans(add_zero(1*band(w,x,m)),one_mul(band(w,x,m)))))
+        Succ(j,ih) => fn(x,m) =>
+            let p = shr(x,1);
+            let q = shr(m,1);
+            let b = both(low(x),low(m));
+            let a = band(j,p,q);
+            let t = band(w,shr(p,j),shr(q,j));
+            let eq = map2(Nat,Nat,Nat,band(w),shr(x,Succ(j)),shr(p,j),shr(m,Succ(j)),shr(q,j),
+                shr_add(x,1,j),shr_add(m,1,j));
+            trans(cong(digit(b),ih(p,q)),digit_join(b,pow2(j),a,t),cong(join(pow2(Succ(j)),digit(b,a)),symm(eq)))
+    }
+}
+theorem band_chunk(k: Nat, w: Nat, x: Nat, m: Nat, t: Nat, h: Lt(m,pow2(k))) ->
+    band(k+w,x,join(pow2(k),m,t)) == join(pow2(k),band(k,x,m),band(w,shr(x,k),t)) {
+    let r = pow2(k);
+    let y = join(r,m,t);
+    let d = unpack(r,m,t,h);
+    let low_eq: forall(n: Nat, a: Nat, b: Nat) -> narrow(n,a) == narrow(n,b) ->
+        forall(v: Nat) -> band(n,v,a) == band(n,v,b) =
+        fn(n) => induction n {
+            Zero => fn(_,_,_,_) => refl
+            Succ(i,ih) => fn(a,b,e,v) =>
+                let u = narrow(i,quotient(a,2));
+                let z = narrow(i,quotient(b,2));
+                let p = trans(symm(narrow_digit(i,a)),e,narrow_digit(i,b));
+                let l = trans(symm(snd(split_digit(low(a),u))),cong(low,p),snd(split_digit(low(b),z)));
+                let q = trans(symm(fst(split_digit(low(a),u))),cong(fn(t0: Nat) => quotient(t0,2),p),fst(split_digit(low(b),z)));
+                let g = both(low(v),low(b));
+                trans(cong(fn(c: Bool) => digit(both(low(v),c),band(i,quotient(v,2),quotient(a,2))),l),
+                    cong(digit(g),ih(quotient(a,2),quotient(b,2),q,quotient(v,2))))
+        };
+    let a = low_eq(k,y,m,trans(narrow_power(k,y),snd(d),symm(narrow_small(k,m,h))),x);
+    let b = cong(band(w,shr(x,k)),trans(shr_power(y,k),fst(d)));
+    trans(band_split(k,w,x,y),map2(Nat,Nat,Nat,join(r),band(k,x,y),band(k,x,m),
+        band(w,shr(x,k),shr(y,k)),band(w,shr(x,k),t),a,b))
+}
+def stripe(k: Nat, n: Nat) -> Nat {
+    induction n {
+        Zero => 0
+        Succ(_,more) => join(pow2(k),capacity(k),join(pow2(k),0,more))
+    }
+}
+theorem select_pair(k: Nat, w: Nat, x: Nat, t: Nat) ->
+    band((k+k)+w,x,join(pow2(k),capacity(k),join(pow2(k),0,t))) ==
+        join(pow2(k)*pow2(k),narrow(k,x),band(w,shr(shr(x,k),k),t)) {
+    let r = pow2(k);
+    let m = capacity(k);
+    let b = join(r,0,t);
+    let u = shr(x,k);
+    let z = band(w,shr(u,k),t);
+    let off = trans(band_chunk(k,w,u,0,t,pow2_pos(k)),cong(fn(v: Nat) => join(r,v,z),and_zero(k,u)),add_zero(r*z));
+    let on = trans(cong(fn(v: Nat) => band(v,x,m),symm(add_zero(k))),mask_low(k,0,x));
+    let p = band_chunk(k,k+w,x,m,b,rewrite(symm(capacity_power(k)),Lt(m),le_refl(Succ(m))));
+    trans(cong(fn(v: Nat) => band(v,x,join(r,m,b)),add_assoc(k,k,w)),p,
+        map2(Nat,Nat,Nat,join(r),band(k,x,m),narrow(k,x),band(k+w,u,b),r*z,on,off),
+        cong(fn(v: Nat) => v+narrow(k,x),symm(mul_assoc(r,r,z))))
+}
+
+def evens(f: Nat -> Nat, i: Nat) -> Nat { f(i*2) }
+def pair_sum(f: Nat -> Nat, i: Nat) -> Nat { f(i*2)+f(Succ(i*2)) }
+def fields(b: Nat, x: Nat, i: Nat) -> Nat { lane(b,i,x) }
+theorem pack_ext(b: Nat, n: Nat) -> forall(f: Nat -> Nat, g: Nat -> Nat) ->
+    (forall(i: Nat) -> Lt(i,n) -> f(i) == g(i)) -> pack(b,n,f) == pack(b,n,g) {
+    induction n {
+        Zero => fn(_,_,_) => refl
+        Succ(j,ih) => fn(f,g,h) => map2(Nat,Nat,Nat,join(b),f(0),g(0),pack(b,j,tail(f)),pack(b,j,tail(g)),
+            h(0,refl),ih(tail(f),tail(g),fn(i) => h(Succ(i))))
+    }
+}
+theorem select_even(k: Nat, n: Nat) -> forall(x: Nat) ->
+    band(n*(k+k),x,stripe(k,n)) == pack(pow2(k)*pow2(k),n,evens(fields(pow2(k),x))) {
+    induction n {
+        Zero => fn(_) => refl
+        Succ(j,ih) => fn(x) =>
+            let r = pow2(k);
+            let q = quotient(x,r);
+            let z = quotient(q,r);
+            let t = trans(cong(fn(a: Nat) => shr(a,k),shr_power(x,k)),shr_power(q,k));
+            let a = trans(cong(fn(v: Nat) => band(j*(k+k),v,stripe(k,j)),t),ih(z),
+                pack_ext(r*r,j,evens(fields(r,z)),tail(evens(fields(r,x))),fn(_,_) => refl));
+            trans(select_pair(k,j*(k+k),x,stripe(k,j)),map2(Nat,Nat,Nat,join(r*r),narrow(k,x),remainder(x,r),
+                band(j*(k+k),shr(shr(x,k),k),stripe(k,j)),pack(r*r,j,tail(evens(fields(r,x)))),narrow_power(k,x),a))
+    }
+}
+theorem selected(k: Nat, n: Nat, x: Nat, f: Nat -> Nat,
+                 h: forall(i: Nat) -> Lt(i,n) -> lane(pow2(k),i*2,x) == f(i)) ->
+    band(n*(k+k),x,stripe(k,n)) == pack(pow2(k)*pow2(k),n,f) {
+    let r = pow2(k);
+    trans(select_even(k,n,x),pack_ext(r*r,n,evens(fields(r,x)),f,h))
+}
+theorem next_lane(k: Nat, i: Nat, x: Nat) ->
+    lane(pow2(k),i,shr(x,k)) == lane(pow2(k),Succ(i),x) {
+    cong(lane(pow2(k),i),shr_power(x,k))
+}
+theorem pair_inside(i: Nat, n: Nat, h: Lt(i,n)) -> Lt(Succ(i*2),n*2) {
+    mul_mono(Succ(i),2,n,2,h,refl)
+}
+theorem odd_fields(k: Nat, n: Nat, f: Nat -> Nat, h: Bounded(pow2(k),n*2,f)) ->
+    band(n*(k+k),shr(pack(pow2(k),n*2,f),k),stripe(k,n)) ==
+        pack(pow2(k)*pow2(k),n,evens(tail(f))) {
+    let r = pow2(k);
+    let x = pack(r,n*2,f);
+    selected(k,n,shr(x,k),evens(tail(f)),fn(i,p) =>
+        trans(next_lane(k,i*2,x),read_lane(r,n*2,f,h,Succ(i*2),pair_inside(i,n,p))))
+}
+theorem masked_pairs(k: Nat, n: Nat, f: Nat -> Nat, h: Bounded(pow2(k),n*2,f)) ->
+    band(n*(k+k),pack(pow2(k),n*2,f),stripe(k,n)) +
+    band(n*(k+k),shr(pack(pow2(k),n*2,f),k),stripe(k,n)) ==
+        pack(pow2(k)*pow2(k),n,pair_sum(f)) {
+    let r = pow2(k);
+    let x = pack(r,n*2,f);
+    let a = selected(k,n,x,evens(f),fn(i,p) =>
+        read_lane(r,n*2,f,h,i*2,weaken(Succ(i*2),n*2,pair_inside(i,n,p))));
+    let b = odd_fields(k,n,f,h);
+    let g = together(evens(f),evens(tail(f)));
+    combine(add,band(n*(k+k),x,stripe(k,n)),band(n*(k+k),shr(x,k),stripe(k,n)),
+        pack(r*r,n,evens(f)),pack(r*r,n,evens(tail(f))),pack(r*r,n,pair_sum(f)),a,b,
+        trans(packed_add(r*r,n,evens(f),evens(tail(f))),pack_ext(r*r,n,g,pair_sum(f),fn(_,_) => refl)))
+}
+
+// Addition may carry through a discarded lane into a retained one.
+// Check every lower column up to and including the column being read.
+theorem lane_add(r: Nat, nz: Lt(0,r), i: Nat) -> forall(x: Nat, y: Nat) ->
+    (forall(j: Nat) -> Le(j,i) -> Lt(lane(r,j,x)+lane(r,j,y),r)) ->
+    lane(r,i,x+y) == lane(r,i,x)+lane(r,i,y) {
+    let step = fn(x: Nat, y: Nat, h: Lt(remainder(x,r)+remainder(y,r),r)) =>
+        let a = remainder(x,r);
+        let b = remainder(y,r);
+        let u = quotient(x,r);
+        let v = quotient(y,r);
+        divmod_unique(x+y,r,u+v,a+b,nz,
+            trans(symm(join_add(r,a,u,b,v)),map2(Nat,Nat,Nat,add,join(r,a,u),x,join(r,b,v),y,
+                divmod_eq(x,r,nz),divmod_eq(y,r,nz))),h);
+    induction i {
+        Zero => fn(x,y,h) => snd(step(x,y,h(0,refl)))
+        Succ(t,ih) => fn(x,y,h) =>
+            trans(cong(lane(r,t),fst(step(x,y,h(0,refl)))),
+                ih(quotient(x,r),quotient(y,r),fn(j) => h(Succ(j))))
+    }
+}
+def Adjacent(r: Nat, len: Nat, f: Nat -> Nat) -> Type {
+    forall(j: Nat) -> Lt(Succ(j),len) -> Lt(f(j)+f(Succ(j)),r)
+}
+theorem added_pairs(k: Nat, n: Nat, f: Nat -> Nat, h: Bounded(pow2(k),n*2,f),
+                     safe: Adjacent(pow2(k),n*2,f)) ->
+    band(n*(k+k),pack(pow2(k),n*2,f)+shr(pack(pow2(k),n*2,f),k),stripe(k,n)) ==
+        pack(pow2(k)*pow2(k),n,pair_sum(f)) {
+    let r = pow2(k);
+    let x = pack(r,n*2,f);
+    let y = shr(x,k);
+    let col = fn(j: Nat, t: Lt(Succ(j),n*2)) => map2(Nat,Nat,Nat,add,lane(r,j,x),f(j),lane(r,j,y),f(Succ(j)),
+        read_lane(r,n*2,f,h,j,weaken(Succ(j),n*2,t)),trans(next_lane(k,j,x),read_lane(r,n*2,f,h,Succ(j),t)));
+    selected(k,n,x+y,pair_sum(f),fn(i,p) =>
+        let ok = pair_inside(i,n,p);
+        trans(lane_add(r,pow2_pos(k),i*2,x,y,fn(j,q) =>
+            let t = le_trans(Succ(Succ(j)),Succ(Succ(i*2)),n*2,q,ok);
+            rewrite(symm(col(j,t)),fn(a) => Lt(a,r),safe(j,t))),col(i*2,ok)))
+}
+
+theorem pack_bits(n: Nat) -> forall(y: Nat) -> pack(2,n,weight(y)) == narrow(n,y) {
+    induction n {
+        Zero => fn(y) => symm(rem_exact(y,1,y,refl,one_mul(y)))
+        Succ(j,ih) => fn(y) =>
+            let q = quotient(y,2);
+            let a = narrow(j,q);
+            let p = trans(pack_ext(2,j,tail(weight(y)),weight(q),fn(_,_) => refl),ih(q));
+            let e: join(2,weight(y,0),a) == digit(low(y),a) =
+                cases low(y) {
+                    True(t) => trans(cong(add(2*a),choose_yes(Nat,low(y),1,0,t)),add_one(2*a),
+                        cong(Succ,cong(add(a),add_zero(a))),symm(cong(fn(b: Bool) => digit(b,a),t)))
+                    False(f) => trans(cong(add(2*a),choose_no(Nat,low(y),1,0,f)),add_zero(2*a),
+                        cong(add(a),add_zero(a)),symm(cong(fn(b: Bool) => digit(b,a),f)))
+                };
+            trans(cong(join(2,weight(y,0)),p),e,symm(narrow_digit(j,y)))
+    }
+}
+theorem weights(y: Nat, n: Nat) -> Bounded(2,n,weight(y)) {
+    fn(i,_) => cases bit_at(i,y) {
+        True(t) => rewrite(symm(choose_yes(Nat,bit_at(i,y),1,0,t)),fn(a) => Lt(a,2),refl)
+        False(f) => rewrite(symm(choose_no(Nat,bit_at(i,y),1,0,f)),fn(a) => Lt(a,2),refl)
+    }
+}
+theorem join_bits(a: Nat, b: Nat, z: Nat) -> 4*z+(b+(a+b)) == 2*(2*z+b)+a { by_poly }
+theorem regroup_bits(n: Nat) -> forall(f: Nat -> Nat) ->
+    pack(4,n,evens(tail(f)))+pack(4,n,pair_sum(f)) == pack(2,n*2,f) {
+    induction n {
+        Zero => fn(_) => refl
+        Succ(j,ih) => fn(f) =>
+            let a = f(0);
+            let b = f(1);
+            let g = tail(tail(f));
+            let x = pack(4,j,tail(evens(tail(f))));
+            let y = pack(4,j,tail(pair_sum(f)));
+            let z = pack(2,j*2,g);
+            let e = trans(map2(Nat,Nat,Nat,add,x,pack(4,j,evens(tail(g))),y,pack(4,j,pair_sum(g)),
+                pack_ext(4,j,tail(evens(tail(f))),evens(tail(g)),fn(_,_) => refl),
+                pack_ext(4,j,tail(pair_sum(f)),pair_sum(g),fn(_,_) => refl)),ih(g));
+            trans(join_add(4,b,x,a+b,y),cong(join(4,b+(a+b)),e),join_bits(a,b,z))
+    }
+}
+def two_bit_count(y: Nat) -> Nat -> Nat { pair_sum(weight(y)) }
+theorem weight_difference(n: Nat, y: Nat, fit: Fits(n*2,y)) ->
+    sub(y,band(n*2,shr(y,1),stripe(1,n))) == pack(4,n,two_bit_count(y)) {
+    let m = stripe(1,n);
+    let v = pack(2,n*2,weight(y));
+    let e = trans(pack_bits(n*2,y),narrow_small(n*2,y,word_bound(n*2,y,fit)));
+    let p = trans(cong(fn(t: Nat) => band(n*2,shr(t,1),m),symm(e)),odd_fields(1,n,weight(y),weights(y,n*2)));
+    let z = pack(4,n,two_bit_count(y));
+    let eq = trans(cong(fn(t: Nat) => t+z,p),regroup_bits(n,weight(y)),e);
+    let cancel: forall(a: Nat) -> sub(a+z,a) == z =
+        fn(a) => induction a { Zero => refl Succ(_,ih) => ih };
+    trans(cong(fn(t: Nat) => sub(t,band(n*2,shr(y,1),m)),symm(eq)),cancel(band(n*2,shr(y,1),m)))
+}

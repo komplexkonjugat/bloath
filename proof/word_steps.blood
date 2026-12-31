@@ -35,10 +35,13 @@ fn Recipe.zip(mut d: Recipe, name: str, w: u64, x: u64, y: u64) -> (u64,u32) fai
 }
 
 fn Recipe.radix(mut d: Recipe, w: u64, ones: bool) -> (u64,u32) fails { Diagnostic } {
+    d.digit_run(w,ones,if ones { "normalize.mask_step" } else { "normalize.power_step" })?
+}
+
+fn Recipe.digit_run(mut d: Recipe, w: u64, ones: bool, step: str) -> (u64,u32) fails { Diagnostic } {
     if w > 64 || (!ones && w == 64) { fail problem(d.at,"arithmetic","radix value exceeds the literal range") }
     let z = if ones { 0u64 } else { 1 }
     let h = d.put(.Refl(d.num(z)?))?
-    let step = if ones { "normalize.mask_step" } else { "normalize.power_step" }
     for i in 0..w {
         h = d.use(step,[d.literal(i)?,d.num(z)?,h])?
         z = z+z+(if ones { 1u64 } else { 0 })
