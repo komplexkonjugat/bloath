@@ -1,6 +1,6 @@
 <div align="center">
 
-# BlOath
+# Bloath
 
 **Review the simple version. Optimize it beyond recognition. Keep the original guarantee.**
 
@@ -11,11 +11,11 @@
 > [!WARNING]
 > **Pre-alpha, unaudited software** targeting [Blood 0.0.28](https://github.com/anomalyco/blood/tree/v0.0.28). End-to-end source-to-binary verification covers supported single-export builds; see [What you trust](docs/PROGRESS.md#what-you-trust) for exact scope and platform assumptions.
 
-BlOath brings **proof-backed rewriting**, **proof-directed optimization**, and **end-to-end verification** to [Blood](https://github.com/anomalyco/blood). Pin a simple reference implementation once in `oath.lock` and let a human or coding agent rewrite the algorithm beyond recognition. BlOath **formally proves** the rewrite matches **for every input the contract allows** without explicitly testing every edge case. Additionally it strips proven-redundant runtime checks, and validates the compiled WebAssembly (`.wasm`) or Linux x86-64 (`.so`) machine code directly against your Blood source so you won't even have to trust the compiler or LLVM to preserve that guarantee.
+Bloath brings **proof-backed rewriting**, **proof-directed optimization**, and **end-to-end verification** to [Blood](https://github.com/anomalyco/blood). Pin a simple reference implementation once in `oath.lock` and let a human or coding agent rewrite the algorithm beyond recognition. Bloath **formally proves** the rewrite matches **for every input the contract allows** without explicitly testing every edge case. Additionally it strips proven-redundant runtime checks, and validates the compiled WebAssembly (`.wasm`) or Linux x86-64 (`.so`) machine code directly against your Blood source so you won't even have to trust the compiler or LLVM to preserve that guarantee.
 
 - **Proof-backed rewriting.** Pin a clear reference implementation once in `oath.lock`, then replace it with a radically different algorithm backed by a formal equivalence proof across the entire input domain; whoever rewrites the code cannot weaken what must be proved.
 - **Proof-directed optimization.** Automatic safety proofs authorize the compiler to strip proven-redundant overflow, bounds, and divide-by-zero checks, delivering a **1.50x** geometric mean speedup across 20 real, randomly sampled ecosystem functions (up to **33.65x**) while leaving unmarked functions untouched.
-- **Zero trust in the rewrite or the proof.** A **704-line** pure-Blood [Proof Kernel](kernel/core/) built on dependent type theory checks BlOath's native portable proof certificates standalone [in milliseconds](docs/BENCHMARKS.md), with no solver or Lean needed for proof checking.
+- **Zero trust in the rewrite or the proof.** A **704-line** pure-Blood [Proof Kernel](kernel/core/) built on dependent type theory checks Bloath's native portable proof certificates standalone [in milliseconds](docs/BENCHMARKS.md), with no solver or Lean needed for proof checking.
 - **Robust verification of the Proof Kernel and verifier.** Separate [Lean 4 soundness proofs](lean/README.md) establish the Proof Kernel's logic, source lowering, and binary translation rules; the core grounding theorems are cross-checked by six independent proof checkers (`Lean`, `Lean paranoid`, `lean4lean`, `nanoda`, `con-leche`, `con-ron`).
 - **Verified to machine code.** Checks the full chain from Blood source through compiled intermediate representation to final `.wasm` or Linux x86-64 `.so` bytes: validates LLVM `-O3` output automatically and falls back to a structurally certified emitter when LLVM applies an unvalidated transform.
 
@@ -142,7 +142,7 @@ PROVED  example.pb_varint_len
   core        11 modules, 50324 nodes, 1780066 fuel, 18065 peak; 40816 OGS / 125290 OGP bytes
 ```
 
-BlOath checks `varint_len.proof` from scratch in the Proof Kernel, proving both functions terminate safely and return identical `u64` values for every one of the `2^64` inputs (confirmed on an admission witness).
+Bloath checks `varint_len.proof` from scratch in the Proof Kernel, proving both functions terminate safely and return identical `u64` values for every one of the `2^64` inputs (confirmed on an admission witness).
 
 ### Validate the compiled machine code
 
@@ -158,7 +158,7 @@ translation VALIDATED x86_64-unknown-linux-gnu structural blood_entry (key 62717
 translation VALIDATED wasm32-unknown-unknown structural pb_varint_len (key 6c7b5c3e4cbe78e6d917fef2191ef1d4c99be7067dd71ed740600160c7938239, artifact 0b04a389d3c758eace66036d56d39cc1cce92018ec2fb59bc12b53edfbd6faa7)
 ```
 
-BlOath validates LLVM `-O3` output automatically (falling back to a structurally certified emitter if LLVM applies an unvalidated transform) and refuses to publish if either target fails.
+Bloath validates LLVM `-O3` output automatically (falling back to a structurally certified emitter if LLVM applies an unvalidated transform) and refuses to publish if either target fails.
 
 > [!NOTE]
 > At no point in this process did you need to trust the agent performing the optimization, **nor the agent writing the proof**.

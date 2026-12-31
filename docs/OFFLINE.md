@@ -1,4 +1,4 @@
-# BlOath offline checks
+# Bloath offline checks
 
 For Linux x86-64, verify the release archive against a checksum you trust
 before extracting it:
@@ -13,7 +13,7 @@ cd bloath
 Run the following checks from that directory. Keep the executable with
 `bin/std-store-oath` and unset `BLOOD_STD_STORE` so it uses the bundled
 library. The archive contains everything needed for standalone Certificate
-Check and source Replay. `--version --json` should report BlOath `0.8.0`, Blood
+Check and source Replay. `--version --json` should report Bloath `0.8.0`, Blood
 `0.0.28` (revision `c3b7430d145ebedb7248e0b92a86780d14c8c211`) and BIR
 version `33`. Regenerate linked Certificates, Counterexamples and caches
 when changing compiler images. When upgrading from a pre-v33 compiler,
@@ -116,7 +116,7 @@ bin/bloath goals safety-example/reads.blood width --safety --json && exit 1
 test "$?" -eq 2 || exit 1
 ```
 
-`matches` reports `PROVED` with one entry in `safety.inferred`. BlOath
+`matches` reports `PROVED` with one entry in `safety.inferred`. Bloath
 independently proved the index bound that Blood had already inferred.
 This result makes no edit and says nothing about which string was read.
 

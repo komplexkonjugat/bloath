@@ -95,7 +95,7 @@ change. A checksum cannot authenticate a replacement lock.
 
 You can run `prove` before pinning the reference and again after rewriting
 the function. Ordinary verification and `pin` leave the executable alone.
-When you run `build`, BlOath reopens the reviewed baseline, links the
+When you run `build`, Bloath reopens the reviewed baseline, links the
 current implementation and checks the proof for that pair. An earlier
 `PROVED` report gives the build no authority to remove a check. A damaged
 lock, a snapshot that disagrees with its pin or a rewrite without a valid
@@ -568,7 +568,7 @@ Different private lemmas can also change the `.ogs` digest.
 
 ### Formats for an oath manifest and a Certificate
 
-BlOath 0.8.0 retains `oath-bir-v4` and the mathematical oath hash
+Bloath 0.8.0 retains `oath-bir-v4` and the mathematical oath hash
 scheme. A Blood reference includes its compiled BIR. Review and pin it
 again if the reference image changes. Both 0.7.6 and 0.8.0 use Blood
 0.0.28 and BIR v33.
