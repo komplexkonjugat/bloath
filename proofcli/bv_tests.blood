@@ -10,14 +10,15 @@ priv fn bv_sources(root: str, text: str) -> Sources needs { std.sys.Fs } fails {
 
 // Keep the checked terms, re-encode them with each new statement, and
 // require a kernel refusal even after the wire identities are recomputed.
-priv fn check_bv(mut s: Sources, changes: Vec<str>)
+priv fn check_bv(mut s: Sources, changes: Vec<str>, machine: Option<oath.core.Segment> = .None,
+                 loops: Option<oath.core.Segment> = .None)
     fails { oath.proof.Diagnostic, oath.core.BadFrame, oath.core.Rejection }
 {
     let last = s.texts.len()-1
-    let c = oath.proof.elaborate_graph(s.imports,s.texts)?
+    let c = oath.proof.elaborate_graph(s.imports,s.texts,false,machine,loops)?
     let cost = oath.core.check_graph(c.graph)?
     let frames = oath.proof.encode_graph(c.graph)?
-    let only = oath.proof.elaborate_graph(s.imports,s.texts,true)?
+    let only = oath.proof.elaborate_graph(s.imports,s.texts,true,machine,loops)?
     let statements = oath.proof.encode_graph(only.graph,false)?.statements
     assert statements == frames.statements
     assert oath.proof.replay_graph(statements.view_of(),frames.evidence.view_of())? == cost
@@ -30,8 +31,8 @@ priv fn check_bv(mut s: Sources, changes: Vec<str>)
     assert (try oath.proof.decode_graph(statements.view_of(),frames.evidence.view_of())) is .Err(oath.core.BadFrame { .. })
     for changed in changes {
         s.texts[last] = changed.clone()
-        assert (try oath.proof.elaborate_graph(s.imports,s.texts)) is .Err
-        let other = oath.proof.elaborate_graph(s.imports,s.texts,true)?
+        assert (try oath.proof.elaborate_graph(s.imports,s.texts,false,machine,loops)) is .Err
+        let other = oath.proof.elaborate_graph(s.imports,s.texts,true,machine,loops)?
         c.graph[last].spec = other.graph[last].spec.clone()
         let forged = oath.proof.encode_graph(c.graph)?
         assert forged.statements != statements
@@ -156,6 +157,43 @@ test "periodic masks count complete and partial fields within the modulus"
     check_bv(mut s,[good.replace("0x0102040810204081","0x0102040810204080"),
         good.replace("),127)", "),63)"),good.replace("3,6,x","3,5,x"),
         good.replace("remainder(stride_count(2,4,x),3)","stride_count(2,4,x)")])?
+}
+
+@timeout(secs: 120)
+test "a guarded stride loop agrees with the offset sum only for the checked count and guards"
+    provide { std.sys.SystemFs }
+{
+    // Supply the machine and loop segments as in a linked comparison.
+    let base = Sources {}
+    base.load("math/loops.proof",true)?
+    let graph = oath.proof.elaborate_graph(base.imports,base.texts)?.graph
+    let total = oath.core.check_graph(graph)?.declarations
+    let parts = oath.proof.regroup(graph,[total-graph[graph.len()-1].spec.entries.len(),total])?
+    let s = Sources { texts: ["",""],
+        imports: [oath.proof.Imports { name: "machine" },oath.proof.Imports { name: "loops", deps: [0] }] }
+    s.fixed.insert("machine",0)
+    s.fixed.insert("loops",1)
+    s.load("math/invariants.proof",true)?
+    let inv = s.imports.len()-1
+    s.load("math/mersenne.proof",true)?
+    let last = s.imports.len()-1
+    s.imports.push(oath.proof.Imports { name: "claim", deps: [inv,last] })
+    let good = "theorem groups(x: Nat, fit: Fits(64,x)) ->
+        EqualRuns(fn(f) => visits(And(Nat,Nat),stride_step(64,7),f,pair(1,x)),
+            fn(_) => guard(lt(0,127),
+                (fn(r: Nat) => guard(le(r,capacity(64)),returned(r)))(
+                    let a = bor(64,x,shr(x,1));
+                    let b = bor(64,a,shr(a,2));
+                    let c = bor(64,b,shr(b,4));
+                    let d = bor(64,c,shr(c,8));
+                    let e = bor(64,d,shr(d,16));
+                    let y = bor(64,e,shr(e,32));
+                    1+remainder(band(64,shr(y,7),0x0102040810204081),127)))) {
+        by_bv(stride_loop(64,x,6,7,9,1,fit,refl,refl,refl,refl)) }"
+    s.texts.push(good.clone())
+    check_bv(mut s,[good.replace("pair(1,x)","pair(0,x)"),good.replace("1+remainder","2+remainder"),
+        good.replace("lt(0,127)","lt(0,0)"),good.replace("le(r,capacity(64))","le(r,capacity(3))")],
+        .Some(parts[0].clone()),.Some(parts[1].clone()))?
 }
 
 @timeout(secs: 120)
