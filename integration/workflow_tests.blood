@@ -929,7 +929,7 @@ test "slice and conditional safety goals distinguish a strict edge, an assumptio
     let inferred = invoke(exe,dir,["goals",".","scan.last","--safety"],2)?
     assert inferred.stdout.contains("0 proved, 5 remaining")
     assert std.text.count(inferred.stdout,"arithmetic guard unverified") == 3
-    assert std.text.count(inferred.stdout,"inferred by Blood, unverified by BlOath") == 2
+    assert std.text.count(inferred.stdout,"inferred by Blood, unverified by Bloath") == 2
     let bounds: Vec<str> = ["--assume","0:0:100","--assume","1:0:155"]
     for verb in ["goals","prove"] {
         let args: Vec<str> = [verb.clone(),".","scan.plus"]
@@ -961,7 +961,7 @@ test "read-only inspection reaches real kernel buffers and reports per-visit con
     assert proof.stdout.contains("UNKNOWN  oath.core.Kernel.synth") && proof.stdout.contains("0 proved, 17 remaining")
     assert std.text.count(proof.stdout,"arithmetic guard unverified") == 9
     assert std.text.count(proof.stdout,"  goal        ") == 8
-    assert std.text.count(proof.stdout,"inferred by Blood, unverified by BlOath") == 1
+    assert std.text.count(proof.stdout,"inferred by Blood, unverified by Bloath") == 1
     assert proof.stdout.contains("0.12.6 BufGet: index < length (inferred") && proof.stdout.contains("0.12.6 BufGet at")
     assert proof.stdout.contains("LoadPlace: index < length") && proof.stdout.contains("k.globals[slot.to_u64()].ty")
     assert proof.stdout.contains("k.context[k.context.len() - skip]") && proof.stdout.contains("BufPush")

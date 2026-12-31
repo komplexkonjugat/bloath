@@ -1,7 +1,7 @@
 {
   "name": "bloath-proof-language",
-  "displayName": "BlOath Proof",
-  "description": "Syntax highlighting and editor behavior for BlOath .proof scripts.",
+  "displayName": "Bloath Proof",
+  "description": "Syntax highlighting and editor behavior for Bloath .proof scripts.",
   "version": "0.1.0",
   "publisher": "bloath-local",
   "engines": {
@@ -12,7 +12,7 @@
     "languages": [
       {
         "id": "oath-proof",
-        "aliases": ["BlOath Proof", "Oath Proof", "proof"],
+        "aliases": ["Bloath Proof", "Oath Proof", "proof"],
         "extensions": [".proof"],
         "configuration": "./language-configuration.json"
       }

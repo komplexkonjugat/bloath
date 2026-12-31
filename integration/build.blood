@@ -733,7 +733,7 @@ fn install_replay(dest: str, profile: str) needs { std.sys.Env, std.sys.Fs } fai
 
 fn build(profile: str, dist: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Error, std.sys.IoError } {
     if !std.sys.Fs.exists(PATCH)? || !std.sys.Fs.exists("workspace.blood")? {
-        fail Error { message: "run this script from the BlOath repository root" }
+        fail Error { message: "run this script from the Bloath repository root" }
     }
     let version = release_version()?
     if !pinned_compiler(run("blood", ["--version"])?) {
@@ -755,7 +755,7 @@ fn build(profile: str, dist: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Proc
     std.sys.Stdio.write_out("Building bloath $profile…\n")?
     let _ = run("blood", ["build", profile.clone(), "oath.main", "-o", exe.clone(), "--all-errors"])?
     if !run(exe,["--version"])?.starts_with("bloath $version ") {
-        fail Error { message: "built executable does not report BlOath $version" }
+        fail Error { message: "built executable does not report Bloath $version" }
     }
     std.sys.Stdio.write_out("Sealing the standard library…\n")?
     let _ = run(exe, ["build", "--std-store", "$dest/std-store-oath"])?

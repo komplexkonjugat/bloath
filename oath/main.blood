@@ -1,6 +1,6 @@
 namespace oath
 
-const USAGE: str = "BlOath verification:
+const USAGE: str = "Bloath verification:
   bloath guide [overview|grammar|tactics|math|workflow] [--json]
   bloath diagnose [PATH] [FUNCTION] [--proof FILE.proof] [--json]
   bloath pin [PATH] [FUNCTION] [--as FUNCTION] [--project DIR] [--witness N] [--hash-only] [--json]

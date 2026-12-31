@@ -1,4 +1,4 @@
-name: Release BlOath
+name: Release Bloath
 
 on:
   push:
@@ -130,9 +130,9 @@ jobs:
             exit 1
           fi
           gh release create "$TAG" "$ARCHIVE" "$ARCHIVE.sha256" --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --title "BlOath $VERSION" --notes-file - <<EOF
+            --verify-tag --title "Bloath $VERSION" --notes-file - <<EOF
           > [!WARNING]
-          > BlOath is experimental pre-alpha software. Review the specification and trust boundaries before relying on a result.
+          > Bloath is experimental pre-alpha software. Review the specification and trust boundaries before relying on a result.
 
           Linux x86-64 build of [$COMMIT]($repo/commit/$COMMIT) with [Blood $BLOOD_VERSION](https://github.com/anomalyco/blood/releases/tag/v$BLOOD_VERSION).
           [Workflow run]($repo/actions/runs/$GITHUB_RUN_ID) · [Verification report]($repo/blob/$COMMIT/docs/PROGRESS.md) · [Offline checks]($repo/blob/$COMMIT/docs/OFFLINE.md)
