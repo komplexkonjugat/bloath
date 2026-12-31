@@ -1,0 +1,110 @@
+namespace oath.math
+
+priv fn run_graph_cert(args: Vec<str>) -> GraphCertReport needs { std.sys.Fs }
+    fails { oath.proof.Diagnostic, oath.core.BadFrame }
+{
+    let r = request(args) ?? fail failure("","invalid arguments")
+    if !r.proof_graph { fail failure("","expected --proof-graph") }
+    let s = Sources {}
+    execute_graph_cert(r,mut s)?
+}
+
+priv fn refused_graph_cert(file: str, cert: str) -> str needs { std.sys.Fs } fails { oath.proof.Diagnostic } {
+    try {
+        let _ = run_graph_cert(["proof","replay","--proof-graph",file.clone(),cert.clone()])?
+        ""
+    } catch {
+        oath.core.BadFrame { why } => why
+        d => fail d
+    }
+}
+
+test "Proof graph command selection preserves the separate legacy paths" {
+    assert request(["proof","replay","a.ogs","b.ogp","--dag"]) is .Some(Request { dag: true, proof_graph: false })
+    assert request(["proof","check","a.proof"]) is .Some(Request { dag: false, proof_graph: false })
+    assert request(["proof","check","a.proof","--codec","d"]) is .None
+    assert request(["proof","check","--proof-graph","a.proof","--proof-graph"]) is .None
+    assert request(["proof","check","--proof-graph","a.proof","--codec","x"]) is .None
+    assert request(["proof","certify","--proof-graph","a.proof","--out","a.okp","--codec","d","--json"])
+        is .Some(Request { proof_graph: true, codec: "d", json: true })
+}
+
+// Exercise the certificate path on the VM too. Both alternatives from
+// math/logic.proof have valid proofs, even under the same declaration name.
+test "Proof graph replay binds the chosen Boolean branch across a valid replacement certificate" {
+    let text = "def Holds(b: Bool) -> Type { b == True }
+        def Fails(b: Bool) -> Type { b == False }
+        def Choose(T: Type, b: Bool, yes: T, no: T) -> T {
+            BoolElim(fn(_) => T, yes, no, b)
+        }
+        theorem choose_yes(T: Type, b: Bool, x: T, y: T, h: Holds(b)) -> Choose(T,b,x,y) == x {
+            cong(fn(t: Bool) => Choose(T,t,x,y), h)
+        }"
+    let imports: Vec<oath.proof.Imports> = [oath.proof.Imports { name: "logic" }]
+    let other = text.replace("h: Holds(b)","h: Fails(b)").replace("== x {","== y {")
+    let g = oath.proof.elaborate_graph(imports,[other])?.graph
+    let consumer = oath.proof.elaborate_graph(imports,[text],true)?.graph
+    let r = Request { action: "replay", file: "logic.proof", proof_graph: true }
+    let subject = ""
+    for mode in [oath_kernel.Transport.Fixed,oath_kernel.Transport.C,oath_kernel.Transport.D] {
+        let cert = graph_certificate(oath.proof.lower_graph(g,mode)?)
+        let s = open_graph_certificate(cert.view_of())?
+        let a = graph_cert_report(r,s,.None)?
+        assert a.verdict == "REPLAYED" && a.frames == 4 && a.residual_leaves == 0
+        if subject == "" { subject = a.subject.clone() }
+        assert a.subject == subject
+        assert (try graph_cert_report(r,s,.Some(consumer.clone()))) is .Err
+    }
+}
+
+test "Fixed and compact proof graph certificates bind the pin, payload, checksum and source definition"
+    provide { std.sys.SystemFs, std.sys.SystemEnv }
+{
+    let temp = std.r#test.TempDir.with_prefix("oath-proof-graph")?
+    let dir = temp.path()
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let src = "math/addition.proof"
+    let file = "$dir/addition.proof"
+    let pin = "$dir/addition.pin"
+    let cert = "$dir/addition.okp"
+    let rows = "$dir/addition.payload"
+    let text = std.sys.Fs.read_text(src)?
+    let holes = text.replace("refl","?")
+    assert holes != text
+    let check = run_graph_cert(["proof","check","--proof-graph",src.clone()])?
+    assert check.modules == 1 && check.frames == 6 && check.rows == 1163 && check.ticks == 2178
+    assert check.residual_leaves == 0 && check.axioms.len() == 0 && check.codec_d_bytes == 4511
+    for mode in ["fixed","c","d"] {
+        let public = run_graph_cert(["proof","export","--proof-graph",src.clone(),"--out",pin.clone(),"--codec",mode.clone()])?
+        let out = run_graph_cert(["proof","certify","--proof-graph",src.clone(),"--out",cert.clone(),"--codec",mode.clone()])?
+        let raw = run_graph_cert(["proof","certify","--proof-graph",src.clone(),"--out",rows.clone(),"--codec",mode.clone()])?
+        assert public.subject == check.subject && out.subject == check.subject && raw.subject == check.subject
+        let bytes = std.sys.Fs.read(cert)?
+        assert bytes.view_of()[..4] == std.bytes.of_str("OKP1").view_of()
+        let s = open_graph_certificate(bytes.view_of())?
+        assert out.certificate_bytes == bytes.len() && bytes.len() == s.pin.len()+s.proof.len()+40
+        assert std.sys.Fs.read(pin)? == s.pin && std.sys.Fs.read(rows)? == s.proof
+        if mode == "d" { assert s.pin.len()+s.proof.len() == check.codec_d_bytes }
+        std.sys.Fs.write_atomic(file,holes)?
+        for (consumer,data) in [(file.clone(),cert.clone()),(pin.clone(),cert.clone()),(pin.clone(),rows.clone())] {
+            let g = run_graph_cert(["proof","replay","--proof-graph",consumer.clone(),data.clone()])?
+            assert g.verdict == "REPLAYED" && g.codec == mode && g.subject == check.subject
+            assert g.rows == check.rows && g.ticks == check.ticks && g.residual_leaves == 0
+            assert g.pin_bytes == check.pin_bytes && g.payload_bytes == check.payload_bytes
+        }
+        std.sys.Fs.write_atomic(file,holes.replace("Succ(ih)","ih"))?
+        assert refused_graph_cert(file,cert)? != ""
+        s.pin[0] ^= 1
+        std.sys.Fs.write_atomic(pin,s.pin.view_of())?
+        assert refused_graph_cert(pin,cert)? == "proof graph consumer pin mismatch"
+        s.pin[0] ^= 1
+        bytes[bytes.len()-1] ^= 1
+        std.sys.Fs.write_atomic(cert,bytes.view_of())?
+        assert refused_graph_cert(src,cert)? == "OKP1 checksum mismatch"
+        // Even a freshly checksummed certificate must prove every row.
+        s.proof[2] ^= 1
+        let invalid = graph_certificate(s)
+        std.sys.Fs.write_atomic(cert,invalid.view_of())?
+        assert refused_graph_cert(src,cert)? is "proof graph refused or residual leaves present" | "invalid compact proof graph streams"
+    }
+}

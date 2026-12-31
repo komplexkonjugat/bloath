@@ -3,7 +3,32 @@ namespace oath.math
 pub const CHECKER: str = "oath.core"
 pub const FORMAT: str = "OCS1/OCP1"
 
-pub const HELP: str = "Dependent proofs:\n  bloath proof check FILE.proof [--json]\n  bloath proof goals FILE.proof [--json]\n  bloath proof certify FILE.proof --out FILE.ocp [--json]\n  bloath proof export FILE.proof --out FILE.ocs [--json]\n  bloath proof replay FILE.proof|FILE.ocs FILE.ocp [--json]\n  bloath proof bench FILE.proof [--json]\nAdd --dag to any proof command for modular imports (.ogs statements, .ogp evidence).\nImports use fixed consumer bindings, then siblings, then the installed math directory.\nWith --dag and `import normalize`, use by_word or by_word(width) for closed unsigned arithmetic,\nby_finite for bounded natural intervals, and by_lanes or by_lanes(low,high) for packed fields.\nFor symbolic equalities use by_bv with `import suffix` for shift-OR chains to saturate,\n`import reduction` for packed weights and shift-add reductions to pack or bit_count,\nor `import mersenne` for masked products to digit_sum modulo 2^k-1 or bit_count.\nUse decimal or 0x literals. Supply by_bv(h) for an explicit input bound h: Fits(width,input).\nAdd --costs for per-declaration fuel, conversion, nodes and remaining budgets.\nReplay checks evidence against separate statements. Source theorem bodies are ignored during replay.\nExit: 0 checked, 1 rejected or incomplete, 2 invalid usage or file error.\n"
+pub const HELP: str = "Dependent proofs:
+  bloath proof check FILE.proof [--json]
+  bloath proof goals FILE.proof [--json]
+  bloath proof certify FILE.proof --out FILE.ocp [--json]
+  bloath proof export FILE.proof --out FILE.ocs [--json]
+  bloath proof replay FILE.proof|FILE.ocs FILE.ocp [--json]
+  bloath proof bench FILE.proof [--json]
+Add --dag to any proof command for modular imports (.ogs statements, .ogp evidence).
+Use --proof-graph for proof graph certificates with modular imports.
+Choose --codec fixed (default), c or d when writing:
+  bloath proof check --proof-graph FILE.proof [--json]
+  bloath proof export --proof-graph FILE.proof --out FILE.pin [--json]
+  bloath proof certify --proof-graph FILE.proof --out FILE.okp [--json]
+  bloath proof replay --proof-graph FILE.proof|FILE.pin FILE.okp [--json]
+The exported pin includes the proposed terms. The .okp file carries the pin, proof rows and checksum.
+For raw detached rows, certify to FILE.payload and replay against FILE.pin in the same codec.
+Imports use fixed consumer bindings, then siblings, then the installed math directory.
+With --dag and `import normalize`, use by_word or by_word(width) for closed unsigned arithmetic,
+by_finite for bounded natural intervals, and by_lanes or by_lanes(low,high) for packed fields.
+For symbolic equalities use by_bv with `import suffix` for shift-OR chains to saturate,
+`import reduction` for packed weights and shift-add reductions to pack or bit_count,
+or `import mersenne` for masked products to digit_sum modulo 2^k-1 or bit_count.
+Use decimal or 0x literals. Supply by_bv(h) for an explicit input bound h: Fits(width,input).
+Add --costs for per-declaration fuel, conversion, nodes and remaining budgets.
+Replay checks evidence against separate statements. Source theorem bodies are ignored during replay.
+Exit: 0 checked, 1 rejected or incomplete, 2 invalid usage or file error.\n"
 
 struct Request {
     action: str
@@ -12,15 +37,34 @@ struct Request {
     json: bool = false
     dag: bool = false
     costs: bool = false
+    proof_graph: bool = false
+    codec: str = ""
 }
 
-priv fn request(raw: Vec<str>) -> Option<Request> {
-    let args = [arg.clone() for arg in raw if arg != "--dag" && arg != "--costs"]
-    let dag = raw.contains("--dag")
-    let costs = raw.contains("--costs")
-    if raw.len() != args.len()+(if dag { 1u64 } else { 0u64 })+(if costs { 1u64 } else { 0u64 }) { return .None }
+fn request(raw: Vec<str>) -> Option<Request> {
+    let args: Vec<str> = []
+    let r = Request { action: "", file: "" }
+    let i = 0u64
+    while i < raw.len() {
+        let arg = raw[i]
+        i += 1
+        match arg {
+            "--dag" => { if r.dag { return .None }; r.dag = true }
+            "--costs" => { if r.costs { return .None }; r.costs = true }
+            "--proof-graph" => { if r.proof_graph { return .None }; r.proof_graph = true }
+            "--codec" => {
+                if r.codec != "" || i == raw.len() { return .None }
+                r.codec = raw[i].clone()
+                if !(r.codec is "fixed" | "c" | "d") { return .None }
+                i += 1
+            }
+            _ => args.push(arg.clone())
+        }
+    }
     if args.len() < 3 || args[0] != "proof" { return .None }
-    let r = Request { action: args[1].clone(), file: args[2].clone(), dag, costs }
+    r.action = args[1].clone()
+    r.file = args[2].clone()
+    if (!r.proof_graph && r.codec != "") || (r.proof_graph && (r.costs || r.action == "bench")) { return .None }
     if r.file == "" || r.file.starts_with("--") { return .None }
     let n = args.len()
     if args[n - 1] == "--json" { r.json = true; n -= 1 }
@@ -190,8 +234,13 @@ pub fn command(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     let sources = Sources {}
     let report = Summary { file: r.file.clone(), action: r.action.clone() }
     if r.dag { report.evidence_format = "OGS1/OGP1" }
+    let receipt: Option<GraphCertReport> = .None
     let code = try {
-        execute(r, mut sources, mut report)?
+        if r.proof_graph {
+            report.checker = "oath_kernel"
+            report.evidence_format = "proof_graph"
+            receipt = .Some(execute_graph_cert(r,mut sources)?)
+        } else { execute(r, mut sources, mut report)? }
         0u8
     } catch {
         oath.proof.Diagnostic { at, file, code, message, declaration, expected, inferred, assumptions, conversion_site, budget } => {
@@ -208,7 +257,9 @@ pub fn command(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
             1u8
         }
     }
-    let text = if r.json { "${std.json.encode(report)}\n" } else { report.show() }
+    let text = if receipt is .Some(g) {
+        if r.json { "${std.json.encode(g)}\n" } else { g.show() }
+    } else if r.json { "${std.json.encode(report)}\n" } else { report.show() }
     std.sys.Stdio.write_out(text) ?? return 2
     code
 }
