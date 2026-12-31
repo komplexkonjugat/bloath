@@ -1,0 +1,30 @@
+namespace oath
+
+test "offline guide topics share the text and JSON descriptions" {
+    for (topic,phrase) in [("overview","bloath guide grammar"),("grammar","induction"),
+                            ("tactics","rw(fit"),("math","theorem add_zero"),("workflow","--require-translation")] {
+        let .Some(page) = guide_page(topic) else { assert false; return }
+        assert page.render().contains(phrase)
+        let json = std.json.Value.parse(std.json.encode(page))?
+        assert json.get("topic")?.as_str() == .Some(topic.clone())
+        assert json.get("text")?.as_str() == .Some(page.text.clone())
+        if topic == "math" { assert json.get("modules")?.len() == 62 }
+        else { assert page.modules.len() == 0 }
+    }
+    assert guide_page("unavailable") is .None
+}
+
+test "offline theorem signatures match the bundled proof sources" provide { std.sys.SystemFs } {
+    let actual = guide_modules()
+    let source = guide_index.modules()?
+    assert actual == source
+    let count = 0u64
+    for (name,rows) in actual {
+        if name == "bits" { assert rows == ""; continue }
+        for row in rows.split("\n") {
+            assert row.starts_with("theorem ") && row.contains("->") && !row.contains("{")
+            count += 1
+        }
+    }
+    assert count == 670
+}

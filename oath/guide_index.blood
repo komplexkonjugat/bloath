@@ -1,0 +1,60 @@
+/// Build the offline help index. This program runs only when refreshing
+/// the catalog. The guide itself has no filesystem capability.
+namespace guide_index
+
+// Keep the declaration up to its body, including multiline types. Comments
+// and nested proof terms do not contribute declarations.
+fn signatures(source: str) -> Vec<str> {
+    let rows: Vec<str> = []
+    let depth = 0u64
+    let header = ""
+    for line in std.text.lines(source) {
+        let text = if (try std.text.split_once(line,"//")) is .Ok(p) { p.before.clone() } else { line.clone() }
+        let start = 0u64
+        for i in 0..text.len {
+            let c = text.byte(i)
+            if c != '{' && c != '}' && c != ';' { continue }
+            if depth == 0 {
+                header.push(text[start..i])
+                let words = std.text.split_whitespace(header)
+                if words.get_cloned(0) == .Some("theorem") { rows.push(std.text.join(words," ")) }
+                header = ""
+            }
+            if c == '{' { depth += 1 }
+            if c == '}' && depth > 0 { depth -= 1 }
+            start = i+1
+        }
+        if depth == 0 {
+            let tail = text[start..text.len].trim()
+            if header != "" || tail.starts_with("theorem ") {
+                header.push(tail)
+                header.push(" ")
+            }
+        }
+    }
+    rows
+}
+
+fn modules() -> Vec<(str,str)> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let paths = [file.name.clone() for file in std.sys.Fs.list("math")? if file.name.ends_with(".proof")]
+    paths.sort()
+    let result: Vec<(str,str)> = []
+    for path in paths {
+        let rows = signatures(std.sys.Fs.read_text("math/$path")?)
+        result.push((path[0..path.len-6].clone(),std.text.join(rows,"\n")))
+    }
+    result
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let text = "/// Generated from math/*.proof by `blood run oath/guide_index.blood`.\nnamespace oath\n\nfn guide_modules() -> Vec<(str,str)> {\n    [\n"
+    let sources = modules() ?? return 2
+    for (name,rows) in sources {
+        if rows.contains("\"") { return 2 }
+        text.push("        (\"$name\",r\"$rows\"),\n")
+    }
+    text.push("    ]\n}\n")
+    std.sys.Fs.write_atomic("oath/guide_library.blood",text) ?? return 2
+    std.sys.Stdio.write_out("Indexed ${sources.len()} math modules.\n") ?? return 2
+    0
+}
