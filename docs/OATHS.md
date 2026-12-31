@@ -29,7 +29,7 @@ oath manifest keeps a safety domain and a result bound separate from the
 condition for exactness. For example, an unsorted input still has to
 terminate and stay in bounds.
 
-## Direct Blood-Reference Oaths
+## Direct Blood-reference oaths
 
 The [tile example](../release-examples/border/) counts squares in a border
 one tile wide around an `n` by `n` square. A simple reference counts four
@@ -138,7 +138,7 @@ candidate trap gives `REFUTED`. An invalid pin, empty interval, partial
 reference, unsupported operation, incomplete proof or exhausted evaluator
 gives `UNKNOWN`. Testing a reference on a few inputs cannot authorize it.
 
-## Review the Oath
+## Review the oath
 
 After [building](../README.md#get-started), run the examples below from
 the repository root with `build/bin` on `PATH`. The example has three
@@ -566,17 +566,30 @@ same. Supply a fresh attachment to replace the stale cache entry.
 A different proof of the same obligations can change `evidence_id`.
 Different private lemmas can also change the `.ogs` digest.
 
-### Manifest and certificate formats
+### Formats for an oath manifest and a Certificate
 
-Blood Oath 0.7.6 keeps the existing mathematical oath hashes and
-`oath-bir-v4`. A Blood reference includes the compiled BIR in its oath
-hash. When upgrading from 0.7.4, review the reference and pin it again
-with Blood 0.0.28.
+Blood Oath 0.8.0 retains `oath-bir-v4` and the mathematical oath hash
+scheme. A Blood reference includes its compiled BIR. Review and pin it
+again if the reference image changes. Both 0.7.6 and 0.8.0 use Blood
+0.0.28 and BIR v33.
 
 Use `blood-oath oath FILE.oath --json` to inspect `oath_hash`. Select the
-manifest with `--oath` and supply the reviewed hash with `--expect-oath`.
-For `equiv`, use `--right-oath` when the right side has its own manifest.
+oath manifest with `--oath` and supply the reviewed oath hash with `--expect-oath`.
+For `equiv`, use `--right-oath` when the right side has its own oath manifest.
 Version 1 accepts `"mode":"oath"` and the `"mode":"frozen"` found in the
 distributed examples. Both compute the same mathematical oath hash.
 Regenerate linked certificates and counterexamples when the compiler
 image changes. An unchanged BIR digest alone cannot authorize an old certificate.
+
+### From a pin to a binary
+
+Keep the reference snapshot and the oath hash under consumer control.
+For [final-binary Replay](PROGRESS.md#final-binary-replay) in `reference`
+mode, the independent checker accepts a canonical, single-entry
+`oath.lock` with a standalone unary baseline. It checks the baseline
+source, reference BIR, interval and admission witness, recomputes the
+oath hash and checks the comparison graph. This route currently requires
+an empty edit batch. A mathematical oath manifest, a renamed lock entry
+or a result from `equiv` alone cannot take its place. The separate
+`safety` route checks a plan for the selected marked entry, without
+establishing agreement with a reference.

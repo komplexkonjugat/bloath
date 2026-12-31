@@ -40,7 +40,9 @@ with the published dumps for both midpoints and `first`. The
 1. **Identify the program.** [Capture](../oath/selection.blood) and
    [prepare](../oath/compiler.blood) the selected Blood source. The compiler
    must observe that snapshot. Marked functions can share a read-only
-   checkout. For each target, [link](../oath/link.blood) the actual reachable
+   checkout. The [isolated query database](../oath/query_db.blood) reuses
+   compiler work. `Qv2Roots.Defs` selects the roots before linking their
+   call graph with `FunctionCone`. For each target, [link](../oath/link.blood) the actual reachable
    units without external bodies or gap stubs. Serialize and strictly decode
    Blood 0.0.28's BIR v33 envelope, including its frames. Check the entry
    and recover the source item and ordered contract sites of every linked
@@ -120,7 +122,9 @@ the entire `loops` prefix. A loop under an oath or [substitution](OATHS.md#check
 shares `machine` and imports the 17 additional declarations as a separate
 module. A recursive contract uses the full `recursion` prefix. Recursive
 oath graphs add the last 21 declarations as a module importing
-`loops`. Scans keep `iteration`.
+`loops`. A flag scan uses `loops` and the 13 first-hit declarations
+[relocated from `iteration`](../oath/evidence.blood). The standalone
+iteration example has its own step and visits.
 
 The [immutable library](../oath/view_library.blood) uses three segments:
 `machine`, the 17 additional declarations of `loops`, then 175 more from
@@ -898,7 +902,9 @@ This induction uses the existing core and its ordinary limits. The
 
 The [diagnostic search](../oath/observe.blood) probes concrete inputs.
 It can keep looking after an inconclusive scan visit or inferred guard.
-`OCV1` contains only a subject-bound input. To report `REFUTED`, Blood
+New `OCV1` records bind a scalar input and its attributed failure to the
+subject. The [reader](../oath/evidence.blood) also recognizes the older
+point-only encoding. To report `REFUTED`, Blood
 must reproduce the predicted trap kind, function and site within 100,000
 steps. A failed callee precondition records caller blame and the failed
 clause separately. A gap, budget refusal, unsupported input or rejected
@@ -913,11 +919,21 @@ outside the approved domain cannot refute `OnDomain`. [OCV3](../kernel/RULES.md#
 also keeps the boundaries and types of each sequence. A mismatch needs
 the exactness condition in addition to the safety domain.
 
-The core judgment concerns the reconstructed terms. The Blood CLI trusts
+`refute` tries arithmetic, memory and contract or assertion failures,
+scalar disagreements and immutable sequence disagreements. The
+[shrinker](../oath/shrink.blood) reduces a confirmed point deterministically
+and preserves the required failure. [Standalone `--ocv`](SUPPORT.md#replay-a-counterexample-in-lean)
+uses the independent Lean reference checker to reconstruct that observation
+on the selected BIR. Source Replay relinks the program and runs `blood.eval`.
+
+The core judgment concerns the reconstructed terms. Ordinary source Replay trusts
 source lowering, identity, contract parsing and translation, BIR path
 coverage, the scalar loop cut and live state, recursive call bindings, the word representation
 and arithmetic rules, the scan's preheader and index guards, and the
 immutable frame, projections and callee selection. The [independent checks](../lean/README.md)
-relate reconstructed terms to their own machines for the supported
-profiles. See the [trust boundaries](../DESIGN.md#trust-boundaries),
+use a common [v33 decoder](../lean/Oath/BIR/Generic/Decode.lean) and
+[operational semantics](../lean/Oath/BIR/Generic/Machine.lean).
+For a supported entry, [final-binary Replay](PROGRESS.md#final-binary-replay)
+also checks source lowering, all edits together and the translation of
+the target release BIR to the selected file. See the [trust boundaries](../DESIGN.md#trust-boundaries),
 [verification report](PROGRESS.md) and [measured costs](BENCHMARKS.md).
