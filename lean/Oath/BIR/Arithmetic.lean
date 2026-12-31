@@ -117,6 +117,10 @@ theorem neg (a : Truth D p b) : Truth D (glob 82 ⋆ p) (!b) := by
   refine (one (L .neg) p).conv.trans ((L.choose B a F Y).trans ?_)
   cases b <;> exact .refl _
 
+theorem bit (a : Truth D p b) : Denotes D (glob 84 ⋆ p) b.toNat := by
+  refine (one (L .bit) p).conv.trans ((L.choose N a (S ⋆ Z) Z).trans ?_)
+  cases b <;> exact .refl _
+
 theorem both (a : Truth D p u) (b : Truth D q v) :
     Truth D (glob 16 ⋆ p ⋆ q) (u && v) := by
   refine (two (L .both) p q).conv.trans ((L.choose B a q F).trans ?_)

@@ -11,7 +11,7 @@ private def image (dir : System.FilePath) (label : String) : IO (List Nat) := do
   return (← Frame.readFile (dir / s!"{label}.bir") 65536).data.toList.map UInt8.toNat
 
 private def omitBack : Loops.Path → Loops.Path
-  | .resume k _ => .returned k (.lit 0)
+  | .resume k _ => .returned k (.num (.lit 0))
   | .guard k c t => .guard k c (omitBack t)
   | .enter k e t => .enter k e (omitBack t)
   | .branch k c t f => .branch k c (omitBack t) (omitBack f)

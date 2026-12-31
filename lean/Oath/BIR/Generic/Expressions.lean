@@ -104,6 +104,12 @@ theorem Clause.short_circuit (either : Bool) (a b : Clause) (x) :
   simp only [join,eval,Pred.conj_eval,next]
   cases either <;> cases h : a.value.eval x <;> cases a.defined.eval x <;> simp [Pred.eval,h]
 
+abbrev Output := Return Pred Num
+
+def Output.eval (x : Inputs) : Output → Nat
+  | .num e => e.eval x
+  | .bit b => (b.eval x).toNat
+
 abbrev Path := Certificate Pred Num Empty
 
 def check (site : Site) : Option Pred → Path → Path
@@ -117,7 +123,7 @@ inductive Answer where
   deriving DecidableEq
 
 def observe (mode : Mode) (x : Inputs) : Path → Answer
-  | .returned _ v => .returned (v.eval x)
+  | .returned _ v => .returned (Output.eval x v)
   | .trap _ k _ entry => if mode = .contract ∧ entry ∧ k = 4 then .denied else .fault
   | .guard _ c t => if c.eval x then observe mode x t else .fault
   | .branch _ c t f => if c.eval x then observe mode x t else observe mode x f

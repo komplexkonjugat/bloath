@@ -16,7 +16,7 @@ def libraries (g : Graph) (calls := true) :=
   g.getLast?.any (fun b => b.spec.length == 1 && b.deps.head? == some (if calls then 2 else 1))
 
 def shape (l r : Layout) :=
-  8 ≤ c.input.width ∧ 8 ≤ c.result.width ∧
+  8 ≤ c.input.width ∧ (8 ≤ c.result.width ∨ c.result = .bool) ∧
     l.params.map Prod.snd = [c.input] ∧ r.params.map Prod.snd = [c.input] ∧
     l.result = c.result ∧ r.result = c.result ∧ c.interval.hi < 2^c.input.bits
 

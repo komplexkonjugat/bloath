@@ -154,8 +154,8 @@ theorem refuse {c : Bounded} (spec : c.Interprets d f) (inside : d x = true)
 -- projection. Coordinates of both calls are from the actual envelope.
 def inject (b : Recursion.Body) : Option Recursion.Body := do
   if b.pair then
-    let .enter k e (.returned j (.input 1,.lit 0)) := b.entry | none
-    return {b with entry := .enter k e (.returned j (.input 0,.lit 0))}
+    let .enter k e (.returned j (.num (.input 1,.lit 0))) := b.entry | none
+    return {b with entry := .enter k e (.returned j (.num (.input 0,.lit 0)))}
   else
     let .branch k c t (.enter j e (.guard _ (.fits .i64 (.add (.input 0) (.input 2))) u)) := b.step
       | none

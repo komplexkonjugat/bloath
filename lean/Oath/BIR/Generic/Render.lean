@@ -103,6 +103,12 @@ def Pred.code (enc : Encoding) (ρ : Vars) : Pred → Term
   | .both a b => glob 16 ⋆ a.code enc ρ ⋆ b.code enc ρ
   | .choose a b c => glob 11 ⋆ B ⋆ a.code enc ρ ⋆ b.code enc ρ ⋆ c.code enc ρ
 
+-- The producer encodes a Boolean only at the return boundary. Preserve
+-- the predicate itself for branch tests and the exact slot for `bit`.
+def Output.code (enc : Encoding) (ρ : Vars) : Output → Term
+  | .num a => a.code enc ρ
+  | .bit c => glob 84 ⋆ c.code enc ρ
+
 def branch (enc : Encoding) (ρ : Vars) (c : Pred) (yes no : Term) :=
   match c with
   | .lit true => yes
@@ -110,7 +116,7 @@ def branch (enc : Encoding) (ρ : Vars) (c : Pred) (yes no : Term) :=
   | _ => glob 98 ⋆ c.code enc ρ ⋆ yes ⋆ no
 
 def render (mode : Mode) (enc : Encoding) (ρ : Vars) : Path → Term
-  | .returned _ a => glob 95 ⋆ a.code enc ρ
+  | .returned _ a => glob 95 ⋆ Output.code enc ρ a
   | .trap _ k _ entry => if mode = .contract ∧ entry ∧ k = 4 then glob 96 else glob 97
   | .guard _ c t => glob 99 ⋆ c.code enc ρ ⋆ render mode enc ρ t
   | .branch _ c t f => branch enc ρ c (render mode enc ρ t) (render mode enc ρ f)
@@ -133,6 +139,10 @@ theorem Pred.sub_code (c : Pred) :
     split <;> simp only [lessEq,sub,Num.sub_code,Encoding.sub_width]
   | _ => simp only [code,lessEq,below,sub,Num.sub_code,B, *]
 
+theorem Output.sub_code (a : Output) :
+    sub σ (a.code enc ρ) = a.code enc (fun i => sub σ (ρ i)) := by
+  cases a <;> simp only [code,sub,Num.sub_code,Pred.sub_code]
+
 theorem sub_render (t : Path) :
     sub σ (render mode enc ρ t) = render mode enc (fun i => sub σ (ρ i)) t := by
   induction t with
@@ -141,7 +151,7 @@ theorem sub_render (t : Path) :
   | branch _ c _ _ a b =>
     simp only [render,branch]
     split <;> simp only [sub,Pred.sub_code,a,b]
-  | _ => simp only [render,sub,Num.sub_code,Pred.sub_code, *]
+  | _ => simp only [render,sub,Output.sub_code,Pred.sub_code, *]
 
 def Answer.normal : Answer → Bool
   | .returned _ => true
@@ -202,6 +212,11 @@ theorem Pred.denotes (c : Pred) : Truth D (c.code enc ρ) (c.eval x) := by
     · exact w
     · exact v
 
+theorem Output.denotes (a : Output) : Denotes D (a.code enc ρ) (a.eval x) := by
+  cases a with
+  | num n => exact n.denotes L support args
+  | bit c => exact L.bit (c.denotes L support args)
+
 theorem branch_denotes (c : Pred) (t f : Term) :
     Conv D (branch enc ρ c t f) (if c.eval x then t else f) := by
   unfold branch
@@ -214,7 +229,7 @@ theorem render_denotes (t : Path) :
     Conv D (render mode enc ρ t) (observe mode x t).pack := by
   induction t with
   | enter _ e | resume _ e => exact nomatch e
-  | returned _ a => exact (Conv.arg _ (a.denotes L support args)).trans (one (L .returned) _).conv
+  | returned _ a => exact (Conv.arg _ (Output.denotes L support args a)).trans (one (L .returned) _).conv
   | trap =>
     simp only [render,observe]
     split

@@ -67,8 +67,8 @@ def invoke (b : Nat) (pair inner : Bool) (t next : Term) :=
 def render (mode : Mode) (base : Nat) (pair inner : Bool) (enc : Encoding)
     (ρ : Nat → Term) (more : Term) : Path → Term
   | .returned _ v =>
-    let x := v.1.code enc ρ
-    if inner then glob (base+1) ⋆ resultTy pair ⋆ payload pair x (v.2.code enc ρ)
+    let x := (Output.first v).code enc ρ
+    if inner then glob (base+1) ⋆ resultTy pair ⋆ payload pair x ((Output.second v).code enc ρ)
     else glob 95 ⋆ x
   | .trap _ k _ entry =>
     if inner then glob (base+2) ⋆ resultTy pair ⋆ payload pair Z Z
@@ -139,7 +139,7 @@ theorem sub_render (t : Path) :
     · cases pair <;> rfl
   | _ =>
     cases inner <;> simp only [render,select,require,ite_true,Bool.false_eq_true,ite_false,sub,
-      sub_type,sub_payload,Num.sub_code,Pred.sub_code, *] <;> rfl
+      sub_type,sub_payload,Num.sub_code,Scalar.Output.sub_code,Pred.sub_code, *] <;> rfl
 
 theorem Body.sub_stepTerm (b : Body) :
     sub σ (b.stepTerm mode base enc) = b.stepTerm mode base enc := by

@@ -138,7 +138,7 @@ def cast (t u : Ty) (a : Num) : Register × Option Pred :=
 inductive Next where
   | advance (s : Store) (guard : Option Pred := none)
   | fork (condition : Pred) (yes no : Nat)
-  | returned (v : Num)
+  | returned (v : Output)
   | trap (kind : Nat)
 
 def applyOp (l : Layout) (s : Store) : Operation → Option Next
@@ -165,7 +165,9 @@ def applyOp (l : Layout) (s : Store) : Operation → Option Next
     return .advance (s.write (.reg d) v) g
   | .jump j => some (.advance (s.goto j))
   | .branch c y n => do return .fork (← readBit s c) y n
-  | .ret r => do return .returned (← readNum s l.result r)
+  | .ret r => do
+    if l.result = .bool then return .returned (.bit (← readBit s r))
+    return .returned (.num (← readNum s l.result r))
   | .trap k => some (.trap k)
 
 def step (p : Code) (l : Layout) (s : Store) : Option (Next × Origin) := do

@@ -112,6 +112,25 @@ theorem output_sound (h : v.Valid x) (ok : output ty v = some u) :
     · cases ok; subst ty; exact ⟨h,rfl⟩
     · contradiction
 
+theorem returned_sound (h : v.Valid x) (ok : returned ty v = some u) :
+    Fits ty (u.first.eval x) (u.second.eval x) ∧
+      v.datum x = value ty (u.first.eval x) (u.second.eval x) := by
+  unfold returned at ok
+  split at ok
+  · subst ty
+    cases v with
+    | pair => contradiction
+    | scalar r =>
+      cases r with
+      | num => contradiction
+      | bit b =>
+        cases ok
+        refine ⟨?_,rfl⟩
+        change (b.eval x).toNat < 2^1
+        cases b.eval x <;> decide
+  · obtain ⟨⟨a,b⟩,read,rfl⟩ := Option.map_eq_some_iff.mp ok
+    exact output_sound h read
+
 theorem check_pass {pair : Bool} (ok : After p w tail ty e (observe mode pair x more (check k g t))) :
     passes x g ∧ After p w tail ty e (observe mode pair x more t) := by
   cases g with
@@ -175,7 +194,7 @@ theorem walk_sound {w : World} (ok : walk p ls cut inner ty depth budget s = som
         · next empty =>
           obtain ⟨u,get,eq⟩ := Option.bind_eq_some_iff.mp eq
           cases eq
-          obtain ⟨small,valueEq⟩ := output_sound valid get
+          obtain ⟨small,valueEq⟩ := returned_sound valid get
           have restore : (realize x tail s).saved = tail := by simp [realize,empty]
           have scope : active w s = w := by simp [active,empty,scopes]
           rw [restore,valueEq,scope] at tick

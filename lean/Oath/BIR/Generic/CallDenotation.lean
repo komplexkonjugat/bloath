@@ -90,10 +90,10 @@ theorem render_denotes (L : Library D) (pins : Pins D base) (e : Support D enc)
     Conv D (render mode base pair inner enc ρ f t) ((observe mode pair x more t).pack pair inner) := by
   induction t generalizing ρ x with
   | returned _ u =>
-    have v := u.1.denotes L e args
+    have v := (Output.first u).denotes L e args
     cases inner
     · exact (Conv.arg _ v).trans (one (L .returned) _).conv
-    · refine (Conv.arg _ (payload_conv pair v (u.2.denotes L e args))).trans ?_
+    · refine (Conv.arg _ (payload_conv pair v ((Output.second u).denotes L e args))).trans ?_
       cases pair <;> exact (two (pins .yield) _ _).conv
   | trap =>
     cases inner

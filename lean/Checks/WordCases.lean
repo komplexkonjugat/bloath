@@ -41,7 +41,7 @@ private def wrongWord (label : String) : Scalar.Num → Option Scalar.Num
 private def scalarFault (label : String) : Scalar.Path → Option Scalar.Path
   | .guard k c t => return .guard k c (← scalarFault label t)
   | .branch k (.eq a b) t f => return .branch k (.eq (← wrongWord label a) b) t f
-  | .returned k a => return .returned k (← wrongWord label a)
+  | .returned k (.num a) => return .returned k (.num (← wrongWord label a))
   | _ => none
 
 private def byteFault (skip : Bool) : Loops.Path → Option Loops.Path
@@ -49,8 +49,8 @@ private def byteFault (skip : Bool) : Loops.Path → Option Loops.Path
   | .guard k c t => do
     if skip && k.block == 1 && k.pc == 11 then return t
     return .guard k c (← byteFault skip t)
-  | .returned k (.scalar op (.load (.put a i _) j) r) =>
-    return .returned k (.scalar op (.load (.put a i (.lit 1)) j) r)
+  | .returned k (.num (.scalar op (.load (.put a i _) j) r)) =>
+    return .returned k (.num (.scalar op (.load (.put a i (.lit 1)) j) r))
   | _ => none
 
 def Case.alter (c : Case) : Side → Option Side
