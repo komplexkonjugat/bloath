@@ -177,6 +177,23 @@ theorem bitwise (h : lanes.valid) (w x y count : Nat) (left : Bool) :
   | some j =>
     simp only [Option.any_some,digit_bits _ _ _ (source_in_range e).2]
 
+theorem typed_logic (h : lanes.valid) {w x y : Nat} (width : supported w)
+    (a : x < 2^w) (b : y < 2^w) :
+    unsigned .bitXor w x w y = some (bits w fun i => digit x i != digit y i) ∧
+    unsigned .bitNot w x w 0 = some (bits w fun i => !digit x i) := by
+  have law := bitwise h w x y 0 false
+  have zero : 0 < 2^w := Nat.pow_pos (by decide)
+  simp only [unsigned,width,a,b,zero,and_self,decide_true,Bool.and_self,ite_true,law.1,law.2.1]
+
+theorem typed_shift {w rhs x count : Nat} (width : supported w) (countType : supported rhs)
+    (value : x < 2^w) (fit : count < 2^rhs) :
+    unsigned .shlWrap w x rhs count = some (shift true w x count) ∧
+    unsigned .shrWrap w x rhs count = some (shift false w x count) ∧
+    unsigned .shlChecked w x rhs count = (if count < w then some (shift true w x count) else none) ∧
+    unsigned .shrChecked w x rhs count = (if count < w then some (shift false w x count) else none) ∧
+    countMask w count = count % w := by
+  simp only [unsigned,width,countType,value,fit,and_self,decide_true,Bool.and_self,ite_true,mask_count width]
+
 def lower (x : Nat) := if 65 ≤ x ∧ x ≤ 90 then x+32 else x
 def letter (x : Nat) := 97 ≤ bor 8 x 32 ∧ bor 8 x 32 ≤ 122
 instance (x : Nat) : Decidable (letter x) := by unfold letter; infer_instance

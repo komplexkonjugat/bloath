@@ -34,6 +34,17 @@ fn actual(k: Example, x: u64) -> Option<(u64,u64)> {
 }
 
 fn fixtures() -> u8 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bits: Vec<u8> = []
+    for w in [8u8,16,32,64] {
+        let mask = width_mask(w) ?? return 15
+        let checks: Vec<Option<u64>> = [unsigned_bit(.BitXor,w,mask,w,16),unsigned_bit(.BitNot,w,16,w,0)]
+        for op in [BitOp.ShlWrap,BitOp.ShrWrap,BitOp.ShlChecked,BitOp.ShrChecked] {
+            checks.push(unsigned_bit(op,w,mask,8,1))
+            checks.push(unsigned_bit(op,w,1,8,w.to_u64()))
+        }
+        for x in checks { bits.append_move(as_index(x)) }
+    }
+    std.sys.Fs.write_atomic("lanes",bits.view_of())?
     let frame = framed_report(false) ?? return 13
     let changed = framed_report(true) ?? return 14
     std.sys.Fs.write_atomic("frame.pin",frame.pin.view_of())?
@@ -159,6 +170,35 @@ private def structured (dir : System.FilePath) : IO Unit := do
         unless (Structured.inspect peer compact workCap raw).isNone do
           throw (IO.userError "different subject accepted an identical residual")
 
+private def boundary (dir : System.FilePath) : IO Unit := do
+  let mut lanes : Bytes := []
+  for w in [8,16,32,64] do
+    let mask := 2^w-1
+    let logic := [Structured.unsigned .bitXor w mask w 16,Structured.unsigned .bitNot w 16 w 0]
+    let shifts := [Structured.BitOp.shlWrap,.shrWrap,.shlChecked,.shrChecked].flatMap fun op =>
+      [Structured.unsigned op w mask 8 1,Structured.unsigned op w 1 8 w]
+    lanes := lanes ++ (logic ++ shifts).flatMap Structured.index
+  unless lanes == (← IO.FS.readBinFile (dir / "lanes")).data.toList do
+    throw (IO.userError "typed unsigned operation or shift-count mode")
+  let schema : Boundary.Schema := ⟨[.u8,.u8],.optionByte,false⟩
+  let invalid : List Bytes := [[],[0,9],[1],[2,9],[1,9,0]]
+  unless invalid.all (fun v => (Boundary.observe schema (.normal v)).isNone) &&
+      (Boundary.optionByte [0]).join.isNone && (Boundary.observe schema (.fail [9])).isNone &&
+      (Boundary.observe schema (.trap 1 2)).isNone &&
+      (Boundary.capture schema [.u16 57,.u8 251]).isNone &&
+      (Boundary.capture schema [.u8 57]).isNone do throw (IO.userError "typed boundary")
+  let o : Boundary.Object := ⟨8,3,5,true,[9,1,2]⟩
+  let v : Boundary.View := ⟨8,3,5,1,2,1⟩
+  unless Boundary.loadPair o v 0 .little == some 513 &&
+      Boundary.loadPair o v 0 .big == some 258 &&
+      (Boundary.loadPair o v 1 .little).isNone &&
+      (Boundary.loadPair o v 0 .little 2).isNone &&
+      (Boundary.loadPair o {v with ticket:=6} 0 .little).isNone &&
+      (Boundary.remaining o v (2^64-1) 0 0).isNone &&
+      (Boundary.remaining o v 2 0 0).isSome &&
+      (Boundary.remaining o v 0 2 3).isNone do throw (IO.userError "view guard")
+  IO.println "Typed boundaries: 40 lane results matched; malformed tags, inactive payload and invalid spans refused"
+
 private def framing (dir : System.FilePath) : IO Unit := do
   let ports : List Boundary.FieldPort := [⟨3,6,1,0⟩,⟨5,8,2,1⟩]
   let nodes : List Row := [{op:=0},{op:=1},{op:=1,a:=1},{op:=1,a:=2},{op:=7},
@@ -236,6 +276,7 @@ def main (args : List String) : IO Unit := IO.FS.withTempDir fun dir => do
     | [path] => pure (some (System.FilePath.mk path))
     | _ => throw (IO.userError "expected at most one slots_of source directory")
   fixtures dir slots
+  boundary dir
   framing dir
   structured dir
   normalized dir
