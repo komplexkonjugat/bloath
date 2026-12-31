@@ -1,0 +1,223 @@
+namespace e2ev
+
+@derive(Copy, Eq)
+priv enum Wrapper { Leaf, Reset, Guarded, Contract }
+
+@derive(Copy)
+priv struct Region { first: u64, end: u64, wrapper: Wrapper, trap: u64 = 0 }
+
+priv struct NativeState {
+    pc: u64, path: u64 = 1
+    regs: Vec<Word>
+    equal: u64 = 0, below: u64 = 0, flags: bool = false
+    saved_buffer: u64 = 16
+}
+
+priv fn reg(g: Dag, cpu: NativeState, id: u64, width: u64) -> Word fails { Refusal } {
+    if id >= 16 || cpu.regs[id].bits.len() < width { fail stop(g, "undefined register") }
+    resize(cpu.regs[id], width)
+}
+
+priv fn put(g: Dag, mut cpu: NativeState, dst: u64, word: Word) fails { Refusal } {
+    if dst >= 16 || dst == 4 || dst == 5 || dst >= 12 { fail stop(g, "write to reserved register") }
+    if cpu.saved_buffer == dst { cpu.saved_buffer = IMM }
+    if word.bits.len() == 8 {
+        let prior = reg(g, cpu, dst, 64)?
+        for i in 0..8 { prior.bits[i] = word.bits[i] }
+        cpu.regs[dst] = move prior
+    } else { cpu.regs[dst] = resize(word, 64) }
+}
+
+priv fn condition(mut g: Dag, cpu: NativeState, cc: u64) -> u64 fails { Refusal } {
+    if !cpu.flags { fail stop(g, "unmodeled flags") }
+    let positive = match cc {
+        2 | 3 => cpu.below, 4 | 5 => cpu.equal, 6 | 7 => gate(mut g, OR, cpu.equal, cpu.below)?,
+        _ => fail stop(g, "signed or unsupported condition")
+    }
+    if cc % 2 == 0 { return positive }
+    gate(mut g, XOR, positive, 1)?
+}
+
+/// Exact high-half reciprocal lowering. If m*d = 2^64 + e and x*e
+/// fits a word, floor(x*m/2^64) = floor(x/d): the largest fractional
+/// part is (d-1)/d, and the added error is strictly less than 1/d.
+priv fn high_product(mut g: Dag, x: Word, multiplier: Word) -> Word fails { Refusal } {
+    let m = constant(multiplier) ?? fail stop(g, "variable high product")
+    if m == 0xaaaa_aaaa_aaaa_aaab {
+        // 3*m = 2*2^64+1. The same bound gives floor(2*x/3).
+        let (q, r) = divide(mut g, x, 3)?
+        let result = shift(mut g, q, literal(1, 64), true, 64)?
+        result.bits[0] = r.bits[1]
+        return result
+    }
+    let max = mask(64)
+    if m <= 1 { fail stop(g, "unsupported high product") }
+    let divisor = max / m + 1
+    if divisor > 0x7fff_ffff || m != max / divisor + 1 { fail stop(g, "invalid reciprocal") }
+    let error = divisor - 1 - max % divisor
+    if error != 0 && compare(mut g, 25, x, literal(max / error, 64))? != 0 {
+        fail stop(g, "reciprocal range")
+    }
+    let (q, _) = divide(mut g, x, divisor)?
+    q
+}
+
+priv fn effective_address(mut g: Dag, cpu: NativeState, i: XOp) -> Word fails { Refusal } {
+    let value = literal(i.imm, i.width)
+    if i.src != IMM {
+        let base = reg(g, cpu, i.src, i.width)?
+        value = binary(mut g, 0, value, base, cpu.path, false)?
+    }
+    if i.aux != IMM {
+        let index = reg(g, cpu, i.aux, i.width)?
+        let term = binary(mut g, 2, index, literal(i.scale, i.width), cpu.path, false)?
+        value = binary(mut g, 0, value, term, cpu.path, false)?
+    }
+    value
+}
+
+priv fn native_step(mut g: Dag, mut cpu: NativeState, i: XOp, wrapper: Wrapper) fails { Refusal } {
+    if i.kind == .Load && wrapper == .Contract && i.src == 5 && i.aux == IMM &&
+        i.imm == 0xffff_ffff_ffff_ffd0 && i.width == 64 {
+        let input = argument(mut g, 64)?
+        put(g, mut cpu, i.dst, input)?
+        return
+    }
+    if i.kind == .Mov && i.src == cpu.saved_buffer && i.src != IMM && i.width == 64 && i.dst == 7 {
+        cpu.saved_buffer = 7
+        cpu.regs[7] = Word { bits: [] }
+        return
+    }
+    if i.kind == .Lea {
+        let address = effective_address(mut g, cpu, i)?
+        put(g, mut cpu, i.dst, address)?
+        return
+    }
+    if i.kind == .Zext {
+        let byte_value = reg(g, cpu, i.src, 8)?
+        put(g, mut cpu, i.dst, resize(byte_value, i.width))?
+        return
+    }
+    if i.kind == .Xor && i.src == i.dst {
+        put(g, mut cpu, i.dst, literal(0, i.width))?
+        cpu.flags = false
+        return
+    }
+    let src = if i.src == IMM { literal(i.imm, i.width) } else { reg(g, cpu, i.src, i.width)? }
+    if i.kind == .Mov { put(g, mut cpu, i.dst, src)?; return }
+    if i.kind == .Mulx {
+        if i.width != 64 { fail stop(g, "MULX width") }
+        let x = reg(g, cpu, 2, 64)?
+        let high = high_product(mut g, x, src)?
+        if i.aux != i.dst {
+            let low = binary(mut g, 2, x, src, cpu.path, false)?
+            put(g, mut cpu, i.aux, low)?
+        }
+        put(g, mut cpu, i.dst, high)?
+        return
+    }
+    if i.kind is .Shrx | .Shlx | .MulImm {
+        let result = if i.kind == .MulImm {
+            cpu.flags = false
+            binary(mut g, 2, src, literal(i.imm, i.width), cpu.path, false)?
+        } else {
+            let amount = reg(g, cpu, i.aux, i.width)?
+            shift(mut g, src, amount, i.kind == .Shlx, i.width)?
+        }
+        put(g, mut cpu, i.dst, result)?
+        return
+    }
+    let left = reg(g, cpu, i.dst, i.width)?
+    if i.kind == .Cmov {
+        let predicate = condition(mut g, cpu, i.aux)?
+        let result = choose(mut g, predicate, src, left)?
+        put(g, mut cpu, i.dst, result)?
+        return
+    }
+    if i.kind is .Test | .Cmp {
+        cpu.flags = true
+        if i.kind == .Test {
+            let result = binary(mut g, AND, left, src, cpu.path, false)?
+            cpu.equal = compare(mut g, 21, result, literal(0, i.width))?
+            cpu.below = 0
+        } else {
+            cpu.equal = compare(mut g, 21, left, src)?
+            cpu.below = compare(mut g, 23, left, src)?
+        }
+        return
+    }
+    cpu.flags = false
+    let result = if i.kind is .Shl | .Shr {
+        shift(mut g, left, src, i.kind == .Shl, if i.width == 64 { 64 } else { 32 })?
+    } else if i.kind == .Inc { binary(mut g, 0, left, literal(1, i.width), cpu.path, false)? }
+    else {
+        let tag = match i.kind {
+            .Add => 0u64, .Sub => 1, .Mul => 2, .And => AND, .Or => OR, .Xor => XOR,
+            _ => fail stop(g, "unmodeled x86 instruction")
+        }
+        binary(mut g, tag, left, src, cpu.path, false)?
+    }
+    put(g, mut cpu, i.dst, result)?
+}
+
+priv fn native_compare(mut g: Dag, source: Meaning, output: u64, d: [u8], x: Native, layout: Region) -> u64 fails { Refusal } {
+    g.stage = .Compare
+    g.at = x.entry.file
+    g.op = d[g.at].to_u64()
+    if output != 64 { fail stop(g, "SysV result width") }
+    let start = NativeState { pc: layout.first, regs: Vec.filled(16, Word { bits: [] }) }
+    if layout.wrapper == .Contract { start.saved_buffer = 3 }
+    else if layout.wrapper == .Guarded { start.regs[3] = resize(argument(mut g, 32)?, 64) }
+    else { start.regs[7] = argument(mut g, 64)? }
+    let work: Vec<NativeState> = [move start]
+    let visited = Vec.filled(x.ops.len(), false)
+    let complete = 0u64
+    let steps = 0u64
+    let caught = false
+    while work.len() > 0 {
+        let cpu = work.pop() ?? fail stop(g, "native worklist")
+        while cpu.pc != layout.end && !(layout.wrapper == .Contract && cpu.pc == layout.trap) {
+            if cpu.pc < layout.first || cpu.pc > layout.end { fail stop(g, "branch leaves scalar region") }
+            let i = x.ops[cpu.pc]
+            g.at = i.at
+            g.op = d[i.at].to_u64()
+            visited[cpu.pc] = true
+            steps += 1
+            if steps > 16384 || work.len() > 32 { fail stop(g, "native path limit") }
+            cpu.pc += 1
+            if i.kind == .Jump { cpu.pc = i.imm }
+            else if i.kind == .Branch {
+                let predicate = condition(mut g, cpu, i.aux)?
+                let edge = split(mut g, cpu.path, predicate)?
+                check_edge(g, source, edge)?
+                if edge.yes != 0 {
+                    if edge.no == 0 { cpu.pc = i.imm; continue }
+                    let other = cpu.clone()
+                    other.pc = i.imm
+                    other.path = edge.yes
+                    work.push(move other)
+                }
+                cpu.path = edge.no
+            } else {
+                if layout.wrapper == .Leaf && (i.dst == 3 || (i.kind == .Mulx && i.aux == 3)) {
+                    fail stop(g, "callee-save clobber")
+                }
+                native_step(mut g, mut cpu, i, layout.wrapper)?
+            }
+        }
+        if cpu.pc == layout.end {
+            if layout.wrapper == .Contract && cpu.saved_buffer != 7 { fail stop(g, "jump buffer not restored") }
+            let value = reg(g, cpu, if layout.wrapper == .Leaf { 0 } else { 3 }, 64)?
+            check_exit(mut g, source, cpu.path, value, false)?
+        } else {
+            check_exit(mut g, source, cpu.path, Word { bits: [] }, true)?
+            caught = true
+        }
+        complete = gate(mut g, OR, complete, cpu.path)?
+    }
+    if complete != 1 || (layout.wrapper == .Contract && !caught) { fail stop(g, "incomplete native paths") }
+    for j in layout.first..layout.end {
+        if !visited[j] { fail problem(d, .Compare, x.ops[j].at, "unvisited instruction") }
+    }
+    x.ops.len()
+}
