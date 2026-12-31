@@ -1,6 +1,5 @@
-/// Two levels of normalization: any literal mask gives a field sum
-/// modulo 2^k-1. For a bit count, also check disjoint copies and the
-/// permutation taking the selected product bits to the input interval.
+/// Any literal mask gives a field sum modulo 2^k-1. For bit counts,
+/// check the periodic digits or a permutation of disjoint product copies.
 namespace oath.proof
 
 @derive(Copy)
@@ -24,6 +23,29 @@ priv fn Recipe.join_digit(mut d: Recipe, k: u64, value: u64) -> u32 fails { Diag
     let u = value-a
     d.use("mersenne.literal_join",[d.literal(k)?,d.num(r)?,d.num(q)?,d.num(a)?,d.num(u)?,d.num(value)?,
         d.literal(a)?,p,d.product(r,q)?,d.exact(a)?,d.plus(u,a)?])?
+}
+
+// Each field contributes its low bit. The last selected position is
+// (count-1)*bits < width, so even a partial top field fits in a u64.
+priv fn Recipe.periodic(mut d: Recipe, c: DigitMask, x: u32, reduced: bool) -> u32 fails { Diagnostic } {
+    let k = d.literal(c.bits)?
+    let n = d.literal(c.count)?
+    let w = d.literal(c.width)?
+    let m = d.literal(c.selection)?
+    let divisor = d.literal(c.modulus)?
+    let pattern = 0u64
+    let shape = d.exact(0)?
+    for i in 0..c.count {
+        let next = (pattern << c.bits) | 1
+        shape = d.use("mersenne.stride_more",[k,d.literal(i)?,d.num(pattern)?,d.num(next)?,shape,d.join_digit(c.bits,next)?])?
+        pattern = next
+    }
+    if pattern != c.selection { fail problem(d.at,"arithmetic","expected one low bit in every stride field") }
+    let sum = d.use("mersenne.stride_mod",[w,k,n,x,m,divisor,d.masked_mod(c,x)?,shape,d.less(0,c.bits)?,d.bound(1,c.bits)?])?
+    if reduced { return sum }
+    let count = d.use("suffix.stride_count",[k,n,x])?
+    let bound = d.use("mersenne.stride_bound",[k,n,x])?
+    d.use("mersenne.bounded_residue",[d.use("words.band",[w,x,m])?,divisor,count,n,bound,d.less(c.count,c.modulus)?,sum])?
 }
 
 @derive(Copy)
@@ -133,7 +155,7 @@ priv fn Recipe.gather(mut d: Recipe, c: DigitMask, src: Copies, product: u32, lo
 fn Elab.mersenne(mut e: Elab, tree: Syntax, at: Position, lhs: Spine, rhs: Spine, args: Vec<u64>) -> u32
     fails { Diagnostic, oath.core.Refusal }
 {
-    let bad = problem(at,"arithmetic","expected a masked Mersenne digit sum or a disjoint product bit count")
+    let bad = problem(at,"arithmetic","expected a masked Mersenne digit sum, stride count or disjoint product bit count")
     if lhs.args.len() != 2 || args.len() > 1 { fail bad }
     let op = e.bv_op(lhs.args[0],"words.band",3)?
     let w = e.bv_num(op[0])?
@@ -146,6 +168,13 @@ fn Elab.mersenne(mut e: Elab, tree: Syntax, at: Position, lhs: Spine, rhs: Spine
     let goal = if reduced { e.spine(rhs.args[0])? } else { rhs.clone() }
     let d = Recipe { at, limit: oath.core.MAX_NODES }
     let inputs: Vec<u32> = []
+    if goal.name == "suffix.stride_count" && goal.args.len() == 3 && args.len() == 0 {
+        let n = e.bv_num(goal.args[1])?
+        if e.bv_num(goal.args[0])? != k || n > (w+k-1)/k || !e.matches(op[1],goal.args[2],0,0,0)? { fail bad }
+        let c = DigitMask { width: w, bits: k, count: n, selection: m, modulus: divisor }
+        let proof = d.periodic(c,d.input(mut inputs,op[1])?,reduced)?
+        return e.recipe_term(d,proof,inputs)?
+    }
     if reduced && goal.name == "lanes.digit_sum" && goal.args.len() == 2 && args.len() == 0 {
         let n = e.bv_num(goal.args[0])?
         if n == 0 || n > (64+k-1)/k { fail bad }

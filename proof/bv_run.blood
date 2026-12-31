@@ -37,6 +37,9 @@ priv fn Elab.bv_safe(mut e: Elab, mut d: Recipe, mut inputs: Vec<u32>, x: u32, w
     let bad = problem(e.at,"arithmetic","cannot establish the checked word bound")
     if w == 0 || w > 64 { fail bad }
     let width = d.literal(w)?
+    if e.word_number(x) is .Some(n) {
+        return d.use("digits.bound_fits",[width,d.literal(n)?,d.prove("num_bound",n,w)?])?
+    }
     if e.k.at(x) is .Var(_) {
         let q = e.bv_local(x)?
         let eq = q.path ?? return d.input(mut inputs,e.bv_fit(x,w)?)?
@@ -51,6 +54,14 @@ priv fn Elab.bv_safe(mut e: Elab, mut d: Recipe, mut inputs: Vec<u32>, x: u32, w
             d.input(mut inputs,a[2])?,width,d.prove("num_bound",e.bv_num(a[2])?,w)?])?
     }
     if a.len() != 2 { fail bad }
+    if op.name == "unsigned.remainder" {
+        let divisor = e.bv_num(a[1])?
+        let m = d.literal(divisor)?
+        let r = d.input(mut inputs,x)?
+        let lt = d.use("unsigned.remainder_lt",[d.input(mut inputs,a[0])?,m,d.prove("num_lt",0,divisor)?])?
+        let fit = d.use("digits.bound_fits",[width,m,d.prove("num_bound",divisor,w)?])?
+        return d.use("order.le_trans",[r,m,d.use("capacity.capacity",[width])?,d.use("order.weaken",[r,m,lt])?,fit])?
+    }
     if op.name == "product.mul" {
         let rev = e.word_number(a[0]) is .Some
         let (word,factor) = if rev { (a[1],a[0]) } else { (a[0],a[1]) }
@@ -113,13 +124,9 @@ priv fn Elab.bv_returns(mut e: Elab, tree: Syntax, p: u32, n: u32, run: u32, dep
 {
     e.walk(depth)?
     let at = e.at
-    let seen = WordView {}
+    let seen = WordView { saturation: e.bv_window_target(n) }
     if e.k.at(run) is .App { callee, argument } && e.k.at(callee) is .Lam { domain, body } {
         let scalar = e.k.at(domain) is .Const(.Nat)
-        if scalar && (try e.spine(n)) is .Ok(count) && count.name == "suffix.bit_count" &&
-            count.args.len() == 3 && (try e.spine(count.args[0])) is .Ok(window) && window.name == "suffix.saturate" {
-            seen.saturation = .Some(window.clone())
-        }
         let a = if scalar { e.bv_quote(argument,mut seen,0)? } else { e.bv_operator(argument)? }
         if scalar && (try e.spine(a.value)) is .Ok(op) &&
             (op.name == "suffix.saturate" || (op.name == "addition.add" && op.args.len() == 2 &&
@@ -157,8 +164,21 @@ priv fn Elab.bv_returns(mut e: Elab, tree: Syntax, p: u32, n: u32, run: u32, dep
         let next = e.subst(body,a.value)?
         let rest = e.bv_returns(tree,p,n,next,depth+1)?
         if !scalar {
-            let beta = e.bv_beta(callee,e.lemma("run.Run",[])?,a.value)?
-            rest = e.lemma("invariants.return_beta",[p,e.call(callee,a.value)?,next,beta,rest])?
+            // Check the application while the operator is neutral. Carry
+            // Returns directly to avoid a separate equality of whole runs.
+            let h = e.lemma("loops.Returns",[e.lift(p,1)?,body])?
+            let app = e.call(e.lift(callee,2)?,e.k.emit(.Var(1))?)?
+            let result = e.lemma("invariants.return_at",[e.lift(p,2)?,app,e.k.emit(.Var(0))?])?
+            let step = e.k.emit(.Lam { domain: h, body: result })?
+            rest = e.call(e.call(e.k.emit(.Lam { domain, body: step })?,a.value)?,rest)?
+        } else {
+            // A guard can force a symbolic remainder, even under an offset.
+            let residue = a.value
+            if (try e.bv_op(residue,"addition.add",2)) is .Ok(sum) { residue = sum[1] }
+            if (try e.bv_op(residue,"unsigned.remainder",2)) is .Ok(r) && e.word_number(r[0]) is .None {
+                let beta = e.bv_beta(callee,e.lemma("run.Run",[])?,a.value)?
+                rest = e.lemma("invariants.return_beta",[p,e.call(callee,a.value)?,next,beta,rest])?
+            }
         }
         let path = a.path ?? return rest
         return e.lemma("invariants.return_let",[domain,p,callee,argument,a.value,path,rest])?

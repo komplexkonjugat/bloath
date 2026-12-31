@@ -1,5 +1,33 @@
 import bitfold
 
+// A radix of Succ(d) is congruent to one modulo d. Construct the
+// multiple explicitly so the sum need not fit in one digit.
+theorem sum_multiple(d: Nat, n: Nat) -> forall(f: Nat -> Nat) ->
+    Sigma(Nat,fn(q) => d*q+digit_sum(n,f) == pack(Succ(d),n,f)) {
+    induction n {
+        Zero => fn(_) => pair(0,trans(add_zero(d*0),mul_zero(d)))
+        Succ(k,ih) => fn(f) =>
+            let p = pack(Succ(d),k,tail(f));
+            let s = digit_sum(k,tail(f));
+            let e = ih(tail(f));
+            let q = fst(e);
+            let a = trans(cong(fn(t: Nat) => t+s,mul_add(d,p,q)),add_assoc(d*p,d*q,s),
+                cong(add(d*p),snd(e)),add_comm(d*p,p));
+            pair(p+q,trans(symm(add_assoc(d*(p+q),s,f(0))),cong(fn(t: Nat) => t+f(0),a)))
+    }
+}
+theorem digit_sum_mod(d: Nat, n: Nat, f: Nat -> Nat, nz: Lt(0,d)) ->
+    remainder(pack(Succ(d),n,f),d) == remainder(digit_sum(n,f),d) {
+    let e = sum_multiple(d,n,f);
+    let s = digit_sum(n,f);
+    let q = quotient(s,d);
+    let r = remainder(s,d);
+    let p = fst(e);
+    let a = trans(cong(fn(t: Nat) => t+r,mul_add(d,p,q)),add_assoc(d*p,d*q,r),
+        cong(add(d*p),divmod_eq(s,d,nz)),snd(e));
+    snd(divmod_unique(pack(Succ(d),n,f),d,p+q,r,nz,a,remainder_lt(s,d,nz)))
+}
+
 // Each field of a masked product can be read independently. The top
 // field may be partial, provided the mask has no bits outside the word.
 def masked_digits(k: Nat, x: Nat, m: Nat, i: Nat) -> Nat {
@@ -144,11 +172,56 @@ theorem collect_mod(w: Nat, k: Nat, n: Nat, z: Nat, m: Nat, d: Nat, s: Nat, v: N
     let e = cong(fn(x: Nat) => digit_sum(n,masked_digits(k,x,m)),symm(shr_zero(z)));
     trans(start,cong(fn(t: Nat) => remainder(t,d),trans(e,run_sum,eq)))
 }
+theorem bounded_residue(a: Nat, d: Nat, v: Nat, n: Nat, bound: Le(v,n), fit: Lt(n,d),
+                        h: remainder(a,d) == remainder(v,d)) -> remainder(a,d) == v {
+    let small = le_trans(Succ(v),Succ(n),d,bound,fit);
+    trans(h,snd(divmod_unique(v,d,0,v,le_trans(1,Succ(n),d,refl,fit),
+        cong(fn(t: Nat) => t+v,mul_zero(d)),small)))
+}
 theorem exact_count(a: Nat, d: Nat, y: Nat, i: Nat, len: Nat, fit: Lt(len,d),
                     h: remainder(a,d) == remainder(bit_count(y,i,len),d)) ->
     remainder(a,d) == bit_count(y,i,len) {
-    let v = bit_count(y,i,len);
-    let small = le_trans(Succ(v),Succ(len),d,count_bound(y,len,i),fit);
-    trans(h,snd(divmod_unique(v,d,0,v,le_trans(1,Succ(len),d,refl,fit),
-        cong(fn(t: Nat) => t+v,mul_zero(d)),small)))
+    bounded_residue(a,d,bit_count(y,i,len),len,count_bound(y,len,i),fit,h)
+}
+
+// A digit of one selects exactly the low bit, including in a partial
+// top field. The equality to the literal mask is checked separately.
+theorem stride_bound(k: Nat, n: Nat) -> forall(y: Nat) -> Le(stride_count(k,n,y),n) {
+    induction n {
+        Zero => fn(_) => refl
+        Succ(j,ih) => fn(y) =>
+            plus_mono(weight(y,0),stride_count(k,j,shr(y,k)),1,j,bit_bound(low(y)),ih(shr(y,k)))
+    }
+}
+def stride_mask(k: Nat, n: Nat) -> Nat {
+    induction n { Zero => 0 Succ(_,m) => join(pow2(k),1,m) }
+}
+theorem stride_more(k: Nat, n: Nat, m: Nat, u: Nat, prev: stride_mask(k,n) == m,
+                    digit_eq: join(pow2(k),1,m) == u) -> stride_mask(k,Succ(n)) == u {
+    trans(cong(join(pow2(k),1),prev),digit_eq)
+}
+theorem stride_digits(k: Nat, n: Nat, nz: Lt(0,k), fit: Lt(1,pow2(k))) ->
+    forall(x: Nat) -> digit_sum(n,masked_digits(k,x,stride_mask(k,n))) == stride_count(k,n,x) {
+    induction n {
+        Zero => fn(_) => refl
+        Succ(j,ih) => fn(x) =>
+            let r = pow2(k);
+            let q = stride_mask(k,j);
+            let m = join(r,1,q);
+            let f = masked_digits(k,x,m);
+            let high = trans(shr_power(m,k),fst(unpack(r,1,q,fit)));
+            let more = trans(sum_ext(j,tail(f),masked_digits(k,shr(x,k),shr(m,k)),later_digit(k,x,m)),
+                cong(fn(t: Nat) => digit_sum(j,masked_digits(k,shr(x,k),t)),high),ih(shr(x,k)));
+            let head = trans(first_digit(k,x,m),cong(fn(t: Nat) => band(t,x,m),symm(add_zero(k))),
+                band_chunk(k,0,x,1,q,fit),cong(fn(t: Nat) => t+band(k,x,1),mul_zero(r)),and_power(k,x,0,nz));
+            trans(add_comm(digit_sum(j,tail(f)),f(0)),map2(Nat,Nat,Nat,add,f(0),weight(x,0),
+                digit_sum(j,tail(f)),stride_count(k,j,shr(x,k)),head,more))
+    }
+}
+theorem stride_mod(w: Nat, k: Nat, n: Nat, x: Nat, m: Nat, d: Nat,
+                   start: remainder(band(w,x,m),d) == remainder(digit_sum(n,masked_digits(k,x,m)),d),
+                   shape: stride_mask(k,n) == m, nz: Lt(0,k), fit: Lt(1,pow2(k))) ->
+    remainder(band(w,x,m),d) == remainder(stride_count(k,n,x),d) {
+    let p = cong(fn(t: Nat) => digit_sum(n,masked_digits(k,x,t)),symm(shape));
+    trans(start,cong(fn(t: Nat) => remainder(t,d),trans(p,stride_digits(k,n,nz,fit,x))))
 }

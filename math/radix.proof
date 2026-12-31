@@ -99,17 +99,3 @@ theorem narrow_digit(k: Nat, x: Nat) ->
         cong(fn(t: Nat) => 2*t+remainder(x,2),symm(narrow_power(k,quotient(x,2)))),
         symm(digit_value(x,narrow(k,quotient(x,2)))))
 }
-theorem mask_low(k: Nat) -> forall(extra: Nat, x: Nat) ->
-    band(k+extra,x,capacity(k)) == narrow(k,x) {
-    induction k {
-        Zero => fn(extra,x) => trans(and_zero(extra,x),symm(rem_exact(x,1,x,refl,one_mul(x))))
-        Succ(j,ih) => fn(extra,x) =>
-            let q = quotient(x,2);
-            let m = capacity(j);
-            let d = odd_digit(m);
-            let b = trans(cong(both(low(x)),snd(d)),and_low(low(x)));
-            let t = trans(cong(band(j+extra,q),fst(d)),ih(extra,q));
-            trans(map2(Bool,Nat,Nat,digit,both(low(x),low(bit1(m))),low(x),
-                band(j+extra,q,quotient(bit1(m),2)),narrow(j,q),b,t),symm(narrow_digit(j,x)))
-    }
-}
