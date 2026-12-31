@@ -1,6 +1,7 @@
 import Oath.BIR.Pin
 import Oath.BIR.Release
 import Oath.BIR.Files
+import Oath.BIR.KernelWire
 import Lean.Data.Json
 
 /- Standalone file interface. The consumer supplies the original BIR,
@@ -351,11 +352,53 @@ private def coordinates : List String → Option (List Site × List String)
     return (site::sites,rest)
   | rest => some ([],rest)
 
-private def files (_ _ _ _ _ _ : String) (tail : List String)
-    (_ : Graph → List Nat → Except String Reader) : IO UInt32 := do
-  let some _ := coordinates tail | return 2
-  IO.eprintln "REJECTED (BIR): legacy graph wire format removed; use OathKernel proof-graph replay"
-  return 1
+private def read (path : String) : IO (List Nat) := do
+  return (← Files.readFile path compactLimit).data.toList.map UInt8.toNat
+
+private def hex (bytes : List Nat) := Pin.hex (ByteArray.mk (bytes.map Nat.toUInt8).toArray)
+
+private def digest (bytes : List Nat) := hex (measurement bytes)
+
+private def files (oks okp bir entry platform detail : String) (tail : List String)
+    (verify : Graph → List Nat → Except String Reader) : IO UInt32 := do
+  let some (sites,rest) := coordinates tail | return 2
+  if sites.isEmpty && !rest.isEmpty then return 2
+  let (candidate,rest) := match rest with
+    | [] | "--release" :: _ => (none,rest)
+    | name :: more => (some name,more)
+  let mut link := none
+  if !rest.isEmpty then
+    let ["--release",arch,symbol,before,after] := rest | return 2
+    link := some (Link.mk arch symbol (← read before) (← read after))
+  let (s,p) ← Files.graphFiles oks okp
+  let src ← read bir
+  let dst ← candidate.mapM read
+  let result := do
+    let some expected := KernelWire.decodeOKS1 s.data.toList
+      | throw "invalid OKS1 statement graph"
+    let some (g, _) := KernelWire.replayOKP1 OathKernel.GraphCheck.workCap p.data.toList (some expected)
+      | throw "invalid OKP1 proof graph, codec stream, statement binding or residual obligation"
+    let prop ← proposal (← verify g src) src sites dst
+    let receipt ← link.mapM fun l => do
+      let some batch := prop | throw "release without edits"
+      unless batch.coversExport do throw "uncovered export"
+      let some pin := bound measurement l batch src | throw "release link correspondence"
+      pure (l,pin)
+    pure (prop,receipt)
+  match result with
+  | .error msg =>
+    IO.eprintln s!"REJECTED (BIR): {msg}"
+    return 1
+  | .ok (prop,receipt) =>
+    IO.println s!"CHECKED BIR {entry} {platform} {detail} original SHA-256 {digest src}"
+    if let some batch := prop then
+      let hash := digest batch.bytes
+      for row in batch.rows do
+        let k := row.site
+        IO.println s!"O1 {k.definition}.{k.block}.{k.pc} bytes {row.fields.map (·.first)} candidate SHA-256 {hash}"
+    if let some (l,pin) := receipt then
+      IO.println s!"Library correspondence {l.platform} {l.symbol} {hex pin.original} {hex pin.candidate} (all represented inputs)"
+    return 0
 
 private def withLeaf (tail : List String) :=
   match tail with

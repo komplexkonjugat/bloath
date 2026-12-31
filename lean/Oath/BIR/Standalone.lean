@@ -116,47 +116,78 @@ private def contractSpec (entry : String) (j : Json) : Except String Scalar.Cont
   return ⟨octets entry,params,result,pre,post,witness,wide == 1⟩
 
 def contract (args : List String) : IO UInt32 := do
-  let _ :: _ :: _ :: _ :: "--entry" :: _ :: "--platform" :: _ :: rest := args | return 2
+  let oks :: okp :: bir :: spec :: "--entry" :: entry :: "--platform" :: platform :: rest := args
+    | return 2
   let some fuel := (match rest with
-    | [] => some 2000000
+    | [] => some OathKernel.GraphCheck.workCap
     | ["--fuel",n] => n.toNat?
     | _ => none) | return 2
-  unless fuel ≤ 2000000 do return 2
-  report (.error "legacy standalone module format removed; use OathKernel proof-graph replay")
+  unless fuel ≤ OathKernel.GraphCheck.workCap do return 2
+  let (s,p) ← Files.graphFiles oks okp
+  let wire ← image bir
+  let chosen ← json spec 64
+  report do
+    let c ← contractSpec entry (← chosen)
+    let sig ← signature wire entry platform
+    unless sig.abi == .report do throw "contract ABI"
+    let some expected := KernelWire.decodeOKS1 s.data.toList
+      | throw "invalid OKS1 statement graph"
+    let some (g, _) := KernelWire.replayOKP1 fuel p.data.toList (some expected)
+      | throw "invalid OKP1 proof graph, codec stream, statement binding or residual obligation"
+    let [part] := g | throw "expected single-module contract graph"
+    let request : Selection := {purpose := .contract,arguments := .words c.params c.result c.witness}
+    unless (Specification.contract c).bind request "" "" {wire,budget := 256} [] part.spec do
+      throw "contract or original roots"
+    return s!"contract {entry} {platform}"
 
-def pair (_ : Purpose) (args : List String) : IO UInt32 := do
-  let _ :: _ :: _ :: _ :: _ :: _ :: "--expect-oath" :: _ :: "--left-entry" :: _ ::
-      "--right-entry" :: _ :: "--platform" :: _ :: "--spec-module" :: idx :: tail := args
+private def comparison (kind : Purpose) (a b : Validate.Bound) : Except String Specification := do
+  match kind,a.specification,b.specification with
+  | .equiv,.mathematical l,.mathematical r =>
+    unless l.domain == r.domain && l.function == r.function do throw "different public definitions"
+    return .equiv ⟨l,r.name,r.witness⟩
+  | .swap,.immutable c l,.immutable d r =>
+    unless c.params == d.params && c.result == d.result && c.domain == d.domain &&
+        c.limit == d.limit && c.condition == d.condition && c.reference == d.reference do
+      throw "different public view roles"
+    return .swap c l r
+  | _,_,_ => throw "wrong comparison constructor"
+
+def pair (kind : Purpose) (args : List String) : IO UInt32 := do
+  let oks :: okp :: left :: right :: lm :: rm :: "--expect-oath" :: hash :: "--left-entry" :: l ::
+      "--right-entry" :: r :: "--platform" :: platform :: "--spec-module" :: idx :: tail := args
     | return 2
-  let some _ := idx.toNat? | return 2
-  let (_,rest) := match tail with
+  let some i := idx.toNat? | return 2
+  let (ll,rest) := match tail with
     | "--left-leaf" :: name :: more => (some name,more)
     | _ => (none,tail)
-  let (_,rest) := match rest with
+  let (rl,rest) := match rest with
     | "--right-leaf" :: name :: more => (some name,more)
     | _ => (none,rest)
   unless rest.isEmpty do return 2
-  report (.error "legacy graph wire format removed; use OathKernel proof-graph replay")
+  let (s,p) ← Files.graphFiles oks okp
+  let x ← image left
+  let y ← image right
+  let a ← json lm
+  let b ← json rm
+  report do
+    let some expected := KernelWire.decodeOKS1 s.data.toList
+      | throw "invalid OKS1 statement graph"
+    let some (g, _) := KernelWire.replayOKP1 OathKernel.GraphCheck.workCap p.data.toList (some expected)
+      | throw "invalid OKP1 proof graph, codec stream, statement binding or residual obligation"
+    let _ ← signature x l platform
+    let _ ← signature y r platform
+    let first ← Validate.select ⟨hash,platform,l,ll,i⟩ (← a) g
+    let second ← Validate.select ⟨hash,platform,r,rl,i⟩ (← b) g
+    let spec ← comparison kind first second
+    let request : Selection := ⟨kind,second.request.arguments,some first.request.arguments,none⟩
+    let budget := if Recursion.libraries g then 128 else 256
+    unless Pin.verify spec request hash {wire := y,other := x,budget} g do
+      throw "ordered images, oath hash, admission witnesses or roots"
+    return s!"{if kind == .swap then "swap" else "equiv"} {l} {r} {platform} oath hash {hash}"
 
 private def policy (args : List String) : IO (Option OCV.Policy) := do
   match args with
   | ["--contract"] => return some .contract
-  | ["--total"] => return some (.total none)
-  | ["--total","--leaf",name] => return some (.total (some name))
-  | "--oath" :: file :: "--expect-oath" :: hash :: "--spec-module" :: idx :: rest =>
-    let some i := idx.toNat? | return none
-    let leaf ← match rest with
-      | [] => pure none
-      | ["--leaf",name] => pure (some name)
-      | _ => return none
-    let .ok j ← json file | return none
-    return some (.manifest hash j i leaf)
-  | ["--reference",file,"--reference-entry",name,"--reference-binding",left,
-     "--expect-oath",hash,"--domain",bounds,"--witness",v] =>
-    let [a,b] := bounds.splitOn ":" | return none
-    let (some lo,some hi,some w) := (a.toNat?,b.toNat?,v.toNat?) | return none
-    unless lo ≤ w && w ≤ hi && hi < 2^64 do return none
-    return some (.reference hash name left (← image file) ⟨lo,hi⟩ w)
   | _ => return none
 
 private def pointArgs (text : String) (s : Entry.Signature) : Except String Immutable.Inputs := do
