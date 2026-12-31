@@ -28,6 +28,8 @@ test "word, finite and lane certificates replay against independently elaborated
         theorem below_top -> Lt(18446744073709551615,pow2(64)) { by_word }
         theorem field -> slice_bits(8,8,join(256,255,90)+join(256,0,20)) == 110 { by_word(16) }
         theorem square -> forall(x: Nat) -> Lt(x,8) -> Lt(x*x,64) { by_finite }
+        theorem low_run -> forall(i: Nat) -> Lt(i,8) -> narrow(i,255) == capacity(i) { by_finite }
+        theorem windows -> forall(i: Nat) -> Lt(i,8) -> slice_bits(i,i,65535) == capacity(i) { by_finite }
         theorem ends -> Interval(18446744073709551612,18446744073709551615,
             fn(x) => Lt(x,18446744073709551615)) { by_finite }
         theorem extract(i: Nat, k: Nat, x: Nat, y: Nat, u: Nat, v: Nat, l: Lt(x+u,pow2(i)), r: Fits(k,y+v)) ->
