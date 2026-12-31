@@ -18,13 +18,14 @@ test "ground replay preserves combined rejections and only attributes specific d
     assert row.status == "VALIDATED" && row.stage == "" && row.reason == ""
 }
 
-test "an explicit oath-replay selection never falls back to the sibling" provide {
+test "an explicit checker selection never falls back to siblings" provide {
     std.sys.SystemEnv, std.sys.SystemFs
 } {
     let temp = std.r#test.TempDir.with_prefix("oath-checker")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
     let image = Option.Some("$dir/bloath")
+    std.sys.Fs.symlink("/bin/true","$dir/bloath-e2ev")?
     std.sys.Fs.symlink("/bin/true","$dir/oath-replay")?
     std.sys.Fs.write_atomic("$dir/plain","not executable")?
     provide { std.sys.Env.Test } {
@@ -33,12 +34,12 @@ test "an explicit oath-replay selection never falls back to the sibling" provide
         assert ground_checker(image)? == "/bin/false"
         for choice in ["","$dir/plain","$dir/missing"] {
             std.sys.Env.Test.set("OATH_REPLAY",choice)
-            assert (try ground_checker(image)) is .Err(err) && err.why == "independent checker oath-replay unavailable"
+            assert (try ground_checker(image)) is .Err(err) && err.why == "independent checker bloath-e2ev unavailable"
         }
     }
 }
 
-test "oath-replay discovery prefers the sibling and falls back to PATH" provide {
+test "checker discovery prefers sibling bloath-e2ev, then sibling oath-replay, then PATH" provide {
     std.sys.SystemEnv, std.sys.SystemFs
 } {
     let temp = std.r#test.TempDir.with_prefix("oath-discovery")?
@@ -46,17 +47,23 @@ test "oath-replay discovery prefers the sibling and falls back to PATH" provide 
     let dir = temp.path()
     let image = Option.Some("$dir/bin/bloath")
     std.sys.Fs.make_dir_all("$dir/bin")?
+    std.sys.Fs.symlink("/bin/true","$dir/bin/bloath-e2ev")?
     std.sys.Fs.symlink("/bin/true","$dir/bin/oath-replay")?
+    std.sys.Fs.symlink("/bin/false","$dir/bloath-e2ev")?
     std.sys.Fs.symlink("/bin/false","$dir/oath-replay")?
     provide { std.sys.Env.Test } {
         std.sys.Env.Test.set("PATH","/nonexistent")
-        assert ground_checker(image)? == "$dir/bin/oath-replay"
+        assert ground_checker(image)? == "$dir/bin/bloath-e2ev"
         std.sys.Env.Test.set("PATH",dir)
+        assert ground_checker(image)? == "$dir/bin/bloath-e2ev"
+        std.sys.Fs.remove("$dir/bin/bloath-e2ev")?
         assert ground_checker(image)? == "$dir/bin/oath-replay"
         std.sys.Fs.remove("$dir/bin/oath-replay")?
+        assert ground_checker(image)? == "$dir/bloath-e2ev"
+        std.sys.Fs.remove("$dir/bloath-e2ev")?
         assert ground_checker(image)? == "$dir/oath-replay"
         std.sys.Env.Test.set("PATH","/nonexistent")
-        assert (try ground_checker(image)) is .Err(err) && err.why == "independent checker oath-replay unavailable"
+        assert (try ground_checker(image)) is .Err(err) && err.why == "independent checker bloath-e2ev unavailable"
     }
 }
 

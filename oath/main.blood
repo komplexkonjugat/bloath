@@ -32,8 +32,9 @@ Plain prove PATH checks pinned and @oath functions. A Blood reference or optimiz
 Single-target prove accepts --out FILE.ocp (contract), FILE.ogp (graph) or FILE.ocv (counterexample). --dump prints linked goals.
 Add --emit-bir to --out to write the linked .bir and, for a Blood reference, .ref.bir.
 For prove or replay of one @oath or pinned function, add --require-translation TARGET PIN_DIR BUNDLE_DIR.
-TARGET is x86_64 or wasm32. Repeat once for both. Set OATH_REPLAY to select the independent checker.
-Supply the public inputs and delivery used by oath-replay --native-ground or --wasm-ground.
+TARGET is x86_64 or wasm32. Repeat once for both. Uses bloath-e2ev by default.
+Set OATH_REPLAY to override with an alternate checker such as oath-replay.
+Supply the public inputs and delivery used by bloath-e2ev --native-ground or --wasm-ground.
 The verdict describes the source. An unvalidated required translation is UNKNOWN and exits 2.
 Exit: 0 proved or goals printed, 1 refuted, 2 unknown, conditional or invalid usage.
 "

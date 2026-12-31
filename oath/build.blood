@@ -11,10 +11,10 @@ release cdylib (wasm32-unknown-unknown or x86_64-unknown-linux-gnu). Includes so
 Translation remains UNKNOWN. The key and completion identify bytes only.
 For independent validation use -o NEW_DIR --require-translation TARGET PIN_DIR BUNDLE_DIR.
 Repeat for both targets. Release cdylibs use -O3, ThinLTO for x86_64 and no LTO for wasm32.
-Use the public inputs and delivery accepted by oath-replay --native-ground or --wasm-ground.
+Use the public inputs and delivery accepted by bloath-e2ev --native-ground or --wasm-ground.
 Each target selects the same single @oath or pinned export. Structural x86-64 uses blood_entry.
 Only checked entry.so or entry.wasm and their receipts are installed, together in one rename.
-Set OATH_REPLAY to select the independent oath-replay executable. A refused target exits 2.
+Uses bloath-e2ev by default; set OATH_REPLAY to select an alternate checker such as oath-replay. A refused target exits 2.
 Build verifies oath.lock and reachable @oath functions (and the functions they call). Unrelated functions remain untouched.
 --explain lists proved and retained checks, unmodeled operations and edits to compiler IR.
 The final binary may be unchanged. Exit: 0 built, 1 refuted, 2 unknown or build failure.
