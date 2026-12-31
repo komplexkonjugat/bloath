@@ -1,0 +1,68 @@
+namespace oath_kernel
+
+// Independently spell the Base export and the Pair that imports it.
+// The producer knows only local row addresses. Parity checks these bytes
+// against the scalar consumer's quotation of the linked v33 inputs.
+priv fn bir_base(external: bool) -> PublicFrame {
+    let rows = [WireRow { op: 0 }, WireRow { op: 2 }, WireRow { op: 7 }, WireRow { op: 9 },
+        WireRow { op: 15, a: 1 }, WireRow { op: 10, a: 3, b: if external { 4 } else { 2 } }]
+    let nodes: Vec<Descriptor> = []
+    for r in rows { nodes.push(Descriptor { row: r }) }
+    let grants: Vec<Permit> = []
+    if external { grants.push(Permit { statement: 4, identity: 1 }) }
+    PublicFrame { nodes: move nodes, grants: move grants, domain: 2, observation: 5, subject: 1 }
+}
+
+priv fn bir_pair(external: bool, low: bool, high: bool) -> PublicFrame {
+    let base = bir_base(external)
+    let nodes: Vec<Descriptor> = []
+    for i in 0..base.nodes.len() {
+        nodes.push(Descriptor { row: base.nodes[i].row, reuse: .Some(i.to_u32()) })
+    }
+    let l = if low { 8u16 } else { 10u16 }
+    let h = if high { 9u16 } else { 11u16 }
+    for r in [
+        WireRow { op: 2, a: 1, b: 1 }, WireRow { op: 9 },
+        WireRow { op: 1 }, WireRow { op: 1, a: 1 }, WireRow { op: 1, a: 2 }, WireRow { op: 1, a: 3 },
+        WireRow { op: 9, a: 8, b: l }, WireRow { op: 9, a: 9, b: h },
+        WireRow { op: 2, a: 8, b: 9 }, WireRow { op: 2, a: l, b: h },
+        WireRow { op: 9, a: 14, b: 15 }, WireRow { op: 10, a: 7, b: 16 },
+        WireRow { op: 10, a: 5, b: 17 },
+    ] { nodes.push(Descriptor { row: r }) }
+    PublicFrame { nodes: move nodes, grants: [Permit { statement: 5, identity: 1, source: 1 }],
+                  domain: 2, observation: 18, subject: 6 }
+}
+
+@derive(Copy)
+struct BirCase { pair: bool, external: bool, low: bool = true, high: bool = true }
+
+fn BirCase.modules(c: BirCase) -> Vec<PublicModule> {
+    let modules: Vec<PublicModule> = [PublicModule { frames: [bir_base(c.external)] }]
+    if c.pair { modules.push(PublicModule { deps: [0], frames: [bir_pair(c.external, c.low, c.high)] }) }
+    move modules
+}
+
+fn BirCase.logs(c: BirCase) -> Vec<Vec<WireRow>> {
+    let contract = if c.external { WireRow { op: 32, a: 2, b: 4 } } else { WireRow { op: 34, a: 2, b: 2 } }
+    let logs: Vec<Vec<WireRow>> = [[WireRow { op: 36, a: 2, b: 3 }, contract,
+        WireRow { op: 65, a: 2, b: 5, d: 1 }, WireRow { op: 31, a: 2 }]]
+    if c.pair {
+        logs.push([WireRow { op: 32, a: 2, b: 5 }, WireRow { op: 36, a: 2, b: 7 },
+                   WireRow { op: 36, a: 2, b: 12 }, WireRow { op: 36, a: 2, b: 13 },
+                   WireRow { op: 71, a: 2, b: 16, c: 2, d: 3 },
+                   WireRow { op: 65, a: 2, b: 17, c: 1, d: 4 },
+                   WireRow { op: 65, a: 2, b: 18, d: 5 }, WireRow { op: 31, a: 6 }])
+    }
+    move logs
+}
+
+test "A different low or high observation column invalidates the Pair congruence" {
+    for low in [false, true] {
+        for high in [false, true] {
+            let c = BirCase { pair: true, external: false, low, high }
+            let .Some(j) = encode_job(advance_subject(), c.modules())
+                else { fail std.Malformed { at: 0 } }
+            assert encode_graph(1184, j, c.logs()).is_some() == (low && high)
+        }
+    }
+}
