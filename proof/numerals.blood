@@ -32,7 +32,7 @@ fn numerical(name: str) -> bool {
 
 // The only backend-dependent part of the numeric tactics. Recipe indices
 // refer strictly backwards. The result carries no producer-supplied type.
-priv struct Digits { slot: u32, cache: Map<u64,u32> = Map.new() }
+priv struct Digits { slot: u32, cache: Map<u64,u32> = Map.new(), small: Vec<u32> = [] }
 
 priv fn Digits.num(mut d: Digits, mut e: Elab, n: u64) -> u32 fails { oath.core.Refusal } {
     if d.cache.get_cloned(n) is .Some(id) { return id }
@@ -47,10 +47,15 @@ priv fn Digits.num(mut d: Digits, mut e: Elab, n: u64) -> u32 fails { oath.core.
 
 priv fn Digits.literal(mut d: Digits, mut e: Elab, n: u64) -> u32 fails { oath.core.Refusal } {
     if n > 64 { return d.num(mut e,n)? }
-    let x = e.k.emit(.Const(.Zero))?
-    let succ = e.k.emit(.Const(.Succ))?
-    for _i in 0..n { x = e.call(succ,x)? }
-    x
+    if d.small.len() == 0 { d.small.push(e.k.emit(.Const(.Zero))?) }
+    if d.small.len() <= n {
+        let succ = e.k.emit(.Const(.Succ))?
+        while d.small.len() <= n {
+            let x = e.call(succ,d.small[d.small.len()-1])?
+            d.small.push(x)
+        }
+    }
+    d.small[n]
 }
 
 fn Elab.lemma(mut e: Elab, name: str, args: Vec<u32>) -> u32 fails { Diagnostic, oath.core.Refusal } {
@@ -78,6 +83,15 @@ fn Elab.same_nat(mut e: Elab, x: u32) -> u32 fails { oath.core.Refusal } {
 fn Elab.emit_recipe(mut e: Elab, d: Recipe, root: u32, inputs: Vec<u32> = []) -> Typed
     fails { Diagnostic, oath.core.Refusal }
 {
+    let term = e.recipe_term(d,root,inputs)?
+    Typed { term, ty: e.k.infer(term,0)? }
+}
+
+// Several recipes may be subterms of one derivation. Synthesize the
+// assembled term once, including all applications at their actual types.
+fn Elab.recipe_term(mut e: Elab, d: Recipe, root: u32, inputs: Vec<u32> = []) -> u32
+    fails { Diagnostic, oath.core.Refusal }
+{
     let slot = e.digits ?? fail problem(e.at,"arithmetic","expected checked binary digits")
     let digits = Digits { slot }
     let terms: Vec<u32> = []
@@ -97,8 +111,7 @@ fn Elab.emit_recipe(mut e: Elab, d: Recipe, root: u32, inputs: Vec<u32> = []) ->
         }
         terms.push(t)
     }
-    let term = terms.get_cloned(root.to_u64()) ?? fail bad
-    Typed { term, ty: e.k.infer(term,0)? }
+    terms.get_cloned(root.to_u64()) ?? fail bad
 }
 
 fn Elab.calculate(mut e: Elab, tree: Syntax, at: Position, name: str, args: Vec<u64>) -> Typed
