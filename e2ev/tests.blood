@@ -59,10 +59,8 @@ test "read all five ecosystem translations" provide {
             } else {
                 let machine = decode_x64(artifact, symbol)?
                 assert machine.ops.len() > 0 && machine.image.relocations.len() > 0
-                if example != "slots_of" {
-                    let layout = native_layout(artifact, machine)?
-                    assert native_compare(mut g, source, s.output, artifact, machine, layout)? == machine.ops.len()
-                } else { assert (try native_layout(artifact, machine)).is_err() }
+                let layout = native_layout(artifact, machine)?
+                assert native_compare(mut g, source, s.output, artifact, machine, layout)? == machine.ops.len()
                 assert (try elf(artifact, "missing")).is_err()
                 assert (try elf(artifact[..artifact.len() - 1], symbol)).is_err()
             }

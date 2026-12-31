@@ -15,7 +15,7 @@ priv struct Segment { at: u64, kind: u64, flags: u64, file: u64, va: u64, size: 
 priv struct FunctionRange { file: u64, va: u64, size: u64 }
 priv struct Image {
     sections: Vec<Section>, names: Vec<str>, segments: Vec<Segment>
-    text_id: u64 = 0, tls: u64 = 0, tls_got: u64 = 0, setjmp: u64 = 0
+    text_id: u64 = 0, tls: u64 = 0, tls_got: u64 = 0
     relocations: Vec<u64>
 }
 
@@ -236,7 +236,6 @@ priv fn relocations(d: [u8], mut img: Image) fails { Refusal } {
                     elf_check(d, at, img.tls_got == 0 && d[sym + 4] == 18, "TLS binding")?
                     img.tls_got = target
                 }
-                if name == "_setjmp" && !is_plt { img.setjmp = target }
             }
         }
     }

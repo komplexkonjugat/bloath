@@ -51,7 +51,7 @@ priv fn trap_slot(d: [u8], x: Native) fails { Refusal } {
     let found = false
     for p in x.image.segments {
         if p.kind == 7 {
-            if found || p.memory < 0x6b0 || p.size > 0x30 { fail problem(d, .Elf, p.at, "TLS extent") }
+            if found || p.memory < 0x6c0 || p.size > 0x30 { fail problem(d, .Elf, p.at, "TLS extent") }
             found = true
         }
     }
@@ -75,7 +75,7 @@ priv fn reset_call(d: [u8], x: Native, at: u64) fails { Refusal } {
 
 priv fn setjmp_call(d: [u8], x: Native, at: u64) fails { Refusal } {
     let site = relative(d, at, [0xff, 0x15])?
-    if x.image.setjmp == 0 || address(x, site) != x.image.setjmp { fail problem(d, .X64, at, "setjmp binding") }
+    if address(x, site) != bound_service(d, x, "_setjmp", false)? { fail problem(d, .X64, at, "setjmp binding") }
 }
 
 /// Check the exact stack slots through capture and restoration. The
@@ -143,6 +143,8 @@ priv fn native_layout(d: [u8], x: Native) -> Region fails { Refusal } {
         pattern(d, q + 5, [0x48,0x89,0xd8,0x48,0x83,0xc4,8,0x5b,0x5d,0xc3])?
         return Region { first: 4, end: n - 6, wrapper: .Reset }
     }
-    if n > 10 && x.ops[4].dst != 13 { return guarded(d, x, false)? }
-    fail problem(d, .X64, p, "unsupported contract wrapper")
+    let contract = n > 10 && x.ops[4].dst == 13
+    let layout = guarded(d, x, contract)?
+    if contract { trap_block(d, x, x.ops[layout.trap].at)? }
+    layout
 }
