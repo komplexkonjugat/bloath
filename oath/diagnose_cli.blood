@@ -75,8 +75,14 @@ priv fn diagnose_batch(mut tool: Compiler, input: Capture, opt: Options, targets
     needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process }
 {
     let rows: Vec<Diagnosis> = []
-    let batch = match (try tool.prepare(input,db,targets)) {
-        .Ok(value) => move value
+    let batch = match (try tool.prepare_batch(input,db,opt,targets)) {
+        .Ok(.Linked(value)) => move value
+        .Ok(.Open(report,ctx)) => {
+            let d = diagnosis_target(opt,targets[0])
+            d.declaration(ctx)
+            d.result(report)
+            return [move d]
+        }
         .Err(e) => {
             // A refused root should not hide the rest of the selected set.
             for i in 0..targets.len() {

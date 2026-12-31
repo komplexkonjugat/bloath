@@ -458,18 +458,35 @@ priv fn verify_target(tool: Compiler, mut batch: Checkout, input: Capture, opt: 
     reviewed
 }
 
+// Verification and diagnosis inspect the same open units. An open unit
+// supplies diagnostics only; a pinned target always needs the full link.
+enum PreparedBatch { Linked(Checkout), Open(Report,blood.diag.StoreSpanContext) }
+
+fn Compiler.prepare_batch(mut tool: Compiler, input: Capture, db: str, opt: Options, targets: Vec<Target>)
+    -> PreparedBatch needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
+{
+    let single = targets.len() == 1 && targets[0].pin is .None
+    if single && input.multi_package && blood.check.provide_entry_name(targets[0].name) &&
+       inspect_open_unit(tool,input,"$db-unit",opt,targets[0],.EntryUnit) is .Some(unit) { return move unit }
+    match (try tool.prepare(input,db,targets)) {
+        .Ok(batch) => .Linked(move batch)
+        .Err(e) => {
+            if single && input.needs_services.contains(targets[0].name) &&
+               inspect_open_unit(tool,input,"$db-service",opt,targets[0],.ServiceUnit) is .Some(unit) { return move unit }
+            fail e
+        }
+    }
+}
+
 fn verify_batch(mut tool: Compiler, input: Capture, db: str, opt: Options, targets: Vec<Target>,
                 lock: OathLock = OathLock {}) -> Vec<Report>
     needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process }
 {
     let reports: Vec<Report> = []
-    if targets.len() == 1 && targets[0].pin is .None && input.multi_package &&
-       blood.check.provide_entry_name(targets[0].name) &&
-       inspect_open_unit(tool,input,"$db-unit",opt,targets[0],.EntryUnit) is .Some(report) { return [move report] }
-    let batch = try { tool.prepare(input, db, targets)? } catch {
-        Problem { why } => {
-            if targets.len() == 1 && targets[0].pin is .None && input.needs_services.contains(targets[0].name) &&
-               inspect_open_unit(tool,input,"$db-service",opt,targets[0],.ServiceUnit) is .Some(r) { return [move r] }
+    let batch = match (try tool.prepare_batch(input,db,opt,targets)) {
+        .Ok(.Linked(value)) => move value
+        .Ok(.Open(report,_)) => return [move report]
+        .Err(Problem { why }) => {
             if input.refusal != "" || targets.len() == 1 || input.single_file && opt.can_inspect() &&
                (why.contains("[load]") || why.contains("[parse]")) {
                 return [Report { file: opt.file.clone(), target: t.name.clone(), reason: why.clone() } for t in targets]

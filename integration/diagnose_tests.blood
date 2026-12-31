@@ -73,6 +73,44 @@ test "diagnosis is deterministic and leaves unselected functions, sources and ca
 }
 
 @timeout(secs: 120)
+test "diagnosis retains bounds and checked negation in a service specialization" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-diagnose-service")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"lab\", entry: \"lab.main\", caps: [.Stdio] }\n")?
+    // Keep the byte index from be16 and add a service call and a signed result.
+    std.sys.Fs.write_atomic("$dir/lab.blood","namespace lab
+@oath
+fn read(xs: [u8], i: u64, n: i64) -> i64 needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out(\"input\") ?? ()
+    if xs[i] == 0 { return -n }
+    n
+}
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    let xs = [0u8, 1u8]
+    read(xs,0,1).to_u8()
+}
+")?
+    let review = report(exe,dir,["goals",".","read"],2)?
+    let remaining = review.get("safety")?.get("remaining")?
+    assert remaining.len() == 2
+    let row = report(exe,dir,["diagnose",".","read"],2)?.get("targets")?.at(0)?
+    assert row.get("verdict")?.as_str() == .Some("UNKNOWN") && row.get("mode")?.as_str() == .Some("safety")
+    assert row.get("at")?.get("line")?.as_u64() == .Some(3) && row.get("pin")?.is_null()
+    assert row.get("blocker")?.get("reason")? == review.get("reason")?
+    let goals = row.get("goals")?
+    for (i,kind,op,expr) in [(0u64,"bounds","LoadPlace","xs[i]"),(1u64,"arithmetic","IntNegChecked","-n")] {
+        let g = goals.at(i)?
+        assert g.get("kind")?.as_str() == .Some(kind.clone()) && g.get("operation")?.as_str() == .Some(op.clone())
+        assert g.get("at")?.get("expression")?.as_str() == .Some(expr.clone())
+        assert g.get("site")? == remaining.at(i)?.get("site")? && g.get("obligation")? == remaining.at(i)?.get("obligation")?
+    }
+}
+
+@timeout(secs: 120)
 test "diagnosis separates pin failures from local safety and distinguishes declared failures" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {

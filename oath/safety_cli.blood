@@ -468,7 +468,7 @@ priv fn checked_unit(mut cs: blood.query.QuerySession, product: blood_core.Produ
 // A diagnostic about an open frame needs no whole-program envelope.
 // Any candidate proof, even a partial one, still takes the strict link.
 fn inspect_open_unit(tool: Compiler, input: Capture, db: str, opt: Options, target: Target, mode: FunctionQuery)
-    -> Option<Report> needs { std.os.Libc, std.sys.Fs, std.sys.Process }
+    -> Option<PreparedBatch> needs { std.os.Libc, std.sys.Fs, std.sys.Process }
 {
     if input.local_std || input.refusal != "" || input.marked_generic(target) || !input.functions.contains(target.name) ||
        !opt.can_inspect() || opt.bounds.len() != 0 || opt.plan_out is .Some || opt.dump || opt.dump_callee || opt.emit_bir ||
@@ -510,9 +510,10 @@ fn inspect_open_unit(tool: Compiler, input: Capture, db: str, opt: Options, targ
     }
     let k = tool.lib.key
     let library = blood.Hash { a: k.a,b: k.b,c: k.c,d: k.d }
-    .Some(Report { file: opt.file.clone(), target: target.name.clone(), mode: "safety",
+    let report = Report { file: opt.file.clone(), target: target.name.clone(), mode: "safety",
         platform: read.target.clone(), std_store: library.hex(), compiler_image: tool.id.image.hex(),
-        reason: "unmodeled operations in the selected Blood unit; no complete proof", safety: .Some(move s) })
+        reason: "unmodeled operations in the selected Blood unit; no complete proof", safety: .Some(move s) }
+    .Some(.Open(move report,read.sites.context(name) ?? return .None))
 }
 
 priv fn inspect_safety(tool: Compiler, mut batch: Checkout, input: Capture, opt: Options, target: Target)
