@@ -72,10 +72,35 @@ pub fn elaborate_graph(imports: Vec<Imports>, texts: Vec<str>, statements_only: 
     -> GraphCandidate fails { Diagnostic }
 {
     let origin = Position {}
-    let costs = options.costs
     if imports.len() == 0 || imports.len() > MAX_FILES || imports.len() != texts.len() {
         fail problem(origin,"limit","invalid number of graph sources")
     }
+    if goals.entries.len() != 0 && !statements_only {
+        let last = imports.len()-1
+        let request = texts[last]
+        if request.starts_with("derive ") {
+            let (name,source,body) = derivation(request)?
+            let modules = imports.slice(0,last)
+            let parts = texts.slice(0,last)
+            let root = imports[last].clone()
+            modules.push(Imports { name, deps: root.deps.clone() })
+            parts.push(source)
+            root.deps.push(last)
+            modules.push(move root)
+            parts.push(body)
+            return compile_graph(modules,parts,false,machine,extension,recursion,views,goals,options,true)?
+        }
+    }
+    compile_graph(imports,texts,statements_only,machine,extension,recursion,views,goals,options)?
+}
+
+priv fn compile_graph(imports: Vec<Imports>, texts: Vec<str>, statements_only: bool,
+                      machine: Option<oath.core.Segment>, extension: Option<oath.core.Segment>,
+                      recursion: Option<oath.core.Segment>, views: Option<oath.core.Segment>,
+                      goals: oath.core.Module, options: ElabOptions, derived: bool = false) -> GraphCandidate fails { Diagnostic } {
+    let origin = Position {}
+    let costs = options.costs
+    if imports.len() > MAX_FILES { fail problem(origin,"limit","too many graph sources") }
     let bytes = MAX_BYTES
     let tokens = MAX_TOKENS
     let edges = oath.core.GRAPH_EDGES
@@ -150,10 +175,12 @@ pub fn elaborate_graph(imports: Vec<Imports>, texts: Vec<str>, statements_only: 
         p.file(statements_only)?
         if p.tree.items.len() == 0 { fail problem(origin,"syntax","expected a nonempty module") }
         tokens -= p.i
-        origin = p.tokens[p.i].at
-        origin.offset += 1
-        origin.line += 1
-        origin.column = 1
+        if !derived || i+2 != imports.len() {
+            origin = p.tokens[p.i].at
+            origin.offset += 1
+            origin.line += 1
+            origin.column = 1
+        }
         let limit = std.num.min(nodes,oath.core.MAX_MODULE_NODES)
         let c = if attachment { e.compile_items(p.tree,limit,goals)? } else { e.compile_items(p.tree,limit)? }
         nodes -= c.nodes

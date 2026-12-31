@@ -1,0 +1,18 @@
+/// An explicit request on a linked attachment adds one ordinary proof
+/// module before the consumer's theorem. Its dependencies are exactly the
+/// user's imports. It goes through the same parser, budgets and two checkers
+/// as a sibling file. The consumer's specification stays byte-for-byte fixed.
+namespace oath.proof
+
+fn derivation(text: str) -> (str,str,str) fails { Diagnostic } {
+    let end = 0u64
+    while end < text.len && text.byte(end) != 10 { end += 1 }
+    let name = std.text.trim(text[7..end])
+    let source = match name {
+        "double" => doubling_lemmas()
+        "scale" => scan_lemmas()
+        _ => fail problem(Position {},"import","unknown derivation `$name`")
+    }
+    // Leave the attachment's offsets and line numbers unchanged.
+    (name.clone(),source,"//${text[2..text.len]}")
+}

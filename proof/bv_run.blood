@@ -31,7 +31,7 @@ fn Elab.bv_stage(mut e: Elab, x: u32) -> Quoted fails { Diagnostic, oath.core.Re
     q
 }
 
-priv fn Elab.bv_safe(mut e: Elab, mut d: Recipe, mut inputs: Vec<u32>, x: u32, w: u64) -> u32
+fn Elab.bv_safe(mut e: Elab, mut d: Recipe, mut inputs: Vec<u32>, x: u32, w: u64) -> u32
     fails { Diagnostic, oath.core.Refusal }
 {
     let bad = problem(e.at,"arithmetic","cannot establish the checked word bound")
@@ -65,13 +65,19 @@ priv fn Elab.bv_safe(mut e: Elab, mut d: Recipe, mut inputs: Vec<u32>, x: u32, w
     if op.name == "product.mul" {
         let rev = e.word_number(a[0]) is .Some
         let (word,factor) = if rev { (a[1],a[0]) } else { (a[0],a[1]) }
-        let b = e.bv_op(word,"words.band",3)?
-        let hi = e.bv_num(b[2])?
+        let b = e.spine(word)?
+        let residue = b.name == "unsigned.remainder" && b.args.len() == 2
+        if !residue && (b.name != "words.band" || b.args.len() != 3) { fail bad }
+        let hi = e.bv_num(if residue { b.args[1] } else { b.args[2] })?
         let c = e.bv_num(factor)?
         if c != 0 && hi > mask(w)/c { fail bad }
         let v = d.input(mut inputs,word)?
         let scale = d.literal(c)?
-        let le = d.use("invariants.mask_le",[d.input(mut inputs,b[0])?,d.input(mut inputs,b[1])?,d.literal(hi)?])?
+        let first = d.input(mut inputs,b.args[0])?
+        let le = if residue {
+            let lt = d.use("unsigned.remainder_lt",[first,d.literal(hi)?,d.prove("num_lt",0,hi)?])?
+            d.use("order.weaken",[v,d.literal(hi)?,lt])?
+        } else { d.use("invariants.mask_le",[first,d.input(mut inputs,b.args[1])?,d.literal(hi)?])? }
         let fit = d.use("invariants.scaled_bound",[width,v,d.literal(hi)?,scale,d.literal(hi*c)?,le,
             d.prove("num_mul",hi,c)?,d.prove("num_bound",hi*c,w)?])?
         if !rev { return fit }
@@ -175,6 +181,7 @@ priv fn Elab.bv_returns(mut e: Elab, tree: Syntax, p: u32, n: u32, run: u32, dep
             // A guard can force a symbolic remainder, even under an offset.
             let residue = a.value
             if (try e.bv_op(residue,"addition.add",2)) is .Ok(sum) { residue = sum[1] }
+            if (try e.bv_op(residue,"product.mul",2)) is .Ok(product) { residue = product[0] }
             if (try e.bv_op(residue,"unsigned.remainder",2)) is .Ok(r) && e.word_number(r[0]) is .None {
                 let beta = e.bv_beta(callee,e.lemma("run.Run",[])?,a.value)?
                 rest = e.lemma("invariants.return_beta",[p,e.call(callee,a.value)?,next,beta,rest])?
@@ -227,22 +234,47 @@ priv fn Elab.bv_returns(mut e: Elab, tree: Syntax, p: u32, n: u32, run: u32, dep
     e.lemma("invariants.return_eq",[n,x,e.bv_path(answer)?])?
 }
 
+// A run lemma can leave a symbolic saturation in a branch. Fold only
+// scalar bindings, preserving their continuations including every guard.
+priv fn Elab.bv_bindings(mut e: Elab, left: u32, right: u32, hint: Spine, proof: u32, depth: u64) -> u32
+    fails { Diagnostic, oath.core.Refusal }
+{
+    e.walk(depth)?
+    if (try e.spine(right)) is .Ok(op) && op.name is "machine.guard" | "run.guard" &&
+        op.args.len() == 2 && e.k.at(op.args[0]) is .Const(.True) {
+        return e.bv_bindings(left,op.args[1],hint,proof,depth+1)?
+    }
+    let .App { callee, argument } = e.k.at(right) else { return proof }
+    let .Lam { domain, body } = e.k.at(callee) else { return proof }
+    if !(e.k.at(domain) is .Const(.Nat)) { return proof }
+    let view = WordView { saturation: .Some(hint.clone()) }
+    let q = e.bv_quote(argument,mut view,0)?
+    let rest = e.bv_bindings(left,e.subst(body,q.value)?,hint,proof,depth+1)?
+    let path = q.path ?? return rest
+    e.lemma("double.equal_let",[left,callee,argument,q.value,path,rest])?
+}
+
 fn Elab.bv_run(mut e: Elab, tree: Syntax, at: Position, run: Spine, args: Vec<u64>) -> u32
     fails { Diagnostic, oath.core.Refusal }
 {
-    let bad = problem(at,"arithmetic","expected Returns(exact(n),run) or by_bv(finite) for EqualRuns")
+    let bad = problem(at,"arithmetic","expected Returns(exact(n),run), by_bv(finite) or by_bv(equivalence,saturation)")
     if run.args.len() != 2 { fail bad }
     let right = run.args[1]
     if run.name == "loops.Returns" && args.len() == 0 {
         let n = e.bv_op(run.args[0],"invariants.exact",1)?[0]
         return e.bv_returns(tree,run.args[0],n,right,0)?
     }
-    if run.name != "loops.EqualRuns" || args.len() != 1 { fail bad }
+    if run.name != "loops.EqualRuns" || args.len() == 0 || args.len() > 2 { fail bad }
     let finite = e.lower(tree,args[0],.None)?
-    let p = e.bv_op(finite.ty,"loops.Finite",2)?[0]
-    let n = e.bv_op(p,"invariants.exact",1)?[0]
     let .Lam { body, .. } = e.k.at(right) else { fail bad }
     let straight = e.subst(body,e.k.emit(.Const(.Zero))?)?
+    if args.len() == 2 {
+        let pair = e.bv_op(finite.ty,"loops.EqualRuns",2)?
+        let hint = e.bv_window_target(e.lower(tree,args[1],.None)?.term) ?? fail bad
+        return e.bv_bindings(pair[0],straight,hint,finite.term,0)?
+    }
+    let p = e.bv_op(finite.ty,"loops.Finite",2)?[0]
+    let n = e.bv_op(p,"invariants.exact",1)?[0]
     let q = e.bv_returns(tree,p,n,straight,0)?
     e.lemma("invariants.agree_runs",[n,run.args[0],straight,finite.term,q])?
 }

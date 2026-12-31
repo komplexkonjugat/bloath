@@ -1,0 +1,27 @@
+namespace oath.proof
+
+test "Murmur low-byte copies and post-scan scaling retain independent product guards" {
+    // Exercise the recipe producer on the two checked products in value_size.
+    // The second bound uses the modulus, regardless of the input word.
+    let e = Elab { k: oath.core.Kernel { sig: oath.core.signature() }, digits: .Some(0),
+        globals: ["machine.bit0","machine.bit1","machine.mul","words.band","machine.remainder"] }
+    let x = e.k.emit(.Var(0))?
+    let mul = e.k.emit(.Global(2))?
+    let and64 = e.call(e.k.emit(.Global(3))?,e.binary(0,64)?)?
+    let byte = e.call(e.call(and64,x)?,e.binary(0,255)?)?
+    let copies = e.call(e.call(mul,byte)?,e.binary(0,0x1008040201)?)?
+    let selected = e.call(e.call(and64,copies)?,e.binary(0,0x10042108421)?)?
+    let count = e.call(e.call(e.k.emit(.Global(4))?,selected)?,e.binary(0,31)?)?
+    let scaled = e.call(e.call(mul,count)?,e.binary(0,2)?)?
+    let d = Recipe { at: Position {}, limit: oath.core.MAX_NODES }
+    let inputs: Vec<u32> = []
+    let a = e.bv_safe(mut d,mut inputs,copies,64)?
+    let b = e.bv_safe(mut d,mut inputs,scaled,64)?
+    assert d.steps[a.to_u64()] is .Use { name: "invariants.scaled_bound" }
+    assert d.steps[b.to_u64()] is .Use { name: "invariants.scaled_bound" }
+    assert d.steps.any(|s| s is .Use { name: "invariants.mask_le" })
+    assert d.steps.any(|s| s is .Use { name: "unsigned.remainder_lt" })
+    let narrow: Option<u32> = try e.bv_safe(mut d,mut inputs,copies,32)
+    let short: Option<u32> = try e.bv_safe(mut d,mut inputs,scaled,5)
+    assert narrow is .None && short is .None
+}
