@@ -1,0 +1,25 @@
+namespace oath.proof
+
+test "binary recipes refuse overflow, out of range indices and exhausted construction budgets" {
+    let d = Recipe { at: Position {}, limit: oath.core.MAX_NODES }
+    let (_,sum) = d.arithmetic("addition.add",std.u64.MAX-1,1)?
+    assert d.steps[sum.to_u64()] is .Use { .. }
+    assert (try d.arithmetic("addition.add",std.u64.MAX,1)) is .Err
+    assert (try d.arithmetic("product.mul",std.u64.MAX,2)) is .Err
+    assert (try d.arithmetic("unsigned.sub",0,1)) is .Err
+    assert (try d.arithmetic("unsigned.quotient",1,0)) is .Err
+    assert (try d.less(std.u64.MAX,std.u64.MAX)) is .Err
+    assert (try d.bound(std.u64.MAX,63)) is .Err
+    let tiny = Recipe { at: Position {}, limit: 1 }
+    assert (try tiny.prove("num_bound",std.u64.MAX,64)) is .Err(Diagnostic { code: "limit" })
+    let e = Elab { k: oath.core.Kernel { sig: oath.core.signature() }, digits: .Some(0) }
+    for step in [Instruction.Input(0),Instruction.Refl(0),Instruction.Use { name: "order.le_refl", args: [0] }] {
+        let invalid = Recipe { at: Position {}, limit: 1 }
+        let root = invalid.put(step.clone())?
+        let rejected = try { let _ = e.emit_recipe(invalid,root)?; false } catch {
+            oath.core.Refusal.Malformed => true
+            _ => ?
+        }
+        assert rejected
+    }
+}
