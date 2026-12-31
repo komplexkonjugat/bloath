@@ -36,6 +36,7 @@ fn library_digest(name: str) -> Option<str> {
         "machine_bounds" => "6051c9fd37f35d9dea762654692cb7c9b5ed9afbce301ef8cbaef88cc589d496"
         "merge" => "24d9bf6400485501943dd4daa6c72459da38d5217916de25289595f4415680e0"
         "mergesort" => "28d06476b4f619e09cdd7eebefe9428893212222472616367875e3de6392bc48"
+        "mersenne" => "e5271c77f2ff75c2c3c653b7e8ad904472efe5c5525ee76584000fd532bd60f4"
         "midpoint" => "0929e968f67c6fd75577095333065e7be5b9e7894a256c3c39c69ec0bf64baab"
         "normalize" => "7fe52a39189d65ce260c0546bb09148b6d599b8d0beda313add2bb9a2063de16"
         "order" => "0232b0b573d91d1bd6da1789e6a8a0039a8ddd9131373336a9d1fd19a58ec1f0"
