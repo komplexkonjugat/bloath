@@ -82,31 +82,49 @@ fn corresponds(p: Program, src: [u8], release: WireImage, symbol: str) fails { P
     if !std.bytes.eq(src,b.encode()?.view_of()) { fail bad }
 }
 
-// The linked table and the direct unit intern types in different orders.
-// Translate nested element ids first. A missing or ambiguous row refuses.
-priv fn release_map(m: compiler.BirModule, u: compiler.UnitInput, refs: Vec<blood.link.DefRef>)
+// The link interns the whole closure. A direct unit interns only its own
+// operands and callee ABIs, in a different order. Locate each direct row
+// exactly once in the link, then invert for the packed frame comparison.
+// An unused linked row (e.g. Unit or a transitive helper) has no direct
+// id. MAX cannot match any operand of the stock-verified direct frame.
+priv fn release_map(m: compiler.BirModule, types: Vec<compiler.BirTypeNode>, refs: Vec<blood.link.DefRef>)
     -> compiler.BirIdMap fails { Problem }
 {
     let bad = Problem { why: "ambiguous release type or symbol relocation" }
-    if m.refs.len() != refs.len() || u.types.len() != m.types.len() { fail bad }
-    let map = compiler.BirIdMap { regs: [], slots: [], types: [], defs: [] }
-    for ty in m.types {
+    let missing = Problem { why: "missing release type or symbol relocation" }
+    if refs.len() == 0 || types.len() == 0 || refs.len() > m.refs.len() || types.len() > m.types.len() { fail missing }
+    let map = compiler.BirIdMap { regs: [], slots: [], types: Vec.filled(m.types.len(),std.u32.MAX),
+                                  defs: Vec.filled(m.refs.len(),std.u32.MAX) }
+    let linked = Map.new<compiler.BirTypeNode,u32>()
+    for i in 0..m.types.len() {
+        if linked.contains(m.types[i]) { fail bad }
+        linked.insert(m.types[i].clone(),i.to_u32())
+    }
+    let ids: Vec<u32> = []
+    for ty in types {
         let value: compiler.BirTypeNode = match ty {
             .Scalar | .Bool | .Unit => ty.clone()
-            .Slice { elem } => .Slice { elem: map.types.get_cloned(elem.to_u64()) ?? fail bad }
-            .Array { elem, len } => .Array { elem: map.types.get_cloned(elem.to_u64()) ?? fail bad, len }
-            _ => fail bad
+            .Slice { elem } => .Slice { elem: ids.get_cloned(elem.to_u64()) ?? fail missing }
+            .Array { elem, len } => .Array { elem: ids.get_cloned(elem.to_u64()) ?? fail missing, len }
+            .Tuple { items } => .Tuple { items: [ids.get_cloned(t.to_u64()) ?? fail missing for t in items] }
+            _ => fail Problem { why: "unsupported release type relocation" }
         }
-        let id = for j in 0..u.types.len() { if value == u.types[j] { break j.to_u32() } } else { fail bad }
-        if map.types.contains(id) { fail bad }
-        map.types.push(id)
+        let id = linked.get_cloned(value) ?? fail missing
+        if map.types[id.to_u64()] != std.u32.MAX { fail bad }
+        map.types[id.to_u64()] = ids.len().to_u32()
+        ids.push(id)
     }
-    for r in m.refs {
-        let .Callee { sym } = r else { fail bad }
-        let v = blood.link.DefRef.Unit { id: .Symbol { sym } }
-        let id = for j in 0..refs.len() { if refs[j] == v { break j.to_u32() } } else { fail bad }
-        if map.defs.contains(id) { fail bad }
-        map.defs.push(id)
+    let symbols = Map.new<blood.link.DefRef,u64>()
+    for i in 0..m.refs.len() {
+        let .Callee { sym } = m.refs[i] else { continue }
+        let key = blood.link.DefRef.Unit { id: .Symbol { sym } }
+        if symbols.contains(key) { fail bad }
+        symbols.insert(key,i)
+    }
+    for i in 0..refs.len() {
+        let id = symbols.get_cloned(refs[i]) ?? fail missing
+        if map.defs[id] != std.u32.MAX { fail bad }
+        map.defs[id] = i.to_u32()
     }
     map
 }
@@ -114,13 +132,19 @@ priv fn release_map(m: compiler.BirModule, u: compiler.UnitInput, refs: Vec<bloo
 fn match_unit(release: WireImage, u: compiler.UnitInput, refs: Vec<blood.link.DefRef>,
               runtime: compiler.RtMode = .Library) fails { Problem } {
     let m = release.wire.module
-    let map = release_map(m,u,refs)?
     let f = m.functions[release.entry_frame].function
     let bad = Problem { why: "release frame differs from the direct unit" }
     if u.target != release.wire.target || blood.codec.pack(u.rt_mode) != blood.codec.pack(runtime) ||
-       u.unchecked_bounds || counted_or_extended(u) { fail bad }
+       u.unchecked_bounds || counted_or_extended(u) || f.def != m.entry { fail bad }
+    let map = release_map(m,u.types,refs)?
     let normalized = relocated_frame(map,f)?
     if blood.codec.pack(normalized) != blood.codec.pack(u.function) { fail bad }
+    // A symbol match alone does not establish a helper's calling convention.
+    for c in u.callees {
+        let id = for i in 0..map.defs.len() { if map.defs[i] == c.def { break i.to_u32() } } else { fail bad }
+        let helper = m.functions[function_index(m,id)?.to_u64()].function
+        if c.signature_mismatch(relocated_frame(map,helper)?) is .Some { fail bad }
+    }
 }
 
 priv fn counted_or_extended(u: compiler.UnitInput) -> bool {

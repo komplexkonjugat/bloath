@@ -248,17 +248,6 @@ priv fn FrozenTranslation.leaf(mut frozen: FrozenTranslation, c: CheckedUnit, pr
     let (release,relocated) = frozen.pair(index,"release","optimized",before.view_of(),b,requests)?
     let after = safety_image(frozen.files[frozen.files.len()-1].bytes.view_of())?
     if c.total {
-        // Blood can retain a leading Unit in the Library link of a
-        // scalar identity, while the verified direct unit omits it.
-        // Give that row a distinct, out-of-range direct id for comparison
-        // only. Any use of it would differ from the verified frame. Keep
-        // the complete bijection and both packed-frame comparisons.
-        let types = b.wire.module.types
-        if requests.len() == 0 && types.len() == 2 && types[0] is .Unit &&
-           original.types.len() == 1 && original.types[0] is .Scalar {
-            original.types.push(.Unit)
-            replacement.types.push(.Unit)
-        }
         match_unit(b,original,stock.refs,prog.rt_mode)?
         match_unit(after,replacement,stock.refs,prog.rt_mode)?
     } else {

@@ -1,5 +1,30 @@
 namespace oath
 
+test "release relocation distinguishes element identities and refuses duplicate destinations" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    // Use the entry and both word types of trellis' agent_byte_weight.
+    let p = compile("fn agent_byte_weight(b: u8) -> u64 { if b < 128u8 { 1u64 } else { 2u64 } }","agent_byte_weight")?
+    let m = p.module
+    let .Callee { sym } = m.refs[m.entry.to_u64()] else { assert false; return }
+    let refs: Vec<blood.link.DefRef> = [.Unit { id: .Symbol { sym } }]
+    let f = m.functions[0].function
+    let a = f.params[0].ty
+    let b = f.return_type
+    let start = m.types.len()
+    m.types.push(.Array { elem: a, len: 2 })
+    m.types.push(.Array { elem: b, len: 2 })
+    let direct: Vec<compiler.BirTypeNode> = [m.types[b.to_u64()].clone(),m.types[a.to_u64()].clone(),
+                                             .Array { elem: 0, len: 2 },.Array { elem: 1, len: 2 }]
+    let map = release_map(m,direct,refs)?
+    assert map.types[start] == 3 && map.types[start+1] == 2 && map.defs[m.entry.to_u64()] == 0
+    m.refs.push(.Callee { sym })
+    assert (try release_map(m,direct,refs)) is .Err(e) && e.why.contains("ambiguous")
+    let _ = m.refs.pop()?
+    m.types.push(.Array { elem: a, len: 2 })
+    assert (try release_map(m,direct,refs)) is .Err(e) && e.why.contains("ambiguous")
+}
+
 test "scalar plan inspection needs one unconditional safety entry" {
     assert options(["goals","p","f","--safety","--plan-out","out"]) is .Some
     assert options(["goals","p","--safety","--plan-out","out"]) is .None

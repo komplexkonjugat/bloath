@@ -390,6 +390,38 @@ test "build JSON distinguishes ordinary output, capture and refused required tar
     assert report(exe,dir,["build",".","-o","refuted.so"],1)?.get("verdict")? == refuted.get("verdict")?
 }
 
+test "a single export relocates its direct call while the link retains the transitive helper" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let exe = std.sys.Fs.resolve("build/bin/bloath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-release-helpers")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    // trellis 5e4273a, agent_byte_weight with the ASCII predicate
+    // factored through two same-signature helpers.
+    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"lab\", ffi: Ffi { symbols: [\"agent_byte_weight\"] } }\n")?
+    std.sys.Fs.write_atomic("$dir/lab.blood","namespace lab
+        @oath @export(\"agent_byte_weight\")
+        pub fn agent_byte_weight(b: u8) -> u64 { if ascii(b) { 1u64 } else { 2u64 } }
+        @inline(never) fn ascii(b: u8) -> bool { low(b) }
+        @inline(never) fn low(b: u8) -> bool { b < 128u8 }
+    ")?
+    let r = report(exe,dir,["build",".","--release","--compare","cap","--translation","--lto","off"],0)?
+    assert r.get("translation")?.get("status")?.as_str() == .Some("UNKNOWN")
+    let key = std.json.Value.parse(std.sys.Fs.read_text("$dir/cap/translation-key.json")?)?
+    let leaves = key.get("leaves")?
+    assert leaves.len() == 3 && key.get("exports")?.len() == 1
+    let names = Set.new<str>()
+    for i in 0..leaves.len() {
+        let leaf = leaves.at(i)?
+        let name = leaf.get("function")?.as_str() ?? ""
+        assert names.insert(name.clone())
+        if name == "lab.agent_byte_weight" { assert leaf.get("authorization")?.as_str() == .Some("total") }
+        check_translation_pair("$dir/cap",leaf.get("release")?,NATIVE_TARGET,0)?
+    }
+    assert names.contains("lab.agent_byte_weight") && names.contains("lab.ascii") && names.contains("lab.low")
+}
+
 test "a pinned scalar identity keeps its verified frame when the direct table omits Unit" provide {
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
