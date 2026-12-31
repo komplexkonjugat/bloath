@@ -3,7 +3,10 @@ import lanes
 // Bridges used by closed word certificates. Each step consumes at most
 // one digit. The conversion checker never needs to reduce a long divmod.
 def different(a: Bool, b: Bool) -> Bool { neg(equal_bool(a,b)) }
+def diff_bit -> Bool -> Bool -> Bool { different }
 def bxor(w: Nat, x: Nat, y: Nat) -> Nat { bit_zip(different,w,x,y) }
+theorem bxor_fold(w: Nat, x: Nat, y: Nat) -> bit_zip(diff_bit,w,x,y) == bxor(w,x,y) { refl }
+theorem xor_zip(w: Nat, x: Nat, y: Nat) -> bit_zip(different,w,x,y) == bxor(w,x,y) { refl }
 def bnot(w: Nat, x: Nat) -> Nat { bxor(w,x,capacity(w)) }
 // Keep the full input and result of each step in canonical notation.
 // Converting digit(b,x) directly under shr would unfold the dividend.

@@ -21,6 +21,10 @@ priv fn check_bv(mut s: Sources, changes: Vec<str>)
     let statements = oath.proof.encode_graph(only.graph,false)?.statements
     assert statements == frames.statements
     assert oath.proof.replay_graph(statements.view_of(),frames.evidence.view_of())? == cost
+    let tail = statements.len()-1
+    statements[tail] = statements[tail] ^ 1
+    assert (try oath.proof.decode_graph(statements.view_of(),frames.evidence.view_of())) is .Err(oath.core.BadFrame { .. })
+    statements[tail] = statements[tail] ^ 1
     let end = frames.evidence.len()-1
     frames.evidence[end] = frames.evidence[end] ^ 1
     assert (try oath.proof.decode_graph(statements.view_of(),frames.evidence.view_of())) is .Err(oath.core.BadFrame { .. })
@@ -34,6 +38,37 @@ priv fn check_bv(mut s: Sources, changes: Vec<str>)
         let decoded = oath.proof.decode_graph(forged.statements.view_of(),forged.evidence.view_of())?
         assert (try oath.core.check_graph(decoded)) is .Err
     }
+}
+
+test "shared word quotations require the original masks, shifts and input domain"
+    provide { std.sys.SystemFs }
+{
+    let good = "theorem reduce(x: Nat, h: And(Le(0,x),Le(x,65535))) ->
+        (fn(t: Nat) => sub(x,t))(bit_zip(both,16,quotient(x,Succ(capacity(1))),0x5555)) ==
+            pack(4,8,two_bit_count(x)) { by_bv }"
+    let s = bv_sources("reduction",good)?
+    check_bv(mut s,[good.replace("0x5555","0x5554"),good.replace("capacity(1)","capacity(2)"),
+        good.replace("65535","65536"),good.replace(", h: And(Le(0,x),Le(x,65535))","")])?
+    let quoted = bv_sources("normalize","theorem fields(x: Nat) ->
+        bit_zip(diff_bit,64,quotient(x,Succ(capacity(3))),remainder(x,Succ(capacity(8)))) ==
+            bxor(64,shr(x,3),narrow(8,x)) { by_bv }")?
+    check_bv(mut quoted,[])?
+}
+
+test "a shared shift chain returns only inside its checked domain"
+    provide { std.sys.SystemFs }
+{
+    let good = "theorem spread(x: Nat, h: Holds(both(le(0,x),le(x,0xffffffffffffffff)))) ->
+        Returns(exact(saturate(64,x,2)),guard(le(x,capacity(64)),guard(lt(2,64),returned(
+            (fn(t: Nat) => bit_zip(either_bit,64,t,quotient(t,Succ(capacity(2)))))(
+                bit_zip(either_bit,64,x,quotient(x,Succ(capacity(1))))))))) { by_bv }"
+    let s = bv_sources("invariants",good)?
+    check_bv(mut s,[good.replace("lt(2,64)","lt(64,64)"),good.replace("capacity(2)","capacity(3)")])?
+    let scaled = "theorem scale(x: Nat) ->
+        let v = 0x1001001001001*band(64,x,0xff);
+        Returns(exact(v),guard(le(v,capacity(64)),returned(v))) { by_bv }"
+    let product = bv_sources("invariants",scaled)?
+    check_bv(mut product,[scaled.replace("0xff","0xffff")])?
 }
 
 @timeout(secs: 120)

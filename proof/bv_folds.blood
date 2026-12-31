@@ -3,17 +3,24 @@
 namespace oath.proof
 
 priv fn Recipe.stripe(mut d: Recipe, k: u64, n: u64, expected: u64) -> u32 fails { Diagnostic } {
-    // Called with 2*k*n <= 64. Each multiplication shifts one more field.
-    let (r,p) = d.bv_radix(k,false)?
-    let (a,q) = d.bv_radix(k,true)?
+    // Called with 2*k*n <= 64. The prefix always fits before appending
+    // one more zero or one digit.
     let u = 0u64
     let h = d.put(.Refl(d.num(0)?))?
     for i in 0..n {
-        let v = r*u
-        let t = r*v
-        h = d.use("reduction.stripe_step",[d.literal(k)?,d.literal(i)?,d.num(r)?,d.num(a)?,
-            d.num(u)?,d.num(v)?,d.num(t)?,d.num(t+a)?,p,q,d.product(r,u)?,d.product(r,v)?,d.plus(t,a)?,h])?
-        u = t+a
+        let x = d.num(u)?
+        let p = d.use("reduction.empty_field",[x])?
+        for j in 0..k {
+            p = d.use("reduction.zeros",[d.literal(j)?,x,d.num(u)?,p])?
+            u *= 2
+        }
+        let y = d.num(u)?
+        let q = d.use("reduction.empty_ones",[y])?
+        for j in 0..k {
+            q = d.use("reduction.ones",[d.literal(j)?,y,d.num(u)?,q])?
+            u = u*2+1
+        }
+        h = d.use("reduction.stripe_digits",[d.literal(k)?,d.literal(i)?,x,y,d.num(u)?,p,q,h])?
     }
     if u != expected { fail problem(d.at,"arithmetic","expected alternating $k-bit fields (mask $u)") }
     h
@@ -67,6 +74,11 @@ priv fn Recipe.horizontal(mut d: Recipe, mut inputs: Vec<u32>, steps: Vec<Fold>,
         h = d.use("reduction.sum_step",[field,d.literal(n)?,d.literal(n-s)?,d.literal(b)?,d.literal(b+b)?,
             d.literal(s)?,d.literal(st.bits)?,d.input(mut inputs,st.source)?,f,g,d.exact(n)?,d.exact(b+b)?,
             d.exact(st.bits)?,d.bound(b+b,k)?,order,h])?
+        if st.link is .Some(eq) {
+            let p = d.use("reduction.Partial",[field,d.literal(n-s)?,d.literal(b+b)?])?
+            h = d.use("invariants.align_field",[p,g,d.input(mut inputs,eq.left)?,d.input(mut inputs,eq.right)?,
+                d.input(mut inputs,eq.proof)?,h])?
+        }
         f = g
         n -= s
         b += b
@@ -119,6 +131,11 @@ fn Recipe.fold_count(mut d: Recipe, mut inputs: Vec<u32>, steps: Vec<Fold>, w: u
         }
         k += k
         n /= 2
+        if st.link is .Some(eq) {
+            let p = d.use("reduction.Packed",[width,d.literal(k)?,d.literal(n)?,y])?
+            h = d.use("invariants.align",[p,d.input(mut inputs,eq.left)?,d.input(mut inputs,eq.right)?,
+                d.input(mut inputs,eq.proof)?,h])?
+        }
         i += 1
     }
     let x = d.input(mut inputs,value)?
