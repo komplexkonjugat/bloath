@@ -29,7 +29,8 @@ more, `+` means one or more, and `-` excludes exact spellings. Brackets
 denote character classes. `LF` is a line feed (`\n`), `EOF` the end of the file.
 
 ```ebnf
-file      ::= ("import " id (LF | EOF))* item*
+file      ::= ("import " id (LF | EOF))* derive? item*
+derive    ::= "derive " ("double" | "scale" | "finite" (" " "+"? decimal)?) LF
 item      ::= ("def" | "theorem") signature "{" expr "}" ";"? | "theorem" signature ";"
             | "infix" ("+" | "-" | "*") "=" (name | qualified) ";"?
             | "attach" ("entry" | "live" | "domain" | "expected") ":=" expr ";"?
@@ -67,9 +68,10 @@ comment   ::= "//" [^\n]*
 ```
 
 The [loader](../proofcli/source.blood) reads the [import header](#files-and-names)
-first. The [lexer](../proof/syntax.blood) skips spaces, tabs, line feeds,
-form feeds, carriage returns and comments between tokens. Comments can
-contain UTF-8. Each token is at most 64 bytes.
+first. Only a linked graph attachment can follow it with a
+[`derive` directive](#linked-proofs-with-derive). The [lexer](../proof/syntax.blood)
+skips spaces, tabs, line feeds, form feeds, carriage returns and comments
+between tokens. Comments can contain UTF-8. Each token is at most 64 bytes.
 
 - Only modular files allow `qualified`, which the [parser](../proof/parser.blood)
   tries first. A `(` after `Type` opens a decimal level from 0 to 31.
@@ -400,6 +402,7 @@ there are no arguments.
 | `by_poly` | With `import polynomial`, a small `Nat` equality built from `0`, `Succ`, addition and multiplication. The [normalizer](../proof/polynomial.blood) distributes products and sorts factors and summands. Large binary literals stay atomic. |
 | `by_word` or `by_word(width)` | With `import normalize`, a closed `Nat` equality, `Lt(a,b)`, `Le(a,b)` or `Fits(w,x)`. The optional literal width is 1 to 64, default 64. Every evaluated subexpression must fit. |
 | `by_finite` | With `import normalize`, `forall(x: Nat) -> Lt(x,n) -> P` or `Interval(lo,hi,fn(x) => P)`. Use numeral endpoints. The tactic proves the 64-bit word goal `P` at every index in `[0,n)` or `[lo,hi)`. Only `x` may occur free in `P`. The limit is 8,192 cases, subject to proof budgets. |
+| `by_finite` in a linked attachment | With [`derive finite`](#linked-proofs-with-derive), `EqualRuns(left,right)` on an inclusive interval `lo..hi` with `hi - lo <= 256`. |
 | `by_lanes` | With `import lanes`, combine a sum of two `join` terms or two `pack` terms into a single `join` or `pack` with componentwise sums. |
 | `by_lanes(low,high)` | For `slice_bits(i,k,...)` of a `join` at radix `pow2(i)`, prove `Lt(x,pow2(i))` for the low field and `Fits(k,y)` for the high field. For a sum of two joins, bound the field sums. |
 | `by_lanes(bounds,index)` | For `lane(b,i,...)` of `pack(b,n,f)`, supply `Bounded(b,n,f)` and `Lt(i,n)`. For a sum of packs, bound `together(f,g)` instead. |
@@ -453,6 +456,49 @@ proves that the [reference loop](../release-examples/ecosystem/ilog/reference.bl
 returns `bit_count(saturate(64,x,6),0,64)`. Six doubling steps cover all
 64 bits. `by_bv` uses [reduction](../math/reduction.proof) to prove the
 same result for the [straight-line implementation](../release-examples/ecosystem/ilog/ilog.blood).
+
+#### Linked proofs with `derive`
+
+The final `goal` module of a linked attachment may contain one `derive`
+line. Start it in column one on the line immediately after the last
+`import`. Use a space after `derive` and before a shift. Omit semicolons
+and trailing comments.
+
+The [elaborator](../proof/derive.blood) uses the attachment's imports to
+generate ordinary proof modules. They count toward the same graph limits,
+and the kernel checks their proofs. The linked verifier still supplies
+the `EqualRuns` goal.
+
+- **`derive double`** supplies `double_loop` and `double_threshold` for a
+  loop that doubles a power of two while `size * p < n * q`. For `q = p + 1`,
+  [`slots_of`](../release-examples/ecosystem/slots_of/slots_of.proof) uses
+  `by_bv(equivalence,saturate(w,x,6))` to match six shift-OR steps to the
+  threshold lemma. The proof must establish the product and shift bounds.
+- **`derive scale`** supplies `scaled_scan` for a loop that counts set bits
+  in a low field and multiplies the count on exit. In
+  [`value_size`](../release-examples/ecosystem/value_size/value_size.proof),
+  `by_bv(scaled_scan(...))` proves that the multiply, mask and remainder
+  compute the same count before scaling by two.
+- **`derive finite`** lets `by_finite` compare two guarded, straight-line
+  runs for one input on an inclusive literal interval `lo..hi` with
+  `hi - lo <= 256`. The optional decimal shift `k` defaults to 0 and
+  ranges from 0 to 63. `hi + 2^k` must fit in a `u64`. Each row proves
+  agreement for **every** input with the same `x >> k`, including all
+  choices of the low bits. If the proof needs a low bit, reduce `k`.
+
+For example, [`frame_samples`](../release-examples/ecosystem/frame_samples/frame_samples.proof)
+uses only the upper five bits of a byte. Its 32 rows cover all 256 inputs:
+
+```text
+import loops
+import normalize
+import bitfold
+derive finite 3
+
+attach entry := fn(x,h) =>
+    let fit = domain_fit(8,255,x,h,bound_fits(8,255,num_bound(255,8)));
+    rw(fit,band_fold(8),band_fold(64),by_finite)
+```
 
 ## Attaching a proof to a Blood function
 
