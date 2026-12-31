@@ -1,0 +1,23 @@
+import normalize
+
+// The saturated input and stride mask in the pb_varint_len rewrite.
+theorem stride_mask -> band(64,shr(0xFFFF_FFFF_FFFF_FFFF,7),0x0102_0408_1020_4081) ==
+    0x0102_0408_1020_4081 { by_bv }
+theorem stride_link -> quotient(capacity(64),Succ(capacity(7))) == 0x01FF_FFFF_FFFF_FFFF { by_word }
+theorem stride_residue -> remainder(0x0102_0408_1020_4081,capacity(7)) == 9 { by_bv }
+
+// Widths name the original expressions, including a modulus just beyond
+// the largest representable value. Only data and results must fit a u64.
+theorem top -> capacity(64) == 0xFFFF_FFFF_FFFF_FFFF { by_word }
+theorem sign -> Succ(capacity(63)) == 0x8000_0000_0000_0000 { by_word }
+theorem scaled -> 3 * pow2(60) == 0x3000_0000_0000_0000 { by_word }
+theorem compare -> Lt(0x3000_0000_0000_0000,pow2(63)) { by_bv }
+theorem inclusive -> Le(0x8000_0000_0000_0000,capacity(64)) { by_word }
+theorem modulus -> Lt(0xFFFF_FFFF_FFFF_FFFF,Succ(capacity(64))) { by_word }
+theorem all_bits -> remainder(0xFFFF_FFFF_FFFF_FFFF,pow2(64)) == capacity(64) { by_word }
+theorem past -> quotient(0xFFFF_FFFF_FFFF_FFFF,Succ(capacity(64))) == 0 { by_word }
+theorem units -> quotient(0xFFFF_FFFF_FFFF_FFFF,10_000_000) == 1_844_674_407_370 { by_bv }
+theorem last_two -> Interval(0xFFFF_FFFF_FFFF_FFFD,capacity(64),
+    fn(i) => Lt(i,0xFFFF_FFFF_FFFF_FFFF)) { by_finite }
+theorem across_sign -> Interval(capacity(63),Succ(capacity(63)),
+    fn(i) => Le(i,0x7FFF_FFFF_FFFF_FFFF)) { by_finite }
