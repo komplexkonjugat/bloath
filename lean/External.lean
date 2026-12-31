@@ -61,69 +61,6 @@ private def confirmationControls : Bool :=
   !confirmed #["T"] "theorem T : True\ntheorem U : True" &&
   !confirmed #["T.{u,v}"] "theorem T.{v,u} : True"
 
--- Compile a pinned Init unit in an empty directory. Both hashes include
--- the entire source, including the signatures. Leave the installation and
--- Lake objects intact. nanoda checks the new bodies and all their users.
-private def compileInit (bin dir : System.FilePath) (unit before after : String)
-    (rewrite : String → String) : IO Unit := do
-  let some root := bin.parent | throw (IO.userError "missing Lean sysroot")
-  let source := root / "src/lean" / (unit ++ ".lean")
-  let target := dir / (unit ++ ".lean")
-  let verify := fun (file : System.FilePath) (hash : String) => do
-    let line ← IO.Process.run {cmd := "sha256sum", args := #[file.toString]}
-    unless line.startsWith (hash ++ "  ") do throw (IO.userError s!"unexpected {file}: {line}")
-  verify source before
-  IO.FS.createDirAll (target.parent.getD dir)
-  IO.FS.writeFile target (rewrite (← IO.FS.readFile source))
-  verify target after
-  discard <| IO.Process.run {
-    cmd := (bin / "lean").toString, cwd := some dir, env := #[("LEAN_PATH",none)],
-    args := #["-j","1","-DwarningAsError=true","-o",unit ++ ".olean",unit ++ ".lean"]}
-
-private def structuralInit (bin dir : System.FilePath) (artifacts : Bool) : IO Unit := do
-  -- In Lean 4.37.1 even list indexing and testBit reach Nat.strongRecOn
-  -- via the proof of Nat.div_le_self. Derive strong induction by ordinary
-  -- recursion on a strict upper bound instead of WellFounded.fixF.
-  compileInit bin dir "Init/WF"
-    "411940d536227263420d1bd1ed1b98e12c4dcb7ad93b13abab29e19fc08abf16"
-    "8925ade9a97b154bdc194e58666e3093b26b127742626a6b70093ca9936bdf64"
-    (·.replace "Nat.lt_wfRel.wf.fix ind n" "Nat.rec (motive := fun k => ∀ i, i < k → motive i)
-    (fun i h => (Nat.not_lt_zero i h).elim)
-    (fun _ ih i hi => ind i (fun j hj => ih j (by exact Nat.lt_of_lt_of_le hj (Nat.le_of_lt_add_one hi))))
-    (n+1) n (Nat.lt_succ_self n)")
-  if artifacts then
-    -- The optional nextStep proof also uses List.take_add. Its stock
-    -- proof uses classical reasoning; induction suffices.
-    compileInit bin dir "Init/Data/List/Nat/TakeDrop"
-      "ebd45aab35c691689ea24b41bc45bd4e962c1a74d76def318db85b46840702b0"
-      "35d99f599cce5f47636e4ff3b0ac6718c8dc94e3f04bd797ab60f0b45d0ec5a0"
-      fun s =>
-        let before := (s.splitOn "  suffices take (i + j)").headD ""
-        let after := (s.splitOn "\ntheorem take_one").getLast?.getD ""
-        before ++ "  induction i generalizing l with
-  | zero => rw [Nat.zero_add, take_zero, drop_zero, nil_append]
-  | succ i ih =>
-    rw [Nat.succ_add]
-    cases l with
-    | nil => simp only [take_nil, drop_nil, nil_append]
-    | cons a l => exact congrArg (a :: ·) ih
-
-theorem take_one" ++ after
-  -- A search path owns the whole Init prefix. Link only untouched units.
-  let some root := bin.parent | throw (IO.userError "missing Lean sysroot")
-  let lib := root / "lib/lean"
-  let link := fun (subdir : String) (keep : String → Bool) => do
-    let links := (← (lib / subdir).readDir).filter fun f => keep f.fileName
-    discard <| IO.Process.run {
-      cmd := "ln",
-      args := #["-s"] ++ links.map (·.path.toString) ++ #[(dir / subdir).toString]}
-  link "" (·.startsWith "Init.")
-  link "Init" (fun n => !n.startsWith "WF." && (!artifacts || n != "Data"))
-  if artifacts then
-    link "Init/Data" (· != "List")
-    link "Init/Data/List" (· != "Nat")
-    link "Init/Data/List/Nat" (fun n => !n.startsWith "TakeDrop.")
-
 private def check (modules names : Array String) (mode := "constructive") : IO Unit := IO.FS.withTempDir fun dir => do
   unless confirmationControls do throw (IO.userError "theorem confirmation controls failed")
   unless distinctRoots names do throw (IO.userError s!"{mode}: duplicate or empty combined roots")
@@ -132,11 +69,12 @@ private def check (modules names : Array String) (mode := "constructive") : IO U
   let bin := (← IO.appPath).parent.getD "."
   let path := dir / "proofs.ndjson"
   let config := dir / "nanoda.json"
-  structuralInit bin dir (mode == "full")
-  let search := System.SearchPath.toString [dir,".lake/build/lib/lean"]
-  let data ← IO.Process.output {
-    cmd := (bin / "leanexport").toString, args := modules ++ #["--"] ++ names,
-    env := #[("LEAN_ABORT_ON_PANIC",some "1"),("LEAN_PATH",some search)] }
+  -- Use the ordinary Lake environment for both the proofs and the
+  -- rejection control, including when Verify invokes this driver directly.
+  let exportStock := fun (args : Array String) => IO.Process.output {
+    cmd := (bin / "lake").toString, args := #["env",(bin / "leanexport").toString] ++ args,
+    env := #[("LEAN_ABORT_ON_PANIC",some "1")] }
+  let data ← exportStock (modules ++ #["--"] ++ names)
   unless data.exitCode == 0 && data.stderr.isEmpty && data.stdout.contains "\"thm\":" do
     throw (IO.userError s!"failed to export Lean proofs: {data.stderr}")
   IO.FS.writeFile path data.stdout
@@ -165,9 +103,7 @@ private def check (modules names : Array String) (mode := "constructive") : IO U
   unless headers.size == names.size && confirmed headers result.stdout do
     throw (IO.userError s!"{mode}: missing, extra or duplicate theorem confirmation")
   -- Negative control: the same policy must reject the installed recursor.
-  let stock ← IO.Process.output {
-    cmd := (bin / "leanexport").toString,
-    args := #["Init","--","Nat.strongRecOn"], env := #[("LEAN_PATH",none),("LEAN_ABORT_ON_PANIC",some "1")]}
+  let stock ← exportStock #["Init","--","Nat.strongRecOn"]
   unless stock.exitCode == 0 && stock.stderr.isEmpty do
     throw (IO.userError s!"failed to export stock Nat.strongRecOn: {stock.stderr}")
   let negative := dir / "stock.ndjson"
@@ -176,8 +112,7 @@ private def check (modules names : Array String) (mode := "constructive") : IO U
   let denied ← invoke ()
   unless denied.exitCode != 0 && denied.stderr.contains "unpermitted axiom \"Classical.choice\"" do
     throw (IO.userError s!"unexpected result of nanoda axiom control: {denied.stderr}")
-  let rebuilt := if mode == "full" then "Nat.strongRecOn, List.take_add" else "Nat.strongRecOn"
-  IO.println s!"nanoda: {names.size} theorems and their dependencies (structural {rebuilt})"
+  IO.println s!"nanoda: {names.size} theorems and their dependencies (stock Lean {Lean.versionString})"
   for line in result.stdout.splitOn "\n" do
     if line.startsWith "Checked " || line.startsWith "axiom " then IO.println line
 
