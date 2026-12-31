@@ -111,3 +111,36 @@ fn Elab.by_word(mut e: Elab, at: Position, goal: Option<u32>, width: u64 = 64) -
     let root = d.word(g)?
     e.emit_recipe(d,root)?
 }
+
+fn Elab.by_finite(mut e: Elab, at: Position, goal: Option<u32>) -> Typed fails { Diagnostic, oath.core.Refusal } {
+    let bad = problem(at,"goal","expected `forall(x: Nat) -> Lt(x,n) -> ...` or `Interval(lo,hi,fn(x) => ...)`")
+    let ty = goal ?? fail bad
+    let below = e.k.at(ty) is .Pi { .. }
+    let (lo,hi,predicate,g) = if e.k.at(ty) is .Pi { domain, body } {
+        if !(e.k.at(domain) is .Const(.Nat)) { fail bad }
+        let .Pi { domain: guard, body: result } = e.k.at(body) else { fail bad }
+        let bound = e.spine(guard)?
+        if bound.name != "order.Lt" || bound.args.len() != 2 || !(e.k.at(bound.args[0]) is .Var(0)) { fail bad }
+        let n = e.word_number(bound.args[1]) ?? fail bad
+        // Only the index may occur in the closed arithmetic predicate.
+        // Quotation rejects uses of the bound proof before dropping it.
+        let formula = e.word_goal(result,64,.Some(1))?
+        let z = e.k.emit(.Const(.Zero))?
+        let p = e.k.emit(.Lam { domain, body: e.subst(result,z)? })?
+        (0u64,n,p,move formula)
+    } else {
+        let range = e.spine(ty)?
+        if range.name != "normalize.Interval" || range.args.len() != 3 { fail bad }
+        let a = e.word_number(range.args[0]) ?? fail bad
+        let b = e.word_number(range.args[1]) ?? fail bad
+        let p = range.args[2]
+        let .Lam { body, .. } = e.k.at(p) else { fail bad }
+        (a,b,p,e.word_goal(body,64,.Some(0))?)
+    }
+    if hi > lo && hi-lo > oath.core.MAX_SOURCE { fail problem(at,"limit","too many finite cases") }
+    let d = Recipe { at, limit: oath.core.MAX_NODES }
+    let p = d.put(.Input(0))?
+    let root = d.interval(g,p,lo,hi)?
+    if below { root = d.use("normalize.below",[d.num(hi)?,p,root])? }
+    e.emit_recipe(d,root,[predicate])?
+}

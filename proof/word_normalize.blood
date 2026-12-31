@@ -54,7 +54,7 @@ priv fn Recipe.reduce_word(mut d: Recipe, node: WordExpr, values: Vec<Reduced>, 
     let args = node.args
     if op == "literal" || op == "index" {
         let value = if op == "index" { index } else { node.number }
-        let source = if value == 0 { d.num(value)? } else { d.literal(value)? }
+        let source = if value == 0 || op == "index" { d.num(value)? } else { d.literal(value)? }
         return Reduced { value, source, proof: d.put(.Refl(source))?, literal: true }
     }
     let bad = problem(d.at,"arithmetic","unsupported word expression or nonliteral width: $op")
@@ -149,7 +149,30 @@ fn Recipe.word(mut d: Recipe, goal: WordGoal, index: u64 = 0) -> u32 fails { Dia
         let p = d.less(a.value,b.value)?
         return d.use("digits.digit_lt",[a.source,b.source,x,y,a.proof,b.proof,p])?
     }
-    let p = if a.value == b.value { d.use("order.le_refl",[x])? }
-        else { d.use("order.weaken",[x,y,d.less(a.value,b.value)?])? }
+    if goal.relation != "Le" { fail problem(d.at,"arithmetic","unsupported comparison") }
+    let p = d.at_most(a.value,b.value)?
     d.use("normalize.le_at",[a.source,b.source,x,y,a.proof,b.proof,p])?
+}
+
+priv fn Recipe.at_most(mut d: Recipe, a: u64, b: u64) -> u32 fails { Diagnostic } {
+    if a == b { return d.use("order.le_refl",[d.num(a)?])? }
+    d.use("order.weaken",[d.num(a)?,d.num(b)?,d.less(a,b)?])?
+}
+
+// Prove every leaf of the original predicate. Adjacent half-open intervals
+// share the exact same midpoint, even near the largest representable value.
+fn Recipe.interval(mut d: Recipe, goal: WordGoal, predicate: u32, lo: u64, hi: u64) -> u32 fails { Diagnostic } {
+    let l = d.num(lo)?
+    let r = d.num(hi)?
+    if hi <= lo { return d.use("normalize.empty_interval",[l,r,predicate,d.at_most(hi,lo)?])? }
+    if hi-lo == 1 {
+        let proof = try { d.word(goal,lo)? } catch {
+            Diagnostic { at, code, message, .. } => fail problem(at,code,"case $lo: $message")
+        }
+        return d.use("normalize.single_case",[l,r,predicate,d.increment(lo)?,proof])?
+    }
+    let m = lo+(hi-lo)/2
+    let left = d.interval(goal,predicate,lo,m)?
+    let right = d.interval(goal,predicate,m,hi)?
+    d.use("normalize.split_interval",[l,r,d.num(m)?,predicate,left,right])?
 }

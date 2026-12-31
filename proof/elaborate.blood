@@ -158,9 +158,13 @@ priv fn Elab.expression(mut e: Elab, tree: Syntax, id: u64, goal: Option<u32>, s
             Typed { term, ty: e.builtin(.Id, [path[0], path[1], path[1]])? }
         }
         .Name(name) => {
-            if (name == "by_poly" || name == "by_word") && e.digits is .Some && !e.slots.contains(name) &&
+            if (name is "by_poly" | "by_word" | "by_finite") && e.digits is .Some && !e.slots.contains(name) &&
                 !e.locals.contains(name) && !e.aliases.any(|v| v.name == name) {
-                if name == "by_word" { e.by_word(at,goal)? } else { e.polynomial(at,goal)? }
+                match name {
+                    "by_word" => e.by_word(at,goal)?
+                    "by_finite" => e.by_finite(at,goal)?
+                    _ => e.polynomial(at,goal)?
+                }
             } else { e.lookup(at, name, goal)? }
         }
         .Operator(slot) => e.global(slot)?
