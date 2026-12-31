@@ -6,6 +6,7 @@ namespace e2ev
 
 priv struct Trial {
     dir: str, symbol: str, web: bool, names: Vec<str> = []
+    checked: u64 = 0, rejected: u64 = 0
 }
 
 priv fn Trial.write(t: Trial, name: str, data: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -87,7 +88,7 @@ priv fn trial(root: str, example: str, ext: str, artifact: [u8]) -> Trial
     t
 }
 
-priv fn Trial.agree(t: Trial, cached: bool, index: bool, checked: bool)
+priv fn Trial.agree(mut t: Trial, cached: bool, index: bool, checked: bool)
     needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError }
 {
     let lean = std.sys.Env.var("E2EV_REPLAY") ?? std.sys.Fs.resolve("../lean/.lake/build/bin/oath-replay")?
@@ -112,6 +113,21 @@ priv fn Trial.agree(t: Trial, cached: bool, index: bool, checked: bool)
         }
         if !ok { let _ = dbg((exe.clone(),t.symbol.clone(),out)); assert false }
     }
+    if checked { t.checked += 1 } else { t.rejected += 1 }
+}
+
+priv fn Trial.changed_entry(mut t: Trial, bir: [u8], data: [u8], offset: u64)
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError }
+{
+    let changed = replace_byte(data,offset,data[offset]^1)
+    let route = if t.web { Route.Wasm32 } else { Route.X86_64 }
+    assert validate(bir,changed,t.symbol,route).verdict == .REFUSED
+    let file = if t.web { "entry.wasm" } else { "entry.so" }
+    t.write(file,changed)?
+    t.measure()?
+    t.agree(true,false,false)?
+    t.write(file,data)?
+    t.measure()?
 }
 
 // Each pair first passed direct comparison. The twenty ground requests
@@ -141,12 +157,8 @@ priv fn differential_pair(root: str, example: str, ext: str, bir: [u8], data: [u
             "is_gif" => ops[50].at+3, "packed_nibble" => ops[71].at+2, _ => ops[41].at+3
         }
     }
-    let changed = replace_byte(data,offset,data[offset]^1)
-    let route = if t.web { Route.Wasm32 } else { Route.X86_64 }
-    assert validate(bir,changed,t.symbol,route).verdict == .REFUSED
-    t.write("entry.$ext",changed)?
-    t.measure()?
-    t.agree(true,false,false)?
+    t.changed_entry(bir,data,offset)?
+    assert t.checked == 0 && t.rejected == 3
 }
 
 @timeout(ms: 240000)
@@ -155,15 +167,17 @@ test "compare fresh, cached, indexed and mutated ground receipts with Lean" prov
 } {
     let temp = std.r#test.TempDir.with_prefix("e2ev-replay")?
     defer std.r#test.TempDir.close_quiet(move temp)
-    for (example,ext) in [("xorshift_next","so"),("xorshift_next","wasm"),("xor_order","so"),
-                          ("run_start","so"),("run_start","wasm")] {
+    let checked = 0u64
+    let rejected = 0u64
+    for (example,ext) in [("xorshift_next","so"),("xorshift_next","wasm"),
+                          ("xor_order","so"),("xor_order","wasm"),("run_start","so"),("run_start","wasm")] {
         let pair = compile_pair(temp.path(),example,ext)?
         // Lean's fixed compiler string says "no LTO" even when its native
         // rule accepts this ThinLTO image. Exercise exactly that wire format.
         let file = if ext == "so" { "inlined.so" } else { "optimized.wasm" }
         let data = std.sys.Fs.read("$pair/$file")?
         let t = trial(temp.path(),example,ext,data)?
-        let dir = t.dir
+        let dir = t.dir.clone()
         let bir = std.sys.Fs.read("$pair/0-optimized.bir")?
         let route = if t.web { Route.Wasm32 } else { Route.X86_64 }
         assert validate(bir,data,t.symbol,route).verdict == .VALIDATED
@@ -174,14 +188,24 @@ test "compare fresh, cached, indexed and mutated ground receipts with Lean" prov
             t.agree(false,false,false)?
             t.write("entry.so",data)?
         }
-        // The native mask became MOVZX, the original XOR order
-        // changed, and Wasm lacks a checked left-shift source rule.
-        if (t.web && example != "run_start") || (!t.web && example != "xorshift_next") {
-            t.agree(false,false,false)?
+        // The native mask became MOVZX, the original XOR order changed,
+        // and Wasm lacks a checked left-shift source rule. Check the
+        // actual translated operation separately on every path.
+        let valid = if t.web { example == "run_start" } else { example == "xorshift_next" }
+        t.agree(false,false,valid)?
+        t.agree(true,false,valid)?
+        let at = if t.web {
+            let w = decode_wasm(data,t.symbol)?
+            w.functions[w.entry].ops[1].at+1
+        } else {
+            let x = decode_x64(data,t.symbol)?
+            x.ops[if example == "run_start" { 9u64 } else { 10u64 }].at+2
+        }
+        t.changed_entry(bir,data,at)?
+        if !valid {
+            rejected += t.rejected
             continue
         }
-        t.agree(false,false,true)?
-        t.agree(true,false,true)?
         let selection = std.sys.Fs.read_text("$dir/pin/selection")?
         for stage in ["scalar","control","numeric","aggregate"] {
             t.write("selection",selection.replace("compose",stage))?
@@ -194,11 +218,8 @@ test "compare fresh, cached, indexed and mutated ground receipts with Lean" prov
         t.write("selection",selection)?
         t.measure()?
         let index = ""
-        let at = 0u64
         if t.web {
             index = "8:5:4\n"
-            let w = decode_wasm(data,example)?
-            at = w.functions[w.entry].ops[1].at+1
         } else {
             let x = decode_x64(data,example)?
             let pc = x.entry.va
@@ -206,15 +227,14 @@ test "compare fresh, cached, indexed and mutated ground receipts with Lean" prov
                 index.push("$pc:$size\n")
                 pc += size
             }
-            at = x.ops[10].at+2
         }
         std.sys.Fs.write_atomic("$dir/index",std.bytes.of_str(index))?
         t.agree(true,true,true)?
         std.sys.Fs.write_atomic("$dir/index",std.bytes.of_str("0:0:0\n"))?
         t.agree(true,true,false)?
-        for name in ["selection","source.1","installation","edited.bir","optimized.bir","entry.$ext"] {
+        for name in ["selection","source.1","installation","edited.bir","optimized.bir"] {
             let before = std.sys.Fs.read("$dir/pin/$name")?
-            let pos = if name == "entry.$ext" { at } else if name == "source.1" {
+            let pos = if name == "source.1" {
                 std.bytes.find(before,0,before.len(),if t.web { "&" } else { "^" })
             } else { 0u64 }
             assert pos < before.len()
@@ -236,5 +256,8 @@ test "compare fresh, cached, indexed and mutated ground receipts with Lean" prov
         }
         std.sys.Fs.write_atomic("$dir/bundle/extra",data)?
         t.agree(false,false,false)?
+        checked += t.checked
+        rejected += t.rejected
     }
+    assert checked == 13 && rejected == 39
 }
