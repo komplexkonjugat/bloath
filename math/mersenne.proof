@@ -1,5 +1,33 @@
 import bitfold
 
+// A radix of Succ(d) is congruent to one modulo d. Construct the
+// multiple explicitly so the sum need not fit in one digit.
+theorem sum_multiple(d: Nat, n: Nat) -> forall(f: Nat -> Nat) ->
+    Sigma(Nat,fn(q) => d*q+digit_sum(n,f) == pack(Succ(d),n,f)) {
+    induction n {
+        Zero => fn(_) => pair(0,trans(add_zero(d*0),mul_zero(d)))
+        Succ(k,ih) => fn(f) =>
+            let p = pack(Succ(d),k,tail(f));
+            let s = digit_sum(k,tail(f));
+            let e = ih(tail(f));
+            let q = fst(e);
+            let a = trans(cong(fn(t: Nat) => t+s,mul_add(d,p,q)),add_assoc(d*p,d*q,s),
+                cong(add(d*p),snd(e)),add_comm(d*p,p));
+            pair(p+q,trans(symm(add_assoc(d*(p+q),s,f(0))),cong(fn(t: Nat) => t+f(0),a)))
+    }
+}
+theorem digit_sum_mod(d: Nat, n: Nat, f: Nat -> Nat, nz: Lt(0,d)) ->
+    remainder(pack(Succ(d),n,f),d) == remainder(digit_sum(n,f),d) {
+    let e = sum_multiple(d,n,f);
+    let s = digit_sum(n,f);
+    let q = quotient(s,d);
+    let r = remainder(s,d);
+    let p = fst(e);
+    let a = trans(cong(fn(t: Nat) => t+r,mul_add(d,p,q)),add_assoc(d*p,d*q,r),
+        cong(add(d*p),divmod_eq(s,d,nz)),snd(e));
+    snd(divmod_unique(pack(Succ(d),n,f),d,p+q,r,nz,a,remainder_lt(s,d,nz)))
+}
+
 // Each field of a masked product can be read independently. The top
 // field may be partial, provided the mask has no bits outside the word.
 def masked_digits(k: Nat, x: Nat, m: Nat, i: Nat) -> Nat {

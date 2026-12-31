@@ -53,6 +53,18 @@ theorem slide_insert(s: Nat, t: Nat, f: Nat -> Nat, g: Nat -> Nat, h: SameFields
         map2(Nat,Nat,Nat,add,slide(s,f,i),g(i),slide(s,f,t+i),g(t+i),h(i),h(t+i)))
 }
 def ranges(y: Nat, k: Nat, b: Nat, i: Nat) -> Nat { bit_count(y,i*k,b) }
+theorem bit_count_split(y: Nat, i: Nat, a: Nat, b: Nat) ->
+    bit_count(y,i,a+b) == bit_count(y,i,a)+bit_count(y,i+a,b) {
+    let split: forall(n: Nat, j: Nat) ->
+        bit_count(y,j,n+b) == bit_count(y,j,n)+bit_count(y,n+j,b) =
+        fn(n) => induction n {
+            Zero => fn(_) => refl
+            Succ(k,ih) => fn(j) => trans(cong(add(weight(y,j)),ih(Succ(j))),
+                cong(fn(t: Nat) => weight(y,j)+(bit_count(y,Succ(j),k)+bit_count(y,t,b)),add_succ(k,j)),
+                symm(add_assoc(weight(y,j),bit_count(y,Succ(j),k),bit_count(y,Succ(k+j),b))))
+        };
+    trans(split(a,i),cong(fn(t: Nat) => bit_count(y,i,a)+bit_count(y,t,b),add_comm(a,i)))
+}
 theorem slide_split(y: Nat, k: Nat, b: Nat, s: Nat, l: Nat, f: Nat -> Nat,
                     stride: b == s*k, size: b+b == l, h: SameFields(f,ranges(y,k,b))) ->
     SameFields(slide(s,f),ranges(y,k,l)) {

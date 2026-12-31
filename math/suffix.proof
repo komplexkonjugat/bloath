@@ -86,18 +86,6 @@ def count_from(y: Nat, len: Nat) -> Nat -> Nat {
     }
 }
 def bit_count(y: Nat, i: Nat, len: Nat) -> Nat { count_from(y,len,i) }
-theorem bit_count_split(y: Nat, i: Nat, a: Nat, b: Nat) ->
-    bit_count(y,i,a+b) == bit_count(y,i,a)+bit_count(y,i+a,b) {
-    let split: forall(n: Nat, j: Nat) ->
-        bit_count(y,j,n+b) == bit_count(y,j,n)+bit_count(y,n+j,b) =
-        fn(n) => induction n {
-            Zero => fn(_) => refl
-            Succ(k,ih) => fn(j) => trans(cong(add(weight(y,j)),ih(Succ(j))),
-                cong(fn(t: Nat) => weight(y,j)+(bit_count(y,Succ(j),k)+bit_count(y,t,b)),add_succ(k,j)),
-                symm(add_assoc(weight(y,j),bit_count(y,Succ(j),k),bit_count(y,Succ(k+j),b))))
-        };
-    trans(split(a,i),cong(fn(t: Nat) => bit_count(y,i,a)+bit_count(y,t,b),add_comm(a,i)))
-}
 theorem bit_bound(b: Bool) -> Le(Choose(Nat,b,1,0),1) {
     cases b { True(t) => rw(t,refl) False(f) => rw(f,refl) }
 }

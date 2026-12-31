@@ -1,6 +1,30 @@
 import lanes
 import suffix
 
+theorem pack_fits(w: Nat, n: Nat) -> forall(f: Nat -> Nat) -> Bounded(pow2(w),n,f) ->
+    Lt(pack(pow2(w),n,f),pow2(n*w)) {
+    induction n {
+        Zero => fn(_,_) => refl
+        Succ(k,ih) => fn(f,h) => rewrite(symm(radix_add(w,k*w)),Lt(pack(pow2(w),Succ(k),f)),
+            field_bound(pow2(w),pow2(k*w),f(0),pack(pow2(w),k,tail(f)),h(0,refl),
+                ih(tail(f),fn(i) => h(Succ(i)))))
+    }
+}
+theorem mask_low(k: Nat) -> forall(extra: Nat, x: Nat) ->
+    band(k+extra,x,capacity(k)) == narrow(k,x) {
+    induction k {
+        Zero => fn(extra,x) => trans(and_zero(extra,x),symm(rem_exact(x,1,x,refl,one_mul(x))))
+        Succ(j,ih) => fn(extra,x) =>
+            let q = quotient(x,2);
+            let m = capacity(j);
+            let d = odd_digit(m);
+            let b = trans(cong(both(low(x)),snd(d)),and_low(low(x)));
+            let t = trans(cong(band(j+extra,q),fst(d)),ih(extra,q));
+            trans(map2(Bool,Nat,Nat,digit,both(low(x),low(bit1(m))),low(x),
+                band(j+extra,q,quotient(bit1(m),2)),narrow(j,q),b,t),symm(narrow_digit(j,x)))
+    }
+}
+
 // Concatenation and masking commute at any bit boundary.
 theorem digit_join(b: Bool, r: Nat, a: Nat, t: Nat) ->
     digit(b,join(r,a,t)) == join(r+r,digit(b,a),t) {
