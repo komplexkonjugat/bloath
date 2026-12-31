@@ -45,18 +45,6 @@ jobs:
           fi
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
           echo "archive=bloath-$VERSION-blood-$BLOOD_VERSION-x86_64-unknown-linux-gnu.tar.gz" >> "$GITHUB_OUTPUT"
-      - name: Install pinned Lean
-        run: |
-          test "$(cat lean/lean-toolchain)" = leanprover/lean4:v4.37.1
-          cd "$RUNNER_TEMP"
-          curl --proto '=https' -fsSL --retry 3 --max-time 700 -o lean.tar.zst \
-            https://github.com/leanprover/lean4/releases/download/v4.37.1/lean-4.37.1-linux.tar.zst
-          echo 'dd354d8f12414de3ca9c53290c70c38f4272bd6d6c9b659da24fd3438873bea1  lean.tar.zst' | sha256sum -c -
-          tar --zstd -xf lean.tar.zst
-          echo "$RUNNER_TEMP/lean-4.37.1-linux/bin" >> "$GITHUB_PATH"
-      - name: Build the independent checker
-        working-directory: lean
-        run: LEAN_NUM_THREADS=2 lake build oath-replay
       - name: Install pinned Blood and native tools
         run: |
           sudo apt-get update -qq
@@ -70,9 +58,9 @@ jobs:
           echo "$RUNNER_TEMP/blood-toolchain" >> "$GITHUB_PATH"
           echo /usr/lib/llvm-21/bin >> "$GITHUB_PATH"
           echo "BLOOD_CACHE_DIR=$RUNNER_TEMP/blood-cache" >> "$GITHUB_ENV"
-      - name: Build the release distribution
-        run: OATH_REQUIRE_REPLAY=1 blood run integration/build.blood -- --dist
-      - name: Verify the archive and replay the bundled proofs offline
+      - name: Build the pure-Blood release distribution
+        run: blood run integration/build.blood -- --dist
+      - name: Verify the pure-Blood archive and replay the bundled proofs offline
         env:
           OATH_ARCHIVE: ${{ steps.tag.outputs.archive }}
         run: |
@@ -84,8 +72,13 @@ jobs:
           diff -u ../../integration/graphs.sha256 proofs/GRAPHS.sha256
           diff -r ../bin/proofs proofs
           sha256sum -c proofs/SHA256SUMS proofs/LINKED.sha256 proofs/GRAPHS.sha256
-          test -x bin/oath-replay
-          env -i PATH=/nonexistent bin/oath-replay --dag proofs/combined.ogs proofs/combined.ogp
+          test -x bin/bloath-e2ev
+          test ! -e bin/oath-replay
+          ! ldd bin/bloath-e2ev | grep -i lean
+          e2ev_rc=0
+          e2ev_out=$(env -i PATH=/nonexistent bin/bloath-e2ev 2>&1) || e2ev_rc=$?
+          test "$e2ev_rc" -eq 2
+          grep -q "usage: e2ev " <<< "$e2ev_out"
           offline() { env -i PATH=/nonexistent BLOOD_OFFLINE=1 bin/bloath "$@"; }
           offline --version --json | jq -e --arg tag "$GITHUB_REF_NAME" --arg blood "$BLOOD_VERSION" \
             '.ok and ("v" + .version == $tag) and .blood_version == $blood'
@@ -103,8 +96,86 @@ jobs:
           compression-level: 0
           retention-days: 1
 
+  build-lean:
+    if: github.event.created
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    outputs:
+      archive: ${{ steps.tag.outputs.archive }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Require a release commit on main and a matching version
+        id: tag
+        run: |
+          commit=$(git rev-parse HEAD)
+          test "$commit" = "$(git rev-parse "${GITHUB_SHA}^{commit}")"
+          if ! git rev-list --first-parent refs/remotes/origin/main | grep -Fx "$commit"; then
+            echo "::error::Release tags must point to a commit on the first-parent history of main"
+            exit 1
+          fi
+          VERSION=$(sed -nE 's/^pub const VERSION: str = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' oath/version.blood)
+          if [[ -z "$VERSION" || "$GITHUB_REF_NAME" != "v$VERSION" ]]; then
+            echo "::error::Release tag must match VERSION in oath/version.blood"
+            exit 1
+          fi
+          echo "archive=bloath-lean-$VERSION-blood-$BLOOD_VERSION-x86_64-unknown-linux-gnu.tar.gz" >> "$GITHUB_OUTPUT"
+      - name: Install pinned Lean
+        run: |
+          test "$(cat lean/lean-toolchain)" = leanprover/lean4:v4.37.1
+          cd "$RUNNER_TEMP"
+          curl --proto '=https' -fsSL --retry 3 --max-time 700 -o lean.tar.zst \
+            https://github.com/leanprover/lean4/releases/download/v4.37.1/lean-4.37.1-linux.tar.zst
+          echo 'dd354d8f12414de3ca9c53290c70c38f4272bd6d6c9b659da24fd3438873bea1  lean.tar.zst' | sha256sum -c -
+          tar --zstd -xf lean.tar.zst
+          echo "$RUNNER_TEMP/lean-4.37.1-linux/bin" >> "$GITHUB_PATH"
+      - name: Build the independent Lean reference checker
+        working-directory: lean
+        run: LEAN_NUM_THREADS=2 lake build oath-replay
+      - name: Install pinned Blood and native tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends clang-21 lld-21 libclang-rt-21-dev
+          cd "$RUNNER_TEMP" || exit 1
+          curl --proto '=https' -fsSL --retry 3 --max-time 600 -o blood.tar.gz \
+            "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/blood-$BLOOD_VERSION-linux-x86_64.tar.gz"
+          echo '6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b  blood.tar.gz' | sha256sum -c -
+          mkdir blood-toolchain
+          tar -xzf blood.tar.gz -C blood-toolchain
+          echo "$RUNNER_TEMP/blood-toolchain" >> "$GITHUB_PATH"
+          echo /usr/lib/llvm-21/bin >> "$GITHUB_PATH"
+          echo "BLOOD_CACHE_DIR=$RUNNER_TEMP/blood-cache" >> "$GITHUB_ENV"
+      - name: Package the optional Lean reference checker archive
+        run: blood run integration/build.blood -- --dist-lean
+      - name: Verify the optional Lean archive offline
+        env:
+          OATH_LEAN_ARCHIVE: ${{ steps.tag.outputs.archive }}
+        run: |
+          cd build || exit 1
+          sha256sum -c "$OATH_LEAN_ARCHIVE.sha256"
+          tar -xzf "$OATH_LEAN_ARCHIVE"
+          cd bloath-lean || exit 1
+          test -x bin/oath-replay
+          test -f LICENSE
+          test -f README.md
+          rc=0
+          out=$(env -i PATH=/nonexistent bin/oath-replay 2>&1) || rc=$?
+          test "$rc" -eq 2
+          grep -q "Usage: oath-replay" <<< "$out"
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: release-lean
+          path: |
+            build/${{ steps.tag.outputs.archive }}
+            build/${{ steps.tag.outputs.archive }}.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
   publish:
-    needs: build
+    needs: [build, build-lean]
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -113,31 +184,41 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release
-      - name: Publish the verified archive and checksum
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-lean
+      - name: Publish the verified archives and checksums
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ARCHIVE: ${{ needs.build.outputs.archive }}
+          LEAN_ARCHIVE: ${{ needs.build-lean.outputs.archive }}
           COMMIT: ${{ needs.build.outputs.commit }}
         run: |
           TAG=$GITHUB_REF_NAME
           VERSION=${TAG#v}
           sha256sum "$ARCHIVE" | diff -u "$ARCHIVE.sha256" -
+          sha256sum "$LEAN_ARCHIVE" | diff -u "$LEAN_ARCHIVE.sha256" -
           read -r digest _ < "$ARCHIVE.sha256"
+          read -r lean_digest _ < "$LEAN_ARCHIVE.sha256"
           repo="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
           current=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG" --jq .sha)
           if [[ "$current" != "$COMMIT" ]]; then
             echo "::error::Release tag no longer points to the verified commit"
             exit 1
           fi
-          gh release create "$TAG" "$ARCHIVE" "$ARCHIVE.sha256" --repo "$GITHUB_REPOSITORY" \
+          gh release create "$TAG" "$ARCHIVE" "$ARCHIVE.sha256" "$LEAN_ARCHIVE" "$LEAN_ARCHIVE.sha256" \
+            --repo "$GITHUB_REPOSITORY" \
             --verify-tag --title "Bloath $VERSION" --notes-file - <<EOF
           > [!WARNING]
           > Bloath is experimental pre-alpha software. Review the specification and trust boundaries before relying on a result.
 
           Linux x86-64 build of [$COMMIT]($repo/commit/$COMMIT) with [Blood $BLOOD_VERSION](https://github.com/anomalyco/blood/releases/tag/v$BLOOD_VERSION).
+          The default archive ships pure-Blood \`bin/bloath\` and \`bin/bloath-e2ev\` with no Lean dependency.
+          The optional Lean archive ships \`bin/oath-replay\` for independent cross-checking via \`OATH_REPLAY=.../bin/oath-replay\`.
           [Workflow run]($repo/actions/runs/$GITHUB_RUN_ID) · [Verification report]($repo/blob/$COMMIT/docs/PROGRESS.md) · [Offline checks]($repo/blob/$COMMIT/docs/OFFLINE.md)
 
           SHA-256:
 
               $digest  $ARCHIVE
+              $lean_digest  $LEAN_ARCHIVE
           EOF
