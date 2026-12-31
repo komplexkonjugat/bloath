@@ -1,4 +1,4 @@
-# Which Blood programs can I verify with BlOath 0.8.0?
+# Which Blood programs can I verify with Bloath 0.8.0?
 
 Start with the row closest to your function. Each row describes a combination
 exercised by the linked verifier on Blood 0.0.28 (BIR v33, `oath-bir-v4`).
@@ -64,7 +64,7 @@ An exact function name takes precedence. You can omit the
 namespace for a unique function or method: `Meter.twice` can select
 `app.Meter.twice`. If two namespaces match, give the full name.
 
-BlOath reads the workspace to discover declarations and detect edits.
+Bloath reads the workspace to discover declarations and detect edits.
 It resolves each selected function's package, namespace and name before
 asking Blood to link that function with the helpers it calls. The compiler
 gets the selected definitions as roots (`Qv2Roots.Defs`) and links only
@@ -95,7 +95,7 @@ on other declarations and on members of an `impl`, `trait`, `layer`,
 `service` or `extern service`. The diagnostic names the declaration
 or the member and its container.
 
-BlOath's [embedded compiler](../integration/blood-0.0.28.patch)
+Bloath's [embedded compiler](../integration/blood-0.0.28.patch)
 recognizes `@oath`. For a package you also build with stock Blood, leave
 the function unmarked and give its qualified name after the path.
 
@@ -130,7 +130,7 @@ binds it and its imports before consulting the evidence cache. Changing
 the proof cannot silently reuse the previous result. `--budget 0`
 disables proof search and leaves all checking in place.
 
-BlOath can reuse [compiler queries](../oath/query_db.blood) in an
+Bloath can reuse [compiler queries](../oath/query_db.blood) in an
 isolated database under
 `v1/bloath` in `BLOOD_CACHE_DIR` or Blood's default user cache.
 Each invocation reads the current sources and dependencies into a private
@@ -190,7 +190,7 @@ for one batch. `build --opt 3` instead selects the compiler optimization level.
 `build` requires a complete proof for each reachable `@oath` function
 and each function pinned in `oath.lock`. A missing pin target stops the
 build. Only these entries and the helpers they call, directly or indirectly,
-qualify for proof-directed optimization. BlOath leaves all other
+qualify for proof-directed optimization. Bloath leaves all other
 functions to stock Blood, with no safety analysis, `--explain` lines or
 changes to BIR or LLVM IR. With no entries, `--explain` reports
 `0 verified, 0 optimized in LLVM IR`. The flag changes only the report.
@@ -260,7 +260,7 @@ read-only inspection. The guarded blocks stay checked.
 
 In a multi-package program, a diagnostic can come directly from Blood's
 checked unit when the function contains unmodeled operations and has no
-candidate proof. For a function that needs a service provider, BlOath
+candidate proof. For a function that needs a service provider, Bloath
 can also inspect a unique specialization called directly by the package's
 `main`. These diagnostics return `UNKNOWN` with no linked BIR digest.
 Every positive result still requires a linked program and a proof check.
@@ -375,7 +375,7 @@ It checks the entry, every transfer and every incoming edge, including
 backedges. Blood already infers this simple bound. An independent proof
 is reported as `inferred` and counts as zero additional edits.
 `stock_only` lists element accesses whose bounds Blood inferred but
-BlOath could not independently prove. For example, an inferred read
+Bloath could not independently prove. For example, an inferred read
 of a `Vec<f32>` element appears in `stock_only` and in `open_sites` at
 the same coordinates. Its element type remains unsupported.
 Changing `<` to `<=` permits `i == xs.len` and leaves the access open.

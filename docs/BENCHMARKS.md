@@ -1,6 +1,6 @@
-# BlOath 0.8.0: benchmark history
+# Bloath 0.8.0: benchmark history
 
-We measured BlOath 0.8.0 with Blood 0.0.28 and BIR v33.
+We measured Bloath 0.8.0 with Blood 0.0.28 and BIR v33.
 See the [verification report](PROGRESS.md#tested) for current checks.
 
 <a id="repeatable-costs"></a>
@@ -149,7 +149,7 @@ The arrows show the change within each batch.
 | [#70](https://github.com/komplexkonjugat/bloath/pull/70) | 2 → 2 | 57 → 53 | `structs.total` gained a loop index proof but still needs two overflow proofs. `invoice.wrap` now reports the range of `text[para_start..i]`. |
 
 **Seven functions had safety proofs before their batch and ten after.**
-Nine of the ten were guard-free. In `jxl.jxt_icc_is_cmyk`, BlOath
+Nine of the ten were guard-free. In `jxl.jxt_icc_is_cmyk`, Bloath
 independently proved four index bounds that Blood had already inferred.
 No additional executable checks were removed. The other 50 results were
 `UNKNOWN`, including six unsupported member declarations and one project

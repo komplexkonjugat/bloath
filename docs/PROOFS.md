@@ -1,6 +1,6 @@
 # Writing and checking mathematical proofs
 
-Build [BlOath](../README.md#get-started) and put `build/bin` on `PATH`.
+Build [Bloath](../README.md#get-started) and put `build/bin` on `PATH`.
 From the repository root, try:
 
 ```sh
@@ -629,7 +629,7 @@ root to copy the names from your build and check all four proofs:
 ```
 
 `--proof` takes one UTF-8 `.proof` file for one selected `prove` target.
-You can name the target or let BlOath discover a single `@oath`
+You can name the target or let Bloath discover a single `@oath`
 function. The flag bypasses cache reads and automatic proof and
 counterexample search. A missing, unfinished or mismatched proof gives
 `UNKNOWN`. The verifier checks the attachment against the linked program

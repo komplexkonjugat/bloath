@@ -1,4 +1,4 @@
-# BlOath 0.8.0: verification report
+# Bloath 0.8.0: verification report
 
 For a supported export, [final-binary Replay](#final-binary-replay) checks
 the translation from selected Blood source through compiled instructions
@@ -12,7 +12,7 @@ The proof covers all 10,000,001 permitted inputs. A project build removes
 both bounds checks on reads and the overflow check on the count. The
 entry guard still rejects larger inputs. See the [emitted code](BENCHMARKS.md#proof-directed-optimization).
 
-BlOath targets [Blood 0.0.28](https://github.com/anomalyco/blood/tree/v0.0.28),
+Bloath targets [Blood 0.0.28](https://github.com/anomalyco/blood/tree/v0.0.28),
 revision `c3b7430d145ebedb7248e0b92a86780d14c8c211`. The compiled Blood
 intermediate representation is [BIR v33](https://github.com/anomalyco/blood/blob/v0.0.28/compiler/bir/bir.blood#L1-L4).
 The verification model remains `oath-bir-v4` and `CACHE_FORMAT` remains 47.
@@ -87,7 +87,7 @@ same LLVM module. The Proof Kernel and checking limits are unchanged.
 
 For WebAssembly, Blood can replace the sieve's array length test with
 a jump. Both sides of the comparison are the same integer literal.
-Before accepting the [pruned unit](../oath/opt_prune.blood), BlOath
+Before accepting the [pruned unit](../oath/opt_prune.blood), Bloath
 checks every incoming edge to the empty bounds trap, reconstructs the
 complete unit and its digest, and checks the edits again at the new
 byte offsets. The entry guard still depends on the caller's input.
@@ -115,7 +115,7 @@ when a function remains `UNKNOWN`.
   prove the index bound using that slice's current length.
 - **[Vectors](../oath/safety_borrow.blood).** Reading a nested `Vec` length
   such as `track.weights.len()` preserves other bounds without establishing
-  a bound on a different vector. BlOath can independently prove an
+  a bound on a different vector. Bloath can independently prove an
   index already inferred by Blood for a borrow from `Vec<str>` or
   `Vec<Row>`, where `Row` is an ordinary record containing only scalar,
   Boolean or string fields. The proof makes no edit and supplies no facts
@@ -133,7 +133,7 @@ to compare a proved vector index with a string slice that stays open.
 
 ### 0.7.2: Compiler update
 
-BlOath 0.7.2 updated the embedded compiler to Blood 0.0.25.
+Bloath 0.7.2 updated the embedded compiler to Blood 0.0.25.
 
 ### 0.7.1: Project builds and safety checks
 
@@ -437,7 +437,7 @@ are recorded with the measurements.
 | Check | Result |
 |---|---|
 | Local archive | With `bin/oath-replay` bundled alongside `bin/bloath`, the archive contains 502 entries and 475 regular files. The [three checksum lists](#reproduction) cover the mathematical and linked proof files. |
-| [Blood workflow](../integration/verify.blood) | Six BlOath packages, **116 VM** tests and **514 native** tests. The workflow requires zero lint findings and rejects cached, skipped, refused or omitted tests. It checks work and size for 56 proof benchmark and 56 Replay samples. |
+| [Blood workflow](../integration/verify.blood) | Six Bloath packages, **116 VM** tests and **514 native** tests. The workflow requires zero lint findings and rejects cached, skipped, refused or omitted tests. It checks work and size for 56 proof benchmark and 56 Replay samples. |
 | Live integration | Set `OATH_REPLAY` to the independent checker to exercise the live targets. The 129 integration tests include [9 translation tests](../integration/translation_tests.blood) and [4 acceptance tests](../integration/acceptance_tests.blood). |
 | Offline source Replay | All 38 packaged JSON reports matched byte for byte with `PATH=/nonexistent`: 31 `PROVED` and 7 `REFUTED`. |
 | [Standalone Check](../lean/Verify.lean) | The independent Lean reference checker accepted 24 modules and 35 graphs, refused each at zero fuel and rejected requests above the limits. The Blood and Lean CLIs agreed on **1,975 pairs**, including mutations with recomputed checksums. |
@@ -661,7 +661,7 @@ contains 168 proofs and occupies 40,790 bytes.
 Keep the [executable and sealed standard library](../oath/compiler.blood#L68-L109)
 together. The verifier [checks the project's toolchain pin](../oath/selection.blood)
 before proof reuse. Blood's workspace database under `BLOOD_CACHE_DIR`
-is separate from this store and from the BlOath evidence cache
+is separate from this store and from the Bloath evidence cache
 selected with `--cache`.
 
 A cache hit reuses the candidate proof

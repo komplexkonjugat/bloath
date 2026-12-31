@@ -3,7 +3,7 @@
 What would go wrong if `example.midpoint_u32` returned `lo` instead of
 the average? It would still return an index inside every nonempty range.
 Checking only that weaker promise would miss the bug. For the complete
-[ordered mean contract](#ordered-mean-contract), BlOath checks both
+[ordered mean contract](#ordered-mean-contract), Bloath checks both
 the linked contract branches and the mathematical `Mean` predicate.
 The consumer can also choose an external
 [oath that pins the domain and result function](OATHS.md). Both modes reconstruct
@@ -55,7 +55,7 @@ with the published dumps for both midpoints and `first`. The
    decoded program, select the [consumer policy](../oath/policy.blood),
    [translate ordinary entry clauses](../oath/contract.blood) and
    [construct the obligations](../oath/bridge.blood). In contract mode the `oath.subject.v2`
-   binding covers the BlOath and Blood versions, Blood revision, compiler
+   binding covers the Bloath and Blood versions, Blood revision, compiler
    image, model `oath-bir-v4`, checker, the five scalar library pins, standard store,
    empty axiom list, selected target, linked definition identities and text,
    and digest of the linked envelope. The goal includes the instructions'
@@ -98,7 +98,7 @@ reads the same three [slot tags](https://github.com/anomalyco/blood/blob/v0.0.28
 in declarations and frame plans. It rejects the removed `CellDrop` tag
 and still accepts `Static` in register ownership. Blood uses [run-length encoding](https://github.com/anomalyco/blood/blob/v0.0.28/compiler/bir/types.blood#L992-L1062)
 for ownership states at block entry and [bounds their expansion](https://github.com/anomalyco/blood/blob/v0.0.28/compiler/bir/bir.blood#L270-L301)
-when decoding. BlOath hashes the entire envelope and derives the program
+when decoding. Bloath hashes the entire envelope and derives the program
 from the decoded functions. The [mutation fixtures](../oath/bridge_tests.blood)
 read each frame to its end, preserve the ownership annotations, update
 the return annotation when the register changes and decode the rebuilt

@@ -1,4 +1,4 @@
-# Pinned oaths and proof-directed optimization in BlOath 0.8.0
+# Pinned oaths and proof-directed optimization in Bloath 0.8.0
 
 Start with trial division, replace it with a bit-packed sieve, then
 remove both read bounds checks and a checked addition. The promise stays the same:
@@ -22,7 +22,7 @@ specific patterns directly from `@oath`, including the straight-line
 [first-true scan](../examples/first.blood) over eight Booleans.
 Loops with input-dependent bounds and rewrites like this sieve use
 proofs written by a person or coding agent in
-[BlOath's proof language](PROOFS.md). All proof sources are untrusted.
+[Bloath's proof language](PROOFS.md). All proof sources are untrusted.
 
 Put `bloath` on `PATH` using the [build or archive](../README.md#get-started).
 Run the commands below from [`release-examples/`](../release-examples/).
@@ -56,11 +56,11 @@ For each `t` starting at 2, try divisors through its square root. If
 `d * d > t`, the search exhausted the possible small divisors and `t`
 is prime. The order of the tests includes perfect squares.
 
-`@oath` marks the verification target. BlOath discovers the marker
+`@oath` marks the verification target. Bloath discovers the marker
 and supplies the function to Blood's front end. `requires` is Blood's
 native entry contract. The unsigned argument supplies the lower bound,
 and `n <= 10_000_000` supplies the upper bound. Blood checks the
-precondition at runtime. BlOath reads the written bounds and checks
+precondition at runtime. Bloath reads the written bounds and checks
 that the compiled entry enforces them.
 
 ## 2. Review and pin the oath
@@ -143,7 +143,7 @@ caller passes a larger `u32`.
 bloath goals prime
 ```
 
-BlOath links both functions, translates their control flow into
+Bloath links both functions, translates their control flow into
 dependent type theory and prints an `import loops` template of the form
 `theorem entry(...) -> ... { ? }`. The `?` marks the term to supply.
 The [generated goal](../oath/reference_graph.blood) requires **both**
@@ -223,7 +223,7 @@ entire graph from the fixed signature, including imported lemmas.
 bloath prove prime --explain-opt
 ```
 
-BlOath recompiles the snapshot and compares its signature and oath hash with the lock.
+Bloath recompiles the snapshot and compares its signature and oath hash with the lock.
 It checks the proof against both linked programs and uses `blood.eval`
 to confirm normal, equal returns on the admission witness, `n = 0`.
 Here are the relevant lines:
@@ -283,7 +283,7 @@ existing output intact.
 `build` starts at every function pinned in `oath.lock` and every `@oath`
 function reachable in the selected build. It follows calls from those
 entries through every level of helpers. Callers and siblings outside
-that set receive stock Blood compilation. BlOath skips safety analysis
+that set receive stock Blood compilation. Bloath skips safety analysis
 and BIR and LLVM edits for them, and `--explain` omits them.
 
 Each entry requires a complete proof. An unmarked, unpinned helper can
@@ -363,7 +363,7 @@ unit against the linked program, reconstructs the reference, coverage
 and proof, reruns `oath.core` and admission, and validates the edit
 again at the target's offsets. Blood's stock verifier checks annotations
 using its own inference rules. It must accept the original and refuse
-the candidate at precisely the new annotation. BlOath checks the
+the candidate at precisely the new annotation. Bloath checks the
 kind, block, instruction and origin of that refusal.
 
 The [emitter](../oath/opt_emit.blood) uses Blood's `emit_fn_unit_in_shard`
