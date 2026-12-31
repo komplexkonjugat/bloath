@@ -27,8 +27,10 @@ theorem bits_value (h : n ≤ k) : magnitude (bits k n) = n := by
     rw [bits]
     split
     · subst n; rfl
-    · simp only [magnitude,ih (show n/2 ≤ k by omega),Bool.toNat]
-      cases v : (n%2 == 1) <;> simp at v ⊢ <;> omega
+    · have low : (n%2 == 1).toNat = n%2 := by
+        rcases Nat.mod_two_eq_zero_or_one n with e | e <;> rw [e] <;> rfl
+      simp only [magnitude,ih (show n/2 ≤ k by omega),low]
+      omega
 
 def compact (n : Nat) := if n ≤ 64 then numeral n else digits (bits n n)
 

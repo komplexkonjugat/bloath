@@ -244,10 +244,8 @@ theorem guarded_rem (a : Denotes D x n) (b : Denotes D y d) :
 
 theorem fits (a : Denotes D x n) (w : Denotes D width bits) :
     Truth D (lessEq x (glob 45 ⋆ width)) (decide (n < 2 ^ bits)) := by
-  have e : (n ≤ 2 ^ bits - 1) = (n < 2 ^ bits) := by
-    have := Nat.two_pow_pos bits
-    apply propext
-    omega
+  have e : (n ≤ 2 ^ bits - 1) = (n < 2 ^ bits) :=
+    propext (Nat.le_sub_one_iff_lt (Nat.two_pow_pos bits))
   simpa only [e] using L.le a (L.capacity w)
 
 theorem fits_intro (h : n < 2^bits) :

@@ -8,10 +8,10 @@ import Oath.SHA256
    argument uses the actual declarations at the selected occurrences. -/
 namespace Oath.BIR.Pin
 open Public
+set_option backward.match.sparseCases false
 
 def hex (b : ByteArray) : String :=
-  let digits := "0123456789abcdef".toList
-  String.ofList (b.data.toList.flatMap fun x => [digits[x.toNat / 16]!,digits[x.toNat % 16]!])
+  String.ofList (b.data.toList.flatMap fun x => [(x.toNat / 16).digitChar,(x.toNat % 16).digitChar])
 
 private def uint (out : ByteArray) (i : Nat) : ByteArray := Id.run do
   let mut n := i
