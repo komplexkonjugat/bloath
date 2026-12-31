@@ -3,6 +3,14 @@
 namespace oath.proof
 
 pub struct Imports { name: str, deps: Vec<u64> = [] }
+
+// Linked proofs already see the flattened, consumer-supplied closure of
+// machine. Installing a second copy would give + and * different slots.
+pub fn machine_part(name: str) -> bool {
+    name is "addition" | "logic" | "order" | "capacity" | "halves" | "unsigned" |
+        "run" | "bridge" | "bits" | "product" | "digits" | "euclidean" | "polynomial"
+}
+
 pub struct GraphCandidate {
     graph: Vec<oath.core.Segment> = []
     locations: Vec<Position> = []

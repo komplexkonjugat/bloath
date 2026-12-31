@@ -1,0 +1,67 @@
+import loops
+
+// A guarded back edge. The client supplies the invariant, arithmetic
+// guards, transition and exit proof. The measure is erased from the run.
+def guarded_step(A: Type, test: A -> Bool, safe: A -> Bool, next: A -> A, exit: A -> Run,
+                 s: A, more: A -> Run) -> Run {
+    branch(test(s),guard(safe(s),more(next(s))),exit(s))
+}
+theorem invariant(A: Type, I: A -> Type, V: A -> Nat, P: Nat -> Type,
+                  test: A -> Bool, safe: A -> Bool, next: A -> A, exit: A -> Run,
+                  keep: forall(s: A) -> I(s) -> Holds(test(s)) -> And(Holds(safe(s)),I(next(s))),
+                  drop: forall(s: A) -> I(s) -> Holds(test(s)) -> Lt(V(next(s)),V(s)),
+                  finish: forall(s: A) -> I(s) -> Fails(test(s)) -> Returns(P,exit(s))) ->
+    Progress(A,I,V,P,guarded_step(A,test,safe,next,exit)) {
+    fn(s,more,h,resume) => visit_branch(P,test(s),guard(safe(s),more(next(s))),exit(s),
+        fn(t) => let ok = keep(s,h,t);
+            visit_guard(P,safe(s),more(next(s)),fst(ok),resume(next(s),snd(ok),drop(s,h,t))),
+        finish(s,h))
+}
+
+// The distance to the limit also decreases on a final overshooting step.
+theorem sub_below(j: Nat) -> forall(n: Nat) -> Le(sub(n,j),n) {
+    induction j {
+        Zero => fn(n) => le_refl(n)
+        Succ(k,ih) => fn(n) => induction n {
+            Zero => refl
+            Succ(i,_) => raise(sub(i,k),i,ih(i))
+        }
+    }
+}
+theorem approach(i: Nat) -> forall(n: Nat, j: Nat) -> Lt(i,n) -> Lt(i,j) -> Lt(sub(n,j),sub(n,i)) {
+    induction i {
+        Zero => fn(n) => induction n {
+            Zero => fn(j,h,_) => void(Lt(sub(0,j),sub(0,0)),h)
+            Succ(a,_) => fn(j) => induction j {
+                Zero => fn(_,h) => void(Lt(sub(Succ(a),0),sub(Succ(a),0)),h)
+                Succ(b,_) => fn(_,_) => sub_below(b,a)
+            }
+        }
+        Succ(k,ih) => fn(n) => induction n {
+            Zero => fn(j,h,_) => void(Lt(sub(0,j),sub(0,Succ(k))),h)
+            Succ(a,_) => fn(j) => induction j {
+                Zero => fn(_,h) => void(Lt(sub(Succ(a),0),sub(Succ(a),Succ(k))),h)
+                Succ(b,_) => ih(a,b)
+            }
+        }
+    }
+}
+theorem counting(n: Nat, i: Nat, test: Lt(i,n)) -> Lt(sub(n,i+1),sub(n,i)) {
+    approach(i,n,i+1,test,rw(add_one(i),le_refl(Succ(i))))
+}
+theorem doubling(n: Nat, i: Nat, pos: Lt(0,i), test: Lt(i,n)) -> Lt(sub(n,i+i),sub(n,i)) {
+    approach(i,n,i+i,test,rewrite(add_one(i),fn(j) => Le(j,i+i),add_mono(i,1,i,pos)))
+}
+theorem dividing(n: Nat, d: Nat, pos: Lt(0,n), base: Lt(1,d)) -> Lt(quotient(n,d),n) {
+    let q = quotient(n,d);
+    let r = remainder(n,d);
+    let upper = rewrite(divmod_eq(n,d,weaken(1,d,base)),Le(d*q),le_add(d*q,r));
+    cases lt(0,q) {
+        True(t) =>
+            let strict = trans(mul_comm(q,1),one_mul(q));
+            let more: Lt(q,d*q) = rewrite(strict,fn(x) => Lt(x,d*q),
+                rewrite(mul_comm(q,d),Lt(q*1),times_strict(q,1,d,t,base)));
+            le_trans(Succ(q),d*q,n,more,upper)
+        False(f) => le_trans(Succ(q),1,n,not_lt(0,q,f),pos)
+    }
+}

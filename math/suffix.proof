@@ -1,0 +1,72 @@
+import radix
+
+// Each output bit sees an interval of k input bits starting at that
+// position. A zero beyond the interval makes its answer conclusive.
+def Window(w: Nat, x: Nat, k: Nat, y: Nat) -> Type {
+    And(Fits(w,y),forall(i: Nat) ->
+        And(shr(x,i) == 0 -> Fails(bit_at(i,y)),
+            shr(x,i+k) == 0 -> Fails(bit_at(i,y)) -> shr(x,i) == 0))
+}
+theorem low_clear(n: Nat, upper: shr(n,1) == 0, off: Fails(low(n))) -> n == 0 {
+    let split = trans(digit_value(n,quotient(n,2)),divmod_eq(n,2,refl));
+    trans(symm(split),cong(fn(b: Bool) => digit(b,quotient(n,2)),off),cong(bit0,upper))
+}
+theorem single_window(w: Nat, x: Nat, h: Fits(w,x)) -> Window(w,x,1,x) {
+    pair(h,fn(i) => pair(
+        fn(z) => trans(symm(low_shift(i,x)),cong(low,z)),
+        fn(t,f) => low_clear(shr(x,i),trans(symm(shr_add(x,i,1)),t),trans(low_shift(i,x),f))))
+}
+theorem shr_later(n: Nat, a: Nat, b: Nat, h: Le(a,b), z: shr(n,a) == 0) -> shr(n,b) == 0 {
+    let d = sub(b,a);
+    trans(cong(shr(n),symm(restore(a,b,h))),shr_add(n,a,d),cong(fn(t: Nat) => shr(t,d),z))
+}
+theorem or_clear(a: Bool, b: Bool, h: Fails(either_bit(a,b))) -> And(Fails(a),Fails(b)) {
+    cases b {
+        True(t) => void(And(Fails(a),Fails(b)),clash(either_bit(a,b),rw(t,refl),h))
+        False(f) => pair(trans(symm(cong(either_bit(a),f)),h),f)
+    }
+}
+def shift_or(w: Nat, j: Nat, y: Nat) -> Nat { bor(w,y,shr(y,j)) }
+theorem or_bit(w: Nat, i: Nat, j: Nat, y: Nat, h: Lt(i,w)) ->
+    bit_at(i,shift_or(w,j,y)) == either_bit(bit_at(i,y),bit_at(i+j,y)) {
+    trans(zip_bit(either_bit,w,y,shr(y,j),i,h),
+        cong(either_bit(bit_at(i,y)),trans(bit_shift(i,y,j),cong(fn(n: Nat) => bit_at(n,y),add_comm(j,i)))))
+}
+// Any step no wider than the current window leaves no gap.
+theorem extend_window(w: Nat, x: Nat, k: Nat, j: Nat, y: Nat, fit: Fits(w,x),
+                      h: Window(w,x,k,y), step: Le(j,k)) -> Window(w,x,k+j,shift_or(w,j,y)) {
+    let r = shift_or(w,j,y);
+    let bound = bound_fits(w,r,zip_bound(either_bit,w,y,shr(y,j)));
+    pair(bound,fn(i) => cases lt(i,w) {
+        True(t) =>
+            let a = snd(h)(i);
+            let b = snd(h)(i+j);
+            let eq = or_bit(w,i,j,y,t);
+            let end = trans(add_assoc(i,j,k),cong(add(i),add_comm(j,k)));
+            pair(fn(z) => trans(eq,cong(either_bit(bit_at(i,y)),
+                        fst(b)(shr_later(x,i,i+j,le_add(i,j),z))),fst(a)(z)),
+                fn(tail,off) =>
+                    let p = or_clear(bit_at(i,y),bit_at(i+j,y),trans(symm(eq),off));
+                    let zero = snd(b)(trans(cong(shr(x),end),tail),snd(p));
+                    snd(a)(shr_later(x,i+j,i+k,add_mono(i,j,k,step),zero),fst(p)))
+        False(f) =>
+            let wide = not_lt(i,w,f);
+            pair(fn(_) => trans(symm(low_shift(i,r)),cong(low,shr_empty(w,r,i,bound,wide))),
+                 fn(_,_) => shr_empty(w,x,i,fit,wide))
+    })
+}
+def saturate(w: Nat, x: Nat, steps: Nat) -> Nat {
+    induction steps { Zero => x Succ(k,y) => shift_or(w,pow2(k),y) }
+}
+theorem doubled_window(w: Nat, x: Nat, fit: Fits(w,x), steps: Nat) ->
+    Window(w,x,pow2(steps),saturate(w,x,steps)) {
+    induction steps {
+        Zero => single_window(w,x,fit)
+        Succ(k,ih) => extend_window(w,x,pow2(k),pow2(k),saturate(w,x,k),fit,ih,le_refl(pow2(k)))
+    }
+}
+theorem suffix_closed(w: Nat, x: Nat, k: Nat, y: Nat, fit: Fits(w,x), h: Window(w,x,k,y), all: Le(w,k),
+                      i: Nat) -> And(shr(x,i) == 0 -> Fails(bit_at(i,y)),Fails(bit_at(i,y)) -> shr(x,i) == 0) {
+    let past = le_trans(w,k,i+k,all,le_add_left(i,k));
+    pair(fst(snd(h)(i)),snd(snd(h)(i))(shr_empty(w,x,i+k,fit,past)))
+}

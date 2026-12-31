@@ -1,5 +1,5 @@
-/// Deterministic, offline imports. A header `import arithmetic` refers to
-/// the sibling arithmetic.proof. No registry, search path, or build script.
+/// Deterministic, offline imports: fixed consumer entries, then project
+/// siblings, then the distribution's math library. No ambient search path.
 namespace oath.math
 
 struct Part {
@@ -13,6 +13,9 @@ struct Part {
 pub struct Sources {
     // Zero while visiting; otherwise one plus the DFS postorder index.
     files: Map<str, u64> = Map.new<str, u64>()
+    // Keep immutable library inputs out of the consumer's sibling snapshot.
+    installed: Map<str,u64> = Map.new()
+    library: Option<str> = .None
     parts: Vec<Part> = []
     texts: Vec<str> = []
     imports: Vec<oath.proof.Imports> = []
@@ -76,18 +79,48 @@ pub fn Sources.attach(mut s: Sources, path: str, first: str = "spec") needs { st
     }
 }
 
-priv fn Sources.visit(mut s: Sources, path: str, dag: bool, depth: u64, role: str = "") -> u64
+priv fn Sources.dependency(mut s: Sources, parent: str, name: str, dag: bool, depth: u64, installed: bool) -> u64
+    needs { std.sys.Fs } fails { oath.proof.Diagnostic }
+{
+    if s.fixed.get_cloned(name) is .Some(i) { return i }
+    let local = "$parent/$name.proof"
+    // A linked consumer alone may supply these roles, even transitively.
+    if s.fixed.contains("machine") && (name is "spec" | "loops" | "views" | "recursion") {
+        fail failure(local,"missing consumer import $name")
+    }
+    if !installed {
+        match (try std.sys.Fs.stat(local)) {
+            .Ok(_) => return s.visit(local,dag,depth)?
+            .Err(err) => if !(err.kind is .NotFound) { fail failure(local,"cannot inspect proof import") }
+        }
+    }
+    if oath.proof.machine_part(name) && s.fixed.get_cloned("machine") is .Some(i) { return i }
+    let digest = library_digest(name) ?? fail failure(local,"missing proof import `$name`")
+    if s.library is .None { s.library = library_root() }
+    let root = s.library ?? fail failure(local,"cannot locate the installed math library")
+    s.visit("$root/$name.proof",dag,depth,"",digest)?
+}
+
+priv fn Sources.visit(mut s: Sources, path: str, dag: bool, depth: u64, role: str = "", digest: str = "") -> u64
     needs { std.sys.Fs } fails { oath.proof.Diagnostic }
 {
     if dag && depth > oath.core.GRAPH_DEPTH { fail failure(path,"proof import depth exceeded") }
     let full = std.sys.Fs.resolve(path) ?? fail failure(path, "invalid source path")
-    if s.files.get_cloned(full) is .Some(done) {
+    let installed = digest != ""
+    if installed && full != path { fail failure(path,"expected a regular installed module") }
+    let previous = if installed { s.installed.get_cloned(full) } else { s.files.get_cloned(full) }
+    if previous is .Some(done) {
         if done == 0 { fail failure(path, "circular proof import") }
         return done-1
     }
-    if s.files.len() >= oath.proof.MAX_FILES || s.remaining == 0 { fail failure(path, "proof import limit exceeded") }
-    s.files.insert(full.clone(), 0)
+    if s.files.len()+s.installed.len() >= oath.proof.MAX_FILES || s.remaining == 0 {
+        fail failure(path, "proof import limit exceeded")
+    }
+    if installed { s.installed.insert(full.clone(),0) } else { s.files.insert(full.clone(),0) }
     let bytes = read(path, s.remaining)?
+    if installed && std.enc.hex_str(std.crypto.sha256(bytes.view_of())) != digest {
+        fail failure(path,"installed proof differs from the shipped library")
+    }
     let text = std.bytes.to_str(bytes.view_of()) ?? fail failure(path, "expected UTF-8 proof source")
     s.remaining -= text.len
     let parent = std.path.parent_in(std.path.host_flavor(), full) ?? fail failure(path, "missing parent directory")
@@ -96,6 +129,7 @@ priv fn Sources.visit(mut s: Sources, path: str, dag: bool, depth: u64, role: st
     let skipped = 0u64
     let header_lines = 0u64
     let deps: Vec<u64> = []
+    let names = Set.new<str>()
     while i < text.len {
         let start = i
         while i < text.len && text.byte(i) != 10 { i += 1 }
@@ -110,11 +144,17 @@ priv fn Sources.visit(mut s: Sources, path: str, dag: bool, depth: u64, role: st
         if dag {
             if s.edges == 0 { fail failure(path,"too many proof imports") }
             s.edges -= 1
+            if !names.insert(name.clone()) { fail failure(path,"duplicate direct import `$name`") }
+            if role == "spec" && deps.len() == 0 && !s.fixed.contains("views") && name != "machine" {
+                fail failure(path,"the specification must import machine first")
+            }
         }
-        let d = s.fixed.get_cloned(name) ?? s.visit("$parent/$name.proof",dag,depth+1)?
+        let d = s.dependency(parent,name,dag,depth+1,installed)?
         if dag {
-            if deps.contains(d) { fail failure(path,"duplicate direct import `$name`") }
-            deps.push(d)
+            if !deps.contains(d) { deps.push(d) }
+            else if s.fixed.get_cloned("machine") != .Some(d) || !(oath.proof.machine_part(name) || name == "machine") {
+                fail failure(path,"duplicate direct import `$name`")
+            }
         }
     }
     if dag {
@@ -131,7 +171,7 @@ priv fn Sources.visit(mut s: Sources, path: str, dag: bool, depth: u64, role: st
     s.line += 1
     for j in 0..rest.len { if rest.byte(j) == 10 { s.line += 1 } }
     s.texts.push(move rest)
-    s.files.insert(full.clone(), s.texts.len())
+    if installed { s.installed.insert(full.clone(),s.texts.len()) } else { s.files.insert(full.clone(),s.texts.len()) }
     s.texts.len()-1
 }
 

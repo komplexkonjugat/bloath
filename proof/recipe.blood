@@ -1,0 +1,132 @@
+/// Untrusted, backend-independent derivations. Names refer to ordinary
+/// library declarations. No instruction asserts a proposition or a type.
+namespace oath.proof
+
+enum Instruction {
+    Number(u64)
+    Literal(u64)
+    Boolean(bool)
+    Input(u64)
+    Refl(u32)
+    Use { name: str, args: Vec<u32> }
+}
+
+struct Recipe {
+    at: Position
+    limit: u64
+    steps: Vec<Instruction> = []
+    numbers: Map<u64,u32> = Map.new()
+}
+
+fn Recipe.put(mut d: Recipe, move step: Instruction) -> u32 fails { Diagnostic } {
+    let i = d.steps.len()
+    if i >= d.limit { fail problem(d.at,"limit","arithmetic certificate too large") }
+    d.steps.push(move step)
+    i.to_u32()
+}
+fn Recipe.use(mut d: Recipe, name: str, move args: Vec<u32>) -> u32 fails { Diagnostic } {
+    d.put(.Use { name: name.clone(), args: move args })?
+}
+fn Recipe.num(mut d: Recipe, n: u64) -> u32 fails { Diagnostic } {
+    if d.numbers.get_cloned(n) is .Some(i) { return i }
+    let i = d.put(.Number(n))?
+    d.numbers.insert(n,i)
+    i
+}
+fn Recipe.literal(mut d: Recipe, n: u64) -> u32 fails { Diagnostic } {
+    if n > 64 { return d.num(n)? }
+    d.put(.Literal(n))?
+}
+fn Recipe.increment(mut d: Recipe, n: u64) -> u32 fails { Diagnostic } {
+    if n == 0 { return d.put(.Refl(d.num(1)?))? }
+    let x = d.num(n/2)?
+    if n%2 == 0 { return d.use("digits.inc0",[x])? }
+    let y = d.num(n/2+1)?
+    let h = d.increment(n/2)?
+    d.use("digits.inc1",[x,y,h])?
+}
+
+// Each recursive call removes a digit. Callers establish that the exact
+// sum or product fits before proposing any intermediate values.
+fn Recipe.plus(mut d: Recipe, a: u64, b: u64, carry: u64 = 0) -> u32 fails { Diagnostic } {
+    if a == 0 || b == 0 {
+        let n = a+b
+        let x = d.num(n)?
+        if carry == 0 { return d.use(if a == 0 { "addition.zero_add" } else { "addition.add_zero" },[x])? }
+        let y = d.num(n+1)?
+        let h = d.increment(n)?
+        return d.use(if a == 0 { "digits.carry_left" } else { "digits.carry_right" },[x,y,h])?
+    }
+    let x = d.num(a/2)?
+    let y = d.num(b/2)?
+    let z = d.num((a+b+carry)/2)?
+    let h = d.plus(a/2,b/2,(a%2+b%2+carry)/2)?
+    let op = if carry == 0 { "sum" } else { "carry" }
+    d.use("digits.$op${a%2}${b%2}",[x,y,z,h])?
+}
+priv fn Recipe.times(mut d: Recipe, a: u64, b: u64) -> u32 fails { Diagnostic } {
+    let y = d.num(b)?
+    if a == 0 { return d.use("product.zero_mul",[y])? }
+    if a == 1 { return d.use("digits.product_top",[y])? }
+    let x = d.num(a/2)?
+    let p = (a/2)*b
+    let z = d.num(p)?
+    let h = d.times(a/2,b)?
+    if a%2 == 0 { return d.use("digits.product0",[x,y,z,h])? }
+    let w = d.num(a*b)?
+    let s = d.plus(b,p+p)?
+    d.use("digits.product1",[x,y,z,w,h,s])?
+}
+fn Recipe.product(mut d: Recipe, a: u64, b: u64) -> u32 fails { Diagnostic } {
+    if a <= b { return d.times(a,b)? }
+    let rev = d.times(b,a)?
+    d.use("digits.product_flip",[d.num(b)?,d.num(a)?,d.num(a*b)?,rev])?
+}
+fn Recipe.less(mut d: Recipe, a: u64, b: u64) -> u32 fails { Diagnostic } {
+    if a >= b { fail problem(d.at,"arithmetic","false comparison") }
+    let x = d.num(a/2)?
+    let y = d.num(b/2)?
+    if a == 0 && b%2 == 1 { return d.use("digits.pos1",[y])? }
+    if a/2 == b/2 { return d.use("digits.lt01_same",[x])? }
+    let h = d.less(a/2,b/2)?
+    if a == 0 { return d.use("digits.pos0",[y,h])? }
+    d.use("digits.lt${a%2}${b%2}",[x,y,h])?
+}
+fn Recipe.bound(mut d: Recipe, n: u64, k: u64) -> u32 fails { Diagnostic } {
+    if k > 64 || (k < 64 && (n >> k) != 0) { fail problem(d.at,"arithmetic","expected a < 2^k with k <= 64") }
+    if n == 0 { return d.use("digits.pow2_pos",[d.literal(k)?])? }
+    let w = d.literal(k-1)?
+    let x = d.num(n/2)?
+    let h = d.bound(n/2,k-1)?
+    d.use("digits.bound${n%2}",[w,x,h])?
+}
+fn Recipe.prove(mut d: Recipe, name: str, a: u64, b: u64) -> u32 fails { Diagnostic } {
+    let x = d.num(a)?
+    let y = d.num(b)?
+    let l = d.literal(a)?
+    let r = d.literal(b)?
+    let ax = d.put(.Refl(l))?
+    let by = d.put(.Refl(r))?
+    if name == "num_bound" {
+        let h = d.bound(a,b)?
+        return d.use("digits.digit_bound_at",[l,x,r,ax,h])?
+    }
+    if name == "num_lt" || name == "num_le" {
+        if a == b && name == "num_le" { return d.use("order.le_refl",[l])? }
+        let h = d.less(a,b)?
+        let lt = d.use("digits.digit_lt",[l,r,x,y,ax,by,h])?
+        if name == "num_lt" { return lt }
+        return d.use("order.weaken",[l,r,lt])?
+    }
+    let add = name == "num_add"
+    if (add && a > std.u64.MAX-b) || (!add && a != 0 && b > std.u64.MAX/a) {
+        fail problem(d.at,"arithmetic","result exceeds the compact literal range")
+    }
+    let c = if add { a+b } else { a*b }
+    let z = d.num(c)?
+    let out = d.literal(c)?
+    let cz = d.put(.Refl(out))?
+    let op = d.use(if add { "addition.add" } else { "product.mul" },[])?
+    let h = if add { d.plus(a,b)? } else { d.product(a,b)? }
+    d.use("digits.digit_eq",[op,l,r,out,x,y,z,ax,by,cz,h])?
+}

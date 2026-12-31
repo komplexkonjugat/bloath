@@ -1,0 +1,114 @@
+/// Binary witnesses for word operations. Widths count iterations; all
+/// data, including partial results, stay in radix two.
+namespace oath.proof
+
+fn mask(w: u64) -> u64 { if w == 64 { std.u64.MAX } else { (1u64 << w)-1 } }
+
+priv fn Recipe.low(mut d: Recipe, x: u64) -> u32 fails { Diagnostic } { d.put(.Boolean((x & 1) != 0))? }
+
+priv fn Recipe.form(mut d: Recipe, x: u64) -> u32 fails { Diagnostic } {
+    if x == 0 { return d.use("normalize.zero_form",[])? }
+    d.use(if x%2 == 0 { "normalize.even_form" } else { "normalize.odd_form" },[d.num(x/2)?])?
+}
+
+fn Recipe.zip(mut d: Recipe, name: str, w: u64, x: u64, y: u64) -> (u64,u32) fails { Diagnostic } {
+    let (op,bits,bridge) = match name {
+        "words.band" => ("logic.both",x & y,"normalize.and_at")
+        "words.bor" => ("words.either_bit",x | y,"normalize.or_at")
+        "normalize.bxor" => ("normalize.different",x ^ y,"normalize.xor_at")
+        _ => fail problem(d.at,"arithmetic","unsupported bit operation")
+    }
+    let z = bits & mask(w)
+    let f = d.use(op,[])?
+    let h = d.put(.Refl(d.num(0)?))?
+    for j in 0..w {
+        let i = w-1-j
+        let a = x >> i
+        let b = y >> i
+        let c = z >> i
+        let bit = d.low(c)?
+        h = d.use("normalize.zip_at",[f,d.literal(j)?,d.low(a)?,d.low(b)?,bit,
+            d.num(a/2)?,d.num(b/2)?,d.num(c/2)?,d.num(a)?,d.num(b)?,d.num(c)?,
+            d.form(a)?,d.form(b)?,d.form(c)?,d.use("normalize.bit_value",[bit])?,h])?
+    }
+    (z,d.use(bridge,[d.literal(w)?,d.num(x)?,d.num(y)?,d.num(z)?,h])?)
+}
+
+fn Recipe.radix(mut d: Recipe, w: u64, ones: bool) -> (u64,u32) fails { Diagnostic } {
+    if w > 64 || (!ones && w == 64) { fail problem(d.at,"arithmetic","radix value exceeds the literal range") }
+    let z = if ones { 0u64 } else { 1 }
+    let h = d.put(.Refl(d.num(z)?))?
+    let step = if ones { "normalize.mask_step" } else { "normalize.power_step" }
+    for i in 0..w {
+        h = d.use(step,[d.literal(i)?,d.num(z)?,h])?
+        z = z+z+(if ones { 1u64 } else { 0 })
+    }
+    (z,h)
+}
+
+fn Recipe.take_bits(mut d: Recipe, w: u64, x: u64) -> (u64,u32) fails { Diagnostic } {
+    let z = x & mask(w)
+    let h = d.use("normalize.take_zero",[d.num(if w == 64 { 0u64 } else { x >> w })?])?
+    for j in 0..w {
+        let i = w-1-j
+        let a = x >> i
+        let b = z >> i
+        h = d.use("normalize.take_at",[d.literal(j)?,d.low(a)?,d.num(a/2)?,d.num(b/2)?,
+            d.num(a)?,d.num(b)?,d.form(a)?,d.form(b)?,h])?
+    }
+    (z,h)
+}
+
+fn Recipe.right(mut d: Recipe, x: u64, k: u64) -> (u64,u32) fails { Diagnostic } {
+    let z = x >> k
+    let out = d.num(z)?
+    let h = d.use("radix.shr_zero",[out])?
+    for j in 0..k {
+        let a = x >> (k-1-j)
+        h = d.use("normalize.right_at",[d.literal(j)?,d.low(a)?,d.num(a/2)?,out,d.num(a)?,d.form(a)?,h])?
+    }
+    (z,h)
+}
+
+fn Recipe.left(mut d: Recipe, w: u64, x: u64, k: u64) -> (u64,u32) fails { Diagnostic } {
+    let (y,take) = d.take_bits(w-k,x)?
+    let (m,power) = d.radix(k,false)?
+    let z = y << k
+    let width = d.literal(w)?
+    let p = d.product(m,y)?
+    let h = d.use("normalize.left_at",[width,d.literal(k)?,d.literal(w-k)?,d.num(x)?,
+        d.num(m)?,d.num(y)?,d.num(z)?,d.put(.Refl(width))?,power,take,p])?
+    (z,h)
+}
+
+fn Recipe.arithmetic(mut d: Recipe, op: str, a: u64, b: u64) -> (u64,u32) fails { Diagnostic } {
+    let bad = problem(d.at,"arithmetic","result outside the unsigned literal range")
+    match op {
+        "addition.add" => {
+            if a > std.u64.MAX-b { fail bad }
+            (a+b,d.plus(a,b)?)
+        }
+        "product.mul" => {
+            if a != 0 && b > std.u64.MAX/a { fail bad }
+            (a*b,d.product(a,b)?)
+        }
+        "unsigned.sub" => {
+            if a < b { fail bad }
+            let h = d.plus(b,a-b)?
+            (a-b,d.use("normalize.difference",[d.num(a)?,d.num(b)?,d.num(a-b)?,h])?)
+        }
+        "unsigned.quotient" | "unsigned.remainder" => {
+            if b == 0 { fail problem(d.at,"arithmetic","zero divisor") }
+            let q = a/b
+            let r = a%b
+            let div = op == "unsigned.quotient"
+            let name = if div { "normalize.quotient_at" } else { "normalize.residue_at" }
+            let m = d.product(b,q)?
+            let h = d.plus(b*q,r)?
+            let l = d.less(r,b)?
+            let p = d.use(name,[d.num(a)?,d.num(b)?,d.num(q)?,d.num(r)?,d.num(b*q)?,m,h,l])?
+            (if div { q } else { r },p)
+        }
+        _ => fail problem(d.at,"arithmetic","unsupported arithmetic operation")
+    }
+}
