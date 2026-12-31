@@ -89,3 +89,39 @@ test "packed cuts, reordered strides, narrow extraction and cross-pair carries"
     let s = bv_sources("reduction",good)?
     check_bv(mut s,[good.replace("band(16,a,0x3333)+band(16,shr(a,2),0x3333)","band(16,a+shr(a,2),0x3333)")])?
 }
+
+@timeout(secs: 120)
+test "masked products reduce to Mersenne digit sums including partial top fields"
+    provide { std.sys.SystemFs }
+{
+    for (w,by,bits) in [(8u64,17u64,181u64),(16,257,22197)] {
+        let text = ""
+        for (k,d) in [(4u64,15u64),(5,31),(7,127)] {
+            let n = (w+k-1)/k
+            text = "$text theorem columns$k(x: Nat) ->
+                let z = x*$by;
+                remainder(band($w,z,$bits),$d) == remainder(digit_sum($n,masked_digits($k,z,$bits)),$d) { by_bv }\n"
+        }
+        let s = bv_sources("mersenne",text)?
+        check_bv(mut s,[text.replace(",31)",",30)")])?
+    }
+}
+
+@timeout(secs: 120)
+test "disjoint product copies cover each source bit exactly once"
+    provide { std.sys.SystemFs }
+{
+    for (by,bits,d) in [("0x8040201","0x111111011",15u64),("0x1008040201","0x10042108421",31),
+                        ("0x1010101010101","0x2040810204081",127)] {
+        let good = "theorem collect(x: Nat, h: Fits(8,x)) ->
+            remainder(band(64,x*$by,$bits),$d) == bit_count(x,0,8) { by_bv }"
+        let s = bv_sources("mersenne",good)?
+        let changes: Vec<str> = []
+        if d == 31 {
+            changes.push(good.replace(",31)",",15)"))
+            changes.push(good.replace(bits,"0x10042108420"))
+            changes.push(good.replace(by,"0x1008040281"))
+        }
+        check_bv(mut s,changes)?
+    }
+}

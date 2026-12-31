@@ -19,7 +19,7 @@ priv fn Recipe.stripe(mut d: Recipe, k: u64, n: u64, expected: u64) -> u32 fails
     h
 }
 
-priv fn Recipe.exact(mut d: Recipe, n: u64) -> u32 fails { Diagnostic } { d.put(.Refl(d.literal(n)?))? }
+fn Recipe.exact(mut d: Recipe, n: u64) -> u32 fails { Diagnostic } { d.put(.Refl(d.literal(n)?))? }
 
 // Each insertion exchanges two strides via add_four. Folding a sorted
 // sequence then joins equal adjacent ranges using bit_count_split.

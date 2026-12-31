@@ -83,9 +83,20 @@ theorem copy_above(x: Nat, c: Nat, k: Nat, q: Nat, i: Nat, j: Nat, v: Nat,
 theorem last_copy(x: Nat, j: Nat) -> weight(x*1,j) == weight(x,j) {
     cong(fn(t: Nat) => weight(t,j),mul_one(x))
 }
-theorem literal_join(k: Nat, r: Nat, q: Nat, a: Nat, u: Nat, c: Nat,
-                     radix: pow2(k) == r, p: r*q == u, sum: u+a == c) -> join(pow2(k),a,q) == c {
-    trans(cong(fn(t: Nat) => t*q+a,radix),cong(fn(t: Nat) => t+a,p),sum)
+theorem unused_bit(x: Nat, w: Nat, i: Nat, fit: Fits(w,x), past: Le(w,i)) -> weight(x,i) == 0 {
+    let e = trans(symm(low_shift(i,x)),cong(low,shr_empty(w,x,i,fit,past)));
+    choose_no(Nat,bit_at(i,x),1,0,e)
+}
+theorem copied_zero(z: Nat, i: Nat, v: Nat, h: weight(z,i) == v, e: v == 0) -> weight(z,i) == 0 {
+    trans(h,e)
+}
+theorem reverse_product(w: Nat, x: Nat, c: Nat, m: Nat, d: Nat, v: Nat,
+                        h: remainder(band(w,x*c,m),d) == v) -> remainder(band(w,c*x,m),d) == v {
+    trans(cong(fn(t: Nat) => remainder(band(w,t,m),d),mul_comm(c,x)),h)
+}
+theorem literal_join(k: Nat, r: Nat, q: Nat, a: Nat, u: Nat, c: Nat, b: Nat,
+                     radix: pow2(k) == r, p: r*q == u, low_eq: b == a, sum: u+a == c) -> join(pow2(k),b,q) == c {
+    combine(add,pow2(k)*q,b,u,a,c,trans(cong(fn(t: Nat) => t*q,radix),p),low_eq,sum)
 }
 
 // The scan accounts for every mask digit, including gaps. Matching a

@@ -103,7 +103,7 @@ priv fn Elab.saturation(mut e: Elab, at: Position, lhs: u32, args: Vec<u32>) -> 
     e.emit_recipe(d,h,inputs)?
 }
 
-priv fn Elab.bv_fit(mut e: Elab, y: u32, w: u64) -> u32 fails { Diagnostic, oath.core.Refusal } {
+fn Elab.bv_fit(mut e: Elab, y: u32, w: u64) -> u32 fails { Diagnostic, oath.core.Refusal } {
     for i in 0..e.locals.len() {
         let domain = e.k.context[e.locals.len()-1-i]
         if (try e.spine(domain)) is .Ok(op) && op.name == "unsigned.Fits" && op.args.len() == 2 &&
@@ -111,9 +111,14 @@ priv fn Elab.bv_fit(mut e: Elab, y: u32, w: u64) -> u32 fails { Diagnostic, oath
             return e.k.emit(.Var(i.to_u32()))?
         }
     }
-    if (try e.spine(y)) is .Ok(op) && op.args.len() == 2 && op.name == "words.narrow" &&
-        e.word_number(op.args[0]) == .Some(w) {
-        return e.lemma("words.narrow_fits",op.args)?
+    if (try e.spine(y)) is .Ok(op) {
+        if op.args.len() == 2 && op.name == "words.narrow" && e.word_number(op.args[0]) == .Some(w) {
+            return e.lemma("words.narrow_fits",op.args)?
+        }
+        if op.args.len() == 3 && op.name == "radix.slice_bits" && e.word_number(op.args[1]) == .Some(w) {
+            let high = e.lemma("words.shr",[op.args[2],op.args[0]])?
+            return e.lemma("words.narrow_fits",[op.args[1],high])?
+        }
     }
     if (try e.spine(y)) is .Ok(op) && op.args.len() == 3 && op.name == "words.bor" &&
         e.word_number(op.args[0]) == .Some(w) {
@@ -186,6 +191,9 @@ fn Elab.by_bv(mut e: Elab, tree: Syntax, at: Position, goal: Option<u32>, args: 
     let ty = goal ?? fail problem(at,"goal","`by_bv` needs an expected equality")
     let eq = e.family(at,ty,.Id,3)?
     let rhs = e.spine(eq[2])?
+    if (try e.spine(eq[1])) is .Ok(lhs) && lhs.name == "unsigned.remainder" {
+        return e.mersenne(tree,at,lhs,rhs,args)?
+    }
     if rhs.name == "suffix.saturate" && args.len() == 0 { return e.saturation(at,eq[1],rhs.args)? }
     e.count_fold(tree,at,eq[1],rhs,args)?
 }
