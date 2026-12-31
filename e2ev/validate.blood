@@ -24,8 +24,16 @@ pub struct Receipt {
 
 priv fn compare_pair(bir: [u8], artifact: [u8], symbol: str, route: Route) -> u64 fails { Refusal } {
     let s = decode_bir(bir)?
-    if s.symbol == "" || s.symbol != symbol { fail problem(bir, .Bir, s.export_at, "export mismatch") }
-    if s.platform != (if route == .Wasm32 { WEB } else { LINUX }) { fail problem(bir, .Bir, 5, "target mismatch") }
+    // The logical Option entry has no direct C ABI. Only a host Library
+    // subject with two u8 parameters can cross the explicit u16 adapter.
+    let adapted = s.output == OPTIONAL && s.symbol == "" && s.abi == 2 && s.platform == LINUX &&
+        symbol != "" && !symbol.contains(".") && s.name.ends_with(".$symbol")
+    if !adapted && (s.symbol == "" || s.symbol != symbol || s.output == OPTIONAL) {
+        fail problem(bir, .Bir, s.export_at, "export mismatch")
+    }
+    if !adapted && s.platform != (if route == .Wasm32 { WEB } else { LINUX }) {
+        fail problem(bir, .Bir, 5, "target mismatch")
+    }
     let g = new_dag()
     let source = source_meaning(mut g, s)?
     if route == .Wasm32 {

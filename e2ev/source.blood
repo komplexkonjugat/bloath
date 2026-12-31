@@ -65,10 +65,15 @@ priv fn source_step(mut g: Dag, mut frame: SourceState, s: Subject, row: Row) fa
     g.op = row.op
     let dst = row.dst
     if row.op == 35 {
+        if row.projection != 0 { fail stop(g, "write outside scalar slots") }
         frame.slots[dst] = defined(g, frame.regs[row.x])?
         return
     }
-    if row.op == 0 {
+    if row.op == 64 { frame.regs[dst] = defined(g, frame.slots[row.x])? }
+    else if row.op == 28 { frame.regs[dst] = option_value(g, frame, row)? }
+    else if row.op == 34 && row.projection != 0 {
+        frame.regs[dst] = projection(mut g, frame, s, row)?
+    } else if row.op is 0 | 1 {
         let width = s.regs[dst]
         frame.regs[dst] = literal(row.x, if width == 0 { 1 } else { width })
     } else if row.op is 34 | 37 {
@@ -96,10 +101,11 @@ priv fn source_step(mut g: Dag, mut frame: SourceState, s: Subject, row: Row) fa
 priv fn source_meaning(mut g: Dag, s: Subject) -> Meaning fails { Refusal } {
     let start = SourceState { slots: Vec.filled(s.slots.len(), Word { bits: [] }),
         regs: Vec.filled(s.regs.len(), Word { bits: [] }) }
-    start.slots[0] = argument(mut g, s.input)?
+    abi_inputs(mut g, mut start, s)?
     let work: Vec<SourceState> = [move start]
     let next: Vec<SourceState> = []
-    let result = Meaning { value: literal(0, s.output), edges: [], values: Map.new<Vec<u64>, bool>() }
+    let result = Meaning { value: literal(0, if s.output == OPTIONAL { 16 } else { s.output }),
+        edges: [], values: Map.new<Vec<u64>, bool>() }
     let visited = Vec.filled(s.blocks.len(), false)
     // Breadth first: discharge short exit paths while following a loop,
     // so the pending-state bound measures live alternatives.

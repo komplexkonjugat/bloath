@@ -1,14 +1,23 @@
-/// Linked BIR v33, single scalar function. There are no opaque rows,
+/// Linked BIR v33, one selected function. There are no opaque rows,
 /// skipped ownership payloads or producer-supplied expression trees.
 namespace e2ev
 
 priv const LINUX: str = "x86_64-unknown-linux-gnu"
 priv const WEB: str = "wasm32-unknown-unknown"
 
+// Plain unsigned scalars use their widths. Keep distinct type identities
+// for signed words and the supported aggregate layouts at every use.
+priv const I64: u64 = 65
+priv const VIEW: u64 = 66
+priv const ARRAY: u64 = 67
+priv const RECORD: u64 = 68
+priv const OPTIONAL: u64 = 69
+
 @derive(Copy)
 priv struct Row {
     at: u64, op: u64, dst: u64
     tag: u64 = 0, x: u64 = 0, y: u64 = 0
+    projection: u64 = 0, bounds: u64 = 0
 }
 
 priv struct Block {
@@ -22,6 +31,9 @@ pub struct Subject {
     export_at: u64
     input: u64, output: u64
     slots: Vec<u64>, regs: Vec<u64>, blocks: Vec<Block>
+    args: Vec<u64> = [], name: str = "", abi: u64 = 0
+    extent: u64 = 0, fields: u64 = 0, baked: Option<u64> = .None
+    signed: bool = false
 }
 
 priv fn optional_id(mut r: Reader, d: [u8]) fails { Refusal } {
@@ -71,10 +83,33 @@ priv fn counted(mut r: Reader, d: [u8], nr: u64, ns: u64) -> Vec<u64> fails { Re
     lengths
 }
 
-priv fn read_row(mut r: Reader, d: [u8], types: [u64], regs: [u64], slots: [u64]) -> Row fails { Refusal } {
+@derive(Copy, Eq)
+priv struct Place { slot: u64, kind: u64 = 0, index: u64 = 0, mode: u64 = 0, ty: u64 }
+
+priv fn place(mut r: Reader, d: [u8], types: [u64], s: Subject) -> Place fails { Refusal } {
+    let slot = bounded(mut r, d, s.slots.len())?
+    let base = s.slots[slot]
+    let p = Place { slot, ty: base }
+    if bounded(mut r, d, 2)? == 0 { return p }
+    p.kind = byte(mut r, d)?
+    p.index = uint(mut r, d)?
+    p.ty = types[bounded(mut r, d, types.len)?]
+    if p.kind == 1 {
+        require(r, d, base == RECORD && p.index < s.fields && p.ty == 64, "record projection")?
+    } else if p.kind == 2 {
+        require(r, d, (base == VIEW || base == ARRAY) && p.ty == 8 &&
+            p.index < s.regs.len() && s.regs[p.index] == 64, "byte projection")?
+        p.mode = bounded(mut r, d, 2)?
+    } else { fail problem(d, .Bir, r.at, "unsupported projection") }
+    p
+}
+
+priv fn read_row(mut r: Reader, d: [u8], types: [u64], s: Subject) -> Row fails { Refusal } {
+    let regs = s.regs.view_of()
     let owner = 0u64
     let destination = 0u64
     let source = 0u64
+    let owned = Place { slot: 0, ty: 0 }
     if bounded(mut r, d, 2)? == 1 {
         owner = byte(mut r, d)?
         require(r, d, owner >= 1 && owner <= 3, "unsupported ownership")?
@@ -82,8 +117,8 @@ priv fn read_row(mut r: Reader, d: [u8], types: [u64], regs: [u64], slots: [u64]
         want(mut r, d, 0)?
         if owner == 3 { source = bounded(mut r, d, regs.len)? }
         else {
-            source = bounded(mut r, d, slots.len)?
-            want(mut r, d, 0)?
+            owned = place(mut r, d, types, s)?
+            source = owned.slot
         }
     }
     optional_id(mut r, d)?
@@ -91,39 +126,74 @@ priv fn read_row(mut r: Reader, d: [u8], types: [u64], regs: [u64], slots: [u64]
     let op = byte(mut r, d)?
     let row = Row { at, op, dst: 0 }
     if op == 35 {
-        row.dst = bounded(mut r, d, slots.len)?
-        want(mut r, d, 0)?
+        let p = place(mut r, d, types, s)?
+        row.dst = p.slot
+        row.projection = p.kind
+        row.y = p.index
+        row.bounds = p.mode
         row.x = bounded(mut r, d, regs.len)?
-        require(r, d, owner == 0 && row.dst != 0 && slots[row.dst] == regs[row.x], "invalid store")?
+        require(r, d, owner == 0 && row.dst >= s.args.len() && p.ty == regs[row.x] &&
+            (p.kind == 0 || s.slots[p.slot] == ARRAY), "invalid store")?
     } else {
-        if !(op is 0 | 3 | 5 | 6 | 34 | 37) { fail problem(d, .Bir, at, "unsupported BIR opcode") }
+        if !(op is 0 | 1 | 3 | 5 | 6 | 26 | 28 | 34 | 37 | 64) { fail problem(d, .Bir, at, "unsupported BIR opcode") }
         row.dst = bounded(mut r, d, regs.len)?
         let width = regs[row.dst]
         if op is 34 | 37 | 3 {
             let expected = if op == 34 { 2u64 } else if op == 37 { 1u64 } else { 3u64 }
             require(r, d, owner == expected && destination == row.dst, "ownership destination")?
-            row.x = uint(mut r, d)?
-            require(r, d, row.x == source, "ownership source")?
-            if op == 34 { want(mut r, d, 0)? }
-            let from = if op == 3 { regs[source] } else { slots[source] }
-            require(r, d, width == from && !(op == 37 && source == 0), "copy type")?
+            if op == 34 {
+                let p = place(mut r, d, types, s)?
+                require(r, d, p == owned, "ownership projection")?
+                row.x = p.slot
+                row.projection = p.kind
+                row.y = p.index
+                row.bounds = p.mode
+            } else {
+                row.x = uint(mut r, d)?
+                require(r, d, row.x == source && owned.kind == 0, "ownership source")?
+            }
+            let from = if op == 3 { regs[source] } else { owned.ty }
+            require(r, d, width == from && !(op == 37 && source < s.args.len()), "copy type")?
         } else {
             require(r, d, owner == 0, "unexpected ownership")?
-            if op == 0 {
+            if op == 64 {
+                row.x = bounded(mut r, d, s.slots.len())?
+                want(mut r, d, 0)?
+                require(r, d, s.slots[row.x] == VIEW && width == 64, "slice length")?
+            } else if op == 26 {
+                let elem = types[bounded(mut r, d, types.len)?]
+                row.y = uint(mut r, d)?
+                row.x = bounded(mut r, d, regs.len)?
+                require(r, d, width == ARRAY && elem == 8 && regs[row.x] == 8 && row.y == s.extent, "array repeat")?
+            } else if op == 28 {
+                count_is(mut r, d, 1)?
+                row.tag = bounded(mut r, d, 2)?
+                count_is(mut r, d, row.tag)?
+                require(r, d, width == OPTIONAL, "option constructor")?
+                if row.tag == 1 {
+                    row.x = bounded(mut r, d, regs.len)?
+                    require(r, d, regs[row.x] == 8, "payload type")?
+                }
+            } else if op == 1 {
+                count_is(mut r, d, 2)?
+                require(r, d, width == 8, "constant type")?
+                row.x = s.baked ?? fail problem(d, .Bir, at, "missing constant")
+            } else if op == 0 {
                 if width == 0 { want(mut r, d, 0)? }
                 else if width == 1 {
                     want(mut r, d, 1)?
                     row.x = bounded(mut r, d, 2)?
                 } else {
                     want(mut r, d, 2)?
-                    let scalar = bounded(mut r, d, 4)?
-                    require(r, d, (8u64 << scalar) == width, "literal type")?
+                    let scalar = bounded(mut r, d, 8)?
+                    require(r, d, (scalar == 7 && width == I64) ||
+                        (scalar < 4 && (8u64 << scalar) == width), "literal type")?
                     row.x = leb(mut r, d, 64, false)?
-                    require(r, d, row.x <= mask(width), "literal width")?
+                    require(r, d, width == I64 || row.x <= mask(width), "literal width")?
                 }
             } else {
                 let ty = types[bounded(mut r, d, types.len)?]
-                require(r, d, ty >= 8, "expected unsigned integer")?
+                require(r, d, ty >= 8 && ty <= I64, "expected integer")?
                 if op == 6 {
                     let target = types[bounded(mut r, d, types.len)?]
                     require(r, d, target == width, "cast result type")?
@@ -132,8 +202,9 @@ priv fn read_row(mut r: Reader, d: [u8], types: [u64], regs: [u64], slots: [u64]
                 row.x = bounded(mut r, d, regs.len)?
                 require(r, d, regs[row.x] == ty, "operand width")?
                 if op == 6 {
-                    require(r, d, width >= 8 && ((row.tag == 1 && ty < width) ||
-                        (row.tag == 2 && ty > width) || (row.tag == 9 && ty == width)), "invalid cast")?
+                    require(r, d, width >= 8 && width <= I64 && ((row.tag == 1 && ty < width && ty < 64) ||
+                        (row.tag == 2 && ty > width && ty <= 64) || (row.tag == 9 &&
+                        (ty == width || (ty == I64 && width == 64)))), "invalid cast")?
                 } else {
                     row.y = bounded(mut r, d, regs.len)?
                     let tag = row.tag
@@ -155,7 +226,7 @@ priv fn read_block(mut r: Reader, d: [u8], types: [u64], s: Subject, nb: u64, n:
     let _ = text(mut r, d)?
     count_is(mut r, d, n)?
     let rows: Vec<Row> = []
-    for _ in 0..n { rows.push(read_row(mut r, d, types, s.regs, s.slots)?) }
+    for _ in 0..n { rows.push(read_row(mut r, d, types, s)?) }
     let at = r.at
     let exit = byte(mut r, d)?
     let b = Block { rows: move rows, at, exit }
@@ -196,7 +267,9 @@ priv fn read_effects(mut r: Reader, d: [u8], s: Subject) fails { Refusal } {
     count_is(mut r, d, s.slots.len())?
     zeros(mut r, d, s.slots.len())?
     count_is(mut r, d, s.regs.len())?
-    zeros(mut r, d, s.regs.len() + 4)?
+    zeros(mut r, d, s.regs.len())?
+    want(mut r, d, if s.input == VIEW { 2 } else { 0 })?
+    zeros(mut r, d, 3)?
     count_is(mut r, d, s.blocks.len())?
     for b in s.blocks {
         count_is(mut r, d, b.rows.len())?
@@ -222,20 +295,29 @@ priv fn body(mut r: Reader, d: [u8], types: [u64], mut s: Subject) fails { Refus
     zeros(mut r, d, ns * 2)?
     let lengths = counted(mut r, d, nr, ns)?
     zeros(mut r, d, 7)?
-    want(mut r, d, 1)?
-    let _ = text(mut r, d)?
-    want(mut r, d, 0)?
-    s.input = types[bounded(mut r, d, types.len)?]
-    want(mut r, d, 0)?
+    let argc = bounded(mut r, d, 3)?
+    require(r, d, argc > 0 && argc <= ns, "argument count")?
+    for j in 0..argc {
+        let _ = text(mut r, d)?
+        count_is(mut r, d, j)?
+        s.args.push(types[bounded(mut r, d, types.len)?])
+        want(mut r, d, 0)?
+    }
+    s.input = s.args[0]
     s.output = types[bounded(mut r, d, types.len)?]
-    require(r, d, s.input >= 8 && s.output >= 8, "non-integer ABI")?
+    require(r, d, (argc == 1 && s.input >= 8 && s.input <= I64 && s.output >= 8 && s.output <= I64) ||
+        (argc == 1 && s.input == VIEW && s.output == 1) ||
+        (argc == 2 && s.input == RECORD && s.args[1] == 1 && s.output == 8) ||
+        (argc == 2 && s.input == 8 && s.args[1] == 8 && s.output == OPTIONAL), "unsupported ABI")?
     count_is(mut r, d, ns)?
     for i in 0..ns {
         count_is(mut r, d, i)?
         let _ = text(mut r, d)?
         let width = types[bounded(mut r, d, types.len)?]
-        let kind = bounded(mut r, d, 3)?
-        require(r, d, (i == 0 && kind == 2 && width == s.input) || (i != 0 && kind != 2), "slot kind")?
+        let kind = bounded(mut r, d, 5)?
+        let expected = if width == RECORD || width == VIEW { 4u64 } else { 2u64 }
+        require(r, d, (i < argc && kind == expected && width == s.args[i]) ||
+            (i >= argc && kind < 2 && width != RECORD && width != VIEW), "slot kind")?
         optional_id(mut r, d)?
         zeros(mut r, d, 2)?
         s.slots.push(width)
@@ -249,6 +331,51 @@ priv fn body(mut r: Reader, d: [u8], types: [u64], mut s: Subject) fails { Refus
         s.blocks.push(move b)
     }
     read_effects(mut r, d, s)?
+}
+
+// The v33 Option<u8> layout has two variants and an explicit tag. The
+// optional byte constant is a pure baked initializer, never a call.
+priv fn option_layout(mut r: Reader, d: [u8], mut s: Subject, types: [u64]) fails { Refusal } {
+    require(r, d, types.len == 4 && types[0] == 0 && types[1] == 8 && types[2] == OPTIONAL && types[3] == 1,
+        "optional byte layout")?
+    want(mut r, d, 1)?
+    count_is(mut r, d, 2)?
+    want(mut r, d, 0)?
+    s.baked = .Some(bounded(mut r, d, 256)?)
+    zeros(mut r, d, 2)?
+    for k in [1u64,1,2] { want(mut r, d, k)? }
+    require(r, d, text(mut r, d)? == "None", "empty variant")?
+    zeros(mut r, d, 2)?
+    require(r, d, text(mut r, d)? == "Some", "active variant")?
+    want(mut r, d, 1)?
+    require(r, d, text(mut r, d)? == "value", "payload field")?
+    want(mut r, d, 1)?
+    // Field flags, variant flags, remaining empty tables, and the
+    // compiler's zero-argument, zero-instruction constant descriptor.
+    for k in [0u64,0,1,0,0,0,0,0,1,1,1,1,2,1,1,0,0,1,0,0,0,2,0,0,0,0,0,0,0,1,0,0,1,0] {
+        want(mut r, d, k)?
+    }
+    require(r, d, text(mut r, d)? == "baked", "constant initializer")?
+    for k in [0u64,4,8,0,0,0,0,0,0,0,0,0,255,0,0,1,1,0,0,1,0,0,1,2,1,0,1] {
+        want(mut r, d, k)?
+    }
+}
+
+priv fn record_layout(mut r: Reader, d: [u8], mut s: Subject, types: [u64]) fails { Refusal } {
+    for k in [0u64,1,1] { want(mut r, d, k)? }
+    s.fields = bounded(mut r, d, 9)?
+    require(r, d, s.fields > 0, "empty record")?
+    let names = Set.new<str>()
+    for _ in 0..s.fields {
+        let name = text(mut r, d)?
+        require(r, d, name != "" && names.insert(move name), "duplicate field")?
+        require(r, d, types[bounded(mut r, d, types.len)?] == 64, "expected u64 field")?
+        zeros(mut r, d, 2)?
+    }
+    count_is(mut r, d, s.fields)?
+    zeros(mut r, d, s.fields)?
+    // repr(C), no linear, interior-mutable, compact or custom ABI fields.
+    for k in [1u64,0,0,0,0,0,1,1,0,0,0,0,1,0,1] { want(mut r, d, k)? }
 }
 
 /// Read the exact binary subject emitted by prove or build --translation.
@@ -267,27 +394,57 @@ pub fn decode_bir(d: [u8]) -> Subject fails { Refusal } {
     let symbol = if strings == 2 { text(mut r, d)? } else { "" }
     let target = text(mut r, d)?
     require(r, d, target == platform && (strings == 1 || symbol != ""), "inconsistent string table")?
-    want(mut r, d, 1)?
-    want(mut r, d, 0)?
-    for _ in 0..4 { let _ = leb(mut r, d, 64, false)? }
-    let n = bounded(mut r, d, 7)?
+    let definitions = bounded(mut r, d, 4)?
+    for j in 0..definitions {
+        want(mut r, d, if j == 1 { 1 } else { 0 })?
+        for _ in 0..4 { let _ = leb(mut r, d, 64, false)? }
+    }
+    let s = Subject { platform: move platform, symbol: move symbol, export_at, abi,
+        input: 0, output: 0, slots: [], regs: [], blocks: [] }
+    let n = bounded(mut r, d, 10)?
     let types: Vec<u64> = []
     for _ in 0..n {
-        let kind = bounded(mut r, d, 3)?
-        let width = if kind == 2 { 8u64 << bounded(mut r, d, 4)? } else { kind }
+        let kind = bounded(mut r, d, 8)?
+        let width = kind
+        if kind == 2 {
+            let scalar = bounded(mut r, d, 8)?
+            require(r, d, scalar < 4 || scalar == 7, "unsupported scalar")?
+            if scalar == 7 { s.signed = true; width = I64 } else { width = 8u64 << scalar }
+        } else if kind is 3 | 4 {
+            count_is(mut r, d, 1)?
+            width = if kind == 3 { RECORD } else { OPTIONAL }
+        } else if kind is 6 | 7 {
+            require(r, d, types[bounded(mut r, d, types.len())?] == 8, "expected byte elements")?
+            width = if kind == 6 { ARRAY } else { VIEW }
+            if kind == 6 {
+                s.extent = bounded(mut r, d, 1048577)?
+                require(r, d, s.extent > 0, "empty fixed array")?
+            }
+        } else { require(r, d, kind <= 1, "unsupported type")? }
         for t in types { require(r, d, t != width, "duplicate type")? }
         types.push(width)
     }
-    zeros(mut r, d, 7)?
-    for v in [1u64, 0, 1] { want(mut r, d, v)? }
+    if definitions == 3 { option_layout(mut r, d, mut s, types)? }
+    else if definitions == 2 {
+        require(r, d, types.any(|t| t == RECORD) && !types.any(|t| t == OPTIONAL), "record declaration")?
+        record_layout(mut r, d, mut s, types)?
+    } else {
+        require(r, d, definitions == 1 && !types.any(|t| t == OPTIONAL || t == RECORD), "declaration count")?
+        zeros(mut r, d, 7)?
+        for v in [1u64, 0, 1] { want(mut r, d, v)? }
+    }
     let f = frame(mut r, d)?
-    let s = Subject { platform: move platform, symbol: move symbol, export_at, input: 0, output: 0, slots: [], regs: [], blocks: [] }
     body(mut f, d, types, mut s)?
     zeros(mut r, d, 1)?
-    want(mut r, d, 1)?
+    want(mut r, d, if definitions == 3 { 2 } else { 1 })?
     want(mut r, d, 0)?
     let name = text(mut r, d)?
     require(r, d, name != "", "empty function name")?
+    s.name = move name
+    if definitions == 3 {
+        want(mut r, d, 2)?
+        require(r, d, text(mut r, d)? != "", "empty constant name")?
+    }
     want(mut r, d, 0)?
     want(mut r, d, abi - 1)?
     if abi == 2 { zeros(mut r, d, 4)? }
