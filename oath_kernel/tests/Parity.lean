@@ -1,4 +1,5 @@
 import OathKernel.Codec
+import OathKernel.Cert
 import OathKernel.BIR.Refusal
 import OathKernel.BIR.VisitRefusal
 import OathKernel.GroundBridge
@@ -37,8 +38,13 @@ fn compact(name: str, a: GraphInput, budget: u64) -> bool
     for version in [CODEC_C, CODEC_D] {
         let b = compact_sample(version, a)
         let .Some(r) = reserve_graph(budget, b.pin.view_of(), b.proof.view_of()) else { return false }
-        if r.ticks != budget || check_compact(budget, a.pin.view_of(), b.pin.view_of(),
+        if r.ticks != budget || r.pin_bytes != a.pin.len() || r.proof_bytes != a.proof.len() ||
+            reserve_graph(budget-1,b.pin.view_of(),b.proof.view_of()).is_some() ||
+            check_compact(budget, a.pin.view_of(), b.pin.view_of(),
             b.proof.view_of()) != check_graph(budget, a.pin.view_of(), a.proof.view_of()) { return false }
+        let bill: Vec<u8> = []
+        for n in [r.pin_bytes,r.proof_bytes,r.frames,r.rows,r.ticks] { bill.push_u64_le(n) }
+        std.sys.Fs.write_atomic("$name.$version.bill", bill.view_of())?
         std.sys.Fs.write_atomic("$name.$version.pin", b.pin.view_of())?
         std.sys.Fs.write_atomic("$name.$version.proof", b.proof.view_of())?
     }
@@ -145,6 +151,16 @@ fn bir(name: str, kind: u8, ext: bool, mismatch: bool = false) -> bool
     let subject = fields(j.expected)
     std.sys.Fs.write_atomic("$name.subject", subject.view_of())?
     std.sys.Fs.write_atomic("$name.root", j.root.view_of())?
+    let book: Vec<Leaf> = if ext { [leaf] } else { [] }
+    if mismatch {
+        if encode_cert(j,s,ticks,a.proof.view_of(),book).is_some() { return false }
+    } else {
+        let bytes = encode_cert(j,s,ticks,a.proof.view_of(),book) ?? return false
+        let report = CertReport { mask: if ext { 1 } else { 0 }, residual: book.clone() }
+        if check_cert_standalone(j,s,ticks,bytes.view_of(),book) != .Some(move report) ||
+            check_cert_standalone(j,changed,ticks,bytes.view_of(),book).is_some() { return false }
+        std.sys.Fs.write_atomic("$name.okc",bytes.view_of())?
+    }
     j.root[0] = 1
     if check_job(j, s, ticks, a.pin.view_of(), a.proof.view_of(), |_l| true) != .Refused { return false }
     if mismatch { emit(name, a, ticks)?; return true }
@@ -308,7 +324,7 @@ private def produce (dir : System.FilePath) : IO Unit := do
     IO.FS.writeBinFile (dir / (name ++ ".bir")) (← fixture name)
   let base : System.FilePath := "../oath_kernel"
   for file in #["kernel/check","kernel/compute","kernel/data","kernel/graph","kernel/job",
-                "kernel/rules","kernel/substitution","codec","encode","emit","visits","word","tests/word_tests",
+                "kernel/rules","kernel/substitution","codec","cert","encode","emit","visits","word","tests/word_tests",
                 "tests/graph_samples_tests","tests/visit_tests",
                 "tests/graph_cases_tests","tests/scale_tests","tests/codec_tests",
                 "tests/job_tests","tests/encode_tests","tests/bir_tests"] do
@@ -336,6 +352,15 @@ private def compareCodec (dir : System.FilePath) (name : String) (budget : Nat)
     (x : Codec.Streams) (e : Evidence) : IO Unit := do
   for v in [Codec.Version.C,.D] do
     let y ← streams dir s!"{name}.{Codec.tag v}"
+    let some bill := Codec.reserve v budget (some v) none y
+      | throw (IO.userError s!"{name}: compact reservation")
+    let blood ← loadBytes dir s!"{name}.{Codec.tag v}.bill"
+    unless bill.fixed == Codec.size x && bill.compact == Codec.size y &&
+        bill.rows == e.state.batch.rows && bill.frames == e.reg.net.size &&
+        bill.ticks == e.state.batch.ticks && bill.ticks == budget &&
+        blood == [x.1.length,x.2.length,bill.frames,bill.rows,bill.ticks].flatMap (Cert.le 8) &&
+        (Codec.reserve v (budget-1) (some v) none y).isNone do
+      throw (IO.userError s!"{name}: expanded bytes, frames, rows or ticks")
     unless Codec.pack v budget x == some y && Codec.expand v budget y == some x &&
         (Codec.checkCompact v budget x.1 y).map Evidence.residual == some e.residual &&
         (Codec.expand v (budget-1) y).isNone &&
@@ -510,6 +535,13 @@ private def checkScalar (dir : System.FilePath) (name : String) (kind : Nat)
       !(GroundBridge.authorizePDO packet (raw r.other.name) [64] {batch with candidate := []}) do
     throw (IO.userError s!"{name}: residual, point, ABI or PDO batch binding")
   let j := JobAdapter.describe (assemble r p q (fun _ _ => False))
+  let cert ← loadBytes dir (name ++ ".okc")
+  let report : Cert.Report := ⟨if ext then 1 else 0,expected⟩
+  unless Cert.encode_cert j c.subject ticks x.2 expected == some cert &&
+      Cert.check_cert_standalone j c.subject ticks cert expected == some report &&
+      (Cert.check_cert_standalone j {c.subject with observation := []} ticks cert expected).isNone do
+    throw (IO.userError s!"{name}: OKC1 subject, mask or bytes")
+  IO.println s!"{name}: OKC1 bytes={cert.length} mask={report.mask}"
   for v in [Codec.Version.C,.D] do
     let y ← streams dir s!"{name}.{Codec.tag v}"
     let some z := Codec.expand v ticks y | throw (IO.userError "bad compact job")
