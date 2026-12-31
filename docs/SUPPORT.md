@@ -148,6 +148,8 @@ instructions and control flow, even for marked functions.
 
 | Command | Result |
 |---|---|
+| `guide [TOPIC]` | Read the [offline proof guide](PROOFS.md#offline-guide) in text or JSON. |
+| `diagnose [PATH] [FUNCTION] --json` | Inspect a marked or pinned function's verification, pin eligibility and [proof obligations](#diagnosis-json-v1). |
 | `pin [PATH] [FUNCTION]` | Record or update one reference in `oath.lock`. Check its interface, interval and admission witness. `--hash-only` leaves the lock alone. |
 | `goals [PATH] [FUNCTION]` | Print a proof template or the local checks, open operations and remaining conditions. `--dump-obligations` on a named `prove` remains available. |
 | `prove [PATH] [FUNCTION]` | Rebuild the obligations and check the proof. A successful local safety report has `mode: "safety"` and covers just the reported checks. |
@@ -205,6 +207,58 @@ If a function has both a pin and an oath manifest, `check` requires
 both proofs. The [tile example](../release-examples/border/) uses
 `tiles.frame.proof` for agreement with the pinned Blood reference
 and `frame.proof` for the mathematical oath in `frame.oath`.
+
+## Diagnosis JSON v1
+
+```sh
+bloath diagnose release-examples/ecosystem/varint_len --json
+bloath diagnose release-examples/ecosystem/ilog ilog --json
+```
+
+`diagnose` defaults to the current directory. It selects only `@oath`
+functions and entries in `oath.lock`, even when you name a function.
+For a single target, `--proof FILE.proof` overrides the sibling proof.
+The command uses temporary compiler storage and removes it on exit.
+It leaves the checkout, lock, proof files and persistent caches alone.
+It always prints JSON. Exit 0 means every selected verdict is `PROVED`;
+1 means at least one `REFUTED`; 2 takes precedence for an invalid request,
+`UNKNOWN` or `CONDITIONAL`.
+
+The top level has `version: 1`, a `targets` array and a nullable `error`
+for a request that could not be processed. For each target:
+
+* `target`, `marked`, `pinned` and `at` identify the selection. Read
+  `verdict` together with `mode`, `subject` and, for comparisons, `oath_hash`.
+  A `safety` verdict covers the local checks only.
+* `pin` reports whether the current source passes admission with the
+  default witness. It can be `null` if compilation failed. Inspect
+  `pin.blocker.kind` independently of the verification `blocker`.
+  For instance, a `PROVED` local check can still have a `parameter`
+  blocker with `parameter: 1` and `spelling: "s: App"`. Other pin
+  failures include `result`, `arity`, `failure`, `callee`, `operation`,
+  `link` and `admission`. `reason` gives the consumer's explanation.
+* `outcome` and `outcome_basis` distinguish a proof of normal return on
+  the admitted domain, a declared `failure` alternative, and an observed
+  `trap` or `normal` return in a `counterexample`. A normal return can
+  disagree with the reference. A declaration alone supplies no witness.
+  `unknown` makes no claim about the outcome.
+* Each element of `goals` has an `id` starting with `file:line:column#`,
+  an `at` location and an `obligation`. The suffix distinguishes roles
+  and operations at the same location. `kind` distinguishes `proof`,
+  `bounds`, `arithmetic` and unmodeled `operation` sites. Proof goals
+  describe the reconstructed request, even after a successful proof.
+  Where an attachment is available, paste `skeleton` into a `.proof`
+  file and replace every `?`. An empty string offers no attachment.
+* `diagnostic` gives the proof checker's diagnostic. A path such as
+  `oath.lock#proof/reference.proof` names a proof stored in the lock.
+  For a goal mismatch, `difference` follows the first visible difference
+  between the bounded expected and inferred terms. Its `path` starts at `goal`;
+  indices in `.arg[i]` start at zero. Each excerpt uses at most 160 UTF-8
+  bytes. `truncated` flags hidden text or a traversal limit.
+
+The JSON is an authoring aid. A pin admission witness covers one input.
+`prove`, `check` and `build` reconstruct the obligations and check the
+proof independently. None accepts this report as Evidence.
 
 ## Replay a counterexample in Lean
 
