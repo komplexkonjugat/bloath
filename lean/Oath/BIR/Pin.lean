@@ -76,7 +76,7 @@ def viewHash (m : Module) (c : Generic.Immutable.Spec) : Option String := do
 
 def occurrence (g : Graph) (segment : Nat) (name : String) : Option Occurrence := do
   let m := (← g[segment]?).spec
-  let [(_,i)] := m.zipIdx.filter (fun (d,_) => d.name == name) | none
+  let [(_,i)] := m.zipIdx.filter (fun (d,_) => decide (d.name = name)) | none
   return ⟨segment,i,name⟩
 
 def selectView (g : Graph) (roles : List Occurrence) (params : List Ty) (result : Ty) :
