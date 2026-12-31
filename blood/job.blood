@@ -1,0 +1,36 @@
+namespace oath_kernel
+
+@derive(Eq)
+pub enum JobTarget { SourceFragment, Bir33(Vec<u8>), Wasm(Vec<u8>), X64(Vec<u8>) }
+
+@derive(Copy, Eq)
+pub struct EditSite { pub function: u64, pub block: u64, pub instruction: u64 }
+
+@derive(Eq)
+pub struct Subject {
+    pub target: JobTarget
+    pub entry: Vec<u8>
+    pub linked: Vec<Vec<u8>>
+    pub original: Vec<u8>
+    pub edits: Vec<EditSite>
+    pub candidate: Vec<u8>
+    pub released: Vec<u8>
+    pub domain: Vec<u8>
+    pub observation: Vec<u8>
+    pub external_policy: Vec<u8>
+}
+
+/// Consumer-owned inputs. root is the fixed-width public row body of the
+/// last frame, including its request, without the S 02 envelope.
+pub struct Job { pub expected: Subject, pub consumer_pin: Vec<u8>, pub root: Vec<u8> }
+
+/// Structural binding, graph replay and the consumer's permission predicate.
+/// The returned leaves still require truth in the same world. Admission,
+/// start coverage and adequacy are separate semantic obligations.
+pub fn check_job(job: Job, actual: Subject, budget: u64, pin: [u8], proof: [u8],
+                 permitted: |Leaf| -> bool) -> GraphVerdict {
+    if pin.len > BYTE_CAP || pin != job.consumer_pin.view_of() || actual != job.expected { return .Refused }
+    let .Some(e) = replay_graph(budget, pin, proof) else { return .Refused }
+    if pin[e.start..e.end] != job.root.view_of() || !e.residual.all(permitted) { return .Refused }
+    .Accepted(move e.residual)
+}

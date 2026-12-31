@@ -1,0 +1,19 @@
+{
+  "challenge_module": "ChallengeLearning",
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound"
+  ],
+  "solution_module": "SolutionLearning",
+  "theorem_names": [
+    "Paper.revision_exact",
+    "Paper.set_littlestone",
+    "Paper.greatest_depth",
+    "Paper.raman_twelve",
+    "Paper.presentations_bound",
+    "Paper.five_bits",
+    "Paper.eventual_revisions",
+    "Paper.positive_small",
+    "Paper.positive_large"
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "challenge_module": "ChallengeInterfaces",
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound"
+  ],
+  "solution_module": "SolutionInterfaces",
+  "theorem_names": [
+    "Paper.comp_iff_level",
+    "Paper.comp_order",
+    "Paper.rank_forms",
+    "Paper.word_well_founded",
+    "Paper.comp_separation",
+    "Paper.principal_level",
+    "Paper.jump_complete",
+    "Paper.mediator_ranks",
+    "Paper.forced_mediator",
+    "Paper.visits_exact",
+    "Paper.visits_add",
+    "Paper.mediator_visits",
+    "Paper.history_order",
+    "Paper.agreeOnRuns",
+    "Paper.sameOnRuns",
+    "Paper.split_zero",
+    "Paper.split_one",
+    "Paper.no_replacement"
+  ]
+}

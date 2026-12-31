@@ -1,0 +1,83 @@
+name = "OathKernel"
+defaultTargets = [
+  "ChallengeKernel", "SolutionKernel",
+  "ChallengeInterfaces", "SolutionInterfaces",
+  "ChallengeSimulation", "SolutionSimulation",
+  "ChallengeLearning", "SolutionLearning",
+  "ChallengeGames", "SolutionGames",
+  "ChallengeApplication", "SolutionApplication",
+  "ChallengeArch", "SolutionArch",
+  "ChallengeNumerics", "SolutionNumerics",
+  "ChallengeIndexCost", "SolutionIndexCost",
+  "ChallengeWordReadout", "SolutionWordReadout",
+  "ChallengeCountReadout", "SolutionCountReadout",
+  "ChallengeOutcomes", "SolutionOutcomes",
+]
+moreLeanArgs = ["-j", "1", "-M", "4096"]
+
+[leanOptions]
+warningAsError = true
+backward.match.sparseCases = false
+
+[[lean_lib]]
+name = "OathKernel"
+
+[[lean_lib]]
+name = "ChallengeKernel"
+[[lean_lib]]
+name = "SolutionKernel"
+
+[[lean_lib]]
+name = "ChallengeInterfaces"
+[[lean_lib]]
+name = "SolutionInterfaces"
+
+[[lean_lib]]
+name = "ChallengeSimulation"
+[[lean_lib]]
+name = "SolutionSimulation"
+
+[[lean_lib]]
+name = "ChallengeLearning"
+[[lean_lib]]
+name = "SolutionLearning"
+
+[[lean_lib]]
+name = "ChallengeGames"
+[[lean_lib]]
+name = "SolutionGames"
+
+[[lean_lib]]
+name = "ChallengeApplication"
+[[lean_lib]]
+name = "SolutionApplication"
+
+[[lean_lib]]
+name = "ChallengeArch"
+[[lean_lib]]
+name = "SolutionArch"
+
+[[lean_lib]]
+name = "ChallengeNumerics"
+[[lean_lib]]
+name = "SolutionNumerics"
+
+[[lean_lib]]
+name = "ChallengeIndexCost"
+[[lean_lib]]
+name = "SolutionIndexCost"
+
+[[lean_lib]]
+name = "ChallengeWordReadout"
+[[lean_lib]]
+name = "SolutionWordReadout"
+
+[[lean_lib]]
+name = "ChallengeCountReadout"
+[[lean_lib]]
+name = "SolutionCountReadout"
+
+[[lean_lib]]
+name = "ChallengeOutcomes"
+[[lean_lib]]
+name = "SolutionOutcomes"

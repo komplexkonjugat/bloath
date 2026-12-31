@@ -1,0 +1,15 @@
+{
+  "challenge_module": "ChallengeWordReadout",
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound"
+  ],
+  "solution_module": "SolutionWordReadout",
+  "theorem_names": [
+    "Paper.ripple_value",
+    "Paper.signed_double",
+    "Paper.double_safe",
+    "Paper.check_elimination",
+    "Paper.sum_of_odds"
+  ]
+}

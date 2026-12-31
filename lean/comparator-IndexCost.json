@@ -1,0 +1,15 @@
+{
+  "challenge_module": "ChallengeIndexCost",
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound"
+  ],
+  "solution_module": "SolutionIndexCost",
+  "theorem_names": [
+    "Paper.unroll",
+    "Paper.raw_power",
+    "Paper.explicit_cost",
+    "Paper.power_formation",
+    "Paper.pin_cliff"
+  ]
+}

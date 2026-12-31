@@ -1,0 +1,19 @@
+{
+  "challenge_module": "ChallengeApplication",
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound"
+  ],
+  "solution_module": "SolutionApplication",
+  "theorem_names": [
+    "Paper.service_passes",
+    "Paper.service_build",
+    "Paper.finite_pin_gap",
+    "Paper.proof_directory",
+    "Paper.producer_bytes",
+    "Paper.fanout_controls",
+    "Paper.proposal_control",
+    "Paper.different_proposals",
+    "Paper.whole_relation"
+  ]
+}

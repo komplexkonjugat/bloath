@@ -1,0 +1,12 @@
+{
+  "challenge_module": "ChallengeCountReadout",
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound"
+  ],
+  "solution_module": "SolutionCountReadout",
+  "theorem_names": [
+    "Paper.client_reuse",
+    "Paper.count_rewrite"
+  ]
+}

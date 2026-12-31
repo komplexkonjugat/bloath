@@ -1,0 +1,28 @@
+{
+  "challenge_module": "ChallengeArch",
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound"
+  ],
+  "solution_module": "SolutionArch",
+  "theorem_names": [
+    "Paper.zero_refused",
+    "Paper.pin_plan",
+    "Paper.literal_binding",
+    "Paper.graph_sound",
+    "Paper.graph_closed",
+    "Paper.consumer_sound",
+    "Paper.positive",
+    "Paper.replacement",
+    "Paper.refusal",
+    "Paper.authorized",
+    "Paper.unauthorized",
+    "Paper.hidden_iff",
+    "Paper.malformed",
+    "Paper.skipped_line",
+    "Paper.append_needs_boundary",
+    "Paper.destructive_read",
+    "Paper.witness_swap",
+    "Paper.implementation_swap"
+  ]
+}

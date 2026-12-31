@@ -1,0 +1,19 @@
+{
+  "challenge_module": "ChallengeGames",
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound"
+  ],
+  "solution_module": "SolutionGames",
+  "theorem_names": [
+    "Paper.binary_universal",
+    "Paper.binary_listed_failure",
+    "Paper.signed_extraction",
+    "Paper.interpret_cost",
+    "Paper.signed_jump",
+    "Paper.strategy_code_cost",
+    "Paper.coded_collapse",
+    "Paper.coded_gap",
+    "Paper.definite_no_codes"
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "challenge_module": "ChallengeKernel",
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound"
+  ],
+  "solution_module": "SolutionKernel",
+  "theorem_names": [
+    "Paper.sound",
+    "Paper.literal_binding",
+    "Paper.read_supported",
+    "Paper.shared_exact",
+    "Paper.factor_flat",
+    "Paper.replace_bytes",
+    "Paper.replace_bytes_used",
+    "Paper.grant_control",
+    "Paper.swap"
+  ]
+}

@@ -1,0 +1,113 @@
+namespace oath_kernel
+
+/// A conditional mask indexes permits in this exact consumer frame.
+@derive(Copy, Eq)
+pub enum Verdict { Refused, Closed, Conditional(u64) }
+
+pub const CAP: u64 = 65535
+
+@derive(Copy)
+struct Row { op: u8, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64 }
+
+@derive(Copy, Eq)
+struct Cell {
+    op: u8
+    a: u64 = 0
+    b: u64 = 0
+    c: u64 = 0
+    d: u64 = 0
+    vars: u64 = 0
+    rels: u64 = 0
+}
+
+@derive(Copy, Eq)
+struct Plug { src: u64, dst: u64, v: u64, arg: u64 }
+
+@derive(Copy)
+struct Fact { a: u64, b: u64, used: u64 }
+
+@derive(Copy)
+struct Grant { statement: u64, identity: u64 }
+
+struct Table {
+    nodes: Vec<Cell> = []
+    grants: Vec<Grant> = []
+    plugs: Vec<Plug> = []
+    facts: Vec<Fact> = []
+}
+
+fn Table.at(t: Table, i: u64) -> Cell {
+    if i < t.nodes.len() { t.nodes[i] } else { Cell { op: 255 } }
+}
+
+fn Cell.value(x: Cell) -> bool { x.op <= 6 }
+fn Cell.formula(x: Cell) -> bool { (x.op >= 7 && x.op <= 15) || x.op == 18 || x.op == 19 }
+fn Cell.identity(x: Cell) -> bool { x.value() && x.vars == 0 }
+
+fn Cell.fresh(x: Cell, v: u64) -> bool {
+    v < 64 && (x.vars & (1u64 << v)) == 0
+}
+
+fn Cell.absent(x: Cell, v: u64) -> bool {
+    v < 64 && (x.rels & (1u64 << v)) == 0
+}
+
+priv fn remove(bits: u64, v: u64) -> u64 { bits ^ (bits & (1u64 << v)) }
+
+// Only expression rows allocate cells. The three lookups use the old prefix.
+fn Table.define(mut t: Table, r: Row) -> bool {
+    if r.e != 0 || r.f != 0 { return false }
+    let a = t.at(r.a)
+    let b = t.at(r.b)
+    let c = t.at(r.c)
+    let vars = 0u64
+    let rels = 0u64
+    match r.op {
+        0 | 7 | 8 => {
+            if r.a != 0 || r.b != 0 || r.c != 0 || r.d != 0 { return false }
+        }
+        1 => {
+            if r.a >= 64 || r.b != 0 || r.c != 0 || r.d != 0 { return false }
+            vars = 1u64 << r.a
+        }
+        2 | 9 => {
+            if !a.value() || !b.value() || r.c != 0 || r.d != 0 { return false }
+            vars = a.vars | b.vars
+        }
+        3 | 4 | 15 => {
+            if !a.value() || (r.op != 15 && r.b != 0) || r.c != 0 || r.d != 0 { return false }
+            vars = a.vars
+        }
+        5 => {
+            if !a.value() || !b.value() || !c.value() || r.d != 0 { return false }
+            vars = a.vars | b.vars | c.vars
+        }
+        6 => {
+            if !a.value() || !b.value() || !c.value() || r.d >= 64 { return false }
+            vars = a.vars | b.vars | remove(c.vars, r.d)
+        }
+        10 | 11 | 12 => {
+            if !a.formula() || !b.formula() || r.c != 0 || r.d != 0 { return false }
+            vars = a.vars | b.vars
+            rels = a.rels | b.rels
+        }
+        13 | 14 => {
+            if !a.formula() || r.b >= 64 || r.c != 0 || r.d != 0 { return false }
+            vars = remove(a.vars, r.b)
+            rels = a.rels
+        }
+        18 => {
+            if !a.value() || r.b >= 64 || r.c != 0 || r.d != 0 { return false }
+            vars = a.vars
+            rels = 1u64 << r.b
+        }
+        19 => {
+            if !a.formula() || r.b >= 64 || r.c != 0 || r.d != 0 { return false }
+            vars = a.vars
+            rels = remove(a.rels, r.b)
+        }
+        _ => return false
+    }
+    t.nodes.push(Cell { op: r.op, a: r.a, b: r.b, c: r.c, d: r.d, vars, rels })
+    true
+}

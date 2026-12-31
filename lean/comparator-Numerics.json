@@ -1,0 +1,14 @@
+{
+  "challenge_module": "ChallengeNumerics",
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound"
+  ],
+  "solution_module": "SolutionNumerics",
+  "theorem_names": [
+    "Paper.representation",
+    "Paper.batch_exact",
+    "Paper.adaptive_exact",
+    "Paper.drain_gap"
+  ]
+}

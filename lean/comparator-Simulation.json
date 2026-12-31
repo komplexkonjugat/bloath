@@ -1,0 +1,24 @@
+{
+  "challenge_module": "ChallengeSimulation",
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound"
+  ],
+  "solution_module": "SolutionSimulation",
+  "theorem_names": [
+    "Paper.one_silent",
+    "Paper.silent_general",
+    "Paper.silent_decidable",
+    "Paper.finite_silent",
+    "Paper.pointwise_depth",
+    "Paper.weak_lists",
+    "Paper.survey_exact",
+    "Paper.read_row",
+    "Paper.bounds_iff_dac",
+    "Paper.dac_iff_sigma01",
+    "Paper.dac_iff_delta01",
+    "Paper.resolver_cost",
+    "Paper.history_cost",
+    "Paper.exact_extra"
+  ]
+}

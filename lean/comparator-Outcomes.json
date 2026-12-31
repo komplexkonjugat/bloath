@@ -1,0 +1,21 @@
+{
+  "challenge_module": "ChallengeOutcomes",
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound"
+  ],
+  "solution_module": "SolutionOutcomes",
+  "theorem_names": [
+    "Paper.checked_repair",
+    "Paper.mixed_trap",
+    "Paper.checked_guard",
+    "Paper.checked_frame",
+    "Paper.quiet32_refines",
+    "Paper.quiet64_refines",
+    "Paper.binary_reads",
+    "Paper.conditions_pass",
+    "Paper.local_grounding",
+    "Paper.comprehension_freshness",
+    "Paper.coupling_pin"
+  ]
+}

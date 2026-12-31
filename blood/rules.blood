@@ -1,0 +1,103 @@
+namespace oath_kernel
+
+priv fn Table.unary(t: Table, r: Row, p: Fact) -> bool {
+    let b = t.at(r.b)
+    let old = t.at(p.b)
+    if r.op < 54 && r.f != 0 { return false }
+    match r.op {
+        48 => r.a == p.a && b.has(13, p.b, r.e) && t.at(p.a).fresh(r.e)
+        49 | 50 => {
+            if r.e >= t.plugs.len() || r.a != p.a { return false }
+            let s = t.plugs[r.e]
+            if r.op == 49 { old.has(13, s.src, s.v) && r.b == s.dst }
+            else { b.has(14, s.src, s.v) && p.b == s.dst }
+        }
+        51 => t.at(r.a).has(14, p.a, r.e) && r.b == p.b && old.fresh(r.e)
+        52 => t.at(p.a).has(10, r.a, r.e) && b.has(12, r.e, p.b)
+        53 => r.a == p.a && old.op == 9 && b.has(9, old.b, old.a) && r.e == 0
+        54 | 55 => {
+            if r.e >= t.plugs.len() || r.f >= t.plugs.len() { return false }
+            let s = t.plugs[r.e]
+            let q = t.plugs[r.f]
+            if s.v != q.v { return false }
+            if r.op == 54 {
+                s.src == p.a && s.dst == r.a && q.src == p.b && q.dst == r.b && s.arg == q.arg
+            } else {
+                r.a == p.a && old.has(9, s.arg, q.arg) && b.has(9, s.dst, q.dst) && s.src == q.src
+            }
+        }
+        56 => r.a == p.a && b.has(19, p.b, r.e) && r.f == 0
+        57 => t.at(r.a).has(19, p.a, r.e) && r.b == p.b && old.absent(r.e) && r.f == 0
+        _ => false
+    }
+}
+
+priv fn Table.binary(t: Table, r: Row, p: Fact, q: Fact) -> bool {
+    if r.op != 69 && (r.e != 0 || r.f != 0) { return false }
+    if r.op == 64 { return r.a == p.a && p.b == q.a && r.b == q.b }
+    if r.op == 66 { return t.at(r.a).has(11, p.a, q.a) && r.b == p.b && r.b == q.b }
+    if r.a != p.a || r.a != q.a { return false }
+    let b = t.at(r.b)
+    let x = t.at(p.b)
+    let y = t.at(q.b)
+    match r.op {
+        65 => b.has(10, p.b, q.b)
+        67 => x.has(12, q.b, r.b)
+        68 => x.op == 9 && y.op == 9 && x.b == y.a && b.has(9, x.a, y.b)
+        69 => {
+            if r.e >= t.plugs.len() || r.f >= t.plugs.len() { return false }
+            let s = t.plugs[r.e]
+            let w = t.plugs[r.f]
+            x.has(9, s.arg, w.arg) && q.b == s.dst && r.b == w.dst && s.src == w.src && s.v == w.v
+        }
+        71 => x.op == 9 && y.op == 9 && b.op == 9 &&
+            t.at(b.a).has(2, x.a, y.a) && t.at(b.b).has(2, x.b, y.b)
+        _ => false
+    }
+}
+
+// For this rule only, a is a third substitution number. The antecedent
+// of the conclusion is the base case's truth slot.
+priv fn Table.induct(t: Table, r: Row, p: Fact, q: Fact) -> bool {
+    if r.a >= t.plugs.len() || r.e >= t.plugs.len() || r.f >= t.plugs.len() { return false }
+    let right = t.plugs[r.a]
+    let base = t.plugs[r.e]
+    let step = t.plugs[r.f]
+    let pair = t.at(step.arg)
+    let y = t.at(right.arg)
+    let x = t.at(pair.a)
+    pair.op == 2 && y.op == 1 && x.op == 1 && x.a == base.v && pair.b == right.arg &&
+        t.at(p.a).op == 7 && t.at(base.arg).op == 0 && y.a != base.v && t.at(r.b).fresh(y.a) &&
+        right.v == base.v && step.v == base.v && base.src == r.b && right.src == r.b &&
+        step.src == r.b && p.b == base.dst && t.at(q.a).has(10, r.b, right.dst) && q.b == step.dst
+}
+
+fn Table.infer(mut t: Table, r: Row) -> bool {
+    let context = r.a
+    let used = 0u64
+    if r.op < 48 {
+        if r.c != 0 || r.d != 0 || r.f != 0 { return false }
+        if r.op == 32 {
+            if r.e >= t.grants.len() || t.at(r.a).op != 7 || r.b != t.grants[r.e].statement { return false }
+            used = 1u64 << r.e
+        } else if !t.nullary(r) { return false }
+    } else {
+        if r.c >= t.facts.len() { return false }
+        let p = t.facts[r.c]
+        if r.op < 64 {
+            if r.d != 0 || !t.unary(r, p) { return false }
+            used = p.used
+        } else {
+            if r.d >= t.facts.len() { return false }
+            let q = t.facts[r.d]
+            if r.op == 70 {
+                if !t.induct(r, p, q) { return false }
+                context = p.a
+            } else if !t.binary(r, p, q) { return false }
+            used = p.used | q.used
+        }
+    }
+    if !t.at(context).formula() || !t.at(r.b).formula() { return false }
+    t.facts.push(Fact { a: context, b: r.b, used })
+    true
+}
