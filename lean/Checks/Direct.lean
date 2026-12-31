@@ -118,34 +118,28 @@ private def doubles (index : Nat) : Term → Bool
   | .lam _ b => doubles index b
   | _ => false
 
--- The two final shifts differ only after their shared left child. A
--- structural walk of that child would revisit all 2^26 paths. Exercise
--- both scalar quotation and a transfer through a real loop back edge.
-private def sharedLeft (r : Runner) (lean blood : String) (loop : Bool) : IO Unit := do
-  let name := if loop then "loopSplit" else "split"
+private def diamond (depth : Nat) (pad : String) :=
+  String.join <| (List.range depth).map fun i =>
+    let op := if i % 2 == 0 then "&" else "|"
+    s!"{pad}let a{i+1} = a{i} {op} a{i}\n"
+
+private def replayShared (r : Runner) (lean blood name body : String) (loop : Bool)
+    (array := false) : IO Unit := do
   let path := (r.dir / name).toString
   let file := path ++ ".blood"
   let target := "stages." ++ name
   let entry := "oath_input:" ++ target
-  let pad := if loop then "        " else "    "
-  let depth := 26
-  let steps := (List.range depth).map fun i =>
-    let op := if i % 2 == 0 then "&" else "|"
-    s!"{pad}let a{i+1} = a{i} {op} a{i}\n"
-  let before := if loop then "    let i = 0u8\n    while i < 1 {\n" else ""
-  -- Inline the shifts on the back edge to stay within the 128-step path.
-  let after := if loop then
-    s!"        a0 = (a{depth} >> 1) | (a{depth} >> 2)\n        i = 1\n    " ++ "}\n    a0\n"
-    else s!"    let p = a{depth} >> 1\n    let q = a{depth} >> 2\n    p | q\n"
-  IO.FS.writeFile file ("namespace stages\n@oath\npub fn " ++ name ++ "(x: u8) -> u8 {\n    let a0 = x\n" ++
-    before ++ String.join steps ++ after ++ "}\n")
+  IO.FS.writeFile file ("namespace stages\n@oath\npub fn " ++ name ++ "(x: u8) -> u8 {\n" ++ body ++ "}\n")
   let hash ← produce blood #["pin",file,"--hash-only"]
   let proof := if loop then "Checks/direct/loopSplit.proof" else "Checks/direct/stages.proof"
   let _ ← produce blood #["prove",file,target,"--reference",file,"--expect-oath",hash,"--budget","0",
     "--proof",proof,"--emit-bir","--out",path ++ ".ogp"]
+  let out ← produce blood #["proof","replay","--dag",path ++ ".ogs",path ++ ".ogp"]
+  require s!"{name}: Blood Replay" (out.startsWith "REPLAYED")
   let side := Generic.Recursion.Side.recover (← bytes r name) (octets entry) 512
   require s!"{name}: expected BIR path" (match side with
-    | some (.loop plan _) => loop && !plan.cuts.isEmpty
+    | some (.loop plan _) => loop && plan.cuts.any (fun cut =>
+        !array || cut.cells.any (fun (_,k) => k matches .bytes 4))
     | some (.scalar ..) => !loop
     | _ => false)
   let start ← IO.monoMsNow
@@ -153,11 +147,37 @@ private def sharedLeft (r : Runner) (lean blood : String) (loop : Bool) : IO Uni
     "--expect-oath",hash,"--reference-entry",entry,"--entry",entry,"--platform",host,
     "--domain","0:255","--witness","0"] 0
   let elapsed := (← IO.monoMsNow) - start
-  require s!"{name}: shared-left Replay took {elapsed} ms" (elapsed < 1000)
+  require s!"{name}: standalone Replay took {elapsed} ms" (elapsed < 1000)
+
+-- The two final shifts differ only after their shared left child. A
+-- structural walk of that child would revisit all 2^26 paths.
+private def sharedLeft (r : Runner) (lean blood : String) (loop : Bool) : IO Unit := do
+  let name := if loop then "loopSplit" else "split"
+  let depth := 26
+  let before := if loop then "    let i = 0u8\n    while i < 1 {\n" else ""
+  -- Inline the shifts on the back edge to stay within the 128-step path.
+  let after := if loop then
+    s!"        a0 = (a{depth} >> 1) | (a{depth} >> 2)\n" ++ "        i = 1\n    }\n    a0\n"
+    else s!"    let p = a{depth} >> 1\n    let q = a{depth} >> 2\n    p | q\n"
+  let steps := diamond depth (if loop then "        " else "    ")
+  replayShared r lean blood name ("    let a0 = x\n" ++ before ++ steps ++ after) loop
+
+-- Both byte-array constructors bind an index around the diamond. In
+-- the last case the second store also reads the first store's result.
+private def sharedBytes (r : Runner) (lean blood : String) : IO Unit := do
+  let before := "    let buf = [x; 4]\n    let i = 0u8\n    while i < 1 {\n        let a0 = buf[0]\n"
+  let steps := diamond 22 "        "
+  for (name,update,index) in [
+      ("loopStore","buf[0] = a22",0),
+      ("loopFill","buf = [a22; 4]",0),
+      ("loopStack","buf[0] = a22\n        buf[1] = buf[0]",1)] do
+    let after := "        " ++ update ++ "\n        i = 1\n    }\n" ++ s!"    buf[{index}]\n"
+    replayShared r lean blood name (before ++ steps ++ after) (loop := true) (array := true)
 
 def sharing (r : Runner) (lean blood : String) : IO Unit := do
   sharedLeft r lean blood false
   sharedLeft r lean blood true
+  sharedBytes r lean blood
   let file := (r.dir / "stages.blood").toString
   let path := (r.dir / "stages").toString
   let target := "stages.combine"
