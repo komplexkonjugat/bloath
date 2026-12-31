@@ -58,19 +58,19 @@ def nodes (p : Segment) :=
 -- Check the serialized live frontier before expanding any table. Blood's
 -- fixed signature takes 180 arena nodes. Lean uses immutable terms for
 -- synthesis and conversion, so its scratch space has a different cost.
-private def live : Nat → Module → List Terms → Option Nat
+def live : Nat → Module → List Terms → Option Nat
   | n, [], [] => some n
-  | n, d :: ds, ps => do
+  | n, d :: ds, ps =>
     let m := n + d.statement.length
-    match d.definition, ps with
-    | some t, _ =>
-      guard (m + t.length ≤ 65536)
-      live (m + t.length) ds ps
-    | none, t :: ts =>
-      guard (m + t.length ≤ 65536)
-      live m ds ts
-    | none, [] => none
-  | _, [], _ => none
+    match d.definition with
+    | some t =>
+      if m + t.length ≤ 65536 then live (m + t.length) ds ps else none
+    | none =>
+      match ps with
+      | t :: ts =>
+        if m + t.length ≤ 65536 then live m ds ts else none
+      | [] => none
+  | _, [], _ :: _ => none
 
 def admissible (g : Graph) : Bool :=
   topology g && (g.map (·.spec.length)).sum ≤ maxDeclarations &&

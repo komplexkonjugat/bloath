@@ -12,7 +12,7 @@ set_option maxHeartbeats 1000000
 
 abbrev Slots := Array Nat
 
-private def relocate (slots : Slots) (stop : Nat) : Node → Node
+def relocate (slots : Slots) (stop : Nat) : Node → Node
   | .glob i => .glob (slots[i]?.getD stop)
   | n => n
 
@@ -51,25 +51,25 @@ inductive Linked : Layout → Oath.Env → Graph → Oath.Env → Prop where
   | part : s.next p E.length = some (slots,u) → Derives slots E p.spec p.proofs F →
       Linked u F ps G → Linked s E (p::ps) G
 
-private def label (name : String) : Bool :=
+def label (name : String) : Bool :=
   let initial := fun n : Nat => n == 95 || (65 ≤ n && n ≤ 90) || (97 ≤ n && n ≤ 122)
   let bs := name.toUTF8.data
   bs.size ≤ 64 && bs[0]?.any (fun b => initial b.toNat) &&
-    bs.all (fun b => initial b.toNat || (48 ≤ b.toNat && b.toNat ≤ 57))
+    bs.toList.all (fun b => initial b.toNat || (48 ≤ b.toNat && b.toNat ≤ 57))
 
-private def live : Nat → Module → List Terms → Option Nat
+def live : Nat → Module → List Terms → Option Nat
   | n, [], [] => some n
-  | n, d::ds, ps => do
+  | n, d::ds, ps =>
     let m := n + d.statement.length
-    match d.definition,ps with
-    | some t,_ =>
-      guard (m+t.length ≤ 65536)
-      live (m+t.length) ds ps
-    | none,t::ts =>
-      guard (m+t.length ≤ 65536)
-      live m ds ts
-    | none,[] => none
-  | _,[],_ => none
+    match d.definition with
+    | some t =>
+      if m+t.length ≤ 65536 then live (m+t.length) ds ps else none
+    | none =>
+      match ps with
+      | t::ts =>
+        if m+t.length ≤ 65536 then live m ds ts else none
+      | [] => none
+  | _,[],_::_ => none
 
 def bounded (g : Graph) : Bool :=
   !g.isEmpty && g.length ≤ Graph.maxModules && (g.map (·.deps.length)).sum ≤ Graph.maxEdges &&
