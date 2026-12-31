@@ -16,6 +16,7 @@ pub struct Wasm {
     types: Vec<Signature>, indices: Vec<u64>, functions: Vec<WasmBody>
     entry: u64, pages: u64 = 0, trap_pointer: u64 = 256
     table: bool = false, stack_top: Option<u64> = .None
+    memory_export: bool = false
     data_start: u64 = 4294967296, data_end: u64 = 0
 }
 
@@ -71,7 +72,7 @@ priv fn exports(mut r: Reader, d: [u8], mut w: Wasm, symbol: str) fails { Refusa
             let id = bounded(mut r, d, w.indices.len())?
             if name == symbol && name != "" { w.entry = id }
             if name == "__blood_last_trap_ptr" { w.trap_pointer = id }
-        } else if kind == 2 && w.pages > 0 { count_is(mut r, d, 0)? }
+        } else if kind == 2 && w.pages > 0 { count_is(mut r, d, 0)?; w.memory_export = true }
         else { fail problem(d, .Wasm, at, "unsupported export") }
         names.push(move name)
     }
