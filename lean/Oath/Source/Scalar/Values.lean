@@ -125,24 +125,10 @@ inductive Tree where
   | fail (kind : Nat)
   | outside
 
-def Tree.eval (mode : BIR.Mode) (x : Inputs) : Tree → Option Outcome
-  | .perform op a b k =>
-    match op.run (a.eval x) (b.eval x) with
-    | .error e => some (.trap e)
-    | .ok _ => (k ()).eval mode x
-  | .branch c y n => if c.eval x = 1 then (y ()).eval mode x else (n ()).eval mode x
-  | .ret v => some (.returned (v.eval x))
-  | .fail e => some (fault mode e)
-  | .outside => none
-
 def firstFault (a b : Option Outcome) := a.or b
 
 theorem permutation (a b : Option Outcome) :
     firstFault a b = firstFault b a ↔ ∀ u v, a = some u → b = some v → u = v := by
   cases a <;> cases b <;> simp [firstFault,Option.or]
-
-theorem first_error (h : op.run (a.eval x) (b.eval x) = .error e) (k : Unit → Tree) (m) :
-    (Tree.perform op a b k).eval m x = some (.trap e) := by
-  simp only [Tree.eval,h]
 
 end Oath.Source.Scalar

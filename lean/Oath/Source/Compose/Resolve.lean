@@ -61,6 +61,11 @@ private def value : Scalar.Value → Value
   | .lit t n => .word (n % 2^t.width)
   | .app op a b => apply (.calc op) [value a,value b]
 
+private def sharedValue := Scalar.Value.shared value
+  (fun op _ _ a b => apply (.calc op) [a,b]) (fun _ _ _ => rfl)
+
+@[csimp] theorem value_shared : value = sharedValue := Scalar.Value.shared_eq ..
+
 private def cells (vs : Control.Transfer) := vs.map fun (i,v) => (i,value v)
 
 def flow : Control.Flow → Aggregate.Flow

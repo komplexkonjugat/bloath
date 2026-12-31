@@ -1,4 +1,5 @@
 import Oath.Source.Scalar.Order
+import Oath.Source.Scalar.Sharing
 
 namespace Oath.Source.Scalar
 open BIR.Generic (Integer Arithmetic)
@@ -71,6 +72,17 @@ def below (upper : List Value) : Value → Bool
       | .checked t .shr => !t.signed && below upper a
       | _ => false
   | v => decide (v ∈ upper)
+
+def belowShared (upper : List Value) := Value.shared (below upper)
+  (fun op a b l r => decide (Value.app op a b ∈ upper) ||
+    match op with
+    | .binary _ .land => l || r
+    | .checked t .shr => !t.signed && l
+    | _ => false) (fun _ _ _ => rfl)
+
+@[csimp] theorem below_shared : below = belowShared := by
+  funext upper
+  exact Value.shared_eq ..
 
 theorem below_sound (h : ∀ a ∈ upper, a.eval x ≤ n) (ok : below upper v = true) :
     v.eval x ≤ n := by
@@ -164,6 +176,13 @@ theorem result_sound (h : Valid x es) (l : i.Mem (a.eval x)) (r : j.Mem (b.eval 
 def interval (es : Edges) : Value → Interval
   | .app op a b => refine es (.app op a b) (result es op a b (interval es a) (interval es b))
   | v => refine es v (basic v)
+
+def intervalShared (es : Edges) := Value.shared (interval es)
+  (fun op a b i j => refine es (.app op a b) (result es op a b i j)) (fun _ _ _ => rfl)
+
+@[csimp] theorem interval_shared : interval = intervalShared := by
+  funext es
+  exact Value.shared_eq ..
 
 theorem interval_sound (h : Valid x es) (v) : (interval es v).Mem (v.eval x) := by
   induction v with

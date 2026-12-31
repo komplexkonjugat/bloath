@@ -1,8 +1,22 @@
-import Oath.Source.Scalar.Values
+import Oath.Source.Scalar.Sharing
 import Oath.Source.Package
 
 namespace Oath.Source.Scalar
 set_option backward.match.sparseCases false
+
+def Tree.eval (mode : BIR.Mode) (x : Inputs) : Tree → Option Outcome
+  | .perform op a b k =>
+    match op.run (a.eval x) (b.eval x) with
+    | .error e => some (.trap e)
+    | .ok _ => (k ()).eval mode x
+  | .branch c y n => if c.eval x = 1 then (y ()).eval mode x else (n ()).eval mode x
+  | .ret v => some (.returned (v.eval x))
+  | .fail e => some (fault mode e)
+  | .outside => none
+
+theorem first_error (h : op.run (a.eval x) (b.eval x) = .error e) (k : Unit → Tree) (m) :
+    (Tree.perform op a b k).eval m x = some (.trap e) := by
+  simp only [Tree.eval,h]
 
 -- The slot numbers come from lexical resolution. A write to a shadowing
 -- binding cannot change the value of the outer binding.
@@ -21,12 +35,25 @@ inductive Expression where
 
 def unit : Expression := .literal .unit 0
 
--- Keep an upper bound on the expanded size of a shared operand. For
--- example, repeatedly squaring a local must not force exponential work
--- during structural comparison.
+-- Upper bound on reachable nodes in the immutable operand DAG.
 structure Operand where
   value : Value
   size : Nat := 1
+
+def Operand.combine (op : Op) (a b : Operand) : Option Operand :=
+  let v := Value.app op a.value b.value
+  let bound := a.size + b.size + 1
+  if bound ≤ 4096 then some ⟨v,bound⟩ else
+    let distinct := (v.collect []).length
+    if distinct ≤ 4096 then some ⟨v,distinct⟩ else none
+
+theorem Operand.combined (h : combine op a b = some v) :
+    v.value = .app op a.value b.value ∧ v.size ≤ 4096 := by
+  simp only [combine] at h
+  split at h
+  · cases h; exact ⟨rfl,by assumption⟩
+  · split at h <;> cases h
+    exact ⟨rfl,by assumption⟩
 
 abbrev Locals := Nat → Option Operand
 abbrev Continue := Locals → Operand → Tree
@@ -35,10 +62,9 @@ def bind (s : Locals) (i : Nat) (a : Operand) : Locals :=
   fun j => if i = j then some a else s j
 
 def perform (op : Op) (a b : Operand) (s : Locals) (k : Continue) : Tree :=
-  let cost := a.size + b.size + 1
-  if cost ≤ 4096 then
-    .perform op a.value b.value fun _ => k s ⟨.app op a.value b.value,cost⟩
-  else .outside
+  match Operand.combine op a b with
+  | none => .outside
+  | some v => .perform op a.value b.value fun _ => k s v
 
 def test (c : Operand) (yes no : Unit → Tree) : Tree :=
   match c.value with

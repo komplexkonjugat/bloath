@@ -36,10 +36,9 @@ def scope (a : Term) : Term := fun e s k =>
   a e s fun u v => k (u.filter fun p => (s.lookup p.1).isSome) v
 
 def perform (o : Nat) (op : Op) (a b : Operand) (s : Env) (k : Cont) : Flow :=
-  let cost := a.size + b.size + 1
-  if cost ≤ 4096 then
-    .perform o op a.value b.value fun _ => k s ⟨.app op a.value b.value,cost⟩
-  else .outside
+  match Operand.combine op a b with
+  | none => .outside
+  | some v => .perform o op a.value b.value fun _ => k s v
 
 def unary (o : Nat) (op : Op) (a : Term) : Term := fun e s k =>
   a e s fun u v => perform o op v v u k
