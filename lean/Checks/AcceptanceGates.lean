@@ -217,11 +217,72 @@ private def exercise (cmd replay : String) (c : Sample) : IO Unit := IO.FS.withT
   execute dir c a
   IO.println s!"Checked dual-target compose build, replay and execution: {c.name} {route}"
 
+-- Delay the pure decisions too: constructing `require label verdict`
+-- before reading the clock would time only the final assertion.
+@[noinline] private def timed (label : String) (run : Unit → IO Unit) : IO Unit := do
+  let start ← IO.monoNanosNow
+  run ()
+  let elapsed := (← IO.monoNanosNow) - start
+  require s!"{label} took {elapsed} ns" (elapsed < 2_000_000_000)
+  IO.println s!"Checked {label} in {elapsed} ns"
+
+-- Each side uses the preceding word twice. The unequal suffix forces a
+-- comparison of the entire independently allocated prefix before refusal.
+private def twins (n : Nat) (extra := "") :=
+  let steps := (List.range n).map fun i =>
+    s!"a = a ^ (a >> {i+1})\nb = b ^ (b >> {i+1})\n"
+  "let b = x\n" ++ String.join steps ++ extra ++ "(a ^ b) >> 1"
+
+private def sharedNative (cmd replay : String) : IO Unit := do
+  let sub := (List.range 30).map fun i => s!"a = a.wrapping_sub(a ^ {i+1})\n"
+  for (name,body) in [("ne_twin30",twins 30 "a = a ^ 1\nb = b ^ 2\n"),
+      ("dag_sub_30",String.join sub ++ "a"),("twin40",twins 40),("twin50",twins 50)] do
+    IO.FS.withTempDir fun tmp => do
+      let dir ← IO.FS.realPath tmp
+      let code := s!"namespace example\n@oath @export(\"{name}\")\npub fn {name}(x: u64) -> u64 " ++
+        "{\nlet a = x\n" ++ body ++ "\n}\n"
+      let (p,plan) ← proposal cmd replay dir name code [64]
+      let gate := nativeGate p plan
+      require s!"{name}: checked source and interface" (gate && p.interface)
+      let key := p.key
+      if name.startsWith "twin" then
+        let source := (X64.Replay.consumer p X64FallbackExec.digest gate).source
+        timed s!"{name} Fallback.build" fun _ => do
+          let result := X64.LLVM.Fallback.build source key p.offer
+          require s!"{name}: exact LLVM offer" (result.source && result.sent.isNone &&
+            decide (result.output = some (.llvm,p.file)))
+        return
+      let wire := p.links.release.candidate
+      let some image := X64.LLVM.Target.read p.file p.entry | throw (IO.userError s!"{name}: ELF")
+      let unequal := name == "ne_twin30"
+      if unequal then
+        timed s!"{name} Calls.validate" fun _ => do
+          require "unequal call result" (!X64.LLVM.Calls.validate wire p.file p.entry)
+        timed s!"{name} Fallback.fast" fun _ => do
+          require "decline optimized offer" (!X64.LLVM.Fallback.fast key p.file none)
+      else
+        let some m := BIR.Generic.V31.decodeModule wire | throw (IO.userError "subtraction link")
+        let some abi := X64.LLVM.select m p.entry | throw (IO.userError "subtraction ABI")
+        let some t@(.leaf (.value (.bin .sub 64 _ _))) := X64.LLVM.sourceTree m abi
+          | throw (IO.userError "expected symbolic subtraction")
+        timed s!"{name} matchesBoth" fun _ => do
+          require "both TLS states" (X64.LLVM.matchesBoth image abi t)
+      -- Pin the actual LLVM offer, including in the refusal case. A
+      -- structural retry would exercise a different publication.
+      nativeBundle dir p plan
+      timed s!"{name} --native-ground" fun _ => do
+        let args := #["--native-ground","native-pin","native-bundle"]
+        let out ← IO.Process.output {cmd := replay,cwd := some dir,args}
+        require s!"{name}: fresh LLVM verdict" (if unequal then
+          out.exitCode == 1 && out.stderr.startsWith "REJECTED (native-ground)"
+        else out.exitCode == 0 && out.stdout == s!"CHECKED native-ground {name} llvm fresh\n")
+
 def tests (cmd : Option String) (replay : FilePath) : IO Unit := do
-  unless (← IO.getEnv "OATH_X64_LLVM") == some "1" && (← IO.getEnv "OATH_WASM_TOOLS") == some "1" do
-    return
+  unless (← IO.getEnv "OATH_X64_LLVM") == some "1" do return
   let path := (cmd.or (← IO.getEnv "OATH_BLOOD")).getD "../build/bin/blood-oath"
   let blood ← IO.FS.realPath path
+  sharedNative blood.toString replay.toString
+  unless (← IO.getEnv "OATH_WASM_TOOLS") == some "1" do return
   for c in samples do exercise blood.toString replay.toString c
   exercise blood.toString replay.toString ⟨"fold_bits",← IO.FS.readFile "Checks/source/fold_bits.blood",
     64,[0x8200071900021203],0x080e161e0000001e,.structural⟩
