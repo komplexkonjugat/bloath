@@ -1,33 +1,22 @@
 import Lean.Data.Json
+import Lake.Check.Axioms
+import Lake.Check.Compare
 
 /- From lean/, with Lean 4.37.1 on PATH:
-     LEAN_NUM_THREADS=2 lean --run Checks/AcceptanceComparator.lean > comparator-report.json
+     LEAN_NUM_THREADS=1 lean --run Checks/AcceptanceComparator.lean > comparator-report.json
 
-   Lake adds Nat.land, Nat.lor and Nat.xor even to a trivial challenge.
-   The installed Init implements their well-founded recursion using choice.
-   Rebuild Init in the disposable project using Acc.rec and its graph proof.
-   The toolchain, checkers, Oath sources and normal build stay unchanged.
-   Lake builds and exports both modules from scratch under bubblewrap. -/
+   Stock Lake 4.37.1 compares a fixed set of kernel primitives in addition
+   to the requested statements. Those extra roots include Nat.land, whose
+   termination proof uses choice. Keep the complete sandboxed comparison.
+   For six-kernel replay, export the two named theorem closures from that
+   same build, compare them again and check the two-axiom limit directly
+   on the export sent to the kernels. -/
 open System Lean
 
-private def verifyHash (path : FilePath) (hash : String) : IO Unit := do
-  let line ← IO.Process.run {cmd := "sha256sum",args := #[path.toString]}
-  unless line.startsWith (hash ++ "  ") do throw (IO.userError s!"unexpected {path}: {line}")
-
-private def prepare (dir src : FilePath) : IO Unit := do
+private def prepare (dir : FilePath) : IO Unit := do
   let inputs := #["Oath","Oath.lean","Challenge.lean","Solution.lean","lake-manifest.json",
-    "lean-toolchain","comparator.json",(src / "Init").toString,(src / "Init.lean").toString]
+    "lean-toolchain","comparator.json","lakefile.toml"]
   discard <| IO.Process.run {cmd := "cp",args := (#["-R"] ++ inputs).push dir.toString}
-  let wf := dir / "Init/WF.lean"
-  verifyHash wf "411940d536227263420d1bd1ed1b98e12c4dcb7ad93b13abab29e19fc08abf16"
-  let defn := (← IO.FS.readFile wf).replace "(Classical.choice (FixGraph.nonempty F a)).val"
-    "Acc.rec (motive := fun x _ => C x) (fun x _ ih => F x ih) a"
-  IO.FS.writeFile wf (defn.replace "(Classical.choice (FixGraph.nonempty F acx)).property"
-    "by\n    induction acx with\n    | intro y h ih => exact FixGraph.mk y (fun z hz => fixF F z (h z hz)) ih")
-  verifyHash wf "57adcae0fe88313723d6307cc46aa5207a1d99f58c955da9fd454c3af539147a"
-  let lakefile ← IO.FS.readFile "lakefile.toml"
-  IO.FS.writeFile (dir / "lakefile.toml")
-    (String.join ["bootstrap = true\n",lakefile,"\n[[lean_lib]]\nname = \"Init\"\n"])
 
 private def targets (dir : FilePath) : IO Json := do
   let config ← IO.ofExcept (Json.parse (← IO.FS.readFile (dir / "comparator.json")))
@@ -44,15 +33,26 @@ private def targets (dir : FilePath) : IO Json := do
     unless selected == names do throw (IO.userError s!"{file}: comparator target mismatch")
   return expected.setObjVal! "definition_names" .null
 
-private def receipt (config : Json) (text : String) : Except String Unit := do
+private def accepted (text : String) : Except String Json := do
   let result ← Json.parse text
   unless (← result.getObjValAs? Bool "sandboxed") &&
-      (← result.getObjValAs? String "judgement") == "accepted" do throw "comparator rejected"
+      (← result.getObjValAs? String "judgement") == "accepted" do throw "sandboxed check rejected"
+  return result
+
+private def comparison (config result : Json) : Except String Unit := do
   let report ← result.getObjVal? "report"
   unless (← report.getObjVal? "config") == config do throw "reported comparator configuration changed"
-  for field in ["compare_statements","check_axioms"] do
+  for field in ["build_challenge","build_solution","export_challenge","export_solution",
+      "compare_statements","check_axioms"] do
     let step ← report.getObjVal? field
     unless (← step.getObjValAs? String "judgement") == "success" do throw s!"{field} failed"
+  let kernel ← (← report.getObjVal? "kernel_reports").getObjVal? "Lean default"
+  unless (← kernel.getObjValAs? String "judgement") == "success" do throw "comparator kernel rejected"
+
+private def replay (result : Json) : Except String Unit := do
+  let report ← result.getObjVal? "report"
+  let check ← report.getObjVal? "check_axioms"
+  unless (← check.getObjValAs? String "judgement") == "success" do throw "axiom report failed"
   let kernels ← (← report.getObjVal? "kernel_reports").getObj?
   let required := ["Lean default","Lean paranoid","lean4lean","nanoda","con-leche","con-ron"]
   unless kernels.size == required.length do throw "wrong number of kernels"
@@ -60,17 +60,57 @@ private def receipt (config : Json) (text : String) : Except String Unit := do
     let some step := kernels.get? name | throw s!"missing kernel {name}"
     unless (← step.getObjValAs? String "judgement") == "success" do throw s!"{name} rejected"
 
-def main : IO Unit := IO.FS.withTempDir fun dir => do
-  unless Lean.versionString == "4.37.1" do throw (IO.userError "expected Lean 4.37.1")
-  let some bin := (← IO.appPath).parent | throw (IO.userError "missing Lean bin directory")
+-- Match Lake's read-only exporter sandbox. Never import a project
+-- object into this driver; parse only the resulting NDJSON.
+private def selected (bin dir : FilePath) (unit : String) (names : Array String) :
+    IO LeanExport.ExportedEnv := do
   let some root := bin.parent | throw (IO.userError "missing Lean sysroot")
-  prepare dir (root / "src/lean")
+  let out ← IO.Process.output {
+    cmd := "bwrap", stdin := .null, inheritEnv := false,
+    env := #[("PATH",some s!"{bin}:/usr/bin:/bin"),("LEAN_NUM_THREADS",some "1")],
+    args := #["--ro-bind","/","/","--tmpfs","/home","--tmpfs","/root","--tmpfs","/run/user",
+      "--tmpfs","/tmp","--dir","/tmp/home","--dev","/dev","--proc","/proc","--clearenv",
+      "--tmpfs","/run","--tmpfs","/var",
+      "--ro-bind",root.toString,root.toString,"--ro-bind",dir.toString,dir.toString,
+      "--setenv","HOME","/tmp/home","--setenv","PATH",s!"{bin}:/usr/bin:/bin",
+      "--setenv","LEAN_NUM_THREADS","1","--setenv","LEAN_ABORT_ON_PANIC","1",
+      "--unshare-all","--die-with-parent","--new-session","--chdir",dir.toString,"--",
+      (bin / "lake").toString,"env",(bin / "leanexport").toString,unit,"--"] ++ names}
+  unless out.exitCode == 0 && out.stderr.isEmpty do
+    throw (IO.userError s!"{unit} export: {out.stderr}")
+  let path := dir / (unit ++ ".ndjson")
+  IO.FS.writeFile path out.stdout
+  let env ← IO.FS.withFile path .read fun handle => LeanExport.parseStream (.ofHandle handle)
+  let allowed := #[``propext,``Quot.sound]
+  IO.ofExcept (Lake.Check.checkAxioms env (names.map String.toName) #[] allowed)
+  for (name,decl) in env.constMap do
+    if decl.isAxiom && !allowed.contains name then
+      throw (IO.userError s!"{unit} export contains forbidden axiom {name}")
+  return env
+
+def main : IO Unit := IO.FS.withTempDir fun dir => do
+  unless Lean.versionString == "4.37.1" &&
+      Lean.githash == "6be762c4573d467cf3159beda61a8e74cc269a36" do
+    throw (IO.userError "expected the pinned Lean 4.37.1 release")
+  let some bin := (← IO.appPath).parent | throw (IO.userError "missing Lean bin directory")
+  let dir ← IO.FS.realPath dir
+  prepare dir
   let config ← targets dir
-  let run ← IO.Process.output {
-    cmd := (bin / "lake").toString,cwd := some dir,
-    args := #["comparator","--paranoid","--json"],
-    env := #[("PATH",some s!"{bin}:/usr/bin:/bin"),("LEAN_NUM_THREADS",some "2"),
-      ("LEAN_PATH",none),("LEAN_SRC_PATH",none),("COMPARATOR_BWRAP",none)]}
-  IO.print run.stdout
-  unless run.exitCode == 0 do throw (IO.userError s!"lake comparator exited {run.exitCode}: {run.stderr}")
-  IO.ofExcept (receipt config run.stdout)
+  let lake := fun (args : Array String) => do
+    let run ← IO.Process.output {
+      cmd := (bin / "lake").toString,cwd := some dir, args := args.push "--json",
+      env := #[("PATH",some s!"{bin}:/usr/bin:/bin"),("LEAN_NUM_THREADS",some "1"),
+        ("LEAN_PATH",none),("LEAN_SRC_PATH",none),("COMPARATOR_BWRAP",none)]}
+    unless run.exitCode == 0 do
+      throw (IO.userError s!"lake {args} exited {run.exitCode}: {run.stderr} {run.stdout}")
+    IO.ofExcept (accepted run.stdout)
+  let compared ← lake #["comparator"]
+  IO.ofExcept (comparison config compared)
+  let names ← IO.ofExcept (config.getObjValAs? (Array String) "theorem_names")
+  let challenge ← selected bin dir "Challenge" names
+  let solution ← selected bin dir "Solution" names
+  IO.ofExcept (Lake.Check.compareAt challenge solution
+    (names.map String.toName ++ #[``propext,``Quot.sound]) #[] #[])
+  let checked ← lake #["check","--paranoid","--from-export",(dir / "Solution.ndjson").toString]
+  IO.ofExcept (replay checked)
+  IO.println (Json.mkObj [("comparator",compared),("replay",checked)]).compress
