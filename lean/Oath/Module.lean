@@ -1,8 +1,7 @@
 import Oath.Infer
 
-/- A table denotes its final term after expanding backward references.
-   The table layer only shares syntax. An occurrence under a different
-   context is always checked again. -/
+/- Surface `.proof` language declaration tables and typing semantics (NOT a kernel).
+   All checking is performed by `OathKernel` (`OathKernel.Dependent.replay`). -/
 namespace Oath
 
 inductive Node where
@@ -86,52 +85,6 @@ theorem Derives.counts (h : Derives E m ps F) :
   | defn k _ _ _ _ ih | thm k _ _ _ _ ih =>
     simp [k, ih.1, ih.2, Nat.add_comm, Nat.add_left_comm]
 
-def checkDecls (E : Env) (v : Valid E) :
-    (m : Module) → (ps : List Terms) → Checked (Derives E m ps)
-  | [], [] => pure ⟨E,.done⟩
-  | [], _ :: _ => failure
-  | d :: ds, ps => do
-    tick
-    match a : table E.length d.statement with
-    | none => failure
-    | some A =>
-      match k : d.definition with
-      | some body =>
-        match b : table E.length body with
-        | none => failure
-        | some t =>
-          let c ← declare E v A t
-          let r ← checkDecls (E ++ [⟨A,t,true⟩]) (.extend v c.down) ds ps
-          return ⟨r.val, .defn k a b c.down r.property⟩
-      | none =>
-        match e : ps with
-        | [] => failure
-        | proof :: rest =>
-          match b : table E.length proof with
-          | none => failure
-          | some t =>
-            let c ← declare E v A t
-            let r ← checkDecls (E ++ [⟨A,t,false⟩]) (.extend v c.down) ds rest
-            return ⟨r.val, by rw [e]; exact .thm k a b c.down r.property⟩
-
-def checkModule (fuel : Nat) (m : Module) (proofs : List Terms) : Bool :=
-  bounded m proofs && ((checkDecls [] .start m proofs).run fuel).isSome
-
-theorem checkModule_sound (fuel : Nat) (m : Module) (proofs : List Terms) :
-    checkModule fuel m proofs = true → ModuleDerivable m proofs := by
-  intro h
-  obtain ⟨bounds,ok⟩ := Bool.and_eq_true_iff.mp h
-  obtain ⟨⟨⟨E,derivation⟩,_⟩,_⟩ := Option.isSome_iff_exists.mp ok
-  exact ⟨bounds,E,derivation⟩
-
-theorem checkModule_zero (m : Module) (proofs : List Terms) : checkModule 0 m proofs = false := by
-  cases m with
-  | nil => rfl
-  | cons d ds =>
-    unfold checkModule
-    rw [Bool.and_eq_false_iff]
-    exact Or.inr rfl
-
 namespace ReplayCheck
 
 /-- Indices are zero-based. `slot` includes preceding modules. Fuel is
@@ -165,52 +118,6 @@ def frameError (fuel : Nat) (msg : String) : String :=
 structure Receipt (P : Prop) where
   remaining : Nat
   sound : P
-
-private def one (E : Env) (v : Valid E) (d : Declaration) (ps : List Terms) :
-    Eval {p : Term × Term // table E.length d.statement = some p.1 ∧
-      table E.length (d.definition.getD (ps.headD [])) = some p.2 ∧ Checks E p.2 p.1} := do
-  spend "declaration"
-  match a : table E.length d.statement with
-  | none => refuse .malformed "statement"
-  | some A =>
-    if d.definition.isNone && ps.isEmpty then refuse .malformed "missing-proof"
-    match b : table E.length (d.definition.getD (ps.headD [])) with
-    | none => refuse .malformed (if d.definition.isSome then "definition" else "proof")
-    | some t =>
-      let c ← declaration E v A t
-      return ⟨(A,t),a,b,c.down⟩
-
-def declarations (segment allowance : Nat) (E : Env) (v : Valid E) :
-    Nat → (m : Module) → (ps : List Terms) → Nat →
-    Except Diagnostic ({F // Derives E m ps F} × Nat)
-  | _, [], [], gas => .ok (⟨E,.done⟩,gas)
-  | _, [], _::_, gas =>
-    .error {stop := ⟨.malformed,"surplus-proof",gas⟩,allowance,segment := some segment,before := gas}
-  | i, d :: ds, ps, gas => do
-    let (⟨⟨A,t⟩,a,b,c⟩,left) ← (one E v d ps gas).mapError fun stop =>
-      {stop,allowance,segment := some segment,index := some i,slot := some E.length,
-       name := d.name,before := gas}
-    let (⟨F,tail⟩,rest) ← declarations segment allowance (E ++ [⟨A,t,d.definition.isSome⟩])
-      (.extend v c) (i+1) ds (if d.definition.isSome then ps else ps.tail) left
-    return (⟨F,by
-      cases h : d.definition with
-      | some body =>
-        simp only [h,Option.getD_some,Option.isSome_some,↓reduceIte] at b tail
-        exact .defn h a b c tail
-      | none =>
-        cases ps with
-        | nil => rw [h] at b; contradiction
-        | cons p ps =>
-          simp only [h,Option.getD_none,List.headD_cons,Option.isSome_none,Bool.false_eq_true,
-            ↓reduceIte,List.tail_cons] at b tail
-          exact .thm h a b c tail⟩,rest)
-
-def runModule (fuel : Nat) (m : Module) (ps : List Terms) :
-    Except Diagnostic (Receipt (ModuleDerivable m ps)) := do
-  if h : bounded m ps then
-    let (⟨E,d⟩,left) ← declarations 0 fuel [] .start 0 m ps fuel
-    return ⟨left,h,E,d⟩
-  else throw {stop := ⟨.malformed,"module",fuel⟩,allowance := fuel,segment := some 0}
 
 end ReplayCheck
 end Oath

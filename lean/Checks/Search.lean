@@ -157,7 +157,7 @@ def Post (upper : Bool) (xs : List Nat) (key n : Nat) :=
 theorem post (ok : (meaning upper).post (input xs key) n) : Post upper xs key n :=
   ⟨ok.1,fun sorted => ok.2 ((ordered_iff xs 0).mpr ⟨fun _ _ => Nat.zero_le _,sorted⟩)⟩
 
-theorem search (upper : Bool) (ok : checkGraph fuel g = true)
+theorem search (upper : Bool) (ok : GraphDerivable g)
     (valid : (claim upper).validate req bytes g = true) :
     ∃ p, Generic.Immutable.decode bytes = some p ∧ ∀ xs key, represented xs = true →
       xs.length < 2^32 → key < 2^32 →
@@ -168,7 +168,7 @@ theorem search (upper : Bool) (ok : checkGraph fuel g = true)
   obtain ⟨n,done,hp⟩ := a.point _ rfl (safe upper xs key words len hk)
   exact ⟨n,done,post hp⟩
 
-theorem swap (upper : Bool) (ok : checkGraph fuel g = true)
+theorem swap (upper : Bool) (ok : GraphDerivable g)
     (valid : (claim upper).validateSwap a b left right g = true) :
     ∃ p q, Generic.Immutable.decode left = some p ∧ Generic.Immutable.decode right = some q ∧
       ∀ xs key, represented xs = true → xs.length < 2^32 → key < 2^32 →

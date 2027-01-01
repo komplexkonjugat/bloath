@@ -155,11 +155,11 @@ theorem synthesize {c : Spec} (h : Derives [] m ps E) (ok : accepts m u (viewRol
 private theorem forget {c : Spec} (a : (enrich m u c).Adequate req s p) :
     c.Adequate req s p := ⟨a.signature,a.point,a.admitted⟩
 
-theorem view {c : Spec} (ok : checkGraph fuel g = true) (selected : viewReady g roles c = true)
+theorem view {c : Spec} (ok : GraphDerivable g) (selected : viewReady g roles c = true)
     (accepted : c.validate req bytes g = true) :
     ∃ p s, Generic.Immutable.decode bytes = some p ∧ View (definitionAt (Graph.statements g)) c s ∧
       c.Adequate req s p := by
-  obtain ⟨_,_,_,_,h⟩ := checkGraph_sound _ _ ok
+  have ⟨_,_,E,_,h⟩ := ok
   obtain ⟨s,read,spec⟩ := synthesize (c := c) h (Bool.and_eq_true_iff.mp selected).2
   have valid : (enrich (Graph.statements g) (hull (Graph.statements g) (viewRoles c)) c).validate
       req bytes g = true := by
@@ -169,11 +169,11 @@ theorem view {c : Spec} (ok : checkGraph fuel g = true) (selected : viewReady g 
   obtain ⟨p,dec,a⟩ := checked_immutable spec ok valid
   exact ⟨p,s,dec,read,forget a⟩
 
-theorem viewPair {c : Spec} (ok : checkGraph fuel g = true) (selected : viewReady g roles c = true)
+theorem viewPair {c : Spec} (ok : GraphDerivable g) (selected : viewReady g roles c = true)
     (accepted : c.validateSwap a b left right g = true) :
     ∃ p q s, Generic.Immutable.decode left = some p ∧ Generic.Immutable.decode right = some q ∧
       View (definitionAt (Graph.statements g)) c s ∧ c.Swap a b s p q := by
-  obtain ⟨_,_,_,_,h⟩ := checkGraph_sound _ _ ok
+  have ⟨_,_,E,_,h⟩ := ok
   obtain ⟨s,read,spec⟩ := synthesize (c := c) h (Bool.and_eq_true_iff.mp selected).2
   have valid : (enrich (Graph.statements g) (hull (Graph.statements g) (viewRoles c)) c).validateSwap
       a b left right g = true := by

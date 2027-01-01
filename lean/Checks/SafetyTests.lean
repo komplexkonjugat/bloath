@@ -1,5 +1,6 @@
 import Checks.SafetyPlans
 import Checks.Arrays
+import Oath.BIR.Files
 import Lean.Data.Json
 
 /- Exercise the consumer on a fresh strict link. Read the selected sites
@@ -18,8 +19,8 @@ private def selected (text : String) (inferred : Bool) : Except String (List Sit
       (← site.getObjValAs? Nat "instruction")
   return sites.mergeSort (fun a b => decide (Safety.earlier a b))
 
-private def bytes (file : System.FilePath) (limit := Oath.Frame.maxBytes) : IO (List Nat) := do
-  return (← Oath.Frame.readFile file limit).data.toList.map UInt8.toNat
+private def bytes (file : System.FilePath) (limit := Oath.BIR.Files.maxBytes) : IO (List Nat) := do
+  return (← Oath.BIR.Files.readFile file limit).data.toList.map UInt8.toNat
 
 private structure Run where
   inputs : List Datum

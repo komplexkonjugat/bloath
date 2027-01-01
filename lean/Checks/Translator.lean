@@ -1,9 +1,7 @@
 import Oath.BIR.Claims
-import Oath.GraphFrame
 
-/- The native fault-injection test regenerates these two local frames
-   with the sum guard removed from both roots. Reuse the real imports and
-   subject labels. The graph writer recomputes all integrity fields. -/
+/- Fixture decoders and literal claims shared by the BIR, Source, Wasm and
+   x86-64 test suites. -/
 namespace Checks
 open Oath
 set_option backward.match.sparseCases false
@@ -18,41 +16,6 @@ def unhex (s : String) : IO ByteArray := do
   for i in [:bytes.size:2] do
     result := result.push (16 * digit bytes[i]! + digit bytes[i+1]!)
   return result
-
-def guardFaultTables : IO (Oath.Module × List Terms) := do
-  let [s,p,""] := (← IO.FS.readFile "Checks/guard-fault.hex").splitOn "\n"
-    | throw (IO.userError "expected two test frames")
-  let .ok data := Frame.decode (← unhex s) (← unhex p)
-    | throw (IO.userError "invalid guard-fault frames")
-  unless data.1.map Declaration.name == ["entry","live"] && data.2.length == 2 do
-    throw (IO.userError "expected two guard-fault roles")
-  return data
-
-def guardFault (g : Graph) (data : Oath.Module × List Terms) : Graph :=
-  let root := g.getLast?.getD default
-  let spec := data.1.zipWith (fun d orig => {d with name := orig.name}) root.spec
-  g.dropLast ++ [{root with spec, proofs := data.2}]
-
--- The native tests also re-elaborate both of these test specifications
--- and the two roles under the actual subject. Only the image-dependent
--- role names are normalized. Supply the actual distributed libraries.
-def faultGraph (g : Graph) (name : String) : IO Graph := do
-  let [s,p,t,q,""] := (← IO.FS.readFile s!"Checks/{name}-fault.hex").splitOn "\n"
-    | throw (IO.userError s!"expected four {name} frames")
-  let .ok (spec,[]) := Frame.decode (← unhex s) (← unhex p)
-    | throw (IO.userError s!"invalid {name} specification")
-  let .ok (root,ps) := Frame.decode (← unhex t) (← unhex q)
-    | throw (IO.userError s!"invalid {name} root")
-  unless spec.map Declaration.name == ["D","S"] && root.map Declaration.name == ["entry","live"] do
-    throw (IO.userError s!"expected {name} roles")
-  let some base := g[0]? | throw (IO.userError "missing machine")
-  let first := [base,Segment.mk [0] spec []]
-  let paint := name == "words/neighbor" || name == "words/proved"
-  if name == "mul" || (name.startsWith "words/" && !paint) then return first ++ [⟨[1],root,ps⟩]
-  let some loops := g[2]? | throw (IO.userError "missing loop library")
-  if name == "back" || name.startsWith "owned/" || paint then return first ++ [loops,⟨[1,2],root,ps⟩]
-  let some recursive := g[3]? | throw (IO.userError "missing recursion library")
-  return first ++ [loops,recursive,⟨[1,2,3],root,ps⟩]
 
 def faultBytes (name : String) : IO (List Nat) := do
   let s ← IO.FS.readFile s!"Checks/{name}-bir.hex"

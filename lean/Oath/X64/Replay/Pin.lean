@@ -32,9 +32,9 @@ def Lock.request (l : Lock) (name : List Nat) : BIR.Reference.Request :=
 def Lock.claim (l : Lock) (name : List Nat) : Specification :=
   .reference (l.request name) l.reference
 
--- This is the existing constructive interface of the core checker.
--- The CLI instantiates it using checkGraph_sound on a freshly decoded
--- OGS1/OGP1 pair. The graph supplies no extra hypotheses to SourceStage.
+-- This is the constructive interface of the surface `.proof` semantics.
+-- `OathKernel.GroundBridge` replaces this path with `OathKernel` proof-graph
+-- checking (`G 03` / `OKC1`). The graph supplies no extra hypotheses to SourceStage.
 structure CheckedGraph where
   graph : Graph
   statements : Oath.Module

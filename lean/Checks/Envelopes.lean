@@ -1,6 +1,5 @@
 import Checks.Runner
 import Checks.DirectResults
-import Checks.Counter
 import Checks.Translator
 import Checks.X64Elf
 import Checks.X64Tests
@@ -119,7 +118,6 @@ def tests : IO Unit := do
   X64FallbackExec.tests
   let a ← faultBytes "double"
   let b ← faultBytes "views/call"
-  Counter.contractTests a
   require "v33 Report: signature, places, ownership, arithmetic and return" ((decodeModule a).any report)
   require "v33 Library: slice, linked call, branch and trap" ((decodeModule b).any library)
   refuse "v32 Report" (a.set 4 32)

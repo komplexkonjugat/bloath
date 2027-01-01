@@ -141,7 +141,7 @@ end Generic.Batch
 namespace Public
 open Generic.Batch
 
-theorem scalarEdit {c : Generic.Scalar.Bounded} (ok : checkGraph fuel g = true)
+theorem scalarEdit {c : Generic.Scalar.Bounded} (ok : GraphDerivable g)
     (selected : scalarReady g roles = true) (accepted : c.verify src g budget = true)
     (change : Batch.validate rows src dst = true) :
     ∃ p l d f, V31.decodeModule src = some p ∧ Recursion.Side.signatureAt p c.name = some l ∧
@@ -152,7 +152,7 @@ theorem scalarEdit {c : Generic.Scalar.Bounded} (ok : checkGraph fuel g = true)
   have bytes := edit read change
   exact ⟨p,l,d,f,read,sig,pub,good,bytes,fun x yes => bytes.preserve (good.point x yes).2⟩
 
-theorem viewEdit {c : Immutable.Spec} (ok : checkGraph fuel g = true)
+theorem viewEdit {c : Immutable.Spec} (ok : GraphDerivable g)
     (selected : viewReady g roles c = true) (accepted : c.validate req src g = true)
     (change : Batch.validate rows src dst = true) (same : Validate.viewInterface src dst = true) :
     ∃ p q s, View (definitionAt (Graph.statements g)) c s ∧
@@ -166,7 +166,7 @@ theorem viewEdit {c : Immutable.Spec} (ok : checkGraph fuel g = true)
   obtain ⟨n,run,post⟩ := good.point xs ty yes
   exact ⟨n,edit.bytes.preserve run,post⟩
 
-theorem totalEdit (ok : checkGraph fuel g = true) (accepted : Immutable.Total.validate req src g = true)
+theorem totalEdit (ok : GraphDerivable g) (accepted : Immutable.Total.validate req src g = true)
     (change : Batch.validate rows src dst = true) (same : Validate.viewInterface src dst = true) :
     ∃ p q, Immutable.Total.Adequate req p ∧
       Batch.ViewChange p q rows src dst ∧ ∀ xs, Immutable.Total.eligible p xs →
@@ -223,7 +223,7 @@ theorem covers {c : Reference.Request} (full : coversExport c p budget = true)
   | zero => cases slot; exact small
   | succ => contradiction
 
-theorem directEdit {c : Reference.Request} (ok : checkGraph fuel g = true)
+theorem directEdit {c : Reference.Request} (ok : GraphDerivable g)
     (accepted : validateRecursiveReference c ref src budget g = true)
     (change : Batch.validate rows src dst = true) :
     ∃ p q l r, V31.decodeModule ref = some p ∧ V31.decodeModule src = some q ∧
@@ -234,7 +234,7 @@ theorem directEdit {c : Reference.Request} (ok : checkGraph fuel g = true)
         Batch.Preserves q.image.code rows (Scalar.start r (Scalar.Bounded.inputs x) .frozen) (.word n)) ∧
       (coversExport c q budget = true → ∀ x, x < 2^c.input.width → c.interval.inside x = false →
         Batch.SameDenial q.image.code rows (Scalar.start r (Scalar.Bounded.inputs x) .frozen)) := by
-  obtain ⟨_,_,_,_,d⟩ := checkGraph_sound _ _ ok
+  obtain ⟨_,_,E,_,d⟩ := ok
   obtain ⟨a,first,more⟩ := (Option.any_eq_true ..).mp accepted
   obtain ⟨b,second,pass⟩ := (Option.any_eq_true ..).mp more
   obtain ⟨p,hp,left⟩ := Option.bind_eq_some_iff.mp first

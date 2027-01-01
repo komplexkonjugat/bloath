@@ -74,10 +74,10 @@ def validates (m : Module) : Plan → Bool
 
 def routes : List Route := [.scalar,.control,.aggregate,.numeric,.integer,.mixed]
 
-def checkModule (s : Selection) (m : Module) : Bool :=
+def checkSourceModule (s : Selection) (m : Module) : Bool :=
   routes.any fun r => (recover s m r).any (validates m)
 
-def check (s : Selection) (wire : Bytes) := (decodeModule wire).any (checkModule s)
+def check (s : Selection) (wire : Bytes) := (decodeModule wire).any (checkSourceModule s)
 
 -- The empty evidence language is deliberate. Even an ignored suffix
 -- would open an extra channel not fixed by the consumer's selection.

@@ -1,7 +1,10 @@
 import Oath.BIR.Standalone
 import Oath.BIR.Generic.SafetyAuthorization
+import Oath.BIR.KernelWire
 import Oath.X64.Replay.Validate
 import Oath.Wasm.Replay.Validate
+import OathKernel.Cert
+import OathKernel.Codec
 
 open Oath
 
@@ -23,13 +26,13 @@ private def replaySafety (bir plan entry : String) (options : List String) : IO 
   let some targets := sites.mapM safetySite | return 2
   -- A linked Vec image may include the runtime closure. Use the existing
   -- v33 envelope limit for that input; the candidate keeps its own limit.
-  let original ← Frame.readFile bir BIR.Generic.V31.maxWireBytes
-  let candidate ← Frame.readFile plan
+  let original ← BIR.Files.readFile bir BIR.Generic.V31.maxWireBytes
+  let candidate ← BIR.Files.readFile plan
   let other ← inferred.mapM fun path => do
-    return (← Frame.readFile path).data.toList.map UInt8.toNat
+    return (← BIR.Files.readFile path).data.toList.map UInt8.toNat
   let src := original.data.toList.map UInt8.toNat
   let dst ← match edited with
-    | some path => (fun b => b.data.toList.map UInt8.toNat) <$> Frame.readFile path BIR.Generic.V31.maxWireBytes
+    | some path => (fun b => b.data.toList.map UInt8.toNat) <$> BIR.Files.readFile path BIR.Generic.V31.maxWireBytes
     | none => pure src
   if BIR.Generic.Safety.replay (entry.toUTF8.data.toList.map UInt8.toNat) src dst
       ⟨candidate.data.toList.map UInt8.toNat,other⟩ targets then
@@ -38,37 +41,59 @@ private def replaySafety (bir plan entry : String) (options : List String) : IO 
   IO.eprintln "REJECTED (safety plan): invalid entry, original, plan, guard selection or edit"
   return 1
 
-private def replay (ocs ocp : String) (fuel : Nat) : IO UInt32 := do
-  let spec ← Frame.readFile ocs
-  let evidence ← Frame.readFile ocp
-  match Frame.decode spec evidence with
-  | .error msg =>
-    IO.eprintln s!"REJECTED (frame): {ReplayCheck.frameError fuel msg}"
-    return 1
-  | .ok (m,ps) =>
-    match ReplayCheck.runModule fuel m ps with
-    | .ok _ =>
-      IO.println s!"CHECKED {ocs}: {m.length} declarations, {ps.length} opaque proofs"
-      return 0
-    | .error d =>
-      IO.eprintln s!"REJECTED (checker): {d.render}"
-      return 1
+private def toBytes (b : ByteArray) : OathKernel.Bytes := b.data.toList
 
-private def replayGraph (ogs ogp : String) (fuel : Nat) : IO UInt32 := do
-  let (s,p) ← Frame.graphFiles ogs ogp
-  match Frame.decodeGraph s p with
-  | .error msg =>
-    IO.eprintln s!"REJECTED (frame): {ReplayCheck.frameError fuel msg}"
+private def replayProofGraph (pinPath proofPath : String) (fuel : Nat) : IO UInt32 := do
+  let pinRaw ← BIR.Files.readFile pinPath OathKernel.GraphCheck.byteCap
+  let proofRaw ← BIR.Files.readFile proofPath (OathKernel.GraphCheck.byteCap - pinRaw.size)
+  let some (pin, proof) := BIR.KernelWire.expandStreams fuel (toBytes pinRaw, toBytes proofRaw) | do
+    IO.eprintln "REJECTED (proof graph): invalid G 03 / Codec C/D stream or budget"
     return 1
-  | .ok g =>
-    match ReplayCheck.runGraph fuel g with
-    | .ok _ =>
-      let count := (g.map (·.spec.length)).sum
-      IO.println s!"CHECKED {ogs}: {g.length} modules, {count} declarations"
+  match OathKernel.GraphCheck.checkGraph fuel pin proof with
+  | none =>
+    IO.eprintln "REJECTED (proof graph): invalid G 03 pin, payload or budget"
+    return 1
+  | some e =>
+    if e.residual.isEmpty then
+      IO.println s!"CHECKED {pinPath}: {e.reg.net.size} frames, {e.state.batch.ticks} ticks, residual 0"
       return 0
-    | .error d =>
-      IO.eprintln s!"REJECTED (checker): {d.render}"
-      return 1
+    IO.eprintln s!"REJECTED (proof graph): {e.residual.length} residual obligation(s)"
+    return 1
+
+private def replayCompact (pinPath leftPath rightPath : String) (fuel : Nat) : IO UInt32 := do
+  let pin ← BIR.Files.readFile pinPath OathKernel.GraphCheck.byteCap
+  let left ← BIR.Files.readFile leftPath OathKernel.GraphCheck.byteCap
+  let right ← BIR.Files.readFile rightPath OathKernel.GraphCheck.byteCap
+  match OathKernel.Codec.checkCompact .D fuel (toBytes pin) (toBytes left,toBytes right) with
+  | none =>
+    IO.eprintln "REJECTED (compact proof graph): invalid streams, pin or budget"
+    return 1
+  | some e =>
+    if e.residual.isEmpty then
+      IO.println s!"CHECKED compact {pinPath}: {e.reg.net.size} frames, {e.state.batch.ticks} ticks, residual 0"
+      return 0
+    IO.eprintln s!"REJECTED (compact proof graph): {e.residual.length} residual obligation(s)"
+    return 1
+
+private def replayOkp (certPath : String) (fuel : Nat) : IO UInt32 := do
+  let raw ← BIR.Files.readFile certPath BIR.KernelWire.maxOkpBytes
+  match BIR.KernelWire.replayOKP1 fuel (toBytes raw) with
+  | none =>
+    IO.eprintln "REJECTED (OKP1): invalid certificate, codec stream, statement recovery, budget or residual obligation"
+    return 1
+  | some (g, e) =>
+    IO.println s!"CHECKED OKP1 {certPath}: {g.length} modules, {e.reg.net.size} frames, {e.state.batch.ticks} ticks, residual 0"
+    return 0
+
+private def checkOkc (certPath : String) : IO UInt32 := do
+  let raw ← BIR.Files.readFile certPath BIR.KernelWire.maxOkcBytes
+  match BIR.KernelWire.checkOKC1 OathKernel.GraphCheck.workCap (toBytes raw) with
+  | none =>
+    IO.eprintln "REJECTED (OKC1): invalid certificate framing, digest, codec D stream, proof graph or nonzero residual"
+    return 1
+  | some (c, e) =>
+    IO.println s!"CHECKED OKC1 {certPath}: {e.reg.net.size} frames, {e.state.batch.ticks} ticks, residual 0, compact ({c.compact.1.length}, {c.compact.2.length}) bytes"
+    return 0
 
 namespace GroundReplay
 open Lean (Json)
@@ -194,8 +219,8 @@ end GroundReplay
    source.0 ... source.N, original.bir, edited.bir, batch, release.bir,
    optimized.bir, installation and entry.so. A structural retry can retain
    declined.so for replay. A reference also pins oath.lock, oath.hash,
-   reference.bir and statements.ogs. Only the second directory supplies
-   proof.ogp or safety.plan (and inferred.plan for a mixed inventory).
+   reference.bir and statements.oks. Only the second directory supplies
+   proof.okp or safety.plan (and inferred.plan for a mixed inventory).
    No file name is taken from the source closure or the proof. -/
 namespace NativeReplay
 open Oath.X64.Replay
@@ -210,15 +235,16 @@ private def raw (xs : List Nat) : ByteArray := ⟨(xs.map Nat.toUInt8).toArray�
 private def graph : Reader where
   referenceHash := BIR.Pin.referenceHash
   decode statements proof := do
-    let .ok g := Frame.decodeGraph (raw statements) (raw proof) | none
-    let .ok checked := BIR.Validate.checkedGraph g | none
-    return ⟨g,g.statements,checked.down⟩
+    let expected ← BIR.KernelWire.decodeOKS1 (statements.map Nat.toUInt8)
+    let (⟨g, hok⟩, _) ← BIR.KernelWire.replayOKP1Checked OathKernel.GraphCheck.workCap
+      (proof.map Nat.toUInt8) (some expected)
+    return ⟨g, Oath.Graph.statements g, BIR.KernelWire.checked_of_graphDerivable hok⟩
 
-private def regular (path : System.FilePath) (limit := Frame.maxBytes) : IO ByteArray := do
+private def regular (path : System.FilePath) (limit := BIR.Files.maxBytes) : IO ByteArray := do
   unless (← path.symlinkMetadata).type == .file do throw (IO.userError s!"expected file: {path}")
-  Frame.readFile path limit
+  BIR.Files.readFile path limit
 
-private def data (path : System.FilePath) (limit := Frame.maxBytes) : IO (List Nat) := do
+private def data (path : System.FilePath) (limit := BIR.Files.maxBytes) : IO (List Nat) := do
   return (← regular path limit).data.toList.map UInt8.toNat
 
 private def text (path : System.FilePath) (limit := 16384) : IO String := do
@@ -233,8 +259,8 @@ private def lines (path : System.FilePath) : IO (List String) := do
 
 private def pair (dir : System.FilePath) (before after : String) (sites : List BIR.Generic.Site) :
     IO Ground.GroundGate.Pair := do
-  let a ← data (dir / before) Frame.maxGraphBytes
-  let b ← data (dir / after) Frame.maxGraphBytes
+  let a ← data (dir / before) BIR.Files.maxGraphBytes
+  let b ← data (dir / after) BIR.Files.maxGraphBytes
   let some m := BIR.Generic.V31.decodeModule a | throw (IO.userError before)
   let some rs := sites.mapM (fun k => do
       let i ← BIR.Generic.fetch m.image.code k
@@ -276,7 +302,7 @@ private def bundle (dir : System.FilePath) (evidence : Bool) : IO (List String �
   let paths := (List.range names.length).map fun i => s!"source.{i}"
   let mut expected := ["selection","toolchain","original.bir","edited.bir","batch","release.bir",
     "optimized.bir","installation","entry.so"] ++ paths
-  let mut left := Frame.maxGraphBytes
+  let mut left := BIR.Files.maxGraphBytes
   let mut src := []
   for (name,path) in names.zip paths do
     let b ← data (dir / path) (min left 262144)
@@ -296,14 +322,14 @@ private def bundle (dir : System.FilePath) (evidence : Bool) : IO (List String �
   let mut w := none
   match mode with
   | "reference" =>
-    expected := ["oath.lock","oath.hash","reference.bir","statements.ogs"] ++ expected
-    let statements ← data (dir / "statements.ogs") Frame.maxGraphBytes
+    expected := ["oath.lock","oath.hash","reference.bir","statements.oks"] ++ expected
+    let statements ← data (dir / "statements.oks") BIR.Files.maxGraphBytes
     claim := some (← IO.ofExcept (lock (← text (dir / "oath.lock") 8388608)
       (← text (dir / "oath.hash") 64) fn source (← data (dir / "reference.bir") BIR.Validate.compactLimit)
       v.original statements))
     if evidence then
-      expected := "proof.ogp" :: expected
-      w := some (Witness.graph (← data (dir / "proof.ogp") (Frame.maxGraphBytes - statements.length)))
+      expected := "proof.okp" :: expected
+      w := some (Witness.graph (← data (dir / "proof.okp") (BIR.Files.maxGraphBytes - statements.length)))
   | "safety" =>
     if evidence then
       expected := "safety.plan" :: expected
@@ -366,7 +392,7 @@ end NativeReplay
    installation, source.0 ... source.N, original.bir, edited.bir, batch,
    release.bir, optimized.bir, baseline.wasm, entry.wasm and optionally
    declined.wasm. A reference adds oath.lock, oath.hash, reference.bir
-   and statements.ogs. The delivery alone supplies proof.ogp or safety.plan
+   and statements.oks. The delivery alone supplies proof.okp or safety.plan
    (plus inferred.plan for a mixed inventory), and digests: concatenated
    SHA-256 values in Pin.measure order. Cached replay reads the same data.
    The optional sidecar contains "function-index:type-index:op-count\n". -/
@@ -383,15 +409,16 @@ private def raw (xs : List Nat) : ByteArray := ⟨(xs.map Nat.toUInt8).toArray�
 private def graph : Reader where
   referenceHash := BIR.Pin.referenceHash
   decode statements proof := do
-    let .ok g := Frame.decodeGraph (raw statements) (raw proof) | none
-    let .ok checked := BIR.Validate.checkedGraph g | none
-    return ⟨g,g.statements,checked.down⟩
+    let expected ← BIR.KernelWire.decodeOKS1 (statements.map Nat.toUInt8)
+    let (⟨g, hok⟩, _) ← BIR.KernelWire.replayOKP1Checked OathKernel.GraphCheck.workCap
+      (proof.map Nat.toUInt8) (some expected)
+    return ⟨g, Oath.Graph.statements g, BIR.KernelWire.checked_of_graphDerivable hok⟩
 
-private def regular (path : System.FilePath) (limit := Frame.maxBytes) : IO ByteArray := do
+private def regular (path : System.FilePath) (limit := BIR.Files.maxBytes) : IO ByteArray := do
   unless (← path.symlinkMetadata).type == .file do throw (IO.userError s!"expected file: {path}")
-  Frame.readFile path limit
+  BIR.Files.readFile path limit
 
-private def data (path : System.FilePath) (limit := Frame.maxBytes) : IO Wasm.Bytes := do
+private def data (path : System.FilePath) (limit := BIR.Files.maxBytes) : IO Wasm.Bytes := do
   return (← regular path limit).data.toList.map UInt8.toNat
 
 private def text (path : System.FilePath) (limit := 16384) : IO String := do
@@ -400,8 +427,8 @@ private def text (path : System.FilePath) (limit := 16384) : IO String := do
 
 private def pair (dir : System.FilePath) (before after : String) (sites : List BIR.Generic.Site) :
     IO Ground.GroundGate.Pair := do
-  let a ← data (dir / before) Frame.maxGraphBytes
-  let b ← data (dir / after) Frame.maxGraphBytes
+  let a ← data (dir / before) BIR.Files.maxGraphBytes
+  let b ← data (dir / after) BIR.Files.maxGraphBytes
   let some m := BIR.Generic.V31.decodeModule a | throw (IO.userError before)
   let some rs := sites.mapM (fun k => do
       let i ← BIR.Generic.fetch m.image.code k
@@ -445,7 +472,7 @@ private def bundle (dir : System.FilePath) (delivery : Bool) : IO (String × Pin
   let mut expected := ["selection","toolchain","original.bir","edited.bir","batch","release.bir",
     "optimized.bir","installation","baseline.wasm","entry.wasm"] ++ paths
   if delivery then expected := "digests" :: expected
-  let mut left := Frame.maxGraphBytes
+  let mut left := BIR.Files.maxGraphBytes
   let mut src := []
   for (name,path) in names.zip paths do
     let b ← data (dir / path) (min left Source.maxBytes)
@@ -461,14 +488,14 @@ private def bundle (dir : System.FilePath) (delivery : Bool) : IO (String × Pin
   let mut w := none
   match mode with
   | "reference" =>
-    expected := ["oath.lock","oath.hash","reference.bir","statements.ogs"] ++ expected
-    let statements ← data (dir / "statements.ogs") Frame.maxGraphBytes
+    expected := ["oath.lock","oath.hash","reference.bir","statements.oks"] ++ expected
+    let statements ← data (dir / "statements.oks") BIR.Files.maxGraphBytes
     claim := some (← IO.ofExcept (lock (← text (dir / "oath.lock") 8388608)
       (← text (dir / "oath.hash") 64) fn source (← data (dir / "reference.bir") BIR.Validate.compactLimit)
       v.original statements))
     if delivery then
-      expected := "proof.ogp" :: expected
-      w := some (Witness.graph (← data (dir / "proof.ogp") (Frame.maxGraphBytes - statements.length)))
+      expected := "proof.okp" :: expected
+      w := some (Witness.graph (← data (dir / "proof.okp") (BIR.Files.maxGraphBytes - statements.length)))
   | "safety" =>
     if delivery then
       expected := "safety.plan" :: expected
@@ -481,12 +508,12 @@ private def bundle (dir : System.FilePath) (delivery : Bool) : IO (String × Pin
   let mut declined := none
   if files.contains "declined.wasm" then
     expected := "declined.wasm" :: expected
-    declined := some (← data (dir / "declined.wasm") Frame.maxGraphBytes)
+    declined := some (← data (dir / "declined.wasm") BIR.Files.maxGraphBytes)
   unless files.length == expected.length && expected.all files.contains do
     throw (IO.userError "incomplete or unexpected file inventory")
   let p : Pin := ⟨source,symbol,widths,← data (dir / "toolchain"),claim,⟨v,r⟩,
-    ← data (dir / "installation"),tag,← data (dir / "baseline.wasm") Frame.maxGraphBytes,
-    ← data (dir / "entry.wasm") Frame.maxGraphBytes,declined⟩
+    ← data (dir / "installation"),tag,← data (dir / "baseline.wasm") BIR.Files.maxGraphBytes,
+    ← data (dir / "entry.wasm") BIR.Files.maxGraphBytes,declined⟩
   unless p.selection kind == octets header && p.batch == batch do
     throw (IO.userError "noncanonical selection or batch")
   return (kind,p,w)
@@ -564,29 +591,38 @@ def main (args : List String) : IO UInt32 := do
     | "--total" :: rest =>
       let result ← BIR.Validate.runTotal rest
       if result != 2 then return result
-    | ["--dag",ogs,ogp] => return ← replayGraph ogs ogp Graph.maxFuel
-    | ["--dag",ogs,ogp,"--fuel",n] =>
+    | ["--okc",cert] => return ← checkOkc cert
+    | ["--compact",pin,left,right] => return ← replayCompact pin left right OathKernel.GraphCheck.workCap
+    | ["--compact",pin,left,right,"--fuel",n] =>
       if let some fuel := n.toNat? then
-        if fuel ≤ Graph.maxFuel then return ← replayGraph ogs ogp fuel
-    | [ocs,ocp] => return ← replay ocs ocp 2000000
-    | [ocs,ocp,"--fuel",n] =>
-      if let some fuel := n.toNat? then
-        if fuel ≤ 2000000 then return ← replay ocs ocp fuel
+        if fuel ≤ OathKernel.GraphCheck.workCap then return ← replayCompact pin left right fuel
+    | [cert] => if !cert.startsWith "-" then return ← replayOkp cert OathKernel.GraphCheck.workCap
+    | [cert,"--fuel",n] =>
+      if !cert.startsWith "-" then
+        if let some fuel := n.toNat? then
+          if fuel ≤ OathKernel.GraphCheck.workCap then return ← replayOkp cert fuel
+    | [pin,proof] =>
+      if !pin.startsWith "-" && !proof.startsWith "-" then
+        return ← replayProofGraph pin proof OathKernel.GraphCheck.workCap
+    | [pin,proof,"--fuel",n] =>
+      if !pin.startsWith "-" && !proof.startsWith "-" then
+        if let some fuel := n.toNat? then
+          if fuel ≤ OathKernel.GraphCheck.workCap then return ← replayProofGraph pin proof fuel
     | _ => pure ()
-    IO.eprintln "Usage: oath-replay FILE.ocs FILE.ocp [--fuel N] (0 ≤ N ≤ 2000000)"
-    IO.eprintln "       oath-replay --ocv FILE.ocv FILE.bir --entry PKG:NAME --platform TARGET --binding HASH --point JSON POLICY"
-    IO.eprintln "       POLICY: --contract | --total [--leaf PKG:NAME] | --oath FILE.oath --expect-oath HASH --spec-module N [--leaf PKG:NAME]"
-    IO.eprintln "               --reference REF.bir --reference-entry PKG:NAME --reference-binding HASH --expect-oath HASH --domain L:H --witness N"
-    IO.eprintln "       oath-replay --dag FILE.ogs FILE.ogp [--fuel N] (0 ≤ N ≤ 16000000)"
+    IO.eprintln "Usage: oath-replay CERT.okp [--fuel N] (0 ≤ N ≤ 16000000)"
+    IO.eprintln "       oath-replay PIN.pin PROOF.pay [--fuel N] (0 ≤ N ≤ 16000000)"
+    IO.eprintln "       oath-replay --compact PIN.pin COMPACT.1 COMPACT.2 [--fuel N] (0 ≤ N ≤ 16000000)"
+    IO.eprintln "       oath-replay --okc CERT.okc"
+    IO.eprintln "       oath-replay --ocv FILE.ocv FILE.bir --entry PKG:NAME --platform TARGET --binding HASH --point JSON --contract"
     IO.eprintln "       oath-replay --native-ground PIN_DIR BUNDLE_DIR [--cached] [--sidecar FILE]"
     IO.eprintln "       oath-replay --wasm-ground PIN_DIR BUNDLE_DIR [--cached] [--sidecar FILE]"
     IO.eprintln "       oath-replay --safety-plan ORIGINAL.bir SAFETY.plan --entry PKG:NAME [--edited EDITED.bir] [--inferred INFERRED.plan] [DEFINITION.BLOCK.PC ...]"
-    IO.eprintln "       oath-replay --bir FILE.ogs FILE.ogp FILE.bir FILE.oath --expect-oath HASH --entry PKG:NAME --platform TARGET --spec-module N [--leaf PKG:NAME]"
-    IO.eprintln "       oath-replay --direct FILE.ogs FILE.ogp REF.bir FILE.bir --expect-oath HASH --reference-entry PKG:NAME --entry PKG:NAME --platform TARGET --domain L:H --witness N"
-    IO.eprintln "       oath-replay --total FILE.ogs FILE.ogp FILE.bir --entry PKG:NAME --platform TARGET [--leaf PKG:NAME]"
-    IO.eprintln "       oath-replay --contract FILE.ocs FILE.ocp FILE.bir CONTRACT.json --entry PKG:NAME --platform TARGET [--fuel N]"
+    IO.eprintln "       oath-replay --bir STATEMENTS.oks PROOF.okp FILE.bir FILE.oath --expect-oath HASH --entry PKG:NAME --platform TARGET --spec-module N [--leaf PKG:NAME]"
+    IO.eprintln "       oath-replay --direct STATEMENTS.oks PROOF.okp REF.bir FILE.bir --expect-oath HASH --reference-entry PKG:NAME --entry PKG:NAME --platform TARGET --domain L:H --witness N"
+    IO.eprintln "       oath-replay --total STATEMENTS.oks PROOF.okp FILE.bir --entry PKG:NAME --platform TARGET [--leaf PKG:NAME]"
+    IO.eprintln "       oath-replay --contract STATEMENTS.oks PROOF.okp FILE.bir CONTRACT.json --entry PKG:NAME --platform TARGET [--fuel N]"
     IO.eprintln "       oath-replay --descriptor FILE.bir --entry PKG:NAME --platform TARGET --expect-oath HASH --witness 0[,0...]"
-    IO.eprintln "       oath-replay {--equiv|--swap} FILE.ogs FILE.ogp LEFT.bir RIGHT.bir LEFT.oath RIGHT.oath --expect-oath HASH --left-entry PKG:NAME --right-entry PKG:NAME --platform TARGET --spec-module N [--left-leaf PKG:NAME] [--right-leaf PKG:NAME]"
+    IO.eprintln "       oath-replay {--equiv|--swap} STATEMENTS.oks PROOF.okp LEFT.bir RIGHT.bir LEFT.oath RIGHT.oath --expect-oath HASH --left-entry PKG:NAME --right-entry PKG:NAME --platform TARGET --spec-module N [--left-leaf PKG:NAME] [--right-leaf PKG:NAME]"
     IO.eprintln "       --bir, --direct, --total: [--opt 0.BLOCK.PC ... [CANDIDATE.bir] [--release TARGET SYMBOL BEFORE.bir AFTER.bir]]"
     return 2
   catch e =>

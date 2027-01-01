@@ -66,13 +66,13 @@ private def packageTest (app : String) (name symbol : String) : IO Unit := IO.FS
     IO.FS.writeBinFile (pkg / f.fileName) (← IO.FS.readBinFile f.path)
   let blood := fun (args : Array String) => IO.Process.run {
     cmd := app,args,cwd := some pkg,env := #[("BLOOD_DB",some (dir / "db").toString)]}
-  let output ← blood #["prove",".",symbol,"--emit-bir","--out","../graph.ogp","--json"]
+  let output ← blood #["prove",".",symbol,"--emit-bir","--out","../graph.okp","--json"]
   let report ← IO.ofExcept (Lean.Json.parse output)
   let hash ← IO.ofExcept (report.getObjValAs? String "oath_hash")
   let snapshot ← IO.FS.readFile (pkg / "oath.lock")
   let reference ← read (dir / "graph.ref.bir")
   let host ← read (dir / "graph.bir")
-  let statements ← read (dir / "graph.ogs")
+  let statements ← read (dir / "graph.oks")
   let file := name ++ ".blood"
   let source : Source.Selection := ⟨.linux64,⟨bytes "example",[bytes "example",bytes symbol]⟩,
     [("package.blood",← read (pkg / "package.blood"))],[(file,← read (pkg / file))]⟩
@@ -86,7 +86,7 @@ private def packageTest (app : String) (name symbol : String) : IO Unit := IO.FS
     let header := s!"{arch}-ground-v1\ncompose\nexample:example.{symbol}\n{symbol}\n64\nstructural\nreference\npackage.blood\n{file}\n"
     let mut files := [("selection",bytes header),("source.0",← read (pkg / "package.blood")),
       ("source.1",← read (pkg / file)),("oath.lock",bytes snapshot),("oath.hash",bytes hash),
-      ("reference.bir",reference),("statements.ogs",statements),("original.bir",host),
+      ("reference.bir",reference),("statements.oks",statements),("original.bir",host),
       ("edited.bir",host),("batch",[]),("release.bir",lib),("optimized.bir",release.candidate)]
     IO.FS.createDir (root / "bundle")
     IO.FS.createDir (root / "pin")
@@ -107,7 +107,7 @@ private def packageTest (app : String) (name symbol : String) : IO Unit := IO.FS
       IO.FS.writeBinFile (root / "bundle/digests") (raw (p.measure "compose" digest).flatten)
     for (path,b) in files do
       for part in ["pin","bundle"] do IO.FS.writeBinFile (root / part / path) (raw b)
-    IO.FS.writeBinFile (root / "bundle/proof.ogp") (← IO.FS.readBinFile (dir / "graph.ogp"))
+    IO.FS.writeBinFile (root / "bundle/proof.okp") (← IO.FS.readBinFile (dir / "graph.okp"))
     exercise root arch symbol snapshot hash
 
 def main : IO Unit := do
