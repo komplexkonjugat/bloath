@@ -209,7 +209,30 @@ priv fn Checker.convert(mut c: Checker, from: u32, to: u32) -> Option<u16> {
     if from == to { return .Some(c.s.fact(from,to,.Identity)) }
     let x = c.d.nodes[from.to_u64()]
     let y = c.d.nodes[to.to_u64()]
-    if x.op != y.op { return .None }
+    if x.op != y.op {
+        // A literal shift may remove the guard that was present for
+        // its symbolic count. Project only the value of the checked pair.
+        if x.op == 10 && y.op == 9 {
+            let value = c.s.fact(from,x.b,.Project)
+            let next = c.convert(x.b,to) ?? return .None
+            return .Some(c.s.fact(from,to,.Cut(value,next)))
+        }
+        // In the opposite direction the guard needs its own derivation.
+        if x.op == 9 && y.op == 10 {
+            let guard = c.s.solve(mut c.d,from,y.a) ?? return .None
+            let value = c.convert(from,y.b) ?? return .None
+            return .Some(c.s.fact(from,to,.Join(guard,value)))
+        }
+        // Concrete Boolean arguments re-elaborate as propositions,
+        // while their instantiated representation tests a packed bit.
+        if x.op == 7 || y.op == 7 { return c.s.solve(mut c.d,from,to) }
+        if x.op == 8 { return .Some(c.s.fact(from,to,.Absurd)) }
+        if x.op == 9 && y.op == 8 {
+            let id = c.s.fact(from,from,.Identity)
+            return c.s.clash(mut c.d,from,from,id)
+        }
+        return .None
+    }
     if x.op == 9 {
         let left = c.d.add(.Equal(y.a,x.a))
         let right = c.d.add(.Equal(x.b,y.b))
