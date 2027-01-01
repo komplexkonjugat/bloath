@@ -174,7 +174,7 @@ struct Law {
     unit: u64
     index: u64
     closed: Reference
-    proof: Option<u64>
+    frame: Option<u64>
 }
 
 struct Checker {
@@ -184,8 +184,7 @@ struct Checker {
     d: Dag = Dag {}
     s: Search = Search {}
     laws: Vec<Law> = []
-    exports: Vec<Declaration> = []
-    proofs: Vec<Derivation> = []
+    exports: Vec<Export> = []
     charged: u64 = 0
     cases: u64 = 0
     linked: Option<Obligation> = .None
@@ -251,33 +250,26 @@ priv fn Checker.key(mut c: Checker, scope: Scope, t: Task) -> str {
     digest(bytes.view_of())
 }
 
-fn Checker.local(mut c: Checker, scope: Scope, claim: u32, fact: u16) -> Option<LocalStep> {
-    let proof = c.s.proof.slice(fact) ?? return .None
-    .Some(LocalStep { vars: scope.vars.clone(), hyps: scope.hyps.clone(), claim,
-                      derivation: .Some(move proof) })
+fn Checker.close_fact(mut c: Checker, scope: Scope, claim: u32, fact: u16) -> Option<Export> {
+    let slice = c.s.proof.slice(fact) ?? return .None
+    let step = LocalStep { vars: scope.vars.clone(), hyps: scope.hyps.clone(), claim,
+                           derivation: .Some(move slice) }
+    let (decl,proof) = c.d.close(step) ?? return .None
+    decl.imports = proof.bind_imports() ?? return .None
+    .Some(Export { unit: scope.unit, decl, proof })
 }
 
 priv fn Checker.certify(mut c: Checker, scope: Scope, claim: u32, fact: u16) -> Option<(Bill,str)> {
-    let local = c.local(scope,claim,fact) ?? return .None
     let size = c.d.nodes.len()
-    defer { c.d.rewind(size) }
-    let r = c.request
-    let (decl,proof) = c.d.close(local) ?? return .None
-    let declarations: Vec<Declaration> = []
-    let proofs: Vec<Derivation> = []
-    if c.linked is .Some(ob) && ob.root == claim && ob.fragment is .Shift {
-        declarations = c.exports.clone()
-        proofs = c.proofs.clone()
-        decl.imports = cut_sources(declarations.len())
-    }
-    declarations.push(move decl)
-    proofs.push(move proof)
-    let plan = c.d.plan(r.expected,[Module { declarations }]) ?? return .None
-    // Hash the actual checked detached certificate. The point of this
-    // job is independent replay of one sequent, even for an OKC1 target.
-    let a = plan.seal(c.d,r.actual,r.budget,proofs,.OKP1) ?? return .None
-    let streams = decode_proof(a.evidence.view_of(),r.budget) ?? return .None
-    let charge = bill(streams,r.budget) ?? return .None
+    let first = c.exports.len()
+    defer { c.exports.truncate(first); c.d.rewind(size) }
+    let local = c.close_fact(scope,claim,fact) ?? return .None
+    c.exports.push(move local)
+    // Replay this sequent and its complete grant closure in a fresh job.
+    // The temporary frame never becomes available to another step.
+    let a = c.seal(first,.OKP1) ?? return .None
+    let streams = decode_proof(a.evidence.view_of(),c.request.budget) ?? return .None
+    let charge = bill(streams,c.request.budget) ?? return .None
     charge.oks = a.statements.len()
     charge.okp = a.evidence.len()
     .Some((charge,digest(a.evidence.view_of())))

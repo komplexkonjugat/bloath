@@ -52,15 +52,22 @@ fn Derivation.slice(p: Derivation, last: u16) -> Option<Derivation> {
     .Some(move out)
 }
 
-fn Derivation.include(mut p: Derivation, other: Derivation) -> Option<u16> {
-    let n = other.facts.len()
-    if n == 0 || p.facts.len()+n >= oath_kernel.CAP { return .None }
-    let r = Relocation { ids: [65535u16 for _ in 0..n], needed: [false for _ in 0..n] }
-    for i in 0..n {
-        let f = other.facts[i]
-        r.ids[i] = p.add(f.domain,f.claim,r.rename(f.rule))
+// During search an import indexes the full table of earlier exports.
+// Only after slicing do we know which permits this particular fact needs.
+// Give repeated uses the same slot, in order of first use in the slice.
+fn Derivation.bind_imports(mut p: Derivation) -> Option<Vec<u16>> {
+    let sources: Vec<u16> = []
+    for f in mut p.facts {
+        let .Import(index) = f.rule else { continue }
+        if index == 65535 { return .None }
+        let source = index+1
+        let slot = 0u64
+        while slot < sources.len() && sources[slot] != source { slot += 1 }
+        if slot == 64 { return .None }
+        if slot == sources.len() { sources.push(source) }
+        f.rule = .Import(slot.to_u16())
     }
-    .Some(r.ids[n-1])
+    .Some(move sources)
 }
 
 /// Propose a syntax replacement. Substitution and transport rules still

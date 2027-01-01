@@ -135,14 +135,14 @@ fn Checker.agreement(mut c: Checker, s: Shift, goal: u32) -> Option<u16> {
     let top = c.d.add(.Top)
     let n = s.groups.len()
     let b = c.d.bounds(s.height)
-    let summary = c.borrow_cut(0,0)
+    let summary = c.borrow_cut(0) ?? return .None
     let guards = c.project_fact(summary,true)
     let visits = c.project_fact(summary,false)
     let count = c.unpack_facts(visits,n+1)
     let words: Vec<u16> = []
     for j in 0..c.exports.len()-2 {
         let r = s.windows()[j]
-        let cut = c.borrow_cut(j+2,(j+1).to_u16())
+        let cut = c.borrow_cut(j+2) ?? return .None
         words.append_move(c.unpack_facts(cut,r.hi-r.lo+1))
     }
     let v = c.d.add(.Var(63))
@@ -184,7 +184,7 @@ fn Checker.lanes(mut c: Checker, s: Shift, goal: u32, summary: u16) -> Option<u1
     let _ = c.close_cut(cuts[1],spread) ?? return .None
     let windows = s.windows()
     for j in 0..windows.len() {
-        let sat = c.borrow_cut(1,0)
+        let sat = c.borrow_cut(1) ?? return .None
         let words = c.word_cut(s,windows[j],sat) ?? return .None
         let _ = c.close_cut(cuts[j+2],words) ?? return .None
     }

@@ -103,19 +103,18 @@ fn Checker.assuming(mut c: Checker, i: u16) -> u16 {
 
 // Each import is discharged by an earlier theorem with the exact
 // consumer-pinned identity and statement. No external ports exist.
-fn Checker.borrow_cut(mut c: Checker, index: u64, slot: u16) -> u16 {
-    let decl = c.exports[index]
-    let i = c.s.fact(decl.domain,decl.claim,.Import(slot))
+fn Checker.borrow_cut(mut c: Checker, index: u64) -> Option<u16> {
+    let i = c.grant(index) ?? return .None
     let x = c.d.add(.Var(0))
-    c.instance(i,x)
+    .Some(c.instance(i,x))
 }
 
 fn Checker.close_cut(mut c: Checker, decl: Declaration, i: u16) -> Option<u16> {
     if c.line(i).claim != c.node(decl.claim).a { return .None }
     let last = c.s.fact(decl.domain,decl.claim,.Generalize(i))
     let proof = c.s.proof.slice(last) ?? return .None
-    c.proofs.push(move proof)
-    c.exports.push(decl.clone())
+    if proof.bind_imports() != .Some(decl.imports.clone()) { return .None }
+    c.exports.push(Export { unit: c.lib.units.len()-1, decl: decl.clone(), proof })
     c.s = Search { ticks: c.s.ticks }
     .Some(last)
 }
