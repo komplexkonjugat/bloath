@@ -374,7 +374,8 @@ private def fixtures (cmd : String) (dir : System.FilePath) : IO Unit := do
       changed "length as index" s m ((wire.set 509 1).set 522 1)
         2 3 (.guard (.load 6 4 1 ⟨8,.slice none⟩) .checked)
     | "buffers" =>
-      changed "skip owner 3 and drop 2 twice" s m ((wire.set 70542 2).set 70549 2)
+      let (owner,slot) ← bufferDropOffsets wire m
+      changed "skip owner 3 and drop 2 twice" s m ((wire.set owner 2).set slot 2)
         2 0 (.drop 2)
     | "lanes" =>
       changed "from_array order" s m ((wire.set 0x21b 1).set 0x21c 0)
