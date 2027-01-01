@@ -1,0 +1,10 @@
+// These expressions use mathematical natural literals. The two products
+// keep the exact intermediate factors; narrowing is a separate bound.
+lemma million_word() ensures 1000000 < math.pow2(63); { finish by compute; }
+lemma successor_at_max() ensures 1000000 + 1 == 1000001; { finish by compute; }
+lemma double_at_max() ensures 1000000 * 2 == 2000000; { finish by compute; }
+lemma odd_at_max() ensures 2000000 + 1 == 2000001; { finish by compute; }
+lemma first_product() ensures 1000000 * 1000001 == 1000001000000; { finish by compute; }
+lemma full_product() ensures 1000001000000 * 2000001 == 2000003000001000000; { finish by compute; }
+lemma numerator_below_max() ensures 2000003000001000000 < math.capacity(63); { finish by compute; }
+lemma six_times_answer() ensures 333333833333500000 * 6 == 2000003000001000000; { finish by compute; }
