@@ -114,7 +114,7 @@ private def views : Wire.Read Record := do
   let (expected,seen) ← observation true
   if let .normal b := seen then guard (b < 2^result.bits && expected.all (· < 2^result.bits))
   let inputs ← Wire.vec 64 input
-  guard (inputs.any fun x => x.ty.isView)
+  guard (inputs.any fun x => x matches .view ..)
   return {format := .views result,binding := key,inputs,expected,observation := some seen,claim}
 
 -- Use minimal bind.Pack lengths, then slice the large proof as bytes.

@@ -6,6 +6,7 @@ import Oath.SHA256
    the evidence. Hashes identify files; no proof uses hash injectivity. -/
 namespace OathKernel.Replay
 open Native GraphCheck
+set_option backward.match.sparseCases false
 
 def bytes (s : String) : Bytes := s.toUTF8.data.toList
 
@@ -44,10 +45,12 @@ def referenceImage (r : Oath.BIR.Reference.Request) (wire : Bytes) :=
   let abi := s!"{word r.input}->{word r.result}"
   bytes s!"oath.reference.v1\noath-bir-v4\n{abi}\n{r.interval.lo}:{r.interval.hi}\n" ++ wire
 
-def nativeReferenceHash (r : Oath.BIR.Reference.Request) (wire : Bytes) :=
-  let fields := [bytes (toString r.reference),bytes (toString r.implementation),
+def nativeReferenceHash (r : Oath.BIR.Reference.Request) (wire : Bytes)
+    (s : NativeStatement) : Option String := do
+  guard ((r.reference ++ r.implementation).all (· < 256))
+  let fields := [r.reference.map Nat.toUInt8,r.implementation.map Nat.toUInt8,
     bytes (toString r.witness),referenceImage r wire]
-  identity "oath.native.reference.v1" (fields.flatMap Cert.blob)
+  identity "oath.native.reference.v1" (fields.flatMap Cert.blob) s
 
 inductive Role where
   | scalar
