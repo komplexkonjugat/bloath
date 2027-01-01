@@ -1,0 +1,144 @@
+namespace oath.declarative
+
+const MAX_BYTES: u64 = 262144
+const MAX_TOKENS: u64 = 32768
+const MAX_DEPTH: u64 = 48
+
+@derive(Copy)
+pub struct Position { pub offset: u64 = 0, pub line: u64 = 1, pub column: u64 = 1 }
+pub struct Token { pub at: Position = Position {}, pub text: str }
+pub struct Diagnostic { pub at: Position, pub code: str, pub message: str }
+
+fn problem(at: Position, code: str, message: str) -> Diagnostic {
+    Diagnostic { at, code: code.clone(), message: message.clone() }
+}
+
+pub struct Parameter { pub name: Token, pub sort: str }
+pub struct Field { pub name: Token, pub value: u64 }
+pub struct Override { pub name: Token, pub reason: u64 }
+pub struct Site {
+    pub side: str
+    pub kind: str
+    pub quoted: Token
+    pub within: Option<str> = .None
+}
+
+/// Children, reasons and nested blocks have smaller indices in their
+/// respective arenas. No recursive ownership even for long infix chains.
+pub struct Term {
+    pub head: Token
+    pub args: Vec<u64> = []
+    pub call: bool = false
+    pub end: u64
+}
+
+pub struct Method {
+    pub name: Token
+    pub fields: Vec<Field> = []
+    pub using: Option<Vec<Token>> = .None
+    pub overrides: Vec<Override> = []
+}
+
+pub enum Reason {
+    Hole(Token)
+    Apply(Method)
+    Enumerate(Token,u64,u64,u64)
+    Witness(u64,u64)
+    Block(u64)
+}
+
+@derive(Copy)
+pub struct Link { pub value: u64, pub reason: u64 }
+pub enum Command {
+    Have(Token,u64,u64)
+    Calc(Token,u64,Vec<Link>)
+    Summary(Site,Token,u64)
+    At(Site,u64)
+    Rewrite(u64,bool,Site)
+    Finish(u64)
+    Split(u64,u64,u64)
+    Induct(Token,Token,Token,u64,u64)
+}
+pub struct Block { pub lines: Vec<Command> = [] }
+pub struct Definition {
+    pub name: Token
+    pub params: Vec<Parameter>
+    pub sort: str
+    pub body: u64
+}
+pub struct Lemma {
+    pub name: Token
+    pub params: Vec<Parameter>
+    pub premises: Vec<Field>
+    pub claim: u64
+    pub body: u64
+}
+pub struct Attachment { pub role: Token, pub body: u64 }
+pub struct Script {
+    pub source: str
+    pub prelude: Option<Prelude> = .None
+    pub imports: Vec<Token> = []
+    pub terms: Vec<Term> = []
+    pub reasons: Vec<Reason> = []
+    pub blocks: Vec<Block> = []
+    pub definitions: Vec<Definition> = []
+    pub lemmas: Vec<Lemma> = []
+    pub attachments: Vec<Attachment> = []
+}
+
+fn reserved(s: str) -> bool {
+    s is "prelude" | "import" | "attach" | "summarize" | "have" | "calc" | "from" |
+        "split" | "at" | "within" | "rewrite" | "forward" | "backward" | "finish" |
+        "by" | "using" | "where" | "enumerate" | "in" | "lemma" | "requires" |
+        "ensures" | "pred" | "fn" | "let" | "witness" | "fold" | "induction" |
+        "cases" | "as" | "true" | "false" | "exists" | "Type" | "Sigma"
+}
+
+fn starts_name(c: u8) -> bool { c == '_' || std.text.is_ascii_alpha(c) }
+
+fn scan(source: str) -> Vec<Token> fails { Diagnostic } {
+    if source.len > MAX_BYTES { fail problem(Position {},"limit","source exceeds byte limit") }
+    let tokens: Vec<Token> = []
+    let i = 0u64
+    let line = 1u64
+    let start = 0u64
+    loop {
+        let at = Position { offset: i, line, column: i-start+1 }
+        if i == source.len { tokens.push(Token { at, text: "" }); return tokens }
+        let c = source.byte(i)
+        if std.text.is_ascii_space(c) {
+            i += 1
+            if c == 10 { line += 1; start = i }
+            continue
+        }
+        if c == '/' && i+1 < source.len && source.byte(i+1) == '/' {
+            while i < source.len && source.byte(i) != 10 { i += 1 }
+            continue
+        }
+        if tokens.len() >= MAX_TOKENS { fail problem(at,"limit","token limit exceeded") }
+        let begin = i
+        i += 1
+        if c == '`' {
+            loop {
+                if i == source.len { fail problem(at,"syntax","unterminated selector") }
+                let ch = source.byte(i)
+                i += 1
+                if ch == 10 { line += 1; start = i }
+                if ch != '`' { continue }
+                if i == source.len || source.byte(i) != '`' { break }
+                i += 1
+            }
+        } else if starts_name(c) || std.text.is_ascii_digit(c) {
+            while i < source.len && (starts_name(source.byte(i)) || std.text.is_ascii_digit(source.byte(i))) { i += 1 }
+            if i-begin > 64 { fail problem(at,"limit","identifier or literal exceeds 64 bytes") }
+        } else {
+            if c >= 128 || !"(){}[]<>=!:,;?+-*/%&|^~.".contains(source[begin..i]) {
+                fail problem(at,"syntax","unexpected character")
+            }
+            if i < source.len && source.byte(i) < 128 &&
+               (source[begin..i+1] is "==" | "!=" | "<=" | ">=" | "=>" | "->" | "&&" |
+                    "||" | "<<" | ">>" | ".." | "+%" | "-%" | "*%") { i += 1 }
+        }
+        tokens.push(Token { at, text: source[begin..i].clone() })
+    }
+}
