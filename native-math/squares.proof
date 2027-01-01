@@ -1,6 +1,5 @@
 import addition
 import product
-import euclidean
 
 // Sum the successive squares independently of the closed form.
 fn squares(slot,inner,n) = fold(n,nil,t,
@@ -105,8 +104,8 @@ ensures addition.add(cubic(slot,n),product.mul(slot,six,product.mul(slot,fork(x,
         backward at lhs;
     rewrite product.mul_swap {a:fork(nil,fork(x,n)),b:fork(x,n),c:odd(fork(x,n))} forward at rhs;
     rewrite inner_step forward at rhs;
-    rewrite euclidean.unary_product {q:six,d:fork(x,n)} backward at lhs;
-    rewrite euclidean.unary_product {q:n,d:odd(n)} backward at rhs;
+    rewrite product.unary_product {q:six,d:fork(x,n)} backward at lhs;
+    rewrite product.unary_product {q:n,d:odd(n)} backward at rhs;
     rewrite addition.add_comm {a:product.mul(slot,n,odd(n)),b:product.mul(slot,six,fork(x,n)),c:nil}
         forward at lhs;
     finish by refl;
@@ -125,14 +124,31 @@ ensures product.mul(slot,six,squares(slot,inner,n)) == cubic(slot,n); {
     }
 }
 
+// Evaluate one block only, then induct on the number of blocks.
+lemma sixth(slot,inner,q)
+ensures product.divmod(slot,product.mul(slot,six,q),six) == fork(addition.add(q,nil),nil); {
+    rewrite product.mul_comm {a:six,b:q} forward at lhs;
+    induction q {
+        nil => { finish by compute; }
+        fork(x,k) => {
+            rewrite product.mul_succ_left {a:k,b:six} forward at lhs;
+            rewrite product.walk_add {a:six,b:product.mul(slot,k,six),d:six} forward at lhs;
+            rewrite k_ih forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
 lemma squares_quotient(slot,inner,outer,n)
-ensures euclidean.quotient(slot,cubic(slot,n),six) == addition.add(squares(slot,inner,n),nil); {
-    finish by euclidean.div_exact {n:cubic(slot,n),d:six,q:squares(slot,inner,n)}
-        where { eq by six_squares; };
+ensures product.quotient(slot,cubic(slot,n),six) == addition.add(squares(slot,inner,n),nil); {
+    rewrite six_squares backward at lhs;
+    rewrite sixth {q:squares(slot,inner,n)} forward at lhs;
+    finish by compute;
 }
 
 lemma squares_remainder(slot,inner,outer,n)
-ensures euclidean.remainder(slot,cubic(slot,n),six) == nil; {
-    finish by euclidean.rem_exact {n:cubic(slot,n),d:six,q:squares(slot,inner,n)}
-        where { eq by six_squares; };
+ensures product.remainder(slot,cubic(slot,n),six) == nil; {
+    rewrite six_squares backward at lhs;
+    rewrite sixth {q:squares(slot,inner,n)} forward at lhs;
+    finish by compute;
 }

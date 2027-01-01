@@ -287,3 +287,47 @@ ensures addition.add(x,nil) == addition.add(y,nil); {
         ba by times_cancel_le {x:y,y:x} where { h by { rewrite h forward at lhs; finish by same; }; };
     };
 }
+
+lemma unary_product(slot,inner,q,d)
+ensures addition.add(mul(slot,q,d),nil) == mul(slot,q,d); {
+    induction q {
+        nil => { finish by compute; }
+        fork(x,k) => {
+            rewrite mul_succ_left {a:k,b:d} forward at goal;
+            rewrite addition.add_assoc {a:d,b:mul(slot,k,d),c:nil} forward at lhs;
+            finish by congr using [k_ih];
+        }
+    }
+}
+
+// Count blocks of d positions. The two projections use the same fold
+// as unsigned.divmod. Exact products and general Euclidean division
+// share these definitions, without importing each other's proofs.
+fn advance(d,p) = select(order.lt(fork(nil,right(p)),d),
+    fork(left(p),fork(nil,right(p))),fork(fork(nil,left(p)),nil));
+fn walk(slot,n,d,p) = fold(n,p,t,advance(d,right(right(t))));
+fn divmod(slot,n,d) = walk(slot,n,d,fork(nil,nil));
+fn quotient(slot,n,d) = left(divmod(slot,n,d));
+fn remainder(slot,n,d) = right(divmod(slot,n,d));
+
+lemma walk_next(slot,inner,x,n,d,p)
+ensures walk(slot,fork(x,n),d,p) == advance(d,walk(slot,n,d,p)); {
+    have seed: right(right(fork(fork(x,n),fork(walk(slot,x,d,p),walk(slot,n,d,p))))) ==
+        walk(slot,n,d,p) by compute;
+    rewrite seed backward at rhs;
+    finish by compute;
+}
+
+lemma walk_add(slot,inner,a,b,d)
+ensures divmod(slot,addition.add(a,b),d) == walk(slot,a,d,divmod(slot,b,d)); {
+    induction a {
+        nil => { finish by compute; }
+        fork(x,k) => {
+            have inc: addition.add(a,b) == fork(nil,addition.add(k,b)) by compute;
+            rewrite inc forward at lhs;
+            rewrite walk_next {x:nil,n:addition.add(k,b),p:fork(nil,nil)} forward at lhs;
+            rewrite walk_next {n:k,p:divmod(slot,b,d)} forward at rhs;
+            finish by congr using [k_ih];
+        }
+    }
+}
