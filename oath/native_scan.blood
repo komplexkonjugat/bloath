@@ -37,5 +37,6 @@ fn native_first(p: Program) -> oath.declarative.Linked fails { Problem } {
     let site = native_loop(p,t,.Impl)?
     let d = oath.declarative.Dag.new()
     let goal = d.scan(t.inputs,flag == read)
-    native_link(p,p,.Contract,"${t.inputs} flags","first true index, default ${t.inputs}",move d,move goal,.Some(site))?
+    native_link(p,p,.Contract,"${t.inputs} flags","first true index, default and upper bound ${t.inputs}",
+                move d,move goal,.Some(site))?
 }

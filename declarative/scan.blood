@@ -22,6 +22,14 @@ fn Dag.current_head(mut d: Dag, slot: u16) -> u32 {
     d.add(.Left(p))
 }
 
+// On unary indices, dropping n successors leaves nil exactly when
+// the index is at most n. This is the linked exit guard result <= n.
+priv fn Dag.drop_index(mut d: Dag, index: u32, n: u64) -> u32 {
+    let tail = index
+    for _ in 0..n { tail = d.add(.Right(tail)) }
+    tail
+}
+
 pub fn Dag.scan(mut d: Dag, n: u64, advance_on_true: bool) -> Obligation {
     let z = d.add(.Nil)
     let bits = [d.add(.Var(i.to_u16())) for i in 0..n]
@@ -38,7 +46,10 @@ pub fn Dag.scan(mut d: Dag, n: u64, advance_on_true: bool) -> Obligation {
         let index = d.unary(j)
         expected = d.add(.Select(bits[j],expected,index))
     }
-    let root = d.add(.Equal(actual,expected))
+    let excess = d.drop_index(actual,n)
+    let lhs = d.add(.Fork(actual,excess))
+    let rhs = d.add(.Fork(expected,z))
+    let root = d.add(.Equal(lhs,rhs))
     let empty = d.add(.Fold(z,z,step,60))
     let base = d.add(.Equal(empty,z))
     let x = d.add(.Var(10))
@@ -47,8 +58,8 @@ pub fn Dag.scan(mut d: Dag, n: u64, advance_on_true: bool) -> Obligation {
     let all = d.add(.Fold(pair,z,step,60))
     let tail = d.add(.Fold(y,z,step,60))
     let more = d.add(.Fork(z,tail))
-    let rhs = d.add(.Select(x,more,z))
-    let law = d.add(.Equal(all,rhs))
+    let visit_head = d.add(.Select(x,more,z))
+    let law = d.add(.Equal(all,visit_head))
     let general = d.add(.All(law,11))
     let visit = d.add(.All(general,10))
     Obligation { root, summary: .Some(d.add(.Both(base,visit))), fragment: .Scan(n) }
@@ -135,17 +146,54 @@ priv fn Checker.push_successor(mut c: Checker, law: u16, id: u32, remaining: u64
     .Some(c.trans(step,lift))
 }
 
+// An empty suffix cannot advance. On a nonempty suffix of size k+1,
+// a false flag adds one to an offset bounded by k; a true flag exits
+// at zero. Derive the bound at each suffix from the same recurrence
+// instance used for first-hit agreement.
+priv fn Checker.scan_bound(mut c: Checker, visit: u16, shorter: u16, k: u64, zero: u16) -> Option<u16> {
+    let z = c.d.add(.Nil)
+    let x = c.d.add(.Var(10))
+    let y = c.d.add(.Var(11))
+    let succ = c.d.add(.Fork(z,y))
+    let choice = c.d.add(.Select(x,succ,z))
+    let left = c.d.drop_index(choice,k+1)
+    let tail = c.d.drop_index(y,k)
+    let right = c.d.add(.Select(x,tail,z))
+    let eq = c.d.add(.Equal(left,right))
+    let law = c.constructors(eq,10) ?? return .None
+    let body = c.node(c.conclusion(visit).b)
+    let at = c.specialize(law,10,body.a)
+    at = c.specialize(at,11,c.node(body.b).b)
+    let v = c.d.add(.Var(63))
+    let pattern = c.d.drop_index(v,k+1)
+    let start = c.lift_eq(visit,pattern)
+    let expose = c.trans(start,at)
+    let arm = c.d.add(.Select(body.a,v,z))
+    let bound = c.lift_eq(shorter,arm)
+    let both = c.trans(expose,bound)
+    let finish = c.specialize(zero,10,body.a)
+    let result = c.trans(both,finish)
+    if result == 65535 { return .None }
+    .Some(result)
+}
+
 fn Checker.scan_result(mut c: Checker, goal: u32, n: u64, summary: u16) -> Option<u16> {
     let law = c.successor_law() ?? return .None
     let p = c.project_fact(summary,true)
     let visit = c.project_fact(summary,false)
     let z = c.d.add(.Nil)
     let v = c.d.add(.Var(63))
+    let x = c.d.add(.Var(10))
+    let empty = c.d.add(.Select(x,z,z))
+    let eq = c.d.add(.Equal(empty,z))
+    let zero = c.constructors(eq,10) ?? return .None
+    let bound = p
     let tail = z
     for i in 0..n {
         let bit = c.d.add(.Var((n-1-i).to_u16()))
         let inst = c.instance(visit,bit)
         let unroll = c.instance(inst,tail)
+        bound = c.scan_bound(unroll,bound,i,zero) ?? return .None
         let inc = c.d.add(.Fork(z,v))
         let a = c.lift_eq(p,inc)
         let b = c.push_successor(law,c.conclusion(p).b,i) ?? return .None
@@ -155,6 +203,7 @@ fn Checker.scan_result(mut c: Checker, goal: u32, n: u64, summary: u16) -> Optio
         p = c.trans(unroll,lift)
         tail = c.d.add(.Fork(bit,tail))
     }
-    if c.line(p).claim != goal { return .None }
-    .Some(p)
+    let result = c.pair_eq(p,bound)
+    if c.line(result).claim != goal { return .None }
+    .Some(result)
 }
