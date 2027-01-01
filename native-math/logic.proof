@@ -44,7 +44,21 @@ ensures Holds(b); { finish by logic; }
 lemma first_eq(a,b,c,d) requires h: a == b && c == d;
 ensures a == b; { finish by logic; }
 
-// Binary operations take one paired argument. This equation transports
-// through any enclosing operation, including an operation with parameters.
-lemma map2(x,y,z,w) requires p: x == y; requires q: z == w;
-ensures fork(x,z) == fork(y,w); { finish by congr using [p,q]; }
+// A binary operation is a table addressed by the full paired input.
+// The inner fold serializes a tree in postorder: nil gives 0, and a
+// fork gives the two serializations followed by 1. Reading backwards
+// gives a prefix code, so every finite set of arguments can have
+// arbitrary, independent results. The outer fold follows that address.
+lemma map2(op,x,y,z,w) requires p: x == y; requires q: z == w;
+ensures fold(fold(fork(x,z),fork(nil,nil),s,
+            fold(left(right(s)),fold(right(right(s)),fork(fork(nil,nil),nil),r,
+                fork(left(left(r)),right(right(r)))),l,fork(left(left(l)),right(right(l))))),
+            op,t,select(left(left(t)),left(right(right(t))),right(right(right(t))))) ==
+        fold(fold(fork(y,w),fork(nil,nil),s,
+            fold(left(right(s)),fold(right(right(s)),fork(fork(nil,nil),nil),r,
+                fork(left(left(r)),right(right(r)))),l,fork(left(left(l)),right(right(l))))),
+            op,t,select(left(left(t)),left(right(right(t))),right(right(right(t))))); {
+    have args: fork(x,z) == fork(y,w) by congr using [p,q];
+    rewrite args forward at lhs;
+    finish by refl;
+}
