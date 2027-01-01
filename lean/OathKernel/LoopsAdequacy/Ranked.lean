@@ -53,51 +53,57 @@ end Rank
 -- Follow the acyclic entry prefix to its first selected cut. The
 -- continuation and the simultaneous transfer belong to this exact path.
 -- Inner visits keep the depth chosen for the whole run.
-inductive Focus where
-  | exit (a : Answer)
-  | header (body : Loops.Resume → Loops.Resume) (initial : Oath.BIR.Values)
+def headerBody (mode : Mode) (x : Inputs) (n : Nat) (e : Loops.Edge) (t : Loops.Path)
+    (more : Loops.Resume) (v : Oath.BIR.Values) :=
+  Loops.observe mode x n v (Loops.install (fun _ _ => .fault) e.key more) t
+
+inductive Focus (mode : Mode) (x : Inputs) (n : Nat) (want : Answer → Prop)
+    (holds : (Loops.Resume → Loops.Resume) → Prop) : Loops.Path → Prop where
+  | guard {c : Loops.Cond} (yes : c.eval x emptyValues = true)
+      (tail : Focus mode x n want holds t) : Focus mode x n want holds (.guard k c t)
+  | left {c : Loops.Cond} (yes : c.eval x emptyValues = true)
+      (tail : Focus mode x n want holds t) : Focus mode x n want holds (.branch k c t u)
+  | right {c : Loops.Cond} (no : c.eval x emptyValues = false)
+      (tail : Focus mode x n want holds u) : Focus mode x n want holds (.branch k c t u)
+  | returned (ok : want (.returned (Loops.Output.eval x emptyValues v))) :
+      Focus mode x n want holds (.returned k v)
+  | trap (ok : want (Loops.run mode x (.trap k i o top) n)) :
+      Focus mode x n want holds (.trap k i o top)
+  | header (rule : Rank.Local (headerBody mode x n e t)
+        (fun more => more (Loops.transfer x emptyValues e.state)) n want)
+      (checked : holds (headerBody mode x n e t)) : Focus mode x n want holds (.enter k e t)
 
 namespace Focus
 
-def atEntry (mode : Mode) (x : Inputs) (fuel : Nat) : Loops.Path → Focus
-  | .guard _ c t =>
-    if c.eval x emptyValues then atEntry mode x fuel t else .exit .fault
-  | .branch _ c t u =>
-    if c.eval x emptyValues then atEntry mode x fuel t else atEntry mode x fuel u
-  | .enter _ e t =>
-    .header (fun more v => Loops.observe mode x fuel v
-      (Loops.install (fun _ _ => .fault) e.key more) t) (Loops.transfer x emptyValues e.state)
-  | t => .exit (Loops.run mode x t fuel)
+theorem map {before after : (Loops.Resume → Loops.Resume) → Prop}
+    (h : Focus mode x n want before t) (step : ∀ body, before body → after body) :
+    Focus mode x n want after t := by
+  induction h with
+  | guard yes _ ih => exact .guard yes ih
+  | left yes _ ih => exact .left yes ih
+  | right no _ ih => exact .right no ih
+  | returned ok => exact .returned ok
+  | trap ok => exact .trap ok
+  | header rule checked => exact .header rule (step _ checked)
 
-def run (n : Nat) : Focus → Answer
-  | .exit a => a
-  | .header body s => Loops.iterate body n s
+def stage (k : Nat) (body : Loops.Resume → Loops.Resume) :=
+  Rank.Stage body (Loops.iterate body) k
 
-theorem atEntry_run (mode : Mode) (x : Inputs) (n : Nat) (t : Loops.Path) :
-    run n (atEntry mode x n t) = Loops.run mode x t n := by
-  induction t with
-  | guard _ _ _ ih =>
-    unfold Loops.run at *
-    rw [atEntry,Loops.observe]
-    split <;> first | exact ih | rfl
-  | branch _ _ _ _ ih jh =>
-    unfold Loops.run at *
-    rw [atEntry,Loops.observe]
-    split <;> assumption
-  | _ => rfl
-
-def Stage (want : Answer → Prop) (k : Nat) : Focus → Prop
-  | .exit a => want a
-  | .header body _ => Rank.Stage body (Loops.iterate body) k
-
-def Local (want : Answer → Prop) (depth : Nat) : Focus → Prop
-  | .exit a => want a
-  | .header body s => Rank.Local body (fun more => more s) depth want
+theorem finish (h : Focus mode x n want (stage n) t) : want (Loops.run mode x t n) := by
+  induction h with
+  | guard yes _ ih | left yes _ ih =>
+    rw [Loops.run,Loops.observe,ite_eq_left yes]
+    exact ih
+  | right no _ ih =>
+    rw [Loops.run,Loops.observe,no,ite_eq_right Bool.false_ne_true]
+    exact ih
+  | returned ok | trap ok => exact ok
+  | header rule checked => exact Rank.finish rule checked
 
 theorem of_progress {body : Loops.Resume → Loops.Resume} {want : Answer → Prop}
     (step : Loops.Progress body inv rank post) (valid : inv s) (lt : rank s < n)
     (exit : ∀ v, post v → want (Answer.returned v)) :
-    Local want n (.header body s) := by
+    Rank.Local body (fun more => more s) n want := by
   refine ⟨inv, rank, fun _ => Loops.Meets post, step, ?_⟩
   intro more replies
   have hit := replies s valid lt
@@ -124,12 +130,12 @@ def run (mode : Mode) (x : Inputs) (n : Nat) : Side → Answer
 
 def Stage (mode : Mode) (x : Inputs) (n : Nat) (want : Answer → Prop) (k : Nat) : Side → Prop
   | .scalar _ t => want (Scalar.observe mode x t)
-  | .loop _ t => Focus.Stage want k (Focus.atEntry mode x n t)
+  | .loop _ t => Focus mode x n want (Focus.stage k) t
   | .calls _ b => Rank.Stage (callBody mode b) (Recursion.recur mode b.pair b.step) k
 
 def Local (mode : Mode) (x : Inputs) (n : Nat) (want : Answer → Prop) : Side → Prop
   | .scalar _ t => want (Scalar.observe mode x t)
-  | .loop _ t => Focus.Local want n (Focus.atEntry mode x n t)
+  | .loop _ t => Focus mode x n want (fun _ => True) t
   | .calls _ b => Rank.Local (callBody mode b) (callEntry mode b x) n want
 
 variable {a : Side} {mode : Mode} {x : Inputs} {n k : Nat} {want : Answer → Prop}
@@ -138,35 +144,21 @@ theorem zero (h : Local mode x n want a) : Stage mode x n want 0 a := by
   cases a with
   | scalar => exact h
   | calls => exact Rank.zero
-  | loop _ t =>
-    rw [Local] at h
-    rw [Stage]
-    cases e : Focus.atEntry mode x n t with
-    | exit => rw [e] at h; exact h
-    | header => exact Rank.zero
+  | loop => exact Focus.map h (fun _ _ => Rank.zero)
 
 theorem next (ih : Stage mode x n want k a) : Stage mode x n want (k+1) a := by
   cases a with
   | scalar => exact ih
   | calls => exact Rank.next (fun _ => rfl) ih
-  | loop _ t =>
-    rw [Stage] at ih ⊢
-    cases e : Focus.atEntry mode x n t <;> rw [e] at ih
-    · exact ih
-    · exact Rank.next (fun _ => rfl) ih
+  | loop => exact Focus.map ih (fun body stage => Rank.next (run := Loops.iterate body)
+      (body := body) (k := k) (fun _ => rfl) stage)
 
 theorem finish (h : Local mode x n want a) (stage : Stage mode x n want n a) :
     want (run mode x n a) := by
   cases a with
   | scalar => exact stage
   | calls => exact Rank.finish h stage
-  | loop _ t =>
-    rw [run,← Focus.atEntry_run]
-    rw [Local] at h
-    rw [Stage] at stage
-    cases e : Focus.atEntry mode x n t <;> rw [e] at h stage
-    · exact stage
-    · exact Rank.finish h stage
+  | loop => exact Focus.finish stage
 
 theorem execute (link : a.Linked p name budget)
     (fits : Scalar.InBounds (a.signature.params.map Prod.snd) x)

@@ -22,20 +22,28 @@ structure Selection where
   domain : Bytes
   observation : Bytes
 
-inductive Family where
-  | loop
-  | calls
-  | views
+-- The relation slot is also the wire discriminator.
+abbrev Family := Fin 3
+def Family.loop : Family := 0
+def Family.calls : Family := 1
+def Family.views : Family := 2
 
-def Family.slot : Family → Nat
-  | .loop => 0
-  | .calls => 1
-  | .views => 2
+theorem Family.cases {P : Family → Prop} (f : Family)
+    (loop : P .loop) (calls : P .calls) (views : P .views) : P f := by
+  cases f using Fin.cases
+  · exact loop
+  case succ i =>
+    cases i using Fin.cases
+    · exact calls
+    case succ i =>
+      cases i using Fin.cases
+      · exact views
+      case succ j => exact j.elim0
 
 def subject (family : Family) (request : Selection) (a : Image) (other : Option Image := none) :
     Subject :=
   let b := other.getD a
-  ⟨.bir33 [UInt8.ofNat family.slot],a.entry,other.toList.flatMap (fun x => [x.entry,x.wire]),
+  ⟨.bir33 [UInt8.ofNat family.val],a.entry,other.toList.flatMap (fun x => [x.entry,x.wire]),
     a.wire,[],b.wire,b.wire,request.domain,request.observation,[]⟩
 
 -- Use a separate public relation number for each family. Reuse the
@@ -44,12 +52,14 @@ def subject (family : Family) (request : Selection) (a : Image) (other : Option 
 -- implication with the consumer's base and successor obligations:
 --   P(nil) ∧ (∀ k, P(k) → P(succ k))  ⊢  P(foldDepth(x)).
 private def renameAtom (f : Family) (r : Row) : Row :=
-  if r.op = 15 then {r with b := f.slot} else r
+  if r.op = 15 then {r with b := f.val} else r
+
+def publicRows (f : Family) :=
+  Continuations.witness.rows.dropLast.map (renameAtom f) ++ [{op := 17, a := 16, b := 8}]
 
 open Expressiveness.Wire in
 def graph (f : Family) : Witness :=
   let w := Continuations.witness
-  let ps := w.rows.dropLast.map (renameAtom f) ++ [{op := 17, a := 16, b := 8}]
   let qs := w.proofRows.dropLast.map (renameAtom f) ++ [
     -- Plugs 44..50 substitute the input variable in the induction result.
     plug 2 2 0 2, plug 0 0 0 2, plug 6 6 0 2, liftPlug 7 7 44 45 46,
@@ -58,14 +68,14 @@ def graph (f : Family) : Witness :=
     {op := 34, a := 16, b := 1}, {op := 64, a := 16, b := 17, c := 30, d := 29},
     {op := 33, a := 16, b := 16}, {op := 67, a := 16, b := 8, c := 31, d := 32},
     {op := 31, a := 33}]
-  ⟨ps,qs⟩
+  ⟨publicRows f,qs⟩
 
 def statement (f : Family) (a : Subject) : NativeStatement :=
-  let ps := (graph f).rows
+  let ps := publicRows f
   ⟨a,[⟨[],[⟨ps, (List.range (ps.length - 1)).toArray, #[]⟩]⟩]⟩
 
 theorem closed (f : Family) : (graph f).Replays := by
-  cases f <;> decide +kernel
+  cases f using Family.cases <;> decide +kernel
 
 -- Evidence is always checked against a freshly constructed statement.
 -- The two formats have different result types and the same semantic goal.
@@ -96,9 +106,9 @@ def level (k : Tree) := ∀ x, t.required x → t.stage x (Collections.length k)
 
 def job (f : Family) (a : Subject) : Job X where
   expected := a
-  consumerPin := (graph f).pin
-  root := (graph f).rows
-  η := fun i k => i = f.slot ∧ t.level k
+  consumerPin := Job.singlePin (publicRows f)
+  root := publicRows f
+  η := fun i k => i = f.val ∧ t.level k
   permitted := fun _ => False
   required := t.required
   represents := fun x ρ => ρ.1 0 = Collections.unary (t.depth x)
@@ -115,8 +125,8 @@ variable {t} {f : Family} {a actual : Subject}
 theorem coverage (steps : t.Steps) : (t.job f a).Coverage := by
   intro x req
   refine ⟨plain (fun _ => Collections.unary (t.depth x)), rfl, ?_⟩
-  change (f.slot = f.slot ∧ t.level .nil) ∧
-    (∀ k, (f.slot = f.slot ∧ t.level k) → f.slot = f.slot ∧ t.level (.fork .nil k))
+  change (f.val = f.val ∧ t.level .nil) ∧
+    (∀ k, (f.val = f.val ∧ t.level k) → f.val = f.val ∧ t.level (.fork .nil k))
   exact ⟨⟨rfl,steps.base⟩,fun k h => ⟨rfl,fun y valid =>
     steps.next y valid (Collections.length k) (h.2 y valid)⟩⟩
 
@@ -128,7 +138,7 @@ theorem admission (steps : t.Steps) : (t.job f a).Admission := by
 theorem adequacy (steps : t.Steps) : (t.job f a).Adequacy := by
   intro x ρ req rep _ conclusion
   change ρ.1 0 = Collections.unary (t.depth x) at rep
-  change f.slot = f.slot ∧ t.level (Collections.sizeOfSpine (ρ.1 0)) at conclusion
+  change f.val = f.val ∧ t.level (Collections.sizeOfSpine (ρ.1 0)) at conclusion
   have localStage := conclusion.2 x req
   rw [rep,Collections.size_exact,Collections.length_unary,Collections.length_unary] at localStage
   exact ⟨rfl,steps.finish x req localStage⟩
@@ -143,9 +153,9 @@ theorem built : (statement f a).job = some (JobAdapter.describe (t.job f a)) := 
     simp only [NativeStatement.job,Option.map_map]
     rfl
   have bytes : (statement f a).job.map project =
-      some ((graph f).pin,body (graph f).rows) := by
+      some (Job.singlePin (publicRows f),body (publicRows f)) := by
     rw [same]
-    cases f <;> decide +kernel
+    cases f using Family.cases <;> decide +kernel
   obtain ⟨⟨expected,pin,root⟩,ok,eq⟩ := Option.map_eq_some_iff.mp bytes
   have sub : expected = a := NativeStatement.job_subject ok
   obtain ⟨rfl,rfl⟩ := Prod.mk.inj eq
@@ -154,7 +164,7 @@ theorem built : (statement f a).job = some (JobAdapter.describe (t.job f a)) := 
 
 theorem fit : Small (t.job f a).root := by
   apply GraphCheck.bounded_iff.mp
-  cases f <;> rfl
+  cases f using Family.cases <;> rfl
 
 theorem sound (steps : t.Steps) (replay : Replay f a actual) :
     ∀ x, t.required x → t.result x := by
