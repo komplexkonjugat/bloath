@@ -1,0 +1,96 @@
+/// Compare two exit trees under the current path equations. A case
+/// split needs a proof of coverage. Each branch reduces only selectors
+/// whose test was proved, leaving shared payloads opaque.
+namespace oath.declarative
+
+@derive(Copy)
+priv struct Head {
+    value: u32
+    change: u16
+    split: Option<u32> = .None
+}
+
+priv struct ExitProof {
+    covers: Map<u32,u16> = Map.new()
+    heads: Map<(u32,u32),Head> = Map.new()
+    facts: Map<(u32,u32,u32),u16> = Map.new()
+}
+
+priv fn ExitProof.head(mut p: ExitProof, mut c: Checker, ctx: u32, x: u32) -> Option<Head> {
+    if p.heads.get_cloned((ctx,x)) is .Some(done) { return .Some(done) }
+    if !c.s.enter() { return .None }
+    defer { c.s.depth -= 1 }
+    let h = p.step(mut c,ctx,x) ?? return .None
+    if h.change == 65535 { return .None }
+    p.heads.insert((ctx,x),h)
+    .Some(h)
+}
+
+priv fn ExitProof.step(mut p: ExitProof, mut c: Checker, ctx: u32, x: u32) -> Option<Head> {
+    let n = c.node(x)
+    let same = Head { value: x, change: c.eq(ctx,x,x,.Refl) }
+    if n.op != 5 { return .Some(same) }
+    let z = c.d.bit(false)
+    let o = c.d.bit(true)
+    if n.b == z && n.c == o {
+        for value in [z,o] {
+            let eq = c.d.add(.Equal(x,value))
+            if c.s.project(c.d,ctx,eq) is .Some(change) { return .Some(Head { value, change }) }
+        }
+        same.split = .Some(x)
+    }
+    let guard = p.head(mut c,ctx,n.a) ?? return .None
+    if !(c.node(guard.value).op is 0 | 2) {
+        if guard.split is .Some { same.split = guard.split }
+        return .Some(same)
+    }
+    let pick = c.select_eq(guard.change,n.b,n.c)
+    let tail = p.head(mut c,ctx,c.conclusion(pick).b) ?? return .None
+    tail.change = c.trans(pick,tail.change)
+    .Some(tail)
+}
+
+priv fn ExitProof.compare(mut p: ExitProof, mut c: Checker, ctx: u32, x: u32, y: u32) -> Option<u16> {
+    if p.facts.get_cloned((ctx,x,y)) is .Some(done) { return .Some(done) }
+    if !c.s.enter() { return .None }
+    defer { c.s.depth -= 1 }
+    if x == y { return .Some(c.eq(ctx,x,y,.Refl)) }
+    let a = p.head(mut c,ctx,x) ?? return .None
+    let b = p.head(mut c,ctx,y) ?? return .None
+    let l = c.node(a.value)
+    let r = c.node(b.value)
+    let proof = if a.value == b.value {
+        c.eq(ctx,a.value,b.value,.Refl)
+    } else if l.op == 2 && r.op == 2 {
+        let left = p.compare(mut c,ctx,l.a,r.a) ?? return .None
+        let right = p.compare(mut c,ctx,l.b,r.b) ?? return .None
+        c.pair_eq(left,right)
+    } else {
+        let bit = a.split ?? (b.split ?? return .None)
+        let cover = if p.covers.get_cloned(bit) is .Some(i) { i } else {
+            let i = c.bit_cases(bit) ?? return .None
+            p.covers.insert(bit,i)
+            i
+        }
+        let cases = c.conclusion(cover)
+        let low = c.d.add(.Both(cases.a,ctx))
+        let high = c.d.add(.Both(cases.b,ctx))
+        let no = p.compare(mut c,low,a.value,b.value) ?? return .None
+        let yes = p.compare(mut c,high,a.value,b.value) ?? return .None
+        c.by_cases(ctx,cover,no,yes)
+    }
+    let back = c.reverse_eq(b.change)
+    let start = c.trans(a.change,proof)
+    let i = c.trans(start,back)
+    if i == 65535 { return .None }
+    p.facts.insert((ctx,x,y),i)
+    .Some(i)
+}
+
+fn Checker.exits(mut c: Checker, claim: u32) -> Option<u16> {
+    let eq = c.node(claim)
+    if eq.op != 9 { return .None }
+    let top = c.d.add(.Top)
+    let proof = ExitProof {}
+    proof.compare(mut c,top,eq.a,eq.b)
+}

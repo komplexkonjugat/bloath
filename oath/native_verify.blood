@@ -4,6 +4,7 @@ namespace oath
 
 pub enum NativeGoal {
     Equivalent { reference: Program, candidate: Program, positive: bool }
+    Typed { reference: Program, candidate: Program }
     Midpoint(Program)
     First(Program)
 }
@@ -63,6 +64,11 @@ fn native_link(p: Program, q: Program, mode: RoleMode, domain: str, observation:
     let types = p.module.functions[0].function.params
     if types.len() != params.len() { fail bad }
     for i in 0..params.len() {
+        if obligation.fragment is .Typed {
+            let name = oath.declarative.Token { text: "arg$i" }
+            role.params.push(oath.declarative.Parameter { name, sort: "Tree" })
+            continue
+        }
         let w = width(p.module,types[i].ty)?
         let name = oath.declarative.Token { text: params[i].clone() }
         role.params.push(oath.declarative.Parameter { name, sort: if w == 1 { "bool" } else { "u$w" } })
@@ -75,6 +81,7 @@ fn native_link(p: Program, q: Program, mode: RoleMode, domain: str, observation:
 
 fn NativeGoal.lower(g: NativeGoal) -> oath.declarative.Linked fails { Problem } {
     match g {
+        .Typed { reference, candidate } => native_typed(reference,candidate)?
         .Equivalent { reference, candidate, positive } => native_equivalence(reference,candidate,positive)?
         .Midpoint(p) => native_midpoint(p)?
         .First(p) => native_first(p)?

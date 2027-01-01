@@ -1,0 +1,211 @@
+/// Read-only Library entries. Compare signatures by recursively spelling
+/// out their types: BIR row numbers are local to each link. The outer
+/// ResultOf layout is specific to its owner; its variants and the nominal
+/// layouts of all payloads must agree across the two programs.
+namespace oath
+
+priv fn native_enum(m: compiler.BirModule, ty: u32) -> compiler.BirEnumDef fails { Problem } {
+    let bad = Problem { why: "expected a finite tagged value" }
+    let .Some(.Enum { def }) = m.types.get_cloned(ty.to_u64()) else { fail bad }
+    let i = compiler.enum_at(m,def) ?? fail bad
+    let e = m.enums[i.to_u64()]
+    if e.linear || e.group.len() != 0 || e.variants.len() == 0 || e.variants.len() > 256 ||
+       !(e.repr is .Default | .Tag) || !compiler.enum_tag_fits(e) { fail bad }
+    e.clone()
+}
+
+priv fn product_types(m: compiler.BirModule, ty: u32) -> Vec<u32> fails { Problem } {
+    let bad = Problem { why: "expected an immutable record or tuple" }
+    match m.types.get_cloned(ty.to_u64()) {
+        .Some(.Tuple { items }) => move items
+        .Some(.Struct { def }) => {
+            let i = compiler.struct_at(m,def) ?? fail bad
+            let row = m.structs[i.to_u64()]
+            if row.linear || row.interior_mut || row.repr is .Union { fail bad }
+            [field.ty for field in row.fields]
+        }
+        _ => fail bad
+    }
+}
+
+priv fn spell_type(m: compiler.BirModule, ty: u32, mut out: Vec<u8>, depth: u64,
+                   result: bool = false) fails { Problem } {
+    let bad = Problem { why: "unsupported native signature" }
+    if depth > 16 || out.len() > MAX_COMPACT_BIR { fail bad }
+    let t = m.types.get_cloned(ty.to_u64()) ?? fail bad
+    match t {
+        .Unit | .Bool | .Scalar { scalar: .U8 | .U16 | .U32 | .U64 | .I64 } => bind.Pack.pack(t,mut out.items)
+        .Tuple { items } => {
+            bind.Pack.pack(compiler.BirTypeNode.Tuple { items: [] },mut out.items)
+            bind.Pack.pack(items.len(),mut out.items)
+            for child in items { spell_type(m,child,mut out,depth+1)? }
+        }
+        .Struct { def } | .Enum { def } => {
+            let nominal = m.refs.get_cloned(def.to_u64()) ?? fail bad
+            let enum_ty = t is .Enum
+            let head = if enum_ty { compiler.BirTypeNode.Enum { def: 0 } } else { compiler.BirTypeNode.Struct { def: 0 } }
+            bind.Pack.pack(head,mut out.items)
+            if !result { bind.Pack.pack(nominal,mut out.items) }
+            let groups: Vec<compiler.BirVariantDef> = []
+            if enum_ty {
+                let e = native_enum(m,ty)?
+                bind.Pack.pack(e.repr,mut out.items)
+                groups = move e.variants
+            } else {
+                let _ = product_types(m,ty)?
+                let row = compiler.struct_at(m,def) ?? fail bad
+                groups.push(compiler.BirVariantDef { name: "", fields: m.structs[row.to_u64()].fields.clone(),
+                                                       field_ranges: [] })
+            }
+            bind.Pack.pack(groups.len(),mut out.items)
+            for group in groups {
+                bind.Pack.pack(group.name,mut out.items)
+                bind.Pack.pack(group.fields.len(),mut out.items)
+                for field in group.fields {
+                    bind.Pack.pack(field.name,mut out.items)
+                    spell_type(m,field.ty,mut out,depth+1)?
+                }
+            }
+        }
+        _ => fail bad
+    }
+}
+
+priv fn typed_signature(p: Program) -> Vec<u8> fails { Problem } {
+    let image = report_image(p)?
+    let m = image.wire.module
+    let f = m.functions[0].function
+    let bad = Problem { why: "expected one read-only native entry" }
+    if !p.entry_only || p.views || p.sources.len() != 1 || p.leaves.len() != 0 ||
+       m.functions.len() != 1 || m.uses_arena || m.uses_process || m.runtime.len() != 0 || m.services.len() != 0 ||
+       f.budget is .Some || f.uses_arena || f.needs.len() != 0 || f.wired.len() != 0 || f.call_caps.len() != 0 ||
+       f.params.len() > 8 || f.params.len() != p.sources[0].params.len() || f.blocks.len() == 0 ||
+       f.slots.len()+f.reg_types.len() > 1024 || !compact_size(p.module.bytes.len()) { fail bad }
+    // Validate the decoded SSA, operand and ownership tables anew. This
+    // check can only refuse; every executable guard still goes to the DAG.
+    verify_original(image,0)?
+    let sig = blood.codec.pack(f.params.len())
+    for arg in f.params {
+        let s = f.slots.get_cloned(arg.slot.to_u64()) ?? fail bad
+        if s.id != arg.slot || s.ty != arg.ty || !(s.kind is .ParamValue | .ParamBorrow) ||
+           !(arg.convention is .Read) { fail bad }
+        spell_type(m,arg.ty,mut sig,0)?
+    }
+    if f.fails is .Some(row) {
+        let e = native_enum(m,f.return_type)?
+        if blood.codec.pack(row) != blood.codec.pack(e) || e.variants.len() < 2 ||
+           e.variants[0].name != "Ok" || !e.variants.all(|v| v.fields.len() == 1) { fail bad }
+    }
+    bind.Pack.pack(f.fails is .Some,mut sig.items)
+    spell_type(m,f.return_type,mut sig,0,f.fails is .Some)?
+    sig
+}
+
+/// Each argument has one tree variable. A product is a right spine,
+/// a sum a selector spine followed by its possible payloads. An unused
+/// scalar projection may range over arbitrary trees: this includes every
+/// canonical width-bit word. If either side reads its digits, both sides
+/// use exactly that width's decoding, even when forwarding the old field.
+struct NativeArm { tag: u64, fields: Vec<u64> }
+enum NativeData {
+    Raw(u32)
+    Digits(Vec<u32>)
+    Product(Vec<u64>)
+    Tagged { bits: Vec<u32>, arms: Vec<NativeArm> }
+}
+struct NativeValue { ty: u32, data: NativeData }
+
+struct Boundary {
+    d: oath.declarative.Dag = oath.declarative.Dag.new()
+    values: Vec<NativeValue> = []
+    expanded: Map<u32,Vec<u32>> = Map.new()
+    paths: Vec<NativePath> = []
+    work: u64 = 0
+}
+
+fn Boundary.value(mut b: Boundary, ty: u32, move data: NativeData) -> u64 fails { Problem } {
+    let id = b.values.len()
+    if id >= oath_kernel.CAP { fail Problem { why: "native value limit" } }
+    b.values.push(NativeValue { ty, data })
+    id
+}
+
+fn Boundary.bit(mut b: Boundary, flag: bool) -> u32 {
+    let z = b.d.add(.Nil)
+    if flag { b.d.add(.Fork(z,z)) } else { z }
+}
+
+fn Boundary.word(mut b: Boundary, m: compiler.BirModule, id: u64) -> Vec<u32> fails { Problem } {
+    let n = width(m,b.values[id].ty)?
+    let bad = Problem { why: "expected a word of the declared width" }
+    match b.values[id].data {
+        .Digits(bits) if bits.len() == n => bits.clone()
+        .Raw(raw) if n != 0 => {
+            if b.expanded.get_cloned(raw) is .Some(bits) {
+                if bits.len() != n { fail bad }
+                return bits
+            }
+            let tail = raw
+            let bits: Vec<u32> = []
+            let z = b.bit(false)
+            let o = b.bit(true)
+            for _ in 0..n {
+                let x = b.d.add(.Left(tail))
+                bits.push(b.d.add(.Select(x,z,o)))
+                tail = b.d.add(.Right(tail))
+            }
+            b.expanded.insert(raw,bits.clone())
+            move bits
+        }
+        _ => fail bad
+    }
+}
+
+priv fn Boundary.inputs(mut b: Boundary, m: compiler.BirModule, types: Vec<u32>, raw: u32) -> Vec<u64>
+    fails { Problem }
+{
+    let fields: Vec<u64> = []
+    let tail = raw
+    for ty in types {
+        let x = b.d.add(.Left(tail))
+        fields.push(b.input(m,ty,x)?)
+        tail = b.d.add(.Right(tail))
+    }
+    fields
+}
+
+fn Boundary.input(mut b: Boundary, m: compiler.BirModule, ty: u32, raw: u32) -> u64 fails { Problem } {
+    let data: NativeData = match m.types[ty.to_u64()] {
+        .Unit => .Digits([])
+        .Scalar | .Bool => .Raw(raw)
+        .Struct | .Tuple => .Product(b.inputs(m,product_types(m,ty)?,raw)?)
+        .Enum => {
+            let e = native_enum(m,ty)?
+            let n = e.variants.len()
+            let w = compiler.bit_width(compiler.enum_tag_reg_scalar(e))
+            let arms: Vec<NativeArm> = []
+            let tail = b.d.add(.Right(raw))
+            let selectors = b.d.add(.Left(raw))
+            let bits = b.d.digits(0,w)
+            for tag in 0..n {
+                let payload = b.d.add(.Left(tail))
+                let types = [field.ty for field in e.variants[tag].fields]
+                arms.push(NativeArm { tag, fields: b.inputs(m,types,payload)? })
+                tail = b.d.add(.Right(tail))
+                if tag == 0 { continue }
+                let choose = b.d.add(.Left(selectors))
+                let z = b.bit(false)
+                let o = b.bit(true)
+                let bit = b.d.add(.Select(choose,z,o))
+                let next = b.d.digits(tag,w)
+                for j in 0..w {
+                    if next[j] != bits[j] { bits[j] = b.d.add(.Select(bit,bits[j],next[j])) }
+                }
+                selectors = b.d.add(.Right(selectors))
+            }
+            .Tagged { bits, arms }
+        }
+        _ => fail Problem { why: "unsupported native input" }
+    }
+    b.value(ty,move data)?
+}

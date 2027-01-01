@@ -117,7 +117,7 @@ fn link_program(prog: blood.query.ClosedBundle, link: blood.query.LinkInputs, si
         let name = by_id.get_cloned(prog.units[entry_unit].id) ?? fail missing
         (sites.context(name) ?? fail missing).item_text
     } else { "" }
-    let entry_only = opts.pin && structured_entry(prog.units[entry_unit].unit,text)?
+    let entry_only = opts.typed || (opts.pin && structured_entry(prog.units[entry_unit].unit,text)?)
     let views = opts.views && !entry_only
     let units = cone_units(prog,entry_unit,views || entry_only)?
     let direct = Set.new<blood.Hash>()
@@ -138,7 +138,7 @@ fn link_program(prog: blood.query.ClosedBundle, link: blood.query.LinkInputs, si
         fail Problem { why: "unexpected linked BIR profile" }
     }
     if views { validate_library(wire,entry,units,linked.row_hashes)? }
-    if entry_only { check_nominals(wire.module,prog,linked.row_hashes,text)? }
+    if opts.pin && entry_only { check_nominals(wire.module,prog,linked.row_hashes,text)? }
     let sources: Vec<Source> = []
     let leaves: Vec<ScalarLeaf> = []
     for f in wire.module.functions {

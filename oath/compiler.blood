@@ -156,6 +156,7 @@ struct LinkOptions {
     single_file: bool
     views: bool = false
     pin: bool = false
+    typed: bool = false
     unit: Option<blood.link.UnitId> = .None
 }
 
@@ -173,7 +174,7 @@ fn Compiler.link(tool: Compiler, mut batch: Checkout, target: str, opts: LinkOpt
 }
 
 @derive(Copy)
-enum CheckoutMode { Report, Views, Pin }
+enum CheckoutMode { Report, Views, Pin, Typed }
 
 fn Compiler.checkout(mut tool: Compiler, input: Capture, db: str, target: str, mode: CheckoutMode = .Report,
                      file: str = "") -> Program
@@ -181,5 +182,6 @@ fn Compiler.checkout(mut tool: Compiler, input: Capture, db: str, target: str, m
 {
     let batch = tool.prepare(input, db, [Target { name: target.clone(), file: file.clone() }])?
     defer batch.read.cs.close()
-    tool.link(mut batch, target, LinkOptions { single_file: input.single_file, views: mode is .Views, pin: mode is .Pin })?
+    tool.link(mut batch, target, LinkOptions { single_file: input.single_file, views: mode is .Views,
+                                             pin: mode is .Pin, typed: mode is .Typed })?
 }

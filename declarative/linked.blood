@@ -2,7 +2,7 @@
 /// recurrence at a checked site. Neither comes from the proof script.
 namespace oath.declarative
 
-pub enum Fragment { Scan(u64), Scalar, Shift(Shift), Midpoint(u64) }
+pub enum Fragment { Scan(u64), Scalar, Shift(Shift), Midpoint(u64), Typed }
 
 pub struct Obligation {
     pub root: u32
@@ -59,6 +59,9 @@ fn Checker.link_method(mut c: Checker, scope: Scope, mut t: Task, m: Method, sel
     if ob.fragment is .Shift(s) && ob.summary == .Some(t.claim) && selected.len() == 0 &&
        m.name.text == "shift_count" { return c.shift_count(scope,mut t,m,s) }
     if m.fields.len() != 0 || m.overrides.len() != 0 { return .None }
+    if ob.fragment is .Typed && t.claim == ob.root && selected.len() == 0 && m.name.text == "exits" {
+        return c.exits(t.claim)
+    }
     if ob.fragment is .Midpoint(w) && t.claim == ob.root && selected.len() == 0 && m.name.text == "midpoint" {
         return c.midpoint(t.claim,w)
     }

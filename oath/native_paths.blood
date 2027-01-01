@@ -1,0 +1,212 @@
+/// Follow the decoded edges, including return temporaries and the cleanup
+/// blocks through which Blood routes early exits. Back edges are allowed
+/// only when the complete unfolding fits the same finite traversal.
+namespace oath
+
+@derive(Copy)
+enum NativePath {
+    Normal(u64)
+    Fail(u64,u64)
+    Trap(compiler.BirTrapKind,bool)
+    Choice { condition: u32, no: u64, yes: u64 }
+}
+
+priv fn Boundary.path(mut b: Boundary, move exit: NativePath) -> u64 fails { Problem } {
+    let id = b.paths.len()
+    if id >= oath_kernel.CAP { fail Problem { why: "native path limit" } }
+    b.paths.push(move exit)
+    id
+}
+
+priv fn Boundary.returned(mut b: Boundary, f: compiler.BirFunction, id: u64) -> u64 fails { Problem } {
+    let bad = Problem { why: "invalid native return" }
+    if b.values[id].ty != f.return_type { fail bad }
+    if f.fails is .None { return b.path(.Normal(id))? }
+    let .Tagged { arms, .. } = b.values[id].data else { fail bad }
+    if arms.len() != 1 || arms[0].fields.len() != 1 { fail bad }
+    let tag = arms[0].tag
+    let value = arms[0].fields[0]
+    b.path(if tag == 0 { .Normal(value) } else { .Fail(tag,value) })?
+}
+
+priv fn Boundary.switch_path(mut b: Boundary, p: Program, frame: Frame, bits: Vec<u32>,
+                             cases: Vec<compiler.BirSwitchCase>, fallback: u32, depth: u64) -> u64 fails { Problem }
+{
+    let edges: Vec<(u32,u32)> = []
+    let seen = Set.new<u64>()
+    let last = fallback
+    for arm in cases {
+        if arm.case > maximum(bits.len()) || !seen.insert(arm.case) { fail Problem { why: "invalid switch arm" } }
+        let lit = b.d.digits(arm.case,bits.len())
+        let condition = b.same(bits,lit)
+        if condition == b.bit(true) { last = arm.block; break }
+        if condition != b.bit(false) { edges.push((condition,arm.block)) }
+    }
+    let result = b.walk(p,frame.clone(),last,depth+1)?
+    for i in 0..edges.len() {
+        let (condition,target) = edges[edges.len()-1-i]
+        let yes = b.walk(p,frame.clone(),target,depth+1)?
+        result = b.path(.Choice { condition, no: result, yes })?
+    }
+    result
+}
+
+priv fn Boundary.branch(mut b: Boundary, p: Program, move frame: Frame, block: compiler.BirBlock,
+                        reg: u32, yes_bb: u32, no_bb: u32, depth: u64) -> u64 fails { Problem } {
+    let m = p.module
+    let f = m.functions[0].function
+    let bad = Problem { why: "invalid branch or missing outer contract guard" }
+    let bits = b.word(m,read(frame.regs,reg)?)?
+    if bits.len() != 1 || no_bb.to_u64() >= f.blocks.len() { fail bad }
+    let condition = bits[0]
+    let denied = frame.clone()
+    let failure = f.blocks[no_bb.to_u64()]
+    let source = p.sources[0]
+    if failure.term is .Trap { kind, origin } && (kind is .RequiresViolation | .EnsuresViolation) {
+        if failure.insts.len() != 0 || !source.matches_clause(frame.checked,kind,origin,block,reg) ||
+           (kind is .RequiresViolation && !entry_requirement(f,source,no_bb,origin)) { fail bad }
+        denied.rejecting = true
+        frame.checked += 1
+    }
+    if condition == b.bit(true) { return b.walk(p,move frame,yes_bb,depth+1)? }
+    if condition == b.bit(false) { return b.walk(p,move denied,no_bb,depth+1)? }
+    let yes = b.walk(p,move frame,yes_bb,depth+1)?
+    let no = b.walk(p,move denied,no_bb,depth+1)?
+    b.path(.Choice { condition, no, yes })?
+}
+
+priv fn Boundary.walk(mut b: Boundary, p: Program, move frame: Frame, target: u32, depth: u64)
+    -> u64 fails { Problem }
+{
+    let f = p.module.functions[0].function
+    let bad = Problem { why: "invalid or unbounded native path" }
+    if depth >= 192 || target.to_u64() >= f.blocks.len() { fail bad }
+    let block = f.blocks[target.to_u64()]
+    b.work += block.insts.len()+1
+    if block.id != target || b.work > oath_kernel.CAP { fail bad }
+    let checks: Vec<NativeGuard> = []
+    for inst in block.insts { b.instruction(p.module,mut frame,inst,mut checks)? }
+    let next = match block.term {
+        .Jump { target: dest } => b.walk(p,move frame,dest,depth+1)?
+        .Branch { cond, then_bb, else_bb, .. } => b.branch(p,move frame,block,cond,then_bb,else_bb,depth)?
+        .Switch { discr, discr_ty, cases, default_bb } => {
+            let id = read(frame.regs,discr)?
+            if p.module.types[b.values[id].ty.to_u64()] != (compiler.BirTypeNode.Scalar { scalar: discr_ty }) ||
+               !compiler.is_int(discr_ty) || compiler.is_signed_int(discr_ty) { fail bad }
+            let bits = b.word(p.module,id)?
+            b.switch_path(p,frame,bits,cases,default_bb,depth)?
+        }
+        .Return { value, .. } => {
+            if frame.checked != p.sources[0].checks.len() { fail bad }
+            b.returned(f,read(frame.regs,value)?)?
+        }
+        .Trap { kind, .. } => {
+            if (kind is .RequiresViolation | .EnsuresViolation) && !frame.rejecting { fail bad }
+            b.path(.Trap(kind,kind is .RequiresViolation && frame.rejecting))?
+        }
+        .Interrupt => fail bad
+    }
+    // The first failing instruction wins, before the terminator and any
+    // later guards. A failed operation is never a ResultOf error.
+    for i in 0..checks.len() {
+        let guard = checks[checks.len()-1-i]
+        let no = b.path(.Trap(guard.kind,false))?
+        next = b.path(.Choice { condition: guard.pass, no, yes: next })?
+    }
+    next
+}
+
+priv fn Boundary.execute(mut b: Boundary, p: Program) -> u64 fails { Problem } {
+    let f = p.module.functions[0].function
+    let frame = Frame { function: 0, slots: Vec.filled(f.slots.len(),Option<u64>.None),
+                        regs: Vec.filled(f.reg_types.len(),Option<u64>.None) }
+    for i in 0..f.params.len() {
+        let param = f.params[i]
+        let raw = b.d.add(.Var(i.to_u16()))
+        let id = b.input(p.module,param.ty,raw)?
+        frame.slots[param.slot.to_u64()] = .Some(id)
+    }
+    b.walk(p,move frame,0,0)?
+}
+
+@derive(Copy)
+priv struct Observed { safe: u32, exit: u32 }
+
+priv fn Boundary.encode_values(mut b: Boundary) -> Vec<u32> {
+    let trees: Vec<u32> = []
+    for v in b.values {
+        let tree = match v.data {
+            .Raw(raw) => if b.expanded.get_view(raw) is .Some(bits) { b.d.pack(bits) } else { raw }
+            .Digits(bits) => b.d.pack(bits)
+            .Product(fields) => b.d.pack([trees[i] for i in fields])
+            .Tagged { bits, arms } => {
+                let tag = b.d.pack(bits)
+                let body = b.d.add(.Nil)
+                for i in 0..arms.len() {
+                    let arm = arms[i]
+                    let payload = b.d.pack([trees[j] for j in arm.fields])
+                    if i == 0 { body = payload; continue }
+                    let lit = b.d.digits(arm.tag,bits.len())
+                    let take = b.same(bits,lit)
+                    body = b.d.add(.Select(take,body,payload))
+                }
+                b.d.add(.Fork(tag,body))
+            }
+        }
+        trees.push(tree)
+    }
+    trees
+}
+
+priv fn Boundary.observe(mut b: Boundary) -> Vec<Observed> {
+    let trees = b.encode_values()
+    let out: Vec<Observed> = []
+    let z = b.bit(false)
+    let o = b.bit(true)
+    let trap = b.d.add(.Fork(o,z))
+    for path in b.paths {
+        let value = match path {
+            .Normal(id) => Observed { safe: o, exit: b.d.add(.Fork(z,trees[id])) }
+            .Fail(index,id) => {
+                let digits = b.d.digits(index,8)
+                let error = b.d.pack(digits)
+                let payload = b.d.add(.Fork(error,trees[id]))
+                Observed { safe: o, exit: b.d.add(.Fork(o,payload)) }
+            }
+            .Trap(kind,allowed) => {
+                let digits = b.d.digits(compiler.trap_code(kind),8)
+                let code = b.d.pack(digits)
+                Observed { safe: if allowed { o } else { z }, exit: b.d.add(.Fork(trap,code)) }
+            }
+            .Choice { condition, no, yes } => {
+                let a = out[no]
+                let c = out[yes]
+                let safe = if a.safe == c.safe { a.safe } else { b.d.add(.Select(condition,a.safe,c.safe)) }
+                Observed { safe, exit: b.d.add(.Select(condition,a.exit,c.exit)) }
+            }
+        }
+        out.push(value)
+    }
+    out
+}
+
+fn native_typed(p: Program, q: Program) -> oath.declarative.Linked fails { Problem } {
+    if typed_signature(p)? != typed_signature(q)? {
+        fail Problem { why: "native parameter, result or failure types differ" }
+    }
+    let b = Boundary {}
+    let left = b.execute(p)?
+    let right = b.execute(q)?
+    let observations = b.observe()
+    let a = observations[left]
+    let c = observations[right]
+    let z = b.bit(false)
+    let o = b.bit(true)
+    let safe = b.d.add(.Select(a.safe,z,c.safe))
+    let lhs = b.d.add(.Fork(safe,a.exit))
+    let rhs = b.d.add(.Fork(o,c.exit))
+    let root = b.d.add(.Equal(lhs,rhs))
+    let goal = oath.declarative.Obligation { root, fragment: .Typed }
+    native_link(p,q,.Reference,"all read-only typed inputs",
+        "equal Normal, Fail or Trap exits; only an outer requires rejection may trap",move b.d,move goal)?
+}
