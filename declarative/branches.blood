@@ -6,7 +6,11 @@ priv fn Checker.cover(mut c: Checker, scope: Scope, domain: u32) -> Option<u16> 
     if c.s.solve(mut c.d,scope.ctx,domain) is .Some(i) { return .Some(i) }
     let top = c.d.add(.Top)
     let law = if scope.ctx == top { domain } else { c.d.add(.Implies(scope.ctx,domain)) }
-    let y = c.d.add(.Var(62))
+    // Coverage substitutes the companion through the whole law, which
+    // can include arithmetic folds in the test or its assumptions.
+    let used = c.d.used_slots(scope,law) ?? return .None
+    let w = free_slot(used) ?? return .None
+    let y = c.d.add(.Var(w))
     let nil = c.d.add(.Nil)
     for v in scope.vars {
         let x = c.d.add(.Var(v))

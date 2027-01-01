@@ -200,20 +200,52 @@ priv fn Dag.raw(mut d: Dag, b: Binding) -> Option<u32> {
     .Some(a.value)
 }
 
-// A substituted word still contains projections of its packed field.
-// Connect the two endpoints by checked computations. A source-level
-// match alone cannot convert an instantiated equality into the goal.
-priv fn Checker.convert(mut c: Checker, ctx: u32, from: u32, to: u32, proof: u16) -> Option<u16> {
-    if from == to { return .Some(proof) }
+// Derive the sequent from |- to. Instantiating a word leaves projections
+// of the packed field in both the value and its definedness conditions.
+// Check each pair of endpoints and rebuild the surrounding connectives.
+priv fn Checker.convert(mut c: Checker, from: u32, to: u32) -> Option<u16> {
+    if !c.s.enter() { return .None }
+    defer { c.s.depth -= 1 }
+    if from == to { return .Some(c.s.fact(from,to,.Identity)) }
     let x = c.d.nodes[from.to_u64()]
     let y = c.d.nodes[to.to_u64()]
-    if x.op != 9 || y.op != 9 { return .None }
-    let left = c.d.add(.Equal(y.a,x.a))
-    let right = c.d.add(.Equal(x.b,y.b))
-    let p = c.s.solve(mut c.d,ctx,left) ?? return .None
-    let q = c.s.solve(mut c.d,ctx,right) ?? return .None
-    let mid = c.s.eq(mut c.d,ctx,y.a,x.b,.Transitive(p,proof))
-    .Some(c.s.fact(ctx,to,.Transitive(mid,q)))
+    if x.op != y.op { return .None }
+    if x.op == 9 {
+        let left = c.d.add(.Equal(y.a,x.a))
+        let right = c.d.add(.Equal(x.b,y.b))
+        let p = c.s.solve(mut c.d,from,left) ?? return .None
+        let q = c.s.solve(mut c.d,from,right) ?? return .None
+        let eq = c.s.fact(from,from,.Identity)
+        let mid = c.s.eq(mut c.d,from,y.a,x.b,.Transitive(p,eq))
+        return .Some(c.s.fact(from,to,.Transitive(mid,q)))
+    }
+    if !(x.op is 10 | 11 | 12) { return .None }
+    let right = c.convert(x.b,y.b) ?? return .None
+    if x.op == 12 {
+        // Assume the new antecedent, convert it backwards, apply the
+        // old implication and convert the consequent forwards.
+        let back = c.convert(y.a,x.a) ?? return .None
+        let inner = c.d.add(.Both(from,y.a))
+        let imp = c.s.fact(inner,from,.Project)
+        let hyp = c.s.fact(inner,y.a,.Project)
+        let arg = c.s.fact(inner,x.a,.Cut(hyp,back))
+        let old = c.s.fact(inner,x.b,.Apply(imp,arg))
+        let next = c.s.fact(inner,y.b,.Cut(old,right))
+        return .Some(c.s.fact(from,to,.Discharge(next)))
+    }
+    let left = c.convert(x.a,y.a) ?? return .None
+    if x.op == 10 {
+        let a = c.s.fact(from,x.a,.Project)
+        let b = c.s.fact(from,x.b,.Project)
+        let p = c.s.fact(from,y.a,.Cut(a,left))
+        let q = c.s.fact(from,y.b,.Cut(b,right))
+        return .Some(c.s.fact(from,to,.Join(p,q)))
+    }
+    let a = c.s.fact(y.a,to,.Inject)
+    let b = c.s.fact(y.b,to,.Inject)
+    let p = c.s.fact(x.a,to,.Cut(left,a))
+    let q = c.s.fact(x.b,to,.Cut(right,b))
+    .Some(c.s.fact(from,to,.Cases(p,q)))
 }
 
 // Use a checked theorem as a universally quantified implication. Its
@@ -310,7 +342,8 @@ priv fn Checker.use_law(mut c: Checker, scope: Scope, mut t: Task, m: Method, la
         let target = c.lib.typed(law.unit,mut c.d,env,def.claim,.Some(.Bool)) ?? return .None
         if c.d.holds(target) != t.claim { return t.reject("match.rigid","instantiated conclusion differs from the goal") }
         let i = last ?? return .None
-        last = c.convert(scope.ctx,current,t.claim,i)
+        let conversion = c.convert(current,t.claim) ?? return .None
+        last = .Some(c.s.fact(scope.ctx,t.claim,.Cut(i,conversion)))
     }
     for guard in guards {
         let i = guard.fact ?? return .None

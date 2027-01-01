@@ -89,6 +89,38 @@ test "utilization case splits and enumeration prove coverage before claiming a r
     assert missing.verdict == .Unknown
 }
 
+test "utilization zero split avoids parameter and natural fold binders in coverage" {
+    let file = sample("lemma nat_split_ok(a: Nat, n: Nat) ensures n == 0 || !(n == 0); {
+        split n == 0 { true => { finish by logic; } false => { finish by logic; } }
+    }")
+    let result = check(file,utilization())?
+    assert result.goals.len() == 3 && result.goals.all(|g| g.status == .Proved)
+    assert result.verdict is .Proved
+}
+
+test "utilization word applications convert guards and both polarities of nested propositions" {
+    let r = utilization()
+    let file = sample("lemma inc_id(x: u8) requires h: x + 1 == 3;
+        ensures x + 1 == 3; { finish by h; }
+        lemma increment() ensures 2u8 + 1 == 3; {
+            finish by inc_id { x: 2u8 } where { h by word; };
+        }")
+    let inc = check(file,r)?
+    assert inc.goals.len() == 3 && inc.goals.all(|g| g.status == .Proved)
+    assert inc.verdict is .Proved
+    let overflow = check(sample(file.text.replace("2u8","255u8")),r)?
+    assert overflow.verdict == .Unknown && overflow.goals[1].code == "expression.undefined"
+    assert overflow.goals[2].blocked == [overflow.goals[1].id.clone()]
+    let nested = check(sample("lemma busy_guard(x: u8)
+        requires h: x != 0 && (x == 0 || x + 1 == 3);
+        ensures x != 0 && (x == 0 || x + 1 == 3); { finish by h; }
+        lemma busy_step() ensures 2u8 != 0 && (2u8 == 0 || 2u8 + 1 == 3); {
+            finish by busy_guard { x: 2u8 } where { h by word; };
+        }"),r)?
+    assert nested.goals.len() == 3 && nested.goals.all(|g| g.status == .Proved)
+    assert nested.verdict is .Proved
+}
+
 test "utilization tree fields support witness introduction and structural fold induction" {
     let file = sample("lemma field(p: Tree) ensures exists(x,left(p) == x); {
         witness left(p) by refl;
