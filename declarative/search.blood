@@ -26,7 +26,7 @@ fn Search.eq(mut s: Search, mut d: Dag, ctx: u32, x: u32, y: u32, rule: Rule) ->
 
 // Evaluate the head only once the controlling tree is a constructor.
 // The fold case supplies the exact tuple required by split_fold.
-priv fn reduce_head(mut d: Dag, n: Node) -> Option<(u32,Rule)> {
+fn reduce_head(mut d: Dag, n: Node) -> Option<(u32,Rule)> {
     let arg = d.nodes[n.a.to_u64()]
     if arg.op == 0 {
         return .Some((if n.op is 3 | 4 { n.a } else { n.b },.Compute))

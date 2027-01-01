@@ -1,0 +1,76 @@
+/// The consumer supplies a literal formula and, for a loop, a separate
+/// recurrence at a checked site. Neither comes from the proof script.
+namespace oath.declarative
+
+pub enum Fragment { Scan(u64), Scalar, Shift(Shift), Midpoint(u64) }
+
+pub struct Obligation {
+    pub root: u32
+    pub summary: Option<u32> = .None
+    pub fragment: Fragment
+}
+
+pub struct Linked {
+    pub name: str
+    pub mode: str
+    pub subject: oath_kernel.Subject
+    pub dag: Dag
+    pub role: Role
+    pub obligation: Obligation
+}
+
+pub fn Linked.statement(mut l: Linked) -> Option<Statement> {
+    let role = l.role
+    if role.name != "entry" || role.premises.len() != 0 || role.params.len() > 8 { return .None }
+    let claim = l.obligation.root
+    if claim.to_u64() >= l.dag.nodes.len() { return .None }
+    for j in 0..role.params.len() {
+        claim = l.dag.add(.All(claim,(role.params.len()-1-j).to_u16()))
+    }
+    let identity = l.dag.identity("${l.name}/${role.name}")
+    let domain = l.dag.add(.Top)
+    let decl = Declaration { identity, domain, claim }
+    let declarations: Vec<Declaration> = []
+    if l.obligation.fragment is .Shift(s) {
+        declarations = l.dag.cuts(s)
+        decl.imports = cut_sources(declarations.len())
+    }
+    declarations.push(move decl)
+    let plan = l.dag.plan(l.subject,[Module { declarations }]) ?? return .None
+    .Some(move plan.statement)
+}
+
+pub fn Linked.check(move l: Linked, text: str, format: Format, budget: u64) -> Snapshot fails { Diagnostic } {
+    let statement = l.statement() ?? fail problem(Position {},"role","invalid lowered program")
+    let source = Source { name: l.name.clone(), text: text.clone() }
+    let r = Request { expected: l.subject.clone(), actual: l.subject.clone(), roles: [move l.role], format, budget }
+    let result = check_in(source,r,move l.dag,.Some(move l.obligation))?
+    result.mode = move l.mode
+    if result.verdict is .Proved(a) && !statement.replay(l.subject,budget,a,format) {
+        result.verdict = .Unknown
+        result.bill = .None
+    }
+    move result
+}
+
+fn Checker.link_method(mut c: Checker, scope: Scope, mut t: Task, m: Method, selected: Vec<Reference>,
+                      ob: Obligation) -> Option<u16> {
+    if scope.hyps.len() != 0 { return .None }
+    if ob.fragment is .Shift(s) && ob.summary == .Some(t.claim) && selected.len() == 0 &&
+       m.name.text == "shift_count" { return c.shift_count(scope,mut t,m,s) }
+    if m.fields.len() != 0 || m.overrides.len() != 0 { return .None }
+    if ob.fragment is .Midpoint(w) && t.claim == ob.root && selected.len() == 0 && m.name.text == "midpoint" {
+        return c.midpoint(t.claim,w)
+    }
+    if ob.fragment is .Scan && ob.summary == .Some(t.claim) && selected.len() == 0 && m.name.text == "recurrence" {
+        return c.scan_recurrence(t.claim)
+    }
+    if t.claim != ob.root || selected.len() != 1 || ob.summary != .Some(selected[0].claim) { return .None }
+    t.dep(selected[0])
+    let i = selected[0].fact ?? return .None
+    match ob.fragment {
+        .Scan(n) if m.name.text == "scan" => c.scan_result(ob.root,n,i)
+        .Shift(s) if m.name.text == "lanes" => c.lanes(s,ob.root,i)
+        _ => .None
+    }
+}

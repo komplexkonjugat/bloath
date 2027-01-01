@@ -109,6 +109,7 @@ pub struct Snapshot {
     pub search: u64 = 0
     pub format: Format
     pub attachment: bool
+    pub mode: str = "reference"
 }
 
 fn digest(bytes: [u8]) -> str { std.enc.hex_str(std.crypto.sha256(bytes)) }
@@ -187,6 +188,7 @@ struct Checker {
     proofs: Vec<Derivation> = []
     charged: u64 = 0
     cases: u64 = 0
+    linked: Option<Obligation> = .None
 }
 
 fn Script.describe(f: Script, id: u64, depth: u64 = 0) -> str {
@@ -260,10 +262,20 @@ priv fn Checker.certify(mut c: Checker, scope: Scope, claim: u32, fact: u16) -> 
     let size = c.d.nodes.len()
     defer { c.d.rewind(size) }
     let r = c.request
-    let (plan,proof) = c.d.local_plan(r.expected,local) ?? return .None
+    let (decl,proof) = c.d.close(local) ?? return .None
+    let declarations: Vec<Declaration> = []
+    let proofs: Vec<Derivation> = []
+    if c.linked is .Some(ob) && ob.root == claim && ob.fragment is .Shift {
+        declarations = c.exports.clone()
+        proofs = c.proofs.clone()
+        decl.imports = cut_sources(declarations.len())
+    }
+    declarations.push(move decl)
+    proofs.push(move proof)
+    let plan = c.d.plan(r.expected,[Module { declarations }]) ?? return .None
     // Hash the actual checked detached certificate. The point of this
     // job is independent replay of one sequent, even for an OKC1 target.
-    let a = plan.seal(c.d,r.actual,r.budget,[move proof],.OKP1) ?? return .None
+    let a = plan.seal(c.d,r.actual,r.budget,proofs,.OKP1) ?? return .None
     let streams = decode_proof(a.evidence.view_of(),r.budget) ?? return .None
     let charge = bill(streams,r.budget) ?? return .None
     charge.oks = a.statements.len()
@@ -306,6 +318,7 @@ fn Checker.record(mut c: Checker, scope: Scope, t: Task, candidate: Option<u16>)
         g.phase = match e.code {
             "E_TYPE" => "type"
             "method.limit" => "search"
+            "candidate.shape" => "reconstruct"
             "SiteMissing" | "SiteAmbiguous" | "SiteChanged" | "SiteUnmapped" => "select"
             _ => "elaborate"
         }

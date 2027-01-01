@@ -1,0 +1,192 @@
+/// Proof synthesis for arithmetic on a saturated word. Each entry is
+/// a fact [lo <= height <= hi] |- column = digit. Equal adjacent
+/// conclusions can share the next arithmetic step only after Cases
+/// has proved coverage of their union.
+namespace oath.declarative
+
+@derive(Copy)
+priv struct DigitFact { band: Band, proof: u16 }
+
+priv struct Lanes {
+    bounds: Heights
+    window: Band
+    facts: Map<u32,Vec<DigitFact>> = Map.new()
+}
+
+priv fn intersection(x: Band, y: Band) -> Option<Band> {
+    let lo = std.num.max(x.lo,y.lo)
+    let hi = std.num.min(x.hi,y.hi)
+    if lo > hi { .None } else { .Some(Band { lo,hi }) }
+}
+
+priv fn Lanes.seed(mut lanes: Lanes, mut c: Checker, s: Shift, spread: u16) -> Option<u16> {
+    let eqs = c.unpack_facts(spread,s.groups.len())
+    for i in 0..eqs.len() {
+        let parts: Vec<DigitFact> = []
+        let left = Band { lo: 0, hi: i }
+        let right = Band { lo: i+1, hi: s.groups.len() }
+        for r in [left,right] {
+            let band = intersection(lanes.window,r) ?? continue
+            let ctx = c.d.band(lanes.bounds,band)
+            let eq = c.weaken(ctx,eqs[i])
+            let bound = if r == left {
+                let p = c.s.fact(ctx,lanes.bounds.upper[band.hi],.Project)
+                let q = lanes.bounds.upper_bound(mut c,band.hi,i) ?? return .None
+                c.through(p,q)
+            } else {
+                let p = c.s.fact(ctx,lanes.bounds.lower[band.lo],.Project)
+                let q = lanes.bounds.lower_bound(mut c,band.lo,i+1)
+                c.through(p,q)
+            }
+            let proof = c.trans(eq,bound)
+            if proof == 65535 { return .None }
+            parts.push(DigitFact { band,proof })
+        }
+        lanes.facts.insert(c.conclusion(eqs[i]).a,move parts)
+    }
+    .Some(spread)
+}
+
+priv fn Lanes.column(mut lanes: Lanes, mut c: Checker, id: u32) -> Option<Vec<DigitFact>> {
+    if lanes.facts.get_cloned(id) is .Some(done) { return .Some(move done) }
+    if !c.s.enter() { return .None }
+    defer { c.s.depth -= 1 }
+    let z = c.d.add(.Nil)
+    let o = c.d.bit(true)
+    let parts: Vec<DigitFact> = []
+    if id == z || id == o {
+        let ctx = c.d.band(lanes.bounds,lanes.window)
+        let p = c.eq(ctx,id,id,.Refl)
+        parts.push(DigitFact { band: lanes.window, proof: p })
+    } else {
+        let n = c.node(id)
+        if n.op != 5 { return .None }
+        let cond = lanes.column(mut c,n.a) ?? return .None
+        for state in cond {
+            let value = c.conclusion(state.proof).b
+            if value != z && value != o { return .None }
+            let arm = if value == z { n.b } else { n.c }
+            let select = c.select_eq(state.proof,n.b,n.c)
+            let values = lanes.column(mut c,arm) ?? return .None
+            for other in values {
+                let band = intersection(state.band,other.band) ?? continue
+                let p = lanes.bounds.restrict(mut c,band,state.band,select) ?? return .None
+                let proof = p
+                if arm != z && arm != o {
+                    let q = lanes.bounds.restrict(mut c,band,other.band,other.proof) ?? return .None
+                    proof = c.trans(p,q)
+                }
+                if proof == 65535 { return .None }
+                if parts.len() > 0 {
+                    let prev = parts[parts.len()-1]
+                    if prev.band.hi+1 != band.lo { return .None }
+                    if c.line(prev.proof).claim == c.line(proof).claim {
+                        let k = band.lo
+                        band.lo = prev.band.lo
+                        proof = lanes.bounds.combine(mut c,band,k,prev.proof,proof) ?? return .None
+                        let _ = parts.pop() ?? return .None
+                    }
+                }
+                parts.push(DigitFact { band, proof })
+            }
+        }
+    }
+    lanes.facts.insert(id,parts.clone())
+    .Some(move parts)
+}
+
+priv fn Lanes.at(mut lanes: Lanes, mut c: Checker, id: u32, j: u64) -> Option<u16> {
+    let cases = lanes.column(mut c,id) ?? return .None
+    for item in cases {
+        if item.band.lo <= j && j <= item.band.hi {
+            return lanes.bounds.restrict(mut c,Band { lo: j, hi: j },item.band,item.proof)
+        }
+    }
+    .None
+}
+
+fn Checker.word_cut(mut c: Checker, s: Shift, window: Band, spread: u16) -> Option<u16> {
+    let lanes = Lanes { bounds: c.d.bounds(s.height), window }
+    let _ = lanes.seed(mut c,s,spread) ?? return .None
+    let z = c.d.add(.Nil)
+    let o = c.d.bit(true)
+    let cases: Vec<u16> = []
+    let width = significant(s.output,z)
+    let padding = c.d.pack(Vec.filled(64-width,z))
+    for j in window.lo..window.hi+1 {
+        let ctx = c.d.band(lanes.bounds,Band { lo: j, hi: j })
+        let ok = lanes.at(mut c,s.normal,j) ?? return .None
+        if c.conclusion(ok).b != o { return .None }
+        let word = c.eq(ctx,padding,padding,.Refl)
+        for digit in 0..width {
+            let bit = lanes.at(mut c,s.output[width-1-digit],j) ?? return .None
+            word = c.pair_eq(bit,word)
+        }
+        let result = c.pair_eq(word,ok)
+        cases.push(c.under(result))
+    }
+    .Some(c.bundle(cases))
+}
+
+// Instantiate the two independently proved refinements at the same
+// input, compute the representation change on each literal, then
+// eliminate the height partition. Retain all the safety equations.
+fn Checker.agreement(mut c: Checker, s: Shift, goal: u32) -> Option<u16> {
+    let top = c.d.add(.Top)
+    let n = s.groups.len()
+    let b = c.d.bounds(s.height)
+    let summary = c.borrow_cut(0,0)
+    let guards = c.project_fact(summary,true)
+    let visits = c.project_fact(summary,false)
+    let count = c.unpack_facts(visits,n+1)
+    let words: Vec<u16> = []
+    for j in 0..c.exports.len()-2 {
+        let r = s.windows()[j]
+        let cut = c.borrow_cut(j+2,(j+1).to_u16())
+        words.append_move(c.unpack_facts(cut,r.hi-r.lo+1))
+    }
+    let v = c.d.add(.Var(63))
+    let conversion = c.d.to_spine(v)
+    let merged = 65535u16
+    for j in 0..n+1 {
+        let p = c.assuming(count[j])
+        let q = c.assuming(words[j])
+        let ctx = c.line(q).domain
+        let packed = c.field_eq(q,true)
+        let normal = c.field_eq(q,false)
+        let lift = c.lift_eq(packed,conversion)
+        let (value,reduced) = c.s.normalize(mut c.d,top,c.conclusion(lift).b) ?? return .None
+        if value != c.conclusion(p).b { return .None }
+        let numeral = c.weaken(ctx,reduced)
+        let result = c.trans(lift,numeral)
+        let back = c.reverse_eq(result)
+        let agrees = c.trans(p,back)
+        let both = c.pair_eq(agrees,normal)
+        merged = if j == 0 { both } else { b.combine(mut c,Band { lo: 0, hi: j },j,merged,both) ?? return .None }
+    }
+    let truth = c.s.fact(top,top,.Truth)
+    let domain = c.join_facts(truth,truth)
+    let total = c.through(domain,merged)
+    let equality = c.pair_eq(guards,total)
+    if !s.positive { return .Some(equality) }
+    let premise = c.node(goal).a
+    let ctx = c.d.add(.Both(top,premise))
+    let fact = c.weaken(ctx,equality)
+    .Some(c.s.fact(top,goal,.Discharge(fact)))
+}
+
+fn Checker.lanes(mut c: Checker, s: Shift, goal: u32, summary: u16) -> Option<u16> {
+    if c.exports.len() != 0 { return .None }
+    let cuts = c.d.cuts(s)
+    let visits = c.count_cut(s,summary) ?? return .None
+    let _ = c.close_cut(cuts[0],visits) ?? return .None
+    let spread = c.spread_cut(s) ?? return .None
+    let _ = c.close_cut(cuts[1],spread) ?? return .None
+    let windows = s.windows()
+    for j in 0..windows.len() {
+        let sat = c.borrow_cut(1,0)
+        let words = c.word_cut(s,windows[j],sat) ?? return .None
+        let _ = c.close_cut(cuts[j+2],words) ?? return .None
+    }
+    c.agreement(s,goal)
+}

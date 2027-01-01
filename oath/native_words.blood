@@ -1,0 +1,156 @@
+/// A row per decoded SSA value and a backward pass over the forward
+/// event tree. Trapping paths have a distinct normal-return bit, even
+/// if the observed word itself is zero.
+namespace oath
+
+struct NativeWord { bits: Vec<u32>, normal: u32 }
+struct NativeWords { rows: Vec<NativeWord>, out: NativeWord }
+
+fn native_binary(mut d: oath.declarative.Dag, t: Trace, rows: Vec<NativeWord>, op: compiler.BirBinOp,
+                 x: u64, y: u64) -> NativeWord fails { Problem } {
+    let bad = Problem { why: "unsupported native unsigned operation" }
+    let a = rows[x].bits
+    let b = rows[y].bits
+    if a.len() != b.len() || a.len() == 0 { fail bad }
+    let z = d.add(.Nil)
+    let o = d.add(.Fork(z,z))
+    let bits: Vec<u32> = []
+    let normal = o
+    match op {
+        .IntAddChecked | .IntAddNoWrap | .IntSubChecked | .IntSubNoWrap | .IntAddWrap | .IntSubWrap => {
+            let sub = op is .IntSubChecked | .IntSubNoWrap | .IntSubWrap
+            let (out,carry) = d.ripple(a,b,sub)
+            if !(op is .IntAddWrap | .IntSubWrap) { normal = d.add(.Select(carry,o,z)) }
+            bits = move out
+        }
+        .IntMulChecked | .IntMulNoWrap => {
+            let (out,overflow) = d.long_product(a,b)
+            normal = d.add(.Select(overflow,o,z))
+            bits = move out
+        }
+        .BitOr | .BitAnd => {
+            for i in 0..a.len() {
+                if op is .BitOr {
+                    bits.push(if b[i] == z { a[i] } else { d.add(.Select(b[i],a[i],o)) })
+                } else {
+                    bits.push(if b[i] == z { z } else if b[i] == o { a[i] } else { d.add(.Select(b[i],z,a[i])) })
+                }
+            }
+        }
+        .ShrChecked | .ShrInRange | .IntDivChecked | .IntDivNonZero => {
+            let .Literal(n) = t.values[y].expr else { fail bad }
+            if op is .IntDivChecked | .IntDivNonZero {
+                if n != 2 { fail bad }
+                n = 1
+            }
+            if n >= a.len() { fail bad }
+            for i in 0..a.len() { bits.push(if i+n < a.len() { a[i+n] } else { z }) }
+        }
+        .IntRemChecked | .IntRemNonZero => {
+            let .Literal(n) = t.values[y].expr else { fail bad }
+            let k = for i in 1..a.len() { if n == (1u64 << i)-1 { break i } } else { fail bad }
+            bits = d.remainder(a,k)
+        }
+        .Lt | .Le | .Gt | .Ge => {
+            let rev = op is .Le | .Gt
+            let (_,borrow) = if rev { d.ripple(b,a,true) } else { d.ripple(a,b,true) }
+            bits.push(if op is .Le | .Ge { d.add(.Select(borrow,o,z)) } else { borrow })
+        }
+        .Eq | .Ne => {
+            let same = o
+            for i in 0..a.len() {
+                let inv = d.add(.Select(b[i],o,z))
+                let diff = d.add(.Select(a[i],b[i],inv))
+                same = d.add(.Select(diff,same,z))
+            }
+            bits.push(if op is .Eq { same } else { d.add(.Select(same,o,z)) })
+        }
+        _ => fail bad
+    }
+    NativeWord { bits, normal }
+}
+
+fn native_words(mut d: oath.declarative.Dag, t: Trace) -> NativeWords fails { Problem } {
+    let bad = Problem { why: "expected a closed unsigned scalar trace" }
+    if !t.scalar_path() || t.inputs == 0 || t.inputs > 8 { fail bad }
+    let rows: Vec<NativeWord> = []
+    let z = d.add(.Nil)
+    let o = d.add(.Fork(z,z))
+    for i in 0..t.values.len() {
+        let v = t.values[i]
+        let normal = o
+        let bits: Vec<u32> = match v.expr {
+            .Input => d.columns(i.to_u16(),v.width) ?? fail bad
+            .Literal(n) => d.digits(n,v.width)
+            .Binary { op, x, y } => {
+                let word = native_binary(mut d,t,rows,op,x,y)?
+                normal = word.normal
+                move word.bits
+            }
+            .Not(x) => [d.add(.Select(rows[x].bits[0],o,z))]
+            .Extend(x) => {
+                let word = rows[x].bits.clone()
+                for _ in word.len()..v.width { word.push(z) }
+                move word
+            }
+            .Trunc(x) => rows[x].bits.view_of()[..v.width].to_vec()
+            _ => fail bad
+        }
+        if bits.len() != v.width { fail bad }
+        rows.push(NativeWord { bits, normal })
+    }
+    let path = t.certificate.path
+    let outcomes = Vec.filled(path.len(),NativeWord { bits: Vec.filled(t.result_width,z), normal: z })
+    for j in 0..path.len() {
+        let i = path.len()-1-j
+        match path[i].event {
+            .Trap { .. } => ()
+            .Return(x) => outcomes[i] = NativeWord { bits: rows[x].bits.clone(), normal: o }
+            .Guard { result, .. } => {
+                if i+1 >= path.len() { fail bad }
+                let after = outcomes[i+1].clone()
+                outcomes[i] = NativeWord { bits: move after.bits, normal: d.add(.Select(rows[result].normal,z,after.normal)) }
+            }
+            .Branch { condition, other } => {
+                if other <= i+1 || other >= path.len() { fail bad }
+                let cond = rows[condition].bits[0]
+                let a = outcomes[other]
+                let b = outcomes[i+1]
+                let bits = [d.add(.Select(cond,a.bits[k],b.bits[k])) for k in 0..t.result_width]
+                outcomes[i] = NativeWord { bits, normal: d.add(.Select(cond,a.normal,b.normal)) }
+            }
+            _ => fail bad
+        }
+    }
+    NativeWords { rows, out: outcomes.get_cloned(0) ?? fail bad }
+}
+
+fn native_equivalence(p: Program, q: Program, positive: bool) -> oath.declarative.Linked fails { Problem } {
+    let a = native_trace(p)?
+    let b = native_trace(q)?
+    let bad = Problem { why: "incompatible unsigned reference and candidate" }
+    if a.inputs != b.inputs || a.result_width != b.result_width || a.inputs == 0 ||
+       a.inputs != p.sources[0].params.len() || b.inputs != q.sources[0].params.len() { fail bad }
+    for i in 0..a.inputs { if a.values[i].width != b.values[i].width { fail bad } }
+    let d = oath.declarative.Dag.new()
+    let right = native_words(mut d,b)?
+    if a.certificate.cuts.len() != 0 { return native_stride(p,q,a,b,move right,positive,move d)? }
+    let left = native_words(mut d,a)?
+    let z = d.add(.Nil)
+    let o = d.add(.Fork(z,z))
+    let ok = d.add(.Select(left.out.normal,z,right.out.normal))
+    let ref = d.pack(left.out.bits)
+    let impl = d.pack(right.out.bits)
+    let lhs = d.add(.Fork(ok,ref))
+    let rhs = d.add(.Fork(o,impl))
+    let root = d.add(.Equal(lhs,rhs))
+    if positive {
+        let nonzero = z
+        for bit in left.rows[0].bits { nonzero = d.add(.Select(bit,nonzero,o)) }
+        let live = d.add(.Equal(nonzero,o))
+        root = d.add(.Implies(live,root))
+    }
+    let goal = oath.declarative.Obligation { root, fragment: .Scalar }
+    native_link(p,q,.Reference,if positive { "first argument positive" } else { "all unsigned inputs" },
+        "both return normally with equal words",move d,move goal)?
+}

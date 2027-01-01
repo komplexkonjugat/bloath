@@ -1,0 +1,291 @@
+/// At column i the two comparisons and widened addition have consumed
+/// i+1 pairs of digits. The midpoint addition and its range tests have
+/// consumed i: their next digit needs the next bit of hi - lo.
+namespace oath.declarative
+
+@derive(Copy)
+priv struct Carries {
+    lo: u32
+    hi: u32
+    less: u32
+    borrow: u32
+    wide: u32
+    carry: u32
+    lower: u32
+    upper: u32
+}
+
+priv fn Carries.fields(s: Carries) -> Vec<u32> {
+    [s.lo,s.hi,s.less,s.borrow,s.wide,s.carry,s.lower,s.upper]
+}
+
+// These are proposed simultaneous values of the eight fields above,
+// most significant field first. The proof checks initialization and
+// closure under both next digits, and the exit for every alternative.
+priv fn Dag.invariant(mut d: Dag, s: Carries) -> u32 {
+    let tuple = d.pack(s.fields())
+    let inv = INVALID
+    for mask in [0x00u64,0x16,0x21,0x60,0x6f,0x90,0x9f,0xc8,0xde,0xe9] {
+        let bits = [d.bit(((mask >> (7-i)) & 1) != 0) for i in 0..8]
+        let literal = d.pack(bits)
+        let eq = d.add(.Equal(tuple,literal))
+        inv = if inv == INVALID { eq } else { d.add(.Either(eq,inv)) }
+    }
+    inv
+}
+
+priv fn Dag.start_pair(mut d: Dag, x: u32, y: u32) -> Carries {
+    let z = d.add(.Nil)
+    let (_,less) = d.column(x,y,z,true)
+    let (_,borrow) = d.column(y,x,z,true)
+    let (_,wide) = d.column(x,y,z,false)
+    Carries { lo: x, hi: y, less, borrow, wide, carry: z, lower: z, upper: z }
+}
+
+priv fn Dag.mid_digit(mut d: Dag, s: Carries, half: u32) -> (u32,u32,u32,u32) {
+    let (bit,carry) = d.column(s.lo,half,s.carry,false)
+    let (_,lower) = d.column(bit,s.lo,s.lower,true)
+    let (_,upper) = d.column(bit,s.hi,s.upper,true)
+    (bit,carry,lower,upper)
+}
+
+priv fn Dag.next_pair(mut d: Dag, s: Carries, x: u32, y: u32) -> (Carries,u32) {
+    let (_,less) = d.column(x,y,s.less,true)
+    let (diff,borrow) = d.column(y,x,s.borrow,true)
+    let (avg,wide) = d.column(x,y,s.wide,false)
+    let (bit,carry,lower,upper) = d.mid_digit(s,diff)
+    let eq = d.add(.Equal(bit,avg))
+    (Carries { lo: x, hi: y, less, borrow, wide, carry, lower, upper },eq)
+}
+
+priv fn Dag.last_pair(mut d: Dag, s: Carries) -> u32 {
+    let z = d.add(.Nil)
+    let o = d.bit(true)
+    let (bit,carry,lower,upper) = d.mid_digit(s,z)
+    let checks: Vec<u32> = [d.add(.Equal(bit,s.wide)),d.add(.Equal(s.borrow,z)),
+        d.add(.Equal(carry,z)),d.add(.Equal(lower,z)),d.add(.Equal(upper,o))]
+    let domain = d.add(.Equal(s.less,o))
+    let result = d.together(checks)
+    d.add(.Implies(domain,result))
+}
+
+// Only evaluate a column under already proved digit equations.
+// Both selection and composition contribute ordinary kernel facts.
+priv struct Digits { ctx: u32, values: Map<u32,u16> = Map.new() }
+
+priv fn Digits.add(mut b: Digits, c: Checker, i: u16) {
+    b.values.insert(c.conclusion(i).a,i)
+}
+
+priv fn Digits.read(mut b: Digits, mut c: Checker, bit: u32) -> Option<u16> {
+    if b.values.get_cloned(bit) is .Some(i) { return .Some(i) }
+    if !c.s.enter() { return .None }
+    defer { c.s.depth -= 1 }
+    let z = c.d.add(.Nil)
+    let o = c.d.bit(true)
+    let p = if bit == z || bit == o { c.eq(b.ctx,bit,bit,.Refl) } else {
+        let n = c.node(bit)
+        if n.op != 5 { return .None }
+        let cond = b.read(mut c,n.a) ?? return .None
+        let step = c.select_eq(cond,n.b,n.c)
+        let rest = b.read(mut c,c.conclusion(step).b) ?? return .None
+        c.trans(step,rest)
+    }
+    if p == 65535 { return .None }
+    b.add(c,p)
+    .Some(p)
+}
+
+priv fn Digits.equation(mut b: Digits, mut c: Checker, claim: u32) -> Option<u16> {
+    let eq = c.node(claim)
+    if eq.op != 9 { return .None }
+    let p = b.read(mut c,eq.a) ?? return .None
+    let q = b.read(mut c,eq.b) ?? return .None
+    let rev = c.reverse_eq(q)
+    let proof = c.trans(p,rev)
+    if proof == 65535 { return .None }
+    .Some(proof)
+}
+
+priv fn Checker.inject_case(mut c: Checker, inv: u32, p: u16) -> Option<u16> {
+    if c.line(p).claim == inv { return .Some(p) }
+    let alt = c.node(inv)
+    if alt.op != 11 { return .None }
+    let q = if c.line(p).claim == alt.a { p } else { c.inject_case(alt.b,p) ?? return .None }
+    let inj = c.s.fact(c.line(q).claim,inv,.Inject)
+    .Some(c.through(q,inj))
+}
+
+// Prove one transition for both constructors of each input bit. When
+// there is no preceding column this establishes the base invariant.
+priv fn Checker.advance(mut c: Checker, domain: u32, incoming: Vec<u16>, x: u16, y: u16,
+                        next: Carries, agrees: Option<u32>) -> Option<u16> {
+    let inv = c.d.invariant(next)
+    let cx = c.conclusion(x)
+    let cy = c.conclusion(y)
+    let rows: Vec<u16> = []
+    for a in [cx.a,cx.b] {
+        let left = c.d.add(.Both(a,domain))
+        let cols: Vec<u16> = []
+        for b in [cy.a,cy.b] {
+            let ctx = c.d.add(.Both(b,left))
+            let outer = c.s.fact(ctx,left,.Project)
+            let low = c.project_fact(outer,true)
+            let high = c.s.fact(ctx,b,.Project)
+            let old = c.project_fact(outer,false)
+            let digits = Digits { ctx }
+            digits.add(c,low)
+            digits.add(c,high)
+            for f in incoming {
+                let p = c.through(old,f)
+                digits.add(c,p)
+            }
+            let z = c.d.add(.Nil)
+            let tuple = c.eq(ctx,z,z,.Refl)
+            let fields = next.fields()
+            for i in 0..fields.len() {
+                let bit = digits.read(mut c,fields[fields.len()-1-i]) ?? return .None
+                tuple = c.pair_eq(bit,tuple)
+            }
+            let fact = c.inject_case(inv,tuple) ?? return .None
+            if agrees is .Some(eq) {
+                let proof = digits.equation(mut c,eq) ?? return .None
+                fact = c.join_facts(fact,proof)
+            }
+            cols.push(fact)
+        }
+        rows.push(c.by_cases(left,y,cols[0],cols[1]))
+    }
+    .Some(c.by_cases(domain,x,rows[0],rows[1]))
+}
+
+// The top column receives a zero from the logical right shift. Under
+// lo < hi it must finish without borrow or carry and satisfy both bounds.
+priv fn Checker.end_column(mut c: Checker, domain: u32, incoming: Vec<u16>, goal: u32) -> Option<u16> {
+    let law = c.node(goal)
+    let ctx = c.d.add(.Both(domain,law.a))
+    let old = c.s.fact(ctx,domain,.Project)
+    let less = c.s.fact(ctx,law.a,.Project)
+    let digits = Digits { ctx }
+    for f in incoming {
+        let p = c.through(old,f)
+        digits.add(c,p)
+    }
+    let given = digits.read(mut c,c.node(law.a).a) ?? return .None
+    let fact = if c.conclusion(given).b == c.d.add(.Nil) {
+        let back = c.reverse_eq(given)
+        let clash = c.trans(back,less)
+        let bottom = c.d.add(.Bottom)
+        let empty = c.s.fact(c.line(clash).claim,bottom,.Disjoint)
+        let absurd = c.s.fact(bottom,law.b,.Absurd)
+        let no = c.through(clash,empty)
+        c.through(no,absurd)
+    } else {
+        let claims: Vec<u16> = []
+        let rest = law.b
+        while c.node(rest).op == 10 {
+            claims.push(digits.equation(mut c,c.node(rest).a) ?? return .None)
+            rest = c.node(rest).b
+        }
+        claims.push(digits.equation(mut c,rest) ?? return .None)
+        c.bundle(claims)
+    }
+    .Some(c.s.fact(domain,goal,.Discharge(fact)))
+}
+
+// Eliminate the disjunction of incoming carries once, deriving the
+// reusable column lemma and final-column lemma in the same traversal.
+priv fn Checker.carry_laws(mut c: Checker, inv: u32, x: u16, y: u16, next: Carries,
+                           agrees: u32, exit: u32) -> Option<(u16,u16)> {
+    let n = c.node(inv)
+    if n.op == 11 {
+        let (p,a) = c.carry_laws(n.a,x,y,next,agrees,exit) ?? return .None
+        let (q,b) = c.carry_laws(n.b,x,y,next,agrees,exit) ?? return .None
+        let step = c.s.fact(inv,c.line(p).claim,.Cases(p,q))
+        let end = c.s.fact(inv,exit,.Cases(a,b))
+        return .Some((step,end))
+    }
+    let fields: Vec<u16> = []
+    let rest = c.s.fact(inv,inv,.Identity)
+    for i in 0..8 {
+        fields.push(c.field_eq(rest,true))
+        if i != 7 { rest = c.field_eq(rest,false) }
+    }
+    let step = c.advance(inv,fields,x,y,next,.Some(agrees)) ?? return .None
+    let end = c.end_column(inv,fields,exit) ?? return .None
+    .Some((step,end))
+}
+
+priv fn Checker.apply_column(mut c: Checker, law: u16, state: Carries) -> u16 {
+    let fields = state.fields()
+    let p = law
+    for i in 0..fields.len() { p = c.specialize(p,(10+i).to_u16(),fields[i]) }
+    p
+}
+
+// The only proof-specific inputs are the widths. All output and
+// guard equations have to meet the independently lowered linked goal.
+fn Checker.midpoint(mut c: Checker, goal: u32, width: u64) -> Option<u16> {
+    let lo = c.d.columns(0,width) ?? return .None
+    let hi = c.d.columns(1,width) ?? return .None
+    let top = c.d.add(.Top)
+    let z = c.d.add(.Nil)
+    let o = c.d.bit(true)
+    let carry = Carries { lo: c.d.add(.Var(10)), hi: c.d.add(.Var(11)), less: c.d.add(.Var(12)),
+        borrow: c.d.add(.Var(13)), wide: c.d.add(.Var(14)), carry: c.d.add(.Var(15)),
+        lower: c.d.add(.Var(16)), upper: c.d.add(.Var(17)) }
+    let a = c.d.add(.Var(18))
+    let b = c.d.add(.Var(19))
+    let x = c.d.add(.Select(a,z,o))
+    let y = c.d.add(.Select(b,z,o))
+    let xs = c.bit_cases(x) ?? return .None
+    let ys = c.bit_cases(y) ?? return .None
+    let inv = c.d.invariant(carry)
+    let (next,agrees) = c.d.next_pair(carry,x,y)
+    let exit = c.d.last_pair(carry)
+    let (step,last) = c.carry_laws(inv,xs,ys,next,agrees,exit) ?? return .None
+    let state = c.d.start_pair(lo[0],hi[0])
+    let first = c.bit_cases(lo[0]) ?? return .None
+    let second = c.bit_cases(hi[0]) ?? return .None
+    let current = c.advance(top,[],first,second,state,.None) ?? return .None
+    let bits: Vec<u16> = []
+    for i in 1..width {
+        let transition = c.apply_column(step,state)
+        transition = c.specialize(transition,18,c.node(lo[i]).a)
+        transition = c.specialize(transition,19,c.node(hi[i]).a)
+        if c.line(current).claim != c.line(transition).domain { return .None }
+        let both = c.through(current,transition)
+        current = c.project_fact(both,true)
+        bits.push(c.project_fact(both,false))
+        let (updated,_) = c.d.next_pair(state,lo[i],hi[i])
+        state = updated
+    }
+    let finish = c.apply_column(last,state)
+    let result = c.through(current,finish)
+    let end = c.assuming(result)
+    let checks = c.unpack_facts(end,5)
+    let ctx = c.line(end).domain
+    let digits = Digits { ctx }
+    for i in 1..5 { digits.add(c,checks[i]) }
+    for f in mut bits { f = c.weaken(ctx,f) }
+    bits.push(checks[0])
+    let target = c.node(c.node(goal).b)
+    let lhs = c.node(target.a)
+    let guards: Vec<u16> = []
+    let rest = lhs.a
+    while c.node(rest).op == 2 {
+        let p = digits.read(mut c,c.node(rest).a) ?? return .None
+        if c.conclusion(p).b != o { return .None }
+        guards.push(p)
+        rest = c.node(rest).b
+    }
+    let nil = c.eq(ctx,z,z,.Refl)
+    let safe = nil
+    for j in 0..guards.len() { safe = c.pair_eq(guards[guards.len()-1-j],safe) }
+    let value = nil
+    for _ in 0..width { value = c.pair_eq(nil,value) }
+    for j in 0..width { value = c.pair_eq(bits[width-1-j],value) }
+    let proof = c.pair_eq(safe,value)
+    if c.line(proof).claim != c.node(goal).b || ctx != c.node(goal).a { return .None }
+    .Some(c.under(proof))
+}
