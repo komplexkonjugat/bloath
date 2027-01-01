@@ -122,7 +122,10 @@ priv fn Rewrite.change(mut w: Rewrite, mut d: Dag, mut t: Task, pattern: u32, va
                        to: u32, reverse: u16) -> bool {
     let next = d.replace(pattern,var,to) ?? return false
     w.changes.push(Change { before: t.claim, pattern, reverse })
-    if t.guard != INVALID { t.guard = d.nodes[next.to_u64()].a }
+    // When the predicate is Top, the whole claim can be its definedness
+    // condition. Only track a separate guard across a guarded conjunction.
+    let before = d.nodes[t.claim.to_u64()]
+    if before.op == 10 && before.a == t.guard { t.guard = d.nodes[next.to_u64()].a }
     t.claim = next
     true
 }

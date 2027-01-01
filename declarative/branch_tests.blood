@@ -206,3 +206,28 @@ test "utilization pair fields support checked nested rewrite and structural cong
         ensures left(v) == left(v); { rewrite p forward at lhs; finish by refl; }"),r)?
     assert absent.verdict == .Unknown && absent.goals.any(|g| g.code == "match.rigid")
 }
+
+test "utilization rewrites preserve pure definedness for a constant predicate" {
+    let r = utilization()
+    let pred = "pred always_true(x: u8) = true;"
+    let checked = sample("$pred
+        lemma increment(x: u8, y: u8) requires p: x == y;
+        requires safe: always_true(y + 1);
+        ensures always_true(x + 1); { rewrite p forward at goal; finish by safe; }")
+    assert check(checked,r)?.verdict is .Proved
+    let open = sample("$pred
+        lemma increment(x: u8, y: u8) requires p: x == y;
+        ensures always_true(x + 1); { rewrite p forward at goal; finish by logic; }")
+    assert check(open,r)?.verdict == .Unknown
+    // Both conjuncts are definedness checks. Rewriting the whole goal
+    // must not expose the second check as a guarded equality endpoint.
+    let sides = sample("$pred
+        lemma twice(x: u8, y: u8, z: u8) requires p: x == y; requires q: y == z;
+        ensures always_true(x + 1 + 1); {
+            rewrite p forward at goal;
+            rewrite q forward at lhs;
+            finish by logic;
+        }")
+    let refused = check(sides,r)?
+    assert refused.verdict == .Unknown && refused.goals.any(|g| g.code == "match.rigid")
+}
