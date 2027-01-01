@@ -30,8 +30,8 @@ priv fn Checker.scope(mut c: Checker, unit: u64, name: str, params: Vec<Paramete
     move scope
 }
 
-// Give each declaration a closed identity independent of its private
-// proof. The consumer determines the role names and their order.
+// The consumer determines role names and their order. Keep the existing
+// bit-list encoding for attachment roles, including linked statements.
 fn Dag.identity(mut d: Dag, name: str) -> u32 {
     let tree = d.add(.Nil)
     for i in 0..name.len {
@@ -44,7 +44,22 @@ fn Dag.identity(mut d: Dag, name: str) -> u32 {
     tree
 }
 
-priv fn Checker.publish(mut c: Checker, scope: Scope, result: Reference) -> Reference {
+// A lemma's full path occurs in each caller's public frame. Encode each
+// byte as a pair of unary nibbles so the DAG shares digits and repeated
+// bytes. The closed tree still determines the exact path without a table.
+priv fn Dag.lemma_identity(mut d: Dag, name: str) -> u32 {
+    let tree = d.add(.Nil)
+    for i in 0..name.len {
+        let b = name.byte(name.len-1-i).to_u64()
+        let hi = d.unary(b >> 4)
+        let lo = d.unary(b & 15)
+        let byte = d.add(.Fork(hi,lo))
+        tree = d.add(.Fork(byte,tree))
+    }
+    tree
+}
+
+priv fn Checker.publish(mut c: Checker, scope: Scope, result: Reference, identity: u32) -> Reference {
     let closed = Reference { name: scope.path.clone(), claim: INVALID, fact: .None, origin: result.origin }
     if result.origin is .Some(i) { c.out.roots.push(c.out.goals[i].id.clone()) }
     if result.claim == INVALID { return closed }
@@ -56,7 +71,7 @@ priv fn Checker.publish(mut c: Checker, scope: Scope, result: Reference) -> Refe
     let fact = result.fact ?? return closed
     let frame = c.close_fact(scope,result.claim,fact) ?? return closed
     if frame.decl.claim != closed.claim { return closed }
-    frame.decl.identity = c.d.identity(scope.path)
+    frame.decl.identity = identity
     c.exports.push(move frame)
     move closed
 }
@@ -121,7 +136,8 @@ priv fn Checker.library(mut c: Checker, unit: u64) {
         for r in invalid { target.dep(r) }
         let end = c.block(scope.clone(),lemma.body,move target)
         let n = c.exports.len()
-        let closed = c.publish(scope,end)
+        let identity = c.d.lemma_identity(scope.path)
+        let closed = c.publish(scope,end,identity)
         let frame: Option<u64> = if c.exports.len() > n { .Some(n) } else { .None }
         if invalid.len() > 0 { closed.claim = INVALID }
         c.laws.push(Law { unit, index: i, closed, frame })
@@ -154,7 +170,8 @@ priv fn Checker.attachments(mut c: Checker, unit: u64) fails { Diagnostic } {
                               claim: INVALID, error: .Some(move e) }
         } }
         let end = c.block(scope.clone(),a.body,move target)
-        let _ = c.publish(scope,end)
+        let identity = c.d.identity(scope.path)
+        let _ = c.publish(scope,end,identity)
     }
 }
 
