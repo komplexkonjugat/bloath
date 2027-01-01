@@ -184,6 +184,18 @@ test "native linked midpoint checks overflow, range and widened arithmetic" prov
     linked_receipt(.Midpoint(move p),.Midpoint(move q),"midpoint",proof,"contract",false)?
 }
 
+test "native linked midpoint_u32 uses the same derivation for the search helper" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let text = std.sys.Fs.read_text("release-examples/search/export.blood")?
+    let p = compile_view(text,"example.binary_search")?
+    let q = compile_view(text.replace("lo + (hi - lo) / 2","hi - (hi - lo) / 2"),"example.binary_search")?
+    let helper = p.leaf(p.leaves[0].id)?
+    let wrong = q.leaf(q.leaves[0].id)?
+    linked_receipt(.Midpoint(move helper),.Midpoint(move wrong),"midpoint_u32",
+                   "attach entry { finish by midpoint; }","contract",false)?
+}
+
 test "native linked first checks the false prefix and all bounded exits" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
 } {
