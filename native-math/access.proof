@@ -1,0 +1,469 @@
+import search
+import binary
+import midpoint
+import linear
+import sequences
+import addition
+import merge
+import unique
+import order
+import height
+
+// Keep the suffix witness explicit. Even a record equal to nil can be
+// read, and a drop past the end cannot supply a witness.
+pred At(xs,i,x,rest) = linear.drop(i,xs) == fork(x,rest);
+
+lemma drop_prefix(slot,inner,xs,ys)
+ensures linear.drop(sequences.length(xs),sequences.join(xs,ys)) == ys; {
+    rewrite midpoint.suffix {n:sequences.length(xs),xs:sequences.join(xs,ys)} backward at lhs;
+    rewrite binary.prefix_cut {l:xs,r:ys} forward at lhs;
+    finish by compute;
+}
+
+lemma pivot_access(slot,inner,p,xs,e) requires ok: binary.ValidProbe(slot,p,xs,e);
+ensures order.Lt(sequences.length(midpoint.before(left(e))),sequences.length(xs)) &&
+    At(xs,sequences.length(midpoint.before(left(e))),midpoint.pivot(left(e)),midpoint.after(left(e))); {
+    have a: order.Lt(sequences.length(midpoint.before(left(e))),sequences.length(xs)) by logic;
+    have eq: midpoint.unfocus(left(e)) == xs by logic;
+    have b: At(xs,sequences.length(midpoint.before(left(e))),midpoint.pivot(left(e)),midpoint.after(left(e))) by {
+        rewrite eq backward at lhs;
+        finish by drop_prefix {xs:midpoint.before(left(e)),ys:fork(midpoint.pivot(left(e)),midpoint.after(left(e)))};
+    };
+    finish by congr using [a,b];
+}
+
+lemma head_ok(slot,inner,outer,mode,p,x,rest) requires ok: linear.all(slot,inner,mode,p,fork(x,rest)) == nil;
+ensures linear.need(mode,linear.test(slot,p,x)) == nil; {
+    finish by linear.fst_ok {a:linear.need(mode,linear.test(slot,p,x)),b:linear.all(slot,inner,mode,p,rest)}
+        where { h by { rewrite linear.all_step {xs:rest} backward at lhs; finish by ok; }; };
+}
+
+lemma all_here(slot,inner,outer,mode,p,xs,x,rest)
+requires ok: linear.all(slot,inner,mode,p,xs) == nil;
+requires pos: At(xs,nil,x,rest);
+ensures linear.need(mode,linear.test(slot,p,x)) == nil; {
+    have eq: xs == fork(x,rest) by {
+        have start: linear.drop(nil,xs) == xs by compute;
+        rewrite start backward at lhs;
+        finish by pos;
+    };
+    finish by head_ok where { ok by { rewrite eq backward at lhs; finish by ok; }; };
+}
+
+lemma all_drop(slot,inner,outer,mode,p,xs,i) requires h: linear.all(slot,inner,mode,p,xs) == nil;
+ensures linear.all(slot,inner,mode,p,linear.drop(i,xs)) == nil; {
+    finish by linear.snd_ok {a:linear.all(slot,inner,mode,p,linear.take(slot,i,xs)),
+        b:linear.all(slot,inner,mode,p,linear.drop(i,xs))} where { h by {
+        rewrite linear.join_all {l:linear.take(slot,i,xs),r:linear.drop(i,xs)} backward at lhs;
+        rewrite linear.take_drop {n:i} forward at lhs;
+        finish by h;
+    }; };
+}
+
+lemma at_all(slot,inner,outer,mode,p,i,xs,x,rest)
+requires pos: At(xs,i,x,rest); requires h: linear.all(slot,inner,mode,p,xs) == nil;
+ensures linear.need(mode,linear.test(slot,p,x)) == nil; {
+    finish by head_ok where { ok by {
+        rewrite pos backward at lhs;
+        finish by all_drop;
+    }; };
+}
+
+lemma take_count(slot,inner,n,xs)
+ensures linear.take(slot,sequences.length(n),xs) == linear.take(slot,n,xs); {
+    induction n {
+        nil => { finish by compute; }
+        fork(h,k) => {
+            have step: sequences.length(n) == fork(nil,sequences.length(k)) by compute;
+            rewrite step forward at lhs;
+            rewrite midpoint.prefix_step {h:nil,n:sequences.length(k)} forward at lhs;
+            rewrite midpoint.prefix_step {n:k} forward at rhs;
+            rewrite merge.drop_length {n:k,u:xs} forward at lhs;
+            finish by congr using [k_ih];
+        }
+    }
+}
+
+fn prefix(slot,inner,mode,p,xs,n) = linear.all(slot,inner,mode,p,linear.take(slot,n,xs));
+
+lemma shorten(slot,inner,outer,mode,p,xs,n,d)
+ensures select(prefix(slot,inner,mode,p,xs,addition.add(d,n)),prefix(slot,inner,mode,p,xs,n),nil) == nil; {
+    induction d {
+        nil => {
+            rewrite addition.zero_add forward at lhs;
+            finish by sequences.clear {v:prefix(slot,inner,mode,p,xs,n)};
+        }
+        fork(h,k) => {
+            have step: addition.add(d,n) == fork(nil,addition.add(k,n)) by compute;
+            rewrite step forward at lhs;
+            rewrite midpoint.prefix_step {h:nil,n:addition.add(k,n)} forward at lhs;
+            rewrite linear.join_all {l:linear.take(slot,addition.add(k,n),xs),r:midpoint.cell(linear.drop(addition.add(k,n),xs))}
+                forward at lhs;
+            rewrite sequences.two_tests {r:prefix(slot,inner,mode,p,xs,addition.add(k,n)),
+                s:linear.all(slot,inner,mode,p,midpoint.cell(linear.drop(addition.add(k,n),xs))),
+                u:prefix(slot,inner,mode,p,xs,n),v:nil} forward at lhs;
+            rewrite unique.swap_tests {a:prefix(slot,inner,mode,p,xs,addition.add(k,n)),
+                b:linear.all(slot,inner,mode,p,midpoint.cell(linear.drop(addition.add(k,n),xs))),
+                x:prefix(slot,inner,mode,p,xs,n)} forward at lhs;
+            rewrite k_ih forward at lhs;
+            finish by order.constant_select {x:linear.all(slot,inner,mode,p,midpoint.cell(linear.drop(addition.add(k,n),xs))),y:nil};
+        }
+    }
+}
+
+lemma take_choice(slot,inner,r,a,b,xs)
+ensures linear.take(slot,select(r,a,b),xs) == select(r,linear.take(slot,a,xs),linear.take(slot,b,xs)); {
+    induction r {
+        nil => { finish by compute; }
+        fork(h,k) => { finish by compute; }
+    }
+}
+
+lemma all_choice(slot,inner,outer,mode,p,r,a,b)
+ensures linear.all(slot,inner,mode,p,select(r,a,b)) ==
+    select(r,linear.all(slot,inner,mode,p,a),linear.all(slot,inner,mode,p,b)); {
+    induction r {
+        nil => { finish by compute; }
+        fork(h,k) => { finish by compute; }
+    }
+}
+
+lemma prefix_guard(slot,inner,outer,mode,p,xs,n,j) requires h: prefix(slot,inner,mode,p,xs,n) == nil;
+ensures select(order.lt(n,j),nil,prefix(slot,inner,mode,p,xs,j)) == nil; {
+    have rich: select(order.lt(n,j),nil,prefix(slot,inner,mode,p,xs,addition.add(linear.drop(j,n),sequences.length(j)))) == nil by {
+        rewrite addition.add_comm {a:linear.drop(j,n),b:j,c:nil} forward at lhs;
+        calc whole {
+            from select(order.lt(n,j),nil,prefix(slot,inner,mode,p,xs,addition.add(j,sequences.length(linear.drop(j,n)))));
+            == select(order.lt(n,j),prefix(slot,inner,mode,p,xs,n),
+                prefix(slot,inner,mode,p,xs,addition.add(j,sequences.length(linear.drop(j,n))))) by congr using [h];
+            == prefix(slot,inner,mode,p,xs,n) by {
+                rewrite take_count {n:n} backward at goal;
+                rewrite all_choice {r:order.lt(n,j),a:linear.take(slot,sequences.length(n),xs),
+                    b:linear.take(slot,addition.add(j,sequences.length(linear.drop(j,n))),xs)} backward at lhs;
+                rewrite take_choice {r:order.lt(n,j),a:sequences.length(n),b:addition.add(j,sequences.length(linear.drop(j,n)))}
+                    backward at lhs;
+                rewrite order.prefix_guard {a:j,b:n} forward at lhs;
+                finish by refl;
+            };
+            == nil by h;
+        }
+        finish by whole;
+    };
+    rewrite order.reverse_test {r:order.lt(n,j),x:nil,y:prefix(slot,inner,mode,p,xs,j)} forward at lhs;
+    finish by merge.guard_trans {d:order.le(fork(nil,nil),order.lt(n,j)),
+        e:prefix(slot,inner,mode,p,xs,addition.add(linear.drop(j,n),sequences.length(j))),f:prefix(slot,inner,mode,p,xs,j)}
+        where {
+            a by { rewrite order.reverse_test {r:order.lt(n,j),x:nil,
+                y:prefix(slot,inner,mode,p,xs,addition.add(linear.drop(j,n),sequences.length(j)))} backward at lhs; finish by rich; };
+            b by {
+                have short: select(prefix(slot,inner,mode,p,xs,addition.add(linear.drop(j,n),sequences.length(j))),
+                    prefix(slot,inner,mode,p,xs,sequences.length(j)),nil) == nil by shorten {d:linear.drop(j,n),n:sequences.length(j)};
+                rewrite take_count {n:j} backward at lhs;
+                finish by short;
+            };
+        };
+}
+
+lemma before_guard(slot,inner,outer,mode,p,n,xs,i,x,rest)
+requires pos: At(xs,i,x,rest); requires h: prefix(slot,inner,mode,p,xs,n) == nil;
+ensures select(order.le(n,i),nil,linear.need(mode,linear.test(slot,p,x))) == nil; {
+    have part: select(order.le(n,i),nil,prefix(slot,inner,mode,p,xs,fork(nil,i))) == nil by {
+        rewrite order.drop_heads {x:nil,y:nil,a:n,b:i} backward at lhs;
+        finish by prefix_guard {j:fork(nil,i)};
+    };
+    have last: select(prefix(slot,inner,mode,p,xs,fork(nil,i)),linear.need(mode,linear.test(slot,p,x)),nil) == nil by {
+        have cell: midpoint.cell(fork(x,rest)) == sequences.single(x) by compute;
+        rewrite midpoint.prefix_step {h:nil,n:i} forward at lhs;
+        rewrite pos forward at lhs;
+        rewrite cell forward at lhs;
+        rewrite linear.join_all {l:linear.take(slot,i,xs),r:sequences.single(x)} forward at lhs;
+        rewrite linear.all_step {xs:nil} forward at lhs;
+        finish by merge.guard_trans {d:merge.both(prefix(slot,inner,mode,p,xs,i),
+            merge.both(linear.need(mode,linear.test(slot,p,x)),linear.all(slot,inner,mode,p,nil))),
+            e:merge.both(linear.need(mode,linear.test(slot,p,x)),linear.all(slot,inner,mode,p,nil)),
+            f:linear.need(mode,linear.test(slot,p,x))} where {
+                a by merge.one_right {d:prefix(slot,inner,mode,p,xs,i),
+                    e:merge.both(linear.need(mode,linear.test(slot,p,x)),linear.all(slot,inner,mode,p,nil))};
+                b by merge.one_left {d:linear.need(mode,linear.test(slot,p,x)),e:linear.all(slot,inner,mode,p,nil)};
+            };
+    };
+    rewrite order.reverse_test {r:order.le(n,i),x:nil,y:linear.need(mode,linear.test(slot,p,x))} forward at lhs;
+    finish by merge.guard_trans {d:order.le(fork(nil,nil),order.le(n,i)),e:prefix(slot,inner,mode,p,xs,fork(nil,i)),
+        f:linear.need(mode,linear.test(slot,p,x))} where { a by {
+        rewrite order.reverse_test {r:order.le(n,i),x:nil,y:prefix(slot,inner,mode,p,xs,fork(nil,i))} backward at lhs;
+        finish by part;
+    }; };
+}
+
+lemma at_before(slot,inner,outer,mode,p,n,xs,i,x,rest)
+requires lt: order.Lt(i,n); requires pos: At(xs,i,x,rest); requires h: prefix(slot,inner,mode,p,xs,n) == nil;
+ensures linear.need(mode,linear.test(slot,p,x)) == nil; {
+    rewrite order.fail_le {a:n,b:i,x:nil,y:linear.need(mode,linear.test(slot,p,x))} backward at lhs;
+    finish by before_guard;
+}
+
+lemma after_guard(slot,inner,outer,mode,p,n,xs,i,x,rest)
+requires pos: At(xs,i,x,rest); requires h: linear.all(slot,inner,mode,p,linear.drop(n,xs)) == nil;
+ensures select(order.lt(i,n),nil,linear.need(mode,linear.test(slot,p,x))) == nil; {
+    have further: linear.all(slot,inner,mode,p,linear.drop(addition.add(n,sequences.length(linear.drop(n,i))),xs)) == nil by {
+        rewrite addition.add_comm {a:n,b:linear.drop(n,i),c:nil} forward at lhs;
+        rewrite midpoint.drop_sum {x:xs,a:linear.drop(n,i),b:sequences.length(n)} forward at lhs;
+        rewrite merge.drop_length {n:n,u:xs} forward at lhs;
+        finish by all_drop {i:linear.drop(n,i),xs:linear.drop(n,xs)};
+    };
+    have part: select(order.lt(i,n),nil,linear.all(slot,inner,mode,p,linear.drop(i,xs))) == nil by {
+        have guarded: select(order.lt(i,n),linear.all(slot,inner,mode,p,linear.drop(i,xs)),nil) ==
+            linear.all(slot,inner,mode,p,linear.drop(i,xs)) by {
+            calc extend {
+                from select(order.lt(i,n),linear.all(slot,inner,mode,p,linear.drop(i,xs)),nil);
+                == select(order.lt(i,n),linear.all(slot,inner,mode,p,linear.drop(sequences.length(i),xs)),
+                    linear.all(slot,inner,mode,p,linear.drop(addition.add(n,sequences.length(linear.drop(n,i))),xs))) by {
+                    rewrite further forward at rhs;
+                    rewrite merge.drop_length {u:xs,n:i} forward at rhs;
+                    finish by refl;
+                };
+                == linear.all(slot,inner,mode,p,linear.drop(i,xs)) by {
+                    rewrite all_choice {r:order.lt(i,n),a:linear.drop(sequences.length(i),xs),
+                        b:linear.drop(addition.add(n,sequences.length(linear.drop(n,i))),xs)} backward at lhs;
+                    rewrite height.choose_bound {r:order.lt(i,n),a:sequences.length(i),
+                        b:addition.add(n,sequences.length(linear.drop(n,i))),m:xs} backward at lhs;
+                    rewrite order.prefix_guard {a:n,b:i} forward at lhs;
+                    rewrite merge.drop_length {u:xs,n:i} forward at lhs;
+                    finish by refl;
+                };
+            }
+            finish by extend;
+        };
+        rewrite guarded backward at lhs;
+        finish by merge.other_arm {r:order.lt(i,n),u:linear.all(slot,inner,mode,p,linear.drop(i,xs))};
+    };
+    rewrite order.reverse_test {r:order.lt(i,n),x:nil,y:linear.need(mode,linear.test(slot,p,x))} forward at lhs;
+    finish by merge.guard_trans {d:order.le(fork(nil,nil),order.lt(i,n)),e:linear.all(slot,inner,mode,p,linear.drop(i,xs)),
+        f:linear.need(mode,linear.test(slot,p,x))} where {
+        a by {
+            rewrite order.reverse_test {r:order.lt(i,n),x:nil,y:linear.all(slot,inner,mode,p,linear.drop(i,xs))} backward at lhs;
+            finish by part;
+        };
+        b by {
+            rewrite pos forward at lhs;
+            rewrite linear.all_step {xs:rest} forward at lhs;
+            finish by merge.one_left {d:linear.need(mode,linear.test(slot,p,x)),e:linear.all(slot,inner,mode,p,rest)};
+        };
+    };
+}
+
+lemma at_after(slot,inner,outer,mode,p,n,xs,i,x,rest)
+requires le: order.Le(n,i); requires pos: At(xs,i,x,rest);
+requires h: linear.all(slot,inner,mode,p,linear.drop(n,xs)) == nil;
+ensures linear.need(mode,linear.test(slot,p,x)) == nil; {
+    rewrite order.fail_lt {a:i,b:n,x:nil,y:linear.need(mode,linear.test(slot,p,x))} backward at lhs;
+    finish by after_guard;
+}
+
+// Each implication is guarded by the complementary comparison. On
+// the left of the gap the test passes; at or after it the test fails.
+lemma before_key(slot,inner,outer,q,n,xs,i,x,rest)
+requires pos: At(xs,i,x,rest); requires h: linear.every(slot,inner,search.below(q),linear.take(slot,n,xs)) == nil;
+ensures select(order.le(n,i),nil,order.lt(left(x),q)) == nil; {
+    have pass: select(order.le(n,i),nil,linear.neg(order.le(q,left(x)))) == nil by {
+        have need: linear.need(nil,linear.test(slot,search.below(q),x)) == linear.neg(order.le(q,left(x))) by {
+            rewrite linear.cut_test forward at lhs;
+            finish by compute;
+        };
+        rewrite need backward at lhs;
+        finish by before_guard {mode:nil,p:search.below(q)};
+    };
+    rewrite order.reverse_test {r:order.le(n,i),x:nil,y:order.lt(left(x),q)} forward at lhs;
+    finish by merge.guard_trans {d:order.le(fork(nil,nil),order.le(n,i)),e:linear.neg(order.le(q,left(x))),
+        f:order.lt(left(x),q)} where {
+        a by {
+            rewrite order.reverse_test {r:order.le(n,i),x:nil,y:linear.neg(order.le(q,left(x)))} backward at lhs;
+            finish by pass;
+        };
+        b by {
+            rewrite order.bit {x:order.le(q,left(x))} backward at lhs;
+            rewrite order.reverse_test {r:order.le(q,left(x)),x:nil,y:order.lt(left(x),q)} backward at lhs;
+            finish by merge.strict {a:q,b:left(x)};
+        };
+    };
+}
+
+lemma after_key(slot,inner,outer,q,n,xs,i,x,rest)
+requires pos: At(xs,i,x,rest); requires h: linear.none(slot,inner,search.below(q),linear.drop(n,xs)) == nil;
+ensures select(order.lt(i,n),nil,order.le(q,left(x))) == nil; {
+    have need: linear.need(fork(nil,nil),linear.test(slot,search.below(q),x)) == order.le(q,left(x)) by {
+        rewrite linear.cut_test forward at lhs;
+        finish by compute;
+    };
+    rewrite need backward at lhs;
+    finish by after_guard {mode:fork(nil,nil),p:search.below(q)};
+}
+
+lemma lower_at(slot,inner,outer,work,xs,q,i,x,rest)
+requires h: sequences.Sorted(slot,xs) == nil; requires pos: At(xs,i,x,rest);
+ensures select(order.le(search.lower_bound(slot,inner,xs,q),i),nil,order.lt(left(x),q)) == nil &&
+    select(order.lt(i,search.lower_bound(slot,inner,xs,q)),nil,order.le(q,left(x))) == nil; {
+    have a: select(order.le(search.lower_bound(slot,inner,xs,q),i),nil,order.lt(left(x),q)) == nil
+        by before_key {n:search.lower_bound(slot,inner,xs,q)} where { h by search.lower_before; };
+    have b: select(order.lt(i,search.lower_bound(slot,inner,xs,q)),nil,order.le(q,left(x))) == nil
+        by after_key {n:search.lower_bound(slot,inner,xs,q)} where { h by search.lower_after; };
+    finish by congr using [a,b];
+}
+
+lemma upper_at(slot,inner,outer,work,xs,q,i,x,rest)
+requires h: sequences.Sorted(slot,xs) == nil; requires pos: At(xs,i,x,rest);
+ensures select(order.le(search.upper_bound(slot,inner,xs,q),i),nil,order.le(left(x),q)) == nil &&
+    select(order.lt(i,search.upper_bound(slot,inner,xs,q)),nil,order.lt(q,left(x))) == nil; {
+    rewrite order.drop_heads {x:nil,y:nil,a:left(x),b:q} backward at goal;
+    finish by lower_at {q:fork(nil,q)};
+}
+
+// The right child ends at the original final gap. The left child's
+// final gap is the pivot's starting position, even on unsorted input.
+lemma size_focus(slot,s)
+ensures sequences.length(midpoint.unfocus(s)) ==
+    addition.add(fork(nil,sequences.length(midpoint.before(s))),sequences.length(midpoint.after(s))); {
+    have cell: sequences.length(fork(midpoint.pivot(s),midpoint.after(s))) ==
+        fork(nil,sequences.length(midpoint.after(s))) by compute;
+    rewrite sequences.length_join {xs:midpoint.before(s),ys:fork(midpoint.pivot(s),midpoint.after(s))} forward at lhs;
+    rewrite cell forward at lhs;
+    rewrite addition.add_succ {a:sequences.length(midpoint.before(s)),b:sequences.length(midpoint.after(s))} forward at lhs;
+    finish by compute;
+}
+
+lemma child_end(slot,s,b)
+ensures order.Le(addition.add(binary.offset(s,b),sequences.length(binary.descend(s,b))),sequences.length(midpoint.unfocus(s))); {
+    induction b {
+        nil => {
+            have child: binary.descend(s,nil) == midpoint.before(s) by compute;
+            have amount: binary.offset(s,nil) == nil by compute;
+            rewrite child forward at lhs;
+            rewrite amount forward at lhs;
+            rewrite addition.zero_add {n:sequences.length(midpoint.before(s))} forward at lhs;
+            rewrite sequences.length_join {xs:midpoint.before(s),ys:fork(midpoint.pivot(s),midpoint.after(s))} forward at lhs;
+            finish by order.le_add {a:sequences.length(midpoint.before(s)),b:sequences.length(fork(midpoint.pivot(s),midpoint.after(s)))};
+        }
+        fork(h,k) => {
+            have child: binary.descend(s,b) == midpoint.after(s) by compute;
+            have amount: binary.offset(s,b) == fork(nil,sequences.length(midpoint.before(s))) by compute;
+            rewrite child forward at lhs;
+            rewrite amount forward at lhs;
+            rewrite size_focus backward at lhs;
+            finish by order.le_refl {a:sequences.length(midpoint.unfocus(s))};
+        }
+    }
+}
+
+lemma in_range(slot,s,b,j) requires fit: order.Le(j,sequences.length(binary.descend(s,b)));
+ensures order.Le(addition.add(binary.offset(s,b),j),sequences.length(midpoint.unfocus(s))); {
+    finish by order.le_trans {a:addition.add(binary.offset(s,b),j),
+        b:addition.add(binary.offset(s,b),sequences.length(binary.descend(s,b))),c:sequences.length(midpoint.unfocus(s))}
+        where { ab by order.add_mono {a:binary.offset(s,b),b:j,c:sequences.length(binary.descend(s,b))}; bc by child_end; };
+}
+
+lemma rebuilt_end(slot,s,b,xs) requires eq: midpoint.unfocus(s) == xs;
+ensures order.Le(addition.add(binary.offset(s,b),sequences.length(binary.descend(s,b))),sequences.length(xs)); {
+    rewrite eq backward at lhs;
+    finish by child_end;
+}
+
+lemma range_step(slot,inner,p,xs)
+ensures order.Le(addition.add(binary.amount(slot,p,xs),sequences.length(binary.move(slot,p,xs))),sequences.length(xs)); {
+    induction xs {
+        nil => { finish by compute; }
+        fork(x,k) => {
+            have next: binary.move(slot,p,xs) == binary.descend(binary.center(slot,xs),binary.outcome(slot,p,xs)) by compute;
+            have delta: binary.amount(slot,p,xs) == binary.offset(binary.center(slot,xs),binary.outcome(slot,p,xs)) by compute;
+            have rebuild: midpoint.unfocus(binary.center(slot,xs)) == xs by {
+                rewrite binary.center_step {xs:k} forward at lhs;
+                finish by midpoint.middle_rebuild {xs:k};
+            };
+            rewrite next forward at lhs;
+            rewrite delta forward at lhs;
+            finish by rebuilt_end {s:binary.center(slot,xs),b:binary.outcome(slot,p,xs)};
+        }
+    }
+}
+
+fn end_gap(slot,inner,p,h,xs) = addition.add(binary.rank(binary.search_at(slot,inner,p,h,xs)),
+    sequences.length(binary.interval(slot,inner,p,h,xs)));
+
+lemma path_range(slot,inner,outer,p,h,xs)
+ensures order.Le(end_gap(slot,inner,p,h,xs),sequences.length(xs)); {
+    induction h {
+        nil => {
+            have first: binary.interval(slot,inner,p,nil,xs) == xs by compute;
+            have rank: binary.rank(binary.search_at(slot,inner,p,nil,xs)) == nil by compute;
+            rewrite first forward at lhs;
+            rewrite rank forward at lhs;
+            rewrite addition.zero_add {n:sequences.length(xs)} forward at lhs;
+            finish by order.le_refl {a:sequences.length(xs)};
+        }
+        fork(z,k) => {
+            finish by order.le_trans {a:end_gap(slot,inner,p,h,xs),b:end_gap(slot,inner,p,k,xs),c:sequences.length(xs)}
+                where { ab by {
+                    rewrite binary.rank_step {h:k} forward at lhs;
+                    rewrite binary.interval_step {h:k} forward at lhs;
+                    rewrite addition.add_assoc {a:binary.amount(slot,p,binary.interval(slot,inner,p,k,xs)),
+                        b:binary.rank(binary.search_at(slot,inner,p,k,xs)),
+                        c:sequences.length(binary.move(slot,p,binary.interval(slot,inner,p,k,xs)))} forward at lhs;
+                    rewrite addition.add_comm {a:binary.amount(slot,p,binary.interval(slot,inner,p,k,xs)),
+                        b:binary.rank(binary.search_at(slot,inner,p,k,xs)),
+                        c:sequences.length(binary.move(slot,p,binary.interval(slot,inner,p,k,xs)))} forward at lhs;
+                    rewrite order.drop_prefix {a:binary.rank(binary.search_at(slot,inner,p,k,xs)),
+                        b:addition.add(binary.amount(slot,p,binary.interval(slot,inner,p,k,xs)),
+                            sequences.length(binary.move(slot,p,binary.interval(slot,inner,p,k,xs)))),
+                        c:sequences.length(binary.interval(slot,inner,p,k,xs))} forward at lhs;
+                    finish by range_step {xs:binary.interval(slot,inner,p,k,xs)};
+                }; };
+        }
+    }
+}
+
+lemma trace_range(slot,inner,outer,p,es,xs,i) requires ok: binary.Trace(slot,inner,p,es,xs,i);
+ensures order.Le(i,sequences.length(xs)); {
+    have rank: binary.rank(binary.search_at(slot,inner,p,es,xs)) == i by { rewrite ok forward at lhs; finish by compute; };
+    rewrite rank backward at lhs;
+    finish by order.le_trans {a:binary.rank(binary.search_at(slot,inner,p,es,xs)),b:end_gap(slot,inner,p,es,xs),
+        c:sequences.length(xs)} where {
+        ab by order.le_add {a:binary.rank(binary.search_at(slot,inner,p,es,xs)),b:sequences.length(binary.interval(slot,inner,p,es,xs))};
+        bc by path_range {h:es};
+    };
+}
+
+lemma binary_range(slot,inner,outer,p,xs)
+ensures order.Le(binary.rank(binary.binary(slot,inner,p,xs)),sequences.length(xs)); {
+    finish by trace_range {es:binary.events(binary.binary(slot,inner,p,xs)),i:binary.rank(binary.binary(slot,inner,p,xs))}
+        where { ok by binary.binary_safe; };
+}
+
+lemma lower_valid(slot,inner,outer,xs,q)
+ensures order.Le(search.lower_bound(slot,inner,xs,q),sequences.length(xs)); {
+    finish by binary_range {p:search.below(q)};
+}
+
+lemma upper_valid(slot,inner,outer,xs,q)
+ensures order.Le(search.upper_bound(slot,inner,xs,q),sequences.length(xs)); {
+    finish by binary_range {p:search.through(q)};
+}
+
+pred Gap(n,g) = g == fork(left(g),n) && order.Le(left(g),n);
+fn lower_gap(slot,inner,xs,q) = fork(search.lower_bound(slot,inner,xs,q),sequences.length(xs));
+fn upper_gap(slot,inner,xs,q) = fork(search.upper_bound(slot,inner,xs,q),sequences.length(xs));
+
+lemma pack_gap(slot,i,n) requires fit: order.Le(i,n);
+ensures Gap(n,fork(i,n)); {
+    have value: left(fork(i,n)) == i by compute;
+    rewrite value forward at goal;
+    finish by logic;
+}
+
+lemma bounded_lower(slot,inner,outer,xs,q)
+ensures Gap(sequences.length(xs),lower_gap(slot,inner,xs,q)); {
+    finish by pack_gap {i:search.lower_bound(slot,inner,xs,q),n:sequences.length(xs)} where { fit by lower_valid; };
+}
+
+lemma bounded_upper(slot,inner,outer,xs,q)
+ensures Gap(sequences.length(xs),upper_gap(slot,inner,xs,q)); {
+    finish by bounded_lower {q:fork(nil,q)};
+}

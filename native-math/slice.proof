@@ -1,0 +1,313 @@
+import search
+import linear
+import midpoint
+import binary
+import boundary
+import addition
+import order
+import logic
+import merge
+import unique
+import sequences
+import height
+
+// The endpoints are gaps. Extraction does not consult the keys again.
+fn slice(slot,xs,lo,hi) = linear.drop(lo,linear.take(slot,hi,xs));
+fn equal_range(slot,inner,xs,q) = slice(slot,xs,search.lower_bound(slot,inner,xs,q),search.upper_bound(slot,inner,xs,q));
+
+fn incl(slot,inner,p,r,xs) = search.maps(slot,inner,nil,p,nil,r,xs);
+fn implication(a,b) = select(linear.neg(a),linear.neg(b),nil);
+
+lemma incl_step(slot,inner,outer,p,r,x,xs)
+ensures incl(slot,inner,p,r,fork(x,xs)) ==
+    merge.both(implication(linear.test(slot,p,x),linear.test(slot,r,x)),incl(slot,inner,p,r,xs)); {
+    have a: linear.need(nil,linear.test(slot,p,x)) == linear.neg(linear.test(slot,p,x)) by compute;
+    have b: linear.need(nil,linear.test(slot,r,x)) == linear.neg(linear.test(slot,r,x)) by compute;
+    rewrite search.map_step {a:nil,b:nil} forward at lhs;
+    finish by congr using [a,b];
+}
+
+lemma advance_guard(slot,b,i,j)
+ensures select(linear.neg(b),order.le(fork(nil,i),select(b,nil,fork(nil,j))),nil) ==
+    select(linear.neg(b),order.le(i,j),nil); {
+    induction b {
+        nil => { finish by compute; }
+        fork(x,k) => {
+            have pass: select(b,nil,fork(nil,j)) == fork(nil,j) by compute;
+            rewrite pass forward at lhs;
+            rewrite order.drop_heads {x:nil,y:nil,a:i,b:j} forward at lhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma order_case(slot,a,b,i,j)
+ensures select(implication(a,b),order.le(select(a,nil,fork(nil,i)),select(b,nil,fork(nil,j))),nil) ==
+    select(a,nil,select(linear.neg(b),order.le(i,j),nil)); {
+    induction a {
+        nil => {
+            have q: select(nil,nil,fork(nil,i)) == nil by compute;
+            rewrite q forward at lhs;
+            rewrite sequences.zero_le {b:select(b,nil,fork(nil,j))} forward at lhs;
+            finish by compute;
+        }
+        fork(x,k) => {
+            have p: implication(a,b) == linear.neg(b) by compute;
+            have q: select(a,nil,fork(nil,i)) == fork(nil,i) by compute;
+            rewrite p forward at lhs;
+            rewrite q forward at lhs;
+            rewrite advance_guard forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma order_step(slot,a,b,i,j,d) requires prev: select(d,order.le(i,j),nil) == nil;
+ensures select(merge.both(implication(a,b),d),order.le(select(a,nil,fork(nil,i)),select(b,nil,fork(nil,j))),nil) == nil; {
+    rewrite sequences.two_tests {r:implication(a,b),s:d,
+        u:order.le(select(a,nil,fork(nil,i)),select(b,nil,fork(nil,j))),v:nil} forward at lhs;
+    rewrite unique.swap_tests {a:implication(a,b),b:d,x:order.le(select(a,nil,fork(nil,i)),select(b,nil,fork(nil,j)))} forward at lhs;
+    rewrite order_case forward at lhs;
+    rewrite order.reverse_test {r:a,x:nil,y:select(linear.neg(b),order.le(i,j),nil)} forward at lhs;
+    rewrite unique.swap_tests {a:d,b:order.le(fork(nil,nil),a),x:select(linear.neg(b),order.le(i,j),nil)} forward at lhs;
+    rewrite unique.swap_tests {a:d,b:linear.neg(b),x:order.le(i,j)} forward at lhs;
+    rewrite prev forward at lhs;
+    rewrite order.constant_select {x:linear.neg(b),y:nil} forward at lhs;
+    finish by order.constant_select {x:order.le(fork(nil,nil),a),y:nil};
+}
+
+lemma order_guard(slot,inner,outer,p,r,xs)
+ensures select(incl(slot,inner,p,r,xs),order.le(linear.linear(slot,inner,p,xs),linear.linear(slot,inner,r,xs)),nil) == nil; {
+    induction xs {
+        nil => { finish by compute; }
+        fork(x,k) => {
+            rewrite incl_step {xs:k} forward at lhs;
+            rewrite linear.linear_step {xs:k} forward at lhs;
+            rewrite linear.linear_step {p:r,xs:k} forward at lhs;
+            finish by order_step {a:linear.test(slot,p,x),b:linear.test(slot,r,x),
+                i:linear.linear(slot,inner,p,k),j:linear.linear(slot,inner,r,k),d:incl(slot,inner,p,r,k)};
+        }
+    }
+}
+
+lemma linear_order(slot,inner,outer,p,r,xs) requires inclusion: incl(slot,inner,p,r,xs) == nil;
+ensures order.Le(linear.linear(slot,inner,p,xs),linear.linear(slot,inner,r,xs)); {
+    finish by linear.release {d:incl(slot,inner,p,r,xs),x:order.le(linear.linear(slot,inner,p,xs),linear.linear(slot,inner,r,xs)),y:nil}
+        where { guard by order_guard; };
+}
+
+lemma contrapositive(slot,a,b)
+ensures implication(a,b) == binary.bit(select(b,a,nil)); {
+    induction b {
+        nil => {
+            have p: select(nil,a,nil) == a by compute;
+            rewrite p forward at rhs;
+            rewrite order.bit {x:a} backward at lhs;
+            rewrite order.reverse_test {r:a,x:nil,y:linear.neg(nil)} backward at lhs;
+            have n: linear.neg(nil) == fork(nil,nil) by compute;
+            rewrite n forward at lhs;
+            finish by refl;
+        }
+        fork(x,k) => {
+            have no: linear.neg(b) == nil by compute;
+            rewrite no forward at lhs;
+            rewrite order.constant_select {x:linear.neg(a),y:nil} forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma contra(slot,a,b) requires h: select(b,a,nil) == nil;
+ensures implication(a,b) == nil; {
+    rewrite contrapositive forward at lhs;
+    rewrite h forward at lhs;
+    finish by compute;
+}
+
+lemma inclusion(slot,inner,outer,q,xs)
+ensures incl(slot,inner,search.below(q),search.through(q),xs) == nil; {
+    induction xs {
+        nil => { finish by compute; }
+        fork(x,k) => {
+            rewrite incl_step {p:search.below(q),r:search.through(q),xs:k} forward at lhs;
+            rewrite linear.cut_test forward at lhs;
+            rewrite linear.cut_test {q:fork(nil,q)} forward at lhs;
+            rewrite contra {a:order.le(q,left(x)),b:order.lt(q,left(x))} forward at lhs
+                where { h by unique.weaken_guard {k:left(x)}; };
+            rewrite k_ih forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma bounds_order(slot,inner,outer,work,xs,q) requires h: sequences.Sorted(slot,xs) == nil;
+ensures order.Le(search.lower_bound(slot,inner,xs,q),search.upper_bound(slot,inner,xs,q)); {
+    rewrite search.lower_reference forward at lhs;
+    rewrite search.upper_reference forward at lhs;
+    finish by linear_order {p:search.below(q),r:search.through(q)} where { inclusion by inclusion; };
+}
+
+lemma different(slot,a,b) requires h: order.Lt(a,b);
+ensures logic.Fails(select(order.lt(b,a),nil,select(order.le(b,a),fork(nil,nil),nil))); {
+    rewrite order.fail_le {a:b,b:a,x:fork(nil,nil),y:nil} forward at lhs;
+    finish by order.constant_select {x:order.lt(b,a),y:nil};
+}
+
+lemma stop_guard(slot,inner,outer,q,xs)
+ensures select(sequences.Chain(slot,q,xs),search.linear_lower(slot,inner,xs,q),nil) == nil; {
+    induction xs {
+        nil => { finish by compute; }
+        fork(x,k) => {
+            rewrite linear.linear_step {p:search.below(q),xs:k} forward at lhs;
+            rewrite linear.cut_test forward at lhs;
+            rewrite binary.forced {d:sequences.Chain(slot,q,xs),b:order.le(q,left(x)),u:nil,
+                v:fork(nil,search.linear_lower(slot,inner,k,q)),w:nil} forward at lhs
+                where { ok by linear.chain_head {t:q,xs:k}; };
+            finish by order.constant_select {x:sequences.Chain(slot,q,xs),y:nil};
+        }
+    }
+}
+
+lemma no_lower(slot,inner,outer,q,xs) requires chain: sequences.Chain(slot,q,xs) == nil;
+ensures search.linear_lower(slot,inner,xs,q) == nil; {
+    finish by linear.release {d:sequences.Chain(slot,q,xs),x:search.linear_lower(slot,inner,xs,q),y:nil}
+        where { guard by stop_guard; };
+}
+
+// Below q the filter discards the whole passing prefix; from q on it
+// keeps every payload. These facts only use the two parts of a partition.
+lemma discard_cell(slot,a,d,x,u)
+ensures select(merge.both(linear.neg(a),d),unique.keep(a,x,u),nil) ==
+    select(merge.both(linear.neg(a),d),u,nil); {
+    induction a {
+        nil => { finish by compute; }
+        fork(h,k) => {
+            have skip: unique.keep(a,x,u) == u by compute;
+            rewrite skip forward at lhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma discard(slot,inner,outer,q,xs)
+ensures select(linear.every(slot,inner,search.below(q),xs),unique.above(slot,q,xs),nil) == nil; {
+    induction xs {
+        nil => { finish by compute; }
+        fork(x,k) => {
+            rewrite linear.every_step {p:search.below(q),xs:k} forward at lhs;
+            rewrite linear.cut_test forward at lhs;
+            rewrite sequences.lower_step {t:q,xs:k} forward at lhs;
+            rewrite discard_cell {a:order.le(q,left(x)),d:linear.every(slot,inner,search.below(q),k),
+                u:unique.above(slot,q,k)} forward at lhs;
+            rewrite sequences.two_tests {r:linear.neg(order.le(q,left(x))),s:linear.every(slot,inner,search.below(q),k),
+                u:unique.above(slot,q,k),v:nil} forward at lhs;
+            rewrite k_ih forward at lhs;
+            finish by order.constant_select {x:linear.neg(order.le(q,left(x))),y:nil};
+        }
+    }
+}
+
+lemma preserve(slot,inner,outer,q,xs)
+ensures select(linear.none(slot,inner,search.below(q),xs),unique.above(slot,q,xs),xs) == xs; {
+    induction xs {
+        nil => { finish by compute; }
+        fork(x,k) => {
+            rewrite linear.none_step {p:search.below(q),xs:k} forward at lhs;
+            rewrite linear.cut_test forward at lhs;
+            rewrite sequences.lower_step {t:q,xs:k} forward at lhs;
+            rewrite sequences.keep_above {r:order.le(q,left(x)),s:linear.none(slot,inner,search.below(q),k),
+                u:unique.above(slot,q,k),v:k} forward at lhs;
+            rewrite sequences.two_tests {r:order.le(q,left(x)),s:linear.none(slot,inner,search.below(q),k),
+                u:unique.above(slot,q,k),v:k} forward at lhs;
+            rewrite k_ih forward at lhs;
+            rewrite order.constant_select {x:order.le(q,left(x)),y:k} forward at lhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma partition_drop(slot,inner,outer,xs,q,i) requires h: linear.Partition(slot,inner,search.below(q),xs,i);
+ensures linear.drop(i,xs) == unique.above(slot,q,xs); {
+    have a: unique.above(slot,q,linear.take(slot,i,xs)) == nil by linear.release {
+        d:linear.every(slot,inner,search.below(q),linear.take(slot,i,xs)),x:unique.above(slot,q,linear.take(slot,i,xs)),y:nil}
+        where { guard by discard {xs:linear.take(slot,i,xs)}; };
+    have b: unique.above(slot,q,linear.drop(i,xs)) == linear.drop(i,xs) by linear.release {
+        d:linear.none(slot,inner,search.below(q),linear.drop(i,xs)),x:unique.above(slot,q,linear.drop(i,xs)),y:linear.drop(i,xs)}
+        where { guard by preserve {xs:linear.drop(i,xs)}; };
+    rewrite linear.take_drop {n:i} backward at rhs;
+    rewrite sequences.filter_join {p:fork(fork(nil,nil),q),xs:linear.take(slot,i,xs),ys:linear.drop(i,xs)} forward at rhs;
+    rewrite a forward at rhs;
+    rewrite b forward at rhs;
+    finish by compute;
+}
+
+lemma cancel_tail(slot,inner,a,b,c) requires h: sequences.join(a,c) == sequences.join(b,c);
+ensures a == b; {
+    have n: sequences.length(a) == sequences.length(b) by midpoint.cancel_right where { eq by {
+        rewrite addition.add_zero {n:a,b:sequences.length(c)} backward at lhs;
+        rewrite addition.add_zero {n:b,b:sequences.length(c)} backward at rhs;
+        rewrite sequences.length_join {xs:a,ys:c} backward at lhs;
+        rewrite sequences.length_join {xs:b,ys:c} backward at rhs;
+        finish by congr using [h];
+    }; };
+    have pair: fork(a,c) == fork(b,c) by {
+        rewrite binary.prefix_cut {l:a,r:c} backward at lhs;
+        rewrite binary.prefix_cut {l:b,r:c} backward at rhs;
+        finish by congr using [h,n];
+    };
+    finish by congr using [pair];
+}
+
+lemma extract(slot,inner,xs,i,j,ys)
+requires fit: order.Le(i,sequences.length(xs));
+requires tails: linear.drop(i,xs) == sequences.join(ys,linear.drop(j,xs));
+ensures slice(slot,xs,i,j) == ys; {
+    have prefix: linear.take(slot,j,xs) == sequences.join(linear.take(slot,i,xs),ys) by
+        cancel_tail {a:linear.take(slot,j,xs),b:sequences.join(linear.take(slot,i,xs),ys),c:linear.drop(j,xs)} where { h by {
+            rewrite sequences.join_assoc {xs:linear.take(slot,i,xs),ys:ys,zs:linear.drop(j,xs)} forward at rhs;
+            rewrite tails backward at rhs;
+            rewrite linear.take_drop {n:i} forward at rhs;
+            finish by linear.take_drop {n:j};
+        }; };
+    rewrite prefix forward at lhs;
+    rewrite merge.drop_length {n:i,u:sequences.join(linear.take(slot,i,xs),ys)} backward at lhs;
+    rewrite linear.take_length {n:i} backward at lhs;
+    rewrite midpoint.suffix {n:sequences.length(linear.take(slot,i,xs)),xs:sequences.join(linear.take(slot,i,xs),ys)}
+        backward at lhs;
+    rewrite binary.prefix_cut {l:linear.take(slot,i,xs),r:ys} forward at lhs;
+    finish by compute;
+}
+
+// Above q decomposes as the ordered bucket followed by the rows above
+// q+1. Cancelling exactly the shared suffix leaves the half-open slice.
+lemma slice_partition(slot,inner,outer,xs,q,i,j)
+requires h: sequences.Sorted(slot,xs) == nil;
+requires lo: linear.Partition(slot,inner,search.below(q),xs,i);
+requires hi: linear.Partition(slot,inner,search.through(q),xs,j);
+ensures slice(slot,xs,i,j) == sequences.bucket(slot,q,xs); {
+    have peeled: sequences.join(sequences.bucket(slot,q,xs),unique.above(slot,fork(nil,q),xs)) == unique.above(slot,q,xs)
+        by linear.release {d:sequences.Sorted(slot,xs),
+            x:sequences.join(sequences.bucket(slot,q,xs),unique.above(slot,fork(nil,q),xs)),y:unique.above(slot,q,xs)}
+            where { guard by unique.peel_guard; };
+    finish by extract {ys:sequences.bucket(slot,q,xs)} where { tails by {
+        rewrite partition_drop forward at lhs;
+        rewrite partition_drop {i:j,q:fork(nil,q)} forward at rhs;
+        finish by symm using [peeled];
+    }; };
+}
+
+lemma linear_slice(slot,inner,outer,work,q,xs) requires h: sequences.Sorted(slot,xs) == nil;
+ensures slice(slot,xs,search.linear_lower(slot,inner,xs,q),search.linear_upper(slot,inner,xs,q)) ==
+    sequences.bucket(slot,q,xs); {
+    finish by slice_partition {i:search.linear_lower(slot,inner,xs,q),j:search.linear_upper(slot,inner,xs,q)} where {
+        lo by linear.linear_partition {p:search.below(q)} where { downwards by search.ordered_cut; };
+        hi by linear.linear_partition {p:search.through(q)} where { downwards by search.ordered_cut {q:fork(nil,q)}; };
+    };
+}
+
+lemma range_bucket(slot,inner,outer,work,xs,q) requires h: sequences.Sorted(slot,xs) == nil;
+ensures equal_range(slot,inner,xs,q) == sequences.bucket(slot,q,xs); {
+    rewrite search.lower_reference forward at lhs;
+    rewrite search.upper_reference forward at lhs;
+    finish by linear_slice;
+}
