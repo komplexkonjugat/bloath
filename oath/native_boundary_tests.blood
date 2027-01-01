@@ -25,7 +25,7 @@ priv fn boundary_receipt(reference: Program, candidate: Program, name: str) -> o
     goal_receipt(g,name)?
 }
 
-priv fn goal_receipt(g: NativeGoal, name: str) -> oath.declarative.Artifact
+priv fn goal_receipt(g: NativeGoal, name: str, looped: bool = false) -> oath.declarative.Artifact
     needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Problem }
 {
     let bad = Problem { why: "native exit proof failed for $name" }
@@ -41,7 +41,7 @@ priv fn goal_receipt(g: NativeGoal, name: str) -> oath.declarative.Artifact
     }
     let s = oath.declarative.decode_statement(a.statements.view_of()) ?? fail bad
     let bill = result.bill ?? fail bad
-    if !nontrivial(s,false) || s.expected.external_policy.len() != 0 || !result.goals.all(|r| r.certificate is .Some) ||
+    if !nontrivial(s,looped) || s.expected.external_policy.len() != 0 || !result.goals.all(|r| r.certificate is .Some) ||
        bill.ticks == 0 || !(g.replay(a,.OKC1,bill.ticks) is .Proved) || g.replay(a,.OKC1,bill.ticks-1) != .Unknown { fail bad }
     let broken = a.clone()
     broken.evidence[broken.evidence.len()-33] ^= 1

@@ -1,10 +1,12 @@
 /// Follow the decoded edges, including return temporaries and the cleanup
-/// blocks through which Blood routes early exits. Back edges are allowed
-/// only when the complete unfolding fits the same finite traversal.
+/// blocks through which Blood routes early exits. A repeated block or
+/// recursive call continues in its exact register, slot and caller state.
 namespace oath
 
 @derive(Copy)
 enum NativePath {
+    Pending
+    Cut(u64)
     Excluded
     Written(u64,u64)
     Normal(u64)
@@ -81,8 +83,12 @@ fn Boundary.walk(mut b: Boundary, p: Program, move frame: Frame, target: u32, de
     -> u64 fails { Problem }
 {
     let f = p.module.functions[frame.function.to_u64()].function
-    let bad = Problem { why: "invalid or unbounded native path" }
-    if depth >= 192 || target.to_u64() >= f.blocks.len() { fail bad }
+    let bad = Problem { why: "invalid or oversized native path" }
+    if target.to_u64() >= f.blocks.len() { fail bad }
+    // A traversal limit is never a successful base case. The obligation
+    // must exclude every input that can reach an unfinished continuation.
+    if depth >= 192 { return b.path(.Pending)? }
+    let cut = start == 0 && b.enter_cut(mut frame,target)
     let block = f.blocks[target.to_u64()]
     if block.id != target || start > block.insts.len() { fail bad }
     b.work += 1
@@ -97,7 +103,7 @@ fn Boundary.walk(mut b: Boundary, p: Program, move frame: Frame, target: u32, de
             frame.block = target
             frame.offset = i+1
             let result = b.invoke(p,move frame,callee,dst,args,mut checks,depth)?
-            return b.guarded(checks,result)?
+            return b.guarded(checks,result,cut)?
         }
         b.instruction(p.module,mut frame,inst,mut checks)?
     }
@@ -134,10 +140,30 @@ fn Boundary.walk(mut b: Boundary, p: Program, move frame: Frame, target: u32, de
         }
         .Interrupt => fail bad
     }
-    b.guarded(checks,next)?
+    b.guarded(checks,next,cut)?
 }
 
-priv fn Boundary.guarded(mut b: Boundary, checks: Vec<NativeGuard>, result: u64) -> u64 fails { Problem } {
+// Forget the completed part of the current iteration at a repeated
+// header. Only live caller links count for recursion: a suspended caller
+// can be resumed on several independent return paths.
+priv fn Boundary.enter_cut(b: Boundary, mut frame: Frame, target: u32) -> bool {
+    for i in 0..frame.active.len() {
+        if frame.active[i] != target { continue }
+        frame.active.truncate(i+1)
+        return true
+    }
+    frame.active.push(target)
+    if target != 0 { return false }
+    let caller = frame.incoming
+    while caller is .Some(i) {
+        let suspended = b.callers[i].frame
+        if suspended.function == frame.function { return true }
+        caller = suspended.incoming
+    }
+    false
+}
+
+priv fn Boundary.guarded(mut b: Boundary, checks: Vec<NativeGuard>, result: u64, cut: bool) -> u64 fails { Problem } {
     let next = result
     // The first failing instruction wins, before the terminator and any
     // later guards. A failed operation is never a ResultOf error.
@@ -146,7 +172,7 @@ priv fn Boundary.guarded(mut b: Boundary, checks: Vec<NativeGuard>, result: u64)
         let no = b.path(.Trap(guard.kind,false))?
         next = b.path(.Choice { condition: guard.pass, no, yes: next })?
     }
-    next
+    if cut { b.path(.Cut(next))? } else { next }
 }
 
 priv fn Boundary.execute(mut b: Boundary, p: Program) -> u64 fails { Problem } {
@@ -172,7 +198,31 @@ priv fn Boundary.execute(mut b: Boundary, p: Program) -> u64 fails { Problem } {
 }
 
 @derive(Copy)
-priv struct Observed { safe: u32, exit: u32 }
+priv struct Observed { safe: u32, exit: u32, trace: Option<u32> = .None }
+
+priv fn Boundary.progress(mut b: Boundary, trace: u32) -> Observed {
+    let fold = b.d.progress(trace)
+    Observed { safe: b.d.add(.Left(fold)), exit: b.d.add(.Right(fold)), trace: .Some(trace) }
+}
+
+// Keep the full safety/exit pair on the stopping arm. If both arms
+// continue, the stopping arm itself contains its independently checked
+// fold. No comparison of source loop shapes or induction hints is used.
+priv fn Boundary.choice(mut b: Boundary, condition: u32, a: Observed, c: Observed) -> Observed {
+    if c.trace is .Some(rest) {
+        let stop = b.d.add(.Fork(a.safe,a.exit))
+        let trace = b.d.transition(condition,stop,rest)
+        return b.progress(trace)
+    }
+    if a.trace is .Some(rest) {
+        let stop = b.d.add(.Fork(c.safe,c.exit))
+        let more = b.flip(condition)
+        let trace = b.d.transition(more,stop,rest)
+        return b.progress(trace)
+    }
+    let safe = if a.safe == c.safe { a.safe } else { b.d.add(.Select(condition,a.safe,c.safe)) }
+    Observed { safe, exit: b.d.add(.Select(condition,a.exit,c.exit)) }
+}
 
 priv fn Boundary.encode_values(mut b: Boundary) -> Vec<u32> {
     let trees: Vec<u32> = []
@@ -208,6 +258,17 @@ priv fn Boundary.observe(mut b: Boundary) -> Vec<Observed> {
     let trap = b.d.add(.Fork(o,z))
     for path in b.paths {
         let value = match path {
+            .Pending => b.progress(z)
+            .Cut(next) => {
+                let result = out[next]
+                let rest = result.trace ?? {
+                    let stop = b.d.add(.Fork(result.safe,result.exit))
+                    b.d.transition(z,stop,z)
+                }
+                let missing = b.d.add(.Fork(z,z))
+                let trace = b.d.transition(o,missing,rest)
+                b.progress(trace)
+            }
             .Excluded => Observed { safe: o, exit: z }
             .Written(id,next) => Observed { safe: out[next].safe, exit: b.d.add(.Fork(trees[id],out[next].exit)) }
             .Normal(id) => Observed { safe: o, exit: b.d.add(.Fork(z,trees[id])) }
@@ -222,12 +283,7 @@ priv fn Boundary.observe(mut b: Boundary) -> Vec<Observed> {
                 let code = b.d.pack(digits)
                 Observed { safe: if allowed { o } else { z }, exit: b.d.add(.Fork(trap,code)) }
             }
-            .Choice { condition, no, yes } => {
-                let a = out[no]
-                let c = out[yes]
-                let safe = if a.safe == c.safe { a.safe } else { b.d.add(.Select(condition,a.safe,c.safe)) }
-                Observed { safe, exit: b.d.add(.Select(condition,a.exit,c.exit)) }
-            }
+            .Choice { condition, no, yes } => b.choice(condition,out[no],out[yes])
         }
         out.push(value)
     }

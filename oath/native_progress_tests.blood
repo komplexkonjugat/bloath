@@ -1,0 +1,80 @@
+namespace oath
+
+// Kyza/blxl jxl/encode/modular.blood:259. Check bit_reverse on the
+// byte-length Huffman codes. The second version carries a record instead
+// of indexing the original input. The limit is a checked Blood contract.
+priv const REVERSE: str = "namespace modular
+    @oath @overflow(wrap)
+    priv fn bit_reverse(v: u32, n: u32) -> u32
+        requires n <= 8 ensures { r => r < 256 } {
+        let r: u32 = 0
+        for i in 0..n {
+            r = (r << 1) | ((v >> i) & 1)
+        }
+        r
+    }"
+
+priv const REVERSE_STATE: str = "namespace modular
+    struct Writer { pending: u32, written: u32 }
+    @oath @overflow(wrap)
+    priv fn bit_reverse(v: u32, n: u32) -> u32
+        requires n <= 8 ensures { r => r < 256 } {
+        let s = Writer { pending: v, written: 0 }
+        let i: u32 = 0
+        while i < n {
+            s.written = (s.written << 1) | (s.pending & 1)
+            s.pending >>= 1
+            i += 1
+        }
+        s.written
+    }"
+
+@timeout(secs: 120)
+test "native progress checks a multi-argument loop against typed state" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let name = "modular.bit_reverse"
+    let p = boundary_program(REVERSE,name)?
+    let q = boundary_program(REVERSE_STATE,name)?
+    let a = goal_receipt(.Typed { reference: p.clone(), candidate: q.clone() },"reverse_loop",true)?
+    let c = goal_receipt(.Contract(q.clone()),"loop_contract",true)?
+    for changed in [REVERSE_STATE.replace("written: 0","written: 1"),
+                    REVERSE_STATE.replace("pending >>= 1","pending >>= 2"),
+                    REVERSE_STATE.replace("i += 1","i += 0")] {
+        let wrong = boundary_program(changed,name)?
+        refuse_goal(.Typed { reference: p.clone(), candidate: move wrong },a)?
+    }
+    for changed in [REVERSE_STATE.replace("i += 1","i += 0"),REVERSE_STATE.replace("r < 256","r < 128")] {
+        refuse_goal(.Contract(boundary_program(changed,name)?),c)?
+    }
+}
+
+// The recursive helper consumes one low bit and decreases the remaining
+// code length. It has its own continuation and its own checked subtraction.
+priv const RECURSIVE_REVERSE: str = "namespace modular
+    fn write(v: u32, n: u32, out: u32) -> u32 {
+        if n == 0 { return out }
+        write(v >> 1,n - 1,(out << 1) | (v & 1))
+    }
+    @oath priv fn bit_reverse(v: u32, n: u32) -> u32
+        requires n <= 8 ensures { r => r < 256 } { write(v,n,0) }"
+
+@timeout(secs: 120)
+test "native progress checks recursive bit reversal against the iterative encoder" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let name = "modular.bit_reverse"
+    let p = boundary_program(RECURSIVE_REVERSE,name)?
+    let q = boundary_program(REVERSE,name)?
+    let a = goal_receipt(.Typed { reference: p.clone(), candidate: q.clone() },"reverse_rec",true)?
+    let c = goal_receipt(.Contract(p.clone()),"rec_contract",true)?
+    for changed in [RECURSIVE_REVERSE.replace("return out","return 0"),
+                    RECURSIVE_REVERSE.replace("v >> 1","v >> 2"),
+                    RECURSIVE_REVERSE.replace("n - 1","n")] {
+        let wrong = boundary_program(changed,name)?
+        refuse_goal(.Typed { reference: move wrong, candidate: q.clone() },a)?
+    }
+    for changed in [RECURSIVE_REVERSE.replace("n - 1","n"),RECURSIVE_REVERSE.replace("r < 256","r < 128")] {
+        refuse_goal(.Contract(boundary_program(changed,name)?),c)?
+    }
+}
