@@ -76,7 +76,7 @@ fn translation_profile(target: str, flags: Vec<str> = []) -> str fails { Problem
     }
 }
 
-// Blood 0.0.28 hashes each solved unit before clearing type arguments and
+// Blood 0.0.29 hashes each solved unit before clearing type arguments and
 // unresolved reference payloads. Mirror clear_closed_unit_refs on the
 // rebuilt stub, retaining its original hash and all resolved references.
 priv fn closed_ref(r: blood.UnitRef) -> blood.UnitRef {
@@ -166,7 +166,7 @@ fn translation_runtime(prog: blood.query.ClosedBundle, link: blood.query.LinkInp
     runtime
 }
 
-// Blood 0.0.28 always probes a Wasm release with ThinLTO. Keep its
+// Blood 0.0.29 always probes a Wasm release with ThinLTO. Keep its
 // driver fingerprint and target features but request ordinary objects
 // before making the cold plan. The effective identity includes the flags.
 fn translation_flags(mut cc: blood.emit.CcIdentity, required: str) fails { Problem } {

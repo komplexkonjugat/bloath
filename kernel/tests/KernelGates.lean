@@ -94,7 +94,7 @@ private def produce (dir : System.FilePath) : IO Unit := do
     let file := (f.replace "/" "_" |>.replace "_tests" "") ++ ".blood"
     IO.FS.writeBinFile (dir / file) (← IO.FS.readBinFile (base / (f ++ ".blood")))
   IO.FS.writeFile (dir / "package.blood")
-    "Package { name: \"kernel_gates\", version: \"0.9.0\", toolchain: \"0.0.28\", caps: [.Fs] }\n"
+    "Package { name: \"kernel_gates\", version: \"0.9.0\", toolchain: \"0.0.29\", caps: [.Fs] }\n"
   IO.FS.writeFile (dir / "main.blood") driver
   let out ← IO.FS.withTempDir fun db => IO.Process.output {
     cmd := "blood", args := #["run","oath_kernel.main"], cwd := some dir,

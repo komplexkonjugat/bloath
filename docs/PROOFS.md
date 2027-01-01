@@ -36,19 +36,28 @@ name order. Each element gives the module `name` and its `theorems` in
 declaration order, including parameter and result types. A file with
 only definitions has an empty list. Unknown topics exit 2.
 
-## Proof graph kernel (`--proof-graph`)
+## Proof graph kernel
 
-Alongside `oath.core` (`kernel/core/`), Bloath 0.9.0 includes the 620-line
-pure-Blood `OathKernel` (`oath_kernel/kernel/`), supporting `OKC1`/`OKP1`
-certificates, Compact Codecs C and D, cross-goal DAG sharing, and seven
-structured zero-`.proof` cuts. Pass `--proof-graph` to `bloath proof`:
+Bloath 0.9.0 checks every proof graph with `oath_kernel`, written in
+620 lines of pure Blood in [`kernel/core/`](../kernel/core/). Each
+`.proof` file defines a module. Modules can share imports, and proofs
+can share terms across goals. All `bloath proof` commands use this
+format by default.
 
 ```sh
-bloath proof check --proof-graph FILE.proof [--json]
-bloath proof export --proof-graph FILE.proof --out FILE.pin [--json]
-bloath proof certify --proof-graph FILE.proof --out FILE.okp [--json]
-bloath proof replay --proof-graph FILE.proof|FILE.pin FILE.okp [--json]
+bloath proof check FILE.proof [--json]
+bloath proof export FILE.proof --out FILE.oks [--json]
+bloath proof certify FILE.proof --out FILE.okp [--json]
+bloath proof replay FILE.oks FILE.okp [--json]
 ```
+
+`export` writes a statement graph (`.oks`, OKS1) or a kernel pin
+(`.pin`, including the proposed terms), depending on the suffix.
+`certify` writes a certificate (`.okp`, OKP1) containing the pin,
+proof rows and checksum. Choose `--codec fixed` (default), `--codec c`
+or `--codec d` when writing a pin or certificate. The [standalone
+examples](#checking-a-standalone-certificate) show how to choose the
+input to `proof replay`.
 
 ## Proof grammar
 
@@ -211,7 +220,7 @@ example, a goal of `Type` itself inhabits `Type(1)` and is too large.
 Boolean cases and list induction can also produce small types. They use
 the fixed `BoolElim1` and `ListElim1` signatures for this purpose. Adding
 general level parameters would require specifying their instantiation,
-conversion and encoding; see the [kernel scope](../kernel/RULES.md#intended-scope).
+conversion and encoding; see the [kernel scope](../kernel/RULES.md).
 
 ### Choosing a rewrite
 
@@ -240,12 +249,11 @@ Put each `import name` on its own line before any declarations. Use a
 literal space after `import` and the file stem (`id`) alone, without `.proof`,
 a semicolon or a trailing comment. The loader trims whitespace and skips
 blank lines and whole-line `//` comments. Imports are visited depth first.
-Each file must contain complete declarations. By default the checker
-collects the files into one nonempty module with no forward references,
-cycles or duplicate global names. Use [modular imports](#modular-imports)
-to give each file its own scope.
+Each file must contain complete declarations. The checker rejects
+forward references, import cycles and duplicate names within a module.
+See [modular imports](#modular-imports) for name resolution across files.
 
-Local names can hide globals; diagnostics in the default mode qualify
+Local names can hide globals; diagnostics qualify
 hidden names with `global.`. Reusing an active local name is an error.
 Before using `+`, `-` or `*`, import its binding or declare it once, as
 in `infix + = add`. The target must be an earlier, unambiguous declaration.
@@ -255,8 +263,7 @@ Each import closure has limits of 32 files, 256 KiB of UTF-8 input and
 32,768 tokens. Expression nesting, local contexts, parameter lists and
 argument lists are each limited to 48.
 Line and column numbers start at one; columns and zero-based offsets count
-bytes. In the default mode the [module limits](../kernel/RULES.md#ordered-modules)
-apply to all imported declarations together.
+bytes. The checker accounts for each module and for the whole graph.
 
 ### Offline math imports
 
@@ -287,7 +294,7 @@ transfer unique unsigned views words
 
 ### Modular imports
 
-Add `--dag` to a `proof` command to check each file as a separate module.
+The checker visits imported modules in dependency order.
 For example, [combined.proof](../math/combined.proof) imports `examples`
 and `bridge`. Both libraries use arithmetic. They also give different
 meanings to `Run`, `Fits` and `done`. This declaration takes a sorted run
@@ -317,33 +324,30 @@ access to the other. Put each direct import on its own line, once, in
 the desired order. Shared dependencies are checked once. Conflicting
 imported infix bindings are rejected. The source limits above still
 apply to the whole closure. Each file has its own module limits and
-the closure also has [graph limits](../kernel/RULES.md#graph-limits).
+the closure also has [graph limits](../kernel/RULES.md).
 
 ```sh
-bloath proof check math/combined.proof --dag
-bloath proof export math/combined.proof --dag --out build/combined.ogs
-bloath proof certify math/combined.proof --dag --out build/combined.ogp
-bloath proof replay math/combined.proof build/combined.ogp --dag
-bloath proof replay build/combined.ogs build/combined.ogp --dag --json
+bloath proof check math/combined.proof
+bloath proof export math/combined.proof --codec d --out build/combined.pin
+bloath proof certify math/combined.proof --codec d --out build/combined.okp
+bloath proof replay math/combined.proof build/combined.okp
+bloath proof replay build/combined.pin build/combined.okp --json
 ```
 
 With a `.proof` input, `proof replay` reconstructs all dependencies,
 statements and transparent definitions. It skips balanced theorem bodies
 in **every** file; you can also write `;` in their place.
-Standalone Check needs the independently selected `.ogs` and the
-matching `.ogp`. Both routes check the entire graph from
-scratch. The default `.ocs`/`.ocp` mode and `--dag` are explicit choices;
-there is no retry in another mode. Ordinary contract attachments use the
+With a `.pin` input, the checker compares the supplied pin byte for byte
+with the one in the `.okp`. Export both with the same codec. Both routes
+check the entire graph from scratch. Ordinary contract attachments use the
 exact ordered suffix described below. Attachments for an oath can import
 [private modules](OATHS.md#writing-an-attachment).
 
-In the JSON report, `subject` is the digest of the complete `.ogs`,
-`graph.root` is the root module ID, and theorem names start with the
-zero-based module index in dependency postorder. The graph contains no
-file names. The example checks **365 declarations in 27 modules** with
-33,502 serialized nodes, exceeding the single-module limit of 32,768.
-See the [wire format](../kernel/RULES.md#graph-framing) and
-[independent graph checking costs](../lean/README.md#graph-replay).
+In the JSON report, `subject` is the SHA-256 digest of the expanded kernel
+pin. Theorem names start with the zero-based module index in dependency
+postorder. The example checks **365 declarations in 27 modules**.
+See the [wire format](../kernel/RULES.md) and
+[independent graph checking](../lean/README.md).
 
 ### Large naturals
 
@@ -353,17 +357,15 @@ mean `42`). The lexer takes all consecutive ASCII letters and digits after
 Signs and `_` separators are outside the literal. Both bases have the
 same maximum, `18446744073709551615`. The type `Nat` itself is unbounded.
 
-Values through 64 use `Zero` and repeated `Succ`. This is the limit in
-the default flat mode. Larger literals need `--dag` with `bits` imported
-directly or transitively, or a linked proof with machine notation.
-
-Run this example with `--dag`:
+Values through 64 use `Zero` and repeated `Succ`. Larger literals need
+`bits` imported directly or transitively, or a linked proof with machine
+notation. For example:
 
 ```sh
-bloath proof check math/compute.proof --dag --json
-bloath proof export math/compute.proof --dag --out build/compute.ogs
-bloath proof certify math/compute.proof --dag --out build/compute.ogp
-bloath proof replay build/compute.ogs build/compute.ogp --dag
+bloath proof check math/compute.proof --json
+bloath proof export math/compute.proof --out build/compute.oks
+bloath proof certify math/compute.proof --out build/compute.okp
+bloath proof replay build/compute.oks build/compute.okp
 ```
 
 The [computation](../math/compute.proof) proves that the sum of the first
@@ -375,7 +377,7 @@ each factor and product at the endpoint and proves the numerator is
 strictly below `capacity(63)`. Cancellation identifies the answer.
 
 To try the arithmetic notation, save this as `math/large.proof` and run
-`bloath proof check math/large.proof --dag`:
+`bloath proof check math/large.proof`:
 
 ```text
 import digits
@@ -420,13 +422,13 @@ This keeps the quotient and remainder symbolic throughout checking.
 ### Checked tactics
 
 All tactics are **untrusted**. They produce ordinary proof terms. The
-[Proof Kernel](../kernel/core/) (`oath.core`) checks them from scratch
+[Proof Kernel](../kernel/core/) (`oath_kernel`) checks them from scratch
 against the same obligations and limits as handwritten proofs.
 
 Put a tactic where the goal is known. The [elaborator](../proof/elaborate.blood)
 recognizes the `by_` and `num_` forms when checked binary digits are in
 scope and no global, local or `let` binding has the same name. For a
-standalone file use `--dag` and the imports below. Omit parentheses when
+standalone file use the imports below. Omit parentheses when
 there are no arguments.
 
 | Term | Expected goal |
@@ -600,8 +602,8 @@ Save this as `build/id_short.proof` and run:
 
 ```sh
 bloath prove build/id.blood id --budget 0 --proof build/id_short.proof \
-  --out build/id.ocp --costs --json
-bloath replay build/id.blood id build/id.ocp
+  --out build/id.okp --costs --json
+bloath replay build/id.blood id build/id.okp
 ```
 
 `attach ROLE := TERM` supplies a **complete term**. Include lambdas for
@@ -666,8 +668,8 @@ root to copy the names from your build and check all four proofs:
     live=$(sed -n 's/^theorem \(live_[0-9a-f]*\).*/\1/p' "$out.goals")
     sed "s/entry_KEY/$entry/g; s/live_KEY/$live/g" "examples/$stem.proof" > "$out.proof"
     bloath prove "$src" "$target" --proof "$out.proof" --budget 0 \
-      --out "$out.ocp" --cache build/cache
-    bloath replay "$src" "$target" "$out.ocp"
+      --out "$out.okp" --cache build/cache
+    bloath replay "$src" "$target" "$out.okp"
     bloath prove "$src" "$target" --cache build/cache --budget 0
   done
 )
@@ -721,7 +723,7 @@ apply. The printer checks that the template signatures round-trip and
 refuses goals that cannot be printed in full.
 
 Only the proof tables are taken from the attachment. The consumer builds
-the entire `.ocs` and checks every proof in the `.ocp` from scratch, then
+the entire `.oks` and checks every proof in the `.okp` from scratch, then
 confirms the admission witness in Blood's evaluator. Keep the two files together for
 source Replay. The `entry_` and `live_` labels each bind half the subject
 digest, which covers the compiler image. Regenerate the template after
@@ -734,19 +736,19 @@ includes explicit attachments with the labels for its bundled executable.
 ## Checking a standalone certificate
 
 ```sh
-bloath proof certify math/sorting.proof --out build/sorting.ocp
-bloath proof export math/sorting.proof --out build/sorting.ocs
-bloath proof replay math/sorting.proof build/sorting.ocp
-bloath proof replay build/sorting.ocs build/sorting.ocp --json
+bloath proof certify math/sorting.proof --out build/sorting.okp
+bloath proof export math/sorting.proof --out build/sorting.oks
+bloath proof replay math/sorting.proof build/sorting.okp
+bloath proof replay build/sorting.oks build/sorting.okp --json
 ```
 
 The consumer chooses the statements and definitions. Review the `.proof`
-source and imports or obtain the `.ocs` specification from a trusted source.
+source and imports or obtain the `.oks` specification from a trusted source.
 Checking against `.proof` source skips theorem bodies; they can be replaced by `;`.
-`check`, `export` and `certify` require actual bodies. Checking against `.ocs` uses
+`check`, `export` and `certify` require actual bodies. Checking against `.oks` uses
 only that file, the certificate and the checker. A digest identifies the
 exact ordered statement graphs, including names and definitions. A checksum
-detects corruption. The [kernel](../kernel/RULES.md#ordered-modules) checks
+detects corruption. The [kernel](../kernel/RULES.md) checks
 every term even if both digests match.
 
 For example, run `proof certify` on the completed `next_right` from the tutorial. Then
@@ -770,11 +772,15 @@ at the first unsolved obligation.
 ## Inspect proof costs
 
 ```sh
-bloath proof check math/addition.proof --costs
-bloath proof check math/combined.proof --dag --costs --json > build/costs.json
+bloath proof bench math/addition.proof
+bloath proof bench math/combined.proof --json > build/costs.json
 ```
 
-Use `--costs` with `proof` commands, `oath`, `prove`, `replay` or `equiv`.
+`proof bench --json` reports `modules`, `declarations`, `rows`, `ticks`
+and byte counts. Its `benchmark` object gives timings, memory usage and
+fuel for elaboration, checking and replay.
+
+For linked checks, use `--costs` with `oath`, `prove`, `replay` or `equiv`.
 `--dump-obligations` only prints a template, so it cannot be combined with
 `--costs`. With `--json`, the optional `costs` object has two parts:
 
@@ -783,9 +789,7 @@ Use `--costs` with `proof` commands, `oath`, `prove`, `replay` or `equiv`.
   checked tables. Each declaration includes its name and `statement_nodes`,
   `definition_nodes` and `proof_nodes`. For a successful `oath` the graph
   is the specification. An OCV1 violation has no proof tables to profile.
-- `elaboration` is an array of passes. `source` includes bodies;
-  `statements` skips theorem bodies in `.proof` sources. Standalone Check against
-  `.ocs` or `.ogs` has an empty array. Linked checks label the passes
+- `elaboration` is an array of passes. Linked checks label the passes
   they actually run: `specification`, `attachment`, `callee`, with `left `
   or `right ` prefixes for comparisons. Source Replay can still elaborate
   the specification. Source module names identify files or reserved roles
@@ -923,9 +927,9 @@ mismatch with fuel left.
 
 ## Boundaries of the proof language
 
-See the [intentional omissions](../kernel/RULES.md#intended-scope) for
+See the [intentional omissions](../kernel/RULES.md) for
 universe levels, equality and inductive families. A `proof` command checks
 the chosen mathematical definitions and statements. For a Blood function,
 use `prove` or `replay` to [derive the statements from linked BIR](BRIDGE.md).
-Both routes use the same `oath.core` rules. Giving two definitions the same
+Both routes use the same `oath_kernel` rules. Giving two definitions the same
 name cannot establish that they behave alike.

@@ -36,6 +36,7 @@ struct Project {
     rt_prefix: str
     cc_path: str
     cc: blood.emit.CcIdentity
+    knobs: blood.drive_core.BuildKnobs = blood.drive_core.BuildKnobs {}
     explain: bool
     compare: bool
     translation: bool = false
@@ -434,7 +435,7 @@ priv fn resolve_project(mut inv: blood.drive.CliInvocation, work: str, store: st
     inv.cmd = .Build { entry: name.clone(), out: dest.clone(), target: pt.triple(), dev, kind,
                        rt_prefix: rt_prefix.clone(), lto, pgo, opt }
     Project { root, work: work.clone(), entry: name, selection, roots, local_std, out: dest, destination, manifest, target: pt, kind, purpose,
-              rt_prefix, cc_path, cc, explain, compare, translation }
+              rt_prefix, cc_path, cc, knobs, explain, compare, translation }
 }
 
 priv fn Project.checkout(pr: Project, inv: blood.drive.CliInvocation, mut tool: Compiler)
@@ -498,8 +499,7 @@ priv fn glue_labels(mut read: QueryRead, prog: blood.query.ClosedBundle, mut inp
             if item.id == id && item.failure is .Some { return }
         }
     }
-    let names = blood.drive.prof_nominal_defs_from_session(mut read.cs,prog)
-    let labels = blood.drive.prof_nominal_by_key(names,prog) ?? fail Problem { why: "cannot name build layouts" }
+    let labels = nominal_labels_by_key(mut read.cs,prog) ?? fail Problem { why: "cannot name build layouts" }
     for id in prog.nominal_order {
         if labels.get_cloned(id) is .Some(label) && label != "" { inp.table.nominal_labels.push((id,label)) }
     }
@@ -582,8 +582,9 @@ fn Project.compile_project(pr: Project, inv: blood.drive.CliInvocation, mut tool
     let units = place_definitions(plan,move cold,mut edits)?
     builds.push(compile_objects(pr.work,units,pr.cc_path,pr.cc,pr.purpose)?)
     if pr.purpose is .Release && pr.kind is .Executable {
-        let cfg = blood.emit.EmitConfig { purpose: pr.purpose, emitter, cc: pr.cc.clone(), cc_path: pr.cc_path.clone() }
-        let stage = try { blood.emit.stage_ids_object(prog,cfg,pr.work)? } catch { e => fail emission_problem(e) }
+        let stage = try {
+            blood.emit.stage_ids_object(prog,pr.kind,pr.cc_path,pr.work,emitter,.None,.ReadOnly,.None,pr.knobs)?
+        } catch { e => fail emission_problem(e) }
         if stage is .Some((path,_)) {
             if edits.len() != 0 { fail Problem { why: "cannot publish edited compiler stage identities" } }
             let raw = std.sys.Fs.read_regular_bounded(path,64*1024*1024) ?? fail Problem { why: "missing compiler stage record" }

@@ -180,7 +180,7 @@ priv fn compile_objects(dir: str, units: Vec<str>, cc_path: str, cc: blood.emit.
     let seen = Set.new<str>()
     if !(cc.backend is .Clang) { fail bad }
     let level = blood.emit.emit_backing_spec_from_cc(cc,purpose,false).opt_level
-    // Blood 0.0.28's size tiers key the original shard with the version
+    // Blood 0.0.29's size tiers key the original shard with the version
     // of emit_ir_with_size_attr. This changes ordering in ThinLTO.
     let identity = cc.clone()
     if blood.emit.libllvm_level_is_size(level) { identity.version.push(" s6") }
@@ -193,7 +193,7 @@ priv fn compile_objects(dir: str, units: Vec<str>, cc_path: str, cc: blood.emit.
         // ThinLTO uses object names when ordering thread-local storage.
         // Recreate Blood's names in this empty, private directory. No
         // lookup, receipt or write goes to the compiler's object cache.
-        let key = compiler.derive_key("blood.unit.obj.v6",identity,digest)
+        let key = compiler.derive_key("blood.unit.obj.v7",identity,digest)
         let obj = blood.emit.blob_path(dir,.Obj,blood.Hash.of_def(key))
         if !seen.insert(obj.clone()) { fail bad }
         std.sys.Fs.write_atomic("$dir/$src",ir) ?? fail bad

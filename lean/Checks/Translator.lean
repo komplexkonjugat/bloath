@@ -31,6 +31,18 @@ def squareBytes : List Nat → List Nat
 
 open Oath.BIR Oath.Term
 
+-- Runtime changes can move the early DropSlot in memory.buffers. Its
+-- ownership annotation and operand must both name slot 3 before mutation.
+def bufferDropOffsets (wire : List Nat) (m : Generic.V31.Module) : IO (Nat × Nat) := do
+  let some i := Generic.fetch m.image.code ⟨m.entry,2,0⟩
+    | throw (IO.userError "buffers: missing early drop")
+  let owner := i.stop - 8
+  let slot := i.stop - 1
+  unless i.action == .drop 3 && i.first ≤ owner &&
+      wire[owner]? == some 3 && wire[slot]? == some 3 do
+    throw (IO.userError "buffers: expected drop of slot 3")
+  return (owner,slot)
+
 def million := [false,false,false,false,false,false,true,false,false,true,
                 false,false,false,false,true,false,true,true,true,true]
 

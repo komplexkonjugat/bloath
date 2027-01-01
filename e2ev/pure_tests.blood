@@ -1,6 +1,6 @@
 namespace e2ev
 
-// Exact value_size release subject and exported body, Blood 0.0.28.
+// Exact value_size release subject and exported body, Blood 0.0.29.
 // The VM cannot spawn the compiler. Native tests rebuild the entire pair.
 priv fn fixture_hex(parts: [str]) -> Vec<u8> {
     let bytes: Vec<u8> = []

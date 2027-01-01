@@ -52,15 +52,66 @@ priv fn measure(goal: oath.prover.Goal, forks: u64, steps: u64, nodes: u64)
     assert cost.fuel > 0 && cost.peak_nodes > 0
 }
 
+priv fn mux(mut c: oath.prover.Circuit, cond: u32, yes: u32, no: u32) -> u32 {
+    let id = c.inputs + 2 + c.gates.len().to_u32()
+    c.gates.push(oath.prover.Ite { cond, yes, no })
+    id
+}
+
+priv fn invert(mut c: oath.prover.Circuit, x: u32) -> u32 { mux(mut c, x, 0, 1) }
+
+priv fn xor_bit(mut c: oath.prover.Circuit, x: u32, y: u32) -> u32 {
+    let neg = invert(mut c, y)
+    mux(mut c, x, neg, y)
+}
+
+priv fn implies_self(n: u32) -> oath.prover.Goal {
+    let c = oath.prover.Circuit { inputs: n }
+    let x = 2u32
+    for i in 1..n.to_u64() {
+        let b = i.to_u32() + 2
+        let neg = invert(mut c, b)
+        x = mux(mut c, x, neg, b)
+    }
+    let safe = mux(mut c, x, x, 1)
+    oath.prover.Goal { circuit: c, safe, normal: x }
+}
+
+priv fn ripple_add(mut c: oath.prover.Circuit, x: [u32], y: [u32]) -> (Vec<u32>, u32) {
+    let carry = 0u32
+    let out: Vec<u32> = []
+    for i in 0..x.len() {
+        let diff = xor_bit(mut c, x[i], y[i])
+        out.push(xor_bit(mut c, diff, carry))
+        carry = mux(mut c, diff, carry, x[i])
+    }
+    (out, carry)
+}
+
+priv fn commutes(n: u32) -> oath.prover.Goal {
+    let c = oath.prover.Circuit { inputs: n * 2 }
+    let x: Vec<u32> = [i.to_u32() * 2 + 2 for i in 0..n.to_u64()]
+    let y: Vec<u32> = [i.to_u32() * 2 + 3 for i in 0..n.to_u64()]
+    let (xy, carry) = ripple_add(mut c, x.view_of(), y.view_of())
+    let (yx, _) = ripple_add(mut c, y.view_of(), x.view_of())
+    let unequal = 0u32
+    for i in 0..n.to_u64() {
+        let diff = xor_bit(mut c, xy[i], yx[i])
+        unequal = mux(mut c, unequal, 1, diff)
+    }
+    let safe = invert(mut c, unequal)
+    oath.prover.Goal { circuit: c, safe, normal: carry }
+}
+
 test "OBDD parity costs check through oath_kernel" {
-    measure(oath.prover.implies_self(1),1,3,353)?
-    measure(oath.prover.implies_self(2),4,10,461)?
-    measure(oath.prover.implies_self(3),9,18,574)?
-    measure(oath.prover.implies_self(4),16,28,719)?
-    measure(oath.prover.implies_self(5),25,40,896)?
+    measure(implies_self(1),1,3,353)?
+    measure(implies_self(2),4,10,461)?
+    measure(implies_self(3),9,18,574)?
+    measure(implies_self(4),16,28,719)?
+    measure(implies_self(5),25,40,896)?
 }
 
 test "OBDD addition costs check through oath_kernel" {
-    measure(oath.prover.commutes(1)?,7,24,657)?
-    measure(oath.prover.commutes(2)?,22,64,1129)?
+    measure(commutes(1),7,24,657)?
+    measure(commutes(2),22,64,1129)?
 }

@@ -57,8 +57,8 @@ cp release-examples/border/*.blood release-examples/border/*.proof "$d/"
 bloath prove "$d/edges.blood" --budget 0
 bloath pin "$d/edges.blood" --as tiles.frame --witness 5
 bloath goals "$d/frame.blood" tiles.frame
-bloath prove "$d/frame.blood" tiles.frame --budget 0 --out build/border.ogp --emit-bir
-bloath replay "$d/frame.blood" tiles.frame build/border.ogp
+bloath prove "$d/frame.blood" tiles.frame --budget 0 --out build/border.okp --emit-bir
+bloath replay "$d/frame.blood" tiles.frame build/border.okp
 ```
 
 The first `prove` discovers `@oath` and checks [the reference proof](../release-examples/border/edges.proof).
@@ -117,7 +117,7 @@ For read-only inspection or existing automation:
   unmarked Blood function. For `replay`, always
   give the candidate name and the certificate or counterexample.
 - `equiv LEFT FUNCTION RIGHT FUNCTION --expect-oath HASH` selects
-  the left function as the reference. Use `--replay FILE.ogp` to check
+  the left function as the reference. Use `--replay FILE.okp` to check
   the same comparison again. See the [prime example](PRIMES.md#pin-trial-division).
 - The reference and candidate must have the same single word parameter
   and word result in the [supported scalar subset](SUPPORT.md). The
@@ -199,8 +199,8 @@ policy=(--oath examples/oaths/double.oath --expect-oath "$approved")
 bloath prove "$src" demo.double "${policy[@]}" --dump-obligations
 bloath prove "$src" demo.double "${policy[@]}" \
   --proof examples/oaths/double.proof --budget 0 \
-  --out build/double.ogp --emit-bir --cache build/cache --json
-bloath replay "$src" demo.double build/double.ogp "${policy[@]}" --dump
+  --out build/double.okp --emit-bir --cache build/cache --json
+bloath replay "$src" demo.double build/double.okp "${policy[@]}" --dump
 bloath prove "$src" demo.double "${policy[@]}" --cache build/cache --budget 0
 ```
 
@@ -256,10 +256,10 @@ lemmas in imported modules. Only `entry` and `live` belong in the root.
 The [source and graph limits](PROOFS.md#modular-imports) still apply.
 
 `--proof` bypasses cache reads. This oath manifest requires a supplied proof.
-Keep the two output files, `.ogs` and `.ogp`, together. Replay needs
+Keep the `.oks` statement graph and `.okp` certificate together. Replay needs
 the Blood source, compiler and matching store, oath manifest, specification
 sources and approved oath hash. The producer's private sources can be
-removed. Standalone Check (`bloath proof replay build/double.ogs build/double.ogp --dag`)
+removed. Standalone Check (`bloath proof replay build/double.oks build/double.okp`)
 checks the supplied mathematics. Use `replay` to verify its connection
 to the selected program.
 
@@ -287,8 +287,8 @@ pin=cc44a48152cce702d7da3ddc7319bb6f4afea9ae60ab93fce8f6ae363eac6719
 opts=(--oath "$w/flag.oath" --expect-oath "$pin")
 bloath prove "$w/flag.blood" demo.flag "${opts[@]}" --dump-obligations
 bloath prove "$w/flag.blood" demo.flag "${opts[@]}" \
-  --proof build/flag/flag.proof --budget 0 --out build/flag.ogp
-bloath replay "$w/flag.blood" demo.flag build/flag.ogp "${opts[@]}"
+  --proof build/flag/flag.proof --budget 0 --out build/flag.okp
+bloath replay "$w/flag.blood" demo.flag build/flag.okp "${opts[@]}"
 ```
 
 The template spells out a width-dependent `NatElim` for each bitwise
@@ -319,8 +319,8 @@ loop=("$f/repeated.blood" demo.repeated)
 loop_policy=(--oath "$f/repeated.oath" --expect-oath "$approved")
 bloath prove "${loop[@]}" "${loop_policy[@]}" --dump-obligations
 bloath prove "${loop[@]}" "${loop_policy[@]}" --proof "$f/repeated.proof" \
-  --budget 0 --out build/repeated.ogp --emit-bir
-bloath replay "${loop[@]}" build/repeated.ogp "${loop_policy[@]}" --dump
+  --budget 0 --out build/repeated.okp --emit-bir
+bloath replay "${loop[@]}" build/repeated.okp "${loop_policy[@]}" --dump
 ```
 
 The printed template starts with `import spec` and `import loops`.
@@ -339,8 +339,8 @@ in the derivation. No loop fields are added to the oath manifest. For an
 in-domain wrong result, the [pointwise refutation](#refute-a-wrong-result)
 workflow works for loops too.
 
-For the packaged example, [Lean](../lean/LoopSemantics.lean) reconstructs
-the loop from `repeated.bir` and checks `repeated.ogs` and `repeated.ogp`.
+For the packaged example, [Lean](../lean/Oath/BIR/Generic/) reconstructs
+the loop from `repeated.bir` and checks `repeated.oks` and `repeated.okp`.
 It proves termination and the result `2*x` for every `x ≤ 1000000`,
 including `3 → 6`. Lean checks all private lemmas in the graph. The
 execution theorem requires no separate invariant or decreasing measure.
@@ -371,14 +371,14 @@ for name in bisect split; do
   recursive_policy=(--oath "$f/$name.oath" --expect-oath "$approved")
   bloath prove "${target[@]}" "${recursive_policy[@]}" --dump-obligations
   bloath prove "${target[@]}" "${recursive_policy[@]}" --proof "$f/$name.proof" \
-    --budget 0 --out "build/$name.ogp" --emit-bir
-  bloath replay "${target[@]}" "build/$name.ogp" "${recursive_policy[@]}"
+    --budget 0 --out "build/$name.okp" --emit-bir
+  bloath replay "${target[@]}" "build/$name.okp" "${recursive_policy[@]}"
 done
 compare=(equiv "$f/bisect.blood" demo.bisect "$f/split.blood" demo.split
          --oath "$f/bisect.oath" --right-oath "$f/split.oath" --expect-oath "$approved")
-bloath "${compare[@]}" --left-proof build/bisect.ogp --right-proof build/split.ogp \
-  --budget 0 --out build/bisect-split.ogp
-bloath "${compare[@]}" --replay build/bisect-split.ogp
+bloath "${compare[@]}" --left-proof build/bisect.okp --right-proof build/split.okp \
+  --budget 0 --out build/bisect-split.okp
+bloath "${compare[@]}" --replay build/bisect-split.okp
 ```
 
 In the [reconstructed obligations](BRIDGE.md#direct-recursion), `k`
@@ -392,7 +392,7 @@ Neither the measure nor intermediate lemmas appear in the oath manifest.
 
 The combined graph has 11 modules. Its final imports `[1,2,3,7,9]`
 select the specification, loop and recursion libraries, and the two
-ordered roots. [Lean](../lean/CallSemantics.lean) checks this graph
+ordered roots. [Lean](../lean/Oath/BIR/Generic/) checks this graph
 against both linked envelopes and proves the common result on the
 whole domain.
 
@@ -409,21 +409,21 @@ approved=ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3
 compare=(equiv "$f/repeated.blood" demo.repeated "$f/double.blood" demo.double
          --oath "$f/repeated.oath" --right-oath "$f/double.oath" --expect-oath "$approved")
 bloath "${compare[@]}" --left-proof "$f/repeated.proof" --right-proof "$f/double.proof" \
-  --budget 0 --out build/equiv.ogp --cache build/cache --dump
-bloath "${compare[@]}" --replay build/equiv.ogp
+  --budget 0 --out build/equiv.okp --cache build/cache --dump
+bloath "${compare[@]}" --replay build/equiv.okp
 bloath "${compare[@]}" --cache build/cache --budget 0 --json
-bloath proof replay build/equiv.ogs build/equiv.ogp --dag
+bloath proof replay build/equiv.oks build/equiv.okp
 ```
 
-Each `--left-proof` or `--right-proof` may also name a linked `.ogp`
-with its sibling `.ogs`. For example, after running both individual
+Each `--left-proof` or `--right-proof` may also name a linked `.okp`
+with its sibling `.oks`. For example, after running both individual
 proofs above:
 
 ```bash
-bloath "${compare[@]}" --left-proof build/repeated.ogp --right-proof build/double.ogp \
-  --budget 0 --out build/composed.ogp
-cmp build/equiv.ogs build/composed.ogs
-cmp build/equiv.ogp build/composed.ogp
+bloath "${compare[@]}" --left-proof build/repeated.okp --right-proof build/double.okp \
+  --budget 0 --out build/composed.okp
+cmp build/equiv.oks build/composed.oks
+cmp build/equiv.okp build/composed.okp
 ```
 
 Both oath manifests must match `--expect-oath` and select the same
@@ -465,10 +465,11 @@ equality, then check every reachable declaration from the fixed
 signature. Blood's evaluator must also confirm the admission witness on each
 side, here `3 → 6` and `5 → 10`. `--replay` needs only the combined
 pair, the consumer inputs and a matching verifier installation. Missing
-or stale certificates yield `UNKNOWN`. Standalone `proof replay … --dag` and
-the [independent Lean reference checker](../lean/README.md#graph-replay) check the
-graph tables alone. Linking, loop translation and the evaluator checks
-remain separate from that mathematical judgment.
+or stale certificates yield `UNKNOWN`. Standalone `bloath proof replay`
+checks the graph against your chosen statements. The [independent Lean
+reference checker](../lean/README.md) can check the enclosed graph with
+`oath-replay build/equiv.okp`. Linking, loop translation and the evaluator
+checks remain separate from that mathematical judgment.
 
 The [independent execution proof](../lean/README.md#structured-loops-and-substitution)
 uses the ordered pair `repeated.bir`, `double.bir`, the combined graph
@@ -518,7 +519,7 @@ normal return there. The verifier requires the same trap kind, function
 and origin in the model and `blood.eval`. For a mismatch it requires
 agreement on a normal result and checks that this result differs from the
 proved expectation. Input and output widths and signedness must match.
-The [counterexample file](../kernel/RULES.md#scalar-oath-counterexamples) carries the
+The [counterexample file](../kernel/RULES.md) carries the
 pointwise graph and observation for replay.
 Use `--emit-bir` with `--out NAME.ocv` to also export the linked
 `Report` envelope. Both the [stride](PRIMES.md#the-wrong-stride) and
@@ -540,7 +541,7 @@ these identities in `--json`:
 | `oath_hash` | The oath hash covers the mode, model, ordered input and result types, numeric interpretation, required observations and transparent dependency closures of `D` and `S`. |
 | `implementation` | Selected target, reachable definitions and their text, platform, compiler image, store, BIR version and envelope digest, linking configuration and evaluator limit. |
 | `subject` | The binding of `oath_hash` and `implementation`, computed before elaborating a proof. |
-| `evidence_id` | Both identities, kind of evidence, concrete input, digests of the full `.ogs` and `.ogp`, and the `.ocv` digest for a refutation. |
+| `evidence_id` | Both identities, kind of evidence, concrete input, digests of the full `.oks` and `.okp`, and the `.ocv` digest for a refutation. |
 
 Each reachable definition is identified by its checked type and body,
 with local global references replaced by the corresponding declaration
@@ -564,14 +565,14 @@ each binding. Changing only the admission witness changes the required
 `live` obligation. The oath hash and implementation identity stay the
 same. Supply a fresh attachment to replace the stale cache entry.
 A different proof of the same obligations can change `evidence_id`.
-Different private lemmas can also change the `.ogs` digest.
+Different private lemmas can also change the `.oks` digest.
 
 ### Formats for an oath manifest and a Certificate
 
-Bloath 0.8.0 retains `oath-bir-v4` and the mathematical oath hash
+Bloath 0.9.0 retains `oath-bir-v4` and the mathematical oath hash
 scheme. A Blood reference includes its compiled BIR. Review and pin it
-again if the reference image changes. Both 0.7.6 and 0.8.0 use Blood
-0.0.28 and BIR v33.
+again if the reference image changes. Bloath 0.9.0 uses Blood
+0.0.29 and BIR v33.
 
 Use `bloath oath FILE.oath --json` to inspect `oath_hash`. Select the
 oath manifest with `--oath` and supply the reviewed oath hash with `--expect-oath`.

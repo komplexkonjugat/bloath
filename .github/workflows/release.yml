@@ -12,7 +12,7 @@ defaults:
     shell: bash
 
 env:
-  BLOOD_VERSION: "0.0.28"
+  BLOOD_VERSION: "0.0.29"
 
 jobs:
   build:
@@ -52,7 +52,7 @@ jobs:
           cd "$RUNNER_TEMP" || exit 1
           curl --proto '=https' -fsSL --retry 3 --max-time 600 -o blood.tar.gz \
             "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/blood-$BLOOD_VERSION-linux-x86_64.tar.gz"
-          echo '6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b  blood.tar.gz' | sha256sum -c -
+          echo '9b79537d6096747979ea1d63d92a14aacd4a041ab8e1b4c6e8e74329ab421083  blood.tar.gz' | sha256sum -c -
           mkdir blood-toolchain
           tar -xzf blood.tar.gz -C blood-toolchain
           echo "$RUNNER_TEMP/blood-toolchain" >> "$GITHUB_PATH"
@@ -141,7 +141,7 @@ jobs:
           cd "$RUNNER_TEMP" || exit 1
           curl --proto '=https' -fsSL --retry 3 --max-time 600 -o blood.tar.gz \
             "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/blood-$BLOOD_VERSION-linux-x86_64.tar.gz"
-          echo '6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b  blood.tar.gz' | sha256sum -c -
+          echo '9b79537d6096747979ea1d63d92a14aacd4a041ab8e1b4c6e8e74329ab421083  blood.tar.gz' | sha256sum -c -
           mkdir blood-toolchain
           tar -xzf blood.tar.gz -C blood-toolchain
           echo "$RUNNER_TEMP/blood-toolchain" >> "$GITHUB_PATH"

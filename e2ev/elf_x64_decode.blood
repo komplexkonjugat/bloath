@@ -253,9 +253,11 @@ priv fn relocations(d: [u8], mut img: Image) fails { Refusal } {
             if !bitmap || ((word >> (k + 1)) & 1) != 0 {
                 let va = next + 8 * k
                 let valid = false
-                for name in [".init_array", ".fini_array", ".data"] {
-                    let dest = section(img, name)?
-                    if dest.kind != 8 && contains(dest.va, dest.size, va, 8) && mapped(img, dest, 6) { valid = true }
+                for i in 0..img.names.len() {
+                    if img.names[i] is ".init_array" | ".fini_array" | ".data" | ".data.rel.ro" {
+                        let dest = img.sections[i]
+                        if dest.kind != 8 && contains(dest.va, dest.size, va, 8) && mapped(img, dest, 6) { valid = true }
+                    }
                 }
                 elf_check(d, at, valid, "RELR destination")?
                 mark_relocation(d, mut img, at, va)?

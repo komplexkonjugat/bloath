@@ -65,7 +65,7 @@ private def freeze (s : Sample) : IO Frozen := do
   let b := (← unhex bir).data.toList.map UInt8.toNat
   let pair : GroundGate.Pair := ⟨b,b,[]⟩
   let leaf : GroundGate.Leaf := ⟨raw s.name,raw "identity",s.dir ++ "." ++ s.name,pair,pair⟩
-  let k : Key := ⟨GroundGate.wasm,contract,raw "Blood 0.0.28",files,[s.name],[leaf]⟩
+  let k : Key := ⟨GroundGate.wasm,contract,raw "Blood 0.0.29",files,[s.name],[leaf]⟩
   let bs := (← unhex first).data.toList.map UInt8.toNat
   let base : Baseline := match s.name with
     | "branch" => ⟨bs,806706101,raw "__blood_last_trap_ptr",1050312,.memory {owner := 1}⟩

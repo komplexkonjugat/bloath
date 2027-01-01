@@ -4,7 +4,7 @@ For Linux x86-64, verify the release archive against a checksum you trust
 before extracting it:
 
 ```sh
-archive=bloath-0.9.0-blood-0.0.28-x86_64-unknown-linux-gnu.tar.gz
+archive=bloath-0.9.0-blood-0.0.29-x86_64-unknown-linux-gnu.tar.gz
 sha256sum -c "$archive.sha256" || exit 1
 tar -xzf "$archive" || exit 1
 cd bloath
@@ -14,7 +14,7 @@ Run the following checks from that directory. Keep the executable with
 `bin/std-store-oath` and unset `BLOOD_STD_STORE` so it uses the bundled
 library. The archive contains everything needed for standalone Certificate
 Check and source Replay. `--version --json` should report Bloath `0.9.0`, Blood
-`0.0.28` (revision `c3b7430d145ebedb7248e0b92a86780d14c8c211`) and BIR
+`0.0.29` (revision `e81cbcb1b714fe58b5f7105029795fb684385674`) and BIR
 version `33`. Regenerate linked Certificates, Counterexamples and caches
 when changing compiler images. When upgrading from a pre-v33 compiler,
 review and pin Blood references again. Use `oath`, `--oath`, `--right-oath`
@@ -30,45 +30,43 @@ oath hashes to reproduce the bundled reports without writing a lock.
 Run the shell examples in order. File utilities such as `cmp` and
 `sha256sum` are used for comparisons. To isolate one source Replay
 from system tools, run `env -i PATH="$PWD/bin" bloath replay examples
-example.midpoint proofs/midpoint.ocp --json`. The examples create files in the
+example.midpoint proofs/midpoint.okp --json`. The examples create files in the
 extracted directory and leave the bundled copies in `proofs/` intact.
 
 ```sh
 unset BLOOD_STD_STORE
 sha256sum -c proofs/SHA256SUMS proofs/LINKED.sha256 proofs/GRAPHS.sha256
 bin/bloath --version --json
-bin/bloath replay examples example.midpoint proofs/midpoint.ocp --dump
-bin/bloath replay examples example.midpoint_u32 proofs/midpoint_u32.ocp --dump
-bin/bloath replay examples example.first proofs/first.ocp --dump
-bin/bloath replay examples/remaining.blood demo.remaining proofs/remaining.ocp --dump
-bin/bloath replay examples/countdown.blood demo.countdown proofs/countdown.ocp --dump
-bin/bloath replay examples/recede.blood demo.recede proofs/recede.ocp --dump
+bin/bloath replay examples example.midpoint proofs/midpoint.okp --dump
+bin/bloath replay examples example.midpoint_u32 proofs/midpoint_u32.okp --dump
+bin/bloath replay examples example.first proofs/first.okp --dump
+bin/bloath replay examples/remaining.blood demo.remaining proofs/remaining.okp --dump
+bin/bloath replay examples/countdown.blood demo.countdown proofs/countdown.okp --dump
+bin/bloath replay examples/recede.blood demo.recede proofs/recede.okp --dump
 approved=ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3
-bin/bloath replay examples/oaths/double.blood demo.double proofs/double.ogp \
+bin/bloath replay examples/oaths/double.blood demo.double proofs/double.okp \
   --oath examples/oaths/double.oath --expect-oath "$approved" --dump
-bin/bloath replay examples/oaths/repeated.blood demo.repeated proofs/repeated.ogp \
+bin/bloath replay examples/oaths/repeated.blood demo.repeated proofs/repeated.okp \
   --oath examples/oaths/repeated.oath --expect-oath "$approved" --dump
 bin/bloath equiv examples/oaths/repeated.blood demo.repeated examples/oaths/double.blood demo.double \
   --oath examples/oaths/repeated.oath --right-oath examples/oaths/double.oath \
-  --expect-oath "$approved" --replay proofs/equiv.ogp --dump
+  --expect-oath "$approved" --replay proofs/equiv.okp --dump
 for name in bisect split; do
-  bin/bloath replay "examples/oaths/$name.blood" "demo.$name" "proofs/$name.ogp" \
+  bin/bloath replay "examples/oaths/$name.blood" "demo.$name" "proofs/$name.okp" \
     --oath "examples/oaths/$name.oath" --expect-oath "$approved" --dump
 done
 bin/bloath equiv examples/oaths/bisect.blood demo.bisect examples/oaths/split.blood demo.split \
   --oath examples/oaths/bisect.oath --right-oath examples/oaths/split.oath \
-  --expect-oath "$approved" --replay proofs/bisect-split.ogp --dump
+  --expect-oath "$approved" --replay proofs/bisect-split.okp --dump
 bin/bloath proof check math/foundations.proof
-bin/bloath proof replay math/index.proof proofs/index.ocp
-bin/bloath proof replay proofs/index.ocs proofs/index.ocp --json
-bin/bloath proof replay math/combined.proof proofs/combined.ogp --dag
-bin/bloath proof replay proofs/combined.ogs proofs/combined.ogp --dag --json
-bin/bloath proof replay proofs/compute.ogs proofs/compute.ogp --dag
-bin/bloath proof replay proofs/transfer.ogs proofs/transfer.ogp --dag
-bin/bloath proof replay proofs/views.ogs proofs/views.ogp --dag
-bin/bloath proof replay proofs/primes.ogs proofs/primes.ogp --dag
-bin/bloath proof replay proofs/words.ogs proofs/words.ogp --dag
-bin/bloath proof replay proofs/equiv.ogs proofs/equiv.ogp --dag
+bin/bloath proof replay math/index.proof proofs/index.okp
+bin/bloath proof replay proofs/index.pin proofs/index.okp --json
+bin/bloath proof replay math/combined.proof proofs/combined.okp
+bin/bloath proof replay proofs/combined.pin proofs/combined.okp --json
+for name in compute transfer views primes words; do
+  bin/bloath proof replay "proofs/$name.pin" "proofs/$name.okp" || exit 1
+done
+bin/bloath proof replay proofs/equiv.oks proofs/equiv.okp
 ```
 
 The first six replays link the functions again and reconstruct their
@@ -141,9 +139,9 @@ p=examples/primes
 trial=63e995392ccd1247ef783df76576b928d1bf0313f48c26460f114960c9e3e1f4
 bin/bloath pin "$p/reference.blood" --hash-only --witness 6
 bin/bloath equiv "$p/reference.blood" direct.trial "$p/reference.blood" direct.trial \
-  --expect-oath "$trial" --witness 6 --replay proofs/direct-trial.ogp
+  --expect-oath "$trial" --witness 6 --replay proofs/direct-trial.okp
 bin/bloath equiv "$p/reference.blood" direct.trial "$p/packed.blood" demo.packed \
-  --expect-oath "$trial" --witness 6 --replay proofs/direct-packed.ogp
+  --expect-oath "$trial" --witness 6 --replay proofs/direct-packed.okp
 bin/bloath equiv "$p/reference.blood" direct.trial "$p/mask.blood" demo.mask \
   --expect-oath "$trial" --witness 6 --replay proofs/direct-mask.ocv && exit 1
 test "$?" -eq 1 || exit 1
@@ -156,8 +154,8 @@ representation (BIR).
 
 ```sh
 bin/bloath prove "$p/packed.blood" demo.packed --oath "$p/reference.blood" \
-  --expect-oath "$trial" --witness 6 --budget 0 --out direct-packed.ogp --emit-bir
-for f in direct-packed.ogs direct-packed.ogp direct-packed.bir direct-packed.ref.bir; do
+  --expect-oath "$trial" --witness 6 --budget 0 --out direct-packed.okp --emit-bir
+for f in direct-packed.oks direct-packed.okp direct-packed.bir direct-packed.ref.bir; do
   cmp "$f" "proofs/$f" || exit 1
 done
 ```
@@ -168,7 +166,7 @@ The exported version uses `u32`. Review `release-examples/prime_count_reference.
 and its `requires n <= 10_000_000` contract. Check the pin, then Replay
 the reference proof, the optimized algorithm's proof and the proof for
 binary search on every represented slice and key. Repeat `--opt` for each
-distinct site in one batch (O1). The old `--opt-site` option is gone.
+distinct site in one batch (O1).
 Each JSON report below should
 match the bundled copy, with `optimization.o1` set to `validated` and
 `optimization.applied` set to `false`.
@@ -177,11 +175,11 @@ match the bundled copy, with `optimization.o1` set to `validated` and
 ref=release-examples/prime_count_reference.blood
 pin=3a5cc25d8439c4da2da87cf6cd76056cbc633755e25e594c0d053cf16485b362
 test "$(bin/bloath pin "$ref" --hash-only)" = "$pin" || exit 1
-bin/bloath replay "$ref" direct.prime_count_reference proofs/prime-reference.ogp \
+bin/bloath replay "$ref" direct.prime_count_reference proofs/prime-reference.okp \
   --oath "$ref" --expect-oath "$pin" --opt 0.6.2 --json > prime-reference.check
-bin/bloath replay release-examples/prime example.prime_count_efficient proofs/prime-count.ogp \
+bin/bloath replay release-examples/prime example.prime_count_efficient proofs/prime-count.okp \
   --oath "$ref" --expect-oath "$pin" --opt 0.8.13 --json > prime-count.check
-bin/bloath replay release-examples/search example.binary_search proofs/export-search.ogp \
+bin/bloath replay release-examples/search example.binary_search proofs/export-search.okp \
   --opt 0.3.6 --json > export-search.check
 for name in prime-reference prime-count export-search; do cmp "$name.check" "$name.json" || exit 1; done
 ```
@@ -218,19 +216,19 @@ The proof verdict controls the exit code. For a required build, also
 check `optimization.stage == "complete"`, `optimization.applied == true`
 and the expected target, symbol and output digest in `--json`.
 
-Additional bundled checks cover the search function in `examples` and
-two functions that return zero above 10,000,000 on a full `u32` domain:
+The plain search in `examples` has a totality proof. Only the marked
+export above requests an edit. Two more bundled checks cover functions
+that return zero above 10,000,000 on a full `u32` domain:
 
 ```sh
 guarded=cf41551b1372925bf366a60aa5f76fd9daf0642292f6b295a571f2b153d7b63f
-bin/bloath replay examples example.binary_search proofs/total.ogp \
-  --opt 0.3.6 --json > total.check
-bin/bloath replay "$p/guarded.blood" direct.guarded proofs/guarded-trial.ogp \
-  --oath "$p/guarded.blood" --expect-oath "$guarded" --witness 9 \
-  --opt 0.9.2 --json > guarded-trial.check
-bin/bloath replay release-examples/guarded example.prime_count proofs/guarded-packed.ogp \
-  --oath "$p/guarded.blood" --expect-oath "$guarded" --witness 9 \
-  --opt 0.18.17 --json > guarded-packed.check
+bin/bloath replay examples example.binary_search proofs/total.okp --json > total.check
+bin/bloath replay "$p/guarded.blood" direct.guarded proofs/guarded-trial.okp \
+  --reference "$p/guarded.blood" --expect-oath "$guarded" --witness 9 \
+  --explain-opt --opt 0.9.2 --json > guarded-trial.check
+bin/bloath replay release-examples/guarded example.prime_count proofs/guarded-packed.okp \
+  --reference "$p/guarded.blood" --expect-oath "$guarded" --witness 9 \
+  --explain-opt --opt 0.18.17 --json > guarded-packed.check
 for name in total guarded-trial guarded-packed; do cmp "$name.check" "$name.json" || exit 1; done
 ```
 
@@ -247,14 +245,14 @@ cannot authorize the full-domain substitution.
 p=examples/primes
 full=50f2ff71d46ba4babba4d3de760abe4215d2a88dea2b18613197bac6ebc23430
 million=78745bfe9442c28e1417a9d7f6e57cd5b08ee91e1b125de6bc498030ec08343b
-bin/bloath replay "$p/trial.blood" demo.trial proofs/trial.ogp \
+bin/bloath replay "$p/trial.blood" demo.trial proofs/trial.okp \
   --oath "$p/trial.oath" --expect-oath "$full"
-bin/bloath replay "$p/packed.blood" demo.packed proofs/packed.ogp \
+bin/bloath replay "$p/packed.blood" demo.packed proofs/packed.okp \
   --oath "$p/packed.oath" --expect-oath "$full"
 bin/bloath equiv "$p/trial.blood" demo.trial "$p/packed.blood" demo.packed \
   --oath "$p/trial.oath" --right-oath "$p/packed.oath" \
-  --expect-oath "$full" --replay proofs/trial-packed.ogp
-bin/bloath replay "$p/sieve.blood" demo.sieve proofs/sieve.ogp \
+  --expect-oath "$full" --replay proofs/trial-packed.okp
+bin/bloath replay "$p/sieve.blood" demo.sieve proofs/sieve.okp \
   --oath "$p/sieve.oath" --expect-oath "$million"
 bin/bloath replay "$p/mask.blood" demo.mask proofs/mask.ocv \
   --oath "$p/mask.oath" --expect-oath "$full" && exit 1
@@ -275,8 +273,8 @@ Rebuild the packed sieve certificate and compare it with the archived files:
 ```sh
 bin/bloath prove "$p/packed.blood" demo.packed --oath "$p/packed.oath" \
   --expect-oath "$full" --proof "$p/packed.proof" --budget 0 \
-  --out packed.ogp --emit-bir
-for f in packed.ogs packed.ogp packed.bir; do cmp "$f" "proofs/$f" || exit 1; done
+  --out packed.okp --emit-bir
+for f in packed.oks packed.okp packed.bir; do cmp "$f" "proofs/$f" || exit 1; done
 ```
 
 ## Search and compare immutable slices
@@ -287,27 +285,27 @@ the prefix `< key` or `≤ key` respectively on sorted inputs. Both
 terminate and return a position at most `xs.len` even on unsorted inputs,
 through length `2³²−1`. The two `equiv` replays check that changing the
 midpoint helper preserves the caller's result throughout that whole domain.
-Each comparison needs only its combined `.ogs` and `.ogp` pair.
+Each comparison needs only its combined `.oks` and `.okp` pair.
 
 ```sh
 s=examples/slices
-lower=5d5303db771ba803f3838d6caf732a8b542292f74e4b81808c5a531a2ca32d8a
-upper=ccdd741c5fe3bc8eb9502088804d674dee189f2bcc99dec465a17ef1e39d7577
-diff=a5df3ecd1c829b67dc0471a4427461602297671c116db162a6e53caca0abc10a
+lower=e2f97561d8973c6952f9a20692ecd5ca0c33c71eb5010f6ee27210aa027b186a
+upper=ca544049c2e974f3fc559341e556e00c30a035a77e95c250be79cf557eac3fc0
+diff=c001adb20b1ff99760ffd1dd9e62c77f3f16b05cb16c5654c4ddcca2c663dabe
 for side in lower upper; do
   if [ "$side" = lower ]; then target=binary_search; pin=$lower
   else target=upper_bound; pin=$upper; fi
   for suffix in '' _alt; do
     name=$side$suffix
-    bin/bloath replay examples "example.$target$suffix" "proofs/$name.ogp" \
+    bin/bloath replay examples "example.$target$suffix" "proofs/$name.okp" \
       --oath "$s/$name.oath" --expect-oath "$pin" --json > "$name.check" || exit 1
     cmp "$name.check" "$name.json" || exit 1
   done
   bin/bloath equiv examples "example.$target" examples "example.${target}_alt" \
     --oath "$s/$side.oath" --right-oath "$s/${side}_alt.oath" \
-    --expect-oath "$pin" --replay "proofs/${side}_swap.ogp" || exit 1
+    --expect-oath "$pin" --replay "proofs/${side}_swap.okp" || exit 1
 done
-bin/bloath replay examples example.first_diff proofs/first_diff.ogp \
+bin/bloath replay examples example.first_diff proofs/first_diff.okp \
   --oath "$s/first_diff.oath" --expect-oath "$diff"
 ```
 
@@ -335,9 +333,9 @@ To regenerate a search proof, supply the existing scalar certificate:
 
 ```sh
 bin/bloath prove examples example.binary_search --oath "$s/lower.oath" \
-  --expect-oath "$lower" --proof "$s/lower.proof" --callee-proof proofs/midpoint_u32.ocp \
-  --budget 0 --out lower.ogp --emit-bir
-for f in lower.ogs lower.ogp lower.bir; do cmp "$f" "proofs/$f" || exit 1; done
+  --expect-oath "$lower" --proof "$s/lower.proof" --callee-proof proofs/midpoint_u32.okp \
+  --budget 0 --out lower.okp --emit-bir
+for f in lower.oks lower.okp lower.bir; do cmp "$f" "proofs/$f" || exit 1; done
 ```
 
 ## Try a short attachment
@@ -350,11 +348,11 @@ It adds `costs.checking` and `costs.elaboration` to JSON reports.
 
 ```sh
 s=examples/slices
-diff=a5df3ecd1c829b67dc0471a4427461602297671c116db162a6e53caca0abc10a
+diff=c001adb20b1ff99760ffd1dd9e62c77f3f16b05cb16c5654c4ddcca2c663dabe
 bin/bloath prove examples example.first_diff --oath "$s/first_diff.oath" \
   --expect-oath "$diff" --proof "$s/first_diff_short.proof" --budget 0 \
-  --out first_diff.ogp --costs --json > first_diff.costs.json
-for f in first_diff.ogs first_diff.ogp; do cmp "$f" "proofs/$f" || exit 1; done
+  --out first_diff.okp --costs --json > first_diff.costs.json
+for f in first_diff.oks first_diff.okp; do cmp "$f" "proofs/$f" || exit 1; done
 ```
 
 The archive also includes a source exercise. Review `tally.proof`:
@@ -362,11 +360,11 @@ The archive also includes a source exercise. Review `tally.proof`:
 through length `2³²−1`. Generate its pair locally:
 
 ```sh
-count=cc04f940b0e87f9d2578962b0c13e5157ead280836235a5e8912e34d66d271d8
+count=7a8258e0a9b111db0fd5d595e34868de49f19aafd1c4086604ad71e54cccf402
 bin/bloath prove "$s/count_lt.blood" audit.count_lt --oath "$s/count_lt.oath" \
   --expect-oath "$count" --proof "$s/count_lt_short.proof" --budget 0 \
-  --out count_lt.ogp --costs --json > count_lt.costs.json
-bin/bloath replay "$s/count_lt.blood" audit.count_lt count_lt.ogp \
+  --out count_lt.okp --costs --json > count_lt.costs.json
+bin/bloath replay "$s/count_lt.blood" audit.count_lt count_lt.okp \
   --oath "$s/count_lt.oath" --expect-oath "$count"
 ```
 
@@ -390,45 +388,45 @@ To rebuild the other eight scalar certificates with BIR companions and
 compose both comparisons:
 
 ```sh
-bin/bloath prove examples example.midpoint_u32 --out midpoint_u32.ocp --emit-bir
+bin/bloath prove examples example.midpoint_u32 --out midpoint_u32.okp --emit-bir
 bin/bloath prove examples/remaining.blood demo.remaining \
-  --proof examples/remaining.proof --budget 0 --out remaining.ocp --emit-bir
+  --proof examples/remaining.proof --budget 0 --out remaining.okp --emit-bir
 bin/bloath prove examples/countdown.blood demo.countdown \
-  --proof examples/countdown.proof --budget 0 --out countdown.ocp --emit-bir
+  --proof examples/countdown.proof --budget 0 --out countdown.okp --emit-bir
 bin/bloath prove examples/recede.blood demo.recede \
-  --proof examples/recede.proof --budget 0 --out recede.ocp --emit-bir
+  --proof examples/recede.proof --budget 0 --out recede.okp --emit-bir
 approved=ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3
 bin/bloath prove examples/oaths/double.blood demo.double \
   --oath examples/oaths/double.oath --expect-oath "$approved" \
-  --proof examples/oaths/double.proof --budget 0 --out double.ogp --emit-bir
+  --proof examples/oaths/double.proof --budget 0 --out double.okp --emit-bir
 bin/bloath prove examples/oaths/repeated.blood demo.repeated \
   --oath examples/oaths/repeated.oath --expect-oath "$approved" \
-  --proof examples/oaths/repeated.proof --budget 0 --out repeated.ogp --emit-bir
+  --proof examples/oaths/repeated.proof --budget 0 --out repeated.okp --emit-bir
 bin/bloath equiv examples/oaths/repeated.blood demo.repeated examples/oaths/double.blood demo.double \
   --oath examples/oaths/repeated.oath --right-oath examples/oaths/double.oath \
-  --expect-oath "$approved" --left-proof repeated.ogp --right-proof double.ogp \
-  --budget 0 --out equiv.ogp
+  --expect-oath "$approved" --left-proof repeated.okp --right-proof double.okp \
+  --budget 0 --out equiv.okp
 for name in bisect split; do
   bin/bloath prove "examples/oaths/$name.blood" "demo.$name" \
     --oath "examples/oaths/$name.oath" --expect-oath "$approved" \
-    --proof "examples/oaths/$name.proof" --budget 0 --out "$name.ogp" --emit-bir
+    --proof "examples/oaths/$name.proof" --budget 0 --out "$name.okp" --emit-bir
 done
 bin/bloath equiv examples/oaths/bisect.blood demo.bisect examples/oaths/split.blood demo.split \
   --oath examples/oaths/bisect.oath --right-oath examples/oaths/split.oath \
-  --expect-oath "$approved" --left-proof bisect.ogp --right-proof split.ogp \
-  --budget 0 --out bisect-split.ogp
-for f in midpoint_u32.ocs midpoint_u32.ocp midpoint_u32.bir \
-         remaining.ocs remaining.ocp remaining.bir countdown.ocs countdown.ocp countdown.bir \
-         recede.ocs recede.ocp recede.bir bisect.ogs bisect.ogp bisect.bir \
-         split.ogs split.ogp split.bir bisect-split.ogs bisect-split.ogp \
-         double.ogs double.ogp double.bir repeated.ogs repeated.ogp repeated.bir equiv.ogs equiv.ogp; do
-  cmp "$f" "proofs/$f" || exit 1
+  --expect-oath "$approved" --left-proof bisect.okp --right-proof split.okp \
+  --budget 0 --out bisect-split.okp
+for name in midpoint_u32 remaining countdown recede bisect split double repeated; do
+  cmp "$name.bir" "proofs/$name.bir" || exit 1
+done
+for name in midpoint_u32 remaining countdown recede bisect split double repeated bisect-split equiv; do
+  cmp "$name.oks" "proofs/$name.oks" || exit 1
+  cmp "$name.okp" "proofs/$name.okp" || exit 1
 done
 ```
 
 ## Independent checks
 
-The default release archive `bloath-0.9.0-blood-0.0.28-x86_64-unknown-linux-gnu.tar.gz`
+The default release archive `bloath-0.9.0-blood-0.0.29-x86_64-unknown-linux-gnu.tar.gz`
 is pure Blood and ships `bin/bloath` and `bin/bloath-e2ev` with no Lean
 dependency. Verify `bin/bloath-e2ev` runs offline without host tools:
 
@@ -438,36 +436,31 @@ env -i PATH=/nonexistent bin/bloath-e2ev
 
 It prints `usage: e2ev ...` and exits 2. For optional independent Lean
 cross-checking, download the separate
-`bloath-lean-0.9.0-blood-0.0.28-x86_64-unknown-linux-gnu.tar.gz` archive
+`bloath-lean-0.9.0-blood-0.0.29-x86_64-unknown-linux-gnu.tar.gz` archive
 (containing `bin/oath-replay`, `LICENSE` and `README.md`), verify its
 `.sha256` file and extract it beside `bloath/`. Then check the combined
 proof without installing Lean:
 
 ```sh
-env -i PATH=/nonexistent ../bloath-lean/bin/oath-replay --dag proofs/combined.ogs proofs/combined.ogp
+env -i PATH=/nonexistent ../bloath-lean/bin/oath-replay proofs/combined.okp
 ```
 
-`--emit-bir` writes the linked v33 envelope beside an `.ocp`, `.ogp`
-or `.ocv`. Direct comparisons also save `.ref.bir`. Blood
-relinks the source on Replay. The separate Lean project checks the 38
-exported BIR files against independently selected specifications, including
-the ordered comparisons, both kinds of prime oath, the all-input search
-and all seven Counterexamples. Running the full suite needs the matching
-source checkout and its pinned Lean toolchain, separate from the archive.
-From `lean/`:
+This checks the graph enclosed in the certificate. To bind it to a
+reviewed pin, also run `bin/bloath proof replay proofs/combined.pin proofs/combined.okp`.
+
+`--emit-bir` writes the linked v33 envelope beside an `.okp` or `.ocv`.
+Direct comparisons also save `.ref.bir`. Blood relinks the source on
+Replay. The independent verification suite needs the matching source
+checkout and pinned Lean toolchain. From `lean/`:
 
 ```sh
-lean --run Verify.lean --external /path/to/bloath/proofs
+lean --run Verify.lean --external /path/to/bloath/proofs /path/to/bloath/bin/bloath
 ```
 
 This builds the independent Lean reference checker (`oath-replay`) and
-the pure Lean `oath-inventory`, runs standalone Checks and validates BIR. Lean and
-`nanoda` check the independent soundness proofs, translator refusals and
-small kernel examples.
-Add `--full-artifacts` before the proof directory for the slower kernel
-reductions of selected artifacts, including the eight scalar execution
-proofs, the immutable library and eight literal bitwise controls. The
-prime and slice programs receive compiled validation in both modes.
+the pure Lean `oath-inventory`, runs standalone Checks and exercises
+live source links and selected BIR files from the archive. Lean and
+`nanoda` check the independent soundness proofs and refusal controls.
 `lean --run Verify.lean --comparator` is a separate clean run. It needs
 Linux sandbox support and checks 32 selected constructive statements with
 six kernels. See `lean/README.md` in the source checkout for prerequisites.
@@ -485,7 +478,7 @@ cross-checking:
 
 - **Ground replay mode (`bloath-e2ev --native-ground|--wasm-ground`, invoked
   by `bloath --require-translation`):** covers single-argument unsigned word
-  `compose` entries on `toolchain: "0.0.28"` (LLVM route for single-block
+  `compose` entries on `toolchain: "0.0.29"` (LLVM route for single-block
   32-bit safety entries such as `xorshift_next` on x86-64 and `run_start` on
   Wasm32; structural route for the three single-block-candidate reference
   ecosystem examples `varint_len`, `ilog`, `frame_samples`).
@@ -494,15 +487,17 @@ cross-checking:
   `value_size`, `frame_samples`, `slots_of`), `prime_count_efficient`,
   `tiles.frame`, and supported view (`is_gif`), record (`exit_code`), and
   optional-byte (`packed_nibble`) shapes on both x86-64 and Wasm32.
+  This mode validates Blood 0.0.29 LLVM cdylibs including supported
+  trapping contracts and their blame dispatcher, as well as Wasm modules.
   `value_size`, `slots_of`, and those view/record/optional-byte shapes are
   validated in direct mode, not in `--native-ground`/`--wasm-ground` ground
   replay.
-- **Optional `bloath-lean` (`OATH_REPLAY=.../bin/oath-replay`):** covers
-  multi-argument word-entry ground replay (`scalar`, `control`, `numeric`, and
-  Wasm `aggregate` profiles), independent Lean cross-checking of
-  `--native-ground`/`--wasm-ground`, and standalone Lean verification modes
-  (`--dag`, `--ocv`, `--bir`, `--direct`, `--total`, `--contract`,
-  `--safety-plan`).
+- **Optional `bloath-lean` (`OATH_REPLAY=.../bin/oath-replay`):** supports
+  multi-argument word entries (`scalar`, `control`, `numeric` and Wasm
+  `aggregate`). For Blood 0.0.29, `oath-replay --native-ground` validates
+  supported infallible LLVM cdylibs and the structural fallback. The new
+  thread-local storage layout and split trap dispatcher still need Lean
+  proofs. Use the default checker's direct mode for those trapping cdylibs.
 
 ```sh
 bin/bloath-e2ev --wasm-ground "$wasm_pin" "$wasm_bundle"
@@ -539,9 +534,10 @@ bin/bloath replay examples example.naive naive.ocv
 
 `refute` searches and deterministically shrinks a failing input. Blood's
 evaluator confirms the failure. No confirmed input gives `UNKNOWN`.
-The separate `oath-replay --ocv` mode (from the optional `bloath-lean` archive)
-checks the recorded point against an independently selected BIR file, binding
-and policy.
+For OCV1 scalar contract failures, the optional `bloath-lean` archive
+provides `oath-replay --ocv` with `--contract`. It checks the point
+against an independently selected BIR file, entry, platform and subject.
+Use `bin/bloath replay` for the OCV2 and OCV3 examples above.
 
 In `math/index.proof`, `lookup_build_index` states that a binary range
 lookup on a stable sorted index recovers every matching original record
@@ -552,20 +548,21 @@ For a concrete example see `math/examples.proof`. To inspect checking costs:
 bin/bloath proof bench math/index.proof
 ```
 
-`proofs/SHA256SUMS` covers the 18 mathematical specification (`.ocs`) and
-certificate (`.ocp`) pairs, including the arithmetic and iteration libraries.
+`proofs/SHA256SUMS` covers 18 mathematical kernel pin (`.pin`) and
+certificate (`.okp`) pairs, including the arithmetic and iteration libraries.
 The three `counter_*` modules prove that specific defective implementations
 fail their specifications. `math/rejected/append_length.proof` should
-fail checking with exit 1. `proofs/LINKED.sha256` covers six contract
-pairs, 25 linked graphs, seven `.ocv` files and 38 `.bir` files. The linked certificates
+fail checking with exit 1. `proofs/LINKED.sha256` covers 31 linked
+`.oks`/`.okp` pairs, seven `.ocv` files and 38 `.bir` files. The linked certificates
 bind this compiler image, store, sources and linked intermediate code.
 
-`proofs/GRAPHS.sha256` covers ten mathematical graph pairs (`.ogs`, `.ogp`):
+`proofs/GRAPHS.sha256` covers ten mathematical graph pairs (`.pin`, `.okp`):
 `unsigned`, `mergesort`, `index`, `examples`, `combined`, `compute`, `transfer`,
-`views`, `primes` and `words`. Use `--dag`
-for these pairs. The combined example imports both the search and execution
+`views`, `primes` and `words`. Three pairs (`unsigned`, `index` and
+`examples`) also appear in `proofs/SHA256SUMS`.
+The combined example imports both the search and execution
 libraries, including two distinct declarations each named `Run`, `Fits`
-and `done`. Check it with `bin/bloath proof bench math/combined.proof --dag`.
+and `done`. Check it with `bin/bloath proof bench math/combined.proof`.
 `math/compute.proof` checks the sum of the first million squares by
 induction, binary arithmetic and exact division. `math/transfer.proof`
 proves that transferring a counter one unit at a time terminates and
@@ -573,20 +570,21 @@ returns the same value as returning the input directly.
 `math/words.proof` proves bounds for fixed-width operations and shows that
 setting a bit leaves every other bit unchanged. Checking against `.proof`
 source reconstructs the ordered imports, obligations and definitions.
-Standalone Check needs an independently selected `.ogs`
-and checks every reachable module once, starting from the fixed signature.
+Standalone Check verifies every reachable module from the fixed signature.
 
 Review the definitions and theorems in the source you intend to rely on.
-`proof replay` with source skips theorem bodies. With an independently
-chosen `.ocs`, it needs just the executable, that file and the matching
-`.ocp`. The checksum list detects changed files; it cannot establish that
+`proof replay` with source skips theorem bodies. With a reviewed `.pin`,
+it compares the entire kernel pin, including the proposed terms, to the
+pin in the `.okp`. With a reviewed `.oks`, it checks the proof against
+the selected statements, definitions and imports. The checksum list
+detects changed files; it cannot establish that
 the theorems match your intent or that the executable is trustworthy.
 
-For example, `bin/bloath proof replay proofs/midpoint.ocs proofs/midpoint.ocp`
+For example, `bin/bloath proof replay proofs/midpoint.oks proofs/midpoint.okp`
 checks just the supplied core statements. Use `replay examples ...` above to
 also establish their binding to the selected function. Both routes check
-the whole module from scratch in `oath.core`. The same distinction applies
-to standalone `proof replay proofs/double.ogs proofs/double.ogp --dag` and
+the whole module from scratch in `oath_kernel`. The same distinction applies
+to standalone `bin/bloath proof replay proofs/double.oks proofs/double.okp` and
 Replay under a pinned oath. These source results depend on faithful lowering
 and translation of the linked intermediate code. A final-binary result
 requires the additional target check above. Both rely on the intended

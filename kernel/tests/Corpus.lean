@@ -7,7 +7,7 @@ import OathKernel.Dependent.Graph
    lake build OathKernel Oath.BIR.KernelWire
    lake env lean -s65536 --run ../kernel/tests/Corpus.lean /path/to/bloath
 
-   Use a Blood 0.0.28 installation with its sealed store and bridge files.
+   Use a Blood 0.0.29 installation with its sealed store and bridge files.
    The installed frontend supplies only the linked obligation templates.
    Build the producer and consumer from this checkout in a temporary workspace.
    OKS1 carries the separate elaborated syntax to Lean, never a verdict.
@@ -113,7 +113,7 @@ private def build (dir db : System.FilePath) : IO Unit := do
   IO.FS.createDir (dir / "driver")
   IO.FS.createDir (dir / "bin")
   IO.FS.writeFile (dir / "workspace.blood") r#"
-Workspace { toolchain: "0.0.28", members: ["kernel","proof","proofcli","driver"] }
+Workspace { toolchain: "0.0.29", members: ["kernel","proof","proofcli","driver"] }
 "#
   IO.FS.writeFile (dir / "driver/package.blood") r#"
 Package {

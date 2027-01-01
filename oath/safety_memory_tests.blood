@@ -109,7 +109,7 @@ test "IndexMax requires the absolute bound as well as a live length" provide {
         let linked = safety_image(original.view_of())?
         assert inferred_indices(original.view_of(),linked)? is .None
         assert (try export_safety_plan(linked,.None,SafetyReview { guard_free: true })) is .Err
-        // Blood 0.0.28 rejects a false maximum during stock verification.
+        // Blood 0.0.29 rejects a false maximum during stock verification.
         // Exercise the independent obligation even when that gate closes.
         let m = linked.wire.module
         let f = m.functions[site.frame].function

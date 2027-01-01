@@ -35,13 +35,13 @@ priv fn test_sources(root: str, example: str, source: str, mut cmd: std.sys.Comm
             std.sys.Fs.write_atomic(ref, std.sys.Fs.read("$source/../prime_count_reference.blood")?)?
             cmd.args = ["pin",ref,"--as","example.$symbol","--project",dir.clone(),"--witness","5"]
         } else {
-            let manifest = "Package { name: \"tiles\", toolchain: \"0.0.28\", ffi: Ffi { symbols: [\"frame\"] } }\n"
+            let manifest = "Package { name: \"tiles\", toolchain: \"0.0.29\", ffi: Ffi { symbols: [\"frame\"] } }\n"
             std.sys.Fs.write_atomic("$dir/package.blood",std.bytes.of_str(manifest))?
             cmd.args = ["pin","edges.blood","--as","tiles.frame","--witness","5"]
         }
         run_producer(cmd)?
     } else if symbol is "is_gif" | "packed_nibble" | "exit_code" | "run_start" | "xorshift_next" {
-        let manifest = "Package { name: \"example\", toolchain: \"0.0.28\", ffi: Ffi { symbols: [\"$symbol\"] } }\n"
+        let manifest = "Package { name: \"example\", toolchain: \"0.0.29\", ffi: Ffi { symbols: [\"$symbol\"] } }\n"
         std.sys.Fs.write_atomic("$dir/package.blood",std.bytes.of_str(manifest))?
         std.sys.Fs.write_atomic("$dir/$symbol.blood",std.sys.Fs.read("${test_root()}/e2ev/fixtures/$example.blood.txt")?)?
         if example != "exit_code" {

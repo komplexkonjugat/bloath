@@ -159,9 +159,10 @@ with `--out failure.ocv --emit-bir`:
   --point "$point_json" --contract
 ```
 
-The point is a JSON array in parameter order, with the consumer's subject
-digest. Legacy embedded-graph `OCV2`/`OCV3` formats were removed; the
-checker reconstructs the violation at the point without reopening Blood.
+Supply a JSON array in parameter order for `--point` and the consumer's
+subject digest for `--binding`. Lean reconstructs the violation on the
+selected BIR. Use [Blood source Replay](../docs/SUPPORT.md#replay-a-counterexample-in-lean)
+for `OCV2` and `OCV3`.
 
 ## Final-binary Replay
 
@@ -180,6 +181,11 @@ recomputed from the file. The result remains valid without the hint.
 `CHECKED` identifies the target mode, symbol, selected route and whether
 the run was fresh or cached. To bind the files to a current checkout
 and install them together, use [a required build](../docs/OPTIMIZATION.md#require-a-checked-translation).
+
+On Blood 0.0.29, `--native-ground` covers supported infallible LLVM
+cdylibs and the structural fallback. Lean does not yet validate the new
+thread-local storage layout and split dispatcher in trapping LLVM
+cdylibs. See [direct validation with `bloath-e2ev`](../docs/OFFLINE.md#check-a-delivered-binary).
 
 The [readers](Main.lean) check the exact directory contents. See
 [AcceptanceGates](Checks/AcceptanceGates.lean) for a producer that builds
@@ -229,9 +235,8 @@ binary search, we must still establish all three premises.
 | Individual certificates and counterexamples | Compiled `oath-replay` checks `OKP1`, raw `G 03`, Codec C/D, and `OKC1` certificates (expanding streams, checking `pinDigest`, and refusing nonzero residuals/masks), plus `OKS1`/`OKP1` ground replay bundles and `OCV1` counterexamples. |
 | Kernel smoke suite | `Refusal.lean` checks universal refusals and bounded BIR observations under a 3.5 GiB peak RSS gate. |
 
-All legacy per-artifact `OCS`/`OCP`/`OGS`/`OGP` replay scripts and the
-`--full-artifacts` flag have been removed. Universal soundness proofs do not
-depend on reducing large example tables.
+The universal soundness proofs are independent of the size of the
+example tables. Use `oath-replay CERT.okp` for an individual certificate.
 
 ## Reproduce the full comparison
 
@@ -325,7 +330,7 @@ dependencies) and `layout`. The [bridge](OathKernel/Dependent/Bridge.lean)
 constructively proves `OathKernel.Dependent.GraphDerivable g → _root_.Oath.GraphDerivable g`
 under `{propext, Quot.sound}` only, connecting `OathKernel.Dependent.replay`
 (backed solely by `OathKernel.GraphCheck.checkGraph`) to `Oath.GraphDerivable`.
-The [graph rules](../kernel/RULES.md#checked-imports) give a worked example.
+The [graph rules](../kernel/RULES.md) govern checked imports.
 
 - [Relocation](Oath/Relocation.lean) commutes with local renaming,
   substitution and instantiation. An `Embedding` requires each source
@@ -552,11 +557,11 @@ in nested updates makes that observation expensive.
 [`Scalar.Bounded.refuted`](Oath/BIR/Claims.lean) combines a checked
 pointwise graph, the specification interpretation and a validated
 machine observation. A trap needs an in-domain input; a wrong return
-also needs a proof of the expected answer. `Counting.point_refusal`
-applies to the wrong stride at 6 (3 expected, 4 observed) and wrong
-mask at 9 (4 expected, 5 observed). no positive graph accepted by the
-checker can validate those bytes under the respective oath. Legacy embedded-graph
-`OCV2`/`OCV3` formats were removed; `OCV1` contract counterexamples remain active.
+also needs a proof of the expected answer. `Counting.small_counts`
+proves that the counts at 6 and 9 are 3 and 4. Given the checked graph
+and a validated mismatch, `Counting.point_refusal` rules out a positive
+graph for those bytes under the same oath. Use [Blood source Replay](../docs/PRIMES.md)
+to reproduce the wrong stride and mask observations.
 
 ### Direct calls and recursion
 
@@ -862,12 +867,12 @@ changing a rule.
 
 | Blood | Lean | Agreement to check |
 | --- | --- | --- |
-| [terms](../kernel/core/terms.blood), [signature](../kernel/core/signature.blood) | [Syntax](Oath/Syntax.lean), [Module](Oath/Module.lean) | Tags in wire order, `True`/`False` called `yes`/`no` in Lean. Motives for Nat, Vector and based Id target `U 0`; Bool and List have separate `U 0` and `U 1` constants. `Second` depends on `First`. |
-| [load and infer](../kernel/core/check.blood) | [Module](Oath/Module.lean), [Infer](Oath/Infer.lean) | Every child precedes its parent, including in unused nodes. Synthesize only from the last node. Reverse local lookup and lift by `index + 1`; check both sorts for Π, use their maximum. Check a λ's domain and infer its body. Expose a Π before comparing the argument. |
-| [rewrite](../kernel/core/convert.blood) | [Rewrite](Oath/Rewrite.lean) | Blood stores arguments in application order, Lean in reverse order. Protect locals, lift each selected replacement under crossed binders and lower outer indices by the batch length. Absolute globals never shift. |
-| [weak and reduce](../kernel/core/convert.blood) | [Weak](Oath/Weak.lean), [Reduction](Oath/Reduction.lean) | β and transparent δ, then constructor computation at exact arity. Use the `Cons` predecessor and tail, leave the eliminator's parameter intact, preserve the motive level. Constructor parameters ignored in computation are constrained during typing. |
-| [identical and equal](../kernel/core/convert.blood) | [Equal](Oath/Equal.lean) | Compare syntax, try common-callee congruence, fall back on head reduction after a mismatch. Exhaustion aborts even a speculative comparison. Neither function nor pair η is available. |
-| [module](../kernel/core/module.blood), [graph framing](../proof/graph.blood) | [KernelWire](Oath/BIR/KernelWire.lean), [Bridge](OathKernel/Dependent/Bridge.lean) | `OKS1`/`OMS1` identities, `OKP1` header/SHA-256, Codec C/D expansion, `OKC1` `pinDigest`/mask check, and `OathKernel.Dependent.replay` into `_root_.Oath.GraphDerivable`. |
+| [data](../kernel/core/data.blood), [job](../kernel/core/job.blood) | [Syntax](Oath/Syntax.lean), [Module](Oath/Module.lean) | Tags in wire order, `True`/`False` called `yes`/`no` in Lean. Motives for Nat, Vector and based Id target `U 0`; Bool and List have separate `U 0` and `U 1` constants. `Second` depends on `First`. |
+| [frame check](../kernel/core/check.blood) | [Module](Oath/Module.lean), [Infer](Oath/Infer.lean) | Every child precedes its parent, including in unused nodes. Synthesize only from the last node. Reverse local lookup and lift by `index + 1`; check both sorts for Π, use their maximum. Check a λ's domain and infer its body. Expose a Π before comparing the argument. |
+| [substitution](../kernel/core/substitution.blood) | [Rewrite](Oath/Rewrite.lean) | Blood stores arguments in application order, Lean in reverse order. Protect locals, lift each selected replacement under crossed binders and lower outer indices by the batch length. Absolute globals never shift. |
+| [compute](../kernel/core/compute.blood) | [Weak](Oath/Weak.lean), [Reduction](Oath/Reduction.lean) | β and transparent δ, then constructor computation at exact arity. Use the `Cons` predecessor and tail, leave the eliminator's parameter intact, preserve the motive level. Constructor parameters ignored in computation are constrained during typing. |
+| [rules](../kernel/core/rules.blood) | [Equal](Oath/Equal.lean) | Compare syntax, try common-callee congruence, fall back on head reduction after a mismatch. Exhaustion aborts even a speculative comparison. Neither function nor pair η is available. |
+| [graph](../kernel/core/graph.blood), [graph framing](../proof/graph.blood) | [KernelWire](Oath/BIR/KernelWire.lean), [Bridge](OathKernel/Dependent/Bridge.lean) | `OKS1`/`OMS1` identities, `OKP1` header/SHA-256, Codec C/D expansion, `OKC1` `pinDigest`/mask check, and `OathKernel.Dependent.replay` into `_root_.Oath.GraphDerivable`. |
 
 Blood compares some arena indices directly and truncates scratch space.
 Lean represents the same syntax with immutable terms, ticks once per
@@ -901,5 +906,3 @@ checks supported source lowering and the selected linked bytes directly.
 It proves no general correctness result for LLVM, the linker, execution
 engines, operating systems or hardware. The [installation and caller
 conditions](../docs/PROGRESS.md#what-you-trust) must hold on the actual platform.
-Legacy embedded-graph `OCV2`/`OCV3` formats were removed; `OCV1` contract
-counterexamples remain supported.

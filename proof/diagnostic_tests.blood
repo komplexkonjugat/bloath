@@ -24,7 +24,7 @@ test "fuel exhaustion during conversion is distinct from a failed equality or no
     // exactly zero ticks for the conversion of the body.
     let e = Elab { k: oath.surface.Kernel { sig: oath.surface.signature(), fuel: 2 } }
     let tight = parse("theorem tight(n: Nat) -> Nat { 0 }",false)?
-    let .Err(Diagnostic { code, declaration, budget, assumptions, conversion_site, expected, inferred }) =
+    let .Err(Diagnostic { code, declaration, budget, assumptions, conversion_site, expected, inferred, .. }) =
         try e.compile_items(tight,oath.surface.MAX_MODULE_NODES) else { assert false; return }
     assert code == "limit" && declaration == "tight" && conversion_site == "goal"
     assert assumptions.len() == 1 && expected == "Nat" && inferred == "Nat"
