@@ -1,4 +1,4 @@
-# Bloath 0.9.0: verification report
+# Bloath 0.9.1: verification report
 
 For a supported export, [final-binary Replay](#final-binary-replay) checks
 the translation from selected Blood source through compiled instructions
@@ -12,39 +12,53 @@ The proof covers all 10,000,001 permitted inputs. A project build removes
 both bounds checks on reads and the overflow check on the count. The
 entry guard still rejects larger inputs. See the [emitted code](BENCHMARKS.md#proof-directed-optimization).
 
-Bloath targets [Blood 0.0.29](https://github.com/anomalyco/blood/tree/v0.0.29),
-revision `e81cbcb1b714fe58b5f7105029795fb684385674`. The compiled Blood
-intermediate representation is [BIR v33](https://github.com/anomalyco/blood/blob/v0.0.29/compiler/bir/bir.blood#L1-L4).
-The verification model remains `oath-bir-v4`, `CACHE_FORMAT` is 52, `FORM_VERSION` is 7, `SLOT_FORM_VERSION` is 5, and `OLDEST_CHECKOUT_PIN` is `0.0.29`.
+Bloath targets [Blood 0.0.30](https://github.com/anomalyco/blood/tree/v0.0.30),
+revision `c28f09053cb2fdabfd3bd6ee6aa8222ad3614309`. The compiled Blood
+intermediate representation is [BIR v33](https://github.com/anomalyco/blood/blob/v0.0.30/compiler/bir/bir.blood#L1-L4).
+The verification model remains `oath-bir-v4`, `CACHE_FORMAT` is 52, `FORM_VERSION` is 7, `SLOT_FORM_VERSION` is 5, and `OLDEST_CHECKOUT_PIN` is `0.0.30`.
 
 **On upgrade, regenerate linked Certificates, Counterexamples and caches.**
 Linked results bind the compiler image and standard library. A Blood
 reference's oath hash includes the compiled BIR. If it changes, review
 the reference again before updating the pin.
 
-## What changed in 0.9.0
+## What changed in 0.9.1
 
-### 0.9.0: Blood 0.0.29, pure-Blood `oath_kernel`, pure-Blood `bloath-e2ev`, and choice-free Lean proofs
-
-- **Blood 0.0.29 support (BIR v33 unchanged).**
-  Set `toolchain: "0.0.29"` in `workspace.blood` or the standalone
+- **Blood 0.0.30.** Set `toolchain: "0.0.30"` in `workspace.blood` or the standalone
   `package.blood`. [Proof commands](../oath/compiler_tests.blood) require
   an exact match, even with a cached Certificate and `--budget 0`.
-  The [49-line compiler patch](../integration/blood-0.0.29.patch) is
-  byte-identical to the previous patch. It exposes the driver entry point
-  and recognizes `@oath`.
-  Blood 0.0.29 keeps BIR `WIRE_VERSION` 33 (adding five non-place-storing
-  `LaneOpKind` variants at tags 22..26) and `SLOT_FORM_VERSION` 5, while
-  bumping `CACHE_FORMAT` to 52, `FORM_VERSION` to 7, `OLDEST_CHECKOUT_PIN`
-  to `0.0.29`, `UNIT_OBJ_KEY_DOMAIN` to `blood.unit.obj.v7`, and
-  `store_v2` named heads.
-- **Pure-Blood `bloath-e2ev` default and two-tarball release split.**
-  The default release archive (`bloath-0.9.0-blood-0.0.29-x86_64-unknown-linux-gnu.tar.gz`)
+  The [49-line compiler patch](../integration/blood-0.0.30.patch) still
+  exposes the driver entry point and recognizes `@oath`. Only the patch's
+  line offsets changed.
+- **Ownership checks.** Blood now rejects rebinding a lent local while an
+  inline slot borrowed from it is still live. It also rejects returning or
+  storing a `view buf<T>` borrowed from a lent local. Finish reading the
+  borrow before rebinding, or keep an owned copy. The
+  [upstream upgrade guide](https://github.com/anomalyco/blood/releases/download/v0.0.30/UPGRADE.md)
+  lists the new checks. The public standard library and package signatures
+  are unchanged.
+- **Enum matches.** Blood can now read a scalar payload from the register
+  whose tag it tested. For an exhaustive switch on a borrowed enum,
+  [Bloath](../oath/safety_match.blood) checks the source register,
+  declaration, variant and field at the start of the matching arm. The
+  [Lean checker](../lean/Oath/BIR/Generic/SafetyArms.lean) tracks the
+  tagged register and the slot it was copied from. A different register
+  of the same type does not establish the active variant.
+- **Verification workflow.** [CI](../.github/workflows/verify.yml) shares
+  one verified archive across the unit, integration, benchmark and Lean
+  jobs. The jobs still run the checks with verdict caching disabled.
+  [Tagged builds](../.github/workflows/release.yml) start without cached
+  native objects or Lake outputs.
+
+### Release contents and verification boundaries
+
+- **Pure-Blood `bloath-e2ev` and optional Lean reference checker.**
+  The default release archive (`bloath-0.9.1-blood-0.0.30-x86_64-unknown-linux-gnu.tar.gz`)
   is 100% pure Blood and ships `bin/bloath` and `bin/bloath-e2ev` with no Lean
   runtime or library dependency. Pure-Blood `bloath-e2ev` separates two modes:
   ground replay (`--native-ground|--wasm-ground`, invoked by
   `bloath --require-translation`) covers single-argument unsigned word
-  `compose` entries on `toolchain: "0.0.29"` (LLVM route for single-block
+  `compose` entries on `toolchain: "0.0.30"` (LLVM route for single-block
   32-bit safety entries such as `xorshift_next` on x86-64 and `run_start` on
   Wasm32; structural route for `varint_len`, `ilog`, and `frame_samples`),
   while direct BIR-to-artifact mode (`bloath-e2ev wasm32|x86_64 SYMBOL
@@ -52,7 +66,7 @@ the reference again before updating the pin.
   `ilog`, `value_size`, `frame_samples`, `slots_of`), `prime_count_efficient`,
   `tiles.frame`, and supported view (`is_gif`), record (`exit_code`), and
   optional-byte (`packed_nibble`) shapes on both x86-64 and Wasm32.
-  Direct validation includes Blood 0.0.29 LLVM cdylibs with the
+  Direct validation includes Blood 0.0.30 LLVM cdylibs with the
   [trapping blame dispatcher](../e2ev/contract.blood) and Wasm modules.
   `value_size`, `slots_of`, and those view/record/optional-byte shapes are
   validated in direct mode, not in `--native-ground`/`--wasm-ground` ground
@@ -61,19 +75,18 @@ the reference again before updating the pin.
   first (binding, never falling back), then sibling `bloath-e2ev`, sibling
   `oath-replay`, `PATH` `bloath-e2ev`, and `PATH` `oath-replay`. The optional
   Lean reference checker ships separately as
-  `bloath-lean-0.9.0-blood-0.0.29-x86_64-unknown-linux-gnu.tar.gz` containing
+  `bloath-lean-0.9.1-blood-0.0.30-x86_64-unknown-linux-gnu.tar.gz` containing
   `bin/oath-replay`, `LICENSE` and `README.md`, for multi-argument word-entry
   ground replay (`scalar`, `control`, `numeric`, and Wasm `aggregate`
-  profiles) and standalone Lean checks. For Blood 0.0.29,
+  profiles) and standalone Lean checks. For Blood 0.0.30,
   `oath-replay --native-ground` validates supported infallible LLVM
   cdylibs and the structural fallback. The [Lean frame model](../lean/Oath/X64/LLVM/Frame.lean)
   and [runtime service checks](../lean/Oath/X64/LLVM/Services.lean) still
   use the previous trap layout. Extending the proofs to the new thread-local
   storage layout, split dispatcher and cleanup path remains open.
-- **Sole 620-line pure-Blood proof kernel (`kernel/core/`).**
-  The legacy checker is retired and replaced by the 620-line zero-dependency
-  `oath_kernel` in seven locked files under `kernel/core/`, unified on
-  `OKS1`/`OMS1`/`OKP1`/`OKC1` envelopes, Compact Codecs C and D, cross-goal
+- **Pure-Blood proof kernel (`kernel/core/`).**
+  `oath_kernel` has 620 lines of code in seven files, with no dependencies.
+  It uses `OKS1`/`OMS1`/`OKP1`/`OKC1` envelopes, Compact Codecs C and D, cross-goal
   DAG sharing and a single proof graph format for `bloath proof`.
   All 10 math corpus roots (`foundations`, `addition`, `order`, `unsigned`,
   `loops`, `words`, `invariants`, `radix`, `mersenne`, `combined`) and all 5
@@ -84,14 +97,13 @@ the reference again before updating the pin.
   Synthesizes and replays compact shared-column proof graphs without `.proof`
   attachments across the 475 normalized equivalence classes and slice gates
   in `kernel/tests/StructuredGates.lean`.
-- **`0%` `Classical.choice` repo-wide.** Regular Lean proofs now use only
-  `{propext, Quot.sound}`: 3,727/3,727 regular Lean roots (35,018 `nanoda_bin`
-  declarations) and 2,822 `OathKernel` roots (31,154 `nanoda_bin` declarations)
-  have zero `Classical.choice` dependency (`lean/Checks/AxiomAudit.lean`).
+- **Independent soundness proofs.** The [Lean audit](../lean/Checks/AxiomAudit.lean)
+  and [external check](../lean/External.lean) permit only
+  `{propext, Quot.sound}`. See [local verification](#tested) for the export counts.
 - **Offline `bloath guide`, read-only `bloath diagnose --json`, and Lab ergonomics.**
   `bloath guide [overview|grammar|tactics|math|workflow] [--json]` works from
   the executable alone. `bloath diagnose --json` reports read-only structured
-  pin blockers, goal IDs and bounded mismatch paths. `0.9.0` also improves
+  pin blockers, goal IDs and bounded mismatch paths. The commands include
   `pin` diagnostics, `refute` baseline totality reuse, deterministic release
   relocation and stage-specific grounding diagnostics
   (`oath/ground_diagnostics.blood`).
@@ -482,48 +494,40 @@ and execution controls.
 
 ## Tested
 
-### Local 0.9.0 targeted verification (Blood 0.0.29)
+### Local 0.9.1 verification (Blood 0.0.30)
 
-The current branch runs on Blood 0.0.29
-(`e81cbcb1b714fe58b5f7105029795fb684385674`), Clang and LLD 21.1.8, and
-Lean 4.37.1 on Linux x86-64. The [live `bench.blood` and `replay.blood` tables](BENCHMARKS.md)
-record exact timings and sizes for this build. Full release-archive packaging
-and heavy Lean sweeps (`Verify.lean`, `Refusal.lean`, `External.lean` /
-`nanoda_bin`) were skipped locally and run on the release candidate.
+These are local results on Linux x86-64 with Clang and LLD 21.1.8 and
+Lean 4.37.1. See [benchmarks](BENCHMARKS.md) for the compiler image,
+standard library, archive digest and paired Check and Replay measurements.
 
 | Check | Result |
 |---|---|
-| `blood lint` | `kernel proof proofcli prover oath e2ev integration --all-errors`: **0 findings**. |
-| [Blood fast workflow](../integration/verify.blood) | `verify.blood -- --fast`: **205/205 native** tests passed, 0 lint findings, 0 skips/refusals/cached. |
-| `oath` package | `blood test oath --engine native`: **255/255** passed (including `compiler_tests.blood` pinning `0.0.29`, `CACHE_FORMAT == 52`, `FORM_VERSION == 7`, and rejecting older toolchain pins). |
-| `e2ev` package | `blood test e2ev --engine native` with warm-rebuilt `oath-replay`: **13/13** passed. |
-| Focused integration | `cli_tests`, `native_tests`, `prime_tests`, `translation_tests`, `oath_tests` (`--engine native`): **31/31** passed. |
-| Live benchmarks & replay | `integration/bench.blood` and `integration/replay.blood`: exit 0 (`midpoint`, `midpoint_u32`, `first`, `index` matched budgets). |
-| Ecosystem live checks | All five `release-examples/ecosystem/` packages `PROVED` via `bloath prove` with `oath_kernel (OKC1/D)` and `axioms none`; removing `x = x \| (x >> 32)` in `varint_len` `REFUTED` at `v = 4611686018427387904` (confirmed via `bloath replay`); direct `bloath-e2ev` validated `pb_varint_len` on `x86_64` (38 instructions) and `wasm32` (39 instructions); `bloath build --require-translation x86_64` validated `xorshift_next` via sibling `bloath-e2ev`. |
-| Warm `oath-replay` | `LEAN_NUM_THREADS=2 lake build oath-replay` succeeded (1913 jobs, 0 errors/warnings). Full Lean sweeps run on the release candidate. |
+| [Distribution](../integration/build.blood) | A clean build with a new cache reproduced the archive byte for byte. All three checksum lists passed. All 38 linked reports used the same compiler image and standard library, with 31 `PROVED`, seven `REFUTED` and empty axiom lists. |
+| [Blood workflow](../integration/verify.blood) | Zero lint findings. **318/318** VM and **737/737** native tests passed, including the native integration suite. The pure `e2ev` suite passed **9/9** on each engine. No skips, refusals or cached verdicts. |
+| `blood test e2ev --engine native` | **13/13** passed, including the live translation tests. |
+| [Benchmarks](BENCHMARKS.md) | All eight mathematical modules and four Replay pairs passed their work and size limits. |
+| [Ecosystem examples](../release-examples/ecosystem/) | All five packages returned `PROVED` with empty axiom lists. Removing `x = x \| (x >> 32)` from `pb_varint_len` gave `REFUTED` at `v = 4611686018427387904` in `prove`, `refute` and `replay`. The implementation returned 5; the reference returned 9. |
+| [Stock and baseline builds](../release-examples/ecosystem/varint_len) | With `--release --lto thin`, all 23 x86-64 and 10 Wasm32 object keys and file digests matched. Each linked binary matched stock Blood byte for byte. |
+| Offline `bloath-e2ev` | On separate `--translation --lto off` builds, the unpacked validator checked `pb_varint_len` on x86-64 (38 instructions) and Wasm32 (39 instructions) with `PATH=/nonexistent`. |
+| [Lean workflow](../lean/Verify.lean) | A clean `Verify.lean --external` build and all [standalone tests](../lean/Tests.lean) passed. The [kernel smoke suite](../lean/Refusal.lean) peaked at 2,993,876 KiB, below the 3,670,016 KiB limit. |
+| [Lean audit](../lean/Audit.lean) | Stock Lean checked 3,257 audit roots and 469 refusal roots without `Classical.choice`, `WellFounded.fixF`, `sorryAx` or non-`Prop` `Acc.rec`. |
+| Standalone Lean Check | `oath-replay` checked all **56** distinct `.okp` files from the archive with zero residual obligations. |
+| Tile border | The [two checks](../.github/workflows/verify.yml) against a mathematical definition and a pinned Blood reference produced byte-identical edits. The offline Lean checker accepted both. |
+| [Independent soundness proofs](../lean/External.lean) | `nanoda_bin` rechecked **3,726** theorem roots and their dependencies (**37,051** declarations). The only axioms used were `propext` and `Quot.sound`. |
 
-The [theorem exports](../lean/External.lean) are checked with
-`nanoda`. In 0.9.0, `Classical.choice` is eliminated repo-wide: both the
-regular Lean proofs (3,727/3,727 roots, 35,018 `nanoda_bin` declarations) and
-the `OathKernel` proofs (2,822 roots, 31,154 `nanoda_bin` declarations) depend
-strictly on `{propext, Quot.sound}`.
-The pure Lean [inventory checker](../lean/Inventory.lean) compares
-the selected exports against the pinned statements in
-[`lean/theorems.tsv`](../lean/theorems.tsv).
+The [inventory checker](../lean/Inventory.lean) compares selected
+[theorem exports](../lean/External.lean) with
+[`lean/theorems.tsv`](../lean/theorems.tsv). The compiler pins and
+enum proofs changed 214 dependency digests. All 3,726 theorem names,
+statement digests and axiom lists are unchanged.
 
-The previous-release baseline export table below predates the `0.9.0`
-`Classical.choice` elimination and `OathKernel` additions:
-
-| Export | Constructive proofs | Aggregate |
-|---|---:|---:|
-| Default | 3,497 roots / 33,456 declarations | 3,727 roots / 36,927 declarations |
-| Full export (previous release) | 3,497 roots / 33,456 declarations | 3,814 roots |
-
-All 20 [kernel replay units](../lean/README.md#real-proofs-by-lean-kernel-reduction)
-stayed below the 3,670,016 KiB resident memory limit. In the full run
-`Refusal` peaked at 2,946,728 KiB. Both fresh `Refusal` builds stayed
-below 2.95 GiB. Of the 19 additional units in that full run,
-`CallContract` had the highest peak at 3,400,224 KiB.
+The [enum tests](../lean/Checks/SafetyTests.lean) check the same two
+division sites in `demo.active` with the old slot projection and the
+new register projection. Multiple payload reads in one arm remain
+outside this safety check. In particular, [`memory.select`](../lean/Checks/source/memory.blood)
+returns `UNKNOWN` for safety. Its [source lowering test](../lean/Checks/SourceAggregate.lean)
+compares the complete linked BIR with the live subject and checks all
+three variants and the invalid-tag trap.
 
 ### Installed commands
 
@@ -556,18 +560,24 @@ below 2.95 GiB. Of the 19 additional units in that full run,
 
 ### Executable checks
 
-- **Grounded compilation.** With `OATH_X64_LLVM=1` and `OATH_WASM_TOOLS=1`,
-  the [dual-target checks](../lean/Checks/AcceptanceGates.lean) built,
-  installed, replayed and executed the LLVM route for a word comparison
-  and the structural route for a signaling NaN and a SIMD calculation.
-  The tests use `dlopen` on Linux and WABT and Node on WebAssembly.
-  The native suite also compared 1,222 x86-64 cases with hardware.
-  These are execution tests. See [the separate target theorems](#final-binary-replay)
-  and [the measured workspace and target checks](BENCHMARKS.md#workspace-linking-refutation-and-translation).
+- **Optional WebAssembly checks.** With `OATH_WASM_TOOLS=1`, the
+  [standalone suite](../lean/Tests.lean) passed. WABT and V8 checked
+  [live Wasm Replay](../lean/Checks/WasmReplayTests.lean), including a
+  relocated shift and the structural fallback for a signaling NaN.
+- **Optional native LLVM checks.** With `OATH_X64_LLVM=1`, the
+  [Lean scalar suite](../lean/Checks/X64LLVMExec.lean) passes on the
+  saved ELF and stops at `refused release twice` on a fresh build.
+  Blood 0.0.29 and 0.0.30 produced byte-identical shared libraries for
+  [this package](../lean/Checks/x64llvm/). The trapping entry uses a
+  runtime layout outside the [Lean checker's coverage](#release-contents-and-verification-boundaries).
+  The run stops before the [dual-target checks](../lean/Checks/AcceptanceGates.lean).
+  See [final-binary Replay](#final-binary-replay) for the corresponding
+  proof boundaries and [benchmarks](BENCHMARKS.md#workspace-linking-refutation-and-translation)
+  for earlier measurements.
 - **Pinned sieve.** The native and WebAssembly project builds remove
   the two load checks and one addition check. `prime.so` and `prime.wasm`
   both returned 4 for 9 and 664,579 for 10,000,000. Both trapped at
-  10,000,001 with trap code 5. After a trap, [discard the WebAssembly instance](https://github.com/anomalyco/blood/blob/v0.0.29/docs/guide/ffi.md#L63)
+  10,000,001 with trap code 5. After a trap, [discard the WebAssembly instance](https://github.com/anomalyco/blood/blob/v0.0.30/docs/guide/ffi.md#L63)
   and start a fresh one for subsequent calls.
 - **Binary search.** The `search.wasm` build removed the load check and
   the addition check. On `[1, 4, 4, 9]`, the export returned positions
@@ -602,7 +612,7 @@ execution still depend on the caller and platform.
 |---|---|---|---|
 | Specification intent | The contract, pinned oath, reference, domain and required observations describe the intended behavior. | Review the [definitions and oath hash](OATHS.md#what-identifies-the-result); check the admission witness and test disputed points. | Agreement with a mistaken reference still permits its mistakes. A witness establishes a nonempty domain. |
 | Language and machines | The formal [Blood fragment](../lean/Oath/Source.lean), [BIR v33 machine](../lean/Oath/BIR/Generic/Machine.lean), [Wasm semantics](../lean/Oath/Wasm/Step.lean) and [x86-64 ISA semantics](../lean/Oath/X64/Step.lean) specify the intended operations, traps and allowed choices. | Independent soundness proofs connect these definitions. Differential tests compare executions with Blood, engines and hardware. | Theorems about a definition cannot establish that the definition matches every external implementation or the ISA manual. |
-| Proof kernels | Lean 4.37.1 checks the formalization; `nanoda` 0.4.31 rechecks selected exports. In 0.9.0, all 3,727/3,727 regular Lean roots (35,018 `nanoda_bin` decls) and 2,822 `OathKernel` roots (31,154 `nanoda_bin` decls) depend strictly on `{propext, Quot.sound}` (`0%` `Classical.choice`). | [Six-kernel comparison](../lean/README.md#six-kernel-comparison) on 32 constructive statements, including a separate, hash-checked `Init` build. | Correct execution of checking binaries, toolchains and sandbox. The comparison covers only its listed statements. |
+| Proof kernels | Lean 4.37.1 checks the formalization; `nanoda` 0.4.31 rechecks the [selected exports](#tested) with only `propext` and `Quot.sound` permitted. | [Six-kernel comparison](../lean/README.md#six-kernel-comparison) on 32 constructive statements, including a separate, hash-checked `Init` build. | Correct execution of checking binaries, toolchains and sandbox. The comparison covers only its listed statements. |
 | Theorem selection and export | [`Audit.lean`](../lean/Audit.lean), [`Refusal.lean`](../lean/Refusal.lean) and [`External.lean`](../lean/External.lean) select roots. `leanexport` serializes their closures. | [`oath-inventory`](../lean/Inventory.lean) checks names, statements, dependencies and axioms against [`lean/theorems.tsv`](../lean/theorems.tsv). The comparator checks its own [list](../lean/comparator.json). | Review which properties were selected, their hypotheses, the inventory and the exporter. Unselected properties gain no guarantee. |
 | Input capture and hashing | The consumer chooses the checkout, pin, entry, toolchain, files, digest algorithm and expected identities. | Compare actual files, recompute digests, reconstruct the source closure, check the exact delivered bytes and recheck before publication. | File access, input identification, hash implementation and collision resistance, honest approval of the pin, and no replacement after checking. |
 | Blood driver and evaluator | [Selection](../oath/selection.blood), lowering, linking, contract matching, translation of obligations and `blood.eval` admissions and failures. | The independent Lean reference checker reconstructs supported BIR executions and pointwise failures. Final-binary Replay also checks supported source lowering and target translation. | Ordinary Replay relies on these Blood implementations. Ordinary `build` also relies on code generation and linking. Compiled checks depend on their compiler and runtime. |
@@ -617,10 +627,12 @@ execution still depend on the caller and platform.
 
 Start from a clean checkout with the [native prerequisites](../README.md#get-started),
 Clang, LLD and `wasm-ld` on `PATH`. For an offline build put the
-source archive for [the pinned revision](https://github.com/anomalyco/blood/archive/e81cbcb1b714fe58b5f7105029795fb684385674.tar.gz)
-at `build/blood-0.0.29.tar.gz`. The [bootstrap](../integration/build.blood)
+source archive for [the pinned revision](https://github.com/anomalyco/blood/archive/c28f09053cb2fdabfd3bd6ee6aa8222ad3614309.tar.gz)
+at `build/blood-0.0.30.tar.gz`. The [bootstrap](../integration/build.blood)
 checks its SHA-256:
-`90adacb565a097a8334c38196e44e5acce0dad83fdae1f8d8205342981e063e9`.
+`39f95ef60700209a4df1aeeafbdec9ff245df5aa92a552646ff920bee9222ed2`.
+The [Linux x86-64 toolchain](https://github.com/anomalyco/blood/releases/download/v0.0.30/blood-0.0.30-linux-x86_64.tar.gz)
+has SHA-256 `634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab`.
 Use a new private Blood workspace cache outside the
 checkout, with an absolute path and no `.` or `..` segments.
 
@@ -648,7 +660,7 @@ Verify the archive as in the [Blood workflow](../.github/workflows/verify.yml):
   set -eu
   version=$(sed -nE 's/^pub const VERSION: str = "([0-9.]+)"$/\1/p' oath/version.blood)
   cd build
-  archive="bloath-$version-blood-0.0.29-x86_64-unknown-linux-gnu.tar.gz"
+  archive="bloath-$version-blood-0.0.30-x86_64-unknown-linux-gnu.tar.gz"
   sha256sum -c "$archive.sha256"
   tar -xzf "$archive" bloath/proofs
   cd bloath
@@ -686,22 +698,24 @@ OATH_REPLAY="$PWD/lean/.lake/build/bin/oath-replay" \
 For a baseline and optimized binary, use
 the [comparison commands](BENCHMARKS.md#proof-directed-optimization) with a new
 output directory. The [offline guide](OFFLINE.md) reproduces the linked
-results from the archive. The three checksum lists from the previous release
-archive covered **163 files and 5,030,343 bytes** without overlap:
+results from the archive. The three checksum lists in the local 0.9.1
+archive cover **157 distinct files and 28,413,834 bytes**. The first
+two lists share the `unsigned`, `index` and `examples` pairs, so their
+six files count twice in the rows below.
 
 | List under `proofs/` | Contents | Files | Bytes |
 |---|---|---:|---:|
-| [SHA256SUMS](../integration/proofs.sha256) | 18 mathematical module pairs | 36 | 761,728 |
-| [GRAPHS.sha256](../integration/graphs.sha256) | 10 mathematical graph pairs | 20 | 688,345 |
-| `LINKED.sha256` | 6 contract pairs, 25 graph pairs, 3 OCV2 and 4 OCV3 Counterexamples, 38 BIR files | 107 | 3,580,270 |
+| [SHA256SUMS](../integration/proofs.sha256) | 18 mathematical module pairs | 36 | 6,148,355 |
+| [GRAPHS.sha256](../integration/graphs.sha256) | 10 mathematical graph pairs | 20 | 5,117,228 |
+| `LINKED.sha256` | 31 linked pairs, 3 OCV2 and 4 OCV3 Counterexamples, 38 BIR files | 107 | 18,726,665 |
 
 ### Build history and Replay
 
 The default Linux archive is
-`bloath-0.9.0-blood-0.0.29-x86_64-unknown-linux-gnu.tar.gz`, which ships
+`bloath-0.9.1-blood-0.0.30-x86_64-unknown-linux-gnu.tar.gz`, which ships
 pure-Blood `bin/bloath` and `bin/bloath-e2ev` with no Lean dependency.
 The optional Lean reference checker ships separately as
-`bloath-lean-0.9.0-blood-0.0.29-x86_64-unknown-linux-gnu.tar.gz`.
+`bloath-lean-0.9.1-blood-0.0.30-x86_64-unknown-linux-gnu.tar.gz`.
 Verify each `.sha256` file before extraction. To package `bloath-lean` from
 a source checkout with the pinned Lean toolchain:
 
@@ -716,11 +730,11 @@ checker instead of sibling `bloath-e2ev`. To identify a specific build,
 compare the archive and executable digests and the `compiler_image` and
 `std_store` fields in its JSON reports.
 
-All 56 mathematical files match the pinned checksums. The 31 linked
+All 50 distinct mathematical files match the pinned checksums. The 31 linked
 statement and Certificate pairs and seven Counterexamples bind this
 build's program identities. The [first-true scan](BRIDGE.md#one-bounded-loop)
-now uses the loop library and relocated first-hit lemmas. Its Certificate
-contains 168 proofs and occupies 40,790 bytes.
+uses the loop library and relocated first-hit lemmas. Its Certificate
+occupies 214,956 bytes in the [local build](BENCHMARKS.md).
 
 Keep the [executable and sealed standard library](../oath/compiler.blood#L68-L109)
 together. The verifier [checks the project's toolchain pin](../oath/selection.blood)

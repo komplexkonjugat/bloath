@@ -38,8 +38,8 @@ only definitions has an empty list. Unknown topics exit 2.
 
 ## Proof graph kernel
 
-Bloath 0.9.0 checks every proof graph with `oath_kernel`, written in
-620 lines of pure Blood in [`kernel/core/`](../kernel/core/). Each
+Bloath checks every proof graph with [`oath_kernel`](../kernel/core/).
+The pure-Blood kernel has 620 lines of code. Each
 `.proof` file defines a module. Modules can share imports, and proofs
 can share terms across goals. All `bloath proof` commands use this
 format by default.
