@@ -1,7 +1,7 @@
 # Which Blood programs can I verify with Bloath 0.9.0?
 
 Start with the row closest to your function. Each row describes a combination
-exercised by the linked verifier on Blood 0.0.28 (BIR v33, `oath-bir-v4`).
+exercised by the linked verifier on Blood 0.0.29 (BIR v33, `oath-bir-v4`).
 Combining features from different rows may produce a different control-flow
 graph. Write a contract directly on the function, or use an [oath](OATHS.md)
 to pin the specification outside the implementation.
@@ -14,7 +14,7 @@ to pin the specification outside the implementation.
 | Slice oath | `Library` entry with at least one borrowed view; `[u32]`, `[u32; N]`, `u32` and `u64` parameters; word result | [Bounds, exactness and admission](SLICES.md#separate-safety-from-sortedness) |
 | Safety of a read-only function | Same view types, every represented argument, any normal result | [Search with unrestricted lengths](SLICES.md#prove-safety-for-every-represented-length) |
 | Local safety | Individual arithmetic and index checks in the linked program, including mixed code with I/O, calls, structures and enums | [Inspect local checks](#inspect-local-checks) |
-| Final binary | Pure-Blood `bloath-e2ev` (default, zero Lean). Ground replay (`--native-ground|--wasm-ground`, via `--require-translation`): single-argument unsigned word `compose` entries on `toolchain: "0.0.28"` (LLVM for single-block 32-bit safety entries such as `xorshift_next` on x86-64 and `run_start` on Wasm32; structural for `varint_len`, `ilog`, `frame_samples`). Direct mode (`wasm32|x86_64 SYMBOL SUBJECT.bir ARTIFACT`): all five ecosystem examples (`varint_len`, `ilog`, `value_size`, `frame_samples`, `slots_of`), `prime_count_efficient`, `tiles.frame`, `is_gif`, `exit_code`, and `packed_nibble` on both targets (`value_size`, `slots_of`, and those view/record/optional-byte shapes are direct mode only, not ground replay). Optional `bloath-lean` (`OATH_REPLAY=.../bin/oath-replay`): multi-argument word-entry ground replay (`scalar`, `control`, `numeric`, Wasm `aggregate`), independent Lean cross-checking of `--native-ground`/`--wasm-ground`, and standalone Lean modes (`--dag`, `--ocv`, `--bir`, `--direct`, `--total`, `--contract`, `--safety-plan`) | [Require a checked translation](OPTIMIZATION.md#require-a-checked-translation) |
+| Final binary | Pure-Blood `bloath-e2ev` (default, zero Lean). Ground replay (`--native-ground|--wasm-ground`, via `--require-translation`): single-argument unsigned word `compose` entries on `toolchain: "0.0.29"` (LLVM for single-block 32-bit safety entries such as `xorshift_next` on x86-64 and `run_start` on Wasm32; structural for `varint_len`, `ilog`, `frame_samples`). Direct mode (`wasm32|x86_64 SYMBOL SUBJECT.bir ARTIFACT`): all five ecosystem examples (`varint_len`, `ilog`, `value_size`, `frame_samples`, `slots_of`), `prime_count_efficient`, `tiles.frame`, `is_gif`, `exit_code`, and `packed_nibble` on both targets (`value_size`, `slots_of`, and those view/record/optional-byte shapes are direct mode only, not ground replay). Optional `bloath-lean` (`OATH_REPLAY=.../bin/oath-replay`): multi-argument word-entry ground replay (`scalar`, `control`, `numeric`, Wasm `aggregate`), independent Lean cross-checking of `--native-ground`/`--wasm-ground`, and standalone Lean modes (`--dag`, `--ocv`, `--bir`, `--direct`, `--total`, `--contract`, `--safety-plan`) | [Require a checked translation](OPTIMIZATION.md#require-a-checked-translation) |
 
 ### Where verification stops
 
@@ -95,7 +95,7 @@ on other declarations and on members of an `impl`, `trait`, `layer`,
 `service` or `extern service`. The diagnostic names the declaration
 or the member and its container.
 
-Bloath's [embedded compiler](../integration/blood-0.0.28.patch)
+Bloath's [embedded compiler](../integration/blood-0.0.29.patch)
 recognizes `@oath`. For a package you also build with stock Blood, leave
 the function unmarked and give its qualified name after the path.
 
@@ -301,8 +301,8 @@ from the package entry. Use `--safety` to request just this analysis.
 These commands inspect the source in place:
 
 ```sh
-bloath goals kernel/core/check.blood oath.core.Kernel.load
-bloath prove kernel/core/check.blood oath.core.Kernel.synth --json
+bloath goals kernel/core/check.blood oath_kernel.check_frame
+bloath prove kernel/core/graph.blood oath_kernel.check_graph --json
 ```
 
 Both exit 2. `load` reports `CONDITIONAL`: six arithmetic checks across

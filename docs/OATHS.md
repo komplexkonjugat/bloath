@@ -339,8 +339,8 @@ in the derivation. No loop fields are added to the oath manifest. For an
 in-domain wrong result, the [pointwise refutation](#refute-a-wrong-result)
 workflow works for loops too.
 
-For the packaged example, [Lean](../lean/LoopSemantics.lean) reconstructs
-the loop from `repeated.bir` and checks `repeated.ogs` and `repeated.ogp`.
+For the packaged example, [Lean](../lean/Oath/BIR/Generic/) reconstructs
+the loop from `repeated.bir` and checks `repeated.oks` and `repeated.okp`.
 It proves termination and the result `2*x` for every `x ≤ 1000000`,
 including `3 → 6`. Lean checks all private lemmas in the graph. The
 execution theorem requires no separate invariant or decreasing measure.
@@ -392,7 +392,7 @@ Neither the measure nor intermediate lemmas appear in the oath manifest.
 
 The combined graph has 11 modules. Its final imports `[1,2,3,7,9]`
 select the specification, loop and recursion libraries, and the two
-ordered roots. [Lean](../lean/CallSemantics.lean) checks this graph
+ordered roots. [Lean](../lean/Oath/BIR/Generic/) checks this graph
 against both linked envelopes and proves the common result on the
 whole domain.
 
@@ -466,7 +466,7 @@ signature. Blood's evaluator must also confirm the admission witness on each
 side, here `3 → 6` and `5 → 10`. `--replay` needs only the combined
 pair, the consumer inputs and a matching verifier installation. Missing
 or stale certificates yield `UNKNOWN`. Standalone `proof replay … --dag` and
-the [independent Lean reference checker](../lean/README.md#graph-replay) check the
+the [independent Lean reference checker](../lean/README.md) check the
 graph tables alone. Linking, loop translation and the evaluator checks
 remain separate from that mathematical judgment.
 
@@ -518,7 +518,7 @@ normal return there. The verifier requires the same trap kind, function
 and origin in the model and `blood.eval`. For a mismatch it requires
 agreement on a normal result and checks that this result differs from the
 proved expectation. Input and output widths and signedness must match.
-The [counterexample file](../kernel/RULES.md#scalar-oath-counterexamples) carries the
+The [counterexample file](../kernel/RULES.md) carries the
 pointwise graph and observation for replay.
 Use `--emit-bir` with `--out NAME.ocv` to also export the linked
 `Report` envelope. Both the [stride](PRIMES.md#the-wrong-stride) and
@@ -568,10 +568,10 @@ Different private lemmas can also change the `.ogs` digest.
 
 ### Formats for an oath manifest and a Certificate
 
-Bloath 0.8.0 retains `oath-bir-v4` and the mathematical oath hash
+Bloath 0.9.0 retains `oath-bir-v4` and the mathematical oath hash
 scheme. A Blood reference includes its compiled BIR. Review and pin it
-again if the reference image changes. Both 0.7.6 and 0.8.0 use Blood
-0.0.28 and BIR v33.
+again if the reference image changes. Bloath 0.9.0 uses Blood
+0.0.29 and BIR v33.
 
 Use `bloath oath FILE.oath --json` to inspect `oath_hash`. Select the
 oath manifest with `--oath` and supply the reviewed oath hash with `--expect-oath`.

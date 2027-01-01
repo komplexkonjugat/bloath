@@ -38,8 +38,8 @@ only definitions has an empty list. Unknown topics exit 2.
 
 ## Proof graph kernel (`--proof-graph`)
 
-Alongside `oath.core` (`kernel/core/`), Bloath 0.9.0 includes the 620-line
-pure-Blood `OathKernel` (`oath_kernel/kernel/`), supporting `OKC1`/`OKP1`
+Bloath 0.9.0 uses the 620-line pure-Blood `oath_kernel` (`kernel/core/`)
+for all `OKS1`/`OMS1`/`OKP1`/`OKC1` proof checking.
 certificates, Compact Codecs C and D, cross-goal DAG sharing, and seven
 structured zero-`.proof` cuts. Pass `--proof-graph` to `bloath proof`:
 
@@ -211,7 +211,7 @@ example, a goal of `Type` itself inhabits `Type(1)` and is too large.
 Boolean cases and list induction can also produce small types. They use
 the fixed `BoolElim1` and `ListElim1` signatures for this purpose. Adding
 general level parameters would require specifying their instantiation,
-conversion and encoding; see the [kernel scope](../kernel/RULES.md#intended-scope).
+conversion and encoding; see the [kernel scope](../kernel/RULES.md).
 
 ### Choosing a rewrite
 
@@ -255,7 +255,7 @@ Each import closure has limits of 32 files, 256 KiB of UTF-8 input and
 32,768 tokens. Expression nesting, local contexts, parameter lists and
 argument lists are each limited to 48.
 Line and column numbers start at one; columns and zero-based offsets count
-bytes. In the default mode the [module limits](../kernel/RULES.md#ordered-modules)
+bytes. In the default mode the [module limits](../kernel/RULES.md)
 apply to all imported declarations together.
 
 ### Offline math imports
@@ -317,7 +317,7 @@ access to the other. Put each direct import on its own line, once, in
 the desired order. Shared dependencies are checked once. Conflicting
 imported infix bindings are rejected. The source limits above still
 apply to the whole closure. Each file has its own module limits and
-the closure also has [graph limits](../kernel/RULES.md#graph-limits).
+the closure also has [graph limits](../kernel/RULES.md).
 
 ```sh
 bloath proof check math/combined.proof --dag
@@ -342,8 +342,8 @@ In the JSON report, `subject` is the digest of the complete `.ogs`,
 zero-based module index in dependency postorder. The graph contains no
 file names. The example checks **365 declarations in 27 modules** with
 33,502 serialized nodes, exceeding the single-module limit of 32,768.
-See the [wire format](../kernel/RULES.md#graph-framing) and
-[independent graph checking costs](../lean/README.md#graph-replay).
+See the [wire format](../kernel/RULES.md) and
+[independent graph checking](../lean/README.md).
 
 ### Large naturals
 
@@ -420,7 +420,7 @@ This keeps the quotient and remainder symbolic throughout checking.
 ### Checked tactics
 
 All tactics are **untrusted**. They produce ordinary proof terms. The
-[Proof Kernel](../kernel/core/) (`oath.core`) checks them from scratch
+[Proof Kernel](../kernel/core/) (`oath_kernel`) checks them from scratch
 against the same obligations and limits as handwritten proofs.
 
 Put a tactic where the goal is known. The [elaborator](../proof/elaborate.blood)
@@ -746,7 +746,7 @@ Checking against `.proof` source skips theorem bodies; they can be replaced by `
 `check`, `export` and `certify` require actual bodies. Checking against `.ocs` uses
 only that file, the certificate and the checker. A digest identifies the
 exact ordered statement graphs, including names and definitions. A checksum
-detects corruption. The [kernel](../kernel/RULES.md#ordered-modules) checks
+detects corruption. The [kernel](../kernel/RULES.md) checks
 every term even if both digests match.
 
 For example, run `proof certify` on the completed `next_right` from the tutorial. Then
@@ -923,9 +923,9 @@ mismatch with fuel left.
 
 ## Boundaries of the proof language
 
-See the [intentional omissions](../kernel/RULES.md#intended-scope) for
+See the [intentional omissions](../kernel/RULES.md) for
 universe levels, equality and inductive families. A `proof` command checks
 the chosen mathematical definitions and statements. For a Blood function,
 use `prove` or `replay` to [derive the statements from linked BIR](BRIDGE.md).
-Both routes use the same `oath.core` rules. Giving two definitions the same
+Both routes use the same `oath_kernel` rules. Giving two definitions the same
 name cannot establish that they behave alike.

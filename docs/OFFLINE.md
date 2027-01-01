@@ -4,7 +4,7 @@ For Linux x86-64, verify the release archive against a checksum you trust
 before extracting it:
 
 ```sh
-archive=bloath-0.9.0-blood-0.0.28-x86_64-unknown-linux-gnu.tar.gz
+archive=bloath-0.9.0-blood-0.0.29-x86_64-unknown-linux-gnu.tar.gz
 sha256sum -c "$archive.sha256" || exit 1
 tar -xzf "$archive" || exit 1
 cd bloath
@@ -14,7 +14,7 @@ Run the following checks from that directory. Keep the executable with
 `bin/std-store-oath` and unset `BLOOD_STD_STORE` so it uses the bundled
 library. The archive contains everything needed for standalone Certificate
 Check and source Replay. `--version --json` should report Bloath `0.9.0`, Blood
-`0.0.28` (revision `c3b7430d145ebedb7248e0b92a86780d14c8c211`) and BIR
+`0.0.29` (revision `e81cbcb1b714fe58b5f7105029795fb684385674`) and BIR
 version `33`. Regenerate linked Certificates, Counterexamples and caches
 when changing compiler images. When upgrading from a pre-v33 compiler,
 review and pin Blood references again. Use `oath`, `--oath`, `--right-oath`
@@ -428,7 +428,7 @@ done
 
 ## Independent checks
 
-The default release archive `bloath-0.9.0-blood-0.0.28-x86_64-unknown-linux-gnu.tar.gz`
+The default release archive `bloath-0.9.0-blood-0.0.29-x86_64-unknown-linux-gnu.tar.gz`
 is pure Blood and ships `bin/bloath` and `bin/bloath-e2ev` with no Lean
 dependency. Verify `bin/bloath-e2ev` runs offline without host tools:
 
@@ -438,7 +438,7 @@ env -i PATH=/nonexistent bin/bloath-e2ev
 
 It prints `usage: e2ev ...` and exits 2. For optional independent Lean
 cross-checking, download the separate
-`bloath-lean-0.9.0-blood-0.0.28-x86_64-unknown-linux-gnu.tar.gz` archive
+`bloath-lean-0.9.0-blood-0.0.29-x86_64-unknown-linux-gnu.tar.gz` archive
 (containing `bin/oath-replay`, `LICENSE` and `README.md`), verify its
 `.sha256` file and extract it beside `bloath/`. Then check the combined
 proof without installing Lean:
@@ -485,7 +485,7 @@ cross-checking:
 
 - **Ground replay mode (`bloath-e2ev --native-ground|--wasm-ground`, invoked
   by `bloath --require-translation`):** covers single-argument unsigned word
-  `compose` entries on `toolchain: "0.0.28"` (LLVM route for single-block
+  `compose` entries on `toolchain: "0.0.29"` (LLVM route for single-block
   32-bit safety entries such as `xorshift_next` on x86-64 and `run_start` on
   Wasm32; structural route for the three single-block-candidate reference
   ecosystem examples `varint_len`, `ilog`, `frame_samples`).
@@ -585,8 +585,8 @@ the theorems match your intent or that the executable is trustworthy.
 For example, `bin/bloath proof replay proofs/midpoint.ocs proofs/midpoint.ocp`
 checks just the supplied core statements. Use `replay examples ...` above to
 also establish their binding to the selected function. Both routes check
-the whole module from scratch in `oath.core`. The same distinction applies
-to standalone `proof replay proofs/double.ogs proofs/double.ogp --dag` and
+the whole module from scratch in `oath_kernel`. The same distinction applies
+to standalone `proof replay proofs/double.oks proofs/double.okp --dag` and
 Replay under a pinned oath. These source results depend on faithful lowering
 and translation of the linked intermediate code. A final-binary result
 requires the additional target check above. Both rely on the intended

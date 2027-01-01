@@ -48,7 +48,7 @@ result can be `u32` or `u64`. Each definition takes the inputs in order:
 checks for every element, each `u64` length, each static dimension and
 each scalar width. An admission witness is a JSON argument list, with one nested
 array per view. Choose a small input: each element adds a constructor
-to the quoted list, which must fit the [term limits](../kernel/RULES.md#ordered-modules).
+to the quoted list, which must fit the [term limits](../kernel/RULES.md).
 These limits apply to that concrete input. The proof still quantifies
 over every represented input in the domain.
 
@@ -235,7 +235,7 @@ The bug tests `<` in place of `!=` and returns `2` after missing `3 > 2`.
 The [pointwise proof](../examples/slices/first_diff_bug.proof) establishes
 the safety domain, exactness condition and expected value `1`. For a trap,
 prove just the safety domain. The model and `blood.eval` must agree on
-the outcome. The [OCV3 record](../kernel/RULES.md#structured-counterexamples)
+the outcome. The [OCV3 record](../kernel/RULES.md)
 preserves the argument types, boundaries and order. In JSON, inspect
 `structured.inputs` and `structured.values`.
 

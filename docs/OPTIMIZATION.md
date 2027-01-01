@@ -94,7 +94,7 @@ declare the package and the symbol callers will use:
 ```blood
 Package {
     name: "example"
-    toolchain: "0.0.28"
+    toolchain: "0.0.29"
     ffi: Ffi { symbols: ["prime_count_efficient"] }
 }
 ```
@@ -264,7 +264,7 @@ bloath build prime --target wasm32-unknown-unknown --release -o prime.wasm
 `prime/package.blood` declares FFI symbols and has no `entry`, so `build`
 selects `--cdylib` automatically. An explicit `--cdylib` or `--emit` takes
 precedence. Relative outputs go in the directory where you run the command.
-If a WebAssembly call traps, [discard the instance](https://github.com/anomalyco/blood/blob/v0.0.28/docs/guide/ffi.md#L63)
+If a WebAssembly call traps, [discard the instance](https://github.com/anomalyco/blood/blob/v0.0.29/docs/guide/ffi.md#L63)
 and create a fresh one before calling the export again.
 
 The [project verifier](../oath/build_check.blood) finds the locked entry
@@ -272,7 +272,7 @@ in the actual target closure. It rechecks the proof and entry guard,
 recovers each proposed change on the original program, then validates
 the entire edited BIR. The [emitter](../oath/build_emit.blood) matches
 the original LLVM definition and any inlining copies before replacing
-them. With ThinLTO, Blood 0.0.28 emits only the owning definition, so
+them. With ThinLTO, Blood 0.0.29 emits only the owning definition, so
 `0 attached copies updated` is expected. The build rechecks its inputs
 before publishing the new library.
 An invalid lock, a refused mandatory proof or a failed build leaves an
@@ -345,7 +345,7 @@ you supply a separate export package with `--release`.
 
 **O1 checks a batch.** Repeat `--opt` with distinct coordinates to
 select several checks in the same original program. The example above
-selects one. In 0.8.0, `--opt` replaces `--opt-site`. On `build`,
+selects one. `--opt` selects a site on `prove` or `replay`, and on `build`,
 `--opt` still selects a compiler optimization level. Starting with a proved
 program, the
 [validator](../oath/opt_wire.blood) reconstructs every literal edit and
@@ -360,7 +360,7 @@ the check.
 `verify_direct_unit` to verify the **unedited** unit, including its
 structure, ownership and existing proof annotations. It checks the
 unit against the linked program, reconstructs the reference, coverage
-and proof, reruns `oath.core` and admission, and validates the edit
+and proof, reruns `oath_kernel` and admission, and validates the edit
 again at the target's offsets. Blood's stock verifier checks annotations
 using its own inference rules. It must accept the original and refuse
 the candidate at precisely the new annotation. Bloath checks the
@@ -370,7 +370,7 @@ The [emitter](../oath/opt_emit.blood) uses Blood's `emit_fn_unit_in_shard`
 to render both definitions. It requires a unique exact match in the
 stock IR export and the source-located release shards. It replaces that
 definition, compiles fresh objects and links both libraries. The
-[compiler patch](../integration/blood-0.0.28.patch) still changes only
+[compiler patch](../integration/blood-0.0.29.patch) still changes only
 the driver entry point and recognition of `@oath`.
 
 **Measure before choosing a site.** Removing a bounds check can change
@@ -485,7 +485,7 @@ has two distinct modes:
 
 - **Ground replay mode (`--native-ground|--wasm-ground`, invoked by
   `bloath --require-translation`):** covers single-argument unsigned word
-  `compose` entries on `toolchain: "0.0.28"` (LLVM route for single-block
+  `compose` entries on `toolchain: "0.0.29"` (LLVM route for single-block
   32-bit safety entries such as `xorshift_next` on x86-64 and `run_start` on
   Wasm32; structural route for `varint_len`, `ilog`, and `frame_samples`).
 - **Direct BIR-to-artifact mode (`bloath-e2ev wasm32|x86_64 SYMBOL SUBJECT.bir
@@ -586,7 +586,7 @@ five regular files **in the same directory as the reference**:
 bloath refute prime example.prime_count_efficient --out mask.ocv
 ```
 
-`oath.core` checks the reference proof saved by `pin`. `blood.eval` executes both
+`oath_kernel` checks the reference proof saved by `pin`. `blood.eval` executes both
 programs at 9. The command writes `mask.ocv` and exits 1. Selected lines:
 
 ```text

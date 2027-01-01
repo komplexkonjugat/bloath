@@ -325,7 +325,7 @@ dependencies) and `layout`. The [bridge](OathKernel/Dependent/Bridge.lean)
 constructively proves `OathKernel.Dependent.GraphDerivable g → _root_.Oath.GraphDerivable g`
 under `{propext, Quot.sound}` only, connecting `OathKernel.Dependent.replay`
 (backed solely by `OathKernel.GraphCheck.checkGraph`) to `Oath.GraphDerivable`.
-The [graph rules](../kernel/RULES.md#checked-imports) give a worked example.
+The [graph rules](../kernel/RULES.md) govern checked imports.
 
 - [Relocation](Oath/Relocation.lean) commutes with local renaming,
   substitution and instantiation. An `Embedding` requires each source
@@ -862,12 +862,12 @@ changing a rule.
 
 | Blood | Lean | Agreement to check |
 | --- | --- | --- |
-| [terms](../kernel/core/terms.blood), [signature](../kernel/core/signature.blood) | [Syntax](Oath/Syntax.lean), [Module](Oath/Module.lean) | Tags in wire order, `True`/`False` called `yes`/`no` in Lean. Motives for Nat, Vector and based Id target `U 0`; Bool and List have separate `U 0` and `U 1` constants. `Second` depends on `First`. |
-| [load and infer](../kernel/core/check.blood) | [Module](Oath/Module.lean), [Infer](Oath/Infer.lean) | Every child precedes its parent, including in unused nodes. Synthesize only from the last node. Reverse local lookup and lift by `index + 1`; check both sorts for Π, use their maximum. Check a λ's domain and infer its body. Expose a Π before comparing the argument. |
-| [rewrite](../kernel/core/convert.blood) | [Rewrite](Oath/Rewrite.lean) | Blood stores arguments in application order, Lean in reverse order. Protect locals, lift each selected replacement under crossed binders and lower outer indices by the batch length. Absolute globals never shift. |
-| [weak and reduce](../kernel/core/convert.blood) | [Weak](Oath/Weak.lean), [Reduction](Oath/Reduction.lean) | β and transparent δ, then constructor computation at exact arity. Use the `Cons` predecessor and tail, leave the eliminator's parameter intact, preserve the motive level. Constructor parameters ignored in computation are constrained during typing. |
-| [identical and equal](../kernel/core/convert.blood) | [Equal](Oath/Equal.lean) | Compare syntax, try common-callee congruence, fall back on head reduction after a mismatch. Exhaustion aborts even a speculative comparison. Neither function nor pair η is available. |
-| [module](../kernel/core/module.blood), [graph framing](../proof/graph.blood) | [KernelWire](Oath/BIR/KernelWire.lean), [Bridge](OathKernel/Dependent/Bridge.lean) | `OKS1`/`OMS1` identities, `OKP1` header/SHA-256, Codec C/D expansion, `OKC1` `pinDigest`/mask check, and `OathKernel.Dependent.replay` into `_root_.Oath.GraphDerivable`. |
+| [data](../kernel/core/data.blood), [job](../kernel/core/job.blood) | [Syntax](Oath/Syntax.lean), [Module](Oath/Module.lean) | Tags in wire order, `True`/`False` called `yes`/`no` in Lean. Motives for Nat, Vector and based Id target `U 0`; Bool and List have separate `U 0` and `U 1` constants. `Second` depends on `First`. |
+| [frame check](../kernel/core/check.blood) | [Module](Oath/Module.lean), [Infer](Oath/Infer.lean) | Every child precedes its parent, including in unused nodes. Synthesize only from the last node. Reverse local lookup and lift by `index + 1`; check both sorts for Π, use their maximum. Check a λ's domain and infer its body. Expose a Π before comparing the argument. |
+| [substitution](../kernel/core/substitution.blood) | [Rewrite](Oath/Rewrite.lean) | Blood stores arguments in application order, Lean in reverse order. Protect locals, lift each selected replacement under crossed binders and lower outer indices by the batch length. Absolute globals never shift. |
+| [compute](../kernel/core/compute.blood) | [Weak](Oath/Weak.lean), [Reduction](Oath/Reduction.lean) | β and transparent δ, then constructor computation at exact arity. Use the `Cons` predecessor and tail, leave the eliminator's parameter intact, preserve the motive level. Constructor parameters ignored in computation are constrained during typing. |
+| [rules](../kernel/core/rules.blood) | [Equal](Oath/Equal.lean) | Compare syntax, try common-callee congruence, fall back on head reduction after a mismatch. Exhaustion aborts even a speculative comparison. Neither function nor pair η is available. |
+| [graph](../kernel/core/graph.blood), [graph framing](../proof/graph.blood) | [KernelWire](Oath/BIR/KernelWire.lean), [Bridge](OathKernel/Dependent/Bridge.lean) | `OKS1`/`OMS1` identities, `OKP1` header/SHA-256, Codec C/D expansion, `OKC1` `pinDigest`/mask check, and `OathKernel.Dependent.replay` into `_root_.Oath.GraphDerivable`. |
 
 Blood compares some arena indices directly and truncates scratch space.
 Lean represents the same syntax with immutable terms, ticks once per

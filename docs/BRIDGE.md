@@ -44,9 +44,9 @@ with the published dumps for both midpoints and `first`. The
    compiler work. `Qv2Roots.Defs` selects the roots before linking their
    call graph with `FunctionCone`. For each target, [link](../oath/link.blood) the actual reachable
    units without external bodies or gap stubs. Serialize and strictly decode
-   Blood 0.0.28's BIR v33 envelope, including its frames. Check the entry
+   Blood 0.0.29's BIR v33 envelope, including its frames. Check the entry
    and recover the source item and ordered contract sites of every linked
-   function. [Trap coordinates](https://github.com/anomalyco/blood/blob/v0.0.28/compiler/drive/qv2/import.blood#L1113-L1143)
+   function. [Trap coordinates](https://github.com/anomalyco/blood/blob/v0.0.29/compiler/drive/qv2/import.blood#L1113-L1143)
    come from the same import sites and definition name as the source text.
    For a single file the temporary package declares the export
    symbols found in parsed `@export` attributes. This leaves the source
@@ -64,8 +64,8 @@ with the published dumps for both midpoints and `first`. The
 3. **Compare and check.** For a contract, recover the required number of declarations
    from the supplied OCS, re-encode that prefix and [verify its pin](../oath/evidence.blood).
    Append only the reconstructed suffix. [Compare the entire OCS](../oath/replay.blood#L126-L154)
-   byte for byte, decode the matching OCP and start
-   [`check_module`](../kernel/core/module.blood) with empty globals. It
+   byte for byte, decode the matching OKP1 and start
+   [`check_job`](../kernel/core/job.blood) with empty globals. It
    checks all types, transparent definitions and opaque theorem proofs
    in order. Even a further *true* declaration changes the expected OCS.
    For an oath, [check the graph](../oath/oath_replay.blood)
@@ -89,15 +89,15 @@ proofs. Replay does not need them. The 32-bit
 dependency graph. Neither a diagram verdict nor a legacy `OATH1` file
 can authorize a proof.
 
-In v33 each function records a [fork role](https://github.com/anomalyco/blood/blob/v0.0.28/compiler/bir/types.blood#L881-L910).
+In v33 each function records a [fork role](https://github.com/anomalyco/blood/blob/v0.0.29/compiler/bir/types.blood#L881-L910).
 The readers require `Ordinary`. The [generic reader](../lean/Oath/BIR/Generic/Rows.lean)
 parses all five forms of `Fork` and treats them as opaque effects.
-Each [slot](https://github.com/anomalyco/blood/blob/v0.0.28/compiler/bir/types.blood#L96-L97)
+Each [slot](https://github.com/anomalyco/blood/blob/v0.0.29/compiler/bir/types.blood#L96-L97)
 has an optional `pres_local` field. The [ownership decoder](../lean/Oath/BIR/Generic/Frames.lean)
-reads the same three [slot tags](https://github.com/anomalyco/blood/blob/v0.0.28/compiler/bir/bir_ops_gen.blood#L490-L502)
+reads the same three [slot tags](https://github.com/anomalyco/blood/blob/v0.0.29/compiler/bir/bir_ops_gen.blood#L490-L502)
 in declarations and frame plans. It rejects the removed `CellDrop` tag
-and still accepts `Static` in register ownership. Blood uses [run-length encoding](https://github.com/anomalyco/blood/blob/v0.0.28/compiler/bir/types.blood#L992-L1062)
-for ownership states at block entry and [bounds their expansion](https://github.com/anomalyco/blood/blob/v0.0.28/compiler/bir/bir.blood#L270-L301)
+and still accepts `Static` in register ownership. Blood uses [run-length encoding](https://github.com/anomalyco/blood/blob/v0.0.29/compiler/bir/types.blood#L992-L1062)
+for ownership states at block entry and [bounds their expansion](https://github.com/anomalyco/blood/blob/v0.0.29/compiler/bir/bir.blood#L270-L301)
 when decoding. Bloath hashes the entire envelope and derives the program
 from the decoded functions. The [mutation fixtures](../oath/bridge_tests.blood)
 read each frame to its end, preserve the ownership annotations, update
@@ -202,7 +202,7 @@ a visit count extracted from the checked mathematics to prove termination.
 The `equiv` graph together with `repeated.bir` and `double.bir` proves
 equal normal returns and both admissions. The [call proofs](../lean/README.md#direct-calls-and-recursion)
 do the same for `bisect-split` using a call-depth bound on each side.
-The [bounded comparison](../lean/Checks/BoundedCases.lean) checks `trial-packed`
+The [bounded comparison](../lean/Checks/DirectResults.lean) checks `trial-packed`
 against both linked programs and the full prime-counting domain.
 The [scan](#one-bounded-loop) uses a separate
 [first-hit proof](../lean/Oath/BIR/Generic/FirstHit.lean). Source lowering,
@@ -232,7 +232,7 @@ The proof supplies a finite execution for each side, with a common return
 value. For a counterexample the checker instead requires the reference to
 agree with itself, then uses that reference at the proposed input.
 An expected value asserted by the candidate cannot replace this proof.
-The [direct tests](../lean/Checks/Direct.lean) change both program
+The [direct tests](../lean/Checks/DirectResults.lean) change both program
 bindings, the interval, the admission witness and the recorded observations.
 
 For [proof-directed optimization](OPTIMIZATION.md), the consumer first
@@ -326,7 +326,7 @@ standalone can validate in the 21 in-domain cases. The out-of-domain
 overflow rules out every graph matching the altered entry obligation.
 For the word cases the theorem covers every envelope decoding to the
 specified program. Compiled Lean compares literal bytes on every run;
-[WordReplay](../lean/WordReplay.lean) also proves those decoder equations
+[Lean standalone replay](../lean/Oath/BIR/Standalone.lean) also proves those decoder equations
 by kernel reduction with `--full-artifacts`.
 
 Five more [refusal theorems](../lean/Refusal.lean) cover reference
@@ -430,7 +430,7 @@ reads fail. Word literals must be representable. Values above 64 use
 [compact binary notation](PROOFS.md#large-naturals); a signed literal
 with its high bit set is refused.
 
-Blood 0.0.28 permits [integer truncation in runtime contracts](https://github.com/anomalyco/blood/blob/v0.0.28/compiler/check/contracts/requires.blood#L119-L124).
+Blood 0.0.29 permits [integer truncation in runtime contracts](https://github.com/anomalyco/blood/blob/v0.0.29/compiler/check/contracts/requires.blood#L119-L124).
 The [scalar translator](../oath/trace.blood#L292-L321) accepts unsigned
 extension to a strictly wider integer, including widening to a nonnegative
 `i64` under an oath. A bitcast from a nonnegative `i64` to `u64` preserves
@@ -490,7 +490,7 @@ representation, even if Blood can return that value normally. It cannot
 establish a trap. `IntMulWrap`, arbitrary casts,
 mutable parameters, effects and unsupported control flow give `UNKNOWN`.
 Even in the translated subset, automation is incomplete and resource-bounded.
-See the [concrete limits](../kernel/RULES.md#what-the-consumer-checks).
+See the [concrete limits](../kernel/RULES.md).
 
 ### Fixed-width words
 
@@ -875,7 +875,7 @@ function name does not select this obligation.
 
 Every indexed read requires a guard on the **actual index**, including
 `.Proved` bounds. The translator refuses `.IndexMax`: the
-[Blood evaluator](https://github.com/anomalyco/blood/blob/v0.0.28/compiler/eval/interp_place.blood#L178-L184)
+[Blood evaluator](https://github.com/anomalyco/blood/blob/v0.0.29/compiler/eval/interp_place.blood#L178-L184)
 also requires the index to respect the stated maximum. For example, a read
 at index 1 of an eight-element array with `max: 0` produces an evaluator
 gap. Such a gap cannot establish a counterexample.
@@ -915,7 +915,7 @@ adds a checked proof that the point is in the domain. A disagreement
 also requires a proof of the expected result and a distinct, evaluator-
 confirmed normal return. A trap must agree in kind, function and origin,
 including caller blame for failed callee requirements. A real overflow
-outside the approved domain cannot refute `OnDomain`. [OCV3](../kernel/RULES.md#structured-counterexamples)
+outside the approved domain cannot refute `OnDomain`. [OCV3](../kernel/RULES.md)
 also keeps the boundaries and types of each sequence. A mismatch needs
 the exactness condition in addition to the safety domain.
 
