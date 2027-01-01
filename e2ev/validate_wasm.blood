@@ -162,7 +162,7 @@ priv fn web_compare(mut g: Dag, source: Meaning, s: Subject, d: [u8], w: Wasm) -
     if borrowed {
         start.locals[1] = resize(argument(mut g, if s.input == VIEW { 31 } else { 1 })?, 32)
     } else {
-        for i in 0..s.args.len() { start.locals[i] = input_bits(mut g, 64*i, body.locals[i])? }
+        for i in 0..scalar_params(s).len() { start.locals[i] = input_bits(mut g, 64*i, body.locals[i])? }
     }
     let work: Vec<WebState> = [move start]
     let visits = Vec.filled(body.ops.len(), false)

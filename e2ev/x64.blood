@@ -6,7 +6,7 @@ priv const RIP: u64 = 17
 @derive(Copy, Eq, Show)
 priv enum XKind {
     Push, Pop, Mov, Zext, Load, Store, Lea, Add, Sub, And, Or, Xor,
-    Shl, Shr, Sar, Mul, MulImm, Mulx, Shrx, Shlx, Inc, Cmp, Test, Cmov,
+    Shl, Shr, Sar, Shld, Mul, MulImm, Mulx, Shrx, Shlx, Inc, Cmp, Test, Cmov,
     Branch, Jump, Call, Indirect, Ret, Nop, BitTest, Set, WidenMul,
     LoadByte, MemoryCmp, MemoryOr, StoreConstant, CompareSlot, Zext16
 }
@@ -142,6 +142,7 @@ priv fn x_op(mut r: Reader, d: [u8]) -> XOp fails { Refusal } {
         return XOp { at, kind: .Set, width: 8, dst: rm, aux: op & 15 }
     }
     if op == 419 { return XOp { at, kind: .BitTest, width, dst: rm, src: reg } }
+    if op == 420 { return XOp { at, kind: .Shld, width, dst: rm, src: reg, imm: byte(mut r,d)? } }
     if op == 247 && group == 4 { return XOp { at, kind: .WidenMul, width, dst: 0, src: rm, aux: 2 } }
     if op is 137 | 139 {
         return XOp { at, kind: .Mov, width, dst: if op == 137 { rm } else { reg }, src: if op == 137 { reg } else { rm } }

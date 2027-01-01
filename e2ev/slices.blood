@@ -34,6 +34,11 @@ priv fn option_value(g: Dag, state: SourceState, row: Row) -> Word fails { Refus
 }
 
 priv fn projection(mut g: Dag, state: SourceState, s: Subject, row: Row) -> Word fails { Refusal } {
+    if row.projection == 1 && s.slots[row.x] == PAIR {
+        let pair = defined(g,state.slots[row.x])?
+        let start = 64*row.y
+        return Word { bits: pair.bits.view_of()[start..start+64].to_vec() }
+    }
     if row.x != 0 { fail stop(g, "unknown view base") }
     if row.projection == 1 && s.input == RECORD { return record_word(mut g, s.fields, 8 * row.y)? }
     if row.projection == 2 && s.input == VIEW {
@@ -48,9 +53,17 @@ priv fn abi_inputs(mut g: Dag, mut state: SourceState, s: Subject) fails { Refus
     if s.extent != 0 { fail stop(g, "requires a loop relation") }
     if s.input == VIEW {
         state.slots[0] = resize(argument(mut g, if s.platform == WEB { 31 } else { 48 })?, 64)
+    } else if s.input == PAIR {
+        state.slots[0] = input_bits(mut g,0,128)?
     } else if s.input == RECORD {
         state.slots[1] = argument(mut g, 1)?
     } else {
         for i in 0..s.args.len() { state.slots[i] = input_bits(mut g, 64*i, scalar_bits(s.args[i]))? }
     }
+}
+
+// The C export adapter flattens a borrowed (u64,u64) into two registers.
+// The source still has one slot; its projections use the same bit ranges.
+priv fn scalar_params(s: Subject) -> Vec<u64> {
+    if s.input == PAIR { [64,64] } else { s.args.clone() }
 }

@@ -70,6 +70,11 @@ priv fn source_step(mut g: Dag, mut frame: SourceState, s: Subject, row: Row) fa
         return
     }
     if row.op == 64 { frame.regs[dst] = defined(g, frame.slots[row.x])? }
+    else if row.op == 25 {
+        let pair = defined(g,frame.regs[row.x])?
+        pair.bits.append_copy(defined(g,frame.regs[row.y])?.bits)
+        frame.regs[dst] = move pair
+    }
     else if row.op == 28 { frame.regs[dst] = option_value(g, frame, row)? }
     else if row.op == 34 && row.projection != 0 {
         frame.regs[dst] = projection(mut g, frame, s, row)?

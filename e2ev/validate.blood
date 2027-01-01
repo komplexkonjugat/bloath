@@ -24,9 +24,9 @@ pub struct Receipt {
 
 priv fn compare_pair(bir: [u8], artifact: [u8], symbol: str, route: Route) -> u64 fails { Refusal } {
     let s = decode_bir(bir)?
-    // The logical Option entry has no direct C ABI. Only a host Library
-    // subject with two u8 parameters can cross the explicit u16 adapter.
-    let adapted = s.output == OPTIONAL && s.symbol == "" && s.abi == 2 && s.platform == LINUX &&
+    // The logical Option and tuple entries have no direct C ABI. Check
+    // their export adapters against the whole selected Library function.
+    let adapted = (s.output == OPTIONAL || s.input == PAIR) && s.symbol == "" && s.abi == 2 && s.platform == LINUX &&
         symbol != "" && !symbol.contains(".") && s.name.ends_with(".$symbol")
     if !adapted && (s.symbol == "" || s.symbol != symbol || s.output == OPTIONAL) {
         fail problem(bir, .Bir, s.export_at, "export mismatch")

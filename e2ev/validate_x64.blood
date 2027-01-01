@@ -167,6 +167,16 @@ priv fn native_step(mut g: Dag, mut cpu: NativeState, i: XOp, wrapper: Wrapper) 
         return
     }
     let left = reg(g, cpu, i.dst, i.width)?
+    if i.kind == .Shld {
+        let n = i.imm % i.width
+        let value = left.clone()
+        for j in 0..i.width {
+            value.bits[j] = if j < n { src.bits[i.width-n+j] } else { left.bits[j-n] }
+        }
+        cpu.flags = false
+        put(g,mut cpu,i.dst,value)?
+        return
+    }
     if i.kind == .Cmov {
         let predicate = condition(mut g, cpu, i.aux)?
         let result = choose(mut g, predicate, src, left)?
@@ -204,7 +214,7 @@ priv fn operands(cpu: NativeState, i: XOp) -> u64 {
     if i.src < 16 { at = earlier(at, cpu.regs[i.src].origin) }
     if i.kind == .Mulx { at = earlier(at, cpu.regs[2].origin) }
     if (i.kind is .Lea | .Shrx | .Shlx) && i.aux < 16 { at = earlier(at, cpu.regs[i.aux].origin) }
-    if i.dst < 16 && (i.kind is .Add | .Sub | .And | .Or | .Xor | .Mul | .Shl | .Shr | .Sar | .Inc | .Cmov) {
+    if i.dst < 16 && (i.kind is .Add | .Sub | .And | .Or | .Xor | .Mul | .Shl | .Shr | .Sar | .Shld | .Inc | .Cmov) {
         at = earlier(at, cpu.regs[i.dst].origin)
     }
     at
@@ -253,7 +263,7 @@ priv fn native_compare(mut g: Dag, source: Meaning, s: Subject, d: [u8], x: Nati
         // SysV integer registers in declaration order. Upper bits of a
         // narrow argument are independent variables on the machine side.
         let params = [7u64,6,2,1,8,9]
-        for i in 0..s.args.len() { start.regs[params[i]] = input_bits(mut g,64*i,64)? }
+        for i in 0..scalar_params(s).len() { start.regs[params[i]] = input_bits(mut g,64*i,64)? }
     }
     let work: Vec<NativeState> = [move start]
     let visited = Vec.filled(x.ops.len(), false)

@@ -41,10 +41,15 @@ priv fn test_sources(root: str, example: str, source: str, mut cmd: std.sys.Comm
         }
         run_producer(cmd)?
     } else if symbol is "is_gif" | "packed_nibble" | "exit_code" | "run_start" | "xorshift_next" |
-        "shift" | "pack_signed" | "zigzag" | "masked" | "full_mask" {
+        "shift" | "pack_signed" | "zigzag" | "masked" | "full_mask" | "wide_bits" {
         let manifest = "Package { name: \"example\", toolchain: \"0.0.30\", ffi: Ffi { symbols: [\"$symbol\"] } }\n"
         std.sys.Fs.write_atomic("$dir/package.blood",std.bytes.of_str(manifest))?
         std.sys.Fs.write_atomic("$dir/$symbol.blood",std.sys.Fs.read("${test_root()}/e2ev/fixtures/$example.blood.txt")?)?
+        if example == "wide_bits" {
+            std.sys.Fs.write_atomic("$root/tuple.blood",std.sys.Fs.read("${test_root()}/e2ev/fixtures/tuple.blood.txt")?)?
+            cmd.args = ["goals","$root/tuple.blood",symbol.clone(),"--safety","--plan-out","$root/tuple-plan"]
+            run_producer(cmd)?
+        }
         if example is "is_gif" | "packed_nibble" | "run_start" | "xorshift_next" | "xor_order" {
             cmd.args = ["goals",".",symbol.clone(),"--safety","--plan-out","$root/$example-plan"]
             run_producer(cmd)?
@@ -385,6 +390,10 @@ test "rebuild and validate the packed sieve, signed frame, views, option and rec
             let d = std.sys.Fs.read("$dir/optimized.$ext")?
             let r = validate(bir,d,symbol,route)
             if r.verdict != .VALIDATED { let _ = dbg(r); assert false }
+            if example is "is_gif" | "packed_nibble" | "exit_code" {
+                let pin = ground_pin(ext == "wasm",false,symbol,bir,d)?
+                assert pin.verify(d,ground_evidence(pin,false)?,oath_kernel.WORK_CAP)? == r.instructions
+            }
             differential_pair(temp.path(),example,ext,bir,d)?
             count += additional_controls(bir,d,symbol,route)?
         }

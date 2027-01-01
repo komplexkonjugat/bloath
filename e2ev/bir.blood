@@ -13,6 +13,7 @@ priv const ARRAY: u64 = 67
 priv const RECORD: u64 = 68
 priv const OPTIONAL: u64 = 69
 priv const I32: u64 = 70
+priv const PAIR: u64 = 71
 
 priv fn scalar_bits(ty: u64) -> u64 {
     if ty == I32 { 32 } else if ty == I64 { 64 } else { ty }
@@ -102,7 +103,8 @@ priv fn place(mut r: Reader, d: [u8], types: [u64], s: Subject) -> Place fails {
     p.index = uint(mut r, d)?
     p.ty = types[bounded(mut r, d, types.len)?]
     if p.kind == 1 {
-        require(r, d, base == RECORD && p.index < s.fields && p.ty == 64, "record projection")?
+        require(r, d, p.ty == 64 && ((base == RECORD && p.index < s.fields) ||
+            (base == PAIR && p.index < 2)), "field projection")?
     } else if p.kind == 2 {
         require(r, d, (base == VIEW || base == ARRAY) && p.ty == 8 &&
             p.index < s.regs.len() && s.regs[p.index] == 64, "byte projection")?
@@ -142,7 +144,7 @@ priv fn read_row(mut r: Reader, d: [u8], types: [u64], s: Subject) -> Row fails 
         require(r, d, owner == 0 && row.dst >= s.args.len() && p.ty == regs[row.x] &&
             (p.kind == 0 || s.slots[p.slot] == ARRAY), "invalid store")?
     } else {
-        if !(op is 0 | 1 | 3 | 5 | 6 | 26 | 28 | 34 | 37 | 64) { fail problem(d, .Bir, at, "unsupported BIR opcode") }
+        if !(op is 0 | 1 | 3 | 5 | 6 | 25 | 26 | 28 | 34 | 37 | 64) { fail problem(d, .Bir, at, "unsupported BIR opcode") }
         row.dst = bounded(mut r, d, regs.len)?
         let width = regs[row.dst]
         if op is 34 | 37 | 3 {
@@ -167,6 +169,13 @@ priv fn read_row(mut r: Reader, d: [u8], types: [u64], s: Subject) -> Row fails 
                 row.x = bounded(mut r, d, s.slots.len())?
                 want(mut r, d, 0)?
                 require(r, d, s.slots[row.x] == VIEW && width == 64, "slice length")?
+            } else if op == 25 {
+                let ty = types[bounded(mut r,d,types.len)?]
+                count_is(mut r,d,2)?
+                row.x = bounded(mut r,d,regs.len)?
+                row.y = bounded(mut r,d,regs.len)?
+                require(r,d,ty == PAIR && width == ty && regs[row.x] == 64 && regs[row.y] == 64,
+                    "tuple constructor")?
             } else if op == 26 {
                 let elem = types[bounded(mut r, d, types.len)?]
                 row.y = uint(mut r, d)?
@@ -314,6 +323,7 @@ priv fn body(mut r: Reader, d: [u8], types: [u64], mut s: Subject) fails { Refus
     s.output = types[bounded(mut r, d, types.len)?]
     require(r, d, (s.args.all(|ty| integer(ty)) && integer(s.output)) ||
         (argc == 1 && s.input == VIEW && s.output == 1) ||
+        (argc == 1 && s.input == PAIR && s.output == 64 && s.symbol == "") ||
         (argc == 2 && s.input == RECORD && s.args[1] == 1 && s.output == 8) ||
         (argc == 2 && s.input == 8 && s.args[1] == 8 && s.output == OPTIONAL), "unsupported ABI")?
     count_is(mut r, d, ns)?
@@ -322,7 +332,7 @@ priv fn body(mut r: Reader, d: [u8], types: [u64], mut s: Subject) fails { Refus
         let _ = text(mut r, d)?
         let width = types[bounded(mut r, d, types.len)?]
         let kind = bounded(mut r, d, 5)?
-        let expected = if width == RECORD || width == VIEW { 4u64 } else { 2u64 }
+        let expected = if width is RECORD | VIEW | PAIR { 4u64 } else { 2u64 }
         require(r, d, (i < argc && kind == expected && width == s.args[i]) ||
             (i >= argc && kind < 2 && width != RECORD && width != VIEW), "slot kind")?
         optional_id(mut r, d)?
@@ -421,6 +431,12 @@ pub fn decode_bir(d: [u8]) -> Subject fails { Refusal } {
         } else if kind is 3 | 4 {
             count_is(mut r, d, 1)?
             width = if kind == 3 { RECORD } else { OPTIONAL }
+        } else if kind == 5 {
+            count_is(mut r,d,2)?
+            for _ in 0..2 {
+                require(r,d,types[bounded(mut r,d,types.len())?] == 64,"tuple element type")?
+            }
+            width = PAIR
         } else if kind is 6 | 7 {
             require(r, d, types[bounded(mut r, d, types.len())?] == 8, "expected byte elements")?
             width = if kind == 6 { ARRAY } else { VIEW }
