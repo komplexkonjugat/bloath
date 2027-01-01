@@ -51,6 +51,7 @@ Both use checked shifts. xor_order preserves the original operand order;
 xorshift_next commutes the XOR operands to match LLVM evaluation order.
 Copyright (c) 2026 ks250206
 
+guarded: run_start above with a caller precondition.
 shift: two-parameter Wasm replay shift from this repository.
 pack_signed: jfalava/jxl.blood at 24d086a, jxl/bits.blood:54
 Copyright (c) 2026 Jorge Fernando Álava

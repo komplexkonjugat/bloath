@@ -7,7 +7,7 @@ priv fn test_root() -> str needs { std.sys.Fs } {
 priv fn test_symbol(example: str) -> str {
     match example {
         "varint_len" => "pb_varint_len", "prime" => "prime_count_efficient",
-        "border" => "frame", "xor_order" => "xorshift_next", _ => example.clone()
+        "border" => "frame", "xor_order" => "xorshift_next", "guarded" => "run_start", _ => example.clone()
     }
 }
 
@@ -92,7 +92,7 @@ priv fn compile_pair(root: str, example: str, ext: str) -> str
     if example == "packed_nibble" {
         std.sys.Fs.write_atomic("$output/0-optimized.bir",std.sys.Fs.read("$root/$example-plan/original.bir")?)?
     }
-    if ext == "so" && (example is "xorshift_next" | "xor_order" | "run_start") {
+    if ext == "so" && (example is "xorshift_next" | "xor_order" | "run_start" | "guarded" | "slots_of") {
         // The native replay fixture needs the compiler's inlined TLS
         // reset. Keep it separate from the no-LTO comparison images.
         cmd.args = ["build",".","--release","--lto","thin","--target",LINUX,"-o","$output/inlined.so"]

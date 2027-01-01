@@ -1,7 +1,7 @@
 namespace e2ev
 
 @derive(Copy, Eq)
-priv enum Wrapper { Leaf, Reset, Reset32, Inline32, Inline64, Guarded, Contract, Slice, Record, OptionByte }
+priv enum Wrapper { Leaf, Reset, Reset32, Inline32, Inline64, Guarded, Contract, Thin32, Thin64, Slice, Record, OptionByte }
 
 @derive(Copy)
 priv struct Region { first: u64, end: u64, wrapper: Wrapper, trap: u64 = 0 }
@@ -216,7 +216,11 @@ priv fn native_compare(mut g: Dag, source: Meaning, s: Subject, d: [u8], x: Nati
     g.op = d[g.at].to_u64()
     let borrowed = layout.wrapper is .Slice | .Record
     let narrow = borrowed || layout.wrapper == .OptionByte
-    let word32 = layout.wrapper is .Inline32 | .Reset32
+    let word32 = layout.wrapper is .Inline32 | .Reset32 | .Thin32
+    let contract = layout.wrapper is .Contract | .Thin32 | .Thin64
+    if contract && (s.args.len() != 1 || scalar_bits(s.input) != (if word32 { 32 } else { 64 })) {
+        fail stop(g,"contract ABI")
+    }
     if word32 {
         if scalar_bits(s.output) != 32 { fail stop(g, "SysV 32-bit signature") }
     } else if scalar_bits(s.output) != 64 && !narrow { fail stop(g, "SysV result width") }
@@ -241,6 +245,8 @@ priv fn native_compare(mut g: Dag, source: Meaning, s: Subject, d: [u8], x: Nati
             start.regs[15] = resize(input_bits(mut g, 64, 32)?, 64)
         }
     } else if layout.wrapper == .Contract { start.saved_buffer = 3 }
+    else if layout.wrapper == .Thin64 { start.regs[14] = argument(mut g,64)? }
+    else if layout.wrapper == .Thin32 { start.regs[0] = resize(argument(mut g,32)?,64) }
     else if layout.wrapper is .Guarded | .Inline32 { start.regs[3] = resize(argument(mut g, 32)?, 64) }
     else if layout.wrapper == .Inline64 { start.regs[3] = argument(mut g, 64)? }
     else {
@@ -256,7 +262,7 @@ priv fn native_compare(mut g: Dag, source: Meaning, s: Subject, d: [u8], x: Nati
     let caught = false
     while work.len() > 0 {
         let cpu = work.pop() ?? fail stop(g, "native worklist")
-        while cpu.pc != layout.end && !(layout.wrapper == .Contract && cpu.pc == layout.trap) {
+        while cpu.pc != layout.end && !(contract && cpu.pc == layout.trap) {
             if cpu.pc < layout.first || cpu.pc > layout.end { fail stop(g, "branch leaves scalar region") }
             let i = x.ops[cpu.pc]
             g.at = i.at
@@ -280,7 +286,7 @@ priv fn native_compare(mut g: Dag, source: Meaning, s: Subject, d: [u8], x: Nati
                 }
                 cpu.path = edge.no
             } else {
-                if layout.wrapper == .Leaf && (i.dst == 3 || (i.kind == .Mulx && i.aux == 3)) {
+                if (layout.wrapper is .Leaf | .Thin32 | .Thin64) && (i.dst == 3 || (i.kind == .Mulx && i.aux == 3)) {
                     fail stop(g, "callee-save clobber")
                 }
                 let origin = operands(cpu, i)
@@ -295,8 +301,12 @@ priv fn native_compare(mut g: Dag, source: Meaning, s: Subject, d: [u8], x: Nati
                 fail stop(g, "borrowed frame restoration")
             }
             let width = if borrowed { 8u64 } else if narrow { 16u64 } else if word32 { 32u64 } else { 64u64 }
-            let in_rax = narrow || (layout.wrapper is .Leaf | .Inline32 | .Inline64)
-            let value = reg(g, cpu, if in_rax { 0 } else { 3 }, width)?
+            let in_rax = narrow || (layout.wrapper is .Leaf | .Inline32 | .Inline64 | .Thin32)
+            let value = reg(g, cpu, if in_rax { 0 } else if layout.wrapper == .Thin64 { 1 } else { 3 }, width)?
+            if layout.wrapper == .Thin32 {
+                // The stale-code exit reloads the argument into EAX.
+                check_exit(mut g,source,cpu.path,argument(mut g,32)?,false,d,cpu.branch)?
+            }
             if s.output == 1 {
                 let invalid = compare(mut g, 25, value, literal(1, width))?
                 if gate(mut g, AND, cpu.path, invalid)? != 0 { fail stop(g, "non-boolean ABI result") }
@@ -308,7 +318,7 @@ priv fn native_compare(mut g: Dag, source: Meaning, s: Subject, d: [u8], x: Nati
         }
         complete = gate(mut g, OR, complete, cpu.path)?
     }
-    if complete != 1 || (layout.wrapper == .Contract && !caught) { fail stop(g, "incomplete native paths") }
+    if complete != 1 || (contract && !caught) { fail stop(g, "incomplete native paths") }
     for j in layout.first..layout.end {
         if !visited[j] { fail problem(d, .Compare, x.ops[j].at, "unvisited instruction") }
     }
