@@ -122,7 +122,8 @@ pub fn Dag.shift_obligation(mut d: Dag, move s: Shift) -> Option<Obligation> {
     let rhs = d.add(.Fork(required,agreement))
     let root = d.add(.Equal(lhs,rhs))
     if s.positive {
-        let domain = d.add(.Equal(s.height[0],o))
+        let nonzero = d.any_bit(s.input)
+        let domain = d.add(.Equal(nonzero,o))
         root = d.add(.Implies(domain,root))
     }
     .Some(Obligation { root, summary: .Some(summary), fragment: .Shift(move s) })

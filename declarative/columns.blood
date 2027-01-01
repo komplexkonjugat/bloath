@@ -14,21 +14,27 @@ pub fn Dag.digits(mut d: Dag, n: u64, width: u64) -> Vec<u32> {
     move bits
 }
 
-// Half adders for absent input columns. A live carry/borrow always
-// remains a term, even if a later arithmetic proof will show it zero.
-pub fn Dag.ripple(mut d: Dag, x: Vec<u32>, y: Vec<u32>, sub: bool) -> (Vec<u32>,u32) {
+// Each column consumes one incoming carry (borrow for subtraction).
+// With two padding digits, 0 + 0 + c has no carry, whereas 0 - 0 - c
+// still borrows c from the next column.
+fn Dag.column(mut d: Dag, a: u32, b: u32, c: u32, sub: bool) -> (u32,u32) {
     let z = d.add(.Nil)
-    let c = z
+    if a == z && b == z { return (c,if sub { c } else { z }) }
+    let diff = if a == z { b } else if b == z { a } else { d.xor_bit(a,b) }
+    let digit = if c == z && (a == z || b == z) { diff } else { d.xor_bit(diff,c) }
+    let next = if sub { d.mux(diff,c,b) }
+        else if a == z || b == z { d.mux(diff,z,c) }
+        else { d.mux(diff,a,c) }
+    (digit,next)
+}
+
+pub fn Dag.ripple(mut d: Dag, x: Vec<u32>, y: Vec<u32>, sub: bool) -> (Vec<u32>,u32) {
+    let c = d.add(.Nil)
     let out: Vec<u32> = []
     for i in 0..x.len() {
-        let a = x[i]
-        let b = y[i]
-        let diff = if a == z { b } else if b == z { a } else { d.xor_bit(a,b) }
-        out.push(if diff == z { c } else if c == z { diff } else { d.xor_bit(diff,c) })
-        if a == z && b == z { c = z }
-        else if sub { c = d.mux(diff,c,b) }
-        else if a == z || b == z { c = d.mux(diff,z,c) }
-        else { c = d.mux(diff,a,c) }
+        let (digit,next) = d.column(x[i],y[i],c,sub)
+        out.push(digit)
+        c = next
     }
     (move out,c)
 }
