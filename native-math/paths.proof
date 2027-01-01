@@ -1,0 +1,31 @@
+// A based point retains the endpoint and the entire endpoint record.
+// Check the constructor too: the two projections alone do not rule out nil.
+fn point(x,y) = fork(y,fork(x,y));
+pred Based(x,u) = x == left(u) && u == point(x,left(u));
+
+lemma contraction(x,u) requires valid: Based(x,u);
+ensures point(x,x) == u; {
+    have p: x == left(u) by logic;
+    have record: u == point(x,left(u)) by logic;
+    rewrite record forward at rhs;
+    finish by congr using [p];
+}
+
+// A section is a spine of values, indexed by the right spine of its
+// argument. Transport keeps the value a and changes its fiber index.
+// The conclusion also identifies it with the section at the new index.
+lemma apd(x,y,section,a)
+requires p: x == y;
+requires value: a == left(fold(x,section,t,right(right(right(t)))));
+ensures fork(x,a) == fork(y,left(fold(y,section,t,right(right(right(t)))))); {
+    rewrite p backward at rhs;
+    finish by congr using [value];
+}
+
+// Witness the common index, transporting the original value into the
+// destination pair before identifying the two second projections.
+lemma pair_path(u,v) requires p: u == v;
+ensures exists(i,left(u) == i && i == left(v) &&
+    fork(i,right(u)) == fork(left(v),right(v)) && right(u) == right(v)); {
+    witness left(v) by congr using [p];
+}

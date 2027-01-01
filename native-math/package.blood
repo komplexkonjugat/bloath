@@ -1,0 +1,7 @@
+Package {
+    name: "oath_native_math"
+    version: "0.10.0"
+    caps: []
+    test_caps: [.Env, .Fs, .Stdio]
+    deps: [Dep { name: "oath_declarative" }, Dep { name: "oath_kernel" }]
+}

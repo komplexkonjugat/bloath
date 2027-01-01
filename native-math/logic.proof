@@ -1,0 +1,46 @@
+// Decisions are trees. Their two canonical values are nil and fork(nil,nil).
+// Connectives on the resulting propositions stay in the formula language.
+let Unit = true;
+let Void = nil == fork(nil,nil);
+pred And(a: bool, b: bool) = a && b;
+pred Holds(b) = b == fork(nil,nil);
+pred Fails(b) = b == nil;
+fn Choose(b, yes, no) = select(b,no,yes);
+
+lemma choose_yes(b,x,y) requires h: Holds(b);
+ensures Choose(b,x,y) == x; {
+    rewrite h forward at lhs;
+    finish by compute;
+}
+
+lemma choose_no(b,x,y) requires h: Fails(b);
+ensures Choose(b,x,y) == y; {
+    rewrite h forward at lhs;
+    finish by compute;
+}
+
+// Disjointness gives bottom, so an arbitrary conclusion follows.
+lemma void() requires bad: Void;
+ensures false; { finish by logic; }
+
+lemma clash(b) requires yes: Holds(b); requires no: Fails(b);
+ensures Void; {
+    rewrite no backward at lhs;
+    finish by yes;
+}
+
+pred both(a,b) = And(Holds(a),Holds(b));
+
+lemma both_intro(a,b) requires ha: Holds(a); requires hb: Holds(b);
+ensures both(a,b); { finish by logic; }
+
+lemma both_left(a,b) requires h: both(a,b);
+ensures Holds(a); { finish by logic; }
+
+lemma both_right(a,b) requires h: both(a,b);
+ensures Holds(b); { finish by logic; }
+
+// Binary operations take one paired argument. This equation transports
+// through any enclosing operation, including an operation with parameters.
+lemma map2(x,y,z,w) requires p: x == y; requires q: z == w;
+ensures fork(x,z) == fork(y,w); { finish by congr using [p,q]; }
