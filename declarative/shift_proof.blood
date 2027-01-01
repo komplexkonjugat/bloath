@@ -9,6 +9,14 @@ fn Checker.component_eq(mut c: Checker, i: u16, left: bool) -> u16 {
     c.trans(lift,step)
 }
 
+// When both endpoints are pairs, reduce the projection on both sides.
+fn Checker.field_eq(mut c: Checker, i: u16, left: bool) -> u16 {
+    let p = c.component_eq(i,left)
+    let step = c.reduce(c.line(i).domain,c.conclusion(p).a)
+    let back = c.reverse_eq(step)
+    c.trans(back,p)
+}
+
 // Use the checked recurrence on successive suffixes. The only place
 // the induction instances are expanded is in the proposed derivation.
 fn Checker.count_cut(mut c: Checker, s: Shift, summary: u16) -> Option<u16> {

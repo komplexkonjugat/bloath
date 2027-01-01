@@ -1,0 +1,60 @@
+namespace oath
+
+// Require the postcondition to compare this return value, widened,
+// to the division of the sum of the two independently widened inputs.
+priv fn widened_average(t: Trace, value: u64, x: u64, y: u64) -> bool {
+    let .Extend(out) = t.values[x].expr else { return false }
+    let .Binary { op: .IntDivChecked | .IntDivNonZero, x: sum, y: two } = t.values[y].expr else { return false }
+    let .Binary { op: .IntAddChecked | .IntAddNoWrap, x: lo, y: hi } = t.values[sum].expr else { return false }
+    out == value && t.values[x].width == t.result_width*2 && t.values[two].expr is .Literal(2) &&
+        t.values[lo].expr is .Extend(0) && t.values[hi].expr is .Extend(1)
+}
+
+// Exhibit a complete successful path from the ordered inputs. Every
+// guard and true edge on it becomes an equation. The last true edge is
+// the comparison of the two returned words, kept as a tree equality.
+fn native_midpoint(p: Program) -> oath.declarative.Linked fails { Problem } {
+    let t = native_trace(p)?
+    let bad = Problem { why: "expected a checked unsigned midpoint contract" }
+    let w = t.result_width
+    let path = t.certificate.path
+    if t.inputs != 2 || !(w is 8 | 16 | 32) || t.values[0].width != w || t.values[1].width != w ||
+       path.len() < 5 || !t.scalar_path() { fail bad }
+    let .Branch { condition: pre, .. } = path[0].event else { fail bad }
+    if !(t.values[pre].expr is .Binary { op: .Lt, x: 0, y: 1 }) { fail bad }
+    let end = for i in 1..path.len() { if path[i].event is .Return { break i } } else { fail bad }
+    let .Return(out) = path[end].event else { fail bad }
+    let .Branch { condition, .. } = path[end-1].event else { fail bad }
+    let .Binary { op: .Eq, x, y } = t.values[condition].expr else { fail bad }
+    if !widened_average(t,out,x,y) { fail bad }
+    let d = oath.declarative.Dag.new()
+    let rows = native_words(mut d,t)?.rows
+    let tests: Vec<u32> = []
+    let lower = false
+    let upper = false
+    for i in 1..end-1 {
+        match path[i].event {
+            .Guard { result, .. } => tests.push(rows[result].normal)
+            .Branch { condition: id, .. } => {
+                if t.values[id].expr is .Binary { op: .Le, x: 0, y: v } && v == out { lower = true }
+                if t.values[id].expr is .Binary { op: .Lt, x: v, y: 1 } && v == out { upper = true }
+                tests.push(rows[id].bits[0])
+            }
+            _ => fail bad
+        }
+    }
+    if !lower || !upper { fail bad }
+    let z = d.add(.Nil)
+    let o = d.add(.Fork(z,z))
+    let domain = d.add(.Equal(rows[pre].bits[0],o))
+    let guards = d.pack(tests)
+    let required = d.pack(Vec.filled(tests.len(),o))
+    let actual = d.pack(rows[x].bits)
+    let expected = d.pack(rows[y].bits)
+    let lhs = d.add(.Fork(guards,actual))
+    let rhs = d.add(.Fork(required,expected))
+    let eq = d.add(.Equal(lhs,rhs))
+    let root = d.add(.Implies(domain,eq))
+    let goal = oath.declarative.Obligation { root, fragment: .Midpoint(w) }
+    native_link(p,p,.Contract,"lo < hi","normal return in [lo, hi) equal to the widened average",move d,move goal)?
+}

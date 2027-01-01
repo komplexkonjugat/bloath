@@ -152,15 +152,8 @@ fn Checker.agreement(mut c: Checker, s: Shift, goal: u32) -> Option<u16> {
         let p = c.assuming(count[j])
         let q = c.assuming(words[j])
         let ctx = c.line(q).domain
-        let w = c.component_eq(q,true)
-        let ok = c.component_eq(q,false)
-        // The left side of the projected pair is also a constructor.
-        let a = c.reduce(ctx,c.conclusion(w).a)
-        let left = c.reverse_eq(a)
-        let packed = c.trans(left,w)
-        let x = c.reduce(ctx,c.conclusion(ok).a)
-        let first = c.reverse_eq(x)
-        let normal = c.trans(first,ok)
+        let packed = c.field_eq(q,true)
+        let normal = c.field_eq(q,false)
         let lift = c.lift_eq(packed,conversion)
         let (value,reduced) = c.s.normalize(mut c.d,top,c.conclusion(lift).b) ?? return .None
         if value != c.conclusion(p).b { return .None }
