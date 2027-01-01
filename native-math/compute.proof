@@ -1,0 +1,145 @@
+import squares
+import product
+import addition
+import machine_bounds
+
+// Exact factored tree numerals. The independent binary calculations are
+// in machine_bounds. The factorization keeps the unary counter symbolic.
+let one = fork(nil,nil);
+let two = fork(nil,one);
+let three = fork(nil,two);
+let five = fork(nil,fork(nil,three));
+fn ten(n) = addition.add(n,addition.add(n,addition.add(n,addition.add(n,addition.add(n,
+    addition.add(n,addition.add(n,addition.add(n,addition.add(n,addition.add(n,nil))))))))));
+fn digit6(n) = addition.add(ten(n),squares.six);
+let k166666 = digit6(digit6(digit6(digit6(digit6(one)))));
+fn half_input(k) = addition.add(fork(nil,k),addition.add(fork(nil,k),addition.add(k,nil)));
+fn third_odd(k) = addition.add(half_input(k),fork(nil,k));
+fn input(slot,k) = product.mul(slot,two,half_input(k));
+fn answer(slot,k) = product.mul(slot,fork(nil,input(slot,k)),product.mul(slot,half_input(k),third_odd(k)));
+fn numerator(slot,k) = product.mul(slot,fork(nil,input(slot,k)),
+    product.mul(slot,input(slot,k),product.mul(slot,three,third_odd(k))));
+
+lemma triple_sum(slot,inner,x)
+ensures product.mul(slot,three,x) == squares.three_more(x,nil); {
+    rewrite product.mul_succ_left {x:nil,a:two,b:x} forward at lhs;
+    rewrite product.mul_succ_left {x:nil,a:one,b:x} forward at lhs;
+    rewrite product.one_mul {a:x} forward at lhs;
+    finish by refl;
+}
+
+lemma three_parts(slot,inner,k)
+ensures product.mul(slot,three,fork(nil,k)) == fork(nil,half_input(k)); {
+    rewrite triple_sum {x:fork(nil,k)} forward at lhs;
+    have inc: addition.add(fork(nil,k),nil) == fork(nil,addition.add(k,nil)) by compute;
+    rewrite inc forward at lhs;
+    rewrite addition.add_succ {a:fork(nil,k),b:addition.add(k,nil)} forward at lhs;
+    rewrite addition.add_succ {a:fork(nil,k),b:addition.add(fork(nil,k),addition.add(k,nil))} forward at lhs;
+    finish by refl;
+}
+
+lemma four_parts(slot,inner,x)
+ensures squares.odd(product.mul(slot,two,x)) ==
+    addition.add(product.mul(slot,three,x),fork(nil,addition.add(x,nil))); {
+    rewrite product.unary_product {q:two,d:x} forward at lhs;
+    rewrite product.mul_succ_left {x:nil,a:one,b:x} forward at lhs;
+    rewrite product.one_mul {a:x} forward at lhs;
+    rewrite addition.add_assoc {a:x,b:addition.add(x,nil),c:addition.add(x,addition.add(x,nil))} forward at lhs;
+    rewrite addition.add_zero {n:x,b:addition.add(x,addition.add(x,nil))} forward at lhs;
+    rewrite addition.add_succ {a:product.mul(slot,three,x),b:addition.add(x,nil)} forward at rhs;
+    rewrite triple_sum forward at rhs;
+    rewrite addition.add_assoc {a:x,b:addition.add(x,addition.add(x,nil)),c:addition.add(x,nil)} forward at rhs;
+    rewrite addition.add_assoc {a:x,b:addition.add(x,nil),c:addition.add(x,nil)} forward at rhs;
+    rewrite addition.add_zero {n:x,b:addition.add(x,nil)} forward at rhs;
+    finish by refl;
+}
+
+lemma unary_half(slot,k) ensures addition.add(half_input(k),nil) == half_input(k); {
+    rewrite addition.add_assoc {a:fork(nil,k),b:addition.add(fork(nil,k),addition.add(k,nil)),c:nil}
+        forward at lhs;
+    rewrite addition.add_assoc {a:fork(nil,k),b:addition.add(k,nil),c:nil} forward at lhs;
+    rewrite addition.add_zero {n:k,b:nil} forward at lhs;
+    finish by refl;
+}
+
+// Keep the binary values of the factors in the standalone certificate.
+// The two equalities on the last line evaluate the factored answer.
+lemma factors_at_max()
+ensures 166666 * 3 + 2 == 500000 && 500000 * 2 == 1000000 &&
+    500000 + (166666 + 1) == 666667 && 666667 * 3 == 2000001 &&
+    500000 * 666667 == 333333500000 && 333333500000 * 1000001 == 333333833333500000; {
+    have half: 166666 * 3 + 2 == 500000 by compute;
+    have n: 500000 * 2 == 1000000 by compute;
+    have third: 500000 + (166666 + 1) == 666667 by compute;
+    have odd: 666667 * 3 == 2000001 by compute;
+    have pair: 500000 * 666667 == 333333500000 by compute;
+    have result: 333333500000 * 1000001 == 333333833333500000 by compute;
+    finish by congr using [half,n,third,odd,pair,result];
+}
+
+// Expose each intermediate equation so a consumer can check the cubic
+// and the multiple of six against the same numeric endpoint.
+lemma numerator_at_max()
+ensures 1000000 + 1 == 1000001 && 1000000 * 2 == 2000000 && 2000000 + 1 == 2000001 &&
+    1000000 * 1000001 == 1000001000000 && 1000001000000 * 2000001 == 2000003000001000000 &&
+    333333833333500000 * 6 == 2000003000001000000; {
+    have succ: 1000000 + 1 == 1000001 by machine_bounds.successor_at_max;
+    have twice: 1000000 * 2 == 2000000 by machine_bounds.double_at_max;
+    have odd: 2000000 + 1 == 2000001 by machine_bounds.odd_at_max;
+    have pair: 1000000 * 1000001 == 1000001000000 by machine_bounds.first_product;
+    have full: 1000001000000 * 2000001 == 2000003000001000000 by machine_bounds.full_product;
+    have six: 333333833333500000 * 6 == 2000003000001000000 by machine_bounds.six_times_answer;
+    finish by congr using [succ,twice,odd,pair,full,six];
+}
+
+// 1,000,000 = 2 * 500,000 and 2,000,001 = 3 * 666,667.
+lemma tree_numerator(slot,inner)
+ensures squares.cubic(slot,input(slot,k166666)) == numerator(slot,k166666); {
+    rewrite four_parts {x:half_input(k166666)} forward at lhs;
+    rewrite unary_half {k:k166666} forward at lhs;
+    rewrite product.mul_add {a:three,b:half_input(k166666),c:fork(nil,k166666)} forward at rhs;
+    rewrite three_parts {k:k166666} forward at rhs;
+    finish by refl;
+}
+
+lemma factored(slot,inner,x,y,z)
+ensures product.mul(slot,squares.six,product.mul(slot,z,product.mul(slot,x,y))) ==
+    product.mul(slot,z,product.mul(slot,product.mul(slot,two,x),product.mul(slot,three,y))); {
+    have six: product.mul(slot,two,three) == squares.six by compute;
+    rewrite product.mul_swap {a:squares.six,b:z,c:product.mul(slot,x,y)} forward at lhs;
+    rewrite six backward at lhs;
+    rewrite product.mul_assoc {a:two,b:three,c:product.mul(slot,x,y)} forward at lhs;
+    rewrite product.mul_swap {a:three,b:x,c:y} forward at lhs;
+    rewrite product.mul_assoc {a:two,b:x,c:product.mul(slot,three,y)} backward at lhs;
+    finish by refl;
+}
+
+// 500,000 * 1,000,001 * 666,667 = 333,333,833,333,500,000.
+lemma squares_million(slot,inner,outer)
+ensures addition.add(squares.squares(slot,inner,input(slot,k166666)),nil) == answer(slot,k166666); {
+    have eq: product.mul(slot,squares.six,squares.squares(slot,inner,input(slot,k166666))) ==
+        product.mul(slot,squares.six,answer(slot,k166666)) by {
+        rewrite squares.six_squares {n:input(slot,k166666)} forward at lhs;
+        rewrite tree_numerator forward at lhs;
+        rewrite factored {x:half_input(k166666),y:third_odd(k166666),z:fork(nil,input(slot,k166666))}
+            forward at rhs;
+        finish by refl;
+    };
+    rewrite product.unary_product {q:fork(nil,input(slot,k166666)),
+        d:product.mul(slot,half_input(k166666),third_odd(k166666))} backward at rhs;
+    finish by product.times_cancel {d:squares.six,x:squares.squares(slot,inner,input(slot,k166666)),
+        y:answer(slot,k166666)};
+}
+
+lemma squares_five(slot,inner,outer)
+ensures squares.squares(slot,inner,five) == addition.add(ten(five),five); { finish by compute; }
+
+lemma exact_at_max(slot,inner)
+ensures product.divmod(slot,numerator(slot,k166666),squares.six) == fork(answer(slot,k166666),nil); {
+    rewrite factored {x:half_input(k166666),y:third_odd(k166666),z:fork(nil,input(slot,k166666))}
+        backward at lhs;
+    rewrite squares.sixth {q:answer(slot,k166666)} forward at lhs;
+    rewrite product.unary_product {q:fork(nil,input(slot,k166666)),
+        d:product.mul(slot,half_input(k166666),third_odd(k166666))} forward at lhs;
+    finish by refl;
+}

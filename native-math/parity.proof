@@ -1,0 +1,122 @@
+import euclidean
+import product
+import addition
+import order
+import run
+import logic
+
+let two = fork(nil,run.yes);
+fn half(slot,n) = product.quotient(slot,n,two);
+fn rest(slot,n) = product.remainder(slot,n,two);
+fn even(slot,n) = run.neg(rest(slot,n));
+
+lemma two_times(slot,inner,n)
+ensures product.mul(slot,two,n) == addition.add(n,addition.add(n,nil)); {
+    rewrite product.mul_succ_left {x:nil,a:run.yes,b:n} forward at lhs;
+    rewrite product.one_mul {a:n} forward at lhs;
+    finish by refl;
+}
+
+lemma split_half(slot,inner,n)
+ensures addition.add(half(slot,n),addition.add(half(slot,n),addition.add(rest(slot,n),nil))) ==
+    addition.add(n,nil); {
+    rewrite addition.add_zero {n:half(slot,n),b:addition.add(rest(slot,n),nil)} backward at lhs;
+    rewrite addition.add_assoc {a:half(slot,n),b:addition.add(half(slot,n),nil),
+        c:addition.add(rest(slot,n),nil)} backward at lhs;
+    rewrite two_times {n:half(slot,n)} backward at lhs;
+    finish by euclidean.divmod_eq {d:two};
+}
+
+lemma halves_le(slot,inner,n)
+ensures order.Le(addition.add(half(slot,n),addition.add(half(slot,n),nil)),n); {
+    rewrite two_times {n:half(slot,n)} backward at lhs;
+    have lower: order.Le(product.mul(slot,two,half(slot,n)),addition.add(n,nil)) by {
+        rewrite euclidean.divmod_eq {d:two} backward at lhs;
+        finish by order.le_add {a:product.mul(slot,two,half(slot,n)),b:addition.add(rest(slot,n),nil)};
+    };
+    finish by order.le_trans {a:product.mul(slot,two,half(slot,n)),b:addition.add(n,nil),c:n}
+        where { bc by order.drop_add {a:n,b:nil}; };
+}
+
+lemma half_limit(slot,inner,n,k) requires h: order.Le(n,product.mul(slot,two,k));
+ensures order.Le(half(slot,n),k); {
+    finish by product.times_cancel_le {d:two,x:half(slot,n),y:k} where {
+        h by order.le_trans {a:product.mul(slot,two,half(slot,n)),b:n,c:product.mul(slot,two,k)} where {
+            ab by { rewrite two_times {n:half(slot,n)} forward at lhs; finish by halves_le; };
+        };
+    };
+}
+
+lemma positive_part(slot,x,r)
+ensures run.neg(addition.add(x,r)) == run.neg(addition.add(x,addition.add(x,r))); {
+    induction x {
+        nil => { finish by compute; }
+        fork(h,k) => { finish by compute; }
+    }
+}
+
+lemma half_smaller(slot,inner,n) requires h: order.Lt(nil,n);
+ensures order.Lt(half(slot,n),n); {
+    have pos: order.Lt(nil,addition.add(half(slot,n),addition.add(rest(slot,n),nil))) by {
+        rewrite order.bit {x:addition.add(half(slot,n),addition.add(rest(slot,n),nil))} forward at lhs;
+        rewrite positive_part {x:half(slot,n),r:addition.add(rest(slot,n),nil)} forward at lhs;
+        rewrite split_half forward at lhs;
+        rewrite order.bit {x:addition.add(n,nil)} backward at lhs;
+        finish by order.le_trans {a:run.yes,b:n,c:addition.add(n,nil)}
+            where { bc by order.le_add {a:n,b:nil}; };
+    };
+    have upper: order.Le(addition.add(half(slot,n),run.yes),addition.add(n,nil)) by {
+        rewrite split_half backward at lhs;
+        finish by order.add_mono {a:half(slot,n),b:run.yes,c:addition.add(half(slot,n),addition.add(rest(slot,n),nil))};
+    };
+    have small: order.Le(fork(nil,half(slot,n)),addition.add(half(slot,n),run.yes)) by {
+        rewrite addition.add_succ {a:half(slot,n),b:nil} forward at lhs;
+        rewrite order.drop_heads {a:half(slot,n),b:addition.add(half(slot,n),nil),x:nil,y:nil} forward at lhs;
+        finish by order.le_add {a:half(slot,n),b:nil};
+    };
+    have bound: order.Le(fork(nil,half(slot,n)),addition.add(n,nil)) by
+        order.le_trans {a:fork(nil,half(slot,n)),b:addition.add(half(slot,n),run.yes),c:addition.add(n,nil)};
+    finish by order.le_trans {a:fork(nil,half(slot,n)),b:addition.add(n,nil),c:n}
+        where { bc by order.drop_add {a:n,b:nil}; };
+}
+
+lemma nonzero(slot,n) requires h: logic.Fails(run.neg(n));
+ensures order.Lt(nil,n); { rewrite order.bit {x:n} forward at lhs; finish by h; }
+
+lemma zero(n) requires h: logic.Holds(run.neg(n));
+ensures n == nil; {
+    have test: select(run.neg(n),n,nil) == n by {
+        induction n {
+            nil => { finish by compute; }
+            fork(x,k) => { finish by compute; }
+        }
+    };
+    rewrite test backward at lhs;
+    rewrite h forward at lhs;
+    finish by compute;
+}
+
+lemma even_index(slot,inner,n) requires h: logic.Holds(even(slot,n));
+ensures addition.add(half(slot,n),addition.add(half(slot,n),nil)) == addition.add(n,nil); {
+    rewrite split_half backward at rhs;
+    rewrite zero {n:rest(slot,n)} forward at rhs;
+    rewrite addition.zero_add {n:nil} forward at rhs;
+    finish by refl;
+}
+
+lemma odd_index(slot,inner,n) requires h: logic.Fails(even(slot,n));
+ensures fork(nil,addition.add(half(slot,n),addition.add(half(slot,n),nil))) == addition.add(n,nil); {
+    have high: order.Le(rest(slot,n),run.yes) by {
+        rewrite order.drop_heads {a:rest(slot,n),b:run.yes,x:nil,y:nil} backward at lhs;
+        finish by euclidean.small {d:two};
+    };
+    have one: addition.add(rest(slot,n),nil) == addition.add(run.yes,nil)
+        by order.le_antisym {a:rest(slot,n),b:run.yes} where { ba by nonzero {n:rest(slot,n)}; };
+    have canonical: addition.add(run.yes,nil) == run.yes by compute;
+    rewrite split_half backward at rhs;
+    rewrite one forward at rhs;
+    rewrite canonical forward at rhs;
+    rewrite addition.add_succ {a:half(slot,n),b:nil} forward at rhs;
+    rewrite addition.add_succ {a:half(slot,n),b:addition.add(half(slot,n),nil)} forward at rhs;
+    finish by refl;
+}
