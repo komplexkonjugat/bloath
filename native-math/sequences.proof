@@ -1,0 +1,520 @@
+import foundations
+import addition
+import order
+import logic
+
+// Each list cell stores the full element, including any associated data.
+fn single(x) = fork(x,nil);
+fn length(xs) = addition.add(xs,nil);
+fn join(xs,ys) = foundations.append(xs,ys);
+fn is_empty(xs) = select(xs,fork(nil,nil),nil);
+fn head_or(d,xs) = select(xs,d,left(xs));
+fn tail(xs) = right(xs);
+
+lemma empty_yes(xs) requires h: logic.Holds(is_empty(xs));
+ensures xs == nil; {
+    have shape: select(is_empty(xs),xs,nil) == xs by {
+        induction xs {
+            nil => { finish by compute; }
+            fork(x,ys) => { finish by compute; }
+        }
+    };
+    rewrite shape backward at lhs;
+    rewrite h forward at lhs;
+    finish by compute;
+}
+
+lemma nonempty(x,xs) requires bad: fork(x,xs) == nil;
+ensures logic.Void; {
+    calc conflict {
+        from nil;
+        == is_empty(fork(x,xs)) by compute;
+        == is_empty(nil) by congr using [bad];
+        == fork(nil,nil) by compute;
+    }
+    finish by conflict;
+}
+
+lemma join_empty(slot,xs) ensures join(xs,nil) == xs; {
+    have packed: fork(addition.add(length(xs),nil),join(xs,nil)) == foundations.pack(xs)
+        by foundations.append_nil;
+    calc contents {
+        from join(xs,nil);
+        == right(fork(addition.add(length(xs),nil),join(xs,nil))) by compute;
+        == right(foundations.pack(xs)) by congr using [packed];
+        == xs by compute;
+    }
+    finish by contents;
+}
+
+lemma join_assoc(slot,xs,ys,zs)
+ensures join(join(xs,ys),zs) == join(xs,join(ys,zs)); {
+    induction xs {
+        nil => { finish by compute; }
+        fork(x,rest) => {
+            calc order {
+                from join(join(xs,ys),zs);
+                == fork(x,join(join(rest,ys),zs)) by compute;
+                == fork(x,join(rest,join(ys,zs))) by congr using [rest_ih];
+                == join(xs,join(ys,zs)) by compute;
+            }
+            finish by order;
+        }
+    }
+}
+
+lemma length_join(slot,xs,ys)
+ensures length(join(xs,ys)) == addition.add(length(xs),length(ys)); {
+    rewrite addition.add_zero {n:xs,b:length(ys)} forward at rhs;
+    induction xs {
+        nil => { finish by compute; }
+        fork(x,rest) => {
+            calc count {
+                from length(join(xs,ys));
+                == fork(nil,length(join(rest,ys))) by compute;
+                == fork(nil,addition.add(rest,length(ys))) by congr using [rest_ih];
+                == addition.add(xs,length(ys)) by compute;
+            }
+            finish by count;
+        }
+    }
+}
+
+// An element carries a key in its left field. Its right spine supplies
+// an independent identifier, so equal keys need not identify elements.
+// Predicates have a tag and a parameter. A nil tag looks up an arbitrary
+// decision table by identifier. The other two cases compare the key to
+// a lower bound (tag 1) or to an exact query (tag 2).
+fn at_key(q,x) = select(order.lt(q,left(x)),nil,select(order.le(q,left(x)),fork(nil,nil),nil));
+fn filter(slot,p,xs) = fold(xs,nil,t,
+    select(select(left(p),left(order.le(right(p),left(left(t)))),
+        select(right(left(p)),select(order.le(right(p),left(left(left(t)))),fork(nil,nil),nil),
+            at_key(right(p),left(left(t))))),
+        right(right(t)),fork(left(left(t)),right(right(t)))));
+
+lemma filter_step(slot,inner,p,x,xs)
+ensures filter(slot,p,fork(x,xs)) ==
+    select(select(left(p),left(order.le(right(p),x)),
+        select(right(left(p)),select(order.le(right(p),left(x)),fork(nil,nil),nil),at_key(right(p),x))),
+        filter(slot,p,xs),fork(x,filter(slot,p,xs))); {
+    have item: left(left(fork(fork(x,xs),fork(filter(slot,p,x),filter(slot,p,xs))))) == x by compute;
+    have rest: right(right(fork(fork(x,xs),fork(filter(slot,p,x),filter(slot,p,xs))))) == filter(slot,p,xs)
+        by compute;
+    calc unfold {
+        from filter(slot,p,fork(x,xs));
+        == select(select(left(p),left(order.le(right(p),left(left(fork(fork(x,xs),fork(filter(slot,p,x),filter(slot,p,xs))))))),
+            select(right(left(p)),select(order.le(right(p),left(left(left(fork(fork(x,xs),fork(filter(slot,p,x),filter(slot,p,xs))))))),fork(nil,nil),nil),
+                at_key(right(p),left(left(fork(fork(x,xs),fork(filter(slot,p,x),filter(slot,p,xs)))))))),
+            right(right(fork(fork(x,xs),fork(filter(slot,p,x),filter(slot,p,xs))))),
+            fork(left(left(fork(fork(x,xs),fork(filter(slot,p,x),filter(slot,p,xs))))),
+                right(right(fork(fork(x,xs),fork(filter(slot,p,x),filter(slot,p,xs))))))) by compute;
+        == select(select(left(p),left(order.le(right(p),x)),
+            select(right(left(p)),select(order.le(right(p),left(x)),fork(nil,nil),nil),at_key(right(p),x))),
+            filter(slot,p,xs),fork(x,filter(slot,p,xs))) by congr using [item,rest];
+    }
+    finish by unfold;
+}
+
+lemma keep(slot,inner,p,x,xs)
+requires h: logic.Holds(select(left(p),left(order.le(right(p),x)),
+    select(right(left(p)),select(order.le(right(p),left(x)),fork(nil,nil),nil),at_key(right(p),x))));
+ensures filter(slot,p,fork(x,xs)) == fork(x,filter(slot,p,xs)); {
+    rewrite filter_step forward at lhs;
+    rewrite h forward at lhs;
+    finish by compute;
+}
+
+lemma skip(slot,inner,p,x,xs)
+requires h: logic.Fails(select(left(p),left(order.le(right(p),x)),
+    select(right(left(p)),select(order.le(right(p),left(x)),fork(nil,nil),nil),at_key(right(p),x))));
+ensures filter(slot,p,fork(x,xs)) == filter(slot,p,xs); {
+    rewrite filter_step forward at lhs;
+    rewrite h forward at lhs;
+    finish by compute;
+}
+
+lemma join_choice(slot,r,x,xs,ys)
+ensures join(select(r,xs,fork(x,xs)),ys) == select(r,join(xs,ys),fork(x,join(xs,ys))); {
+    induction r {
+        nil => { finish by compute; }
+        fork(head,k) => { finish by compute; }
+    }
+}
+
+lemma filter_join(slot,inner,p,xs,ys)
+ensures filter(slot,p,join(xs,ys)) == join(filter(slot,p,xs),filter(slot,p,ys)); {
+    induction xs {
+        nil => { finish by compute; }
+        fork(x,rest) => {
+            have cell: join(xs,ys) == fork(x,join(rest,ys)) by compute;
+            rewrite cell forward at lhs;
+            rewrite filter_step {xs:join(rest,ys)} forward at lhs;
+            rewrite filter_step {xs:rest} forward at rhs;
+            rewrite join_choice {r:select(left(p),left(order.le(right(p),x)),
+                select(right(left(p)),select(order.le(right(p),left(x)),fork(nil,nil),nil),at_key(right(p),x))),
+                xs:filter(slot,p,rest),ys:filter(slot,p,ys)} forward at rhs;
+            finish by congr using [rest_ih];
+        }
+    }
+}
+
+// The retained elements themselves witness All: equality checks every
+// position, including repeated elements, in the original order.
+pred All(slot,p,xs) = filter(slot,p,xs) == xs;
+lemma all_join(slot,inner,p,xs,ys) requires a: All(slot,p,xs); requires b: All(slot,p,ys);
+ensures All(slot,p,join(xs,ys)); {
+    rewrite filter_join forward at lhs;
+    finish by congr using [a,b];
+}
+
+// Sorted checks adjacent pairs. Chain adds the initial comparison to t.
+// As with order.le, a nil residual means that every comparison succeeded.
+fn Sorted(slot,xs) = fold(xs,nil,t,
+    select(right(left(t)),nil,
+        select(order.le(left(left(left(t))),left(left(right(left(t))))),right(right(t)),fork(nil,nil))));
+fn Chain(slot,t,xs) = select(xs,nil,select(order.le(t,left(left(xs))),Sorted(slot,xs),fork(nil,nil)));
+
+lemma sorted_step(slot,inner,x,xs)
+ensures Sorted(slot,fork(x,xs)) == Chain(slot,left(x),xs); {
+    have key: left(left(left(fork(fork(x,xs),fork(Sorted(slot,x),Sorted(slot,xs)))))) ==
+        left(x) by compute;
+    have rest: right(left(fork(fork(x,xs),fork(Sorted(slot,x),Sorted(slot,xs))))) == xs by compute;
+    have result: right(right(fork(fork(x,xs),fork(Sorted(slot,x),Sorted(slot,xs))))) ==
+        Sorted(slot,xs) by compute;
+    calc unfold {
+        from Sorted(slot,fork(x,xs));
+        == select(right(left(fork(fork(x,xs),fork(Sorted(slot,x),Sorted(slot,xs))))),nil,
+            select(order.le(left(left(left(fork(fork(x,xs),fork(Sorted(slot,x),Sorted(slot,xs)))))),
+                left(left(right(left(fork(fork(x,xs),fork(Sorted(slot,x),Sorted(slot,xs)))))))),
+                right(right(fork(fork(x,xs),fork(Sorted(slot,x),Sorted(slot,xs))))),fork(nil,nil))) by compute;
+        == Chain(slot,left(x),xs) by congr using [key,rest,result];
+    }
+    finish by unfold;
+}
+
+lemma chain_step(slot,inner,t,x,xs)
+ensures Chain(slot,t,fork(x,xs)) ==
+    select(order.le(t,left(x)),Chain(slot,left(x),xs),fork(nil,nil)); {
+    have key: left(left(fork(x,xs))) == left(x) by compute;
+    rewrite key forward at lhs;
+    rewrite sorted_step forward at lhs;
+    finish by compute;
+}
+
+// Under two successful comparisons their residuals can be subtracted
+// without changing u. This lets transitivity act inside the list fold.
+lemma outer_drop(slot,r,s,u)
+ensures select(r,select(s,u,nil),nil) == select(r,select(s,order.le(u,r),nil),nil); {
+    induction r {
+        nil => {
+            have drop: order.le(u,nil) == u by compute;
+            rewrite drop forward at rhs;
+            finish by refl;
+        }
+        fork(head,k) => { finish by compute; }
+    }
+}
+
+lemma inner_drop(slot,s,u)
+ensures select(s,u,nil) == select(s,order.le(u,s),nil); {
+    induction s {
+        nil => { finish by compute; }
+        fork(head,k) => { finish by compute; }
+    }
+}
+
+lemma guarded_trans(slot,a,b,c)
+ensures select(order.le(a,b),select(order.le(b,c),order.le(a,c),nil),nil) == nil; {
+    rewrite inner_drop {s:order.le(b,c),u:order.le(a,c)} forward at lhs;
+    rewrite outer_drop {r:order.le(a,b),s:order.le(b,c),u:order.le(order.le(a,c),order.le(b,c))} forward at lhs;
+    rewrite order.trim forward at lhs;
+    rewrite order.constant_select {x:order.le(b,c),y:nil} forward at lhs;
+    finish by order.constant_select {x:order.le(a,b),y:nil};
+}
+
+lemma inner_guard(slot,s,v,u)
+ensures select(select(s,v,fork(nil,nil)),select(u,v,fork(nil,nil)),nil) ==
+    select(select(s,v,fork(nil,nil)),select(select(s,u,nil),v,fork(nil,nil)),nil); {
+    induction s {
+        nil => {
+            have yes: select(nil,u,nil) == u by compute;
+            rewrite yes forward at rhs;
+            finish by refl;
+        }
+        fork(head,k) => { finish by compute; }
+    }
+}
+
+lemma outer_guard(slot,r,d,u,v)
+ensures select(r,select(d,select(u,v,fork(nil,nil)),nil),nil) ==
+    select(r,select(d,select(select(r,u,nil),v,fork(nil,nil)),nil),nil); {
+    induction r {
+        nil => {
+            have yes: select(nil,u,nil) == u by compute;
+            rewrite yes forward at rhs;
+            finish by refl;
+        }
+        fork(head,k) => { finish by compute; }
+    }
+}
+
+lemma clear(slot,v) ensures select(v,v,nil) == nil; {
+    induction v {
+        nil => { finish by compute; }
+        fork(head,k) => { finish by compute; }
+    }
+}
+
+lemma tail_guard(slot,s,v)
+ensures select(select(s,v,fork(nil,nil)),v,nil) == nil; {
+    induction s {
+        nil => {
+            have yes: select(nil,v,fork(nil,nil)) == v by compute;
+            rewrite yes forward at lhs;
+            finish by clear;
+        }
+        fork(head,k) => { finish by compute; }
+    }
+}
+
+lemma guarded_lower(slot,inner,a,b,xs)
+ensures select(order.le(a,b),select(Chain(slot,b,xs),Chain(slot,a,xs),nil),nil) == nil; {
+    induction xs {
+        nil => {
+            have base: select(Chain(slot,b,nil),Chain(slot,a,nil),nil) == nil by compute;
+            rewrite base forward at lhs;
+            finish by order.constant_select {x:order.le(a,b),y:nil};
+        }
+        fork(x,rest) => {
+            rewrite chain_step {t:b,xs:rest} forward at lhs;
+            rewrite chain_step {t:a,xs:rest} forward at lhs;
+            rewrite inner_guard {s:order.le(b,left(x)),v:Chain(slot,left(x),rest),u:order.le(a,left(x))}
+                forward at lhs;
+            rewrite outer_guard {r:order.le(a,b),d:select(order.le(b,left(x)),Chain(slot,left(x),rest),fork(nil,nil)),
+                u:select(order.le(b,left(x)),order.le(a,left(x)),nil),v:Chain(slot,left(x),rest)} forward at lhs;
+            rewrite guarded_trans {c:left(x)} forward at lhs;
+            have yes: select(nil,Chain(slot,left(x),rest),fork(nil,nil)) == Chain(slot,left(x),rest) by compute;
+            rewrite yes forward at lhs;
+            rewrite tail_guard {s:order.le(b,left(x)),v:Chain(slot,left(x),rest)} forward at lhs;
+            finish by order.constant_select {x:order.le(a,b),y:nil};
+        }
+    }
+}
+
+lemma lower_chain(slot,inner,a,b,xs) requires ab: order.Le(a,b); requires h: Chain(slot,b,xs) == nil;
+ensures Chain(slot,a,xs) == nil; {
+    calc bound {
+        from Chain(slot,a,xs);
+        == select(nil,select(nil,Chain(slot,a,xs),nil),nil) by compute;
+        == select(order.le(a,b),select(Chain(slot,b,xs),Chain(slot,a,xs),nil),nil) by congr using [ab,h];
+        == nil by guarded_lower;
+    }
+    finish by bound;
+}
+
+lemma zero_le(slot,b) ensures order.Le(nil,b); {
+    rewrite addition.zero_add {n:b} backward at lhs;
+    finish by order.le_add {a:nil};
+}
+
+lemma sorted_from(slot,inner,t,xs) requires h: Chain(slot,t,xs) == nil;
+ensures Sorted(slot,xs) == nil; {
+    have shape: select(xs,nil,Sorted(slot,xs)) == Sorted(slot,xs) by {
+        induction xs {
+            nil => { finish by compute; }
+            fork(x,rest) => { finish by compute; }
+        }
+    };
+    have zero: Chain(slot,nil,xs) == Sorted(slot,xs) by {
+        rewrite zero_le {b:left(left(xs))} forward at lhs;
+        have yes: select(nil,Sorted(slot,xs),fork(nil,nil)) == Sorted(slot,xs) by compute;
+        rewrite yes forward at lhs;
+        finish by shape;
+    };
+    rewrite zero backward at lhs;
+    finish by lower_chain {a:nil,b:t} where { ab by zero_le {b:t}; };
+}
+
+lemma two_tests(slot,r,s,u,v)
+ensures select(select(r,s,fork(nil,nil)),u,v) == select(r,select(s,u,v),v); {
+    induction r {
+        nil => { finish by compute; }
+        fork(head,k) => { finish by compute; }
+    }
+}
+
+lemma under_test(slot,d,t,u,v)
+ensures select(d,select(t,u,v),v) == select(d,select(select(d,t,nil),u,v),v); {
+    induction d {
+        nil => { finish by compute; }
+        fork(head,k) => { finish by compute; }
+    }
+}
+
+// Use the tail induction hypothesis at its original bound. Lowering
+// the tail's bound makes it applicable whenever the whole chain passes.
+lemma propagate(slot,d,t,u,v) requires lower: select(d,t,nil) == nil;
+requires ih: select(t,u,v) == v;
+ensures select(d,u,v) == v; {
+    have yes: select(nil,u,v) == u by compute;
+    rewrite yes backward at lhs;
+    rewrite lower backward at lhs;
+    rewrite under_test backward at lhs;
+    rewrite ih forward at lhs;
+    finish by order.constant_select {x:d,y:v};
+}
+
+lemma below_tail(slot,inner,t,x,xs)
+ensures select(Chain(slot,t,fork(x,xs)),Chain(slot,t,xs),nil) == nil; {
+    rewrite chain_step forward at lhs;
+    rewrite two_tests {r:order.le(t,left(x)),s:Chain(slot,left(x),xs),u:Chain(slot,t,xs),v:nil} forward at lhs;
+    finish by guarded_lower {a:t,b:left(x)};
+}
+
+lemma lower_step(slot,inner,t,x,xs)
+ensures filter(slot,fork(fork(nil,nil),t),fork(x,xs)) ==
+    select(order.le(t,left(x)),fork(x,filter(slot,fork(fork(nil,nil),t),xs)),filter(slot,fork(fork(nil,nil),t),xs)); {
+    have param: right(fork(fork(nil,nil),t)) == t by compute;
+    have test: select(left(fork(fork(nil,nil),t)),left(order.le(right(fork(fork(nil,nil),t)),x)),
+        select(right(left(fork(fork(nil,nil),t))),select(order.le(right(fork(fork(nil,nil),t)),left(x)),fork(nil,nil),nil),
+            at_key(right(fork(fork(nil,nil),t)),x))) == select(order.le(t,left(x)),fork(nil,nil),nil) by {
+        rewrite param forward at lhs;
+        finish by compute;
+    };
+    rewrite filter_step {p:fork(fork(nil,nil),t)} forward at lhs;
+    rewrite test forward at lhs;
+    rewrite order.bit {x:order.le(t,left(x))} backward at lhs;
+    rewrite order.reverse_test {r:order.le(t,left(x)),x:fork(x,filter(slot,fork(fork(nil,nil),t),xs)),
+        y:filter(slot,fork(fork(nil,nil),t),xs)} backward at lhs;
+    finish by refl;
+}
+
+lemma link_choice(slot,s,x,u,v)
+ensures select(s,fork(x,u),fork(x,v)) == fork(x,select(s,u,v)); {
+    induction s {
+        nil => { finish by compute; }
+        fork(head,k) => { finish by compute; }
+    }
+}
+
+lemma keep_above(slot,r,s,x,u,v)
+ensures select(select(r,s,fork(nil,nil)),select(r,fork(x,u),u),fork(x,v)) ==
+    fork(x,select(select(r,s,fork(nil,nil)),u,v)); {
+    induction r {
+        nil => {
+            have yes: select(nil,fork(x,u),u) == fork(x,u) by compute;
+            rewrite yes forward at lhs;
+            finish by link_choice {s:select(nil,s,fork(nil,nil))};
+        }
+        fork(head,k) => { finish by compute; }
+    }
+}
+
+lemma above_guard(slot,inner,t,xs)
+ensures select(Chain(slot,t,xs),filter(slot,fork(fork(nil,nil),t),xs),xs) == xs; {
+    induction xs {
+        nil => { finish by compute; }
+        fork(x,rest) => {
+            have tail_ok: select(Chain(slot,t,xs),filter(slot,fork(fork(nil,nil),t),rest),rest) == rest by
+                propagate {d:Chain(slot,t,xs),t:Chain(slot,t,rest),u:filter(slot,fork(fork(nil,nil),t),rest),v:rest}
+                where { lower by below_tail {xs:rest}; };
+            rewrite chain_step {xs:rest} forward at lhs;
+            rewrite lower_step {xs:rest} forward at lhs;
+            rewrite keep_above {r:order.le(t,left(x)),s:Chain(slot,left(x),rest),
+                u:filter(slot,fork(fork(nil,nil),t),rest),v:rest} forward at lhs;
+            rewrite chain_step {xs:rest} backward at lhs;
+            finish by congr using [tail_ok];
+        }
+    }
+}
+
+lemma all_above(slot,inner,t,xs) requires h: Chain(slot,t,xs) == nil;
+ensures All(slot,fork(fork(nil,nil),t),xs); {
+    calc keep_all {
+        from filter(slot,fork(fork(nil,nil),t),xs);
+        == select(nil,filter(slot,fork(fork(nil,nil),t),xs),xs) by compute;
+        == select(Chain(slot,t,xs),filter(slot,fork(fork(nil,nil),t),xs),xs) by congr using [h];
+        == xs by above_guard;
+    }
+    finish by keep_all;
+}
+
+fn bucket(slot,q,xs) = filter(slot,fork(fork(nil,fork(nil,nil)),q),xs);
+// The query is universally quantified by the caller. Equality of the
+// complete buckets checks multiplicity and original order for that key.
+pred Stable(slot,q,input,output) = bucket(slot,q,output) == bucket(slot,q,input);
+
+lemma bucket_step(slot,inner,q,x,xs)
+ensures bucket(slot,q,fork(x,xs)) == select(at_key(q,x),bucket(slot,q,xs),fork(x,bucket(slot,q,xs))); {
+    have param: right(fork(fork(nil,fork(nil,nil)),q)) == q by compute;
+    rewrite filter_step {p:fork(fork(nil,fork(nil,nil)),q)} forward at lhs;
+    rewrite param forward at goal;
+    finish by compute;
+}
+
+lemma bucket_yes(slot,inner,q,x,xs) requires h: order.same(left(x),q);
+ensures bucket(slot,q,fork(x,xs)) == fork(x,bucket(slot,q,xs)); {
+    have eq: order.le(q,left(x)) == nil by logic;
+    have yes: logic.Holds(at_key(q,x)) by {
+        rewrite eq forward at lhs;
+        rewrite order.fail_lt {a:q,b:left(x),x:nil,y:select(nil,fork(nil,nil),nil)} forward at lhs;
+        finish by compute;
+    };
+    rewrite bucket_step forward at lhs;
+    rewrite yes forward at lhs;
+    finish by compute;
+}
+
+lemma bucket_no(slot,inner,q,x,xs) requires h: logic.Fails(at_key(q,x));
+ensures bucket(slot,q,fork(x,xs)) == bucket(slot,q,xs); {
+    rewrite bucket_step forward at lhs;
+    rewrite h forward at lhs;
+    finish by compute;
+}
+
+lemma no_same(slot,a,b) requires h: order.Lt(b,a);
+ensures logic.Fails(select(order.lt(b,a),nil,select(order.le(b,a),fork(nil,nil),nil))); {
+    rewrite h forward at lhs;
+    finish by compute;
+}
+
+lemma skip_above(slot,r,s,u,v,x)
+ensures select(select(r,s,fork(nil,nil)),select(select(r,nil,v),u,fork(x,u)),nil) ==
+    select(select(r,s,fork(nil,nil)),u,nil); {
+    induction r {
+        nil => {
+            have no: select(select(nil,nil,v),u,fork(x,u)) == u by compute;
+            rewrite no forward at lhs;
+            finish by refl;
+        }
+        fork(head,k) => { finish by compute; }
+    }
+}
+
+lemma bucket_guard(slot,inner,q,xs)
+ensures select(Chain(slot,fork(nil,q),xs),bucket(slot,q,xs),nil) == nil; {
+    induction xs {
+        nil => { finish by compute; }
+        fork(x,rest) => {
+            rewrite chain_step {t:fork(nil,q),xs:rest} forward at lhs;
+            rewrite bucket_step {xs:rest} forward at lhs;
+            rewrite skip_above {r:order.lt(q,left(x)),s:Chain(slot,left(x),rest),
+                u:bucket(slot,q,rest),v:select(order.le(q,left(x)),fork(nil,nil),nil)} forward at lhs;
+            rewrite chain_step {t:fork(nil,q),xs:rest} backward at lhs;
+            finish by propagate {d:Chain(slot,fork(nil,q),xs),t:Chain(slot,fork(nil,q),rest),
+                u:bucket(slot,q,rest),v:nil} where { lower by below_tail {t:fork(nil,q),xs:rest}; };
+        }
+    }
+}
+
+lemma bucket_below(slot,inner,q,t,xs) requires qt: order.Lt(q,t); requires h: Chain(slot,t,xs) == nil;
+ensures bucket(slot,q,xs) == nil; {
+    have bound: Chain(slot,fork(nil,q),xs) == nil by lower_chain {a:fork(nil,q),b:t};
+    calc empty {
+        from bucket(slot,q,xs);
+        == select(nil,bucket(slot,q,xs),nil) by compute;
+        == select(Chain(slot,fork(nil,q),xs),bucket(slot,q,xs),nil) by congr using [bound];
+        == nil by bucket_guard;
+    }
+    finish by empty;
+}

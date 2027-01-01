@@ -1,0 +1,64 @@
+// Decisions are trees. Their two canonical values are nil and fork(nil,nil).
+// Connectives on the resulting propositions stay in the formula language.
+let Unit = true;
+let Void = nil == fork(nil,nil);
+pred And(a: bool, b: bool) = a && b;
+pred Holds(b) = b == fork(nil,nil);
+pred Fails(b) = b == nil;
+fn Choose(b, yes, no) = select(b,no,yes);
+
+lemma choose_yes(b,x,y) requires h: Holds(b);
+ensures Choose(b,x,y) == x; {
+    rewrite h forward at lhs;
+    finish by compute;
+}
+
+lemma choose_no(b,x,y) requires h: Fails(b);
+ensures Choose(b,x,y) == y; {
+    rewrite h forward at lhs;
+    finish by compute;
+}
+
+// Disjointness gives bottom, so an arbitrary conclusion follows.
+lemma void() requires bad: Void;
+ensures false; { finish by logic; }
+
+lemma clash(b) requires yes: Holds(b); requires no: Fails(b);
+ensures Void; {
+    rewrite no backward at lhs;
+    finish by yes;
+}
+
+pred both(a,b) = And(Holds(a),Holds(b));
+
+lemma both_intro(a,b) requires ha: Holds(a); requires hb: Holds(b);
+ensures both(a,b); { finish by logic; }
+
+lemma both_left(a,b) requires h: both(a,b);
+ensures Holds(a); { finish by logic; }
+
+lemma both_right(a,b) requires h: both(a,b);
+ensures Holds(b); { finish by logic; }
+
+// Project a component from two independently checked equations.
+lemma first_eq(a,b,c,d) requires h: a == b && c == d;
+ensures a == b; { finish by logic; }
+
+// A binary operation is a table addressed by the full paired input.
+// The inner fold serializes a tree in postorder: nil gives 0, and a
+// fork gives the two serializations followed by 1. Reading backwards
+// gives a prefix code, so every finite set of arguments can have
+// arbitrary, independent results. The outer fold follows that address.
+lemma map2(op,x,y,z,w) requires p: x == y; requires q: z == w;
+ensures fold(fold(fork(x,z),fork(nil,nil),s,
+            fold(left(right(s)),fold(right(right(s)),fork(fork(nil,nil),nil),r,
+                fork(left(left(r)),right(right(r)))),l,fork(left(left(l)),right(right(l))))),
+            op,t,select(left(left(t)),left(right(right(t))),right(right(right(t))))) ==
+        fold(fold(fork(y,w),fork(nil,nil),s,
+            fold(left(right(s)),fold(right(right(s)),fork(fork(nil,nil),nil),r,
+                fork(left(left(r)),right(right(r)))),l,fork(left(left(l)),right(right(l))))),
+            op,t,select(left(left(t)),left(right(right(t))),right(right(right(t))))); {
+    have args: fork(x,z) == fork(y,w) by congr using [p,q];
+    rewrite args forward at lhs;
+    finish by refl;
+}

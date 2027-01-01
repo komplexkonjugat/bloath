@@ -1,0 +1,17 @@
+// Cons cells store an entire decision on the left. The right fold result
+// counts the remaining flags in unary.
+fn count_true(xs) = fold(xs,nil,t,
+    select(left(left(t)),right(right(t)),fork(nil,right(right(t)))));
+
+lemma prepend_true(xs)
+ensures count_true(fork(fork(nil,nil),xs)) == fork(nil,count_true(xs)); {
+    finish by compute;
+}
+
+lemma skip_false(xs)
+ensures count_true(fork(nil,xs)) == count_true(xs); { finish by compute; }
+
+lemma two_flags()
+ensures count_true(fork(fork(nil,nil),fork(nil,fork(fork(nil,nil),nil)))) == fork(nil,fork(nil,nil)); {
+    finish by compute;
+}

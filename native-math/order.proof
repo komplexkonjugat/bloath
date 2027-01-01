@@ -1,0 +1,453 @@
+import addition
+import logic
+
+// Remove b constructors from a. Nil is a successful non-strict
+// comparison. In the other direction the same fold computes the gap.
+fn le(a,b) = fold(b,a,t,right(right(right(t))));
+fn lt(a,b) = le(fork(nil,a),b);
+pred Le(a,b) = le(a,b) == nil;
+pred Lt(a,b) = lt(a,b) == nil;
+pred same(a,b) = logic.And(Le(a,b),Le(b,a));
+
+// Cancelling one constructor works even when the head fields differ.
+lemma drop_heads(slot,a,b,x,y)
+ensures le(fork(x,a),fork(y,b)) == le(a,b); {
+    induction b {
+        nil => { finish by compute; }
+        fork(head,tail) => {
+            have prev: le(fork(x,a),b) == le(a,tail) by {
+                have change: le(fork(x,a),b) == le(fork(x,a),fork(y,tail)) by compute;
+                finish by trans using [change,tail_ih];
+            };
+            calc drop {
+                from le(fork(x,a),fork(y,b));
+                == right(le(fork(x,a),b)) by compute;
+                == right(le(a,tail)) by congr using [prev];
+                == le(a,b) by compute;
+            }
+            finish by drop;
+        }
+    }
+}
+
+// Cancelling a common prefix is an equality, giving both monotonicity
+// and reflection of the order for addition on the left.
+lemma drop_prefix(slot,a,b,c)
+ensures le(addition.add(a,b),addition.add(a,c)) == le(b,c); {
+    induction a {
+        nil => {
+            rewrite addition.zero_add {n:c} forward at lhs;
+            rewrite addition.zero_add {n:b} forward at lhs;
+            finish by refl;
+        }
+        fork(head,k) => {
+            have l: addition.add(a,b) == fork(nil,addition.add(k,b)) by compute;
+            have r: addition.add(a,c) == fork(nil,addition.add(k,c)) by compute;
+            rewrite l forward at lhs;
+            rewrite r forward at lhs;
+            rewrite drop_heads {a:addition.add(k,b),b:addition.add(k,c),x:nil,y:nil} forward at lhs;
+            finish by k_ih;
+        }
+    }
+}
+
+lemma le_refl(slot,a) ensures Le(a,a); {
+    induction a {
+        nil => { finish by compute; }
+        fork(x,k) => {
+            rewrite drop_heads {a:k,b:k,y:x} forward at lhs;
+            finish by k_ih;
+        }
+    }
+}
+
+lemma le_next(slot,a) ensures Le(a,fork(nil,a)); {
+    have drop: le(a,fork(nil,a)) == right(le(a,a)) by compute;
+    rewrite drop forward at lhs;
+    rewrite le_refl forward at lhs;
+    finish by compute;
+}
+
+// Prepending a positions and then dropping exactly a returns the suffix.
+lemma drop_add(slot,a,b) ensures le(addition.add(a,b),a) == b; {
+    induction a {
+        nil => { finish by compute; }
+        fork(head,k) => {
+            have l: addition.add(a,b) == fork(nil,addition.add(k,b)) by compute;
+            rewrite l forward at lhs;
+            rewrite drop_heads {a:addition.add(k,b),b:k,x:nil,y:head} forward at lhs;
+            finish by k_ih;
+        }
+    }
+}
+
+lemma le_add(slot,a,b) ensures Le(a,addition.add(a,b)); {
+    induction a {
+        nil => {
+            rewrite addition.zero_add {n:b} forward at lhs;
+            induction b {
+                nil => { finish by compute; }
+                fork(x,k) => {
+                    have drop: le(nil,b) == right(le(nil,k)) by compute;
+                    rewrite drop forward at lhs;
+                    rewrite k_ih forward at lhs;
+                    finish by compute;
+                }
+            }
+        }
+        fork(head,k) => {
+            have r: addition.add(a,b) == fork(nil,addition.add(k,b)) by compute;
+            rewrite r forward at lhs;
+            rewrite drop_heads {a:k,b:addition.add(k,b),x:head,y:nil} forward at lhs;
+            finish by k_ih;
+        }
+    }
+}
+
+lemma raise(slot,a,b) requires h: Le(a,b);
+ensures Le(a,fork(nil,b)); {
+    have drop: le(a,fork(nil,b)) == right(le(a,b)) by compute;
+    rewrite drop forward at lhs;
+    rewrite h forward at lhs;
+    finish by compute;
+}
+
+// Removing a constructor before or after a whole prefix gives the
+// same residual. In particular removing one from a strict bound weakens it.
+lemma drop_tail(slot,a,b) ensures le(right(a),b) == right(le(a,b)); {
+    induction b {
+        nil => { finish by compute; }
+        fork(head,k) => {
+            calc drop {
+                from le(right(a),b);
+                == right(le(right(a),k)) by compute;
+                == right(right(le(a,k))) by congr using [k_ih];
+                == right(le(a,b)) by compute;
+            }
+            finish by drop;
+        }
+    }
+}
+
+// Truncating both sides cannot enlarge their difference. An extra
+// suffix z lets the step act directly on the induction hypothesis.
+lemma trim_pair(slot,x,y,z)
+ensures le(le(right(x),right(y)),z) ==
+        select(y,right(le(le(x,y),z)),le(le(x,y),z)); {
+    induction y {
+        nil => {
+            have r: right(nil) == nil by compute;
+            have l: le(right(x),nil) == right(x) by compute;
+            have q: le(x,nil) == x by compute;
+            rewrite r forward at lhs;
+            rewrite l forward at lhs;
+            rewrite q forward at rhs;
+            rewrite drop_tail {a:x,b:z} forward at lhs;
+            finish by compute;
+        }
+        fork(h,k) => {
+            have r: right(y) == k by compute;
+            have q: le(x,y) == right(le(x,k)) by compute;
+            rewrite r forward at lhs;
+            rewrite drop_tail {a:x,b:k} forward at lhs;
+            rewrite q forward at rhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma constant_select(slot,x,y) ensures select(x,y,y) == y; {
+    induction x {
+        nil => { finish by compute; }
+        fork(h,k) => { finish by compute; }
+    }
+}
+
+// Triangle inequality for residual lengths. In particular, two empty
+// residuals on the right force the direct residual to be empty.
+lemma trim(slot,a,b,c)
+ensures le(le(le(a,c),le(b,c)),le(a,b)) == nil; {
+    induction c {
+        nil => {
+            have p: le(a,nil) == a by compute;
+            have q: le(b,nil) == b by compute;
+            rewrite p forward at lhs;
+            rewrite q forward at lhs;
+            finish by le_refl {a:le(a,b)};
+        }
+        fork(h,k) => {
+            have p: le(a,c) == right(le(a,k)) by compute;
+            have q: le(b,c) == right(le(b,k)) by compute;
+            rewrite p forward at lhs;
+            rewrite q forward at lhs;
+            rewrite trim_pair {x:le(a,k),y:le(b,k),z:le(a,b)} forward at lhs;
+            rewrite k_ih forward at lhs;
+            have r: right(nil) == nil by compute;
+            rewrite r forward at lhs;
+            finish by constant_select {x:le(b,k),y:nil};
+        }
+    }
+}
+
+lemma le_trans(slot,a,b,c) requires ab: Le(a,b); requires bc: Le(b,c);
+ensures Le(a,c); {
+    calc residual {
+        from le(a,c);
+        == le(le(le(a,c),nil),nil) by compute;
+        == le(le(le(a,c),le(b,c)),le(a,b)) by congr using [ab,bc];
+        == nil by trim;
+    }
+    finish by residual;
+}
+
+// The first residual at which a does not fit is a single constructor.
+// The nil heads on the left make that constructor independent of a's data.
+lemma lt_irrefl(slot,a)
+ensures lt(addition.add(a,nil),a) == fork(nil,nil); {
+    rewrite addition.add_succ {b:nil} backward at lhs;
+    finish by drop_add {b:fork(nil,nil)};
+}
+
+lemma reverse_test(slot,r,x,y)
+ensures select(r,x,y) == select(le(fork(nil,nil),r),y,x); {
+    induction r {
+        nil => { finish by compute; }
+        fork(head,k) => {
+            have empty: le(nil,k) == nil by {
+                rewrite addition.zero_add {n:k} backward at lhs;
+                finish by le_add {a:nil,b:k};
+            };
+            rewrite drop_heads {a:nil,b:k,x:nil,y:head} forward at rhs;
+            rewrite empty forward at rhs;
+            finish by compute;
+        }
+    }
+}
+
+// If b fits into a, the residual of succ(a) after b cannot be empty.
+lemma fail_lt(slot,a,b,x,y) requires h: Le(b,a);
+ensures select(lt(a,b),x,y) == y; {
+    have small: Le(addition.add(b,nil),b) by drop_add {a:b,b:nil};
+    have fits: Le(addition.add(b,nil),a) by le_trans {a:addition.add(b,nil),c:a};
+    have cut: le(fork(nil,addition.add(b,nil)),fork(nil,a)) == nil by {
+        rewrite drop_heads {a:addition.add(b,nil),b:a,x:nil,y:nil} forward at lhs;
+        finish by fits;
+    };
+    have pos: le(fork(nil,nil),lt(a,b)) == nil by {
+        calc test {
+            from le(fork(nil,nil),lt(a,b));
+            == le(le(fork(nil,nil),lt(a,b)),nil) by compute;
+            == le(le(lt(addition.add(b,nil),b),lt(a,b)),le(fork(nil,addition.add(b,nil)),fork(nil,a))) by {
+                rewrite lt_irrefl {a:b} forward at rhs;
+                rewrite cut forward at rhs;
+                finish by refl;
+            };
+            == nil by trim {a:fork(nil,addition.add(b,nil)),b:fork(nil,a),c:b};
+        }
+        finish by test;
+    };
+    rewrite reverse_test {r:lt(a,b)} forward at lhs;
+    rewrite pos forward at lhs;
+    finish by compute;
+}
+
+lemma impossible(slot,a,b) requires ab: Lt(a,b); requires ba: Le(b,a);
+ensures logic.Void; {
+    calc conflict {
+        from nil;
+        == select(nil,nil,fork(nil,nil)) by compute;
+        == select(lt(a,b),nil,fork(nil,nil)) by congr using [ab];
+        == fork(nil,nil) by fail_lt {x:nil,y:fork(nil,nil)};
+    }
+    finish by conflict;
+}
+
+// Guard the reconstruction of b until the prefix has been exhausted.
+lemma guard_tail(slot,r,y,z)
+ensures select(right(r),y,select(r,y,z)) == select(right(r),y,z); {
+    induction r {
+        nil => { finish by compute; }
+        fork(head,k) => {
+            have inner: select(r,y,z) == z by compute;
+            rewrite inner forward at lhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma guard_next(slot,r,y,a)
+ensures select(r,y,fork(nil,addition.add(a,addition.add(right(r),nil)))) ==
+    select(r,y,addition.add(a,addition.add(r,nil))); {
+    induction r {
+        nil => { finish by compute; }
+        fork(head,k) => {
+            have inc: addition.add(r,nil) == fork(nil,addition.add(k,nil)) by compute;
+            have tail: right(r) == k by compute;
+            rewrite tail forward at lhs;
+            rewrite inc forward at rhs;
+            rewrite addition.add_succ {b:addition.add(k,nil)} forward at rhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma prefix_guard(slot,a,b)
+ensures select(lt(b,a),addition.add(b,nil),addition.add(a,addition.add(le(b,a),nil))) ==
+    addition.add(b,nil); {
+    induction a {
+        nil => { finish by compute; }
+        fork(head,k) => {
+            have r: right(lt(b,k)) == le(b,k) by {
+                have proj: right(fork(nil,b)) == b by compute;
+                rewrite drop_tail {a:fork(nil,b),b:k} backward at lhs;
+                rewrite proj forward at lhs;
+                finish by refl;
+            };
+            have inc: addition.add(a,addition.add(le(b,a),nil)) ==
+                fork(nil,addition.add(k,addition.add(le(b,a),nil))) by compute;
+            have drop: le(b,a) == right(le(b,k)) by compute;
+            rewrite drop_heads {a:b,b:k,x:nil,y:head} forward at lhs;
+            rewrite inc forward at lhs;
+            rewrite drop forward at lhs;
+            rewrite guard_next {r:le(b,k),y:addition.add(b,nil),a:k} forward at lhs;
+            rewrite r backward at lhs;
+            rewrite guard_tail {r:lt(b,k),y:addition.add(b,nil),
+                z:addition.add(k,addition.add(right(lt(b,k)),nil))} backward at lhs;
+            rewrite r forward at lhs;
+            rewrite k_ih forward at lhs;
+            finish by constant_select {x:le(b,k),y:addition.add(b,nil)};
+        }
+    }
+}
+
+lemma prefix_gap(slot,a,b) requires h: Le(a,b);
+ensures addition.add(a,addition.add(le(b,a),nil)) == addition.add(b,nil); {
+    have keep: select(lt(b,a),addition.add(b,nil),addition.add(a,addition.add(le(b,a),nil))) ==
+        addition.add(a,addition.add(le(b,a),nil)) by fail_lt {a:b,b:a,
+            x:addition.add(b,nil),y:addition.add(a,addition.add(le(b,a),nil))};
+    rewrite keep backward at lhs;
+    finish by prefix_guard;
+}
+
+lemma le_antisym(slot,a,b) requires ab: Le(a,b); requires ba: Le(b,a);
+ensures addition.add(a,nil) == addition.add(b,nil); {
+    rewrite prefix_gap backward at rhs;
+    rewrite ba forward at rhs;
+    rewrite addition.zero_add {n:nil} forward at rhs;
+    finish by refl;
+}
+
+// A failed comparison has a positive residual. Its predecessor is the
+// witness for the strict inequality in the other direction.
+lemma not_le(slot,a,b) requires miss: Le(fork(nil,nil),le(a,b));
+ensures Lt(b,a); {
+    have parts: addition.add(a,nil) ==
+        addition.add(fork(nil,b),addition.add(le(a,fork(nil,b)),nil)) by {
+        have guard: select(lt(a,fork(nil,b)),addition.add(a,nil),
+            addition.add(fork(nil,b),addition.add(le(a,fork(nil,b)),nil))) == addition.add(a,nil)
+            by prefix_guard {a:fork(nil,b),b:a};
+        calc whole {
+            from addition.add(a,nil);
+            == select(lt(a,fork(nil,b)),addition.add(a,nil),
+                addition.add(fork(nil,b),addition.add(le(a,fork(nil,b)),nil))) by symm using [guard];
+            == addition.add(fork(nil,b),addition.add(le(a,fork(nil,b)),nil)) by {
+                rewrite drop_heads {x:nil,y:nil} forward at lhs;
+                rewrite reverse_test {r:le(a,b),x:addition.add(a,nil),
+                    y:addition.add(fork(nil,b),addition.add(le(a,fork(nil,b)),nil))} forward at lhs;
+                rewrite miss forward at lhs;
+                finish by compute;
+            };
+        }
+        finish by whole;
+    };
+    have step: Le(fork(nil,b),addition.add(a,nil)) by {
+        rewrite parts forward at lhs;
+        finish by le_add {a:fork(nil,b),b:addition.add(le(a,fork(nil,b)),nil)};
+    };
+    finish by le_trans {a:fork(nil,b),b:addition.add(a,nil),c:a}
+        where { bc by drop_add {b:nil}; };
+}
+
+lemma not_lt(slot,a,b) requires miss: Le(fork(nil,nil),lt(a,b));
+ensures Le(b,a); {
+    rewrite drop_heads {a:b,b:a,x:nil,y:nil} backward at lhs;
+    finish by not_le {a:fork(nil,a)};
+}
+
+lemma fail_le(slot,a,b,x,y) requires h: Lt(b,a);
+ensures select(le(a,b),x,y) == y; {
+    rewrite drop_heads {x:nil,y:nil} backward at lhs;
+    finish by fail_lt {b:fork(nil,b)};
+}
+
+lemma same_refl(slot,a) ensures same(a,a); {
+    have r: Le(a,a) by le_refl;
+    finish by congr using [r];
+}
+
+lemma same_eq(slot,a,b) requires h: same(a,b);
+ensures addition.add(a,nil) == addition.add(b,nil); {
+    finish by le_antisym;
+}
+
+lemma eq_same(slot,a,b) requires p: a == b;
+ensures same(a,b); {
+    rewrite p forward at goal;
+    finish by same_refl {a:b};
+}
+
+lemma weaken(slot,a,b) requires h: Lt(a,b);
+ensures Le(a,b); {
+    have first: right(fork(nil,a)) == a by compute;
+    rewrite first backward at lhs;
+    rewrite drop_tail {a:fork(nil,a)} forward at lhs;
+    rewrite h forward at lhs;
+    finish by compute;
+}
+
+lemma le_add_left(slot,a,b) ensures Le(b,addition.add(a,b)); {
+    induction a {
+        nil => {
+            rewrite addition.zero_add {n:b} forward at lhs;
+            finish by le_refl {a:b};
+        }
+        fork(head,k) => {
+            have sum: addition.add(a,b) == fork(nil,addition.add(k,b)) by compute;
+            rewrite sum forward at lhs;
+            finish by raise {a:b,b:addition.add(k,b)};
+        }
+    }
+}
+
+lemma add_mono(slot,a,b,c) requires h: Le(b,c);
+ensures Le(addition.add(a,b),addition.add(a,c)); {
+    rewrite drop_prefix forward at lhs;
+    finish by h;
+}
+
+lemma add_cancel(slot,a,b,c) requires h: Le(addition.add(a,b),addition.add(a,c));
+ensures Le(b,c); {
+    rewrite drop_prefix backward at lhs;
+    finish by h;
+}
+
+lemma bit(slot,x) ensures le(fork(nil,nil),x) == select(x,fork(nil,nil),nil); {
+    induction x {
+        nil => { finish by compute; }
+        fork(head,k) => {
+            have empty: le(nil,k) == nil by {
+                rewrite addition.zero_add {n:k} backward at lhs;
+                finish by le_add {a:nil,b:k};
+            };
+            rewrite drop_heads {a:nil,b:k,x:nil,y:head} forward at lhs;
+            rewrite empty forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma positive(slot,r) requires nonempty: select(r,fork(nil,nil),nil) == nil;
+ensures Le(fork(nil,nil),r); {
+    rewrite bit {x:r} forward at lhs;
+    finish by nonempty;
+}

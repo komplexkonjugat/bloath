@@ -1,0 +1,48 @@
+import addition
+import order
+
+// The previous smaller half receives the new element.
+fn halves(n) = fold(n,fork(nil,nil),t,
+    fork(fork(nil,right(right(right(t)))),left(right(right(t)))));
+fn left_size(n) = left(halves(n));
+fn right_size(n) = right(halves(n));
+
+lemma half_sum(slot,n)
+ensures addition.add(left_size(n),addition.add(right_size(n),nil)) == addition.add(n,nil); {
+    induction n {
+        nil => { finish by compute; }
+        fork(head,k) => {
+            have l: left_size(n) == fork(nil,right_size(k)) by compute;
+            have r: right_size(n) == left_size(k) by compute;
+            rewrite l forward at lhs;
+            rewrite r forward at lhs;
+            calc sum {
+                from addition.add(fork(nil,right_size(k)),addition.add(left_size(k),nil));
+                == fork(nil,addition.add(right_size(k),addition.add(left_size(k),nil))) by compute;
+                == fork(nil,addition.add(left_size(k),addition.add(right_size(k),nil))) by {
+                    rewrite addition.add_comm {a:right_size(k),b:left_size(k),c:nil} forward at lhs;
+                    finish by refl;
+                };
+                == fork(nil,addition.add(k,nil)) by congr using [k_ih];
+                == addition.add(n,nil) by compute;
+            }
+            finish by sum;
+        }
+    }
+}
+
+lemma balanced(slot,n)
+ensures order.Le(right_size(n),left_size(n)) &&
+        order.Le(left_size(n),fork(nil,right_size(n))); {
+    induction n {
+        nil => { finish by compute; }
+        fork(head,k) => {
+            have l: left_size(n) == fork(nil,right_size(k)) by compute;
+            have r: right_size(n) == left_size(k) by compute;
+            rewrite l forward at goal;
+            rewrite r forward at goal;
+            rewrite order.drop_heads {a:right_size(k),b:left_size(k),x:nil,y:nil} forward at goal;
+            finish by logic;
+        }
+    }
+}
