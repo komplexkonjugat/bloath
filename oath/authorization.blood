@@ -89,7 +89,7 @@ fn AdmittedReference.goal(a: AdmittedReference, b: DirectCandidate, base: str,
     let library = direct_library(base,graph,if recursive { .Recursion } else { .Loops })?
     let subject = b.subject
     let key = if counter { subject.totality(a.signature.oath_hash) } else { subject.key }
-    let roots = a.spec.roots(library,a.body,other,key)?
+    let roots = a.spec.roots(library,a.body,other,key,counter)?
     DirectGoal { library, roots, counter }
 }
 

@@ -1,0 +1,53 @@
+namespace oath
+
+test "consumer roles distinguish the paired entry from reference-only totality" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let dir = "release-examples/ecosystem/ilog"
+    let p = compile(std.sys.Fs.read_text("$dir/reference.blood")?,"example.ilog")?
+    let q = compile(std.sys.Fs.read_text("$dir/ilog.blood")?,"example.ilog")?
+    let a = admit_reference(p,.None)?
+    let contract = obligations(p,a.body)?
+    assert contract.roles.mode is .Contract && contract.roles.names == ["entry","live"]
+    assert contract.roles.slot("all_widths") is .None
+    let b = a.bind(p,q,.Some(a.signature.oath_hash.clone()))?
+    let pair = a.goal(b,p.base,[],false)?.roots
+    let total = a.goal(b,p.base,[],true)?.roots
+    assert pair.roles.mode is .Reference && total.roles.mode is .ReferenceTotality
+    assert pair.roles.names == ["entry"] && total.roles.names == ["entry"]
+    assert total.roles.slot("domain") is .None && pair.roles.slot("live") is .None
+    assert total.spec.entries[0].name != pair.spec.entries[0].name
+    assert total.spec.entries[0].statement != pair.spec.entries[0].statement
+    assert pair.goals().entries[0].statement == pair.spec.entries[0].statement
+}
+
+test "consumer roles keep the leaf, parameterized caller and point jobs separate" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let source = std.sys.Fs.read_text("release-examples/search/export.blood")?
+    let p = compile_view(source,"example.binary_search")?
+    let path = "examples/slices/lower.oath"
+    let a = approve_views(path,view_manifest(path)?,view_library(p.base)?)?
+    let side = view_side(p,implementation(p),move a,trace(p)?)?
+    let .Some(leaf) = side.leaf else { assert false; return }
+    let r = leaf.goal.roles
+    assert r.mode is .ScalarLeaf && r.names == ["all_widths","entry","live"]
+    assert r.first == leaf.body.base_size() && r.slot("entry") == .Some(r.first+1)
+    assert leaf.goal.spec.entries[r.first].name == "all_widths"
+    assert leaf.goal.spec.entries[r.first+1].name.starts_with("entry_")
+    assert r.slot("swap") is .None && r.slot("progress") is .None
+    let caller = side.approved.roles(side.trace,side.key)?
+    assert caller.roles.mode is .ViewCaller && caller.roles.names == ["entry","live"]
+    assert caller.roles.slot("swap") is .None
+    let swap = side.approved.roles(side.trace,side.key,.None,true)?
+    assert swap.roles.names == ["entry","live","swap"] && swap.roles.slot("swap") == .Some(2u64)
+    assert swap.spec.entries[2].name == "swap_midpoint" && swap.roles.slot("swap_midpoint") is .None
+    let wrong = oath.surface.Segment { deps: [], spec: swap.goals() }
+    wrong.spec.entries[0].name = "progress"
+    assert (try seal_roles(swap,mut wrong)) is .Err
+    let point = ViewPoint { args: side.approved.request.witness.clone() }
+    assert side.approved.counter(point,side.key)?.roles.names == ["domain"]
+    point.expected = .Some(0)
+    let disagreement = side.approved.counter(point,side.key)?
+    assert disagreement.roles.mode is .ViewPoint && disagreement.roles.names == ["domain","expected"]
+}

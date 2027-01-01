@@ -49,7 +49,7 @@ priv fn Tree.digits(mut g: Tree, x: u64) -> u32 {
 }
 
 priv fn check_projection(t: Trace, xs: Vec<u64>) fails { Problem } {
-    let roots = Roots {}
+    let roots = Roots.new(.Internal)
     let proofs: Vec<oath.surface.Terms> = []
     // Include arity so a nullary entry also has a nonempty module.
     for i in 0..xs.len()+1 {
@@ -203,7 +203,7 @@ fn total_point_roots(l: DirectLibrary, key: str, args: Vec<ViewArg>) -> Roots fa
     let xs = g.quote_args(args)?
     let legal = g.legal([arg.ty for arg in args],xs)
     let holds = g.call("Holds",[legal])
-    let roots = Roots {}
+    let roots = Roots.new(.TotalPoint)
     roots.add(g,"domain",key,holds)?
     roots
 }
