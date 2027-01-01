@@ -94,9 +94,12 @@ priv fn commutes(n: u32) -> oath.prover.Goal {
     let y: Vec<u32> = [i.to_u32() * 2 + 3 for i in 0..n.to_u64()]
     let (xy, carry) = ripple_add(mut c, x.view_of(), y.view_of())
     let (yx, _) = ripple_add(mut c, y.view_of(), x.view_of())
+    // The word comparator emits the ordering gate even for equality.
+    let less = 0u32
     let unequal = 0u32
     for i in 0..n.to_u64() {
         let diff = xor_bit(mut c, xy[i], yx[i])
+        less = mux(mut c, diff, yx[i], less)
         unequal = mux(mut c, unequal, 1, diff)
     }
     let safe = invert(mut c, unequal)
