@@ -19,9 +19,9 @@ private theorem schedule_cap {c : Command} {t : Token} {next : Scan}
     | cons _ rest => cases rest <;> exact h
   -- Only module and payload headers test the running charge.
   all_goals
-    simp only [schedule] at h ⊢
     obtain ⟨a,read,h⟩ := Option.bind_eq_some_iff.mp h
     refine Option.bind_eq_some_iff.mpr ⟨a,read,?_⟩
+    dsimp only at h ⊢
     split at h
     · contradiction
     next ok =>
