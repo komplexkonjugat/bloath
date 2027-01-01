@@ -2,6 +2,7 @@ import OathKernel.Replay.Pin
 import OathKernel.Adequacy
 import OathKernel.LoopsAdequacy
 import OathKernel.BIR.VisitJob
+import Oath.BIR.Files
 import Oath.BIR.Generic.ObservationRun
 
 /- A counterexample is negative evidence only. The consumer selects the
@@ -141,11 +142,12 @@ def decodeOCV1 (raw : Bytes) : Option Record := do
 
 private def framed (magic : String) (cap : Nat) (reader : Wire.Read Record) (raw : Bytes) :
     Option Record := do
-  let bs ← payload magic 39 GraphCheck.byteCap raw
+  -- The whole OCV envelope has a smaller cap than a standalone graph.
+  let bs ← payload magic 39 Files.maxGraphBytes raw
   let (head,bs) ← part cap bs
   let h ← Wire.readExact cap reader (head.map UInt8.toNat)
-  let (statement,bs) ← part GraphCheck.byteCap bs
-  let (proof,[]) ← part GraphCheck.byteCap bs | none
+  let (statement,bs) ← part Files.maxGraphBytes bs
+  let (proof,[]) ← part (Files.maxGraphBytes-statement.length) bs | none
   return {h with statement,proof}
 
 def decodeOCV2 := framed "OCV2" 1024 scalar

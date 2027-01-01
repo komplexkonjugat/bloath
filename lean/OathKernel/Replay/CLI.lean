@@ -197,7 +197,7 @@ def counter (args : List String) : IO UInt32 := do
       key :: "--point" :: text :: mode) ← fuel args | throw (IO.userError "expected OCV, BIR and point selection")
   let some q := request (← read bir byteCap) entry platform key text mode budget |
     throw (IO.userError "invalid linked entry, mode or point")
-  demand (Counter.check q (← read ocv byteCap)) "invalid counterexample"
+  demand (Counter.check q (← read ocv Oath.BIR.Files.maxGraphBytes)) "invalid counterexample"
   IO.println s!"CHECKED native counterexample {entry} {text}"
   return 0
 
