@@ -1,0 +1,1387 @@
+import words
+import radix
+import lanes
+import suffix
+import addition
+import product
+import capacity
+import order
+import euclidean
+import unsigned
+import bits
+import digits
+import run
+
+// The index of a vector is its length. A field at any chosen index
+// is represented by the lower vector, its head and an arbitrary suffix.
+lemma word_radix(slot,inner,outer,frame,k,n)
+ensures lanes.power(slot,inner,capacity.pow2(slot,k),n) == capacity.pow2(slot,product.mul(slot,n,k)); {
+    induction n {
+        nil => {
+            rewrite lanes.power_zero {b:capacity.pow2(slot,k)} forward at lhs;
+            rewrite product.zero_mul {b:k} forward at rhs;
+            finish by compute;
+        }
+        fork(tag,j) => {
+            rewrite lanes.power_next {label:tag,b:capacity.pow2(slot,k),i:j} forward at lhs;
+            rewrite words.mul_next {a:j,b:k} forward at rhs;
+            rewrite words.power_sum {i:k,j:product.mul(slot,j,k)} forward at rhs;
+            rewrite j_ih forward at lhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma pack_fits(slot,inner,outer,frame,w,f)
+requires h: lanes.Bounded(slot,inner,capacity.pow2(slot,w),f);
+ensures order.Lt(lanes.pack(slot,inner,outer,capacity.pow2(slot,w),f),capacity.pow2(slot,product.mul(slot,f,w))); {
+    rewrite word_radix {k:w,n:f} backward at lhs;
+    finish by lanes.base_bound {b:capacity.pow2(slot,w)} where { pos by words.pos {k:w}; };
+}
+
+lemma band_split(slot,inner,outer,frame,k,w,x,m)
+ensures words.band(slot,inner,words.plus(k,w),x,m) == lanes.join(slot,capacity.pow2(slot,k),words.band(slot,inner,k,x,
+    m),words.band(slot,inner,w,words.shr(slot,x,k),words.shr(slot,m,k))); { finish by words.zip_split {f:words.both,
+    i:k,j:w,y:m}; }
+
+lemma digit_join(slot,inner,outer,frame,b,r,a,t0)
+ensures words.digit(b,lanes.join(slot,r,a,t0)) == lanes.join(slot,words.plus(r,r),words.digit(b,a),t0); {
+    rewrite words.digit_eq {x:lanes.join(slot,r,a,t0)} forward at lhs;
+    rewrite words.digit_eq {x:a} forward at rhs;
+    rewrite words.middle {a:product.mul(slot,r,t0),b:a,c:product.mul(slot,r,t0),d:a} forward at lhs;
+    rewrite words.scale {a:r,b:r,c:t0} forward at rhs;
+    rewrite words.assoc {x:words.plus(product.mul(slot,r,t0),product.mul(slot,r,t0)),y:words.plus(a,a),
+        z:run.bit(b)} forward at lhs;
+    finish by refl;
+}
+
+// Seek the first unequal bit, advancing only across an agreement.
+// The checked prefix is equal even if the remaining suffix differs.
+fn gap(slot,x,y,i) = suffix.diff(words.bit_at(slot,i,x),words.bit_at(slot,i,y));
+fn advance(i,d) = select(d,words.inc(i),i);
+fn test(slot,x,y,i) = advance(i,gap(slot,x,y,i));
+fn seek(slot,inner,x,y,n) = fold(n,nil,cell,test(slot,x,y,right(right(cell))));
+
+lemma seek_next(slot,inner,outer,label,x,y,n)
+ensures seek(slot,inner,x,y,fork(label,n)) == test(slot,x,y,seek(slot,inner,x,y,n)); {
+    have prev: right(right(fork(fork(label,n),fork(seek(slot,inner,x,y,label),seek(slot,inner,x,y,n))))) == seek(slot,
+        inner,x,y,n) by compute;
+    have expand: seek(slot,inner,x,y,fork(label,n)) == test(slot,x,y,right(right(fork(fork(label,n),fork(seek(slot,
+        inner,x,y,label),seek(slot,inner,x,y,n)))))) by { finish by compute; };
+    rewrite expand forward at lhs;
+    rewrite prev forward at lhs;
+    finish by refl;
+}
+
+lemma seek_zero(slot,inner,outer,x,y)
+ensures seek(slot,inner,x,y,nil) == nil; { finish by compute; }
+
+lemma take_choice(slot,inner,outer,x,r,a,b)
+ensures words.narrow(slot,select(r,a,b),x) == select(r,words.narrow(slot,a,x),words.narrow(slot,b,x)); {
+    induction r {
+        nil => {
+            have u: select(nil,a,b) == a by compute;
+            rewrite u forward at lhs;
+            finish by compute;
+        }
+        fork(tag,j) => {
+            have u: select(r,a,b) == b by compute;
+            rewrite u forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma gap_choice(slot,inner,outer,x,y,r,a,b)
+ensures gap(slot,x,y,select(r,a,b)) == select(r,gap(slot,x,y,a),gap(slot,x,y,b)); {
+    induction r {
+        nil => {
+            have u: select(nil,a,b) == a by compute;
+            rewrite u forward at lhs;
+            finish by compute;
+        }
+        fork(tag,j) => {
+            have u: select(r,a,b) == b by compute;
+            rewrite u forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma bit_agree(slot,a,b)
+ensures select(suffix.diff(a,b),run.bit(a),nil) == select(suffix.diff(a,b),run.bit(b),nil); {
+    induction a {
+        nil => {
+            induction b {
+                nil => { finish by compute; }
+                fork(hb,kb) => { finish by compute; }
+            }
+        }
+        fork(ha,ka) => {
+            induction b {
+                nil => { finish by compute; }
+                fork(hb,kb) => { finish by compute; }
+            }
+        }
+    }
+}
+
+lemma high_take(slot,inner,outer,frame,i,x)
+ensures words.narrow(slot,words.inc(i),x) == words.plus(product.mul(slot,capacity.pow2(slot,i),words.bit_at(slot,i,
+    x)),words.narrow(slot,i,x)); { finish by words.narrow_next {tag:nil,w:i}; }
+
+lemma keep_field(slot,inner,outer,frame,r,a,b,z,v)
+ensures select(r,words.plus(product.mul(slot,a,b),z),v) == select(r,words.plus(product.mul(slot,a,select(r,b,nil)),z),
+    v); {
+    induction r {
+        nil => {
+            have u: select(nil,b,nil) == b by compute;
+            rewrite u forward at rhs;
+            finish by compute;
+        }
+        fork(tag,j) => { finish by compute; }
+    }
+}
+
+lemma agree(slot,inner,outer,frame,x,y,i)
+ensures select(gap(slot,x,y,i),words.bit_at(slot,i,x),nil) == select(gap(slot,x,y,i),words.bit_at(slot,i,y),nil); {
+    have u: run.bit(words.bit_at(slot,i,x)) == words.bit_at(slot,i,x) by words.bit_flag;
+    have v: run.bit(words.bit_at(slot,i,y)) == words.bit_at(slot,i,y) by words.bit_flag {x:y};
+    have p: select(gap(slot,x,y,i),words.bit_at(slot,i,x),nil) == select(gap(slot,x,y,i),run.bit(words.bit_at(slot,i,
+        x)),nil) by congr using [u];
+    have q: select(gap(slot,x,y,i),words.bit_at(slot,i,y),nil) == select(gap(slot,x,y,i),run.bit(words.bit_at(slot,i,
+        y)),nil) by congr using [v];
+    rewrite p forward at lhs;
+    rewrite q forward at rhs;
+    finish by bit_agree {a:words.bit_at(slot,i,x),b:words.bit_at(slot,i,y)};
+}
+
+lemma advance_take(slot,inner,outer,frame,x,y,i)
+requires e: words.narrow(slot,i,x) == words.narrow(slot,i,y);
+ensures words.narrow(slot,test(slot,x,y,i),x) == words.narrow(slot,test(slot,x,y,i),y); {
+    rewrite take_choice {r:gap(slot,x,y,i),a:words.inc(i),b:i} forward at lhs;
+    rewrite take_choice {x:y,r:gap(slot,x,y,i),a:words.inc(i),b:i} forward at rhs;
+    rewrite high_take forward at lhs;
+    rewrite high_take {x:y} forward at rhs;
+    rewrite keep_field {r:gap(slot,x,y,i),a:capacity.pow2(slot,i),b:words.bit_at(slot,i,x),z:words.narrow(slot,i,x),
+        v:words.narrow(slot,i,x)} forward at lhs;
+    rewrite keep_field {r:gap(slot,x,y,i),a:capacity.pow2(slot,i),b:words.bit_at(slot,i,y),z:words.narrow(slot,i,y),
+        v:words.narrow(slot,i,y)} forward at rhs;
+    rewrite agree forward at lhs;
+    rewrite e forward at lhs;
+    finish by refl;
+}
+
+lemma seek_ok(slot,inner,outer,frame,x,y,n)
+ensures words.narrow(slot,seek(slot,inner,x,y,n),x) == words.narrow(slot,seek(slot,inner,x,y,n),y); {
+    induction n {
+        nil => {
+            rewrite seek_zero forward at goal;
+            rewrite words.pow_zero forward at goal;
+            rewrite words.r_one forward at lhs;
+            rewrite words.r_one {x:y} forward at rhs;
+            finish by refl;
+        }
+        fork(tag,j) => {
+            rewrite seek_next {label:tag,n:j} forward at goal;
+            finish by advance_take {i:seek(slot,inner,x,y,j)};
+        }
+    }
+}
+
+lemma advance_le(slot,inner,outer,frame,i,d)
+ensures order.Le(advance(i,d),words.inc(i)); {
+    induction d {
+        nil => {
+            have p: advance(i,nil) == words.inc(i) by compute;
+            rewrite p forward at lhs;
+            finish by order.le_refl {a:words.inc(i)};
+        }
+        fork(tag,j) => {
+            have p: advance(i,d) == i by compute;
+            rewrite p forward at lhs;
+            finish by order.le_next {a:i};
+        }
+    }
+}
+
+lemma lift_le(slot,inner,outer,frame,x,y,a)
+requires ok: order.Le(x,y);
+ensures order.Le(words.inc(x),fork(a,y)); {
+    rewrite order.drop_heads {a:x,b:y,x:nil,y:a} forward at lhs;
+    finish by ok;
+}
+
+lemma seek_le(slot,inner,outer,frame,x,y,n)
+ensures order.Le(seek(slot,inner,x,y,n),n); {
+    induction n {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite seek_next {label:tag,n:j} forward at lhs;
+            finish by order.le_trans {a:test(slot,x,y,seek(slot,inner,x,y,j)),b:words.inc(seek(slot,inner,x,y,j)),
+                c:n} where { ab by advance_le {i:seek(slot,inner,x,y,j),d:gap(slot,x,y,seek(slot,inner,x,y,
+                j))}; bc by lift_le {x:seek(slot,inner,x,y,j),y:j,a:tag}; };
+        }
+    }
+}
+
+lemma extend_stop(slot,inner,outer,frame,r,a,b,u)
+ensures select(select(r,u,r),words.inc(a),advance(b,r)) == select(select(r,u,r),words.inc(select(r,a,b)),advance(b,r)); {
+    induction r {
+        nil => {
+            have e: select(nil,a,b) == a by compute;
+            rewrite e forward at rhs;
+            finish by refl;
+        }
+        fork(tag,j) => { finish by compute; }
+    }
+}
+
+lemma stop_step(slot,inner,outer,frame,r,u,b)
+ensures select(select(r,u,r),words.inc(b),advance(b,r)) == advance(b,r); {
+    induction r {
+        nil => {
+            have e: advance(b,nil) == words.inc(b) by compute;
+            rewrite e forward at goal;
+            have q: select(nil,u,nil) == u by compute;
+            rewrite q forward at lhs;
+            finish by order.constant_select {x:u,y:words.inc(b)};
+        }
+        fork(tag,j) => { finish by compute; }
+    }
+}
+
+lemma stopped(slot,inner,outer,frame,x,y,i,a)
+requires prev: select(gap(slot,x,y,i),a,i) == i;
+ensures select(gap(slot,x,y,test(slot,x,y,i)),words.inc(a),test(slot,x,y,i)) == test(slot,x,y,i); {
+    rewrite gap_choice {r:gap(slot,x,y,i),a:words.inc(i),b:i} forward at lhs;
+    rewrite extend_stop {r:gap(slot,x,y,i),b:i,u:gap(slot,x,y,words.inc(i))} forward at lhs;
+    rewrite prev forward at lhs;
+    finish by stop_step {r:gap(slot,x,y,i),u:gap(slot,x,y,words.inc(i)),b:i};
+}
+
+lemma seek_stop(slot,inner,outer,frame,x,y,n)
+ensures select(gap(slot,x,y,seek(slot,inner,x,y,n)),words.nat(n),seek(slot,inner,x,y,n)) == seek(slot,inner,x,y,n); {
+    induction n {
+        nil => {
+            rewrite seek_zero forward at goal;
+            rewrite addition.zero_add {n:nil} forward at lhs;
+            finish by order.constant_select {x:gap(slot,x,y,nil),y:nil};
+        }
+        fork(tag,j) => {
+            rewrite seek_next {label:tag,n:j} forward at goal;
+            have p: words.nat(n) == words.inc(words.nat(j)) by compute;
+            rewrite p forward at lhs;
+            finish by stopped {i:seek(slot,inner,x,y,j),a:words.nat(j)};
+        }
+    }
+}
+
+lemma seek_done(slot,inner,outer,frame,x,y,n)
+requires at_bit: words.bit_at(slot,seek(slot,inner,x,y,n),x) == words.bit_at(slot,seek(slot,inner,x,y,n),y);
+ensures seek(slot,inner,x,y,n) == words.nat(n); {
+    have g: gap(slot,x,y,seek(slot,inner,x,y,n)) == nil by {
+        rewrite at_bit forward at lhs;
+        finish by suffix.reflexive {a:words.bit_at(slot,seek(slot,inner,x,y,n),y)};
+    };
+    have a: select(gap(slot,x,y,seek(slot,inner,x,y,n)),words.nat(n),seek(slot,inner,x,y,n)) == words.nat(n) by {
+        rewrite g forward at lhs;
+        finish by compute;
+    };
+    rewrite seek_stop backward at lhs;
+    finish by a;
+}
+
+lemma match_last(slot,inner,outer,frame,x,y,n)
+requires last: words.bit_at(slot,seek(slot,inner,x,y,n),x) == words.bit_at(slot,seek(slot,inner,x,y,n),y);
+ensures words.narrow(slot,words.inc(n),x) == words.narrow(slot,words.inc(n),y); {
+    have a: seek(slot,inner,x,y,n) == words.nat(n) by seek_done;
+    have u: words.narrow(slot,words.inc(seek(slot,inner,x,y,n)),x) == words.narrow(slot,words.inc(n),x) by {
+        rewrite a forward at lhs;
+        rewrite words.power_step {x:nil,j:words.nat(n)} forward at lhs;
+        rewrite words.power_clean {k:n} forward at lhs;
+        rewrite words.power_step {x:nil,j:n} forward at rhs;
+        finish by refl;
+    };
+    have v: words.narrow(slot,words.inc(seek(slot,inner,x,y,n)),y) == words.narrow(slot,words.inc(n),y) by {
+        rewrite a forward at lhs;
+        rewrite words.power_step {x:nil,j:words.nat(n)} forward at lhs;
+        rewrite words.power_clean {k:n} forward at lhs;
+        rewrite words.power_step {x:nil,j:n} forward at rhs;
+        finish by refl;
+    };
+    rewrite u backward at lhs;
+    rewrite v backward at rhs;
+    rewrite high_take {i:seek(slot,inner,x,y,n)} forward at lhs;
+    rewrite high_take {i:seek(slot,inner,x,y,n),x:y} forward at rhs;
+    rewrite last forward at lhs;
+    rewrite seek_ok forward at lhs;
+    finish by refl;
+}
+
+lemma zip_finish(slot,inner,outer,frame,x,y,f,n,z)
+requires p: words.bit_at(slot,seek(slot,inner,words.bit_zip(slot,inner,f,words.inc(n),x,y),z,n),words.bit_zip(slot,
+    inner,f,words.inc(n),x,y)) == words.bit_at(slot,seek(slot,inner,words.bit_zip(slot,inner,f,words.inc(n),x,y),z,n),z);
+requires small: order.Lt(z,capacity.pow2(slot,words.inc(n)));
+requires clean: words.nat(z) == z;
+ensures words.bit_zip(slot,inner,f,words.inc(n),x,y) == z; {
+    have a: words.narrow(slot,words.inc(n),words.bit_zip(slot,inner,f,words.inc(n),x,y)) == words.bit_zip(slot,inner,
+        f,words.inc(n),x,y) by words.prefix {i:words.inc(n),w:words.inc(n)} where { h
+        by order.le_refl {a:words.inc(n)}; };
+    rewrite a backward at lhs;
+    rewrite match_last {x:words.bit_zip(slot,inner,f,words.inc(n),x,y),y:z} forward at lhs;
+    rewrite words.narrow_small {w:words.inc(n),x:z} forward at lhs;
+    finish by clean;
+}
+
+lemma mask_bit(slot,inner,outer,frame,k,x,m,i)
+requires h: order.Lt(i,k);
+ensures words.bit_at(slot,i,words.band(slot,inner,k,x,m)) == run.both(words.bit_at(slot,i,x),words.bit_at(slot,i,m)); {
+    rewrite words.zip_bit {f:words.both,w:k,y:m} forward at lhs;
+    finish by words.both_table {a:words.bit_at(slot,i,x),b:words.bit_at(slot,i,m)};
+}
+
+lemma truncate_column(slot,inner,outer,frame,k,x,m,i)
+requires h: order.Lt(i,k);
+ensures words.bit_at(slot,i,words.band(slot,inner,k,x,words.narrow(slot,k,m))) == words.bit_at(slot,i,words.band(slot,
+    inner,k,x,m)); {
+    rewrite mask_bit {m:words.narrow(slot,k,m)} forward at lhs;
+    rewrite words.bit_below {x:m} forward at lhs;
+    rewrite mask_bit forward at rhs;
+    finish by refl;
+}
+
+lemma truncate_at(slot,inner,outer,frame,n,x,m,i)
+requires pos: i == seek(slot,inner,words.band(slot,inner,words.inc(n),x,words.narrow(slot,words.inc(n),m)),
+    words.band(slot,inner,words.inc(n),x,m),n);
+ensures words.band(slot,inner,words.inc(n),x,words.narrow(slot,words.inc(n),m)) == words.band(slot,inner,words.inc(n),
+    x,m); {
+    have inside: order.Lt(i,words.inc(n)) by {
+        rewrite words.drop {x:i,y:n} forward at lhs;
+        rewrite pos forward at lhs;
+        finish by seek_le {x:words.band(slot,inner,words.inc(n),x,words.narrow(slot,words.inc(n),m)),
+            y:words.band(slot,inner,words.inc(n),x,m)};
+    };
+    have e: words.bit_at(slot,i,words.band(slot,inner,words.inc(n),x,words.narrow(slot,words.inc(n),m)))
+        == words.bit_at(slot,i,words.band(slot,inner,words.inc(n),x,m)) by truncate_column {k:words.inc(n)};
+    have small: order.Lt(words.band(slot,inner,words.inc(n),x,m),capacity.pow2(slot,words.inc(n)))
+        by words.zip_bound {f:words.both,w:words.inc(n),y:m};
+    have clean: words.nat(words.band(slot,inner,words.inc(n),x,m)) == words.band(slot,inner,words.inc(n),x,m)
+        by words.zip_clean {f:words.both,w:words.inc(n),y:m};
+    have p: words.bit_at(slot,seek(slot,inner,words.band(slot,inner,words.inc(n),x,words.narrow(slot,words.inc(n),m)),
+        words.band(slot,inner,words.inc(n),x,m),n),words.band(slot,inner,words.inc(n),x,words.narrow(slot,
+        words.inc(n),m))) == words.bit_at(slot,seek(slot,inner,words.band(slot,inner,words.inc(n),x,words.narrow(slot,
+        words.inc(n),m)),words.band(slot,inner,words.inc(n),x,m),n),words.band(slot,inner,words.inc(n),x,m)) by {
+        rewrite pos backward at goal;
+        finish by e;
+    };
+    finish by zip_finish {y:words.narrow(slot,words.inc(n),m),f:words.both,z:words.band(slot,inner,words.inc(n),x,m)};
+}
+
+lemma width_tag(slot,inner,outer,frame,label,k,x,y)
+ensures words.band(slot,inner,fork(label,k),x,y) == words.band(slot,inner,words.inc(k),x,y); {
+    rewrite words.zip_next {f:words.both,w:k} forward at lhs;
+    rewrite words.zip_next {label:nil,f:words.both,w:k} forward at rhs;
+    finish by refl;
+}
+
+lemma truncate(slot,inner,outer,frame,k,x,m)
+ensures words.band(slot,inner,k,x,words.narrow(slot,k,m)) == words.band(slot,inner,k,x,m); {
+    induction k {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite width_tag {label:tag,k:j,y:m} forward at goal;
+            rewrite width_tag {label:tag,k:j,y:words.narrow(slot,k,m)} forward at lhs;
+            rewrite words.power_step {x:tag} forward at lhs;
+            rewrite words.power_step {x:nil} backward at lhs;
+            finish by truncate_at {n:j,i:seek(slot,inner,words.band(slot,inner,words.inc(j),x,words.narrow(slot,
+                words.inc(j),m)),words.band(slot,inner,words.inc(j),x,m),j)};
+        }
+    }
+}
+
+lemma low_eq(slot,inner,outer,frame,k,x,m,t0)
+requires h: words.narrow(slot,k,m) == words.narrow(slot,k,t0);
+ensures words.band(slot,inner,k,x,m) == words.band(slot,inner,k,x,t0); {
+    rewrite truncate backward at lhs;
+    rewrite h forward at lhs;
+    finish by truncate {m:t0};
+}
+
+lemma band_chunk(slot,inner,outer,frame,k,w,x,m,t0)
+requires h: order.Lt(m,capacity.pow2(slot,k));
+ensures words.band(slot,inner,words.plus(k,w),x,lanes.join(slot,capacity.pow2(slot,k),m,t0)) == lanes.join(slot,
+    capacity.pow2(slot,k),words.band(slot,inner,k,x,m),words.band(slot,inner,w,words.shr(slot,x,k),t0)); {
+    have e: words.narrow(slot,k,lanes.join(slot,capacity.pow2(slot,k),m,t0)) == words.narrow(slot,k,m) by {
+        rewrite words.low_join {a:capacity.pow2(slot,k),x:m,y:t0} forward at lhs;
+        rewrite words.narrow_small {w:k,x:m} forward at rhs;
+        finish by refl;
+    };
+    have z: words.narrow(slot,w,words.nat(t0)) == words.narrow(slot,w,t0) by {
+        rewrite euclidean.divmod_spine {n:t0,d:capacity.pow2(slot,w)} forward at lhs;
+        finish by refl;
+    };
+    rewrite band_split {m:lanes.join(slot,capacity.pow2(slot,k),m,t0)} forward at lhs;
+    rewrite low_eq {m:lanes.join(slot,capacity.pow2(slot,k),m,t0),t0:m} forward at lhs;
+    rewrite words.unjoin {a:capacity.pow2(slot,k),x:m,y:t0} forward at lhs;
+    rewrite low_eq {k:w,x:words.shr(slot,x,k),m:words.nat(t0)} forward at lhs;
+    finish by refl;
+}
+
+lemma ones(slot,inner,outer,frame,k)
+ensures order.Lt(capacity.capacity(slot,k),capacity.pow2(slot,k)); {
+    rewrite capacity.capacity_power {h:k} forward at lhs;
+    finish by order.le_refl {a:words.inc(capacity.capacity(slot,k))};
+}
+
+lemma plus_power(slot,inner,outer,frame,x,i)
+ensures words.plus(x,capacity.pow2(slot,i)) == words.inc(words.plus(x,capacity.capacity(slot,i))); {
+    rewrite capacity.capacity_power {h:i} forward at lhs;
+    finish by words.sum_fork {tag:nil,y:capacity.capacity(slot,i)};
+}
+
+lemma ones_sum(slot,inner,outer,frame,i,j)
+ensures capacity.capacity(slot,words.plus(i,j)) == lanes.join(slot,capacity.pow2(slot,i),capacity.capacity(slot,i),
+    capacity.capacity(slot,j)); {
+    have u: words.inc(capacity.capacity(slot,words.plus(i,j))) == words.plus(capacity.pow2(slot,i),product.mul(slot,
+        capacity.pow2(slot,i),capacity.capacity(slot,j))) by {
+        rewrite capacity.capacity_power {h:words.plus(i,j)} backward at lhs;
+        rewrite words.power_sum forward at lhs;
+        rewrite capacity.capacity_power {h:j} forward at lhs;
+        finish by words.mul_right {tag:nil,a:capacity.pow2(slot,i),b:capacity.capacity(slot,j)};
+    };
+    have v: words.plus(capacity.pow2(slot,i),product.mul(slot,capacity.pow2(slot,i),capacity.capacity(slot,j)))
+        == words.inc(lanes.join(slot,capacity.pow2(slot,i),capacity.capacity(slot,i),capacity.capacity(slot,j))) by {
+        rewrite words.comm {x:capacity.pow2(slot,i),y:product.mul(slot,capacity.pow2(slot,i),capacity.capacity(slot,
+            j))} forward at lhs;
+        finish by plus_power {x:product.mul(slot,capacity.pow2(slot,i),capacity.capacity(slot,j))};
+    };
+    have q: words.inc(capacity.capacity(slot,words.plus(i,j))) == words.inc(lanes.join(slot,capacity.pow2(slot,i),
+        capacity.capacity(slot,i),capacity.capacity(slot,j))) by {
+        rewrite u forward at lhs;
+        finish by v;
+    };
+    finish by words.inject {x:capacity.capacity(slot,words.plus(i,j)),y:lanes.join(slot,capacity.pow2(slot,i),
+        capacity.capacity(slot,i),capacity.capacity(slot,j))};
+}
+
+lemma ones_bit(slot,inner,outer,frame,i,k)
+requires h: order.Lt(i,k);
+ensures words.bit_at(slot,i,capacity.capacity(slot,k)) == words.one; {
+    have w: words.plus(i,words.inc(order.le(k,words.inc(i)))) == words.nat(k) by {
+        rewrite words.hot_width {k:i,j:order.le(k,words.inc(i))} forward at lhs;
+        finish by order.prefix_gap {a:words.inc(i),b:k};
+    };
+    have z: capacity.capacity(slot,words.plus(i,words.inc(order.le(k,words.inc(i))))) == capacity.capacity(slot,k) by {
+        rewrite w forward at lhs;
+        finish by capacity.capacity_spine {h:k};
+    };
+    rewrite z backward at lhs;
+    rewrite ones_sum {j:words.inc(order.le(k,words.inc(i)))} forward at lhs;
+    rewrite words.bit_field {y:capacity.capacity(slot,words.inc(order.le(k,words.inc(i)))),x:capacity.capacity(slot,
+        i)} forward at lhs where { small by ones {k:i}; };
+    rewrite suffix.ones_more {k:order.le(k,words.inc(i)),x:capacity.capacity(slot,order.le(k,
+        words.inc(i)))} forward at lhs;
+    rewrite words.odd_pair {x:capacity.capacity(slot,order.le(k,words.inc(i)))} forward at lhs;
+    finish by compute;
+}
+
+lemma all_column(slot,inner,outer,frame,k,x,i)
+requires h: order.Lt(i,k);
+ensures words.bit_at(slot,i,words.band(slot,inner,k,x,capacity.capacity(slot,k))) == words.bit_at(slot,i,
+    words.narrow(slot,k,x)); {
+    rewrite mask_bit {m:capacity.capacity(slot,k)} forward at lhs;
+    rewrite ones_bit forward at lhs;
+    rewrite words.and_low {b:words.bit_at(slot,i,x)} forward at lhs;
+    rewrite words.bit_flag forward at lhs;
+    rewrite words.bit_below forward at rhs;
+    finish by refl;
+}
+
+lemma ones_at(slot,inner,outer,frame,n,x,i)
+requires pos: i == seek(slot,inner,words.band(slot,inner,words.inc(n),x,capacity.capacity(slot,words.inc(n))),
+    words.narrow(slot,words.inc(n),x),n);
+ensures words.band(slot,inner,words.inc(n),x,capacity.capacity(slot,words.inc(n))) == words.narrow(slot,words.inc(n),
+    x); {
+    have inside: order.Lt(i,words.inc(n)) by {
+        rewrite words.drop {x:i,y:n} forward at lhs;
+        rewrite pos forward at lhs;
+        finish by seek_le {x:words.band(slot,inner,words.inc(n),x,capacity.capacity(slot,words.inc(n))),
+            y:words.narrow(slot,words.inc(n),x)};
+    };
+    have e: words.bit_at(slot,i,words.band(slot,inner,words.inc(n),x,capacity.capacity(slot,words.inc(n))))
+        == words.bit_at(slot,i,words.narrow(slot,words.inc(n),x)) by all_column {k:words.inc(n)};
+    have small: order.Lt(words.narrow(slot,words.inc(n),x),capacity.pow2(slot,words.inc(n)))
+        by words.narrow_lt {w:words.inc(n)};
+    have clean: words.nat(words.narrow(slot,words.inc(n),x)) == words.narrow(slot,words.inc(n),x)
+        by words.clean_rem {n:x,d:capacity.pow2(slot,words.inc(n))} where { nz by words.pos {k:words.inc(n)}; };
+    have p: words.bit_at(slot,seek(slot,inner,words.band(slot,inner,words.inc(n),x,capacity.capacity(slot,
+        words.inc(n))),words.narrow(slot,words.inc(n),x),n),words.band(slot,inner,words.inc(n),x,
+        capacity.capacity(slot,words.inc(n)))) == words.bit_at(slot,seek(slot,inner,words.band(slot,inner,
+        words.inc(n),x,capacity.capacity(slot,words.inc(n))),words.narrow(slot,words.inc(n),x),n),words.narrow(slot,
+        words.inc(n),x)) by {
+        rewrite pos backward at goal;
+        finish by e;
+    };
+    finish by zip_finish {y:capacity.capacity(slot,words.inc(n)),f:words.both,z:words.narrow(slot,words.inc(n),x)};
+}
+
+lemma mask(slot,inner,outer,frame,k,x)
+ensures words.band(slot,inner,k,x,capacity.capacity(slot,k)) == words.narrow(slot,k,x); {
+    induction k {
+        nil => {
+            rewrite words.bit_zip_zero {f:words.both,y:capacity.capacity(slot,nil)} forward at lhs;
+            rewrite words.pow_zero forward at rhs;
+            rewrite words.r_one forward at rhs;
+            finish by refl;
+        }
+        fork(tag,j) => {
+            rewrite width_tag {label:tag,k:j,y:capacity.capacity(slot,k)} forward at lhs;
+            rewrite capacity.capacity_step {x:tag,h:j} forward at lhs;
+            rewrite capacity.capacity_step {x:nil,h:j} backward at lhs;
+            rewrite words.power_step {x:tag} forward at rhs;
+            rewrite words.power_step {x:nil} backward at rhs;
+            finish by ones_at {n:j,i:seek(slot,inner,words.band(slot,inner,words.inc(j),x,capacity.capacity(slot,
+                words.inc(j))),words.narrow(slot,words.inc(j),x),j)};
+        }
+    }
+}
+
+lemma pad(slot,inner,outer,frame,a,b,x,m)
+requires h: order.Lt(m,capacity.pow2(slot,a));
+ensures words.band(slot,inner,words.plus(a,b),x,m) == words.band(slot,inner,a,x,m); {
+    rewrite band_split {k:a,w:b} forward at lhs;
+    rewrite words.shr_just {k:a,x:m} forward at lhs;
+    rewrite words.and_zero {w:b,x:words.shr(slot,x,a)} forward at lhs;
+    rewrite product.mul_zero {a:capacity.pow2(slot,a)} forward at lhs;
+    rewrite words.nil_sum {x:words.band(slot,inner,a,x,m)} forward at lhs;
+    finish by words.zip_clean {f:words.both,w:a,y:m};
+}
+
+lemma mask_low(slot,inner,outer,frame,k,extra,x)
+ensures words.band(slot,inner,words.plus(k,extra),x,capacity.capacity(slot,k)) == words.narrow(slot,k,x); {
+    rewrite pad {a:k,b:extra,m:capacity.capacity(slot,k)} forward at lhs where { h by ones; };
+    finish by mask;
+}
+
+lemma select_pair(slot,inner,outer,frame,k,w,x,t0)
+ensures words.band(slot,inner,words.plus(words.plus(k,k),w),x,lanes.join(slot,capacity.pow2(slot,k),
+    capacity.capacity(slot,k),lanes.join(slot,capacity.pow2(slot,k),nil,t0))) == lanes.join(slot,product.mul(slot,
+    capacity.pow2(slot,k),capacity.pow2(slot,k)),words.narrow(slot,k,x),words.band(slot,inner,w,words.shr(slot,
+    words.shr(slot,x,k),k),t0)); {
+    rewrite words.assoc {x:k,y:k,z:w} forward at lhs;
+    rewrite band_chunk {w:words.plus(k,w),m:capacity.capacity(slot,k),t0:lanes.join(slot,capacity.pow2(slot,k),nil,
+        t0)} forward at lhs where { h by ones; };
+    rewrite mask forward at lhs;
+    rewrite band_chunk {x:words.shr(slot,x,k),m:nil} forward at lhs where { h by words.pos; };
+    rewrite words.and_zero {w:k,x:words.shr(slot,x,k)} forward at lhs;
+    rewrite words.sum_nil {x:product.mul(slot,capacity.pow2(slot,k),words.band(slot,inner,w,words.shr(slot,
+        words.shr(slot,x,k),k),t0))} forward at lhs;
+    rewrite words.clean_mul {x:capacity.pow2(slot,k),y:words.band(slot,inner,w,words.shr(slot,words.shr(slot,x,k),k),
+        t0)} forward at lhs;
+    rewrite product.mul_assoc {a:capacity.pow2(slot,k),b:capacity.pow2(slot,k),c:words.band(slot,inner,w,
+        words.shr(slot,words.shr(slot,x,k),k),t0)} forward at rhs;
+    finish by refl;
+}
+
+// Read in increasing order and introduce a new high pair in each
+// step. The lower and upper columns form two equally long vectors.
+fn double(k) = words.plus(k,k);
+fn block(slot,k,n) = product.mul(slot,n,double(k));
+fn base2(slot,k) = product.mul(slot,capacity.pow2(slot,k),capacity.pow2(slot,k));
+fn at_pair(slot,k,n,x) = words.shr(slot,x,block(slot,k,n));
+fn even(slot,k,n,x) = words.narrow(slot,k,at_pair(slot,k,n,x));
+fn odd(slot,k,n,x) = even(slot,k,n,words.shr(slot,x,k));
+fn pair(slot,k,n,x) = fork(even(slot,k,n,x),odd(slot,k,n,x));
+fn evens(slot,f) = lanes.firsts(slot,f);
+fn pair_sum(slot,f) = lanes.together(slot,f);
+fn fields(slot,inner,k,n,x) = fold(n,nil,cell,fork(pair(slot,k,right(left(cell)),x),right(right(cell))));
+
+lemma fields_next(slot,inner,outer,label,k,n,x)
+ensures fields(slot,inner,k,fork(label,n),x) == fork(pair(slot,k,n,x),fields(slot,inner,k,n,x)); {
+    have idx: right(left(fork(fork(label,n),fork(fields(slot,inner,k,label,x),fields(slot,inner,k,n,x))))) == n
+        by compute;
+    have prev: right(right(fork(fork(label,n),fork(fields(slot,inner,k,label,x),fields(slot,inner,k,n,x)))))
+        == fields(slot,inner,k,n,x) by compute;
+    have expand: fields(slot,inner,k,fork(label,n),x) == fork(pair(slot,k,right(left(fork(fork(label,n),
+        fork(fields(slot,inner,k,label,x),fields(slot,inner,k,n,x))))),x),right(right(fork(fork(label,n),
+        fork(fields(slot,inner,k,label,x),fields(slot,inner,k,n,x)))))) by { finish by compute; };
+    rewrite expand forward at lhs;
+    rewrite idx forward at lhs;
+    rewrite prev forward at lhs;
+    finish by refl;
+}
+
+lemma fields_zero(slot,inner,outer,k,x)
+ensures fields(slot,inner,k,nil,x) == nil; { finish by compute; }
+
+fn stripe(slot,inner,k,n) = fold(n,nil,cell,lanes.join(slot,base2(slot,k),capacity.capacity(slot,k),right(right(cell))));
+
+lemma stripe_next(slot,inner,outer,label,k,n)
+ensures stripe(slot,inner,k,fork(label,n)) == lanes.join(slot,base2(slot,k),capacity.capacity(slot,k),stripe(slot,
+    inner,k,n)); {
+    have prev: right(right(fork(fork(label,n),fork(stripe(slot,inner,k,label),stripe(slot,inner,k,n)))))
+        == stripe(slot,inner,k,n) by compute;
+    have expand: stripe(slot,inner,k,fork(label,n)) == lanes.join(slot,base2(slot,k),capacity.capacity(slot,k),
+        right(right(fork(fork(label,n),fork(stripe(slot,inner,k,label),stripe(slot,inner,k,n)))))) by { finish
+        by compute; };
+    rewrite expand forward at lhs;
+    rewrite prev forward at lhs;
+    finish by refl;
+}
+
+lemma stripe_zero(slot,inner,outer,k)
+ensures stripe(slot,inner,k,nil) == nil; { finish by compute; }
+
+fn selected_word(slot,inner,k,n,x) = words.band(slot,inner,block(slot,k,n),x,stripe(slot,inner,k,n));
+
+lemma pair_power(slot,inner,outer,frame,k)
+ensures capacity.pow2(slot,double(k)) == base2(slot,k); { finish by words.power_sum {i:k,j:k}; }
+
+lemma more_width(slot,inner,outer,frame,k,n,label)
+ensures block(slot,k,fork(label,n)) == words.plus(block(slot,k,n),double(k)); {
+    rewrite words.mul_next {tag:label,a:n,b:double(k)} forward at lhs;
+    finish by words.comm {x:double(k),y:block(slot,k,n)};
+}
+
+lemma scale_join(slot,inner,outer,frame,b,r,a,x,t0)
+ensures lanes.join(slot,b,a,lanes.join(slot,r,x,t0)) == lanes.join(slot,product.mul(slot,b,r),lanes.join(slot,b,a,x),
+    t0); {
+    rewrite words.distrib {x:b,y:product.mul(slot,r,t0),z:x} forward at lhs;
+    rewrite words.assoc {x:product.mul(slot,b,product.mul(slot,r,t0)),y:product.mul(slot,b,x),z:a} forward at lhs;
+    rewrite product.mul_assoc {a:b,b:r,c:t0} forward at rhs;
+    finish by refl;
+}
+
+lemma stripe_high(slot,inner,outer,frame,k,n)
+ensures stripe(slot,inner,k,words.inc(n)) == lanes.join(slot,capacity.pow2(slot,block(slot,k,n)),stripe(slot,inner,k,
+    n),capacity.capacity(slot,k)); {
+    induction n {
+        nil => {
+            rewrite stripe_next {label:nil,n:nil} forward at lhs;
+            rewrite stripe_zero forward at goal;
+            rewrite product.mul_zero {a:base2(slot,k)} forward at lhs;
+            rewrite words.nil_sum {x:capacity.capacity(slot,k)} forward at lhs;
+            rewrite product.zero_mul {b:double(k)} forward at rhs;
+            rewrite words.top_power {x:capacity.capacity(slot,k)} forward at rhs;
+            rewrite words.sum_nil {x:words.nat(capacity.capacity(slot,k))} forward at rhs;
+            rewrite words.clean {n:capacity.capacity(slot,k)} forward at rhs;
+            finish by refl;
+        }
+        fork(tag,j) => {
+            rewrite stripe_next {label:nil} forward at lhs;
+            rewrite stripe_next {label:tag,n:j} forward at lhs;
+            rewrite stripe_next {label:nil,n:j} backward at lhs;
+            rewrite j_ih forward at lhs;
+            rewrite scale_join {b:base2(slot,k),r:capacity.pow2(slot,block(slot,k,j)),a:capacity.capacity(slot,k),
+                x:stripe(slot,inner,k,j),t0:capacity.capacity(slot,k)} forward at lhs;
+            rewrite stripe_next {label:tag,n:j} forward at rhs;
+            rewrite words.mul_next {a:j,b:double(k)} forward at rhs;
+            rewrite words.power_sum {i:double(k),j:block(slot,k,j)} forward at rhs;
+            rewrite pair_power forward at rhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma stripe_top(slot,inner,outer,frame,k,n,label)
+ensures stripe(slot,inner,k,fork(label,n)) == lanes.join(slot,capacity.pow2(slot,block(slot,k,n)),stripe(slot,inner,k,
+    n),capacity.capacity(slot,k)); {
+    rewrite stripe_next forward at lhs;
+    rewrite stripe_next {label:nil} backward at lhs;
+    finish by stripe_high;
+}
+
+lemma stripe_fits(slot,inner,outer,frame,k,n)
+ensures order.Lt(stripe(slot,inner,k,n),capacity.pow2(slot,block(slot,k,n))); {
+    induction n {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite stripe_top {n:j,label:tag} forward at lhs;
+            rewrite more_width {n:j,label:tag} forward at lhs;
+            rewrite words.power_sum {i:block(slot,k,j),j:double(k)} forward at lhs;
+            have a: order.Lt(capacity.capacity(slot,k),capacity.pow2(slot,k)) by ones;
+            have b: order.Le(capacity.capacity(slot,k),capacity.capacity(slot,double(k)))
+                by capacity.capacity_mono {i:k,j:double(k)} where { ij by words.sum_le {x:k,y:k}; };
+            have c: order.Lt(capacity.capacity(slot,k),capacity.pow2(slot,double(k)))
+                by words.below {x:capacity.capacity(slot,k),k:double(k)};
+            finish by words.field {a:capacity.pow2(slot,block(slot,k,j)),b:capacity.pow2(slot,double(k)),
+                x:stripe(slot,inner,k,j),y:capacity.capacity(slot,k)};
+        }
+    }
+}
+
+lemma selected_next(slot,inner,outer,frame,k,n,label,x)
+ensures selected_word(slot,inner,k,fork(label,n),x) == lanes.join(slot,capacity.pow2(slot,block(slot,k,n)),
+    selected_word(slot,inner,k,n,x),even(slot,k,n,x)); {
+    rewrite stripe_top forward at lhs;
+    rewrite more_width forward at lhs;
+    rewrite band_chunk {k:block(slot,k,n),w:double(k),m:stripe(slot,inner,k,n),t0:capacity.capacity(slot,
+        k)} forward at lhs where { h by stripe_fits; };
+    rewrite mask_low {extra:k,x:at_pair(slot,k,n,x)} forward at lhs;
+    finish by refl;
+}
+
+lemma field_power(slot,inner,outer,frame,k,n,x,b)
+ensures lanes.power(slot,inner,b,fields(slot,inner,k,n,x)) == lanes.power(slot,inner,b,n); {
+    induction n {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite fields_next {label:tag,n:j} forward at lhs;
+            rewrite lanes.power_next {label:pair(slot,k,j,x),i:fields(slot,inner,k,j,x)} forward at lhs;
+            rewrite lanes.power_next {label:tag,i:j} forward at rhs;
+            rewrite j_ih forward at lhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma block_power(slot,inner,outer,frame,k,n)
+ensures lanes.power(slot,inner,base2(slot,k),n) == capacity.pow2(slot,block(slot,k,n)); {
+    rewrite pair_power backward at lhs;
+    finish by word_radix {k:double(k)};
+}
+
+lemma even_next(slot,inner,outer,frame,label,k,n,x)
+ensures lanes.pack(slot,inner,outer,base2(slot,k),lanes.firsts(slot,fields(slot,inner,k,fork(label,n),x)))
+    == lanes.join(slot,capacity.pow2(slot,block(slot,k,n)),lanes.pack(slot,inner,outer,base2(slot,k),
+    lanes.firsts(slot,fields(slot,inner,k,n,x))),even(slot,k,n,x)); {
+    rewrite fields_next forward at lhs;
+    rewrite lanes.firsts_next {a:pair(slot,k,n,x),f:fields(slot,inner,k,n,x)} forward at lhs;
+    rewrite lanes.pack_next {label:left(pair(slot,k,n,x)),b:base2(slot,k),f:lanes.firsts(slot,fields(slot,inner,k,n,
+        x))} forward at lhs;
+    rewrite lanes.firsts_pow {b:base2(slot,k),f:fields(slot,inner,k,n,x)} forward at lhs;
+    rewrite field_power {b:base2(slot,k)} forward at lhs;
+    rewrite block_power forward at lhs;
+    have h: left(pair(slot,k,n,x)) == even(slot,k,n,x) by compute;
+    rewrite h forward at lhs;
+    finish by refl;
+}
+
+lemma odd_next(slot,inner,outer,frame,label,k,n,x)
+ensures lanes.pack(slot,inner,outer,base2(slot,k),lanes.seconds(slot,fields(slot,inner,k,fork(label,n),x)))
+    == lanes.join(slot,capacity.pow2(slot,block(slot,k,n)),lanes.pack(slot,inner,outer,base2(slot,k),
+    lanes.seconds(slot,fields(slot,inner,k,n,x))),odd(slot,k,n,x)); {
+    rewrite fields_next forward at lhs;
+    rewrite lanes.seconds_next {a:pair(slot,k,n,x),f:fields(slot,inner,k,n,x)} forward at lhs;
+    rewrite lanes.pack_next {label:right(pair(slot,k,n,x)),b:base2(slot,k),f:lanes.seconds(slot,fields(slot,inner,k,n,
+        x))} forward at lhs;
+    rewrite lanes.seconds_pow {b:base2(slot,k),f:fields(slot,inner,k,n,x)} forward at lhs;
+    rewrite field_power {b:base2(slot,k)} forward at lhs;
+    rewrite block_power forward at lhs;
+    have h: right(pair(slot,k,n,x)) == odd(slot,k,n,x) by compute;
+    rewrite h forward at lhs;
+    finish by refl;
+}
+
+lemma sum_next(slot,inner,outer,frame,label,k,n,x)
+ensures lanes.pack(slot,inner,outer,base2(slot,k),lanes.together(slot,fields(slot,inner,k,fork(label,n),x)))
+    == lanes.join(slot,capacity.pow2(slot,block(slot,k,n)),lanes.pack(slot,inner,outer,base2(slot,k),
+    lanes.together(slot,fields(slot,inner,k,n,x))),words.plus(even(slot,k,n,x),odd(slot,k,n,x))); {
+    rewrite fields_next forward at lhs;
+    rewrite lanes.together_next {a:pair(slot,k,n,x),f:fields(slot,inner,k,n,x)} forward at lhs;
+    rewrite lanes.pack_next {label:words.plus(left(pair(slot,k,n,x)),right(pair(slot,k,n,x))),b:base2(slot,k),
+        f:lanes.together(slot,fields(slot,inner,k,n,x))} forward at lhs;
+    rewrite lanes.together_pow {b:base2(slot,k),f:fields(slot,inner,k,n,x)} forward at lhs;
+    rewrite field_power {b:base2(slot,k)} forward at lhs;
+    rewrite block_power forward at lhs;
+    have a: left(pair(slot,k,n,x)) == even(slot,k,n,x) by compute;
+    have b: right(pair(slot,k,n,x)) == odd(slot,k,n,x) by compute;
+    rewrite a forward at lhs;
+    rewrite b forward at lhs;
+    finish by refl;
+}
+
+lemma select_even(slot,inner,outer,frame,k,n,x)
+ensures selected_word(slot,inner,k,n,x) == lanes.pack(slot,inner,outer,base2(slot,k),evens(slot,fields(slot,inner,k,n,
+    x))); {
+    induction n {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite selected_next {n:j,label:tag} forward at lhs;
+            rewrite even_next {label:tag,n:j} forward at rhs;
+            rewrite j_ih forward at lhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma pack_ext(slot,inner,outer,frame,b,f,g)
+requires eq: f == g;
+ensures lanes.pack(slot,inner,outer,b,f) == lanes.pack(slot,inner,outer,b,g); { finish by congr using [eq]; }
+
+lemma selected(slot,inner,outer,frame,k,n,x,f)
+requires h: evens(slot,fields(slot,inner,k,n,x)) == f;
+ensures selected_word(slot,inner,k,n,x) == lanes.pack(slot,inner,outer,base2(slot,k),f); {
+    rewrite select_even forward at lhs;
+    rewrite h forward at lhs;
+    finish by refl;
+}
+
+lemma next_lane(slot,inner,outer,frame,k,i,x)
+ensures lanes.lane(slot,inner,outer,capacity.pow2(slot,k),i,words.shr(slot,x,k)) == lanes.lane(slot,inner,outer,
+    capacity.pow2(slot,k),words.inc(i),x); {
+    rewrite lanes.power_next {label:nil,b:capacity.pow2(slot,k)} forward at rhs;
+    have p: order.Lt(nil,lanes.power(slot,inner,capacity.pow2(slot,k),i)) by {
+        rewrite word_radix {n:i} forward at lhs;
+        finish by words.pos {k:product.mul(slot,i,k)};
+    };
+    rewrite words.q_parts {n:x,a:capacity.pow2(slot,k),b:lanes.power(slot,inner,capacity.pow2(slot,k),
+        i)} forward at rhs where { ha by words.pos; };
+    finish by refl;
+}
+
+lemma pair_inside(slot,inner,outer,frame,i,n)
+requires h: order.Lt(i,n);
+ensures order.Lt(words.inc(product.mul(slot,i,words.two)),product.mul(slot,n,words.two)); {
+    have p: words.inc(words.inc(product.mul(slot,i,words.two))) == product.mul(slot,words.inc(i),words.two) by {
+        rewrite product.mul_succ_left {x:nil,a:i,b:words.two} forward at rhs;
+        finish by compute;
+    };
+    rewrite p forward at lhs;
+    finish by product.mul_mono {a:words.inc(i),b:words.two,c:n,d:words.two} where { bd by order.le_refl {a:words.two}; };
+}
+
+lemma odd_fields(slot,inner,outer,frame,k,n,x)
+ensures selected_word(slot,inner,k,n,words.shr(slot,x,k)) == lanes.pack(slot,inner,outer,base2(slot,k),
+    lanes.seconds(slot,fields(slot,inner,k,n,x))); {
+    induction n {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite selected_next {n:j,label:tag,x:words.shr(slot,x,k)} forward at lhs;
+            rewrite odd_next {label:tag,n:j} forward at rhs;
+            rewrite j_ih forward at lhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma masked_pairs(slot,inner,outer,frame,k,n,x)
+ensures words.plus(selected_word(slot,inner,k,n,x),selected_word(slot,inner,k,n,words.shr(slot,x,k)))
+    == lanes.pack(slot,inner,outer,base2(slot,k),pair_sum(slot,fields(slot,inner,k,n,x))); {
+    rewrite select_even forward at lhs;
+    rewrite odd_fields forward at lhs;
+    finish by lanes.packed_add {b:base2(slot,k),f:fields(slot,inner,k,n,x)};
+}
+
+lemma recovered(slot,inner,outer,frame,k,i,x)
+ensures lanes.lane(slot,inner,outer,capacity.pow2(slot,k),i,x) == words.narrow(slot,k,words.shr(slot,x,
+    product.mul(slot,i,k))); {
+    rewrite word_radix {n:i} forward at lhs;
+    finish by refl;
+}
+
+lemma even_lane(slot,inner,outer,frame,k,i,x)
+ensures lanes.lane(slot,inner,outer,capacity.pow2(slot,k),product.mul(slot,i,words.two),x) == even(slot,k,i,x); {
+    rewrite recovered {i:product.mul(slot,i,words.two)} forward at lhs;
+    rewrite product.mul_assoc {a:i,b:words.two,c:k} forward at lhs;
+    rewrite words.twice {x:k} forward at lhs;
+    finish by refl;
+}
+
+lemma odd_lane(slot,inner,outer,frame,k,i,x)
+ensures lanes.lane(slot,inner,outer,capacity.pow2(slot,k),words.inc(product.mul(slot,i,words.two)),x) == odd(slot,k,i,
+    x); {
+    rewrite next_lane {i:product.mul(slot,i,words.two)} backward at lhs;
+    finish by even_lane {x:words.shr(slot,x,k)};
+}
+
+// Carry into a column depends on the entire lower prefix. Keep both
+// that quotient and the outgoing carry; the next identity holds even
+// when there are carries.
+fn carry(slot,r,x,y) = product.quotient(slot,words.plus(product.remainder(slot,x,r),product.remainder(slot,y,r)),r);
+fn combined(slot,r,x,y) = words.plus(product.quotient(slot,x,r),product.quotient(slot,y,r));
+fn residues(slot,r,x,y) = words.plus(product.remainder(slot,x,r),product.remainder(slot,y,r));
+
+lemma pair_rebuild(slot,inner,outer,frame,r,x,y)
+requires nz: order.Lt(nil,r);
+ensures lanes.join(slot,r,residues(slot,r,x,y),combined(slot,r,x,y)) == words.plus(x,y); {
+    rewrite lanes.join_add {b:r,x:product.remainder(slot,x,r),y:product.quotient(slot,x,r),u:product.remainder(slot,y,
+        r),v:product.quotient(slot,y,r)} backward at lhs;
+    rewrite words.rebuild {n:x,d:r} forward at lhs;
+    rewrite words.rebuild {n:y,d:r} forward at lhs;
+    rewrite words.clean_left {y:words.nat(y)} forward at lhs;
+    finish by words.sum_clean;
+}
+
+lemma carry_pair(slot,inner,outer,frame,r,x,y)
+requires nz: order.Lt(nil,r);
+ensures lanes.join(slot,r,product.remainder(slot,residues(slot,r,x,y),r),words.plus(combined(slot,r,x,y),carry(slot,r,
+    x,y))) == words.plus(x,y); {
+    rewrite words.distrib {x:r,y:combined(slot,r,x,y),z:carry(slot,r,x,y)} forward at lhs;
+    rewrite words.assoc {x:product.mul(slot,r,combined(slot,r,x,y)),y:product.mul(slot,r,carry(slot,r,x,y)),
+        z:product.remainder(slot,residues(slot,r,x,y),r)} forward at lhs;
+    rewrite words.rebuild {n:residues(slot,r,x,y),d:r} forward at lhs;
+    rewrite words.sum_clean {x:product.mul(slot,r,combined(slot,r,x,y)),y:residues(slot,r,x,y)} forward at lhs;
+    finish by pair_rebuild;
+}
+
+lemma quot_plus(slot,inner,outer,frame,r,x,y)
+requires nz: order.Lt(nil,r);
+ensures product.quotient(slot,words.plus(x,y),r) == words.plus(combined(slot,r,x,y),carry(slot,r,x,y)); {
+    rewrite carry_pair backward at lhs;
+    rewrite words.unjoin {a:r,x:product.remainder(slot,residues(slot,r,x,y),r),y:words.plus(combined(slot,r,x,y),
+        carry(slot,r,x,y))} forward at lhs where { small by euclidean.small {n:residues(slot,r,x,y),d:r}; };
+    finish by words.clean_sum {x:combined(slot,r,x,y),y:carry(slot,r,x,y)};
+}
+
+lemma rem_plus(slot,inner,outer,frame,r,x,y)
+requires nz: order.Lt(nil,r);
+ensures product.remainder(slot,words.plus(x,y),r) == product.remainder(slot,residues(slot,r,x,y),r); {
+    rewrite pair_rebuild backward at lhs;
+    finish by words.low_multiple {n:residues(slot,r,x,y),m:combined(slot,r,x,y),a:r};
+}
+
+fn column_sum(slot,b,r,x,y) = residues(slot,b,product.quotient(slot,x,r),product.quotient(slot,y,r));
+fn adjusted(slot,b,r,x,y) = words.plus(column_sum(slot,b,r,x,y),carry(slot,r,x,y));
+fn debt(slot,b,r,x,y) = product.mul(slot,b,product.quotient(slot,adjusted(slot,b,r,x,y),b));
+
+lemma rem_clean(slot,inner,outer,frame,a,d)
+requires nz: order.Lt(nil,d);
+ensures words.nat(product.remainder(slot,a,d)) == product.remainder(slot,a,d); { finish by words.clean_rem {n:a}; }
+
+lemma add_residue(slot,inner,outer,frame,b,x,c)
+requires nz: order.Lt(nil,b);
+ensures product.remainder(slot,words.plus(x,c),b) == product.remainder(slot,words.plus(product.remainder(slot,x,b),c),
+    b); {
+    have p: words.plus(x,c) == words.plus(words.nat(x),c) by {
+        rewrite words.clean_left {y:c} forward at rhs;
+        finish by refl;
+    };
+    rewrite p forward at lhs;
+    rewrite words.rebuild {n:x,d:b} backward at lhs;
+    rewrite words.assoc {x:product.mul(slot,b,product.quotient(slot,x,b)),y:product.remainder(slot,x,b),
+        z:c} forward at lhs;
+    finish by words.low_multiple {n:words.plus(product.remainder(slot,x,b),c),m:product.quotient(slot,x,b),a:b};
+}
+
+lemma column_value(slot,inner,outer,frame,b,r,x,y)
+requires pos: order.Lt(nil,r);
+requires nz: order.Lt(nil,b);
+ensures product.remainder(slot,product.quotient(slot,words.plus(x,y),r),b) == product.remainder(slot,adjusted(slot,b,
+    r,x,y),b); {
+    rewrite quot_plus forward at lhs;
+    rewrite add_residue {x:combined(slot,r,x,y),c:carry(slot,r,x,y)} forward at lhs;
+    rewrite rem_plus {r:b,x:product.quotient(slot,x,r),y:product.quotient(slot,y,r)} forward at lhs;
+    rewrite add_residue {x:column_sum(slot,b,r,x,y),c:carry(slot,r,x,y)} forward at rhs;
+    finish by refl;
+}
+
+lemma power_live(slot,inner,outer,frame,b,i)
+requires nz: order.Lt(nil,b);
+ensures order.Lt(nil,lanes.power(slot,inner,b,i)); {
+    have p: b == fork(left(b),right(b)) by unsigned.unpack {n:b};
+    rewrite p forward at lhs;
+    finish by lanes.power_pos {tag:left(b),d:right(b),f:i};
+}
+
+lemma lane_add(slot,inner,outer,frame,b,i,x,y)
+requires nz: order.Lt(nil,b);
+requires prefix: order.Lt(residues(slot,lanes.power(slot,inner,b,i),x,y),lanes.power(slot,inner,b,i));
+requires safe: order.Lt(words.plus(lanes.lane(slot,inner,outer,b,i,x),lanes.lane(slot,inner,outer,b,i,y)),b);
+ensures lanes.lane(slot,inner,outer,b,i,words.plus(x,y)) == words.plus(lanes.lane(slot,inner,outer,b,i,x),
+    lanes.lane(slot,inner,outer,b,i,y)); {
+    rewrite column_value {r:lanes.power(slot,inner,b,i)} forward at lhs where { pos by power_live; };
+    rewrite words.small_q {d:lanes.power(slot,inner,b,i),x:residues(slot,lanes.power(slot,inner,b,i),x,
+        y)} forward at lhs;
+    rewrite words.sum_nil {x:column_sum(slot,b,lanes.power(slot,inner,b,i),x,y)} forward at lhs;
+    rewrite euclidean.divmod_spine {n:column_sum(slot,b,lanes.power(slot,inner,b,i),x,y),d:b} forward at lhs;
+    rewrite words.small_r {d:b,x:column_sum(slot,b,lanes.power(slot,inner,b,i),x,y)} forward at lhs;
+    finish by words.clean_sum {x:lanes.lane(slot,inner,outer,b,i,x),y:lanes.lane(slot,inner,outer,b,i,y)};
+}
+
+fn loose(slot,k,n,x) = column_sum(slot,capacity.pow2(slot,k),capacity.pow2(slot,block(slot,k,n)),x,words.shr(slot,x,k));
+fn incoming(slot,k,n,x) = carry(slot,capacity.pow2(slot,block(slot,k,n)),x,words.shr(slot,x,k));
+fn outgoing(slot,k,n,x) = debt(slot,capacity.pow2(slot,k),capacity.pow2(slot,block(slot,k,n)),x,words.shr(slot,x,k));
+
+lemma ledger(slot,inner,outer,frame,b,r,x,y)
+requires pos: order.Lt(nil,r);
+requires nz: order.Lt(nil,b);
+ensures words.plus(debt(slot,b,r,x,y),product.remainder(slot,product.quotient(slot,words.plus(x,y),r),b))
+    == adjusted(slot,b,r,x,y); {
+    rewrite column_value forward at lhs;
+    rewrite words.rebuild {n:adjusted(slot,b,r,x,y),d:b} forward at lhs;
+    finish by words.clean_sum {x:column_sum(slot,b,r,x,y),y:carry(slot,r,x,y)};
+}
+
+fn ins(slot,inner,k,n,x) = fold(n,nil,cell,lanes.join(slot,capacity.pow2(slot,block(slot,k,right(left(cell)))),
+    right(right(cell)),incoming(slot,k,right(left(cell)),x)));
+
+lemma ins_next(slot,inner,outer,label,k,n,x)
+ensures ins(slot,inner,k,fork(label,n),x) == lanes.join(slot,capacity.pow2(slot,block(slot,k,n)),ins(slot,inner,k,n,
+    x),incoming(slot,k,n,x)); {
+    have idx: right(left(fork(fork(label,n),fork(ins(slot,inner,k,label,x),ins(slot,inner,k,n,x))))) == n by compute;
+    have prev: right(right(fork(fork(label,n),fork(ins(slot,inner,k,label,x),ins(slot,inner,k,n,x))))) == ins(slot,
+        inner,k,n,x) by compute;
+    have expand: ins(slot,inner,k,fork(label,n),x) == lanes.join(slot,capacity.pow2(slot,block(slot,k,
+        right(left(fork(fork(label,n),fork(ins(slot,inner,k,label,x),ins(slot,inner,k,n,x))))))),
+        right(right(fork(fork(label,n),fork(ins(slot,inner,k,label,x),ins(slot,inner,k,n,x))))),incoming(slot,k,
+        right(left(fork(fork(label,n),fork(ins(slot,inner,k,label,x),ins(slot,inner,k,n,x))))),x)) by { finish
+        by compute; };
+    rewrite expand forward at lhs;
+    rewrite idx forward at lhs;
+    rewrite prev forward at lhs;
+    finish by refl;
+}
+
+lemma ins_zero(slot,inner,outer,k,x)
+ensures ins(slot,inner,k,nil,x) == nil; { finish by compute; }
+
+fn outs(slot,inner,k,n,x) = fold(n,nil,cell,lanes.join(slot,capacity.pow2(slot,block(slot,k,right(left(cell)))),
+    right(right(cell)),outgoing(slot,k,right(left(cell)),x)));
+
+lemma outs_next(slot,inner,outer,label,k,n,x)
+ensures outs(slot,inner,k,fork(label,n),x) == lanes.join(slot,capacity.pow2(slot,block(slot,k,n)),outs(slot,inner,k,n,
+    x),outgoing(slot,k,n,x)); {
+    have idx: right(left(fork(fork(label,n),fork(outs(slot,inner,k,label,x),outs(slot,inner,k,n,x))))) == n by compute;
+    have prev: right(right(fork(fork(label,n),fork(outs(slot,inner,k,label,x),outs(slot,inner,k,n,x))))) == outs(slot,
+        inner,k,n,x) by compute;
+    have expand: outs(slot,inner,k,fork(label,n),x) == lanes.join(slot,capacity.pow2(slot,block(slot,k,
+        right(left(fork(fork(label,n),fork(outs(slot,inner,k,label,x),outs(slot,inner,k,n,x))))))),
+        right(right(fork(fork(label,n),fork(outs(slot,inner,k,label,x),outs(slot,inner,k,n,x))))),outgoing(slot,k,
+        right(left(fork(fork(label,n),fork(outs(slot,inner,k,label,x),outs(slot,inner,k,n,x))))),x)) by { finish
+        by compute; };
+    rewrite expand forward at lhs;
+    rewrite idx forward at lhs;
+    rewrite prev forward at lhs;
+    finish by refl;
+}
+
+lemma outs_zero(slot,inner,outer,k,x)
+ensures outs(slot,inner,k,nil,x) == nil; { finish by compute; }
+
+pred Adjacent(slot,inner,k,n,x) = ins(slot,inner,k,n,x)==nil&&outs(slot,inner,k,n,x)==nil;
+
+lemma balance(slot,inner,outer,frame,k,n,x)
+ensures words.plus(outs(slot,inner,k,n,x),selected_word(slot,inner,k,n,words.plus(x,words.shr(slot,x,k))))
+    == words.plus(lanes.pack(slot,inner,outer,base2(slot,k),pair_sum(slot,fields(slot,inner,k,n,x))),ins(slot,inner,k,
+    n,x)); {
+    induction n {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite outs_next {label:tag,n:j} forward at lhs;
+            rewrite selected_next {n:j,label:tag,x:words.plus(x,words.shr(slot,x,k))} forward at lhs;
+            rewrite sum_next {label:tag,n:j} forward at rhs;
+            rewrite ins_next {label:tag,n:j} forward at rhs;
+            rewrite lanes.join_add {b:capacity.pow2(slot,block(slot,k,j)),x:outs(slot,inner,k,j,x),y:outgoing(slot,k,
+                j,x),u:selected_word(slot,inner,k,j,words.plus(x,words.shr(slot,x,k))),v:even(slot,k,j,words.plus(x,
+                words.shr(slot,x,k)))} forward at lhs;
+            rewrite lanes.join_add {b:capacity.pow2(slot,block(slot,k,j)),x:lanes.pack(slot,inner,outer,base2(slot,k),
+                pair_sum(slot,fields(slot,inner,k,j,x))),y:loose(slot,k,j,x),u:ins(slot,inner,k,j,x),v:incoming(slot,
+                k,j,x)} forward at rhs;
+            rewrite j_ih forward at lhs;
+            rewrite ledger {b:capacity.pow2(slot,k),r:capacity.pow2(slot,block(slot,k,j)),y:words.shr(slot,x,
+                k)} forward at lhs where { pos by words.pos {k:block(slot,k,j)}; nz by words.pos; };
+            finish by refl;
+        }
+    }
+}
+
+lemma added_pairs(slot,inner,outer,frame,k,n,x)
+requires safe: Adjacent(slot,inner,k,n,x);
+ensures selected_word(slot,inner,k,n,words.plus(x,words.shr(slot,x,k))) == lanes.pack(slot,inner,outer,base2(slot,k),
+    pair_sum(slot,fields(slot,inner,k,n,x))); {
+    have i: ins(slot,inner,k,n,x) == nil by logic;
+    have o: outs(slot,inner,k,n,x) == nil by logic;
+    have p: words.plus(outs(slot,inner,k,n,x),selected_word(slot,inner,k,n,words.plus(x,words.shr(slot,x,k))))
+        == selected_word(slot,inner,k,n,words.plus(x,words.shr(slot,x,k))) by {
+        rewrite o forward at lhs;
+        rewrite words.nil_sum {x:selected_word(slot,inner,k,n,words.plus(x,words.shr(slot,x,k)))} forward at lhs;
+        finish by words.zip_clean {f:words.both,w:block(slot,k,n),x:words.plus(x,words.shr(slot,x,k)),y:stripe(slot,
+            inner,k,n)};
+    };
+    rewrite p backward at lhs;
+    rewrite balance forward at lhs;
+    rewrite i forward at lhs;
+    rewrite words.sum_nil {x:lanes.pack(slot,inner,outer,base2(slot,k),pair_sum(slot,fields(slot,inner,k,n,
+        x)))} forward at lhs;
+    finish by lanes.pack_clean {b:base2(slot,k),f:pair_sum(slot,fields(slot,inner,k,n,x))};
+}
+
+lemma flag_radix(slot,inner,outer,frame,y,n,b)
+ensures lanes.power(slot,inner,b,suffix.flags(slot,inner,y,nil,n)) == lanes.power(slot,inner,b,n); {
+    induction n {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite suffix.flags_next {label:tag,x:y,i:nil,n:j} forward at lhs;
+            rewrite lanes.power_next {label:suffix.weight(slot,y,words.plus(nil,j)),i:suffix.flags(slot,inner,y,nil,
+                j)} forward at lhs;
+            rewrite lanes.power_next {label:tag,i:j} forward at rhs;
+            rewrite j_ih forward at lhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma two_power(slot,inner,outer,frame,n)
+ensures lanes.power(slot,inner,words.two,n) == capacity.pow2(slot,n); {
+    induction n {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite lanes.power_next {label:tag,b:words.two,i:j} forward at lhs;
+            rewrite j_ih forward at lhs;
+            rewrite words.double_power {k:j} forward at lhs;
+            rewrite words.power_step {x:nil} forward at goal;
+            rewrite words.power_step {x:tag} forward at rhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma pack_bits(slot,inner,outer,frame,n,y)
+ensures lanes.pack(slot,inner,outer,words.two,suffix.flags(slot,inner,y,nil,n)) == words.narrow(slot,n,y); {
+    induction n {
+        nil => {
+            rewrite words.pow_zero forward at rhs;
+            rewrite words.r_one {x:y} forward at rhs;
+            finish by compute;
+        }
+        fork(tag,j) => {
+            rewrite suffix.flags_next {label:tag,x:y,i:nil,n:j} forward at lhs;
+            rewrite lanes.pack_next {label:suffix.weight(slot,y,words.plus(nil,j)),b:words.two,f:suffix.flags(slot,
+                inner,y,nil,j)} forward at lhs;
+            rewrite flag_radix {n:j,b:words.two} forward at lhs;
+            rewrite two_power {n:j} forward at lhs;
+            rewrite words.nil_sum {x:j} forward at lhs;
+            rewrite words.bit_clean_index {i:j,x:y} forward at lhs;
+            rewrite j_ih forward at lhs;
+            rewrite words.narrow_next {w:j,x:y} forward at rhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma bit_clean(slot,inner,outer,frame,i,y)
+ensures words.nat(words.bit_at(slot,i,y)) == words.bit_at(slot,i,y); { finish by words.clean_rem {n:words.shr(slot,y,
+    i),d:words.two}; }
+
+lemma flags_clipped(slot,inner,outer,frame,y,n)
+ensures lanes.clip(slot,inner,words.two,suffix.flags(slot,inner,y,nil,n)) == suffix.flags(slot,inner,y,nil,n); {
+    induction n {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite suffix.flags_next {label:tag,x:y,i:nil,n:j} forward at goal;
+            rewrite lanes.clip_next {a:suffix.weight(slot,y,words.plus(nil,j)),b:words.two,f:suffix.flags(slot,inner,
+                y,nil,j)} forward at lhs;
+            rewrite words.small_r {d:words.two,x:suffix.weight(slot,y,words.plus(nil,j))} forward at lhs where { h
+                by words.bit_range {i:words.plus(nil,j),x:y}; };
+            rewrite bit_clean {i:words.plus(nil,j)} forward at lhs;
+            rewrite j_ih forward at lhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma weights(slot,inner,outer,frame,y,n)
+ensures lanes.Bounded(slot,inner,words.two,suffix.flags(slot,inner,y,nil,n)); {
+    have p: order.Le(run.bit(suffix.flags(slot,inner,y,nil,n)),words.two) by order.raise {a:run.bit(suffix.flags(slot,
+        inner,y,nil,n)),b:words.one} where { h by words.bit_le {b:suffix.flags(slot,inner,y,nil,n)}; };
+    have q: lanes.clip(slot,inner,words.two,suffix.flags(slot,inner,y,nil,n)) == suffix.flags(slot,inner,y,nil,n)
+        by flags_clipped;
+    finish by congr using [p,q];
+}
+
+let four = words.inc(words.inc(words.two));
+fn flatten(f) = fold(f,nil,cell,fork(right(left(left(cell))),fork(left(left(left(cell))),right(right(cell)))));
+fn two_bit_count(slot,inner,y,n) = pair_sum(slot,fields(slot,inner,words.one,n,y));
+
+lemma flatten_next(slot,inner,outer,frame,a,f)
+ensures flatten(fork(a,f)) == fork(right(a),fork(left(a),flatten(f))); { finish by compute; }
+
+lemma four_eq(slot,inner,outer,frame)
+ensures product.mul(slot,words.two,words.two) == four; { finish by compute; }
+
+lemma times_two(slot,inner,outer,frame,b)
+ensures product.mul(slot,b,words.two) == double(b); {
+    rewrite product.mul_comm {a:b,b:words.two} forward at lhs;
+    finish by words.twice {x:b};
+}
+
+lemma bits_low(slot,inner,outer,frame,a,b)
+ensures words.plus(b,words.plus(a,b)) == lanes.join(slot,words.two,a,b); {
+    rewrite words.add_three {a:b,b:a,c:b} forward at lhs;
+    rewrite words.comm {x:a,y:words.plus(b,b)} forward at lhs;
+    rewrite words.twice {x:b} forward at rhs;
+    finish by refl;
+}
+
+lemma join_bits(slot,inner,outer,frame,a,b,z)
+ensures words.plus(product.mul(slot,four,z),words.plus(b,words.plus(a,b))) == words.plus(product.mul(slot,words.two,
+    words.plus(product.mul(slot,words.two,z),b)),a); {
+    rewrite bits_low forward at lhs;
+    rewrite four_eq backward at lhs;
+    rewrite product.mul_assoc {a:words.two,b:words.two,c:z} forward at lhs;
+    rewrite words.distrib {x:words.two,y:product.mul(slot,words.two,z),z:b} forward at rhs;
+    rewrite words.assoc {x:product.mul(slot,words.two,product.mul(slot,words.two,z)),y:product.mul(slot,words.two,b),
+        z:a} forward at rhs;
+    finish by refl;
+}
+
+lemma flatten_power(slot,inner,outer,frame,f)
+ensures lanes.power(slot,inner,words.two,flatten(f)) == lanes.power(slot,inner,four,f); {
+    induction f {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite flatten_next {a:tag,f:j} forward at lhs;
+            rewrite lanes.power_next {label:right(tag),b:words.two,i:fork(left(tag),flatten(j))} forward at lhs;
+            rewrite lanes.power_next {label:left(tag),b:words.two,i:flatten(j)} forward at lhs;
+            rewrite j_ih forward at lhs;
+            rewrite product.mul_assoc {a:words.two,b:words.two,c:lanes.power(slot,inner,four,j)} backward at lhs;
+            rewrite four_eq forward at lhs;
+            rewrite lanes.power_next {label:tag,b:four,i:j} forward at rhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma high_pair(slot,inner,outer,frame,b,a,c,z)
+ensures lanes.join(slot,b,lanes.join(slot,b,z,a),words.plus(c,c)) == lanes.join(slot,product.mul(slot,words.two,b),
+    lanes.join(slot,b,z,a),c); {
+    rewrite words.distrib {x:b,y:c,z:c} forward at lhs;
+    rewrite product.mul_assoc {a:words.two} forward at rhs;
+    rewrite words.twice {x:product.mul(slot,b,c)} forward at rhs;
+    finish by refl;
+}
+
+lemma pack_flat(slot,inner,outer,frame,a,j)
+ensures lanes.pack(slot,inner,outer,words.two,flatten(fork(a,j))) == lanes.join(slot,lanes.power(slot,inner,four,j),
+    lanes.pack(slot,inner,outer,words.two,flatten(j)),words.plus(right(a),words.plus(left(a),right(a)))); {
+    rewrite flatten_next {f:j} forward at lhs;
+    rewrite lanes.pack_next {label:right(a),b:words.two,f:fork(left(a),flatten(j))} forward at lhs;
+    rewrite lanes.pack_next {label:left(a),b:words.two,f:flatten(j)} forward at lhs;
+    rewrite lanes.power_next {label:left(a),b:words.two,i:flatten(j)} forward at lhs;
+    rewrite flatten_power {f:j} forward at lhs;
+    rewrite high_pair {b:lanes.power(slot,inner,four,j),a:left(a),c:right(a),z:lanes.pack(slot,inner,outer,words.two,
+        flatten(j))} backward at lhs;
+    rewrite words.assoc {x:product.mul(slot,lanes.power(slot,inner,four,j),words.plus(right(a),right(a))),
+        y:product.mul(slot,lanes.power(slot,inner,four,j),left(a)),z:lanes.pack(slot,inner,outer,words.two,
+        flatten(j))} backward at lhs;
+    rewrite words.distrib {x:lanes.power(slot,inner,four,j),y:words.plus(right(a),right(a)),z:left(a)} backward at lhs;
+    rewrite words.add_three {a:right(a),b:left(a),c:right(a)} forward at rhs;
+    rewrite words.comm {x:left(a),y:words.plus(right(a),right(a))} forward at rhs;
+    finish by refl;
+}
+
+lemma regroup_bits(slot,inner,outer,frame,f)
+ensures words.plus(lanes.pack(slot,inner,outer,four,lanes.seconds(slot,f)),lanes.pack(slot,inner,outer,four,
+    pair_sum(slot,f))) == lanes.pack(slot,inner,outer,words.two,flatten(f)); {
+    induction f {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite lanes.seconds_next {a:tag,f:j} forward at lhs;
+            rewrite lanes.together_next {a:tag,f:j} forward at lhs;
+            rewrite lanes.pack_next {label:right(tag),b:four,f:lanes.seconds(slot,j)} forward at lhs;
+            rewrite lanes.pack_next {label:words.plus(left(tag),right(tag)),b:four,f:pair_sum(slot,j)} forward at lhs;
+            rewrite lanes.seconds_pow {b:four,f:j} forward at lhs;
+            rewrite lanes.together_pow {b:four,f:j} forward at lhs;
+            rewrite lanes.join_add {b:lanes.power(slot,inner,four,j),x:lanes.pack(slot,inner,outer,four,
+                lanes.seconds(slot,j)),y:right(tag),u:lanes.pack(slot,inner,outer,four,pair_sum(slot,j)),
+                v:words.plus(left(tag),right(tag))} forward at lhs;
+            rewrite j_ih forward at lhs;
+            rewrite pack_flat {a:tag} forward at rhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma two_width(slot,inner,outer,frame)
+ensures double(words.one) == words.two; { finish by compute; }
+
+lemma two_base(slot,inner,outer,frame)
+ensures base2(slot,words.one) == four; { finish by compute; }
+
+lemma one_even(slot,inner,outer,frame,y,j)
+ensures even(slot,words.one,j,y) == suffix.weight(slot,y,product.mul(slot,j,words.two)); {
+    rewrite two_width forward at lhs;
+    rewrite words.one_power forward at lhs;
+    finish by refl;
+}
+
+lemma one_odd(slot,inner,outer,frame,y,j)
+ensures odd(slot,words.one,j,y) == suffix.weight(slot,y,words.inc(product.mul(slot,j,words.two))); {
+    rewrite one_even {y:words.shr(slot,y,words.one)} forward at lhs;
+    rewrite words.shr_one {i:product.mul(slot,j,words.two),x:y} forward at lhs;
+    finish by refl;
+}
+
+lemma field_flags(slot,inner,outer,frame,y,j,a)
+ensures suffix.flags(slot,inner,y,nil,fork(a,j)) == fork(suffix.weight(slot,y,j),suffix.flags(slot,inner,y,nil,j)); {
+    rewrite suffix.flags_next {label:a,x:y,i:nil,n:j} forward at lhs;
+    rewrite words.nil_sum {x:j} forward at lhs;
+    rewrite words.bit_clean_index {i:j,x:y} forward at lhs;
+    finish by refl;
+}
+
+lemma paired_width(slot,inner,outer,frame,a,j)
+ensures product.mul(slot,fork(a,j),words.two) == words.inc(words.inc(product.mul(slot,j,words.two))); {
+    rewrite product.mul_succ_left {x:a,a:j,b:words.two} forward at lhs;
+    finish by compute;
+}
+
+lemma pair_vector(slot,inner,outer,frame,n,y)
+ensures flatten(fields(slot,inner,words.one,n,y)) == suffix.flags(slot,inner,y,nil,product.mul(slot,n,words.two)); {
+    induction n {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite fields_next {label:tag,k:words.one,n:j,x:y} forward at lhs;
+            rewrite flatten_next {a:pair(slot,words.one,j,y),f:fields(slot,inner,words.one,j,y)} forward at lhs;
+            have u: left(pair(slot,words.one,j,y)) == even(slot,words.one,j,y) by compute;
+            have v: right(pair(slot,words.one,j,y)) == odd(slot,words.one,j,y) by compute;
+            rewrite u forward at lhs;
+            rewrite v forward at lhs;
+            rewrite one_even forward at lhs;
+            rewrite one_odd forward at lhs;
+            rewrite j_ih forward at lhs;
+            rewrite paired_width {a:tag} forward at rhs;
+            rewrite field_flags {j:words.inc(product.mul(slot,j,words.two)),a:nil} forward at rhs;
+            rewrite field_flags {j:product.mul(slot,j,words.two),a:nil} forward at rhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma regroup_value(slot,inner,outer,frame,y,n)
+ensures words.plus(words.band(slot,inner,product.mul(slot,n,words.two),words.shr(slot,y,words.one),stripe(slot,inner,
+    words.one,n)),lanes.pack(slot,inner,outer,four,two_bit_count(slot,inner,y,n))) == words.narrow(slot,
+    product.mul(slot,n,words.two),y); {
+    have p: double(words.one) == words.two by two_width;
+    have q: base2(slot,words.one) == four by two_base;
+    have u: words.band(slot,inner,product.mul(slot,n,words.two),words.shr(slot,y,words.one),stripe(slot,inner,
+        words.one,n)) == selected_word(slot,inner,words.one,n,words.shr(slot,y,words.one)) by congr using [p];
+    have v: lanes.pack(slot,inner,outer,base2(slot,words.one),lanes.seconds(slot,fields(slot,inner,words.one,n,
+        y))) == lanes.pack(slot,inner,outer,four,lanes.seconds(slot,fields(slot,inner,words.one,n,y)))
+        by congr using [q];
+    have e: words.band(slot,inner,product.mul(slot,n,words.two),words.shr(slot,y,words.one),stripe(slot,inner,
+        words.one,n)) == lanes.pack(slot,inner,outer,four,lanes.seconds(slot,fields(slot,inner,words.one,n,y))) by {
+        rewrite u forward at lhs;
+        rewrite odd_fields {k:words.one,x:y} forward at lhs;
+        finish by v;
+    };
+    rewrite e forward at lhs;
+    rewrite regroup_bits {f:fields(slot,inner,words.one,n,y)} forward at lhs;
+    rewrite pair_vector forward at lhs;
+    finish by pack_bits {n:product.mul(slot,n,words.two)};
+}
+
+lemma weight_difference(slot,inner,outer,frame,n,y)
+requires fit: unsigned.Fits(slot,product.mul(slot,n,words.two),y);
+ensures words.nat(order.le(y,words.band(slot,inner,product.mul(slot,n,words.two),words.shr(slot,y,words.one),
+    stripe(slot,inner,words.one,n)))) == lanes.pack(slot,inner,outer,four,two_bit_count(slot,inner,y,n)); {
+    have e: words.plus(words.band(slot,inner,product.mul(slot,n,words.two),words.shr(slot,y,words.one),stripe(slot,
+        inner,words.one,n)),lanes.pack(slot,inner,outer,four,two_bit_count(slot,inner,y,n))) == words.nat(y) by {
+        rewrite regroup_value forward at lhs;
+        finish by words.narrow_small {w:product.mul(slot,n,words.two),x:y} where { h by words.below {x:y,
+            k:product.mul(slot,n,words.two)}; };
+    };
+    have p: order.le(words.nat(y),words.band(slot,inner,product.mul(slot,n,words.two),words.shr(slot,y,words.one),
+        stripe(slot,inner,words.one,n))) == lanes.pack(slot,inner,outer,four,two_bit_count(slot,inner,y,n)) by {
+        rewrite e backward at lhs;
+        rewrite order.drop_add {a:words.band(slot,inner,product.mul(slot,n,words.two),words.shr(slot,y,words.one),
+            stripe(slot,inner,words.one,n)),b:words.nat(lanes.pack(slot,inner,outer,four,two_bit_count(slot,inner,y,
+            n)))} forward at lhs;
+        finish by lanes.pack_clean {b:four,f:two_bit_count(slot,inner,y,n)};
+    };
+    rewrite words.left_le {a:y,b:words.band(slot,inner,product.mul(slot,n,words.two),words.shr(slot,y,words.one),
+        stripe(slot,inner,words.one,n))} backward at lhs;
+    finish by p;
+}
