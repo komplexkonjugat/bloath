@@ -1,12 +1,15 @@
-/// Run from the repository root with Blood 0.0.29. Only the initial source
+/// Run from the repository root with Blood 0.0.30. Only the initial source
 /// download needs a network connection. The executable and optional
 /// distribution archive go in build/.
 namespace bootstrap
 
-const RELEASE: str = "0.0.29"
-const REVISION: str = "e81cbcb1b714fe58b5f7105029795fb684385674"
+const RELEASE: str = "0.0.30"
+const REVISION: str = "c28f09053cb2fdabfd3bd6ee6aa8222ad3614309"
+// The bootstrap checks the commit archive. setup-blood verifies the separate
+// Linux x86-64 binary archive before extracting the driver that runs this file.
+const LINUX_X86_64_SHA256: str = "634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab"
 const SOURCE: str = "https://github.com/anomalyco/blood/archive/$REVISION.tar.gz"
-const SHA256: str = "90adacb565a097a8334c38196e44e5acce0dad83fdae1f8d8205342981e063e9"
+const SHA256: str = "39f95ef60700209a4df1aeeafbdec9ff245df5aa92a552646ff920bee9222ed2"
 const PATCH: str = "integration/blood-$RELEASE.patch"
 const ARCHIVE: str = "build/blood-$RELEASE.tar.gz"
 const OUTPUT: str = "build/bin"

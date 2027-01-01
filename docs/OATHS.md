@@ -569,10 +569,11 @@ Different private lemmas can also change the `.oks` digest.
 
 ### Formats for an oath manifest and a Certificate
 
-Bloath 0.9.0 retains `oath-bir-v4` and the mathematical oath hash
-scheme. A Blood reference includes its compiled BIR. Review and pin it
-again if the reference image changes. Bloath 0.9.0 uses Blood
-0.0.29 and BIR v33.
+The [Blood 0.0.30 upgrade](PROGRESS.md#what-changed-in-091) retains
+BIR v33, `oath-bir-v4` and the mathematical oath hash scheme.
+A Blood reference includes its compiled BIR. Even when the wire version
+stays the same, a compiler can emit different instructions for the same
+source. Review and pin the reference again if its image changes.
 
 Use `bloath oath FILE.oath --json` to inspect `oath_hash`. Select the
 oath manifest with `--oath` and supply the reviewed oath hash with `--expect-oath`.

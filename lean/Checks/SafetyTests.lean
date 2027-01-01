@@ -1,5 +1,6 @@
 import Checks.SafetyPlans
 import Checks.Arrays
+import Checks.Translator
 import Oath.BIR.Files
 import Lean.Data.Json
 
@@ -126,6 +127,18 @@ private def effects (p : Safety.FrameCode) (pl : Safety.Plan) (sites : List Site
       let wrong := p.code.map fun (q,row) =>
         (q,if k == q then {row with action := .variantRead dst decl x (1-tag) j bytes} else row)
       require s!"{ex.name}: inactive payload" (!Safety.check {p with code := wrong} sites pl)
+      if ex.name == "active" then
+        let some (.copy (.reg earlier) ..) := (fetch p.code ⟨p.entry,0,0⟩).map Instruction.action
+          | throw (IO.userError "missing initial enum load")
+        let .reg r := x | throw (IO.userError "expected register payload")
+        require "register payload after reload" (r != earlier)
+        -- Move both the projection and its demand to a different register
+        -- of the same type. The switch edge must fail to establish it.
+        let other := Oath.BIR.Loc.reg earlier
+        let moved := p.code.map fun (q,row) =>
+          (q,if k == q then {row with action := .variantRead dst decl other tag j bytes} else row)
+        let demands := p.details.modify k.block (·.map fun (_,info) => (other,info))
+        require "untagged register" (!Safety.check {p with code := moved, details := demands} sites pl)
     | .switch x cases fallback =>
       let wrong := p.code.map fun (q,row) =>
         (q,if k == q then {row with action := .switch x (cases.map fun (v,b) => (v+1,b)) fallback} else row)
@@ -162,6 +175,12 @@ private def linked (root : System.FilePath) (lean blood : String) (ex : Sample) 
   let mut paths := ex.runs
   if ex.name == "active" then
     let [(_, .sum decl _)] := p.needs 0 | throw (IO.userError "missing linked enum declaration")
+    let frozen ← faultBytes "source/active"
+    let some prior := (V31.decodeModule frozen).bind (Safety.selectEntry · (name.toUTF8.data.toList.map UInt8.toNat))
+      | throw (IO.userError "missing slot-based enum entry")
+    require "slot projection and register projection validate the same plan"
+      (prior.code.any (fun (_,i) => i.action matches .variantRead _ _ (.slot _) ..) &&
+       Safety.check prior sites pl)
     paths := [⟨[.variant decl 0 [.word 18]],9,[1,0]⟩,⟨[.variant decl 1 [.word 18]],6,[0,1]⟩,
       ⟨[.variant decl 2 []],0,[0,0]⟩]
   let guards := sites.filterMap fun k => (fetch p.code k).map (fun i => operation i.action)

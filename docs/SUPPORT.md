@@ -1,7 +1,7 @@
-# Which Blood programs can I verify with Bloath 0.9.0?
+# Which Blood programs can I verify with Bloath 0.9.1?
 
 Start with the row closest to your function. Each row describes a combination
-exercised by the linked verifier on Blood 0.0.29 (BIR v33, `oath-bir-v4`).
+exercised by the linked verifier on Blood 0.0.30 (BIR v33, `oath-bir-v4`).
 Combining features from different rows may produce a different control-flow
 graph. Write a contract directly on the function, or use an [oath](OATHS.md)
 to pin the specification outside the implementation.
@@ -18,7 +18,7 @@ to pin the specification outside the implementation.
 
 ### Binary checkers
 
-The default pure-Blood `bloath-e2ev` validates supported Blood 0.0.29
+The default pure-Blood `bloath-e2ev` validates supported Blood 0.0.30
 LLVM cdylibs, including the blame dispatcher for trapping contracts, and
 Wasm modules. Choose the check that matches the inputs you have:
 
@@ -30,14 +30,14 @@ Wasm modules. Choose the check that matches the inputs you have:
   the native trapping dispatcher.
 - **Ground replay** (`--native-ground` or `--wasm-ground`, used by
   `--require-translation`) checks a source pin and delivery for a
-  single-argument unsigned word `compose` entry on `toolchain: "0.0.29"`.
+  single-argument unsigned word `compose` entry on `toolchain: "0.0.30"`.
   The LLVM route covers single-block 32-bit safety entries such as
   `xorshift_next` on x86-64 and `run_start` on Wasm32. The structural
   route covers `varint_len`, `ilog` and `frame_samples`.
 
 The optional `bloath-lean` archive provides `oath-replay`, including
 multi-argument word entries (`scalar`, `control`, `numeric` and Wasm
-`aggregate`). For Blood 0.0.29, `oath-replay --native-ground` covers
+`aggregate`). For Blood 0.0.30, `oath-replay --native-ground` covers
 supported infallible LLVM cdylibs and the structural fallback. Proofs for
 the new thread-local storage layout and split trap dispatcher are pending.
 An explicit `OATH_REPLAY` selects that checker even if it declines a target.
@@ -121,7 +121,7 @@ on other declarations and on members of an `impl`, `trait`, `layer`,
 `service` or `extern service`. The diagnostic names the declaration
 or the member and its container.
 
-Bloath's [embedded compiler](../integration/blood-0.0.29.patch)
+Bloath's [embedded compiler](../integration/blood-0.0.30.patch)
 recognizes `@oath`. For a package you also build with stock Blood, leave
 the function unmarked and give its qualified name after the path.
 

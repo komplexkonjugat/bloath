@@ -7,16 +7,16 @@ priv fn local_image(source: str) -> Vec<u8>
     move bytes
 }
 
-priv fn local_entry(source: str) -> (Vec<u8>,Source)
+priv fn local_entry(source: str, name: str = "f") -> (Vec<u8>,Source)
     needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem }
 {
     let bad = Problem { why: "missing safety test entry" }
     let dir = blood.drive_core.scratch_work_dir("oath-flow") ?? fail bad
     defer { std.os.remove_all(dir) ?? () }
     let c = test_compiler(dir)?
-    let batch = c.prepare(standalone(source,dir)?,"$dir/db",[Target { name: "f", file: "" }])?
+    let batch = c.prepare(standalone(source,dir)?,"$dir/db",[Target { name: name.clone(), file: "" }])?
     defer batch.read.cs.close()
-    let root = batch.entry("f") ?? fail bad
+    let root = batch.entry(name) ?? fail bad
     let link = batch.read.cs.selected_link(root) ?? fail bad
     let p = batch.read.cs.closed_with_link(root,link) ?? fail bad
     let .Main { entry_unit, .. } = p.entry else { fail bad }
@@ -854,6 +854,39 @@ test "only exhaustive entry switches justify the first active payload read" prov
     missing[1].case = 0
     bad = f.clone()
     bad.blocks[0].term = .Switch { discr, discr_ty, cases: missing, default_bb }
+    assert enum_dispatch(m,bad) is .None
+}
+
+test "scalar enum projections must read the tagged register at the matching arm entry" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let (bytes,_) = local_entry(std.sys.Fs.read_text("lean/Checks/safety.blood")?,"demo.active")?
+    let image = safety_image(bytes.view_of())?
+    let m = image.wire.module
+    let f = m.functions[image.entry_frame].function
+    let .Some(d) = enum_dispatch(m,f) else { assert false; return }
+    let .Some(v) = inferred_guards(bytes.view_of(),image)? else { assert false; return }
+    assert d.reads.len() == 2 && v.sites.len() == 2 && v.usage.fuel > 0
+    let .Switch { cases, .. } = f.blocks[0].term else { assert false; return }
+    let arm = cases[0].block.to_u64()
+    let first = f.blocks[arm].insts[0]
+    let .ExtractEnumField { dst, enum_hash, variant_idx, field_idx, src } = first.op else { assert false; return }
+    let .LoadPlace { dst: earlier, .. } = f.blocks[0].insts[0].op else { assert false; return }
+    assert earlier != src && safety_action(f,m.types,first).rule is .Opaque
+    for (id,tag,field,value) in [(enum_hash+1,variant_idx,field_idx,src),(enum_hash,1u32,field_idx,src),
+                                (enum_hash,variant_idx,field_idx+1,src),(enum_hash,variant_idx,field_idx,earlier)] {
+        let bad = f.clone()
+        bad.blocks[arm].insts[0].op = .ExtractEnumField { dst, enum_hash: id, variant_idx: tag, field_idx: field, src: value }
+        assert enum_dispatch(m,bad) is .None
+    }
+    let bad = f.clone()
+    bad.blocks[arm].insts[0].ownership = f.blocks[0].insts[2].ownership.clone()
+    assert enum_dispatch(m,bad) is .None
+    bad = f.clone()
+    bad.blocks[arm].insts.push(first.clone())
+    assert enum_dispatch(m,bad) is .None
+    bad = f.clone()
+    bad.blocks[cases[1].block.to_u64()].term = .Jump { target: cases[0].block }
     assert enum_dispatch(m,bad) is .None
 }
 

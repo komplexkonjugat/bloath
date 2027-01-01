@@ -1,7 +1,7 @@
 diff --git a/compiler/drive/cli.blood b/compiler/drive/cli.blood
 --- a/compiler/drive/cli.blood
 +++ b/compiler/drive/cli.blood
-@@ -989,7 +989,13 @@
+@@ -995,7 +995,13 @@
  /// Process entrypoint for the new driver CLI.
  pub fn main() -> u8 {
 +    provide { std.os.Libc, std.sys.SystemEnv } {
@@ -19,7 +19,7 @@ diff --git a/compiler/drive/cli.blood b/compiler/drive/cli.blood
 diff --git a/compiler/resolve/items.blood b/compiler/resolve/items.blood
 --- a/compiler/resolve/items.blood
 +++ b/compiler/resolve/items.blood
-@@ -28,9 +28,26 @@
+@@ -32,9 +32,26 @@
      item_kind_after(mut c, copy_at, move schema)?
  }
 -

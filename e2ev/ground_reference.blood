@@ -203,7 +203,7 @@ priv fn reference_authority(d: Delivery, current: Subject, name: str, package: s
     let baseline = decode_bir(wire)?
     let e = snapshot(d.string("oath.lock")?,name,d.string("oath.hash")?,current,wire)?
     let sig = e.signature
-    let manifest = "Package {\n    name: \"$package\"\n    toolchain: \"0.0.29\"\n    unloaded: [\"${e.source}\"]\n    ffi: Ffi { symbols: [\"${current.symbol}\"] }\n}\n"
+    let manifest = "Package {\n    name: \"$package\"\n    toolchain: \"0.0.30\"\n    unloaded: [\"${e.source}\"]\n    ffi: Ffi { symbols: [\"${current.symbol}\"] }\n}\n"
     if current.abi != 1 || e.source == d.header[8] || e.source == "package.blood" ||
         !identifier(e.source[..e.source.len()-6]) || d.string("source.0")? != manifest {
         fail ground_error("reference source closure")

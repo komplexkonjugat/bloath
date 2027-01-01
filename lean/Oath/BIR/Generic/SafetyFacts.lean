@@ -30,11 +30,12 @@ def Info.Holds (v : Datum) : Info → Prop
 
 inductive Witness where
   | copy (reg : Nat) (src : Loc)
-  | tag (reg : Nat) (src : Loc) (decl : Nat)
+  | tag (reg : Nat) (src : Loc) (decl value : Nat)
 
 def Witness.Valid (s : State) : Witness → Prop
   | .copy r x => s.frame.get (.reg r) = s.frame.get x
-  | .tag r x decl => ∃ k fields, word s r = some k ∧ s.frame.get x = some (.variant decl k fields)
+  | .tag r x decl value => ∃ k fields, word s r = some k ∧
+      s.frame.get x = some (.variant decl k fields) ∧ s.frame.get (.reg value) = s.frame.get x
 
 structure Facts where
   base : Abstract

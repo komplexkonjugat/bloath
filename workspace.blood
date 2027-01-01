@@ -1,6 +1,6 @@
-/// The compiler, its dependencies and std come from Blood v0.0.29.
+/// The compiler, its dependencies and std come from Blood v0.0.30.
 Workspace {
-    toolchain: "0.0.29"
+    toolchain: "0.0.30"
     members: [
         "std", "compiler", "pkg/core", "pkg/binfmt", "pkg/diff", "pkg/verify"
         "kernel", "declarative", "proof", "proofcli", "prover", "oath", "integration", "e2ev"

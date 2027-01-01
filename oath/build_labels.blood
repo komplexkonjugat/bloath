@@ -1,4 +1,4 @@
-/// Local nominal label resolver over Blood 0.0.29's public bundle and session APIs.
+/// Local nominal label resolver over Blood 0.0.30's public bundle and session APIs.
 /// Matches `compiler/drive/labels/nominal.blood` (`prof_nominal_defs_from_session` and
 /// `prof_nominal_by_key`), which moved to `priv` in Blood 0.0.29.
 namespace oath

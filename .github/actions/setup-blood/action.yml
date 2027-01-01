@@ -29,7 +29,7 @@ runs:
           curl --proto '=https' -fsSL --retry 3 --max-time 600 -o "$archive" \
             "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/$archive"
         fi
-        echo "9b79537d6096747979ea1d63d92a14aacd4a041ab8e1b4c6e8e74329ab421083  $archive" | sha256sum -c -
+        echo "634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab  $archive" | sha256sum -c -
         mkdir blood-toolchain
         tar -xzf "$archive" -C blood-toolchain
         packages=(clang-21 lld-21 libclang-rt-21-dev)

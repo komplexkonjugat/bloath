@@ -13,7 +13,7 @@ defaults:
     shell: bash
 
 env:
-  BLOOD_VERSION: "0.0.29"
+  BLOOD_VERSION: "0.0.30"
   BLOOD_NO_VERDICT_CACHE: "1"
   BLOOD_CC: /usr/lib/llvm-21/bin/clang
   BLOOD_WASM_LD: /usr/lib/llvm-21/bin/wasm-ld

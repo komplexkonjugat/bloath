@@ -70,14 +70,28 @@ priv fn enum_dispatch(m: compiler.BirModule, f: compiler.BirFunction) -> Option<
         // the ordinary transfer rules, including later projections.
         if f.blocks[k].insts.len() == 0 { continue }
         let first = f.blocks[k].insts[0]
-        let .LoadPlace { place: path, .. } = first.op else { continue }
-        if !path.projections.any(|q| q is .Variant) { continue }
-        let (v,r) = enum_read(first,words) ?? return .None
-        if r.root != place.root || r.projections.len() != 1 { return .None }
-        let .Variant { variant_idx, field_idx, field_ty } = r.projections[0] else { return .None }
+        let (v,variant_idx,field_idx) = match first.op {
+            // Blood 0.0.30 can project scalar payloads directly from the
+            // register used by ExtractEnumTag. No other copy is evidence.
+            .ExtractEnumField { dst: v, enum_hash: id, variant_idx, field_idx, src: value } => {
+                if !words || first.ownership is .Some || id != enum_hash || value != b || b == dst {
+                    return .None
+                }
+                (v,variant_idx,field_idx)
+            }
+            .LoadPlace { place: path, .. } => {
+                if !path.projections.any(|q| q is .Variant) { continue }
+                let (v,r) = enum_read(first,words) ?? return .None
+                if r.root != place.root || r.projections.len() != 1 { return .None }
+                let .Variant { variant_idx, field_idx, field_ty } = r.projections[0] else { return .None }
+                if f.reg_types.get_cloned(v.to_u64()) != .Some(field_ty) { return .None }
+                (v,variant_idx,field_idx)
+            }
+            _ => continue
+        }
         let fields = e.variants[i].fields
-        if variant_idx.to_u64() != c.case || field_idx >= fields.len() || fields[field_idx].ty != field_ty ||
-           f.reg_types.get_cloned(v.to_u64()) != .Some(field_ty) { return .None }
+        if variant_idx.to_u64() != c.case || field_idx >= fields.len() ||
+           f.reg_types.get_cloned(v.to_u64()) != .Some(fields[field_idx].ty) { return .None }
         checked.coverage.add(variant_idx.to_u64(),0,c.case)
         checked.coverage.lt(field_idx,fields.len())
         checked.reads.push((k,pure_result(f,m.types,v)))
@@ -87,7 +101,10 @@ priv fn enum_dispatch(m: compiler.BirModule, f: compiler.BirFunction) -> Option<
     for i in 1..f.blocks.len() {
         if i == fallback { continue }
         let block = f.blocks[i]
-        if block.insts.any(|inst| inst.op is .Call | .ExtractEnumField) { return .None }
+        for j in 0..block.insts.len() {
+            let op = block.insts[j].op
+            if op is .Call || op is .ExtractEnumField && (j != 0 || !protected.contains(i.to_u32())) { return .None }
+        }
         match block.term {
             .Jump { target } if !protected.contains(target) => {}
             .Return => {}

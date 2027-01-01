@@ -129,7 +129,7 @@ def descriptor (path : String) (input : Bytes) : Option Descriptor := do
   let .package (.construct (.name head) fs none) ← parse input | none
   guard (head == bytes "Package" && fs.all fun f =>
     ["name","version","toolchain","deps","ffi","caps","description","license"].any (bytes · == f.1))
-  if let some pin := fs.lookup (bytes "toolchain") then guard ((← quoted pin) == bytes "0.0.29")
+  if let some pin := fs.lookup (bytes "toolchain") then guard ((← quoted pin) == bytes "0.0.30")
   let name ← quoted (← fs.lookup (bytes "name"))
   let edges ← match fs.lookup (bytes "deps") with
     | none => pure []

@@ -67,7 +67,7 @@ priv fn location(d: [u8], x: Native, va: u64, name: str) fails { Refusal } {
     let target = va.wrapping_add(immediate(mut r, d, 4, true)?)
     let kind = immediate(mut r, d, 4, false)?
     let file = va.wrapping_add(immediate(mut r, d, 4, true)?)
-    // Blood 0.0.29 encodes split-path located sites with signed expr_id <= -2 (-(line + 2)).
+    // Blood 0.0.30 encodes split-path located sites with signed expr_id <= -2 (-(line + 2)).
     if target == va || kind < 0x8000_0000 || kind > 0xffff_fffe || runtime_string(d, x, target)? != name || runtime_string(d, x, file)? == "" {
         fail problem(d, .X64, at, "blame record")
     }
