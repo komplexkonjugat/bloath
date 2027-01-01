@@ -9,9 +9,7 @@ priv fn boundary_program(text: str, target: str) -> Program
     defer { std.os.remove_all(dir) ?? () }
     let tool = test_compiler(dir)?
     try {
-        let input = standalone(text,dir)?
-        if !input.declared.any(|t| t.name == target && t.marked) { fail Problem { why: "missing marker" } }
-        tool.checkout(input,"$dir/db",target,.Typed)?
+        tool.native_selected(text,dir,target,.Typed)?
     } catch {
         Problem { why } => {
             std.sys.Stdio.write_err_bytes("$why\n") ?? ()

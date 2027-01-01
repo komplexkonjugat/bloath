@@ -15,9 +15,7 @@ priv fn selected(mut tool: oath.Compiler, file: str, target: str, mode: oath.Che
     let dir = blood.drive_core.scratch_work_dir("native-link") ?? fail bad
     defer { std.os.remove_all(dir) ?? () }
     let text = std.sys.Fs.read_text(file) ?? fail bad
-    let input = oath.standalone(text,dir)?
-    if !input.declared.any(|t| t.name == target && t.marked) { fail bad }
-    tool.checkout(input,"$dir/db",target,mode)?
+    tool.native_selected(text,dir,target,mode)?
 }
 
 priv fn run(args: Vec<str>) -> u8

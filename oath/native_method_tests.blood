@@ -1,0 +1,34 @@
+namespace oath
+
+@timeout(secs: 120)
+test "native method selects only the marked operation from an impl" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let text = "namespace keys
+        struct Shortcut { mods: u32, key: u32 }
+        trait Binding {
+            fn code(s: Self, alt: bool) -> u32
+            fn active(s: Self) -> bool
+        }
+        impl Binding for Shortcut {
+            @oath fn code(s: Shortcut, alt: bool) -> u32 { if alt { s.mods } else { s.key } }
+            fn active(s: Shortcut) -> bool { s.mods != 0 }
+        }
+        fn other(k: u32) -> u32 { k + 1 }"
+    let name = "keys.Shortcut.code"
+    let p = boundary_program(text,name)?
+    let q = boundary_program(text.replace("if alt { s.mods } else { s.key }","if !alt { return s.key }; s.mods"),name)?
+    let a = boundary_receipt(p,q,"method")?
+    assert p.sources.len() == 1 && p.module.functions.len() == 1 && p.target == name
+    assert p.sources[0].text.contains("@oath fn code") && !p.sources[0].text.contains("active")
+    let dir = blood.drive_core.scratch_work_dir("method-markers")?
+    defer { std.os.remove_all(dir) ?? () }
+    let tool = test_compiler(dir)?
+    for unmarked in ["keys.Shortcut.active","keys.other"] {
+        assert (try tool.native_selected(text,dir,unmarked,.Typed)) is .Err
+    }
+    let sibling = text.replace("s.mods != 0","s.key == 0").replace("k + 1","k - 1")
+    let changed = boundary_program(sibling,name)?
+    assert changed.bir == p.bir && changed.sources[0].text == p.sources[0].text
+    refuse_boundary(p,boundary_program(text.replace("if alt","if !alt"),name)?,a)?
+}
