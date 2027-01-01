@@ -36,9 +36,9 @@ const GUARDED_OATH: str = "cf41551b1372925bf366a60aa5f76fd9daf0642292f6b295a571f
 const PRIME_FULL: str = "50f2ff71d46ba4babba4d3de760abe4215d2a88dea2b18613197bac6ebc23430"
 const PRIME_MILLION: str = "78745bfe9442c28e1417a9d7f6e57cd5b08ee91e1b125de6bc498030ec08343b"
 const DOUBLE_CLAIM: str = "ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3"
-const LOWER: str = "5d5303db771ba803f3838d6caf732a8b542292f74e4b81808c5a531a2ca32d8a"
-const UPPER: str = "ccdd741c5fe3bc8eb9502088804d674dee189f2bcc99dec465a17ef1e39d7577"
-const FIRST_DIFF: str = "a5df3ecd1c829b67dc0471a4427461602297671c116db162a6e53caca0abc10a"
+const LOWER: str = "e2f97561d8973c6952f9a20692ecd5ca0c33c71eb5010f6ee27210aa027b186a"
+const UPPER: str = "ca544049c2e974f3fc559341e556e00c30a035a77e95c250be79cf557eac3fc0"
+const FIRST_DIFF: str = "c001adb20b1ff99760ffd1dd9e62c77f3f16b05cb16c5654c4ddcca2c663dabe"
 
 enum Recipe {
     Prove { proof: str, callee: str }
@@ -252,7 +252,7 @@ priv fn linked_sums(root: str) -> str needs { std.sys.Fs } fails { std.sys.IoErr
     }
     for file in paths {
         let path = "proofs/$file"
-        let bytes = std.sys.Fs.read_regular_bounded("$root/$path",524288)?
+        let bytes = std.sys.Fs.read_regular_bounded("$root/$path",4194304)?
         let hash = std.enc.hex_str(std.crypto.sha256(bytes.view_of()))
         sums = "$sums$hash  $path\n"
     }
@@ -737,7 +737,7 @@ bloath build . -o checked --require-translation x86_64 \"$$native_pin\" \"$$nati
 ## Run `oath-replay` offline
 
 ```sh
-env -i PATH=/nonexistent bin/oath-replay --dag proofs/combined.oks proofs/combined.okp
+env -i PATH=/nonexistent bin/oath-replay --compact proofs/combined.pin proofs/combined.okp
 env -i PATH=/nonexistent bin/oath-replay --ocv failure.ocv failure.bir \\
   --entry oath_input:PKG.FN --platform x86_64-unknown-linux-gnu \\
   --binding \"$$subject\" --point '[0]' --contract

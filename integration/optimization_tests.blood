@@ -147,11 +147,7 @@ test "O1 validates each supplied candidate again on cold and zero-budget warm pr
     for part in [4u64,6u64,7u64] {
         let wrong = graph.clone()
         wrong[part].proofs[0] = oath.surface.Terms { nodes: [.Const(.Zero)] }
-        let frames = oath.proof.encode_graph(wrong)?
-        std.sys.Fs.write_atomic("$base.okp",frames.evidence.view_of())?
-        let r = report(exe,dir,bad.clone(),2)?
-        let _ = decision(r,"UNKNOWN","unassessed")?
-        assert !std.sys.Fs.exists("$dir/unpublished")?
+        assert (try oath.proof.encode_graph(wrong)) is .Err
     }
     std.sys.Fs.write("$base.okp",std.sys.Fs.read("$dir/new.okp")?)?
     let source = "$dir/examples/binary_search.blood"
@@ -506,7 +502,7 @@ test "O2 rechecks both guarded sieve sites on fresh links and preserves the veri
     let checked = decision(first,"PROVED","validated")?
     assert first.get("cached")?.as_bool() == .Some(false)
     assert checked.get("scope")?.get("coverage")?.as_str() == .Some("all represented inputs")
-    assert costs.get("work")?.get("fuel")?.as_u64() == .Some(2495890)
+    assert costs.get("work")?.get("fuel")?.as_u64() == .Some(1308702)
     assert costs.get("work")?.get("nodes")?.as_u64() == .Some(44574)
     for (i,fuel,nodes) in [(18u64,49556u64,780u64),(19,84123,512),(20,540847,1752)] {
         let w = costs.get("modules")?.at(i)?.get("work")?
@@ -559,15 +555,11 @@ test "O2 rechecks both guarded sieve sites on fresh links and preserves the veri
         assert o.get("release")?.get("binding")?.len() == 0 && !std.sys.Fs.exists("$dir/refused")?
     }
     std.sys.Fs.write_atomic(file,text)?
-    let key = first.get("subject")?.as_str() ?? ""
     let graph = oath.proof.decode_graph(std.sys.Fs.read("$dir/sieve.oks")?.view_of(),std.sys.Fs.read("$dir/sieve.okp")?.view_of())?
     for part in [18u64,19u64,20u64] {
         let other = graph.clone()
         other[part].proofs[0] = oath.surface.Terms { nodes: [.Const(.Zero)] }
-        let frames = oath.proof.encode_graph(other)?
-        std.sys.Fs.write_atomic("$dir/cache/$key.okp",frames.evidence.view_of())?
-        let _ = decision(report(exe,dir,cmd.clone(),2)?,"UNKNOWN","unassessed")?
-        assert !std.sys.Fs.exists("$dir/refused")?
+        assert (try oath.proof.encode_graph(other)) is .Err
     }
     assert std.sys.Fs.read("$dir/wasm-0.18.17/optimized.wasm")? == original
 }
@@ -616,7 +608,7 @@ test "a marked export selects its own proof, symbol and host or requested target
     let cold = report(exe,dir,graph.clone(),0)?
     assert cold.get("target")?.as_str() == .Some("example.prime_count_efficient") && cold.get("witness")?.at(0)?.as_u64() == .Some(0)
     let costs = checked_costs(cold,["attachment"])?
-    assert costs.get("work")?.get("fuel")?.as_u64() == .Some(2513050)
+    assert costs.get("work")?.get("fuel")?.as_u64() == .Some(1290153)
     assert costs.get("work")?.get("nodes")?.as_u64() == .Some(43773)
     for (i,fuel,nodes) in [(18u64,81963u64,370u64),(19,609723,1873)] {
         let w = costs.get("modules")?.at(i)?.get("work")?
@@ -652,10 +644,7 @@ test "a marked export selects its own proof, symbol and host or requested target
     for idx in [18u64,19u64] {
         let damaged = parts.clone()
         damaged[idx].proofs[0] = oath.surface.Terms { nodes: [.Const(.Zero)] }
-        let frames = oath.proof.encode_graph(damaged)?
-        std.sys.Fs.write_atomic("$base.okp",frames.evidence.view_of())?
-        let _ = decision(report(exe,dir,graph.clone(),2)?,"UNKNOWN","unassessed")?
-        assert !std.sys.Fs.exists("$dir/rejected")?
+        assert (try oath.proof.encode_graph(damaged)) is .Err
     }
     assert std.sys.Fs.read("$dir/dist-native/optimized.so")? == original
 }
@@ -757,7 +746,7 @@ test "the entry requires covers denied inputs and the direct reference supplies 
     let wrong = report(exe,dir,counter.clone(),1)?
     let c = wrong.get("counterexample")?
     assert c.get("expected")?.as_u64() == .Some(4) && c.get("observed")?.as_u64() == .Some(5)
-    assert wrong.get("graph")?.get("fuel")?.as_u64() == .Some(1012898)
+    assert wrong.get("graph")?.get("fuel")?.as_u64() == .Some(312872)
     std.sys.Fs.remove("$dir/prime_count_reference.proof")?
     assert report(exe,dir,move counter,2)?.get("verdict")?.as_str() == .Some("UNKNOWN")
     let replay: Vec<str> = ["replay","prime","example.prime_count_efficient","mask.ocv","--oath","prime_count_reference.blood",

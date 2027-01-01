@@ -145,11 +145,11 @@ test "a separately approved oath governs source, explicit and zero-budget replay
     for key in ["verdict","subject","oath_hash","evidence_id","graph"] {
         assert modern.get(key)? == fresh.get(key)?
     }
-    assert fresh.get("graph")?.get("fuel")?.as_u64() == .Some(301762u64)
+    assert fresh.get("graph")?.get("fuel")?.as_u64() == .Some(99500u64)
     for field in ["oath_hash","implementation","subject","witness"] { assert fresh.get(field)? == goals.get(field)? }
     let key = fresh.get("subject")?.as_str() ?? ""
     assert key.len == 64 && fresh.get("evidence_id")?.len() == 64
-    let _ = invoke(exe,dir,["proof","replay","accepted.oks","accepted.okp","--dag"],0)?
+    let _ = invoke(exe,dir,["proof","replay","accepted.oks","accepted.okp"],0)?
     let short = "import spec\nimport bounds\nattach entry := fn(x,h) =>
         rw(input_ok(x,h),sum_ok(x,h),pair(refl,twice_value(x)))
         attach live := let h = within(5,num_le(5,1000000)); pair(h,fst(goal.entry(5,h)))"

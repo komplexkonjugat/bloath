@@ -32,9 +32,9 @@ test "equiv cold and cached CLI relink both files even when their qualified name
     assert both.get("oath_hash")? == fresh.get("oath_hash")? && both.get("evidence_id")? == fresh.get("evidence_id")?
     assert fresh.get("left")?.get("implementation")? != fresh.get("right")?.get("implementation")?
     assert fresh.get("left")?.get("bir")? != fresh.get("right")?.get("bir")?
-    assert fresh.get("graph")?.get("fuel")?.as_u64() == .Some(382775u64)
+    assert fresh.get("graph")?.get("fuel")?.as_u64() == .Some(160464u64)
     assert (fresh.get("goals")?.as_str() ?? "").contains("loops.EqualRuns(")
-    let raw = report(exe,dir,["proof","replay","pair.oks","pair.okp","--dag"],0)?
+    let raw = report(exe,dir,["proof","replay","pair.oks","pair.okp"],0)?
     assert raw.get("verdict")?.as_str() == .Some("REPLAYED")
     let roles = raw.get("theorems")?
     assert (roles.at(roles.len()-1)?.as_str() ?? "").contains("equiv_")

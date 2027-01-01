@@ -32,14 +32,18 @@ test "refute rechecks the exact baseline totality graph before reporting a fresh
     for edit in 0..3 {
         let changed = graph.clone()
         if edit == 0 { changed[last].spec.entries[0].name = "different" }
-        if edit == 1 { changed[last].proofs[0] = oath.surface.Terms { nodes: [.Const(.Zero)] } }
+        if edit == 1 {
+            changed[last].proofs[0] = oath.surface.Terms { nodes: [.Const(.Zero)] }
+            assert (try oath.proof.encode_graph(changed)) is .Err
+            continue
+        }
         let frames = oath.proof.encode_graph(changed)?
         std.sys.Fs.write_atomic("$base.oks",frames.statements.view_of())?
         std.sys.Fs.write_atomic("$base.okp",frames.evidence.view_of())?
         if edit == 2 { break }
         let bad = report(exe,dir,args.clone(),2)?
         let reason = bad.get("reason")?.as_str() ?? ""
-        assert reason.contains(if edit == 0 { "reconstructed reference" } else { "core rejected" })
+        assert reason.contains("reconstructed reference")
     }
     let found = report(exe,dir,move args,1)?
     assert found.get("subject")? != warm.get("subject")? && found.get("graph")? == warm.get("graph")?

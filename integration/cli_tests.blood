@@ -114,7 +114,7 @@ test "prove and replay the example in independent processes" provide { std.sys.S
     assert info.get("blood_version")?.as_str() == .Some("0.0.28")
     assert info.get("blood_revision")?.as_str() == .Some("c3b7430d145ebedb7248e0b92a86780d14c8c211")
     assert info.get("bir_version")?.as_u64() == .Some(33u64)
-    assert info.get("views_base")?.as_str() == .Some("707d5a09ca2173caae40573f6020cdf051a166c70c22ed5179bc1f64eb7f5c7a")
+    assert info.get("views_base")?.as_str() == .Some("097dcae9873f02129bb1c5cafb9a5e10ff2cd70d8d24c4bb01fdd38b39a12579")
     assert invoke(exe, dir, ["-V"], 0)?.stdout.starts_with("bloath $release ")
     let batch = report(exe, dir, ["prove", "--cache", "cache"], 0)?
     assert batch.len() == 3
@@ -124,10 +124,18 @@ test "prove and replay the example in independent processes" provide { std.sys.S
                    "bir_version", "arithmetic_base", "iteration_base", "machine_base", "loops_base", "recursion_base", "views_base"] {
         assert mid.get(field)? == info.get(field)?
     }
-    for (field,stem) in [("arithmetic_base","bridge"),("iteration_base","bridge-scan"),("machine_base","bridge-machine"),
-                         ("loops_base","bridge-loops"),("recursion_base","bridge-recursion")] {
-        let bytes = std.sys.Fs.read("build/bin/$stem.oks")?
-        let digest = std.enc.hex_str(std.crypto.sha256(bytes.view_of()))
+    for (field,stem,size) in [("arithmetic_base","bridge",125u64),("iteration_base","bridge-scan",146u64),
+                              ("machine_base","bridge-machine",202u64),("loops_base","bridge-loops",219u64),
+                              ("recursion_base","bridge-recursion",240u64)] {
+        let pin = std.sys.Fs.read("build/bin/$stem.pin")?
+        let okp = std.sys.Fs.read("build/bin/$stem.okp")?
+        let s = oath.proof.open_graph_certificate(okp.view_of())?
+        assert s.pin.view_of() == pin.view_of()
+        let x = oath.proof.expand_streams(s)?
+        let g = oath.proof.replay_lowered_graph(x.pin.view_of(),x.proof.view_of())?
+        let merged = oath.proof.regroup(g,[size])?
+        let oms = oath.proof.encode_surface_module(merged[0].spec)?
+        let digest = std.enc.hex_str(std.crypto.sha256(oms.view_of()))
         assert info.get(field)?.as_str() == .Some(digest)
         assert batch.at(2)?.get(field)? == info.get(field)?
     }

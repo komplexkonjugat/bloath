@@ -7,7 +7,7 @@ struct Error { reason: str }
 @derive(Copy, std.Json)
 struct Work { nodes: u64, fuel: u64, peak_nodes: u64, oks: u64, okp: u64 }
 @derive(std.Json)
-struct Sample { name: str, mode: str, ocs_sha256: str, work: Work, wall_ns: u64, peak_rss_bytes: u64 }
+struct Sample { name: str, mode: str, oks_sha256: str, work: Work, wall_ns: u64, peak_rss_bytes: u64 }
 
 fn gate(name: str, w: Work) fails { Error } {
     let b = match name {
@@ -148,11 +148,11 @@ priv fn run() needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
     for name in ["midpoint","midpoint_u32","first","index"] {
         let s = "$PROOFS/$name.oks"
         let p = "$PROOFS/$name.okp"
-        let spec = std.sys.Fs.read_regular_bounded(s,524288)?
+        let spec = std.sys.Fs.read_regular_bounded(s,4194304)?
         let digest = std.enc.hex_str(std.crypto.sha256(spec.view_of()))
         let w = regenerate(name,dir,digest)?
         gate(name,w)?
-        if w.oks != spec.len() || w.okp != std.sys.Fs.read_regular_bounded(p,524288)?.len() {
+        if w.oks != spec.len() || w.okp != std.sys.Fs.read_regular_bounded(p,4194304)?.len() {
             fail Error { reason: "$name: file sizes differ" }
         }
         for mode in ["OKS1","source"] {
@@ -174,7 +174,7 @@ priv fn run() needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
             let peaks: Vec<u64> = []
             for _i in 0..7 {
                 let (wall_ns,peak_rss_bytes) = measure(cmd,"$dir/out",expected)?
-                let row = Sample { name: name.clone(), mode: mode.clone(), ocs_sha256: digest.clone(),
+                let row = Sample { name: name.clone(), mode: mode.clone(), oks_sha256: digest.clone(),
                     work: w, wall_ns, peak_rss_bytes }
                 raw = "$raw${std.json.encode(row)}\n"
                 times.push(wall_ns)

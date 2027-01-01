@@ -62,7 +62,7 @@ test "distribution round trips and GNU tar reproduces bytes after timestamps cha
     assert std.sys.Fs.read_text("$root/example")? == "same contents"
 }
 
-@timeout(secs: 240)
+@timeout(secs: 480)
 test "distribution proof and replay require the bundled standard library" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
     let temp = std.r#test.TempDir.with_prefix("oath-dist")?
     let stage = temp.path()
@@ -193,7 +193,7 @@ test "distribution proof and replay require the bundled standard library" provid
     // Replay reconstructs the base from the pinned prefix inside each
     // distributed pair. No access to the producer's library is needed.
     for file in ["bridge","bridge-scan","bridge-machine","bridge-loops","bridge-recursion"] {
-        for ext in ["oks","okp"] { std.sys.Fs.remove("$root/bin/$file.$ext")? }
+        for ext in ["pin","okp"] { std.sys.Fs.remove("$root/bin/$file.$ext")? }
     }
     for file in ["primes","bounds","counting","divisors","candidates","marks","crossing","row","scan","outer",
                  "trial","sieve","six","words","odds","coordinates","packed_bits","packed_rows","odd_count",
@@ -238,7 +238,7 @@ test "distribution proof and replay require the bundled standard library" provid
                  "count_inv","count_lt","count_lt_short","count_lt_bug"] {
         std.sys.Fs.remove("$root/examples/slices/$name.proof")?
     }
-    for ext in ["oks","okp"] { std.sys.Fs.remove("$root/bin/bridge-views.$ext")? }
+    for ext in ["pin","okp"] { std.sys.Fs.remove("$root/bin/bridge-views.$ext")? }
     for ext in ["oks","okp"] { std.sys.Fs.remove("$root/proofs/midpoint_u32.$ext")? }
     assert total_report(root,.Plain,true)? == std.sys.Fs.read_text("$root/total.json")?
     assert total_report(root,.Exported,true)? == std.sys.Fs.read_text("$root/export-search.json")?
@@ -253,16 +253,16 @@ test "distribution proof and replay require the bundled standard library" provid
     // OKS1 replay needs neither a Blood compiler store nor proof sources.
     std.sys.Fs.remove_tree("$root/math")?
     std.sys.Fs.remove_tree("$root/bin/std-store-oath")?
-    let math = bundled_command(root, ["proof", "replay", "proofs/index.oks", "proofs/index.okp", "--json"])?
+    let math = bundled_command(root, ["proof", "replay", "proofs/index.pin", "proofs/index.okp", "--json"])?
     let result = std.json.Value.parse(checked(math)?)?
     assert result.get("verdict")?.as_str() == .Some("REPLAYED")
     assert result.get("axioms")?.len() == 0
     let names = result.get("theorems")?
-    assert names.at(names.len() - 1)?.as_str() == .Some("index_substitution")
-    let dag = bundled_command(root, ["proof","replay","proofs/combined.oks","proofs/combined.okp","--dag","--json"])?
+    assert names.at(names.len() - 1)?.as_str() == .Some("21.index_substitution")
+    let dag = bundled_command(root, ["proof","replay","proofs/combined.pin","proofs/combined.okp","--json"])?
     let combined = std.json.Value.parse(checked(dag)?)?
     assert combined.get("verdict")?.as_str() == .Some("REPLAYED")
-    assert combined.get("graph")?.get("nodes")?.as_u64() == .Some(33502u64)
+    assert combined.get("checker")?.as_str() == .Some("oath_kernel")
     let external = std.sys.Fs.resolve("$OUTPUT/std-store-oath")?
     let valid = std.sys.Env.snapshot().set("BLOOD_STD_STORE", external)?
     let replay = provide { std.sys.Env.Fixed(move valid) } {

@@ -42,7 +42,7 @@ test "mathematics checks and replays against source and standalone statements" p
     assert err.get("file")?.as_str() == .Some("damaged.okp")
     let other = std.sys.Fs.resolve("math/paths.proof")?
     let mismatch = invoke(exe,dir,["proof","replay",other,"b.okp"],1)?
-    assert mismatch.stdout.contains("different statements or definitions")
+    assert mismatch.stdout.contains("invalid proof graph declaration subject")
 }
 
 @timeout(secs: 120)
@@ -51,22 +51,18 @@ test "imports end at file boundaries even when replay skips theorem bodies" prov
     let temp = std.r#test.TempDir.with_prefix("oath-import")?
     let dir = temp.path()
     defer std.r#test.TempDir.close_quiet(move temp)
-    std.sys.Fs.write_atomic("$dir/good.proof","theorem first -> 0 == 0 { refl } theorem last -> 1 == 1 { refl }")?
-    let _ = invoke(exe,dir,["proof","certify","good.proof","--out","good.okp"],0)?
-    std.sys.Fs.write_atomic("$dir/root.proof","import left\nimport middle\nimport right\ntheorem last -> 1 == 1;")?
+    std.sys.Fs.write_atomic("$dir/left.proof","theorem first -> 0 == 0 { refl }")?
+    std.sys.Fs.write_atomic("$dir/root.proof","import left\ntheorem last -> 1 == 1 { refl }")?
+    let _ = invoke(exe,dir,["proof","certify","root.proof","--out","good.okp"],0)?
     std.sys.Fs.write_atomic("$dir/left.proof","theorem first -> 0 == 0 {")?
-    std.sys.Fs.write_atomic("$dir/middle.proof","theorem required -> 0 == 1;")?
-    std.sys.Fs.write_atomic("$dir/right.proof","}")?
+    std.sys.Fs.write_atomic("$dir/root.proof","import left\ntheorem last -> 1 == 1;")?
     let err = report(exe,dir,["proof","replay","root.proof","good.okp"],1)?.get("diagnostic")?
     assert err.get("code")?.as_str() == .Some("syntax")
     assert err.get("file")?.as_str() == .Some("$dir/left.proof")
     std.sys.Fs.write_atomic("$dir/left.proof","theorem first -> 0 == 0;")?
-    std.sys.Fs.write_atomic("$dir/right.proof","// nothing here")?
-    let _ = invoke(exe,dir,["proof","replay","root.proof","good.okp"],1)?
-    std.sys.Fs.write_atomic("$dir/middle.proof","// empty")?
     let _ = invoke(exe,dir,["proof","replay","root.proof","good.okp"],0)?
     let _ = invoke(exe,dir,["proof","check","root.proof"],1)?
-    std.sys.Fs.write_atomic("$dir/left.proof","import root")?
+    std.sys.Fs.write_atomic("$dir/left.proof","import root\ntheorem first -> 0 == 0;")?
     let cycle = invoke(exe,dir,["proof","check","root.proof"],2)?
     assert cycle.stdout.contains("circular proof import")
 }
@@ -131,14 +127,17 @@ test "duplicate and diamond imports share definitions and retain UTF-8 error loc
     let dir = temp.path()
     defer std.r#test.TempDir.close_quiet(move temp)
     std.sys.Fs.write_atomic("$dir/base.proof","// 自然数\ndef number -> Nat { 1 }")?
-    std.sys.Fs.write_atomic("$dir/a.proof","import base\nimport base\ndef left -> Nat { number }")?
+    std.sys.Fs.write_atomic("$dir/a.proof","import base\ndef left -> Nat { number }")?
     std.sys.Fs.write_atomic("$dir/b.proof","import base\ndef right -> Nat { number }")?
-    let root = "import a\nimport b\nimport a\ntheorem agree -> left == right { refl }"
+    let root = "import a\nimport b\ntheorem agree -> left == right { refl }"
     std.sys.Fs.write_atomic("$dir/root.proof",root)?
     let ok = report(exe,dir,["proof","check","root.proof"],0)?
     assert ok.get("declarations")?.as_u64() == .Some(4u64)
     let _ = invoke(exe,dir,["proof","certify","root.proof","--out","ok.okp"],0)?
     let _ = invoke(exe,dir,["proof","replay","root.proof","ok.okp"],0)?
+    std.sys.Fs.write_atomic("$dir/a.proof","import base\nimport base\ndef left -> Nat { number }")?
+    let dup = report(exe,dir,["proof","check","root.proof"],2)?.get("diagnostic")?
+    assert (dup.get("message")?.as_str() ?? "").contains("duplicate direct import")
     std.sys.Fs.write_atomic("$dir/a.proof","// π\r\nimport base\r\n\r\ndef left -> Nat { λ }")?
     let bad = report(exe,dir,["proof","check","root.proof"],1)?.get("diagnostic")?
     assert bad.get("file")?.as_str() == .Some("$dir/a.proof")

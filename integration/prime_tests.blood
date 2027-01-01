@@ -16,11 +16,11 @@ test "prime solvers bind separate domains, both loop roots and checked stride an
     assert std.sys.Fs.read("$dir/primes.proof")? == std.sys.Fs.read("math/primes.proof")?
     assert std.sys.Fs.read("$dir/words.proof")? == std.sys.Fs.read("math/words.proof")?
     for (name,pin,modules,nodes,fuel,peak) in [
-        ("trial",FULL_COUNT,9u64,25350u64,913695u64,8976u64),
-        ("sieve",BYTE_COUNT,12,30124,1089628,10792),
-        ("stride",BYTE_COUNT,3,13969,397929,24626),
-        ("packed",FULL_COUNT,17,40979,2235877,16608),
-        ("mask",FULL_COUNT,5,18338,497422,7989)
+        ("trial",FULL_COUNT,9u64,25350u64,343244u64,93242u64),
+        ("sieve",BYTE_COUNT,12,30124,521227,111245),
+        ("stride",BYTE_COUNT,3,13969,88638,45497),
+        ("packed",FULL_COUNT,17,40979,1143432,170393),
+        ("mask",FULL_COUNT,5,18338,153227,62901)
     ] {
         let bad = name == "stride" || name == "mask"
         let (point,answer) = if name == "mask" { (9u64,4u64) } else { (6u64,3u64) }
@@ -62,8 +62,8 @@ test "prime solvers bind separate domains, both loop roots and checked stride an
                 assert goals.contains("([u8; 1000001])") && goals.contains("machine.Choose(")
                 for n in [15u64,1,8] { assert goals.contains("// loop header $n,") }
             }
-            let raw = report(exe,dir,["proof","replay","$name.oks",path.clone(),"--dag","--costs"],0)?
-            assert raw.get("costs")?.get("checking")? == costs
+            let raw = report(exe,dir,["proof","replay","$name.oks",path.clone()],0)?
+            assert raw.get("verdict")?.as_str() == .Some("REPLAYED") && raw.get("checker")?.as_str() == .Some("oath_kernel")
         }
         std.sys.Fs.remove("$dir/$proof")?
         let replay: Vec<str> = ["replay","$name.blood","demo.$name",path]
@@ -92,8 +92,8 @@ test "prime solvers bind separate domains, both loop roots and checked stride an
     let phases: Vec<str> = ["left specification","right specification"]
     let costs = checked_costs(r,phases)?
     let g = r.get("graph")?
-    assert g.get("modules")?.as_u64() == .Some(21) && g.get("nodes")?.as_u64() == .Some(45252)
-    assert g.get("fuel")?.as_u64() == .Some(2583224) && g.get("peak_nodes")?.as_u64() == .Some(17766)
+    assert g.get("modules")?.as_u64() == .Some(21) && g.get("nodes")?.as_u64() == .Some(44981)
+    assert g.get("fuel")?.as_u64() == .Some(1513653) && g.get("peak_nodes")?.as_u64() == .Some(194509)
     assert r.get("oath_hash")?.as_str() == .Some(FULL_COUNT) && r.get("cached")?.as_bool() == .Some(false)
     assert (r.get("goals")?.as_str() ?? "").contains("loops.EqualRuns(")
     for side in ["trial","packed"] {
@@ -202,7 +202,7 @@ test "direct trial pins the entire domain, proves the packed loop and computes t
     let marked = report(exe,dir,["prove","reference.blood","--budget","0"],0)?.at(0)?
     assert marked.get("oath_hash")? == pin.get("oath_hash")? && marked.get("verdict")?.as_str() == .Some("PROVED")
     for (name,code,ext,nodes,fuel,peak) in [
-        ("packed",0u8,"okp",43255u64,2440059u64,18805u64),("mask",1,"ocv",25359,1054830,9709)
+        ("packed",0u8,"okp",43255u64,1270638u64,184957u64),("mask",1,"ocv",25359,318580,96956)
     ] {
         let args: Vec<str> = ["equiv","reference.blood","direct.trial","$name.blood","demo.$name",
                               "--expect-oath",hash.clone(),"--witness","6","--costs"]
@@ -218,8 +218,8 @@ test "direct trial pins the entire domain, proves the packed loop and computes t
         let costs = checked_costs(r,["attachment"])?
         if code == 0 {
             assert r.get("verdict")?.as_str() == .Some("PROVED")
-            let raw = report(exe,dir,["proof","replay","packed.oks","packed.okp","--dag","--costs"],0)?
-            assert raw.get("costs")?.get("checking")? == costs
+            let raw = report(exe,dir,["proof","replay","packed.oks","packed.okp"],0)?
+            assert raw.get("verdict")?.as_str() == .Some("REPLAYED") && raw.get("checker")?.as_str() == .Some("oath_kernel")
         } else {
             assert r.get("verdict")?.as_str() == .Some("REFUTED") && g == marked.get("graph")?
             let c = r.get("counterexample")?

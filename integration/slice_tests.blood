@@ -101,15 +101,15 @@ test "binary search reuses the scalar proof and checks both caller substitutions
     assert (missing.get("reason")?.as_str() ?? "").contains("scalar proof search budget exhausted")
     for c in bootstrap.search_cases() {
         let (nodes,fuel) = match c.name {
-            "lower" => (42451u64,1340937u64)
-            "upper" => (42451u64,1336419u64)
-            "lower_alt" => (42275u64,1334933u64)
-            "upper_alt" => (42275u64,1330415u64)
-            "lower_swap" => (44159u64,1387621u64)
-            "upper_swap" => (44159u64,1383103u64)
-            "tie" => (34334u64,880014u64)
-            "bounds" => (34279u64,876450u64)
-            "adjacent" => (34289u64,878681u64)
+            "lower" => (42417u64,551705u64)
+            "upper" => (42417u64,551615u64)
+            "lower_alt" => (42275u64,549408u64)
+            "upper_alt" => (42275u64,549340u64)
+            "lower_swap" => (44121u64,609674u64)
+            "upper_swap" => (44121u64,609596u64)
+            "tie" => (34334u64,341035u64)
+            "bounds" => (34279u64,339795u64)
+            "adjacent" => (34289u64,339819u64)
             _ => { assert false; return }
         }
         let r = slice_replay(exe,dir,c)?
@@ -199,9 +199,9 @@ test "first difference binds both views on positive, negative and cached replay"
     assert good.get("structured")? == bad.get("structured")?
     assert good.get("structured")?.get("inputs")? == std.json.Value.parse("[\"[u32]\",\"[u32]\"]")?
     assert good.get("structured")?.get("values")? == std.json.Value.parse("[[1,3],[1,2]]")?
-    assert good.get("graph")?.get("fuel")?.as_u64() == .Some(1045589u64)
+    assert good.get("graph")?.get("fuel")?.as_u64() == .Some(382960u64)
     assert good.get("graph")?.get("nodes")?.as_u64() == .Some(37096u64)
-    assert bad.get("graph")?.get("fuel")?.as_u64() == .Some(884700u64)
+    assert bad.get("graph")?.get("fuel")?.as_u64() == .Some(341165u64)
     assert bad.get("graph")?.get("nodes")?.as_u64() == .Some(34354u64)
     let fault = bad.get("counterexample")?
     assert fault.get("kind")?.as_str() == .Some("mismatch")

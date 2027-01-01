@@ -1,7 +1,7 @@
 namespace integration
 
 // Keep the policy independent of the manifest and both implementations.
-priv const COUNT_LT: str = "cc04f940b0e87f9d2578962b0c13e5157ead280836235a5e8912e34d66d271d8"
+priv const COUNT_LT: str = "7a8258e0a9b111db0fd5d595e34868de49f19aafd1c4086604ad71e54cccf402"
 
 priv fn goal_cost(r: std.json.Value) -> std.json.Value fails { std.NotFound } {
     let ms = r.get("costs")?.get("elaboration")?.at(1)?.get("modules")?
@@ -23,9 +23,9 @@ test "paired slice attachments reduce authoring and elaboration work with identi
     let s = "examples/slices"
     let _ = invoke(exe,dir,["prove","examples","example.midpoint_u32","--out","mid.okp"],0)?
     for (name,target,hash,fuel,nodes) in [
-        ("lower","example.binary_search",bootstrap.LOWER,1221641u64,41519u64),
-        ("first_diff","example.first_diff",bootstrap.FIRST_DIFF,1045589,37096),
-        ("count_lt","audit.count_lt",COUNT_LT,1108274,36782)
+        ("lower","example.binary_search",bootstrap.LOWER,533219u64,41485u64),
+        ("first_diff","example.first_diff",bootstrap.FIRST_DIFF,382960,37096),
+        ("count_lt","audit.count_lt",COUNT_LT,400628,36782)
     ] {
         let file = if name == "count_lt" { "$s/count_lt.blood" } else { "examples" }
         let flags: Vec<str> = ["--oath","$s/$name.oath","--expect-oath",hash.clone(),"--costs"]
@@ -52,7 +52,7 @@ test "paired slice attachments reduce authoring and elaboration work with identi
         assert checked == checked_costs(b,["specification","attachment"])?
         let w = checked.get("work")?
         assert w.get("fuel")?.as_u64() == .Some(fuel) && w.get("nodes")?.as_u64() == .Some(nodes)
-        assert w.get("fuel_remaining")?.as_u64() == .Some(oath.surface.GRAPH_FUEL-fuel)
+        assert w.get("fuel_remaining")?.as_u64() == .Some(oath_kernel.WORK_CAP-fuel)
         for key in ["fuel","conversion_fuel"] {
             let before = goal_cost(a)?.get(key)?.as_u64() ?? 0
             let after = goal_cost(b)?.get(key)?.as_u64() ?? 0
