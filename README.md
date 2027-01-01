@@ -17,7 +17,7 @@ Bloath brings **proof-backed rewriting**, **proof-directed optimization**, and *
 - **Proof-directed optimization.** Automatic safety proofs authorize the compiler to strip proven-redundant overflow, bounds, and divide-by-zero checks, delivering a **1.50x** geometric mean speedup across 20 real, randomly sampled ecosystem functions (up to **33.65x**) while leaving unmarked functions untouched.
 - **Zero trust in the rewrite or the proof.** A **620-line** pure-Blood [Proof Kernel](kernel/core/) (`oath_kernel`, with compact `OKC1`/`OKP1` proof-graph certificates, cross-goal DAG sharing, and structured cuts) checks Bloath's native portable proof certificates standalone [in milliseconds](docs/BENCHMARKS.md), with no solver or Lean needed for proof checking.
 - **Robust verification of the Proof Kernel and verifier.** Separate [Lean 4 soundness proofs](lean/README.md) establish the Proof Kernel's logic, source lowering, and binary translation rules using `{propext, Quot.sound}` only (all 3,726 `nanoda`-checked theorem roots), with core grounding and paper suites cross-checked by six independent proof checkers (`Lean`, `Lean paranoid`, `lean4lean`, `nanoda`, `con-leche`, `con-ron`).
-- **Verified to machine code.** Checks the full chain from Blood source through compiled intermediate representation to final `.wasm` or Linux x86-64 `.so` bytes using the bundled **955 KB pure-Blood `bloath-e2ev`** validator (zero Lean at runtime): validates LLVM `-O3` output automatically and falls back to a structurally certified emitter when LLVM applies an unvalidated transform, with optional `bloath-lean` (`oath-replay`) available for independent Lean cross-checking.
+- **Verified to machine code.** Checks the full chain from Blood source through compiled intermediate representation to final `.wasm` or Linux x86-64 `.so` bytes using the bundled **965 KB pure-Blood `bloath-e2ev`** validator (zero Lean at runtime): validates LLVM `-O3` output automatically and falls back to a structurally certified emitter when LLVM applies an unvalidated transform, with optional `bloath-lean` (`oath-replay`) available for independent Lean cross-checking.
 
 ## A worked example
 
@@ -27,7 +27,7 @@ Bloath brings **proof-backed rewriting**, **proof-directed optimization**, and *
 
 We start from a real function in [adonm/bloodgate](https://github.com/adonm/bloodgate/blob/38ebc8b/cache_store.blood#L37-L45) (Apache-2.0): Protobuf LEB128 varint encoded length.
 
-It's implementation is intuitive, easy to read and reason about for both humans and agents, but not as efficient as it could be.
+Its implementation is intuitive, easy to read and reason about for both humans and agents, but not as efficient as it could be.
 
 Then just slap an `@oath` on the function:
 
