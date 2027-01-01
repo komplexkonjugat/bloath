@@ -5,7 +5,6 @@ namespace oath
 
 struct NativeInputs {
     spec: blood.emit.NativeLinkSpec
-    objects: Vec<str> = []
     link: blood.Hash
 }
 
@@ -39,18 +38,7 @@ fn Project.native_inputs(pr: Project, move spec: blood.emit.NativeLinkSpec)
     -> NativeInputs needs { std.os.Libc } fails { Problem }
 {
     let link = pr.link_inputs(spec)?
-    let objects: Vec<str> = []
-    if spec.c_sources.len() != 0 {
-        let plan = pr.native_plan(spec)
-        let disk = blood.drive_core.system_disk()
-        let (jobs,_) = blood.emit.native_jobs_with_stats(plan,mut disk,true)
-            ?? fail Problem { why: "cannot identify package C sources and headers" }
-        for job in jobs {
-            if job.force || job.uncertain { fail Problem { why: "cannot establish native inputs for ${job.src}" } }
-            objects.push(job.obj.clone())
-        }
-    }
-    NativeInputs { spec, objects, link }
+    NativeInputs { spec, link }
 }
 
 priv fn disjoint(dest: Option<std.sys.FileId>, path: str) needs { std.sys.Fs } fails { Problem } {
@@ -96,7 +84,7 @@ fn NativeInputs.compilations(native: NativeInputs, pr: Project, compiled: Vec<st
     let disk = blood.drive_core.system_disk()
     let proof = blood.emit.prove_native_inputs(native.spec,pr.purpose,pr.kind,pr.target.triple(),
                                                pr.work,pr.cc_path,pr.cc,mut disk) ?? fail bad
-    if compiled != native.objects || proof.jobs.len() != compiled.len() { fail bad }
+    if proof.jobs.len() != compiled.len() { fail bad }
     for i in 0..compiled.len() {
         if proof.jobs[i].obj != compiled[i] { fail bad }
     }
@@ -106,7 +94,7 @@ fn NativeInputs.compilations(native: NativeInputs, pr: Project, compiled: Vec<st
 priv fn NativeInputs.confirm(native: NativeInputs, pr: Project, compiled: Vec<str>, dest: Option<std.sys.FileId>)
     needs { std.os.Libc, std.sys.Env, std.sys.Fs } fails { Problem }
 {
-    if pr.link_inputs(native.spec)? != native.link || compiled != native.objects {
+    if pr.link_inputs(native.spec)? != native.link {
         fail Problem { why: "native inputs changed during build" }
     }
     pr.check_tools(dest,native.spec)?
@@ -242,7 +230,7 @@ priv fn Objects.confirm(objects: Objects, pr: Project) needs { std.sys.Fs } fail
 }
 
 priv fn Project.link_image(pr: Project, tmp: str, objects: Objects, native: NativeInputs, symbols: Option<Vec<str>>)
-    -> blood.emit.OutputReceipt needs { std.os.Libc } fails { Problem }
+    -> (blood.emit.OutputReceipt, Vec<str>) needs { std.os.Libc } fails { Problem }
 {
     defer blood.drive_core.link_unlink_publish_lock(tmp)
     let plan = blood.drive_core.LinkPlan { objects: objects.files.clone(), out_path: tmp.clone(),
@@ -258,16 +246,16 @@ priv fn Project.link_image(pr: Project, tmp: str, objects: Objects, native: Nati
     }
     let bad = Problem { why: "incomplete link or unexpected output companions" }
     let image = output ?? fail bad
-    if compiled != native.objects || receipt.bin_path != tmp ||
+    if receipt.bin_path != tmp ||
        receipt.objects != objects.files.len()+compiled.len()+native.spec.inputs.native_objs.len() ||
        image.companions.len() != 0 || image.primary.path != tmp { fail bad }
-    image
+    (image, compiled)
 }
 
-fn CompiledProject.confirm(c: CompiledProject, pr: Project, id: Option<std.sys.FileId>)
+fn CompiledProject.confirm(c: CompiledProject, pr: Project, id: Option<std.sys.FileId>, compiled: Vec<str>)
     needs { std.os.Libc, std.sys.Env, std.sys.Fs } fails { Problem }
 {
-    c.native.confirm(pr,c.native.objects,id)?
+    c.native.confirm(pr,compiled,id)?
     for objects in c.builds { objects.confirm(pr)? }
     c.inputs.check_store(id)?
     c.inputs.confirm(pr,id)?
@@ -290,14 +278,18 @@ fn CompiledProject.publish(c: CompiledProject, pr: Project) -> Option<Translatio
     let payload = std.os.DirFd.open_dir_nofollow(dir) ?? fail bad
     defer std.os.DirFd.close_quiet(move payload)
     let images: Vec<blood.emit.OutputReceipt> = []
+    let compiled: Vec<str> = []
     for i in 0..names.len() {
-        images.push(pr.link_image(stage.payload_path(names[i]),c.builds[i],c.native,c.symbols)?)
+        let (image, built) = pr.link_image(stage.payload_path(names[i]),c.builds[i],c.native,c.symbols)?
+        if i == 0 { compiled = move built }
+        else if built != compiled { fail Problem { why: "native inputs changed during build" } }
+        images.push(move image)
     }
-    c.native.check_headers(pr,c.native.objects)?
+    c.native.check_headers(pr,compiled)?
     let lock = blood.drive_core.link_acquire_publish_lock(d.path) ?? fail Problem { why: "cannot lock ${d.path}" }
     defer std.os.close_quiet(move lock)
     let id = d.confirm(pr.out)?
-    c.confirm(pr,id)?
+    c.confirm(pr,id,compiled)?
     let count = names.len()
     let receipt: Option<TranslationCapture> = .None
     if pr.translation != (c.frozen is .Some) { fail bad }

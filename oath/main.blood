@@ -496,7 +496,7 @@ fn verify_batch(mut tool: Compiler, input: Capture, db: str, opt: Options, targe
     let batch = match (try tool.prepare_batch(input,db,opt,targets)) {
         .Ok(.Linked(value)) => move value
         .Ok(.Open(report,_)) => return [move report]
-        .Err(Problem { why }) => {
+        .Err(Problem { why, .. }) => {
             if input.refusal != "" || targets.len() == 1 || input.single_file && opt.can_inspect() &&
                (why.contains("[load]") || why.contains("[parse]")) {
                 return [Report { file: opt.file.clone(), target: t.name.clone(), reason: why.clone() } for t in targets]

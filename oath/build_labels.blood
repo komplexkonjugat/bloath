@@ -1,0 +1,241 @@
+/// Local nominal label resolver over Blood 0.0.29's public bundle and session APIs.
+/// Matches `compiler/drive/labels/nominal.blood` (`prof_nominal_defs_from_session` and
+/// `prof_nominal_by_key`), which moved to `priv` in Blood 0.0.29.
+namespace oath
+
+priv fn k2_def_row_label(prog: blood.query.ClosedBundle, h: blood.Hash) -> Option<str> {
+    match prog.def_rows.get_cloned(h) {
+        .Some(r) if r.to_u64() < prog.sigs.names.len() && prog.sigs.names[r.to_u64()] != "" =>
+            .Some(blood.ingest.vis_label(prog.sigs.names[r.to_u64()]))
+        _ => .None
+    }
+}
+
+priv fn leaf_of_name(raw: str) -> str {
+    let bytes: [u8] = raw
+    let n = raw.len
+    let lo = match blood.ingest.vis_bytes_split(bytes, 0, n) {
+        .Some((_, colon)) => colon + 1
+        .None => if blood.ingest.vis_is_private(raw) {
+            blood.ingest.PRIV_BINDING_PREFIX.len
+        } else if blood.ingest.vis_is_impl(raw) {
+            blood.ingest.IMPL_BINDING_PREFIX.len
+        } else {
+            0
+        }
+    }
+    if std.bytes.rfind_byte(bytes[lo..n], ':') is .Some(col) && lo + col + 1 < n { lo = lo + col + 1 }
+    if std.bytes.rfind_byte(bytes[lo..n], '.') is .Some(dot) && lo + dot + 1 < n { lo = lo + dot + 1 }
+    raw[lo..n].clone()
+}
+
+priv fn def_leaf(
+    def_by_id: Map<blood_core.DefId, blood_core.DefName>,
+    prog: blood.query.ClosedBundle,
+    subj: blood.DefSubject,
+) -> str {
+    if subj is blood.DefSubject.Definition { hi, lo } {
+        if def_by_id.get_view(blood_core.DefId { hi, lo }) is .Some(n) {
+            return leaf_of_name(n.label)
+        }
+    }
+    match k2_def_row_label(prog, blood.DefSubject.id(subj)) {
+        .Some(s) => leaf_of_name(s)
+        .None => ""
+    }
+}
+
+priv fn push_ty_node_label(
+    mut out: str,
+    def_by_id: Map<blood_core.DefId, blood_core.DefName>,
+    prog: blood.query.ClosedBundle,
+    k: blood.link.CanonInstKey,
+    id: blood.TyId,
+    depth: u64,
+) {
+    if depth >= 3u64 || out.len() >= compiler.GLUE_LABEL_MAX_BYTES { return }
+    let idx = blood.Ordinal.index(id)
+    if idx >= k.types.nodes.len() { return }
+    match k.types.nodes[idx] {
+        blood.TyNode.Unit => out.push("Unit")
+        blood.TyNode.Never => out.push("Never")
+        blood.TyNode.Bool => out.push("bool")
+        blood.TyNode.Str => out.push("Str")
+        blood.TyNode.Int { signed, bits } => out.push("${if signed { "i" } else { "u" }}${bits.to_u64()}")
+        blood.TyNode.Float { bits } => out.push("f${bits.to_u64()}")
+        blood.TyNode.Buf { elem } => { out.push("Buf_"); push_ty_node_label(mut out, def_by_id, prog, k, elem, depth + 1) }
+        blood.TyNode.Slice { elem } => { out.push("Sl_"); push_ty_node_label(mut out, def_by_id, prog, k, elem, depth + 1) }
+        blood.TyNode.View { elem } => { out.push("Vw_"); push_ty_node_label(mut out, def_by_id, prog, k, elem, depth + 1) }
+        blood.TyNode.Mut { elem } => { out.push("Mt_"); push_ty_node_label(mut out, def_by_id, prog, k, elem, depth + 1) }
+        blood.TyNode.Array { len, elem } => { out.push("Arr${len.to_u64()}_"); push_ty_node_label(mut out, def_by_id, prog, k, elem, depth + 1) }
+        blood.TyNode.Tuple { items } => {
+            out.push("Tup${items.len()}")
+            for i in 0..items.len() {
+                if out.len() >= compiler.GLUE_LABEL_MAX_BYTES { break }
+                out.push("_")
+                push_ty_node_label(mut out, def_by_id, prog, k, items[i], depth + 1)
+            }
+        }
+        blood.TyNode.Named { slot, args } => {
+            if slot.slots.len() == 1 && slot.slots[0].to_u64() < k.defs.len() {
+                let leaf = def_leaf(def_by_id, prog, k.defs[slot.slots[0].to_u64()])
+                if leaf.len() > 0 {
+                    out.push(leaf)
+                    for i in 0..args.len() {
+                        if out.len() >= compiler.GLUE_LABEL_MAX_BYTES { break }
+                        out.push("_")
+                        push_ty_node_label(mut out, def_by_id, prog, k, args[i], depth + 1)
+                    }
+                }
+            }
+        }
+        _ => ()
+    }
+}
+
+priv fn canon_key_label(
+    def_by_id: Map<blood_core.DefId, blood_core.DefName>,
+    prog: blood.query.ClosedBundle,
+    k: blood.link.CanonInstKey,
+) -> str {
+    let base = def_leaf(def_by_id, prog, k.def)
+    if base.len() == 0 { return "" }
+    if k.args.len() == 0 { return compiler.sanitize_glue_label(base) }
+    let out = move base
+    for i in 0..k.args.len() {
+        if out.len() >= compiler.GLUE_LABEL_MAX_BYTES { break }
+        out.push("_")
+        push_ty_node_label(mut out, def_by_id, prog, k, k.args[i], 0u64)
+    }
+    compiler.sanitize_glue_label(out)
+}
+
+priv fn nominal_key_layout(nk: blood.link.CanonInstKey) -> blood.link.LayoutId {
+    blood.link.layout_id_content((try blood.link.inst_hash(nk)).ok() ?? blood.link.inst_hash_canonical(nk))
+}
+
+priv fn nominal_defs_from_session(
+    mut cs: blood.query.QuerySession,
+    prog: blood.query.ClosedBundle,
+) -> Map<blood_core.DefId, blood_core.DefName> needs { std.sys.Fs } {
+    let out = Map.new<blood_core.DefId, blood_core.DefName>()
+    if prog.nominal_order.len() == 0 { return out }
+    let seen = Set.new<blood_core.DefId>()
+    let ids: Vec<blood_core.DefId> = []
+    for i in 0..prog.sigs.lineages.len() {
+        if i < prog.sigs.sig_count() && {
+            let sig = prog.sigs.sig_view(i)
+            sig.node is blood.SigNode.Struct || sig.node is blood.SigNode.Enum || sig.node is blood.SigNode.Refined
+        } {
+            if prog.sigs.lineages[i] is blood.DefSubject.Definition { hi, lo } {
+                let id = blood_core.DefId { hi, lo }
+                if seen.insert(id) { ids.push(id) }
+            }
+        }
+    }
+    for nk in prog.nominal_keys {
+        if nk.def is blood.DefSubject.Definition { hi, lo } {
+            let id = blood_core.DefId { hi, lo }
+            if seen.insert(id) { ids.push(id) }
+        }
+        for kd in nk.defs {
+            if kd is blood.DefSubject.Definition { hi, lo } {
+                let id = blood_core.DefId { hi, lo }
+                if seen.insert(id) { ids.push(id) }
+            }
+        }
+    }
+    cs.prefetch_bindings(ids.view_of())
+    for id in ids {
+        if cs.binding(id) is .Some(name) { out.insert(id, name) }
+    }
+    out
+}
+
+priv fn nominal_raw_labels(
+    def_by_id: Map<blood_core.DefId, blood_core.DefName>,
+    prog: blood.query.ClosedBundle,
+) -> Map<blood.link.LayoutId, str> {
+    let want = prog.nominal_order.len()
+    let raw_by_key = Map.with_capacity<blood.link.LayoutId, str>(want)
+    let known_defs = Set.with_capacity<blood.DefSubject>(want)
+    for lh in prog.nominal_order {
+        if prog.def_rows.lookup(blood.link.layout_id_hash(lh)) is .Some(r) {
+            let ru = r.to_u64()
+            if ru < prog.sigs.lineages.len() {
+                let subj = prog.sigs.lineages[ru]
+                let lbl = compiler.sanitize_glue_label(def_leaf(def_by_id, prog, subj))
+                if lbl.len() > 0 {
+                    raw_by_key.insert(lh, lbl)
+                    if blood.link.layout_id_content(blood.DefSubject.id(subj)) == lh {
+                        let _ = known_defs.insert(subj)
+                    }
+                }
+            }
+        }
+    }
+    if raw_by_key.len() >= want { return raw_by_key }
+    for nk in prog.nominal_keys {
+        if raw_by_key.len() >= want { break }
+        if nk.is_plain() && known_defs.contains(nk.def) { continue }
+        let lh = nominal_key_layout(nk)
+        if raw_by_key.contains(lh) || !prog.nominals.contains(lh) { continue }
+        let lbl = canon_key_label(def_by_id, prog, nk)
+        if lbl.len() > 0 { raw_by_key.insert(lh, move lbl) }
+    }
+    if raw_by_key.len() >= want { return raw_by_key }
+    for lh in prog.nominal_order {
+        if raw_by_key.len() >= want { break }
+        let keys: Vec<blood.link.CanonInstKey> = []
+        if prog.def_rows.lookup(blood.link.layout_id_hash(lh)) is .Some(r) {
+            let ru = r.to_u64()
+            if ru < prog.sigs.sig_count() {
+                let sig = prog.sigs.sig_view(ru)
+                match sig.node {
+                    blood.SigNode.Struct { fields, .. } => for f in fields {
+                        let _ = try { blood.link.nominal_field_keys(sig.types, f.ty, ru, prog.sigs, mut keys, 0u32)?; true } catch { blood.Unsupported { .. } => false }
+                    }
+                    blood.SigNode.Enum { variants, .. } => for v in variants {
+                        for f in v.fields {
+                            let _ = try { blood.link.nominal_field_keys(sig.types, f.ty, ru, prog.sigs, mut keys, 0u32)?; true } catch { blood.Unsupported { .. } => false }
+                        }
+                    }
+                    _ => ()
+                }
+            }
+        }
+        for nk in move keys {
+            let at = nominal_key_layout(nk)
+            if !prog.nominals.contains(at) || raw_by_key.contains(at) { continue }
+            let lbl = canon_key_label(def_by_id, prog, nk)
+            if lbl.len() > 0 { raw_by_key.insert(at, move lbl) }
+        }
+    }
+    raw_by_key
+}
+
+fn nominal_labels_by_key(
+    mut cs: blood.query.QuerySession,
+    prog: blood.query.ClosedBundle,
+) -> Map<blood.link.LayoutId, str> needs { std.sys.Fs } fails { blood.Unsupported } {
+    let by_key = Map.with_capacity<blood.link.LayoutId, str>(prog.nominal_order.len())
+    if prog.nominal_order.len() == 0 { return by_key }
+    let def_by_id = nominal_defs_from_session(mut cs, prog)
+    let raw_by_key = nominal_raw_labels(def_by_id, prog)
+    let struct_hashes = blood.link.nominal_structural_hashes(prog.nominals, prog.nominal_order.view_of())?
+    let canon_by_struct = Map.with_capacity<compiler.LayoutHash, str>(prog.nominal_order.len())
+    for lh in prog.nominal_order {
+        let .Some(lbl) = raw_by_key.lookup(lh) else { continue }
+        let .Some(sh) = struct_hashes.lookup(lh) else { continue }
+        let smaller = match canon_by_struct.get_view(sh) {
+            .Some(cur) => compiler.str_less(lbl, cur)
+            .None => true
+        }
+        if smaller { canon_by_struct.insert(sh, lbl) }
+    }
+    for lh in prog.nominal_order {
+        let .Some(sh) = struct_hashes.lookup(lh) else { continue }
+        if canon_by_struct.lookup(sh) is .Some(canon) { by_key.insert(lh, canon) }
+    }
+    by_key
+}

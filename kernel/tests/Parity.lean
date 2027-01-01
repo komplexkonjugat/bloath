@@ -284,7 +284,7 @@ pub fn main() -> u8 needs { std.sys.Fs } {
 }
 "#
 
-/- The hex files contain complete standalone Report links from Blood 0.0.28
+/- The hex files contain complete standalone Report links from Blood 0.0.29
    using the same single-file checkout as the compiler tests. Each extracted
    function has public visibility and namespace hdr or token.
 
@@ -300,7 +300,7 @@ pub fn main() -> u8 needs { std.sys.Fs } {
    varint_loop and varint_mask are the reference and replacement from
    release-examples/ecosystem/varint_len (adonm/bloodgate@38ebc8b,
    cache_store.blood:37). varint_off starts the count at 2. The remaining
-   visit fixtures are complete Blood 0.0.28 links of the entries in
+   visit fixtures are complete Blood 0.0.29 links of the entries in
    examples/{binary_search,first_diff,midpoint,recede}.blood. The Library
    images carry the original helpers and their own slot and call tables. -/
 private def fixture (name : String) : IO ByteArray := do
@@ -331,7 +331,7 @@ private def produce (dir : System.FilePath) : IO Unit := do
     let target := dir / (file.replace "/" "_" |>.replace "_tests" "" |>.append ".blood")
     IO.FS.writeBinFile target (← IO.FS.readBinFile (base / (file ++ ".blood")))
   IO.FS.writeFile (dir / "package.blood")
-    "Package { name: \"oath_kernel_parity\", version: \"0.9.0\", toolchain: \"0.0.28\", caps: [.Fs] }\n"
+    "Package { name: \"oath_kernel_parity\", version: \"0.9.0\", toolchain: \"0.0.29\", caps: [.Fs] }\n"
   IO.FS.writeFile (dir / "main.blood") driver
   let r ← IO.FS.withTempDir fun db => IO.Process.output {
     cmd := "blood",args := #["run","oath_kernel.main"], cwd := some dir,

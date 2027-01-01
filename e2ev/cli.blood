@@ -9,7 +9,7 @@ priv const WEB_INSTALL: str = "wasm32; fresh private memory; LLVM native words, 
 
 priv fn ground_compiler(web: bool) -> str {
     let target = if web { WEB } else { LINUX }
-    "Blood 0.0.28 c3b7430d145ebedb7248e0b92a86780d14c8c211; BIR v33; $target; cdylib; release -O3; no LTO"
+    "Blood 0.0.29 e81cbcb1b714fe58b5f7105029795fb684385674; BIR v33; $target; cdylib; release -O3; no LTO"
 }
 
 struct Delivery {
@@ -153,7 +153,7 @@ priv fn ground_authority(d: Delivery, web: bool) -> BoundWord fails { Refusal } 
         (entry.len() == 2 && index == 0) || (web && entry.len() == 1 && index == 1) ||
         h[7+index].ends_with("/package.blood") { fail bad }
     if index == 1 && h[6] == "safety" {
-        let manifest = "Package { name: \"$package\", toolchain: \"0.0.28\", ffi: Ffi { symbols: [\"${h[3]}\"] } }\n"
+        let manifest = "Package { name: \"$package\", toolchain: \"0.0.29\", ffi: Ffi { symbols: [\"${h[3]}\"] } }\n"
         if d.string("source.0")? != manifest { fail bad }
     }
     let host = d.bytes("original.bir")?

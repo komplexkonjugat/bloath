@@ -1,4 +1,4 @@
-/// Structural rules for the Blood 0.0.28 SysV cdylib wrappers. Runtime
+/// Structural rules for the Blood 0.0.29 SysV cdylib wrappers. Runtime
 /// state is per-thread and idle at entry. The ABI assumes a conforming
 /// loader, libc, sufficient stack and no asynchronous reentry. Bind every
 /// relative call/operand against this object's mappings and relocations.

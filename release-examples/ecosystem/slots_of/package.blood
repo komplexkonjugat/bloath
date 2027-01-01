@@ -1,6 +1,6 @@
 Package {
     name: "example"
-    toolchain: "0.0.28"
+    toolchain: "0.0.29"
     unloaded: ["reference.blood"]
     ffi: Ffi { symbols: ["slots_of"] }
 }

@@ -135,7 +135,7 @@ priv fn install_ground(builds: Vec<GroundBuild>, files: Vec<OptFile>)
         if p.root != pr.root || p.selection != pr.selection || p.manifest != pr.manifest ||
            p.destination.directory != d.directory || p.destination.path != d.path || p.destination.nested != d.nested ||
            p.destination.confirm(p.out)? is .Some { fail bad }
-        b.compiled.confirm(p,.None)?
+        b.compiled.confirm(p,.None,[])?
         b.offer.confirm()?
     }
     for f in files {
