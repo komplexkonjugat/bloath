@@ -147,8 +147,8 @@ fn link_program(prog: blood.query.ClosedBundle, link: blood.query.LinkInputs, si
         if direct.len() != 0 && !direct.contains(hash) { continue }
         let i = prog.unit_by_hash.get_cloned(hash) ?? fail Problem { why: "$target: open callee ${hash.hex()}", missing: .Some(.Callee(hash.hex())) }
         let name = by_id.get_cloned(prog.units[i].id) ?? fail Problem { why: "$target: missing source for callee ${hash.hex()}", missing: .Some(.Callee(hash.hex())) }
-        let item = if method is .Some(marked) {
-            if !opts.typed || i != entry_unit || opts.unit != .Some(prog.units[i].id) {
+        let item = if method is .Some(marked) && i == entry_unit {
+            if !opts.typed || opts.unit != .Some(prog.units[i].id) {
                 fail Problem { why: "unexpected native method unit" }
             }
             marked.describe(sites,name,target)?

@@ -1,0 +1,72 @@
+namespace oath
+
+// navinor/bloodsnap src/macos/keys.blood:carbon_mods, called on the
+// modifier field of settings.Shortcut. Only the marked cone may enter BIR.
+@timeout(secs: 120)
+test "native calls compose linked modifier conversion and resume the caller" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let name = "macos.binding"
+    let helper = MODS.replace("@oath ","")
+    let entry = "struct Shortcut { mods: u32, key: u32 }
+        @oath fn binding(s: Shortcut) -> (u32,u32)"
+    let text = "$helper {
+        let out: u32 = 0
+        if mods & settings.CTRL != 0 { out |= 0x100 }
+        if mods & settings.ALT != 0 { out |= 0x800 }
+        if mods & settings.SHIFT != 0 { out |= 0x200 }
+        if mods & settings.CONTROL != 0 { out |= 0x1000 }
+        out
+    }
+    fn convert(s: Shortcut) -> u32 { carbon_mods(s.mods) }
+    $entry { (convert(s),s.key) }"
+    let p = boundary_program(text,name)?
+    let q = boundary_program("namespace macos
+        $entry { (((s.mods & 6) << 7) | ((s.mods & 1) << 11) | ((s.mods & 8) << 9),s.key) }",name)?
+    assert p.sources.len() == 3 && q.sources.len() == 1
+    let a = boundary_receipt(p,q,"helper")?
+    let sibling = boundary_program("$text
+        fn unused(s: Shortcut) -> u32 { assert false; unused(s) }",name)?
+    assert sibling.key == p.key && sibling.bir == p.bir
+    refuse_boundary(p,boundary_program(text.replace("0x800","0x400"),name)?,a)?
+}
+
+@timeout(secs: 120)
+test "native calls preserve typed failure payloads and handler boundaries" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let name = "keys.register"
+    let header = "namespace keys
+        struct Failed { key: u32 }
+        fn reserve(k: u32, busy: bool) -> u32 fails { Failed } {
+            if busy { fail Failed { key: k } }; k
+        }"
+    let entry = "@oath fn register(key: u32, busy: bool) -> u32 fails { Failed }"
+    let text = "$header $entry { reserve(key,busy)? }"
+    let p = boundary_program(text,name)?
+    let q = boundary_program("$header $entry { if busy { fail Failed { key } }; key }",name)?
+    let a = boundary_receipt(p,q,"helper_fail")?
+    refuse_boundary(p,boundary_program(text.replace("key: k }","key: 0 }"),name)?,a)?
+    refuse_substitution(text,text.replace("Failed","Timeout"),name)?
+    let caught = "$header @oath fn register(key: u32, busy: bool) -> u32 { reserve(key,busy) ?? 0 }"
+    refuse_substitution(caught,caught.replace("Failed","Timeout"),name)?
+}
+
+@timeout(secs: 120)
+test "native calls distinguish outer admission from helper blame" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let name = "keys.active"
+    let text = "namespace keys
+        fn enabled(held: bool) -> bool requires held { held }
+        @oath fn active(held: bool) -> bool requires held ensures { r => r } { enabled(held) }"
+    let p = boundary_program(text,name)?
+    let a = goal_receipt(.Contract(p.clone()),"helper_contract")?
+    for changed in [text.replace("requires held ensures","ensures"),
+                    text.replace("enabled(held)","enabled(!held)"),
+                    text.replace("{ held }","{ assert !held; held }")] {
+        let broken = boundary_program(changed,name)?
+        refuse_goal(.Contract(broken.clone()),a)?
+        refuse_boundary(broken,broken,a)?
+    }
+}

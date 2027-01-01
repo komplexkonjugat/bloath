@@ -22,6 +22,12 @@ priv fn boundary_receipt(reference: Program, candidate: Program, name: str) -> o
     needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Problem }
 {
     let g = NativeGoal.Typed { reference: reference.clone(), candidate: candidate.clone() }
+    goal_receipt(g,name)?
+}
+
+priv fn goal_receipt(g: NativeGoal, name: str) -> oath.declarative.Artifact
+    needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Problem }
+{
     let bad = Problem { why: "native exit proof failed for $name" }
     let result = try { g.check(EXIT_PROOF,.OKC1)? } catch {
         oath.declarative.Diagnostic { message, .. } => {
@@ -40,12 +46,23 @@ priv fn boundary_receipt(reference: Program, candidate: Program, name: str) -> o
     let broken = a.clone()
     broken.evidence[broken.evidence.len()-33] ^= 1
     if g.replay(broken,.OKC1) != .Unknown { fail bad }
+    let standard = g.check(EXIT_PROOF,.OKP1) ?? fail bad
+    let .Proved(full) = standard.verdict else { fail bad }
+    if full.statements != a.statements || !(g.replay(full,.OKP1) is .Proved) { fail bad }
     if std.sys.Env.var("OATH_NATIVE_OUT") is .Some(dir) {
         std.sys.Fs.write_atomic("$dir/$name.oks",a.statements.view_of()) ?? fail bad
+        std.sys.Fs.write_atomic("$dir/$name.okp",full.evidence.view_of()) ?? fail bad
         std.sys.Fs.write_atomic("$dir/$name.okc",a.evidence.view_of()) ?? fail bad
         std.sys.Stdio.write_err_bytes("$name: ${bill.rows} rows, ${bill.ticks} ticks\n") ?? fail bad
     }
     a.clone()
+}
+
+priv fn refuse_goal(g: NativeGoal, a: oath.declarative.Artifact) fails { Problem } {
+    let bad = Problem { why: "unexpected native proof" }
+    if (try g.check(EXIT_PROOF,.OKC1)) is .Ok(result) &&
+       (result.verdict != .Unknown || result.bill is .Some) { fail bad }
+    if g.replay(a,.OKC1) != .Unknown { fail bad }
 }
 
 priv fn refuse_boundary(reference: Program, wrong: Program, a: oath.declarative.Artifact) fails { Problem } {

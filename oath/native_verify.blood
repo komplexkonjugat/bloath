@@ -5,6 +5,7 @@ namespace oath
 pub enum NativeGoal {
     Equivalent { reference: Program, candidate: Program, positive: bool }
     Typed { reference: Program, candidate: Program }
+    Contract(Program)
     Midpoint(Program)
     First(Program)
 }
@@ -82,6 +83,7 @@ fn native_link(p: Program, q: Program, mode: RoleMode, domain: str, observation:
 fn NativeGoal.lower(g: NativeGoal) -> oath.declarative.Linked fails { Problem } {
     match g {
         .Typed { reference, candidate } => native_typed(reference,candidate)?
+        .Contract(p) => native_contract(p)?
         .Equivalent { reference, candidate, positive } => native_equivalence(reference,candidate,positive)?
         .Midpoint(p) => native_midpoint(p)?
         .First(p) => native_first(p)?

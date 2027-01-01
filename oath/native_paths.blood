@@ -54,17 +54,17 @@ priv fn Boundary.switch_path(mut b: Boundary, p: Program, frame: Frame, bits: Ve
 priv fn Boundary.branch(mut b: Boundary, p: Program, move frame: Frame, block: compiler.BirBlock,
                         reg: u32, yes_bb: u32, no_bb: u32, depth: u64) -> u64 fails { Problem } {
     let m = p.module
-    let f = m.functions[0].function
+    let f = m.functions[frame.function.to_u64()].function
     let bad = Problem { why: "invalid branch or missing outer contract guard" }
     let bits = b.word(m,read(frame.regs,reg)?)?
     if bits.len() != 1 || no_bb.to_u64() >= f.blocks.len() { fail bad }
     let condition = bits[0]
     let denied = frame.clone()
     let failure = f.blocks[no_bb.to_u64()]
-    let source = p.sources[0]
+    let source = p.sources[frame.function.to_u64()]
     if failure.term is .Trap { kind, origin } && (kind is .RequiresViolation | .EnsuresViolation) {
         if failure.insts.len() != 0 || !source.matches_clause(frame.checked,kind,origin,block,reg) ||
-           (kind is .RequiresViolation && !entry_requirement(f,source,no_bb,origin)) { fail bad }
+           (kind is .RequiresViolation && frame.incoming is .None && !entry_requirement(f,source,no_bb,origin)) { fail bad }
         denied.rejecting = true
         frame.checked += 1
     }
@@ -75,17 +75,30 @@ priv fn Boundary.branch(mut b: Boundary, p: Program, move frame: Frame, block: c
     b.path(.Choice { condition, no, yes })?
 }
 
-priv fn Boundary.walk(mut b: Boundary, p: Program, move frame: Frame, target: u32, depth: u64)
+fn Boundary.walk(mut b: Boundary, p: Program, move frame: Frame, target: u32, depth: u64, start: u64 = 0)
     -> u64 fails { Problem }
 {
-    let f = p.module.functions[0].function
+    let f = p.module.functions[frame.function.to_u64()].function
     let bad = Problem { why: "invalid or unbounded native path" }
     if depth >= 192 || target.to_u64() >= f.blocks.len() { fail bad }
     let block = f.blocks[target.to_u64()]
-    b.work += block.insts.len()+1
-    if block.id != target || b.work > oath_kernel.CAP { fail bad }
+    if block.id != target || start > block.insts.len() { fail bad }
+    b.work += 1
+    if b.work > oath_kernel.CAP { fail bad }
     let checks: Vec<NativeGuard> = []
-    for inst in block.insts { b.instruction(p.module,mut frame,inst,mut checks)? }
+    for i in start..block.insts.len() {
+        b.work += 1
+        if b.work > oath_kernel.CAP { fail bad }
+        let inst = block.insts[i]
+        if inst.op is .Call { callee, dst, args } {
+            if inst.ownership is .Some { fail bad }
+            frame.block = target
+            frame.offset = i+1
+            let result = b.invoke(p,move frame,callee,dst,args,mut checks,depth)?
+            return b.guarded(checks,result)?
+        }
+        b.instruction(p.module,mut frame,inst,mut checks)?
+    }
     let next = match block.term {
         .Jump { target: dest } => b.walk(p,move frame,dest,depth+1)?
         .Branch { cond, then_bb, else_bb, .. } => b.branch(p,move frame,block,cond,then_bb,else_bb,depth)?
@@ -97,15 +110,23 @@ priv fn Boundary.walk(mut b: Boundary, p: Program, move frame: Frame, target: u3
             b.switch_path(p,frame,bits,cases,default_bb,depth)?
         }
         .Return { value, .. } => {
-            if frame.checked != p.sources[0].checks.len() { fail bad }
-            b.returned(f,read(frame.regs,value)?)?
+            let id = read(frame.regs,value)?
+            if frame.checked != p.sources[frame.function.to_u64()].checks.len() ||
+               b.values[id].ty != f.return_type { fail bad }
+            if frame.incoming is .Some(index) { b.resume(p,index,id,depth)? }
+            else { b.returned(f,id)? }
         }
         .Trap { kind, .. } => {
             if (kind is .RequiresViolation | .EnsuresViolation) && !frame.rejecting { fail bad }
-            b.path(.Trap(kind,kind is .RequiresViolation && frame.rejecting))?
+            b.path(.Trap(kind,kind is .RequiresViolation && frame.rejecting && frame.incoming is .None))?
         }
         .Interrupt => fail bad
     }
+    b.guarded(checks,next)?
+}
+
+priv fn Boundary.guarded(mut b: Boundary, checks: Vec<NativeGuard>, result: u64) -> u64 fails { Problem } {
+    let next = result
     // The first failing instruction wins, before the terminator and any
     // later guards. A failed operation is never a ResultOf error.
     for i in 0..checks.len() {
@@ -118,8 +139,7 @@ priv fn Boundary.walk(mut b: Boundary, p: Program, move frame: Frame, target: u3
 
 priv fn Boundary.execute(mut b: Boundary, p: Program) -> u64 fails { Problem } {
     let f = p.module.functions[0].function
-    let frame = Frame { function: 0, slots: Vec.filled(f.slots.len(),Option<u64>.None),
-                        regs: Vec.filled(f.reg_types.len(),Option<u64>.None) }
+    let frame = native_frame(p.module,0)
     for i in 0..f.params.len() {
         let param = f.params[i]
         let raw = b.d.add(.Var(i.to_u16()))
@@ -191,8 +211,16 @@ priv fn Boundary.observe(mut b: Boundary) -> Vec<Observed> {
 }
 
 fn native_typed(p: Program, q: Program) -> oath.declarative.Linked fails { Problem } {
-    if typed_signature(p)? != typed_signature(q)? {
-        fail Problem { why: "native parameter, result or failure types differ" }
+    let a_types = typed_signatures(p)?
+    let b_types = typed_signatures(q)?
+    let bad = Problem { why: "native parameter, result or failure types differ" }
+    if a_types[0] != b_types[0] { fail bad }
+    // Inlining can remove a helper. A retained definition must keep its
+    // nominal signature even if its errors are handled inside the entry.
+    for i in 1..p.sources.len() {
+        for j in 1..q.sources.len() {
+            if p.sources[i].definition == q.sources[j].definition && a_types[i] != b_types[j] { fail bad }
+        }
     }
     let b = Boundary {}
     let left = b.execute(p)?
@@ -209,4 +237,18 @@ fn native_typed(p: Program, q: Program) -> oath.declarative.Linked fails { Probl
     let goal = oath.declarative.Obligation { root, fragment: .Typed }
     native_link(p,q,.Reference,"all read-only typed inputs",
         "equal Normal, Fail or Trap exits; only an outer requires rejection may trap",move b.d,move goal)?
+}
+
+fn native_contract(p: Program) -> oath.declarative.Linked fails { Problem } {
+    let _ = typed_signatures(p)?
+    let b = Boundary {}
+    let entry = b.execute(p)?
+    let observations = b.observe()
+    let z = b.bit(false)
+    let o = b.bit(true)
+    let safe = b.d.add(.Select(observations[entry].safe,z,o))
+    let root = b.d.add(.Equal(safe,o))
+    let goal = oath.declarative.Obligation { root, fragment: .Typed }
+    native_link(p,p,.Contract,"all read-only typed inputs",
+        "all admitted executions terminate without traps and satisfy their contracts",move b.d,move goal)?
 }

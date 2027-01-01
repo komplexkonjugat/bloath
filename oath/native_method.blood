@@ -100,7 +100,7 @@ priv fn NativeMethod.unit(method: NativeMethod, prog: blood.query.ClosedBundle, 
     let bad = Problem { why: "the compiler did not select the marked trait operation" }
     let .Main { entry_unit, .. } = prog.entry else { fail bad }
     let cone = call_cone(prog,[entry_unit])?
-    if cone.len() != 2 { fail Problem { why: "expected one method instance, found ${cone.len()} units" } }
+    if cone.len() < 2 { fail bad }
     let row = prog.units[cone[1]]
     let owner = for u in link.units { if u.id == row.id { break function_label(u.name) } } else { fail bad }
     let .Instance { key } = row.unit.origin else { fail Problem { why: "missing instance key for $owner" } }

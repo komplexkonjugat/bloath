@@ -40,7 +40,7 @@ priv fn Boundary.payload(mut b: Boundary, base: u64, tag: u32, index: u64, mut c
     id
 }
 
-priv fn Boundary.load(mut b: Boundary, frame: Frame, place: compiler.BirPlace, mut checks: Vec<NativeGuard>)
+fn Boundary.load(mut b: Boundary, frame: Frame, place: compiler.BirPlace, mut checks: Vec<NativeGuard>)
     -> u64 fails { Problem }
 {
     let id = read(frame.slots,place.root)?
@@ -85,7 +85,7 @@ priv fn Boundary.store(mut b: Boundary, f: compiler.BirFunction, mut frame: Fram
 
 fn Boundary.instruction(mut b: Boundary, m: compiler.BirModule, mut frame: Frame, inst: compiler.BirInst,
                         mut checks: Vec<NativeGuard>) fails { Problem } {
-    let f = m.functions[0].function
+    let f = m.functions[frame.function.to_u64()].function
     let bad = Problem { why: "invalid native ${compiler.bir_op_name(inst.op)}" }
     match inst.op {
         .StorePlace { place, src } => return b.store(f,mut frame,place,src)?
