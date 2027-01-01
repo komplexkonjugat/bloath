@@ -1,4 +1,5 @@
 import Oath.BIR.Generic.CallEdits
+import Oath.BIR.Generic.ScalarExecution
 import Oath.BIR.Generic.SafetyAuthorization
 
 /- The consumer chooses the roots and the full physical request list.

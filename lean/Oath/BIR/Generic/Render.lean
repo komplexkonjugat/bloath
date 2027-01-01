@@ -153,18 +153,6 @@ theorem sub_render (t : Path) :
     split <;> simp only [sub,Pred.sub_code,a,b]
   | _ => simp only [render,sub,Output.sub_code,Pred.sub_code, *]
 
-def Answer.normal : Answer → Bool
-  | .returned _ => true
-  | _ => false
-
-def Answer.excluded : Answer → Bool
-  | .denied => true
-  | _ => false
-
-def Answer.value : Answer → Nat
-  | .returned n => n
-  | _ => 0
-
 def Answer.pack (a : Answer) := flags (boolean a.normal) (boolean a.excluded) (numeral a.value)
 
 variable {D : Defs} {enc : Encoding} {ρ : Vars} {x : Inputs}

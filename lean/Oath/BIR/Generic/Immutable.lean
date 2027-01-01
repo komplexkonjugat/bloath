@@ -1,5 +1,5 @@
 import Oath.BIR.Generic.LoopRoots
-import Oath.BIR.Generic.CallEdits
+import Oath.BIR.Generic.CallWalk
 
 /- A Library entry borrows its sequences for the whole call. Its scalar
    parameters can be ordinary loop captures, but a sequence is always read

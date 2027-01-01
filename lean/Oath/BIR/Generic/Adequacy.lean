@@ -1,5 +1,4 @@
 import Oath.BIR.Generic.Contracts
-import Oath.BIR.Generic.Helpers
 
 /- The consumer recovers the signature, initial frame and path from
    the same decoded image. Only the two resulting statements and the
@@ -7,54 +6,6 @@ import Oath.BIR.Generic.Helpers
 namespace Oath.BIR.Generic.Scalar
 open Term Model
 set_option backward.match.sparseCases false
-
-structure Link where
-  image : V31.Module
-  signature : Layout
-  path : Path
-
-def recover (bytes name : List Nat) (fuel : Nat) : Option Link := do
-  let image ← V31.decodeModule bytes
-  let signature ← layout image name
-  return ⟨image,signature,← reconstruct image signature fuel⟩
-
-theorem linked (ok : (recover bytes name fuel).any test = true) :
-    ∃ p l t, V31.decodeModule bytes = some p ∧ layout p name = some l ∧
-      reconstruct p l fuel = some t ∧ test ⟨p,l,t⟩ = true := by
-  unfold recover at ok
-  cases a : V31.decodeModule bytes with
-  | none => rw [a] at ok; contradiction
-  | some p =>
-    simp only [a,Option.bind_eq_bind,Option.bind_some] at ok
-    cases b : layout p name with
-    | none => rw [b] at ok; contradiction
-    | some l =>
-      simp only [b,Option.bind_some] at ok
-      cases r : reconstruct p l fuel with
-      | none => rw [r] at ok; contradiction
-      | some t => rw [r] at ok; exact ⟨p,l,t,rfl,b,r,ok⟩
-
-def NormalOrDenied : Exit → Prop
-  | .returned (.word _) | .denied => True
-  | _ => False
-
-def Total (p : Code) (entry : Config) := ∃ e, Execution p entry e ∧ NormalOrDenied e
-
-theorem Answer.returns {r : Answer} (h : r.normal = true) :
-    Answers r (.returned (.word r.value)) := by cases r <;> first | rfl | contradiction
-
-theorem Answer.denies {r : Answer} (h : r.excluded = true) :
-    Answers r .denied := by cases r <;> first | rfl | contradiction
-
-theorem Total.refuse (h : Total p i) (bad : ¬ NormalOrDenied e)
-    (stop : Reachable p i (.stop s e,w)) : False := by
-  obtain ⟨_,fin,ok⟩ := h
-  exact bad ((fin.unique stop).symm ▸ ok)
-
-theorem Total.closed (h : Total p i) (visit : Reachable p i (.run s,w)) :
-    ∃ c m, dispatch p (.run s,w) = Packets.Op.tick c m := by
-  obtain ⟨_,fin,_⟩ := h
-  exact fin.closed visit
 
 structure Contract where
   name : List Nat

@@ -1,4 +1,5 @@
 import Oath.BIR.Generic.FirstHit
+import Oath.BIR.Generic.ScalarExecution
 
 /- A consumer specifies typed clauses, never a path. Quantify all inputs
    before their bounds, in the order of the v33 parameters. A precondition
@@ -128,40 +129,6 @@ theorem Promise.sound {enc : Encoding} (h : Checked m D) (L : Library D) (e : Su
       rw [inst_shift] at pair
       obtain ⟨_,_,hit,promise⟩ := h.split L pair
       exact ⟨Loops.FirstHit.sound L e args h ok hit,written h L e args c promise⟩
-
-def values (xs : List Nat) : Inputs := fun i => (V31.nth xs i).getD 0
-
-def Represents (ts : List Ty) (x : Inputs) :=
-  InBounds ts x ∧ ∀ i, ts.length ≤ i → x i = 0
-
--- Check the actual number of witness components and each individual
--- width. No padding or truncation can change the admission witness.
-def witnessOk : List Ty → List Nat → Bool
-  | [],[] => true
-  | t::ts,n::ns => decide (n < 2^t.bits) && witnessOk ts ns
-  | _,_ => false
-
-theorem witness_represents (ok : witnessOk ts ns = true) : Represents ts (values ns) := by
-  induction ts generalizing ns with
-  | nil =>
-    cases ns with
-    | nil => exact ⟨fun _ _ h => (nomatch h),fun _ _ => rfl⟩
-    | cons => contradiction
-  | cons t ts ih =>
-    cases ns with
-    | nil => contradiction
-    | cons n ns =>
-      obtain ⟨small,rest⟩ := Bool.and_eq_true_iff.mp ok
-      obtain ⟨bound,pad⟩ := ih rest
-      constructor
-      · intro i u get
-        cases i with
-        | zero => cases get; exact of_decide_eq_true small
-        | succ i => exact bound i u get
-      · intro i outside
-        cases i with
-        | zero => exact False.elim (Nat.not_succ_le_zero _ outside)
-        | succ i => exact pad i (Nat.le_of_succ_le_succ outside)
 
 def bounds (goal : Vars → Term) : List Ty → Nat → Vars → Term
   | [],_,ρ => goal ρ

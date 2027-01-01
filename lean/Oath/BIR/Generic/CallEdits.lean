@@ -1,4 +1,4 @@
-import Oath.BIR.Generic.CallAdequacy
+import Oath.BIR.Generic.Certificate
 import Oath.BIR.Generic.WideEdits
 
 /- A normal closed execution discharges each visited check, including

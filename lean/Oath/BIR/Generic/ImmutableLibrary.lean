@@ -1,4 +1,5 @@
 import Oath.BIR.Generic.ImmutableSimulation
+import Oath.BIR.Generic.CallAdequacy
 
 /- Pin the small set of definitions used by the Library translation at
    their *relocated* addresses. The sequence/search lemmas between them

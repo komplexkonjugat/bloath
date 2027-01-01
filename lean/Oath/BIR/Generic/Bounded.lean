@@ -23,7 +23,6 @@ def ReadsAt (D : Defs) (dom : Nat → Bool) (value : Nat → Nat) :=
 def Interprets (dom : Nat → Bool) (value : Nat → Nat) :=
   ∀ {D : Defs}, Signed D → c.ReadsAt D dom value
 
-def inputs (n : Nat) : Inputs := fun i => if i = 0 then n else 0
 def args (t : Term) : Vars := fun i => if i = 0 then t else Z
 
 theorem denotes (h : Denotes D t n) : ∀ i, Denotes D (args t i) (inputs n i) := by

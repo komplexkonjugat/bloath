@@ -1,4 +1,5 @@
 import Oath.BIR.Generic.ImmutableTotal
+import Oath.BIR.Generic.CallEdits
 
 /- The verifier and linked export can have different absolute offsets.
    The export comparison retains every instruction, including the target,
