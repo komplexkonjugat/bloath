@@ -1,0 +1,105 @@
+import sequences
+import addition
+import order
+
+// Work in the free monoid of chunks. A vacant slot is nil; an occupied
+// slot carries a nonempty word, whose letters can themselves have empty
+// observations. A homomorphism interprets a word by concatenating its
+// letters' observations. Keep the occupied prefix and the suffix beyond
+// the first gap separate so a consumer can also combine actual runs.
+fn scan(rows) = fold(rows,fork(nil,nil),t,
+    select(left(left(t)),fork(nil,right(left(t))),
+        fork(fork(left(left(t)),left(right(right(t)))),right(right(right(t))))));
+fn collapse(slot,rows) = fold(rows,nil,t,sequences.join(left(left(t)),right(right(t))));
+fn carry(slot,rows,u) = addition.add(left(scan(rows)),
+    fork(sequences.join(u,collapse(slot,left(scan(rows)))),right(scan(rows))));
+
+lemma scan_step(slot,x,rows)
+ensures scan(fork(x,rows)) == select(x,fork(nil,rows),
+    fork(fork(x,left(scan(rows))),right(scan(rows)))); {
+    have a: left(left(fork(fork(x,rows),fork(scan(x),scan(rows))))) == x by compute;
+    have b: right(left(fork(fork(x,rows),fork(scan(x),scan(rows))))) == rows by compute;
+    have c: right(right(fork(fork(x,rows),fork(scan(x),scan(rows))))) == scan(rows) by compute;
+    calc step {
+        from scan(fork(x,rows));
+        == select(left(left(fork(fork(x,rows),fork(scan(x),scan(rows))))),
+            fork(nil,right(left(fork(fork(x,rows),fork(scan(x),scan(rows)))))),
+            fork(fork(left(left(fork(fork(x,rows),fork(scan(x),scan(rows))))),
+                left(right(right(fork(fork(x,rows),fork(scan(x),scan(rows))))))),
+                right(right(right(fork(fork(x,rows),fork(scan(x),scan(rows)))))))) by compute;
+        == select(x,fork(nil,rows),fork(fork(x,left(scan(rows))),right(scan(rows)))) by congr using [a,b,c];
+    }
+    finish by step;
+}
+
+lemma collapse_step(slot,inner,x,rows)
+ensures collapse(slot,fork(x,rows)) == sequences.join(x,collapse(slot,rows)); {
+    have a: left(left(fork(fork(x,rows),fork(collapse(slot,x),collapse(slot,rows))))) == x by compute;
+    have b: right(right(fork(fork(x,rows),fork(collapse(slot,x),collapse(slot,rows))))) ==
+        collapse(slot,rows) by compute;
+    calc step {
+        from collapse(slot,fork(x,rows));
+        == sequences.join(left(left(fork(fork(x,rows),fork(collapse(slot,x),collapse(slot,rows))))),
+            right(right(fork(fork(x,rows),fork(collapse(slot,x),collapse(slot,rows)))))) by compute;
+        == sequences.join(x,collapse(slot,rows)) by congr using [a,b];
+    }
+    finish by step;
+}
+
+lemma gap(slot,inner,x,rows,pre,post)
+ensures sequences.join(collapse(slot,left(select(x,fork(nil,rows),fork(fork(x,pre),post)))),
+    collapse(slot,right(select(x,fork(nil,rows),fork(fork(x,pre),post))))) ==
+    sequences.join(x,select(x,collapse(slot,rows),sequences.join(collapse(slot,pre),collapse(slot,post)))); {
+    induction x {
+        nil => { finish by compute; }
+        fork(a,b) => {
+            have first: left(select(x,fork(nil,rows),fork(fork(x,pre),post))) == fork(x,pre) by compute;
+            have second: right(select(x,fork(nil,rows),fork(fork(x,pre),post))) == post by compute;
+            have hit: select(x,collapse(slot,rows),sequences.join(collapse(slot,pre),collapse(slot,post))) ==
+                sequences.join(collapse(slot,pre),collapse(slot,post)) by compute;
+            rewrite first forward at lhs;
+            rewrite second forward at lhs;
+            rewrite hit forward at rhs;
+            rewrite collapse_step {rows:pre} forward at lhs;
+            finish by sequences.join_assoc {xs:x,ys:collapse(slot,pre),zs:collapse(slot,post)};
+        }
+    }
+}
+
+lemma split_rows(slot,inner,rows)
+ensures sequences.join(collapse(slot,left(scan(rows))),collapse(slot,right(scan(rows)))) == collapse(slot,rows); {
+    induction rows {
+        nil => { finish by compute; }
+        fork(x,r) => {
+            rewrite scan_step {rows:r} forward at lhs;
+            rewrite gap {rows:r,pre:left(scan(r)),post:right(scan(r))} forward at lhs;
+            rewrite r_ih forward at lhs;
+            rewrite collapse_step {rows:r} forward at rhs;
+            rewrite order.constant_select {y:collapse(slot,r)} forward at lhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma blanks(slot,inner,n,rows)
+ensures collapse(slot,addition.add(n,rows)) == collapse(slot,rows); {
+    induction n {
+        nil => { finish by compute; }
+        fork(a,b) => {
+            have step: addition.add(n,rows) == fork(nil,addition.add(b,rows)) by compute;
+            rewrite step forward at lhs;
+            rewrite collapse_step {x:nil,rows:addition.add(b,rows)} forward at lhs;
+            rewrite b_ih forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma carry_observation(slot,inner,rows,u)
+ensures collapse(slot,carry(slot,rows,u)) == sequences.join(u,collapse(slot,rows)); {
+    rewrite blanks {n:left(scan(rows)),rows:fork(sequences.join(u,collapse(slot,left(scan(rows)))),right(scan(rows)))} forward at lhs;
+    rewrite collapse_step {x:sequences.join(u,collapse(slot,left(scan(rows)))),rows:right(scan(rows))} forward at lhs;
+    rewrite sequences.join_assoc {xs:u,ys:collapse(slot,left(scan(rows))),zs:collapse(slot,right(scan(rows)))} forward at lhs;
+    rewrite split_rows forward at lhs;
+    finish by refl;
+}
