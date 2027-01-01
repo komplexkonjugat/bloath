@@ -8,7 +8,7 @@ fn Dag.bit(mut d: Dag, set: bool) -> u32 {
     if set { d.add(.Fork(z,z)) } else { z }
 }
 
-fn Dag.pack(mut d: Dag, bits: Vec<u32>) -> u32 {
+pub fn Dag.pack(mut d: Dag, bits: Vec<u32>) -> u32 {
     let tail = d.add(.Nil)
     for i in 0..bits.len() { tail = d.add(.Fork(bits[bits.len()-1-i],tail)) }
     tail

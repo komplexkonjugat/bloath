@@ -1,5 +1,25 @@
 namespace oath
 
+test "native linked sq64 keeps a single shared long multiplication body" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let source = "namespace example
+        @oath
+        fn sq64(v: u64) -> u64 {
+            let n = 0u64
+            if v < 4294967296u64 { (v * v) & 0xff } else { n }
+        }"
+    let link = try {
+        let p = compile(source,"example.sq64")?
+        let g = NativeGoal.Equivalent { reference: p.clone(), candidate: move p, positive: false }
+        g.lower()?
+    } catch { Problem { why } => { std.sys.Stdio.write_err_bytes("$why\n")?; fail std.Malformed { at: 0 } } }
+    let s = link.statement() ?? fail std.Malformed { at: 1 }
+    let rows = s.modules[0].frames[0].nodes
+    assert rows.len() < 4096 && [n.row for n in rows if n.row.op == 6].len() == 1
+    assert nontrivial(s,true)
+}
+
 // Inspect the exported request itself, past the parameter binders.
 // The component equations in earlier lemmas are checked separately.
 priv fn nontrivial(s: oath.declarative.Statement, looped: bool) -> bool {

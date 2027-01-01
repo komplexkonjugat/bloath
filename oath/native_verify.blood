@@ -3,6 +3,7 @@
 namespace oath
 
 pub enum NativeGoal {
+    Equivalent { reference: Program, candidate: Program, positive: bool }
     First(Program)
 }
 
@@ -73,6 +74,7 @@ fn native_link(p: Program, q: Program, mode: RoleMode, domain: str, observation:
 
 fn NativeGoal.lower(g: NativeGoal) -> oath.declarative.Linked fails { Problem } {
     match g {
+        .Equivalent { reference, candidate, positive } => native_equivalence(reference,candidate,positive)?
         .First(p) => native_first(p)?
     }
 }

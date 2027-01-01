@@ -5,7 +5,8 @@ namespace oath.native
 
 priv const USAGE: str = "Usage: native (check|oks|okp|okc) GOAL FILE.proof
        native replay GOAL FILE.oks FILE.(okp|okc)
-GOAL:  first TARGET SOURCE.blood\n"
+GOAL:  (u64|positive) TARGET REF.blood IMPL.blood
+       first TARGET SOURCE.blood\n"
 
 priv fn selected(mut tool: oath.Compiler, file: str, target: str, mode: oath.CheckoutMode) -> oath.Program
     needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { oath.Problem }
@@ -25,12 +26,17 @@ priv fn run(args: Vec<str>) -> u8
 {
     let bad = oath.Problem { why: USAGE }
     if args.len() < 5 || !(args[0] is "check" | "oks" | "okp" | "okc" | "replay") { fail bad }
-    let file = 4u64
+    let file = if args[1] is "u64" | "positive" { 5u64 } else { 4u64 }
     if args.len() != file + (if args[0] == "replay" { 2u64 } else { 1u64 }) { fail bad }
     let dir = blood.drive_core.scratch_work_dir("native-check") ?? fail oath.Problem { why: "cannot open scratch directory" }
     defer { std.os.remove_all(dir) ?? () }
     let tool = oath.Compiler.open(dir)?
     let goal: oath.NativeGoal = match args[1] {
+        "u64" | "positive" => {
+            let reference = selected(mut tool,args[3],args[2],.Report)?
+            let candidate = selected(mut tool,args[4],args[2],.Report)?
+            .Equivalent { reference, candidate, positive: args[1] == "positive" }
+        }
         "first" => .First(selected(mut tool,args[3],args[2],.Report)?)
         _ => fail bad
     }

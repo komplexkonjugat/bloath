@@ -3,7 +3,7 @@
 namespace oath.declarative
 
 @derive(Copy)
-pub enum Fragment { Scan(u64) }
+pub enum Fragment { Scan(u64), Scalar }
 
 @derive(Copy)
 pub struct Obligation {
