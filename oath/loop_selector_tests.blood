@@ -48,12 +48,13 @@ test "typed loop selectors follow the chosen side and the complete header" provi
     assert loop_job(p,changed)?.resolve_loop(p,changed,site) is .SiteChanged
 }
 
+priv const ILOG_LOOP: str = "while v > 0 {\n        v = v >> 1\n        bits += 1\n    }"
+
 test "equal headers retain both spans and resolve within their actual enclosing branches" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
     let source = std.sys.Fs.read_text("release-examples/ecosystem/ilog/reference.blood")?
-    let body = "while v > 0 {\n        v = v >> 1\n        bits += 1\n    }"
-    let pair = source.replace(body,"if value > 8 { $body }; if value > 0 { $body }")
+    let pair = source.replace(ILOG_LOOP,"if value > 8 { $ILOG_LOOP }; if value > 0 { $ILOG_LOOP }")
     let p = compile(pair,"example.ilog")?
     let job = loop_job(p,p)?
     let site = LoopSelector { side: .Ref, header: "while v > 0" }
@@ -72,6 +73,56 @@ test "equal headers retain both spans and resolve within their actual enclosing 
     }
     site.within = .Some("if value > 1")
     assert job.resolve_loop(p,p,site) is .SiteMissing
+}
+
+test "within an if excludes a loop that occurs only in its else arm" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let source = std.sys.Fs.read_text("release-examples/ecosystem/ilog/reference.blood")?
+    let branch = source.replace(ILOG_LOOP,"if value > 8 { bits += 1 } else { $ILOG_LOOP }")
+    let p = compile(branch,"example.ilog")?
+    let job = loop_job(p,p)?
+    let site = LoopSelector { side: .Ref, header: "while v > 0" }
+    assert job.resolve_loop(p,p,site) is .Resolved
+    site.within = .Some("if value > 8")
+    assert job.resolve_loop(p,p,site) is .SiteMissing
+}
+
+test "within an if selects its then arm across else and else if branches" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let source = std.sys.Fs.read_text("release-examples/ecosystem/ilog/reference.blood")?
+    for other in ["else","else if value > 0"] {
+        let pair = source.replace(ILOG_LOOP,"if value > 8 { $ILOG_LOOP } $other { $ILOG_LOOP }")
+        let p = compile(pair,"example.ilog")?
+        let job = loop_job(p,p)?
+        let site = LoopSelector { side: .Ref, header: "while v > 0" }
+        let .SiteAmbiguous { candidates } = job.resolve_loop(p,p,site) else { assert false; return }
+        assert candidates.len() == 2 && candidates[0].hi < candidates[1].lo
+        site.within = .Some("if value > 8")
+        assert job.resolve_loop(p,p,site) is .Resolved { span, .. } && span == candidates[0]
+        if other != "else" {
+            site.within = .Some("if value > 0")
+            assert job.resolve_loop(p,p,site) is .Resolved { span, .. } && span == candidates[1]
+        }
+    }
+}
+
+test "nested loop candidates and goal comments follow source order" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let source = std.sys.Fs.read_text("release-examples/ecosystem/ilog/reference.blood")?
+    let p = compile(source.replace(ILOG_LOOP,"while v > 0 { $ILOG_LOOP }"),"example.ilog")?
+    let site = LoopSelector { side: .Ref, header: "while v > 0" }
+    let .SiteAmbiguous { candidates } = loop_job(p,p)?.resolve_loop(p,p,site) else { assert false; return }
+    assert candidates.len() == 2 && candidates[0].hi < candidates[1].lo
+    for at in candidates { assert selected_text(p,at) == site.header }
+
+    // Distinct headers make each nested loop independently selectable.
+    let q = compile(source.replace(ILOG_LOOP,"while v > 8 { $ILOG_LOOP }"),"example.ilog")?
+    let comments = ""
+    loop_job(q,q)?.loop_comments(q,q,.Ref,mut comments)
+    assert comments == "// ref.loop `while v > 8`\n// ref.loop `while v > 0`\n"
 }
 
 test "a rebound v33 frame must preserve the guard, updates, latch and returning exit" provide {

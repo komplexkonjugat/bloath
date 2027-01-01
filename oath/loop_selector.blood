@@ -35,16 +35,27 @@ priv fn header_span(text: str, lo: u32, body: blood.SurfaceExpr) -> blood.TextSp
     blood.TextSpan { lo, hi: lo+size.to_u32() }
 }
 
+// The parser records inner loops before their enclosing expressions.
+priv fn sort_loop_spans(mut spans: Vec<blood.TextSpan>) {
+    spans.sort_by(|x: blood.TextSpan, y: blood.TextSpan| -> Ordering {
+        if x.lo == y.lo { x.hi.cmp(y.hi) } else { x.lo.cmp(y.lo) }
+    })
+}
+
 // Only suggest single-line quotes which round-trip to this exact site.
 // Keep the proof template usable verbatim, including its import budget.
 fn DirectGoal.loop_comments(job: DirectGoal, p: Program, q: Program, side: LoopSide, mut text: str) {
     let label = if side is .Ref { "ref" } else { "impl" }
     let src = if side is .Ref { p.sources[0].text.clone() } else { q.sources[0].text.clone() }
     let tree = blood.parse(src) ?? return
-    let remaining = job.library.sources().remaining
+    let headers: Vec<blood.TextSpan> = []
     for node in tree.exprs {
         let .While { body, .. } = node.kind else { continue }
-        let at = header_span(src,node.span.lo,tree.exprs[body.index()])
+        headers.push(header_span(src,node.span.lo,tree.exprs[body.index()]))
+    }
+    sort_loop_spans(mut headers)
+    let remaining = job.library.sources().remaining
+    for at in headers {
         let header = src[at.lo.to_u64()..at.hi.to_u64()]
         if header.contains("`") || header.contains("\n") || header.contains("\r") || header.contains("//") { continue }
         let site = LoopSelector { side, header: header.clone() }
@@ -119,8 +130,9 @@ priv fn Header.encloses(h: Header, tree: blood.Surface, at: blood.TextSpan, type
             .If { cond, then_branch, .. } if h.branch => (cond,then_branch)
             _ => continue
         }
-        // A loop inside the condition itself is outside the guarded arms.
-        if tree.exprs[body.index()].span.lo <= at.lo && h.matches(tree,cond,typed) { return true }
+        // The whole if expression also spans the condition and any else arm.
+        let inside = tree.exprs[body.index()].span
+        if inside.lo <= at.lo && at.hi <= inside.hi && h.matches(tree,cond,typed) { return true }
     }
     false
 }
@@ -147,7 +159,10 @@ priv fn LoopSelector.selected(site: LoopSelector, p: Program, subject: blood.Has
         selected = .Some(node.span)
     }
     let at = selected ?? return .SiteMissing
-    if candidates.len() > 1 { return .SiteAmbiguous { candidates } }
+    if candidates.len() > 1 {
+        sort_loop_spans(mut candidates)
+        return .SiteAmbiguous { candidates }
+    }
     let (cut_index,origin) = typed.correspondence(p,at) ?? return .SiteUnmapped
     // The independently emitted unit binds the typed body and control
     // context. Its expression ids are independent of byte positions and
