@@ -38,7 +38,23 @@ private def unzipFile (path : System.FilePath) : IO (List UInt8) := do
   require path.toString ((← proc.wait) == 0)
   return data.data.toList
 
+-- Pin the source closure of JobAdapter.checkJob independently of the
+-- BIR adapters. Each entry binds a path, NUL, and the 32-byte file hash.
+private def checkerSources : IO Unit := do
+  let mut entries := ByteArray.empty
+  for name in ["Accounting", "Checker", "Computation", "Foundation",
+      "GraphCheck/Batch", "GraphCheck/Demand", "GraphCheck/Dictionary", "GraphCheck/Frame",
+      "GraphCheck/Graph", "GraphCheck/Readout", "GraphCheck/Scope", "GraphCheck/Support",
+      "GraphCheck/Wire", "Induction", "Job", "JobAdapter", "Logic", "Machine", "Masks",
+      "Position", "Readout", "Request", "Resources", "Rules", "Soundness", "Substitution",
+      "Tree", "Wire"] do
+    let path := s!"OathKernel/{name}.lean"
+    entries := entries ++ path.toUTF8.push 0 ++ Oath.sha256 (← IO.FS.readBinFile path)
+  let expected ← unhex "0e626c39bbf7bf31b1853ce472920b9b88af7a86ec400d7c186c6f04571f983d"
+  require "OathKernel checker source baseline" (Oath.sha256 entries == expected)
+
 private def kernelTests (bin : System.FilePath) (dir : System.FilePath) : IO Unit := do
+  checkerSources
   require "OathKernel zero-budget refusal"
     (OathKernel.GraphCheck.checkGraph 0 [] []).isNone
   require "OathKernel empty proof graph refusal"

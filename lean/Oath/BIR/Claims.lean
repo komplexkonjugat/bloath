@@ -51,26 +51,6 @@ theorem interval_truth (l : Signed D) (d : Reference.Interval) (x : Nat) :
   have lit := compact_denotes l.base l.bit0 l.bit1
   exact l.base.both (l.base.le (lit _) (.refl _)) (l.base.le (.refl _) (lit _))
 
-theorem mismatch (left : Counter.Observed p l (Scalar.Bounded.inputs x) .frozen a)
-    (right : Counter.Observed q r (Scalar.Bounded.inputs x) .frozen b) (diff : a ≠ b) :
-    ¬ Agree p q l r x := by
-  obtain ⟨_,one,oa⟩ := left
-  obtain ⟨_,two,ob⟩ := right
-  rintro ⟨_,u,v⟩
-  rw [← one.deterministic u] at oa
-  rw [← two.deterministic v] at ob
-  exact diff (Option.some.inj (oa.symm.trans ob))
-
-theorem fault (left : Counter.Observed p l (Scalar.Bounded.inputs x) .frozen a)
-    (bad : ∀ n, a ≠ .normal n) : ¬ Agree p q l r x := by
-  rintro ⟨n,u,_⟩
-  exact Counter.disagrees left (bad n) u
-
-theorem diverges (run : Infinite p.image.code (Scalar.start l (Scalar.Bounded.inputs x) .frozen) path)
-    : ¬ Agree p q l r x := by
-  rintro ⟨_,u,_⟩
-  exact u.terminates _ run
-
 theorem refuse {c : Reference.Request} (h : Checked m D)
     (dp : V31.decodeModule src = some p) (dq : V31.decodeModule dst = some q)
     (sl : Side.signatureAt p c.reference = some l) (sr : Side.signatureAt q c.implementation = some r)

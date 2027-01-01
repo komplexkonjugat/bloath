@@ -52,6 +52,72 @@ theorem observe_sound (ok : runSteps p k entry = some o) :
         exact ⟨_,.tick step fin,eq⟩
       all_goals contradiction
 
+/- The original Outcome projection cannot represent assertion failures or
+   the suspended caller. Check these observations against the stopping
+   state as well as the exit. For a failed requirement the exit names the
+   call, while the instruction at the stopped PC names the clause. -/
+inductive AttributedTrap where
+  | assertionFailed (function : Nat) (origin : Origin)
+  | requiresClause (caller : Nat) (call : Origin) (callee : Nat) (clause : Origin)
+
+def AttributedTrap.exit : AttributedTrap → Exit
+  | .assertionFailed _ o => .trap 8 o
+  | .requiresClause f o _ _ => .trap 4 o (some f)
+
+def AttributedTrap.atStop (p : Code) (s : State) : AttributedTrap → Bool
+  | .assertionFailed f o => decide (s.id = f) &&
+      (fetch p (point s)).any fun i => i.action == .trap 8 && i.origin == o
+  | .requiresClause f o g clause => decide (s.id = g ∧ blame p s 4 clause = (f,o)) &&
+      !s.saved.isEmpty &&
+      (fetch p (point s)).any fun i => i.action == .trap 4 && i.origin == clause
+
+def AttributedTrap.matchesExit (fault : AttributedTrap) : Exit → Bool
+  | .trap k o caller =>
+    match fault with
+    | .assertionFailed _ site => decide (k = 8 ∧ o = site ∧ caller = none)
+    | .requiresClause f site _ _ => decide (k = 4 ∧ o = site ∧ caller = some f)
+  | _ => false
+
+theorem AttributedTrap.exact_exit {fault : AttributedTrap} (h : fault.matchesExit e = true) :
+    e = fault.exit := by
+  cases e <;> try contradiction
+  cases fault <;> simp only [matchesExit,decide_eq_true_eq] at h <;>
+    obtain ⟨rfl,rfl,rfl⟩ := h <;> rfl
+
+def runTrap (p : Code) (fault : AttributedTrap) : Nat → Config → Bool
+  | _,(.stop s e,_) => fault.matchesExit e && fault.atStop p s
+  | 0,(.run _,_) => false
+  | k+1,(.run s,w) =>
+    match (dispatch p (.run s,w) : Packets.Op (.run s)) with
+    | .tick c m => runTrap p fault k (c,{w with memory := m})
+    | _ => false
+
+theorem runTrap_sound (ok : runTrap p fault k i = true) (visit : Reachable p entry i) :
+    Execution p i fault.exit ∧
+    ∃ s w, Reachable p entry (.stop s fault.exit,w) ∧ fault.atStop p s = true := by
+  induction k generalizing i with
+  | zero =>
+    obtain ⟨ctl,w⟩ := i
+    cases ctl with
+    | run => contradiction
+    | stop s e =>
+      obtain ⟨tag,site⟩ := Bool.and_eq_true_iff.mp ok
+      rw [AttributedTrap.exact_exit tag] at visit ⊢
+      exact ⟨.done,s,w,visit,site⟩
+  | succ k ih =>
+    obtain ⟨ctl,w⟩ := i
+    cases ctl with
+    | stop s e =>
+      obtain ⟨tag,site⟩ := Bool.and_eq_true_iff.mp ok
+      rw [AttributedTrap.exact_exit tag] at visit ⊢
+      exact ⟨.done,s,w,visit,site⟩
+    | run s =>
+      rw [runTrap] at ok
+      cases step : (dispatch p (.run s,w) : Packets.Op (.run s)) <;> rw [step] at ok
+      · obtain ⟨tail,stop⟩ := ih ok (.step visit (by unfold Step; rw [step]; exact ⟨(),rfl⟩))
+        exact ⟨.tick step tail,stop⟩
+      all_goals contradiction
+
 end Oath.BIR.Generic.Immutable
 
 namespace Oath.BIR.Generic.Counter
@@ -116,3 +182,29 @@ def difference (width expected : Nat) : Failure → Bool
   | .trap .. => true
 
 end Oath.BIR.Generic.Counter
+
+namespace Oath.BIR.Generic.Recursion.Direct
+open Scalar
+set_option backward.match.sparseCases false
+
+theorem mismatch (left : Counter.Observed p l (Scalar.Bounded.inputs x) .frozen a)
+    (right : Counter.Observed q r (Scalar.Bounded.inputs x) .frozen b) (diff : a ≠ b) :
+    ¬ Agree p q l r x := by
+  obtain ⟨_,one,oa⟩ := left
+  obtain ⟨_,two,ob⟩ := right
+  rintro ⟨_,u,v⟩
+  rw [← one.deterministic u] at oa
+  rw [← two.deterministic v] at ob
+  exact diff (Option.some.inj (oa.symm.trans ob))
+
+theorem fault (left : Counter.Observed p l (Scalar.Bounded.inputs x) .frozen a)
+    (bad : ∀ n, a ≠ .normal n) : ¬ Agree p q l r x := by
+  rintro ⟨n,u,_⟩
+  exact Counter.disagrees left (bad n) u
+
+theorem diverges (run : Infinite p.image.code (Scalar.start l (Scalar.Bounded.inputs x) .frozen) path)
+    : ¬ Agree p q l r x := by
+  rintro ⟨_,u,_⟩
+  exact u.terminates _ run
+
+end Oath.BIR.Generic.Recursion.Direct

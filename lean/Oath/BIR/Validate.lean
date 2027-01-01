@@ -49,6 +49,7 @@ def viewInterface (src dst : List Nat) :=
   (Immutable.decode src).any fun p => (Immutable.decode dst).any fun q =>
     decide (q.main = p.main ∧ q.leaves = p.leaves)
 
+set_option backward.match.sparseCases false in
 def proposal (r : Reader) (src : List Nat) (sites : List Site)
     (candidate : Option (List Nat)) : Except String (Option Proposal) := do
   if sites.isEmpty then

@@ -19,11 +19,11 @@ theorem Generic.project_exact (reader : Wire.Read α) (f : α → β) (bs : List
   unfold Wire.readExact
   rw [project_read]
   by_cases h : bs.length ≤ limit
-  · simp only [h,guard,ite_true,pure,bind,Option.bind_some]
+  · rw [show guard (f := Option) (bs.length ≤ limit) = some () by simp [guard,h]]
     cases reader.run bs with
     | none => rfl
     | some row => obtain ⟨_,rest⟩ := row; cases rest <;> rfl
-  · simp only [guard,h,ite_false]; rfl
+  · rw [show guard (f := Option) (bs.length ≤ limit) = failure by simp [guard,h]]; rfl
 
 theorem Generic.guard_passed (ok : checked s m o c .checked = .tick (.run t) u) :
     Precondition c s m ∧ checked s m o c .proved = checked s m o c .checked := by
