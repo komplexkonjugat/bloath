@@ -81,6 +81,13 @@ priv fn typed_signature(p: Program) -> Vec<u8> fails { Problem } {
        f.budget is .Some || f.uses_arena || f.needs.len() != 0 || f.wired.len() != 0 || f.call_caps.len() != 0 ||
        f.params.len() > 8 || f.params.len() != p.sources[0].params.len() || f.blocks.len() == 0 ||
        f.slots.len()+f.reg_types.len() > 1024 || !compact_size(p.module.bytes.len()) { fail bad }
+    // Replay can receive a Program directly. Reconstruct the marker and
+    // contract inventory from the source bound by the subject key.
+    let source = p.sources[0]
+    let tree = blood.parse(source.text) ?? fail bad
+    if tree.items.len() != 1 || !(blood.resolve.oath_marked(tree.items[0]) ?? fail bad) ||
+       !(clause_sites(tree,0) is .Some(sites) && sites == source.checks) ||
+       !contract_traps_match(f,tree,0,source.spans) { fail bad }
     // Validate the decoded SSA, operand and ownership tables anew. This
     // check can only refuse; every executable guard still goes to the DAG.
     verify_original(image,0)?

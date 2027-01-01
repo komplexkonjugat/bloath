@@ -125,7 +125,7 @@ fn link_program(prog: blood.query.ClosedBundle, link: blood.query.LinkInputs, si
     if entry_only { for u in units { let _ = direct.insert(u.id) } }
     let entry = prog.units[entry_unit].unit.id
     let abi = if views || entry_only { compiler.EntryAbi.Library } else { compiler.EntryAbi.Report }
-    let linked = link_closure(prog,entry_unit,mut units,abi,entry_only,target)?
+    let linked = link_closure(prog,entry_unit,mut units,abi,entry_only && !opts.typed,target)?
     if linked.gaps.len() != 0 {
         let gap = linked.gaps[0]
         fail Problem { why: "$target: unsupported linked function ${gap.func}: ${gap.what}" }

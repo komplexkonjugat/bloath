@@ -95,6 +95,17 @@ test "native typed exits keep outer requires and discharge assertions and postco
     }
     let broken = boundary_program(expr.replace("assert enabled","assert !enabled"),name)?
     refuse_boundary(broken,broken,a)?
+    // Keep the source requirement and rebind the complete executable
+    // after replacing just its rejecting edge's trap kind.
+    let altered = q.clone()
+    let blocks = altered.module.functions[0].function.blocks
+    let .Branch { else_bb, .. } = blocks[0].term else { fail std.Malformed { at: 0 } }
+    let .Trap { kind: .RequiresViolation, origin } = blocks[else_bb.to_u64()].term else { fail std.Malformed { at: 1 } }
+    altered.module.functions[0].function.blocks[else_bb.to_u64()].term = .Trap { kind: .AssertionFailed, origin }
+    repack(mut altered)?
+    let missing = NativeGoal.Typed { reference: p.clone(), candidate: move altered }
+    assert (try missing.check(EXIT_PROOF,.OKC1)) is .Err(oath.declarative.Diagnostic { code: "reconstruct" })
+    assert missing.replay(a,.OKC1) == .Unknown
 }
 
 @timeout(secs: 120)
