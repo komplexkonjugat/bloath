@@ -1,0 +1,81 @@
+import merge
+import sequences
+import order
+
+// Keep the full cell when stopping. On ties, the new record is older
+// in input order than every element of the already sorted suffix.
+fn insert(slot,x,xs) = fold(xs,sequences.single(x),t,
+    select(order.le(left(x),left(left(left(t)))),fork(x,left(t)),fork(left(left(t)),right(right(t)))));
+fn insertion_sort(slot,inner,xs) = fold(xs,nil,t,insert(slot,left(left(t)),right(right(t))));
+
+lemma insert_step(slot,inner,x,y,ys)
+ensures insert(slot,x,fork(y,ys)) == select(order.le(left(x),left(y)),
+    fork(x,fork(y,ys)),fork(y,insert(slot,x,ys))); {
+    have cell: left(fork(fork(y,ys),fork(insert(slot,x,y),insert(slot,x,ys)))) == fork(y,ys) by compute;
+    have tail: right(right(fork(fork(y,ys),fork(insert(slot,x,y),insert(slot,x,ys))))) ==
+        insert(slot,x,ys) by compute;
+    have item: left(fork(y,ys)) == y by compute;
+    calc step {
+        from insert(slot,x,fork(y,ys));
+        == select(order.le(left(x),left(left(left(fork(fork(y,ys),fork(insert(slot,x,y),insert(slot,x,ys))))))),
+            fork(x,left(fork(fork(y,ys),fork(insert(slot,x,y),insert(slot,x,ys))))),
+            fork(left(left(fork(fork(y,ys),fork(insert(slot,x,y),insert(slot,x,ys))))),
+                right(right(fork(fork(y,ys),fork(insert(slot,x,y),insert(slot,x,ys))))))) by compute;
+        == select(order.le(left(x),left(y)),fork(x,fork(y,ys)),fork(y,insert(slot,x,ys))) by {
+            rewrite cell forward at lhs;
+            finish by congr using [tail,item];
+        };
+    }
+    finish by step;
+}
+
+lemma sort_step(slot,inner,outer,x,xs)
+ensures insertion_sort(slot,inner,fork(x,xs)) == insert(slot,x,insertion_sort(slot,inner,xs)); {
+    have a: left(left(fork(fork(x,xs),fork(insertion_sort(slot,inner,x),insertion_sort(slot,inner,xs))))) ==
+        x by compute;
+    have b: right(right(fork(fork(x,xs),fork(insertion_sort(slot,inner,x),insertion_sort(slot,inner,xs))))) ==
+        insertion_sort(slot,inner,xs) by compute;
+    calc step {
+        from insertion_sort(slot,inner,fork(x,xs));
+        == insert(slot,left(left(fork(fork(x,xs),fork(insertion_sort(slot,inner,x),insertion_sort(slot,inner,xs))))),
+            right(right(fork(fork(x,xs),fork(insertion_sort(slot,inner,x),insertion_sort(slot,inner,xs)))))) by compute;
+        == insert(slot,x,insertion_sort(slot,inner,xs)) by {
+            rewrite a forward at lhs;
+            rewrite b forward at lhs;
+            finish by refl;
+        };
+    }
+    finish by step;
+}
+
+lemma insert_front(slot,inner,x,y,ys) requires h: order.Le(left(x),left(y));
+ensures insert(slot,x,fork(y,ys)) == fork(x,fork(y,ys)); {
+    rewrite insert_step forward at lhs;
+    rewrite h forward at lhs;
+    finish by compute;
+}
+
+lemma insert_later(slot,inner,x,y,ys) requires h: order.Lt(left(y),left(x));
+ensures insert(slot,x,fork(y,ys)) == fork(y,insert(slot,x,ys)); {
+    rewrite insert_step forward at lhs;
+    finish by order.fail_le {a:left(x),b:left(y),x:fork(x,fork(y,ys)),y:fork(y,insert(slot,x,ys))};
+}
+
+lemma insert_single(slot,inner,outer,x,xs)
+ensures insert(slot,x,xs) == merge.merge(slot,inner,sequences.single(x),xs); {
+    induction xs {
+        nil => {
+            rewrite merge.empty_right {xs:sequences.single(x)} forward at rhs;
+            finish by compute;
+        }
+        fork(y,ys) => {
+            rewrite insert_step forward at lhs;
+            rewrite merge.merge_step {xs:nil} forward at rhs;
+            rewrite merge.empty_left {ys:xs} forward at rhs;
+            finish by congr using [ys_ih];
+        }
+    }
+}
+
+lemma single_sorted(slot,inner,x)
+ensures sequences.Sorted(slot,sequences.single(x)) == nil; { finish by compute; }
