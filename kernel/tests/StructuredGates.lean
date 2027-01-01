@@ -108,7 +108,7 @@ private def fixtures (dir : System.FilePath) : IO Unit := do
         |>.replace s!"pub fn {entry}(" s!"pub fn {role}_{entry}("
       IO.FS.writeFile (dir / s!"{role}_{entry}.blood") body
   IO.FS.writeFile (dir / "package.blood")
-    "Package { name: \"structured_cuts\", version: \"0.9.0\", toolchain: \"0.0.29\", caps: [.Fs] }\n"
+    "Package { name: \"structured_cuts\", version: \"0.9.0\", toolchain: \"0.0.30\", caps: [.Fs] }\n"
   IO.FS.writeFile (dir / "main.blood") driver
   let r ← IO.FS.withTempDir fun db => IO.Process.output {
     cmd := "blood", args := #["run","oath_kernel.main"], cwd := some dir,

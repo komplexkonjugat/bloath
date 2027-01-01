@@ -331,7 +331,7 @@ private def produce (dir : System.FilePath) : IO Unit := do
     let target := dir / (file.replace "/" "_" |>.replace "_tests" "" |>.append ".blood")
     IO.FS.writeBinFile target (← IO.FS.readBinFile (base / (file ++ ".blood")))
   IO.FS.writeFile (dir / "package.blood")
-    "Package { name: \"oath_kernel_parity\", version: \"0.9.0\", toolchain: \"0.0.29\", caps: [.Fs] }\n"
+    "Package { name: \"oath_kernel_parity\", version: \"0.9.0\", toolchain: \"0.0.30\", caps: [.Fs] }\n"
   IO.FS.writeFile (dir / "main.blood") driver
   let r ← IO.FS.withTempDir fun db => IO.Process.output {
     cmd := "blood",args := #["run","oath_kernel.main"], cwd := some dir,
