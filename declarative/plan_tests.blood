@@ -1,0 +1,62 @@
+namespace oath.declarative
+
+// joshp123/reframe360@3268767, src/recording.blood:208-217. Model the
+// decoded width/height pair and the zero-width early return in thumbnail.
+// The native sequents below concern this slice, not file admission.
+fn thumbnail() -> oath_kernel.Subject {
+    let header: Vec<u8> = []
+    header.resize_u8(40,0)
+    header[20] = 2
+    oath_kernel.Subject {
+        target: .SourceFragment, entry: std.bytes.of_str("recording.thumbnail"),
+        linked: [move header], original: std.bytes.of_str("width=le32(16);height=le32(20);width==0 => None"),
+        edits: [], candidate: std.bytes.of_str("fst(dimensions)==0 => None"),
+        released: std.bytes.of_str("fst(dimensions)==0 => None"),
+        domain: std.bytes.of_str("40 byte header"), observation: std.bytes.of_str("zero width"),
+        external_policy: []
+    }
+}
+
+@derive(Copy)
+struct Header { top: u32, zero: u32, pair: u32, width: u32, claim: u32 }
+
+fn dimensions(mut d: Dag) -> Header {
+    let top = d.add(.Top)
+    let zero = d.add(.Nil)
+    let one = d.add(.Fork(zero,zero))
+    let two = d.add(.Fork(zero,one))
+    let pair = d.add(.Fork(zero,two))
+    let width = d.add(.Left(pair))
+    let claim = d.add(.Equal(width,zero))
+    Header { top, zero, pair, width, claim }
+}
+
+fn Header.modules(h: Header) -> Vec<Module> {
+    let first = Declaration { identity: h.pair, domain: h.top, claim: h.claim }
+    let use = Declaration { identity: h.zero, domain: h.top, claim: h.claim, imports: [1] }
+    [Module { declarations: [move first] },Module { deps: [0], declarations: [move use] }]
+}
+
+test "thumbnail imports pin exact descriptors and only top exports" {
+    let d = Dag.new()
+    let h = dimensions(mut d)
+    let s = thumbnail()
+    let bytes = s.linked[0].view_of()
+    assert bytes.load_u32_le(16) == 0 && bytes.load_u32_le(20) == 2
+    let p = d.plan(s,h.modules()) ?? fail std.Malformed { at: 0 }
+    let f = p.statement.modules[1].frames[0]
+    assert p.layouts.len() == 2 && f.nodes.all(|n| n.reuse is .Some)
+    assert f.grants[0].source == 1 && f.grants[0].statement == f.observation
+    let altered = h.modules()
+    altered[0].declarations[0].domain = h.claim
+    assert d.plan(s,altered).is_none()
+    altered[0].declarations[0].domain = h.top
+    altered[1].declarations[0].imports[0] = 0
+    assert d.plan(s,altered).is_none()
+    let changed = p.statement.clone()
+    changed.modules[1].frames[0].grants[0].identity = f.subject
+    assert changed.job().is_none()
+    changed = p.statement.clone()
+    changed.modules[1].frames[0].grants[0].source = 0
+    assert changed.job().is_none()
+}

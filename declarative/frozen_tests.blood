@@ -1,0 +1,22 @@
+namespace oath.declarative
+
+test "native proofs use the frozen seven-file kernel" provide { std.sys.SystemFs } {
+    let files = [
+        ("check", "2d22548a7b20c4fea76b7a16e419f7868e80b6ffd8dc362ad40465dc6468043a"),
+        ("compute", "232bc2431cb2ee66f40934849c1b99a70f21e894ebbf9bcd465bec2526707090"),
+        ("data", "e9b4ccf3c0c611c4ff6a15ec9223b661b184304090b9e6aa49af12ceec4982fa"),
+        ("graph", "dd1d52c1af827c405e1877bdcd01d2dadeee4683c681dbbe061d06f8f6934971"),
+        ("job", "7238508b4bffafd5f32ca700229f298ce43a84255f1cf531f9297697063ff246"),
+        ("rules", "ad335364c404109863091a379ebd2866dbd17e43966159680367e0bc8ce7d743"),
+        ("substitution", "c030a3f62fe48e187053ec8b17a8faa6f9942e30d2c81c26fb934283afeaf30e")
+    ]
+    let count = 0u64
+    for entry in std.fs_ops.walk_dir("kernel/core")? {
+        if !entry.is_dir && entry.path.ends_with(".blood") { count += 1 }
+    }
+    assert count == files.len()
+    for (name,expected) in files {
+        let bytes = std.sys.Fs.read("kernel/core/$name.blood")?
+        assert std.enc.hex_str(std.crypto.sha256(bytes.view_of())) == expected
+    }
+}
