@@ -9,7 +9,7 @@
 </div>
 
 > [!WARNING]
-> **Pre-alpha, unaudited software** targeting [Blood 0.0.29](https://github.com/anomalyco/blood/tree/v0.0.29). End-to-end source-to-binary verification covers supported single-export builds; see [What you trust](docs/PROGRESS.md#what-you-trust) for exact scope and platform assumptions.
+> **Pre-alpha, unaudited software** targeting [Blood 0.0.30](https://github.com/anomalyco/blood/tree/v0.0.30). End-to-end source-to-binary verification covers supported single-export builds; see [What you trust](docs/PROGRESS.md#what-you-trust) for exact scope and platform assumptions.
 
 Bloath brings **proof-backed rewriting**, **proof-directed optimization**, and **end-to-end verification** to [Blood](https://github.com/anomalyco/blood). Pin a simple reference implementation once in `oath.lock` and let a human or coding agent rewrite the algorithm beyond recognition. Bloath **formally proves** the rewrite matches **for every input the contract allows** without explicitly testing every edge case. Additionally it strips proven-redundant runtime checks, and validates the compiled WebAssembly (`.wasm`) or Linux x86-64 (`.so`) machine code directly against your Blood source so you won't even have to trust the compiler or LLVM to preserve that guarantee.
 
@@ -124,22 +124,22 @@ Check the proof against the pinned `oath.lock`:
 ```console
 $ bloath prove .
 PROVED  example.pb_varint_len
-  verifier    Bloath 0.9.0
-  compiler    Blood 0.0.29 (e81cbcb1b714fe58b5f7105029795fb684385674)
+  verifier    Bloath 0.9.1
+  compiler    Blood 0.0.30 (c28f09053cb2fdabfd3bd6ee6aa8222ad3614309)
   model       oath-bir-v4 x86_64-unknown-linux-gnu
   checker     oath_kernel (OKC1/D)
   axioms      none
   BIR v33     79840568960219d055d1f68c7719f24c4bccbea502e2efc82458c264e71455ed
-  std-store   af55e8a4eb91dd96cabb8a50f095685e9548faab2680d7e3b9a80af581219a08
+  std-store   2a10267d75aa534f9f6bef4b3e36e7847c1b6ed49f276d0f88c452a99a38c8d4
   oath hash   32341e1ef7900e8e16235e481dbf9e4bb7a0afb9df91d8ee55ebd6fef62539d2
   reference   oath.lock:example.pb_varint_len
-  impl        6bed61456259f48d04ae956758f48e45010a0448dfe83c2e1dc6f27a8517dcc4
-  subject     2ced49ffb12e7ff09cd47c4959b3f729a24fa61c354d46b6ca480d4730efb598
-  evidence id 69acb2dd8cb4c54d93121bd00dc21e775661af20884a2b29cbf5280d3b25e562
+  impl        2585c12b41225007aa0fa4adf2a752f368e323a1830bc95a2b824355d0b98444
+  subject     6640ea39c9b51a41c4ae22ed0ce9deee5b20ef8c795acb4b75e4f6157a057fab
+  evidence id d8c26015ac4e9502203327013088be460234a2785a2e511ecc24f71589a00a7f
   contract    example.pb_varint_len
               (no explicit clauses)
   proof       both return normally and agree on 0..18446744073709551615; admission at [0]
-  kernel      11 modules, 50324 nodes, 890001 ticks, 151877 rows; 40816 OKS1 / 633476 OKP1 bytes
+  kernel      11 modules, 50324 nodes, 890001 ticks, 151877 rows; 40816 OKS1 / 633475 OKP1 bytes
 ```
 
 Bloath checks `varint_len.proof` from scratch in the Proof Kernel, proving both functions terminate safely and return identical `u64` values for every one of the `2^64` inputs (confirmed on an admission witness).
@@ -171,22 +171,22 @@ Bloath validates LLVM `-O3` output automatically (falling back to a structurally
 ```console
 $ bloath refute . example.pb_varint_len --out varint_bug.ocv
 REFUTED  example.pb_varint_len
-  verifier    Bloath 0.9.0
-  compiler    Blood 0.0.29 (e81cbcb1b714fe58b5f7105029795fb684385674)
+  verifier    Bloath 0.9.1
+  compiler    Blood 0.0.30 (c28f09053cb2fdabfd3bd6ee6aa8222ad3614309)
   model       oath-bir-v4 x86_64-unknown-linux-gnu
   evaluator   blood.eval (OCV2)
   checker     oath_kernel (OKC1/D)
   axioms      none
   BIR v33     4fdd67cf47c78022e3f19e78bf31e3550a4d63d669fc3948ee66c2a001f2c289
-  std-store   af55e8a4eb91dd96cabb8a50f095685e9548faab2680d7e3b9a80af581219a08
+  std-store   2a10267d75aa534f9f6bef4b3e36e7847c1b6ed49f276d0f88c452a99a38c8d4
   oath hash   32341e1ef7900e8e16235e481dbf9e4bb7a0afb9df91d8ee55ebd6fef62539d2
   reference   oath.lock:example.pb_varint_len
-  impl        11853a43654b50bbd6bbfd8e08447f9c1a5d27bdb53131d7046d52f1e8adffef
-  subject     d1e64e3b52c848264438d846e9cbbbeb79b67e04937df577db5c1bc91e5ea278
-  evidence id 43cd5b786df84d0f82dfebd5ca1062654e66fcebdd39df21e99c41dce85a2641
+  impl        4c7096eb24d71480eecbfeed4ef1939e3fb1922bfd942118d84832bafbed4626
+  subject     55d370e5522a0a579543f20b48ddef0447a6aa39c1c4677a21b1c28bb391086a
+  evidence id b5634106882d9d1feaf58967fd47a5a93c2a62d049e11fb7f4de05f25544ad53
   contract    example.pb_varint_len
               (no explicit clauses)
-  kernel      9 modules, 36650 nodes, 522114 ticks, 114423 rows; 32451 OKS1 / 470141 OKP1 bytes
+  kernel      9 modules, 36650 nodes, 522084 ticks, 114420 rows; 32451 OKS1 / 470129 OKP1 bytes
   input       v = 4611686018427387904
   expected    9 (checked)
   observed    5
@@ -207,8 +207,8 @@ REFUTED  example.pb_varint_len
 ```console
 $ bloath prove .   # after replacing the proof step in varint_len.proof with ?
 UNKNOWN  example.pb_varint_len
-  verifier    Bloath 0.9.0
-  compiler    Blood 0.0.29 (e81cbcb1b714fe58b5f7105029795fb684385674)
+  verifier    Bloath 0.9.1
+  compiler    Blood 0.0.30 (c28f09053cb2fdabfd3bd6ee6aa8222ad3614309)
   model       oath-bir-v4 x86_64-unknown-linux-gnu
   checker     oath_kernel (OKC1/D)
   axioms      none
@@ -216,8 +216,8 @@ UNKNOWN  example.pb_varint_len
   reason      ./varint_len.proof:9:5 in entry [hole]: a complete term is required here
 $ bloath prove .   # after editing oath.lock
 UNKNOWN  .
-  verifier    Bloath 0.9.0
-  compiler    Blood 0.0.29 (e81cbcb1b714fe58b5f7105029795fb684385674)
+  verifier    Bloath 0.9.1
+  compiler    Blood 0.0.30 (c28f09053cb2fdabfd3bd6ee6aa8222ad3614309)
   model       oath-bir-v4
   checker     oath_kernel (OKC1/D)
   axioms      none
@@ -237,7 +237,7 @@ Four additional third-party Blood functions are pinned, rewritten, proved, and a
 
 ## Get started
 
-Use the pure-Blood Linux x86-64 tarball (`bloath-0.9.0-...tar.gz`, bundling `bin/bloath`, `bin/bloath-e2ev`, and `bin/std-store-oath` with zero Lean) from [GitHub Releases](https://github.com/komplexkonjugat/bloath/releases) and put its `bin/` on `PATH` ([offline guide](docs/OFFLINE.md)). An optional companion archive (`bloath-lean-0.9.0-...tar.gz`) provides the independent Lean-compiled `oath-replay` cross-checker via `OATH_REPLAY`. Or install [Blood 0.0.29](https://github.com/anomalyco/blood/tree/v0.0.29#get-started), its native build tools, Git, curl, tar and gzip. From the repository root:
+Use the pure-Blood Linux x86-64 tarball (`bloath-0.9.1-...tar.gz`, bundling `bin/bloath`, `bin/bloath-e2ev`, and `bin/std-store-oath` with zero Lean) from [GitHub Releases](https://github.com/komplexkonjugat/bloath/releases) and put its `bin/` on `PATH` ([offline guide](docs/OFFLINE.md)). An optional companion archive (`bloath-lean-0.9.1-...tar.gz`) provides the independent Lean-compiled `oath-replay` cross-checker via `OATH_REPLAY`. Or install [Blood 0.0.30](https://github.com/anomalyco/blood/tree/v0.0.30#get-started), its native build tools, Git, curl, tar and gzip. From the repository root:
 
 ```sh
 blood run integration/build.blood -- --release
@@ -272,8 +272,7 @@ All four papers link directly to their reproducible Lean 4.37.1 formalization ([
 
 ## Roadmap
 
-- **0.10.0:** Redesigned declarative `.proof` language and interactive proof-feedback protocol (Blood-native expressions, proof holes, step-level failure diagnostics, and incremental goal checking compiling to the unchanged 620-line kernel; exact scope TBD pending research).
-- **0.11.0:** Algebraic data types, byte views, `char`, three outcomes for `fails` (return, failure, or trap), unified typed `pin` and equivalence across multi-argument and compound signatures, and path-sensitive guard and control-flow proof automation.
-- **0.12.0:** Full signed arithmetic, IEEE-754 floats, SIMD, exclusive `mut` borrowing, checked callee summaries, and zero-`.proof` automatic equivalence tactics.
-- **0.13.0:** Contracted `std` library summaries, collection contracts, concrete generics, and closures.
-- **0.14.0:** First-order algebraic effects (`needs`/`provide`) and scoped `CONDITIONAL` verification around FFI and OS boundaries.
+- **0.10.0:** Native declarative `.proof` language and interactive proof-feedback protocol (headerless Blood-native proofs, proof holes, step-level local checking, ICE counterexamples, and JSON v2 diagnostics compiling directly to the unchanged 620-line kernel), plus algebraic data types, byte views, `char`, three outcomes for `fails`, unified multi-argument `pin`, path-sensitive guard automation, and expanded pure-Blood `bloath-e2ev` binary validation.
+- **0.11.0:** Full signed arithmetic, IEEE-754 floats, SIMD, exclusive `mut` borrowing, checked callee summaries, and zero-`.proof` automatic equivalence tactics.
+- **0.12.0:** Contracted `std` library summaries, collection contracts, concrete generics, and closures.
+- **0.13.0:** First-order algebraic effects (`needs`/`provide`) and scoped `CONDITIONAL` verification around FFI and OS boundaries.
