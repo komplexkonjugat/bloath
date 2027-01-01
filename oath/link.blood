@@ -103,7 +103,7 @@ priv fn linked_constants(prog: blood.query.ClosedBundle, units: Vec<blood.link.L
 
 fn link_program(prog: blood.query.ClosedBundle, link: blood.query.LinkInputs, sites: blood.drive.ImportSites,
                 target: str, image: blood.Hash, library: blood.Hash, opts: LinkOptions,
-                method: Option<NativeMethod> = .None) -> Program fails { Problem } {
+                method: Option<NativeMethod> = .None, rules: NativeRules = NativeRules {}) -> Program fails { Problem } {
     let entry_unit = match opts.unit {
         .Some(id) => prog.unit_by_id.get_cloned(id) ?? fail Problem { why: "missing selected build unit" }
         .None => if prog.entry is .Main { entry_unit: i } { i } else { fail Problem { why: "expected a single function entry" } }
@@ -163,7 +163,7 @@ fn link_program(prog: blood.query.ClosedBundle, link: blood.query.LinkInputs, si
     if sources.len() == 0 || sources[0].name != target || wire.module.functions[0].def != wire.module.entry {
         fail Problem { why: "linked entry differs from requested definition" }
     }
-    let nominals = if opts.typed { native_nominals(prog,wire.module,linked.row_hashes)? } else { [] }
+    let nominals = if opts.typed { native_nominals(prog,wire.module,linked.row_hashes,rules)? } else { [] }
     let key = subject_key(target,image,library,sources,bir,nominals)
     Program { target: target.clone(), platform: wire.target, image, library, bir, key, module: wire.module, nominals,
               sources, views, entry_only, leaves, project: opts.unit is .Some && method is .None }

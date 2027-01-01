@@ -30,6 +30,7 @@ fn Boundary.invoke(mut b: Boundary, p: Program, move frame: Frame, callee: u32, 
         // Type indices here belong to the same relocated module, including
         // the distinct per-callee ResultOf and nominal payload rows.
         if param.convention != .Read || param.ty != b.values[value].ty { fail bad }
+        b.require_valid(p,value,mut checks)?
         next.slots[param.slot.to_u64()] = .Some(value)
     }
     next.incoming = .Some(b.callers.len())

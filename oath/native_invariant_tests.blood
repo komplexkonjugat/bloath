@@ -1,0 +1,76 @@
+namespace oath
+
+// navinor/bloodsnap src/settings.blood: Shortcut, the macOS default_key
+// arm and the offset used when displaying function keys in key_name.
+priv const SHORTCUT: str = "namespace settings
+    @invariant(self.mods < 16)
+    struct Shortcut { mods: u32, key: u32 }"
+
+@timeout(secs: 120)
+test "native invariant checks every constructor exit and binds the predicate" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let name = "settings.default_key"
+    let text = "$SHORTCUT
+        const CTRL: u32 = 2
+        const SHIFT: u32 = 4
+        @oath fn default_key(quick: bool) -> Shortcut {
+            Shortcut { mods: CTRL | SHIFT, key: if quick { 0x31 } else { 0x32 } }
+        }"
+    let p = boundary_program(text,name)?
+    assert p.nominals.any(|n| n is .Guarded)
+    let a = goal_receipt(.Contract(p.clone()),"constructor")?
+    let broken = boundary_program(text.replace("mods: CTRL | SHIFT","mods: if quick { 6 } else { 16 }"),name)?
+    refuse_goal(.Contract(broken.clone()),a)?
+    refuse_boundary(broken,broken,a)?
+    let changed = text.replace("mods < 16","mods < 32")
+    refuse_substitution(text,changed,name)?
+    let q = boundary_program(changed,name)?
+    assert q.bir == p.bir && q.key != p.key
+    assert NativeGoal.Contract(q.clone()).replay(a,.OKC1) == .Unknown
+    let stale = p.clone()
+    stale.nominals = move q.nominals
+    assert (try stale.check_identity()) is .Err
+    assert NativeGoal.Contract(move stale).replay(a,.OKC1) == .Unknown
+}
+
+@timeout(secs: 120)
+test "native invariant discharges checked subtraction only for validated input" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let name = "settings.function_key"
+    let text = "namespace settings
+        @invariant(key >= 112)
+        struct Shortcut { mods: u32, key: u32 }
+        @oath fn function_key(s: Shortcut) -> u32 { s.key - 0x6f }"
+    let p = boundary_program(text,name)?
+    let a = goal_receipt(.Contract(p.clone()),"consumer")?
+    for changed in [text.replace("@invariant(key >= 112)",""),text.replace("112","110")] {
+        let q = boundary_program(changed,name)?
+        refuse_goal(.Contract(q.clone()),a)?
+        refuse_goal(.Typed { reference: p.clone(), candidate: move q },a)?
+    }
+    let internal = "$text
+        @oath fn invalid() -> u32 { function_key(Shortcut { mods: 0, key: 111 }) }"
+    refuse_goal(.Contract(boundary_program(internal,"settings.invalid")?),a)?
+}
+
+@timeout(secs: 120)
+test "native invariant checks final mutable owner and frames the untouched key" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let name = "settings.Shortcut.rebind"
+    let text = "$SHORTCUT
+        trait Binding { fn rebind(mut s: Self, mods: u32) }
+        impl Binding for Shortcut {
+            @oath fn rebind(mut s: Shortcut, mods: u32) { s.mods = mods & 15 }
+        }"
+    let p = boundary_program(text,name)?
+    let q = boundary_program(text.replace("mods & 15","15 & mods"),name)?
+    let a = boundary_receipt(p,q,"mutator")?
+    let broken = boundary_program(text.replace("mods & 15","mods"),name)?
+    refuse_boundary(broken,broken,a)?
+    refuse_goal(.Contract(move broken),a)?
+    let key = boundary_program(text.replace("mods & 15","mods & 15; s.key = 0"),name)?
+    refuse_boundary(p,key,a)?
+}

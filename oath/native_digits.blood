@@ -1,17 +1,17 @@
-/// Scalar wiring for typed BIR. Only a literal selector chooses a wire
-/// here. In particular comparisons never ask a solver about the operands.
+/// Scalar wiring for typed BIR. A literal selector or two identical
+/// branches need no choice. Comparisons never consult a solver.
 namespace oath
 
 @derive(Copy)
 struct NativeGuard { pass: u32, kind: compiler.BirTrapKind }
 
 fn Boundary.pick(mut b: Boundary, bit: u32, no: u32, yes: u32) -> u32 {
-    if bit == b.bit(false) { return no }
+    if no == yes || bit == b.bit(false) { return no }
     if bit == b.bit(true) { return yes }
     b.d.add(.Select(bit,no,yes))
 }
 
-priv fn Boundary.flip(mut b: Boundary, x: u32) -> u32 {
+fn Boundary.flip(mut b: Boundary, x: u32) -> u32 {
     let z = b.bit(false)
     let o = b.bit(true)
     b.pick(x,o,z)
@@ -74,7 +74,7 @@ priv fn Boundary.distance(mut b: Boundary, bits: Vec<u32>) -> u64 fails { Proble
     n
 }
 
-priv fn Boundary.binary(mut b: Boundary, m: compiler.BirModule, ty: u32, op: compiler.BirBinOp,
+fn Boundary.binary(mut b: Boundary, m: compiler.BirModule, ty: u32, op: compiler.BirBinOp,
                        lhs: u64, rhs: u64, mut checks: Vec<NativeGuard>) -> Vec<u32> fails { Problem } {
     let bad = Problem { why: "unsupported native binary operation" }
     let x = b.word(m,lhs)?
@@ -89,7 +89,7 @@ priv fn Boundary.binary(mut b: Boundary, m: compiler.BirModule, ty: u32, op: com
         .BitOr | .BitAnd | .BitXor => {
             for i in 0..n {
                 let bit = if op is .BitXor { b.diff(x[i],y[i]) }
-                    else if op is .BitAnd { b.pick(y[i],z,x[i]) }
+                    else if op is .BitAnd { if x[i] == o { y[i] } else { b.pick(y[i],z,x[i]) } }
                     else if x[i] == z { y[i] }
                     else { b.pick(y[i],x[i],o) }
                 out.push(bit)

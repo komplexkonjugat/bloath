@@ -5,6 +5,8 @@ namespace oath
 
 @derive(Copy)
 enum NativePath {
+    Excluded
+    Written(u64,u64)
     Normal(u64)
     Fail(u64,u64)
     Trap(compiler.BirTrapKind,bool)
@@ -113,8 +115,18 @@ fn Boundary.walk(mut b: Boundary, p: Program, move frame: Frame, target: u32, de
             let id = read(frame.regs,value)?
             if frame.checked != p.sources[frame.function.to_u64()].checks.len() ||
                b.values[id].ty != f.return_type { fail bad }
+            b.require_valid(p,id,mut checks)?
             if frame.incoming is .Some(index) { b.resume(p,index,id,depth)? }
-            else { b.returned(f,id)? }
+            else {
+                let exit = b.returned(f,id)?
+                for param in f.params {
+                    if !(param.convention is .Inout) { continue }
+                    let written = read(frame.slots,param.slot)?
+                    b.require_valid(p,written,mut checks)?
+                    exit = b.path(.Written(written,exit))?
+                }
+                exit
+            }
         }
         .Trap { kind, .. } => {
             if (kind is .RequiresViolation | .EnsuresViolation) && !frame.rejecting { fail bad }
@@ -140,13 +152,23 @@ priv fn Boundary.guarded(mut b: Boundary, checks: Vec<NativeGuard>, result: u64)
 priv fn Boundary.execute(mut b: Boundary, p: Program) -> u64 fails { Problem } {
     let f = p.module.functions[0].function
     let frame = native_frame(p.module,0)
+    let o = b.bit(true)
+    let z = b.bit(false)
+    let admitted = o
     for i in 0..f.params.len() {
         let param = f.params[i]
         let raw = b.d.add(.Var(i.to_u16()))
         let id = b.input(p.module,param.ty,raw)?
+        let valid = b.valid(p,id)?
+        if valid != o { admitted = b.pick(admitted,z,valid) }
         frame.slots[param.slot.to_u64()] = .Some(id)
     }
-    b.walk(p,move frame,0,0)?
+    let yes = b.walk(p,move frame,0,0)?
+    if admitted == o { return yes }
+    // Both programs have the same nominal signature and predicate. Only
+    // the incoming value restricts the domain, never a constructed value.
+    let no = b.path(.Excluded)?
+    b.path(.Choice { condition: admitted, no, yes })?
 }
 
 @derive(Copy)
@@ -186,6 +208,8 @@ priv fn Boundary.observe(mut b: Boundary) -> Vec<Observed> {
     let trap = b.d.add(.Fork(o,z))
     for path in b.paths {
         let value = match path {
+            .Excluded => Observed { safe: o, exit: z }
+            .Written(id,next) => Observed { safe: out[next].safe, exit: b.d.add(.Fork(trees[id],out[next].exit)) }
             .Normal(id) => Observed { safe: o, exit: b.d.add(.Fork(z,trees[id])) }
             .Fail(index,id) => {
                 let digits = b.d.digits(index,8)
@@ -235,8 +259,8 @@ fn native_typed(p: Program, q: Program) -> oath.declarative.Linked fails { Probl
     let rhs = b.d.add(.Fork(o,c.exit))
     let root = b.d.add(.Equal(lhs,rhs))
     let goal = oath.declarative.Obligation { root, fragment: .Typed }
-    native_link(p,q,.Reference,"all read-only typed inputs",
-        "equal Normal, Fail or Trap exits; only an outer requires rejection may trap",move b.d,move goal)?
+    native_link(p,q,.Reference,"typed inputs satisfying their declared invariants",
+        "equal exits and owner state, valid outputs; only an outer requires rejection may trap",move b.d,move goal)?
 }
 
 fn native_contract(p: Program) -> oath.declarative.Linked fails { Problem } {
@@ -249,6 +273,6 @@ fn native_contract(p: Program) -> oath.declarative.Linked fails { Problem } {
     let safe = b.d.add(.Select(observations[entry].safe,z,o))
     let root = b.d.add(.Equal(safe,o))
     let goal = oath.declarative.Obligation { root, fragment: .Typed }
-    native_link(p,p,.Contract,"all read-only typed inputs",
-        "all admitted executions terminate without traps and satisfy their contracts",move b.d,move goal)?
+    native_link(p,p,.Contract,"typed inputs satisfying their declared invariants",
+        "admitted executions terminate without traps and satisfy contracts and invariants",move b.d,move goal)?
 }
