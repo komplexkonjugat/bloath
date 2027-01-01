@@ -5,10 +5,11 @@ pub const FORMAT: str = "OKC1/D"
 
 pub const HELP: str = "Dependent proofs:
   bloath proof check FILE.proof [--codec fixed|c|d] [--json]
+  bloath proof bench FILE.proof [--codec fixed|c|d] [--json]
   bloath proof goals FILE.proof [--json]
-  bloath proof export FILE.proof --out FILE.pin [--codec fixed|c|d] [--json]
+  bloath proof export FILE.proof --out FILE.pin|FILE.oks [--codec fixed|c|d] [--json]
   bloath proof certify FILE.proof --out FILE.okp [--codec fixed|c|d] [--json]
-  bloath proof replay FILE.proof|FILE.pin FILE.okp [--codec fixed|c|d] [--json]
+  bloath proof replay FILE.proof|FILE.pin|FILE.oks FILE.okp [--codec fixed|c|d] [--json]
 The exported pin includes the proposed terms. The .okp file carries the pin, proof rows and checksum.
 For raw detached rows, certify to FILE.payload and replay against FILE.pin in the same codec.
 --proof-graph is the default and only proof format (checked by the 620-line oath_kernel).
@@ -58,7 +59,7 @@ fn request(raw: Vec<str>) -> Option<Request> {
     let n = args.len()
     if args[n - 1] == "--json" { r.json = true; n -= 1 }
     match r.action {
-        "check" | "goals" => if n != 3 { return .None }
+        "check" | "bench" | "goals" => if n != 3 { return .None }
         "replay" => {
             if n != 4 { return .None }
             r.path = args[3].clone()
@@ -88,7 +89,7 @@ priv struct Rejected {
     file: str
     action: str
     checker: str = CHECKER
-    evidence_format: str = "proof_graph"
+    evidence_format: str = FORMAT
     diagnostic: oath.proof.Diagnostic
 }
 
@@ -120,7 +121,8 @@ pub fn command(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
             status
         }
         oath.surface.BadFrame { why } => {
-            diag = .Some(failure(r.file, why))
+            let file = if r.action == "replay" { r.path.clone() } else { r.file.clone() }
+            diag = .Some(oath.proof.Diagnostic { file, code: "evidence", at: oath.proof.Position {}, message: why })
             1u8
         }
     }

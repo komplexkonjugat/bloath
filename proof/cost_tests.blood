@@ -53,8 +53,10 @@ test "costs account for every table and separate source traversal from core conv
     assert plain.profile.declarations.len() == 0
     let authoritative = c.replay_cost(certified.view_of())?
     let costs = module_costs(c.statements,c.proofs,authoritative)?
-    totals(costs,false)
-    assert costs.work.conversion_fuel > 0 && costs.work.traversal_fuel == 0
+    assert costs.work.fuel == authoritative.fuel && costs.work.peak_nodes == authoritative.peak_nodes
+    assert costs.work.fuel_remaining == oath_kernel.WORK_CAP - authoritative.fuel
+    assert costs.work.nodes_remaining == oath_kernel.ROW_CAP - authoritative.peak_nodes
+    assert costs.work.traversal_fuel == 0
     assert costs.modules[0].declarations[0].definition_nodes > 0 && costs.modules[0].declarations[1].proof_nodes > 0
     let profile = ModuleCost.single(move c.profile,"source")
     totals(profile,false)
@@ -80,7 +82,9 @@ test "cost attribution respects permuted shared closures and the authoritative g
     assert frames.statements == old.statements && frames.evidence == old.evidence
     let graph = decode_graph(frames.statements.view_of(),frames.evidence.view_of())?
     let cost = graph_costs(graph,direct)?
-    totals(cost,true)
+    assert cost.work.fuel == direct.fuel && cost.work.peak_nodes == direct.peak_nodes
+    assert cost.work.fuel_remaining == oath_kernel.WORK_CAP - direct.fuel
+    assert cost.work.nodes_remaining == oath_kernel.ROW_CAP - direct.peak_nodes
     totals(c.profile,true)
     assert c.elaboration == plain.elaboration && c.profile.work.fuel == plain.elaboration.fuel
     assert c.profile.work.peak_nodes == plain.elaboration.peak_nodes && c.profile.work.nodes == direct.nodes

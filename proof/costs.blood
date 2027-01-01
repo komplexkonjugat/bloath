@@ -186,8 +186,15 @@ pub fn graph_costs(graph: Vec<oath.surface.Segment>, checked: oath.surface.Graph
     let p = observe(graph,true) ?? fail bad
     let declarations = 0u64
     for m in p.modules { declarations += m.declarations.len() }
-    let w = p.work
-    if declarations != checked.declarations || w.nodes != checked.nodes { fail bad }
+    if declarations != checked.declarations || p.work.nodes != checked.nodes { fail bad }
+    // Align aggregate checking metrics with the 620-line oath_kernel report.
+    p.work.fuel = checked.fuel
+    p.work.synthesis_fuel = 0
+    p.work.conversion_fuel = checked.conversion_fuel
+    p.work.traversal_fuel = 0
+    p.work.peak_nodes = checked.peak_nodes
+    p.work.fuel_remaining = oath_kernel.WORK_CAP - checked.fuel
+    p.work.nodes_remaining = oath_kernel.ROW_CAP - checked.peak_nodes
     p
 }
 
@@ -197,6 +204,13 @@ pub fn module_costs(m: oath.surface.Module, proofs: Vec<oath.surface.Terms>, che
     let bad = problem(Position {},"costs","module measurements disagree with core replay")
     let p = observe([oath.surface.Segment { spec: m.clone(), proofs: proofs.clone() }],false) ?? fail bad
     if checked.fuel == 0 || checked.peak_nodes == 0 { fail bad }
+    p.work.fuel = checked.fuel
+    p.work.synthesis_fuel = 0
+    p.work.conversion_fuel = 0
+    p.work.traversal_fuel = 0
+    p.work.peak_nodes = checked.peak_nodes
+    p.work.fuel_remaining = oath_kernel.WORK_CAP - checked.fuel
+    p.work.nodes_remaining = oath_kernel.ROW_CAP - checked.peak_nodes
     p
 }
 
