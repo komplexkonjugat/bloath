@@ -169,6 +169,9 @@ priv fn native_layout(d: [u8], x: Native) -> Region fails { Refusal } {
         return Region { first: 0, end: n - 1, wrapper: .Leaf }
     }
     if n > 19 && x.ops[n-1].kind == .Jump && x.ops[2].dst == 3 { return inline_reset(d, x)? }
+    if n > 70 && x.ops[n-1].kind == .Jump && x.ops[4].dst == 13 {
+        return split_contract(d,x)?
+    }
     trap_slot(d, x)?
     if n > 10 && x.ops[2].kind == .Push && x.ops[2].dst == 3 {
         pattern(d, p, [0x55,0x48,0x89,0xe5,0x53,0x50])?

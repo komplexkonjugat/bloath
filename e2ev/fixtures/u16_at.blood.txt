@@ -1,0 +1,7 @@
+namespace example
+@oath
+@export("u16_at")
+pub fn u16_at(data: [u8]) -> u16 {
+    if data.len() < 2 { return 0 }
+    (data[0].to_u16() << 8) | data[1].to_u16()
+}

@@ -4,6 +4,17 @@
 /// Check the profile first, then require the full symbolic comparison.
 namespace e2ev
 
+// OKS1 pins the linked v33 image itself. Replay the full typed machine
+// comparison here, including explicit AND masks and the implicit low
+// five/six bits used when LLVM removes a redundant mask. The source path
+// still proves the range of every checked or inferred shift.
+priv fn ground_translation(p: GroundPin, image: [u8]) -> u64 fails { Refusal } {
+    let s = decode_bir(p.bir)?
+    if s.abi != 2 { fail ground_error("expected a linked library") }
+    if p.web && !decode_wasm(image,p.symbol)?.memory_export { fail ground_error("missing exported memory") }
+    compare_pair(p.bir,image,p.symbol,if p.web { .Wasm32 } else { .X86_64 })?
+}
+
 priv fn ground_native_word(bound: BoundWord, x: Native, layout: Region) fails { Refusal } {
     // The pinned service contract reads the trap code at TLS+0x430.
     // The out-of-line reset instead uses TLS+0x658.
@@ -51,8 +62,8 @@ priv fn ground_web_word(bound: BoundWord, w: Wasm) fails { Refusal } {
             continue
         }
         if i.code is 65 | 66 { stack.push("c${i.imm}"); continue }
-        // The optimized source rule supports logical right shifts by
-        // literals. A Wasm shl on its own cannot justify a BIR guard.
+        // The legacy source plan has only a literal logical-right rule.
+        // OKS1 uses ground_translation and proves guards symbolically.
         let tag = match i.code {
             106 | 124 => 0u64, 107 | 125 => 1, 108 | 126 => 2,
             113 | 131 => 9, 114 | 132 => 10, 115 | 133 => 11,

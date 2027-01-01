@@ -1,0 +1,7 @@
+namespace example
+@oath
+@export("wide_bits")
+pub fn wide_bits(a: u64, b: u64) -> u64 {
+    let x = (a,b)
+    (x.0 << 56) | (x.1 >> 8)
+}

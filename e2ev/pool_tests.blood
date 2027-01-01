@@ -1,0 +1,83 @@
+namespace e2ev
+
+// Each architecture gets independent pins and independently compiled
+// objects. Measure detached evidence only, excluding the same pinned
+// inputs and delivered binaries on both sides.
+@timeout(ms: 240000)
+test "per-architecture pools replay each ordered subject with fresh kernel work" provide {
+    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("e2ev-pool")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let names = ["run_start","shift","masked","full_mask","zigzag","pack_signed","wide_bits",
+        "u16_at","is_gif","packed_nibble","exit_code","ilog","slots_of"]
+    for ext in ["so","wasm"] {
+        let web = ext == "wasm"
+        let route = if web { "--wasm-ground" } else { "--native-ground" }
+        let file = temp.join("$ext.okb")?
+        let pack: Vec<str> = [route.clone(),"--pack-pool",file.clone()]
+        let replay: Vec<str> = [route.clone(),"--pool",file.clone()]
+        let raw = 0u64
+        let library: Vec<oath_kernel.PublicFrame> = []
+        for i in 0..names.len() {
+            let name = names[i]
+            let dir = compile_pair(temp.path(),name,ext)?
+            let bir = std.sys.Fs.read("$dir/0-optimized.bir")?
+            let image = std.sys.Fs.read("$dir/optimized.$ext")?
+            // The next two jobs also import the first entry's descriptor.
+            if i == 3 { library = [] }
+            let p = ground_pin(web,i == 1,name,bir,image,library)?
+            if i == 0 { library.push(p.binding(std.crypto.sha256(image))?) }
+            let proof = ground_evidence(p,i%2 == 0)?
+            raw += proof.len()
+            write_native(dir,p,image,proof)?
+            pack.push("$dir/pin")
+            pack.push("$dir/bundle")
+            replay.push("$dir/pin")
+            replay.push("$dir/bundle/entry.$ext")
+        }
+        offline(pack,true)?
+        let bytes = std.sys.Fs.read(file)?
+        let _ = dbg((ext.clone(),names.len(),raw,bytes.len()))
+        assert bytes.len()*10 <= raw
+        offline(pack,true)?
+        assert std.sys.Fs.read(file)? == bytes
+        offline(replay,true)?
+        let swapped = replay.clone()
+        for i in 3..5 { swapped[i] = replay[i+2].clone(); swapped[i+2] = replay[i].clone() }
+        offline(swapped,false)?
+        let other = replay.clone()
+        other[0] = if web { "--native-ground" } else { "--wasm-ground" }
+        offline(other,false)?
+        let changed = bytes.clone()
+        changed[changed.len()-1] ^= 1
+        std.sys.Fs.write_atomic(file,changed)?
+        offline(replay,false)?
+        // Change the final opcode of the first detached frame. A fresh
+        // envelope checksum must not make these rows acceptable.
+        let rows = 7+32+2+4+32+4u64
+        let last = rows+2+13*(little(bytes,rows,2)-1)
+        assert bytes[last] == 31
+        changed = replace_byte(bytes,last,30)
+        changed.truncate(changed.len()-32)
+        let sum = std.crypto.sha256(changed.view_of())
+        changed.push_bytes(sum)
+        std.sys.Fs.write_atomic(file,changed)?
+        offline(replay,false)?
+        // Replay one entry, then give a second entry referencing its
+        // already interned rows zero work. There is no cached verdict.
+        let pool = Pool {}
+        let reader = open_pool(bytes,web,names.len())?
+        let profile = if web { "wasm-ground" } else { "native-ground" }
+        let first = read_native_pin(replay[3],profile,web)?
+        let second = read_native_pin(replay[5],profile,web)?
+        assert pool.replay(mut reader,bytes,first,std.sys.Fs.read(replay[4])?,oath_kernel.WORK_CAP)? > 0
+        assert pool.frames.len() == 1 && pool.descriptors.len() == 1
+        let second_image = std.sys.Fs.read(replay[6])?
+        let cold = pool.clone()
+        let cursor = reader
+        assert (try cold.replay(mut cursor,bytes,second,second_image,0)).is_err()
+        assert pool.replay(mut reader,bytes,second,second_image,oath_kernel.WORK_CAP)? > 0
+        assert pool.frames.len() == 1 && pool.descriptors.len() == 2
+    }
+}

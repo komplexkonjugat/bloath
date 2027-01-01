@@ -15,7 +15,7 @@ priv fn wasm_tag(g: Dag, code: u64) -> u64 fails { Refusal } {
     if code >= 106 && code <= 138 {
         return match (code - 106) % 18 {
             0 => 0, 1 => 1, 2 => 2, 4 => 3, 6 => 4, 7 => AND, 8 => OR, 9 => XOR,
-            10 => 12, 12 => 13, _ => fail stop(g, "signed or unsupported arithmetic")
+            10 => 12, 11 => 14, 12 => 13, _ => fail stop(g, "unsupported arithmetic")
         }
     }
     fail stop(g, "unmodeled Wasm instruction")
@@ -156,14 +156,13 @@ priv fn web_compare(mut g: Dag, source: Meaning, s: Subject, d: [u8], w: Wasm) -
     g.at = body.ops[0].at
     g.op = body.ops[0].code
     let layout = web_region(mut g, s, w)?
-    let borrowed = s.input == VIEW || s.input == RECORD
+    let borrowed = byte_view(s.input) || s.input == RECORD
     let start = WebState { pc: layout.first, locals: [], stack: [] }
     for width in body.locals { start.locals.push(literal(0, width)) }
     if borrowed {
-        start.locals[1] = resize(argument(mut g, if s.input == VIEW { 31 } else { 1 })?, 32)
+        start.locals[1] = resize(argument(mut g, if byte_view(s.input) { 31 } else { 1 })?, 32)
     } else {
-        start.locals[0] = argument(mut g, body.locals[0])?
-        if s.output == OPTIONAL { start.locals[1] = input_bits(mut g, 64, 32)? }
+        for i in 0..scalar_params(s).len() { start.locals[i] = input_bits(mut g, 64*i, body.locals[i])? }
     }
     let work: Vec<WebState> = [move start]
     let visits = Vec.filled(body.ops.len(), false)
@@ -192,7 +191,7 @@ priv fn web_compare(mut g: Dag, source: Meaning, s: Subject, d: [u8], w: Wasm) -
                 for k in begin..state.pc { visits[k] = true }
                 continue
             }
-            if borrowed && (i.code is 33 | 34) && i.imm <= 1 { fail stop(g, "view parameter overwritten") }
+            if borrowed && (i.code is 33 | 34) && i.imm == 0 { fail stop(g, "view base overwritten") }
             if i.code is 1 | 2 | 3 | 11 { continue }
             if i.code == 5 { state.pc = i.link; continue }
             if i.code is 12 | 15 { take_branch(g, mut state, i)?; continue }
@@ -226,7 +225,7 @@ priv fn web_compare(mut g: Dag, source: Meaning, s: Subject, d: [u8], w: Wasm) -
             if state.stack.len() != 1 { fail stop(g, "result arity") }
             let value = state.stack[0]
             if borrowed || s.output == OPTIONAL {
-                let canonical = resize(source.value, 32)
+                let canonical = resize(source.value, if s.output == 64 { 64 } else { 32 })
                 let different = compare(mut g, 22, canonical, value)?
                 if gate(mut g, AND, state.path, different)? != 0 { fail stop(g, "noncanonical ABI result") }
             }

@@ -36,7 +36,13 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 packed_nibble: Coobyk/bzapfast at 8101be4, blood/src/wa_binary.blood:493-513
 Public visibility, copied HEX_8 constant and a local u16 export adapter.
+u16_at and text_byte: same revision, blood/src/mp4_demux.blood:944-949
+Offset zero, zero on truncation. Also projected over string bytes.
 Copyright (c) 2026 Carmine Paolino
+
+view_le: notes-supply/hyvel at a6eb7a3, blood/press/dictionary.blood:213
+The number reader specialized to offset zero.
+Copyright (c) 2026 Jonatan Jonasson and Hyvel contributors
 
 exit_code: coreyhaines31/blood-email-auth at 95643d0, src/checks.blood:61-65
 The exported record has only the three fields observed by this function.
@@ -50,6 +56,20 @@ projects/lang-bench/langs/blood/native/main.blood:6-11
 Both use checked shifts. xor_order preserves the original operand order;
 xorshift_next commutes the XOR operands to match LLVM evaluation order.
 Copyright (c) 2026 ks250206
+
+guarded: run_start above with a caller precondition.
+shift: two-parameter Wasm replay shift from this repository.
+pack_signed: jfalava/jxl.blood at 24d086a, jxl/bits.blood:54
+Copyright (c) 2026 Jorge Fernando Álava
+
+zigzag: nicosuave/iceblood at 8d16cc6, pkg/parquet/make.blood:172
+The exported value is the argument of put_uvarint in ThriftMaker.number.
+wide_bits and tuple: same revision, pkg/exec/wide_order.blood:13
+Specialized to shift 8, with and without a two-word export adapter.
+Copyright (c) 2026 Nico Ritschel
+
+masked and full_mask: D9theCoder/blood-dm at 3a4b341, ints.blood:102
+The shift count is restricted to five and six bits respectively.
 
 MIT License
 

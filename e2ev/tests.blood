@@ -7,7 +7,7 @@ priv fn test_root() -> str needs { std.sys.Fs } {
 priv fn test_symbol(example: str) -> str {
     match example {
         "varint_len" => "pb_varint_len", "prime" => "prime_count_efficient",
-        "border" => "frame", "xor_order" => "xorshift_next", _ => example.clone()
+        "border" => "frame", "xor_order" => "xorshift_next", "guarded" => "run_start", _ => example.clone()
     }
 }
 
@@ -40,11 +40,17 @@ priv fn test_sources(root: str, example: str, source: str, mut cmd: std.sys.Comm
             cmd.args = ["pin","edges.blood","--as","tiles.frame","--witness","5"]
         }
         run_producer(cmd)?
-    } else if symbol is "is_gif" | "packed_nibble" | "exit_code" | "run_start" | "xorshift_next" {
+    } else if symbol is "is_gif" | "packed_nibble" | "exit_code" | "run_start" | "xorshift_next" |
+        "shift" | "pack_signed" | "zigzag" | "masked" | "full_mask" | "wide_bits" | "u16_at" {
         let manifest = "Package { name: \"example\", toolchain: \"0.0.30\", ffi: Ffi { symbols: [\"$symbol\"] } }\n"
         std.sys.Fs.write_atomic("$dir/package.blood",std.bytes.of_str(manifest))?
         std.sys.Fs.write_atomic("$dir/$symbol.blood",std.sys.Fs.read("${test_root()}/e2ev/fixtures/$example.blood.txt")?)?
-        if example != "exit_code" {
+        if example == "wide_bits" {
+            std.sys.Fs.write_atomic("$root/tuple.blood",std.sys.Fs.read("${test_root()}/e2ev/fixtures/tuple.blood.txt")?)?
+            cmd.args = ["goals","$root/tuple.blood",symbol.clone(),"--safety","--plan-out","$root/tuple-plan"]
+            run_producer(cmd)?
+        }
+        if example is "is_gif" | "packed_nibble" | "run_start" | "xorshift_next" | "xor_order" {
             cmd.args = ["goals",".",symbol.clone(),"--safety","--plan-out","$root/$example-plan"]
             run_producer(cmd)?
         }
@@ -91,7 +97,7 @@ priv fn compile_pair(root: str, example: str, ext: str) -> str
     if example == "packed_nibble" {
         std.sys.Fs.write_atomic("$output/0-optimized.bir",std.sys.Fs.read("$root/$example-plan/original.bir")?)?
     }
-    if ext == "so" && (example is "xorshift_next" | "xor_order" | "run_start") {
+    if ext == "so" && (example is "xorshift_next" | "xor_order" | "run_start" | "guarded" | "slots_of") {
         // The native replay fixture needs the compiler's inlined TLS
         // reset. Keep it separate from the no-LTO comparison images.
         cmd.args = ["build",".","--release","--lto","thin","--target",LINUX,"-o","$output/inlined.so"]
@@ -384,6 +390,10 @@ test "rebuild and validate the packed sieve, signed frame, views, option and rec
             let d = std.sys.Fs.read("$dir/optimized.$ext")?
             let r = validate(bir,d,symbol,route)
             if r.verdict != .VALIDATED { let _ = dbg(r); assert false }
+            if example is "is_gif" | "packed_nibble" | "exit_code" {
+                let pin = ground_pin(ext == "wasm",false,symbol,bir,d)?
+                assert pin.verify(d,ground_evidence(pin,false)?,oath_kernel.WORK_CAP)? == r.instructions
+            }
             differential_pair(temp.path(),example,ext,bir,d)?
             count += additional_controls(bir,d,symbol,route)?
         }

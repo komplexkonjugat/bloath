@@ -9,7 +9,9 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     }
     if args.len() != 4 || !(args[0] == "wasm32" || args[0] == "x86_64") {
         std.sys.Stdio.eprintln("usage: e2ev wasm32|x86_64 SYMBOL SUBJECT.bir ARTIFACT")
-        std.sys.Stdio.eprintln("       e2ev --native-ground|--wasm-ground PIN_DIR BUNDLE_DIR [--cached] [--sidecar FILE]")
+        std.sys.Stdio.eprintln("       e2ev --native-ground|--wasm-ground PIN_DIR BUNDLE_DIR [--cached] [--oks1|--sidecar FILE]")
+        std.sys.Stdio.eprintln("       e2ev --native-ground|--wasm-ground --pack-pool FILE (PIN_DIR BUNDLE_DIR)+")
+        std.sys.Stdio.eprintln("       e2ev --native-ground|--wasm-ground --pool FILE (PIN_DIR IMAGE)+")
         return 2
     }
     let bir = std.sys.Fs.read(args[2]) ?? {

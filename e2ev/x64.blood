@@ -6,9 +6,9 @@ priv const RIP: u64 = 17
 @derive(Copy, Eq, Show)
 priv enum XKind {
     Push, Pop, Mov, Zext, Load, Store, Lea, Add, Sub, And, Or, Xor,
-    Shl, Shr, Sar, Mul, MulImm, Mulx, Shrx, Shlx, Inc, Cmp, Test, Cmov,
+    Shl, Shr, Sar, Shld, Mul, MulImm, Mulx, Shrx, Shlx, Inc, Cmp, Test, Cmov,
     Branch, Jump, Call, Indirect, Ret, Nop, BitTest, Set, WidenMul,
-    LoadByte, MemoryCmp, MemoryOr, StoreConstant, CompareSlot, Zext16
+    LoadByte, LoadBe, MemoryCmp, MemoryOr, StoreConstant, CompareSlot, Zext16
 }
 
 /// Register numbers use the hardware encoding. For memory operands src
@@ -58,6 +58,13 @@ priv fn x_op(mut r: Reader, d: [u8]) -> XOp fails { Refusal } {
     let op = byte(mut r, d)?
     if op == 196 { return vex(mut r, d, at)? }
     if op == 144 { return XOp { at, kind: .Nop } }
+    if op == 102 && span(r.end,r.at,3) && d[r.at] == 15 && d[r.at+1] == 56 && d[r.at+2] == 240 {
+        // 66 0f 38 f0 /r: movbe r16,m16. No REX or address override.
+        r.at += 3
+        let m = byte(mut r,d)?
+        if m >= 64 || (m & 7) is 4 | 5 { fail problem(d,.X64,at,"movbe addressing mode") }
+        return XOp { at, kind: .LoadBe, width: 16, dst: m >> 3, src: m & 7 }
+    }
     if op == 102 {
         // LLVM uses redundant segment/operand prefixes on alignment NOPs.
         while op == 102 && r.at - at < 7 { op = byte(mut r, d)? }
@@ -142,6 +149,7 @@ priv fn x_op(mut r: Reader, d: [u8]) -> XOp fails { Refusal } {
         return XOp { at, kind: .Set, width: 8, dst: rm, aux: op & 15 }
     }
     if op == 419 { return XOp { at, kind: .BitTest, width, dst: rm, src: reg } }
+    if op == 420 { return XOp { at, kind: .Shld, width, dst: rm, src: reg, imm: byte(mut r,d)? } }
     if op == 247 && group == 4 { return XOp { at, kind: .WidenMul, width, dst: 0, src: rm, aux: 2 } }
     if op is 137 | 139 {
         return XOp { at, kind: .Mov, width, dst: if op == 137 { rm } else { reg }, src: if op == 137 { reg } else { rm } }

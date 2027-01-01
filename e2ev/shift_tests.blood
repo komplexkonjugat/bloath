@@ -1,0 +1,50 @@
+namespace e2ev
+
+priv fn checked_image(web: bool, name: str, bir: [u8], image: [u8]) fails { Refusal } {
+    let route = if web { Route.Wasm32 } else { Route.X86_64 }
+    let r = validate(bir,image,name,route)
+    if r.verdict != .VALIDATED { let _ = dbg((name.clone(),r)); assert false }
+    let p = ground_pin(web,false,name,bir,image)?
+    assert p.verify(image,ground_evidence(p,true)?,oath_kernel.WORK_CAP)? == r.instructions
+}
+
+// Re-pin the changed object and generate valid evidence for those bytes.
+// The translation itself must still fail, independently of digest checks.
+priv fn changed_target(web: bool, name: str, bir: [u8], image: [u8], at: u64, bit: u8) fails { Refusal } {
+    let changed = replace_byte(image,at,image[at]^bit)
+    let route = if web { Route.Wasm32 } else { Route.X86_64 }
+    assert validate(bir,changed,name,route).verdict == .REFUSED
+    let p = ground_pin(web,false,name,bir,changed)?
+    let proof = ground_evidence(p,false)?
+    assert (try p.verify(changed,proof,oath_kernel.WORK_CAP)).is_err()
+}
+
+@timeout(ms: 120000)
+test "both word sizes replay signed, unsigned, masked and mask-elided shifts" provide {
+    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("e2ev-shift")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let opcodes = Set.new<u64>()
+    for name in ["shift","pack_signed","zigzag","masked","full_mask","ilog"] {
+        for ext in ["so","wasm"] {
+            let dir = compile_pair(temp.path(),name,ext)?
+            let bir = std.sys.Fs.read("$dir/0-optimized.bir")?
+            let image = std.sys.Fs.read("$dir/optimized.$ext")?
+            checked_image(ext == "wasm",name,bir,image)?
+            if ext == "so" { continue }
+            let w = decode_wasm(image,name)?
+            let ops = w.functions[w.entry].ops
+            if name == "masked" {
+                assert ops[2].code == 66 && ops[2].imm == 31 && ops[3].code == 131
+                changed_target(true,name,bir,image,ops[2].at+1,1)?
+            }
+            if name == "full_mask" { assert ops.len() == 4 && ops[2].code == 134 }
+            for i in ops {
+                if !(i.code is 116 | 117 | 118 | 134 | 135 | 136) || !opcodes.insert(i.code) { continue }
+                changed_target(true,name,bir,image,i.at,1)?
+            }
+        }
+    }
+    assert opcodes.len() == 6
+}

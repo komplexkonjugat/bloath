@@ -1,0 +1,35 @@
+namespace e2ev
+
+@timeout(ms: 120000)
+test "tuple projections and the two-register adapter agree on both targets" provide {
+    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("e2ev-tuple")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    for ext in ["so","wasm"] {
+        let dir = compile_pair(temp.path(),"wide_bits",ext)?
+        let image = std.sys.Fs.read("$dir/optimized.$ext")?
+        let web = ext == "wasm"
+        let at = if web {
+            let w = decode_wasm(image,"wide_bits")?
+            let i = w.functions[w.entry].ops[1]
+            assert i.code == 66 && i.imm == 56
+            i.at+1
+        } else {
+            let i = decode_x64(image,"wide_bits")?.ops[5]
+            assert i.kind == .Shld && i.imm == 56
+            i.at+4
+        }
+        for path in ["$dir/0-optimized.bir",temp.join("tuple-plan/original.bir")?] {
+            let bir = std.sys.Fs.read(path)?
+            checked_image(web,"wide_bits",bir,image)?
+            changed_target(web,"wide_bits",bir,image,at,1)?
+            let s = decode_bir(bir)?
+            let fields = [r for r in s.blocks[0].rows if r.projection == 1]
+            assert fields.len() == 2 && fields[0].y == 0
+            let changed = replace_byte(bir,fields[0].at+5,1)
+            let route = if web { Route.Wasm32 } else { Route.X86_64 }
+            assert validate(changed,image,"wide_bits",route).verdict == .REFUSED
+        }
+    }
+}
