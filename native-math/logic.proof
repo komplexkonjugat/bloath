@@ -40,6 +40,10 @@ ensures Holds(a); { finish by logic; }
 lemma both_right(a,b) requires h: both(a,b);
 ensures Holds(b); { finish by logic; }
 
+// Project a component from two independently checked equations.
+lemma first_eq(a,b,c,d) requires h: a == b && c == d;
+ensures a == b; { finish by logic; }
+
 // Binary operations take one paired argument. This equation transports
 // through any enclosing operation, including an operation with parameters.
 lemma map2(x,y,z,w) requires p: x == y; requires q: z == w;
