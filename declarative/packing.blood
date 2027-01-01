@@ -26,15 +26,26 @@ priv struct Packing {
 // Pruning can change which dependency first visits a shared unit.
 // Rebuild the kernel's postorder on the retained edges, visiting direct
 // imports in source order. Frame sources are global and one-based.
-priv fn Packing.visit(mut p: Packing, c: Checker, unit: u64) -> Option<u16> {
+priv fn Packing.visit(mut p: Packing, c: Checker, unit: u64, reexport: bool = false) -> Option<u16> {
     if p.groups[unit].number is .Some(i) { return .Some(i) }
     let m = Module { declarations: [] }
+    // The kernel needs a nonempty last module reaching every other module.
+    // For a definitions-only root, let the last import bring the other
+    // independent closures into scope without adding any proof grants.
+    if reexport {
+        for i in 0..unit {
+            if p.groups[i].frames.len() == 0 || p.groups.any(|g| g.deps.contains(i)) { continue }
+            let earlier = p.visit(c,i) ?? return .None
+            m.deps.push(earlier)
+        }
+    }
+    let expected = m.deps.len()+p.groups[unit].deps.len()
     for dep in c.lib.units[unit].deps {
         if !p.groups[unit].deps.contains(dep) { continue }
         let earlier = p.visit(c,dep) ?? return .None
         m.deps.push(earlier)
     }
-    if m.deps.len() != p.groups[unit].deps.len() { return .None }
+    if m.deps.len() != expected { return .None }
     let n = p.groups[unit].frames.len()
     for j in 0..n {
         let i = p.groups[unit].frames[n-1-j]
@@ -53,13 +64,15 @@ priv fn Packing.visit(mut p: Packing, c: Checker, unit: u64) -> Option<u16> {
     .Some(number)
 }
 
-// The roots are the final suffix: one temporary step, or every declaration
-// of the requested unit. A backward sweep suffices because each permit
-// can name only a strictly earlier frame.
+// Seed one temporary step or every declaration of the requested unit.
+// Only a unit with no proof declarations re-exports its entire library.
+// Each permit can name only a strictly earlier frame.
 fn Checker.seal(c: Checker, first: u64, format: Format) -> Option<Artifact> {
     let n = c.exports.len()
-    if first >= n { return .None }
-    let needed = [i >= first for i in 0..n]
+    let root = c.lib.units[c.lib.units.len()-1].file
+    let reexport = first == n && root.lemmas.len() == 0 && root.attachments.len() == 0
+    if n == 0 || (first >= n && !reexport) { return .None }
+    let needed = [reexport || i >= first for i in 0..n]
     let p = Packing { groups: [Group {} for _ in c.lib.units], sources: [0u16 for _ in 0..n] }
     let count = 0u64
     for j in 0..n {
@@ -78,7 +91,7 @@ fn Checker.seal(c: Checker, first: u64, format: Format) -> Option<Artifact> {
             if dep != unit && !p.groups[unit].deps.contains(dep) { p.groups[unit].deps.push(dep) }
         }
     }
-    let _ = p.visit(c,c.exports[first].unit) ?? return .None
+    let _ = p.visit(c,c.exports[n-1].unit,reexport) ?? return .None
     if p.proofs.len() != count { return .None }
     let r = c.request
     let plan = c.d.plan(r.expected,p.modules) ?? return .None

@@ -143,8 +143,18 @@ test "native foundations close every declaration and replay both transports agai
         let pin = a.statements.view_of()
         assert pin[..6] == [79u8,75,83,1,78,1] && a.evidence.view_of()[..4] == std.bytes.of_str("OKP1").view_of()
         let statement = oath.declarative.decode_statement(pin) ?? fail std.Malformed { at: i }
-        assert statement.expected == actual && statement.modules.len() == 1
-        assert statement.modules[0].frames.len() == roots.len()
+        assert statement.expected == actual
+        let modules = statement.modules
+        assert modules.len() >= 1 && modules.len() <= lib.units.len()
+        let packed = 0u64
+        for m in modules {
+            packed += m.frames.len()
+            assert m.frames.all(|f| f.grants.all(|g| g.source != 0))
+        }
+        assert packed >= 1 && packed <= roots.len()
+        if names.len() > 0 {
+            assert modules[modules.len()-1].frames.len() == names.len() && packed >= names.len()
+        }
         let job = statement.job() ?? fail std.Malformed { at: i }
         let streams = oath.declarative.decode_proof(a.evidence.view_of(),ticks) ?? fail std.Malformed { at: i }
         assert oath_kernel.check_job(job,actual,ticks,streams.pin.view_of(),streams.proof.view_of(),

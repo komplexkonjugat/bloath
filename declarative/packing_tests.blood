@@ -75,6 +75,29 @@ test "utilization packs only transitive grants and shares repeated calls across 
     assert oath_kernel.check_graph(after.ticks,pin.view_of(),proof) == .Refused
 }
 
+test "definitions-only utilization keeps independent imports until an attachment supplies a root" provide {
+    std.sys.SystemFs
+} {
+    let r = utilization()
+    for name in ["addition","bits","flags"] {
+        let text = std.sys.Fs.read_text("native-math/$name.proof")?
+        r.sources.project.push(Source { name: name.clone(), text })
+    }
+    let imports = "import bits\nimport flags"
+    let library = check(sample("$imports\nlet samples = bits.bit0(flags.count_true(nil));"),r)?
+    let .Proved(a) = library.verdict else { fail std.Malformed { at: 0 } }
+    let s = decode_statement(a.statements.view_of()) ?? fail std.Malformed { at: 1 }
+    // bits contributes no frames itself. Its addition lemmas and the
+    // independent flags lemmas must share one closed replay.
+    assert [m.frames.len() for m in s.modules] == [5u64,3] && s.modules[1].deps == [0u16]
+    assert s.replay(r.actual,r.budget,a,.OKP1)
+    r.roles.push(Role { name: "entry", claim: "2u8 * 100 / 4 == 50" })
+    let attached = check(sample("$imports\nattach entry { finish by word; }"),r)?
+    let .Proved(b) = attached.verdict else { fail std.Malformed { at: 2 } }
+    let t = decode_statement(b.statements.view_of()) ?? fail std.Malformed { at: 3 }
+    assert t.modules.len() == 1 && t.modules[0].frames.len() == 1 && t.modules[0].frames[0].grants.len() == 0
+}
+
 test "unused utilization lemmas in imports and the root must close before packing" {
     let good = "lemma percentage() ensures 2u8 * 100 / 4 == 50; { finish by word; }"
     for (reason,status) in [("?missing",Status.Hole),("refl",.Unproved)] {
