@@ -85,23 +85,32 @@ priv fn Dag.render_value(d: Dag, id: u32, sort: Sort) -> Option<str> {
         }
         return .Some(move s)
     }
-    let v = 0u64
     let tail = id
-    let width = 0u64
-    let negative = false
+    let bits: Vec<bool> = []
     while d.nodes[tail.to_u64()].op == 2 {
         let n = d.nodes[tail.to_u64()]
-        negative = d.nodes[n.a.to_u64()].op == 2
-        if width >= 64 && negative { return .None }
-        if negative { v |= 1u64 << width }
+        if bits.len() >= 128 { return .None }
+        bits.push(d.nodes[n.a.to_u64()].op == 2)
         tail = n.b
-        width += 1
     }
-    if sort.signed() && negative {
-        let magnitude = if width == 64 { 0u64.wrapping_sub(v) } else { (1u64 << width)-v }
-        return .Some("-$magnitude")
+    if bits.len() == 0 { return .None }
+    // Decimal digits avoid losing high bits in mathematical intermediates
+    // and handle two's-complement minima without a signed host negation.
+    let negative = sort.signed() && bits[bits.len()-1]
+    let digits: Vec<u64> = [0]
+    for j in 0..bits.len() {
+        let carry = if bits[bits.len()-1-j] != negative { 1u64 } else { 0u64 }
+        if j+1 == bits.len() && negative { carry += 1 }
+        for i in 0..digits.len() {
+            let x = digits[i]*2+carry
+            digits[i] = x%10
+            carry = x/10
+        }
+        if carry != 0 { digits.push(carry) }
     }
-    .Some("$v")
+    let text = if negative { "-" } else { "" }
+    for i in 0..digits.len() { text = "$text${digits[digits.len()-1-i]}" }
+    .Some(move text)
 }
 
 pub fn Dag.observe(mut d: Dag, x: Value, budget: u64 = 65536) -> Observation {
@@ -119,6 +128,9 @@ pub fn Dag.observe(mut d: Dag, x: Value, budget: u64 = 65536) -> Observation {
             let rhs = e.reduce(mut d,pair.rhs)
             out.lhs = d.render_value(lhs,pair.sort)
             out.rhs = d.render_value(rhs,pair.sort)
+        } else if out.holds is .Some(v) {
+            out.lhs = .Some(if v { "true" } else { "false" })
+            out.rhs = .Some("true")
         }
     }
     out.operations = start-e.left

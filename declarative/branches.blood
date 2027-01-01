@@ -71,6 +71,7 @@ fn Checker.enumerate(mut c: Checker, scope: Scope, mut t: Task, name: Token, lo:
     let last = c.bound(scope,hi) ?? return t.reject("E_TYPE","expected a natural upper bound")
     if first > last || last-first >= 8192 { return t.reject("method.limit","invalid enumeration range") }
     t.cases = last-first+1
+    t.fields = [("key",name.text.clone()),("lo","$first"),("hi","$last"),("key_count","${t.cases}")]
     let domain = INVALID
     let cases: Option<u16> = .None
     for j in 0..t.cases {

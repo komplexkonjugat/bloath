@@ -61,13 +61,10 @@ fn Dag.close(mut d: Dag, step: LocalStep) -> Option<(Declaration,Derivation)> {
     .Some((move decl,move proof))
 }
 
-fn Dag.local_proof(mut d: Dag, expected: oath_kernel.Subject, actual: oath_kernel.Subject,
-                   budget: u64, step: LocalStep) -> Option<oath_kernel.Streams> {
+fn Dag.local_plan(mut d: Dag, expected: oath_kernel.Subject, step: LocalStep) -> Option<(Plan,Derivation)> {
     let (decl,proof) = d.close(step) ?? return .None
     let plan = d.plan(expected,[Module { declarations: [move decl] }]) ?? return .None
-    let bytes = plan.prove(d,actual,budget,[move proof]) ?? return .None
-    let job = plan.statement.job() ?? return .None
-    .Some(oath_kernel.Streams { pin: move job.consumer_pin, proof: move bytes })
+    .Some((move plan,move proof))
 }
 
 /// Each check constructs an independent, grant-free job. No enclosing
@@ -76,9 +73,9 @@ pub fn Dag.check_step(mut d: Dag, expected: oath_kernel.Subject, actual: oath_ke
                       budget: u64, step: LocalStep) -> StepStatus {
     let size = d.nodes.len()
     if step.derivation is .None { return .Hole }
-    let accepted = d.local_proof(expected,actual,budget,step) is .Some
-    d.rewind(size)
-    if accepted { .Proved } else { .Unproved }
+    defer { d.rewind(size) }
+    let (plan,proof) = d.local_plan(expected,step) ?? return .Unproved
+    if plan.prove(d,actual,budget,[move proof]) is .Some { .Proved } else { .Unproved }
 }
 
 /// Check every authored step, including unused steps and those after a

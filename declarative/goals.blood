@@ -24,6 +24,8 @@ pub struct Request {
 @derive(Copy, Eq)
 pub enum Status { Proved, Hole, Falsified, Unproved }
 
+@derive(std.Json)
+@std.Json(tag: "kind", rename_all: "snake_case", deny_unknown_fields: true)
 pub enum Witness {
     ClosedExpression { lhs: str, rhs: str }
     LocalExecution { inputs: Vec<(str,str)>, expected: str, actual: str }
@@ -34,6 +36,7 @@ pub enum Witness {
 }
 
 @derive(Copy, std.Json)
+@std.Json(deny_unknown_fields: true)
 pub struct Bill {
     pub rows: u64 = 0
     pub ticks: u64 = 0
@@ -65,17 +68,26 @@ pub struct Goal {
     pub witness: Option<Witness> = .None
     pub search: u64 = 0
     pub probes: u64 = 0
+    pub probe_stop: str = "skipped"
     pub bill: Option<Bill> = .None
     pub certificate: Option<str> = .None
 }
 
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
 pub struct AppliedRule {
     pub owner: str
     pub name: str
+    pub rank: Option<u64> = .None
+    pub certificate: Option<str> = .None
     pub fields: Vec<(str,str)>
     pub premises: Vec<str>
     pub conclusion: str
+    pub inputs: Vec<str> = []
+    pub rows: Vec<(u64,u64,u64,u64)> = []
+    pub shared_by: Vec<str> = []
     pub cases: u64
+    pub reason: str = ""
 }
 
 pub struct Snapshot {
@@ -137,6 +149,7 @@ struct Task {
     via: str = ""
     start: u64 = 0
     deps: Vec<u64> = []
+    inputs: Vec<str> = []
     fields: Vec<(str,str)> = []
     cases: u64 = 0
     error: Option<Diagnostic> = .None
@@ -163,6 +176,7 @@ struct Checker {
     laws: Vec<Law> = []
     exports: Vec<Declaration> = []
     proofs: Vec<Derivation> = []
+    charged: u64 = 0
 }
 
 fn Script.describe(f: Script, id: u64, depth: u64 = 0) -> str {
@@ -235,13 +249,15 @@ priv fn Checker.certify(mut c: Checker, scope: Scope, claim: u32, fact: u16) -> 
     let size = c.d.nodes.len()
     defer { c.d.rewind(size) }
     let r = c.request
-    let streams = c.d.local_proof(r.expected,r.actual,r.budget,local) ?? return .None
+    let (plan,proof) = c.d.local_plan(r.expected,local) ?? return .None
+    // Hash the actual checked detached certificate. The point of this
+    // job is independent replay of one sequent, even for an OKC1 target.
+    let a = plan.seal(c.d,r.actual,r.budget,[move proof],.OKP1) ?? return .None
+    let streams = decode_proof(a.evidence.view_of(),r.budget) ?? return .None
     let charge = bill(streams,r.budget) ?? return .None
-    let bytes: Vec<u8> = []
-    bytes.push_u64_le(streams.pin.len())
-    bytes.append_move(move streams.pin)
-    bytes.append_move(move streams.proof)
-    .Some((charge,digest(bytes.view_of())))
+    charge.oks = a.statements.len()
+    charge.okp = a.evidence.len()
+    .Some((charge,digest(a.evidence.view_of())))
 }
 
 /// Only accepted facts enter the context. Keep failed references as
@@ -252,8 +268,13 @@ fn Checker.record(mut c: Checker, scope: Scope, t: Task, candidate: Option<u16>)
     let attempt = digest("${c.out.revision}:$id:$key:${t.via}:${c.request.budget}")
     let g = Goal { id: id.clone(), obligation_key: move key, attempt,
         file: c.lib.units[scope.unit].name.clone(), at: t.at, need: t.need.clone(),
-        via: t.via.clone(), search: c.s.ticks-t.start, probes: t.observed.operations,
+        via: t.via.clone(), search: c.s.ticks-std.num.max(t.start,c.charged), probes: t.observed.operations,
         given: scope.given.clone() }
+    c.charged = c.s.ticks
+    if g.probes > 0 {
+        g.probe_stop = if t.observed.exhausted { "budget" }
+            else if t.observed.holds is .Some { "miss" } else { "partial" }
+    }
     for b in scope.env { g.vars.push((b.name.clone(),b.data.sort.name())) }
     for i in t.deps {
         let dep = c.out.goals[i]
@@ -275,14 +296,15 @@ fn Checker.record(mut c: Checker, scope: Scope, t: Task, candidate: Option<u16>)
     } else if g.blocked.len() != 0 {
         g.code = "dependency.open"
         g.detail = "required facts are open"
-    } else if t.observed.defined == .Some(false) {
+    } else if scope.hyps.len() == 0 && t.observed.defined == .Some(false) {
         g.code = "expression.undefined"
         g.phase = "probe"
-    } else if t.observed.holds == .Some(false) {
+    } else if scope.hyps.len() == 0 && t.observed.holds == .Some(false) &&
+              t.observed.lhs is .Some(lhs) && t.observed.rhs is .Some(rhs) {
         g.status = .Falsified
         g.phase = "probe"
-        g.witness = .Some(.ClosedExpression { lhs: t.observed.lhs.clone() ?? "false",
-                                             rhs: t.observed.rhs.clone() ?? "true" })
+        g.probe_stop = "hit"
+        g.witness = .Some(.ClosedExpression { lhs: lhs.clone(), rhs: rhs.clone() })
     } else if t.hole is .Some(h) {
         g.status = .Hole
         if h.text != "" { g.hole = .Some(h.text.clone()) }
@@ -300,8 +322,11 @@ fn Checker.record(mut c: Checker, scope: Scope, t: Task, candidate: Option<u16>)
         g.detail = "no checked derivation within the method bound"
     }
     let index = c.out.goals.len()
-    c.out.rules.push(AppliedRule { owner: id, name: t.via.clone(), fields: t.fields.clone(),
-        premises: g.deps.clone(), conclusion: g.need.clone(), cases: t.cases })
+    let rule = AppliedRule { owner: id, name: t.via.clone(), fields: t.fields.clone(),
+        inputs: t.inputs.clone(), premises: g.deps.clone(), conclusion: g.need.clone(), cases: t.cases,
+        certificate: g.certificate.clone(), reason: g.code.clone() }
+    if g.bill is .Some(cost) { rule.rows.push((0,0,0,cost.rows)) }
+    c.out.rules.push(move rule)
     c.out.goals.push(move g)
     Reference { name: t.name.clone(), claim: t.claim, fact: accepted, origin: .Some(index) }
 }

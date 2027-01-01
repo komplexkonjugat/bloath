@@ -16,7 +16,7 @@ fn Checker.subgoal(mut c: Checker, scope: Scope, mut t: Task, reason: u64) -> Re
 fn Checker.reason(mut c: Checker, scope: Scope, mut t: Task, id: u64) -> Option<u16> {
     let r = c.lib.units[scope.unit].file.reasons[id].clone()
     match r {
-        .Hole(name) => { t.via = "?"; t.hole = .Some(move name); .None }
+        .Hole(name) => { t.via = "?"; t.at = name.at; t.hole = .Some(move name); .None }
         .Apply(m) => c.apply(scope,mut t,m)
         .Enumerate(name,lo,hi,inner) => c.enumerate(scope,mut t,name,lo,hi,inner)
         .Block(body) => {
@@ -89,6 +89,7 @@ fn Checker.apply(mut c: Checker, scope: Scope, mut t: Task, m: Method) -> Option
     if m.using is .Some(names) {
         for label in names {
             let r = scope.lookup(label.text) ?? return t.reject("name","unknown fact `${label.text}`")
+            t.inputs.push(label.text.clone())
             t.dep(r)
             selected.push(move r)
         }
@@ -103,6 +104,7 @@ fn Checker.apply(mut c: Checker, scope: Scope, mut t: Task, m: Method) -> Option
     }
     if m.fields.len() != 0 || m.overrides.len() != 0 { return t.reject("match.rigid","method has no such inputs") }
     if scope.lookup(name) is .Some(r) {
+        t.inputs.push(name.clone())
         t.dep(r)
         if t.claim == INVALID { t.claim = r.claim }
         if t.claim != r.claim { return t.reject("match.rigid","fact has a different conclusion") }

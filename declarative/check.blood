@@ -140,7 +140,32 @@ pub fn check(source: Source, request: Request) -> Snapshot fails { Diagnostic } 
     let lib = request.sources.load(source)?
     let root = lib.units.len()-1
     let revision: Vec<u8> = []
+    let bad = problem(Position {},"limit","consumer descriptor exceeds the kernel bound")
+    let expected = descriptor(request.expected) ?? fail bad
+    let actual = descriptor(request.actual) ?? fail bad
+    revision.push_bytes(std.crypto.sha256(expected.view_of()))
+    revision.push_bytes(std.crypto.sha256(actual.view_of()))
+    revision.push(if request.format is .OKC1 { 1 } else { 0 })
+    revision.push_u64_le(request.roles.len())
+    for role in request.roles {
+        let fields: Vec<str> = [role.name.clone(),role.claim.clone()]
+        for p in role.params { fields.push(p.name.text.clone()); fields.push(p.sort.clone()) }
+        for h in role.premises { fields.push(h.name.clone()); fields.push(h.text.clone()) }
+        for a in role.sites {
+            fields.push(a.selector.side.clone())
+            fields.push(a.selector.kind.clone())
+            fields.push(a.selector.quoted.text.clone())
+            fields.push(a.selector.within.clone() ?? "")
+            fields.push(a.claim.clone())
+            fields.push(a.term.clone())
+        }
+        revision.push_u64_le(role.params.len())
+        revision.push_u64_le(role.premises.len())
+        revision.push_u64_le(role.sites.len())
+        revision.push_bytes(std.crypto.sha256(std.json.encode(fields)))
+    }
     for u in lib.units {
+        revision.push(if u.installed { 1 } else { 0 })
         revision.push_u64_le(u.name.len)
         revision.push_bytes(u.name)
         revision.push_u64_le(u.file.source.len)
