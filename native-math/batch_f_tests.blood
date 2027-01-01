@@ -1,0 +1,86 @@
+namespace oath_native_math
+
+// Each root spans the earlier arithmetic and sequence libraries. Bind
+// the whole source closure even when grant packing omits unused laws.
+priv fn batch_f() -> Vec<Batch> {
+    [
+        Batch { name: "views", definitions: "words32 read32 narrow32 Midpoint",
+            laws: "narrow_exact words_all read_at read_fits midpoint_call", helpers: 7,
+            closure: "addition foundations logic order capacity height sequences halves midpoint merge
+                      insertion permutation linear binary boundary unique search access run unsigned
+                      iteration bridge bits product views" },
+        Batch { name: "combined", definitions: "count_rows", laws: "count_fits empty_rank split_width",
+            closure: "addition foundations logic order sequences merge carry mergesort capacity height
+                      halves midpoint insertion permutation linear binary run unsigned bridge combined" }
+    ]
+}
+
+@timeout(secs: 180)
+test "native views and combined libraries close guarded reads, calls and sorted runs" provide {
+    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-native-views")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = std.sys.Env.var("OATH_NATIVE_MATH_OUT") ?? temp.path()
+    let batch = batch_f()
+    assert batch.len() == 2
+    for spec in batch {
+        let names = std.text.split_whitespace(spec.closure)
+        let sources = sorting_sources(names)?
+        let file = sources.project[names.len()-1]
+        assert file.name == spec.name
+        let lib = sources.load(file)?
+        assert [u.name.clone() for u in lib.units] == names
+        let root = lib.units[names.len()-1].file
+        let defs = [d.name.text.clone() for d in root.definitions]
+        let laws = [l.name.text.clone() for l in root.lemmas]
+        let required = std.text.split_whitespace(spec.laws)
+        assert std.text.split_whitespace(spec.definitions).all(|n| defs.contains(n))
+        assert laws.len() == required.len()+spec.helpers && required.all(|n| laws.contains(n))
+        let roots: Vec<str> = []
+        for u in lib.units {
+            assert !u.installed && u.file.prelude is .None && u.file.attachments.len() == 0
+            for l in u.file.lemmas { roots.push("${u.name}/${l.name.text}/finish") }
+        }
+        let actual = subject(lib)
+        let result = oath.declarative.check(file,oath.declarative.Request {
+            expected: actual.clone(), actual: actual.clone(), sources: sources.clone(), format: .OKC1
+        })?
+        assert closed(result,roots)
+        let .Proved(a) = result.verdict else { fail std.Malformed { at: 0 } }
+        let bill = result.bill ?? fail std.Malformed { at: 1 }
+        let ticks = bill.ticks
+        let pin = a.statements.view_of()
+        let statement = oath.declarative.decode_statement(pin) ?? fail std.Malformed { at: 2 }
+        let modules = statement.modules
+        assert statement.expected == actual && ticks > 0 && modules.len() > 0 && modules.len() <= names.len()
+        assert modules[modules.len()-1].frames.len() == laws.len()
+        let frames = 0u64
+        for m in modules {
+            for f in m.frames {
+                assert f.grants.all(|g| g.source > 0 && g.source.to_u64() <= frames)
+                frames += 1
+            }
+        }
+        assert frames >= laws.len() && frames <= roots.len()
+        let job = statement.job() ?? fail std.Malformed { at: 3 }
+        let cert = oath_kernel.decode_cert(a.evidence.view_of()) ?? fail std.Malformed { at: 4 }
+        assert cert.mask == 0
+        let streams = oath_kernel.expand_graph(ticks,cert.compact.pin.view_of(),cert.compact.proof.view_of())
+            ?? fail std.Malformed { at: 5 }
+        assert oath_kernel.check_job(job,actual,ticks,streams.pin.view_of(),streams.proof.view_of(),
+            |_leaf| false) == .Accepted([])
+        let path = "$dir/${spec.name}"
+        std.sys.Fs.write_atomic("$path.oks",pin)?
+        std.sys.Fs.write_atomic("$path.okc",a.evidence.view_of())?
+        std.sys.Fs.write_atomic("$path.pin",job.consumer_pin.view_of())?
+        std.sys.Fs.write_atomic("$path.1",cert.compact.pin.view_of())?
+        std.sys.Fs.write_atomic("$path.2",cert.compact.proof.view_of())?
+        let saved = std.sys.Fs.read("$path.okc")?
+        assert saved == a.evidence
+        assert oath.declarative.replay_pinned(pin,actual,ticks,saved.view_of(),.OKC1)
+        assert !oath.declarative.replay_pinned(pin,actual,ticks-1,saved.view_of(),.OKC1)
+        assert search_damage(pin,actual,ticks,saved)
+        std.sys.Stdio.write_err_bytes("${spec.name}: ${roots.len()} roots, ${result.goals.len()} goals, $frames frames, ${bill.rows} rows, $ticks ticks\n")?
+    }
+}

@@ -1,0 +1,201 @@
+import access
+import linear
+import sequences
+import merge
+import run
+import iteration
+import bridge
+import unsigned
+import capacity
+import product
+import order
+import logic
+import addition
+import halves
+
+// Each cell is a represented word. Its bound is independent of the
+// length of the view. A nonempty residual marks a failed bound.
+let width = iteration.thirty_two;
+fn overflow(slot,x) = order.le(x,capacity.capacity(slot,width));
+fn residuals(slot,limit,xs) = fold(xs,nil,t,iteration.all(order.le(left(left(t)),limit),right(right(t))));
+fn errors(slot,xs) = residuals(slot,capacity.capacity(slot,width),xs);
+fn words32(slot,xs) = run.neg(errors(slot,xs));
+fn read32(xs,i) = sequences.head_or(nil,linear.drop(i,xs));
+fn narrow32(slot,n) = select(overflow(slot,n),n,
+    unsigned.remainder(slot,n,fork(nil,capacity.capacity(slot,width))));
+
+lemma narrow_exact(slot,inner,outer,n) requires h: unsigned.Fits(slot,width,n);
+ensures narrow32(slot,n) == n; {
+    rewrite h forward at lhs;
+    finish by compute;
+}
+
+lemma words_all(slot,inner,outer,xs) requires ok: logic.Holds(words32(slot,xs));
+ensures errors(slot,xs) == nil; {
+    finish by iteration.from_neg {b:errors(slot,xs)};
+}
+
+lemma residuals_step(slot,inner,limit,x,xs)
+ensures residuals(slot,limit,fork(x,xs)) == iteration.all(order.le(x,limit),residuals(slot,limit,xs)); {
+    have a: left(left(fork(fork(x,xs),fork(residuals(slot,limit,x),residuals(slot,limit,xs))))) == x by compute;
+    have b: right(right(fork(fork(x,xs),fork(residuals(slot,limit,x),residuals(slot,limit,xs))))) ==
+        residuals(slot,limit,xs) by compute;
+    calc step {
+        from residuals(slot,limit,fork(x,xs));
+        == iteration.all(order.le(left(left(fork(fork(x,xs),fork(residuals(slot,limit,x),residuals(slot,limit,xs))))),limit),
+            right(right(fork(fork(x,xs),fork(residuals(slot,limit,x),residuals(slot,limit,xs)))))) by compute;
+        == iteration.all(order.le(x,limit),residuals(slot,limit,xs)) by congr using [a,b];
+    }
+    finish by step;
+}
+
+lemma errors_step(slot,inner,outer,x,xs)
+ensures errors(slot,fork(x,xs)) == iteration.all(overflow(slot,x),errors(slot,xs)); {
+    finish by residuals_step {limit:capacity.capacity(slot,width)};
+}
+
+lemma tail_guard(slot,inner,outer,xs)
+ensures select(errors(slot,xs),errors(slot,right(xs)),nil) == nil; {
+    induction xs {
+        nil => { finish by compute; }
+        fork(x,r) => {
+            have tail: right(xs) == r by compute;
+            rewrite tail forward at lhs;
+            rewrite errors_step {xs:r} forward at lhs;
+            finish by sequences.tail_guard {s:overflow(slot,x),v:errors(slot,r)};
+        }
+    }
+}
+
+lemma drop_guard(slot,inner,outer,xs,i)
+ensures select(errors(slot,xs),errors(slot,linear.drop(i,xs)),nil) == nil; {
+    induction i {
+        nil => {
+            have start: linear.drop(nil,xs) == xs by compute;
+            rewrite start forward at lhs;
+            finish by sequences.clear {v:errors(slot,xs)};
+        }
+        fork(x,k) => {
+            have next: linear.drop(i,xs) == right(linear.drop(k,xs)) by compute;
+            rewrite next forward at lhs;
+            finish by merge.guard_trans {d:errors(slot,xs),e:errors(slot,linear.drop(k,xs)),
+                f:errors(slot,right(linear.drop(k,xs)))} where {
+                a by k_ih;
+                b by tail_guard {xs:linear.drop(k,xs)};
+            };
+        }
+    }
+}
+
+// A successful guard recovers an actual suffix, including when its
+// first element happens to equal the default value.
+lemma recover(r)
+ensures select(r,nil,fork(sequences.head_or(nil,r),right(r))) == r; {
+    induction r {
+        nil => { finish by compute; }
+        fork(x,k) => { finish by compute; }
+    }
+}
+
+lemma read_at(slot,inner,outer,i,xs) requires h: order.Lt(i,sequences.length(xs));
+ensures access.At(xs,i,read32(xs,i),right(linear.drop(i,xs))); {
+    have bound: order.Lt(i,xs) by order.le_trans {a:fork(nil,i),b:sequences.length(xs),c:xs}
+        where { bc by order.drop_add {a:xs,b:nil}; };
+    have eq: select(linear.drop(i,xs),nil,fork(read32(xs,i),right(linear.drop(i,xs)))) ==
+        linear.drop(i,xs) by recover {r:linear.drop(i,xs)};
+    rewrite eq backward at lhs;
+    finish by order.fail_le {a:xs,b:i,x:nil,y:fork(read32(xs,i),right(linear.drop(i,xs)))};
+}
+
+lemma read_fits(slot,inner,outer,xs,i) requires ok: logic.Holds(words32(slot,xs));
+requires h: order.Lt(i,sequences.length(xs));
+ensures unsigned.Fits(slot,width,read32(xs,i)); {
+    have all: errors(slot,xs) == nil by words_all;
+    have pos: access.At(xs,i,read32(xs,i),right(linear.drop(i,xs))) by read_at;
+    have suffix: errors(slot,linear.drop(i,xs)) == nil by {
+        have guarded: select(errors(slot,xs),errors(slot,linear.drop(i,xs)),nil) == nil by drop_guard;
+        calc valid {
+            from errors(slot,linear.drop(i,xs));
+            == select(nil,errors(slot,linear.drop(i,xs)),nil) by compute;
+            == select(errors(slot,xs),errors(slot,linear.drop(i,xs)),nil) by congr using [all];
+            == nil by guarded;
+        }
+        finish by valid;
+    };
+    finish by iteration.first_ok {a:overflow(slot,read32(xs,i)),b:errors(slot,right(linear.drop(i,xs)))} where {
+        h by {
+            rewrite errors_step {x:read32(xs,i),xs:right(linear.drop(i,xs))} backward at lhs;
+            rewrite pos backward at lhs;
+            finish by suffix;
+        };
+    };
+}
+
+// Pointwise contract of an arbitrary callee, addressed by the two
+// represented naturals. Outside the word domain nothing is required.
+// Inside it the two flags are fixed, even on an excluded call.
+fn call(f,a,b) = product.apply(f,sequences.length(a),sequences.length(b));
+fn outside(slot,a,b) = iteration.all(overflow(slot,a),overflow(slot,b));
+fn violation(a,b,n) = iteration.all(order.le(a,n),iteration.all(order.lt(n,b),
+    iteration.all(order.le(n,halves.right_size(addition.add(a,b))),
+                  order.le(halves.right_size(addition.add(a,b)),n))));
+pred Midpoint(slot,f,a,b) =
+    select(outside(slot,a,b),run.flags(call(f,a,b)),run.required(run.neg(order.lt(a,b)))) ==
+        run.required(run.neg(order.lt(a,b))) &&
+    select(outside(slot,a,b),select(order.lt(a,b),violation(a,b,run.value(call(f,a,b))),nil),nil) == nil;
+
+lemma mean_ok(slot,inner,outer,a,b,n) requires ok: violation(a,b,n) == nil;
+ensures bridge.Mean(a,b,n); {
+    have lo: order.Le(a,n) by iteration.first_ok {a:order.le(a,n),b:iteration.all(order.lt(n,b),
+        iteration.all(order.le(n,halves.right_size(addition.add(a,b))),order.le(halves.right_size(addition.add(a,b)),n)))};
+    have rest: iteration.all(order.lt(n,b),iteration.all(order.le(n,halves.right_size(addition.add(a,b))),
+        order.le(halves.right_size(addition.add(a,b)),n))) == nil by iteration.second_ok {a:order.le(a,n),
+        b:iteration.all(order.lt(n,b),iteration.all(order.le(n,halves.right_size(addition.add(a,b))),
+        order.le(halves.right_size(addition.add(a,b)),n)))};
+    have hi: order.Lt(n,b) by iteration.first_ok {a:order.lt(n,b),b:iteration.all(
+        order.le(n,halves.right_size(addition.add(a,b))),order.le(halves.right_size(addition.add(a,b)),n))};
+    have eq: iteration.all(order.le(n,halves.right_size(addition.add(a,b))),
+        order.le(halves.right_size(addition.add(a,b)),n)) == nil by iteration.second_ok {a:order.lt(n,b),
+        b:iteration.all(order.le(n,halves.right_size(addition.add(a,b))),order.le(halves.right_size(addition.add(a,b)),n))};
+    have x: order.Le(n,halves.right_size(addition.add(a,b))) by iteration.first_ok {
+        a:order.le(n,halves.right_size(addition.add(a,b))),b:order.le(halves.right_size(addition.add(a,b)),n)};
+    have y: order.Le(halves.right_size(addition.add(a,b)),n) by iteration.second_ok {
+        a:order.le(n,halves.right_size(addition.add(a,b))),b:order.le(halves.right_size(addition.add(a,b)),n)};
+    finish by bridge.mean_intro {x:a,y:b} where { exact by congr using [x,y]; };
+}
+
+lemma normal_mean(slot,inner,a,b,t)
+requires yes: logic.Holds(run.normal(t)); requires post: bridge.Mean(a,b,run.value(t));
+ensures logic.Holds(run.normal(t)) && bridge.Mean(a,b,run.value(t)); { finish by logic; }
+
+lemma midpoint_call(slot,inner,outer,frame,f,a,b)
+requires ok: Midpoint(slot,f,a,b);
+requires ha: unsigned.Fits(slot,width,a); requires hb: unsigned.Fits(slot,width,b);
+requires h: order.Lt(a,b);
+ensures logic.Holds(run.normal(call(f,a,b))) && bridge.Mean(a,b,run.value(call(f,a,b))); {
+    have inside: outside(slot,a,b) == nil by {
+        rewrite ha forward at lhs;
+        rewrite hb forward at lhs;
+        finish by compute;
+    };
+    have flags: select(outside(slot,a,b),run.flags(call(f,a,b)),run.required(run.neg(order.lt(a,b)))) ==
+        run.required(run.neg(order.lt(a,b))) by logic;
+    have post: select(outside(slot,a,b),select(order.lt(a,b),violation(a,b,run.value(call(f,a,b))),nil),nil) == nil by logic;
+    have total: run.Total(run.neg(order.lt(a,b)),call(f,a,b)) by {
+        rewrite flags backward at rhs;
+        rewrite inside forward at rhs;
+        finish by compute;
+    };
+    have live: run.Admitted(run.neg(order.lt(a,b)),call(f,a,b)) by run.live {d:run.neg(order.lt(a,b)),t:call(f,a,b)}
+        where { h by run.neg_true {b:order.lt(a,b)}; };
+    have good: bridge.Mean(a,b,run.value(call(f,a,b))) by mean_ok {n:run.value(call(f,a,b))} where {
+        ok by {
+            rewrite post backward at rhs;
+            rewrite inside forward at rhs;
+            rewrite h forward at rhs;
+            finish by compute;
+        };
+    };
+    have normal: logic.Holds(run.normal(call(f,a,b))) by congr using [live];
+    finish by normal_mean {t:call(f,a,b)};
+}
