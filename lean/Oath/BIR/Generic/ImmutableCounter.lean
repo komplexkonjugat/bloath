@@ -1,5 +1,5 @@
 import Oath.BIR.Generic.ImmutableAdequacy
-import Oath.BIR.Types
+import Oath.BIR.Generic.CounterExecution
 
 /- A point proof supplies the domain and, for a mismatch, the reference
    value. Only a closed trace of the decoded packet machine can supply
@@ -7,50 +7,6 @@ import Oath.BIR.Types
 namespace Oath.BIR.Generic.Immutable
 open Term Model
 set_option backward.match.sparseCases false
-
-def outcome : Exit → Option Outcome
-  | .returned (.word v) => some (.normal v)
-  | .trap 0 o _ => some (.trap .overflow o)
-  | .trap 1 o _ => some (.trap .divisionByZero o)
-  | .trap 2 o _ => some (.trap .shiftOutOfBounds o)
-  | .trap 3 o _ => some (.trap .bounds o)
-  | .trap 4 o _ => some (.trap .requiresClause o)
-  | .trap 5 o _ => some (.trap .ensuresClause o)
-  | .denied => some .denied
-  | .proofGap o => some (.proofGap o)
-  | _ => none
-
-theorem normal_outcome (ok : outcome e = some (.normal n)) : e = .returned (.word n) := by
-  unfold outcome at ok
-  split at ok <;> cases ok
-  rfl
-
-def runSteps (p : Code) : Nat → Config → Option Outcome
-  | _,(.stop _ e,_) => outcome e
-  | 0,(.run _,_) => none
-  | k+1,(.run s,w) =>
-    match (dispatch p (.run s,w) : Packets.Op (.run s)) with
-    | .tick c m => runSteps p k (c,{w with memory := m})
-    | _ => none
-
-theorem observe_sound (ok : runSteps p k entry = some o) :
-    ∃ e, Execution p entry e ∧ outcome e = some o := by
-  induction k generalizing entry with
-  | zero =>
-    obtain ⟨ctl,w⟩ := entry
-    cases ctl with
-    | stop => exact ⟨_,.done,ok⟩
-    | run => contradiction
-  | succ k ih =>
-    obtain ⟨ctl,w⟩ := entry
-    cases ctl with
-    | stop => exact ⟨_,.done,ok⟩
-    | run s =>
-      rw [runSteps] at ok
-      cases step : (dispatch p (.run s,w) : Packets.Op (.run s)) <;> rw [step] at ok
-      · obtain ⟨_,fin,eq⟩ := ih ok
-        exact ⟨_,.tick step fin,eq⟩
-      all_goals contradiction
 
 namespace Spec
 variable (c : Spec)

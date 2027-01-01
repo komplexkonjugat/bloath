@@ -1,6 +1,6 @@
 import Checks.WasmStructural
 import Checks.X64Structural
-import Oath.BIR.Generic.Observation
+import Oath.BIR.Generic.ObservationRun
 
 /- Exercise the v33 reader and the machines on the same decoded actions.
    The test vectors give the expected raw words and destinations separately

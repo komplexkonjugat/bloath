@@ -31,17 +31,11 @@ theorem denotes (h : Denotes D t n) : ∀ i, Denotes D (args t i) (inputs n i) :
   | zero => exact h
   | succ => exact .refl _
 
-def path (a : Link) : Path :=
-  .guard (position a.signature (initial a.signature)) (.fits .i64 (.input 0)) a.path
-
 def roots (t : Path) : Roots :=
   let w := compact c.witness
   let post := lam N (ident N ♯0 (glob 203 ⋆ ♯1))
   ⟨N ⇒' glob 198 ⋆ (glob 202 ⋆ ♯0) ⋆ post ⋆ render .frozen .signed (args ♯0) t,
    glob 101 ⋆ (glob 202 ⋆ w) ⋆ render .frozen .signed (args w) t⟩
-
-def shape (l : Layout) := l.params.map Prod.snd = [.i64] ∧ l.result = .i64
-instance (l : Layout) : Decidable (shape l) := by unfold shape; infer_instance
 
 def accepts (a : Link) (m : Module) :=
   compactPins m && decide (c.witness < 2^63 ∧ shape a.signature ∧
@@ -51,9 +45,6 @@ def accepts (a : Link) (m : Module) :=
 
 def validate (bytes : List Nat) (fuel : Nat) (m : Module) :=
   (recover bytes c.name fuel).any fun a => c.accepts a m
-
-def Returns (p : V31.Module) (l : Layout) (n v : Nat) :=
-  n < 2^63 ∧ Execution p.image.code (start l (inputs n) .frozen) (.returned (.word v))
 
 structure Adequate (c : Bounded) (dom : Nat → Bool) (value : Nat → Nat)
     (p : V31.Module) (l : Layout) : Prop where
