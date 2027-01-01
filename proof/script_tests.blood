@@ -9,7 +9,10 @@ attach entry {
     finish by bv using [count];
 }"
     let .Some(file) = parse_script(source)? else { assert false; return }
-    assert file.prelude is .Some(Token { text: "words_v1" }) && file.imports.len() == 0
+    let .Some(profile) = file.prelude else { assert false; return }
+    assert profile.id.text == "words_v1" && profile.digest == WORDS_V1_DIGEST && file.imports.len() == 0
+    assert profile.rules[0].target == "invariants.stride_loop"
+    assert file.prelude_imports() == ["loops","normalize","invariants","mersenne"]
     let block = file.blocks[0]
     assert block.role.text == "entry" && block.summaries.len() == 1
     let step = block.summaries[0]
@@ -32,6 +35,9 @@ attach entry {
     finish by bv using [count] where { fit by helper.fit where { domain by ?; }; };
 }"
     let .Some(file) = parse_script(source)? else { assert false; return }
+    let .Some(profile) = file.prelude else { assert false; return }
+    assert profile.rules[1].target == "invariants.halving_count"
+    assert file.prelude_imports() == ["loops","invariants","reduction"]
     assert file.imports.len() == 1 && file.imports[0].text == "helper"
     let block = file.blocks[0]
     let step = block.summaries[0]
@@ -44,6 +50,19 @@ attach entry {
     let .Apply { overrides: finish, .. } = file.reasons[block.finish] else { assert false; return }
     let .Apply { method: nested, overrides: inner, .. } = file.reasons[finish[0].reason] else { assert false; return }
     assert nested.text == "helper.fit" && file.reasons[inner[0].reason] is .Hole(Token { text: "" })
+}
+
+test "prelude selection ignores selector text, comments, holes and local names" {
+    let source = "prelude words_v1
+// by shift_count
+attach entry {
+    summarize ref.loop `while v > 0` within `shift_count` as shift_count by ?halve_count;
+    finish by bv using [shift_count];
+}"
+    let .Some(file) = parse_script(source)? else { assert false; return }
+    assert file.prelude_imports() == ["loops"]
+    let .Err(d) = try parse_script(source.replace("words_v1","words_v99")) else { assert false; return }
+    assert d.code == "E_PRELUDE_VERSION" && d.at.line == 1 && d.at.column == 9
 }
 
 test "block syntax commits at prelude or the opening brace and never parses a term body" {

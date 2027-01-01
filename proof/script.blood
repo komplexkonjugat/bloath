@@ -12,7 +12,7 @@ pub enum Reason {
 pub struct Summary { site: Site, name: Token, reason: u64 }
 pub struct ScriptBlock { role: Token, summaries: Vec<Summary>, finish: u64 }
 pub struct Script {
-    prelude: Option<Token> = .None
+    prelude: Option<Prelude> = .None
     imports: Vec<Token> = []
     blocks: Vec<ScriptBlock> = []
     // Indices point into this postorder arena, including every override.
@@ -157,7 +157,7 @@ fn script_at(source: str, origin: Position, limit: u64) -> Option<Script> fails 
     if !script_prefix(source) { return .None }
     let p = Parser { tokens: scan_tokens(source,origin,limit,.Script)? }
     let file = Script {}
-    if p.eat("prelude") { file.prelude = .Some(p.header_name()?) }
+    if p.eat("prelude") { file.prelude = .Some(resolve_prelude(p.header_name()?)?) }
     let imports = Set.new<str>()
     while p.eat("import") {
         let name = p.header_name()?
