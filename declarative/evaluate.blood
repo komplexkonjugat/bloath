@@ -1,0 +1,128 @@
+/// Bounded local diagnostics only. No observation here is used to
+/// construct a proof or a target verdict.
+namespace oath.declarative
+
+pub struct Observation {
+    pub defined: Option<bool> = .None
+    pub holds: Option<bool> = .None
+    pub lhs: Option<str> = .None
+    pub rhs: Option<str> = .None
+    pub operations: u64 = 0
+    pub exhausted: bool = false
+}
+
+priv struct Evaluation {
+    ready: Map<u32,u32> = Map.new()
+    left: u64
+}
+
+priv fn Evaluation.reduce(mut e: Evaluation, mut d: Dag, root: u32) -> u32 {
+    if root.to_u64() >= d.nodes.len() { return INVALID }
+    let stack: Vec<(u32,bool)> = [(root,false)]
+    let top = d.add(.Top)
+    let bottom = d.add(.Bottom)
+    let nil = d.add(.Nil)
+    while stack.len() != 0 {
+        let (id,done) = stack.pop() ?? return INVALID
+        if e.ready.contains(id) { continue }
+        if e.left == 0 { return INVALID }
+        e.left -= 1
+        let n = d.nodes[id.to_u64()]
+        let k = arity(n.op)
+        if !done && k > 0 {
+            stack.push((id,true))
+            if k >= 3 { stack.push((n.c,false)) }
+            if k >= 2 { stack.push((n.b,false)) }
+            stack.push((n.a,false))
+            continue
+        }
+        let a = e.ready.get_cloned(n.a) ?? INVALID
+        let b = e.ready.get_cloned(n.b) ?? INVALID
+        let v = match n.op {
+            0 | 7 | 8 => id
+            2 => if a == INVALID || b == INVALID { INVALID } else { d.add(.Fork(a,b)) }
+            3 | 4 => {
+                if a == INVALID || a == nil { a } else {
+                    let pair = d.nodes[a.to_u64()]
+                    if n.op == 3 { pair.a } else { pair.b }
+                }
+            }
+            5 => if a == INVALID { INVALID } else if a == nil { b } else { e.ready.get_cloned(n.c) ?? INVALID }
+            9 => if a == INVALID || b == INVALID { INVALID } else if a == b { top } else { bottom }
+            10 => if a == bottom { bottom } else if a == top { b } else { INVALID }
+            11 => if a == top { top } else if a == bottom { b } else { INVALID }
+            12 => if a == bottom { top } else if a == top { b } else { INVALID }
+            _ => INVALID
+        }
+        e.ready.insert(id,v)
+    }
+    e.ready.get_cloned(root) ?? INVALID
+}
+
+priv fn Dag.truth(d: Dag, id: u32) -> Option<bool> {
+    let n = d.nodes.get_cloned(id.to_u64()) ?? return .None
+    match n.op { 7 => .Some(true), 8 => .Some(false), _ => .None }
+}
+
+priv fn Dag.render_value(d: Dag, id: u32, sort: Sort) -> Option<str> {
+    if id == INVALID { return .None }
+    if sort == .Bool {
+        let b = d.truth(id) ?? return .None
+        return .Some(if b { "true" } else { "false" })
+    }
+    if sort == .Tree {
+        let stack: Vec<u32> = [id]
+        let s = ""
+        while stack.len() != 0 {
+            if s.len > 4096 { return .None }
+            let i = stack.pop() ?? return .None
+            let n = d.nodes[i.to_u64()]
+            if n.op == 0 { s = "${s}0" } else {
+                s = "${s}1"
+                stack.push(n.b)
+                stack.push(n.a)
+            }
+        }
+        return .Some(move s)
+    }
+    let v = 0u64
+    let tail = id
+    let width = 0u64
+    let negative = false
+    while d.nodes[tail.to_u64()].op == 2 {
+        let n = d.nodes[tail.to_u64()]
+        negative = d.nodes[n.a.to_u64()].op == 2
+        if width >= 64 && negative { return .None }
+        if negative { v |= 1u64 << width }
+        tail = n.b
+        width += 1
+    }
+    if sort.signed() && negative {
+        let magnitude = if width == 64 { 0u64.wrapping_sub(v) } else { (1u64 << width)-v }
+        return .Some("-$magnitude")
+    }
+    .Some("$v")
+}
+
+pub fn Dag.observe(mut d: Dag, x: Value, budget: u64 = 65536) -> Observation {
+    let e = Evaluation { left: std.num.min(budget,65536) }
+    let start = e.left
+    let size = d.nodes.len()
+    let out = Observation {}
+    let safe = e.reduce(mut d,x.defined)
+    out.defined = d.truth(safe)
+    if out.defined == .Some(true) && x.sort == .Bool {
+        let holds = e.reduce(mut d,x.value)
+        out.holds = d.truth(holds)
+        if x.operands is .Some(pair) {
+            let lhs = e.reduce(mut d,pair.lhs)
+            let rhs = e.reduce(mut d,pair.rhs)
+            out.lhs = d.render_value(lhs,pair.sort)
+            out.rhs = d.render_value(rhs,pair.sort)
+        }
+    }
+    out.operations = start-e.left
+    out.exhausted = e.left == 0
+    d.rewind(size)
+    move out
+}

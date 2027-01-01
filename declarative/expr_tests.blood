@@ -1,0 +1,36 @@
+namespace oath.declarative
+
+test "utilization machine safety precedes lifts, negation and short circuit" {
+    let d = Dag.new()
+    let env: Vec<Binding> = [d.variable("x",.Word(8,false),0)?]
+    let lifted = d.expression(env,"nat(x) + 1")?
+    let checked = d.expression(env,"nat(x + 1)")?
+    let top = d.add(.Top)
+    assert lifted.sort == .Nat && lifted.defined == top && checked.defined != top
+    let p = d.expression(env,"x / 0 == 0")?
+    let neg = d.expression(env,"!(x / 0 == 0)")?
+    assert p.defined == neg.defined && p.value != neg.value
+    assert d.observe(neg).defined == .Some(false)
+    let guard = d.expression(env,"true || x / 0 == 0")?
+    assert d.observe(guard).defined == .Some(true) && d.observe(guard).holds == .Some(true)
+    let and = d.expression(env,"false && x / 0 == 0")?
+    assert d.observe(and).defined == .Some(true) && d.observe(and).holds == .Some(false)
+    for bad in ["nat(x) + x","x + math.capacity(8)","int(x)","x == 256","x == 1i8"] {
+        assert (try d.expression(env,bad)) is .Err(Diagnostic { code: "E_TYPE" })
+    }
+    assert (try d.expression(env,"64 <= math.pow2(64)")) is .Err(Diagnostic { code: "method.limit" })
+}
+
+test "utilization scaled quotient preserves signedness, checked multiplication and wrapping" {
+    let d = Dag.new()
+    for source in ["2u8 * 100 / 4 == 50","255u8 +% 1 == 0","-7i8 / 2 == -3",
+                   "int(-1i16) < 0","nat(255u8) + 1 == math.pow2(8)",
+                   "math.narrow(8,257) == 1","math.capacity(32) == 4294967295"] {
+        let x = d.expression([],source)?
+        assert d.observe(x).holds == .Some(true)
+    }
+    for source in ["3u8 * 100 == 44","127i8 + 1 == -128","-128i8 / -1 == -128"] {
+        let x = d.expression([],source)?
+        assert d.observe(x).defined == .Some(false)
+    }
+}
