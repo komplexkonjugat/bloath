@@ -1,0 +1,101 @@
+import permutation
+import mergesort
+import unique
+import insertion
+import sequences
+
+// Instantiate the stability law at every query below an arbitrary
+// endpoint. This instantiation does not unfold either sorting algorithm.
+lemma insertion_bins(slot,inner,outer,n,xs)
+ensures unique.bins(slot,inner,n,insertion.insertion_sort(slot,inner,xs)) ==
+    unique.bins(slot,inner,n,xs); {
+    induction n {
+        nil => { finish by compute; }
+        fork(h,k) => {
+            rewrite unique.bins_step {n:k,xs:insertion.insertion_sort(slot,inner,xs)} forward at lhs;
+            rewrite unique.bins_step {n:k} forward at rhs;
+            rewrite insertion.insertion_stable {q:k} forward at lhs;
+            finish by congr using [k_ih];
+        }
+    }
+}
+
+lemma merge_bins(slot,inner,outer,work,loop,n,xs)
+ensures unique.bins(slot,inner,n,mergesort.merge_sort(slot,inner,outer,work,xs)) ==
+    unique.bins(slot,inner,n,xs); {
+    induction n {
+        nil => { finish by compute; }
+        fork(h,k) => {
+            rewrite unique.bins_step {n:k,xs:mergesort.merge_sort(slot,inner,outer,work,xs)} forward at lhs;
+            rewrite unique.bins_step {n:k} forward at rhs;
+            rewrite mergesort.merge_sort_stable {q:k} forward at lhs;
+            finish by congr using [k_ih];
+        }
+    }
+}
+
+lemma sort_equivalent(slot,inner,outer,work,loop,xs)
+ensures insertion.insertion_sort(slot,inner,xs) == mergesort.merge_sort(slot,inner,outer,work,xs); {
+    finish by unique.stable_unique {input:xs,xs:insertion.insertion_sort(slot,inner,xs),
+        ys:mergesort.merge_sort(slot,inner,outer,work,xs)} where {
+        sx by insertion.insertion_sorted;
+        sy by mergesort.merge_sort_sorted;
+        px by insertion_bins {n:unique.end_key(slot,insertion.insertion_sort(slot,inner,xs),
+            mergesort.merge_sort(slot,inner,outer,work,xs))};
+        py by merge_bins {n:unique.end_key(slot,insertion.insertion_sort(slot,inner,xs),
+            mergesort.merge_sort(slot,inner,outer,work,xs))};
+    };
+}
+
+lemma merge_sort_permutation(slot,inner,outer,work,loop,w,test,xs)
+ensures permutation.Permutation(slot,inner,w,test,xs,mergesort.merge_sort(slot,inner,outer,work,xs)); {
+    rewrite sort_equivalent backward at rhs;
+    finish by permutation.insertion_permutation;
+}
+
+lemma merge_sort_length(slot,inner,outer,work,loop,xs)
+ensures sequences.length(mergesort.merge_sort(slot,inner,outer,work,xs)) == sequences.length(xs); {
+    have size: sequences.length(xs) == sequences.length(mergesort.merge_sort(slot,inner,outer,work,xs))
+        by permutation.permutation_length {w:nil,test:nil,ys:mergesort.merge_sort(slot,inner,outer,work,xs)}
+            where { p by merge_sort_permutation {w:nil,test:nil}; };
+    finish by symm using [size];
+}
+
+lemma insertion_count(slot,inner,outer,test,xs)
+ensures permutation.count(slot,inner,test,xs) ==
+    permutation.count(slot,inner,test,insertion.insertion_sort(slot,inner,xs)); {
+    finish by permutation.permutation_count {w:nil,ys:insertion.insertion_sort(slot,inner,xs)}
+        where { p by permutation.insertion_permutation {w:nil}; };
+}
+
+lemma merge_sort_count(slot,inner,outer,work,loop,test,xs)
+ensures permutation.count(slot,inner,test,xs) ==
+    permutation.count(slot,inner,test,mergesort.merge_sort(slot,inner,outer,work,xs)); {
+    finish by permutation.permutation_count {w:nil,ys:mergesort.merge_sort(slot,inner,outer,work,xs)}
+        where { p by merge_sort_permutation {w:nil}; };
+}
+
+// The caller supplies the length index. Check it against both fields of
+// the returned pair, so attaching the input length cannot hide a loss.
+pred Sized(n,p) = p == fork(n,right(p)) && sequences.length(right(p)) == n;
+fn insertion_sized(slot,inner,xs) = fork(sequences.length(xs),insertion.insertion_sort(slot,inner,xs));
+fn merge_sized(slot,inner,outer,work,xs) =
+    fork(sequences.length(xs),mergesort.merge_sort(slot,inner,outer,work,xs));
+
+lemma size_insert(slot,inner,outer,xs)
+ensures Sized(sequences.length(xs),insertion_sized(slot,inner,xs)); {
+    have output: right(insertion_sized(slot,inner,xs)) == insertion.insertion_sort(slot,inner,xs) by compute;
+    have equal: sequences.length(insertion.insertion_sort(slot,inner,xs)) == sequences.length(xs)
+        by permutation.insertion_length;
+    rewrite output forward at goal;
+    finish by congr using [equal];
+}
+
+lemma size_merge(slot,inner,outer,work,loop,xs)
+ensures Sized(sequences.length(xs),merge_sized(slot,inner,outer,work,xs)); {
+    have output: right(merge_sized(slot,inner,outer,work,xs)) == mergesort.merge_sort(slot,inner,outer,work,xs) by compute;
+    have equal: sequences.length(mergesort.merge_sort(slot,inner,outer,work,xs)) == sequences.length(xs)
+        by merge_sort_length;
+    rewrite output forward at goal;
+    finish by congr using [equal];
+}
