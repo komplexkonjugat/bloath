@@ -32,3 +32,33 @@ test "native method selects only the marked operation from an impl" provide {
     assert changed.bir == p.bir && changed.sources[0].text == p.sources[0].text
     refuse_boundary(p,boundary_program(text.replace("if alt","if !alt"),name)?,a)?
 }
+
+@timeout(secs: 120)
+test "native method retains the root namespace before a later namespace" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let text = "struct S { key: u32 }
+        trait Binding { fn code(s: Self) -> u32 }
+        impl Binding for S { @oath fn code(s: S) -> u32 { s.key } }"
+    let p = boundary_program(text,"S.code")?
+    let q = boundary_program("$text
+        namespace other; fn code(k: u32) -> u32 { k + 1 }","S.code")?
+    assert q.sources.len() == 1 && q.module.functions.len() == 1 && q.target == "S.code"
+    assert q.bir == p.bir && q.key == p.key
+}
+
+@timeout(secs: 120)
+test "native method skips an unrelated marked tuple implementation" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let text = "namespace k
+        struct S { key: u32 }
+        trait Binding { fn code(s: Self) -> u32 }
+        impl Binding for S { @oath fn code(s: S) -> u32 { s.key } }"
+    let p = boundary_program(text,"k.S.code")?
+    let q = boundary_program("$text
+        trait T { fn code(s: Self) -> u32 }
+        impl T for (u32,u32) { @oath fn code(s: (u32,u32)) -> u32 { let (a,b) = s; a | b } }","k.S.code")?
+    assert q.sources.len() == 1 && q.module.functions.len() == 1 && q.target == "k.S.code"
+    assert q.bir == p.bir && q.key == p.key
+}
