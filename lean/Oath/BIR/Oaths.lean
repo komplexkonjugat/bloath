@@ -9,9 +9,6 @@ open Term Model
 def onDomainBody := lam B (lam (N ⇒' univ 0) (lam (glob 91)
   (holdsT ♯2 ⇒' andT (holdsT (glob 92 ⋆ ♯1)) (♯2 ⋆ (glob 94 ⋆ ♯1)))))
 
-def Mean (x y r : Nat) :=
-  x ≤ r ∧ r < y ∧ r = (x+y)/2 ∧ r+r ≤ x+y ∧ x+y < r+r+2
-
 private theorem implication (h : Has D f (A ⇒' shift 1 P)) (a : Has D x A) :
     Has D (f ⋆ x) P := by simpa only [inst_shift] using h.applyPi a
 

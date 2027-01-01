@@ -1,4 +1,5 @@
 import Oath.BIR.Generic.ImmutableSpec
+import Oath.BIR.Generic.ImmutableEdits
 
 /- The final two theorems use the selected run, with no free contract
    assumption. Check the relocated scalar roots separately, interpret
@@ -7,15 +8,6 @@ import Oath.BIR.Generic.ImmutableSpec
 namespace Oath.BIR.Generic.Immutable
 open Term Model
 set_option backward.match.sparseCases false
-
-structure Request where
-  name : List Nat
-  leaf : Option (List Nat)
-  witness : Inputs
-
-def Callee.name : Callee → Option (List Nat)
-  | .absent => none
-  | .linked _ q .. => some q.name
 
 structure Linked where
   image : Image
@@ -37,14 +29,6 @@ theorem linked (ok : (linkRun bytes g root).any test = true) :
   obtain ⟨b,r,h⟩ := Option.bind_eq_some_iff.mp h
   cases h
   exact ⟨p,c,b,d,Callee.selected sel,r,hc⟩
-
-theorem normal (r : recover p target = some b) (calls : Implements p target call)
-    (ty : xs.map Arg.ty = p.main.params) (valid : xs.all Arg.valid = true)
-    (ok : (b.run (views xs) call (scalars xs) k).normal = true) :
-    returns p xs (b.run (views xs) call (scalars xs) k).value := by
-  cases e : b.run (views xs) call (scalars xs) k <;> rw [e] at ok
-  · exact recover_sound r calls ty valid e
-  all_goals contradiction
 
 namespace Spec
 variable (c : Spec)
@@ -136,4 +120,19 @@ theorem refuse (h : Checked m D) (spec : c.Interprets s) (dec : decode bytes = s
   exact wrong n hp (Execution.unique done fin)
 
 end Spec
+
+theorem Spec.Adequate.relocate {c : Spec} (h : c.Adequate req s p) (same : p.key = q.key) :
+    c.Adequate req s q := by
+  have sig := congrArg Image.main same
+  change p.main = q.main at sig
+  obtain ⟨a,ok,leaf⟩ := h.signature
+  have change {xs} (ret : Returns s p xs) : Returns s q xs := by
+    obtain ⟨n,done,post⟩ := ret
+    exact ⟨n,Immutable.relocate same done,post⟩
+  refine ⟨⟨a,?_,a.relocate same leaf⟩,fun xs ty safe => change (h.point xs ty safe),
+    h.admitted.1,change h.admitted.2⟩
+  unfold matchesRequest
+  rw [← sig]
+  exact ok
+
 end Oath.BIR.Generic.Immutable

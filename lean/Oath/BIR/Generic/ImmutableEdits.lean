@@ -1,4 +1,4 @@
-import Oath.BIR.Generic.ImmutableTotal
+import Oath.BIR.Generic.ImmutableExecution
 import Oath.BIR.Generic.CallEdits
 
 /- The verifier and linked export can have different absolute offsets.
@@ -81,20 +81,6 @@ theorem Callee.relocate (c : Callee) (same : p.key = q.key) (v : c.Verified p) :
     intro x y hx hy
     obtain ⟨yes,no,run⟩ := v.2 x y hx hy
     exact ⟨yes,no,fun e a => Immutable.relocate same (run e a)⟩
-
-theorem Spec.Adequate.relocate {c : Spec} (h : c.Adequate req s p) (same : p.key = q.key) :
-    c.Adequate req s q := by
-  have sig := congrArg Image.main same
-  change p.main = q.main at sig
-  obtain ⟨a,ok,leaf⟩ := h.signature
-  have change {xs} (ret : Returns s p xs) : Returns s q xs := by
-    obtain ⟨n,done,post⟩ := ret
-    exact ⟨n,Immutable.relocate same done,post⟩
-  refine ⟨⟨a,?_,a.relocate same leaf⟩,fun xs ty safe => change (h.point xs ty safe),
-    h.admitted.1,change h.admitted.2⟩
-  unfold matchesRequest
-  rw [← sig]
-  exact ok
 
 theorem Total.Adequate.relocate (h : Adequate req p) (same : p.key = q.key) :
     Adequate req q := by

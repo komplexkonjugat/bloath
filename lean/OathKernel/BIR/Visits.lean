@@ -1,7 +1,6 @@
 import OathKernel.BIR.Inspect
 import Oath.BIR.Generic.CallSide
-import Oath.BIR.Generic.ImmutableLeaf
-import Oath.BIR.Generic.ImmutableSimulation
+import Oath.BIR.Generic.ImmutableExecution
 
 /- Reconstruct the consumer's two programs from independent v33 links.
    The traversal allowance bounds decoding of the CFG. Visit fuel bounds

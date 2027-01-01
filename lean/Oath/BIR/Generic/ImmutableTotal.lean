@@ -13,10 +13,6 @@ def point (b : Body) (f : Term) (zs : Formals) :=
 def entry (params : List Ty) (b : Body) (f : Term) :=
   quantify params (point b f (formal params))
 
-def eligible (p : Image) (xs : Inputs) := xs.map Arg.ty = p.main.params ∧ xs.all Arg.valid = true
-
-instance (p : Image) (xs : Inputs) : Decidable (eligible p xs) := by unfold eligible; infer_instance
-
 def validateWith (r : Request) (bytes : List Nat) (g : Graph) (m : Module) :=
   let i := g.length-1
   (linkRun bytes g i).any fun l =>
@@ -24,11 +20,6 @@ def validateWith (r : Request) (bytes : List Nat) (g : Graph) (m : Module) :=
     (V31.nth g i).any (fun seg => seg.spec.length == 1 && seg.deps.head? == some 2) &&
     decide (l.image.main.name = r.name ∧ l.callee.name = r.leaf ∧ eligible l.image r.witness ∧
       rootAt m (Graph.start g i) = some (entry l.image.main.params l.body l.callee.code))
-
-structure Adequate (r : Request) (p : Image) : Prop where
-  selected : p.main.name = r.name ∧ ∃ c : Callee, c.name = r.leaf ∧ c.Verified p
-  all : ∀ xs, eligible p xs → ∃ n, returns p xs n
-  admitted : eligible p r.witness ∧ ∃ n, returns p r.witness n
 
 theorem specialize {c : Callee} {xs : Inputs} (checked : Checked m D) (l : Pins D) (h : Has D t (entry params b c.code))
     (ty : xs.map Arg.ty = params) : ∃ t', Has D t' (point b c.code (actual xs)) := by

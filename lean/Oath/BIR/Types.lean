@@ -231,4 +231,8 @@ def Failure.outcome : Failure → Outcome
   | .mismatch _ v => .normal v
   | .trap k i => .trap k i
 
+-- Result relation used by both the scalar and immutable caller semantics.
+def Mean (x y r : Nat) :=
+  x ≤ r ∧ r < y ∧ r = (x+y)/2 ∧ r+r ≤ x+y ∧ x+y < r+r+2
+
 end Oath.BIR
