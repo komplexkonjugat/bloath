@@ -333,7 +333,6 @@ The [graph rules](../kernel/RULES.md#checked-imports) give a worked example.
   the same transparency. The address map need not be monotone. Reduction,
   conversion, typing and `Derives` transport along such an embedding;
   for new declarations the map must append the suffix in order.
-  `Segments.chainRelocated` composes that result with a derived prefix.
 - `Block.bounds` and `table_reloc` give an equivalence at each declaration
   boundary: table expansion succeeds before relocation exactly when it
   succeeds afterwards, with the translated result. `table_bound` covers
@@ -777,8 +776,7 @@ showing acceptance of a particular faulty proof.
 
 The omitted guard case keeps the actual `double` graph dependencies and
 replaces just the root tables. The native test checks the [fixture](Checks/guard-fault.hex)
-with normalized labels, and [Translator](Checks/Translator.lean) restores the
-labels from the current graph. `Refusal.guard_refused` and
+with normalized labels. `Refusal.guard_refused` and
 `Refusal.branch_refused` prove universal refusal across all accepted derivations
 without relying on legacy standalone replay scripts.
 

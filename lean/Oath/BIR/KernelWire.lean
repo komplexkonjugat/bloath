@@ -78,7 +78,7 @@ private def readNode : ByteRead Node := do
   | _ => failure
 
 private def readTable (budget : Nat) : ByteRead (Terms × Nat) := do
-  let count ← readLEB budget
+  let count ← readLEB (min budget 8192)
   guard (0 < count)
   let mut nodes : Array Node := Array.mkEmpty count
   for _ in [:count] do

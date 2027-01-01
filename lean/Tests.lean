@@ -99,7 +99,36 @@ private def kernelTests (bin : System.FilePath) (dir : System.FilePath) : IO Uni
   let help ← runCli #["--help"]
   require s!"CLI help exit 2: {help.exitCode} {help.stderr}"
     (help.exitCode == 2 && help.stderr.startsWith "Usage: oath-replay ")
-  IO.println "Checked OathKernel positive, exact-fuel, OKS1/OKP1, forged-OKC1 and CLI controls"
+  -- OMS1 per-table node cap: 8192 accepted, 8193 refused.
+  let mkOms := fun (count : Nat) =>
+    let cnt : List UInt8 := [UInt8.ofNat (128 + count % 128), UInt8.ofNat (count / 128)]
+    let nodes := (List.replicate count [1, 0]).flatten.map UInt8.ofNat
+    [79, 77, 83, 1, 1, 1, 97] ++ cnt ++ nodes ++ [0]
+  require "OMS1 8192-node table accepted"
+    (Oath.BIR.KernelWire.decodeOMS1 (mkOms 8192)).isSome
+  require "OMS1 8193-node table refused"
+    (Oath.BIR.KernelWire.decodeOMS1 (mkOms 8193)).isNone
+  -- CLI --direct positive and negative controls (verifies REF.bir is actually read).
+  let birHex ← IO.FS.readFile "Checks/x64replay/copy-bir.hex"
+  let birBytes ← unhex birHex.trimAscii.toString
+  let oksPath := dir / "copy.oks"
+  let birPath := dir / "copy.bir"
+  let badBirPath := dir / "bad.bir"
+  IO.FS.writeBinFile oksPath ⟨stmt.toArray⟩
+  IO.FS.writeBinFile birPath birBytes
+  IO.FS.writeBinFile badBirPath ⟨birBytes.data.setIfInBounds 0 0⟩
+  let hash := "cc908b8c58b32d85dc6b9189a7054ab9b5c3296daf1de0c149d04ec8fce74c49"
+  let dirArgs := fun (ref : System.FilePath) =>
+    #["--direct", oksPath.toString, okpPath.toString, ref.toString, birPath.toString,
+      "--expect-oath", hash, "--reference-entry", "oath_input:example.copy", "--entry", "oath_input:example.copy",
+      "--platform", "x86_64-unknown-linux-gnu", "--domain", "0:4294967295", "--witness", "0"]
+  let dirOk ← runCli (dirArgs birPath)
+  require s!"CLI --direct positive: {dirOk.exitCode} {dirOk.stdout} {dirOk.stderr}"
+    (dirOk.exitCode == 0 && dirOk.stdout.startsWith "CHECKED BIR oath_input:example.copy ")
+  let dirBad ← runCli (dirArgs badBirPath)
+  require s!"CLI --direct tampered REF.bir refused: {dirBad.exitCode} {dirBad.stdout} {dirBad.stderr}"
+    (dirBad.exitCode == 1 && dirBad.stderr.startsWith "REJECTED (BIR):")
+  IO.println "Checked OathKernel positive, exact-fuel, OKS1/OKP1, OMS1 cap, forged-OKC1 and CLI controls"
 
 def main (args : List String) : IO Unit := IO.FS.withTempDir fun dir => do
   if args.length > 2 then throw (IO.userError "usage: oath-tests [PROOFS_DIR [BLOATH]]")

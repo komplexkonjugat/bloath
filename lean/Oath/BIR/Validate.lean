@@ -249,11 +249,6 @@ theorem bound_checked {hash : Opt.Release.Measure} (h : bound hash l p src = som
 private def walkBudget (recursive : Bool) (directReference := false) :=
   if recursive then 128 else if directReference then 512 else 256
 
--- Legacy standalone graph checking has been removed in favor of
--- OathKernel proof-graph replay (`OathKernel.Dependent.replay` / `G 03`).
-def checkedGraph (_ : Graph) : Except String (PLift (∃ D, Generic.Checked (Graph.statements []) D)) :=
-  .error "legacy graph format removed; use OathKernel proof-graph replay"
-
 private def inspectReader (p : Selection) (manifest : String) (g : Graph) (src : List Nat) :
     Except String Reader := do
   let target := octets p.platform
@@ -268,7 +263,7 @@ private def inspectReader (p : Selection) (manifest : String) (g : Graph) (src :
   unless sig.abi == .report || sig.abi == .library do throw "unexpected program entry"
   return ⟨image,false⟩
 
-def inspect (p : Selection) (manifest : String) (g : Graph) (src : List Nat)
+private def inspect (p : Selection) (manifest : String) (g : Graph) (src : List Nat)
     (sites : List Site) (candidate : Option (List Nat) := none) : Except String (Option Proposal) := do
   proposal (← inspectReader p manifest g src) src sites candidate
 
@@ -304,7 +299,7 @@ private def directReader (hash platform refName name : String) (d : Reference.In
     throw "reference oath hash, BIR or original roots"
   return ⟨b,coversExport c b budget⟩
 
-def direct (hash platform refName name : String) (d : Reference.Interval) (w : Nat)
+private def direct (hash platform refName name : String) (d : Reference.Interval) (w : Nat)
     (g : Graph) (ref src : List Nat) (sites : List Site) (candidate : Option (List Nat) := none) :
     Except String (Option Proposal) := do
   proposal (← directReader hash platform refName name d w g ref src) src sites candidate
@@ -331,7 +326,7 @@ private def totalReader (platform name : String) (leaf : Option String) (g : Gra
     throw "BIR, platform or original roots"
   return ⟨a,true⟩
 
-def total (platform name : String) (leaf : Option String) (g : Graph) (src : List Nat)
+private def total (platform name : String) (leaf : Option String) (g : Graph) (src : List Nat)
     (sites : List Site) (candidate : Option (List Nat) := none) : Except String (Option Proposal) := do
   proposal (← totalReader platform name leaf g src) src sites candidate
 
@@ -416,7 +411,7 @@ def run (args : List String) : IO UInt32 := do
   files pinFile proofFile bir entry platform s!"oath hash {hash}" tail (inspectReader ⟨hash,platform,entry,leaf,i⟩ text)
 
 def runDirect (args : List String) : IO UInt32 := do
-  let pinFile :: proofFile :: _ :: bir :: expect :: hash :: "--reference-entry" :: left :: "--entry" :: entry ::
+  let pinFile :: proofFile :: ref :: bir :: expect :: hash :: "--reference-entry" :: left :: "--entry" :: entry ::
       "--platform" :: platform :: "--domain" :: bounds :: "--witness" :: w :: tail := args | return 2
   unless expect == "--expect-oath" do return 2
   let [lo,hi] := bounds.splitOn ":" | return 2
@@ -424,8 +419,9 @@ def runDirect (args : List String) : IO UInt32 := do
   let some b := hi.toNat? | return 2
   let some x := w.toNat? | return 2
   unless a ≤ x && x ≤ b && b < 2^64 do return 2
+  let original ← read ref
   files pinFile proofFile bir entry platform s!"reference {left} oath hash {hash}" tail
-    (fun g => directReader hash platform left entry ⟨a,b⟩ x g [])
+    (fun g => directReader hash platform left entry ⟨a,b⟩ x g original)
 
 def runTotal (args : List String) : IO UInt32 := do
   let pinFile :: proofFile :: bir :: "--entry" :: entry :: "--platform" :: platform :: tail := args | return 2
