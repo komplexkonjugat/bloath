@@ -182,7 +182,7 @@ recomputed from the file. The result remains valid without the hint.
 the run was fresh or cached. To bind the files to a current checkout
 and install them together, use [a required build](../docs/OPTIMIZATION.md#require-a-checked-translation).
 
-On Blood 0.0.29, `--native-ground` covers supported infallible LLVM
+On Blood 0.0.30, `--native-ground` covers supported infallible LLVM
 cdylibs and the structural fallback. Lean does not yet validate the new
 thread-local storage layout and split dispatcher in trapping LLVM
 cdylibs. See [direct validation with `bloath-e2ev`](../docs/OFFLINE.md#check-a-delivered-binary).
@@ -261,7 +261,7 @@ imports, `oath-replay`, `oath-tests`, and `oath-inventory`, runs `Audit.lean`,
 rebuilds `Refusal.lean` under the memory gate, runs `oath-tests`, and optionally
 runs `External.lean` (`oath-inventory` + `nanoda_bin`) and the six-kernel comparator.
 
-The `0.9.0` Lean verification checks all imported `Oath` and `OathKernel`
+The `0.9.1` Lean verification checks all imported `Oath` and `OathKernel`
 declarations (including private lemmas and non-theorem `OathKernel` definitions,
 with `Classical.choice` exempted only on unreferenced compiler-generated internal
 `match_*.splitter` helpers unreachable from any root), plus the constructive
