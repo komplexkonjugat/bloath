@@ -1,4 +1,6 @@
 import Oath.BIR.Generic.LoopRanking
+import Oath.BIR.Generic.LoopAdequacy
+import Oath.BIR.Generic.Refuse
 
 /- Fail closed at three different boundaries: the recovered frame,
    the exact quotation of each role, and the behavior of the original

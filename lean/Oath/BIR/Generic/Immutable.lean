@@ -1,4 +1,4 @@
-import Oath.BIR.Generic.LoopRoots
+import Oath.BIR.Generic.LoopWalk
 import Oath.BIR.Generic.CallWalk
 
 /- A Library entry borrows its sequences for the whole call. Its scalar

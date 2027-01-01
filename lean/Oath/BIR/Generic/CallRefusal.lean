@@ -1,4 +1,5 @@
 import Oath.BIR.Generic.CallEquiv
+import Oath.BIR.Generic.Refuse
 
 /- A requested recursive reply is mandatory on the selected path.
    Neither a later return nor another sibling can turn a failed reply
