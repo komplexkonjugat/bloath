@@ -1,0 +1,85 @@
+namespace oath.declarative
+
+pub struct Source { pub name: str, pub text: str }
+pub struct Sources { pub installed: Vec<Source> = [], pub project: Vec<Source> = [] }
+pub struct Unit {
+    pub name: str
+    pub installed: bool
+    pub deps: Vec<u64>
+    pub file: Script
+}
+pub struct Library { pub units: Vec<Unit> = [] }
+
+priv struct Loader {
+    graph: Library = Library {}
+    active: Vec<str> = []
+    edges: u64 = 0
+    depths: Vec<u64> = []
+    tokens: u64 = 0
+}
+
+priv fn Loader.visit(mut l: Loader, src: Sources, name: str, text: str, installed: bool) -> u64 fails { Diagnostic } {
+    let bad = problem(Position {},"import","invalid or oversized import closure at `$name`")
+    if l.active.contains(name) || l.active.len() >= oath_kernel.DEPTH_CAP { fail bad }
+    for i in 0..l.graph.units.len() {
+        let u = l.graph.units[i]
+        if u.name != name { continue }
+        if u.installed != installed || u.file.source != text { fail bad }
+        return i
+    }
+    if l.active.len()+l.graph.units.len() >= oath_kernel.MODULE_CAP { fail bad }
+    let file = parse(text)?
+    if l.active.len() > 0 && file.attachments.len() != 0 { fail bad }
+    l.tokens += file.terms.len()+file.reasons.len()+file.blocks.len()
+    if l.tokens > oath_kernel.ROW_CAP { fail bad }
+    // Installed edges are selected from method heads before any sibling
+    // lookup. Their entire transitive closure stays in the installed set.
+    let edges = file.prelude_imports()
+    let fixed = edges.len()
+    for item in file.imports {
+        if !edges.contains(item.text) { edges.push(item.text.clone()) }
+    }
+    l.edges += edges.len()
+    if l.edges > oath_kernel.EDGE_CAP { fail bad }
+    l.active.push(name.clone())
+    let deps: Vec<u64> = []
+    let depth = 1u64
+    for i in 0..edges.len() {
+        let edge = edges[i]
+        let fixed_edge = installed || i < fixed
+        let pool = if fixed_edge { src.installed.view_of() } else { src.project.view_of() }
+        let found: Option<u64> = .None
+        for j in 0..pool.len {
+            if pool[j].name != edge { continue }
+            if found is .Some { fail bad }
+            found = .Some(j)
+        }
+        let j = found ?? fail problem(Position {},"import","missing module `$edge`")
+        let k = l.visit(src,edge,pool[j].text,fixed_edge)?
+        depth = std.num.max(depth,l.depths[k]+1)
+        if depth > oath_kernel.DEPTH_CAP { fail bad }
+        deps.push(k)
+    }
+    l.active.truncate(l.active.len()-1)
+    l.depths.push(depth)
+    l.graph.units.push(Unit { name: name.clone(), installed, deps, file })
+    l.graph.units.len()-1
+}
+
+pub fn Sources.load(s: Sources, root: Source) -> Library fails { Diagnostic } {
+    let l = Loader {}
+    let _ = l.visit(s,root.name,root.text,false)?
+    move l.graph
+}
+
+/// Qualified names must name a direct dependency. Unqualified names
+/// belong to the current file, including its transparent definitions.
+fn Library.resolve(lib: Library, unit: u64, name: str) -> Option<(u64,str)> {
+    let parts = name.split(".")
+    if parts.len() == 1 { return .Some((unit,name.clone())) }
+    if parts.len() != 2 { return .None }
+    for i in lib.units[unit].deps {
+        if lib.units[i].name == parts[0] { return .Some((i,parts[1].clone())) }
+    }
+    .None
+}

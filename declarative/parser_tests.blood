@@ -26,3 +26,16 @@ attach entry {
         assert (try parse(bad)) is .Err
     }
 }
+
+test "installed utilization helper dependencies cannot be shadowed by a sibling" {
+    let root = Source { name: "utilization", text: "prelude words_v1\nattach entry { finish by ?; }" }
+    let src = Sources {
+        installed: [Source { name: "loops", text: "import normalize\nlet busy = normalize.zero;" },
+                    Source { name: "normalize", text: "let zero = nil;" }],
+        project: [Source { name: "normalize", text: "invalid" }]
+    }
+    let lib = src.load(root)?
+    assert lib.units.len() == 3 && lib.units[0].installed && lib.units[0].name == "normalize"
+    src.installed.truncate(1)
+    assert (try src.load(root)) is .Err
+}
