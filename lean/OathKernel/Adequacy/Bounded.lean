@@ -115,7 +115,7 @@ theorem native_checked_bounded {c : BoundedClaim} {p : Program} {r : Replay}
   have live : c.witness ∈ c.domain := of_decide_eq_true eq ▸ mem
   have link := recovered found
   obtain ⟨same,point⟩ := (c.query p a).sound replay live
-    (fun _ h => .tail _ h) (fun x _ => c.read link shape x)
+    (Query.exhaustive _ fun _ h => .tail _ h) (fun x _ => c.read link shape x)
   exact ⟨a,same,link,shape,point,live,point _ live⟩
 
 end OathKernel.Adequacy

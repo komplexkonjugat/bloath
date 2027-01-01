@@ -10,9 +10,9 @@ open Native GraphCheck Oath.BIR Oath.BIR.Generic Scalar
 open OathKernel.BIR.Visits (Tests rows rows_read compareWord compare_exact)
 set_option backward.match.sparseCases false
 
-inductive Proof where
-  | okp1 (bytes : Bytes)
-  | okc1 (bytes : Bytes)
+abbrev Proof := Sum Bytes Bytes
+def Proof.okp1 (raw : Bytes) : Proof := .inl raw
+def Proof.okc1 (raw : Bytes) : Proof := .inr raw
 
 structure Replay where
   actual : Subject
@@ -30,8 +30,8 @@ def matchesJob (j : Job S) (s : NativeStatement) : Bool :=
 def check (r : Replay) (j : Job S) : Bool :=
   (decodeNativeOKS1 r.statement).any fun s =>
     matchesJob j s && match r.proof with
-      | .okp1 raw => (replayNativeOKP1 s r.actual r.budget raw).isSome
-      | .okc1 raw => (replayNativeOKC1 s r.actual r.budget raw).isSome
+      | .inl raw => (replayNativeOKP1 s r.actual r.budget raw).isSome
+      | .inr raw => (replayNativeOKC1 s r.actual r.budget raw).isSome
 
 structure Bound (r : Replay) (j : Job S) (s : NativeStatement) : Prop where
   decoded : decodeNativeOKS1 r.statement = some s
@@ -81,9 +81,9 @@ end Replay
 
 abbrev Agree := OathKernel.BIR.Visits.Agrees
 
-/-- Every input has its own block of comparisons. The witness is always
-    included, even when the remaining list is empty. The caller must prove
-    coverage of the entire required domain to obtain a universal result. -/
+/-- Each input determines a block of comparisons. The witness is always
+    included, even when the remaining list is empty. Equal blocks may
+    share a derivation only when both columns agree literally. -/
 structure Query (S : Type) where
   subject : Subject
   witness : S
@@ -96,7 +96,16 @@ structure Query (S : Type) where
 namespace Query
 variable {S : Type} (q : Query S)
 
-def columns := (q.witness :: q.points).flatMap q.tests
+def blocks := (q.witness :: q.points).map q.tests
+
+def columns := q.blocks.eraseDups.flatten
+
+/-- Factoring a wide domain needs a proof for every required input.
+    Membership concerns the two columns before checking any equalities. -/
+def Covers := ∀ x, q.required x → q.tests x ∈ q.blocks
+
+theorem exhaustive (all : ∀ x, q.required x → x ∈ q.witness :: q.points) : q.Covers :=
+  fun x req => List.mem_map.mpr ⟨x,all x req,rfl⟩
 
 def env (x : S) := plain fun i => OathKernel.BIR.bits (q.encode x i) 64
 
@@ -115,15 +124,15 @@ theorem admission (live : q.required q.witness) : q.job.Admission :=
 
 theorem coverage : q.job.Coverage := fun x _ => ⟨q.env x,rfl,(rows_read ..).1⟩
 
-theorem adequacy (all : ∀ x, q.required x → x ∈ q.witness :: q.points)
+theorem adequacy (all : q.Covers)
     (read : ∀ x, q.required x → Agree (q.tests x) → q.correct x) : q.job.Adequacy := by
   intro x ρ needed _ _ h
   have agree := (rows_read q.columns ρ q.job.η).2 h
   exact ⟨rfl,read x needed fun p mem =>
-    agree p (List.mem_flatMap.mpr ⟨x,all x needed,mem⟩)⟩
+    agree p (List.mem_flatten.mpr ⟨_,List.mem_eraseDups.mpr (all x needed),mem⟩)⟩
 
 theorem sound {r : Replay} (ok : r.check q.job = true) (live : q.required q.witness)
-    (all : ∀ x, q.required x → x ∈ q.witness :: q.points)
+    (all : q.Covers)
     (read : ∀ x, q.required x → Agree (q.tests x) → q.correct x) :
     r.actual = q.subject ∧ ∀ x, q.required x → q.correct x := by
   obtain ⟨_,binding,proof⟩ := Replay.checked ok
