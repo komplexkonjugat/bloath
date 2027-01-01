@@ -4,7 +4,7 @@
 
 **Review the simple version. Optimize it beyond recognition. Keep the original guarantee.**
 
-[Worked example](#a-worked-example) · [Benchmarks](docs/BENCHMARKS.md) · [Get started](#get-started) · [Trust boundary](#guarantees-and-trust-boundary) · [Report](docs/PROGRESS.md)
+[White Paper](https://github.com/komplexkonjugat/bloath/blob/pub/whitepaper.pdf) · [Worked example](#a-worked-example) · [Get started](#get-started) · [Trust boundary](#guarantees-and-trust-boundary) · [Research](#white-paper--research)
 
 </div>
 
@@ -15,19 +15,19 @@ Bloath brings **proof-backed rewriting**, **proof-directed optimization**, and *
 
 - **Proof-backed rewriting.** Pin a clear reference implementation once in `oath.lock`, then replace it with a radically different algorithm backed by a formal equivalence proof across the entire input domain; whoever rewrites the code cannot weaken what must be proved.
 - **Proof-directed optimization.** Automatic safety proofs authorize the compiler to strip proven-redundant overflow, bounds, and divide-by-zero checks, delivering a **1.50x** geometric mean speedup across 20 real, randomly sampled ecosystem functions (up to **33.65x**) while leaving unmarked functions untouched.
-- **Zero trust in the rewrite or the proof.** A **620-line** pure-Blood [Proof Kernel](oath_kernel/kernel/) (with compact `OKC1`/`OKP1` proof-graph certificates, cross-goal DAG sharing, and structured cuts, alongside the 704-line [dependent core](kernel/core/)) checks Bloath's native portable proof certificates standalone [in milliseconds](docs/BENCHMARKS.md), with no solver or Lean needed for proof checking.
-- **Robust verification of the Proof Kernel and verifier.** Separate [Lean 4 soundness proofs](lean/README.md) establish the Proof Kernel's logic, source lowering, and binary translation rules using **0% `Classical.choice` repo-wide** (`{propext, Quot.sound}` only across all 3,727 regular Lean roots and 2,822 `OathKernel` roots), with core grounding theorems cross-checked by six independent proof checkers (`Lean`, `Lean paranoid`, `lean4lean`, `nanoda`, `con-leche`, `con-ron`).
+- **Zero trust in the rewrite or the proof.** A **620-line** pure-Blood [Proof Kernel](kernel/core/) (`oath_kernel`, with compact `OKC1`/`OKP1` proof-graph certificates, cross-goal DAG sharing, and structured cuts) checks Bloath's native portable proof certificates standalone [in milliseconds](docs/BENCHMARKS.md), with no solver or Lean needed for proof checking.
+- **Robust verification of the Proof Kernel and verifier.** Separate [Lean 4 soundness proofs](lean/README.md) establish the Proof Kernel's logic, source lowering, and binary translation rules using **0% `Classical.choice` repo-wide** (`{propext, Quot.sound}` only across all 3,726 `nanoda`-checked theorem roots), with core grounding and paper suites cross-checked by six independent proof checkers (`Lean`, `Lean paranoid`, `lean4lean`, `nanoda`, `con-leche`, `con-ron`).
 - **Verified to machine code.** Checks the full chain from Blood source through compiled intermediate representation to final `.wasm` or Linux x86-64 `.so` bytes using the bundled **955 KB pure-Blood `bloath-e2ev`** validator (zero Lean at runtime): validates LLVM `-O3` output automatically and falls back to a structurally certified emitter when LLVM applies an unvalidated transform, with optional `bloath-lean` (`oath-replay`) available for independent Lean cross-checking.
 
 ## A worked example
 
-[Get started](#get-started), then run these commands from [`release-examples/ecosystem/varint_len/`](release-examples/ecosystem/varint_len/) (one of five real third-party Blood functions proved, optimized and benchmarked in [`release-examples/ecosystem/`](release-examples/ecosystem/)).
+[Get started](#get-started), then run these commands from [`release-examples/ecosystem/varint_len/`](release-examples/ecosystem/varint_len/) (one of five real third-party Blood functions proved, optimized and [benchmarked](release-examples/ecosystem/)).
 
 ### Review and pin the reference
 
-Start from a real function in [adonm/bloodgate](https://github.com/adonm/bloodgate/blob/38ebc8b/cache_store.blood#L37-L45) (Apache-2.0): Protobuf LEB128 varint encoded length.
+We start from a real function in [adonm/bloodgate](https://github.com/adonm/bloodgate/blob/38ebc8b/cache_store.blood#L37-L45) (Apache-2.0): Protobuf LEB128 varint encoded length.
 
-It's intuitive, and easy to read and reason about for both humans and agents, but not as efficient as it could be.
+It's implementation is intuitive, easy to read and reason about for both humans and agents, but not as efficient as it could be.
 
 Then just slap an `@oath` on the function:
 
@@ -146,7 +146,7 @@ Bloath checks `varint_len.proof` from scratch in the Proof Kernel, proving both 
 
 ### Validate the compiled machine code
 
-A proof about source or IR still leaves the compiler backend on the table unless you check the final binary. Build with `--require-translation` to validate compilation from Blood source all the way to the delivered Linux x86-64 `.so` and WebAssembly `.wasm` bytes ([step-by-step guide](docs/OPTIMIZATION.md#require-a-checked-translation)):
+A source or IR proof still trusts the compiler and LLVM unless you check the final binary. Build with `--require-translation` to validate compilation from Blood source all the way to the delivered Linux x86-64 `.so` and WebAssembly `.wasm` bytes ([step-by-step guide](docs/OPTIMIZATION.md#require-a-checked-translation)):
 
 ```console
 $ bloath build . -o checked \
@@ -161,7 +161,7 @@ translation VALIDATED wasm32-unknown-unknown structural pb_varint_len (key 6c7b5
 Bloath validates LLVM `-O3` output automatically (falling back to a structurally certified emitter if LLVM applies an unvalidated transform) and refuses to publish if either target fails.
 
 > [!NOTE]
-> At no point in this process did you need to trust the agent performing the optimization, **nor the agent writing the proof**.
+> Note that at no point in this process did you need to trust the agent performing the optimization, **nor the agent writing the proof**.
 > It is literally mathematically impossible for them to break the oath.
 
 ### When something goes wrong
@@ -233,6 +233,17 @@ bloath diagnose release-examples/ecosystem/varint_len --json
 | `UNKNOWN` or `CONDITIONAL` | 2 | The proof is missing or invalid, a [feature is unsupported](docs/SUPPORT.md), open conditions remain, a required translation was refused or a resource limit was reached. |
 
 Binary translation validation is reported separately (`translation.status: "VALIDATED"`) and binds the exact SHA-256 digest of each delivered `.wasm` or `.so` file. Ordinary project builds stop at compiled IR; unsupported language features (`fails`, ADTs in equivalence proofs, `mut` equivalence, effects) return `UNKNOWN` rather than a silent pass. Exact caller ABI, installation, Proof Kernel implementation, and hardware assumptions are listed in [What you trust](docs/PROGRESS.md#what-you-trust) and [DESIGN.md](DESIGN.md#trust-boundaries).
+
+## White paper & research
+
+The technical white paper, three mechanized research papers, a companion note, and their self-contained Lean 4.37.1 and 620-line pure-Blood formal artifacts live on the [`pub`](https://github.com/komplexkonjugat/bloath/tree/pub) branch (Working Drafts, 2027-01-01):
+
+- **[Technical White Paper (8 pp.)](https://github.com/komplexkonjugat/bloath/blob/pub/whitepaper.pdf):** Overview of proof-backed rewriting, proof-directed optimization, two-path end-to-end verification, and the 620-line pure-Blood proof kernel.
+- **[Exact proof-size bounds for existential invariant interfaces (24 pp.)](https://github.com/komplexkonjugat/bloath/blob/pub/kernel.pdf):** Formalizes the 620-line multi-module proof kernel, flat byte boundary, 64-bit grant mask, exact proof-size bounds, and fan-out-invariant proof replacement.
+- **[An ordinal classification of compositional predicate interfaces (25 pp.)](https://github.com/komplexkonjugat/bloath/blob/pub/interfaces.pdf):** Ordinal ranks, forced mediators, visit counts, and compositional bounds across multi-stage hidden-invariant interfaces.
+- **[From finite tests to strategies in weak simulation (23 pp.)](https://github.com/komplexkonjugat/bloath/blob/pub/simulation.pdf):** Constructive thresholds between finite horizons, bounded-step compiler refinement, and strategy extraction (`CD`, `LLPO`, `WKL`, `DAC`, and Set Littlestone / covering-array equivalence).
+- **[Supplementary note: Signed play, extraction, and graph coding (10 pp.)](https://github.com/komplexkonjugat/bloath/blob/pub/signed-games-note.pdf):** Companion formal analysis contrasting local refinement checks with global strategy construction.
+- **[Formal artifacts (`pub/lean/` & `pub/blood/`)](https://github.com/komplexkonjugat/bloath/tree/pub):** Self-contained Lean 4.37.1 proofs (`12` byte-equal `Challenge`/`Solution` suites under `{propext, Quot.sound}` only) and the standalone 620-line pure-Blood kernel (`oath_kernel`).
 
 ## Roadmap
 
