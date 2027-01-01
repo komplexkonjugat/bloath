@@ -1,6 +1,6 @@
 namespace oath.prover
 
-// forall x. if x then x else true; witness x = true.
+// For either x, if x then x else true; witness x = true.
 priv fn example() -> (Goal, Diagram) {
     let c = Circuit { inputs: 1, gates: [Ite { cond: 2, yes: 2, no: 1 }] }
     let p = Diagram {

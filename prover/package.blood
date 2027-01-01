@@ -1,6 +1,6 @@
 Package {
     name: "oath_prover"
-    version: "0.5.0"
+    version: "0.10.0"
     caps: []
-    deps: [Dep { name: "oath_kernel" }, Dep { name: "oath_proof" }]
+    deps: [Dep { name: "oath_kernel" }, Dep { name: "oath_declarative" }]
 }

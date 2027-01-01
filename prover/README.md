@@ -1,70 +1,69 @@
 # Boolean proof production
 
-`oath_prover` is an optional Blood library for small circuits. Neither
-the verifier nor `oath_kernel` depends on it. The linked midpoint proofs
-do not use it.
+`oath_prover` is an optional Blood library for small Boolean circuits.
+It uses `oath_declarative` and `oath_kernel`. The verifier and kernel
+have no dependency on diagram search.
 
-The consumer supplies a [circuit](circuit.blood) in wire order, with
-constants 0 and 1 followed by the inputs and then `ite` gates. `safe` and
-`normal` select wires. `goal.statements()` generates the following two
-obligations over the original circuit:
+The consumer supplies a [circuit](circuit.blood) in wire order. Wires 0
+and 1 are constants, followed by the inputs and then conditional gates.
+`goal.statements()` constructs two obligations over the original wires:
 
-```text
-safe : Π (v : Nat → Bool). Id Bool (safe_wire v) True
-live : Σ (v : Nat → Bool). Id Bool (normal_wire v) True
-```
+* **Safety:** every assignment makes `safe` true.
+* **Liveness:** some assignment makes `normal` true. An excluded input
+  can be safe without providing this admission witness.
 
-Only the first `inputs` indices of `v` are read. Every assignment of
-those bits extends to a valuation. Safety must hold for every assignment;
-one satisfying assignment suffices for `normal`.
+Each input is a separate tree variable. An empty tree denotes false and
+any pair denotes true, so the two constructors cover every bit assignment.
+The public frame joins the two obligations and records the complete
+wiring, including unused gates and the two output indices. It has no
+grants. A consumer can encode its OKS1 statement before search begins.
 
-The [search](search.blood) records ordered decision diagram operations.
-The [compiler](compile.blood) turns the Apply steps into equality proofs:
-at a split, abstract the top bit in the three operands and the result,
-then use `BoolElim` with the high and low proofs. Each gate transports
-the resulting equality along the incoming wire equalities. There is no
-case split on an input unrelated to the step. The normal witness is a
-function built with `NatElim`; the kernel computes the actual output
-at that valuation. Two definitions and three helper lemmas are checked
-anew in the same seven-declaration module.
+## Produce and replay a certificate
 
-The consumer can generate its module specification before search. Given a proposed
-diagram `d`, build and replay an OKP1 certificate through `oath_kernel`:
+Given a consumer goal and a proposed diagram `d`, choose detached OKP1
+or standalone OKC1. Both formats use the same public statement:
 
 ```blood
 let m = goal.statements()?
-let terms = goal.compile(d)?
-let bytes = oath.proof.module_cert(m,terms)?
-let usage = oath.proof.replay_module_cert(m,bytes.view_of())?
+let detached = goal.compile(d)?
+let standalone = goal.compile(d,.OKC1)?
+assert m.replay(m.expected,oath_kernel.WORK_CAP,detached,.OKP1)
+assert m.replay(m.expected,oath_kernel.WORK_CAP,standalone,.OKC1)
 ```
 
-`compile` and `module_cert` only produce candidate bytes; `replay_module_cert`
-checks the OKP1 certificate through `oath_kernel.check_job`. Neither diagram
-data nor a proposed witness can choose the statements. A different valid
-witness changes the OKP1 certificate alone. An exhausted search or failed
-replay is inconclusive.
-Search accepts at most 32 input bits. The compiler bounds its fork and
-step tables at 8,192 entries each, and standard core limits apply to
-the resulting module.
+The [search](search.blood) records Apply steps on ordered binary decision
+diagrams. The [proof producer](apply.blood) proves each split by analyzing
+the two constructors of its first input bit. Earlier equations supply
+both branches. The [compiler](compile.blood) transports those equalities
+through the original gates and separately proves the normal result by
+evaluating the circuit at the proposed assignment. The diagram and
+assignment affect only the proof. Compilation and replay each require
+a fresh, closed kernel check. Exhaustion or refusal leaves the goal
+`UNKNOWN`.
 
-## Measured limits
+The separate [append example](append.blood) uses a paramorphic fold to
+preserve the elements in order and proves the length law by induction.
 
-Run the [small cases](compile_tests.blood) on either engine and the
-[scaling tests](../integration/circuit_tests.blood) natively:
+## Limits and tests
+
+Search supports up to 32 inputs. Compilation accepts at most 8,192
+forks and 8,192 steps. The public statement and private proof share a
+65,535-row frame limit. The [integration tests](../integration/circuit_tests.blood)
+measure the following two families with the native engine:
+
+| Circuit family | Largest accepted width | Rows | Ticks | First refusal |
+|---|---:|---:|---:|---:|
+| Parity implies itself | 29 inputs | 61,972 | 62,384 | 30 inputs |
+| Ripple addition commutes | 9 bits per operand | 57,576 | 58,250 | 10 bits per operand |
+
+Parity uses the XOR result as the normal output. Addition interleaves
+operand bits, compares the low sum bits and supplies a carry-out
+admission witness. These limits apply to these circuits and wire orders.
 
 ```sh
-blood test prover --engine vm -k OBDD
-blood test prover integration --engine native -k OBDD
+blood test prover --engine native
+blood test integration --engine native -k OBDD --show-output
 ```
 
-The VM charges cumulative allocations and has a separate 64 MiB cap.
-The scaling tests check exact sizes and usage through the first refusal.
-Parity folds XOR over `n` bits to produce `x`, then proves `ite(x,x,True)`
-with a witness for `x`. Addition compares the low `n` bits of `a+b` and
-`b+a` using interleaved pairs of input bits and supplies a witness for
-carry out. Nodes count statements, definitions and proof bodies.
-
-The scaling tests in `integration/circuit_tests.blood` check sizes and
-limits directly against the 620-line `oath_kernel` via OKP1 replay.
-Historical measurements from the removed legacy checker are omitted here
-pending re-measurement on the 620-line kernel.
+Set `OATH_PROVER_OUT` to an existing directory to retain the integration
+certificates, OKS1 statements and compact replay streams.
