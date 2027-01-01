@@ -305,6 +305,9 @@ def main (args : List String) : IO Unit := do
             (fun n => names.contains s!"Oath.BIR.{n}") do
     throw (IO.userError "incomplete readout, translation validation or release correspondence proofs")
   let refusals ← roots "Refusal.lean"
+  unless ["oms1","oks1","okp1_short","okc1_short","zero","okc1_mask","ocv1","ocv2","ocv3"].all
+      (fun n => refusals.contains s!"Refusal.native_{n}") do
+    throw (IO.userError "incomplete native replay refusals")
   unless ["refuse_entry","observation","mismatch","mismatchView","guard_refused","branch_refused",
           "mul_refused","back_refused","rise_refused","field_refused","read_refused","call_refused",
           "point_mismatch","rem_refused","store_refused","load_refused","index_refused",
