@@ -1,0 +1,390 @@
+import sequences
+import order
+import addition
+import logic
+
+// Two input cursors. Taking a head never inspects its payload. The
+// comparison returns nil on equality, so the left record wins a tie.
+fn test(xs,ys) = select(xs,fork(nil,nil),select(ys,nil,order.le(left(left(xs)),left(left(ys)))));
+fn item(xs,ys) = select(test(xs,ys),left(xs),left(ys));
+fn advance(xs,ys) = select(test(xs,ys),fork(right(xs),ys),fork(xs,right(ys)));
+fn next(s) = advance(left(s),right(s));
+fn head(s) = item(left(s),right(s));
+fn size(xs,ys) = addition.add(xs,sequences.length(ys));
+fn walk(slot,n,s) = fold(n,s,t,next(right(right(t))));
+fn collect(slot,inner,n,s) = fold(n,nil,t,
+    sequences.join(right(right(t)),sequences.single(head(walk(slot,right(left(t)),s)))));
+fn merge(slot,inner,xs,ys) = collect(slot,inner,size(xs,ys),fork(xs,ys));
+
+lemma take_no(slot,r,x,y) requires h: select(r,fork(nil,nil),nil) == nil;
+ensures select(r,x,y) == y; {
+    rewrite order.reverse_test forward at lhs;
+    rewrite order.bit {x:r} forward at lhs;
+    rewrite h forward at lhs;
+    finish by compute;
+}
+
+lemma unpack(slot,r) requires h: select(r,fork(nil,nil),nil) == nil;
+ensures r == fork(left(r),right(r)); {
+    have shape: select(r,r,fork(left(r),right(r))) == r by {
+        induction r {
+            nil => { finish by compute; }
+            fork(a,b) => { finish by compute; }
+        }
+    };
+    calc pair {
+        from r;
+        == select(r,r,fork(left(r),right(r))) by symm using [shape];
+        == fork(left(r),right(r)) by take_no {x:r,y:fork(left(r),right(r))};
+    }
+    finish by pair;
+}
+
+lemma next_pair(slot,xs,ys)
+ensures next(fork(xs,ys)) == advance(xs,ys); {
+    have a: left(fork(xs,ys)) == xs by compute;
+    have b: right(fork(xs,ys)) == ys by compute;
+    finish by congr using [a,b];
+}
+
+lemma head_pair(slot,xs,ys)
+ensures head(fork(xs,ys)) == item(xs,ys); {
+    have a: left(fork(xs,ys)) == xs by compute;
+    have b: right(fork(xs,ys)) == ys by compute;
+    finish by congr using [a,b];
+}
+
+lemma compare(slot,x,xs,y,ys)
+ensures test(fork(x,xs),fork(y,ys)) == order.le(left(x),left(y)); {
+    have a: left(fork(x,xs)) == x by compute;
+    have b: left(fork(y,ys)) == y by compute;
+    rewrite a forward at lhs;
+    rewrite b forward at lhs;
+    finish by compute;
+}
+
+lemma walk_step(slot,inner,a,n,s)
+ensures walk(slot,fork(a,n),s) == next(walk(slot,n,s)); {
+    have p: right(right(fork(fork(a,n),fork(walk(slot,a,s),walk(slot,n,s))))) == walk(slot,n,s) by compute;
+    calc step {
+        from walk(slot,fork(a,n),s);
+        == next(right(right(fork(fork(a,n),fork(walk(slot,a,s),walk(slot,n,s)))))) by compute;
+        == next(walk(slot,n,s)) by congr using [p];
+    }
+    finish by step;
+}
+
+lemma shift(slot,inner,n,s)
+ensures walk(slot,fork(nil,n),s) == walk(slot,n,next(s)); {
+    induction n {
+        nil => {
+            have base: walk(slot,nil,s) == s by compute;
+            rewrite walk_step {a:nil} forward at lhs;
+            rewrite base forward at lhs;
+            finish by compute;
+        }
+        fork(a,k) => {
+            have prev: walk(slot,n,s) == walk(slot,k,next(s)) by {
+                rewrite walk_step {n:k} forward at lhs;
+                rewrite walk_step {n:k,a:nil} backward at lhs;
+                finish by k_ih;
+            };
+            rewrite walk_step {a:nil} forward at lhs;
+            rewrite walk_step {n:k,s:next(s)} forward at rhs;
+            finish by congr using [prev];
+        }
+    }
+}
+
+lemma collect_step(slot,inner,outer,a,n,s)
+ensures collect(slot,inner,fork(a,n),s) ==
+    sequences.join(collect(slot,inner,n,s),sequences.single(head(walk(slot,n,s)))); {
+    have prev: right(right(fork(fork(a,n),fork(collect(slot,inner,a,s),collect(slot,inner,n,s))))) ==
+        collect(slot,inner,n,s) by compute;
+    have index: right(left(fork(fork(a,n),fork(collect(slot,inner,a,s),collect(slot,inner,n,s))))) == n by compute;
+    calc step {
+        from collect(slot,inner,fork(a,n),s);
+        == sequences.join(right(right(fork(fork(a,n),fork(collect(slot,inner,a,s),collect(slot,inner,n,s))))),
+            sequences.single(head(walk(slot,right(left(fork(fork(a,n),
+                fork(collect(slot,inner,a,s),collect(slot,inner,n,s))))),s)))) by compute;
+        == sequences.join(collect(slot,inner,n,s),sequences.single(head(walk(slot,n,s)))) by congr using [prev,index];
+    }
+    finish by step;
+}
+
+// Shifting the initial pair by one step removes exactly the first item.
+lemma unfold(slot,inner,outer,n,s)
+ensures collect(slot,inner,fork(nil,n),s) == fork(head(s),collect(slot,inner,n,next(s))); {
+    induction n {
+        nil => {
+            have base: walk(slot,nil,s) == s by compute;
+            rewrite collect_step {a:nil} forward at lhs;
+            rewrite base forward at lhs;
+            finish by compute;
+        }
+        fork(a,k) => {
+            have prev: collect(slot,inner,n,s) == fork(head(s),collect(slot,inner,k,next(s))) by {
+                rewrite collect_step {n:k} forward at lhs;
+                rewrite collect_step {n:k,a:nil} backward at lhs;
+                finish by k_ih;
+            };
+            have cursor: walk(slot,n,s) == walk(slot,k,next(s)) by {
+                rewrite walk_step {n:k} forward at lhs;
+                rewrite walk_step {n:k,a:nil} backward at lhs;
+                finish by shift {n:k};
+            };
+            rewrite collect_step {a:nil} forward at lhs;
+            rewrite collect_step {n:k,s:next(s)} forward at rhs;
+            rewrite prev forward at lhs;
+            rewrite cursor forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma size_left(slot,x,xs,ys)
+ensures size(fork(x,xs),ys) == fork(nil,size(xs,ys)); { finish by compute; }
+
+lemma size_right(slot,xs,y,ys)
+ensures size(xs,fork(y,ys)) == fork(nil,size(xs,ys)); {
+    have inc: sequences.length(fork(y,ys)) == fork(nil,sequences.length(ys)) by compute;
+    rewrite inc forward at lhs;
+    finish by addition.add_succ {a:xs,b:sequences.length(ys)};
+}
+
+lemma first(slot,inner,outer,xs,ys,n)
+requires count: size(xs,ys) == fork(nil,n);
+ensures merge(slot,inner,xs,ys) == fork(item(xs,ys),collect(slot,inner,n,advance(xs,ys))); {
+    rewrite count forward at lhs;
+    rewrite unfold {s:fork(xs,ys)} forward at lhs;
+    rewrite next_pair forward at lhs;
+    rewrite head_pair forward at lhs;
+    finish by refl;
+}
+
+lemma merge_left(slot,inner,outer,x,xs,y,ys) requires h: order.Le(left(x),left(y));
+ensures merge(slot,inner,fork(x,xs),fork(y,ys)) == fork(x,merge(slot,inner,xs,fork(y,ys))); {
+    have a: item(fork(x,xs),fork(y,ys)) == x by {
+        rewrite compare forward at lhs;
+        rewrite h forward at lhs;
+        finish by compute;
+    };
+    have b: advance(fork(x,xs),fork(y,ys)) == fork(xs,fork(y,ys)) by {
+        rewrite compare forward at lhs;
+        rewrite h forward at lhs;
+        finish by compute;
+    };
+    rewrite first {xs:fork(x,xs),ys:fork(y,ys),n:size(xs,fork(y,ys))} forward at lhs
+        where { count by size_left {ys:fork(y,ys)}; };
+    finish by congr using [a,b];
+}
+
+lemma merge_right(slot,inner,outer,x,xs,y,ys) requires h: order.Lt(left(y),left(x));
+ensures merge(slot,inner,fork(x,xs),fork(y,ys)) == fork(y,merge(slot,inner,fork(x,xs),ys)); {
+    have a: item(fork(x,xs),fork(y,ys)) == y by {
+        rewrite compare forward at lhs;
+        rewrite order.fail_le {a:left(x),b:left(y),x:left(fork(x,xs)),y:left(fork(y,ys))} forward at lhs;
+        finish by compute;
+    };
+    have b: advance(fork(x,xs),fork(y,ys)) == fork(fork(x,xs),ys) by {
+        rewrite compare forward at lhs;
+        rewrite order.fail_le {a:left(x),b:left(y),x:fork(right(fork(x,xs)),fork(y,ys)),
+            y:fork(fork(x,xs),right(fork(y,ys)))} forward at lhs;
+        finish by compute;
+    };
+    rewrite first {xs:fork(x,xs),ys:fork(y,ys),n:size(fork(x,xs),ys)} forward at lhs
+        where { count by size_right {xs:fork(x,xs)}; };
+    finish by congr using [a,b];
+}
+
+lemma empty_left(slot,inner,outer,ys)
+ensures merge(slot,inner,nil,ys) == ys; {
+    induction ys {
+        nil => { finish by compute; }
+        fork(y,k) => {
+            have a: item(nil,ys) == y by compute;
+            have b: advance(nil,ys) == fork(nil,k) by compute;
+            rewrite first {xs:nil,n:size(nil,k)} forward at lhs
+                where { count by size_right {xs:nil,ys:k}; };
+            rewrite a forward at lhs;
+            rewrite b forward at lhs;
+            finish by congr using [k_ih];
+        }
+    }
+}
+
+lemma empty_right(slot,inner,outer,xs)
+ensures merge(slot,inner,xs,nil) == xs; {
+    induction xs {
+        nil => { finish by compute; }
+        fork(x,k) => {
+            have a: item(xs,nil) == x by compute;
+            have b: advance(xs,nil) == fork(k,nil) by compute;
+            rewrite first {ys:nil,n:size(k,nil)} forward at lhs
+                where { count by size_left {xs:k,ys:nil}; };
+            rewrite a forward at lhs;
+            rewrite b forward at lhs;
+            finish by congr using [k_ih];
+        }
+    }
+}
+
+lemma observe_left(slot,inner,q,x,xs,ys,zs)
+requires p: sequences.bucket(slot,q,zs) ==
+    sequences.join(sequences.bucket(slot,q,xs),sequences.bucket(slot,q,ys));
+ensures sequences.bucket(slot,q,fork(x,zs)) ==
+    sequences.join(sequences.bucket(slot,q,fork(x,xs)),sequences.bucket(slot,q,ys)); {
+    rewrite sequences.bucket_step {xs:zs} forward at lhs;
+    rewrite sequences.bucket_step forward at rhs;
+    rewrite sequences.join_choice {r:sequences.at_key(q,x),xs:sequences.bucket(slot,q,xs),
+        ys:sequences.bucket(slot,q,ys)} forward at rhs;
+    finish by congr using [p];
+}
+
+lemma under_hit(slot,r,u,xs,ys)
+ensures select(r,sequences.join(xs,ys),fork(u,sequences.join(xs,ys))) ==
+    select(r,sequences.join(xs,ys),fork(u,sequences.join(select(r,nil,xs),ys))); {
+    induction r {
+        nil => { finish by compute; }
+        fork(a,b) => { finish by compute; }
+    }
+}
+
+lemma join_hit(slot,r,u,xs,ys)
+ensures sequences.join(xs,select(r,ys,fork(u,ys))) ==
+    select(r,sequences.join(xs,ys),sequences.join(select(r,nil,xs),fork(u,ys))); {
+    induction r {
+        nil => {
+            have step: select(nil,ys,fork(u,ys)) == ys by compute;
+            rewrite step forward at lhs;
+            finish by compute;
+        }
+        fork(a,b) => {
+            have step: select(r,ys,fork(u,ys)) == fork(u,ys) by compute;
+            rewrite step forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma pass_right(slot,r,u,xs,ys) requires absent: select(r,nil,xs) == nil;
+ensures select(r,sequences.join(xs,ys),fork(u,sequences.join(xs,ys))) ==
+    sequences.join(xs,select(r,ys,fork(u,ys))); {
+    have a: sequences.join(select(r,nil,xs),ys) == ys by {
+        rewrite absent forward at lhs;
+        finish by compute;
+    };
+    have b: sequences.join(select(r,nil,xs),fork(u,ys)) == fork(u,ys) by {
+        rewrite absent forward at lhs;
+        finish by compute;
+    };
+    rewrite under_hit forward at lhs;
+    rewrite join_hit forward at rhs;
+    rewrite a forward at lhs;
+    rewrite b forward at rhs;
+    finish by refl;
+}
+
+lemma exact_hit(slot,r,s,xs)
+ensures select(select(r,nil,select(s,fork(nil,nil),nil)),nil,xs) ==
+    select(r,nil,select(s,xs,nil)); {
+    induction r {
+        nil => { finish by compute; }
+        fork(a,b) => {
+            have inv: select(select(s,fork(nil,nil),nil),nil,xs) == select(s,xs,nil) by {
+                have flip: select(s,xs,nil) == select(order.le(fork(nil,nil),s),nil,xs)
+                    by order.reverse_test {r:s,x:xs,y:nil};
+                rewrite order.bit {x:s} backward at lhs;
+                finish by symm using [flip];
+            };
+            calc hit {
+                from select(select(r,nil,select(s,fork(nil,nil),nil)),nil,xs);
+                == select(select(s,fork(nil,nil),nil),nil,xs) by compute;
+                == select(s,xs,nil) by inv;
+                == select(r,nil,select(s,xs,nil)) by compute;
+            }
+            finish by hit;
+        }
+    }
+}
+
+lemma observe_right(slot,inner,q,xs,y,ys,zs,t)
+requires h: order.Lt(left(y),t);
+requires sorted: sequences.Chain(slot,t,xs) == nil;
+requires p: sequences.bucket(slot,q,zs) ==
+    sequences.join(sequences.bucket(slot,q,xs),sequences.bucket(slot,q,ys));
+ensures sequences.bucket(slot,q,fork(y,zs)) ==
+    sequences.join(sequences.bucket(slot,q,xs),sequences.bucket(slot,q,fork(y,ys))); {
+    have high: sequences.Chain(slot,fork(nil,left(y)),xs) == nil
+        by sequences.lower_chain {a:fork(nil,left(y)),b:t};
+    have lower: select(order.le(q,left(y)),sequences.Chain(slot,fork(nil,q),xs),nil) == nil by {
+        have test: select(nil,sequences.Chain(slot,fork(nil,q),xs),nil) ==
+            sequences.Chain(slot,fork(nil,q),xs) by compute;
+        calc pull {
+            from select(order.le(q,left(y)),sequences.Chain(slot,fork(nil,q),xs),nil);
+            == select(order.le(q,left(y)),select(nil,sequences.Chain(slot,fork(nil,q),xs),nil),nil)
+                by congr using [test];
+            == select(order.le(q,left(y)),select(sequences.Chain(slot,fork(nil,left(y)),xs),
+                sequences.Chain(slot,fork(nil,q),xs),nil),nil) by congr using [high];
+            == nil by {
+                rewrite order.drop_heads {x:nil,y:nil,a:q,b:left(y)} backward at lhs;
+                finish by sequences.guarded_lower {a:fork(nil,q),b:fork(nil,left(y))};
+            };
+        }
+        finish by pull;
+    };
+    have small: select(order.le(q,left(y)),sequences.bucket(slot,q,xs),nil) == nil by
+        sequences.propagate {d:order.le(q,left(y)),t:sequences.Chain(slot,fork(nil,q),xs),
+            u:sequences.bucket(slot,q,xs),v:nil} where { ih by sequences.bucket_guard; };
+    have absent: select(sequences.at_key(q,y),nil,sequences.bucket(slot,q,xs)) == nil by {
+        rewrite exact_hit {r:order.lt(q,left(y)),s:order.le(q,left(y)),xs:sequences.bucket(slot,q,xs)} forward at lhs;
+        rewrite small forward at lhs;
+        finish by order.constant_select {x:order.lt(q,left(y)),y:nil};
+    };
+    rewrite sequences.bucket_step {x:y,xs:zs} forward at lhs;
+    rewrite sequences.bucket_step {x:y,xs:ys} forward at rhs;
+    rewrite p forward at lhs;
+    finish by pass_right {r:sequences.at_key(q,y),u:y,xs:sequences.bucket(slot,q,xs),
+        ys:sequences.bucket(slot,q,ys)};
+}
+
+lemma collect_choice(slot,inner,outer,r,n,a,b,x,y)
+ensures fork(select(r,x,y),collect(slot,inner,n,select(r,a,b))) ==
+    select(r,fork(x,collect(slot,inner,n,a)),fork(y,collect(slot,inner,n,b))); {
+    induction r {
+        nil => {
+            have yes: select(r,a,b) == a by compute;
+            rewrite yes forward at lhs;
+            finish by compute;
+        }
+        fork(h,k) => {
+            have no: select(r,a,b) == b by compute;
+            rewrite no forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma merge_step(slot,inner,outer,x,xs,y,ys)
+ensures merge(slot,inner,fork(x,xs),fork(y,ys)) == select(order.le(left(x),left(y)),
+    fork(x,merge(slot,inner,xs,fork(y,ys))),fork(y,merge(slot,inner,fork(x,xs),ys))); {
+    have a: left(fork(x,xs)) == x by compute;
+    have b: left(fork(y,ys)) == y by compute;
+    have c: right(fork(x,xs)) == xs by compute;
+    have d: right(fork(y,ys)) == ys by compute;
+    have same: size(fork(x,xs),ys) == size(xs,fork(y,ys)) by {
+        rewrite size_left forward at lhs;
+        rewrite size_right forward at rhs;
+        finish by refl;
+    };
+    rewrite first {xs:fork(x,xs),ys:fork(y,ys),n:size(xs,fork(y,ys))} forward at lhs
+        where { count by size_left {ys:fork(y,ys)}; };
+    rewrite compare forward at lhs;
+    rewrite a forward at lhs;
+    rewrite b forward at lhs;
+    rewrite c forward at lhs;
+    rewrite d forward at lhs;
+    rewrite same forward at rhs;
+    finish by collect_choice {r:order.le(left(x),left(y)),n:size(xs,fork(y,ys)),
+        a:fork(xs,fork(y,ys)),b:fork(fork(x,xs),ys)};
+}
