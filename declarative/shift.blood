@@ -1,0 +1,191 @@
+/// A guarded right shift removes one radix digit. The fold returns
+/// (any digit set, count), where the count is a natural spine. The
+/// checked upper bound on the number of increments excludes wrapping.
+namespace oath.declarative
+
+pub struct Shift {
+    pub stride: u64
+    pub skip: u64
+    pub initial: u64
+    pub steps: u64
+    pub mask: Option<u64>
+    pub spread: Vec<u32>
+    pub output: Vec<u32>
+    pub normal: u32
+    pub input: Vec<u32>
+    pub positive: bool
+    groups: Vec<u32> = []
+    height: Vec<u32> = []
+    counter: u32 = INVALID
+    guards: u32 = INVALID
+}
+
+fn Shift.premises(s: Shift, k: u64, steps: u64, samples: u64) -> Vec<(str,str)> {
+    let end = if s.skip == 0 { "64 <= $samples * $k" } else { "64 <= ($samples + 1) * $k" }
+    [("covered","64 <= math.pow2($steps)"),("shift","$k < 64"),
+     ("end",end),("safe","${s.initial} + $samples <= 64")]
+}
+
+// The recursive input is little endian. Only the guard x >= 2^k
+// discards the low k bits before testing the first suffix for nonzero.
+fn Dag.stride_fold(mut d: Dag, groups: Vec<u32>, initial: u64) -> u32 {
+    let z = d.add(.Nil)
+    let o = d.bit(true)
+    let start = d.unary(initial)
+    let base = d.add(.Fork(z,start))
+    let head = d.current_head(60)
+    let prev = d.previous_right(60)
+    let higher = d.add(.Left(prev))
+    let n = d.add(.Right(prev))
+    let seen = d.add(.Select(higher,head,o))
+    let succ = d.add(.Fork(z,n))
+    let count = d.add(.Select(seen,start,succ))
+    let step = d.add(.Fork(seen,count))
+    let input = d.pack(groups)
+    d.add(.Fold(input,base,step,60))
+}
+
+// Interpret the candidate's little-endian result as a natural by
+// folding 2 * tail + bit. Keep this conversion inside the statement.
+fn Dag.to_spine(mut d: Dag, packed: u32) -> u32 {
+    let z = d.add(.Nil)
+    let head = d.current_head(58)
+    let n = d.previous_right(58)
+    let prev = d.previous_right(59)
+    let inc = d.add(.Fork(z,prev))
+    let twice = d.add(.Fork(z,inc))
+    let twice_n = d.add(.Fold(n,z,twice,59))
+    let odd = d.add(.Fork(z,twice_n))
+    let step = d.add(.Select(head,twice_n,odd))
+    d.add(.Fold(packed,z,step,58))
+}
+
+fn Dag.stride_law(mut d: Dag, fold: u32) -> Option<u32> {
+    let f = d.nodes[fold.to_u64()]
+    let x = d.add(.Var(10))
+    let y = d.add(.Var(11))
+    let z = d.add(.Nil)
+    let empty = d.add(.Fold(z,f.b,f.c,f.index))
+    let base = d.add(.Equal(empty,f.b))
+    let pair = d.add(.Fork(x,y))
+    let whole = d.add(.Fold(pair,f.b,f.c,f.index))
+    let tail = d.add(.Fold(y,f.b,f.c,f.index))
+    let head = d.current_head(f.index)
+    let prev = d.previous_right(f.index)
+    let rhs = d.replace(f.c,head,x) ?? return .None
+    rhs = d.replace(rhs,prev,tail) ?? return .None
+    let law = d.add(.Equal(whole,rhs))
+    let inner = d.add(.All(law,11))
+    let all = d.add(.All(inner,10))
+    .Some(d.add(.Both(base,all)))
+}
+
+pub fn Dag.shift_obligation(mut d: Dag, move s: Shift) -> Option<Obligation> {
+    if s.stride == 0 || s.stride >= 64 || s.skip >= 64 || s.input.len() != 64 ||
+       s.output.len() != 64 || s.spread.len() != 64 || s.initial > 64 { return .None }
+    let z = d.add(.Nil)
+    let o = d.bit(true)
+    let i = s.skip
+    while i < 64 {
+        let group = s.input[i]
+        for j in i+1..std.num.min(64,i+s.stride) { group = d.add(.Select(s.input[j],group,o)) }
+        s.groups.push(group)
+        i += s.stride
+    }
+    let n = s.groups.len()
+    s.height = Vec.filled(n+1,z)
+    for j in 0..n {
+        let k = n-1-j
+        s.height[k] = d.add(.Select(s.height[k+1],s.groups[k],o))
+    }
+    let fold = d.stride_fold(s.groups,s.initial)
+    s.counter = d.add(.Right(fold))
+    let law = d.stride_law(fold) ?? return .None
+    let want: Vec<u32> = []
+    let need: Vec<u32> = []
+    for (_,text) in s.premises(s.stride,s.steps,n) {
+        let v = d.expression([],text,.Some(.Bool)) ?? return .None
+        let e = d.nodes[v.value.to_u64()]
+        if e.op != 9 || v.defined != d.add(.Top) { return .None }
+        need.push(e.a)
+        want.push(e.b)
+    }
+    let guard = d.pack(need)
+    let required = d.pack(want)
+    s.guards = d.add(.Equal(guard,required))
+    let summary = d.add(.Both(s.guards,law))
+    let candidate = d.pack(s.output)
+    let result = d.to_spine(candidate)
+    let observed = d.add(.Fork(s.counter,s.normal))
+    let agreement = d.add(.Fork(result,o))
+    let lhs = d.add(.Fork(guard,observed))
+    let rhs = d.add(.Fork(required,agreement))
+    let root = d.add(.Equal(lhs,rhs))
+    if s.positive {
+        let domain = d.add(.Equal(s.height[0],o))
+        root = d.add(.Implies(domain,root))
+    }
+    .Some(Obligation { root, summary: .Some(summary), fragment: .Shift(move s) })
+}
+
+priv fn Script.count_field(f: Script, id: u64) -> Option<u64> {
+    let t = f.terms[id]
+    if t.call || t.args.len() != 0 || !std.text.is_ascii_digit(t.head.text.byte(0)) { return .None }
+    let (n,suffix) = numeral(t.head) ?? return .None
+    if suffix is .Some || n > 64 { return .None }
+    .Some(n)
+}
+
+fn Checker.shift_count(mut c: Checker, scope: Scope, mut t: Task, m: Method, s: Shift) -> Option<u16> {
+    let k = s.stride
+    let steps = s.steps
+    let samples = s.groups.len()
+    for field in m.fields {
+        let value = c.lib.units[scope.unit].file.count_field(field.value)
+            ?? return t.reject("method.limit","expected a bounded natural count")
+        match field.name.text {
+            "stride" => k = value
+            "steps" => steps = value
+            "samples" => samples = value
+            _ => return t.reject("match.rigid","unknown stride field")
+        }
+    }
+    if k == 0 || steps >= 64 { return t.reject("method.limit","unsupported stride or saturation width") }
+    let premises = s.premises(k,steps,samples)
+    for o in m.overrides {
+        if !premises.any(|p| p.0 == o.name.text) { return t.reject("match.rigid","unknown stride premise") }
+    }
+    let checked: Vec<Reference> = []
+    for (name,expr) in premises {
+        let v = c.d.expression([],expr,.Some(.Bool)) ?? return t.reject("method.limit","stride premise out of range")
+        let sub = c.task("${t.name}/$name",m.name.at,expr,v)
+        let why = for o in m.overrides {
+            if o.name.text == name { break Option.Some(o.reason) }
+        } else { Option<u64>.None }
+        let r = if why is .Some(id) { c.subgoal(scope,mut sub,id) } else {
+            sub.via = "word"
+            let fact = c.s.solve(mut c.d,scope.ctx,sub.claim)
+            c.record(scope,sub,fact)
+        }
+        t.dep(r)
+        checked.push(move r)
+    }
+    if checked.any(|r| r.fact is .None) { return .None }
+    if k != s.stride || steps != s.steps || samples != s.groups.len() {
+        return t.reject("candidate.shape","the proposed digit count does not reconstruct the linked word")
+    }
+    if s.mask is .Some(mask) {
+        let key = 0u64
+        for i in 0..samples { key |= 1u64 << (i*k) }
+        if key != mask { return t.reject("candidate.shape","the candidate selects different digits") }
+    }
+    let z = c.d.add(.Nil)
+    let guards = c.eq(scope.ctx,z,z,.Refl)
+    for i in 0..checked.len() {
+        let j = checked[checked.len()-1-i].fact ?? return .None
+        guards = c.pair_eq(j,guards)
+    }
+    if c.line(guards).claim != s.guards { return .None }
+    let recurrence = c.scan_recurrence(c.node(t.claim).b) ?? return .None
+    .Some(c.join_facts(guards,recurrence))
+}

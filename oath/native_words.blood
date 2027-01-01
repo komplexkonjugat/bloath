@@ -134,6 +134,7 @@ fn native_equivalence(p: Program, q: Program, positive: bool) -> oath.declarativ
     for i in 0..a.inputs { if a.values[i].width != b.values[i].width { fail bad } }
     let d = oath.declarative.Dag.new()
     let right = native_words(mut d,b)?
+    if a.certificate.cuts.len() != 0 { return native_stride(p,q,a,b,move right,positive,move d)? }
     let left = native_words(mut d,a)?
     let z = d.add(.Nil)
     let o = d.add(.Fork(z,z))

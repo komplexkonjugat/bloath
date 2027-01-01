@@ -308,6 +308,7 @@ fn Checker.record(mut c: Checker, scope: Scope, t: Task, candidate: Option<u16>)
         g.phase = match e.code {
             "E_TYPE" => "type"
             "method.limit" => "search"
+            "candidate.shape" => "reconstruct"
             "SiteMissing" | "SiteAmbiguous" | "SiteChanged" | "SiteUnmapped" => "select"
             _ => "elaborate"
         }

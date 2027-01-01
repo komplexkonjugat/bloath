@@ -1,5 +1,78 @@
 namespace oath
 
+priv const VARINT_ATTACHMENT: str = "attach entry {
+    summarize ref.loop `while x >= 128u64` as length
+        by shift_count { stride: 7, steps: 6, samples: 9 };
+    finish by lanes using [length];
+}"
+priv const ILOG_ATTACHMENT: str = "attach entry {
+    summarize ref.loop `while v > 0` as count
+        by shift_count { stride: 1, steps: 6, samples: 64 };
+    finish by lanes using [count];
+}"
+
+priv fn linked_pair(example: str, target: str, positive: bool) -> NativeGoal
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem }
+{
+    let dir = "release-examples/ecosystem/$example"
+    let bad = Problem { why: "missing linked source pair" }
+    let reference = compile(std.sys.Fs.read_text("$dir/reference.blood") ?? fail bad,target)?
+    let candidate = compile(std.sys.Fs.read_text("$dir/$example.blood") ?? fail bad,target)?
+    .Equivalent { reference, candidate, positive }
+}
+
+test "native linked summary checks both shift recurrences independently of the final proof" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    for (name,target,script) in [("varint_len","example.pb_varint_len",VARINT_ATTACHMENT),
+                                 ("ilog","example.ilog",ILOG_ATTACHMENT)] {
+        let g = linked_pair(name,target,name == "ilog")?
+        let file = script.replace("lanes using [length]","?").replace("lanes using [count]","?")
+        let report = try { g.check(file,.OKP1)? } catch {
+            oath.declarative.Diagnostic { message, .. } => {
+                std.sys.Stdio.write_err_bytes("$message\n")?
+                fail std.Malformed { at: 0 }
+            }
+        }
+        if report.goals.len() != 6 || report.goals[4].status != .Proved {
+            std.sys.Stdio.write_err_bytes("${report.json_v2()}\n")?
+            fail std.Malformed { at: 1 }
+        }
+        assert report.verdict == .Unknown && report.goals[5].status == .Hole
+        assert report.goals[4].certificate is .Some && report.goals[4].deps.len() == 4
+        let open = file.replace("};","} where { safe by ?; };")
+        let missing = g.check(open,.OKP1)?
+        assert missing.goals[3].status == .Hole && missing.goals[4].status == .Unproved
+    }
+}
+
+test "native linked stride reconstruction and arithmetic limits produce unproved diagnostics" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let g = linked_pair("varint_len","example.pb_varint_len",false)?
+    let shape = g.check(VARINT_ATTACHMENT.replace("samples: 9","samples: 10"),.OKC1)?
+    assert shape.goals.len() == 6
+    for i in 0..4 {
+        assert shape.goals[i].status == .Proved && shape.goals[i].certificate is .Some
+    }
+    assert shape.goals[2].need == "64 <= (10 + 1) * 7"
+    assert shape.goals[4].phase == "reconstruct" && shape.goals[4].status == .Unproved
+    let limit = VARINT_ATTACHMENT.replace("summarize","have large: 64 <= math.pow2(64) by word; summarize")
+    let bounded = g.check(limit,.OKC1)?
+    assert bounded.goals[0].code == "method.limit" && bounded.goals[0].status == .Unproved
+    for (report,i) in [(shape,4u64),(bounded,0u64)] {
+        assert report.verdict == .Unknown && report.bill is .None && report.goals[i].witness is .None
+        let wire = report.json_v2()
+        assert !wire.contains("REFUTED") && !wire.contains("falsified")
+        let target = std.json.Value.parse(wire)?.get("targets")?.at(0)?
+        assert target.get("verdict")?.as_str() == .Some("UNKNOWN") && target.get("counterexample")?.is_null()
+        let result = target.get("goals")?.at(i)?.get("result")?
+        assert result.get("status")?.as_str() == .Some("unproved")
+        assert result.get("phase")?.as_str() == .Some(report.goals[i].phase.clone())
+        assert result.get("code")?.as_str() == .Some(report.goals[i].code.clone())
+    }
+}
+
 test "native linked sq64 keeps a single shared long multiplication body" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
 } {
