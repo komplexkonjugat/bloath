@@ -107,7 +107,7 @@ fn Search.project(mut s: Search, d: Dag, ctx: u32, goal: u32) -> Option<u16> {
 
 // Transport the first differing constructor of an impossible equation
 // to nil = fork(...), then use the primitive disjointness rule.
-priv fn Search.clash(mut s: Search, mut d: Dag, ctx: u32, equation: u32, fact: u16) -> Option<u16> {
+fn Search.clash(mut s: Search, mut d: Dag, ctx: u32, equation: u32, fact: u16) -> Option<u16> {
     let n = d.nodes[equation.to_u64()]
     let (a,p) = s.normalize(mut d,ctx,n.a) ?? return .None
     let (b,q) = s.normalize(mut d,ctx,n.b) ?? return .None

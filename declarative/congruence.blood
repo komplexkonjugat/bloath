@@ -1,0 +1,132 @@
+namespace oath.declarative
+
+@derive(Copy)
+struct Equation { x: u32, y: u32, fact: u16 }
+
+// From fork(l,r) = fork(u,v), derive l = u or r = v by congruence
+// followed by the two checked projection computations.
+priv fn Search.component(mut s: Search, mut d: Dag, ctx: u32, pair: Equation, left: bool) -> Equation {
+    let v = d.add(.Var(63))
+    let body = d.add(if left { .Left(v) } else { .Right(v) })
+    let a = d.add(if left { .Left(pair.x) } else { .Right(pair.x) })
+    let b = d.add(if left { .Left(pair.y) } else { .Right(pair.y) })
+    let l = d.nodes[pair.x.to_u64()]
+    let r = d.nodes[pair.y.to_u64()]
+    let x = if left { l.a } else { l.b }
+    let y = if left { r.a } else { r.b }
+    let projected = s.eq(mut d,ctx,a,b,.Congruence(pair.fact,body,63))
+    let p = s.eq(mut d,ctx,a,x,.Compute)
+    let q = s.eq(mut d,ctx,b,y,.Compute)
+    let rev = s.eq(mut d,ctx,x,a,.Symmetry(p))
+    let step = s.eq(mut d,ctx,x,b,.Transitive(rev,projected))
+    Equation { x, y, fact: s.eq(mut d,ctx,x,y,.Transitive(step,q)) }
+}
+
+fn Search.components(mut s: Search, mut d: Dag, ctx: u32, x: u32, y: u32, fact: u16) -> Vec<Equation> {
+    let pair = Equation { x, y, fact }
+    let out: Vec<Equation> = []
+    for _ in 0..64 {
+        if pair.x == pair.y || d.nodes[pair.x.to_u64()].op != 2 || d.nodes[pair.y.to_u64()].op != 2 ||
+           s.proof.facts.len()+12 >= oath_kernel.CAP { break }
+        out.push(s.component(mut d,ctx,pair,true))
+        pair = s.component(mut d,ctx,pair,false)
+    }
+    move out
+}
+
+// Memoize the proof for each pair of subterms. Only differing children
+// need a lift; when several children differ, change one at a time and
+// compose by transitivity. Each lift emits two kernel-checked plugs.
+priv struct Congruence {
+    known: Map<(u32,u32),(u16,u64)> = Map.new()
+    roots: Vec<(Equation,u64)> = []
+    memo: Map<(u32,u32),u16> = Map.new()
+    used: Set<u64> = Set.new()
+}
+
+priv fn Congruence.derive(mut h: Congruence, mut s: Search, mut d: Dag, ctx: u32, x: u32, y: u32)
+    -> Option<u16>
+{
+    if h.memo.get_cloned((x,y)) is .Some(i) { return .Some(i) }
+    if !s.enter() { return .None }
+    defer { s.depth -= 1 }
+    if x == y { return .Some(s.eq(mut d,ctx,x,y,.Refl)) }
+    for (a,b) in [(x,y),(y,x)] {
+        if h.known.get_cloned((a,b)) is .Some((p,i)) {
+            let _ = h.used.insert(i)
+            let proof = if x == a { p } else { s.eq(mut d,ctx,x,y,.Symmetry(p)) }
+            h.memo.insert((x,y),proof)
+            return .Some(proof)
+        }
+    }
+    let l = d.nodes[x.to_u64()]
+    let r = d.nodes[y.to_u64()]
+    if l.op != r.op || l.op > 6 || l.index != r.index { return .None }
+    let v = d.add(.Var(63))
+    // A changed fold step can mention the step binder. Lift through the
+    // entire fold so only the free argument crosses the binder.
+    if l.op == 6 && l.c != r.c {
+        for (eq,i) in h.roots {
+            for (a,b) in [(eq.x,eq.y),(eq.y,eq.x)] {
+                let pattern = d.replace(x,a,v) ?? return .None
+                if pattern == x || d.replace(pattern,v,b) != .Some(y) { continue }
+                let _ = h.used.insert(i)
+                let p = if a == eq.x { eq.fact } else { s.eq(mut d,ctx,a,b,.Symmetry(eq.fact)) }
+                let q = s.eq(mut d,ctx,x,y,.Congruence(p,pattern,63))
+                h.memo.insert((x,y),q)
+                return .Some(q)
+            }
+        }
+    }
+    let last = x
+    let proof = 65535u16
+    for i in 0..arity(l.op).to_u64() {
+        let a = if i == 0 { l.a } else if i == 1 { l.b } else { l.c }
+        let b = if i == 0 { r.a } else if i == 1 { r.b } else { r.c }
+        if a == b { continue }
+        let p = h.derive(mut s,mut d,ctx,a,b) ?? return .None
+        let body = l
+        if i == 0 { body.a = v; l.a = b }
+        else if i == 1 { body.b = v; l.b = b }
+        else { body.c = v; l.c = b }
+        let pattern = d.intern(body)
+        let next = d.intern(l)
+        let q = s.eq(mut d,ctx,last,next,.Congruence(p,pattern,63))
+        proof = if last == x { q } else { s.eq(mut d,ctx,x,next,.Transitive(proof,q)) }
+        if proof == 65535 { return .None }
+        last = next
+    }
+    if last != y { return .None }
+    h.memo.insert((x,y),proof)
+    .Some(proof)
+}
+
+priv fn Congruence.claim(mut h: Congruence, mut s: Search, mut d: Dag, ctx: u32, claim: u32) -> Option<u16> {
+    if !s.enter() { return .None }
+    defer { s.depth -= 1 }
+    let g = d.nodes[claim.to_u64()]
+    if g.op == 9 {
+        if h.derive(mut s,mut d,ctx,g.a,g.b) is .Some(i) { return .Some(i) }
+    } else if g.op == 10 {
+        let l = h.claim(mut s,mut d,ctx,g.a) ?? return .None
+        let r = h.claim(mut s,mut d,ctx,g.b) ?? return .None
+        return .Some(s.fact(ctx,claim,.Join(l,r)))
+    }
+    s.solve(mut d,ctx,claim)
+}
+
+fn Checker.congr(mut c: Checker, scope: Scope, mut t: Task, facts: Vec<Reference>) -> Option<u16> {
+    let h = Congruence {}
+    for i in 0..facts.len() {
+        let (eq,p) = c.equation(scope.ctx,facts[i]) ?? continue
+        let n = c.d.nodes[eq.to_u64()]
+        h.known.insert((n.a,n.b),(p,i))
+        h.roots.push((Equation { x: n.a, y: n.b, fact: p },i))
+        for part in c.s.components(mut c.d,scope.ctx,n.a,n.b,p) {
+            if part.x != part.y { h.known.insert((part.x,part.y),(part.fact,i)) }
+        }
+    }
+    let result = h.claim(mut c.s,mut c.d,scope.ctx,t.claim) ?? return .None
+    for i in 0..facts.len() { if h.used.contains(i) { t.dep(facts[i]) } }
+    .Some(result)
+}

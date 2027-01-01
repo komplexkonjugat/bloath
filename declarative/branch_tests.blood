@@ -143,3 +143,91 @@ test "utilization tree fields support witness introduction and structural fold i
     assert base.get("vars")?.encode() == "[[\"p\",\"Tree\"]]"
     assert step.get("vars")?.encode() == "[[\"p\",\"Tree\"],[\"a\",\"Tree\"],[\"b\",\"Tree\"]]"
 }
+
+test "utilization shift counts and Boolean fields retain checked literal conversions" {
+    let result = check(sample("lemma shifted(n: u8) requires h: 4u8 >> n == 2;
+        ensures 4u8 >> n == 2; { finish by h; }
+        lemma half() ensures 4u8 >> 1 == 2; {
+            finish by shifted { n: 1u8 } where { h by word; };
+        }
+        lemma enabled(b: bool) requires h: b; ensures b; { finish by h; }
+        lemma active() ensures true; {
+            finish by enabled { b: true } where { h by word; };
+        }
+        lemma inactive(b: bool) requires h: !b; ensures !b; { finish by h; }
+        lemma idle() ensures !false; {
+            finish by inactive { b: false } where { h by word; };
+        }"),utilization())?
+    assert result.verdict is .Proved && result.goals.len() == 9
+}
+
+test "utilization pair fields support checked nested rewrite and structural congruence" {
+    let r = utilization()
+    r.format = .OKC1
+    let file = sample("lemma first(u: Tree, v: Tree) requires p: u == v;
+        ensures left(u) == left(v); { rewrite p forward at lhs; finish by refl; }
+        lemma second(u: Tree, v: Tree) requires p: u == v;
+        ensures fork(right(u),u) == fork(right(v),v);
+        { rewrite p backward at rhs; finish by refl; }
+        lemma project(u: Tree, v: Tree) requires p: u == v;
+        ensures left(u) == left(v); { finish by congr using [p]; }
+        lemma pair_path(u: Tree, v: Tree) requires p: u == v;
+        ensures left(u) == left(v) && right(u) == right(v); { finish by auto; }
+        lemma swap(u: Tree, v: Tree, a: Tree, b: Tree)
+        requires p: u == v; requires q: a == b;
+        ensures fork(left(u),right(b)) == fork(left(v),right(a));
+        { finish by congr using [p,q]; }
+        pred idle(x: Tree) = left(x) == nil || !(right(x) == nil);
+        lemma same_idle(u: Tree, v: Tree) requires p: u == v; requires h: idle(v);
+        ensures idle(u); { rewrite p forward at goal; finish by h; }
+        lemma fold_step(u: Tree, v: Tree) requires p: u == v;
+        ensures fold(u,nil,t,fork(u,t)) == fold(v,nil,t,fork(v,t));
+        { finish by congr using [p]; }
+        lemma rewrite_step(u: Tree, v: Tree) requires p: u == v;
+        ensures fold(u,nil,t,fork(u,t)) == fold(v,nil,t,fork(v,t));
+        { rewrite p forward at lhs; finish by refl; }
+        lemma increment(x: Nat, y: Nat) requires p: x == y;
+        ensures x + 1 == y + 1; { rewrite p backward at rhs; finish by refl; }
+        lemma packed(x: u8, y: u8) requires p: x == y;
+        ensures x.wrapping_add(1) == y.wrapping_add(1);
+        { rewrite p forward at lhs; finish by refl; }")
+    let out = check(file,r)?
+    assert out.goals.all(|g| g.status == .Proved && g.certificate is .Some)
+    let .Proved(a) = out.verdict else { fail std.Malformed { at: 1 } }
+    let s = decode_statement(a.statements.view_of()) ?? fail std.Malformed { at: 2 }
+    let job = s.job() ?? fail std.Malformed { at: 3 }
+    let report = oath_kernel.check_cert_standalone(job,r.actual,r.budget,a.evidence.view_of(),[])
+        ?? fail std.Malformed { at: 4 }
+    assert report.mask == 0 && report.residual.len() == 0
+    let wrong = check(sample("lemma wrong(u: Tree, v: Tree) requires p: u == v;
+        ensures left(u) == right(v); { finish by congr using [p]; }"),r)?
+    assert wrong.verdict == .Unknown
+    let absent = check(sample("lemma wrong(u: Tree, v: Tree) requires p: u == v;
+        ensures left(v) == left(v); { rewrite p forward at lhs; finish by refl; }"),r)?
+    assert absent.verdict == .Unknown && absent.goals.any(|g| g.code == "match.rigid")
+}
+
+test "utilization rewrites preserve pure definedness for a constant predicate" {
+    let r = utilization()
+    let pred = "pred always_true(x: u8) = true;"
+    let checked = sample("$pred
+        lemma increment(x: u8, y: u8) requires p: x == y;
+        requires safe: always_true(y + 1);
+        ensures always_true(x + 1); { rewrite p forward at goal; finish by safe; }")
+    assert check(checked,r)?.verdict is .Proved
+    let open = sample("$pred
+        lemma increment(x: u8, y: u8) requires p: x == y;
+        ensures always_true(x + 1); { rewrite p forward at goal; finish by logic; }")
+    assert check(open,r)?.verdict == .Unknown
+    // Both conjuncts are definedness checks. Rewriting the whole goal
+    // must not expose the second check as a guarded equality endpoint.
+    let sides = sample("$pred
+        lemma twice(x: u8, y: u8, z: u8) requires p: x == y; requires q: y == z;
+        ensures always_true(x + 1 + 1); {
+            rewrite p forward at goal;
+            rewrite q forward at lhs;
+            finish by logic;
+        }")
+    let refused = check(sides,r)?
+    assert refused.verdict == .Unknown && refused.goals.any(|g| g.code == "match.rigid")
+}
