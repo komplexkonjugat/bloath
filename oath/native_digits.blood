@@ -35,11 +35,15 @@ fn Boundary.same(mut b: Boundary, x: Vec<u32>, y: Vec<u32>) -> u32 {
 }
 
 priv fn Boundary.plus(mut b: Boundary, x: Vec<u32>, y: Vec<u32>, sub: bool) -> (Vec<u32>,u32) {
-    let carry = b.bit(false)
+    let zero = b.bit(false)
+    let carry = zero
     let out: Vec<u32> = []
     for i in 0..x.len() {
         let different = b.diff(x[i],y[i])
         out.push(b.diff(different,carry))
+        // Adding or subtracting a padding zero with no incoming carry
+        // cannot carry or borrow, independently of this input digit.
+        if y[i] == zero && carry == zero { continue }
         carry = if sub { b.pick(different,carry,y[i]) } else { b.pick(different,x[i],carry) }
     }
     (move out,carry)

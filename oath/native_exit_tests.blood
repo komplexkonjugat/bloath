@@ -118,3 +118,31 @@ test "native typed exits execute deferred stores in reverse order before the joi
         refuse_boundary(p,boundary_program(changed,name)?,a)?
     }
 }
+
+@timeout(secs: 120)
+test "native typed exits follow bounded continue and break edges with signed event times" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let name = "keys.next"
+    let header = "namespace keys
+        @oath fn next(keys: (u32,u32), skip: bool, stamp: i64) -> (u32,bool) {
+            let (first,second) = keys"
+    let p = boundary_program("$header
+        let advance = skip
+        let code = first
+        loop {
+            if advance {
+                advance = false
+                code = second
+                continue
+            }
+            break
+        }
+        (code,stamp < 0) }",name)?
+    let expr = "$header
+        let code = if skip { second } else { first }
+        (code,!(stamp >= 0)) }"
+    let q = boundary_program(expr,name)?
+    let a = boundary_receipt(p,q,"next")?
+    refuse_boundary(p,boundary_program(expr.replace("!(stamp >= 0)","stamp >= 0"),name)?,a)?
+}
