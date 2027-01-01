@@ -1,0 +1,289 @@
+import bits
+import addition
+import order
+
+// Multiplication adds b once for each right edge of a. As in capacity,
+// slot reserves the addition binder. The operation has the same value
+// for all choices of tags on the two spines.
+fn mul(slot,a,b) = fold(a,nil,t,addition.add(b,right(right(t))));
+
+// Binary application on finite tables, using the same full paired
+// address as logic.map2. Digit and polynomial laws quantify over f.
+fn apply(f,x,y) = fold(fold(fork(x,y),fork(nil,nil),s,
+    fold(left(right(s)),fold(right(right(s)),fork(fork(nil,nil),nil),r,
+        fork(left(left(r)),right(right(r)))),l,fork(left(left(l)),right(right(l))))),
+    f,t,select(left(left(t)),left(right(right(t))),right(right(right(t)))));
+
+lemma zero_mul(slot,inner,b) ensures mul(slot,nil,b) == nil; { finish by compute; }
+
+lemma mul_succ_left(slot,inner,x,a,b)
+ensures mul(slot,fork(x,a),b) == addition.add(b,mul(slot,a,b)); {
+    have seed: right(right(fork(fork(x,a),fork(mul(slot,x,b),mul(slot,a,b))))) == mul(slot,a,b) by compute;
+    rewrite seed backward at rhs;
+    finish by compute;
+}
+
+lemma mul_zero(slot,inner,a) ensures mul(slot,a,nil) == nil; {
+    induction a {
+        nil => { finish by compute; }
+        fork(x,k) => {
+            rewrite mul_succ_left {a:k,b:nil} forward at lhs;
+            rewrite k_ih forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma one_mul(slot,inner,a) ensures mul(slot,fork(nil,nil),a) == addition.add(a,nil); {
+    rewrite mul_succ_left {x:nil,a:nil,b:a} forward at lhs;
+    rewrite zero_mul {b:a} forward at lhs;
+    finish by refl;
+}
+
+lemma add_swap(slot,a,b,c) ensures addition.add(a,addition.add(b,c)) == addition.add(b,addition.add(a,c)); {
+    finish by addition.add_comm;
+}
+
+lemma add_four(slot,a,b,c,d)
+ensures addition.add(addition.add(a,b),addition.add(c,d)) ==
+        addition.add(addition.add(a,c),addition.add(b,d)); {
+    rewrite addition.add_assoc {c:addition.add(c,d)} forward at lhs;
+    rewrite addition.add_assoc {b:c,c:addition.add(b,d)} forward at rhs;
+    rewrite addition.add_comm {a:b,b:c,c:d} forward at lhs;
+    finish by refl;
+}
+
+lemma mul_succ(slot,inner,a,b,y)
+ensures mul(slot,a,fork(y,b)) == addition.add(a,mul(slot,a,b)); {
+    induction a {
+        nil => { finish by compute; }
+        fork(x,k) => {
+            rewrite mul_succ_left {a:k,b:fork(y,b)} forward at lhs;
+            rewrite mul_succ_left {a:k} forward at rhs;
+            rewrite k_ih forward at lhs;
+            have step: addition.add(fork(y,b),addition.add(k,mul(slot,k,b))) ==
+                fork(nil,addition.add(b,addition.add(k,mul(slot,k,b)))) by compute;
+            rewrite step forward at lhs;
+            rewrite add_swap {a:b,b:k,c:mul(slot,k,b)} forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma mul_comm(slot,inner,a,b) ensures mul(slot,a,b) == mul(slot,b,a); {
+    induction a {
+        nil => {
+            rewrite mul_zero {a:b} forward at rhs;
+            finish by compute;
+        }
+        fork(x,k) => {
+            rewrite mul_succ_left {a:k} forward at lhs;
+            rewrite mul_succ {a:b,b:k,y:x} forward at rhs;
+            finish by congr using [k_ih];
+        }
+    }
+}
+
+lemma mul_one(slot,inner,a) ensures mul(slot,a,fork(nil,nil)) == addition.add(a,nil); {
+    rewrite mul_succ {b:nil,y:nil} forward at lhs;
+    rewrite mul_zero forward at lhs;
+    finish by refl;
+}
+
+lemma add_mul(slot,inner,a,b,c)
+ensures mul(slot,addition.add(a,b),c) == addition.add(mul(slot,a,c),mul(slot,b,c)); {
+    induction a {
+        nil => { finish by compute; }
+        fork(x,k) => {
+            have step: addition.add(a,b) == fork(nil,addition.add(k,b)) by compute;
+            rewrite step forward at lhs;
+            rewrite mul_succ_left {x:nil,a:addition.add(k,b),b:c} forward at lhs;
+            rewrite mul_succ_left {a:k,b:c} forward at rhs;
+            rewrite addition.add_assoc {a:c,b:mul(slot,k,c),c:mul(slot,b,c)} forward at rhs;
+            finish by congr using [k_ih];
+        }
+    }
+}
+
+lemma mul_add(slot,inner,a,b,c)
+ensures mul(slot,a,addition.add(b,c)) == addition.add(mul(slot,a,b),mul(slot,a,c)); {
+    induction a {
+        nil => { finish by compute; }
+        fork(x,k) => {
+            rewrite mul_succ_left {a:k,b:addition.add(b,c)} forward at lhs;
+            rewrite mul_succ_left {a:k} forward at rhs;
+            rewrite mul_succ_left {a:k,b:c} forward at rhs;
+            rewrite add_four {a:b,b:mul(slot,k,b),d:mul(slot,k,c)} forward at rhs;
+            finish by congr using [k_ih];
+        }
+    }
+}
+
+lemma mul_assoc(slot,inner,a,b,c)
+ensures mul(slot,mul(slot,a,b),c) == mul(slot,a,mul(slot,b,c)); {
+    induction a {
+        nil => { finish by compute; }
+        fork(x,k) => {
+            rewrite mul_succ_left {a:k} forward at lhs;
+            rewrite add_mul {a:b,b:mul(slot,k,b)} forward at lhs;
+            rewrite mul_succ_left {a:k,b:mul(slot,b,c)} forward at rhs;
+            finish by congr using [k_ih];
+        }
+    }
+}
+
+lemma mul_swap(slot,inner,a,b,c)
+ensures mul(slot,a,mul(slot,b,c)) == mul(slot,b,mul(slot,a,c)); {
+    rewrite mul_assoc backward at lhs;
+    rewrite mul_comm forward at lhs;
+    finish by mul_assoc {a:b,b:a};
+}
+
+// Removing a+b positions removes b first, then a. The identity works
+// even on noncanonical spines and on positions beyond the end.
+lemma remove_sum(slot,n,a,b)
+ensures order.le(n,addition.add(a,b)) == order.le(order.le(n,b),a); {
+    induction a {
+        nil => { finish by compute; }
+        fork(x,k) => {
+            calc drop {
+                from order.le(n,addition.add(a,b));
+                == right(order.le(n,addition.add(k,b))) by compute;
+                == right(order.le(order.le(n,b),k)) by congr using [k_ih];
+                == order.le(order.le(n,b),a) by compute;
+            }
+            finish by drop;
+        }
+    }
+}
+
+lemma remove_block(slot,inner,x,d)
+ensures order.le(mul(slot,x,d),d) == mul(slot,right(x),d); {
+    induction x {
+        nil => {
+            rewrite zero_mul {b:d} forward at lhs;
+            have empty: order.Le(nil,d) by {
+                rewrite addition.zero_add {n:d} backward at lhs;
+                finish by order.le_add {a:nil,b:d};
+            };
+            rewrite empty forward at lhs;
+            finish by compute;
+        }
+        fork(head,k) => {
+            rewrite mul_succ_left {x:head,a:k,b:d} forward at lhs;
+            rewrite order.drop_add {a:d,b:mul(slot,k,d)} forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+// Scaling commutes with the entire truncated difference. This gives
+// preservation and reflection of order without a decidability premise.
+lemma scale_gap(slot,inner,d,x,y)
+ensures order.le(mul(slot,d,x),mul(slot,d,y)) == mul(slot,order.le(x,y),d); {
+    rewrite mul_comm {a:d,b:x} forward at lhs;
+    rewrite mul_comm {a:d,b:y} forward at lhs;
+    induction y {
+        nil => { finish by compute; }
+        fork(head,k) => {
+            rewrite mul_succ_left {x:head,a:k,b:d} forward at lhs;
+            rewrite remove_sum {n:mul(slot,x,d),a:d,b:mul(slot,k,d)} forward at lhs;
+            rewrite k_ih forward at lhs;
+            rewrite remove_block {x:order.le(x,k)} forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma times_mono(slot,inner,a,b,c) requires h: order.Le(b,c);
+ensures order.Le(mul(slot,a,b),mul(slot,a,c)); {
+    rewrite scale_gap {d:a,x:b,y:c} forward at lhs;
+    rewrite h forward at lhs;
+    finish by compute;
+}
+
+lemma mul_mono(slot,inner,a,b,c,d) requires ac: order.Le(a,c); requires bd: order.Le(b,d);
+ensures order.Le(mul(slot,a,b),mul(slot,c,d)); {
+    have mid: order.Le(mul(slot,a,d),mul(slot,c,d)) by {
+        rewrite mul_comm {b:d} forward at lhs;
+        rewrite mul_comm {a:c,b:d} forward at lhs;
+        finish by times_mono {a:d,b:a};
+    };
+    finish by order.le_trans {a:mul(slot,a,b),b:mul(slot,a,d),c:mul(slot,c,d)}
+        where { ab by times_mono {c:d}; };
+}
+
+// A positive factor has a first constructor. Keep the product laws
+// independent of the word-width and division libraries.
+lemma positive_cell(slot,n) requires pos: order.Lt(nil,n);
+ensures n == fork(left(n),right(n)); {
+    have shape: select(n,nil,fork(left(n),right(n))) == n by {
+        induction n {
+            nil => { finish by compute; }
+            fork(x,k) => { finish by compute; }
+        }
+    };
+    rewrite shape backward at lhs;
+    rewrite order.reverse_test {r:n,x:nil,y:fork(left(n),right(n))} forward at lhs;
+    rewrite pos forward at lhs;
+    finish by compute;
+}
+
+lemma times_strict(slot,inner,d,x,y) requires nz: order.Lt(nil,d); requires h: order.Lt(x,y);
+ensures order.Lt(mul(slot,d,x),mul(slot,d,y)); {
+    have step: order.Lt(mul(slot,d,x),mul(slot,d,fork(nil,x))) by {
+        rewrite mul_succ {a:d,b:x,y:nil} forward at lhs;
+        have cell: d == fork(left(d),right(d)) by positive_cell {n:d};
+        have inc: addition.add(d,mul(slot,d,x)) == fork(nil,addition.add(right(d),mul(slot,d,x))) by {
+            calc increase {
+                from addition.add(d,mul(slot,d,x));
+                == addition.add(fork(left(d),right(d)),mul(slot,d,x)) by congr using [cell];
+                == fork(nil,addition.add(right(d),mul(slot,d,x))) by compute;
+            }
+            finish by increase;
+        };
+        rewrite inc forward at lhs;
+        rewrite order.drop_heads {a:mul(slot,d,x),b:addition.add(right(d),mul(slot,d,x)),x:nil,y:nil} forward at lhs;
+        finish by order.le_add_left {a:right(d),b:mul(slot,d,x)};
+    };
+    finish by order.le_trans {a:fork(nil,mul(slot,d,x)),b:mul(slot,d,fork(nil,x)),c:mul(slot,d,y)}
+        where { bc by times_mono {a:d,b:fork(nil,x),c:y}; };
+}
+
+lemma detects_zero(slot,inner,r,u,v)
+ensures select(mul(slot,r,fork(u,v)),r,nil) == nil; {
+    induction r {
+        nil => { finish by compute; }
+        fork(head,k) => { finish by compute; }
+    }
+}
+
+lemma times_cancel_le(slot,inner,d,x,y)
+requires nz: order.Lt(nil,d);
+requires h: order.Le(mul(slot,d,x),mul(slot,d,y));
+ensures order.Le(x,y); {
+    have cell: d == fork(left(d),right(d)) by positive_cell {n:d};
+    have zero: mul(slot,order.le(x,y),d) == nil by {
+        rewrite scale_gap backward at lhs;
+        finish by h;
+    };
+    calc cancel {
+        from order.le(x,y);
+        == select(nil,order.le(x,y),nil) by compute;
+        == select(mul(slot,order.le(x,y),d),order.le(x,y),nil) by congr using [zero];
+        == select(mul(slot,order.le(x,y),fork(left(d),right(d))),order.le(x,y),nil) by congr using [cell];
+        == nil by detects_zero {r:order.le(x,y),u:left(d),v:right(d)};
+    }
+    finish by cancel;
+}
+
+lemma times_cancel(slot,inner,d,x,y)
+requires nz: order.Lt(nil,d);
+requires h: mul(slot,d,x) == mul(slot,d,y);
+ensures addition.add(x,nil) == addition.add(y,nil); {
+    have same: order.Le(mul(slot,d,y),mul(slot,d,y)) by order.le_refl {a:mul(slot,d,y)};
+    finish by order.le_antisym {a:x,b:y} where {
+        ab by times_cancel_le where { h by { rewrite h forward at lhs; finish by same; }; };
+        ba by times_cancel_le {x:y,y:x} where { h by { rewrite h forward at lhs; finish by same; }; };
+    };
+}
