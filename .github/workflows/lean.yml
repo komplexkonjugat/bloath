@@ -45,7 +45,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends clang-21 lld-21 libclang-rt-21-dev
           curl --proto '=https' -fsSL --retry 3 --max-time 600 -o "$RUNNER_TEMP/blood.tar.gz" \
             https://github.com/anomalyco/blood/releases/download/v0.0.29/blood-0.0.29-linux-x86_64.tar.gz
-          echo "6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b  $RUNNER_TEMP/blood.tar.gz" | sha256sum -c -
+          echo "9b79537d6096747979ea1d63d92a14aacd4a041ab8e1b4c6e8e74329ab421083  $RUNNER_TEMP/blood.tar.gz" | sha256sum -c -
           mkdir "$RUNNER_TEMP/blood"
           tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP/blood"
           export PATH="$RUNNER_TEMP/blood:/usr/lib/llvm-21/bin:$PATH"
