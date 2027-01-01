@@ -26,6 +26,8 @@ import Oath.BIR.Counter
 import Oath.Ground
 import Oath.Wasm
 import Oath.X64
+import Oath.Wasm.Replay.Validate
+import Oath.X64.Replay.Validate
 import Oath.Source
 
 namespace Oath

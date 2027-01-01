@@ -12,4 +12,5 @@ import Oath.X64.LLVM.Replay
 import Oath.X64.LLVM.Loops.Validate
 import Oath.X64.LLVM.Calls.Validate
 import Oath.X64.LLVM.Fallback.Build
-import Oath.X64.Replay.Validate
+import Oath.X64.Replay.Optimized
+import Oath.X64.Replay.Structural
