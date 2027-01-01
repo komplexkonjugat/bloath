@@ -1,0 +1,103 @@
+namespace oath_kernel
+
+// Exact source fragment and early return from OathKernel.Job.Advance.
+fn advance_subject() -> Subject {
+    let signature = "fn advance(phase: u8, locked: bool) -> Option<(u8, bool)> {\n"
+    let branches = "    match phase {\n        0 => if locked { .None } else { .Some((2u8, true)) },\n        1 => .Some((2u8, true)),\n        _ => .Some((0u8, false)),\n    }\n}\n"
+    let early = "    if phase == 0 && locked { return .None }\n"
+    let after = std.bytes.of_str("$signature$early$branches")
+    Subject {
+        target: .SourceFragment, entry: std.bytes.of_str("model_checking.advance"), linked: [],
+        original: std.bytes.of_str("$signature$branches"),
+        edits: [EditSite { function: 0, block: 0, instruction: 0 }],
+        candidate: after.clone(), released: move after, domain: std.bytes.of_str("u8,bool"),
+        observation: std.bytes.of_str("Option<(u8,bool)>"), external_policy: [],
+    }
+}
+
+priv fn advance_job(a: GraphInput) -> Job {
+    Job { expected: advance_subject(), consumer_pin: a.pin.clone(), root: a.pin.view_of()[16..224].to_vec() }
+}
+
+priv fn bound(j: Job, s: Subject, a: GraphInput) -> GraphVerdict {
+    check_job(j, s, WORK_CAP, a.pin.view_of(), a.proof.view_of(), |_leaf| false)
+}
+
+test "Job binds the consumer pin, last public rows, subject and detached replay" {
+    let a = sample_advance()?
+    let j = advance_job(a)
+    let s = advance_subject()
+    assert bound(j, s, a) == .Accepted([])
+    assert check_job(j, s, 0, a.pin.view_of(), a.proof.view_of(), |_leaf| true) == .Refused
+    let bad = a.clone()
+    bad.proof[508] = 1
+    assert bound(j, s, bad) == .Refused
+    // Another valid graph with exactly the same public root.
+    let more = chain(a, 2)
+    assert bound(j, s, more) == .Refused
+    j.consumer_pin = more.pin.clone()
+    assert bound(j, s, more) == .Accepted([])
+    j.root[0] = 7
+    assert bound(j, s, more) == .Refused
+    j.root.clear()
+    assert bound(j, s, more) == .Refused
+}
+
+test "Job binds each field, ordered linked artifacts and ordered edit coordinates" {
+    let a = sample_advance()?
+    let j = advance_job(a)
+    for field in 0..12 {
+        let s = advance_subject()
+        match field {
+            0 => s.target = .Bir33([])
+            1 => s.entry.push(0)
+            2 => s.linked.push([])
+            3 => s.original[0] = 0
+            4 => s.edits[0].instruction = 1
+            5 => s.candidate[0] = 0
+            6 => s.released[0] = 0
+            7 => s.domain.push(0)
+            8 => s.observation.push(0)
+            9 => s.external_policy.push(0)
+            10 => s.edits[0].function = 1
+            _ => s.edits[0].block = 1
+        }
+        assert bound(j, s, a) == .Refused
+    }
+    // Exercise equality on nonempty ordered lists and target profiles.
+    j.expected.target = .Wasm([0, 1])
+    j.expected.linked = [a.pin.clone(), a.proof.clone()]
+    j.expected.edits.push(EditSite { function: 1, block: 2, instruction: 3 })
+    let s = j.expected.clone()
+    assert bound(j, s, a) == .Accepted([])
+    s.linked.swap(0, 1)
+    assert bound(j, s, a) == .Refused
+    s.linked.swap(0, 1)
+    s.edits.swap(0, 1)
+    assert bound(j, s, a) == .Refused
+    s.edits.swap(0, 1)
+    s.target = .Wasm([1, 0])
+    assert bound(j, s, a) == .Refused
+    s.target = .X64([0, 1])
+    assert bound(j, s, a) == .Refused
+}
+
+test "Job checks every qualified leaf and retains permitted obligations" {
+    let a = advance_two_frames(sample_advance()?)
+    let s = advance_subject()
+    s.external_policy = std.bytes.of_str("Advance: slots 0 and 63")
+    let j = Job { expected: s.clone(), consumer_pin: a.pin.clone(), root: a.pin.view_of()[16..224].to_vec() }
+    let first = expected_leaf(1, 0, 16, 28)
+    let last = expected_leaf(1, 63, 16, 28)
+    let pin = a.pin.view_of()
+    let proof = a.proof.view_of()
+    // Pinning the first frame's body must fail even with every leaf allowed.
+    assert check_job(j, s, 3681, pin, proof, |_l| true) == .Refused
+    j.root = pin[240..1280].to_vec()
+    assert bound(j, s, a) == .Refused
+    assert check_job(j, s, 3681, pin, proof, |l| l == first || l == last) == .Accepted([first, last])
+    for other in [expected_leaf(0, 63, 16, 28), expected_leaf(1, 62, 16, 28),
+                  expected_leaf(1, 63, 1, 28), expected_leaf(1, 63, 16, 13)] {
+        assert check_job(j, s, 3681, pin, proof, |l| l == first || l == other) == .Refused
+    }
+}

@@ -125,7 +125,7 @@ private def rootCase (live : Bool) (pkg name : String) (ds fs : List (String × 
     if ds.length > 1 then
       let member := if checkout then "." else "dep"
       IO.FS.writeFile (root / "workspace.blood")
-        s!"Workspace \{ toolchain: \"0.0.28\", members: [\"app\", \"{member}\"] }\n"
+        s!"Workspace \{ toolchain: \"0.0.29\", members: [\"app\", \"{member}\"] }\n"
       IO.FS.createDir (root / "app")
       if !checkout then IO.FS.createDir (root / "dep")
       -- Stock Blood requires a source in each member. The selected dep

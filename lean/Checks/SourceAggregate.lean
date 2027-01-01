@@ -113,7 +113,7 @@ private def changed (s : Selection) (wire : List Nat) (site : Site)
   let bad := changes.foldl (fun w (i,b) => w.set i b) wire
   let some m := decodeModule bad | throw (IO.userError "mutated link failed to decode")
   require s!"mutated row {site.block}.{site.pc}" ((fetch m.image.code site).any (·.action == want))
-  require "refuse mutated v33 link" (!checkModule s m)
+  require "refuse mutated v33 link" (!checkSourceModule s m)
 
 private def mutations (name : String) (s : Selection) (wire : List Nat) (m : Module)
     (q : Context) (arity : Nat) (t : Flow) : IO Unit := do
@@ -131,7 +131,7 @@ private def mutations (name : String) (s : Selection) (wire : List Nat) (m : Mod
     require "changed source offsets" (layouts s.target (r.program.types.set 2 {c with plan}) m).isNone
     let structs := m.structs.map fun d => {d with fields := {d.fields with
       items := d.fields.items.map fun f => {f with alignment := 16}}}
-    require "changed BIR field alignment" (!checkModule s {m with structs})
+    require "changed BIR field alignment" (!checkSourceModule s {m with structs})
   | "select" =>
     change 0 4 [(570,3)] (.switch 12 [(0,4),(1,5),(3,6)] 8)
     let some {action := .variantRead d id p k _ data,..} := fetch q.code ⟨0,6,2⟩
@@ -174,7 +174,8 @@ private def mutations (name : String) (s : Selection) (wire : List Nat) (m : Mod
     bad "read at lo" (edit q 3 11 (.guard (.load 16 0 6 ⟨32,.slice none⟩) .checked))
     bad "wrong back edge" (edit q 8 1 (.jump 2))
   | "buffers" =>
-    change 2 0 [(70542,2),(70549,2)] (.drop 2)
+    let (owner,slot) ← bufferDropOffsets wire m
+    change 2 0 [(owner,2),(slot,2)] (.drop 2)
     bad "early return omits cleanup" (edit q 2 4 (.ret 13))
     bad "early drop of accessed owner" (edit q 2 0 (.drop 2))
     bad "normal path drops other owner" (edit q 4 6 (.drop 3))
@@ -183,7 +184,7 @@ private def mutations (name : String) (s : Selection) (wire : List Nat) (m : Mod
     bad "wrong loan" (edit q 4 3 (.bufField 18 2 (.word 8) false))
     let frames := m.frames.map fun a => if a.fn.id != m.entry then a else
       {a with effects := a.effects.map fun e => {e with regs := e.regs.set 7 ⟨2,some 2⟩}}
-    require "borrowed register loan mismatch" (!checkModule s {m with frames})
+    require "borrowed register loan mismatch" (!checkSourceModule s {m with frames})
   | "cleanup" =>
     bad "drop before trapping access" (edit q 0 7 (.drop 2))
     bad "skip drop on arithmetic trap" (edit q 0 8 (.literal 7 0))
@@ -193,7 +194,7 @@ private def mutations (name : String) (s : Selection) (wire : List Nat) (m : Mod
     bad "string false edge" (edit q 3 0 (.jump 1))
     let frames := m.frames.map fun a => if a.fn.id != m.entry then a else
       {a with effects := a.effects.map fun e => {e with regs := e.regs.set 0 ⟨1,none⟩}}
-    require "owned instead of static" (!checkModule s {m with frames})
+    require "owned instead of static" (!checkSourceModule s {m with frames})
   | "equal" => bad "wrong string operand" (edit q 0 2 (.strEq 2 0 0))
   | "vec_u32_safe" => bad "changed computed value" (edit q 0 6 (.literal 5 6))
   | "vec_write_self" =>
@@ -209,7 +210,7 @@ private def mutations (name : String) (s : Selection) (wire : List Nat) (m : Mod
     let frames := m.frames.map fun a =>
       let slots := a.fn.slots.map fun v => if v.id == 2 then {v with ownership := ⟨1,some 1⟩} else v
       {a with fn := {a.fn with slots},effects := a.effects.map fun e => {e with slots := e.slots.set 2 ⟨1,some 1⟩}}
-    require "discriminant loan reused for second test" (!checkModule s {m with frames})
+    require "discriminant loan reused for second test" (!checkSourceModule s {m with frames})
   | "enum_two_is" => bad "test first parameter twice" (edit q 5 1 (.copy (.reg 5) (.slot 0) false))
   | "view_fixed" => bad "wrong folded extent" (edit q 0 0 (.literal 0 9))
   | "mini_sieve" =>

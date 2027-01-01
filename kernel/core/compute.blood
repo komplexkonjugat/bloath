@@ -1,0 +1,74 @@
+namespace oath_kernel
+
+fn Cell.has(x: Cell, op: u8, a: u64, b: u64) -> bool {
+    x.op == op && x.a == a && x.b == b
+}
+
+priv fn Cell.recurs(x: Cell, input: u64, parent: Cell) -> bool {
+    x.has(6, input, parent.b) && x.c == parent.c && x.d == parent.d
+}
+
+// The step sees the original fork and the two recursive results. The
+// witness for substituting that tuple has already been checked.
+priv fn Table.split_fold(t: Table, n: u64, x: Cell, input: Cell, rhs: u64) -> bool {
+    if n >= t.plugs.len() { return false }
+    let p = t.plugs[n]
+    let arg = t.at(p.arg)
+    let results = t.at(arg.b)
+    p.src == x.c && p.dst == rhs && p.v == x.d &&
+        arg.op == 2 && arg.a == x.a && results.op == 2 &&
+        t.at(results.a).recurs(input.a, x) && t.at(results.b).recurs(input.b, x)
+}
+
+priv fn Table.compute(t: Table, b: Cell, n: u64) -> bool {
+    if b.op != 9 { return false }
+    let x = t.at(b.a)
+    let input = t.at(x.a)
+    if input.op == 0 {
+        if n != 0 { return false }
+        match x.op {
+            3 | 4 => b.b == x.a
+            5 | 6 => b.b == x.b
+            _ => false
+        }
+    } else if input.op == 2 {
+        match x.op {
+            3 => n == 0 && b.b == input.a
+            4 => n == 0 && b.b == input.b
+            5 => n == 0 && b.b == x.c
+            6 => t.split_fold(n, x, input, b.b)
+            _ => false
+        }
+    } else { false }
+}
+
+// There is a predicate R such that for every x, R(x) iff B(x).
+// The defining expression B must be independent of R.
+priv fn Table.defines(t: Table, b: Cell) -> bool {
+    let all = t.at(b.a)
+    let pair = t.at(all.a)
+    let f = t.at(pair.a)
+    let use = t.at(f.a)
+    let x = t.at(use.a)
+    b.op == 19 && all.op == 13 && pair.op == 10 && f.op == 12 &&
+        use.op == 18 && use.b == b.b && x.op == 1 && x.a == all.b &&
+        t.at(pair.b).has(12, f.b, f.a) && t.at(f.b).absent(b.b)
+}
+
+fn Table.nullary(t: Table, r: Row) -> bool {
+    if r.e != 0 && r.op != 38 { return false }
+    let a = t.at(r.a)
+    let b = t.at(r.b)
+    match r.op {
+        33 => r.a == r.b
+        34 => b.op == 7
+        35 => a.op == 8
+        36 => b.op == 9 && b.a == b.b
+        37 => a.op == 9 && t.at(a.a).op == 0 && t.at(a.b).op == 2 && b.op == 8
+        38 => t.compute(b, r.e)
+        39 => a.op == 10 && (r.b == a.a || r.b == a.b)
+        40 => b.op == 11 && (r.a == b.a || r.a == b.b)
+        41 => t.defines(b)
+        _ => false
+    }
+}

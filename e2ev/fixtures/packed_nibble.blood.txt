@@ -1,0 +1,30 @@
+namespace example
+pub const HEX_8: u8 = 251
+@oath
+pub fn packed_nibble(byte: u8, data_type: u8) -> Option<u8> {
+    if data_type == HEX_8 {
+        if byte >= '0' && byte <= '9' {
+            return .Some(byte - '0')
+        }
+        if byte >= 'A' && byte <= 'F' {
+            return .Some(byte - 'A' + 10)
+        }
+        return .None
+    }
+    if byte >= '0' && byte <= '9' {
+        return .Some(byte - '0')
+    }
+    if byte == '-' {
+        return .Some(10)
+    }
+    if byte == '.' {
+        return .Some(11)
+    }
+    .None
+}
+
+@export("packed_nibble")
+pub fn packed_code(byte: u8, data_type: u8) -> u16 {
+    if packed_nibble(byte, data_type) is .Some(value) { return 256 | value.to_u16() }
+    0
+}

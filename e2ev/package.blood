@@ -1,0 +1,6 @@
+Package {
+    name: "e2ev"
+    version: "0.9.0"
+    entry: "e2ev.main"
+    deps: [Dep { name: "oath_kernel" }, Dep { name: "oath_proof" }]
+}

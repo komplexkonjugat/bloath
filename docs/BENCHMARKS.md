@@ -1,9 +1,52 @@
-# Bloath 0.8.0: benchmark history
+# Bloath 0.9.0: benchmarks
 
-We measured Bloath 0.8.0 with Blood 0.0.28 and BIR v33.
-See the [verification report](PROGRESS.md#tested) for current checks.
+The live **0.9.0** measurements below were collected on **Blood 0.0.29**
+(`e81cbcb1b714fe58b5f7105029795fb684385674`, BIR v33, `oath_kernel` with
+`OKC1/D`). See the [verification report](PROGRESS.md#tested) for the current
+targeted test receipts.
+
+## Live 0.9.0 module and replay measurements
+
+The tables below record the exact output of `blood run integration/bench.blood`
+and `blood run integration/replay.blood` on the local **0.9.0** / **Blood 0.0.29**
+build (`compiler_image` `e785a10cd25d3592da5578702b7bb6c80c77156469491938ac653d2cbe6cddcf`,
+`std-store-oath` `a320706fdc583b252e2f52c3f82a78c2e5be416f822ce4115fcb05440b7b0682`).
+All runs used `PATH=/nonexistent` for `replay.blood` with zero verdict cache.
+
+### `integration/bench.blood`
+
+| Module | Elaborate ns | Check ns | Encode ns | Replay ns | Heap B | Peak RSS B | Nodes | Elab fuel | Check fuel | Elab peak | Check peak | OKS1 B | OKP1 B |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| foundations | 1145560 | 3287141 | 25140 | 3448739 | 9551448 | 23470080 | 1261 | 15437 | 9685 | 1738 | 3460 | 40694 | 45574 |
+| paths | 421756 | 1004941 | 8450 | 1023151 | 2729582 | 22478848 | 445 | 2163 | 1872 | 892 | 993 | 11574 | 13119 |
+| sorting | 14354822 | 42751872 | 267277 | 44999602 | 128775104 | 30785536 | 13904 | 246527 | 301811 | 7367 | 41828 | 490850 | 550027 |
+| search | 20768046 | 66099535 | 376477 | 68923069 | 162572318 | 34795520 | 17813 | 424519 | 543390 | 13431 | 62268 | 690416 | 818277 |
+| access | 25268996 | 82472280 | 481436 | 86000259 | 185021820 | 36024320 | 20782 | 533382 | 689718 | 13431 | 75310 | 814515 | 989184 |
+| index | 35414336 | 103771111 | 574155 | 108241131 | 277765402 | 40681472 | 28595 | 726567 | 1172158 | 13431 | 94800 | 1072343 | 1245691 |
+| counter_index | 36761394 | 107281750 | 593445 | 110126185 | 280123050 | 42930176 | 28811 | 758823 | 1193510 | 15160 | 95753 | 1083432 | 1258263 |
+| primes | 16980269 | 61814303 | 370147 | 63836725 | 160843371 | 37470208 | 17610 | 291007 | 574082 | 7283 | 60370 | 674251 | 793776 |
+
+### `integration/replay.blood`
+
+| Module | Replay | Wall ns | Peak RSS B | Nodes | Fuel | Peak nodes | OKS1 B | OKP1 B |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| midpoint | OKS1 | 27173960 | 24981504 | 7769 | 49542 | 26569 | 8020 | 105181 |
+| midpoint | source | 1909728217 | 187072512 | 7769 | 49542 | 26569 | 8020 | 105181 |
+| midpoint_u32 | OKS1 | 28081211 | 25014272 | 7913 | 49734 | 26665 | 8370 | 105602 |
+| midpoint_u32 | source | 1847105702 | 187871232 | 7913 | 49734 | 26665 | 8370 | 105602 |
+| first | OKS1 | 56805407 | 28504064 | 17701 | 101582 | 54081 | 18061 | 214957 |
+| first | source | 1916289709 | 191717376 | 17701 | 101582 | 54081 | 18061 | 214957 |
+| index | pin | 118098825 | 35024896 | 28595 | 1172158 | 94800 | 318158 | 403108 |
+| index | source | 127496311 | 39149568 | 28595 | 1172158 | 94800 | 318158 | 403108 |
 
 <a id="repeatable-costs"></a>
+
+## Historical archive measurements
+
+The paired Standalone Check and Source Replay table below comes from the
+previous release archive (prior to the **0.9.0** `oath_kernel` / Blood **0.0.29**
+integration) and is retained for historical comparison until the **0.9.0**
+release archive is timed.
 
 **Standalone Check** verifies a Certificate against its statements from an
 empty proof environment. **Source Replay** also compiles and links the Blood
@@ -18,8 +61,8 @@ the [pinned sieve](OPTIMIZATION.md), Replay includes both implementations.
 | [Trial division](../release-examples/prime_count_reference.blood) | 58,824 | 6.799 ms | 216.400 ms | Accepted |
 | [Packed sieve with `oath.lock`](../release-examples/prime/prime_count_efficient.blood) | 102,241 | 13.088 ms | 221.507 ms | Accepted |
 
-We timed the commands in the extracted **0.8.0** archive on logical CPU 10
-with `taskset -c 10`. Other verification jobs ran on the same host.
+We timed those commands in the extracted previous-release archive on logical
+CPU 10 with `taskset -c 10`. Other verification jobs ran on the same host.
 Each time is the median wall time of seven fresh
 processes after one warm-up, with only the unpacked `bin/` on `PATH`,
 an otherwise empty environment, `--json` and
@@ -38,9 +81,9 @@ Review the reference and pin it before timing either command:
 bin/bloath pin release-examples/prime_count_reference.blood \
   --as example.prime_count_efficient --project release-examples/prime
 p=proofs/prime-count
-taskset -c 10 env -i PATH="$PWD/bin" bloath proof replay --dag "$p.ogs" "$p.ogp" --json
+taskset -c 10 env -i PATH="$PWD/bin" bloath proof replay "$p.oks" "$p.okp" --json
 taskset -c 10 env -i PATH="$PWD/bin" bloath replay release-examples/prime \
-  example.prime_count_efficient "$p.ogp" --json
+  example.prime_count_efficient "$p.okp" --json
 ```
 
 For the other rows, use these files under `proofs/` and the corresponding
@@ -48,10 +91,10 @@ For the other rows, use these files under `proofs/` and the corresponding
 
 | Function | Standalone Check inputs | Source Replay |
 |---|---|---|
-| `midpoint` | `midpoint.ocs midpoint.ocp` | `example.midpoint` in `examples` |
-| `first` | `first.ocs first.ocp` | `example.first` in `examples` |
-| `binary_search` | `--dag export-search.ogs export-search.ogp` | `--opt 0.3.6` |
-| `prime_count_reference` | `--dag prime-reference.ogs prime-reference.ogp` | `--opt 0.6.2` with the reviewed reference |
+| `midpoint` | `midpoint.oks midpoint.okp` | `example.midpoint` in `examples` |
+| `first` | `first.oks first.okp` | `example.first` in `examples` |
+| `binary_search` | `export-search.oks export-search.okp` | `--opt 0.3.6` |
+| `prime_count_reference` | `prime-reference.oks prime-reference.okp` | `--opt 0.6.2` with the reviewed reference |
 
 ## Workspace linking, refutation and translation
 
@@ -69,7 +112,7 @@ output byte for byte. Times include process startup.
 | Same export, `oath-replay --native-ground` | 29.511 ms | 30.421 ms | `CHECKED`, LLVM `-O3`, Linux x86-64 ELF `ET_DYN` |
 
 For the first two rows, we marked one function with `@oath` in each
-workspace and used local Blood 0.0.28 packages for its dependencies.
+workspace and used local packages from the previous release toolchain for its dependencies.
 The times include selecting and linking the function and its transitive
 callees, analysis and reporting. Both commands finished within five
 seconds on every timed run, including the inconclusive result.
@@ -238,18 +281,21 @@ Three rewrites return fallback values on inputs where the original can trap:
 
 <a id="kernel-replay"></a>
 
-Linux x86-64, AMD Ryzen 9 9950X3D, Blood 0.0.28
-(`c3b7430d145ebedb7248e0b92a86780d14c8c211`), Clang and LLD 21.1.8,
+Linux x86-64, AMD Ryzen 9 9950X3D, Blood 0.0.29
+(`e81cbcb1b714fe58b5f7105029795fb684385674`), Clang and LLD 21.1.8,
 Lean 4.37.1. The [verification report](PROGRESS.md#tested) describes
 the independent checks and [reproduction steps](PROGRESS.md#reproduction).
-The paired Check and Replay measurements used a local 0.8.0 build
-from before the executable was renamed to `bin/bloath`. These hashes
-identify the measured build. Use the `.sha256` file shipped with each
-release to verify its archive.
+The live **0.9.0** `bench.blood` and `replay.blood` runs above used the local
+Blood **0.0.29** build identified below. Use the `.sha256` file shipped with
+each release to verify its distributed archive.
 
 ```text
-archive SHA-256         622e28b0e1ca81f8b84e13ea1d400a806bdd6a70259e0bdb2651ecba2cd81a49
-executable SHA-256      da278083afb3c856e2d90dafbf22b4cd90c784e67559bb5c6fd5e9b3350b9094
-compiler_image          b35107ea447267661616c6ca42fd73fe98b17db363cf24906401042ccdc987de
-std_store               93a71bb638c57845faca8c900d32955386e4bb83e98f18bd42f35e7129e6d4fe
+stock blood --version   blood 0.0.29 (#60aab0c7, store vintage #0a10e4f8)
+bloath --version        bloath 0.9.0 (Blood 0.0.29, image #e785a10c)
+blood-0.0.29.tar.gz     7888c8ed824b428aee3eeeff40754e1618f5a4b77b852f610d4ddfe52d5d0a82
+commit archive          90adacb565a097a8334c38196e44e5acce0dad83fdae1f8d8205342981e063e9
+linux-x86_64 archive    9b79537d6096747979ea1d63d92a14aacd4a041ab8e1b4c6e8e74329ab421083
+compiler_image          e785a10cd25d3592da5578702b7bb6c80c77156469491938ac653d2cbe6cddcf
+std_store               af55e8a4eb91dd96cabb8a50f095685e9548faab2680d7e3b9a80af581219a08
+std-store-oath tree     a320706fdc583b252e2f52c3f82a78c2e5be416f822ce4115fcb05440b7b0682
 ```

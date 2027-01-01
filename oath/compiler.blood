@@ -1,8 +1,14 @@
 /// Use Blood's selected-root queries. Each checkout owns its source snapshot.
 namespace oath
 
+// Keep the first unsupported part of the selected link alongside its
+// human-readable explanation. No consumer decision depends on this tag.
+enum Missing { Parameter(u64,str), Result(str), Arity, Failure, Callee(str), Operation(str) }
+
 struct Problem {
     why: str
+    missing: Option<Missing> = .None
+    ground: Option<GroundStage> = .None
     site: Option<Site> = .None
     diagnostic: Option<oath.proof.Diagnostic> = .None
     misplaced_marker: bool = false
@@ -94,10 +100,10 @@ priv fn resolve_oath_std_store(mut disk: blood.drive_core.Disk, db: str, env: Op
 /// Read the same sysroot as ordinary commands, sealed by this executable.
 /// The working directory may be the compiler checkout even when the proof
 /// target is another project, so resolve relative to the image explicitly.
-fn Compiler.open(db: str) -> Compiler needs { std.os.Libc, std.sys.Env } fails { Problem }
+fn Compiler.open(db: str, access: blood.host.CacheAccess = .ReadWrite) -> Compiler needs { std.os.Libc, std.sys.Env } fails { Problem }
 {
     let exe = blood.drive_core.self_image_path()
-    let id = blood.emit.resolve_image_identity_cached(.ReadWrite) ?? fail Problem { why: "cannot identify checker executable" }
+    let id = blood.emit.resolve_image_identity_cached(access) ?? fail Problem { why: "cannot identify checker executable" }
     let disk = blood.drive_core.system_disk()
     let env = std.sys.Env.var("BLOOD_STD_STORE")
     let found = try { resolve_oath_std_store(mut disk, db, env, exe)? }
@@ -105,7 +111,12 @@ fn Compiler.open(db: str) -> Compiler needs { std.os.Libc, std.sys.Env } fails {
     let dir = found ?? fail Problem { why: "missing std-store; run bloath build --std-store from the source checkout" }
     let lib = try { blood.drive.query_std(mut disk, dir, id.image)? }
         catch { _ => fail Problem { why: "invalid or mismatched std-store at $dir; rebuild it with this bloath binary" } }
-    Compiler { id, lib, base: bridge_path(exe)?, queries: blood.host.CacheEnv.from_env().root() }
+    // The sealed library has a separate host memo for its K2 tables.
+    // Freeze only that library: the selected sources still need admission
+    // in the private, initially empty scratch database.
+    lib.frozen = access is .ReadOnly
+    let queries = if access is .ReadWrite { blood.host.CacheEnv.from_env().root() } else { Option<str>.None }
+    Compiler { id, lib, base: bridge_path(exe)?, queries }
 }
 
 fn compiler_problem(error: blood.diag.Rendered, target: str) -> Problem {

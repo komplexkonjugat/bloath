@@ -1,5 +1,5 @@
-/- The order of these tags is part of OCS1. The judgment operates on
-   trees; the input tables also have a separate, checked sharing layer. -/
+/- Surface `.proof` language syntax (NOT a kernel). The fixed 25 primitives
+   and term AST are used by `OathKernel.Dependent` and BIR adequacy proofs. -/
 import Std
 
 namespace Oath

@@ -163,7 +163,9 @@ theorem below_spec (D : Defs) (n i : Nat) :
     rw [below]
     by_cases h : i = n
     · subst i; simp [levels]
-    · simp [h, ih, show (i < n+1) = (i < n) by apply propext; omega]
+    · have lt : i < n+1 ↔ i < n :=
+        ⟨fun p => Nat.lt_of_le_of_ne (Nat.le_of_lt_succ p) h, Nat.lt_succ_of_lt⟩
+      simp [h, ih, lt]
 
 theorem Code.inLevels (h : Code D (Model.below D i) A X) : Code D (levels D) A X := by
   apply h.lift
@@ -177,7 +179,8 @@ theorem Code.inLarger (h : Code D (Model.below D i) A X) (le : i ≤ j) :
   intro k S e
   rw [below_spec] at e ⊢
   split at e
-  · simpa [show k < j by omega] using e
+  · rename_i h
+    simpa [Nat.lt_of_lt_of_le h le] using e
   · contradiction
 
 theorem Code.absolute (h : Code D (Model.below D i) A X) : El D (levels D) A = X := h.inLevels.el

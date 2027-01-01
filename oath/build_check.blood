@@ -294,7 +294,7 @@ priv fn CheckedBuild.automatic(mut checked: CheckedBuild, pr: Project, row: Buil
             checked.details.push("  ${source.name} ${g.site.label()} ${g.operation}: proved ${g.obligation} (already inferred by Blood)\n")
         }
         for g in review.stock_only {
-            checked.details.push("  ${source.name} ${g.site.label()} ${g.operation}: ${g.obligation} inferred by Blood, unverified by BlOath\n")
+            checked.details.push("  ${source.name} ${g.site.label()} ${g.operation}: ${g.obligation} inferred by Blood, unverified by Bloath\n")
         }
     }
     let .Some(batch) = move suggestion else {
@@ -407,8 +407,8 @@ fn Project.check_units(pr: Project, mut tool: Compiler, mut read: QueryRead, lin
             }
             let required = root is .Some && !verified
             let complete = try { checked.automatic(pr,row,required,read.sites,prog,plan,inp)? } catch {
-                Problem { why } => {
-                    if required || pr.translation { fail Problem { why } }
+                Problem { why, ground } => {
+                    if required || pr.translation { fail Problem { why, ground } }
                     if pr.explain { checked.details.push("  kept $name checks: $why\n") }
                     false
                 }
@@ -416,7 +416,7 @@ fn Project.check_units(pr: Project, mut tool: Compiler, mut read: QueryRead, lin
             if complete && !verified { checked.checked += 1 }
             if required && !complete { fail Problem { why: "no supported safety proof or contract" } }
         } catch {
-            Problem { why } => fail Problem { why: "$name ($path): $why" }
+            Problem { why, ground } => fail ground_problem(ground ?? .Source,"$name ($path): $why")
             _ => ?
         }
     }

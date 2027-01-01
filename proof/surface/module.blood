@@ -1,0 +1,90 @@
+/// Untrusted `.proof` surface module and graph data structures.
+/// Checking happens only after lowering to `oath_kernel` (the 620-line kernel
+/// in `kernel/core/`). This file defines no wire codecs and no checker.
+namespace oath.surface
+
+pub const MAX_DECLARATIONS: u64 = 512
+pub const MAX_MODULE_NODES: u64 = 32768
+pub const MAX_LABEL: u64 = 64
+pub const MODULE_FUEL: u64 = 2000000
+pub const MAX_FRAME: u64 = 524288
+
+pub const GRAPH_MODULES: u64 = 32
+pub const GRAPH_EDGES: u64 = 128
+pub const GRAPH_DEPTH: u64 = 16
+pub const GRAPH_DECLARATIONS: u64 = 4096
+pub const GRAPH_NODES: u64 = 262144
+pub const GRAPH_FUEL: u64 = 16000000
+
+pub struct BadFrame { why: str }
+
+@derive(Copy)
+struct Binding { ty: u32, value: Option<u32> = .None }
+
+@derive(Eq, bind.Pack)
+pub struct Declaration {
+    name: str
+    statement: Terms
+    definition: Option<Terms> = .None
+}
+
+@derive(Eq, bind.Pack)
+pub struct Module { entries: Vec<Declaration> = [] }
+
+@derive(Copy)
+pub struct Rejection { slot: u64, reason: Refusal }
+
+@derive(Copy, Eq)
+pub struct Usage { fuel: u64 = 0, peak_nodes: u64 = 0 }
+
+pub struct Segment { deps: Vec<u64> = [], spec: Module, proofs: Vec<Terms> = [] }
+
+@derive(Copy, Eq)
+pub struct GraphUsage { declarations: u64, nodes: u64, fuel: u64, conversion_fuel: u64, peak_nodes: u64 }
+
+struct Scope { order: Vec<u64> = [], depth: u64 = 1 }
+
+priv fn valid_label(name: str) -> bool {
+    if name.len == 0 || name.len > MAX_LABEL || std.text.is_ascii_digit(name.byte(0)) { return false }
+    for i in 0..name.len {
+        let c = name.byte(i)
+        if c != '_' && !std.text.is_ascii_alnum(c) { return false }
+    }
+    true
+}
+
+fn Module.size(m: Module) -> u64 fails { Refusal } {
+    if m.entries.len() == 0 { fail Refusal.Malformed }
+    if m.entries.len() > MAX_DECLARATIONS { fail Refusal.Limit }
+    let names = Map.new<str, bool>()
+    let total = 0u64
+    for d in m.entries {
+        if !valid_label(d.name) || names.contains(d.name) { fail Refusal.Malformed }
+        names.insert(d.name.clone(), true)
+        if d.statement.nodes.len() > MAX_SOURCE { fail Refusal.Limit }
+        total += d.statement.nodes.len()
+        if d.definition is .Some(body) {
+            if body.nodes.len() > MAX_SOURCE { fail Refusal.Limit }
+            total += body.nodes.len()
+        }
+        if total > MAX_MODULE_NODES { fail Refusal.Limit }
+    }
+    total
+}
+
+/// DFS postorder with sharing: merge each dependency's own postorder
+/// on first occurrence. Filtering the root order would lose permutations.
+fn import_scope(prior: Vec<Scope>, deps: Vec<u64>) -> Scope fails { Refusal } {
+    let s = Scope {}
+    if prior.len() >= GRAPH_MODULES || deps.len() >= GRAPH_MODULES { fail Refusal.Limit }
+    for i in 0..deps.len() {
+        let d = deps[i]
+        if d >= prior.len() { fail Refusal.Malformed }
+        for j in 0..i { if deps[j] == d { fail Refusal.Malformed } }
+        if prior[d].depth >= GRAPH_DEPTH { fail Refusal.Limit }
+        s.depth = std.num.max(s.depth,prior[d].depth+1)
+        for v in prior[d].order { if !s.order.contains(v) { s.order.push(v) } }
+    }
+    s.order.push(prior.len())
+    s
+}

@@ -1,0 +1,188 @@
+/// Structural rules for the Blood 0.0.29 SysV cdylib wrappers. Runtime
+/// state is per-thread and idle at entry. The ABI assumes a conforming
+/// loader, libc, sufficient stack and no asynchronous reentry. Bind every
+/// relative call/operand against this object's mappings and relocations.
+namespace e2ev
+
+priv fn pattern(d: [u8], at: u64, bytes: [u8]) fails { Refusal } {
+    if !span(d.len, at, bytes.len) { fail problem(d, .X64, at, "truncated runtime instruction") }
+    for i in 0..bytes.len {
+        if bytes[i] != d[at + i] { fail problem(d, .X64, at + i, "runtime instruction mismatch") }
+    }
+}
+
+priv fn coverage(d: [u8], x: Native, at: u64, n: u64) fails { Refusal } {
+    let code = x.image.sections[x.image.text_id]
+    if !contains(code.file, code.size, at, n) { fail problem(d, .X64, at, "helper outside text") }
+}
+
+priv fn relative(d: [u8], at: u64, prefix: [u8]) -> u64 fails { Refusal } {
+    pattern(d, at, prefix)?
+    let r = Reader { stage: .X64, at: at + prefix.len, end: d.len }
+    let delta = immediate(mut r, d, 4, true)?
+    r.at.wrapping_add(delta)
+}
+
+priv fn address(x: Native, file: u64) -> u64 {
+    x.entry.va.wrapping_add(file).wrapping_sub(x.entry.file)
+}
+
+priv fn plt_call(d: [u8], x: Native, p: u64, got: u64) fails { Refusal } {
+    let plt = section(x.image, ".plt")?
+    if got == 0 || !contains(plt.file, plt.size, p, 6) || (p - plt.file) % 16 != 0 ||
+        address(x, relative(d, p, [0xff, 0x25])?) != got {
+        fail problem(d, .X64, p, "PLT binding")
+    }
+}
+
+priv fn tls_call(d: [u8], x: Native, p: u64) fails { Refusal } {
+    coverage(d, x, p, 12)?
+    let site = relative(d, p, [0x48, 0x8d, 0x3d])?
+    if x.image.tls == 0 || address(x, site) != x.image.tls { fail problem(d, .X64, p, "TLS module") }
+    plt_call(d, x, relative(d, p + 7, [0xe8])?, x.image.tls_got)?
+}
+
+priv fn trap_layout(d: [u8], x: Native, inlined: bool) fails { Refusal } {
+    let getter = symbol_range(d, x.image, "blood_last_trap_code", true)?
+    if getter.size != 24 { fail problem(d, .X64, getter.file, "trap getter size") }
+    pattern(d, getter.file, [0x55, 0x48, 0x89, 0xe5])?
+    tls_call(d, x, getter.file + 4)?
+    if inlined { pattern(d, getter.file + 16, [0x8b,0x80,0x30,4,0,0,0x5d,0xc3])? }
+    else { pattern(d, getter.file + 16, [0x8b,0x80,0x58,6,0,0,0x5d,0xc3])? }
+    let extent = if inlined { 0x6b0u64 } else { 0x6c0u64 }
+    let found = false
+    for p in x.image.segments {
+        if p.kind == 7 {
+            if found || p.memory < extent || p.size > 0x30 { fail problem(d, .Elf, p.at, "TLS extent") }
+            found = true
+        }
+    }
+    if !found { fail problem(d, .Elf, 32, "missing TLS") }
+}
+
+priv fn trap_slot(d: [u8], x: Native) fails { Refusal } {
+    trap_layout(d, x, false)?
+}
+
+// The inlined reset saves the parameter in EBX or RBX across __tls_get_addr.
+// Both stale-trap edges rejoin the clean path at the first user operation.
+// No value in RAX, RCX or the flags is available at that join.
+priv fn inline_reset(d: [u8], x: Native) -> Region fails { Refusal } {
+    let p = x.entry.file
+    let n = x.ops.len()
+    let end = n - 10
+    let q = x.ops[end].at
+    trap_layout(d, x, true)?
+    let wide = x.ops[4].width == 64
+    let save = if wide { 9u64 } else { 8u64 }
+    pattern(d, p, [0x55,0x48,0x89,0xe5,0x53,0x50])?
+    if wide { pattern(d,p+6,[0x48,0x89,0xfb])? }
+    else { pattern(d,p+6,[0x89,0xfb])? }
+    tls_call(d, x, p+save)?
+    pattern(d, p+save+12, [0x83,0xb8,0x30,4,0,0,0,0x75])?
+    pattern(d, q, [0x48,0x83,0xc4,8,0x5b,0x5d,0xc3,0x80,0xb8,0x34,4,0,0,0,0x75])?
+    pattern(d, q+16, [0x48,0x8d,0x88,0x30,4,0,0,0xc7,1,0,0,0,0,0xc6,0x80,0x30,0,0,0,0])?
+    let near = d[q+36] == 0xe9
+    if x.ops[8].imm != end+4 || x.ops[end+5].imm != 9 || x.ops[n-1].imm != 9 ||
+        x.ops[9].at != p+save+21 || x.ops[n-1].at != q+36 || (!near && d[q+36] != 0xeb) ||
+        q+(if near { 41 } else { 38 }) != p+x.entry.size {
+        fail problem(d, .X64, p, "inlined reset edges")
+    }
+    Region { first: 9, end, wrapper: if wide { .Inline64 } else { .Inline32 } }
+}
+
+/// This hidden callee only clears a stale trap outside a nested unwind.
+/// Check both jumps, both returns and all memory operands. RBX survives.
+priv fn reset_call(d: [u8], x: Native, at: u64) fails { Refusal } {
+    let p = relative(d, at, [0xe8])?
+    coverage(d, x, p, 58)?
+    pattern(d, p, [0x55, 0x48, 0x89, 0xe5])?
+    tls_call(d, x, p + 4)?
+    pattern(d, p + 16, [
+        0x83,0xb8,0x58,6,0,0,0,0x75,2,0x5d,0xc3,
+        0x80,0xb8,0x5c,6,0,0,0,0x75,0xf5,
+        0x48,0x8d,0x88,0x58,6,0,0,0xc7,1,0,0,0,0,
+        0xc6,0x80,0x50,2,0,0,0,0x5d,0xc3
+    ])?
+}
+
+priv fn setjmp_call(d: [u8], x: Native, at: u64) fails { Refusal } {
+    let site = relative(d, at, [0xff, 0x15])?
+    if address(x, site) != bound_service(d, x, "_setjmp", false)? { fail problem(d, .X64, at, "setjmp binding") }
+}
+
+/// Check the exact stack slots through capture and restoration. The
+/// guarded body cannot call out or write through pointers. Only a
+/// contract wrapper installs the local jump buffer and has a trap exit.
+priv fn guarded(d: [u8], x: Native, contract: bool) -> Region fails { Refusal } {
+    let n = x.ops.len()
+    let p = x.entry.file
+    let first = if contract { 35u64 } else { 31u64 }
+    let tail = if contract { 17u64 } else { 10u64 }
+    if n <= first + tail { fail problem(d, .X64, p, "short guarded function") }
+    let end = n - tail
+    let q = x.ops[end].at
+    let capture = if contract { 21u64 } else { 18u64 }
+    let branch = first - 11
+    let jump = first - 1
+    let epilogue = end + 3
+    if contract {
+        pattern(d, p, [0x55,0x48,0x89,0xe5,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x53,
+            0x48,0x81,0xec,0x18,1,0,0,0x48,0x89,0x7d,0xd0])?
+        tls_call(d, x, p + 24)?
+        pattern(d, p + 36, [0x49,0x89,0xc7,0x4c,0x8d,0xa8,0x50,6,0,0,0x48,0x8b,0x98,0x50,6,0,0,
+            0x48,0x89,0x5d,0xc0,0x49,0x89,0xc6,0x8b,0x80,0x48,1,0,0,0x48,0x89,0x45,0xc8])?
+        reset_call(d, x, p + 70)?
+        pattern(d, p + 75, [0x4c,0x8d,0xa5,0xc0,0xfe,0xff,0xff,0x4c,0x89,0xe7])?
+        pattern(d, p + 91, [0x4d,0x89,0xa7,0x50,6,0,0,0x85,0xc0,0x74,0x2e,
+            0x49,0x8d,0x86,0x30,0,0,0,0x48,0x8b,0x4d,0xc0,0x49,0x89,0x4d,0,
+            0x48,0x8b,0x4d,0xc8,0x8b,0x90,0x1c,1,0,0,0x48,0xc1,0xe2,0x20,0x48,9,0xca,
+            0x48,0x89,0x90,0x18,1,0,0,0x31,0xc0,0xe9])?
+        pattern(d, q, [0x49,0x89,0x7d,0])?
+        reset_call(d, x, q + 4)?
+        pattern(d, q + 9, [0x48,0x89,0xd8,0x48,0x81,0xc4,0x18,1,0,0,0x5b,0x41,0x5c,0x41,0x5d,0x41,0x5e,0x41,0x5f,0x5d,0xc3])?
+    } else {
+        pattern(d, p, [0x55,0x48,0x89,0xe5,0x41,0x57,0x41,0x56,0x41,0x54,0x53,
+            0x48,0x81,0xec,0x10,1,0,0,0x89,0xfb])?
+        tls_call(d, x, p + 20)?
+        pattern(d, p + 32, [0x4c,0x8d,0xb8,0x50,6,0,0,0x4c,0x8b,0xa0,0x50,6,0,0,
+            0x4c,0x89,0x65,0xd0,0x49,0x89,0xc6,0x8b,0x80,0x48,1,0,0,0x48,0x89,0x45,0xd8])?
+        reset_call(d, x, p + 63)?
+        pattern(d, p + 68, [0x48,0x8d,0xbd,0xd0,0xfe,0xff,0xff])?
+        pattern(d, p + 81, [0x85,0xc0,0x74,0x2a,0x49,0x8d,0x86,0x30,0,0,0,0x48,0x8b,0x4d,0xd0,
+            0x49,0x89,0x0f,0x48,0x8b,0x4d,0xd8,0x8b,0x90,0x1c,1,0,0,0x48,0xc1,0xe2,0x20,
+            0x48,9,0xca,0x48,0x89,0x90,0x18,1,0,0,0x31,0xc0,0xeb])?
+        pattern(d, q, [0x4d,0x89,0x27])?
+        reset_call(d, x, q + 3)?
+        pattern(d, q + 8, [0x48,0x89,0xd8,0x48,0x81,0xc4,0x10,1,0,0,0x5b,0x41,0x5c,0x41,0x5e,0x41,0x5f,0x5d,0xc3])?
+    }
+    setjmp_call(d, x, x.ops[capture].at)?
+    if x.ops[branch].kind != .Branch || x.ops[branch].imm != first || x.ops[jump].kind != .Jump ||
+        x.ops[jump].imm != epilogue { fail problem(d, .X64, x.ops[branch].at, "recovery target") }
+    Region { first, end, wrapper: if contract { .Contract } else { .Guarded }, trap: n - 6 }
+}
+
+priv fn native_layout(d: [u8], x: Native) -> Region fails { Refusal } {
+    let n = x.ops.len()
+    let p = x.entry.file
+    if x.ops[0].kind != .Push && x.ops[n - 1].kind == .Ret {
+        return Region { first: 0, end: n - 1, wrapper: .Leaf }
+    }
+    if n > 19 && x.ops[n-1].kind == .Jump && x.ops[2].dst == 3 { return inline_reset(d, x)? }
+    trap_slot(d, x)?
+    if n > 10 && x.ops[2].kind == .Push && x.ops[2].dst == 3 {
+        pattern(d, p, [0x55,0x48,0x89,0xe5,0x53,0x50])?
+        let q = x.ops[n - 6].at
+        reset_call(d, x, q)?
+        if d[q+5] == 0x89 {
+            pattern(d, q + 5, [0x89,0xd8,0x48,0x83,0xc4,8,0x5b,0x5d,0xc3])?
+            return Region { first: 4, end: n - 6, wrapper: .Reset32 }
+        }
+        pattern(d, q + 5, [0x48,0x89,0xd8,0x48,0x83,0xc4,8,0x5b,0x5d,0xc3])?
+        return Region { first: 4, end: n - 6, wrapper: .Reset }
+    }
+    let contract = n > 10 && x.ops[4].dst == 13
+    let layout = guarded(d, x, contract)?
+    if contract { trap_block(d, x, x.ops[layout.trap].at)? }
+    layout
+}

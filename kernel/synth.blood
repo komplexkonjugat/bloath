@@ -1,0 +1,218 @@
+namespace oath_kernel
+
+/// A postfix tree of closed selectors and projections. Ports 0 and 1
+/// denote nil and fork(nil,nil); 2+i denotes variable i.
+@derive(Copy, Eq)
+pub enum CutStep {
+    Select(bool,u16,u16,u16)
+    Project(bool,u16,u16,u16)
+    Join
+}
+
+/// Ordered columns keep every occurrence. Only independent equations
+/// may discard earlier occurrences of an identical *pair* of values.
+pub enum CutGoal {
+    Table { variables: u16, steps: Vec<CutStep> }
+    Column { equations: Vec<(u64,u64)>, ordered: bool }
+}
+
+pub struct CutPlan { pub subject: Subject, pub goal: CutGoal }
+pub struct Proposal { pub job: Job, pub proof: Vec<u8> }
+pub struct CutReceipt {
+    pub rows: u64
+    pub ticks: u64
+    pub pin_d: u64
+    pub proof_d: u64
+    pub certificate: Vec<u8>
+}
+
+/// Flatten a conjunction only after validating its complete postfix tree.
+/// The two operand lists are zipped at construction, so there is no
+/// truncating zip or independent renumbering of unequal sequences.
+pub fn independent(variables: u16, steps: Vec<CutStep>) -> Option<CutGoal> {
+    if selectors(variables,steps).is_none() { return .None }
+    let pairs: Vec<(u64,u64)> = []
+    for step in steps {
+        match step {
+            .Select(s,x,y,w) | .Project(s,x,y,w) => {
+                let i = if s { y } else { x }
+                pairs.push((i.to_u64(),w.to_u64()))
+            }
+            .Join => {}
+        }
+    }
+    .Some(.Column { equations: move pairs, ordered: false })
+}
+
+priv struct BuildCut {
+    nodes: Vec<Descriptor> = []
+    log: Vec<WireRow> = []
+    domain: u16
+    shape: Vec<u8> = []
+}
+
+priv fn BuildCut.add(mut b: BuildCut, op: u8, x: u16 = 0, y: u16 = 0, z: u16 = 0) -> u16 {
+    let id = b.nodes.len().to_u16()
+    b.nodes.push(Descriptor { row: WireRow { op, a: x, b: y, c: z } })
+    id
+}
+
+priv fn BuildCut.cell(mut b: BuildCut, project: bool, side: bool, x: u16, y: u16, want: u16)
+    -> Option<u16>
+{
+    if x >= b.domain || y >= b.domain || want >= b.domain { return .None }
+    let bit = if side { 1u16 } else { 0 }
+    b.shape.push(bit.to_u8() + (if project { 2 } else { 0 }))
+    for i in [x,y,want] { b.shape.push_u16_le(i) }
+    let index = if project {
+        let n = b.nodes.len()
+        let same = n >= b.domain.to_u64()+4 && b.nodes[n-3].row == (WireRow { op: 2, a: x, b: y })
+        let pair = if same { (n-3).to_u16() } else { b.add(2,x,y) }
+        b.add(if side { 4 } else { 3 },pair)
+    } else { b.add(5,bit,x,y) }
+    let eq = b.add(9,index,want)
+    b.log.push(WireRow { op: 38, a: b.domain, b: eq })
+    .Some(eq)
+}
+
+priv fn selectors(variables: u16, steps: Vec<CutStep>) -> Option<BuildCut> {
+    if variables > 64 || steps.len() == 0 || steps.len() >= CAP { return .None }
+    let b = BuildCut { domain: variables+2, shape: [0] }
+    b.shape.push_u16_le(variables)
+    b.add(0)
+    b.add(2)
+    for i in 0..variables.to_u64() { b.add(1,i.to_u16()) }
+    b.add(7)
+    let stack: Vec<(u16,u16)> = []
+    for step in steps {
+        let fact = b.log.len().to_u16()
+        let eq = match step {
+            .Select(s,x,y,w) => b.cell(false,s,x,y,w) ?? return .None
+            .Project(s,x,y,w) => b.cell(true,s,x,y,w) ?? return .None
+            .Join => {
+                let n = stack.len()
+                if n < 2 { return .None }
+                let (l,c) = stack[n-2]
+                let (r,d) = stack[n-1]
+                stack.truncate(n-2)
+                b.shape.push(4)
+                let out = b.add(10,l,r)
+                b.log.push(WireRow { op: 65, a: b.domain, b: out, c, d })
+                out
+            }
+        }
+        // The public goal and private answer still need one row each.
+        if b.nodes.len()+b.log.len()+2 > CAP { return .None }
+        stack.push((eq,fact))
+    }
+    if stack.len() != 1 { return .None }
+    .Some(move b)
+}
+
+priv fn BuildCut.spine(mut b: BuildCut, names: Map<u64,u16>, rows: Vec<(u64,u64)>, right: bool)
+    -> Option<u16>
+{
+    let tail = 0u16
+    for i in 0..rows.len() {
+        let (x,y) = rows[rows.len()-1-i]
+        let rank = names.get_cloned(if right { y } else { x }) ?? return .None
+        let port = if rank == 0 { 0u16 } else { rank+1 }
+        tail = if i == 0 { port } else { b.add(2,port,tail) }
+    }
+    .Some(tail)
+}
+
+// Use one joint, last-occurrence dictionary. Separate dictionaries would
+// give any two singleton columns the same rank, even on different results.
+priv fn column(pairs: Vec<(u64,u64)>, ordered: bool) -> Option<BuildCut> {
+    if pairs.len() == 0 || pairs.len() > ROW_CAP { return .None }
+    let b = BuildCut { domain: 1, shape: [if ordered { 2 } else { 1 }] }
+    let seen: Map<(u64,u64),bool> = Map.new()
+    let rows: Vec<(u64,u64)> = []
+    for i in 0..pairs.len() {
+        let (x,y) = pairs[i]
+        b.shape.push_u64_le(x)
+        b.shape.push_u64_le(y)
+        let p = pairs[pairs.len()-1-i]
+        if !ordered && seen.get_cloned(p).is_some() { continue }
+        if !ordered { seen.insert(p,true) }
+        rows.push(p)
+        if 6+2*rows.len() > CAP { return .None }
+    }
+    rows.reverse()
+    let names: Vec<u64> = []
+    let different = false
+    for right in [true,false] {
+        for i in 0..rows.len() {
+            let (x,y) = rows[rows.len()-1-i]
+            if x != y { different = true }
+            let v = if right { y } else { x }
+            if names.contains(v) { continue }
+            if names.len() == 65 { return .None }
+            names.push(v)
+        }
+    }
+    let variables = names.len()-1
+    if 6+variables+2*rows.len() > CAP { return .None }
+    // Number from the front of the retained list.
+    let ranks: Map<u64,u16> = Map.new()
+    for i in 0..names.len() { ranks.insert(names[i],(variables-i).to_u16()) }
+    b.add(0)
+    b.add(7)
+    for i in 0..variables { b.add(1,i.to_u16()) }
+    let l = b.spine(ranks,rows,false) ?? return .None
+    let r = if different { b.spine(ranks,rows,true) ?? return .None } else { l }
+    let eq = b.add(9,l,r)
+    b.log.push(WireRow { op: 36, a: 1, b: eq })
+    .Some(move b)
+}
+
+/// Consumer-owned quotation. Bind the original ordered request before
+/// interning: equal ranked tables do not identify their source jobs.
+pub fn synth(plan: CutPlan) -> Option<Proposal> {
+    let b = match plan.goal {
+        .Table { variables, steps } => selectors(variables,steps) ?? return .None
+        .Column { equations, ordered } => column(equations,ordered) ?? return .None
+    }
+    let s = plan.subject.clone()
+    s.linked.push(move b.shape)
+    let observation = (b.nodes.len()-1).to_u16()
+    let f = PublicFrame { nodes: move b.nodes, domain: b.domain, observation, subject: 0 }
+    let j = encode_job(s,[PublicModule { frames: [move f] }]) ?? return .None
+    b.log.push(WireRow { op: 31, a: (b.log.len()-1).to_u16() })
+    let proof = encode_payloads([move b.log]) ?? return .None
+    .Some(Proposal { job: move j, proof: move proof })
+}
+
+/// Proposals can include false equations. Only a fresh closed proof graph replay
+/// authorizes publication. No search, attachment or granted premise.
+pub fn emit_proof_graph(p: Proposal, budget: u64) -> Option<Streams> {
+    let j = p.job
+    if check_job(j,j.expected,budget,j.consumer_pin.view_of(),p.proof.view_of(),|_l| false) !=
+        .Accepted([]) { return .None }
+    .Some(Streams { pin: j.consumer_pin.clone(), proof: p.proof.clone() })
+}
+
+pub fn pack_d(j: Job, x: Streams, budget: u64) -> Option<Vec<u8>> {
+    if x.pin != j.consumer_pin { return .None }
+    encode_cert(j,j.expected,budget,x.proof.view_of(),[])
+}
+
+pub fn inspect_cut(plan: CutPlan, bytes: [u8], budget: u64) -> Option<CutReceipt> {
+    let p = synth(plan) ?? return .None
+    let c = decode_cert(bytes) ?? return .None
+    let bill = reserve_graph(budget,c.compact.pin.view_of(),c.compact.proof.view_of()) ?? return .None
+    if bill.frames != 1 || bill.pin_bytes != p.job.consumer_pin.len() || bill.proof_bytes != p.proof.len() ||
+        check_cert(p.job,p.job.expected,budget,c,[]) != .Some(CertReport { mask: 0, residual: [] }) {
+        return .None
+    }
+    .Some(CutReceipt { rows: bill.rows, ticks: bill.ticks, pin_d: c.compact.pin.len(),
+        proof_d: c.compact.proof.len(), certificate: bytes.to_vec() })
+}
+
+pub fn compile_cut(plan: CutPlan, budget: u64 = WORK_CAP) -> Option<CutReceipt> {
+    let p = synth(plan) ?? return .None
+    let x = emit_proof_graph(p,budget) ?? return .None
+    let bytes = pack_d(p.job,x,budget) ?? return .None
+    inspect_cut(plan,bytes.view_of(),budget)
+}

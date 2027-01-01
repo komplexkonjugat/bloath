@@ -1,0 +1,152 @@
+/// Structural rules for the compiler's Wasm entry adapters. Match decoded
+/// operations; branch operands below are resolved destination PCs. The
+/// generic interpreter checks the intervening user computation.
+namespace e2ev
+
+priv fn sequence(mut g: Dag, ops: [WasmOp], start: u64, expected: [u64]) -> u64 fails { Refusal } {
+    let pc = start
+    let k = 0u64
+    while k < expected.len {
+        if pc >= ops.len { fail stop(g, "short instruction sequence") }
+        let i = ops[pc]
+        g.at = i.at
+        g.op = i.code
+        if i.code != expected[k] { fail stop(g, "lowering opcode") }
+        k += 1
+        if i.code is 12 | 13 | 16 | 32 | 33 | 34 | 40 | 41 | 45 | 54 | 55 | 58 | 65 | 66 {
+            let operand = if i.code is 12 | 13 { i.link } else { i.imm }
+            if k >= expected.len || operand != expected[k] { fail stop(g, "lowering operand or edge") }
+            k += 1
+        }
+        pc += 1
+    }
+    pc
+}
+
+priv fn full_sequence(mut g: Dag, ops: [WasmOp], start: u64, expected: [u64]) fails { Refusal } {
+    if sequence(mut g, ops, start, expected)? != ops.len { fail stop(g, "unexpected trailing instruction") }
+}
+
+priv fn stack_frame(g: Dag, w: Wasm, size: u64) fails { Refusal } {
+    let top = w.stack_top ?? fail stop(g, "missing stack")
+    if size > top || top % 16 != 0 || top > w.pages * 65536 || top > w.data_start {
+        fail stop(g, "private stack extent")
+    }
+}
+
+priv fn diagnostic(mut g: Dag, w: Wasm, pc: u64, code: u64) fails { Refusal } {
+    let ops = w.functions[w.entry].ops
+    if !span(ops.len(), pc, 4) || ops[pc].code != 65 || ops[pc + 1].code != 65 ||
+        ops[pc + 2].code != 16 || ops[pc + 3].code != 0 {
+        fail stop(g, "missing trap path")
+    }
+    g.at = ops[pc + 2].at
+    g.op = 16
+    trap_helper(g, w, ops[pc + 2].imm, code)?
+}
+
+@derive(Copy)
+priv struct WebRegion {
+    first: u64, end: u64
+    gap: u64 = 0, resume: u64 = 0
+}
+
+// Under the fresh-instance ABI the cleanup list, error slot, and nesting
+// flag are initially zero. Enter links a private record, leave restores
+// its predecessor. Neither cleanup callback branch is feasible.
+priv fn web_option(mut g: Dag, w: Wasm) -> WebRegion fails { Refusal } {
+    stack_frame(g, w, 112)?
+    let body = w.functions[w.entry]
+    let ops = body.ops
+    if ops.len() < 90 || body.locals != [32u64,32,32,32,64,64,32] ||
+        w.data_end > 1050344 || (w.stack_top ?? 0) > 1050344 || w.pages * 65536 < 1050900 ||
+        w.functions.len() <= 6 {
+        fail stop(g, "optional result frame")
+    }
+    let enter = w.types[w.indices[5]]
+    let leave = w.types[w.indices[6]]
+    if enter.args != [32u64,32,64] || enter.result != 0 || leave.args != [32u64] || leave.result != 0 {
+        fail stop(g, "optional frame helper ABI")
+    }
+    let first = sequence(mut g, ops, 0, [
+        35,65,112,107,34,2,36,32,2,65,16,106,65,0,40,1050344,34,3,69,65,0,41,1050352,34,4,
+        16,5,32,2,65,0,41,1050656,34,5,55,8,2,32,5,80,13,29,65,0,66,0,55,1050656,11
+    ])?
+    // The local holding the internal Option is zero after entry. Its old
+    // contents and the saved state addresses cannot escape into the result.
+    let gap = ops.len() - 56
+    let resume = sequence(mut g, ops, gap, [
+        2,65,0,40,1050344,69,13,gap+22,2,2,65,0,40,1050888,13,gap+15,
+        65,0,32,4,55,1050352,12,gap+18,11,32,4,16,3,11,32,3,13,gap+22,16,4,11,
+        32,2,65,16,106,16,6,2,65,0,41,1050656,32,2,41,8,34,4,81,13,gap+38,
+        65,0,32,4,55,1050656,11,32,2,65,112,106,36
+    ])?
+    full_sequence(mut g, w.functions[5].ops, 0, [
+        2,65,0,40,1050880,34,3,65,3,113,69,13,13,65,0,65,2,54,1050880,0,11,
+        65,0,32,3,65,1,114,54,1050880,32,0,65,0,40,1050896,54,0,32,0,32,1,54,32,
+        32,0,32,2,55,24,65,0,32,0,54,1050896,11
+    ])?
+    full_sequence(mut g, w.functions[6].ops, 0, [
+        65,0,32,0,40,0,54,1050896,65,0,65,0,40,1050880,65,4294967294,113,54,1050880,11
+    ])?
+    for pc in first..ops.len() {
+        if pc >= gap && pc < resume { continue }
+        let i = ops[pc]
+        if (i.code is 32 | 33 | 34) && (i.imm is 2 | 3 | 4) { fail stop(g, "runtime local alias") }
+        if (i.code is 12 | 13) && (i.link > gap && pc < gap) { fail stop(g, "skipped cleanup") }
+        if i.code is 4 | 5 | 14 | 15 | 16 | 17 { fail stop(g, "optional adapter control") }
+    }
+    WebRegion { first, end: ops.len(), gap, resume }
+}
+
+priv fn web_region(mut g: Dag, s: Subject, w: Wasm) -> WebRegion fails { Refusal } {
+    let body = w.functions[w.entry]
+    let ops = body.ops
+    let sig = w.types[w.indices[w.entry]]
+    if s.output != OPTIONAL && s.input != VIEW && s.input != RECORD {
+        let width = if s.input == 64 { 64u64 } else { 32u64 }
+        if sig.args != [width] || sig.result != s.output { fail stop(g, "Wasm signature mismatch") }
+        return WebRegion { first: 0, end: ops.len() }
+    }
+    if sig.args != [32u64,32] || sig.result != 32 { fail stop(g, "Wasm aggregate ABI") }
+    if s.output == OPTIONAL { return web_option(mut g, w)? }
+    if !w.memory_export { fail stop(g, "borrowed memory not exported") }
+    let view = s.input == VIEW
+    if ops.len() < 17 { fail stop(g, "short borrowed wrapper") }
+    let end = ops.len() - (if view { 11u64 } else { 6u64 })
+    let first = if view {
+        // Check signed length, ptr+len widening, and null/nonempty.
+        sequence(mut g, ops, 0, [2,2,32,1,65,0,72,13,end+1,32,0,173,32,1,173,124,
+            66,4294967296,90,13,end+1,2,32,0,13,20,32,1,13,end+6,11])?
+    } else { sequence(mut g, ops, 0, [2,32,0,69,13,end+1])? }
+    if first >= end || ops[end-1].code != 15 || ops[ops.len()-1].code != 11 { fail stop(g, "borrowed return") }
+    let traps = if view { 2u64 } else { 1u64 }
+    for j in 0..traps {
+        let pc = end + 5*j
+        if ops[pc].code != 11 || ops[pc+2].imm != 4294967295 { fail stop(g, "invalid view trap") }
+        diagnostic(mut g, w, pc+1, 9)?
+    }
+    WebRegion { first, end }
+}
+
+// Fuse local.get base, optional constant add, and load. A pointer never
+// becomes a scalar. The alignment annotation grants no additional bytes.
+priv fn web_load(mut g: Dag, s: Subject, ops: [WasmOp], mut state: WebState) fails { Refusal } {
+    let at = state.pc
+    let offset = 0u64
+    if span(ops.len, at, 2) && ops[at].code == 65 && ops[at+1].code == 106 {
+        offset = ops[at].imm
+        state.pc += 2
+    }
+    if state.pc >= ops.len { fail stop(g, "missing view load") }
+    let load = ops[state.pc]
+    g.at = load.at
+    g.op = load.code
+    // Both operands are u32 only after confirming the load opcode.
+    if s.input == VIEW && load.code == 45 {
+        state.stack.push(resize(slice_byte(mut g, state.path, state.locals[1], offset + load.imm)?, 32))
+    } else if s.input == RECORD && load.code == 41 {
+        state.stack.push(record_word(mut g, s.fields, offset + load.imm)?)
+    } else { fail stop(g, "unmodeled pointer use") }
+    state.pc += 1
+}

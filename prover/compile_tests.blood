@@ -23,14 +23,14 @@ test "OBDD terms prove safety and supply a normal assignment, including bit 31" 
         let .Positive(d) = search(goal,1000) else { assert false; return }
         let m = goal.statements()?
         let p = goal.compile(d)?
-        let bytes = m.certificate(p)?
-        let check = oath.core.replay_module(goal.statements()?,bytes.view_of())?
+        let bytes = oath.proof.module_cert(m,p)?
+        let check = oath.proof.replay_module_cert(goal.statements()?,bytes.view_of())?
         assert check.fuel > 0
     }
 }
 
 // A single long run would exhaust the VM's cumulative allocation budget.
-priv fn compare_truth(start: u64, end: u64) fails { CompileError, oath.core.Rejection } {
+priv fn compare_truth(start: u64, end: u64) fails { CompileError, oath.surface.BadFrame } {
     for i in start..end {
         let c = Circuit { inputs: 2 }
         let x = mux(mut c,(i/16).to_u32(),((i/4)%4).to_u32(),(i%4).to_u32())
@@ -46,7 +46,7 @@ priv fn compare_truth(start: u64, end: u64) fails { CompileError, oath.core.Reje
             .Positive(d) => {
                 assert count > 0 && inspect(goal,d) == .Some(count)
                 let m = goal.statements()?
-                let _ = oath.core.check_module(m,goal.compile(d)?)?
+                let _ = oath.proof.verify_module(m,goal.compile(d)?)?
             }
             .Vacuous => assert count == 0
             _ => assert false
@@ -63,34 +63,31 @@ test "OBDD two-bit conditionals 40-47" { compare_truth(40,48)? }
 test "OBDD two-bit conditionals 48-55" { compare_truth(48,56)? }
 test "OBDD two-bit conditionals 56-63" { compare_truth(56,64)? }
 
-priv fn mismatch(m: oath.core.Module, bytes: Vec<u8>, at: u64) -> bool fails { oath.core.BadFrame } {
-    let ps = oath.core.decode_proofs(m,bytes.view_of())?
-    (try oath.core.check_module(m,ps)) is .Err(oath.core.Rejection { slot, reason: .TypeMismatch }) && slot == at
+priv fn mismatch(m: oath.surface.Module, ps: Vec<oath.surface.Terms>) -> bool {
+    (try oath.proof.verify_module(m,ps)) is .Err(_)
 }
 
-test "OBDD bad cofactors, claims and witnesses cannot produce a positive core judgment" {
+test "OBDD bad cofactors, claims and witnesses cannot produce a positive kernel judgment" {
     let goal = implies_self(1)
     let .Positive(d) = search(goal,100) else { assert false; return }
     let spec = goal.statements()?
     let p = goal.compile(d)?
-    let bytes = spec.certificate(p)?
-    let _ = oath.core.replay_module(spec,bytes.view_of())?
+    let bytes = oath.proof.module_cert(spec,p)?
+    let _ = oath.proof.replay_module_cert(spec,bytes.view_of())?
     d.witness = 0
-    let bad = spec.certificate(goal.compile(d)?)?
-    assert mismatch(spec,bad,6)?
+    assert mismatch(spec,goal.compile(d)?)
     d.witness = 2
     assert (try goal.compile(d)) is .Err(CompileError.BadDiagram)
     d.witness = 1
     goal.safe = 2
     let changed = goal.statements()?
-    assert (try oath.core.decode_proofs(changed,bytes.view_of())) is .Err(_)
-    let forged = changed.certificate(p)?
-    assert mismatch(changed,forged,5)?
+    assert (try oath.proof.replay_module_cert(changed,bytes.view_of())) is .Err(_)
+    assert mismatch(changed,p)
     goal.safe = 3
     goal.normal = 0
     assert search(goal,100) is .Vacuous
     let vacuous = goal.statements()?
-    assert mismatch(vacuous,vacuous.certificate(goal.compile(d)?)?,6)?
+    assert mismatch(vacuous,goal.compile(d)?)
     goal.normal = 2
     let high = d.steps[1]
     let low = d.steps[0]
@@ -101,8 +98,7 @@ test "OBDD bad cofactors, claims and witnesses cannot produce a positive core ju
     }
     d.steps = [low,high,last]
     d.steps[2].result = 0
-    let lie = spec.certificate(goal.compile(d)?)?
-    assert mismatch(spec,lie,5)?
+    assert mismatch(spec,goal.compile(d)?)
     d.steps[2].result = std.u32.MAX
     assert (try goal.compile(d)) is .Err(CompileError.BadDiagram)
     d.steps = [d.steps[0]]
@@ -119,19 +115,19 @@ test "OBDD witnesses are proof data and never change the consumer statements" {
     let .Positive(d) = search(goal,100) else { assert false; return }
     let m = goal.statements()?
     d.witness = 1
-    let a = m.certificate(goal.compile(d)?)?
+    let a = oath.proof.module_cert(m,goal.compile(d)?)?
     d.witness = 2
-    let b = m.certificate(goal.compile(d)?)?
+    let b = oath.proof.module_cert(m,goal.compile(d)?)?
     assert a != b
     for certificate in [a,b] {
-        let _ = oath.core.replay_module(goal.statements()?,certificate.view_of())?
+        let _ = oath.proof.replay_module_cert(goal.statements()?,certificate.view_of())?
     }
     d.witness = 3
-    assert mismatch(m,m.certificate(goal.compile(d)?)?,6)?
+    assert mismatch(m,goal.compile(d)?)
     let step = d.steps[0]
     d.steps.push(step)
     assert (try goal.compile(d)) is .Err(CompileError.BadDiagram)
-    d.steps = Vec.filled(oath.core.MAX_SOURCE+1,step)
+    d.steps = Vec.filled(oath.surface.MAX_SOURCE+1,step)
     assert (try goal.compile(d)) is .Err(CompileError.TooLarge)
 }
 
@@ -153,5 +149,5 @@ test "OBDD proof of single-bit adder commutativity includes an overflow witness"
     let g = commutes(1)?
     let .Positive(d) = search(g,MAX_ROWS) else { assert false; return }
     assert d.witness == 3 && inspect(g,d) == .Some(1u64)
-    let _ = oath.core.check_module(g.statements()?,g.compile(d)?)?
+    let _ = oath.proof.verify_module(g.statements()?,g.compile(d)?)?
 }

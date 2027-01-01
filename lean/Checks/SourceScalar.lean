@@ -134,7 +134,7 @@ def tests : IO Unit := IO.FS.withTempDir fun dir => do
       let out := (dir / name).toString
       let safety := ["mix","guarded","narrow"].contains name
       let args := if safety then #["goals",file,fn,"--safety","--json","--plan-out",out]
-        else if clauses then #["prove",file,fn,"--json","--emit-bir","--out",out ++ ".ocp"]
+        else if clauses then #["prove",file,fn,"--json","--emit-bir","--out",out ++ ".okp"]
         else #["refute",file,fn,"--json","--emit-bir","--out",out ++ ".ocv"]
       let result ← IO.Process.output {cmd := tool,args}
       require s!"scalar link {fn} {result.stderr} {result.stdout}"

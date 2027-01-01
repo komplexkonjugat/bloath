@@ -1,0 +1,8 @@
+namespace example
+@oath
+@export("is_gif")
+pub fn is_gif(data: [u8]) -> bool {
+    if data.len() < 6 { return false }
+    data[0] == 'G' && data[1] == 'I' && data[2] == 'F' && data[3] == '8'
+        && (data[4] == '7' || data[4] == '9') && data[5] == 'a'
+}

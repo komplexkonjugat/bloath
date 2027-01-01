@@ -4,7 +4,7 @@ namespace oath
 struct Contract { function: str, clauses: Vec<str> }
 
 @derive(std.Json)
-struct Statistics { admitted: str, excluded: str, total: str, nodes: u64, fuel: u64, peak_nodes: u64, ocs: u64, ocp: u64 }
+struct Statistics { admitted: str, excluded: str, total: str, nodes: u64, fuel: u64, peak_nodes: u64, oks: u64, okp: u64 }
 
 // Report cardinalities only after checking both Total and Admitted.
 // The two pair policies have equal operand widths, hence w <= 32.
@@ -66,6 +66,8 @@ struct Report {
     graph: Option<GraphStatistics> = .None
     evidence: str = ""
     goals: str = ""
+    @std.Json(omit_empty: true)
+    draft: Option<ProofDraft> = .None
     cached: bool = false
     reason: str = ""
     @std.Json(omit_empty: true)
@@ -96,9 +98,9 @@ fn Report.identify(mut r: Report, p: Program) {
 
 fn Report.accept(mut r: Report, move result: Verdict) {
     match move result {
-        .Proved { admitted, excluded, total, usage, nodes, ocs, ocp } => {
+        .Proved { admitted, excluded, total, usage, nodes, oks, okp } => {
             r.verdict = "PROVED"
-            r.proof = .Some(Statistics { admitted, excluded, total, fuel: usage.fuel, peak_nodes: usage.peak_nodes, nodes, ocs, ocp })
+            r.proof = .Some(Statistics { admitted, excluded, total, fuel: usage.fuel, peak_nodes: usage.peak_nodes, nodes, oks, okp })
         }
         .Refuted(v) => {
             r.verdict = "REFUTED"
@@ -126,7 +128,7 @@ fn Report.render(r: Report) -> str {
     let label = if r.target == "" { r.file } else { r.target }
     let out = "${r.verdict}  $label\n"
     let model = if r.platform == "" { r.model } else { "${r.model} ${r.platform}" }
-    out = "$out  verifier    BlOath ${r.oath_version}\n  compiler    Blood ${r.blood_version} (${r.blood_revision})\n  model       $model\n"
+    out = "$out  verifier    Bloath ${r.oath_version}\n  compiler    Blood ${r.blood_version} (${r.blood_revision})\n  model       $model\n"
     if r.counterexample is .Some { out = "$out  evaluator   blood.eval (${r.evidence_format})\n" }
     if r.counterexample is .None || r.graph is .Some {
         let format = if r.graph is .Some { LINKED_GRAPH } else { r.evidence_format }
@@ -159,11 +161,11 @@ fn Report.render(r: Report) -> str {
             out = "$out  proof       ${p.admitted} of ${p.total} inputs admitted; ${p.excluded} excluded\n"
         }
         if r.graph is .None {
-            out = "$out  core        ${p.nodes} nodes, ${p.fuel} fuel, ${p.peak_nodes} peak; ${p.ocs} OCS / ${p.ocp} OCP bytes\n"
+            out = "$out  kernel      ${p.nodes} nodes, ${p.fuel} ticks, ${p.peak_nodes} rows; ${p.oks} OKS1 / ${p.okp} OKP1 bytes\n"
         }
     }
     if r.graph is .Some(g) {
-        out = "$out  core        ${g.modules} modules, ${g.nodes} nodes, ${g.fuel} fuel, ${g.peak_nodes} peak; ${g.ogs_bytes} OGS / ${g.ogp_bytes} OGP bytes\n"
+        out = "$out  kernel      ${g.modules} modules, ${g.nodes} nodes, ${g.fuel} ticks, ${g.peak_nodes} rows; ${g.oks_bytes} OKS1 / ${g.okp_bytes} OKP1 bytes\n"
     }
     if r.counterexample is .Some(v) {
         let args: Vec<str> = ["${a.name} = ${a.value}" for a in v.input]

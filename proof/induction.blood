@@ -3,7 +3,7 @@ namespace oath.proof
 /// Abstract local variables into a motive, under any intervening binders.
 /// `indices` is ordered innermost first: for a vector, [xs, n].
 priv fn Elab.abstract_locals(mut e: Elab, id: u32, indices: Vec<u32>, cut: u32, depth: u64) -> u32
-    fails { oath.core.Refusal }
+    fails { oath.surface.Refusal }
 {
     e.walk(depth)?
     let node = e.k.at(id)
@@ -31,7 +31,7 @@ priv fn Elab.abstract_locals(mut e: Elab, id: u32, indices: Vec<u32>, cut: u32, 
 }
 
 priv fn Elab.instantiate(mut e: Elab, at: Position, f: Typed, argument: u32) -> Typed
-    fails { Diagnostic, oath.core.Refusal }
+    fails { Diagnostic, oath.surface.Refusal }
 {
     let pi = e.function(at, f.ty)?
     let term = e.call(f.term, argument)?
@@ -42,12 +42,12 @@ priv fn Elab.instantiate(mut e: Elab, at: Position, f: Typed, argument: u32) -> 
 /// induction hypothesis and step goal. The front end has no separate
 /// induction principle to keep synchronized with the signature.
 priv fn Elab.branches(mut e: Elab, tree: Syntax, at: Position, b: Branches, rec: Typed, motive: u32) -> Typed
-    fails { Diagnostic, oath.core.Refusal }
+    fails { Diagnostic, oath.surface.Refusal }
 {
     let family = e.function(at, rec.ty)?
     let frontier = e.k.sig.terms.nodes.len()
     let actual = try { e.k.infer(motive, 0)? } catch {
-        oath.core.Refusal.Limit => fail oath.core.Refusal.Limit
+        oath.surface.Refusal.Limit => fail oath.surface.Refusal.Limit
         _ => fail e.issue(at, "motive", "ill-typed induction motive; generalize dependent assumptions in the result type", .None, .None)
     }
     e.convert(at, actual, family.domain, "induction motive")?
@@ -74,7 +74,7 @@ priv fn Elab.branches(mut e: Elab, tree: Syntax, at: Position, b: Branches, rec:
 }
 
 fn Elab.induct(mut e: Elab, tree: Syntax, at: Position, b: Branches, goal: u32) -> Typed
-    fails { Diagnostic, oath.core.Refusal }
+    fails { Diagnostic, oath.surface.Refusal }
 {
     let subject = e.lookup(b.subject.at, b.subject.text, .None)?
     let .Var(variable) = e.k.at(subject.term) else {
@@ -86,7 +86,7 @@ fn Elab.induct(mut e: Elab, tree: Syntax, at: Position, b: Branches, goal: u32) 
         let body = e.abstract_locals(goal, [variable], 0, 0)?
         let motive = e.k.emit(.Lam { domain: subject.ty, body })?
         if level > 1 { fail e.issue(at, "universe", "list induction requires a goal in Type or Type(1)", .Some(goal), .None) }
-        let rec = e.constant(if level == 0 { oath.core.Primitive.ListElim } else { oath.core.Primitive.ListElim1 })?
+        let rec = e.constant(if level == 0 { oath.surface.Primitive.ListElim } else { oath.surface.Primitive.ListElim1 })?
         let selected = e.instantiate(at, rec, params[0])?
         let f = e.branches(tree, at, b, selected, motive)?
         return e.instantiate(at, f, subject.term)?
@@ -121,8 +121,8 @@ fn Elab.induct(mut e: Elab, tree: Syntax, at: Position, b: Branches, goal: u32) 
     e.instantiate(at, applied, subject.term)?
 }
 
-priv fn Elab.case_proof(mut e: Elab, tree: Syntax, arm: Case, b: u32, op: oath.core.Primitive, goal: u32) -> u32
-    fails { Diagnostic, oath.core.Refusal }
+priv fn Elab.case_proof(mut e: Elab, tree: Syntax, arm: Case, b: u32, op: oath.surface.Primitive, goal: u32) -> u32
+    fails { Diagnostic, oath.surface.Refusal }
 {
     let boolean = e.k.emit(.Const(.Bool))?
     let ctor = e.k.emit(.Const(op))?
@@ -138,7 +138,7 @@ priv fn Elab.case_proof(mut e: Elab, tree: Syntax, arm: Case, b: u32, op: oath.c
 /// Cases on an arbitrary Boolean expression retain a named equation in
 /// each arm. Eliminate into (b == t) -> goal, then supply reflexivity.
 fn Elab.cases(mut e: Elab, tree: Syntax, test_id: u64, yes: Case, no: Case, goal: u32) -> Typed
-    fails { Diagnostic, oath.core.Refusal }
+    fails { Diagnostic, oath.surface.Refusal }
 {
     let level = e.k.sort(goal, 0)?
     if level > 1 {
@@ -154,7 +154,7 @@ fn Elab.cases(mut e: Elab, tree: Syntax, test_id: u64, yes: Case, no: Case, goal
     let motive = e.k.emit(.Lam { domain, body: pi })?
     let t = e.case_proof(tree, yes, b.term, .True, goal)?
     let f = e.case_proof(tree, no, b.term, .False, goal)?
-    let op = if level == 0 { oath.core.Primitive.BoolElim } else { oath.core.Primitive.BoolElim1 }
+    let op = if level == 0 { oath.surface.Primitive.BoolElim } else { oath.surface.Primitive.BoolElim1 }
     let choice = e.builtin(op, [motive, t, f, b.term])?
     let same = e.builtin(.Refl, [domain, b.term])?
     Typed { term: e.call(choice, same)?, ty: goal }

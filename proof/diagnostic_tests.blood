@@ -22,16 +22,16 @@ test "mismatches preserve the local context and identify the failed conversion" 
 test "fuel exhaustion during conversion is distinct from a failed equality or node export" {
     // Two weak-head checks for the parameter and result sorts leave
     // exactly zero ticks for the conversion of the body.
-    let e = Elab { k: oath.core.Kernel { sig: oath.core.signature(), fuel: 2 } }
+    let e = Elab { k: oath.surface.Kernel { sig: oath.surface.signature(), fuel: 2 } }
     let tight = parse("theorem tight(n: Nat) -> Nat { 0 }",false)?
-    let .Err(Diagnostic { code, declaration, budget, assumptions, conversion_site, expected, inferred }) =
-        try e.compile_items(tight,oath.core.MAX_MODULE_NODES) else { assert false; return }
+    let .Err(Diagnostic { code, declaration, budget, assumptions, conversion_site, expected, inferred, .. }) =
+        try e.compile_items(tight,oath.surface.MAX_MODULE_NODES) else { assert false; return }
     assert code == "limit" && declaration == "tight" && conversion_site == "goal"
     assert assumptions.len() == 1 && expected == "Nat" && inferred == "Nat"
     let .Some(b) = budget else { assert false; return }
     assert b.cause == "fuel" && b.fuel_remaining == 0 && b.arena_nodes_remaining > 0
     let tree = parse("theorem small -> Nat { 1 }",false)?
-    let full = Elab { k: oath.core.Kernel { sig: oath.core.signature() } }
+    let full = Elab { k: oath.surface.Kernel { sig: oath.surface.signature() } }
     let .Err(d) = try full.compile_items(tree,3) else { assert false; return }
     assert d.declaration == "small" && d.code == "limit"
     let .Some(cap) = d.budget else { assert false; return }

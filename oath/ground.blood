@@ -52,6 +52,8 @@ struct GroundTarget {
     capture_profile: str = ""
     artifact_sha256: str = ""
     leaves: Vec<GroundLeaf> = []
+    @std.Json(omit_empty: true)
+    stage: str = ""
     reason: str = ""
 }
 
@@ -61,17 +63,22 @@ struct TranslationReport {
     targets: Vec<GroundTarget> = []
 }
 
-fn GroundTarget.finish(mut row: GroundTarget, reason: str) {
-    row.status = if reason == "" { "VALIDATED" } else { "UNKNOWN" }
-    row.reason = reason.clone()
+fn GroundTarget.finish(mut row: GroundTarget, reason: str, stage: Option<GroundStage> = .None) {
+    row.status = if reason == "" && stage is .None { "VALIDATED" } else { "UNKNOWN" }
+    row.stage = if stage is .Some(s) { s.label() } else { "" }
+    row.reason = if row.stage != "" { "${row.stage}: $reason" } else { reason.clone() }
     for leaf in mut row.leaves {
         leaf.status = row.status.clone()
-        leaf.reason = reason.clone()
+        leaf.reason = row.reason.clone()
     }
 }
 
-fn ground_report(requests: Vec<GroundRequest>, reason: str) -> TranslationReport {
-    TranslationReport { targets: [GroundTarget { target: r.target.clone(), reason: reason.clone() } for r in requests] }
+fn ground_report(requests: Vec<GroundRequest>, reason: str = "", stage: GroundStage = .Translation) -> TranslationReport {
+    let report = TranslationReport { targets: [GroundTarget { target: r.target.clone() } for r in requests] }
+    if reason != "" {
+        for row in mut report.targets { row.finish(reason,.Some(stage)) }
+    }
+    report
 }
 
 fn TranslationReport.complete(mut report: TranslationReport) -> bool {
@@ -100,8 +107,8 @@ struct GroundFiles {
     files: Vec<OptFile> = []
 }
 
-fn ground_files(dir: str) -> GroundFiles needs { std.sys.Fs } fails { Problem } {
-    let bad = Problem { why: "expected a bounded ground replay directory: $dir" }
+fn ground_files(dir: str, stage: GroundStage) -> GroundFiles needs { std.sys.Fs } fails { Problem } {
+    let bad = ground_problem(stage,"expected a bounded ground replay directory: $dir")
     if !((std.sys.Fs.lstat(dir) ?? fail bad).kind is .Dir) { fail bad }
     let paths = std.sys.Fs.list(dir) ?? fail bad
     if paths.len() == 0 || paths.len() > 532 { fail bad }
@@ -112,7 +119,8 @@ fn ground_files(dir: str) -> GroundFiles needs { std.sys.Fs } fails { Problem } 
     for file in names {
         if !safe_snapshot_path(file) || file.contains("/") { fail bad }
         let path = "$dir/$file"
-        let raw = std.sys.Fs.read_regular_bounded_nofollow(path,left) ?? fail Problem { why: "cannot read ground input $path" }
+        let raw = std.sys.Fs.read_regular_bounded_nofollow(path,left) ??
+            fail ground_problem(ground_input_stage(file),"cannot read ground input $path")
         left -= raw.len()
         result.files.push(OptFile { name: file.clone(), bytes: raw.into_vec() })
     }
@@ -121,15 +129,15 @@ fn ground_files(dir: str) -> GroundFiles needs { std.sys.Fs } fails { Problem } 
 
 fn GroundFiles.get(g: GroundFiles, name: str) -> Vec<u8> fails { Problem } {
     for f in g.files { if f.name == name { return f.bytes.clone() } }
-    fail Problem { why: "missing ground input: $name" }
+    fail ground_problem(ground_input_stage(name),"missing ground input: $name")
 }
 
 fn GroundFiles.text(g: GroundFiles, name: str) -> str fails { Problem } {
-    std.bytes.to_str(g.get(name)?.view_of()) ?? fail Problem { why: "invalid ground input: $name" }
+    std.bytes.to_str(g.get(name)?.view_of()) ?? fail ground_problem(ground_input_stage(name),"invalid ground input: $name")
 }
 
 fn GroundFiles.confirm(g: GroundFiles, dir: str) needs { std.sys.Fs } fails { Problem } {
-    let bad = Problem { why: "changed ground input: $dir" }
+    let bad = ground_problem(.Digest,"changed ground input: $dir")
     if !((std.sys.Fs.lstat(dir) ?? fail bad).kind is .Dir) ||
        (std.sys.Fs.list(dir) ?? fail bad).len() != g.files.len() { fail bad }
     for f in g.files {
@@ -168,9 +176,9 @@ fn GroundRequest.open(req: GroundRequest, mut row: GroundTarget) -> GroundOffer
     needs { std.sys.Fs } fails { Problem }
 {
     let _ = translation_profile(req.target)?
-    let pin = ground_files(req.pin)?
+    let pin = ground_files(req.pin,.Subject)?
     let text = pin.text("selection")?
-    let bad = Problem { why: "invalid selection for ${req.target}" }
+    let bad = ground_problem(.Subject,"invalid selection for ${req.target}")
     if text.len > 16384 || !text.ends_with("\n") { fail bad }
     let h = text.split("\n")
     if (h.pop() ?? fail bad) != "" { fail bad }
@@ -201,20 +209,21 @@ fn GroundRequest.open(req: GroundRequest, mut row: GroundTarget) -> GroundOffer
         original_sha256: sha(pin.get("original.bir")?.view_of()), candidate_sha256: sha(pin.get("edited.bir")?.view_of()),
         release_sha256: sha(pin.get("release.bir")?.view_of()), optimized_sha256: sha(pin.get("optimized.bir")?.view_of()),
         edits: std.text.count(pin.text("batch")?,"\n") }]
-    let delivery = ground_files(req.bundle)?
+    let delivery = ground_files(req.bundle,.Witness)?
     GroundOffer { request: req.clone(), pin, delivery, header: h, function, symbol, mode, route, key: doc, artifact }
 }
 
 fn ground_checker(image: Option<str>) -> str needs { std.sys.Env, std.sys.Fs } fails { Problem } {
-    let missing = Problem { why: "independent checker oath-replay unavailable" }
+    let missing = ground_problem(.Checker,"independent checker bloath-e2ev unavailable")
     // An explicit choice is binding, even when it is empty or unusable.
     if std.sys.Env.var("OATH_REPLAY") is .Some(program) {
         return std.sys.which(program,.BinaryOnly) ?? fail missing
     }
-    if image is .Some(path) && (try std.path.parent_in(std.path.host_flavor(),path)) is .Ok(parent) &&
-       std.sys.which("$parent/oath-replay",.BinaryOnly) is .Some(sibling) {
-        return sibling
+    if image is .Some(path) && (try std.path.parent_in(std.path.host_flavor(),path)) is .Ok(parent) {
+        if std.sys.which("$parent/bloath-e2ev",.BinaryOnly) is .Some(sibling) { return sibling }
+        if std.sys.which("$parent/oath-replay",.BinaryOnly) is .Some(sibling) { return sibling }
     }
+    if std.sys.which("bloath-e2ev",.BinaryOnly) is .Some(found) { return found }
     std.sys.which("oath-replay",.BinaryOnly) ?? fail missing
 }
 
@@ -222,28 +231,23 @@ fn GroundOffer.replay(g: GroundOffer, dir: str, cached: bool)
     needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem }
 {
     let exe = ground_checker(blood.drive_core.self_image_path())?
+    g.check_delivery()?
     let profile = if g.request.target == GROUND_WEB { "wasm-ground" } else { "native-ground" }
     let pin = "$dir/pin"
     let bundle = "$dir/bundle"
-    publish_opt(pin,g.pin.files)?
-    publish_opt(bundle,g.delivery.files)?
+    try {
+        publish_opt(pin,g.pin.files)?
+        publish_opt(bundle,g.delivery.files)?
+    } catch { Problem { why } => fail ground_problem(.Checker,why) }
     let cmd = std.sys.command(exe)
     cmd.args = ["--$profile",pin.clone(),bundle.clone()]
     if cached { cmd.args.push("--cached") }
     cmd.timeout_ns = 120000000000
-    let out = std.sys.Process.run_status(cmd) ?? fail Problem { why: "cannot run oath-replay --$profile" }
+    let out = std.sys.Process.run_status(cmd) ?? fail ground_problem(.Checker,"cannot run bloath-e2ev --$profile")
     let mode = if cached { "cached" } else { "fresh" }
     let expected = "CHECKED $profile ${g.symbol} ${g.route} $mode\n"
     if !(out.status is .Code { code: 0 }) || out.stdout != expected || out.stderr != "" {
-        let why = if out.stderr.starts_with("REJECTED ($profile): ") && out.stderr.len <= 1024 {
-            out.stderr.trim()
-        } else { "oath-replay --$profile failed or returned an unexpected response" }
-        fail Problem { why }
-    }
-    // The checker compares decoded public inputs. Also require exact file
-    // equality, including bytes such as the spellings of the batch sites.
-    for f in g.pin.files {
-        if f.bytes != g.delivery.get(f.name)? { fail Problem { why: "different delivered ${f.name}" } }
+        fail checker_rejection(profile,out.stderr)
     }
     g.pin.confirm(pin)?
     g.delivery.confirm(bundle)?

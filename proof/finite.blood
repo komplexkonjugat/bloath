@@ -15,13 +15,13 @@ fn finite_bounds(at: Position, lo: u64, hi: u64, shift: u64) -> FiniteRange fail
     FiniteRange { lo, hi, shift, first, end, batch: std.num.max(4,(end-first+15)/16) }
 }
 
-fn finite_range(goals: oath.core.Module, base: Option<oath.core.Segment>, loops: Option<oath.core.Segment>,
+fn finite_range(goals: oath.surface.Module, base: Option<oath.surface.Segment>, loops: Option<oath.surface.Segment>,
                 shift: u64) -> FiniteRange fails { Diagnostic } {
     let bad = problem(Position {},"goal","expected one linked EqualRuns goal over a literal interval")
     let a = base ?? fail bad
     let b = loops ?? fail bad
     if goals.entries.len() != 1 || goals.entries[0].name != "entry" { fail bad }
-    let e = Elab { k: oath.core.Kernel { sig: oath.core.signature() }, owner: "machine" }
+    let e = Elab { k: oath.surface.Kernel { sig: oath.surface.signature() }, owner: "machine" }
     for d in a.spec.entries { e.install(d) ?? fail bad }
     e.machine("machine")?
     e.owner = "loops"
@@ -65,7 +65,7 @@ fn FiniteRange.modules(r: FiniteRange, mut modules: Vec<Imports>, mut parts: Vec
 // Expose the checked operator slots and shared scalar bindings. Replacing
 // a binding here cannot justify a result: the final theorem must convert
 // against the original goal (including all tests and checked operations).
-priv fn Elab.finite_body(mut e: Elab, run: u32, depth: u64) -> u32 fails { Diagnostic, oath.core.Refusal } {
+priv fn Elab.finite_body(mut e: Elab, run: u32, depth: u64) -> u32 fails { Diagnostic, oath.surface.Refusal } {
     e.walk(depth)?
     let .App { callee, argument } = e.k.at(run) else { return run }
     let q = e.bv_operator(run)?
@@ -79,8 +79,8 @@ priv fn Elab.finite_body(mut e: Elab, run: u32, depth: u64) -> u32 fails { Diagn
     e.call(f,a)?
 }
 
-priv fn Elab.predicate(mut e: Elab, goal: oath.core.Terms, r: FiniteRange) -> Typed
-    fails { Diagnostic, oath.core.Refusal }
+priv fn Elab.predicate(mut e: Elab, goal: oath.surface.Terms, r: FiniteRange) -> Typed
+    fails { Diagnostic, oath.surface.Refusal }
 {
     let bad = problem(e.at,"goal","expected guarded straight-line runs")
     let .Pi { body, .. } = e.k.at(e.k.load(goal)?) else { fail bad }
@@ -109,11 +109,11 @@ priv fn Elab.predicate(mut e: Elab, goal: oath.core.Terms, r: FiniteRange) -> Ty
     Typed { term, ty: e.k.infer(term,0)? }
 }
 
-fn Elab.finite_predicate(mut e: Elab, goals: oath.core.Module, range: FiniteRange) fails { Diagnostic } {
+fn Elab.finite_predicate(mut e: Elab, goals: oath.surface.Module, range: FiniteRange) fails { Diagnostic } {
     let value = try { e.predicate(goals.entries[0].statement,range)? } catch {
-        oath.core.Refusal.Limit => fail e.exhausted(e.at,"finite predicate limit exceeded")
-        oath.core.Refusal.Malformed | oath.core.Refusal.Unbound | oath.core.Refusal.ExpectedType |
-        oath.core.Refusal.ExpectedFunction | oath.core.Refusal.TypeMismatch =>
+        oath.surface.Refusal.Limit => fail e.exhausted(e.at,"finite predicate limit exceeded")
+        oath.surface.Refusal.Malformed | oath.surface.Refusal.Unbound | oath.surface.Refusal.ExpectedType |
+        oath.surface.Refusal.ExpectedFunction | oath.surface.Refusal.TypeMismatch =>
             fail problem(e.at,"goal","invalid finite predicate")
         _ => ?
     }
@@ -131,11 +131,11 @@ priv fn Recipe.rows(mut d: Recipe, r: FiniteRange, p: u32, lo: u64, hi: u64) -> 
     d.use("normalize.split_interval",[l,h,d.literal(m)?,p,d.rows(r,p,lo,m)?,d.rows(r,p,m,hi)?])?
 }
 
-fn Elab.finite_runs(mut e: Elab, r: FiniteRange) -> Typed fails { Diagnostic, oath.core.Refusal } {
+fn Elab.finite_runs(mut e: Elab, r: FiniteRange) -> Typed fails { Diagnostic, oath.surface.Refusal } {
     if e.locals.len() != 2 { fail problem(e.at,"goal","expected the input and interval hypothesis") }
     let x = e.k.emit(.Var(1))?
     let h = e.k.emit(.Var(0))?
-    let d = Recipe { at: e.at, limit: oath.core.MAX_NODES }
+    let d = Recipe { at: e.at, limit: oath.surface.MAX_NODES }
     let (b,power) = d.radix(r.shift,false)?
     let k = d.literal(r.shift)?
     let a = d.literal(r.first)?
@@ -155,7 +155,7 @@ fn Elab.finite_runs(mut e: Elab, r: FiniteRange) -> Typed fails { Diagnostic, oa
     let index = e.k.emit(.Lam { domain: e.lift(low,0)?, body: e.lift(high,1)? })?
     let left = e.builtin(.First,[low,index,bounds])?
     let right = e.builtin(.Second,[low,index,bounds])?
-    let book = Recipe { at: e.at, limit: oath.core.MAX_NODES }
+    let book = Recipe { at: e.at, limit: oath.surface.MAX_NODES }
     let p = book.use("rows0.cases_on",[])?
     let table = book.rows(r,p,r.first,r.end)?
     let t = e.recipe_term(book,table)?

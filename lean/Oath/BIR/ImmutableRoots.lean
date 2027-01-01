@@ -26,36 +26,36 @@ def Total.validate (r : Request) (bytes : List Nat) (g : Graph) :=
 end Generic.Immutable
 
 theorem checked_immutable {c : Immutable.Spec} (spec : c.Interprets s)
-    (ok : checkGraph fuel g = true) (accepted : c.validate req bytes g = true) :
+    (ok : GraphDerivable g) (accepted : c.validate req bytes g = true) :
     ∃ p, Immutable.decode bytes = some p ∧ c.Adequate req s p := by
-  obtain ⟨_,_,_,_,d⟩ := checkGraph_sound _ _ ok
+  obtain ⟨_,_,E,_,d⟩ := ok
   exact c.adequate (checked_interface d) spec accepted
 
 theorem checked_immutable_pair {c : Immutable.Spec} (spec : c.Interprets s)
-    (ok : checkGraph fuel g = true) (accepted : c.validateSwap a b left right g = true) :
+    (ok : GraphDerivable g) (accepted : c.validateSwap a b left right g = true) :
     ∃ p q, Immutable.decode left = some p ∧ Immutable.decode right = some q ∧ c.Swap a b s p q := by
-  obtain ⟨_,_,_,_,d⟩ := checkGraph_sound _ _ ok
+  obtain ⟨_,_,E,_,d⟩ := ok
   exact c.substitution (checked_interface d) spec accepted
 
-theorem checked_immutable_total (ok : checkGraph fuel g = true)
+theorem checked_immutable_total (ok : GraphDerivable g)
     (accepted : Immutable.Total.validate r bytes g = true) :
     ∃ p, Immutable.decode bytes = some p ∧ Immutable.Total.Adequate r p := by
-  obtain ⟨_,_,_,_,d⟩ := checkGraph_sound _ _ ok
+  obtain ⟨_,_,E,_,d⟩ := ok
   exact Immutable.Total.adequate (checked_interface d) accepted
 
 theorem checked_immutable_counter {c : Immutable.Spec} {failure : Failure}
-    (spec : c.Interprets s) (ok : checkGraph fuel g = true)
+    (spec : c.Interprets s) (ok : GraphDerivable g)
     (accepted : c.validateCounter req failure bytes g steps = true) :
     (∃ p e, Immutable.decode bytes = some p ∧ s.safe req.witness = true ∧
       Generic.Execution p.code (Immutable.start req.witness) e ∧
       Immutable.outcome e = some failure.outcome ∧
       ∀ n, s.post req.witness n → failure.outcome ≠ .normal n) ∧
-    ∀ r k candidate, checkGraph k candidate = true → c.validate r bytes candidate = false := by
-  obtain ⟨_,_,_,_,d⟩ := checkGraph_sound _ _ ok
+    ∀ r candidate, GraphDerivable candidate → c.validate r bytes candidate = false := by
+  obtain ⟨_,_,E,_,d⟩ := ok
   obtain ⟨bad,reject⟩ := c.refutes spec (checked_interface d) accepted
   refine ⟨bad,?_⟩
-  intro r k candidate valid
-  obtain ⟨_,_,_,_,h⟩ := checkGraph_sound _ _ valid
+  intro r candidate valid
+  obtain ⟨_,_,F,_,h⟩ := valid
   exact reject r candidate _ _ (checked_interface h)
 
 end Oath.BIR

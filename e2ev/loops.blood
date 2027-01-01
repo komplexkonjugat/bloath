@@ -1,0 +1,186 @@
+/// Inductive translation rules. Compare one transition at a time instead
+/// of enumerating loop iterations. The source reader below substitutes
+/// local definitions, retaining every non-total operation, memory effect,
+/// observable exit and CFG successor. Terms have a bounded, unambiguous
+/// grammar; no text from an identifier or a sidecar enters a term.
+namespace e2ev
+
+priv struct Transition {
+    regs: Vec<str>, slots: Vec<str>, effects: Vec<str>
+}
+
+priv fn term(g: Dag, values: [str], k: u64) -> str fails { Refusal } {
+    if k >= values.len || values[k] == "" { fail stop(g, "undefined transition operand") }
+    values[k].clone()
+}
+
+priv fn substitute(mut g: Dag, s: Subject, mut t: Transition, i: Row) fails { Refusal } {
+    g.at = i.at
+    g.op = i.op
+    if i.op == 35 {
+        let value = term(g, t.regs, i.x)?
+        if i.projection == 2 {
+            let index = term(g, t.regs, i.y)?
+            let base = term(g, t.slots, i.dst)?
+            t.effects.push("$base[$index]=$value")
+            t.slots[i.dst] = ""
+        } else {
+            if i.projection != 0 { fail stop(g, "nonlocal assignment") }
+            t.effects.push("${i.dst}=$value")
+            t.slots[i.dst] = move value
+        }
+        return
+    }
+    if t.regs[i.dst] != "" { fail stop(g, "duplicate transition definition") }
+    let ty = s.regs[i.dst]
+    let value = ""
+    if i.op == 0 {
+        value = if ty == 0 { "unit" } else if ty == I64 { "i${i.x}" } else { "u$ty:${i.x}" }
+    } else if i.op == 3 { value = term(g, t.regs, i.x)? }
+    else if i.op is 34 | 37 {
+        value = term(g, t.slots, i.x)?
+        if i.projection == 2 {
+            let index = term(g, t.regs, i.y)?
+            value = "$value[$index]"
+            t.effects.push(value.clone())
+        } else if i.projection != 0 { fail stop(g, "foreign projection") }
+        if i.op == 37 {
+            t.effects.push("take${i.x}")
+            t.slots[i.x] = ""
+        }
+    } else if i.op == 26 {
+        let init = term(g, t.regs, i.x)?
+        value = "repeat($init,${i.y})"
+    } else if i.op == 6 {
+        let src = term(g, t.regs, i.x)?
+        value = match i.tag {
+            1 if ty == I64 => "i64($src)",
+            9 if ty == 64 => "u64($src)",
+            2 if ty == 8 => "byte($src)",
+            _ => fail stop(g, "transition cast")
+        }
+    } else if i.op == 5 {
+        let a = term(g, t.regs, i.x)?
+        let b = term(g, t.regs, i.y)?
+        let sign = match i.tag {
+            0 | 27 => "+", 1 => "-", 2 | 29 => "*", 9 => "&", 10 => "|",
+            21 => "==", 23 => "<", 24 => "<=", 30 => "/", 31 => "%", 32 => "<<",
+            _ => fail stop(g, "transition arithmetic")
+        }
+        value = "($a$sign$b)"
+        // All arithmetic requires a matching machine guard or a range
+        // proof, including checked operations removed during optimization.
+        if i.tag <= 2 || i.tag >= 27 { t.effects.push(value.clone()) }
+    } else { fail stop(g, "unsupported transition") }
+    if value.len() > 512 { fail stop(g, "transition term limit") }
+    t.regs[i.dst] = move value
+}
+
+priv fn transition(mut g: Dag, s: Subject, pc: u64, slots: [str], expected: [str],
+                   exit: u64, result: str, yes: u64, no: u64) fails { Refusal } {
+    let b = s.blocks[pc]
+    let t = Transition { slots: slots.to_vec(), regs: Vec.filled(s.regs.len(), ""), effects: [] }
+    // The byte initializer dominates the allocation across the length
+    // assertion. No other nonlocal register is available at a cut point.
+    if s.extent > 0 && pc == 20 {
+        let fill = s.blocks[5].rows[1]
+        if fill.op != 0 || fill.x != 0 || s.regs[fill.dst] != 8 { fail stop(g, "array initializer") }
+        t.regs[fill.dst] = "u8:0"
+    }
+    for row in b.rows { substitute(mut g, s, mut t, row)? }
+    g.at = b.at
+    g.op = b.exit
+    if b.exit != exit || b.yes != yes || b.no != no || t.effects.len() != expected.len {
+        fail stop(g, "transition effects or successors")
+    }
+    for j in 0..expected.len {
+        if t.effects[j] != expected[j] { fail stop(g, "transition effect") }
+    }
+    if exit is 1 | 3 {
+        if term(g, t.regs, b.reg)? != result { fail stop(g, "transition result or guard") }
+    } else if exit == 4 && b.reg != (if pc == 22 { 3u64 } else { 4u64 }) {
+        fail stop(g, "unexpected contract failure")
+    }
+}
+
+// For checked (x+k)^2 - x^2, equality of the final polynomial would
+// lose the intermediate overflow exits. Compare the ordered operations.
+priv fn square_difference(mut g: Dag, s: Subject) -> u64 fails { Refusal } {
+    if s.input != I64 || s.output != I64 || s.slots != [I64,I64] || s.blocks.len() != 1 ||
+        s.blocks[0].rows.len() != 11 { fail stop(g, "checked signed shape") }
+    let k = s.blocks[0].rows[0].x
+    if k == 0 || k > 127 { fail stop(g, "positive signed increment") }
+    for i in s.blocks[0].rows {
+        if i.op == 5 && i.tag > 2 { fail stop(g, "expected checked arithmetic") }
+    }
+    let sum = "(x+i$k)"
+    let square = "($sum*$sum)"
+    let out = "($square-(x*x))"
+    transition(mut g, s, 0, ["x",""], [sum.clone(),"1=$sum",square,"(x*x)",out.clone()], 3, out, 0, 0)?
+    k
+}
+
+@derive(Copy)
+priv struct PackedLoop { limit: u64, size: u64, frame: u64 }
+
+// Cut points are immediately before the outer test, inner test and
+// latch. At each test n is fixed and A, count, p and (inside) m agree.
+// 3 <= p <= n+2, p odd; m starts at p*p and advances by 2*p, also odd.
+// Thus a taken iteration has cursor <= (limit-1)|1. For a multiple of
+// 16 the last accessible byte is (limit-1)/16, not limit/16.
+priv fn packed_loop(mut g: Dag, s: Subject) -> PackedLoop fails { Refusal } {
+    if s.input != 32 || s.output != I64 || s.slots != [32u64,ARRAY,I64,I64,I64,0,0,0,0] ||
+        s.extent == 0 || s.blocks.len() != 23 || s.blocks[0].rows.len() != 3 ||
+        s.blocks[5].rows.len() != 5 { fail stop(g, "packed loop shape") }
+    let limit = s.blocks[0].rows[0].x
+    let size = s.extent
+    let max = mask(63)
+    if limit < 3 || limit > mask(32) || ((limit-1) | 1) / 16 >= size ||
+        limit > max / limit || limit > max / 3 { fail stop(g, "packed loop range") }
+    // Also count <= 1 + (n-1)/2, p+2 <= n+2, m+2*p <= 3*n.
+    // Neither checked nor optimized additions or multiplies can wrap.
+    let initial: Vec<str> = ["n","","","","","","","",""]
+    let state: Vec<str> = ["n","A","c","p","m","","","",""]
+    transition(mut g, s, 0, initial, [], 1, "(n<=u32:$limit)", 1,21)?
+    transition(mut g, s, 21, initial, [], 4, "", 0,0)?
+    transition(mut g, s, 1, initial, [], 1, "(n<u32:2)", 3,4)?
+    transition(mut g, s, 3, initial, [], 3, "i0", 0,0)?
+    transition(mut g, s, 4, initial, [], 0, "", 2,0)?
+    transition(mut g, s, 2, initial, ["5=unit"], 0, "", 5,0)?
+    initial[5] = "unit"
+    if s.blocks[5].exit == 0 {
+        // The Wasm release pass folds the tautological size check.
+        transition(mut g, s, 5, initial, ["take5"], 0, "", 20,0)?
+    } else {
+        transition(mut g, s, 5, initial, ["take5"], 1, "(u64:$size==u64:$size)", 20,22)?
+    }
+    initial[5] = ""
+    transition(mut g, s, 22, initial, [], 4, "", 0,0)?
+    transition(mut g, s, 20, initial, ["1=repeat(u8:0,$size)","2=i1","3=i3"], 0, "", 6,0)?
+    transition(mut g, s, 6, state, [], 1, "(p<=i64(n))", 8,9)?
+    transition(mut g, s, 9, state, [], 0, "", 7,0)?
+    transition(mut g, s, 7, state, ["8=unit"], 0, "", 19,0)?
+    state[8] = "unit"
+    transition(mut g, s, 19, state, ["take8"], 3, "c", 0,0)?
+    state[8] = ""
+    let bit = "(u8:1<<byte(((u64(p)/u64:2)%u64:8)))"
+    let byte_at = "A[(u64(p)/u64:16)]"
+    transition(mut g, s, 8, state, ["(u64(p)/u64:16)","(u64(p)/u64:2)","((u64(p)/u64:2)%u64:8)",
+        bit.clone(),byte_at.clone()], 1, "(($byte_at&$bit)==u8:0)", 11,12)?
+    transition(mut g, s, 12, state, [], 0, "", 10,0)?
+    transition(mut g, s, 10, state, ["7=unit"], 0, "", 18,0)?
+    transition(mut g, s, 11, state, ["(c+i1)","2=(c+i1)","(p*p)","4=(p*p)"], 0, "", 13,0)?
+    transition(mut g, s, 13, state, [], 1, "(m<=i64(n))", 15,16)?
+    transition(mut g, s, 16, state, [], 0, "", 14,0)?
+    transition(mut g, s, 14, state, ["6=unit"], 0, "", 17,0)?
+    state[6] = "unit"
+    transition(mut g, s, 17, state, ["take6","7=unit"], 0, "", 18,0)?
+    state[6] = ""
+    let j = "(u64(m)/u64:16)"
+    let mask_bit = "(u8:1<<byte(((u64(m)/u64:2)%u64:8)))"
+    transition(mut g, s, 15, state, [j.clone(),j.clone(),"(u64(m)/u64:2)","((u64(m)/u64:2)%u64:8)",mask_bit.clone(),
+        "A[$j]","A[$j]=(A[$j]|$mask_bit)","(i2*p)","(m+(i2*p))","4=(m+(i2*p))"], 0, "", 13,0)?
+    state[7] = "unit"
+    transition(mut g, s, 18, state, ["take7","(p+i2)","3=(p+i2)"], 0, "", 6,0)?
+    PackedLoop { limit, size, frame: (size + 15) / 16 * 16 }
+}

@@ -87,22 +87,23 @@ theorem view_read {c : Spec} (h : Derives [] m ps E) (ok : accepts m u (viewRole
   simp only [accepts,viewRoles,List.all_cons,List.all_nil,Bool.and_true,Bool.and_eq_true] at ok
   obtain ⟨_,d,l,e,r⟩ := ok
   let D := interpretation E
-  have point (xs : Inputs) : ∃ y : Bool × Nat × Bool × Nat, xs.map Arg.ty = c.params →
+  let v := h.valid .start
+  let point (xs : Inputs) : {y : Bool × Nat × Bool × Nat // xs.map Arg.ty = c.params →
       Truth D (applied (glob c.domain) xs) y.1 ∧ Denotes D (applied (glob c.limit) xs) y.2.1 ∧
-      Truth D (applied (glob c.condition) xs) y.2.2.1 ∧ Denotes D (applied (glob c.reference) xs) y.2.2.2 := by
-    by_cases ty : xs.map Arg.ty = c.params
-    · have atRole {i A} (rule : role m u i (quantify c.params A) = true) (cl : Closed A) :=
+      Truth D (applied (glob c.condition) xs) y.2.2.1 ∧ Denotes D (applied (glob c.reference) xs) y.2.2.2} := by
+    if ty : xs.map Arg.ty = c.params then
+      have atRole {i A} (rule : role m u i (quantify c.params A) = true) (cl : Closed A) :=
         applied_has (D := D) (f := glob i) xs cl (by rw [ty]; exact has_role h rule)
-      obtain ⟨b,hb⟩ := canonical_bit (atRole d (fun _ => rfl)).bit
-      obtain ⟨n,hn⟩ := canonical_number (atRole l (fun _ => rfl)).number
-      obtain ⟨q,hq⟩ := canonical_bit (atRole e (fun _ => rfl)).bit
-      obtain ⟨x,hx⟩ := canonical_number (atRole r (fun _ => rfl)).number
+      obtain ⟨b,hb⟩ := Development.truth v (atRole d (fun _ => rfl)).bit
+      obtain ⟨n,hn⟩ := Development.value v (atRole l (fun _ => rfl)).number
+      obtain ⟨q,hq⟩ := Development.truth v (atRole e (fun _ => rfl)).bit
+      obtain ⟨x,hx⟩ := Development.value v (atRole r (fun _ => rfl)).number
       exact ⟨(b,n,q,x),fun _ => ⟨hb,hn,hq,hx⟩⟩
-    · exact ⟨default,fun h => False.elim (ty h)⟩
-  let y xs := Classical.choose (point xs)
+    else exact ⟨default,fun h => False.elim (ty h)⟩
+  let y xs := (point xs).val
   refine ⟨⟨fun xs => (y xs).1,fun xs => (y xs).2.1,fun xs => (y xs).2.2.1,fun xs => (y xs).2.2.2⟩,?_⟩
   intro F model xs ty
-  obtain ⟨a,b,q,z⟩ := Classical.choose_spec (point xs) ty
+  obtain ⟨a,b,q,z⟩ := (point xs).property ty
   have use {i t} (ok : role m u i t = true) : Uses u (applied (glob i) xs) :=
     applied_uses xs (Bool.and_eq_true_iff.mp ok).1
   exact ⟨model.transport (use d) (uses_bit _ _) a,model.transport (use l) (uses_number _ _) b,
@@ -119,7 +120,7 @@ def enrich (m : Module) (u : Mask) (c : Spec) : Spec :=
 
 theorem enrich_pinned (c : Spec) (m : Module) (u : Mask) :
     (enrich m u c).pinned m = c.pinned m := by
-  have all : (extra m u).all (fun d => decide (definitionAt m d.1 = some d.2)) = true := by
+  have all : (extra m u).all (fun d => decide (Generic.bodyAt m d.1 = some d.2)) = true := by
     apply List.all_eq_true.mpr
     intro x hx
     obtain ⟨i,_,get⟩ := List.mem_filterMap.mp hx
@@ -127,7 +128,7 @@ theorem enrich_pinned (c : Spec) (m : Module) (u : Mask) :
     · obtain ⟨b,eq,rfl⟩ := Option.map_eq_some_iff.mp get
       exact decide_eq_true eq
     · contradiction
-  simp only [Spec.pinned,enrich,List.all_append,bodyAt_eq,all,Bool.and_true]
+  simp only [Spec.pinned,enrich,List.all_append,all,Bool.and_true]
 
 theorem synthesize {c : Spec} (h : Derives [] m ps E) (ok : accepts m u (viewRoles c) = true) :
     ∃ s, View (definitionAt m) c s ∧ (enrich m u c).Interprets s := by
@@ -154,11 +155,11 @@ theorem synthesize {c : Spec} (h : Derives [] m ps E) (ok : accepts m u (viewRol
 private theorem forget {c : Spec} (a : (enrich m u c).Adequate req s p) :
     c.Adequate req s p := ⟨a.signature,a.point,a.admitted⟩
 
-theorem view {c : Spec} (ok : checkGraph fuel g = true) (selected : viewReady g roles c = true)
+theorem view {c : Spec} (ok : GraphDerivable g) (selected : viewReady g roles c = true)
     (accepted : c.validate req bytes g = true) :
     ∃ p s, Generic.Immutable.decode bytes = some p ∧ View (definitionAt (Graph.statements g)) c s ∧
       c.Adequate req s p := by
-  obtain ⟨_,_,_,_,h⟩ := checkGraph_sound _ _ ok
+  have ⟨_,_,E,_,h⟩ := ok
   obtain ⟨s,read,spec⟩ := synthesize (c := c) h (Bool.and_eq_true_iff.mp selected).2
   have valid : (enrich (Graph.statements g) (hull (Graph.statements g) (viewRoles c)) c).validate
       req bytes g = true := by
@@ -168,11 +169,11 @@ theorem view {c : Spec} (ok : checkGraph fuel g = true) (selected : viewReady g 
   obtain ⟨p,dec,a⟩ := checked_immutable spec ok valid
   exact ⟨p,s,dec,read,forget a⟩
 
-theorem viewPair {c : Spec} (ok : checkGraph fuel g = true) (selected : viewReady g roles c = true)
+theorem viewPair {c : Spec} (ok : GraphDerivable g) (selected : viewReady g roles c = true)
     (accepted : c.validateSwap a b left right g = true) :
     ∃ p q s, Generic.Immutable.decode left = some p ∧ Generic.Immutable.decode right = some q ∧
       View (definitionAt (Graph.statements g)) c s ∧ c.Swap a b s p q := by
-  obtain ⟨_,_,_,_,h⟩ := checkGraph_sound _ _ ok
+  have ⟨_,_,E,_,h⟩ := ok
   obtain ⟨s,read,spec⟩ := synthesize (c := c) h (Bool.and_eq_true_iff.mp selected).2
   have valid : (enrich (Graph.statements g) (hull (Graph.statements g) (viewRoles c)) c).validateSwap
       a b left right g = true := by

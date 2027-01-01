@@ -1,0 +1,289 @@
+namespace oath_kernel
+
+// Read-only source fragment. All offsets are byte offsets. The ticket is
+// looked up in the live object on every access, including a repeated read.
+pub struct ByteObject {
+    pub id: u64
+    pub generation: u64
+    pub ticket: u64
+    pub live: bool
+    pub bytes: Vec<u8>
+}
+
+@derive(Copy, Eq)
+pub struct ByteView {
+    pub origin: u64
+    pub generation: u64
+    pub ticket: u64
+    pub start: u64
+    pub len: u64
+    pub stride: u64 = 1
+}
+
+/// Evaluate the first comparison before the subtraction, even at width 0.
+pub fn window(len: u64, cursor: u64, width: u64) -> bool {
+    cursor <= len && width <= len-cursor
+}
+
+pub fn ByteView.ready(v: ByteView, obj: ByteObject) -> bool {
+    obj.live && v.ticket != 0 && v.ticket == obj.ticket && v.origin == obj.id &&
+        v.generation == obj.generation && v.stride == 1 && window(obj.bytes.len(),v.start,v.len)
+}
+
+pub fn ByteView.read_at(v: ByteView, obj: ByteObject, index: u64) -> Option<u8> {
+    if !v.ready(obj) || index >= v.len { return .None }
+    .Some(obj.bytes[v.start+index])
+}
+
+/// Consume a prefix of a guarded window. Check both subtractions on
+/// their own true edges. An empty span still needs a valid start.
+pub fn ByteView.remaining(v: ByteView, obj: ByteObject, cursor: u64, look: u64, used: u64)
+    -> Option<ByteView>
+{
+    if !v.ready(obj) || !window(v.len,cursor,look) || used > look { return .None }
+    let tail = v
+    tail.start = v.start+cursor+used
+    tail.len = look-used
+    .Some(tail)
+}
+
+@derive(Copy, Eq)
+pub enum ByteOrder { Little, Big }
+
+pub fn ByteView.load_pair(v: ByteView, obj: ByteObject, cursor: u64, order: ByteOrder,
+                          alignment: u64 = 1) -> Option<u16> {
+    if alignment != 1 { return .None }
+    let pair = v.remaining(obj,cursor,2,0) ?? return .None
+    let a = pair.read_at(obj,0) ?? return .None
+    let b = pair.read_at(obj,1) ?? return .None
+    if order == .Little { .Some(a.to_u16()+256*b.to_u16()) }
+    else { .Some(b.to_u16()+256*a.to_u16()) }
+}
+
+/// The outer option denotes successful decoding. There is no payload
+/// storage in the None arm of the nominal std.Option<u8>.
+pub fn decode_option_byte(tagged: [u8]) -> Option<Option<u8>> {
+    if tagged.len == 1 && tagged[0] == 0 { return .Some(.None) }
+    if tagged.len == 2 && tagged[0] == 1 { return .Some(.Some(tagged[1])) }
+    .None
+}
+
+pub fn active_byte(tagged: [u8]) -> Option<u8> {
+    decode_option_byte(tagged) ?? return .None
+}
+
+// Nominal nested fields survive as immutable values. No destruction or
+// ownership transfer is licensed by a projection.
+@derive(Eq)
+pub enum ReadField { Text(str), Flag(bool), Count(u64), Check(Vec<u8>), Checks(Vec<Vec<u8>>) }
+@derive(Eq)
+pub struct ReadRecord { pub nominal: str, pub fields: Vec<ReadField> }
+
+pub fn ReadRecord.count_at(r: ReadRecord, i: u64) -> Option<u64> {
+    if i >= r.fields.len() { return .None }
+    match r.fields[i] { .Count(n) => .Some(n), _ => .None }
+}
+
+@derive(Eq)
+pub struct Change { pub field: u64, pub value: ReadField }
+@derive(Copy, Eq)
+pub enum FrameFact { Base, Changed(u64) }
+
+priv fn kind(x: ReadField) -> u8 {
+    match x { .Text(_) => 0, .Flag(_) => 1, .Count(_) => 2, .Check(_) => 3, .Checks(_) => 4 }
+}
+
+/// Both sparse reconstructions extend the *same* immutable record.
+/// One base fact and one equality per distinct changed coordinate.
+pub fn frame_facts(base: ReadRecord, left: Vec<Change>, right: Vec<Change>) -> Option<Vec<FrameFact>> {
+    if left.len() != right.len() || left.len() > base.fields.len() { return .None }
+    let facts: Vec<FrameFact> = [.Base]
+    for i in 0..left.len() {
+        let k = left[i].field
+        if k >= base.fields.len() || (i != 0 && left[i-1].field >= k) || left[i] != right[i] ||
+            kind(base.fields[k]) != kind(left[i].value) { return .None }
+        facts.push(.Changed(k))
+    }
+    .Some(move facts)
+}
+
+/// One already established value equality per changed field. The fact
+/// number is local to this frame, in the same antecedent as the base.
+@derive(Copy)
+pub struct FieldPort { pub field: u64, pub lhs: u16, pub rhs: u16, pub fact: u16 }
+pub struct FrameExtension { pub nodes: Vec<Descriptor>, pub facts: Vec<WireRow> }
+
+/// Append a common base and a right-associated product of changed values.
+/// The returned rows precede the request and answer respectively. They
+/// carry no authority until replay of the entire frame, including ports.
+pub fn frame_extension(domain: u16, base: u16, nodes: u64, facts: u64,
+                       keys: Vec<FrameFact>, ports: Vec<FieldPort>) -> Option<FrameExtension> {
+    let k = ports.len()
+    if k > CAP || nodes > CAP || facts > CAP || nodes+facts+4*k+4 > CAP ||
+        base.to_u64() >= nodes || domain.to_u64() >= nodes ||
+        keys.len() != k+1 || keys[0] != .Base { return .None }
+    let terms: Vec<Descriptor> = [Descriptor { row: WireRow { op: 9, a: base, b: base } }]
+    let log: Vec<WireRow> = [WireRow { op: 36, a: domain, b: nodes.to_u16() }]
+    let l = base
+    let r = base
+    for i in 0..k {
+        let j = k-1-i
+        let p = ports[j]
+        if keys[j+1] != .Changed(p.field) || (j > 0 && ports[j-1].field >= p.field) ||
+            p.lhs.to_u64() >= nodes || p.rhs.to_u64() >= nodes || p.fact.to_u64() >= facts {
+            return .None
+        }
+        let n = (nodes+terms.len()).to_u16()
+        terms.push(Descriptor { row: WireRow { op: 2, a: p.lhs, b: l } })
+        terms.push(Descriptor { row: WireRow { op: 2, a: p.rhs, b: r } })
+        l = n
+        r = n+1
+        terms.push(Descriptor { row: WireRow { op: 9, a: l, b: r } })
+        log.push(WireRow { op: 71, a: domain, b: n+2, c: p.fact, d: (facts+i).to_u16() })
+    }
+    .Some(FrameExtension { nodes: move terms, facts: move log })
+}
+
+@derive(Copy, Eq)
+pub enum ReadType { Bool, U8, U64, Bytes, Str, Report, OptionByte, OptionWord, U16, U32 }
+
+fn ReadType.code(t: ReadType) -> u8 {
+    match t {
+        .Bool => 0, .U8 => 1, .U64 => 2, .Bytes => 3, .Str => 4, .Report => 5,
+        .OptionByte => 6, .OptionWord => 7, .U16 => 8, .U32 => 9
+    }
+}
+
+pub struct Boundary {
+    pub inputs: Vec<ReadType>
+    pub result: ReadType
+    pub may_fail: bool = false
+}
+
+/// Inputs are constructed by the consumer. Numeric payloads use the
+/// declared width. A Report has its declaration order, including the
+/// opaque Check fields, even when only three counts affect the result.
+pub enum Argument {
+    Bool(bool), U8(u8), U16(u16), U32(u32), U64(u64)
+    Bytes(ByteObject,ByteView), Str(str), Report(ReadRecord)
+    OptionByte(Option<u8>), OptionWord(Option<u64>)
+}
+
+fn report_ok(r: ReadRecord) -> bool {
+    r.nominal == "checks.Report" && r.fields.len() == 9 &&
+        r.fields[0] is .Text && r.fields[1] is .Text && r.fields[2] is .Flag &&
+        r.fields[3] is .Count && r.fields[4] is .Count && r.fields[5] is .Count &&
+        r.fields[6] is .Check && r.fields[7] is .Check && r.fields[8] is .Checks
+}
+
+priv fn payload(mut out: Vec<u8>, v: Vec<u8>) {
+    out.push_u64_le(v.len())
+    out.append_copy(v)
+}
+
+priv fn Argument.write_arg(arg: Argument, mut out: Vec<u8>) -> Option<ReadType> {
+    match arg {
+        .Bool(b) => { out.push(if b { 1 } else { 0 }); .Some(.Bool) }
+        .U8(x) => { out.push(x); .Some(.U8) }
+        .U16(x) => { out.push_u16_le(x); .Some(.U16) }
+        .U32(x) => { out.push_u32_le(x); .Some(.U32) }
+        .U64(x) => { out.push_u64_le(x); .Some(.U64) }
+        .Bytes(o,v) => {
+            if !v.ready(o) { return .None }
+            for x in [v.origin,v.generation,v.ticket,v.start,v.len,v.stride] { out.push_u64_le(x) }
+            payload(mut out,o.bytes)
+            .Some(.Bytes)
+        }
+        .Str(s) => { payload(mut out,std.bytes.of_str(s)); .Some(.Str) }
+        .OptionByte(x) => {
+            if x is .Some(b) { out.push(1); out.push(b) } else { out.push(0) }
+            .Some(.OptionByte)
+        }
+        .OptionWord(x) => {
+            if x is .Some(n) { out.push(1); out.push_u64_le(n) } else { out.push(0) }
+            .Some(.OptionWord)
+        }
+        .Report(r) => {
+            if !report_ok(r) { return .None }
+            for f in r.fields {
+                match f {
+                    .Text(s) => payload(mut out,std.bytes.of_str(s))
+                    .Flag(b) => out.push(if b { 1 } else { 0 })
+                    .Count(n) => out.push_u64_le(n)
+                    .Check(c) => payload(mut out,c)
+                    .Checks(cs) => {
+                        out.push_u64_le(cs.len())
+                        for c in cs { payload(mut out,c) }
+                    }
+                }
+            }
+            .Some(.Report)
+        }
+    }
+}
+
+pub fn Boundary.capture(b: Boundary, args: Vec<Argument>) -> Option<Vec<u8>> {
+    if b.inputs.len() != args.len() || args.len() > 255 { return .None }
+    let data: Vec<u8> = []
+    for i in 0..args.len() {
+        let t = args[i].write_arg(mut data) ?? return .None
+        if t != b.inputs[i] || data.len() > BYTE_CAP { return .None }
+    }
+    .Some(move data)
+}
+
+@derive(Eq)
+pub enum Exit { Normal(Vec<u8>), Fail(Vec<u8>), Trap { kind: u8, site: u64 } }
+@derive(Eq)
+pub struct Committed {
+    pub exit: Exit
+    pub state: Vec<u8> = []
+    pub rights: Vec<u8> = []
+    pub events: Vec<u8> = []
+}
+
+priv fn ReadType.valid_result(t: ReadType, b: [u8]) -> bool {
+    match t {
+        .Bool => b.len == 1 && b[0] <= 1
+        .U8 => b.len == 1
+        .U16 => b.len == 2
+        .U32 => b.len == 4
+        .U64 => b.len == 8
+        .OptionByte => decode_option_byte(b).is_some()
+        .OptionWord => (b.len == 1 && b[0] == 0) || (b.len == 9 && b[0] == 1)
+        _ => false
+    }
+}
+
+pub fn Boundary.equivalent(b: Boundary, x: Committed, y: Committed) -> bool {
+    if x != y { return false }
+    match x.exit {
+        .Normal(v) => b.result.valid_result(v.view_of())
+        .Fail(_) => b.may_fail
+        .Trap { .. } => false
+    }
+}
+
+/// A normalized source comparison, with the exact two operation sequences
+/// in distinct roles. This is not a target ABI or a linked-program claim.
+pub fn Boundary.bind(b: Boundary, entry: str, reference: Vec<u8>, candidate: Vec<u8>,
+                     args: Vec<Argument>, before: Committed, after: Committed) -> Option<Subject> {
+    if !b.equivalent(before,after) || b.inputs.len() > 255 || entry.len == 0 ||
+        reference.len() == 0 || candidate.len() == 0 { return .None }
+    let witness = b.capture(args) ?? return .None
+    let spec: Vec<u8> = [66,68,82,89,1,b.inputs.len().to_u8()]
+    for t in b.inputs { spec.push(t.code()) }
+    let policy: Vec<u8> = [b.result.code(),if b.may_fail { 1 } else { 0 }]
+    let observed: Vec<u8> = []
+    match before.exit {
+        .Normal(v) => { observed.push(0); observed.append_copy(v) }
+        .Fail(v) => { observed.push(1); observed.append_copy(v) }
+        .Trap { .. } => return .None
+    }
+    .Some(Subject {
+        target: .SourceFragment, entry: std.bytes.of_str(entry),
+        linked: [move witness,move observed,before.state.clone(),before.rights.clone(),before.events.clone()],
+        original: reference.clone(), edits: [], candidate: candidate.clone(), released: candidate.clone(),
+        domain: move spec, observation: move policy, external_policy: [],
+    })
+}

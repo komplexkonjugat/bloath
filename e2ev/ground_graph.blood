@@ -1,0 +1,154 @@
+/// The consumer reconstructs the ordered pair of runs. A graph may share
+/// terms through let bindings (lambda applications); remove just those
+/// bindings before comparing the two trees. All globals stay opaque here.
+/// The kernel separately checks all declarations from the fixed signature.
+namespace e2ev
+
+struct Shapes {
+    ids: Map<oath.surface.Node,u32> = Map.new()
+    globals: Map<str,u32> = Map.new()
+}
+
+priv fn Shapes.intern(mut g: Shapes, n: oath.surface.Node) -> u32 {
+    if g.ids.get_cloned(n) is .Some(i) { return i }
+    let id = (g.ids.len()+1).to_u32()
+    g.ids.insert(n,id)
+    id
+}
+
+fn Shapes.app(mut g: Shapes, f: u32, x: u32) -> u32 {
+    g.intern(.App { callee: f, argument: x })
+}
+
+fn Shapes.call(mut g: Shapes, name: str, args: Vec<u32>) -> u32 {
+    let slot = g.globals.get_cloned(name) ?? std.u32.MAX
+    let f = g.intern(.Global(slot))
+    for arg in args { f = g.app(f,arg) }
+    f
+}
+
+fn Shapes.prim(mut g: Shapes, c: oath.surface.Primitive, args: Vec<u32> = []) -> u32 {
+    let f = g.intern(.Const(c))
+    for arg in args { f = g.app(f,arg) }
+    f
+}
+
+fn Shapes.lam(mut g: Shapes, domain: u32, body: u32) -> u32 { g.intern(.Lam { domain,body }) }
+fn Shapes.pi(mut g: Shapes, domain: u32, body: u32) -> u32 { g.intern(.Pi { domain,body }) }
+fn Shapes.var(mut g: Shapes, i: u32) -> u32 { g.intern(.Var(i)) }
+
+fn Shapes.num(mut g: Shapes, n: u64) -> u32 {
+    let x = g.prim(.Zero)
+    if n <= 64 {
+        let next = g.prim(.Succ)
+        for _ in 0..n { x = g.app(next,x) }
+    } else {
+        let started = false
+        for j in 0..64 {
+            let bit = (n >> (63-j)) & 1
+            if bit == 1 { started = true }
+            if started { x = g.call(if bit == 1 { "bit1" } else { "bit0" },[x]) }
+        }
+    }
+    x
+}
+
+// Evaluation uses absolute levels for variables. Quoting converts back
+// to de Bruijn indices at the use site, including under nested binders.
+priv enum Value {
+    Atom(oath.surface.Node)
+    Level(u64)
+    Apply(u64,u64)
+    Binder { pi: bool, domain: u64, body: u32, env: Vec<u64> }
+}
+
+priv struct Expansion {
+    arena: Vec<Value> = []
+    quoted: Map<(u64,u64),u32> = Map.new()
+    work: u64 = 0
+}
+
+priv fn Expansion.add(mut e: Expansion, move v: Value) -> u64 {
+    let i = e.arena.len()
+    e.arena.push(move v)
+    i
+}
+
+priv fn Expansion.charge(mut e: Expansion, depth: u64) fails { Refusal } {
+    e.work += 1
+    if depth > 384 || e.work > 65536 { fail ground_error("reference statement limit") }
+}
+
+priv fn Expansion.eval(mut e: Expansion, ns: [oath.surface.Node], i: u32, env: Vec<u64>, depth: u64)
+    -> u64 fails { Refusal }
+{
+    e.charge(depth)?
+    let bad = ground_error("reference statement")
+    if i.to_u64() >= ns.len { fail bad }
+    let n = ns[i.to_u64()]
+    match n {
+        .Var(j) => {
+            if j.to_u64() >= env.len() { fail bad }
+            env[env.len()-1-j.to_u64()]
+        }
+        .Lam { domain, body } | .Pi { domain, body } => {
+            let ty = e.eval(ns,domain,env,depth+1)?
+            e.add(.Binder { pi: n is .Pi, domain: ty, body, env: env.clone() })
+        }
+        .App { callee, argument } => {
+            let f = e.eval(ns,callee,env,depth+1)?
+            let x = e.eval(ns,argument,env,depth+1)?
+            if e.arena[f].clone() is .Binder { pi: false, body, env: saved, .. } {
+                saved.push(x)
+                return e.eval(ns,body,saved,depth+1)?
+            }
+            e.add(.Apply(f,x))
+        }
+        _ => e.add(.Atom(n))
+    }
+}
+
+priv fn Expansion.quote(mut e: Expansion, mut g: Shapes, ns: [oath.surface.Node], i: u64,
+                        level: u64, depth: u64) -> u32 fails { Refusal } {
+    e.charge(depth)?
+    if e.quoted.get_cloned((i,level)) is .Some(v) { return v }
+    let result = match e.arena[i].clone() {
+        .Level(l) => g.var((level-l-1).to_u32())
+        .Atom(n) => g.intern(n)
+        .Apply(f,x) => {
+            let a = e.quote(mut g,ns,f,level,depth+1)?
+            let b = e.quote(mut g,ns,x,level,depth+1)?
+            g.app(a,b)
+        }
+        .Binder { pi,domain,body,env } => {
+            let a = e.quote(mut g,ns,domain,level,depth+1)?
+            env.push(e.add(.Level(level)))
+            let v = e.eval(ns,body,env,depth+1)?
+            let b = e.quote(mut g,ns,v,level+1,depth+1)?
+            if pi { g.pi(a,b) } else { g.lam(a,b) }
+        }
+    }
+    e.quoted.insert((i,level),result)
+    result
+}
+
+priv fn reference_graph(oks: [u8], okp: [u8], mut g: Shapes) -> u32 fails { Refusal } {
+    let bad = ground_error("reference graph")
+    let parts = oath.proof.decode_graph(oks,okp) ?? fail bad
+    if parts.len() < 3 || parts[0].deps.len() != 0 || parts[1].deps != [0u64] ||
+        parts[0].spec.entries.len() != 202 || parts[1].spec.entries.len() != 17 { fail bad }
+    let base = parts[0].spec.clone()
+    base.entries.append_move(parts[1].spec.entries.clone())
+    if std.enc.hex_str(oath.proof.module_digest(base) ?? fail bad) !=
+        "0e6556675a2cff628316a95787a7855d2d954c4be1ee14a9cb4677bcd8a3952e" { fail bad }
+    for i in 0..base.entries.len() { g.globals.insert(base.entries[i].name.clone(),i.to_u32()) }
+    let last = parts[parts.len()-1]
+    if last.deps.get_cloned(0) != .Some(1) || last.spec.entries.len() != 1 ||
+        last.spec.entries[0].definition.is_some() || !last.spec.entries[0].name.starts_with("entry_") { fail bad }
+    let _ = oath.proof.verify_graph(parts) ?? fail ground_error("reference proof")
+    let nodes = last.spec.entries[0].statement.nodes.view_of()
+    if nodes.len == 0 { fail bad }
+    let e = Expansion {}
+    let v = e.eval(nodes,(nodes.len-1).to_u32(),[],0)?
+    e.quote(mut g,nodes,v,0,0)?
+}

@@ -1,4 +1,4 @@
-base OCS SHA-256 71d0f7e6618b2c68e53ec300418fbc31ea8a3625184208c64830cc0c6de9f575
+base OMS1 SHA-256 89f93e589da61eb338e39c20feeaa3fa769b08509b4884c55199a57d257e696a
 
 all_widths:
   forall (v0: Nat) ->

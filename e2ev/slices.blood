@@ -1,0 +1,57 @@
+/// Symbolic ABI for borrowed memory. The caller supplies a live, aligned,
+/// non-wrapping view, disjoint from runtime storage. A zero length may
+/// have a null base. Offset zero is the first byte of this object only.
+namespace e2ev
+
+priv fn input_bits(mut g: Dag, base: u64, width: u64) -> Word fails { Refusal } {
+    let bits: Vec<u64> = []
+    for j in 0..width { bits.push(intern(mut g, base + j + 1, 0, 1)?) }
+    Word { bits: move bits }
+}
+
+priv fn slice_byte(mut g: Dag, path: u64, length: Word, offset: u64) -> Word fails { Refusal } {
+    if offset >= 32 { fail stop(g, "unsupported byte offset") }
+    let outside = compare(mut g, 24, length, literal(offset, length.bits.len()))?
+    if gate(mut g, AND, path, outside)? != 0 { fail stop(g, "unguarded byte read") }
+    input_bits(mut g, 64 + 8 * offset, 8)?
+}
+
+priv fn record_word(mut g: Dag, fields: u64, displacement: u64) -> Word fails { Refusal } {
+    if displacement % 8 != 0 || displacement / 8 >= fields { fail stop(g, "record field bounds") }
+    input_bits(mut g, 64 + 8 * displacement, 64)?
+}
+
+// Blood 0.0.29 rejects Option<u8> as a C return type. The entry adapter
+// encodes None as 0 and Some(x) as 0x100 | x. An absent value has no
+// payload register. Never even fetch a payload on that path.
+priv fn option_value(g: Dag, state: SourceState, row: Row) -> Word fails { Refusal } {
+    if row.tag == 0 { return literal(0, 16) }
+    let value = defined(g, state.regs[row.x])?
+    if value.bits.len() != 8 { fail stop(g, "invalid option payload") }
+    let out = resize(value, 16)
+    out.bits[8] = 1
+    out
+}
+
+priv fn projection(mut g: Dag, state: SourceState, s: Subject, row: Row) -> Word fails { Refusal } {
+    if row.x != 0 { fail stop(g, "unknown view base") }
+    if row.projection == 1 && s.input == RECORD { return record_word(mut g, s.fields, 8 * row.y)? }
+    if row.projection == 2 && s.input == VIEW {
+        let index = defined(g, state.regs[row.y])?
+        let pos = constant(index) ?? fail stop(g, "dynamic byte index")
+        return slice_byte(mut g, state.path, state.slots[0], pos)?
+    }
+    fail stop(g, "unsupported borrowed projection")
+}
+
+priv fn abi_inputs(mut g: Dag, mut state: SourceState, s: Subject) fails { Refusal } {
+    if s.signed || s.extent != 0 { fail stop(g, "requires a checked arithmetic or loop relation") }
+    if s.input == VIEW {
+        state.slots[0] = resize(argument(mut g, if s.platform == WEB { 31 } else { 48 })?, 64)
+    } else if s.input == RECORD {
+        state.slots[1] = argument(mut g, 1)?
+    } else {
+        state.slots[0] = argument(mut g, s.input)?
+        if s.output == OPTIONAL { state.slots[1] = input_bits(mut g, 64, 8)? }
+    }
+}

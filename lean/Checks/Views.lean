@@ -7,31 +7,6 @@ import Oath.BIR.ImmutableRoots
 namespace Checks
 open Oath Oath.Term Oath.BIR
 
-def viewLibrary (g : Graph) : Graph := Id.run do
-  let mut m := Graph.statements g
-  let mut ps := Graph.proofs g
-  let mut out := []
-  for (deps,count) in [([],202),([0],17),([1],175)] do
-    let ds := m.take count
-    let n := (ds.filter (·.definition.isNone)).length
-    out := out ++ [Segment.mk deps ds (ps.take n)]
-    m := m.drop count
-    ps := ps.drop n
-  return if m.isEmpty && ps.isEmpty then out else []
-
-def viewFixture (lib : Graph) (name : String) : IO Graph := do
-  let mut g := lib
-  let suffix := if name == "mixed" then "graph" else "fault"
-  let mut lines := (← IO.FS.readFile s!"Checks/views/{name}-{suffix}.hex").splitOn "\n"
-  for deps in (if name == "call" then [[2],[3],[0],[3,4,5]] else [[2],[3]]) do
-    let s :: p :: rest := lines | throw (IO.userError s!"missing {name} frames")
-    let .ok (m,ps) := Frame.decode (← unhex s) (← unhex p)
-      | throw (IO.userError s!"invalid {name} frames")
-    lines := rest
-    g := g ++ [⟨deps,m,ps⟩]
-  unless lines == [""] do throw (IO.userError s!"unexpected {name} frames")
-  return g
-
 namespace Views
 open Oath.BIR.Generic.Immutable
 
@@ -65,6 +40,7 @@ def callRequest : Request :=
     some ("oath_input:probe.mid".toList.map Char.toNat),marked []⟩
 
 theorem interprets : claim.Interprets meaning := by
+  letI : LawfulBEq Nat := @LawfulBEq.mk Nat _ ⟨fun {a} => Nat.beq_refl a⟩ Nat.eq_of_beq_eq_true
   constructor
   intro D _ eq xs ts
   match xs, ts with

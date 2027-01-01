@@ -76,7 +76,7 @@ fn translation_profile(target: str, flags: Vec<str> = []) -> str fails { Problem
     }
 }
 
-// Blood 0.0.28 hashes each solved unit before clearing type arguments and
+// Blood 0.0.29 hashes each solved unit before clearing type arguments and
 // unresolved reference payloads. Mirror clear_closed_unit_refs on the
 // rebuilt stub, retaining its original hash and all resolved references.
 priv fn closed_ref(r: blood.UnitRef) -> blood.UnitRef {
@@ -166,7 +166,7 @@ fn translation_runtime(prog: blood.query.ClosedBundle, link: blood.query.LinkInp
     runtime
 }
 
-// Blood 0.0.28 always probes a Wasm release with ThinLTO. Keep its
+// Blood 0.0.29 always probes a Wasm release with ThinLTO. Keep its
 // driver fingerprint and target features but request ordinary objects
 // before making the cold plan. The effective identity includes the flags.
 fn translation_flags(mut cc: blood.emit.CcIdentity, required: str) fails { Problem } {
@@ -198,7 +198,7 @@ priv fn FrozenTranslation.pair(mut frozen: FrozenTranslation, i: u64, old: str, 
     for edit in edits {
         let r = image.request(edit.site)?
         if r.site.frame != image.entry_frame || r.instruction != edit.instruction || r.origin != edit.origin {
-            fail Problem { why: "different checked instruction in the translation link" }
+            fail ground_problem(.Relocation,"different checked instruction in the translation link")
         }
         batch.push(TranslationEdit { site: r.site, origin: r.origin, instruction_sha256: sha(r.instruction.view_of()),
                                      spans: r.spans.clone() })
@@ -220,7 +220,7 @@ priv fn FrozenTranslation.leaf(mut frozen: FrozenTranslation, c: CheckedUnit, pr
                                plan: blood.emit.ShardPlan, inp: blood.emit.DirectEmitInput, edits: Vec<UnitEdit>)
     fails { Problem }
 {
-    let bad = Problem { why: "translation differs from the checked unit ${c.name}" }
+    let bad = ground_problem(.Relocation,"translation differs from the checked unit ${c.name}")
     let i = prog.unit_by_id.get_cloned(c.id) ?? fail bad
     let stock = stock_unit(prog,c.id,plan,inp,c.total)?
     let before = safety_link(prog,i)?
@@ -248,17 +248,6 @@ priv fn FrozenTranslation.leaf(mut frozen: FrozenTranslation, c: CheckedUnit, pr
     let (release,relocated) = frozen.pair(index,"release","optimized",before.view_of(),b,requests)?
     let after = safety_image(frozen.files[frozen.files.len()-1].bytes.view_of())?
     if c.total {
-        // Blood can retain a leading Unit in the Library link of a
-        // scalar identity, while the verified direct unit omits it.
-        // Give that row a distinct, out-of-range direct id for comparison
-        // only. Any use of it would differ from the verified frame. Keep
-        // the complete bijection and both packed-frame comparisons.
-        let types = b.wire.module.types
-        if requests.len() == 0 && types.len() == 2 && types[0] is .Unit &&
-           original.types.len() == 1 && original.types[0] is .Scalar {
-            original.types.push(.Unit)
-            replacement.types.push(.Unit)
-        }
         match_unit(b,original,stock.refs,prog.rt_mode)?
         match_unit(after,replacement,stock.refs,prog.rt_mode)?
     } else {

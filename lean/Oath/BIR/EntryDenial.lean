@@ -75,6 +75,7 @@ private theorem scalar_step {s : Scalar.Store}
       cases g : (binary t a b op).2 with
       | none => exact plain g
       | some v => rw [g] at pass; exact False.elim (pass _ _ rfl)
+    | literal _ _ src => cases src <;> intro c b bad <;> cases bad
     | _ => intro c b bad; cases bad
   · contradiction
 
@@ -157,6 +158,7 @@ private theorem loop_step (row : Loops.step p l f = some (next,o))
         cases g : (binary t (.input 0) b.rhs op).2 with
         | none => exact plain g
         | some v => simp only [Loops.emit,g,Option.map_some] at pass; exact False.elim (pass _ _ rfl)
+      | literal _ _ src => cases src <;> intro c b bad <;> cases bad
       | _ => intro c b bad; cases bad
     | _ => intro c b bad; cases bad
   · contradiction
@@ -244,6 +246,7 @@ private theorem call_step (row : step p ls s = some (next,o))
         cases g : (binary t a b op).2 with
         | none => exact plain g
         | some v => rw [g] at pass; exact False.elim (pass _ _ rfl)
+      | literal _ _ src => cases src <;> intro c b bad <;> cases bad
       | _ => intro c b bad; cases bad
     | _ => intro c b bad; cases bad
   · contradiction

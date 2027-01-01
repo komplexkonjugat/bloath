@@ -1,4 +1,4 @@
-# Pinned oaths and proof-directed optimization in Bloath 0.8.0
+# Pinned oaths and proof-directed optimization in Bloath 0.9.0
 
 Start with trial division, replace it with a bit-packed sieve, then
 remove both read bounds checks and a checked addition. The promise stays the same:
@@ -94,7 +94,7 @@ declare the package and the symbol callers will use:
 ```blood
 Package {
     name: "example"
-    toolchain: "0.0.28"
+    toolchain: "0.0.29"
     ffi: Ffi { symbols: ["prime_count_efficient"] }
 }
 ```
@@ -264,7 +264,7 @@ bloath build prime --target wasm32-unknown-unknown --release -o prime.wasm
 `prime/package.blood` declares FFI symbols and has no `entry`, so `build`
 selects `--cdylib` automatically. An explicit `--cdylib` or `--emit` takes
 precedence. Relative outputs go in the directory where you run the command.
-If a WebAssembly call traps, [discard the instance](https://github.com/anomalyco/blood/blob/v0.0.28/docs/guide/ffi.md#L63)
+If a WebAssembly call traps, [discard the instance](https://github.com/anomalyco/blood/blob/v0.0.29/docs/guide/ffi.md#L63)
 and create a fresh one before calling the export again.
 
 The [project verifier](../oath/build_check.blood) finds the locked entry
@@ -272,7 +272,7 @@ in the actual target closure. It rechecks the proof and entry guard,
 recovers each proposed change on the original program, then validates
 the entire edited BIR. The [emitter](../oath/build_emit.blood) matches
 the original LLVM definition and any inlining copies before replacing
-them. With ThinLTO, Blood 0.0.28 emits only the owning definition, so
+them. With ThinLTO, Blood 0.0.29 emits only the owning definition, so
 `0 attached copies updated` is expected. The build rechecks its inputs
 before publishing the new library.
 An invalid lock, a refused mandatory proof or a failed build leaves an
@@ -345,7 +345,7 @@ you supply a separate export package with `--release`.
 
 **O1 checks a batch.** Repeat `--opt` with distinct coordinates to
 select several checks in the same original program. The example above
-selects one. In 0.8.0, `--opt` replaces `--opt-site`. On `build`,
+selects one. `--opt` selects a site on `prove` or `replay`, and on `build`,
 `--opt` still selects a compiler optimization level. Starting with a proved
 program, the
 [validator](../oath/opt_wire.blood) reconstructs every literal edit and
@@ -360,7 +360,7 @@ the check.
 `verify_direct_unit` to verify the **unedited** unit, including its
 structure, ownership and existing proof annotations. It checks the
 unit against the linked program, reconstructs the reference, coverage
-and proof, reruns `oath.core` and admission, and validates the edit
+and proof, reruns `oath_kernel` and admission, and validates the edit
 again at the target's offsets. Blood's stock verifier checks annotations
 using its own inference rules. It must accept the original and refuse
 the candidate at precisely the new annotation. Bloath checks the
@@ -370,7 +370,7 @@ The [emitter](../oath/opt_emit.blood) uses Blood's `emit_fn_unit_in_shard`
 to render both definitions. It requires a unique exact match in the
 stock IR export and the source-located release shards. It replaces that
 definition, compiles fresh objects and links both libraries. The
-[compiler patch](../integration/blood-0.0.28.patch) still changes only
+[compiler patch](../integration/blood-0.0.29.patch) still changes only
 the driver entry point and recognition of `@oath`.
 
 **Measure before choosing a site.** Removing a bounds check can change
@@ -470,7 +470,7 @@ There are three distinct results to inspect:
 |---|---|
 | Ordinary `build` or `--compare` | Blood built the requested files after checking the required proofs and BIR edits. |
 | `build --release --compare NEW_DIR --translation --lto off` | A closed release library's inputs and linked bytes were captured. The capture includes source files. Keep them private as appropriate. Translation is `UNKNOWN`. |
-| `--require-translation TARGET PIN_DIR BUNDLE_DIR` | The independent Lean reference checker accepted the selected source, edits, target link, route and final bytes under the pinned installation contract. Require `translation.status == "VALIDATED"`. |
+| `--require-translation TARGET PIN_DIR BUNDLE_DIR` | The default pure-Blood `bloath-e2ev` validator (or an alternate checker selected via `OATH_REPLAY`, such as `oath-replay` from `bloath-lean`) accepted the selected source, edits, target link, route and final bytes under the pinned installation contract. Require `translation.status == "VALIDATED"`. |
 
 Use the last form for one closed `@oath` or pinned word entry in a
 single package. Multi-package inputs and a local `std` are refused.
@@ -479,11 +479,33 @@ the [consumer pin and delivery](../lean/README.md#final-binary-replay)
 separately for each target. The pin must be reviewed independently of the
 delivery. A capture does not create an approved pin or the required proof.
 
-Release archives include `bin/oath-replay` beside `bin/bloath`.
-`--require-translation` automatically looks there before searching `PATH`.
-To select a different checker, set `OATH_REPLAY` to its absolute path.
-An empty or unusable override fails the check. For a source build, run
-`lake build oath-replay` in `lean/` to produce the checker.
+Default release archives (`bloath-0.9.0-...tar.gz`) are pure Blood and include
+`bin/bloath-e2ev` beside `bin/bloath`, with no Lean dependency. `bloath-e2ev`
+has two distinct modes:
+
+- **Ground replay mode (`--native-ground|--wasm-ground`, invoked by
+  `bloath --require-translation`):** covers single-argument unsigned word
+  `compose` entries on `toolchain: "0.0.29"` (LLVM route for single-block
+  32-bit safety entries such as `xorshift_next` on x86-64 and `run_start` on
+  Wasm32; structural route for `varint_len`, `ilog`, and `frame_samples`).
+- **Direct BIR-to-artifact mode (`bloath-e2ev wasm32|x86_64 SYMBOL SUBJECT.bir
+  ARTIFACT`):** covers all five ecosystem examples (`varint_len`, `ilog`,
+  `value_size`, `frame_samples`, `slots_of`), `prime_count_efficient`,
+  `tiles.frame`, and supported view (`is_gif`), record (`exit_code`), and
+  optional-byte (`packed_nibble`) shapes on both x86-64 and Wasm32.
+  `value_size`, `slots_of`, and those view/record/optional-byte shapes are
+  validated in direct mode, not in `--native-ground`/`--wasm-ground` ground
+  replay.
+
+`--require-translation` looks for sibling `bloath-e2ev`, then sibling
+`oath-replay`, then `bloath-e2ev` and `oath-replay` on `PATH`.
+For independent Lean checks, including multi-argument word entries,
+download `bloath-lean-0.9.0-...tar.gz` or run `lake build oath-replay`
+in `lean/`. Set `OATH_REPLAY` to the path of `oath-replay`. An empty or
+unusable override fails the check without falling back. Check the
+[supported profiles](SUPPORT.md#binary-checkers) before selecting Lean:
+the Blood 0.0.29 native trapping dispatcher is currently covered by
+direct validation in `bloath-e2ev`.
 
 With the paths below set to those inputs, run from the project directory:
 
@@ -563,7 +585,7 @@ five regular files **in the same directory as the reference**:
 bloath refute prime example.prime_count_efficient --out mask.ocv
 ```
 
-`oath.core` checks the reference proof saved by `pin`. `blood.eval` executes both
+`oath_kernel` checks the reference proof saved by `pin`. `blood.eval` executes both
 programs at 9. The command writes `mask.ocv` and exits 1. Selected lines:
 
 ```text

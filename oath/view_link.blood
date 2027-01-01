@@ -8,19 +8,19 @@ fn function_index(m: compiler.BirModule, id: u32) -> u32 fails { Problem } {
     for i in 0..m.functions.len() {
         if m.functions[i].def != id { continue }
         if found is .Some || m.functions[i].function.def != id {
-            fail Problem { why: "ambiguous linked definition id" }
+            fail ground_problem(.Relocation,"ambiguous linked definition id")
         }
         found = .Some(i.to_u32())
     }
-    found ?? fail Problem { why: "direct call has no linked body" }
+    found ?? fail ground_problem(.Relocation,"direct call has no linked body")
 }
 
-// Blood 0.0.28 keeps whole-unit relocation private. For the checked
+// Blood 0.0.29 keeps whole-unit relocation private. For the checked
 // infallible fragment, use its public operand maps on the decoded body
 // and relocate the signature and call metadata with the same tables.
 // Slot and register ids are local. Only names and byte offsets disappear.
 fn relocated_frame(map: compiler.BirIdMap, f: compiler.BirFunction) -> compiler.BirFunction fails { Problem } {
-    let bad = Problem { why: "unsupported linked frame relocation" }
+    let bad = ground_problem(.Relocation,"unsupported linked frame relocation")
     if f.fails is .Some || f.wired.len() != 0 || f.needs.len() != 0 || f.call_caps.len() != 0 ||
        map.regs.len() != 0 || map.slots.len() != 0 { fail bad }
     let out = f.clone()

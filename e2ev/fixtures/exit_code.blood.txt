@@ -1,0 +1,10 @@
+namespace example
+@repr(C)
+pub struct Report { pub problems: u64, pub warnings: u64, pub errors: u64 }
+@oath
+@export("exit_code")
+pub fn exit_code(r: Report, strict: bool) -> u8 {
+    if r.errors > 0 { return 2u8 }
+    if r.problems > 0 || (strict && r.warnings > 0) { return 1u8 }
+    0u8
+}

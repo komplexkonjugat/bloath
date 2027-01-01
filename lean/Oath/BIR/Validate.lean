@@ -1,6 +1,7 @@
 import Oath.BIR.Pin
 import Oath.BIR.Release
-import Oath.GraphFrame
+import Oath.BIR.Files
+import Oath.BIR.KernelWire
 import Lean.Data.Json
 
 /- Standalone file interface. The consumer supplies the original BIR,
@@ -248,17 +249,8 @@ theorem bound_checked {hash : Opt.Release.Measure} (h : bound hash l p src = som
 private def walkBudget (recursive : Bool) (directReference := false) :=
   if recursive then 128 else if directReference then 512 else 256
 
--- Supply the same checked roots to each consumer, including ground
--- Replay. The original graph is still used for selection and binding.
-def checkedGraph (g : Graph) : Except String (PLift (∃ D, Generic.Checked g.statements D)) := do
-  let receipt ← (ReplayCheck.runGraph Graph.maxFuel g).mapError fun d => s!"graph check: {d.render}"
-  return ⟨by
-    obtain ⟨_,_,_,_,derivation⟩ := receipt.sound
-    exact ⟨_,checked_interface derivation⟩⟩
-
 private def inspectReader (p : Selection) (manifest : String) (g : Graph) (src : List Nat) :
     Except String Reader := do
-  let _ ← checkedGraph g
   let target := octets p.platform
   let choice ← select p (← manifestJson manifest) g
   let some image := Generic.V31.decodeModule src | throw "BIR decode"
@@ -271,7 +263,7 @@ private def inspectReader (p : Selection) (manifest : String) (g : Graph) (src :
   unless sig.abi == .report || sig.abi == .library do throw "unexpected program entry"
   return ⟨image,false⟩
 
-def inspect (p : Selection) (manifest : String) (g : Graph) (src : List Nat)
+private def inspect (p : Selection) (manifest : String) (g : Graph) (src : List Nat)
     (sites : List Site) (candidate : Option (List Nat) := none) : Except String (Option Proposal) := do
   proposal (← inspectReader p manifest g src) src sites candidate
 
@@ -284,7 +276,6 @@ def coversExport (c : Reference.Request) (m : V31.Module) (budget : Nat) :=
 
 private def directReader (hash platform refName name : String) (d : Reference.Interval) (w : Nat)
     (g : Graph) (ref src : List Nat) : Except String Reader := do
-  let _ ← checkedGraph g
   let some a := Generic.V31.decodeModule ref | throw "reference decode"
   let some b := Generic.V31.decodeModule src | throw "implementation decode"
   unless plainEntry a && plainEntry b do throw "entry ownership"
@@ -295,16 +286,20 @@ private def directReader (hash platform refName name : String) (d : Reference.In
   let recursive := Generic.Recursion.Direct.libraries g
   let budget := walkBudget recursive true
   let [⟨_,.number arg⟩] := l.inputs | throw "expected a unary reference"
-  let .number ret := l.result | throw "reference result"
   let some t := Generic.Scalar.integer arg | throw "reference input width"
-  let some u := Generic.Scalar.integer ret | throw "reference result width"
+  let u ← match l.result with
+    | .boolean => pure Ty.bool
+    | .number ret => do
+      let some u := Generic.Scalar.integer ret | throw "reference result width"
+      pure u
+    | _ => throw "reference result"
   let c : Reference.Request := ⟨octets refName,octets name,t,u,d,w⟩
   let request : Generic.Selection := ⟨.reference,.words [t] u [w],none,some d⟩
   unless Pin.verify (.reference c ref) request hash {wire := src, other := ref, budget} g do
     throw "reference oath hash, BIR or original roots"
   return ⟨b,coversExport c b budget⟩
 
-def direct (hash platform refName name : String) (d : Reference.Interval) (w : Nat)
+private def direct (hash platform refName name : String) (d : Reference.Interval) (w : Nat)
     (g : Graph) (ref src : List Nat) (sites : List Site) (candidate : Option (List Nat) := none) :
     Except String (Option Proposal) := do
   proposal (← directReader hash platform refName name d w g ref src) src sites candidate
@@ -320,7 +315,6 @@ private def zeroArg : Ty → Option Generic.Immutable.Arg
 
 private def totalReader (platform name : String) (leaf : Option String) (g : Graph) (src : List Nat) :
     Except String Reader := do
-  let _ ← checkedGraph g
   let some (a,p) := Immutable.source src | throw "Library decode"
   let ts := p.main.params
   unless (ts.map (fun t => match t with | .view (some n) => n | _ => 0)).sum ≤ 1048576 do
@@ -332,7 +326,7 @@ private def totalReader (platform name : String) (leaf : Option String) (g : Gra
     throw "BIR, platform or original roots"
   return ⟨a,true⟩
 
-def total (platform name : String) (leaf : Option String) (g : Graph) (src : List Nat)
+private def total (platform name : String) (leaf : Option String) (g : Graph) (src : List Nat)
     (sites : List Site) (candidate : Option (List Nat) := none) : Except String (Option Proposal) := do
   proposal (← totalReader platform name leaf g src) src sites candidate
 
@@ -341,15 +335,8 @@ def total (platform name : String) (leaf : Option String) (g : Graph) (src : Lis
 -- descriptor image can contain the runtime and uses V31.maxWireBytes.
 def compactLimit : Nat := 65536
 
-private def read (path : String) : IO (List Nat) := do
-  return (← Oath.Frame.readFile path compactLimit).data.toList.map UInt8.toNat
-
 def measurement (bytes : List Nat) :=
   (sha256 (ByteArray.mk (bytes.map Nat.toUInt8).toArray)).data.toList.map UInt8.toNat
-
-private def hex (bytes : List Nat) := Pin.hex (ByteArray.mk (bytes.map Nat.toUInt8).toArray)
-
-private def digest (bytes : List Nat) := hex (measurement bytes)
 
 private def coordinates : List String → Option (List Site × List String)
   | "--opt" :: coord :: more => do
@@ -360,7 +347,14 @@ private def coordinates : List String → Option (List Site × List String)
     return (site::sites,rest)
   | rest => some ([],rest)
 
-private def files (ogs ogp bir entry platform detail : String) (tail : List String)
+private def read (path : String) : IO (List Nat) := do
+  return (← Files.readFile path compactLimit).data.toList.map UInt8.toNat
+
+private def hex (bytes : List Nat) := Pin.hex (ByteArray.mk (bytes.map Nat.toUInt8).toArray)
+
+private def digest (bytes : List Nat) := hex (measurement bytes)
+
+private def files (oks okp bir entry platform detail : String) (tail : List String)
     (verify : Graph → List Nat → Except String Reader) : IO UInt32 := do
   let some (sites,rest) := coordinates tail | return 2
   if sites.isEmpty && !rest.isEmpty then return 2
@@ -371,25 +365,28 @@ private def files (ogs ogp bir entry platform detail : String) (tail : List Stri
   if !rest.isEmpty then
     let ["--release",arch,symbol,before,after] := rest | return 2
     link := some (Link.mk arch symbol (← read before) (← read after))
-  let (s,p) ← Oath.Frame.graphFiles ogs ogp
+  let (s,p) ← Files.graphFiles oks okp
   let src ← read bir
   let dst ← candidate.mapM read
   let result := do
-    let g ← (Oath.Frame.decodeGraph s p).mapError (ReplayCheck.frameError Graph.maxFuel)
-    let p ← proposal (← verify g src) src sites dst
+    let some expected := KernelWire.decodeOKS1 s.data.toList
+      | throw "invalid OKS1 statement graph"
+    let some (g, _) := KernelWire.replayOKP1 OathKernel.GraphCheck.workCap p.data.toList (some expected)
+      | throw "invalid OKP1 proof graph, codec stream, statement binding or residual obligation"
+    let prop ← proposal (← verify g src) src sites dst
     let receipt ← link.mapM fun l => do
-      let some batch := p | throw "release without edits"
+      let some batch := prop | throw "release without edits"
       unless batch.coversExport do throw "uncovered export"
       let some pin := bound measurement l batch src | throw "release link correspondence"
       pure (l,pin)
-    pure (p,receipt)
+    pure (prop,receipt)
   match result with
   | .error msg =>
     IO.eprintln s!"REJECTED (BIR): {msg}"
     return 1
-  | .ok (p,receipt) =>
+  | .ok (prop,receipt) =>
     IO.println s!"CHECKED BIR {entry} {platform} {detail} original SHA-256 {digest src}"
-    if let some batch := p then
+    if let some batch := prop then
       let hash := digest batch.bytes
       for row in batch.rows do
         let k := row.site
@@ -404,17 +401,17 @@ private def withLeaf (tail : List String) :=
   | _ => (none,tail)
 
 def run (args : List String) : IO UInt32 := do
-  let ogs :: ogp :: bir :: manifest :: expect :: hash :: "--entry" :: entry ::
+  let pinFile :: proofFile :: bir :: manifest :: expect :: hash :: "--entry" :: entry ::
       "--platform" :: platform :: "--spec-module" :: segment :: tail := args | return 2
   unless expect == "--expect-oath" do return 2
   let some i := segment.toNat? | return 2
   let (leaf,tail) := withLeaf tail
-  let some text := String.fromUTF8? (← Oath.Frame.readFile manifest 16384)
+  let some text := String.fromUTF8? (← Oath.BIR.Files.readFile manifest 16384)
     | throw (IO.userError "expected UTF-8 manifest")
-  files ogs ogp bir entry platform s!"oath hash {hash}" tail (inspectReader ⟨hash,platform,entry,leaf,i⟩ text)
+  files pinFile proofFile bir entry platform s!"oath hash {hash}" tail (inspectReader ⟨hash,platform,entry,leaf,i⟩ text)
 
 def runDirect (args : List String) : IO UInt32 := do
-  let ogs :: ogp :: ref :: bir :: expect :: hash :: "--reference-entry" :: left :: "--entry" :: entry ::
+  let pinFile :: proofFile :: ref :: bir :: expect :: hash :: "--reference-entry" :: left :: "--entry" :: entry ::
       "--platform" :: platform :: "--domain" :: bounds :: "--witness" :: w :: tail := args | return 2
   unless expect == "--expect-oath" do return 2
   let [lo,hi] := bounds.splitOn ":" | return 2
@@ -423,12 +420,12 @@ def runDirect (args : List String) : IO UInt32 := do
   let some x := w.toNat? | return 2
   unless a ≤ x && x ≤ b && b < 2^64 do return 2
   let original ← read ref
-  files ogs ogp bir entry platform s!"reference {left} oath hash {hash}" tail
+  files pinFile proofFile bir entry platform s!"reference {left} oath hash {hash}" tail
     (fun g => directReader hash platform left entry ⟨a,b⟩ x g original)
 
 def runTotal (args : List String) : IO UInt32 := do
-  let ogs :: ogp :: bir :: "--entry" :: entry :: "--platform" :: platform :: tail := args | return 2
+  let pinFile :: proofFile :: bir :: "--entry" :: entry :: "--platform" :: platform :: tail := args | return 2
   let (leaf,tail) := withLeaf tail
-  files ogs ogp bir entry platform "all represented inputs" tail (totalReader platform entry leaf)
+  files pinFile proofFile bir entry platform "all represented inputs" tail (totalReader platform entry leaf)
 
 end Oath.BIR.Validate

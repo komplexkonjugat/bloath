@@ -1,7 +1,7 @@
-# Which Blood programs can I verify with Bloath 0.8.0?
+# Which Blood programs can I verify with Bloath 0.9.0?
 
 Start with the row closest to your function. Each row describes a combination
-exercised by the linked verifier on Blood 0.0.28 (BIR v33, `oath-bir-v4`).
+exercised by the linked verifier on Blood 0.0.29 (BIR v33, `oath-bir-v4`).
 Combining features from different rows may produce a different control-flow
 graph. Write a contract directly on the function, or use an [oath](OATHS.md)
 to pin the specification outside the implementation.
@@ -14,7 +14,33 @@ to pin the specification outside the implementation.
 | Slice oath | `Library` entry with at least one borrowed view; `[u32]`, `[u32; N]`, `u32` and `u64` parameters; word result | [Bounds, exactness and admission](SLICES.md#separate-safety-from-sortedness) |
 | Safety of a read-only function | Same view types, every represented argument, any normal result | [Search with unrestricted lengths](SLICES.md#prove-safety-for-every-represented-length) |
 | Local safety | Individual arithmetic and index checks in the linked program, including mixed code with I/O, calls, structures and enums | [Inspect local checks](#inspect-local-checks) |
-| Final binary | One closed word entry, a consumer pin and a matching WebAssembly module or Linux x86-64 shared library | [Require a checked translation](OPTIMIZATION.md#require-a-checked-translation) |
+| Final binary | Linux x86-64 cdylibs and Wasm32 modules within the [supported profiles](#binary-checkers) | [Require a checked translation](OPTIMIZATION.md#require-a-checked-translation) |
+
+### Binary checkers
+
+The default pure-Blood `bloath-e2ev` validates supported Blood 0.0.29
+LLVM cdylibs, including the blame dispatcher for trapping contracts, and
+Wasm modules. Choose the check that matches the inputs you have:
+
+- **Direct validation** (`bloath-e2ev x86_64 SYMBOL SUBJECT.bir ARTIFACT`
+  or `wasm32`) compares the artifact with the supplied BIR. Both targets
+  cover the five ecosystem examples (`varint_len`, `ilog`, `value_size`,
+  `frame_samples`, `slots_of`), `prime_count_efficient`, `tiles.frame`,
+  `is_gif`, `exit_code` and `packed_nibble`. This is the mode that checks
+  the native trapping dispatcher.
+- **Ground replay** (`--native-ground` or `--wasm-ground`, used by
+  `--require-translation`) checks a source pin and delivery for a
+  single-argument unsigned word `compose` entry on `toolchain: "0.0.29"`.
+  The LLVM route covers single-block 32-bit safety entries such as
+  `xorshift_next` on x86-64 and `run_start` on Wasm32. The structural
+  route covers `varint_len`, `ilog` and `frame_samples`.
+
+The optional `bloath-lean` archive provides `oath-replay`, including
+multi-argument word entries (`scalar`, `control`, `numeric` and Wasm
+`aggregate`). For Blood 0.0.29, `oath-replay --native-ground` covers
+supported infallible LLVM cdylibs and the structural fallback. Proofs for
+the new thread-local storage layout and split trap dispatcher are pending.
+An explicit `OATH_REPLAY` selects that checker even if it declines a target.
 
 ### Where verification stops
 
@@ -95,7 +121,7 @@ on other declarations and on members of an `impl`, `trait`, `layer`,
 `service` or `extern service`. The diagnostic names the declaration
 or the member and its container.
 
-Bloath's [embedded compiler](../integration/blood-0.0.28.patch)
+Bloath's [embedded compiler](../integration/blood-0.0.29.patch)
 recognizes `@oath`. For a package you also build with stock Blood, leave
 the function unmarked and give its qualified name after the path.
 
@@ -148,6 +174,8 @@ instructions and control flow, even for marked functions.
 
 | Command | Result |
 |---|---|
+| `guide [TOPIC]` | Read the [offline proof guide](PROOFS.md#offline-guide) in text or JSON. |
+| `diagnose [PATH] [FUNCTION] --json` | Inspect a marked or pinned function's verification, pin eligibility and [proof obligations](#diagnosis-json-v1). |
 | `pin [PATH] [FUNCTION]` | Record or update one reference in `oath.lock`. Check its interface, interval and admission witness. `--hash-only` leaves the lock alone. |
 | `goals [PATH] [FUNCTION]` | Print a proof template or the local checks, open operations and remaining conditions. `--dump-obligations` on a named `prove` remains available. |
 | `prove [PATH] [FUNCTION]` | Rebuild the obligations and check the proof. A successful local safety report has `mode: "safety"` and covers just the reported checks. |
@@ -206,37 +234,81 @@ both proofs. The [tile example](../release-examples/border/) uses
 `tiles.frame.proof` for agreement with the pinned Blood reference
 and `frame.proof` for the mathematical oath in `frame.oath`.
 
+## Diagnosis JSON v1
+
+```sh
+bloath diagnose release-examples/ecosystem/varint_len --json
+bloath diagnose release-examples/ecosystem/ilog ilog --json
+```
+
+`diagnose` defaults to the current directory. It selects only `@oath`
+functions and entries in `oath.lock`, even when you name a function.
+For a single target, `--proof FILE.proof` overrides the sibling proof.
+The command uses temporary compiler storage and removes it on exit.
+It leaves the checkout, lock, proof files and persistent caches alone.
+It always prints JSON. Exit 0 means every selected verdict is `PROVED`;
+1 means at least one `REFUTED`; 2 takes precedence for an invalid request,
+`UNKNOWN` or `CONDITIONAL`.
+
+The top level has `version: 1`, a `targets` array and a nullable `error`
+for a request that could not be processed. For each target:
+
+* `target`, `marked`, `pinned` and `at` identify the selection. Read
+  `verdict` together with `mode`, `subject` and, for comparisons, `oath_hash`.
+  A `safety` verdict covers the local checks only.
+* `pin` reports whether the current source passes admission with the
+  default witness. It can be `null` if compilation failed. Inspect
+  `pin.blocker.kind` independently of the verification `blocker`.
+  For instance, a `PROVED` local check can still have a `parameter`
+  blocker with `parameter: 1` and `spelling: "s: App"`. Other pin
+  failures include `result`, `arity`, `failure`, `callee`, `operation`,
+  `link` and `admission`. `reason` gives the consumer's explanation.
+* `outcome` and `outcome_basis` distinguish a proof of normal return on
+  the admitted domain, a declared `failure` alternative, and an observed
+  `trap` or `normal` return in a `counterexample`. A normal return can
+  disagree with the reference. A declaration alone supplies no witness.
+  `unknown` makes no claim about the outcome.
+* Each element of `goals` has an `id` starting with `file:line:column#`,
+  an `at` location and an `obligation`. The suffix distinguishes roles
+  and operations at the same location. `kind` distinguishes `proof`,
+  `bounds`, `arithmetic` and unmodeled `operation` sites. Proof goals
+  describe the reconstructed request, even after a successful proof.
+  Where an attachment is available, paste `skeleton` into a `.proof`
+  file and replace every `?`. An empty string offers no attachment.
+* `diagnostic` gives the proof checker's diagnostic. A path such as
+  `oath.lock#proof/reference.proof` names a proof stored in the lock.
+  For a goal mismatch, `difference` follows the first visible difference
+  between the bounded expected and inferred terms. Its `path` starts at `goal`;
+  indices in `.arg[i]` start at zero. Each excerpt uses at most 160 UTF-8
+  bytes. `truncated` flags hidden text or a traversal limit.
+
+The JSON is an authoring aid. A pin admission witness covers one input.
+`prove`, `check` and `build` reconstruct the obligations and check the
+proof independently. None accepts this report as Evidence.
+
 ## Replay a counterexample in Lean
 
-Use `refute --emit-bir --out failure.ocv` to save `failure.bir` alongside
-the counterexample. Select the linked image, entry, platform, binding and
-point independently. For a scalar contract (OCV1), for example:
+The optional `oath-replay --ocv` command accepts scalar contract
+violations (OCV1). Use `bloath refute` with `--emit-bir --out failure.ocv`
+to save `failure.bir` alongside the counterexample. Select the linked
+image, entry, platform, subject and point independently:
 
 ```sh
 oath-replay --ocv failure.ocv failure.bir \
-  --entry oath_input:demo.double --platform x86_64-unknown-linux-gnu \
-  --binding "$subject" --point '[4611686018427387904]' --contract
+  --entry "$entry" --platform x86_64-unknown-linux-gnu \
+  --binding "$subject" --point "$point_json" --contract
 ```
 
-`--point` takes a JSON array in parameter order. Use unsigned bit patterns
-for scalar contract inputs and nested arrays for sequences. Use the
-`subject` from a trusted source check for OCV1 and `implementation` for
-OCV2 and OCV3. Replace `--contract` with the applicable policy:
+Use the package-qualified entry (`PKG:NAME`), the `subject` from a trusted
+source check and a JSON array of unsigned bit patterns in parameter order
+for `--point`. `CHECKED BIR counterexample` confirms the failure on that
+image. `--total` is a separate command for a positive totality proof.
 
-* Bare immutable entry (OCV3): `--total`.
-* Scalar or immutable oath manifest (OCV2 or OCV3):
-  `--oath FILE.oath --expect-oath HASH --spec-module N`, where `N` is
-  the zero-based graph segment containing the public definitions.
-  Add `--leaf PKG:NAME` for a linked helper in either immutable policy.
-* Blood reference (OCV2): `--reference failure.ref.bir --reference-entry PKG:NAME
-  --reference-binding HASH --expect-oath HASH --domain L:H --witness N`.
-  The first hash is `reference.implementation`. The admission witness
-  and the counterexample point can differ.
-
-Lean checks the record and any proof graph, then runs the linked BIR at
-the selected point. `CHECKED BIR counterexample` confirms that failure
-on the supplied image. Use `bloath replay` to recheck the link to
-current sources and reproduce the observation in Blood.
+For OCV2 and OCV3, use `bloath replay PATH FUNCTION failure.ocv` with
+the same reference or oath manifest and approved oath hash as in the
+original check, when applicable. Source Replay relinks the program,
+checks the obligations and runs Blood's evaluator. A confirmed violation
+prints `REFUTED` and exits 1.
 
 ## Inspect local checks
 
@@ -247,16 +319,14 @@ from the package entry. Use `--safety` to request just this analysis.
 These commands inspect the source in place:
 
 ```sh
-bloath goals kernel/core/check.blood oath.core.Kernel.load
-bloath prove kernel/core/check.blood oath.core.Kernel.synth --json
+bloath goals kernel/core/check.blood oath_kernel.check_frame
+bloath prove kernel/core/graph.blood oath_kernel.check_graph --json
 ```
 
-Both exit 2. `load` reports `CONDITIONAL`: six arithmetic checks across
-three blocks need bounds on every visit. `synth` reports `UNKNOWN`.
-Its eight open goals consist of seven checks in `remaining`, including
-the index in `k.globals[slot.to_u64()].ty`, and one bound in `stock_only`
-that Blood inferred for `k.context[k.context.len() - skip]`. This is
-read-only inspection. The guarded blocks stay checked.
+Both `check_frame` and `check_graph` report `UNKNOWN` and exit 2.
+Inspect `safety.remaining` for checks that still need proofs and
+`safety.open_sites` for operations outside the supported fragment.
+These commands leave the guarded blocks unchanged.
 
 In a multi-package program, a diagnostic can come directly from Blood's
 checked unit when the function contains unmodeled operations and has no
@@ -519,7 +589,7 @@ in written contracts. Translation alone leaves the proof to the author.
    oath, review the oath manifest and use `bloath check FILE.oath`.
 2. Provide the required [roles](PROOFS.md#short-attachments) and run `prove`
    with `--proof FILE.proof --budget 0 --costs`. A slice caller may also
-   need `--callee-proof`. Keep the `.ocs`/`.ocp` or `.ogs`/`.ogp` pair together.
+   need `--callee-proof`. Keep the `.oks` statements and `.okp` certificate together.
 3. Use **linked** `replay` to check the binding to the program. Unsupported
    translation, an incomplete proof and a resource refusal all give
    `UNKNOWN`. Only a confirmed violation gives `REFUTED`.

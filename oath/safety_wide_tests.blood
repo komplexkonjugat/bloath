@@ -50,9 +50,7 @@ test "a quiet result is nonzero but neither branch nor replay can fix its payloa
         assert p.requests.len() == 1 && p.requests[0].site.instruction == 12
         for i in [7u64,8u64,9u64,11u64] { assert p.plan.results[0][i] == oath.prover.word(quiet,hi) }
         p.plan.results[0][7] = oath.prover.word(quiet,quiet)
-        p.certificate = safety_spec(src,image,p)?.certificate(oath.prover.safety_proofs(1)?)?
-        let .Err(problem) = try replay_safety(src,0,p) else { assert false; return }
-        assert problem.why.contains("core rejected safety declaration 1")
+        assert (try oath.proof.module_cert(safety_spec(src,image,p)?,oath.prover.safety_proofs(1)?)) is .Err
         let seam = local_image("fn f() -> u$w {
             $body
             if b == $quiet { 17 } else { 17 / (b ^ ${quiet+1}) }

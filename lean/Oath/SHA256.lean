@@ -1,4 +1,4 @@
-import Std
+import Oath.BIR.Generic.Bits
 
 /- FIPS 180-4, SHA-256 on bounded module and graph byte strings. This is
    framing code. The AST checker and its proof do not import it. -/
@@ -14,25 +14,42 @@ private def rounds : Array UInt32 := #[
   0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
   0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2]
 
-@[inline] private def rotr (x n : UInt32) := (x >>> n) ||| (x <<< (32 - n))
+-- Stock UInt32 bitwise definitions use unbounded Nat.bitwise. Specify
+-- precisely 32 digits here. Audit checks each compiler substitution
+-- against the corresponding stock function for all inputs.
+namespace SHA256
+open BIR.Generic
+
+def word (op : Bool → Bool → Bool) (x y : UInt32) : UInt32 :=
+  UInt32.ofNatLT (bits op 32 x.toNat y.toNat) (bits_range ..)
+
+@[implemented_by UInt32.land] def band (x y : UInt32) := word and x y
+@[implemented_by UInt32.lor] def bor (x y : UInt32) := word or x y
+@[implemented_by UInt32.xor] def bxor (x y : UInt32) := word Bool.xor x y
+@[implemented_by UInt32.complement] def bnot (x : UInt32) := UInt32.ofNat (UInt32.size - 1 - x.toNat)
+
+end SHA256
+open SHA256
+
+@[inline] private def rotr (x n : UInt32) := bor (x >>> n) (x <<< (32 - n))
 
 def sha256 (bytes : ByteArray) : ByteArray := Id.run do
   let mut data := bytes.push 0x80
-  for _ in [:((119 - bytes.size % 64) % 64)] do data := data.push 0
-  for i in [:8] do data := data.push ((bytes.size * 8) >>> (56 - 8*i)).toUInt8
+  for _ in List.range ((119 - bytes.size % 64) % 64) do data := data.push 0
+  for i in List.range 8 do data := data.push ((bytes.size * 8) >>> (56 - 8*i)).toUInt8
   let mut state : Array UInt32 :=
     #[0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]
-  for block in [:data.size / 64] do
+  for block in List.range (data.size / 64) do
     let mut w : Array UInt32 := Array.emptyWithCapacity 64
-    for i in [:16] do
+    for i in List.range 16 do
       let j := block * 64 + i * 4
-      w := w.push ((data[j]!.toUInt32 <<< 24) ||| (data[j+1]!.toUInt32 <<< 16) |||
-        (data[j+2]!.toUInt32 <<< 8) ||| data[j+3]!.toUInt32)
-    for i in [16:64] do
+      w := w.push (bor (bor (data[j]!.toUInt32 <<< 24) (data[j+1]!.toUInt32 <<< 16))
+        (bor (data[j+2]!.toUInt32 <<< 8) data[j+3]!.toUInt32))
+    for i in List.range' 16 48 do
       let x := w[i-15]!
       let y := w[i-2]!
-      let s₀ := rotr x 7 ^^^ rotr x 18 ^^^ (x >>> 3)
-      let s₁ := rotr y 17 ^^^ rotr y 19 ^^^ (y >>> 10)
+      let s₀ := bxor (bxor (rotr x 7) (rotr x 18)) (x >>> 3)
+      let s₁ := bxor (bxor (rotr y 17) (rotr y 19)) (y >>> 10)
       w := w.push (w[i-16]! + s₀ + w[i-7]! + s₁)
     let mut a := state[0]!
     let mut b := state[1]!
@@ -42,11 +59,11 @@ def sha256 (bytes : ByteArray) : ByteArray := Id.run do
     let mut f := state[5]!
     let mut g := state[6]!
     let mut h := state[7]!
-    for i in [:64] do
-      let s₀ := rotr a 2 ^^^ rotr a 13 ^^^ rotr a 22
-      let s₁ := rotr e 6 ^^^ rotr e 11 ^^^ rotr e 25
-      let t := h + s₁ + ((e &&& f) ^^^ (~~~e &&& g)) + rounds[i]! + w[i]!
-      let u := s₀ + ((a &&& b) ^^^ (a &&& c) ^^^ (b &&& c))
+    for i in List.range 64 do
+      let s₀ := bxor (bxor (rotr a 2) (rotr a 13)) (rotr a 22)
+      let s₁ := bxor (bxor (rotr e 6) (rotr e 11)) (rotr e 25)
+      let t := h + s₁ + bxor (band e f) (band (bnot e) g) + rounds[i]! + w[i]!
+      let u := s₀ + bxor (bxor (band a b) (band a c)) (band b c)
       h := g
       g := f
       f := e

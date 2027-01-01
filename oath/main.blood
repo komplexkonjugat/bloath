@@ -1,6 +1,8 @@
 namespace oath
 
-const USAGE: str = "BlOath verification:
+const USAGE: str = "Bloath verification:
+  bloath guide [overview|grammar|tactics|math|workflow] [--json]
+  bloath diagnose [PATH] [FUNCTION] [--proof FILE.proof] [--json]
   bloath pin [PATH] [FUNCTION] [--as FUNCTION] [--project DIR] [--witness N] [--hash-only] [--json]
   bloath goals [PATH] [FUNCTION] [--safety] [--assume PARAM:LO:HI | --plan-out NEW_DIR] [--json]
   bloath prove [PATH] [FUNCTION] [--proof FILE.proof] [--cache DIR] [--budget N] [--costs] [--json]
@@ -11,6 +13,7 @@ const USAGE: str = "BlOath verification:
 PATH is a Blood file, package or workspace (default: current directory).
 Member directories select local entries and use the enclosing workspace for dependencies.
 FUNCTION can be a unique short name or Type.method.
+diagnose inspects only @oath and pinned functions. It writes no proof, lock or cache.
 pin writes a reviewed reference snapshot to oath.lock. --hash-only leaves the file alone.
 prove and build automatically use pinned entries. check also accepts oath.lock or an oath manifest and emits no binary.
 --expect-oath HASH can additionally constrain the selected pin.
@@ -20,17 +23,18 @@ For a counterexample add --counterexample N against a Blood reference, INPUT[,IN
 Slice oath manifests use a JSON argument list, e.g. --counterexample '[[1,1],1]:0'.
 refute and prove --counterexample search automatically. An inconclusive search returns UNKNOWN.
 Use --dump-obligations for a proof template, --dump-callee for the selected scalar contract.
-Add --callee-proof FILE.proof or FILE.ocp to --proof to bypass scalar proof search.
+Add --callee-proof FILE.proof or FILE.okp to --proof to bypass scalar proof search.
 Plain prove PATH checks pinned and @oath functions. A Blood reference or optimization selects exactly one unless FUNCTION is given.
 --safety inspects local checks. --assume names a zero-based input and inclusive bounds; conditional results never authorize edits.
 --plan-out exports original.bir and an untrusted safety.plan, plus edited.bir for checked guards and inferred.plan for mixed entries.
 --proof overrides a sibling attachment for one target and bypasses cache reads.
 --budget bounds proof search (0 to 200000). --costs reports fuel, conversion, nodes and remaining budgets.
-Single-target prove accepts --out FILE.ocp (contract), FILE.ogp (graph) or FILE.ocv (counterexample). --dump prints linked goals.
+Single-target prove accepts --out FILE.okp (proof certificate) or FILE.ocv (counterexample). --dump prints linked goals.
 Add --emit-bir to --out to write the linked .bir and, for a Blood reference, .ref.bir.
 For prove or replay of one @oath or pinned function, add --require-translation TARGET PIN_DIR BUNDLE_DIR.
-TARGET is x86_64 or wasm32. Repeat once for both. Set OATH_REPLAY to select the independent checker.
-Supply the public inputs and delivery used by oath-replay --native-ground or --wasm-ground.
+TARGET is x86_64 or wasm32. Repeat once for both. Uses bloath-e2ev by default.
+Set OATH_REPLAY to override with an alternate checker such as oath-replay.
+Supply the public inputs and delivery used by bloath-e2ev --native-ground or --wasm-ground.
 The verdict describes the source. An unvalidated required translation is UNKNOWN and exits 2.
 Exit: 0 proved or goals printed, 1 refuted, 2 unknown, conditional or invalid usage.
 "
@@ -39,6 +43,7 @@ const OPT_USAGE: str = "Optimization:\n  bloath prove PATH [FUNCTION] --explain-
 
 struct Options {
     file: str
+    diagnose: bool = false
     inspect: bool = false
     safety: bool = false
     plan_out: Option<str> = .None
@@ -144,7 +149,7 @@ fn options(args: Vec<str>) -> Option<Options> {
         else if flag == "--counterexample" && opt.counter is .None && !(opt.refute && args[0] == "prove") {
             opt.counter = .Some(value.clone())
         }
-        else if flag == "--callee-proof" && opt.callee_proof is .None && (value.ends_with(".proof") || value.ends_with(".ocp")) {
+        else if flag == "--callee-proof" && opt.callee_proof is .None && (value.ends_with(".proof") || value.ends_with(".okp")) {
             opt.callee_proof = .Some(value.clone())
         }
         else if flag == "--out" && opt.output is .None { opt.output = .Some(value.clone()) }
@@ -172,7 +177,7 @@ fn options(args: Vec<str>) -> Option<Options> {
     // Keep an ordinary certificate output separate from both executable
     // outputs, even if the proof succeeds and the edit is later refused.
     if opt.optimization.explain && opt.output is .Some(path) &&
-       !path.ends_with(".ocp") && !path.ends_with(".ogp") && !path.ends_with(".ocv") { return .None }
+       !path.ends_with(".okp") && !path.ends_with(".ocv") { return .None }
     if opt.reference is .Some && opt.frozen is .Some { return .None }
     if opt.reference is .None && (opt.witness is .Some || opt.reference_fn is .Some) { return .None }
     // A lock supplies its own reference. The caller can select an input
@@ -188,7 +193,7 @@ fn options(args: Vec<str>) -> Option<Options> {
         let out = opt.output ?? return .None
         if opt.counter is .Some || opt.refute {
             if !out.ends_with(".ocv") { return .None }
-        } else if !out.ends_with(".ogp") && (!out.ends_with(".ocp") || opt.frozen is .Some || opt.reference is .Some) { return .None }
+        } else if !out.ends_with(".okp") { return .None }
     }
     if opt.obligations && (opt.dump || opt.costs || opt.output is .Some || opt.attachment is .Some ||
                            opt.cache is .Some || has_budget) { return .None }
@@ -196,8 +201,8 @@ fn options(args: Vec<str>) -> Option<Options> {
 }
 
 fn load(path: str) -> std.bytes.Bytes needs { std.sys.Fs } fails { Problem } {
-    try { std.sys.Fs.read_regular_bounded(path, oath.core.MAX_FRAME)? }
-    catch { _ => fail Problem { why: "cannot read evidence at $path (maximum ${oath.core.MAX_FRAME} bytes)" } }
+    try { std.sys.Fs.read_regular_bounded(path, oath.proof.GRAPH_CERT_LIMIT)? }
+    catch { _ => fail Problem { why: "cannot read evidence at $path (maximum ${oath.proof.GRAPH_CERT_LIMIT} bytes)" } }
 }
 
 priv fn validate_output(source: str, dest: str) needs { std.sys.Fs } fails { Problem } {
@@ -221,11 +226,11 @@ priv fn validate_output(source: str, dest: str) needs { std.sys.Fs } fails { Pro
 }
 
 fn peer(path: str) -> str {
-    if path.ends_with(".ocp") { "${path[0..path.len-4]}.ocs" } else { "$path.ocs" }
+    if path.ends_with(".okp") { "${path[0..path.len-4]}.oks" } else { "$path.oks" }
 }
 
 priv fn store(source: str, path: str, e: Evidence) needs { std.sys.Fs } fails { Problem } {
-    if path.ends_with(".ocs") { fail Problem { why: "use an .ocp path for the proof, not .ocs" } }
+    if path.ends_with(".oks") { fail Problem { why: "use an .okp path for the proof, not .oks" } }
     // Validate the entire pair before replacing either directory entry.
     validate_output(source,path)?
     let spec = peer(path)
@@ -239,8 +244,8 @@ priv fn store(source: str, path: str, e: Evidence) needs { std.sys.Fs } fails { 
 priv fn check_file(p: Program, opt: Options, path: str, mut report: Report) -> Verdict needs { std.sys.Fs } fails { Problem } {
     let raw = load(path)?
     let e = Evidence { body: [b for b in raw.view_of()] }
-    // The fourth byte is the binary version (1), not the ASCII digit.
-    if e.body.len() >= 4 && std.bytes.eq(e.body.view_of()[0..4],[79u8,67u8,80u8,1u8]) {
+    // OKP1 proof-graph certificate checked by oath_kernel.
+    if e.body.len() >= 4 && std.bytes.eq(e.body.view_of()[0..4],[79u8,75u8,80u8,49u8]) {
         let spec = load(peer(path))?
         e.spec = [b for b in spec.view_of()]
     }
@@ -292,7 +297,7 @@ fn run(p: Program, request: Options, mut report: Report, marked: bool = false) -
         if attachment is .Some(file) { opt.bind_sibling(p,file)? }
     }
     if opt.attachment is .None && opt.cache is .Some(dir) {
-        for ext in ["ocp","ocv"] {
+        for ext in ["okp","ocv"] {
             if opt.refute && ext != "ocv" { continue }
             let path = "$dir/${p.key.hex()}.$ext"
             let exists = try { std.sys.Fs.exists(path)? }
@@ -319,7 +324,7 @@ fn run(p: Program, request: Options, mut report: Report, marked: bool = false) -
     if opt.cache is .Some(dir) {
         try { std.sys.Fs.make_dir_all(dir)? }
             catch { _ => fail Problem { why: "cannot create the evidence cache at $dir" } }
-        let ext = if verdict is .Proved { "ocp" } else { "ocv" }
+        let ext = if verdict is .Proved { "okp" } else { "ocv" }
         let path = "$dir/${p.key.hex()}.$ext"
         store(opt.file,path,e)?
         report.evidence = path
@@ -361,8 +366,10 @@ priv fn finish(p: Program, opt: Options, move verdict: Verdict, mut report: Repo
     }
 }
 
+// Keep the typed cause paired with the refusal that produced it, outside
+// the public verification report. A separate pin review has its own cause.
 priv fn verify_contract(tool: Compiler, mut batch: Checkout, input: Capture, opt: Options, target: Target,
-                        move baseline: Option<Baseline>) -> Report
+                        move baseline: Option<Baseline>) -> (Report,Option<Missing>)
     needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process }
 {
     let report = Report { file: opt.file.clone(), target: target.name.clone() }
@@ -379,7 +386,7 @@ priv fn verify_contract(tool: Compiler, mut batch: Checkout, input: Capture, opt
         }
         if opt.frozen is .Some && baseline is .Some(b) {
             let pinned = b.check_pin(p,opt.file,opt.budget)?
-            if pinned.code() != 0 { return pinned }
+            if pinned.code() != 0 { return (move pinned,.None) }
             baseline = .None
         }
         if opt.emit_bir {
@@ -389,7 +396,7 @@ priv fn verify_contract(tool: Compiler, mut batch: Checkout, input: Capture, opt
         }
         let marked = target.marked || target.file == "" && input.declared.any(|d| d.marked && d.matches(p.sources[0]))
         let result = try { authorize_entry(p,opt,marked,baseline,mut report)? } catch {
-            Problem { why, site, diagnostic } => {
+            Problem { why, site, diagnostic, missing } => {
                 if site is .Some(at) { report.unknown_at = .Some(locate(p, at)) }
                 report.diagnostic = move diagnostic
                 report.reason = why
@@ -401,21 +408,22 @@ priv fn verify_contract(tool: Compiler, mut batch: Checkout, input: Capture, opt
                    opt.can_inspect() && p.sources[0].clauses.len() == 0 &&
                    (try trace(p)) is .Err && (try inspect_safety(tool,mut batch,input,opt,target)) is .Ok(local) {
                     if local.verdict == "PROVED" && (marked || local.safety is .Some(SafetyReview { guard_free: true, .. })) {
-                        return local
+                        return (move local,.None)
                     }
                     report.safety = move local.safety
                 }
-                return report
+                return (move report,move missing)
             }
         }
         if result is .Some((verdict,all)) { finish(p,opt,move verdict,mut report,all)? }
     } catch {
-        Problem { why, diagnostic } => {
+        Problem { why, diagnostic, missing } => {
             report.reason = why
             report.diagnostic = move diagnostic
+            return (move report,move missing)
         }
     }
-    report
+    (move report,.None)
 }
 
 fn Options.can_inspect(opt: Options) -> bool {
@@ -425,33 +433,59 @@ fn Options.can_inspect(opt: Options) -> bool {
 }
 
 priv fn verify_target(tool: Compiler, mut batch: Checkout, input: Capture, opt: Options, target: Target,
-                      move baseline: Option<Baseline>) -> Report
+                      move baseline: Option<Baseline>) -> (Report,Option<Missing>)
     needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process }
 {
     if baseline is .Some {
         if opt.plan_out is .Some {
-            return Report { file: opt.file.clone(), target: target.name.clone(),
-                            reason: "a pinned comparison cannot export a safety plan" }
+            return (Report { file: opt.file.clone(), target: target.name.clone(),
+                             reason: "a pinned comparison cannot export a safety plan" },.None)
         }
         return verify_contract(tool,mut batch,input,opt,target,move baseline)
     }
-    let r = if opt.safety { Report { file: opt.file.clone(), target: target.name.clone() } }
-        else { verify_contract(tool,mut batch,input,opt,target,.None) }
-    if !opt.can_inspect() || r.code() != 2 || r.goals != "" || r.diagnostic is .Some || r.safety is .Some { return r }
+    let (r,missing) = if opt.safety {
+        (Report { file: opt.file.clone(), target: target.name.clone() },Option<Missing>.None)
+    } else { verify_contract(tool,mut batch,input,opt,target,.None) }
+    if !opt.can_inspect() || r.code() != 2 || r.goals != "" || r.diagnostic is .Some || r.safety is .Some {
+        return (move r,move missing)
+    }
     let reviewed = try { inspect_safety(tool,mut batch,input,opt,target)? } catch {
-        Problem { why } => {
-            if opt.safety || r.reason.contains("self-contained BIR entry") { r.reason = why }
-            return r
+        Problem { why, missing: cause } => {
+            if opt.safety || r.reason.contains("self-contained BIR entry") {
+                r.reason = why
+                return (move r,move cause)
+            }
+            return (move r,move missing)
         }
     }
     if !opt.safety && r.bir != "" && !opt.inspect {
-        if input.sequences.contains(target.name) && reviewed.verdict == "PROVED" { return reviewed }
+        if input.sequences.contains(target.name) && reviewed.verdict == "PROVED" { return (move reviewed,.None) }
         // A failed contract or attachment is still a failure. Include
         // the independent review as diagnostics without changing that.
         r.safety = move reviewed.safety
-        return r
+        return (move r,move missing)
     }
-    reviewed
+    (move reviewed,.None)
+}
+
+// Verification and diagnosis inspect the same open units. An open unit
+// supplies diagnostics only; a pinned target always needs the full link.
+enum PreparedBatch { Linked(Checkout), Open(Report,blood.diag.StoreSpanContext) }
+
+fn Compiler.prepare_batch(mut tool: Compiler, input: Capture, db: str, opt: Options, targets: Vec<Target>)
+    -> PreparedBatch needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
+{
+    let single = targets.len() == 1 && targets[0].pin is .None
+    if single && input.multi_package && blood.check.provide_entry_name(targets[0].name) &&
+       inspect_open_unit(tool,input,"$db-unit",opt,targets[0],.EntryUnit) is .Some(unit) { return move unit }
+    match (try tool.prepare(input,db,targets)) {
+        .Ok(batch) => .Linked(move batch)
+        .Err(e) => {
+            if single && input.needs_services.contains(targets[0].name) &&
+               inspect_open_unit(tool,input,"$db-service",opt,targets[0],.ServiceUnit) is .Some(unit) { return move unit }
+            fail e
+        }
+    }
 }
 
 fn verify_batch(mut tool: Compiler, input: Capture, db: str, opt: Options, targets: Vec<Target>,
@@ -459,13 +493,10 @@ fn verify_batch(mut tool: Compiler, input: Capture, db: str, opt: Options, targe
     needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process }
 {
     let reports: Vec<Report> = []
-    if targets.len() == 1 && targets[0].pin is .None && input.multi_package &&
-       blood.check.provide_entry_name(targets[0].name) &&
-       inspect_open_unit(tool,input,"$db-unit",opt,targets[0],.EntryUnit) is .Some(report) { return [move report] }
-    let batch = try { tool.prepare(input, db, targets)? } catch {
-        Problem { why } => {
-            if targets.len() == 1 && targets[0].pin is .None && input.needs_services.contains(targets[0].name) &&
-               inspect_open_unit(tool,input,"$db-service",opt,targets[0],.ServiceUnit) is .Some(r) { return [move r] }
+    let batch = match (try tool.prepare_batch(input,db,opt,targets)) {
+        .Ok(.Linked(value)) => move value
+        .Ok(.Open(report,_)) => return [move report]
+        .Err(Problem { why, .. }) => {
             if input.refusal != "" || targets.len() == 1 || input.single_file && opt.can_inspect() &&
                (why.contains("[load]") || why.contains("[parse]")) {
                 return [Report { file: opt.file.clone(), target: t.name.clone(), reason: why.clone() } for t in targets]
@@ -486,7 +517,7 @@ fn verify_batch(mut tool: Compiler, input: Capture, db: str, opt: Options, targe
                 continue
             }
         }
-        let report = verify_target(tool,mut batch,input,opt,t,move baseline)
+        let (report,_) = verify_target(tool,mut batch,input,opt,t,move baseline)
         if opt.ground.len() != 0 && report.code() == 0 {
             report.translation = .Some(audit_translation(opt,report,mut batch,input,t,lock,db))
         }
@@ -520,8 +551,8 @@ priv fn standalone_target(root: str, entry: LockedOath) -> str needs { std.sys.F
     hits[0].clone()
 }
 
-priv fn standalone_locks(opt: Options, root: str, lock: OathLock) -> Option<Vec<Report>>
-    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem }
+fn standalone_requests(opt: Options, root: str, lock: OathLock) -> Option<Vec<Options>>
+    needs { std.os.Libc, std.sys.Fs } fails { Problem }
 {
     if lock.entries.len() == 0 { return .None }
     let bad = Problem { why: "select a Blood file or a single pinned function" }
@@ -531,7 +562,7 @@ priv fn standalone_locks(opt: Options, root: str, lock: OathLock) -> Option<Vec<
     let input = Capture { root: root.clone(), declared: [Target { name: e.function.clone(), file: "" } for e in lock.entries] }
     let targets = input.select(.Verify,lock,opt.target)?
     if targets.len() != 1 && (opt.single() || opt.attachment is .Some) { fail bad }
-    let reports: Vec<Report> = []
+    let requests: Vec<Options> = []
     for t in targets {
         let e = lock.entries[t.pin ?? fail bad]
         if !e.standalone { fail bad }
@@ -540,9 +571,9 @@ priv fn standalone_locks(opt: Options, root: str, lock: OathLock) -> Option<Vec<
         if !((std.sys.Fs.stat(selected.file) ?? fail bad).kind is .File) || lock_root(selected.file)? != root { fail bad }
         selected.target = e.function.clone()
         if selected.expected is .None { selected.expected = .Some(e.signature.oath_hash.clone()) }
-        reports.append_move(verify(selected))
+        requests.push(move selected)
     }
-    .Some(move reports)
+    .Some(move requests)
 }
 
 fn verify(request: Options) -> Vec<Report> needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } {
@@ -551,7 +582,11 @@ fn verify(request: Options) -> Vec<Report> needs { std.os.Libc, std.sys.Env, std
         let (root,prefix) = project_paths(opt.file)?
         if prefix != "" { opt.file = root.clone() }
         let lock = read_lock(root)?
-        if standalone_locks(opt,root,lock)? is .Some(list) { return list }
+        if standalone_requests(opt,root,lock)? is .Some(requests) {
+            let reports: Vec<Report> = []
+            for selected in requests { reports.append_move(verify(selected)) }
+            return reports
+        }
         let dir = blood.drive_core.scratch_work_dir("bloath") ?? fail Problem { why: "cannot create scratch directory" }
         defer { std.os.remove_all(dir) ?? () }
         let input = capture_path(opt.file,dir,prefix)?
@@ -605,6 +640,8 @@ fn verify_capture(request: Options, input: Capture, targets: Vec<Target>, lock: 
 
 pub fn main() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Process } {
     let args = std.os.args()
+    if args.len() > 0 && args[0] == "guide" { return guide_command(args) }
+    if args.len() > 0 && args[0] == "diagnose" { return diagnose_command(args) }
     if args.len() > 0 && args[0] == "proof" { return oath.math.command(args) }
     if args.len() > 0 && args[0] == "oath" { return oath_command(args) }
     if args.len() > 0 && args[0] == "pin" { return pin_command(args) }
@@ -649,7 +686,7 @@ fn print_reports(opt: Options, move reports: Vec<Report>) -> u8 needs { std.sys.
     if opt.ground.len() != 0 {
         for r in mut reports {
             if r.translation is .None {
-                r.translation = .Some(ground_report(opt.ground,"no proved source for translation"))
+                r.translation = .Some(ground_report(opt.ground,"no proved source for translation",.Source))
             }
         }
     }

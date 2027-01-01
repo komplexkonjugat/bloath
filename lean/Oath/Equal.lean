@@ -2,6 +2,7 @@ import Oath.Weak
 
 namespace Oath
 open Term
+set_option backward.match.sparseCases false
 
 /-- A miss permits a different comparison strategy. Running out of fuel
     aborts the whole computation, including speculative comparisons. -/

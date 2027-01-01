@@ -8,15 +8,15 @@ import Oath.SHA256
    argument uses the actual declarations at the selected occurrences. -/
 namespace Oath.BIR.Pin
 open Public
+set_option backward.match.sparseCases false
 
 def hex (b : ByteArray) : String :=
-  let digits := "0123456789abcdef".toList
-  String.ofList (b.data.toList.flatMap fun x => [digits[x.toNat / 16]!,digits[x.toNat % 16]!])
+  String.ofList (b.data.toList.flatMap fun x => [(x.toNat / 16).digitChar,(x.toNat % 16).digitChar])
 
 private def uint (out : ByteArray) (i : Nat) : ByteArray := Id.run do
   let mut n := i
   let mut b := out
-  for _ in [:5] do
+  for _ in List.range 5 do
     if n < 128 then return b.push n.toUInt8
     b := b.push (128 + (n % 128).toUInt8)
     n := n / 128
@@ -67,7 +67,7 @@ private def putView (b : ByteArray) : Ty → Option ByteArray
 def viewHash (m : Module) (c : Generic.Immutable.Spec) : Option String := do
   let ids ← identities m (viewRoles c)
   let header := ["oath.claim.slices.v2","oath-bir-v4",
-    "707d5a09ca2173caae40573f6020cdf051a166c70c22ed5179bc1f64eb7f5c7a",
+    "097dcae9873f02129bb1c5cafb9a5e10ff2cd70d8d24c4bb01fdd38b39a12579",
     "unsigned words; immutable represented lists with u64 length and exact static dimensions",
     "safety and upper bound on domain; equality under condition; admission of both"]
   let inputs ← c.params.foldlM putView (uint (header.foldl put ByteArray.empty) c.params.length)
@@ -75,8 +75,8 @@ def viewHash (m : Module) (c : Generic.Immutable.Spec) : Option String := do
   return hex (sha256 (ids.foldl put result))
 
 def occurrence (g : Graph) (segment : Nat) (name : String) : Option Occurrence := do
-  let m := (← g[segment]?).spec
-  let [(_,i)] := m.zipIdx.filter (fun (d,_) => d.name == name) | none
+  let m := (← Wire.itemAt g segment).spec
+  let [(_,i)] := m.zipIdx.filter (fun (d,_) => decide (d.name = name)) | none
   return ⟨segment,i,name⟩
 
 def selectView (g : Graph) (roles : List Occurrence) (params : List Ty) (result : Ty) :
@@ -164,7 +164,7 @@ theorem wrong_digest {s : Specification} (wrong : digest (Graph.statements g) s 
   obtain ⟨_,read,accept⟩ := (Option.any_eq_true ..).mp ok
   exact wrong (read.trans (congrArg some (Specification.bound accept).2.1.symm))
 
-theorem verified {s : Specification} (checked : checkGraph fuel g = true)
+theorem verified {s : Specification} (checked : GraphDerivable g)
     (ok : verify s request expected a g = true) :
     request = s.selection ∧ digest (Graph.statements g) s = some expected ∧ s.Adequate a := by
   obtain ⟨_,read,accept⟩ := (Option.any_eq_true ..).mp ok

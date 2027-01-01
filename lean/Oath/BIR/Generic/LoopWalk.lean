@@ -26,7 +26,7 @@ def iterate (body : Resume → Resume) : Nat → Resume
 
 def observe (mode : Mode) (x : Inputs) (fuel : Nat) (s : BIR.Values) (env : Env Resume) :
     Path → Answer
-  | .returned _ v => .returned (v.eval x s)
+  | .returned _ v => .returned (Output.eval x s v)
   | .trap _ k _ entry => if mode = .contract ∧ entry ∧ k = 4 then .denied else .fault
   | .guard _ c t => if c.eval x s then observe mode x fuel s env t else .fault
   | .branch _ c t f =>

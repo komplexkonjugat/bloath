@@ -2,9 +2,8 @@ import Oath.BIR.Support
 import Oath.BIR.Claims
 import Oath.BIR.Generic.CallEdits
 
-/- The choice of a ground reading is a mathematical existence proof. No
-   conversion test, sample evaluation or producer-supplied interpretation
-   replaces the checked graph, the selected bodies or either theorem root. -/
+/- Construct the ground reading by complete development in the checked
+   interpretation, then transport it to the selected public bodies. -/
 namespace Oath.BIR.Public
 open Term Model
 
@@ -24,12 +23,13 @@ theorem scalar_read (h : Derives [] m ps E) (ok : accepts m u scalarRoles = true
     ∃ d f, Scalar (definitionAt m) d f ∧ Scalar (interpretation E) d f := by
   simp only [accepts,scalarRoles,List.all_cons,List.all_nil,Bool.and_true,Bool.and_eq_true] at ok
   obtain ⟨cov,r,s⟩ := ok
-  have dom (x : Nat) := canonical_bit ((has_role h r).applyPi (numeral_has _ x)).bit
-  have val (x : Nat) := canonical_number ((has_role h s).applyPi (numeral_has _ x)).number
-  let d x := Classical.choose (dom x)
-  let f x := Classical.choose (val x)
+  let v := h.valid .start
+  let dom (x : Nat) := Development.truth v ((has_role h r).applyPi (numeral_has _ x)).bit
+  let val (x : Nat) := Development.value v ((has_role h s).applyPi (numeral_has _ x)).number
+  let d x := (dom x).val
+  let f x := (val x).val
   have read : Scalar (interpretation E) d f :=
-    fun x => ⟨Classical.choose_spec (dom x),Classical.choose_spec (val x)⟩
+    fun x => ⟨(dom x).property,(val x).property⟩
   refine ⟨d,f,?_,read⟩
   have move := statement h cov
   intro x
@@ -45,11 +45,11 @@ private theorem Scalar.recursiveBodies {c : Generic.Scalar.Bounded}
     ⟨((h.body a).conv.fn _).symm.trans (read x).1,
      ((h.body b).conv.fn _).symm.trans (read x).2⟩
 
-theorem scalar {c : Generic.Scalar.Bounded} (ok : checkGraph fuel g = true)
+theorem scalar {c : Generic.Scalar.Bounded} (ok : GraphDerivable g)
     (selected : scalarReady g roles = true) (accepted : c.verify src g budget = true) :
     ∃ p l d f, V31.decodeModule src = some p ∧ Recursion.Side.signatureAt p c.name = some l ∧
       Scalar (definitionAt (Graph.statements g)) d f ∧ c.Adequate d f p l := by
-  obtain ⟨_,_,_,_,h⟩ := checkGraph_sound _ _ ok
+  obtain ⟨_,_,E,_,h⟩ := ok
   obtain ⟨d,f,pub,read⟩ := scalar_read h (Bool.and_eq_true_iff.mp selected).2
   obtain ⟨a,link,valid⟩ := (Option.any_eq_true ..).mp accepted
   obtain ⟨p,dec,sel⟩ := Option.bind_eq_some_iff.mp link
@@ -59,11 +59,11 @@ theorem scalar {c : Generic.Scalar.Bounded} (ok : checkGraph fuel g = true)
     Recursion.Side.mathematical_sound checked (Recursion.Side.selected sel) valid
       (read.recursiveBodies checked dom fn)⟩
 
-theorem recursive {c : Generic.Scalar.Bounded} (ok : checkGraph fuel g = true)
+theorem recursive {c : Generic.Scalar.Bounded} (ok : GraphDerivable g)
     (selected : scalarReady g roles = true) (accepted : validateRecursive c src budget g = true) :
     ∃ p plan d f, V31.decodeModule src = some p ∧ Recursion.layout p c.name = some plan ∧
       Scalar (definitionAt (Graph.statements g)) d f ∧ c.Adequate d f p plan.signature := by
-  obtain ⟨_,_,_,_,h⟩ := checkGraph_sound _ _ ok
+  obtain ⟨_,_,E,_,h⟩ := ok
   obtain ⟨d,f,pub,read⟩ := scalar_read h (Bool.and_eq_true_iff.mp selected).2
   obtain ⟨p,plan,b,dec,sig,walk,good⟩ := Recursion.linked accepted
   obtain ⟨head,roles⟩ := Bool.and_eq_true_iff.mp good
@@ -73,12 +73,12 @@ theorem recursive {c : Generic.Scalar.Bounded} (ok : checkGraph fuel g = true)
   exact ⟨p,plan,d,f,dec,sig,pub,(Recursion.Bounded.sound c checked
     (read.recursiveBodies checked dom fn) lib loops pins walk roles).2⟩
 
-theorem recursivePair {c : Recursion.Comparison} (ok : checkGraph fuel g = true)
+theorem recursivePair {c : Recursion.Comparison} (ok : GraphDerivable g)
     (selected : scalarReady g roles = true) (accepted : validateRecursivePair c a b budget g = true) :
     ∃ p q l r d f, V31.decodeModule a = some p ∧ V31.decodeModule b = some q ∧
       Recursion.Side.Linked p c.left.name budget l ∧ Recursion.Side.Linked q c.right.name budget r ∧
       Scalar (definitionAt (Graph.statements g)) d f ∧ c.Adequate p q l.signature r.signature d f := by
-  obtain ⟨_,_,_,_,h⟩ := checkGraph_sound _ _ ok
+  obtain ⟨_,_,E,_,h⟩ := ok
   obtain ⟨d,f,pub,read⟩ := scalar_read h (Bool.and_eq_true_iff.mp selected).2
   obtain ⟨p,l,da,la,more⟩ := Recursion.Side.linked accepted
   obtain ⟨q,r,db,lb,good⟩ := Recursion.Side.linked more
@@ -91,7 +91,7 @@ theorem recursivePair {c : Recursion.Comparison} (ok : checkGraph fuel g = true)
   exact ⟨p,q,l,r,d,f,da,db,la,lb,pub,c.sound checked (read.recursiveBodies checked dom fn)
     lib loops pins la lb left right root⟩
 
-theorem recursiveEdit {c : Generic.Scalar.Bounded} (ok : checkGraph fuel g = true)
+theorem recursiveEdit {c : Generic.Scalar.Bounded} (ok : GraphDerivable g)
     (selected : scalarReady g roles = true) (accepted : validateRecursive c src budget g = true)
     (edit : Batch.validate rs src dst = true) :
     ∃ p plan d f, V31.decodeModule src = some p ∧ Recursion.layout p c.name = some plan ∧
@@ -104,7 +104,7 @@ theorem recursiveEdit {c : Generic.Scalar.Bounded} (ok : checkGraph fuel g = tru
   exact ⟨p,plan,d,f,dec,sig,pub,good,candidate,exact,
     fun n yes => ((good.point n yes).2.edited dec edit).2.2⟩
 
-theorem recursiveReferenceEdit {c : Reference.Request} (ok : checkGraph fuel g = true)
+theorem recursiveReferenceEdit {c : Reference.Request} (ok : GraphDerivable g)
     (accepted : validateRecursiveReference c ref src budget g = true)
     (edit : Batch.validate rows src dst = true) :
     ∃ p q l r, V31.decodeModule ref = some p ∧ V31.decodeModule src = some q ∧

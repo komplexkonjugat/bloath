@@ -1,0 +1,69 @@
+namespace oath_kernel
+
+test "is_gif guards short inputs and shares byte four" {
+    for (s,want) in [("",false),("GIF89",false),("GIF87a",true),("GIF89a",true),("GIF89b",false),("gif89a",false)] {
+        let o = read_object(std.bytes.of_str(s))
+        let v = view_of_bytes(o)
+        assert gif_reference(o,v) == .Some(want)
+        assert gif_shared(o,v,57) == .Some(want)
+        if s == "GIF89a" { assert gif_shared(o,v,56) == .Some(false) }
+    }
+}
+
+test "packed_nibble factors all 65536 byte pairs without reading None" {
+    for i in 0..256 {
+        for j in 0..256 {
+            let x = nibble_reference(i.to_u8(),j.to_u8())
+            assert nibble_factored(i.to_u8(),j.to_u8(),57,251) == x
+            if x is .Some(b) { assert b <= 15 }
+        }
+    }
+    assert nibble_reference(57,251) == .Some(9) && nibble_factored(57,251,56,251) == .None
+    assert nibble_reference(65,251) == .Some(10) && nibble_factored(65,251,57,250) == .None
+}
+
+test "exit_code preserves priority, strict warnings and physical field paths" {
+    let r = report_record(0,1,0)
+    assert exit_reference(r,true) == .Some(1) && exit_merged(r,true,ReportPaths {}) == .Some(1)
+    assert exit_merged(r,true,ReportPaths { enabled: false }) == .Some(0)
+    assert exit_merged(r,false,ReportPaths { p: 4, w: 3 }) != exit_reference(r,false)
+    let all = report_record(1,1,1)
+    assert exit_reference(all,false) == .Some(2) && exit_merged(all,false,ReportPaths {}) == .Some(2)
+    all.fields.truncate(8)
+    assert exit_merged(all,true,ReportPaths {}).is_none()
+}
+
+test "match_end coalesces runs, resets after literals and guards the maximal cursor" {
+    for (s,at,pat) in [("a- -b--",0u64,"a  b "),("a",0,"b"),("-",0," "),("é- x",2,"  x"),
+                       ("",18446744073709551615,""),("",18446744073709551615,"  ")] {
+        assert match_reference(s,at,pat) == match_window(s,at,pat,45,45)
+    }
+    assert match_reference("-",0," ") == .Some(1)
+    assert match_window("-",0," ",44,45) == .Some(0)
+    assert match_window("-",0," ",45,46) == .Some(0)
+    assert match_window("",18446744073709551615,"  ",45,45) == .Some(18446744073709551615)
+}
+
+test "ASCII folding and flag extraction preserve endpoints and typed shift counts" {
+    for (x,y) in [(64u8,96u8),(65u8,97u8),(90u8,122u8),(91u8,123u8)] {
+        assert ascii_reference(x,y) == ascii_mask(x,y,97,122)
+    }
+    assert !ascii_reference(64,96) && ascii_mask(64,96,96,122)
+    assert ascii_reference(90,122) && !ascii_mask(90,122,97,121)
+    assert flag_bit(16,4) == .Some(1) && flag_bit(16,3) == .Some(0) && flag_bit(16,2) == .Some(0)
+    for w in [8u8,16,32,64] {
+        let mask = width_mask(w) ?? fail std.Malformed { at: 0 }
+        assert unsigned_bit(.BitXor,w,mask,w,1) == .Some(mask-1)
+        assert unsigned_bit(.BitNot,w,1,w,0) == .Some(mask-1)
+        assert unsigned_bit(.ShlWrap,w,mask,8,1) == .Some(mask-1)
+        assert unsigned_bit(.ShrWrap,w,mask,8,1) == .Some(mask/2)
+        for op in [BitOp.ShlWrap,BitOp.ShrWrap] {
+            assert unsigned_bit(op,w,1,8,w.to_u64()) == .Some(1)
+        }
+        for op in [BitOp.ShlChecked,BitOp.ShrChecked] {
+            assert unsigned_bit(op,w,1,8,w.to_u64()).is_none()
+        }
+    }
+    assert unsigned_bit(.BitXor,8,0,16,0).is_none()
+    assert unsigned_bit(.ShrWrap,8,256,8,1).is_none()
+}

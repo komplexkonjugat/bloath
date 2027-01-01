@@ -32,9 +32,9 @@ def Lock.request (l : Lock) (name : List Nat) : BIR.Reference.Request :=
 def Lock.claim (l : Lock) (name : List Nat) : Specification :=
   .reference (l.request name) l.reference
 
--- This is the existing constructive interface of the core checker.
--- The CLI instantiates it using checkGraph_sound on a freshly decoded
--- OGS1/OGP1 pair. The graph supplies no extra hypotheses to SourceStage.
+-- This is the constructive interface of the surface `.proof` semantics.
+-- `OathKernel.GroundBridge` replaces this path with `OathKernel` proof-graph
+-- checking (`G 03` / `OKC1`). The graph supplies no extra hypotheses to SourceStage.
 structure CheckedGraph where
   graph : Graph
   statements : Oath.Module
@@ -91,7 +91,7 @@ def contract := octets
   "Linux x86-64 ELF64 ET_DYN; SysV; MXCSR=1f80; executable text; disjoint stack and TLS; blood_last_trap_code; LLVM=_setjmp; structural=blood_entry; contracted services"
 
 def compiler := octets
-  "Blood 0.0.28 c3b7430d145ebedb7248e0b92a86780d14c8c211; BIR v33; x86_64-unknown-linux-gnu; cdylib; release -O3; no LTO"
+  "Blood 0.0.29 e81cbcb1b714fe58b5f7105029795fb684385674; BIR v33; x86_64-unknown-linux-gnu; cdylib; release -O3; no LTO"
 
 def authority (read : Reader) (p : Pin) (w : Witness) :=
   match p.lock,w with

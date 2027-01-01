@@ -2,6 +2,7 @@ import Oath.Typing
 
 namespace Oath
 open Term
+open BIR.Wire (itemAt)
 variable {E F : Env} {Γ : Ctx}
 
 def Extends (D D' : Defs) := ∀ ⦃i t⦄, D i = some t → D' i = some t
@@ -18,19 +19,19 @@ theorem Par.extend (h : Par D a b) (p : Extends D D') : Par D' a b := by
 theorem Conv.extend (h : Conv D a b) (p : Extends D D') : Conv D' a b :=
   h.map (f := id) (fun s => s.extend p)
 
-def Prefix (E F : Env) := ∀ ⦃i : Nat⦄ ⦃b : Binding⦄, E[i]? = some b → F[i]? = some b
+def Prefix (E F : Env) := ∀ ⦃i : Nat⦄ ⦃b : Binding⦄, itemAt E i = some b → itemAt F i = some b
 
 theorem Prefix.defs (h : Prefix E F) : Extends (defs E) (defs F) := by
   intro i t e
   unfold Oath.defs at *
-  cases p : E[i]? with
+  cases p : itemAt E i with
   | none => simp [p] at e
   | some b => rw [h p, ← p]; exact e
 
 theorem Prefix.take (E : Env) (n : Nat) : Prefix (E.take n) E := by
   intro i b h
-  simp [List.getElem?_take] at h
-  exact h.2
+  rw [← List.take_append_drop n E,Index.left (index_bound h)]
+  exact h
 
 theorem Ty.extend (h : Ty E Γ t A) (p : Prefix E F) : Ty F Γ t A := by
   induction h with
@@ -43,7 +44,7 @@ theorem Ty.extend (h : Ty E Γ t A) (p : Prefix E F) : Ty F Γ t A := by
   | app _ _ i j => exact .app i j
   | conv _ eq i => exact .conv i (eq.extend p.defs)
 
-theorem Valid.delta (v : Valid E) {i : Nat} {b : Binding} (get : E[i]? = some b)
+theorem Valid.delta (v : Valid E) {i : Nat} {b : Binding} (get : itemAt E i = some b)
     (e : defs E i = some t) : Ty E Γ t b.ty := by
   simp [defs, get] at e
   obtain ⟨_,rfl⟩ := e

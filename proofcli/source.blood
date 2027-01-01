@@ -22,7 +22,7 @@ pub struct Sources {
     // The consumer reserves machine, spec and the applicable extensions.
     // Sibling files can never replace an installed import.
     fixed: Map<str,u64> = Map.new()
-    edges: u64 = oath.core.GRAPH_EDGES
+    edges: u64 = oath.surface.GRAPH_EDGES
     remaining: u64 = oath.proof.MAX_BYTES
     offset: u64 = 0
     line: u64 = 1
@@ -104,7 +104,7 @@ priv fn Sources.dependency(mut s: Sources, parent: str, name: str, dag: bool, de
 priv fn Sources.visit(mut s: Sources, path: str, dag: bool, depth: u64, role: str = "", digest: str = "") -> u64
     needs { std.sys.Fs } fails { oath.proof.Diagnostic }
 {
-    if dag && depth > oath.core.GRAPH_DEPTH { fail failure(path,"proof import depth exceeded") }
+    if dag && depth > oath.surface.GRAPH_DEPTH { fail failure(path,"proof import depth exceeded") }
     let full = std.sys.Fs.resolve(path) ?? fail failure(path, "invalid source path")
     let installed = digest != ""
     if installed && full != path { fail failure(path,"expected a regular installed module") }

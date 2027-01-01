@@ -1,0 +1,154 @@
+/// Lower unsigned BIR cells to the structural stack layout. Record
+/// branch sites before emitting their destinations so that even the
+/// cold trap paths and the fall-through jumps are checked byte for byte.
+namespace e2ev
+
+priv struct Fixups {
+    blocks: Vec<u64> = [], branches: Vec<(u64,u64)> = []
+}
+
+priv fn ImageBytes.branch(mut w: ImageBytes, mut fix: Fixups, goal: u64, cc: u8 = 0xff) {
+    if cc == 0xff { w.data.push(0xe9) } else { w.emit([0x0f,0x80+cc]) }
+    fix.branches.push((w.data.len(),goal))
+    w.le(0,4)
+}
+
+priv fn ImageBytes.cell(mut w: ImageBytes, id: u64, store: bool = false, rhs: bool = false) {
+    w.emit([0x48,if store { 0x89 } else { 0x8b },if rhs { 0x8c } else { 0x84 },0x24])
+    w.le(8*id,4)
+}
+
+priv fn ImageBytes.mov64(mut w: ImageBytes, n: u64, reg: u8 = 0) {
+    w.emit([0x48,0xb8+reg])
+    w.le(n)
+}
+
+priv fn ImageBytes.narrow(mut w: ImageBytes, bits: u64) fails { Refusal } {
+    match bits {
+        8 => w.emit([0x0f,0xb6,0xc0])
+        16 => w.emit([0x0f,0xb7,0xc0])
+        32 => w.emit([0x89,0xc0])
+        64 => {}
+        _ => fail ground_error("structural integer width")
+    }
+}
+
+priv fn ImageBytes.alu(mut w: ImageBytes, mut fix: Fixups, fault: u64, bits: u64, raw: u64) fails { Refusal } {
+    let tag = plain_tag(raw)
+    if tag is 9 | 10 | 11 {
+        w.emit([0x48,if tag == 9 { 0x21 } else if tag == 10 { 9 } else { 0x31 },0xc8])
+        return
+    }
+    if tag is 3 | 4 {
+        if raw < 27 {
+            w.emit([0x48,0x85,0xc9])
+            w.branch(mut fix,fault+2,4)
+        }
+        w.mov64(0,2)
+        w.emit([0x48,0xf7,0xf1])
+        if tag == 4 { w.emit([0x48,0x89,0xd0]) }
+    } else {
+        if tag is 12 | 13 {
+            if raw < 27 {
+                w.emit([0x48,0x83,0xf9,bits.to_u8()])
+                w.branch(mut fix,fault+3,3)
+            } else { w.emit([0x83,0xe1,(bits-1).to_u8()]) }
+        }
+        if bits == 64 { w.data.push(0x48) }
+        if bits == 16 { w.data.push(0x66) }
+        let inc = if bits == 8 { 0u8 } else { 1u8 }
+        if tag is 21 | 22 | 23 | 24 | 25 | 26 {
+            let conditions = [4u8,5,2,6,7,3]
+            w.emit([0x38+inc,0xc8,0x0f,0x90+conditions[tag-21],0xc0,0x0f,0xb6,0xc0])
+            return
+        }
+        match tag {
+            0 => w.emit([inc,0xc8])
+            1 => w.emit([0x28+inc,0xc8])
+            2 => w.emit([0xf6+inc,0xe1])
+            12 => w.emit([0xd2+inc,0xe0])
+            13 => w.emit([0xd2+inc,0xe8])
+            _ => fail ground_error("structural native operation")
+        }
+        if raw <= 2 { w.branch(mut fix,fault+1,2) }
+    }
+    w.narrow(bits)?
+}
+
+priv fn structural_x64(s: Subject) -> Vec<u8> fails { Refusal } {
+    let bad = ground_error("structural native layout")
+    let slots = s.slots.len()
+    let frame_size = 8+16*((slots+s.regs.len())/2)
+    if s.platform != LINUX || s.abi != 2 || s.args.len() != 1 || s.input > 64 || s.output > 64 ||
+        s.slots.any(|x| x > 64) || s.regs.any(|x| x > 64) || frame_size >= 4096 { fail bad }
+    let w = structural_header()?
+    let fix = Fixups {}
+    let fault = s.blocks.len()
+    let leave = fault+4
+    w.emit([0x48,0x81,0xec])
+    w.le(frame_size,4)
+    w.emit([0x41,0xc7,2,0,0,0,0,0x48,0x89,0xf8])
+    w.narrow(s.input)?
+    w.cell(0,true)
+    w.branch(mut fix,0)
+    for b in s.blocks {
+        fix.blocks.push(w.data.len())
+        for i in b.rows {
+            if i.projection != 0 { fail bad }
+            match i.op {
+                0 => w.mov64(i.x)
+                34 | 37 => w.cell(i.x)
+                3 | 35 => w.cell(slots+i.x)
+                6 if i.tag == 1 => {
+                    w.cell(slots+i.x)
+                    w.narrow(s.regs[i.dst])?
+                }
+                5 => {
+                    w.cell(slots+i.x)
+                    w.cell(slots+i.y,false,true)
+                    w.alu(mut fix,fault,s.regs[i.x],i.tag)?
+                }
+                _ => fail bad
+            }
+            w.cell(if i.op == 35 { i.dst } else { slots+i.dst },true)
+            w.emit([0xe9,0,0,0,0])
+        }
+        match b.exit {
+            0 => w.branch(mut fix,b.yes)
+            1 => {
+                w.cell(slots+b.reg)
+                w.emit([0x48,0x85,0xc0])
+                w.branch(mut fix,b.yes,5)
+                w.branch(mut fix,b.no)
+            }
+            3 => {
+                w.cell(slots+b.reg)
+                w.mov64(0,2)
+                w.branch(mut fix,leave)
+            }
+            4 => {
+                w.mov64(0)
+                w.mov64(b.reg+1,2)
+                w.branch(mut fix,leave)
+            }
+            _ => fail bad
+        }
+    }
+    for code in [4u64,1,2,3] {
+        fix.blocks.push(w.data.len())
+        w.mov64(0)
+        w.mov64(code,2)
+        w.branch(mut fix,leave)
+    }
+    fix.blocks.push(w.data.len())
+    w.emit([0x41,0x89,0x12,0x48,0x81,0xc4])
+    w.le(frame_size,4)
+    w.data.push(0xc3)
+    w.pad(0x5000,0xcc)?
+    w.pad(0x6000)?
+    for (at,label) in fix.branches {
+        let delta = 0x100000000+fix.blocks[label]-at-4
+        for j in 0..4 { w.data[at+j] = ((delta >> (8*j)) & 255).to_u8() }
+    }
+    move w.data
+}

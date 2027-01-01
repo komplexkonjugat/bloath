@@ -3,32 +3,77 @@
 /// contents of caller-owned storage, follows from that run.
 namespace oath
 
-// Inspect the selected unit only to choose the ABI. Recover the actual
-// signature after relocation, from the independently decoded envelope.
-fn structured_entry(u: blood.link.LinkUnit) -> bool fails { Problem } {
+// Source spelling is diagnostic only. In particular neither a name nor a
+// matching layout establishes the nominal identity of std.Vec.
+priv fn pin_problem(text: str, index: Option<u64>, why: str) -> Problem {
+    let part = if index is .Some(i) { "parameter ${i+1}" } else { "result" }
+    let missing: Missing = if index is .Some(i) { .Parameter(i+1,"") } else { .Result("") }
+    let bad = Problem { why: "unsupported pin $part: $why", missing: .Some(missing) }
+    let tree = blood.parse(text) ?? return bad
+    if tree.items.len() != 1 { return bad }
+    let .Fn { params, ret, .. } = tree.items[0].kind else { return bad }
+    let span = if index is .Some(i) {
+        if i >= params.len() { return bad }
+        params[i].span
+    } else {
+        if ret is .None { return Problem { why: "unsupported pin result (): $why", missing: .Some(.Result("()")) } }
+        tree.types[(ret ?? return bad).index()].span
+    }
+    let spelling = text[span.lo.to_u64()..span.hi.to_u64()].clone()
+    let cause: Missing = if index is .Some(i) { .Parameter(i+1,spelling.clone()) } else { .Result(spelling.clone()) }
+    Problem { why: "unsupported pin $part `$spelling`: $why", missing: .Some(cause) }
+}
+
+priv fn pin_word(ty: compiler.BirTypeNode) -> bool {
+    ty is .Scalar { scalar: .U8 | .U16 | .U32 | .U64 | .I64 }
+}
+
+// Report ABI linking can fail before the verifier sees the signature.
+// Diagnose the first incompatible operand on the selected unit; admission
+// still recovers the actual signature from the linked envelope.
+fn structured_entry(u: blood.link.LinkUnit, text: str) -> bool fails { Problem } {
     let f = blood.link.decode_unit_body(u) ?? fail Problem { why: "missing selected entry frame" }
-    f.params.any(|p| u.unit.types.get_cloned(p.ty.to_u64()) is .Some(.Slice | .Array | .Struct))
+    let types = u.unit.types
+    if f.params.any(|p| types.get_cloned(p.ty.to_u64()) is .Some(.Slice | .Array | .Struct)) { return true }
+    if f.params.len() == 0 { fail Problem { why: "a scalar pin requires one word parameter; found none", missing: .Some(.Arity) } }
+    let p = f.params[0]
+    if p.convention is .Inout { fail pin_problem(text,.Some(0),"mutable scalar parameters are unsupported") }
+    if !(types.get_view(p.ty.to_u64()) is .Some(t) && pin_word(t)) {
+        fail pin_problem(text,.Some(0),"expected u8, u16, u32, u64 or i64")
+    }
+    if f.params.len() > 1 { fail pin_problem(text,.Some(1),"a scalar pin requires one parameter; found ${f.params.len()}") }
+    if f.fails is .Some { fail Problem { why: "unsupported pin result: declared failures", missing: .Some(.Failure) } }
+    if !(types.get_view(f.return_type.to_u64()) is .Some(t) && (pin_word(t) || t is .Bool)) {
+        fail pin_problem(text,.None,"expected bool, u8, u16, u32, u64 or i64")
+    }
+    false
 }
 
 // The v33 layout records fields, but the nominal origin is still in the
 // compiler's signature table. Closing collects the specialization keys
 // on the bundle and clears the individual units' nominal tables.
-fn check_nominals(m: compiler.BirModule, prog: blood.query.ClosedBundle, ids: Vec<blood.Hash>)
+priv fn linked_vec(prog: blood.query.ClosedBundle, id: blood.Hash) -> bool {
+    let found = false
+    for k in prog.nominal_keys {
+        if blood.link.inst_hash_canonical(k) != id { continue }
+        let i = blood.link.inst_row(prog.sigs,k.def) ?? return false
+        if k.args.len() != 1 || !(prog.sigs.sig_view(i).node is .Struct { origin, .. } &&
+            origin == blood.STD_VEC_ORIGIN) { return false }
+        found = true
+    }
+    found
+}
+
+fn check_nominals(m: compiler.BirModule, prog: blood.query.ClosedBundle, ids: Vec<blood.Hash>, text: str)
     fails { Problem }
 {
-    let bad = Problem { why: "expected a linked std.Vec parameter" }
-    for p in m.functions[0].function.params {
-        let .Some(.Struct { def }) = m.types.get_cloned(p.ty.to_u64()) else { continue }
-        let id = ids.get_cloned(def.to_u64()) ?? fail bad
-        let found = false
-        for k in prog.nominal_keys {
-            if blood.link.inst_hash_canonical(k) != id { continue }
-            let i = blood.link.inst_row(prog.sigs,k.def) ?? fail bad
-            if k.args.len() != 1 || !(prog.sigs.sig_view(i).node is .Struct { origin, .. } &&
-                origin == blood.STD_VEC_ORIGIN) { fail bad }
-            found = true
-        }
-        if !found { fail bad }
+    let f = m.functions[0].function
+    for j in 0..f.params.len() {
+        let .Some(.Struct { def }) = m.types.get_cloned(f.params[j].ty.to_u64()) else { continue }
+        if ids.get_cloned(def.to_u64()) is .Some(id) && linked_vec(prog,id) { continue }
+        // A later nominal must not mask an earlier unsupported input.
+        for i in 0..j { let _ = structured_input(m,f,i,text)? }
+        fail pin_problem(text,.Some(j),"only mut std.Vec is supported for struct parameters")
     }
 }
 
@@ -95,6 +140,13 @@ priv fn entry_input(m: compiler.BirModule, p: compiler.BirParam, slot: compiler.
     }
 }
 
+priv fn structured_input(m: compiler.BirModule, f: compiler.BirFunction, i: u64, text: str) -> EntryInput fails { Problem } {
+    let param = f.params[i]
+    let slot = f.slots.get_cloned(param.slot.to_u64()) ?? fail pin_problem(text,.Some(i),"missing parameter slot")
+    entry_input(m,param,slot) ?? fail pin_problem(text,.Some(i),
+        "expected a read-only scalar, slice or array, or mut std.Vec with scalar elements")
+}
+
 fn entry_signature(p: Program) -> EntrySignature fails { Problem } {
     let bad = Problem { why: "expected a structured Library entry" }
     if !p.entry_only { fail bad }
@@ -109,7 +161,7 @@ fn entry_signature(p: Program) -> EntrySignature fails { Problem } {
     let remaining = compiler.MAX_SEQUENCE_ITEMS
     for param in f.params {
         if !seen.insert(param.slot) { fail bad }
-        let t = entry_input(m,param,f.slots.get_cloned(param.slot.to_u64()) ?? fail bad)?
+        let t = structured_input(m,f,inputs.len(),p.sources[0].text)?
         if t.shape is .Array(n) {
             if n.to_u64() > remaining { fail bad }
             remaining -= n.to_u64()
@@ -118,7 +170,8 @@ fn entry_signature(p: Program) -> EntrySignature fails { Problem } {
     }
     if inputs.all(|t| t.shape is .Value) ||
        (m.uses_arena || m.uses_process) && !inputs.any(|t| t.shape is .Vector) { fail bad }
-    EntrySignature { inputs, result: entry_atom(m,f.return_type)? }
+    let result = entry_atom(m,f.return_type) ?? fail pin_problem(p.sources[0].text,.None,"expected (), bool or a scalar")
+    EntrySignature { inputs, result }
 }
 
 // The zero witness uses empty slices and fresh, disjoint empty buffers.

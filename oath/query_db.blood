@@ -98,7 +98,7 @@ priv fn QueryInput.binding(input: QueryInput, tool: Compiler, inv: blood.drive.C
     })
 }
 
-// Blood 0.0.28's first clean installation has a HEAD and local pack files.
+// Blood 0.0.29's first clean installation has a HEAD and local pack files.
 // A prefixed image reads its std packs from the mounted toolchain. Never
 // copy a borrowed base, a source catalog or a path supplied by the cache.
 priv const QUERY_BYTES: u64 = 256 * 1024 * 1024
@@ -357,7 +357,7 @@ fn Compiler.function_queries(tool: Compiler, inv: blood.drive.CliInvocation, cap
 {
     let input = capture.query_input()
     let plan = QueryPlan.Functions { targets: targets.clone(), sources: capture.held.clone(), mode }
-    let lib = if capture.local_std { blood.drive.QueryStd {} } else { tool.lib.clone() }
+    let lib = if capture.local_std { blood.drive.QueryStd { frozen: tool.lib.frozen } } else { tool.lib.clone() }
     if tool.cached_queries(inv,input,lib,plan)? is .Some(read) { return move read }
     tool.selected_queries(inv,input,mut lib,plan,.None)? ?? fail Problem { why: "Blood could not inspect the selected functions" }
 }

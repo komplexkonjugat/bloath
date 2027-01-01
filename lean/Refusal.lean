@@ -1,5 +1,6 @@
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
+import Checks.AxiomAudit
 import Checks.Views
 import Checks.WordCases
 import Checks.Multisite
@@ -1708,7 +1709,7 @@ open Certificates in
 theorem branch_refused :
     (∃ p l, V31.decodeModule branchBIR = some p ∧ Scalar.layout p midpoint.name = some l ∧
       Execution p.image.code (Scalar.start l (Scalar.values [0,1]) .contract) .denied) ∧
-    ∀ fuel m ps budget, checkModule fuel m ps = true →
+    ∀ m ps budget, ModuleDerivable m ps →
       midpoint.validate branchBIR budget m = false := by
   have seen : Certificates.observed branchBIR midpoint.name [0,1] branchLimit .contract = some .denied :=
     by decide +kernel
@@ -1721,8 +1722,8 @@ theorem branch_refused :
     have eq := fin.unique stop
     rw [← eq] at fin
     exact ⟨p,l,h,sig,fin⟩
-  · intro _ _ _ _ ok
-    obtain ⟨_,_,d⟩ := checkModule_sound _ _ _ ok
+  · intro _ _ _ ok
+    obtain ⟨_,E,d⟩ := ok
     exact wrong_branch seen (checked_interface d)
 
 private theorem square_interprets :
@@ -1737,15 +1738,15 @@ private theorem zero_interprets :
   exact ⟨(Conv.root .beta).trans (l.base.same (.refl _) (.refl _)),.root .beta⟩
 
 def Disagrees (c : Scalar.Bounded) (bytes : List Nat) (x : Nat) (o : Outcome) :=
-  Trace bytes c.name x o ∧ ∀ fuel g budget, checkGraph fuel g = true → c.verify bytes g budget = false
+  Trace bytes c.name x o ∧ ∀ g budget, GraphDerivable g → c.verify bytes g budget = false
 
 theorem mismatch {c : Scalar.Bounded} {value : Nat → Nat} (spec : c.Interprets dom value)
     (inside : dom x = true) (wrong : o ≠ Outcome.normal (value x)) (steps : Nat)
     (e : sample bytes c.name x steps = some o) : Disagrees c bytes x o := by
   obtain ⟨p,l,h,sig,seen⟩ := observation e
   refine ⟨⟨p,l,h,sig,seen⟩,?_⟩
-  intro k g b ok
-  obtain ⟨_,_,_,_,d⟩ := checkGraph_sound _ _ ok
+  intro g b ok
+  obtain ⟨_,_,E,_,d⟩ := ok
   exact c.refuse_observation spec inside h sig seen wrong (g := g) (budget := b) (checked_interface d)
 
 theorem mul_refused : Disagrees squareClaim squareBIR (2^32) (.trap .overflow (some 0)) :=
@@ -1757,19 +1758,19 @@ theorem back_refused : Disagrees zeroClaim repeatedBIR 1 (.normal 2) :=
 open CallCertificates in
 theorem rise_refused :
     Stopped riseBIR rise.name (2^63-1) .frozen (.trap 0 (some 8)) ∧
-    ∀ gas g budget, checkGraph gas g = true → validateRecursive rise riseBIR budget g = false := by
+    ∀ g budget, GraphDerivable g → validateRecursive rise riseBIR budget g = false := by
   refine ⟨observed_stop (steps := 21) (by decide +kernel),?_⟩
-  intro gas g budget ok
-  obtain ⟨_,_,_,_,d⟩ := checkGraph_sound _ _ ok
+  intro g budget ok
+  obtain ⟨_,_,E,_,d⟩ := ok
   exact (generic_recursive_faults (checked_interface d)).1
 
 open CallCertificates in
 theorem field_refused :
     Stopped fieldBIR field.name 5 .frozen (.word 2) ∧
-    ∀ gas g budget, checkGraph gas g = true → validateRecursive field fieldBIR budget g = false := by
+    ∀ g budget, GraphDerivable g → validateRecursive field fieldBIR budget g = false := by
   refine ⟨observed_stop (steps := 28) (by decide +kernel),?_⟩
-  intro gas g budget ok
-  obtain ⟨_,_,_,_,d⟩ := checkGraph_sound _ _ ok
+  intro g budget ok
+  obtain ⟨_,_,E,_,d⟩ := ok
   exact (generic_recursive_faults (checked_interface d)).2
 
 -- A singleton domain makes every mutation falsifiable by one machine
@@ -1819,7 +1820,7 @@ theorem support_refused :
 
 -- A well-formed edit alone is insufficient. Neither the original trap
 -- nor the resulting gap is authorized by a proof for a smaller domain.
-def host := "x86_64-unknown-linux-gnu".toList.map Char.toNat
+def host := "x86_64-unknown-linux-gnu".toUTF8.data.toList.map UInt8.toNat
 def cellEdit := Multisite.store
 def nestEdit : Generic.Batch.Request :=
   ⟨⟨0,7,3⟩,0,.store 1 12 13 ⟨8,.owned 2⟩,some 20,[⟨883,884,.bounds⟩]⟩
@@ -2135,6 +2136,7 @@ theorem cell_gap :
 section
 open Generic Generic.Recursion
 
+set_option backward.match.sparseCases false in
 def visits (p : Code) : Nat → Config → Nat → Option (Nat × Outcome)
   | _,(.stop _ e,_),n => (Immutable.outcome e).map (n,·)
   | 0,(.run _,_),_ => none
@@ -2252,6 +2254,7 @@ theorem release_refused :
 
 section
 open Checks.WordCases Generic Generic.Recursion
+set_option backward.match.sparseCases false
 
 -- Each witness rules out every proposed graph and reconstruction budget
 -- on any encoding with the same decoded module. The machine is observed
@@ -2299,13 +2302,13 @@ theorem neighbor_refused : WordRefusal neighbor (fixture% "words/paint") :=
 theorem proved_refused : WordRefusal proved (fixture% "words/proved") :=
   word_refusal (by decide) (by decide +kernel) (by decide +kernel)
 
-private theorem directAt {c : Reference.Request} {first second : List Nat} (ok : checkGraph fuel g = true)
+private theorem directAt {c : Reference.Request} {first second : List Nat} (ok : GraphDerivable g)
     (valid : validateRecursiveReference c first second budget g = true)
     (inside : c.interval.inside x = true) :
     ∃ p q l r, V31.decodeModule first = some p ∧ V31.decodeModule second = some q ∧
       Side.signatureAt p c.reference = some l ∧ Side.signatureAt q c.implementation = some r ∧
       Direct.Agree p q l r x := by
-  obtain ⟨_,_,_,_,d⟩ := checkGraph_sound _ _ ok
+  obtain ⟨_,_,E,_,d⟩ := ok
   obtain ⟨a,da,good⟩ := (Option.any_eq_true ..).mp valid
   obtain ⟨b,db,good⟩ := (Option.any_eq_true ..).mp good
   obtain ⟨p,dp,la⟩ := Option.bind_eq_some_iff.mp da
@@ -2315,7 +2318,7 @@ private theorem directAt {c : Reference.Request} {first second : List Nat} (ok :
 
 private theorem named {p : V31.Module} (sig : Side.signatureAt p name = some l) :
     p.names.filter (fun n => n.1 == p.entry) = [(p.entry,name)] := by
-  apply Classical.byContradiction
+  apply Decidable.byContradiction
   intro bad
   have deny : (guard False : Option Unit) = none := rfl
   unfold Side.signatureAt at sig
@@ -2323,11 +2326,12 @@ private theorem named {p : V31.Module} (sig : Side.signatureAt p name = some l) 
   · simp [Recursion.layout,bad,deny] at sig
   · have no : Loops.layout p name = none := by
       unfold Loops.layout
-      split <;> simp [bad,deny]
+      rcases p.frames with _ | ⟨_,_ | _⟩ <;> simp [bad,deny]
     rw [no] at sig
     change Scalar.layout p name = some l at sig
     unfold Scalar.layout at sig
-    split at sig <;> simp [bad,deny] at sig
+    generalize p.frames.filter (fun f => f.fn.id == p.entry) = entries at sig
+    rcases entries with _ | ⟨_,_ | _⟩ <;> simp [bad,deny] at sig
 
 private theorem sameLayout {p : V31.Module}
     (a : Side.signatureAt p name = some l) (b : Side.signatureAt p other = some r) : l = r := by
@@ -2336,7 +2340,7 @@ private theorem sameLayout {p : V31.Module}
   exact Option.some.inj (a.symm.trans b)
 
 theorem direct_refused {c : Reference.Request} (inside : c.interval.inside 3 = true)
-    (ok : checkGraph fuel g = true) : validateRecursiveReference c doubleBIR squareBIR budget g = false := by
+    (ok : GraphDerivable g) : validateRecursiveReference c doubleBIR squareBIR budget g = false := by
   apply Bool.eq_false_iff.mpr
   intro valid
   obtain ⟨p,q,l,r,dp,dq,sl,sr,n,left,right⟩ := directAt ok valid inside
@@ -2353,7 +2357,7 @@ theorem direct_refused {c : Reference.Request} (inside : c.interval.inside 3 = t
   · exact Counter.disagrees seen (by simp [Ne.symm h]) left
 
 theorem partial_refused {c : Reference.Request} (inside : c.interval.inside (2^32) = true)
-    (ok : checkGraph fuel g = true) : validateRecursiveReference c squareBIR squareBIR budget g = false := by
+    (ok : GraphDerivable g) : validateRecursiveReference c squareBIR squareBIR budget g = false := by
   apply Bool.eq_false_iff.mpr
   intro valid
   obtain ⟨_,_,_,_,dp,_,sl,_,_,left,_⟩ := directAt ok valid inside
@@ -2365,7 +2369,7 @@ theorem partial_refused {c : Reference.Request} (inside : c.interval.inside (2^3
 theorem infinite_refused {c : Reference.Request} (inside : c.interval.inside x = true)
     (dec : V31.decodeModule bytes = some p) (sig : Side.signatureAt p c.reference = some l)
     (run : Infinite p.image.code (Scalar.start l (Scalar.Bounded.inputs x) .frozen) path)
-    (ok : checkGraph fuel g = true) : validateRecursiveReference c bytes other budget g = false := by
+    (ok : GraphDerivable g) : validateRecursiveReference c bytes other budget g = false := by
   apply Bool.eq_false_iff.mpr
   intro valid
   obtain ⟨_,_,_,_,dp,_,sl,_,_,left,_⟩ := directAt ok valid inside
@@ -2739,15 +2743,15 @@ theorem generic_immutable_faults (h : Generic.Checked m D) :
 
 def Rejected (bytes : List Nat) (xs : Inputs) (o : Outcome) :=
   ViewTrace bytes xs o ∧
-    ∀ r fuel g, checkGraph fuel g = true → claim.validate r bytes g = false
+    ∀ r g, GraphDerivable g → claim.validate r bytes g = false
 
 theorem mismatchView (ty : xs.map Arg.ty = claim.params) (inDomain : meaning.safe xs = true)
     (wrong : o ≠ Outcome.normal 1) (steps : Nat) (e : viewSample bytes xs steps = some o) :
     Rejected bytes xs o := by
   have trace := generic_immutable_trace e
   refine ⟨trace,?_⟩
-  intro r fuel g ok
-  obtain ⟨_,_,_,_,d⟩ := checkGraph_sound _ _ ok
+  intro r g ok
+  obtain ⟨_,_,E,_,d⟩ := ok
   apply generic_immutable_refusal interprets (checked_interface d) ty inDomain trace
   intro n post
   have eq : n = 1 := post.2 rfl
@@ -2757,9 +2761,9 @@ theorem mismatchView (ty : xs.map Arg.ty = claim.params) (inDomain : meaning.saf
 theorem read_refused : Rejected readBIR (marked []) (.trap .bounds (some 1)) :=
   mismatchView rfl (by decide) (by decide) readLimit (by decide +kernel)
 
-theorem total_refused (ok : checkGraph fuel g = true) :
+theorem total_refused (ok : GraphDerivable g) :
     Total.validate req readBIR g = false := by
-  obtain ⟨_,_,_,_,d⟩ := checkGraph_sound _ _ ok
+  obtain ⟨_,_,E,_,d⟩ := ok
   exact generic_immutable_total (checked_interface d) read_refused.1 (by decide +kernel) (by intro; nofun)
 
 theorem call_refused : Rejected callBIR (marked [0]) (.normal 0) :=
@@ -3876,5 +3880,6 @@ run_cmd
               ``Refusal.infinite_refused, ``Refusal.interval_refused, ``Refusal.total_refused,
               ``Refusal.budget] do
     for ax in ← collectAxioms thm do
-      unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
+      unless [``propext, ``Quot.sound].contains ax do
         throwError "{thm} depends on forbidden axiom {ax}"
+  Checks.AxiomAudit.check "Refusal.lean"

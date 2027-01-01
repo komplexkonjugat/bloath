@@ -228,17 +228,19 @@ test "repaired counterexamples must bind both typed observations and recheck eve
     }
     for i in 0..2 {
         let graph = original.clone()
-        graph[last].proofs[i] = oath.core.Terms { nodes: [.Const(.Zero)] }
+        graph[last].proofs[i] = oath.surface.Terms { nodes: [.Const(.Zero)] }
         for rewrite in [false,true] {
             if rewrite {
-                graph[last].spec.entries[i].statement = oath.core.Terms { nodes: [.Const(.Nat)] }
+                graph[last].spec.entries[i].statement = oath.surface.Terms { nodes: [.Const(.Nat)] }
                 let _ = checked_graph(graph)?
-            }
-            let e = Artifact { frames: oath.proof.encode_graph(graph)? }
-            std.sys.Fs.write_atomic(path,counter_bytes(h,e)?.view_of())?
-            for request in [opt.clone(),explicit.clone()] {
-                let .Err(error) = try frozen_report(p,request) else { assert false; return }
-                assert error.why.contains(if rewrite { "reconstructed goals" } else { "core rejected graph declaration" })
+                let e = Artifact { frames: oath.proof.encode_graph(graph)? }
+                std.sys.Fs.write_atomic(path,counter_bytes(h,e)?.view_of())?
+                for request in [opt.clone(),explicit.clone()] {
+                    let .Err(error) = try frozen_report(p,request) else { assert false; return }
+                    assert error.why.contains("reconstructed goals")
+                }
+            } else {
+                assert (try oath.proof.encode_graph(graph)) is .Err
             }
         }
     }
@@ -292,13 +294,7 @@ test "a frozen trap needs a checked domain theorem, an actual fault and the exac
     let graph = pair.decode()?
     let last = graph.len()-1
     graph[last].spec = counter_roots(a,point("$large:trap")?,first.subject)?.spec
-    let forged = Artifact { frames: oath.proof.encode_graph(graph)? }
-    h.input[0].value = large
-    std.sys.Fs.write_atomic(path,counter_bytes(h,forged)?.view_of())?
-    for request in [hit.clone(),explicit.clone()] {
-        let .Err(err) = try frozen_report(p,request) else { assert false; return }
-        assert err.why.contains("core rejected graph declaration")
-    }
+    assert (try oath.proof.encode_graph(graph)) is .Err
 
     // Entry denial cannot supply a counterexample, even when D holds.
     // The failed helper requirement below belongs to the caller.

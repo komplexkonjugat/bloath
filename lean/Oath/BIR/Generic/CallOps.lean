@@ -69,7 +69,7 @@ inductive Next where
   | direct (dst width target : Nat) (args : List Binding)
 
 def applyScalar (s : Store) (regs : List Ty) : Operation → Option Next
-  | .literal d v => do
+  | .literal d v _ => do
     let t ← V31.nth regs d
     if v < 2^t.bits then
       return .advance (s.write (.reg d) (.scalar (if t = .bool then .bit (.lit (v == 1)) else .num t (.lit v))))
@@ -132,7 +132,8 @@ theorem scalar_sound {op : Operation} (ok : applyScalar s regs op = some next) (
     Next.Sound p x s tail w o
       (execute p w.mode (realize x tail s) (active w s).memory {action := op.action,origin := o}) next := by
   cases op with
-  | literal d v =>
+  | literal d v src =>
+    rw [Operation.action,src.execute_eq]
     obtain ⟨t,_,eq⟩ := Option.bind_eq_some_iff.mp ok
     split at eq
     · next bound =>

@@ -28,7 +28,7 @@ private def validate (name : String) (s : Selection) (r : Route) (wire : List Na
   let m ← decode name wire
   require s!"{name}: {repr r}" ((recover s m r).any (validates m))
   require s!"{name}: original" (stage s wire [] && !stage s wire [1])
-  require s!"{name}: substituted entry" (!checkModule {s with entry := ⟨[],[bytes "other"]⟩} m)
+  require s!"{name}: substituted entry" (!checkSourceModule {s with entry := ⟨[],[bytes "other"]⟩} m)
   return m
 
 -- Regenerate the middle link and candidate from the changed bytes. Even
@@ -283,7 +283,7 @@ private def releases (cmd : String) (dir : System.FilePath) : IO Unit := do
         [("package.blood",← file (path ++ "/package.blood"))] [(filename,← file (path ++ "/" ++ filename))])
     let prime := pkg != "search"
     let extra := if prime then #["--budget","0","--oath",root ++ reference,"--expect-oath",pin] else #[]
-    let args := #["prove",path,"--emit-bir","--out",base ++ ".ogp","--opt",s!"0.{block}.{pc}","--json"] ++ extra
+    let args := #["prove",path,"--emit-bir","--out",base ++ ".okp","--opt",s!"0.{block}.{pc}","--json"] ++ extra
     let res ← IO.Process.output {cmd,args}
     require s!"{name}: {res.stderr} {res.stdout}" (res.exitCode == 0)
     let wire ← file (base ++ ".bir")
@@ -374,7 +374,8 @@ private def fixtures (cmd : String) (dir : System.FilePath) : IO Unit := do
       changed "length as index" s m ((wire.set 509 1).set 522 1)
         2 3 (.guard (.load 6 4 1 ⟨8,.slice none⟩) .checked)
     | "buffers" =>
-      changed "skip owner 3 and drop 2 twice" s m ((wire.set 70542 2).set 70549 2)
+      let (owner,slot) ← bufferDropOffsets wire m
+      changed "skip owner 3 and drop 2 twice" s m ((wire.set owner 2).set slot 2)
         2 0 (.drop 2)
     | "lanes" =>
       changed "from_array order" s m ((wire.set 0x21b 1).set 0x21c 0)

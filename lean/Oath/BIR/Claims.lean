@@ -160,10 +160,10 @@ namespace Oath.BIR
 open Generic
 
 theorem checked_claim {c : Scalar.Bounded} {value : Nat → Nat} (spec : c.Interprets dom value)
-    (ok : checkGraph fuel g = true) (valid : c.verify wire g budget = true) :
+    (ok : GraphDerivable g) (valid : c.verify wire g budget = true) :
     ∃ p l, V31.decodeModule wire = some p ∧ Recursion.Side.signatureAt p c.name = some l ∧
       c.Adequate dom value p l := by
-  obtain ⟨_,_,_,_,d⟩ := checkGraph_sound _ _ ok
+  obtain ⟨_,_,E,_,d⟩ := ok
   exact c.checked spec (g := g) (budget := budget) (checked_interface d) valid
 
 end Oath.BIR

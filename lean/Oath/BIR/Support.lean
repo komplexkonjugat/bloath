@@ -1,10 +1,11 @@
-import Oath.BIR.Canonical
+import Oath.BIR.Development
 
 /- A public observation may not depend on opaque witnesses, even through
    an unused node. Discover a finite set of slots in one descending pass
    over the relocated declarations. Check the result independently. -/
 namespace Oath.BIR.Public
 open Term Model
+set_option backward.match.sparseCases false
 
 abbrev Mask := Array Bool
 abbrev Roles := List (Nat × Term)
@@ -17,7 +18,7 @@ private def follow (u : Mask) : Node → Mask
 def hull (m : Module) (roles : Roles) : Mask := Id.run do
   let ds := m.toArray
   let mut u := roles.foldl (fun u r => u.setIfInBounds r.1 true) (Array.replicate ds.size false)
-  for k in [:ds.size] do
+  for k in List.range ds.size do
     let i := ds.size - 1 - k
     if marked u i then
       let some d := ds[i]? | continue
@@ -36,7 +37,7 @@ def covers (m : Module) (u : Mask) :=
       raw u i d.statement && d.definition.any (raw u i)
 
 def role (m : Module) (u : Mask) (i : Nat) (A : Term) :=
-  marked u i && decide ((m[i]?.bind fun d => table i d.statement) = some A)
+  marked u i && decide (((Wire.itemAt m i).bind fun d => table i d.statement) = some A)
 
 def accepts (m : Module) (u : Mask) (roles : Roles) :=
   covers m u && roles.all (fun r => role m u r.1 r.2)
@@ -53,7 +54,8 @@ structure Occurrence where
 
 def Occurrence.matches (g : Graph) (r : Occurrence) (i : Nat) :=
   i == Graph.start g r.segment + r.localSlot &&
-    g[r.segment]?.any fun s => s.spec[r.localSlot]?.any (·.name == r.name)
+    (Wire.itemAt g r.segment).any fun s =>
+      (Wire.itemAt s.spec r.localSlot).any fun d => decide (d.name = r.name)
 
 def selectedAt (g : Graph) (selected : List Occurrence) (roles : Roles) :=
   selected.length == roles.length && (selected.zip roles).all fun (r,k) => r.matches g k.1
@@ -104,18 +106,18 @@ theorem table_uses (h : raw u i ns = true) (ok : table i ns = some t) : Uses u t
   simp only [Option.bind_eq_bind,Option.bind_eq_some_iff] at ok
   obtain ⟨_,_,a,fold,last⟩ := ok
   apply fold_uses (a := #[]) (by simp) h fold
-  exact Array.mem_of_back? last
+  exact Array.mem_of_getElem? (i := a.size - 1) last
 
 theorem covered (ok : covers m u = true) (mark : marked u i = true) :
-    ∃ d body, m[i]? = some d ∧ d.definition = some body ∧
+    ∃ d body, Wire.itemAt m i = some d ∧ d.definition = some body ∧
       raw u i d.statement = true ∧ raw u i body = true := by
   have lt : i < u.size := by
     apply Nat.lt_of_not_ge
     intro bad
     simp [marked,Array.getElem?_eq_none bad] at mark
   have test := List.all_eq_true.mp (Bool.and_eq_true_iff.mp ok).2 i (List.mem_range.mpr lt)
-  simp only [mark,Bool.not_true,Bool.false_or,List.getElem?_toArray] at test
-  cases e : m[i]? with
+  simp only [mark,Bool.not_true,Bool.false_or,← Index.array] at test
+  cases e : Wire.itemAt m i with
   | none => rw [e] at test; contradiction
   | some d =>
     rw [e] at test
@@ -180,7 +182,15 @@ theorem Uses.root (r : Root f a b) (x : Uses u f) (y : Uses u a) : Uses u b := b
     apply Uses.sub x.2
     intro i
     cases i with | zero => exact y | succ => trivial
-  | _ => simp only [Uses] at *; grind
+  | nz | bt | bt1 | lz | lz1 => exact x.1.2
+  | ns => exact ⟨⟨x.2,y.2⟩,x,y.2⟩
+  | vz => exact x.1.1.2
+  | vs => exact ⟨⟨⟨⟨x.1.2,y.1.1.2⟩,y.1.2⟩,y.2⟩,⟨x.1,y.1.1.2⟩,y.2⟩
+  | j => exact x.1.2
+  | fst => exact y.1.2
+  | snd => exact y.2
+  | bf | bf1 => exact x.2
+  | ls | ls1 => exact ⟨⟨⟨x.2,y.1.2⟩,y.2⟩,x,y.2⟩
 
 theorem Realizes.step (model : Realizes u D F) (s : Par D a b) (ok : Uses u a) :
     Uses u b ∧ Conv F a b := by

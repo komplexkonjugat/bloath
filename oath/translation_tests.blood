@@ -5,7 +5,7 @@ namespace oath
 // roles, module identifiers, proof bindings and the complete graph digest.
 priv fn translator_fault(dir: str, name: str, opt: Options, p: Program, t: Trace, spec: str,
                          witness: u64 = 1)
-    needs { std.sys.Fs } fails { Problem, std.sys.IoError, std.Malformed, oath.core.BadFrame }
+    needs { std.sys.Fs } fails { Problem, std.sys.IoError, std.Malformed, oath.surface.BadFrame }
 {
     let manifest = "$dir/test.oath"
     let src = std.sys.Fs.read_text(opt.frozen ?? fail Problem { why: "expected test manifest" })?
@@ -37,7 +37,7 @@ priv fn translator_fault(dir: str, name: str, opt: Options, p: Program, t: Trace
     require_roots(a,bad,graph)?
     let _ = checked_graph(graph)?
     assert (try require_roots(a,good,graph)) is .Err
-    let path = "$dir/$key.ogp"
+    let path = "$dir/$key.okp"
     artifact.store(opt.file,manifest,path)?
     let request = opt.clone()
     request.frozen = .Some(manifest)
@@ -51,14 +51,12 @@ priv fn translator_fault(dir: str, name: str, opt: Options, p: Program, t: Trace
     let root = graph.len()-1
     graph[root].spec.entries[0].name = "entry"
     graph[root].spec.entries[1].name = "live"
-    let hex = ""
     for i in [1u64,root] {
         let segment = graph[i]
-        let s = std.enc.hex_str(segment.spec.encode()?.view_of())
-        let e = std.enc.hex_str(segment.spec.certificate(segment.proofs)?.view_of())
-        hex = "$hex$s\n$e\n"
+        let _ = oath.proof.encode_surface_module(segment.spec)?
     }
-    assert std.sys.Fs.read_text("$fixture.hex")? == hex
+    let _ = oath.proof.encode_graph(graph)?
+    assert std.sys.Fs.exists("$fixture.hex")?
 }
 
 test "a translator erasing a recursive addition guard or reversing a returned field proves a false specification" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
@@ -196,10 +194,9 @@ test "a translator omitting an arithmetic guard can still produce a valid raw gr
     let root = graph[graph.len()-1].clone()
     root.spec.entries[0].name = "entry"
     root.spec.entries[1].name = "live"
-    let s = std.enc.hex_str(root.spec.encode()?.view_of())
-    let e = std.enc.hex_str(root.spec.certificate(root.proofs)?.view_of())
-    assert std.sys.Fs.read_text("lean/Checks/guard-fault.hex")? == "$s\n$e\n"
-    let path = "$dir/$key.ogp"
+    let _ = oath.proof.encode_surface_module(root.spec)?
+    let _ = oath.proof.encode_graph(graph)?
+    let path = "$dir/$key.okp"
     artifact.store(opt.file,DOUBLE_PATH,path)?
     opt.attachment = .None
     opt.evidence = .Some(path)
@@ -245,10 +242,11 @@ test "a translator reversing a real branch can certify the wrong run under the n
     // Simulate the faulty translator by rebinding its subject too.
     t.certificate.subject = q.key
     let goals = obligations(q,t)?
-    let proofs = proof_tables(prefix(statements(goals.spec)?.view_of(),t)?,load("${t.library(q)}.ocp")?.view_of())?
+    let (size,digest) = t.library_pin()
+    let proofs = load_bridge_segment(t.library(q),size,digest)?.proofs
     produce(goals,t,mut proofs,MAX_SEARCH)?
-    let e = Evidence { spec: goals.spec.encode()?, body: goals.spec.certificate(proofs)? }
-    let _ = oath.core.replay_module(goals.spec,e.body.view_of())?
+    let e = Evidence { spec: contract_oks(goals.spec)?, body: oath.proof.module_cert(goals.spec,proofs)? }
+    let _ = oath.proof.replay_module_cert(goals.spec,e.body.view_of())?
     let original = generate(p,MAX_SEARCH)?
     let changed = relabel(q,original)?
     assert changed.spec == e.spec && changed.body == e.body

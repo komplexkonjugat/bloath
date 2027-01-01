@@ -1,5 +1,6 @@
 import Oath
-import Oath.Examples
+import OathKernel
+import OathKernel.Dependent.Bridge
 import Oath.BIR.Validate
 import Oath.BIR.Counting
 import Checks.Multisite
@@ -44,6 +45,7 @@ import Checks.X64Calls
 import Checks.X64Fallback
 import Checks.X64Replay
 import Checks.Envelopes
+import Checks.AxiomAudit
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
 
@@ -75,28 +77,10 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.Red.betaMany
 #print axioms Oath.ReplayCheck.spine_sound
 #print axioms Oath.Ty.appMany
-#print axioms Oath.checkModule_sound
-#print axioms Oath.checkModule_zero
-#print axioms Oath.checkModule_consistent
-#print axioms Oath.checkModule_prefixes
 #print axioms Oath.Derives.no_contradiction
 #print axioms Oath.Valid.delta
 #print axioms Oath.Red.opaqueSlot
 #print axioms Oath.opaque_ne_rigid
-#print axioms Oath.Segments.result
-#print axioms Oath.Segments.validAfter
-#print axioms Oath.Segments.chain
-#print axioms Oath.Segments.resume
-#print axioms Oath.Segments.table_stack
-#print axioms Oath.Segments.afterPart
-#print axioms Oath.Segments.finishParts
-#print axioms Oath.Segments.Restricts.bind
-#print axioms Oath.Segments.Chunk.declareStep
-#print axioms Oath.Segments.splitStep
-#print axioms Oath.Segments.extend_bindings
-#print axioms Oath.Segments.chainBindings
-#print axioms Oath.Segments.theoremStep
-#print axioms Oath.Segments.closeModule
 #print axioms Oath.Term.reloc_rename
 #print axioms Oath.Term.reloc_sub
 #print axioms Oath.Term.reloc_inst
@@ -117,35 +101,59 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.Derives.prefixOf
 #print axioms Oath.Derives.binding
 #print axioms Oath.Derives.transparency
-#print axioms Oath.Graph.imports_iff
-#print axioms Oath.Graph.imported_iff
-#print axioms Oath.Graph.imported_at
-#print axioms Oath.Graph.statement_at
-#print axioms Oath.Graph.root_reaches
-#print axioms Oath.Graph.ready_at
-#print axioms Oath.Graph.slot_injective
 #print axioms Oath.Graph.Block.bounds
-#print axioms Oath.Segments.chainRelocated
-#print axioms Oath.Segments.chainGraph
-#print axioms Oath.Segments.afterBlock
-#print axioms Oath.Segments.graphResult
-#print axioms Oath.checkGraph_sound
-#print axioms Oath.checkGraph_zero
-#print axioms Oath.checkGraph_prefixes
-#print axioms Oath.checkGraph_binding
-#print axioms Oath.checkGraph_opaque
-#print axioms Oath.Examples.checked
-#print axioms Oath.Examples.derivation
-#print axioms Oath.Examples.opaque_stuck
-#print axioms Oath.Examples.unused_cycle
-#print axioms Oath.Examples.wrong_index
-#print axioms Oath.Examples.ignored_branch
-#print axioms Oath.Examples.diamond_order
-#print axioms Oath.Examples.diamond_checked
-#print axioms Oath.Examples.diamond_derivable
-#print axioms Oath.Examples.diamond_sibling
-#print axioms Oath.Examples.diamond_dependency
-#print axioms Oath.Examples.diamond_reordered
+#print axioms OathKernel.GraphCheck.zero_refused
+#print axioms OathKernel.GraphCheck.remaining_ok
+#print axioms OathKernel.GraphCheck.preflight_ok
+#print axioms OathKernel.GraphCheck.graph_decode
+#print axioms OathKernel.GraphCheck.pin_plan
+#print axioms OathKernel.GraphCheck.literal_binding
+#print axioms OathKernel.GraphCheck.graph_sound
+#print axioms OathKernel.GraphCheck.graph_closed
+#print axioms OathKernel.Cert.mask_at
+#print axioms OathKernel.Cert.mask_width
+#print axioms OathKernel.Cert.decode_exact
+#print axioms OathKernel.Cert.check_cert_correspondence
+#print axioms OathKernel.Codec.expand_pack
+#print axioms OathKernel.Codec.pack_expand
+#print axioms OathKernel.Codec.reserve_bounded
+#print axioms OathKernel.Codec.expand_reserved
+#print axioms OathKernel.Codec.checked
+#print axioms OathKernel.Job.noResidual
+#print axioms OathKernel.Job.consumer_sound
+#print axioms OathKernel.GroundBridge.residual_refused
+#print axioms OathKernel.GroundBridge.authorize_sound
+#print axioms OathKernel.GroundBridge.refuse_pdo
+#print axioms OathKernel.BIR.inspect_exact
+#print axioms OathKernel.BIR.inspect_sound
+#print axioms OathKernel.BIR.closed
+#print axioms OathKernel.BIR.recheck_base
+#print axioms OathKernel.GroundBridge.X64.runs
+#print axioms OathKernel.GroundBridge.X64.terminates
+#print axioms OathKernel.GroundBridge.X64.reflects
+#print axioms OathKernel.GroundBridge.X64.square
+#print axioms OathKernel.GroundBridge.X64.residual
+#print axioms OathKernel.GroundBridge.X64.sound
+#print axioms OathKernel.GroundBridge.X64.replayed
+#print axioms OathKernel.GroundBridge.Wasm.runs
+#print axioms OathKernel.GroundBridge.Wasm.reflects
+#print axioms OathKernel.GroundBridge.Wasm.covered
+#print axioms OathKernel.GroundBridge.Wasm.residual
+#print axioms OathKernel.GroundBridge.Wasm.sound
+#print axioms OathKernel.GroundBridge.Wasm.replayed
+#print axioms OathKernel.Dependent.replay_sound
+#print axioms OathKernel.Dependent.Ty.toSurface
+#print axioms OathKernel.Dependent.Checks.toSurface
+#print axioms OathKernel.Dependent.PrefixOK.toValid
+#print axioms OathKernel.Dependent.graphDerivable_toSurface
+#print axioms OathKernel.Dependent.replay_derives
+
+-- Pin the exact target type so namespace shadowing can never weaken replay_derives.
+example {g : Oath.Graph} {pin proof : OathKernel.Bytes} {budget : Nat}
+    (h : (OathKernel.Dependent.replay g budget pin proof).isSome = true) :
+    ∃ e, OathKernel.GraphCheck.checkGraph budget pin proof = some e ∧ e.residual = [] ∧
+      _root_.Oath.GraphDerivable g ∧ e.state.batch.ticks ≤ budget :=
+  OathKernel.Dependent.replay_derives h
 #print axioms Oath.Model.sound
 #print axioms Oath.BIR.denied_iff
 #print axioms Oath.BIR.checked_def
@@ -3314,10 +3322,19 @@ run_cmd
   -- generated and private names need not begin with the Oath namespace.
   let env ← getEnv
   let mut count : Nat := 0
+  let mut kernelSplitters : Nat := 0
+  let mut kernelChoiceSplitters : Nat := 0
+  Checks.AxiomAudit.check "Audit.lean"
   for (name,decl) in env.constants do
     let some idx := env.getModuleIdxFor? name | continue
     let origin := env.header.moduleNames[idx.toNat]!
-    let constructive := origin == `Oath.BIR.Wire || (`Oath.BIR.Generic).isPrefixOf origin ||
+    let isOathKernel := (`OathKernel).isPrefixOf origin
+    let ns := name.toString
+    let kernelSplitter := isOathKernel && !decl.isTheorem && name.isInternal &&
+      ns.contains ".match_" && ns.contains ".splitter"
+    if kernelSplitter then kernelSplitters := kernelSplitters + 1
+    let constructive := (isOathKernel && !kernelSplitter) ||
+      origin == `Oath.BIR.Wire || (`Oath.BIR.Generic).isPrefixOf origin ||
       (`Oath.Ground).isPrefixOf origin ||
       (`Oath.Wasm).isPrefixOf origin || origin == `Checks.Wasm ||
       origin == `Checks.WasmExecution ||
@@ -3362,38 +3379,88 @@ run_cmd
       [``Oath.BIR.Counting.bounded_spec,``Oath.BIR.Counting.count_denotes,``Oath.BIR.Counting.factor_test,
         ``Oath.BIR.Generic.Recursion.Side.selected_signature].contains name ||
       ([`Checks.Multisite,`Checks.Scalars,`Checks.Arrays,`Checks.Storage].contains origin && decl.isTheorem)
-    unless (`Oath).isPrefixOf origin || constructive do continue
+    unless (`Oath).isPrefixOf origin || isOathKernel || constructive do continue
     for ax in ← collectAxioms name do
-      if constructive && ax == ``Classical.choice then
-        throwError "{name} uses choice in the generic BIR proof"
-      unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
+      -- The separate sweep also sees unreferenced I/O and Repr definitions
+      -- using stock JSON and strings. Keep the existing axiom check there.
+      -- All OathKernel declarations (theorems and non-theorems) are audited;
+      -- Classical.choice is exempted only on unreferenced compiler-generated
+      -- internal match splitters (none of which are reachable from any root).
+      if ((!constructive && !decl.isTheorem) || kernelSplitter) && ax == ``Classical.choice then
+        if kernelSplitter then kernelChoiceSplitters := kernelChoiceSplitters + 1
+        continue
+      unless [``propext, ``Quot.sound].contains ax do
         throwError "{name} depends on forbidden axiom {ax}"
     count := count + 1
   if count == 0 then throwError "expected imported Oath declarations"
-  logInfo m!"Audited {count} declarations in Oath and the generic BIR checks"
+  if kernelChoiceSplitters > 38 then
+    throwError "unexpected growth in OathKernel Classical.choice internal match splitters: {kernelChoiceSplitters}"
+  logInfo m!"Audited {count} declarations in Oath, OathKernel and the generic BIR checks ({kernelChoiceSplitters}/{kernelSplitters} internal splitters use Classical.choice)"
 
-/- Charge the literal fuel of every closed checker equation in the
-   kernel smoke module, including negative cases. A new success or refusal
-   has to fit with the rest of the suite. -/
-open Lean Oath in
+-- Non-exported migration checks. Rewriting the old statements with
+-- these identities covers the 17 optional lookups, four defaulted
+-- lookups and three bit observations, including out-of-range indices.
+section
+open Oath.BIR
+
+private theorem lookup_eq (xs : List α) (i : Nat) : xs[i]? = Wire.itemAt xs i := by
+  by_cases h : i < xs.length
+  · rw [List.getElem?_eq_getElem h,Oath.Index.get h]
+  · rw [List.getElem?_eq_none (Nat.le_of_not_lt h),Oath.Index.miss (Nat.le_of_not_lt h)]
+
+example [Inhabited α] (xs : List α) (i : Nat) : xs[i]! = (Wire.itemAt xs i).getD default := by
+  rw [List.getElem!_eq_getElem?_getD,lookup_eq]
+
+private theorem digit_eq (n i : Nat) : n.testBit i = Generic.digit n i :=
+  Nat.testBit_eq_decide_div_mod_eq
+
+example (op : Bool) (w a b : Nat) :
+    Words.bits op w a b = (if op then a ||| b else a &&& b) % 2^w := by
+  apply Nat.eq_of_testBit_eq
+  intro i
+  rw [digit_eq,Words.bit,Nat.testBit_mod_two_pow,← digit_eq,← digit_eq]
+  cases op <;> simp only [Words.combine,ite_true,Bool.false_eq_true,ite_false,
+    Nat.testBit_and,Nat.testBit_or]
+end
+
+-- Compiler substitutions for framing only. These comparisons necessarily
+-- mention stock bitwise operators; no exported proof depends on them.
+section
+open Oath.SHA256 Oath.BIR.Generic
+
+private theorem word_eq (op : Bool → Bool → Bool) (x y z : UInt32)
+    (h : ∀ i, z.toNat.testBit i = op (x.toNat.testBit i) (y.toNat.testBit i)) :
+    word op x y = z := by
+  apply UInt32.toNat_inj.mp
+  rw [Oath.SHA256.word,UInt32.toNat_ofNatLT]
+  apply Nat.eq_of_testBit_eq
+  intro i
+  have d (a : Nat) : a.testBit i = digit a i := Nat.testBit_eq_decide_div_mod_eq
+  rw [d,bits_digit,← d,← d,← h,← Nat.testBit_mod_two_pow,Nat.mod_eq_of_lt z.toNat_lt]
+
+example : band = UInt32.land := by
+  funext x y
+  exact word_eq _ _ _ _ (Nat.testBit_and x.toNat y.toNat)
+
+example : bor = UInt32.lor := by
+  funext x y
+  exact word_eq _ _ _ _ (Nat.testBit_or x.toNat y.toNat)
+
+example : bxor = UInt32.xor := by
+  funext x y
+  exact word_eq _ _ _ _ (Nat.testBit_xor x.toNat y.toNat)
+
+example : bnot = UInt32.complement := by
+  funext x
+  rw [bnot,← UInt32.toNat_not,UInt32.ofNat_toNat]; rfl
+
+open Lean in
 run_cmd
-  let env ← getEnv
-  let mut fuel := 0
-  let mut count := 0
-  for (name,decl) in env.constants do
-    let some idx := env.getModuleIdxFor? name | continue
-    unless env.header.moduleNames[idx.toNat]! == `Oath.Examples do continue
-    -- `decide +kernel` generates an auxiliary proof of the same equation.
-    if name.isInternal then continue
-    let some (_,lhs,_) := decl.type.eq? | continue
-    unless [``checkGraph,``checkModule].any lhs.isAppOf do continue
-    let n := lhs.getAppArgs[0]!
-    let some k := if n.isAppOf ``OfNat.ofNat then n.getAppArgs[1]!.rawNatLit? else n.rawNatLit?
-      | throwError "expected a literal fuel allowance for {name}"
-    fuel := fuel + k
-    count := count + 1
-  unless count >= 9 && fuel ≤ 4608 do throwError "unexpected smoke budget: {fuel} for {count} cases"
-  logInfo m!"Kernel smoke: {count} checker equations, aggregate allowance {fuel}"
+  for (spec,impl) in [(``band,``UInt32.land),(``bor,``UInt32.lor),
+      (``bxor,``UInt32.xor),(``bnot,``UInt32.complement)] do
+    unless Compiler.getImplementedBy? (← getEnv) spec == some impl do
+      throwError "unexpected implementation of {spec}"
+end
 
 -- The audit above runs during elaboration. With --run, exercise the
 -- compiled full-file decoder separately from the kernel reductions.

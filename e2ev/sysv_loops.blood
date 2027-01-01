@@ -1,0 +1,168 @@
+namespace e2ev
+
+// Check the decoded operands, including REX extensions, SIB scale and
+// sign-extended displacement. Branch destinations are instruction indices.
+priv fn instruction(d: [u8], x: Native, pc: u64, kind: XKind, width: u64,
+                    dst: u64, src: u64, aux: u64, imm: u64) fails { Refusal } {
+    let i = x.ops[pc]
+    if i.kind != kind || i.width != width || i.dst != dst || i.src != src ||
+        i.aux != aux || i.scale != 1 || i.imm != imm {
+        fail problem(d, .Compare, i.at, "machine transition operand")
+    }
+}
+
+priv fn rr(d: [u8], x: Native, pc: u64, kind: XKind, width: u64, dst: u64, src: u64) fails { Refusal } {
+    instruction(d, x, pc, kind, width, dst, src, IMM, 0)?
+}
+
+priv fn ri(d: [u8], x: Native, pc: u64, kind: XKind, width: u64, dst: u64, value: u64) fails { Refusal } {
+    instruction(d, x, pc, kind, width, dst, IMM, IMM, value)?
+}
+
+// Shared save/restore across the checked arithmetic and loop lowerings.
+// The jump buffer lives in [-320,-64); the input spill and old TLS state
+// are above it and the packed array (when present) is entirely below it.
+priv fn checked_frame(d: [u8], x: Native, frame: u64) fails { Refusal } {
+    saved_frame(d, x)?
+    let p = x.entry.file
+    let reserve = frame + 280
+    let first = 35u64
+    let finish = 51u64
+    let capture = p + 24
+    if frame != 0 {
+        first = 41
+        finish = 61
+        capture = p + 53
+        // The probe loop touches one word per page, decreasing the
+        // distance to R11 by 4096 until the exact page boundary.
+        let pages = reserve / 4096
+        if pages == 0 { fail problem(d, .Compare, p, "empty stack probe") }
+        rr(d, x, 7, .Mov, 64, 11, 4)?
+        ri(d, x, 8, .Sub, 64, 11, pages*4096)?
+        ri(d, x, 9, .Sub, 64, 4, 4096)?
+        rr(d, x, 10, .StoreConstant, 64, 0, 4)?
+        rr(d, x, 11, .Cmp, 64, 4, 11)?
+        transfer(d, x, 12, 9, 5)?
+        ri(d, x, 13, .Sub, 64, 4, reserve%4096)?
+        pattern(d, p+50, [0x89,0x7d,0xd4])?
+    } else {
+        pattern(d, p+13, [0x48,0x81,0xec,0x18,1,0,0,0x48,0x89,0x7d,0xd0])?
+    }
+    if x.ops[first-26].at != capture { fail problem(d, .Compare, p, "stack layout") }
+    tls_call(d, x, capture)?
+    pattern(d, capture+12, [0x49,0x89,0xc7,0x4c,0x8d,0xa8,0x50,6,0,0,0x48,0x8b,0x98,0x50,6,0,0,
+        0x48,0x89,0x5d,0xc0,0x49,0x89,0xc6,0x8b,0x80,0x48,1,0,0,0x48,0x89,0x45,0xc8])?
+    reset_call(d, x, capture+46)?
+    pattern(d, capture+51, [0x4c,0x8d,0xa5,0xc0,0xfe,0xff,0xff,0x4c,0x89,0xe7])?
+    setjmp_call(d, x, capture+61)?
+    pattern(d, capture+67, [0x4d,0x89,0xa7,0x50,6,0,0,0x85,0xc0,0x74,0x2b,
+        0x49,0x8d,0x86,0x30,0,0,0,0x48,0x8b,0x4d,0xc0,0x49,0x89,0x4d,0,
+        0x48,0x8b,0x4d,0xc8,0x8b,0x90,0x1c,1,0,0,0x48,0xc1,0xe2,0x20,0x48,9,0xca,
+        0x48,0x89,0x90,0x18,1,0,0,0x31,0xc0,0xeb])?
+    transfer(d, x, first-11, first, 4)?
+    transfer(d, x, first-1, finish, IMM)?
+    ri(d, x, finish, .Add, 64, 4, reserve)?
+    pattern(d, x.ops[finish+1].at, [0x5b,0x41,0x5c,0x41,0x5d,0x41,0x5e,0x41,0x5f,0x5d,0xc3])?
+}
+
+priv fn native_checked(d: [u8], x: Native, s: Subject, k: u64) -> u64 fails { Refusal } {
+    if x.ops.len() != 63 { fail problem(d, .Compare, x.entry.file, "checked arithmetic layout") }
+    checked_frame(d, x, 0)?
+    rr(d, x, 35, .Mov, 64, 2, 13)?
+    instruction(d, x, 36, .Load, 64, 13, 5, IMM, 0u64.wrapping_sub(48))?
+    rr(d, x, 37, .Mov, 64, 0, 13)?
+    ri(d, x, 38, .Add, 64, 0, k)?
+    transfer(d, x, 39, 61, 0)?
+    rr(d, x, 40, .Mul, 64, 0, 0)?
+    transfer(d, x, 41, 59, 0)?
+    rr(d, x, 42, .Mov, 64, 1, 13)?
+    rr(d, x, 43, .Mul, 64, 1, 13)?
+    transfer(d, x, 44, 59, 0)?
+    rr(d, x, 45, .Sub, 64, 0, 1)?
+    transfer(d, x, 46, 59, 0)?
+    rr(d, x, 47, .Mov, 64, 14, 0)?
+    rr(d, x, 48, .Store, 64, 3, 2)?
+    reset_call(d, x, x.ops[49].at)?
+    rr(d, x, 50, .Mov, 64, 0, 14)?
+    for pc in [59u64,61] {
+        let p = x.ops[pc].at
+        location(d, x, address(x, relative(d, p, [0x48,0x8d,0x3d])?), s.name)?
+        trap_service(d, x, p+7, 1, "integer_overflow")?
+    }
+    x.ops.len()
+}
+
+priv fn native_packed(d: [u8], x: Native, info: PackedLoop) -> u64 fails { Refusal } {
+    if x.ops.len() != 115 { fail problem(d, .Compare, x.entry.file, "packed loop layout") }
+    checked_frame(d, x, info.frame)?
+    let base = 0u64.wrapping_sub(320 + info.size)
+    rr(d, x, 41, .Mov, 64, 15, 3)?
+    instruction(d, x, 42, .Load, 32, 3, 5, IMM, 0u64.wrapping_sub(44))?
+    ri(d, x, 43, .Cmp, 32, 3, info.limit)?
+    transfer(d, x, 44, 109, 7)?
+    trap_block(d, x, x.ops[109].at)?
+    ri(d, x, 45, .Cmp, 32, 3, 2)?
+    transfer(d, x, 46, 50, 3)?
+    rr(d, x, 47, .Xor, 32, 0, 0)?
+    rr(d, x, 48, .Mov, 32, 1, 0)?
+    transfer(d, x, 49, 57, IMM)?
+    instruction(d, x, 50, .Lea, 64, 7, 5, IMM, base)?
+    ri(d, x, 51, .Mov, 32, 2, info.size)?
+    rr(d, x, 52, .Xor, 32, 6, 6)?
+    let call = x.ops[53].at
+    plt_call(d, x, relative(d, call, [0xe8])?, bound_service(d, x, "memset", true)?)?
+    ri(d, x, 54, .Mov, 32, 1, 1)?
+    ri(d, x, 55, .Cmp, 32, 3, 2)?
+    transfer(d, x, 56, 69, 5)?
+    // Both early exits and the loop latch join here with count in RCX.
+    rr(d, x, 57, .Mov, 64, 3, 1)?
+    rr(d, x, 58, .Store, 64, 15, 13)?
+    reset_call(d, x, x.ops[59].at)?
+    rr(d, x, 60, .Mov, 64, 0, 3)?
+    rr(d, x, 69, .Mov, 32, 3, 3)?
+    rr(d, x, 70, .Mov, 32, 0, 3)?
+    ri(d, x, 71, .Mov, 32, 7, 1)?
+    ri(d, x, 72, .Mov, 32, 6, 3)?
+    ri(d, x, 73, .Mov, 8, 2, 1)?
+    transfer(d, x, 74, 80, IMM)?
+    for j in [75u64,95] {
+        if x.ops[j].kind != .Nop { fail problem(d, .Compare, x.ops[j].at, "loop alignment") }
+    }
+    // RAX=n, RDI=count, RSI=p. BT tests precisely bit (p>>1)&7:
+    // truncating p to a byte preserves all three selected bits.
+    ri(d, x, 76, .Add, 64, 6, 2)?
+    rr(d, x, 77, .Mov, 64, 1, 7)?
+    rr(d, x, 78, .Cmp, 64, 6, 0)?
+    transfer(d, x, 79, 57, 7)?
+    rr(d, x, 80, .Mov, 64, 1, 6)?
+    ri(d, x, 81, .Shr, 64, 1, 4)?
+    rr(d, x, 82, .Mov, 32, 8, 6)?
+    ri(d, x, 83, .Shr, 8, 8, 1)?
+    instruction(d, x, 84, .LoadByte, 32, 1, 5, 1, base)?
+    rr(d, x, 85, .Zext, 32, 8, 8)?
+    ri(d, x, 86, .And, 32, 8, 7)?
+    rr(d, x, 87, .BitTest, 32, 1, 8)?
+    transfer(d, x, 88, 76, 2)?
+    ri(d, x, 89, .Inc, 64, 7, 0)?
+    rr(d, x, 90, .Mov, 64, 1, 6)?
+    rr(d, x, 91, .Mul, 64, 1, 6)?
+    rr(d, x, 92, .Cmp, 64, 1, 0)?
+    transfer(d, x, 93, 76, 7)?
+    instruction(d, x, 94, .Lea, 64, 8, 6, 6, 0)?
+    // RCX=m on entry. R9 preserves it across destructive use of CL;
+    // R10 supplies the byte index, R8 the invariant stride 2*p.
+    rr(d, x, 96, .Mov, 64, 9, 1)?
+    rr(d, x, 97, .Mov, 64, 10, 1)?
+    ri(d, x, 98, .Shr, 8, 1, 1)?
+    ri(d, x, 99, .And, 8, 1, 7)?
+    rr(d, x, 100, .Mov, 32, 11, 2)?
+    instruction(d, x, 101, .Shl, 8, 11, 1, IMM, 1)?
+    ri(d, x, 102, .Shr, 64, 10, 4)?
+    instruction(d, x, 103, .MemoryOr, 8, 11, 5, 10, base)?
+    rr(d, x, 104, .Add, 64, 9, 8)?
+    rr(d, x, 105, .Cmp, 64, 9, 0)?
+    rr(d, x, 106, .Mov, 64, 1, 9)?
+    transfer(d, x, 107, 96, 6)?
+    transfer(d, x, 108, 76, IMM)?
+    x.ops.len()
+}

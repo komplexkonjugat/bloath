@@ -1,0 +1,231 @@
+/// Reduced, ordered Boolean decision diagrams over the ABI argument.
+/// A word is a little-endian vector of node IDs. The source and machine
+/// share one unique table. Equality is exact, including through narrowing,
+/// reassociation, strength reduction and masked variable shifts.
+namespace e2ev
+
+@derive(Copy, Eq, Hash)
+priv struct Node { bit: u64, lo: u64, hi: u64 }
+// origin is diagnostic only. The semantic operations use bits exclusively.
+priv struct Word { bits: Vec<u64>, origin: u64 = 0 }
+priv struct Dag {
+    nodes: Vec<Node>
+    unique: Map<Node, u64>
+    memo: Map<Node, u64>
+    stage: Stage = .Source, at: u64 = 0, op: u64 = 0
+    work: u64 = 0
+}
+
+priv fn new_dag() -> Dag {
+    let terminal = Node { bit: 0, lo: 0, hi: 0 }
+    Dag { nodes: [terminal, terminal], unique: Map.new<Node, u64>(), memo: Map.new<Node, u64>() }
+}
+
+priv fn stop(g: Dag, reason: str) -> Refusal {
+    Refusal { stage: g.stage, offset: g.at, opcode: g.op, reason: reason.clone() }
+}
+
+priv fn intern(mut g: Dag, bit: u64, lo: u64, hi: u64) -> u64 fails { Refusal } {
+    if lo == hi { return lo }
+    let key = Node { bit, lo, hi }
+    if g.unique.lookup(key) is .Some(id) { return id }
+    let id = g.nodes.len()
+    if id >= 262144 { fail stop(g, "decision node limit") }
+    g.nodes.push(key)
+    g.unique.insert(key, id)
+    id
+}
+
+priv const AND: u64 = 9
+priv const OR: u64 = 10
+priv const XOR: u64 = 11
+
+/// Split on the greatest remaining variable. Successive recursive calls
+/// strictly decrease that variable, so depth is bounded by the ABI width.
+priv fn gate(mut g: Dag, op: u64, a: u64, b: u64) -> u64 fails { Refusal } {
+    g.work += 1
+    if g.work > 4000000 { fail stop(g, "decision work limit") }
+    let x = if a < b { a } else { b }
+    let y = if a < b { b } else { a }
+    if x == y { return if op == XOR { 0 } else { x } }
+    if x == 0 { return if op == AND { 0 } else { y } }
+    if x == 1 && op != XOR { return if op == AND { y } else { 1 } }
+    let key = Node { bit: op, lo: x, hi: y }
+    if g.memo.lookup(key) is .Some(id) { return id }
+    if g.memo.len() >= 524288 { fail stop(g, "decision cache limit") }
+    let left = g.nodes[x]
+    let right = g.nodes[y]
+    let bit = if left.bit >= right.bit { left.bit } else { right.bit }
+    let lo = gate(mut g, op, if left.bit == bit { left.lo } else { x }, if right.bit == bit { right.lo } else { y })?
+    let hi = gate(mut g, op, if left.bit == bit { left.hi } else { x }, if right.bit == bit { right.hi } else { y })?
+    let result = intern(mut g, bit, lo, hi)?
+    g.memo.insert(key, result)
+    result
+}
+
+priv fn mux(mut g: Dag, cond: u64, yes: u64, no: u64) -> u64 fails { Refusal } {
+    if cond == 0 { return no }
+    if cond == 1 || yes == no { return yes }
+    let diff = gate(mut g, XOR, yes, no)?
+    let selected = gate(mut g, AND, cond, diff)?
+    gate(mut g, XOR, no, selected)?
+}
+
+priv fn literal(n: u64, width: u64) -> Word {
+    let bits: Vec<u64> = []
+    for i in 0..width { bits.push((n >> i) & 1) }
+    Word { bits: move bits }
+}
+
+priv fn argument(mut g: Dag, width: u64) -> Word fails { Refusal } {
+    let bits: Vec<u64> = []
+    for i in 0..width { bits.push(intern(mut g, i + 1, 0, 1)?) }
+    Word { bits: move bits }
+}
+
+priv fn resize(x: Word, width: u64) -> Word {
+    let bits: Vec<u64> = []
+    for i in 0..width { bits.push(if i < x.bits.len() { x.bits[i] } else { 0 }) }
+    Word { bits: move bits, origin: x.origin }
+}
+
+priv fn constant(x: Word) -> Option<u64> {
+    let n = 0u64
+    for j in 0..x.bits.len() {
+        if x.bits[j] > 1 { return .None }
+        n |= x.bits[j] << j
+    }
+    .Some(n)
+}
+
+priv fn nonzero(mut g: Dag, x: Word) -> u64 fails { Refusal } {
+    let value = 0u64
+    for bit in x.bits { value = gate(mut g, OR, value, bit)? }
+    value
+}
+
+priv fn choose(mut g: Dag, cond: u64, yes: Word, no: Word) -> Word fails { Refusal } {
+    if yes.bits.len() != no.bits.len() { fail stop(g, "selection width") }
+    let bits: Vec<u64> = []
+    for i in 0..yes.bits.len() { bits.push(mux(mut g, cond, yes.bits[i], no.bits[i])?) }
+    Word { bits: move bits }
+}
+
+priv fn add_bits(mut g: Dag, x: Word, y: Word, subtract: bool) -> (Word, u64) fails { Refusal } {
+    let bits: Vec<u64> = []
+    let carry = 0u64
+    for j in 0..x.bits.len() {
+        let a = x.bits[j]
+        let b = y.bits[j]
+        let diff = gate(mut g, XOR, a, b)?
+        bits.push(gate(mut g, XOR, diff, carry)?)
+        // Borrow iff a != b and b, or a == b and previous borrow.
+        carry = if subtract { mux(mut g, diff, b, carry)? } else { mux(mut g, diff, carry, a)? }
+    }
+    (Word { bits: move bits }, carry)
+}
+
+priv fn compare(mut g: Dag, tag: u64, x: Word, y: Word) -> u64 fails { Refusal } {
+    let result = 0u64
+    for j in 0..x.bits.len() {
+        let diff = gate(mut g, XOR, x.bits[j], y.bits[j])?
+        if tag <= 22 { result = gate(mut g, OR, result, diff)? }
+        else { result = mux(mut g, diff, if tag is 24 | 25 { x.bits[j] } else { y.bits[j] }, result)? }
+    }
+    if tag is 21 | 24 | 26 { result = gate(mut g, XOR, 1, result)? }
+    result
+}
+
+priv fn shift(mut g: Dag, x: Word, amount: Word, left: bool, modulus: u64) -> Word fails { Refusal } {
+    let result = x.clone()
+    let n = x.bits.len()
+    let step = 1u64
+    let j = 0u64
+    while step < modulus {
+        if amount.bits[j] != 0 {
+            let before = result.clone()
+            for i in 0..n {
+                let bit = if left && i >= step { before.bits[i - step] }
+                    else if !left && i + step < n { before.bits[i + step] }
+                    else { 0u64 }
+                result.bits[i] = mux(mut g, amount.bits[j], bit, before.bits[i])?
+            }
+        }
+        step *= 2
+        j += 1
+    }
+    result
+}
+
+priv fn multiply(mut g: Dag, x: Word, y: Word, checked: bool) -> (Word, u64) fails { Refusal } {
+    let n = x.bits.len()
+    let acc = literal(0, n)
+    let overflow = 0u64
+    for j in 0..n {
+        let bit = y.bits[j]
+        if bit == 0 { continue }
+        let term = literal(0, n)
+        for i in 0..n {
+            let product = gate(mut g, AND, bit, x.bits[i])?
+            if j + i < n { term.bits[j + i] = product }
+            else if checked { overflow = gate(mut g, OR, overflow, product)? }
+        }
+        let (sum, carry) = add_bits(mut g, acc, term, false)?
+        acc = move sum
+        if checked { overflow = gate(mut g, OR, overflow, carry)? }
+    }
+    (move acc, overflow)
+}
+
+/// Restoring division. One extra remainder bit keeps the left shift exact.
+priv fn divide(mut g: Dag, x: Word, divisor: u64) -> (Word, Word) fails { Refusal } {
+    if divisor == 0 || divisor > 0x7fff_ffff { fail stop(g, "unsupported divisor") }
+    let n = x.bits.len()
+    let width = 2u64
+    while (1u64 << (width - 1)) <= divisor { width += 1 }
+    let den = literal(divisor, width)
+    let quot = literal(0, n)
+    let rem = literal(0, width)
+    for i in 0..n {
+        let j = n - i - 1
+        for k in 1..width { rem.bits[width - k] = rem.bits[width - k - 1] }
+        rem.bits[0] = x.bits[j]
+        let (delta, borrow) = add_bits(mut g, rem, den, true)?
+        quot.bits[j] = gate(mut g, XOR, borrow, 1)?
+        rem = choose(mut g, borrow, rem, delta)?
+    }
+    (move quot, resize(rem, n))
+}
+
+/// Prove each arithmetic side condition on its incoming path, including
+/// BIR instructions whose producer has marked their checks as proved.
+priv fn binary(mut g: Dag, tag: u64, x: Word, y: Word, path: u64, checked: bool) -> Word fails { Refusal } {
+    let width = x.bits.len()
+    if width == 0 || width != y.bits.len() { fail stop(g, "operand width") }
+    if tag is 0 | 1 | 2 {
+        let (result, overflow) = if tag == 2 { multiply(mut g, x, y, checked)? }
+            else { add_bits(mut g, x, y, tag == 1)? }
+        if checked && gate(mut g, AND, path, overflow)? != 0 { fail stop(g, "possible arithmetic trap") }
+        return result
+    }
+    if tag is 3 | 4 {
+        let divisor = constant(y) ?? fail stop(g, "symbolic divisor")
+        let (quot, rem) = divide(mut g, x, divisor)?
+        if tag == 3 { return quot }
+        return rem
+    }
+    if tag is 9 | 10 | 11 {
+        let bits: Vec<u64> = []
+        for j in 0..width { bits.push(gate(mut g, tag, x.bits[j], y.bits[j])?) }
+        return Word { bits: move bits }
+    }
+    if tag is 12 | 13 {
+        if checked {
+            let large = compare(mut g, 26, y, literal(width, width))?
+            if gate(mut g, AND, path, large)? != 0 { fail stop(g, "possible shift trap") }
+        }
+        return shift(mut g, x, y, tag == 12, width)?
+    }
+    if tag >= 21 && tag <= 26 { return Word { bits: [compare(mut g, tag, x, y)?] } }
+    fail stop(g, "unmodeled operation")
+}

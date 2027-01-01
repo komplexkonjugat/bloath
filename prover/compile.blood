@@ -1,5 +1,5 @@
 /// Optional untrusted automation for small Boolean circuits. The consumer
-/// needs only Goal.statements and ordinary OCP replay. Neither the decision
+/// needs only Goal.statements and ordinary OKP1 replay. Neither the decision
 /// diagram nor the proposed assignment is an input to statement generation.
 namespace oath.prover
 
@@ -19,11 +19,11 @@ priv fn library() -> str {
     "$ite\n$put\n$same\n$bit\n$gate"
 }
 
-priv fn room(g: oath.core.Terms) fails { CompileError } {
-    if g.nodes.len() > oath.core.MAX_SOURCE { fail CompileError.TooLarge }
+priv fn room(g: oath.surface.Terms) fails { CompileError } {
+    if g.nodes.len() > oath.surface.MAX_SOURCE { fail CompileError.TooLarge }
 }
 
-priv fn valuation(mut g: oath.core.Terms) -> u32 {
+priv fn valuation(mut g: oath.surface.Terms) -> u32 {
     let nat = g.add(.Const(.Nat))
     let boolean = g.add(.Const(.Bool))
     g.pi([nat],boolean)
@@ -31,7 +31,7 @@ priv fn valuation(mut g: oath.core.Terms) -> u32 {
 
 // A valuation is a function Nat -> Bool; the circuit reads only indices
 // 0 .. inputs-1. Every finite assignment has such an extension.
-priv fn variables(mut g: oath.core.Terms, n: u32, depth: u32) -> Vec<u32> {
+priv fn variables(mut g: oath.surface.Terms, n: u32, depth: u32) -> Vec<u32> {
     let zero = g.add(.Const(.False))
     let one = g.add(.Const(.True))
     let v = g.add(.Var(depth))
@@ -49,24 +49,24 @@ priv fn Ite.at(op: Ite, ids: Vec<u32>) -> Ite {
     Ite { cond: ids[op.cond.to_u64()], yes: ids[op.yes.to_u64()], no: ids[op.no.to_u64()] }
 }
 
-priv fn Ite.term(op: Ite, mut g: oath.core.Terms, ite: u32) -> u32 {
+priv fn Ite.term(op: Ite, mut g: oath.surface.Terms, ite: u32) -> u32 {
     g.apply(ite,[op.cond,op.yes,op.no])
 }
 
-priv fn equation(mut g: oath.core.Terms, x: u32, y: u32) -> u32 {
+priv fn equation(mut g: oath.surface.Terms, x: u32, y: u32) -> u32 {
     let eq = g.add(.Const(.Id))
     let boolean = g.add(.Const(.Bool))
     g.apply(eq,[boolean,x,y])
 }
 
-priv fn refl(mut g: oath.core.Terms, x: u32) -> u32 {
+priv fn refl(mut g: oath.surface.Terms, x: u32) -> u32 {
     let r = g.add(.Const(.Refl))
     let boolean = g.add(.Const(.Bool))
     g.apply(r,[boolean,x])
 }
 
 // Reify the original circuit in wire order, without simplification.
-priv fn claim(mut g: oath.core.Terms, c: Circuit, output: u32) -> u32 fails { CompileError } {
+priv fn claim(mut g: oath.surface.Terms, c: Circuit, output: u32) -> u32 fails { CompileError } {
     let ite = g.add(.Global(0))
     let wires = variables(mut g,c.inputs,0)
     for gate in c.gates {
@@ -78,29 +78,29 @@ priv fn claim(mut g: oath.core.Terms, c: Circuit, output: u32) -> u32 fails { Co
 }
 
 /// (∀ v, safe(v) = true) and (Σ v, normal(v) = true).
-pub fn Goal.statements(goal: Goal) -> oath.core.Module fails { CompileError } {
+pub fn Goal.statements(goal: Goal) -> oath.surface.Module fails { CompileError } {
     if !goal.valid() { fail CompileError.InvalidGoal }
     let base = oath.proof.statements(library()) ?? fail CompileError.Library
     let m = move base.statements
-    let safe = oath.core.Terms {}
+    let safe = oath.surface.Terms {}
     let input = valuation(mut safe)
     let body = claim(mut safe,goal.circuit,goal.safe)?
     let _ = safe.pi([input],body)
     room(safe)?
-    m.entries.push(oath.core.Declaration { name: "safe", statement: move safe })
-    let live = oath.core.Terms {}
+    m.entries.push(oath.surface.Declaration { name: "safe", statement: move safe })
+    let live = oath.surface.Terms {}
     let v = valuation(mut live)
     let normal = claim(mut live,goal.circuit,goal.normal)?
     let family = live.lam([v],normal)
     let sigma = live.add(.Const(.Sigma))
     let _ = live.apply(sigma,[v,family])
     room(live)?
-    m.entries.push(oath.core.Declaration { name: "live", statement: move live })
+    m.entries.push(oath.surface.Declaration { name: "live", statement: move live })
     m
 }
 
-priv fn witness(goal: Goal, bits: u64) -> oath.core.Terms fails { CompileError } {
-    let g = oath.core.Terms {}
+priv fn witness(goal: Goal, bits: u64) -> oath.surface.Terms fails { CompileError } {
+    let g = oath.surface.Terms {}
     let v = valuation(mut g)
     let normal = claim(mut g,goal.circuit,goal.normal)?
     let family = g.lam([v],normal)
@@ -125,7 +125,7 @@ priv struct Fact { result: u32, proof: u32 }
 
 // Interpret the forks twice: under v and under v,b for a BoolElim
 // motive. In a motive abstract the top bit of every participating root.
-priv fn roots(mut g: oath.core.Terms, n: u32, forks: Vec<Fork>, ite: u32, depth: u32)
+priv fn roots(mut g: oath.surface.Terms, n: u32, forks: Vec<Fork>, ite: u32, depth: u32)
     -> Vec<u32> fails { CompileError }
 {
     let ids = variables(mut g,n,depth)
@@ -134,12 +134,12 @@ priv fn roots(mut g: oath.core.Terms, n: u32, forks: Vec<Fork>, ite: u32, depth:
         let op = Ite { cond: f.bit+2, yes: f.one, no: f.zero }
         let x = op.at(ids).term(mut g,ite)
         ids.push(x)
-        if g.nodes.len() > oath.core.MAX_NODES { fail CompileError.TooLarge }
+        if g.nodes.len() > oath.surface.MAX_NODES { fail CompileError.TooLarge }
     }
     ids
 }
 
-priv fn abstract_root(mut g: oath.core.Terms, forks: Vec<Fork>, ids: Vec<u32>, ite: u32, bit: u32, id: u32) -> u32 {
+priv fn abstract_root(mut g: oath.surface.Terms, forks: Vec<Fork>, ids: Vec<u32>, ite: u32, bit: u32, id: u32) -> u32 {
     if id < 2 || forks[id.to_u64()-2].bit != bit { return ids[id.to_u64()] }
     let b = g.add(.Var(0))
     if id == bit+2 { return b }
@@ -147,7 +147,7 @@ priv fn abstract_root(mut g: oath.core.Terms, forks: Vec<Fork>, ids: Vec<u32>, i
     g.apply(ite,[b,ids[f.one.to_u64()],ids[f.zero.to_u64()]])
 }
 
-priv fn derive_step(mut g: oath.core.Terms, ite: u32, n: u32, forks: Vec<Fork>, ids: Vec<u32>,
+priv fn derive_step(mut g: oath.surface.Terms, ite: u32, n: u32, forks: Vec<Fork>, ids: Vec<u32>,
                     lifted: Vec<u32>, facts: Map<Ite,Fact>, s: Step) -> u32 fails { CompileError }
 {
     let op = s.lhs
@@ -181,9 +181,9 @@ priv fn derive_step(mut g: oath.core.Terms, ite: u32, n: u32, forks: Vec<Fork>, 
     g.apply(elim,[motive,hi.proof,lo.proof,ids[bit.to_u64()+2]])
 }
 
-priv fn safety(goal: Goal, d: Diagram) -> oath.core.Terms fails { CompileError } {
+priv fn safety(goal: Goal, d: Diagram) -> oath.surface.Terms fails { CompileError } {
     let n = goal.circuit.inputs
-    let g = oath.core.Terms {}
+    let g = oath.surface.Terms {}
     let ite = g.add(.Global(0))
     let gate = g.add(.Global(4))
     let ids = roots(mut g,n,d.forks,ite,0)?
@@ -195,7 +195,7 @@ priv fn safety(goal: Goal, d: Diagram) -> oath.core.Terms fails { CompileError }
         }
         let proof = derive_step(mut g,ite,n,d.forks,ids,lifted,facts,s)?
         facts.insert(s.lhs,Fact { result: s.result, proof })
-        if g.nodes.len() > oath.core.MAX_NODES { fail CompileError.TooLarge }
+        if g.nodes.len() > oath.surface.MAX_NODES { fail CompileError.TooLarge }
     }
     // Transport each Apply equation along the equalities for the three
     // incoming wires. The resulting equality starts at the *raw* circuit.
@@ -219,7 +219,7 @@ priv fn safety(goal: Goal, d: Diagram) -> oath.core.Terms fails { CompileError }
         raw.push(x.term(mut g,ite))
         reduced.push(f.result)
         proofs.push(term)
-        if g.nodes.len() > oath.core.MAX_NODES { fail CompileError.TooLarge }
+        if g.nodes.len() > oath.surface.MAX_NODES { fail CompileError.TooLarge }
     }
     let v = valuation(mut g)
     let root = g.lam([v],proofs[goal.safe.to_u64()])
@@ -228,9 +228,9 @@ priv fn safety(goal: Goal, d: Diagram) -> oath.core.Terms fails { CompileError }
 
 /// Produce untrusted terms. Even a structurally valid diagram can yield
 /// the wrong result. The consumer must check these against Goal.statements.
-pub fn Goal.compile(goal: Goal, d: Diagram) -> Vec<oath.core.Terms> fails { CompileError } {
+pub fn Goal.compile(goal: Goal, d: Diagram) -> Vec<oath.surface.Terms> fails { CompileError } {
     if !goal.valid() { fail CompileError.InvalidGoal }
-    if d.steps.len() > oath.core.MAX_SOURCE || d.forks.len() > oath.core.MAX_SOURCE { fail CompileError.TooLarge }
+    if d.steps.len() > oath.surface.MAX_SOURCE || d.forks.len() > oath.surface.MAX_SOURCE { fail CompileError.TooLarge }
     if !ordered(d.forks,goal.circuit.inputs) || d.witness >= (1u64 << goal.circuit.inputs.to_u64()) {
         fail CompileError.BadDiagram
     }

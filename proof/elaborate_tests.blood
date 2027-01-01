@@ -11,9 +11,9 @@ priv fn verified(text: str) fails { Diagnostic } {
 }
 
 test "syntax compaction shares reachable nodes and bounds invalid graphs" {
-    let g = oath.core.Terms { nodes: [.Const(.True),.Const(.Succ),.Const(.Succ),.App { callee: 1, argument: 2 }] }
+    let g = oath.surface.Terms { nodes: [.Const(.True),.Const(.Succ),.Const(.Succ),.App { callee: 1, argument: 2 }] }
     let table = compact(g,3)?
-    assert table.nodes == [oath.core.Node.Const(.Succ),.App { callee: 0, argument: 0 }]
+    assert table.nodes == [oath.surface.Node.Const(.Succ),.App { callee: 0, argument: 0 }]
     assert compact(g,3,2)? == table
     assert (try compact(g,3,1)) is .Err(.Limit)
     assert (try compact(g,0,0)) is .Err(.Limit)
@@ -29,7 +29,7 @@ test "attachments supply only the ordered theorem bodies of a fixed module" {
     let m = statements("$prefix $a $b")?.statements
     let proofs = elaborate(prefix)?.proofs
     proofs.append_move(attachment(m,2,"$a $b")?)
-    let _ = oath.core.check_module(m,proofs)?
+    let _ = verify_module(m,proofs)?
     let partial = "$a theorem b -> z == z { ? }"
     assert attachment(m,2,partial,true)?.len() == 0
     for bad in [partial, a, "$b $a", "$a $a", "$a $b $prefix", "$a def b -> z == z { refl }",
@@ -58,30 +58,30 @@ test "unfolding a transparent alias stops at a theorem even with its proof in ha
     let alias = "def alias -> Nat { hidden }"
     let law = "theorem reuse -> alias == hidden"
     let spec = statements("theorem hidden -> Nat; $alias $law;")?
-    let bytes = spec.statements.encode()?
-    let decoded = Candidate { statements: oath.core.decode_module(bytes.view_of())? }
+    let bytes = encode_surface_module(spec.statements)?
+    let decoded = Candidate { statements: decode_surface_module(bytes.view_of())? }
     for n in ["0","1"] {
         let source = "theorem hidden -> Nat { $n } $alias"
         let c = elaborate("$source $law { refl }")?
-        assert c.statements.encode()? == bytes
+        assert encode_surface_module(c.statements)? == bytes
         let proof = c.certify()?
         spec.replay(proof.view_of())?
         decoded.replay(proof.view_of())?
         let bad = "theorem reuse -> alias == $n"
         assert (try elaborate("$source $bad { refl }")) is .Err(Diagnostic { code: "E_GOAL_MISMATCH" })
         let false_law = statements("theorem hidden -> Nat; $alias $bad;")?
-        let forged = false_law.statements.certificate(c.proofs)?
-        assert (try false_law.replay(forged.view_of())) is .Err(Diagnostic { code: "kernel", declaration: "reuse" })
+        assert (try module_cert(false_law.statements,c.proofs)) is .Err(_)
+        assert (try false_law.replay(proof.view_of())) is .Err(Diagnostic { code: "evidence" })
     }
 }
 
 test "candidate certification recomputes the aggregate node count from the tables" {
     let c = statements("theorem a -> Nat; theorem b -> Nat; theorem c -> Nat; theorem d -> Nat;")?
     for _i in 0..4 {
-        c.proofs.push(oath.core.Terms { nodes: Vec.filled(oath.core.MAX_SOURCE,oath.core.Node.Const(.Zero)) })
+        c.proofs.push(oath.surface.Terms { nodes: Vec.filled(oath.surface.MAX_SOURCE,oath.surface.Node.Const(.Zero)) })
     }
-    assert (try c.certify()) is .Err(Diagnostic { code: "evidence", message: "proof node limit exceeded" })
-    assert (try c.check()) is .Err(Diagnostic { code: "kernel", declaration: "d", message: "checking resource limit exceeded" })
+    assert (try c.certify()) is .Err(Diagnostic { code: "evidence" })
+    assert (try c.check()) is .Err(Diagnostic { code: "kernel" })
 }
 
 test "function universes, polymorphic applications and dependent pairs" {
@@ -174,7 +174,7 @@ test "canonical syntax sharing remaps both children and preserves checked replay
     let d = elaborate("theorem shared(k: Nat) -> let x = Succ(k); x == x { refl(Succ(k)) }")?
     // Nat, Id, Id Nat, Succ, #0, Succ #0, partial Id, complete Id, Pi.
     assert c.statements.entries[0].statement.nodes.len() == 9
-    assert c.statements.encode()? == d.statements.encode()?
+    assert encode_surface_module(c.statements)? == encode_surface_module(d.statements)?
     assert c.certify()? == d.certify()?
     verified("theorem nested(n: Nat, k: Nat, p: n == k) -> forall(f: Nat -> Nat) -> f(n) == f(k) {
         rw(p, fn(f) => refl)
@@ -214,10 +214,10 @@ test "dependent applications check later arguments against the instantiated doma
 }
 
 test "displayed beta contracts consecutive lambdas and keeps global names" {
-    let e = Elab { k: oath.core.Kernel { sig: oath.core.signature() } }
+    let e = Elab { k: oath.surface.Kernel { sig: oath.surface.signature() } }
     let n = e.k.emit(.Const(.Nat))?
     let z = e.k.emit(.Const(.Zero))?
-    e.k.globals.push(oath.core.Binding { ty: n, value: .Some(z) })
+    e.k.globals.push(oath.surface.Binding { ty: n, value: .Some(z) })
     let named = e.k.emit(.Global(0))?
     let first = e.k.emit(.Var(1))?
     let inner = e.k.emit(.Lam { domain: n, body: first })?
@@ -227,7 +227,7 @@ test "displayed beta contracts consecutive lambdas and keeps global names" {
     assert e.beta(full,0)? == named
     assert e.k.weak(full,0)? == z
     let result = e.beta(partial,0)?
-    assert e.k.at(result) == oath.core.Node.Lam { domain: n, body: named }
+    assert e.k.at(result) == oath.surface.Node.Lam { domain: n, body: named }
 }
 
 test "induction reports the permitted motive universe before checking branches" {

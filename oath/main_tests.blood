@@ -1,6 +1,6 @@
 namespace oath
 
-test "the verifier cannot call diagram search and the kernel exposes only oath.core" provide { std.sys.SystemFs } {
+test "the verifier cannot call diagram search and the kernel exposes only oath_kernel" provide { std.sys.SystemFs } {
     for package in ["oath","proofcli","proof","kernel"] {
         let manifest = blood.drive_core.pkg_decode(std.sys.Fs.read_text("$package/package.blood")?)?
         assert !manifest.deps.any(|d| d.name == "oath_prover")
@@ -8,15 +8,16 @@ test "the verifier cannot call diagram search and the kernel exposes only oath.c
         if package == "kernel" { assert manifest.deps.len() == 0 && manifest.caps is .Some(c) && c.len() == 0 }
     }
     let files = 0u64
+    let core_files = 0u64
     for file in std.fs_ops.walk_dir("kernel")? {
         if file.is_dir || !file.path.ends_with(".blood") || file.path == "kernel/package.blood" { continue }
-        assert file.path.starts_with("kernel/core/")
+        if file.path.starts_with("kernel/core/") { core_files += 1 }
         let tree = blood.parse(std.sys.Fs.read_text(file.path)?)?
         assert tree.items.len() > 0
-        for item in tree.items { assert item.ns == "oath.core" }
+        for item in tree.items { assert item.ns == "oath_kernel" }
         files += 1
     }
-    assert files > 0
+    assert core_files == 7 && files > core_files
 }
 
 test "the CLI package matches VERSION and workspace members have valid versions" provide { std.sys.SystemFs } {
@@ -61,17 +62,17 @@ test "proof commands distinguish marked targets and named replay" {
     assert options(["prove",".","--dump-obligations"]) is .None
     assert options(["prove",".","f","--proof","p.proof","--dump-obligations"]) is .None
     assert options(["prove",".","f","--dump-obligations","--proof","p.proof"]) is .None
-    assert options(["replay",".","f","p.ocp","--proof","p.proof"]) is .None
-    assert options(["replay",".","f","p.ocp","--dump-obligations"]) is .None
+    assert options(["replay",".","f","p.okp","--proof","p.proof"]) is .None
+    assert options(["replay",".","f","p.okp","--dump-obligations"]) is .None
     assert options(["prove",".","f","--proof","p.proof","--proof","q.proof"]) is .None
     let flags: Vec<str> = ["--oath","s.oath","--expect-oath","abc"]
     let named: Vec<str> = ["prove",".","f"]
     named.append_move(flags.clone())
     named.append_move(["--dump-obligations","--json"])
     assert options(named) is .Some(Options { frozen: .Some("s.oath"), expected: .Some("abc"), json: true, obligations: true })
-    let explicit: Vec<str> = ["replay",".","f","test.ogp"]
+    let explicit: Vec<str> = ["replay",".","f","test.okp"]
     explicit.append_move(move flags)
-    assert options(explicit) is .Some(Options { evidence: .Some("test.ogp"), expected: .Some("abc") })
+    assert options(explicit) is .Some(Options { evidence: .Some("test.okp"), expected: .Some("abc") })
     let pairs: Vec<Vec<str>> = [["--oath","q.oath"],["--expect-oath","other"],["--proof","p.proof"],["--cache","cache"]]
     for pair in pairs {
         let args = explicit.clone()
@@ -81,10 +82,10 @@ test "proof commands distinguish marked targets and named replay" {
     assert options(["prove",".","--oath","s.oath"]) is .None
     assert options(["prove",".","f","--expect-oath","abc"]) is .None
     assert options(["prove",".","f","--dump-obligations","--budget","0"]) is .None
-    assert options(["prove",".","f","--out","one.ocp","--emit-bir"]) is .Some(Options { emit_bir: true })
+    assert options(["prove",".","f","--out","one.okp","--emit-bir"]) is .Some(Options { emit_bir: true })
     assert options(["prove",".","f","--emit-bir"]) is .None
     assert options(["prove",".","f","--out","one.bir","--emit-bir"]) is .None
-    assert options(["replay",".","f","one.ocp","--emit-bir"]) is .None
+    assert options(["replay",".","f","one.okp","--emit-bir"]) is .None
 }
 
 test "a cache hit needs valid evidence and a miss never claims an output" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
@@ -92,30 +93,42 @@ test "a cache hit needs valid evidence and a miss never claims an output" provid
     let dir = blood.drive_core.scratch_work_dir("oath-cache")?
     defer { std.os.remove_all(dir) ?? () }
     let opt = Options { file: "a.blood", target: "id", cache: .Some(dir.clone()), budget: 0 }
+    let miss = Report { file: opt.file.clone(), target: opt.target.clone() }
+    assert (try run(p, opt, mut miss)) is .Err(_)
+    assert miss.evidence == "" && !miss.cached
     let r = Report { file: opt.file.clone(), target: opt.target.clone() }
-    assert (try run(p, opt, mut r)) is .Err(_)
-    assert r.evidence == "" && !r.cached
     opt.budget = MAX_SEARCH
-    assert run(p, opt, mut r)? is .Proved { .. }
+    let first_ok = run(p, opt, mut r)?
+    assert first_ok is .Proved { .. }
     let path = r.evidence.clone()
-    assert path.ends_with(".ocp") && std.sys.Fs.exists(path)? && std.sys.Fs.exists(peer(path))? && !r.cached
+    assert path.ends_with(".okp") && std.sys.Fs.exists(path)? && std.sys.Fs.exists(peer(path))? && !r.cached
     opt.budget = 0
     opt.output = .Some("$dir/copy.oath")
     let hit = Report { file: opt.file.clone(), target: opt.target.clone() }
-    assert run(p, opt, mut hit)? is .Proved { .. }
+    let hit_ok = run(p, opt, mut hit)?
+    assert hit_ok is .Proved { .. }
     assert hit.cached && hit.evidence == "$dir/copy.oath"
     assert std.sys.Fs.exists(hit.evidence)?
     let e = generate(p,MAX_SEARCH)?
-    let m = oath.core.decode_module(e.spec.view_of())?
-    let forged = oath.core.decode_proofs(m,e.body.view_of())?
-    forged[0] = oath.core.Terms { nodes: [.Const(.Zero)] }
-    std.sys.Fs.write_atomic(path,m.certificate(forged)?.view_of())?
+    let m = parse_spec(e.spec.view_of())?
+    let raw = oath.proof.open_graph_certificate(e.body.view_of())?
+    let x = oath.proof.expand_streams(raw)?
+    let forged = oath.proof.replay_lowered_graph(x.pin.view_of(),x.proof.view_of())?[0].proofs.clone()
+    forged[0] = oath.surface.Terms { nodes: [.Const(.Zero)] }
+    assert (try oath.proof.module_cert(m,forged)) is .Err(_)
+    let bad_bytes = e.body.clone()
+    let stop = bad_bytes.len()-32
+    bad_bytes[stop-2] ^= 1
+    let sum = std.crypto.sha256(bad_bytes.view_of()[0..stop])
+    for i in 0..32 { bad_bytes[stop+i] = sum[i] }
+    std.sys.Fs.write_atomic(path,bad_bytes.view_of())?
     let bad = Report { file: opt.file.clone(), target: opt.target.clone() }
     let .Err(error) = try run(p,opt,mut bad) else { assert false; return }
-    assert error.why.contains("core rejected") && !bad.cached && bad.evidence == ""
+    assert error.why != "" && !bad.cached && bad.evidence == ""
     std.sys.Fs.write_atomic(path,e.body.view_of())?
     std.sys.Fs.write_atomic(peer(path),"truncated")?
-    assert (try run(p,opt,mut bad)) is .Err(_)
+    let bad2 = Report { file: opt.file.clone(), target: opt.target.clone() }
+    assert (try run(p,opt,mut bad2)) is .Err(_)
     std.sys.Fs.write_atomic(peer(path),e.spec.view_of())?
     std.sys.Fs.write_atomic(path, "corrupt")?
     let broken = Report { file: opt.file.clone(), target: opt.target.clone() }

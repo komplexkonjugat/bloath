@@ -5,6 +5,8 @@ import Oath.Equal
    asserted global environment is an input to module checking. -/
 namespace Oath
 open Term
+open BIR.Wire (itemAt)
+set_option backward.match.sparseCases false
 
 def sort (E : Env) (v : Valid E) {Γ : Ctx} {t : Term} (ty : {A // Ty E Γ t A}) :
     Checked (fun i => Ty E Γ t (univ i)) := do
@@ -64,12 +66,12 @@ def synth (E : Env) (v : Valid E) : Nat → (Γ : Ctx) → (t : Term) → Run (B
   | _+1, _, .con c => tick *> pure (.ready (signature c) .con)
   | _+1, _, .glob i => do
     tick
-    match e : E[i]? with
+    match e : itemAt E i with
     | none => failure
     | some b => return .ready b.ty (.glob e (v.closed e).1)
   | _+1, Γ, .var i => do
     tick
-    match e : Γ[i]? with
+    match e : itemAt Γ i with
     | none => failure
     | some A =>
       let a ← liftTerm (i+1) A
@@ -124,11 +126,11 @@ private def synthesize (E : Env) (v : Valid E) :
     | .univ i => return .ready (univ (i+1)) .univ
     | .con c => return .ready (signature c) .con
     | .glob i =>
-      match e : E[i]? with
+      match e : itemAt E i with
       | none => refuse .malformed "global"
       | some b => return .ready b.ty (.glob e (v.closed e).1)
     | .var i =>
-      match e : Γ[i]? with
+      match e : itemAt Γ i with
       | none => refuse .mismatch "unbound-variable"
       | some A =>
         let a ← edit (.lift (i+1)) A

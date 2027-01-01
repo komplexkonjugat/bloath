@@ -33,7 +33,7 @@ def Effect.protect (v : Terms) (f : Term) (ρ : Terms) (φ : Bindings) (rest : T
   | _ => rest
 
 def render (v : Terms) (f : Term) (ρ : Terms) (φ : Bindings) (κ : Term) : Path → Term
-  | .returned _ a => glob 95 ⋆ a.code enc ρ φ
+  | .returned _ a => glob 95 ⋆ Loops.Output.code enc ρ φ a
   | .resume _ (.inr ts) => κ ⋆ Loops.tuple enc ρ φ ts
   | .guard _ c t => glob 99 ⋆ c.code enc ρ φ ⋆ render v f ρ φ κ t
   | .branch _ c t u => glob 98 ⋆ c.code enc ρ φ ⋆ render v f ρ φ κ t ⋆ render v f ρ φ κ u
@@ -71,7 +71,7 @@ theorem sub_render (t : Path) :
   | resume _ e => cases e <;> simp only [render,sub,Loops.sub_tuple] <;> rfl
   | enter _ e t ih =>
     cases e <;> simp only [render,Effect.sub_protect,ih,sub_extend,Effect.sub_value,sub]
-  | _ => simp only [render,sub,Loops.Word.sub_code,Loops.Cond.sub_code, *] <;> rfl
+  | _ => simp only [render,sub,Loops.Output.sub_code,Loops.Cond.sub_code, *] <;> rfl
 
 def Represents (D : Defs) (v : Terms) (xs : Views) := ∀ i, Conv D (v i) (quoteList (xs i))
 def Computes (D : Defs) (f : Term) (call : Oracle) :=
@@ -143,7 +143,7 @@ theorem render_denotes (l : Pins D) (views : Represents D v xs) (calls : Compute
     Conv D (render v f ρ φ κ t) (observe xs call x w k t).pack := by
   induction t generalizing ρ x with
   | returned _ a =>
-    exact (Conv.arg _ (a.denotes l.base l.supported args state)).trans (one (l.base .returned) _).conv
+    exact (Conv.arg _ (Loops.Output.denotes l.base l.supported args state a)).trans (one (l.base .returned) _).conv
   | resume _ e =>
     cases e with
     | inl => contradiction

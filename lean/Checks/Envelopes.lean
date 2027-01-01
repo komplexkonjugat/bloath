@@ -1,5 +1,5 @@
 import Checks.Runner
-import Checks.Counter
+import Checks.DirectResults
 import Checks.Translator
 import Checks.X64Elf
 import Checks.X64Tests
@@ -26,6 +26,8 @@ import Checks.WasmCompleteTests
 import Checks.WasmLLVMTests
 import Checks.WasmLLVMLoopTests
 import Checks.Source
+-- Build the shared stock-Init controls before Audit and Refusal.
+import Checks.AxiomAudit
 
 /- Real linked v33 envelopes. The offsets below are in the fixtures,
    independent of the offsets computed by the reader. -/
@@ -89,6 +91,7 @@ def x64Tests : IO Unit := do
   IO.println "Checked ELF64 exports, immutable spans, relocations and branch boundaries"
 
 def tests : IO Unit := do
+  DirectResults.tests
   Source.tests
   Wasm.tests
   Wasm.Structural.tests
@@ -115,7 +118,6 @@ def tests : IO Unit := do
   X64FallbackExec.tests
   let a ← faultBytes "double"
   let b ← faultBytes "views/call"
-  Counter.contractTests a
   require "v33 Report: signature, places, ownership, arithmetic and return" ((decodeModule a).any report)
   require "v33 Library: slice, linked call, branch and trap" ((decodeModule b).any library)
   refuse "v32 Report" (a.set 4 32)

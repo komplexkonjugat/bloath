@@ -29,7 +29,7 @@ test "finite batches cover every high-bit row of the libopus packet byte" {
 
 test "projected packet rows must establish the actual branch, output and shift bound" {
     // The second libopus mode alternates 480 and 960 according to bit 3.
-    let e = Elab { k: oath.core.Kernel { sig: oath.core.signature() }, digits: .Some(0),
+    let e = Elab { k: oath.surface.Kernel { sig: oath.surface.signature() }, digits: .Some(0),
         globals: ["machine.bit0","machine.bit1","machine.both","words.bit_zip","machine.same",
                   "machine.returned","machine.branch","machine.lt","machine.guard"] }
     let x = e.k.emit(.Var(1))?
@@ -42,12 +42,12 @@ test "projected packet rows must establish the actual branch, output and shift b
     let no = e.call(ret,e.binary(0,960)?)?
     let mode = e.call(e.call(e.call(e.k.emit(.Global(6))?,zero)?,yes)?,no)?
     for i in 12u64..16 {
-        let row = Row { d: Recipe { at: Position {}, limit: oath.core.MAX_NODES }, index: i, shift: 3 }
+        let row = Row { d: Recipe { at: Position {}, limit: oath.surface.MAX_NODES }, index: i, shift: 3 }
         let out = e.row_return(mut row,mode,0)?
         assert out.value == (if i%2 == 0 { 480u64 } else { 960 })
         assert row.d.steps.any(|s| s is .Use { name: "finite.upper" })
     }
-    let wide = Row { d: Recipe { at: Position {}, limit: oath.core.MAX_NODES }, index: 6, shift: 4 }
+    let wide = Row { d: Recipe { at: Position {}, limit: oath.surface.MAX_NODES }, index: 6, shift: 4 }
     let lost_bit: Option<Point> = try e.row_return(mut wide,mode,0)
     assert lost_bit is .None
     let width = e.binary(0,64)?

@@ -1,0 +1,61 @@
+namespace oath.proof
+
+// The first two declarations of math/addition.proof. Keep the kernel
+// controls pure so they run on the VM as well as native.
+priv fn addition_graph() -> Vec<oath.surface.Segment> fails { Diagnostic } {
+    let text = "def add(n: Nat, m: Nat) -> Nat {
+        induction n {
+            Zero => m
+            Succ(k, ih) => Succ(ih)
+        }
+    }
+    infix + = add
+    theorem zero_add(n: Nat) -> 0 + n == n { refl }"
+    elaborate_graph([Imports { name: "addition" }],[text])?.graph
+}
+
+test "Proof graph lowering requires a checked transparent equation and exact application obligations" {
+    let g = addition_graph()?
+    let s = lower_graph(g)?
+    let p = s.pin.view_of()
+    let q = s.proof.view_of()
+    assert p[0..4] == [71,3,1,0] && p[14..16] == [83,2]
+    let back = replay_lowered_graph(p,q)?
+    assert lower_graph(back)? == s
+    let opaque = g.clone()
+    let defn = g[0].spec.entries[0].definition ?? fail std.Malformed { at: 0 }
+    opaque[0].spec.entries[0].definition = .None
+    opaque[0].proofs = [defn.clone(),g[0].proofs[0].clone()]
+    assert (try lower_graph(opaque)) is .Err
+    let bad = g.clone()
+    bad[0].proofs[0] = defn.clone()
+    assert (try lower_graph(bad)) is .Err
+    let renamed = g.clone()
+    renamed[0].spec.entries[1].name = "other"
+    assert (try replay_lowered_graph(p,q,.Some(renamed))) is .Err
+    // The supplied pin must also agree with the consumer's definitions.
+    let other = addition_graph()?
+    other[0].spec.entries[0].definition = .Some(g[0].proofs[0].clone())
+    assert (try replay_lowered_graph(p,q,.Some(other))) is .Err
+}
+
+test "Proof graph replay refuses a real declaration discharged solely by an external leaf" {
+    let plan = graph_plan(addition_graph()?)?
+    let f = plan.modules[0].frames[1].clone()
+    f.domain = f.nodes.len().to_u16()
+    f.nodes.push(oath_kernel.Descriptor { row: oath_kernel.WireRow { op: 7 } })
+    f.grants.push(oath_kernel.Permit { statement: f.observation, identity: f.subject })
+    let parts: Vec<oath_kernel.PublicModule> = [oath_kernel.PublicModule { frames: [f.clone()] }]
+    let job = oath_kernel.encode_job(plan.job.expected,parts) ?? fail std.Malformed { at: 0 }
+    let facts: Vec<oath_kernel.WireRow> = [
+        oath_kernel.WireRow { op: 32, a: f.domain, b: f.observation },oath_kernel.WireRow { op: 31 }
+    ]
+    let budget = oath_kernel.WORK_CAP
+    let conditional = oath_kernel.encode_graph(budget,job,[facts]) ?? fail std.Malformed { at: 1 }
+    let p = conditional.pin.view_of()
+    let q = conditional.proof.view_of()
+    let leaf = oath_kernel.Leaf { frame: 0, slot: 0, subject: f.subject.to_u64(), statement_ref: f.observation.to_u64() }
+    assert oath_kernel.check_graph(budget,p,q) == .Accepted([leaf])
+    assert oath_kernel.check_job(job,job.expected,budget,p,q,|_| false) == .Refused
+    assert (try replay_lowered_graph(p,q)) is .Err(oath.surface.BadFrame { why: "proof graph refused or residual leaves present" })
+}

@@ -70,7 +70,7 @@ def Pin.name (p : Pin) := Source.Scalar.linkedName p.source.entry
 def Pin.web (p : Pin) := {p.source with target := Source.Target.wasm32}
 
 def compiler := octets
-  "Blood 0.0.28 c3b7430d145ebedb7248e0b92a86780d14c8c211; BIR v33; wasm32-unknown-unknown; cdylib; release -O3; no LTO"
+  "Blood 0.0.29 e81cbcb1b714fe58b5f7105029795fb684385674; BIR v33; wasm32-unknown-unknown; cdylib; release -O3; no LTO"
 
 -- Only clean LLVM calls are authorized: no stack reservation, allocator
 -- or physical trap identifier may be supplied by a sidecar. Structural

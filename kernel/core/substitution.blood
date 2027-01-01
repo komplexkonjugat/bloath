@@ -1,0 +1,47 @@
+namespace oath_kernel
+
+priv fn Table.part(t: Table, p: Plug, k: u64, src: u64, dst: u64) -> bool {
+    k < t.plugs.len() && t.plugs[k] == Plug { src, dst, v: p.v, arg: p.arg }
+}
+
+priv fn Table.lifted(t: Table, p: Plug, r: Row) -> bool {
+    let x = t.at(p.src)
+    let y = t.at(p.dst)
+    if x.op != y.op || !t.part(p, r.c, x.a, y.a) { return false }
+    match x.op {
+        2 | 9 | 10 | 11 | 12 => t.part(p, r.d, x.b, y.b) && r.e == 0
+        3 | 4 => r.d == 0 && r.e == 0
+        15 | 18 | 19 => x.b == y.b && r.d == 0 && r.e == 0
+        5 => t.part(p, r.d, x.b, y.b) && t.part(p, r.e, x.c, y.c)
+        6 => {
+            if x.d != y.d || !t.part(p, r.d, x.b, y.b) { return false }
+            if x.d == p.v { return x.c == y.c && r.e == 0 }
+            t.at(p.arg).fresh(x.d) && t.part(p, r.e, x.c, y.c)
+        }
+        13 | 14 => x.b == y.b && x.b != p.v && t.at(p.arg).fresh(x.b) && r.d == 0 && r.e == 0
+        _ => false
+    }
+}
+
+// A leaf supplies the variable and replacement. Every internal row takes
+// the same pair from its first child and checks the remaining children.
+fn Table.substitute(mut t: Table, r: Row) -> bool {
+    if r.f != 0 { return false }
+    if r.op == 20 {
+        let x = t.at(r.a)
+        if r.c >= 64 || r.e != 0 || !t.at(r.d).value() || (!x.value() && !x.formula()) {
+            return false
+        }
+        if !(r.a == r.b && x.fresh(r.c)) && !(x.op == 1 && x.a == r.c && r.b == r.d) {
+            return false
+        }
+        t.plugs.push(Plug { src: r.a, dst: r.b, v: r.c, arg: r.d })
+    } else {
+        if r.op != 21 || r.c >= t.plugs.len() { return false }
+        let key = t.plugs[r.c]
+        let p = Plug { src: r.a, dst: r.b, v: key.v, arg: key.arg }
+        if !t.lifted(p, r) { return false }
+        t.plugs.push(p)
+    }
+    true
+}

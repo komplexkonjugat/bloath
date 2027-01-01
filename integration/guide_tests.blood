@@ -1,0 +1,50 @@
+namespace integration
+
+test "the guide works with just the executable and an empty tool path" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-guide")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.make_dir_all("$dir/bin")?
+    let _ = std.sys.Fs.copy_file(std.sys.Fs.resolve("build/bin/bloath")?,"$dir/bin/bloath")?
+    let usage = bootstrap.checked(bootstrap.bundled_command(dir,["--help"])?)?
+    assert usage.contains("bloath guide") && usage.contains("bloath diagnose")
+    for verb in ["guide","diagnose"] {
+        let help = bootstrap.checked(bootstrap.bundled_command(dir,[verb.clone(),"--help"])?)?
+        assert help.starts_with("Usage: bloath $verb") && help.contains("--json")
+    }
+    let topics: Vec<(str,Vec<str>)> = [
+        ("overview",["grammar","tactics","math","workflow"]),
+        ("grammar",["EBNF","derive","signature","attach","forall","induction","cases"]),
+        ("tactics",["by_bv","by_word","by_finite","by_lanes","by_poly","rw(","derive double","derive scale","derive finite"]),
+        ("math",["math/bits.proof","theorem zero_add(n: Nat) -> 0 + n == n","math/mersenne.proof","math/counter_index.proof"]),
+        ("workflow",["bloath pin","bloath goals","bloath diagnose","bloath prove","bloath check","bloath refute","bloath replay","bloath build","--require-translation"])
+    ]
+    for (topic,words) in topics {
+        let args: Vec<str> = ["guide",topic.clone()]
+        let text = bootstrap.checked(bootstrap.bundled_command(dir,args.clone())?)?
+        if topic == "overview" { assert text == bootstrap.checked(bootstrap.bundled_command(dir,["guide"])?)? }
+        args.push("--json")
+        let cmd = bootstrap.bundled_command(dir,args)?
+        assert cmd.env == .Some(["PATH=/nonexistent"])
+        let json = bootstrap.checked(cmd)?
+        let page = std.json.Value.parse(json)?
+        assert page.get("topic")?.as_str() == .Some(topic.clone())
+        assert page.get("version")?.as_u64() == .Some(1u64)
+        if topic == "math" {
+            assert page.get("modules")?.len() == 62
+            assert page.get("modules")?.at(0)?.get("theorems")?.len() > 0
+        }
+        for word in words {
+            assert text.contains(word)
+            if !word.starts_with("math/") { assert json.contains(word) }
+        }
+    }
+    let invalid: Vec<Vec<str>> = [["guide","missing"],["guide","missing","--json"],["guide","math","extra"]]
+    for args in invalid {
+        let out = std.sys.Process.run_status(bootstrap.bundled_command(dir,args.clone())?)?
+        assert out.status == (std.sys.Exit.Code { code: 2 }) && out.stderr.contains("Usage: bloath guide")
+    }
+    assert std.sys.Fs.list("$dir/bin")?.len() == 1
+}

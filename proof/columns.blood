@@ -62,31 +62,31 @@ pub fn Columns.mul(mut v: Columns, a: u64, b: u64, c: u64) {
 /// Intern literal syntax, including applications under binders. Only the
 /// reachable table crosses the module boundary; conversion is never cached.
 pub struct SharedBook {
-    priv graph: oath.core.Terms = oath.core.Terms {}
-    priv ids: Map<oath.core.Node,u32> = Map.new()
+    priv graph: oath.surface.Terms = oath.surface.Terms {}
+    priv ids: Map<oath.surface.Node,u32> = Map.new()
 }
 
 pub fn SharedBook.new() -> SharedBook { SharedBook {} }
 
-pub fn SharedBook.node(mut g: SharedBook, n: oath.core.Node) -> u32 {
+pub fn SharedBook.node(mut g: SharedBook, n: oath.surface.Node) -> u32 {
     if g.ids.get_cloned(n) is .Some(i) { return i }
     let i = g.graph.add(n)
     g.ids.insert(n,i)
     i
 }
 
-pub fn SharedBook.apply(mut g: SharedBook, p: oath.core.Primitive, args: Vec<u32>) -> u32 {
+pub fn SharedBook.apply(mut g: SharedBook, p: oath.surface.Primitive, args: Vec<u32>) -> u32 {
     let f = g.node(.Const(p))
     for argument in args { f = g.node(.App { callee: f, argument }) }
     f
 }
 
-pub fn SharedBook.close(g: SharedBook, root: u32) -> oath.core.Terms fails { oath.core.Refusal } {
+pub fn SharedBook.close(g: SharedBook, root: u32) -> oath.surface.Terms fails { oath.surface.Refusal } {
     compact(g.graph,root)?
 }
 
 priv fn SharedBook.bit(mut g: SharedBook, b: bool) -> u32 {
-    g.node(if b { oath.core.Node.Const(.True) } else { .Const(.False) })
+    g.node(if b { oath.surface.Node.Const(.True) } else { .Const(.False) })
 }
 
 pub fn SharedBook.choose(mut g: SharedBook, condition: u32, yes: u32, no: u32) -> u32 {

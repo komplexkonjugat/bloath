@@ -31,8 +31,8 @@ p=$(mktemp -d)
 cp examples/primes/*.blood examples/primes/*.proof "$p/"
 bloath prove "$p/reference.blood" --budget 0
 bloath pin "$p/reference.blood" --as demo.packed --witness 6
-bloath prove "$p/packed.blood" demo.packed --budget 0 --out build/direct-packed.ogp --emit-bir
-bloath replay "$p/packed.blood" demo.packed build/direct-packed.ogp
+bloath prove "$p/packed.blood" demo.packed --budget 0 --out build/direct-packed.okp --emit-bir
+bloath replay "$p/packed.blood" demo.packed build/direct-packed.okp
 ```
 
 `pin` checks the admission witness, `6 → 3`. The marked proof checks
@@ -88,7 +88,7 @@ oath manifest selects 6 as the admission witness.
 
 The [restricted oath](../examples/primes/million.proof) changes
 only `D`. Index `n` needs a byte, so the byte sieve allocates 1,000,001
-cells. Blood 0.0.28's evaluator allows at most 1,048,576 elements in a
+cells. Blood 0.0.29's evaluator allows at most 1,048,576 elements in a
 fixed array repeat. One byte per integer through 10,000,000 would exceed
 that limit. `equiv` requires the same oath hash, including the domain.
 The byte sieve cannot substitute for either full-domain solver.
@@ -112,18 +112,18 @@ bloath oath "$p/packed.oath" --json
 bloath oath "$p/sieve.oath" --json
 bloath prove "$p/trial.blood" demo.trial --oath "$p/trial.oath" \
   --expect-oath "$full" --proof "$p/trial.proof" --budget 0 \
-  --out build/trial.ogp --emit-bir
+  --out build/trial.okp --emit-bir
 bloath prove "$p/packed.blood" demo.packed --oath "$p/packed.oath" \
   --expect-oath "$full" --proof "$p/packed.proof" --budget 0 \
-  --out build/packed.ogp --emit-bir
+  --out build/packed.okp --emit-bir
 bloath prove "$p/sieve.blood" demo.sieve --oath "$p/sieve.oath" \
   --expect-oath "$million" --proof "$p/sieve.proof" --budget 0 \
-  --out build/sieve.ogp --emit-bir
-bloath replay "$p/trial.blood" demo.trial build/trial.ogp \
+  --out build/sieve.okp --emit-bir
+bloath replay "$p/trial.blood" demo.trial build/trial.okp \
   --oath "$p/trial.oath" --expect-oath "$full"
-bloath replay "$p/packed.blood" demo.packed build/packed.ogp \
+bloath replay "$p/packed.blood" demo.packed build/packed.okp \
   --oath "$p/packed.oath" --expect-oath "$full"
-bloath replay "$p/sieve.blood" demo.sieve build/sieve.ogp \
+bloath replay "$p/sieve.blood" demo.sieve build/sieve.okp \
   --oath "$p/sieve.oath" --expect-oath "$million"
 ```
 
@@ -160,11 +160,11 @@ Use the two individual certificates above to make one ordered certificate:
 ```sh
 bloath equiv "$p/trial.blood" demo.trial "$p/packed.blood" demo.packed \
   --oath "$p/trial.oath" --right-oath "$p/packed.oath" --expect-oath "$full" \
-  --left-proof build/trial.ogp --right-proof build/packed.ogp \
-  --budget 0 --out build/trial-packed.ogp
+  --left-proof build/trial.okp --right-proof build/packed.okp \
+  --budget 0 --out build/trial-packed.okp
 bloath equiv "$p/trial.blood" demo.trial "$p/packed.blood" demo.packed \
   --oath "$p/trial.oath" --right-oath "$p/packed.oath" --expect-oath "$full" \
-  --replay build/trial-packed.ogp
+  --replay build/trial-packed.okp
 ```
 
 Both commands return `PROVED`. Replay needs only the combined pair of
@@ -302,8 +302,8 @@ Changing the proposed answer to 2 fails the `expected` proof. Submitting
 the [verdict is `UNKNOWN`](../integration/prime_tests.blood).
 
 The [Lean interpretation](../lean/Oath/BIR/Counting.lean) proves that the
-two factor folds implement the bounded existential above. Compiled Lean
-[checks all five programs and the substitution](../lean/Checks/BoundedCases.lean)
-against that interpretation, including both recorded counterexamples
-and their failing machine executions. See [coverage](../lean/README.md#certification-coverage)
-for the distinction between those runs and the universal kernel theorems.
+two factor folds implement the bounded existential above. It also proves
+the counts at 6 and 9 and states the conditions under which a checked
+disagreement rules out a positive proof. Use Blood source Replay for
+the two OCV2 counterexamples. The [standalone Lean checker](../lean/README.md#certification-coverage)
+accepts OCV1 scalar contract failures only.

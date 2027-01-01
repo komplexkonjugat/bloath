@@ -112,7 +112,7 @@ def request (bug : Bool) : Request :=
   let suffix := if bug then "_bug" else ""
   ⟨s!"example:example.first_diff{suffix}".toList.map Char.toNat,none,input [1,3] [1,2]⟩
 
-theorem first_diff (ok : checkGraph fuel g = true) (valid : claim.validate req bytes g = true) :
+theorem first_diff (ok : GraphDerivable g) (valid : claim.validate req bytes g = true) :
     ∃ p, Generic.Immutable.decode bytes = some p ∧ ∀ a b, represented a = true → represented b = true →
       a.length < 2^64 → b.length < 2^64 → min a.length b.length < 2^32 →
       ∃ i, returns p (input a b) i ∧ First a b i := by
@@ -127,11 +127,11 @@ theorem first_diff (ok : checkGraph fuel g = true) (valid : claim.validate req b
   have e : n = common a b := hp.2 rfl
   exact ⟨n,done,e.symm ▸ first a b⟩
 
-theorem first_diff_bug (ok : checkGraph fuel g = true)
+theorem first_diff_bug (ok : GraphDerivable g)
     (valid : claim.validateCounter (request true) (.mismatch 1 2) bytes g steps = true) :
     (∃ p, Generic.Immutable.decode bytes = some p ∧ returns p (input [1,3] [1,2]) 2 ∧
       ¬ First [1,3] [1,2] 2) ∧
-    ∀ r k candidate, checkGraph k candidate = true → claim.validate r bytes candidate = false := by
+    ∀ r candidate, GraphDerivable candidate → claim.validate r bytes candidate = false := by
   obtain ⟨⟨p,e,h,_,done,result,_⟩,refusal⟩ := checked_immutable_counter interprets ok valid
   have actual := normal_outcome (n := 2) result
   subst e

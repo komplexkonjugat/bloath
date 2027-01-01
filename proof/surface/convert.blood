@@ -1,0 +1,214 @@
+namespace oath.surface
+
+@derive(Copy)
+enum Edit { Lift(u32), Substitute([u32]) }
+
+/// Arguments are in application order, all in the caller's context.
+/// The last argument replaces the nearest binder. Never substitute into
+/// another argument; only lift it across the `cut` binders we entered.
+fn Kernel.rewrite(mut k: Kernel, id: u32, edit: Edit, cut: u32, depth: u64) -> u32 fails { Refusal } {
+    k.tick(depth)?
+    let node = k.at(id)
+    match node {
+        .Const(_) | .Universe(_) | .Global(_) => id
+        .Var(i) => {
+            if i < cut { return id }
+            match edit {
+                .Lift(amount) => {
+                    if amount > std.u32.MAX - i { fail Refusal.Limit }
+                    k.emit(.Var(i + amount))?
+                }
+                .Substitute(args) => {
+                    let index = (i - cut).to_u64()
+                    if index >= args.len { return k.emit(.Var(i - args.len.to_u32()))? }
+                    let arg = args[args.len - 1 - index]
+                    if cut == 0 { arg } else { k.rewrite(arg, .Lift(cut), 0, depth + 1)? }
+                }
+            }
+        }
+        .App { callee, argument } => {
+            let f = k.rewrite(callee, edit, cut, depth + 1)?
+            let x = k.rewrite(argument, edit, cut, depth + 1)?
+            if f == callee && x == argument { id } else { k.emit(.App { callee: f, argument: x })? }
+        }
+        .Pi { domain, body } | .Lam { domain, body } => {
+            let a = k.rewrite(domain, edit, cut, depth + 1)?
+            let b = k.rewrite(body, edit, cut + 1, depth + 1)?
+            if a == domain && b == body { return id }
+            if node is .Pi { .. } { k.emit(.Pi { domain: a, body: b })? }
+            else { k.emit(.Lam { domain: a, body: b })? }
+        }
+    }
+}
+
+fn Kernel.instantiate(mut k: Kernel, body: u32, args: [u32], depth: u64) -> u32 fails { Refusal } {
+    if args.len == 0 { return body }
+    k.rewrite(body, .Substitute(args), 0, depth)?
+}
+
+/// Delay only across a syntactic binder with another argument waiting.
+/// Otherwise close the whole batch before exposing the next head.
+fn Kernel.bind_argument(mut k: Kernel, body: u32, arg: u32, mut args: Vec<u32>, delay: bool, depth: u64)
+    -> u32 fails { Refusal }
+{
+    if !delay && args.len() == 0 { return k.instantiate(body, [arg], depth)? }
+    args.push(arg)
+    if delay { return body }
+    let result = k.instantiate(body, args.view_of(), depth)?
+    args.truncate(0)
+    result
+}
+
+priv struct Spine { symbol: Primitive, args: Vec<u32> }
+
+/// At most six arguments participate in any primitive computation rule.
+priv fn Kernel.spine(k: Kernel, id: u32) -> Option<Spine> {
+    let head = k.at(id)
+    let args: Vec<u32> = []
+    while head is .App { callee, argument } {
+        if args.len() == 6 { return .None }
+        args.push(argument)
+        head = k.at(callee)
+    }
+    let .Const(symbol) = head else { return .None }
+    args.reverse()
+    .Some(Spine { symbol, args })
+}
+
+priv fn Kernel.apps(mut k: Kernel, f: u32, args: Vec<u32>) -> u32 fails { Refusal } {
+    let callee = f
+    for argument in args { callee = k.emit(.App { callee, argument })? }
+    callee
+}
+
+/// Only reduce on an actual constructor. An eliminator whose argument is a
+/// variable stays stuck, even if its type determines a unique constructor.
+priv fn Kernel.reduce(mut k: Kernel, id: u32, depth: u64) -> Option<u32> fails { Refusal } {
+    let op = k.spine(id) ?? return .None
+    let arity = match op.symbol {
+        .NatElim | .BoolElim | .BoolElim1 => 4u64
+        .ListElim | .ListElim1 => 5u64
+        .VecElim | .IdElim => 6u64
+        .First | .Second => 3u64
+        _ => return .None
+    }
+    let a = op.args
+    if a.len() != arity { return .None }
+    let arg = k.weak(a[arity - 1], depth + 1)?
+    let ctor = k.spine(arg) ?? return .None
+    let xs = ctor.args
+    // In a kernel conversion judgment, application typing has already
+    // checked constructor parameters and indices against the scrutinee
+    // type. These rules select fields; they never validate a raw term.
+    match (op.symbol, ctor.symbol) {
+        (.NatElim, .Zero) if xs.len() == 0 => .Some(a[1])
+        (.NatElim, .Succ) if xs.len() == 1 => {
+            let rec = k.emit(.Const(.NatElim))?
+            let ih = k.apps(rec, [a[0], a[1], a[2], xs[0]])?
+            .Some(k.apps(a[2], [xs[0], ih])?)
+        }
+        (.VecElim, .Nil) if xs.len() == 1 => .Some(a[2])
+        (.VecElim, .Cons) if xs.len() == 4 => {
+            let rec = k.emit(.Const(.VecElim))?
+            let ih = k.apps(rec, [a[0], a[1], a[2], a[3], xs[1], xs[3]])?
+            .Some(k.apps(a[3], [xs[1], xs[2], xs[3], ih])?)
+        }
+        (.IdElim, .Refl) if xs.len() == 2 => .Some(a[3])
+        (.First, .Pair) if xs.len() == 4 => .Some(xs[2])
+        (.Second, .Pair) if xs.len() == 4 => .Some(xs[3])
+        (.BoolElim, .True) | (.BoolElim1, .True) if xs.len() == 0 => .Some(a[1])
+        (.BoolElim, .False) | (.BoolElim1, .False) if xs.len() == 0 => .Some(a[2])
+        (.ListElim, .Empty) | (.ListElim1, .Empty) if xs.len() == 1 => .Some(a[2])
+        (.ListElim, .Link) | (.ListElim1, .Link) if xs.len() == 3 => {
+            let rec = k.emit(.Const(op.symbol))?
+            let ih = k.apps(rec, [a[0], a[1], a[2], a[3], xs[2]])?
+            .Some(k.apps(a[3], [xs[1], xs[2], ih])?)
+        }
+        _ => .None
+    }
+}
+
+/// Weak-head reduction suffices: conversion descends through unreduced
+/// arguments, binder domains and bodies on demand.
+fn Kernel.weak(mut k: Kernel, id: u32, depth: u64) -> u32 fails { Refusal } {
+    let args: Vec<u32> = []
+    k.head(id, depth, mut args, false)?
+}
+
+/// Only callee recursion shares pending arguments. A pending result is
+/// always a lambda, consumed immediately by the caller's application.
+priv fn Kernel.head(mut k: Kernel, id: u32, depth: u64, mut args: Vec<u32>, more: bool) -> u32 fails { Refusal } {
+    let current = id
+    loop {
+        k.tick(depth)?
+        if k.at(current) is .Global(slot) {
+            current = k.globals[slot.to_u64()].value ?? return current
+            continue
+        }
+        let .App { callee, argument } = k.at(current) else { return current }
+        let f = k.head(callee, depth + 1, mut args, true)?
+        if k.at(f) is .Lam { body, .. } {
+            let delay = more && k.at(body) is .Lam { .. }
+            current = k.bind_argument(body, argument, mut args, delay, depth + 1)?
+        } else {
+            if f != callee { current = k.emit(.App { callee: f, argument })? }
+            current = k.reduce(current, depth + 1)? ?? return current
+        }
+    }
+}
+
+/// Spec and proof tables are disjoint. The same application in each can
+/// have different node numbers. Check literal syntax before unfolding a
+/// shared definition; failure here says nothing about convertibility.
+priv fn Kernel.identical(mut k: Kernel, left: u32, right: u32, depth: u64) -> bool fails { Refusal } {
+    k.tick(depth)?
+    if left == right { return true }
+    let x = k.at(left)
+    let y = k.at(right)
+    if x == y { return true }
+    match (x, y) {
+        (.Pi { domain: p, body: r }, .Pi { domain: q, body: s })
+        | (.Lam { domain: p, body: r }, .Lam { domain: q, body: s })
+        | (.App { callee: p, argument: r }, .App { callee: q, argument: s }) =>
+            k.identical(p, q, depth + 1)? && k.identical(r, s, depth + 1)?
+        _ => false
+    }
+}
+
+fn Kernel.equal(mut k: Kernel, left: u32, right: u32, depth: u64) fails { Refusal } {
+    k.tick(depth)?
+    if left == right || k.identical(left, right, depth)? { return }
+    // This judgment exports no term. Release every intermediate reduct
+    // on return, retaining the shared fuel charge for all work performed.
+    let frontier = k.sig.terms.nodes.len()
+    defer k.truncate(frontier)
+    // Congruence is sufficient for a common callee. It is not necessary:
+    // the callee may discard its argument. On mismatch still try reduction.
+    // This avoids expanding a large dependent predicate just to compare
+    // its two definitionally equal indices.
+    if k.at(left) is .App { callee: f, argument: p } {
+        if k.at(right) is .App { callee: g, argument: q } {
+            if k.identical(f, g, depth + 1)? {
+                let same = try { k.equal(p, q, depth + 1)?; true } catch {
+                    Refusal.TypeMismatch => false
+                    _ => ?
+                }
+                if same { return }
+            }
+        }
+    }
+    let a = k.weak(left, depth + 1)?
+    let b = k.weak(right, depth + 1)?
+    let x = k.at(a)
+    let y = k.at(b)
+    if x == y { return }
+    match (x, y) {
+        (.Pi { domain: p, body: r }, .Pi { domain: q, body: s })
+        | (.Lam { domain: p, body: r }, .Lam { domain: q, body: s })
+        | (.App { callee: p, argument: r }, .App { callee: q, argument: s }) => {
+            k.equal(p, q, depth + 1)?
+            k.equal(r, s, depth + 1)?
+        }
+        _ => fail Refusal.TypeMismatch
+    }
+}

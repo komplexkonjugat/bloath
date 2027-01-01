@@ -81,7 +81,8 @@ priv fn SimpleProof.result(mut proof: SimpleProof, t: Trace, hi: u64) -> Option<
     .None
 }
 
-fn DirectLibrary.simple(l: DirectLibrary, c: Reference, a: Trace, b: Trace, roots: Roots, mut meter: Meter)
+fn DirectLibrary.simple(l: DirectLibrary, c: Reference, a: Trace, b: Trace, roots: Roots, mut meter: Meter,
+                        baseline: bool)
     -> Artifact fails { Problem }
 {
     let s = l.sources()
@@ -118,7 +119,9 @@ fn DirectLibrary.simple(l: DirectLibrary, c: Reference, a: Trace, b: Trace, root
     proof.text.push("rw($inputs,$finish)\n")
     s.imports.push(oath.proof.Imports { name: "goal", deps: [l.parts.len()-1] })
     s.texts.push(move proof.text)
-    let graph = l.compile(s,roots,mut meter,false) ?? fail Problem {
-        why: "automatic equality proof incomplete; use goals and a sibling .proof" }
+    let graph = l.compile(s,roots,mut meter,false) ?? {
+        if baseline { fail missing_totality() }
+        fail Problem { why: "automatic equality proof incomplete; use goals and a sibling .proof" }
+    }
     artifact_of(graph)?
 }

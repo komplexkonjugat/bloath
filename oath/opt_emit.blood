@@ -155,6 +155,7 @@ struct Objects {
     files: Vec<str>
     digests: Vec<str>
     sources: Vec<(str,u64,str)> = []
+    metadata: u64
 }
 
 fn run_clang(commands: Vec<std.sys.Command>) -> Vec<std.sys.Output>
@@ -170,30 +171,82 @@ fn run_clang(commands: Vec<std.sys.Command>) -> Vec<std.sys.Output>
     result
 }
 
-priv fn compile_objects(dir: str, units: Vec<str>, cc_path: str, cc: blood.emit.CcIdentity,
+// Blood 0.0.29 keeps emit_obj_key_from private. Match the positional
+// ObjKeyBase layout in compiler/emit/cc/objcache.blood for Clang only.
+@derive(Copy, bind.Pack)
+priv struct ObjectAbi {
+    c_abi: compiler.CAbi, endian: compiler.Endian, obj_format: compiler.ObjFormat, env: compiler.ParsedEnv
+}
+
+@derive(bind.Pack)
+priv struct ClangObjectBase {
+    cc: blood.emit.CcIdentity
+    triple: str, cpu: str, features: str
+    target_abi: Option<ObjectAbi>
+    backend: blood.emit.CcBackend
+    clang_no_default_config: bool
+    compiler_path: Option<blood.Hash>, gcc_exec_prefix: Option<blood.Hash>
+    sdkroot: Option<blood.Hash>, developer_dir: Option<blood.Hash>, toolchains: Option<blood.Hash>
+}
+
+@derive(Copy, bind.Pack)
+priv enum ObjectSizeTier { OptSize, MinSize }
+
+priv fn object_env(name: str) -> Option<blood.Hash> needs { std.os.Libc } {
+    let .Some(raw) = blood.drive_core.env_bytes(name) else { return .None }
+    .Some(blood.digest(blood.UNIT_OBJ_ENV_DOMAIN,raw.view_of()))
+}
+
+priv fn compile_objects(dir: str, units: Vec<str>, plan: blood.emit.ShardPlan, cc_path: str, cc: blood.emit.CcIdentity,
                         purpose: blood.drive_core.EmitPurpose = .Release)
     -> Objects needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
 {
     let bad = Problem { why: "cannot compile fresh LLVM objects" }
     let commands: Vec<std.sys.Command> = []
-    let objects = Objects { files: [], digests: [] }
     let seen = Set.new<str>()
-    if !(cc.backend is .Clang) { fail bad }
-    let level = blood.emit.emit_backing_spec_from_cc(cc,purpose,false).opt_level
-    // Blood 0.0.28's size tiers key the original shard with the version
-    // of emit_ir_with_size_attr. This changes ordering in ThinLTO.
-    let identity = cc.clone()
-    if blood.emit.libllvm_level_is_size(level) { identity.version.push(" s6") }
+    if !(cc.backend is .Clang) || units.len() == 0 || plan.shards.len() == 0 { fail bad }
+    // emit_assemble_shards ends with the entry or library blame table.
+    // place_definitions only deduplicates glue, so that shard stays last.
+    let last = plan.shards[plan.shards.len()-1].kind
+    if !(last is .EntryShard) && !(last is .ConstShard { bucket } && bucket == blood.emit.EMIT_LIBRARY_META_BUCKET) {
+        fail bad
+    }
+    let objects = Objects { files: [], digests: [], metadata: units.len()-1 }
+    let spec = blood.emit.emit_backing_spec_from_cc(cc,purpose,false)
+    let target = blood.drive_core.Target.parse(cc.target) ?? fail bad
+    let p = target.profile()
+    let apple = std.os.target() is .MacOs || p.obj_format is .MachO
+    let identity = ClangObjectBase {
+        cc: cc.clone(), triple: spec.target, cpu: spec.cpu, features: spec.features,
+        target_abi: .Some(ObjectAbi { c_abi: p.c_abi, endian: p.endian, obj_format: p.obj_format, env: target.env() }),
+        backend: cc.backend, clang_no_default_config: blood.drive_core.clang_default_config_disabled(),
+        compiler_path: object_env("COMPILER_PATH"), gcc_exec_prefix: object_env("GCC_EXEC_PREFIX"),
+        sdkroot: if apple { object_env("SDKROOT") } else { .None },
+        developer_dir: if apple { object_env("DEVELOPER_DIR") } else { .None },
+        toolchains: if apple { object_env("TOOLCHAINS") } else { .None },
+    }
+    // Clang uses one level for every unit. ObjKeyTier packs the level
+    // followed by Unpatched (0) or Patched (1, size tier, recipe).
+    let level = spec.opt_level
+    let size_attr: Option<(ObjectSizeTier,str)> = if blood.emit.libllvm_level_is_size(level) {
+        .Some((if level == blood.emit.LIBLLVM_LEVEL_OS { .OptSize } else { .MinSize },"s6"))
+    } else { .None }
     for i in 0..units.len() {
         // A module without a source_filename inherits the input name in
         // ThinLTO bitcode. Never put a random scratch path in that identity.
         let digest = ir_digest(units[i])
         let src = "$digest.ll"
         let ir = blood.emit.emit_ir_with_size_attr(units[i],level)
+        // Stock Blood excludes the blame table from LTO. Key and compile
+        // it with the same flags, keeping the linker flags unchanged.
+        if i == objects.metadata {
+            identity.cc.flags = [f.clone() for f in cc.flags if f != "-flto" && f != "-flto=thin" &&
+                                 f != "-flto=full" && !f.starts_with("-fthinlto-")]
+        }
         // ThinLTO uses object names when ordering thread-local storage.
         // Recreate Blood's names in this empty, private directory. No
         // lookup, receipt or write goes to the compiler's object cache.
-        let key = compiler.derive_key("blood.unit.obj.v6",identity,digest)
+        let key = compiler.derive_key(blood.UNIT_OBJ_KEY_DOMAIN,identity,(level,size_attr.clone(),digest))
         let obj = blood.emit.blob_path(dir,.Obj,blood.Hash.of_def(key))
         if !seen.insert(obj.clone()) { fail bad }
         std.sys.Fs.write_atomic("$dir/$src",ir) ?? fail bad
@@ -201,7 +254,7 @@ priv fn compile_objects(dir: str, units: Vec<str>, cc_path: str, cc: blood.emit.
         let cmd = std.sys.command(cc_path)
         std.sys.in_dir(mut cmd,dir)
         cmd.args = ["-c"]
-        cmd.args.append_move(cc.flags.clone())
+        cmd.args.append_move(identity.cc.flags.clone())
         cmd.args.append_move(["-o",obj.clone(),"--",src])
         commands.push(move cmd)
         objects.files.push(move obj)
@@ -217,7 +270,7 @@ priv fn compile_objects(dir: str, units: Vec<str>, cc_path: str, cc: blood.emit.
 }
 
 priv fn link_release(dir: str, label: str, unit: compiler.UnitInput, ir: str, objects: Objects, symbol: str,
-                     cc_path: str, cc: blood.emit.CcIdentity, mut files: Vec<OptFile>)
+                     order: Vec<str>, cc_path: str, cc: blood.emit.CcIdentity, mut files: Vec<OptFile>)
     -> OptBinary needs { std.os.Libc, std.sys.Fs } fails { Problem }
 {
     let bad = Problem { why: "release link failed for $label" }
@@ -226,7 +279,7 @@ priv fn link_release(dir: str, label: str, unit: compiler.UnitInput, ir: str, ob
     let file = "$label.$ext"
     let out = "$dir/$file"
     let plan = blood.drive_core.LinkPlan { objects: objects.files.clone(), out_path: out.clone(), target,
-        purpose: .Release, kind: .CDylib, export_symbols: .Some([symbol.clone()]) }
+        purpose: .Release, kind: .CDylib, export_symbols: .Some([symbol.clone()]), symbol_order: order.clone() }
     let disk = blood.drive_core.system_disk()
     let (receipt,extra) = blood.emit.link_package(plan,blood.emit.NativeLinkSpec {},"",cc_path,cc,mut disk) ?? fail bad
     if extra != 0 || receipt.bin_path != out || receipt.objects != objects.files.len() { fail bad }
@@ -295,11 +348,12 @@ fn emit_release(dir: str, prog: blood.query.ClosedBundle, emitter: compiler.Unit
     r.flags = cc.flags.clone()
     let base = "$dir/baseline"
     std.sys.Fs.create_dir_mode(base,448) ?? fail Problem { why: "cannot stage the baseline" }
-    let objects = compile_objects(base,original,cc_path,cc)?
-    let edited = compile_objects(dir,replacement,cc_path,cc)?
+    let objects = compile_objects(base,original,d.plan,cc_path,cc)?
+    let edited = compile_objects(dir,replacement,d.plan,cc_path,cc)?
     stage = "link"
-    let a = link_release(dir,"baseline",pair.original,original[i],objects,r.symbol,cc_path,cc,mut files)?
-    let b = link_release(dir,"optimized",pair.replacement,replacement[i],edited,r.symbol,cc_path,cc,mut files)?
+    let order = blood.emit.emit_program_symbol_order(prog)
+    let a = link_release(dir,"baseline",pair.original,original[i],objects,r.symbol,order,cc_path,cc,mut files)?
+    let b = link_release(dir,"optimized",pair.replacement,replacement[i],edited,r.symbol,order,cc_path,cc,mut files)?
     r.binary_changed = .Some(a.sha256 != b.sha256)
     r.size_delta_bytes = .Some(b.bytes.to_i64()-a.bytes.to_i64())
     r.baseline = .Some(move a)

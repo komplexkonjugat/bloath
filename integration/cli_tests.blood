@@ -53,9 +53,9 @@ test "a scalar cache hit binds the selected sibling path and its current bytes" 
     let bad = report(exe,dir,cmd.clone(),2)?
     assert bad.get("cached")?.as_bool() == .Some(false) && bad.get("verdict")?.as_str() == .Some("UNKNOWN")
     let direct = cmd.clone()
-    direct.append_move(["--proof","app.proof","--out","ok.ocp"])
+    direct.append_move(["--proof","app.proof","--out","ok.okp"])
     assert report(exe,dir,move direct,0)?.get("cached")?.as_bool() == .Some(false)
-    let _ = invoke(exe,dir,["replay","app.blood","demo.remaining","ok.ocp"],0)?
+    let _ = invoke(exe,dir,["replay","app.blood","demo.remaining","ok.okp"],0)?
     std.sys.Fs.remove(full)?
     assert report(exe,dir,cmd,0)?.get("cached")?.as_bool() == .Some(true)
 }
@@ -111,23 +111,31 @@ test "prove and replay the example in independent processes" provide { std.sys.S
     let info = report(exe, dir, ["--version"], 0)?
     let .Some(release) = info.get("version")?.as_str() else { assert false; return }
     assert release == bootstrap.release_version()?
-    assert info.get("blood_version")?.as_str() == .Some("0.0.28")
-    assert info.get("blood_revision")?.as_str() == .Some("c3b7430d145ebedb7248e0b92a86780d14c8c211")
+    assert info.get("blood_version")?.as_str() == .Some("0.0.29")
+    assert info.get("blood_revision")?.as_str() == .Some("e81cbcb1b714fe58b5f7105029795fb684385674")
     assert info.get("bir_version")?.as_u64() == .Some(33u64)
-    assert info.get("views_base")?.as_str() == .Some("707d5a09ca2173caae40573f6020cdf051a166c70c22ed5179bc1f64eb7f5c7a")
+    assert info.get("views_base")?.as_str() == .Some("097dcae9873f02129bb1c5cafb9a5e10ff2cd70d8d24c4bb01fdd38b39a12579")
     assert invoke(exe, dir, ["-V"], 0)?.stdout.starts_with("bloath $release ")
     let batch = report(exe, dir, ["prove", "--cache", "cache"], 0)?
     assert batch.len() == 3
     let mid = batch.at(0)?
-    assert mid.get("oath_version")?.as_str() == .Some(release)
+    assert mid.get("oath_version")?.as_str() == .Some(release.clone())
     for field in ["blood_version", "blood_revision", "compiler_image", "model", "checker", "evidence_format",
                    "bir_version", "arithmetic_base", "iteration_base", "machine_base", "loops_base", "recursion_base", "views_base"] {
         assert mid.get(field)? == info.get(field)?
     }
-    for (field,stem) in [("arithmetic_base","bridge"),("iteration_base","bridge-scan"),("machine_base","bridge-machine"),
-                         ("loops_base","bridge-loops"),("recursion_base","bridge-recursion")] {
-        let bytes = std.sys.Fs.read("build/bin/$stem.ocs")?
-        let digest = std.enc.hex_str(std.crypto.sha256(bytes.view_of()))
+    for (field,stem,size) in [("arithmetic_base","bridge",125u64),("iteration_base","bridge-scan",146u64),
+                              ("machine_base","bridge-machine",202u64),("loops_base","bridge-loops",219u64),
+                              ("recursion_base","bridge-recursion",240u64)] {
+        let pin = std.sys.Fs.read("build/bin/$stem.pin")?
+        let okp = std.sys.Fs.read("build/bin/$stem.okp")?
+        let s = oath.proof.open_graph_certificate(okp.view_of())?
+        assert s.pin.view_of() == pin.view_of()
+        let x = oath.proof.expand_streams(s)?
+        let g = oath.proof.replay_lowered_graph(x.pin.view_of(),x.proof.view_of())?
+        let merged = oath.proof.regroup(g,[size])?
+        let oms = oath.proof.encode_surface_module(merged[0].spec)?
+        let digest = std.enc.hex_str(std.crypto.sha256(oms.view_of()))
         assert info.get(field)?.as_str() == .Some(digest)
         assert batch.at(2)?.get(field)? == info.get(field)?
     }
@@ -148,18 +156,18 @@ test "prove and replay the example in independent processes" provide { std.sys.S
     assert wide.get("proof")?.get("admitted")?.as_str() == .Some("9223372034707292160")
     assert wide.get("proof")?.get("total")?.as_str() == .Some("18446744073709551616")
     assert wide.get("proof")?.get("excluded")?.as_str() == .Some("9223372039002259456")
-    let cached = report(exe,dir,["prove",".","example.midpoint_u32","--budget","0","--cache","cache","--out","wide.ocp"],0)?
+    let cached = report(exe,dir,["prove",".","example.midpoint_u32","--budget","0","--cache","cache","--out","wide.okp"],0)?
     assert cached.get("cached")?.as_bool() == .Some(true)
     let implicit = "$dir/example.midpoint_u32.proof"
     std.sys.Fs.write_atomic(implicit,"attach entry := ?")?
     let stale = report(exe,dir,["prove",".","example.midpoint_u32","--budget","0","--cache","cache"],2)?
     assert stale.get("cached")?.as_bool() == .Some(false) && stale.get("verdict")?.as_str() == .Some("UNKNOWN")
     std.sys.Fs.remove(implicit)?
-    let cold = report(exe,dir,["replay",".","example.midpoint_u32","wide.ocp","--dump"],0)?
+    let cold = report(exe,dir,["replay",".","example.midpoint_u32","wide.okp","--dump"],0)?
     assert cold.get("proof")? == wide.get("proof")?
     let goals = cold.get("goals")?.as_str() ?? ""
     assert goals.contains("Admitted(") && goals.contains("Mean(") && goals.contains("Fits(32,") && !goals.contains("…")
-    let core = report(exe,dir,["proof","replay","wide.ocs","wide.ocp"],0)?
+    let core = report(exe,dir,["proof","replay","wide.oks","wide.okp"],0)?
     assert core.get("verdict")?.as_str() == .Some("REPLAYED")
     let hit = report(exe, dir, ["prove", ".", "example.midpoint", "--budget", "0", "--cache", "cache", "--out", "mid.oath"], 0)?
     assert hit.get("cached")?.as_bool() == .Some(true)
@@ -171,10 +179,10 @@ test "prove and replay the example in independent processes" provide { std.sys.S
         assert hits.at(i)?.get("cached")?.as_bool() == .Some(true)
         assert hits.at(i)?.get("proof")? == batch.at(i)?.get("proof")?
     }
-    let original = report(exe,dir,["prove",".","example.midpoint","--out","mid.ocp","--dump"],0)?
+    let original = report(exe,dir,["prove",".","example.midpoint","--out","mid.okp","--dump"],0)?
     assert original.get("proof")? == checked.get("proof")?
-    assert std.sys.Fs.read("$dir/mid.ocp")? == std.sys.Fs.read("$dir/mid.oath")?
-    assert std.sys.Fs.read("$dir/mid.ocs")? == std.sys.Fs.read("$dir/mid.oath.ocs")?
+    assert std.sys.Fs.read("$dir/mid.okp")? == std.sys.Fs.read("$dir/mid.oath")?
+    assert std.sys.Fs.read("$dir/mid.oks")? == std.sys.Fs.read("$dir/mid.oath.oks")?
     for field in ["subject", "bir", "std_store", "compiler_image"] {
         assert mid.get(field)?.len() == 64 && checked.get(field)? == mid.get(field)?
     }
@@ -191,6 +199,7 @@ test "prove and replay the example in independent processes" provide { std.sys.S
     assert example.get("at")?.get("line")?.as_u64() == .Some(16u64)
     assert example.get("at")?.get("column")?.as_u64() == .Some(5u64)
     let caller = invoke(exe, dir, ["prove", "midpoint.blood", "example.caller"], 1)?
+    assert caller.stdout.contains("Bloath $release\n")
     assert caller.stdout.contains("singleton(200u8, 250u8)") && caller.stdout.contains("lo < hi && hi - lo == 1")
     let exhausted = report(exe, dir, ["prove", ".", "example.naive", "--budget", "0", "--out", "missing.oath"], 2)?
     assert exhausted.get("reason")?.as_str() == .Some("proof search budget exhausted")
@@ -199,7 +208,7 @@ test "prove and replay the example in independent processes" provide { std.sys.S
         let refusal = invoke(exe, dir, ["prove", ".", "example.midpoint", "--out", file.clone()], 2)?
         assert refusal.stdout.contains("refusing to overwrite")
         assert std.sys.Fs.read_text("$dir/$file")? == std.sys.Fs.read_text("examples/$file")?
-        assert !std.sys.Fs.exists("$dir/$file.ocs")?
+        assert !std.sys.Fs.exists("$dir/$file.oks")?
     }
 }
 
@@ -240,10 +249,10 @@ test "fresh and cached evidence cannot replace package.lock" provide { std.sys.S
     let fresh = invoke(exe, dir, ["prove", ".", "app.main", "--out", "package.lock"], 2)?
     assert fresh.stdout.contains("refusing to overwrite") && fresh.stdout.contains("package.lock")
     assert std.sys.Fs.read_text("$dir/package.lock")? == lock
-    assert !std.sys.Fs.exists("$dir/package.lock.ocs")?
-    for (blocked,other) in [("blocked.ocp","blocked.ocs"),("peer.ocs","peer.ocp")] {
+    assert !std.sys.Fs.exists("$dir/package.lock.oks")?
+    for (blocked,other) in [("blocked.okp","blocked.oks"),("peer.oks","peer.okp")] {
         std.sys.Fs.make_dir_all("$dir/$blocked")?
-        let out = if blocked == "blocked.ocp" { blocked } else { other }
+        let out = if blocked == "blocked.okp" { blocked } else { other }
         let refused = invoke(exe,dir,["prove",".","app.main","--out",out.clone()],2)?
         assert refused.stdout.contains("non-regular") && !std.sys.Fs.exists("$dir/$other")?
     }
@@ -253,7 +262,7 @@ test "fresh and cached evidence cannot replace package.lock" provide { std.sys.S
     let cached = invoke(exe, dir, ["prove", ".", "app.main", "--cache", "cache", "--budget", "0", "--out", "$dir/package.lock"], 2)?
     assert cached.stdout.contains("refusing to overwrite") && cached.stdout.contains("package.lock")
     assert std.sys.Fs.read_text("$dir/package.lock")? == lock
-    assert !std.sys.Fs.exists("$dir/package.lock.ocs")?
+    assert !std.sys.Fs.exists("$dir/package.lock.oks")?
 }
 
 @timeout(secs: 120)

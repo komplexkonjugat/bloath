@@ -71,7 +71,7 @@ test "pin and source Replay bind both selected Blood definitions, the interval a
     assert pin.get("domain")?.get("hi")?.as_u64() == .Some(1000) && pin.get("value")?.as_u64() == .Some(6)
     assert report(exe,dir,["pin","original.blood","probe.original"],0)?.get("oath_hash")? == pin.get("oath_hash")?
     let _ = report(exe,dir,["pin","original.blood","--witness","1001"],2)?
-    for (name,ext,status) in [("copy","ogp",0u8),("off_by_one","ocv",1)] {
+    for (name,ext,status) in [("copy","okp",0u8),("off_by_one","ocv",1)] {
         let args: Vec<str> = ["equiv","original.blood","probe.original","$name.blood","probe.copy","--expect-oath",hash.clone(),
                               "--witness","6","--cache","cache","--budget","0","--out","$name.$ext","--costs","--emit-bir"]
         if status == 1 { args.append_move(["--counterexample","9"]) }
@@ -112,7 +112,7 @@ test "pin and source Replay bind both selected Blood definitions, the interval a
     }
     let _ = report(exe,dir,["prove","copy.blood","probe.copy","--reference","original.blood"],2)?
     let _ = report(exe,dir,["equiv","original.blood","probe.original","copy.blood","probe.copy",
-                           "--expect-oath",hash.clone(),"--replay","copy.ogp"],0)?
+                           "--expect-oath",hash.clone(),"--replay","copy.okp"],0)?
     for src in ["1 % x","while x > 0 { }; x"] {
         let text = std.sys.Fs.read_text("$dir/original.blood")?
         std.sys.Fs.write_atomic("$dir/partial.blood",text.replace("    x\n","    $src\n"))?

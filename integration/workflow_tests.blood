@@ -37,9 +37,9 @@ test "a private Boolean function has the same verification root alone, in a batc
         assert report(exe,dir,["prove",path.clone()],0)?.at(0)?.get("proof")?.is_object()
         let pin = report(exe,dir,["pin",path.clone(),"low","--hash-only"],0)?
         assert pin.get("result")?.as_str() == .Some("bool") && report(exe,dir,["pin",path.clone()],0)? == pin
-        let proof = report(exe,dir,["prove",path.clone(),"low","--out","low.ogp"],0)?
+        let proof = report(exe,dir,["prove",path.clone(),"low","--out","low.okp"],0)?
         assert proof.get("oath_hash")? == pin.get("oath_hash")?
-        let _ = invoke(exe,dir,["replay",path.clone(),"low","low.ogp"],0)?
+        let _ = invoke(exe,dir,["replay",path.clone(),"low","low.okp"],0)?
         let _ = invoke(exe,dir,["check",path.clone()],0)?
         if path == "." {
             let built = invoke(exe,dir,["build","--explain"],0)?
@@ -429,11 +429,11 @@ test "a pinned project checks a rewrite, replays both outcomes and preserves the
     let improved = src.replace("x + x","2 * x")
     std.sys.Fs.write_atomic(file,improved)?
     assert invoke(exe,dir,["goals"],0)?.stdout.contains("EqualRuns")
-    let fresh = report(exe,dir,["prove",".","work.twice","--cache","cache","--out","ok.ogp"],0)?
+    let fresh = report(exe,dir,["prove",".","work.twice","--cache","cache","--out","ok.okp"],0)?
     assert fresh.get("oath_hash")? == pin.get("oath_hash")?
     let hit = report(exe,dir,["prove",".","work.twice","--cache","cache","--budget","0"],0)?
     assert hit.get("cached")?.as_bool() == .Some(true) && hit.get("graph")? == fresh.get("graph")?
-    let replay = report(exe,dir,["replay",".","work.twice","ok.ogp"],0)?
+    let replay = report(exe,dir,["replay",".","work.twice","ok.okp"],0)?
     assert replay.get("evidence_id")? == fresh.get("evidence_id")?
     let checked = report(exe,dir,["check","oath.lock"],0)?.at(0)?
     assert fresh.get("subject")? != same.get("subject")?
@@ -470,7 +470,7 @@ test "a pinned project checks a rewrite, replays both outcomes and preserves the
     std.sys.Fs.write_atomic("$dir/oath.lock",resealed)?
     let stale = invoke(exe,dir,["build"],2)?
     assert stale.stderr.contains("oath.lock source, signature or oath hash changed")
-    let _ = invoke(exe,dir,["replay",".","twice","ok.ogp"],2)?
+    let _ = invoke(exe,dir,["replay",".","twice","ok.okp"],2)?
     assert std.sys.Fs.read("$dir/work")? == binary
     std.sys.Fs.write_atomic("$dir/oath.lock",lock)?
     // Equal answers on the admission input and the old proof are
@@ -478,7 +478,7 @@ test "a pinned project checks a rewrite, replays both outcomes and preserves the
     std.sys.Fs.write_atomic(file,improved.replace("2 * x","let i = 0u32; while i < x { i += 1 }; i + i"))?
     let unproved = report(exe,dir,["prove",".","twice","--cache","cache","--budget","0"],2)?
     assert unproved.get("subject")? != fresh.get("subject")? && unproved.get("cached")?.as_bool() == .Some(false)
-    let _ = invoke(exe,dir,["replay",".","twice","ok.ogp"],2)?
+    let _ = invoke(exe,dir,["replay",".","twice","ok.okp"],2)?
     assert invoke(exe,dir,["build"],2)?.stderr.contains("UNKNOWN")
     assert std.sys.Fs.read("$dir/work")? == binary
     for changed in [improved.replace("twice","renamed"),improved.replace("u32","u64")] {
@@ -504,7 +504,7 @@ test "a pinned project checks a rewrite, replays both outcomes and preserves the
     assert std.sys.Fs.read("$dir/point.ocv")? == std.sys.Fs.read("$dir/$ocv")?
     let _ = invoke(exe,dir,["refute",".","work.twice","--replay",ocv.clone()],1)?
     let _ = invoke(exe,dir,["replay",".","work.twice",ocv.clone()],1)?
-    let _ = invoke(exe,dir,["replay",".","work.twice","ok.ogp"],2)?
+    let _ = invoke(exe,dir,["replay",".","work.twice","ok.okp"],2)?
     let _ = invoke(exe,dir,["build","--explain"],1)?
     let _ = invoke(exe,dir,["check"],1)?
     let _ = invoke(exe,dir,["--json","check","--all-errors"],1)?
@@ -857,7 +857,7 @@ test "build follows @oath calls, leaves siblings untouched and refuses incomplet
     let saved = std.sys.Fs.read("$dir/scoped")?
     let collision = report(exe,dir,["prove",".","mix.root","--out","scoped"],2)?
     assert (collision.get("reason")?.as_str() ?? "").contains("refusing to replace an executable")
-    assert std.sys.Fs.read("$dir/scoped")? == saved && !std.sys.Fs.exists("$dir/scoped.ocs")?
+    assert std.sys.Fs.read("$dir/scoped")? == saved && !std.sys.Fs.exists("$dir/scoped.oks")?
     // A previous success cannot authorize the same root after a leaf changes.
     std.sys.Fs.write_atomic(file,scoped.replace("} else { y }","} else { y + 1 }"))?
     let stale = invoke(exe,dir,["build","--explain","-o","scoped"],1)?
@@ -929,7 +929,7 @@ test "slice and conditional safety goals distinguish a strict edge, an assumptio
     let inferred = invoke(exe,dir,["goals",".","scan.last","--safety"],2)?
     assert inferred.stdout.contains("0 proved, 5 remaining")
     assert std.text.count(inferred.stdout,"arithmetic guard unverified") == 3
-    assert std.text.count(inferred.stdout,"inferred by Blood, unverified by BlOath") == 2
+    assert std.text.count(inferred.stdout,"inferred by Blood, unverified by Bloath") == 2
     let bounds: Vec<str> = ["--assume","0:0:100","--assume","1:0:155"]
     for verb in ["goals","prove"] {
         let args: Vec<str> = [verb.clone(),".","scan.plus"]
@@ -951,17 +951,17 @@ test "read-only inspection reaches real kernel buffers and reports per-visit con
     std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
     let exe = std.sys.Fs.resolve("build/bin/bloath")?
-    let file = "kernel/core/check.blood"
+    let file = "proof/surface/check.blood"
     let original = std.sys.Fs.read(file)?
-    let goals = report(exe,".",["goals",file.clone(),"oath.core.Kernel.load"],2)?
+    let goals = report(exe,".",["goals","proof","oath.surface.Kernel.load"],2)?
     assert goals.get("verdict")?.as_str() == .Some("CONDITIONAL")
     let s = goals.get("safety")?
     assert s.get("conditional")?.len() == 6 && s.get("guards")?.len() == 3
-    let proof = invoke(exe,".",["prove",file.clone(),"oath.core.Kernel.synth"],2)?
-    assert proof.stdout.contains("UNKNOWN  oath.core.Kernel.synth") && proof.stdout.contains("0 proved, 17 remaining")
+    let proof = invoke(exe,".",["prove","proof","oath.surface.Kernel.synth"],2)?
+    assert proof.stdout.contains("UNKNOWN  oath.surface.Kernel.synth") && proof.stdout.contains("0 proved, 17 remaining")
     assert std.text.count(proof.stdout,"arithmetic guard unverified") == 9
     assert std.text.count(proof.stdout,"  goal        ") == 8
-    assert std.text.count(proof.stdout,"inferred by Blood, unverified by BlOath") == 1
+    assert std.text.count(proof.stdout,"inferred by Blood, unverified by Bloath") == 1
     assert proof.stdout.contains("0.12.6 BufGet: index < length (inferred") && proof.stdout.contains("0.12.6 BufGet at")
     assert proof.stdout.contains("LoadPlace: index < length") && proof.stdout.contains("k.globals[slot.to_u64()].ty")
     assert proof.stdout.contains("k.context[k.context.len() - skip]") && proof.stdout.contains("BufPush")

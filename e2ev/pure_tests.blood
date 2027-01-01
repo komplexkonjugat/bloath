@@ -1,0 +1,263 @@
+namespace e2ev
+
+// Exact value_size release subject and exported body, Blood 0.0.29.
+// The VM cannot spawn the compiler. Native tests rebuild the entire pair.
+priv fn fixture_hex(parts: [str]) -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    for part in parts {
+        let value = 0u8
+        for i in 0..part.len() {
+            let c = part.byte(i)
+            let digit = if c >= 97 { c - 87 } else { c - 48 }
+            if i % 2 == 0 { value = digit * 16 } else { bytes.push(value + digit) }
+        }
+    }
+    bytes
+}
+
+priv fn value_subject() -> Vec<u8> {
+    fixture_hex([
+        "4249520121167761736d33322d756e6b6e6f776e2d756e6b6e6f776e020000000000020a76616c75655f73697a651677",
+        "61736d33322d756e6b6e6f776e2d756e6b6e6f776e0100b9aaf2d686a4b3c4a70197a5f9c9d0d9f1d57fba90e0e484dc",
+        "8ff869b8f281ddc2aa80b9ab010200020300000000000000010001ce02b2010b00000000000000000000000000000000",
+        "000000000000010000010001010b00000000000000000000000000000000000000000000000000000000000000000000",
+        "000000000000000000000000000000000001066c6f63616c30000100010100066c6f63616c300102010000000b010101",
+        "010101010101010101000262300b00010600000203ff0100000102010000000105220100000000000104050201090100",
+        "000000010700030203818490c0800200000001030504011d0203000000010800050203a188c290842000000001020506",
+        "010904050000000109000702031f00000001010508011f0607000000010a00090203020000000100050a011d08090000",
+        "030a010000000000000000010a76616c75655f73697a65ff0000010101000b000000000000000000000000000000010b",
+        "0000000000000000000000000000000000000000000001000a01000001001a6578616d706c653a6578616d706c652e76",
+        "616c75655f73697a65000100000000"
+    ])
+}
+
+@tag("pure")
+test "value_size linked frame and ownership have exact bounds" {
+    let bytes = value_subject()
+    let s = decode_bir(bytes)?
+    assert s.symbol == "value_size" && s.blocks[0].rows.len() == 11
+    assert (try decode_bir(bytes[..bytes.len() - 1])).is_err()
+    let changed = bytes.clone()
+    changed[4] = 32
+    assert (try decode_bir(changed)).is_err()
+    // The exported u64 type cannot turn into a signed or narrower type.
+    for kind in [7u8, 2] {
+        changed = bytes.clone()
+        changed[112] = kind
+        assert (try decode_bir(changed)).is_err()
+    }
+    changed = bytes.clone()
+    changed[268] = 2
+    assert (try decode_bir(changed)).is_err()
+    changed = bytes.clone()
+    changed[257] = 127
+    assert (try decode_bir(changed)).is_err()
+    changed = bytes.clone()
+    changed.push(0)
+    assert (try decode_bir(changed)).is_err()
+}
+
+@tag("pure")
+test "value_size has total symbolic source semantics" {
+    let s = decode_bir(value_subject())?
+    let g = new_dag()
+    let m = source_meaning(mut g, s)?
+    assert m.returned == 1 && m.trapped == 0
+    assert m.value.bits.len() == 64 && m.value.bits[0] == 0 && m.value.bits[1] > 1
+}
+
+priv fn replay_value(bytes: [u8]) -> u64 fails { Refusal } {
+    let s = decode_bir(value_subject())?
+    let g = new_dag()
+    let source = source_meaning(mut g, s)?
+    let w = Wasm { types: [Signature { args: [64], result: 64 }], indices: [0], functions: [], entry: 0 }
+    let r = Reader { stage: .Wasm, end: bytes.len }
+    let body = wasm_body(mut r, bytes, w, w.types[0])?
+    w.functions.push(move body)
+    web_compare(mut g, source, s, bytes, w)?
+}
+
+@tag("pure")
+test "value_size real Wasm body and one-bit counterexamples" {
+    let bytes = fixture_hex(["00200042ff018342818490c080027e42a188c290842083421f824201860b"])
+    assert replay_value(bytes)? == 12
+    for index in [4u64, 8, 24] {
+        let changed = bytes.clone()
+        changed[index] ^= 1
+        assert (try replay_value(changed)).is_err()
+    }
+    let altered = bytes.clone()
+    altered[28] = 136
+    assert (try replay_value(altered)).is_err()
+    altered[28] = 255
+    assert (try replay_value(altered)).is_err()
+}
+
+// From the first movzx to the final add, immediately before the TLS
+// reset call. The native test checks the surrounding ELF and ABI as well.
+priv fn replay_scalar(bytes: [u8]) -> u64 fails { Refusal } {
+    let s = decode_bir(value_subject())?
+    let g = new_dag()
+    let source = source_meaning(mut g, s)?
+    let r = Reader { stage: .X64, end: bytes.len }
+    let cpu = NativeState { pc: 0, regs: Vec.filled(16, Word { bits: [] }) }
+    cpu.regs[7] = argument(mut g, 64)?
+    g.stage = .Compare
+    while r.at < r.end {
+        let i = x_op(mut r, bytes)?
+        g.at = i.at
+        g.op = bytes[i.at].to_u64()
+        native_step(mut g, mut cpu, i, .Reset)?
+        cpu.pc += 1
+    }
+    let value = reg(g, cpu, 3, 64)?
+    check_exit(mut g, source, 1, value, false, bytes, 0)?
+    cpu.pc
+}
+
+@tag("pure")
+test "value_size x86 reciprocal and register widths" {
+    let bytes = fixture_hex([
+        "400fb6c748b90102040810000000480fafc848bb21841042000100004821cb",
+        "48b811420821841042084889dac4e2fbf6c089c1c1e10529c801c301db"
+    ])
+    assert replay_scalar(bytes)? == 13
+    for index in [6u64, 20, 33, 53] {
+        let changed = bytes.clone()
+        changed[index] ^= 1
+        assert (try replay_scalar(changed)).is_err()
+    }
+    assert (try replay_scalar(bytes[..bytes.len() - 1])).is_err()
+}
+
+@tag("pure")
+test "is_gif switch joins the two version bytes and includes the default" {
+    let bytes = fixture_hex([
+        "01017f0240024020014100480d002000ad2001ad7c4280808080105a0d00024020000d0020010d020b41002102",
+        "024020014106490d0020002d000041c700470d00200041016a2d000041c900470d00200041026a2d000041c600",
+        "470d00200041036a2d00004138470d000240200041046a2d000041496a0e03000100010b200041056a2d000041",
+        "e1004621020b20020f0b41fca7b3e805417f1008000b41fca7b3e805417f1008000b"
+    ])
+    let w = Wasm { types: [Signature { args: [32,32], result: 32 }, Signature { args: [32,32], result: 0 }],
+        indices: Vec.filled(9, 1u64), functions: [], entry: 0, pages: 17 }
+    let r = Reader { stage: .Wasm, end: bytes.len() }
+    let body = wasm_body(mut r, bytes, w, w.types[0])?
+    let entries = body.tables[0]
+    assert entries.len() == 4 && entries[0].link == entries[2].link && entries[1].link == entries[3].link
+    let g = new_dag()
+    let index = argument(mut g, 32)?
+    let state = WebState { locals: [], stack: [index.clone()] }
+    let work: Vec<WebState> = []
+    table_branch(mut g, mut state, entries, mut work)?
+    let a = compare(mut g, 21, index, literal(0, 32))?
+    let b = compare(mut g, 21, index, literal(2, 32))?
+    assert state.path == gate(mut g, OR, a, b)?
+    assert work.len() == 1 && work[0].path == gate(mut g, XOR, 1, state.path)?
+    bytes[0xf6e - 0xef2] = 127
+    r.at = 0
+    assert (try wasm_body(mut r, bytes, w, w.types[0])).is_err()
+}
+
+@tag("pure")
+test "both rotated prime_count_efficient latches and the byte spill agree" {
+    let bytes = fixture_hex([
+        "02017f057e230041f092266b22012400024020004180ade2044b0d0002400240200041024f0d00420021020c010b0240",
+        "41e89226450d00200141086a410041e89226fc0b000b024020004102470d00420121020c010b2000ad21034203210442",
+        "01210203400240200141086a2004420488a76a2d00002004a7410176410771764101710d00200242017c210220042004",
+        "7e22052003560d00200442018621060340200141086a2005420488a76a220041012005a74101764107717420002d0000",
+        "723a0000200520067c22052003580d000b0b200442027c22042003580d000b0b200141f092266a240020020f0b41dce0",
+        "ba820241001008000b"
+    ])
+    let w = Wasm { types: [Signature { args: [32], result: 64 }, Signature { args: [32,32], result: 0 }],
+        indices: Vec.filled(9, 1u64), functions: [], entry: 0, pages: 17, stack_top: .Some(1048576) }
+    let r = Reader { stage: .Wasm, end: bytes.len() }
+    let body = wasm_body(mut r, bytes, w, w.types[0])?
+    let loop_info = PackedLoop { limit: 10000000, size: 625000, frame: 625008 }
+    let g = new_dag()
+    packed_steps(mut g, body.ops, loop_info)?
+    for pc in [110u64,119] {
+        let changed = body.ops.clone()
+        assert changed[pc].code == 88
+        changed[pc].code = 84
+        assert (try packed_steps(mut g, changed, loop_info)).is_err()
+    }
+    let changed = body.ops.clone()
+    changed[104].imm = 1
+    assert (try packed_steps(mut g, changed, loop_info)).is_err()
+}
+
+@tag("pure")
+test "tiles.frame preserves all four checked signed operations" {
+    let bytes = fixture_hex([
+        "4249520121167761736d33322d756e6b6e6f776e2d756e6b6e6f776e02000000000002056672616d65167761736d3332",
+        "2d756e6b6e6f776e2d756e6b6e6f776e010081e1fdb9f1b0a1847ae686b8bb93d088913bd793bfdda3c4cfec4f9ad3af",
+        "b98d8c9de0c6010200020700000000000000010001dc02b2010a00000000000000000000000000000000000000000200",
+        "00000001000201000b000000000000000000000000000000010101000000000000000000000000000000000000000000",
+        "000000000000000000000000000001066c6f63616c30000100010200066c6f63616c3001020100000001066c6f63616c",
+        "310100010100000a0101010101010101010101000262300b000103000002070200000102010000000102220100000000",
+        "000101050201000100000000010123010002000001020300010001062203010000000102040001000107220401000000",
+        "00010505050102030400000102060000000109220600000000010207000000010a220700000000000108050801020607",
+        "00000001040509010105080000030901040000000000000001056672616d65ff000001010200000a0000000000000000",
+        "000000000000010b0000000000000000000000000000000000000000000001000901000001001174696c65733a74696c",
+        "65732e6672616d65000100000000"
+    ])
+    let s = decode_bir(bytes)?
+    let g = new_dag()
+    assert square_difference(mut g, s)? == 2
+    for pc in [2u64,6,9,10] {
+        let altered = s.clone()
+        assert altered.blocks[0].rows[pc].op == 5
+        altered.blocks[0].rows[pc].tag += 5
+        assert (try square_difference(mut g, altered)).is_err()
+    }
+}
+
+@tag("pure")
+test "is_gif guards the last byte and packed_nibble reads only active payloads" {
+    let g = new_dag()
+    let length = argument(mut g, 31)?
+    let five = compare(mut g, 26, length, literal(5,31))?
+    let six = compare(mut g, 26, length, literal(6,31))?
+    assert (try slice_byte(mut g, 1, length, 0)).is_err()
+    assert (try slice_byte(mut g, five, length, 5)).is_err()
+    let version = slice_byte(mut g, six, length, 4)?
+    let suffix = slice_byte(mut g, six, length, 5)?
+    assert version.bits != suffix.bits
+    let state = SourceState { slots: [], regs: [Word { bits: [] }] }
+    let row = Row { at: 1599, op: 28, dst: 29 }
+    assert constant(option_value(g, state, row)?) == .Some(0)
+    row.tag = 1
+    assert (try option_value(g, state, row)).is_err()
+    state.regs[0] = literal(11,8)
+    assert constant(option_value(g, state, row)?) == .Some(267)
+}
+
+@tag("pure")
+test "run_start binds the original source, plan intervals and exact edit inventory" {
+    let bytes = fixture_hex([
+        "4249520121187838365f36342d756e6b6e6f776e2d6c696e75782d676e75020000000000020972756e5f737461727418",
+        "7838365f36342d756e6b6e6f776e2d6c696e75782d676e750100c4eebfa4c2e4caa1d101e2bc9deb989ccbcb93018ec4",
+        "a6dfdaccdbcaf101ec8c808bf8e8d4ef8d010200020200000000000000010001a001b201030000000000000100000100",
+        "0101030000000000000000000000000000000000000001066c6f63616c30000100010100066c6f63616c300102010000",
+        "000301010101000262300300010200000202ffff03000001020100000001012201000000000001000502010901000000",
+        "0302010000000000000000010972756e5f7374617274ff00000101010003000000000000000103000000000000010002",
+        "0100000100196578616d706c653a6578616d706c652e72756e5f7374617274000100000000"
+    ])
+    let plan = fixture_hex(["020104002000000020000000200000002000000001040100ffffffff0f00000000000000000000",
+        "010301ffff03ffff030100ffffffff0f0100ffff0300"])
+    let source = "namespace example\n@oath\n@export(\"run_start\")\npub fn run_start(r: u32) -> u32 {\n    r & 0xffffu32\n}\n"
+    let s = decode_bir(bytes)?
+    let guards = bind_word(s,"example","example.run_start",source)?
+    authorize(s,guards,plan,.None)?
+    word_links(bytes,bytes,bytes,bytes,s,false,guards.checked,"")?
+    assert (try bind_word(s,"example","example.run_start",source.replace("&","|"))).is_err()
+    assert (try bind_word(s,"example","example.run_start",source.replace("ffff","fffe"))).is_err()
+    assert (try authorize(s,guards,plan,.Some(plan.clone()))).is_err()
+    for at in [4u64,24,plan.len()-4,plan.len()-1] {
+        let changed = plan.clone()
+        changed[at] ^= 1
+        assert (try authorize(s,guards,changed,.None)).is_err()
+    }
+    assert (try word_links(bytes,bytes,bytes,bytes,s,true,guards.checked,"")).is_err()
+    assert (try word_links(bytes,bytes,bytes,bytes,s,false,guards.checked,"0.0.2\n")).is_err()
+}

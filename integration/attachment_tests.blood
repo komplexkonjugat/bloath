@@ -30,34 +30,34 @@ test "external derivations prove two compound domains and replay with no search"
         let disabled = invoke(exe,dir,["prove",file.clone(),name.clone(),"--budget","0"],2)?
         assert disabled.stdout.contains("proof search budget exhausted")
         let fresh = report(exe,dir,["prove",file.clone(),name.clone(),"--proof","$stem.proof",
-            "--budget","0","--cache","cache","--out","$stem.ocp","--dump"],0)?
+            "--budget","0","--cache","cache","--out","$stem.okp","--dump"],0)?
         let cost = fresh.get("proof")?
         assert fresh.get("verdict")?.as_str() == .Some("PROVED") && fresh.get("subject")?.as_str() == .Some(key.clone())
         assert fresh.get("cached")?.as_bool() == .Some(false) && fresh.get("axioms")?.len() == 0
         assert cost.get("total")?.as_str() == .Some("65536")
         for field in ["admitted","excluded"] { assert cost.get(field)?.as_str() == .Some("unavailable") }
-        let cold = report(exe,dir,["replay",file.clone(),name.clone(),"$stem.ocp","--dump"],0)?
+        let cold = report(exe,dir,["replay",file.clone(),name.clone(),"$stem.okp","--dump"],0)?
         let hit = report(exe,dir,["prove",file.clone(),name.clone(),"--cache","cache","--budget","0","--dump"],0)?
         assert hit.get("cached")?.as_bool() == .Some(true)
         let out = "$stem-copy"
         std.sys.Fs.make_dir_all("$dir/$out.bir")?
         let refused = report(exe,dir,["prove",file.clone(),name.clone(),"--cache","cache","--budget","0",
-            "--out","$out.ocp","--emit-bir"],2)?
+            "--out","$out.okp","--emit-bir"],2)?
         assert refused.get("verdict")?.as_str() == .Some("UNKNOWN")
-        assert !std.sys.Fs.exists("$dir/$out.ocp")? && !std.sys.Fs.exists("$dir/$out.ocs")?
+        assert !std.sys.Fs.exists("$dir/$out.okp")? && !std.sys.Fs.exists("$dir/$out.oks")?
         std.sys.Fs.remove_tree("$dir/$out.bir")?
         let copy = report(exe,dir,["prove",file.clone(),name.clone(),"--cache","cache","--budget","0",
-            "--out","$out.ocp","--emit-bir"],0)?
+            "--out","$out.okp","--emit-bir"],0)?
         assert copy.get("cached")?.as_bool() == .Some(true)
         let bir = std.sys.Fs.read("$dir/$out.bir")?
         assert copy.get("bir")?.as_str() == .Some(std.enc.hex_str(std.hash.blake3_derive_key("oath.bir.v1",bir.view_of())))
         for field in ["proof","goals","subject","verdict"] {
             assert fresh.get(field)? == cold.get(field)? && fresh.get(field)? == hit.get(field)?
         }
-        let core = report(exe,dir,["proof","replay","$stem.ocs","$stem.ocp"],0)?
+        let core = report(exe,dir,["proof","replay","$stem.oks","$stem.okp"],0)?
         assert core.get("verdict")?.as_str() == .Some("REPLAYED")
         let cached = "$dir/cache/$key"
-        for ext in ["ocs","ocp"] {
+        for ext in ["oks","okp"] {
             assert std.sys.Fs.read("$cached.$ext")? == std.sys.Fs.read("$dir/$stem.$ext")?
         }
 
@@ -67,28 +67,37 @@ test "external derivations prove two compound domains and replay with no search"
                     text.replace("restore(x,k,hx)","refl(x)"), "$text theorem extra -> Nat { 0 }"] {
             std.sys.Fs.write_atomic("$dir/forged.proof",bad)?
             let err = report(exe,dir,["prove",file.clone(),name.clone(),"--proof","forged.proof",
-                "--cache","cache","--out","forged.ocp"],2)?
+                "--cache","cache","--out","forged.okp"],2)?
             assert err.get("verdict")?.as_str() == .Some("UNKNOWN") && err.get("cached")?.as_bool() == .Some(false)
-            assert !std.sys.Fs.exists("$dir/forged.ocp")? && !std.sys.Fs.exists("$dir/forged.ocs")?
+            assert !std.sys.Fs.exists("$dir/forged.okp")? && !std.sys.Fs.exists("$dir/forged.oks")?
         }
         let _ = invoke(exe,dir,["prove",file.clone(),name.clone(),"--proof","absent.proof","--cache","cache"],2)?
 
         // Replace individual proof tables and recompute all checksums.
         // A fresh kernel check must still fail on each zero-budget hit.
-        let m = oath.core.decode_module(std.sys.Fs.read("$cached.ocs")?.view_of())?
-        let tables = oath.core.decode_proofs(m,std.sys.Fs.read("$cached.ocp")?.view_of())?
+        let m = oath.proof.decode_statements(std.sys.Fs.read("$cached.oks")?.view_of())?[0].spec
+        let raw = oath.proof.open_graph_certificate(std.sys.Fs.read("$cached.okp")?.view_of())?
+        let x = oath.proof.expand_streams(raw)?
+        let tables = oath.proof.replay_lowered_graph(x.pin.view_of(),x.proof.view_of())?[0].proofs
         for slot in [0u64,tables.len()-2,tables.len()-1] {
             let wrong = tables.clone()
-            wrong[slot] = oath.core.Terms { nodes: [.Const(.Zero)] }
-            std.sys.Fs.write_atomic("$cached.ocp",m.certificate(wrong)?.view_of())?
-            let err = invoke(exe,dir,["prove",file.clone(),name.clone(),"--cache","cache","--budget","0"],2)?
-            assert err.stdout.contains("core rejected declaration")
+            wrong[slot] = oath.surface.Terms { nodes: [.Const(.Zero)] }
+            assert (try oath.proof.module_cert(m,wrong)) is .Err(_)
         }
+        let saved = std.sys.Fs.read("$cached.okp")?
+        let bad = saved.clone()
+        let stop = bad.len()-32
+        bad[stop-2] ^= 1
+        let sum = std.crypto.sha256(bad.view_of()[0..stop])
+        for i in 0..32 { bad[stop+i] = sum[i] }
+        std.sys.Fs.write_atomic("$cached.okp",bad.view_of())?
+        let err = invoke(exe,dir,["prove",file.clone(),name.clone(),"--cache","cache","--budget","0"],2)?
+        assert err.stdout.contains("oath_kernel")
         // Explicit attachment also bypasses a corrupted cache and may
         // repair it, but only after its own successful source replay.
         let fixed = report(exe,dir,["prove",file.clone(),name.clone(),"--proof","$stem.proof","--cache","cache"],0)?
         assert fixed.get("proof")? == cost && fixed.get("cached")?.as_bool() == .Some(false)
-        assert std.sys.Fs.read("$cached.ocp")? == std.sys.Fs.read("$dir/$stem.ocp")?
+        assert std.sys.Fs.read("$cached.okp")? == std.sys.Fs.read("$dir/$stem.okp")?
     }
 }
 
@@ -100,7 +109,7 @@ test "no automatic fallback, evidence substitution or ambiguous attachment modes
     defer std.r#test.TempDir.close_quiet(move temp)
     let source = "namespace p\n@oath fn f(x: u8) -> u8 ensures { r => r == x } { x }\n@oath fn g() {}"
     std.sys.Fs.write_atomic("$dir/f.blood",source)?
-    let _ = invoke(exe,dir,["prove","f.blood","p.f","--out","f.ocp"],0)?
+    let _ = invoke(exe,dir,["prove","f.blood","p.f","--out","f.okp"],0)?
     let template = invoke(exe,dir,["prove","f.blood","p.f","--dump-obligations"],0)?.stdout
     std.sys.Fs.write_atomic("$dir/f.proof",template)?
     let refused = report(exe,dir,["prove","f.blood","p.f","--proof","f.proof"],2)?
@@ -131,16 +140,16 @@ test "no automatic fallback, evidence substitution or ambiguous attachment modes
         let eq = same_refl(x);
         take_yes(True,P,same(x,x),returned(x),fault,eq,done(True,P,x,refl,eq))"
     std.sys.Fs.write_atomic("$dir/id.proof","${parts[0]}$entry${parts[1]}pair(refl,refl)${parts[2]}")?
-    let _ = invoke(exe,dir,["prove","f.blood","p.f","--proof","id.proof","--budget","0","--out","id.ocp"],0)?
-    assert std.sys.Fs.read("$dir/f.ocs")? == std.sys.Fs.read("$dir/id.ocs")?
-    assert std.sys.Fs.read("$dir/f.ocp")? != std.sys.Fs.read("$dir/id.ocp")?
+    let _ = invoke(exe,dir,["prove","f.blood","p.f","--proof","id.proof","--budget","0","--out","id.okp"],0)?
+    assert std.sys.Fs.read("$dir/f.oks")? == std.sys.Fs.read("$dir/id.oks")?
+    assert std.sys.Fs.read("$dir/f.okp")? != std.sys.Fs.read("$dir/id.okp")?
     let short = "attach entry := fn(x,_) => $entry\nattach live := pair(refl,refl)"
     std.sys.Fs.write_atomic("$dir/short.proof",short)?
-    let measured = report(exe,dir,["prove","f.blood","p.f","--proof","short.proof","--budget","0","--out","short.ocp","--costs"],0)?
+    let measured = report(exe,dir,["prove","f.blood","p.f","--proof","short.proof","--budget","0","--out","short.okp","--costs"],0)?
     let checked = checked_costs(measured,["attachment"])?
-    let cold = report(exe,dir,["replay","f.blood","p.f","short.ocp","--costs"],0)?
+    let cold = report(exe,dir,["replay","f.blood","p.f","short.okp","--costs"],0)?
     assert checked_costs(cold,[])? == checked
-    for ext in ["ocs","ocp"] { assert std.sys.Fs.read("$dir/id.$ext")? == std.sys.Fs.read("$dir/short.$ext")? }
+    for ext in ["oks","okp"] { assert std.sys.Fs.read("$dir/id.$ext")? == std.sys.Fs.read("$dir/short.$ext")? }
     // A single marked function can take an override. Discovering two
     // functions must reject the entire batch before checking either one.
     let ambiguous = invoke(exe,dir,["prove","f.blood","--proof","f.proof"],2)?
@@ -149,27 +158,27 @@ test "no automatic fallback, evidence substitution or ambiguous attachment modes
     let invalid: Vec<Vec<str>> = [
         ["prove","f.blood","p.f","--proof","f.proof","--dump-obligations"],
         ["prove","f.blood","p.f","--dump-obligations","--proof","f.proof"],
-        ["replay","f.blood","p.f","f.ocp","--proof","f.proof"],
+        ["replay","f.blood","p.f","f.okp","--proof","f.proof"],
         ["prove","f.blood","p.f","--costs","--costs"],
         ["prove","f.blood","p.f","--dump-obligations","--costs"]
     ]
     for args in invalid {
         let out = invoke(exe,dir,args.clone(),2)?
-        assert out.stderr.contains("BlOath verification:") && !out.stdout.contains("PROVED")
+        assert out.stderr.contains("Bloath verification:") && !out.stdout.contains("PROVED")
     }
     std.sys.Fs.write_atomic("$dir/f.blood",source.replace("r == x","r <= x"))?
-    let changed = invoke(exe,dir,["replay","f.blood","p.f","f.ocp"],2)?
+    let changed = invoke(exe,dir,["replay","f.blood","p.f","f.okp"],2)?
     assert changed.stdout.contains("does not match reconstructed statements")
     let good = std.sys.Fs.read_text("examples/remaining.blood")?
     std.sys.Fs.write_atomic("$dir/f.blood",good.replace("requires x","requires x > 60 && x"))?
-    let empty = invoke(exe,dir,["prove","f.blood","demo.remaining","--out","empty.ocp","--emit-bir"],2)?
-    assert empty.stdout.contains("UNKNOWN") && empty.stdout.contains("witness") && !std.sys.Fs.exists("$dir/empty.ocp")?
+    let empty = invoke(exe,dir,["prove","f.blood","demo.remaining","--out","empty.okp","--emit-bir"],2)?
+    assert empty.stdout.contains("UNKNOWN") && empty.stdout.contains("witness") && !std.sys.Fs.exists("$dir/empty.okp")?
     assert !std.sys.Fs.exists("$dir/empty.bir")?
     std.sys.Fs.write_atomic("$dir/f.blood",good.replace("(60 - x) - y","60 - x"))?
     let no_search = invoke(exe,dir,["prove","f.blood","demo.remaining","--proof","f.proof"],2)?
     assert no_search.stdout.contains("UNKNOWN") && !no_search.stdout.contains("REFUTED")
     let bug = report(exe,dir,["prove","f.blood","demo.remaining","--out","bug.ocv"],1)?
-    let rejected = report(exe,dir,["prove","f.blood","demo.remaining","--emit-bir","--out","bad.ocp"],1)?
+    let rejected = report(exe,dir,["prove","f.blood","demo.remaining","--emit-bir","--out","bad.okp"],1)?
     assert rejected.get("verdict")?.as_str() == .Some("REFUTED") && !std.sys.Fs.exists("$dir/bad.bir")?
     let example = bug.get("counterexample")?
     assert example.get("trap")?.as_str() == .Some("ensures_violation")

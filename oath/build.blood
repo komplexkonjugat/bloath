@@ -11,10 +11,10 @@ release cdylib (wasm32-unknown-unknown or x86_64-unknown-linux-gnu). Includes so
 Translation remains UNKNOWN. The key and completion identify bytes only.
 For independent validation use -o NEW_DIR --require-translation TARGET PIN_DIR BUNDLE_DIR.
 Repeat for both targets. Release cdylibs use -O3, ThinLTO for x86_64 and no LTO for wasm32.
-Use the public inputs and delivery accepted by oath-replay --native-ground or --wasm-ground.
+Use the public inputs and delivery accepted by bloath-e2ev --native-ground or --wasm-ground.
 Each target selects the same single @oath or pinned export. Structural x86-64 uses blood_entry.
 Only checked entry.so or entry.wasm and their receipts are installed, together in one rename.
-Set OATH_REPLAY to select the independent oath-replay executable. A refused target exits 2.
+Uses bloath-e2ev by default; set OATH_REPLAY to select an alternate checker such as oath-replay. A refused target exits 2.
 Build verifies oath.lock and reachable @oath functions (and the functions they call). Unrelated functions remain untouched.
 --explain lists proved and retained checks, unmodeled operations and edits to compiler IR.
 The final binary may be unchanged. Exit: 0 built, 1 refuted, 2 unknown or build failure.
@@ -36,6 +36,7 @@ struct Project {
     rt_prefix: str
     cc_path: str
     cc: blood.emit.CcIdentity
+    knobs: blood.drive_core.BuildKnobs = blood.drive_core.BuildKnobs {}
     explain: bool
     compare: bool
     translation: bool = false
@@ -92,7 +93,7 @@ fn project_command(args: Vec<str>) -> Option<u8>
         }
     }
     let report = BuildReport {}
-    if required.len() > 0 { report.translation = .Some(ground_report(required,"build did not reach independent replay")) }
+    let stage = GroundStage.Translation
     let output = false
     let explicit_emit = false
     for arg in mut argv {
@@ -132,12 +133,14 @@ fn project_command(args: Vec<str>) -> Option<u8>
                 blood.drive.cli_error_message(.MissingValue { flag: "--compare" })
             } else { blood.drive.cli_error_message(e) }
             report.reason = why
+            if required.len() > 0 { report.translation = .Some(ground_report(required,report.reason)) }
             return .Some(report.print(early_json))
         }
     }
     if !(inv.cmd is .Build) {
         if inv.cmd is .BuildStdStore && (count != 0 || compare != 0 || translation != 0 || required.len() != 0) {
             report.reason = "--explain, --compare, --translation and --require-translation require a project build"
+            if required.len() > 0 { report.translation = .Some(ground_report(required,report.reason)) }
             return .Some(report.print(early_json))
         }
         return .None
@@ -188,16 +191,20 @@ fn project_command(args: Vec<str>) -> Option<u8>
         BuildRefuted { report: text } => {
             report.verdict = "REFUTED"
             report.reason = text
+            stage = .Source
         }
-        Problem { why } => { report.reason = why }
+        Problem { why, ground } => { report.reason = why; stage = ground ?? .Translation }
     }
     if report.verdict != "BUILT" {
         report.outputs = []
         report.details = ""
-        if json && translation != 0 && report.translation is .None && inv.cmd is .Build { target, .. } {
+        if required.len() > 0 && report.translation is .None {
+            report.translation = .Some(ground_report(required,report.reason,stage))
+        } else if json && translation != 0 && report.translation is .None && inv.cmd is .Build { target, .. } {
             let name = blood.drive.resolve_cli_target(target)
             if (try blood.drive_core.Target.parse_or_host(name)) is .Ok(pt) { name = pt.triple() }
-            let row = GroundTarget { target: name, reason: report.reason.clone() }
+            let row = GroundTarget { target: name }
+            row.finish(report.reason,.Some(stage))
             report.translation = .Some(TranslationReport { targets: [move row] })
         }
     }
@@ -399,8 +406,9 @@ priv fn resolve_project(mut inv: blood.drive.CliInvocation, work: str, store: st
     }
     let spelling: EntrySpelling = if selection.file { .File } else if library && pkg.member_dirs.contains(selector) { .Member } else { .Symbol }
     let dest = if out.trim() == "" { project_output(selector,kind,pt,spelling)? } else { out.clone() }
-    let destination = build_destination(dest,store,pkg.package_cache,required != "")?
-    if compare && destination.existing is .Some { fail Problem { why: "--compare needs a new directory: $dest" } }
+    let destination = try { build_destination(dest,store,pkg.package_cache,required != "")? }
+        catch { Problem { why } => fail ground_problem(.Installation,why) }
+    if compare && destination.existing is .Some { fail ground_problem(.Installation,"--compare needs a new directory: $dest") }
     let purpose: blood.drive_core.EmitPurpose = if dev { .Dev } else { .Release }
     if translation {
         let _ = translation_profile(pt.triple())?
@@ -427,7 +435,7 @@ priv fn resolve_project(mut inv: blood.drive.CliInvocation, work: str, store: st
     inv.cmd = .Build { entry: name.clone(), out: dest.clone(), target: pt.triple(), dev, kind,
                        rt_prefix: rt_prefix.clone(), lto, pgo, opt }
     Project { root, work: work.clone(), entry: name, selection, roots, local_std, out: dest, destination, manifest, target: pt, kind, purpose,
-              rt_prefix, cc_path, cc, explain, compare, translation }
+              rt_prefix, cc_path, cc, knobs, explain, compare, translation }
 }
 
 priv fn Project.checkout(pr: Project, inv: blood.drive.CliInvocation, mut tool: Compiler)
@@ -491,8 +499,7 @@ priv fn glue_labels(mut read: QueryRead, prog: blood.query.ClosedBundle, mut inp
             if item.id == id && item.failure is .Some { return }
         }
     }
-    let names = blood.drive.prof_nominal_defs_from_session(mut read.cs,prog)
-    let labels = blood.drive.prof_nominal_by_key(names,prog) ?? fail Problem { why: "cannot name build layouts" }
+    let labels = nominal_labels_by_key(mut read.cs,prog) ?? fail Problem { why: "cannot name build layouts" }
     for id in prog.nominal_order {
         if labels.get_cloned(id) is .Some(label) && label != "" { inp.table.nominal_labels.push((id,label)) }
     }
@@ -514,6 +521,7 @@ struct CompiledProject {
     builds: Vec<Objects>
     native: NativeInputs
     symbols: Option<Vec<str>>
+    symbol_order: Vec<str>
     inputs: BuildInputs
     frozen: Option<FrozenTranslation>
     pinned: Option<Report>
@@ -522,7 +530,8 @@ struct CompiledProject {
 fn Project.compile_project(pr: Project, inv: blood.drive.CliInvocation, mut tool: Compiler)
     -> CompiledProject needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem, BuildRefuted }
 {
-    let read = pr.checkout(inv,mut tool)?
+    let read = try { pr.checkout(inv,mut tool)? }
+        catch { Problem { why } => fail ground_problem(.Source,why) }
     defer read.cs.close()
     let anchor = read.roots[0].product
     let link = read.cs.selected_link(anchor) ?? fail Problem { why: "missing selected build closure" }
@@ -540,6 +549,10 @@ fn Project.compile_project(pr: Project, inv: blood.drive.CliInvocation, mut tool
     inputs.confirm(pr)?
     let closed = read.cs.closed_with_link(anchor,link) ?? fail Problem { why: "cannot close ${pr.entry}" }
     let prog = blood.drive.qv2_target_program(move closed,pr.kind)
+    let symbol_order = if pr.purpose is .Release && blood.drive_core.link_is_image(pr.kind) &&
+                          (pr.target.is_elf() || pr.target.is_apple()) && !(pr.knobs.pgo is .Some(.Use { .. })) {
+        blood.emit.emit_program_symbol_order(prog)
+    } else { [] }
     let emitter = tool.id.emitter.clone()
     let (plan,inp,stats) = try {
         blood.emit.emit_build_direct_input_scanned(prog.clone(),pr.purpose,pr.cc_path,pr.cc,"",emitter,
@@ -569,13 +582,14 @@ fn Project.compile_project(pr: Project, inv: blood.drive.CliInvocation, mut tool
         let original = place_definitions(plan,cold.clone(),mut unchanged)?
         let dir = "${pr.work}/baseline"
         std.sys.Fs.create_dir_mode(dir,448) ?? fail Problem { why: "cannot stage the baseline" }
-        builds.push(compile_objects(dir,original,pr.cc_path,pr.cc,pr.purpose)?)
+        builds.push(compile_objects(dir,original,plan,pr.cc_path,pr.cc,pr.purpose)?)
     }
     let units = place_definitions(plan,move cold,mut edits)?
-    builds.push(compile_objects(pr.work,units,pr.cc_path,pr.cc,pr.purpose)?)
+    builds.push(compile_objects(pr.work,units,plan,pr.cc_path,pr.cc,pr.purpose)?)
     if pr.purpose is .Release && pr.kind is .Executable {
-        let cfg = blood.emit.EmitConfig { purpose: pr.purpose, emitter, cc: pr.cc.clone(), cc_path: pr.cc_path.clone() }
-        let stage = try { blood.emit.stage_ids_object(prog,cfg,pr.work)? } catch { e => fail emission_problem(e) }
+        let stage = try {
+            blood.emit.stage_ids_object(prog,pr.kind,pr.cc_path,pr.work,emitter,.None,.ReadOnly,.None,pr.knobs)?
+        } catch { e => fail emission_problem(e) }
         if stage is .Some((path,_)) {
             if edits.len() != 0 { fail Problem { why: "cannot publish edited compiler stage identities" } }
             let raw = std.sys.Fs.read_regular_bounded(path,64*1024*1024) ?? fail Problem { why: "missing compiler stage record" }
@@ -591,5 +605,5 @@ fn Project.compile_project(pr: Project, inv: blood.drive.CliInvocation, mut tool
     if pr.explain {
         result.push("${checked.checked} verified, ${edits.len()} optimized in LLVM IR, $copies attached copies updated\n")
     }
-    CompiledProject { details: result, builds, native, symbols, inputs, frozen, pinned: move checked.pinned }
+    CompiledProject { details: result, builds, native, symbols, symbol_order, inputs, frozen, pinned: move checked.pinned }
 }

@@ -1,6 +1,7 @@
 import Checks.Scalars
 import Checks.X64StorageExec
 import Oath.BIR.Generic.Arrays
+import Oath.BIR.Files
 
 /- Run the linked code, including recursive callees. This observer can
    follow deterministic packets only. It never answers open requests. -/
@@ -242,7 +243,7 @@ def recursiveEntry (bytes : List Nat) (steps dst pc : Nat) : Bool := Id.run do
 -- These larger links live in the distributed proof corpus.
 def distribution (dir : System.FilePath) : IO Unit := do
   let load := fun name => do
-    let b ← Oath.Frame.readFile (dir / s!"{name}.bir") 65536
+    let b ← Oath.BIR.Files.readFile (dir / s!"{name}.bir") 65536
     return b.data.toList.map UInt8.toNat
   let sieve ← load "sieve"
   let lower ← load "lower"

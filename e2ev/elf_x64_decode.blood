@@ -1,0 +1,281 @@
+/// Linux ELF64 LE shared objects. Static and dynamic views must agree
+/// on file-backed code. Bind the TLS descriptor and PLT through RELA,
+/// and check RELR alongside it so no two writes can overlap.
+namespace e2ev
+
+@derive(Copy)
+priv struct Section {
+    at: u64, kind: u64, flags: u64, va: u64, file: u64, size: u64
+    link: u64, stride: u64
+}
+
+@derive(Copy)
+priv struct Segment { at: u64, kind: u64, flags: u64, file: u64, va: u64, size: u64, memory: u64 }
+@derive(Copy)
+priv struct FunctionRange { file: u64, va: u64, size: u64 }
+priv struct Image {
+    sections: Vec<Section>, names: Vec<str>, segments: Vec<Segment>
+    text_id: u64 = 0, tls: u64 = 0, tls_got: u64 = 0
+    relocations: Vec<u64>
+}
+
+/// All callers use fixed offsets within a previously bounded record.
+priv fn little(d: [u8], at: u64, n: u64) -> u64 {
+    let value = 0u64
+    for i in 0..n { value |= d[at + i].to_u64() << (8 * i) }
+    value
+}
+
+priv fn elf_check(d: [u8], at: u64, ok: bool, message: str) fails { Refusal } {
+    if !ok { fail problem(d, .Elf, at, message) }
+}
+
+priv fn contains(base: u64, size: u64, start: u64, n: u64) -> bool {
+    start >= base && span(size, start - base, n)
+}
+
+priv fn mapped(image: Image, s: Section, flags: u64) -> bool {
+    for p in image.segments {
+        if p.kind == 1 && (p.flags & flags) == flags && contains(p.va, p.size, s.va, s.size) &&
+            s.file == p.file + (s.va - p.va) { return true }
+    }
+    false
+}
+
+priv fn cstring(d: [u8], s: Section, index: u64, pos: u64) -> str fails { Refusal } {
+    elf_check(d, pos, s.kind == 3 && index < s.size, "string table index")?
+    let start = s.file + index
+    let end = start
+    while end < s.file + s.size && end - start <= 4096 {
+        if d[end] == 0 { return std.text.from_utf8_slice(d[start..end]) ?? fail problem(d, .Elf, start, "invalid string") }
+        end += 1
+    }
+    fail problem(d, .Elf, start, "unterminated string")
+}
+
+priv fn section_id(img: Image, name: str) -> u64 fails { Refusal } {
+    for i in 0..img.names.len() { if img.names[i] == name { return i } }
+    fail Refusal { stage: .Elf, offset: 40, opcode: 0, reason: "missing $name" }
+}
+
+priv fn section(img: Image, name: str) -> Section fails { Refusal } {
+    img.sections[section_id(img, name)?]
+}
+
+priv fn headers(d: [u8]) -> Image fails { Refusal } {
+    elf_check(d, 0, d.len >= 64 && d.len <= 16777216, "ELF size")?
+    let r = Reader { stage: .Elf, end: 64 }
+    for v in [127u64, 69, 76, 70, 2, 1, 1] { want(mut r, d, v)? }
+    zeros(mut r, d, 9)?
+    for v in [3u64, 0, 62, 0, 1] { want(mut r, d, v)? }
+    zeros(mut r, d, 11)?
+    let ph = little(d, 32, 8)
+    let sh = little(d, 40, 8)
+    let np = little(d, 56, 2)
+    let ns = little(d, 60, 2)
+    let strings = little(d, 62, 2)
+    elf_check(d, 32, ph == 64 && np > 0 && np <= 64 && span(d.len, ph, np * 56), "program table")?
+    elf_check(d, 40, ns > 0 && ns <= 256 && sh >= ph + np * 56 && sh % 8 == 0 &&
+        sh <= d.len && d.len - sh == ns * 64, "section table")?
+    elf_check(d, 48, little(d, 48, 4) == 0 && little(d, 52, 2) == 64 && little(d, 54, 2) == 56 &&
+        little(d, 58, 2) == 64 && strings < ns, "ELF layout")?
+    let img = Image { sections: [], names: [], segments: [], relocations: [] }
+    let last = 0u64
+    for j in 0..np {
+        let at = ph + j * 56
+        let p = Segment { at, kind: little(d, at, 4), flags: little(d, at + 4, 4),
+            file: little(d, at + 8, 8), va: little(d, at + 16, 8),
+            size: little(d, at + 32, 8), memory: little(d, at + 40, 8) }
+        let align = little(d, at + 48, 8)
+        elf_check(d, at, span(sh, p.file, p.size) && p.size <= p.memory && span(0xffffffff, p.va, p.memory)
+            && p.flags < 8 && (align == 0 || (align & (align - 1)) == 0), "segment bounds")?
+        if p.kind == 1 {
+            elf_check(d, at, p.va >= last && (p.flags is 4 | 5 | 6) && align >= 4096 &&
+                p.file % align == p.va % align, "invalid load mapping")?
+            last = p.va + p.memory
+        }
+        img.segments.push(p)
+    }
+    for j in 0..ns {
+        let at = sh + j * 64
+        let s = Section { at, kind: little(d, at + 4, 4), flags: little(d, at + 8, 8),
+            va: little(d, at + 16, 8), file: little(d, at + 24, 8), size: little(d, at + 32, 8),
+            link: little(d, at + 40, 4), stride: little(d, at + 56, 8) }
+        let align = little(d, at + 48, 8)
+        elf_check(d, at, span(0xffffffff, s.va, s.size) && s.link < ns && s.file <= sh &&
+            (s.kind == 8 || span(sh, s.file, s.size)) && (align == 0 || (align & (align - 1)) == 0), "section bounds")?
+        if j == 0 {
+            let null_record = Reader { stage: .Elf, at, end: at + 64 }
+            zeros(mut null_record, d, 64)?
+        } else if s.kind != 8 && s.size > 0 {
+            elf_check(d, at, s.file >= ph + np * 56 && ((s.flags & 2) == 0 || mapped(img, s, 4)), "section mapping")?
+            for prior in img.sections {
+                if prior.kind != 8 && prior.size > 0 {
+                    elf_check(d, at, prior.file + prior.size <= s.file || s.file + s.size <= prior.file, "overlapping sections")?
+                }
+            }
+        }
+        img.sections.push(s)
+    }
+    let names = img.sections[strings]
+    for s in img.sections {
+        let name = cstring(d, names, little(d, s.at, 4), s.at)?
+        for other in img.names { elf_check(d, s.at, name != other, "duplicate section")? }
+        if s.kind is 4 | 9 | 19 || name.starts_with(".rel") && name != ".relro_padding" {
+            elf_check(d, s.at, (s.kind == 4 && (name == ".rela.dyn" || name == ".rela.plt")) ||
+                (s.kind == 19 && name == ".relr.dyn"), "unsupported relocation section")?
+        }
+        img.names.push(move name)
+    }
+    img.text_id = section_id(img, ".text")?
+    let code = img.sections[img.text_id]
+    elf_check(d, code.at, code.kind == 1 && code.flags == 6 && mapped(img, code, 5), "non-executable text")?
+    img
+}
+
+priv fn symbol_range(d: [u8], img: Image, symbol: str, dynamic: bool) -> FunctionRange fails { Refusal } {
+    let tab = section(img, if dynamic { ".dynsym" } else { ".symtab" })?
+    let strings = img.sections[tab.link]
+    let code = img.sections[img.text_id]
+    elf_check(d, tab.at, tab.kind == (if dynamic { 11 } else { 2 }) && tab.stride == 24 &&
+        tab.size % 24 == 0 && tab.size / 24 <= 65536 && tab.size >= 24 && little(d, tab.at + 44, 4) <= tab.size / 24 &&
+        img.names[tab.link] == (if dynamic { ".dynstr" } else { ".strtab" }) && strings.kind == 3 &&
+        strings.size > 0 && d[strings.file] == 0 && d[strings.file + strings.size - 1] == 0, "symbol table")?
+    let found = FunctionRange { file: 0, va: 0, size: 0 }
+    for j in 0..tab.size / 24 {
+        let at = tab.file + j * 24
+        let index = little(d, at + 6, 2)
+        let name = cstring(d, strings, little(d, at, 4), at)?
+        elf_check(d, at + 6, index < img.sections.len() || index == 65521, "symbol section")?
+        if name == symbol && name != "" {
+            let va = little(d, at + 8, 8)
+            let size = little(d, at + 16, 8)
+            elf_check(d, at, found.size == 0 && d[at + 4] == 18 && d[at + 5] == 0 && index == img.text_id &&
+                size > 0 && size <= 65536 && contains(code.va, code.size, va, size), "invalid or ambiguous function")?
+            found = FunctionRange { file: code.file + (va - code.va), va, size }
+        }
+    }
+    elf_check(d, tab.file, found.size > 0, "missing function")?
+    found
+}
+
+priv fn dynamic_view(d: [u8], img: Image) fails { Refusal } {
+    let dyn = section(img, ".dynamic")?
+    let symbols = section(img, ".dynsym")?
+    let names = section(img, ".dynstr")?
+    let rela = section(img, ".rela.dyn")?
+    let relr = section(img, ".relr.dyn")?
+    let plt = section(img, ".rela.plt")?
+    let got = section(img, ".got.plt")?
+    let hits = 0u64
+    for p in img.segments {
+        if p.kind == 2 {
+            elf_check(d, p.at, p.file == dyn.file && p.size == dyn.size && p.va == dyn.va, "dynamic mapping")?
+            hits += 1
+        }
+    }
+    elf_check(d, dyn.at, hits == 1 && dyn.kind == 6 && dyn.stride == 16 && dyn.size % 16 == 0 &&
+        dyn.size <= 4096 && mapped(img, dyn, 6) && mapped(img, symbols, 4) && mapped(img, names, 4), "dynamic header")?
+    let seen = 0u64
+    for j in 0..dyn.size / 16 {
+        let at = dyn.file + j * 16
+        let tag = little(d, at, 8)
+        let arg = little(d, at + 8, 8)
+        if tag is 1 | 12 | 13 | 25 | 26 | 27 | 28 | 30 | 0x6fff_fffb | 0x6fff_fef5 | 0x6fff_fff0 | 0x6fff_fffe | 0x6fff_ffff { continue }
+        let expected = match tag {
+            0 => 0u64, 2 => plt.size, 3 => got.va, 5 => names.va, 6 => symbols.va,
+            7 => rela.va, 8 => rela.size, 9 => 24, 10 => names.size, 11 => 24,
+            20 => 7, 23 => plt.va, 35 => relr.size, 36 => relr.va, 37 => 8,
+            _ => fail problem(d, .Elf, at, "dynamic tag")
+        }
+        elf_check(d, at, (tag != 0 || at + 16 == dyn.file + dyn.size) && (seen & (1u64 << tag)) == 0, "duplicate dynamic tag")?
+        elf_check(d, at + 8, arg == expected, "dynamic table disagreement")?
+        seen |= 1u64 << tag
+    }
+    for tag in [0u64, 2, 3, 5, 6, 7, 8, 9, 10, 11, 20, 23, 35, 36, 37] {
+        elf_check(d, dyn.at, (seen & (1u64 << tag)) != 0, "incomplete dynamic table")?
+    }
+}
+
+priv fn mark_relocation(d: [u8], mut img: Image, at: u64, va: u64) fails { Refusal } {
+    elf_check(d, at, va % 8 == 0 && img.relocations.len() < 4096, "relocation alignment or count")?
+    for prior in img.relocations { elf_check(d, at, prior != va, "overlapping relocations")? }
+    img.relocations.push(va)
+}
+
+priv fn relocations(d: [u8], mut img: Image) fails { Refusal } {
+    dynamic_view(d, img)?
+    let sym_id = section_id(img, ".dynsym")?
+    let symbols = img.sections[sym_id]
+    for is_plt in [false, true] {
+        let tab = section(img, if is_plt { ".rela.plt" } else { ".rela.dyn" })?
+        let got = section(img, if is_plt { ".got.plt" } else { ".got" })?
+        let info = little(d, tab.at + 44, 4)
+        elf_check(d, tab.at, tab.kind == 4 && tab.link == sym_id && tab.stride == 24 && tab.size % 24 == 0 &&
+            mapped(img, tab, 4) && mapped(img, got, 6) && got.kind == 1 &&
+            (if is_plt { info < img.sections.len() && img.sections[info].at == got.at } else { info == 0 }), "RELA layout")?
+        for j in 0..tab.size / 24 {
+            let at = tab.file + j * 24
+            let target = little(d, at, 8)
+            let kind = little(d, at + 8, 4)
+            let id = little(d, at + 12, 4)
+            elf_check(d, at, contains(got.va, got.size, target, 8), "relocation outside GOT")?
+            mark_relocation(d, mut img, at, target)?
+            elf_check(d, at + 16, little(d, at + 16, 8) == 0, "unexpected addend")?
+            if kind == 16 && !is_plt {
+                elf_check(d, at + 8, id == 0 && img.tls == 0 && contains(got.va, got.size, target, 16) &&
+                    little(d, got.file + (target - got.va) + 8, 8) == 0, "TLS descriptor")?
+                mark_relocation(d, mut img, at, target + 8)?
+                img.tls = target
+            } else {
+                elf_check(d, at + 8, kind == (if is_plt { 7 } else { 6 }) && id > 0 && id < symbols.size / 24, "RELA kind or symbol")?
+                let sym = symbols.file + id * 24
+                elf_check(d, sym, little(d, sym + 6, 2) == 0, "expected external symbol")?
+                let name = cstring(d, img.sections[symbols.link], little(d, sym, 4), sym)?
+                if name == "__tls_get_addr" && is_plt {
+                    elf_check(d, at, img.tls_got == 0 && d[sym + 4] == 18, "TLS binding")?
+                    img.tls_got = target
+                }
+            }
+        }
+    }
+    let relr = section(img, ".relr.dyn")?
+    elf_check(d, relr.at, relr.kind == 19 && relr.stride == 8 && relr.size % 8 == 0 && mapped(img, relr, 4), "RELR layout")?
+    let next = 0u64
+    for j in 0..relr.size / 8 {
+        let at = relr.file + j * 8
+        let word = little(d, at, 8)
+        let bitmap = word % 2 == 1
+        elf_check(d, at, if bitmap { next != 0 && word != 1 } else { word <= 0xffffffff }, "bad RELR base")?
+        if !bitmap { next = word }
+        let n = if bitmap { 63u64 } else { 1u64 }
+        for k in 0..n {
+            if !bitmap || ((word >> (k + 1)) & 1) != 0 {
+                let va = next + 8 * k
+                let valid = false
+                for i in 0..img.names.len() {
+                    if img.names[i] is ".init_array" | ".fini_array" | ".data" | ".data.rel.ro" {
+                        let dest = img.sections[i]
+                        if dest.kind != 8 && contains(dest.va, dest.size, va, 8) && mapped(img, dest, 6) { valid = true }
+                    }
+                }
+                elf_check(d, at, valid, "RELR destination")?
+                mark_relocation(d, mut img, at, va)?
+            }
+        }
+        next += 8 * n
+    }
+}
+
+priv fn elf(d: [u8], symbol: str) -> (Image, FunctionRange) fails { Refusal } {
+    let img = headers(d)?
+    let entry = symbol_range(d, img, symbol, true)?
+    for s in img.sections {
+        if s.kind == 2 {
+            let other = symbol_range(d, img, symbol, false)?
+            elf_check(d, s.at, entry.file == other.file && entry.size == other.size, "symbol table disagreement")?
+        }
+    }
+    relocations(d, mut img)?
+    (move img, entry)
+}

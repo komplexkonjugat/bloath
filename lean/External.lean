@@ -61,37 +61,33 @@ private def confirmationControls : Bool :=
   !confirmed #["T"] "theorem T : True\ntheorem U : True" &&
   !confirmed #["T.{u,v}"] "theorem T.{v,u} : True"
 
-private def check (modules names : Array String) (mode := "aggregate") : IO Unit := IO.FS.withTempDir fun dir => do
+private def check (modules names : Array String) (mode := "constructive") : IO Unit := IO.FS.withTempDir fun dir => do
   unless confirmationControls do throw (IO.userError "theorem confirmation controls failed")
   unless distinctRoots names do throw (IO.userError s!"{mode}: duplicate or empty combined roots")
   unless names.contains "Oath.X64.Replay.composed_sound" && names.contains "Refusal.x64_replay_compose" do
     throw (IO.userError "missing composed replay or refusal proof")
-  let constructive := mode == "constructive"
   let bin := (← IO.appPath).parent.getD "."
   let path := dir / "proofs.ndjson"
   let config := dir / "nanoda.json"
-  let data ← IO.Process.output {
-    cmd := "lake", args := #["env",(bin / "leanexport").toString] ++ modules ++ #["--"] ++ names,
+  -- Use the ordinary Lake environment for both the proofs and the
+  -- rejection control, including when Verify invokes this driver directly.
+  let exportStock := fun (args : Array String) => IO.Process.output {
+    cmd := (bin / "lake").toString, args := #["env",(bin / "leanexport").toString] ++ args,
     env := #[("LEAN_ABORT_ON_PANIC",some "1")] }
+  let data ← exportStock (modules ++ #["--"] ++ names)
   unless data.exitCode == 0 && data.stderr.isEmpty && data.stdout.contains "\"thm\":" do
     throw (IO.userError s!"failed to export Lean proofs: {data.stderr}")
   IO.FS.writeFile path data.stdout
   -- nanoda verifies the dependency closure, including all imported proof
   -- bodies. Request every root explicitly: missing declarations are fatal.
-  let settings := fun (allowed : List String) => Json.mkObj [
-    ("export_file_path",toJson path.toString),
-    ("permitted_axioms",toJson allowed),
+  let settings := fun (exportPath : System.FilePath) (targets : Array String) => Json.mkObj [
+    ("export_file_path",toJson exportPath.toString),
+    ("permitted_axioms",toJson ["propext","Quot.sound"]),
     ("unpermitted_axiom_hard_error",true),
     ("num_threads",1), ("stack_size_bytes",268435456),
     ("nat_extension",true), ("string_extension",true),
-    ("pp_declars",toJson names), ("pp_to_stdout",true), ("print_success_message",true)]
-  let invoke := fun allowed => do
-    IO.FS.writeFile config (settings allowed).compress
-    IO.Process.output {cmd := (bin / "nanoda_bin").toString, args := #[config.toString]}
-  -- The existing aggregate uses choice. Require the smaller allowlist
-  -- to accept the generic BIR closure and to reject the aggregate.
-  let allowed := ["propext","Quot.sound"]
-  IO.FS.writeFile config (settings allowed).compress
+    ("pp_declars",toJson targets), ("pp_to_stdout",true), ("print_success_message",true)]
+  IO.FS.writeFile config (settings path names).compress
   let inventory ← IO.Process.output {cmd := inventoryBin.toString, args :=
     #[mode,config.toString,path.toString,bin.toString]}
   unless inventory.exitCode == 0 do
@@ -99,16 +95,24 @@ private def check (modules names : Array String) (mode := "aggregate") : IO Unit
   let headers := inventory.stdout.splitOn "\n" |>.filter (· != "") |>.toArray
   unless distinctRoots headers && headers.map (fun h => (h.splitOn ".{").headD "") == names do
     throw (IO.userError s!"{mode}: exported headers differ from selected roots")
-  let restricted ← invoke allowed
-  let result ← if constructive then pure restricted else do
-    unless restricted.exitCode != 0 && restricted.stderr.contains "unpermitted axiom \"Classical.choice\"" do
-      throw (IO.userError s!"unexpected result of nanoda axiom control: {restricted.stderr}")
-    invoke ["propext","Classical.choice","Quot.sound"]
+  let invoke := fun () =>
+    IO.Process.output {cmd := (bin / "nanoda_bin").toString, args := #[config.toString]}
+  let result ← invoke ()
   unless result.exitCode == 0 && result.stdout.contains "declarations with no errors" do
     throw (IO.userError s!"nanoda rejected export ({result.exitCode}): {result.stderr}")
   unless headers.size == names.size && confirmed headers result.stdout do
     throw (IO.userError s!"{mode}: missing, extra or duplicate theorem confirmation")
-  IO.println s!"nanoda: {names.size} theorems and their dependencies"
+  -- Negative control: the same policy must reject the installed recursor.
+  let stock ← exportStock #["Init","--","Nat.strongRecOn"]
+  unless stock.exitCode == 0 && stock.stderr.isEmpty do
+    throw (IO.userError s!"failed to export stock Nat.strongRecOn: {stock.stderr}")
+  let negative := dir / "stock.ndjson"
+  IO.FS.writeFile negative stock.stdout
+  IO.FS.writeFile config (settings negative #["Nat.strongRecOn"]).compress
+  let denied ← invoke ()
+  unless denied.exitCode != 0 && denied.stderr.contains "unpermitted axiom \"Classical.choice\"" do
+    throw (IO.userError s!"unexpected result of nanoda axiom control: {denied.stderr}")
+  IO.println s!"nanoda: {names.size} theorems and their dependencies (stock Lean {Lean.versionString})"
   for line in result.stdout.splitOn "\n" do
     if line.startsWith "Checked " || line.startsWith "axiom " then IO.println line
 
@@ -125,9 +129,17 @@ private def checkWasmReplay (generic : Array String) : IO Unit := do
         "sidecar","cache"].all (fun n => generic.contains s!"Refusal.wasm_replay_{n}") do
     throw (IO.userError "incomplete Wasm consumer replay or substitution controls")
 
-def main (args : List String) : IO Unit := do
+private def checkInventory : IO Unit := do
   unless ← inventoryBin.pathExists do
     throw (IO.userError "missing oath-inventory; run `lake build oath-inventory`")
+  -- The constructive inventory mode ignores legacy aggregate-only rows.
+  -- No regular root may be hidden there, even if removed from the selection.
+  for line in (← IO.FS.readFile "theorems.tsv").trimAscii.toString.splitOn "\n" do
+    unless line.startsWith "C\t" || line.startsWith "F\t" do
+      throw (IO.userError "expected only constructive and optional artifact roots")
+
+def main (args : List String) : IO Unit := do
+  checkInventory
   unless confirmed #["T","P.{u_1,u_2}"] "theorem T : True\ntheorem P.{u_1 u_2} :\n  True" &&
       header "theorem P.{u_1, u_2} (x : Nat) :" == some "P.{u_1,u_2}" &&
       !confirmed #["T.{u}"] "theorem T : True" &&
@@ -137,22 +149,32 @@ def main (args : List String) : IO Unit := do
   let names ← roots "Audit.lean"
   unless names.size >= 293 &&
       ["Oath.action_replace","Oath.action_up","Oath.Red.betaMany","Oath.Ty.appMany",
-       "Oath.checkModule_sound","Oath.consistency","Oath.module_consistency",
-       "Oath.extension_consistency","Oath.checkModule_prefixes","Oath.Red.opaqueSlot",
-       "Oath.Segments.chain","Oath.Term.reloc_sub","Oath.Embedding.opaque","Oath.table_reloc",
-       "Oath.table_bound","Oath.Ty.relocate","Oath.Derives.relocate","Oath.Graph.imported_iff",
-       "Oath.Graph.imported_at","Oath.Graph.statement_at","Oath.Graph.root_reaches",
-       "Oath.Graph.slot_injective","Oath.LocalTables.counts","Oath.Segments.chainRelocated",
-       "Oath.Segments.chainGraph","Oath.Segments.afterBlock","Oath.checkGraph_sound",
-       "Oath.checkGraph_zero","Oath.checkGraph_prefixes","Oath.checkGraph_binding","Oath.checkGraph_opaque",
-        "Oath.Examples.checked","Oath.Examples.derivation","Oath.Examples.opaque_stuck",
-        "Oath.Examples.unused_cycle","Oath.Examples.wrong_index","Oath.Examples.ignored_branch",
-        "Oath.Examples.diamond_order","Oath.Examples.diamond_checked",
-        "Oath.Examples.diamond_derivable","Oath.Examples.diamond_sibling",
-       "Oath.Examples.diamond_dependency","Oath.Examples.diamond_reordered",
-       "Oath.Segments.table_stack","Oath.Segments.extend_bindings","Oath.Segments.chainBindings",
-       "Oath.Segments.theoremStep","Oath.Segments.afterPart","Oath.Segments.finishParts",
-       "Oath.Segments.Chunk.declareStep","Oath.Segments.splitStep","Oath.Model.sound","Oath.BIR.denied_iff",
+       "Oath.consistency","Oath.module_consistency","Oath.extension_consistency",
+       "Oath.Red.opaqueSlot","Oath.Term.reloc_sub","Oath.Embedding.opaque","Oath.table_reloc",
+       "Oath.table_bound","Oath.Ty.relocate","Oath.Derives.relocate","Oath.LocalTables.counts",
+       "Oath.Model.sound","Oath.BIR.denied_iff",
+       "OathKernel.GraphCheck.zero_refused","OathKernel.GraphCheck.remaining_ok",
+       "OathKernel.GraphCheck.preflight_ok","OathKernel.GraphCheck.graph_decode",
+       "OathKernel.GraphCheck.pin_plan","OathKernel.GraphCheck.literal_binding",
+       "OathKernel.GraphCheck.graph_sound","OathKernel.GraphCheck.graph_closed",
+       "OathKernel.Cert.mask_at","OathKernel.Cert.mask_width",
+       "OathKernel.Cert.decode_exact","OathKernel.Cert.check_cert_correspondence",
+       "OathKernel.Codec.expand_pack","OathKernel.Codec.pack_expand",
+       "OathKernel.Codec.reserve_bounded","OathKernel.Codec.expand_reserved",
+       "OathKernel.Codec.checked","OathKernel.Job.noResidual","OathKernel.Job.consumer_sound",
+       "OathKernel.GroundBridge.residual_refused","OathKernel.GroundBridge.authorize_sound",
+       "OathKernel.GroundBridge.refuse_pdo","OathKernel.BIR.inspect_exact",
+       "OathKernel.BIR.inspect_sound","OathKernel.BIR.closed","OathKernel.BIR.recheck_base",
+       "OathKernel.GroundBridge.X64.runs","OathKernel.GroundBridge.X64.terminates",
+       "OathKernel.GroundBridge.X64.reflects","OathKernel.GroundBridge.X64.square",
+       "OathKernel.GroundBridge.X64.residual","OathKernel.GroundBridge.X64.sound",
+       "OathKernel.GroundBridge.X64.replayed",
+       "OathKernel.GroundBridge.Wasm.runs","OathKernel.GroundBridge.Wasm.reflects",
+       "OathKernel.GroundBridge.Wasm.covered","OathKernel.GroundBridge.Wasm.residual",
+       "OathKernel.GroundBridge.Wasm.sound","OathKernel.GroundBridge.Wasm.replayed",
+       "OathKernel.Dependent.replay_sound","OathKernel.Dependent.Ty.toSurface",
+       "OathKernel.Dependent.Checks.toSurface","OathKernel.Dependent.PrefixOK.toValid",
+       "OathKernel.Dependent.graphDerivable_toSurface","OathKernel.Dependent.replay_derives",
        "Oath.BIR.Generic.Execution.closed","Oath.BIR.Generic.Execution.deterministic",
        "Oath.BIR.Generic.Execution.terminates","Oath.BIR.Generic.Immutable.observe_sound",
        "Oath.BIR.Generic.Scalar.Contract.refuse_denied","Oath.BIR.Generic.Scalar.walk_sound",
@@ -229,7 +251,7 @@ def main (args : List String) : IO Unit := do
            "direct_refused","partial_refused","infinite_refused","interval_refused","total_refused",
            "budget"].all (fun n => refusals.contains s!"Refusal.{n}") do
     throw (IO.userError "incomplete universal refusal or kernel smoke suite")
-  let base := #["Oath","Oath.Examples","Refusal","Oath.BIR.Counting","Checks.Multisite","Checks.Scalars",
+  let base := #["Oath","OathKernel","OathKernel.Dependent.Bridge","Refusal","Oath.BIR.Counting","Checks.Multisite","Checks.Scalars",
     "Checks.Arrays","Checks.Storage","Checks.Aggregates","Checks.CallStack","Checks.Floats","Checks.Simd",
     "Checks.Certificates","Checks.LoopCertificates","Checks.CallCertificates","Checks.SafetyPlans",
     "Checks.Wasm",
@@ -1094,51 +1116,6 @@ def main (args : List String) : IO Unit := do
       ["hidden","pin","batch","byte","witness"].all
             (fun n => generic.contains s!"Refusal.x64_replay_{n}") do
     throw (IO.userError "incomplete native consumer replay or binding controls")
-  check base generic "constructive"
-  match args with
-  | [] => check base names
-  | ["--full-artifacts"] =>
-    let pairs ← roots "KernelReplay.lean"
-    unless pairs.size >= 32 && ["paths_derivable","flags_derivable","halves_derivable","unsigned_derivable",
-             "execution_derivable","bridge_derivable","midpoint_derivable",
-             "midpoint_u32_derivable","remaining_checked","remaining_derivable",
-             "iteration_derivable","scan_derivable","unsigned_graph_run",
-            "unsigned_graph_derivable","unsigned_graph_refused","double_graph_run",
-            "double_graph_checked","double_graph_derivable"].all pairs.contains do
-      throw (IO.userError "incomplete artifact theorem selection")
-    let scalar ← roots "ScalarReplay.lean"
-    unless ["remaining_validated","midpoint_validated","double_validated",
-            "remaining_adequate","midpoint_adequate","double_adequate",
-            "remaining_semantics","midpoint_semantics","double_semantics",
-            "guard_fault_checked","guard_fault_refused","branch_fault_refused"].all scalar.contains do
-      throw (IO.userError "incomplete scalar theorem selection")
-    let runs ← roots "LoopReplay.lean"
-    let loops ← roots "LoopSemantics.lean"
-    let controls ← roots "FaultReplay.lean"
-    unless ["countdown_checked","repeated_graph_run","repeated_graph_checked",
-            "equiv_graph_run","equiv_graph_checked"].all runs.contains &&
-           ["countdown_validated","repeated_validated","equiv_validated",
-            "countdown_adequate","repeated_adequate","equiv_adequate",
-            "countdown_semantics","repeated_semantics","equiv_semantics"].all loops.contains &&
-           ["mul_fault_checked","mul_fault_refused","back_fault_checked","back_fault_refused"].all
-             controls.contains do
-      throw (IO.userError "incomplete loop or fault theorem selection")
-    let recursion := #["CallContract","CallReplay","PairReplay","CallSemantics","CallFaults"]
-    let results := (← recursion.mapM fun name => roots s!"{name}.lean").flatten
-    unless ["recede_checked","bisect_graph_checked","split_graph_checked","recursive_equiv_checked",
-            "recede_validated","bisect_validated","split_validated","recursive_equiv_validated",
-            "recede_semantics","bisect_semantics","split_semantics","recursive_equiv_semantics",
-            "rise_fault_checked","rise_fault_refused","field_fault_checked","field_fault_refused"].all
-              results.contains do
-      throw (IO.userError "incomplete recursive theorem selection")
-    let views ← roots "ViewReplay.lean"
-    unless views.contains "views_graph_checked" do
-      throw (IO.userError "missing immutable library replay")
-    let words ← roots "WordReplay.lean"
-    unless ["width","mask","arithmetic","checked","inferred","andOr","neighbor","proved"].all
-        (fun n => words.contains s!"WordReplay.{n}_linked") do
-      throw (IO.userError "missing linked word refusal")
-    check (base ++ #["KernelReplay","ScalarReplay","LoopReplay","LoopSemantics",
-             "FaultReplay","ViewReplay","WordReplay"] ++ recursion)
-      (names ++ pairs ++ scalar ++ runs ++ loops ++ controls ++ results ++ views ++ words) "full"
-  | _ => throw (IO.userError "usage: lean --run External.lean [--full-artifacts]")
+  check base names
+  unless args.isEmpty do
+    throw (IO.userError "usage: lean --run External.lean")

@@ -1,0 +1,129 @@
+/// Compare an unsigned byte decision tree with the complete linked
+/// control flow. Read joins once per predecessor, preserving the value
+/// of every slot on that path. No assumption about a branch is needed.
+namespace e2ev
+
+priv fn next_line(lines: [str], mut at: u64) -> str fails { Refusal } {
+    if at >= lines.len { fail ground_error("missing branch") }
+    at += 1
+    lines[at-1].clone()
+}
+
+priv fn parse_arm(mut f: Formula, lines: [str], mut at: u64, depth: u64) fails { Refusal } {
+    let bad = ground_error("baseline branch")
+    if depth > 16 { fail bad }
+    let line = next_line(lines,mut at)?
+    while line.starts_with("let ") {
+        let pair = std.text.split_once(line[4..]," = ") ?? fail bad
+        if !identifier(pair.before) || pair.before == f.byte_arg ||
+            f.bindings.lookup(pair.before).is_some() { fail bad }
+        let value = expression(mut f,pair.after,0)?
+        f.bindings.insert(pair.before.clone(),move value)
+        line = next_line(lines,mut at)?
+    }
+    if !line.starts_with("if ") {
+        let result = expression(mut f,line,0)?
+        f.operations.push("return $result")
+        return
+    }
+    let parts = line[3..].clone().split(" ")
+    let n = parts.len()
+    if !(n is 3 | 5) { fail bad }
+    let tag = match parts[n-2] { "==" => 21u64, "!=" => 22, _ => fail bad }
+    let width = if n == 5 { 8u64 } else { 64u64 }
+    let left = if n == 5 {
+        if parts[0] != f.byte_arg || parts[1] != "&" { fail bad }
+        let k = word_literal(parts[2],8)?
+        operation(mut f.operations,9,"arg","c$k")
+    } else { f.bindings.get_cloned(parts[0]) ?? fail bad }
+    let k = word_literal(parts[n-1],width)?
+    let pred = operation(mut f.operations,tag,left,"c$k")
+    f.operations.push("if $pred")
+    let env = f.bindings.clone()
+    if next_line(lines,mut at)? != "{" { fail bad }
+    parse_arm(mut f,lines,mut at,depth+1)?
+    if next_line(lines,mut at)? != "}" || next_line(lines,mut at)? != "else" { fail bad }
+    f.bindings = move env
+    f.operations.push("else")
+    if at >= lines.len { fail bad }
+    if lines[at].starts_with("if ") { parse_arm(mut f,lines,mut at,depth+1)? }
+    else {
+        if next_line(lines,mut at)? != "{" { fail bad }
+        parse_arm(mut f,lines,mut at,depth+1)?
+        if next_line(lines,mut at)? != "}" { fail bad }
+    }
+}
+
+priv fn branch_trace(s: Subject, move slots: Vec<str>, pc: u64, mut ops: Vec<str>, mut fuel: u64,
+                     depth: u64) fails { Refusal } {
+    let bad = ground_error("baseline branch BIR")
+    if depth > 48 || fuel == 0 { fail bad }
+    fuel -= 1
+    let b = s.blocks[pc]
+    let regs = Vec.filled(s.regs.len(),"")
+    for i in b.rows {
+        if i.projection != 0 { fail bad }
+        if i.op == 35 {
+            if regs[i.x] == "" { fail bad }
+            slots[i.dst] = regs[i.x].clone()
+            continue
+        }
+        if regs[i.dst] != "" { fail bad }
+        let v = match i.op {
+            0 if s.regs[i.dst] is 8 | 64 => "c${i.x}"
+            34 | 37 => slots[i.x].clone()
+            6 if i.tag == 1 && regs[i.x] == "arg" && s.regs[i.dst] == 64 =>
+                operation(mut ops,100,"arg","64")
+            5 => {
+                if regs[i.x] == "" || regs[i.y] == "" { fail bad }
+                operation(mut ops,plain_tag(i.tag),regs[i.x],regs[i.y])
+            }
+            _ => fail bad
+        }
+        if v == "" { fail bad }
+        if i.op == 37 { slots[i.x] = "" }
+        regs[i.dst] = move v
+    }
+    match b.exit {
+        0 => branch_trace(s,move slots,b.yes,mut ops,mut fuel,depth+1)?
+        1 if regs[b.reg] != "" => {
+            ops.push("if ${regs[b.reg]}")
+            branch_trace(s,slots.clone(),b.yes,mut ops,mut fuel,depth+1)?
+            ops.push("else")
+            branch_trace(s,move slots,b.no,mut ops,mut fuel,depth+1)?
+        }
+        3 if regs[b.reg] != "" => ops.push("return ${regs[b.reg]}")
+        _ => fail bad
+    }
+}
+
+priv fn byte_baseline(s: Subject, name: str, file: str) fails { Refusal } {
+    let bad = ground_error("baseline decision tree")
+    let names = name.split(".")
+    if names.len() != 2 || !identifier(names[0]) || !identifier(names[1]) || file.len() > 65536 { fail bad }
+    let lines: Vec<str> = []
+    for raw in file.split("\n") {
+        let item = raw.trim()
+        if item == "" || item.starts_with("//") { continue }
+        for i in 0..item.len() { if item.byte(i) < 32 || item.byte(i) > 126 { fail bad } }
+        let split = item.replace("{","\n{\n").replace("}","\n}\n").replace("else if ","else\nif ")
+        for line in split.split("\n") { if line.trim() != "" { lines.push(line.trim()) } }
+    }
+    let prefix = "pub fn ${names[1]}("
+    let suffix = ": u8) -> u64"
+    if lines.len() < 6 || lines.len() > 512 || lines[0] != "namespace ${names[0]}" || lines[1] != "@oath" ||
+        !lines[2].starts_with(prefix) || !lines[2].ends_with(suffix) || lines[3] != "{" ||
+        lines[2].len() <= prefix.len()+suffix.len() { fail bad }
+    let arg = lines[2][prefix.len()..lines[2].len()-suffix.len()]
+    if !identifier(arg) { fail bad }
+    let f = Formula { width: 64, bindings: Map.new<str,str>(), byte_arg: arg.clone() }
+    let at = 4u64
+    parse_arm(mut f,lines,mut at,0)?
+    if next_line(lines,mut at)? != "}" || at != lines.len() { fail bad }
+    let slots = Vec.filled(s.slots.len(),"")
+    slots[0] = "arg"
+    let ops: Vec<str> = []
+    let fuel = 128u64
+    branch_trace(s,move slots,0,mut ops,mut fuel,0)?
+    if ops != f.operations { fail ground_error("baseline source and decision tree disagree") }
+}

@@ -104,8 +104,9 @@ test "damaged, incomplete and wrong-subject evidence is inconclusive" provide { 
     assert (try replay(changed,e)) is .Err(_)
     let different = compile(midpoint_source(SAFE, "lo < hi", ""), "demo.midpoint")?
     assert (try replay(different,e)) is .Err(_)
-    let m = oath.core.decode_module(e.spec.view_of())?
-    let forged = Evidence { spec: e.spec.clone(), body: m.certificate([])? }
+    let m = parse_spec(e.spec.view_of())?
+    assert (try oath.proof.module_cert(m,[])) is .Err
+    let forged = Evidence { spec: e.spec.clone(), body: [] }
     assert (try replay(p,forged)) is .Err(_)
     let damaged = e.clone()
     damaged.body[10] = damaged.body[10] ^ 1
@@ -121,14 +122,21 @@ test "damaged, incomplete and wrong-subject evidence is inconclusive" provide { 
 }
 
 /// Keep every old proof term but recompute the new statements, full
-/// subject label, OCS digest and OCP checksum.
-fn rebind(p: Program, e: Evidence) -> Evidence fails { Problem, oath.core.BadFrame } {
-    let old = oath.core.decode_module(e.spec.view_of())?
-    let proofs = proof_tables(old,e.body.view_of())?
-    let t = trace(p)?
-    let base = prefix(e.spec.view_of(),t)?
-    let goal = reconstruct(p,t,move base)?
-    Evidence { spec: goal.spec.encode()?, body: goal.spec.certificate(proofs)? }
+/// subject label, OMS1 digest and OKP1 checksum.
+fn rebind(p: Program, e: Evidence) -> Evidence fails { Problem } {
+    try {
+        let raw = oath.proof.open_graph_certificate(e.body.view_of())?
+        let x = oath.proof.expand_streams(raw)?
+        let recovered = oath.proof.replay_lowered_graph(x.pin.view_of(),x.proof.view_of())?
+        let proofs = recovered[0].proofs
+        let t = trace(p)?
+        let base = prefix(e.spec.view_of(),t)?
+        let goal = reconstruct(p,t,move base)?
+        Evidence { spec: oath.proof.encode_statements([oath.surface.Segment { spec: goal.spec.clone() }])?, body: oath.proof.module_cert(goal.spec,proofs)? }
+    } catch {
+        oath.surface.BadFrame { why } => fail Problem { why: "oath_kernel rejected proof: $why" }
+        _ => ?
+    }
 }
 
 test "a singleton proof cannot transfer to the original contract" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
@@ -139,8 +147,7 @@ test "a singleton proof cannot transfer to the original contract" provide { std.
     let wide = compile(midpoint_source("lo", "lo < hi", EXACT), "demo.midpoint")?
     assert (try replay(wide,e)) is .Err(_)
     // Even replacing the subject digest cannot change the goal the kernel sees.
-    let forged = rebind(wide,e)?
-    assert (try replay(wide,forged)) is .Err(_)
+    assert (try rebind(wide,e)) is .Err(_)
     assert refutation(wide)?.trap == "ensures_violation"
 }
 

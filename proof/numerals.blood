@@ -3,7 +3,7 @@
 /// variable or a file with the same spelling cannot redefine a literal.
 namespace oath.proof
 
-const BITS_ID: str = "44737b4bda4528eec50b5b338b7befe81abe1d0dc26c064cc093fbf378c7a061"
+const BITS_ID: str = "a333bacc2c7dab8cb6d876e8e75fad3c3a158bc56fe9a5e0f1a176ac81920cd3"
 
 /// A linked consumer can instead supply the pinned, flattened machine
 /// library. Only install aliases into the untrusted proof producer.
@@ -16,14 +16,14 @@ fn Elab.machine(mut e: Elab, owner: str) fails { Diagnostic } {
     e.machine_owner = .Some(owner.clone())
 }
 
-fn Elab.binary(mut e: Elab, slot: u32, n: u64) -> u32 fails { oath.core.Refusal } {
-    let term = e.k.emit(.Const(.Zero))?
-    let bits = [e.k.emit(.Global(slot))?,e.k.emit(.Global(slot+1))?]
-    let v = n
-    let size = 0u64
-    while v > 0 { v /= 2; size += 1 }
-    for i in 0..size { term = e.call(bits[(n >> (size-1-i)) & 1],term)? }
-    term
+fn Elab.binary(mut e: Elab, slot: u32, n: u64) -> u32 fails { oath.surface.Refusal } {
+    let digits = Digits { slot }
+    digits.num(mut e,n)?
+}
+
+fn Elab.literal(mut e: Elab, n: u64) -> u32 fails { oath.surface.Refusal } {
+    let digits = Digits { slot: e.digits ?? fail oath.surface.Refusal.Malformed }
+    digits.literal(mut e,n)?
 }
 
 fn numerical(name: str) -> bool {
@@ -32,20 +32,30 @@ fn numerical(name: str) -> bool {
 
 // The only backend-dependent part of the numeric tactics. Recipe indices
 // refer strictly backwards. The result carries no producer-supplied type.
-priv struct Digits { slot: u32, cache: Map<u64,u32> = Map.new(), small: Vec<u32> = [] }
+priv struct Digits {
+    slot: u32
+    bits: Vec<u32> = []
+    cache: Map<u64,u32> = Map.new()
+    small: Vec<u32> = []
+}
 
-priv fn Digits.num(mut d: Digits, mut e: Elab, n: u64) -> u32 fails { oath.core.Refusal } {
+// One application per significant bit, with the same two global slots
+// for the entire certificate. Partial results share their high prefixes.
+priv fn Digits.num(mut d: Digits, mut e: Elab, n: u64) -> u32 fails { oath.surface.Refusal } {
     if d.cache.get_cloned(n) is .Some(id) { return id }
     let result = if n == 0 { e.k.emit(.Const(.Zero))? } else {
         let a = d.num(mut e,n/2)?
-        let bit = e.k.emit(.Global(d.slot+(n%2).to_u32()))?
-        e.call(bit,a)?
+        if d.bits.len() == 0 {
+            d.bits.push(e.k.emit(.Global(d.slot))?)
+            d.bits.push(e.k.emit(.Global(d.slot+1))?)
+        }
+        e.call(d.bits[n%2],a)?
     }
     d.cache.insert(n,result)
     result
 }
 
-priv fn Digits.literal(mut d: Digits, mut e: Elab, n: u64) -> u32 fails { oath.core.Refusal } {
+priv fn Digits.literal(mut d: Digits, mut e: Elab, n: u64) -> u32 fails { oath.surface.Refusal } {
     if n > 64 { return d.num(mut e,n)? }
     if d.small.len() == 0 { d.small.push(e.k.emit(.Const(.Zero))?) }
     if d.small.len() <= n {
@@ -58,7 +68,8 @@ priv fn Digits.literal(mut d: Digits, mut e: Elab, n: u64) -> u32 fails { oath.c
     d.small[n]
 }
 
-fn Elab.lemma(mut e: Elab, name: str, args: Vec<u32>) -> u32 fails { Diagnostic, oath.core.Refusal } {
+fn Elab.lemma(mut e: Elab, name: str, args: Vec<u32>) -> u32 fails { Diagnostic, oath.surface.Refusal } {
+    if name == "Succ" { return e.builtin(.Succ,args)? }
     let key = name.clone()
     if e.machine_owner is .Some(owner) {
         for i in 0..name.len {
@@ -75,13 +86,13 @@ fn Elab.lemma(mut e: Elab, name: str, args: Vec<u32>) -> u32 fails { Diagnostic,
     t
 }
 
-fn Elab.same_nat(mut e: Elab, x: u32) -> u32 fails { oath.core.Refusal } {
+fn Elab.same_nat(mut e: Elab, x: u32) -> u32 fails { oath.surface.Refusal } {
     let nat = e.k.emit(.Const(.Nat))?
     e.builtin(.Refl,[nat,x])?
 }
 
 fn Elab.emit_recipe(mut e: Elab, d: Recipe, root: u32, inputs: Vec<u32> = []) -> Typed
-    fails { Diagnostic, oath.core.Refusal }
+    fails { Diagnostic, oath.surface.Refusal }
 {
     let term = e.recipe_term(d,root,inputs)?
     Typed { term, ty: e.k.infer(term,0)? }
@@ -90,17 +101,17 @@ fn Elab.emit_recipe(mut e: Elab, d: Recipe, root: u32, inputs: Vec<u32> = []) ->
 // Several recipes may be subterms of one derivation. Synthesize the
 // assembled term once, including all applications at their actual types.
 fn Elab.recipe_term(mut e: Elab, d: Recipe, root: u32, inputs: Vec<u32> = []) -> u32
-    fails { Diagnostic, oath.core.Refusal }
+    fails { Diagnostic, oath.surface.Refusal }
 {
     let slot = e.digits ?? fail problem(e.at,"arithmetic","expected checked binary digits")
     let digits = Digits { slot }
     let terms: Vec<u32> = []
-    let bad = oath.core.Refusal.Malformed
+    let bad = oath.surface.Refusal.Malformed
     for step in d.steps {
         let t = match step {
             .Number(n) => digits.num(mut e,n)?
             .Literal(n) => digits.literal(mut e,n)?
-            .Boolean(b) => e.k.emit(.Const(if b { oath.core.Primitive.True } else { .False }))?
+            .Boolean(b) => e.k.emit(.Const(if b { oath.surface.Primitive.True } else { .False }))?
             .Input(i) => inputs.get_cloned(i) ?? fail bad
             .Refl(i) => e.same_nat(terms.get_cloned(i.to_u64()) ?? fail bad)?
             .Use { name, args } => {
@@ -115,13 +126,13 @@ fn Elab.recipe_term(mut e: Elab, d: Recipe, root: u32, inputs: Vec<u32> = []) ->
 }
 
 fn Elab.calculate(mut e: Elab, tree: Syntax, at: Position, name: str, args: Vec<u64>) -> Typed
-    fails { Diagnostic, oath.core.Refusal }
+    fails { Diagnostic, oath.surface.Refusal }
 {
     let bad = problem(at,"arithmetic","`$name` expects two natural literals")
     if args.len() != 2 { fail move bad }
     let .Natural(a) = tree.nodes[args[0]].form else { fail move bad }
     let .Natural(b) = tree.nodes[args[1]].form else { fail move bad }
-    let d = Recipe { at, limit: oath.core.MAX_NODES }
+    let d = Recipe { at, limit: oath.surface.MAX_NODES }
     let root = d.prove(name,a,b)?
     e.emit_recipe(d,root)?
 }

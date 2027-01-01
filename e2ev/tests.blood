@@ -1,0 +1,392 @@
+namespace e2ev
+
+priv fn test_root() -> str needs { std.sys.Fs } {
+    if (try std.sys.Fs.stat("workspace.blood")).is_ok() { "." } else { ".." }
+}
+
+priv fn test_symbol(example: str) -> str {
+    match example {
+        "varint_len" => "pb_varint_len", "prime" => "prime_count_efficient",
+        "border" => "frame", "xor_order" => "xorshift_next", _ => example.clone()
+    }
+}
+
+priv fn run_producer(cmd: std.sys.Command) needs { std.sys.Process } fails { std.sys.IoError } {
+    let result = std.sys.Process.run_status(cmd)?
+    if result.status != (std.sys.Exit.Code { code: 0 }) { let _ = dbg(result); assert false }
+}
+
+priv fn test_sources(root: str, example: str, source: str, mut cmd: std.sys.Command)
+    needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed }
+{
+    let dir = "$root/$example"
+    let symbol = test_symbol(example)
+    if example is "prime" | "border" {
+        let package = "$source/../$example"
+        for item in std.sys.Fs.list(package)? {
+            let file = item.name
+            if !(file.ends_with(".proof") || file.ends_with(".blood")) { continue }
+            let text = std.sys.Fs.read_text("$package/$file")?
+            if file == "frame.blood" { text = text.replace("@oath","@oath\n@export(\"frame\")") }
+            std.sys.Fs.write_atomic("$dir/$file",std.bytes.of_str(text))?
+        }
+        if example == "prime" {
+            let ref = "$root/prime_count_reference.blood"
+            std.sys.Fs.write_atomic(ref, std.sys.Fs.read("$source/../prime_count_reference.blood")?)?
+            cmd.args = ["pin",ref,"--as","example.$symbol","--project",dir.clone(),"--witness","5"]
+        } else {
+            let manifest = "Package { name: \"tiles\", toolchain: \"0.0.29\", ffi: Ffi { symbols: [\"frame\"] } }\n"
+            std.sys.Fs.write_atomic("$dir/package.blood",std.bytes.of_str(manifest))?
+            cmd.args = ["pin","edges.blood","--as","tiles.frame","--witness","5"]
+        }
+        run_producer(cmd)?
+    } else if symbol is "is_gif" | "packed_nibble" | "exit_code" | "run_start" | "xorshift_next" {
+        let manifest = "Package { name: \"example\", toolchain: \"0.0.29\", ffi: Ffi { symbols: [\"$symbol\"] } }\n"
+        std.sys.Fs.write_atomic("$dir/package.blood",std.bytes.of_str(manifest))?
+        std.sys.Fs.write_atomic("$dir/$symbol.blood",std.sys.Fs.read("${test_root()}/e2ev/fixtures/$example.blood.txt")?)?
+        if example != "exit_code" {
+            cmd.args = ["goals",".",symbol.clone(),"--safety","--plan-out","$root/$example-plan"]
+            run_producer(cmd)?
+        }
+        return
+    } else {
+        for file in ["package.blood", "$example.blood", "reference.blood", "$example.proof", "oath.lock"] {
+            std.sys.Fs.write_atomic("$dir/$file", std.sys.Fs.read("$source/$example/$file")?)?
+        }
+    }
+    cmd.args = ["prove",".",symbol,"--budget","0","--emit-bir","--out","$root/$example.okp"]
+    run_producer(cmd)?
+}
+
+/// This producer runs only in the integration test. The checker receives
+/// two byte slices and an independently chosen symbol.
+priv fn compile_pair(root: str, example: str, ext: str) -> str
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed }
+{
+    let dir = "$root/$example"
+    let output = "$root/$example-$ext"
+    let source = std.sys.Env.var("E2EV_EXAMPLES") ?? "${test_root()}/release-examples/ecosystem"
+    std.sys.Fs.make_dir_all(dir)?
+    let exe = std.sys.Env.var("E2EV_BLOATH") ?? std.sys.Fs.resolve("${test_root()}/build/bin/bloath")?
+    let cmd = std.sys.command(exe)
+    std.sys.in_dir(mut cmd, dir)
+    let target = if ext == "so" { LINUX } else { WEB }
+    let cpu = if ext == "so" { "x86-64-v3" } else { "generic" }
+    let env: Vec<str> = ["BLOOD_DB=$root/$example-db", "BLOOD_CPU=$cpu", "BLOOD_OFFLINE=1", "TMPDIR=$root"]
+    for key in ["PATH", "HOME", "BLOOD_CACHE_DIR", "BLOOD_CC", "BLOOD_WASM_LD", "BLOOD_OBJ_CACHE"] {
+        if std.sys.Env.var(key) is .Some(value) { env.push("$key=$value") }
+    }
+    cmd.env = .Some(move env)
+    if ext == "so" { test_sources(root, example, source, mut cmd)? }
+    if example == "packed_nibble" {
+        // The producer cannot edit the adapter's call and enum extraction.
+        // Check the whole compiled export against the original Option BIR.
+        let lto = if ext == "wasm" { "thin" } else { "off" }
+        cmd.args = ["build",".","--release","--lto",lto,"--target",target.clone(),"--compare",output.clone()]
+    } else {
+        cmd.args = ["build", ".", "--release", "--translation", "--lto", "off", "--target", target.clone(),
+                    "--compare", output.clone()]
+    }
+    run_producer(cmd)?
+    if example == "packed_nibble" {
+        std.sys.Fs.write_atomic("$output/0-optimized.bir",std.sys.Fs.read("$root/$example-plan/original.bir")?)?
+    }
+    if ext == "so" && (example is "xorshift_next" | "xor_order" | "run_start") {
+        // The native replay fixture needs the compiler's inlined TLS
+        // reset. Keep it separate from the no-LTO comparison images.
+        cmd.args = ["build",".","--release","--lto","thin","--target",LINUX,"-o","$output/inlined.so"]
+        run_producer(cmd)?
+    }
+    output
+}
+
+priv fn refused(r: Receipt, expected: Stage) -> u64 {
+    if r.verdict != .REFUSED || r.stage != expected || r.reason == "" {
+        let _ = dbg(r.clone())
+        assert false
+    }
+    assert r.instructions == 0
+    1
+}
+
+priv fn replace_byte(d: [u8], at: u64, value: u8) -> Vec<u8> {
+    assert at < d.len && d[at] != value
+    let copy = d.to_vec()
+    copy[at] = value
+    copy
+}
+
+priv fn wasm_controls(bir: [u8], d: [u8], w: Wasm) -> u64 {
+    let ops = w.functions[w.entry].ops
+    let count = 0u64
+    let name = std.bytes.find(d, 0, d.len, "ilog")
+    count += refused(validate_wasm(bir, replace_byte(d, name, 120), "ilog"), .Wasm)
+    count += refused(validate_wasm(bir, replace_byte(d, 0, 1), "ilog"), .Wasm)
+    let unknown = validate_wasm(bir, replace_byte(d, ops[0].at, 255), "ilog")
+    count += refused(unknown, .Wasm)
+    assert unknown.offset == ops[0].at && unknown.opcode == 255
+    assert ops[1].code == 66 && ops[1].imm == 1 && ops[2].code == 136
+    let bit = validate_wasm(bir, replace_byte(d, ops[1].at + 1, 3), "ilog")
+    count += refused(bit, .Compare)
+    assert bit.offset == ops[1].at && bit.opcode == 66
+    let direction = validate_wasm(bir, replace_byte(d, ops[2].at, 134), "ilog")
+    count += refused(direction, .Compare)
+    assert direction.offset == ops[2].at && direction.opcode == 134
+    let trailing = d.to_vec()
+    trailing.push(0)
+    count += refused(validate_wasm(bir, trailing, "ilog"), .Wasm)
+    for i in ops {
+        if i.code == 66 && i.imm == 0x5555_5555_5555_5555 {
+            count += refused(validate_wasm(bir, replace_byte(d, i.at + 10, 2), "ilog"), .Wasm)
+            break
+        }
+    }
+    assert count == 7
+    count
+}
+
+priv fn native_controls(bir: [u8], d: [u8], x: Native) -> u64 fails { Refusal } {
+    let count = 0u64
+    let strings = section(x.image, ".dynstr")?
+    let name = std.bytes.find(d, strings.file, strings.file + strings.size, "ilog")
+    count += refused(validate_x64(bir, replace_byte(d, name, 120), "ilog"), .Elf)
+    count += refused(validate_x64(bir, replace_byte(d, 0, 0), "ilog"), .Elf)
+    let unknown = validate_x64(bir, replace_byte(d, x.ops[0].at, 0x62), "ilog")
+    count += refused(unknown, .X64)
+    assert unknown.offset == x.ops[0].at && unknown.opcode == 0x62
+    let shifted = false
+    for i in x.ops {
+        if i.kind == .Mov && i.imm == 0x5555_5555_5555_5555 {
+            let bit = validate_x64(bir, replace_byte(d, i.at + 2, 0x54), "ilog")
+            count += refused(bit, .Compare)
+            assert bit.offset == i.at && bit.opcode == d[i.at].to_u64()
+        }
+        if !shifted && i.kind == .Shr {
+            assert d[i.at + 2] == 0xe8
+            let direction = validate_x64(bir, replace_byte(d, i.at + 2, 0xe0), "ilog")
+            count += refused(direction, .Compare)
+            assert direction.offset == i.at && direction.opcode == d[i.at].to_u64()
+            shifted = true
+        }
+        if i.kind == .Call {
+            count += refused(validate_x64(bir, replace_byte(d, i.at + 1, d[i.at + 1] ^ 1), "ilog"), .X64)
+        }
+    }
+    let rela = section(x.image, ".rela.dyn")?
+    count += refused(validate_x64(bir, replace_byte(d, rela.file + 8, 255), "ilog"), .Elf)
+    let overlap = d.to_vec()
+    for i in 0..8 { overlap[rela.file + 24 + i] = d[rela.file + i] }
+    count += refused(validate_x64(bir, overlap, "ilog"), .Elf)
+    assert count == 8
+    count
+}
+
+priv fn contract_wasm_controls(bir: [u8], d: [u8], w: Wasm) -> u64 {
+    let count = 0u64
+    for i in w.functions[w.entry].ops {
+        if i.code == 86 {
+            let inverted = validate_wasm(bir, replace_byte(d, i.at, 88), "slots_of")
+            count += refused(inverted, .Compare)
+            assert inverted.offset == i.at + 1 && inverted.opcode == 13
+            count += refused(validate_wasm(bir, replace_byte(d, i.at, 85), "slots_of"), .Compare)
+        }
+        if i.code == 16 {
+            let value = w.functions[i.imm].ops[1]
+            count += refused(validate_wasm(bir, replace_byte(d, value.at + 1, 4), "slots_of"), .Compare)
+        }
+    }
+    assert count == 3
+    count
+}
+
+priv fn contract_native_controls(bir: [u8], d: [u8], x: Native) -> u64 {
+    let count = 0u64
+    for i in x.ops {
+        if i.kind == .Mov && i.imm == 0xaaaa_aaaa_aaaa_aaab {
+            count += refused(validate_x64(bir, replace_byte(d, i.at + 2, 0xaa), "slots_of"), .Compare)
+        }
+        if i.kind == .Branch && i.aux == 7 {
+            assert d[i.at + 1] == 0x87
+            let inverted = validate_x64(bir, replace_byte(d, i.at + 1, 0x86), "slots_of")
+            count += refused(inverted, .Compare)
+            assert inverted.offset == i.at
+        }
+        if i.kind == .Branch && i.aux == 4 {
+            count += refused(validate_x64(bir, replace_byte(d, i.at, 0x75), "slots_of"), .X64)
+        }
+    }
+    assert count == 3
+    count
+}
+
+@timeout(ms: 180000)
+test "validate all five ecosystem translations on both targets" provide {
+    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("e2ev")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let controls = 0u64
+    for example in ["ilog", "varint_len", "value_size", "frame_samples", "slots_of"] {
+        let symbol = if example == "varint_len" { "pb_varint_len" } else { example.clone() }
+        for ext in ["so", "wasm"] {
+            let dir = compile_pair(temp.path(), example, ext)?
+            let bir = std.sys.Fs.read("$dir/0-optimized.bir")?
+            let s = decode_bir(bir)?
+            assert s.symbol == symbol
+            assert s.platform == (if ext == "so" { LINUX } else { WEB })
+            assert s.output == 64
+            assert s.input == (if example == "frame_samples" { 8 } else { 64 })
+            if ext == "so" {
+                let path = "${temp.path()}/$example"
+                let baseline = decode_bir(std.sys.Fs.read("$path.ref.bir")?)?
+                let host = decode_bir(std.sys.Fs.read("$path.bir")?)?
+                let statements = std.sys.Fs.read("$path.oks")?
+                let proof = std.sys.Fs.read("$path.okp")?
+                let hi = if example == "slots_of" { 3458764513820540928u64 } else { mask(s.input) }
+                check_runs(baseline,host,0,hi,statements,proof)?
+                if example == "varint_len" {
+                    // Same ABI and a valid proof, with a different subject.
+                    let other = decode_bir(std.sys.Fs.read("${temp.path()}/ilog.bir")?)?
+                    assert (try check_runs(baseline,other,0,hi,statements,proof)).is_err()
+                    assert (try check_runs(baseline,host,1,hi,statements,proof)).is_err()
+                }
+            }
+            let artifact = std.sys.Fs.read("$dir/optimized.$ext")?
+            let route = if ext == "wasm" { Route.Wasm32 } else { Route.X86_64 }
+            let receipt = validate(bir, artifact, symbol, route)
+            if receipt.verdict != .VALIDATED { let _ = dbg(receipt); assert false }
+            assert receipt.stage == .Compare && receipt.route == route
+            differential_pair(temp.path(),example,ext,bir,artifact)?
+            controls += refused(validate(bir[..bir.len() - 1], artifact, symbol, route), .Bir)
+            controls += refused(validate(bir, artifact, "wrong_name", route), .Bir)
+            controls += refused(validate(bir, artifact[..artifact.len() - 1], symbol, route),
+                if route == .Wasm32 { .Wasm } else { .Elf })
+            if ext == "wasm" {
+                let w = decode_wasm(artifact, symbol)?
+                assert receipt.instructions > 0 && receipt.instructions == w.functions[w.entry].ops.len()
+                if example == "ilog" { controls += wasm_controls(bir, artifact, w) }
+                if example == "slots_of" { controls += contract_wasm_controls(bir, artifact, w) }
+            } else {
+                let machine = decode_x64(artifact, symbol)?
+                assert machine.ops.len() > 0 && machine.image.relocations.len() > 0
+                assert receipt.instructions == machine.ops.len()
+                if example == "ilog" {
+                    controls += native_controls(bir, artifact, machine)?
+                    // The pinned EC_ILOG reference has a genuine backedge.
+                    // Check each feasible exit against the straight-line rewrite.
+                    let reference = decode_bir(std.sys.Fs.read(temp.join("ilog.ref.bir"))?)?
+                    let g = new_dag()
+                    let loop_result = source_meaning(mut g, reference)?
+                    let direct = source_meaning(mut g, s)?
+                    assert loop_result.edges.len() == 65 && loop_result.returned == 1
+                    assert loop_result.value.bits == direct.value.bits
+                }
+                if example == "slots_of" { controls += contract_native_controls(bir, artifact, machine) }
+                if example == "varint_len" {
+                    let other = std.sys.Fs.read(temp.join("ilog-so/optimized.so"))?
+                    controls += refused(validate_x64(bir, other, symbol), .Elf)
+                }
+            }
+        }
+    }
+    assert controls == 52
+}
+
+// Each edit addresses a decoded operand in a freshly compiled export.
+// In particular the length, version offsets and option tag are changed
+// without breaking the container or invalidating the instruction stream.
+priv fn additional_controls(bir: [u8], d: [u8], symbol: str, route: Route) -> u64 fails { Refusal } {
+    let edits: Vec<(u64,u64,u8)> = []
+    let offsets: Vec<u64> = []
+    if route == .X86_64 {
+        let x = decode_x64(d, symbol)?
+        for i in x.ops { offsets.push(i.at) }
+        edits = match symbol {
+            "prime_count_efficient" => [(44,1,0x83),(76,3,1),(79,0,0x73),(107,0,0x72),(103,4,d[offsets[103]+4]^1)],
+            "frame" => [(39,0,0x71),(41,0,0x71),(44,0,0x71),(46,0,0x71)],
+            "is_gif" => [(50,3,5),(50,3,7),(51,0,0x72),(64,3,5),(69,2,4)],
+            "exit_code" => [(41,3,8),(47,3,16)],
+            "packed_nibble" => [(71,2,0x44),(74,2,0x44),(83,1,0x45)],
+            _ => []
+        }
+    } else {
+        let w = decode_wasm(d, symbol)?
+        for i in w.functions[w.entry].ops { offsets.push(i.at) }
+        edits = match symbol {
+            "prime_count_efficient" => [(8,0,79),(110,0,84),(119,0,84),(115,1,1),(104,2,1)],
+            "frame" => [(14,0,84),(34,0,81),(52,0,81),(63,0,70)],
+            "is_gif" => [(24,1,5),(24,1,7),(25,0,75),(55,1,5),(63,1,4),(60,2,1)],
+            "exit_code" => [(8,2,8),(21,2,16)],
+            "packed_nibble" => [(169,0,82),(168,1,0)],
+            _ => []
+        }
+    }
+    let count = 0u64
+    for (pc,delta,value) in edits {
+        let changed = replace_byte(d, offsets[pc]+delta, value)
+        count += refused(validate(bir, changed, symbol, route), .Compare)
+    }
+    if symbol == "is_gif" {
+        let native = route == .X86_64
+        let length = if native { offsets[50]+3 } else { offsets[24]+1 }
+        let fourth = if native { offsets[64]+3 } else { offsets[55]+1 }
+        let fifth = if native { offsets[69]+2 } else { offsets[63]+1 }
+        assert d[length] == 6 && d[fourth] == 4 && d[fifth] == 5
+        let swapped = replace_byte(d,fourth,5)
+        swapped[fifth] = 4
+        count += refused(validate(bir,swapped,symbol,route),.Compare)
+        let unchecked = validate(bir,replace_byte(d,length,0),symbol,route)
+        assert unchecked.reason == "unguarded byte read"
+        count += refused(unchecked,.Compare)
+        if !native {
+            let export = std.bytes.find(d,0,d.len,"memory")
+            count += refused(validate_wasm(bir,replace_byte(d,export,77),symbol),.Compare)
+        }
+    }
+    if symbol == "packed_nibble" {
+        let subject = decode_bir(bir)?
+        for b in subject.blocks {
+            for i in b.rows {
+                if i.op == 28 && i.tag == 0 {
+                    // None must have arity zero. A payload read is illegal
+                    // even if an enclosing select later discards the byte.
+                    count += refused(validate(replace_byte(bir, i.at+4, 1), d, symbol, route), .Bir)
+                    return count
+                }
+            }
+        }
+        assert false
+    }
+    if symbol == "prime_count_efficient" {
+        let subject = decode_bir(bir)?
+        for block in [6u64,13] {
+            let i = subject.blocks[block].rows[3]
+            assert i.op == 5 && i.tag == 24
+            count += refused(validate(replace_byte(bir, i.at+3, 23), d, symbol, route), .Source)
+        }
+    }
+    count
+}
+
+@timeout(ms: 240000)
+test "rebuild and validate the packed sieve, signed frame, views, option and record on both targets" provide {
+    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess
+} {
+    let temp = std.r#test.TempDir.with_prefix("e2ev-shapes")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let count = 0u64
+    for example in ["prime","border","is_gif","packed_nibble","exit_code"] {
+        let symbol = test_symbol(example)
+        for ext in ["so","wasm"] {
+            let route = if ext == "wasm" { Route.Wasm32 } else { Route.X86_64 }
+            let dir = compile_pair(temp.path(),example,ext)?
+            let bir = std.sys.Fs.read("$dir/0-optimized.bir")?
+            let d = std.sys.Fs.read("$dir/optimized.$ext")?
+            let r = validate(bir,d,symbol,route)
+            if r.verdict != .VALIDATED { let _ = dbg(r); assert false }
+            differential_pair(temp.path(),example,ext,bir,d)?
+            count += additional_controls(bir,d,symbol,route)?
+        }
+    }
+    assert count == 49
+}

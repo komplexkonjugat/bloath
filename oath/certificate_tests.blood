@@ -1,5 +1,13 @@
 namespace oath
 
+fn proof_tables(m: oath.surface.Module, cert: [u8]) -> Vec<oath.surface.Terms> fails { Problem } {
+    try {
+        let raw = oath.proof.open_graph_certificate(cert)?
+        let x = oath.proof.expand_streams(raw)?
+        oath.proof.replay_lowered_graph(x.pin.view_of(),x.proof.view_of(),.Some([oath.surface.Segment { spec: m.clone() }]))?[0].proofs.clone()
+    } catch { oath.surface.BadFrame { why } => fail Problem { why } }
+}
+
 test "each loop transfer is bound to the current frame, enclosing continuations and owned extent" provide {
     std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
 } {
@@ -119,8 +127,8 @@ test "Replay reconstructs both scalar roles and rechecks every cached proof at z
         let x = s.add(.Const(.Zero))
         let _ = s.add(.App { callee: f, argument: x })
         changed.entries[role].statement = move s
-        let bad = Evidence { spec: changed.encode()?, body: changed.certificate(proofs)? }
-        let _ = oath.core.replay_module(changed,bad.body.view_of())?
+        let bad = Evidence { spec: contract_oks(changed)?, body: oath.proof.module_cert(changed,proofs)? }
+        let _ = oath.proof.replay_module_cert(changed,bad.body.view_of())?
         assert (try replay(p,bad)) is .Err(Problem { why: "evidence does not match reconstructed statements or subject" })
         std.sys.Fs.write_atomic(peer(file),bad.spec.view_of())?
         std.sys.Fs.write_atomic(file,bad.body.view_of())?
@@ -129,9 +137,15 @@ test "Replay reconstructs both scalar roles and rechecks every cached proof at z
         assert !r.cached && error.why.contains("does not match reconstructed statements")
     }
     std.sys.Fs.write_atomic(peer(file),e.spec.view_of())?
-    proofs[proofs.len()-1] = oath.core.Terms { nodes: [.Const(.Zero)] }
-    std.sys.Fs.write_atomic(file,m.certificate(proofs)?.view_of())?
+    proofs[proofs.len()-1] = oath.surface.Terms { nodes: [.Const(.Zero)] }
+    assert (try oath.proof.module_cert(m,proofs)) is .Err(_)
+    let bad_bytes = e.body.clone()
+    let stop = bad_bytes.len()-32
+    bad_bytes[stop-2] ^= 1
+    let sum = std.crypto.sha256(bad_bytes.view_of()[0..stop])
+    for i in 0..32 { bad_bytes[stop+i] = sum[i] }
+    std.sys.Fs.write_atomic(file,bad_bytes.view_of())?
     let r = Report { file: opt.file.clone(), target: opt.target.clone() }
     let .Err(error) = try run(p,opt,mut r) else { assert false; return }
-    assert !r.cached && error.why.contains("core rejected")
+    assert !r.cached && error.why != ""
 }

@@ -131,7 +131,10 @@ private theorem failure {s : Store} (row : step p l s = some (.advance u g,o))
     | literal =>
       obtain ⟨_,_,eq⟩ := Option.bind_eq_some_iff.mp run
       split at eq <;> cases eq; contradiction
-    | copy | invert | branch | ret =>
+    | ret =>
+      rw [applyOp] at run
+      split at run <;> obtain ⟨_,_,eq⟩ := Option.bind_eq_some_iff.mp run <;> cases eq
+    | copy | invert | branch =>
       obtain ⟨_,_,eq⟩ := Option.bind_eq_some_iff.mp run
       cases eq <;> contradiction
     | _ => cases run <;> contradiction

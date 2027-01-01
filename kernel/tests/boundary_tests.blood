@@ -1,0 +1,151 @@
+namespace oath_kernel
+
+fn read_object(bytes: Vec<u8>) -> ByteObject {
+    ByteObject { id: 8, generation: 3, ticket: 5, live: true, bytes: bytes.clone() }
+}
+
+fn view_of_bytes(obj: ByteObject) -> ByteView {
+    ByteView { origin: obj.id, generation: obj.generation, ticket: obj.ticket, start: 0, len: obj.bytes.len() }
+}
+
+test "LoadLe and LoadBe preserve the read ticket, extent and origin" {
+    let o = read_object([9,1,2])
+    let v = view_of_bytes(o)
+    v.start = 1
+    v.len = 2
+    assert v.load_pair(o,0,.Little) == .Some(513)
+    assert v.load_pair(o,0,.Big) == .Some(258)
+    assert v.load_pair(o,0,.Big,2).is_none()
+    assert v.load_pair(o,1,.Little).is_none()
+    assert v.load_pair(o,18446744073709551615,.Little).is_none()
+    let suffix = v.remaining(o,0,2,1) ?? fail std.Malformed { at: 0 }
+    assert suffix.len == 1 && suffix.read_at(o,0) == v.read_at(o,1)
+    assert suffix.read_at(o,1).is_none()
+    assert v.remaining(o,2,0,0).is_some() && v.remaining(o,3,0,0).is_none()
+    assert v.remaining(o,0,2,3).is_none() && v.remaining(o,18446744073709551615,0,0).is_none()
+    for i in 0..7 {
+        let w = v
+        match i {
+            0 => w.generation += 1
+            1 => w.origin += 1
+            2 => w.ticket += 1
+            3 => w.stride = 4
+            4 => w.len = 3
+            5 => w.start = 18446744073709551615
+            _ => w.len = 0
+        }
+        assert w.read_at(o,0).is_none()
+    }
+    o.live = false
+    assert v.read_at(o,0).is_none()
+    assert suffix.read_at(o,0).is_none()
+}
+
+test "The packed nibble boundary retains only the active payload and the committed exit" {
+    let b = Boundary { inputs: [.U8,.U8], result: .OptionByte }
+    let x = Committed { exit: .Normal([1,9]) }
+    assert b.bind("packed_nibble",[48,57],[251],[.U8(57),.U8(251)],x,x).is_some()
+    assert b.capture([.U16(57),.U8(251)]).is_none() && b.capture([.U8(57)]).is_none()
+    assert decode_option_byte([0]) == .Some(.None)
+    assert active_byte([0]).is_none() && active_byte([1,9]) == .Some(9)
+    let malformed: Vec<Vec<u8>> = [[],[0,9],[1],[2,9],[1,9,0]]
+    for v in malformed {
+        let y = Committed { exit: .Normal(v.clone()) }
+        assert !b.equivalent(y,y)
+    }
+    let t = Committed { exit: .Trap { kind: 1, site: 2 } }
+    let f = Committed { exit: .Fail([9]) }
+    assert !b.equivalent(t,t) && !b.equivalent(f,f)
+    b.may_fail = true
+    assert b.equivalent(f,f)
+    let changed = f.clone()
+    changed.rights.push(3)
+    assert !b.equivalent(f,changed)
+    changed = f.clone()
+    changed.state.push(1)
+    assert !b.equivalent(f,changed)
+    changed = f.clone()
+    changed.events.push(8)
+    assert !b.equivalent(f,changed)
+}
+
+test "Admission preserves live byte origins and every nominal Report field" {
+    let b = Boundary { inputs: [.Bytes], result: .Bool }
+    let o = read_object([])
+    let v = view_of_bytes(o)
+    let base = b.capture([.Bytes(o.clone(),v)]) ?? fail std.Malformed { at: 1 }
+    v.ticket += 1
+    assert b.capture([.Bytes(o.clone(),v)]).is_none()
+    o.ticket = v.ticket
+    let fresh = b.capture([.Bytes(move o,v)]) ?? fail std.Malformed { at: 2 }
+    assert base != fresh
+    let r = report_record(0,1,0)
+    let schema = Boundary { inputs: [.Report,.Bool], result: .U8 }
+    let first = schema.capture([.Report(r.clone()),.Bool(true)]) ?? fail std.Malformed { at: 3 }
+    r.fields[8] = .Checks([[1],[1]])
+    let other = schema.capture([.Report(r.clone()),.Bool(true)]) ?? fail std.Malformed { at: 4 }
+    assert first != other
+    r.nominal = "other.Report"
+    assert schema.capture([.Report(move r),.Bool(true)]).is_none()
+}
+
+fn report_record(p: u64, w: u64, e: u64) -> ReadRecord {
+    ReadRecord { nominal: "checks.Report",
+        fields: [.Text("sample.org"),.Text("resolver"),.Flag(false),.Count(p),.Count(w),.Count(e),
+                 .Check([1]),.Check([0]),.Checks([[1],[0]])] }
+}
+
+test "Report reconstruction needs one base and one fact for each changed field" {
+    let r = report_record(1,2,3)
+    let a: Vec<Change> = [Change { field: 3, value: .Count(4) },Change { field: 5, value: .Count(8) }]
+    assert frame_facts(r,[],[]) == .Some([.Base])
+    assert frame_facts(r,a,a) == .Some([.Base,.Changed(3),.Changed(5)])
+    let b = a.clone()
+    b[1].value = .Count(7)
+    assert frame_facts(r,a,b).is_none()
+    b[1].field = 3
+    assert frame_facts(r,b,b).is_none()
+    a[1].field = 8
+    assert frame_facts(r,a,a).is_none()
+}
+
+// Project two count fields, then extend the already proved equalities.
+// The untouched Report tail is an arbitrary value in variable 2.
+fn framed_report(bad: bool) -> Option<Streams> {
+    let r = report_record(1,2,3)
+    let a: Vec<Change> = [Change { field: 3, value: .Count(4) },Change { field: 5, value: .Count(8) }]
+    let keys = frame_facts(r,a,a) ?? return .None
+    let ports: Vec<FieldPort> = [FieldPort { field: 3, lhs: 6, rhs: 1, fact: 0 },
+                                 FieldPort { field: 5, lhs: 8, rhs: 2, fact: 1 }]
+    let ext = frame_extension(4,3,10,2,keys,ports) ?? return .None
+    if ext.nodes.len() != 7 || ext.facts.len() != 3 { return .None }
+    let nodes: Vec<Descriptor> = []
+    let rows: Vec<WireRow> = [WireRow { op: 0 },WireRow { op: 1 },WireRow { op: 1, a: 1 },
+        WireRow { op: 1, a: 2 },WireRow { op: 7 },WireRow { op: 2, a: 1, b: 2 },
+        WireRow { op: 3, a: 5 },WireRow { op: 9, a: 6, b: 1 },
+        WireRow { op: 4, a: 5 },WireRow { op: 9, a: 8, b: 2 }]
+    for row in rows { nodes.push(Descriptor { row }) }
+    nodes.append_move(move ext.nodes)
+    let f = PublicFrame { nodes: move nodes, domain: 4, observation: 16, subject: 0 }
+    let s = Slice.Report.bind_slice() ?? return .None
+    s.linked.push(std.bytes.of_str("Report;frame(3,5)"))
+    let j = encode_job(s,[PublicModule { frames: [move f] }]) ?? return .None
+    let log: Vec<WireRow> = [WireRow { op: 38, a: 4, b: 7 },WireRow { op: 38, a: 4, b: 9 }]
+    log.append_move(move ext.facts)
+    log.push(WireRow { op: 31, a: 4 })
+    if bad { log[4].c = 1 }
+    let proof = encode_payloads([move log]) ?? return .None
+    .Some(Streams { pin: move j.consumer_pin, proof: move proof })
+}
+
+test "Report frame replays one base equality plus two fork congruences" {
+    let x = framed_report(false) ?? fail std.Malformed { at: 0 }
+    let y = framed_report(true) ?? fail std.Malformed { at: 1 }
+    assert check_graph(WORK_CAP,x.pin.view_of(),x.proof.view_of()) == .Accepted([])
+    assert check_graph(WORK_CAP,y.pin.view_of(),y.proof.view_of()) == .Refused
+    let none = frame_extension(4,3,10,0,[.Base],[]) ?? fail std.Malformed { at: 2 }
+    assert none.facts.len() == 1 && none.facts[0].op == 36
+    let ports: Vec<FieldPort> = [FieldPort { field: 5, lhs: 8, rhs: 2, fact: 1 }]
+    assert frame_extension(4,3,10,2,[.Base,.Changed(3)],ports).is_none()
+    assert frame_extension(4,3,10,1,[.Base,.Changed(5)],ports).is_none()
+}

@@ -1,31 +1,65 @@
 namespace oath.math
 
-pub const CHECKER: str = "oath.core"
-pub const FORMAT: str = "OCS1/OCP1"
+pub const CHECKER: str = "oath_kernel"
+pub const FORMAT: str = "OKC1/D"
 
-pub const HELP: str = "Dependent proofs:\n  bloath proof check FILE.proof [--json]\n  bloath proof goals FILE.proof [--json]\n  bloath proof certify FILE.proof --out FILE.ocp [--json]\n  bloath proof export FILE.proof --out FILE.ocs [--json]\n  bloath proof replay FILE.proof|FILE.ocs FILE.ocp [--json]\n  bloath proof bench FILE.proof [--json]\nAdd --dag to any proof command for modular imports (.ogs statements, .ogp evidence).\nImports use fixed consumer bindings, then siblings, then the installed math directory.\nWith --dag and `import normalize`, use by_word or by_word(width) for closed unsigned arithmetic,\nby_finite for bounded natural intervals, and by_lanes or by_lanes(low,high) for packed fields.\nFor symbolic equalities use by_bv with `import suffix` for shift-OR chains to saturate,\n`import reduction` for packed weights and shift-add reductions to pack or bit_count,\nor `import mersenne` for masked products to digit_sum modulo 2^k-1 or bit_count.\nUse decimal or 0x literals. Supply by_bv(h) for an explicit input bound h: Fits(width,input).\nAdd --costs for per-declaration fuel, conversion, nodes and remaining budgets.\nReplay checks evidence against separate statements. Source theorem bodies are ignored during replay.\nExit: 0 checked, 1 rejected or incomplete, 2 invalid usage or file error.\n"
+pub const HELP: str = "Dependent proofs:
+  bloath proof check FILE.proof [--codec fixed|c|d] [--json]
+  bloath proof bench FILE.proof [--codec fixed|c|d] [--json]
+  bloath proof goals FILE.proof [--json]
+  bloath proof export FILE.proof --out FILE.pin|FILE.oks [--codec fixed|c|d] [--json]
+  bloath proof certify FILE.proof --out FILE.okp [--codec fixed|c|d] [--json]
+  bloath proof replay FILE.proof|FILE.pin|FILE.oks FILE.okp [--codec fixed|c|d] [--json]
+The exported pin includes the proposed terms. The .okp file carries the pin, proof rows and checksum.
+For raw detached rows, certify to FILE.payload and replay against FILE.pin in the same codec.
+--proof-graph is the default and only proof format (checked by the 620-line oath_kernel).
+Choose --codec fixed (default), c or d when writing.
+Imports use fixed consumer bindings, then siblings, then the installed math directory.
+With `import normalize`, use by_word or by_word(width) for closed unsigned arithmetic,
+by_finite for bounded natural intervals, and by_lanes or by_lanes(low,high) for packed fields.
+For symbolic equalities use by_bv with `import suffix` for shift-OR chains to saturate,
+`import reduction` for packed weights and shift-add reductions to pack or bit_count,
+or `import mersenne` for masked products to digit_sum modulo 2^k-1 or bit_count.
+Use decimal or 0x literals. Supply by_bv(h) for an explicit input bound h: Fits(width,input).
+Replay checks evidence against separate statements. Source theorem bodies are ignored during replay.
+Exit: 0 checked, 1 rejected or incomplete, 2 invalid usage or file error.\n"
 
 struct Request {
     action: str
     file: str
     path: str = ""
     json: bool = false
-    dag: bool = false
-    costs: bool = false
+    proof_graph: bool = true
+    codec: str = ""
 }
 
-priv fn request(raw: Vec<str>) -> Option<Request> {
-    let args = [arg.clone() for arg in raw if arg != "--dag" && arg != "--costs"]
-    let dag = raw.contains("--dag")
-    let costs = raw.contains("--costs")
-    if raw.len() != args.len()+(if dag { 1u64 } else { 0u64 })+(if costs { 1u64 } else { 0u64 }) { return .None }
+fn request(raw: Vec<str>) -> Option<Request> {
+    let args: Vec<str> = []
+    let r = Request { action: "", file: "" }
+    let seen_proof_graph = false
+    let i = 0u64
+    while i < raw.len() {
+        let arg = raw[i]
+        i += 1
+        match arg {
+            "--proof-graph" => { if seen_proof_graph { return .None }; seen_proof_graph = true }
+            "--codec" => {
+                if r.codec != "" || i == raw.len() { return .None }
+                r.codec = raw[i].clone()
+                if !(r.codec is "fixed" | "c" | "d") { return .None }
+                i += 1
+            }
+            _ => args.push(arg.clone())
+        }
+    }
     if args.len() < 3 || args[0] != "proof" { return .None }
-    let r = Request { action: args[1].clone(), file: args[2].clone(), dag, costs }
+    r.action = args[1].clone()
+    r.file = args[2].clone()
     if r.file == "" || r.file.starts_with("--") { return .None }
     let n = args.len()
     if args[n - 1] == "--json" { r.json = true; n -= 1 }
     match r.action {
-        "check" | "goals" | "bench" => if n != 3 { return .None }
+        "check" | "bench" | "goals" => if n != 3 { return .None }
         "replay" => {
             if n != 4 { return .None }
             r.path = args[3].clone()
@@ -40,133 +74,6 @@ priv fn request(raw: Vec<str>) -> Option<Request> {
     .Some(move r)
 }
 
-@derive(std.Json)
-struct Measurement {
-    elaborate_ns: u64
-    check_ns: u64
-    encode_ns: u64
-    replay_ns: u64
-    module_nodes: u64
-    elaborate_fuel: u64
-    check_fuel: u64
-    replay_fuel: u64
-    elaborate_peak_nodes: u64
-    check_peak_nodes: u64
-    replay_peak_nodes: u64
-    heap_bytes: u64
-    peak_rss_bytes: Option<u64>
-}
-
-@derive(std.Json)
-struct Summary {
-    verdict: str = "REJECTED"
-    file: str
-    action: str
-    checker: str = CHECKER
-    evidence_format: str = FORMAT
-    declarations: u64 = 0
-    theorems: Vec<str> = []
-    axioms: Vec<str> = []
-    subject: str = ""
-    certificate_bytes: u64 = 0
-    statements_bytes: u64 = 0
-    diagnostic: Option<oath.proof.Diagnostic> = .None
-    benchmark: Option<Measurement> = .None
-    graph: Option<GraphReport> = .None
-    @std.Json(omit_empty: true)
-    costs: Option<oath.proof.Costs> = .None
-}
-
-priv fn Summary.show(r: Summary) -> str {
-    if r.diagnostic is .Some(d) { return "REJECTED  ${d.describe()}\n" }
-    let out = "${r.verdict}  ${r.file}  (${r.declarations} declarations, ${r.theorems.len()} theorems, 0 axioms)\n"
-    if r.action == "goals" { out = "${out}  no open goals\n" }
-    if r.action == "replay" { out = "${out}  checked certificate against statements only\n" }
-    if r.certificate_bytes > 0 { out = "${out}  evidence  ${r.certificate_bytes} bytes\n" }
-    if r.graph is .Some(g) {
-        out = "${out}  ${g.modules} modules, ${g.edges} imports, depth ${g.depth}; ${g.nodes} nodes, peak ${g.peak_nodes}\n"
-        out = "${out}  ${g.fuel} fuel including ${g.conversion_fuel} conversion; root ${g.root}\n"
-    }
-    if r.benchmark is .Some(b) {
-        out = "${out}  elaboration ${b.elaborate_ns} ns; check ${b.check_ns} ns; encode ${b.encode_ns} ns; replay ${b.replay_ns} ns\n"
-        out = "${out}  ${b.module_nodes} nodes; statements ${r.statements_bytes} bytes; cumulative heap ${b.heap_bytes} bytes\n"
-        out = "${out}  fuel (elaborate/check/replay) ${b.elaborate_fuel}/${b.check_fuel}/${b.replay_fuel}\n"
-        out = "${out}  peak arena nodes (elaborate/check/replay) ${b.elaborate_peak_nodes}/${b.check_peak_nodes}/${b.replay_peak_nodes}\n"
-        if b.peak_rss_bytes is .Some(rss) { out = "${out}  peak RSS $rss bytes\n" }
-    }
-    if r.costs is .Some(c) { out = "$out${c.render()}" }
-    out
-}
-
-priv fn execute(r: Request, mut sources: Sources, mut result: Summary) needs { std.sys.Fs }
-    fails { oath.proof.Diagnostic, oath.core.BadFrame }
-{
-    if r.action == "replay" {
-        if !r.dag && r.file.ends_with(".ogs") { fail failure(r.file,"use --dag to replay graph statements") }
-        if r.dag && r.file.ends_with(".ocs") { fail failure(r.file,"omit --dag to replay standalone statements") }
-    }
-    if r.dag { return execute_graph(r,mut sources,mut result)? }
-    let raw = r.action == "replay" && r.file.ends_with(".ocs")
-    if !raw { sources.load(r.file)? }
-    let heap = std.perf.heap_bytes()
-    let start = std.perf.now_ns()
-    let c = if raw {
-        let bytes = read(r.file, oath.core.MAX_FRAME)?
-        oath.proof.Candidate { statements: oath.core.decode_module(bytes.view_of())? }
-    } else if r.action == "replay" { oath.proof.statement_sources(sources.texts,r.costs)? }
-    else { oath.proof.elaborate_sources(sources.texts,r.costs)? }
-    let elaborated = std.perf.now_ns()
-    let output: Vec<u8> = []
-    let used = if r.action == "replay" {
-        let bytes = read(r.path, oath.core.MAX_FRAME)?
-        let replay = c.replay_cost(bytes.view_of())?
-        if r.costs { c.proofs = oath.core.decode_proofs(c.statements,bytes.view_of())? }
-        result.certificate_bytes = bytes.view_of().len
-        replay
-    } else if r.action != "bench" {
-        // Check the actual certificate even for in-memory checks and
-        // statement exports. Only certify persists the proof stream.
-        let (bytes,usage) = c.certify_cost()?
-        if r.action == "certify" {
-            result.certificate_bytes = bytes.len()
-            output = move bytes
-        }
-        usage
-    } else {
-        let cost = c.check_cost()?
-        let checked = std.perf.now_ns()
-        let bytes = c.statements.certificate(c.proofs)?
-        let encoded = std.perf.now_ns()
-        let replay = c.replay_cost(bytes.view_of())?
-        let replayed = std.perf.now_ns()
-        result.certificate_bytes = bytes.len()
-        result.benchmark = .Some(Measurement {
-            elaborate_ns: elaborated - start, check_ns: checked - elaborated
-            encode_ns: encoded - checked, replay_ns: replayed - encoded, module_nodes: c.nodes
-            elaborate_fuel: c.elaboration.fuel, check_fuel: cost.fuel, replay_fuel: replay.fuel
-            elaborate_peak_nodes: c.elaboration.peak_nodes, check_peak_nodes: cost.peak_nodes, replay_peak_nodes: replay.peak_nodes
-            heap_bytes: std.perf.heap_bytes() - heap, peak_rss_bytes: std.perf.peak_rss_bytes()
-        })
-        replay
-    }
-    if r.costs {
-        let detail = oath.proof.Costs { checking: oath.proof.module_costs(c.statements,c.proofs,used)? }
-        if !raw {
-            let phase = if r.action == "replay" { "statements" } else { "source" }
-            detail.elaboration.push(oath.proof.ModuleCost.single(move c.profile,phase))
-        }
-        result.costs = .Some(move detail)
-    }
-    let spec = c.statements.encode()?
-    if r.action == "certify" { sources.write(r.path, ".ocp", output.view_of())? }
-    if r.action == "export" { sources.write(r.path, ".ocs", spec.view_of())? }
-    result.statements_bytes = spec.len()
-    result.subject = std.enc.hex_str(std.crypto.sha256(spec.view_of()))
-    result.declarations = c.statements.entries.len()
-    result.theorems = [d.name.clone() for d in c.statements.entries if d.definition is .None]
-    result.verdict = verdict(r.action)
-}
-
 fn verdict(action: str) -> str {
     match action {
         "replay" => "REPLAYED"
@@ -174,6 +81,16 @@ fn verdict(action: str) -> str {
         "export" => "EXPORTED"
         _ => "CHECKED"
     }
+}
+
+@derive(std.Json)
+priv struct Rejected {
+    verdict: str = "REJECTED"
+    file: str
+    action: str
+    checker: str = CHECKER
+    evidence_format: str = FORMAT
+    diagnostic: oath.proof.Diagnostic
 }
 
 pub fn command(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
@@ -188,10 +105,10 @@ pub fn command(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
         return 2
     }
     let sources = Sources {}
-    let report = Summary { file: r.file.clone(), action: r.action.clone() }
-    if r.dag { report.evidence_format = "OGS1/OGP1" }
+    let receipt: Option<GraphCertReport> = .None
+    let diag: Option<oath.proof.Diagnostic> = .None
     let code = try {
-        execute(r, mut sources, mut report)?
+        receipt = .Some(execute_graph_cert(r,mut sources)?)
         0u8
     } catch {
         oath.proof.Diagnostic { at, file, code, message, declaration, expected, inferred, assumptions, conversion_site, budget } => {
@@ -200,15 +117,22 @@ pub fn command(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
             else if d.code != "evidence" { sources.locate(mut d) }
             if d.file == "" { d.file = r.file.clone() }
             let status = if d.code == "input" { 2u8 } else { 1u8 }
-            report.diagnostic = .Some(move d)
+            diag = .Some(move d)
             status
         }
-        oath.core.BadFrame { why } => {
-            report.diagnostic = .Some(failure(r.file, why))
+        oath.surface.BadFrame { why } => {
+            let file = if r.action == "replay" { r.path.clone() } else { r.file.clone() }
+            diag = .Some(oath.proof.Diagnostic { file, code: "evidence", at: oath.proof.Position {}, message: why })
             1u8
         }
     }
-    let text = if r.json { "${std.json.encode(report)}\n" } else { report.show() }
+    let text = if receipt is .Some(g) {
+        if r.json { "${std.json.encode(g)}\n" } else { g.show() }
+    } else if diag is .Some(d) {
+        if r.json {
+            "${std.json.encode(Rejected { file: r.file.clone(), action: r.action.clone(), diagnostic: move d })}\n"
+        } else { "REJECTED  ${d.describe()}\n" }
+    } else { return 2 }
     std.sys.Stdio.write_out(text) ?? return 2
     code
 }

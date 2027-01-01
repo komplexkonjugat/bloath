@@ -1,0 +1,121 @@
+namespace oath_kernel
+
+@derive(Copy)
+pub enum Transport { Fixed, C, D }
+
+// Work backwards from the public sequent. Only missing component
+// equations go into the private expression suffix.
+priv struct Emitter {
+    nodes: Vec<WireRow> = []
+    grants: Vec<Permit> = []
+    equations: Map<u32,u16> = Map.new()
+    facts: Vec<WireRow> = []
+    proved: Map<u32,u16> = Map.new()
+}
+
+priv fn addresses(a: u16, b: u16) -> u32 { (a.to_u32() << 16) | b.to_u32() }
+
+priv fn Emitter.room(s: Emitter) -> bool {
+    // Include the public request and the private conclusion.
+    s.nodes.len() + s.grants.len() + s.facts.len() + 2 < CAP
+}
+
+priv fn Emitter.equation(mut s: Emitter, a: u16, b: u16) -> Option<u16> {
+    let key = addresses(a,b)
+    if s.equations.get_cloned(key) is .Some(i) { return .Some(i) }
+    if !s.room() { return .None }
+    let i = s.nodes.len().to_u16()
+    s.nodes.push(WireRow { op: 9, a, b })
+    s.equations.insert(key,i)
+    .Some(i)
+}
+
+// Public descriptors were validated in encode_job. Children have smaller
+// addresses; private equations can refer only to those same public values.
+priv fn Emitter.derive(mut s: Emitter, a: u16, b: u16, depth: u64) -> Option<u16> {
+    let key = addresses(a,b)
+    if s.proved.get_cloned(key) is .Some(i) { return .Some(i) }
+    if depth > 128 || !s.room() { return .None }
+    let pre = s.nodes[a.to_u64()]
+    let goal = s.nodes[b.to_u64()]
+    let row = if pre.op == 11 {
+        // Prove the same postcondition in both arms of a disjoint or
+        // overlapping interval cover. Neither branch may be discarded.
+        let c = s.derive(pre.a,b,depth+1) ?? return .None
+        let d = s.derive(pre.b,b,depth+1) ?? return .None
+        WireRow { op: 66, a, b, c, d }
+    } else if pre.op == 10 && (pre.a == b || pre.b == b) {
+        WireRow { op: 39, a, b }
+    } else if pre.op == 7 && s.grants.any(|g| g.statement == b) {
+        // Slots are local. Graph replay resolves imports and propagates
+        // any external leaf; this rule never discharges a provider law.
+        let i = 0u64
+        while s.grants[i].statement != b { i += 1 }
+        WireRow { op: 32, a, b, e: i.to_u16() }
+    } else if goal.op == 7 {
+        WireRow { op: 34, a, b }
+    } else if goal.op == 10 {
+        let c = s.derive(a,goal.a,depth+1) ?? return .None
+        let d = s.derive(a,goal.b,depth+1) ?? return .None
+        WireRow { op: 65, a, b, c, d }
+    } else if goal.op == 9 {
+        let x = s.nodes[goal.a.to_u64()]
+        let y = s.nodes[goal.b.to_u64()]
+        if goal.a == goal.b { WireRow { op: 36, a, b } }
+        else if x.op == 2 && y.op == 2 {
+            let l = s.equation(x.a,y.a) ?? return .None
+            let r = s.equation(x.b,y.b) ?? return .None
+            let c = s.derive(a,l,depth+1) ?? return .None
+            let d = s.derive(a,r,depth+1) ?? return .None
+            WireRow { op: 71, a, b, c, d }
+        } else if x.op is 3 | 4 | 5 {
+            // Projection or constant selection. The kernel checks the
+            // claimed result against the actual constructor.
+            WireRow { op: 38, a, b }
+        } else { return .None }
+    } else if a == b { WireRow { op: 33, a, b } }
+    else { return .None }
+    if !s.room() { return .None }
+    let i = s.facts.len().to_u16()
+    s.facts.push(row)
+    s.proved.insert(key,i)
+    .Some(i)
+}
+
+priv fn scalar_proof(f: PublicFrame) -> Option<Vec<WireRow>> {
+    let s = Emitter { grants: f.grants.clone() }
+    for d in f.nodes {
+        let r = d.row
+        if r.op == 9 { s.equations.insert(addresses(r.a,r.b),s.nodes.len().to_u16()) }
+        s.nodes.push(r)
+    }
+    let result = s.derive(f.domain,f.observation,0) ?? return .None
+    let rows = s.nodes.view_of()[f.nodes.len()..].to_vec()
+    rows.append_move(move s.facts)
+    rows.push(WireRow { op: 31, a: result })
+    .Some(move rows)
+}
+
+/// Emit only for the supplied consumer pin. Recheck the detached proofs
+/// before transport. Callers must still use check_job with their own
+/// subject and permission predicate, including after compact expansion.
+pub fn emit_graph(budget: u64, job: Job, modules: Vec<PublicModule>, format: Transport = .Fixed)
+    -> Option<Streams>
+{
+    if budget == 0 || budget > WORK_CAP { return .None }
+    let expected = encode_job(job.expected,modules) ?? return .None
+    if expected.consumer_pin != job.consumer_pin || expected.root != job.root { return .None }
+    let logs: Vec<Vec<WireRow>> = []
+    let total = 0u64
+    for m in modules {
+        for f in m.frames {
+            let rows = visit_proof(f) ?? scalar_proof(f) ?? return .None
+            total += f.nodes.len()+f.grants.len()+1+rows.len()
+            if total > ROW_CAP { return .None }
+            logs.push(move rows)
+        }
+    }
+    let streams = encode_graph(budget,job,logs) ?? return .None
+    if format is .Fixed { return .Some(move streams) }
+    pack_graph(if format is .C { CODEC_C } else { CODEC_D },budget,streams.pin.view_of(),streams.proof.view_of())
+}

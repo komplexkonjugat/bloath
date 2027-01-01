@@ -125,7 +125,7 @@ priv struct ClauseScope {
 priv fn ClauseScope.lower(s: ClauseScope, mut g: Tree, tree: blood.Surface, id: blood.SurfaceExprId, depth: u64)
     -> ExpressionValue fails { Problem }
 {
-    if depth >= oath.core.MAX_DEPTH { fail Problem { why: "contract expression too deep" } }
+    if depth >= oath.surface.MAX_DEPTH { fail Problem { why: "contract expression too deep" } }
     match tree.exprs[id.index()].kind {
         .Block { stmts, tail: .Some(next) } if stmts.len() == 0 => s.lower(mut g,tree,next,depth+1)?
         .Path { name } => {

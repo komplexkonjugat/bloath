@@ -74,23 +74,27 @@ fn AdmittedReference.bind(a: AdmittedReference, p: Program, q: Program, expected
 
 struct DirectGoal { library: DirectLibrary, roots: Roots, counter: bool }
 
+fn PairSubject.totality(s: PairSubject, hash: str) -> [u8;32] {
+    pair_key(.Reference,hash,s.left,s.left)
+}
+
 // For a counterexample the universal obligation concerns the reference
 // alone. The point and both observations are checked separately.
 fn AdmittedReference.goal(a: AdmittedReference, b: DirectCandidate, base: str,
-                          graph: Vec<oath.core.Segment>, counter: bool) -> DirectGoal
+                          graph: Vec<oath.surface.Segment>, counter: bool) -> DirectGoal
     needs { std.sys.Fs } fails { Problem }
 {
     let other = if counter { a.body } else { b.body }
     let recursive = a.body.certificate.recursion is .Some || other.certificate.recursion is .Some
     let library = direct_library(base,graph,if recursive { .Recursion } else { .Loops })?
     let subject = b.subject
-    let key = if counter { pair_key(.Reference,a.signature.oath_hash,subject.left,subject.left) } else { subject.key }
+    let key = if counter { subject.totality(a.signature.oath_hash) } else { subject.key }
     let roots = a.spec.roots(library,a.body,other,key)?
     DirectGoal { library, roots, counter }
 }
 
-fn DirectGoal.verify(g: DirectGoal, q: Program, b: DirectCandidate, sig: ReferencePin, graph: Vec<oath.core.Segment>)
-    -> oath.core.GraphUsage fails { Problem }
+fn DirectGoal.verify(g: DirectGoal, q: Program, b: DirectCandidate, sig: ReferencePin, graph: Vec<oath.surface.Segment>)
+    -> oath.surface.GraphUsage fails { Problem }
 {
     g.library.check(graph,g.roots)?
     let cost = checked_graph(graph)?
@@ -163,9 +167,10 @@ fn authorize_entry(p: Program, opt: Options, marked: bool, baseline: Option<Base
         return .Some((move verdict,.Views(move graph)))
     }
     if !negative && marked && signed_entry(p) { return run_reference(p,p,opt,mut r)? }
-    if !negative && opt.emit_bir && opt.output is .Some(out) && !out.ends_with(".ocp") {
-        fail Problem { why: "use an .ocp path for a contract" }
+    if !negative && opt.emit_bir && opt.output is .Some(out) && !out.ends_with(".okp") {
+        fail Problem { why: "use an .okp path for a contract" }
     }
     if opt.obligations { r.goals = template(p)?; return .None }
+    if opt.diagnose { r.draft = contract_draft(p) }
     .Some((run(p,opt,mut r,marked && !p.project)?,.Absent))
 }

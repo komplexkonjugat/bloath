@@ -4,11 +4,6 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      full_artifacts:
-        description: Include concrete kernel replays and their nanoda exports
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -16,7 +11,7 @@ permissions:
 jobs:
   certify:
     runs-on: ubuntu-26.04
-    timeout-minutes: ${{ inputs.full_artifacts && 120 || 60 }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -33,19 +28,19 @@ jobs:
           echo '4f5226680a15811444273975284fcb78cf7f8e6af7afa6312ab41a5b945b8542  leanexport' | sha256sum -c -
           echo '5c34d6124b19dfd23c7d0377b520893cf8adec5c23fa0c809dde9e38eb201ffe  nanoda_bin' | sha256sum -c -
           echo "$RUNNER_TEMP/lean-4.37.1-linux/bin" >> "$GITHUB_PATH"
-      - name: Generate the release pairs with Blood 0.0.28
+      - name: Generate the release pairs with Blood 0.0.29
         env:
           BLOOD_NO_VERDICT_CACHE: "1"
         run: |
           VERSION=$(sed -nE 's/^pub const VERSION: str = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' oath/version.blood)
           [[ $(grep -cE '^[[:space:]]*pub const VERSION' oath/version.blood) == 1 ]]
           [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
-          OATH_ARCHIVE="bloath-$VERSION-blood-0.0.28-x86_64-unknown-linux-gnu.tar.gz"
+          OATH_ARCHIVE="bloath-$VERSION-blood-0.0.29-x86_64-unknown-linux-gnu.tar.gz"
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends clang-21 lld-21 libclang-rt-21-dev
           curl --proto '=https' -fsSL --retry 3 --max-time 600 -o "$RUNNER_TEMP/blood.tar.gz" \
-            https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-linux-x86_64.tar.gz
-          echo "6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b  $RUNNER_TEMP/blood.tar.gz" | sha256sum -c -
+            https://github.com/anomalyco/blood/releases/download/v0.0.29/blood-0.0.29-linux-x86_64.tar.gz
+          echo "9b79537d6096747979ea1d63d92a14aacd4a041ab8e1b4c6e8e74329ab421083  $RUNNER_TEMP/blood.tar.gz" | sha256sum -c -
           mkdir "$RUNNER_TEMP/blood"
           tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP/blood"
           export PATH="$RUNNER_TEMP/blood:/usr/lib/llvm-21/bin:$PATH"
@@ -63,13 +58,7 @@ jobs:
         working-directory: lean
         env:
           LEAN_NUM_THREADS: "2"
-          FULL_ARTIFACTS: ${{ inputs.full_artifacts }}
-        run: |
-          options=()
-          if [[ "$FULL_ARTIFACTS" == true ]]; then
-            options+=(--full-artifacts)
-          fi
-          lean --run Verify.lean --external "${options[@]}" ../build/bloath/proofs ../build/bin/bloath
+        run: lean --run Verify.lean --external ../build/bloath/proofs ../build/bin/bloath
       - name: Check the tile border against a definition and a Blood reference
         run: |
           src=release-examples/border
@@ -80,17 +69,17 @@ jobs:
           ref=14fdb33a10deff660628ffda990b817cc9d8d3aa2ec368ea46e27198027c474b
           "$app" prove "$src/edges.blood" --budget 0
           "$app" prove "$src/frame.blood" tiles.frame --oath "$src/frame.oath" --expect-oath "$math" \
-            --proof "$src/frame.proof" --budget 0 --out build/frame.ogp --emit-bir \
+            --proof "$src/frame.proof" --budget 0 --out build/frame.okp --emit-bir \
             --explain-opt --opt 0.0.10 --opt-out build/edit
           "$app" prove "$src/frame.blood" tiles.frame --reference "$src/edges.blood" --expect-oath "$ref" \
-            --witness 5 --budget 0 --out build/border.ogp --emit-bir \
+            --witness 5 --budget 0 --out build/border.okp --emit-bir \
             --explain-opt --opt 0.0.10 --opt-out build/direct-edit
           cmp build/edit/candidate.bir build/direct-edit/candidate.bir
           env -i PATH=/nonexistent lean/.lake/build/bin/oath-replay \
-            --bir build/frame.ogs build/frame.ogp build/frame.bir "$src/frame.oath" \
+            --bir build/frame.oks build/frame.okp build/frame.bir "$src/frame.oath" \
             --expect-oath "$math" --entry "$entry" --platform "$platform" --spec-module 1 \
             --opt 0.0.10 build/edit/candidate.bir
           env -i PATH=/nonexistent lean/.lake/build/bin/oath-replay \
-            --direct build/border.ogs build/border.ogp build/border.ref.bir build/border.bir \
+            --direct build/border.oks build/border.okp build/border.ref.bir build/border.bir \
             --expect-oath "$ref" --reference-entry oath_input:tiles.edges --entry "$entry" \
             --platform "$platform" --domain 0:1000000 --witness 5 --opt 0.0.10 build/direct-edit/candidate.bir

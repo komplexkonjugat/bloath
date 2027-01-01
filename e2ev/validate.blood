@@ -1,0 +1,111 @@
+/// Translation validation. The caller supplies the original
+/// linked subject, actual artifact and expected export independently.
+/// A positive receipt concerns that function's scalar return value and
+/// contract trap, under the selected artifact's ABI. Source
+/// proofs, the loader and unrelated code remain outside this judgment.
+namespace e2ev
+
+@derive(Copy, Eq, Show)
+pub enum Route { Wasm32, X86_64 }
+
+@derive(Copy, Eq, Show)
+pub enum Verdict { VALIDATED, REFUSED }
+
+@derive(Show)
+pub struct Receipt {
+    verdict: Verdict
+    stage: Stage
+    route: Route
+    instructions: u64 = 0
+    offset: u64 = 0
+    opcode: u64 = 0
+    reason: str = ""
+}
+
+priv fn compare_pair(bir: [u8], artifact: [u8], symbol: str, route: Route) -> u64 fails { Refusal } {
+    let s = decode_bir(bir)?
+    // The logical Option entry has no direct C ABI. Only a host Library
+    // subject with two u8 parameters can cross the explicit u16 adapter.
+    let adapted = s.output == OPTIONAL && s.symbol == "" && s.abi == 2 && s.platform == LINUX &&
+        symbol != "" && !symbol.contains(".") && s.name.ends_with(".$symbol")
+    if !adapted && (s.symbol == "" || s.symbol != symbol || s.output == OPTIONAL) {
+        fail problem(bir, .Bir, s.export_at, "export mismatch")
+    }
+    if !adapted && s.platform != (if route == .Wasm32 { WEB } else { LINUX }) {
+        fail problem(bir, .Bir, 5, "target mismatch")
+    }
+    let g = new_dag()
+    if s.output == I64 {
+        if s.extent > 0 {
+            let packed = packed_loop(mut g, s)?
+            g.stage = .Compare
+            if route == .Wasm32 { return web_packed(mut g, decode_wasm(artifact, symbol)?, packed)? }
+            return native_packed(artifact, decode_x64(artifact, symbol)?, packed)?
+        } else {
+            let increment = square_difference(mut g, s)?
+            g.stage = .Compare
+            if route == .Wasm32 { return web_checked(mut g, decode_wasm(artifact, symbol)?, increment)? }
+            return native_checked(artifact, decode_x64(artifact, symbol)?, s, increment)?
+        }
+    }
+    let source = source_meaning(mut g, s)?
+    if route == .Wasm32 {
+        let w = decode_wasm(artifact, symbol)?
+        return web_compare(mut g, source, s, artifact, w)?
+    }
+    let x = decode_x64(artifact, symbol)?
+    let layout = if s.input == VIEW || s.input == RECORD { borrow_layout(artifact, x, s)? }
+        else if s.output == OPTIONAL { option_layout_x64(artifact, x)? }
+        else { native_layout(artifact, x)? }
+    native_compare(mut g, source, s, artifact, x, layout)?
+}
+
+// The structural DSO exposes blood_entry. Its name is independent of
+// the BIR export, which is selected separately in a ground request.
+// The structural Wasm ABI uses two leading three-word service types.
+// These markers only select a decoder; every image byte is compared.
+priv fn direct_pair(bir: [u8], artifact: [u8], symbol: str, route: Route) -> u64 fails { Refusal } {
+    let web = route == .Wasm32
+    let structural = if web {
+        artifact.len >= 24 && std.bytes.eq(artifact[8..24],
+            [1,20,3,0x60,3,0x7e,0x7e,0x7e,1,0x7e,0x60,3,0x7e,0x7e,0x7e,1])
+    } else { symbol == "blood_entry" && artifact.len == 0x6000 }
+    if !structural { return compare_pair(bir,artifact,symbol,route)? }
+    let s = decode_bir(bir)?
+    if !ground_export(s.symbol) || (web && symbol != s.symbol) {
+        fail problem(bir,.Bir,s.export_at,"structural export mismatch")
+    }
+    let expected = if web { structural_wasm(s)? } else { structural_x64(s)? }
+    if !std.bytes.eq(expected,artifact) {
+        let at = 0u64
+        while at < expected.len() && at < artifact.len && expected[at] == artifact[at] { at += 1 }
+        fail problem(artifact,.Compare,at,"structural image mismatch")
+    }
+    // The bare artifact has no evidence. Establish the word guards over
+    // the full calling domain before accepting any inferred arithmetic.
+    let g = new_dag()
+    let _ = source_meaning(mut g,s)?
+    if web { structural_web_count(s)? } else { 11 }
+}
+
+/// Count static instructions in the selected export, excluding callees.
+/// Failure identifies the first failed check. BIR/source offsets point
+/// into the subject; all others point into the artifact. A symbolic
+/// mismatch identifies the failing control edge or the first unmatched
+/// instruction feeding the result. Opcode is the first encoded byte.
+pub fn validate(bir: [u8], artifact: [u8], symbol: str, route: Route) -> Receipt {
+    let instructions = direct_pair(bir, artifact, symbol, route) catch {
+        Refusal { stage, offset, opcode, reason } => {
+            return Receipt { verdict: .REFUSED, stage, route, offset, opcode, reason: reason.clone() }
+        }
+    }
+    Receipt { verdict: .VALIDATED, stage: .Compare, route, instructions }
+}
+
+pub fn validate_wasm(bir: [u8], artifact: [u8], symbol: str) -> Receipt {
+    validate(bir, artifact, symbol, .Wasm32)
+}
+
+pub fn validate_x64(bir: [u8], artifact: [u8], symbol: str) -> Receipt {
+    validate(bir, artifact, symbol, .X86_64)
+}

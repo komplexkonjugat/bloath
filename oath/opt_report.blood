@@ -17,8 +17,8 @@ struct OptOptions {
 // Neither the JSON scope nor a cached verdict can authorize an export.
 enum ReleaseProof {
     Absent
-    Views(Vec<oath.core.Segment>)
-    Direct { reference: Program, hash: str, witness: u64, graph: Vec<oath.core.Segment> }
+    Views(Vec<oath.surface.Segment>)
+    Direct { reference: Program, hash: str, witness: u64, graph: Vec<oath.surface.Segment> }
 }
 
 fn OptOptions.option(mut o: OptOptions, flag: str, value: str) -> bool {

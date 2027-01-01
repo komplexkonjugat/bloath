@@ -45,8 +45,26 @@ def layout (m : V31.Module) (name : List Nat) : Option Layout := do
   let params ← entryParams f ty
   return ⟨m.entry,← f.regs.mapM ty,← ty f.result,params⟩
 
+-- The linked initializer is part of the instruction identity. A baked
+-- scalar may use the literal rule only at its actual evaluated word.
+inductive Literal (v : Nat) where
+  | immediate
+  | baked (plan : Initializer) (evaluated : plan.eval = some (.word v))
+
+def Literal.action (d : Nat) : Literal v → Action
+  | .immediate => .literal d v
+  | .baked plan _ => .baked d plan
+
+theorem Literal.execute_eq (src : Literal v) (d : Nat) (p : Code) (mode : Mode)
+    (s : State) (m : Memory) (o : Origin) :
+    execute p mode s m {action := src.action d,origin := o} =
+      execute p mode s m {action := .literal d v,origin := o} := by
+  cases src with
+  | immediate => rfl
+  | baked _ h => simp only [action,execute,h]; rfl
+
 inductive Operation where
-  | literal (dst value : Nat)
+  | literal (dst value : Nat) (src : Literal value)
   | copy (dst src : Loc) (take : Bool)
   | drop (slot : Nat)
   | invert (dst src : Nat)
@@ -58,7 +76,7 @@ inductive Operation where
   | trap (kind : Nat)
 
 def Operation.action : Operation → Action
-  | .literal d v => .literal d v
+  | .literal d _ src => src.action d
   | .copy d r k => .copy d r k
   | .drop s => .drop s
   | .invert d r => .complement d 1 r
@@ -80,7 +98,11 @@ def plainOp : Nat → Option Bin
   | 25 => some .gt | 26 => some .ge | _ => none
 
 def project : Action → Option Operation
-  | .literal d v => some (.literal d v)
+  | .literal d v => some (.literal d v .immediate)
+  | .baked d plan =>
+    match h : plan.eval with
+    | some (.word v) => some (.literal d v (.baked plan h))
+    | _ => none
   | .copy d r k => some (.copy d r k)
   | .drop s => some (.drop s)
   | .complement d 1 r => some (.invert d r)
@@ -116,11 +138,11 @@ def cast (t u : Ty) (a : Num) : Register × Option Pred :=
 inductive Next where
   | advance (s : Store) (guard : Option Pred := none)
   | fork (condition : Pred) (yes no : Nat)
-  | returned (v : Num)
+  | returned (v : Output)
   | trap (kind : Nat)
 
 def applyOp (l : Layout) (s : Store) : Operation → Option Next
-  | .literal d v => do
+  | .literal d v _ => do
     let t ← V31.nth l.regs d
     if v < 2^t.bits then
       return .advance (s.write (.reg d) (if t = .bool then .bit (.lit (v == 1)) else .num t (.lit v)))
@@ -143,7 +165,9 @@ def applyOp (l : Layout) (s : Store) : Operation → Option Next
     return .advance (s.write (.reg d) v) g
   | .jump j => some (.advance (s.goto j))
   | .branch c y n => do return .fork (← readBit s c) y n
-  | .ret r => do return .returned (← readNum s l.result r)
+  | .ret r => do
+    if l.result = .bool then return .returned (.bit (← readBit s r))
+    return .returned (.num (← readNum s l.result r))
   | .trap k => some (.trap k)
 
 def step (p : Code) (l : Layout) (s : Store) : Option (Next × Origin) := do

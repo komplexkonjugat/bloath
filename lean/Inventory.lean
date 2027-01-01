@@ -61,12 +61,8 @@ def parseLabels (text : String) : Except String Labels := do
   unless slots.size == 22 do throw "incomplete replay labels"
   return labels
 
-private def replayLabels : IO Labels := do
-  let some dir ← IO.getEnv "OATH_PROOFS" | throw (IO.userError "missing OATH_PROOFS")
-  let result ← IO.Process.output {cmd := "lake", args :=
-    #["env","lean","-DwarningAsError=true","--run","ReplayLabels.lean",dir]}
-  unless result.exitCode == 0 do throw (IO.userError s!"replay labels: {result.stderr}")
-  IO.ofExcept (parseLabels result.stdout)
+private def replayLabels : IO Labels :=
+  throw (IO.userError "legacy full-artifact replay labels were removed")
 
 -- Keep numeric name components distinct from string components. Dotted
 -- spelling is used only for the public roots, axiom sets and headers.
@@ -454,12 +450,9 @@ private def checkInputs (mode : String) (bin : System.FilePath) : IO Unit := do
       ("nanoda_bin","5c34d6124b19dfd23c7d0377b520893cf8adec5c23fa0c809dde9e38eb201ffe")] do
     unless hex (Oath.sha256 (← IO.FS.readBinFile (bin / tool))) == pin do
       throw (IO.userError s!"wrong SHA-256 for {tool}")
-  -- These units are built directly, outside Lake's content-addressed build.
-  let replays := ["Replay","ChunkReplay","LinkReplay","MachineReplay","KernelReplay",
-    "ScalarReplay","LoopReplay","LoopSemantics","FaultReplay","CallContract",
-    "CallReplay","PairReplay","CallSemantics","CallFaults","ViewPrefix",
-    "ViewTrace","ViewAccess","ViewReplay","WordReplay"]
-  for unit in "Refusal" :: (if mode == "full" then replays else []) do
+  -- Refusal is built directly, outside Lake's content-addressed build.
+  let _ := mode
+  for unit in ["Refusal"] do
     let obj : System.FilePath := s!".lake/build/lib/lean/{unit}.olean"
     let src : System.FilePath := s!"{unit}.lean"
     if (← obj.metadata).modified < (← src.metadata).modified then

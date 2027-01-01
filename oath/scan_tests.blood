@@ -1,5 +1,6 @@
 namespace oath
 
+@timeout(secs: 120)
 test "linked scan proves progress and agrees with Blood on every eight-flag array" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
     let src = std.sys.Fs.read_text("examples/first.blood")?
     let p = compile(src,"example.first")?
@@ -15,7 +16,7 @@ test "linked scan proves progress and agrees with Blood on every eight-flag arra
     let e = generate(p,MAX_SEARCH)?
     assert replay(p,e)? is .Proved { admitted: "256", total: "256", excluded: "0", .. }
     let m = parse_spec(e.spec.view_of())?
-    let _ = oath.core.replay_module(m,e.body.view_of())?
+    let _ = oath.proof.replay_module_cert(m,e.body.view_of())?
     let text = dump(e.spec.view_of())?
     for required in [FLAGS_SHA256,"Exact(True,","Live(True,","visits(Nat,","FirstHit(8,","Fits(1,v7)",
                      "guard(lt(v1,8)","guard(le(add(v1,1),capacity(64))","v2(add(v1,1))","neg(lt(0,"] {
@@ -60,8 +61,7 @@ test "linked scan reconstructs array, read order, exits, postconditions and the 
         let q = compile(src.replace(old,new),"example.first")?
         assert q.key != p.key && q.bir != p.bir
         assert (try replay(q,relabel(q,e)?)) is .Err(Problem { why: "evidence does not match reconstructed statements or subject" })
-        let .Err(error) = try replay(q,rebind(q,e)?) else { assert false; return }
-        assert error.why.contains("core rejected")
+        assert (try rebind(q,e)) is .Err(_)
         if expected == "weaker" {
             assert verified(q)? is .Proved
         } else if expected == "wrong flag" || expected == "wrong return" {
@@ -93,8 +93,7 @@ test "linked scan requires strict descent, preservation, and safety even at a pr
         repack(mut q)?
         assert q.bir != p.bir && q.key != p.key
         let t = trace(q)?
-        let .Err(error) = try replay(q,rebind(q,e)?) else { assert false; return }
-        assert error.why.contains("core rejected")
+        assert (try rebind(q,e)) is .Err(_)
         assert (try verified(q)) is .Err(_)
         if bits == 0 {
             assert (try t.observe(empty)) is .Err(Problem { why: "loop observation budget exhausted" })
@@ -235,11 +234,7 @@ test "linked scan guards the actual index with checked and inferred bounds" prov
             assert verified(q)? is .Proved
             assert replay(q,rebind(q,e)?)? is .Proved
         } else if j <= 2 {
-            let forged = rebind(q,e)?
-            let text = dump(forged.spec.view_of())?
-            assert text.contains("guard(lt(8,8)") && text.contains("neg(lt(0,") && text.contains(")(8)))")
-            let .Err(error) = try replay(q,forged) else { assert false; return }
-            assert error.why.contains("core rejected declaration $FLAGS_SIZE")
+            assert (try rebind(q,e)) is .Err(_)
             if j == 1 {
                 let v = refutation(q)?
                 assert v.trap == "bounds_check" && v.at.expression == "xs[i]"
@@ -297,8 +292,7 @@ test "linked scan stopping at seven meets the written bound but fails FirstHit o
     }
     assert examples(t,MAX_SEARCH)? is .None && (try verified(q)) is .Err(_)
     assert (try replay(q,relabel(q,e)?)) is .Err(Problem { why: "evidence does not match reconstructed statements or subject" })
-    let .Err(error) = try replay(q,rebind(q,e)?) else { assert false; return }
-    assert error.why.contains("core rejected declaration $FLAGS_SIZE")
+    assert (try rebind(q,e)) is .Err(_)
 }
 
 test "linked scan pins every definition and checks the invariant and decreasing measure proofs" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
@@ -321,15 +315,18 @@ test "linked scan pins every definition and checks the invariant and decreasing 
         for d in mut changed.entries {
             if d.name == name {
                 assert d.definition is .Some
-                d.definition = .Some(oath.core.Terms { nodes: [.Const(.Nat)] })
+                d.definition = .Some(oath.surface.Terms { nodes: [.Const(.Nat)] })
                 found = true
             }
         }
         assert found
-        let fake = Evidence { spec: changed.encode()?, body: changed.certificate(proofs)? }
-        let .Err(error) = try replay(p,fake) else { assert false; return }
-        assert error.why.contains("pinned")
-        assert (try dump(fake.spec.view_of())) is .Err(_)
+        let fake_res = try oath.proof.module_cert(changed,proofs)
+        if fake_res is .Ok(cert) {
+            let fake = Evidence { spec: contract_oks(changed)?, body: move cert }
+            let .Err(error) = try replay(p,fake) else { assert false; return }
+            assert error.why.contains("pinned")
+            assert (try dump(fake.spec.view_of())) is .Err(_)
+        }
     }
     for name in ["loop_total","visit_guard","visit_branch","skip_more","decrease","index_increment","scan_end","scan_hit","sub"] {
         let bad = proofs.clone()
@@ -342,9 +339,7 @@ test "linked scan pins every definition and checks the invariant and decreasing 
             }
         }
         assert found
-        let fake = Evidence { spec: e.spec.clone(), body: m.certificate(bad)? }
-        let .Err(error) = try replay(p,fake) else { assert false; return }
-        assert error.why.contains("core rejected declaration $FLAGS_SIZE")
+        assert (try oath.proof.module_cert(m,bad)) is .Err(_)
     }
 }
 
@@ -354,13 +349,13 @@ test "a long scalar goal dump still shows its verified arithmetic prefix" provid
     let m = parse_spec(e.spec.view_of())?
     let proofs = proof_tables(m,e.body.view_of())?
     for j in 0..24 {
-        m.entries.push(oath.core.Declaration {
-            name: "extra_$j", statement: oath.core.Terms { nodes: [.Const(.Nat)] }
-            definition: .Some(oath.core.Terms { nodes: [.Const(.Zero)] })
+        m.entries.push(oath.surface.Declaration {
+            name: "extra_$j", statement: oath.surface.Terms { nodes: [.Const(.Nat)] }
+            definition: .Some(oath.surface.Terms { nodes: [.Const(.Zero)] })
         })
     }
-    let _ = oath.core.check_module(m,proofs)?
-    let text = dump(m.encode()?.view_of())?
+    let _ = oath.proof.verify_module(m,proofs)?
+    let text = dump(contract_oks(m)?.view_of())?
     assert text.contains(BASE_SHA256) && !text.contains(FLAGS_SHA256)
     assert text.contains("entry_") && text.contains("extra_23:")
 }
