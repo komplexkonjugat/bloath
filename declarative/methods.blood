@@ -150,6 +150,7 @@ priv fn Checker.argument(mut c: Checker, scope: Scope, m: Method, p: Parameter) 
             if arg.value == c.d.add(.Bottom) { return c.d.bit(false) }
             fail type_error(f.name.at,"expected a boolean value")
         }
+        if sort == .Nat { return c.d.spine(arg) }
         return arg.value
     }
     let b = binding(scope.env,p.name.text) ?? fail problem(m.name.at,"match.rigid","missing field `${p.name.text}`")

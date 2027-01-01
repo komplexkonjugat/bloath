@@ -36,6 +36,11 @@ test "conditional busy projection exports a universally closed implication and r
     let x = decode_proof(a.evidence.view_of(),r.budget) ?? fail std.Malformed { at: 4 }
     assert oath_kernel.check_job(job,r.actual,r.budget,x.pin.view_of(),x.proof.view_of(),
                                  |_leaf| false) == .Accepted([])
+    let safe = sample("lemma busy_bound(w: Nat, busy: Nat)
+        requires fits: busy * 100 <= math.capacity(w);
+        ensures busy * 100 <= math.capacity(w);
+        { have bound: busy * 100 <= math.capacity(w) by fits; finish by bound; }")
+    assert check(safe,r)?.verdict is .Proved
 }
 
 test "calc links remain independent and quarantine exactly the open ancestors" {

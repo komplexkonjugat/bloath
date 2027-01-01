@@ -1,0 +1,122 @@
+/// Unrestricted Nat binders have no implicit word width. Interpret a
+/// tree by its right spine and use unary folds when no finite bit bound
+/// follows from the operands. In each fold, the right recursive result
+/// is right(right(step argument)).
+namespace oath.declarative
+
+priv fn Dag.successor(mut d: Dag, x: u32) -> u32 {
+    let nil = d.add(.Nil)
+    d.add(.Fork(nil,x))
+}
+
+priv fn Dag.previous(mut d: Dag) -> u32 {
+    let tuple = d.add(.Var(62))
+    let results = d.add(.Right(tuple))
+    d.add(.Right(results))
+}
+
+fn Dag.plus_nat(mut d: Dag, a: u32, b: u32) -> u32 {
+    let prev = d.previous()
+    let step = d.successor(prev)
+    d.add(.Fold(a,b,step,62))
+}
+
+priv fn Dag.minus_nat(mut d: Dag, a: u32, b: u32) -> u32 {
+    let prev = d.previous()
+    let step = d.add(.Right(prev))
+    d.add(.Fold(b,a,step,62))
+}
+
+fn Dag.spine(mut d: Dag, a: Value) -> u32 {
+    if a.bits.len() == 0 { return a.value }
+    let nil = d.add(.Nil)
+    let n = nil
+    for j in 0..a.bits.len() {
+        if n != nil { n = d.plus_nat(n,n) }
+        let b = a.bits[a.bits.len()-1-j]
+        if b == nil { continue }
+        let next = d.successor(n)
+        n = if d.nodes[b.to_u64()].op == 2 { next } else { d.mux(b,n,next) }
+    }
+    n
+}
+
+// Increment the remainder once per dividend node. On reaching the
+// divisor, increment the quotient and reset the remainder.
+priv fn Dag.div_nat(mut d: Dag, a: u32, b: u32, rem: bool) -> u32 {
+    let nil = d.add(.Nil)
+    let base = d.add(.Fork(nil,nil))
+    let prev = d.previous()
+    let q = d.add(.Left(prev))
+    let r = d.add(.Right(prev))
+    let next = d.successor(r)
+    let gap = d.minus_nat(b,next)
+    let inc = d.successor(q)
+    let wrap = d.add(.Fork(inc,nil))
+    let keep = d.add(.Fork(q,next))
+    let step = d.mux(gap,wrap,keep)
+    let result = d.add(.Fold(a,base,step,62))
+    d.add(if rem { .Right(result) } else { .Left(result) })
+}
+
+fn Dag.natural(mut d: Dag, op: str, a: Value, b: Value, at: Position) -> Value fails { Diagnostic } {
+    let nil = d.add(.Nil)
+    let x = d.spine(a)
+    let y = d.spine(b)
+    let defined = d.conjoin(a.defined,b.defined)
+    let sort = Sort.Nat
+    let value = match op {
+        "+" => d.plus_nat(x,y)
+        "-" => {
+            let gap = d.minus_nat(y,x)
+            let safe = d.add(.Equal(gap,nil))
+            defined = d.conjoin(defined,safe)
+            d.minus_nat(x,y)
+        }
+        "*" => {
+            let prev = d.previous()
+            let step = d.plus_nat(y,prev)
+            d.add(.Fold(x,nil,step,62))
+        }
+        "/" | "%" => {
+            let zero = d.add(.Equal(y,nil))
+            let nonzero = d.neg(zero)
+            defined = d.conjoin(defined,nonzero)
+            d.div_nat(x,y,op == "%")
+        }
+        "==" | "!=" => {
+            sort = .Bool
+            let eq = d.add(.Equal(x,y))
+            if op == "==" { eq } else { d.neg(eq) }
+        }
+        "<" | ">" | "<=" | ">=" => {
+            sort = .Bool
+            let lhs = if op is "<" | "<=" { x } else { y }
+            let rhs = if op is "<" | "<=" { y } else { x }
+            if op is "<" | ">" { lhs = d.successor(lhs) }
+            let diff = d.minus_nat(lhs,rhs)
+            d.add(.Equal(diff,nil))
+        }
+        _ => fail type_error(at,"invalid natural operation")
+    }
+    Value { sort, value, defined }
+}
+
+fn Dag.power_nat(mut d: Dag, op: str, args: Vec<Value>) -> Value {
+    let nil = d.add(.Nil)
+    let width = d.spine(args[0])
+    let capacity = op == "math.capacity"
+    let base = if capacity { nil } else { d.successor(nil) }
+    let prev = d.previous()
+    let doubled = d.plus_nat(prev,prev)
+    let step = if capacity { d.successor(doubled) } else { doubled }
+    let power = d.add(.Fold(width,base,step,62))
+    let defined = args[0].defined
+    let value = power
+    if op == "math.narrow" {
+        let x = d.spine(args[1])
+        value = d.div_nat(x,power,true)
+        defined = d.conjoin(defined,args[1].defined)
+    }
+    Value { sort: .Nat, value, defined }
+}

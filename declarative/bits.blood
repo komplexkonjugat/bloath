@@ -28,9 +28,18 @@ fn Dag.xor_bit(mut d: Dag, x: u32, y: u32) -> u32 {
 }
 fn Dag.any_bit(mut d: Dag, x: Vec<u32>) -> u32 {
     let acc = d.bit(false)
+    let z = acc
     let o = d.bit(true)
-    for b in x { acc = d.mux(b,acc,o) }
+    for b in x { if b != z { acc = d.mux(b,acc,o) } }
     acc
+}
+
+// Only syntactically zero padding can be omitted. This keeps small
+// operands at their actual circuit width without evaluating their gates.
+fn significant(x: Vec<u32>, zero: u32) -> u64 {
+    let n = x.len()
+    while n > 1 && x[n-1] == zero { n -= 1 }
+    n
 }
 fn Dag.extend(mut d: Dag, x: Vec<u32>, n: u64, signed: bool) -> Vec<u32> {
     let fill = if signed { x[x.len()-1] } else { d.bit(false) }
@@ -76,9 +85,14 @@ fn Dag.divide(mut d: Dag, x: Vec<u32>, y: Vec<u32>, sort: Sort, rem: bool) -> Ve
     let a = d.magnitude(x,signed)
     let b = d.magnitude(y,signed)
     let z = d.bit(false)
+    if !signed {
+        n = std.num.max(significant(a,z),significant(b,z))
+        a.truncate(n)
+        b.truncate(n)
+    }
     b.push(z)
-    let q = [z for _ in x]
-    let r = [z for _ in x]
+    let q = [z for _ in a]
+    let r = [z for _ in a]
     for j in 0..n {
         let i = n-1-j
         let trial: Vec<u32> = [a[i]]
@@ -89,25 +103,28 @@ fn Dag.divide(mut d: Dag, x: Vec<u32>, y: Vec<u32>, sort: Sort, rem: bool) -> Ve
         r.truncate(n)
     }
     let out = if rem { move r } else { move q }
-    if !signed { return out }
+    if !signed { return d.extend(out,x.len(),false) }
     let sign = if rem { x[n-1] } else { d.xor_bit(x[n-1],y[n-1]) }
     let neg = d.negate(out)
     d.choose(sign,out,neg)
 }
 
 fn Dag.product(mut d: Dag, x: Vec<u32>, y: Vec<u32>, width: u64, signed: bool) -> Vec<u32> {
-    let a = d.extend(x,width,signed)
-    let b = d.extend(y,width,signed)
     let z = d.bit(false)
+    let n = if signed { width } else { std.num.min(width,significant(x,z)+significant(y,z)) }
+    let a = d.extend(x,n,signed)
+    let b = d.extend(y,n,signed)
+    a.truncate(n)
+    b.truncate(n)
     let out = [z for _ in a]
-    for i in 0..width {
+    for i in 0..n {
         if b[i] == z { continue }
         let part = [z for _ in 0..i]
-        for j in 0..width-i { part.push(d.mux(b[i],z,a[j])) }
+        for j in 0..n-i { part.push(d.mux(b[i],z,a[j])) }
         let (next,_) = d.sum(out,part,false)
         out = move next
     }
-    out
+    d.extend(out,width,false)
 }
 
 fn Dag.shift(mut d: Dag, x: Vec<u32>, counts: Vec<u32>, right: bool, sort: Sort)

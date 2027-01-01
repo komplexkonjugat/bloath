@@ -18,7 +18,8 @@ priv fn Dag.math_call(mut d: Dag, name: str, args: Vec<Value>, at: Position) -> 
     let width = 0u64
     let z = d.bit(false)
     let o = d.bit(true)
-    if w.bits.len() == 0 || w.bits.len() > 64 { fail limit(at) }
+    if w.bits.len() == 0 || d.vars[w.value.to_u64()] != 0 { return d.power_nat(name,args) }
+    if w.bits.len() > 64 { fail limit(at) }
     for i in 0..w.bits.len() {
         if w.bits[i] == o { width |= 1u64 << i }
         else if w.bits[i] != z { fail limit(at) }
@@ -29,7 +30,7 @@ priv fn Dag.math_call(mut d: Dag, name: str, args: Vec<Value>, at: Position) -> 
     let defined = w.defined
     if name == "math.narrow" {
         let x = args[1]
-        if x.bits.len() == 0 { fail limit(at) }
+        if x.bits.len() == 0 { return d.power_nat(name,args) }
         for i in 0..width { bits.push(x.bits.get_cloned(i) ?? z) }
         defined = d.conjoin(defined,x.defined)
     } else {
@@ -167,14 +168,6 @@ priv fn Typing.lower(mut t: Typing, lib: Library, unit: u64, mut d: Dag, env: Ve
         let base = t.read(lib,unit,mut d,env,args[1],.Some(.Tree))?
         let value = d.add(.Fold(input.value,base.value,body.value,slot))
         return Value { sort, value, defined: d.conjoin(input.defined,base.defined) }
-    }
-    for (name,operator) in [("wrapping_add","+%"),("wrapping_sub","-%"),("wrapping_mul","*%")] {
-        if node.call && op.ends_with(".$name") && args.len() == 1 {
-            let owner = op[..op.len-name.len-1]
-            let a = binding(env,owner) ?? fail bad
-            let b = t.read(lib,unit,mut d,env,args[0],.Some(a.data.sort))?
-            return d.binary(operator,a.data,b,at)?
-        }
     }
     if lib.resolve(unit,op) is .Some((owner,name)) {
         for def in lib.units[owner].file.definitions {

@@ -84,6 +84,8 @@ pub fn Dag.variable(mut d: Dag, name: str, sort: Sort, i: u16) -> Binding fails 
         let bit = d.mux(raw,z,o)
         data.value = d.add(.Equal(bit,o))
         data.bits.push(bit)
+    } else if sort == .Nat {
+        data.value = d.plus_nat(raw,z)
     }
     Binding { name: name.clone(), data, variable: .Some(i) }
 }
@@ -162,6 +164,7 @@ priv fn Dag.logic(mut d: Dag, op: str, a: Value, b: Value) -> Value {
 fn Dag.compare(mut d: Dag, op: str, a: Value, b: Value, at: Position) -> Value fails { Diagnostic } {
     if a.sort != b.sort { fail type_error(at,"comparison requires matching sorts") }
     let sort = a.sort
+    if sort == .Nat && (a.bits.len() == 0 || b.bits.len() == 0) { return d.natural(op,a,b,at)? }
     let sign = sort.signed()
     let defined = d.conjoin(a.defined,b.defined)
     let lhs = a.value
@@ -209,7 +212,10 @@ fn Dag.binary(mut d: Dag, op: str, a: Value, b: Value, at: Position) -> Value fa
         if !machine || b.sort != .Word(64,false) { fail bad }
     } else if sort != b.sort || (sort is .Bool | .Tree) { fail bad }
     if !machine && (wrapping || (op is "&" | "|" | "^")) { fail bad }
-    if a.bits.len() == 0 || b.bits.len() == 0 { fail limit(at) }
+    if a.bits.len() == 0 || b.bits.len() == 0 {
+        if sort == .Nat { return d.natural(op,a,b,at)? }
+        fail limit(at)
+    }
     let n = if shift { a.bits.len() } else { std.num.max(a.bits.len(),b.bits.len()) }
     if !machine && (op is "+" | "-") { n += 1 }
     if !machine && op == "*" { n = a.bits.len()+b.bits.len() }
