@@ -47,7 +47,7 @@ theorem ContractProof.sound (h : ContractProof src p a budget c depth)
   have run := Task.sound (q.steps h.path ⟨_,witness⟩ ready) ok
   have point : ∀ x, Scalar.Represents c.params x → c.Point p a.signature x := by
     intro x valid
-    obtain ⟨e,execution,post⟩ := run x valid
+    obtain ⟨e,_,execution,post⟩ := run x valid
     have defined : c.pre.defined.eval x = true := by
       cases eq : c.pre.defined.eval x with
       | true => rfl
@@ -114,7 +114,7 @@ theorem BoundedProof.of_runs (h : BoundedProof src p a budget spec witness visit
     spec.Adequate witness p a.signature := by
   have point (n : Nat) (valid : spec.domain n = true) :
       Scalar.Bounded.Returns p a.signature n (spec.value n) := by
-    obtain ⟨e,done,eq⟩ := run n valid
+    obtain ⟨e,_,done,eq⟩ := run n valid
     exact ⟨(h.localRule n valid).1,eq ▸ done⟩
   exact ⟨h.signature,point,h.live,point witness h.live⟩
 

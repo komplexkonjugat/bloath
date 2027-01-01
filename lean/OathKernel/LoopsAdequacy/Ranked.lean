@@ -200,8 +200,8 @@ def task (p : V31.Module) (a : Side) : Task X where
   required := q.required
   depth := q.depth
   stage := fun x k => Stage q.mode (q.args x) (q.depth x) (q.expects x) k a
-  result := fun x => ∃ e, Execution p.image.code (Scalar.start a.signature (q.args x) q.mode) e ∧
-    q.post x e
+  result := fun x => ∃ e, Scalar.Answers (run q.mode (q.args x) (q.depth x) a) e ∧
+    Execution p.image.code (Scalar.start a.signature (q.args x) q.mode) e ∧ q.post x e
 
 def Ready (a : Side) := ∀ x, q.required x →
   Scalar.InBounds (a.signature.params.map Prod.snd) (q.args x) ∧
@@ -213,7 +213,7 @@ theorem steps (link : a.Linked p name budget) (live : ∃ x, q.required x) (read
   intro x req stage
   obtain ⟨fits,h⟩ := ready x req
   obtain ⟨e,reply,post⟩ := finish h stage
-  exact ⟨e,execute link fits reply,post⟩
+  exact ⟨e,reply,execute link fits reply,post⟩
 
 end Query
 end Report
