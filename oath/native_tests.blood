@@ -43,6 +43,30 @@ test "native linked summary checks both shift recurrences independently of the f
         let open = file.replace("};","} where { safe by ?; };")
         let missing = g.check(open,.OKP1)?
         assert missing.goals[3].status == .Hole && missing.goals[4].status == .Unproved
+        let short = g.check(script.replace("lanes using [length]","length").replace("lanes using [count]","count"),.OKC1)?
+        assert short.verdict == .Unknown && short.goals[4].status == .Proved && short.goals[5].status == .Unproved
+    }
+}
+
+test "native linked unused haves need independent proofs and leave both target encodings unchanged" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess
+} {
+    let g = linked_pair("varint_len","example.pb_varint_len",false)?
+    let open = VARINT_ATTACHMENT.replace("summarize","have spare: 64 <= math.pow2(6) by ?; summarize")
+    let stale = g.check(VARINT_ATTACHMENT.replace("x >= 128u64","x > 128u64"),.OKP1)?
+    assert stale.verdict == .Unknown && stale.goals[0].code == "SiteMissing"
+    for kind in [oath.declarative.Format.OKP1,.OKC1] {
+        let base = g.check(VARINT_ATTACHMENT,kind)?
+        let pending = g.check(open,kind)?
+        assert pending.verdict == .Unknown && pending.bill is .None
+        assert pending.goals[0].status == .Hole && pending.goals[0].certificate is .None
+        assert pending.goals[pending.goals.len()-1].status == .Proved
+        let extra = g.check(open.replace("by ?;","by word;"),kind)?
+        let local = extra.goals[0]
+        assert local.status == .Proved && local.certificate is .Some
+        assert local.bill is .Some(bill) && bill.ticks > 0
+        assert extra.goals.len() == base.goals.len()+1 && extra.revision != base.revision
+        assert base.verdict is .Proved && extra.verdict == base.verdict
     }
 }
 
@@ -101,8 +125,25 @@ priv fn nontrivial(s: oath.declarative.Statement, looped: bool) -> bool {
     let row = f.nodes[f.observation.to_u64()].row
     while row.op == 13 { row = f.nodes[row.a.to_u64()].row }
     if row.op == 12 { row = f.nodes[row.b.to_u64()].row }
-    row.op == 9 && row.a != row.b && (!looped || f.nodes.any(|n| n.row.op == 6)) &&
-        s.modules.all(|part| part.frames.all(|frame| frame.grants.all(|g| g.source > 0)))
+    if row.op != 9 || row.a == row.b { return false }
+    if looped {
+        // A fold in a helper declaration or the candidate's conversion
+        // cannot stand in for the recurrence on the reference side.
+        let contains: Vec<bool> = []
+        for i in 0..row.a.to_u64()+1 {
+            let r = f.nodes[i].row
+            let found = match r.op {
+                6 => true
+                2 => contains[r.a.to_u64()] || contains[r.b.to_u64()]
+                3 | 4 => contains[r.a.to_u64()]
+                5 => contains[r.a.to_u64()] || contains[r.b.to_u64()] || contains[r.c.to_u64()]
+                _ => false
+            }
+            contains.push(found)
+        }
+        if !contains[row.a.to_u64()] { return false }
+    }
+    s.modules.all(|part| part.frames.all(|frame| frame.grants.all(|g| g.source > 0)))
 }
 
 priv fn linked_receipt(g: NativeGoal, wrong: NativeGoal, name: str, proof: str, mode: str, looped: bool)
