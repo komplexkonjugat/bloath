@@ -1,8 +1,8 @@
 import OathKernel.Expressiveness.Witness
 
 /- A sequence uses the right spine. Each left child is one whole element,
-   even when it is nil. Indices use unary spines. Lookup and update are
-   partial; a missing element cannot be confused with a stored nil. -/
+   even when it is nil. Indices use unary spines. Lookup and update return
+   none outside the bounds, so a stored nil remains distinguishable. -/
 namespace OathKernel.Expressiveness.Collections
 
 open Wire

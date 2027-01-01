@@ -68,9 +68,9 @@ theorem contraction {x u : Tree} (h : Based x u) : point x x = u := by
 def Transported (B : Predicate) (i j a : Tree) :=
   i = j ∧ Fiber B i a ∧ Fiber B j a
 
--- A section can be partial. At any two equal indices where it returns,
--- the transported value is still in the destination fiber and is the
--- unique result there. The parameter is fixed across the transport.
+-- Only the two indicated results are required. At equal indices the
+-- transported value belongs to the destination fiber and is the unique
+-- result there. The parameter is fixed across the transport.
 theorem apd {B f : Predicate} {p i j a b : Tree}
     (unique : GenericRel.Functional f)
     (typed : ∀ x v, GenericRel.Edge f p x v → Fiber B x v)
