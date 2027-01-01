@@ -1,0 +1,91 @@
+namespace oath.declarative
+
+// Count busy and elapsed flags for the same utilization sample. Replacing
+// the second local reference with another call to the Batch A fold proof
+// should add exactly one Import row, with the same public permit.
+priv fn readings(second: str) -> Source {
+    Source { name: "readings", text: "import flags
+        let count = flags.count_true(fork(fork(nil,nil),fork(nil,fork(fork(nil,nil),nil))));
+        let two = fork(nil,fork(nil,nil));
+        lemma pair() ensures fork(count,count) == fork(two,two); {
+            have busy: count == two by flags.two_flags;
+            have elapsed: count == two by $second;
+            have a: fork(count,count) == fork(two,count) by congr using [busy];
+            have b: fork(two,count) == fork(two,two) by congr using [elapsed];
+            finish by trans using [a,b];
+        }" }
+}
+
+test "utilization packs only transitive grants and shares repeated calls across modules" provide {
+    std.sys.SystemFs
+} {
+    let r = utilization()
+    let flags = Source { name: "flags", text: std.sys.Fs.read_text("native-math/flags.proof")? }
+    let file = sample("import readings
+        import flags
+        lemma counters() ensures fork(readings.count,readings.count) == fork(readings.two,readings.two);
+        { finish by readings.pair; }
+        lemma totals() ensures fork(readings.count,readings.count) == fork(readings.two,readings.two); {
+            have spare: flags.count_true(fork(nil,nil)) == flags.count_true(nil)
+                by flags.skip_false { xs: nil };
+            finish by readings.pair;
+        }")
+    r.sources.project = [move flags,readings("busy")]
+    let once = check(file,r)?
+    let .Proved(a) = once.verdict else { fail std.Malformed { at: 0 } }
+    r.sources.project[1] = readings("flags.two_flags")
+    let twice = check(file,r)?
+    let .Proved(b) = twice.verdict else { fail std.Malformed { at: 1 } }
+    let before = once.bill ?? fail std.Malformed { at: 2 }
+    let after = twice.bill ?? fail std.Malformed { at: 3 }
+    assert a.statements == b.statements && after.rows == before.rows+1 && after.ticks == before.ticks+1
+    assert twice.roots.len() == 6 && twice.goals.all(|g| g.status == .Proved && g.certificate is .Some)
+    let s = decode_statement(b.statements.view_of()) ?? fail std.Malformed { at: 4 }
+    let m = s.modules
+    // Both root lemmas survive. Only two_flags and pair are needed below
+    // them, even though the unused have was itself checked with skip_false.
+    assert m.len() == 3 && m[0].deps == [] && m[1].deps == [0u16] && m[2].deps == [1u16]
+    assert [part.frames.len() for part in m] == [1u64,1,2]
+    assert m[0].frames[0].grants.len() == 0
+    assert m[1].frames[0].grants.len() == 1 && m[1].frames[0].grants[0].source == 1
+    assert m[2].frames.all(|f| f.grants.len() == 1 && f.grants[0].source == 2)
+    let job = s.job() ?? fail std.Malformed { at: 5 }
+    let x = decode_proof(b.evidence.view_of(),after.ticks) ?? fail std.Malformed { at: 6 }
+    let proof = x.proof.view_of()
+    let start = 2+13*proof.load_u16_le(0).to_u64()
+    let rows = proof.load_u16_le(start).to_u64()
+    assert [proof.load_u16_le(start+2+13*i+9) for i in 0..rows if proof[start+2+13*i] == 32] == [0u16,0]
+    assert oath_kernel.check_job(job,r.actual,after.ticks,x.pin.view_of(),proof,|_leaf| false) == .Accepted([])
+    assert oath_kernel.check_job(job,r.actual,after.ticks-1,x.pin.view_of(),proof,|_leaf| false) == .Refused
+
+    // Mutate the raw graph itself so rejection cannot rely on a mismatched
+    // job pin or checksum. Frame 3 proves the same statement as frame 2.
+    let pin = x.pin.clone()
+    assert pin.view_of().load_u16_le(pin.len()-2) == 2
+    pin[pin.len()-2] = 3
+    assert oath_kernel.check_graph(after.ticks,pin.view_of(),proof) == .Refused
+    pin[pin.len()-2] = 2
+    let last = m[2].frames[1]
+    let reused = [n for n in last.nodes if n.reuse is .Some].len()
+    let end = pin.len()-2-4*reused-(last.nodes.len()+7)/8
+    let identity = end-26+3
+    assert pin[end-26] == 16 && pin.view_of().load_u16_le(identity) == last.grants[0].identity
+    pin[identity] = last.subject.to_u8()
+    pin[identity+1] = (last.subject >> 8).to_u8()
+    assert oath_kernel.check_graph(after.ticks,pin.view_of(),proof) == .Refused
+}
+
+test "unused utilization lemmas in imports and the root must close before packing" {
+    let good = "lemma percentage() ensures 2u8 * 100 / 4 == 50; { finish by word; }"
+    for (reason,status) in [("?missing",Status.Hole),("refl",.Unproved)] {
+        let extra = "lemma spare() ensures 2u8 * 100 / 4 == 50; { finish by $reason; }"
+        for (text,local) in [(extra.clone(),""),("let idle = nil;",move extra)] {
+            let r = utilization()
+            r.sources.project.push(Source { name: "fields", text: text.clone() })
+            let result = check(sample("import fields\n$local $good"),r)?
+            assert result.verdict == .Unknown && result.bill is .None && result.goals.len() == 2
+            assert result.goals[0].status == status && result.goals[0].certificate is .None
+            assert result.goals[1].status == .Proved && result.goals[1].certificate is .Some
+        }
+    }
+}
