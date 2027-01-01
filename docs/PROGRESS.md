@@ -660,7 +660,7 @@ Verify the archive as in the [Blood workflow](../.github/workflows/verify.yml):
 ```
 
 With the [pinned Lean toolchain](../lean/lean-toolchain) and GNU `time`,
-run the [independent workflow](../.github/workflows/lean.yml):
+run the [independent workflow](../.github/workflows/verify.yml):
 
 ```sh
 (
