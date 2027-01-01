@@ -19,6 +19,9 @@ pub struct Sources {
     parts: Vec<Part> = []
     texts: Vec<str> = []
     imports: Vec<oath.proof.Imports> = []
+    // Keep the parsed attachment and its frozen profile beside the same
+    // dependency graph used for capture. Only project inputs enter `files`.
+    script: Option<oath.proof.Script> = .None
     // The consumer reserves machine, spec and the applicable extensions.
     // Sibling files can never replace an installed import.
     fixed: Map<str,u64> = Map.new()
@@ -73,7 +76,7 @@ pub fn linked_sources(path: str, views: bool = false) -> Sources needs { std.sys
 
 pub fn Sources.attach(mut s: Sources, path: str, first: str = "spec") needs { std.sys.Fs } fails { oath.proof.Diagnostic } {
     let required = s.fixed.get_cloned(first) ?? fail failure(path,"missing consumer import $first")
-    let goal = s.visit(path,true,1,"goal")?
+    let goal = s.visit(path,true,1,"goal","",first)?
     if goal <= required || s.imports[goal].name != "goal" || s.imports[goal].deps.get_cloned(0) != .Some(required) {
         fail failure(path,"the proof attachment must import $first first")
     }
@@ -101,7 +104,53 @@ priv fn Sources.dependency(mut s: Sources, parent: str, name: str, dag: bool, de
     s.visit("$root/$name.proof",dag,depth,"",digest)?
 }
 
-priv fn Sources.visit(mut s: Sources, path: str, dag: bool, depth: u64, role: str = "", digest: str = "") -> u64
+// Resolve selected recipe edges before any explicit project import. The
+// installed flag follows the whole subtree, including shared dependencies.
+priv fn Sources.script_imports(mut s: Sources, path: str, parent: str, file: oath.proof.Script, first: str, depth: u64)
+    -> Vec<u64> needs { std.sys.Fs } fails { oath.proof.Diagnostic }
+{
+    if first == "" {
+        fail oath.proof.Diagnostic { file: path.clone(), code: "attachment", at: file.blocks[0].role.at,
+            message: "declarative attachments require a consumer" }
+    }
+    let prefix = file.prelude_imports()
+    if prefix.len() != 0 && prefix[0] != first {
+        fail failure(path,"the proof attachment must import $first first")
+    }
+    if prefix.len() == 0 && (file.imports.len() == 0 || file.imports[0].text != first) {
+        prefix.push(first.clone())
+    }
+    for token in file.imports {
+        if prefix.contains(token.text) {
+            fail oath.proof.Diagnostic { file: path.clone(), code: "import", at: token.at,
+                message: "duplicate direct import `${token.text}`" }
+        }
+    }
+    let count = prefix.len()+file.imports.len()
+    if count > s.edges { fail failure(path,"too many proof imports") }
+    s.edges -= count
+    let deps: Vec<u64> = []
+    for name in prefix {
+        let d = s.dependency(parent,name,true,depth+1,true)?
+        deps.push(d)
+    }
+    for token in file.imports {
+        let d = s.dependency(parent,token.text,true,depth+1,false)?
+        if deps.contains(d) { fail failure(path,"duplicate direct import `${token.text}`") }
+        deps.push(d)
+    }
+    // A project helper can itself import a sibling with the same name as
+    // an installed module. Reject competing origins before snapshotting.
+    let names = Set.new<str>()
+    let _ = names.insert("goal")
+    for part in s.imports {
+        if !names.insert(part.name.clone()) { fail failure(path,"conflicting proof import `${part.name}`") }
+    }
+    if s.imports.len() >= oath.proof.MAX_FILES { fail failure(path,"proof import limit exceeded") }
+    deps
+}
+
+priv fn Sources.visit(mut s: Sources, path: str, dag: bool, depth: u64, role: str = "", digest: str = "", first: str = "") -> u64
     needs { std.sys.Fs } fails { oath.proof.Diagnostic }
 {
     if dag && depth > oath.surface.GRAPH_DEPTH { fail failure(path,"proof import depth exceeded") }
@@ -124,6 +173,38 @@ priv fn Sources.visit(mut s: Sources, path: str, dag: bool, depth: u64, role: st
     let text = std.bytes.to_str(bytes.view_of()) ?? fail failure(path, "expected UTF-8 proof source")
     s.remaining -= text.len
     let parent = std.path.parent_in(std.path.host_flavor(), full) ?? fail failure(path, "missing parent directory")
+    // Decide from the captured bytes before scanning term imports. Preserve
+    // declarative headers and file-relative coordinates in the root text.
+    let (deps,skipped,header_lines) = match (try oath.proof.parse_script(text)) {
+        .Ok(.Some(file)) => {
+            let edges = s.script_imports(path,parent,file,first,depth)?
+            s.script = .Some(move file)
+            (move edges,0u64,0u64)
+        }
+        .Ok(.None) => s.term_imports(path,parent,text,dag,depth,role,installed)?
+        .Err(d) => { d.file = path.clone(); fail d }
+    }
+    if dag {
+        let file = std.path.file_name_in(std.path.host_flavor(),full) ?? fail failure(path,"invalid module path")
+        if !file.ends_with(".proof") || (role == "" && !valid_name(file[0..file.len-6])) {
+            fail failure(path,"expected a module named `name.proof`")
+        }
+        let name = if role == "" { file[0..file.len-6].clone() } else { role.clone() }
+        s.imports.push(oath.proof.Imports { name, deps })
+    }
+    s.parts.push(Part { path: path.clone(), start: s.offset, line: s.line, skipped, lines: header_lines })
+    let rest = text[skipped..text.len].clone()
+    s.offset += rest.len + 1
+    s.line += 1
+    for j in 0..rest.len { if rest.byte(j) == 10 { s.line += 1 } }
+    s.texts.push(move rest)
+    if installed { s.installed.insert(full.clone(),s.texts.len()) } else { s.files.insert(full.clone(),s.texts.len()) }
+    s.texts.len()-1
+}
+
+priv fn Sources.term_imports(mut s: Sources, path: str, parent: str, text: str, dag: bool, depth: u64, role: str, installed: bool)
+    -> (Vec<u64>,u64,u64) needs { std.sys.Fs } fails { oath.proof.Diagnostic }
+{
     let i = 0u64
     let lines = 0u64
     let skipped = 0u64
@@ -157,22 +238,7 @@ priv fn Sources.visit(mut s: Sources, path: str, dag: bool, depth: u64, role: st
             }
         }
     }
-    if dag {
-        let file = std.path.file_name_in(std.path.host_flavor(),full) ?? fail failure(path,"invalid module path")
-        if !file.ends_with(".proof") || (role == "" && !valid_name(file[0..file.len-6])) {
-            fail failure(path,"expected a module named `name.proof`")
-        }
-        let name = if role == "" { file[0..file.len-6].clone() } else { role.clone() }
-        s.imports.push(oath.proof.Imports { name, deps })
-    }
-    s.parts.push(Part { path: path.clone(), start: s.offset, line: s.line, skipped, lines: header_lines })
-    let rest = text[skipped..text.len].clone()
-    s.offset += rest.len + 1
-    s.line += 1
-    for j in 0..rest.len { if rest.byte(j) == 10 { s.line += 1 } }
-    s.texts.push(move rest)
-    if installed { s.installed.insert(full.clone(),s.texts.len()) } else { s.files.insert(full.clone(),s.texts.len()) }
-    s.texts.len()-1
+    (move deps,skipped,header_lines)
 }
 
 pub fn Sources.locate(s: Sources, mut d: oath.proof.Diagnostic) {

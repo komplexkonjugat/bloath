@@ -1,0 +1,129 @@
+namespace oath.math
+
+priv fn loop_sources(root: str) -> Sources {
+    let s = Sources { library: .Some(root.clone()), texts: ["",""], edges: oath.surface.GRAPH_EDGES-1,
+        imports: [oath.proof.Imports { name: "machine" },oath.proof.Imports { name: "loops", deps: [0] }] }
+    s.fixed.insert("machine",0)
+    s.fixed.insert("loops",1)
+    s
+}
+
+test "word recipes reproduce the exact installed graph of the two ecosystem attachments"
+    provide { std.sys.SystemFs, std.sys.SystemEnv }
+{
+    let temp = std.r#test.TempDir.with_prefix("oath-prelude")?
+    let dir = temp.path()
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let root = std.sys.Fs.resolve("math")?
+    // Both direct and transitive sibling lookups would encounter cycles.
+    for name in ["loops","normalize","invariants","words","suffix","bitfold","mersenne","reduction"] {
+        std.sys.Fs.write_atomic("$dir/$name.proof","import $name\n")?
+    }
+    for (name,guard,recipe) in [("varint_len","while x >= 128u64","shift_count { stride: 7 }"),
+                                ("ilog","while v > 0","halve_count { steps: 6 }")] {
+        let path = "$dir/$name.proof"
+        let source = "prelude words_v1
+attach entry {
+    summarize ref.loop `$guard` as count by $recipe;
+    finish by bv using [count];
+}"
+        std.sys.Fs.write_atomic(path,source)?
+        let s = loop_sources(root)
+        s.attach(path,"loops")?
+        let .Some(script) = s.script else { assert false; return }
+        let .Some(profile) = script.prelude else { assert false; return }
+        assert profile.digest == oath.proof.WORDS_V1_DIGEST
+        let goal = s.imports.len()-1
+        assert s.files.len() == 1 && s.files.get_cloned(path) == .Some(goal+1)
+        assert s.imports[goal].deps[0] == 1 && s.texts[goal] == source
+        assert [s.imports[i].name.clone() for i in s.imports[goal].deps] == script.prelude_imports()
+        assert s.installed.contains("$root/invariants.proof") && s.installed.contains("$root/words.proof")
+        assert s.installed.contains("$root/normalize.proof") == (name == "varint_len")
+        assert s.installed.contains("$root/mersenne.proof") == (name == "varint_len")
+        assert s.installed.contains("$root/reduction.proof") == (name == "ilog")
+        let old = loop_sources(root)
+        old.attach("release-examples/ecosystem/$name/$name.proof","loops")?
+        assert old.script is .None && old.texts[goal].contains("attach entry :=")
+        assert old.imports.len() == s.imports.len() && old.edges == s.edges
+        for i in 0..s.imports.len() {
+            assert s.imports[i].name == old.imports[i].name && s.imports[i].deps == old.imports[i].deps
+            if i != goal { assert s.texts[i] == old.texts[i] }
+        }
+    }
+}
+
+test "capture includes explicit siblings and refuses a competing prelude origin"
+    provide { std.sys.SystemFs, std.sys.SystemEnv }
+{
+    let temp = std.r#test.TempDir.with_prefix("oath-capture")?
+    let dir = temp.path()
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let root = std.sys.Fs.resolve("math")?
+    let path = "$dir/varint_len.proof"
+    let source = "prelude words_v1
+import helper
+attach entry {
+    summarize ref.loop `while x >= 128u64` as count by shift_count { stride: 7 };
+    finish by bv using [count];
+}"
+    std.sys.Fs.write_atomic(path,source)?
+    std.sys.Fs.write_atomic("$dir/helper.proof","import loops\ntheorem bound -> Fits(64,7) { ? }")?
+    std.sys.Fs.write_atomic("$dir/normalize.proof","import loops\n")?
+    let s = loop_sources(root)
+    s.attach(path,"loops")?
+    assert s.files.len() == 2 && s.files.contains(path) && s.files.contains("$dir/helper.proof")
+    std.sys.Fs.make_dir_all("$dir/copy")?
+    for file in s.files.keys_view() {
+        let leaf = std.path.file_name_in(std.path.host_flavor(),file) ?? ""
+        std.sys.Fs.write_atomic("$dir/copy/$leaf",std.sys.Fs.read_text(file)?)?
+    }
+    let copy = loop_sources(root)
+    copy.attach("$dir/copy/varint_len.proof","loops")?
+    assert copy.texts == s.texts && copy.imports.len() == s.imports.len()
+    for i in 0..s.imports.len() {
+        assert copy.imports[i].name == s.imports[i].name && copy.imports[i].deps == s.imports[i].deps
+    }
+    std.sys.Fs.write_atomic("$dir/helper.proof","import normalize\n")?
+    let conflict = loop_sources(root)
+    let .Err(d) = try conflict.attach(path,"loops") else { assert false; return }
+    assert d.message.contains("conflicting proof import `normalize`")
+    for imports in ["import loops","import normalize","import helper\nimport helper"] {
+        std.sys.Fs.write_atomic(path,source.replace("import helper",imports))?
+        let bad = loop_sources(root)
+        assert (try bad.attach(path,"loops")) is .Err(oath.proof.Diagnostic { code: "import" })
+    }
+}
+
+test "header and block diagnostics precede lookup of missing imports"
+    provide { std.sys.SystemFs, std.sys.SystemEnv }
+{
+    let temp = std.r#test.TempDir.with_prefix("oath-header")?
+    let dir = temp.path()
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let path = "$dir/ilog.proof"
+    for (source,code,line) in [
+        ("prelude words_v99\nimport missing\nattach entry { finish by ?; }","E_PRELUDE_VERSION",1u64),
+        ("prelude words_v1\nimport missing\nattach entry := ?","syntax",3u64),
+        ("import missing\nattach entry { finish by ? }","syntax",2u64)] {
+        std.sys.Fs.write_atomic(path,source)?
+        let s = loop_sources("$dir/absent")
+        let .Err(d) = try s.attach(path,"loops") else { assert false; return }
+        assert d.code == code && d.file == path && d.at.line == line && s.installed.len() == 0
+    }
+}
+
+@timeout(secs: 120)
+test "term modules and derive requests keep their original import boundaries" provide { std.sys.SystemFs } {
+    let root = std.sys.Fs.resolve("math")?
+    let slots = loop_sources(root)
+    slots.attach("release-examples/ecosystem/slots_of/slots_of.proof","loops")?
+    let body = slots.texts[slots.texts.len()-1]
+    assert slots.script is .None && body.starts_with("derive double\n") && body.contains("attach entry :=")
+    for file in std.sys.Fs.list(root)? {
+        if !file.name.ends_with(".proof") { continue }
+        let s = Sources {}
+        s.load("$root/${file.name}",true)?
+        assert s.script is .None && s.installed.len() == 0
+        let _ = oath.proof.elaborate_graph(s.imports,s.texts)?
+    }
+}

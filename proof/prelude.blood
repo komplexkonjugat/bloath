@@ -1,0 +1,55 @@
+/// An offline prelude identifies methods and dependencies. Its declarations
+/// still come from checked imports, and `loops` belongs to the consumer.
+namespace oath.proof
+
+@derive(std.Json)
+pub struct PreludeRule {
+    alias: str
+    version: u64
+    target: str
+    fields: Vec<str>
+    binders: Vec<str>
+    premises: Vec<str>
+    imports: Vec<str>
+}
+
+pub struct Prelude { id: Token, digest: str, rules: Vec<PreludeRule> }
+
+// SHA-256 of the profile name, a newline, and the compact JSON array in
+// declaration order. Changing a rule or its order requires a new profile.
+pub const WORDS_V1_DIGEST: str = "6e40583d78d9fea6732c5d495c896f3f87a11b35a51e344af5e27ca25ad28b88"
+
+fn resolve_prelude(move id: Token) -> Prelude fails { Diagnostic } {
+    if id.text != "words_v1" {
+        fail problem(id.at,"E_PRELUDE_VERSION","unknown proof prelude `${id.text}`")
+    }
+    let rules: Vec<PreludeRule> = [
+        PreludeRule { alias: "shift_count", version: 1, target: "invariants.stride_loop",
+            fields: ["stride","steps","samples"], binders: ["w","x","steps","k","n","i"],
+            premises: ["fit","covered","shift","end","safe"], imports: ["loops","normalize","invariants","mersenne"] },
+        PreludeRule { alias: "halve_count", version: 1, target: "invariants.halving_count",
+            fields: ["steps"], binders: ["w","x","steps"],
+            premises: ["fit","covered"], imports: ["loops","invariants","reduction"] }
+    ]
+    let manifest = "${id.text}\n${std.json.encode(rules)}"
+    let digest = std.enc.hex_str(std.crypto.sha256(manifest))
+    if digest != WORDS_V1_DIGEST { fail problem(id.at,"E_PRELUDE_VERSION","proof prelude manifest mismatch") }
+    Prelude { id, digest, rules }
+}
+
+// Only method heads select rules. A hole still sees the consumer's first
+// edge. A quoted selector, a label or a `using` entry never adds a module.
+pub fn Script.prelude_imports(file: Script) -> Vec<str> {
+    let .Some(profile) = file.prelude else { return [] }
+    let deps: Vec<str> = ["loops"]
+    for rule in profile.rules {
+        let selected = for reason in file.reasons {
+            if reason is .Apply { method, .. } && method.text == rule.alias { break true }
+        } else { false }
+        if !selected { continue }
+        for name in rule.imports {
+            if !deps.contains(name) { deps.push(name.clone()) }
+        }
+    }
+    deps
+}
