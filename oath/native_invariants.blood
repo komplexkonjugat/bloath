@@ -1,0 +1,172 @@
+/// The 0.0.30 parser retains the argument expression of @invariant, but
+/// stock attribute resolution only accepts literal custom arguments.
+/// Strip the attribute in the private checkout and join its original
+/// declaration to the actual K2 definition selected by the linker.
+namespace oath
+
+struct NativeRules { by_def: Map<blood.Hash,str> = Map.new() }
+
+fn native_rules(mut batch: Checkout, prog: blood.query.ClosedBundle, rules: Map<str,str>)
+    -> NativeRules needs { std.sys.Fs } fails { Problem }
+{
+    let out = NativeRules {}
+    if rules.len() == 0 { return out }
+    let bad = Problem { why: "cannot resolve native invariant owner" }
+    for i in 0..prog.sigs.sig_count() {
+        if !(prog.sigs.sig_view(i).node is .Struct) { continue }
+        let subject = prog.sigs.lineages.get_cloned(i) ?? fail bad
+        let .Definition { hi, lo } = subject else { continue }
+        let name = batch.read.cs.binding(blood_core.DefId { hi, lo }) ?? fail bad
+        if name.pkg != "oath_input" { continue }
+        let declaration = rules.get_cloned(function_label(name)) ?? continue
+        out.by_def.insert(blood.DefSubject.id(subject),move declaration)
+    }
+    out
+}
+
+// Only scalar fields participate in the predicate. Bare field names and
+// self.field bind to this declaration, never to a constant in the caller.
+priv struct NativePredicate { tree: blood.Surface, fields: Vec<u64> }
+
+priv fn NativePredicate.field(r: NativePredicate, id: blood.SurfaceExprId) -> Option<u64> {
+    let name = match r.tree.exprs[id.index()].kind {
+        .Path { name } => name.clone()
+        .Field { base, name } if r.tree.exprs[base.index()].kind is .Path { name: "self" } => name.clone()
+        _ => return .None
+    }
+    let .Struct { fields } = r.tree.items[0].kind else { return .None }
+    for i in 0..fields.len() { if fields[i].name == name { return r.fields.get_cloned(i) } }
+    .None
+}
+
+priv fn NativePredicate.operand(r: NativePredicate, mut b: Boundary, m: compiler.BirModule,
+                               id: blood.SurfaceExprId, ty: u32) -> u64 fails { Problem } {
+    if r.field(id) is .Some(value) { return value }
+    let bad = Problem { why: "expected a field or matching literal in @invariant" }
+    let w = Word { width: width(m,ty)?, signed: is_signed(m,ty) }
+    let n = if w.width == 1 {
+        let .Lit { spelling } = r.tree.exprs[id.index()].kind else { fail bad }
+        match spelling { "true" => 1u64, "false" => 0u64, _ => fail bad }
+    } else { bound_value(r.tree,id,w) ?? fail bad }
+    let bits = b.d.digits(n,w.width)
+    b.value(ty,.Digits(move bits))?
+}
+
+priv fn NativePredicate.test(r: NativePredicate, mut b: Boundary, m: compiler.BirModule,
+                            id: blood.SurfaceExprId, depth: u64) -> u32 fails { Problem } {
+    let bad = Problem { why: "unsupported @invariant predicate" }
+    if depth >= 32 { fail bad }
+    match r.tree.exprs[id.index()].kind {
+        .Unary { op: .Not, operand } => {
+            let x = r.test(mut b,m,operand,depth+1)?
+            b.flip(x)
+        }
+        .Binary { op: .And | .Or, lhs, rhs } => {
+            let x = r.test(mut b,m,lhs,depth+1)?
+            let y = r.test(mut b,m,rhs,depth+1)?
+            let either = r.tree.exprs[id.index()].kind is .Binary { op: .Or, .. }
+            let bit = b.bit(either)
+            if either { b.pick(x,y,bit) } else { b.pick(x,bit,y) }
+        }
+        .Binary { op, lhs, rhs } => {
+            let kind: compiler.BirBinOp = match op {
+                .Lt => .Lt, .Le => .Le, .Gt => .Gt, .Ge => .Ge, .Eq => .Eq, .Ne => .Ne
+                _ => fail bad
+            }
+            let field = r.field(lhs) ?? (r.field(rhs) ?? fail bad)
+            let ty = b.values[field].ty
+            if m.types[ty.to_u64()] is .Bool && !(op is .Eq | .Ne) { fail bad }
+            let x = r.operand(mut b,m,lhs,ty)?
+            let y = r.operand(mut b,m,rhs,ty)?
+            let guards: Vec<NativeGuard> = []
+            let bits = b.binary(m,ty,kind,x,y,mut guards)?
+            if bits.len() != 1 || guards.len() != 0 { fail bad }
+            bits[0]
+        }
+        .Lit { spelling: "true" } => b.bit(true)
+        .Lit { spelling: "false" } => b.bit(false)
+        _ => {
+            let x = r.field(id) ?? fail bad
+            if !(m.types[b.values[x].ty.to_u64()] is .Bool) { fail bad }
+            b.word(m,x)?[0]
+        }
+    }
+}
+
+fn Boundary.predicate(mut b: Boundary, m: compiler.BirModule, def: u32, text: str, move actual: Option<Vec<u64>>)
+    -> u32 fails { Problem }
+{
+    let bad = Problem { why: "expected an @invariant on a flat scalar struct" }
+    let row = m.structs[(compiler.struct_at(m,def) ?? fail bad).to_u64()]
+    let tree = blood.parse(text) ?? fail bad
+    if tree.items.len() != 1 || row.interior_mut || row.linear || row.repr is .Union { fail bad }
+    let item = tree.items[0]
+    let .Struct { fields } = item.kind else { fail bad }
+    if item.generics.len() != 0 || row.fields.len() != fields.len() ||
+       item.attrs.len() != 1 || item.attrs[0].path != "invariant" ||
+       item.attrs[0].args.len() != 1 || item.attrs[0].args[0].key != "" { fail bad }
+    for i in 0..fields.len() {
+        let f = row.fields[i]
+        let ty = m.types.get_view(f.ty.to_u64()) ?? fail bad
+        let .Path { name, args } = tree.types[fields[i].ty.index()].kind else { fail bad }
+        if !(ty is .Bool | .Scalar { scalar: .U8 | .U16 | .U32 | .U64 | .I64 }) ||
+           f.name != fields[i].name || args.len() != 0 || name != compiler.check_entry_ty_name(m,f.ty) { fail bad }
+    }
+    // Signature validation uses a symbolic record of the decoded types.
+    // Execution instead supplies the fields of the particular value.
+    let values = actual ?? {
+        let raw = b.d.add(.Var(0))
+        b.inputs(m,[f.ty for f in row.fields],raw)?
+    }
+    if values.len() != fields.len() { fail bad }
+    for i in 0..fields.len() {
+        if row.fields[i].ty != b.values[values[i]].ty { fail bad }
+    }
+    let expr = item.attrs[0].args[0].value
+    let rule = NativePredicate { tree: move tree, fields: move values }
+    rule.test(mut b,m,expr,0)?
+}
+
+// Recurse through tuples and precisely the active payload of each sum.
+// This also checks a helper's synthetic ResultOf before the caller can
+// project either its Ok or its Err arm.
+fn Boundary.valid(mut b: Boundary, p: Program, id: u64) -> u32 fails { Problem } {
+    let o = b.bit(true)
+    let z = b.bit(false)
+    let valid = o
+    let ty = b.values[id].ty
+    match b.values[id].data {
+        .Product(items) => {
+            let fields = items.clone()
+            if p.module.types[ty.to_u64()] is .Struct { def } &&
+               p.nominals[def.to_u64()] is .Guarded(_,_,text) {
+                return b.predicate(p.module,def,text,.Some(move fields))?
+            }
+            for child in fields {
+                let bit = b.valid(p,child)?
+                if bit != o { valid = b.pick(valid,z,bit) }
+            }
+        }
+        .Tagged { bits, arms } => {
+            let tag = bits.clone()
+            let variants = arms.clone()
+            for arm in variants {
+                for child in arm.fields {
+                    let bit = b.valid(p,child)?
+                    if bit == o { continue }
+                    let expected = b.d.digits(arm.tag,tag.len())
+                    let active = b.same(tag,expected)
+                    let guard = b.pick(active,o,bit)
+                    valid = b.pick(valid,z,guard)
+                }
+            }
+        }
+        _ => ()
+    }
+    valid
+}
+
+fn Boundary.require_valid(mut b: Boundary, p: Program, value: u64, mut checks: Vec<NativeGuard>) fails { Problem } {
+    let pass = b.valid(p,value)?
+    if pass != b.bit(true) { checks.push(NativeGuard { pass, kind: .AssertionFailed }) }
+}

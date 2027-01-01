@@ -20,7 +20,7 @@ priv fn method_type(tree: blood.Surface, source: str, id: blood.SurfaceTyId, own
 
 priv fn demand_method(tree: blood.Surface, source: str, item: blood.SurfaceItem, member: blood.SurfaceItem,
                       owner: str) -> NativeMethod fails { Problem } {
-    let bad = Problem { why: "expected a concrete read-only impl method" }
+    let bad = Problem { why: "expected a concrete impl method" }
     let .Impl { generics, trait_ty, .. } = item.kind else { fail bad }
     let .Path { name: trait_name, args } = tree.types[trait_ty.index()].kind else { fail bad }
     let .Fn { params, ret, fails_row, .. } = member.kind else { fail bad }
@@ -29,9 +29,9 @@ priv fn demand_method(tree: blood.Surface, source: str, item: blood.SurfaceItem,
     let inputs: Vec<str> = []
     let names: Vec<str> = []
     for i in 0..params.len() {
-        if !(params[i].binder is .View) { fail bad }
-        inputs.push("arg$i: ${method_type(tree,source,params[i].ty,owner)}")
-        names.push("arg$i")
+        let mode = match params[i].binder { .View => "", .Mut => "mut ", .Move => "move " }
+        inputs.push("${mode}arg$i: ${method_type(tree,source,params[i].ty,owner)}")
+        names.push("${mode}arg$i")
     }
     let output = if ret is .Some(ty) { " -> ${method_type(tree,source,ty,owner)}" } else { "" }
     let suffix = ""
@@ -54,13 +54,28 @@ priv fn demand_method(tree: blood.Surface, source: str, item: blood.SurfaceItem,
 // The pinned resolver strips a top-level marker, but passes impl members
 // directly to item_fn_with. Blank only validated member marker spans, with
 // identical byte lengths, in the private compiler input.
-priv fn method_input(source: str, target: str) -> (str,Option<NativeMethod>) fails { Problem } {
+priv fn native_input(source: str, target: str, mut rules: Map<str,str>) -> (str,Option<NativeMethod>) fails { Problem } {
     let bad = Problem { why: "ambiguous or invalid @oath method: $target" }
     let tree = blood.parse(source) ?? fail bad
     let text = ""
     let offset = 0u64
     let chosen: Option<NativeMethod> = .None
     for item in tree.items {
+        for attr in item.attrs {
+            if attr.path != "invariant" { continue }
+            let name = blood.surface_binding(tree,item)
+            let lo = attr.span.lo.to_u64()
+            let hi = attr.span.hi.to_u64()
+            if !(item.kind is .Struct) || item.generics.len() != 0 || rules.contains(name) ||
+               attr.args.len() != 1 || attr.args[0].key != "" || lo < offset {
+                fail Problem { why: "expected one @invariant(predicate) on a concrete struct: $name" }
+            }
+            let head = source[item.head.to_u64()..item.span.hi.to_u64()]
+            rules.insert(name,"${source[lo..hi]} $head")
+            text.push(source[offset..lo])
+            for _ in lo..hi { text.push(" ") }
+            offset = hi
+        }
         let .Impl { members, for_ty, .. } = item.kind else { continue }
         let selected = false
         for id in members {
@@ -100,7 +115,7 @@ priv fn NativeMethod.unit(method: NativeMethod, prog: blood.query.ClosedBundle, 
     let bad = Problem { why: "the compiler did not select the marked trait operation" }
     let .Main { entry_unit, .. } = prog.entry else { fail bad }
     let cone = call_cone(prog,[entry_unit])?
-    if cone.len() != 2 { fail Problem { why: "expected one method instance, found ${cone.len()} units" } }
+    if cone.len() < 2 { fail bad }
     let row = prog.units[cone[1]]
     let owner = for u in link.units { if u.id == row.id { break function_label(u.name) } } else { fail bad }
     let .Instance { key } = row.unit.origin else { fail Problem { why: "missing instance key for $owner" } }
@@ -136,23 +151,27 @@ fn Compiler.native_selected(mut tool: Compiler, source: str, dir: str, target: s
     -> Program needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
 {
     let bad = Problem { why: "cannot link marked entry $target" }
-    let (text,selected) = if mode is .Typed { method_input(source,target)? } else { (source.clone(),Option<NativeMethod>.None) }
+    let rules = Map.new<str,str>()
+    let (text,selected) = if mode is .Typed { native_input(source,target,mut rules)? }
+                          else { (source.clone(),Option<NativeMethod>.None) }
     let input = standalone(text,dir)?
-    if selected is .Some(method) {
-        let roots: Vec<Target> = [Target { name: method.caller.clone(), file: "" }]
+    if selected is .None && !input.declared.any(|t| t.name == target && t.marked) { fail bad }
+    if selected is .Some || rules.len() != 0 {
+        let caller = if selected is .Some(method) { method.caller.clone() } else { target.clone() }
+        let roots: Vec<Target> = [Target { name: caller.clone(), file: "" }]
         let batch = tool.prepare(input,"$dir/db",roots)?
         defer batch.read.cs.close()
-        let root = batch.entry(method.caller) ?? fail bad
+        let root = batch.entry(caller) ?? fail bad
         let link = batch.read.cs.selected_link(root) ?? fail bad
         let prog = batch.read.cs.closed_with_link(root,link) ?? fail bad
-        let id = method.unit(prog,link)?
+        let unit: Option<blood.link.UnitId> = if selected is .Some(method) { .Some(method.unit(prog,link)?) } else { .None }
+        let invariants = native_rules(mut batch,prog,rules)?
         let key = tool.lib.key
         let library = blood.Hash { a: key.a, b: key.b, c: key.c, d: key.d }
-        let opts = LinkOptions { single_file: true, typed: true, unit: .Some(id) }
-        let p = link_program(prog,link,batch.read.sites,target,tool.id.image,library,opts,selected)?
+        let opts = LinkOptions { single_file: true, typed: true, unit }
+        let p = link_program(prog,link,batch.read.sites,target,tool.id.image,library,opts,selected,invariants)?
         p.base = tool.base.clone()
         return p
     }
-    if !input.declared.any(|t| t.name == target && t.marked) { fail bad }
     tool.checkout(input,"$dir/db",target,mode)?
 }

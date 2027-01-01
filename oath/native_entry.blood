@@ -6,7 +6,8 @@ namespace oath.native
 priv const USAGE: str = "Usage: native (check|oks|okp|okc) GOAL FILE.proof
        native replay GOAL FILE.oks FILE.(okp|okc)
 GOAL:  (typed|u64|positive) TARGET REF.blood IMPL.blood
-       (midpoint|first) TARGET SOURCE.blood\n"
+       (contract|midpoint|first) TARGET SOURCE.blood
+       typed and contract: attach entry { finish by exits; }\n"
 
 priv fn selected(mut tool: oath.Compiler, file: str, target: str, mode: oath.CheckoutMode) -> oath.Program
     needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { oath.Problem }
@@ -40,6 +41,7 @@ priv fn run(args: Vec<str>) -> u8
             let candidate = selected(mut tool,args[4],args[2],.Report)?
             .Equivalent { reference, candidate, positive: args[1] == "positive" }
         }
+        "contract" => .Contract(selected(mut tool,args[3],args[2],.Typed)?)
         "first" => .First(selected(mut tool,args[3],args[2],.Report)?)
         "midpoint" => .Midpoint(selected(mut tool,args[3],args[2],.Report)?)
         _ => fail bad

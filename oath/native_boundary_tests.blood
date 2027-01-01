@@ -22,6 +22,12 @@ priv fn boundary_receipt(reference: Program, candidate: Program, name: str) -> o
     needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Problem }
 {
     let g = NativeGoal.Typed { reference: reference.clone(), candidate: candidate.clone() }
+    goal_receipt(g,name)?
+}
+
+priv fn goal_receipt(g: NativeGoal, name: str, looped: bool = false) -> oath.declarative.Artifact
+    needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Problem }
+{
     let bad = Problem { why: "native exit proof failed for $name" }
     let result = try { g.check(EXIT_PROOF,.OKC1)? } catch {
         oath.declarative.Diagnostic { message, .. } => {
@@ -35,17 +41,28 @@ priv fn boundary_receipt(reference: Program, candidate: Program, name: str) -> o
     }
     let s = oath.declarative.decode_statement(a.statements.view_of()) ?? fail bad
     let bill = result.bill ?? fail bad
-    if !nontrivial(s,false) || s.expected.external_policy.len() != 0 || !result.goals.all(|r| r.certificate is .Some) ||
+    if !nontrivial(s,looped) || s.expected.external_policy.len() != 0 || !result.goals.all(|r| r.certificate is .Some) ||
        bill.ticks == 0 || !(g.replay(a,.OKC1,bill.ticks) is .Proved) || g.replay(a,.OKC1,bill.ticks-1) != .Unknown { fail bad }
     let broken = a.clone()
     broken.evidence[broken.evidence.len()-33] ^= 1
     if g.replay(broken,.OKC1) != .Unknown { fail bad }
+    let standard = g.check(EXIT_PROOF,.OKP1) ?? fail bad
+    let .Proved(full) = standard.verdict else { fail bad }
+    if full.statements != a.statements || !(g.replay(full,.OKP1) is .Proved) { fail bad }
     if std.sys.Env.var("OATH_NATIVE_OUT") is .Some(dir) {
         std.sys.Fs.write_atomic("$dir/$name.oks",a.statements.view_of()) ?? fail bad
+        std.sys.Fs.write_atomic("$dir/$name.okp",full.evidence.view_of()) ?? fail bad
         std.sys.Fs.write_atomic("$dir/$name.okc",a.evidence.view_of()) ?? fail bad
         std.sys.Stdio.write_err_bytes("$name: ${bill.rows} rows, ${bill.ticks} ticks\n") ?? fail bad
     }
     a.clone()
+}
+
+priv fn refuse_goal(g: NativeGoal, a: oath.declarative.Artifact) fails { Problem } {
+    let bad = Problem { why: "unexpected native proof" }
+    if (try g.check(EXIT_PROOF,.OKC1)) is .Ok(result) &&
+       (result.verdict != .Unknown || result.bill is .Some) { fail bad }
+    if g.replay(a,.OKC1) != .Unknown { fail bad }
 }
 
 priv fn refuse_boundary(reference: Program, wrong: Program, a: oath.declarative.Artifact) fails { Problem } {
@@ -53,6 +70,27 @@ priv fn refuse_boundary(reference: Program, wrong: Program, a: oath.declarative.
     let goal = NativeGoal.Typed { reference: reference.clone(), candidate: wrong.clone() }
     let result = goal.check(EXIT_PROOF,.OKC1) ?? fail bad
     if result.verdict != .Unknown || result.bill is .Some || goal.replay(a,.OKC1) != .Unknown { fail bad }
+}
+
+// With flag false the owner alone encodes the trap tag. A normal return
+// of this tuple then encodes the eight bits of RequiresViolation (4).
+@timeout(secs: 120)
+test "native boundary separates owner writes from entry rejection in both directions" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let name = "settings.update"
+    let header = "namespace settings
+        @invariant(!self.flag) struct Owner { flag: bool }
+        @oath fn update(mut owner: Owner, x: bool) -> ((), bool, (), (), (), (), ())"
+    let body = "{ owner.flag = false; ((), false, (), (), (), (), ()) }"
+    let total = boundary_program("$header $body",name)?
+    let limited = boundary_program("$header requires x $body",name)?
+    for goal in [NativeGoal.Typed { reference: total.clone(), candidate: limited.clone() },
+                 NativeGoal.Typed { reference: move limited, candidate: move total }] {
+        let result = goal.check(EXIT_PROOF,.OKC1) ?? fail Problem { why: "owner comparison failed to lower" }
+        assert result.verdict == .Unknown && result.bill is .None
+        assert result.goals.all(|g| g.certificate is .None)
+    }
 }
 
 // navinor/bloodsnap, src/macos/keys.blood:carbon_mods and the four

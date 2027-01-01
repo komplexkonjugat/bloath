@@ -20,6 +20,18 @@ priv fn ExitProof.head(mut p: ExitProof, mut c: Checker, ctx: u32, x: u32) -> Op
     if p.heads.get_cloned((ctx,x)) is .Some(done) { return .Some(done) }
     if !c.s.enter() { return .None }
     defer { c.s.depth -= 1 }
+    // A case adds one equation on the left. Retain already established
+    // constructor results by an explicit projection and cut, even across
+    // a long sequence of input tests.
+    let parent = c.node(ctx)
+    if parent.op == 10 && p.heads.get_cloned((parent.b,x)) is .Some(h) &&
+       h.value != x && c.node(h.value).op is 0 | 2 {
+        let project = c.s.fact(ctx,parent.b,.Project)
+        let done = Head { value: h.value, change: c.through(project,h.change) }
+        if done.change == 65535 { return .None }
+        p.heads.insert((ctx,x),done)
+        return .Some(done)
+    }
     let h = p.step(mut c,ctx,x) ?? return .None
     if h.change == 65535 { return .None }
     p.heads.insert((ctx,x),h)
@@ -29,6 +41,36 @@ priv fn ExitProof.head(mut p: ExitProof, mut c: Checker, ctx: u32, x: u32) -> Op
 priv fn ExitProof.step(mut p: ExitProof, mut c: Checker, ctx: u32, x: u32) -> Option<Head> {
     let n = c.node(x)
     let same = Head { value: x, change: c.eq(ctx,x,x,.Refl) }
+    // Expose just one concrete cut. Unfold checks the full step plug,
+    // including both smaller folds. A projection through an undecided
+    // continuation waits for its guard's case proof.
+    if n.op == 6 {
+        let unfold = c.reduce(ctx,x)
+        if unfold == 65535 { return .None }
+        let h = p.head(mut c,ctx,c.conclusion(unfold).b) ?? return .None
+        h.change = c.trans(unfold,h.change)
+        return .Some(h)
+    }
+    if n.op is 3 | 4 {
+        // A projection of a free input has no constructor reduction.
+        let root = c.node(n.a)
+        while root.op is 3 | 4 { root = c.node(root.a) }
+        if root.op == 1 { return .Some(same) }
+        let a = p.head(mut c,ctx,n.a) ?? return .None
+        if !(c.node(a.value).op is 0 | 2) { same.split = a.split; return .Some(same) }
+        let at = c.d.add(if n.op == 3 { .Left(a.value) } else { .Right(a.value) })
+        let get = c.reduce(ctx,at)
+        if at != x {
+            let v = c.d.add(.Var(63))
+            let body = c.d.add(if n.op == 3 { .Left(v) } else { .Right(v) })
+            let lift = c.eq(ctx,x,at,.Congruence(a.change,body,63))
+            get = c.trans(lift,get)
+        }
+        if get == 65535 { return .None }
+        let h = p.head(mut c,ctx,c.conclusion(get).b) ?? return .None
+        h.change = c.trans(get,h.change)
+        return .Some(h)
+    }
     if n.op != 5 { return .Some(same) }
     let z = c.d.bit(false)
     let o = c.d.bit(true)

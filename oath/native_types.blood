@@ -1,20 +1,21 @@
-/// Read-only Library entries. Compare signatures by recursively spelling
+/// Typed Library entries. Compare signatures by recursively spelling
 /// out their types: BIR row numbers are local to each link, and distinct
 /// declarations can have identical structural LayoutHash values.
 namespace oath
 
-@derive(Copy, Eq, bind.Pack)
+@derive(Eq, bind.Pack)
 pub enum NativeNominal {
     Other
     ResultOf
     Struct(blood.Hash,blood.NominalOrigin)
     Enum(blood.Hash,blood.NominalOrigin)
+    Guarded(blood.Hash,blood.NominalOrigin,str)
 }
 
 // Keep the closed instance key (including type arguments) and the
 // declaration's origin. The bundle records direct instances in nominal_keys
 // and materializes transitive field specializations in def_rows and sigs.
-fn native_nominals(prog: blood.query.ClosedBundle, m: compiler.BirModule, ids: Vec<blood.Hash>)
+fn native_nominals(prog: blood.query.ClosedBundle, m: compiler.BirModule, ids: Vec<blood.Hash>, rules: NativeRules)
     -> Vec<NativeNominal> fails { Problem }
 {
     let bad = Problem { why: "missing or inconsistent nominal identity in typed link" }
@@ -25,12 +26,17 @@ fn native_nominals(prog: blood.query.ClosedBundle, m: compiler.BirModule, ids: V
         declarations.insert(id,blood.DefSubject.id(k.def))
     }
     let out: Vec<NativeNominal> = []
-    let f = m.functions[0].function
+    let results = Set.new<u32>()
+    for row in m.functions {
+        let .Some(result) = row.function.fails else { continue }
+        let owner = ids.get_cloned(row.def.to_u64()) ?? fail bad
+        if !results.insert(result.def) || ids.get_cloned(result.def.to_u64()) !=
+            .Some(blood.link.result_hash(owner)) { fail bad }
+    }
     for i in 0..ids.len() {
         if !(m.refs[i] is .Layout) { out.push(.Other); continue }
         let id = ids[i]
-        if f.fails is .Some(result) && result.def.to_u64() == i {
-            if id != blood.link.result_hash(ids[m.entry.to_u64()]) { fail bad }
+        if results.contains(i.to_u32()) {
             out.push(.ResultOf)
             continue
         }
@@ -39,7 +45,11 @@ fn native_nominals(prog: blood.query.ClosedBundle, m: compiler.BirModule, ids: V
         if row >= prog.sigs.sig_count() || row >= prog.sigs.lineages.len() ||
            blood.DefSubject.id(prog.sigs.lineages[row]) != definition { fail bad }
         match prog.sigs.sig_view(row).node {
-            .Struct { origin, .. } => out.push(.Struct(id,origin))
+            .Struct { origin, .. } => {
+                if rules.by_def.get_cloned(definition) is .Some(declaration) {
+                    out.push(.Guarded(id,origin,move declaration))
+                } else { out.push(.Struct(id,origin)) }
+            }
             .Enum { origin, .. } => out.push(.Enum(id,origin))
             _ => fail bad
         }
@@ -94,7 +104,8 @@ priv fn spell_type(m: compiler.BirModule, nominals: Vec<NativeNominal>, ty: u32,
             if result {
                 if !enum_ty || !(nominal is .ResultOf) { fail bad }
             } else {
-                if !(layout is .Layout) || !(nominal is .Struct | .Enum) || enum_ty != (nominal is .Enum) { fail bad }
+                if !(layout is .Layout) || !(nominal is .Struct | .Guarded | .Enum) ||
+                   enum_ty != (nominal is .Enum) { fail bad }
                 bind.Pack.pack(nominal,mut out.items)
                 bind.Pack.pack(layout,mut out.items)
             }
@@ -123,32 +134,59 @@ priv fn spell_type(m: compiler.BirModule, nominals: Vec<NativeNominal>, ty: u32,
     }
 }
 
-priv fn typed_signature(p: Program) -> Vec<u8> fails { Problem } {
+priv fn typed_signatures(p: Program) -> Vec<Vec<u8>> fails { Problem } {
     let image = report_image(p)?
     let m = image.wire.module
-    let f = m.functions[0].function
-    let bad = Problem { why: "expected one read-only native entry" }
-    if !p.entry_only || p.views || p.sources.len() != 1 || p.leaves.len() != 0 || p.nominals.len() != m.refs.len() ||
-       m.functions.len() != 1 || m.uses_arena || m.uses_process || m.runtime.len() != 0 || m.services.len() != 0 ||
-       f.budget is .Some || f.uses_arena || f.needs.len() != 0 || f.wired.len() != 0 || f.call_caps.len() != 0 ||
-       f.params.len() > 8 || f.params.len() != p.sources[0].params.len() || f.blocks.len() == 0 ||
-       f.slots.len()+f.reg_types.len() > 1024 || !compact_size(p.module.bytes.len()) { fail bad }
+    let bad = Problem { why: "expected a closed native Library entry" }
+    if !p.entry_only || p.views || p.sources.len() != m.functions.len() || p.leaves.len() != 0 ||
+       p.nominals.len() != m.refs.len() || m.uses_arena || m.uses_process || m.runtime.len() != 0 ||
+       m.services.len() != 0 || !compact_size(p.module.bytes.len()) { fail bad }
+    // Include local records and inactive variants, but only in this link.
+    // Elaborate each rule in isolation: no assumption enters execution.
+    for i in 0..p.nominals.len() {
+        let .Guarded(_,_,text) = p.nominals[i] else { continue }
+        let scope = Boundary {}
+        let _ = scope.predicate(m,i.to_u32(),text,.None)?
+    }
+    let signatures: Vec<Vec<u8>> = []
+    for i in 0..m.functions.len() {
+        verify_original(image,i)?
+        signatures.push(frame_signature(m,p.nominals,p.sources[i],i)?)
+    }
+    signatures
+}
+
+priv fn frame_signature(m: compiler.BirModule, nominals: Vec<NativeNominal>, source: Source, i: u64)
+    -> Vec<u8> fails { Problem }
+{
+    let f = m.functions[i].function
+    let bad = Problem { why: "unsupported native function: ${source.name}" }
+    if f.budget is .Some || f.uses_arena || f.needs.len() != 0 || f.wired.len() != 0 || f.call_caps.len() != 0 ||
+       f.params.len() > 8 || f.params.len() != source.params.len() || f.blocks.len() == 0 ||
+       f.slots.len()+f.reg_types.len() > 1024 { fail bad }
     // Replay can receive a Program directly. Reconstruct the marker and
     // contract inventory from the source bound by the subject key.
-    let source = p.sources[0]
     let tree = blood.parse(source.text) ?? fail bad
-    if tree.items.len() != 1 || !(blood.resolve.oath_marked(tree.items[0]) ?? fail bad) ||
+    if tree.items.len() != 1 || (i == 0 && !(blood.resolve.oath_marked(tree.items[0]) ?? fail bad)) ||
        !(clause_sites(tree,0) is .Some(sites) && sites == source.checks) ||
-       !contract_traps_match(f,tree,0,source.spans) { fail bad }
-    // Validate the decoded SSA, operand and ownership tables anew. This
-    // check can only refuse; every executable guard still goes to the DAG.
-    verify_original(image,0)?
+        !contract_traps_match(f,tree,0,source.spans) { fail bad }
     let sig = blood.codec.pack(f.params.len())
+    let owner = false
     for arg in f.params {
         let s = f.slots.get_cloned(arg.slot.to_u64()) ?? fail bad
-        if s.id != arg.slot || s.ty != arg.ty || !(s.kind is .ParamValue | .ParamBorrow) ||
-           !(arg.convention is .Read) { fail bad }
-        spell_type(m,p.nominals,arg.ty,mut sig,0)?
+        if s.id != arg.slot || s.ty != arg.ty { fail bad }
+        match arg.convention {
+            .Read if s.kind is .ParamValue | .ParamBorrow => ()
+            .Move if s.kind is .ParamSink && i == 0 => ()
+            .Inout if s.kind is .ParamInout && i == 0 && !owner => {
+                let .Some(.Struct { def }) = m.types.get_cloned(arg.ty.to_u64()) else { fail bad }
+                if !(nominals.get_view(def.to_u64()) is .Some(.Guarded)) { fail bad }
+                owner = true
+            }
+            _ => fail bad
+        }
+        bind.Pack.pack(arg.convention,mut sig.items)
+        spell_type(m,nominals,arg.ty,mut sig,0)?
     }
     if f.fails is .Some(row) {
         let e = native_enum(m,f.return_type)?
@@ -156,7 +194,7 @@ priv fn typed_signature(p: Program) -> Vec<u8> fails { Problem } {
            e.variants[0].name != "Ok" || !e.variants.all(|v| v.fields.len() == 1) { fail bad }
     }
     bind.Pack.pack(f.fails is .Some,mut sig.items)
-    spell_type(m,p.nominals,f.return_type,mut sig,0,f.fails is .Some)?
+    spell_type(m,nominals,f.return_type,mut sig,0,f.fails is .Some)?
     sig
 }
 
@@ -179,6 +217,7 @@ struct Boundary {
     values: Vec<NativeValue> = []
     expanded: Map<u32,Vec<u32>> = Map.new()
     paths: Vec<NativePath> = []
+    callers: Vec<NativeCaller> = []
     work: u64 = 0
 }
 
@@ -220,7 +259,7 @@ fn Boundary.word(mut b: Boundary, m: compiler.BirModule, id: u64) -> Vec<u32> fa
     }
 }
 
-priv fn Boundary.inputs(mut b: Boundary, m: compiler.BirModule, types: Vec<u32>, raw: u32) -> Vec<u64>
+fn Boundary.inputs(mut b: Boundary, m: compiler.BirModule, types: Vec<u32>, raw: u32) -> Vec<u64>
     fails { Problem }
 {
     let fields: Vec<u64> = []

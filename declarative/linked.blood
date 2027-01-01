@@ -60,7 +60,11 @@ fn Checker.link_method(mut c: Checker, scope: Scope, mut t: Task, m: Method, sel
        m.name.text == "shift_count" { return c.shift_count(scope,mut t,m,s) }
     if m.fields.len() != 0 || m.overrides.len() != 0 { return .None }
     if ob.fragment is .Typed && t.claim == ob.root && selected.len() == 0 && m.name.text == "exits" {
-        return c.exits(t.claim)
+        let result = c.exits(t.claim)
+        if result is .None && c.s.proof.facts.len() >= oath_kernel.CAP-1 {
+            return t.reject("method.limit","native exit derivation reached the kernel fact bound")
+        }
+        return result
     }
     if ob.fragment is .Midpoint(w) && t.claim == ob.root && selected.len() == 0 && m.name.text == "midpoint" {
         return c.midpoint(t.claim,w)
