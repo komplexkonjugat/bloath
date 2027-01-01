@@ -72,7 +72,13 @@ fn AdmittedReference.bind(a: AdmittedReference, p: Program, q: Program, expected
     DirectCandidate { body, subject }
 }
 
-struct DirectGoal { library: DirectLibrary, roots: Roots, counter: bool }
+struct DirectGoal {
+    library: DirectLibrary
+    roots: Roots
+    counter: bool
+    reference: blood.Hash
+    candidate: Option<blood.Hash>
+}
 
 fn PairSubject.totality(s: PairSubject, hash: str) -> [u8;32] {
     pair_key(.Reference,hash,s.left,s.left)
@@ -89,8 +95,9 @@ fn AdmittedReference.goal(a: AdmittedReference, b: DirectCandidate, base: str,
     let library = direct_library(base,graph,if recursive { .Recursion } else { .Loops })?
     let subject = b.subject
     let key = if counter { subject.totality(a.signature.oath_hash) } else { subject.key }
-    let roots = a.spec.roots(library,a.body,other,key)?
-    DirectGoal { library, roots, counter }
+    let roots = a.spec.roots(library,a.body,other,key,counter)?
+    DirectGoal { library, roots, counter, reference: a.body.certificate.subject,
+                 candidate: if counter { .None } else { .Some(b.body.certificate.subject) } }
 }
 
 fn DirectGoal.verify(g: DirectGoal, q: Program, b: DirectCandidate, sig: ReferencePin, graph: Vec<oath.surface.Segment>)

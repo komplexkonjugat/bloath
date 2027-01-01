@@ -49,7 +49,7 @@ fn TotalView.roots(a: TotalView, l: DirectLibrary, t: Trace, code: Option<u32> =
     let run = view_run(mut g,t,xs,params.len(),f)?
     let total = g.call("Terminates",[legal,any,run])
     let role = g.bind_all(params,total,true)
-    let roots = Roots {}
+    let roots = Roots.new(if code is .Some { .Internal } else if a.leaf is .Some { .TotalCaller } else { .TotalView })
     roots.add(g,"entry",if code is .None && a.leaf is .Some { "parameterized" } else { a.key.clone() },role)?
     roots
 }

@@ -153,6 +153,10 @@ fn AdmittedReference.compare(admitted: AdmittedReference, p: Program, q: Program
     let l = goal.library
     let roots = goal.roots
     if opt.obligations || opt.dump { r.goals = l.template(p,roots)? }
+    if opt.inspect && !opt.json {
+        if a.certificate.cuts.len() != 0 { goal.loop_comments(p,q,.Ref,mut r.goals) }
+        if !goal.counter && b.certificate.cuts.len() != 0 { goal.loop_comments(p,q,.Impl,mut r.goals) }
+    }
     if opt.obligations { return .None }
     if opt.diagnose {
         // A point proof has different roots. Offer only the implementation

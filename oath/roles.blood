@@ -1,0 +1,63 @@
+/// The consumer records each attachment slot at the point where it builds
+/// the statement. A short name is local to this job; it never replaces a
+/// subject label in the checked module.
+namespace oath
+
+@derive(Copy, Eq)
+enum RoleMode {
+    Contract, ScalarLeaf, Frozen, ScalarPoint, ViewPoint, TotalPoint,
+    Reference, ReferenceTotality,
+    View, ViewCaller, TotalView, TotalCaller,
+    // Closed caller instances and representation checks are generated
+    // internally. Their declarations are never attachment slots.
+    Internal
+}
+
+struct RoleInventory {
+    mode: RoleMode
+    first: u64 = 0
+    names: Vec<str> = []
+}
+
+// Indices address the owning consumer's exact spec, including any pinned
+// prefix. No splitting on underscores (all_widths is itself a role).
+fn RoleInventory.slot(r: RoleInventory, name: str) -> Option<u64> {
+    for i in 0..r.names.len() {
+        if r.names[i] == name { return .Some(r.first+i) }
+    }
+    .None
+}
+
+fn RoleInventory.declare(mut r: RoleInventory, mut spec: oath.surface.Module, g: Tree,
+                         role: str, suffix: str, root: u32) fails { Problem }
+{
+    let statement = g.close(root)?
+    if !(r.mode is .Internal) {
+        if r.slot(role) is .Some || spec.entries.len() != r.first+r.names.len() {
+            fail Problem { why: "inconsistent consumer role order" }
+        }
+        r.names.push(role.clone())
+    }
+    let name = if suffix == "" { role.clone() } else { "${role}_$suffix" }
+    spec.entries.push(oath.surface.Declaration { name, statement })
+}
+
+struct Roots {
+    spec: oath.surface.Module = oath.surface.Module {}
+    roles: RoleInventory
+}
+
+fn Roots.new(mode: RoleMode) -> Roots { Roots { roles: RoleInventory { mode } } }
+
+fn Roots.add(mut roots: Roots, g: Tree, role: str, suffix: str, term: u32) fails { Problem } {
+    roots.roles.declare(mut roots.spec,g,role,suffix,term)?
+}
+
+// Only source-level role names are in scope while elaborating. The
+// consumer reapplies its own full labels and statement tables in seal_roles.
+fn Roots.goals(r: Roots) -> oath.surface.Module {
+    if r.roles.mode is .Internal { return oath.surface.Module {} }
+    let goals = r.spec.clone()
+    for i in 0..r.roles.names.len() { goals.entries[i].name = r.roles.names[i].clone() }
+    goals
+}

@@ -126,7 +126,7 @@ fn ViewSpec.counter(a: ViewSpec, x: ViewPoint, key: str) -> Roots fails { Proble
     let xs = g.quote_args(x.args)?
     let d = if x.expected is .Some { a.request.exact_at(mut g,xs) } else { a.request.safe(mut g,xs) }
     let holds = g.call("Holds",[d])
-    let roots = Roots {}
+    let roots = Roots.new(.ViewPoint)
     roots.add(g,"domain",label,holds)?
     if x.expected is .Some(n) {
         let answer = g.call("spec.${a.request.manifest.function}",xs)

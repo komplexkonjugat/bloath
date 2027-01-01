@@ -270,7 +270,7 @@ fn counter_roots(a: Approved, x: Point, key: str) -> Roots fails { Problem } {
     for n in x.input { args.push(g.num(n)) }
     let domain = g.call("spec.${m.domain}",args)
     let holds = g.call("Holds",[domain])
-    let roots = Roots {}
+    let roots = Roots.new(.ScalarPoint)
     roots.add(g,"domain",label,holds)?
     if x.expected is .Some(value) {
         if !word(m.result)?.contains(value) { fail Problem { why: "expected value outside the represented result range" } }

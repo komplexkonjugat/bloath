@@ -13,6 +13,7 @@ struct Obligation {
 struct Goals {
     tree: Tree
     spec: oath.surface.Module
+    roles: RoleInventory
     general: Option<Obligation>
     entry: Obligation
     live: Obligation
@@ -324,13 +325,14 @@ priv fn obligation(mut g: Tree, t: Trace, pol: Policy, narrow: u64, kind: Instan
     Obligation { domains, inputs: xs, domain, post, run }
 }
 
-priv fn declare(mut g: Tree, mut m: oath.surface.Module, name: str, o: Obligation, witness: bool, fueled: bool = false)
+priv fn declare(mut g: Tree, mut m: oath.surface.Module, mut roles: RoleInventory,
+                role: str, suffix: str, o: Obligation, witness: bool, fueled: bool)
     fails { Problem } {
     let claim = if witness { g.call(if fueled { "Live" } else { "Admitted" },[o.domain,o.run]) }
         else { g.call(if fueled { "Exact" } else { "Correct" },[o.domain,o.post,o.run]) }
     let root = g.bind_all(o.domains,claim,true)
-    m.entries.push(oath.surface.Declaration { name: name.clone(), statement: g.close(root)? })
-    g.register(name)
+    roles.declare(mut m,g,role,suffix,root)?
+    g.register(m.entries[m.entries.len()-1].name)
 }
 
 fn reconstruct(p: Program, t: Trace, move base: oath.surface.Module, mean_leaf: bool = false) -> Goals fails { Problem } {
@@ -343,6 +345,7 @@ fn reconstruct(p: Program, t: Trace, move base: oath.surface.Module, mean_leaf: 
     } else { policy(p,t)? }
     let g = Tree {}
     for d in base.entries { g.register(d.name) }
+    let roles = RoleInventory { mode: if mean_leaf { .ScalarLeaf } else { .Contract }, first: base.entries.len() }
     let narrow = 0u64
     let general: Option<Obligation> = .None
     if t.inputs == 2 && t.values[0].width >= 8 && t.values[0].width == t.values[1].width {
@@ -353,7 +356,7 @@ fn reconstruct(p: Program, t: Trace, move base: oath.surface.Module, mean_leaf: 
     // Other functions may be safe only at their declared machine width.
     if pol.mean {
         let o = obligation(mut g,t,pol,narrow,.General)?
-        declare(mut g,mut base,"all_widths",o,false,t.fueled())?
+        declare(mut g,mut base,mut roles,"all_widths","",o,false,t.fueled())?
         general = .Some(move o)
     }
     let entry = obligation(mut g,t,pol,narrow,.Entry)?
@@ -361,7 +364,7 @@ fn reconstruct(p: Program, t: Trace, move base: oath.surface.Module, mean_leaf: 
     let live = obligation(mut g,t,pol,narrow,.Witness)?
     // Two labels carry all 256 subject bits, within the 64-byte label limit.
     let key = t.certificate.subject.hex()
-    declare(mut g,mut base,"entry_${key[0..32]}",entry,false,t.fueled())?
-    declare(mut g,mut base,"live_${key[32..64]}",live,true,t.fueled())?
-    Goals { tree: g, spec: base, general, entry, live, policy: pol }
+    declare(mut g,mut base,mut roles,"entry",key[0..32],entry,false,t.fueled())?
+    declare(mut g,mut base,mut roles,"live",key[32..64],live,true,t.fueled())?
+    Goals { tree: g, spec: base, roles, general, entry, live, policy: pol }
 }

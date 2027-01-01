@@ -143,12 +143,12 @@ fn contract_draft(p: Program) -> Option<ProofDraft> needs { std.sys.Fs } {
     let t = trace(p) ?? return .None
     let goal = obligations(p,t) ?? return .None
     let text = contract_template(p,t,goal) ?? return .None
-    .Some(ProofDraft { roles: goal.roles(), text })
+    .Some(ProofDraft { roles: goal.roles.names.clone(), text })
 }
 
 fn DirectLibrary.draft(l: DirectLibrary, p: Program, roots: Roots) -> Option<ProofDraft> {
     let text = l.template(p,roots) ?? return .None
-    .Some(ProofDraft { roles: roots.roles.clone(), header: "import ${l.name()}\n", text })
+    .Some(ProofDraft { roles: roots.roles.names.clone(), header: "import ${l.name()}\n", text })
 }
 
 // Split only the checked printer output into statements for display.

@@ -127,7 +127,9 @@ priv fn DirectLibrary.render_template(l: DirectLibrary, p: Program, roots: Roots
     "$header$text"
 }
 
-fn Reference.roots(c: Reference, l: DirectLibrary, a: Trace, b: Trace, key: [u8;32]) -> Roots fails { Problem } {
+fn Reference.roots(c: Reference, l: DirectLibrary, a: Trace, b: Trace, key: [u8;32], totality: bool = false)
+    -> Roots fails { Problem }
+{
     let g = l.tree()
     let nat = g.prim(.Nat)
     let x = g.var(0)
@@ -141,7 +143,7 @@ fn Reference.roots(c: Reference, l: DirectLibrary, a: Trace, b: Trace, key: [u8;
     let second = family(mut g,b,[x])?
     let equal = g.direct_runs(first.run,second.run)?
     let entry = g.bind_all([nat,h],equal,true)
-    let roots = Roots {}
+    let roots = Roots.new(if totality { .ReferenceTotality } else { .Reference })
     roots.add(g,"entry",std.enc.base32_str(key,.StandardNoPad),entry)?
     roots
 }

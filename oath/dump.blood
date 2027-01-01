@@ -323,11 +323,11 @@ fn frozen_template(p: Program, a: Approved, roots: Roots) -> str fails { Problem
         }
     }
     let text = ""
-    for i in 0..roots.roles.len() {
+    for i in 0..roots.roles.names.len() {
         out.names.truncate(0)
-        if roots.roles[i] == "entry" { for param in p.sources[0].params { out.bind(g,param) } }
+        if roots.roles.names[i] == "entry" { for param in p.sources[0].params { out.bind(g,param) } }
         if a.loops is .Some { out.loop_names(g) } else { out.bind(g,"r") }
-        text.push(out.hole(m,roots.spec.entries[i].statement,roots.roles[i])?)
+        text.push(out.hole(m,roots.spec.entries[i].statement,roots.roles.names[i])?)
     }
     let sources = a.sources.clone()
     if header.len+text.len > sources.remaining || sources.edges < deps.len() { fail Problem { why: "proof template exceeds import budget" } }
@@ -353,13 +353,13 @@ fn direct_text(l: DirectLibrary, p: Program, roots: Roots, abbreviate_runs: bool
     let g = l.tree()
     let m = if l.views { view_labels(g) } else { graph_labels(g,true) }
     let text = ""
-    for i in 0..roots.roles.len() {
+    for i in 0..roots.roles.names.len() {
         let out = Display { linked_graph: true, abbreviate_runs }
         if l.views && p.leaves.len() != 0 { out.bind(g,"f"); out.bind(g,"hf") }
         for param in p.sources[0].params { out.bind(g,param) }
         if !l.views { out.bind(g,"h") }
         out.loop_names(g)
-        text.push(out.hole(m,roots.spec.entries[i].statement,roots.roles[i])?)
+        text.push(out.hole(m,roots.spec.entries[i].statement,roots.roles.names[i])?)
     }
     text
 }
@@ -376,8 +376,8 @@ fn view_template(p: Program, t: Trace, a: ViewSpec, roots: Roots) -> str fails {
     let header = "import spec\n"
     for plan in t.certificate.cuts { header = "$header${plan.comments()}" }
     let text = ""
-    for i in 0..roots.roles.len() {
-        let role = roots.roles[i]
+    for i in 0..roots.roles.names.len() {
+        let role = roots.roles.names[i]
         let out = Display { linked_graph: true }
         if p.leaves.len() != 0 && (role == "entry" || role == "live" || role == "swap") {
             out.bind(g,"f")

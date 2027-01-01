@@ -120,7 +120,7 @@ fn ViewSpec.roles(a: ViewSpec, t: Trace, key: str, concrete: Option<u32> = .None
     let actual = view_run(mut g,t,args,live_domains.len(),f)?
     let live_at = g.call("Live",[admitted,actual])
     let live = g.bind_all(live_domains,live_at,true)
-    let roots = Roots {}
+    let roots = Roots.new(if abstract { .ViewCaller } else if concrete is .Some { .Internal } else { .View })
     roots.add(g,"entry",if abstract { "parameterized" } else { key[0..32] },entry)?
     roots.add(g,"live",if abstract { "parameterized" } else { key[32..64] },live)?
     if swap {

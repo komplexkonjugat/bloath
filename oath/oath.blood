@@ -167,25 +167,6 @@ fn Approved.tree(a: Approved) -> Tree {
     g
 }
 
-struct Roots {
-    spec: oath.surface.Module = oath.surface.Module {}
-    roles: Vec<str> = []
-}
-
-// Only source-level role names are in scope while elaborating. The
-// consumer reapplies its own full labels and statement tables in seal_roles.
-fn Roots.goals(r: Roots) -> oath.surface.Module {
-    let goals = r.spec.clone()
-    for i in 0..r.roles.len() { goals.entries[i].name = r.roles[i].clone() }
-    goals
-}
-
-fn Roots.add(mut roots: Roots, g: Tree, role: str, suffix: str, term: u32) fails { Problem } {
-    let statement = g.close(term)?
-    roots.roles.push(role.clone())
-    roots.spec.entries.push(oath.surface.Declaration { name: "${role}_$suffix", statement })
-}
-
 /// All mathematical inputs are quantified. Representation is part of
 /// normal execution under D, never a premise narrowing an approved domain.
 priv fn frozen_run(mut g: Tree, t: Trace, xs: Vec<u32>, depth: u64) -> u32 fails { Problem } {
@@ -228,7 +209,7 @@ fn frozen_roots(a: Approved, t: Trace, key: str) -> Roots fails { Problem } {
     let admitted = g.call("spec.${m.domain}",args)
     let concrete = frozen_run(mut g,t,args,0)?
     let live = g.call(if t.fueled() { "Live" } else { "Admitted" },[admitted,concrete])
-    let roots = Roots {}
+    let roots = Roots.new(.Frozen)
     roots.add(g,"entry",key[0..32],entry)?
     roots.add(g,"live",key[32..64],live)?
     roots
@@ -265,13 +246,15 @@ fn require_roots(a: Approved, roots: Roots, graph: Vec<oath.surface.Segment>) fa
 /// Resolve source roles only in the final module. Retain the consumer's
 /// own statement tables and labels, never an interchangeable proposition.
 fn seal_roles(roots: Roots, mut part: oath.surface.Segment) fails { Problem } {
-    if part.spec.entries.len() != roots.roles.len() { fail Problem { why: "wrong number of proof roles" } }
-    for i in 0..roots.roles.len() {
+    if part.spec.entries.len() != roots.roles.names.len() || roots.spec.entries.len() != roots.roles.names.len() {
+        fail Problem { why: "wrong number of proof roles" }
+    }
+    for i in 0..roots.roles.names.len() {
         let d = part.spec.entries[i]
-        let role = roots.roles[i]
+        let role = roots.roles.names[i]
         let ty = roots.spec.entries[i].statement
         let canonical = oath.proof.compact(ty,(ty.nodes.len()-1).to_u32()) ?? fail Problem { why: "invalid root syntax" }
-        if d.name != role || d.definition is .Some || d.statement != canonical {
+        if roots.roles.slot(d.name) != .Some(i) || d.definition is .Some || d.statement != canonical {
             fail Problem { why: "expected the exact reconstructed theorem `$role`" }
         }
     }
