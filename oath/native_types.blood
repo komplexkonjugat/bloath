@@ -141,6 +141,13 @@ priv fn typed_signatures(p: Program) -> Vec<Vec<u8>> fails { Problem } {
     if !p.entry_only || p.views || p.sources.len() != m.functions.len() || p.leaves.len() != 0 ||
        p.nominals.len() != m.refs.len() || m.uses_arena || m.uses_process || m.runtime.len() != 0 ||
        m.services.len() != 0 || !compact_size(p.module.bytes.len()) { fail bad }
+    // Include local records and inactive variants, but only in this link.
+    // Elaborate each rule in isolation: no assumption enters execution.
+    for i in 0..p.nominals.len() {
+        let .Guarded(_,_,text) = p.nominals[i] else { continue }
+        let scope = Boundary {}
+        let _ = scope.predicate(m,i.to_u32(),text,.None)?
+    }
     let signatures: Vec<Vec<u8>> = []
     for i in 0..m.functions.len() {
         verify_original(image,i)?
@@ -252,7 +259,7 @@ fn Boundary.word(mut b: Boundary, m: compiler.BirModule, id: u64) -> Vec<u32> fa
     }
 }
 
-priv fn Boundary.inputs(mut b: Boundary, m: compiler.BirModule, types: Vec<u32>, raw: u32) -> Vec<u64>
+fn Boundary.inputs(mut b: Boundary, m: compiler.BirModule, types: Vec<u32>, raw: u32) -> Vec<u64>
     fails { Problem }
 {
     let fields: Vec<u64> = []

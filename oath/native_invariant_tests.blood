@@ -74,3 +74,54 @@ test "native invariant checks final mutable owner and frames the untouched key" 
     let key = boundary_program(text.replace("mods & 15","mods & 15; s.key = 0"),name)?
     refuse_boundary(p,key,a)?
 }
+
+// Neither the local record nor an inactive payload crosses a boundary.
+// The associated predicate must still bind and type-check in the link.
+priv fn check_linked_predicates(entry: str)
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem }
+{
+    let name = "settings.binding"
+    let text = "$SHORTCUT $entry"
+    let good = boundary_program(text,name)?
+    assert good.nominals.any(|n| n is .Guarded)
+    let result = NativeGoal.Contract(good.clone()).check(EXIT_PROOF,.OKC1) ??
+        fail Problem { why: "valid linked predicate refused" }
+    let .Proved(a) = result.verdict else { fail Problem { why: "valid linked predicate unproved" } }
+    for invalid in ["self.missing < 16","self.mods + 1 < 16","self.mods == true"] {
+        let p = boundary_program(text.replace("self.mods < 16",invalid),name)?
+        assert p.bir == good.bir && p.key != good.key && p.nominals.any(|n| n is .Guarded)
+        for g in [NativeGoal.Contract(p.clone()),NativeGoal.Typed { reference: p.clone(), candidate: move p }] {
+            assert (try g.check(EXIT_PROOF,.OKC1)) is .Err(oath.declarative.Diagnostic { code: "reconstruct", .. })
+            assert g.replay(a,.OKC1) == .Unknown
+        }
+    }
+}
+
+@timeout(secs: 120)
+test "native invariant validates untaken return variants" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    check_linked_predicates("enum Binding { Good(u32), Hold(Shortcut) }
+        @oath fn binding(key: u32) -> Binding { .Good(key) }")?
+}
+
+@timeout(secs: 120)
+test "native invariant validates local records inside the linked function" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    check_linked_predicates("@oath fn binding(key: u32) -> u32 {
+        let s = Shortcut { mods: 6, key }
+        s.key
+    }")?
+    let entry = "namespace settings
+        @oath fn binding(mods: u32) -> u32 { mods & 15 }"
+    let name = "settings.binding"
+    let p = boundary_program(entry,name)?
+    let q = boundary_program("$entry
+        @invariant(self.missing < 16) struct Shortcut { mods: u32, key: u32 }
+        fn other(s: Shortcut) -> u32 { s.key }",name)?
+    assert q.key == p.key && q.bir == p.bir && !q.nominals.any(|n| n is .Guarded)
+    let result = NativeGoal.Contract(move q).check(EXIT_PROOF,.OKC1) ??
+        fail Problem { why: "unlinked predicate affected the selected entry" }
+    assert result.verdict is .Proved
+}

@@ -93,7 +93,7 @@ priv fn NativePredicate.test(r: NativePredicate, mut b: Boundary, m: compiler.Bi
     }
 }
 
-priv fn Boundary.predicate(mut b: Boundary, m: compiler.BirModule, def: u32, text: str, move values: Vec<u64>)
+fn Boundary.predicate(mut b: Boundary, m: compiler.BirModule, def: u32, text: str, move actual: Option<Vec<u64>>)
     -> u32 fails { Problem }
 {
     let bad = Problem { why: "expected an @invariant on a flat scalar struct" }
@@ -102,13 +102,25 @@ priv fn Boundary.predicate(mut b: Boundary, m: compiler.BirModule, def: u32, tex
     if tree.items.len() != 1 || row.interior_mut || row.linear || row.repr is .Union { fail bad }
     let item = tree.items[0]
     let .Struct { fields } = item.kind else { fail bad }
-    if values.len() != fields.len() || row.fields.len() != fields.len() ||
+    if item.generics.len() != 0 || row.fields.len() != fields.len() ||
        item.attrs.len() != 1 || item.attrs[0].path != "invariant" ||
        item.attrs[0].args.len() != 1 || item.attrs[0].args[0].key != "" { fail bad }
     for i in 0..fields.len() {
         let f = row.fields[i]
-        if f.name != fields[i].name || f.ty != b.values[values[i]].ty ||
-           !(m.types[f.ty.to_u64()] is .Bool | .Scalar) { fail bad }
+        let ty = m.types.get_view(f.ty.to_u64()) ?? fail bad
+        let .Path { name, args } = tree.types[fields[i].ty.index()].kind else { fail bad }
+        if !(ty is .Bool | .Scalar { scalar: .U8 | .U16 | .U32 | .U64 | .I64 }) ||
+           f.name != fields[i].name || args.len() != 0 || name != compiler.check_entry_ty_name(m,f.ty) { fail bad }
+    }
+    // Signature validation uses a symbolic record of the decoded types.
+    // Execution instead supplies the fields of the particular value.
+    let values = actual ?? {
+        let raw = b.d.add(.Var(0))
+        b.inputs(m,[f.ty for f in row.fields],raw)?
+    }
+    if values.len() != fields.len() { fail bad }
+    for i in 0..fields.len() {
+        if row.fields[i].ty != b.values[values[i]].ty { fail bad }
     }
     let expr = item.attrs[0].args[0].value
     let rule = NativePredicate { tree: move tree, fields: move values }
@@ -128,7 +140,7 @@ fn Boundary.valid(mut b: Boundary, p: Program, id: u64) -> u32 fails { Problem }
             let fields = items.clone()
             if p.module.types[ty.to_u64()] is .Struct { def } &&
                p.nominals[def.to_u64()] is .Guarded(_,_,text) {
-                return b.predicate(p.module,def,text,move fields)?
+                return b.predicate(p.module,def,text,.Some(move fields))?
             }
             for child in fields {
                 let bit = b.valid(p,child)?
