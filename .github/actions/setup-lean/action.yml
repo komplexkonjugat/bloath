@@ -1,5 +1,9 @@
 name: Set up Lean
 description: Install the pinned Linux release and restore incremental Lake build products.
+inputs:
+  cache-build:
+    description: Restore and save incremental Lake outputs for verification jobs.
+    default: 'true'
 runs:
   using: composite
   steps:
@@ -25,6 +29,7 @@ runs:
         echo '5c34d6124b19dfd23c7d0377b520893cf8adec5c23fa0c809dde9e38eb201ffe  nanoda_bin' | sha256sum -c -
         echo "$RUNNER_TEMP/lean-4.37.1-linux/bin" >> "$GITHUB_PATH"
     - name: Restore incremental Lake build
+      if: inputs.cache-build == 'true'
       uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
       with:
         path: lean/.lake/build

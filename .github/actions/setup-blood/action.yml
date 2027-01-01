@@ -4,6 +4,9 @@ inputs:
   profile:
     description: Use dist for the two workflows that build the pure-Blood distribution.
     default: ''
+  cache-build:
+    description: Restore and save native objects for verification jobs.
+    default: 'true'
 runs:
   using: composite
   steps:
@@ -17,6 +20,7 @@ runs:
       shell: bash
       env:
         PROFILE: ${{ inputs.profile || github.job }}
+        CACHE_BUILD: ${{ inputs.cache-build }}
         PACKAGES: ${{ hashFiles('workspace.blood', 'integration/build.blood', 'integration/blood-*.patch', '**/package.blood') }}
       run: |
         cd "$RUNNER_TEMP"
@@ -36,8 +40,12 @@ runs:
         echo "$RUNNER_TEMP/blood-toolchain" >> "$GITHUB_PATH"
         echo /usr/lib/llvm-21/bin >> "$GITHUB_PATH"
         echo "BLOOD_CACHE_DIR=$RUNNER_TEMP/blood-cache" >> "$GITHUB_ENV"
-        echo "BLOOD_OBJ_CACHE=$RUNNER_TEMP/blood-objects" >> "$GITHUB_ENV"
-        echo "objects=blood-objects-linux-$RUNNER_ARCH-llvm21-$BLOOD_VERSION-$PROFILE-$PACKAGES" >> "$GITHUB_OUTPUT"
+        if [[ "$CACHE_BUILD" == true ]]; then
+          echo "BLOOD_OBJ_CACHE=$RUNNER_TEMP/blood-objects" >> "$GITHUB_ENV"
+          echo "objects=blood-objects-linux-$RUNNER_ARCH-llvm21-$BLOOD_VERSION-$PROFILE-$PACKAGES" >> "$GITHUB_OUTPUT"
+        else
+          echo 'BLOOD_OBJ_CACHE=off' >> "$GITHUB_ENV"
+        fi
     # prepare() checks the pinned source SHA-256 before extraction on every --dist.
     - name: Cache the Blood source archive
       if: inputs.profile == 'dist'
@@ -47,6 +55,7 @@ runs:
         key: blood-source-${{ env.BLOOD_VERSION }}-${{ hashFiles('integration/build.blood') }}
     # Keep immutable caches separate so a test job can save its own objects.
     - name: Cache Blood native objects
+      if: inputs.cache-build == 'true'
       uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
       with:
         path: ${{ runner.temp }}/blood-objects
