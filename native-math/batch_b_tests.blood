@@ -27,7 +27,7 @@ priv fn batch_b() -> Vec<Batch> {
             laws: "million_word successor_at_max double_at_max odd_at_max first_product full_product
                    numerator_below_max six_times_answer", closure: "machine_bounds" },
         Batch { name: "compute", definitions: "", laws: "numerator_at_max squares_million squares_five exact_at_max",
-            helpers: 5, closure: "addition bits logic order product squares machine_bounds compute", export: true },
+            helpers: 7, closure: "addition bits logic order product squares machine_bounds compute", export: true },
         Batch { name: "run", definitions: "neg equal_bool bit Run normal excluded value returned denied fault
                                         branch guard Total Admitted",
             laws: "neg_true neg_false both_false_left both_false_right equal_bool_refl same_symm live complete exclude",
@@ -152,5 +152,5 @@ test "native arithmetic and machine libraries replay every declaration with no r
         assert refuses_damage(pin,actual,ticks,saved,.OKC1)
     }
     assert definitions == 46 && laws == 176 && exports == 6
-    assert auxiliary == 89 && lemmas == 293
+    assert auxiliary == 89 && lemmas == 295
 }
