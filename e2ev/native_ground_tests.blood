@@ -7,7 +7,7 @@ priv fn ground_pin(web: bool, bir33: bool, symbol: str, bir: [u8], image: [u8],
     let digest: Vec<u8> = [b for b in std.crypto.sha256(image)]
     let p = GroundPin { web, bir33, symbol: symbol.clone(), bir: bir.to_vec(), digest: move digest, statements: [] }
     let frames = library.clone()
-    frames.push(p.binding()?)
+    frames.push(p.binding(std.crypto.sha256(image))?)
     let statement = oath.declarative.Statement { expected: p.subject()?,
         modules: [oath_kernel.PublicModule { frames: move frames }] }
     p.statements = statement.encode() ?? fail ground_error("encode test statement")
@@ -81,6 +81,13 @@ test "native OKS1 ground pins require both a closed proof and the delivered obje
         for bir33 in [false,true] {
             let pin = ground_pin(web,bir33,"run_start",bir,image)?
             assert pin.statements.view_of()[..6] == [79u8,75,83,1,78,1]
+            // Even before the CLI digest check, a changed measurement
+            // makes the final comparison unprovable by the kernel emitter.
+            let changed_image = replace_byte(image,image.len()-1,image[image.len()-1]^1)
+            let frame = pin.binding(std.crypto.sha256(changed_image))?
+            let mismatch: Vec<oath_kernel.PublicModule> = [oath_kernel.PublicModule { frames: [move frame] }]
+            let wrong = oath_kernel.encode_job(pin.subject()?,mismatch) ?? fail ground_error("test binding")
+            assert oath_kernel.emit_graph(work,wrong,mismatch).is_none()
             for compact in [false,true] {
                 let proof = ground_evidence(pin,compact)?
                 assert pin.verify(image,proof,work)? > 0
@@ -106,7 +113,6 @@ test "native OKS1 ground pins require both a closed proof and the delivered obje
                 write_native(root,pin,image,proof)?
                 let args: Vec<str> = [route.clone(),"$root/pin","$root/bundle","--cached","--oks1"]
                 offline(args,true)?
-                let changed_image = replace_byte(image,image.len()-1,image[image.len()-1]^1)
                 write_native(root,pin,changed_image,proof)?
                 offline(args,false)?
             }

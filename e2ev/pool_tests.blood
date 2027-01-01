@@ -27,7 +27,7 @@ test "per-architecture pools replay each ordered subject with fresh kernel work"
             // The next two jobs also import the first entry's descriptor.
             if i == 3 { library = [] }
             let p = ground_pin(web,i == 1,name,bir,image,library)?
-            if i == 0 { library.push(p.binding()?) }
+            if i == 0 { library.push(p.binding(std.crypto.sha256(image))?) }
             let proof = ground_evidence(p,i%2 == 0)?
             raw += proof.len()
             write_native(dir,p,image,proof)?

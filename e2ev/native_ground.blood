@@ -31,22 +31,29 @@ pub fn GroundPin.subject(p: GroundPin) -> oath_kernel.Subject fails { Refusal } 
     }
 }
 
-/// OKP1 carries no descriptor. Bind its public root too: four little-
-/// endian comparison words over a length-delimited subject commitment.
-/// Preceding library frames remain exactly as pinned by the consumer.
-pub fn GroundPin.binding(p: GroundPin) -> oath_kernel.PublicFrame fails { Refusal } {
+// Bind a digest to the selected architecture, export and linked program.
+priv fn commitment(p: GroundPin, digest: [u8]) -> [u8;32] {
     let bytes = std.bytes.of_str("e2ev-v1")
     bytes.push(if p.web { 2 } else { 3 })
     bytes.push(if p.bir33 { 1 } else { 0 })
     bytes.push_u64_le(p.symbol.len())
     bytes.push_bytes(std.bytes.of_str(p.symbol))
     bytes.push_bytes(std.crypto.sha256(p.bir.view_of()))
-    bytes.push_bytes(p.digest.view_of())
-    let hash = std.crypto.sha256(bytes.view_of())
+    bytes.push_bytes(digest)
+    std.crypto.sha256(bytes.view_of())
+}
+
+/// OKP1 carries no descriptor. The final public frame compares the
+/// consumer's commitment with the one measured from the delivered image.
+/// Preceding library frames remain exactly as pinned by the consumer.
+pub fn GroundPin.binding(p: GroundPin, measured: [u8;32]) -> oath_kernel.PublicFrame fails { Refusal } {
+    if p.digest.len() != 32 { fail ground_error("native digest width") }
+    let expected = commitment(p,p.digest.view_of())
+    let actual = commitment(p,measured)
     let words: Vec<oath_kernel.Visit> = []
     for i in 0..4 {
-        let word = std.bytes.load_u64_le(hash,8*i)
-        words.push(oath_kernel.Visit { reference: .Some(word), candidate: .Some(word) })
+        words.push(oath_kernel.Visit { reference: .Some(std.bytes.load_u64_le(expected,8*i)),
+            candidate: .Some(std.bytes.load_u64_le(actual,8*i)) })
     }
     oath_kernel.visit_frame(64,words) ?? fail ground_error("native binding")
 }
@@ -56,14 +63,17 @@ pub fn GroundPin.binding(p: GroundPin) -> oath_kernel.PublicFrame fails { Refusa
 fn GroundPin.native_job(p: GroundPin, image: [u8], budget: u64)
     -> (oath_kernel.Job,oath_kernel.Subject) fails { Refusal }
 {
-    if budget > oath_kernel.WORK_CAP || image.len > (if p.web { 4194304 } else { 16777216 }) ||
-        p.digest.view_of() != std.crypto.sha256(image) { fail ground_error("delivered image digest") }
+    if budget > oath_kernel.WORK_CAP || image.len > (if p.web { 4194304 } else { 16777216 }) {
+        fail ground_error("native replay limit")
+    }
+    let measured = std.crypto.sha256(image)
+    if p.digest.view_of() != measured { fail ground_error("delivered image digest") }
     let actual = p.subject()?
     let bad = ground_error("native statement or root")
     let statement = oath.declarative.decode_statement(p.statements.view_of()) ?? fail bad
     if statement.expected != actual { fail ground_error("native subject") }
     let job = statement.job() ?? fail bad
-    let root = oath_kernel.encode_job(actual,[oath_kernel.PublicModule { frames: [p.binding()?] }]) ?? fail bad
+    let root = oath_kernel.encode_job(actual,[oath_kernel.PublicModule { frames: [p.binding(measured)?] }]) ?? fail bad
     if job.root != root.root { fail bad }
     (move job,move actual)
 }
