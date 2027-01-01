@@ -114,8 +114,10 @@ theorem Holds.tagSource (h : Holds a s m) (x : Nat) :
 def tagStep (a : Facts) (d width decl x : Nat) (z : Interval) : Option Facts := do
   let .sum id arms ← a.data (.reg x) | none
   guard (id = decl ∧ arms.length ≤ 2^width ∧ (full ⟨width,false⟩).within z)
-  guard (tagSource a x ≠ .reg d)
-  return a.setWord {dst := .reg d} z (some (.tag d (tagSource a x) decl))
+  -- The arm can read the register directly or project from the slot
+  -- just copied into it. Writing the tag must preserve both locations.
+  guard (tagSource a x ≠ .reg d ∧ Loc.reg x ≠ .reg d)
+  return a.setWord {dst := .reg d} z (some (.tag d (tagSource a x) decl x))
 
 theorem tagStep_sound (h : Holds a s w.memory) (hit : fetch p (point s) = some i)
     (act : i.action = .enumTag d width decl x) (ok : tagStep a d width decl x z = some b) :
@@ -142,8 +144,11 @@ theorem tagStep_sound (h : Holds a s w.memory) (hit : fetch p (point s) = some i
     · simp [execute,act,readTag,read,guard,lt,write,Write.set]
     · intro k' e
       cases e
-      refine ⟨k,xs.map Datum.word,by simp [word,Write.apply,Write.set,Stack.write,Frame.write],?_⟩
-      exact (assign_frame s _ _ _ (passed ne)).1.trans ((h.tagSource x).trans read)
+      obtain ⟨slot,reg⟩ := passed ne
+      refine ⟨k,xs.map Datum.word,by simp [word,Write.apply,Write.set,Stack.write,Frame.write],?_,?_⟩
+      · exact (assign_frame s _ _ _ slot).1.trans ((h.tagSource x).trans read)
+      · exact (assign_frame s _ _ _ reg).1.trans
+          ((h.tagSource x).symm.trans (assign_frame s _ _ _ slot).1.symm)
 
 def products (a : Facts) (z : Interval) : Action → Option Facts
   | .make d f rs => do
