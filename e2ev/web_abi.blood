@@ -60,33 +60,33 @@ priv fn web_option(mut g: Dag, w: Wasm) -> WebRegion fails { Refusal } {
     let ops = body.ops
     if ops.len() < 90 || body.locals != [32u64,32,32,32,64,64,32] ||
         w.data_end > 1050344 || (w.stack_top ?? 0) > 1050344 || w.pages * 65536 < 1050900 ||
-        w.functions.len() <= 11 {
+        w.functions.len() <= 6 {
         fail stop(g, "optional result frame")
     }
-    let enter = w.types[w.indices[10]]
-    let leave = w.types[w.indices[11]]
+    let enter = w.types[w.indices[5]]
+    let leave = w.types[w.indices[6]]
     if enter.args != [32u64,32,64] || enter.result != 0 || leave.args != [32u64] || leave.result != 0 {
         fail stop(g, "optional frame helper ABI")
     }
     let first = sequence(mut g, ops, 0, [
         35,65,112,107,34,2,36,32,2,65,16,106,65,0,40,1050344,34,3,69,65,0,41,1050352,34,4,
-        16,10,32,2,65,0,41,1050656,34,5,55,8,2,32,5,80,13,29,65,0,66,0,55,1050656,11
+        16,5,32,2,65,0,41,1050656,34,5,55,8,2,32,5,80,13,29,65,0,66,0,55,1050656,11
     ])?
     // The local holding the internal Option is zero after entry. Its old
     // contents and the saved state addresses cannot escape into the result.
     let gap = ops.len() - 56
     let resume = sequence(mut g, ops, gap, [
         2,65,0,40,1050344,69,13,gap+22,2,2,65,0,40,1050888,13,gap+15,
-        65,0,32,4,55,1050352,12,gap+18,11,32,4,16,8,11,32,3,13,gap+22,16,9,11,
-        32,2,65,16,106,16,11,2,65,0,41,1050656,32,2,41,8,34,4,81,13,gap+38,
+        65,0,32,4,55,1050352,12,gap+18,11,32,4,16,3,11,32,3,13,gap+22,16,4,11,
+        32,2,65,16,106,16,6,2,65,0,41,1050656,32,2,41,8,34,4,81,13,gap+38,
         65,0,32,4,55,1050656,11,32,2,65,112,106,36
     ])?
-    full_sequence(mut g, w.functions[10].ops, 0, [
+    full_sequence(mut g, w.functions[5].ops, 0, [
         2,65,0,40,1050880,34,3,65,3,113,69,13,13,65,0,65,2,54,1050880,0,11,
         65,0,32,3,65,1,114,54,1050880,32,0,65,0,40,1050896,54,0,32,0,32,1,54,32,
         32,0,32,2,55,24,65,0,32,0,54,1050896,11
     ])?
-    full_sequence(mut g, w.functions[11].ops, 0, [
+    full_sequence(mut g, w.functions[6].ops, 0, [
         65,0,32,0,40,0,54,1050896,65,0,65,0,40,1050880,65,4294967294,113,54,1050880,11
     ])?
     for pc in first..ops.len() {
