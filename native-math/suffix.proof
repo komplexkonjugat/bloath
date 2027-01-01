@@ -1,0 +1,1272 @@
+import words
+import radix
+import order
+import run
+import bits
+import addition
+import product
+import unsigned
+import digits
+import capacity
+import euclidean
+
+// Bit weights are canonical naturals zero and one. Add the high end
+// of the half-open interval last, so the start stays fixed in induction.
+fn weight(slot,y,i) = words.bit_at(slot,i,y);
+fn count_from(slot,inner,y,i,n) = fold(n,nil,cell,words.plus(weight(slot,y,words.plus(i,right(left(cell)))),
+    right(right(cell))));
+
+lemma count_from_next(slot,inner,outer,label,y,i,n)
+ensures count_from(slot,inner,y,i,fork(label,n)) == words.plus(weight(slot,y,words.plus(i,n)),count_from(slot,inner,y,
+    i,n)); {
+    have idx: right(left(fork(fork(label,n),fork(count_from(slot,inner,y,i,label),count_from(slot,inner,y,i,n)))))
+        == n by compute;
+    have prev: right(right(fork(fork(label,n),fork(count_from(slot,inner,y,i,label),count_from(slot,inner,y,i,
+        n))))) == count_from(slot,inner,y,i,n) by compute;
+    have expand: count_from(slot,inner,y,i,fork(label,n)) == words.plus(weight(slot,y,words.plus(i,
+        right(left(fork(fork(label,n),fork(count_from(slot,inner,y,i,label),count_from(slot,inner,y,i,n))))))),
+        right(right(fork(fork(label,n),fork(count_from(slot,inner,y,i,label),count_from(slot,inner,y,i,n))))))
+        by { finish by compute; };
+    rewrite expand forward at lhs;
+    rewrite idx forward at lhs;
+    rewrite prev forward at lhs;
+    finish by refl;
+}
+
+lemma count_from_zero(slot,inner,outer,y,i)
+ensures count_from(slot,inner,y,i,nil) == nil; { finish by compute; }
+
+fn bit_count(slot,inner,y,i,n) = count_from(slot,inner,y,i,n);
+fn halvings(slot,inner,w,x) = fold(w,nil,cell,words.plus(run.bit(words.shr(slot,x,right(left(cell)))),
+    right(right(cell))));
+
+lemma halvings_next(slot,inner,outer,label,w,x)
+ensures halvings(slot,inner,fork(label,w),x) == words.plus(run.bit(words.shr(slot,x,w)),halvings(slot,inner,w,x)); {
+    have idx: right(left(fork(fork(label,w),fork(halvings(slot,inner,label,x),halvings(slot,inner,w,x))))) == w
+        by compute;
+    have prev: right(right(fork(fork(label,w),fork(halvings(slot,inner,label,x),halvings(slot,inner,w,x)))))
+        == halvings(slot,inner,w,x) by compute;
+    have expand: halvings(slot,inner,fork(label,w),x) == words.plus(run.bit(words.shr(slot,x,
+        right(left(fork(fork(label,w),fork(halvings(slot,inner,label,x),halvings(slot,inner,w,x))))))),
+        right(right(fork(fork(label,w),fork(halvings(slot,inner,label,x),halvings(slot,inner,w,x)))))) by { finish
+        by compute; };
+    rewrite expand forward at lhs;
+    rewrite idx forward at lhs;
+    rewrite prev forward at lhs;
+    finish by refl;
+}
+
+lemma halvings_zero(slot,inner,outer,x)
+ensures halvings(slot,inner,nil,x) == nil; { finish by compute; }
+
+fn stride_count(slot,inner,k,n,y) = fold(n,nil,cell,words.plus(weight(slot,y,product.mul(slot,right(left(cell)),k)),
+    right(right(cell))));
+
+lemma stride_count_next(slot,inner,outer,label,k,n,y)
+ensures stride_count(slot,inner,k,fork(label,n),y) == words.plus(weight(slot,y,product.mul(slot,n,k)),
+    stride_count(slot,inner,k,n,y)); {
+    have idx: right(left(fork(fork(label,n),fork(stride_count(slot,inner,k,label,y),stride_count(slot,inner,k,n,
+        y))))) == n by compute;
+    have prev: right(right(fork(fork(label,n),fork(stride_count(slot,inner,k,label,y),stride_count(slot,inner,k,n,
+        y))))) == stride_count(slot,inner,k,n,y) by compute;
+    have expand: stride_count(slot,inner,k,fork(label,n),y) == words.plus(weight(slot,y,product.mul(slot,
+        right(left(fork(fork(label,n),fork(stride_count(slot,inner,k,label,y),stride_count(slot,inner,k,n,y))))),k)),
+        right(right(fork(fork(label,n),fork(stride_count(slot,inner,k,label,y),stride_count(slot,inner,k,n,y))))))
+        by { finish by compute; };
+    rewrite expand forward at lhs;
+    rewrite idx forward at lhs;
+    rewrite prev forward at lhs;
+    finish by refl;
+}
+
+lemma stride_count_zero(slot,inner,outer,k,y)
+ensures stride_count(slot,inner,k,nil,y) == nil; { finish by compute; }
+
+lemma bit_bound(slot,inner,outer,b)
+ensures order.Le(select(b,nil,words.one),words.one); { finish by words.bit_le; }
+
+lemma weight_bound(slot,inner,outer,y,i)
+ensures order.Le(weight(slot,y,i),words.one); { finish by words.low_small {x:words.shr(slot,y,i)}; }
+
+lemma lower(slot,inner,outer,n,tag)
+ensures order.Le(words.plus(words.one,n),fork(tag,n)); {
+    have p: words.plus(words.one,n) == words.inc(words.nat(n)) by compute;
+    rewrite p forward at lhs;
+    rewrite order.drop_heads {a:words.nat(n),b:n,x:nil,y:tag} forward at lhs;
+    finish by order.drop_add {a:n,b:nil};
+}
+
+lemma bounded_increment(slot,inner,outer,b,u,n,tag)
+requires a: order.Le(b,words.one);
+requires h: order.Le(u,n);
+ensures order.Le(words.plus(b,u),fork(tag,n)); {
+    have p: order.Le(words.plus(b,u),words.plus(words.one,n)) by words.plus_mono {a:b,b:u,c:words.one,d:n};
+    have q: order.Le(words.plus(words.one,n),fork(tag,n)) by lower;
+    finish by order.le_trans {a:words.plus(b,u),b:words.plus(words.one,n),c:fork(tag,n)};
+}
+
+lemma count_bound(slot,inner,outer,y,n,i)
+ensures order.Le(bit_count(slot,inner,y,i,n),n); {
+    induction n {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite count_from_next {label:tag,n:j} forward at lhs;
+            finish by bounded_increment {b:weight(slot,y,words.plus(i,j)),u:bit_count(slot,inner,y,i,j),n:j}
+                where { a by weight_bound {i:words.plus(i,j)}; };
+        }
+    }
+}
+
+lemma count_clean(slot,inner,outer,y,i,n)
+ensures words.nat(bit_count(slot,inner,y,i,n)) == bit_count(slot,inner,y,i,n); {
+    induction n {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite count_from_next {label:tag,n:j} forward at goal;
+            finish by words.clean_sum {x:weight(slot,y,words.plus(i,j)),y:bit_count(slot,inner,y,i,j)};
+        }
+    }
+}
+
+lemma count_spine(slot,inner,outer,y,i,n)
+ensures bit_count(slot,inner,y,i,words.nat(n)) == bit_count(slot,inner,y,i,n); {
+    induction n {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            have s: words.nat(n) == words.inc(words.nat(j)) by compute;
+            rewrite s forward at lhs;
+            rewrite count_from_next {label:nil,n:words.nat(j)} forward at lhs;
+            rewrite count_from_next {label:tag,n:j} forward at rhs;
+            rewrite words.sum_clean {x:i,y:j} forward at lhs;
+            rewrite j_ih forward at lhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma count_start(slot,inner,outer,y,i,n)
+ensures bit_count(slot,inner,y,words.nat(i),n) == bit_count(slot,inner,y,i,n); {
+    induction n {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite count_from_next {label:tag,i:words.nat(i),n:j} forward at lhs;
+            rewrite count_from_next {label:tag,n:j} forward at rhs;
+            rewrite words.clean_left {x:i,y:j} forward at lhs;
+            rewrite j_ih forward at lhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma count_head(slot,inner,outer,y,i,n)
+ensures bit_count(slot,inner,y,i,words.inc(n)) == words.plus(weight(slot,y,i),bit_count(slot,inner,y,words.inc(i),n)); {
+    induction n {
+        nil => {
+            rewrite count_from_next {label:nil,n:nil} forward at lhs;
+            rewrite words.sum_nil {x:i} forward at lhs;
+            rewrite words.bit_clean_index {x:y} forward at lhs;
+            rewrite count_from_zero forward at lhs;
+            rewrite count_from_zero {i:words.inc(i)} forward at rhs;
+            finish by refl;
+        }
+        fork(tag,j) => {
+            rewrite count_from_next {label:nil} forward at lhs;
+            rewrite count_from_next {label:tag,n:j} forward at lhs;
+            rewrite count_from_next {label:nil,n:j} backward at lhs;
+            rewrite j_ih forward at lhs;
+            rewrite count_from_next {label:tag,i:words.inc(i),n:j} forward at rhs;
+            rewrite words.sum_fork {x:i,y:j} forward at lhs;
+            rewrite words.fork_sum {tag:nil,x:i,y:j} forward at rhs;
+            finish by words.add_three {a:weight(slot,y,words.inc(words.plus(i,j))),b:weight(slot,y,i),
+                c:bit_count(slot,inner,y,words.inc(i),j)};
+        }
+    }
+}
+
+lemma count_parts(slot,inner,outer,y,i,a,b)
+ensures bit_count(slot,inner,y,i,words.plus(a,b)) == words.plus(bit_count(slot,inner,y,i,a),bit_count(slot,inner,y,
+    words.plus(i,a),b)); {
+    induction b {
+        nil => {
+            rewrite words.sum_nil {x:a} forward at lhs;
+            rewrite count_spine {n:a} forward at lhs;
+            rewrite count_from_zero {i:words.plus(i,a)} forward at rhs;
+            rewrite words.sum_nil {x:bit_count(slot,inner,y,i,a)} forward at rhs;
+            rewrite count_clean {n:a} forward at rhs;
+            finish by refl;
+        }
+        fork(tag,j) => {
+            rewrite words.sum_fork {x:a,y:j} forward at lhs;
+            rewrite count_from_next {label:nil,n:words.plus(a,j)} forward at lhs;
+            rewrite count_from_next {label:tag,i:words.plus(i,a),n:j} forward at rhs;
+            rewrite j_ih forward at lhs;
+            rewrite words.assoc {x:i,y:a,z:j} forward at rhs;
+            finish by words.add_three {a:weight(slot,y,words.plus(i,words.plus(a,j))),b:bit_count(slot,inner,y,i,a),
+                c:bit_count(slot,inner,y,words.plus(i,a),j)};
+        }
+    }
+}
+
+lemma stride_bound(slot,inner,outer,k,n,y)
+ensures order.Le(stride_count(slot,inner,k,n,y),n); {
+    induction n {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite stride_count_next {label:tag,n:j} forward at lhs;
+            finish by bounded_increment {b:weight(slot,y,product.mul(slot,j,k)),u:stride_count(slot,inner,k,j,y),
+                n:j} where { a by weight_bound {i:product.mul(slot,j,k)}; };
+        }
+    }
+}
+
+lemma stride_head(slot,inner,outer,k,n,y)
+ensures stride_count(slot,inner,k,words.inc(n),y) == words.plus(words.low(slot,y),stride_count(slot,inner,k,n,
+    words.shr(slot,y,k))); {
+    induction n {
+        nil => {
+            rewrite stride_count_next {label:nil,n:nil} forward at lhs;
+            rewrite product.zero_mul {b:k} forward at lhs;
+            rewrite words.bit_zero {x:y} forward at lhs;
+            rewrite stride_count_zero forward at lhs;
+            rewrite stride_count_zero {y:words.shr(slot,y,k)} forward at rhs;
+            finish by refl;
+        }
+        fork(tag,j) => {
+            rewrite stride_count_next {label:nil} forward at lhs;
+            rewrite stride_count_next {label:tag,n:j} forward at lhs;
+            rewrite stride_count_next {label:nil,n:j} backward at lhs;
+            rewrite j_ih forward at lhs;
+            rewrite stride_count_next {label:tag,n:j,y:words.shr(slot,y,k)} forward at rhs;
+            rewrite words.mul_next {a:j,b:k} forward at lhs;
+            rewrite words.bit_shift {i:product.mul(slot,j,k),x:y} forward at rhs;
+            finish by words.add_three {a:weight(slot,y,words.plus(k,product.mul(slot,j,k))),b:words.low(slot,y),
+                c:stride_count(slot,inner,k,j,words.shr(slot,y,k))};
+        }
+    }
+}
+
+lemma nonempty(slot,inner,outer,x)
+requires h: run.neg(x) == nil;
+ensures order.Lt(nil,x); {
+    rewrite order.bit forward at lhs;
+    finish by h;
+}
+
+lemma bit_nil(slot,inner,outer,x)
+requires h: run.bit(x) == nil;
+ensures x == nil; {
+    have v: select(nil,x,nil) == select(run.bit(x),x,nil) by congr using [h];
+    have e: select(nil,x,nil) == x by compute;
+    rewrite e backward at lhs;
+    rewrite v forward at lhs;
+    rewrite words.select_copy {b:x,y:nil} forward at lhs;
+    finish by euclidean.clear {c:x};
+}
+
+lemma bit_nat(slot,inner,outer,x)
+ensures run.bit(words.nat(x)) == run.bit(x); {
+    induction x {
+        nil => { finish by compute; }
+        fork(tag,j) => { finish by compute; }
+    }
+}
+
+lemma nat_nil(slot,inner,outer,x)
+requires h: words.nat(x) == nil;
+ensures x == nil; {
+    have b: run.bit(x) == nil by {
+        rewrite bit_nat backward at lhs;
+        rewrite h forward at lhs;
+        finish by compute;
+    };
+    finish by bit_nil;
+}
+
+lemma low_clear(slot,inner,outer,n)
+requires upper: words.shr(slot,n,words.one) == nil;
+requires off: words.low(slot,n) == nil;
+ensures n == nil; {
+    have q: product.quotient(slot,n,words.two) == nil by {
+        rewrite words.shift_one {x:n} backward at lhs;
+        finish by upper;
+    };
+    have p: words.nat(n) == nil by {
+        rewrite words.recombine {x:n} backward at lhs;
+        rewrite q forward at lhs;
+        rewrite off forward at lhs;
+        finish by compute;
+    };
+    finish by nat_nil {x:n};
+}
+
+lemma shr_later(slot,inner,outer,n,a,b)
+requires h: order.Le(a,b);
+requires z: words.shr(slot,n,a) == nil;
+ensures words.shr(slot,n,b) == nil; {
+    have u: words.plus(a,order.le(b,a)) == words.nat(b) by unsigned.restore;
+    rewrite words.power_clean {k:b} backward at lhs;
+    rewrite u backward at lhs;
+    rewrite words.shift_sum {x:n,i:a,j:order.le(b,a)} forward at lhs;
+    rewrite z forward at lhs;
+    finish by compute;
+}
+
+lemma or_right(slot,inner,outer,a,b)
+ensures select(words.either_bit(a,b),b,nil) == nil; {
+    induction b {
+        nil => {
+            have u: select(words.either_bit(a,nil),nil,nil) == nil by order.constant_select {x:words.either_bit(a,
+                nil),y:nil};
+            finish by u;
+        }
+        fork(tag,j) => { finish by compute; }
+    }
+}
+
+lemma or_clear(slot,inner,outer,a,b)
+requires h: words.either_bit(a,b) == nil;
+ensures a == nil && b == nil; {
+    have p: select(nil,b,nil) == select(words.either_bit(a,b),b,nil) by congr using [h];
+    have u: select(nil,b,nil) == b by compute;
+    have v: b == nil by {
+        rewrite u backward at lhs;
+        rewrite p forward at lhs;
+        finish by or_right;
+    };
+    have t: run.bit(a) == words.either_bit(a,b) by {
+        rewrite v forward at rhs;
+        finish by compute;
+    };
+    have e: run.bit(a) == nil by {
+        rewrite t forward at lhs;
+        finish by h;
+    };
+    have r: a == nil by bit_nil {x:a};
+    finish by congr using [v,r];
+}
+
+fn shift_or(slot,inner,w,j,y) = words.bor(slot,inner,w,y,words.shr(slot,y,j));
+
+lemma or_bit(slot,inner,outer,w,i,j,y)
+requires h: order.Lt(i,w);
+ensures words.bit_at(slot,i,shift_or(slot,inner,w,j,y)) == words.either_bit(words.bit_at(slot,i,y),words.bit_at(slot,
+    words.plus(i,j),y)); {
+    rewrite words.zip_bit {f:words.either,x:y,y:words.shr(slot,y,j)} forward at lhs;
+    rewrite words.or_table {a:words.bit_at(slot,i,y),b:words.bit_at(slot,i,words.shr(slot,y,j))} forward at lhs;
+    rewrite words.bit_shift {x:y,k:j} forward at lhs;
+    rewrite words.comm {x:j,y:i} forward at lhs;
+    finish by refl;
+}
+
+lemma or_fit(slot,inner,outer,w,j,y)
+ensures unsigned.Fits(slot,w,shift_or(slot,inner,w,j,y)); {
+    finish by digits.bound_fits {k:w,a:shift_or(slot,inner,w,j,y)} where { h by words.zip_bound {f:words.either,x:y,
+        y:words.shr(slot,y,j)}; };
+}
+
+lemma ones_more(slot,inner,outer,k,x)
+requires h: capacity.capacity(slot,k) == x;
+ensures capacity.capacity(slot,words.inc(k)) == bits.bit1(x); {
+    rewrite capacity.capacity_step {x:nil,h:k} forward at lhs;
+    rewrite h backward at rhs;
+    rewrite words.clean_cap forward at rhs;
+    finish by refl;
+}
+
+lemma power_more(slot,inner,outer,k,x)
+requires h: capacity.pow2(slot,k) == x;
+ensures capacity.pow2(slot,words.inc(k)) == bits.bit0(x); {
+    rewrite digits.pow2_succ_bit0 forward at lhs;
+    finish by congr using [h];
+}
+
+fn saturate(slot,inner,outer,w,x,s) = fold(s,x,cell,shift_or(slot,inner,w,capacity.pow2(slot,right(left(cell))),
+    right(right(cell))));
+
+lemma saturate_next(slot,inner,outer,frame,label,w,x,s)
+ensures saturate(slot,inner,outer,w,x,fork(label,s)) == shift_or(slot,inner,w,capacity.pow2(slot,s),saturate(slot,
+    inner,outer,w,x,s)); {
+    have idx: right(left(fork(fork(label,s),fork(saturate(slot,inner,outer,w,x,label),saturate(slot,inner,outer,w,x,
+        s))))) == s by compute;
+    have prev: right(right(fork(fork(label,s),fork(saturate(slot,inner,outer,w,x,label),saturate(slot,inner,outer,w,x,
+        s))))) == saturate(slot,inner,outer,w,x,s) by compute;
+    have expand: saturate(slot,inner,outer,w,x,fork(label,s)) == shift_or(slot,inner,w,capacity.pow2(slot,
+        right(left(fork(fork(label,s),fork(saturate(slot,inner,outer,w,x,label),saturate(slot,inner,outer,w,x,s)))))),
+        right(right(fork(fork(label,s),fork(saturate(slot,inner,outer,w,x,label),saturate(slot,inner,outer,w,x,
+        s)))))) by { finish by compute; };
+    rewrite expand forward at lhs;
+    rewrite idx forward at lhs;
+    rewrite prev forward at lhs;
+    finish by refl;
+}
+
+lemma saturate_zero(slot,inner,outer,frame,w,x)
+ensures saturate(slot,inner,outer,w,x,nil) == x; { finish by compute; }
+
+lemma saturate_step(slot,inner,outer,frame,w,x,s,v,k)
+requires h: v == saturate(slot,inner,outer,w,x,s);
+requires d: capacity.pow2(slot,s) == k;
+ensures words.bor(slot,inner,w,v,words.shr(slot,v,k)) == saturate(slot,inner,outer,w,x,words.inc(s)); {
+    rewrite saturate_next {label:nil} forward at rhs;
+    rewrite h forward at lhs;
+    rewrite d backward at lhs;
+    finish by refl;
+}
+
+lemma after_one(slot,inner,outer,frame,w,x,s,label)
+ensures unsigned.Fits(slot,w,saturate(slot,inner,outer,w,x,fork(label,s))); {
+    rewrite saturate_next forward at lhs;
+    finish by or_fit {j:capacity.pow2(slot,s),y:saturate(slot,inner,outer,w,x,s)};
+}
+
+lemma zero_or(slot,inner,outer,frame,w)
+ensures words.bor(slot,inner,w,nil,nil) == nil; {
+    induction w {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite words.zip_next {label:tag,f:words.either,w:j,x:nil,y:nil} forward at lhs;
+            rewrite words.or_table {a:words.bit_at(slot,j,nil),b:words.bit_at(slot,j,nil)} forward at lhs;
+            rewrite words.zero_bit {i:j} forward at lhs;
+            have e: words.either_bit(nil,nil) == nil by compute;
+            rewrite e forward at lhs;
+            rewrite product.mul_zero {a:capacity.pow2(slot,j)} forward at lhs;
+            rewrite j_ih forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma extend_or(slot,inner,outer,frame,w,x,y,i)
+requires a: unsigned.Fits(slot,w,x);
+requires b: unsigned.Fits(slot,w,y);
+ensures words.bor(slot,inner,words.plus(w,i),x,y) == words.bor(slot,inner,w,x,y); {
+    rewrite words.zip_split {f:words.either,i:w,j:i} forward at lhs;
+    rewrite words.empty {k:w} forward at lhs where { wide by order.le_refl {a:w}; };
+    rewrite words.empty {x:y,k:w} forward at lhs where { wide by order.le_refl {a:w}; };
+    rewrite zero_or {w:i} forward at lhs;
+    rewrite product.mul_zero {a:capacity.pow2(slot,w)} forward at lhs;
+    rewrite words.nil_sum {x:words.bor(slot,inner,w,x,y)} forward at lhs;
+    finish by words.zip_clean {f:words.either};
+}
+
+lemma shift_fit(slot,inner,outer,frame,w,y,j)
+requires h: unsigned.Fits(slot,w,y);
+ensures unsigned.Fits(slot,w,words.shr(slot,y,j)); {
+    finish by order.le_trans {a:words.shr(slot,y,j),b:y,c:capacity.capacity(slot,w)} where { ab by words.shrink {k:j,
+        x:y}; };
+}
+
+lemma or_whole(slot,inner,outer,frame,w,i,j,y)
+requires fit: unsigned.Fits(slot,w,y);
+ensures words.bit_at(slot,i,shift_or(slot,inner,w,j,y)) == words.either_bit(words.bit_at(slot,i,y),words.bit_at(slot,
+    words.plus(i,j),y)); {
+    have later: unsigned.Fits(slot,w,words.shr(slot,y,j)) by shift_fit;
+    have inside: order.Lt(i,words.plus(w,words.inc(i))) by {
+        rewrite words.sum_fork {tag:nil,x:w,y:i} forward at lhs;
+        rewrite words.drop {x:i,y:words.plus(w,i)} forward at lhs;
+        finish by words.le_sum {x:w,y:i};
+    };
+    rewrite extend_or {x:y,y:words.shr(slot,y,j),i:words.inc(i)} backward at lhs;
+    finish by or_bit {w:words.plus(w,words.inc(i))};
+}
+
+fn any(a,b) = words.either_bit(a,b);
+fn live(slot,x,i) = run.bit(words.shr(slot,x,i));
+fn cover(slot,x,k,y,i) = any(words.bit_at(slot,i,y),live(slot,x,words.plus(i,k)));
+
+// The index is arbitrary. The OR equation is the pair of window
+// implications: a zero suffix gives an off bit, and an off bit with
+// zero beyond the window certifies that the whole suffix is zero.
+pred Window(slot,w,x,k,y,i) = unsigned.Fits(slot,w,y)&&cover(slot,x,k,y,i)==live(slot,x,i);
+pred ClosedBits(slot,x,y,i) = words.bit_at(slot,i,y)==live(slot,x,i);
+
+lemma associate(slot,a,b,c)
+ensures any(any(a,b),c) == any(a,any(b,c)); {
+    induction a {
+        nil => {
+            induction b {
+                nil => {
+                    induction c {
+                        nil => { finish by compute; }
+                        fork(hc,kc) => { finish by compute; }
+                    }
+                }
+                fork(hb,kb) => {
+                    induction c {
+                        nil => { finish by compute; }
+                        fork(hc,kc) => { finish by compute; }
+                    }
+                }
+            }
+        }
+        fork(ha,ka) => {
+            induction b {
+                nil => {
+                    induction c {
+                        nil => { finish by compute; }
+                        fork(hc,kc) => { finish by compute; }
+                    }
+                }
+                fork(hb,kb) => {
+                    induction c {
+                        nil => { finish by compute; }
+                        fork(hc,kc) => { finish by compute; }
+                    }
+                }
+            }
+        }
+    }
+}
+
+lemma repeat_bit(slot,a)
+ensures any(a,a) == run.bit(a); {
+    induction a {
+        nil => { finish by compute; }
+        fork(ha,ka) => { finish by compute; }
+    }
+}
+
+lemma bit_left(slot,a,b)
+ensures any(run.bit(a),b) == any(a,b); {
+    induction a {
+        nil => {
+            induction b {
+                nil => { finish by compute; }
+                fork(hb,kb) => { finish by compute; }
+            }
+        }
+        fork(ha,ka) => {
+            induction b {
+                nil => { finish by compute; }
+                fork(hb,kb) => { finish by compute; }
+            }
+        }
+    }
+}
+
+lemma bit_right(slot,a,b)
+ensures any(a,run.bit(b)) == any(a,b); {
+    induction a {
+        nil => {
+            induction b {
+                nil => { finish by compute; }
+                fork(hb,kb) => { finish by compute; }
+            }
+        }
+        fork(ha,ka) => {
+            induction b {
+                nil => { finish by compute; }
+                fork(hb,kb) => { finish by compute; }
+            }
+        }
+    }
+}
+
+lemma zero_right(slot,a)
+ensures any(a,nil) == run.bit(a); {
+    induction a {
+        nil => { finish by compute; }
+        fork(ha,ka) => { finish by compute; }
+    }
+}
+
+lemma digit_live(slot,b,x)
+ensures run.bit(words.digit(b,x)) == any(b,run.bit(x)); {
+    induction b {
+        nil => {
+            induction x {
+                nil => { finish by compute; }
+                fork(hx,kx) => { finish by compute; }
+            }
+        }
+        fork(hb,kb) => {
+            induction x {
+                nil => { finish by compute; }
+                fork(hx,kx) => { finish by compute; }
+            }
+        }
+    }
+}
+
+lemma any_one(slot,b)
+ensures any(words.one,b) == words.one; {
+    induction b {
+        nil => { finish by compute; }
+        fork(hb,kb) => { finish by compute; }
+    }
+}
+
+lemma live_later(slot,inner,outer,frame,x,k)
+ensures any(run.bit(x),run.bit(words.shr(slot,x,k))) == run.bit(x); {
+    induction x {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            have u: run.bit(x) == words.one by compute;
+            rewrite u forward at lhs;
+            rewrite u forward at rhs;
+            finish by any_one {b:run.bit(words.shr(slot,x,k))};
+        }
+    }
+}
+
+lemma live_add(slot,inner,outer,frame,x,i,k)
+ensures any(live(slot,x,i),live(slot,x,words.plus(i,k))) == live(slot,x,i); {
+    rewrite words.shift_sum {j:k} forward at lhs;
+    finish by live_later {x:words.shr(slot,x,i)};
+}
+
+lemma single(slot,inner,outer,frame,x,i)
+ensures cover(slot,x,words.one,x,i) == live(slot,x,i); {
+    rewrite words.shift_sum {j:words.one} forward at lhs;
+    rewrite words.shift_one {x:words.shr(slot,x,i)} forward at lhs;
+    rewrite digit_live {b:words.low(slot,words.shr(slot,x,i)),x:product.quotient(slot,words.shr(slot,x,i),
+        words.two)} backward at lhs;
+    rewrite words.recombine {x:words.shr(slot,x,i)} forward at lhs;
+    finish by bit_nat {x:words.shr(slot,x,i)};
+}
+
+lemma single_window(slot,inner,outer,frame,w,x,i)
+requires h: unsigned.Fits(slot,w,x);
+ensures Window(slot,w,x,words.one,x,i); {
+    rewrite single forward at goal;
+    finish by logic;
+}
+
+lemma endpoints(slot,inner,outer,frame,i,k,j)
+ensures words.plus(i,words.plus(k,j)) == words.plus(words.plus(i,j),k); {
+    rewrite words.comm {x:k,y:j} forward at lhs;
+    rewrite words.assoc {x:i,y:j,z:k} forward at rhs;
+    finish by refl;
+}
+
+lemma next_cover(slot,inner,outer,frame,w,x,k,j,y,i)
+requires fit: unsigned.Fits(slot,w,y);
+ensures cover(slot,x,words.plus(k,j),shift_or(slot,inner,w,j,y),i) == any(words.bit_at(slot,i,y),cover(slot,x,k,y,
+    words.plus(i,j))); {
+    rewrite or_whole forward at lhs;
+    rewrite endpoints forward at lhs;
+    finish by associate {a:words.bit_at(slot,i,y),b:words.bit_at(slot,words.plus(i,j),y),c:live(slot,x,
+        words.plus(words.plus(i,j),k))};
+}
+
+lemma absorb(slot,inner,outer,frame,x,i,j,k)
+requires step: order.Le(j,k);
+ensures any(live(slot,x,words.plus(i,j)),live(slot,x,words.plus(i,k))) == live(slot,x,words.plus(i,j)); {
+    have e: words.plus(j,order.le(k,j)) == words.nat(k) by unsigned.restore {a:j,b:k};
+    have p: words.plus(words.plus(i,j),order.le(k,j)) == words.plus(i,k) by {
+        rewrite words.assoc {x:i,y:j,z:order.le(k,j)} forward at lhs;
+        rewrite e forward at lhs;
+        finish by words.sum_clean {x:i,y:k};
+    };
+    rewrite p backward at lhs;
+    finish by live_add {i:words.plus(i,j),k:order.le(k,j)};
+}
+
+lemma swap_end(slot,a,b,c)
+ensures any(a,any(b,c)) == any(any(a,c),b); {
+    induction a {
+        nil => {
+            induction b {
+                nil => {
+                    induction c {
+                        nil => { finish by compute; }
+                        fork(hc,kc) => { finish by compute; }
+                    }
+                }
+                fork(hb,kb) => {
+                    induction c {
+                        nil => { finish by compute; }
+                        fork(hc,kc) => { finish by compute; }
+                    }
+                }
+            }
+        }
+        fork(ha,ka) => {
+            induction b {
+                nil => {
+                    induction c {
+                        nil => { finish by compute; }
+                        fork(hc,kc) => { finish by compute; }
+                    }
+                }
+                fork(hb,kb) => {
+                    induction c {
+                        nil => { finish by compute; }
+                        fork(hc,kc) => { finish by compute; }
+                    }
+                }
+            }
+        }
+    }
+}
+
+lemma merge_live(slot,inner,outer,frame,x,i,k,j,a)
+requires step: order.Le(j,k);
+requires h: any(a,live(slot,x,words.plus(i,k))) == live(slot,x,i);
+ensures any(a,live(slot,x,words.plus(i,j))) == live(slot,x,i); {
+    rewrite absorb backward at lhs;
+    rewrite swap_end {b:live(slot,x,words.plus(i,j)),c:live(slot,x,words.plus(i,k))} forward at lhs;
+    rewrite h forward at lhs;
+    finish by live_add {k:j};
+}
+
+lemma extend_window(slot,inner,outer,frame,w,x,k,j,y,i)
+requires fit: unsigned.Fits(slot,w,x);
+requires h: Window(slot,w,x,k,y,i);
+requires later: Window(slot,w,x,k,y,words.plus(i,j));
+requires step: order.Le(j,k);
+ensures Window(slot,w,x,words.plus(k,j),shift_or(slot,inner,w,j,y),i); {
+    have b: unsigned.Fits(slot,w,shift_or(slot,inner,w,j,y)) by or_fit;
+    have t: cover(slot,x,k,y,words.plus(i,j)) == live(slot,x,words.plus(i,j)) by logic;
+    rewrite next_cover forward at goal;
+    rewrite t forward at goal;
+    rewrite merge_live {a:words.bit_at(slot,i,y)} forward at goal;
+    finish by congr using [b];
+}
+
+lemma suffix_closed(slot,inner,outer,frame,w,x,k,y,i)
+requires fit: unsigned.Fits(slot,w,x);
+requires h: Window(slot,w,x,k,y,i);
+requires whole: order.Le(w,k);
+ensures ClosedBits(slot,x,y,i); {
+    have e: cover(slot,x,k,y,i) == live(slot,x,i) by logic;
+    have past: order.Le(w,words.plus(i,k)) by order.le_trans {a:w,b:k,c:words.plus(i,k)} where { bc
+        by words.le_sum {x:i,y:k}; };
+    have z: live(slot,x,words.plus(i,k)) == nil by {
+        rewrite words.empty {k:words.plus(i,k)} forward at lhs;
+        finish by compute;
+    };
+    rewrite e backward at rhs;
+    rewrite z forward at rhs;
+    rewrite zero_right {a:words.bit_at(slot,i,y)} forward at rhs;
+    rewrite words.bit_flag {x:y} forward at rhs;
+    finish by refl;
+}
+
+// To check a window at one arbitrary output index, follow a putative
+// error down the stages. If the first subwindow is correct, select the
+// second one. A discrepancy cannot disappear along this path.
+fn diff(a,b) = run.neg(run.equal_bool(a,b));
+
+lemma propagate(slot,a,b,c,d)
+ensures order.Le(diff(any(a,c),any(b,d)),select(diff(any(a,d),b),diff(c,d),diff(any(a,d),b))); {
+    induction a {
+        nil => {
+            induction b {
+                nil => {
+                    induction c {
+                        nil => {
+                            induction d {
+                                nil => { finish by compute; }
+                                fork(hd,kd) => { finish by compute; }
+                            }
+                        }
+                        fork(hc,kc) => {
+                            induction d {
+                                nil => { finish by compute; }
+                                fork(hd,kd) => { finish by compute; }
+                            }
+                        }
+                    }
+                }
+                fork(hb,kb) => {
+                    induction c {
+                        nil => {
+                            induction d {
+                                nil => { finish by compute; }
+                                fork(hd,kd) => { finish by compute; }
+                            }
+                        }
+                        fork(hc,kc) => {
+                            induction d {
+                                nil => { finish by compute; }
+                                fork(hd,kd) => { finish by compute; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        fork(ha,ka) => {
+            induction b {
+                nil => {
+                    induction c {
+                        nil => {
+                            induction d {
+                                nil => { finish by compute; }
+                                fork(hd,kd) => { finish by compute; }
+                            }
+                        }
+                        fork(hc,kc) => {
+                            induction d {
+                                nil => { finish by compute; }
+                                fork(hd,kd) => { finish by compute; }
+                            }
+                        }
+                    }
+                }
+                fork(hb,kb) => {
+                    induction c {
+                        nil => {
+                            induction d {
+                                nil => { finish by compute; }
+                                fork(hd,kd) => { finish by compute; }
+                            }
+                        }
+                        fork(hc,kc) => {
+                            induction d {
+                                nil => { finish by compute; }
+                                fork(hd,kd) => { finish by compute; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+lemma reflexive(slot,a)
+ensures diff(a,a) == nil; {
+    induction a {
+        nil => { finish by compute; }
+        fork(ha,ka) => { finish by compute; }
+    }
+}
+
+lemma difference(slot,a,b)
+ensures select(diff(a,b),run.bit(a),run.bit(b)) == run.bit(b); {
+    induction a {
+        nil => {
+            induction b {
+                nil => { finish by compute; }
+                fork(hb,kb) => { finish by compute; }
+            }
+        }
+        fork(ha,ka) => {
+            induction b {
+                nil => { finish by compute; }
+                fork(hb,kb) => { finish by compute; }
+            }
+        }
+    }
+}
+
+lemma equal_bits(slot,inner,outer,frame,a,b)
+requires ok: diff(a,b) == nil;
+ensures run.bit(a) == run.bit(b); {
+    have u: select(nil,run.bit(a),run.bit(b)) == run.bit(a) by compute;
+    have v: select(nil,run.bit(a),run.bit(b)) == select(diff(a,b),run.bit(a),run.bit(b)) by congr using [ok];
+    rewrite u backward at lhs;
+    rewrite v forward at lhs;
+    finish by difference;
+}
+
+lemma any_clean(slot,a,b)
+ensures run.bit(any(a,b)) == any(a,b); {
+    induction a {
+        nil => {
+            induction b {
+                nil => { finish by compute; }
+                fork(hb,kb) => { finish by compute; }
+            }
+        }
+        fork(ha,ka) => {
+            induction b {
+                nil => { finish by compute; }
+                fork(hb,kb) => { finish by compute; }
+            }
+        }
+    }
+}
+
+fn base(slot,w,x) = words.narrow(slot,w,x);
+fn stage(slot,inner,outer,w,x,s) = saturate(slot,inner,outer,w,base(slot,w,x),s);
+fn seen(slot,inner,outer,w,x,s,i) = cover(slot,base(slot,w,x),capacity.pow2(slot,s),stage(slot,inner,outer,w,x,s),i);
+fn issue(slot,inner,outer,w,x,s,i) = diff(seen(slot,inner,outer,w,x,s,i),live(slot,base(slot,w,x),i));
+fn down(slot,inner,outer,w,x,s,i) = select(issue(slot,inner,outer,w,x,s,i),words.plus(i,capacity.pow2(slot,s)),i);
+
+lemma stage_fit(slot,inner,outer,frame,w,x,s)
+ensures unsigned.Fits(slot,w,stage(slot,inner,outer,w,x,s)); {
+    induction s {
+        nil => {
+            rewrite saturate_zero {x:base(slot,w,x)} forward at lhs;
+            finish by words.narrow_fits;
+        }
+        fork(tag,j) => { finish by after_one {x:base(slot,w,x),s:j,label:tag}; }
+    }
+}
+
+lemma stage_zero(slot,inner,outer,frame,w,x,i)
+ensures issue(slot,inner,outer,w,x,nil,i) == nil; {
+    rewrite saturate_zero {x:base(slot,w,x)} forward at lhs;
+    rewrite words.pow_zero forward at lhs;
+    rewrite single {x:base(slot,w,x)} forward at lhs;
+    finish by reflexive {a:live(slot,base(slot,w,x),i)};
+}
+
+lemma stage_next(slot,inner,outer,frame,w,x,s,i,label)
+ensures seen(slot,inner,outer,w,x,fork(label,s),i) == any(words.bit_at(slot,i,stage(slot,inner,outer,w,x,s)),
+    seen(slot,inner,outer,w,x,s,words.plus(i,capacity.pow2(slot,s)))); {
+    rewrite saturate_next {x:base(slot,w,x)} forward at lhs;
+    rewrite words.power_step {x:label,j:s} forward at lhs;
+    finish by next_cover {x:base(slot,w,x),k:capacity.pow2(slot,s),j:capacity.pow2(slot,s),y:stage(slot,inner,outer,w,
+        x,s)} where { fit by stage_fit; };
+}
+
+lemma issue_choice(slot,inner,outer,frame,w,x,s,r,a,b)
+ensures issue(slot,inner,outer,w,x,s,select(r,a,b)) == select(r,issue(slot,inner,outer,w,x,s,a),issue(slot,inner,
+    outer,w,x,s,b)); {
+    induction r {
+        nil => {
+            have u: select(nil,a,b) == a by compute;
+            rewrite u forward at lhs;
+            finish by compute;
+        }
+        fork(tag,j) => {
+            have u: select(r,a,b) == b by compute;
+            rewrite u forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma descend(slot,inner,outer,frame,w,x,s,i,label)
+ensures order.Le(issue(slot,inner,outer,w,x,fork(label,s),i),issue(slot,inner,outer,w,x,s,down(slot,inner,outer,w,x,s,
+    i))); {
+    rewrite stage_next forward at lhs;
+    rewrite issue_choice {r:issue(slot,inner,outer,w,x,s,i),a:words.plus(i,capacity.pow2(slot,s)),b:i} forward at lhs;
+    have u: diff(any(words.bit_at(slot,i,stage(slot,inner,outer,w,x,s)),seen(slot,inner,outer,w,x,s,words.plus(i,
+        capacity.pow2(slot,s)))),live(slot,base(slot,w,x),i)) == diff(any(words.bit_at(slot,i,stage(slot,inner,outer,
+        w,x,s)),seen(slot,inner,outer,w,x,s,words.plus(i,capacity.pow2(slot,s)))),any(live(slot,base(slot,w,x),i),
+        live(slot,base(slot,w,x),words.plus(i,capacity.pow2(slot,s))))) by {
+        rewrite live_add {x:base(slot,w,x),k:capacity.pow2(slot,s)} forward at rhs;
+        finish by refl;
+    };
+    rewrite u forward at lhs;
+    finish by propagate {a:words.bit_at(slot,i,stage(slot,inner,outer,w,x,s)),b:live(slot,base(slot,w,x),i),
+        c:seen(slot,inner,outer,w,x,s,words.plus(i,capacity.pow2(slot,s))),d:live(slot,base(slot,w,x),words.plus(i,
+        capacity.pow2(slot,s)))};
+}
+
+lemma down_one(slot,inner,outer,frame,w,x,s,i)
+ensures order.Le(issue(slot,inner,outer,w,x,s,i),issue(slot,inner,outer,w,x,right(s),down(slot,inner,outer,w,x,
+    right(s),i))); {
+    induction s {
+        nil => {
+            rewrite stage_zero forward at lhs;
+            finish by words.zero_le {x:issue(slot,inner,outer,w,x,right(s),down(slot,inner,outer,w,x,right(s),i))};
+        }
+        fork(tag,j) => {
+            have r: right(s) == j by compute;
+            rewrite r forward at lhs;
+            finish by descend {s:j,label:tag};
+        }
+    }
+}
+
+fn route(slot,inner,outer,frame,w,x,s,i,n) = fold(n,i,cell,down(slot,inner,outer,w,x,right(order.le(s,
+    right(left(cell)))),right(right(cell))));
+
+lemma route_next(slot,inner,outer,frame,depth,label,w,x,s,i,n)
+ensures route(slot,inner,outer,frame,w,x,s,i,fork(label,n)) == down(slot,inner,outer,w,x,right(order.le(s,n)),
+    route(slot,inner,outer,frame,w,x,s,i,n)); {
+    have idx: right(left(fork(fork(label,n),fork(route(slot,inner,outer,frame,w,x,s,i,label),route(slot,inner,outer,
+        frame,w,x,s,i,n))))) == n by compute;
+    have prev: right(right(fork(fork(label,n),fork(route(slot,inner,outer,frame,w,x,s,i,label),route(slot,inner,outer,
+        frame,w,x,s,i,n))))) == route(slot,inner,outer,frame,w,x,s,i,n) by compute;
+    have expand: route(slot,inner,outer,frame,w,x,s,i,fork(label,n)) == down(slot,inner,outer,w,x,right(order.le(s,
+        right(left(fork(fork(label,n),fork(route(slot,inner,outer,frame,w,x,s,i,label),route(slot,inner,outer,frame,w,
+        x,s,i,n))))))),right(right(fork(fork(label,n),fork(route(slot,inner,outer,frame,w,x,s,i,label),route(slot,
+        inner,outer,frame,w,x,s,i,n)))))) by { finish by compute; };
+    rewrite expand forward at lhs;
+    rewrite idx forward at lhs;
+    rewrite prev forward at lhs;
+    finish by refl;
+}
+
+lemma route_zero(slot,inner,outer,frame,depth,w,x,s,i)
+ensures route(slot,inner,outer,frame,w,x,s,i,nil) == i; { finish by compute; }
+
+lemma trace(slot,inner,outer,frame,depth,w,x,s,i,n)
+ensures order.Le(issue(slot,inner,outer,w,x,s,i),issue(slot,inner,outer,w,x,order.le(s,n),route(slot,inner,outer,
+    frame,w,x,s,i,n))); {
+    induction n {
+        nil => {
+            rewrite route_zero forward at lhs;
+            have u: order.le(s,nil) == s by compute;
+            rewrite u forward at lhs;
+            finish by order.le_refl {a:issue(slot,inner,outer,w,x,s,i)};
+        }
+        fork(tag,j) => {
+            rewrite route_next {label:tag,n:j} forward at lhs;
+            have u: order.le(s,n) == right(order.le(s,j)) by compute;
+            rewrite u forward at lhs;
+            finish by order.le_trans {a:issue(slot,inner,outer,w,x,s,i),b:issue(slot,inner,outer,w,x,order.le(s,j),
+                route(slot,inner,outer,frame,w,x,s,i,j)),c:issue(slot,inner,outer,w,x,right(order.le(s,j)),down(slot,
+                inner,outer,w,x,right(order.le(s,j)),route(slot,inner,outer,frame,w,x,s,i,j)))} where { bc
+                by down_one {s:order.le(s,j),i:route(slot,inner,outer,frame,w,x,s,i,j)}; };
+        }
+    }
+}
+
+lemma stage_ok(slot,inner,outer,frame,depth,w,x,s,i)
+ensures seen(slot,inner,outer,w,x,s,i) == live(slot,base(slot,w,x),i); {
+    have p: order.Le(issue(slot,inner,outer,w,x,s,i),issue(slot,inner,outer,w,x,order.le(s,s),route(slot,inner,outer,
+        frame,w,x,s,i,s))) by trace {n:s};
+    have z: order.Le(issue(slot,inner,outer,w,x,order.le(s,s),route(slot,inner,outer,frame,w,x,s,i,s)),nil) by {
+        rewrite order.le_refl {a:s} forward at lhs;
+        rewrite stage_zero {i:route(slot,inner,outer,frame,w,x,s,i,s)} forward at lhs;
+        finish by compute;
+    };
+    have empty: order.Le(issue(slot,inner,outer,w,x,s,i),nil) by order.le_trans {a:issue(slot,inner,outer,w,x,s,i),
+        b:issue(slot,inner,outer,w,x,order.le(s,s),route(slot,inner,outer,frame,w,x,s,i,s)),c:nil};
+    have ok: issue(slot,inner,outer,w,x,s,i) == nil by words.to_zero {x:issue(slot,inner,outer,w,x,s,i)};
+    have a: run.bit(seen(slot,inner,outer,w,x,s,i)) == seen(slot,inner,outer,w,x,s,i)
+        by any_clean {a:words.bit_at(slot,i,stage(slot,inner,outer,w,x,s)),b:live(slot,base(slot,w,x),words.plus(i,
+        capacity.pow2(slot,s)))};
+    rewrite a backward at lhs;
+    rewrite words.bit_again {b:words.shr(slot,base(slot,w,x),i)} backward at rhs;
+    finish by equal_bits {a:seen(slot,inner,outer,w,x,s,i),b:live(slot,base(slot,w,x),i)};
+}
+
+lemma zip_inputs(slot,inner,outer,frame,depth,f,w,x,y)
+ensures words.bit_zip(slot,inner,f,w,words.nat(x),words.nat(y)) == words.bit_zip(slot,inner,f,w,x,y); {
+    induction w {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite words.zip_next {label:tag,w:j,x:words.nat(x),y:words.nat(y)} forward at lhs;
+            rewrite words.zip_next {label:tag,w:j} forward at rhs;
+            rewrite words.bit_clean_input {i:j} forward at lhs;
+            rewrite words.bit_clean_input {i:j,x:y} forward at lhs;
+            rewrite j_ih forward at lhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma sat_clean(slot,inner,outer,frame,depth,w,x,s)
+ensures words.nat(saturate(slot,inner,outer,w,words.nat(x),s)) == words.nat(saturate(slot,inner,outer,w,x,s)); {
+    induction s {
+        nil => {
+            rewrite saturate_zero {x:words.nat(x)} forward at lhs;
+            rewrite saturate_zero forward at rhs;
+            finish by words.clean {n:x};
+        }
+        fork(tag,j) => {
+            rewrite saturate_next {label:tag,x:words.nat(x),s:j} forward at lhs;
+            rewrite saturate_next {label:tag,s:j} forward at rhs;
+            rewrite zip_inputs {f:words.either,x:saturate(slot,inner,outer,w,words.nat(x),j),y:words.shr(slot,
+                saturate(slot,inner,outer,w,words.nat(x),j),capacity.pow2(slot,j))} backward at lhs;
+            rewrite zip_inputs {f:words.either,x:saturate(slot,inner,outer,w,x,j),y:words.shr(slot,saturate(slot,
+                inner,outer,w,x,j),capacity.pow2(slot,j))} backward at rhs;
+            rewrite euclidean.divmod_spine {n:saturate(slot,inner,outer,w,words.nat(x),j),d:capacity.pow2(slot,
+                capacity.pow2(slot,j))} backward at lhs;
+            rewrite j_ih forward at lhs;
+            rewrite euclidean.divmod_spine {n:saturate(slot,inner,outer,w,x,j),d:capacity.pow2(slot,
+                capacity.pow2(slot,j))} forward at lhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma sat_bit(slot,inner,outer,frame,depth,w,x,s,i)
+ensures words.bit_at(slot,i,saturate(slot,inner,outer,w,words.nat(x),s)) == words.bit_at(slot,i,saturate(slot,inner,
+    outer,w,x,s)); {
+    rewrite words.bit_clean_input {x:saturate(slot,inner,outer,w,words.nat(x),s)} backward at lhs;
+    rewrite sat_clean forward at lhs;
+    finish by words.bit_clean_input {x:saturate(slot,inner,outer,w,x,s)};
+}
+
+lemma sat_flag(slot,inner,outer,frame,depth,w,x,s)
+ensures run.bit(order.le(saturate(slot,inner,outer,w,x,s),capacity.capacity(slot,w))) == select(s,run.bit(order.le(x,
+    capacity.capacity(slot,w))),nil); {
+    induction s {
+        nil => {
+            rewrite saturate_zero forward at lhs;
+            finish by compute;
+        }
+        fork(tag,j) => {
+            rewrite after_one {s:j,label:tag} forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma saturated(slot,inner,outer,frame,depth,w,x,s)
+requires fit: unsigned.Fits(slot,w,x);
+ensures unsigned.Fits(slot,w,saturate(slot,inner,outer,w,x,s)); {
+    have u: run.bit(nil) == nil by compute;
+    have z: run.bit(order.le(saturate(slot,inner,outer,w,x,s),capacity.capacity(slot,w))) == nil by {
+        rewrite sat_flag forward at lhs;
+        rewrite fit forward at lhs;
+        rewrite u forward at lhs;
+        finish by order.constant_select {x:s,y:nil};
+    };
+    finish by bit_nil {x:order.le(saturate(slot,inner,outer,w,x,s),capacity.capacity(slot,w))};
+}
+
+lemma doubled_window(slot,inner,outer,frame,depth,w,x,s,i)
+requires fit: unsigned.Fits(slot,w,x);
+ensures Window(slot,w,x,capacity.pow2(slot,s),saturate(slot,inner,outer,w,x,s),i); {
+    have b: unsigned.Fits(slot,w,saturate(slot,inner,outer,w,x,s)) by saturated;
+    have e: base(slot,w,x) == words.nat(x) by words.narrow_small where { h by words.below {k:w}; };
+    have lhs: seen(slot,inner,outer,w,x,s,i) == cover(slot,x,capacity.pow2(slot,s),saturate(slot,inner,outer,w,x,s),
+        i) by {
+        rewrite e forward at lhs;
+        rewrite sat_bit forward at lhs;
+        rewrite euclidean.divmod_spine {n:x,d:capacity.pow2(slot,words.plus(i,capacity.pow2(slot,s)))} forward at lhs;
+        finish by refl;
+    };
+    have rhs: live(slot,base(slot,w,x),i) == live(slot,x,i) by {
+        rewrite e forward at lhs;
+        rewrite euclidean.divmod_spine {n:x,d:capacity.pow2(slot,i)} forward at lhs;
+        finish by refl;
+    };
+    have ok: cover(slot,x,capacity.pow2(slot,s),saturate(slot,inner,outer,w,x,s),i) == live(slot,x,i) by {
+        rewrite lhs backward at lhs;
+        rewrite stage_ok forward at lhs;
+        finish by rhs;
+    };
+    finish by congr using [b,ok];
+}
+
+// A quantified premise over the range is supplied as equality of the
+// whole bit vectors. Their sum is proved separately for each side.
+fn flags(slot,inner,x,i,n) = fold(n,nil,cell,fork(weight(slot,x,words.plus(i,right(left(cell)))),right(right(cell))));
+
+lemma flags_next(slot,inner,outer,label,x,i,n)
+ensures flags(slot,inner,x,i,fork(label,n)) == fork(weight(slot,x,words.plus(i,n)),flags(slot,inner,x,i,n)); {
+    have idx: right(left(fork(fork(label,n),fork(flags(slot,inner,x,i,label),flags(slot,inner,x,i,n))))) == n by compute;
+    have prev: right(right(fork(fork(label,n),fork(flags(slot,inner,x,i,label),flags(slot,inner,x,i,n)))))
+        == flags(slot,inner,x,i,n) by compute;
+    have expand: flags(slot,inner,x,i,fork(label,n)) == fork(weight(slot,x,words.plus(i,right(left(fork(fork(label,n),
+        fork(flags(slot,inner,x,i,label),flags(slot,inner,x,i,n))))))),right(right(fork(fork(label,n),fork(flags(slot,
+        inner,x,i,label),flags(slot,inner,x,i,n)))))) by { finish by compute; };
+    rewrite expand forward at lhs;
+    rewrite idx forward at lhs;
+    rewrite prev forward at lhs;
+    finish by refl;
+}
+
+lemma flags_zero(slot,inner,outer,x,i)
+ensures flags(slot,inner,x,i,nil) == nil; { finish by compute; }
+
+fn running(slot,inner,x,n) = fold(n,nil,cell,fork(live(slot,x,right(left(cell))),right(right(cell))));
+
+lemma running_next(slot,inner,outer,label,x,n)
+ensures running(slot,inner,x,fork(label,n)) == fork(live(slot,x,n),running(slot,inner,x,n)); {
+    have idx: right(left(fork(fork(label,n),fork(running(slot,inner,x,label),running(slot,inner,x,n))))) == n by compute;
+    have prev: right(right(fork(fork(label,n),fork(running(slot,inner,x,label),running(slot,inner,x,n)))))
+        == running(slot,inner,x,n) by compute;
+    have expand: running(slot,inner,x,fork(label,n)) == fork(live(slot,x,right(left(fork(fork(label,n),
+        fork(running(slot,inner,x,label),running(slot,inner,x,n)))))),right(right(fork(fork(label,n),
+        fork(running(slot,inner,x,label),running(slot,inner,x,n)))))) by { finish by compute; };
+    rewrite expand forward at lhs;
+    rewrite idx forward at lhs;
+    rewrite prev forward at lhs;
+    finish by refl;
+}
+
+lemma running_zero(slot,inner,outer,x)
+ensures running(slot,inner,x,nil) == nil; { finish by compute; }
+
+fn total(slot,xs) = fold(xs,nil,cell,words.plus(left(left(cell)),right(right(cell))));
+
+lemma total_next(slot,inner,label,xs)
+ensures total(slot,fork(label,xs)) == words.plus(label,total(slot,xs)); {
+    have prev: right(right(fork(fork(label,xs),fork(total(slot,label),total(slot,xs))))) == total(slot,xs) by compute;
+    have hd: left(left(fork(fork(label,xs),fork(total(slot,label),total(slot,xs))))) == label by compute;
+    have expand: total(slot,fork(label,xs)) == words.plus(left(left(fork(fork(label,xs),fork(total(slot,label),
+        total(slot,xs))))),right(right(fork(fork(label,xs),fork(total(slot,label),total(slot,xs)))))) by { finish
+        by compute; };
+    rewrite expand forward at lhs;
+    rewrite prev forward at lhs;
+    rewrite hd forward at lhs;
+    finish by refl;
+}
+
+lemma total_zero(slot,inner)
+ensures total(slot,nil) == nil; { finish by compute; }
+
+pred ClosedRange(slot,inner,x,y,i,n) = flags(slot,inner,y,i,n)==running(slot,inner,words.shr(slot,x,i),n);
+
+lemma weight_sum(slot,inner,outer,x,i,n)
+ensures total(slot,flags(slot,inner,x,i,n)) == bit_count(slot,inner,x,i,n); {
+    induction n {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite flags_next {label:tag,n:j} forward at lhs;
+            rewrite total_next {label:weight(slot,x,words.plus(i,j)),xs:flags(slot,inner,x,i,j)} forward at lhs;
+            rewrite count_from_next {label:tag,y:x,n:j} forward at rhs;
+            rewrite j_ih forward at lhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma live_sum(slot,inner,outer,x,n)
+ensures total(slot,running(slot,inner,x,n)) == halvings(slot,inner,n,x); {
+    induction n {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite running_next {label:tag,n:j} forward at lhs;
+            rewrite total_next {label:live(slot,x,j),xs:running(slot,inner,x,j)} forward at lhs;
+            rewrite halvings_next {label:tag,w:j} forward at rhs;
+            rewrite j_ih forward at lhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma none_left(slot,inner,outer,n)
+ensures halvings(slot,inner,n,nil) == nil; {
+    induction n {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite halvings_next {label:tag,w:j,x:nil} forward at lhs;
+            rewrite j_ih forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma count_clear(slot,inner,outer,x,y,n,i)
+requires closed: ClosedRange(slot,inner,x,y,i,n);
+requires z: words.shr(slot,x,i) == nil;
+ensures bit_count(slot,inner,y,i,n) == nil; {
+    rewrite weight_sum {x:y} backward at lhs;
+    rewrite closed forward at lhs;
+    rewrite live_sum {x:words.shr(slot,x,i)} forward at lhs;
+    rewrite z forward at lhs;
+    finish by none_left;
+}
+
+lemma half_clean(slot,inner,outer,x,n)
+ensures halvings(slot,inner,n,words.nat(x)) == halvings(slot,inner,n,x); {
+    induction n {
+        nil => { finish by compute; }
+        fork(tag,j) => {
+            rewrite halvings_next {label:tag,w:j,x:words.nat(x)} forward at lhs;
+            rewrite halvings_next {label:tag,w:j} forward at rhs;
+            rewrite euclidean.divmod_spine {n:x,d:capacity.pow2(slot,j)} forward at lhs;
+            rewrite j_ih forward at lhs;
+            finish by refl;
+        }
+    }
+}
+
+lemma suffix_count(slot,inner,outer,w,x,y)
+requires fit: unsigned.Fits(slot,w,x);
+requires closed: ClosedRange(slot,inner,x,y,nil,w);
+ensures words.shr(slot,x,w) == nil && halvings(slot,inner,w,x) == bit_count(slot,inner,y,nil,w); {
+    have a: words.shr(slot,x,w) == nil by words.empty {k:w} where { wide by order.le_refl {a:w}; };
+    have b: bit_count(slot,inner,y,nil,w) == halvings(slot,inner,w,x) by {
+        rewrite weight_sum {x:y,i:nil,n:w} backward at lhs;
+        rewrite closed forward at lhs;
+        rewrite live_sum {x:words.shr(slot,x,nil),n:w} forward at lhs;
+        rewrite words.shift_zero forward at lhs;
+        finish by half_clean {n:w};
+    };
+    finish by congr using [a,b];
+}
