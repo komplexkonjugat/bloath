@@ -255,7 +255,12 @@ priv fn Boundary.observe(mut b: Boundary) -> Vec<Observed> {
     let out: Vec<Observed> = []
     let z = b.bit(false)
     let o = b.bit(true)
+    // Nil means no exit (exhausted fold). Every exit is Fork(tag,payload).
+    // Normal uses z, Fail uses o = Fork(z,z). The remaining tags differ
+    // from o and each other in at least one child, independent of payload.
     let trap = b.d.add(.Fork(o,z))
+    let written = b.d.add(.Fork(z,o))
+    let excluded = b.d.add(.Fork(o,o))
     for path in b.paths {
         let value = match path {
             .Pending => b.progress(z)
@@ -269,8 +274,11 @@ priv fn Boundary.observe(mut b: Boundary) -> Vec<Observed> {
                 let trace = b.d.transition(o,missing,rest)
                 b.progress(trace)
             }
-            .Excluded => Observed { safe: o, exit: z }
-            .Written(id,next) => Observed { safe: out[next].safe, exit: b.d.add(.Fork(trees[id],out[next].exit)) }
+            .Excluded => Observed { safe: o, exit: b.d.add(.Fork(excluded,z)) }
+            .Written(id,next) => {
+                let payload = b.d.add(.Fork(trees[id],out[next].exit))
+                Observed { safe: out[next].safe, exit: b.d.add(.Fork(written,payload)) }
+            }
             .Normal(id) => Observed { safe: o, exit: b.d.add(.Fork(z,trees[id])) }
             .Fail(index,id) => {
                 let digits = b.d.digits(index,8)

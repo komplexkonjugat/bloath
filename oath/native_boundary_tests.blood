@@ -72,6 +72,27 @@ priv fn refuse_boundary(reference: Program, wrong: Program, a: oath.declarative.
     if result.verdict != .Unknown || result.bill is .Some || goal.replay(a,.OKC1) != .Unknown { fail bad }
 }
 
+// With flag false the owner alone encodes the trap tag. A normal return
+// of this tuple then encodes the eight bits of RequiresViolation (4).
+@timeout(secs: 120)
+test "native boundary separates owner writes from entry rejection in both directions" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let name = "settings.update"
+    let header = "namespace settings
+        @invariant(!self.flag) struct Owner { flag: bool }
+        @oath fn update(mut owner: Owner, x: bool) -> ((), bool, (), (), (), (), ())"
+    let body = "{ owner.flag = false; ((), false, (), (), (), (), ()) }"
+    let total = boundary_program("$header $body",name)?
+    let limited = boundary_program("$header requires x $body",name)?
+    for goal in [NativeGoal.Typed { reference: total.clone(), candidate: limited.clone() },
+                 NativeGoal.Typed { reference: move limited, candidate: move total }] {
+        let result = goal.check(EXIT_PROOF,.OKC1) ?? fail Problem { why: "owner comparison failed to lower" }
+        assert result.verdict == .Unknown && result.bill is .None
+        assert result.goals.all(|g| g.certificate is .None)
+    }
+}
+
 // navinor/bloodsnap, src/macos/keys.blood:carbon_mods and the four
 // settings constants used by the macOS shortcut conversion.
 priv const MODS: str = "namespace settings
