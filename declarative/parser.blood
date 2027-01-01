@@ -151,7 +151,7 @@ priv fn Parser.quoted(mut p: Parser) -> Token fails { Diagnostic } {
 
 priv fn Parser.site(mut p: Parser, endpoint: bool = false) -> Site fails { Diagnostic } {
     let side = p.id()?
-    if endpoint && (side.text is "lhs" | "rhs") {
+    if endpoint && (side.text is "lhs" | "rhs" | "goal") {
         return Site { side: "", kind: side.text.clone(), quoted: move side }
     }
     if !(side.text is "ref" | "impl") { fail problem(side.at,"syntax","expected ref or impl") }

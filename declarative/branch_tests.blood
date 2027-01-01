@@ -160,3 +160,49 @@ test "utilization shift counts and Boolean fields retain checked literal convers
         }"),utilization())?
     assert result.verdict is .Proved && result.goals.len() == 9
 }
+
+test "utilization pair fields support checked nested rewrite and structural congruence" {
+    let r = utilization()
+    r.format = .OKC1
+    let file = sample("lemma first(u: Tree, v: Tree) requires p: u == v;
+        ensures left(u) == left(v); { rewrite p forward at lhs; finish by refl; }
+        lemma second(u: Tree, v: Tree) requires p: u == v;
+        ensures fork(right(u),u) == fork(right(v),v);
+        { rewrite p backward at rhs; finish by refl; }
+        lemma project(u: Tree, v: Tree) requires p: u == v;
+        ensures left(u) == left(v); { finish by congr using [p]; }
+        lemma pair_path(u: Tree, v: Tree) requires p: u == v;
+        ensures left(u) == left(v) && right(u) == right(v); { finish by auto; }
+        lemma swap(u: Tree, v: Tree, a: Tree, b: Tree)
+        requires p: u == v; requires q: a == b;
+        ensures fork(left(u),right(b)) == fork(left(v),right(a));
+        { finish by congr using [p,q]; }
+        pred idle(x: Tree) = left(x) == nil || !(right(x) == nil);
+        lemma same_idle(u: Tree, v: Tree) requires p: u == v; requires h: idle(v);
+        ensures idle(u); { rewrite p forward at goal; finish by h; }
+        lemma fold_step(u: Tree, v: Tree) requires p: u == v;
+        ensures fold(u,nil,t,fork(u,t)) == fold(v,nil,t,fork(v,t));
+        { finish by congr using [p]; }
+        lemma rewrite_step(u: Tree, v: Tree) requires p: u == v;
+        ensures fold(u,nil,t,fork(u,t)) == fold(v,nil,t,fork(v,t));
+        { rewrite p forward at lhs; finish by refl; }
+        lemma increment(x: Nat, y: Nat) requires p: x == y;
+        ensures x + 1 == y + 1; { rewrite p backward at rhs; finish by refl; }
+        lemma packed(x: u8, y: u8) requires p: x == y;
+        ensures x.wrapping_add(1) == y.wrapping_add(1);
+        { rewrite p forward at lhs; finish by refl; }")
+    let out = check(file,r)?
+    assert out.goals.all(|g| g.status == .Proved && g.certificate is .Some)
+    let .Proved(a) = out.verdict else { fail std.Malformed { at: 1 } }
+    let s = decode_statement(a.statements.view_of()) ?? fail std.Malformed { at: 2 }
+    let job = s.job() ?? fail std.Malformed { at: 3 }
+    let report = oath_kernel.check_cert_standalone(job,r.actual,r.budget,a.evidence.view_of(),[])
+        ?? fail std.Malformed { at: 4 }
+    assert report.mask == 0 && report.residual.len() == 0
+    let wrong = check(sample("lemma wrong(u: Tree, v: Tree) requires p: u == v;
+        ensures left(u) == right(v); { finish by congr using [p]; }"),r)?
+    assert wrong.verdict == .Unknown
+    let absent = check(sample("lemma wrong(u: Tree, v: Tree) requires p: u == v;
+        ensures left(v) == left(v); { rewrite p forward at lhs; finish by refl; }"),r)?
+    assert absent.verdict == .Unknown && absent.goals.any(|g| g.code == "match.rigid")
+}

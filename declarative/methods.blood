@@ -30,7 +30,7 @@ fn Checker.reason(mut c: Checker, scope: Scope, mut t: Task, id: u64) -> Option<
             t.via = "block"
             let child = scope.clone()
             child.path = "${scope.path}/${t.name}"
-            let target = Task { name: "finish", at: t.at, claim: t.claim, need: t.need.clone(),
+            let target = Task { name: "finish", at: t.at, claim: t.claim, guard: t.guard, need: t.need.clone(),
                                 error: t.error.clone() }
             let q = c.block(move child,body,move target)
             t.dep(q)
@@ -160,13 +160,22 @@ fn Checker.apply(mut c: Checker, scope: Scope, mut t: Task, m: Method) -> Option
         let b = selected[1].fact ?? return .None
         return .Some(c.s.fact(scope.ctx,t.claim,.Transitive(a,b)))
     }
-    if !(name is "exact" | "assumption" | "auto" | "compute" | "reduce" | "word" | "bv" |
+    if name is "congr" | "auto" {
+        let facts = if m.using is .Some { move selected } else { scope.facts.clone() }
+        if name == "auto" {
+            let before = t.deps.len()
+            if c.resolve_fact(scope,mut t,facts,false) is .Some(i) { return .Some(i) }
+            t.deps.truncate(before)
+        }
+        return c.congr(scope,mut t,facts)
+    }
+    if !(name is "exact" | "assumption" | "compute" | "reduce" | "word" | "bv" |
          "decide" | "logic" | "simp" | "normalize" | "obvious" | "symm") {
         return t.reject("method.unknown","unknown method `$name`")
     }
     let exact = name is "assumption" | "exact" | "symm"
     if m.using is .Some { return c.resolve_fact(scope,mut t,selected,exact) }
-    if exact || name == "auto" { return c.resolve_fact(scope,mut t,scope.facts,exact) }
+    if exact { return c.resolve_fact(scope,mut t,scope.facts,exact) }
     c.s.solve(mut c.d,scope.ctx,t.claim)
 }
 

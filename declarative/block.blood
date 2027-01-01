@@ -90,11 +90,41 @@ priv fn Checker.calc(mut c: Checker, scope: Scope, name: Token, first: u64, link
     c.record(scope,endpoint,fact)
 }
 
-priv struct Rewrite {
-    target: Task
+@derive(Copy)
+priv struct Change {
+    before: u32
     pattern: u32
-    equation: Reference
     reverse: u16
+}
+
+priv struct Rewrite { target: Task, equation: Reference, changes: Vec<Change> = [] }
+
+// A named side selects the whole subtree, including repeated uses of
+// the same term. A source selector below still denotes one occurrence.
+priv fn Dag.abstract_side(mut d: Dag, t: Task, kind: str, from: u32, var: u32) -> Option<u32> {
+    let g = d.nodes.get_cloned(t.claim.to_u64()) ?? return .None
+    if kind == "goal" {
+        let body = d.replace(t.claim,from,var) ?? return .None
+        if body == t.claim { return .None }
+        return .Some(body)
+    }
+    let guarded = g.op == 10 && g.a == t.guard
+    let eq = if guarded { d.nodes[g.b.to_u64()] } else { g }
+    if eq.op != 9 { return .None }
+    let root = if kind == "lhs" { eq.a } else { eq.b }
+    let side = d.replace(root,from,var) ?? return .None
+    if side == root { return .None }
+    let body = d.add(if kind == "lhs" { .Equal(side,eq.b) } else { .Equal(eq.a,side) })
+    .Some(if guarded { d.add(.Both(g.a,body)) } else { body })
+}
+
+priv fn Rewrite.change(mut w: Rewrite, mut d: Dag, mut t: Task, pattern: u32, var: u32,
+                       to: u32, reverse: u16) -> bool {
+    let next = d.replace(pattern,var,to) ?? return false
+    w.changes.push(Change { before: t.claim, pattern, reverse })
+    if t.guard != INVALID { t.guard = d.nodes[next.to_u64()].a }
+    t.claim = next
+    true
 }
 
 // Sharing a node in the DAG does not make its occurrences identical
@@ -152,16 +182,23 @@ priv fn Checker.rewrite(mut c: Checker, scope: Scope, mut target: Task, reason: 
     let n = c.d.nodes[claim.to_u64()]
     let from = if forward { n.a } else { n.b }
     let to = if forward { n.b } else { n.a }
-    let g = c.d.nodes.get_cloned(target.claim.to_u64()) ?? return .None
+    if target.claim == INVALID { return .None }
+    // Slot 63 is reserved for substitution. Parameters and source
+    // binders occupy 0..61, and natural folds bind 62.
     let var = c.d.add(.Var(63))
     let pattern = INVALID
+    let reverse = if forward { c.s.eq(mut c.d,scope.ctx,to,from,.Symmetry(fact)) } else { fact }
+    let w = Rewrite { target: target.clone(), equation: eq }
     if site.side == "" {
-        let guarded = g.op == 10 && g.a == target.guard
-        let eq = if guarded { c.d.nodes[g.b.to_u64()] } else { g }
-        if eq.op == 9 {
-            if site.kind == "lhs" && eq.a == from { pattern = c.d.add(.Equal(var,eq.b)) }
-            if site.kind == "rhs" && eq.b == from { pattern = c.d.add(.Equal(eq.a,var)) }
-            if guarded && pattern != INVALID { pattern = c.d.add(.Both(g.a,pattern)) }
+        pattern = c.d.abstract_side(target,site.kind,from,var) ?? INVALID
+        if pattern == INVALID {
+            // Arithmetic consumes individual bits of a packed word.
+            // Derive each needed bit equation before transporting it.
+            for part in c.s.components(mut c.d,scope.ctx,to,from,reverse) {
+                if part.x == part.y || c.d.nodes[part.y.to_u64()].op != 5 { continue }
+                let p = c.d.abstract_side(target,site.kind,part.y,var) ?? continue
+                if !w.change(mut c.d,mut target,p,var,part.x,part.fact) { return .None }
+            }
         }
     } else {
         let anchor = match try scope.anchor(site) {
@@ -176,17 +213,14 @@ priv fn Checker.rewrite(mut c: Checker, scope: Scope, mut target: Task, reason: 
             }
         }
     }
-    if pattern == INVALID {
+    if pattern != INVALID && !w.change(mut c.d,mut target,pattern,var,to,reverse) { return .None }
+    if w.changes.len() == 0 {
         target.error = .Some(problem(site.quoted.at,"match.rigid","selected term differs from the equation"))
         return .None
     }
-    let next = c.d.replace(pattern,var,to) ?? return .None
-    let reverse = if forward { c.s.eq(mut c.d,scope.ctx,to,from,.Symmetry(fact)) } else { fact }
-    let old = target.clone()
-    target.claim = next
     target.name = "rewrite/$number/rest"
     target.observed = Observation {}
-    .Some(Rewrite { target: move old, pattern, equation: eq, reverse })
+    .Some(move w)
 }
 
 fn Checker.block(mut c: Checker, move scope: Scope, body: u64, move target: Task) -> Reference {
@@ -248,8 +282,13 @@ fn Checker.block(mut c: Checker, move scope: Scope, body: u64, move target: Task
         w.target.dep(rest)
         w.target.via = "rewrite"
         let proof: Option<u16> = .None
-        if rest.fact is .Some(p) {
-            proof = .Some(c.s.fact(scope.ctx,w.target.claim,.Transport(w.reverse,p,w.pattern,63)))
+        if rest.fact is .Some(initial) {
+            let p = initial
+            for i in 0..w.changes.len() {
+                let change = w.changes[w.changes.len()-1-i]
+                p = c.s.fact(scope.ctx,change.before,.Transport(change.reverse,p,change.pattern,63))
+            }
+            proof = .Some(p)
         }
         rest = c.record(scope,w.target,proof)
     }
