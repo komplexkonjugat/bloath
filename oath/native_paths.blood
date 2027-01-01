@@ -55,6 +55,27 @@ priv fn Boundary.switch_path(mut b: Boundary, p: Program, frame: Frame, bits: Ve
     result
 }
 
+// Reject a later branch into a denial block even if it copied the final
+// clause's origin. The entry prefix is confined to the written requirements.
+priv fn requirement_prefix(f: compiler.BirFunction, source: Source, frame: Frame) -> bool {
+    for i in 0..frame.checked+1 { if source.checks[i].promise { return false } }
+    for id in frame.active {
+        for inst in f.blocks[id.to_u64()].insts {
+            let .Some(origin) = inst.origin else { continue }
+            let span = source.spans.get_cloned(origin.to_u64()) ?? return false
+            let found = for i in 0..frame.checked+1 {
+                let clause = source.checks[i]
+                if span.rel_lo >= clause.offset &&
+                   span.rel_lo.to_u64()+span.len.to_u64() <= clause.offset.to_u64()+clause.len.to_u64() {
+                    break true
+                }
+            } else { false }
+            if !found { return false }
+        }
+    }
+    true
+}
+
 priv fn Boundary.branch(mut b: Boundary, p: Program, move frame: Frame, block: compiler.BirBlock,
                         reg: u32, yes_bb: u32, no_bb: u32, depth: u64) -> u64 fails { Problem } {
     let m = p.module
@@ -67,8 +88,13 @@ priv fn Boundary.branch(mut b: Boundary, p: Program, move frame: Frame, block: c
     let failure = f.blocks[no_bb.to_u64()]
     let source = p.sources[frame.function.to_u64()]
     if failure.term is .Trap { kind, origin } && (kind is .RequiresViolation | .EnsuresViolation) {
-        if failure.insts.len() != 0 || !source.matches_clause(frame.checked,kind,origin,block,reg) ||
-           (kind is .RequiresViolation && frame.incoming is .None && !entry_requirement(f,source,no_bb,origin)) { fail bad }
+        // A short-circuit clause ends at its join. A stacked clause can
+        // only reject after passing every preceding test on this path.
+        if failure.insts.len() != 0 || !source.matches_clause(frame.checked,kind,origin,block,reg) { fail bad }
+        if kind is .RequiresViolation && frame.incoming is .None {
+            if !entry_requirement(f,source,no_bb,origin,block.id,frame.checked) ||
+               !requirement_prefix(f,source,frame) { fail bad }
+        }
         denied.rejecting = true
         frame.checked += 1
     }

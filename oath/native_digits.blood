@@ -111,6 +111,26 @@ fn Boundary.binary(mut b: Boundary, m: compiler.BirModule, ty: u32, op: compiler
             let wrap = op is .IntAddWrap | .IntSubWrap
             out = b.arithmetic(x,y,sub,signed,wrap,mut checks)
         }
+        .IntMulChecked | .IntMulNoWrap | .IntMulWrap => {
+            let checked = !(op is .IntMulWrap)
+            let (product,overflow) = b.d.word_product(x,y,n,.Word(n,signed),checked)
+            if checked { checks.push(NativeGuard { pass: b.flip(overflow), kind: .IntegerOverflow }) }
+            out = move product
+        }
+        .IntDivChecked | .IntRemChecked | .IntDivNonZero | .IntRemNonZero => {
+            let zero = b.d.digits(0,n)
+            let divisor_zero = b.same(y,zero)
+            checks.push(NativeGuard { pass: b.flip(divisor_zero), kind: .DivisionByZero })
+            if signed {
+                let min = b.d.digits(1u64 << (n-1),n)
+                let neg_one = b.d.digits(maximum(n),n)
+                let low = b.same(x,min)
+                let neg = b.same(y,neg_one)
+                let overflow = b.pick(low,z,neg)
+                checks.push(NativeGuard { pass: b.flip(overflow), kind: .IntegerOverflow })
+            }
+            out = b.d.divide(x,y,.Word(n,signed),op is .IntRemChecked | .IntRemNonZero)
+        }
         .ShlChecked | .ShlInRange | .ShlWrap | .ShrChecked | .ShrInRange | .ShrWrap => {
             let k = b.distance(y)?
             let right = op is .ShrChecked | .ShrInRange | .ShrWrap
@@ -139,8 +159,10 @@ fn Boundary.scalar(mut b: Boundary, m: compiler.BirModule, frame: Frame, ty: u32
             let literal = match value {
                 .Unit if n == 0 => 0u64
                 .Bool { value: flag } if n == 1 => if flag { 1u64 } else { 0u64 }
-                .Scalar { scalar, bits: k } if m.types[ty.to_u64()] == (compiler.BirTypeNode.Scalar { scalar }) &&
-                    k <= maximum(n) => k
+                // Signed literals may occupy the full BIR storage word.
+                // Match scalar_literal's truncation to the declared width.
+                .Scalar { scalar, bits: k } if m.types[ty.to_u64()] == (compiler.BirTypeNode.Scalar { scalar }) =>
+                    compiler.mask_scalar(k,scalar)
                 _ => fail bad
             }
             b.d.digits(literal,n)
@@ -159,7 +181,13 @@ fn Boundary.scalar(mut b: Boundary, m: compiler.BirModule, frame: Frame, ty: u32
                 .BoolNot | .BitNot => [b.flip(bit) for bit in x]
                 .IntNegChecked | .IntNegNoWrap | .IntNegWrap if is_signed(m,ty) => {
                     let zero = b.d.digits(0,n)
-                    b.arithmetic(zero,x,true,true,kind is .IntNegWrap,mut checks)
+                    if !(kind is .IntNegWrap) {
+                        let min = b.d.digits(1u64 << (n-1),n)
+                        let overflow = b.same(x,min)
+                        checks.push(NativeGuard { pass: b.flip(overflow), kind: .IntegerOverflow })
+                    }
+                    let (difference,_) = b.plus(zero,x,true)
+                    move difference
                 }
                 _ => fail bad
             }

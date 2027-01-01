@@ -87,7 +87,8 @@ priv fn spell_type(m: compiler.BirModule, nominals: Vec<NativeNominal>, ty: u32,
     if depth > 16 || out.len() > MAX_COMPACT_BIR { fail bad }
     let t = m.types.get_cloned(ty.to_u64()) ?? fail bad
     match t {
-        .Unit | .Bool | .Scalar { scalar: .U8 | .U16 | .U32 | .U64 | .I64 } => bind.Pack.pack(t,mut out.items)
+        .Unit | .Bool | .Scalar { scalar: .U8 | .U16 | .U32 | .U64 | .I8 | .I16 | .I32 | .I64 } =>
+            bind.Pack.pack(t,mut out.items)
         .Tuple { items } => {
             bind.Pack.pack(compiler.BirTypeNode.Tuple { items: [] },mut out.items)
             bind.Pack.pack(items.len(),mut out.items)

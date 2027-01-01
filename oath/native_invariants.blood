@@ -109,7 +109,7 @@ fn Boundary.predicate(mut b: Boundary, m: compiler.BirModule, def: u32, text: st
         let f = row.fields[i]
         let ty = m.types.get_view(f.ty.to_u64()) ?? fail bad
         let .Path { name, args } = tree.types[fields[i].ty.index()].kind else { fail bad }
-        if !(ty is .Bool | .Scalar { scalar: .U8 | .U16 | .U32 | .U64 | .I64 }) ||
+        if !(ty is .Bool | .Scalar { scalar: .U8 | .U16 | .U32 | .U64 | .I8 | .I16 | .I32 | .I64 }) ||
            f.name != fields[i].name || args.len() != 0 || name != compiler.check_entry_ty_name(m,f.ty) { fail bad }
     }
     // Signature validation uses a symbolic record of the decoded types.

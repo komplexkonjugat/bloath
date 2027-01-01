@@ -31,7 +31,9 @@ fn word(name: str) -> Word fails { Problem } {
     Word { width, signed: name == "i64" }
 }
 
-fn Word.contains(w: Word, n: u64) -> bool { n <= maximum(if w.signed { 63u64 } else { w.width }) }
+fn Word.contains(w: Word, n: u64) -> bool {
+    w.width <= 64 && (!w.signed || w.width > 0) && n <= maximum(if w.signed { w.width-1 } else { w.width })
+}
 
 fn Manifest.arguments(m: Manifest, xs: Vec<u64>) fails { Problem } {
     if m.inputs.len() != xs.len() { fail Problem { why: "wrong number of oath inputs" } }

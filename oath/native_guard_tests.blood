@@ -1,0 +1,47 @@
+namespace oath
+
+// Kyza/blxl jxl/modular/predict.blood:154, abs_i32. Compare the wrapping
+// predictor to checked negation on the domain excluding the signed minimum.
+// Apply the same narrowing to the predictor's smaller sample widths.
+@timeout(secs: 120)
+test "native guards check narrow signed absolute values and reject overflow" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    for (ty,hi) in [("i8","127"),("i16","32767"),("i32","2147483647")] {
+        let name = "predict.abs_$ty"
+        let header = "namespace predict
+            @oath fn abs_$ty(x: $ty) -> $ty"
+        let domain = "requires x != (-$hi - 1)"
+        let checked = "$header $domain { if x < 0 { -x } else { x } }"
+        let original = checked.replace("-x","0${ty}.wrapping_sub(x)")
+        let p = boundary_program(checked,name)?
+        let q = boundary_program(original,name)?
+        let a = boundary_receipt(p,q,"abs_$ty")?
+        for bad in [checked.replace(domain,""),"$header { x + 1 }","$header { x - 1 }"] {
+            let broken = boundary_program(bad,name)?
+            refuse_boundary(broken,broken,a)?
+            refuse_goal(.Contract(move broken),a)?
+        }
+    }
+}
+
+@timeout(secs: 120)
+test "native guards retain stacked and short circuit requirements at the entry" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let name = "predict.abs_i32"
+    let header = "namespace predict
+        @oath fn abs_i32(x: i32) -> i32"
+    let body = "{ if x < 0 { -x } else { x + 1 } }"
+    let lo = "x != (-2147483647 - 1)"
+    let hi = "x < 2147483647"
+    let p = boundary_program("$header requires $lo requires $hi $body",name)?
+    let q = boundary_program("$header requires $lo && $hi $body",name)?
+    let a = boundary_receipt(p,q,"stacked")?
+    let _ = goal_receipt(.Contract(q.clone()),"conjunction")?
+    for clause in [lo,hi] {
+        let broken = boundary_program("$header requires $clause $body",name)?
+        refuse_boundary(p,broken,a)?
+        refuse_goal(.Contract(move broken),a)?
+    }
+}
