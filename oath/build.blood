@@ -521,6 +521,7 @@ struct CompiledProject {
     builds: Vec<Objects>
     native: NativeInputs
     symbols: Option<Vec<str>>
+    symbol_order: Vec<str>
     inputs: BuildInputs
     frozen: Option<FrozenTranslation>
     pinned: Option<Report>
@@ -548,6 +549,10 @@ fn Project.compile_project(pr: Project, inv: blood.drive.CliInvocation, mut tool
     inputs.confirm(pr)?
     let closed = read.cs.closed_with_link(anchor,link) ?? fail Problem { why: "cannot close ${pr.entry}" }
     let prog = blood.drive.qv2_target_program(move closed,pr.kind)
+    let symbol_order = if pr.purpose is .Release && blood.drive_core.link_is_image(pr.kind) &&
+                          (pr.target.is_elf() || pr.target.is_apple()) && !(pr.knobs.pgo is .Some(.Use { .. })) {
+        blood.emit.emit_program_symbol_order(prog)
+    } else { [] }
     let emitter = tool.id.emitter.clone()
     let (plan,inp,stats) = try {
         blood.emit.emit_build_direct_input_scanned(prog.clone(),pr.purpose,pr.cc_path,pr.cc,"",emitter,
@@ -577,10 +582,10 @@ fn Project.compile_project(pr: Project, inv: blood.drive.CliInvocation, mut tool
         let original = place_definitions(plan,cold.clone(),mut unchanged)?
         let dir = "${pr.work}/baseline"
         std.sys.Fs.create_dir_mode(dir,448) ?? fail Problem { why: "cannot stage the baseline" }
-        builds.push(compile_objects(dir,original,pr.cc_path,pr.cc,pr.purpose)?)
+        builds.push(compile_objects(dir,original,plan,pr.cc_path,pr.cc,pr.purpose)?)
     }
     let units = place_definitions(plan,move cold,mut edits)?
-    builds.push(compile_objects(pr.work,units,pr.cc_path,pr.cc,pr.purpose)?)
+    builds.push(compile_objects(pr.work,units,plan,pr.cc_path,pr.cc,pr.purpose)?)
     if pr.purpose is .Release && pr.kind is .Executable {
         let stage = try {
             blood.emit.stage_ids_object(prog,pr.kind,pr.cc_path,pr.work,emitter,.None,.ReadOnly,.None,pr.knobs)?
@@ -600,5 +605,5 @@ fn Project.compile_project(pr: Project, inv: blood.drive.CliInvocation, mut tool
     if pr.explain {
         result.push("${checked.checked} verified, ${edits.len()} optimized in LLVM IR, $copies attached copies updated\n")
     }
-    CompiledProject { details: result, builds, native, symbols, inputs, frozen, pinned: move checked.pinned }
+    CompiledProject { details: result, builds, native, symbols, symbol_order, inputs, frozen, pinned: move checked.pinned }
 }

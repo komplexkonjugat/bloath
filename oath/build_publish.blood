@@ -218,7 +218,8 @@ priv fn Objects.confirm(objects: Objects, pr: Project) needs { std.sys.Fs } fail
     for i in 0..objects.files.len() {
         let raw = std.sys.Fs.read_regular_bounded(objects.files[i],64*1024*1024) ?? fail bad
         if sha(raw.view_of()) != objects.digests[i] { fail bad }
-        if pr.translation && !translation_object(pr.target.triple(),raw.view_of(),pr.cc.flags.contains("-flto=thin")) {
+        let thin = i != objects.metadata && pr.cc.flags.contains("-flto=thin")
+        if pr.translation && !translation_object(pr.target.triple(),raw.view_of(),thin) {
             fail Problem { why: "linker input differs from the translation profile" }
         }
     }
@@ -229,16 +230,16 @@ priv fn Objects.confirm(objects: Objects, pr: Project) needs { std.sys.Fs } fail
     }
 }
 
-priv fn Project.link_image(pr: Project, tmp: str, objects: Objects, native: NativeInputs, symbols: Option<Vec<str>>)
+priv fn Project.link_image(pr: Project, tmp: str, objects: Objects, c: CompiledProject)
     -> (blood.emit.OutputReceipt, Vec<str>) needs { std.os.Libc } fails { Problem }
 {
     defer blood.drive_core.link_unlink_publish_lock(tmp)
     let plan = blood.drive_core.LinkPlan { objects: objects.files.clone(), out_path: tmp.clone(),
         target: pr.target, purpose: pr.purpose, keep_syms: pr.purpose is .Dev, kind: pr.kind,
-        export_symbols: symbols.clone(), rt_prefix: pr.rt_prefix.clone() }
+        export_symbols: c.symbols.clone(), symbol_order: c.symbol_order.clone(), rt_prefix: pr.rt_prefix.clone() }
     let disk = blood.drive_core.system_disk()
     let (receipt,_,output,compiled) = try {
-        blood.emit.link_package_with_proof(plan,native.spec,.None,pr.work,pr.cc_path,pr.cc,mut disk)?
+        blood.emit.link_package_with_proof(plan,c.native.spec,.None,pr.work,pr.cc_path,pr.cc,mut disk)?
     } catch {
         blood.drive_core.LinkFault.Cc { at, stderr } => fail Problem { why: "link failed at $at: $stderr" }
         blood.emit.NativeFault.Cc { at, stderr } => fail Problem { why: "native compilation failed at $at: $stderr" }
@@ -247,7 +248,7 @@ priv fn Project.link_image(pr: Project, tmp: str, objects: Objects, native: Nati
     let bad = Problem { why: "incomplete link or unexpected output companions" }
     let image = output ?? fail bad
     if receipt.bin_path != tmp ||
-       receipt.objects != objects.files.len()+compiled.len()+native.spec.inputs.native_objs.len() ||
+       receipt.objects != objects.files.len()+compiled.len()+c.native.spec.inputs.native_objs.len() ||
        image.companions.len() != 0 || image.primary.path != tmp { fail bad }
     (image, compiled)
 }
@@ -280,7 +281,7 @@ fn CompiledProject.publish(c: CompiledProject, pr: Project) -> Option<Translatio
     let images: Vec<blood.emit.OutputReceipt> = []
     let compiled: Vec<str> = []
     for i in 0..names.len() {
-        let (image, built) = pr.link_image(stage.payload_path(names[i]),c.builds[i],c.native,c.symbols)?
+        let (image, built) = pr.link_image(stage.payload_path(names[i]),c.builds[i],c)?
         if i == 0 { compiled = move built }
         else if built != compiled { fail Problem { why: "native inputs changed during build" } }
         images.push(move image)
