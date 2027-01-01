@@ -52,6 +52,8 @@ the reference again before updating the pin.
   `ilog`, `value_size`, `frame_samples`, `slots_of`), `prime_count_efficient`,
   `tiles.frame`, and supported view (`is_gif`), record (`exit_code`), and
   optional-byte (`packed_nibble`) shapes on both x86-64 and Wasm32.
+  Direct validation includes Blood 0.0.29 LLVM cdylibs with the
+  [trapping blame dispatcher](../e2ev/contract.blood) and Wasm modules.
   `value_size`, `slots_of`, and those view/record/optional-byte shapes are
   validated in direct mode, not in `--native-ground`/`--wasm-ground` ground
   replay.
@@ -62,10 +64,12 @@ the reference again before updating the pin.
   `bloath-lean-0.9.0-blood-0.0.29-x86_64-unknown-linux-gnu.tar.gz` containing
   `bin/oath-replay`, `LICENSE` and `README.md`, for multi-argument word-entry
   ground replay (`scalar`, `control`, `numeric`, and Wasm `aggregate`
-  profiles), independent Lean cross-checking of
-  `--native-ground`/`--wasm-ground`, and standalone Lean verification modes
-  (`--dag`, `--ocv`, `--bir`, `--direct`, `--total`, `--contract`,
-  `--safety-plan`).
+  profiles) and standalone Lean checks. For Blood 0.0.29,
+  `oath-replay --native-ground` validates supported infallible LLVM
+  cdylibs and the structural fallback. The [Lean frame model](../lean/Oath/X64/LLVM/Frame.lean)
+  and [runtime service checks](../lean/Oath/X64/LLVM/Services.lean) still
+  use the previous trap layout. Extending the proofs to the new thread-local
+  storage layout, split dispatcher and cleanup path remains open.
 - **Sole 620-line pure-Blood proof kernel (`kernel/core/`).**
   The legacy checker is retired and replaced by the 620-line zero-dependency
   `oath_kernel` in seven locked files under `kernel/core/`, unified on

@@ -499,14 +499,13 @@ has two distinct modes:
 
 `--require-translation` looks for sibling `bloath-e2ev`, then sibling
 `oath-replay`, then `bloath-e2ev` and `oath-replay` on `PATH`.
-To run multi-argument word-entry ground replay (`scalar`, `control`, `numeric`,
-and Wasm `aggregate` profiles), independently cross-check
-`--native-ground`/`--wasm-ground`, or use standalone Lean verification modes
-(`--dag`, `--ocv`, `--bir`, `--direct`, `--total`, `--contract`,
-`--safety-plan`), download `bloath-lean-0.9.0-...tar.gz` (or run
-`lake build oath-replay` in `lean/`) and set `OATH_REPLAY` to its
-`bin/oath-replay` path. An empty or unusable override fails the check without
-falling back.
+For independent Lean checks, including multi-argument word entries,
+download `bloath-lean-0.9.0-...tar.gz` or run `lake build oath-replay`
+in `lean/`. Set `OATH_REPLAY` to the path of `oath-replay`. An empty or
+unusable override fails the check without falling back. Check the
+[supported profiles](SUPPORT.md#binary-checkers) before selecting Lean:
+the Blood 0.0.29 native trapping dispatcher is currently covered by
+direct validation in `bloath-e2ev`.
 
 With the paths below set to those inputs, run from the project directory:
 

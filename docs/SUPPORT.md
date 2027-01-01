@@ -14,7 +14,33 @@ to pin the specification outside the implementation.
 | Slice oath | `Library` entry with at least one borrowed view; `[u32]`, `[u32; N]`, `u32` and `u64` parameters; word result | [Bounds, exactness and admission](SLICES.md#separate-safety-from-sortedness) |
 | Safety of a read-only function | Same view types, every represented argument, any normal result | [Search with unrestricted lengths](SLICES.md#prove-safety-for-every-represented-length) |
 | Local safety | Individual arithmetic and index checks in the linked program, including mixed code with I/O, calls, structures and enums | [Inspect local checks](#inspect-local-checks) |
-| Final binary | Pure-Blood `bloath-e2ev` (default, zero Lean). Ground replay (`--native-ground|--wasm-ground`, via `--require-translation`): single-argument unsigned word `compose` entries on `toolchain: "0.0.29"` (LLVM for single-block 32-bit safety entries such as `xorshift_next` on x86-64 and `run_start` on Wasm32; structural for `varint_len`, `ilog`, `frame_samples`). Direct mode (`wasm32|x86_64 SYMBOL SUBJECT.bir ARTIFACT`): all five ecosystem examples (`varint_len`, `ilog`, `value_size`, `frame_samples`, `slots_of`), `prime_count_efficient`, `tiles.frame`, `is_gif`, `exit_code`, and `packed_nibble` on both targets (`value_size`, `slots_of`, and those view/record/optional-byte shapes are direct mode only, not ground replay). Optional `bloath-lean` (`OATH_REPLAY=.../bin/oath-replay`): multi-argument word-entry ground replay (`scalar`, `control`, `numeric`, Wasm `aggregate`), independent Lean cross-checking of `--native-ground`/`--wasm-ground`, and standalone Lean modes (`--dag`, `--ocv`, `--bir`, `--direct`, `--total`, `--contract`, `--safety-plan`) | [Require a checked translation](OPTIMIZATION.md#require-a-checked-translation) |
+| Final binary | Linux x86-64 cdylibs and Wasm32 modules within the [supported profiles](#binary-checkers) | [Require a checked translation](OPTIMIZATION.md#require-a-checked-translation) |
+
+### Binary checkers
+
+The default pure-Blood `bloath-e2ev` validates supported Blood 0.0.29
+LLVM cdylibs, including the blame dispatcher for trapping contracts, and
+Wasm modules. Choose the check that matches the inputs you have:
+
+- **Direct validation** (`bloath-e2ev x86_64 SYMBOL SUBJECT.bir ARTIFACT`
+  or `wasm32`) compares the artifact with the supplied BIR. Both targets
+  cover the five ecosystem examples (`varint_len`, `ilog`, `value_size`,
+  `frame_samples`, `slots_of`), `prime_count_efficient`, `tiles.frame`,
+  `is_gif`, `exit_code` and `packed_nibble`. This is the mode that checks
+  the native trapping dispatcher.
+- **Ground replay** (`--native-ground` or `--wasm-ground`, used by
+  `--require-translation`) checks a source pin and delivery for a
+  single-argument unsigned word `compose` entry on `toolchain: "0.0.29"`.
+  The LLVM route covers single-block 32-bit safety entries such as
+  `xorshift_next` on x86-64 and `run_start` on Wasm32. The structural
+  route covers `varint_len`, `ilog` and `frame_samples`.
+
+The optional `bloath-lean` archive provides `oath-replay`, including
+multi-argument word entries (`scalar`, `control`, `numeric` and Wasm
+`aggregate`). For Blood 0.0.29, `oath-replay --native-ground` covers
+supported infallible LLVM cdylibs and the structural fallback. Proofs for
+the new thread-local storage layout and split trap dispatcher are pending.
+An explicit `OATH_REPLAY` selects that checker even if it declines a target.
 
 ### Where verification stops
 

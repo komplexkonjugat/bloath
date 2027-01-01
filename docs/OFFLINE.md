@@ -494,15 +494,17 @@ cross-checking:
   `value_size`, `frame_samples`, `slots_of`), `prime_count_efficient`,
   `tiles.frame`, and supported view (`is_gif`), record (`exit_code`), and
   optional-byte (`packed_nibble`) shapes on both x86-64 and Wasm32.
+  This mode validates Blood 0.0.29 LLVM cdylibs including supported
+  trapping contracts and their blame dispatcher, as well as Wasm modules.
   `value_size`, `slots_of`, and those view/record/optional-byte shapes are
   validated in direct mode, not in `--native-ground`/`--wasm-ground` ground
   replay.
-- **Optional `bloath-lean` (`OATH_REPLAY=.../bin/oath-replay`):** covers
-  multi-argument word-entry ground replay (`scalar`, `control`, `numeric`, and
-  Wasm `aggregate` profiles), independent Lean cross-checking of
-  `--native-ground`/`--wasm-ground`, and standalone Lean verification modes
-  (`--dag`, `--ocv`, `--bir`, `--direct`, `--total`, `--contract`,
-  `--safety-plan`).
+- **Optional `bloath-lean` (`OATH_REPLAY=.../bin/oath-replay`):** supports
+  multi-argument word entries (`scalar`, `control`, `numeric` and Wasm
+  `aggregate`). For Blood 0.0.29, `oath-replay --native-ground` validates
+  supported infallible LLVM cdylibs and the structural fallback. The new
+  thread-local storage layout and split trap dispatcher still need Lean
+  proofs. Use the default checker's direct mode for those trapping cdylibs.
 
 ```sh
 bin/bloath-e2ev --wasm-ground "$wasm_pin" "$wasm_bundle"
