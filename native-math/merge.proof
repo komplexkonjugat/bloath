@@ -388,3 +388,156 @@ ensures merge(slot,inner,fork(x,xs),fork(y,ys)) == select(order.le(left(x),left(
     finish by collect_choice {r:order.le(left(x),left(y)),n:size(xs,fork(y,ys)),
         a:fork(xs,fork(y,ys)),b:fork(fork(x,xs),ys)};
 }
+
+// The strict converse holds throughout the branch that chose the right
+// input. Keep the condition in the equation so it can be used under folds.
+lemma drop_choice(slot,r,a,b,u)
+ensures order.le(u,select(r,a,b)) == select(r,order.le(u,a),order.le(u,b)); {
+    induction r {
+        nil => { finish by compute; }
+        fork(h,k) => { finish by compute; }
+    }
+}
+
+lemma drop_length(slot,u,n)
+ensures order.le(u,sequences.length(n)) == order.le(u,n); {
+    induction n {
+        nil => { finish by compute; }
+        fork(x,k) => {
+            have step: order.le(u,sequences.length(n)) == right(order.le(u,sequences.length(k))) by compute;
+            rewrite step forward at lhs;
+            rewrite k_ih forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma other_arm(slot,r,u)
+ensures select(r,nil,select(r,u,nil)) == nil; {
+    induction r {
+        nil => { finish by compute; }
+        fork(h,k) => { finish by compute; }
+    }
+}
+
+lemma strict(slot,a,b)
+ensures select(order.le(a,b),nil,order.lt(b,a)) == nil; {
+    have whole: select(order.le(a,b),sequences.length(a),
+        addition.add(fork(nil,b),sequences.length(order.le(a,fork(nil,b))))) == sequences.length(a) by {
+        rewrite order.drop_heads {x:nil,y:nil} backward at lhs;
+        finish by order.prefix_guard {a:fork(nil,b),b:a};
+    };
+    have keep: select(order.le(a,b),order.lt(b,a),nil) == order.lt(b,a) by {
+        calc change {
+            from select(order.le(a,b),order.lt(b,a),nil);
+            == select(order.le(a,b),order.le(fork(nil,b),sequences.length(a)),
+                order.le(fork(nil,b),addition.add(fork(nil,b),sequences.length(order.le(a,fork(nil,b)))))) by {
+                    rewrite drop_length {u:fork(nil,b),n:a} forward at rhs;
+                    rewrite order.le_add {a:fork(nil,b),b:sequences.length(order.le(a,fork(nil,b)))} forward at rhs;
+                    finish by refl;
+                };
+            == order.le(fork(nil,b),select(order.le(a,b),sequences.length(a),
+                addition.add(fork(nil,b),sequences.length(order.le(a,fork(nil,b)))))) by {
+                    rewrite drop_choice {r:order.le(a,b),a:sequences.length(a),
+                        b:addition.add(fork(nil,b),sequences.length(order.le(a,fork(nil,b)))),
+                        u:fork(nil,b)} forward at rhs;
+                    finish by refl;
+                };
+            == order.le(fork(nil,b),sequences.length(a)) by congr using [whole];
+            == order.lt(b,a) by drop_length {u:fork(nil,b),n:a};
+        }
+        finish by change;
+    };
+    rewrite keep backward at lhs;
+    finish by other_arm {r:order.le(a,b),u:order.lt(b,a)};
+}
+
+fn remaining(s) = size(left(s),right(s));
+
+lemma remaining_pair(slot,xs,ys)
+ensures remaining(fork(xs,ys)) == size(xs,ys); {
+    have a: left(fork(xs,ys)) == xs by compute;
+    have b: right(fork(xs,ys)) == ys by compute;
+    finish by congr using [a,b];
+}
+
+lemma remaining_choice(slot,r,xs,ys)
+ensures remaining(select(r,xs,ys)) == select(r,remaining(xs),remaining(ys)); {
+    induction r {
+        nil => {
+            have a: select(r,xs,ys) == xs by compute;
+            rewrite a forward at lhs;
+            finish by compute;
+        }
+        fork(h,k) => {
+            have b: select(r,xs,ys) == ys by compute;
+            rewrite b forward at lhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma consume_left(slot,x,xs,ys)
+ensures remaining(advance(fork(x,xs),ys)) == right(size(fork(x,xs),ys)); {
+    induction ys {
+        nil => {
+            have a: advance(fork(x,xs),nil) == fork(xs,nil) by compute;
+            rewrite a forward at lhs;
+            rewrite remaining_pair {ys:nil} forward at lhs;
+            finish by compute;
+        }
+        fork(y,k) => {
+            have a: right(fork(x,xs)) == xs by compute;
+            have b: right(ys) == k by compute;
+            rewrite remaining_choice {r:test(fork(x,xs),ys),xs:fork(right(fork(x,xs)),ys),
+                ys:fork(fork(x,xs),right(ys))} forward at lhs;
+            rewrite a forward at lhs;
+            rewrite b forward at lhs;
+            rewrite remaining_pair forward at lhs;
+            rewrite remaining_pair {xs:fork(x,xs),ys:k} forward at lhs;
+            rewrite size_left {ys:k} forward at lhs;
+            rewrite size_right {ys:k} forward at lhs;
+            rewrite order.constant_select {x:test(fork(x,xs),ys),y:fork(nil,size(xs,k))} forward at lhs;
+            rewrite size_left forward at rhs;
+            rewrite size_right {ys:k} forward at rhs;
+            finish by compute;
+        }
+    }
+}
+
+lemma consume(slot,xs,ys)
+ensures remaining(advance(xs,ys)) == right(size(xs,ys)); {
+    induction xs {
+        nil => {
+            have a: advance(nil,ys) == fork(nil,right(ys)) by compute;
+            have b: sequences.length(right(ys)) == right(sequences.length(ys)) by {
+                induction ys {
+                    nil => { finish by compute; }
+                    fork(y,k) => { finish by compute; }
+                }
+            };
+            rewrite a forward at lhs;
+            rewrite remaining_pair {xs:nil,ys:right(ys)} forward at lhs;
+            rewrite b forward at lhs;
+            finish by compute;
+        }
+        fork(x,k) => { finish by consume_left {xs:k}; }
+    }
+}
+
+lemma remaining_walk(slot,inner,n,s)
+ensures remaining(walk(slot,n,s)) == order.le(remaining(s),n); {
+    induction n {
+        nil => {
+            have a: walk(slot,nil,s) == s by compute;
+            rewrite a forward at lhs;
+            finish by compute;
+        }
+        fork(a,k) => {
+            rewrite walk_step {n:k} forward at lhs;
+            rewrite consume {xs:left(walk(slot,k,s)),ys:right(walk(slot,k,s))} forward at lhs;
+            rewrite k_ih forward at lhs;
+            finish by compute;
+        }
+    }
+}
