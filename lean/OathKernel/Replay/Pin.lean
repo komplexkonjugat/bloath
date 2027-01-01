@@ -52,6 +52,7 @@ def nativeReferenceHash (r : Oath.BIR.Reference.Request) (wire : Bytes)
     bytes (toString r.witness),referenceImage r wire]
   identity "oath.native.reference.v1" (fields.flatMap Cert.blob) s
 
+set_option genCtorIdx false in
 inductive Role where
   | scalar
   | views

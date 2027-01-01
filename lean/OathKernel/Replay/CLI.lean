@@ -136,17 +136,14 @@ def select (web structural : Bool) (selection : String) (bir digest statements b
     web,bir33:=decide (target = "bir33"),symbol,entry:=name.map Nat.toUInt8,bir,digest,statements,
     widths,route:=if structural then .structural else .llvm,baseline}
 
-private def chunks (h : IO.FS.Handle) (limit : Nat) : Nat → ByteArray → IO Bytes
-  | 0,_ => throw (IO.userError "incomplete read")
-  | fuel+1,acc => do
-    let b ← h.read (min 65536 (limit+1-acc.size)).toUSize
-    if b.isEmpty then return acc.data.toList
-    if acc.size+b.size > limit then throw (IO.userError "file too large")
-    chunks h limit fuel (acc ++ b)
-
 private def read (path : System.FilePath) (limit : Nat) : IO Bytes := do
-  unless (← path.symlinkMetadata).type == .file do throw (IO.userError s!"ordinary file required: {path}")
-  IO.FS.withFile path .read fun h => chunks h limit (limit+1) ByteArray.empty
+  let info ← path.symlinkMetadata
+  let size := info.byteSize.toNat
+  unless info.type == .file && size ≤ limit do throw (IO.userError s!"expected bounded file: {path}")
+  IO.FS.withFile path .read fun h => do
+    let b ← h.read (size+1).toUSize
+    unless b.size == size && (← h.read 1).isEmpty do throw (IO.userError s!"file length changed: {path}")
+    return b.data.toList
 
 private def evidence (compact : Bool) (path : System.FilePath) : IO Adequacy.Proof := do
   if compact then return .okc1 (← read path (117 + 2*byteCap))

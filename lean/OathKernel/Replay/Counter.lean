@@ -15,11 +15,12 @@ open OCV (Location Result)
 open OathKernel.BIR.Visits (argument compareWord Tests)
 set_option backward.match.sparseCases false
 
-inductive Format where
-  | contract
-  | scalar (params : List Ty) (result : Ty)
-  | views (result : Ty)
-  deriving DecidableEq
+-- OCV1 has no mathematical signature. OCV2 lists its argument types;
+-- OCV3 encodes each type immediately before the corresponding argument.
+abbrev Format := Option (Option (List Ty) × Ty)
+@[match_pattern] def Format.contract : Format := none
+@[match_pattern] def Format.scalar (params : List Ty) (result : Ty) : Format := some (some params,result)
+@[match_pattern] def Format.views (result : Ty) : Format := some (none,result)
 
 structure Record where
   format : Format
