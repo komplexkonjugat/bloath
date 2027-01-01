@@ -254,7 +254,7 @@ fn unused(x: u32) -> u32 { 4 / x }
     let selection = "native-ground-v1\nscalar\nexample:example.lesser\nlesser\n32,32\nllvm\nsafety\npackage.blood\nmain.blood\n"
     // This is the literal v1 replay token. The actual build flags belong
     // to the separate capture key and profile, checked below.
-    let compiler = "Blood 0.0.29 e81cbcb1b714fe58b5f7105029795fb684385674; BIR v33; x86_64-unknown-linux-gnu; cdylib; release -O3; no LTO"
+    let compiler = "Blood 0.0.30 c28f09053cb2fdabfd3bd6ee6aa8222ad3614309; BIR v33; x86_64-unknown-linux-gnu; cdylib; release -O3; no LTO"
     let contract = "Linux x86-64 ELF64 ET_DYN; SysV; MXCSR=1f80; executable text; disjoint stack and TLS; blood_last_trap_code; LLVM=_setjmp; structural=blood_entry; contracted services"
     for path in ["$dir/pin","$dir/bundle"] {
         std.sys.Fs.make_dir_all(path)?
@@ -641,7 +641,7 @@ test "pure-Blood sibling bloath-e2ev validates xorshift_next offline and rejects
     let temp = std.r#test.TempDir.with_prefix("oath-e2ev-default")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
-    let manifest = "Package { name: \"example\", toolchain: \"0.0.29\", ffi: Ffi { symbols: [\"xorshift_next\"] } }\n"
+    let manifest = "Package { name: \"example\", toolchain: \"0.0.30\", ffi: Ffi { symbols: [\"xorshift_next\"] } }\n"
     let src = std.sys.Fs.read_text("e2ev/fixtures/xorshift_next.blood.txt")?
     std.sys.Fs.write_atomic("$dir/package.blood",manifest)?
     std.sys.Fs.write_atomic("$dir/xorshift_next.blood",src)?
@@ -649,7 +649,7 @@ test "pure-Blood sibling bloath-e2ev validates xorshift_next offline and rejects
     let _ = invoke(exe,dir,["build",".","--release","--translation","--lto","off","--target",NATIVE_TARGET,"--compare","cap"],0)?
     let _ = invoke(exe,dir,["build",".","--release","--lto","thin","--target",NATIVE_TARGET,"-o","offer.so"],0)?
     let selection = "native-ground-v1\ncompose\nexample:example.xorshift_next\nxorshift_next\n32\nllvm\nsafety\npackage.blood\nxorshift_next.blood\n"
-    let compiler = "Blood 0.0.29 e81cbcb1b714fe58b5f7105029795fb684385674; BIR v33; x86_64-unknown-linux-gnu; cdylib; release -O3; no LTO"
+    let compiler = "Blood 0.0.30 c28f09053cb2fdabfd3bd6ee6aa8222ad3614309; BIR v33; x86_64-unknown-linux-gnu; cdylib; release -O3; no LTO"
     let contract = "Linux x86-64 ELF64 ET_DYN; SysV; MXCSR=1f80; executable text; disjoint stack and TLS; blood_last_trap_code; LLVM=_setjmp; structural=blood_entry; contracted services"
     let orig = std.sys.Fs.read("$dir/plan/original.bir")?
     let rel = std.sys.Fs.read("$dir/cap/0-release.bir")?

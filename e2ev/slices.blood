@@ -21,7 +21,7 @@ priv fn record_word(mut g: Dag, fields: u64, displacement: u64) -> Word fails { 
     input_bits(mut g, 64 + 8 * displacement, 64)?
 }
 
-// Blood 0.0.29 rejects Option<u8> as a C return type. The entry adapter
+// Blood 0.0.30 rejects Option<u8> as a C return type. The entry adapter
 // encodes None as 0 and Some(x) as 0x100 | x. An absent value has no
 // payload register. Never even fetch a payload on that path.
 priv fn option_value(g: Dag, state: SourceState, row: Row) -> Word fails { Refusal } {
