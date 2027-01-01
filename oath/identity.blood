@@ -26,15 +26,19 @@ priv struct Subject {
     bir: blood.Hash
 }
 
-fn subject_key(target: str, image: blood.Hash, library: blood.Hash, sources: Vec<Source>, bir: blood.Hash) -> blood.Hash {
+fn subject_key(target: str, image: blood.Hash, library: blood.Hash, sources: Vec<Source>, bir: blood.Hash,
+               nominals: Vec<NativeNominal> = []) -> blood.Hash {
     let subject = Subject { target: target.clone(), image, library, definitions: definitions(sources), bir }
-    blood.digest("oath.subject.v2",blood.codec.pack(subject).view_of())
+    let bytes = blood.codec.pack(subject)
+    if nominals.len() == 0 { return blood.digest("oath.subject.v2",bytes.view_of()) }
+    bind.Pack.pack(nominals,mut bytes.items)
+    blood.digest("oath.subject.typed.v1",bytes.view_of())
 }
 
 fn Program.check_identity(p: Program) fails { Problem } {
     if p.sources.len() == 0 || p.sources[0].name != p.target ||
        blood.digest("oath.bir.v1",p.module.bytes.view_of()) != p.bir ||
-       subject_key(p.target,p.image,p.library,p.sources,p.bir) != p.key {
+       subject_key(p.target,p.image,p.library,p.sources,p.bir,p.nominals) != p.key {
         fail Problem { why: "linked program differs from its subject" }
     }
 }

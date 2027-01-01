@@ -1,0 +1,82 @@
+namespace oath
+
+// Compile both sides independently. The reference must produce a usable
+// certificate; changing only a nominal type must stop Check before emission
+// and prevent Replay of that certificate.
+priv fn refuse_substitution(text: str, other: str, target: str)
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio }
+    fails { Problem, oath.declarative.Diagnostic, std.Malformed }
+{
+    let p = boundary_program(text,target)?
+    let q = boundary_program(other,target)?
+    let original = NativeGoal.Typed { reference: p.clone(), candidate: p.clone() }
+    let report = original.check(EXIT_PROOF,.OKC1)?
+    let .Proved(a) = report.verdict else { fail std.Malformed { at: 0 } }
+    assert original.replay(a,.OKC1) is .Proved
+    let changed = NativeGoal.Typed { reference: p.clone(), candidate: q.clone() }
+    assert (try changed.check(EXIT_PROOF,.OKC1)) is .Err(oath.declarative.Diagnostic {
+        code: "reconstruct", message: "native parameter, result or failure types differ"
+    })
+    assert changed.replay(a,.OKC1) == .Unknown
+
+    // Keep the original BIR, sources and subject key. Substituting the
+    // identity table on *both* sides would still give equal signatures.
+    let rebound = p.clone()
+    rebound.nominals = q.nominals.clone()
+    assert (try rebound.check_identity()) is .Err
+    let stale = NativeGoal.Typed { reference: rebound.clone(), candidate: move rebound }
+    assert stale.replay(a,.OKC1) == .Unknown
+}
+
+@timeout(secs: 120)
+test "native nominal identities distinguish the errors in every fails slot" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let payload = "namespace keys
+        struct Alpha { code: u32 }
+        @oath fn register(key: u32) -> u32 fails { Alpha } { fail Alpha { code: key } }"
+    refuse_substitution(payload,payload.replace("Alpha","Beta"),"keys.register")?
+    let unit = "namespace keys
+        struct Timeout {}
+        @oath fn register(key: u32) -> u32 fails { Timeout } { if key == 0 { fail Timeout {} }; key }"
+    refuse_substitution(unit,unit.replace("Timeout","Eof"),"keys.register")?
+    let row = "namespace keys
+        struct Alpha { code: u32 }
+        struct Beta { code: u32 }
+        @oath fn register(key: u32, busy: bool) -> u32 fails { Alpha, Beta } {
+            if busy { fail Alpha { code: key } }
+            fail Beta { code: key }
+        }"
+    refuse_substitution(row,row.replace("Beta","Gamma").replace("Alpha","Beta"),"keys.register")?
+    let method = "namespace keys
+        struct E1 { code: u32 }
+        struct Shortcut { key: u32 }
+        trait Binding { fn code(s: Self) -> u32 fails { E1 } }
+        impl Binding for Shortcut {
+            @oath fn code(s: Shortcut) -> u32 fails { E1 } { fail E1 { code: s.key } }
+        }"
+    refuse_substitution(method,method.replace("E1","E2"),"keys.Shortcut.code")?
+}
+
+@timeout(secs: 120)
+test "native nominal identities survive equal layouts and nested type arguments" provide {
+    std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio
+} {
+    let units = "namespace amounts
+        struct Dollars { v: u32 }
+        struct Cents { v: u32 }"
+    refuse_substitution("$units @oath fn f(x: Dollars, y: Cents) -> Dollars { x }",
+                        "$units @oath fn f(x: Cents, y: Dollars) -> Cents { x }","amounts.f")?
+    let tagged = "namespace keys
+        enum Color { Red(u32), Blue }
+        @oath fn f(key: u32) -> Color { .Red(key) }"
+    refuse_substitution(tagged,tagged.replace("Color","Fruit"),"keys.f")?
+    let scoped = "namespace a; pub struct S { v: u32 }
+        namespace b; pub struct S { v: u32 }
+        namespace keys; @oath fn f(x: a.S) -> u32 { x.v }"
+    refuse_substitution(scoped,scoped.replace("x: a.S","x: b.S"),"keys.f")?
+    let nested = "$units
+        struct Quote { amount: Option<Dollars> }
+        @oath fn f(x: Quote) -> Quote { x }"
+    refuse_substitution(nested,nested.replace("Option<Dollars>","Option<Cents>"),"amounts.f")?
+}

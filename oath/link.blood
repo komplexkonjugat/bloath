@@ -163,8 +163,9 @@ fn link_program(prog: blood.query.ClosedBundle, link: blood.query.LinkInputs, si
     if sources.len() == 0 || sources[0].name != target || wire.module.functions[0].def != wire.module.entry {
         fail Problem { why: "linked entry differs from requested definition" }
     }
-    let key = subject_key(target,image,library,sources,bir)
-    Program { target: target.clone(), platform: wire.target, image, library, bir, key, module: wire.module,
+    let nominals = if opts.typed { native_nominals(prog,wire.module,linked.row_hashes)? } else { [] }
+    let key = subject_key(target,image,library,sources,bir,nominals)
+    Program { target: target.clone(), platform: wire.target, image, library, bir, key, module: wire.module, nominals,
               sources, views, entry_only, leaves, project: opts.unit is .Some && method is .None }
 }
 

@@ -33,6 +33,8 @@ pub struct Program {
     bir: blood.Hash
     key: blood.Hash
     module: compiler.BirModule
+    // Typed Library links retain the nominal identity of each BIR ref.
+    nominals: Vec<NativeNominal> = []
     // Same order as module.functions, with the selected entry first.
     sources: Vec<Source>
     base: str = "build/bin/bridge"

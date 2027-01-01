@@ -1,8 +1,51 @@
 /// Read-only Library entries. Compare signatures by recursively spelling
-/// out their types: BIR row numbers are local to each link. The outer
-/// ResultOf layout is specific to its owner; its variants and the nominal
-/// layouts of all payloads must agree across the two programs.
+/// out their types: BIR row numbers are local to each link, and distinct
+/// declarations can have identical structural LayoutHash values.
 namespace oath
+
+@derive(Copy, Eq, bind.Pack)
+pub enum NativeNominal {
+    Other
+    ResultOf
+    Struct(blood.Hash,blood.NominalOrigin)
+    Enum(blood.Hash,blood.NominalOrigin)
+}
+
+// Keep the closed instance key (including type arguments) and the
+// declaration's origin. The bundle records direct instances in nominal_keys
+// and materializes transitive field specializations in def_rows and sigs.
+fn native_nominals(prog: blood.query.ClosedBundle, m: compiler.BirModule, ids: Vec<blood.Hash>)
+    -> Vec<NativeNominal> fails { Problem }
+{
+    let bad = Problem { why: "missing or inconsistent nominal identity in typed link" }
+    if ids.len() != m.refs.len() || m.entry.to_u64() >= ids.len() { fail bad }
+    let declarations = Map.new<blood.Hash,blood.Hash>()
+    for k in prog.nominal_keys {
+        let id = blood.link.inst_hash(k) ?? fail bad
+        declarations.insert(id,blood.DefSubject.id(k.def))
+    }
+    let out: Vec<NativeNominal> = []
+    let f = m.functions[0].function
+    for i in 0..ids.len() {
+        if !(m.refs[i] is .Layout) { out.push(.Other); continue }
+        let id = ids[i]
+        if f.fails is .Some(result) && result.def.to_u64() == i {
+            if id != blood.link.result_hash(ids[m.entry.to_u64()]) { fail bad }
+            out.push(.ResultOf)
+            continue
+        }
+        let definition = declarations.get_cloned(id) ?? id
+        let row = (prog.def_rows.get_cloned(definition) ?? fail bad).to_u64()
+        if row >= prog.sigs.sig_count() || row >= prog.sigs.lineages.len() ||
+           blood.DefSubject.id(prog.sigs.lineages[row]) != definition { fail bad }
+        match prog.sigs.sig_view(row).node {
+            .Struct { origin, .. } => out.push(.Struct(id,origin))
+            .Enum { origin, .. } => out.push(.Enum(id,origin))
+            _ => fail bad
+        }
+    }
+    out
+}
 
 priv fn native_enum(m: compiler.BirModule, ty: u32) -> compiler.BirEnumDef fails { Problem } {
     let bad = Problem { why: "expected a finite tagged value" }
@@ -28,8 +71,8 @@ priv fn product_types(m: compiler.BirModule, ty: u32) -> Vec<u32> fails { Proble
     }
 }
 
-priv fn spell_type(m: compiler.BirModule, ty: u32, mut out: Vec<u8>, depth: u64,
-                   result: bool = false) fails { Problem } {
+priv fn spell_type(m: compiler.BirModule, nominals: Vec<NativeNominal>, ty: u32, mut out: Vec<u8>,
+                   depth: u64, result: bool = false) fails { Problem } {
     let bad = Problem { why: "unsupported native signature" }
     if depth > 16 || out.len() > MAX_COMPACT_BIR { fail bad }
     let t = m.types.get_cloned(ty.to_u64()) ?? fail bad
@@ -38,14 +81,23 @@ priv fn spell_type(m: compiler.BirModule, ty: u32, mut out: Vec<u8>, depth: u64,
         .Tuple { items } => {
             bind.Pack.pack(compiler.BirTypeNode.Tuple { items: [] },mut out.items)
             bind.Pack.pack(items.len(),mut out.items)
-            for child in items { spell_type(m,child,mut out,depth+1)? }
+            for child in items { spell_type(m,nominals,child,mut out,depth+1)? }
         }
         .Struct { def } | .Enum { def } => {
-            let nominal = m.refs.get_cloned(def.to_u64()) ?? fail bad
+            let layout = m.refs.get_cloned(def.to_u64()) ?? fail bad
+            let nominal = nominals.get_cloned(def.to_u64()) ?? fail bad
             let enum_ty = t is .Enum
             let head = if enum_ty { compiler.BirTypeNode.Enum { def: 0 } } else { compiler.BirTypeNode.Struct { def: 0 } }
             bind.Pack.pack(head,mut out.items)
-            if !result { bind.Pack.pack(nominal,mut out.items) }
+            // Only the synthetic outer ResultOf is owner-specific. Its Ok
+            // and ordered Err fields recurse as ordinary, named types.
+            if result {
+                if !enum_ty || !(nominal is .ResultOf) { fail bad }
+            } else {
+                if !(layout is .Layout) || !(nominal is .Struct | .Enum) || enum_ty != (nominal is .Enum) { fail bad }
+                bind.Pack.pack(nominal,mut out.items)
+                bind.Pack.pack(layout,mut out.items)
+            }
             let groups: Vec<compiler.BirVariantDef> = []
             if enum_ty {
                 let e = native_enum(m,ty)?
@@ -63,7 +115,7 @@ priv fn spell_type(m: compiler.BirModule, ty: u32, mut out: Vec<u8>, depth: u64,
                 bind.Pack.pack(group.fields.len(),mut out.items)
                 for field in group.fields {
                     bind.Pack.pack(field.name,mut out.items)
-                    spell_type(m,field.ty,mut out,depth+1)?
+                    spell_type(m,nominals,field.ty,mut out,depth+1)?
                 }
             }
         }
@@ -76,7 +128,7 @@ priv fn typed_signature(p: Program) -> Vec<u8> fails { Problem } {
     let m = image.wire.module
     let f = m.functions[0].function
     let bad = Problem { why: "expected one read-only native entry" }
-    if !p.entry_only || p.views || p.sources.len() != 1 || p.leaves.len() != 0 ||
+    if !p.entry_only || p.views || p.sources.len() != 1 || p.leaves.len() != 0 || p.nominals.len() != m.refs.len() ||
        m.functions.len() != 1 || m.uses_arena || m.uses_process || m.runtime.len() != 0 || m.services.len() != 0 ||
        f.budget is .Some || f.uses_arena || f.needs.len() != 0 || f.wired.len() != 0 || f.call_caps.len() != 0 ||
        f.params.len() > 8 || f.params.len() != p.sources[0].params.len() || f.blocks.len() == 0 ||
@@ -96,7 +148,7 @@ priv fn typed_signature(p: Program) -> Vec<u8> fails { Problem } {
         let s = f.slots.get_cloned(arg.slot.to_u64()) ?? fail bad
         if s.id != arg.slot || s.ty != arg.ty || !(s.kind is .ParamValue | .ParamBorrow) ||
            !(arg.convention is .Read) { fail bad }
-        spell_type(m,arg.ty,mut sig,0)?
+        spell_type(m,p.nominals,arg.ty,mut sig,0)?
     }
     if f.fails is .Some(row) {
         let e = native_enum(m,f.return_type)?
@@ -104,7 +156,7 @@ priv fn typed_signature(p: Program) -> Vec<u8> fails { Problem } {
            e.variants[0].name != "Ok" || !e.variants.all(|v| v.fields.len() == 1) { fail bad }
     }
     bind.Pack.pack(f.fails is .Some,mut sig.items)
-    spell_type(m,f.return_type,mut sig,0,f.fails is .Some)?
+    spell_type(m,p.nominals,f.return_type,mut sig,0,f.fails is .Some)?
     sig
 }
 
