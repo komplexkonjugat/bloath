@@ -1,0 +1,198 @@
+namespace oath_native_math
+
+// Keep the required names separate from the auxiliary lemmas. Every
+// auxiliary lemma must be closed and replayed too. The last name in a
+// closure is the requested root; earlier names are in dependency order.
+priv struct Batch {
+    name: str
+    definitions: str
+    laws: str
+    helpers: u64 = 0
+    closure: str
+    export: bool = false
+}
+
+priv fn batch_a() -> Vec<Batch> {
+    [
+        Batch { name: "logic", definitions: "Unit Void And Holds Fails Choose both",
+            laws: "choose_yes choose_no void clash both_intro both_left both_right map2",
+            helpers: 1, closure: "logic" },
+        Batch { name: "addition", definitions: "add",
+            laws: "zero_add add_zero add_assoc add_succ add_comm", closure: "addition" },
+        Batch { name: "flags", definitions: "count_true",
+            laws: "prepend_true skip_false two_flags", closure: "flags" },
+        Batch { name: "paths", definitions: "point Based",
+            laws: "contraction apd pair_path", closure: "paths" },
+        // The native fold binder has a reserved name.
+        Batch { name: "foundations", definitions: "append pack Packed prepend fold_right",
+            laws: "nil_append append_nil append_order fold_rebuild",
+            closure: "addition foundations", export: true },
+        Batch { name: "bits", definitions: "bit0 bit1", laws: "", closure: "addition bits" },
+        Batch { name: "order", definitions: "le lt Le Lt same",
+            laws: "le_refl le_next lt_irrefl le_trans le_antisym not_le not_lt weaken raise
+                   impossible fail_le fail_lt same_refl same_eq eq_same le_add le_add_left add_mono add_cancel",
+            helpers: 14, closure: "addition logic order" },
+        Batch { name: "halves", definitions: "halves left_size right_size", laws: "half_sum balanced",
+            closure: "addition logic order halves" },
+        Batch { name: "capacity", definitions: "capacity pow2", laws: "capacity_power plus_mono capacity_mono",
+            helpers: 4, closure: "addition logic order capacity" },
+        Batch { name: "unsigned",
+            definitions: "Fits twice remove sub wrap_add wrap_sub advance divmod quotient remainder",
+            laws: "wider wide_sum add_one increment restore sub_self positive_difference wrap_next
+                   floor_half half_below half_shift add_strict half_difference translate_half adjacent_half
+                   quotient_le remainder_lt",
+            helpers: 11, closure: "addition logic order capacity halves unsigned", export: true },
+        Batch { name: "sequences",
+            definitions: "single length join is_empty head_or tail at_key filter All Sorted Chain bucket Stable",
+            laws: "empty_yes nonempty join_empty join_assoc length_join keep skip filter_join all_join
+                   lower_chain sorted_from all_above bucket_yes bucket_no no_same bucket_below",
+            helpers: 24, closure: "addition foundations logic order sequences", export: true },
+        Batch { name: "height", definitions: "grow height CeilingLog2",
+            laws: "grow_fits height_fits grow_least height_least height_log ceiling_unique",
+            helpers: 16, closure: "addition foundations logic order capacity height", export: true }
+    ]
+}
+
+priv fn project(batch: Vec<Batch>) -> oath.declarative.Sources needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed }
+{
+    let sources = oath.declarative.Sources {}
+    for spec in batch {
+        let text = std.sys.Fs.read_text("native-math/${spec.name}.proof")?
+        sources.project.push(oath.declarative.Source { name: spec.name.clone(), text })
+    }
+    move sources
+}
+
+// Construct the subject from the consumer's files before checking. Bind
+// the names, order and contents of the entire project closure.
+priv fn subject(lib: oath.declarative.Library) -> oath_kernel.Subject {
+    let root = lib.units[lib.units.len()-1]
+    let linked: Vec<Vec<u8>> = []
+    for u in lib.units {
+        let entry = std.bytes.of_str(u.name)
+        entry.push_bytes(std.crypto.sha256(u.file.source))
+        linked.push(move entry)
+    }
+    let source = std.bytes.of_str(root.file.source)
+    oath_kernel.Subject {
+        target: .SourceFragment, entry: std.bytes.of_str(root.name), linked,
+        original: source.clone(), edits: [], candidate: source.clone(), released: move source,
+        domain: [], observation: [], external_policy: []
+    }
+}
+
+priv fn closed(result: oath.declarative.Snapshot, roots: Vec<str>) -> bool {
+    result.verdict is .Proved && result.roots == roots && result.goals.len() >= roots.len() &&
+        result.goals.all(|g| g.status == .Proved && g.hole is .None && g.blocked.len() == 0 &&
+            g.certificate is .Some && g.bill is .Some(b) && b.rows > 0 && b.ticks > 0)
+}
+
+// Alter a payload bit, then also repair the envelope checksum. A fresh
+// kernel replay must still reject the changed derivation.
+priv fn refuses_damage(pin: [u8], actual: oath_kernel.Subject, ticks: u64,
+                       body: Vec<u8>, format: oath.declarative.Format) -> bool {
+    let bad = body.clone()
+    bad[bad.len()-33] ^= 1
+    if oath.declarative.replay_pinned(pin,actual,ticks,bad.view_of(),format) { return false }
+    bad.truncate(bad.len()-32)
+    let sum = std.crypto.sha256(bad.view_of())
+    bad.push_bytes(sum)
+    !oath.declarative.replay_pinned(pin,actual,ticks,bad.view_of(),format)
+}
+
+// Set OATH_NATIVE_MATH_OUT to an existing directory to retain the four
+// triples for independent replay. Otherwise test output is temporary.
+@timeout(secs: 180)
+test "native foundations close every declaration and replay both transports against one pin" provide {
+    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio
+} {
+    let temp = std.r#test.TempDir.with_prefix("oath-native-math")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = std.sys.Env.var("OATH_NATIVE_MATH_OUT") ?? temp.path()
+    let batch = batch_a()
+    let sources = project(batch)?
+    let definitions = 0u64
+    let laws = 0u64
+    let exports = 0u64
+    assert batch.len() == 12
+    for i in 0..batch.len() {
+        let spec = batch[i]
+        let file = sources.project[i]
+        let lib = sources.load(file)?
+        assert [u.name.clone() for u in lib.units] == std.text.split_whitespace(spec.closure)
+        let root = lib.units[lib.units.len()-1].file
+        let names = [l.name.text.clone() for l in root.lemmas]
+        let required = std.text.split_whitespace(spec.laws)
+        assert [d.name.text.clone() for d in root.definitions] == std.text.split_whitespace(spec.definitions)
+        assert names.len() == required.len()+spec.helpers && required.all(|name| names.contains(name))
+        definitions += root.definitions.len()
+        laws += required.len()
+        let roots: Vec<str> = []
+        for u in lib.units {
+            assert !u.installed && u.file.prelude is .None && u.file.attachments.len() == 0
+            for l in u.file.lemmas { roots.push("${u.name}/${l.name.text}/finish") }
+        }
+        let actual = subject(lib)
+        let request = oath.declarative.Request { expected: actual.clone(), actual: actual.clone(), sources: sources.clone() }
+        let result = oath.declarative.check(file,request)?
+        assert closed(result,roots)
+        let .Proved(a) = result.verdict else { fail std.Malformed { at: i } }
+        let bill = result.bill ?? fail std.Malformed { at: i }
+        let ticks = bill.ticks
+        let pin = a.statements.view_of()
+        assert pin[..6] == [79u8,75,83,1,78,1] && a.evidence.view_of()[..4] == std.bytes.of_str("OKP1").view_of()
+        let statement = oath.declarative.decode_statement(pin) ?? fail std.Malformed { at: i }
+        assert statement.expected == actual && statement.modules.len() == 1
+        assert statement.modules[0].frames.len() == roots.len()
+        let job = statement.job() ?? fail std.Malformed { at: i }
+        let streams = oath.declarative.decode_proof(a.evidence.view_of(),ticks) ?? fail std.Malformed { at: i }
+        assert oath_kernel.check_job(job,actual,ticks,streams.pin.view_of(),streams.proof.view_of(),
+            |_leaf| false) == .Accepted([])
+        std.sys.Stdio.write_err_bytes("${spec.name}: ${roots.len()} roots, ${result.goals.len()} goals, ${bill.rows} rows, $ticks ticks\n")?
+        if !spec.export { continue }
+        exports += 1
+        request.format = .OKC1
+        let standalone = oath.declarative.check(file,request)?
+        assert closed(standalone,roots) && standalone.bill is .Some(cost) && cost.ticks == ticks
+        let .Proved(c) = standalone.verdict else { fail std.Malformed { at: i } }
+        assert c.statements == a.statements && c.evidence.view_of()[..4] == std.bytes.of_str("OKC1").view_of()
+        let path = "$dir/${spec.name}"
+        std.sys.Fs.write_atomic("$path.oks",pin)?
+        std.sys.Fs.write_atomic("$path.okp",a.evidence.view_of())?
+        std.sys.Fs.write_atomic("$path.okc",c.evidence.view_of())?
+        let altered = std.sys.Fs.read("$path.oks")?
+        assert altered == a.statements
+        altered[altered.len()-33] ^= 1
+        for format in [oath.declarative.Format.OKP1,oath.declarative.Format.OKC1] {
+            let ext = if format is .OKP1 { "okp" } else { "okc" }
+            let body = std.sys.Fs.read("$path.$ext")?
+            assert oath.declarative.replay_pinned(pin,actual,ticks,body.view_of(),format)
+            assert !oath.declarative.replay_pinned(pin,actual,ticks-1,body.view_of(),format)
+            assert !oath.declarative.replay_pinned(altered.view_of(),actual,ticks,body.view_of(),format)
+            assert refuses_damage(pin,actual,ticks,body,format)
+        }
+    }
+    assert definitions == 54 && laws == 86 && exports == 4
+}
+
+test "a wrong contraction and a missing pair path witness cannot publish a closed library" provide {
+    std.sys.SystemFs
+} {
+    let sources = project(batch_a())?
+    let file = oath.declarative.Source { name: "paths", text: std.sys.Fs.read_text("native-math/paths.proof")? }
+    let actual = subject(sources.load(file)?)
+    let request = oath.declarative.Request { expected: actual.clone(), actual, sources }
+    let wrong = file.clone()
+    wrong.text = file.text.replace("finish by congr using [p];","finish by refl;")
+    assert wrong.text != file.text
+    let bad = oath.declarative.check(wrong,request)?
+    assert bad.verdict == .Unknown && bad.bill is .None
+    assert bad.goals.any(|g| g.id.starts_with("paths/contraction/") && g.status == .Unproved)
+    let open = file.clone()
+    open.text = file.text.replace("witness left(u) by congr using [member];","witness left(u) by ?;")
+    assert open.text != file.text
+    let missing = oath.declarative.check(open,request)?
+    assert missing.verdict == .Unknown && missing.bill is .None
+    assert missing.goals.any(|g| g.id.starts_with("paths/pair_path/") && g.status == .Hole)
+}
