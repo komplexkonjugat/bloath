@@ -58,7 +58,7 @@ fn LeafGoals.segment(a: LeafGoals, q: Program, machine: oath.surface.Segment, bu
     let proofs: Vec<oath.surface.Terms> = []
     if file is .Some(path) && path.ends_with(".okp") {
         let oks = load(peer(path))?
-        if !std.bytes.eq(oks.view_of(),statements(a.goal.spec)?.view_of()) {
+        if !std.bytes.eq(oks.view_of(),contract_oks(a.goal.spec)?.view_of()) {
             fail Problem { why: "scalar certificate differs from the selected midpoint and its full contract" }
         }
         let cert = load(path)?

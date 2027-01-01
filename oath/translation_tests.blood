@@ -245,7 +245,7 @@ test "a translator reversing a real branch can certify the wrong run under the n
     let (size,digest) = t.library_pin()
     let proofs = load_bridge_segment(t.library(q),size,digest)?.proofs
     produce(goals,t,mut proofs,MAX_SEARCH)?
-    let e = Evidence { spec: oath.proof.encode_surface_module(goals.spec)?, body: oath.proof.module_cert(goals.spec,proofs)? }
+    let e = Evidence { spec: contract_oks(goals.spec)?, body: oath.proof.module_cert(goals.spec,proofs)? }
     let _ = oath.proof.replay_module_cert(goals.spec,e.body.view_of())?
     let original = generate(p,MAX_SEARCH)?
     let changed = relabel(q,original)?

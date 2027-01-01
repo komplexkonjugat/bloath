@@ -32,6 +32,11 @@ fn statements(m: oath.surface.Module) -> Vec<u8> fails { Problem } {
     try { oath.proof.encode_surface_module(m)? } catch { oath.surface.BadFrame { why } => fail Problem { why } }
 }
 
+fn contract_oks(m: oath.surface.Module) -> Vec<u8> fails { Problem } {
+    try { oath.proof.encode_statements([oath.surface.Segment { spec: m.clone() }])? }
+    catch { oath.surface.BadFrame { why } => fail Problem { why } }
+}
+
 fn load_bridge_graph(path: str) -> Vec<oath.surface.Segment> needs { std.sys.Fs } fails { Problem } {
     let raw = std.sys.Fs.read_regular_bounded("$path.okp", oath.proof.GRAPH_CERT_LIMIT)
         ?? fail Problem { why: "cannot read library certificate at $path.okp" }
@@ -96,7 +101,11 @@ fn require_base(base: oath.surface.Module, t: Trace) fails { Problem } {
 }
 
 fn parse_spec(bytes: [u8]) -> oath.surface.Module fails { Problem } {
-    try { oath.proof.decode_surface_module(bytes)? } catch { oath.surface.BadFrame { why } => fail Problem { why } }
+    try {
+        let g = oath.proof.decode_statements(bytes)?
+        if g.len() != 1 || g[0].deps.len() != 0 { fail Problem { why: "expected a single-module OKS1 contract statement" } }
+        g[0].spec.clone()
+    } catch { oath.surface.BadFrame { why } => fail Problem { why }, _ => ? }
 }
 
 /// Recover only the pinned prefix. All remaining declarations are rebuilt
@@ -235,7 +244,7 @@ fn Meter.generate(mut meter: Meter, p: Program, limit: u64, attachment: Option<s
         if t.certificate.recursion is .Some { fail Problem { why: "recursive calls require an attached proof; use --dump-obligations" } }
     }
     let goal = obligations(p,t)?
-    let spec = statements(goal.spec)?
+    let spec = contract_oks(goal.spec)?
     let (size,digest) = t.library_pin()
     let lib_seg = load_bridge_segment(t.library(p),size,digest)?
     let base = lib_seg.spec

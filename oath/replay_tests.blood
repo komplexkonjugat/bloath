@@ -104,7 +104,7 @@ test "damaged, incomplete and wrong-subject evidence is inconclusive" provide { 
     assert (try replay(changed,e)) is .Err(_)
     let different = compile(midpoint_source(SAFE, "lo < hi", ""), "demo.midpoint")?
     assert (try replay(different,e)) is .Err(_)
-    let m = oath.proof.decode_surface_module(e.spec.view_of())?
+    let m = parse_spec(e.spec.view_of())?
     assert (try oath.proof.module_cert(m,[])) is .Err
     let forged = Evidence { spec: e.spec.clone(), body: [] }
     assert (try replay(p,forged)) is .Err(_)
@@ -132,7 +132,7 @@ fn rebind(p: Program, e: Evidence) -> Evidence fails { Problem } {
         let t = trace(p)?
         let base = prefix(e.spec.view_of(),t)?
         let goal = reconstruct(p,t,move base)?
-        Evidence { spec: oath.proof.encode_surface_module(goal.spec)?, body: oath.proof.module_cert(goal.spec,proofs)? }
+        Evidence { spec: oath.proof.encode_statements([oath.surface.Segment { spec: goal.spec.clone() }])?, body: oath.proof.module_cert(goal.spec,proofs)? }
     } catch {
         oath.surface.BadFrame { why } => fail Problem { why: "oath_kernel rejected proof: $why" }
         _ => ?

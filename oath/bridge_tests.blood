@@ -34,7 +34,7 @@ fn repack(mut p: Program) fails { std.Malformed } {
 /// Give the attacker the new full subject and a matching certificate.
 /// A surviving label or an intact checksum must never hide an edit.
 fn relabel(p: Program, e: Evidence) -> Evidence fails { oath.surface.BadFrame } {
-    let m = oath.proof.decode_surface_module(e.spec.view_of())?
+    let m = oath.proof.decode_statements(e.spec.view_of())?[0].spec.clone()
     let raw = oath.proof.open_graph_certificate(e.body.view_of())?
     let x = oath.proof.expand_streams(raw)?
     let proofs = oath.proof.replay_lowered_graph(x.pin.view_of(),x.proof.view_of())?[0].proofs
@@ -42,7 +42,7 @@ fn relabel(p: Program, e: Evidence) -> Evidence fails { oath.surface.BadFrame } 
     let key = p.key.hex()
     m.entries[n-2].name = "entry_${key[0..32]}"
     m.entries[n-1].name = "live_${key[32..64]}"
-    Evidence { spec: oath.proof.encode_surface_module(m)?, body: oath.proof.module_cert(m,proofs)? }
+    Evidence { spec: oath.proof.encode_statements([oath.surface.Segment { spec: m.clone() }])?, body: oath.proof.module_cert(m,proofs)? }
 }
 
 fn published(wide: bool) -> str {
@@ -112,7 +112,7 @@ test "both real linked widths produce the same general theorem and cold replay t
         let text = dump(e.spec.view_of())?
         assert text.contains("all_widths:") && text.contains("Mean(") && text.contains("Admitted(")
         assert text.contains("capacity(add(") && !text.contains("…")
-        let m = oath.proof.decode_surface_module(e.spec.view_of())?
+        let m = parse_spec(e.spec.view_of())?
         let raw = oath.proof.open_graph_certificate(e.body.view_of())?
         let x = oath.proof.expand_streams(raw)?
         let tables = oath.proof.replay_lowered_graph(x.pin.view_of(),x.proof.view_of())?[0].proofs
@@ -276,7 +276,7 @@ test "a branch around a surviving trap, a reused condition and a missing trap fa
 test "tamper with the base, the embedded goal and both proof streams with fresh checksums" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
     let p = compile(published(true),"example.midpoint_u32")?
     let e = generate(p,MAX_SEARCH)?
-    let m = oath.proof.decode_surface_module(e.spec.view_of())?
+    let m = parse_spec(e.spec.view_of())?
     let raw = oath.proof.open_graph_certificate(e.body.view_of())?
     let x = oath.proof.expand_streams(raw)?
     let proofs = oath.proof.replay_lowered_graph(x.pin.view_of(),x.proof.view_of())?[0].proofs
@@ -290,7 +290,7 @@ test "tamper with the base, the embedded goal and both proof streams with fresh 
             d.definition = .Some(move term)
         }
     }
-    let alternate = Evidence { spec: oath.proof.encode_surface_module(alternative)?, body: oath.proof.module_cert(alternative,proofs)? }
+    let alternate = Evidence { spec: contract_oks(alternative)?, body: oath.proof.module_cert(alternative,proofs)? }
     let _ = oath.proof.replay_module_cert(alternative,alternate.body.view_of())?
     let .Err(pin) = try replay(p,alternate) else { assert false; return }
     assert pin.why.contains("pinned")
@@ -307,7 +307,7 @@ test "tamper with the base, the embedded goal and both proof streams with fresh 
         assert changed
         let bad_res = try oath.proof.module_cert(q,proofs)
         if bad_res is .Ok(cert) {
-            let bad = Evidence { spec: oath.proof.encode_surface_module(q)?, body: move cert }
+            let bad = Evidence { spec: contract_oks(q)?, body: move cert }
             let .Err(error) = try replay(p,bad) else { assert false; return }
             assert error.why.contains(if name == "all_widths" { "reconstructed" } else { "pinned" })
         }
@@ -343,7 +343,7 @@ test "tamper with the base, the embedded goal and both proof streams with fresh 
         name: "extra", statement: oath.surface.Terms { nodes: [.Const(.Nat)] }
         definition: .Some(oath.surface.Terms { nodes: [.Const(.Zero)] })
     })
-    let longer = Evidence { spec: oath.proof.encode_surface_module(m)?, body: oath.proof.module_cert(m,proofs)? }
+    let longer = Evidence { spec: contract_oks(m)?, body: oath.proof.module_cert(m,proofs)? }
     let _ = oath.proof.replay_module_cert(m,longer.body.view_of())?
     assert (try replay(p,longer)) is .Err(Problem { why: "evidence does not match reconstructed statements or subject" })
 }

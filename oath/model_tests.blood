@@ -12,7 +12,7 @@ test "prove exact midpoint over the linked arithmetic and both postconditions" p
     let p = compile(midpoint_source(SAFE, "lo < hi", EXACT), "demo.midpoint")?
     let e = generate(p,MAX_SEARCH)?
     assert replay(p,e)? is .Proved { admitted: "32640", total: "65536", .. }
-    let m = oath.proof.decode_surface_module(e.spec.view_of())?
+    let m = parse_spec(e.spec.view_of())?
     let _ = oath.proof.replay_module_cert(m,e.body.view_of())?
 }
 

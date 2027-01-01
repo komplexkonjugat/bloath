@@ -106,13 +106,13 @@ test "slice replay checks every role and the scalar proof even without an instal
     let meter = Meter {}
     ps.append_move(meter.attached(leaf.portable(),leaf.body,std.sys.Fs.read_text("$VIEW_FIXTURE/mid.proof")?,false)?)
     let spec = leaf.goal.spec
-    std.sys.Fs.write_atomic("$dir/mid.oks",statements(spec)?.view_of())?
+    std.sys.Fs.write_atomic("$dir/mid.oks",contract_oks(spec)?.view_of())?
     std.sys.Fs.write_atomic("$dir/mid.okp",oath.proof.module_cert(spec,ps)?.view_of())?
     opt.callee_proof = .Some("$dir/mid.okp")
     assert frozen_report(p,opt)?.verdict == "PROVED"
     ps[ps.len()-1] = oath.surface.Terms { nodes: [.Const(.Zero)] }
     assert (try oath.proof.module_cert(spec,ps)) is .Err(_)
-    std.sys.Fs.write_atomic("$dir/mid.oks",statements(m.spec)?.view_of())?
+    std.sys.Fs.write_atomic("$dir/mid.oks",contract_oks(m.spec)?.view_of())?
     assert (try frozen_report(p,opt)) is .Err
     opt.attachment = .None
     opt.callee_proof = .None

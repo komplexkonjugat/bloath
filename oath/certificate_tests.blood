@@ -127,7 +127,7 @@ test "Replay reconstructs both scalar roles and rechecks every cached proof at z
         let x = s.add(.Const(.Zero))
         let _ = s.add(.App { callee: f, argument: x })
         changed.entries[role].statement = move s
-        let bad = Evidence { spec: oath.proof.encode_surface_module(changed)?, body: oath.proof.module_cert(changed,proofs)? }
+        let bad = Evidence { spec: contract_oks(changed)?, body: oath.proof.module_cert(changed,proofs)? }
         let _ = oath.proof.replay_module_cert(changed,bad.body.view_of())?
         assert (try replay(p,bad)) is .Err(Problem { why: "evidence does not match reconstructed statements or subject" })
         std.sys.Fs.write_atomic(peer(file),bad.spec.view_of())?

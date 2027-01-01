@@ -110,7 +110,7 @@ test "a cache hit needs valid evidence and a miss never claims an output" provid
     assert hit.cached && hit.evidence == "$dir/copy.oath"
     assert std.sys.Fs.exists(hit.evidence)?
     let e = generate(p,MAX_SEARCH)?
-    let m = oath.proof.decode_surface_module(e.spec.view_of())?
+    let m = parse_spec(e.spec.view_of())?
     let raw = oath.proof.open_graph_certificate(e.body.view_of())?
     let x = oath.proof.expand_streams(raw)?
     let forged = oath.proof.replay_lowered_graph(x.pin.view_of(),x.proof.view_of())?[0].proofs.clone()

@@ -146,7 +146,7 @@ fn Meter.replay(mut meter: Meter, p: Program, e: Evidence) -> Verdict fails { Pr
     }
     let base = prefix(e.spec.view_of(),t)?
     let goal = reconstruct(p,t,move base)?
-    let expected = statements(goal.spec)?
+    let expected = contract_oks(goal.spec)?
     if expected != e.spec { fail Problem { why: "evidence does not match reconstructed statements or subject" } }
     let raw = try { oath.proof.open_graph_certificate(e.body.view_of())? }
         catch { oath.surface.BadFrame { why } => fail Problem { why } }

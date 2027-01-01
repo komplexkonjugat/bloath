@@ -322,7 +322,7 @@ test "linked scan pins every definition and checks the invariant and decreasing 
         assert found
         let fake_res = try oath.proof.module_cert(changed,proofs)
         if fake_res is .Ok(cert) {
-            let fake = Evidence { spec: oath.proof.encode_surface_module(changed)?, body: move cert }
+            let fake = Evidence { spec: contract_oks(changed)?, body: move cert }
             let .Err(error) = try replay(p,fake) else { assert false; return }
             assert error.why.contains("pinned")
             assert (try dump(fake.spec.view_of())) is .Err(_)
@@ -355,7 +355,7 @@ test "a long scalar goal dump still shows its verified arithmetic prefix" provid
         })
     }
     let _ = oath.proof.verify_module(m,proofs)?
-    let text = dump(oath.proof.encode_surface_module(m)?.view_of())?
+    let text = dump(contract_oks(m)?.view_of())?
     assert text.contains(BASE_SHA256) && !text.contains(FLAGS_SHA256)
     assert text.contains("entry_") && text.contains("extra_23:")
 }

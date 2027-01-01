@@ -52,7 +52,7 @@ test "all inferred operations have real guard events and false guards remain inc
         let (size,digest) = t.library_pin()
         let base = load_bridge_segment(t.library(p),size,digest)?.spec
         let g = reconstruct(p,t,move base)?
-        let text = dump(statements(g.spec)?.view_of())?
+        let text = dump(contract_oks(g.spec)?.view_of())?
         assert text.contains("guard(")
     }
 }
