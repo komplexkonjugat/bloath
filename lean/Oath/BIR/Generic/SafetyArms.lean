@@ -23,11 +23,12 @@ theorem coversData_sound (live : Matches s data) (ok : coversData data ds) :
 
 def Facts.active (a : Facts) (r k : Nat) : Loc → Option Info :=
   match a.last with
-  | some (.tag d x decl) =>
+  | some (.tag d x decl value) =>
     match a.data x with
     | some (.sum id arms) =>
       if r = d ∧ decl = id then
-        fun y => if y = x then (Wire.itemAt arms k).map (.fields (.variant id k) ·) else a.data y
+        fun y => if y = x ∨ y = .reg value then
+          (Wire.itemAt arms k).map (.fields (.variant id k) ·) else a.data y
       else a.data
     | _ => a.data
   | _ => a.data
@@ -36,13 +37,13 @@ theorem Holds.active {a : Facts} (h : Holds a s m) (read : word s r = some k) :
     Matches s (a.active r k) := by
   unfold Facts.active
   split
-  · next d x decl last =>
+  · next d x decl value last =>
     split
     · next id arms found =>
       split
       · next eq =>
         obtain ⟨rfl,rfl⟩ := eq
-        obtain ⟨j,vs,tag,src⟩ := h.witness _ last
+        obtain ⟨j,vs,tag,src,reg⟩ := h.witness _ last
         cases Option.some.inj (read.symm.trans tag)
         obtain ⟨_,get,l,is,xs,arm,rfl,pairs⟩ := h.values _ _ found
         cases Option.some.inj (get.symm.trans src)
@@ -50,10 +51,13 @@ theorem Holds.active {a : Facts} (h : Holds a s m) (read : word s r = some k) :
         dsimp only at hit
         split at hit
         · next same =>
-          subst y
           rw [arm,Option.map_some] at hit
           cases hit
-          exact ⟨_,get,xs,rfl,pairs⟩
+          have eq : s.frame.get y = s.frame.get x := by
+            rcases same with rfl | rfl
+            · rfl
+            · exact reg
+          exact ⟨_,eq.trans get,xs,rfl,pairs⟩
         · exact h.values _ _ hit
       · exact h.values
     · exact h.values

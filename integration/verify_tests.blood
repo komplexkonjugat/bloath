@@ -1,5 +1,30 @@
 namespace verify
 
+test "verification phases preserve the local commands and split one distribution build" {
+    assert parse_phase([]) is .Some(.Full)
+    assert parse_phase(["--fast"]) is .Some(.Fast)
+    assert parse_phase(["--unit"]) is .Some(.Unit)
+    assert parse_phase(["--integration"]) is .Some(.Integration)
+    assert parse_phase(["--bench"]) is .Some(.Bench)
+    assert parse_phase(["--unknown"]) is .None
+    assert parse_phase(["--fast","--unit"]) is .None
+    assert parse_phase(["--bench","--bench"]) is .None
+    let full = commands(.Full)
+    let fast = commands(.Fast)
+    let unit = commands(.Unit)
+    let integration = commands(.Integration)
+    let bench = commands(.Bench)
+    assert full.len() == 9 && full[1].contains("--dist") && full[5].contains("integration")
+    assert fast.len() == 3 && fast[1] == full[2] && fast[2].contains("integration/verify_tests.blood")
+    assert unit.len() == 6 && unit[1] == full[2] && unit[2] == full[3] && unit[3] == full[4]
+    assert std.text.join(unit[4]," ") == "test kernel proof proofcli prover oath --engine native --timeout 240 --all-errors --json"
+    assert unit[5] == full[6] && unit[5].contains("pure")
+    assert integration.len() == 2
+    assert std.text.join(integration[1]," ") == "test integration --engine native --timeout 240 --all-errors --json"
+    assert bench.len() == 3 && bench[1] == full[7] && bench[2] == full[8]
+    assert bench[1].contains("integration/bench.blood") && bench[2].contains("integration/replay.blood")
+}
+
 test "verification requires clean lint and actual uncached tests" {
     let clean = "{\"count\":0,\"errors\":0,\"warnings\":0,\"advice\":0,\"findings\":[]}"
     assert summary("lint",clean) is .Some
@@ -15,8 +40,8 @@ test "verification requires clean lint and actual uncached tests" {
     assert summary("native",row.replace("vm","native").replace("111","482")) is .None
     assert summary("native",row.replace("vm","native").replace("111","483")) is .Some
     let focused = row.replace("vm","native").replace("111","25")
-    assert summary("native",focused,true) is .Some
-    assert summary("native",focused.replace("25","24"),true) is .None
+    assert summary("native",focused,.Fast) is .Some
+    assert summary("native",focused.replace("25","24"),.Fast) is .None
     assert summary("native",focused) is .None
     for key in ["failed","cached","skipped","refused","omitted"] {
         assert summary("vm",row.replace("\"$key\":0","\"$key\":1")) is .None
@@ -24,4 +49,23 @@ test "verification requires clean lint and actual uncached tests" {
     assert summary("vm",row.replace("111","0")) is .None
     assert summary("vm",row.replace("\"passed\":111","\"passed\":110")) is .None
     assert summary("vm","{}") is .None
+}
+
+test "split suites enforce independent minima and reject incomplete results" {
+    let row = "{\"requested_engine\":\"native\",\"picked\":140,\"executed\":140,\"passed\":140,\"failed\":0,\"cached\":0,\"skipped\":0,\"refused\":0,\"omitted\":0}"
+    assert summary("native",row,.Integration) is .Some
+    assert summary("native",row.replace("140","139"),.Integration) is .None
+    assert summary("native",row.replace("140","595"),.Unit) is .Some
+    assert summary("native",row.replace("140","594"),.Unit) is .None
+    for engine in ["native","vm"] {
+        let pure = row.replace("native",engine).replace("140","9")
+        assert summary(engine,pure,.Unit,true) is .Some
+        assert summary(engine,pure.replace("9","8"),.Unit,true) is .None
+    }
+    for key in ["failed","cached","skipped","refused","omitted"] {
+        assert summary("native",row.replace("\"$key\":0","\"$key\":1"),.Integration) is .None
+    }
+    assert summary("native",row.replace("\"picked\":140","\"picked\":141"),.Integration) is .None
+    assert summary("native",row.replace("\"passed\":140","\"passed\":139"),.Integration) is .None
+    assert summary("native",row.replace("native","vm"),.Integration) is .None
 }

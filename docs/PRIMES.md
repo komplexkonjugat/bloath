@@ -88,7 +88,7 @@ oath manifest selects 6 as the admission witness.
 
 The [restricted oath](../examples/primes/million.proof) changes
 only `D`. Index `n` needs a byte, so the byte sieve allocates 1,000,001
-cells. Blood 0.0.29's evaluator allows at most 1,048,576 elements in a
+cells. Blood 0.0.30's evaluator allows at most 1,048,576 elements in a
 fixed array repeat. One byte per integer through 10,000,000 would exceed
 that limit. `equiv` requires the same oath hash, including the domain.
 The byte sieve cannot substitute for either full-domain solver.

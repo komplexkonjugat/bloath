@@ -1,0 +1,63 @@
+name: Set up Blood
+description: Install the pinned Linux toolchain and reuse native objects, never verdicts.
+inputs:
+  profile:
+    description: Use dist for the two workflows that build the pure-Blood distribution.
+    default: ''
+  cache-build:
+    description: Restore and save native objects for verification jobs.
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    - name: Cache the Blood binary archive
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: ${{ runner.temp }}/blood-${{ env.BLOOD_VERSION }}-linux-x86_64.tar.gz
+        key: blood-${{ env.BLOOD_VERSION }}-linux-x86_64
+    - name: Verify and install Blood and native tools
+      id: tools
+      shell: bash
+      env:
+        PROFILE: ${{ inputs.profile || github.job }}
+        CACHE_BUILD: ${{ inputs.cache-build }}
+        PACKAGES: ${{ hashFiles('workspace.blood', 'integration/build.blood', 'integration/blood-*.patch', '**/package.blood') }}
+      run: |
+        cd "$RUNNER_TEMP"
+        archive="blood-$BLOOD_VERSION-linux-x86_64.tar.gz"
+        if [[ ! -f "$archive" ]]; then
+          curl --proto '=https' -fsSL --retry 3 --max-time 600 -o "$archive" \
+            "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/$archive"
+        fi
+        echo "634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab  $archive" | sha256sum -c -
+        mkdir blood-toolchain
+        tar -xzf "$archive" -C blood-toolchain
+        packages=(clang-21 lld-21 libclang-rt-21-dev)
+        if [[ $(dpkg-query -W -f='${db:Status-Status}\n' "${packages[@]}" 2>/dev/null | grep -Fxc installed) != "${#packages[@]}" ]]; then
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends "${packages[@]}"
+        fi
+        echo "$RUNNER_TEMP/blood-toolchain" >> "$GITHUB_PATH"
+        echo /usr/lib/llvm-21/bin >> "$GITHUB_PATH"
+        echo "BLOOD_CACHE_DIR=$RUNNER_TEMP/blood-cache" >> "$GITHUB_ENV"
+        if [[ "$CACHE_BUILD" == true ]]; then
+          echo "BLOOD_OBJ_CACHE=$RUNNER_TEMP/blood-objects" >> "$GITHUB_ENV"
+          echo "objects=blood-objects-linux-$RUNNER_ARCH-llvm21-$BLOOD_VERSION-$PROFILE-$PACKAGES" >> "$GITHUB_OUTPUT"
+        else
+          echo 'BLOOD_OBJ_CACHE=off' >> "$GITHUB_ENV"
+        fi
+    # prepare() checks the pinned source SHA-256 before extraction on every --dist.
+    - name: Cache the Blood source archive
+      if: inputs.profile == 'dist'
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: build/blood-${{ env.BLOOD_VERSION }}.tar.gz
+        key: blood-source-${{ env.BLOOD_VERSION }}-${{ hashFiles('integration/build.blood') }}
+    # Keep immutable caches separate so a test job can save its own objects.
+    - name: Cache Blood native objects
+      if: inputs.cache-build == 'true'
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: ${{ runner.temp }}/blood-objects
+        key: ${{ steps.tools.outputs.objects }}-${{ hashFiles('**/*.blood') }}
+        restore-keys: ${{ steps.tools.outputs.objects }}-

@@ -7,7 +7,7 @@ import OathKernel.Dependent.Graph
    lake build OathKernel Oath.BIR.KernelWire
    lake env lean -s65536 --run ../kernel/tests/Corpus.lean /path/to/bloath
 
-   Use a Blood 0.0.29 installation with its sealed store and bridge files.
+   Use a Blood 0.0.30 installation with its sealed store and bridge files.
    The installed frontend supplies only the linked obligation templates.
    Build the producer and consumer from this checkout in a temporary workspace.
    OKS1 carries the separate elaborated syntax to Lean, never a verdict.
@@ -113,7 +113,7 @@ private def build (dir db : System.FilePath) : IO Unit := do
   IO.FS.createDir (dir / "driver")
   IO.FS.createDir (dir / "bin")
   IO.FS.writeFile (dir / "workspace.blood") r#"
-Workspace { toolchain: "0.0.29", members: ["kernel","proof","proofcli","driver"] }
+Workspace { toolchain: "0.0.30", members: ["kernel","proof","proofcli","driver"] }
 "#
   IO.FS.writeFile (dir / "driver/package.blood") r#"
 Package {
@@ -158,8 +158,8 @@ private def check (dir : System.FilePath) (name : String) (linked : Bool) : IO U
   let some _ := Oath.BIR.KernelWire.expandStreams workCap rawOkp | throw (IO.userError s!"{name}: invalid compact streams")
   let x := (← bytes "pin",← bytes "payload")
   let d := (← bytes "d.pin",← bytes "d.payload")
-  let some r := Dependent.replay g workCap x.1 x.2 | throw (IO.userError s!"{name}: Lean refused")
-  let e := r.val
+  let some (_, e) := Oath.BIR.KernelWire.replayRaw workCap x.1 x.2 (some g)
+    | throw (IO.userError s!"{name}: Lean refused")
   let t := e.state.batch.ticks
   let count := d.1.length + d.2.length
   unless e.residual.isEmpty && (checkGraph (t-1) x.1 x.2).isNone &&
@@ -183,7 +183,7 @@ private def check (dir : System.FilePath) (name : String) (linked : Bool) : IO U
       throw (IO.userError s!"{name}: mutation mismatch")
     let renamed := g.modify 0 fun m =>
       {m with spec := m.spec.modify 0 fun decl => {decl with name := "changed"}}
-    if (Dependent.replay renamed workCap x.1 x.2).isSome then
+    if (Oath.BIR.KernelWire.replayRaw workCap x.1 x.2 (some renamed)).isSome then
       throw (IO.userError s!"{name}: accepted a different declaration")
   IO.println (name ++ " " ++ String.intercalate " " (values.map fun (k,n) => s!"{k}={n}"))
 

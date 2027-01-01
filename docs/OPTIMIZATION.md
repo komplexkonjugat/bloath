@@ -1,4 +1,4 @@
-# Pinned oaths and proof-directed optimization in Bloath 0.9.0
+# Pinned oaths and proof-directed optimization in Bloath 0.9.1
 
 Start with trial division, replace it with a bit-packed sieve, then
 remove both read bounds checks and a checked addition. The promise stays the same:
@@ -94,7 +94,7 @@ declare the package and the symbol callers will use:
 ```blood
 Package {
     name: "example"
-    toolchain: "0.0.29"
+    toolchain: "0.0.30"
     ffi: Ffi { symbols: ["prime_count_efficient"] }
 }
 ```
@@ -264,7 +264,7 @@ bloath build prime --target wasm32-unknown-unknown --release -o prime.wasm
 `prime/package.blood` declares FFI symbols and has no `entry`, so `build`
 selects `--cdylib` automatically. An explicit `--cdylib` or `--emit` takes
 precedence. Relative outputs go in the directory where you run the command.
-If a WebAssembly call traps, [discard the instance](https://github.com/anomalyco/blood/blob/v0.0.29/docs/guide/ffi.md#L63)
+If a WebAssembly call traps, [discard the instance](https://github.com/anomalyco/blood/blob/v0.0.30/docs/guide/ffi.md#L63)
 and create a fresh one before calling the export again.
 
 The [project verifier](../oath/build_check.blood) finds the locked entry
@@ -272,7 +272,7 @@ in the actual target closure. It rechecks the proof and entry guard,
 recovers each proposed change on the original program, then validates
 the entire edited BIR. The [emitter](../oath/build_emit.blood) matches
 the original LLVM definition and any inlining copies before replacing
-them. With ThinLTO, Blood 0.0.29 emits only the owning definition, so
+them. With ThinLTO, Blood 0.0.30 emits only the owning definition, so
 `0 attached copies updated` is expected. The build rechecks its inputs
 before publishing the new library.
 An invalid lock, a refused mandatory proof or a failed build leaves an
@@ -370,7 +370,7 @@ The [emitter](../oath/opt_emit.blood) uses Blood's `emit_fn_unit_in_shard`
 to render both definitions. It requires a unique exact match in the
 stock IR export and the source-located release shards. It replaces that
 definition, compiles fresh objects and links both libraries. The
-[compiler patch](../integration/blood-0.0.29.patch) still changes only
+[compiler patch](../integration/blood-0.0.30.patch) still changes only
 the driver entry point and recognition of `@oath`.
 
 **Measure before choosing a site.** Removing a bounds check can change
@@ -479,13 +479,13 @@ the [consumer pin and delivery](../lean/README.md#final-binary-replay)
 separately for each target. The pin must be reviewed independently of the
 delivery. A capture does not create an approved pin or the required proof.
 
-Default release archives (`bloath-0.9.0-...tar.gz`) are pure Blood and include
+Default release archives (`bloath-0.9.1-...tar.gz`) are pure Blood and include
 `bin/bloath-e2ev` beside `bin/bloath`, with no Lean dependency. `bloath-e2ev`
 has two distinct modes:
 
 - **Ground replay mode (`--native-ground|--wasm-ground`, invoked by
   `bloath --require-translation`):** covers single-argument unsigned word
-  `compose` entries on `toolchain: "0.0.29"` (LLVM route for single-block
+  `compose` entries on `toolchain: "0.0.30"` (LLVM route for single-block
   32-bit safety entries such as `xorshift_next` on x86-64 and `run_start` on
   Wasm32; structural route for `varint_len`, `ilog`, and `frame_samples`).
 - **Direct BIR-to-artifact mode (`bloath-e2ev wasm32|x86_64 SYMBOL SUBJECT.bir
@@ -500,11 +500,11 @@ has two distinct modes:
 `--require-translation` looks for sibling `bloath-e2ev`, then sibling
 `oath-replay`, then `bloath-e2ev` and `oath-replay` on `PATH`.
 For independent Lean checks, including multi-argument word entries,
-download `bloath-lean-0.9.0-...tar.gz` or run `lake build oath-replay`
+download `bloath-lean-0.9.1-...tar.gz` or run `lake build oath-replay`
 in `lean/`. Set `OATH_REPLAY` to the path of `oath-replay`. An empty or
 unusable override fails the check without falling back. Check the
 [supported profiles](SUPPORT.md#binary-checkers) before selecting Lean:
-the Blood 0.0.29 native trapping dispatcher is currently covered by
+the Blood 0.0.30 native trapping dispatcher is currently covered by
 direct validation in `bloath-e2ev`.
 
 With the paths below set to those inputs, run from the project directory:

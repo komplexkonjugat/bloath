@@ -1,7 +1,7 @@
 # Independent soundness proofs for `OathKernel`, BIR and final binaries
 
 This standalone project uses Lean 4.37.1 and its standard library. The
-[toolchain](lean-toolchain) and [CI archive](../.github/workflows/lean.yml)
+[toolchain](lean-toolchain) and [CI archive](../.github/workflows/verify.yml)
 are pinned. There are no package dependencies. The ordinary Bloath
 build, tests and verifier work without Lean. A required translation
 uses the compiled [final-binary Replay](#final-binary-replay) executable.
@@ -127,7 +127,7 @@ border=14fdb33a10deff660628ffda990b817cc9d8d3aa2ec368ea46e27198027c474b
   --platform "$host" --domain 0:1000000 --witness 5 --opt 0.0.10
 ```
 
-The [workflow](../.github/workflows/lean.yml) also checks the same
+The [workflow](../.github/workflows/verify.yml) also checks the same
 subtraction against a mathematical oath with `--bir` and `--spec-module 1`.
 The supported scalar layout is unary `i64 → i64`, with the domain and
 value at slots 202 and 203 and a witness at most 64. Both routes use
@@ -182,7 +182,7 @@ recomputed from the file. The result remains valid without the hint.
 the run was fresh or cached. To bind the files to a current checkout
 and install them together, use [a required build](../docs/OPTIMIZATION.md#require-a-checked-translation).
 
-On Blood 0.0.29, `--native-ground` covers supported infallible LLVM
+On Blood 0.0.30, `--native-ground` covers supported infallible LLVM
 cdylibs and the structural fallback. Lean does not yet validate the new
 thread-local storage layout and split dispatcher in trapping LLVM
 cdylibs. See [direct validation with `bloath-e2ev`](../docs/OFFLINE.md#check-a-delivered-binary).
@@ -261,7 +261,7 @@ imports, `oath-replay`, `oath-tests`, and `oath-inventory`, runs `Audit.lean`,
 rebuilds `Refusal.lean` under the memory gate, runs `oath-tests`, and optionally
 runs `External.lean` (`oath-inventory` + `nanoda_bin`) and the six-kernel comparator.
 
-The `0.9.0` Lean verification checks all imported `Oath` and `OathKernel`
+The `0.9.1` Lean verification checks all imported `Oath` and `OathKernel`
 declarations (including private lemmas and non-theorem `OathKernel` definitions,
 with `Classical.choice` exempted only on unreferenced compiler-generated internal
 `match_*.splitter` helpers unreachable from any root), plus the constructive

@@ -43,7 +43,7 @@ def freeze (s : Sample) : IO Key := do
   let bir ← faultBytes s!"{s.dir}/{s.name}"
   let pair : GroundGate.Pair := ⟨bir,bir,[]⟩
   let leaf : GroundGate.Leaf := ⟨bytes s.name,bytes "identity","example." ++ s.name,pair,pair⟩
-  return ⟨GroundGate.linux,contract,bytes "Blood 0.0.29",files,[s.name],[leaf]⟩
+  return ⟨GroundGate.linux,contract,bytes "Blood 0.0.30",files,[s.name],[leaf]⟩
 
 def consumer (keys : List Key) : Fallback.Consumer where
   source k := decide (k ∈ keys)

@@ -1,5 +1,14 @@
 namespace bootstrap
 
+test "CI installs the Linux archive pinned for both release and verification" provide { std.sys.SystemFs } {
+    let setup = std.sys.Fs.read_text(".github/actions/setup-blood/action.yml")?
+    assert setup.contains("echo \"$LINUX_X86_64_SHA256  $$archive\" | sha256sum -c -")
+    for name in ["release","verify"] {
+        let workflow = std.sys.Fs.read_text(".github/workflows/$name.yml")?
+        assert workflow.contains("BLOOD_VERSION: \"$RELEASE\"\n")
+    }
+}
+
 test "one canonical release version must agree with the package" {
     assert pinned_compiler("blood $RELEASE\n")
     assert pinned_compiler("blood $RELEASE (store vintage #e480e909)\n")

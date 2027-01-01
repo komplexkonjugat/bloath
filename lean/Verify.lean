@@ -10,6 +10,39 @@ private def run (cmd : String) (args : Array String)
   let status ← child.wait
   unless status == 0 do throw (IO.userError s!"{cmd} {args} exited {status}")
 
+-- Strip Lake's compound suffixes from the right: the module's own
+-- filename may contain dots. A bare .trace or .hash also names a module.
+private def moduleStem (file : String) : Option String := Id.run do
+  let base := ((file.dropSuffix ".hash").dropSuffix ".trace").toString
+  for ext in [".olean", ".olean.private", ".olean.server", ".ilean", ".ir", ".ir.sig",
+      ".c.o.export", ".c.o.noexport", ".c.o", ".bc.o", ".c", ".bc", ".o",
+      ".setup.json", ".irsetup.json"] do
+    if let some stem := base.dropSuffix? ext then return some stem.toString
+  return if base != file then some base else none
+
+-- A prefix cache hit can leave imports for deleted or renamed modules.
+-- Both Lake output trees mirror the source directories.
+private partial def pruneModules (dir src : System.FilePath) : IO Unit := do
+  for entry in ← dir.readDir do
+    match (← entry.path.symlinkMetadata).type with
+    | .dir => pruneModules entry.path (src / entry.fileName)
+    | .file =>
+      let some stem := moduleStem entry.fileName | continue
+      let source := src / s!"{stem}.lean"
+      let present := (← source.metadata.toBaseIO) matches .ok { type := .file, .. }
+      -- Only kernelUnit may supply Refusal for this run.
+      if !present || (src == "." && stem == "Refusal") then
+        IO.FS.removeFile entry.path
+    | _ => throw (IO.userError s!"unexpected cache entry: {entry.path}")
+
+private def pruneLake : IO Unit := do
+  let build := (← IO.currentDir) / ".lake/build"
+  for dir in [build / "lib/lean", build / "ir"] do
+    if ← dir.pathExists then
+      unless (← IO.FS.realPath dir) == dir do
+        throw (IO.userError s!"refusing to prune through a symlink: {dir}")
+      pruneModules dir "."
+
 -- Each reduction unit gets a fresh process. Lean's allocator cap is
 -- independent of the measured peak resident set (GNU time, in KiB).
 private def kernelUnit (name : String) (dir : Option String := none) : IO Unit :=
@@ -28,13 +61,13 @@ private def kernelUnit (name : String) (dir : Option String := none) : IO Unit :
 def main (args : List String) : IO Unit := do
   let opts := args.takeWhile (·.startsWith "--")
   let args := args.drop opts.length
-  unless opts.all (["--external","--comparator"].contains ·) && opts == opts.eraseDups &&
+  unless opts.all (["--keep-lake","--external","--comparator"].contains ·) && opts == opts.eraseDups &&
       args.length ≤ 2 && !(args.any (·.startsWith "-")) do
-    throw (IO.userError "usage: lean --run Verify.lean [--external] [--comparator] [PROOFS_DIR [BLOATH]]")
+    throw (IO.userError "usage: lean --run Verify.lean [--keep-lake] [--external] [--comparator] [PROOFS_DIR [BLOATH]]")
   unless Lean.versionString == "4.37.1" &&
       Lean.githash == "6be762c4573d467cf3159beda61a8e74cc269a36" do
     throw (IO.userError "use the pinned Lean 4.37.1 release")
-  run "lake" #["clean"]
+  if opts.contains "--keep-lake" then pruneLake else run "lake" #["clean"]
   run "lake" #["build","Oath","OathKernel","OathKernel.Dependent.Bridge","Oath.BIR.KernelWire","Oath.BIR.Counting",
     "Oath.BIR.Validate","Checks.Views","Checks.Multisite","Checks.Scalars","Checks.Arrays",
     "Checks.Storage","Checks.Aggregates","Checks.CallStack","Checks.Floats","Checks.Simd",
