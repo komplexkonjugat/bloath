@@ -57,35 +57,76 @@ priv fn Checker.publish(mut c: Checker, scope: Scope, result: Reference) -> Refe
     let (decl,proof) = c.d.close(step) ?? return closed
     if decl.claim != closed.claim { return closed }
     decl.identity = c.d.identity(scope.path)
-    closed.fact = c.s.proof.include(proof)
     c.exports.push(move decl)
     c.proofs.push(move proof)
     move closed
 }
 
-priv fn Checker.library(mut c: Checker, unit: u64) fails { Diagnostic } {
+// A frame has its own fact numbers. Only a referenced theorem is
+// included in the next frame, from its closed checked derivation.
+priv fn Checker.reset_frame(mut c: Checker) {
+    c.s = Search { ticks: c.s.ticks }
+}
+
+priv fn Checker.invalid(mut c: Checker, unit: u64, name: str, e: Diagnostic) -> Reference {
+    let scope = Scope { unit, path: "${c.lib.units[unit].name}/$name", ctx: c.d.add(.Top) }
+    let t = Task { name: "@type", at: e.at, need: name.clone(), claim: INVALID, error: .Some(e.clone()) }
+    c.record(scope,t,.None)
+}
+
+priv fn Checker.definition(mut c: Checker, unit: u64, def: Definition) fails { Diagnostic } {
+    let scope = c.scope(unit,def.name.text,def.params)?
+    let sort: Option<Sort> = if def.sort == "" { .None } else {
+        .Some(sort_of(def.sort) ?? fail type_error(def.name.at,"invalid definition result sort"))
+    }
+    let _ = c.lib.typed(unit,mut c.d,scope.env,def.body,sort)?
+}
+
+priv fn Checker.library(mut c: Checker, unit: u64) {
     // Validate transparent definitions even if no theorem refers to them.
     for i in 0..c.lib.units[unit].file.definitions.len() {
         let def = c.lib.units[unit].file.definitions[i].clone()
-        let scope = c.scope(unit,def.name.text,def.params)?
-        let sort: Option<Sort> = if def.sort == "" { .None } else {
-            .Some(sort_of(def.sort) ?? fail type_error(def.name.at,"invalid definition result sort"))
+        if (try c.definition(unit,def)) is .Err(e) {
+            let _ = c.invalid(unit,def.name.text,e)
         }
-        let _ = c.lib.typed(unit,mut c.d,scope.env,def.body,sort)?
     }
     for i in 0..c.lib.units[unit].file.lemmas.len() {
         let lemma = c.lib.units[unit].file.lemmas[i].clone()
-        let scope = c.scope(unit,lemma.name.text,lemma.params)?
+        c.reset_frame()
+        let scope = match try c.scope(unit,lemma.name.text,lemma.params) {
+            .Ok(s) => move s
+            .Err(e) => {
+                let closed = c.invalid(unit,lemma.name.text,e)
+                c.laws.push(Law { unit, index: i, closed, proof: .None })
+                continue
+            }
+        }
+        let invalid: Vec<Reference> = []
         for h in lemma.premises {
-            let v = c.lib.typed(unit,mut c.d,scope.env,h.value,.Some(.Bool))?
+            let v = match try c.lib.typed(unit,mut c.d,scope.env,h.value,.Some(.Bool)) {
+                .Ok(a) => move a
+                .Err(e) => {
+                    let t = Task { name: "@requires/${h.name.text}", at: h.name.at, claim: INVALID,
+                        need: c.lib.units[unit].file.describe(h.value), error: .Some(move e) }
+                    let r = c.record(scope,t,.None)
+                    r.name = h.name.text.clone()
+                    invalid.push(r.clone())
+                    scope.facts.push(move r)
+                    continue
+                }
+            }
             let claim = c.d.holds(v)
             let text = c.lib.units[unit].file.describe(h.value)
             c.extend(mut scope,h.name.text,text,claim)
         }
         let target = c.goal(scope,"finish",lemma.claim)
+        for r in invalid { target.dep(r) }
         let end = c.block(scope.clone(),lemma.body,move target)
+        let n = c.proofs.len()
         let closed = c.publish(scope,end)
-        c.laws.push(Law { unit, index: i, closed })
+        let proof: Option<u64> = if c.proofs.len() > n { .Some(n) } else { .None }
+        if invalid.len() > 0 { closed.claim = INVALID }
+        c.laws.push(Law { unit, index: i, closed, proof })
     }
 }
 
@@ -95,6 +136,7 @@ priv fn Checker.attachments(mut c: Checker, unit: u64) fails { Diagnostic } {
         fail problem(Position {},"role","attachments must cover exactly the consumer roles")
     }
     for i in 0..blocks {
+        c.reset_frame()
         let a = c.lib.units[unit].file.attachments[i].clone()
         let role = c.request.roles[i].clone()
         if a.role.text != role.name { fail problem(a.role.at,"role","unexpected attachment role or order") }
@@ -106,8 +148,11 @@ priv fn Checker.attachments(mut c: Checker, unit: u64) fails { Diagnostic } {
             let claim = c.d.holds(v)
             c.extend(mut scope,h.name,h.text,claim)
         }
-        let v = c.d.expression(scope.env,role.claim,.Some(.Bool))?
-        let target = c.task("finish",a.role.at,role.claim,v)
+        let target = match try c.d.expression(scope.env,role.claim,.Some(.Bool)) {
+            .Ok(v) => c.task("finish",a.role.at,role.claim,v)
+            .Err(e) => Task { name: "finish", at: a.role.at, need: role.claim.clone(),
+                              claim: INVALID, error: .Some(move e) }
+        }
         let end = c.block(scope.clone(),a.body,move target)
         let _ = c.publish(scope,end)
     }
@@ -158,6 +203,7 @@ pub fn check(source: Source, request: Request) -> Snapshot fails { Diagnostic } 
             fields.push(a.selector.within.clone() ?? "")
             fields.push(a.claim.clone())
             fields.push(a.term.clone())
+            fields.push(std.enc.hex_str(a.path.view_of()))
         }
         revision.push_u64_le(role.params.len())
         revision.push_u64_le(role.premises.len())
@@ -175,7 +221,7 @@ pub fn check(source: Source, request: Request) -> Snapshot fails { Diagnostic } 
     let out = Snapshot { name: source.name.clone(), revision: digest(revision.view_of()),
         focus: request.focus.clone(), format: request.format, attachment: request.roles.len() != 0 }
     let c = Checker { lib, request: request.clone(), out }
-    for i in 0..root+1 { c.library(i)? }
+    for i in 0..root+1 { c.library(i) }
     c.attachments(root)?
     if request.focus is .Some(id) && !c.out.goals.any(|g| g.id == id) {
         fail problem(Position {},"goal","unknown focus")

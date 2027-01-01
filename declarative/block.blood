@@ -1,6 +1,6 @@
 namespace oath.declarative
 
-priv fn Scope.save(mut s: Scope, mut t: Task) {
+priv fn Scope.save(s: Scope, mut t: Task) {
     if s.lookup(t.name) is .Some || binding(s.env,t.name) is .Some {
         t.error = .Some(problem(t.at,"name","duplicate local `${t.name}`"))
     }
@@ -35,11 +35,7 @@ priv fn Checker.calc_link(mut c: Checker, scope: Scope, name: str, x: u64, y: u6
     let f = c.lib.units[scope.unit].file
     let at = f.terms[y].head.at
     let need = "${f.describe(x)} == ${f.describe(y)}"
-    let result = try {
-        let a = c.lib.typed(scope.unit,mut c.d,scope.env,x)?
-        let b = c.lib.typed(scope.unit,mut c.d,scope.env,y,.Some(a.sort))?
-        c.d.compare("==",a,b,at)?
-    }
+    let result = try c.lib.link(scope.unit,mut c.d,scope.env,x,y)
     match result {
         .Ok(v) => c.task(name,at,need,v)
         .Err(e) => Task { name: name.clone(), at, need, claim: INVALID, start: c.s.ticks, error: .Some(move e) }
@@ -86,6 +82,7 @@ priv fn Checker.calc(mut c: Checker, scope: Scope, name: Token, first: u64, link
         x = link.value
     }
     let endpoint = c.calc_link(scope,name.text,first,x)
+    scope.save(mut endpoint)
     endpoint.at = name.at
     endpoint.via = "calc"
     for r in refs { endpoint.dep(r) }
@@ -98,6 +95,50 @@ priv struct Rewrite {
     pattern: u32
     equation: Reference
     reverse: u16
+}
+
+// Sharing a node in the DAG does not make its occurrences identical
+// source sites. Count paths up to two, or follow the consumer's path
+// and rebuild only that spine. The two plugs of Transport check both ends.
+priv fn Dag.occurrence(mut d: Dag, root: u32, from: u32, var: u32, path: Vec<u8>, at: Position)
+    -> u32 fails { Diagnostic }
+{
+    if path.len() == 0 {
+        let l = Layout {}
+        let _ = l.local(d,root) ?? fail limit(at)
+        let counts: Map<u32,u64> = Map.new()
+        for id in l.order {
+            if id == from { counts.insert(id,1); continue }
+            let n = d.nodes[id.to_u64()]
+            let k = arity(n.op)
+            let count = 0u64
+            if k >= 1 { count += counts.get_cloned(n.a) ?? 0 }
+            if k >= 2 { count += counts.get_cloned(n.b) ?? 0 }
+            if k >= 3 { count += counts.get_cloned(n.c) ?? 0 }
+            counts.insert(id,std.num.min(count,2))
+        }
+        let total = counts.get_cloned(root) ?? 0
+        if total == 0 { fail problem(at,"SiteUnmapped","selected value is absent from the claim") }
+        if total > 1 { fail problem(at,"SiteAmbiguous","multiple occurrences in the claim") }
+        return d.replace(root,from,var) ?? fail limit(at)
+    }
+    let parents: Vec<Node> = []
+    let here = root
+    for next in path {
+        let n = d.nodes[here.to_u64()]
+        if next >= arity(n.op) { fail problem(at,"SiteUnmapped","missing consumer occurrence") }
+        parents.push(n)
+        here = if next == 0 { n.a } else if next == 1 { n.b } else { n.c }
+    }
+    if here != from { fail problem(at,"SiteChanged","different value at the selected occurrence") }
+    here = var
+    for j in 0..path.len() {
+        let i = path.len()-1-j
+        let n = parents[i]
+        if path[i] == 0 { n.a = here } else if path[i] == 1 { n.b = here } else { n.c = here }
+        here = d.intern(n)
+    }
+    here
 }
 
 priv fn Checker.rewrite(mut c: Checker, scope: Scope, mut target: Task, reason: u64,
@@ -114,18 +155,25 @@ priv fn Checker.rewrite(mut c: Checker, scope: Scope, mut target: Task, reason: 
     let g = c.d.nodes.get_cloned(target.claim.to_u64()) ?? return .None
     let var = c.d.add(.Var(63))
     let pattern = INVALID
-    if site.side == "" && g.op == 9 {
-        if site.kind == "lhs" && g.a == from { pattern = c.d.add(.Equal(var,g.b)) }
-        if site.kind == "rhs" && g.b == from { pattern = c.d.add(.Equal(g.a,var)) }
-    } else if site.side != "" {
+    if site.side == "" {
+        let guarded = g.op == 10 && g.a == target.guard
+        let eq = if guarded { c.d.nodes[g.b.to_u64()] } else { g }
+        if eq.op == 9 {
+            if site.kind == "lhs" && eq.a == from { pattern = c.d.add(.Equal(var,eq.b)) }
+            if site.kind == "rhs" && eq.b == from { pattern = c.d.add(.Equal(eq.a,var)) }
+            if guarded && pattern != INVALID { pattern = c.d.add(.Both(g.a,pattern)) }
+        }
+    } else {
         let anchor = match try scope.anchor(site) {
             .Err(e) => { target.error = .Some(move e); return .None }
             .Ok(a) => move a
         }
         let term = if anchor.term == "" { site.quoted.text.clone() } else { anchor.term.clone() }
         if (try c.d.expression(scope.env,term)) is .Ok(v) && v.value == from {
-            pattern = c.d.replace(target.claim,from,var) ?? return .None
-            if pattern == target.claim { pattern = INVALID }
+            pattern = match try c.d.occurrence(target.claim,from,var,anchor.path,site.quoted.at) {
+                .Ok(p) => p
+                .Err(e) => { target.error = .Some(move e); return .None }
+            }
         }
     }
     if pattern == INVALID {

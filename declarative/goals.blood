@@ -3,7 +3,14 @@ namespace oath.declarative
 /// Consumer-owned declarations. Site selectors identify already resolved
 /// occurrences; the attachment cannot supply a role or change its claim.
 pub struct Requirement { pub name: str, pub text: str }
-pub struct Anchor { pub selector: Site, pub claim: str, pub term: str = "" }
+pub struct Anchor {
+    pub selector: Site
+    pub claim: str
+    pub term: str = ""
+    /// Optional zero-based child indices into the consumer's claim.
+    /// Without a path, rewriting requires a unique occurrence.
+    pub path: Vec<u8> = []
+}
 pub struct Role {
     pub name: str
     pub params: Vec<Parameter> = []
@@ -146,6 +153,7 @@ struct Task {
     at: Position
     need: str
     claim: u32
+    guard: u32 = INVALID
     via: str = ""
     start: u64 = 0
     deps: Vec<u64> = []
@@ -165,6 +173,7 @@ struct Law {
     unit: u64
     index: u64
     closed: Reference
+    proof: Option<u64>
 }
 
 struct Checker {
@@ -177,6 +186,7 @@ struct Checker {
     exports: Vec<Declaration> = []
     proofs: Vec<Derivation> = []
     charged: u64 = 0
+    cases: u64 = 0
 }
 
 fn Script.describe(f: Script, id: u64, depth: u64 = 0) -> str {
@@ -197,6 +207,7 @@ fn Script.describe(f: Script, id: u64, depth: u64 = 0) -> str {
 fn Checker.task(mut c: Checker, name: str, at: Position, need: str, value: Value) -> Task {
     let claim = c.d.holds(value)
     let t = Task { name: name.clone(), at, need: need.clone(), claim, start: c.s.ticks }
+    if claim != value.value { t.guard = value.defined }
     if claim == INVALID { t.error = .Some(type_error(at,"expected a proposition")) }
     else if c.d.vars[claim.to_u64()] == 0 && c.d.rels[claim.to_u64()] == 0 {
         t.observed = c.d.observe(value)
@@ -271,9 +282,16 @@ fn Checker.record(mut c: Checker, scope: Scope, t: Task, candidate: Option<u16>)
         via: t.via.clone(), search: c.s.ticks-std.num.max(t.start,c.charged), probes: t.observed.operations,
         given: scope.given.clone() }
     c.charged = c.s.ticks
+    let admissible = scope.hyps.len() == 0
     if g.probes > 0 {
-        g.probe_stop = if t.observed.exhausted { "budget" }
-            else if t.observed.holds is .Some { "miss" } else { "partial" }
+        if !admissible && c.d.vars[scope.ctx.to_u64()] == 0 {
+            let context = Value { sort: .Bool, value: scope.ctx, defined: c.d.add(.Top) }
+            let checked = c.d.observe(context,65536-g.probes)
+            g.probes += checked.operations
+            admissible = checked.holds == .Some(true)
+        }
+        g.probe_stop = if t.observed.exhausted || g.probes == 65536 { "budget" }
+            else if admissible && t.observed.holds == .Some(true) { "miss" } else { "partial" }
     }
     for b in scope.env { g.vars.push((b.name.clone(),b.data.sort.name())) }
     for i in t.deps {
@@ -288,7 +306,7 @@ fn Checker.record(mut c: Checker, scope: Scope, t: Task, candidate: Option<u16>)
         g.phase = match e.code {
             "E_TYPE" => "type"
             "method.limit" => "search"
-            "SiteMissing" | "SiteAmbiguous" | "SiteChanged" => "select"
+            "SiteMissing" | "SiteAmbiguous" | "SiteChanged" | "SiteUnmapped" => "select"
             _ => "elaborate"
         }
         g.code = e.code.clone()
@@ -296,10 +314,10 @@ fn Checker.record(mut c: Checker, scope: Scope, t: Task, candidate: Option<u16>)
     } else if g.blocked.len() != 0 {
         g.code = "dependency.open"
         g.detail = "required facts are open"
-    } else if scope.hyps.len() == 0 && t.observed.defined == .Some(false) {
+    } else if admissible && t.observed.defined == .Some(false) {
         g.code = "expression.undefined"
         g.phase = "probe"
-    } else if scope.hyps.len() == 0 && t.observed.holds == .Some(false) &&
+    } else if admissible && t.observed.holds == .Some(false) &&
               t.observed.lhs is .Some(lhs) && t.observed.rhs is .Some(rhs) {
         g.status = .Falsified
         g.phase = "probe"

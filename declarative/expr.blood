@@ -86,6 +86,12 @@ pub fn Dag.variable(mut d: Dag, name: str, sort: Sort, i: u16) -> Binding fails 
         data.bits.push(bit)
     } else if sort == .Nat {
         data.value = d.plus_nat(raw,z)
+    } else if sort == .Int {
+        let pos = d.add(.Left(raw))
+        let neg = d.add(.Right(raw))
+        let a = d.plus_nat(pos,z)
+        let b = d.plus_nat(neg,z)
+        data.value = d.add(.Fork(a,b))
     }
     Binding { name: name.clone(), data, variable: .Some(i) }
 }
@@ -162,9 +168,14 @@ priv fn Dag.logic(mut d: Dag, op: str, a: Value, b: Value) -> Value {
 }
 
 fn Dag.compare(mut d: Dag, op: str, a: Value, b: Value, at: Position) -> Value fails { Diagnostic } {
-    if a.sort != b.sort { fail type_error(at,"comparison requires matching sorts") }
     let sort = a.sort
+    if a.sort != b.sort {
+        if a.sort is .Word(x,false) && b.sort is .Word(y,false) {
+            sort = .Word(std.num.max(x,y),false)
+        } else { fail type_error(at,"comparison requires compatible sorts") }
+    }
     if sort == .Nat && (a.bits.len() == 0 || b.bits.len() == 0) { return d.natural(op,a,b,at)? }
+    if sort == .Int && (a.bits.len() == 0 || b.bits.len() == 0) { return d.integer(op,a,b,at)? }
     let sign = sort.signed()
     let defined = d.conjoin(a.defined,b.defined)
     let lhs = a.value
@@ -209,15 +220,23 @@ fn Dag.binary(mut d: Dag, op: str, a: Value, b: Value, at: Position) -> Value fa
     let wrapping = op is "+%" | "-%" | "*%"
     let shift = op is "<<" | ">>"
     if shift {
-        if !machine || b.sort != .Word(64,false) { fail bad }
+        if !machine { fail bad }
+        if b.sort != sort {
+            if !(sort is .Word(_,false)) || !(b.sort is .Word(_,false)) ||
+                b.bits.len() > a.bits.len() { fail bad }
+        }
     } else if sort != b.sort || (sort is .Bool | .Tree) { fail bad }
     if !machine && (wrapping || (op is "&" | "|" | "^")) { fail bad }
     if a.bits.len() == 0 || b.bits.len() == 0 {
         if sort == .Nat { return d.natural(op,a,b,at)? }
+        if sort == .Int { return d.integer(op,a,b,at)? }
         fail limit(at)
     }
     let n = if shift { a.bits.len() } else { std.num.max(a.bits.len(),b.bits.len()) }
     if !machine && (op is "+" | "-") { n += 1 }
+    // The exact quotient of the most negative signed word and -1
+    // needs one extra bit after lifting. Only machine division traps.
+    if sort == .Int && op == "/" { n += 1 }
     if !machine && op == "*" { n = a.bits.len()+b.bits.len() }
     if n > 128 { fail limit(at) }
     let x = d.extend(a.bits,n,sign)

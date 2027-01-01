@@ -73,11 +73,7 @@ fn Dag.natural(mut d: Dag, op: str, a: Value, b: Value, at: Position) -> Value f
             defined = d.conjoin(defined,safe)
             d.minus_nat(x,y)
         }
-        "*" => {
-            let prev = d.previous()
-            let step = d.plus_nat(y,prev)
-            d.add(.Fold(x,nil,step,62))
-        }
+        "*" => d.times_nat(x,y)
         "/" | "%" => {
             let zero = d.add(.Equal(y,nil))
             let nonzero = d.neg(zero)
@@ -119,4 +115,67 @@ fn Dag.power_nat(mut d: Dag, op: str, args: Vec<Value>) -> Value {
         defined = d.conjoin(defined,args[1].defined)
     }
     Value { sort: .Nat, value, defined }
+}
+
+// An unbounded integer is a difference of two natural spines. No
+// uniqueness assumption: equality and order always cross-add.
+fn Dag.difference(mut d: Dag, x: Value) -> u32 {
+    if x.bits.len() == 0 { return x.value }
+    let nil = d.add(.Nil)
+    let sign = x.bits[x.bits.len()-1]
+    let magnitude = d.magnitude(x.bits,true)
+    let abs = d.spine(Value { sort: .Nat, value: x.value, bits: magnitude, defined: x.defined })
+    let pos = d.mux(sign,abs,nil)
+    let neg = d.mux(sign,nil,abs)
+    d.add(.Fork(pos,neg))
+}
+
+priv fn Dag.times_nat(mut d: Dag, a: u32, b: u32) -> u32 {
+    let nil = d.add(.Nil)
+    let prev = d.previous()
+    let step = d.plus_nat(b,prev)
+    d.add(.Fold(a,nil,step,62))
+}
+
+fn Dag.integer(mut d: Dag, op: str, a: Value, b: Value, at: Position) -> Value fails { Diagnostic } {
+    let l = d.difference(a)
+    let r = d.difference(b)
+    let x = d.add(.Left(l))
+    let y = d.add(.Right(l))
+    let u = d.add(.Left(r))
+    let v = d.add(.Right(r))
+    let defined = d.conjoin(a.defined,b.defined)
+    let pos = INVALID
+    let neg = INVALID
+    if op is "+" | "-" {
+        pos = d.plus_nat(x,if op == "+" { u } else { v })
+        neg = d.plus_nat(y,if op == "+" { v } else { u })
+    } else if op == "*" {
+        let xu = d.times_nat(x,u)
+        let yv = d.times_nat(y,v)
+        let xv = d.times_nat(x,v)
+        let yu = d.times_nat(y,u)
+        pos = d.plus_nat(xu,yv)
+        neg = d.plus_nat(xv,yu)
+    } else if op is "/" | "%" {
+        let nil = d.add(.Nil)
+        let px = d.minus_nat(x,y)
+        let nx = d.minus_nat(y,x)
+        let pu = d.minus_nat(u,v)
+        let nu = d.minus_nat(v,u)
+        let dividend = d.plus_nat(px,nx)
+        let divisor = d.plus_nat(pu,nu)
+        let zero = d.add(.Equal(divisor,nil))
+        let nz = d.neg(zero)
+        defined = d.conjoin(defined,nz)
+        let absolute = d.div_nat(dividend,divisor,op == "%")
+        let sign = if op == "%" { nx } else { d.xor_bit(nx,nu) }
+        pos = d.mux(sign,absolute,nil)
+        neg = d.mux(sign,nil,absolute)
+    } else {
+        let lhs = Value { sort: .Nat, value: d.plus_nat(x,v), defined: a.defined }
+        let rhs = Value { sort: .Nat, value: d.plus_nat(u,y), defined: b.defined }
+        return d.natural(op,lhs,rhs,at)?
+    }
+    Value { sort: .Int, value: d.add(.Fork(pos,neg)), defined }
 }

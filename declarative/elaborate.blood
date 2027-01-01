@@ -6,8 +6,7 @@ fn Dag.fresh_slot(d: Dag, env: Vec<Binding>) -> Option<u16> {
         if b.variable is .Some(i) { used |= 1u64 << i.to_u64() }
         used |= d.vars[b.data.value.to_u64()] | d.vars[b.data.defined.to_u64()]
     }
-    for i in 0..62 { if ((used >> i) & 1) == 0 { return .Some(i.to_u16()) } }
-    .None
+    free_slot(used)
 }
 
 priv fn Dag.math_call(mut d: Dag, name: str, args: Vec<Value>, at: Position) -> Value fails { Diagnostic } {
@@ -87,6 +86,53 @@ priv fn Dag.builtin(mut d: Dag, op: str, args: Vec<Value>, at: Position) -> Valu
 @derive(Copy)
 priv struct Typing { fuel: u64 = MAX_TOKENS, depth: u64 = 0 }
 
+// Only an unsuffixed numeric expression takes its type from a peer.
+// An explicitly typed operand keeps its original width and safety guards.
+priv fn Script.bare(f: Script, id: u64, depth: u64 = 0) -> bool fails { Diagnostic } {
+    let node = f.terms[id]
+    if depth >= MAX_DEPTH { fail limit(node.head.at) }
+    if node.call { return false }
+    if std.text.is_ascii_digit(node.head.text.byte(0)) {
+        let (_,suffix) = numeral(node.head)?
+        return suffix is .None
+    }
+    if !(node.head.text is "+" | "-" | "*" | "/" | "%" | "~" | "&" | "|" | "^" | "<<" | ">>") {
+        return false
+    }
+    for arg in node.args { if !f.bare(arg,depth+1)? { return false } }
+    true
+}
+
+priv fn Typing.infix(mut t: Typing, lib: Library, unit: u64, mut d: Dag, env: Vec<Binding>,
+                     node: Term, expected: Option<Sort>) -> Value fails { Diagnostic } {
+    let f = lib.units[unit].file
+    let op = node.head.text
+    let x = node.args[0]
+    let y = node.args[1]
+    let cmp = op is "==" | "!=" | "<" | ">" | "<=" | ">="
+    let shift = op is "<<" | ">>"
+    let hint: Option<Sort> = if cmp { .None } else { expected }
+    if op is "&&" | "||" { hint = .Some(.Bool) }
+    if !shift && hint is .None && f.bare(x)? && (!f.bare(y)? || f.terms[x].head.text != "-") {
+        let b = t.read(lib,unit,mut d,env,y,.None)?
+        let a = t.read(lib,unit,mut d,env,x,.Some(b.sort))?
+        return d.binary(op,a,b,node.head.at)?
+    }
+    let a = t.read(lib,unit,mut d,env,x,hint)?
+    let rhs: Option<Sort> = if (cmp || shift) && !f.bare(y)? { .None } else { .Some(a.sort) }
+    let b = t.read(lib,unit,mut d,env,y,rhs)?
+    d.binary(op,a,b,node.head.at)?
+}
+
+fn Library.link(lib: Library, unit: u64, mut d: Dag, env: Vec<Binding>, x: u64, y: u64)
+    -> Value fails { Diagnostic }
+{
+    let right = lib.units[unit].file.terms[y]
+    let node = Term { head: Token { at: right.head.at, text: "==" }, args: [x,y], end: right.end }
+    let t = Typing {}
+    t.infix(lib,unit,mut d,env,node,.Some(.Bool))?
+}
+
 priv fn Typing.read(mut t: Typing, lib: Library, unit: u64, mut d: Dag, env: Vec<Binding>,
                     id: u64, expected: Option<Sort>) -> Value fails { Diagnostic } {
     let node = lib.units[unit].file.terms[id]
@@ -130,23 +176,19 @@ priv fn Typing.lower(mut t: Typing, lib: Library, unit: u64, mut d: Dag, env: Ve
         }
     }
     if !node.call && args.len() == 2 {
-        let cmp = op is "==" | "!=" | "<" | ">" | "<=" | ">="
-        let shift = op is "<<" | ">>"
-        let hint: Option<Sort> = if cmp { .None } else { expected }
-        if op is "&&" | "||" { hint = .Some(.Bool) }
-        let first = f.terms[args[0]]
-        if !shift && hint is .None && std.text.is_ascii_digit(first.head.text.byte(0)) {
-            let (_,suffix) = numeral(first.head)?
-            if suffix is .None {
-                let b = t.read(lib,unit,mut d,env,args[1],.None)?
-                let a = t.read(lib,unit,mut d,env,args[0],.Some(b.sort))?
-                return d.binary(op,a,b,at)?
-            }
+        return t.infix(lib,unit,mut d,env,node,expected)?
+    }
+    if node.call && word_method(op) is .Some(operator) {
+        let unary = op.ends_with("_neg")
+        if args.len() != (if unary { 1u64 } else { 2u64 }) { fail bad }
+        let a = t.read(lib,unit,mut d,env,args[0],expected)?
+        if !(a.sort is .Word) { fail bad }
+        if unary {
+            let zero = d.literal(0,a.sort,false,at)?
+            return d.binary(operator,zero,a,at)?
         }
-        let a = t.read(lib,unit,mut d,env,args[0],hint)?
-        let rhs: Sort = if shift { .Word(64,false) } else { a.sort }
-        let b = t.read(lib,unit,mut d,env,args[1],.Some(rhs))?
-        return d.binary(op,a,b,at)?
+        let b = t.read(lib,unit,mut d,env,args[1],.Some(a.sort))?
+        return d.binary(operator,a,b,at)?
     }
     if op is "exists" | "fold" {
         let n = if op == "fold" { 2u64 } else { 0u64 }
@@ -160,8 +202,10 @@ priv fn Typing.lower(mut t: Typing, lib: Library, unit: u64, mut d: Dag, env: Ve
         let sort = if op == "fold" { Sort.Tree } else { Sort.Bool }
         let body = t.read(lib,unit,mut d,inner,args[n+1],.Some(sort))?
         if op == "exists" {
-            let claim = d.holds(body)
-            return Value { sort, value: d.add(.Exists(claim,slot)), defined: top }
+            // A witness suffices for truth. Definedness belongs outside
+            // the quantifier and cannot disappear under negation.
+            let defined = if body.defined == top { top } else { d.add(.All(body.defined,slot)) }
+            return Value { sort, value: d.add(.Exists(body.value,slot)), defined }
         }
         if body.defined != top { fail bad }
         let input = t.read(lib,unit,mut d,env,args[0],.Some(.Tree))?

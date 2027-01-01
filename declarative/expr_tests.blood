@@ -15,7 +15,8 @@ test "utilization machine safety precedes lifts, negation and short circuit" {
     assert d.observe(guard).defined == .Some(true) && d.observe(guard).holds == .Some(true)
     let and = d.expression(env,"false && x / 0 == 0")?
     assert d.observe(and).defined == .Some(true) && d.observe(and).holds == .Some(false)
-    for bad in ["nat(x) + x","x + math.capacity(8)","int(x)","x == 256","x == 1i8"] {
+    for bad in ["nat(x) + x","x + math.capacity(8)","int(x)","x == 256","x == 1i8",
+                "x >> 1u64","x + 1u16","1i16 < 2i32","nat(x).checked_add(1)"] {
         assert (try d.expression(env,bad)) is .Err(Diagnostic { code: "E_TYPE" })
     }
     assert (try d.expression(env,"64 <= math.pow2(64)")) is .Err(Diagnostic { code: "method.limit" })
@@ -24,12 +25,15 @@ test "utilization machine safety precedes lifts, negation and short circuit" {
 test "utilization scaled quotient preserves signedness, checked multiplication and wrapping" {
     let d = Dag.new()
     for source in ["2u8 * 100 / 4 == 50","255u8.wrapping_add(1) == 0","-7i8 / 2 == -3",
-                   "int(-1i16) < 0","nat(255u8) + 1 == math.pow2(8)",
-                   "math.narrow(8,257) == 1","math.capacity(32) == 4294967295"] {
+                   "int(-1i16) < 0","int(-128i8) / int(-1i8) == 128","nat(255u8) + 1 == math.pow2(8)",
+                   "math.narrow(8,257) == 1","math.capacity(32) == 4294967295",
+                   "2u8 < 256u16","4u64 >> 1u8 == 2","-4i8 >> 1 == -2",
+                   "2u8.checked_mul(100).checked_div(4) == 50","1u8.wrapping_neg() == 255"] {
         let x = d.expression([],source)?
         assert d.observe(x).holds == .Some(true)
     }
-    for source in ["3u8 * 100 == 44","127i8 + 1 == -128","-128i8 / -1 == -128"] {
+    for source in ["3u8 * 100 == 44","127i8 + 1 == -128","-128i8 / -1 == -128",
+                   "4u8 >> 8 == 4","1u8.checked_neg() == 255"] {
         let x = d.expression([],source)?
         assert d.observe(x).defined == .Some(false)
     }

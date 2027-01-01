@@ -5,19 +5,24 @@ namespace oath.declarative
 priv fn Checker.cover(mut c: Checker, scope: Scope, domain: u32) -> Option<u16> {
     if c.s.solve(mut c.d,scope.ctx,domain) is .Some(i) { return .Some(i) }
     let top = c.d.add(.Top)
-    if scope.ctx != top { return .None }
+    let law = if scope.ctx == top { domain } else { c.d.add(.Implies(scope.ctx,domain)) }
     let y = c.d.add(.Var(62))
     let nil = c.d.add(.Nil)
     for v in scope.vars {
         let x = c.d.add(.Var(v))
         let pair = c.d.add(.Fork(x,y))
-        let base = c.d.replace(domain,x,nil) ?? return .None
-        let right = c.d.replace(domain,x,y) ?? return .None
-        let step = c.d.replace(domain,x,pair) ?? return .None
-        let hyps = c.d.add(.Both(domain,right))
+        let base = c.d.replace(law,x,nil) ?? return .None
+        let right = c.d.replace(law,x,y) ?? return .None
+        let step = c.d.replace(law,x,pair) ?? return .None
+        let hyps = c.d.add(.Both(law,right))
         let p = c.s.solve(mut c.d,top,base) ?? continue
         let q = c.s.solve(mut c.d,hyps,step) ?? continue
-        return .Some(c.s.fact(top,domain,.Induct(p,q,nil,pair)))
+        let result = c.s.fact(top,law,.Induct(p,q,nil,pair))
+        if scope.ctx == top { return .Some(result) }
+        let truth = c.s.fact(scope.ctx,top,.Truth)
+        let imp = c.s.fact(scope.ctx,law,.Cut(truth,result))
+        let id = c.s.fact(scope.ctx,scope.ctx,.Identity)
+        return .Some(c.s.fact(scope.ctx,domain,.Apply(imp,id)))
     }
     .None
 }
@@ -67,10 +72,12 @@ fn Checker.enumerate(mut c: Checker, scope: Scope, mut t: Task, name: Token, lo:
                      reason: u64) -> Option<u16> {
     t.via = "enumerate"
     let b = binding(scope.env,name.text) ?? return t.reject("name","unknown enumeration binder")
+    if !(b.data.sort is .Word | .Nat | .Int) { return t.reject("E_TYPE","expected an integer index") }
     let first = c.bound(scope,lo) ?? return t.reject("E_TYPE","expected a natural lower bound")
     let last = c.bound(scope,hi) ?? return t.reject("E_TYPE","expected a natural upper bound")
-    if first > last || last-first >= 8192 { return t.reject("method.limit","invalid enumeration range") }
+    if first > last || last-first >= 8192-c.cases { return t.reject("method.limit","enumeration bound exceeded") }
     t.cases = last-first+1
+    c.cases += t.cases
     t.fields = [("key",name.text.clone()),("lo","$first"),("hi","$last"),("key_count","${t.cases}")]
     let domain = INVALID
     let cases: Option<u16> = .None
@@ -117,18 +124,8 @@ fn Checker.induct(mut c: Checker, scope: Scope, mut t: Task, name: Token, lhs: T
     let v = arg.variable ?? return .None
     // The second induction variable passes through the formula's
     // binders in three checked substitutions. Avoid capture there too.
-    let used = 0u64
-    for i in scope.vars { used |= 1u64 << i.to_u64() }
-    let layout = Layout {}
-    let _ = layout.local(c.d,t.claim) ?? return .None
-    let _ = layout.local(c.d,scope.ctx) ?? return .None
-    for row in layout.rows {
-        if row.op == 6 { used |= 1u64 << row.d.to_u64() }
-        if row.op is 13 | 14 { used |= 1u64 << row.b.to_u64() }
-    }
-    let w = for i in 0..62 {
-        if ((used >> i) & 1) == 0 { break i.to_u16() }
-    } else { return .None }
+    let used = c.d.used_slots(scope,t.claim) ?? return .None
+    let w = free_slot(used) ?? return .None
     let x = c.d.add(.Var(v))
     let y = c.d.add(.Var(w))
     let pair = c.d.add(.Fork(x,y))

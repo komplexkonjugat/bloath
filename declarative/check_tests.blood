@@ -39,7 +39,10 @@ test "conditional busy projection exports a universally closed implication and r
     let safe = sample("lemma busy_bound(w: Nat, busy: Nat)
         requires fits: busy * 100 <= math.capacity(w);
         ensures busy * 100 <= math.capacity(w);
-        { have bound: busy * 100 <= math.capacity(w) by fits; finish by bound; }")
+        { have bound: busy * 100 <= math.capacity(w) by fits; finish by bound; }
+        lemma elapsed(start: Int, end: Int)
+        requires later: end - start >= int(0i8);
+        ensures end - start >= int(0i8); { finish by later; }")
     assert check(safe,r)?.verdict is .Proved
 }
 
@@ -79,6 +82,13 @@ test "strict utilization checks unused facts and emits identical minimal artifac
         assert plain.verdict == extra.verdict
         let open = check(sample("$head have spare: 2u8 <= 4 by ?; $tail"),r)?
         assert open.verdict == .Unknown && open.goals[0].status == .Hole && open.goals[1].status == .Proved
+        let bad = check(sample("$head
+            have busy: 2u8 == 2 by refl;
+            have elapsed: 4u8 == 4 by refl;
+            have spare: 2u8 == 2 by trans using [busy,elapsed];
+            $tail"),r)?
+        assert bad.verdict == .Unknown && bad.goals[2].code == "kernel.refused"
+        assert bad.goals[2].certificate is .None && bad.goals[3].status == .Proved
     }
 }
 
@@ -94,4 +104,40 @@ test "utilization diagnostics keep arithmetic limits separate from closed contra
     assert g[0].status == .Unproved && g[0].code == "method.limit" && g[0].witness is .None
     assert g[1].status == .Falsified && g[1].witness is .Some(.ClosedExpression { lhs: "50", rhs: "51" })
     assert g[2].status == .Unproved && g[2].code == "E_TYPE" && g[3].status == .Proved
+}
+
+test "utilization type errors and speculative matches do not poison independent obligations" {
+    let report = check(sample("let bad = nat(1u8) + 1u8;
+        lemma invalid() requires bound: nat(2u8) <= 4u8; ensures 2u8 <= 4; {
+            have scaled: 2u8 * 100 / 4 == 50 by compute;
+            finish by word;
+        }
+        lemma percentage() ensures 2u8 * 100 / 4 == 50; {
+            have pending: 2u8 * 100 / 4 == 50 by ?missing;
+            have independent: 2u8 * 100 / 4 == 50 by auto;
+            finish by exact using [pending,independent];
+        }"),utilization())?
+    let g = report.goals
+    assert report.verdict == .Unknown && g.len() == 7
+    assert g[0].code == "E_TYPE" && g[1].code == "E_TYPE"
+    assert g[2].status == .Proved && g[3].blocked == [g[1].id.clone()]
+    assert g[4].status == .Hole && g[5].status == .Proved && g[5].deps.len() == 0
+    assert g[6].status == .Proved && g[6].deps == [g[5].id.clone()]
+}
+
+test "utilization requires defined division before assertion, negation, quantification or lifting" {
+    let report = check(sample("lemma percent() ensures 2u8 * 100 / 4 == 50; {
+        have undefined: !(2u8 / 0 == 0) by word;
+        have lifted: nat(255u8 + 1) == 0 by word;
+        have guarded: !(false && 2u8 / 0 == 0) by word;
+        have quant: !exists(p,2u8 / 0 == 0) by logic;
+        have exact_sum: nat(255u8) + 1 == 256 by word;
+        have quotient: int(-128i8) / int(-1i8) == 128 by word;
+        finish by word;
+    }"),utilization())?
+    let g = report.goals
+    assert report.verdict == .Unknown && g.len() == 7
+    assert g[0].code == "expression.undefined" && g[1].code == "expression.undefined"
+    assert g[2].status == .Proved && g[3].status == .Unproved
+    assert g[4].status == .Proved && g[5].status == .Proved && g[6].status == .Proved
 }

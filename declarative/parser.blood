@@ -37,13 +37,25 @@ priv fn Parser.fresh(mut p: Parser, mut names: Set<str>) -> Token fails { Diagno
 priv fn Parser.reference(mut p: Parser) -> Token fails { Diagnostic } {
     let name = p.id()?
     while p.sees(".") {
-        if p.tokens[p.i+1].text is "wrapping_add" | "wrapping_sub" | "wrapping_mul" |
-            "checked_add" | "checked_sub" | "checked_mul" { break }
+        if word_method(p.tokens[p.i+1].text) is .Some { break }
         p.i += 1
         let next = p.id()?
         name.text = "${name.text}.${next.text}"
     }
     name
+}
+fn word_method(name: str) -> Option<str> {
+    match name {
+        "wrapping_add" => .Some("+%")
+        "wrapping_sub" | "wrapping_neg" => .Some("-%")
+        "wrapping_mul" => .Some("*%")
+        "checked_add" => .Some("+")
+        "checked_sub" | "checked_neg" => .Some("-")
+        "checked_mul" => .Some("*")
+        "checked_div" => .Some("/")
+        "checked_rem" => .Some("%")
+        _ => .None
+    }
 }
 priv fn Parser.header(mut p: Parser) -> Token fails { Diagnostic } {
     let name = p.id()?
@@ -103,19 +115,12 @@ priv fn Parser.expression(mut p: Parser, level: u64 = 1) -> u64 fails { Diagnost
     }
     while p.eat(".") {
         let method = p.id()?
-        method.text = match method.text {
-            "wrapping_add" => "+%"
-            "wrapping_sub" => "-%"
-            "wrapping_mul" => "*%"
-            "checked_add" => "+"
-            "checked_sub" => "-"
-            "checked_mul" => "*"
-            _ => fail problem(method.at,"syntax","unsupported expression method")
-        }
+        if word_method(method.text) is .None { fail problem(method.at,"syntax","unsupported expression method") }
         p.expect("(")?
-        let right = p.expression()?
+        let args: Vec<u64> = [left]
+        if !method.text.ends_with("_neg") { args.push(p.expression()?) }
         p.expect(")")?
-        left = p.term(move method,[left,right],false)
+        left = p.term(move method,move args,true)
     }
     while precedence(p.tokens[p.i].text) >= level {
         let op = p.tokens[p.i].clone()

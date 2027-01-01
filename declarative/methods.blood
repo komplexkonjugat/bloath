@@ -9,8 +9,15 @@ fn Checker.subgoal(mut c: Checker, scope: Scope, mut t: Task, reason: u64) -> Re
     // A previous sibling may have normalized a subterm in another order.
     // Only named proof dependencies may affect this goal's row sequence.
     c.s.normal = Map.new()
-    let fact: Option<u16> = if t.error is .None { c.reason(scope,mut t,reason) } else { .None }
-    c.record(scope,t,fact)
+    let start = c.s.proof.facts.len()
+    let nested = c.lib.units[scope.unit].file.reasons[reason] is .Block
+    let fact: Option<u16> = if t.error is .None || nested { c.reason(scope,mut t,reason) } else { .None }
+    let r = c.record(scope,t,fact)
+    if r.fact is .None {
+        c.s.proof.facts.truncate(start)
+        c.s.normal = Map.new()
+    }
+    move r
 }
 
 fn Checker.reason(mut c: Checker, scope: Scope, mut t: Task, id: u64) -> Option<u16> {
@@ -23,14 +30,17 @@ fn Checker.reason(mut c: Checker, scope: Scope, mut t: Task, id: u64) -> Option<
             t.via = "block"
             let child = scope.clone()
             child.path = "${scope.path}/${t.name}"
-            let target = Task { name: "finish", at: t.at, claim: t.claim, need: t.need.clone() }
+            let target = Task { name: "finish", at: t.at, claim: t.claim, need: t.need.clone(),
+                                error: t.error.clone() }
             let q = c.block(move child,body,move target)
             t.dep(q)
             q.fact
         }
         .Witness(term,inner) => {
             t.via = "witness"
-            let goal = c.d.nodes.get_cloned(t.claim.to_u64()) ?? return .None
+            let root = c.d.nodes.get_cloned(t.claim.to_u64()) ?? return .None
+            let exists = if root.op == 10 { root.b } else { t.claim }
+            let goal = c.d.nodes[exists.to_u64()]
             if goal.op != 14 { return t.reject("E_TYPE","expected an existential claim") }
             let arg = match try c.lib.typed(scope.unit,mut c.d,scope.env,term,.Some(.Tree)) {
                 .Ok(a) => move a
@@ -44,7 +54,10 @@ fn Checker.reason(mut c: Checker, scope: Scope, mut t: Task, id: u64) -> Option<
             let q = c.subgoal(scope,mut sub,inner)
             t.dep(q)
             let i = q.fact ?? return .None
-            .Some(c.s.fact(scope.ctx,t.claim,.Witness(i,arg.value)))
+            let witness = c.s.fact(scope.ctx,exists,.Witness(i,arg.value))
+            if root.op != 10 { return .Some(witness) }
+            let safe = c.s.solve(mut c.d,scope.ctx,root.a) ?? return .None
+            .Some(c.s.fact(scope.ctx,t.claim,.Join(safe,witness)))
         }
     }
 }
@@ -62,8 +75,13 @@ priv fn Checker.method_name(c: Checker, scope: Scope, m: Method) -> Option<str> 
 }
 
 priv fn Checker.pick(mut c: Checker, scope: Scope, mut t: Task, facts: Vec<Reference>) -> Option<u16> {
+    let open: Option<Reference> = .None
     for r in facts {
         if r.claim != t.claim { continue }
+        if r.fact is .None {
+            if open is .None { open = .Some(r.clone()) }
+            continue
+        }
         t.dep(r)
         return r.fact
     }
@@ -71,12 +89,29 @@ priv fn Checker.pick(mut c: Checker, scope: Scope, mut t: Task, facts: Vec<Refer
         let eq = c.d.nodes.get_cloned(r.claim.to_u64()) ?? continue
         let g = c.d.nodes.get_cloned(t.claim.to_u64()) ?? continue
         if eq.op == 9 && g.op == 9 && eq.a == g.b && eq.b == g.a {
+            if r.fact is .None {
+                if open is .None { open = .Some(r.clone()) }
+                continue
+            }
             t.dep(r)
             let i = r.fact ?? return .None
             return .Some(c.s.fact(scope.ctx,t.claim,.Symmetry(i)))
         }
     }
+    if open is .Some(r) { t.dep(r) }
     .None
+}
+
+// An open statement may suggest a proof dependency, but if search
+// closes the sequent independently it is not part of the proof.
+priv fn Checker.resolve_fact(mut c: Checker, scope: Scope, mut t: Task, facts: Vec<Reference>,
+                             exact: bool) -> Option<u16> {
+    let n = t.deps.len()
+    if c.pick(scope,mut t,facts) is .Some(i) { return .Some(i) }
+    if exact { return .None }
+    let solved = c.s.solve(mut c.d,scope.ctx,t.claim) ?? return .None
+    t.deps.truncate(n)
+    .Some(solved)
 }
 
 fn Checker.apply(mut c: Checker, scope: Scope, mut t: Task, m: Method) -> Option<u16> {
@@ -90,7 +125,6 @@ fn Checker.apply(mut c: Checker, scope: Scope, mut t: Task, m: Method) -> Option
         for label in names {
             let r = scope.lookup(label.text) ?? return t.reject("name","unknown fact `${label.text}`")
             t.inputs.push(label.text.clone())
-            t.dep(r)
             selected.push(move r)
         }
     }
@@ -116,10 +150,12 @@ fn Checker.apply(mut c: Checker, scope: Scope, mut t: Task, m: Method) -> Option
         if g.op == 9 && g.a == g.b { return .Some(c.s.fact(scope.ctx,t.claim,.Refl)) }
         if g.op != 10 { return .None }
         let eq = c.d.nodes[g.b.to_u64()]
-        if eq.op != 9 || eq.a != eq.b { return .None }
+        if eq.a != eq.b || (eq.op != 9 && !(g.a == g.b && eq.op == 12)) { return .None }
         return c.s.solve(mut c.d,scope.ctx,t.claim)
     }
     if name == "trans" && selected.len() == 2 {
+        t.dep(selected[0])
+        t.dep(selected[1])
         let a = selected[0].fact ?? return .None
         let b = selected[1].fact ?? return .None
         return .Some(c.s.fact(scope.ctx,t.claim,.Transitive(a,b)))
@@ -128,37 +164,56 @@ fn Checker.apply(mut c: Checker, scope: Scope, mut t: Task, m: Method) -> Option
          "decide" | "logic" | "simp" | "normalize" | "obvious" | "symm") {
         return t.reject("method.unknown","unknown method `$name`")
     }
-    if m.using is .Some {
-        if c.pick(scope,mut t,selected) is .Some(i) { return .Some(i) }
-    } else if name is "assumption" | "exact" | "symm" | "auto" {
-        if c.pick(scope,mut t,scope.facts) is .Some(i) { return .Some(i) }
-    }
-    if name is "assumption" | "exact" | "symm" { return .None }
+    let exact = name is "assumption" | "exact" | "symm"
+    if m.using is .Some { return c.resolve_fact(scope,mut t,selected,exact) }
+    if exact || name == "auto" { return c.resolve_fact(scope,mut t,scope.facts,exact) }
     c.s.solve(mut c.d,scope.ctx,t.claim)
 }
 
-priv fn Checker.argument(mut c: Checker, scope: Scope, m: Method, p: Parameter) -> u32 fails { Diagnostic } {
+priv fn Checker.argument(mut c: Checker, scope: Scope, m: Method, p: Parameter) -> Binding fails { Diagnostic } {
     let sort = sort_of(p.sort) ?? fail type_error(p.name.at,"unknown parameter sort")
     for f in m.fields {
         if f.name.text != p.name.text { continue }
         let arg = c.lib.typed(scope.unit,mut c.d,scope.env,f.value,.Some(sort))?
-        let top = c.d.add(.Top)
-        if arg.defined != top { fail type_error(f.name.at,"a partial field needs a safety proof") }
         let expr = c.lib.units[scope.unit].file.terms[f.value]
-        if expr.args.len() == 0 && binding(scope.env,expr.head.text) is .Some(b) &&
-           b.variable is .Some(v) { return c.d.add(.Var(v)) }
-        if sort == .Bool {
-            if arg.value == top { return c.d.bit(true) }
-            if arg.value == c.d.add(.Bottom) { return c.d.bit(false) }
-            fail type_error(f.name.at,"expected a boolean value")
+        let variable: Option<u16> = .None
+        if !expr.call && expr.args.len() == 0 && binding(scope.env,expr.head.text) is .Some(b) {
+            variable = b.variable
         }
-        if sort == .Nat { return c.d.spine(arg) }
-        return arg.value
+        return Binding { name: p.name.text.clone(), data: arg, variable }
     }
     let b = binding(scope.env,p.name.text) ?? fail problem(m.name.at,"match.rigid","missing field `${p.name.text}`")
     if b.data.sort != sort { fail type_error(p.name.at,"field has a different sort") }
-    if b.variable is .Some(v) { return c.d.add(.Var(v)) }
-    b.data.value
+    b
+}
+
+priv fn Dag.raw(mut d: Dag, b: Binding) -> Option<u32> {
+    if b.variable is .Some(v) { return .Some(d.add(.Var(v))) }
+    let a = b.data
+    if a.sort == .Bool {
+        if a.value == d.add(.Top) { return .Some(d.bit(true)) }
+        if a.value == d.add(.Bottom) { return .Some(d.bit(false)) }
+        return .None
+    }
+    if a.sort == .Nat { return .Some(d.spine(a)) }
+    if a.sort == .Int { return .Some(d.difference(a)) }
+    .Some(a.value)
+}
+
+// A substituted word still contains projections of its packed field.
+// Connect the two endpoints by checked computations. A source-level
+// match alone cannot convert an instantiated equality into the goal.
+priv fn Checker.convert(mut c: Checker, ctx: u32, from: u32, to: u32, proof: u16) -> Option<u16> {
+    if from == to { return .Some(proof) }
+    let x = c.d.nodes[from.to_u64()]
+    let y = c.d.nodes[to.to_u64()]
+    if x.op != 9 || y.op != 9 { return .None }
+    let left = c.d.add(.Equal(y.a,x.a))
+    let right = c.d.add(.Equal(x.b,y.b))
+    let p = c.s.solve(mut c.d,ctx,left) ?? return .None
+    let q = c.s.solve(mut c.d,ctx,right) ?? return .None
+    let mid = c.s.eq(mut c.d,ctx,y.a,x.b,.Transitive(p,proof))
+    .Some(c.s.fact(ctx,to,.Transitive(mid,q)))
 }
 
 // Use a checked theorem as a universally quantified implication. Its
@@ -175,17 +230,47 @@ priv fn Checker.use_law(mut c: Checker, scope: Scope, mut t: Task, m: Method, la
     }
     let top = c.d.add(.Top)
     let current = law.closed.claim
-    let last = law.closed.fact
+    let last: Option<u16> = .None
+    if law.proof is .Some(index) { last = c.s.proof.include(c.proofs[index]) }
+    let env: Vec<Binding> = []
+    let delayed: Vec<(u16,u32)> = []
+    let guards: Vec<Reference> = []
+    let used = c.d.used_slots(scope,current) ?? return .None
     for param in def.params {
-        let arg = match try c.argument(scope,m,param) {
-            .Ok(a) => a
+        let b = match try c.argument(scope,m,param) {
+            .Ok(a) => move a
             .Err(e) => { t.error = .Some(move e); return .None }
         }
+        let arg = c.d.raw(b) ?? return t.reject("method.limit","field has no tree representation")
+        if b.data.defined != top {
+            let v = Value { sort: .Bool, value: top, defined: b.data.defined }
+            let sub = c.task("${t.name}/@defined/${b.name}",m.name.at,"Def(${b.name})",v)
+            sub.via = "definedness"
+            let fact = c.s.solve(mut c.d,scope.ctx,sub.claim)
+            let checked = c.record(scope,sub,fact)
+            t.dep(checked)
+            guards.push(move checked)
+        }
+        env.push(move b)
         let all = c.d.nodes.get_cloned(current.to_u64()) ?? return .None
         if all.op != 13 { return .None }
+        // Defer an argument mentioning a later parameter until all
+        // binders have been removed. Both operations emit checked plugs.
+        let after = (1u64 << def.params.len())-(1u64 << (all.index.to_u64()+1))
+        if (c.d.vars[arg.to_u64()] & after) != 0 {
+            let fresh = free_slot(used) ?? return .None
+            used |= 1u64 << fresh.to_u64()
+            delayed.push((fresh,arg))
+            arg = c.d.add(.Var(fresh))
+        }
         let x = c.d.add(.Var(all.index))
         current = c.d.replace(all.a,x,arg) ?? return .None
         if last is .Some(i) { last = .Some(c.s.fact(top,current,.Instantiate(i,arg))) }
+    }
+    for (slot,arg) in delayed {
+        let x = c.d.add(.Var(slot))
+        current = c.d.replace(current,x,arg) ?? return .None
+        if last is .Some(i) { last = .Some(c.s.fact(top,current,.Specialize(i,slot,arg))) }
     }
     if last is .Some(i) && scope.ctx != top {
         let open = c.s.fact(scope.ctx,top,.Truth)
@@ -198,15 +283,20 @@ priv fn Checker.use_law(mut c: Checker, scope: Scope, mut t: Task, m: Method, la
         let name = "${t.name}/$label"
         let need = c.lib.units[law.unit].file.describe(premise.value)
         let v = Value { sort: .Bool, value: imp.a, defined: top }
-        let sub = c.task(name,premise.name.at,need,v)
+        let sub = c.task(name,m.name.at,need,v)
+        // Re-elaboration supplies the source operands for a diagnostic.
+        // The premise sent to the kernel stays exactly the checked plug.
+        if (try c.lib.typed(law.unit,mut c.d,env,premise.value,.Some(.Bool))) is .Ok(value) {
+            let lowered = c.d.holds(value)
+            if c.d.vars[lowered.to_u64()] == 0 { sub.observed = c.d.observe(value) }
+        }
         let override: Option<u64> = .None
         for o in m.overrides { if o.name.text == label { override = .Some(o.reason); sub.at = o.name.at } }
         let evidence = if override is .Some(reason) { c.subgoal(scope,mut sub,reason) }
         else {
             sub.via = "premise"
-            let chosen = if m.using is .Some { c.pick(scope,mut sub,selected) }
-                else { c.pick(scope,mut sub,scope.facts) }
-            if chosen is .None && sub.deps.len() == 0 { chosen = c.s.solve(mut c.d,scope.ctx,imp.a) }
+            let chosen = if m.using is .Some { c.resolve_fact(scope,mut sub,selected,false) }
+                else { c.resolve_fact(scope,mut sub,scope.facts,false) }
             c.record(scope,sub,chosen)
         }
         t.dep(evidence)
@@ -216,6 +306,19 @@ priv fn Checker.use_law(mut c: Checker, scope: Scope, mut t: Task, m: Method, la
         } else { last = .None }
     }
     if t.claim == INVALID { t.claim = current }
-    if current != t.claim { return t.reject("match.rigid","instantiated conclusion differs from the goal") }
+    if current != t.claim {
+        let target = c.lib.typed(law.unit,mut c.d,env,def.claim,.Some(.Bool)) ?? return .None
+        if c.d.holds(target) != t.claim { return t.reject("match.rigid","instantiated conclusion differs from the goal") }
+        let i = last ?? return .None
+        last = c.convert(scope.ctx,current,t.claim,i)
+    }
+    for guard in guards {
+        let i = guard.fact ?? return .None
+        let j = last ?? return .None
+        let both = c.d.add(.Both(guard.claim,t.claim))
+        let joined = c.s.fact(scope.ctx,both,.Join(i,j))
+        let project = c.s.fact(both,t.claim,.Project)
+        last = .Some(c.s.fact(scope.ctx,t.claim,.Cut(joined,project)))
+    }
     last
 }
