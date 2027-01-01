@@ -1,0 +1,172 @@
+namespace oath.declarative
+
+// A partition is useful only with an independent proof of coverage. For
+// a tree test, try the two constructors by the kernel's induction rule.
+priv fn Checker.cover(mut c: Checker, scope: Scope, domain: u32) -> Option<u16> {
+    if c.s.solve(mut c.d,scope.ctx,domain) is .Some(i) { return .Some(i) }
+    let top = c.d.add(.Top)
+    if scope.ctx != top { return .None }
+    let y = c.d.add(.Var(62))
+    let nil = c.d.add(.Nil)
+    for v in scope.vars {
+        let x = c.d.add(.Var(v))
+        let pair = c.d.add(.Fork(x,y))
+        let base = c.d.replace(domain,x,nil) ?? return .None
+        let right = c.d.replace(domain,x,y) ?? return .None
+        let step = c.d.replace(domain,x,pair) ?? return .None
+        let hyps = c.d.add(.Both(domain,right))
+        let p = c.s.solve(mut c.d,top,base) ?? continue
+        let q = c.s.solve(mut c.d,hyps,step) ?? continue
+        return .Some(c.s.fact(top,domain,.Induct(p,q,nil,pair)))
+    }
+    .None
+}
+
+fn Checker.split(mut c: Checker, scope: Scope, mut t: Task, cond: u64, yes: u64, no: u64) -> Option<u16> {
+    t.via = "split"
+    t.cases = 2
+    let v = match try c.lib.typed(scope.unit,mut c.d,scope.env,cond,.Some(.Bool)) {
+        .Ok(a) => move a
+        .Err(e) => { t.error = .Some(move e); return .None }
+    }
+    let neg = c.d.neg(v.value)
+    let a = scope.clone()
+    let b = scope.clone()
+    a.path = "${scope.path}/true"
+    b.path = "${scope.path}/false"
+    let text = c.lib.units[scope.unit].file.describe(cond)
+    c.extend(mut a,"branch",text,v.value)
+    c.extend(mut b,"branch","!($text)",neg)
+    let domain = c.d.add(.Either(a.ctx,b.ctx))
+    let target = Task { name: "finish", at: t.at, need: t.need.clone(), claim: t.claim, error: t.error.clone() }
+    let left = c.block(move a,yes,target.clone())
+    let right = c.block(move b,no,move target)
+    t.dep(left)
+    t.dep(right)
+    let p = left.fact ?? return .None
+    let q = right.fact ?? return .None
+    let safe = c.s.solve(mut c.d,scope.ctx,v.defined) ?? return .None
+    let cover = c.cover(scope,domain) ?? return .None
+    let cases = c.s.fact(domain,t.claim,.Cases(p,q))
+    let apply = c.s.fact(scope.ctx,t.claim,.Cut(cover,cases))
+    let both = c.d.add(.Both(v.defined,t.claim))
+    let joined = c.s.fact(scope.ctx,both,.Join(safe,apply))
+    let project = c.s.fact(both,t.claim,.Project)
+    .Some(c.s.fact(scope.ctx,t.claim,.Cut(joined,project)))
+}
+
+priv fn Checker.bound(mut c: Checker, scope: Scope, id: u64) -> Option<u64> {
+    let term = c.lib.units[scope.unit].file.terms[id]
+    if term.call || term.args.len() != 0 || !std.text.is_ascii_digit(term.head.text.byte(0)) { return .None }
+    let (n,suffix) = numeral(term.head) ?? return .None
+    if suffix is .Some { return .None }
+    .Some(n)
+}
+
+fn Checker.enumerate(mut c: Checker, scope: Scope, mut t: Task, name: Token, lo: u64, hi: u64,
+                     reason: u64) -> Option<u16> {
+    t.via = "enumerate"
+    let b = binding(scope.env,name.text) ?? return t.reject("name","unknown enumeration binder")
+    let first = c.bound(scope,lo) ?? return t.reject("E_TYPE","expected a natural lower bound")
+    let last = c.bound(scope,hi) ?? return t.reject("E_TYPE","expected a natural upper bound")
+    if first > last || last-first >= 8192 { return t.reject("method.limit","invalid enumeration range") }
+    t.cases = last-first+1
+    let domain = INVALID
+    let cases: Option<u16> = .None
+    for j in 0..t.cases {
+        let k = first+j
+        let x = c.d.literal(k,b.data.sort,false,name.at) ?? return t.reject("E_TYPE","case outside binder sort")
+        let comparison = c.d.compare("==",b.data,x,name.at) ?? return .None
+        let eq = c.d.holds(comparison)
+        let arm = scope.clone()
+        arm.path = "${scope.path}/${t.name}/$k"
+        c.extend(mut arm,"case","${name.text} == $k",eq)
+        let sub = Task { name: "proof", claim: t.claim, need: t.need.clone(), at: name.at, start: c.s.ticks }
+        let r = c.subgoal(arm,mut sub,reason)
+        t.dep(r)
+        let from = arm.ctx
+        let fact = r.fact
+        // A disjunction of named domain cases can be projected from
+        // the consumer context. Derive that context from each case
+        // before stripping it; otherwise retain the full antecedent.
+        if fact is .Some(p) && c.s.solve(mut c.d,eq,arm.ctx) is .Some(lift) {
+            from = eq
+            fact = .Some(c.s.fact(eq,t.claim,.Cut(lift,p)))
+        }
+        if j == 0 { domain = from; cases = fact }
+        else {
+            domain = c.d.add(.Either(domain,from))
+            if cases is .Some(p) && fact is .Some(q) {
+                cases = .Some(c.s.fact(domain,t.claim,.Cases(p,q)))
+            } else { cases = .None }
+        }
+    }
+    let proof = cases ?? return .None
+    let coverage = c.cover(scope,domain) ?? return .None
+    .Some(c.s.fact(scope.ctx,t.claim,.Cut(coverage,proof)))
+}
+
+fn Checker.induct(mut c: Checker, scope: Scope, mut t: Task, name: Token, lhs: Token, rhs: Token,
+                  base: u64, step: u64) -> Option<u16> {
+    t.via = "induction"
+    t.cases = 2
+    let arg = binding(scope.env,name.text) ?? return t.reject("name","unknown induction binder")
+    if arg.data.sort != .Tree || lhs.text == rhs.text || binding(scope.env,lhs.text) is .Some ||
+       binding(scope.env,rhs.text) is .Some { return t.reject("E_TYPE","expected a tree and two fresh names") }
+    let v = arg.variable ?? return .None
+    // The second induction variable passes through the formula's
+    // binders in three checked substitutions. Avoid capture there too.
+    let used = 0u64
+    for i in scope.vars { used |= 1u64 << i.to_u64() }
+    let layout = Layout {}
+    let _ = layout.local(c.d,t.claim) ?? return .None
+    let _ = layout.local(c.d,scope.ctx) ?? return .None
+    for row in layout.rows {
+        if row.op == 6 { used |= 1u64 << row.d.to_u64() }
+        if row.op is 13 | 14 { used |= 1u64 << row.b.to_u64() }
+    }
+    let w = for i in 0..62 {
+        if ((used >> i) & 1) == 0 { break i.to_u16() }
+    } else { return .None }
+    let x = c.d.add(.Var(v))
+    let y = c.d.add(.Var(w))
+    let pair = c.d.add(.Fork(x,y))
+    let nil = c.d.add(.Nil)
+    let top = c.d.add(.Top)
+    let law = if scope.ctx == top { t.claim } else { c.d.add(.Implies(scope.ctx,t.claim)) }
+    let at_nil = c.d.replace(law,x,nil) ?? return .None
+    let at_y = c.d.replace(law,x,y) ?? return .None
+    let at_pair = c.d.replace(law,x,pair) ?? return .None
+    let both = c.d.add(.Both(law,at_y))
+    let a = Scope { unit: scope.unit, path: "${scope.path}/nil", ctx: top,
+        env: scope.env.clone(), vars: scope.vars.clone() }
+    let b = a.clone()
+    b.path = "${scope.path}/fork"
+    a.env.push(Binding { name: name.text.clone(), data: Value { sort: .Tree, value: nil, defined: top } })
+    b.env.push(Binding { name: name.text.clone(), data: Value { sort: .Tree, value: pair, defined: top } })
+    b.env.push(c.d.variable(lhs.text,.Tree,v) ?? return .None)
+    b.env.push(c.d.variable(rhs.text,.Tree,w) ?? return .None)
+    b.vars.push(w)
+    c.extend(mut b,"ih",t.need,both)
+    let lifted = b.ctx
+    let left = c.s.project(c.d,lifted,law)
+    let right = c.s.project(c.d,lifted,at_y)
+    b.facts.push(Reference { name: "${lhs.text}_ih", claim: law, fact: left })
+    b.facts.push(Reference { name: "${rhs.text}_ih", claim: at_y, fact: right })
+    let start = Task { name: "finish", at: name.at, need: t.need.clone(), claim: at_nil }
+    let next = Task { name: "finish", at: name.at, need: t.need.clone(), claim: at_pair }
+    let p = c.block(move a,base,move start)
+    let q = c.block(move b,step,move next)
+    t.dep(p)
+    t.dep(q)
+    let i = p.fact ?? return .None
+    let j = q.fact ?? return .None
+    let lift = c.s.solve(mut c.d,both,lifted) ?? return .None
+    let fork = c.s.fact(both,at_pair,.Cut(lift,j))
+    let induction = c.s.fact(top,law,.Induct(i,fork,nil,pair))
+    if scope.ctx == top { return .Some(induction) }
+    let truth = c.s.fact(scope.ctx,top,.Truth)
+    let impl = c.s.fact(scope.ctx,law,.Cut(truth,induction))
+    let id = c.s.fact(scope.ctx,scope.ctx,.Identity)
+    .Some(c.s.fact(scope.ctx,t.claim,.Apply(impl,id)))
+}

@@ -1,0 +1,209 @@
+namespace oath.declarative
+
+priv fn Scope.save(mut s: Scope, mut t: Task) {
+    if s.lookup(t.name) is .Some || binding(s.env,t.name) is .Some {
+        t.error = .Some(problem(t.at,"name","duplicate local `${t.name}`"))
+    }
+}
+
+fn Scope.anchor(s: Scope, site: Site) -> Anchor fails { Diagnostic } {
+    let found: Option<Anchor> = .None
+    for a in s.sites {
+        let sel = a.selector
+        if sel.side != site.side || sel.kind != site.kind || sel.quoted.text != site.quoted.text ||
+           (site.within is .Some && sel.within != site.within) { continue }
+        if found is .Some { fail problem(site.quoted.at,"SiteAmbiguous","multiple consumer sites") }
+        found = .Some(a.clone())
+    }
+    found ?? fail problem(site.quoted.at,"SiteMissing","no matching consumer site")
+}
+
+priv fn Checker.site_task(mut c: Checker, scope: Scope, name: str, site: Site) -> Task {
+    let at = site.quoted.at
+    let bad = Task { name: name.clone(), at, need: site.quoted.text.clone(), claim: INVALID, start: c.s.ticks }
+    let anchor = match try scope.anchor(site) {
+        .Ok(a) => move a
+        .Err(e) => { bad.error = .Some(move e); return bad }
+    }
+    match try c.d.expression(scope.env,anchor.claim,.Some(.Bool)) {
+        .Ok(v) => c.task(name,at,anchor.claim,v)
+        .Err(e) => { bad.error = .Some(move e); move bad }
+    }
+}
+
+priv fn Checker.calc_link(mut c: Checker, scope: Scope, name: str, x: u64, y: u64) -> Task {
+    let f = c.lib.units[scope.unit].file
+    let at = f.terms[y].head.at
+    let need = "${f.describe(x)} == ${f.describe(y)}"
+    let result = try {
+        let a = c.lib.typed(scope.unit,mut c.d,scope.env,x)?
+        let b = c.lib.typed(scope.unit,mut c.d,scope.env,y,.Some(a.sort))?
+        c.d.compare("==",a,b,at)?
+    }
+    match result {
+        .Ok(v) => c.task(name,at,need,v)
+        .Err(e) => Task { name: name.clone(), at, need, claim: INVALID, start: c.s.ticks, error: .Some(move e) }
+    }
+}
+
+// A guarded equality contributes its equation only after the entire
+// conjunction (including the intermediate expression's safety) passed.
+fn Checker.equation(mut c: Checker, ctx: u32, r: Reference) -> Option<(u32,u16)> {
+    let i = r.fact ?? return .None
+    let n = c.d.nodes.get_cloned(r.claim.to_u64()) ?? return .None
+    if n.op == 9 { return .Some((r.claim,i)) }
+    if n.op != 10 || c.d.nodes[n.b.to_u64()].op != 9 { return .None }
+    let eq = c.s.fact(r.claim,n.b,.Project)
+    .Some((n.b,c.s.fact(ctx,n.b,.Cut(i,eq))))
+}
+
+priv fn Checker.chain(mut c: Checker, scope: Scope, refs: Vec<Reference>, goal: u32) -> Option<u16> {
+    let ctx = scope.ctx
+    let (claim,last) = c.equation(ctx,refs[0]) ?? return .None
+    for i in 1..refs.len() {
+        let (eq,q) = c.equation(ctx,refs[i]) ?? return .None
+        let x = c.d.nodes[claim.to_u64()]
+        let y = c.d.nodes[eq.to_u64()]
+        if x.b != y.a { return .None }
+        claim = c.d.add(.Equal(x.a,y.b))
+        last = c.s.fact(ctx,claim,.Transitive(last,q))
+    }
+    if claim == goal { return .Some(last) }
+    let g = c.d.nodes.get_cloned(goal.to_u64()) ?? return .None
+    if g.op != 10 || g.b != claim { return .None }
+    let guard = c.s.solve(mut c.d,ctx,g.a) ?? return .None
+    .Some(c.s.fact(ctx,goal,.Join(guard,last)))
+}
+
+priv fn Checker.calc(mut c: Checker, scope: Scope, name: Token, first: u64, links: Vec<Link>) -> Reference {
+    let refs: Vec<Reference> = []
+    let x = first
+    for link in links {
+        let k = refs.len()+1
+        let t = c.calc_link(scope,"${name.text}/$k",x,link.value)
+        refs.push(c.subgoal(scope,mut t,link.reason))
+        // The next link starts at the written term even if this one failed.
+        x = link.value
+    }
+    let endpoint = c.calc_link(scope,name.text,first,x)
+    endpoint.at = name.at
+    endpoint.via = "calc"
+    for r in refs { endpoint.dep(r) }
+    let fact = c.chain(scope,refs,endpoint.claim)
+    c.record(scope,endpoint,fact)
+}
+
+priv struct Rewrite {
+    target: Task
+    pattern: u32
+    equation: Reference
+    reverse: u16
+}
+
+priv fn Checker.rewrite(mut c: Checker, scope: Scope, mut target: Task, reason: u64,
+                        forward: bool, site: Site, number: u64) -> Option<Rewrite> {
+    let name = "rewrite/$number"
+    let t = Task { name, claim: INVALID, at: site.quoted.at, need: site.quoted.text.clone(), start: c.s.ticks }
+    let candidate = c.reason(scope,mut t,reason)
+    let eq = c.record(scope,t,candidate)
+    target.dep(eq)
+    let (claim,fact) = c.equation(scope.ctx,eq) ?? return .None
+    let n = c.d.nodes[claim.to_u64()]
+    let from = if forward { n.a } else { n.b }
+    let to = if forward { n.b } else { n.a }
+    let g = c.d.nodes.get_cloned(target.claim.to_u64()) ?? return .None
+    let var = c.d.add(.Var(63))
+    let pattern = INVALID
+    if site.side == "" && g.op == 9 {
+        if site.kind == "lhs" && g.a == from { pattern = c.d.add(.Equal(var,g.b)) }
+        if site.kind == "rhs" && g.b == from { pattern = c.d.add(.Equal(g.a,var)) }
+    } else if site.side != "" {
+        let anchor = match try scope.anchor(site) {
+            .Err(e) => { target.error = .Some(move e); return .None }
+            .Ok(a) => move a
+        }
+        let term = if anchor.term == "" { site.quoted.text.clone() } else { anchor.term.clone() }
+        if (try c.d.expression(scope.env,term)) is .Ok(v) && v.value == from {
+            pattern = c.d.replace(target.claim,from,var) ?? return .None
+            if pattern == target.claim { pattern = INVALID }
+        }
+    }
+    if pattern == INVALID {
+        target.error = .Some(problem(site.quoted.at,"match.rigid","selected term differs from the equation"))
+        return .None
+    }
+    let next = c.d.replace(pattern,var,to) ?? return .None
+    let reverse = if forward { c.s.eq(mut c.d,scope.ctx,to,from,.Symmetry(fact)) } else { fact }
+    let old = target.clone()
+    target.claim = next
+    target.name = "rewrite/$number/rest"
+    target.observed = Observation {}
+    .Some(Rewrite { target: move old, pattern, equation: eq, reverse })
+}
+
+fn Checker.block(mut c: Checker, move scope: Scope, body: u64, move target: Task) -> Reference {
+    let rewrites: Vec<Rewrite> = []
+    let count = c.lib.units[scope.unit].file.blocks[body].lines.len()
+    let result: Option<Reference> = .None
+    for i in 0..count {
+        let line = c.lib.units[scope.unit].file.blocks[body].lines[i].clone()
+        match line {
+            .Have(name,expr,why) => {
+                let t = c.goal(scope,name.text,expr)
+                t.at = name.at
+                scope.save(mut t)
+                let r = c.subgoal(scope,mut t,why)
+                scope.facts.push(move r)
+            }
+            .Summary(site,name,why) => {
+                let t = c.site_task(scope,name.text,site)
+                scope.save(mut t)
+                let r = c.subgoal(scope,mut t,why)
+                scope.facts.push(move r)
+            }
+            .At(site,nested) => {
+                let child = scope.clone()
+                child.path = "${scope.path}/at/$i"
+                let t = c.site_task(scope,"finish",site)
+                let _ = c.block(move child,nested,move t)
+            }
+            .Calc(name,start,links) => {
+                let r = c.calc(scope,name,start,links)
+                scope.facts.push(move r)
+            }
+            .Rewrite(reason,forward,site) => {
+                if c.rewrite(scope,mut target,reason,forward,site,i) is .Some(w) { rewrites.push(move w) }
+                else if target.error is .None {
+                    target.error = .Some(problem(site.quoted.at,"rewrite.open","unavailable equation"))
+                }
+            }
+            .Finish(why) => {
+                target.start = c.s.ticks
+                result = .Some(c.subgoal(scope,mut target,why))
+            }
+            .Split(cond,yes,no) => {
+                target.start = c.s.ticks
+                let proof = c.split(scope,mut target,cond,yes,no)
+                result = .Some(c.record(scope,target,proof))
+            }
+            .Induct(name,x,y,base,step) => {
+                target.start = c.s.ticks
+                let proof = c.induct(scope,mut target,name,x,y,base,step)
+                result = .Some(c.record(scope,target,proof))
+            }
+        }
+    }
+    let rest = result ?? return c.record(scope,target,.None)
+    for j in 0..rewrites.len() {
+        let w = rewrites[rewrites.len()-1-j].clone()
+        w.target.dep(w.equation)
+        w.target.dep(rest)
+        w.target.via = "rewrite"
+        let proof: Option<u16> = .None
+        if rest.fact is .Some(p) {
+            proof = .Some(c.s.fact(scope.ctx,w.target.claim,.Transport(w.reverse,p,w.pattern,63)))
+        }
+        rest = c.record(scope,w.target,proof)
+    }
+    move rest
+}
