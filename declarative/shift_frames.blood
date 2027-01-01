@@ -1,0 +1,121 @@
+/// Fixed public cuts. The fold and word sides separately refine the
+/// mathematical digit height. The last frame has to prove agreement
+/// on every input; its goal does not assume any height or a partition.
+namespace oath.declarative
+
+fn Shift.windows(s: Shift) -> Vec<Band> {
+    let out: Vec<Band> = []
+    let lo = 0u64
+    while lo <= s.groups.len() {
+        let hi = std.num.min(lo+21,s.groups.len())
+        out.push(Band { lo, hi })
+        lo = hi+1
+    }
+    move out
+}
+
+fn Dag.together(mut d: Dag, claims: Vec<u32>) -> u32 {
+    let out = claims[claims.len()-1]
+    for i in 1..claims.len() { out = d.add(.Both(claims[claims.len()-1-i],out)) }
+    out
+}
+
+fn Dag.cuts(mut d: Dag, s: Shift) -> Vec<Declaration> {
+    let b = d.bounds(s.height)
+    let count: Vec<u32> = []
+    let spread: Vec<u32> = []
+    let top = d.add(.Top)
+    let o = d.bit(true)
+    for j in 0..s.height.len() {
+        let band = d.band(b,Band { lo: j, hi: j })
+        let n = d.unary(s.initial+j)
+        let eq = d.add(.Equal(s.counter,n))
+        count.push(d.add(.Implies(band,eq)))
+        if j < s.groups.len() {
+            let i = s.skip+j*s.stride
+            spread.push(d.add(.Equal(s.spread[i],s.height[j])))
+        }
+    }
+    let visits = d.together(count)
+    let summary = d.add(.Both(s.guards,visits))
+    let saturation = d.together(spread)
+    let claims: Vec<u32> = [summary,saturation]
+    let word = d.pack(s.output)
+    let result = d.add(.Fork(word,s.normal))
+    for window in s.windows() {
+        let cases: Vec<u32> = []
+        for j in window.lo..window.hi+1 {
+            let band = d.band(b,Band { lo: j, hi: j })
+            let literal = d.pack(d.digits(s.initial+j,64))
+            let expected = d.add(.Fork(literal,o))
+            let eq = d.add(.Equal(result,expected))
+            cases.push(d.add(.Implies(band,eq)))
+        }
+        claims.push(d.together(cases))
+    }
+    let decls: Vec<Declaration> = []
+    for i in 0..claims.len() {
+        let claim = d.add(.All(claims[i],0))
+        let decl = Declaration { identity: d.unary(i+1), domain: top, claim }
+        if i >= 2 { decl.imports.push(2) }
+        decls.push(move decl)
+    }
+    move decls
+}
+
+fn cut_sources(n: u64) -> Vec<u16> {
+    [i.to_u16() for i in 1..n+1 if i != 2]
+}
+
+fn Checker.bundle(mut c: Checker, facts: Vec<u16>) -> u16 {
+    let out = facts[facts.len()-1]
+    for i in 1..facts.len() { out = c.join_facts(facts[facts.len()-1-i],out) }
+    out
+}
+
+fn Checker.unpack_facts(mut c: Checker, fact: u16, n: u64) -> Vec<u16> {
+    let out: Vec<u16> = []
+    let rest = fact
+    for _ in 1..n {
+        out.push(c.project_fact(rest,true))
+        rest = c.project_fact(rest,false)
+    }
+    out.push(rest)
+    move out
+}
+
+fn Checker.under(mut c: Checker, i: u16) -> u16 {
+    let f = c.line(i)
+    let top = c.d.add(.Top)
+    let ctx = c.d.add(.Both(top,f.domain))
+    let pre = c.s.fact(ctx,f.domain,.Project)
+    let result = c.through(pre,i)
+    let claim = c.d.add(.Implies(f.domain,f.claim))
+    c.s.fact(top,claim,.Discharge(result))
+}
+
+fn Checker.assuming(mut c: Checker, i: u16) -> u16 {
+    let n = c.conclusion(i)
+    let law = c.weaken(n.a,i)
+    let id = c.s.fact(n.a,n.a,.Identity)
+    c.s.fact(n.a,n.b,.Apply(law,id))
+}
+
+// Each import is discharged by an earlier theorem with the exact
+// consumer-pinned identity and statement. No external ports exist.
+fn Checker.borrow_cut(mut c: Checker, index: u64, slot: u16) -> u16 {
+    let decl = c.exports[index]
+    let i = c.s.fact(decl.domain,decl.claim,.Import(slot))
+    let x = c.d.add(.Var(0))
+    c.instance(i,x)
+}
+
+fn Checker.close_cut(mut c: Checker, decl: Declaration, i: u16) -> Option<u16> {
+    if c.line(i).claim != c.node(decl.claim).a { return .None }
+    let last = c.s.fact(decl.domain,decl.claim,.Generalize(i))
+    let proof = c.s.proof.slice(last) ?? return .None
+    c.proofs.push(move proof)
+    c.exports.push(decl.clone())
+    c.s = Search { ticks: c.s.ticks }
+    .Some(last)
+}

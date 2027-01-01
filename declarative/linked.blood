@@ -30,7 +30,13 @@ pub fn Linked.statement(mut l: Linked) -> Option<Statement> {
     let identity = l.dag.identity("${l.name}/${role.name}")
     let domain = l.dag.add(.Top)
     let decl = Declaration { identity, domain, claim }
-    let plan = l.dag.plan(l.subject,[Module { declarations: [move decl] }]) ?? return .None
+    let declarations: Vec<Declaration> = []
+    if l.obligation.fragment is .Shift(s) {
+        declarations = l.dag.cuts(s)
+        decl.imports = cut_sources(declarations.len())
+    }
+    declarations.push(move decl)
+    let plan = l.dag.plan(l.subject,[Module { declarations }]) ?? return .None
     .Some(move plan.statement)
 }
 
@@ -61,6 +67,7 @@ fn Checker.link_method(mut c: Checker, scope: Scope, mut t: Task, m: Method, sel
     let i = selected[0].fact ?? return .None
     match ob.fragment {
         .Scan(n) if m.name.text == "scan" => c.scan_result(ob.root,n,i)
+        .Shift(s) if m.name.text == "lanes" => c.lanes(s,ob.root,i)
         _ => .None
     }
 }

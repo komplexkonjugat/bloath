@@ -1,0 +1,190 @@
+/// Height h means exactly h nonzero suffixes of the radix digits.
+/// A band [l,r] requires suffix l-1 nonempty and suffix r empty,
+/// omitting the out-of-bounds endpoints. The derivations below prove
+/// inclusion and coverage, including the two degenerate end bands.
+namespace oath.declarative
+
+@derive(Copy, Eq, Hash)
+struct Band { lo: u64, hi: u64 }
+
+struct Heights {
+    lower: Vec<u32> = []
+    upper: Vec<u32> = []
+    up: Map<(u64,u64),u16> = Map.new()
+    down: Map<(u64,u64),u16> = Map.new()
+    covers: Map<u64,u16> = Map.new()
+    contains: Map<(Band,Band),u16> = Map.new()
+    splits: Map<(Band,u64),u16> = Map.new()
+}
+
+fn Dag.bounds(mut d: Dag, height: Vec<u32>) -> Heights {
+    let b = Heights {}
+    let z = d.add(.Nil)
+    let o = d.bit(true)
+    let top = d.add(.Top)
+    for i in 0..height.len() {
+        b.lower.push(if i == 0 { top } else { d.add(.Equal(height[i-1],o)) })
+        b.upper.push(if i+1 == height.len() { top } else { d.add(.Equal(height[i],z)) })
+    }
+    move b
+}
+
+fn Dag.band(mut d: Dag, b: Heights, r: Band) -> u32 {
+    d.add(.Both(b.lower[r.lo],b.upper[r.hi]))
+}
+
+fn Dag.bit_cases(mut d: Dag, bit: u32) -> u32 {
+    let z = d.add(.Nil)
+    let o = d.bit(true)
+    let low = d.add(.Equal(bit,z))
+    let high = d.add(.Equal(bit,o))
+    d.add(.Either(low,high))
+}
+
+// For every tree x, Select(x,b,one) is a bit if b is. Induct on
+// the tree, not on the number of examples supplied by the script.
+fn Checker.bit_cases(mut c: Checker, bit: u32) -> Option<u16> {
+    let top = c.d.add(.Top)
+    let z = c.d.add(.Nil)
+    let o = c.d.bit(true)
+    let n = c.node(bit)
+    if n.op != 5 || n.c != o { return .None }
+    let x = c.d.add(.Var(55))
+    let choice = c.d.add(.Select(x,n.b,o))
+    let law = c.d.bit_cases(choice)
+    if n.b == z {
+        let p = c.constructors(law,55) ?? return .None
+        return .Some(c.specialize(p,55,n.a))
+    }
+    let known = c.bit_cases(n.b) ?? return .None
+    let y = c.d.add(.Var(56))
+    let pair = c.d.add(.Fork(x,y))
+    let right = c.d.replace(law,x,y) ?? return .None
+    let step = c.d.replace(law,x,pair) ?? return .None
+    let both = c.d.add(.Both(law,right))
+    let q = c.s.solve(mut c.d,both,step) ?? return .None
+    let empty = c.d.add(.Select(z,n.b,o))
+    let compute = c.reduce(top,empty)
+    let back = c.reverse_eq(compute)
+    let v = c.d.add(.Var(63))
+    let pattern = c.d.bit_cases(v)
+    let base = c.d.bit_cases(empty)
+    let p = c.s.fact(top,base,.Transport(back,known,pattern,63))
+    let all = c.s.fact(top,law,.Induct(p,q,z,pair))
+    .Some(c.specialize(all,55,n.a))
+}
+
+// Given top |- A or B and the two sequents A,C |- P and B,C |- P,
+// obtain C |- P. Every disjunction used to merge ranges goes here.
+fn Checker.by_cases(mut c: Checker, ctx: u32, cover: u16, a: u16, b: u16) -> u16 {
+    let alternatives = c.conclusion(cover)
+    let goal = c.line(a).claim
+    let law = c.d.add(.Implies(ctx,goal))
+    let l = c.s.fact(alternatives.a,law,.Discharge(a))
+    let r = c.s.fact(alternatives.b,law,.Discharge(b))
+    let either = c.s.fact(c.line(cover).claim,law,.Cases(l,r))
+    let all = c.through(cover,either)
+    let weakened = c.weaken(ctx,all)
+    let use = c.s.fact(ctx,ctx,.Identity)
+    c.s.fact(ctx,goal,.Apply(weakened,use))
+}
+
+fn Heights.cover(mut b: Heights, mut c: Checker, k: u64) -> Option<u16> {
+    if b.covers.get_cloned(k) is .Some(i) { return .Some(i) }
+    let i = c.bit_cases(c.node(b.lower[k]).a) ?? return .None
+    b.covers.insert(k,i)
+    .Some(i)
+}
+
+// A set digit in the tail makes the longer suffix nonempty.
+fn Heights.lower_bound(mut b: Heights, mut c: Checker, from: u64, to: u64) -> u16 {
+    if b.down.get_cloned((from,to)) is .Some(i) { return i }
+    let ctx = b.lower[from]
+    let p = if to == 0 { c.s.fact(ctx,b.lower[0],.Truth) }
+        else if from == to { c.s.fact(ctx,ctx,.Identity) }
+        else if from == to+1 {
+            let n = c.node(c.node(b.lower[to]).a)
+            let id = c.s.fact(ctx,ctx,.Identity)
+            c.select_eq(id,n.b,n.c)
+        } else {
+            let l = b.lower_bound(mut c,from,from-1)
+            let r = b.lower_bound(mut c,from-1,to)
+            c.through(l,r)
+        }
+    b.down.insert((from,to),p)
+    p
+}
+
+// Conversely, an empty suffix has an empty tail. Split on the tail;
+// its positive branch would identify nil with fork(nil,nil).
+fn Heights.upper_bound(mut b: Heights, mut c: Checker, from: u64, to: u64) -> Option<u16> {
+    if b.up.get_cloned((from,to)) is .Some(i) { return .Some(i) }
+    let ctx = b.upper[from]
+    let p = if to+1 == b.upper.len() { c.s.fact(ctx,b.upper[to],.Truth) }
+        else if from == to { c.s.fact(ctx,ctx,.Identity) }
+        else {
+            let cover = b.cover(mut c,to+1) ?? return .None
+            let ca = c.d.add(.Both(b.upper[to],ctx))
+            let cb = c.d.add(.Both(b.lower[to+1],ctx))
+            let low = c.s.fact(ca,b.upper[to],.Project)
+            let h = c.s.fact(cb,b.lower[to+1],.Project)
+            let step = b.lower_bound(mut c,to+1,from+1)
+            let high = c.through(h,step)
+            let none = c.s.fact(cb,ctx,.Project)
+            let rev = c.reverse_eq(none)
+            let clash = c.trans(rev,high)
+            let bottom = c.d.add(.Bottom)
+            let impossible = c.s.fact(c.line(clash).claim,bottom,.Disjoint)
+            let absurd = c.s.fact(bottom,b.upper[to],.Absurd)
+            let contradiction = c.through(clash,impossible)
+            let other = c.through(contradiction,absurd)
+            c.by_cases(ctx,cover,low,other)
+        }
+    b.up.insert((from,to),p)
+    .Some(p)
+}
+
+fn Heights.restrict(mut b: Heights, mut c: Checker, inner: Band, outer: Band, p: u16) -> Option<u16> {
+    if inner == outer { return .Some(p) }
+    if inner.lo < outer.lo || inner.hi > outer.hi { return .None }
+    if b.contains.get_cloned((inner,outer)) is .Some(i) { return .Some(c.through(i,p)) }
+    let ctx = c.d.band(b,inner)
+    let l = c.s.fact(ctx,b.lower[inner.lo],.Project)
+    let r = c.s.fact(ctx,b.upper[inner.hi],.Project)
+    if inner.lo != outer.lo {
+        let less = b.lower_bound(mut c,inner.lo,outer.lo)
+        l = c.through(l,less)
+    }
+    if inner.hi != outer.hi {
+        let more = b.upper_bound(mut c,inner.hi,outer.hi) ?? return .None
+        r = c.through(r,more)
+    }
+    let inclusion = c.join_facts(l,r)
+    b.contains.insert((inner,outer),inclusion)
+    .Some(c.through(inclusion,p))
+}
+
+fn Heights.combine(mut b: Heights, mut c: Checker, r: Band, k: u64, left: u16, right: u16) -> Option<u16> {
+    if k <= r.lo || k > r.hi || c.line(left).claim != c.line(right).claim { return .None }
+    let split = b.splits.get_cloned((r,k)) ?? {
+        let domain = c.d.band(b,r)
+        let cover = b.cover(mut c,k) ?? return .None
+        let choice = c.d.add(.Either(c.line(left).domain,c.line(right).domain))
+        let facts: Vec<u16> = []
+        for low in [true,false] {
+            let test_bit = if low { b.upper[k-1] } else { b.lower[k] }
+            let ctx = c.d.add(.Both(test_bit,domain))
+            let which = c.s.fact(ctx,test_bit,.Project)
+            let given = c.s.fact(ctx,domain,.Project)
+            let bound = c.project_fact(given,low)
+            let branch = if low { c.join_facts(bound,which) } else { c.join_facts(which,bound) }
+            let inj = c.s.fact(c.line(branch).claim,choice,.Inject)
+            facts.push(c.through(branch,inj))
+        }
+        let p = c.by_cases(domain,cover,facts[0],facts[1])
+        b.splits.insert((r,k),p)
+        p
+    }
+    let both = c.s.fact(c.line(split).claim,c.line(left).claim,.Cases(left,right))
+    .Some(c.through(split,both))
+}

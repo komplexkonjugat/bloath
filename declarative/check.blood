@@ -58,6 +58,9 @@ priv fn Checker.publish(mut c: Checker, scope: Scope, result: Reference) -> Refe
     let (decl,proof) = c.d.close(step) ?? return closed
     if decl.claim != closed.claim { return closed }
     decl.identity = c.d.identity(scope.path)
+    if c.linked is .Some(ob) && ob.root == result.claim && ob.fragment is .Shift {
+        decl.imports = cut_sources(c.exports.len())
+    }
     c.exports.push(move decl)
     c.proofs.push(move proof)
     move closed
@@ -162,7 +165,8 @@ priv fn Checker.attachments(mut c: Checker, unit: u64) fails { Diagnostic } {
 }
 
 priv fn Checker.finish(mut c: Checker) {
-    if c.exports.len() == 0 || c.exports.len() != c.out.roots.len() ||
+    let internal = if c.linked is .Some(ob) && ob.fragment is .Shift(s) { 2+s.windows().len() } else { 0u64 }
+    if c.exports.len() == 0 || c.exports.len() != c.out.roots.len()+internal ||
        !c.out.goals.all(|g| g.status == .Proved) || c.request.focus is .Some { return }
     let r = c.request
     let graph: Vec<Module> = [Module { declarations: c.exports.clone() }]
