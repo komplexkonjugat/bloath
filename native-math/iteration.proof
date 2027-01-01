@@ -175,7 +175,10 @@ fn skipped(slot,n,xs,i) = all(order.le(i,n),prefix(slot,xs,i));
 fn first(slot,n,xs,i) = all(skipped(slot,n,xs,i),hit(n,xs,i));
 fn test(slot,P,v) = select(left(P),run.neg(run.lookup(right(P),v)),
     first(slot,left(left(P)),right(left(P)),v));
-fn issue(slot,P,t) = all(run.neg(run.normal(t)),all(run.excluded(t),test(slot,P,run.value(t))));
+// A step can supply any tree. Require the exact true constructor in
+// the normal field, including its two empty children.
+fn flag_issue(b) = select(b,run.yes,all(left(b),right(b)));
+fn issue(slot,P,t) = all(flag_issue(run.normal(t)),all(run.excluded(t),test(slot,P,run.value(t))));
 fn check_state(slot,P,k,b,s) = select(left(right(s)),
     select(order.le(right(right(s)),b),issue(slot,P,run.lookup(k,left(s))),nil),nil);
 fn Resume(slot,inner,states,P,k,b) = fold(states,nil,t,
@@ -369,14 +372,41 @@ ensures b == nil; {
     finish by tail;
 }
 
-pred Returned(t) = logic.Holds(run.bit(run.normal(t))) && logic.Fails(run.excluded(t));
+lemma flag_ok(b) requires h: flag_issue(b) == nil;
+ensures logic.Holds(b); {
+    have shape: select(flag_issue(b),b,run.yes) == run.yes by {
+        induction b {
+            nil => { finish by compute; }
+            fork(x,y) => {
+                induction x {
+                    nil => {
+                        induction y {
+                            nil => { finish by compute; }
+                            fork(l,r) => { finish by compute; }
+                        }
+                    }
+                    fork(l,r) => { finish by compute; }
+                }
+            }
+        }
+    };
+    calc check {
+        from b;
+        == select(nil,b,run.yes) by compute;
+        == select(flag_issue(b),b,run.yes) by congr using [h];
+        == run.yes by shape;
+    }
+    finish by check;
+}
+
+pred Returned(t) = logic.Holds(run.normal(t)) && logic.Fails(run.excluded(t));
 pred Correct(slot,P,t) = Returned(t) && test(slot,P,run.value(t)) == nil;
 lemma valid_run(slot,inner,P,t) requires h: issue(slot,P,t) == nil;
 ensures Correct(slot,P,t); {
-    have ok: logic.Holds(run.bit(run.normal(t))) by from_not_neg {b:run.normal(t)}
-        where { h by first_ok {a:run.neg(run.normal(t)),b:all(run.excluded(t),test(slot,P,run.value(t)))}; };
+    have ok: logic.Holds(run.normal(t)) by flag_ok {b:run.normal(t)}
+        where { h by first_ok {a:flag_issue(run.normal(t)),b:all(run.excluded(t),test(slot,P,run.value(t)))}; };
     have rest: all(run.excluded(t),test(slot,P,run.value(t))) == nil by second_ok {
-        a:run.neg(run.normal(t)),b:all(run.excluded(t),test(slot,P,run.value(t)))};
+        a:flag_issue(run.normal(t)),b:all(run.excluded(t),test(slot,P,run.value(t)))};
     have live: logic.Fails(run.excluded(t)) by first_ok {a:run.excluded(t),b:test(slot,P,run.value(t))};
     have post: test(slot,P,run.value(t)) == nil by second_ok {a:run.excluded(t),b:test(slot,P,run.value(t))};
     finish by congr using [ok,live,post];
@@ -400,7 +430,7 @@ fn scan(slot,inner,step,n) = run.lookup(visits(slot,inner,step,fork(nil,n)),nil)
 
 lemma scan_result(slot,inner,n,xs,t) requires ok: Correct(slot,scan_post(n,xs),t);
 ensures Returned(t) && FirstHit(slot,n,xs,run.value(t)); {
-    have normal: logic.Holds(run.bit(run.normal(t))) by logic;
+    have normal: logic.Holds(run.normal(t)) by logic;
     have live: logic.Fails(run.excluded(t)) by logic;
     have post: first(slot,n,xs,run.value(t)) == nil by {
         have a: left(left(scan_post(n,xs))) == n by compute;

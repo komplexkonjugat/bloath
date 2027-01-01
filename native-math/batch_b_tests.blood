@@ -42,7 +42,7 @@ priv fn batch_b() -> Vec<Batch> {
         Batch { name: "iteration", definitions: "Step visits Resume Progress no_flags prepend Skipped FirstHit u64_bits",
             laws: "loop_total initial index_bound scan_end scan_hit from_neg from_not_neg skip_more less_remaining
                    decrease index_increment scan_total",
-            helpers: 12, closure: "logic addition order run capacity halves unsigned iteration", export: true },
+            helpers: 13, closure: "logic addition order run capacity halves unsigned iteration", export: true },
         Batch { name: "machine", definitions: "I64NatBool I64Nat OnDomain",
             laws: "i64_bound i64_below on_live on_guard on_return",
             helpers: 2, closure: "logic addition order run capacity machine" },
@@ -152,5 +152,5 @@ test "native arithmetic and machine libraries replay every declaration with no r
         assert refuses_damage(pin,actual,ticks,saved,.OKC1)
     }
     assert definitions == 46 && laws == 176 && exports == 6
-    assert auxiliary == 88 && lemmas == 292
+    assert auxiliary == 89 && lemmas == 293
 }
