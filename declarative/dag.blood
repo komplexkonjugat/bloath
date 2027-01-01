@@ -68,6 +68,7 @@ fn arity(op: u8) -> u8 {
 pub struct Dag {
     nodes: Vec<Node> = []
     vars: Vec<u64> = []
+    rels: Vec<u64> = []
     priv ids: Map<Node,u32> = Map.new()
 }
 
@@ -95,10 +96,25 @@ pub fn Dag.add(mut d: Dag, expr: Expr) -> u32 {
         free |= body
     }
     if n.op is 13 | 14 { free &= ~(1u64 << n.index.to_u64()) }
+    let rels = 0u64
+    if n.op is 10 | 11 | 12 { rels = d.rels[n.a.to_u64()] | d.rels[n.b.to_u64()] }
+    if n.op is 13 | 14 { rels = d.rels[n.a.to_u64()] }
+    if n.op == 18 { rels = 1u64 << n.index.to_u64() }
+    if n.op == 19 { rels = d.rels[n.a.to_u64()] & ~(1u64 << n.index.to_u64()) }
     d.ids.insert(n,size.to_u32())
     d.nodes.push(n)
     d.vars.push(free)
+    d.rels.push(rels)
     size.to_u32()
+}
+
+// Drop only the temporary closure of a local step, including the intern
+// entries, before checking the next step or emitting the final proof.
+fn Dag.rewind(mut d: Dag, size: u64) {
+    for i in size..d.nodes.len() { let _ = d.ids.remove(d.nodes[i]) }
+    d.nodes.truncate(size)
+    d.vars.truncate(size)
+    d.rels.truncate(size)
 }
 
 /// A separate local numbering per frame, extended only in the private

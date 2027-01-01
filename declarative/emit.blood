@@ -198,8 +198,8 @@ pub fn Plan.emit(plan: Plan, d: Dag, proofs: Vec<Derivation>) -> Option<Vec<Vec<
     .Some(move out)
 }
 
-pub fn Plan.prove(plan: Plan, d: Dag, actual: oath_kernel.Subject, budget: u64,
-                  proofs: Vec<Derivation>) -> Option<Vec<u8>> {
+fn Plan.prove(plan: Plan, d: Dag, actual: oath_kernel.Subject, budget: u64,
+              proofs: Vec<Derivation>) -> Option<Vec<u8>> {
     let rows = plan.emit(d,proofs) ?? return .None
     let proof = oath_kernel.encode_payloads(rows) ?? return .None
     let job = plan.statement.job() ?? return .None

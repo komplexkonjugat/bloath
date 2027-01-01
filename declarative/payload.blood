@@ -35,8 +35,8 @@ pub fn decode_proof(bytes: [u8], budget: u64) -> Option<oath_kernel.Streams> {
     }
 }
 
-pub fn Plan.seal(p: Plan, d: Dag, actual: oath_kernel.Subject, budget: u64,
-                 proofs: Vec<Derivation>, format: Format) -> Option<Artifact> {
+fn Plan.seal(p: Plan, d: Dag, actual: oath_kernel.Subject, budget: u64,
+             proofs: Vec<Derivation>, format: Format) -> Option<Artifact> {
     let proof = p.prove(d,actual,budget,proofs) ?? return .None
     let statements = p.statement.encode() ?? return .None
     let job = p.statement.job() ?? return .None
