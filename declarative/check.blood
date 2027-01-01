@@ -20,6 +20,7 @@ priv fn Checker.scope(mut c: Checker, unit: u64, name: str, params: Vec<Paramete
     let path = "${c.lib.units[unit].name}/$name"
     let scope = Scope { unit, path, ctx: c.d.add(.Top) }
     for p in params {
+        if reserved(p.name.text) { fail problem(p.name.at,"name","reserved parameter name") }
         if binding(scope.env,p.name.text) is .Some { fail problem(p.name.at,"name","duplicate parameter") }
         let sort = sort_of(p.sort) ?? fail type_error(p.name.at,"unknown sort `${p.sort}`")
         let i = scope.vars.len().to_u16()
@@ -223,7 +224,11 @@ pub fn check(source: Source, request: Request) -> Snapshot fails { Diagnostic } 
     let c = Checker { lib, request: request.clone(), out }
     for i in 0..root+1 { c.library(i) }
     c.attachments(root)?
-    if request.focus is .Some(id) && !c.out.goals.any(|g| g.id == id) {
+    let ids = Set.new<str>()
+    for g in c.out.goals {
+        if !ids.insert(g.id.clone()) { fail problem(g.at,"goal","duplicate goal `${g.id}`") }
+    }
+    if request.focus is .Some(id) && !ids.contains(id) {
         fail problem(Position {},"goal","unknown focus")
     }
     c.out.search = c.s.ticks

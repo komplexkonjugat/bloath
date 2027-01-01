@@ -195,7 +195,7 @@ priv fn Typing.lower(mut t: Typing, lib: Library, unit: u64, mut d: Dag, env: Ve
         if args.len() != n+2 { fail bad }
         let label = f.terms[args[n]]
         if label.call || label.args.len() != 0 || !starts_name(label.head.text.byte(0)) ||
-           reserved(label.head.text) || label.head.text == "nil" { fail bad }
+           reserved(label.head.text) { fail bad }
         let slot = d.fresh_slot(env) ?? fail limit(at)
         let inner = env.clone()
         inner.push(d.variable(label.head.text,.Tree,slot)?)

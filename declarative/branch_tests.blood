@@ -83,6 +83,8 @@ test "utilization case splits and enumeration prove coverage before claiming a r
     ensures busy == busy; { finish by enumerate busy in 0..=1 by refl; }")
     let shown = check(file,r)?
     assert shown.verdict is .Proved && shown.goals.len() == 6
+    assert shown.goals[0].id == "utilization/busy_guard/@true/finish"
+    assert shown.goals[1].id == "utilization/busy_guard/@false/finish"
     let missing = check(sample(file.text.replace("0..=1","0..=0")),r)?
     assert missing.verdict == .Unknown
 }
@@ -101,4 +103,11 @@ test "utilization tree fields support witness introduction and structural fold i
     assert result.goals[2].status == .Proved && result.goals[3].status == .Proved
     assert result.goals[4].status == .Proved
     assert result.verdict is .Proved
+    let goals = std.json.Value.parse(result.json_v2())?.get("targets")?.at(0)?.get("goals")?
+    let base = goals.at(2)?
+    let step = goals.at(3)?
+    assert base.get("id")?.as_str() == .Some("utilization/keep/@nil/finish")
+    assert step.get("id")?.as_str() == .Some("utilization/keep/@fork/finish")
+    assert base.get("vars")?.encode() == "[[\"p\",\"Tree\"]]"
+    assert step.get("vars")?.encode() == "[[\"p\",\"Tree\"],[\"a\",\"Tree\"],[\"b\",\"Tree\"]]"
 }

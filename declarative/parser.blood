@@ -97,11 +97,11 @@ priv fn Parser.expression(mut p: Parser, level: u64 = 1) -> u64 fails { Diagnost
     } else if p.eat("!") || p.eat("-") || p.eat("~") {
         let arg = p.expression(10)?
         left = p.term(move t,[arg],false)
-    } else if p.eat("true") || p.eat("false") || (t.text != "" && std.text.is_ascii_digit(t.text.byte(0))) {
-        if !(t.text is "true" | "false") { p.i += 1 }
+    } else if (t.text is "true" | "false" | "nil") || (t.text != "" && std.text.is_ascii_digit(t.text.byte(0))) {
+        p.i += 1
         left = p.term(move t,[],false)
     } else {
-        let name = if p.eat("fold") || p.eat("exists") { t.clone() } else { p.reference()? }
+        let name = if p.eat("fork") || p.eat("fold") || p.eat("exists") { t.clone() } else { p.reference()? }
         let args: Vec<u64> = []
         let call = p.eat("(")
         if call && !p.eat(")") {

@@ -158,6 +158,18 @@ priv fn Snapshot.slice(s: Snapshot, root: str) -> Set<str> {
     move keep
 }
 
+// Snapshots are public values. Reject an ambiguous lookup even if a
+// caller has edited the goal list after checking.
+priv fn Snapshot.unique_goal(s: Snapshot, id: str) -> Option<u64> {
+    let found: Option<u64> = .None
+    for i in 0..s.goals.len() {
+        if s.goals[i].id != id { continue }
+        if found is .Some { return .None }
+        found = .Some(i)
+    }
+    found
+}
+
 /// One full check or a focused dependency slice. Focus has no target
 /// verdict, target job or candidate plan, even when the focus succeeded.
 pub fn Snapshot.json_v2(s: Snapshot) -> str {
@@ -174,9 +186,10 @@ pub fn Snapshot.json_v2(s: Snapshot) -> str {
         changed.push(g.id.clone())
         target.goals.push(g.wire())
         if g.job_v2() is .Some(job) { target.jobs.push(move job) }
-        if s.focus == .Some(g.id.clone()) { ok = g.status == .Proved }
     }
-    if !focus {
+    if s.focus is .Some(id) {
+        if s.unique_goal(id) is .Some(i) { ok = s.goals[i].result_v2() is .Proved }
+    } else {
         if s.verdict is .Proved(a) && s.bill is .Some(cost) {
             ok = true
             let id = "${s.name}/@target"
@@ -193,6 +206,7 @@ pub fn Snapshot.json_v2(s: Snapshot) -> str {
 }
 
 pub fn Snapshot.explain_v2(s: Snapshot, id: str) -> Option<str> {
+    let goal = s.unique_goal(id) ?? return .None
     let keep = s.slice(id)
     let rules: Vec<AppliedRule> = []
     let jobs: Vec<JobV2> = []
@@ -203,7 +217,7 @@ pub fn Snapshot.explain_v2(s: Snapshot, id: str) -> Option<str> {
         let rule = s.rules.get_cloned(i) ?? return .None
         if rule.owner != g.id { return .None }
         rules.push(move rule)
-        if id == g.id {
+        if i == goal {
             return .Some(std.json.encode(ExplanationV2 { rev: s.revision.clone(), step: g.wire(), rules, jobs }))
         }
     }

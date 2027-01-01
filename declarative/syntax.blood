@@ -91,7 +91,8 @@ fn reserved(s: str) -> bool {
         "split" | "at" | "within" | "rewrite" | "forward" | "backward" | "finish" |
         "by" | "using" | "where" | "enumerate" | "in" | "lemma" | "requires" |
         "ensures" | "pred" | "fn" | "let" | "witness" | "fold" | "induction" |
-        "cases" | "as" | "true" | "false" | "exists" | "Type" | "Sigma"
+        "cases" | "as" | "true" | "false" | "nil" | "fork" | "exists" | "Type" | "Sigma" |
+        "qed" | "sorry" | "admit" | "axiom" | "assume" | "trust" | "unsafe"
 }
 
 fn starts_name(c: u8) -> bool { c == '_' || std.text.is_ascii_alpha(c) }

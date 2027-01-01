@@ -37,8 +37,8 @@ fn Checker.split(mut c: Checker, scope: Scope, mut t: Task, cond: u64, yes: u64,
     let neg = c.d.neg(v.value)
     let a = scope.clone()
     let b = scope.clone()
-    a.path = "${scope.path}/true"
-    b.path = "${scope.path}/false"
+    a.path = "${scope.path}/@true"
+    b.path = "${scope.path}/@false"
     let text = c.lib.units[scope.unit].file.describe(cond)
     c.extend(mut a,"branch",text,v.value)
     c.extend(mut b,"branch","!($text)",neg)
@@ -136,12 +136,17 @@ fn Checker.induct(mut c: Checker, scope: Scope, mut t: Task, name: Token, lhs: T
     let at_y = c.d.replace(law,x,y) ?? return .None
     let at_pair = c.d.replace(law,x,pair) ?? return .None
     let both = c.d.add(.Both(law,at_y))
-    let a = Scope { unit: scope.unit, path: "${scope.path}/nil", ctx: top,
+    let a = Scope { unit: scope.unit, path: "${scope.path}/@nil", ctx: top,
         env: scope.env.clone(), vars: scope.vars.clone() }
     let b = a.clone()
-    b.path = "${scope.path}/fork"
-    a.env.push(Binding { name: name.text.clone(), data: Value { sort: .Tree, value: nil, defined: top } })
-    b.env.push(Binding { name: name.text.clone(), data: Value { sort: .Tree, value: pair, defined: top } })
+    b.path = "${scope.path}/@fork"
+    // The branch specializes the existing parameter. It is no longer a
+    // free variable; only the two children introduce new source names.
+    let slot = for i in 0..scope.env.len() {
+        if scope.env[i].name == name.text { break i }
+    } else { return .None }
+    a.env[slot] = Binding { name: name.text.clone(), data: Value { sort: .Tree, value: nil, defined: top } }
+    b.env[slot] = Binding { name: name.text.clone(), data: Value { sort: .Tree, value: pair, defined: top } }
     b.env.push(c.d.variable(lhs.text,.Tree,v) ?? return .None)
     b.env.push(c.d.variable(rhs.text,.Tree,w) ?? return .None)
     b.vars.push(w)

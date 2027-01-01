@@ -1,5 +1,33 @@
 namespace oath.declarative
 
+test "utilization focus and explanation distinguish nested facts from induction branches in either order" {
+    let r = utilization()
+    let id = "utilization/keep/@nil/finish"
+    r.focus = .Some(id.clone())
+    for (local,base,status) in [("?open_hole","refl","proved"),("refl","?open_hole","hole")] {
+        let text = "lemma keep(p: Tree) ensures p == p; {
+            have initial: 1u8 == 1 by { finish by $local; };
+            induction p { nil => { finish by $base; } fork(a,b) => { finish by refl; } }
+        }"
+        for name in ["nil","fork"] {
+            assert (try check(sample(text.replace("have initial:", "have $name:")),r)) is .Err(Diagnostic { code: "syntax" })
+        }
+        let s = check(sample(text),r)?
+        assert s.goals[0].id == "utilization/keep/initial/finish" && s.goals[2].id == id
+        let focused = std.json.Value.parse(s.json_v2())?
+        let exit = if status == "proved" { 0u64 } else { 2u64 }
+        assert focused.get("exit")?.as_u64() == .Some(exit)
+        let explanation = s.explain_v2(id) ?? fail std.Malformed { at: 1 }
+        let step = std.json.Value.parse(explanation)?.get("step")?
+        assert step.get("result")?.get("status")?.as_str() == .Some(status.clone())
+        // Recreate the old ambiguous lookup directly in a public snapshot.
+        s.goals[0].id = id.clone()
+        s.rules[0].owner = id.clone()
+        assert std.json.Value.parse(s.json_v2())?.get("exit")?.as_u64() == .Some(2)
+        assert s.explain_v2(id) is .None
+    }
+}
+
 test "utilization v2 distinguishes local witnesses, limits, blocked goals and checked jobs" {
     let r = utilization()
     let file = sample("lemma percent() ensures 2u8 * 100 / 4 == 50; {

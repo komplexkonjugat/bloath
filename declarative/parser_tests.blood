@@ -39,3 +39,15 @@ test "installed utilization helper dependencies cannot be shadowed by a sibling"
     src.installed.truncate(1)
     assert (try src.load(root)) is .Err
 }
+
+test "utilization proof names cannot shadow constructors or resemble unchecked assumptions" {
+    for text in ["lemma nil_lies(nil: Tree) ensures left(nil) == nil; { finish by compute; }",
+                 "let nil = fork(nil,nil);", "let fork = nil;"] {
+        assert (try parse(text)) is .Err(Diagnostic { code: "syntax" })
+    }
+    for name in ["nil","fork","true","false","qed","sorry","admit","axiom","assume","trust","unsafe"] {
+        assert (try parse("lemma $name() ensures true; { finish by logic; }")) is .Err
+        assert (try parse("lemma idle($name: Tree) ensures true; { finish by logic; }")) is .Err
+        assert (try parse("attach entry { have $name: true by logic; finish by logic; }")) is .Err
+    }
+}
