@@ -1,5 +1,4 @@
-/// Large proof checks exceed the Blood VM's cumulative allocation limit.
-/// Run these examples in the native integration suite.
+/// Run the complete truth table and scaling checks in the native suite.
 namespace integration
 
 test "OBDD consumer checks the truth table of every two-input gate and assignment" {
@@ -9,47 +8,92 @@ test "OBDD consumer checks the truth table of every two-input gate and assignmen
         // Obtain Apply steps even for non-tautologies and unsatisfiable
         // expressions. Now change the actual consumer obligations.
         let .Positive(d) = oath.prover.search(goal,100) else { assert false; return }
+        let original = goal.compile(d)?
         goal.normal = 4
         let live = goal.statements()?
+        assert !live.replay(live.expected,oath_kernel.WORK_CAP,original,.OKP1)
         let all = true
         for assignment in 0..4 {
+            let inputs = [false,true,(assignment & 1) != 0,(assignment & 2) != 0]
+            let expected = if inputs[i/16] { inputs[(i/4)%4] } else { inputs[i%4] }
             let .Some(bits) = goal.evaluate(assignment) else { assert false; return }
-            all = all && bits[4]
+            assert bits[4] == expected
+            all = all && expected
             d.witness = assignment
-            let p = goal.compile(d)?
-            let verdict = try oath.proof.verify_module(live,p)
-            if bits[4] { assert verdict is .Ok(_) }
-            else { assert verdict is .Err(_) }
+            if expected {
+                let p = goal.compile(d)?
+                assert live.replay(live.expected,oath_kernel.WORK_CAP,p,.OKP1)
+            } else {
+                assert (try goal.compile(d)) is .Err(oath.prover.CompileError.Refused)
+            }
         }
         goal.normal = 1
         goal.safe = 4
         let m = goal.statements()?
-        let ps = goal.compile(d)?
-        let verdict = try oath.proof.verify_module(m,ps)
-        if all { assert verdict is .Ok(_) }
-        else { assert verdict is .Err(_) }
+        assert !m.replay(m.expected,oath_kernel.WORK_CAP,original,.OKP1)
+        if all {
+            let a = goal.compile(d,.OKC1)?
+            assert m.replay(m.expected,oath_kernel.WORK_CAP,a,.OKC1)
+        } else {
+            assert (try goal.compile(d,.OKC1)) is .Err(oath.prover.CompileError.Refused)
+        }
     }
 }
 
-priv fn measure(goal: oath.prover.Goal, forks: u64, steps: u64, nodes: u64)
-    fails { oath.prover.CompileError, oath.surface.BadFrame }
+// Compare the two transports at the exact graph cost. Retain the largest
+// accepted example of each family for independent standalone and compact
+// replay when OATH_PROVER_OUT points to an existing directory.
+priv fn measure(goal: oath.prover.Goal, forks: u64, steps: u64, export: str = "") -> oath_kernel.Reservation
+    needs { std.sys.Env, std.sys.Fs, std.sys.Stdio }
+    fails { oath.prover.CompileError, std.Malformed, std.sys.IoError }
 {
     let m = goal.statements()?
-    let .Positive(d) = oath.prover.search(goal,oath.prover.MAX_ROWS) else { assert false; return }
+    let pin = m.encode() ?? fail std.Malformed { at: 0 }
+    let job = m.job() ?? fail std.Malformed { at: 1 }
+    assert pin[..6] == [79u8,75,83,1,78,1]
+    assert m.modules.len() == 1 && m.modules[0].frames.len() == 1 && m.modules[0].frames[0].grants.len() == 0
+    let .Positive(d) = oath.prover.search(goal,steps) else { fail std.Malformed { at: 2 } }
     assert d.forks.len() == forks && d.steps.len() == steps
+    assert oath.prover.search(goal,steps-1) is .Exhausted
     let p = goal.compile(d)?
-    let size = 0u64
-    for item in m.entries {
-        size += item.statement.nodes.len()
-        if item.definition is .Some(defn) { size += defn.nodes.len() }
+    let a = goal.compile(d,.OKC1)?
+    assert p.statements == pin && a.statements == pin
+    assert p.evidence.view_of()[..4] == std.bytes.of_str("OKP1").view_of()
+    let cert = oath_kernel.decode_cert(a.evidence.view_of()) ?? fail std.Malformed { at: 3 }
+    assert cert.mask == 0
+    let left = cert.compact.pin.view_of()
+    let right = cert.compact.proof.view_of()
+    let bill = oath_kernel.reserve_graph(oath_kernel.WORK_CAP,left,right) ?? fail std.Malformed { at: 4 }
+    assert bill.frames == 1 && bill.rows <= oath_kernel.CAP && bill.ticks > 0
+    let fixed = oath_kernel.expand_graph(bill.ticks,left,right) ?? fail std.Malformed { at: 5 }
+    assert oath_kernel.check_job(job,m.expected,bill.ticks,fixed.pin.view_of(),fixed.proof.view_of(),
+        |_leaf| false) == .Accepted([])
+    assert m.replay(m.expected,bill.ticks,p,.OKP1)
+    assert m.replay(m.expected,bill.ticks,a,.OKC1)
+    assert !m.replay(m.expected,bill.ticks-1,p,.OKP1)
+    assert !m.replay(m.expected,bill.ticks-1,a,.OKC1)
+    if export != "" {
+        std.sys.Stdio.write_err_bytes("$export: $forks forks, $steps steps, ${bill.rows} rows, ${bill.ticks} ticks\n")?
+        if std.sys.Env.var("OATH_PROVER_OUT") is .Some(dir) {
+            let path = "$dir/$export"
+            std.sys.Fs.write_atomic("$path.oks",pin.view_of())?
+            std.sys.Fs.write_atomic("$path.okp",p.evidence.view_of())?
+            std.sys.Fs.write_atomic("$path.okc",a.evidence.view_of())?
+            std.sys.Fs.write_atomic("$path.pin",job.consumer_pin.view_of())?
+            std.sys.Fs.write_atomic("$path.1",left)?
+            std.sys.Fs.write_atomic("$path.2",right)?
+        }
     }
-    for q in p { size += q.nodes.len() }
-    assert size == nodes
-    let bytes = oath.proof.module_cert(m,p)?
-    let oms = oath.proof.encode_surface_module(m)?
-    let fresh = oath.proof.decode_surface_module(oms.view_of())?
-    let cost = oath.proof.replay_module_cert(fresh,bytes.view_of())?
-    assert cost.fuel > 0 && cost.peak_nodes > 0
+    bill
+}
+
+priv fn first_refusal(goal: oath.prover.Goal, forks: u64, steps: u64) fails { oath.prover.CompileError } {
+    let m = goal.statements()?
+    assert m.job() is .Some
+    let .Positive(d) = oath.prover.search(goal,steps) else { assert false; return }
+    assert d.forks.len() == forks && d.steps.len() == steps
+    assert (try goal.compile(d)) is .Err(oath.prover.CompileError.Refused)
+    assert (try goal.compile(d,.OKC1)) is .Err(oath.prover.CompileError.Refused)
 }
 
 priv fn mux(mut c: oath.prover.Circuit, cond: u32, yes: u32, no: u32) -> u32 {
@@ -106,15 +150,34 @@ priv fn commutes(n: u32) -> oath.prover.Goal {
     oath.prover.Goal { circuit: c, safe, normal: carry }
 }
 
-test "OBDD parity costs check through oath_kernel" {
-    measure(implies_self(1),1,3,353)?
-    measure(implies_self(2),4,10,461)?
-    measure(implies_self(3),9,18,574)?
-    measure(implies_self(4),16,28,719)?
-    measure(implies_self(5),25,40,896)?
+@timeout(secs: 180)
+test "OBDD parity costs check through oath_kernel" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio
+} {
+    let small = [150u64,529,1015,1622,2368]
+    let previous = 0u64
+    for n in 1..30 {
+        let steps = if n == 1 { 3u64 } else { n*(n+3) }
+        let cost = measure(implies_self(n.to_u32()),n*n,steps,if n == 29 { "parity29" } else { "" })?
+        assert cost.rows > previous
+        if n <= 5 { assert cost.rows == small[n-1] }
+        if n == 29 { assert cost.rows == 61972 && cost.ticks == 62384 }
+        previous = cost.rows
+    }
+    first_refusal(implies_self(30),900,990)?
 }
 
-test "OBDD addition costs check through oath_kernel" {
-    measure(commutes(1),7,24,657)?
-    measure(commutes(2),22,64,1129)?
+@timeout(secs: 180)
+test "OBDD addition costs check through oath_kernel" provide {
+    std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio
+} {
+    let forks = [7u64,22,49,88,139,202,277,364,463]
+    let steps = [24u64,64,119,192,283,392,519,664,827]
+    let rows = [1485u64,4060,7848,12921,19280,26925,35856,46073,57576]
+    for n in 1..10 {
+        let cost = measure(commutes(n.to_u32()),forks[n-1],steps[n-1],if n == 9 { "addition9" } else { "" })?
+        assert cost.rows == rows[n-1]
+        if n == 9 { assert cost.ticks == 58250 }
+    }
+    first_refusal(commutes(10),574,1008)?
 }
