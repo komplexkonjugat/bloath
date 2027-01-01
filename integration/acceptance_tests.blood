@@ -94,18 +94,12 @@ test "automatic refute shrinks deterministically and replays all five families w
         ("app.divide","app.blood","OCV1","[0]","division_by_zero"),
         ("app.access","app.blood","OCV3","[[],0]","bounds_check"),
         ("app.check","app.blood","OCV1","[37]","assertion_failed"),
-        ("demo.double","double.blood","OCV2","[0]","expected 0 observed 1"),
-        ("probe.call","views/call.blood","OCV3","[[0]]","expected 1 observed 0")] {
+        ("demo.double","double.blood","OCV2","[0]","mismatch"),
+        ("probe.call","views/call.blood","OCV3","[[0]]","mismatch")] {
         let extra: Vec<str> = match name {
             "demo.double" => ["--oath","double.oath","--expect-oath",APPROVED_DOUBLE]
             "probe.call" => ["--oath","views/call.oath","--expect-oath",VIEW_CLAIM]
             _ => []
-        }
-        let policy: Vec<str> = match name {
-            "demo.double" => ["--spec-module","1"]
-            "probe.call" => ["--spec-module","3","--leaf","oath_input:probe.mid"]
-            "app.access" => ["--total"]
-            _ => ["--contract"]
         }
         for pass in ["first","again"] {
             let args: Vec<str> = ["refute",file.clone(),name.clone(),"--emit-bir","--out","$pass.ocv","--json"]
@@ -116,24 +110,34 @@ test "automatic refute shrinks deterministically and replays all five families w
             assert r.get("verdict")?.as_str() == .Some("REFUTED") && r.get("cached")?.as_bool() == .Some(false)
             assert r.get("evidence_format")?.as_str() == .Some(format.clone())
             let counter = r.get("counterexample")?
-            if extra.len() == 0 { assert counter.get("trap")?.as_str() == .Some(failure.clone()) }
-            else { assert counter.get("kind")?.as_str() == .Some("mismatch") }
+            if failure == "mismatch" {
+                let (expected,observed) = if name == "demo.double" { (0u64,1u64) } else { (1u64,0u64) }
+                assert counter.get("kind")?.as_str() == .Some("mismatch")
+                assert counter.get("expected")?.as_u64() == .Some(expected)
+                assert counter.get("observed")?.as_u64() == .Some(observed)
+            } else { assert counter.get("trap")?.as_str() == .Some(failure.clone()) }
             if format == "OCV3" {
                 assert r.get("structured")?.get("values")? == std.json.Value.parse(point)?
             } else {
                 assert counter.get("input")?.at(0)?.get("value")? == std.json.Value.parse(point)?.at(0)?
             }
-            if std.sys.Env.var("OATH_REPLAY") is .Some(replay) {
-                let key = if format == "OCV1" { "subject" } else { "implementation" }
-                let binding = r.get(key)?.as_str() ?? ""
-                let check: Vec<str> = ["--ocv","$pass.ocv","$pass.bir","--entry","oath_input:$name",
-                    "--platform",NATIVE_TARGET,"--binding",binding,"--point",point.clone()]
-                check.append_move(extra.clone())
-                check.append_move(policy.clone())
-                let out = invoke(replay,dir,move check,0)?
+            // Standalone Lean --ocv accepts scalar contracts only. Recheck
+            // other records against the source and the original consumer policy.
+            if format == "OCV1" && std.sys.Env.var("OATH_REPLAY") is .Some(replay) {
+                let binding = r.get("subject")?.as_str() ?? ""
+                let out = invoke(replay,dir,["--ocv","$pass.ocv","$pass.bir","--entry","oath_input:$name",
+                    "--platform",NATIVE_TARGET,"--binding",binding,"--point",point.clone(),"--contract"],0)?
                 elapsed += out.elapsed_ms
                 assert out.stdout.starts_with("CHECKED BIR counterexample oath_input:$name $NATIVE_TARGET point $point ")
-                if extra.len() != 0 { assert out.stdout.contains(failure) }
+            } else {
+                let check: Vec<str> = ["refute",file.clone(),name.clone(),"--replay","$pass.ocv","--budget","0","--json"]
+                check.append_move(extra.clone())
+                let out = invoke(exe,dir,move check,1)?
+                elapsed += out.elapsed_ms
+                let checked = std.json.Value.parse(out.stdout)?
+                for key in ["verdict","cached","subject","bir","evidence_format","evidence_id","counterexample","structured"] {
+                    assert checked.get(key)? == r.get(key)?
+                }
             }
             assert 0 < elapsed && elapsed < 2000
         }
