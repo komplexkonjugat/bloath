@@ -51,7 +51,7 @@
   <div class="topstrip">
     <span>bloath <b>0.9.0</b> · blood 0.0.29 · bir v33</span>
     <nav class="links" aria-label="Primary">
-      <a href="https://github.com/komplexkonjugat/bloath/blob/pub/whitepaper.pdf">white paper</a>
+      <a href="https://raw.githubusercontent.com/komplexkonjugat/bloath/pub/whitepaper.pdf">white paper</a>
       <a href="#why">why</a>
       <a href="#example">worked example</a>
       <a href="#failures">failures</a>
@@ -76,7 +76,7 @@
     </p>
 
     <p class="links">
-      <a href="https://github.com/komplexkonjugat/bloath/blob/pub/whitepaper.pdf">white paper</a>
+      <a href="https://raw.githubusercontent.com/komplexkonjugat/bloath/pub/whitepaper.pdf">white paper</a>
       <a href="#example">worked example</a>
       <a href="#install">install v0.9.0</a>
       <a href="#research">research</a>
@@ -464,7 +464,7 @@ blood run integration/verify.blood
       </div>
       <div>
         <h3>research</h3>
-        <p>three formal papers, a companion note, and their self-contained Lean 4.37.1 formalization and 620-line pure-Blood kernel implementation live on the <a href="https://github.com/komplexkonjugat/bloath/tree/pub"><code>pub</code></a> branch (Working Drafts, 2027-01-01; see also the 8-page <a href="https://github.com/komplexkonjugat/bloath/blob/pub/whitepaper.pdf">technical white paper</a>):</p>
+        <p>three formal papers, a companion note, and their self-contained Lean 4.37.1 formalization and 620-line pure-Blood kernel implementation live on the <a href="https://github.com/komplexkonjugat/bloath/tree/pub"><code>pub</code></a> branch (Working Drafts, 2027-01-01; see also the 8-page <a href="https://raw.githubusercontent.com/komplexkonjugat/bloath/pub/whitepaper.pdf">technical white paper</a>):</p>
         <div class="table-wrap">
           <table>
             <thead>
@@ -476,22 +476,22 @@ blood run integration/verify.blood
             </thead>
             <tbody>
               <tr>
-                <td><a href="https://github.com/komplexkonjugat/bloath/blob/pub/kernel.pdf">Exact proof-size bounds for existential invariant interfaces</a> (24 pp.)</td>
+                <td><a href="https://raw.githubusercontent.com/komplexkonjugat/bloath/pub/kernel.pdf">Exact proof-size bounds for existential invariant interfaces</a> (24 pp.)</td>
                 <td>The Lean reference checker is proved byte-sound. The 620-line pure-Blood checker is differentially tested against it. With clients and links fixed, adding <code>n</code> bytes to an assumption-free producer's proof adds just <code>n</code> bytes overall, regardless of fan-out.</td>
                 <td>For a family of 1-row projections <code>A ⊢ B</code>, let <code>H_d = ∃R₁…∃R_d.A</code>. Proving <code>A ⊢ H_d</code> and <code>H_d ⊢ B</code> as closed facts in one table takes at least <b><code>2(d+1)</code> private rows</b> before answer selection, even with cuts, induction and DAG sharing. The bound is tight up to capacity.</td>
               </tr>
               <tr>
-                <td><a href="https://github.com/komplexkonjugat/bloath/blob/pub/interfaces.pdf">An ordinal classification of compositional predicate interfaces</a> (25 pp.)</td>
+                <td><a href="https://raw.githubusercontent.com/komplexkonjugat/bloath/pub/interfaces.pdf">An ordinal classification of compositional predicate interfaces</a> (25 pp.)</td>
                 <td>Predicate depth counts nested existential binders, ignoring data quantifiers and folds. Even at a fixed external predicate, a universal operator separates every strict rank increase. For depth-<code>k</code> tables (<code>k ≥ 1</code>), scope returns lift rank from <code>ω^(k-1)+1</code> to <code>ω^k</code>.</td>
                 <td>On finite binary trees, composing intuitionistic predicate interfaces is noncommutative. Depth <code>1</code> then <code>2</code> fits at depth <code>2</code> (<code>1+ω=ω</code>), but <code>2</code> then <code>1</code> can escape it (<code>ω+1&gt;ω</code>). Class inclusion matches <b>ordinal order below <code>ω^ω</code></b>; depth <code>i+1</code> adds <code>ω^i</code> on the right in execution order.</td>
               </tr>
               <tr>
-                <td><a href="https://github.com/komplexkonjugat/bloath/blob/pub/simulation.pdf">From finite tests to strategies in weak simulation</a> (23 pp.)</td>
+                <td><a href="https://raw.githubusercontent.com/komplexkonjugat/bloath/pub/simulation.pdf">From finite tests to strategies in weak simulation</a> (23 pp.)</td>
                 <td>In this binary model, matching all finite traces suffices for simulation if silent moves are never consecutive. With up to two in a row, indexed states and listed moves, extracting a response tree from finite tests is equivalent to weak König's lemma.</td>
                 <td>Against one-state bit broadcast (exits everywhere, ≤1 visible &amp; ≤1 silent move per source state), <code>observations + all finite tests → simulation</code> is constructive for isolated silent moves. Allow <b>two in a row</b> and the rule is equivalent to <b>countable constant domains</b>.</td>
               </tr>
               <tr>
-                <td><a href="https://github.com/komplexkonjugat/bloath/blob/pub/signed-games-note.pdf">Supplementary note: Signed play, extraction, and graph coding</a> (10 pp.)</td>
+                <td><a href="https://raw.githubusercontent.com/komplexkonjugat/bloath/pub/signed-games-note.pdf">Supplementary note: Signed play, extraction, and graph coding</a> (10 pp.)</td>
                 <td>One fixed simulation predicate captures first-order tree games. Under excluded middle, each stage can express more. If one first-order catalogue supplied strategy graphs for all viable states of all tree games, every finite stage would be first order.</td>
                 <td>For one fixed formula encoding first-order tree games, <code>positive signed viability → a strategy graph exists</code> is equivalent to <b>graph-valued dependent choice</b>. Over all formulas, <code>truth in some predicate extension → positive viability</code> is equivalent to <b>excluded middle</b>.</td>
               </tr>
