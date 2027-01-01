@@ -54,20 +54,14 @@ priv fn Checker.publish(mut c: Checker, scope: Scope, result: Reference) -> Refe
     }
     for i in 0..scope.vars.len() { closed.claim = c.d.add(.All(closed.claim,scope.vars[scope.vars.len()-1-i])) }
     let fact = result.fact ?? return closed
-    let step = c.local(scope,result.claim,fact) ?? return closed
-    let (decl,proof) = c.d.close(step) ?? return closed
-    if decl.claim != closed.claim { return closed }
-    decl.identity = c.d.identity(scope.path)
-    if c.linked is .Some(ob) && ob.root == result.claim && ob.fragment is .Shift {
-        decl.imports = cut_sources(c.exports.len())
-    }
-    c.exports.push(move decl)
-    c.proofs.push(move proof)
+    let frame = c.close_fact(scope,result.claim,fact) ?? return closed
+    if frame.decl.claim != closed.claim { return closed }
+    frame.decl.identity = c.d.identity(scope.path)
+    c.exports.push(move frame)
     move closed
 }
 
-// A frame has its own fact numbers. Only a referenced theorem is
-// included in the next frame, from its closed checked derivation.
+// A frame has its own fact numbers. Theorems cross frames only by grant.
 priv fn Checker.reset_frame(mut c: Checker) {
     c.s = Search { ticks: c.s.ticks }
 }
@@ -101,7 +95,7 @@ priv fn Checker.library(mut c: Checker, unit: u64) {
             .Ok(s) => move s
             .Err(e) => {
                 let closed = c.invalid(unit,lemma.name.text,e)
-                c.laws.push(Law { unit, index: i, closed, proof: .None })
+                c.laws.push(Law { unit, index: i, closed, frame: .None })
                 continue
             }
         }
@@ -126,11 +120,11 @@ priv fn Checker.library(mut c: Checker, unit: u64) {
         let target = c.goal(scope,"finish",lemma.claim)
         for r in invalid { target.dep(r) }
         let end = c.block(scope.clone(),lemma.body,move target)
-        let n = c.proofs.len()
+        let n = c.exports.len()
         let closed = c.publish(scope,end)
-        let proof: Option<u64> = if c.proofs.len() > n { .Some(n) } else { .None }
+        let frame: Option<u64> = if c.exports.len() > n { .Some(n) } else { .None }
         if invalid.len() > 0 { closed.claim = INVALID }
-        c.laws.push(Law { unit, index: i, closed, proof })
+        c.laws.push(Law { unit, index: i, closed, frame })
     }
 }
 
@@ -164,14 +158,12 @@ priv fn Checker.attachments(mut c: Checker, unit: u64) fails { Diagnostic } {
     }
 }
 
-priv fn Checker.finish(mut c: Checker) {
+priv fn Checker.finish(mut c: Checker, first: u64) {
     let internal = if c.linked is .Some(ob) && ob.fragment is .Shift(s) { 2+s.windows().len() } else { 0u64 }
     if c.exports.len() == 0 || c.exports.len() != c.out.roots.len()+internal ||
        !c.out.goals.all(|g| g.status == .Proved) || c.request.focus is .Some { return }
     let r = c.request
-    let graph: Vec<Module> = [Module { declarations: c.exports.clone() }]
-    let plan = c.d.plan(r.expected,graph) ?? return
-    let artifact = plan.seal(c.d,r.actual,r.budget,c.proofs,r.format) ?? return
+    let artifact = c.seal(first,r.format) ?? return
     let streams = match r.format {
         .OKP1 => decode_proof(artifact.evidence.view_of(),r.budget) ?? return
         .OKC1 => {
@@ -234,7 +226,9 @@ fn check_in(source: Source, request: Request, move d: Dag, move linked: Option<O
     let out = Snapshot { name: source.name.clone(), revision: digest(revision.view_of()),
         focus: request.focus.clone(), format: request.format, attachment: request.roles.len() != 0 }
     let c = Checker { lib, request: request.clone(), out, d, linked }
-    for i in 0..root+1 { c.library(i) }
+    for i in 0..root { c.library(i) }
+    let first = c.exports.len()
+    c.library(root)
     c.attachments(root)?
     let ids = Set.new<str>()
     for g in c.out.goals {
@@ -244,6 +238,6 @@ fn check_in(source: Source, request: Request, move d: Dag, move linked: Option<O
         fail problem(Position {},"goal","unknown focus")
     }
     c.out.search = c.s.ticks
-    c.finish()
+    c.finish(first)
     move c.out
 }

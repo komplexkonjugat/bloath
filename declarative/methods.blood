@@ -283,8 +283,8 @@ priv fn Checker.convert(mut c: Checker, from: u32, to: u32) -> Option<u16> {
     .Some(c.s.fact(from,to,.Cases(p,q)))
 }
 
-// Use a checked theorem as a universally quantified implication. Its
-// proof, instantiations and every premise are part of the resulting fact.
+// Import the closed theorem once per use. Instantiations and every
+// premise are still in the caller's own derivation.
 priv fn Checker.use_law(mut c: Checker, scope: Scope, mut t: Task, m: Method, law: Law,
                        selected: Vec<Reference>) -> Option<u16> {
     let def = c.lib.units[law.unit].file.lemmas[law.index].clone()
@@ -298,7 +298,7 @@ priv fn Checker.use_law(mut c: Checker, scope: Scope, mut t: Task, m: Method, la
     let top = c.d.add(.Top)
     let current = law.closed.claim
     let last: Option<u16> = .None
-    if law.proof is .Some(index) { last = c.s.proof.include(c.proofs[index]) }
+    if law.frame is .Some(index) { last = c.grant(index) }
     let env: Vec<Binding> = []
     let delayed: Vec<(u16,u32)> = []
     let guards: Vec<Reference> = []
