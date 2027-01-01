@@ -159,9 +159,10 @@ with `--out failure.ocv --emit-bir`:
   --point "$point_json" --contract
 ```
 
-The point is a JSON array in parameter order, with the consumer's subject
-digest. Legacy embedded-graph `OCV2`/`OCV3` formats were removed; the
-checker reconstructs the violation at the point without reopening Blood.
+Supply a JSON array in parameter order for `--point` and the consumer's
+subject digest for `--binding`. Lean reconstructs the violation on the
+selected BIR. Use [Blood source Replay](../docs/SUPPORT.md#replay-a-counterexample-in-lean)
+for `OCV2` and `OCV3`.
 
 ## Final-binary Replay
 
@@ -180,6 +181,11 @@ recomputed from the file. The result remains valid without the hint.
 `CHECKED` identifies the target mode, symbol, selected route and whether
 the run was fresh or cached. To bind the files to a current checkout
 and install them together, use [a required build](../docs/OPTIMIZATION.md#require-a-checked-translation).
+
+On Blood 0.0.29, `--native-ground` covers supported infallible LLVM
+cdylibs and the structural fallback. Lean does not yet validate the new
+thread-local storage layout and split dispatcher in trapping LLVM
+cdylibs. See [direct validation with `bloath-e2ev`](../docs/OFFLINE.md#check-a-delivered-binary).
 
 The [readers](Main.lean) check the exact directory contents. See
 [AcceptanceGates](Checks/AcceptanceGates.lean) for a producer that builds
@@ -229,9 +235,8 @@ binary search, we must still establish all three premises.
 | Individual certificates and counterexamples | Compiled `oath-replay` checks `OKP1`, raw `G 03`, Codec C/D, and `OKC1` certificates (expanding streams, checking `pinDigest`, and refusing nonzero residuals/masks), plus `OKS1`/`OKP1` ground replay bundles and `OCV1` counterexamples. |
 | Kernel smoke suite | `Refusal.lean` checks universal refusals and bounded BIR observations under a 3.5 GiB peak RSS gate. |
 
-All legacy per-artifact `OCS`/`OCP`/`OGS`/`OGP` replay scripts and the
-`--full-artifacts` flag have been removed. Universal soundness proofs do not
-depend on reducing large example tables.
+The universal soundness proofs are independent of the size of the
+example tables. Use `oath-replay CERT.okp` for an individual certificate.
 
 ## Reproduce the full comparison
 
@@ -552,11 +557,11 @@ in nested updates makes that observation expensive.
 [`Scalar.Bounded.refuted`](Oath/BIR/Claims.lean) combines a checked
 pointwise graph, the specification interpretation and a validated
 machine observation. A trap needs an in-domain input; a wrong return
-also needs a proof of the expected answer. `Counting.point_refusal`
-applies to the wrong stride at 6 (3 expected, 4 observed) and wrong
-mask at 9 (4 expected, 5 observed). no positive graph accepted by the
-checker can validate those bytes under the respective oath. Legacy embedded-graph
-`OCV2`/`OCV3` formats were removed; `OCV1` contract counterexamples remain active.
+also needs a proof of the expected answer. `Counting.small_counts`
+proves that the counts at 6 and 9 are 3 and 4. Given the checked graph
+and a validated mismatch, `Counting.point_refusal` rules out a positive
+graph for those bytes under the same oath. Use [Blood source Replay](../docs/PRIMES.md)
+to reproduce the wrong stride and mask observations.
 
 ### Direct calls and recursion
 
@@ -901,5 +906,3 @@ checks supported source lowering and the selected linked bytes directly.
 It proves no general correctness result for LLVM, the linker, execution
 engines, operating systems or hardware. The [installation and caller
 conditions](../docs/PROGRESS.md#what-you-trust) must hold on the actual platform.
-Legacy embedded-graph `OCV2`/`OCV3` formats were removed; `OCV1` contract
-counterexamples remain supported.

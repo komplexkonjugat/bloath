@@ -288,35 +288,27 @@ proof independently. None accepts this report as Evidence.
 
 ## Replay a counterexample in Lean
 
-Use `refute --emit-bir --out failure.ocv` to save `failure.bir` alongside
-the counterexample. Select the linked image, entry, platform, binding and
-point independently. For a scalar contract (OCV1), for example:
+The optional `oath-replay --ocv` command accepts scalar contract
+violations (OCV1). Use `bloath refute` with `--emit-bir --out failure.ocv`
+to save `failure.bir` alongside the counterexample. Select the linked
+image, entry, platform, subject and point independently:
 
 ```sh
 oath-replay --ocv failure.ocv failure.bir \
-  --entry oath_input:demo.double --platform x86_64-unknown-linux-gnu \
-  --binding "$subject" --point '[4611686018427387904]' --contract
+  --entry "$entry" --platform x86_64-unknown-linux-gnu \
+  --binding "$subject" --point "$point_json" --contract
 ```
 
-`--point` takes a JSON array in parameter order. Use unsigned bit patterns
-for scalar contract inputs and nested arrays for sequences. Use the
-`subject` from a trusted source check for OCV1 and `implementation` for
-OCV2 and OCV3. Replace `--contract` with the applicable policy:
+Use the package-qualified entry (`PKG:NAME`), the `subject` from a trusted
+source check and a JSON array of unsigned bit patterns in parameter order
+for `--point`. `CHECKED BIR counterexample` confirms the failure on that
+image. `--total` is a separate command for a positive totality proof.
 
-* Bare immutable entry (OCV3): `--total`.
-* Scalar or immutable oath manifest (OCV2 or OCV3):
-  `--oath FILE.oath --expect-oath HASH --spec-module N`, where `N` is
-  the zero-based graph segment containing the public definitions.
-  Add `--leaf PKG:NAME` for a linked helper in either immutable policy.
-* Blood reference (OCV2): `--reference failure.ref.bir --reference-entry PKG:NAME
-  --reference-binding HASH --expect-oath HASH --domain L:H --witness N`.
-  The first hash is `reference.implementation`. The admission witness
-  and the counterexample point can differ.
-
-Lean checks the record and any proof graph, then runs the linked BIR at
-the selected point. `CHECKED BIR counterexample` confirms that failure
-on the supplied image. Use `bloath replay` to recheck the link to
-current sources and reproduce the observation in Blood.
+For OCV2 and OCV3, use `bloath replay PATH FUNCTION failure.ocv` with
+the same reference or oath manifest and approved oath hash as in the
+original check, when applicable. Source Replay relinks the program,
+checks the obligations and runs Blood's evaluator. A confirmed violation
+prints `REFUTED` and exits 1.
 
 ## Inspect local checks
 
@@ -331,12 +323,10 @@ bloath goals kernel/core/check.blood oath_kernel.check_frame
 bloath prove kernel/core/graph.blood oath_kernel.check_graph --json
 ```
 
-Both exit 2. `load` reports `CONDITIONAL`: six arithmetic checks across
-three blocks need bounds on every visit. `synth` reports `UNKNOWN`.
-Its eight open goals consist of seven checks in `remaining`, including
-the index in `k.globals[slot.to_u64()].ty`, and one bound in `stock_only`
-that Blood inferred for `k.context[k.context.len() - skip]`. This is
-read-only inspection. The guarded blocks stay checked.
+Both `check_frame` and `check_graph` report `UNKNOWN` and exit 2.
+Inspect `safety.remaining` for checks that still need proofs and
+`safety.open_sites` for operations outside the supported fragment.
+These commands leave the guarded blocks unchanged.
 
 In a multi-package program, a diagnostic can come directly from Blood's
 checked unit when the function contains unmodeled operations and has no
@@ -599,7 +589,7 @@ in written contracts. Translation alone leaves the proof to the author.
    oath, review the oath manifest and use `bloath check FILE.oath`.
 2. Provide the required [roles](PROOFS.md#short-attachments) and run `prove`
    with `--proof FILE.proof --budget 0 --costs`. A slice caller may also
-   need `--callee-proof`. Keep the `.ocs`/`.ocp` or `.ogs`/`.ogp` pair together.
+   need `--callee-proof`. Keep the `.oks` statements and `.okp` certificate together.
 3. Use **linked** `replay` to check the binding to the program. Unsupported
    translation, an incomplete proof and a resource refusal all give
    `UNKNOWN`. Only a confirmed violation gives `REFUTED`.

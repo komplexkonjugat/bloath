@@ -74,7 +74,7 @@ the reference again before updating the pin.
   The legacy checker is retired and replaced by the 620-line zero-dependency
   `oath_kernel` in seven locked files under `kernel/core/`, unified on
   `OKS1`/`OMS1`/`OKP1`/`OKC1` envelopes, Compact Codecs C and D, cross-goal
-  DAG sharing, and `bloath proof check|export|certify|replay --proof-graph`.
+  DAG sharing and a single proof graph format for `bloath proof`.
   All 10 math corpus roots (`foundations`, `addition`, `order`, `unsigned`,
   `loops`, `words`, `invariants`, `radix`, `mersenne`, `combined`) and all 5
   real ecosystem examples (`varint_len`, `ilog`, `slots_of`, `value_size`,
@@ -109,8 +109,8 @@ the reference again before updating the pin.
 - [`refute`](SUPPORT.md#replay-a-counterexample-in-lean) searches for a
   violation and deterministically shrinks a confirmed input. A smaller
   input must still reproduce the failure. `oath-replay --ocv` independently
-  checks the point against the supplied BIR and policy. A failed search
-  yields `UNKNOWN`.
+  checks OCV1 scalar contract failures against the supplied BIR. Use
+  source Replay for OCV2 and OCV3. A failed search yields `UNKNOWN`.
 - Proof, local safety and editing share a [canonical BIR v33 model](#formal-rules-proved-sound).
   On a single `prove` or `replay`, repeat `--opt` to check a batch of
   sites together. `build --opt 3` selects the compiler optimization level.
@@ -471,19 +471,14 @@ it cannot serve as a concrete trap counterexample.
 
 ### Proofs for individual programs
 
-The universal proofs apply to any inputs meeting their premises.
-The routine workflow checks the particular certificates, counterexamples
-and BIR files by compiled execution. `--full-artifacts --external` adds
-[Lean kernel reductions](../lean/README.md#real-proofs-by-lean-kernel-reduction)
-and external checks for 13 modules, the `unsigned` graph, six scalar
-linked graphs and the three segments of the immutable library. These
-include eight concrete scalar execution proofs, two comparisons, six
-scalar fault controls and eight literal word decoder equations.
-
-The prime and slice programs receive compiled validation in both modes.
-For the byte midpoint and first-true scan, the concrete kernel reductions
-check the derivations and stop short of proving execution of the packaged
-BIR. See [reduction coverage](../lean/README.md#certification-coverage).
+The universal proofs apply to inputs meeting their premises. For a
+particular program, select its specification independently and check
+the binding to the linked BIR. The [standalone checker](../lean/README.md#checking-a-program-and-an-edit)
+can replay a certificate and validate the selected entry and proposed
+edits. The [routine suite](../lean/Tests.lean) uses compiled checks for
+selected certificates and BIR files, with a bounded [Lean kernel smoke
+suite](../lean/README.md#real-proofs-by-lean-kernel-reduction) for refusal
+and execution controls.
 
 ## Tested
 
@@ -507,15 +502,14 @@ and heavy Lean sweeps (`Verify.lean`, `Refusal.lean`, `External.lean` /
 | Ecosystem live checks | All five `release-examples/ecosystem/` packages `PROVED` via `bloath prove` with `oath_kernel (OKC1/D)` and `axioms none`; removing `x = x \| (x >> 32)` in `varint_len` `REFUTED` at `v = 4611686018427387904` (confirmed via `bloath replay`); direct `bloath-e2ev` validated `pb_varint_len` on `x86_64` (38 instructions) and `wasm32` (39 instructions); `bloath build --require-translation x86_64` validated `xorshift_next` via sibling `bloath-e2ev`. |
 | Warm `oath-replay` | `LEAN_NUM_THREADS=2 lake build oath-replay` succeeded (1913 jobs, 0 errors/warnings). Full Lean sweeps run on the release candidate. |
 
-The [default and full exports](../lean/External.lean) are checked with
+The [theorem exports](../lean/External.lean) are checked with
 `nanoda`. In 0.9.0, `Classical.choice` is eliminated repo-wide: both the
 regular Lean proofs (3,727/3,727 roots, 35,018 `nanoda_bin` declarations) and
 the `OathKernel` proofs (2,822 roots, 31,154 `nanoda_bin` declarations) depend
 strictly on `{propext, Quot.sound}`.
 The pure Lean [inventory checker](../lean/Inventory.lean) compares
-the selected exports against 3,814 pinned statements in
-[`lean/theorems.tsv`](../lean/theorems.tsv). The 87 additional entries
-in the full export concern individual programs and reductions.
+the selected exports against the pinned statements in
+[`lean/theorems.tsv`](../lean/theorems.tsv).
 
 The previous-release baseline export table below predates the `0.9.0`
 `Classical.choice` elimination and `OathKernel` additions:
@@ -523,12 +517,12 @@ The previous-release baseline export table below predates the `0.9.0`
 | Export | Constructive proofs | Aggregate |
 |---|---:|---:|
 | Default | 3,497 roots / 33,456 declarations | 3,727 roots / 36,927 declarations |
-| `--full-artifacts` | 3,497 roots / 33,456 declarations | 3,814 roots |
+| Full export (previous release) | 3,497 roots / 33,456 declarations | 3,814 roots |
 
 All 20 [kernel replay units](../lean/README.md#real-proofs-by-lean-kernel-reduction)
 stayed below the 3,670,016 KiB resident memory limit. In the full run
 `Refusal` peaked at 2,946,728 KiB. Both fresh `Refusal` builds stayed
-below 2.95 GiB. Of the 19 additional units in `--full-artifacts`,
+below 2.95 GiB. Of the 19 additional units in that full run,
 `CallContract` had the highest peak at 3,400,224 KiB.
 
 ### Installed commands
@@ -671,15 +665,14 @@ run the [independent workflow](../.github/workflows/lean.yml):
 ```sh
 (
   cd lean || exit 1
-  export LEAN_NUM_THREADS=2 OATH_X64_LLVM=1 OATH_WASM_TOOLS=1
+  export LEAN_NUM_THREADS=2
   export OATH_BLOOD="$(realpath ../build/bin/bloath)"
   lean --run Verify.lean --external ../build/bloath/proofs "$OATH_BLOOD"
 )
 ```
 
-For [individual program proofs](#proofs-for-individual-programs), add
-`--full-artifacts` after `--external`. The live target tests require
-Clang, LLD, `wasm-ld`, WABT and Node. For the [six-kernel comparison](../lean/README.md#six-kernel-comparison),
+The optional live target tests (`OATH_X64_LLVM=1` and `OATH_WASM_TOOLS=1`)
+require Clang, LLD, `wasm-ld`, WABT and Node. For the [six-kernel comparison](../lean/README.md#six-kernel-comparison),
 run `lean --run Verify.lean --comparator` separately in `lean/` with
 the same environment and bubblewrap available. This starts a clean
 build. To include the live target checks in the Blood integration suite,

@@ -18,11 +18,11 @@ To print the goals for your own build, run from the repository root after
 `blood run integration/build.blood -- --dist` or [full verification](PROGRESS.md#reproduction):
 
 ```sh
-build/bin/bloath replay examples example.midpoint build/bin/proofs/midpoint.ocp --dump
-build/bin/bloath replay examples example.midpoint_u32 build/bin/proofs/midpoint_u32.ocp --dump
-build/bin/bloath replay examples/remaining.blood demo.remaining build/bin/proofs/remaining.ocp --dump
+build/bin/bloath replay examples example.midpoint build/bin/proofs/midpoint.okp --dump
+build/bin/bloath replay examples example.midpoint_u32 build/bin/proofs/midpoint_u32.okp --dump
+build/bin/bloath replay examples/remaining.blood demo.remaining build/bin/proofs/remaining.okp --dump
 build/bin/bloath prove examples example.singleton --dump
-build/bin/bloath replay examples example.first build/bin/proofs/first.ocp --dump
+build/bin/bloath replay examples example.first build/bin/proofs/first.okp --dump
 ```
 
 The [printer](../oath/dump.blood) expands the checked declaration tables
@@ -62,12 +62,12 @@ with the published dumps for both midpoints and `first`. The
    actual operands, branch conditions, failure edges and returned value.
    For an oath, [bind the approved oath hash to the implementation](OATHS.md#what-identifies-the-result).
 3. **Compare and check.** For a contract, recover the required number of declarations
-   from the supplied OCS, re-encode that prefix and [verify its pin](../oath/evidence.blood).
-   Append only the reconstructed suffix. [Compare the entire OCS](../oath/replay.blood#L126-L154)
-   byte for byte, decode the matching OKP1 and start
-   [`check_job`](../kernel/core/job.blood) with empty globals. It
-   checks all types, transparent definitions and opaque theorem proofs
-   in order. Even a further *true* declaration changes the expected OCS.
+   from the supplied `.oks`, re-encode that prefix and [verify its pin](../oath/evidence.blood).
+   Append only the reconstructed suffix. [Compare the entire OKS1 graph](../oath/replay.blood)
+   byte for byte, open the matching OKP1 certificate and expand its streams.
+   The [kernel](../kernel/core/graph.blood) checks the types, transparent
+   definitions and theorem proofs in order from the fixed signature.
+   Even a further *true* declaration changes the expected statements.
    For an oath, [check the graph](../oath/oath_replay.blood)
    with the pinned machine prefix, consumer-selected specification and
    reconstructed root. Private proof modules may appear between the
@@ -107,11 +107,11 @@ decoder rejects v29 through v32 tags at byte offset 4.
 
 | Prefix | Declarations | SHA-256 of the entire encoded prefix |
 |---|---:|---|
-| [bridge](../math/bridge.proof) | 125 | `71d0f7e6618b2c68e53ec300418fbc31ea8a3625184208c64830cc0c6de9f575` |
-| [iteration](../math/iteration.proof) | 146 | `613e28947be352f768c29c728a5c022299f3f38fb87a6fe18a2875f12978839a` |
-| [machine](../math/machine.proof) | 202 | `b4aae79a14126aacb79384417efaf79e2f90089a75e91ce09fb76200903c1c13` |
-| [loops](../math/loops.proof) | 219 | `2ff93deb03e9477514379a3786d21b27491ca851f0f997ad2173a9d9b8367649` |
-| [recursion](../math/recursion.proof) | 240 | `4476708d642e34f64b396752845eb537086350bf29b8dd6d33a7f43ad44306d0` |
+| [bridge](../math/bridge.proof) | 125 | `89f93e589da61eb338e39c20feeaa3fa769b08509b4884c55199a57d257e696a` |
+| [iteration](../math/iteration.proof) | 146 | `0a659c6841e982025fdc6ddd639b6671781fa0a0b317f85bb3d1970919bbac74` |
+| [machine](../math/machine.proof) | 202 | `9a0c4b983291293aaa4d8975dee93103d55da8f5fe8c79cbb1573e173ad36201` |
+| [loops](../math/loops.proof) | 219 | `0e6556675a2cff628316a95787a7855d2d954c4be1ee14a9cb4677bcd8a3952e` |
+| [recursion](../math/recursion.proof) | 240 | `bcaa46a148b23d43a12d4b675d565e6e41eb5bac23912bcec483faba9af7c047` |
 
 `machine` extends `bridge` with binary digits, multiplication, Euclidean
 division lemmas, polynomial identities and correctness on a pinned domain. The
@@ -129,18 +129,18 @@ iteration example has its own step and visits.
 The [immutable library](../oath/view_library.blood) uses three segments:
 `machine`, the 17 additional declarations of `loops`, then 175 more from
 [views](../math/views.proof). `views_base` is the SHA-256 of that last
-segment's **local OCS**:
-`707d5a09ca2173caae40573f6020cdf051a166c70c22ed5179bc1f64eb7f5c7a`.
+segment's **local OMS1 encoding**:
+`097dcae9873f02129bb1c5cafb9a5e10ff2cd70d8d24c4bb01fdd38b39a12579`.
 The verifier checks its import edge and the two earlier pins separately.
 The [standalone graph](../integration/graphs.sha256) for the same 394
 declarations retains all 25 source modules, with different framing.
 
-`proof replay SPEC.ocs CERT.ocp` and the [independent Lean reference
-checker](../lean/README.md) check the certificate against the chosen
-statement file without access to the source. Use `replay PATH FUNCTION
-CERT.ocp` to establish the source binding as well.
-The same distinction holds between `proof replay ... --dag` and
-[`replay ... --oath ... --expect-oath ...`](OATHS.md#prove-and-replay).
+`bloath proof replay SPEC.oks CERT.okp` checks the certificate against
+the chosen statement graph without access to the source. The [independent
+Lean reference checker](../lean/README.md) accepts `oath-replay CERT.okp`
+to check the enclosed graph. Use `bloath replay PATH FUNCTION CERT.okp`
+to establish the source binding. For an oath manifest, supply
+[`--oath` and `--expect-oath`](OATHS.md#prove-and-replay) as well.
 
 ## Independent scalar validation
 
@@ -148,18 +148,19 @@ Export the program together with a named proof:
 
 ```sh
 build/bin/bloath prove examples example.midpoint_u32 \
-  --out build/midpoint_u32.ocp --emit-bir --json
+  --out build/midpoint_u32.okp --emit-bir --json
 ```
 
 The [CLI](../oath/main.blood) writes `build/midpoint_u32.bir` beside the
 statement and certificate. The bytes are the complete envelope retained by
 the [linker](../oath/link.blood). The CLI checks their `oath.bir.v1` digest
 against the report's `bir` field before writing. This also works for
-[oath proofs](OATHS.md#prove-and-replay) with `--out NAME.ogp` and for
+[oath proofs](OATHS.md#prove-and-replay) with `--out NAME.okp` and for
 proved cache hits. For [scalar](PRIMES.md#the-wrong-mask) and
 [slice](SLICES.md#refute-a-slice-implementation) counterexamples, use
 `--counterexample` with `--out NAME.ocv --emit-bir` to export the failing
-program too. Contract refutations and refusals write no new envelope. Use
+program too. For a scalar contract violation use `refute --emit-bir`
+with `--out NAME.ocv`. A refusal writes no new envelope. Use
 fresh paths: an earlier file can still exist after an unsuccessful command.
 Source Replay always reconstructs the program itself.
 
@@ -168,10 +169,11 @@ The distribution includes 27 scalar `Report` envelopes and eleven
 Each of the seven [Blood reference reports](OFFLINE.md#use-blood-as-the-reference)
 has a `.ref.bir` and a `.bir`, even when the bytes coincide. The all-input
 search and the insertion-position proof also use identical BIR under
-different obligations. The 38 files contain 27 distinct envelopes.
-The [Lean verification run](../lean/README.md#reproduce-the-full-comparison)
-checks each against its packaged proof and separately selected
-[contract or oath](../lean/Checks/Certificates.lean):
+different obligations. The examples below show the selected
+[contract or oath](../lean/Checks/Certificates.lean) and a concrete
+input for each program. The [Lean test suite](../lean/Tests.lean)
+exercises selected envelopes. Use Blood source Replay to check the
+packaged OCV2 and OCV3 counterexamples.
 
 | Envelope | Blocks | Result in the Lean machine | Admission witness or counterexample |
 |---|---:|---|---|
@@ -202,17 +204,18 @@ a visit count extracted from the checked mathematics to prove termination.
 The `equiv` graph together with `repeated.bir` and `double.bir` proves
 equal normal returns and both admissions. The [call proofs](../lean/README.md#direct-calls-and-recursion)
 do the same for `bisect-split` using a call-depth bound on each side.
-The [bounded comparison](../lean/Checks/DirectResults.lean) checks `trial-packed`
-against both linked programs and the full prime-counting domain.
+The [prime-counting substitution theorem](../lean/Oath/BIR/Counting.lean)
+requires a derivable graph and a validated pair of linked programs
+for the selected domain.
 The [scan](#one-bounded-loop) uses a separate
 [first-hit proof](../lean/Oath/BIR/Generic/FirstHit.lean). Source lowering,
 matching trap origins to written clauses, file and subject identity,
 agreement of the model with Blood's implementation, and code generation
 remain separate obligations.
 
-By default the independent workflow checks these concrete premises by
-compiled Lean execution. `--full-artifacts` additionally discharges them
-by kernel reduction for the first eight scalar programs and two scalar comparisons.
+Compiled Lean checks individual programs against the supplied BIR and
+consumer inputs. The universal proofs state the premises under which
+those checks establish the execution result.
 See [what the independent checks cover](../lean/README.md#what-the-independent-checks-cover).
 
 ### Reference intervals and substitutions
@@ -232,8 +235,9 @@ The proof supplies a finite execution for each side, with a common return
 value. For a counterexample the checker instead requires the reference to
 agree with itself, then uses that reference at the proposed input.
 An expected value asserted by the candidate cannot replace this proof.
-The [direct tests](../lean/Checks/DirectResults.lean) change both program
-bindings, the interval, the admission witness and the recorded observations.
+The [direct tests](../lean/Checks/DirectResults.lean) change a program
+operand while keeping the entry and signature fixed, then check that
+the reconstructed executions differ.
 
 For [proof-directed optimization](OPTIMIZATION.md), the consumer first
 checks the original program. It reconstructs the
@@ -325,9 +329,8 @@ proof gap. Reporting a runtime trap for either case would be incorrect.
 standalone can validate in the 21 in-domain cases. The out-of-domain
 overflow rules out every graph matching the altered entry obligation.
 For the word cases the theorem covers every envelope decoding to the
-specified program. Compiled Lean compares literal bytes on every run;
-[Lean standalone replay](../lean/Oath/BIR/Standalone.lean) also proves those decoder equations
-by kernel reduction with `--full-artifacts`.
+specified program. The [standalone checker](../lean/Oath/BIR/Standalone.lean)
+decodes the supplied bytes for each check.
 
 Five more [refusal theorems](../lean/Refusal.lean) cover reference
 comparisons and all-input proofs. At 3, doubling and squaring disagree.
@@ -394,7 +397,7 @@ The [leaf check](../oath/view_leaf.blood) works as follows:
    ownership operations and control flow.
 2. Reconstruct the scalar module from this `Report`, including the linked
    clauses, independent `Mean` policy and `(0,1)` admission. For a supplied
-   `.ocp`, compare its sibling `.ocs` in full. Check the original module
+   `.okp`, compare its sibling `.oks` in full. Check the original module
    and confirm the concrete return. An adjacent-only contract cannot
    provide the required coverage.
 3. Relocate the suffix into a module importing `machine`. Append the
@@ -922,9 +925,11 @@ the exactness condition in addition to the safety domain.
 `refute` tries arithmetic, memory and contract or assertion failures,
 scalar disagreements and immutable sequence disagreements. The
 [shrinker](../oath/shrink.blood) reduces a confirmed point deterministically
-and preserves the required failure. [Standalone `--ocv`](SUPPORT.md#replay-a-counterexample-in-lean)
-uses the independent Lean reference checker to reconstruct that observation
-on the selected BIR. Source Replay relinks the program and runs `blood.eval`.
+and preserves the required failure. For OCV1 scalar contracts,
+[standalone `--ocv`](SUPPORT.md#replay-a-counterexample-in-lean) uses
+the independent Lean reference checker to reconstruct that observation
+on the selected BIR. Source Replay supports all three formats, relinks
+the program and runs `blood.eval`.
 
 The core judgment concerns the reconstructed terms. Ordinary source Replay trusts
 source lowering, identity, contract parsing and translation, BIR path
