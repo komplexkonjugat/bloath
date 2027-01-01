@@ -79,3 +79,44 @@ ensures insert(slot,x,xs) == merge.merge(slot,inner,sequences.single(x),xs); {
 
 lemma single_sorted(slot,inner,x)
 ensures sequences.Sorted(slot,sequences.single(x)) == nil; { finish by compute; }
+
+lemma insert_sorted(slot,inner,outer,x,xs) requires h: sequences.Sorted(slot,xs) == nil;
+ensures sequences.Sorted(slot,insert(slot,x,xs)) == nil; {
+    rewrite insert_single forward at lhs;
+    finish by merge.merge_sorted {xs:sequences.single(x),ys:xs} where { hx by single_sorted; };
+}
+
+lemma insertion_sorted(slot,inner,outer,xs)
+ensures sequences.Sorted(slot,insertion_sort(slot,inner,xs)) == nil; {
+    induction xs {
+        nil => { finish by compute; }
+        fork(x,k) => {
+            rewrite sort_step {xs:k} forward at lhs;
+            finish by insert_sorted {xs:insertion_sort(slot,inner,k)};
+        }
+    }
+}
+
+lemma insert_stable(slot,inner,outer,q,x,xs,ys)
+requires h: sequences.Sorted(slot,ys) == nil;
+requires stable: sequences.Stable(slot,q,xs,ys);
+ensures sequences.Stable(slot,q,fork(x,xs),insert(slot,x,ys)); {
+    have cell: sequences.join(sequences.single(x),xs) == fork(x,xs) by compute;
+    rewrite insert_single {xs:ys} forward at lhs;
+    rewrite merge.merge_bucket {xs:sequences.single(x)} forward at lhs where { hx by single_sorted; };
+    rewrite stable forward at lhs;
+    rewrite sequences.filter_join {p:fork(fork(nil,fork(nil,nil)),q),xs:sequences.single(x),ys:xs} backward at lhs;
+    finish by congr using [cell];
+}
+
+lemma insertion_stable(slot,inner,outer,q,xs)
+ensures sequences.Stable(slot,q,xs,insertion_sort(slot,inner,xs)); {
+    induction xs {
+        nil => { finish by compute; }
+        fork(x,k) => {
+            rewrite sort_step {xs:k} forward at lhs;
+            finish by insert_stable {xs:k,ys:insertion_sort(slot,inner,k)}
+                where { h by insertion_sorted {xs:k}; };
+        }
+    }
+}
