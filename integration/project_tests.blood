@@ -859,7 +859,7 @@ priv struct TrapCalls {
     weights: Vec<str> = []
 }
 
-// Blood 0.0.29 uses attached leaves for export inspection only under
+// Blood 0.0.30 uses attached leaves for export inspection only under
 // LTO. Native --lto off still emits copies. Wasm release requires LTO.
 priv const SHARD_TARGETS: [(str,str); 3] = [
     ("x86_64-unknown-linux-gnu","off"), ("x86_64-unknown-linux-gnu","thin"), ("wasm32-unknown-unknown","thin")
